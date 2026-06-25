@@ -16,15 +16,6 @@ impl ConsensusResult {
     }
 }
 
-impl Default for ConsensusResult {
-    fn default() -> Self {
-        Self {
-            accepted: Vec::new(),
-            rejected: Vec::new(),
-        }
-    }
-}
-
 impl ObservationConsensus {
     pub fn new(config: ConsensusConfig) -> Self {
         Self {

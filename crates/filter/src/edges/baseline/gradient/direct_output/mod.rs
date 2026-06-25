@@ -237,8 +237,13 @@ pub(crate) fn write_gradient_orientation_direct_row(
         return;
     }
     orientation[0] = gradient_orientation_direct_pixel(a, b, c, (0, 0, width.min(2) - 1), kernel);
-    for x in 1..width.saturating_sub(1) {
-        orientation[x] = gradient_orientation_direct_pixel(a, b, c, (x - 1, x, x + 1), kernel);
+    for (x, orientation_pixel) in orientation
+        .iter_mut()
+        .enumerate()
+        .take(width.saturating_sub(1))
+        .skip(1)
+    {
+        *orientation_pixel = gradient_orientation_direct_pixel(a, b, c, (x - 1, x, x + 1), kernel);
     }
     if width > 1 {
         let x = width - 1;

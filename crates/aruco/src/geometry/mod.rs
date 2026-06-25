@@ -2,63 +2,24 @@ use crate::{ArucoDetection2d, ArucoQuad, DetectionSelectMode};
 use eidos_geometry::PointI;
 
 pub(crate) fn scale_quad_in_place(quad: &mut ArucoQuad, scale: f32) {
-    for point in &mut quad.corners {
-        point.x = (point.x as f32 * scale).round() as i32;
-        point.y = (point.y as f32 * scale).round() as i32;
-    }
+    eidos_geometry::scale_point_quad_i_in_place(&mut quad.corners, scale);
 }
 
 pub(crate) fn offset_quad_in_place(quad: &mut ArucoQuad, offset: PointI) {
-    for point in &mut quad.corners {
-        point.x = point.x.saturating_add(offset.x);
-        point.y = point.y.saturating_add(offset.y);
-    }
+    eidos_geometry::offset_point_quad_i_in_place(&mut quad.corners, offset);
 }
 
-pub(crate) fn quad_area(quad: &ArucoQuad) -> f32 {
-    let mut area = 0i64;
-    for i in 0..4 {
-        let a = quad.corners[i];
-        let b = quad.corners[(i + 1) & 3];
-        area += a.x as i64 * b.y as i64 - b.x as i64 * a.y as i64;
-    }
-    area.unsigned_abs() as f32 * 0.5
+pub fn quad_area(quad: &ArucoQuad) -> f32 {
+    eidos_geometry::point_quad_i_area(quad.corners)
 }
 
-pub(crate) fn quad_center(quad: &ArucoQuad) -> (f32, f32) {
-    let mut x = 0.0;
-    let mut y = 0.0;
-    for point in quad.corners {
-        x += point.x as f32;
-        y += point.y as f32;
-    }
-    (x * 0.25, y * 0.25)
+pub fn quad_center(quad: &ArucoQuad) -> (f32, f32) {
+    let center = eidos_geometry::point_quad_i_center(quad.corners);
+    (center.x, center.y)
 }
 
 pub(crate) fn quad_min_avg_corner_dist2(a: &ArucoQuad, b: &ArucoQuad) -> f32 {
-    let mut best = f32::INFINITY;
-    for shift in 0..4usize {
-        let mut sum = 0.0;
-        for i in 0..4 {
-            let j = (i + shift) & 3;
-            sum += point_dist2(a.corners[i], b.corners[j]);
-        }
-        best = best.min(sum * 0.25);
-
-        let mut sum_rev = 0.0;
-        for i in 0..4 {
-            let j = (shift + 4 - i) & 3;
-            sum_rev += point_dist2(a.corners[i], b.corners[j]);
-        }
-        best = best.min(sum_rev * 0.25);
-    }
-    best
-}
-
-fn point_dist2(a: PointI, b: PointI) -> f32 {
-    let dx = (a.x - b.x) as f32;
-    let dy = (a.y - b.y) as f32;
-    dx * dx + dy * dy
+    eidos_geometry::point_quad_i_min_cyclic_corner_dist2(a.corners, b.corners)
 }
 
 pub(crate) fn detection_area(detection: &ArucoDetection2d) -> f32 {
@@ -125,20 +86,5 @@ pub(crate) fn suppress_nested_detections(
 }
 
 fn point_in_quad(px: f32, py: f32, quad: &ArucoQuad) -> bool {
-    let mut sign = 0i8;
-    for i in 0..4 {
-        let a = quad.corners[i];
-        let b = quad.corners[(i + 1) & 3];
-        let cross = (b.x - a.x) as f32 * (py - a.y as f32) - (b.y - a.y) as f32 * (px - a.x as f32);
-        if cross.abs() <= f32::EPSILON {
-            continue;
-        }
-        let current = if cross > 0.0 { 1 } else { -1 };
-        if sign == 0 {
-            sign = current;
-        } else if sign != current {
-            return false;
-        }
-    }
-    true
+    eidos_geometry::point_quad_i_contains_f32(quad.corners, eidos_geometry::PointF { x: px, y: py })
 }

@@ -2,6 +2,12 @@ use super::*;
 use eidos_core::FrameLease;
 use eidos_test_fixtures::{FixtureSize, FrameFixture};
 
+mod dedup;
+mod final_geometry_cleanup;
+mod grid_evidence;
+mod predecode_pregate;
+mod primitives;
+
 #[test]
 fn dictionary_reports_real_4x4_50_metadata() {
     let dict = dictionary(ArucoDictionaryKind::Aruco4x4_50);
@@ -140,7 +146,7 @@ fn decoder_supports_allocation_free_packed_byte_decode() {
 fn aruco_handoff_contract_types_are_crate_local() {
     let quad = unit_quad_4x4();
     let candidate = CandidateQuad {
-        quad: quad.clone(),
+        quad,
         source_index: Some(2),
     };
     let grid = SampledGrid {
@@ -292,9 +298,7 @@ fn quad_detection_decoder_returns_structured_detection() {
     .expect("frame");
     write_bordered_grid_to_frame(&mut frame, &grid, 1);
     let quad = unit_quad_6x6();
-    let quads = ArucoQuads {
-        items: vec![quad.clone()],
-    };
+    let quads = ArucoQuads { items: vec![quad] };
 
     let detections = QuadDetectionDecoder::new(dict, dict.max_correction_bits)
         .apply(DecodeQuadsArgs {
@@ -448,10 +452,10 @@ fn spatial_merge_can_reuse_quad_and_detection_outputs() {
         ],
     };
     let source_a = ArucoQuads {
-        items: vec![quad_a.clone()],
+        items: vec![quad_a],
     };
     let source_b = ArucoQuads {
-        items: vec![quad_b.clone()],
+        items: vec![quad_b],
     };
     let config = SpatialMergeConfig {
         center_dist_px: 2.0,
@@ -549,7 +553,7 @@ fn merge_by_id_can_reuse_detection_output() {
                 id: 8,
                 rotation: 0,
                 hamming_distance: 0,
-                quad: small.clone(),
+                quad: small,
             },
             ArucoDetection2d {
                 id: 3,
@@ -564,7 +568,7 @@ fn merge_by_id_can_reuse_detection_output() {
             id: 8,
             rotation: 0,
             hamming_distance: 0,
-            quad: large.clone(),
+            quad: large,
         }],
     };
 

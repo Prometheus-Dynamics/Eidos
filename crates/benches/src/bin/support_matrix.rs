@@ -50,7 +50,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if let Some(path) = matrix_out {
         std::fs::write(path, &matrix)?;
     } else if should_print_matrix {
-        print!("{summary}\n");
+        println!("{summary}");
         print!("{matrix}");
     }
     if should_bench {

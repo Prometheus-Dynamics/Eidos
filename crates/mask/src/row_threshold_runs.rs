@@ -1,0 +1,12222 @@
+use crate::{
+    ByteMaskRoiBounds, ComponentRowRunEntry, ComponentRunBufferedRowLabelConfig,
+    ComponentRunEntryFullLabelArgs, ComponentRunEntryFullLabelScratch,
+    ComponentRunEntryFullLabeler, ComponentRunEntryInPlaceRowLabelArgs,
+    ComponentRunEntryInPlaceRowLabelScratch, ComponentRunEntryInPlaceRowLabeler,
+    ComponentRunEntryWindowRowLabelArgs, ComponentRunEntryWindowRowLabelScratch,
+    ComponentRunEntryWindowRowLabeler, ComponentRunSpan, ComponentRunSpanEntry,
+    ComponentRunSpanFromEntry, ComponentRunSpanMutEntry, EidosResult,
+};
+use eidos_core::EidosError;
+
+#[derive(Debug)]
+pub struct RowThresholdRunMarkArgs<'a> {
+    pub row: &'a [u8],
+    pub y: usize,
+    pub x0: usize,
+    pub x1: usize,
+    pub cutoff: u8,
+    pub mask_row: Option<&'a mut [u8]>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct RowThresholdRunMarkConfig {
+    pub merge_gap: usize,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct RowThresholdRunMarkReport {
+    pub run_count: usize,
+    pub pixel_count: usize,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct RowThresholdRunMarkScratch;
+
+pub struct RowThresholdRunMarker {
+    config: RowThresholdRunMarkConfig,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct IsolatedMixedCellFilterConfig {
+    min_range: u8,
+    support_range: u8,
+    support_count: usize,
+    radius: usize,
+}
+
+#[derive(Debug)]
+pub struct DualGridRoiThresholdRunBuildArgs<'a, R> {
+    pub gray: &'a [u8],
+    pub rois: &'a [R],
+    pub width: usize,
+    pub height: usize,
+    pub pad: usize,
+    pub tile_backgrounds: &'a [u32],
+    pub tile_ranges: &'a [u8],
+    pub tile_mins: &'a [u8],
+    pub shifted_backgrounds: &'a [u32],
+    pub shifted_ranges: &'a [u8],
+    pub shifted_mins: &'a [u8],
+}
+
+#[derive(Debug)]
+pub struct DualGridEntryRoiThresholdRunPublishArgs<'a, Run, Roi> {
+    pub gray: &'a [u8],
+    pub rois: &'a [Roi],
+    pub width: usize,
+    pub height: usize,
+    pub pad: usize,
+    pub tile_backgrounds: &'a [u32],
+    pub tile_ranges: &'a [u8],
+    pub tile_mins: &'a [u8],
+    pub shifted_backgrounds: &'a [u32],
+    pub shifted_ranges: &'a [u8],
+    pub shifted_mins: &'a [u8],
+    pub runs: &'a mut Vec<Run>,
+    pub row_offsets: &'a mut Vec<usize>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DualGridRoiThresholdRunBuildConfig {
+    pub tile_size: usize,
+    pub threshold: u8,
+    pub min_range: u8,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct DualGridRoiThresholdRunBuildReport {
+    pub mask_pixels: usize,
+    pub run_count: usize,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct DualGridRoiThresholdRunBuildScratch {
+    pub runs: Vec<ComponentRunSpan>,
+    pub row_offsets: Vec<usize>,
+    intervals: Vec<(usize, usize)>,
+    row_marker: RowThresholdRunMarkScratch,
+}
+
+pub type DualGridEntryRoiThresholdRunBuildArgs<'a, R> = DualGridRoiThresholdRunBuildArgs<'a, R>;
+pub type DualGridEntryRoiThresholdRunBuildConfig = DualGridRoiThresholdRunBuildConfig;
+pub type DualGridEntryRoiThresholdRunBuildReport = DualGridRoiThresholdRunBuildReport;
+pub type DualGridEntryRoiThresholdRunPublishConfig = DualGridRoiThresholdRunBuildConfig;
+pub type DualGridEntryRoiThresholdRunPublishReport = DualGridRoiThresholdRunBuildReport;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DualGridEntryRoiThresholdRunBuildScratch<R> {
+    pub runs: Vec<R>,
+    pub row_offsets: Vec<usize>,
+    threshold: DualGridRoiThresholdRunBuildScratch,
+}
+
+impl<R> Default for DualGridEntryRoiThresholdRunBuildScratch<R> {
+    fn default() -> Self {
+        Self {
+            runs: Vec::new(),
+            row_offsets: Vec::new(),
+            threshold: DualGridRoiThresholdRunBuildScratch::default(),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DualGridEntryRoiThresholdRunPublishScratch<R> {
+    build: DualGridEntryRoiThresholdRunBuildScratch<R>,
+}
+
+impl<R> Default for DualGridEntryRoiThresholdRunPublishScratch<R> {
+    fn default() -> Self {
+        Self {
+            build: DualGridEntryRoiThresholdRunBuildScratch::default(),
+        }
+    }
+}
+
+pub struct DualGridRoiThresholdRunBuilder {
+    config: DualGridRoiThresholdRunBuildConfig,
+}
+
+pub struct DualGridEntryRoiThresholdRunBuilder {
+    config: DualGridEntryRoiThresholdRunBuildConfig,
+}
+
+pub struct DualGridEntryRoiThresholdRunPublisher {
+    config: DualGridEntryRoiThresholdRunPublishConfig,
+}
+
+pub type TraceDualGridRoiThresholdRunPublishArgs<'a, Run, Roi> =
+    DualGridEntryRoiThresholdRunPublishArgs<'a, Run, Roi>;
+pub type TraceDualGridRoiThresholdRunPublishConfig = DualGridEntryRoiThresholdRunPublishConfig;
+pub type TraceDualGridRoiThresholdRunPublishReport = DualGridEntryRoiThresholdRunPublishReport;
+pub type TraceDualGridRoiThresholdRunPublishCleanArgs<'a, Run, Roi> =
+    TraceDualGridRoiThresholdRunPublishArgs<'a, Run, Roi>;
+pub type TraceDualGridRoiThresholdRunPublishCleanConfig = TraceDualGridRoiThresholdRunPublishConfig;
+pub type TraceDualGridRoiThresholdRunPublishCleanReport = TraceDualGridRoiThresholdRunPublishReport;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TraceDualGridRoiThresholdRunPublishScratch<R> {
+    publish: DualGridEntryRoiThresholdRunPublishScratch<R>,
+}
+
+pub type TraceDualGridRoiThresholdRunPublishCleanScratch<R> =
+    TraceDualGridRoiThresholdRunPublishScratch<R>;
+
+impl<R> Default for TraceDualGridRoiThresholdRunPublishScratch<R> {
+    fn default() -> Self {
+        Self {
+            publish: DualGridEntryRoiThresholdRunPublishScratch::default(),
+        }
+    }
+}
+
+pub struct TraceDualGridRoiThresholdRunPublisher {
+    config: TraceDualGridRoiThresholdRunPublishConfig,
+}
+
+pub struct TraceDualGridRoiThresholdRunPublishCleaner {
+    publisher: TraceDualGridRoiThresholdRunPublisher,
+}
+
+#[derive(Debug)]
+pub struct DualGridThresholdRunBuildArgs<'a> {
+    pub gray: &'a [u8],
+    pub width: usize,
+    pub height: usize,
+    pub y_start: usize,
+    pub y_end: usize,
+    pub active_cells: Option<&'a [u8]>,
+    pub tile_backgrounds: &'a [u32],
+    pub tile_ranges: &'a [u8],
+    pub tile_mins: &'a [u8],
+    pub shifted_backgrounds: &'a [u32],
+    pub shifted_ranges: &'a [u8],
+    pub shifted_mins: &'a [u8],
+    pub cell_mins: &'a [u8],
+    pub cell_maxs: &'a [u8],
+}
+
+pub type DualGridEntryThresholdRunBuildArgs<'a> = DualGridThresholdRunBuildArgs<'a>;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DualGridThresholdRunBuildConfig {
+    pub tile_size: usize,
+    pub threshold: u8,
+    pub min_range: u8,
+    pub merge_gap: usize,
+    pub min_dark_pixels: usize,
+    pub min_mixed_cell_range: u8,
+    pub count_pixels: bool,
+}
+
+impl DualGridThresholdRunBuildConfig {
+    pub fn full_label_config(self) -> TraceDualGridThresholdFullLabelConfig {
+        TraceDualGridThresholdFullLabelConfig {
+            tile_size: self.tile_size,
+            threshold: self.threshold,
+            min_range: self.min_range,
+            merge_gap: self.merge_gap,
+            min_dark_pixels: self.min_dark_pixels,
+            min_mixed_cell_range: self.min_mixed_cell_range,
+            count_pixels: self.count_pixels,
+        }
+    }
+
+    pub fn two_band_config(self) -> TraceDualGridThresholdTwoBandRunPublishConfig {
+        self
+    }
+
+    pub fn roi_cell_config(self) -> TraceDualGridRoiCellThresholdRunPublishConfig {
+        TraceDualGridRoiCellThresholdRunPublishConfig {
+            tile_size: self.tile_size,
+            threshold: self.threshold,
+            min_range: self.min_range,
+            merge_gap: self.merge_gap,
+            min_dark_pixels: self.min_dark_pixels,
+            min_mixed_cell_range: self.min_mixed_cell_range,
+            count_pixels: self.count_pixels,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct DualGridThresholdRunBuildReport {
+    pub mask_pixels: usize,
+    pub run_count: usize,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ThresholdActiveCell {
+    pub index: u16,
+    pub x0: u16,
+    pub x1: u16,
+    pub cutoff: u8,
+    pub full_cell: bool,
+    pub group_len: u8,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct DualGridThresholdRunBuildScratch {
+    pub runs: Vec<ComponentRunSpan>,
+    pub row_offsets: Vec<usize>,
+    pub active_cells: Vec<ThresholdActiveCell>,
+    row_marker: RowThresholdRunMarkScratch,
+}
+
+pub type DualGridEntryThresholdRunBuildConfig = DualGridThresholdRunBuildConfig;
+pub type DualGridEntryThresholdRunBuildReport = DualGridThresholdRunBuildReport;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DualGridEntryThresholdRunBuildScratch<R> {
+    pub runs: Vec<R>,
+    pub row_offsets: Vec<usize>,
+    pub active_cells: Vec<ThresholdActiveCell>,
+    threshold: DualGridThresholdRunBuildScratch,
+}
+
+impl<R> Default for DualGridEntryThresholdRunBuildScratch<R> {
+    fn default() -> Self {
+        Self {
+            runs: Vec::new(),
+            row_offsets: Vec::new(),
+            active_cells: Vec::new(),
+            threshold: DualGridThresholdRunBuildScratch::default(),
+        }
+    }
+}
+
+pub struct DualGridThresholdRunBuilder {
+    config: DualGridThresholdRunBuildConfig,
+}
+
+pub struct DualGridEntryThresholdRunBuilder {
+    config: DualGridEntryThresholdRunBuildConfig,
+}
+
+#[derive(Debug)]
+pub struct DualGridEntryThresholdFullLabelArgs<'a, R> {
+    pub gray: &'a [u8],
+    pub width: usize,
+    pub height: usize,
+    pub active_cells: Option<&'a [u8]>,
+    pub tile_backgrounds: &'a [u32],
+    pub tile_ranges: &'a [u8],
+    pub tile_mins: &'a [u8],
+    pub shifted_backgrounds: &'a [u32],
+    pub shifted_ranges: &'a [u8],
+    pub shifted_mins: &'a [u8],
+    pub cell_mins: &'a [u8],
+    pub cell_maxs: &'a [u8],
+    pub runs: &'a mut Vec<R>,
+    pub row_offsets: &'a mut Vec<usize>,
+    pub parent: &'a mut Vec<usize>,
+    pub x0: Option<&'a mut Vec<usize>>,
+    pub y0: Option<&'a mut Vec<usize>>,
+    pub x1: Option<&'a mut Vec<usize>>,
+    pub y1: Option<&'a mut Vec<usize>>,
+    pub pixels: Option<&'a mut Vec<usize>>,
+}
+
+pub type DualGridEntryThresholdFullLabelConfig = DualGridThresholdRunBuildConfig;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct DualGridEntryThresholdFullLabelReport {
+    pub mask_pixels: usize,
+    pub run_count: usize,
+    pub label_count: usize,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DualGridEntryThresholdFullLabelScratch<R> {
+    pub threshold: DualGridEntryThresholdRunBuildScratch<R>,
+    pub label: ComponentRunEntryFullLabelScratch<R>,
+}
+
+impl<R> Default for DualGridEntryThresholdFullLabelScratch<R> {
+    fn default() -> Self {
+        Self {
+            threshold: DualGridEntryThresholdRunBuildScratch::default(),
+            label: ComponentRunEntryFullLabelScratch::default(),
+        }
+    }
+}
+
+pub struct DualGridEntryThresholdFullLabeler {
+    config: DualGridEntryThresholdFullLabelConfig,
+}
+
+#[derive(Debug)]
+pub struct TraceDualGridThresholdFullLabelArgs<'a, R> {
+    pub gray: &'a [u8],
+    pub width: usize,
+    pub height: usize,
+    pub active_cells: Option<&'a [u8]>,
+    pub tile_backgrounds: &'a [u32],
+    pub tile_ranges: &'a [u8],
+    pub tile_mins: &'a [u8],
+    pub shifted_backgrounds: &'a [u32],
+    pub shifted_ranges: &'a [u8],
+    pub shifted_mins: &'a [u8],
+    pub cell_mins: &'a [u8],
+    pub cell_maxs: &'a [u8],
+    pub runs: &'a mut Vec<R>,
+    pub row_offsets: &'a mut Vec<usize>,
+    pub parent: &'a mut Vec<usize>,
+    pub x0: Option<&'a mut Vec<usize>>,
+    pub y0: Option<&'a mut Vec<usize>>,
+    pub x1: Option<&'a mut Vec<usize>>,
+    pub y1: Option<&'a mut Vec<usize>>,
+    pub pixels: Option<&'a mut Vec<usize>>,
+}
+
+pub type TraceDualGridThresholdFullLabelConfig = DualGridEntryThresholdFullLabelConfig;
+pub type TraceDualGridThresholdFullLabelReport = DualGridEntryThresholdFullLabelReport;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TraceDualGridThresholdFullLabelScratch<R> {
+    full_label: DualGridEntryThresholdFullLabelScratch<R>,
+}
+
+impl<R> Default for TraceDualGridThresholdFullLabelScratch<R> {
+    fn default() -> Self {
+        Self {
+            full_label: DualGridEntryThresholdFullLabelScratch::default(),
+        }
+    }
+}
+
+pub struct TraceDualGridThresholdFullLabeler {
+    config: TraceDualGridThresholdFullLabelConfig,
+}
+
+#[derive(Debug)]
+pub struct TraceDualGridThresholdRunPublishArgs<'a, R> {
+    pub gray: &'a [u8],
+    pub width: usize,
+    pub height: usize,
+    pub y_start: usize,
+    pub y_end: usize,
+    pub active_cells_source: Option<&'a [u8]>,
+    pub tile_backgrounds: &'a [u32],
+    pub tile_ranges: &'a [u8],
+    pub tile_mins: &'a [u8],
+    pub shifted_backgrounds: &'a [u32],
+    pub shifted_ranges: &'a [u8],
+    pub shifted_mins: &'a [u8],
+    pub cell_mins: &'a [u8],
+    pub cell_maxs: &'a [u8],
+    pub runs: &'a mut Vec<R>,
+    pub row_offsets: &'a mut Vec<usize>,
+    pub active_cells: &'a mut Vec<ThresholdActiveCell>,
+}
+
+pub type TraceDualGridThresholdRunPublishConfig = DualGridEntryThresholdRunBuildConfig;
+pub type TraceDualGridThresholdRunPublishReport = DualGridEntryThresholdRunBuildReport;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TraceDualGridThresholdRunPublishScratch<R> {
+    threshold: DualGridEntryThresholdRunBuildScratch<R>,
+}
+
+impl<R> Default for TraceDualGridThresholdRunPublishScratch<R> {
+    fn default() -> Self {
+        Self {
+            threshold: DualGridEntryThresholdRunBuildScratch::default(),
+        }
+    }
+}
+
+pub struct TraceDualGridThresholdRunPublisher {
+    config: TraceDualGridThresholdRunPublishConfig,
+}
+
+#[derive(Debug)]
+pub struct TraceDualGridThresholdTwoBandRunPublishArgs<'a, R> {
+    pub gray: &'a [u8],
+    pub width: usize,
+    pub height: usize,
+    pub split_y: usize,
+    pub active_cells_source: Option<&'a [u8]>,
+    pub tile_backgrounds: &'a [u32],
+    pub tile_ranges: &'a [u8],
+    pub tile_mins: &'a [u8],
+    pub shifted_backgrounds: &'a [u32],
+    pub shifted_ranges: &'a [u8],
+    pub shifted_mins: &'a [u8],
+    pub cell_mins: &'a [u8],
+    pub cell_maxs: &'a [u8],
+    pub runs: &'a mut Vec<R>,
+    pub row_offsets: &'a mut Vec<usize>,
+    pub active_cells: &'a mut Vec<ThresholdActiveCell>,
+    pub spill_runs: &'a mut Vec<R>,
+    pub spill_row_offsets: &'a mut Vec<usize>,
+    pub spill_active_cells: &'a mut Vec<ThresholdActiveCell>,
+}
+
+pub type TraceDualGridThresholdTwoBandRunPublishConfig = TraceDualGridThresholdRunPublishConfig;
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct TraceDualGridThresholdTwoBandRunPublishReport {
+    pub mask_pixels: usize,
+    pub run_count: usize,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TraceDualGridThresholdTwoBandRunPublishScratch<R> {
+    top: TraceDualGridThresholdRunPublishScratch<R>,
+    bottom: TraceDualGridThresholdRunPublishScratch<R>,
+}
+
+impl<R> Default for TraceDualGridThresholdTwoBandRunPublishScratch<R> {
+    fn default() -> Self {
+        Self {
+            top: TraceDualGridThresholdRunPublishScratch::default(),
+            bottom: TraceDualGridThresholdRunPublishScratch::default(),
+        }
+    }
+}
+
+pub struct TraceDualGridThresholdTwoBandRunPublisher {
+    config: TraceDualGridThresholdTwoBandRunPublishConfig,
+}
+
+#[derive(Debug)]
+pub struct TraceDualGridRoiCellThresholdRunPublishArgs<'a, R, Roi> {
+    pub gray: &'a [u8],
+    pub rois: &'a [Roi],
+    pub width: usize,
+    pub height: usize,
+    pub pad: usize,
+    pub tile_backgrounds: &'a [u32],
+    pub tile_ranges: &'a [u8],
+    pub tile_mins: &'a [u8],
+    pub shifted_backgrounds: &'a [u32],
+    pub shifted_ranges: &'a [u8],
+    pub shifted_mins: &'a [u8],
+    pub cell_mins: &'a [u8],
+    pub cell_maxs: &'a [u8],
+    pub runs: &'a mut Vec<R>,
+    pub row_offsets: &'a mut Vec<usize>,
+}
+
+pub type TraceDualGridRoiCellThresholdRunPublishConfig =
+    DualGridEntryRoiCellThresholdRunBuildConfig;
+pub type TraceDualGridRoiCellThresholdRunPublishReport =
+    DualGridEntryRoiCellThresholdRunBuildReport;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TraceDualGridRoiCellThresholdRunPublishScratch<R> {
+    roi_cell: DualGridEntryRoiCellThresholdRunBuildScratch<R>,
+}
+
+impl<R> Default for TraceDualGridRoiCellThresholdRunPublishScratch<R> {
+    fn default() -> Self {
+        Self {
+            roi_cell: DualGridEntryRoiCellThresholdRunBuildScratch::default(),
+        }
+    }
+}
+
+pub struct TraceDualGridRoiCellThresholdRunPublisher {
+    config: TraceDualGridRoiCellThresholdRunPublishConfig,
+}
+
+#[derive(Debug)]
+pub struct DualGridEntryThresholdWindowLabelArgs<'a, R> {
+    pub gray: &'a [u8],
+    pub width: usize,
+    pub height: usize,
+    pub y_start: usize,
+    pub y_end: usize,
+    pub active_cells: Option<&'a [u8]>,
+    pub tile_backgrounds: &'a [u32],
+    pub tile_ranges: &'a [u8],
+    pub tile_mins: &'a [u8],
+    pub shifted_backgrounds: &'a [u32],
+    pub shifted_ranges: &'a [u8],
+    pub shifted_mins: &'a [u8],
+    pub cell_mins: &'a [u8],
+    pub cell_maxs: &'a [u8],
+    pub runs: &'a mut Vec<R>,
+    pub row_offsets: &'a mut Vec<usize>,
+    pub parent: &'a mut Vec<usize>,
+    pub x0: Option<&'a mut Vec<usize>>,
+    pub y0: Option<&'a mut Vec<usize>>,
+    pub x1: Option<&'a mut Vec<usize>>,
+    pub y1: Option<&'a mut Vec<usize>>,
+    pub pixels: Option<&'a mut Vec<usize>>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DualGridEntryThresholdWindowLabelConfig {
+    pub run: DualGridThresholdRunBuildConfig,
+    pub label: ComponentRunBufferedRowLabelConfig,
+}
+
+impl Default for DualGridEntryThresholdWindowLabelConfig {
+    fn default() -> Self {
+        Self {
+            run: DualGridThresholdRunBuildConfig {
+                tile_size: 16,
+                threshold: 0,
+                min_range: 0,
+                merge_gap: 0,
+                min_dark_pixels: 0,
+                min_mixed_cell_range: 0,
+                count_pixels: false,
+            },
+            label: ComponentRunBufferedRowLabelConfig::default(),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct DualGridEntryThresholdWindowLabelReport {
+    pub mask_pixels: usize,
+    pub run_count: usize,
+    pub label_count: usize,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DualGridEntryThresholdWindowLabelScratch<R, W> {
+    pub threshold: DualGridEntryThresholdRunBuildScratch<R>,
+    pub label: ComponentRunEntryWindowRowLabelScratch,
+    pub previous_runs: Vec<W>,
+    pub current_runs: Vec<W>,
+}
+
+impl<R, W> Default for DualGridEntryThresholdWindowLabelScratch<R, W> {
+    fn default() -> Self {
+        Self {
+            threshold: DualGridEntryThresholdRunBuildScratch::default(),
+            label: ComponentRunEntryWindowRowLabelScratch::default(),
+            previous_runs: Vec::new(),
+            current_runs: Vec::new(),
+        }
+    }
+}
+
+pub struct DualGridEntryThresholdWindowLabeler {
+    config: DualGridEntryThresholdWindowLabelConfig,
+}
+
+#[derive(Debug)]
+pub struct ThresholdActiveCellSelectArgs<'a> {
+    pub width: usize,
+    pub height: usize,
+    pub cell_row: usize,
+    pub active_cells: Option<&'a [u8]>,
+    pub tile_backgrounds: &'a [u32],
+    pub tile_ranges: &'a [u8],
+    pub tile_mins: &'a [u8],
+    pub shifted_backgrounds: &'a [u32],
+    pub shifted_ranges: &'a [u8],
+    pub shifted_mins: &'a [u8],
+    pub cell_mins: &'a [u8],
+    pub cell_maxs: &'a [u8],
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ThresholdActiveCellSelectConfig {
+    pub tile_size: usize,
+    pub threshold: u8,
+    pub min_range: u8,
+    pub min_mixed_cell_range: u8,
+    pub pack_full_spans: bool,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ThresholdActiveCellSelectReport {
+    pub active_cell_count: usize,
+    pub full_cell_count: usize,
+    pub partial_cell_count: usize,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ThresholdActiveCellSelectScratch {
+    pub active_cells: Vec<ThresholdActiveCell>,
+}
+
+pub struct ThresholdActiveCellSelector {
+    config: ThresholdActiveCellSelectConfig,
+}
+
+#[derive(Debug)]
+pub struct ThresholdActiveCellGroupArgs<'a> {
+    pub active_cells: &'a mut [ThresholdActiveCell],
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ThresholdActiveCellGroupConfig {
+    pub quad_partial_cells: bool,
+    pub quad_partial_max: usize,
+    pub quad_partial_min: usize,
+    pub pair_partial_cells: bool,
+    pub pair_any_partial_cells: bool,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ThresholdActiveCellGroupReport {
+    pub group_count: usize,
+    pub grouped_cell_count: usize,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ThresholdActiveCellGroupScratch;
+
+pub struct ThresholdActiveCellGrouper {
+    config: ThresholdActiveCellGroupConfig,
+}
+
+#[derive(Debug)]
+pub struct ThresholdActiveCellRowRunEmitArgs<'a> {
+    pub gray: &'a [u8],
+    pub width: usize,
+    pub y: usize,
+    pub active_cells: &'a [ThresholdActiveCell],
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ThresholdActiveCellRowRunEmitConfig {
+    pub merge_gap: usize,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ThresholdActiveCellRowRunEmitReport {
+    pub run_count: usize,
+    pub pixel_count: usize,
+    pub full_cell_count: usize,
+    pub partial_cell_count: usize,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ThresholdActiveCellRowRunEmitScratch {
+    pub runs: Vec<ComponentRunSpan>,
+    row_marker: RowThresholdRunMarkScratch,
+}
+
+pub struct ThresholdActiveCellRowRunEmitter {
+    config: ThresholdActiveCellRowRunEmitConfig,
+}
+
+#[derive(Debug)]
+pub struct ThresholdActiveCellBandRunBuildArgs<'a> {
+    pub gray: &'a [u8],
+    pub width: usize,
+    pub height: usize,
+    pub y_start: usize,
+    pub y_end: usize,
+    pub active_cells: Option<&'a [u8]>,
+    pub tile_backgrounds: &'a [u32],
+    pub tile_ranges: &'a [u8],
+    pub tile_mins: &'a [u8],
+    pub shifted_backgrounds: &'a [u32],
+    pub shifted_ranges: &'a [u8],
+    pub shifted_mins: &'a [u8],
+    pub cell_mins: &'a [u8],
+    pub cell_maxs: &'a [u8],
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ThresholdActiveCellBandRunBuildConfig {
+    pub tile_size: usize,
+    pub threshold: u8,
+    pub min_range: u8,
+    pub min_mixed_cell_range: u8,
+    pub min_dark_pixels: usize,
+    pub pack_full_spans: bool,
+    pub merge_gap: usize,
+    pub group: ThresholdActiveCellGroupConfig,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ThresholdActiveCellBandRunBuildReport {
+    pub run_count: usize,
+    pub pre_filter_run_count: usize,
+    pub support_filter_dropped_runs: usize,
+    pub support_filter_dropped_pixels: usize,
+    pub row_count: usize,
+    pub active_cell_count: usize,
+    pub full_cell_count: usize,
+    pub partial_cell_count: usize,
+    pub mask_pixel_count: usize,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ThresholdActiveCellBandRunEmitProfile {
+    pub band_rows: usize,
+    pub active_cells: usize,
+    pub full_cells: usize,
+    pub partial_cells: usize,
+    pub max_active_cells: usize,
+    pub dispatch_full: usize,
+    pub dispatch_quad3: usize,
+    pub dispatch_quad4: usize,
+    pub dispatch_oct: usize,
+    pub dispatch_pair_same: usize,
+    pub dispatch_pair_any: usize,
+    pub dispatch_single_partial: usize,
+    pub dispatch_cached_mask: usize,
+    pub raw_zero_masks: usize,
+    pub raw_full_masks: usize,
+    pub raw_mixed_masks: usize,
+    pub popcnt_le4_masks: usize,
+    pub row_runs: usize,
+    pub max_row_runs: usize,
+    pub rows_over_32_runs: usize,
+}
+
+impl ThresholdActiveCellBandRunEmitProfile {
+    pub fn observe_mask16(&mut self, bits: u16) {
+        if bits == 0 {
+            self.raw_zero_masks = self.raw_zero_masks.saturating_add(1);
+        } else if bits == u16::MAX {
+            self.raw_full_masks = self.raw_full_masks.saturating_add(1);
+        } else {
+            self.raw_mixed_masks = self.raw_mixed_masks.saturating_add(1);
+            if bits.count_ones() <= 4 {
+                self.popcnt_le4_masks = self.popcnt_le4_masks.saturating_add(1);
+            }
+        }
+    }
+
+    pub fn observe_quad_group(&mut self, group_len: usize) {
+        if group_len >= 5 {
+            self.dispatch_oct = self.dispatch_oct.saturating_add(1);
+        } else if group_len == 4 {
+            self.dispatch_quad4 = self.dispatch_quad4.saturating_add(1);
+        } else {
+            self.dispatch_quad3 = self.dispatch_quad3.saturating_add(1);
+        }
+    }
+
+    pub fn observe_pregroup(&mut self, group_len: usize) {
+        match group_len {
+            0 | 1 => {
+                self.dispatch_single_partial = self.dispatch_single_partial.saturating_add(1);
+            }
+            2 => {
+                self.dispatch_pair_any = self.dispatch_pair_any.saturating_add(1);
+            }
+            3 => {
+                self.dispatch_quad3 = self.dispatch_quad3.saturating_add(1);
+            }
+            4 => {
+                self.dispatch_quad4 = self.dispatch_quad4.saturating_add(1);
+            }
+            _ => {
+                self.dispatch_oct = self.dispatch_oct.saturating_add(1);
+            }
+        }
+    }
+
+    pub fn observe_row_runs(&mut self, row_run_count: usize) {
+        self.row_runs = self.row_runs.saturating_add(row_run_count);
+        self.max_row_runs = self.max_row_runs.max(row_run_count);
+        if row_run_count > 32 {
+            self.rows_over_32_runs = self.rows_over_32_runs.saturating_add(1);
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ThresholdActiveCellBandRunBuildScratch {
+    pub runs: Vec<ComponentRunSpan>,
+    pub row_offsets: Vec<usize>,
+    pub active_cells: Vec<ThresholdActiveCell>,
+    support_filtered_runs: Vec<ComponentRunSpan>,
+    support_filtered_row_offsets: Vec<usize>,
+    selector: ThresholdActiveCellSelectScratch,
+    group: ThresholdActiveCellGroupScratch,
+    row_emit: ThresholdActiveCellRowRunEmitScratch,
+}
+
+pub struct ThresholdActiveCellBandRunBuilder {
+    config: ThresholdActiveCellBandRunBuildConfig,
+}
+
+pub type ThresholdActiveCellBandEntryRunBuildArgs<'a> = ThresholdActiveCellBandRunBuildArgs<'a>;
+pub type ThresholdActiveCellBandEntryRunBuildConfig = ThresholdActiveCellBandRunBuildConfig;
+pub type ThresholdActiveCellBandEntryRunBuildReport = ThresholdActiveCellBandRunBuildReport;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ThresholdActiveCellBandEntryRunBuildScratch<R> {
+    pub runs: Vec<R>,
+    pub row_offsets: Vec<usize>,
+    pub active_cells: Vec<ThresholdActiveCell>,
+    band: ThresholdActiveCellBandRunBuildScratch,
+}
+
+impl<R> Default for ThresholdActiveCellBandEntryRunBuildScratch<R> {
+    fn default() -> Self {
+        Self {
+            runs: Vec::new(),
+            row_offsets: Vec::new(),
+            active_cells: Vec::new(),
+            band: ThresholdActiveCellBandRunBuildScratch::default(),
+        }
+    }
+}
+
+pub struct ThresholdActiveCellBandEntryRunBuilder {
+    config: ThresholdActiveCellBandEntryRunBuildConfig,
+}
+
+#[derive(Debug)]
+pub struct ThresholdActiveCellBandEntryRunLabelArgs<'a, R> {
+    pub gray: &'a [u8],
+    pub width: usize,
+    pub height: usize,
+    pub y_start: usize,
+    pub y_end: usize,
+    pub active_cells: Option<&'a [u8]>,
+    pub tile_backgrounds: &'a [u32],
+    pub tile_ranges: &'a [u8],
+    pub tile_mins: &'a [u8],
+    pub shifted_backgrounds: &'a [u32],
+    pub shifted_ranges: &'a [u8],
+    pub shifted_mins: &'a [u8],
+    pub cell_mins: &'a [u8],
+    pub cell_maxs: &'a [u8],
+    pub runs: &'a mut Vec<R>,
+    pub row_offsets: &'a mut Vec<usize>,
+    pub active_cells_out: Option<&'a mut Vec<ThresholdActiveCell>>,
+    pub parent: &'a mut Vec<usize>,
+    pub x0: Option<&'a mut Vec<usize>>,
+    pub y0: Option<&'a mut Vec<usize>>,
+    pub x1: Option<&'a mut Vec<usize>>,
+    pub y1: Option<&'a mut Vec<usize>>,
+    pub pixels: Option<&'a mut Vec<usize>>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ThresholdActiveCellBandEntryRunLabelStrategy {
+    #[default]
+    Window,
+    InPlace,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ThresholdActiveCellBandEntryRunLabelConfig {
+    pub run: ThresholdActiveCellBandEntryRunBuildConfig,
+    pub label: ComponentRunBufferedRowLabelConfig,
+    pub strategy: ThresholdActiveCellBandEntryRunLabelStrategy,
+}
+
+impl Default for ThresholdActiveCellBandEntryRunLabelConfig {
+    fn default() -> Self {
+        Self {
+            run: ThresholdActiveCellBandEntryRunBuildConfig {
+                tile_size: 16,
+                threshold: 0,
+                min_range: 0,
+                min_mixed_cell_range: 0,
+                min_dark_pixels: 0,
+                pack_full_spans: false,
+                merge_gap: 0,
+                group: ThresholdActiveCellGroupConfig::default(),
+            },
+            label: ComponentRunBufferedRowLabelConfig::default(),
+            strategy: ThresholdActiveCellBandEntryRunLabelStrategy::Window,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ThresholdActiveCellBandEntryRunLabelReport {
+    pub mask_pixels: usize,
+    pub run_count: usize,
+    pub pre_filter_run_count: usize,
+    pub support_filter_dropped_runs: usize,
+    pub support_filter_dropped_pixels: usize,
+    pub row_count: usize,
+    pub active_cell_count: usize,
+    pub label_count: usize,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ThresholdActiveCellBandEntryRunLabelScratch<R, W> {
+    pub run: ThresholdActiveCellBandEntryRunBuildScratch<R>,
+    pub in_place_label: ComponentRunEntryInPlaceRowLabelScratch,
+    pub window_label: ComponentRunEntryWindowRowLabelScratch,
+    pub previous_runs: Vec<W>,
+    pub current_runs: Vec<W>,
+    stream_support_prev_prev_runs: Vec<R>,
+    stream_support_prev_runs: Vec<R>,
+    stream_support_curr_runs: Vec<R>,
+}
+
+impl<R, W> Default for ThresholdActiveCellBandEntryRunLabelScratch<R, W> {
+    fn default() -> Self {
+        Self {
+            run: ThresholdActiveCellBandEntryRunBuildScratch::default(),
+            in_place_label: ComponentRunEntryInPlaceRowLabelScratch::default(),
+            window_label: ComponentRunEntryWindowRowLabelScratch::default(),
+            previous_runs: Vec::new(),
+            current_runs: Vec::new(),
+            stream_support_prev_prev_runs: Vec::new(),
+            stream_support_prev_runs: Vec::new(),
+            stream_support_curr_runs: Vec::new(),
+        }
+    }
+}
+
+pub struct ThresholdActiveCellBandEntryRunLabeler {
+    config: ThresholdActiveCellBandEntryRunLabelConfig,
+}
+
+#[derive(Debug)]
+pub struct DualGridRoiCellThresholdRunBuildArgs<'a, R> {
+    pub gray: &'a [u8],
+    pub rois: &'a [R],
+    pub width: usize,
+    pub height: usize,
+    pub pad: usize,
+    pub tile_backgrounds: &'a [u32],
+    pub tile_ranges: &'a [u8],
+    pub tile_mins: &'a [u8],
+    pub shifted_backgrounds: &'a [u32],
+    pub shifted_ranges: &'a [u8],
+    pub shifted_mins: &'a [u8],
+    pub cell_mins: &'a [u8],
+    pub cell_maxs: &'a [u8],
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DualGridRoiCellThresholdRunBuildConfig {
+    pub tile_size: usize,
+    pub threshold: u8,
+    pub min_range: u8,
+    pub merge_gap: usize,
+    pub min_dark_pixels: usize,
+    pub min_mixed_cell_range: u8,
+    pub count_pixels: bool,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct DualGridRoiCellThresholdRunBuildReport {
+    pub mask_pixels: usize,
+    pub run_count: usize,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct DualGridRoiCellThresholdRunBuildScratch {
+    pub runs: Vec<ComponentRunSpan>,
+    pub row_offsets: Vec<usize>,
+    pub active_cells: Vec<u8>,
+    threshold: DualGridThresholdRunBuildScratch,
+}
+
+pub struct DualGridRoiCellThresholdRunBuilder {
+    config: DualGridRoiCellThresholdRunBuildConfig,
+}
+
+pub type DualGridEntryRoiCellThresholdRunBuildArgs<'a, R> =
+    DualGridRoiCellThresholdRunBuildArgs<'a, R>;
+pub type DualGridEntryRoiCellThresholdRunBuildConfig = DualGridRoiCellThresholdRunBuildConfig;
+pub type DualGridEntryRoiCellThresholdRunBuildReport = DualGridRoiCellThresholdRunBuildReport;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DualGridEntryRoiCellThresholdRunBuildScratch<R> {
+    pub runs: Vec<R>,
+    pub row_offsets: Vec<usize>,
+    pub active_cells: Vec<u8>,
+    threshold: DualGridRoiCellThresholdRunBuildScratch,
+}
+
+impl<R> Default for DualGridEntryRoiCellThresholdRunBuildScratch<R> {
+    fn default() -> Self {
+        Self {
+            runs: Vec::new(),
+            row_offsets: Vec::new(),
+            active_cells: Vec::new(),
+            threshold: DualGridRoiCellThresholdRunBuildScratch::default(),
+        }
+    }
+}
+
+pub struct DualGridEntryRoiCellThresholdRunBuilder {
+    config: DualGridEntryRoiCellThresholdRunBuildConfig,
+}
+
+#[derive(Debug)]
+pub struct DualGridCachedThresholdRunBuildArgs<'a> {
+    pub gray: &'a [u8],
+    pub mask: Option<&'a mut [u8]>,
+    pub width: usize,
+    pub height: usize,
+    pub tile_backgrounds: &'a [u32],
+    pub tile_ranges: &'a [u8],
+    pub tile_mins: &'a [u8],
+    pub shifted_backgrounds: &'a [u32],
+    pub shifted_ranges: &'a [u8],
+    pub shifted_mins: &'a [u8],
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DualGridCachedThresholdRunBuildConfig {
+    pub tile_size: usize,
+    pub threshold: u8,
+    pub min_range: u8,
+    pub merge_gap: usize,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct DualGridCachedThresholdRunBuildReport {
+    pub mask_pixels: usize,
+    pub run_count: usize,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct DualGridCachedThresholdRunBuildScratch {
+    pub runs: Vec<ComponentRunSpan>,
+    pub row_offsets: Vec<usize>,
+    active: Vec<u8>,
+    cutoffs: Vec<u8>,
+    row_marker: RowThresholdRunMarkScratch,
+}
+
+pub struct DualGridCachedThresholdRunBuilder {
+    config: DualGridCachedThresholdRunBuildConfig,
+}
+
+pub type DualGridEntryCachedThresholdRunBuildArgs<'a> = DualGridCachedThresholdRunBuildArgs<'a>;
+pub type DualGridEntryCachedThresholdRunBuildConfig = DualGridCachedThresholdRunBuildConfig;
+pub type DualGridEntryCachedThresholdRunBuildReport = DualGridCachedThresholdRunBuildReport;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DualGridEntryCachedThresholdRunBuildScratch<R> {
+    pub runs: Vec<R>,
+    pub row_offsets: Vec<usize>,
+    threshold: DualGridCachedThresholdRunBuildScratch,
+}
+
+impl<R> Default for DualGridEntryCachedThresholdRunBuildScratch<R> {
+    fn default() -> Self {
+        Self {
+            runs: Vec::new(),
+            row_offsets: Vec::new(),
+            threshold: DualGridCachedThresholdRunBuildScratch::default(),
+        }
+    }
+}
+
+pub struct DualGridEntryCachedThresholdRunBuilder {
+    config: DualGridEntryCachedThresholdRunBuildConfig,
+}
+
+#[derive(Debug)]
+pub struct DualGridCachedThresholdMaskEmitArgs<'a> {
+    pub gray: &'a [u8],
+    pub mask: &'a mut [u8],
+    pub width: usize,
+    pub height: usize,
+    pub y_start: usize,
+    pub y_end: usize,
+    pub mask_y_offset: usize,
+    pub tile_backgrounds: &'a [u32],
+    pub tile_ranges: &'a [u8],
+    pub tile_mins: &'a [u8],
+    pub shifted_backgrounds: &'a [u32],
+    pub shifted_ranges: &'a [u8],
+    pub shifted_mins: &'a [u8],
+}
+
+#[derive(Debug)]
+pub struct DualGridCachedThresholdMaskEmitFullArgs<'a> {
+    pub gray: &'a [u8],
+    pub mask: &'a mut [u8],
+    pub width: usize,
+    pub height: usize,
+    pub tile_backgrounds: &'a [u32],
+    pub tile_ranges: &'a [u8],
+    pub tile_mins: &'a [u8],
+    pub shifted_backgrounds: &'a [u32],
+    pub shifted_ranges: &'a [u8],
+    pub shifted_mins: &'a [u8],
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DualGridCachedThresholdMaskEmitConfig {
+    pub tile_size: usize,
+    pub threshold: u8,
+    pub min_range: u8,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct DualGridCachedThresholdMaskEmitReport {
+    pub mask_pixels: usize,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DualGridCachedThresholdMaskEmitFullConfig {
+    pub tile_size: usize,
+    pub threshold: u8,
+    pub min_range: u8,
+    pub parallel: bool,
+    pub parallel_min_pixels: usize,
+}
+
+impl Default for DualGridCachedThresholdMaskEmitFullConfig {
+    fn default() -> Self {
+        Self {
+            tile_size: 16,
+            threshold: 0,
+            min_range: 0,
+            parallel: false,
+            parallel_min_pixels: 640 * 720,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct DualGridCachedThresholdMaskEmitFullReport {
+    pub mask_pixels: usize,
+    pub split_y: Option<usize>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct DualGridCachedThresholdMaskEmitScratch {
+    row_marker: RowThresholdRunMarkScratch,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct DualGridCachedThresholdMaskEmitFullScratch {
+    top: DualGridCachedThresholdMaskEmitScratch,
+    bottom: DualGridCachedThresholdMaskEmitScratch,
+}
+
+pub struct DualGridCachedThresholdMaskEmitter {
+    config: DualGridCachedThresholdMaskEmitConfig,
+}
+
+pub struct DualGridCachedThresholdMaskFullEmitter {
+    config: DualGridCachedThresholdMaskEmitFullConfig,
+}
+
+#[derive(Debug)]
+pub struct RegularGridCachedThresholdMaskEmitArgs<'a> {
+    pub gray: &'a [u8],
+    pub mask: &'a mut [u8],
+    pub width: usize,
+    pub height: usize,
+    pub tile_backgrounds: &'a [u32],
+    pub tile_ranges: &'a [u8],
+    pub tile_mins: &'a [u8],
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RegularGridCachedThresholdMaskEmitConfig {
+    pub tile_size: usize,
+    pub threshold: u8,
+    pub min_range: u8,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct RegularGridCachedThresholdMaskEmitReport {
+    pub mask_pixels: usize,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct RegularGridCachedThresholdMaskEmitScratch {
+    row_marker: RowThresholdRunMarkScratch,
+}
+
+pub struct RegularGridCachedThresholdMaskEmitter {
+    config: RegularGridCachedThresholdMaskEmitConfig,
+}
+
+#[derive(Debug)]
+pub struct DualGridCachedThresholdCountMaskEmitArgs<'a> {
+    pub gray: &'a [u8],
+    pub mask: &'a mut [u8],
+    pub counts: &'a mut [u8],
+    pub width: usize,
+    pub height: usize,
+    pub y_start: usize,
+    pub y_end: usize,
+    pub count_row_offset: usize,
+    pub mask_y_offset: usize,
+    pub tile_backgrounds: &'a [u32],
+    pub tile_ranges: &'a [u8],
+    pub tile_mins: &'a [u8],
+    pub shifted_backgrounds: &'a [u32],
+    pub shifted_ranges: &'a [u8],
+    pub shifted_mins: &'a [u8],
+}
+
+#[derive(Debug)]
+pub struct DualGridCachedThresholdCountMaskEmitFullArgs<'a> {
+    pub gray: &'a [u8],
+    pub mask: &'a mut [u8],
+    pub counts: &'a mut [u8],
+    pub width: usize,
+    pub height: usize,
+    pub tile_backgrounds: &'a [u32],
+    pub tile_ranges: &'a [u8],
+    pub tile_mins: &'a [u8],
+    pub shifted_backgrounds: &'a [u32],
+    pub shifted_ranges: &'a [u8],
+    pub shifted_mins: &'a [u8],
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DualGridCachedThresholdCountMaskEmitConfig {
+    pub tile_size: usize,
+    pub count_tile_size: usize,
+    pub threshold: u8,
+    pub min_range: u8,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct DualGridCachedThresholdCountMaskEmitReport {
+    pub mask_pixels: usize,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DualGridCachedThresholdCountMaskEmitFullConfig {
+    pub tile_size: usize,
+    pub count_tile_size: usize,
+    pub threshold: u8,
+    pub min_range: u8,
+    pub parallel: bool,
+    pub parallel_min_pixels: usize,
+}
+
+impl Default for DualGridCachedThresholdCountMaskEmitFullConfig {
+    fn default() -> Self {
+        Self {
+            tile_size: 16,
+            count_tile_size: 8,
+            threshold: 6,
+            min_range: 11,
+            parallel: false,
+            parallel_min_pixels: 640 * 720,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct DualGridCachedThresholdCountMaskEmitFullReport {
+    pub mask_pixels: usize,
+    pub split_y: Option<usize>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct DualGridCachedThresholdCountMaskEmitScratch {
+    quad_mask: ThresholdQuad16MaskEmitScratch,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct DualGridCachedThresholdCountMaskEmitFullScratch {
+    top: DualGridCachedThresholdCountMaskEmitScratch,
+    bottom: DualGridCachedThresholdCountMaskEmitScratch,
+}
+
+pub struct DualGridCachedThresholdCountMaskEmitter {
+    config: DualGridCachedThresholdCountMaskEmitConfig,
+}
+
+pub struct DualGridCachedThresholdCountMaskFullEmitter {
+    config: DualGridCachedThresholdCountMaskEmitFullConfig,
+}
+
+#[derive(Debug)]
+pub struct DualGridCachedThresholdCountRangeEmitArgs<'a> {
+    pub gray: &'a [u8],
+    pub counts: &'a mut [u8],
+    pub width: usize,
+    pub height: usize,
+    pub y_start: usize,
+    pub y_end: usize,
+    pub count_row_offset: usize,
+    pub tile_backgrounds: &'a [u32],
+    pub tile_ranges: &'a [u8],
+    pub tile_mins: &'a [u8],
+    pub shifted_backgrounds: &'a [u32],
+    pub shifted_ranges: &'a [u8],
+    pub shifted_mins: &'a [u8],
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DualGridCachedThresholdCountRangeEmitConfig {
+    pub tile_size: usize,
+    pub count_tile_size: usize,
+    pub threshold: u8,
+    pub min_range: u8,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct DualGridCachedThresholdCountRangeEmitReport {
+    pub mask_pixels: usize,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct DualGridCachedThresholdCountRangeEmitScratch {
+    rect_count: ThresholdRectCountScratch,
+    quad_count: ThresholdQuad16CountScratch,
+}
+
+pub struct DualGridCachedThresholdCountRangeEmitter {
+    config: DualGridCachedThresholdCountRangeEmitConfig,
+}
+
+#[derive(Debug)]
+pub struct DualGridCachedThresholdCountBandsEmitArgs<'a> {
+    pub gray: &'a [u8],
+    pub counts: &'a mut [u8],
+    pub width: usize,
+    pub height: usize,
+    pub band_mod: usize,
+    pub band_stride: usize,
+    pub tile_backgrounds: &'a [u32],
+    pub tile_ranges: &'a [u8],
+    pub tile_mins: &'a [u8],
+    pub shifted_backgrounds: &'a [u32],
+    pub shifted_ranges: &'a [u8],
+    pub shifted_mins: &'a [u8],
+}
+
+pub type DualGridCachedThresholdCountBandsEmitConfig = DualGridCachedThresholdCountRangeEmitConfig;
+pub type DualGridCachedThresholdCountBandsEmitReport = DualGridCachedThresholdCountRangeEmitReport;
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct DualGridCachedThresholdCountBandsEmitScratch {
+    range: DualGridCachedThresholdCountRangeEmitScratch,
+}
+
+pub struct DualGridCachedThresholdCountBandsEmitter {
+    config: DualGridCachedThresholdCountBandsEmitConfig,
+}
+
+#[derive(Debug)]
+pub struct DualGridCachedThresholdWorkSplitEstimateArgs<'a> {
+    pub width: usize,
+    pub height: usize,
+    pub tile_backgrounds: &'a [u32],
+    pub tile_ranges: &'a [u8],
+    pub tile_mins: &'a [u8],
+    pub shifted_backgrounds: &'a [u32],
+    pub shifted_ranges: &'a [u8],
+    pub shifted_mins: &'a [u8],
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DualGridCachedThresholdWorkSplitEstimateConfig {
+    pub tile_size: usize,
+    pub threshold: u8,
+    pub min_range: u8,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct DualGridCachedThresholdWorkSplitEstimateReport {
+    pub split_y: usize,
+    pub candidate_pixels: usize,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct DualGridCachedThresholdWorkSplitEstimateScratch;
+
+pub struct DualGridCachedThresholdWorkSplitEstimator {
+    config: DualGridCachedThresholdWorkSplitEstimateConfig,
+}
+
+#[derive(Debug)]
+pub struct DualGridCachedThresholdCountEmitArgs<'a> {
+    pub gray: &'a [u8],
+    pub counts: &'a mut [u8],
+    pub width: usize,
+    pub height: usize,
+    pub tile_backgrounds: &'a [u32],
+    pub tile_ranges: &'a [u8],
+    pub tile_mins: &'a [u8],
+    pub shifted_backgrounds: &'a [u32],
+    pub shifted_ranges: &'a [u8],
+    pub shifted_mins: &'a [u8],
+    pub cell_mins: &'a [u8],
+    pub cell_maxs: &'a [u8],
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DualGridCachedThresholdCountEmitConfig {
+    pub tile_size: usize,
+    pub count_tile_size: usize,
+    pub threshold: u8,
+    pub min_range: u8,
+    pub min_dark_pixels: usize,
+    pub min_mixed_cell_range: u8,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct DualGridCachedThresholdCountEmitReport {
+    pub mask_pixels: usize,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct DualGridCachedThresholdCountEmitScratch {
+    rect_count: ThresholdRectCountScratch,
+}
+
+pub struct DualGridCachedThresholdCountEmitter {
+    config: DualGridCachedThresholdCountEmitConfig,
+}
+
+#[derive(Debug)]
+pub struct TraceDualGridCachedThresholdRunPublishArgs<'a, R> {
+    pub gray: &'a [u8],
+    pub mask: Option<&'a mut [u8]>,
+    pub width: usize,
+    pub height: usize,
+    pub tile_backgrounds: &'a [u32],
+    pub tile_ranges: &'a [u8],
+    pub tile_mins: &'a [u8],
+    pub shifted_backgrounds: &'a [u32],
+    pub shifted_ranges: &'a [u8],
+    pub shifted_mins: &'a [u8],
+    pub runs: &'a mut Vec<R>,
+    pub row_offsets: &'a mut Vec<usize>,
+}
+
+pub type TraceDualGridCachedThresholdRunPublishConfig = DualGridEntryCachedThresholdRunBuildConfig;
+pub type TraceDualGridCachedThresholdRunPublishReport = DualGridEntryCachedThresholdRunBuildReport;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TraceDualGridCachedThresholdRunPublishScratch<R> {
+    run_build: DualGridEntryCachedThresholdRunBuildScratch<R>,
+}
+
+impl<R> Default for TraceDualGridCachedThresholdRunPublishScratch<R> {
+    fn default() -> Self {
+        Self {
+            run_build: DualGridEntryCachedThresholdRunBuildScratch::default(),
+        }
+    }
+}
+
+pub struct TraceDualGridCachedThresholdRunPublisher {
+    config: TraceDualGridCachedThresholdRunPublishConfig,
+}
+
+#[derive(Debug)]
+pub struct TraceDualGridCachedThresholdMaskEmitArgs<'a> {
+    pub gray: &'a [u8],
+    pub mask: &'a mut [u8],
+    pub width: usize,
+    pub height: usize,
+    pub tile_backgrounds: &'a [u32],
+    pub tile_ranges: &'a [u8],
+    pub tile_mins: &'a [u8],
+    pub shifted_backgrounds: &'a [u32],
+    pub shifted_ranges: &'a [u8],
+    pub shifted_mins: &'a [u8],
+}
+
+pub type TraceDualGridCachedThresholdMaskEmitConfig = DualGridCachedThresholdMaskEmitFullConfig;
+pub type TraceDualGridCachedThresholdMaskEmitReport = DualGridCachedThresholdMaskEmitFullReport;
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct TraceDualGridCachedThresholdMaskEmitScratch {
+    full_emit: DualGridCachedThresholdMaskEmitFullScratch,
+}
+
+pub struct TraceDualGridCachedThresholdMaskEmitter {
+    config: TraceDualGridCachedThresholdMaskEmitConfig,
+}
+
+#[derive(Debug)]
+pub struct TraceRegularGridCachedThresholdMaskEmitArgs<'a> {
+    pub gray: &'a [u8],
+    pub mask: &'a mut [u8],
+    pub width: usize,
+    pub height: usize,
+    pub tile_backgrounds: &'a [u32],
+    pub tile_ranges: &'a [u8],
+    pub tile_mins: &'a [u8],
+}
+
+pub type TraceRegularGridCachedThresholdMaskEmitConfig = RegularGridCachedThresholdMaskEmitConfig;
+pub type TraceRegularGridCachedThresholdMaskEmitReport = RegularGridCachedThresholdMaskEmitReport;
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct TraceRegularGridCachedThresholdMaskEmitScratch {
+    regular_emit: RegularGridCachedThresholdMaskEmitScratch,
+}
+
+pub struct TraceRegularGridCachedThresholdMaskEmitter {
+    config: TraceRegularGridCachedThresholdMaskEmitConfig,
+}
+
+#[derive(Debug)]
+pub struct TraceDualGridCachedThresholdCountMaskEmitArgs<'a> {
+    pub gray: &'a [u8],
+    pub mask: &'a mut [u8],
+    pub counts: &'a mut [u8],
+    pub width: usize,
+    pub height: usize,
+    pub tile_backgrounds: &'a [u32],
+    pub tile_ranges: &'a [u8],
+    pub tile_mins: &'a [u8],
+    pub shifted_backgrounds: &'a [u32],
+    pub shifted_ranges: &'a [u8],
+    pub shifted_mins: &'a [u8],
+}
+
+pub type TraceDualGridCachedThresholdCountMaskEmitConfig =
+    DualGridCachedThresholdCountMaskEmitFullConfig;
+pub type TraceDualGridCachedThresholdCountMaskEmitReport =
+    DualGridCachedThresholdCountMaskEmitFullReport;
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct TraceDualGridCachedThresholdCountMaskEmitScratch {
+    full_emit: DualGridCachedThresholdCountMaskEmitFullScratch,
+}
+
+pub struct TraceDualGridCachedThresholdCountMaskEmitter {
+    config: TraceDualGridCachedThresholdCountMaskEmitConfig,
+}
+
+#[derive(Debug)]
+pub struct TraceDualGridCachedThresholdCountEmitArgs<'a> {
+    pub gray: &'a [u8],
+    pub counts: &'a mut [u8],
+    pub width: usize,
+    pub height: usize,
+    pub tile_backgrounds: &'a [u32],
+    pub tile_ranges: &'a [u8],
+    pub tile_mins: &'a [u8],
+    pub shifted_backgrounds: &'a [u32],
+    pub shifted_ranges: &'a [u8],
+    pub shifted_mins: &'a [u8],
+    pub cell_mins: &'a [u8],
+    pub cell_maxs: &'a [u8],
+}
+
+pub type TraceDualGridCachedThresholdCountEmitConfig = DualGridCachedThresholdCountEmitConfig;
+pub type TraceDualGridCachedThresholdCountEmitReport = DualGridCachedThresholdCountEmitReport;
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct TraceDualGridCachedThresholdCountEmitScratch {
+    count_emit: DualGridCachedThresholdCountEmitScratch,
+}
+
+pub struct TraceDualGridCachedThresholdCountEmitter {
+    config: TraceDualGridCachedThresholdCountEmitConfig,
+}
+
+#[derive(Debug)]
+pub struct RowThresholdBitmask16Args<'a> {
+    pub row: &'a [u8],
+    pub x0: usize,
+    pub cutoff: u8,
+}
+
+#[derive(Debug)]
+pub struct RowThresholdBitmask16FrameArgs<'a> {
+    pub gray: &'a [u8],
+    pub stride: usize,
+    pub x0: usize,
+    pub y: usize,
+    pub cutoff: u8,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct RowThresholdBitmask16Config;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct RowThresholdBitmask16Report {
+    pub bits: u16,
+    pub pixel_count: u8,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct RowThresholdBitmask16Scratch;
+
+pub struct RowThresholdBitmask16Reader {
+    config: RowThresholdBitmask16Config,
+}
+
+pub type TraceRowThresholdBitmask16Args<'a> = RowThresholdBitmask16Args<'a>;
+pub type TraceRowThresholdBitmask16FrameArgs<'a> = RowThresholdBitmask16FrameArgs<'a>;
+pub type TraceRowThresholdBitmask16Config = RowThresholdBitmask16Config;
+pub type TraceRowThresholdBitmask16Report = RowThresholdBitmask16Report;
+pub type TraceRowThresholdBitmask16CleanArgs<'a> = TraceRowThresholdBitmask16Args<'a>;
+pub type TraceRowThresholdBitmask16FrameCleanArgs<'a> = TraceRowThresholdBitmask16FrameArgs<'a>;
+pub type TraceRowThresholdBitmask16CleanConfig = TraceRowThresholdBitmask16Config;
+pub type TraceRowThresholdBitmask16CleanReport = TraceRowThresholdBitmask16Report;
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct TraceRowThresholdBitmask16Scratch {
+    read: RowThresholdBitmask16Scratch,
+}
+
+pub type TraceRowThresholdBitmask16CleanScratch = TraceRowThresholdBitmask16Scratch;
+
+pub struct TraceRowThresholdBitmask16Reader {
+    config: TraceRowThresholdBitmask16Config,
+}
+
+pub struct TraceRowThresholdBitmask16CleanReader {
+    reader: TraceRowThresholdBitmask16Reader,
+}
+
+#[derive(Debug)]
+pub struct RowThresholdBitmask32SameCutoffArgs<'a> {
+    pub gray: &'a [u8],
+    pub row_base: usize,
+    pub x0: usize,
+    pub cutoff: u8,
+}
+
+#[derive(Debug)]
+pub struct RowThresholdBitmask32CutoffsArgs<'a> {
+    pub gray: &'a [u8],
+    pub row_base: usize,
+    pub x0: usize,
+    pub cutoff0: u8,
+    pub cutoff1: u8,
+}
+
+#[derive(Debug)]
+pub struct RowThresholdBitmask64SameCutoffArgs<'a> {
+    pub gray: &'a [u8],
+    pub row_base: usize,
+    pub x0: usize,
+    pub cutoff: u8,
+    pub count: usize,
+}
+
+#[derive(Debug)]
+pub struct RowThresholdBitmask64CutoffsArgs<'a> {
+    pub gray: &'a [u8],
+    pub row_base: usize,
+    pub x0: usize,
+    pub cutoffs: [u8; 4],
+    pub count: usize,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct RowThresholdBitmask32Report {
+    pub bits: u32,
+    pub pixel_count: u8,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct RowThresholdBitmask64Report {
+    pub bits: u64,
+    pub pixel_count: u8,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct RowThresholdBitmaskWideScratch {
+    bitmask16: RowThresholdBitmask16Scratch,
+}
+
+pub struct RowThresholdBitmaskWideReader {
+    bitmask16: RowThresholdBitmask16Reader,
+}
+
+#[derive(Debug)]
+pub struct RowThresholdBitmask16FillArgs<'a> {
+    pub gray: &'a [u8],
+    pub stride: usize,
+    pub x0: usize,
+    pub y0: usize,
+    pub rows: usize,
+    pub cutoff: u8,
+    pub dst_stride: usize,
+    pub dst_offset: usize,
+    pub dst: &'a mut [u16],
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RowThresholdBitmask16FillConfig {
+    pub fill_gap: crate::BitmaskRunGap,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct RowThresholdBitmask16FillReport {
+    pub row_count: usize,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct RowThresholdBitmask16FillScratch {
+    bitmask: RowThresholdBitmask16Scratch,
+}
+
+pub struct RowThresholdBitmask16Filler {
+    config: RowThresholdBitmask16FillConfig,
+}
+
+#[derive(Debug)]
+pub struct ThresholdRectCountArgs<'a> {
+    pub gray: &'a [u8],
+    pub stride: usize,
+    pub x0: usize,
+    pub x1: usize,
+    pub y0: usize,
+    pub y1: usize,
+    pub cutoff: u8,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ThresholdRectCountConfig {
+    pub min_count: Option<usize>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ThresholdRectCountReport {
+    pub count: usize,
+    pub reached_min_count: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ThresholdRectCountScratch {
+    bitmask: RowThresholdBitmask16Scratch,
+}
+
+pub struct ThresholdRectCounter {
+    config: ThresholdRectCountConfig,
+}
+
+#[derive(Debug)]
+pub struct ThresholdRectMaskEmitArgs<'a> {
+    pub src: &'a [u8],
+    pub dst: &'a mut [u8],
+    pub stride: usize,
+    pub x0: usize,
+    pub x1: usize,
+    pub y0: usize,
+    pub y1: usize,
+    pub dst_y_start: usize,
+    pub cutoff: u8,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ThresholdRectMaskEmitConfig;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ThresholdRectMaskEmitReport {
+    pub pixel_count: u16,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ThresholdRectMaskEmitScratch;
+
+pub struct ThresholdRectMaskEmitter {
+    config: ThresholdRectMaskEmitConfig,
+}
+
+#[derive(Debug)]
+pub struct ThresholdQuad16MaskEmitArgs<'a> {
+    pub src: &'a [u8],
+    pub dst: &'a mut [u8],
+    pub stride: usize,
+    pub x0: usize,
+    pub y0: usize,
+    pub dst_y_start: usize,
+    pub cutoff: u8,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ThresholdQuad16MaskEmitConfig;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ThresholdQuad16MaskEmitReport {
+    pub counts: [u16; 4],
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ThresholdQuad16MaskEmitScratch;
+
+pub struct ThresholdQuad16MaskEmitter {
+    config: ThresholdQuad16MaskEmitConfig,
+}
+
+#[derive(Debug)]
+pub struct ThresholdQuad16CountArgs<'a> {
+    pub src: &'a [u8],
+    pub stride: usize,
+    pub x0: usize,
+    pub y0: usize,
+    pub cutoff: u8,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ThresholdQuad16CountConfig;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ThresholdQuad16CountReport {
+    pub counts: [u16; 4],
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ThresholdQuad16CountScratch;
+
+pub struct ThresholdQuad16Counter {
+    config: ThresholdQuad16CountConfig,
+}
+
+#[derive(Debug)]
+pub struct ThresholdQuad16StatsArgs<'a> {
+    pub src: &'a [u8],
+    pub stride: usize,
+    pub x0: usize,
+    pub y0: usize,
+    pub cutoff: u8,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ThresholdQuad16StatsConfig;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ThresholdQuad16StatsReport {
+    pub counts: [u16; 4],
+    pub sums: [u16; 4],
+    pub mins: [u8; 4],
+    pub maxs: [u8; 4],
+}
+
+impl Default for ThresholdQuad16StatsReport {
+    fn default() -> Self {
+        Self {
+            counts: [0; 4],
+            sums: [0; 4],
+            mins: [u8::MAX; 4],
+            maxs: [0; 4],
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ThresholdQuad16StatsScratch;
+
+pub struct ThresholdQuad16StatsCollector {
+    config: ThresholdQuad16StatsConfig,
+}
+
+#[derive(Debug)]
+pub struct TileRectStatsArgs<'a> {
+    pub src: &'a [u8],
+    pub stride: usize,
+    pub x0: usize,
+    pub x1: usize,
+    pub y0: usize,
+    pub y1: usize,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct TileRectStatsConfig;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct TileRectStatsReport {
+    pub sum: u32,
+    pub min: u8,
+    pub max: u8,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct TileRectStatsScratch;
+
+pub struct TileRectStatsCollector {
+    config: TileRectStatsConfig,
+}
+
+#[derive(Debug)]
+pub struct ImageTileGridStatsBuildArgs<'a> {
+    pub src: &'a [u8],
+    pub width: usize,
+    pub height: usize,
+    pub means: &'a mut Vec<u32>,
+    pub backgrounds: &'a mut Vec<u32>,
+    pub ranges: &'a mut Vec<u8>,
+    pub mins: &'a mut Vec<u8>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ImageTileGridStatsBuildConfig {
+    pub tile_size: usize,
+    pub x_shift: usize,
+    pub y_shift: usize,
+    pub smooth_radius: usize,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ImageTileGridStatsBuildReport {
+    pub cols: usize,
+    pub rows: usize,
+    pub tiles: usize,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ImageTileGridStatsBuildScratch {
+    tile_stats: TileRectStatsScratch,
+    smooth: crate::GridMeanSmoothScratch,
+}
+
+pub struct ImageTileGridStatsBuilder {
+    config: ImageTileGridStatsBuildConfig,
+}
+
+pub type ImageTileGridStatsBuildCleanArgs<'a> = ImageTileGridStatsBuildArgs<'a>;
+pub type ImageTileGridStatsBuildCleanConfig = ImageTileGridStatsBuildConfig;
+pub type ImageTileGridStatsBuildCleanReport = ImageTileGridStatsBuildReport;
+pub type ImageTileGridStatsBuildCleanScratch = ImageTileGridStatsBuildScratch;
+
+pub struct ImageTileGridStatsBuildCleaner {
+    builder: ImageTileGridStatsBuilder,
+}
+
+#[derive(Debug)]
+pub struct ImageCellGridStatsBuildArgs<'a> {
+    pub src: &'a [u8],
+    pub width: usize,
+    pub height: usize,
+    pub sums: &'a mut Vec<u32>,
+    pub mins: &'a mut Vec<u8>,
+    pub maxs: &'a mut Vec<u8>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ImageCellGridStatsBuildConfig {
+    pub cell_size: usize,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ImageCellGridStatsBuildReport {
+    pub cols: usize,
+    pub rows: usize,
+    pub cells: usize,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ImageCellGridStatsBuildScratch {
+    tile_stats: TileRectStatsScratch,
+}
+
+pub struct ImageCellGridStatsBuilder {
+    config: ImageCellGridStatsBuildConfig,
+}
+
+pub type ImageCellGridStatsBuildCleanArgs<'a> = ImageCellGridStatsBuildArgs<'a>;
+pub type ImageCellGridStatsBuildCleanConfig = ImageCellGridStatsBuildConfig;
+pub type ImageCellGridStatsBuildCleanReport = ImageCellGridStatsBuildReport;
+pub type ImageCellGridStatsBuildCleanScratch = ImageCellGridStatsBuildScratch;
+
+pub struct ImageCellGridStatsBuildCleaner {
+    builder: ImageCellGridStatsBuilder,
+}
+
+#[derive(Debug)]
+pub struct CellStatsTileGridBuildArgs<'a> {
+    pub cell_sums: &'a [u32],
+    pub cell_mins: &'a [u8],
+    pub cell_maxs: &'a [u8],
+    pub cell_cols: usize,
+    pub width: usize,
+    pub height: usize,
+    pub means: &'a mut Vec<u32>,
+    pub backgrounds: &'a mut Vec<u32>,
+    pub ranges: &'a mut Vec<u8>,
+    pub mins: &'a mut Vec<u8>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CellStatsTileGridBuildConfig {
+    pub tile_size: usize,
+    pub cell_size: usize,
+    pub x_shift: usize,
+    pub y_shift: usize,
+    pub smooth_radius: usize,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct CellStatsTileGridBuildReport {
+    pub cols: usize,
+    pub rows: usize,
+    pub tiles: usize,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct CellStatsTileGridBuildScratch {
+    smooth: crate::GridMeanSmoothScratch,
+}
+
+pub struct CellStatsTileGridBuilder {
+    config: CellStatsTileGridBuildConfig,
+}
+
+pub type CellStatsTileGridBuildCleanArgs<'a> = CellStatsTileGridBuildArgs<'a>;
+pub type CellStatsTileGridBuildCleanConfig = CellStatsTileGridBuildConfig;
+pub type CellStatsTileGridBuildCleanReport = CellStatsTileGridBuildReport;
+pub type CellStatsTileGridBuildCleanScratch = CellStatsTileGridBuildScratch;
+
+pub struct CellStatsTileGridBuildCleaner {
+    builder: CellStatsTileGridBuilder,
+}
+
+#[derive(Debug)]
+pub struct Tile8StatsArgs<'a> {
+    pub src: &'a [u8],
+    pub stride: usize,
+    pub x0: usize,
+    pub y0: usize,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Tile8StatsConfig;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Tile8StatsReport {
+    pub sum: u32,
+    pub min: u8,
+    pub max: u8,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Tile8StatsScratch {
+    rect: TileRectStatsScratch,
+}
+
+pub struct Tile8StatsCollector {
+    config: Tile8StatsConfig,
+}
+
+#[derive(Debug)]
+pub struct Tile8PairStatsArgs<'a> {
+    pub src: &'a [u8],
+    pub stride: usize,
+    pub x0: usize,
+    pub y0: usize,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Tile8PairStatsConfig;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Tile8PairStatsReport {
+    pub sums: [u16; 2],
+    pub mins: [u8; 2],
+    pub maxs: [u8; 2],
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Tile8PairStatsScratch {
+    rect: TileRectStatsScratch,
+}
+
+pub struct Tile8PairStatsCollector {
+    config: Tile8PairStatsConfig,
+}
+
+#[derive(Debug)]
+pub struct Tile8SumArgs<'a> {
+    pub src: &'a [u8],
+    pub stride: usize,
+    pub x0: usize,
+    pub y0: usize,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Tile8SumConfig;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Tile8SumReport {
+    pub sum: u16,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Tile8SumScratch {
+    stats: Tile8StatsScratch,
+}
+
+pub struct Tile8SumCollector {
+    config: Tile8SumConfig,
+}
+
+#[derive(Debug)]
+pub struct Tile8PairSumArgs<'a> {
+    pub src: &'a [u8],
+    pub stride: usize,
+    pub x0: usize,
+    pub y0: usize,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Tile8PairSumConfig;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Tile8PairSumReport {
+    pub sums: [u16; 2],
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Tile8PairSumScratch {
+    stats: Tile8PairStatsScratch,
+}
+
+pub struct Tile8PairSumCollector {
+    config: Tile8PairSumConfig,
+}
+
+impl RowThresholdRunMarker {
+    pub fn new(config: RowThresholdRunMarkConfig) -> Self {
+        Self { config }
+    }
+
+    pub fn config(&self) -> RowThresholdRunMarkConfig {
+        self.config
+    }
+
+    pub fn mark<F>(
+        &self,
+        args: RowThresholdRunMarkArgs<'_>,
+        _scratch: &mut RowThresholdRunMarkScratch,
+        mut emit: F,
+    ) -> RowThresholdRunMarkReport
+    where
+        F: FnMut(usize, usize, usize),
+    {
+        let row_len = args.row.len();
+        let x0 = args.x0.min(row_len);
+        let x1 = args.x1.min(row_len);
+        let mut mask_row = args.mask_row;
+        let mut report = RowThresholdRunMarkReport::default();
+        let mut x = x0;
+        let mut pending_start = usize::MAX;
+        let mut pending_end = 0usize;
+        if mask_row.is_none() && x1.saturating_sub(x0) == 16 && x0.saturating_add(16) <= row_len {
+            let bits = RowThresholdBitmask16Reader::default()
+                .read(
+                    RowThresholdBitmask16Args {
+                        row: args.row,
+                        x0,
+                        cutoff: args.cutoff,
+                    },
+                    &mut RowThresholdBitmask16Scratch,
+                )
+                .bits;
+            report.pixel_count = bits.count_ones() as usize;
+            let mut masked = u64::from(bits);
+            while masked != 0 {
+                let start = masked.trailing_zeros() as usize;
+                let ones = (masked >> start).trailing_ones() as usize;
+                let end = start.saturating_add(ones).min(16);
+                let run_start = x0 + start;
+                let run_end = x0 + end;
+                if pending_start != usize::MAX
+                    && pending_end.saturating_add(self.config.merge_gap) >= run_start
+                {
+                    pending_end = pending_end.max(run_end);
+                } else {
+                    if pending_start != usize::MAX {
+                        emit(args.y, pending_start, pending_end);
+                        report.run_count = report.run_count.saturating_add(1);
+                    }
+                    pending_start = run_start;
+                    pending_end = run_end;
+                }
+                masked &= !bit_mask_u64(end);
+            }
+            if pending_start != usize::MAX {
+                emit(args.y, pending_start, pending_end);
+                report.run_count = report.run_count.saturating_add(1);
+            }
+            return report;
+        }
+        while x < x1 {
+            while x < x1 && args.row[x] > args.cutoff {
+                x += 1;
+            }
+            let run_start = x;
+            while x < x1 && args.row[x] <= args.cutoff {
+                if let Some(mask) = mask_row.as_deref_mut()
+                    && x < mask.len()
+                {
+                    mask[x] = 255;
+                }
+                report.pixel_count = report.pixel_count.saturating_add(1);
+                x += 1;
+            }
+            if run_start >= x {
+                continue;
+            }
+            if pending_start != usize::MAX
+                && pending_end.saturating_add(self.config.merge_gap) >= run_start
+            {
+                pending_end = pending_end.max(x);
+            } else {
+                if pending_start != usize::MAX {
+                    emit(args.y, pending_start, pending_end);
+                    report.run_count = report.run_count.saturating_add(1);
+                }
+                pending_start = run_start;
+                pending_end = x;
+            }
+        }
+        if pending_start != usize::MAX {
+            emit(args.y, pending_start, pending_end);
+            report.run_count = report.run_count.saturating_add(1);
+        }
+        report
+    }
+}
+
+impl DualGridRoiThresholdRunBuilder {
+    pub fn new(config: DualGridRoiThresholdRunBuildConfig) -> Self {
+        Self { config }
+    }
+
+    pub fn config(&self) -> DualGridRoiThresholdRunBuildConfig {
+        self.config
+    }
+
+    pub fn apply<R: ByteMaskRoiBounds>(
+        &self,
+        args: DualGridRoiThresholdRunBuildArgs<'_, R>,
+        scratch: &mut DualGridRoiThresholdRunBuildScratch,
+    ) -> EidosResult<DualGridRoiThresholdRunBuildReport> {
+        if args.width > u32::MAX as usize || args.height > u32::MAX as usize {
+            return Err(EidosError::InvalidFrameDescriptor {
+                reason: "dual-grid ROI threshold run builder dimensions exceed run coordinates",
+            });
+        }
+        if self.config.tile_size < 2 {
+            return Err(EidosError::InvalidFrameDescriptor {
+                reason: "dual-grid ROI threshold run builder tile size is smaller than two",
+            });
+        }
+        if args.gray.len() < args.width.saturating_mul(args.height) {
+            return Err(EidosError::InvalidFrameDescriptor {
+                reason: "dual-grid ROI threshold run builder gray source is smaller than dimensions",
+            });
+        }
+
+        scratch.runs.clear();
+        scratch.row_offsets.resize(args.height + 1, 0);
+        if args.rois.is_empty() || args.width == 0 || args.height == 0 {
+            scratch.row_offsets.fill(0);
+            return Ok(DualGridRoiThresholdRunBuildReport::default());
+        }
+
+        let tile_size = self.config.tile_size;
+        let shift = tile_size / 2;
+        let tile_cols = args.width.div_ceil(tile_size);
+        let tile_rows = args.height.div_ceil(tile_size);
+        let shifted_tile_cols = (args.width + shift).div_ceil(tile_size);
+        let shifted_tile_rows = (args.height + shift).div_ceil(tile_size);
+        let tile_cells = tile_cols.saturating_mul(tile_rows);
+        let shifted_cells = shifted_tile_cols.saturating_mul(shifted_tile_rows);
+        if args.tile_backgrounds.len() < tile_cells
+            || args.tile_ranges.len() < tile_cells
+            || args.tile_mins.len() < tile_cells
+            || args.shifted_backgrounds.len() < shifted_cells
+            || args.shifted_ranges.len() < shifted_cells
+            || args.shifted_mins.len() < shifted_cells
+        {
+            return Err(EidosError::InvalidFrameDescriptor {
+                reason: "dual-grid ROI threshold run builder grid arrays are smaller than dimensions",
+            });
+        }
+
+        let mut mask_pixels = 0usize;
+        let threshold_u32 = u32::from(self.config.threshold);
+        let row_marker = RowThresholdRunMarker::default();
+        for y in 0..args.height {
+            scratch.row_offsets[y] = scratch.runs.len();
+            scratch.intervals.clear();
+            for roi in args.rois {
+                let y0 = roi.y0().saturating_sub(args.pad);
+                let y1 = roi.y1().saturating_add(args.pad).min(args.height);
+                if y < y0 || y >= y1 {
+                    continue;
+                }
+                let x0 = roi.x0().saturating_sub(args.pad).min(args.width);
+                let x1 = roi.x1().saturating_add(args.pad).min(args.width);
+                if x0 < x1 {
+                    scratch.intervals.push((x0, x1));
+                }
+            }
+            if scratch.intervals.is_empty() {
+                continue;
+            }
+            scratch.intervals.sort_unstable_by_key(|(x0, _)| *x0);
+            let cell_y0 = (y / shift) * shift;
+            let tile_y = (cell_y0 / tile_size).min(tile_rows - 1);
+            let shifted_tile_y = ((cell_y0 + shift) / tile_size).min(shifted_tile_rows - 1);
+            let row_start = y * args.width;
+            let row = &args.gray[row_start..row_start + args.width];
+            let mut active = false;
+            let mut clip_x0 = 0usize;
+            let mut clip_x1 = 0usize;
+            for interval_index in 0..scratch.intervals.len() {
+                let (x0, x1) = scratch.intervals[interval_index];
+                if !active {
+                    clip_x0 = x0;
+                    clip_x1 = x1;
+                    active = true;
+                } else if x0 <= clip_x1 {
+                    clip_x1 = clip_x1.max(x1);
+                } else {
+                    mask_pixels += self.append_interval_runs(
+                        &args,
+                        row,
+                        y,
+                        clip_x0,
+                        clip_x1,
+                        tile_y,
+                        shifted_tile_y,
+                        threshold_u32,
+                        &row_marker,
+                        scratch,
+                    );
+                    clip_x0 = x0;
+                    clip_x1 = x1;
+                }
+            }
+            if active {
+                mask_pixels += self.append_interval_runs(
+                    &args,
+                    row,
+                    y,
+                    clip_x0,
+                    clip_x1,
+                    tile_y,
+                    shifted_tile_y,
+                    threshold_u32,
+                    &row_marker,
+                    scratch,
+                );
+            }
+        }
+        scratch.row_offsets[args.height] = scratch.runs.len();
+        Ok(DualGridRoiThresholdRunBuildReport {
+            mask_pixels,
+            run_count: scratch.runs.len(),
+        })
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn append_interval_runs<R: ByteMaskRoiBounds>(
+        &self,
+        args: &DualGridRoiThresholdRunBuildArgs<'_, R>,
+        row: &[u8],
+        y: usize,
+        x0: usize,
+        x1: usize,
+        tile_y: usize,
+        shifted_tile_y: usize,
+        threshold_u32: u32,
+        row_marker: &RowThresholdRunMarker,
+        scratch: &mut DualGridRoiThresholdRunBuildScratch,
+    ) -> usize {
+        let tile_size = self.config.tile_size;
+        let shift = tile_size / 2;
+        let width = row.len();
+        let tile_cols = width.div_ceil(tile_size);
+        let shifted_tile_cols = (width + shift).div_ceil(tile_size);
+        let mut mask_pixels = 0usize;
+        let mut x = x0;
+        while x < x1 {
+            let cell_x0 = (x / shift) * shift;
+            let cell_x1 = (cell_x0 + shift).min(width).min(x1);
+            let tile_x = (cell_x0 / tile_size).min(tile_cols - 1);
+            let shifted_tile_x = ((cell_x0 + shift) / tile_size).min(shifted_tile_cols - 1);
+            let tile_index = tile_y * tile_cols + tile_x;
+            let shifted_index = shifted_tile_y * shifted_tile_cols + shifted_tile_x;
+            let tile_bg = args.tile_backgrounds[tile_index];
+            let shifted_bg = args.shifted_backgrounds[shifted_index];
+            if args.tile_ranges[tile_index] >= self.config.min_range
+                && args.shifted_ranges[shifted_index] >= self.config.min_range
+                && tile_bg >= threshold_u32
+                && shifted_bg >= threshold_u32
+            {
+                let cutoff = tile_bg
+                    .saturating_sub(threshold_u32)
+                    .min(shifted_bg.saturating_sub(threshold_u32))
+                    .min(255) as u8;
+                if args.tile_mins[tile_index] <= cutoff
+                    && args.shifted_mins[shifted_index] <= cutoff
+                {
+                    let report = row_marker.mark(
+                        RowThresholdRunMarkArgs {
+                            row,
+                            y,
+                            x0: x,
+                            x1: cell_x1,
+                            cutoff,
+                            mask_row: None,
+                        },
+                        &mut scratch.row_marker,
+                        |y, x0, x1| push_or_extend_component_run(&mut scratch.runs, y, x0, x1),
+                    );
+                    mask_pixels = mask_pixels.saturating_add(report.pixel_count);
+                }
+            }
+            x = cell_x1;
+        }
+        mask_pixels
+    }
+}
+
+impl Default for DualGridRoiThresholdRunBuilder {
+    fn default() -> Self {
+        Self::new(DualGridRoiThresholdRunBuildConfig {
+            tile_size: 16,
+            threshold: 0,
+            min_range: 0,
+        })
+    }
+}
+
+impl DualGridEntryRoiThresholdRunBuilder {
+    pub fn new(config: DualGridEntryRoiThresholdRunBuildConfig) -> Self {
+        Self { config }
+    }
+
+    pub fn config(&self) -> DualGridEntryRoiThresholdRunBuildConfig {
+        self.config
+    }
+
+    pub fn apply<Run, Roi>(
+        &self,
+        args: DualGridEntryRoiThresholdRunBuildArgs<'_, Roi>,
+        scratch: &mut DualGridEntryRoiThresholdRunBuildScratch<Run>,
+    ) -> EidosResult<DualGridEntryRoiThresholdRunBuildReport>
+    where
+        Run: ComponentRunSpanFromEntry,
+        Roi: ByteMaskRoiBounds,
+    {
+        let report =
+            DualGridRoiThresholdRunBuilder::new(self.config).apply(args, &mut scratch.threshold)?;
+
+        scratch.runs.clear();
+        scratch.runs.extend(
+            scratch
+                .threshold
+                .runs
+                .iter()
+                .copied()
+                .map(Run::from_component_run_span),
+        );
+        scratch.row_offsets.clear();
+        scratch
+            .row_offsets
+            .extend_from_slice(scratch.threshold.row_offsets.as_slice());
+
+        Ok(report)
+    }
+}
+
+impl Default for DualGridEntryRoiThresholdRunBuilder {
+    fn default() -> Self {
+        Self::new(DualGridEntryRoiThresholdRunBuildConfig {
+            tile_size: 16,
+            threshold: 0,
+            min_range: 0,
+        })
+    }
+}
+
+impl DualGridEntryRoiThresholdRunPublisher {
+    pub fn new(config: DualGridEntryRoiThresholdRunPublishConfig) -> Self {
+        Self { config }
+    }
+
+    pub fn config(&self) -> DualGridEntryRoiThresholdRunPublishConfig {
+        self.config
+    }
+
+    pub fn apply<Run, Roi>(
+        &self,
+        args: DualGridEntryRoiThresholdRunPublishArgs<'_, Run, Roi>,
+        scratch: &mut DualGridEntryRoiThresholdRunPublishScratch<Run>,
+    ) -> EidosResult<DualGridEntryRoiThresholdRunPublishReport>
+    where
+        Run: ComponentRunSpanFromEntry,
+        Roi: ByteMaskRoiBounds,
+    {
+        let report = DualGridEntryRoiThresholdRunBuilder::new(self.config).apply(
+            DualGridEntryRoiThresholdRunBuildArgs {
+                gray: args.gray,
+                rois: args.rois,
+                width: args.width,
+                height: args.height,
+                pad: args.pad,
+                tile_backgrounds: args.tile_backgrounds,
+                tile_ranges: args.tile_ranges,
+                tile_mins: args.tile_mins,
+                shifted_backgrounds: args.shifted_backgrounds,
+                shifted_ranges: args.shifted_ranges,
+                shifted_mins: args.shifted_mins,
+            },
+            &mut scratch.build,
+        )?;
+
+        args.runs.clear();
+        args.runs.extend(scratch.build.runs.drain(..));
+        args.row_offsets.clear();
+        args.row_offsets
+            .extend_from_slice(scratch.build.row_offsets.as_slice());
+
+        Ok(report)
+    }
+}
+
+impl Default for DualGridEntryRoiThresholdRunPublisher {
+    fn default() -> Self {
+        Self::new(DualGridEntryRoiThresholdRunPublishConfig {
+            tile_size: 16,
+            threshold: 0,
+            min_range: 0,
+        })
+    }
+}
+
+impl TraceDualGridRoiThresholdRunPublisher {
+    pub fn new(config: TraceDualGridRoiThresholdRunPublishConfig) -> Self {
+        Self { config }
+    }
+
+    pub fn config(&self) -> TraceDualGridRoiThresholdRunPublishConfig {
+        self.config
+    }
+
+    pub fn apply<Run, Roi>(
+        &self,
+        args: TraceDualGridRoiThresholdRunPublishArgs<'_, Run, Roi>,
+        scratch: &mut TraceDualGridRoiThresholdRunPublishScratch<Run>,
+    ) -> EidosResult<TraceDualGridRoiThresholdRunPublishReport>
+    where
+        Run: ComponentRunSpanFromEntry,
+        Roi: ByteMaskRoiBounds,
+    {
+        DualGridEntryRoiThresholdRunPublisher::new(self.config).apply(args, &mut scratch.publish)
+    }
+}
+
+impl Default for TraceDualGridRoiThresholdRunPublisher {
+    fn default() -> Self {
+        Self::new(TraceDualGridRoiThresholdRunPublishConfig {
+            tile_size: 16,
+            threshold: 0,
+            min_range: 0,
+        })
+    }
+}
+
+impl TraceDualGridRoiThresholdRunPublishCleaner {
+    pub fn new(config: TraceDualGridRoiThresholdRunPublishCleanConfig) -> Self {
+        Self {
+            publisher: TraceDualGridRoiThresholdRunPublisher::new(config),
+        }
+    }
+
+    pub fn config(&self) -> TraceDualGridRoiThresholdRunPublishCleanConfig {
+        self.publisher.config()
+    }
+
+    pub fn apply<Run, Roi>(
+        &self,
+        args: TraceDualGridRoiThresholdRunPublishCleanArgs<'_, Run, Roi>,
+        scratch: &mut TraceDualGridRoiThresholdRunPublishCleanScratch<Run>,
+    ) -> EidosResult<TraceDualGridRoiThresholdRunPublishCleanReport>
+    where
+        Run: ComponentRunSpanFromEntry,
+        Roi: ByteMaskRoiBounds,
+    {
+        self.publisher.apply(args, scratch)
+    }
+}
+
+impl Default for TraceDualGridRoiThresholdRunPublishCleaner {
+    fn default() -> Self {
+        Self::new(TraceDualGridRoiThresholdRunPublishCleanConfig {
+            tile_size: 16,
+            threshold: 0,
+            min_range: 0,
+        })
+    }
+}
+
+fn push_or_extend_component_run(runs: &mut Vec<ComponentRunSpan>, y: usize, x0: usize, x1: usize) {
+    if x0 >= x1 {
+        return;
+    }
+    if let Some(last) = runs.last_mut()
+        && last.y == y as u32
+        && last.end_x as usize >= x0
+    {
+        last.end_x = last.end_x.max(x1 as u32);
+        return;
+    }
+    runs.push(ComponentRunSpan {
+        y: y as u32,
+        start_x: x0 as u32,
+        end_x: x1 as u32,
+        label: runs.len() as u32,
+    });
+}
+
+fn push_pending_component_run(
+    runs: &mut Vec<ComponentRunSpan>,
+    y: usize,
+    x0: usize,
+    x1: usize,
+    merge_gap: usize,
+    pending: &mut Option<(usize, usize)>,
+) {
+    if x0 >= x1 {
+        return;
+    }
+    if let Some((pending_x0, pending_x1)) = pending.as_mut() {
+        if pending_x1.saturating_add(merge_gap) >= x0 {
+            *pending_x1 = (*pending_x1).max(x1);
+            return;
+        }
+        push_or_extend_component_run(runs, y, *pending_x0, *pending_x1);
+    }
+    *pending = Some((x0, x1));
+}
+
+fn flush_pending_component_run(
+    runs: &mut Vec<ComponentRunSpan>,
+    y: usize,
+    pending: &mut Option<(usize, usize)>,
+) {
+    if let Some((x0, x1)) = pending.take() {
+        push_or_extend_component_run(runs, y, x0, x1);
+    }
+}
+
+fn push_component_run_entry<R: ComponentRunSpanFromEntry>(
+    runs: &mut Vec<R>,
+    y: usize,
+    x0: usize,
+    x1: usize,
+) {
+    if x0 >= x1 {
+        return;
+    }
+    runs.push(R::from_component_run_span(ComponentRunSpan {
+        y: y as u32,
+        start_x: x0 as u32,
+        end_x: x1 as u32,
+        label: runs.len() as u32,
+    }));
+}
+
+fn push_pending_component_run_entry<R: ComponentRunSpanFromEntry>(
+    runs: &mut Vec<R>,
+    y: usize,
+    x0: usize,
+    x1: usize,
+    merge_gap: usize,
+    pending: &mut Option<(usize, usize)>,
+) {
+    if x0 >= x1 {
+        return;
+    }
+    if let Some((pending_x0, pending_x1)) = pending.as_mut() {
+        if pending_x1.saturating_add(merge_gap) >= x0 {
+            *pending_x1 = (*pending_x1).max(x1);
+            return;
+        }
+        push_component_run_entry(runs, y, *pending_x0, *pending_x1);
+    }
+    *pending = Some((x0, x1));
+}
+
+fn flush_pending_component_run_entry<R: ComponentRunSpanFromEntry>(
+    runs: &mut Vec<R>,
+    y: usize,
+    pending: &mut Option<(usize, usize)>,
+) {
+    if let Some((x0, x1)) = pending.take() {
+        push_component_run_entry(runs, y, x0, x1);
+    }
+}
+
+fn push_bitmask16_component_runs(
+    runs: &mut Vec<ComponentRunSpan>,
+    y: usize,
+    x0: usize,
+    bits: u16,
+    merge_gap: usize,
+    pending: &mut Option<(usize, usize)>,
+) -> usize {
+    push_bitmask_component_runs(runs, y, x0, u64::from(bits), 16, merge_gap, pending)
+}
+
+fn push_bitmask16_component_run_entries<R: ComponentRunSpanFromEntry>(
+    runs: &mut Vec<R>,
+    y: usize,
+    x0: usize,
+    bits: u16,
+    merge_gap: usize,
+    pending: &mut Option<(usize, usize)>,
+) -> usize {
+    push_bitmask_component_run_entries(runs, y, x0, u64::from(bits), 16, merge_gap, pending)
+}
+
+fn push_bitmask_component_runs(
+    runs: &mut Vec<ComponentRunSpan>,
+    y: usize,
+    x0: usize,
+    bits: u64,
+    bit_count: usize,
+    merge_gap: usize,
+    pending: &mut Option<(usize, usize)>,
+) -> usize {
+    let bit_count = bit_count.min(64);
+    let mut masked = bits & bit_mask_u64(bit_count);
+    let pixel_count = masked.count_ones() as usize;
+    while masked != 0 {
+        let start = masked.trailing_zeros() as usize;
+        let ones = (masked >> start).trailing_ones() as usize;
+        let end = start.saturating_add(ones).min(bit_count);
+        push_pending_component_run(runs, y, x0 + start, x0 + end, merge_gap, pending);
+        masked &= !bit_mask_u64(end);
+    }
+    pixel_count
+}
+
+fn push_bitmask_component_run_entries<R: ComponentRunSpanFromEntry>(
+    runs: &mut Vec<R>,
+    y: usize,
+    x0: usize,
+    bits: u64,
+    bit_count: usize,
+    merge_gap: usize,
+    pending: &mut Option<(usize, usize)>,
+) -> usize {
+    let bit_count = bit_count.min(64);
+    let mut masked = bits & bit_mask_u64(bit_count);
+    let pixel_count = masked.count_ones() as usize;
+    while masked != 0 {
+        let start = masked.trailing_zeros() as usize;
+        let ones = (masked >> start).trailing_ones() as usize;
+        let end = start.saturating_add(ones).min(bit_count);
+        push_pending_component_run_entry(runs, y, x0 + start, x0 + end, merge_gap, pending);
+        masked &= !bit_mask_u64(end);
+    }
+    pixel_count
+}
+
+#[inline(always)]
+fn bit_mask_u64(bit_count: usize) -> u64 {
+    if bit_count >= 64 {
+        u64::MAX
+    } else {
+        (1u64 << bit_count) - 1
+    }
+}
+
+#[allow(unsafe_code)]
+fn read_grouped_active_cell_bits(
+    row: &[u8],
+    cells: &[ThresholdActiveCell],
+    group_len: usize,
+) -> Option<(u64, usize)> {
+    let first = *cells.first()?;
+    let count = group_len.min(cells.len()).min(8);
+    if count < 2 || first.full_cell {
+        return None;
+    }
+    let x0 = usize::from(first.x0);
+    let mut expected_x0 = x0;
+    for cell in cells.iter().copied().take(count) {
+        let cell_x0 = usize::from(cell.x0);
+        let cell_x1 = usize::from(cell.x1);
+        if cell.full_cell || cell_x0 != expected_x0 || cell_x1.saturating_sub(cell_x0) != 8 {
+            return None;
+        }
+        expected_x0 = expected_x0.saturating_add(8);
+    }
+    let bit_count = count * 8;
+    if x0.saturating_add(bit_count) > row.len() {
+        return None;
+    }
+
+    #[cfg(target_arch = "aarch64")]
+    {
+        return Some(unsafe { read_grouped_active_cell_bits_neon(row, x0, &cells[..count]) });
+    }
+
+    #[cfg(not(target_arch = "aarch64"))]
+    {
+        Some(read_grouped_active_cell_bits_scalar(
+            row,
+            x0,
+            &cells[..count],
+        ))
+    }
+}
+
+fn read_grouped_active_cell_bits_scalar(
+    row: &[u8],
+    x0: usize,
+    cells: &[ThresholdActiveCell],
+) -> (u64, usize) {
+    let mut bits = 0u64;
+    for (cell_index, cell) in cells.iter().copied().enumerate() {
+        let base = cell_index * 8;
+        for dx in 0..8 {
+            if row[x0 + base + dx] <= cell.cutoff {
+                bits |= 1u64 << (base + dx);
+            }
+        }
+    }
+    (bits, cells.len() * 8)
+}
+
+fn active_cell_auto_group_max() -> usize {
+    static VALUE: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+    *VALUE.get_or_init(|| {
+        std::env::var("EIDOS_ACTIVE_CELL_AUTO_GROUP_MAX")
+            .ok()
+            .and_then(|value| value.parse::<usize>().ok())
+            .unwrap_or(0)
+            .min(8)
+    })
+}
+
+fn row_threshold_pending_merge_enabled() -> bool {
+    static VALUE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *VALUE.get_or_init(|| env_bool_local_row_threshold("FASTEDGE_DIRECT_ROW_PENDING_MERGE"))
+}
+
+fn row_threshold_group_same_cutoff_enabled() -> bool {
+    static VALUE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *VALUE.get_or_init(|| env_bool_local_row_threshold("FASTEDGE_DIRECT_ROW_GROUP_SAME_CUTOFF"))
+}
+
+fn auto_group_active_cell_count(cells: &[ThresholdActiveCell], max_count: usize) -> usize {
+    let Some(first) = cells.first().copied() else {
+        return 0;
+    };
+    if max_count < 2 || first.full_cell {
+        return 0;
+    }
+    let mut count = 1usize;
+    let mut expected_x0 = usize::from(first.x1);
+    while count < max_count.min(cells.len()) {
+        let cell = cells[count];
+        let cell_x0 = usize::from(cell.x0);
+        let cell_x1 = usize::from(cell.x1);
+        if cell.full_cell || cell_x0 != expected_x0 || cell_x1.saturating_sub(cell_x0) != 8 {
+            break;
+        }
+        count += 1;
+        expected_x0 = cell_x1;
+    }
+    if count >= 2 { count } else { 0 }
+}
+
+#[cfg(target_arch = "aarch64")]
+#[allow(unsafe_code)]
+unsafe fn read_grouped_active_cell_bits_neon(
+    row: &[u8],
+    x0: usize,
+    cells: &[ThresholdActiveCell],
+) -> (u64, usize) {
+    use std::arch::aarch64::*;
+
+    let count = cells.len().min(8);
+    let bit_count = count * 8;
+    let mut bits = 0u64;
+
+    let mut chunk = 0usize;
+    while chunk < count {
+        let remaining = count - chunk;
+        let lane_count = remaining.min(2);
+        let row_offset = x0 + chunk * 8;
+        let values = unsafe { vld1q_u8(row.as_ptr().add(row_offset)) };
+        let cutoff0 = cells[chunk].cutoff;
+        let cutoff1 = if lane_count > 1 {
+            cells[chunk + 1].cutoff
+        } else {
+            0
+        };
+        let cutv = if lane_count > 1 && cutoff0 != cutoff1 {
+            unsafe { vcombine_u8(vdup_n_u8(cutoff0), vdup_n_u8(cutoff1)) }
+        } else {
+            unsafe { vdupq_n_u8(cutoff0) }
+        };
+        let maskv = unsafe { vcleq_u8(values, cutv) };
+        let mut chunk_bits = unsafe { neon_movemask16_u8(maskv) } as u64;
+        if lane_count == 1 {
+            chunk_bits &= 0xff;
+        }
+        bits |= chunk_bits << (chunk * 8);
+        chunk += lane_count;
+    }
+
+    (bits & bit_mask_u64(bit_count), bit_count)
+}
+
+impl Default for RowThresholdRunMarker {
+    fn default() -> Self {
+        Self::new(RowThresholdRunMarkConfig::default())
+    }
+}
+
+impl DualGridThresholdRunBuilder {
+    pub fn new(config: DualGridThresholdRunBuildConfig) -> Self {
+        Self { config }
+    }
+
+    pub fn config(&self) -> DualGridThresholdRunBuildConfig {
+        self.config
+    }
+
+    pub fn apply(
+        &self,
+        args: DualGridThresholdRunBuildArgs<'_>,
+        scratch: &mut DualGridThresholdRunBuildScratch,
+    ) -> EidosResult<DualGridThresholdRunBuildReport> {
+        if args.width > u32::MAX as usize || args.height > u32::MAX as usize {
+            return Err(EidosError::InvalidFrameDescriptor {
+                reason: "dual-grid threshold run builder dimensions exceed run coordinates",
+            });
+        }
+        if self.config.tile_size < 2 {
+            return Err(EidosError::InvalidFrameDescriptor {
+                reason: "dual-grid threshold run builder tile size is smaller than two",
+            });
+        }
+        if args.y_start > args.y_end || args.y_end > args.height {
+            return Err(EidosError::InvalidFrameDescriptor {
+                reason: "dual-grid threshold run builder y range is outside the frame",
+            });
+        }
+        if args.gray.len() < args.width.saturating_mul(args.height) {
+            return Err(EidosError::InvalidFrameDescriptor {
+                reason: "dual-grid threshold run builder gray source is smaller than dimensions",
+            });
+        }
+        let tile_size = self.config.tile_size;
+        let shift = tile_size / 2;
+        let tile_cols = args.width.div_ceil(tile_size);
+        let tile_rows = args.height.div_ceil(tile_size);
+        let shifted_tile_cols = (args.width + shift).div_ceil(tile_size);
+        let shifted_tile_rows = (args.height + shift).div_ceil(tile_size);
+        let cells_x = args.width.div_ceil(shift);
+        let cells_y = args.height.div_ceil(shift);
+        if args.tile_backgrounds.len() < tile_cols.saturating_mul(tile_rows)
+            || args.tile_ranges.len() < tile_cols.saturating_mul(tile_rows)
+            || args.tile_mins.len() < tile_cols.saturating_mul(tile_rows)
+            || args.shifted_backgrounds.len() < shifted_tile_cols.saturating_mul(shifted_tile_rows)
+            || args.shifted_ranges.len() < shifted_tile_cols.saturating_mul(shifted_tile_rows)
+            || args.shifted_mins.len() < shifted_tile_cols.saturating_mul(shifted_tile_rows)
+            || args.cell_mins.len() < cells_x.saturating_mul(cells_y)
+            || args.cell_maxs.len() < cells_x.saturating_mul(cells_y)
+        {
+            return Err(EidosError::InvalidFrameDescriptor {
+                reason: "dual-grid threshold run builder grid arrays are smaller than dimensions",
+            });
+        }
+        if let Some(active_cells) = args.active_cells
+            && active_cells.len() < cells_x.saturating_mul(cells_y)
+        {
+            return Err(EidosError::InvalidFrameDescriptor {
+                reason: "dual-grid threshold run builder active-cell mask is smaller than dimensions",
+            });
+        }
+
+        scratch.runs.clear();
+        scratch
+            .row_offsets
+            .resize(args.y_end.saturating_sub(args.y_start) + 1, 0);
+        let row_marker = RowThresholdRunMarker::new(RowThresholdRunMarkConfig {
+            merge_gap: self.config.merge_gap,
+        });
+        let threshold_u32 = u32::from(self.config.threshold);
+        let mut mask_pixels = 0usize;
+        let mut y0 = args.y_start;
+        while y0 < args.y_end {
+            let y1 = (y0 + shift).min(args.y_end);
+            let tile_y = (y0 / tile_size).min(tile_rows - 1);
+            let shifted_tile_y = ((y0 + shift) / tile_size).min(shifted_tile_rows - 1);
+            let cell_row_base = (y0 / shift) * cells_x;
+            scratch.active_cells.clear();
+
+            let mut x0 = 0usize;
+            let mut cell_index = 0usize;
+            while x0 < args.width {
+                let cell_stat_index = cell_row_base + cell_index;
+                if let Some(active_cells) = args.active_cells
+                    && active_cells[cell_stat_index] == 0
+                {
+                    x0 += shift;
+                    cell_index += 1;
+                    continue;
+                }
+                let tile_x = (x0 / tile_size).min(tile_cols - 1);
+                let shifted_tile_x = ((x0 + shift) / tile_size).min(shifted_tile_cols - 1);
+                let tile_index = tile_y * tile_cols + tile_x;
+                let shifted_index = shifted_tile_y * shifted_tile_cols + shifted_tile_x;
+                let tile_bg = args.tile_backgrounds[tile_index];
+                let shifted_bg = args.shifted_backgrounds[shifted_index];
+                if args.tile_ranges[tile_index] >= self.config.min_range
+                    && args.shifted_ranges[shifted_index] >= self.config.min_range
+                    && tile_bg >= threshold_u32
+                    && shifted_bg >= threshold_u32
+                {
+                    let cutoff = tile_bg
+                        .saturating_sub(threshold_u32)
+                        .min(shifted_bg.saturating_sub(threshold_u32))
+                        .min(255) as u8;
+                    if args.tile_mins[tile_index] <= cutoff
+                        && args.shifted_mins[shifted_index] <= cutoff
+                    {
+                        let cell_min = args.cell_mins[cell_stat_index];
+                        let cell_max = args.cell_maxs[cell_stat_index];
+                        let full_cell = cell_max <= cutoff;
+                        let has_range = full_cell
+                            || self.config.min_mixed_cell_range == 0
+                            || cell_max.saturating_sub(cell_min)
+                                >= self.config.min_mixed_cell_range;
+                        if cell_min <= cutoff
+                            && has_range
+                            && (self.config.min_dark_pixels == 0
+                                || count_rect_threshold_pixels(
+                                    args.gray,
+                                    args.width,
+                                    x0,
+                                    (x0 + shift).min(args.width),
+                                    y0,
+                                    (y0 + shift).min(args.height),
+                                    cutoff,
+                                    self.config.min_dark_pixels,
+                                ))
+                        {
+                            scratch.active_cells.push(ThresholdActiveCell {
+                                index: cell_index as u16,
+                                x0: x0 as u16,
+                                x1: (x0 + shift).min(args.width) as u16,
+                                cutoff,
+                                full_cell,
+                                group_len: 1,
+                            });
+                        }
+                    }
+                }
+                x0 += shift;
+                cell_index += 1;
+            }
+
+            for y in y0..y1 {
+                scratch.row_offsets[y - args.y_start] = scratch.runs.len();
+                let row_base = y * args.width;
+                let row = &args.gray[row_base..row_base + args.width];
+                let row_pending_merge = row_threshold_pending_merge_enabled();
+                let row_group_same_cutoff =
+                    row_pending_merge && row_threshold_group_same_cutoff_enabled();
+                let mut pending = None::<(usize, usize)>;
+                let bit_reader = RowThresholdBitmask16Reader::default();
+                let mut bit_scratch = RowThresholdBitmask16Scratch;
+                let wide_reader = RowThresholdBitmaskWideReader::default();
+                let mut wide_scratch = RowThresholdBitmaskWideScratch::default();
+                let mut cell_pos = 0usize;
+                while cell_pos < scratch.active_cells.len() {
+                    let cell = scratch.active_cells[cell_pos];
+                    let x0 = usize::from(cell.x0);
+                    let x1 = usize::from(cell.x1).min(args.width);
+                    if cell.full_cell {
+                        if row_pending_merge {
+                            push_pending_component_run(
+                                &mut scratch.runs,
+                                y,
+                                x0,
+                                x1,
+                                self.config.merge_gap,
+                                &mut pending,
+                            );
+                        } else {
+                            push_or_extend_component_run(&mut scratch.runs, y, x0, x1);
+                        }
+                        if self.config.count_pixels {
+                            mask_pixels = mask_pixels.saturating_add(x1.saturating_sub(x0));
+                        }
+                        cell_pos += 1;
+                    } else {
+                        if row_group_same_cutoff && x1.saturating_sub(x0) == 16 {
+                            let mut group_count = 1usize;
+                            while group_count < 4
+                                && cell_pos + group_count < scratch.active_cells.len()
+                            {
+                                let next = scratch.active_cells[cell_pos + group_count];
+                                let next_x0 = usize::from(next.x0);
+                                let next_x1 = usize::from(next.x1).min(args.width);
+                                if next.full_cell
+                                    || next.cutoff != cell.cutoff
+                                    || next_x0 != x0.saturating_add(group_count * 16)
+                                    || next_x1.saturating_sub(next_x0) != 16
+                                {
+                                    break;
+                                }
+                                group_count += 1;
+                            }
+                            if group_count > 1 {
+                                let bits_report = wide_reader.read_same_cutoff_u64(
+                                    RowThresholdBitmask64SameCutoffArgs {
+                                        gray: args.gray,
+                                        row_base,
+                                        x0,
+                                        cutoff: cell.cutoff,
+                                        count: group_count,
+                                    },
+                                    &mut wide_scratch,
+                                );
+                                if self.config.count_pixels {
+                                    mask_pixels = mask_pixels
+                                        .saturating_add(usize::from(bits_report.pixel_count));
+                                }
+                                push_bitmask_component_runs(
+                                    &mut scratch.runs,
+                                    y,
+                                    x0,
+                                    bits_report.bits,
+                                    group_count * 16,
+                                    self.config.merge_gap,
+                                    &mut pending,
+                                );
+                                cell_pos += group_count;
+                                continue;
+                            }
+                        }
+                        if x1.saturating_sub(x0) == 16 {
+                            let bitmask_report = bit_reader.read(
+                                RowThresholdBitmask16Args {
+                                    row,
+                                    x0,
+                                    cutoff: cell.cutoff,
+                                },
+                                &mut bit_scratch,
+                            );
+                            if self.config.count_pixels {
+                                mask_pixels = mask_pixels
+                                    .saturating_add(usize::from(bitmask_report.pixel_count));
+                            }
+                            if row_pending_merge {
+                                push_bitmask16_component_runs(
+                                    &mut scratch.runs,
+                                    y,
+                                    x0,
+                                    bitmask_report.bits,
+                                    self.config.merge_gap,
+                                    &mut pending,
+                                );
+                            } else {
+                                let mut cell_pending = None::<(usize, usize)>;
+                                push_bitmask16_component_runs(
+                                    &mut scratch.runs,
+                                    y,
+                                    x0,
+                                    bitmask_report.bits,
+                                    self.config.merge_gap,
+                                    &mut cell_pending,
+                                );
+                                flush_pending_component_run(
+                                    &mut scratch.runs,
+                                    y,
+                                    &mut cell_pending,
+                                );
+                            }
+                            cell_pos += 1;
+                            continue;
+                        }
+                        let report = row_marker.mark(
+                            RowThresholdRunMarkArgs {
+                                row,
+                                y,
+                                x0,
+                                x1,
+                                cutoff: cell.cutoff,
+                                mask_row: None,
+                            },
+                            &mut scratch.row_marker,
+                            |y, x0, x1| {
+                                if row_pending_merge {
+                                    push_pending_component_run(
+                                        &mut scratch.runs,
+                                        y,
+                                        x0,
+                                        x1,
+                                        self.config.merge_gap,
+                                        &mut pending,
+                                    );
+                                } else {
+                                    push_or_extend_component_run(&mut scratch.runs, y, x0, x1);
+                                }
+                            },
+                        );
+                        if self.config.count_pixels {
+                            mask_pixels = mask_pixels.saturating_add(report.pixel_count);
+                        }
+                        cell_pos += 1;
+                    }
+                }
+                if row_pending_merge {
+                    flush_pending_component_run(&mut scratch.runs, y, &mut pending);
+                }
+            }
+            y0 += shift;
+        }
+        scratch.row_offsets[args.y_end - args.y_start] = scratch.runs.len();
+        Ok(DualGridThresholdRunBuildReport {
+            mask_pixels,
+            run_count: scratch.runs.len(),
+        })
+    }
+}
+
+impl Default for DualGridThresholdRunBuilder {
+    fn default() -> Self {
+        Self::new(DualGridThresholdRunBuildConfig {
+            tile_size: 16,
+            threshold: 0,
+            min_range: 0,
+            merge_gap: 0,
+            min_dark_pixels: 0,
+            min_mixed_cell_range: 0,
+            count_pixels: false,
+        })
+    }
+}
+
+impl DualGridEntryThresholdRunBuilder {
+    pub fn new(config: DualGridEntryThresholdRunBuildConfig) -> Self {
+        Self { config }
+    }
+
+    pub fn config(&self) -> DualGridEntryThresholdRunBuildConfig {
+        self.config
+    }
+
+    pub fn apply<R: ComponentRunSpanFromEntry>(
+        &self,
+        args: DualGridEntryThresholdRunBuildArgs<'_>,
+        scratch: &mut DualGridEntryThresholdRunBuildScratch<R>,
+    ) -> EidosResult<DualGridEntryThresholdRunBuildReport> {
+        let report =
+            DualGridThresholdRunBuilder::new(self.config).apply(args, &mut scratch.threshold)?;
+
+        scratch.runs.clear();
+        scratch.runs.extend(
+            scratch
+                .threshold
+                .runs
+                .iter()
+                .copied()
+                .map(R::from_component_run_span),
+        );
+        scratch.row_offsets.clear();
+        scratch
+            .row_offsets
+            .extend_from_slice(scratch.threshold.row_offsets.as_slice());
+        scratch.active_cells.clear();
+        scratch
+            .active_cells
+            .extend_from_slice(scratch.threshold.active_cells.as_slice());
+
+        Ok(report)
+    }
+}
+
+impl Default for DualGridEntryThresholdRunBuilder {
+    fn default() -> Self {
+        Self::new(DualGridEntryThresholdRunBuildConfig {
+            tile_size: 16,
+            threshold: 0,
+            min_range: 0,
+            merge_gap: 0,
+            min_dark_pixels: 0,
+            min_mixed_cell_range: 0,
+            count_pixels: false,
+        })
+    }
+}
+
+impl DualGridEntryThresholdFullLabeler {
+    pub fn new(config: DualGridEntryThresholdFullLabelConfig) -> Self {
+        Self { config }
+    }
+
+    pub fn config(&self) -> DualGridEntryThresholdFullLabelConfig {
+        self.config
+    }
+
+    pub fn apply<R>(
+        &self,
+        mut args: DualGridEntryThresholdFullLabelArgs<'_, R>,
+        scratch: &mut DualGridEntryThresholdFullLabelScratch<R>,
+    ) -> EidosResult<DualGridEntryThresholdFullLabelReport>
+    where
+        R: ComponentRunSpanEntry + ComponentRunSpanFromEntry,
+    {
+        let run_report = DualGridEntryThresholdRunBuilder::new(self.config).apply(
+            DualGridEntryThresholdRunBuildArgs {
+                gray: args.gray,
+                width: args.width,
+                height: args.height,
+                y_start: 0,
+                y_end: args.height,
+                active_cells: args.active_cells,
+                tile_backgrounds: args.tile_backgrounds,
+                tile_ranges: args.tile_ranges,
+                tile_mins: args.tile_mins,
+                shifted_backgrounds: args.shifted_backgrounds,
+                shifted_ranges: args.shifted_ranges,
+                shifted_mins: args.shifted_mins,
+                cell_mins: args.cell_mins,
+                cell_maxs: args.cell_maxs,
+            },
+            &mut scratch.threshold,
+        )?;
+
+        let label_report = ComponentRunEntryFullLabeler::default().apply(
+            ComponentRunEntryFullLabelArgs {
+                runs: scratch.threshold.runs.as_slice(),
+                row_offsets: scratch.threshold.row_offsets.as_slice(),
+                width: args.width,
+                height: args.height,
+            },
+            &mut scratch.label,
+        )?;
+
+        args.runs.clear();
+        args.runs.extend(scratch.label.runs.iter().copied());
+        args.row_offsets.clear();
+        args.row_offsets
+            .extend_from_slice(scratch.label.row_offsets.as_slice());
+        args.parent.clear();
+        args.parent
+            .extend_from_slice(scratch.label.parent.as_slice());
+        if let Some(x0) = args.x0.as_deref_mut() {
+            x0.clear();
+            x0.extend_from_slice(scratch.label.x0.as_slice());
+        }
+        if let Some(y0) = args.y0.as_deref_mut() {
+            y0.clear();
+            y0.extend_from_slice(scratch.label.y0.as_slice());
+        }
+        if let Some(x1) = args.x1.as_deref_mut() {
+            x1.clear();
+            x1.extend_from_slice(scratch.label.x1.as_slice());
+        }
+        if let Some(y1) = args.y1.as_deref_mut() {
+            y1.clear();
+            y1.extend_from_slice(scratch.label.y1.as_slice());
+        }
+        if let Some(pixels) = args.pixels.as_deref_mut() {
+            pixels.clear();
+            pixels.extend_from_slice(scratch.label.pixels.as_slice());
+        }
+
+        Ok(DualGridEntryThresholdFullLabelReport {
+            mask_pixels: run_report.mask_pixels,
+            run_count: run_report.run_count,
+            label_count: label_report.label_count,
+        })
+    }
+}
+
+impl Default for DualGridEntryThresholdFullLabeler {
+    fn default() -> Self {
+        Self::new(DualGridEntryThresholdFullLabelConfig {
+            tile_size: 16,
+            threshold: 0,
+            min_range: 0,
+            merge_gap: 0,
+            min_dark_pixels: 0,
+            min_mixed_cell_range: 0,
+            count_pixels: false,
+        })
+    }
+}
+
+impl TraceDualGridThresholdFullLabeler {
+    pub fn new(config: TraceDualGridThresholdFullLabelConfig) -> Self {
+        Self { config }
+    }
+
+    pub fn config(&self) -> TraceDualGridThresholdFullLabelConfig {
+        self.config
+    }
+
+    pub fn apply<R>(
+        &self,
+        args: TraceDualGridThresholdFullLabelArgs<'_, R>,
+        scratch: &mut TraceDualGridThresholdFullLabelScratch<R>,
+    ) -> EidosResult<TraceDualGridThresholdFullLabelReport>
+    where
+        R: ComponentRunSpanEntry + ComponentRunSpanFromEntry,
+    {
+        DualGridEntryThresholdFullLabeler::new(self.config).apply(
+            DualGridEntryThresholdFullLabelArgs {
+                gray: args.gray,
+                width: args.width,
+                height: args.height,
+                active_cells: args.active_cells,
+                tile_backgrounds: args.tile_backgrounds,
+                tile_ranges: args.tile_ranges,
+                tile_mins: args.tile_mins,
+                shifted_backgrounds: args.shifted_backgrounds,
+                shifted_ranges: args.shifted_ranges,
+                shifted_mins: args.shifted_mins,
+                cell_mins: args.cell_mins,
+                cell_maxs: args.cell_maxs,
+                runs: args.runs,
+                row_offsets: args.row_offsets,
+                parent: args.parent,
+                x0: args.x0,
+                y0: args.y0,
+                x1: args.x1,
+                y1: args.y1,
+                pixels: args.pixels,
+            },
+            &mut scratch.full_label,
+        )
+    }
+}
+
+impl Default for TraceDualGridThresholdFullLabeler {
+    fn default() -> Self {
+        Self::new(TraceDualGridThresholdFullLabelConfig {
+            tile_size: 16,
+            threshold: 0,
+            min_range: 0,
+            merge_gap: 0,
+            min_dark_pixels: 0,
+            min_mixed_cell_range: 0,
+            count_pixels: false,
+        })
+    }
+}
+
+impl TraceDualGridThresholdRunPublisher {
+    pub fn new(config: TraceDualGridThresholdRunPublishConfig) -> Self {
+        Self { config }
+    }
+
+    pub fn config(&self) -> TraceDualGridThresholdRunPublishConfig {
+        self.config
+    }
+
+    pub fn publish<R: ComponentRunSpanFromEntry + Copy>(
+        &self,
+        args: TraceDualGridThresholdRunPublishArgs<'_, R>,
+        scratch: &mut TraceDualGridThresholdRunPublishScratch<R>,
+    ) -> EidosResult<TraceDualGridThresholdRunPublishReport> {
+        let report = DualGridEntryThresholdRunBuilder::new(self.config).apply(
+            DualGridEntryThresholdRunBuildArgs {
+                gray: args.gray,
+                width: args.width,
+                height: args.height,
+                y_start: args.y_start,
+                y_end: args.y_end,
+                active_cells: args.active_cells_source,
+                tile_backgrounds: args.tile_backgrounds,
+                tile_ranges: args.tile_ranges,
+                tile_mins: args.tile_mins,
+                shifted_backgrounds: args.shifted_backgrounds,
+                shifted_ranges: args.shifted_ranges,
+                shifted_mins: args.shifted_mins,
+                cell_mins: args.cell_mins,
+                cell_maxs: args.cell_maxs,
+            },
+            &mut scratch.threshold,
+        )?;
+        args.runs.clear();
+        args.runs.extend(scratch.threshold.runs.iter().copied());
+        args.row_offsets.clear();
+        args.row_offsets
+            .extend_from_slice(scratch.threshold.row_offsets.as_slice());
+        args.active_cells.clear();
+        args.active_cells
+            .extend_from_slice(scratch.threshold.active_cells.as_slice());
+        Ok(report)
+    }
+}
+
+impl Default for TraceDualGridThresholdRunPublisher {
+    fn default() -> Self {
+        Self::new(TraceDualGridThresholdRunPublishConfig {
+            tile_size: 16,
+            threshold: 0,
+            min_range: 0,
+            merge_gap: 0,
+            min_dark_pixels: 0,
+            min_mixed_cell_range: 0,
+            count_pixels: false,
+        })
+    }
+}
+
+impl TraceDualGridThresholdTwoBandRunPublisher {
+    pub fn new(config: TraceDualGridThresholdTwoBandRunPublishConfig) -> Self {
+        Self { config }
+    }
+
+    pub fn config(&self) -> TraceDualGridThresholdTwoBandRunPublishConfig {
+        self.config
+    }
+
+    pub fn publish<R: ComponentRunSpanFromEntry + Copy + Send>(
+        &self,
+        args: TraceDualGridThresholdTwoBandRunPublishArgs<'_, R>,
+        scratch: &mut TraceDualGridThresholdTwoBandRunPublishScratch<R>,
+    ) -> EidosResult<TraceDualGridThresholdTwoBandRunPublishReport> {
+        #[cfg(feature = "rayon")]
+        let (top_report, bottom_report) = rayon::join(
+            || {
+                TraceDualGridThresholdRunPublisher::new(self.config).publish(
+                    TraceDualGridThresholdRunPublishArgs {
+                        gray: args.gray,
+                        width: args.width,
+                        height: args.height,
+                        y_start: 0,
+                        y_end: args.split_y,
+                        active_cells_source: args.active_cells_source,
+                        tile_backgrounds: args.tile_backgrounds,
+                        tile_ranges: args.tile_ranges,
+                        tile_mins: args.tile_mins,
+                        shifted_backgrounds: args.shifted_backgrounds,
+                        shifted_ranges: args.shifted_ranges,
+                        shifted_mins: args.shifted_mins,
+                        cell_mins: args.cell_mins,
+                        cell_maxs: args.cell_maxs,
+                        runs: args.runs,
+                        row_offsets: args.row_offsets,
+                        active_cells: args.active_cells,
+                    },
+                    &mut scratch.top,
+                )
+            },
+            || {
+                TraceDualGridThresholdRunPublisher::new(self.config).publish(
+                    TraceDualGridThresholdRunPublishArgs {
+                        gray: args.gray,
+                        width: args.width,
+                        height: args.height,
+                        y_start: args.split_y,
+                        y_end: args.height,
+                        active_cells_source: args.active_cells_source,
+                        tile_backgrounds: args.tile_backgrounds,
+                        tile_ranges: args.tile_ranges,
+                        tile_mins: args.tile_mins,
+                        shifted_backgrounds: args.shifted_backgrounds,
+                        shifted_ranges: args.shifted_ranges,
+                        shifted_mins: args.shifted_mins,
+                        cell_mins: args.cell_mins,
+                        cell_maxs: args.cell_maxs,
+                        runs: args.spill_runs,
+                        row_offsets: args.spill_row_offsets,
+                        active_cells: args.spill_active_cells,
+                    },
+                    &mut scratch.bottom,
+                )
+            },
+        );
+        #[cfg(not(feature = "rayon"))]
+        let (top_report, bottom_report) = {
+            let top = TraceDualGridThresholdRunPublisher::new(self.config).publish(
+                TraceDualGridThresholdRunPublishArgs {
+                    gray: args.gray,
+                    width: args.width,
+                    height: args.height,
+                    y_start: 0,
+                    y_end: args.split_y,
+                    active_cells_source: args.active_cells_source,
+                    tile_backgrounds: args.tile_backgrounds,
+                    tile_ranges: args.tile_ranges,
+                    tile_mins: args.tile_mins,
+                    shifted_backgrounds: args.shifted_backgrounds,
+                    shifted_ranges: args.shifted_ranges,
+                    shifted_mins: args.shifted_mins,
+                    cell_mins: args.cell_mins,
+                    cell_maxs: args.cell_maxs,
+                    runs: args.runs,
+                    row_offsets: args.row_offsets,
+                    active_cells: args.active_cells,
+                },
+                &mut scratch.top,
+            );
+            let bottom = TraceDualGridThresholdRunPublisher::new(self.config).publish(
+                TraceDualGridThresholdRunPublishArgs {
+                    gray: args.gray,
+                    width: args.width,
+                    height: args.height,
+                    y_start: args.split_y,
+                    y_end: args.height,
+                    active_cells_source: args.active_cells_source,
+                    tile_backgrounds: args.tile_backgrounds,
+                    tile_ranges: args.tile_ranges,
+                    tile_mins: args.tile_mins,
+                    shifted_backgrounds: args.shifted_backgrounds,
+                    shifted_ranges: args.shifted_ranges,
+                    shifted_mins: args.shifted_mins,
+                    cell_mins: args.cell_mins,
+                    cell_maxs: args.cell_maxs,
+                    runs: args.spill_runs,
+                    row_offsets: args.spill_row_offsets,
+                    active_cells: args.spill_active_cells,
+                },
+                &mut scratch.bottom,
+            );
+            (top, bottom)
+        };
+
+        let top_report = top_report?;
+        let bottom_report = bottom_report?;
+        let top_len = args.runs.len();
+        args.runs.append(args.spill_runs);
+        args.row_offsets.resize(args.height + 1, 0);
+        for index in 1..args.spill_row_offsets.len() {
+            args.row_offsets[args.split_y + index] = top_len + args.spill_row_offsets[index];
+        }
+        Ok(TraceDualGridThresholdTwoBandRunPublishReport {
+            mask_pixels: top_report
+                .mask_pixels
+                .saturating_add(bottom_report.mask_pixels),
+            run_count: args.runs.len(),
+        })
+    }
+}
+
+impl Default for TraceDualGridThresholdTwoBandRunPublisher {
+    fn default() -> Self {
+        Self::new(TraceDualGridThresholdTwoBandRunPublishConfig {
+            tile_size: 16,
+            threshold: 0,
+            min_range: 0,
+            merge_gap: 0,
+            min_dark_pixels: 0,
+            min_mixed_cell_range: 0,
+            count_pixels: false,
+        })
+    }
+}
+
+impl TraceDualGridRoiCellThresholdRunPublisher {
+    pub fn new(config: TraceDualGridRoiCellThresholdRunPublishConfig) -> Self {
+        Self { config }
+    }
+
+    pub fn config(&self) -> TraceDualGridRoiCellThresholdRunPublishConfig {
+        self.config
+    }
+
+    pub fn publish<R, Run>(
+        &self,
+        args: TraceDualGridRoiCellThresholdRunPublishArgs<'_, Run, R>,
+        scratch: &mut TraceDualGridRoiCellThresholdRunPublishScratch<Run>,
+    ) -> EidosResult<TraceDualGridRoiCellThresholdRunPublishReport>
+    where
+        R: ByteMaskRoiBounds,
+        Run: ComponentRunSpanFromEntry + Copy,
+    {
+        let report = DualGridEntryRoiCellThresholdRunBuilder::new(self.config).apply(
+            DualGridEntryRoiCellThresholdRunBuildArgs {
+                gray: args.gray,
+                rois: args.rois,
+                width: args.width,
+                height: args.height,
+                pad: args.pad,
+                tile_backgrounds: args.tile_backgrounds,
+                tile_ranges: args.tile_ranges,
+                tile_mins: args.tile_mins,
+                shifted_backgrounds: args.shifted_backgrounds,
+                shifted_ranges: args.shifted_ranges,
+                shifted_mins: args.shifted_mins,
+                cell_mins: args.cell_mins,
+                cell_maxs: args.cell_maxs,
+            },
+            &mut scratch.roi_cell,
+        )?;
+        args.runs.clear();
+        args.runs.extend(scratch.roi_cell.runs.iter().copied());
+        args.row_offsets.clear();
+        args.row_offsets
+            .extend_from_slice(scratch.roi_cell.row_offsets.as_slice());
+        Ok(report)
+    }
+}
+
+impl Default for TraceDualGridRoiCellThresholdRunPublisher {
+    fn default() -> Self {
+        Self::new(TraceDualGridRoiCellThresholdRunPublishConfig {
+            tile_size: 16,
+            threshold: 0,
+            min_range: 0,
+            merge_gap: 0,
+            min_dark_pixels: 0,
+            min_mixed_cell_range: 0,
+            count_pixels: false,
+        })
+    }
+}
+
+impl DualGridEntryThresholdWindowLabeler {
+    pub fn new(config: DualGridEntryThresholdWindowLabelConfig) -> Self {
+        Self { config }
+    }
+
+    pub fn config(&self) -> DualGridEntryThresholdWindowLabelConfig {
+        self.config
+    }
+
+    pub fn apply<R, W>(
+        &self,
+        mut args: DualGridEntryThresholdWindowLabelArgs<'_, R>,
+        scratch: &mut DualGridEntryThresholdWindowLabelScratch<R, W>,
+    ) -> EidosResult<DualGridEntryThresholdWindowLabelReport>
+    where
+        R: ComponentRunSpanMutEntry + ComponentRunSpanFromEntry,
+        W: ComponentRowRunEntry,
+    {
+        let run_report = DualGridEntryThresholdRunBuilder::new(self.config.run).apply(
+            DualGridEntryThresholdRunBuildArgs {
+                gray: args.gray,
+                width: args.width,
+                height: args.height,
+                y_start: args.y_start,
+                y_end: args.y_end,
+                active_cells: args.active_cells,
+                tile_backgrounds: args.tile_backgrounds,
+                tile_ranges: args.tile_ranges,
+                tile_mins: args.tile_mins,
+                shifted_backgrounds: args.shifted_backgrounds,
+                shifted_ranges: args.shifted_ranges,
+                shifted_mins: args.shifted_mins,
+                cell_mins: args.cell_mins,
+                cell_maxs: args.cell_maxs,
+            },
+            &mut scratch.threshold,
+        )?;
+
+        args.runs.clear();
+        args.runs.extend(scratch.threshold.runs.iter().copied());
+        args.row_offsets.clear();
+        args.row_offsets
+            .extend_from_slice(scratch.threshold.row_offsets.as_slice());
+        args.parent.clear();
+        if let Some(x0) = args.x0.as_deref_mut() {
+            x0.clear();
+        }
+        if let Some(y0) = args.y0.as_deref_mut() {
+            y0.clear();
+        }
+        if let Some(x1) = args.x1.as_deref_mut() {
+            x1.clear();
+        }
+        if let Some(y1) = args.y1.as_deref_mut() {
+            y1.clear();
+        }
+        if let Some(pixels) = args.pixels.as_deref_mut() {
+            pixels.clear();
+        }
+        scratch.previous_runs.clear();
+        scratch.current_runs.clear();
+
+        let row_count = args.y_end.saturating_sub(args.y_start);
+        for row_index in 0..row_count {
+            let y = args.y_start.saturating_add(row_index);
+            let row_end = args
+                .row_offsets
+                .get(row_index + 1)
+                .copied()
+                .unwrap_or(args.runs.len())
+                .min(args.runs.len());
+            ComponentRunEntryWindowRowLabeler::new(self.config.label).apply(
+                ComponentRunEntryWindowRowLabelArgs {
+                    runs: &mut args.runs[..row_end],
+                    row_offsets: args.row_offsets.as_slice(),
+                    y,
+                    y_start: args.y_start,
+                    previous_runs: &mut scratch.previous_runs,
+                    current_runs: &mut scratch.current_runs,
+                    parent: args.parent,
+                    x0: args.x0.as_deref_mut(),
+                    y0: args.y0.as_deref_mut(),
+                    x1: args.x1.as_deref_mut(),
+                    y1: args.y1.as_deref_mut(),
+                    pixels: args.pixels.as_deref_mut(),
+                },
+                &mut scratch.label,
+            )?;
+        }
+
+        Ok(DualGridEntryThresholdWindowLabelReport {
+            mask_pixels: run_report.mask_pixels,
+            run_count: run_report.run_count,
+            label_count: args.parent.len(),
+        })
+    }
+}
+
+impl Default for DualGridEntryThresholdWindowLabeler {
+    fn default() -> Self {
+        Self::new(DualGridEntryThresholdWindowLabelConfig::default())
+    }
+}
+
+impl ThresholdActiveCellSelector {
+    pub fn new(config: ThresholdActiveCellSelectConfig) -> Self {
+        Self { config }
+    }
+
+    pub fn config(&self) -> ThresholdActiveCellSelectConfig {
+        self.config
+    }
+
+    pub fn select(
+        &self,
+        args: ThresholdActiveCellSelectArgs<'_>,
+        scratch: &mut ThresholdActiveCellSelectScratch,
+    ) -> EidosResult<ThresholdActiveCellSelectReport> {
+        if self.config.tile_size < 2 {
+            return Err(EidosError::InvalidFrameDescriptor {
+                reason: "threshold active-cell selector tile size is smaller than two",
+            });
+        }
+        let shift = self.config.tile_size / 2;
+        let cells_x = args.width.div_ceil(shift);
+        let cells_y = args.height.div_ceil(shift);
+        if args.width > u16::MAX as usize || cells_x > u16::MAX as usize {
+            return Err(EidosError::InvalidFrameDescriptor {
+                reason: "threshold active-cell selector dimensions exceed packed cell coordinates",
+            });
+        }
+        if args.cell_row >= cells_y {
+            scratch.active_cells.clear();
+            return Ok(ThresholdActiveCellSelectReport::default());
+        }
+
+        let tile_cols = args.width.div_ceil(self.config.tile_size);
+        let tile_rows = args.height.div_ceil(self.config.tile_size);
+        let shifted_tile_cols = (args.width + shift).div_ceil(self.config.tile_size);
+        let shifted_tile_rows = (args.height + shift).div_ceil(self.config.tile_size);
+        let tile_cells = tile_cols.saturating_mul(tile_rows);
+        let shifted_cells = shifted_tile_cols.saturating_mul(shifted_tile_rows);
+        let cell_count = cells_x.saturating_mul(cells_y);
+        if args.tile_backgrounds.len() < tile_cells
+            || args.tile_ranges.len() < tile_cells
+            || args.tile_mins.len() < tile_cells
+            || args.shifted_backgrounds.len() < shifted_cells
+            || args.shifted_ranges.len() < shifted_cells
+            || args.shifted_mins.len() < shifted_cells
+            || args.cell_mins.len() < cell_count
+            || args.cell_maxs.len() < cell_count
+            || args
+                .active_cells
+                .is_some_and(|active| active.len() < cell_count)
+        {
+            return Err(EidosError::InvalidFrameDescriptor {
+                reason: "threshold active-cell selector inputs are smaller than grid dimensions",
+            });
+        }
+
+        scratch.active_cells.clear();
+        let isolated_filter = isolated_mixed_cell_filter_config();
+        let isolated_full_filter = isolated_full_cell_filter_config();
+        let tile_row = (args.cell_row / 2).min(tile_rows.saturating_sub(1));
+        let shifted_tile_row = args
+            .cell_row
+            .div_ceil(2)
+            .min(shifted_tile_rows.saturating_sub(1));
+        let cell_row_base = args.cell_row * cells_x;
+        let mut report = ThresholdActiveCellSelectReport::default();
+        for cell_index in 0..cells_x {
+            if let Some(active) = args.active_cells
+                && active[cell_row_base + cell_index] == 0
+            {
+                continue;
+            }
+            let tile_col = (cell_index / 2).min(tile_cols.saturating_sub(1));
+            let shifted_tile_col = cell_index
+                .div_ceil(2)
+                .min(shifted_tile_cols.saturating_sub(1));
+            let tile_index = tile_row * tile_cols + tile_col;
+            let shifted_index = shifted_tile_row * shifted_tile_cols + shifted_tile_col;
+            let tile_background = args.tile_backgrounds[tile_index];
+            let shifted_background = args.shifted_backgrounds[shifted_index];
+            if args.tile_ranges[tile_index] < self.config.min_range
+                || args.shifted_ranges[shifted_index] < self.config.min_range
+                || tile_background < u32::from(self.config.threshold)
+                || shifted_background < u32::from(self.config.threshold)
+            {
+                continue;
+            }
+
+            let cutoff = tile_background
+                .saturating_sub(u32::from(self.config.threshold))
+                .min(shifted_background.saturating_sub(u32::from(self.config.threshold)))
+                .min(u32::from(u8::MAX)) as u8;
+            if args.tile_mins[tile_index] > cutoff || args.shifted_mins[shifted_index] > cutoff {
+                continue;
+            }
+            let cell_stat_index = cell_row_base + cell_index;
+            let cell_min = args.cell_mins[cell_stat_index];
+            if cell_min > cutoff {
+                continue;
+            }
+            let cell_max = args.cell_maxs[cell_stat_index];
+            let full_cell = cell_max <= cutoff;
+            let cell_range = cell_max.saturating_sub(cell_min);
+            if full_cell {
+                if let Some(filter) = isolated_full_filter
+                    && cell_range < filter.min_range
+                    && !has_mixed_cell_neighbor_support(
+                        filter,
+                        args.cell_mins,
+                        args.cell_maxs,
+                        cells_x,
+                        cells_y,
+                        args.cell_row,
+                        cell_index,
+                    )
+                {
+                    continue;
+                }
+            } else {
+                if cell_range < self.config.min_mixed_cell_range {
+                    continue;
+                }
+                if let Some(filter) = isolated_filter
+                    && cell_range < filter.min_range
+                    && !has_mixed_cell_neighbor_support(
+                        filter,
+                        args.cell_mins,
+                        args.cell_maxs,
+                        cells_x,
+                        cells_y,
+                        args.cell_row,
+                        cell_index,
+                    )
+                {
+                    continue;
+                }
+            }
+
+            let x0 = cell_index * shift;
+            if self.config.pack_full_spans && full_cell {
+                if let Some(last) = scratch.active_cells.last_mut()
+                    && last.full_cell
+                    && usize::from(last.cutoff) == cell_index
+                {
+                    last.cutoff = (cell_index + 1) as u8;
+                    last.x1 = (x0 + shift).min(args.width) as u16;
+                    continue;
+                }
+                scratch.active_cells.push(ThresholdActiveCell {
+                    index: cell_index as u16,
+                    x0: x0 as u16,
+                    x1: (x0 + shift).min(args.width) as u16,
+                    cutoff: (cell_index + 1) as u8,
+                    full_cell: true,
+                    group_len: 1,
+                });
+                report.full_cell_count = report.full_cell_count.saturating_add(1);
+                continue;
+            }
+
+            scratch.active_cells.push(ThresholdActiveCell {
+                index: cell_index as u16,
+                x0: x0 as u16,
+                x1: (x0 + shift).min(args.width) as u16,
+                cutoff,
+                full_cell,
+                group_len: 1,
+            });
+            if full_cell {
+                report.full_cell_count = report.full_cell_count.saturating_add(1);
+            } else {
+                report.partial_cell_count = report.partial_cell_count.saturating_add(1);
+            }
+        }
+        report.active_cell_count = scratch.active_cells.len();
+        Ok(report)
+    }
+}
+
+impl Default for ThresholdActiveCellSelector {
+    fn default() -> Self {
+        Self::new(ThresholdActiveCellSelectConfig {
+            tile_size: 16,
+            threshold: 0,
+            min_range: 0,
+            min_mixed_cell_range: 0,
+            pack_full_spans: false,
+        })
+    }
+}
+
+fn isolated_mixed_cell_filter_config() -> Option<IsolatedMixedCellFilterConfig> {
+    static VALUE: std::sync::OnceLock<Option<IsolatedMixedCellFilterConfig>> =
+        std::sync::OnceLock::new();
+    *VALUE.get_or_init(|| {
+        let min_range = env_u8_local("EIDOS_ISOLATED_MIXED_CELL_MIN_RANGE", 0);
+        if min_range == 0 {
+            return None;
+        }
+        Some(IsolatedMixedCellFilterConfig {
+            min_range,
+            support_range: env_u8_local("EIDOS_ISOLATED_MIXED_CELL_SUPPORT_RANGE", min_range),
+            support_count: env_usize_local("EIDOS_ISOLATED_MIXED_CELL_SUPPORT_COUNT", 1).max(1),
+            radius: env_usize_local("EIDOS_ISOLATED_MIXED_CELL_RADIUS", 1).clamp(1, 2),
+        })
+    })
+}
+
+fn isolated_full_cell_filter_config() -> Option<IsolatedMixedCellFilterConfig> {
+    static VALUE: std::sync::OnceLock<Option<IsolatedMixedCellFilterConfig>> =
+        std::sync::OnceLock::new();
+    *VALUE.get_or_init(|| {
+        let min_range = env_u8_local("EIDOS_ISOLATED_FULL_CELL_MIN_RANGE", 0);
+        if min_range == 0 {
+            return None;
+        }
+        Some(IsolatedMixedCellFilterConfig {
+            min_range,
+            support_range: env_u8_local("EIDOS_ISOLATED_FULL_CELL_SUPPORT_RANGE", min_range),
+            support_count: env_usize_local("EIDOS_ISOLATED_FULL_CELL_SUPPORT_COUNT", 1).max(1),
+            radius: env_usize_local("EIDOS_ISOLATED_FULL_CELL_RADIUS", 1).clamp(1, 2),
+        })
+    })
+}
+
+fn env_u8_local(name: &str, default: u8) -> u8 {
+    std::env::var(name)
+        .ok()
+        .and_then(|value| value.parse::<u8>().ok())
+        .unwrap_or(default)
+}
+
+fn has_mixed_cell_neighbor_support(
+    config: IsolatedMixedCellFilterConfig,
+    cell_mins: &[u8],
+    cell_maxs: &[u8],
+    cells_x: usize,
+    cells_y: usize,
+    cell_row: usize,
+    cell_col: usize,
+) -> bool {
+    let row0 = cell_row.saturating_sub(config.radius);
+    let row1 = cell_row
+        .saturating_add(config.radius)
+        .saturating_add(1)
+        .min(cells_y);
+    let col0 = cell_col.saturating_sub(config.radius);
+    let col1 = cell_col
+        .saturating_add(config.radius)
+        .saturating_add(1)
+        .min(cells_x);
+    let mut support_count = 0usize;
+    for row in row0..row1 {
+        let row_base = row.saturating_mul(cells_x);
+        for col in col0..col1 {
+            if row == cell_row && col == cell_col {
+                continue;
+            }
+            let index = row_base + col;
+            let Some((&cell_min, &cell_max)) = cell_mins.get(index).zip(cell_maxs.get(index))
+            else {
+                continue;
+            };
+            if cell_max.saturating_sub(cell_min) >= config.support_range {
+                support_count += 1;
+                if support_count >= config.support_count {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
+impl ThresholdActiveCellGrouper {
+    pub fn new(config: ThresholdActiveCellGroupConfig) -> Self {
+        Self { config }
+    }
+
+    pub fn config(&self) -> ThresholdActiveCellGroupConfig {
+        self.config
+    }
+
+    pub fn apply(
+        &self,
+        args: ThresholdActiveCellGroupArgs<'_>,
+        _scratch: &mut ThresholdActiveCellGroupScratch,
+    ) -> EidosResult<ThresholdActiveCellGroupReport> {
+        let mut active_index = 0usize;
+        let mut group_count = 0usize;
+        let mut grouped_cell_count = 0usize;
+        while active_index < args.active_cells.len() {
+            let cell = args.active_cells[active_index];
+            let mut group_len = 1usize;
+            if !cell.full_cell {
+                if self.config.quad_partial_cells {
+                    while group_len < self.config.quad_partial_max
+                        && active_index + group_len < args.active_cells.len()
+                    {
+                        let next = args.active_cells[active_index + group_len];
+                        if next.full_cell
+                            || usize::from(next.index)
+                                != usize::from(cell.index).saturating_add(group_len)
+                        {
+                            break;
+                        }
+                        group_len += 1;
+                    }
+                    if group_len < self.config.quad_partial_min {
+                        group_len = 1;
+                    }
+                }
+                if group_len == 1
+                    && self.config.pair_partial_cells
+                    && active_index + 1 < args.active_cells.len()
+                {
+                    let next = args.active_cells[active_index + 1];
+                    if !next.full_cell
+                        && next.index == cell.index.saturating_add(1)
+                        && (self.config.pair_any_partial_cells || next.cutoff == cell.cutoff)
+                    {
+                        group_len = 2;
+                    }
+                }
+            }
+
+            args.active_cells[active_index].group_len = group_len as u8;
+            for offset in 1..group_len {
+                args.active_cells[active_index + offset].group_len = 0;
+            }
+            group_count += 1;
+            grouped_cell_count += group_len;
+            active_index += group_len;
+        }
+
+        Ok(ThresholdActiveCellGroupReport {
+            group_count,
+            grouped_cell_count,
+        })
+    }
+}
+
+impl Default for ThresholdActiveCellGrouper {
+    fn default() -> Self {
+        Self::new(ThresholdActiveCellGroupConfig::default())
+    }
+}
+
+impl ThresholdActiveCellRowRunEmitter {
+    pub fn new(config: ThresholdActiveCellRowRunEmitConfig) -> Self {
+        Self { config }
+    }
+
+    pub fn config(&self) -> ThresholdActiveCellRowRunEmitConfig {
+        self.config
+    }
+
+    pub fn apply(
+        &self,
+        args: ThresholdActiveCellRowRunEmitArgs<'_>,
+        scratch: &mut ThresholdActiveCellRowRunEmitScratch,
+    ) -> EidosResult<ThresholdActiveCellRowRunEmitReport> {
+        scratch.runs.clear();
+        emit_threshold_active_cell_row_runs(
+            self.config,
+            args,
+            &mut scratch.row_marker,
+            &mut scratch.runs,
+        )
+    }
+
+    pub fn apply_into(
+        &self,
+        args: ThresholdActiveCellRowRunEmitArgs<'_>,
+        runs: &mut Vec<ComponentRunSpan>,
+        scratch: &mut ThresholdActiveCellRowRunEmitScratch,
+    ) -> EidosResult<ThresholdActiveCellRowRunEmitReport> {
+        emit_threshold_active_cell_row_runs(self.config, args, &mut scratch.row_marker, runs)
+    }
+}
+
+fn emit_threshold_active_cell_row_runs(
+    config: ThresholdActiveCellRowRunEmitConfig,
+    args: ThresholdActiveCellRowRunEmitArgs<'_>,
+    row_marker_scratch: &mut RowThresholdRunMarkScratch,
+    runs: &mut Vec<ComponentRunSpan>,
+) -> EidosResult<ThresholdActiveCellRowRunEmitReport> {
+    if args.width > u32::MAX as usize || args.y > u32::MAX as usize {
+        return Err(EidosError::InvalidFrameDescriptor {
+            reason: "threshold active-cell row run emitter dimensions exceed run coordinates",
+        });
+    }
+    let row_base = args.y.saturating_mul(args.width);
+    let row_end = row_base.saturating_add(args.width);
+    if args.gray.len() < row_end {
+        return Err(EidosError::InvalidFrameDescriptor {
+            reason: "threshold active-cell row run emitter gray source is smaller than row",
+        });
+    }
+
+    let run_start = runs.len();
+    let row = &args.gray[row_base..row_end];
+    let row_marker = RowThresholdRunMarker::new(RowThresholdRunMarkConfig {
+        merge_gap: config.merge_gap,
+    });
+    let bitmask_reader = RowThresholdBitmask16Reader::default();
+    let mut bitmask_scratch = RowThresholdBitmask16Scratch;
+    let mut report = ThresholdActiveCellRowRunEmitReport::default();
+    let mut pending = None::<(usize, usize)>;
+    let mut cell_pos = 0usize;
+    while cell_pos < args.active_cells.len() {
+        let cell = args.active_cells[cell_pos];
+        let x0 = usize::from(cell.x0).min(args.width);
+        let x1 = usize::from(cell.x1).min(args.width);
+        if x0 >= x1 {
+            cell_pos += 1;
+            continue;
+        }
+        if cell.full_cell {
+            report.full_cell_count = report.full_cell_count.saturating_add(1);
+            push_pending_component_run(runs, args.y, x0, x1, config.merge_gap, &mut pending);
+            cell_pos += 1;
+            continue;
+        }
+        let group_len = usize::from(cell.group_len);
+        if group_len > 1
+            && let Some((bits, bit_count)) =
+                read_grouped_active_cell_bits(row, &args.active_cells[cell_pos..], group_len)
+        {
+            report.partial_cell_count = report.partial_cell_count.saturating_add(group_len);
+            report.pixel_count = report
+                .pixel_count
+                .saturating_add(push_bitmask_component_runs(
+                    runs,
+                    args.y,
+                    x0,
+                    bits,
+                    bit_count,
+                    config.merge_gap,
+                    &mut pending,
+                ));
+            cell_pos += group_len;
+            continue;
+        }
+        let auto_group_len = auto_group_active_cell_count(
+            &args.active_cells[cell_pos..],
+            active_cell_auto_group_max(),
+        );
+        if auto_group_len > 1
+            && let Some((bits, bit_count)) =
+                read_grouped_active_cell_bits(row, &args.active_cells[cell_pos..], auto_group_len)
+        {
+            report.partial_cell_count = report.partial_cell_count.saturating_add(auto_group_len);
+            report.pixel_count = report
+                .pixel_count
+                .saturating_add(push_bitmask_component_runs(
+                    runs,
+                    args.y,
+                    x0,
+                    bits,
+                    bit_count,
+                    config.merge_gap,
+                    &mut pending,
+                ));
+            cell_pos += auto_group_len;
+            continue;
+        }
+        report.partial_cell_count = report.partial_cell_count.saturating_add(1);
+        let span = x1.saturating_sub(x0);
+        if span == 16 && x0.saturating_add(16) <= row.len() {
+            let bitmask_report = bitmask_reader.read(
+                RowThresholdBitmask16Args {
+                    row,
+                    x0,
+                    cutoff: cell.cutoff,
+                },
+                &mut bitmask_scratch,
+            );
+            report.pixel_count = report
+                .pixel_count
+                .saturating_add(push_bitmask16_component_runs(
+                    runs,
+                    args.y,
+                    x0,
+                    bitmask_report.bits,
+                    config.merge_gap,
+                    &mut pending,
+                ));
+            cell_pos += 1;
+            continue;
+        }
+        let mark_report = row_marker.mark(
+            RowThresholdRunMarkArgs {
+                row,
+                y: args.y,
+                x0,
+                x1,
+                cutoff: cell.cutoff,
+                mask_row: None,
+            },
+            row_marker_scratch,
+            |y, start_x, end_x| {
+                push_pending_component_run(runs, y, start_x, end_x, config.merge_gap, &mut pending);
+            },
+        );
+        report.pixel_count = report.pixel_count.saturating_add(mark_report.pixel_count);
+        cell_pos += 1;
+    }
+    flush_pending_component_run(runs, args.y, &mut pending);
+    report.run_count = runs.len().saturating_sub(run_start);
+    Ok(report)
+}
+
+fn emit_threshold_active_cell_row_run_entries<R: ComponentRunSpanFromEntry>(
+    config: ThresholdActiveCellRowRunEmitConfig,
+    args: ThresholdActiveCellRowRunEmitArgs<'_>,
+    row_marker_scratch: &mut RowThresholdRunMarkScratch,
+    runs: &mut Vec<R>,
+) -> EidosResult<ThresholdActiveCellRowRunEmitReport> {
+    if args.width > u32::MAX as usize || args.y > u32::MAX as usize {
+        return Err(EidosError::InvalidFrameDescriptor {
+            reason: "threshold active-cell row run entry emitter dimensions exceed run coordinates",
+        });
+    }
+    let row_base = args.y.saturating_mul(args.width);
+    let row_end = row_base.saturating_add(args.width);
+    if args.gray.len() < row_end {
+        return Err(EidosError::InvalidFrameDescriptor {
+            reason: "threshold active-cell row run entry emitter gray source is smaller than row",
+        });
+    }
+
+    let run_start = runs.len();
+    let row = &args.gray[row_base..row_end];
+    let row_marker = RowThresholdRunMarker::new(RowThresholdRunMarkConfig {
+        merge_gap: config.merge_gap,
+    });
+    let bitmask_reader = RowThresholdBitmask16Reader::default();
+    let mut bitmask_scratch = RowThresholdBitmask16Scratch;
+    let mut report = ThresholdActiveCellRowRunEmitReport::default();
+    let mut pending = None::<(usize, usize)>;
+    let mut cell_pos = 0usize;
+    while cell_pos < args.active_cells.len() {
+        let cell = args.active_cells[cell_pos];
+        let x0 = usize::from(cell.x0).min(args.width);
+        let x1 = usize::from(cell.x1).min(args.width);
+        if x0 >= x1 {
+            cell_pos += 1;
+            continue;
+        }
+        if cell.full_cell {
+            report.full_cell_count = report.full_cell_count.saturating_add(1);
+            push_pending_component_run_entry(runs, args.y, x0, x1, config.merge_gap, &mut pending);
+            cell_pos += 1;
+            continue;
+        }
+        let group_len = usize::from(cell.group_len);
+        if group_len > 1
+            && let Some((bits, bit_count)) =
+                read_grouped_active_cell_bits(row, &args.active_cells[cell_pos..], group_len)
+        {
+            report.partial_cell_count = report.partial_cell_count.saturating_add(group_len);
+            report.pixel_count =
+                report
+                    .pixel_count
+                    .saturating_add(push_bitmask_component_run_entries(
+                        runs,
+                        args.y,
+                        x0,
+                        bits,
+                        bit_count,
+                        config.merge_gap,
+                        &mut pending,
+                    ));
+            cell_pos += group_len;
+            continue;
+        }
+        let auto_group_len = auto_group_active_cell_count(
+            &args.active_cells[cell_pos..],
+            active_cell_auto_group_max(),
+        );
+        if auto_group_len > 1
+            && let Some((bits, bit_count)) =
+                read_grouped_active_cell_bits(row, &args.active_cells[cell_pos..], auto_group_len)
+        {
+            report.partial_cell_count = report.partial_cell_count.saturating_add(auto_group_len);
+            report.pixel_count =
+                report
+                    .pixel_count
+                    .saturating_add(push_bitmask_component_run_entries(
+                        runs,
+                        args.y,
+                        x0,
+                        bits,
+                        bit_count,
+                        config.merge_gap,
+                        &mut pending,
+                    ));
+            cell_pos += auto_group_len;
+            continue;
+        }
+        report.partial_cell_count = report.partial_cell_count.saturating_add(1);
+        let span = x1.saturating_sub(x0);
+        if span == 16 && x0.saturating_add(16) <= row.len() {
+            let bitmask_report = bitmask_reader.read(
+                RowThresholdBitmask16Args {
+                    row,
+                    x0,
+                    cutoff: cell.cutoff,
+                },
+                &mut bitmask_scratch,
+            );
+            report.pixel_count =
+                report
+                    .pixel_count
+                    .saturating_add(push_bitmask16_component_run_entries(
+                        runs,
+                        args.y,
+                        x0,
+                        bitmask_report.bits,
+                        config.merge_gap,
+                        &mut pending,
+                    ));
+            cell_pos += 1;
+            continue;
+        }
+        let mark_report = row_marker.mark(
+            RowThresholdRunMarkArgs {
+                row,
+                y: args.y,
+                x0,
+                x1,
+                cutoff: cell.cutoff,
+                mask_row: None,
+            },
+            row_marker_scratch,
+            |y, start_x, end_x| {
+                push_pending_component_run_entry(
+                    runs,
+                    y,
+                    start_x,
+                    end_x,
+                    config.merge_gap,
+                    &mut pending,
+                );
+            },
+        );
+        report.pixel_count = report.pixel_count.saturating_add(mark_report.pixel_count);
+        cell_pos += 1;
+    }
+    flush_pending_component_run_entry(runs, args.y, &mut pending);
+    report.run_count = runs.len().saturating_sub(run_start);
+    Ok(report)
+}
+
+impl Default for ThresholdActiveCellRowRunEmitter {
+    fn default() -> Self {
+        Self::new(ThresholdActiveCellRowRunEmitConfig::default())
+    }
+}
+
+impl ThresholdActiveCellBandRunBuilder {
+    pub fn new(config: ThresholdActiveCellBandRunBuildConfig) -> Self {
+        Self { config }
+    }
+
+    pub fn config(&self) -> ThresholdActiveCellBandRunBuildConfig {
+        self.config
+    }
+
+    pub fn build(
+        &self,
+        args: ThresholdActiveCellBandRunBuildArgs<'_>,
+        scratch: &mut ThresholdActiveCellBandRunBuildScratch,
+    ) -> EidosResult<ThresholdActiveCellBandRunBuildReport> {
+        if self.config.tile_size < 2 {
+            return Err(EidosError::InvalidFrameDescriptor {
+                reason: "threshold active-cell band run builder tile size is smaller than two",
+            });
+        }
+        if args.y_start > args.y_end || args.y_end > args.height {
+            return Err(EidosError::InvalidFrameDescriptor {
+                reason: "threshold active-cell band run builder row range is outside frame",
+            });
+        }
+        if args.gray.len() < args.width.saturating_mul(args.height) {
+            return Err(EidosError::InvalidFrameDescriptor {
+                reason: "threshold active-cell band run builder gray source is smaller than frame",
+            });
+        }
+
+        scratch.runs.clear();
+        scratch.active_cells.clear();
+        scratch
+            .row_offsets
+            .resize(args.y_end.saturating_sub(args.y_start) + 1, 0);
+        let shift = self.config.tile_size / 2;
+        let selector = ThresholdActiveCellSelector::new(ThresholdActiveCellSelectConfig {
+            tile_size: self.config.tile_size,
+            threshold: self.config.threshold,
+            min_range: self.config.min_range,
+            min_mixed_cell_range: self.config.min_mixed_cell_range,
+            pack_full_spans: self.config.pack_full_spans,
+        });
+        let grouper = ThresholdActiveCellGrouper::new(self.config.group);
+        let row_emitter =
+            ThresholdActiveCellRowRunEmitter::new(ThresholdActiveCellRowRunEmitConfig {
+                merge_gap: self.config.merge_gap,
+            });
+
+        let mut report = ThresholdActiveCellBandRunBuildReport::default();
+        let mut y0 = args.y_start;
+        while y0 < args.y_end {
+            let y1 = y0.saturating_add(shift).min(args.y_end);
+            let cell_row = y0 / shift;
+            let select_report = selector.select(
+                ThresholdActiveCellSelectArgs {
+                    width: args.width,
+                    height: args.height,
+                    cell_row,
+                    active_cells: args.active_cells,
+                    tile_backgrounds: args.tile_backgrounds,
+                    tile_ranges: args.tile_ranges,
+                    tile_mins: args.tile_mins,
+                    shifted_backgrounds: args.shifted_backgrounds,
+                    shifted_ranges: args.shifted_ranges,
+                    shifted_mins: args.shifted_mins,
+                    cell_mins: args.cell_mins,
+                    cell_maxs: args.cell_maxs,
+                },
+                &mut scratch.selector,
+            )?;
+            if self.config.min_dark_pixels > 0 {
+                scratch.selector.active_cells.retain(|cell| {
+                    count_rect_threshold_pixels(
+                        args.gray,
+                        args.width,
+                        usize::from(cell.x0),
+                        usize::from(cell.x1).min(args.width),
+                        y0,
+                        y1,
+                        cell.cutoff,
+                        self.config.min_dark_pixels,
+                    )
+                });
+            }
+            if self.config.group.quad_partial_cells || self.config.group.pair_partial_cells {
+                let _ = grouper.apply(
+                    ThresholdActiveCellGroupArgs {
+                        active_cells: scratch.selector.active_cells.as_mut_slice(),
+                    },
+                    &mut scratch.group,
+                )?;
+            }
+            report.active_cell_count = report
+                .active_cell_count
+                .saturating_add(select_report.active_cell_count);
+            report.full_cell_count = report
+                .full_cell_count
+                .saturating_add(select_report.full_cell_count);
+            report.partial_cell_count = report
+                .partial_cell_count
+                .saturating_add(select_report.partial_cell_count);
+            scratch
+                .active_cells
+                .extend_from_slice(scratch.selector.active_cells.as_slice());
+
+            if scratch.selector.active_cells.is_empty() {
+                for y in y0..y1 {
+                    scratch.row_offsets[y - args.y_start] = scratch.runs.len();
+                    report.row_count = report.row_count.saturating_add(1);
+                }
+                y0 = y1;
+                continue;
+            }
+
+            for y in y0..y1 {
+                scratch.row_offsets[y - args.y_start] = scratch.runs.len();
+                let row_report = row_emitter.apply_into(
+                    ThresholdActiveCellRowRunEmitArgs {
+                        gray: args.gray,
+                        width: args.width,
+                        y,
+                        active_cells: scratch.selector.active_cells.as_slice(),
+                    },
+                    &mut scratch.runs,
+                    &mut scratch.row_emit,
+                )?;
+                report.mask_pixel_count = report
+                    .mask_pixel_count
+                    .saturating_add(row_report.pixel_count);
+                report.row_count = report.row_count.saturating_add(1);
+            }
+
+            y0 = y1;
+        }
+        scratch.row_offsets[args.y_end - args.y_start] = scratch.runs.len();
+        report.pre_filter_run_count = scratch.runs.len();
+        if let Some(filter_config) = run_support_filter_config() {
+            let filter_report = filter_runs_by_vertical_support(
+                filter_config,
+                args.y_start,
+                args.y_end,
+                &mut scratch.runs,
+                &mut scratch.row_offsets,
+                &mut scratch.support_filtered_runs,
+                &mut scratch.support_filtered_row_offsets,
+            );
+            report.support_filter_dropped_runs = filter_report.dropped_runs;
+            report.support_filter_dropped_pixels = filter_report.dropped_pixels;
+        }
+        report.run_count = scratch.runs.len();
+        Ok(report)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct RunSupportFilterConfig {
+    min_len: usize,
+    keep_len: usize,
+    gap: usize,
+    require_both_sides: bool,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct RunSupportFilterReport {
+    dropped_runs: usize,
+    dropped_pixels: usize,
+}
+
+fn run_support_filter_config() -> Option<RunSupportFilterConfig> {
+    if !std::env::var_os("EIDOS_RUN_SUPPORT_FILTER").is_some_and(|value| {
+        let value = value.to_string_lossy();
+        value == "1" || value.eq_ignore_ascii_case("true") || value.eq_ignore_ascii_case("yes")
+    }) {
+        return None;
+    }
+    Some(RunSupportFilterConfig {
+        min_len: env_usize_local("EIDOS_RUN_SUPPORT_MIN_LEN", 3),
+        keep_len: env_usize_local("EIDOS_RUN_SUPPORT_KEEP_LEN", 8),
+        gap: env_usize_local("EIDOS_RUN_SUPPORT_GAP", 1),
+        require_both_sides: std::env::var_os("EIDOS_RUN_SUPPORT_BOTH").is_some_and(|value| {
+            let value = value.to_string_lossy();
+            value == "1" || value.eq_ignore_ascii_case("true") || value.eq_ignore_ascii_case("yes")
+        }),
+    })
+}
+
+fn env_usize_local(name: &str, default: usize) -> usize {
+    std::env::var(name)
+        .ok()
+        .and_then(|value| value.parse::<usize>().ok())
+        .unwrap_or(default)
+}
+
+fn filter_runs_by_vertical_support(
+    config: RunSupportFilterConfig,
+    y_start: usize,
+    y_end: usize,
+    runs: &mut Vec<ComponentRunSpan>,
+    row_offsets: &mut Vec<usize>,
+    filtered_runs: &mut Vec<ComponentRunSpan>,
+    filtered_row_offsets: &mut Vec<usize>,
+) -> RunSupportFilterReport {
+    let row_count = y_end.saturating_sub(y_start);
+    if row_count == 0 || runs.is_empty() {
+        return RunSupportFilterReport::default();
+    }
+    filtered_runs.clear();
+    filtered_row_offsets.clear();
+    filtered_row_offsets.resize(row_count + 1, 0);
+    let original_run_count = runs.len();
+    let mut dropped_pixels = 0usize;
+
+    for row_index in 0..row_count {
+        filtered_row_offsets[row_index] = filtered_runs.len();
+        let row_start = row_offsets
+            .get(row_index)
+            .copied()
+            .unwrap_or(runs.len())
+            .min(runs.len());
+        let row_end = row_offsets
+            .get(row_index + 1)
+            .copied()
+            .unwrap_or(runs.len())
+            .min(runs.len());
+        if row_start >= row_end {
+            continue;
+        }
+        let prev = if row_index == 0 {
+            &[][..]
+        } else {
+            let start = row_offsets
+                .get(row_index - 1)
+                .copied()
+                .unwrap_or(row_start)
+                .min(runs.len());
+            let end = row_offsets
+                .get(row_index)
+                .copied()
+                .unwrap_or(row_start)
+                .min(runs.len());
+            &runs[start..end]
+        };
+        let next = if row_index + 1 >= row_count {
+            &[][..]
+        } else {
+            let start = row_offsets
+                .get(row_index + 1)
+                .copied()
+                .unwrap_or(row_end)
+                .min(runs.len());
+            let end = row_offsets
+                .get(row_index + 2)
+                .copied()
+                .unwrap_or(row_end)
+                .min(runs.len());
+            &runs[start..end]
+        };
+        for run in runs[row_start..row_end].iter().copied() {
+            let len = (run.end_x as usize).saturating_sub(run.start_x as usize);
+            let keep = len >= config.keep_len
+                || (len >= config.min_len && {
+                    let prev_hit = has_supported_neighbor_run(prev, run, config.gap);
+                    let next_hit = has_supported_neighbor_run(next, run, config.gap);
+                    if config.require_both_sides {
+                        prev_hit && next_hit
+                    } else {
+                        prev_hit || next_hit
+                    }
+                });
+            if keep {
+                filtered_runs.push(ComponentRunSpan {
+                    label: filtered_runs.len() as u32,
+                    ..run
+                });
+            } else {
+                dropped_pixels = dropped_pixels
+                    .saturating_add((run.end_x as usize).saturating_sub(run.start_x as usize));
+            }
+        }
+    }
+    filtered_row_offsets[row_count] = filtered_runs.len();
+    if filtered_runs.len() == runs.len() {
+        return RunSupportFilterReport::default();
+    }
+    let dropped_runs = original_run_count.saturating_sub(filtered_runs.len());
+    std::mem::swap(runs, filtered_runs);
+    std::mem::swap(row_offsets, filtered_row_offsets);
+    RunSupportFilterReport {
+        dropped_runs,
+        dropped_pixels,
+    }
+}
+
+fn has_supported_neighbor_run(row: &[ComponentRunSpan], run: ComponentRunSpan, gap: usize) -> bool {
+    let x0 = run.start_x as usize;
+    let x1 = run.end_x as usize;
+    for candidate in row.iter().copied() {
+        let candidate_x0 = candidate.start_x as usize;
+        let candidate_x1 = candidate.end_x as usize;
+        if candidate_x0 > x1.saturating_add(gap) {
+            return false;
+        }
+        if candidate_x1.saturating_add(gap) >= x0 && x1.saturating_add(gap) >= candidate_x0 {
+            return true;
+        }
+    }
+    false
+}
+
+fn append_supported_component_run_entries<R: ComponentRunSpanEntry>(
+    config: RunSupportFilterConfig,
+    prev: &[R],
+    row: &[R],
+    next: &[R],
+    out: &mut Vec<R>,
+) -> RunSupportFilterReport {
+    if row.is_empty() {
+        return RunSupportFilterReport::default();
+    }
+    let mut dropped_runs = 0usize;
+    let mut dropped_pixels = 0usize;
+    for run in row.iter().copied() {
+        let len = run.component_x1().saturating_sub(run.component_x0());
+        let keep = len >= config.keep_len
+            || (len >= config.min_len && {
+                let prev_hit = has_supported_neighbor_entry_run(prev, run, config.gap);
+                let next_hit = has_supported_neighbor_entry_run(next, run, config.gap);
+                if config.require_both_sides {
+                    prev_hit && next_hit
+                } else {
+                    prev_hit || next_hit
+                }
+            });
+        if keep {
+            out.push(run);
+        } else {
+            dropped_runs = dropped_runs.saturating_add(1);
+            dropped_pixels = dropped_pixels.saturating_add(len);
+        }
+    }
+    RunSupportFilterReport {
+        dropped_runs,
+        dropped_pixels,
+    }
+}
+
+fn has_supported_neighbor_entry_run<R: ComponentRunSpanEntry>(
+    row: &[R],
+    run: R,
+    gap: usize,
+) -> bool {
+    let x0 = run.component_x0();
+    let x1 = run.component_x1();
+    for candidate in row.iter().copied() {
+        let candidate_x0 = candidate.component_x0();
+        let candidate_x1 = candidate.component_x1();
+        if candidate_x0 > x1.saturating_add(gap) {
+            return false;
+        }
+        if candidate_x1.saturating_add(gap) >= x0 && x1.saturating_add(gap) >= candidate_x0 {
+            return true;
+        }
+    }
+    false
+}
+
+impl Default for ThresholdActiveCellBandRunBuilder {
+    fn default() -> Self {
+        Self::new(ThresholdActiveCellBandRunBuildConfig {
+            tile_size: 16,
+            threshold: 0,
+            min_range: 0,
+            min_mixed_cell_range: 0,
+            min_dark_pixels: 0,
+            pack_full_spans: false,
+            merge_gap: 0,
+            group: ThresholdActiveCellGroupConfig::default(),
+        })
+    }
+}
+
+impl ThresholdActiveCellBandEntryRunBuilder {
+    pub fn new(config: ThresholdActiveCellBandEntryRunBuildConfig) -> Self {
+        Self { config }
+    }
+
+    pub fn config(&self) -> ThresholdActiveCellBandEntryRunBuildConfig {
+        self.config
+    }
+
+    pub fn build<R: ComponentRunSpanFromEntry>(
+        &self,
+        args: ThresholdActiveCellBandEntryRunBuildArgs<'_>,
+        scratch: &mut ThresholdActiveCellBandEntryRunBuildScratch<R>,
+    ) -> EidosResult<ThresholdActiveCellBandEntryRunBuildReport> {
+        let report =
+            ThresholdActiveCellBandRunBuilder::new(self.config).build(args, &mut scratch.band)?;
+        scratch.runs.clear();
+        scratch.runs.extend(
+            scratch
+                .band
+                .runs
+                .iter()
+                .copied()
+                .map(R::from_component_run_span),
+        );
+        scratch.row_offsets.clear();
+        scratch
+            .row_offsets
+            .extend_from_slice(scratch.band.row_offsets.as_slice());
+        scratch.active_cells.clear();
+        scratch
+            .active_cells
+            .extend_from_slice(scratch.band.active_cells.as_slice());
+        Ok(report)
+    }
+}
+
+impl Default for ThresholdActiveCellBandEntryRunBuilder {
+    fn default() -> Self {
+        Self::new(ThresholdActiveCellBandEntryRunBuildConfig {
+            tile_size: 16,
+            threshold: 0,
+            min_range: 0,
+            min_mixed_cell_range: 0,
+            min_dark_pixels: 0,
+            pack_full_spans: false,
+            merge_gap: 0,
+            group: ThresholdActiveCellGroupConfig::default(),
+        })
+    }
+}
+
+impl ThresholdActiveCellBandEntryRunLabeler {
+    pub fn new(config: ThresholdActiveCellBandEntryRunLabelConfig) -> Self {
+        Self { config }
+    }
+
+    pub fn config(&self) -> ThresholdActiveCellBandEntryRunLabelConfig {
+        self.config
+    }
+
+    pub fn build_label<R, W>(
+        &self,
+        mut args: ThresholdActiveCellBandEntryRunLabelArgs<'_, R>,
+        scratch: &mut ThresholdActiveCellBandEntryRunLabelScratch<R, W>,
+    ) -> EidosResult<ThresholdActiveCellBandEntryRunLabelReport>
+    where
+        R: ComponentRunSpanMutEntry + ComponentRunSpanFromEntry,
+        W: ComponentRowRunEntry,
+    {
+        if threshold_active_cell_stream_label_rows_enabled()
+            && self.config.strategy == ThresholdActiveCellBandEntryRunLabelStrategy::InPlace
+            && (run_support_filter_config().is_none()
+                || threshold_active_cell_stream_support_filter_enabled())
+        {
+            return self.build_label_streaming(args, scratch);
+        }
+
+        let run_report = ThresholdActiveCellBandRunBuilder::new(self.config.run).build(
+            ThresholdActiveCellBandEntryRunBuildArgs {
+                gray: args.gray,
+                width: args.width,
+                height: args.height,
+                y_start: args.y_start,
+                y_end: args.y_end,
+                active_cells: args.active_cells,
+                tile_backgrounds: args.tile_backgrounds,
+                tile_ranges: args.tile_ranges,
+                tile_mins: args.tile_mins,
+                shifted_backgrounds: args.shifted_backgrounds,
+                shifted_ranges: args.shifted_ranges,
+                shifted_mins: args.shifted_mins,
+                cell_mins: args.cell_mins,
+                cell_maxs: args.cell_maxs,
+            },
+            &mut scratch.run.band,
+        )?;
+
+        args.runs.clear();
+        args.runs.extend(
+            scratch
+                .run
+                .band
+                .runs
+                .iter()
+                .copied()
+                .map(R::from_component_run_span),
+        );
+        args.row_offsets.clear();
+        args.row_offsets
+            .extend_from_slice(scratch.run.band.row_offsets.as_slice());
+        if let Some(active_cells_out) = args.active_cells_out.as_deref_mut() {
+            active_cells_out.clear();
+            active_cells_out.extend_from_slice(scratch.run.band.active_cells.as_slice());
+        }
+
+        args.parent.clear();
+        if let Some(x0) = args.x0.as_deref_mut() {
+            x0.clear();
+        }
+        if let Some(y0) = args.y0.as_deref_mut() {
+            y0.clear();
+        }
+        if let Some(x1) = args.x1.as_deref_mut() {
+            x1.clear();
+        }
+        if let Some(y1) = args.y1.as_deref_mut() {
+            y1.clear();
+        }
+        if let Some(pixels) = args.pixels.as_deref_mut() {
+            pixels.clear();
+        }
+
+        scratch.previous_runs.clear();
+        scratch.current_runs.clear();
+
+        let row_count = args.y_end.saturating_sub(args.y_start);
+        for row_index in 0..row_count {
+            let y = args.y_start.saturating_add(row_index);
+            let row_end = args
+                .row_offsets
+                .get(row_index + 1)
+                .copied()
+                .unwrap_or(args.runs.len())
+                .min(args.runs.len());
+            let row_start = args
+                .row_offsets
+                .get(row_index)
+                .copied()
+                .unwrap_or(row_end)
+                .min(args.runs.len());
+            let (prev_row_start, prev_row_end) = if row_index == 0 {
+                (row_start, row_start)
+            } else {
+                (
+                    args.row_offsets
+                        .get(row_index - 1)
+                        .copied()
+                        .unwrap_or(row_start)
+                        .min(args.runs.len()),
+                    row_start,
+                )
+            };
+            if row_start == row_end && prev_row_start == prev_row_end {
+                continue;
+            }
+            let runs_through_current_row = &mut args.runs[..row_end];
+            match self.config.strategy {
+                ThresholdActiveCellBandEntryRunLabelStrategy::Window => {
+                    ComponentRunEntryWindowRowLabeler::new(self.config.label).apply(
+                        ComponentRunEntryWindowRowLabelArgs {
+                            runs: runs_through_current_row,
+                            row_offsets: args.row_offsets.as_slice(),
+                            y,
+                            y_start: args.y_start,
+                            previous_runs: &mut scratch.previous_runs,
+                            current_runs: &mut scratch.current_runs,
+                            parent: args.parent,
+                            x0: args.x0.as_deref_mut(),
+                            y0: args.y0.as_deref_mut(),
+                            x1: args.x1.as_deref_mut(),
+                            y1: args.y1.as_deref_mut(),
+                            pixels: args.pixels.as_deref_mut(),
+                        },
+                        &mut scratch.window_label,
+                    )?;
+                }
+                ThresholdActiveCellBandEntryRunLabelStrategy::InPlace => {
+                    ComponentRunEntryInPlaceRowLabeler::new(self.config.label).apply(
+                        ComponentRunEntryInPlaceRowLabelArgs {
+                            runs: runs_through_current_row,
+                            row_offsets: args.row_offsets.as_slice(),
+                            y,
+                            y_start: args.y_start,
+                            parent: args.parent,
+                            x0: args.x0.as_deref_mut(),
+                            y0: args.y0.as_deref_mut(),
+                            x1: args.x1.as_deref_mut(),
+                            y1: args.y1.as_deref_mut(),
+                            pixels: args.pixels.as_deref_mut(),
+                        },
+                        &mut scratch.in_place_label,
+                    )?;
+                }
+            }
+        }
+
+        Ok(ThresholdActiveCellBandEntryRunLabelReport {
+            mask_pixels: run_report.mask_pixel_count,
+            run_count: args.runs.len(),
+            pre_filter_run_count: run_report.pre_filter_run_count,
+            support_filter_dropped_runs: run_report.support_filter_dropped_runs,
+            support_filter_dropped_pixels: run_report.support_filter_dropped_pixels,
+            row_count: run_report.row_count,
+            active_cell_count: run_report.active_cell_count,
+            label_count: args.parent.len(),
+        })
+    }
+
+    fn build_label_streaming<R, W>(
+        &self,
+        mut args: ThresholdActiveCellBandEntryRunLabelArgs<'_, R>,
+        scratch: &mut ThresholdActiveCellBandEntryRunLabelScratch<R, W>,
+    ) -> EidosResult<ThresholdActiveCellBandEntryRunLabelReport>
+    where
+        R: ComponentRunSpanMutEntry + ComponentRunSpanFromEntry,
+        W: ComponentRowRunEntry,
+    {
+        let run_config = self.config.run;
+        if run_config.tile_size < 2 {
+            return Err(EidosError::InvalidFrameDescriptor {
+                reason: "threshold active-cell streaming labeler tile size is smaller than two",
+            });
+        }
+        if args.y_start > args.y_end || args.y_end > args.height {
+            return Err(EidosError::InvalidFrameDescriptor {
+                reason: "threshold active-cell streaming labeler row range is outside frame",
+            });
+        }
+        if args.gray.len() < args.width.saturating_mul(args.height) {
+            return Err(EidosError::InvalidFrameDescriptor {
+                reason: "threshold active-cell streaming labeler gray source is smaller than frame",
+            });
+        }
+
+        args.runs.clear();
+        args.row_offsets
+            .resize(args.y_end.saturating_sub(args.y_start) + 1, 0);
+        args.parent.clear();
+        if let Some(active_cells_out) = args.active_cells_out.as_deref_mut() {
+            active_cells_out.clear();
+        }
+        if let Some(x0) = args.x0.as_deref_mut() {
+            x0.clear();
+        }
+        if let Some(y0) = args.y0.as_deref_mut() {
+            y0.clear();
+        }
+        if let Some(x1) = args.x1.as_deref_mut() {
+            x1.clear();
+        }
+        if let Some(y1) = args.y1.as_deref_mut() {
+            y1.clear();
+        }
+        if let Some(pixels) = args.pixels.as_deref_mut() {
+            pixels.clear();
+        }
+
+        let selector = ThresholdActiveCellSelector::new(ThresholdActiveCellSelectConfig {
+            tile_size: run_config.tile_size,
+            threshold: run_config.threshold,
+            min_range: run_config.min_range,
+            min_mixed_cell_range: run_config.min_mixed_cell_range,
+            pack_full_spans: run_config.pack_full_spans,
+        });
+        let grouper = ThresholdActiveCellGrouper::new(run_config.group);
+        let row_emit_config = ThresholdActiveCellRowRunEmitConfig {
+            merge_gap: run_config.merge_gap,
+        };
+        let row_labeler = ComponentRunEntryInPlaceRowLabeler::new(self.config.label);
+        let stream_support_filter = threshold_active_cell_stream_support_filter_enabled()
+            .then(run_support_filter_config)
+            .flatten();
+        if stream_support_filter.is_some() {
+            scratch.stream_support_prev_prev_runs.clear();
+            scratch.stream_support_prev_runs.clear();
+            scratch.stream_support_curr_runs.clear();
+        }
+
+        let shift = run_config.tile_size / 2;
+        let mut report = ThresholdActiveCellBandEntryRunLabelReport::default();
+        let mut y0 = args.y_start;
+        while y0 < args.y_end {
+            let y1 = y0.saturating_add(shift).min(args.y_end);
+            let cell_row = y0 / shift;
+            let select_report = selector.select(
+                ThresholdActiveCellSelectArgs {
+                    width: args.width,
+                    height: args.height,
+                    cell_row,
+                    active_cells: args.active_cells,
+                    tile_backgrounds: args.tile_backgrounds,
+                    tile_ranges: args.tile_ranges,
+                    tile_mins: args.tile_mins,
+                    shifted_backgrounds: args.shifted_backgrounds,
+                    shifted_ranges: args.shifted_ranges,
+                    shifted_mins: args.shifted_mins,
+                    cell_mins: args.cell_mins,
+                    cell_maxs: args.cell_maxs,
+                },
+                &mut scratch.run.band.selector,
+            )?;
+            if run_config.min_dark_pixels > 0 {
+                scratch.run.band.selector.active_cells.retain(|cell| {
+                    count_rect_threshold_pixels(
+                        args.gray,
+                        args.width,
+                        usize::from(cell.x0),
+                        usize::from(cell.x1).min(args.width),
+                        y0,
+                        y1,
+                        cell.cutoff,
+                        run_config.min_dark_pixels,
+                    )
+                });
+            }
+            if run_config.group.quad_partial_cells || run_config.group.pair_partial_cells {
+                let _ = grouper.apply(
+                    ThresholdActiveCellGroupArgs {
+                        active_cells: scratch.run.band.selector.active_cells.as_mut_slice(),
+                    },
+                    &mut scratch.run.band.group,
+                )?;
+            }
+
+            report.active_cell_count = report
+                .active_cell_count
+                .saturating_add(select_report.active_cell_count);
+            if let Some(active_cells_out) = args.active_cells_out.as_deref_mut() {
+                active_cells_out
+                    .extend_from_slice(scratch.run.band.selector.active_cells.as_slice());
+            }
+
+            for y in y0..y1 {
+                let row_index = y.saturating_sub(args.y_start);
+                if let Some(filter_config) = stream_support_filter {
+                    scratch.stream_support_curr_runs.clear();
+                    if !scratch.run.band.selector.active_cells.is_empty() {
+                        let row_report = emit_threshold_active_cell_row_run_entries(
+                            row_emit_config,
+                            ThresholdActiveCellRowRunEmitArgs {
+                                gray: args.gray,
+                                width: args.width,
+                                y,
+                                active_cells: scratch.run.band.selector.active_cells.as_slice(),
+                            },
+                            &mut scratch.run.band.row_emit.row_marker,
+                            &mut scratch.stream_support_curr_runs,
+                        )?;
+                        report.mask_pixels =
+                            report.mask_pixels.saturating_add(row_report.pixel_count);
+                        report.pre_filter_run_count = report
+                            .pre_filter_run_count
+                            .saturating_add(row_report.run_count);
+                    }
+                    if y > args.y_start {
+                        let prev_y = y - 1;
+                        let prev_row_index = prev_y.saturating_sub(args.y_start);
+                        args.row_offsets[prev_row_index] = args.runs.len();
+                        let before = args.runs.len();
+                        let support_report = append_supported_component_run_entries(
+                            filter_config,
+                            scratch.stream_support_prev_prev_runs.as_slice(),
+                            scratch.stream_support_prev_runs.as_slice(),
+                            scratch.stream_support_curr_runs.as_slice(),
+                            args.runs,
+                        );
+                        report.support_filter_dropped_runs = report
+                            .support_filter_dropped_runs
+                            .saturating_add(support_report.dropped_runs);
+                        report.support_filter_dropped_pixels = report
+                            .support_filter_dropped_pixels
+                            .saturating_add(support_report.dropped_pixels);
+                        args.row_offsets[prev_row_index + 1] = args.runs.len();
+                        if before < args.runs.len() {
+                            row_labeler.apply(
+                                ComponentRunEntryInPlaceRowLabelArgs {
+                                    runs: args.runs.as_mut_slice(),
+                                    row_offsets: args.row_offsets.as_slice(),
+                                    y: prev_y,
+                                    y_start: args.y_start,
+                                    parent: args.parent,
+                                    x0: args.x0.as_deref_mut(),
+                                    y0: args.y0.as_deref_mut(),
+                                    x1: args.x1.as_deref_mut(),
+                                    y1: args.y1.as_deref_mut(),
+                                    pixels: args.pixels.as_deref_mut(),
+                                },
+                                &mut scratch.in_place_label,
+                            )?;
+                        }
+                    }
+                    scratch.stream_support_prev_prev_runs.clear();
+                    std::mem::swap(
+                        &mut scratch.stream_support_prev_prev_runs,
+                        &mut scratch.stream_support_prev_runs,
+                    );
+                    std::mem::swap(
+                        &mut scratch.stream_support_prev_runs,
+                        &mut scratch.stream_support_curr_runs,
+                    );
+                    report.row_count = report.row_count.saturating_add(1);
+                } else {
+                    args.row_offsets[row_index] = args.runs.len();
+                    if !scratch.run.band.selector.active_cells.is_empty() {
+                        let row_report = emit_threshold_active_cell_row_run_entries(
+                            row_emit_config,
+                            ThresholdActiveCellRowRunEmitArgs {
+                                gray: args.gray,
+                                width: args.width,
+                                y,
+                                active_cells: scratch.run.band.selector.active_cells.as_slice(),
+                            },
+                            &mut scratch.run.band.row_emit.row_marker,
+                            &mut args.runs,
+                        )?;
+                        report.mask_pixels =
+                            report.mask_pixels.saturating_add(row_report.pixel_count);
+                        report.pre_filter_run_count = report
+                            .pre_filter_run_count
+                            .saturating_add(row_report.run_count);
+                    }
+                    args.row_offsets[row_index + 1] = args.runs.len();
+                    report.row_count = report.row_count.saturating_add(1);
+                    let row_end = args.runs.len();
+                    let row_start = args.row_offsets[row_index].min(row_end);
+                    if row_start < row_end {
+                        row_labeler.apply(
+                            ComponentRunEntryInPlaceRowLabelArgs {
+                                runs: args.runs.as_mut_slice(),
+                                row_offsets: args.row_offsets.as_slice(),
+                                y,
+                                y_start: args.y_start,
+                                parent: args.parent,
+                                x0: args.x0.as_deref_mut(),
+                                y0: args.y0.as_deref_mut(),
+                                x1: args.x1.as_deref_mut(),
+                                y1: args.y1.as_deref_mut(),
+                                pixels: args.pixels.as_deref_mut(),
+                            },
+                            &mut scratch.in_place_label,
+                        )?;
+                    }
+                }
+            }
+            y0 = y1;
+        }
+        if let Some(filter_config) = stream_support_filter {
+            let row_count = args.y_end.saturating_sub(args.y_start);
+            if row_count > 0 {
+                let prev_y = args.y_end - 1;
+                let prev_row_index = row_count - 1;
+                args.row_offsets[prev_row_index] = args.runs.len();
+                let before = args.runs.len();
+                let support_report = append_supported_component_run_entries(
+                    filter_config,
+                    scratch.stream_support_prev_prev_runs.as_slice(),
+                    scratch.stream_support_prev_runs.as_slice(),
+                    &[],
+                    args.runs,
+                );
+                report.support_filter_dropped_runs = report
+                    .support_filter_dropped_runs
+                    .saturating_add(support_report.dropped_runs);
+                report.support_filter_dropped_pixels = report
+                    .support_filter_dropped_pixels
+                    .saturating_add(support_report.dropped_pixels);
+                args.row_offsets[prev_row_index + 1] = args.runs.len();
+                if before < args.runs.len() {
+                    row_labeler.apply(
+                        ComponentRunEntryInPlaceRowLabelArgs {
+                            runs: args.runs.as_mut_slice(),
+                            row_offsets: args.row_offsets.as_slice(),
+                            y: prev_y,
+                            y_start: args.y_start,
+                            parent: args.parent,
+                            x0: args.x0.as_deref_mut(),
+                            y0: args.y0.as_deref_mut(),
+                            x1: args.x1.as_deref_mut(),
+                            y1: args.y1.as_deref_mut(),
+                            pixels: args.pixels.as_deref_mut(),
+                        },
+                        &mut scratch.in_place_label,
+                    )?;
+                }
+            }
+        }
+        args.row_offsets[args.y_end - args.y_start] = args.runs.len();
+        report.run_count = args.runs.len();
+        report.label_count = args.parent.len();
+        Ok(report)
+    }
+}
+
+fn threshold_active_cell_stream_label_rows_enabled() -> bool {
+    env_bool_local_row_threshold("FASTEDGE_DIRECT_STREAM_LABEL_ROWS")
+}
+
+fn threshold_active_cell_stream_support_filter_enabled() -> bool {
+    env_bool_local_row_threshold("FASTEDGE_DIRECT_STREAM_SUPPORT_FILTER")
+}
+
+fn env_bool_local_row_threshold(name: &str) -> bool {
+    std::env::var_os(name).is_some_and(|value| {
+        let value = value.to_string_lossy();
+        value == "1" || value.eq_ignore_ascii_case("true") || value.eq_ignore_ascii_case("yes")
+    })
+}
+
+impl Default for ThresholdActiveCellBandEntryRunLabeler {
+    fn default() -> Self {
+        Self::new(ThresholdActiveCellBandEntryRunLabelConfig::default())
+    }
+}
+
+impl DualGridRoiCellThresholdRunBuilder {
+    pub fn new(config: DualGridRoiCellThresholdRunBuildConfig) -> Self {
+        Self { config }
+    }
+
+    pub fn config(&self) -> DualGridRoiCellThresholdRunBuildConfig {
+        self.config
+    }
+
+    pub fn apply<R: ByteMaskRoiBounds>(
+        &self,
+        args: DualGridRoiCellThresholdRunBuildArgs<'_, R>,
+        scratch: &mut DualGridRoiCellThresholdRunBuildScratch,
+    ) -> EidosResult<DualGridRoiCellThresholdRunBuildReport> {
+        if self.config.tile_size < 2 {
+            return Err(EidosError::InvalidFrameDescriptor {
+                reason: "dual-grid ROI cell threshold run builder tile size is smaller than two",
+            });
+        }
+        if args.width > u32::MAX as usize || args.height > u32::MAX as usize {
+            return Err(EidosError::InvalidFrameDescriptor {
+                reason: "dual-grid ROI cell threshold run builder dimensions exceed run coordinates",
+            });
+        }
+        let shift = self.config.tile_size / 2;
+        let cells_x = args.width.div_ceil(shift);
+        let cells_y = args.height.div_ceil(shift);
+        scratch
+            .active_cells
+            .resize(cells_x.saturating_mul(cells_y), 0);
+        scratch.active_cells.fill(0);
+
+        for roi in args.rois.iter() {
+            let x0 = roi.x0().saturating_sub(args.pad).min(args.width);
+            let x1 = roi.x1().saturating_add(args.pad).min(args.width);
+            let y0 = roi.y0().saturating_sub(args.pad).min(args.height);
+            let y1 = roi.y1().saturating_add(args.pad).min(args.height);
+            if x0 >= x1 || y0 >= y1 {
+                continue;
+            }
+            let cell_x0 = (x0 / shift).min(cells_x);
+            let cell_x1 = x1.saturating_add(shift - 1).div_ceil(shift).min(cells_x);
+            let cell_y0 = (y0 / shift).min(cells_y);
+            let cell_y1 = y1.saturating_add(shift - 1).div_ceil(shift).min(cells_y);
+            if cell_x0 >= cell_x1 || cell_y0 >= cell_y1 {
+                continue;
+            }
+            for cell_y in cell_y0..cell_y1 {
+                let row = cell_y * cells_x;
+                scratch.active_cells[row + cell_x0..row + cell_x1].fill(1);
+            }
+        }
+
+        let builder = DualGridThresholdRunBuilder::new(DualGridThresholdRunBuildConfig {
+            tile_size: self.config.tile_size,
+            threshold: self.config.threshold,
+            min_range: self.config.min_range,
+            merge_gap: self.config.merge_gap,
+            min_dark_pixels: self.config.min_dark_pixels,
+            min_mixed_cell_range: self.config.min_mixed_cell_range,
+            count_pixels: self.config.count_pixels,
+        });
+        let report = builder.apply(
+            DualGridThresholdRunBuildArgs {
+                gray: args.gray,
+                width: args.width,
+                height: args.height,
+                y_start: 0,
+                y_end: args.height,
+                active_cells: Some(&scratch.active_cells),
+                tile_backgrounds: args.tile_backgrounds,
+                tile_ranges: args.tile_ranges,
+                tile_mins: args.tile_mins,
+                shifted_backgrounds: args.shifted_backgrounds,
+                shifted_ranges: args.shifted_ranges,
+                shifted_mins: args.shifted_mins,
+                cell_mins: args.cell_mins,
+                cell_maxs: args.cell_maxs,
+            },
+            &mut scratch.threshold,
+        )?;
+
+        scratch.runs.clear();
+        scratch.runs.extend(scratch.threshold.runs.iter().copied());
+        scratch.row_offsets.clear();
+        scratch
+            .row_offsets
+            .extend_from_slice(&scratch.threshold.row_offsets);
+        Ok(DualGridRoiCellThresholdRunBuildReport {
+            mask_pixels: report.mask_pixels,
+            run_count: report.run_count,
+        })
+    }
+}
+
+impl Default for DualGridRoiCellThresholdRunBuilder {
+    fn default() -> Self {
+        Self::new(DualGridRoiCellThresholdRunBuildConfig {
+            tile_size: 16,
+            threshold: 0,
+            min_range: 0,
+            merge_gap: 0,
+            min_dark_pixels: 0,
+            min_mixed_cell_range: 0,
+            count_pixels: false,
+        })
+    }
+}
+
+impl DualGridEntryRoiCellThresholdRunBuilder {
+    pub fn new(config: DualGridEntryRoiCellThresholdRunBuildConfig) -> Self {
+        Self { config }
+    }
+
+    pub fn config(&self) -> DualGridEntryRoiCellThresholdRunBuildConfig {
+        self.config
+    }
+
+    pub fn apply<R, Run>(
+        &self,
+        args: DualGridEntryRoiCellThresholdRunBuildArgs<'_, R>,
+        scratch: &mut DualGridEntryRoiCellThresholdRunBuildScratch<Run>,
+    ) -> EidosResult<DualGridEntryRoiCellThresholdRunBuildReport>
+    where
+        R: ByteMaskRoiBounds,
+        Run: ComponentRunSpanFromEntry,
+    {
+        let report = DualGridRoiCellThresholdRunBuilder::new(self.config)
+            .apply(args, &mut scratch.threshold)?;
+        scratch.runs.clear();
+        scratch.runs.extend(
+            scratch
+                .threshold
+                .runs
+                .iter()
+                .copied()
+                .map(Run::from_component_run_span),
+        );
+        scratch.row_offsets.clear();
+        scratch
+            .row_offsets
+            .extend_from_slice(scratch.threshold.row_offsets.as_slice());
+        scratch.active_cells.clear();
+        scratch
+            .active_cells
+            .extend_from_slice(scratch.threshold.active_cells.as_slice());
+        Ok(report)
+    }
+}
+
+impl Default for DualGridEntryRoiCellThresholdRunBuilder {
+    fn default() -> Self {
+        Self::new(DualGridEntryRoiCellThresholdRunBuildConfig {
+            tile_size: 16,
+            threshold: 0,
+            min_range: 0,
+            merge_gap: 0,
+            min_dark_pixels: 0,
+            min_mixed_cell_range: 0,
+            count_pixels: false,
+        })
+    }
+}
+
+impl DualGridCachedThresholdRunBuilder {
+    pub fn new(config: DualGridCachedThresholdRunBuildConfig) -> Self {
+        Self { config }
+    }
+
+    pub fn config(&self) -> DualGridCachedThresholdRunBuildConfig {
+        self.config
+    }
+
+    pub fn apply(
+        &self,
+        mut args: DualGridCachedThresholdRunBuildArgs<'_>,
+        scratch: &mut DualGridCachedThresholdRunBuildScratch,
+    ) -> EidosResult<DualGridCachedThresholdRunBuildReport> {
+        if args.width > u32::MAX as usize || args.height > u32::MAX as usize {
+            return Err(EidosError::InvalidFrameDescriptor {
+                reason: "dual-grid cached threshold run builder dimensions exceed run coordinates",
+            });
+        }
+        if self.config.tile_size < 2 {
+            return Err(EidosError::InvalidFrameDescriptor {
+                reason: "dual-grid cached threshold run builder tile size is smaller than two",
+            });
+        }
+        if args.gray.len() < args.width.saturating_mul(args.height) {
+            return Err(EidosError::InvalidFrameDescriptor {
+                reason: "dual-grid cached threshold run builder gray source is smaller than dimensions",
+            });
+        }
+        if let Some(mask) = args.mask.as_deref()
+            && mask.len() < args.width.saturating_mul(args.height)
+        {
+            return Err(EidosError::InvalidFrameDescriptor {
+                reason: "dual-grid cached threshold run builder mask output is smaller than dimensions",
+            });
+        }
+        if args.width == 0 || args.height == 0 {
+            scratch.runs.clear();
+            scratch.row_offsets.resize(args.height + 1, 0);
+            scratch.row_offsets.fill(0);
+            return Ok(DualGridCachedThresholdRunBuildReport::default());
+        }
+
+        let tile_size = self.config.tile_size;
+        let shift = tile_size / 2;
+        let tile_cols = args.width.div_ceil(tile_size);
+        let tile_rows = args.height.div_ceil(tile_size);
+        let shifted_tile_cols = (args.width + shift).div_ceil(tile_size);
+        let shifted_tile_rows = (args.height + shift).div_ceil(tile_size);
+        let cells_x = args.width.div_ceil(shift);
+        if args.tile_backgrounds.len() < tile_cols.saturating_mul(tile_rows)
+            || args.tile_ranges.len() < tile_cols.saturating_mul(tile_rows)
+            || args.tile_mins.len() < tile_cols.saturating_mul(tile_rows)
+            || args.shifted_backgrounds.len() < shifted_tile_cols.saturating_mul(shifted_tile_rows)
+            || args.shifted_ranges.len() < shifted_tile_cols.saturating_mul(shifted_tile_rows)
+            || args.shifted_mins.len() < shifted_tile_cols.saturating_mul(shifted_tile_rows)
+        {
+            return Err(EidosError::InvalidFrameDescriptor {
+                reason: "dual-grid cached threshold run builder grid arrays are smaller than dimensions",
+            });
+        }
+
+        scratch.runs.clear();
+        scratch.row_offsets.resize(args.height + 1, 0);
+        scratch.active.resize(cells_x, 0);
+        scratch.cutoffs.resize(cells_x, 0);
+        let row_marker = RowThresholdRunMarker::new(RowThresholdRunMarkConfig {
+            merge_gap: self.config.merge_gap,
+        });
+        let threshold_u32 = u32::from(self.config.threshold);
+        let mut mask_pixels = 0usize;
+        let mut y0 = 0usize;
+        while y0 < args.height {
+            let y1 = (y0 + shift).min(args.height);
+            let tile_y = (y0 / tile_size).min(tile_rows - 1);
+            let shifted_tile_y = ((y0 + shift) / tile_size).min(shifted_tile_rows - 1);
+            scratch.active.fill(0);
+
+            let mut x0 = 0usize;
+            let mut cell_index = 0usize;
+            while x0 < args.width {
+                let tile_x = (x0 / tile_size).min(tile_cols - 1);
+                let shifted_tile_x = ((x0 + shift) / tile_size).min(shifted_tile_cols - 1);
+                let tile_index = tile_y * tile_cols + tile_x;
+                let shifted_index = shifted_tile_y * shifted_tile_cols + shifted_tile_x;
+                let tile_bg = args.tile_backgrounds[tile_index];
+                let shifted_bg = args.shifted_backgrounds[shifted_index];
+                if args.tile_ranges[tile_index] >= self.config.min_range
+                    && args.shifted_ranges[shifted_index] >= self.config.min_range
+                    && tile_bg >= threshold_u32
+                    && shifted_bg >= threshold_u32
+                {
+                    let cutoff = tile_bg
+                        .saturating_sub(threshold_u32)
+                        .min(shifted_bg.saturating_sub(threshold_u32))
+                        .min(255) as u8;
+                    if args.tile_mins[tile_index] <= cutoff
+                        && args.shifted_mins[shifted_index] <= cutoff
+                    {
+                        scratch.active[cell_index] = 1;
+                        scratch.cutoffs[cell_index] = cutoff;
+                    }
+                }
+                x0 += shift;
+                cell_index += 1;
+            }
+
+            for y in y0..y1 {
+                scratch.row_offsets[y] = scratch.runs.len();
+                let row_base = y * args.width;
+                let row = &args.gray[row_base..row_base + args.width];
+                let mut x0 = 0usize;
+                let mut cell_index = 0usize;
+                while x0 < args.width {
+                    let x1 = (x0 + shift).min(args.width);
+                    if scratch.active[cell_index] != 0 {
+                        let mask_row = args.mask.as_deref_mut().map(|mask| {
+                            let row_start = y * args.width;
+                            &mut mask[row_start..row_start + args.width]
+                        });
+                        let report = row_marker.mark(
+                            RowThresholdRunMarkArgs {
+                                row,
+                                y,
+                                x0,
+                                x1,
+                                cutoff: scratch.cutoffs[cell_index],
+                                mask_row,
+                            },
+                            &mut scratch.row_marker,
+                            |y, x0, x1| push_or_extend_component_run(&mut scratch.runs, y, x0, x1),
+                        );
+                        mask_pixels = mask_pixels.saturating_add(report.pixel_count);
+                    }
+                    x0 = x1;
+                    cell_index += 1;
+                }
+            }
+            y0 = y1;
+        }
+        scratch.row_offsets[args.height] = scratch.runs.len();
+        Ok(DualGridCachedThresholdRunBuildReport {
+            mask_pixels,
+            run_count: scratch.runs.len(),
+        })
+    }
+}
+
+impl Default for DualGridCachedThresholdRunBuilder {
+    fn default() -> Self {
+        Self::new(DualGridCachedThresholdRunBuildConfig {
+            tile_size: 16,
+            threshold: 0,
+            min_range: 0,
+            merge_gap: 0,
+        })
+    }
+}
+
+impl DualGridEntryCachedThresholdRunBuilder {
+    pub fn new(config: DualGridEntryCachedThresholdRunBuildConfig) -> Self {
+        Self { config }
+    }
+
+    pub fn config(&self) -> DualGridEntryCachedThresholdRunBuildConfig {
+        self.config
+    }
+
+    pub fn apply<R: ComponentRunSpanFromEntry>(
+        &self,
+        args: DualGridEntryCachedThresholdRunBuildArgs<'_>,
+        scratch: &mut DualGridEntryCachedThresholdRunBuildScratch<R>,
+    ) -> EidosResult<DualGridEntryCachedThresholdRunBuildReport> {
+        let report = DualGridCachedThresholdRunBuilder::new(self.config)
+            .apply(args, &mut scratch.threshold)?;
+        scratch.runs.clear();
+        scratch.runs.extend(
+            scratch
+                .threshold
+                .runs
+                .iter()
+                .copied()
+                .map(R::from_component_run_span),
+        );
+        scratch.row_offsets.clear();
+        scratch
+            .row_offsets
+            .extend_from_slice(scratch.threshold.row_offsets.as_slice());
+        Ok(report)
+    }
+}
+
+impl Default for DualGridEntryCachedThresholdRunBuilder {
+    fn default() -> Self {
+        Self::new(DualGridEntryCachedThresholdRunBuildConfig {
+            tile_size: 16,
+            threshold: 0,
+            min_range: 0,
+            merge_gap: 0,
+        })
+    }
+}
+
+impl TraceDualGridCachedThresholdRunPublisher {
+    pub fn new(config: TraceDualGridCachedThresholdRunPublishConfig) -> Self {
+        Self { config }
+    }
+
+    pub fn config(&self) -> TraceDualGridCachedThresholdRunPublishConfig {
+        self.config
+    }
+
+    pub fn publish<R: ComponentRunSpanFromEntry + Copy>(
+        &self,
+        args: TraceDualGridCachedThresholdRunPublishArgs<'_, R>,
+        scratch: &mut TraceDualGridCachedThresholdRunPublishScratch<R>,
+    ) -> EidosResult<TraceDualGridCachedThresholdRunPublishReport> {
+        let report = DualGridEntryCachedThresholdRunBuilder::new(self.config).apply(
+            DualGridEntryCachedThresholdRunBuildArgs {
+                gray: args.gray,
+                mask: args.mask,
+                width: args.width,
+                height: args.height,
+                tile_backgrounds: args.tile_backgrounds,
+                tile_ranges: args.tile_ranges,
+                tile_mins: args.tile_mins,
+                shifted_backgrounds: args.shifted_backgrounds,
+                shifted_ranges: args.shifted_ranges,
+                shifted_mins: args.shifted_mins,
+            },
+            &mut scratch.run_build,
+        )?;
+        args.runs.clear();
+        args.runs.extend(scratch.run_build.runs.iter().copied());
+        args.row_offsets.clear();
+        args.row_offsets
+            .extend_from_slice(scratch.run_build.row_offsets.as_slice());
+        Ok(report)
+    }
+}
+
+impl Default for TraceDualGridCachedThresholdRunPublisher {
+    fn default() -> Self {
+        Self::new(TraceDualGridCachedThresholdRunPublishConfig {
+            tile_size: 16,
+            threshold: 0,
+            min_range: 0,
+            merge_gap: 0,
+        })
+    }
+}
+
+impl DualGridCachedThresholdMaskEmitter {
+    pub fn new(config: DualGridCachedThresholdMaskEmitConfig) -> Self {
+        Self { config }
+    }
+
+    pub fn config(&self) -> DualGridCachedThresholdMaskEmitConfig {
+        self.config
+    }
+
+    pub fn emit(
+        &self,
+        args: DualGridCachedThresholdMaskEmitArgs<'_>,
+        scratch: &mut DualGridCachedThresholdMaskEmitScratch,
+    ) -> EidosResult<DualGridCachedThresholdMaskEmitReport> {
+        if self.config.tile_size < 2 {
+            return Err(EidosError::InvalidFrameDescriptor {
+                reason: "dual-grid cached threshold mask emitter tile size is smaller than two",
+            });
+        }
+        if args.y_start > args.y_end || args.y_end > args.height {
+            return Err(EidosError::InvalidFrameDescriptor {
+                reason: "dual-grid cached threshold mask emitter y range is outside the frame",
+            });
+        }
+        if args.gray.len() < args.width.saturating_mul(args.height) {
+            return Err(EidosError::InvalidFrameDescriptor {
+                reason: "dual-grid cached threshold mask emitter gray source is smaller than dimensions",
+            });
+        }
+        let mask_rows = args.y_end.saturating_sub(args.mask_y_offset);
+        if args.mask.len() < mask_rows.saturating_mul(args.width) {
+            return Err(EidosError::InvalidFrameDescriptor {
+                reason: "dual-grid cached threshold mask emitter mask output is smaller than y range",
+            });
+        }
+        if args.width == 0 || args.height == 0 || args.y_start == args.y_end {
+            return Ok(DualGridCachedThresholdMaskEmitReport::default());
+        }
+
+        let tile_size = self.config.tile_size;
+        let shift = tile_size / 2;
+        let tile_cols = args.width.div_ceil(tile_size);
+        let tile_rows = args.height.div_ceil(tile_size);
+        let shifted_tile_cols = (args.width + shift).div_ceil(tile_size);
+        let shifted_tile_rows = (args.height + shift).div_ceil(tile_size);
+        if args.tile_backgrounds.len() < tile_cols.saturating_mul(tile_rows)
+            || args.tile_ranges.len() < tile_cols.saturating_mul(tile_rows)
+            || args.tile_mins.len() < tile_cols.saturating_mul(tile_rows)
+            || args.shifted_backgrounds.len() < shifted_tile_cols.saturating_mul(shifted_tile_rows)
+            || args.shifted_ranges.len() < shifted_tile_cols.saturating_mul(shifted_tile_rows)
+            || args.shifted_mins.len() < shifted_tile_cols.saturating_mul(shifted_tile_rows)
+        {
+            return Err(EidosError::InvalidFrameDescriptor {
+                reason: "dual-grid cached threshold mask emitter grid arrays are smaller than dimensions",
+            });
+        }
+
+        let row_marker = RowThresholdRunMarker::default();
+        let threshold_u32 = u32::from(self.config.threshold);
+        let mut mask_pixels = 0usize;
+        let mut y0 = args.y_start;
+        while y0 < args.y_end {
+            let y1 = (y0 + shift).min(args.y_end);
+            let tile_y = (y0 / tile_size).min(tile_rows - 1);
+            let shifted_tile_y = ((y0 + shift) / tile_size).min(shifted_tile_rows - 1);
+            let mut x0 = 0usize;
+            while x0 < args.width {
+                let x1 = (x0 + shift).min(args.width);
+                let tile_x = (x0 / tile_size).min(tile_cols - 1);
+                let shifted_tile_x = ((x0 + shift) / tile_size).min(shifted_tile_cols - 1);
+                let tile_index = tile_y * tile_cols + tile_x;
+                let shifted_index = shifted_tile_y * shifted_tile_cols + shifted_tile_x;
+                let tile_bg = args.tile_backgrounds[tile_index];
+                let shifted_bg = args.shifted_backgrounds[shifted_index];
+                if args.tile_ranges[tile_index] >= self.config.min_range
+                    && args.shifted_ranges[shifted_index] >= self.config.min_range
+                    && tile_bg >= threshold_u32
+                    && shifted_bg >= threshold_u32
+                {
+                    let cutoff = tile_bg
+                        .saturating_sub(threshold_u32)
+                        .min(shifted_bg.saturating_sub(threshold_u32))
+                        .min(255) as u8;
+                    if args.tile_mins[tile_index] <= cutoff
+                        && args.shifted_mins[shifted_index] <= cutoff
+                    {
+                        for y in y0..y1 {
+                            let row_base = y * args.width;
+                            let mask_row_base = (y - args.mask_y_offset) * args.width;
+                            let report = row_marker.mark(
+                                RowThresholdRunMarkArgs {
+                                    row: &args.gray[row_base..row_base + args.width],
+                                    y,
+                                    x0,
+                                    x1,
+                                    cutoff,
+                                    mask_row: Some(
+                                        &mut args.mask[mask_row_base..mask_row_base + args.width],
+                                    ),
+                                },
+                                &mut scratch.row_marker,
+                                |_, _, _| {},
+                            );
+                            mask_pixels = mask_pixels.saturating_add(report.pixel_count);
+                        }
+                    }
+                }
+                x0 += shift;
+            }
+            y0 += shift;
+        }
+        Ok(DualGridCachedThresholdMaskEmitReport { mask_pixels })
+    }
+}
+
+impl Default for DualGridCachedThresholdMaskEmitter {
+    fn default() -> Self {
+        Self::new(DualGridCachedThresholdMaskEmitConfig {
+            tile_size: 16,
+            threshold: 0,
+            min_range: 0,
+        })
+    }
+}
+
+impl DualGridCachedThresholdMaskFullEmitter {
+    pub fn new(config: DualGridCachedThresholdMaskEmitFullConfig) -> Self {
+        Self { config }
+    }
+
+    pub fn config(&self) -> DualGridCachedThresholdMaskEmitFullConfig {
+        self.config
+    }
+
+    pub fn emit(
+        &self,
+        args: DualGridCachedThresholdMaskEmitFullArgs<'_>,
+        scratch: &mut DualGridCachedThresholdMaskEmitFullScratch,
+    ) -> EidosResult<DualGridCachedThresholdMaskEmitFullReport> {
+        if self.config.tile_size < 2 {
+            return Err(EidosError::InvalidFrameDescriptor {
+                reason: "dual-grid cached threshold full mask emitter tile configuration is invalid",
+            });
+        }
+        if args.gray.len() < args.width.saturating_mul(args.height) {
+            return Err(EidosError::InvalidFrameDescriptor {
+                reason: "dual-grid cached threshold full mask emitter gray source is smaller than dimensions",
+            });
+        }
+        if args.mask.len() < args.width.saturating_mul(args.height) {
+            return Err(EidosError::InvalidFrameDescriptor {
+                reason: "dual-grid cached threshold full mask emitter output is smaller than dimensions",
+            });
+        }
+
+        let shift = self.config.tile_size / 2;
+        let split_y = ((args.height / 2) / shift) * shift;
+        let should_split = self.config.parallel
+            && args.width.saturating_mul(args.height) >= self.config.parallel_min_pixels
+            && split_y != 0
+            && split_y < args.height;
+        if should_split {
+            let split_mask = split_y * args.width;
+            let (mask_top, mask_bottom) = args.mask.split_at_mut(split_mask);
+            #[cfg(feature = "rayon")]
+            let (top_pixels, bottom_pixels) = rayon::join(
+                || {
+                    self.emit_range(
+                        args.gray,
+                        args.width,
+                        args.height,
+                        0,
+                        split_y,
+                        0,
+                        mask_top,
+                        args.tile_backgrounds,
+                        args.tile_ranges,
+                        args.tile_mins,
+                        args.shifted_backgrounds,
+                        args.shifted_ranges,
+                        args.shifted_mins,
+                        &mut scratch.top,
+                    )
+                },
+                || {
+                    self.emit_range(
+                        args.gray,
+                        args.width,
+                        args.height,
+                        split_y,
+                        args.height,
+                        split_y,
+                        mask_bottom,
+                        args.tile_backgrounds,
+                        args.tile_ranges,
+                        args.tile_mins,
+                        args.shifted_backgrounds,
+                        args.shifted_ranges,
+                        args.shifted_mins,
+                        &mut scratch.bottom,
+                    )
+                },
+            );
+            #[cfg(not(feature = "rayon"))]
+            let (top_pixels, bottom_pixels) = (
+                self.emit_range(
+                    args.gray,
+                    args.width,
+                    args.height,
+                    0,
+                    split_y,
+                    0,
+                    mask_top,
+                    args.tile_backgrounds,
+                    args.tile_ranges,
+                    args.tile_mins,
+                    args.shifted_backgrounds,
+                    args.shifted_ranges,
+                    args.shifted_mins,
+                    &mut scratch.top,
+                ),
+                self.emit_range(
+                    args.gray,
+                    args.width,
+                    args.height,
+                    split_y,
+                    args.height,
+                    split_y,
+                    mask_bottom,
+                    args.tile_backgrounds,
+                    args.tile_ranges,
+                    args.tile_mins,
+                    args.shifted_backgrounds,
+                    args.shifted_ranges,
+                    args.shifted_mins,
+                    &mut scratch.bottom,
+                ),
+            );
+            return Ok(DualGridCachedThresholdMaskEmitFullReport {
+                mask_pixels: top_pixels?.saturating_add(bottom_pixels?),
+                split_y: Some(split_y),
+            });
+        }
+
+        Ok(DualGridCachedThresholdMaskEmitFullReport {
+            mask_pixels: self.emit_range(
+                args.gray,
+                args.width,
+                args.height,
+                0,
+                args.height,
+                0,
+                args.mask,
+                args.tile_backgrounds,
+                args.tile_ranges,
+                args.tile_mins,
+                args.shifted_backgrounds,
+                args.shifted_ranges,
+                args.shifted_mins,
+                &mut scratch.top,
+            )?,
+            split_y: None,
+        })
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn emit_range(
+        &self,
+        gray: &[u8],
+        width: usize,
+        height: usize,
+        y_start: usize,
+        y_end: usize,
+        mask_y_offset: usize,
+        mask: &mut [u8],
+        tile_backgrounds: &[u32],
+        tile_ranges: &[u8],
+        tile_mins: &[u8],
+        shifted_backgrounds: &[u32],
+        shifted_ranges: &[u8],
+        shifted_mins: &[u8],
+        scratch: &mut DualGridCachedThresholdMaskEmitScratch,
+    ) -> EidosResult<usize> {
+        DualGridCachedThresholdMaskEmitter::new(DualGridCachedThresholdMaskEmitConfig {
+            tile_size: self.config.tile_size,
+            threshold: self.config.threshold,
+            min_range: self.config.min_range,
+        })
+        .emit(
+            DualGridCachedThresholdMaskEmitArgs {
+                gray,
+                mask,
+                width,
+                height,
+                y_start,
+                y_end,
+                mask_y_offset,
+                tile_backgrounds,
+                tile_ranges,
+                tile_mins,
+                shifted_backgrounds,
+                shifted_ranges,
+                shifted_mins,
+            },
+            scratch,
+        )
+        .map(|report| report.mask_pixels)
+    }
+}
+
+impl Default for DualGridCachedThresholdMaskFullEmitter {
+    fn default() -> Self {
+        Self::new(DualGridCachedThresholdMaskEmitFullConfig::default())
+    }
+}
+
+impl RegularGridCachedThresholdMaskEmitter {
+    pub fn new(config: RegularGridCachedThresholdMaskEmitConfig) -> Self {
+        Self { config }
+    }
+
+    pub fn config(&self) -> RegularGridCachedThresholdMaskEmitConfig {
+        self.config
+    }
+
+    pub fn emit(
+        &self,
+        args: RegularGridCachedThresholdMaskEmitArgs<'_>,
+        scratch: &mut RegularGridCachedThresholdMaskEmitScratch,
+    ) -> EidosResult<RegularGridCachedThresholdMaskEmitReport> {
+        if self.config.tile_size < 2 {
+            return Err(EidosError::InvalidFrameDescriptor {
+                reason: "regular-grid cached threshold mask emitter tile size is smaller than two",
+            });
+        }
+        if args.gray.len() < args.width.saturating_mul(args.height) {
+            return Err(EidosError::InvalidFrameDescriptor {
+                reason: "regular-grid cached threshold mask emitter gray source is smaller than dimensions",
+            });
+        }
+        if args.mask.len() < args.width.saturating_mul(args.height) {
+            return Err(EidosError::InvalidFrameDescriptor {
+                reason: "regular-grid cached threshold mask emitter output is smaller than dimensions",
+            });
+        }
+        if args.width == 0 || args.height == 0 {
+            return Ok(RegularGridCachedThresholdMaskEmitReport::default());
+        }
+
+        let tile_size = self.config.tile_size;
+        let shift = tile_size / 2;
+        let tile_cols = args.width.div_ceil(tile_size);
+        let tile_rows = args.height.div_ceil(tile_size);
+        if args.tile_backgrounds.len() < tile_cols.saturating_mul(tile_rows)
+            || args.tile_ranges.len() < tile_cols.saturating_mul(tile_rows)
+            || args.tile_mins.len() < tile_cols.saturating_mul(tile_rows)
+        {
+            return Err(EidosError::InvalidFrameDescriptor {
+                reason: "regular-grid cached threshold mask emitter grid arrays are smaller than dimensions",
+            });
+        }
+
+        let row_marker = RowThresholdRunMarker::default();
+        let threshold_u32 = u32::from(self.config.threshold);
+        let mut mask_pixels = 0usize;
+        let mut y0 = 0usize;
+        while y0 < args.height {
+            let y1 = (y0 + shift).min(args.height);
+            let tile_y = (y0 / tile_size).min(tile_rows - 1);
+            let mut x0 = 0usize;
+            while x0 < args.width {
+                let x1 = (x0 + shift).min(args.width);
+                let tile_x = (x0 / tile_size).min(tile_cols - 1);
+                let index = tile_y * tile_cols + tile_x;
+                let background = args.tile_backgrounds[index];
+                if args.tile_ranges[index] >= self.config.min_range && background >= threshold_u32 {
+                    let cutoff = background.saturating_sub(threshold_u32).min(255) as u8;
+                    if args.tile_mins[index] <= cutoff {
+                        for y in y0..y1 {
+                            let row_base = y * args.width;
+                            let report = row_marker.mark(
+                                RowThresholdRunMarkArgs {
+                                    row: &args.gray[row_base..row_base + args.width],
+                                    y,
+                                    x0,
+                                    x1,
+                                    cutoff,
+                                    mask_row: Some(&mut args.mask[row_base..row_base + args.width]),
+                                },
+                                &mut scratch.row_marker,
+                                |_, _, _| {},
+                            );
+                            mask_pixels = mask_pixels.saturating_add(report.pixel_count);
+                        }
+                    }
+                }
+                x0 += shift;
+            }
+            y0 += shift;
+        }
+        Ok(RegularGridCachedThresholdMaskEmitReport { mask_pixels })
+    }
+}
+
+impl Default for RegularGridCachedThresholdMaskEmitter {
+    fn default() -> Self {
+        Self::new(RegularGridCachedThresholdMaskEmitConfig {
+            tile_size: 16,
+            threshold: 0,
+            min_range: 0,
+        })
+    }
+}
+
+impl TraceDualGridCachedThresholdMaskEmitter {
+    pub fn new(config: TraceDualGridCachedThresholdMaskEmitConfig) -> Self {
+        Self { config }
+    }
+
+    pub fn config(&self) -> TraceDualGridCachedThresholdMaskEmitConfig {
+        self.config
+    }
+
+    pub fn emit(
+        &self,
+        args: TraceDualGridCachedThresholdMaskEmitArgs<'_>,
+        scratch: &mut TraceDualGridCachedThresholdMaskEmitScratch,
+    ) -> EidosResult<TraceDualGridCachedThresholdMaskEmitReport> {
+        DualGridCachedThresholdMaskFullEmitter::new(self.config).emit(
+            DualGridCachedThresholdMaskEmitFullArgs {
+                gray: args.gray,
+                mask: args.mask,
+                width: args.width,
+                height: args.height,
+                tile_backgrounds: args.tile_backgrounds,
+                tile_ranges: args.tile_ranges,
+                tile_mins: args.tile_mins,
+                shifted_backgrounds: args.shifted_backgrounds,
+                shifted_ranges: args.shifted_ranges,
+                shifted_mins: args.shifted_mins,
+            },
+            &mut scratch.full_emit,
+        )
+    }
+}
+
+impl Default for TraceDualGridCachedThresholdMaskEmitter {
+    fn default() -> Self {
+        Self::new(TraceDualGridCachedThresholdMaskEmitConfig::default())
+    }
+}
+
+impl TraceRegularGridCachedThresholdMaskEmitter {
+    pub fn new(config: TraceRegularGridCachedThresholdMaskEmitConfig) -> Self {
+        Self { config }
+    }
+
+    pub fn config(&self) -> TraceRegularGridCachedThresholdMaskEmitConfig {
+        self.config
+    }
+
+    pub fn emit(
+        &self,
+        args: TraceRegularGridCachedThresholdMaskEmitArgs<'_>,
+        scratch: &mut TraceRegularGridCachedThresholdMaskEmitScratch,
+    ) -> EidosResult<TraceRegularGridCachedThresholdMaskEmitReport> {
+        RegularGridCachedThresholdMaskEmitter::new(self.config).emit(
+            RegularGridCachedThresholdMaskEmitArgs {
+                gray: args.gray,
+                mask: args.mask,
+                width: args.width,
+                height: args.height,
+                tile_backgrounds: args.tile_backgrounds,
+                tile_ranges: args.tile_ranges,
+                tile_mins: args.tile_mins,
+            },
+            &mut scratch.regular_emit,
+        )
+    }
+}
+
+impl Default for TraceRegularGridCachedThresholdMaskEmitter {
+    fn default() -> Self {
+        Self::new(TraceRegularGridCachedThresholdMaskEmitConfig {
+            tile_size: 16,
+            threshold: 0,
+            min_range: 0,
+        })
+    }
+}
+
+impl DualGridCachedThresholdCountMaskFullEmitter {
+    pub fn new(config: DualGridCachedThresholdCountMaskEmitFullConfig) -> Self {
+        Self { config }
+    }
+
+    pub fn config(&self) -> DualGridCachedThresholdCountMaskEmitFullConfig {
+        self.config
+    }
+
+    pub fn emit(
+        &self,
+        args: DualGridCachedThresholdCountMaskEmitFullArgs<'_>,
+        scratch: &mut DualGridCachedThresholdCountMaskEmitFullScratch,
+    ) -> EidosResult<DualGridCachedThresholdCountMaskEmitFullReport> {
+        if self.config.tile_size < 2 || self.config.count_tile_size == 0 {
+            return Err(EidosError::InvalidFrameDescriptor {
+                reason: "dual-grid cached threshold full count/mask emitter tile configuration is invalid",
+            });
+        }
+        if args.gray.len() < args.width.saturating_mul(args.height) {
+            return Err(EidosError::InvalidFrameDescriptor {
+                reason: "dual-grid cached threshold full count/mask emitter gray source is smaller than dimensions",
+            });
+        }
+        if args.mask.len() < args.width.saturating_mul(args.height) {
+            return Err(EidosError::InvalidFrameDescriptor {
+                reason: "dual-grid cached threshold full count/mask emitter mask output is smaller than dimensions",
+            });
+        }
+
+        let count_cols = args.width / self.config.count_tile_size;
+        let count_rows = args.height / self.config.count_tile_size;
+        if args.counts.len() < count_cols.saturating_mul(count_rows) {
+            return Err(EidosError::InvalidFrameDescriptor {
+                reason: "dual-grid cached threshold full count/mask emitter count output is smaller than dimensions",
+            });
+        }
+
+        let shift = self.config.tile_size / 2;
+        let split_y = ((args.height / 2) / shift) * shift;
+        let should_split = self.config.parallel
+            && args.width.saturating_mul(args.height) >= self.config.parallel_min_pixels
+            && split_y != 0
+            && split_y < args.height;
+
+        if should_split {
+            let split_count = (split_y / self.config.count_tile_size) * count_cols;
+            let split_mask = split_y * args.width;
+            let (counts_top, counts_bottom) = args.counts.split_at_mut(split_count);
+            let (mask_top, mask_bottom) = args.mask.split_at_mut(split_mask);
+            #[cfg(feature = "rayon")]
+            let (top_pixels, bottom_pixels) = rayon::join(
+                || {
+                    self.emit_range(
+                        args.gray,
+                        args.width,
+                        args.height,
+                        0,
+                        split_y,
+                        0,
+                        0,
+                        counts_top,
+                        mask_top,
+                        args.tile_backgrounds,
+                        args.tile_ranges,
+                        args.tile_mins,
+                        args.shifted_backgrounds,
+                        args.shifted_ranges,
+                        args.shifted_mins,
+                        &mut scratch.top,
+                    )
+                },
+                || {
+                    self.emit_range(
+                        args.gray,
+                        args.width,
+                        args.height,
+                        split_y,
+                        args.height,
+                        split_y / self.config.count_tile_size,
+                        split_y,
+                        counts_bottom,
+                        mask_bottom,
+                        args.tile_backgrounds,
+                        args.tile_ranges,
+                        args.tile_mins,
+                        args.shifted_backgrounds,
+                        args.shifted_ranges,
+                        args.shifted_mins,
+                        &mut scratch.bottom,
+                    )
+                },
+            );
+            #[cfg(not(feature = "rayon"))]
+            let (top_pixels, bottom_pixels) = (
+                self.emit_range(
+                    args.gray,
+                    args.width,
+                    args.height,
+                    0,
+                    split_y,
+                    0,
+                    0,
+                    counts_top,
+                    mask_top,
+                    args.tile_backgrounds,
+                    args.tile_ranges,
+                    args.tile_mins,
+                    args.shifted_backgrounds,
+                    args.shifted_ranges,
+                    args.shifted_mins,
+                    &mut scratch.top,
+                ),
+                self.emit_range(
+                    args.gray,
+                    args.width,
+                    args.height,
+                    split_y,
+                    args.height,
+                    split_y / self.config.count_tile_size,
+                    split_y,
+                    counts_bottom,
+                    mask_bottom,
+                    args.tile_backgrounds,
+                    args.tile_ranges,
+                    args.tile_mins,
+                    args.shifted_backgrounds,
+                    args.shifted_ranges,
+                    args.shifted_mins,
+                    &mut scratch.bottom,
+                ),
+            );
+
+            return Ok(DualGridCachedThresholdCountMaskEmitFullReport {
+                mask_pixels: top_pixels?.saturating_add(bottom_pixels?),
+                split_y: Some(split_y),
+            });
+        }
+
+        Ok(DualGridCachedThresholdCountMaskEmitFullReport {
+            mask_pixels: self.emit_range(
+                args.gray,
+                args.width,
+                args.height,
+                0,
+                args.height,
+                0,
+                0,
+                args.counts,
+                args.mask,
+                args.tile_backgrounds,
+                args.tile_ranges,
+                args.tile_mins,
+                args.shifted_backgrounds,
+                args.shifted_ranges,
+                args.shifted_mins,
+                &mut scratch.top,
+            )?,
+            split_y: None,
+        })
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn emit_range(
+        &self,
+        gray: &[u8],
+        width: usize,
+        height: usize,
+        y_start: usize,
+        y_end: usize,
+        count_row_offset: usize,
+        mask_y_offset: usize,
+        counts: &mut [u8],
+        mask: &mut [u8],
+        tile_backgrounds: &[u32],
+        tile_ranges: &[u8],
+        tile_mins: &[u8],
+        shifted_backgrounds: &[u32],
+        shifted_ranges: &[u8],
+        shifted_mins: &[u8],
+        scratch: &mut DualGridCachedThresholdCountMaskEmitScratch,
+    ) -> EidosResult<usize> {
+        DualGridCachedThresholdCountMaskEmitter::new(DualGridCachedThresholdCountMaskEmitConfig {
+            tile_size: self.config.tile_size,
+            count_tile_size: self.config.count_tile_size,
+            threshold: self.config.threshold,
+            min_range: self.config.min_range,
+        })
+        .emit(
+            DualGridCachedThresholdCountMaskEmitArgs {
+                gray,
+                mask,
+                counts,
+                width,
+                height,
+                y_start,
+                y_end,
+                count_row_offset,
+                mask_y_offset,
+                tile_backgrounds,
+                tile_ranges,
+                tile_mins,
+                shifted_backgrounds,
+                shifted_ranges,
+                shifted_mins,
+            },
+            scratch,
+        )
+        .map(|report| report.mask_pixels)
+    }
+}
+
+impl Default for DualGridCachedThresholdCountMaskFullEmitter {
+    fn default() -> Self {
+        Self::new(DualGridCachedThresholdCountMaskEmitFullConfig::default())
+    }
+}
+
+impl DualGridCachedThresholdCountMaskEmitter {
+    pub fn new(config: DualGridCachedThresholdCountMaskEmitConfig) -> Self {
+        Self { config }
+    }
+
+    pub fn config(&self) -> DualGridCachedThresholdCountMaskEmitConfig {
+        self.config
+    }
+
+    pub fn emit(
+        &self,
+        args: DualGridCachedThresholdCountMaskEmitArgs<'_>,
+        scratch: &mut DualGridCachedThresholdCountMaskEmitScratch,
+    ) -> EidosResult<DualGridCachedThresholdCountMaskEmitReport> {
+        if self.config.tile_size < 2 || self.config.count_tile_size == 0 {
+            return Err(EidosError::InvalidFrameDescriptor {
+                reason: "dual-grid cached threshold count/mask emitter tile configuration is invalid",
+            });
+        }
+        if args.y_start > args.y_end || args.y_end > args.height {
+            return Err(EidosError::InvalidFrameDescriptor {
+                reason: "dual-grid cached threshold count/mask emitter y range is outside the frame",
+            });
+        }
+        if args.gray.len() < args.width.saturating_mul(args.height) {
+            return Err(EidosError::InvalidFrameDescriptor {
+                reason: "dual-grid cached threshold count/mask emitter gray source is smaller than dimensions",
+            });
+        }
+        let mask_rows = args.y_end.saturating_sub(args.mask_y_offset);
+        if args.mask.len() < mask_rows.saturating_mul(args.width) {
+            return Err(EidosError::InvalidFrameDescriptor {
+                reason: "dual-grid cached threshold count/mask emitter mask output is smaller than y range",
+            });
+        }
+        if args.width == 0 || args.height == 0 || args.y_start == args.y_end {
+            return Ok(DualGridCachedThresholdCountMaskEmitReport::default());
+        }
+
+        let tile_size = self.config.tile_size;
+        let count_tile_size = self.config.count_tile_size;
+        let shift = tile_size / 2;
+        let tile_cols = args.width.div_ceil(tile_size);
+        let tile_rows = args.height.div_ceil(tile_size);
+        let count_cols = args.width / count_tile_size;
+        let shifted_tile_cols = (args.width + shift).div_ceil(tile_size);
+        let shifted_tile_rows = (args.height + shift).div_ceil(tile_size);
+        if args.tile_backgrounds.len() < tile_cols.saturating_mul(tile_rows)
+            || args.tile_ranges.len() < tile_cols.saturating_mul(tile_rows)
+            || args.tile_mins.len() < tile_cols.saturating_mul(tile_rows)
+            || args.shifted_backgrounds.len() < shifted_tile_cols.saturating_mul(shifted_tile_rows)
+            || args.shifted_ranges.len() < shifted_tile_cols.saturating_mul(shifted_tile_rows)
+            || args.shifted_mins.len() < shifted_tile_cols.saturating_mul(shifted_tile_rows)
+        {
+            return Err(EidosError::InvalidFrameDescriptor {
+                reason: "dual-grid cached threshold count/mask emitter grid arrays are smaller than dimensions",
+            });
+        }
+        let count_rows = args
+            .y_end
+            .saturating_sub(args.count_row_offset * count_tile_size)
+            / count_tile_size;
+        if args.counts.len() < count_cols.saturating_mul(count_rows) {
+            return Err(EidosError::InvalidFrameDescriptor {
+                reason: "dual-grid cached threshold count/mask emitter count output is smaller than y range",
+            });
+        }
+
+        let threshold_u32 = u32::from(self.config.threshold);
+        let mut mask_pixels = 0usize;
+        let mut y0 = args.y_start;
+        while y0 < args.y_end {
+            let y1 = (y0 + shift).min(args.y_end);
+            let tile_y = (y0 / tile_size).min(tile_rows - 1);
+            let shifted_tile_y = ((y0 + shift) / tile_size).min(shifted_tile_rows - 1);
+            let mut x0 = 0usize;
+            while x0 < args.width {
+                let x1 = (x0 + shift).min(args.width);
+                let tile_x = (x0 / tile_size).min(tile_cols - 1);
+                let shifted_tile_x = ((x0 + shift) / tile_size).min(shifted_tile_cols - 1);
+                let tile_index = tile_y * tile_cols + tile_x;
+                let shifted_index = shifted_tile_y * shifted_tile_cols + shifted_tile_x;
+                let tile_bg = args.tile_backgrounds[tile_index];
+                let shifted_bg = args.shifted_backgrounds[shifted_index];
+                if args.tile_ranges[tile_index] >= self.config.min_range
+                    && args.shifted_ranges[shifted_index] >= self.config.min_range
+                    && tile_bg >= threshold_u32
+                    && shifted_bg >= threshold_u32
+                {
+                    let cutoff = tile_bg
+                        .saturating_sub(threshold_u32)
+                        .min(shifted_bg.saturating_sub(threshold_u32))
+                        .min(255) as u8;
+                    if args.tile_mins[tile_index] <= cutoff
+                        && args.shifted_mins[shifted_index] <= cutoff
+                    {
+                        if x1 - x0 == shift && y1 - y0 == shift && shift == count_tile_size * 2 {
+                            let report = ThresholdQuad16MaskEmitter::default().emit(
+                                ThresholdQuad16MaskEmitArgs {
+                                    src: args.gray,
+                                    dst: args.mask,
+                                    stride: args.width,
+                                    x0,
+                                    y0,
+                                    dst_y_start: args.mask_y_offset,
+                                    cutoff,
+                                },
+                                &mut scratch.quad_mask,
+                            );
+                            let base = (y0 / count_tile_size - args.count_row_offset) * count_cols
+                                + x0 / count_tile_size;
+                            args.counts[base] = report.counts[0] as u8;
+                            args.counts[base + 1] = report.counts[1] as u8;
+                            args.counts[base + count_cols] = report.counts[2] as u8;
+                            args.counts[base + count_cols + 1] = report.counts[3] as u8;
+                            mask_pixels = mask_pixels.saturating_add(
+                                report.counts.iter().map(|count| *count as usize).sum(),
+                            );
+                        } else {
+                            let mut sy = y0;
+                            while sy < y1 {
+                                let ey = (sy + count_tile_size).min(y1);
+                                let count_y = sy / count_tile_size - args.count_row_offset;
+                                let mut sx = x0;
+                                while sx < x1 {
+                                    let ex = (sx + count_tile_size).min(x1);
+                                    let count = mark_count_tile_threshold_mask(
+                                        args.gray,
+                                        args.mask,
+                                        args.width,
+                                        sx,
+                                        ex,
+                                        sy,
+                                        ey,
+                                        args.mask_y_offset,
+                                        cutoff,
+                                    );
+                                    args.counts[count_y * count_cols + sx / count_tile_size] =
+                                        count;
+                                    mask_pixels = mask_pixels.saturating_add(usize::from(count));
+                                    sx += count_tile_size;
+                                }
+                                sy += count_tile_size;
+                            }
+                        }
+                    }
+                }
+                x0 += shift;
+            }
+            y0 += shift;
+        }
+        Ok(DualGridCachedThresholdCountMaskEmitReport { mask_pixels })
+    }
+}
+
+impl Default for DualGridCachedThresholdCountMaskEmitter {
+    fn default() -> Self {
+        Self::new(DualGridCachedThresholdCountMaskEmitConfig {
+            tile_size: 16,
+            count_tile_size: 8,
+            threshold: 0,
+            min_range: 0,
+        })
+    }
+}
+
+impl DualGridCachedThresholdCountRangeEmitter {
+    pub fn new(config: DualGridCachedThresholdCountRangeEmitConfig) -> Self {
+        Self { config }
+    }
+
+    pub fn config(&self) -> DualGridCachedThresholdCountRangeEmitConfig {
+        self.config
+    }
+
+    pub fn emit(
+        &self,
+        args: DualGridCachedThresholdCountRangeEmitArgs<'_>,
+        scratch: &mut DualGridCachedThresholdCountRangeEmitScratch,
+    ) -> EidosResult<DualGridCachedThresholdCountRangeEmitReport> {
+        if self.config.tile_size < 2 || self.config.count_tile_size == 0 {
+            return Err(EidosError::InvalidFrameDescriptor {
+                reason: "dual-grid cached threshold count range emitter tile configuration is invalid",
+            });
+        }
+        if args.y_start > args.y_end || args.y_end > args.height {
+            return Err(EidosError::InvalidFrameDescriptor {
+                reason: "dual-grid cached threshold count range emitter y range is outside the frame",
+            });
+        }
+        if args.gray.len() < args.width.saturating_mul(args.height) {
+            return Err(EidosError::InvalidFrameDescriptor {
+                reason: "dual-grid cached threshold count range emitter gray source is smaller than dimensions",
+            });
+        }
+        if args.width == 0 || args.height == 0 || args.y_start == args.y_end {
+            return Ok(DualGridCachedThresholdCountRangeEmitReport::default());
+        }
+
+        let tile_size = self.config.tile_size;
+        let count_tile_size = self.config.count_tile_size;
+        let shift = tile_size / 2;
+        let tile_cols = args.width.div_ceil(tile_size);
+        let tile_rows = args.height.div_ceil(tile_size);
+        let count_cols = args.width / count_tile_size;
+        let shifted_tile_cols = (args.width + shift).div_ceil(tile_size);
+        let shifted_tile_rows = (args.height + shift).div_ceil(tile_size);
+        if args.tile_backgrounds.len() < tile_cols.saturating_mul(tile_rows)
+            || args.tile_ranges.len() < tile_cols.saturating_mul(tile_rows)
+            || args.tile_mins.len() < tile_cols.saturating_mul(tile_rows)
+            || args.shifted_backgrounds.len() < shifted_tile_cols.saturating_mul(shifted_tile_rows)
+            || args.shifted_ranges.len() < shifted_tile_cols.saturating_mul(shifted_tile_rows)
+            || args.shifted_mins.len() < shifted_tile_cols.saturating_mul(shifted_tile_rows)
+        {
+            return Err(EidosError::InvalidFrameDescriptor {
+                reason: "dual-grid cached threshold count range emitter grid arrays are smaller than dimensions",
+            });
+        }
+        let count_rows = args
+            .y_end
+            .div_ceil(count_tile_size)
+            .saturating_sub(args.count_row_offset);
+        if args.counts.len() < count_cols.saturating_mul(count_rows) {
+            return Err(EidosError::InvalidFrameDescriptor {
+                reason: "dual-grid cached threshold count range emitter count output is smaller than y range",
+            });
+        }
+
+        let threshold_u32 = u32::from(self.config.threshold);
+        let mut mask_pixels = 0usize;
+        let mut y0 = args.y_start;
+        while y0 < args.y_end {
+            let y1 = (y0 + shift).min(args.height).min(args.y_end);
+            let tile_y = (y0 / tile_size).min(tile_rows - 1);
+            let shifted_tile_y = ((y0 + shift) / tile_size).min(shifted_tile_rows - 1);
+            let mut x0 = 0usize;
+            while x0 < args.width {
+                let x1 = (x0 + shift).min(args.width);
+                let tile_x = (x0 / tile_size).min(tile_cols - 1);
+                let shifted_tile_x = ((x0 + shift) / tile_size).min(shifted_tile_cols - 1);
+                let tile_index = tile_y * tile_cols + tile_x;
+                let shifted_index = shifted_tile_y * shifted_tile_cols + shifted_tile_x;
+                let tile_bg = args.tile_backgrounds[tile_index];
+                let shifted_bg = args.shifted_backgrounds[shifted_index];
+                if args.tile_ranges[tile_index] >= self.config.min_range
+                    && args.shifted_ranges[shifted_index] >= self.config.min_range
+                    && tile_bg >= threshold_u32
+                    && shifted_bg >= threshold_u32
+                {
+                    let cutoff = tile_bg
+                        .saturating_sub(threshold_u32)
+                        .min(shifted_bg.saturating_sub(threshold_u32))
+                        .min(255) as u8;
+                    if args.tile_mins[tile_index] <= cutoff
+                        && args.shifted_mins[shifted_index] <= cutoff
+                    {
+                        if x1 - x0 == shift && y1 - y0 == shift && shift == count_tile_size * 2 {
+                            let report = ThresholdQuad16Counter::default().count(
+                                ThresholdQuad16CountArgs {
+                                    src: args.gray,
+                                    stride: args.width,
+                                    x0,
+                                    y0,
+                                    cutoff,
+                                },
+                                &mut scratch.quad_count,
+                            );
+                            let base = (y0 / count_tile_size - args.count_row_offset) * count_cols
+                                + x0 / count_tile_size;
+                            args.counts[base] = report.counts[0] as u8;
+                            args.counts[base + 1] = report.counts[1] as u8;
+                            args.counts[base + count_cols] = report.counts[2] as u8;
+                            args.counts[base + count_cols + 1] = report.counts[3] as u8;
+                            mask_pixels = mask_pixels.saturating_add(
+                                report.counts.iter().map(|count| *count as usize).sum(),
+                            );
+                        } else {
+                            let mut sy = y0;
+                            while sy < y1 {
+                                let ey = (sy + count_tile_size).min(y1);
+                                let count_y = sy / count_tile_size - args.count_row_offset;
+                                let mut sx = x0;
+                                while sx < x1 {
+                                    let ex = (sx + count_tile_size).min(x1);
+                                    let report = ThresholdRectCounter::default().count(
+                                        ThresholdRectCountArgs {
+                                            gray: args.gray,
+                                            stride: args.width,
+                                            x0: sx,
+                                            x1: ex,
+                                            y0: sy,
+                                            y1: ey,
+                                            cutoff,
+                                        },
+                                        &mut scratch.rect_count,
+                                    );
+                                    args.counts[count_y * count_cols + sx / count_tile_size] =
+                                        report.count.min(u8::MAX as usize) as u8;
+                                    mask_pixels = mask_pixels.saturating_add(report.count);
+                                    sx += count_tile_size;
+                                }
+                                sy += count_tile_size;
+                            }
+                        }
+                    }
+                }
+                x0 += shift;
+            }
+            y0 += shift;
+        }
+        Ok(DualGridCachedThresholdCountRangeEmitReport { mask_pixels })
+    }
+}
+
+impl Default for DualGridCachedThresholdCountRangeEmitter {
+    fn default() -> Self {
+        Self::new(DualGridCachedThresholdCountRangeEmitConfig {
+            tile_size: 16,
+            count_tile_size: 8,
+            threshold: 6,
+            min_range: 11,
+        })
+    }
+}
+
+impl DualGridCachedThresholdCountBandsEmitter {
+    pub fn new(config: DualGridCachedThresholdCountBandsEmitConfig) -> Self {
+        Self { config }
+    }
+
+    pub fn config(&self) -> DualGridCachedThresholdCountBandsEmitConfig {
+        self.config
+    }
+
+    pub fn emit(
+        &self,
+        args: DualGridCachedThresholdCountBandsEmitArgs<'_>,
+        scratch: &mut DualGridCachedThresholdCountBandsEmitScratch,
+    ) -> EidosResult<DualGridCachedThresholdCountBandsEmitReport> {
+        if self.config.tile_size < 2 || self.config.count_tile_size == 0 {
+            return Err(EidosError::InvalidFrameDescriptor {
+                reason: "dual-grid cached threshold count bands emitter tile configuration is invalid",
+            });
+        }
+        let shift = self.config.tile_size / 2;
+        let step = args.band_stride.max(1).saturating_mul(shift);
+        if step == 0 {
+            return Ok(DualGridCachedThresholdCountBandsEmitReport::default());
+        }
+
+        let range_emitter = DualGridCachedThresholdCountRangeEmitter::new(self.config);
+        let mut mask_pixels = 0usize;
+        let mut y0 = args.band_mod.saturating_mul(shift);
+        while y0 < args.height {
+            let y1 = (y0 + shift).min(args.height);
+            let report = range_emitter.emit(
+                DualGridCachedThresholdCountRangeEmitArgs {
+                    gray: args.gray,
+                    counts: &mut *args.counts,
+                    width: args.width,
+                    height: args.height,
+                    y_start: y0,
+                    y_end: y1,
+                    count_row_offset: 0,
+                    tile_backgrounds: args.tile_backgrounds,
+                    tile_ranges: args.tile_ranges,
+                    tile_mins: args.tile_mins,
+                    shifted_backgrounds: args.shifted_backgrounds,
+                    shifted_ranges: args.shifted_ranges,
+                    shifted_mins: args.shifted_mins,
+                },
+                &mut scratch.range,
+            )?;
+            mask_pixels = mask_pixels.saturating_add(report.mask_pixels);
+            y0 = y0.saturating_add(step);
+        }
+
+        Ok(DualGridCachedThresholdCountBandsEmitReport { mask_pixels })
+    }
+}
+
+impl Default for DualGridCachedThresholdCountBandsEmitter {
+    fn default() -> Self {
+        Self::new(DualGridCachedThresholdCountBandsEmitConfig {
+            tile_size: 16,
+            count_tile_size: 8,
+            threshold: 6,
+            min_range: 11,
+        })
+    }
+}
+
+impl DualGridCachedThresholdWorkSplitEstimator {
+    pub fn new(config: DualGridCachedThresholdWorkSplitEstimateConfig) -> Self {
+        Self { config }
+    }
+
+    pub fn config(&self) -> DualGridCachedThresholdWorkSplitEstimateConfig {
+        self.config
+    }
+
+    pub fn estimate(
+        &self,
+        args: DualGridCachedThresholdWorkSplitEstimateArgs<'_>,
+        _scratch: &mut DualGridCachedThresholdWorkSplitEstimateScratch,
+    ) -> EidosResult<DualGridCachedThresholdWorkSplitEstimateReport> {
+        if self.config.tile_size < 2 {
+            return Err(EidosError::InvalidFrameDescriptor {
+                reason: "dual-grid cached threshold work split estimator tile size is smaller than two",
+            });
+        }
+        if args.width == 0 || args.height == 0 {
+            return Ok(DualGridCachedThresholdWorkSplitEstimateReport::default());
+        }
+
+        let tile_size = self.config.tile_size;
+        let shift = tile_size / 2;
+        let tile_cols = args.width.div_ceil(tile_size);
+        let tile_rows = args.height.div_ceil(tile_size);
+        let shifted_tile_cols = (args.width + shift).div_ceil(tile_size);
+        let shifted_tile_rows = (args.height + shift).div_ceil(tile_size);
+        if args.tile_backgrounds.len() < tile_cols.saturating_mul(tile_rows)
+            || args.tile_ranges.len() < tile_cols.saturating_mul(tile_rows)
+            || args.tile_mins.len() < tile_cols.saturating_mul(tile_rows)
+            || args.shifted_backgrounds.len() < shifted_tile_cols.saturating_mul(shifted_tile_rows)
+            || args.shifted_ranges.len() < shifted_tile_cols.saturating_mul(shifted_tile_rows)
+            || args.shifted_mins.len() < shifted_tile_cols.saturating_mul(shifted_tile_rows)
+        {
+            return Err(EidosError::InvalidFrameDescriptor {
+                reason: "dual-grid cached threshold work split estimator grid arrays are smaller than dimensions",
+            });
+        }
+
+        let threshold_u32 = u32::from(self.config.threshold);
+        let mut total = 0usize;
+        let mut y0 = 0usize;
+        while y0 < args.height {
+            let y1 = (y0 + shift).min(args.height);
+            let row_pixels = y1 - y0;
+            let tile_y = (y0 / tile_size).min(tile_rows - 1);
+            let shifted_tile_y = ((y0 + shift) / tile_size).min(shifted_tile_rows - 1);
+            let mut x0 = 0usize;
+            while x0 < args.width {
+                let x1 = (x0 + shift).min(args.width);
+                if self.cell_is_candidate(&args, tile_y, shifted_tile_y, x0, threshold_u32) {
+                    total = total.saturating_add((x1 - x0).saturating_mul(row_pixels));
+                }
+                x0 += shift;
+            }
+            y0 += shift;
+        }
+
+        let fallback = ((args.height / 2) / shift) * shift;
+        if total == 0 {
+            return Ok(DualGridCachedThresholdWorkSplitEstimateReport {
+                split_y: fallback,
+                candidate_pixels: 0,
+            });
+        }
+
+        let half = total.div_ceil(2);
+        let mut acc = 0usize;
+        let mut y0 = 0usize;
+        while y0 < args.height {
+            let y1 = (y0 + shift).min(args.height);
+            let row_pixels = y1 - y0;
+            let tile_y = (y0 / tile_size).min(tile_rows - 1);
+            let shifted_tile_y = ((y0 + shift) / tile_size).min(shifted_tile_rows - 1);
+            let mut row_weight = 0usize;
+            let mut x0 = 0usize;
+            while x0 < args.width {
+                let x1 = (x0 + shift).min(args.width);
+                if self.cell_is_candidate(&args, tile_y, shifted_tile_y, x0, threshold_u32) {
+                    row_weight = row_weight.saturating_add((x1 - x0).saturating_mul(row_pixels));
+                }
+                x0 += shift;
+            }
+            acc = acc.saturating_add(row_weight);
+            if acc >= half {
+                return Ok(DualGridCachedThresholdWorkSplitEstimateReport {
+                    split_y: y1.min(args.height),
+                    candidate_pixels: total,
+                });
+            }
+            y0 += shift;
+        }
+
+        Ok(DualGridCachedThresholdWorkSplitEstimateReport {
+            split_y: fallback,
+            candidate_pixels: total,
+        })
+    }
+
+    fn cell_is_candidate(
+        &self,
+        args: &DualGridCachedThresholdWorkSplitEstimateArgs<'_>,
+        tile_y: usize,
+        shifted_tile_y: usize,
+        x0: usize,
+        threshold_u32: u32,
+    ) -> bool {
+        let tile_size = self.config.tile_size;
+        let shift = tile_size / 2;
+        let tile_cols = args.width.div_ceil(tile_size);
+        let shifted_tile_cols = (args.width + shift).div_ceil(tile_size);
+        let tile_x = (x0 / tile_size).min(tile_cols - 1);
+        let shifted_tile_x = ((x0 + shift) / tile_size).min(shifted_tile_cols - 1);
+        let tile_index = tile_y * tile_cols + tile_x;
+        let shifted_index = shifted_tile_y * shifted_tile_cols + shifted_tile_x;
+        let tile_bg = args.tile_backgrounds[tile_index];
+        let shifted_bg = args.shifted_backgrounds[shifted_index];
+        if args.tile_ranges[tile_index] < self.config.min_range
+            || args.shifted_ranges[shifted_index] < self.config.min_range
+            || tile_bg < threshold_u32
+            || shifted_bg < threshold_u32
+        {
+            return false;
+        }
+        let cutoff = tile_bg
+            .saturating_sub(threshold_u32)
+            .min(shifted_bg.saturating_sub(threshold_u32))
+            .min(255) as u8;
+        args.tile_mins[tile_index] <= cutoff && args.shifted_mins[shifted_index] <= cutoff
+    }
+}
+
+impl Default for DualGridCachedThresholdWorkSplitEstimator {
+    fn default() -> Self {
+        Self::new(DualGridCachedThresholdWorkSplitEstimateConfig {
+            tile_size: 16,
+            threshold: 6,
+            min_range: 11,
+        })
+    }
+}
+
+impl DualGridCachedThresholdCountEmitter {
+    pub fn new(config: DualGridCachedThresholdCountEmitConfig) -> Self {
+        Self { config }
+    }
+
+    pub fn config(&self) -> DualGridCachedThresholdCountEmitConfig {
+        self.config
+    }
+
+    pub fn emit(
+        &self,
+        args: DualGridCachedThresholdCountEmitArgs<'_>,
+        scratch: &mut DualGridCachedThresholdCountEmitScratch,
+    ) -> EidosResult<DualGridCachedThresholdCountEmitReport> {
+        if self.config.tile_size < 2 || self.config.count_tile_size == 0 {
+            return Err(EidosError::InvalidFrameDescriptor {
+                reason: "dual-grid cached threshold count emitter tile configuration is invalid",
+            });
+        }
+        if args.gray.len() < args.width.saturating_mul(args.height) {
+            return Err(EidosError::InvalidFrameDescriptor {
+                reason: "dual-grid cached threshold count emitter gray source is smaller than dimensions",
+            });
+        }
+        let tile_size = self.config.tile_size;
+        let count_tile_size = self.config.count_tile_size;
+        let shift = tile_size / 2;
+        let count_cols = args.width / count_tile_size;
+        let count_rows = args.height / count_tile_size;
+        if args.counts.len() < count_cols.saturating_mul(count_rows) {
+            return Err(EidosError::InvalidFrameDescriptor {
+                reason: "dual-grid cached threshold count emitter output is smaller than dimensions",
+            });
+        }
+        if args.width == 0 || args.height == 0 || count_cols == 0 || count_rows == 0 {
+            return Ok(DualGridCachedThresholdCountEmitReport::default());
+        }
+
+        let tile_cols = args.width.div_ceil(tile_size);
+        let tile_rows = args.height.div_ceil(tile_size);
+        let shifted_tile_cols = (args.width + shift).div_ceil(tile_size);
+        let shifted_tile_rows = (args.height + shift).div_ceil(tile_size);
+        let cells_x = args.width.div_ceil(shift);
+        let cells_y = args.height.div_ceil(shift);
+        if args.tile_backgrounds.len() < tile_cols.saturating_mul(tile_rows)
+            || args.tile_ranges.len() < tile_cols.saturating_mul(tile_rows)
+            || args.tile_mins.len() < tile_cols.saturating_mul(tile_rows)
+            || args.shifted_backgrounds.len() < shifted_tile_cols.saturating_mul(shifted_tile_rows)
+            || args.shifted_ranges.len() < shifted_tile_cols.saturating_mul(shifted_tile_rows)
+            || args.shifted_mins.len() < shifted_tile_cols.saturating_mul(shifted_tile_rows)
+            || args.cell_mins.len() < cells_x.saturating_mul(cells_y)
+            || args.cell_maxs.len() < cells_x.saturating_mul(cells_y)
+        {
+            return Err(EidosError::InvalidFrameDescriptor {
+                reason: "dual-grid cached threshold count emitter grid arrays are smaller than dimensions",
+            });
+        }
+
+        args.counts.fill(0);
+        let threshold_u32 = u32::from(self.config.threshold);
+        let mut mask_pixels = 0usize;
+        let mut y0 = 0usize;
+        while y0 < args.height {
+            let y1 = (y0 + shift).min(args.height);
+            let tile_y = (y0 / tile_size).min(tile_rows - 1);
+            let shifted_tile_y = ((y0 + shift) / tile_size).min(shifted_tile_rows - 1);
+            let cell_row_base = (y0 / shift) * cells_x;
+            let count_y = y0 / count_tile_size;
+            if count_y >= count_rows {
+                break;
+            }
+
+            let mut x0 = 0usize;
+            let mut cell_x = 0usize;
+            while x0 < args.width {
+                let x1 = (x0 + shift).min(args.width);
+                let count_x = x0 / count_tile_size;
+                if count_x >= count_cols {
+                    break;
+                }
+                let tile_x = (x0 / tile_size).min(tile_cols - 1);
+                let shifted_tile_x = ((x0 + shift) / tile_size).min(shifted_tile_cols - 1);
+                let tile_index = tile_y * tile_cols + tile_x;
+                let shifted_index = shifted_tile_y * shifted_tile_cols + shifted_tile_x;
+                let tile_bg = args.tile_backgrounds[tile_index];
+                let shifted_bg = args.shifted_backgrounds[shifted_index];
+                if args.tile_ranges[tile_index] >= self.config.min_range
+                    && args.shifted_ranges[shifted_index] >= self.config.min_range
+                    && tile_bg >= threshold_u32
+                    && shifted_bg >= threshold_u32
+                {
+                    let cutoff = tile_bg
+                        .saturating_sub(threshold_u32)
+                        .min(shifted_bg.saturating_sub(threshold_u32))
+                        .min(255) as u8;
+                    if args.tile_mins[tile_index] <= cutoff
+                        && args.shifted_mins[shifted_index] <= cutoff
+                    {
+                        let cell_index = cell_row_base + cell_x;
+                        let cell_min = args.cell_mins[cell_index];
+                        if cell_min <= cutoff {
+                            let cell_max = args.cell_maxs[cell_index];
+                            let count = if cell_max <= cutoff {
+                                x1.saturating_sub(x0).saturating_mul(y1 - y0)
+                            } else if self.config.min_mixed_cell_range == 0
+                                || cell_max.saturating_sub(cell_min)
+                                    >= self.config.min_mixed_cell_range
+                            {
+                                let report = ThresholdRectCounter::new(ThresholdRectCountConfig {
+                                    min_count: (self.config.min_dark_pixels > 0)
+                                        .then_some(self.config.min_dark_pixels),
+                                })
+                                .count(
+                                    ThresholdRectCountArgs {
+                                        gray: args.gray,
+                                        stride: args.width,
+                                        x0,
+                                        x1,
+                                        y0,
+                                        y1,
+                                        cutoff,
+                                    },
+                                    &mut scratch.rect_count,
+                                );
+                                if self.config.min_dark_pixels == 0 || report.reached_min_count {
+                                    report.count
+                                } else {
+                                    0
+                                }
+                            } else {
+                                0
+                            };
+                            if count > 0 {
+                                args.counts[count_y * count_cols + count_x] =
+                                    count.min(u8::MAX as usize) as u8;
+                                mask_pixels = mask_pixels.saturating_add(count);
+                            }
+                        }
+                    }
+                }
+                x0 += shift;
+                cell_x += 1;
+            }
+            y0 += shift;
+        }
+
+        Ok(DualGridCachedThresholdCountEmitReport { mask_pixels })
+    }
+}
+
+impl Default for DualGridCachedThresholdCountEmitter {
+    fn default() -> Self {
+        Self::new(DualGridCachedThresholdCountEmitConfig {
+            tile_size: 16,
+            count_tile_size: 8,
+            threshold: 6,
+            min_range: 11,
+            min_dark_pixels: 0,
+            min_mixed_cell_range: 0,
+        })
+    }
+}
+
+impl TraceDualGridCachedThresholdCountMaskEmitter {
+    pub fn new(config: TraceDualGridCachedThresholdCountMaskEmitConfig) -> Self {
+        Self { config }
+    }
+
+    pub fn config(&self) -> TraceDualGridCachedThresholdCountMaskEmitConfig {
+        self.config
+    }
+
+    pub fn emit(
+        &self,
+        args: TraceDualGridCachedThresholdCountMaskEmitArgs<'_>,
+        scratch: &mut TraceDualGridCachedThresholdCountMaskEmitScratch,
+    ) -> EidosResult<TraceDualGridCachedThresholdCountMaskEmitReport> {
+        DualGridCachedThresholdCountMaskFullEmitter::new(self.config).emit(
+            DualGridCachedThresholdCountMaskEmitFullArgs {
+                gray: args.gray,
+                mask: args.mask,
+                counts: args.counts,
+                width: args.width,
+                height: args.height,
+                tile_backgrounds: args.tile_backgrounds,
+                tile_ranges: args.tile_ranges,
+                tile_mins: args.tile_mins,
+                shifted_backgrounds: args.shifted_backgrounds,
+                shifted_ranges: args.shifted_ranges,
+                shifted_mins: args.shifted_mins,
+            },
+            &mut scratch.full_emit,
+        )
+    }
+}
+
+impl Default for TraceDualGridCachedThresholdCountMaskEmitter {
+    fn default() -> Self {
+        Self::new(TraceDualGridCachedThresholdCountMaskEmitConfig::default())
+    }
+}
+
+impl TraceDualGridCachedThresholdCountEmitter {
+    pub fn new(config: TraceDualGridCachedThresholdCountEmitConfig) -> Self {
+        Self { config }
+    }
+
+    pub fn config(&self) -> TraceDualGridCachedThresholdCountEmitConfig {
+        self.config
+    }
+
+    pub fn emit(
+        &self,
+        args: TraceDualGridCachedThresholdCountEmitArgs<'_>,
+        scratch: &mut TraceDualGridCachedThresholdCountEmitScratch,
+    ) -> EidosResult<TraceDualGridCachedThresholdCountEmitReport> {
+        DualGridCachedThresholdCountEmitter::new(self.config).emit(
+            DualGridCachedThresholdCountEmitArgs {
+                gray: args.gray,
+                counts: args.counts,
+                width: args.width,
+                height: args.height,
+                tile_backgrounds: args.tile_backgrounds,
+                tile_ranges: args.tile_ranges,
+                tile_mins: args.tile_mins,
+                shifted_backgrounds: args.shifted_backgrounds,
+                shifted_ranges: args.shifted_ranges,
+                shifted_mins: args.shifted_mins,
+                cell_mins: args.cell_mins,
+                cell_maxs: args.cell_maxs,
+            },
+            &mut scratch.count_emit,
+        )
+    }
+}
+
+impl Default for TraceDualGridCachedThresholdCountEmitter {
+    fn default() -> Self {
+        Self::new(TraceDualGridCachedThresholdCountEmitConfig {
+            tile_size: 16,
+            count_tile_size: 8,
+            threshold: 6,
+            min_range: 11,
+            min_dark_pixels: 0,
+            min_mixed_cell_range: 0,
+        })
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn mark_count_tile_threshold_mask(
+    gray: &[u8],
+    mask: &mut [u8],
+    stride: usize,
+    x0: usize,
+    x1: usize,
+    y0: usize,
+    y1: usize,
+    mask_y_offset: usize,
+    cutoff: u8,
+) -> u8 {
+    let mut count = 0u8;
+    for y in y0..y1 {
+        let src_row = y * stride;
+        let dst_row = (y - mask_y_offset) * stride;
+        for x in x0..x1 {
+            if gray[src_row + x] <= cutoff {
+                mask[dst_row + x] = 255;
+                count = count.saturating_add(1);
+            }
+        }
+    }
+    count
+}
+
+#[allow(clippy::too_many_arguments)]
+fn count_rect_threshold_pixels(
+    gray: &[u8],
+    stride: usize,
+    x0: usize,
+    x1: usize,
+    y0: usize,
+    y1: usize,
+    cutoff: u8,
+    min_count: usize,
+) -> bool {
+    let mut count = 0usize;
+    for y in y0..y1 {
+        let row_base = y.saturating_mul(stride);
+        for x in x0..x1 {
+            if gray[row_base + x] <= cutoff {
+                count += 1;
+                if count >= min_count {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
+impl RowThresholdBitmask16Reader {
+    pub fn new(config: RowThresholdBitmask16Config) -> Self {
+        Self { config }
+    }
+
+    pub fn config(&self) -> RowThresholdBitmask16Config {
+        self.config
+    }
+
+    #[allow(unsafe_code)]
+    pub fn read(
+        &self,
+        args: RowThresholdBitmask16Args<'_>,
+        _scratch: &mut RowThresholdBitmask16Scratch,
+    ) -> RowThresholdBitmask16Report {
+        #[cfg(target_arch = "aarch64")]
+        if args.x0.saturating_add(16) <= args.row.len() {
+            return unsafe { self.read_neon_aarch64(args.row, args.x0, args.cutoff) };
+        }
+
+        let mut bits = 0u16;
+        for dx in 0..16 {
+            let x = args.x0 + dx;
+            if x < args.row.len() && args.row[x] <= args.cutoff {
+                bits |= 1u16 << dx;
+            }
+        }
+        RowThresholdBitmask16Report {
+            bits,
+            pixel_count: bits.count_ones() as u8,
+        }
+    }
+
+    pub fn read_frame(
+        &self,
+        args: RowThresholdBitmask16FrameArgs<'_>,
+        scratch: &mut RowThresholdBitmask16Scratch,
+    ) -> RowThresholdBitmask16Report {
+        let row_start = args.y.saturating_mul(args.stride);
+        if row_start >= args.gray.len() {
+            return RowThresholdBitmask16Report::default();
+        }
+        let row_end = row_start.saturating_add(args.stride).min(args.gray.len());
+        self.read(
+            RowThresholdBitmask16Args {
+                row: &args.gray[row_start..row_end],
+                x0: args.x0,
+                cutoff: args.cutoff,
+            },
+            scratch,
+        )
+    }
+
+    #[cfg(target_arch = "aarch64")]
+    #[allow(unsafe_code)]
+    unsafe fn read_neon_aarch64(
+        &self,
+        row: &[u8],
+        x0: usize,
+        cutoff: u8,
+    ) -> RowThresholdBitmask16Report {
+        use std::arch::aarch64::*;
+
+        let values = unsafe { vld1q_u8(row.as_ptr().add(x0)) };
+        let maskv = unsafe { vcleq_u8(values, vdupq_n_u8(cutoff)) };
+        let bits = unsafe { neon_movemask16_u8(maskv) };
+        RowThresholdBitmask16Report {
+            bits,
+            pixel_count: bits.count_ones() as u8,
+        }
+    }
+}
+
+impl Default for RowThresholdBitmask16Reader {
+    fn default() -> Self {
+        Self::new(RowThresholdBitmask16Config)
+    }
+}
+
+impl TraceRowThresholdBitmask16Reader {
+    pub fn new(config: TraceRowThresholdBitmask16Config) -> Self {
+        Self { config }
+    }
+
+    pub fn config(&self) -> TraceRowThresholdBitmask16Config {
+        self.config
+    }
+
+    pub fn read(
+        &self,
+        args: TraceRowThresholdBitmask16Args<'_>,
+        scratch: &mut TraceRowThresholdBitmask16Scratch,
+    ) -> TraceRowThresholdBitmask16Report {
+        RowThresholdBitmask16Reader::new(self.config).read(args, &mut scratch.read)
+    }
+
+    pub fn read_frame(
+        &self,
+        args: TraceRowThresholdBitmask16FrameArgs<'_>,
+        scratch: &mut TraceRowThresholdBitmask16Scratch,
+    ) -> TraceRowThresholdBitmask16Report {
+        RowThresholdBitmask16Reader::new(self.config).read_frame(args, &mut scratch.read)
+    }
+}
+
+impl Default for TraceRowThresholdBitmask16Reader {
+    fn default() -> Self {
+        Self::new(RowThresholdBitmask16Config)
+    }
+}
+
+impl TraceRowThresholdBitmask16CleanReader {
+    pub fn new(config: TraceRowThresholdBitmask16CleanConfig) -> Self {
+        Self {
+            reader: TraceRowThresholdBitmask16Reader::new(config),
+        }
+    }
+
+    pub fn config(&self) -> TraceRowThresholdBitmask16CleanConfig {
+        self.reader.config()
+    }
+
+    pub fn read(
+        &self,
+        args: TraceRowThresholdBitmask16CleanArgs<'_>,
+        scratch: &mut TraceRowThresholdBitmask16CleanScratch,
+    ) -> TraceRowThresholdBitmask16CleanReport {
+        self.reader.read(args, scratch)
+    }
+
+    pub fn read_frame(
+        &self,
+        args: TraceRowThresholdBitmask16FrameCleanArgs<'_>,
+        scratch: &mut TraceRowThresholdBitmask16CleanScratch,
+    ) -> TraceRowThresholdBitmask16CleanReport {
+        self.reader.read_frame(args, scratch)
+    }
+}
+
+impl Default for TraceRowThresholdBitmask16CleanReader {
+    fn default() -> Self {
+        Self::new(RowThresholdBitmask16Config)
+    }
+}
+
+impl RowThresholdBitmaskWideReader {
+    pub fn new() -> Self {
+        Self {
+            bitmask16: RowThresholdBitmask16Reader::default(),
+        }
+    }
+
+    pub fn read_same_cutoff_u32(
+        &self,
+        args: RowThresholdBitmask32SameCutoffArgs<'_>,
+        scratch: &mut RowThresholdBitmaskWideScratch,
+    ) -> RowThresholdBitmask32Report {
+        let bits0 = self.read_chunk(args.gray, args.row_base, args.x0, args.cutoff, scratch);
+        let bits1 = self.read_chunk(
+            args.gray,
+            args.row_base,
+            args.x0.saturating_add(16),
+            args.cutoff,
+            scratch,
+        );
+        let bits = u32::from(bits0) | (u32::from(bits1) << 16);
+        RowThresholdBitmask32Report {
+            bits,
+            pixel_count: bits.count_ones() as u8,
+        }
+    }
+
+    pub fn read_cutoffs_u32(
+        &self,
+        args: RowThresholdBitmask32CutoffsArgs<'_>,
+        scratch: &mut RowThresholdBitmaskWideScratch,
+    ) -> RowThresholdBitmask32Report {
+        let bits0 = self.read_chunk(args.gray, args.row_base, args.x0, args.cutoff0, scratch);
+        let bits1 = self.read_chunk(
+            args.gray,
+            args.row_base,
+            args.x0.saturating_add(16),
+            args.cutoff1,
+            scratch,
+        );
+        let bits = u32::from(bits0) | (u32::from(bits1) << 16);
+        RowThresholdBitmask32Report {
+            bits,
+            pixel_count: bits.count_ones() as u8,
+        }
+    }
+
+    pub fn read_same_cutoff_u64(
+        &self,
+        args: RowThresholdBitmask64SameCutoffArgs<'_>,
+        scratch: &mut RowThresholdBitmaskWideScratch,
+    ) -> RowThresholdBitmask64Report {
+        let mut bits = 0u64;
+        for index in 0..args.count.min(4) {
+            bits |= u64::from(self.read_chunk(
+                args.gray,
+                args.row_base,
+                args.x0.saturating_add(index * 16),
+                args.cutoff,
+                scratch,
+            )) << (index * 16);
+        }
+        RowThresholdBitmask64Report {
+            bits,
+            pixel_count: bits.count_ones() as u8,
+        }
+    }
+
+    pub fn read_cutoffs_u64(
+        &self,
+        args: RowThresholdBitmask64CutoffsArgs<'_>,
+        scratch: &mut RowThresholdBitmaskWideScratch,
+    ) -> RowThresholdBitmask64Report {
+        let mut bits = 0u64;
+        for (index, cutoff) in args
+            .cutoffs
+            .iter()
+            .copied()
+            .enumerate()
+            .take(args.count.min(4))
+        {
+            bits |= u64::from(self.read_chunk(
+                args.gray,
+                args.row_base,
+                args.x0.saturating_add(index * 16),
+                cutoff,
+                scratch,
+            )) << (index * 16);
+        }
+        RowThresholdBitmask64Report {
+            bits,
+            pixel_count: bits.count_ones() as u8,
+        }
+    }
+
+    fn read_chunk(
+        &self,
+        gray: &[u8],
+        row_base: usize,
+        x0: usize,
+        cutoff: u8,
+        scratch: &mut RowThresholdBitmaskWideScratch,
+    ) -> u16 {
+        if row_base >= gray.len() {
+            return 0;
+        }
+        self.bitmask16
+            .read(
+                RowThresholdBitmask16Args {
+                    row: &gray[row_base..],
+                    x0,
+                    cutoff,
+                },
+                &mut scratch.bitmask16,
+            )
+            .bits
+    }
+}
+
+impl Default for RowThresholdBitmaskWideReader {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl RowThresholdBitmask16Filler {
+    pub fn new(config: RowThresholdBitmask16FillConfig) -> Self {
+        Self { config }
+    }
+
+    pub fn config(&self) -> RowThresholdBitmask16FillConfig {
+        self.config
+    }
+
+    #[allow(unsafe_code)]
+    pub fn fill(
+        &self,
+        args: RowThresholdBitmask16FillArgs<'_>,
+        scratch: &mut RowThresholdBitmask16FillScratch,
+    ) -> RowThresholdBitmask16FillReport {
+        #[cfg(target_arch = "aarch64")]
+        if args.x0.saturating_add(16) <= args.stride {
+            return unsafe { self.fill_neon_aarch64(args) };
+        }
+
+        let reader = RowThresholdBitmask16Reader::default();
+        let mut report = RowThresholdBitmask16FillReport::default();
+        for dy in 0..args.rows {
+            let dst_index = dy
+                .saturating_mul(args.dst_stride)
+                .saturating_add(args.dst_offset);
+            if dst_index >= args.dst.len() {
+                break;
+            }
+            let row_start = args.y0.saturating_add(dy).saturating_mul(args.stride);
+            if row_start >= args.gray.len() {
+                break;
+            }
+            let row_end = row_start.saturating_add(args.stride).min(args.gray.len());
+            let bits = reader
+                .read(
+                    RowThresholdBitmask16Args {
+                        row: &args.gray[row_start..row_end],
+                        x0: args.x0,
+                        cutoff: args.cutoff,
+                    },
+                    &mut scratch.bitmask,
+                )
+                .bits;
+            args.dst[dst_index] = match self.config.fill_gap {
+                crate::BitmaskRunGap::None => bits,
+                crate::BitmaskRunGap::FillOne => crate::fill_bitmask16_gap1(bits),
+                crate::BitmaskRunGap::FillTwo => crate::fill_bitmask16_gap2(bits),
+            };
+            report.row_count = report.row_count.saturating_add(1);
+        }
+        report
+    }
+
+    #[cfg(target_arch = "aarch64")]
+    #[allow(unsafe_code)]
+    unsafe fn fill_neon_aarch64(
+        &self,
+        args: RowThresholdBitmask16FillArgs<'_>,
+    ) -> RowThresholdBitmask16FillReport {
+        use std::arch::aarch64::*;
+
+        let mut report = RowThresholdBitmask16FillReport::default();
+        let cutv = unsafe { vdupq_n_u8(args.cutoff) };
+        for dy in 0..args.rows {
+            let dst_index = dy
+                .saturating_mul(args.dst_stride)
+                .saturating_add(args.dst_offset);
+            if dst_index >= args.dst.len() {
+                break;
+            }
+            let row = args
+                .y0
+                .saturating_add(dy)
+                .saturating_mul(args.stride)
+                .saturating_add(args.x0);
+            if row.saturating_add(16) > args.gray.len() {
+                break;
+            }
+            let values = unsafe { vld1q_u8(args.gray.as_ptr().add(row)) };
+            let maskv = unsafe { vcleq_u8(values, cutv) };
+            let bits = unsafe { neon_movemask16_u8(maskv) };
+            args.dst[dst_index] = match self.config.fill_gap {
+                crate::BitmaskRunGap::None => bits,
+                crate::BitmaskRunGap::FillOne => crate::fill_bitmask16_gap1(bits),
+                crate::BitmaskRunGap::FillTwo => crate::fill_bitmask16_gap2(bits),
+            };
+            report.row_count = report.row_count.saturating_add(1);
+        }
+        report
+    }
+}
+
+#[cfg(target_arch = "aarch64")]
+#[allow(unsafe_code)]
+unsafe fn neon_movemask16_u8(maskv: std::arch::aarch64::uint8x16_t) -> u16 {
+    use std::arch::aarch64::*;
+
+    let weights8 = unsafe { vcreate_u8(0x8040_2010_0804_0201) };
+    let weights = unsafe { vcombine_u8(weights8, weights8) };
+    let masked = unsafe { vandq_u8(maskv, weights) };
+    let pair16 = unsafe { vpaddlq_u8(masked) };
+    let pair32 = unsafe { vpaddlq_u16(pair16) };
+    let pair64 = unsafe { vpaddlq_u32(pair32) };
+    let lo = unsafe { vgetq_lane_u64::<0>(pair64) as u16 };
+    let hi = unsafe { vgetq_lane_u64::<1>(pair64) as u16 };
+    lo | (hi << 8)
+}
+
+impl Default for RowThresholdBitmask16Filler {
+    fn default() -> Self {
+        Self::new(RowThresholdBitmask16FillConfig {
+            fill_gap: crate::BitmaskRunGap::None,
+        })
+    }
+}
+
+impl Default for RowThresholdBitmask16FillConfig {
+    fn default() -> Self {
+        Self {
+            fill_gap: crate::BitmaskRunGap::None,
+        }
+    }
+}
+
+impl ThresholdRectCounter {
+    pub fn new(config: ThresholdRectCountConfig) -> Self {
+        Self { config }
+    }
+
+    pub fn config(&self) -> ThresholdRectCountConfig {
+        self.config
+    }
+
+    pub fn count(
+        &self,
+        args: ThresholdRectCountArgs<'_>,
+        scratch: &mut ThresholdRectCountScratch,
+    ) -> ThresholdRectCountReport {
+        if self.config.min_count == Some(0) {
+            return ThresholdRectCountReport {
+                reached_min_count: true,
+                ..ThresholdRectCountReport::default()
+            };
+        }
+        let reader = RowThresholdBitmask16Reader::default();
+        let mut count = 0usize;
+        let width = args.x1.saturating_sub(args.x0);
+        for y in args.y0..args.y1 {
+            let row_start = y.saturating_mul(args.stride);
+            if row_start >= args.gray.len() {
+                break;
+            }
+            let row_end = row_start.saturating_add(args.stride).min(args.gray.len());
+            let row = &args.gray[row_start..row_end];
+            if width == 16 {
+                count = count.saturating_add(usize::from(
+                    reader
+                        .read(
+                            RowThresholdBitmask16Args {
+                                row,
+                                x0: args.x0,
+                                cutoff: args.cutoff,
+                            },
+                            &mut scratch.bitmask,
+                        )
+                        .pixel_count,
+                ));
+            } else {
+                let x0 = args.x0.min(row.len());
+                let x1 = args.x1.min(row.len());
+                for x in x0..x1 {
+                    count = count.saturating_add(usize::from(row[x] <= args.cutoff));
+                }
+            }
+            if self
+                .config
+                .min_count
+                .is_some_and(|min_count| count >= min_count)
+            {
+                return ThresholdRectCountReport {
+                    count,
+                    reached_min_count: true,
+                };
+            }
+        }
+        ThresholdRectCountReport {
+            count,
+            reached_min_count: false,
+        }
+    }
+}
+
+impl Default for ThresholdRectCounter {
+    fn default() -> Self {
+        Self::new(ThresholdRectCountConfig::default())
+    }
+}
+
+impl ThresholdRectMaskEmitter {
+    pub fn new(config: ThresholdRectMaskEmitConfig) -> Self {
+        Self { config }
+    }
+
+    pub fn config(&self) -> ThresholdRectMaskEmitConfig {
+        self.config
+    }
+
+    pub fn emit(
+        &self,
+        args: ThresholdRectMaskEmitArgs<'_>,
+        _scratch: &mut ThresholdRectMaskEmitScratch,
+    ) -> ThresholdRectMaskEmitReport {
+        let mut count = 0u16;
+        for y in args.y0..args.y1 {
+            let src_row = y.saturating_mul(args.stride);
+            let Some(dst_y) = y.checked_sub(args.dst_y_start) else {
+                continue;
+            };
+            let dst_row = dst_y.saturating_mul(args.stride);
+            if src_row >= args.src.len() || dst_row >= args.dst.len() {
+                break;
+            }
+            let src_row_end = src_row.saturating_add(args.stride).min(args.src.len());
+            let dst_row_end = dst_row.saturating_add(args.stride).min(args.dst.len());
+            let x0 = args
+                .x0
+                .min(src_row_end - src_row)
+                .min(dst_row_end - dst_row);
+            let x1 = args
+                .x1
+                .min(src_row_end - src_row)
+                .min(dst_row_end - dst_row);
+            for x in x0..x1 {
+                if args.src[src_row + x] <= args.cutoff {
+                    args.dst[dst_row + x] = 255;
+                    count = count.saturating_add(1);
+                }
+            }
+        }
+        ThresholdRectMaskEmitReport { pixel_count: count }
+    }
+}
+
+impl Default for ThresholdRectMaskEmitter {
+    fn default() -> Self {
+        Self::new(ThresholdRectMaskEmitConfig)
+    }
+}
+
+impl ThresholdQuad16MaskEmitter {
+    pub fn new(config: ThresholdQuad16MaskEmitConfig) -> Self {
+        Self { config }
+    }
+
+    pub fn config(&self) -> ThresholdQuad16MaskEmitConfig {
+        self.config
+    }
+
+    pub fn emit(
+        &self,
+        args: ThresholdQuad16MaskEmitArgs<'_>,
+        _scratch: &mut ThresholdQuad16MaskEmitScratch,
+    ) -> ThresholdQuad16MaskEmitReport {
+        let mut counts = [0u16; 4];
+        for dy in 0..16 {
+            let src_row = args.y0.saturating_add(dy).saturating_mul(args.stride);
+            let Some(dst_y) = args.y0.saturating_add(dy).checked_sub(args.dst_y_start) else {
+                continue;
+            };
+            let dst_row = dst_y.saturating_mul(args.stride);
+            if src_row >= args.src.len() || dst_row >= args.dst.len() {
+                break;
+            }
+            let src_row_end = src_row.saturating_add(args.stride).min(args.src.len());
+            let dst_row_end = dst_row.saturating_add(args.stride).min(args.dst.len());
+            let max_dx = 16
+                .min(src_row_end.saturating_sub(src_row).saturating_sub(args.x0))
+                .min(dst_row_end.saturating_sub(dst_row).saturating_sub(args.x0));
+            let offset = if dy < 8 { 0 } else { 2 };
+            for dx in 0..max_dx {
+                if args.src[src_row + args.x0 + dx] <= args.cutoff {
+                    args.dst[dst_row + args.x0 + dx] = 255;
+                    counts[offset + usize::from(dx >= 8)] =
+                        counts[offset + usize::from(dx >= 8)].saturating_add(1);
+                }
+            }
+        }
+        ThresholdQuad16MaskEmitReport { counts }
+    }
+}
+
+impl Default for ThresholdQuad16MaskEmitter {
+    fn default() -> Self {
+        Self::new(ThresholdQuad16MaskEmitConfig)
+    }
+}
+
+impl ThresholdQuad16Counter {
+    pub fn new(config: ThresholdQuad16CountConfig) -> Self {
+        Self { config }
+    }
+
+    pub fn config(&self) -> ThresholdQuad16CountConfig {
+        self.config
+    }
+
+    pub fn count(
+        &self,
+        args: ThresholdQuad16CountArgs<'_>,
+        _scratch: &mut ThresholdQuad16CountScratch,
+    ) -> ThresholdQuad16CountReport {
+        let mut counts = [0u16; 4];
+        for dy in 0..16 {
+            let row = args.y0.saturating_add(dy).saturating_mul(args.stride);
+            if row >= args.src.len() {
+                break;
+            }
+            let row_end = row.saturating_add(args.stride).min(args.src.len());
+            let max_dx = 16.min(row_end.saturating_sub(row).saturating_sub(args.x0));
+            let offset = if dy < 8 { 0 } else { 2 };
+            for dx in 0..max_dx {
+                if args.src[row + args.x0 + dx] <= args.cutoff {
+                    counts[offset + usize::from(dx >= 8)] =
+                        counts[offset + usize::from(dx >= 8)].saturating_add(1);
+                }
+            }
+        }
+        ThresholdQuad16CountReport { counts }
+    }
+}
+
+impl Default for ThresholdQuad16Counter {
+    fn default() -> Self {
+        Self::new(ThresholdQuad16CountConfig)
+    }
+}
+
+impl ThresholdQuad16StatsCollector {
+    pub fn new(config: ThresholdQuad16StatsConfig) -> Self {
+        Self { config }
+    }
+
+    pub fn config(&self) -> ThresholdQuad16StatsConfig {
+        self.config
+    }
+
+    pub fn collect(
+        &self,
+        args: ThresholdQuad16StatsArgs<'_>,
+        _scratch: &mut ThresholdQuad16StatsScratch,
+    ) -> ThresholdQuad16StatsReport {
+        let mut report = ThresholdQuad16StatsReport::default();
+        for dy in 0..16 {
+            let row = args.y0.saturating_add(dy).saturating_mul(args.stride);
+            if row >= args.src.len() {
+                break;
+            }
+            let row_end = row.saturating_add(args.stride).min(args.src.len());
+            let max_dx = 16.min(row_end.saturating_sub(row).saturating_sub(args.x0));
+            let quadrant_y = usize::from(dy >= 8) * 2;
+            for dx in 0..max_dx {
+                let quadrant = quadrant_y + usize::from(dx >= 8);
+                let value = args.src[row + args.x0 + dx];
+                report.counts[quadrant] =
+                    report.counts[quadrant].saturating_add(u16::from(value <= args.cutoff));
+                report.sums[quadrant] = report.sums[quadrant].saturating_add(u16::from(value));
+                report.mins[quadrant] = report.mins[quadrant].min(value);
+                report.maxs[quadrant] = report.maxs[quadrant].max(value);
+            }
+        }
+        report
+    }
+}
+
+impl Default for ThresholdQuad16StatsCollector {
+    fn default() -> Self {
+        Self::new(ThresholdQuad16StatsConfig)
+    }
+}
+
+impl TileRectStatsCollector {
+    pub fn new(config: TileRectStatsConfig) -> Self {
+        Self { config }
+    }
+
+    #[allow(dead_code)]
+    pub fn config(&self) -> TileRectStatsConfig {
+        self.config
+    }
+
+    pub fn collect(
+        &self,
+        args: TileRectStatsArgs<'_>,
+        _scratch: &mut TileRectStatsScratch,
+    ) -> TileRectStatsReport {
+        let _ = self.config;
+        let mut report = TileRectStatsReport {
+            min: u8::MAX,
+            ..TileRectStatsReport::default()
+        };
+        for y in args.y0..args.y1 {
+            let row = y.saturating_mul(args.stride);
+            if row >= args.src.len() {
+                break;
+            }
+            let row_end = row.saturating_add(args.stride).min(args.src.len());
+            let x0 = args.x0.min(row_end - row);
+            let x1 = args.x1.min(row_end - row);
+            for x in x0..x1 {
+                let value = args.src[row + x];
+                report.sum = report.sum.saturating_add(u32::from(value));
+                report.min = report.min.min(value);
+                report.max = report.max.max(value);
+            }
+        }
+        report
+    }
+}
+
+impl Default for TileRectStatsCollector {
+    fn default() -> Self {
+        Self::new(TileRectStatsConfig)
+    }
+}
+
+impl ImageTileGridStatsBuilder {
+    pub fn new(config: ImageTileGridStatsBuildConfig) -> Self {
+        Self { config }
+    }
+
+    pub fn config(&self) -> ImageTileGridStatsBuildConfig {
+        self.config
+    }
+
+    pub fn build(
+        &self,
+        args: ImageTileGridStatsBuildArgs<'_>,
+        scratch: &mut ImageTileGridStatsBuildScratch,
+    ) -> EidosResult<ImageTileGridStatsBuildReport> {
+        if self.config.tile_size == 0 {
+            return Err(EidosError::InvalidFrameDescriptor {
+                reason: "image tile grid stats builder tile size is zero",
+            });
+        }
+        if args.src.len() < args.width.saturating_mul(args.height) {
+            return Err(EidosError::InvalidFrameDescriptor {
+                reason: "image tile grid stats builder source is smaller than dimensions",
+            });
+        }
+        if args.width == 0 || args.height == 0 {
+            args.means.clear();
+            args.backgrounds.clear();
+            args.ranges.clear();
+            args.mins.clear();
+            return Ok(ImageTileGridStatsBuildReport::default());
+        }
+
+        let tile_size = self.config.tile_size;
+        let cols = (args.width + self.config.x_shift).div_ceil(tile_size);
+        let rows = (args.height + self.config.y_shift).div_ceil(tile_size);
+        let tiles = cols.saturating_mul(rows);
+        args.means.resize(tiles, 0);
+        args.backgrounds.resize(tiles, 0);
+        args.ranges.resize(tiles, 0);
+        args.mins.resize(tiles, 0);
+
+        for ty in 0..rows {
+            let padded_y0 = ty * tile_size;
+            let padded_y1 = (padded_y0 + tile_size).min(args.height + self.config.y_shift);
+            let y0 = padded_y0
+                .saturating_sub(self.config.y_shift)
+                .min(args.height.saturating_sub(1));
+            let y1 = padded_y1
+                .saturating_sub(self.config.y_shift)
+                .max(y0 + 1)
+                .min(args.height);
+            for tx in 0..cols {
+                let padded_x0 = tx * tile_size;
+                let padded_x1 = (padded_x0 + tile_size).min(args.width + self.config.x_shift);
+                let x0 = padded_x0
+                    .saturating_sub(self.config.x_shift)
+                    .min(args.width.saturating_sub(1));
+                let x1 = padded_x1
+                    .saturating_sub(self.config.x_shift)
+                    .max(x0 + 1)
+                    .min(args.width);
+                let stats = TileRectStatsCollector::default().collect(
+                    TileRectStatsArgs {
+                        src: args.src,
+                        stride: args.width,
+                        x0,
+                        x1,
+                        y0,
+                        y1,
+                    },
+                    &mut scratch.tile_stats,
+                );
+                let n = ((y1 - y0) * (x1 - x0)) as u32;
+                let index = ty * cols + tx;
+                args.means[index] = (stats.sum + n / 2) / n.max(1);
+                args.mins[index] = stats.min;
+                args.ranges[index] = stats.max.saturating_sub(stats.min);
+            }
+        }
+
+        crate::GridMeanSmoother::new(crate::GridMeanSmoothConfig {
+            radius: self.config.smooth_radius,
+        })
+        .smooth(
+            crate::GridMeanSmoothArgs {
+                src: args.means,
+                dst: args.backgrounds,
+                cols,
+                rows,
+            },
+            &mut scratch.smooth,
+        );
+
+        Ok(ImageTileGridStatsBuildReport { cols, rows, tiles })
+    }
+}
+
+impl ImageTileGridStatsBuildCleaner {
+    pub fn new(config: ImageTileGridStatsBuildCleanConfig) -> Self {
+        Self {
+            builder: ImageTileGridStatsBuilder::new(config),
+        }
+    }
+
+    pub fn config(&self) -> ImageTileGridStatsBuildCleanConfig {
+        self.builder.config()
+    }
+
+    pub fn build(
+        &self,
+        args: ImageTileGridStatsBuildCleanArgs<'_>,
+        scratch: &mut ImageTileGridStatsBuildCleanScratch,
+    ) -> EidosResult<ImageTileGridStatsBuildCleanReport> {
+        self.builder.build(args, scratch)
+    }
+}
+
+impl Default for ImageTileGridStatsBuilder {
+    fn default() -> Self {
+        Self::new(ImageTileGridStatsBuildConfig {
+            tile_size: 16,
+            x_shift: 0,
+            y_shift: 0,
+            smooth_radius: 1,
+        })
+    }
+}
+
+impl Default for ImageTileGridStatsBuildCleaner {
+    fn default() -> Self {
+        Self::new(ImageTileGridStatsBuildCleanConfig {
+            tile_size: 16,
+            x_shift: 0,
+            y_shift: 0,
+            smooth_radius: 1,
+        })
+    }
+}
+
+impl ImageCellGridStatsBuilder {
+    pub fn new(config: ImageCellGridStatsBuildConfig) -> Self {
+        Self { config }
+    }
+
+    pub fn config(&self) -> ImageCellGridStatsBuildConfig {
+        self.config
+    }
+
+    pub fn build(
+        &self,
+        args: ImageCellGridStatsBuildArgs<'_>,
+        scratch: &mut ImageCellGridStatsBuildScratch,
+    ) -> EidosResult<ImageCellGridStatsBuildReport> {
+        if self.config.cell_size == 0 {
+            return Err(EidosError::InvalidFrameDescriptor {
+                reason: "image cell grid stats builder cell size is zero",
+            });
+        }
+        if args.src.len() < args.width.saturating_mul(args.height) {
+            return Err(EidosError::InvalidFrameDescriptor {
+                reason: "image cell grid stats builder source is smaller than dimensions",
+            });
+        }
+        if args.width == 0 || args.height == 0 {
+            args.sums.clear();
+            args.mins.clear();
+            args.maxs.clear();
+            return Ok(ImageCellGridStatsBuildReport::default());
+        }
+
+        let cell_size = self.config.cell_size;
+        let cols = args.width.div_ceil(cell_size);
+        let rows = args.height.div_ceil(cell_size);
+        let cells = cols.saturating_mul(rows);
+        args.sums.resize(cells, 0);
+        args.mins.resize(cells, 0);
+        args.maxs.resize(cells, 0);
+
+        #[cfg(target_arch = "aarch64")]
+        if cell_size == 16 {
+            fill_cell16_stats_neon(
+                args.src,
+                args.width,
+                args.height,
+                cols,
+                args.sums,
+                args.mins,
+                args.maxs,
+            );
+            return Ok(ImageCellGridStatsBuildReport { cols, rows, cells });
+        }
+
+        for cy in 0..rows {
+            let y0 = cy * cell_size;
+            let y1 = (y0 + cell_size).min(args.height);
+            for cx in 0..cols {
+                let x0 = cx * cell_size;
+                let x1 = (x0 + cell_size).min(args.width);
+                let stats = TileRectStatsCollector::default().collect(
+                    TileRectStatsArgs {
+                        src: args.src,
+                        stride: args.width,
+                        x0,
+                        x1,
+                        y0,
+                        y1,
+                    },
+                    &mut scratch.tile_stats,
+                );
+                let index = cy * cols + cx;
+                args.sums[index] = stats.sum;
+                args.mins[index] = stats.min;
+                args.maxs[index] = stats.max;
+            }
+        }
+
+        Ok(ImageCellGridStatsBuildReport { cols, rows, cells })
+    }
+}
+
+#[cfg(target_arch = "aarch64")]
+#[allow(unsafe_code)]
+fn fill_cell16_stats_neon(
+    src: &[u8],
+    width: usize,
+    height: usize,
+    cell_cols: usize,
+    cell_sums: &mut [u32],
+    cell_mins: &mut [u8],
+    cell_maxs: &mut [u8],
+) {
+    const CELL: usize = 16;
+
+    let cell_rows = height.div_ceil(CELL);
+    for cy in 0..cell_rows {
+        let y0 = cy * CELL;
+        let y1 = (y0 + CELL).min(height);
+        let row_base = cy * cell_cols;
+        let mut cx = 0usize;
+        while cx + 3 < cell_cols && cx * CELL + CELL * 4 <= width {
+            let stats = unsafe { neon_four_cell16_stats_u8(src, width, cx * CELL, y0, y1) };
+            let index = row_base + cx;
+            for (offset, (sum, cell_min, cell_max)) in stats.into_iter().enumerate() {
+                cell_sums[index + offset] = sum;
+                cell_mins[index + offset] = cell_min;
+                cell_maxs[index + offset] = cell_max;
+            }
+            cx += 4;
+        }
+        if cx + 1 < cell_cols && cx * CELL + CELL * 2 <= width {
+            let ((sum0, min0, max0), (sum1, min1, max1)) =
+                unsafe { neon_two_cell16_stats_u8(src, width, cx * CELL, y0, y1) };
+            let index = row_base + cx;
+            cell_sums[index] = sum0;
+            cell_mins[index] = min0;
+            cell_maxs[index] = max0;
+            cell_sums[index + 1] = sum1;
+            cell_mins[index + 1] = min1;
+            cell_maxs[index + 1] = max1;
+            cx += 2;
+        }
+        while cx < cell_cols {
+            let x0 = cx * CELL;
+            let x1 = (x0 + CELL).min(width);
+            let (sum, cell_min, cell_max) =
+                unsafe { neon_tile_stats_u8(src, width, x0, x1, y0, y1) };
+            let index = row_base + cx;
+            cell_sums[index] = sum;
+            cell_mins[index] = cell_min;
+            cell_maxs[index] = cell_max;
+            cx += 1;
+        }
+    }
+}
+
+#[cfg(target_arch = "aarch64")]
+#[allow(unsafe_code, unsafe_op_in_unsafe_fn)]
+#[inline(always)]
+unsafe fn neon_tile_stats_u8(
+    src: &[u8],
+    stride: usize,
+    x0: usize,
+    x1: usize,
+    y0: usize,
+    y1: usize,
+) -> (u32, u8, u8) {
+    use std::arch::aarch64::*;
+
+    if x1 - x0 == 16 {
+        let mut sum_acc = vdupq_n_u16(0);
+        let mut min_acc = vdupq_n_u8(u8::MAX);
+        let mut max_acc = vdupq_n_u8(0);
+        let mut y = y0;
+        while y + 4 <= y1 {
+            let base0 = src.as_ptr().add(y * stride + x0);
+            let base1 = src.as_ptr().add((y + 1) * stride + x0);
+            let base2 = src.as_ptr().add((y + 2) * stride + x0);
+            let base3 = src.as_ptr().add((y + 3) * stride + x0);
+            let v0 = vld1q_u8(base0);
+            let v1 = vld1q_u8(base1);
+            let v2 = vld1q_u8(base2);
+            let v3 = vld1q_u8(base3);
+            sum_acc = vpadalq_u8(sum_acc, v0);
+            sum_acc = vpadalq_u8(sum_acc, v1);
+            sum_acc = vpadalq_u8(sum_acc, v2);
+            sum_acc = vpadalq_u8(sum_acc, v3);
+            min_acc = vminq_u8(min_acc, vminq_u8(vminq_u8(v0, v1), vminq_u8(v2, v3)));
+            max_acc = vmaxq_u8(max_acc, vmaxq_u8(vmaxq_u8(v0, v1), vmaxq_u8(v2, v3)));
+            y += 4;
+        }
+        while y < y1 {
+            let v = vld1q_u8(src.as_ptr().add(y * stride + x0));
+            sum_acc = vpadalq_u8(sum_acc, v);
+            min_acc = vminq_u8(min_acc, v);
+            max_acc = vmaxq_u8(max_acc, v);
+            y += 1;
+        }
+        return (
+            vaddlvq_u16(sum_acc) as u32,
+            vminvq_u8(min_acc),
+            vmaxvq_u8(max_acc),
+        );
+    }
+
+    let mut sum = 0u32;
+    let mut min_value = u8::MAX;
+    let mut max_value = 0u8;
+    let mut x = x0;
+    while x + 16 <= x1 {
+        let mut sum_acc = vdupq_n_u16(0);
+        let mut min_acc = vdupq_n_u8(u8::MAX);
+        let mut max_acc = vdupq_n_u8(0);
+        for y in y0..y1 {
+            let v = vld1q_u8(src.as_ptr().add(y * stride + x));
+            sum_acc = vpadalq_u8(sum_acc, v);
+            min_acc = vminq_u8(min_acc, v);
+            max_acc = vmaxq_u8(max_acc, v);
+        }
+        sum = sum.saturating_add(vaddlvq_u16(sum_acc) as u32);
+        min_value = min_value.min(vminvq_u8(min_acc));
+        max_value = max_value.max(vmaxvq_u8(max_acc));
+        x += 16;
+    }
+    while x + 8 <= x1 {
+        let mut sum_acc = vdup_n_u16(0);
+        let mut min_acc = vdup_n_u8(u8::MAX);
+        let mut max_acc = vdup_n_u8(0);
+        for y in y0..y1 {
+            let v = vld1_u8(src.as_ptr().add(y * stride + x));
+            sum_acc = vpadal_u8(sum_acc, v);
+            min_acc = vmin_u8(min_acc, v);
+            max_acc = vmax_u8(max_acc, v);
+        }
+        sum = sum.saturating_add(vaddlv_u16(sum_acc) as u32);
+        min_value = min_value.min(vminv_u8(min_acc));
+        max_value = max_value.max(vmaxv_u8(max_acc));
+        x += 8;
+    }
+    while x < x1 {
+        for y in y0..y1 {
+            let value = src[y * stride + x];
+            sum = sum.saturating_add(u32::from(value));
+            min_value = min_value.min(value);
+            max_value = max_value.max(value);
+        }
+        x += 1;
+    }
+    (sum, min_value, max_value)
+}
+
+#[cfg(target_arch = "aarch64")]
+#[allow(unsafe_code, unsafe_op_in_unsafe_fn)]
+#[inline(always)]
+unsafe fn neon_four_cell16_stats_u8(
+    src: &[u8],
+    stride: usize,
+    x0: usize,
+    y0: usize,
+    y1: usize,
+) -> [(u32, u8, u8); 4] {
+    use std::arch::aarch64::*;
+
+    let mut sum_acc0 = vdupq_n_u16(0);
+    let mut sum_acc1 = vdupq_n_u16(0);
+    let mut sum_acc2 = vdupq_n_u16(0);
+    let mut sum_acc3 = vdupq_n_u16(0);
+    let mut min_acc0 = vdupq_n_u8(u8::MAX);
+    let mut min_acc1 = vdupq_n_u8(u8::MAX);
+    let mut min_acc2 = vdupq_n_u8(u8::MAX);
+    let mut min_acc3 = vdupq_n_u8(u8::MAX);
+    let mut max_acc0 = vdupq_n_u8(0);
+    let mut max_acc1 = vdupq_n_u8(0);
+    let mut max_acc2 = vdupq_n_u8(0);
+    let mut max_acc3 = vdupq_n_u8(0);
+    let mut y = y0;
+    while y + 2 <= y1 {
+        let base0 = src.as_ptr().add(y * stride + x0);
+        let base1 = src.as_ptr().add((y + 1) * stride + x0);
+        let v00 = vld1q_u8(base0);
+        let v01 = vld1q_u8(base0.add(16));
+        let v02 = vld1q_u8(base0.add(32));
+        let v03 = vld1q_u8(base0.add(48));
+        let v10 = vld1q_u8(base1);
+        let v11 = vld1q_u8(base1.add(16));
+        let v12 = vld1q_u8(base1.add(32));
+        let v13 = vld1q_u8(base1.add(48));
+        sum_acc0 = vpadalq_u8(sum_acc0, v00);
+        sum_acc0 = vpadalq_u8(sum_acc0, v10);
+        sum_acc1 = vpadalq_u8(sum_acc1, v01);
+        sum_acc1 = vpadalq_u8(sum_acc1, v11);
+        sum_acc2 = vpadalq_u8(sum_acc2, v02);
+        sum_acc2 = vpadalq_u8(sum_acc2, v12);
+        sum_acc3 = vpadalq_u8(sum_acc3, v03);
+        sum_acc3 = vpadalq_u8(sum_acc3, v13);
+        min_acc0 = vminq_u8(min_acc0, vminq_u8(v00, v10));
+        min_acc1 = vminq_u8(min_acc1, vminq_u8(v01, v11));
+        min_acc2 = vminq_u8(min_acc2, vminq_u8(v02, v12));
+        min_acc3 = vminq_u8(min_acc3, vminq_u8(v03, v13));
+        max_acc0 = vmaxq_u8(max_acc0, vmaxq_u8(v00, v10));
+        max_acc1 = vmaxq_u8(max_acc1, vmaxq_u8(v01, v11));
+        max_acc2 = vmaxq_u8(max_acc2, vmaxq_u8(v02, v12));
+        max_acc3 = vmaxq_u8(max_acc3, vmaxq_u8(v03, v13));
+        y += 2;
+    }
+    while y < y1 {
+        let base = src.as_ptr().add(y * stride + x0);
+        let v0 = vld1q_u8(base);
+        let v1 = vld1q_u8(base.add(16));
+        let v2 = vld1q_u8(base.add(32));
+        let v3 = vld1q_u8(base.add(48));
+        sum_acc0 = vpadalq_u8(sum_acc0, v0);
+        sum_acc1 = vpadalq_u8(sum_acc1, v1);
+        sum_acc2 = vpadalq_u8(sum_acc2, v2);
+        sum_acc3 = vpadalq_u8(sum_acc3, v3);
+        min_acc0 = vminq_u8(min_acc0, v0);
+        min_acc1 = vminq_u8(min_acc1, v1);
+        min_acc2 = vminq_u8(min_acc2, v2);
+        min_acc3 = vminq_u8(min_acc3, v3);
+        max_acc0 = vmaxq_u8(max_acc0, v0);
+        max_acc1 = vmaxq_u8(max_acc1, v1);
+        max_acc2 = vmaxq_u8(max_acc2, v2);
+        max_acc3 = vmaxq_u8(max_acc3, v3);
+        y += 1;
+    }
+    [
+        (
+            vaddlvq_u16(sum_acc0) as u32,
+            vminvq_u8(min_acc0),
+            vmaxvq_u8(max_acc0),
+        ),
+        (
+            vaddlvq_u16(sum_acc1) as u32,
+            vminvq_u8(min_acc1),
+            vmaxvq_u8(max_acc1),
+        ),
+        (
+            vaddlvq_u16(sum_acc2) as u32,
+            vminvq_u8(min_acc2),
+            vmaxvq_u8(max_acc2),
+        ),
+        (
+            vaddlvq_u16(sum_acc3) as u32,
+            vminvq_u8(min_acc3),
+            vmaxvq_u8(max_acc3),
+        ),
+    ]
+}
+
+#[cfg(target_arch = "aarch64")]
+#[allow(unsafe_code, unsafe_op_in_unsafe_fn)]
+#[inline(always)]
+unsafe fn neon_two_cell16_stats_u8(
+    src: &[u8],
+    stride: usize,
+    x0: usize,
+    y0: usize,
+    y1: usize,
+) -> ((u32, u8, u8), (u32, u8, u8)) {
+    use std::arch::aarch64::*;
+
+    let mut sum_acc0 = vdupq_n_u16(0);
+    let mut sum_acc1 = vdupq_n_u16(0);
+    let mut min_acc0 = vdupq_n_u8(u8::MAX);
+    let mut min_acc1 = vdupq_n_u8(u8::MAX);
+    let mut max_acc0 = vdupq_n_u8(0);
+    let mut max_acc1 = vdupq_n_u8(0);
+    let mut y = y0;
+    while y + 4 <= y1 {
+        let base0 = src.as_ptr().add(y * stride + x0);
+        let base1 = src.as_ptr().add((y + 1) * stride + x0);
+        let base2 = src.as_ptr().add((y + 2) * stride + x0);
+        let base3 = src.as_ptr().add((y + 3) * stride + x0);
+        let v00 = vld1q_u8(base0);
+        let v01 = vld1q_u8(base0.add(16));
+        let v10 = vld1q_u8(base1);
+        let v11 = vld1q_u8(base1.add(16));
+        let v20 = vld1q_u8(base2);
+        let v21 = vld1q_u8(base2.add(16));
+        let v30 = vld1q_u8(base3);
+        let v31 = vld1q_u8(base3.add(16));
+        sum_acc0 = vpadalq_u8(sum_acc0, v00);
+        sum_acc1 = vpadalq_u8(sum_acc1, v01);
+        sum_acc0 = vpadalq_u8(sum_acc0, v10);
+        sum_acc1 = vpadalq_u8(sum_acc1, v11);
+        sum_acc0 = vpadalq_u8(sum_acc0, v20);
+        sum_acc1 = vpadalq_u8(sum_acc1, v21);
+        sum_acc0 = vpadalq_u8(sum_acc0, v30);
+        sum_acc1 = vpadalq_u8(sum_acc1, v31);
+        min_acc0 = vminq_u8(min_acc0, vminq_u8(vminq_u8(v00, v10), vminq_u8(v20, v30)));
+        min_acc1 = vminq_u8(min_acc1, vminq_u8(vminq_u8(v01, v11), vminq_u8(v21, v31)));
+        max_acc0 = vmaxq_u8(max_acc0, vmaxq_u8(vmaxq_u8(v00, v10), vmaxq_u8(v20, v30)));
+        max_acc1 = vmaxq_u8(max_acc1, vmaxq_u8(vmaxq_u8(v01, v11), vmaxq_u8(v21, v31)));
+        y += 4;
+    }
+    while y < y1 {
+        let base = src.as_ptr().add(y * stride + x0);
+        let v0 = vld1q_u8(base);
+        let v1 = vld1q_u8(base.add(16));
+        sum_acc0 = vpadalq_u8(sum_acc0, v0);
+        sum_acc1 = vpadalq_u8(sum_acc1, v1);
+        min_acc0 = vminq_u8(min_acc0, v0);
+        min_acc1 = vminq_u8(min_acc1, v1);
+        max_acc0 = vmaxq_u8(max_acc0, v0);
+        max_acc1 = vmaxq_u8(max_acc1, v1);
+        y += 1;
+    }
+    (
+        (
+            vaddlvq_u16(sum_acc0) as u32,
+            vminvq_u8(min_acc0),
+            vmaxvq_u8(max_acc0),
+        ),
+        (
+            vaddlvq_u16(sum_acc1) as u32,
+            vminvq_u8(min_acc1),
+            vmaxvq_u8(max_acc1),
+        ),
+    )
+}
+
+impl ImageCellGridStatsBuildCleaner {
+    pub fn new(config: ImageCellGridStatsBuildCleanConfig) -> Self {
+        Self {
+            builder: ImageCellGridStatsBuilder::new(config),
+        }
+    }
+
+    pub fn config(&self) -> ImageCellGridStatsBuildCleanConfig {
+        self.builder.config()
+    }
+
+    pub fn build(
+        &self,
+        args: ImageCellGridStatsBuildCleanArgs<'_>,
+        scratch: &mut ImageCellGridStatsBuildCleanScratch,
+    ) -> EidosResult<ImageCellGridStatsBuildCleanReport> {
+        self.builder.build(args, scratch)
+    }
+}
+
+impl Default for ImageCellGridStatsBuilder {
+    fn default() -> Self {
+        Self::new(ImageCellGridStatsBuildConfig { cell_size: 16 })
+    }
+}
+
+impl Default for ImageCellGridStatsBuildCleaner {
+    fn default() -> Self {
+        Self::new(ImageCellGridStatsBuildCleanConfig { cell_size: 16 })
+    }
+}
+
+impl CellStatsTileGridBuilder {
+    pub fn new(config: CellStatsTileGridBuildConfig) -> Self {
+        Self { config }
+    }
+
+    pub fn config(&self) -> CellStatsTileGridBuildConfig {
+        self.config
+    }
+
+    pub fn build(
+        &self,
+        args: CellStatsTileGridBuildArgs<'_>,
+        scratch: &mut CellStatsTileGridBuildScratch,
+    ) -> EidosResult<CellStatsTileGridBuildReport> {
+        if self.config.tile_size == 0 || self.config.cell_size == 0 {
+            return Err(EidosError::InvalidFrameDescriptor {
+                reason: "cell-stats tile grid builder tile or cell size is zero",
+            });
+        }
+        if args.width == 0 || args.height == 0 {
+            args.means.clear();
+            args.backgrounds.clear();
+            args.ranges.clear();
+            args.mins.clear();
+            return Ok(CellStatsTileGridBuildReport::default());
+        }
+        let cell_rows = args.height.div_ceil(self.config.cell_size);
+        let cells = args.cell_cols.saturating_mul(cell_rows);
+        if args.cell_sums.len() < cells
+            || args.cell_mins.len() < cells
+            || args.cell_maxs.len() < cells
+        {
+            return Err(EidosError::InvalidFrameDescriptor {
+                reason: "cell-stats tile grid builder cell arrays are smaller than dimensions",
+            });
+        }
+
+        let tile_size = self.config.tile_size;
+        let cols = (args.width + self.config.x_shift).div_ceil(tile_size);
+        let rows = (args.height + self.config.y_shift).div_ceil(tile_size);
+        let tiles = cols.saturating_mul(rows);
+        args.means.resize(tiles, 0);
+        args.backgrounds.resize(tiles, 0);
+        args.ranges.resize(tiles, 0);
+        args.mins.resize(tiles, 0);
+
+        for ty in 0..rows {
+            let padded_y0 = ty * tile_size;
+            let padded_y1 = (padded_y0 + tile_size).min(args.height + self.config.y_shift);
+            let y0 = padded_y0
+                .saturating_sub(self.config.y_shift)
+                .min(args.height.saturating_sub(1));
+            let y1 = padded_y1
+                .saturating_sub(self.config.y_shift)
+                .max(y0 + 1)
+                .min(args.height);
+            for tx in 0..cols {
+                let padded_x0 = tx * tile_size;
+                let padded_x1 = (padded_x0 + tile_size).min(args.width + self.config.x_shift);
+                let x0 = padded_x0
+                    .saturating_sub(self.config.x_shift)
+                    .min(args.width.saturating_sub(1));
+                let x1 = padded_x1
+                    .saturating_sub(self.config.x_shift)
+                    .max(x0 + 1)
+                    .min(args.width);
+                let (sum, min_value, max_value, n) = self.merged_cell_stats(&args, x0, x1, y0, y1);
+                let index = ty * cols + tx;
+                args.means[index] = (sum + n / 2) / n.max(1);
+                args.mins[index] = min_value;
+                args.ranges[index] = max_value.saturating_sub(min_value);
+            }
+        }
+
+        crate::GridMeanSmoother::new(crate::GridMeanSmoothConfig {
+            radius: self.config.smooth_radius,
+        })
+        .smooth(
+            crate::GridMeanSmoothArgs {
+                src: args.means,
+                dst: args.backgrounds,
+                cols,
+                rows,
+            },
+            &mut scratch.smooth,
+        );
+
+        Ok(CellStatsTileGridBuildReport { cols, rows, tiles })
+    }
+
+    fn merged_cell_stats(
+        &self,
+        args: &CellStatsTileGridBuildArgs<'_>,
+        x0: usize,
+        x1: usize,
+        y0: usize,
+        y1: usize,
+    ) -> (u32, u8, u8, u32) {
+        let cell_size = self.config.cell_size;
+        let cx0 = x0 / cell_size;
+        let cx1 = x1.div_ceil(cell_size);
+        let cy0 = y0 / cell_size;
+        let cy1 = y1.div_ceil(cell_size);
+        let mut sum = 0u32;
+        let mut min_value = u8::MAX;
+        let mut max_value = 0u8;
+        let mut n = 0u32;
+        for cy in cy0..cy1 {
+            let cell_y0 = cy * cell_size;
+            let cell_y1 = (cell_y0 + cell_size).min(args.height);
+            for cx in cx0..cx1 {
+                let cell_x0 = cx * cell_size;
+                let cell_x1 = (cell_x0 + cell_size).min(args.width);
+                let index = cy * args.cell_cols + cx;
+                sum = sum.saturating_add(args.cell_sums[index]);
+                min_value = min_value.min(args.cell_mins[index]);
+                max_value = max_value.max(args.cell_maxs[index]);
+                n = n.saturating_add(((cell_x1 - cell_x0) * (cell_y1 - cell_y0)) as u32);
+            }
+        }
+        (sum, min_value, max_value, n)
+    }
+}
+
+impl CellStatsTileGridBuildCleaner {
+    pub fn new(config: CellStatsTileGridBuildCleanConfig) -> Self {
+        Self {
+            builder: CellStatsTileGridBuilder::new(config),
+        }
+    }
+
+    pub fn config(&self) -> CellStatsTileGridBuildCleanConfig {
+        self.builder.config()
+    }
+
+    pub fn build(
+        &self,
+        args: CellStatsTileGridBuildCleanArgs<'_>,
+        scratch: &mut CellStatsTileGridBuildCleanScratch,
+    ) -> EidosResult<CellStatsTileGridBuildCleanReport> {
+        self.builder.build(args, scratch)
+    }
+}
+
+impl Default for CellStatsTileGridBuilder {
+    fn default() -> Self {
+        Self::new(CellStatsTileGridBuildConfig {
+            tile_size: 16,
+            cell_size: 16,
+            x_shift: 0,
+            y_shift: 0,
+            smooth_radius: 1,
+        })
+    }
+}
+
+impl Default for CellStatsTileGridBuildCleaner {
+    fn default() -> Self {
+        Self::new(CellStatsTileGridBuildCleanConfig {
+            tile_size: 16,
+            cell_size: 16,
+            x_shift: 0,
+            y_shift: 0,
+            smooth_radius: 1,
+        })
+    }
+}
+
+impl Tile8StatsCollector {
+    pub fn new(config: Tile8StatsConfig) -> Self {
+        Self { config }
+    }
+
+    #[allow(dead_code)]
+    pub fn config(&self) -> Tile8StatsConfig {
+        self.config
+    }
+
+    pub fn collect(
+        &self,
+        args: Tile8StatsArgs<'_>,
+        scratch: &mut Tile8StatsScratch,
+    ) -> Tile8StatsReport {
+        let _ = self.config;
+        let report = TileRectStatsCollector::default().collect(
+            TileRectStatsArgs {
+                src: args.src,
+                stride: args.stride,
+                x0: args.x0,
+                x1: args.x0.saturating_add(8),
+                y0: args.y0,
+                y1: args.y0.saturating_add(8),
+            },
+            &mut scratch.rect,
+        );
+        Tile8StatsReport {
+            sum: report.sum,
+            min: report.min,
+            max: report.max,
+        }
+    }
+}
+
+impl Default for Tile8StatsCollector {
+    fn default() -> Self {
+        Self::new(Tile8StatsConfig)
+    }
+}
+
+impl Tile8PairStatsCollector {
+    pub fn new(config: Tile8PairStatsConfig) -> Self {
+        Self { config }
+    }
+
+    #[allow(dead_code)]
+    pub fn config(&self) -> Tile8PairStatsConfig {
+        self.config
+    }
+
+    pub fn collect(
+        &self,
+        args: Tile8PairStatsArgs<'_>,
+        scratch: &mut Tile8PairStatsScratch,
+    ) -> Tile8PairStatsReport {
+        let _ = self.config;
+        let collector = TileRectStatsCollector::default();
+        let left = collector.collect(
+            TileRectStatsArgs {
+                src: args.src,
+                stride: args.stride,
+                x0: args.x0,
+                x1: args.x0.saturating_add(8),
+                y0: args.y0,
+                y1: args.y0.saturating_add(8),
+            },
+            &mut scratch.rect,
+        );
+        let right = collector.collect(
+            TileRectStatsArgs {
+                src: args.src,
+                stride: args.stride,
+                x0: args.x0.saturating_add(8),
+                x1: args.x0.saturating_add(16),
+                y0: args.y0,
+                y1: args.y0.saturating_add(8),
+            },
+            &mut scratch.rect,
+        );
+        Tile8PairStatsReport {
+            sums: [left.sum as u16, right.sum as u16],
+            mins: [left.min, right.min],
+            maxs: [left.max, right.max],
+        }
+    }
+}
+
+impl Default for Tile8PairStatsCollector {
+    fn default() -> Self {
+        Self::new(Tile8PairStatsConfig)
+    }
+}
+
+impl Tile8SumCollector {
+    pub fn new(config: Tile8SumConfig) -> Self {
+        Self { config }
+    }
+
+    #[allow(dead_code)]
+    pub fn config(&self) -> Tile8SumConfig {
+        self.config
+    }
+
+    pub fn sum(&self, args: Tile8SumArgs<'_>, scratch: &mut Tile8SumScratch) -> Tile8SumReport {
+        let _ = self.config;
+        let report = Tile8StatsCollector::default().collect(
+            Tile8StatsArgs {
+                src: args.src,
+                stride: args.stride,
+                x0: args.x0,
+                y0: args.y0,
+            },
+            &mut scratch.stats,
+        );
+        Tile8SumReport {
+            sum: report.sum as u16,
+        }
+    }
+}
+
+impl Default for Tile8SumCollector {
+    fn default() -> Self {
+        Self::new(Tile8SumConfig)
+    }
+}
+
+impl Tile8PairSumCollector {
+    pub fn new(config: Tile8PairSumConfig) -> Self {
+        Self { config }
+    }
+
+    #[allow(dead_code)]
+    pub fn config(&self) -> Tile8PairSumConfig {
+        self.config
+    }
+
+    pub fn sum(
+        &self,
+        args: Tile8PairSumArgs<'_>,
+        scratch: &mut Tile8PairSumScratch,
+    ) -> Tile8PairSumReport {
+        let _ = self.config;
+        let report = Tile8PairStatsCollector::default().collect(
+            Tile8PairStatsArgs {
+                src: args.src,
+                stride: args.stride,
+                x0: args.x0,
+                y0: args.y0,
+            },
+            &mut scratch.stats,
+        );
+        Tile8PairSumReport { sums: report.sums }
+    }
+}
+
+impl Default for Tile8PairSumCollector {
+    fn default() -> Self {
+        Self::new(Tile8PairSumConfig)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn emits_threshold_runs_and_counts_source_pixels() {
+        let row = [9, 1, 2, 9, 3, 9];
+        let mut runs = Vec::new();
+        let mut scratch = RowThresholdRunMarkScratch;
+
+        let report = RowThresholdRunMarker::default().mark(
+            RowThresholdRunMarkArgs {
+                row: &row,
+                y: 2,
+                x0: 0,
+                x1: row.len(),
+                cutoff: 3,
+                mask_row: None,
+            },
+            &mut scratch,
+            |y, x0, x1| runs.push((y, x0, x1)),
+        );
+
+        assert_eq!(runs, vec![(2, 1, 3), (2, 4, 5)]);
+        assert_eq!(report.run_count, 2);
+        assert_eq!(report.pixel_count, 3);
+    }
+
+    #[test]
+    fn merges_runs_with_configured_gap_and_marks_mask() {
+        let row = [1, 9, 2, 9, 9, 3];
+        let mut mask = [0u8; 6];
+        let mut runs = Vec::new();
+        let mut scratch = RowThresholdRunMarkScratch;
+
+        let report = RowThresholdRunMarker::new(RowThresholdRunMarkConfig { merge_gap: 1 }).mark(
+            RowThresholdRunMarkArgs {
+                row: &row,
+                y: 0,
+                x0: 0,
+                x1: row.len(),
+                cutoff: 3,
+                mask_row: Some(&mut mask),
+            },
+            &mut scratch,
+            |_, x0, x1| runs.push((x0, x1)),
+        );
+
+        assert_eq!(runs, vec![(0, 3), (5, 6)]);
+        assert_eq!(mask, [255, 0, 255, 0, 0, 255]);
+        assert_eq!(report.pixel_count, 3);
+    }
+
+    #[test]
+    fn reads_threshold_bitmask16() {
+        let row = [0, 9, 1, 9, 2, 9, 3, 9, 4, 9, 5, 9, 6, 9, 7, 9, 8];
+        let mut scratch = RowThresholdBitmask16Scratch;
+
+        let report = RowThresholdBitmask16Reader::default().read(
+            RowThresholdBitmask16Args {
+                row: &row,
+                x0: 1,
+                cutoff: 4,
+            },
+            &mut scratch,
+        );
+
+        assert_eq!(report.bits, 0b1010_1010);
+        assert_eq!(report.pixel_count, 4);
+    }
+
+    #[test]
+    fn trace_reads_threshold_bitmask16() {
+        let row = [0, 9, 1, 9, 2, 9, 3, 9, 4, 9, 5, 9, 6, 9, 7, 9, 8];
+        let mut scratch = TraceRowThresholdBitmask16Scratch::default();
+
+        let report = TraceRowThresholdBitmask16Reader::default().read(
+            TraceRowThresholdBitmask16Args {
+                row: &row,
+                x0: 1,
+                cutoff: 4,
+            },
+            &mut scratch,
+        );
+
+        assert_eq!(report.bits, 0b1010_1010);
+        assert_eq!(report.pixel_count, 4);
+    }
+
+    #[test]
+    fn fills_strided_threshold_bitmask16_rows() {
+        let gray = [
+            1, 9, 1, 9, 1, 9, 1, 9, 1, 9, 1, 9, 1, 9, 1, 9, 9, 1, 9, 1, 9, 1, 9, 1, 9, 1, 9, 1, 9,
+            1, 9, 1,
+        ];
+        let mut dst = [0u16; 5];
+        let mut scratch = RowThresholdBitmask16FillScratch::default();
+
+        let report = RowThresholdBitmask16Filler::new(RowThresholdBitmask16FillConfig {
+            fill_gap: crate::BitmaskRunGap::FillOne,
+        })
+        .fill(
+            RowThresholdBitmask16FillArgs {
+                gray: &gray,
+                stride: 16,
+                x0: 0,
+                y0: 0,
+                rows: 2,
+                cutoff: 1,
+                dst_stride: 2,
+                dst_offset: 1,
+                dst: &mut dst,
+            },
+            &mut scratch,
+        );
+
+        assert_eq!(report.row_count, 2);
+        assert_eq!(dst[1], crate::fill_bitmask16_gap1(0b0101_0101_0101_0101));
+        assert_eq!(dst[3], crate::fill_bitmask16_gap1(0b1010_1010_1010_1010));
+    }
+
+    #[test]
+    fn reads_threshold_bitmask32_same_cutoff() {
+        let gray: Vec<u8> = (0..40).collect();
+        let mut scratch = RowThresholdBitmaskWideScratch::default();
+
+        let report = RowThresholdBitmaskWideReader::default().read_same_cutoff_u32(
+            RowThresholdBitmask32SameCutoffArgs {
+                gray: &gray,
+                row_base: 0,
+                x0: 0,
+                cutoff: 3,
+            },
+            &mut scratch,
+        );
+
+        assert_eq!(report.bits, 0b1111);
+        assert_eq!(report.pixel_count, 4);
+    }
+
+    #[test]
+    fn reads_threshold_bitmask32_with_two_cutoffs() {
+        let gray: Vec<u8> = (0..40).collect();
+        let mut scratch = RowThresholdBitmaskWideScratch::default();
+
+        let report = RowThresholdBitmaskWideReader::default().read_cutoffs_u32(
+            RowThresholdBitmask32CutoffsArgs {
+                gray: &gray,
+                row_base: 0,
+                x0: 0,
+                cutoff0: 1,
+                cutoff1: 18,
+            },
+            &mut scratch,
+        );
+
+        assert_eq!(report.bits, 0b11 | (0b111 << 16));
+        assert_eq!(report.pixel_count, 5);
+    }
+
+    #[test]
+    fn reads_threshold_bitmask64_limited_count_and_bounds() {
+        let gray: Vec<u8> = (0..40).collect();
+        let mut scratch = RowThresholdBitmaskWideScratch::default();
+
+        let report = RowThresholdBitmaskWideReader::default().read_same_cutoff_u64(
+            RowThresholdBitmask64SameCutoffArgs {
+                gray: &gray,
+                row_base: 0,
+                x0: 0,
+                cutoff: 20,
+                count: 2,
+            },
+            &mut scratch,
+        );
+        assert_eq!(report.bits, u64::from(u16::MAX) | (0b1_1111u64 << 16));
+        assert_eq!(report.pixel_count, 21);
+
+        let out = RowThresholdBitmaskWideReader::default().read_cutoffs_u64(
+            RowThresholdBitmask64CutoffsArgs {
+                gray: &gray,
+                row_base: gray.len(),
+                x0: 0,
+                cutoffs: [255; 4],
+                count: 4,
+            },
+            &mut scratch,
+        );
+        assert_eq!(out, RowThresholdBitmask64Report::default());
+    }
+
+    #[test]
+    fn counts_threshold_rect_until_minimum_is_reached() {
+        let gray = [1, 9, 2, 9, 3, 9, 4, 9, 9, 1, 9, 2, 9, 3, 9, 4];
+        let mut scratch = ThresholdRectCountScratch::default();
+
+        let report = ThresholdRectCounter::new(ThresholdRectCountConfig { min_count: Some(3) })
+            .count(
+                ThresholdRectCountArgs {
+                    gray: &gray,
+                    stride: 8,
+                    x0: 0,
+                    x1: 8,
+                    y0: 0,
+                    y1: 2,
+                    cutoff: 3,
+                },
+                &mut scratch,
+            );
+
+        assert!(report.reached_min_count);
+        assert_eq!(report.count, 3);
+    }
+
+    #[test]
+    fn counts_threshold_rect_exactly_without_minimum() {
+        let gray = [1, 9, 2, 9, 3, 9, 4, 9, 9, 1, 9, 2, 9, 3, 9, 4];
+        let mut scratch = ThresholdRectCountScratch::default();
+
+        let report = ThresholdRectCounter::new(ThresholdRectCountConfig { min_count: None }).count(
+            ThresholdRectCountArgs {
+                gray: &gray,
+                stride: 8,
+                x0: 0,
+                x1: 8,
+                y0: 0,
+                y1: 2,
+                cutoff: 3,
+            },
+            &mut scratch,
+        );
+
+        assert!(!report.reached_min_count);
+        assert_eq!(report.count, 6);
+    }
+
+    #[test]
+    fn emits_threshold_rect_mask_and_count() {
+        let src = [9, 1, 2, 9, 3, 9, 4, 9, 1, 9, 2, 9, 3, 9, 4, 9];
+        let mut dst = [0u8; 8];
+        let mut scratch = ThresholdRectMaskEmitScratch;
+
+        let report = ThresholdRectMaskEmitter::default().emit(
+            ThresholdRectMaskEmitArgs {
+                src: &src,
+                dst: &mut dst,
+                stride: 8,
+                x0: 1,
+                x1: 7,
+                y0: 1,
+                y1: 2,
+                dst_y_start: 1,
+                cutoff: 3,
+            },
+            &mut scratch,
+        );
+
+        assert_eq!(report.pixel_count, 2);
+        assert_eq!(dst, [0, 0, 255, 0, 255, 0, 0, 0]);
+    }
+
+    #[test]
+    fn emits_threshold_quad16_mask_and_counts_quadrants() {
+        let mut src = vec![9u8; 16 * 16];
+        for y in 0..8 {
+            src[y * 16] = 1;
+        }
+        for y in 0..8 {
+            src[y * 16 + 8] = 1;
+            src[y * 16 + 9] = 1;
+        }
+        for y in 8..16 {
+            src[y * 16] = 1;
+            src[y * 16 + 1] = 1;
+            src[y * 16 + 2] = 1;
+        }
+        for y in 8..16 {
+            src[y * 16 + 8] = 1;
+            src[y * 16 + 9] = 1;
+            src[y * 16 + 10] = 1;
+            src[y * 16 + 11] = 1;
+        }
+        let mut dst = vec![0u8; 16 * 16];
+        let mut scratch = ThresholdQuad16MaskEmitScratch;
+
+        let report = ThresholdQuad16MaskEmitter::default().emit(
+            ThresholdQuad16MaskEmitArgs {
+                src: &src,
+                dst: &mut dst,
+                stride: 16,
+                x0: 0,
+                y0: 0,
+                dst_y_start: 0,
+                cutoff: 1,
+            },
+            &mut scratch,
+        );
+
+        assert_eq!(report.counts, [8, 16, 24, 32]);
+        assert_eq!(dst.iter().filter(|&&value| value == 255).count(), 80);
+    }
+
+    #[test]
+    fn counts_threshold_quad16_quadrants_without_mask() {
+        let mut src = vec![9u8; 16 * 16];
+        for y in 0..8 {
+            src[y * 16] = 1;
+        }
+        for y in 0..8 {
+            src[y * 16 + 8] = 1;
+            src[y * 16 + 9] = 1;
+        }
+        for y in 8..16 {
+            src[y * 16] = 1;
+            src[y * 16 + 1] = 1;
+            src[y * 16 + 2] = 1;
+        }
+        for y in 8..16 {
+            src[y * 16 + 8] = 1;
+            src[y * 16 + 9] = 1;
+            src[y * 16 + 10] = 1;
+            src[y * 16 + 11] = 1;
+        }
+        let mut scratch = ThresholdQuad16CountScratch;
+
+        let report = ThresholdQuad16Counter::default().count(
+            ThresholdQuad16CountArgs {
+                src: &src,
+                stride: 16,
+                x0: 0,
+                y0: 0,
+                cutoff: 1,
+            },
+            &mut scratch,
+        );
+
+        assert_eq!(report.counts, [8, 16, 24, 32]);
+    }
+
+    #[test]
+    fn collects_threshold_quad16_stats() {
+        let mut src = vec![9u8; 16 * 16];
+        for y in 0..8 {
+            src[y * 16] = 1;
+        }
+        for y in 0..8 {
+            src[y * 16 + 8] = 2;
+            src[y * 16 + 9] = 2;
+        }
+        for y in 8..16 {
+            src[y * 16] = 3;
+            src[y * 16 + 1] = 3;
+            src[y * 16 + 2] = 3;
+        }
+        for y in 8..16 {
+            src[y * 16 + 8] = 4;
+            src[y * 16 + 9] = 4;
+            src[y * 16 + 10] = 4;
+            src[y * 16 + 11] = 4;
+        }
+        let mut scratch = ThresholdQuad16StatsScratch;
+
+        let report = ThresholdQuad16StatsCollector::default().collect(
+            ThresholdQuad16StatsArgs {
+                src: &src,
+                stride: 16,
+                x0: 0,
+                y0: 0,
+                cutoff: 3,
+            },
+            &mut scratch,
+        );
+
+        assert_eq!(report.counts, [8, 16, 24, 0]);
+        assert_eq!(report.mins, [1, 2, 3, 4]);
+        assert_eq!(report.maxs, [9, 9, 9, 9]);
+        assert_eq!(report.sums[0], 8 + 9 * 56);
+    }
+
+    #[test]
+    fn builds_dual_grid_roi_threshold_runs() {
+        let gray = vec![
+            30, 1, 2, 30, 3, 4, 30, 5, //
+            1, 1, 30, 30, 2, 2, 2, 30,
+        ];
+        let rois = [crate::ByteMaskRoi {
+            x0: 0,
+            y0: 0,
+            x1: 8,
+            y1: 2,
+        }];
+        let mut scratch = DualGridRoiThresholdRunBuildScratch::default();
+        let report = DualGridRoiThresholdRunBuilder::new(DualGridRoiThresholdRunBuildConfig {
+            tile_size: 4,
+            threshold: 5,
+            min_range: 1,
+        })
+        .apply(
+            DualGridRoiThresholdRunBuildArgs {
+                gray: &gray,
+                rois: &rois,
+                width: 8,
+                height: 2,
+                pad: 0,
+                tile_backgrounds: &[20, 20],
+                tile_ranges: &[2, 2],
+                tile_mins: &[0, 0],
+                shifted_backgrounds: &[20, 20, 20],
+                shifted_ranges: &[2, 2, 2],
+                shifted_mins: &[0, 0, 0],
+            },
+            &mut scratch,
+        )
+        .unwrap();
+
+        assert_eq!(
+            report,
+            DualGridRoiThresholdRunBuildReport {
+                mask_pixels: 10,
+                run_count: 5,
+            }
+        );
+        assert_eq!(scratch.row_offsets, [0, 3, 5]);
+        assert_eq!(
+            scratch.runs,
+            vec![
+                ComponentRunSpan {
+                    y: 0,
+                    start_x: 1,
+                    end_x: 3,
+                    label: 0,
+                },
+                ComponentRunSpan {
+                    y: 0,
+                    start_x: 4,
+                    end_x: 6,
+                    label: 1,
+                },
+                ComponentRunSpan {
+                    y: 0,
+                    start_x: 7,
+                    end_x: 8,
+                    label: 2,
+                },
+                ComponentRunSpan {
+                    y: 1,
+                    start_x: 0,
+                    end_x: 2,
+                    label: 3,
+                },
+                ComponentRunSpan {
+                    y: 1,
+                    start_x: 4,
+                    end_x: 7,
+                    label: 4,
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn builds_dual_grid_external_roi_threshold_runs() {
+        let gray = vec![
+            30, 1, 2, 30, 3, 4, 30, 5, //
+            1, 1, 30, 30, 2, 2, 2, 30,
+        ];
+        let rois = [crate::ByteMaskRoi {
+            x0: 0,
+            y0: 0,
+            x1: 8,
+            y1: 2,
+        }];
+        let mut scratch =
+            DualGridEntryRoiThresholdRunBuildScratch::<ExternalComponentRun>::default();
+        let report =
+            DualGridEntryRoiThresholdRunBuilder::new(DualGridEntryRoiThresholdRunBuildConfig {
+                tile_size: 4,
+                threshold: 5,
+                min_range: 1,
+            })
+            .apply(
+                DualGridEntryRoiThresholdRunBuildArgs {
+                    gray: &gray,
+                    rois: &rois,
+                    width: 8,
+                    height: 2,
+                    pad: 0,
+                    tile_backgrounds: &[20, 20],
+                    tile_ranges: &[2, 2],
+                    tile_mins: &[0, 0],
+                    shifted_backgrounds: &[20, 20, 20],
+                    shifted_ranges: &[2, 2, 2],
+                    shifted_mins: &[0, 0, 0],
+                },
+                &mut scratch,
+            )
+            .unwrap();
+
+        assert_eq!(
+            report,
+            DualGridEntryRoiThresholdRunBuildReport {
+                mask_pixels: 10,
+                run_count: 5,
+            }
+        );
+        assert_eq!(scratch.row_offsets, [0, 3, 5]);
+        assert_eq!(
+            scratch.runs,
+            vec![
+                ExternalComponentRun {
+                    y: 0,
+                    x0: 1,
+                    x1: 3,
+                    label: 0,
+                },
+                ExternalComponentRun {
+                    y: 0,
+                    x0: 4,
+                    x1: 6,
+                    label: 1,
+                },
+                ExternalComponentRun {
+                    y: 0,
+                    x0: 7,
+                    x1: 8,
+                    label: 2,
+                },
+                ExternalComponentRun {
+                    y: 1,
+                    x0: 0,
+                    x1: 2,
+                    label: 3,
+                },
+                ExternalComponentRun {
+                    y: 1,
+                    x0: 4,
+                    x1: 7,
+                    label: 4,
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn trace_publishes_dual_grid_external_roi_threshold_runs() {
+        let gray = vec![
+            30, 1, 2, 30, 3, 4, 30, 5, //
+            1, 1, 30, 30, 2, 2, 2, 30,
+        ];
+        let rois = [crate::ByteMaskRoi {
+            x0: 0,
+            y0: 0,
+            x1: 8,
+            y1: 2,
+        }];
+        let mut runs = Vec::<ExternalComponentRun>::new();
+        let mut row_offsets = Vec::new();
+        let mut scratch =
+            TraceDualGridRoiThresholdRunPublishScratch::<ExternalComponentRun>::default();
+        let report =
+            TraceDualGridRoiThresholdRunPublisher::new(TraceDualGridRoiThresholdRunPublishConfig {
+                tile_size: 4,
+                threshold: 5,
+                min_range: 1,
+            })
+            .apply(
+                TraceDualGridRoiThresholdRunPublishArgs {
+                    gray: &gray,
+                    rois: &rois,
+                    width: 8,
+                    height: 2,
+                    pad: 0,
+                    tile_backgrounds: &[20, 20],
+                    tile_ranges: &[2, 2],
+                    tile_mins: &[0, 0],
+                    shifted_backgrounds: &[20, 20, 20],
+                    shifted_ranges: &[2, 2, 2],
+                    shifted_mins: &[0, 0, 0],
+                    runs: &mut runs,
+                    row_offsets: &mut row_offsets,
+                },
+                &mut scratch,
+            )
+            .unwrap();
+
+        assert_eq!(report.mask_pixels, 10);
+        assert_eq!(report.run_count, 5);
+        assert_eq!(row_offsets, [0, 3, 5]);
+        assert_eq!(runs.len(), 5);
+    }
+
+    #[test]
+    fn groups_threshold_active_cells_for_partial_runs() {
+        let mut cells = vec![
+            ThresholdActiveCell {
+                index: 0,
+                x0: 0,
+                x1: 8,
+                cutoff: 10,
+                full_cell: false,
+                group_len: 1,
+            },
+            ThresholdActiveCell {
+                index: 1,
+                x0: 8,
+                x1: 16,
+                cutoff: 11,
+                full_cell: false,
+                group_len: 1,
+            },
+            ThresholdActiveCell {
+                index: 2,
+                x0: 16,
+                x1: 24,
+                cutoff: 11,
+                full_cell: false,
+                group_len: 1,
+            },
+            ThresholdActiveCell {
+                index: 3,
+                x0: 24,
+                x1: 32,
+                cutoff: 11,
+                full_cell: true,
+                group_len: 1,
+            },
+        ];
+        let mut scratch = ThresholdActiveCellGroupScratch;
+
+        let report = ThresholdActiveCellGrouper::new(ThresholdActiveCellGroupConfig {
+            quad_partial_cells: true,
+            quad_partial_max: 4,
+            quad_partial_min: 2,
+            pair_partial_cells: true,
+            pair_any_partial_cells: true,
+        })
+        .apply(
+            ThresholdActiveCellGroupArgs {
+                active_cells: cells.as_mut_slice(),
+            },
+            &mut scratch,
+        )
+        .unwrap();
+
+        assert_eq!(
+            report,
+            ThresholdActiveCellGroupReport {
+                group_count: 2,
+                grouped_cell_count: 4,
+            }
+        );
+        assert_eq!(
+            cells.iter().map(|cell| cell.group_len).collect::<Vec<_>>(),
+            vec![3, 0, 0, 1]
+        );
+    }
+
+    #[test]
+    fn selects_threshold_active_cells_from_dual_grids() {
+        let mut scratch = ThresholdActiveCellSelectScratch::default();
+
+        let report = ThresholdActiveCellSelector::new(ThresholdActiveCellSelectConfig {
+            tile_size: 16,
+            threshold: 6,
+            min_range: 11,
+            min_mixed_cell_range: 10,
+            pack_full_spans: false,
+        })
+        .select(
+            ThresholdActiveCellSelectArgs {
+                width: 24,
+                height: 8,
+                cell_row: 0,
+                active_cells: None,
+                tile_backgrounds: &[20, 20],
+                tile_ranges: &[11, 11],
+                tile_mins: &[0, 0],
+                shifted_backgrounds: &[18, 18, 18],
+                shifted_ranges: &[11, 11, 11],
+                shifted_mins: &[0, 0, 0],
+                cell_mins: &[1, 1, 1],
+                cell_maxs: &[5, 20, 9],
+            },
+            &mut scratch,
+        )
+        .unwrap();
+
+        assert_eq!(
+            report,
+            ThresholdActiveCellSelectReport {
+                active_cell_count: 3,
+                full_cell_count: 2,
+                partial_cell_count: 1,
+            }
+        );
+        assert_eq!(
+            scratch.active_cells,
+            vec![
+                ThresholdActiveCell {
+                    index: 0,
+                    x0: 0,
+                    x1: 8,
+                    cutoff: 12,
+                    full_cell: true,
+                    group_len: 1,
+                },
+                ThresholdActiveCell {
+                    index: 1,
+                    x0: 8,
+                    x1: 16,
+                    cutoff: 12,
+                    full_cell: false,
+                    group_len: 1,
+                },
+                ThresholdActiveCell {
+                    index: 2,
+                    x0: 16,
+                    x1: 24,
+                    cutoff: 12,
+                    full_cell: true,
+                    group_len: 1,
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn packs_full_threshold_active_cell_spans() {
+        let mut scratch = ThresholdActiveCellSelectScratch::default();
+
+        let report = ThresholdActiveCellSelector::new(ThresholdActiveCellSelectConfig {
+            tile_size: 16,
+            threshold: 6,
+            min_range: 11,
+            min_mixed_cell_range: 10,
+            pack_full_spans: true,
+        })
+        .select(
+            ThresholdActiveCellSelectArgs {
+                width: 24,
+                height: 8,
+                cell_row: 0,
+                active_cells: None,
+                tile_backgrounds: &[20, 20],
+                tile_ranges: &[11, 11],
+                tile_mins: &[0, 0],
+                shifted_backgrounds: &[18, 18, 18],
+                shifted_ranges: &[11, 11, 11],
+                shifted_mins: &[0, 0, 0],
+                cell_mins: &[1, 1, 1],
+                cell_maxs: &[5, 5, 5],
+            },
+            &mut scratch,
+        )
+        .unwrap();
+
+        assert_eq!(
+            report,
+            ThresholdActiveCellSelectReport {
+                active_cell_count: 1,
+                full_cell_count: 1,
+                partial_cell_count: 0,
+            }
+        );
+        assert_eq!(
+            scratch.active_cells,
+            vec![ThresholdActiveCell {
+                index: 0,
+                x0: 0,
+                x1: 24,
+                cutoff: 3,
+                full_cell: true,
+                group_len: 1,
+            }]
+        );
+    }
+
+    #[test]
+    fn builds_dual_grid_threshold_runs() {
+        let gray = vec![
+            30, 1, 2, 30, 3, 4, 30, 5, //
+            1, 1, 30, 30, 2, 2, 2, 30,
+        ];
+        let mut scratch = DualGridThresholdRunBuildScratch::default();
+        let report = DualGridThresholdRunBuilder::new(DualGridThresholdRunBuildConfig {
+            tile_size: 4,
+            threshold: 5,
+            min_range: 1,
+            merge_gap: 0,
+            min_dark_pixels: 0,
+            min_mixed_cell_range: 0,
+            count_pixels: true,
+        })
+        .apply(
+            DualGridThresholdRunBuildArgs {
+                gray: &gray,
+                width: 8,
+                height: 2,
+                y_start: 0,
+                y_end: 2,
+                active_cells: None,
+                tile_backgrounds: &[20, 20],
+                tile_ranges: &[2, 2],
+                tile_mins: &[0, 0],
+                shifted_backgrounds: &[20, 20, 20],
+                shifted_ranges: &[2, 2, 2],
+                shifted_mins: &[0, 0, 0],
+                cell_mins: &[0, 0, 0, 0],
+                cell_maxs: &[30, 30, 30, 30],
+            },
+            &mut scratch,
+        )
+        .unwrap();
+
+        assert_eq!(
+            report,
+            DualGridThresholdRunBuildReport {
+                mask_pixels: 10,
+                run_count: 5,
+            }
+        );
+        assert_eq!(scratch.row_offsets, [0, 3, 5]);
+        assert_eq!(scratch.active_cells.len(), 4);
+        assert_eq!(
+            scratch.runs,
+            vec![
+                ComponentRunSpan {
+                    y: 0,
+                    start_x: 1,
+                    end_x: 3,
+                    label: 0,
+                },
+                ComponentRunSpan {
+                    y: 0,
+                    start_x: 4,
+                    end_x: 6,
+                    label: 1,
+                },
+                ComponentRunSpan {
+                    y: 0,
+                    start_x: 7,
+                    end_x: 8,
+                    label: 2,
+                },
+                ComponentRunSpan {
+                    y: 1,
+                    start_x: 0,
+                    end_x: 2,
+                    label: 3,
+                },
+                ComponentRunSpan {
+                    y: 1,
+                    start_x: 4,
+                    end_x: 7,
+                    label: 4,
+                },
+            ]
+        );
+    }
+
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    struct ExternalComponentRun {
+        y: u32,
+        x0: u32,
+        x1: u32,
+        label: u32,
+    }
+
+    impl ComponentRunSpanEntry for ExternalComponentRun {
+        fn component_y(self) -> usize {
+            self.y as usize
+        }
+
+        fn component_x0(self) -> usize {
+            self.x0 as usize
+        }
+
+        fn component_x1(self) -> usize {
+            self.x1 as usize
+        }
+
+        fn component_label(self) -> usize {
+            self.label as usize
+        }
+    }
+
+    impl ComponentRunSpanMutEntry for ExternalComponentRun {
+        fn set_component_label(&mut self, label: usize) {
+            self.label = label as u32;
+        }
+    }
+
+    impl ComponentRunSpanFromEntry for ExternalComponentRun {
+        fn from_component_run_span(run: ComponentRunSpan) -> Self {
+            Self {
+                y: run.y,
+                x0: run.start_x,
+                x1: run.end_x,
+                label: run.label,
+            }
+        }
+    }
+
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    struct ExternalRowRun {
+        x0: usize,
+        x1: usize,
+        label: usize,
+    }
+
+    impl ComponentRowRunEntry for ExternalRowRun {
+        fn new_component_row_run(x0: usize, x1: usize, label: usize) -> Self {
+            Self { x0, x1, label }
+        }
+
+        fn row_x0(self) -> usize {
+            self.x0
+        }
+
+        fn row_x1(self) -> usize {
+            self.x1
+        }
+
+        fn row_label(self) -> usize {
+            self.label
+        }
+    }
+
+    #[test]
+    fn builds_dual_grid_external_threshold_runs() {
+        let gray = vec![
+            30, 1, 2, 30, 3, 4, 30, 5, //
+            1, 1, 30, 30, 2, 2, 2, 30,
+        ];
+        let mut scratch = DualGridEntryThresholdRunBuildScratch::<ExternalComponentRun>::default();
+        let report = DualGridEntryThresholdRunBuilder::new(DualGridEntryThresholdRunBuildConfig {
+            tile_size: 4,
+            threshold: 5,
+            min_range: 1,
+            merge_gap: 0,
+            min_dark_pixels: 0,
+            min_mixed_cell_range: 0,
+            count_pixels: true,
+        })
+        .apply(
+            DualGridEntryThresholdRunBuildArgs {
+                gray: &gray,
+                width: 8,
+                height: 2,
+                y_start: 0,
+                y_end: 2,
+                active_cells: None,
+                tile_backgrounds: &[20, 20],
+                tile_ranges: &[2, 2],
+                tile_mins: &[0, 0],
+                shifted_backgrounds: &[20, 20, 20],
+                shifted_ranges: &[2, 2, 2],
+                shifted_mins: &[0, 0, 0],
+                cell_mins: &[0, 0, 0, 0],
+                cell_maxs: &[30, 30, 30, 30],
+            },
+            &mut scratch,
+        )
+        .unwrap();
+
+        assert_eq!(
+            report,
+            DualGridEntryThresholdRunBuildReport {
+                mask_pixels: 10,
+                run_count: 5,
+            }
+        );
+        assert_eq!(scratch.row_offsets, [0, 3, 5]);
+        assert_eq!(scratch.active_cells.len(), 4);
+        assert_eq!(
+            scratch.runs,
+            vec![
+                ExternalComponentRun {
+                    y: 0,
+                    x0: 1,
+                    x1: 3,
+                    label: 0,
+                },
+                ExternalComponentRun {
+                    y: 0,
+                    x0: 4,
+                    x1: 6,
+                    label: 1,
+                },
+                ExternalComponentRun {
+                    y: 0,
+                    x0: 7,
+                    x1: 8,
+                    label: 2,
+                },
+                ExternalComponentRun {
+                    y: 1,
+                    x0: 0,
+                    x1: 2,
+                    label: 3,
+                },
+                ExternalComponentRun {
+                    y: 1,
+                    x0: 4,
+                    x1: 7,
+                    label: 4,
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn publishes_two_band_dual_grid_threshold_runs() {
+        let gray = vec![
+            30, 1, 2, 30, 3, 4, 30, 5, //
+            1, 1, 30, 30, 2, 2, 2, 30,
+        ];
+        let mut runs = Vec::<ExternalComponentRun>::new();
+        let mut row_offsets = Vec::new();
+        let mut active_cells = Vec::new();
+        let mut spill_runs = Vec::<ExternalComponentRun>::new();
+        let mut spill_row_offsets = Vec::new();
+        let mut spill_active_cells = Vec::new();
+        let mut scratch =
+            TraceDualGridThresholdTwoBandRunPublishScratch::<ExternalComponentRun>::default();
+
+        let report = TraceDualGridThresholdTwoBandRunPublisher::new(
+            TraceDualGridThresholdTwoBandRunPublishConfig {
+                tile_size: 4,
+                threshold: 5,
+                min_range: 1,
+                merge_gap: 0,
+                min_dark_pixels: 0,
+                min_mixed_cell_range: 0,
+                count_pixels: true,
+            },
+        )
+        .publish(
+            TraceDualGridThresholdTwoBandRunPublishArgs {
+                gray: &gray,
+                width: 8,
+                height: 2,
+                split_y: 1,
+                active_cells_source: None,
+                tile_backgrounds: &[20, 20],
+                tile_ranges: &[2, 2],
+                tile_mins: &[0, 0],
+                shifted_backgrounds: &[20, 20, 20],
+                shifted_ranges: &[2, 2, 2],
+                shifted_mins: &[0, 0, 0],
+                cell_mins: &[0, 0, 0, 0],
+                cell_maxs: &[30, 30, 30, 30],
+                runs: &mut runs,
+                row_offsets: &mut row_offsets,
+                active_cells: &mut active_cells,
+                spill_runs: &mut spill_runs,
+                spill_row_offsets: &mut spill_row_offsets,
+                spill_active_cells: &mut spill_active_cells,
+            },
+            &mut scratch,
+        )
+        .unwrap();
+
+        assert_eq!(
+            report,
+            TraceDualGridThresholdTwoBandRunPublishReport {
+                mask_pixels: 10,
+                run_count: 5,
+            }
+        );
+        assert_eq!(row_offsets, [0, 3, 5]);
+        assert!(spill_runs.is_empty());
+        assert_eq!(
+            runs,
+            vec![
+                ExternalComponentRun {
+                    y: 0,
+                    x0: 1,
+                    x1: 3,
+                    label: 0,
+                },
+                ExternalComponentRun {
+                    y: 0,
+                    x0: 4,
+                    x1: 6,
+                    label: 1,
+                },
+                ExternalComponentRun {
+                    y: 0,
+                    x0: 7,
+                    x1: 8,
+                    label: 2,
+                },
+                ExternalComponentRun {
+                    y: 1,
+                    x0: 0,
+                    x1: 2,
+                    label: 0,
+                },
+                ExternalComponentRun {
+                    y: 1,
+                    x0: 4,
+                    x1: 7,
+                    label: 1,
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn builds_and_labels_dual_grid_external_threshold_runs() {
+        let gray = vec![
+            30, 1, 2, 30, 3, 4, 30, 5, //
+            1, 1, 30, 30, 2, 2, 2, 30,
+        ];
+        let mut runs = Vec::<ExternalComponentRun>::new();
+        let mut row_offsets = Vec::new();
+        let mut parent = Vec::new();
+        let mut x0 = Vec::new();
+        let mut y0 = Vec::new();
+        let mut x1 = Vec::new();
+        let mut y1 = Vec::new();
+        let mut pixels = Vec::new();
+        let mut scratch = DualGridEntryThresholdFullLabelScratch::<ExternalComponentRun>::default();
+
+        let report =
+            DualGridEntryThresholdFullLabeler::new(DualGridEntryThresholdFullLabelConfig {
+                tile_size: 4,
+                threshold: 5,
+                min_range: 1,
+                merge_gap: 0,
+                min_dark_pixels: 0,
+                min_mixed_cell_range: 0,
+                count_pixels: true,
+            })
+            .apply(
+                DualGridEntryThresholdFullLabelArgs {
+                    gray: &gray,
+                    width: 8,
+                    height: 2,
+                    active_cells: None,
+                    tile_backgrounds: &[20, 20],
+                    tile_ranges: &[2, 2],
+                    tile_mins: &[0, 0],
+                    shifted_backgrounds: &[20, 20, 20],
+                    shifted_ranges: &[2, 2, 2],
+                    shifted_mins: &[0, 0, 0],
+                    cell_mins: &[0, 0, 0, 0],
+                    cell_maxs: &[30, 30, 30, 30],
+                    runs: &mut runs,
+                    row_offsets: &mut row_offsets,
+                    parent: &mut parent,
+                    x0: Some(&mut x0),
+                    y0: Some(&mut y0),
+                    x1: Some(&mut x1),
+                    y1: Some(&mut y1),
+                    pixels: Some(&mut pixels),
+                },
+                &mut scratch,
+            )
+            .unwrap();
+
+        assert_eq!(
+            report,
+            DualGridEntryThresholdFullLabelReport {
+                mask_pixels: 10,
+                run_count: 5,
+                label_count: 5,
+            }
+        );
+        assert_eq!(row_offsets, [0, 3, 5]);
+        assert_eq!(
+            runs,
+            vec![
+                ExternalComponentRun {
+                    y: 0,
+                    x0: 1,
+                    x1: 3,
+                    label: 0,
+                },
+                ExternalComponentRun {
+                    y: 0,
+                    x0: 4,
+                    x1: 6,
+                    label: 1,
+                },
+                ExternalComponentRun {
+                    y: 0,
+                    x0: 7,
+                    x1: 8,
+                    label: 2,
+                },
+                ExternalComponentRun {
+                    y: 1,
+                    x0: 0,
+                    x1: 2,
+                    label: 3,
+                },
+                ExternalComponentRun {
+                    y: 1,
+                    x0: 4,
+                    x1: 7,
+                    label: 4,
+                },
+            ]
+        );
+        assert_eq!(parent, [0, 1, 1, 0, 1]);
+        assert_eq!(x0[0], 0);
+        assert_eq!(y0[0], 0);
+        assert_eq!(x1[0], 3);
+        assert_eq!(y1[0], 2);
+        assert_eq!(pixels[0], 4);
+        assert_eq!(x0[1], 4);
+        assert_eq!(y0[1], 0);
+        assert_eq!(x1[1], 8);
+        assert_eq!(y1[1], 2);
+        assert_eq!(pixels[1], 6);
+    }
+
+    #[test]
+    fn trace_dual_grid_threshold_runs_publish_destination_buffers() {
+        let gray = vec![
+            30, 1, 2, 30, 3, 4, 30, 5, //
+            1, 1, 30, 30, 2, 2, 2, 30,
+        ];
+        let mut runs = Vec::<ExternalComponentRun>::new();
+        let mut row_offsets = Vec::new();
+        let mut active_cells = Vec::new();
+        let mut scratch =
+            TraceDualGridThresholdRunPublishScratch::<ExternalComponentRun>::default();
+
+        let report =
+            TraceDualGridThresholdRunPublisher::new(TraceDualGridThresholdRunPublishConfig {
+                tile_size: 4,
+                threshold: 5,
+                min_range: 1,
+                merge_gap: 0,
+                min_dark_pixels: 0,
+                min_mixed_cell_range: 0,
+                count_pixels: true,
+            })
+            .publish(
+                TraceDualGridThresholdRunPublishArgs {
+                    gray: &gray,
+                    width: 8,
+                    height: 2,
+                    y_start: 0,
+                    y_end: 2,
+                    active_cells_source: None,
+                    tile_backgrounds: &[20, 20],
+                    tile_ranges: &[2, 2],
+                    tile_mins: &[0, 0],
+                    shifted_backgrounds: &[20, 20, 20],
+                    shifted_ranges: &[2, 2, 2],
+                    shifted_mins: &[0, 0, 0],
+                    cell_mins: &[0, 0, 0, 0],
+                    cell_maxs: &[30, 30, 30, 30],
+                    runs: &mut runs,
+                    row_offsets: &mut row_offsets,
+                    active_cells: &mut active_cells,
+                },
+                &mut scratch,
+            )
+            .unwrap();
+
+        assert_eq!(
+            report,
+            TraceDualGridThresholdRunPublishReport {
+                mask_pixels: 10,
+                run_count: 5,
+            }
+        );
+        assert_eq!(row_offsets, [0, 3, 5]);
+        assert_eq!(active_cells.len(), 4);
+        assert_eq!(runs.len(), 5);
+    }
+
+    #[test]
+    fn trace_dual_grid_threshold_full_label_publishes_labels_and_bounds() {
+        let gray = vec![
+            30, 1, 2, 30, 3, 4, 30, 5, //
+            1, 1, 30, 30, 2, 2, 2, 30,
+        ];
+        let mut runs = Vec::<ExternalComponentRun>::new();
+        let mut row_offsets = Vec::new();
+        let mut parent = Vec::new();
+        let mut x0 = Vec::new();
+        let mut y0 = Vec::new();
+        let mut x1 = Vec::new();
+        let mut y1 = Vec::new();
+        let mut pixels = Vec::new();
+        let mut scratch = TraceDualGridThresholdFullLabelScratch::<ExternalComponentRun>::default();
+
+        let report =
+            TraceDualGridThresholdFullLabeler::new(TraceDualGridThresholdFullLabelConfig {
+                tile_size: 4,
+                threshold: 5,
+                min_range: 1,
+                merge_gap: 0,
+                min_dark_pixels: 0,
+                min_mixed_cell_range: 0,
+                count_pixels: true,
+            })
+            .apply(
+                TraceDualGridThresholdFullLabelArgs {
+                    gray: &gray,
+                    width: 8,
+                    height: 2,
+                    active_cells: None,
+                    tile_backgrounds: &[20, 20],
+                    tile_ranges: &[2, 2],
+                    tile_mins: &[0, 0],
+                    shifted_backgrounds: &[20, 20, 20],
+                    shifted_ranges: &[2, 2, 2],
+                    shifted_mins: &[0, 0, 0],
+                    cell_mins: &[0, 0, 0, 0],
+                    cell_maxs: &[30, 30, 30, 30],
+                    runs: &mut runs,
+                    row_offsets: &mut row_offsets,
+                    parent: &mut parent,
+                    x0: Some(&mut x0),
+                    y0: Some(&mut y0),
+                    x1: Some(&mut x1),
+                    y1: Some(&mut y1),
+                    pixels: Some(&mut pixels),
+                },
+                &mut scratch,
+            )
+            .unwrap();
+
+        assert_eq!(
+            report,
+            TraceDualGridThresholdFullLabelReport {
+                mask_pixels: 10,
+                run_count: 5,
+                label_count: 5,
+            }
+        );
+        assert_eq!(row_offsets, [0, 3, 5]);
+        assert_eq!(parent, [0, 1, 1, 0, 1]);
+        assert_eq!(x0[..2], [0, 4]);
+        assert_eq!(y0[..2], [0, 0]);
+        assert_eq!(x1[..2], [3, 8]);
+        assert_eq!(y1[..2], [2, 2]);
+        assert_eq!(pixels[..2], [4, 6]);
+    }
+
+    #[test]
+    fn trace_dual_grid_roi_cell_threshold_runs_publish_destination_buffers() {
+        let gray = vec![
+            30, 1, 2, 30, 3, 4, 30, 5, //
+            1, 1, 30, 30, 2, 2, 2, 30,
+        ];
+        let rois = [crate::ByteMaskRoi {
+            x0: 4,
+            y0: 0,
+            x1: 8,
+            y1: 2,
+        }];
+        let mut runs = Vec::<ExternalComponentRun>::new();
+        let mut row_offsets = Vec::new();
+        let mut scratch =
+            TraceDualGridRoiCellThresholdRunPublishScratch::<ExternalComponentRun>::default();
+
+        let report = TraceDualGridRoiCellThresholdRunPublisher::new(
+            TraceDualGridRoiCellThresholdRunPublishConfig {
+                tile_size: 4,
+                threshold: 5,
+                min_range: 1,
+                merge_gap: 0,
+                min_dark_pixels: 0,
+                min_mixed_cell_range: 0,
+                count_pixels: true,
+            },
+        )
+        .publish(
+            TraceDualGridRoiCellThresholdRunPublishArgs {
+                gray: &gray,
+                rois: &rois,
+                width: 8,
+                height: 2,
+                pad: 0,
+                tile_backgrounds: &[20, 20],
+                tile_ranges: &[2, 2],
+                tile_mins: &[0, 0],
+                shifted_backgrounds: &[20, 20, 20],
+                shifted_ranges: &[2, 2, 2],
+                shifted_mins: &[0, 0, 0],
+                cell_mins: &[0, 0, 0, 0],
+                cell_maxs: &[30, 30, 30, 30],
+                runs: &mut runs,
+                row_offsets: &mut row_offsets,
+            },
+            &mut scratch,
+        )
+        .unwrap();
+
+        assert_eq!(
+            report,
+            TraceDualGridRoiCellThresholdRunPublishReport {
+                mask_pixels: 6,
+                run_count: 3,
+            }
+        );
+        assert_eq!(row_offsets, [0, 2, 3]);
+        assert_eq!(runs.len(), 3);
+    }
+
+    #[test]
+    fn builds_and_window_labels_dual_grid_external_threshold_runs() {
+        let gray = vec![
+            30, 1, 2, 30, 3, 4, 30, 5, //
+            1, 1, 30, 30, 2, 2, 2, 30,
+        ];
+        let mut runs = Vec::<ExternalComponentRun>::new();
+        let mut row_offsets = Vec::new();
+        let mut parent = Vec::new();
+        let mut x0 = Vec::new();
+        let mut y0 = Vec::new();
+        let mut x1 = Vec::new();
+        let mut y1 = Vec::new();
+        let mut pixels = Vec::new();
+        let mut scratch = DualGridEntryThresholdWindowLabelScratch::<
+            ExternalComponentRun,
+            ExternalRowRun,
+        >::default();
+
+        let report =
+            DualGridEntryThresholdWindowLabeler::new(DualGridEntryThresholdWindowLabelConfig {
+                run: DualGridThresholdRunBuildConfig {
+                    tile_size: 4,
+                    threshold: 5,
+                    min_range: 1,
+                    merge_gap: 0,
+                    min_dark_pixels: 0,
+                    min_mixed_cell_range: 0,
+                    count_pixels: false,
+                },
+                label: ComponentRunBufferedRowLabelConfig {
+                    mode: crate::ComponentRunBufferedRowLabelMode::ReuseBounds,
+                    ..ComponentRunBufferedRowLabelConfig::default()
+                },
+            })
+            .apply(
+                DualGridEntryThresholdWindowLabelArgs {
+                    gray: &gray,
+                    width: 8,
+                    height: 2,
+                    y_start: 0,
+                    y_end: 2,
+                    active_cells: None,
+                    tile_backgrounds: &[20, 20],
+                    tile_ranges: &[2, 2],
+                    tile_mins: &[0, 0],
+                    shifted_backgrounds: &[20, 20, 20],
+                    shifted_ranges: &[2, 2, 2],
+                    shifted_mins: &[0, 0, 0],
+                    cell_mins: &[0, 0, 0, 0],
+                    cell_maxs: &[30, 30, 30, 30],
+                    runs: &mut runs,
+                    row_offsets: &mut row_offsets,
+                    parent: &mut parent,
+                    x0: Some(&mut x0),
+                    y0: Some(&mut y0),
+                    x1: Some(&mut x1),
+                    y1: Some(&mut y1),
+                    pixels: Some(&mut pixels),
+                },
+                &mut scratch,
+            )
+            .unwrap();
+
+        assert_eq!(
+            report,
+            DualGridEntryThresholdWindowLabelReport {
+                mask_pixels: 0,
+                run_count: 5,
+                label_count: 3,
+            }
+        );
+        assert_eq!(row_offsets, [0, 3, 5]);
+        assert_eq!(
+            runs.iter().map(|run| run.label).collect::<Vec<_>>(),
+            vec![0, 1, 2, 0, 1]
+        );
+        assert_eq!(parent, [0, 1, 1]);
+        assert_eq!(x0[0], 0);
+        assert_eq!(x1[0], 3);
+        assert_eq!(pixels[0], 4);
+        assert_eq!(x0[1], 4);
+        assert_eq!(x1[1], 8);
+        assert_eq!(pixels[1], 6);
+    }
+
+    #[test]
+    fn builds_dual_grid_cached_threshold_runs() {
+        let gray = vec![
+            30, 1, 2, 30, 3, 4, 30, 5, //
+            1, 1, 30, 30, 2, 2, 2, 30,
+        ];
+        let mut mask = vec![0u8; gray.len()];
+        let mut scratch = DualGridCachedThresholdRunBuildScratch::default();
+        let report =
+            DualGridCachedThresholdRunBuilder::new(DualGridCachedThresholdRunBuildConfig {
+                tile_size: 4,
+                threshold: 5,
+                min_range: 1,
+                merge_gap: 0,
+            })
+            .apply(
+                DualGridCachedThresholdRunBuildArgs {
+                    gray: &gray,
+                    mask: Some(&mut mask),
+                    width: 8,
+                    height: 2,
+                    tile_backgrounds: &[20, 20],
+                    tile_ranges: &[2, 2],
+                    tile_mins: &[0, 0],
+                    shifted_backgrounds: &[20, 20, 20],
+                    shifted_ranges: &[2, 2, 2],
+                    shifted_mins: &[0, 0, 0],
+                },
+                &mut scratch,
+            )
+            .unwrap();
+
+        assert_eq!(
+            report,
+            DualGridCachedThresholdRunBuildReport {
+                mask_pixels: 10,
+                run_count: 5,
+            }
+        );
+        assert_eq!(
+            mask,
+            vec![
+                0, 255, 255, 0, 255, 255, 0, 255, //
+                255, 255, 0, 0, 255, 255, 255, 0,
+            ]
+        );
+        assert_eq!(scratch.row_offsets, [0, 3, 5]);
+        assert_eq!(
+            scratch.runs,
+            vec![
+                ComponentRunSpan {
+                    y: 0,
+                    start_x: 1,
+                    end_x: 3,
+                    label: 0,
+                },
+                ComponentRunSpan {
+                    y: 0,
+                    start_x: 4,
+                    end_x: 6,
+                    label: 1,
+                },
+                ComponentRunSpan {
+                    y: 0,
+                    start_x: 7,
+                    end_x: 8,
+                    label: 2,
+                },
+                ComponentRunSpan {
+                    y: 1,
+                    start_x: 0,
+                    end_x: 2,
+                    label: 3,
+                },
+                ComponentRunSpan {
+                    y: 1,
+                    start_x: 4,
+                    end_x: 7,
+                    label: 4,
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn builds_dual_grid_entry_cached_threshold_runs() {
+        let gray = vec![
+            30, 1, 2, 30, 3, 4, 30, 5, //
+            1, 1, 30, 30, 2, 2, 2, 30,
+        ];
+        let mut mask = vec![0u8; gray.len()];
+        let mut scratch =
+            DualGridEntryCachedThresholdRunBuildScratch::<ExternalComponentRun>::default();
+        let report = DualGridEntryCachedThresholdRunBuilder::new(
+            DualGridEntryCachedThresholdRunBuildConfig {
+                tile_size: 4,
+                threshold: 5,
+                min_range: 1,
+                merge_gap: 0,
+            },
+        )
+        .apply(
+            DualGridEntryCachedThresholdRunBuildArgs {
+                gray: &gray,
+                mask: Some(&mut mask),
+                width: 8,
+                height: 2,
+                tile_backgrounds: &[20, 20],
+                tile_ranges: &[2, 2],
+                tile_mins: &[0, 0],
+                shifted_backgrounds: &[20, 20, 20],
+                shifted_ranges: &[2, 2, 2],
+                shifted_mins: &[0, 0, 0],
+            },
+            &mut scratch,
+        )
+        .unwrap();
+
+        assert_eq!(
+            report,
+            DualGridEntryCachedThresholdRunBuildReport {
+                mask_pixels: 10,
+                run_count: 5,
+            }
+        );
+        assert_eq!(
+            mask,
+            vec![
+                0, 255, 255, 0, 255, 255, 0, 255, //
+                255, 255, 0, 0, 255, 255, 255, 0,
+            ]
+        );
+        assert_eq!(scratch.row_offsets, [0, 3, 5]);
+        assert_eq!(
+            scratch.runs,
+            vec![
+                ExternalComponentRun {
+                    y: 0,
+                    x0: 1,
+                    x1: 3,
+                    label: 0,
+                },
+                ExternalComponentRun {
+                    y: 0,
+                    x0: 4,
+                    x1: 6,
+                    label: 1,
+                },
+                ExternalComponentRun {
+                    y: 0,
+                    x0: 7,
+                    x1: 8,
+                    label: 2,
+                },
+                ExternalComponentRun {
+                    y: 1,
+                    x0: 0,
+                    x1: 2,
+                    label: 3,
+                },
+                ExternalComponentRun {
+                    y: 1,
+                    x0: 4,
+                    x1: 7,
+                    label: 4,
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn trace_dual_grid_cached_threshold_runs_publish_destination_buffers() {
+        let gray = vec![
+            30, 1, 2, 30, 3, 4, 30, 5, //
+            1, 1, 30, 30, 2, 2, 2, 30,
+        ];
+        let mut mask = vec![0u8; gray.len()];
+        let mut runs = Vec::<ExternalComponentRun>::new();
+        let mut row_offsets = Vec::new();
+        let mut scratch =
+            TraceDualGridCachedThresholdRunPublishScratch::<ExternalComponentRun>::default();
+
+        let report = TraceDualGridCachedThresholdRunPublisher::new(
+            TraceDualGridCachedThresholdRunPublishConfig {
+                tile_size: 4,
+                threshold: 5,
+                min_range: 1,
+                merge_gap: 0,
+            },
+        )
+        .publish(
+            TraceDualGridCachedThresholdRunPublishArgs {
+                gray: &gray,
+                mask: Some(&mut mask),
+                width: 8,
+                height: 2,
+                tile_backgrounds: &[20, 20],
+                tile_ranges: &[2, 2],
+                tile_mins: &[0, 0],
+                shifted_backgrounds: &[20, 20, 20],
+                shifted_ranges: &[2, 2, 2],
+                shifted_mins: &[0, 0, 0],
+                runs: &mut runs,
+                row_offsets: &mut row_offsets,
+            },
+            &mut scratch,
+        )
+        .unwrap();
+
+        assert_eq!(
+            report,
+            TraceDualGridCachedThresholdRunPublishReport {
+                mask_pixels: 10,
+                run_count: 5,
+            }
+        );
+        assert_eq!(row_offsets, [0, 3, 5]);
+        assert_eq!(runs.len(), 5);
+        assert_eq!(
+            mask,
+            vec![
+                0, 255, 255, 0, 255, 255, 0, 255, //
+                255, 255, 0, 0, 255, 255, 255, 0,
+            ]
+        );
+    }
+
+    #[test]
+    fn emits_dual_grid_cached_threshold_mask_range() {
+        let gray = vec![
+            30, 1, 2, 30, 3, 4, 30, 5, //
+            1, 1, 30, 30, 2, 2, 2, 30,
+        ];
+        let mut mask = vec![0u8; 8];
+        let mut scratch = DualGridCachedThresholdMaskEmitScratch::default();
+        let report =
+            DualGridCachedThresholdMaskEmitter::new(DualGridCachedThresholdMaskEmitConfig {
+                tile_size: 4,
+                threshold: 5,
+                min_range: 1,
+            })
+            .emit(
+                DualGridCachedThresholdMaskEmitArgs {
+                    gray: &gray,
+                    mask: &mut mask,
+                    width: 8,
+                    height: 2,
+                    y_start: 1,
+                    y_end: 2,
+                    mask_y_offset: 1,
+                    tile_backgrounds: &[20, 20],
+                    tile_ranges: &[2, 2],
+                    tile_mins: &[0, 0],
+                    shifted_backgrounds: &[20, 20, 20],
+                    shifted_ranges: &[2, 2, 2],
+                    shifted_mins: &[0, 0, 0],
+                },
+                &mut scratch,
+            )
+            .unwrap();
+
+        assert_eq!(
+            report,
+            DualGridCachedThresholdMaskEmitReport { mask_pixels: 5 }
+        );
+        assert_eq!(mask, vec![255, 255, 0, 0, 255, 255, 255, 0]);
+    }
+
+    #[test]
+    fn emits_full_dual_grid_cached_threshold_mask_with_split() {
+        let gray = vec![
+            30, 1, 2, 30, 3, 4, 30, 5, //
+            1, 1, 30, 30, 2, 2, 2, 30, //
+            30, 1, 2, 30, 3, 4, 30, 5, //
+            1, 1, 30, 30, 2, 2, 2, 30,
+        ];
+        let mut mask = vec![0u8; gray.len()];
+        let mut scratch = DualGridCachedThresholdMaskEmitFullScratch::default();
+        let report = DualGridCachedThresholdMaskFullEmitter::new(
+            DualGridCachedThresholdMaskEmitFullConfig {
+                tile_size: 4,
+                threshold: 5,
+                min_range: 1,
+                parallel: true,
+                parallel_min_pixels: 1,
+            },
+        )
+        .emit(
+            DualGridCachedThresholdMaskEmitFullArgs {
+                gray: &gray,
+                mask: &mut mask,
+                width: 8,
+                height: 4,
+                tile_backgrounds: &[20, 20],
+                tile_ranges: &[2, 2],
+                tile_mins: &[0, 0],
+                shifted_backgrounds: &[20, 20, 20, 20, 20, 20],
+                shifted_ranges: &[2, 2, 2, 2, 2, 2],
+                shifted_mins: &[0, 0, 0, 0, 0, 0],
+            },
+            &mut scratch,
+        )
+        .unwrap();
+
+        assert_eq!(
+            report,
+            DualGridCachedThresholdMaskEmitFullReport {
+                mask_pixels: 20,
+                split_y: Some(2),
+            }
+        );
+        assert_eq!(
+            mask,
+            vec![
+                0, 255, 255, 0, 255, 255, 0, 255, //
+                255, 255, 0, 0, 255, 255, 255, 0, //
+                0, 255, 255, 0, 255, 255, 0, 255, //
+                255, 255, 0, 0, 255, 255, 255, 0,
+            ]
+        );
+    }
+
+    #[test]
+    fn trace_dual_grid_cached_threshold_mask_emits_full_mask() {
+        let gray = vec![
+            30, 1, 2, 30, 3, 4, 30, 5, //
+            1, 1, 30, 30, 2, 2, 2, 30,
+        ];
+        let mut mask = vec![0u8; gray.len()];
+        let mut scratch = TraceDualGridCachedThresholdMaskEmitScratch::default();
+
+        let report = TraceDualGridCachedThresholdMaskEmitter::new(
+            TraceDualGridCachedThresholdMaskEmitConfig {
+                tile_size: 4,
+                threshold: 5,
+                min_range: 1,
+                parallel: false,
+                parallel_min_pixels: 1,
+            },
+        )
+        .emit(
+            TraceDualGridCachedThresholdMaskEmitArgs {
+                gray: &gray,
+                mask: &mut mask,
+                width: 8,
+                height: 2,
+                tile_backgrounds: &[20, 20],
+                tile_ranges: &[2, 2],
+                tile_mins: &[0, 0],
+                shifted_backgrounds: &[20, 20, 20],
+                shifted_ranges: &[2, 2, 2],
+                shifted_mins: &[0, 0, 0],
+            },
+            &mut scratch,
+        )
+        .unwrap();
+
+        assert_eq!(
+            report,
+            TraceDualGridCachedThresholdMaskEmitReport {
+                mask_pixels: 10,
+                split_y: None,
+            }
+        );
+        assert_eq!(
+            mask,
+            vec![
+                0, 255, 255, 0, 255, 255, 0, 255, //
+                255, 255, 0, 0, 255, 255, 255, 0,
+            ]
+        );
+    }
+
+    #[test]
+    fn emits_regular_grid_cached_threshold_mask() {
+        let gray = vec![
+            30, 1, 2, 30, 3, 4, 30, 5, //
+            1, 1, 30, 30, 2, 2, 2, 30,
+        ];
+        let mut mask = vec![0u8; gray.len()];
+        let mut scratch = RegularGridCachedThresholdMaskEmitScratch::default();
+        let report =
+            RegularGridCachedThresholdMaskEmitter::new(RegularGridCachedThresholdMaskEmitConfig {
+                tile_size: 4,
+                threshold: 5,
+                min_range: 1,
+            })
+            .emit(
+                RegularGridCachedThresholdMaskEmitArgs {
+                    gray: &gray,
+                    mask: &mut mask,
+                    width: 8,
+                    height: 2,
+                    tile_backgrounds: &[20, 20],
+                    tile_ranges: &[2, 2],
+                    tile_mins: &[0, 0],
+                },
+                &mut scratch,
+            )
+            .unwrap();
+
+        assert_eq!(
+            report,
+            RegularGridCachedThresholdMaskEmitReport { mask_pixels: 10 }
+        );
+        assert_eq!(
+            mask,
+            vec![
+                0, 255, 255, 0, 255, 255, 0, 255, //
+                255, 255, 0, 0, 255, 255, 255, 0,
+            ]
+        );
+    }
+
+    #[test]
+    fn trace_regular_grid_cached_threshold_mask_emits_destination_mask() {
+        let gray = vec![
+            30, 1, 2, 30, 3, 4, 30, 5, //
+            1, 1, 30, 30, 2, 2, 2, 30,
+        ];
+        let mut mask = vec![0u8; gray.len()];
+        let mut scratch = TraceRegularGridCachedThresholdMaskEmitScratch::default();
+
+        let report = TraceRegularGridCachedThresholdMaskEmitter::new(
+            TraceRegularGridCachedThresholdMaskEmitConfig {
+                tile_size: 4,
+                threshold: 5,
+                min_range: 1,
+            },
+        )
+        .emit(
+            TraceRegularGridCachedThresholdMaskEmitArgs {
+                gray: &gray,
+                mask: &mut mask,
+                width: 8,
+                height: 2,
+                tile_backgrounds: &[20, 20],
+                tile_ranges: &[2, 2],
+                tile_mins: &[0, 0],
+            },
+            &mut scratch,
+        )
+        .unwrap();
+
+        assert_eq!(
+            report,
+            TraceRegularGridCachedThresholdMaskEmitReport { mask_pixels: 10 }
+        );
+        assert_eq!(
+            mask,
+            vec![
+                0, 255, 255, 0, 255, 255, 0, 255, //
+                255, 255, 0, 0, 255, 255, 255, 0,
+            ]
+        );
+    }
+
+    #[test]
+    fn emits_dual_grid_cached_threshold_counts_and_mask() {
+        let gray = vec![
+            30, 1, 2, 30, 3, 4, 30, 5, //
+            1, 1, 30, 30, 2, 2, 2, 30,
+        ];
+        let mut mask = vec![0u8; gray.len()];
+        let mut counts = vec![0u8; 4];
+        let mut scratch = DualGridCachedThresholdCountMaskEmitScratch::default();
+        let report = DualGridCachedThresholdCountMaskEmitter::new(
+            DualGridCachedThresholdCountMaskEmitConfig {
+                tile_size: 4,
+                count_tile_size: 2,
+                threshold: 5,
+                min_range: 1,
+            },
+        )
+        .emit(
+            DualGridCachedThresholdCountMaskEmitArgs {
+                gray: &gray,
+                mask: &mut mask,
+                counts: &mut counts,
+                width: 8,
+                height: 2,
+                y_start: 0,
+                y_end: 2,
+                count_row_offset: 0,
+                mask_y_offset: 0,
+                tile_backgrounds: &[20, 20],
+                tile_ranges: &[2, 2],
+                tile_mins: &[0, 0],
+                shifted_backgrounds: &[20, 20, 20],
+                shifted_ranges: &[2, 2, 2],
+                shifted_mins: &[0, 0, 0],
+            },
+            &mut scratch,
+        )
+        .unwrap();
+
+        assert_eq!(
+            report,
+            DualGridCachedThresholdCountMaskEmitReport { mask_pixels: 10 }
+        );
+        assert_eq!(counts, vec![3, 1, 4, 2]);
+        assert_eq!(
+            mask,
+            vec![
+                0, 255, 255, 0, 255, 255, 0, 255, //
+                255, 255, 0, 0, 255, 255, 255, 0,
+            ]
+        );
+    }
+
+    #[test]
+    fn emits_full_dual_grid_cached_threshold_counts_and_mask_with_split() {
+        let gray = vec![
+            30, 1, 2, 30, 3, 4, 30, 5, //
+            1, 1, 30, 30, 2, 2, 2, 30, //
+            30, 1, 2, 30, 3, 4, 30, 5, //
+            1, 1, 30, 30, 2, 2, 2, 30,
+        ];
+        let mut mask = vec![0u8; gray.len()];
+        let mut counts = vec![0u8; 8];
+        let mut scratch = DualGridCachedThresholdCountMaskEmitFullScratch::default();
+        let report = DualGridCachedThresholdCountMaskFullEmitter::new(
+            DualGridCachedThresholdCountMaskEmitFullConfig {
+                tile_size: 4,
+                count_tile_size: 2,
+                threshold: 5,
+                min_range: 1,
+                parallel: true,
+                parallel_min_pixels: 1,
+            },
+        )
+        .emit(
+            DualGridCachedThresholdCountMaskEmitFullArgs {
+                gray: &gray,
+                mask: &mut mask,
+                counts: &mut counts,
+                width: 8,
+                height: 4,
+                tile_backgrounds: &[20, 20],
+                tile_ranges: &[2, 2],
+                tile_mins: &[0, 0],
+                shifted_backgrounds: &[20, 20, 20, 20, 20, 20],
+                shifted_ranges: &[2, 2, 2, 2, 2, 2],
+                shifted_mins: &[0, 0, 0, 0, 0, 0],
+            },
+            &mut scratch,
+        )
+        .unwrap();
+
+        assert_eq!(
+            report,
+            DualGridCachedThresholdCountMaskEmitFullReport {
+                mask_pixels: 20,
+                split_y: Some(2),
+            }
+        );
+        assert_eq!(counts, vec![3, 1, 4, 2, 3, 1, 4, 2]);
+        assert_eq!(
+            mask,
+            vec![
+                0, 255, 255, 0, 255, 255, 0, 255, //
+                255, 255, 0, 0, 255, 255, 255, 0, //
+                0, 255, 255, 0, 255, 255, 0, 255, //
+                255, 255, 0, 0, 255, 255, 255, 0,
+            ]
+        );
+    }
+
+    #[test]
+    fn trace_dual_grid_cached_threshold_count_mask_emits_outputs() {
+        let gray = vec![
+            30, 1, 2, 30, 3, 4, 30, 5, //
+            1, 1, 30, 30, 2, 2, 2, 30,
+        ];
+        let mut mask = vec![0u8; gray.len()];
+        let mut counts = vec![0u8; 4];
+        let mut scratch = TraceDualGridCachedThresholdCountMaskEmitScratch::default();
+
+        let report = TraceDualGridCachedThresholdCountMaskEmitter::new(
+            TraceDualGridCachedThresholdCountMaskEmitConfig {
+                tile_size: 4,
+                count_tile_size: 2,
+                threshold: 5,
+                min_range: 1,
+                parallel: false,
+                parallel_min_pixels: 1,
+            },
+        )
+        .emit(
+            TraceDualGridCachedThresholdCountMaskEmitArgs {
+                gray: &gray,
+                mask: &mut mask,
+                counts: &mut counts,
+                width: 8,
+                height: 2,
+                tile_backgrounds: &[20, 20],
+                tile_ranges: &[2, 2],
+                tile_mins: &[0, 0],
+                shifted_backgrounds: &[20, 20, 20],
+                shifted_ranges: &[2, 2, 2],
+                shifted_mins: &[0, 0, 0],
+            },
+            &mut scratch,
+        )
+        .unwrap();
+
+        assert_eq!(
+            report,
+            TraceDualGridCachedThresholdCountMaskEmitReport {
+                mask_pixels: 10,
+                split_y: None,
+            }
+        );
+        assert_eq!(counts, vec![3, 1, 4, 2]);
+        assert_eq!(
+            mask,
+            vec![
+                0, 255, 255, 0, 255, 255, 0, 255, //
+                255, 255, 0, 0, 255, 255, 255, 0,
+            ]
+        );
+    }
+
+    #[test]
+    fn emits_dual_grid_cached_threshold_count_range() {
+        let gray = vec![
+            30, 1, 2, 30, 3, 4, 30, 5, //
+            1, 1, 30, 30, 2, 2, 2, 30,
+        ];
+        let mut counts = vec![0u8; 4];
+        let mut scratch = DualGridCachedThresholdCountRangeEmitScratch::default();
+        let report = DualGridCachedThresholdCountRangeEmitter::new(
+            DualGridCachedThresholdCountRangeEmitConfig {
+                tile_size: 4,
+                count_tile_size: 2,
+                threshold: 5,
+                min_range: 1,
+            },
+        )
+        .emit(
+            DualGridCachedThresholdCountRangeEmitArgs {
+                gray: &gray,
+                counts: &mut counts,
+                width: 8,
+                height: 2,
+                y_start: 0,
+                y_end: 2,
+                count_row_offset: 0,
+                tile_backgrounds: &[20, 20],
+                tile_ranges: &[2, 2],
+                tile_mins: &[0, 0],
+                shifted_backgrounds: &[20, 20, 20],
+                shifted_ranges: &[2, 2, 2],
+                shifted_mins: &[0, 0, 0],
+            },
+            &mut scratch,
+        )
+        .unwrap();
+
+        assert_eq!(
+            report,
+            DualGridCachedThresholdCountRangeEmitReport { mask_pixels: 10 }
+        );
+        assert_eq!(counts, vec![3, 1, 4, 2]);
+    }
+
+    #[test]
+    fn emits_dual_grid_cached_threshold_count_range_with_offset_rows() {
+        let gray = vec![
+            30, 30, 30, 30, 30, 30, 30, 30, //
+            30, 30, 30, 30, 30, 30, 30, 30, //
+            30, 1, 2, 30, 3, 4, 30, 5, //
+            1, 1, 30, 30, 2, 2, 2, 30,
+        ];
+        let mut counts = vec![0u8; 4];
+        let mut scratch = DualGridCachedThresholdCountRangeEmitScratch::default();
+        let report = DualGridCachedThresholdCountRangeEmitter::new(
+            DualGridCachedThresholdCountRangeEmitConfig {
+                tile_size: 4,
+                count_tile_size: 2,
+                threshold: 5,
+                min_range: 1,
+            },
+        )
+        .emit(
+            DualGridCachedThresholdCountRangeEmitArgs {
+                gray: &gray,
+                counts: &mut counts,
+                width: 8,
+                height: 4,
+                y_start: 2,
+                y_end: 4,
+                count_row_offset: 1,
+                tile_backgrounds: &[20, 20, 20, 20],
+                tile_ranges: &[2, 2, 2, 2],
+                tile_mins: &[0, 0, 0, 0],
+                shifted_backgrounds: &[20, 20, 20, 20, 20, 20],
+                shifted_ranges: &[2, 2, 2, 2, 2, 2],
+                shifted_mins: &[0, 0, 0, 0, 0, 0],
+            },
+            &mut scratch,
+        )
+        .unwrap();
+
+        assert_eq!(
+            report,
+            DualGridCachedThresholdCountRangeEmitReport { mask_pixels: 10 }
+        );
+        assert_eq!(counts, vec![3, 1, 4, 2]);
+    }
+
+    #[test]
+    fn emits_dual_grid_cached_threshold_count_bands() {
+        let gray = vec![
+            30, 1, 2, 30, 3, 4, 30, 5, //
+            1, 1, 30, 30, 2, 2, 2, 30, //
+            30, 30, 30, 30, 30, 30, 30, 30, //
+            30, 30, 30, 30, 30, 30, 30, 30,
+        ];
+        let mut counts = vec![0u8; 8];
+        let mut scratch = DualGridCachedThresholdCountBandsEmitScratch::default();
+        let report = DualGridCachedThresholdCountBandsEmitter::new(
+            DualGridCachedThresholdCountBandsEmitConfig {
+                tile_size: 4,
+                count_tile_size: 2,
+                threshold: 5,
+                min_range: 1,
+            },
+        )
+        .emit(
+            DualGridCachedThresholdCountBandsEmitArgs {
+                gray: &gray,
+                counts: &mut counts,
+                width: 8,
+                height: 4,
+                band_mod: 0,
+                band_stride: 2,
+                tile_backgrounds: &[20, 20, 20, 20],
+                tile_ranges: &[2, 2, 2, 2],
+                tile_mins: &[0, 0, 0, 0],
+                shifted_backgrounds: &[20, 20, 20, 20, 20, 20],
+                shifted_ranges: &[2, 2, 2, 2, 2, 2],
+                shifted_mins: &[0, 0, 0, 0, 0, 0],
+            },
+            &mut scratch,
+        )
+        .unwrap();
+
+        assert_eq!(
+            report,
+            DualGridCachedThresholdCountBandsEmitReport { mask_pixels: 10 }
+        );
+        assert_eq!(counts, vec![3, 1, 4, 2, 0, 0, 0, 0]);
+    }
+
+    #[test]
+    fn estimates_dual_grid_cached_threshold_work_split() {
+        let mut scratch = DualGridCachedThresholdWorkSplitEstimateScratch;
+        let report = DualGridCachedThresholdWorkSplitEstimator::new(
+            DualGridCachedThresholdWorkSplitEstimateConfig {
+                tile_size: 4,
+                threshold: 5,
+                min_range: 1,
+            },
+        )
+        .estimate(
+            DualGridCachedThresholdWorkSplitEstimateArgs {
+                width: 8,
+                height: 4,
+                tile_backgrounds: &[20, 20, 20, 20],
+                tile_ranges: &[2, 2, 2, 2],
+                tile_mins: &[0, 0, 0, 0],
+                shifted_backgrounds: &[20, 20, 20, 20, 20, 20],
+                shifted_ranges: &[2, 2, 2, 2, 2, 2],
+                shifted_mins: &[0, 0, 0, 0, 0, 0],
+            },
+            &mut scratch,
+        )
+        .unwrap();
+
+        assert_eq!(
+            report,
+            DualGridCachedThresholdWorkSplitEstimateReport {
+                split_y: 2,
+                candidate_pixels: 32,
+            }
+        );
+    }
+
+    #[test]
+    fn emits_dual_grid_cached_threshold_counts_only() {
+        let gray = vec![
+            1, 2, 30, 30, //
+            3, 4, 30, 30, //
+            30, 30, 1, 30, //
+            30, 30, 30, 2,
+        ];
+        let mut counts = vec![99u8; 4];
+        let mut scratch = DualGridCachedThresholdCountEmitScratch::default();
+
+        let report =
+            DualGridCachedThresholdCountEmitter::new(DualGridCachedThresholdCountEmitConfig {
+                tile_size: 4,
+                count_tile_size: 2,
+                threshold: 5,
+                min_range: 1,
+                min_dark_pixels: 0,
+                min_mixed_cell_range: 0,
+            })
+            .emit(
+                DualGridCachedThresholdCountEmitArgs {
+                    gray: &gray,
+                    counts: &mut counts,
+                    width: 4,
+                    height: 4,
+                    tile_backgrounds: &[20],
+                    tile_ranges: &[2],
+                    tile_mins: &[0],
+                    shifted_backgrounds: &[20, 20, 20, 20],
+                    shifted_ranges: &[2, 2, 2, 2],
+                    shifted_mins: &[0, 0, 0, 0],
+                    cell_mins: &[1, 30, 30, 1],
+                    cell_maxs: &[4, 30, 30, 30],
+                },
+                &mut scratch,
+            )
+            .unwrap();
+
+        assert_eq!(
+            report,
+            DualGridCachedThresholdCountEmitReport { mask_pixels: 6 }
+        );
+        assert_eq!(counts, vec![4, 0, 0, 2]);
+    }
+
+    #[test]
+    fn trace_dual_grid_cached_threshold_counts_emit_destination_counts() {
+        let gray = vec![
+            1, 2, 30, 30, //
+            3, 4, 30, 30, //
+            30, 30, 1, 30, //
+            30, 30, 30, 2,
+        ];
+        let mut counts = vec![99u8; 4];
+        let mut scratch = TraceDualGridCachedThresholdCountEmitScratch::default();
+
+        let report = TraceDualGridCachedThresholdCountEmitter::new(
+            TraceDualGridCachedThresholdCountEmitConfig {
+                tile_size: 4,
+                count_tile_size: 2,
+                threshold: 5,
+                min_range: 1,
+                min_dark_pixels: 0,
+                min_mixed_cell_range: 0,
+            },
+        )
+        .emit(
+            TraceDualGridCachedThresholdCountEmitArgs {
+                gray: &gray,
+                counts: &mut counts,
+                width: 4,
+                height: 4,
+                tile_backgrounds: &[20],
+                tile_ranges: &[2],
+                tile_mins: &[0],
+                shifted_backgrounds: &[20, 20, 20, 20],
+                shifted_ranges: &[2, 2, 2, 2],
+                shifted_mins: &[0, 0, 0, 0],
+                cell_mins: &[1, 30, 30, 1],
+                cell_maxs: &[4, 30, 30, 30],
+            },
+            &mut scratch,
+        )
+        .unwrap();
+
+        assert_eq!(
+            report,
+            TraceDualGridCachedThresholdCountEmitReport { mask_pixels: 6 }
+        );
+        assert_eq!(counts, vec![4, 0, 0, 2]);
+    }
+
+    #[test]
+    fn emits_dual_grid_cached_threshold_counts_with_min_dark_gate() {
+        let gray = vec![
+            1, 30, 30, 30, //
+            30, 2, 30, 30, //
+            30, 30, 1, 30, //
+            30, 30, 30, 2,
+        ];
+        let mut counts = vec![0u8; 4];
+        let mut scratch = DualGridCachedThresholdCountEmitScratch::default();
+
+        let report =
+            DualGridCachedThresholdCountEmitter::new(DualGridCachedThresholdCountEmitConfig {
+                tile_size: 4,
+                count_tile_size: 2,
+                threshold: 5,
+                min_range: 1,
+                min_dark_pixels: 2,
+                min_mixed_cell_range: 1,
+            })
+            .emit(
+                DualGridCachedThresholdCountEmitArgs {
+                    gray: &gray,
+                    counts: &mut counts,
+                    width: 4,
+                    height: 4,
+                    tile_backgrounds: &[20],
+                    tile_ranges: &[2],
+                    tile_mins: &[0],
+                    shifted_backgrounds: &[20, 20, 20, 20],
+                    shifted_ranges: &[2, 2, 2, 2],
+                    shifted_mins: &[0, 0, 0, 0],
+                    cell_mins: &[1, 30, 30, 1],
+                    cell_maxs: &[30, 30, 30, 30],
+                },
+                &mut scratch,
+            )
+            .unwrap();
+
+        assert_eq!(
+            report,
+            DualGridCachedThresholdCountEmitReport { mask_pixels: 4 }
+        );
+        assert_eq!(counts, vec![2, 0, 0, 2]);
+    }
+
+    #[test]
+    fn builds_dual_grid_roi_cell_threshold_runs() {
+        let gray = vec![
+            30, 1, 2, 30, 3, 4, 30, 5, //
+            1, 1, 30, 30, 2, 2, 2, 30,
+        ];
+        let rois = [crate::ByteMaskRoi {
+            x0: 4,
+            y0: 0,
+            x1: 8,
+            y1: 2,
+        }];
+        let mut scratch = DualGridRoiCellThresholdRunBuildScratch::default();
+        let report =
+            DualGridRoiCellThresholdRunBuilder::new(DualGridRoiCellThresholdRunBuildConfig {
+                tile_size: 4,
+                threshold: 5,
+                min_range: 1,
+                merge_gap: 0,
+                min_dark_pixels: 0,
+                min_mixed_cell_range: 0,
+                count_pixels: true,
+            })
+            .apply(
+                DualGridRoiCellThresholdRunBuildArgs {
+                    gray: &gray,
+                    rois: &rois,
+                    width: 8,
+                    height: 2,
+                    pad: 0,
+                    tile_backgrounds: &[20, 20],
+                    tile_ranges: &[2, 2],
+                    tile_mins: &[0, 0],
+                    shifted_backgrounds: &[20, 20, 20],
+                    shifted_ranges: &[2, 2, 2],
+                    shifted_mins: &[0, 0, 0],
+                    cell_mins: &[0, 0, 0, 0],
+                    cell_maxs: &[30, 30, 30, 30],
+                },
+                &mut scratch,
+            )
+            .unwrap();
+
+        assert_eq!(
+            report,
+            DualGridRoiCellThresholdRunBuildReport {
+                mask_pixels: 6,
+                run_count: 3,
+            }
+        );
+        assert_eq!(scratch.active_cells, [0, 0, 1, 1]);
+        assert_eq!(scratch.row_offsets, [0, 2, 3]);
+        assert_eq!(
+            scratch.runs,
+            vec![
+                ComponentRunSpan {
+                    y: 0,
+                    start_x: 4,
+                    end_x: 6,
+                    label: 0,
+                },
+                ComponentRunSpan {
+                    y: 0,
+                    start_x: 7,
+                    end_x: 8,
+                    label: 1,
+                },
+                ComponentRunSpan {
+                    y: 1,
+                    start_x: 4,
+                    end_x: 7,
+                    label: 2,
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn builds_dual_grid_entry_roi_cell_threshold_runs() {
+        let gray = vec![
+            30, 1, 2, 30, 3, 4, 30, 5, //
+            1, 1, 30, 30, 2, 2, 2, 30,
+        ];
+        let rois = [crate::ByteMaskRoi {
+            x0: 4,
+            y0: 0,
+            x1: 8,
+            y1: 2,
+        }];
+        let mut scratch =
+            DualGridEntryRoiCellThresholdRunBuildScratch::<ExternalComponentRun>::default();
+        let report = DualGridEntryRoiCellThresholdRunBuilder::new(
+            DualGridEntryRoiCellThresholdRunBuildConfig {
+                tile_size: 4,
+                threshold: 5,
+                min_range: 1,
+                merge_gap: 0,
+                min_dark_pixels: 0,
+                min_mixed_cell_range: 0,
+                count_pixels: true,
+            },
+        )
+        .apply(
+            DualGridEntryRoiCellThresholdRunBuildArgs {
+                gray: &gray,
+                rois: &rois,
+                width: 8,
+                height: 2,
+                pad: 0,
+                tile_backgrounds: &[20, 20],
+                tile_ranges: &[2, 2],
+                tile_mins: &[0, 0],
+                shifted_backgrounds: &[20, 20, 20],
+                shifted_ranges: &[2, 2, 2],
+                shifted_mins: &[0, 0, 0],
+                cell_mins: &[0, 0, 0, 0],
+                cell_maxs: &[30, 30, 30, 30],
+            },
+            &mut scratch,
+        )
+        .unwrap();
+
+        assert_eq!(
+            report,
+            DualGridEntryRoiCellThresholdRunBuildReport {
+                mask_pixels: 6,
+                run_count: 3,
+            }
+        );
+        assert_eq!(scratch.active_cells, [0, 0, 1, 1]);
+        assert_eq!(scratch.row_offsets, [0, 2, 3]);
+        assert_eq!(
+            scratch.runs,
+            vec![
+                ExternalComponentRun {
+                    y: 0,
+                    x0: 4,
+                    x1: 6,
+                    label: 0,
+                },
+                ExternalComponentRun {
+                    y: 0,
+                    x0: 7,
+                    x1: 8,
+                    label: 1,
+                },
+                ExternalComponentRun {
+                    y: 1,
+                    x0: 4,
+                    x1: 7,
+                    label: 2,
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn emits_threshold_active_cell_row_runs() {
+        let gray = vec![
+            9, 1, 2, 9, 3, 4, 9, 5, //
+            8, 8, 8, 8, 1, 9, 2, 3,
+        ];
+        let active_cells = [
+            ThresholdActiveCell {
+                index: 0,
+                x0: 0,
+                x1: 4,
+                cutoff: 2,
+                full_cell: false,
+                group_len: 1,
+            },
+            ThresholdActiveCell {
+                index: 1,
+                x0: 4,
+                x1: 8,
+                cutoff: 0,
+                full_cell: true,
+                group_len: 1,
+            },
+        ];
+        let mut scratch = ThresholdActiveCellRowRunEmitScratch::default();
+
+        let report = ThresholdActiveCellRowRunEmitter::default()
+            .apply(
+                ThresholdActiveCellRowRunEmitArgs {
+                    gray: &gray,
+                    width: 8,
+                    y: 0,
+                    active_cells: &active_cells,
+                },
+                &mut scratch,
+            )
+            .unwrap();
+
+        assert_eq!(
+            report,
+            ThresholdActiveCellRowRunEmitReport {
+                run_count: 2,
+                pixel_count: 2,
+                full_cell_count: 1,
+                partial_cell_count: 1,
+            }
+        );
+        assert_eq!(
+            scratch.runs,
+            vec![
+                ComponentRunSpan {
+                    y: 0,
+                    start_x: 1,
+                    end_x: 3,
+                    label: 0,
+                },
+                ComponentRunSpan {
+                    y: 0,
+                    start_x: 4,
+                    end_x: 8,
+                    label: 1,
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn emits_threshold_active_cell_row_runs_with_gap_merge() {
+        let gray = vec![1, 9, 2, 9, 3, 9, 9, 9];
+        let active_cells = [ThresholdActiveCell {
+            index: 0,
+            x0: 0,
+            x1: 6,
+            cutoff: 3,
+            full_cell: false,
+            group_len: 1,
+        }];
+        let mut scratch = ThresholdActiveCellRowRunEmitScratch::default();
+
+        let report = ThresholdActiveCellRowRunEmitter::new(ThresholdActiveCellRowRunEmitConfig {
+            merge_gap: 1,
+        })
+        .apply(
+            ThresholdActiveCellRowRunEmitArgs {
+                gray: &gray,
+                width: 8,
+                y: 0,
+                active_cells: &active_cells,
+            },
+            &mut scratch,
+        )
+        .unwrap();
+
+        assert_eq!(report.run_count, 1);
+        assert_eq!(
+            scratch.runs,
+            vec![ComponentRunSpan {
+                y: 0,
+                start_x: 0,
+                end_x: 5,
+                label: 0,
+            }]
+        );
+    }
+
+    #[test]
+    fn builds_threshold_active_cell_band_runs() {
+        let gray = vec![
+            9, 1, 2, 9, 3, 4, 9, 5, //
+            8, 8, 8, 8, 1, 9, 2, 3,
+        ];
+        let mut scratch = ThresholdActiveCellBandRunBuildScratch::default();
+
+        let report =
+            ThresholdActiveCellBandRunBuilder::new(ThresholdActiveCellBandRunBuildConfig {
+                tile_size: 16,
+                threshold: 6,
+                min_range: 11,
+                min_mixed_cell_range: 10,
+                min_dark_pixels: 0,
+                pack_full_spans: false,
+                merge_gap: 1,
+                group: ThresholdActiveCellGroupConfig::default(),
+            })
+            .build(
+                ThresholdActiveCellBandRunBuildArgs {
+                    gray: &gray,
+                    width: 8,
+                    height: 2,
+                    y_start: 0,
+                    y_end: 2,
+                    active_cells: None,
+                    tile_backgrounds: &[20],
+                    tile_ranges: &[11],
+                    tile_mins: &[0],
+                    shifted_backgrounds: &[18, 18],
+                    shifted_ranges: &[11, 11],
+                    shifted_mins: &[0, 0],
+                    cell_mins: &[1],
+                    cell_maxs: &[20],
+                },
+                &mut scratch,
+            )
+            .unwrap();
+
+        assert_eq!(report.row_count, 2);
+        assert_eq!(report.active_cell_count, 1);
+        assert_eq!(scratch.row_offsets, [0, 1, 2]);
+        assert_eq!(
+            scratch.runs,
+            vec![
+                ComponentRunSpan {
+                    y: 0,
+                    start_x: 0,
+                    end_x: 8,
+                    label: 0,
+                },
+                ComponentRunSpan {
+                    y: 1,
+                    start_x: 0,
+                    end_x: 8,
+                    label: 0,
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn builds_threshold_active_cell_band_entry_runs() {
+        let gray = vec![
+            9, 1, 2, 9, 3, 4, 9, 5, //
+            8, 8, 8, 8, 1, 9, 2, 3,
+        ];
+        let mut scratch =
+            ThresholdActiveCellBandEntryRunBuildScratch::<ExternalComponentRun>::default();
+
+        let report = ThresholdActiveCellBandEntryRunBuilder::new(
+            ThresholdActiveCellBandEntryRunBuildConfig {
+                tile_size: 16,
+                threshold: 6,
+                min_range: 11,
+                min_mixed_cell_range: 10,
+                min_dark_pixels: 0,
+                pack_full_spans: false,
+                merge_gap: 1,
+                group: ThresholdActiveCellGroupConfig::default(),
+            },
+        )
+        .build(
+            ThresholdActiveCellBandEntryRunBuildArgs {
+                gray: &gray,
+                width: 8,
+                height: 2,
+                y_start: 0,
+                y_end: 2,
+                active_cells: None,
+                tile_backgrounds: &[20],
+                tile_ranges: &[11],
+                tile_mins: &[0],
+                shifted_backgrounds: &[18, 18],
+                shifted_ranges: &[11, 11],
+                shifted_mins: &[0, 0],
+                cell_mins: &[1],
+                cell_maxs: &[20],
+            },
+            &mut scratch,
+        )
+        .unwrap();
+
+        assert_eq!(report.row_count, 2);
+        assert_eq!(report.active_cell_count, 1);
+        assert_eq!(scratch.row_offsets, [0, 1, 2]);
+        assert_eq!(scratch.active_cells.len(), 1);
+        assert_eq!(
+            scratch.runs,
+            vec![
+                ExternalComponentRun {
+                    y: 0,
+                    x0: 0,
+                    x1: 8,
+                    label: 0,
+                },
+                ExternalComponentRun {
+                    y: 1,
+                    x0: 0,
+                    x1: 8,
+                    label: 0,
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn builds_and_labels_threshold_active_cell_band_entry_runs() {
+        let gray = vec![
+            9, 1, 2, 9, 3, 4, 9, 5, //
+            8, 8, 8, 8, 1, 9, 2, 3,
+        ];
+        let mut runs = Vec::<ExternalComponentRun>::new();
+        let mut row_offsets = Vec::new();
+        let mut active_cells = Vec::new();
+        let mut parent = Vec::new();
+        let mut x0 = Vec::new();
+        let mut y0 = Vec::new();
+        let mut x1 = Vec::new();
+        let mut y1 = Vec::new();
+        let mut pixels = Vec::new();
+        let mut scratch = ThresholdActiveCellBandEntryRunLabelScratch::<
+            ExternalComponentRun,
+            ExternalRowRun,
+        >::default();
+
+        let report = ThresholdActiveCellBandEntryRunLabeler::new(
+            ThresholdActiveCellBandEntryRunLabelConfig {
+                run: ThresholdActiveCellBandEntryRunBuildConfig {
+                    tile_size: 16,
+                    threshold: 6,
+                    min_range: 11,
+                    min_mixed_cell_range: 10,
+                    min_dark_pixels: 0,
+                    pack_full_spans: false,
+                    merge_gap: 1,
+                    group: ThresholdActiveCellGroupConfig::default(),
+                },
+                label: ComponentRunBufferedRowLabelConfig {
+                    mode: crate::ComponentRunBufferedRowLabelMode::ReuseBounds,
+                    ..ComponentRunBufferedRowLabelConfig::default()
+                },
+                strategy: ThresholdActiveCellBandEntryRunLabelStrategy::InPlace,
+            },
+        )
+        .build_label(
+            ThresholdActiveCellBandEntryRunLabelArgs {
+                gray: &gray,
+                width: 8,
+                height: 2,
+                y_start: 0,
+                y_end: 2,
+                active_cells: None,
+                tile_backgrounds: &[20],
+                tile_ranges: &[11],
+                tile_mins: &[0],
+                shifted_backgrounds: &[18, 18],
+                shifted_ranges: &[11, 11],
+                shifted_mins: &[0, 0],
+                cell_mins: &[1],
+                cell_maxs: &[20],
+                runs: &mut runs,
+                row_offsets: &mut row_offsets,
+                active_cells_out: Some(&mut active_cells),
+                parent: &mut parent,
+                x0: Some(&mut x0),
+                y0: Some(&mut y0),
+                x1: Some(&mut x1),
+                y1: Some(&mut y1),
+                pixels: Some(&mut pixels),
+            },
+            &mut scratch,
+        )
+        .unwrap();
+
+        assert_eq!(report.run_count, 2);
+        assert_eq!(report.row_count, 2);
+        assert_eq!(report.active_cell_count, 1);
+        assert_eq!(report.label_count, 1);
+        assert_eq!(row_offsets, [0, 1, 2]);
+        assert_eq!(active_cells.len(), 1);
+        assert_eq!(
+            runs,
+            vec![
+                ExternalComponentRun {
+                    y: 0,
+                    x0: 0,
+                    x1: 8,
+                    label: 0,
+                },
+                ExternalComponentRun {
+                    y: 1,
+                    x0: 0,
+                    x1: 8,
+                    label: 0,
+                },
+            ]
+        );
+        assert_eq!(parent, [0]);
+        assert_eq!(x0, [0]);
+        assert_eq!(y0, [0]);
+        assert_eq!(x1, [8]);
+        assert_eq!(y1, [2]);
+        assert_eq!(pixels, [16]);
+    }
+
+    #[test]
+    fn collects_unthresholded_rect_stats() {
+        let gray = [9, 1, 2, 8, 3, 7, 4, 6, 5, 5, 6, 4];
+        let mut scratch = TileRectStatsScratch;
+
+        let report = TileRectStatsCollector::default().collect(
+            TileRectStatsArgs {
+                src: &gray,
+                stride: 4,
+                x0: 1,
+                x1: 4,
+                y0: 0,
+                y1: 3,
+            },
+            &mut scratch,
+        );
+
+        assert_eq!(report.sum, 43);
+        assert_eq!(report.min, 1);
+        assert_eq!(report.max, 8);
+    }
+
+    #[test]
+    fn builds_image_tile_grid_stats() {
+        let gray = vec![
+            1, 2, 3, 4, //
+            5, 6, 7, 8, //
+            9, 10, 11, 12, //
+            13, 14, 15, 16,
+        ];
+        let mut means = Vec::new();
+        let mut backgrounds = Vec::new();
+        let mut ranges = Vec::new();
+        let mut mins = Vec::new();
+        let mut scratch = ImageTileGridStatsBuildScratch::default();
+
+        let report = ImageTileGridStatsBuilder::new(ImageTileGridStatsBuildConfig {
+            tile_size: 2,
+            x_shift: 0,
+            y_shift: 0,
+            smooth_radius: 0,
+        })
+        .build(
+            ImageTileGridStatsBuildArgs {
+                src: &gray,
+                width: 4,
+                height: 4,
+                means: &mut means,
+                backgrounds: &mut backgrounds,
+                ranges: &mut ranges,
+                mins: &mut mins,
+            },
+            &mut scratch,
+        )
+        .unwrap();
+
+        assert_eq!(
+            report,
+            ImageTileGridStatsBuildReport {
+                cols: 2,
+                rows: 2,
+                tiles: 4,
+            }
+        );
+        assert_eq!(means, vec![4, 6, 12, 14]);
+        assert_eq!(backgrounds, means);
+        assert_eq!(mins, vec![1, 3, 9, 11]);
+        assert_eq!(ranges, vec![5, 5, 5, 5]);
+
+        let shifted = ImageTileGridStatsBuilder::new(ImageTileGridStatsBuildConfig {
+            tile_size: 2,
+            x_shift: 1,
+            y_shift: 1,
+            smooth_radius: 0,
+        })
+        .build(
+            ImageTileGridStatsBuildArgs {
+                src: &gray,
+                width: 4,
+                height: 4,
+                means: &mut means,
+                backgrounds: &mut backgrounds,
+                ranges: &mut ranges,
+                mins: &mut mins,
+            },
+            &mut scratch,
+        )
+        .unwrap();
+
+        assert_eq!(shifted.cols, 3);
+        assert_eq!(shifted.rows, 3);
+        assert_eq!(means[0], 1);
+        assert_eq!(mins[0], 1);
+        assert_eq!(ranges[0], 0);
+    }
+
+    #[test]
+    fn builds_cell_grid_and_cell_stats_tile_grid() {
+        let gray = vec![
+            1, 2, 3, 4, //
+            5, 6, 7, 8, //
+            9, 10, 11, 12, //
+            13, 14, 15, 16,
+        ];
+        let mut sums = Vec::new();
+        let mut cell_mins = Vec::new();
+        let mut cell_maxs = Vec::new();
+        let mut cell_scratch = ImageCellGridStatsBuildScratch::default();
+
+        let cell_report =
+            ImageCellGridStatsBuilder::new(ImageCellGridStatsBuildConfig { cell_size: 2 })
+                .build(
+                    ImageCellGridStatsBuildArgs {
+                        src: &gray,
+                        width: 4,
+                        height: 4,
+                        sums: &mut sums,
+                        mins: &mut cell_mins,
+                        maxs: &mut cell_maxs,
+                    },
+                    &mut cell_scratch,
+                )
+                .unwrap();
+
+        assert_eq!(
+            cell_report,
+            ImageCellGridStatsBuildReport {
+                cols: 2,
+                rows: 2,
+                cells: 4,
+            }
+        );
+        assert_eq!(sums, vec![14, 22, 46, 54]);
+        assert_eq!(cell_mins, vec![1, 3, 9, 11]);
+        assert_eq!(cell_maxs, vec![6, 8, 14, 16]);
+
+        let mut means = Vec::new();
+        let mut backgrounds = Vec::new();
+        let mut ranges = Vec::new();
+        let mut mins = Vec::new();
+        let mut tile_scratch = CellStatsTileGridBuildScratch::default();
+        let tile_report = CellStatsTileGridBuilder::new(CellStatsTileGridBuildConfig {
+            tile_size: 4,
+            cell_size: 2,
+            x_shift: 0,
+            y_shift: 0,
+            smooth_radius: 0,
+        })
+        .build(
+            CellStatsTileGridBuildArgs {
+                cell_sums: &sums,
+                cell_mins: &cell_mins,
+                cell_maxs: &cell_maxs,
+                cell_cols: 2,
+                width: 4,
+                height: 4,
+                means: &mut means,
+                backgrounds: &mut backgrounds,
+                ranges: &mut ranges,
+                mins: &mut mins,
+            },
+            &mut tile_scratch,
+        )
+        .unwrap();
+
+        assert_eq!(
+            tile_report,
+            CellStatsTileGridBuildReport {
+                cols: 1,
+                rows: 1,
+                tiles: 1,
+            }
+        );
+        assert_eq!(means, vec![9]);
+        assert_eq!(backgrounds, means);
+        assert_eq!(mins, vec![1]);
+        assert_eq!(ranges, vec![15]);
+    }
+
+    #[test]
+    fn collects_tile8_stats_and_sum() {
+        let mut gray = vec![0u8; 10 * 10];
+        for y in 0..8 {
+            for x in 0..8 {
+                gray[y * 10 + x] = (x + y) as u8;
+            }
+        }
+        let mut stats_scratch = Tile8StatsScratch::default();
+        let mut sum_scratch = Tile8SumScratch::default();
+
+        let stats = Tile8StatsCollector::default().collect(
+            Tile8StatsArgs {
+                src: &gray,
+                stride: 10,
+                x0: 0,
+                y0: 0,
+            },
+            &mut stats_scratch,
+        );
+        let sum = Tile8SumCollector::default().sum(
+            Tile8SumArgs {
+                src: &gray,
+                stride: 10,
+                x0: 0,
+                y0: 0,
+            },
+            &mut sum_scratch,
+        );
+
+        assert_eq!(stats.sum, 448);
+        assert_eq!(sum.sum, 448);
+        assert_eq!(stats.min, 0);
+        assert_eq!(stats.max, 14);
+    }
+
+    #[test]
+    fn threshold_active_cell_band_emit_profile_accumulates_observations() {
+        let mut profile = ThresholdActiveCellBandRunEmitProfile::default();
+
+        profile.observe_mask16(0);
+        profile.observe_mask16(u16::MAX);
+        profile.observe_mask16(0b1011);
+        profile.observe_mask16(0b1111_1111_0000_1111);
+        profile.observe_quad_group(3);
+        profile.observe_quad_group(4);
+        profile.observe_quad_group(5);
+        profile.observe_pregroup(1);
+        profile.observe_pregroup(2);
+        profile.observe_pregroup(3);
+        profile.observe_pregroup(4);
+        profile.observe_pregroup(8);
+        profile.observe_row_runs(12);
+        profile.observe_row_runs(40);
+
+        assert_eq!(profile.raw_zero_masks, 1);
+        assert_eq!(profile.raw_full_masks, 1);
+        assert_eq!(profile.raw_mixed_masks, 2);
+        assert_eq!(profile.popcnt_le4_masks, 1);
+        assert_eq!(profile.dispatch_single_partial, 1);
+        assert_eq!(profile.dispatch_pair_any, 1);
+        assert_eq!(profile.dispatch_quad3, 2);
+        assert_eq!(profile.dispatch_quad4, 2);
+        assert_eq!(profile.dispatch_oct, 2);
+        assert_eq!(profile.row_runs, 52);
+        assert_eq!(profile.max_row_runs, 40);
+        assert_eq!(profile.rows_over_32_runs, 1);
+    }
+
+    #[test]
+    fn collects_tile8_pair_stats_and_sums() {
+        let mut gray = vec![0u8; 16 * 8];
+        for y in 0..8 {
+            for x in 0..8 {
+                gray[y * 16 + x] = 1;
+                gray[y * 16 + 8 + x] = 2 + x as u8;
+            }
+        }
+        let mut stats_scratch = Tile8PairStatsScratch::default();
+        let mut sum_scratch = Tile8PairSumScratch::default();
+
+        let stats = Tile8PairStatsCollector::default().collect(
+            Tile8PairStatsArgs {
+                src: &gray,
+                stride: 16,
+                x0: 0,
+                y0: 0,
+            },
+            &mut stats_scratch,
+        );
+        let sums = Tile8PairSumCollector::default().sum(
+            Tile8PairSumArgs {
+                src: &gray,
+                stride: 16,
+                x0: 0,
+                y0: 0,
+            },
+            &mut sum_scratch,
+        );
+
+        assert_eq!(stats.sums, [64, 352]);
+        assert_eq!(sums.sums, [64, 352]);
+        assert_eq!(stats.mins, [1, 2]);
+        assert_eq!(stats.maxs, [1, 9]);
+    }
+
+    #[test]
+    fn threshold_run_config_derives_matching_publish_configs() {
+        let config = DualGridThresholdRunBuildConfig {
+            tile_size: 16,
+            threshold: 9,
+            min_range: 3,
+            merge_gap: 2,
+            min_dark_pixels: 7,
+            min_mixed_cell_range: 4,
+            count_pixels: true,
+        };
+
+        let full_label = config.full_label_config();
+        let two_band = config.two_band_config();
+        let roi_cell = config.roi_cell_config();
+
+        assert_eq!(full_label.tile_size, config.tile_size);
+        assert_eq!(full_label.threshold, config.threshold);
+        assert_eq!(full_label.min_range, config.min_range);
+        assert_eq!(full_label.merge_gap, config.merge_gap);
+        assert_eq!(full_label.min_dark_pixels, config.min_dark_pixels);
+        assert_eq!(full_label.min_mixed_cell_range, config.min_mixed_cell_range);
+        assert_eq!(full_label.count_pixels, config.count_pixels);
+
+        assert_eq!(two_band, config);
+        assert_eq!(roi_cell.tile_size, config.tile_size);
+        assert_eq!(roi_cell.threshold, config.threshold);
+        assert_eq!(roi_cell.min_range, config.min_range);
+        assert_eq!(roi_cell.merge_gap, config.merge_gap);
+        assert_eq!(roi_cell.min_dark_pixels, config.min_dark_pixels);
+        assert_eq!(roi_cell.min_mixed_cell_range, config.min_mixed_cell_range);
+        assert_eq!(roi_cell.count_pixels, config.count_pixels);
+    }
+}

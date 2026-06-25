@@ -145,7 +145,7 @@ fn read_detection_rows(path: &PathBuf) -> Result<Vec<DetectionRow>, Box<dyn std:
             .collect::<Result<Vec<_>, _>>()?;
         let detections = ids
             .into_iter()
-            .zip(corner_sets.into_iter())
+            .zip(corner_sets)
             .map(|(id, corners)| Detection { id, corners })
             .collect();
         rows.push(DetectionRow { frame, detections });

@@ -23,12 +23,7 @@ pub(crate) fn run_box_blur_row(
         checksum = checksum.saturating_add(dst.as_frame().descriptor().width as u64);
     }
     finish_report(
-        row,
-        size,
-        iterations,
-        setup_elapsed_ns,
-        start,
-        checksum,
+        BenchReportContext::new(row, size, iterations, setup_elapsed_ns, start, checksum),
         op.metrics(),
     )
 }
@@ -529,12 +524,7 @@ pub(crate) fn run_filter_catalog_row(
     }
 
     finish_report_with_memory(
-        row,
-        size,
-        iterations,
-        setup_elapsed_ns,
-        start,
-        checksum,
+        BenchReportContext::new(row, size, iterations, setup_elapsed_ns, start, checksum),
         scratch_high_water_bytes,
         retained_buffer_bytes,
     )

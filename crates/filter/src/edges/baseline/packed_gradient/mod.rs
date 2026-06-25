@@ -649,36 +649,39 @@ pub(crate) enum SobelLikeKernel {
     Scharr,
 }
 
+pub(crate) struct GradientStridedPixel<'a> {
+    pub(crate) rows: [&'a [u8]; 3],
+    pub(crate) xs: (usize, usize, usize),
+    pub(crate) stride: usize,
+    pub(crate) kernel: SobelLikeKernel,
+    pub(crate) orientation_values: Option<&'a mut [u8]>,
+    pub(crate) offset: usize,
+}
+
 #[inline(always)]
 pub(crate) fn write_gradient_output_strided_pixel(
-    a: &[u8],
-    b: &[u8],
-    c: &[u8],
-    xs: (usize, usize, usize),
-    stride: usize,
-    kernel: SobelLikeKernel,
+    mut pixel: GradientStridedPixel<'_>,
     magnitude: &mut u8,
-    orientation_values: Option<&mut [u8]>,
-    offset: usize,
 ) {
-    let (left, center, right) = xs;
-    let (gx, gy, divisor) = match kernel {
+    let [a, b, c] = pixel.rows;
+    let (left, center, right) = pixel.xs;
+    let (gx, gy, divisor) = match pixel.kernel {
         SobelLikeKernel::Sobel => {
-            let (gx, gy) = sobel_components_strided(a, b, c, left, center, right, stride);
+            let (gx, gy) = sobel_components_strided(a, b, c, left, center, right, pixel.stride);
             (gx, gy, SOBEL_PLAN.divisor)
         }
         SobelLikeKernel::Prewitt => {
-            let (gx, gy) = prewitt_components_strided(a, b, c, left, center, right, stride);
+            let (gx, gy) = prewitt_components_strided(a, b, c, left, center, right, pixel.stride);
             (gx, gy, PREWITT_PLAN.divisor)
         }
         SobelLikeKernel::Scharr => {
-            let (gx, gy) = scharr_components_strided(a, b, c, left, center, right, stride);
+            let (gx, gy) = scharr_components_strided(a, b, c, left, center, right, pixel.stride);
             (gx, gy, SCHARR_PLAN.divisor)
         }
     };
     *magnitude = gradient_magnitude(gx, gy, divisor);
-    if let Some(values) = orientation_values {
-        values[offset] = gradient_orientation(gx, gy);
+    if let Some(values) = pixel.orientation_values.as_deref_mut() {
+        values[pixel.offset] = gradient_orientation(gx, gy);
     }
 }
 
@@ -771,39 +774,4 @@ pub(crate) fn gradient_orientation_atan2(gx: i16, gy: i16) -> u8 {
     }
     let angle = (gy as f32).atan2(gx as f32);
     ((angle + std::f32::consts::PI) * (255.0 / (std::f32::consts::PI * 2.0))).round() as u8
-}
-
-pub(crate) fn laplacian_pixel(
-    border: BorderMode,
-    src: LumaRows<'_>,
-    width: usize,
-    height: usize,
-    x: usize,
-    y: usize,
-) -> EidosResult<u8> {
-    let center = sample_luma(border, src, width, height, x as i32, y as i32)? as i16;
-    let up = sample_luma(border, src, width, height, x as i32, y as i32 - 1)? as i16;
-    let down = sample_luma(border, src, width, height, x as i32, y as i32 + 1)? as i16;
-    let left = sample_luma(border, src, width, height, x as i32 - 1, y as i32)? as i16;
-    let right = sample_luma(border, src, width, height, x as i32 + 1, y as i32)? as i16;
-    Ok((4 * center - up - down - left - right)
-        .unsigned_abs()
-        .min(255) as u8)
-}
-
-pub(crate) fn roberts_pixel(
-    border: BorderMode,
-    src: LumaRows<'_>,
-    width: usize,
-    height: usize,
-    x: usize,
-    y: usize,
-) -> EidosResult<u8> {
-    let center = sample_luma(border, src, width, height, x as i32, y as i32)? as i16;
-    let right = sample_luma(border, src, width, height, x as i32 + 1, y as i32)? as i16;
-    let down = sample_luma(border, src, width, height, x as i32, y as i32 + 1)? as i16;
-    let diagonal = sample_luma(border, src, width, height, x as i32 + 1, y as i32 + 1)? as i16;
-    let gx = center - diagonal;
-    let gy = right - down;
-    Ok((gx.unsigned_abs() + gy.unsigned_abs()).min(255) as u8)
 }

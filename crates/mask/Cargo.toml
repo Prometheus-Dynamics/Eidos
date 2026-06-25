@@ -11,11 +11,11 @@ description = "FrameLease-backed mask algorithms for Eidos."
 [dependencies]
 eidos-core.workspace = true
 eidos-frame.workspace = true
+eidos-geometry.workspace = true
 eidos-scratch.workspace = true
-rayon = { version = "1.11.0", optional = true }
+rayon = { workspace = true, optional = true }
 
 [dev-dependencies]
-eidos-geometry.workspace = true
 eidos-test-fixtures.workspace = true
 
 [features]

@@ -99,26 +99,14 @@ pub fn extract_luma_patch_subpixel(
     border: BorderMode,
     src: LumaRows<'_>,
     source: SampleSize,
-    origin: SamplePoint,
-    step_x: f32,
-    step_y: f32,
-    patch: SampleSize,
+    patch: SubpixelPatch,
 ) -> EidosResult<LumaPatch> {
-    validate_patch_size(patch)?;
-    let mut pixels = vec![0; patch.width.saturating_mul(patch.height)];
-    fill_luma_patch_subpixel(
-        border,
-        src,
-        source,
-        origin,
-        step_x,
-        step_y,
-        patch,
-        &mut pixels,
-    )?;
+    validate_patch_size(patch.size)?;
+    let mut pixels = vec![0; patch.size.width.saturating_mul(patch.size.height)];
+    fill_luma_patch_subpixel(border, src, source, patch, &mut pixels)?;
     Ok(LumaPatch {
-        width: patch.width,
-        height: patch.height,
+        width: patch.size.width,
+        height: patch.size.height,
         pixels,
     })
 }
@@ -127,27 +115,24 @@ pub fn fill_luma_patch_subpixel(
     border: BorderMode,
     src: LumaRows<'_>,
     source: SampleSize,
-    origin: SamplePoint,
-    step_x: f32,
-    step_y: f32,
-    patch: SampleSize,
+    patch: SubpixelPatch,
     dst: &mut [u8],
 ) -> EidosResult<()> {
-    validate_patch_size(patch)?;
-    if dst.len() != patch.width.saturating_mul(patch.height) {
+    validate_patch_size(patch.size)?;
+    if dst.len() != patch.size.width.saturating_mul(patch.size.height) {
         return Err(EidosError::InvalidFrameDescriptor {
             reason: "borrowed subpixel patch buffer length must match patch dimensions",
         });
     }
-    for yy in 0..patch.height {
-        for xx in 0..patch.width {
-            dst[yy * patch.width + xx] = sample_luma_bilinear(
+    for yy in 0..patch.size.height {
+        for xx in 0..patch.size.width {
+            dst[yy * patch.size.width + xx] = sample_luma_bilinear(
                 border,
                 src,
                 source.width,
                 source.height,
-                origin.x + xx as f32 * step_x,
-                origin.y + yy as f32 * step_y,
+                patch.origin.x + xx as f32 * patch.step_x,
+                patch.origin.y + yy as f32 * patch.step_y,
             )?;
         }
     }

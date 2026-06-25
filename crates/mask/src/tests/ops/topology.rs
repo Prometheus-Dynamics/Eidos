@@ -1,0 +1,795 @@
+use super::*;
+
+#[test]
+fn hit_or_miss_matches_foreground_background_kernel() {
+    let mut src = FrameFixture::new(FixtureSize {
+        width: 5,
+        height: 5,
+    })
+    .build_mask()
+    .expect("src");
+    src.as_frame_mut()
+        .visible_rows_mut(0)
+        .expect("rows")
+        .for_each_row_mut(|y, mut row| {
+            if y == 2 {
+                row.data()[1..=3].fill(255);
+            }
+        });
+    let mut dst = FrameFixture::new(FixtureSize {
+        width: 5,
+        height: 5,
+    })
+    .build_mask()
+    .expect("dst");
+
+    HitOrMiss::new(HitOrMissKernel::new(
+        3,
+        3,
+        1,
+        1,
+        vec![
+            HitOrMissValue::Any,
+            HitOrMissValue::Background,
+            HitOrMissValue::Any,
+            HitOrMissValue::Foreground,
+            HitOrMissValue::Foreground,
+            HitOrMissValue::Foreground,
+            HitOrMissValue::Any,
+            HitOrMissValue::Background,
+            HitOrMissValue::Any,
+        ],
+    ))
+    .apply(HitOrMissArgs {
+        src: &src,
+        dst: &mut dst,
+    })
+    .expect("hit or miss");
+
+    let rows = dst.as_frame().visible_rows(0).expect("rows");
+    assert_eq!(rows.row(2).unwrap().data(), &[0, 0, 255, 0, 0]);
+    assert!(rows.row(1).unwrap().data().iter().all(|value| *value == 0));
+}
+
+#[test]
+fn morphological_reconstruction_expands_marker_under_mask_connectivity() {
+    let mut marker = FrameFixture::new(FixtureSize {
+        width: 5,
+        height: 5,
+    })
+    .build_mask()
+    .expect("marker");
+    marker
+        .as_frame_mut()
+        .visible_rows_mut(0)
+        .expect("rows")
+        .for_each_row_mut(|y, mut row| {
+            if y == 2 {
+                row.data()[1] = 255;
+            }
+        });
+    let mut mask = FrameFixture::new(FixtureSize {
+        width: 5,
+        height: 5,
+    })
+    .build_mask()
+    .expect("mask");
+    mask.as_frame_mut()
+        .visible_rows_mut(0)
+        .expect("rows")
+        .for_each_row_mut(|y, mut row| {
+            if y == 2 {
+                row.data()[1..=3].fill(255);
+            }
+            if y == 3 {
+                row.data()[4] = 255;
+            }
+        });
+    let mut dst = FrameFixture::new(FixtureSize {
+        width: 5,
+        height: 5,
+    })
+    .build_mask()
+    .expect("dst");
+
+    MorphologicalReconstruction::new(Connectivity::Four)
+        .apply(MorphologicalReconstructionArgs {
+            marker: &marker,
+            mask: &mask,
+            dst: &mut dst,
+        })
+        .expect("reconstruction");
+
+    let rows = dst.as_frame().visible_rows(0).expect("rows");
+    assert_eq!(rows.row(2).unwrap().data(), &[0, 255, 255, 255, 0]);
+    assert_eq!(rows.row(3).unwrap().data(), &[0, 0, 0, 0, 0]);
+}
+
+#[test]
+fn morphological_reconstruction_reuses_frontier_buffers_between_frames() {
+    let mut marker = mask_frame(4, 4, 0, &[0, 0, 0, 0, 0, 255, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+    let mut mask = mask_frame(
+        4,
+        4,
+        0,
+        &[0, 255, 0, 0, 255, 255, 255, 0, 0, 255, 0, 0, 0, 0, 0, 0],
+    );
+    let mut dst = mask_frame(4, 4, 0, &[0; 16]);
+    let mut reconstruction = MorphologicalReconstruction::new(Connectivity::Four);
+
+    reconstruction
+        .apply(MorphologicalReconstructionArgs {
+            marker: &marker,
+            mask: &mask,
+            dst: &mut dst,
+        })
+        .expect("first reconstruction");
+    let current_capacity = reconstruction.current.capacity();
+    let queue_capacity = reconstruction.queue.capacity();
+    assert!(current_capacity >= 16);
+    assert!(queue_capacity >= 4);
+    assert_eq!(
+        reconstruction.scratch_capacity_bytes(),
+        current_capacity + queue_capacity * std::mem::size_of::<u32>()
+    );
+
+    marker = mask_frame(4, 4, 0, &[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 255, 0, 0, 0, 0, 0]);
+    mask = mask_frame(4, 4, 0, &[0; 16]);
+    reconstruction
+        .apply(MorphologicalReconstructionArgs {
+            marker: &marker,
+            mask: &mask,
+            dst: &mut dst,
+        })
+        .expect("second reconstruction");
+
+    assert_eq!(reconstruction.current.capacity(), current_capacity);
+    assert_eq!(reconstruction.queue.capacity(), queue_capacity);
+    assert_eq!(visible_mask_bytes(&dst, 4, 4), vec![0; 16]);
+}
+
+#[test]
+fn morphological_reconstruction_identical_marker_mask_uses_zero_scratch_copy() {
+    let marker = mask_frame(4, 3, 0, &[0, 255, 0, 0, 255, 255, 255, 0, 0, 255, 0, 0]);
+    let mask = mask_frame(4, 3, 0, &[0, 255, 0, 0, 255, 255, 255, 0, 0, 255, 0, 0]);
+    let mut dst = mask_frame(4, 3, 0, &[0; 12]);
+    let mut reconstruction = MorphologicalReconstruction::new(Connectivity::Four);
+
+    reconstruction
+        .apply(MorphologicalReconstructionArgs {
+            marker: &marker,
+            mask: &mask,
+            dst: &mut dst,
+        })
+        .expect("reconstruction");
+
+    assert_eq!(
+        visible_mask_bytes(&dst, 4, 3),
+        vec![0, 255, 0, 0, 255, 255, 255, 0, 0, 255, 0, 0]
+    );
+    assert_eq!(reconstruction.scratch_capacity_bytes(), 0);
+}
+
+#[test]
+fn morphology_open_removes_isolated_pixel() {
+    let mut src = FrameFixture::new(FixtureSize {
+        width: 5,
+        height: 5,
+    })
+    .build_mask()
+    .expect("src");
+    src.as_frame_mut()
+        .visible_rows_mut(0)
+        .expect("rows")
+        .for_each_row_mut(|y, mut row| {
+            if y == 2 {
+                row.data()[2] = 255;
+            }
+        });
+    let mut dst = FrameFixture::new(FixtureSize {
+        width: 5,
+        height: 5,
+    })
+    .build_mask()
+    .expect("dst");
+
+    Morphology::new(MorphologyConfig {
+        op: MorphologyOp::Open,
+        radius: 1,
+    })
+    .apply(MorphologyArgs {
+        src: &src,
+        dst: &mut dst,
+    })
+    .expect("open");
+
+    assert!(
+        dst.as_frame()
+            .planes()
+            .pop()
+            .expect("dst plane")
+            .data()
+            .iter()
+            .all(|value| *value == 0)
+    );
+}
+
+#[test]
+fn gradient_gate_reuses_work_masks_between_frames() {
+    let gray = mask_frame(
+        4,
+        4,
+        0,
+        &[0, 0, 0, 0, 0, 255, 255, 0, 0, 255, 255, 0, 0, 0, 0, 0],
+    );
+    let mut mask = mask_frame(4, 4, 0, &[255; 16]);
+    let mut gate = GradientGate::new(GradientGateConfig {
+        radius: 2,
+        min_gradient: 8,
+    });
+
+    gate.apply(GradientGateArgs {
+        mask: &mut mask,
+        gray: gray.as_frame(),
+    })
+    .expect("gradient gate");
+    let gray_ptr = gate
+        .gray_mask
+        .as_ref()
+        .expect("gray mask")
+        .as_frame()
+        .planes()
+        .pop()
+        .expect("gray plane")
+        .data()
+        .as_ptr();
+    let gradient_ptr = gate
+        .gradient
+        .as_ref()
+        .expect("gradient")
+        .as_frame()
+        .planes()
+        .pop()
+        .expect("gradient plane")
+        .data()
+        .as_ptr();
+    let eroded_ptr = gate
+        .morphology
+        .temp_a
+        .as_ref()
+        .expect("eroded")
+        .as_frame()
+        .planes()
+        .pop()
+        .expect("eroded plane")
+        .data()
+        .as_ptr();
+    let dilated_ptr = gate
+        .morphology
+        .temp_b
+        .as_ref()
+        .expect("dilated")
+        .as_frame()
+        .planes()
+        .pop()
+        .expect("dilated plane")
+        .data()
+        .as_ptr();
+    assert!(gate.scratch_capacity_bytes() >= 64);
+
+    let mut next_mask = mask_frame(4, 4, 0, &[255; 16]);
+    gate.apply(GradientGateArgs {
+        mask: &mut next_mask,
+        gray: gray.as_frame(),
+    })
+    .expect("second gradient gate");
+
+    assert_eq!(
+        gate.gray_mask
+            .as_ref()
+            .expect("gray mask")
+            .as_frame()
+            .planes()
+            .pop()
+            .expect("gray plane")
+            .data()
+            .as_ptr(),
+        gray_ptr
+    );
+    assert_eq!(
+        gate.gradient
+            .as_ref()
+            .expect("gradient")
+            .as_frame()
+            .planes()
+            .pop()
+            .expect("gradient plane")
+            .data()
+            .as_ptr(),
+        gradient_ptr
+    );
+    assert_eq!(
+        gate.morphology
+            .temp_a
+            .as_ref()
+            .expect("eroded")
+            .as_frame()
+            .planes()
+            .pop()
+            .expect("eroded plane")
+            .data()
+            .as_ptr(),
+        eroded_ptr
+    );
+    assert_eq!(
+        gate.morphology
+            .temp_b
+            .as_ref()
+            .expect("dilated")
+            .as_frame()
+            .planes()
+            .pop()
+            .expect("dilated plane")
+            .data()
+            .as_ptr(),
+        dilated_ptr
+    );
+}
+
+#[test]
+fn gradient_gate_applies_thresholded_local_gradient_mask() {
+    let gray = mask_frame(
+        5,
+        5,
+        0,
+        &[
+            0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 255, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        ],
+    );
+    let mut mask = mask_frame(5, 5, 0, &[255; 25]);
+
+    GradientGate::new(GradientGateConfig {
+        radius: 1,
+        min_gradient: 8,
+    })
+    .apply(GradientGateArgs {
+        mask: &mut mask,
+        gray: gray.as_frame(),
+    })
+    .expect("gradient gate");
+
+    assert_eq!(
+        visible_mask_bytes(&mask, 5, 5),
+        vec![
+            255, 255, 255, 255, 255, 255, 0, 0, 0, 255, 255, 0, 0, 0, 255, 255, 0, 0, 0, 255, 255,
+            255, 255, 255, 255,
+        ]
+    );
+}
+
+#[test]
+fn hole_fill_fills_enclosed_zero_regions_without_touching_border_background() {
+    let mut mask = FrameFixture::new(FixtureSize {
+        width: 5,
+        height: 5,
+    })
+    .stride_padding(1)
+    .build_mask()
+    .expect("mask");
+    mask.as_frame_mut()
+        .visible_rows_mut(0)
+        .expect("rows")
+        .for_each_row_mut(|y, mut row| {
+            if (1..=3).contains(&y) {
+                row.data()[1..=3].fill(255);
+            }
+            if y == 2 {
+                row.data()[2] = 0;
+            }
+        });
+
+    let mut fill = HoleFill::new();
+    fill.apply(MaskInPlaceArgs { mask: &mut mask })
+        .expect("hole fill");
+
+    assert_eq!(fill.scratch_diagnostics().named_regions, 1);
+    let plane = mask.as_frame().planes().pop().expect("mask plane");
+    assert_eq!(&plane.data()[0..5], &[0, 0, 0, 0, 0]);
+    assert_eq!(&plane.data()[5..6], &[0xA5]);
+    assert_eq!(&plane.data()[6..11], &[0, 255, 255, 255, 0]);
+    assert_eq!(&plane.data()[12..17], &[0, 255, 255, 255, 0]);
+    assert_eq!(&plane.data()[18..23], &[0, 255, 255, 255, 0]);
+    assert_eq!(&plane.data()[24..29], &[0, 0, 0, 0, 0]);
+}
+
+#[test]
+fn hole_fill_uses_zero_scratch_when_border_has_no_background() {
+    let mut mask = FrameFixture::new(FixtureSize {
+        width: 5,
+        height: 5,
+    })
+    .pattern(FixturePattern::Solid(255))
+    .stride_padding(1)
+    .build_mask()
+    .expect("mask");
+    mask.as_frame_mut()
+        .visible_rows_mut(0)
+        .expect("rows")
+        .for_each_row_mut(|y, mut row| {
+            if y == 2 {
+                row.data()[2] = 0;
+            }
+        });
+
+    let mut fill = HoleFill::new();
+    fill.apply(MaskInPlaceArgs { mask: &mut mask })
+        .expect("hole fill");
+
+    assert_eq!(fill.scratch_diagnostics().peak_capacity_bytes, 0);
+    assert!(
+        visible_mask_bytes(&mask, 5, 5)
+            .iter()
+            .all(|&value| value == 255)
+    );
+}
+
+#[test]
+fn hole_fill_preserves_background_connected_to_border() {
+    let mut mask = FrameFixture::new(FixtureSize {
+        width: 4,
+        height: 3,
+    })
+    .build_mask()
+    .expect("mask");
+    mask.as_frame_mut()
+        .visible_rows_mut(0)
+        .expect("rows")
+        .for_each_row_mut(|y, mut row| {
+            if y == 1 {
+                row.data()[1..=2].fill(255);
+            }
+        });
+
+    HoleFill::new()
+        .apply(MaskInPlaceArgs { mask: &mut mask })
+        .expect("hole fill");
+
+    let plane = mask.as_frame().planes().pop().expect("mask plane");
+    assert_eq!(plane.data(), &[0, 0, 0, 0, 0, 255, 255, 0, 0, 0, 0, 0]);
+}
+
+#[test]
+fn border_clear_removes_foreground_connected_to_border() {
+    let mut mask = FrameFixture::new(FixtureSize {
+        width: 5,
+        height: 4,
+    })
+    .stride_padding(1)
+    .build_mask()
+    .expect("mask");
+    mask.as_frame_mut()
+        .visible_rows_mut(0)
+        .expect("rows")
+        .for_each_row_mut(|y, mut row| match y {
+            0 => row.data()[0..=2].fill(255),
+            1 => {
+                row.data()[1] = 255;
+                row.data()[3] = 255;
+            }
+            2 => row.data()[3] = 255,
+            _ => {}
+        });
+
+    let mut clear = BorderClear::new();
+    clear
+        .apply(MaskInPlaceArgs { mask: &mut mask })
+        .expect("border clear");
+
+    assert_eq!(clear.scratch_diagnostics().named_regions, 1);
+    assert_eq!(
+        clear.scratch_capacity_bytes(),
+        clear.scratch_diagnostics().peak_capacity_bytes
+    );
+    let plane = mask.as_frame().planes().pop().expect("mask plane");
+    assert_eq!(&plane.data()[0..5], &[0, 0, 0, 0, 0]);
+    assert_eq!(&plane.data()[5..6], &[0xA5]);
+    assert_eq!(&plane.data()[6..11], &[0, 0, 0, 255, 0]);
+    assert_eq!(&plane.data()[12..17], &[0, 0, 0, 255, 0]);
+    assert_eq!(&plane.data()[18..23], &[0, 0, 0, 0, 0]);
+}
+
+#[test]
+fn border_clear_uses_four_connected_border_policy() {
+    let mut mask = FrameFixture::new(FixtureSize {
+        width: 3,
+        height: 3,
+    })
+    .build_mask()
+    .expect("mask");
+    mask.as_frame_mut()
+        .visible_rows_mut(0)
+        .expect("rows")
+        .for_each_row_mut(|y, mut row| {
+            if y == 0 {
+                row.data()[0] = 255;
+            }
+            if y == 1 {
+                row.data()[1] = 255;
+            }
+        });
+
+    BorderClear::new()
+        .apply(MaskInPlaceArgs { mask: &mut mask })
+        .expect("border clear");
+
+    let plane = mask.as_frame().planes().pop().expect("mask plane");
+    assert_eq!(plane.data(), &[0, 0, 0, 0, 255, 0, 0, 0, 0]);
+}
+
+#[test]
+fn hole_fill_matches_full_mask_four_connected_oracle() {
+    let source = [
+        0, 0, 0, 0, 0, 0, 0, 255, 255, 255, 0, 255, 0, 255, 0, 255, 0, 255, 0, 255, 255, 255, 255,
+        255, 0, 0, 0, 0, 0, 0,
+    ];
+    let mut mask = mask_frame(6, 5, 2, &source);
+
+    HoleFill::new()
+        .apply(MaskInPlaceArgs { mask: &mut mask })
+        .expect("hole fill");
+
+    assert_eq!(
+        visible_mask_bytes(&mask, 6, 5),
+        hole_fill_oracle(&source, 6, 5)
+    );
+    let plane = mask.as_frame().planes().pop().expect("mask plane");
+    assert_eq!(&plane.data()[6..8], &[0xA5, 0xA5]);
+}
+
+#[test]
+fn border_clear_matches_full_mask_four_connected_oracle() {
+    let source = [
+        255, 255, 0, 0, 0, 255, 0, 255, 0, 255, 255, 0, 0, 255, 0, 0, 255, 0, 0, 0, 255, 255, 255,
+        0, 255, 0, 0, 0, 0, 0,
+    ];
+    let mut mask = mask_frame(6, 5, 2, &source);
+
+    BorderClear::new()
+        .apply(MaskInPlaceArgs { mask: &mut mask })
+        .expect("border clear");
+
+    assert_eq!(
+        visible_mask_bytes(&mask, 6, 5),
+        border_clear_oracle(&source, 6, 5)
+    );
+    let plane = mask.as_frame().planes().pop().expect("mask plane");
+    assert_eq!(&plane.data()[38..40], &[0xA5, 0xA5]);
+}
+
+#[test]
+fn mask_topology_and_morphology_edge_cases_match_oracles() {
+    let empty = [0; 12];
+    let mut empty_holes = mask_frame(4, 3, 2, &empty);
+    HoleFill::new()
+        .apply(MaskInPlaceArgs {
+            mask: &mut empty_holes,
+        })
+        .expect("empty hole fill");
+    assert_eq!(
+        visible_mask_bytes(&empty_holes, 4, 3),
+        hole_fill_oracle(&empty, 4, 3)
+    );
+
+    let full = [255; 12];
+    let mut full_clear = mask_frame(4, 3, 2, &full);
+    BorderClear::new()
+        .apply(MaskInPlaceArgs {
+            mask: &mut full_clear,
+        })
+        .expect("full border clear");
+    assert_eq!(
+        visible_mask_bytes(&full_clear, 4, 3),
+        border_clear_oracle(&full, 4, 3)
+    );
+
+    let one_row = [0, 255, 0, 255, 255];
+    let row_src = mask_frame(5, 1, 2, &one_row);
+    for op in [MorphologyOp::Dilate, MorphologyOp::Erode] {
+        let mut dst = mask_frame(5, 1, 1, &[0; 5]);
+        Morphology::new(MorphologyConfig { op, radius: 1 })
+            .apply(MorphologyArgs {
+                src: &row_src,
+                dst: &mut dst,
+            })
+            .expect("one-row morphology");
+        assert_eq!(
+            visible_mask_bytes(&dst, 5, 1),
+            morphology_rect_oracle(&one_row, 5, 1, op, 1),
+            "one-row {op:?}"
+        );
+    }
+
+    let one_column = [0, 255, 0, 255, 255];
+    let column_src = mask_frame(1, 5, 2, &one_column);
+    for op in [MorphologyOp::Dilate, MorphologyOp::Erode] {
+        let mut dst = mask_frame(1, 5, 1, &[0; 5]);
+        Morphology::new(MorphologyConfig { op, radius: 1 })
+            .apply(MorphologyArgs {
+                src: &column_src,
+                dst: &mut dst,
+            })
+            .expect("one-column morphology");
+        assert_eq!(
+            visible_mask_bytes(&dst, 1, 5),
+            morphology_rect_oracle(&one_column, 1, 5, op, 1),
+            "one-column {op:?}"
+        );
+    }
+}
+
+#[test]
+fn neighborhood_filters_reuse_output_storage_between_frames() {
+    let mut mask = FrameFixture::new(FixtureSize {
+        width: 8,
+        height: 4,
+    })
+    .pattern(FixturePattern::Checkerboard {
+        tile: 1,
+        low: 0,
+        high: 255,
+    })
+    .build_mask()
+    .expect("mask");
+    let mut majority = MajorityFilter::new(NeighborhoodConfig {
+        radius: 1,
+        threshold: 0,
+    });
+
+    majority
+        .apply(MaskInPlaceArgs { mask: &mut mask })
+        .expect("majority first");
+    let integral_capacity = majority.integral.capacity();
+    let output_capacity = majority.output.capacity();
+
+    majority
+        .apply(MaskInPlaceArgs { mask: &mut mask })
+        .expect("majority second");
+
+    assert_eq!(majority.integral.capacity(), integral_capacity);
+    assert_eq!(majority.output.capacity(), output_capacity);
+    assert_eq!(
+        majority.scratch_capacity_bytes(),
+        integral_capacity * std::mem::size_of::<u32>() + output_capacity
+    );
+    assert_eq!(majority.output.len(), 16);
+
+    let mut sparse = SparsePruner::new(NeighborhoodConfig {
+        radius: 1,
+        threshold: 2,
+    });
+    sparse
+        .apply(MaskInPlaceArgs { mask: &mut mask })
+        .expect("sparse pruner");
+    assert_eq!(
+        sparse.scratch_capacity_bytes(),
+        sparse.integral.capacity() * std::mem::size_of::<u32>() + sparse.output.capacity()
+    );
+    assert_eq!(sparse.output.len(), 16);
+}
+
+#[test]
+fn neighborhood_filters_match_oracles_across_bench_fixture_patterns() {
+    let width = 16usize;
+    let height = 12usize;
+    let size = FixtureSize {
+        width: width as u32,
+        height: height as u32,
+    };
+    let patterns = [
+        (
+            "gradient",
+            FixturePattern::SubpixelGradient {
+                origin: 17,
+                x_step: 19,
+                y_step: 23,
+            },
+        ),
+        (
+            "random",
+            FixturePattern::DeterministicNoise {
+                seed: 0xE1D0_2026,
+                low: 0,
+                high: 255,
+            },
+        ),
+        (
+            "sparse",
+            FixturePattern::CalibrationGrid {
+                rows: 2,
+                cols: 2,
+                spacing: 5,
+                dot_radius: 1,
+                foreground: 255,
+                background: 0,
+            },
+        ),
+        (
+            "dense",
+            FixturePattern::Checkerboard {
+                tile: 2,
+                low: 0,
+                high: 255,
+            },
+        ),
+        (
+            "equal_rows",
+            FixturePattern::SubpixelGradient {
+                origin: 31,
+                x_step: 0,
+                y_step: 29,
+            },
+        ),
+        ("flat", FixturePattern::Solid(127)),
+        (
+            "camera_frame",
+            FixturePattern::HoughLines {
+                value: 220,
+                background: 24,
+            },
+        ),
+    ];
+    let majority_config = NeighborhoodConfig {
+        radius: 1,
+        threshold: 0,
+    };
+    let sparse_config = NeighborhoodConfig {
+        radius: 1,
+        threshold: 2,
+    };
+
+    for (pattern_name, pattern) in patterns {
+        let mut majority = FrameFixture::new(size)
+            .stride_padding(2)
+            .pattern(pattern)
+            .build_mask()
+            .expect("majority");
+        binarize_mask(&mut majority, 128);
+        let majority_source = visible_mask_bytes(&majority, width, height);
+        let expected_majority =
+            neighborhood_oracle(&majority_source, width, height, majority_config, true);
+
+        MajorityFilter::new(majority_config)
+            .apply(MaskInPlaceArgs {
+                mask: &mut majority,
+            })
+            .expect("majority");
+
+        assert_eq!(
+            visible_mask_bytes(&majority, width, height),
+            expected_majority,
+            "{pattern_name} majority"
+        );
+        assert_mask_padding(&majority, width, height, 2);
+
+        let mut sparse = FrameFixture::new(size)
+            .stride_padding(3)
+            .pattern(pattern)
+            .build_mask()
+            .expect("sparse");
+        binarize_mask(&mut sparse, 128);
+        let sparse_source = visible_mask_bytes(&sparse, width, height);
+        let expected_sparse =
+            neighborhood_oracle(&sparse_source, width, height, sparse_config, false);
+
+        SparsePruner::new(sparse_config)
+            .apply(MaskInPlaceArgs { mask: &mut sparse })
+            .expect("sparse");
+
+        assert_eq!(
+            visible_mask_bytes(&sparse, width, height),
+            expected_sparse,
+            "{pattern_name} sparse"
+        );
+        assert_mask_padding(&sparse, width, height, 3);
+    }
+}

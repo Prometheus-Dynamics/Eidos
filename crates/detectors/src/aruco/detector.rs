@@ -1,0 +1,203 @@
+use super::*;
+
+impl ArucoDetector {
+    pub fn new(config: ArucoDetectorConfig) -> Self {
+        let dictionary = dictionary(config.dictionary);
+        Self {
+            config,
+            mask_prep: ArucoMaskPrep::new(config.mask),
+            quad_finder: CandidateQuadFinder::new(config.quads),
+            decoder: QuadDetectionDecoder::new(dictionary, config.max_correction_bits),
+            mask: None,
+        }
+    }
+
+    pub fn config(&self) -> ArucoDetectorConfig {
+        self.config
+    }
+
+    pub fn apply(&mut self, frame: &FrameLease) -> EidosResult<ArucoDetections> {
+        let mut detections = ArucoDetections::default();
+        self.apply_into(frame, &mut detections)?;
+        Ok(detections)
+    }
+
+    pub fn apply_with_report(&mut self, frame: &FrameLease) -> EidosResult<ArucoDetectorOutput> {
+        let mut detections = ArucoDetections::default();
+        let report = self.apply_inner_into(frame, None, &mut detections)?;
+        Ok(ArucoDetectorOutput { detections, report })
+    }
+
+    pub fn apply_into(
+        &mut self,
+        frame: &FrameLease,
+        detections: &mut ArucoDetections,
+    ) -> EidosResult<()> {
+        self.apply_inner_into(frame, None, detections).map(|_| ())
+    }
+
+    pub fn apply_into_with_report(
+        &mut self,
+        frame: &FrameLease,
+        detections: &mut ArucoDetections,
+    ) -> EidosResult<DetectorPipelineReport> {
+        self.apply_inner_into(frame, None, detections)
+    }
+
+    pub fn apply_roi(&mut self, args: ArucoDetectorRoiArgs<'_>) -> EidosResult<ArucoDetections> {
+        let mut detections = ArucoDetections::default();
+        self.apply_roi_into(args, &mut detections)?;
+        Ok(detections)
+    }
+
+    pub fn apply_roi_with_report(
+        &mut self,
+        args: ArucoDetectorRoiArgs<'_>,
+    ) -> EidosResult<ArucoDetectorOutput> {
+        validate_detector_roi(args.frame, args.roi)?;
+        let mut detections = ArucoDetections::default();
+        let report = self.apply_inner_into(args.frame, Some(args.roi), &mut detections)?;
+        Ok(ArucoDetectorOutput { detections, report })
+    }
+
+    pub fn apply_roi_into(
+        &mut self,
+        args: ArucoDetectorRoiArgs<'_>,
+        detections: &mut ArucoDetections,
+    ) -> EidosResult<()> {
+        validate_detector_roi(args.frame, args.roi)?;
+        self.apply_inner_into(args.frame, Some(args.roi), detections)
+            .map(|_| ())
+    }
+
+    pub fn apply_roi_into_with_report(
+        &mut self,
+        args: ArucoDetectorRoiArgs<'_>,
+        detections: &mut ArucoDetections,
+    ) -> EidosResult<DetectorPipelineReport> {
+        validate_detector_roi(args.frame, args.roi)?;
+        self.apply_inner_into(args.frame, Some(args.roi), detections)
+    }
+
+    fn apply_inner_into(
+        &mut self,
+        frame: &FrameLease,
+        candidate_roi: Option<FrameRoi>,
+        detections: &mut ArucoDetections,
+    ) -> EidosResult<DetectorPipelineReport> {
+        let mut report = DetectorPipelineReport::default();
+        ensure_mask(&mut self.mask, frame)?;
+        let mask = self
+            .mask
+            .as_mut()
+            .ok_or(EidosError::InvalidFrameDescriptor {
+                reason: "ArUco detector mask scratch was not allocated",
+            })?;
+
+        let timer = StageTimer::start(DetectorStage::Preprocess);
+        self.mask_prep.apply(ArucoMaskPrepArgs {
+            src: frame,
+            dst: mask,
+        })?;
+        report.push_timing(timer.finish());
+        report.push_breakdown(StageBreakdown {
+            stage: DetectorStage::Preprocess,
+            substage: DetectorSubstage::AdaptiveMeanThreshold,
+            input_count: 1,
+            output_count: 1,
+            reject_count: 0,
+        });
+        report.push_diagnostic(StageDiagnostic {
+            stage: DetectorStage::Preprocess,
+            input_count: 1,
+            output_count: 1,
+            reject_count: 0,
+        });
+
+        let timer = StageTimer::start(DetectorStage::CandidateSource);
+        let (quads, quad_report) = if let Some(roi) = candidate_roi {
+            self.quad_finder
+                .apply_roi(CandidateQuadFinderRoiArgs { mask, roi })?
+        } else {
+            self.quad_finder.apply(CandidateQuadFinderArgs { mask })?
+        };
+        let quad_count = quads.items.len();
+        report.push_timing(timer.finish());
+        report.push_breakdown(StageBreakdown {
+            stage: DetectorStage::CandidateSource,
+            substage: DetectorSubstage::ContourTrace,
+            input_count: 1,
+            output_count: quad_report.contour_count,
+            reject_count: 0,
+        });
+        report.push_breakdown(StageBreakdown {
+            stage: DetectorStage::CandidateSource,
+            substage: DetectorSubstage::CandidateFilter,
+            input_count: quad_report.contour_count,
+            output_count: quad_report.accepted_count,
+            reject_count: quad_report.rejected_count,
+        });
+        report.push_diagnostic(StageDiagnostic {
+            stage: DetectorStage::CandidateSource,
+            input_count: 1,
+            output_count: quad_count,
+            reject_count: 0,
+        });
+
+        let timer = StageTimer::start(DetectorStage::Decode);
+        self.decoder
+            .apply_into(DecodeQuadsArgs { frame, quads }, detections)?;
+        report.push_timing(timer.finish());
+        report.push_breakdown(StageBreakdown {
+            stage: DetectorStage::Decode,
+            substage: DetectorSubstage::BitGridSampling,
+            input_count: quad_count,
+            output_count: quad_count,
+            reject_count: 0,
+        });
+        report.push_breakdown(StageBreakdown {
+            stage: DetectorStage::Decode,
+            substage: DetectorSubstage::DictionaryDecode,
+            input_count: quad_count,
+            output_count: detections.items.len(),
+            reject_count: quad_count.saturating_sub(detections.items.len()),
+        });
+        report.push_diagnostic(StageDiagnostic {
+            stage: DetectorStage::Decode,
+            input_count: quad_count,
+            output_count: detections.items.len(),
+            reject_count: quad_count.saturating_sub(detections.items.len()),
+        });
+        report.push_diagnostic(StageDiagnostic {
+            stage: DetectorStage::Output,
+            input_count: detections.items.len(),
+            output_count: detections.items.len(),
+            reject_count: 0,
+        });
+
+        Ok(report)
+    }
+}
+
+fn validate_detector_roi(frame: &FrameLease, roi: FrameRoi) -> EidosResult<()> {
+    eidos_frame::roi_view(frame, roi).map(|_| ())
+}
+
+fn ensure_mask(mask: &mut Option<MaskFrame>, frame: &FrameLease) -> EidosResult<()> {
+    let descriptor = frame.descriptor();
+    let needs_alloc = mask.as_ref().is_none_or(|mask| {
+        let mask_descriptor = mask.as_frame().descriptor();
+        mask_descriptor.width != descriptor.width || mask_descriptor.height != descriptor.height
+    });
+    if needs_alloc {
+        let format = MediaFormat::new(
+            FourCc::R8,
+            frame.meta().format.resolution,
+            ColorSpace::Unknown,
+        );
+        *mask = Some(MaskFrame::from_frame_unchecked(
+            FrameLease::allocate_host_owned(format, frame.meta().timestamp)?,
+        ));
+    }
+    Ok(())
+}

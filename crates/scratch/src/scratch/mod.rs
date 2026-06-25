@@ -1,8 +1,11 @@
 use crate::{
     ActiveFrontierMut, BitsetFrameMut, CompactIndexDequeMut, GenerationMarksMut, LabelBufferMut,
-    PyramidSpec, RowRingSpec, RowRun, Scratch, ScratchDiagnostics, ScratchRegionDiagnostics,
-    ScratchRequest, ScratchRequestError, bitset_frame_len_bytes,
+    PyramidSpec, RowRingSpec, RowRun, Scratch, ScratchRequest, ScratchRequestError,
+    bitset_frame_len_bytes,
 };
+
+mod diagnostics;
+mod l2;
 
 impl Scratch {
     pub fn new() -> Self {
@@ -70,13 +73,13 @@ impl Scratch {
         len: usize,
         max_capacity_bytes: Option<usize>,
     ) -> Result<&mut [u8], ScratchRequestError> {
-        if let Some(max_capacity_bytes) = max_capacity_bytes {
-            if len > max_capacity_bytes {
-                return Err(ScratchRequestError::CapacityLimitExceeded {
-                    requested_bytes: len,
-                    max_capacity_bytes,
-                });
-            }
+        if let Some(max_capacity_bytes) = max_capacity_bytes
+            && len > max_capacity_bytes
+        {
+            return Err(ScratchRequestError::CapacityLimitExceeded {
+                requested_bytes: len,
+                max_capacity_bytes,
+            });
         }
         let before = self.capacity_bytes();
         if len > self.bytes.len() {
@@ -200,13 +203,13 @@ impl Scratch {
         let old_region_capacity = self.named.get(&name).map(Vec::capacity).unwrap_or(0);
         let requested_capacity = old_region_capacity.max(len);
         let requested_total = base_capacity - old_region_capacity + requested_capacity;
-        if let Some(max_capacity_bytes) = max_capacity_bytes {
-            if requested_total > max_capacity_bytes {
-                return Err(ScratchRequestError::CapacityLimitExceeded {
-                    requested_bytes: requested_total,
-                    max_capacity_bytes,
-                });
-            }
+        if let Some(max_capacity_bytes) = max_capacity_bytes
+            && requested_total > max_capacity_bytes
+        {
+            return Err(ScratchRequestError::CapacityLimitExceeded {
+                requested_bytes: requested_total,
+                max_capacity_bytes,
+            });
         }
         let region = self.named.entry(name).or_default();
         if len > region.capacity() {
@@ -266,13 +269,13 @@ impl Scratch {
         let requested_capacity = old_region_capacity.max(len);
         let requested_bytes = requested_capacity * std::mem::size_of::<u32>();
         let requested_total = base_capacity - old_bytes + requested_bytes;
-        if let Some(max_capacity_bytes) = max_capacity_bytes {
-            if requested_total > max_capacity_bytes {
-                return Err(ScratchRequestError::CapacityLimitExceeded {
-                    requested_bytes: requested_total,
-                    max_capacity_bytes,
-                });
-            }
+        if let Some(max_capacity_bytes) = max_capacity_bytes
+            && requested_total > max_capacity_bytes
+        {
+            return Err(ScratchRequestError::CapacityLimitExceeded {
+                requested_bytes: requested_total,
+                max_capacity_bytes,
+            });
         }
         let region = self.named_u32.entry(name).or_default();
         if len > region.capacity() {
@@ -561,185 +564,6 @@ impl Scratch {
         region
     }
 
-    pub fn l2_distance_work_buffers(
-        &mut self,
-        prefix: impl Into<String>,
-        pixels: usize,
-        work_len: usize,
-    ) -> (&mut [u8], &mut [u16], &mut [u32], &mut [usize], &mut [i64]) {
-        let before = self.capacity_bytes();
-        let prefix = prefix.into();
-        let u8_name = format!("{prefix}-horizontal-u8");
-        let u16_name = format!("{prefix}-row-output-u16");
-        let u32_name = format!("{prefix}-input-u32");
-        let usize_name = format!("{prefix}-envelope-usize");
-        let i64_name = format!("{prefix}-starts-i64");
-
-        let horizontal = self.named.entry(u8_name).or_default();
-        let old_u8_capacity = horizontal.capacity();
-        reserve_exact_if_needed(horizontal, pixels);
-        horizontal.resize(pixels, 0);
-        let new_u8_capacity = horizontal.capacity();
-
-        let row_output = self.named_u16.entry(u16_name).or_default();
-        let old_u16_capacity = row_output.capacity();
-        reserve_exact_if_needed(row_output, work_len);
-        row_output.resize(work_len, 0);
-        let new_u16_capacity = row_output.capacity();
-
-        let row_input = self.named_u32.entry(u32_name).or_default();
-        let old_u32_capacity = row_input.capacity();
-        reserve_exact_if_needed(row_input, work_len);
-        row_input.resize(work_len, 0);
-        let new_u32_capacity = row_input.capacity();
-
-        let envelope = self.named_usize.entry(usize_name).or_default();
-        let old_usize_capacity = envelope.capacity();
-        reserve_exact_if_needed(envelope, work_len);
-        envelope.resize(work_len, 0);
-        let new_usize_capacity = envelope.capacity();
-
-        let starts = self.named_i64.entry(i64_name).or_default();
-        let old_i64_capacity = starts.capacity();
-        reserve_exact_if_needed(starts, work_len.saturating_add(1));
-        starts.resize(work_len.saturating_add(1), 0);
-        let new_i64_capacity = starts.capacity();
-
-        let old_bytes = old_u8_capacity
-            + old_u16_capacity * std::mem::size_of::<u16>()
-            + old_u32_capacity * std::mem::size_of::<u32>()
-            + old_usize_capacity * std::mem::size_of::<usize>()
-            + old_i64_capacity * std::mem::size_of::<i64>();
-        let new_bytes = new_u8_capacity
-            + new_u16_capacity * std::mem::size_of::<u16>()
-            + new_u32_capacity * std::mem::size_of::<u32>()
-            + new_usize_capacity * std::mem::size_of::<usize>()
-            + new_i64_capacity * std::mem::size_of::<i64>();
-        if new_bytes > old_bytes {
-            self.growth_events = self.growth_events.saturating_add(1);
-        }
-        let after = before - old_bytes + new_bytes;
-        self.peak_capacity_bytes = self.peak_capacity_bytes.max(after);
-
-        (horizontal, row_output, row_input, envelope, starts)
-    }
-
-    pub fn l2_row_work_buffers(
-        &mut self,
-        prefix: impl Into<String>,
-        work_len: usize,
-    ) -> (&mut [u16], &mut [u32], &mut [usize], &mut [i64]) {
-        let before = self.capacity_bytes();
-        let prefix = prefix.into();
-        let u16_name = format!("{prefix}-row-output-u16");
-        let u32_name = format!("{prefix}-input-u32");
-        let usize_name = format!("{prefix}-envelope-usize");
-        let i64_name = format!("{prefix}-starts-i64");
-
-        let row_output = self.named_u16.entry(u16_name).or_default();
-        let old_u16_capacity = row_output.capacity();
-        reserve_exact_if_needed(row_output, work_len);
-        row_output.resize(work_len, 0);
-        let new_u16_capacity = row_output.capacity();
-
-        let row_input = self.named_u32.entry(u32_name).or_default();
-        let old_u32_capacity = row_input.capacity();
-        reserve_exact_if_needed(row_input, work_len);
-        row_input.resize(work_len, 0);
-        let new_u32_capacity = row_input.capacity();
-
-        let envelope = self.named_usize.entry(usize_name).or_default();
-        let old_usize_capacity = envelope.capacity();
-        reserve_exact_if_needed(envelope, work_len);
-        envelope.resize(work_len, 0);
-        let new_usize_capacity = envelope.capacity();
-
-        let starts = self.named_i64.entry(i64_name).or_default();
-        let old_i64_capacity = starts.capacity();
-        reserve_exact_if_needed(starts, work_len.saturating_add(1));
-        starts.resize(work_len.saturating_add(1), 0);
-        let new_i64_capacity = starts.capacity();
-
-        let old_bytes = old_u16_capacity * std::mem::size_of::<u16>()
-            + old_u32_capacity * std::mem::size_of::<u32>()
-            + old_usize_capacity * std::mem::size_of::<usize>()
-            + old_i64_capacity * std::mem::size_of::<i64>();
-        let new_bytes = new_u16_capacity * std::mem::size_of::<u16>()
-            + new_u32_capacity * std::mem::size_of::<u32>()
-            + new_usize_capacity * std::mem::size_of::<usize>()
-            + new_i64_capacity * std::mem::size_of::<i64>();
-        if new_bytes > old_bytes {
-            self.growth_events = self.growth_events.saturating_add(1);
-        }
-        let after = before - old_bytes + new_bytes;
-        self.peak_capacity_bytes = self.peak_capacity_bytes.max(after);
-
-        (row_output, row_input, envelope, starts)
-    }
-
-    pub fn l2_threshold_work_buffers(
-        &mut self,
-        prefix: impl Into<String>,
-        pixels: usize,
-        work_len: usize,
-    ) -> (&mut [u8], &mut [u16], &mut [u32], &mut [usize], &mut [i64]) {
-        let before = self.capacity_bytes();
-        let prefix = prefix.into();
-        let u8_name = format!("{prefix}-horizontal-u8");
-        let u16_name = format!("{prefix}-row-output-u16");
-        let u32_name = format!("{prefix}-input-u32");
-        let usize_name = format!("{prefix}-envelope-usize");
-        let i64_name = format!("{prefix}-starts-i64");
-
-        let horizontal = self.named.entry(u8_name).or_default();
-        let old_u8_capacity = horizontal.capacity();
-        reserve_exact_if_needed(horizontal, pixels);
-        horizontal.resize(pixels, 0);
-        let new_u8_capacity = horizontal.capacity();
-
-        let row_output = self.named_u16.entry(u16_name).or_default();
-        let old_u16_capacity = row_output.capacity();
-        reserve_exact_if_needed(row_output, work_len);
-        row_output.resize(work_len, 0);
-        let new_u16_capacity = row_output.capacity();
-
-        let row_input = self.named_u32.entry(u32_name).or_default();
-        let old_u32_capacity = row_input.capacity();
-        reserve_exact_if_needed(row_input, work_len);
-        row_input.resize(work_len, 0);
-        let new_u32_capacity = row_input.capacity();
-
-        let envelope = self.named_usize.entry(usize_name).or_default();
-        let old_usize_capacity = envelope.capacity();
-        reserve_exact_if_needed(envelope, work_len);
-        envelope.resize(work_len, 0);
-        let new_usize_capacity = envelope.capacity();
-
-        let starts = self.named_i64.entry(i64_name).or_default();
-        let old_i64_capacity = starts.capacity();
-        reserve_exact_if_needed(starts, work_len.saturating_add(1));
-        starts.resize(work_len.saturating_add(1), 0);
-        let new_i64_capacity = starts.capacity();
-
-        let old_bytes = old_u8_capacity
-            + old_u16_capacity * std::mem::size_of::<u16>()
-            + old_u32_capacity * std::mem::size_of::<u32>()
-            + old_usize_capacity * std::mem::size_of::<usize>()
-            + old_i64_capacity * std::mem::size_of::<i64>();
-        let new_bytes = new_u8_capacity
-            + new_u16_capacity * std::mem::size_of::<u16>()
-            + new_u32_capacity * std::mem::size_of::<u32>()
-            + new_usize_capacity * std::mem::size_of::<usize>()
-            + new_i64_capacity * std::mem::size_of::<i64>();
-        if new_bytes > old_bytes {
-            self.growth_events = self.growth_events.saturating_add(1);
-        }
-        let after = before - old_bytes + new_bytes;
-        self.peak_capacity_bytes = self.peak_capacity_bytes.max(after);
-
-        (horizontal, row_output, row_input, envelope, starts)
-    }
-
     pub fn named_f32s(&mut self, name: impl Into<String>, len: usize) -> &mut [f32] {
         let base_capacity = self.capacity_bytes();
         let region = self.named_f32.entry(name.into()).or_default();
@@ -858,215 +682,6 @@ impl Scratch {
     ) -> Result<ScratchRequest, crate::ScratchRequestError> {
         ScratchRequest::new::<T>(owner, name, elements)
     }
-
-    pub fn shrink_to_fit(&mut self) {
-        self.bytes.shrink_to_fit();
-        self.rows.shrink_to_fit();
-        self.indices.shrink_to_fit();
-        self.stack.shrink_to_fit();
-        self.stack_u16.shrink_to_fit();
-        self.stack_u32.shrink_to_fit();
-        for region in self.named.values_mut() {
-            region.shrink_to_fit();
-        }
-        for region in self.named_u16.values_mut() {
-            region.shrink_to_fit();
-        }
-        for region in self.named_u32.values_mut() {
-            region.shrink_to_fit();
-        }
-        for region in self.named_u64.values_mut() {
-            region.shrink_to_fit();
-        }
-        for region in self.named_usize.values_mut() {
-            region.shrink_to_fit();
-        }
-        for region in self.named_i32.values_mut() {
-            region.shrink_to_fit();
-        }
-        for region in self.named_i64.values_mut() {
-            region.shrink_to_fit();
-        }
-        for region in self.named_f32.values_mut() {
-            region.shrink_to_fit();
-        }
-        for region in self.named_row_runs.values_mut() {
-            region.shrink_to_fit();
-        }
-        for region in self.named_u32_deques.values_mut() {
-            region.shrink_to_fit();
-        }
-        self.peak_capacity_bytes = self.peak_capacity_bytes.max(self.capacity_bytes());
-    }
-
-    pub fn reset_diagnostics(&mut self) -> ScratchDiagnostics {
-        let diagnostics = self.diagnostics();
-        self.peak_capacity_bytes = self.capacity_bytes();
-        self.growth_events = 0;
-        diagnostics
-    }
-
-    pub fn capacity_bytes(&self) -> usize {
-        self.bytes.capacity()
-            + self.rows.capacity()
-            + self.indices.capacity() * std::mem::size_of::<usize>()
-            + self.stack.capacity() * std::mem::size_of::<usize>()
-            + self.stack_u16.capacity() * std::mem::size_of::<u16>()
-            + self.stack_u32.capacity() * std::mem::size_of::<u32>()
-            + self.named.values().map(Vec::capacity).sum::<usize>()
-            + self
-                .named_u16
-                .values()
-                .map(|region| region.capacity() * std::mem::size_of::<u16>())
-                .sum::<usize>()
-            + self
-                .named_u32
-                .values()
-                .map(|region| region.capacity() * std::mem::size_of::<u32>())
-                .sum::<usize>()
-            + self
-                .named_u64
-                .values()
-                .map(|region| region.capacity() * std::mem::size_of::<u64>())
-                .sum::<usize>()
-            + self
-                .named_usize
-                .values()
-                .map(|region| region.capacity() * std::mem::size_of::<usize>())
-                .sum::<usize>()
-            + self
-                .named_i32
-                .values()
-                .map(|region| region.capacity() * std::mem::size_of::<i32>())
-                .sum::<usize>()
-            + self
-                .named_i64
-                .values()
-                .map(|region| region.capacity() * std::mem::size_of::<i64>())
-                .sum::<usize>()
-            + self
-                .named_f32
-                .values()
-                .map(|region| region.capacity() * std::mem::size_of::<f32>())
-                .sum::<usize>()
-            + self
-                .named_row_runs
-                .values()
-                .map(|region| region.capacity() * std::mem::size_of::<RowRun>())
-                .sum::<usize>()
-            + self
-                .named_u32_deques
-                .values()
-                .map(|region| region.capacity() * std::mem::size_of::<u32>())
-                .sum::<usize>()
-    }
-
-    pub fn live_bytes(&self) -> usize {
-        self.bytes.len()
-            + self.rows.len()
-            + self.indices.len() * std::mem::size_of::<usize>()
-            + self.stack.len() * std::mem::size_of::<usize>()
-            + self.stack_u16.len() * std::mem::size_of::<u16>()
-            + self.stack_u32.len() * std::mem::size_of::<u32>()
-            + self.named.values().map(Vec::len).sum::<usize>()
-            + self
-                .named_u16
-                .values()
-                .map(|region| region.len() * std::mem::size_of::<u16>())
-                .sum::<usize>()
-            + self
-                .named_u32
-                .values()
-                .map(|region| region.len() * std::mem::size_of::<u32>())
-                .sum::<usize>()
-            + self
-                .named_u64
-                .values()
-                .map(|region| region.len() * std::mem::size_of::<u64>())
-                .sum::<usize>()
-            + self
-                .named_usize
-                .values()
-                .map(|region| region.len() * std::mem::size_of::<usize>())
-                .sum::<usize>()
-            + self
-                .named_i32
-                .values()
-                .map(|region| region.len() * std::mem::size_of::<i32>())
-                .sum::<usize>()
-            + self
-                .named_i64
-                .values()
-                .map(|region| region.len() * std::mem::size_of::<i64>())
-                .sum::<usize>()
-            + self
-                .named_f32
-                .values()
-                .map(|region| region.len() * std::mem::size_of::<f32>())
-                .sum::<usize>()
-            + self
-                .named_row_runs
-                .values()
-                .map(|region| region.len() * std::mem::size_of::<RowRun>())
-                .sum::<usize>()
-            + self
-                .named_u32_deques
-                .values()
-                .map(|region| region.len() * std::mem::size_of::<u32>())
-                .sum::<usize>()
-    }
-
-    pub fn diagnostics(&self) -> ScratchDiagnostics {
-        let named_region_details = self.named_region_details();
-        ScratchDiagnostics {
-            live_bytes: self.live_bytes(),
-            capacity_bytes: self.capacity_bytes(),
-            peak_capacity_bytes: self.peak_capacity_bytes.max(self.capacity_bytes()),
-            growth_events: self.growth_events,
-            named_regions: named_region_details.len(),
-            named_region_details,
-        }
-    }
-
-    fn note_capacity_change(&mut self, before: usize) {
-        let after = self.capacity_bytes();
-        if after > before {
-            self.growth_events = self.growth_events.saturating_add(1);
-        }
-        self.peak_capacity_bytes = self.peak_capacity_bytes.max(after);
-    }
-
-    fn named_region_details(&self) -> Vec<ScratchRegionDiagnostics> {
-        let mut details = Vec::with_capacity(
-            self.named.len()
-                + self.named_u16.len()
-                + self.named_u32.len()
-                + self.named_u64.len()
-                + self.named_usize.len()
-                + self.named_i32.len()
-                + self.named_i64.len()
-                + self.named_f32.len()
-                + self.named_row_runs.len()
-                + self.named_u32_deques.len(),
-        );
-        push_region_details(&mut details, &self.named, "u8");
-        push_region_details(&mut details, &self.named_u16, "u16");
-        push_region_details(&mut details, &self.named_u32, "u32");
-        push_region_details(&mut details, &self.named_u64, "u64");
-        push_region_details(&mut details, &self.named_usize, "usize");
-        push_region_details(&mut details, &self.named_i32, "i32");
-        push_region_details(&mut details, &self.named_i64, "i64");
-        push_region_details(&mut details, &self.named_f32, "f32");
-        push_region_details(&mut details, &self.named_row_runs, "RowRun");
-        push_region_details(&mut details, &self.named_u32_deques, "u32-deque");
-        details.sort_by(|a, b| {
-            b.capacity_bytes
-                .cmp(&a.capacity_bytes)
-                .then_with(|| a.name.cmp(&b.name))
-                .then_with(|| a.element_type.cmp(b.element_type))
-        });
-        details
-    }
 }
 
 fn pyramid_elements(spec: PyramidSpec) -> usize {
@@ -1084,45 +699,5 @@ fn pyramid_elements(spec: PyramidSpec) -> usize {
 fn reserve_exact_if_needed<T>(buffer: &mut Vec<T>, len: usize) {
     if len > buffer.capacity() {
         buffer.reserve_exact(len - buffer.capacity());
-    }
-}
-
-trait ScratchRegionBytes {
-    fn live_bytes(&self) -> usize;
-    fn capacity_bytes(&self) -> usize;
-}
-
-impl<T> ScratchRegionBytes for Vec<T> {
-    fn live_bytes(&self) -> usize {
-        self.len() * std::mem::size_of::<T>()
-    }
-
-    fn capacity_bytes(&self) -> usize {
-        self.capacity() * std::mem::size_of::<T>()
-    }
-}
-
-impl<T> ScratchRegionBytes for std::collections::VecDeque<T> {
-    fn live_bytes(&self) -> usize {
-        self.len() * std::mem::size_of::<T>()
-    }
-
-    fn capacity_bytes(&self) -> usize {
-        self.capacity() * std::mem::size_of::<T>()
-    }
-}
-
-fn push_region_details<T: ScratchRegionBytes>(
-    details: &mut Vec<ScratchRegionDiagnostics>,
-    regions: &std::collections::HashMap<String, T>,
-    element_type: &'static str,
-) {
-    for (name, region) in regions {
-        details.push(ScratchRegionDiagnostics {
-            name: name.clone(),
-            element_type,
-            live_bytes: region.live_bytes(),
-            capacity_bytes: region.capacity_bytes(),
-        });
     }
 }

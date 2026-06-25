@@ -3,7 +3,6 @@
 use eidos::{
     aruco,
     core::{ColorSpace, EidosError, FourCc, FrameLease, MediaFormat, Resolution, Rgba8},
-    detectors::aruco::fastedge,
     draw::{DetectionDrawArgs, DetectionDrawer, DrawArgs, DrawConfig, DrawPrimitive},
     io::{WriteDebugImage, write_ppm},
 };
@@ -31,7 +30,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         return Err("no input frames found".into());
     }
 
-    fastedge::install_live_fastedge_env_defaults();
+    eidos_fastedge_env::install_live_fastedge_env_defaults();
 
     let detections_dir = args.output_dir.join("detections");
     fs::create_dir_all(&detections_dir)?;
@@ -39,6 +38,11 @@ fn main() -> Result<(), Box<dyn Error>> {
     if args.write_overlays {
         fs::create_dir_all(&overlays_dir)?;
     }
+    let sparse_gate_dir = args.output_dir.join("sparse_gates");
+    if args.sparse_gate_images {
+        fs::create_dir_all(&sparse_gate_dir)?;
+    }
+    let mut sparse_gate_records = Vec::new();
 
     let mut combined = csv::Writer::from_path(args.output_dir.join("detections_all.csv"))?;
     combined.write_record([
@@ -56,17 +60,139 @@ fn main() -> Result<(), Box<dyn Error>> {
         "x3",
         "y3",
     ])?;
+    let mut candidate_features = if args.candidate_features {
+        let mut writer = csv::Writer::from_path(args.output_dir.join("candidate_features.csv"))?;
+        writer.write_record([
+            "label",
+            "candidate_index",
+            "source_index",
+            "accepted",
+            "accepted_id",
+            "accepted_iou_x1000",
+            "candidate_decodes",
+            "candidate_decoded_id",
+            "candidate_decoded_rotation",
+            "candidate_decoded_hamming",
+            "cx_x100",
+            "cy_x100",
+            "area_x2_abs",
+            "bbox_x0",
+            "bbox_y0",
+            "bbox_x1",
+            "bbox_y1",
+            "bbox_w",
+            "bbox_h",
+            "bbox_area",
+            "fill_x1000",
+            "aspect_x100",
+            "side_min_x100",
+            "side_max_x100",
+            "side_ratio_x100",
+            "diag_ratio_x100",
+            "edge_min_x100",
+            "edge_max_x100",
+            "touches_frame",
+        ])?;
+        Some(writer)
+    } else {
+        None
+    };
+    let mut roi_features = if args.candidate_features {
+        let mut writer = csv::Writer::from_path(args.output_dir.join("roi_features.csv"))?;
+        writer.write_record([
+            "label",
+            "roi_index",
+            "covers_detection",
+            "covered_detection_count",
+            "x0",
+            "y0",
+            "x1",
+            "y1",
+            "w",
+            "h",
+            "area",
+            "frame_coverage_x10000",
+            "aspect_x100",
+            "touches_frame",
+        ])?;
+        Some(writer)
+    } else {
+        None
+    };
+    let mut cell_features = if args.cell_features {
+        let mut writer = csv::Writer::from_path(args.output_dir.join("cell_features_8x8.csv"))?;
+        writer.write_record([
+            "label",
+            "cell_index",
+            "cx",
+            "cy",
+            "x0",
+            "y0",
+            "x1",
+            "y1",
+            "range",
+            "max",
+            "dark_mean5",
+            "bright_mean5",
+            "dark_mean8",
+            "bright_mean8",
+            "transition_max",
+            "neighbor_range10",
+            "neighbor_range14",
+            "neighbor_range16",
+            "neighbor_range20",
+            "current_run_touched",
+            "current_run_count",
+            "current_run_pixels",
+            "overlaps_detection_bbox",
+            "center_in_detection_bbox",
+            "contains_detection_corner",
+            "bbox_cell_for_detection_count",
+            "corner_count",
+        ])?;
+        Some(writer)
+    } else {
+        None
+    };
+    let mut component_features = if args.component_features {
+        let mut writer = csv::Writer::from_path(args.output_dir.join("component_features.csv"))?;
+        writer.write_record([
+            "label",
+            "root",
+            "touched_root",
+            "overlaps_detection_bbox",
+            "covered_detection_count",
+            "contains_detection_corner",
+            "corner_count",
+            "x0",
+            "y0",
+            "x1",
+            "y1",
+            "w",
+            "h",
+            "bbox_area",
+            "pixels",
+            "fill_x1000",
+            "aspect_x100",
+            "touches_frame",
+            "run_count",
+            "run_pixels",
+        ])?;
+        Some(writer)
+    } else {
+        None
+    };
 
     let single_input = inputs.len() == 1;
     let mut records = Vec::with_capacity(inputs.len());
     let mut sheet_images = Vec::new();
-    let mut detectors = HashMap::<(u32, u32), fastedge::LiveFastedgeDetector>::new();
+    let mut detectors = HashMap::<(u32, u32), aruco::LiveFastedgeDetector>::new();
     for item in inputs {
         let mut loaded = load_input_frame(&item.path, item.raw_luma)?;
         let detector = match detectors.entry((loaded.width, loaded.height)) {
             Entry::Occupied(entry) => entry.into_mut(),
             Entry::Vacant(entry) => {
-                entry.insert(fastedge::LiveFastedgeDetector::new_current_reviewed(
+                entry.insert(aruco::LiveFastedgeDetector::new_current_reviewed(
                     loaded.width as usize,
                     loaded.height as usize,
                     args.dictionary,
@@ -78,9 +204,68 @@ fn main() -> Result<(), Box<dyn Error>> {
         let output = detector.detect_luma_arc(std::sync::Arc::clone(&loaded.raw_luma))?;
         let detect_elapsed = detect_start.elapsed();
 
+        if args.sparse_gate_report || args.sparse_gate_images {
+            let records = profile_sparse_gates(
+                &item.label,
+                loaded.raw_luma.as_ref(),
+                loaded.width as usize,
+                loaded.height as usize,
+                output.detections,
+                args.sparse_gate_images.then_some(sparse_gate_dir.as_path()),
+            )?;
+            sparse_gate_records.extend(records);
+        }
+
         let per_frame_csv = detections_dir.join(format!("{}.csv", item.label));
         write_detections_csv(&per_frame_csv, output.detections)?;
         write_combined_detections(&mut combined, &item.label, output.detections)?;
+        if let Some(writer) = candidate_features.as_mut() {
+            let luma_frame =
+                luma_bytes_to_r8_frame(loaded.raw_luma.as_ref(), loaded.width, loaded.height, 0)?;
+            write_candidate_features(
+                writer,
+                &item.label,
+                &luma_frame,
+                args.dictionary,
+                output.quads,
+                output.quad_sources,
+                output.detections,
+                loaded.width as i32,
+                loaded.height as i32,
+            )?;
+        }
+        if let Some(writer) = roi_features.as_mut() {
+            write_roi_features(
+                writer,
+                &item.label,
+                output.rois,
+                output.detections,
+                loaded.width as i32,
+                loaded.height as i32,
+            )?;
+        }
+        if let Some(writer) = cell_features.as_mut() {
+            write_cell_features_8x8(
+                writer,
+                &item.label,
+                loaded.raw_luma.as_ref(),
+                loaded.width as usize,
+                loaded.height as usize,
+                output.detections,
+                output.cc_runs,
+            )?;
+        }
+        if let Some(writer) = component_features.as_mut() {
+            write_component_features(
+                writer,
+                &item.label,
+                output.components,
+                output.cc_runs,
+                output.detections,
+                loaded.width as i32,
+                loaded.height as i32,
+            )?;
+        }
 
         draw_detections(&mut loaded.overlay, output.detections)?;
         let overlay_image = frame_to_rgb_image(&loaded.overlay)?;
@@ -121,6 +306,14 @@ fn main() -> Result<(), Box<dyn Error>> {
             trace_compact_quads: output.timing.trace_compact_quads,
             append_hull_dp_quads: output.timing.append_hull_dp_quads,
             append_boundary_extrema_quads: output.timing.append_boundary_extrema_quads,
+            trace_publish: output.timing.trace_publish,
+            trace_join: output.timing.trace_join,
+            trace_workspace_prepare: output.timing.trace_workspace_prepare,
+            trace_relabel: output.timing.trace_relabel,
+            trace_root_chain: output.timing.trace_root_chain,
+            trace_post_compact: output.timing.trace_post_compact,
+            trace_ready_finalize: output.timing.trace_ready_finalize,
+            trace_prebuild: output.timing.trace_prebuild,
             selective_trace_predecode: output.timing.selective_trace_predecode,
             prepare_variant_source: output.timing.prepare_variant_source,
             decode_post: output.timing.decode_post,
@@ -148,6 +341,16 @@ fn main() -> Result<(), Box<dyn Error>> {
             trace_binary_run_count: output.timing.trace_binary_run_count,
             trace_fused_run_count: output.timing.trace_fused_run_count,
             trace_touched_root_count: output.timing.trace_touched_root_count,
+            trace_pre_filter_run_count: output.timing.trace_pre_filter_run_count,
+            trace_post_filter_run_count: output.timing.trace_post_filter_run_count,
+            trace_support_filter_dropped_runs: output.timing.trace_support_filter_dropped_runs,
+            trace_support_filter_dropped_pixels: output.timing.trace_support_filter_dropped_pixels,
+            trace_roi_scope_requested: output.timing.trace_roi_scope_requested,
+            trace_roi_scope_used: output.timing.trace_roi_scope_used,
+            trace_roi_scope_full_frame: output.timing.trace_roi_scope_full_frame,
+            trace_roi_scope_selected_area_x1000: output.timing.trace_roi_scope_selected_area_x1000,
+            trace_roi_scope_union_area_x1000: output.timing.trace_roi_scope_union_area_x1000,
+            trace_roi_scope_summed_area_x1000: output.timing.trace_roi_scope_summed_area_x1000,
             compact_run_count: output.timing.compact_run_count,
             trace_roi_area_sum: output.timing.trace_roi_area_sum,
             trace_roi_area_max: output.timing.trace_roi_area_max,
@@ -168,10 +371,32 @@ fn main() -> Result<(), Box<dyn Error>> {
         });
     }
     combined.flush()?;
+    if let Some(mut writer) = candidate_features {
+        writer.flush()?;
+    }
+    if let Some(mut writer) = roi_features {
+        writer.flush()?;
+    }
+    if let Some(mut writer) = cell_features {
+        writer.flush()?;
+    }
+    if let Some(mut writer) = component_features {
+        writer.flush()?;
+    }
 
     write_summary_csv(&args.output_dir.join("summary.csv"), &records)?;
     write_timing_stats_csv(&args.output_dir.join("timing_stats.csv"), &records)?;
     write_work_stats_csv(&args.output_dir.join("work_stats.csv"), &records)?;
+    if args.sparse_gate_report || args.sparse_gate_images {
+        write_sparse_gate_stats_csv(
+            &args.output_dir.join("sparse_gate_stats.csv"),
+            &sparse_gate_records,
+        )?;
+        write_sparse_gate_summary_csv(
+            &args.output_dir.join("sparse_gate_summary.csv"),
+            &sparse_gate_records,
+        )?;
+    }
     if args.sheet {
         write_contact_sheet(
             &sheet_images,
@@ -196,6 +421,11 @@ struct Args {
     raw_luma: Option<(u32, u32)>,
     sheet: bool,
     write_overlays: bool,
+    sparse_gate_report: bool,
+    sparse_gate_images: bool,
+    candidate_features: bool,
+    cell_features: bool,
+    component_features: bool,
 }
 
 impl Args {
@@ -210,6 +440,11 @@ impl Args {
             raw_luma: None,
             sheet: false,
             write_overlays: false,
+            sparse_gate_report: false,
+            sparse_gate_images: false,
+            candidate_features: false,
+            cell_features: false,
+            component_features: false,
         };
 
         let mut iter = env::args().skip(1);
@@ -240,6 +475,14 @@ impl Args {
                 }
                 "--sheet" => args.sheet = true,
                 "--write-overlays" => args.write_overlays = true,
+                "--sparse-gate-report" => args.sparse_gate_report = true,
+                "--sparse-gate-images" => {
+                    args.sparse_gate_report = true;
+                    args.sparse_gate_images = true;
+                }
+                "--candidate-features" => args.candidate_features = true,
+                "--cell-features" => args.cell_features = true,
+                "--component-features" => args.component_features = true,
                 "--help" | "-h" => {
                     print_usage();
                     std::process::exit(0);
@@ -289,6 +532,82 @@ struct LoadedInput {
     height: u32,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SparseGateKind {
+    BrightMax {
+        min_max: u8,
+    },
+    Range {
+        min_range: u8,
+    },
+    MixedMean {
+        min_range: u8,
+        delta: u8,
+        min_dark: u16,
+        min_bright: u16,
+    },
+    Transition {
+        min_delta: u8,
+    },
+    MixedBridge {
+        strong_min_range: u8,
+        strong_delta: u8,
+        strong_min_dark: u16,
+        strong_min_bright: u16,
+        weak_min_range: u8,
+        bridge_radius: usize,
+    },
+}
+
+#[derive(Clone, Copy, Debug)]
+struct SparseGateProfile {
+    name: &'static str,
+    cell_width: usize,
+    cell_height: usize,
+    halo_cells: usize,
+    kind: SparseGateKind,
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+struct SparseBlockStats {
+    max: u8,
+    range: u8,
+    dark_mean5: u16,
+    bright_mean5: u16,
+    dark_mean8: u16,
+    bright_mean8: u16,
+    transition_max: u8,
+}
+
+#[derive(Clone, Debug)]
+struct SparseGateRecord {
+    label: String,
+    profile: &'static str,
+    width: usize,
+    height: usize,
+    cell_width: usize,
+    cell_height: usize,
+    halo_cells: usize,
+    detections: usize,
+    covered_detections: usize,
+    corner_covered_detections: usize,
+    bbox_cell_coverage_x10000: usize,
+    blocks_total: usize,
+    active_blocks_raw: usize,
+    active_blocks_halo: usize,
+    active_blocks_raw_x10000: usize,
+    active_blocks_halo_x10000: usize,
+    active_area_halo_px: usize,
+    active_area_halo_x10000: usize,
+    rejected_area_halo_x10000: usize,
+    active_row_spans: usize,
+    active_span_rows: usize,
+    avg_span_cells_x100: usize,
+    stats_time: Duration,
+    eval_time: Duration,
+    total_time: Duration,
+}
+
 #[derive(Clone, Debug)]
 struct RunRecord {
     label: String,
@@ -311,6 +630,14 @@ struct RunRecord {
     trace_compact_quads: Duration,
     append_hull_dp_quads: Duration,
     append_boundary_extrema_quads: Duration,
+    trace_publish: Duration,
+    trace_join: Duration,
+    trace_workspace_prepare: Duration,
+    trace_relabel: Duration,
+    trace_root_chain: Duration,
+    trace_post_compact: Duration,
+    trace_ready_finalize: Duration,
+    trace_prebuild: Duration,
     selective_trace_predecode: Duration,
     prepare_variant_source: Duration,
     decode_post: Duration,
@@ -338,6 +665,16 @@ struct RunRecord {
     trace_binary_run_count: usize,
     trace_fused_run_count: usize,
     trace_touched_root_count: usize,
+    trace_pre_filter_run_count: usize,
+    trace_post_filter_run_count: usize,
+    trace_support_filter_dropped_runs: usize,
+    trace_support_filter_dropped_pixels: usize,
+    trace_roi_scope_requested: usize,
+    trace_roi_scope_used: usize,
+    trace_roi_scope_full_frame: usize,
+    trace_roi_scope_selected_area_x1000: usize,
+    trace_roi_scope_union_area_x1000: usize,
+    trace_roi_scope_summed_area_x1000: usize,
     compact_run_count: usize,
     trace_roi_area_sum: usize,
     trace_roi_area_max: usize,
@@ -422,6 +759,833 @@ impl RunRecord {
     }
 }
 
+fn sparse_gate_profiles() -> &'static [SparseGateProfile] {
+    &[
+        SparseGateProfile {
+            name: "brightmax180_16x16_h1",
+            cell_width: 16,
+            cell_height: 16,
+            halo_cells: 1,
+            kind: SparseGateKind::BrightMax { min_max: 180 },
+        },
+        SparseGateProfile {
+            name: "brightmax220_16x16_h1",
+            cell_width: 16,
+            cell_height: 16,
+            halo_cells: 1,
+            kind: SparseGateKind::BrightMax { min_max: 220 },
+        },
+        SparseGateProfile {
+            name: "range10_16x16_h1",
+            cell_width: 16,
+            cell_height: 16,
+            halo_cells: 1,
+            kind: SparseGateKind::Range { min_range: 10 },
+        },
+        SparseGateProfile {
+            name: "range14_16x16_h1",
+            cell_width: 16,
+            cell_height: 16,
+            halo_cells: 1,
+            kind: SparseGateKind::Range { min_range: 14 },
+        },
+        SparseGateProfile {
+            name: "mixed5_range10_16x16_h1",
+            cell_width: 16,
+            cell_height: 16,
+            halo_cells: 1,
+            kind: SparseGateKind::MixedMean {
+                min_range: 10,
+                delta: 5,
+                min_dark: 2,
+                min_bright: 2,
+            },
+        },
+        SparseGateProfile {
+            name: "mixed8_range14_16x16_h1",
+            cell_width: 16,
+            cell_height: 16,
+            halo_cells: 1,
+            kind: SparseGateKind::MixedMean {
+                min_range: 14,
+                delta: 8,
+                min_dark: 2,
+                min_bright: 2,
+            },
+        },
+        SparseGateProfile {
+            name: "transition12_16x16_h1",
+            cell_width: 16,
+            cell_height: 16,
+            halo_cells: 1,
+            kind: SparseGateKind::Transition { min_delta: 12 },
+        },
+        SparseGateProfile {
+            name: "transition18_16x16_h1",
+            cell_width: 16,
+            cell_height: 16,
+            halo_cells: 1,
+            kind: SparseGateKind::Transition { min_delta: 18 },
+        },
+        SparseGateProfile {
+            name: "range10_32x8_h1",
+            cell_width: 32,
+            cell_height: 8,
+            halo_cells: 1,
+            kind: SparseGateKind::Range { min_range: 10 },
+        },
+        SparseGateProfile {
+            name: "mixed5_range10_32x8_h1",
+            cell_width: 32,
+            cell_height: 8,
+            halo_cells: 1,
+            kind: SparseGateKind::MixedMean {
+                min_range: 10,
+                delta: 5,
+                min_dark: 2,
+                min_bright: 2,
+            },
+        },
+        SparseGateProfile {
+            name: "range10_16x8_h1",
+            cell_width: 16,
+            cell_height: 8,
+            halo_cells: 1,
+            kind: SparseGateKind::Range { min_range: 10 },
+        },
+        SparseGateProfile {
+            name: "mixed5_range10_16x8_h1",
+            cell_width: 16,
+            cell_height: 8,
+            halo_cells: 1,
+            kind: SparseGateKind::MixedMean {
+                min_range: 10,
+                delta: 5,
+                min_dark: 2,
+                min_bright: 2,
+            },
+        },
+        SparseGateProfile {
+            name: "range10_8x8_h1",
+            cell_width: 8,
+            cell_height: 8,
+            halo_cells: 1,
+            kind: SparseGateKind::Range { min_range: 10 },
+        },
+        SparseGateProfile {
+            name: "mixed5_range10_8x8_h1",
+            cell_width: 8,
+            cell_height: 8,
+            halo_cells: 1,
+            kind: SparseGateKind::MixedMean {
+                min_range: 10,
+                delta: 5,
+                min_dark: 2,
+                min_bright: 2,
+            },
+        },
+        SparseGateProfile {
+            name: "bridge_mixed5r10_weakr8_8x8_h1",
+            cell_width: 8,
+            cell_height: 8,
+            halo_cells: 1,
+            kind: SparseGateKind::MixedBridge {
+                strong_min_range: 10,
+                strong_delta: 5,
+                strong_min_dark: 2,
+                strong_min_bright: 2,
+                weak_min_range: 8,
+                bridge_radius: 1,
+            },
+        },
+        SparseGateProfile {
+            name: "bridge_mixed5r10_weakr8_8x8_h0",
+            cell_width: 8,
+            cell_height: 8,
+            halo_cells: 0,
+            kind: SparseGateKind::MixedBridge {
+                strong_min_range: 10,
+                strong_delta: 5,
+                strong_min_dark: 2,
+                strong_min_bright: 2,
+                weak_min_range: 8,
+                bridge_radius: 1,
+            },
+        },
+        SparseGateProfile {
+            name: "bridge_mixed5r10_weakr8_16x8_h1",
+            cell_width: 16,
+            cell_height: 8,
+            halo_cells: 1,
+            kind: SparseGateKind::MixedBridge {
+                strong_min_range: 10,
+                strong_delta: 5,
+                strong_min_dark: 2,
+                strong_min_bright: 2,
+                weak_min_range: 8,
+                bridge_radius: 1,
+            },
+        },
+        SparseGateProfile {
+            name: "range8_8x8_h1",
+            cell_width: 8,
+            cell_height: 8,
+            halo_cells: 1,
+            kind: SparseGateKind::Range { min_range: 8 },
+        },
+    ]
+}
+
+fn profile_sparse_gates(
+    label: &str,
+    luma: &[u8],
+    width: usize,
+    height: usize,
+    detections: &aruco::ArucoDetections,
+    image_dir: Option<&Path>,
+) -> Result<Vec<SparseGateRecord>, Box<dyn Error>> {
+    let mut records = Vec::new();
+    for profile in sparse_gate_profiles() {
+        let cells_x = width.div_ceil(profile.cell_width);
+        let cells_y = height.div_ceil(profile.cell_height);
+        let stats_start = Instant::now();
+        let stats = build_sparse_block_stats(luma, width, height, *profile, cells_x, cells_y);
+        let stats_time = stats_start.elapsed();
+
+        let eval_start = Instant::now();
+        let raw_active = apply_sparse_gate(&stats, cells_x, cells_y, *profile);
+        let halo_active = halo_active_cells(&raw_active, cells_x, cells_y, profile.halo_cells);
+        let metrics = score_sparse_gate(
+            &raw_active,
+            &halo_active,
+            cells_x,
+            cells_y,
+            width,
+            height,
+            *profile,
+            detections,
+        );
+        let eval_time = eval_start.elapsed();
+        if let Some(image_dir) = image_dir {
+            write_sparse_gate_image(image_dir, label, *profile, &halo_active, cells_x, cells_y)?;
+        }
+        records.push(SparseGateRecord {
+            label: label.to_string(),
+            profile: profile.name,
+            width,
+            height,
+            cell_width: profile.cell_width,
+            cell_height: profile.cell_height,
+            halo_cells: profile.halo_cells,
+            detections: detections.items.len(),
+            covered_detections: metrics.covered_detections,
+            corner_covered_detections: metrics.corner_covered_detections,
+            bbox_cell_coverage_x10000: metrics.bbox_cell_coverage_x10000,
+            blocks_total: cells_x * cells_y,
+            active_blocks_raw: metrics.active_blocks_raw,
+            active_blocks_halo: metrics.active_blocks_halo,
+            active_blocks_raw_x10000: ratio_x10000(metrics.active_blocks_raw, cells_x * cells_y),
+            active_blocks_halo_x10000: ratio_x10000(metrics.active_blocks_halo, cells_x * cells_y),
+            active_area_halo_px: metrics.active_area_halo_px,
+            active_area_halo_x10000: ratio_x10000(metrics.active_area_halo_px, width * height),
+            rejected_area_halo_x10000: 10_000usize
+                .saturating_sub(ratio_x10000(metrics.active_area_halo_px, width * height)),
+            active_row_spans: metrics.active_row_spans,
+            active_span_rows: metrics.active_span_rows,
+            avg_span_cells_x100: if metrics.active_row_spans == 0 {
+                0
+            } else {
+                metrics.active_span_cells.saturating_mul(100) / metrics.active_row_spans
+            },
+            stats_time,
+            eval_time,
+            total_time: stats_time + eval_time,
+        });
+    }
+    Ok(records)
+}
+
+fn build_sparse_block_stats(
+    luma: &[u8],
+    width: usize,
+    height: usize,
+    profile: SparseGateProfile,
+    cells_x: usize,
+    cells_y: usize,
+) -> Vec<SparseBlockStats> {
+    let mut stats = vec![SparseBlockStats::default(); cells_x * cells_y];
+    for cy in 0..cells_y {
+        let y0 = cy * profile.cell_height;
+        let y1 = (y0 + profile.cell_height).min(height);
+        for cx in 0..cells_x {
+            let x0 = cx * profile.cell_width;
+            let x1 = (x0 + profile.cell_width).min(width);
+            let mut min_v = u8::MAX;
+            let mut max_v = 0u8;
+            let mut sum = 0usize;
+            let mut count = 0usize;
+            let mut transition_max = 0u8;
+            for y in y0..y1 {
+                let row = &luma[y * width..(y + 1) * width];
+                let prev_row = (y > y0).then(|| &luma[(y - 1) * width..y * width]);
+                let mut prev = None;
+                for x in x0..x1 {
+                    let v = row[x];
+                    min_v = min_v.min(v);
+                    max_v = max_v.max(v);
+                    sum += v as usize;
+                    count += 1;
+                    if let Some(prev) = prev {
+                        transition_max = transition_max.max(v.abs_diff(prev));
+                    }
+                    if let Some(prev_row) = prev_row {
+                        transition_max = transition_max.max(v.abs_diff(prev_row[x]));
+                    }
+                    prev = Some(v);
+                }
+            }
+            let mean = if count == 0 { 0 } else { (sum / count) as u8 };
+            let mut dark_mean5 = 0u16;
+            let mut bright_mean5 = 0u16;
+            let mut dark_mean8 = 0u16;
+            let mut bright_mean8 = 0u16;
+            for y in y0..y1 {
+                let row = &luma[y * width..(y + 1) * width];
+                for &v in &row[x0..x1] {
+                    if v.saturating_add(5) < mean {
+                        dark_mean5 = dark_mean5.saturating_add(1);
+                    }
+                    if v > mean.saturating_add(5) {
+                        bright_mean5 = bright_mean5.saturating_add(1);
+                    }
+                    if v.saturating_add(8) < mean {
+                        dark_mean8 = dark_mean8.saturating_add(1);
+                    }
+                    if v > mean.saturating_add(8) {
+                        bright_mean8 = bright_mean8.saturating_add(1);
+                    }
+                }
+            }
+            stats[cy * cells_x + cx] = SparseBlockStats {
+                max: max_v,
+                range: max_v.saturating_sub(min_v),
+                dark_mean5,
+                bright_mean5,
+                dark_mean8,
+                bright_mean8,
+                transition_max,
+            };
+        }
+    }
+    stats
+}
+
+fn apply_sparse_gate(
+    stats: &[SparseBlockStats],
+    cells_x: usize,
+    cells_y: usize,
+    profile: SparseGateProfile,
+) -> Vec<bool> {
+    let base = stats
+        .iter()
+        .map(|stats| match profile.kind {
+            SparseGateKind::BrightMax { min_max } => stats.max >= min_max,
+            SparseGateKind::Range { min_range } => stats.range >= min_range,
+            SparseGateKind::MixedMean {
+                min_range,
+                delta,
+                min_dark,
+                min_bright,
+            } => {
+                let (dark, bright) = if delta <= 5 {
+                    (stats.dark_mean5, stats.bright_mean5)
+                } else {
+                    (stats.dark_mean8, stats.bright_mean8)
+                };
+                stats.range >= min_range && dark >= min_dark && bright >= min_bright
+            }
+            SparseGateKind::Transition { min_delta } => stats.transition_max >= min_delta,
+            SparseGateKind::MixedBridge { .. } => false,
+        })
+        .collect::<Vec<_>>();
+    let SparseGateKind::MixedBridge {
+        strong_min_range,
+        strong_delta,
+        strong_min_dark,
+        strong_min_bright,
+        weak_min_range,
+        bridge_radius,
+    } = profile.kind
+    else {
+        return base;
+    };
+    let strong = stats
+        .iter()
+        .map(|stats| {
+            let (dark, bright) = if strong_delta <= 5 {
+                (stats.dark_mean5, stats.bright_mean5)
+            } else {
+                (stats.dark_mean8, stats.bright_mean8)
+            };
+            stats.range >= strong_min_range
+                && dark >= strong_min_dark
+                && bright >= strong_min_bright
+        })
+        .collect::<Vec<_>>();
+    let weak = stats
+        .iter()
+        .map(|stats| stats.range >= weak_min_range)
+        .collect::<Vec<_>>();
+    let mut out = strong.clone();
+    for cy in 0..cells_y {
+        for cx in 0..cells_x {
+            let index = cy * cells_x + cx;
+            if out[index] || !weak[index] {
+                continue;
+            }
+            let y0 = cy.saturating_sub(bridge_radius);
+            let y1 = (cy + bridge_radius + 1).min(cells_y);
+            let x0 = cx.saturating_sub(bridge_radius);
+            let x1 = (cx + bridge_radius + 1).min(cells_x);
+            'neighbors: for yy in y0..y1 {
+                for xx in x0..x1 {
+                    if strong[yy * cells_x + xx] {
+                        out[index] = true;
+                        break 'neighbors;
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+fn halo_active_cells(raw: &[bool], cells_x: usize, cells_y: usize, halo: usize) -> Vec<bool> {
+    if halo == 0 {
+        return raw.to_vec();
+    }
+    let mut out = vec![false; raw.len()];
+    for cy in 0..cells_y {
+        for cx in 0..cells_x {
+            if !raw[cy * cells_x + cx] {
+                continue;
+            }
+            let y0 = cy.saturating_sub(halo);
+            let y1 = (cy + halo + 1).min(cells_y);
+            let x0 = cx.saturating_sub(halo);
+            let x1 = (cx + halo + 1).min(cells_x);
+            for yy in y0..y1 {
+                for xx in x0..x1 {
+                    out[yy * cells_x + xx] = true;
+                }
+            }
+        }
+    }
+    out
+}
+
+#[derive(Default)]
+struct SparseGateMetrics {
+    active_blocks_raw: usize,
+    active_blocks_halo: usize,
+    active_area_halo_px: usize,
+    active_row_spans: usize,
+    active_span_rows: usize,
+    active_span_cells: usize,
+    covered_detections: usize,
+    corner_covered_detections: usize,
+    bbox_cell_coverage_x10000: usize,
+}
+
+fn score_sparse_gate(
+    raw_active: &[bool],
+    halo_active: &[bool],
+    cells_x: usize,
+    cells_y: usize,
+    width: usize,
+    height: usize,
+    profile: SparseGateProfile,
+    detections: &aruco::ArucoDetections,
+) -> SparseGateMetrics {
+    let active_blocks_raw = raw_active.iter().filter(|&&active| active).count();
+    let active_blocks_halo = halo_active.iter().filter(|&&active| active).count();
+    let mut active_area_halo_px = 0usize;
+    let mut active_row_spans = 0usize;
+    let mut active_span_rows = 0usize;
+    let mut active_span_cells = 0usize;
+    for cy in 0..cells_y {
+        let mut in_span = false;
+        let mut row_has_span = false;
+        for cx in 0..cells_x {
+            let active = halo_active[cy * cells_x + cx];
+            if active {
+                let x0 = cx * profile.cell_width;
+                let y0 = cy * profile.cell_height;
+                let x1 = (x0 + profile.cell_width).min(width);
+                let y1 = (y0 + profile.cell_height).min(height);
+                active_area_halo_px += x1.saturating_sub(x0) * y1.saturating_sub(y0);
+                active_span_cells += 1;
+                if !in_span {
+                    active_row_spans += 1;
+                    row_has_span = true;
+                    in_span = true;
+                }
+            } else {
+                in_span = false;
+            }
+        }
+        if row_has_span {
+            active_span_rows += 1;
+        }
+    }
+
+    let mut covered_detections = 0usize;
+    let mut corner_covered_detections = 0usize;
+    let mut bbox_cells_total = 0usize;
+    let mut bbox_cells_covered = 0usize;
+    for detection in &detections.items {
+        let mut min_x = i32::MAX;
+        let mut min_y = i32::MAX;
+        let mut max_x = i32::MIN;
+        let mut max_y = i32::MIN;
+        let mut corners_covered = 0usize;
+        for corner in detection.quad.corners {
+            min_x = min_x.min(corner.x);
+            min_y = min_y.min(corner.y);
+            max_x = max_x.max(corner.x);
+            max_y = max_y.max(corner.y);
+            if point_active(
+                halo_active,
+                cells_x,
+                cells_y,
+                profile.cell_width,
+                profile.cell_height,
+                width,
+                height,
+                corner.x,
+                corner.y,
+            ) {
+                corners_covered += 1;
+            }
+        }
+        if corners_covered == 4 {
+            corner_covered_detections += 1;
+        }
+        let x0 = min_x.max(0) as usize;
+        let y0 = min_y.max(0) as usize;
+        let x1 = (max_x.max(0) as usize).min(width.saturating_sub(1));
+        let y1 = (max_y.max(0) as usize).min(height.saturating_sub(1));
+        let cx0 = x0 / profile.cell_width;
+        let cy0 = y0 / profile.cell_height;
+        let cx1 = (x1 / profile.cell_width).min(cells_x.saturating_sub(1));
+        let cy1 = (y1 / profile.cell_height).min(cells_y.saturating_sub(1));
+        let mut det_cells = 0usize;
+        let mut det_cells_covered = 0usize;
+        for cy in cy0..=cy1 {
+            for cx in cx0..=cx1 {
+                det_cells += 1;
+                if halo_active[cy * cells_x + cx] {
+                    det_cells_covered += 1;
+                }
+            }
+        }
+        bbox_cells_total += det_cells;
+        bbox_cells_covered += det_cells_covered;
+        if det_cells > 0 && det_cells == det_cells_covered {
+            covered_detections += 1;
+        }
+    }
+
+    SparseGateMetrics {
+        active_blocks_raw,
+        active_blocks_halo,
+        active_area_halo_px,
+        active_row_spans,
+        active_span_rows,
+        active_span_cells,
+        covered_detections,
+        corner_covered_detections,
+        bbox_cell_coverage_x10000: ratio_x10000(bbox_cells_covered, bbox_cells_total),
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn point_active(
+    active: &[bool],
+    cells_x: usize,
+    cells_y: usize,
+    cell_width: usize,
+    cell_height: usize,
+    width: usize,
+    height: usize,
+    x: i32,
+    y: i32,
+) -> bool {
+    if x < 0 || y < 0 {
+        return false;
+    }
+    let x = (x as usize).min(width.saturating_sub(1));
+    let y = (y as usize).min(height.saturating_sub(1));
+    let cx = (x / cell_width).min(cells_x.saturating_sub(1));
+    let cy = (y / cell_height).min(cells_y.saturating_sub(1));
+    active[cy * cells_x + cx]
+}
+
+fn write_sparse_gate_image(
+    base_dir: &Path,
+    label: &str,
+    profile: SparseGateProfile,
+    active: &[bool],
+    cells_x: usize,
+    cells_y: usize,
+) -> Result<(), Box<dyn Error>> {
+    let dir = base_dir.join(profile.name);
+    fs::create_dir_all(&dir)?;
+    let mut image = RgbImage::new(cells_x as u32, cells_y as u32);
+    for cy in 0..cells_y {
+        for cx in 0..cells_x {
+            let value = if active[cy * cells_x + cx] { 255 } else { 0 };
+            image.put_pixel(cx as u32, cy as u32, Rgb([value, value, value]));
+        }
+    }
+    image.save(dir.join(format!("{label}.png")))?;
+    Ok(())
+}
+
+fn write_sparse_gate_stats_csv(
+    path: &Path,
+    records: &[SparseGateRecord],
+) -> Result<(), Box<dyn Error>> {
+    let mut writer = csv::Writer::from_path(path)?;
+    writer.write_record([
+        "label",
+        "profile",
+        "width",
+        "height",
+        "cell_width",
+        "cell_height",
+        "halo_cells",
+        "detections",
+        "covered_detections",
+        "covered_detections_x10000",
+        "corner_covered_detections",
+        "corner_covered_detections_x10000",
+        "bbox_cell_coverage_x10000",
+        "blocks_total",
+        "active_blocks_raw",
+        "active_blocks_halo",
+        "active_blocks_raw_x10000",
+        "active_blocks_halo_x10000",
+        "active_area_halo_px",
+        "active_area_halo_x10000",
+        "rejected_area_halo_x10000",
+        "active_row_spans",
+        "active_span_rows",
+        "avg_span_cells_x100",
+        "stats_us",
+        "eval_us",
+        "total_us",
+    ])?;
+    for record in records {
+        writer.write_record([
+            record.label.clone(),
+            record.profile.to_string(),
+            record.width.to_string(),
+            record.height.to_string(),
+            record.cell_width.to_string(),
+            record.cell_height.to_string(),
+            record.halo_cells.to_string(),
+            record.detections.to_string(),
+            record.covered_detections.to_string(),
+            ratio_x10000(record.covered_detections, record.detections).to_string(),
+            record.corner_covered_detections.to_string(),
+            ratio_x10000(record.corner_covered_detections, record.detections).to_string(),
+            record.bbox_cell_coverage_x10000.to_string(),
+            record.blocks_total.to_string(),
+            record.active_blocks_raw.to_string(),
+            record.active_blocks_halo.to_string(),
+            record.active_blocks_raw_x10000.to_string(),
+            record.active_blocks_halo_x10000.to_string(),
+            record.active_area_halo_px.to_string(),
+            record.active_area_halo_x10000.to_string(),
+            record.rejected_area_halo_x10000.to_string(),
+            record.active_row_spans.to_string(),
+            record.active_span_rows.to_string(),
+            record.avg_span_cells_x100.to_string(),
+            us(record.stats_time),
+            us(record.eval_time),
+            us(record.total_time),
+        ])?;
+    }
+    writer.flush()?;
+    Ok(())
+}
+
+fn write_sparse_gate_summary_csv(
+    path: &Path,
+    records: &[SparseGateRecord],
+) -> Result<(), Box<dyn Error>> {
+    let mut by_profile = HashMap::<&'static str, Vec<&SparseGateRecord>>::new();
+    for record in records {
+        by_profile.entry(record.profile).or_default().push(record);
+    }
+    let mut profiles = by_profile.keys().copied().collect::<Vec<_>>();
+    profiles.sort_unstable();
+    let mut writer = csv::Writer::from_path(path)?;
+    writer.write_record([
+        "profile",
+        "frames",
+        "detections",
+        "covered_detections",
+        "covered_detections_x10000",
+        "corner_covered_detections",
+        "corner_covered_detections_x10000",
+        "bbox_cell_coverage_x10000",
+        "active_area_halo_avg_x10000",
+        "active_area_halo_p95_x10000",
+        "rejected_area_halo_avg_x10000",
+        "active_blocks_halo_avg_x10000",
+        "active_row_spans_avg",
+        "active_row_spans_p95",
+        "total_avg_ms",
+        "total_p50_ms",
+        "total_p95_ms",
+        "total_max_ms",
+    ])?;
+    for profile in profiles {
+        let rows = &by_profile[profile];
+        let detections = rows.iter().map(|row| row.detections).sum::<usize>();
+        let covered = rows.iter().map(|row| row.covered_detections).sum::<usize>();
+        let corner_covered = rows
+            .iter()
+            .map(|row| row.corner_covered_detections)
+            .sum::<usize>();
+        let active_area_values = rows
+            .iter()
+            .map(|row| row.active_area_halo_x10000 as u128)
+            .collect::<Vec<_>>();
+        let rejected_area_values = rows
+            .iter()
+            .map(|row| row.rejected_area_halo_x10000 as u128)
+            .collect::<Vec<_>>();
+        let active_block_values = rows
+            .iter()
+            .map(|row| row.active_blocks_halo_x10000 as u128)
+            .collect::<Vec<_>>();
+        let span_values = rows
+            .iter()
+            .map(|row| row.active_row_spans as u128)
+            .collect::<Vec<_>>();
+        writer.write_record([
+            profile.to_string(),
+            rows.len().to_string(),
+            detections.to_string(),
+            covered.to_string(),
+            ratio_x10000(covered, detections).to_string(),
+            corner_covered.to_string(),
+            ratio_x10000(corner_covered, detections).to_string(),
+            weighted_scaled_mean_x10000(
+                rows.iter()
+                    .map(|row| (row.bbox_cell_coverage_x10000, row.detections.max(1))),
+            )
+            .to_string(),
+            mean_u128(&active_area_values).to_string(),
+            percentile_u128(active_area_values.clone(), 0.95).to_string(),
+            mean_u128(&rejected_area_values).to_string(),
+            mean_u128(&active_block_values).to_string(),
+            mean_u128(&span_values).to_string(),
+            percentile_u128(span_values, 0.95).to_string(),
+            format!(
+                "{:.6}",
+                mean_duration_ms(rows.iter().map(|row| row.total_time))
+            ),
+            format!(
+                "{:.6}",
+                percentile_duration_ms(rows.iter().map(|row| row.total_time), 0.50)
+            ),
+            format!(
+                "{:.6}",
+                percentile_duration_ms(rows.iter().map(|row| row.total_time), 0.95)
+            ),
+            format!(
+                "{:.6}",
+                percentile_duration_ms(rows.iter().map(|row| row.total_time), 1.00)
+            ),
+        ])?;
+    }
+    writer.flush()?;
+    Ok(())
+}
+
+fn ratio_x10000(numerator: usize, denominator: usize) -> usize {
+    if denominator == 0 {
+        return 0;
+    }
+    numerator.saturating_mul(10_000) / denominator
+}
+
+fn weighted_scaled_mean_x10000(values: impl Iterator<Item = (usize, usize)>) -> usize {
+    let mut total = 0usize;
+    let mut weight_total = 0usize;
+    for (value_x10000, weight) in values {
+        total = total.saturating_add(value_x10000.saturating_mul(weight));
+        weight_total = weight_total.saturating_add(weight);
+    }
+    if weight_total == 0 {
+        0
+    } else {
+        total / weight_total
+    }
+}
+
+fn mean_u128(values: &[u128]) -> u128 {
+    if values.is_empty() {
+        return 0;
+    }
+    values.iter().sum::<u128>() / values.len() as u128
+}
+
+fn percentile_u128(mut values: Vec<u128>, percentile: f64) -> u128 {
+    if values.is_empty() {
+        return 0;
+    }
+    values.sort_unstable();
+    let index = percentile_index(values.len(), percentile);
+    values[index]
+}
+
+fn mean_duration_ms(values: impl Iterator<Item = Duration>) -> f64 {
+    let mut count = 0usize;
+    let mut total = 0f64;
+    for value in values {
+        count += 1;
+        total += value.as_secs_f64() * 1000.0;
+    }
+    if count == 0 {
+        0.0
+    } else {
+        total / count as f64
+    }
+}
+
+fn percentile_duration_ms(values: impl Iterator<Item = Duration>, percentile: f64) -> f64 {
+    let mut values = values.collect::<Vec<_>>();
+    if values.is_empty() {
+        return 0.0;
+    }
+    values.sort_unstable();
+    let index = percentile_index(values.len(), percentile);
+    values[index].as_secs_f64() * 1000.0
+}
+
+fn percentile_index(len: usize, percentile: f64) -> usize {
+    if len <= 1 {
+        return 0;
+    }
+    let percentile = percentile.clamp(0.0, 1.0);
+    ((len - 1) as f64 * percentile).ceil() as usize
+}
+
 fn required_value(
     args: &mut impl Iterator<Item = String>,
     name: &'static str,
@@ -432,7 +1596,7 @@ fn required_value(
 
 fn print_usage() {
     println!(
-        "usage:\n  eidos_detect_image --input image.jpg --output-dir out [--sheet]\n  eidos_detect_image --input frame.gray.raw --raw-luma 1280x960 --output-dir out\n  eidos_detect_image --manifest manifest.csv --input-dir frames --output-dir out --sheet\n  eidos_detect_image --input-dir frames --raw-luma 1280x720 --output-dir out --sheet\n\nOutputs summary.csv, timing_stats.csv, detections_all.csv, detections/<label>.csv, and optionally detections_sheet.png."
+        "usage:\n  eidos_detect_image --input image.jpg --output-dir out [--sheet]\n  eidos_detect_image --input frame.gray.raw --raw-luma 1280x960 --output-dir out\n  eidos_detect_image --manifest manifest.csv --input-dir frames --output-dir out --sheet\n  eidos_detect_image --input-dir frames --raw-luma 1280x720 --output-dir out --sheet\n\nOutputs summary.csv, timing_stats.csv, detections_all.csv, detections/<label>.csv, and optionally detections_sheet.png. Use --sparse-gate-report to emit sparse_gate_stats.csv and sparse_gate_summary.csv; add --sparse-gate-images for black/white gate maps; add --cell-features for cell_features_8x8.csv; add --component-features for component_features.csv."
     );
 }
 
@@ -648,6 +1812,35 @@ fn luma_bytes_to_rgb_frame(
     Ok(frame)
 }
 
+fn luma_bytes_to_r8_frame(
+    bytes: &[u8],
+    width: u32,
+    height: u32,
+    timestamp: u64,
+) -> Result<FrameLease, EidosError> {
+    let expected = width as usize * height as usize;
+    if bytes.len() != expected {
+        return Err(EidosError::InvalidFrameDescriptor {
+            reason: "raw luma byte count must match image dimensions",
+        });
+    }
+    let resolution = Resolution::new(width, height).ok_or(EidosError::InvalidFrameDescriptor {
+        reason: "image dimensions must be non-zero",
+    })?;
+    let format = MediaFormat::new(FourCc::R8, resolution, ColorSpace::Unknown);
+    let mut frame = FrameLease::allocate_host_owned(format, timestamp)?;
+    let row_bytes = width as usize;
+    {
+        let mut rows = frame.visible_rows_mut(0)?;
+        rows.for_each_row_mut(|y, mut row| {
+            let src_start = y * row_bytes;
+            row.data()
+                .copy_from_slice(&bytes[src_start..src_start + row_bytes]);
+        });
+    }
+    Ok(frame)
+}
+
 fn rgb_image_to_frame(image: &RgbImage, timestamp: u64) -> Result<FrameLease, EidosError> {
     let resolution = Resolution::new(image.width(), image.height()).ok_or(
         EidosError::InvalidFrameDescriptor {
@@ -737,6 +1930,686 @@ fn write_combined_detections(
     Ok(())
 }
 
+fn write_cell_features_8x8(
+    writer: &mut csv::Writer<File>,
+    label: &str,
+    luma: &[u8],
+    width: usize,
+    height: usize,
+    detections: &aruco::ArucoDetections,
+    cc_runs: &[eidos::mask::ComponentRunRecord],
+) -> Result<(), Box<dyn Error>> {
+    let profile = SparseGateProfile {
+        name: "cell_features_8x8",
+        cell_width: 8,
+        cell_height: 8,
+        halo_cells: 0,
+        kind: SparseGateKind::Range { min_range: 0 },
+    };
+    let cells_x = width.div_ceil(profile.cell_width);
+    let cells_y = height.div_ceil(profile.cell_height);
+    let all_stats = build_sparse_block_stats(luma, width, height, profile, cells_x, cells_y);
+    let mut current_run_count = vec![0u16; cells_x.saturating_mul(cells_y)];
+    let mut current_run_pixels = vec![0u32; cells_x.saturating_mul(cells_y)];
+    accumulate_current_run_cells(
+        cc_runs,
+        cells_x,
+        cells_y,
+        profile.cell_width,
+        profile.cell_height,
+        width,
+        height,
+        &mut current_run_count,
+        &mut current_run_pixels,
+    );
+    let bboxes = detections
+        .items
+        .iter()
+        .map(|detection| {
+            let mut min_x = i32::MAX;
+            let mut min_y = i32::MAX;
+            let mut max_x = i32::MIN;
+            let mut max_y = i32::MIN;
+            for corner in detection.quad.corners {
+                min_x = min_x.min(corner.x);
+                min_y = min_y.min(corner.y);
+                max_x = max_x.max(corner.x);
+                max_y = max_y.max(corner.y);
+            }
+            (min_x, min_y, max_x, max_y)
+        })
+        .collect::<Vec<_>>();
+
+    for cy in 0..cells_y {
+        for cx in 0..cells_x {
+            let index = cy * cells_x + cx;
+            let x0 = cx * profile.cell_width;
+            let y0 = cy * profile.cell_height;
+            let x1 = (x0 + profile.cell_width).min(width);
+            let y1 = (y0 + profile.cell_height).min(height);
+            let center_x = x0 + (x1.saturating_sub(x0) / 2);
+            let center_y = y0 + (y1.saturating_sub(y0) / 2);
+            let mut bbox_count = 0usize;
+            let mut center_in_bbox = false;
+            for &(min_x, min_y, max_x, max_y) in &bboxes {
+                if rects_intersect_i32(
+                    x0 as i32,
+                    y0 as i32,
+                    x1 as i32,
+                    y1 as i32,
+                    min_x,
+                    min_y,
+                    max_x.saturating_add(1),
+                    max_y.saturating_add(1),
+                ) {
+                    bbox_count += 1;
+                }
+                if (center_x as i32) >= min_x
+                    && (center_x as i32) <= max_x
+                    && (center_y as i32) >= min_y
+                    && (center_y as i32) <= max_y
+                {
+                    center_in_bbox = true;
+                }
+            }
+
+            let mut corner_count = 0usize;
+            for detection in &detections.items {
+                for corner in detection.quad.corners {
+                    if corner.x >= x0 as i32
+                        && corner.x < x1 as i32
+                        && corner.y >= y0 as i32
+                        && corner.y < y1 as i32
+                    {
+                        corner_count += 1;
+                    }
+                }
+            }
+            let stats = all_stats[index];
+            writer.write_record([
+                label.to_string(),
+                index.to_string(),
+                cx.to_string(),
+                cy.to_string(),
+                x0.to_string(),
+                y0.to_string(),
+                x1.to_string(),
+                y1.to_string(),
+                stats.range.to_string(),
+                stats.max.to_string(),
+                stats.dark_mean5.to_string(),
+                stats.bright_mean5.to_string(),
+                stats.dark_mean8.to_string(),
+                stats.bright_mean8.to_string(),
+                stats.transition_max.to_string(),
+                neighbor_range_count(&all_stats, cells_x, cells_y, cx, cy, 10).to_string(),
+                neighbor_range_count(&all_stats, cells_x, cells_y, cx, cy, 14).to_string(),
+                neighbor_range_count(&all_stats, cells_x, cells_y, cx, cy, 16).to_string(),
+                neighbor_range_count(&all_stats, cells_x, cells_y, cx, cy, 20).to_string(),
+                (current_run_count[index] > 0).to_string(),
+                current_run_count[index].to_string(),
+                current_run_pixels[index].to_string(),
+                (bbox_count > 0).to_string(),
+                center_in_bbox.to_string(),
+                (corner_count > 0).to_string(),
+                bbox_count.to_string(),
+                corner_count.to_string(),
+            ])?;
+        }
+    }
+    Ok(())
+}
+
+fn accumulate_current_run_cells(
+    runs: &[eidos::mask::ComponentRunRecord],
+    cells_x: usize,
+    cells_y: usize,
+    cell_width: usize,
+    cell_height: usize,
+    width: usize,
+    height: usize,
+    run_count: &mut [u16],
+    run_pixels: &mut [u32],
+) {
+    if cells_x == 0 || cells_y == 0 || cell_width == 0 || cell_height == 0 {
+        return;
+    }
+    for run in runs.iter().copied() {
+        if run.y >= height || run.x0 >= width || run.x0 >= run.x1 {
+            continue;
+        }
+        let cy = (run.y / cell_height).min(cells_y - 1);
+        let x0 = run.x0.min(width);
+        let x1 = run.x1.min(width);
+        if x0 >= x1 {
+            continue;
+        }
+        let cx0 = (x0 / cell_width).min(cells_x - 1);
+        let cx1 = ((x1 - 1) / cell_width).min(cells_x - 1);
+        for cx in cx0..=cx1 {
+            let cell_x0 = cx * cell_width;
+            let cell_x1 = (cell_x0 + cell_width).min(width);
+            let overlap = x1.min(cell_x1).saturating_sub(x0.max(cell_x0));
+            if overlap == 0 {
+                continue;
+            }
+            let index = cy * cells_x + cx;
+            run_count[index] = run_count[index].saturating_add(1);
+            run_pixels[index] = run_pixels[index].saturating_add(overlap as u32);
+        }
+    }
+}
+
+fn rects_intersect_i32(
+    ax0: i32,
+    ay0: i32,
+    ax1: i32,
+    ay1: i32,
+    bx0: i32,
+    by0: i32,
+    bx1: i32,
+    by1: i32,
+) -> bool {
+    ax0 < bx1 && bx0 < ax1 && ay0 < by1 && by0 < ay1
+}
+
+fn neighbor_range_count(
+    stats: &[SparseBlockStats],
+    cells_x: usize,
+    cells_y: usize,
+    cx: usize,
+    cy: usize,
+    min_range: u8,
+) -> usize {
+    let y0 = cy.saturating_sub(1);
+    let y1 = (cy + 2).min(cells_y);
+    let x0 = cx.saturating_sub(1);
+    let x1 = (cx + 2).min(cells_x);
+    let mut count = 0usize;
+    for yy in y0..y1 {
+        for xx in x0..x1 {
+            if yy == cy && xx == cx {
+                continue;
+            }
+            if stats[yy * cells_x + xx].range >= min_range {
+                count += 1;
+            }
+        }
+    }
+    count
+}
+
+fn write_candidate_features(
+    writer: &mut csv::Writer<File>,
+    label: &str,
+    frame: &FrameLease,
+    dictionary_kind: aruco::ArucoDictionaryKind,
+    quads: &aruco::ArucoQuads,
+    quad_sources: &[u8],
+    detections: &aruco::ArucoDetections,
+    frame_width: i32,
+    frame_height: i32,
+) -> Result<(), Box<dyn Error>> {
+    let dictionary = aruco::dictionary(dictionary_kind);
+    let mut decoder = aruco::QuadDetectionDecoder::new(dictionary, dictionary.max_correction_bits);
+    let mut single_quad = aruco::ArucoQuads {
+        items: Vec::with_capacity(1),
+    };
+    let mut decoded = aruco::ArucoDetections::default();
+    for (candidate_index, quad) in quads.items.iter().copied().enumerate() {
+        let features = quad_features(quad, frame_width, frame_height);
+        let accepted = best_detection_overlap(quad, detections);
+        single_quad.items.clear();
+        single_quad.items.push(quad);
+        decoder.apply_into(
+            aruco::DecodeQuadsArgs {
+                frame,
+                quads: &single_quad,
+            },
+            &mut decoded,
+        )?;
+        let direct_decode = decoded.items.first().copied();
+        writer.write_record([
+            label.to_string(),
+            candidate_index.to_string(),
+            quad_sources
+                .get(candidate_index)
+                .copied()
+                .unwrap_or(0)
+                .to_string(),
+            accepted.is_some().to_string(),
+            accepted
+                .map(|(detection, _)| detection.id.to_string())
+                .unwrap_or_default(),
+            accepted
+                .map(|(_, iou)| iou.to_string())
+                .unwrap_or_else(|| "0".to_string()),
+            direct_decode.is_some().to_string(),
+            direct_decode
+                .map(|detection| detection.id.to_string())
+                .unwrap_or_default(),
+            direct_decode
+                .map(|detection| detection.rotation.to_string())
+                .unwrap_or_default(),
+            direct_decode
+                .map(|detection| detection.hamming_distance.to_string())
+                .unwrap_or_default(),
+            features.cx_x100.to_string(),
+            features.cy_x100.to_string(),
+            features.area_x2_abs.to_string(),
+            features.bbox_x0.to_string(),
+            features.bbox_y0.to_string(),
+            features.bbox_x1.to_string(),
+            features.bbox_y1.to_string(),
+            features.bbox_w.to_string(),
+            features.bbox_h.to_string(),
+            features.bbox_area.to_string(),
+            features.fill_x1000.to_string(),
+            features.aspect_x100.to_string(),
+            features.side_min_x100.to_string(),
+            features.side_max_x100.to_string(),
+            features.side_ratio_x100.to_string(),
+            features.diag_ratio_x100.to_string(),
+            features.edge_min_x100.to_string(),
+            features.edge_max_x100.to_string(),
+            features.touches_frame.to_string(),
+        ])?;
+    }
+    Ok(())
+}
+
+fn write_roi_features(
+    writer: &mut csv::Writer<File>,
+    label: &str,
+    rois: &[eidos::frame::FrameRoi],
+    detections: &aruco::ArucoDetections,
+    frame_width: i32,
+    frame_height: i32,
+) -> Result<(), Box<dyn Error>> {
+    let frame_area = i64::from(frame_width.max(0))
+        .saturating_mul(i64::from(frame_height.max(0)))
+        .max(1);
+    for (roi_index, roi) in rois.iter().copied().enumerate() {
+        let x0 = roi.x as i32;
+        let y0 = roi.y as i32;
+        let x1 = x0.saturating_add(roi.width as i32);
+        let y1 = y0.saturating_add(roi.height as i32);
+        let w = x1.saturating_sub(x0).max(0);
+        let h = y1.saturating_sub(y0).max(0);
+        let area = i64::from(w).saturating_mul(i64::from(h));
+        let min_dim = i64::from(w.min(h)).max(1);
+        let max_dim = i64::from(w.max(h));
+        let covered_detection_count = detections
+            .items
+            .iter()
+            .copied()
+            .filter(|detection| roi_detection_overlap_x1000(x0, y0, x1, y1, detection.quad) >= 500)
+            .count();
+        writer.write_record([
+            label.to_string(),
+            roi_index.to_string(),
+            (covered_detection_count > 0).to_string(),
+            covered_detection_count.to_string(),
+            x0.to_string(),
+            y0.to_string(),
+            x1.to_string(),
+            y1.to_string(),
+            w.to_string(),
+            h.to_string(),
+            area.to_string(),
+            (area.saturating_mul(10_000) / frame_area).to_string(),
+            (max_dim.saturating_mul(100) / min_dim).to_string(),
+            (x0 <= 0 || y0 <= 0 || x1 >= frame_width || y1 >= frame_height).to_string(),
+        ])?;
+    }
+    Ok(())
+}
+
+fn write_component_features(
+    writer: &mut csv::Writer<File>,
+    label: &str,
+    components: aruco::LiveFastedgeComponents<'_>,
+    runs: &[eidos::mask::ComponentRunRecord],
+    detections: &aruco::ArucoDetections,
+    frame_width: i32,
+    frame_height: i32,
+) -> Result<(), Box<dyn Error>> {
+    let label_count = components
+        .parent
+        .len()
+        .min(components.x0.len())
+        .min(components.y0.len())
+        .min(components.x1.len())
+        .min(components.y1.len())
+        .min(components.pixels.len());
+    let mut run_count = vec![0usize; label_count];
+    let mut run_pixels = vec![0usize; label_count];
+    for run in runs.iter().copied() {
+        let root = component_root(components.parent, run.label);
+        if root >= label_count {
+            continue;
+        }
+        run_count[root] = run_count[root].saturating_add(1);
+        run_pixels[root] = run_pixels[root].saturating_add(run.x1.saturating_sub(run.x0));
+    }
+
+    let mut touched = vec![false; label_count];
+    for root in components.touched_roots.iter().copied() {
+        if root < label_count {
+            touched[root] = true;
+        }
+    }
+
+    let mut is_root = vec![false; label_count];
+    for label_index in 0..label_count {
+        let root = component_root(components.parent, label_index);
+        if root < label_count {
+            is_root[root] = true;
+        }
+    }
+
+    for root in 0..label_count {
+        if !is_root[root] {
+            continue;
+        }
+        let x0 = components.x0[root].min(frame_width.max(0) as usize) as i32;
+        let y0 = components.y0[root].min(frame_height.max(0) as usize) as i32;
+        let x1 = components.x1[root].min(frame_width.max(0) as usize) as i32;
+        let y1 = components.y1[root].min(frame_height.max(0) as usize) as i32;
+        let w = x1.saturating_sub(x0).max(0);
+        let h = y1.saturating_sub(y0).max(0);
+        let bbox_area = i64::from(w).saturating_mul(i64::from(h));
+        if bbox_area == 0 && components.pixels[root] == 0 && run_count[root] == 0 {
+            continue;
+        }
+        let pixels = components.pixels[root];
+        let fill_x1000 = if bbox_area > 0 {
+            ((pixels as i64).saturating_mul(1000) / bbox_area).clamp(0, i64::MAX) as usize
+        } else {
+            0
+        };
+        let min_dim = i64::from(w.min(h)).max(1);
+        let aspect_x100 = (i64::from(w.max(h)).saturating_mul(100) / min_dim) as usize;
+        let touches_frame = x0 <= 0 || y0 <= 0 || x1 >= frame_width || y1 >= frame_height;
+        let mut covered_detection_count = 0usize;
+        let mut corner_count = 0usize;
+        for detection in &detections.items {
+            let mut dx0 = i32::MAX;
+            let mut dy0 = i32::MAX;
+            let mut dx1 = i32::MIN;
+            let mut dy1 = i32::MIN;
+            for corner in detection.quad.corners {
+                dx0 = dx0.min(corner.x);
+                dy0 = dy0.min(corner.y);
+                dx1 = dx1.max(corner.x);
+                dy1 = dy1.max(corner.y);
+                if corner.x >= x0 && corner.x < x1 && corner.y >= y0 && corner.y < y1 {
+                    corner_count += 1;
+                }
+            }
+            if rects_intersect_i32(
+                x0,
+                y0,
+                x1,
+                y1,
+                dx0,
+                dy0,
+                dx1.saturating_add(1),
+                dy1.saturating_add(1),
+            ) {
+                covered_detection_count += 1;
+            }
+        }
+        writer.write_record([
+            label.to_string(),
+            root.to_string(),
+            touched[root].to_string(),
+            (covered_detection_count > 0).to_string(),
+            covered_detection_count.to_string(),
+            (corner_count > 0).to_string(),
+            corner_count.to_string(),
+            x0.to_string(),
+            y0.to_string(),
+            x1.to_string(),
+            y1.to_string(),
+            w.to_string(),
+            h.to_string(),
+            bbox_area.to_string(),
+            pixels.to_string(),
+            fill_x1000.to_string(),
+            aspect_x100.to_string(),
+            touches_frame.to_string(),
+            run_count[root].to_string(),
+            run_pixels[root].to_string(),
+        ])?;
+    }
+    Ok(())
+}
+
+fn component_root(parent: &[usize], mut label: usize) -> usize {
+    if label >= parent.len() {
+        return label;
+    }
+    let mut guard = 0usize;
+    while parent[label] != label && parent[label] < parent.len() && guard < parent.len() {
+        label = parent[label];
+        guard += 1;
+    }
+    label
+}
+
+#[derive(Clone, Copy, Debug)]
+struct CandidateQuadFeatures {
+    cx_x100: i64,
+    cy_x100: i64,
+    area_x2_abs: i64,
+    bbox_x0: i32,
+    bbox_y0: i32,
+    bbox_x1: i32,
+    bbox_y1: i32,
+    bbox_w: i32,
+    bbox_h: i32,
+    bbox_area: i64,
+    fill_x1000: i64,
+    aspect_x100: i64,
+    side_min_x100: i64,
+    side_max_x100: i64,
+    side_ratio_x100: i64,
+    diag_ratio_x100: i64,
+    edge_min_x100: i64,
+    edge_max_x100: i64,
+    touches_frame: bool,
+}
+
+fn quad_features(
+    quad: aruco::ArucoQuad,
+    frame_width: i32,
+    frame_height: i32,
+) -> CandidateQuadFeatures {
+    let (bbox_x0, bbox_y0, bbox_x1, bbox_y1) = quad_bbox(quad);
+    let bbox_w = bbox_x1.saturating_sub(bbox_x0).max(0);
+    let bbox_h = bbox_y1.saturating_sub(bbox_y0).max(0);
+    let bbox_area = i64::from(bbox_w).saturating_mul(i64::from(bbox_h)).max(1);
+    let area_x2_abs = quad_area_x2(quad).abs();
+    let fill_x1000 = area_x2_abs.saturating_mul(500) / bbox_area;
+    let min_dim = i64::from(bbox_w.min(bbox_h)).max(1);
+    let max_dim = i64::from(bbox_w.max(bbox_h));
+    let aspect_x100 = max_dim.saturating_mul(100) / min_dim;
+    let side_lengths = quad_side_lengths_x100(quad);
+    let side_min_x100 = side_lengths.iter().copied().min().unwrap_or(0);
+    let side_max_x100 = side_lengths.iter().copied().max().unwrap_or(0);
+    let side_ratio_x100 = if side_min_x100 > 0 {
+        side_max_x100.saturating_mul(100) / side_min_x100
+    } else {
+        0
+    };
+    let diag0 = point_distance_x100(quad.corners[0], quad.corners[2]);
+    let diag1 = point_distance_x100(quad.corners[1], quad.corners[3]);
+    let diag_min = diag0.min(diag1);
+    let diag_ratio_x100 = if diag_min > 0 {
+        diag0.max(diag1).saturating_mul(100) / diag_min
+    } else {
+        0
+    };
+    let edge_min_x100 = distance_to_frame_edge_x100(quad, frame_width, frame_height, true);
+    let edge_max_x100 = distance_to_frame_edge_x100(quad, frame_width, frame_height, false);
+    CandidateQuadFeatures {
+        cx_x100: quad
+            .corners
+            .iter()
+            .map(|point| i64::from(point.x))
+            .sum::<i64>()
+            * 25,
+        cy_x100: quad
+            .corners
+            .iter()
+            .map(|point| i64::from(point.y))
+            .sum::<i64>()
+            * 25,
+        area_x2_abs,
+        bbox_x0,
+        bbox_y0,
+        bbox_x1,
+        bbox_y1,
+        bbox_w,
+        bbox_h,
+        bbox_area,
+        fill_x1000,
+        aspect_x100,
+        side_min_x100,
+        side_max_x100,
+        side_ratio_x100,
+        diag_ratio_x100,
+        edge_min_x100,
+        edge_max_x100,
+        touches_frame: bbox_x0 <= 0
+            || bbox_y0 <= 0
+            || bbox_x1 >= frame_width
+            || bbox_y1 >= frame_height,
+    }
+}
+
+fn best_detection_overlap(
+    quad: aruco::ArucoQuad,
+    detections: &aruco::ArucoDetections,
+) -> Option<(aruco::ArucoDetection2d, i64)> {
+    let mut best = None;
+    for detection in detections.items.iter().copied() {
+        let iou = quad_bbox_iou_x1000(quad, detection.quad);
+        if iou >= 450 && best.is_none_or(|(_, best_iou)| iou > best_iou) {
+            best = Some((detection, iou));
+        }
+    }
+    best
+}
+
+fn quad_bbox(quad: aruco::ArucoQuad) -> (i32, i32, i32, i32) {
+    let mut x0 = i32::MAX;
+    let mut y0 = i32::MAX;
+    let mut x1 = i32::MIN;
+    let mut y1 = i32::MIN;
+    for point in quad.corners {
+        x0 = x0.min(point.x);
+        y0 = y0.min(point.y);
+        x1 = x1.max(point.x);
+        y1 = y1.max(point.y);
+    }
+    (x0, y0, x1, y1)
+}
+
+fn quad_area_x2(quad: aruco::ArucoQuad) -> i64 {
+    let mut sum = 0i64;
+    for index in 0..4 {
+        let a = quad.corners[index];
+        let b = quad.corners[(index + 1) & 3];
+        sum += i64::from(a.x) * i64::from(b.y) - i64::from(b.x) * i64::from(a.y);
+    }
+    sum
+}
+
+fn quad_side_lengths_x100(quad: aruco::ArucoQuad) -> [i64; 4] {
+    [
+        point_distance_x100(quad.corners[0], quad.corners[1]),
+        point_distance_x100(quad.corners[1], quad.corners[2]),
+        point_distance_x100(quad.corners[2], quad.corners[3]),
+        point_distance_x100(quad.corners[3], quad.corners[0]),
+    ]
+}
+
+fn point_distance_x100(a: aruco::PointI, b: aruco::PointI) -> i64 {
+    let dx = f64::from(a.x - b.x);
+    let dy = f64::from(a.y - b.y);
+    ((dx * dx + dy * dy).sqrt() * 100.0).round() as i64
+}
+
+fn distance_to_frame_edge_x100(
+    quad: aruco::ArucoQuad,
+    frame_width: i32,
+    frame_height: i32,
+    minimum: bool,
+) -> i64 {
+    let mut best = if minimum { i32::MAX } else { i32::MIN };
+    for point in quad.corners {
+        let distance = point
+            .x
+            .min(point.y)
+            .min(frame_width.saturating_sub(1).saturating_sub(point.x))
+            .min(frame_height.saturating_sub(1).saturating_sub(point.y));
+        if minimum {
+            best = best.min(distance);
+        } else {
+            best = best.max(distance);
+        }
+    }
+    i64::from(best) * 100
+}
+
+fn quad_bbox_iou_x1000(a: aruco::ArucoQuad, b: aruco::ArucoQuad) -> i64 {
+    let (ax0, ay0, ax1, ay1) = quad_bbox(a);
+    let (bx0, by0, bx1, by1) = quad_bbox(b);
+    let ix0 = ax0.max(bx0);
+    let iy0 = ay0.max(by0);
+    let ix1 = ax1.min(bx1);
+    let iy1 = ay1.min(by1);
+    let iw = ix1.saturating_sub(ix0).max(0);
+    let ih = iy1.saturating_sub(iy0).max(0);
+    let intersection = i64::from(iw).saturating_mul(i64::from(ih));
+    if intersection == 0 {
+        return 0;
+    }
+    let area_a = i64::from(ax1.saturating_sub(ax0).max(0))
+        .saturating_mul(i64::from(ay1.saturating_sub(ay0).max(0)));
+    let area_b = i64::from(bx1.saturating_sub(bx0).max(0))
+        .saturating_mul(i64::from(by1.saturating_sub(by0).max(0)));
+    let union = area_a.saturating_add(area_b).saturating_sub(intersection);
+    if union <= 0 {
+        0
+    } else {
+        intersection.saturating_mul(1000) / union
+    }
+}
+
+fn roi_detection_overlap_x1000(
+    rx0: i32,
+    ry0: i32,
+    rx1: i32,
+    ry1: i32,
+    detection_quad: aruco::ArucoQuad,
+) -> i64 {
+    let (dx0, dy0, dx1, dy1) = quad_bbox(detection_quad);
+    let ix0 = rx0.max(dx0);
+    let iy0 = ry0.max(dy0);
+    let ix1 = rx1.min(dx1);
+    let iy1 = ry1.min(dy1);
+    let iw = ix1.saturating_sub(ix0).max(0);
+    let ih = iy1.saturating_sub(iy0).max(0);
+    let intersection = i64::from(iw).saturating_mul(i64::from(ih));
+    let detection_area = i64::from(dx1.saturating_sub(dx0).max(0))
+        .saturating_mul(i64::from(dy1.saturating_sub(dy0).max(0)))
+        .max(1);
+    intersection.saturating_mul(1000) / detection_area
+}
+
 fn draw_detections(
     frame: &mut FrameLease,
     detections: &aruco::ArucoDetections,
@@ -795,6 +2668,14 @@ fn write_summary_csv(path: &Path, records: &[RunRecord]) -> Result<(), Box<dyn E
         "trace_compact_quads_us",
         "append_hull_dp_quads_us",
         "append_boundary_extrema_quads_us",
+        "trace_publish_us",
+        "trace_join_us",
+        "trace_workspace_prepare_us",
+        "trace_relabel_us",
+        "trace_root_chain_us",
+        "trace_post_compact_us",
+        "trace_ready_finalize_us",
+        "trace_prebuild_us",
         "selective_trace_predecode_us",
         "prepare_variant_source_us",
         "roi_accounted_children_us",
@@ -827,6 +2708,16 @@ fn write_summary_csv(path: &Path, records: &[RunRecord]) -> Result<(), Box<dyn E
         "trace_binary_run_count",
         "trace_fused_run_count",
         "trace_touched_root_count",
+        "trace_pre_filter_run_count",
+        "trace_post_filter_run_count",
+        "trace_support_filter_dropped_runs",
+        "trace_support_filter_dropped_pixels",
+        "trace_roi_scope_requested",
+        "trace_roi_scope_used",
+        "trace_roi_scope_full_frame",
+        "trace_roi_scope_selected_area_x1000",
+        "trace_roi_scope_union_area_x1000",
+        "trace_roi_scope_summed_area_x1000",
         "compact_run_count",
         "trace_roi_area_sum",
         "trace_roi_area_avg",
@@ -867,6 +2758,14 @@ fn write_summary_csv(path: &Path, records: &[RunRecord]) -> Result<(), Box<dyn E
             us(record.trace_compact_quads),
             us(record.append_hull_dp_quads),
             us(record.append_boundary_extrema_quads),
+            us(record.trace_publish),
+            us(record.trace_join),
+            us(record.trace_workspace_prepare),
+            us(record.trace_relabel),
+            us(record.trace_root_chain),
+            us(record.trace_post_compact),
+            us(record.trace_ready_finalize),
+            us(record.trace_prebuild),
             us(record.selective_trace_predecode),
             us(record.prepare_variant_source),
             us(record.roi_accounted_children()),
@@ -899,6 +2798,16 @@ fn write_summary_csv(path: &Path, records: &[RunRecord]) -> Result<(), Box<dyn E
             record.trace_binary_run_count.to_string(),
             record.trace_fused_run_count.to_string(),
             record.trace_touched_root_count.to_string(),
+            record.trace_pre_filter_run_count.to_string(),
+            record.trace_post_filter_run_count.to_string(),
+            record.trace_support_filter_dropped_runs.to_string(),
+            record.trace_support_filter_dropped_pixels.to_string(),
+            record.trace_roi_scope_requested.to_string(),
+            record.trace_roi_scope_used.to_string(),
+            record.trace_roi_scope_full_frame.to_string(),
+            record.trace_roi_scope_selected_area_x1000.to_string(),
+            record.trace_roi_scope_union_area_x1000.to_string(),
+            record.trace_roi_scope_summed_area_x1000.to_string(),
             record.compact_run_count.to_string(),
             record.trace_roi_area_sum.to_string(),
             record.trace_roi_area_avg().to_string(),
@@ -1003,6 +2912,46 @@ fn write_timing_stats_csv(path: &Path, records: &[RunRecord]) -> Result<(), Box<
         records
             .iter()
             .map(|record| record.append_boundary_extrema_quads),
+    )?;
+    write_stage_stats(
+        &mut writer,
+        "trace_publish",
+        records.iter().map(|record| record.trace_publish),
+    )?;
+    write_stage_stats(
+        &mut writer,
+        "trace_join",
+        records.iter().map(|record| record.trace_join),
+    )?;
+    write_stage_stats(
+        &mut writer,
+        "trace_workspace_prepare",
+        records.iter().map(|record| record.trace_workspace_prepare),
+    )?;
+    write_stage_stats(
+        &mut writer,
+        "trace_relabel",
+        records.iter().map(|record| record.trace_relabel),
+    )?;
+    write_stage_stats(
+        &mut writer,
+        "trace_root_chain",
+        records.iter().map(|record| record.trace_root_chain),
+    )?;
+    write_stage_stats(
+        &mut writer,
+        "trace_post_compact",
+        records.iter().map(|record| record.trace_post_compact),
+    )?;
+    write_stage_stats(
+        &mut writer,
+        "trace_ready_finalize",
+        records.iter().map(|record| record.trace_ready_finalize),
+    )?;
+    write_stage_stats(
+        &mut writer,
+        "trace_prebuild",
+        records.iter().map(|record| record.trace_prebuild),
     )?;
     write_stage_stats(
         &mut writer,
@@ -1182,6 +3131,34 @@ fn write_work_stats_csv(path: &Path, records: &[RunRecord]) -> Result<(), Box<dy
         &mut writer,
         "trace_touched_root_count",
         records.iter().map(|record| record.trace_touched_root_count),
+    )?;
+    write_usize_stats(
+        &mut writer,
+        "trace_pre_filter_run_count",
+        records
+            .iter()
+            .map(|record| record.trace_pre_filter_run_count),
+    )?;
+    write_usize_stats(
+        &mut writer,
+        "trace_post_filter_run_count",
+        records
+            .iter()
+            .map(|record| record.trace_post_filter_run_count),
+    )?;
+    write_usize_stats(
+        &mut writer,
+        "trace_support_filter_dropped_runs",
+        records
+            .iter()
+            .map(|record| record.trace_support_filter_dropped_runs),
+    )?;
+    write_usize_stats(
+        &mut writer,
+        "trace_support_filter_dropped_pixels",
+        records
+            .iter()
+            .map(|record| record.trace_support_filter_dropped_pixels),
     )?;
     write_usize_stats(
         &mut writer,

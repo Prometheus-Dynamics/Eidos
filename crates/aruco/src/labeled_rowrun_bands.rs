@@ -1,0 +1,1755 @@
+use std::time::Instant;
+
+use crate::runtime_env::{
+    direct_mask_run_tuning, elapsed_us, fastedge_direct_explicit_band_splits_y,
+    fastedge_direct_rowrun_config, labeled_rowrun_range_config,
+};
+use eidos_mask::ComponentRunRecord;
+
+use super::roi_frontend_env::{Frame, MASK_TILE, Scratch};
+
+pub(super) fn rebuild_current_extrema_from_hull_spans(
+    roots: &[usize],
+    frame_width: usize,
+    frame_height: usize,
+    scratch: &mut Scratch,
+) {
+    eidos_contour::HullRowSpanChainBoundaryExtremaRebuildCleaner::default().rebuild(
+        eidos_contour::HullRowSpanChainBoundaryExtremaRebuildCleanArgs {
+            roots,
+            no_span: usize::MAX,
+            run_heads: &scratch.trace_hull_run_heads,
+            run_next: &scratch.trace_hull_run_next,
+            row_spans: &scratch.trace_hull_row_spans,
+            frame_width,
+            frame_height,
+            min_sum: &mut scratch.trace_min_sum,
+            max_sum: &mut scratch.trace_max_sum,
+            min_diff: &mut scratch.trace_min_diff,
+            max_diff: &mut scratch.trace_max_diff,
+            min_sum_point: &mut scratch.trace_min_sum_point,
+            max_sum_point: &mut scratch.trace_max_sum_point,
+            min_diff_point: &mut scratch.trace_min_diff_point,
+            max_diff_point: &mut scratch.trace_max_diff_point,
+            points_seen: &mut scratch.trace_points_seen,
+        },
+        &mut scratch.hull_row_span_chain_boundary_extrema_rebuild,
+    );
+}
+
+pub(super) fn prebuild_current_labeled_run_geometry(
+    width: usize,
+    height: usize,
+    scratch: &mut Scratch,
+) {
+    let labels = scratch.cc_parent.len();
+    scratch.trace_current_geom_ready = false;
+    scratch.trace_current_extrema_ready = false;
+    scratch.mask_cc_bounds_ready = false;
+    if labels == 0 {
+        eidos_contour::ComponentRunPrebuildEmptyWorkspaceClearCleaner::default().clear(
+            eidos_contour::ComponentRunPrebuildEmptyWorkspaceClearCleanArgs {
+                touched_roots: &mut scratch.trace_touched_roots,
+                hull_run_next: Some(&mut scratch.trace_hull_run_next),
+                hull_row_spans: Some(&mut scratch.trace_hull_row_spans),
+                root_run_heads: None,
+                root_run_tails: None,
+                root_run_next: None,
+            },
+            &mut scratch.component_run_prebuild_empty_workspace_clear,
+        );
+        return;
+    }
+
+    let config = fastedge_direct_rowrun_config();
+    let labels_compressed = config.compress_labels;
+    eidos_contour::ComponentRunRootRelabelHullGeometryPrebuildCleaner
+        .prebuild_with_parts(
+            eidos_contour::ComponentRunRootRelabelHullGeometryPrebuildCleanArgs {
+                runs: &mut scratch.cc_runs,
+                parent: &mut scratch.cc_parent,
+                compress_parent: labels_compressed,
+                labels_compressed,
+                frame_width: width,
+                frame_height: height,
+                x0: &mut scratch.cc_x0,
+                y0: &mut scratch.cc_y0,
+                x1: &mut scratch.cc_x1,
+                y1: &mut scratch.cc_y1,
+                pixels: &mut scratch.cc_pixels,
+                touched_roots: &mut scratch.trace_touched_roots,
+                min_sum: &mut scratch.trace_min_sum,
+                max_sum: &mut scratch.trace_max_sum,
+                min_diff: &mut scratch.trace_min_diff,
+                max_diff: &mut scratch.trace_max_diff,
+                min_sum_point: &mut scratch.trace_min_sum_point,
+                max_sum_point: &mut scratch.trace_max_sum_point,
+                min_diff_point: &mut scratch.trace_min_diff_point,
+                max_diff_point: &mut scratch.trace_max_diff_point,
+                points_seen: &mut scratch.trace_points_seen,
+                run_heads: &mut scratch.trace_hull_run_heads,
+                run_tails: &mut scratch.trace_hull_run_tails,
+                span_counts: &mut scratch.trace_hull_span_counts,
+                run_next: &mut scratch.trace_hull_run_next,
+                row_spans: &mut scratch.trace_hull_row_spans,
+            },
+            &mut scratch.trace_component_run_root_relabel,
+            &mut scratch.boundary_extrema_hull_row_span_run_append,
+        )
+        .expect("contour root relabel geometry prebuild should accept current fastedge runs");
+
+    scratch.mask_cc_bounds_ready = true;
+    scratch.trace_current_geom_ready = true;
+    scratch.trace_current_extrema_ready = true;
+}
+
+pub(super) fn prebuild_current_labeled_run_chains(
+    width: usize,
+    height: usize,
+    scratch: &mut Scratch,
+) {
+    let labels = scratch.cc_parent.len();
+    scratch.trace_current_geom_ready = false;
+    scratch.trace_current_chains_ready = false;
+    scratch.trace_current_extrema_ready = false;
+    scratch.mask_cc_bounds_ready = false;
+    if labels == 0 {
+        eidos_contour::ComponentRunPrebuildEmptyWorkspaceClearCleaner::default().clear(
+            eidos_contour::ComponentRunPrebuildEmptyWorkspaceClearCleanArgs {
+                touched_roots: &mut scratch.trace_touched_roots,
+                hull_run_next: None,
+                hull_row_spans: None,
+                root_run_heads: Some(&mut scratch.trace_root_run_heads),
+                root_run_tails: Some(&mut scratch.trace_root_run_tails),
+                root_run_next: Some(&mut scratch.trace_root_run_next),
+            },
+            &mut scratch.component_run_prebuild_empty_workspace_clear,
+        );
+        return;
+    }
+
+    let config = fastedge_direct_rowrun_config();
+    let labels_compressed = config.compress_labels;
+    let prebuild_extrema = config.prebuild_chain_extrema;
+    eidos_contour::ComponentRunRootRelabelChainPrebuildCleaner
+        .prebuild_with_parts(
+            eidos_contour::ComponentRunRootRelabelChainPrebuildCleanArgs {
+                runs: &mut scratch.cc_runs,
+                parent: &mut scratch.cc_parent,
+                compress_parent: labels_compressed,
+                labels_compressed,
+                frame_width: width,
+                frame_height: height,
+                prebuild_extrema,
+                x0: &mut scratch.cc_x0,
+                y0: &mut scratch.cc_y0,
+                x1: &mut scratch.cc_x1,
+                y1: &mut scratch.cc_y1,
+                pixels: &mut scratch.cc_pixels,
+                touched_roots: &mut scratch.trace_touched_roots,
+                root_run_heads: &mut scratch.trace_root_run_heads,
+                root_run_tails: &mut scratch.trace_root_run_tails,
+                root_run_next: &mut scratch.trace_root_run_next,
+                min_sum: &mut scratch.trace_min_sum,
+                max_sum: &mut scratch.trace_max_sum,
+                min_diff: &mut scratch.trace_min_diff,
+                max_diff: &mut scratch.trace_max_diff,
+                min_sum_point: &mut scratch.trace_min_sum_point,
+                max_sum_point: &mut scratch.trace_max_sum_point,
+                min_diff_point: &mut scratch.trace_min_diff_point,
+                max_diff_point: &mut scratch.trace_max_diff_point,
+                points_seen: &mut scratch.trace_points_seen,
+                hull_run_heads: &mut scratch.trace_hull_run_heads,
+                hull_run_tails: &mut scratch.trace_hull_run_tails,
+                hull_span_counts: &mut scratch.trace_hull_span_counts,
+                hull_run_next: &mut scratch.trace_hull_run_next,
+                hull_row_spans: &mut scratch.trace_hull_row_spans,
+            },
+            &mut scratch.trace_component_run_root_relabel,
+            &mut scratch.boundary_extrema_hull_row_span_run_append,
+            &mut scratch.component_run_root_chain_build,
+        )
+        .expect("contour root relabel chain prebuild should accept current fastedge runs");
+
+    scratch.mask_cc_bounds_ready = true;
+    scratch.trace_current_chains_ready = true;
+    scratch.mask_cc_run_labels_rooted = true;
+    scratch.trace_current_extrema_ready = prebuild_extrema;
+}
+
+pub(super) fn fastedge_direct_equal_band_splits_y(
+    height: usize,
+    scratch: &mut Scratch,
+) -> Option<[usize; 3]> {
+    let explicit_splits = fastedge_direct_explicit_band_splits_y(height);
+    eidos_mask::TraceDualGridDirectCellEqualBandSplitCleaner::<3>::default()
+        .split(
+            eidos_mask::TraceDualGridDirectCellEqualBandSplitCleanArgs {
+                height,
+                tile_size: MASK_TILE,
+                explicit_splits,
+            },
+            &mut scratch.trace_dual_grid_direct_cell_equal_split_3,
+        )
+        .ok()
+        .and_then(|report| report.splits)
+}
+
+pub(super) fn fastedge_direct_equal_eight_band_splits_y(
+    height: usize,
+    scratch: &mut Scratch,
+) -> Option<[usize; 7]> {
+    eidos_mask::TraceDualGridDirectCellEqualBandSplitCleaner::<7>::default()
+        .split(
+            eidos_mask::TraceDualGridDirectCellEqualBandSplitCleanArgs {
+                height,
+                tile_size: MASK_TILE,
+                explicit_splits: None,
+            },
+            &mut scratch.trace_dual_grid_direct_cell_equal_split_7,
+        )
+        .ok()
+        .and_then(|report| report.splits)
+}
+
+pub(super) fn choose_fastedge_direct_auto_band_splits_y(
+    frame: &Frame,
+    scratch: &mut Scratch,
+    threshold: u8,
+    min_range: u8,
+    min_dark_pixels: usize,
+    min_mixed_cell_range: u8,
+) -> Option<[usize; 3]> {
+    let width = frame.width;
+    let height = frame.height;
+    if width == 0 || height == 0 {
+        return None;
+    }
+    let config = fastedge_direct_rowrun_config();
+    let base_weight = config.auto_split_base_weight;
+    let active_weight = config.auto_split_active_weight;
+    let explicit_splits = fastedge_direct_equal_band_splits_y(height, scratch);
+    eidos_mask::TraceDualGridDirectCellBandSplitPlanCleaner::<3>::new(
+        eidos_mask::TraceDualGridDirectCellBandSplitPlanCleanConfig {
+            auto_split: true,
+            equal_fallback: true,
+            base_weight,
+            active_weight,
+        },
+    )
+    .plan(
+        eidos_mask::TraceDualGridDirectCellBandSplitPlanCleanArgs {
+            gray: frame.gray.as_ref(),
+            width,
+            height,
+            tile_size: MASK_TILE,
+            threshold,
+            min_range,
+            min_dark_pixels,
+            min_mixed_cell_range,
+            explicit_splits,
+            tile_backgrounds: scratch.tile_backgrounds.as_slice(),
+            tile_ranges: scratch.tile_ranges.as_slice(),
+            tile_mins: scratch.tile_mins.as_slice(),
+            shifted_backgrounds: scratch.shifted_backgrounds.as_slice(),
+            shifted_ranges: scratch.shifted_ranges.as_slice(),
+            shifted_mins: scratch.shifted_mins.as_slice(),
+            cell_mins: scratch.cell_mins.as_slice(),
+            cell_maxs: scratch.cell_maxs.as_slice(),
+        },
+        &mut scratch.trace_dual_grid_direct_cell_split_plan_3,
+    )
+    .ok()
+    .and_then(|report| report.splits)
+}
+
+pub(super) fn choose_fastedge_direct_auto_split_y(
+    frame: &Frame,
+    scratch: &mut Scratch,
+    threshold: u8,
+    min_range: u8,
+    min_dark_pixels: usize,
+    min_mixed_cell_range: u8,
+) -> Option<usize> {
+    let width = frame.width;
+    let height = frame.height;
+    if width == 0 || height == 0 {
+        return None;
+    }
+    let config = fastedge_direct_rowrun_config();
+    let base_weight = config.auto_split_base_weight;
+    let active_weight = config.auto_split_active_weight;
+    eidos_mask::TraceDualGridDirectCellBandSplitPlanCleaner::<1>::new(
+        eidos_mask::TraceDualGridDirectCellBandSplitPlanCleanConfig {
+            auto_split: true,
+            equal_fallback: false,
+            base_weight,
+            active_weight,
+        },
+    )
+    .plan(
+        eidos_mask::TraceDualGridDirectCellBandSplitPlanCleanArgs {
+            gray: frame.gray.as_ref(),
+            width,
+            height,
+            tile_size: MASK_TILE,
+            threshold,
+            min_range,
+            min_dark_pixels,
+            min_mixed_cell_range,
+            explicit_splits: None,
+            tile_backgrounds: scratch.tile_backgrounds.as_slice(),
+            tile_ranges: scratch.tile_ranges.as_slice(),
+            tile_mins: scratch.tile_mins.as_slice(),
+            shifted_backgrounds: scratch.shifted_backgrounds.as_slice(),
+            shifted_ranges: scratch.shifted_ranges.as_slice(),
+            shifted_mins: scratch.shifted_mins.as_slice(),
+            cell_mins: scratch.cell_mins.as_slice(),
+            cell_maxs: scratch.cell_maxs.as_slice(),
+        },
+        &mut scratch.trace_dual_grid_direct_cell_split_plan_1,
+    )
+    .ok()
+    .and_then(|report| report.splits.map(|splits| splits[0]))
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn emit_fastedge_mask_only_labeled_rowruns_nomask_eight_bands_from_cached_grids(
+    frame: &Frame,
+    scratch: &mut Scratch,
+    threshold: u8,
+    min_range: u8,
+    split_ys: [usize; 7],
+) -> usize {
+    let width = frame.width;
+    let height = frame.height;
+    let starts = [
+        0usize,
+        split_ys[0],
+        split_ys[1],
+        split_ys[2],
+        split_ys[3],
+        split_ys[4],
+        split_ys[5],
+        split_ys[6],
+    ];
+    let ends = [
+        split_ys[0],
+        split_ys[1],
+        split_ys[2],
+        split_ys[3],
+        split_ys[4],
+        split_ys[5],
+        split_ys[6],
+        height,
+    ];
+    if starts
+        .iter()
+        .copied()
+        .zip(ends.iter().copied())
+        .any(|(start, end)| start >= end || end > height)
+    {
+        let tuning = direct_mask_run_tuning(MASK_TILE, threshold, min_range);
+        return eidos_mask::TraceDualGridThresholdFullLabelCleaner::new(
+            eidos_mask::TraceDualGridThresholdFullLabelCleanConfig {
+                tile_size: MASK_TILE,
+                threshold,
+                min_range,
+                merge_gap: tuning.run_merge_gap,
+                min_dark_pixels: tuning.min_dark_pixels,
+                min_mixed_cell_range: tuning.min_mixed_cell_range,
+                count_pixels: tuning.count_pixels,
+            },
+        )
+        .apply(
+            eidos_mask::TraceDualGridThresholdFullLabelCleanArgs {
+                gray: frame.gray.as_ref(),
+                width,
+                height,
+                active_cells: None,
+                tile_backgrounds: scratch.tile_backgrounds.as_slice(),
+                tile_ranges: scratch.tile_ranges.as_slice(),
+                tile_mins: scratch.tile_mins.as_slice(),
+                shifted_backgrounds: scratch.shifted_backgrounds.as_slice(),
+                shifted_ranges: scratch.shifted_ranges.as_slice(),
+                shifted_mins: scratch.shifted_mins.as_slice(),
+                cell_mins: scratch.cell_mins.as_slice(),
+                cell_maxs: scratch.cell_maxs.as_slice(),
+                runs: &mut scratch.cc_runs,
+                row_offsets: &mut scratch.cc_row_offsets,
+                parent: &mut scratch.cc_parent,
+                x0: None,
+                y0: None,
+                x1: None,
+                y1: None,
+                pixels: None,
+                runs_ready: &mut scratch.mask_cc_runs_ready,
+                labels_ready: &mut scratch.mask_cc_labels_ready,
+                labels_rooted: &mut scratch.mask_cc_run_labels_rooted,
+                bounds_ready: &mut scratch.mask_cc_bounds_ready,
+                geom_ready: Some(&mut scratch.trace_current_geom_ready),
+                chains_ready: Some(&mut scratch.trace_current_chains_ready),
+                extrema_ready: Some(&mut scratch.trace_current_extrema_ready),
+            },
+            &mut scratch.trace_dual_grid_threshold_full_label_cleanup,
+        )
+        .expect("dual-grid fast-bounds full labeler should accept cached grids")
+        .mask_pixels;
+    }
+
+    scratch.mask_cc_run_labels_rooted = false;
+    let config = fastedge_direct_rowrun_config();
+    let root_run_labels = config.relabel_roots;
+    let mut spill_bands: [eidos_mask::TraceLabeledRowrunCleanBand; 7] =
+        std::array::from_fn(|_| eidos_mask::TraceLabeledRowrunCleanBand::default());
+    let report = eidos_mask::TraceLabeledRowrunEightBandPublishCleaner::default()
+        .publish(
+            eidos_mask::TraceLabeledRowrunEightBandPublishCleanArgs {
+                gray: frame.gray.as_ref(),
+                width,
+                height,
+                split_ys,
+                tile_backgrounds: scratch.tile_backgrounds.as_slice(),
+                tile_ranges: scratch.tile_ranges.as_slice(),
+                tile_mins: scratch.tile_mins.as_slice(),
+                shifted_backgrounds: scratch.shifted_backgrounds.as_slice(),
+                shifted_ranges: scratch.shifted_ranges.as_slice(),
+                shifted_mins: scratch.shifted_mins.as_slice(),
+                cell_mins: scratch.cell_mins.as_slice(),
+                cell_maxs: scratch.cell_maxs.as_slice(),
+                config: labeled_rowrun_range_config(MASK_TILE, threshold, min_range, false, false),
+                compress_labels: config.compress_labels,
+                relabel_runs_to_roots: root_run_labels,
+                runs: &mut scratch.cc_runs,
+                parent: &mut scratch.cc_parent,
+                row_offsets: &mut scratch.cc_row_offsets,
+                prev_runs: &mut scratch.cc_prev_runs,
+                curr_runs: &mut scratch.cc_curr_runs,
+                active_cells: &mut scratch.direct_active_cells,
+                spill_bands: &mut spill_bands,
+            },
+            &mut scratch.trace_labeled_rowrun_eight_band_publish,
+        )
+        .expect("mask eight-band labeled rowrun publisher should accept cached grids");
+    let drained_bands = eidos_mask::TraceLabeledRowrunBandSetDrainCleaner::default()
+        .drain(
+            eidos_mask::TraceLabeledRowrunBandSetDrainCleanArgs {
+                bands: &mut spill_bands[..3],
+            },
+            &mut scratch.trace_labeled_rowrun_band_set_drain,
+        )
+        .bands;
+    let mut drained_bands = drained_bands.into_iter();
+    let band_restore = eidos_mask::TraceLabeledRowrunBandRestoreCleaner::default();
+    band_restore.restore(
+        eidos_mask::TraceLabeledRowrunBandRestoreCleanArgs {
+            band: drained_bands
+                .next()
+                .expect("eight-band publisher should drain first spill band"),
+            runs: &mut scratch.trace_runs,
+            parent: &mut scratch.seed_parent,
+            row_offsets: &mut scratch.trace_row_offsets,
+            prev_runs: &mut scratch.cc_fg_prev_runs,
+            curr_runs: &mut scratch.cc_fg_curr_runs,
+            active_cells: &mut scratch.direct_active_cells_b,
+        },
+        &mut scratch.trace_labeled_rowrun_band_restore,
+    );
+    band_restore.restore(
+        eidos_mask::TraceLabeledRowrunBandRestoreCleanArgs {
+            band: drained_bands
+                .next()
+                .expect("eight-band publisher should drain second spill band"),
+            runs: &mut scratch.direct_band_c_runs,
+            parent: &mut scratch.direct_band_c_parent,
+            row_offsets: &mut scratch.direct_band_c_row_offsets,
+            prev_runs: &mut scratch.direct_band_c_prev_runs,
+            curr_runs: &mut scratch.direct_band_c_curr_runs,
+            active_cells: &mut scratch.direct_active_cells_c,
+        },
+        &mut scratch.trace_labeled_rowrun_band_restore,
+    );
+    band_restore.restore(
+        eidos_mask::TraceLabeledRowrunBandRestoreCleanArgs {
+            band: drained_bands
+                .next()
+                .expect("eight-band publisher should drain third spill band"),
+            runs: &mut scratch.direct_band_d_runs,
+            parent: &mut scratch.direct_band_d_parent,
+            row_offsets: &mut scratch.direct_band_d_row_offsets,
+            prev_runs: &mut scratch.direct_band_d_prev_runs,
+            curr_runs: &mut scratch.direct_band_d_curr_runs,
+            active_cells: &mut scratch.direct_active_cells_d,
+        },
+        &mut scratch.trace_labeled_rowrun_band_restore,
+    );
+    scratch.mask_cc_run_labels_rooted = root_run_labels;
+    scratch.trace_current_geom_ready = false;
+    scratch.trace_current_chains_ready = false;
+    scratch.trace_current_extrema_ready = false;
+    report.mask_pixels
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn emit_fastedge_mask_only_labeled_rowruns_nomask_four_bands_from_cached_grids(
+    frame: &Frame,
+    scratch: &mut Scratch,
+    threshold: u8,
+    min_range: u8,
+    split_ys: [usize; 3],
+) -> usize {
+    let width = frame.width;
+    let height = frame.height;
+    if !(0 < split_ys[0]
+        && split_ys[0] < split_ys[1]
+        && split_ys[1] < split_ys[2]
+        && split_ys[2] < height)
+    {
+        let tuning = direct_mask_run_tuning(MASK_TILE, threshold, min_range);
+        let mut label_scratch = eidos_mask::TraceDualGridThresholdFullLabelCleanScratch::<
+            ComponentRunRecord,
+        >::default();
+        return eidos_mask::TraceDualGridThresholdFullLabelCleaner::new(
+            eidos_mask::TraceDualGridThresholdFullLabelCleanConfig {
+                tile_size: MASK_TILE,
+                threshold,
+                min_range,
+                merge_gap: tuning.run_merge_gap,
+                min_dark_pixels: tuning.min_dark_pixels,
+                min_mixed_cell_range: tuning.min_mixed_cell_range,
+                count_pixels: tuning.count_pixels,
+            },
+        )
+        .apply(
+            eidos_mask::TraceDualGridThresholdFullLabelCleanArgs {
+                gray: frame.gray.as_ref(),
+                width,
+                height,
+                active_cells: None,
+                tile_backgrounds: scratch.tile_backgrounds.as_slice(),
+                tile_ranges: scratch.tile_ranges.as_slice(),
+                tile_mins: scratch.tile_mins.as_slice(),
+                shifted_backgrounds: scratch.shifted_backgrounds.as_slice(),
+                shifted_ranges: scratch.shifted_ranges.as_slice(),
+                shifted_mins: scratch.shifted_mins.as_slice(),
+                cell_mins: scratch.cell_mins.as_slice(),
+                cell_maxs: scratch.cell_maxs.as_slice(),
+                runs: &mut scratch.cc_runs,
+                row_offsets: &mut scratch.cc_row_offsets,
+                parent: &mut scratch.cc_parent,
+                x0: None,
+                y0: None,
+                x1: None,
+                y1: None,
+                pixels: None,
+                runs_ready: &mut scratch.mask_cc_runs_ready,
+                labels_ready: &mut scratch.mask_cc_labels_ready,
+                labels_rooted: &mut scratch.mask_cc_run_labels_rooted,
+                bounds_ready: &mut scratch.mask_cc_bounds_ready,
+                geom_ready: Some(&mut scratch.trace_current_geom_ready),
+                chains_ready: Some(&mut scratch.trace_current_chains_ready),
+                extrema_ready: Some(&mut scratch.trace_current_extrema_ready),
+            },
+            &mut label_scratch,
+        )
+        .expect("dual-grid fast-bounds full labeler should accept cached grids")
+        .mask_pixels;
+    }
+
+    scratch.mask_cc_run_labels_rooted = false;
+    let drained = eidos_mask::TraceLabeledRowrunSideWorkspaceDrainCleaner::default().drain(
+        eidos_mask::TraceLabeledRowrunSideWorkspaceDrainCleanArgs {
+            side: eidos_mask::TraceLabeledRowrunSideDrainCleanArgs {
+                runs: &mut scratch.cc_runs,
+                parent: &mut scratch.cc_parent,
+                row_offsets: &mut scratch.cc_row_offsets,
+                prev_runs: &mut scratch.cc_prev_runs,
+                curr_runs: &mut scratch.cc_curr_runs,
+                active_cells: &mut scratch.direct_active_cells,
+                x0: &mut scratch.cc_x0,
+                y0: &mut scratch.cc_y0,
+                x1: &mut scratch.cc_x1,
+                y1: &mut scratch.cc_y1,
+                pixels: &mut scratch.cc_pixels,
+            },
+            workspace: eidos_mask::TraceComponentRunWorkspaceDrainCleanArgs {
+                packed_runs: &mut scratch.trace_fused_runs,
+                touched_roots: &mut scratch.trace_touched_roots,
+                root_run_heads: &mut scratch.trace_root_run_heads,
+                root_run_tails: &mut scratch.trace_root_run_tails,
+                root_run_next: &mut scratch.trace_root_run_next,
+            },
+        },
+        &mut scratch.trace_labeled_rowrun_side_workspace_drain,
+    );
+    let band0 = drained.side;
+    let mut band0_runs = band0.runs;
+    let mut band0_parent = band0.parent;
+    let mut band0_offsets = band0.row_offsets;
+    let mut band0_prev = band0.prev_runs;
+    let mut band0_curr = band0.curr_runs;
+    let mut band0_active = band0.active_cells;
+    let mut top_x0 = band0.x0;
+    let mut top_y0 = band0.y0;
+    let mut top_x1 = band0.x1;
+    let mut top_y1 = band0.y1;
+    let mut top_pixels = band0.pixels;
+    let component_workspace = drained.workspace;
+    let mut fused_runs = component_workspace.packed_runs;
+    let mut touched_roots = component_workspace.touched_roots;
+    let mut root_run_heads = component_workspace.root_run_heads;
+    let mut root_run_tails = component_workspace.root_run_tails;
+    let mut root_run_next = component_workspace.root_run_next;
+    let config = fastedge_direct_rowrun_config();
+    let compressed_labels = config.compress_labels;
+    let root_run_labels = config.relabel_roots;
+    let relabel_bounds = root_run_labels && config.relabel_bounds && !config.post_compact;
+    let relabel_chains = relabel_bounds && config.relabel_chains;
+    let relabel_geom = relabel_bounds && !relabel_chains && config.relabel_geom;
+    let mut spill_bands: [eidos_mask::TraceLabeledRowrunCleanBand; 3] =
+        std::array::from_fn(|_| eidos_mask::TraceLabeledRowrunCleanBand::default());
+    let publish_report = eidos_mask::TraceLabeledRowrunFourBandPublishCleaner::default()
+        .publish(
+            eidos_mask::TraceLabeledRowrunFourBandPublishCleanArgs {
+                gray: frame.gray.as_ref(),
+                width,
+                height,
+                split_ys,
+                tile_backgrounds: scratch.tile_backgrounds.as_slice(),
+                tile_ranges: scratch.tile_ranges.as_slice(),
+                tile_mins: scratch.tile_mins.as_slice(),
+                shifted_backgrounds: scratch.shifted_backgrounds.as_slice(),
+                shifted_ranges: scratch.shifted_ranges.as_slice(),
+                shifted_mins: scratch.shifted_mins.as_slice(),
+                cell_mins: scratch.cell_mins.as_slice(),
+                cell_maxs: scratch.cell_maxs.as_slice(),
+                config: labeled_rowrun_range_config(MASK_TILE, threshold, min_range, false, false),
+                compress_labels: compressed_labels,
+                relabel_runs_to_roots: root_run_labels && !relabel_bounds,
+                runs: &mut band0_runs,
+                parent: &mut band0_parent,
+                row_offsets: &mut band0_offsets,
+                prev_runs: &mut band0_prev,
+                curr_runs: &mut band0_curr,
+                active_cells: &mut band0_active,
+                spill_bands: &mut spill_bands,
+            },
+            &mut scratch.trace_labeled_rowrun_four_band_publish,
+        )
+        .expect("mask four-band labeled rowrun publisher should accept cached grids");
+    let drained_bands = eidos_mask::TraceLabeledRowrunBandSetDrainCleaner::default()
+        .drain(
+            eidos_mask::TraceLabeledRowrunBandSetDrainCleanArgs {
+                bands: &mut spill_bands,
+            },
+            &mut scratch.trace_labeled_rowrun_band_set_drain,
+        )
+        .bands;
+    let mut drained_bands = drained_bands.into_iter();
+    let band1 = drained_bands
+        .next()
+        .expect("four-band publisher should drain first spill band");
+    let band2 = drained_bands
+        .next()
+        .expect("four-band publisher should drain second spill band");
+    let band3 = drained_bands
+        .next()
+        .expect("four-band publisher should drain third spill band");
+
+    if relabel_bounds {
+        let labels = band0_parent.len();
+        let bounds_mode = if config.relabel_lazy_bounds {
+            eidos_mask::ComponentBoundsPrepareMode::LazyResetTouched
+        } else {
+            eidos_mask::ComponentBoundsPrepareMode::Full { width, height }
+        };
+        eidos_contour::ComponentRunRelabelWorkspacePrepareCleaner::new(
+            eidos_contour::ComponentRunRelabelWorkspacePrepareCleanConfig {
+                prepare_geom: relabel_geom,
+                prepare_extrema: false,
+                prepare_chains: relabel_chains,
+            },
+        )
+        .prepare(
+            eidos_contour::ComponentRunRelabelWorkspacePrepareCleanArgs {
+                labels,
+                run_capacity: band0_runs.len(),
+                bounds_mode: Some(bounds_mode),
+                x0: &mut top_x0,
+                y0: &mut top_y0,
+                x1: &mut top_x1,
+                y1: &mut top_y1,
+                pixels: &mut top_pixels,
+                touched_roots: &mut touched_roots,
+                min_sum: &mut scratch.trace_min_sum,
+                max_sum: &mut scratch.trace_max_sum,
+                min_diff: &mut scratch.trace_min_diff,
+                max_diff: &mut scratch.trace_max_diff,
+                min_sum_point: &mut scratch.trace_min_sum_point,
+                max_sum_point: &mut scratch.trace_max_sum_point,
+                min_diff_point: &mut scratch.trace_min_diff_point,
+                max_diff_point: &mut scratch.trace_max_diff_point,
+                points_seen: &mut scratch.trace_points_seen,
+                hull_run_heads: &mut scratch.trace_hull_run_heads,
+                hull_run_tails: &mut scratch.trace_hull_run_tails,
+                hull_span_counts: &mut scratch.trace_hull_span_counts,
+                hull_run_next: &mut scratch.trace_hull_run_next,
+                hull_row_spans: &mut scratch.trace_hull_row_spans,
+                root_run_heads: &mut root_run_heads,
+                root_run_tails: &mut root_run_tails,
+                root_run_next: &mut root_run_next,
+            },
+            &mut scratch.component_run_relabel_workspace_prepare,
+        );
+    }
+    if root_run_labels && relabel_bounds {
+        if relabel_geom {
+            eidos_contour::ComponentRunRelabelBoundsHullSpanCleaner::default()
+                .apply_with_parts(
+                    eidos_contour::ComponentRunRelabelBoundsHullSpanCleanArgs {
+                        runs: &mut band0_runs,
+                        label_offset: 0,
+                        parent: &band0_parent,
+                        labels_compressed: compressed_labels,
+                        frame_height: height,
+                        x0: &mut top_x0,
+                        y0: &mut top_y0,
+                        x1: &mut top_x1,
+                        y1: &mut top_y1,
+                        pixels: &mut top_pixels,
+                        touched_roots: &mut touched_roots,
+                        min_sum: &mut scratch.trace_min_sum,
+                        max_sum: &mut scratch.trace_max_sum,
+                        min_diff: &mut scratch.trace_min_diff,
+                        max_diff: &mut scratch.trace_max_diff,
+                        min_sum_point: &mut scratch.trace_min_sum_point,
+                        max_sum_point: &mut scratch.trace_max_sum_point,
+                        min_diff_point: &mut scratch.trace_min_diff_point,
+                        max_diff_point: &mut scratch.trace_max_diff_point,
+                        points_seen: &mut scratch.trace_points_seen,
+                        run_heads: &mut scratch.trace_hull_run_heads,
+                        run_tails: &mut scratch.trace_hull_run_tails,
+                        span_counts: &mut scratch.trace_hull_span_counts,
+                        run_next: &mut scratch.trace_hull_run_next,
+                        row_spans: &mut scratch.trace_hull_row_spans,
+                    },
+                    &mut scratch.trace_component_run_relabel_bounds_span_collect,
+                    &mut scratch.boundary_extrema_hull_row_span_run_append,
+                )
+                .expect("component run relabel bounds hull span cleaner should accept band runs");
+        } else if relabel_chains {
+            eidos_contour::ComponentRunRelabelBoundsHullChainCleaner
+                .apply_with_parts(
+                    eidos_contour::ComponentRunRelabelBoundsHullChainCleanArgs {
+                        runs: &mut band0_runs,
+                        label_offset: 0,
+                        parent: &band0_parent,
+                        labels_compressed: compressed_labels,
+                        frame_height: height,
+                        x0: &mut top_x0,
+                        y0: &mut top_y0,
+                        x1: &mut top_x1,
+                        y1: &mut top_y1,
+                        pixels: &mut top_pixels,
+                        touched_roots: &mut touched_roots,
+                        run_heads: &mut root_run_heads,
+                        run_tails: &mut root_run_tails,
+                        span_counts: &mut scratch.trace_hull_span_counts,
+                        run_next: &mut root_run_next,
+                        row_spans: &mut scratch.trace_hull_row_spans,
+                    },
+                    &mut scratch.trace_component_run_relabel_bounds_span_collect,
+                    &mut scratch.hull_row_span_chain_append_many,
+                )
+                .expect("component run relabel bounds hull chain cleaner should accept band runs");
+        } else {
+            eidos_mask::TraceComponentRunRelabelBoundsSpanCleanCollector::default()
+                .collect(
+                    eidos_mask::TraceComponentRunRelabelBoundsSpanCleanArgs {
+                        runs: &mut band0_runs,
+                        label_offset: 0,
+                        parent: &band0_parent,
+                        labels_compressed: compressed_labels,
+                        frame_height: height,
+                        x0: &mut top_x0,
+                        y0: &mut top_y0,
+                        x1: &mut top_x1,
+                        y1: &mut top_y1,
+                        pixels: &mut top_pixels,
+                        touched_roots: &mut touched_roots,
+                    },
+                    &mut scratch.trace_component_run_relabel_bounds_span_collect,
+                )
+                .expect("component run relabel bounds span collector should accept band runs");
+        }
+    }
+    eidos_mask::TraceComponentRunPostCompactMaybeCleaner::new(
+        eidos_mask::TraceComponentRunPostCompactMaybeCleanConfig {
+            enabled: config.post_compact,
+        },
+    )
+    .compact(
+        eidos_mask::TraceComponentRunPostCompactMaybeCleanArgs {
+            runs: &mut band0_runs,
+            parent: &band0_parent,
+            width,
+            height,
+            x0: &mut top_x0,
+            y0: &mut top_y0,
+            x1: &mut top_x1,
+            y1: &mut top_y1,
+            pixels: &mut top_pixels,
+            touched_roots: &mut touched_roots,
+            packed_runs: &mut fused_runs,
+        },
+        &mut scratch.trace_component_run_post_compact_maybe,
+    )
+    .expect("mask post-compact maybe cleaner should accept band runs");
+    scratch.cc_runs = band0_runs;
+    scratch.cc_parent = band0_parent;
+    scratch.cc_row_offsets = band0_offsets;
+    scratch.cc_prev_runs = band0_prev;
+    scratch.cc_curr_runs = band0_curr;
+    scratch.direct_active_cells = band0_active;
+    scratch.cc_x0 = top_x0;
+    scratch.cc_y0 = top_y0;
+    scratch.cc_x1 = top_x1;
+    scratch.cc_y1 = top_y1;
+    scratch.cc_pixels = top_pixels;
+    let band_restore = eidos_mask::TraceLabeledRowrunBandRestoreCleaner::default();
+    band_restore.restore(
+        eidos_mask::TraceLabeledRowrunBandRestoreCleanArgs {
+            band: band1,
+            runs: &mut scratch.trace_runs,
+            parent: &mut scratch.seed_parent,
+            row_offsets: &mut scratch.trace_row_offsets,
+            prev_runs: &mut scratch.cc_fg_prev_runs,
+            curr_runs: &mut scratch.cc_fg_curr_runs,
+            active_cells: &mut scratch.direct_active_cells_b,
+        },
+        &mut scratch.trace_labeled_rowrun_band_restore,
+    );
+    band_restore.restore(
+        eidos_mask::TraceLabeledRowrunBandRestoreCleanArgs {
+            band: band2,
+            runs: &mut scratch.direct_band_c_runs,
+            parent: &mut scratch.direct_band_c_parent,
+            row_offsets: &mut scratch.direct_band_c_row_offsets,
+            prev_runs: &mut scratch.direct_band_c_prev_runs,
+            curr_runs: &mut scratch.direct_band_c_curr_runs,
+            active_cells: &mut scratch.direct_active_cells_c,
+        },
+        &mut scratch.trace_labeled_rowrun_band_restore,
+    );
+    band_restore.restore(
+        eidos_mask::TraceLabeledRowrunBandRestoreCleanArgs {
+            band: band3,
+            runs: &mut scratch.direct_band_d_runs,
+            parent: &mut scratch.direct_band_d_parent,
+            row_offsets: &mut scratch.direct_band_d_row_offsets,
+            prev_runs: &mut scratch.direct_band_d_prev_runs,
+            curr_runs: &mut scratch.direct_band_d_curr_runs,
+            active_cells: &mut scratch.direct_active_cells_d,
+        },
+        &mut scratch.trace_labeled_rowrun_band_restore,
+    );
+    scratch.mask_cc_run_labels_rooted = root_run_labels;
+    scratch.trace_fused_runs = fused_runs;
+    scratch.trace_touched_roots = touched_roots;
+    scratch.trace_root_run_heads = root_run_heads;
+    scratch.trace_root_run_tails = root_run_tails;
+    scratch.trace_root_run_next = root_run_next;
+    let ready_report = eidos_mask::TraceComponentRunReadyStateFinalizeCleaner::new(
+        eidos_mask::TraceComponentRunReadyStateFinalizeCleanConfig {
+            relabel_geom,
+            relabel_extrema: false,
+            relabel_chains,
+            built_fast_chains: false,
+            prebuild_geom: config.prebuild_geom,
+            prebuild_chains: config.prebuild_chains,
+            skip_geom_extrema_ready: config.geom_skip_extrema_rebuild,
+            mark_bounds_ready: relabel_bounds,
+        },
+    )
+    .finalize(
+        eidos_mask::TraceComponentRunReadyStateFinalizeCleanArgs {
+            geom_ready: &mut scratch.trace_current_geom_ready,
+            chains_ready: &mut scratch.trace_current_chains_ready,
+            extrema_ready: &mut scratch.trace_current_extrema_ready,
+            bounds_ready: &mut scratch.mask_cc_bounds_ready,
+        },
+        &mut scratch.component_run_ready_state_finalize,
+    );
+    match ready_report.resolve.prebuild {
+        eidos_mask::TraceComponentRunReadyStatePrebuild::Geometry => {
+            prebuild_current_labeled_run_geometry(width, height, scratch);
+        }
+        eidos_mask::TraceComponentRunReadyStatePrebuild::Chains => {
+            prebuild_current_labeled_run_chains(width, height, scratch);
+        }
+        eidos_mask::TraceComponentRunReadyStatePrebuild::None => {}
+    }
+    publish_report.mask_pixels
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn emit_fastedge_mask_only_labeled_rowruns_nomask_parallel_from_cached_grids(
+    frame: &Frame,
+    scratch: &mut Scratch,
+    threshold: u8,
+    min_range: u8,
+    build_bounds: bool,
+) -> usize {
+    let width = frame.width;
+    let height = frame.height;
+    scratch.trace_profile_publish_us = 0.0;
+    scratch.trace_profile_join_us = 0.0;
+    scratch.trace_profile_workspace_prepare_us = 0.0;
+    scratch.trace_profile_relabel_us = 0.0;
+    scratch.trace_profile_root_chain_us = 0.0;
+    scratch.trace_profile_post_compact_us = 0.0;
+    scratch.trace_profile_ready_finalize_us = 0.0;
+    scratch.trace_profile_prebuild_us = 0.0;
+    scratch.trace_pre_filter_run_count = 0;
+    scratch.trace_post_filter_run_count = 0;
+    scratch.trace_support_filter_dropped_runs = 0;
+    scratch.trace_support_filter_dropped_pixels = 0;
+    let shift = MASK_TILE / 2;
+    let config = fastedge_direct_rowrun_config();
+    scratch.mask_cc_run_labels_rooted = false;
+    let lean_bounds = !build_bounds && config.lean_bounds;
+    let effective_build_bounds = build_bounds || lean_bounds;
+    let min_dark_pixels = config.cell_min_dark;
+    let min_mixed_cell_range = config.mixed_cell_min_range;
+    let split_den = config.split_den;
+    let split_num = config.split_num.min(split_den);
+    let requested_split = height.saturating_mul(split_num) / split_den;
+    let fixed_split_y = (requested_split / shift) * shift;
+    let split_y = if config.auto_split && min_dark_pixels == 0 {
+        choose_fastedge_direct_auto_split_y(
+            frame,
+            scratch,
+            threshold,
+            min_range,
+            min_dark_pixels,
+            min_mixed_cell_range,
+        )
+        .unwrap_or(fixed_split_y)
+    } else {
+        fixed_split_y
+    };
+    if width.saturating_mul(height) < 640 * 720 || split_y == 0 || split_y >= height {
+        let workspace = eidos_mask::TraceFullLabelFallbackWorkspacePrepareCleaner::default()
+            .prepare(
+                eidos_mask::TraceFullLabelFallbackWorkspacePrepareCleanArgs {
+                    post_compact: config.post_compact,
+                    inline_fused_runs: config.inline_fused_runs,
+                    trace_use_post_compact_runs: config.trace_use_post_compact_runs,
+                    frame_width: width,
+                    frame_height: height,
+                    run_count: scratch.cc_runs.len(),
+                    parent: scratch.cc_parent.as_slice(),
+                    pixels: scratch.cc_pixels.as_slice(),
+                    touched_roots: &mut scratch.trace_touched_roots,
+                    packed_runs: &mut scratch.trace_fused_runs,
+                },
+                &mut scratch.trace_full_label_fallback_workspace_prepare,
+            );
+        let relabel_roots = config.relabel_roots;
+        let relabel_bounds = relabel_roots
+            && config.relabel_bounds
+            && !effective_build_bounds
+            && !config.post_compact;
+        let pixels = eidos_mask::TraceFullLabelRootRelabelCleaner::new(
+            eidos_mask::TraceFullLabelRootRelabelCleanConfig {
+                threshold: direct_mask_run_tuning(MASK_TILE, threshold, min_range)
+                    .direct_run_params(),
+                build_bounds: effective_build_bounds,
+                relabel_roots,
+                relabel_bounds,
+                post_compact: config.post_compact,
+            },
+        )
+        .emit(
+            eidos_mask::TraceFullLabelRootRelabelCleanArgs {
+                gray: frame.gray.as_ref(),
+                width,
+                height,
+                tile_backgrounds: scratch.tile_backgrounds.as_slice(),
+                tile_ranges: scratch.tile_ranges.as_slice(),
+                tile_mins: scratch.tile_mins.as_slice(),
+                shifted_backgrounds: scratch.shifted_backgrounds.as_slice(),
+                shifted_ranges: scratch.shifted_ranges.as_slice(),
+                shifted_mins: scratch.shifted_mins.as_slice(),
+                cell_mins: scratch.cell_mins.as_slice(),
+                cell_maxs: scratch.cell_maxs.as_slice(),
+                runs: &mut scratch.cc_runs,
+                row_offsets: &mut scratch.cc_row_offsets,
+                parent: &mut scratch.cc_parent,
+                x0: &mut scratch.cc_x0,
+                y0: &mut scratch.cc_y0,
+                x1: &mut scratch.cc_x1,
+                y1: &mut scratch.cc_y1,
+                pixels: &mut scratch.cc_pixels,
+                touched_roots: &mut scratch.trace_touched_roots,
+                packed_runs: workspace
+                    .inline_fused_runs
+                    .then_some(&mut scratch.trace_fused_runs),
+                runs_ready: &mut scratch.mask_cc_runs_ready,
+                labels_ready: &mut scratch.mask_cc_labels_ready,
+                labels_rooted: &mut scratch.mask_cc_run_labels_rooted,
+                bounds_ready: &mut scratch.mask_cc_bounds_ready,
+                geom_ready: Some(&mut scratch.trace_current_geom_ready),
+                chains_ready: Some(&mut scratch.trace_current_chains_ready),
+                extrema_ready: Some(&mut scratch.trace_current_extrema_ready),
+            },
+            &mut scratch.trace_full_label_root_relabel,
+        )
+        .expect("dual-grid fast-bounds full labeler should accept cached grids")
+        .mask_pixels;
+        if config.prebuild_geom {
+            prebuild_current_labeled_run_geometry(width, height, scratch);
+        } else if config.prebuild_chains {
+            prebuild_current_labeled_run_chains(width, height, scratch);
+        } else {
+            scratch.trace_current_geom_ready = false;
+            scratch.trace_current_chains_ready = false;
+            scratch.trace_current_extrema_ready = false;
+        }
+        return pixels;
+    }
+
+    let cell_keep = if config.cell_gate {
+        let _ = eidos_mask::TraceDualGridDirectCellGateCleaner::new(
+            eidos_mask::TraceDualGridDirectCellGateCleanConfig {
+                min_box_area: config.cell_gate_min_bbox_area,
+                min_dark_pixels,
+                min_mixed_cell_range,
+            },
+        )
+        .apply(
+            eidos_mask::TraceDualGridDirectCellGateCleanArgs {
+                gray: frame.gray.as_ref(),
+                keep_cells: &mut scratch.tree_seed,
+                width,
+                height,
+                tile_size: MASK_TILE,
+                threshold,
+                min_range,
+                tile_backgrounds: scratch.tile_backgrounds.as_slice(),
+                tile_ranges: scratch.tile_ranges.as_slice(),
+                tile_mins: scratch.tile_mins.as_slice(),
+                shifted_backgrounds: scratch.shifted_backgrounds.as_slice(),
+                shifted_ranges: scratch.shifted_ranges.as_slice(),
+                shifted_mins: scratch.shifted_mins.as_slice(),
+                cell_mins: scratch.cell_mins.as_slice(),
+                cell_maxs: scratch.cell_maxs.as_slice(),
+            },
+            &mut scratch.trace_dual_grid_direct_cell_gate_cleanup,
+        )
+        .expect("dual-grid direct cell gate should accept fastedge cached grids");
+        eidos_mask::TraceDualGridCellKeepDrainCleaner::default()
+            .drain(
+                eidos_mask::TraceDualGridCellKeepDrainCleanArgs {
+                    keep_cells: &mut scratch.tree_seed,
+                },
+                &mut eidos_mask::TraceDualGridCellKeepDrainScratch,
+            )
+            .keep_cells
+    } else {
+        Vec::new()
+    };
+    let cell_keep_slice = if cell_keep.is_empty() {
+        None
+    } else {
+        Some(cell_keep.as_slice())
+    };
+    if config.split_bands >= 8
+        && !build_bounds
+        && cell_keep_slice.is_none()
+        && let Some(split_ys) = fastedge_direct_equal_eight_band_splits_y(height, scratch)
+    {
+        scratch.tree_seed = cell_keep;
+        return emit_fastedge_mask_only_labeled_rowruns_nomask_eight_bands_from_cached_grids(
+            frame, scratch, threshold, min_range, split_ys,
+        );
+    }
+    if config.split_bands >= 4 && !build_bounds && cell_keep_slice.is_none() {
+        let split_ys = if config.auto_split && min_dark_pixels == 0 {
+            choose_fastedge_direct_auto_band_splits_y(
+                frame,
+                scratch,
+                threshold,
+                min_range,
+                min_dark_pixels,
+                min_mixed_cell_range,
+            )
+        } else {
+            fastedge_direct_equal_band_splits_y(height, scratch)
+        };
+        if let Some(split_ys) = split_ys {
+            scratch.tree_seed = cell_keep;
+            return emit_fastedge_mask_only_labeled_rowruns_nomask_four_bands_from_cached_grids(
+                frame, scratch, threshold, min_range, split_ys,
+            );
+        }
+    }
+
+    let drained = eidos_mask::TraceLabeledRowrunSidePairWorkspaceDrainCleaner::default().drain(
+        eidos_mask::TraceLabeledRowrunSidePairWorkspaceDrainCleanArgs {
+            sides: eidos_mask::TraceLabeledRowrunSidePairDrainCleanArgs {
+                top: eidos_mask::TraceLabeledRowrunSideDrainCleanArgs {
+                    runs: &mut scratch.cc_runs,
+                    parent: &mut scratch.cc_parent,
+                    row_offsets: &mut scratch.cc_row_offsets,
+                    prev_runs: &mut scratch.cc_prev_runs,
+                    curr_runs: &mut scratch.cc_curr_runs,
+                    active_cells: &mut scratch.direct_active_cells,
+                    x0: &mut scratch.cc_x0,
+                    y0: &mut scratch.cc_y0,
+                    x1: &mut scratch.cc_x1,
+                    y1: &mut scratch.cc_y1,
+                    pixels: &mut scratch.cc_pixels,
+                },
+                bottom: eidos_mask::TraceLabeledRowrunSideDrainCleanArgs {
+                    runs: &mut scratch.trace_runs,
+                    parent: &mut scratch.seed_parent,
+                    row_offsets: &mut scratch.trace_row_offsets,
+                    prev_runs: &mut scratch.cc_fg_prev_runs,
+                    curr_runs: &mut scratch.cc_fg_curr_runs,
+                    active_cells: &mut scratch.direct_active_cells_b,
+                    x0: &mut scratch.seed_x0,
+                    y0: &mut scratch.seed_y0,
+                    x1: &mut scratch.seed_x1,
+                    y1: &mut scratch.seed_y1,
+                    pixels: &mut scratch.seed_pixels,
+                },
+            },
+            workspace: eidos_mask::TraceComponentRunWorkspaceDrainCleanArgs {
+                packed_runs: &mut scratch.trace_fused_runs,
+                touched_roots: &mut scratch.trace_touched_roots,
+                root_run_heads: &mut scratch.trace_root_run_heads,
+                root_run_tails: &mut scratch.trace_root_run_tails,
+                root_run_next: &mut scratch.trace_root_run_next,
+            },
+        },
+        &mut scratch.trace_labeled_rowrun_side_pair_workspace_drain,
+    );
+    let top = drained.sides.top;
+    let bottom = drained.sides.bottom;
+    let mut top_runs = top.runs;
+    let mut bottom_runs = bottom.runs;
+    let mut top_parent = top.parent;
+    let mut bottom_parent = bottom.parent;
+    let mut top_offsets = top.row_offsets;
+    let mut bottom_offsets = bottom.row_offsets;
+    let mut top_prev = top.prev_runs;
+    let mut top_curr = top.curr_runs;
+    let mut bottom_prev = bottom.prev_runs;
+    let mut bottom_curr = bottom.curr_runs;
+    let mut top_active_cells = top.active_cells;
+    let mut bottom_active_cells = bottom.active_cells;
+    let mut top_x0 = top.x0;
+    let mut top_y0 = top.y0;
+    let mut top_x1 = top.x1;
+    let mut top_y1 = top.y1;
+    let mut top_pixels = top.pixels;
+    let mut bottom_x0 = bottom.x0;
+    let mut bottom_y0 = bottom.y0;
+    let mut bottom_x1 = bottom.x1;
+    let mut bottom_y1 = bottom.y1;
+    let mut bottom_pixels = bottom.pixels;
+    let component_workspace = drained.workspace;
+    let mut fused_runs = component_workspace.packed_runs;
+    let mut touched_roots = component_workspace.touched_roots;
+    let mut root_run_heads = component_workspace.root_run_heads;
+    let mut root_run_tails = component_workspace.root_run_tails;
+    let mut root_run_next = component_workspace.root_run_next;
+    let tile_backgrounds = scratch.tile_backgrounds.as_slice();
+    let tile_ranges = scratch.tile_ranges.as_slice();
+    let tile_mins = scratch.tile_mins.as_slice();
+    let shifted_backgrounds = scratch.shifted_backgrounds.as_slice();
+    let shifted_ranges = scratch.shifted_ranges.as_slice();
+    let shifted_mins = scratch.shifted_mins.as_slice();
+    let cell_mins = scratch.cell_mins.as_slice();
+    let cell_maxs = scratch.cell_maxs.as_slice();
+
+    let trace_publish_start = Instant::now();
+    let range_report = eidos_mask::TraceLabeledRowrunTwoRangePublishCleaner::default()
+        .publish(
+            eidos_mask::TraceLabeledRowrunTwoRangePublishCleanArgs {
+                gray: frame.gray.as_ref(),
+                width,
+                height,
+                split_y,
+                tile_backgrounds,
+                tile_ranges,
+                tile_mins,
+                shifted_backgrounds,
+                shifted_ranges,
+                shifted_mins,
+                cell_mins,
+                cell_maxs,
+                cell_keep: cell_keep_slice,
+                config: labeled_rowrun_range_config(
+                    MASK_TILE,
+                    threshold,
+                    min_range,
+                    effective_build_bounds,
+                    cell_keep_slice.is_some(),
+                ),
+                top_runs: &mut top_runs,
+                top_parent: &mut top_parent,
+                top_x0: &mut top_x0,
+                top_y0: &mut top_y0,
+                top_x1: &mut top_x1,
+                top_y1: &mut top_y1,
+                top_pixels: &mut top_pixels,
+                top_row_offsets: &mut top_offsets,
+                top_prev_runs: &mut top_prev,
+                top_curr_runs: &mut top_curr,
+                top_active_cells: &mut top_active_cells,
+                bottom_runs: &mut bottom_runs,
+                bottom_parent: &mut bottom_parent,
+                bottom_x0: &mut bottom_x0,
+                bottom_y0: &mut bottom_y0,
+                bottom_x1: &mut bottom_x1,
+                bottom_y1: &mut bottom_y1,
+                bottom_pixels: &mut bottom_pixels,
+                bottom_row_offsets: &mut bottom_offsets,
+                bottom_prev_runs: &mut bottom_prev,
+                bottom_curr_runs: &mut bottom_curr,
+                bottom_active_cells: &mut bottom_active_cells,
+            },
+            &mut scratch.trace_labeled_rowrun_two_range_publish,
+        )
+        .expect("mask labeled rowrun two-range publisher should accept split inputs");
+    scratch.trace_profile_publish_us = elapsed_us(trace_publish_start);
+    let top_mask_pixels = range_report.top_mask_pixels;
+    let bottom_mask_pixels = range_report.bottom_mask_pixels;
+    scratch.trace_pre_filter_run_count = range_report
+        .top_pre_filter_run_count
+        .saturating_add(range_report.bottom_pre_filter_run_count);
+    scratch.trace_post_filter_run_count = range_report
+        .top_post_filter_run_count
+        .saturating_add(range_report.bottom_post_filter_run_count);
+    scratch.trace_support_filter_dropped_runs = range_report.support_filter_dropped_runs;
+    scratch.trace_support_filter_dropped_pixels = range_report.support_filter_dropped_pixels;
+    let root_run_labels = config.relabel_roots;
+    let compressed_labels = config.compress_labels;
+    let relabel_bounds =
+        root_run_labels && config.relabel_bounds && !effective_build_bounds && !config.post_compact;
+    let relabel_chains = relabel_bounds && config.relabel_chains;
+    let relabel_geom = relabel_bounds && !relabel_chains && config.relabel_geom;
+    let relabel_extrema =
+        relabel_bounds && !relabel_chains && !relabel_geom && config.relabel_extrema;
+    let defer_bottom_label_offset = config.defer_bottom_label_offset
+        && root_run_labels
+        && relabel_bounds
+        && compressed_labels
+        && !relabel_chains
+        && !relabel_geom
+        && !relabel_extrema;
+
+    let trace_join_start = Instant::now();
+    let join_report = eidos_mask::TraceLabeledRowrunTwoRangeJoinCleaner::default()
+        .join(
+            eidos_mask::TraceLabeledRowrunTwoRangeJoinCleanArgs {
+                split_y,
+                height,
+                defer_bottom_label_offset,
+                build_bounds: effective_build_bounds,
+                compress_labels: compressed_labels,
+                top_runs: &mut top_runs,
+                top_parent: &mut top_parent,
+                top_row_offsets: &mut top_offsets,
+                top_x0: &mut top_x0,
+                top_y0: &mut top_y0,
+                top_x1: &mut top_x1,
+                top_y1: &mut top_y1,
+                top_pixels: &mut top_pixels,
+                bottom_runs: &mut bottom_runs,
+                bottom_parent: &mut bottom_parent,
+                bottom_row_offsets: &bottom_offsets,
+                bottom_x0: &mut bottom_x0,
+                bottom_y0: &mut bottom_y0,
+                bottom_x1: &mut bottom_x1,
+                bottom_y1: &mut bottom_y1,
+                bottom_pixels: &mut bottom_pixels,
+            },
+            &mut scratch.trace_labeled_rowrun_two_range_join,
+        )
+        .expect("mask two-range labeled rowrun joiner should accept split run sets");
+    scratch.trace_profile_join_us = elapsed_us(trace_join_start);
+    let top_run_len = join_report.top_run_len_before_join;
+    let top_label_len = join_report.top_label_len_before_join;
+    {
+        let inline_fused_runs = config.inline_fused_runs
+            && config.trace_use_post_compact_runs
+            && root_run_labels
+            && relabel_bounds
+            && !relabel_chains
+            && !relabel_geom
+            && !relabel_extrema
+            && width <= u16::MAX as usize
+            && height <= u16::MAX as usize;
+        let relabel_run_len = top_runs.len();
+        let skip_bounds_prefill = config.relabel_skip_bounds_prefill
+            && root_run_labels
+            && compressed_labels
+            && config.relabel_fast_bounds
+            && !relabel_chains
+            && !relabel_geom
+            && !relabel_extrema;
+        let trace_workspace_prepare_start = Instant::now();
+        eidos_mask::TraceComponentRunPackedWorkspacePrepareCleaner::new(
+            eidos_mask::TraceComponentRunPackedWorkspacePrepareCleanConfig {
+                refresh_touched_roots: false,
+                refresh_build_from_bounds: false,
+                refresh_reuse_existing: false,
+                reserve_for_target: inline_fused_runs,
+                clear_when_not_reserving: config.inline_fused_runs,
+            },
+        )
+        .prepare(
+            eidos_mask::TraceComponentRunPackedWorkspacePrepareCleanArgs {
+                parent: &[],
+                pixels: &[],
+                touched_roots: &mut scratch.trace_touched_roots,
+                target_run_count: relabel_run_len,
+                packed_runs: &mut fused_runs,
+            },
+            &mut scratch.trace_component_run_packed_workspace_prepare,
+        );
+        scratch.trace_profile_workspace_prepare_us = elapsed_us(trace_workspace_prepare_start);
+        let trace_relabel_start = Instant::now();
+        if relabel_bounds {
+            let labels = top_parent.len();
+            let bounds_prepare_mode = if config.relabel_lazy_bounds {
+                eidos_mask::ComponentBoundsPrepareMode::LazyResetTouched
+            } else if skip_bounds_prefill {
+                eidos_mask::ComponentBoundsPrepareMode::Zeroed
+            } else {
+                eidos_mask::ComponentBoundsPrepareMode::Full { width, height }
+            };
+            eidos_contour::ComponentRunRelabelWorkspacePrepareCleaner::new(
+                eidos_contour::ComponentRunRelabelWorkspacePrepareCleanConfig {
+                    prepare_geom: relabel_geom,
+                    prepare_extrema: relabel_extrema,
+                    prepare_chains: relabel_chains,
+                },
+            )
+            .prepare(
+                eidos_contour::ComponentRunRelabelWorkspacePrepareCleanArgs {
+                    labels,
+                    run_capacity: top_runs.len(),
+                    bounds_mode: Some(bounds_prepare_mode),
+                    x0: &mut top_x0,
+                    y0: &mut top_y0,
+                    x1: &mut top_x1,
+                    y1: &mut top_y1,
+                    pixels: &mut top_pixels,
+                    touched_roots: &mut touched_roots,
+                    min_sum: &mut scratch.trace_min_sum,
+                    max_sum: &mut scratch.trace_max_sum,
+                    min_diff: &mut scratch.trace_min_diff,
+                    max_diff: &mut scratch.trace_max_diff,
+                    min_sum_point: &mut scratch.trace_min_sum_point,
+                    max_sum_point: &mut scratch.trace_max_sum_point,
+                    min_diff_point: &mut scratch.trace_min_diff_point,
+                    max_diff_point: &mut scratch.trace_max_diff_point,
+                    points_seen: &mut scratch.trace_points_seen,
+                    hull_run_heads: &mut scratch.trace_hull_run_heads,
+                    hull_run_tails: &mut scratch.trace_hull_run_tails,
+                    hull_span_counts: &mut scratch.trace_hull_span_counts,
+                    hull_run_next: &mut scratch.trace_hull_run_next,
+                    hull_row_spans: &mut scratch.trace_hull_row_spans,
+                    root_run_heads: &mut root_run_heads,
+                    root_run_tails: &mut root_run_tails,
+                    root_run_next: &mut root_run_next,
+                },
+                &mut scratch.component_run_relabel_workspace_prepare,
+            );
+        }
+        if root_run_labels
+            && relabel_bounds
+            && compressed_labels
+            && !relabel_chains
+            && config.relabel_fast_bounds
+        {
+            let specialized_relabel_geom = relabel_geom && config.relabel_geom_specialized;
+            let defer_relabel_extrema =
+                specialized_relabel_geom && config.relabel_geom_defer_extrema;
+            if defer_bottom_label_offset
+                && !inline_fused_runs
+                && !relabel_geom
+                && !relabel_extrema
+                && config.par_relabel_fast_bounds
+            {
+                eidos_mask::TraceTwoRangeFastBoundsRelabelBottomDrainCleaner::new(
+                    eidos_mask::TraceTwoRangeFastBoundsRelabelBottomDrainCleanConfig {
+                        skip_bottom_bounds_prefill: skip_bounds_prefill,
+                    },
+                )
+                .relabel(
+                    eidos_mask::TraceTwoRangeFastBoundsRelabelBottomDrainCleanArgs {
+                        runs: top_runs.as_mut_slice(),
+                        top_run_len,
+                        top_label_len,
+                        parent: top_parent.as_slice(),
+                        width,
+                        height,
+                        top_x0: &mut top_x0,
+                        top_y0: &mut top_y0,
+                        top_x1: &mut top_x1,
+                        top_y1: &mut top_y1,
+                        top_pixels: &mut top_pixels,
+                        top_touched_roots: &mut touched_roots,
+                        bottom_x0: &mut bottom_x0,
+                        bottom_y0: &mut bottom_y0,
+                        bottom_x1: &mut bottom_x1,
+                        bottom_y1: &mut bottom_y1,
+                        bottom_pixels: &mut bottom_pixels,
+                        bottom_touched_roots: &mut scratch.direct_active_indices_b,
+                    },
+                    &mut scratch.trace_two_range_fast_bounds_relabel_bottom_drain,
+                )
+                .expect("two-range fast bounds relabel bottom-drain should accept fastedge runs");
+            } else if specialized_relabel_geom {
+                if defer_relabel_extrema
+                    && config.relabel_geom_unchecked
+                    && config.par_relabel_geom
+                    && top_run_len > 0
+                    && top_run_len < top_runs.len()
+                {
+                    eidos_contour::TwoRangeRelabelBoundsHullChainBottomDrainCleaner::default()
+                        .relabel(
+                            eidos_contour::TwoRangeRelabelBoundsHullChainBottomDrainCleanArgs {
+                                runs: top_runs.as_mut_slice(),
+                                top_run_len,
+                                parent: top_parent.as_slice(),
+                                labels: top_parent.len(),
+                                frame_width: width,
+                                frame_height: height,
+                                skip_bottom_bounds_prefill: skip_bounds_prefill,
+                                top_x0: &mut top_x0,
+                                top_y0: &mut top_y0,
+                                top_x1: &mut top_x1,
+                                top_y1: &mut top_y1,
+                                top_pixels: &mut top_pixels,
+                                top_touched_roots: &mut touched_roots,
+                                top_min_sum: &mut scratch.trace_min_sum,
+                                top_max_sum: &mut scratch.trace_max_sum,
+                                top_min_diff: &mut scratch.trace_min_diff,
+                                top_max_diff: &mut scratch.trace_max_diff,
+                                top_min_sum_point: &mut scratch.trace_min_sum_point,
+                                top_max_sum_point: &mut scratch.trace_max_sum_point,
+                                top_min_diff_point: &mut scratch.trace_min_diff_point,
+                                top_max_diff_point: &mut scratch.trace_max_diff_point,
+                                top_points_seen: &mut scratch.trace_points_seen,
+                                top_hull_run_heads: &mut scratch.trace_hull_run_heads,
+                                top_hull_run_tails: &mut scratch.trace_hull_run_tails,
+                                top_hull_span_counts: &mut scratch.trace_hull_span_counts,
+                                top_hull_run_next: &mut scratch.trace_hull_run_next,
+                                top_hull_row_spans: &mut scratch.trace_hull_row_spans,
+                                top_root_run_heads: &mut root_run_heads,
+                                top_root_run_tails: &mut root_run_tails,
+                                top_root_run_next: &mut root_run_next,
+                                bottom_x0: &mut bottom_x0,
+                                bottom_y0: &mut bottom_y0,
+                                bottom_x1: &mut bottom_x1,
+                                bottom_y1: &mut bottom_y1,
+                                bottom_pixels: &mut bottom_pixels,
+                                bottom_touched_roots: &mut scratch.direct_active_indices_b,
+                            },
+                            &mut scratch.two_range_relabel_bounds_hull_chain_bottom_drain,
+                        )
+                        .expect("two-range relabel bounds hull chain bottom-drain cleaner should accept fastedge runs");
+                } else {
+                    eidos_contour::ComponentRunRelabelBoundsHullSpanCleaner::new(
+                        eidos_contour::ComponentRunRelabelBoundsHullSpanCleanConfig {
+                            build_extrema: !config.relabel_geom_unchecked || !defer_relabel_extrema,
+                            build_hull_spans: true,
+                            validate_runs: !config.relabel_geom_unchecked,
+                        },
+                    )
+                    .apply_with_parts(
+                        eidos_contour::ComponentRunRelabelBoundsHullSpanCleanArgs {
+                            runs: &mut top_runs,
+                            label_offset: 0usize,
+                            parent: &top_parent,
+                            labels_compressed: true,
+                            frame_height: height,
+                            x0: &mut top_x0,
+                            y0: &mut top_y0,
+                            x1: &mut top_x1,
+                            y1: &mut top_y1,
+                            pixels: &mut top_pixels,
+                            touched_roots: &mut touched_roots,
+                            min_sum: &mut scratch.trace_min_sum,
+                            max_sum: &mut scratch.trace_max_sum,
+                            min_diff: &mut scratch.trace_min_diff,
+                            max_diff: &mut scratch.trace_max_diff,
+                            min_sum_point: &mut scratch.trace_min_sum_point,
+                            max_sum_point: &mut scratch.trace_max_sum_point,
+                            min_diff_point: &mut scratch.trace_min_diff_point,
+                            max_diff_point: &mut scratch.trace_max_diff_point,
+                            points_seen: &mut scratch.trace_points_seen,
+                            run_heads: &mut scratch.trace_hull_run_heads,
+                            run_tails: &mut scratch.trace_hull_run_tails,
+                            span_counts: &mut scratch.trace_hull_span_counts,
+                            run_next: &mut scratch.trace_hull_run_next,
+                            row_spans: &mut scratch.trace_hull_row_spans,
+                        },
+                        &mut scratch.trace_component_run_relabel_bounds_span_collect,
+                        &mut scratch.boundary_extrema_hull_row_span_run_append,
+                    )
+                    .expect(
+                        "component run relabel bounds hull span cleaner should accept fastedge runs",
+                    );
+                }
+            } else {
+                eidos_contour::TwoRangeComponentRunRootRelabelContourCleaner::new(
+                    eidos_contour::TwoRangeComponentRunRootRelabelContourCleanConfig {
+                        split_at_top_run_len: defer_bottom_label_offset,
+                        build_extrema: relabel_geom || relabel_extrema,
+                        build_hull_spans: relabel_geom,
+                        append_root_chains: false,
+                        reset_root_chains: false,
+                    },
+                )
+                .apply(
+                    eidos_contour::TwoRangeComponentRunRootRelabelContourCleanArgs {
+                        runs: top_runs.as_mut_slice(),
+                        top_run_len,
+                        top_label_len,
+                        parent: &mut top_parent,
+                        labels_compressed: true,
+                        frame_height: height,
+                        bounds: Some(
+                            eidos_contour::TwoRangeComponentRunRootRelabelContourBoundsCleanArgs {
+                                x0: &mut top_x0,
+                                y0: &mut top_y0,
+                                x1: &mut top_x1,
+                                y1: &mut top_y1,
+                                pixels: &mut top_pixels,
+                                touched_roots: &mut touched_roots,
+                            },
+                        ),
+                        packed_runs: inline_fused_runs.then_some(&mut fused_runs),
+                        min_sum: &mut scratch.trace_min_sum,
+                        max_sum: &mut scratch.trace_max_sum,
+                        min_diff: &mut scratch.trace_min_diff,
+                        max_diff: &mut scratch.trace_max_diff,
+                        min_sum_point: &mut scratch.trace_min_sum_point,
+                        max_sum_point: &mut scratch.trace_max_sum_point,
+                        min_diff_point: &mut scratch.trace_min_diff_point,
+                        max_diff_point: &mut scratch.trace_max_diff_point,
+                        points_seen: &mut scratch.trace_points_seen,
+                        hull_run_heads: &mut scratch.trace_hull_run_heads,
+                        hull_run_tails: &mut scratch.trace_hull_run_tails,
+                        hull_span_counts: &mut scratch.trace_hull_span_counts,
+                        hull_run_next: &mut scratch.trace_hull_run_next,
+                        hull_row_spans: &mut scratch.trace_hull_row_spans,
+                        root_run_heads: &mut root_run_heads,
+                        root_run_tails: &mut root_run_tails,
+                        root_run_next: &mut root_run_next,
+                    },
+                    &mut scratch.two_range_component_run_root_relabel_contour,
+                )
+                .expect("two-range root relabel contour cleaner should accept fast bounds runs");
+            }
+            let skip_deferred_extrema_rebuild =
+                defer_relabel_extrema && config.geom_skip_extrema_rebuild;
+            if defer_relabel_extrema && !skip_deferred_extrema_rebuild {
+                rebuild_current_extrema_from_hull_spans(
+                    touched_roots.as_slice(),
+                    width,
+                    height,
+                    scratch,
+                );
+            }
+        } else if root_run_labels {
+            eidos_contour::TwoRangeComponentRunRootRelabelContourCleaner::new(
+                eidos_contour::TwoRangeComponentRunRootRelabelContourCleanConfig {
+                    split_at_top_run_len: defer_bottom_label_offset,
+                    build_extrema: relabel_bounds && (relabel_geom || relabel_extrema),
+                    build_hull_spans: relabel_bounds && relabel_geom,
+                    append_root_chains: relabel_bounds && relabel_chains,
+                    reset_root_chains: relabel_bounds && relabel_chains,
+                },
+            )
+            .apply(
+                eidos_contour::TwoRangeComponentRunRootRelabelContourCleanArgs {
+                    runs: top_runs.as_mut_slice(),
+                    top_run_len,
+                    top_label_len,
+                    parent: &mut top_parent,
+                    labels_compressed: compressed_labels,
+                    frame_height: height,
+                    bounds: relabel_bounds.then_some(
+                        eidos_contour::TwoRangeComponentRunRootRelabelContourBoundsCleanArgs {
+                            x0: &mut top_x0,
+                            y0: &mut top_y0,
+                            x1: &mut top_x1,
+                            y1: &mut top_y1,
+                            pixels: &mut top_pixels,
+                            touched_roots: &mut touched_roots,
+                        },
+                    ),
+                    packed_runs: inline_fused_runs.then_some(&mut fused_runs),
+                    min_sum: &mut scratch.trace_min_sum,
+                    max_sum: &mut scratch.trace_max_sum,
+                    min_diff: &mut scratch.trace_min_diff,
+                    max_diff: &mut scratch.trace_max_diff,
+                    min_sum_point: &mut scratch.trace_min_sum_point,
+                    max_sum_point: &mut scratch.trace_max_sum_point,
+                    min_diff_point: &mut scratch.trace_min_diff_point,
+                    max_diff_point: &mut scratch.trace_max_diff_point,
+                    points_seen: &mut scratch.trace_points_seen,
+                    hull_run_heads: &mut scratch.trace_hull_run_heads,
+                    hull_run_tails: &mut scratch.trace_hull_run_tails,
+                    hull_span_counts: &mut scratch.trace_hull_span_counts,
+                    hull_run_next: &mut scratch.trace_hull_run_next,
+                    hull_row_spans: &mut scratch.trace_hull_row_spans,
+                    root_run_heads: &mut root_run_heads,
+                    root_run_tails: &mut root_run_tails,
+                    root_run_next: &mut root_run_next,
+                },
+                &mut scratch.two_range_component_run_root_relabel_contour,
+            )
+            .expect("two-range root relabel contour cleaner should accept relabel runs");
+        }
+        if effective_build_bounds && config.lean_bounds_roots {
+            eidos_mask::ComponentTouchedRootListBuildCleaner::new(
+                eidos_mask::ComponentTouchedRootListBuildCleanConfig {
+                    clear_touched_roots: true,
+                },
+            )
+            .build(
+                eidos_mask::ComponentTouchedRootListBuildCleanArgs {
+                    parent: top_parent.as_slice(),
+                    pixels: top_pixels.as_slice(),
+                    touched_roots: &mut touched_roots,
+                },
+                &mut scratch.component_touched_root_list_build,
+            );
+        }
+        scratch.trace_profile_relabel_us = elapsed_us(trace_relabel_start);
+    };
+    let trace_root_chain_start = Instant::now();
+    let build_fast_chains = eidos_mask::TraceComponentRunRootChainBuildMaybeCleaner::new(
+        eidos_mask::TraceComponentRunRootChainBuildMaybeConfig {
+            root_run_labels,
+            relabel_bounds,
+            relabel_chains,
+            relabel_geom,
+            relabel_extrema,
+            post_compact: config.post_compact,
+            build_fast_chains: config.build_fast_chains,
+        },
+    )
+    .build(
+        eidos_mask::TraceComponentRunRootChainBuildMaybeArgs {
+            runs: &top_runs,
+            label_count: top_parent.len(),
+            no_run: usize::MAX,
+            run_heads: &mut root_run_heads,
+            run_tails: &mut root_run_tails,
+            run_next: &mut root_run_next,
+        },
+        &mut scratch.component_run_root_chain_build_maybe,
+    )
+    .built;
+    scratch.trace_profile_root_chain_us = elapsed_us(trace_root_chain_start);
+
+    let trace_post_compact_start = Instant::now();
+    eidos_mask::TraceComponentRunPostCompactMaybeCleaner::new(
+        eidos_mask::TraceComponentRunPostCompactMaybeCleanConfig {
+            enabled: config.post_compact,
+        },
+    )
+    .compact(
+        eidos_mask::TraceComponentRunPostCompactMaybeCleanArgs {
+            runs: &mut top_runs,
+            parent: &top_parent,
+            width,
+            height,
+            x0: &mut top_x0,
+            y0: &mut top_y0,
+            x1: &mut top_x1,
+            y1: &mut top_y1,
+            pixels: &mut top_pixels,
+            touched_roots: &mut touched_roots,
+            packed_runs: &mut fused_runs,
+        },
+        &mut scratch.trace_component_run_post_compact_maybe,
+    )
+    .expect("mask post-compact maybe cleaner should accept joined runs");
+    scratch.trace_profile_post_compact_us = elapsed_us(trace_post_compact_start);
+
+    scratch.cc_runs = top_runs;
+    scratch.trace_runs = bottom_runs;
+    scratch.cc_parent = top_parent;
+    scratch.seed_parent = bottom_parent;
+    scratch.cc_row_offsets = top_offsets;
+    scratch.trace_row_offsets = bottom_offsets;
+    scratch.cc_prev_runs = top_prev;
+    scratch.cc_curr_runs = top_curr;
+    scratch.cc_fg_prev_runs = bottom_prev;
+    scratch.cc_fg_curr_runs = bottom_curr;
+    scratch.direct_active_cells = top_active_cells;
+    scratch.direct_active_cells_b = bottom_active_cells;
+    scratch.cc_x0 = top_x0;
+    scratch.cc_y0 = top_y0;
+    scratch.cc_x1 = top_x1;
+    scratch.cc_y1 = top_y1;
+    scratch.cc_pixels = top_pixels;
+    scratch.mask_cc_run_labels_rooted = root_run_labels;
+    scratch.seed_x0 = bottom_x0;
+    scratch.seed_y0 = bottom_y0;
+    scratch.seed_x1 = bottom_x1;
+    scratch.seed_y1 = bottom_y1;
+    scratch.seed_pixels = bottom_pixels;
+    scratch.trace_fused_runs = fused_runs;
+    scratch.trace_touched_roots = touched_roots;
+    scratch.trace_root_run_heads = root_run_heads;
+    scratch.trace_root_run_tails = root_run_tails;
+    scratch.trace_root_run_next = root_run_next;
+    scratch.tree_seed = cell_keep;
+    let trace_ready_finalize_start = Instant::now();
+    let ready_report = eidos_mask::TraceComponentRunReadyStateFinalizeCleaner::new(
+        eidos_mask::TraceComponentRunReadyStateFinalizeCleanConfig {
+            relabel_geom,
+            relabel_extrema,
+            relabel_chains,
+            built_fast_chains: build_fast_chains,
+            prebuild_geom: config.prebuild_geom,
+            prebuild_chains: config.prebuild_chains,
+            skip_geom_extrema_ready: config.geom_skip_extrema_rebuild,
+            mark_bounds_ready: lean_bounds || relabel_bounds,
+        },
+    )
+    .finalize(
+        eidos_mask::TraceComponentRunReadyStateFinalizeCleanArgs {
+            geom_ready: &mut scratch.trace_current_geom_ready,
+            chains_ready: &mut scratch.trace_current_chains_ready,
+            extrema_ready: &mut scratch.trace_current_extrema_ready,
+            bounds_ready: &mut scratch.mask_cc_bounds_ready,
+        },
+        &mut scratch.component_run_ready_state_finalize,
+    );
+    scratch.trace_profile_ready_finalize_us = elapsed_us(trace_ready_finalize_start);
+    let trace_prebuild_start = Instant::now();
+    match ready_report.resolve.prebuild {
+        eidos_mask::TraceComponentRunReadyStatePrebuild::Geometry => {
+            prebuild_current_labeled_run_geometry(width, height, scratch);
+        }
+        eidos_mask::TraceComponentRunReadyStatePrebuild::Chains => {
+            prebuild_current_labeled_run_chains(width, height, scratch);
+        }
+        eidos_mask::TraceComponentRunReadyStatePrebuild::None => {}
+    }
+    scratch.trace_profile_prebuild_us = elapsed_us(trace_prebuild_start);
+    top_mask_pixels + bottom_mask_pixels
+}

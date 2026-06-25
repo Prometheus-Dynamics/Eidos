@@ -14,8 +14,6 @@ eidos-contour.workspace = true
 eidos-core.workspace = true
 eidos-frame.workspace = true
 eidos-mask.workspace = true
-rayon = "1.11.0"
-smallvec.workspace = true
 
 [dev-dependencies]
 eidos-test-fixtures.workspace = true

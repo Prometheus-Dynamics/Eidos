@@ -3,6 +3,8 @@ mod box_blur;
 pub(crate) use box_blur::*;
 mod bilateral;
 pub(crate) use bilateral::*;
+mod local_3x3;
+pub(crate) use local_3x3::*;
 mod local_filters;
 pub(crate) use local_filters::*;
 mod gaussian;

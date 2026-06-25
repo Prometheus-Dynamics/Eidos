@@ -25,12 +25,7 @@ pub(crate) fn run_resize_row(
         checksum = checksum.saturating_add(dst.descriptor().width as u64);
     }
     finish_report(
-        row,
-        size,
-        iterations,
-        setup_elapsed_ns,
-        start,
-        checksum,
+        BenchReportContext::new(row, size, iterations, setup_elapsed_ns, start, checksum),
         op.metrics(),
     )
 }
@@ -236,12 +231,7 @@ pub(crate) fn run_geometry_catalog_row(
     }
 
     finish_report_with_memory(
-        row,
-        size,
-        iterations,
-        setup_elapsed_ns,
-        start,
-        checksum,
+        BenchReportContext::new(row, size, iterations, setup_elapsed_ns, start, checksum),
         0,
         retained_buffer_bytes,
     )

@@ -1,4 +1,14 @@
 pub(crate) use super::*;
+
+#[derive(Clone, Copy)]
+pub(crate) struct ThresholdStateRows<'a> {
+    pub(crate) low: u8,
+    pub(crate) high: u8,
+    pub(crate) prev: LumaRows<'a>,
+    pub(crate) current: LumaRows<'a>,
+    pub(crate) width: usize,
+}
+
 pub(crate) fn threshold_hysteresis_rows(
     config: ThresholdDifferenceConfig,
     prev: LumaRows<'_>,
@@ -12,6 +22,13 @@ pub(crate) fn threshold_hysteresis_rows(
 
     let width = prev.width();
     let height = prev.len();
+    let rows = ThresholdStateRows {
+        low: config.low,
+        high: config.high,
+        prev,
+        current,
+        width,
+    };
     state_ring.resize(width.saturating_mul(3), 0);
     state_tags.clear();
     state_tags.resize(3, usize::MAX);
@@ -22,16 +39,7 @@ pub(crate) fn threshold_hysteresis_rows(
         }
         let y0 = y.saturating_sub(1);
         let y1 = y.saturating_add(1).min(height.saturating_sub(1));
-        let prev_slot = match ensure_threshold_state_row(
-            config.low,
-            config.high,
-            prev,
-            current,
-            width,
-            y0,
-            state_ring,
-            state_tags,
-        ) {
+        let prev_slot = match ensure_threshold_state_row(&rows, y0, state_ring, state_tags) {
             Ok(slot) => slot,
             Err(err) => {
                 result = Err(err);
@@ -41,16 +49,7 @@ pub(crate) fn threshold_hysteresis_rows(
         let current_slot = if y == y0 {
             prev_slot
         } else {
-            match ensure_threshold_state_row(
-                config.low,
-                config.high,
-                prev,
-                current,
-                width,
-                y,
-                state_ring,
-                state_tags,
-            ) {
+            match ensure_threshold_state_row(&rows, y, state_ring, state_tags) {
                 Ok(slot) => slot,
                 Err(err) => {
                     result = Err(err);
@@ -61,16 +60,7 @@ pub(crate) fn threshold_hysteresis_rows(
         let next_slot = if y1 == y {
             current_slot
         } else {
-            match ensure_threshold_state_row(
-                config.low,
-                config.high,
-                prev,
-                current,
-                width,
-                y1,
-                state_ring,
-                state_tags,
-            ) {
+            match ensure_threshold_state_row(&rows, y1, state_ring, state_tags) {
                 Ok(slot) => slot,
                 Err(err) => {
                     result = Err(err);
@@ -95,11 +85,7 @@ pub(crate) fn threshold_hysteresis_rows(
 }
 
 pub(crate) fn ensure_threshold_state_row(
-    low: u8,
-    high: u8,
-    prev: LumaRows<'_>,
-    current: LumaRows<'_>,
-    width: usize,
+    rows: &ThresholdStateRows<'_>,
     y: usize,
     state_ring: &mut [u8],
     state_tags: &mut [usize],
@@ -108,14 +94,14 @@ pub(crate) fn ensure_threshold_state_row(
     if state_tags[slot] == y {
         return Ok(slot);
     }
-    let prev_row = prev.row(y)?;
-    let current_row = current.row(y)?;
+    let prev_row = rows.prev.row(y)?;
+    let current_row = rows.current.row(y)?;
     fill_threshold_state_row(
-        low,
-        high,
+        rows.low,
+        rows.high,
         prev_row,
         current_row,
-        &mut state_ring[slot * width..(slot + 1) * width],
+        &mut state_ring[slot * rows.width..(slot + 1) * rows.width],
     )?;
     state_tags[slot] = y;
     Ok(slot)

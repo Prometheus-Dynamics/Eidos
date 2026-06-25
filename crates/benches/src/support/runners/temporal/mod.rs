@@ -71,5 +71,8 @@ pub(crate) fn run_temporal_catalog_row(
         }
         _ => return missing_runner("temporal", row.operation),
     }
-    finish_report_with_scratch(row, size, iterations, setup_elapsed_ns, start, checksum, 0)
+    finish_report_with_scratch(
+        BenchReportContext::new(row, size, iterations, setup_elapsed_ns, start, checksum),
+        0,
+    )
 }

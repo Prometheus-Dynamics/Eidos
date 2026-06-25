@@ -14,7 +14,7 @@ pub(super) fn downscale_mask_rows(
         if result.is_err() {
             return;
         }
-        for dx in 0..dst_width {
+        for (dx, dst_pixel) in dst_row.data().iter_mut().enumerate().take(dst_width) {
             let sx0 = dx * factor;
             let sy0 = dy * factor;
             let mut sum = 0u32;
@@ -31,7 +31,7 @@ pub(super) fn downscale_mask_rows(
                     count += 1;
                 }
             }
-            dst_row.data()[dx] = if count == 0 { 0 } else { (sum / count) as u8 };
+            *dst_pixel = sum.checked_div(count).unwrap_or(0) as u8;
         }
     });
     result
@@ -86,7 +86,7 @@ fn downscale_mask_rows_2x2(
             eidos_frame::downscale_2x2_u8_row(row0, row1, dst);
             return;
         }
-        for dx in 0..dst_width {
+        for (dx, dst_pixel) in dst.iter_mut().enumerate().take(dst_width) {
             let sx = dx * 2;
             let mut sum = u32::from(row0[sx]);
             let mut count = 1u32;
@@ -100,7 +100,7 @@ fn downscale_mask_rows_2x2(
                 sum += u32::from(row1[sx + 1]);
                 count += 1;
             }
-            dst[dx] = (sum / count) as u8;
+            *dst_pixel = (sum / count) as u8;
         }
     });
     result

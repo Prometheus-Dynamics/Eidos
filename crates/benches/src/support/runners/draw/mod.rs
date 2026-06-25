@@ -186,7 +186,10 @@ pub(crate) fn run_draw_catalog_row(
         }
         _ => return missing_runner("draw", row.operation),
     }
-    finish_report_with_scratch(row, size, iterations, setup_elapsed_ns, start, checksum, 0)
+    finish_report_with_scratch(
+        BenchReportContext::new(row, size, iterations, setup_elapsed_ns, start, checksum),
+        0,
+    )
 }
 
 fn draw_blend_mode(operation: &str) -> eidos_draw::BlendMode {

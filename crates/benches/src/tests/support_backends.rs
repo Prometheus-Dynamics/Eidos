@@ -1,0 +1,705 @@
+use super::*;
+
+#[test]
+fn bayer_bilinear_support_reports_expected_backend_labels() {
+    let rows = support_matrix_rows();
+    let size = BenchFrameSize {
+        width: 16,
+        height: 16,
+    };
+    let cases = [
+        (
+            FourCc::RGB3,
+            expected_backend(eidos_core::X86Feature::Ssse3),
+        ),
+        (FourCc::RGBA, expected_backend(eidos_core::X86Feature::Sse2)),
+    ];
+
+    for (output_format, expected_backend) in cases {
+        let rows = rows
+            .iter()
+            .filter(|row| {
+                row.crate_name == "color"
+                    && row.operation == "bayer_demosaic_bilinear_3x3_to_rgb"
+                    && row.input_format == FourCc::RGGB
+                    && row.output_format == output_format
+            })
+            .cloned()
+            .collect::<Vec<_>>();
+        assert_eq!(
+            rows.len(),
+            1,
+            "missing Bayer RGGB->{output_format:?} support row"
+        );
+        let reports = run_support_rows_benchmarks(&rows, size, 1).expect("support row");
+        let report = reports.first().expect("support report");
+        assert_eq!(
+            crate::support::backend_label(report),
+            expected_backend,
+            "Bayer RGGB->{output_format:?} backend label should track the active row path"
+        );
+    }
+}
+
+#[test]
+fn color_packed_support_reports_expected_backend_labels() {
+    let rows = support_matrix_rows();
+    let size = BenchFrameSize {
+        width: 16,
+        height: 16,
+    };
+    let expected_ssse3 = expected_backend(eidos_core::X86Feature::Ssse3);
+    let expected_sse41 = expected_backend(eidos_core::X86Feature::Sse41);
+    let cases = [
+        ("convert_to_luma", FourCc::RGB3, FourCc::R8, expected_ssse3),
+        ("channel_swap", FourCc::RGBA, FourCc::BGRA, expected_ssse3),
+        (
+            "alpha_premultiply",
+            FourCc::RGBA,
+            FourCc::RGBA,
+            expected_ssse3,
+        ),
+        ("rgb_to_ycbcr", FourCc::RGBA, FourCc::RGBA, expected_sse41),
+        ("ycbcr_to_rgb", FourCc::RGBA, FourCc::RGBA, expected_sse41),
+    ];
+
+    for (operation, input_format, output_format, expected_backend) in cases {
+        let rows = rows
+            .iter()
+            .filter(|row| {
+                row.crate_name == "color"
+                    && row.operation == operation
+                    && row.input_format == input_format
+                    && row.output_format == output_format
+            })
+            .cloned()
+            .collect::<Vec<_>>();
+        assert_eq!(
+            rows.len(),
+            1,
+            "missing color/{operation} {input_format:?}->{output_format:?} support row"
+        );
+        let reports = run_support_rows_benchmarks(&rows, size, 1).expect("support row");
+        let report = reports.first().expect("support report");
+        assert_eq!(
+            crate::support::backend_label(report),
+            expected_backend,
+            "color/{operation} {input_format:?}->{output_format:?} backend label should track support reporting"
+        );
+    }
+}
+
+#[test]
+fn threshold_support_reports_expected_backend_labels() {
+    let rows = support_matrix_rows();
+    let size = BenchFrameSize {
+        width: 16,
+        height: 16,
+    };
+    #[cfg(any(
+        all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")),
+        all(feature = "neon", target_arch = "aarch64")
+    ))]
+    let expected_luma =
+        expected_backend_with_fallback(eidos_core::X86Feature::Avx2, eidos_core::X86Feature::Sse2);
+    #[cfg(not(any(
+        all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")),
+        all(feature = "neon", target_arch = "aarch64")
+    )))]
+    let expected_luma = "scalar";
+    #[cfg(any(
+        all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")),
+        all(feature = "neon", target_arch = "aarch64")
+    ))]
+    let expected_ssse3 = expected_backend(eidos_core::X86Feature::Ssse3);
+    #[cfg(not(any(
+        all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")),
+        all(feature = "neon", target_arch = "aarch64")
+    )))]
+    let expected_ssse3 = "scalar-specialized";
+    #[cfg(any(
+        all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")),
+        all(feature = "neon", target_arch = "aarch64")
+    ))]
+    let expected_yuyv = expected_luma;
+    #[cfg(not(any(
+        all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")),
+        all(feature = "neon", target_arch = "aarch64")
+    )))]
+    let expected_yuyv = "scalar-specialized";
+    let cases = [
+        (FourCc::R8, FourCc::R8, expected_luma),
+        (FourCc::RGB3, FourCc::R8, expected_ssse3),
+        (FourCc::YUYV, FourCc::R8, expected_yuyv),
+    ];
+
+    for (input_format, output_format, expected_backend) in cases {
+        let rows = rows
+            .iter()
+            .filter(|row| {
+                row.crate_name == "mask"
+                    && row.operation == "threshold"
+                    && row.input_format == input_format
+                    && row.output_format == output_format
+            })
+            .cloned()
+            .collect::<Vec<_>>();
+        assert_eq!(
+            rows.len(),
+            1,
+            "missing threshold {input_format:?}->{output_format:?} support row"
+        );
+        let reports = run_support_rows_benchmarks(&rows, size, 1).expect("support row");
+        let report = reports.first().expect("support report");
+        assert_eq!(
+            crate::support::backend_label(report),
+            expected_backend,
+            "threshold {input_format:?}->{output_format:?} backend label should track the active row path"
+        );
+    }
+}
+
+#[test]
+fn adaptive_threshold_support_reports_expected_backend_labels() {
+    let rows = support_matrix_rows();
+    let size = BenchFrameSize {
+        width: 16,
+        height: 16,
+    };
+    let expected_luma =
+        expected_backend_with_fallback(eidos_core::X86Feature::Avx2, eidos_core::X86Feature::Sse2);
+    let expected_rgb =
+        expected_backend_with_fallback(eidos_core::X86Feature::Avx2, eidos_core::X86Feature::Ssse3);
+    let expected_ssse3 = expected_backend(eidos_core::X86Feature::Ssse3);
+    let cases = [
+        (
+            "threshold_adaptive_mean",
+            FourCc::R8,
+            FourCc::R8,
+            expected_luma,
+        ),
+        (
+            "threshold_adaptive_mean",
+            FourCc::YUYV,
+            FourCc::R8,
+            expected_luma,
+        ),
+        (
+            "threshold_adaptive_mean",
+            FourCc::RGB3,
+            FourCc::R8,
+            expected_rgb,
+        ),
+        (
+            "threshold_adaptive_gaussian",
+            FourCc::R8,
+            FourCc::R8,
+            expected_luma,
+        ),
+        (
+            "threshold_adaptive_gaussian",
+            FourCc::RGB3,
+            FourCc::R8,
+            expected_ssse3,
+        ),
+    ];
+
+    for (operation, input_format, output_format, expected_backend) in cases {
+        let rows = rows
+            .iter()
+            .filter(|row| {
+                row.crate_name == "mask"
+                    && row.operation == operation
+                    && row.input_format == input_format
+                    && row.output_format == output_format
+            })
+            .cloned()
+            .collect::<Vec<_>>();
+        assert_eq!(
+            rows.len(),
+            1,
+            "missing {operation} {input_format:?}->{output_format:?} support row"
+        );
+        let reports = run_support_rows_benchmarks(&rows, size, 1).expect("support row");
+        let report = reports.first().expect("support report");
+        assert_eq!(
+            crate::support::backend_label(report),
+            expected_backend,
+            "{operation} {input_format:?}->{output_format:?} backend label should track support reporting"
+        );
+    }
+}
+
+#[test]
+fn derived_luma_support_reports_expected_backend_labels() {
+    let rows = support_matrix_rows();
+    let size = BenchFrameSize {
+        width: 16,
+        height: 16,
+    };
+    let expected_sse2 = expected_backend(eidos_core::X86Feature::Sse2);
+    let expected_ssse3 = expected_backend(eidos_core::X86Feature::Ssse3);
+    let cases = [
+        ("mask", "apply_luma_arithmetic", FourCc::R8, expected_sse2),
+        ("mask", "apply_luma_arithmetic", FourCc::YUYV, expected_sse2),
+        (
+            "mask",
+            "apply_luma_arithmetic",
+            FourCc::RGB3,
+            expected_ssse3,
+        ),
+        ("motion", "absolute_difference", FourCc::R8, expected_sse2),
+        (
+            "motion",
+            "absolute_difference",
+            FourCc::RGB3,
+            expected_ssse3,
+        ),
+        (
+            "motion",
+            "threshold_difference",
+            FourCc::RGB3,
+            expected_ssse3,
+        ),
+        ("motion", "scene_change", FourCc::R8, expected_sse2),
+        ("motion", "scene_change", FourCc::RGB3, expected_ssse3),
+    ];
+
+    for (crate_name, operation, input_format, expected_backend) in cases {
+        let rows = rows
+            .iter()
+            .filter(|row| {
+                row.crate_name == crate_name
+                    && row.operation == operation
+                    && row.input_format == input_format
+                    && row.output_format == FourCc::R8
+            })
+            .cloned()
+            .collect::<Vec<_>>();
+        assert_eq!(
+            rows.len(),
+            1,
+            "missing {crate_name}/{operation} {input_format:?}->R8 support row"
+        );
+        let reports = run_support_rows_benchmarks(&rows, size, 1).expect("support row");
+        let report = reports.first().expect("support report");
+        assert_eq!(
+            crate::support::backend_label(report),
+            expected_backend,
+            "{crate_name}/{operation} {input_format:?}->R8 backend label should track support reporting"
+        );
+    }
+}
+
+#[test]
+fn mask_native_support_reports_expected_backend_labels() {
+    let rows = support_matrix_rows();
+    let size = BenchFrameSize {
+        width: 16,
+        height: 16,
+    };
+    let expected_sse2 = expected_backend(eidos_core::X86Feature::Sse2);
+    let expected_ssse3 = expected_backend(eidos_core::X86Feature::Ssse3);
+    let cases = [
+        ("invert", FourCc::R8, FourCc::R8, expected_sse2),
+        ("combine", FourCc::R8, FourCc::R8, expected_sse2),
+        ("morphology", FourCc::R8, FourCc::R8, expected_sse2),
+        ("apply_sparse", FourCc::R8, FourCc::R8, expected_sse2),
+        ("downscale", FourCc::R8, FourCc::R8, expected_ssse3),
+    ];
+
+    for (operation, input_format, output_format, expected_backend) in cases {
+        let rows = rows
+            .iter()
+            .filter(|row| {
+                row.crate_name == "mask"
+                    && row.operation == operation
+                    && row.input_format == input_format
+                    && row.output_format == output_format
+            })
+            .cloned()
+            .collect::<Vec<_>>();
+        assert_eq!(
+            rows.len(),
+            1,
+            "missing mask/{operation} {input_format:?}->{output_format:?} support row"
+        );
+        let reports = run_support_rows_benchmarks(&rows, size, 1).expect("support row");
+        let report = reports.first().expect("support report");
+        assert_eq!(
+            crate::support::backend_label(report),
+            expected_backend,
+            "mask/{operation} {input_format:?}->{output_format:?} backend label should track support reporting"
+        );
+    }
+}
+
+#[test]
+fn gaussian_family_support_reports_expected_backend_labels() {
+    let rows = support_matrix_rows();
+    let size = BenchFrameSize {
+        width: 16,
+        height: 16,
+    };
+    let expected_backend =
+        expected_backend_with_fallback(eidos_core::X86Feature::Avx2, eidos_core::X86Feature::Sse2);
+    let cases = [
+        "blur_gaussian",
+        "difference_of_gaussians",
+        "unsharp_mask",
+        "high_boost_sharpen",
+    ];
+
+    for operation in cases {
+        let rows = rows
+            .iter()
+            .filter(|row| {
+                row.crate_name == "filter"
+                    && row.operation == operation
+                    && row.input_format == FourCc::R8
+                    && row.output_format == FourCc::R8
+            })
+            .cloned()
+            .collect::<Vec<_>>();
+        assert_eq!(
+            rows.len(),
+            1,
+            "missing filter/{operation} R8->R8 support row"
+        );
+        let reports = run_support_rows_benchmarks(&rows, size, 1).expect("support row");
+        let report = reports.first().expect("support report");
+        assert_eq!(
+            crate::support::backend_label(report),
+            expected_backend,
+            "filter/{operation} R8->R8 backend label should track the active Gaussian row path"
+        );
+    }
+}
+
+#[test]
+fn suzuki_abe_support_reports_expected_scan_backend_labels() {
+    let rows = support_matrix_rows();
+    let size = BenchFrameSize {
+        width: 16,
+        height: 16,
+    };
+    let expected_backend = expected_scan_backend();
+    let cases = [
+        "suzuki_abe_external_border_following",
+        "suzuki_abe_ccomp_border_following",
+    ];
+
+    for operation in cases {
+        let rows = rows
+            .iter()
+            .filter(|row| {
+                row.crate_name == "contour"
+                    && row.operation == operation
+                    && row.input_format == FourCc::R8
+                    && row.output_format == FourCc::R8
+            })
+            .cloned()
+            .collect::<Vec<_>>();
+        assert_eq!(
+            rows.len(),
+            1,
+            "missing contour/{operation} R8->R8 support row"
+        );
+        let reports = run_support_rows_benchmarks(&rows, size, 1).expect("support row");
+        let report = reports.first().expect("support report");
+        assert_eq!(
+            crate::support::backend_label(report),
+            expected_backend,
+            "contour/{operation} R8->R8 backend label should track the active scan row path"
+        );
+    }
+}
+
+#[test]
+fn geometry_support_reports_expected_backend_labels() {
+    let rows = support_matrix_rows();
+    let size = BenchFrameSize {
+        width: 16,
+        height: 16,
+    };
+    let expected_sse2 = expected_backend(eidos_core::X86Feature::Sse2);
+    let cases = [
+        (
+            "warp_affine_identity_copy",
+            FourCc::R8,
+            FourCc::R8,
+            "row-copy",
+        ),
+        (
+            "warp_affine_translation_nearest",
+            FourCc::R8,
+            FourCc::R8,
+            expected_sse2,
+        ),
+        (
+            "warp_affine_translation_nearest",
+            FourCc::RGB3,
+            FourCc::RGB3,
+            "row-copy",
+        ),
+        ("warp_affine_linear", FourCc::R8, FourCc::R8, expected_sse2),
+        (
+            "warp_affine_linear",
+            FourCc::RGB3,
+            FourCc::RGB3,
+            "scalar-halfpixel-row",
+        ),
+        ("remap_linear", FourCc::RGBA, FourCc::RGBA, expected_sse2),
+        (
+            "remap_linear",
+            FourCc::RGB3,
+            FourCc::RGB3,
+            "scalar-halfpixel-row",
+        ),
+        ("remap", FourCc::R8, FourCc::R8, "row-copy"),
+    ];
+
+    for (operation, input_format, output_format, expected_backend) in cases {
+        let rows = rows
+            .iter()
+            .filter(|row| {
+                row.crate_name == "geometry"
+                    && row.operation == operation
+                    && row.input_format == input_format
+                    && row.output_format == output_format
+            })
+            .cloned()
+            .collect::<Vec<_>>();
+        assert_eq!(
+            rows.len(),
+            1,
+            "missing geometry/{operation} {input_format:?}->{output_format:?} support row"
+        );
+        let reports = run_support_rows_benchmarks(&rows, size, 1).expect("support row");
+        let report = reports.first().expect("support report");
+        assert_eq!(
+            crate::support::backend_label(report),
+            expected_backend,
+            "geometry/{operation} {input_format:?}->{output_format:?} backend label should track support reporting"
+        );
+    }
+}
+
+#[test]
+fn draw_motion_filter_sampling_support_reports_expected_backend_labels() {
+    let rows = support_matrix_rows();
+    let size = BenchFrameSize {
+        width: 16,
+        height: 16,
+    };
+    let expected_sse2 = expected_backend(eidos_core::X86Feature::Sse2);
+    let expected_ssse3 = expected_backend(eidos_core::X86Feature::Ssse3);
+    let expected_edge_packed = expected_edge_packed_backend();
+    let cases = [
+        (
+            "draw",
+            "draw_primitives",
+            FourCc::RGBA,
+            FourCc::RGBA,
+            expected_sse2,
+        ),
+        (
+            "draw",
+            "draw_contours",
+            FourCc::RGBA,
+            FourCc::RGBA,
+            expected_sse2,
+        ),
+        (
+            "draw",
+            "overlay_mask_replace",
+            FourCc::RGBA,
+            FourCc::RGBA,
+            expected_ssse3,
+        ),
+        (
+            "draw",
+            "overlay_frame_source_over",
+            FourCc::RGBA,
+            FourCc::RGBA,
+            expected_ssse3,
+        ),
+        (
+            "motion",
+            "highlight_motion",
+            FourCc::RGBA,
+            FourCc::RGBA,
+            expected_ssse3,
+        ),
+        (
+            "motion",
+            "running_variance_background",
+            FourCc::R8,
+            FourCc::R8,
+            "scalar-specialized",
+        ),
+        (
+            "filter",
+            "blur_median",
+            FourCc::R8,
+            FourCc::R8,
+            expected_sse2,
+        ),
+        (
+            "filter",
+            "non_max_suppression",
+            FourCc::R8,
+            FourCc::R8,
+            expected_ssse3,
+        ),
+        ("filter", "edge_luma", FourCc::R8, FourCc::R8, expected_sse2),
+        (
+            "filter",
+            "sobel_edges",
+            FourCc::RGB3,
+            FourCc::R8,
+            expected_edge_packed,
+        ),
+        (
+            "sampling",
+            "sample_remap_linear",
+            FourCc::R8,
+            FourCc::R8,
+            expected_sse2,
+        ),
+    ];
+
+    for (crate_name, operation, input_format, output_format, expected_backend) in cases {
+        let rows = rows
+            .iter()
+            .filter(|row| {
+                row.crate_name == crate_name
+                    && row.operation == operation
+                    && row.input_format == input_format
+                    && row.output_format == output_format
+            })
+            .cloned()
+            .collect::<Vec<_>>();
+        assert_eq!(
+            rows.len(),
+            1,
+            "missing {crate_name}/{operation} {input_format:?}->{output_format:?} support row"
+        );
+        let reports = run_support_rows_benchmarks(&rows, size, 1).expect("support row");
+        let report = reports.first().expect("support report");
+        assert_eq!(
+            crate::support::backend_label(report),
+            expected_backend,
+            "{crate_name}/{operation} {input_format:?}->{output_format:?} backend label should track support reporting"
+        );
+    }
+}
+
+#[test]
+fn aruco_detector_support_reports_expected_backend_labels() {
+    let rows = support_matrix_rows();
+    let size = BenchFrameSize {
+        width: 16,
+        height: 16,
+    };
+    let expected_scan = expected_scan_backend();
+    let cases = [
+        (
+            "detectors",
+            "aruco_mask_prep",
+            FourCc::R8,
+            FourCc::R8,
+            expected_upstream_mask_backend(),
+        ),
+        (
+            "detectors",
+            "find_candidate_quads",
+            FourCc::R8,
+            FourCc::R8,
+            expected_scan,
+        ),
+        (
+            "detectors",
+            "detect_aruco",
+            FourCc::RGBA,
+            FourCc::RGBA,
+            expected_upstream_mask_contour_backend(),
+        ),
+        ("aruco", "sample_bit_grid", FourCc::R8, FourCc::R8, "scalar"),
+        (
+            "aruco",
+            "detect_and_decode_quads",
+            FourCc::R8,
+            FourCc::R8,
+            "scalar",
+        ),
+        ("aruco", "decode_quad", FourCc::R8, FourCc::R8, "scalar"),
+    ];
+
+    for (crate_name, operation, input_format, output_format, expected_backend) in cases {
+        let rows = rows
+            .iter()
+            .filter(|row| {
+                row.crate_name == crate_name
+                    && row.operation == operation
+                    && row.input_format == input_format
+                    && row.output_format == output_format
+            })
+            .cloned()
+            .collect::<Vec<_>>();
+        assert_eq!(
+            rows.len(),
+            1,
+            "missing {crate_name}/{operation} {input_format:?}->{output_format:?} support row"
+        );
+        let reports = run_support_rows_benchmarks(&rows, size, 1).expect("support row");
+        let report = reports.first().expect("support report");
+        assert_eq!(
+            crate::support::backend_label(report),
+            expected_backend,
+            "{crate_name}/{operation} {input_format:?}->{output_format:?} backend label should track support reporting"
+        );
+    }
+}
+
+#[test]
+fn draw_support_matrix_rows_have_blend_specific_operation_ids() {
+    let rows = support_matrix_rows();
+
+    let operation_id = |operation: &str| {
+        rows.iter()
+            .find(|row| row.crate_name == "draw" && row.operation == operation)
+            .map(|row| row.operation_id)
+            .expect("draw operation row")
+    };
+
+    assert_eq!(
+        operation_id("overlay_mask_replace"),
+        eidos_core::CvOperationId::DrawMaskOverlayReplace
+    );
+    assert_eq!(
+        operation_id("overlay_mask_source_over"),
+        eidos_core::CvOperationId::DrawMaskOverlaySourceOver
+    );
+    assert_eq!(
+        operation_id("overlay_mask_additive"),
+        eidos_core::CvOperationId::DrawMaskOverlayAdditive
+    );
+    assert_eq!(
+        operation_id("overlay_frame_replace"),
+        eidos_core::CvOperationId::DrawFrameOverlayReplace
+    );
+    assert_eq!(
+        operation_id("overlay_frame_source_over"),
+        eidos_core::CvOperationId::DrawFrameOverlaySourceOver
+    );
+    assert_eq!(
+        operation_id("overlay_frame_additive"),
+        eidos_core::CvOperationId::DrawFrameOverlayAdditive
+    );
+    assert!(
+        rows.iter()
+            .filter(|row| row.crate_name == "draw")
+            .all(|row| row.operation_id != eidos_core::CvOperationId::Unknown)
+    );
+}

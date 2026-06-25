@@ -1,0 +1,696 @@
+pub fn horizontal_3tap_luma_row_u16(data: &[u8], width: usize, out: &mut [u16]) {
+    let len = data.len().min(width).min(out.len());
+    if len == 0 {
+        return;
+    }
+    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    {
+        if neon::horizontal_3tap_luma_row_u16(&data[..len], &mut out[..len]) {
+            return;
+        }
+    }
+    #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
+    {
+        if x86::horizontal_3tap_luma_row_u16(&data[..len], &mut out[..len]) {
+            return;
+        }
+    }
+    horizontal_3tap_luma_row_u16_scalar(&data[..len], &mut out[..len]);
+}
+
+pub fn horizontal_3tap_luma_row_u32(data: &[u8], width: usize, out: &mut [u32]) {
+    let len = data.len().min(width).min(out.len());
+    if len == 0 {
+        return;
+    }
+    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    {
+        if neon::horizontal_3tap_luma_row_u32(&data[..len], &mut out[..len]) {
+            return;
+        }
+    }
+    #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
+    {
+        if x86::horizontal_3tap_luma_row_u32(&data[..len], &mut out[..len]) {
+            return;
+        }
+    }
+    horizontal_3tap_luma_row_u32_scalar(&data[..len], &mut out[..len]);
+}
+
+pub fn rgb_to_ycbcr_packed_row(
+    src_channels: PackedChannels,
+    dst_channels: PackedChannels,
+    width: usize,
+    src: &[u8],
+    dst: &mut [u8],
+) -> bool {
+    if !matches!(
+        (src_channels, dst_channels),
+        (
+            PackedChannels::Rgba | PackedChannels::Bgra,
+            PackedChannels::Rgba | PackedChannels::Bgra
+        )
+    ) {
+        return false;
+    }
+    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    {
+        if neon::rgb_to_ycbcr_packed_row(src_channels, dst_channels, width, src, dst) {
+            return true;
+        }
+    }
+    #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
+    {
+        if x86::rgb_to_ycbcr_packed_row(src_channels, dst_channels, width, src, dst) {
+            return true;
+        }
+    }
+    rgb_to_ycbcr_packed_row_scalar(src_channels, dst_channels, width, src, dst);
+    true
+}
+
+pub fn ycbcr_to_rgb_packed_row(
+    src_channels: PackedChannels,
+    dst_channels: PackedChannels,
+    width: usize,
+    src: &[u8],
+    dst: &mut [u8],
+) -> bool {
+    if !matches!(
+        (src_channels, dst_channels),
+        (
+            PackedChannels::Rgba | PackedChannels::Bgra,
+            PackedChannels::Rgba | PackedChannels::Bgra
+        )
+    ) {
+        return false;
+    }
+    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    {
+        if neon::ycbcr_to_rgb_packed_row(src_channels, dst_channels, width, src, dst) {
+            return true;
+        }
+    }
+    #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
+    {
+        if x86::ycbcr_to_rgb_packed_row(src_channels, dst_channels, width, src, dst) {
+            return true;
+        }
+    }
+    ycbcr_to_rgb_packed_row_scalar(src_channels, dst_channels, width, src, dst);
+    true
+}
+
+pub fn downscale_2x2_u8_row(row0: &[u8], row1: &[u8], dst: &mut [u8]) {
+    let len = dst.len().min(row0.len() / 2).min(row1.len() / 2);
+    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    {
+        if neon::downscale_2x2_u8_row(row0, row1, &mut dst[..len]) {
+            return;
+        }
+    }
+    #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
+    {
+        if x86::downscale_2x2_u8_row(row0, row1, &mut dst[..len]) {
+            return;
+        }
+    }
+    downscale_2x2_u8_row_scalar(row0, row1, &mut dst[..len]);
+}
+
+pub fn mask_highlight_replace_packed_row(
+    channels: PackedChannels,
+    width: usize,
+    mask: &[u8],
+    row: &mut [u8],
+    r: u8,
+    g: u8,
+    b: u8,
+) -> bool {
+    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    {
+        if neon::mask_highlight_replace_packed_row(channels, width, mask, row, r, g, b) {
+            return true;
+        }
+    }
+    #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
+    {
+        if x86::mask_highlight_replace_packed_row(channels, width, mask, row, r, g, b) {
+            return true;
+        }
+    }
+    match channels {
+        PackedChannels::Rgb => {
+            mask_highlight_replace_packed_row_scalar::<3, 0, 1, 2>(width, mask, row, r, g, b)
+        }
+        PackedChannels::Bgr => {
+            mask_highlight_replace_packed_row_scalar::<3, 2, 1, 0>(width, mask, row, r, g, b)
+        }
+        PackedChannels::Rgba => {
+            mask_highlight_replace_packed_row_scalar::<4, 0, 1, 2>(width, mask, row, r, g, b)
+        }
+        PackedChannels::Bgra => {
+            mask_highlight_replace_packed_row_scalar::<4, 2, 1, 0>(width, mask, row, r, g, b)
+        }
+    }
+    true
+}
+
+pub fn mask_highlight_average_packed_row(
+    channels: PackedChannels,
+    width: usize,
+    mask: &[u8],
+    row: &mut [u8],
+    r: u8,
+    g: u8,
+    b: u8,
+) -> bool {
+    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    {
+        if neon::mask_highlight_average_packed_row(channels, width, mask, row, r, g, b) {
+            return true;
+        }
+    }
+    #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
+    {
+        if x86::mask_highlight_average_packed_row(channels, width, mask, row, r, g, b) {
+            return true;
+        }
+    }
+    match channels {
+        PackedChannels::Rgb => {
+            mask_highlight_average_packed_row_scalar::<3, 0, 1, 2>(width, mask, row, r, g, b)
+        }
+        PackedChannels::Bgr => {
+            mask_highlight_average_packed_row_scalar::<3, 2, 1, 0>(width, mask, row, r, g, b)
+        }
+        PackedChannels::Rgba => {
+            mask_highlight_average_packed_row_scalar::<4, 0, 1, 2>(width, mask, row, r, g, b)
+        }
+        PackedChannels::Bgra => {
+            mask_highlight_average_packed_row_scalar::<4, 2, 1, 0>(width, mask, row, r, g, b)
+        }
+    }
+    true
+}
+
+pub fn mask_highlight_additive_packed_row(
+    channels: PackedChannels,
+    width: usize,
+    mask: &[u8],
+    row: &mut [u8],
+    r: u8,
+    g: u8,
+    b: u8,
+) -> bool {
+    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    {
+        if neon::mask_highlight_additive_packed_row(channels, width, mask, row, r, g, b) {
+            return true;
+        }
+    }
+    #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
+    {
+        if x86::mask_highlight_additive_packed_row(channels, width, mask, row, r, g, b) {
+            return true;
+        }
+    }
+    match channels {
+        PackedChannels::Rgb => {
+            mask_highlight_additive_packed_row_scalar::<3, 0, 1, 2>(width, mask, row, r, g, b)
+        }
+        PackedChannels::Bgr => {
+            mask_highlight_additive_packed_row_scalar::<3, 2, 1, 0>(width, mask, row, r, g, b)
+        }
+        PackedChannels::Rgba => {
+            mask_highlight_additive_packed_row_scalar::<4, 0, 1, 2>(width, mask, row, r, g, b)
+        }
+        PackedChannels::Bgra => {
+            mask_highlight_additive_packed_row_scalar::<4, 2, 1, 0>(width, mask, row, r, g, b)
+        }
+    }
+    true
+}
+
+pub fn mask_apply_rgba_replace_packed_row(
+    channels: PackedChannels,
+    width: usize,
+    mask: &[u8],
+    row: &mut [u8],
+    color: Rgba8,
+) -> bool {
+    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    {
+        if neon::mask_apply_rgba_replace_packed_row(channels, width, mask, row, color) {
+            return true;
+        }
+    }
+    #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
+    {
+        if x86::mask_apply_rgba_replace_packed_row(channels, width, mask, row, color) {
+            return true;
+        }
+    }
+    match channels {
+        PackedChannels::Rgb => {
+            mask_apply_rgba_replace_packed_row_scalar::<3, 0, 1, 2, 3>(width, mask, row, color)
+        }
+        PackedChannels::Bgr => {
+            mask_apply_rgba_replace_packed_row_scalar::<3, 2, 1, 0, 3>(width, mask, row, color)
+        }
+        PackedChannels::Rgba => {
+            mask_apply_rgba_replace_packed_row_scalar::<4, 0, 1, 2, 3>(width, mask, row, color)
+        }
+        PackedChannels::Bgra => {
+            mask_apply_rgba_replace_packed_row_scalar::<4, 2, 1, 0, 3>(width, mask, row, color)
+        }
+    }
+    true
+}
+
+pub fn source_over_rgba_packed_row(
+    channels: PackedChannels,
+    width: usize,
+    row: &mut [u8],
+    color: Rgba8,
+) -> bool {
+    if color.a == 0 {
+        return true;
+    }
+    if color.a == 255 {
+        fill_rgba8_row(channels, width, row, color);
+        return true;
+    }
+    match channels {
+        PackedChannels::Rgb => {
+            source_over_rgba_packed_row_scalar::<3, 0, 1, 2, 3>(width, row, color)
+        }
+        PackedChannels::Bgr => {
+            source_over_rgba_packed_row_scalar::<3, 2, 1, 0, 3>(width, row, color)
+        }
+        PackedChannels::Rgba => {
+            source_over_rgba_packed_row_scalar::<4, 0, 1, 2, 3>(width, row, color)
+        }
+        PackedChannels::Bgra => {
+            source_over_rgba_packed_row_scalar::<4, 2, 1, 0, 3>(width, row, color)
+        }
+    }
+    true
+}
+
+pub fn additive_rgba_packed_row(
+    channels: PackedChannels,
+    width: usize,
+    row: &mut [u8],
+    color: Rgba8,
+) -> bool {
+    if color.a == 0 {
+        return true;
+    }
+    match channels {
+        PackedChannels::Rgb => additive_rgba_packed_row_scalar::<3, 0, 1, 2, 3>(width, row, color),
+        PackedChannels::Bgr => additive_rgba_packed_row_scalar::<3, 2, 1, 0, 3>(width, row, color),
+        PackedChannels::Rgba => additive_rgba_packed_row_scalar::<4, 0, 1, 2, 3>(width, row, color),
+        PackedChannels::Bgra => additive_rgba_packed_row_scalar::<4, 2, 1, 0, 3>(width, row, color),
+    }
+    true
+}
+
+pub fn mask_apply_rgba_source_over_packed_row(
+    channels: PackedChannels,
+    width: usize,
+    mask: &[u8],
+    row: &mut [u8],
+    color: Rgba8,
+) -> bool {
+    if color.a == 0 {
+        return true;
+    }
+    match channels {
+        PackedChannels::Rgb => {
+            mask_apply_rgba_source_over_packed_row_scalar::<3, 0, 1, 2, 3>(width, mask, row, color)
+        }
+        PackedChannels::Bgr => {
+            mask_apply_rgba_source_over_packed_row_scalar::<3, 2, 1, 0, 3>(width, mask, row, color)
+        }
+        PackedChannels::Rgba => {
+            mask_apply_rgba_source_over_packed_row_scalar::<4, 0, 1, 2, 3>(width, mask, row, color)
+        }
+        PackedChannels::Bgra => {
+            mask_apply_rgba_source_over_packed_row_scalar::<4, 2, 1, 0, 3>(width, mask, row, color)
+        }
+    }
+    true
+}
+
+pub fn mask_apply_rgba_additive_packed_row(
+    channels: PackedChannels,
+    width: usize,
+    mask: &[u8],
+    row: &mut [u8],
+    color: Rgba8,
+) -> bool {
+    if color.a == 0 {
+        return true;
+    }
+    match channels {
+        PackedChannels::Rgb => {
+            mask_apply_rgba_additive_packed_row_scalar::<3, 0, 1, 2, 3>(width, mask, row, color)
+        }
+        PackedChannels::Bgr => {
+            mask_apply_rgba_additive_packed_row_scalar::<3, 2, 1, 0, 3>(width, mask, row, color)
+        }
+        PackedChannels::Rgba => {
+            mask_apply_rgba_additive_packed_row_scalar::<4, 0, 1, 2, 3>(width, mask, row, color)
+        }
+        PackedChannels::Bgra => {
+            mask_apply_rgba_additive_packed_row_scalar::<4, 2, 1, 0, 3>(width, mask, row, color)
+        }
+    }
+    true
+}
+
+pub fn mask_clear_rgb_packed_row(
+    channels: PackedChannels,
+    width: usize,
+    mask: &[u8],
+    row: &mut [u8],
+) -> EidosResult<usize> {
+    let bpp = channels.bytes_per_pixel();
+    let byte_len = width
+        .checked_mul(bpp)
+        .ok_or(EidosError::InvalidFrameDescriptor {
+            reason: "packed mask-clear row byte count overflowed",
+        })?;
+    let mask = mask
+        .get(..width)
+        .ok_or(EidosError::InvalidFrameDescriptor {
+            reason: "packed mask-clear mask row is shorter than visible width",
+        })?;
+    let row = row
+        .get_mut(..byte_len)
+        .ok_or(EidosError::InvalidFrameDescriptor {
+            reason: "packed mask-clear row is shorter than visible width",
+        })?;
+    let offsets = packed_channel_offsets(channels);
+    for (x, mask) in mask.iter().copied().enumerate() {
+        if mask != 0 {
+            continue;
+        }
+        let offset = x * bpp;
+        row[offset + offsets.r] = 0;
+        row[offset + offsets.g] = 0;
+        row[offset + offsets.b] = 0;
+    }
+    Ok(width)
+}
+
+pub fn source_over_packed4_row(
+    src_channels: PackedChannels,
+    dst_channels: PackedChannels,
+    width: usize,
+    src: &[u8],
+    dst: &mut [u8],
+) -> bool {
+    if src_channels != dst_channels
+        || !matches!(src_channels, PackedChannels::Rgba | PackedChannels::Bgra)
+    {
+        return false;
+    }
+    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    {
+        if neon::source_over_packed4_row(width, src, dst) {
+            return true;
+        }
+    }
+    #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
+    {
+        if x86::source_over_packed4_row(width, src, dst) {
+            return true;
+        }
+    }
+    source_over_packed4_row_scalar(width, src, dst);
+    true
+}
+
+pub fn additive_packed4_row(
+    src_channels: PackedChannels,
+    dst_channels: PackedChannels,
+    width: usize,
+    src: &[u8],
+    dst: &mut [u8],
+) -> bool {
+    if src_channels != dst_channels
+        || !matches!(src_channels, PackedChannels::Rgba | PackedChannels::Bgra)
+    {
+        return false;
+    }
+    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    {
+        if neon::additive_packed4_row(width, src, dst) {
+            return true;
+        }
+    }
+    #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
+    {
+        if x86::additive_packed4_row(width, src, dst) {
+            return true;
+        }
+    }
+    additive_packed4_row_scalar(width, src, dst);
+    true
+}
+
+#[derive(Clone, Copy)]
+struct PackedOverlayLayout {
+    bpp: usize,
+    r: usize,
+    g: usize,
+    b: usize,
+    a: Option<usize>,
+}
+
+pub fn overlay_packed_row(
+    src_channels: PackedChannels,
+    dst_channels: PackedChannels,
+    width: usize,
+    src: &[u8],
+    dst: &mut [u8],
+    blend: PackedOverlayBlendMode,
+) -> EidosResult<()> {
+    if blend == PackedOverlayBlendMode::SourceOver
+        && source_over_packed4_row(src_channels, dst_channels, width, src, dst)
+    {
+        return Ok(());
+    }
+    if blend == PackedOverlayBlendMode::Additive
+        && additive_packed4_row(src_channels, dst_channels, width, src, dst)
+    {
+        return Ok(());
+    }
+
+    let src_layout = packed_overlay_layout(src_channels);
+    let dst_layout = packed_overlay_layout(dst_channels);
+    let src_len = checked_packed_overlay_row_len(
+        width,
+        src_layout.bpp,
+        "packed overlay source row byte count",
+    )?;
+    let dst_len = checked_packed_overlay_row_len(
+        width,
+        dst_layout.bpp,
+        "packed overlay destination row byte count",
+    )?;
+    let src = src
+        .get(..src_len)
+        .ok_or(EidosError::InvalidFrameDescriptor {
+            reason: "packed overlay source row is shorter than visible width",
+        })?;
+    let dst = dst
+        .get_mut(..dst_len)
+        .ok_or(EidosError::InvalidFrameDescriptor {
+            reason: "packed overlay destination row is shorter than visible width",
+        })?;
+
+    if src_channels == dst_channels
+        && (blend == PackedOverlayBlendMode::Replace
+            || (blend == PackedOverlayBlendMode::SourceOver && src_layout.a.is_none()))
+    {
+        dst.copy_from_slice(src);
+        return Ok(());
+    }
+    if src_channels == dst_channels
+        && blend == PackedOverlayBlendMode::Additive
+        && src_layout.a.is_none()
+    {
+        additive_same_layout_opaque_row(src, dst);
+        return Ok(());
+    }
+
+    match blend {
+        PackedOverlayBlendMode::Replace => {
+            replace_overlay_row(src_layout, dst_layout, width, src, dst)
+        }
+        PackedOverlayBlendMode::SourceOver => {
+            source_over_overlay_row(src_layout, dst_layout, width, src, dst)
+        }
+        PackedOverlayBlendMode::Additive => {
+            additive_overlay_row(src_layout, dst_layout, width, src, dst)
+        }
+    }
+    Ok(())
+}
+
+pub fn median_3x3_u8_clamp_row(
+    row0: &[u8],
+    row1: &[u8],
+    row2: &[u8],
+    width: usize,
+    dst: &mut [u8],
+) {
+    let len = width
+        .min(row0.len())
+        .min(row1.len())
+        .min(row2.len())
+        .min(dst.len());
+    if len == 0 {
+        return;
+    }
+    dst[0] = median_3x3_u8_clamp_pixel(row0, row1, row2, 0, len);
+    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    let mut x = neon::median_3x3_u8_clamp_row(row0, row1, row2, len, dst);
+    #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
+    let mut x = x86::median_3x3_u8_clamp_row(row0, row1, row2, len, dst);
+    #[cfg(not(any(
+        all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")),
+        all(feature = "neon", target_arch = "aarch64")
+    )))]
+    let mut x = 1usize;
+    while x < len.saturating_sub(1) {
+        dst[x] = median_3x3_u8_clamp_pixel(row0, row1, row2, x, len);
+        x += 1;
+    }
+    if len > 1 {
+        let last = len - 1;
+        dst[last] = median_3x3_u8_clamp_pixel(row0, row1, row2, last, len);
+    }
+}
+
+pub fn gradient_3x3_magnitude_u8_clamp_row(
+    mode: Gradient3x3MagnitudeMode,
+    row0: &[u8],
+    row1: &[u8],
+    row2: &[u8],
+    width: usize,
+    dst: &mut [u8],
+) {
+    let len = width
+        .min(row0.len())
+        .min(row1.len())
+        .min(row2.len())
+        .min(dst.len());
+    if len == 0 {
+        return;
+    }
+    dst[0] = gradient_3x3_magnitude_u8_clamp_pixel(mode, row0, row1, row2, 0, len);
+    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    let mut x = neon::gradient_3x3_magnitude_u8_clamp_row(mode, row0, row1, row2, len, dst);
+    #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
+    let mut x = x86::gradient_3x3_magnitude_u8_clamp_row(mode, row0, row1, row2, len, dst);
+    #[cfg(not(any(
+        all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")),
+        all(feature = "neon", target_arch = "aarch64")
+    )))]
+    let mut x = 1usize;
+    while x < len.saturating_sub(1) {
+        dst[x] = gradient_3x3_magnitude_u8_clamp_pixel(mode, row0, row1, row2, x, len);
+        x += 1;
+    }
+    if len > 1 {
+        let last = len - 1;
+        dst[last] = gradient_3x3_magnitude_u8_clamp_pixel(mode, row0, row1, row2, last, len);
+    }
+}
+
+pub fn first_nonzero_u8(values: &[u8]) -> Option<usize> {
+    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    {
+        neon::first_nonzero_u8(values)
+    }
+    #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
+    {
+        x86::first_nonzero_u8(values)
+    }
+    #[cfg(not(any(
+        all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")),
+        all(feature = "neon", target_arch = "aarch64")
+    )))]
+    {
+        first_nonzero_u8_scalar(values)
+    }
+}
+
+pub fn last_nonzero_u8(values: &[u8]) -> Option<usize> {
+    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    {
+        neon::last_nonzero_u8(values)
+    }
+    #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
+    {
+        x86::last_nonzero_u8(values)
+    }
+    #[cfg(not(any(
+        all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")),
+        all(feature = "neon", target_arch = "aarch64")
+    )))]
+    {
+        last_nonzero_u8_scalar(values)
+    }
+}
+
+pub fn slice_has_nonzero_u8(values: &[u8]) -> bool {
+    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    {
+        neon::slice_has_nonzero_u8(values)
+    }
+    #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
+    {
+        x86::slice_has_nonzero_u8(values)
+    }
+    #[cfg(not(any(
+        all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")),
+        all(feature = "neon", target_arch = "aarch64")
+    )))]
+    {
+        slice_has_nonzero_u8_scalar(values)
+    }
+}
+
+pub fn slice_has_zero_u8(values: &[u8]) -> bool {
+    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    {
+        neon::slice_has_zero_u8(values)
+    }
+    #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
+    {
+        x86::slice_has_zero_u8(values)
+    }
+    #[cfg(not(any(
+        all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")),
+        all(feature = "neon", target_arch = "aarch64")
+    )))]
+    {
+        slice_has_zero_u8_scalar(values)
+    }
+}
+
+#[inline]
+pub fn row_all_zero_u8(row: &[u8], width: usize) -> bool {
+    !slice_has_nonzero_u8(&row[..width])
+}
+
+#[inline]
+pub fn row_all_nonzero_u8(row: &[u8], width: usize) -> bool {
+    !slice_has_zero_u8(&row[..width])
+}

@@ -14,7 +14,7 @@ proc-macro = true
 [dependencies]
 
 [dev-dependencies]
-trybuild = "1.0.114"
+trybuild.workspace = true
 
 [features]
 default = []

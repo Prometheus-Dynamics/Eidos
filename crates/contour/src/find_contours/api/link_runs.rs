@@ -15,9 +15,8 @@ impl ContourFinder {
         self.link_parent_labels.push(0);
         let mut next_label = 1u32;
 
-        for y in 0..height {
+        for (y, row) in mask_rows.iter().copied().enumerate().take(height) {
             self.link_current_runs.clear();
-            let row = mask_rows[y];
             let mut x = 0usize;
             while x < width {
                 while x < width && row[x] == 0 {
@@ -148,9 +147,8 @@ impl ContourFinder {
         self.link_background_parent_labels.push(0);
         let mut next_label = 1u32;
 
-        for y in 0..height {
+        for (y, row) in mask_rows.iter().copied().enumerate().take(height) {
             self.link_background_current_runs.clear();
-            let row = mask_rows[y];
             let mut x = 0usize;
             while x < width {
                 while x < width && row[x] != 0 {
@@ -295,8 +293,8 @@ fn build_link_row_offsets(runs: &[ContourRun], height: usize, row_offsets: &mut 
     row_offsets.clear();
     row_offsets.resize(height + 1, runs.len());
     let mut run_index = 0usize;
-    for y in 0..height {
-        row_offsets[y] = run_index;
+    for (y, row_offset) in row_offsets.iter_mut().enumerate().take(height) {
+        *row_offset = run_index;
         while run_index < runs.len() && runs[run_index].y as usize == y {
             run_index += 1;
         }

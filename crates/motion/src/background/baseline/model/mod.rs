@@ -58,10 +58,12 @@ pub(crate) fn update_variance_rows(
     dst_rows: &mut eidos_core::VisibleRowsMut<'_>,
 ) -> EidosResult<()> {
     let width = source_rows.width();
-    let alpha = config.alpha;
-    let variance_alpha = config.variance_alpha;
-    let absolute_threshold = f32::from(config.threshold);
-    let sigma_threshold = config.sigma_threshold;
+    let variance_update = VarianceUpdateParams {
+        alpha: config.alpha,
+        variance_alpha: config.variance_alpha,
+        absolute_threshold: f32::from(config.threshold),
+        sigma_threshold: config.sigma_threshold,
+    };
     let mut result = Ok(());
     dst_rows.for_each_row_mut(|y, mut dst_row| {
         if result.is_err() {
@@ -86,10 +88,7 @@ pub(crate) fn update_variance_rows(
                 mean_row,
                 variance_row,
                 dst_data,
-                alpha,
-                variance_alpha,
-                absolute_threshold,
-                sigma_threshold,
+                variance_update,
             );
             return;
         }
@@ -102,13 +101,14 @@ pub(crate) fn update_variance_rows(
                 }
             };
             let diff = current - mean_row[x];
-            let sigma_gate = sigma_threshold * variance_row[x].max(0.0).sqrt();
-            let changed = diff.abs() > absolute_threshold.max(sigma_gate)
+            let sigma_gate = variance_update.sigma_threshold * variance_row[x].max(0.0).sqrt();
+            let changed = diff.abs() > variance_update.absolute_threshold.max(sigma_gate)
                 && !is_shadow(config.shadow_policy, current, mean_row[x]);
             if should_update(config.update_policy, changed) {
-                mean_row[x] += alpha * diff;
+                mean_row[x] += variance_update.alpha * diff;
                 let updated_diff = current - mean_row[x];
-                variance_row[x] += variance_alpha * (updated_diff * updated_diff - variance_row[x]);
+                variance_row[x] += variance_update.variance_alpha
+                    * (updated_diff * updated_diff - variance_row[x]);
                 variance_row[x] = variance_row[x].max(0.0);
             }
             *dst = if changed { 255 } else { 0 };

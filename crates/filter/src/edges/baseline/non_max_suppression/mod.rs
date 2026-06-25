@@ -85,8 +85,8 @@ pub(crate) fn non_max_suppression_rows_interior(
         };
         let dst = row.data();
         if y == 0 || y + 1 == height {
-            for x in 0..width {
-                dst[x] = non_max_suppression_pixel(
+            for (x, dst_pixel) in dst.iter_mut().enumerate().take(width) {
+                *dst_pixel = non_max_suppression_pixel(
                     mag_rows,
                     ori_row.data(),
                     width,

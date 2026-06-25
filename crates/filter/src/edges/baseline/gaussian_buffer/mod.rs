@@ -163,13 +163,13 @@ pub(crate) fn gaussian_horizontal_sum_row(
     Ok(())
 }
 
-pub(crate) fn gaussian_horizontal_row_for_y<'a>(
+pub(crate) fn gaussian_horizontal_row_for_y(
     border: BorderMode,
-    horizontal_sums: &'a [u32],
+    horizontal_sums: &[u32],
     width: usize,
     height: usize,
     y: i32,
-) -> EidosResult<&'a [u32]> {
+) -> EidosResult<&[u32]> {
     let mapped_y = if y >= 0 && y < height as i32 {
         y as usize
     } else {

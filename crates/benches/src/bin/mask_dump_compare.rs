@@ -1,4 +1,7 @@
-use std::{fs, path::PathBuf};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args = std::env::args().skip(1).collect::<Vec<_>>();
@@ -65,12 +68,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
 
     let markdown = render_report(
-        &a,
-        &b,
-        width,
-        height,
-        frames,
-        border_radius,
+        MaskReportSummary {
+            a: &a,
+            b: &b,
+            width,
+            height,
+            frames,
+            border_radius,
+        },
         totals,
         worst_agreement,
     );
@@ -108,6 +113,16 @@ struct MaskCompareTotals {
     intersection: usize,
     border_disagreements: usize,
     interior_disagreements: usize,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct MaskReportSummary<'a> {
+    a: &'a Path,
+    b: &'a Path,
+    width: usize,
+    height: usize,
+    frames: usize,
+    border_radius: usize,
 }
 
 impl MaskCompareTotals {
@@ -165,12 +180,7 @@ fn compare_frame(
 }
 
 fn render_report(
-    a: &PathBuf,
-    b: &PathBuf,
-    width: usize,
-    height: usize,
-    frames: usize,
-    border_radius: usize,
+    summary: MaskReportSummary<'_>,
     totals: MaskCompareTotals,
     worst_agreement: (usize, f64),
 ) -> String {
@@ -182,11 +192,11 @@ fn render_report(
     };
     let mut out = String::new();
     out.push_str("# Mask Dump Comparison\n\n");
-    out.push_str(&format!("- a: `{}`\n", a.display()));
-    out.push_str(&format!("- b: `{}`\n", b.display()));
-    out.push_str(&format!("- size: {width}x{height}\n"));
-    out.push_str(&format!("- frames: {frames}\n"));
-    out.push_str(&format!("- border_radius: {border_radius}\n"));
+    out.push_str(&format!("- a: `{}`\n", summary.a.display()));
+    out.push_str(&format!("- b: `{}`\n", summary.b.display()));
+    out.push_str(&format!("- size: {}x{}\n", summary.width, summary.height));
+    out.push_str(&format!("- frames: {}\n", summary.frames));
+    out.push_str(&format!("- border_radius: {}\n", summary.border_radius));
     if worst_agreement.0 != usize::MAX {
         out.push_str(&format!(
             "- worst_frame: {} ({:.2}% agreement)\n",
@@ -198,11 +208,11 @@ fn render_report(
     out.push_str("| --- | ---: |\n");
     out.push_str(&format!(
         "| a_foreground_avg | {:.2} |\n",
-        totals.a_foreground as f64 / frames.max(1) as f64
+        totals.a_foreground as f64 / summary.frames.max(1) as f64
     ));
     out.push_str(&format!(
         "| b_foreground_avg | {:.2} |\n",
-        totals.b_foreground as f64 / frames.max(1) as f64
+        totals.b_foreground as f64 / summary.frames.max(1) as f64
     ));
     out.push_str(&format!(
         "| pixel_agreement | {:.4}% |\n",

@@ -43,24 +43,14 @@ pub(crate) fn run_connected_component_boundaries_row(
             .saturating_add(output.contours.items.len() as u64)
             .saturating_add(output.hierarchy.len() as u64);
         return finish_report_with_retained_override(
-            row,
-            size,
-            iterations,
-            setup_elapsed_ns,
-            start,
-            checksum,
+            BenchReportContext::new(row, size, iterations, setup_elapsed_ns, start, checksum),
             op.metrics(),
             op.scratch_capacity_bytes()
                 .saturating_add(op.retained_point_capacity_bytes()),
         );
     }
     finish_report_with_extra_retained(
-        row,
-        size,
-        iterations,
-        setup_elapsed_ns,
-        start,
-        checksum,
+        BenchReportContext::new(row, size, iterations, setup_elapsed_ns, start, checksum),
         op.metrics(),
         op.retained_point_capacity_bytes(),
     )
@@ -190,5 +180,8 @@ pub(crate) fn run_contour_analysis_catalog_row(
         }
         _ => return missing_runner("contour", row.operation),
     }
-    finish_report_with_scratch(row, size, iterations, setup_elapsed_ns, start, checksum, 0)
+    finish_report_with_scratch(
+        BenchReportContext::new(row, size, iterations, setup_elapsed_ns, start, checksum),
+        0,
+    )
 }

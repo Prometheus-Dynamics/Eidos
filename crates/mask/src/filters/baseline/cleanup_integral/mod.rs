@@ -9,7 +9,8 @@ pub(crate) fn remove_small_noise(
     if remove.capacity() != 0 {
         remove.shrink_to(0);
     }
-    components.apply_run_length_without_label_image(ConnectedComponentsArgs { mask })?;
+    components
+        .apply_run_length_retained_runs_without_label_image(ConnectedComponentsArgs { mask })?;
     components
         .remove_run_spans_by_area_at_most(config.max_area, crate::ComponentFilterArgs { mask })
 }

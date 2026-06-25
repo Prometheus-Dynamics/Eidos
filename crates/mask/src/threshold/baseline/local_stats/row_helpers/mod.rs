@@ -165,10 +165,10 @@ pub(crate) fn local_stats_threshold_radius3_row<const SAUVOLA: bool>(
     }
 
     let left_end = width.min(RADIUS);
-    for x in 0..left_end {
+    for (x, dst_pixel) in dst_data.iter_mut().enumerate().take(left_end) {
         let (window_sum, window_squared_sum, horizontal_count) =
             radius3_local_stats_edge_window(column_sums, column_squared_sums, width, x);
-        dst_data[x] = local_stats_threshold_value_const::<SAUVOLA>(
+        *dst_pixel = local_stats_threshold_value_const::<SAUVOLA>(
             value_at(x),
             window_sum,
             u64::from(window_squared_sum),
@@ -189,8 +189,13 @@ pub(crate) fn local_stats_threshold_radius3_row<const SAUVOLA: bool>(
             .sum::<u32>();
         let count = FULL_WIDTH.saturating_mul(vertical_count).max(1) as f32;
         let interior_end = width - RADIUS;
-        for x in RADIUS..interior_end {
-            dst_data[x] = local_stats_threshold_value_const::<SAUVOLA>(
+        for (x, dst_pixel) in dst_data
+            .iter_mut()
+            .enumerate()
+            .take(interior_end)
+            .skip(RADIUS)
+        {
+            *dst_pixel = local_stats_threshold_value_const::<SAUVOLA>(
                 value_at(x),
                 window_sum,
                 u64::from(window_squared_sum),
@@ -213,10 +218,15 @@ pub(crate) fn local_stats_threshold_radius3_row<const SAUVOLA: bool>(
     } else {
         left_end
     };
-    for x in right_start..width {
+    for (x, dst_pixel) in dst_data
+        .iter_mut()
+        .enumerate()
+        .take(width)
+        .skip(right_start)
+    {
         let (window_sum, window_squared_sum, horizontal_count) =
             radius3_local_stats_edge_window(column_sums, column_squared_sums, width, x);
-        dst_data[x] = local_stats_threshold_value_const::<SAUVOLA>(
+        *dst_pixel = local_stats_threshold_value_const::<SAUVOLA>(
             value_at(x),
             window_sum,
             u64::from(window_squared_sum),

@@ -43,7 +43,7 @@ impl DetectionSmoother {
                     if !should_reset_track(self.config, &track.detection, detection) {
                         smooth_detection(self.config.alpha, &track.detection, detection);
                     }
-                    track.detection = detection.clone();
+                    track.detection = *detection;
                     track.missing_frames = 0;
                     track.last_seen_frame = frame_index;
                 }
@@ -51,7 +51,7 @@ impl DetectionSmoother {
                     self.tracks.insert(
                         detection.id,
                         DetectionTrack {
-                            detection: detection.clone(),
+                            detection: *detection,
                             missing_frames: 0,
                             last_seen_frame: frame_index,
                         },

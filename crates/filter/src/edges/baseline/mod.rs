@@ -1,4 +1,6 @@
 pub(in crate::edges) use super::*;
+mod border_pixels;
+pub(crate) use border_pixels::*;
 mod gaussian_buffer;
 pub(crate) use gaussian_buffer::*;
 mod log;

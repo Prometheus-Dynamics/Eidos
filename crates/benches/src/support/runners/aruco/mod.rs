@@ -7,9 +7,7 @@ pub(crate) fn run_aruco_catalog_row(
     let setup_start = Instant::now();
     let frame = build_frame(size, row.input_format)?;
     let quad = synthetic_aruco_quad(size);
-    let quads = eidos_aruco::ArucoQuads {
-        items: vec![quad.clone()],
-    };
+    let quads = eidos_aruco::ArucoQuads { items: vec![quad] };
     let dictionary = eidos_aruco::dictionary(eidos_aruco::ArucoDictionaryKind::Aruco4x4_50);
     let grid =
         eidos_aruco::BitGrid::from_marker(dictionary, 0, 0).ok_or(EidosError::OperationFailed {
@@ -78,5 +76,8 @@ pub(crate) fn run_aruco_catalog_row(
         }
         _ => return missing_runner("aruco", row.operation),
     }
-    finish_report_with_scratch(row, size, iterations, setup_elapsed_ns, start, checksum, 0)
+    finish_report_with_scratch(
+        BenchReportContext::new(row, size, iterations, setup_elapsed_ns, start, checksum),
+        0,
+    )
 }

@@ -34,6 +34,8 @@ struct Args {
     low_min_size: u32,
 }
 
+type ParsedArgs = (Input, Option<PathBuf>, Option<PathBuf>, Args);
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum DecodeLevels {
     Best,
@@ -90,10 +92,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut pyramid =
         allocate_luma_area_pyramid(args.width, args.height, args.min_side_length_canonical_img)?;
 
-    let mut config = ArucoDetectorConfig::default();
-    config.dictionary = args.dictionary;
-    config.max_correction_bits = dictionary(args.dictionary).max_correction_bits;
-    let dictionary = dictionary(config.dictionary);
+    let dictionary = dictionary(args.dictionary);
+    let config = ArucoDetectorConfig {
+        dictionary: args.dictionary,
+        max_correction_bits: dictionary.max_correction_bits,
+        ..ArucoDetectorConfig::default()
+    };
     let mut full_detector = ArucoDetector::new(config);
     let mut resizer = NearestResizer::new();
     let mut mask_prep = ArucoMaskPrep::new(config.mask);
@@ -530,8 +534,7 @@ impl Input {
     }
 }
 
-fn parse_args()
--> Result<(Input, Option<PathBuf>, Option<PathBuf>, Args), Box<dyn std::error::Error>> {
+fn parse_args() -> Result<ParsedArgs, Box<dyn std::error::Error>> {
     let raw = std::env::args().skip(1).collect::<Vec<_>>();
     let video = arg_value(&raw, "--video").map(PathBuf::from);
     let raw_gray = arg_value(&raw, "--raw-gray").map(PathBuf::from);

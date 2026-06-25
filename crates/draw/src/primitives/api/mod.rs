@@ -78,9 +78,7 @@ impl PrimitiveDrawer {
                 }
                 Ok(())
             }
-            _ => {
-                return Err(EidosError::UnsupportedFormat { fourcc });
-            }
+            _ => Err(EidosError::UnsupportedFormat { fourcc }),
         }
     }
 
@@ -113,7 +111,7 @@ impl PrimitiveDrawer {
                 head_len,
             } => draw_arrow(
                 &mut RasterTarget {
-                    rows: rows,
+                    rows,
                     channels,
                     width,
                     height,
@@ -132,7 +130,7 @@ impl PrimitiveDrawer {
                 head_len,
             } => draw_arrow(
                 &mut RasterTarget {
-                    rows: rows,
+                    rows,
                     channels,
                     width,
                     height,

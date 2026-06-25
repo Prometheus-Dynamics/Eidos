@@ -11,14 +11,16 @@ description = "Top-level examples for the Eidos workspace."
 
 [dependencies]
 eidos.workspace = true
+eidos-fastedge-env.workspace = true
 eidos-test-fixtures.workspace = true
-csv = "1.4"
-image = { version = "0.25.9", default-features = false, features = ["png", "jpeg", "pnm"] }
-font8x8 = "0.3.1"
-minifb = { version = "0.28.0", optional = true }
+csv = { workspace = true, optional = true }
+font8x8.workspace = true
+image = { workspace = true, features = ["png", "jpeg", "pnm"] }
+minifb = { workspace = true, optional = true }
 
 [features]
-default = ["preview-window"]
+default = []
+csv = ["dep:csv"]
 preview-window = ["dep:minifb"]
 rayon = ["eidos/rayon"]
 simd = ["eidos/simd"]
@@ -142,6 +144,7 @@ path = "eidos-detectors/aruco_pose.rs"
 [[bin]]
 name = "eidos_detect_image"
 path = "eidos-detectors/detect_image.rs"
+required-features = ["csv"]
 
 [[bin]]
 name = "eidos_visual_sanity"

@@ -202,13 +202,17 @@ impl Skeletonize {
         zhang_suen_thinning(
             args.src,
             args.dst,
-            &mut self.zhang_suen_current,
-            &mut self.zhang_suen_marks_u16,
-            &mut self.zhang_suen_marks_u32,
-            &mut self.zhang_suen_scan_a,
-            &mut self.zhang_suen_scan_b,
-            &mut self.zhang_suen_active_a,
-            &mut self.zhang_suen_active_b,
+            ZhangSuenThinningWork {
+                current: &mut self.zhang_suen_current,
+                marks_u16: &mut self.zhang_suen_marks_u16,
+                marks_u32: &mut self.zhang_suen_marks_u32,
+                scans: ZhangSuenScanWork {
+                    scan_a: &mut self.zhang_suen_scan_a,
+                    scan_b: &mut self.zhang_suen_scan_b,
+                    active_a: &mut self.zhang_suen_active_a,
+                    active_b: &mut self.zhang_suen_active_b,
+                },
+            },
         )
     }
 }

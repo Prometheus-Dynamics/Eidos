@@ -103,10 +103,10 @@ pub(crate) fn threshold_luma_roi_rows(
         };
         let dst_data = dst_row.data();
         let x0 = roi.x as usize;
-        if let Ok(row) = src_row.as_luma_row() {
-            if threshold_luma_fast_slice(level, row, &mut dst_data[x0..]).is_some() {
-                return;
-            }
+        if let Ok(row) = src_row.as_luma_row()
+            && threshold_luma_fast_slice(level, row, &mut dst_data[x0..]).is_some()
+        {
+            return;
         }
         for x in 0..roi.width as usize {
             let dst_x = x0 + x;

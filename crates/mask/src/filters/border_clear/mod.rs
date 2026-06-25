@@ -5,7 +5,7 @@ impl BorderClear {
     pub fn new() -> Self {
         Self {
             scratch: Scratch::new(),
-            state: BorderClearState::default(),
+            state: BorderClearState,
         }
     }
 

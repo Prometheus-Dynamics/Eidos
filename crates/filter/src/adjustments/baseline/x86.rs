@@ -85,7 +85,7 @@ unsafe fn blend_gaussian_3x3_linear_row_sse2(
         x += 8;
     }
     while x < len {
-        let blurred = ((row0[x] + 2 * row1[x] + row2[x] + 8) >> 4) as u16;
+        let blurred = (row0[x] + 2 * row1[x] + row2[x] + 8) >> 4;
         row[x] = super::blend_gaussian_linear_value(u16::from(row[x]), blurred, mode);
         x += 1;
     }
@@ -140,7 +140,7 @@ mod tests {
                 ));
 
                 for x in 0..width {
-                    let blurred = ((row0[x] + 2 * row1[x] + row2[x] + 8) >> 4) as u16;
+                    let blurred = (row0[x] + 2 * row1[x] + row2[x] + 8) >> 4;
                     expected[x] = super::super::gaussian_blend::blend_gaussian_linear_value(
                         u16::from(expected[x]),
                         blurred,

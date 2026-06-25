@@ -1,4 +1,16 @@
 pub(crate) use super::*;
+
+mod queue;
+
+pub(crate) use queue::*;
+
+#[derive(Clone, Copy)]
+struct HysteresisThresholdWork {
+    shape: HysteresisShape,
+    low: u8,
+    high: u8,
+}
+
 pub(crate) fn hysteresis_threshold_rows(
     config: HysteresisThresholdConfig,
     src: eidos_frame::LumaRows<'_>,
@@ -26,10 +38,11 @@ pub(crate) fn hysteresis_threshold_rows(
         return hysteresis_threshold_rows_with_queue(
             src,
             dst,
-            width,
-            height,
-            low,
-            high,
+            HysteresisThresholdWork {
+                shape: HysteresisShape { width, height },
+                low,
+                high,
+            },
             packed_classification,
             queue,
         );
@@ -39,10 +52,11 @@ pub(crate) fn hysteresis_threshold_rows(
     hysteresis_threshold_rows_with_queue(
         src,
         dst,
-        width,
-        height,
-        low,
-        high,
+        HysteresisThresholdWork {
+            shape: HysteresisShape { width, height },
+            low,
+            high,
+        },
         packed_classification,
         queue,
     )
@@ -51,15 +65,15 @@ pub(crate) fn hysteresis_threshold_rows(
 fn hysteresis_threshold_rows_with_queue<Q: HysteresisQueue>(
     src: eidos_frame::LumaRows<'_>,
     dst: &mut MaskFrame,
-    width: usize,
-    height: usize,
-    low: u8,
-    high: u8,
+    work: HysteresisThresholdWork,
     packed_classification: &mut [u8],
     queue: &mut Q,
 ) -> EidosResult<HysteresisThresholdDiagnostics> {
     const STRONG: u8 = 2;
     const WEAK: u8 = 1;
+    let shape = work.shape;
+    let width = shape.width;
+    let height = shape.height;
     let mut diagnostics = HysteresisThresholdDiagnostics {
         classified_pixels: width.saturating_mul(height),
         ..HysteresisThresholdDiagnostics::default()
@@ -80,8 +94,8 @@ fn hysteresis_threshold_rows_with_queue<Q: HysteresisQueue>(
         let row_start = y * stride;
         classify_hysteresis_row(
             row,
-            low,
-            high,
+            work.low,
+            work.high,
             &mut state[row_start..row_start + width],
             packed_classification,
         )?;
@@ -96,8 +110,7 @@ fn hysteresis_threshold_rows_with_queue<Q: HysteresisQueue>(
     }
     diagnostics.classify_time_ns = classify_start.elapsed().as_nanos();
 
-    let mut queued_promotions = 0usize;
-    let mut queue_high_water = 0usize;
+    let mut queue_stats = HysteresisQueueStats::default();
     let propagation_start = std::time::Instant::now();
     if stride == width {
         for y in 0..height {
@@ -116,23 +129,15 @@ fn hysteresis_threshold_rows_with_queue<Q: HysteresisQueue>(
             drain_hysteresis_queue_contiguous_scan_if_large(
                 state,
                 queue,
-                width,
-                height,
+                shape,
                 row_start + width.saturating_sub(1),
-                &mut queued_promotions,
-                &mut queue_high_water,
+                &mut queue_stats,
             );
         }
 
-        drain_hysteresis_queue_contiguous(
-            state,
-            queue,
-            width,
-            height,
-            &mut queued_promotions,
-            &mut queue_high_water,
-        );
+        drain_hysteresis_queue_contiguous(state, queue, shape, &mut queue_stats);
     } else {
+        let strided_shape = StridedHysteresisShape::new(shape, stride);
         for y in 0..height {
             let row_start = y * stride;
             let mut next_x = 0usize;
@@ -143,9 +148,7 @@ fn hysteresis_threshold_rows_with_queue<Q: HysteresisQueue>(
                 promote_weak_hysteresis_neighbors_strided_scan(
                     state,
                     queue,
-                    width,
-                    height,
-                    stride,
+                    strided_shape,
                     x,
                     y,
                     y * width + x,
@@ -155,28 +158,17 @@ fn hysteresis_threshold_rows_with_queue<Q: HysteresisQueue>(
             drain_hysteresis_queue_strided_scan_if_large(
                 state,
                 queue,
-                width,
-                height,
-                stride,
+                strided_shape,
                 y * width + width.saturating_sub(1),
-                &mut queued_promotions,
-                &mut queue_high_water,
+                &mut queue_stats,
             );
         }
 
-        drain_hysteresis_queue_strided(
-            state,
-            queue,
-            width,
-            height,
-            stride,
-            &mut queued_promotions,
-            &mut queue_high_water,
-        );
+        drain_hysteresis_queue_strided(state, queue, strided_shape, &mut queue_stats);
     }
     diagnostics.propagation_time_ns = propagation_start.elapsed().as_nanos();
-    diagnostics.promoted_weak_pixels = queued_promotions;
-    diagnostics.queue_high_water = queue_high_water;
+    diagnostics.promoted_weak_pixels = queue_stats.queued_promotions;
+    diagnostics.queue_high_water = queue_stats.queue_high_water;
 
     let finalize_start = std::time::Instant::now();
     for y in 0..height {
@@ -207,214 +199,6 @@ fn hysteresis_threshold_rows_with_queue<Q: HysteresisQueue>(
 fn next_hysteresis_strong(row: &[u8], start: usize) -> Option<usize> {
     const STRONG: u8 = 2;
     row.get(start..)?.iter().position(|value| *value == STRONG)
-}
-
-pub(crate) trait HysteresisQueue {
-    fn queue_len(&self) -> usize;
-    fn queue_index(&self, index: usize) -> usize;
-    fn push_index(&mut self, index: usize);
-    fn clear_queue(&mut self);
-}
-
-impl HysteresisQueue for Vec<u16> {
-    #[inline(always)]
-    fn queue_len(&self) -> usize {
-        self.len()
-    }
-
-    #[inline(always)]
-    fn queue_index(&self, index: usize) -> usize {
-        self[index] as usize
-    }
-
-    #[inline(always)]
-    fn push_index(&mut self, index: usize) {
-        self.push(index as u16);
-    }
-
-    #[inline(always)]
-    fn clear_queue(&mut self) {
-        self.clear();
-    }
-}
-
-impl HysteresisQueue for Vec<u32> {
-    #[inline(always)]
-    fn queue_len(&self) -> usize {
-        self.len()
-    }
-
-    #[inline(always)]
-    fn queue_index(&self, index: usize) -> usize {
-        self[index] as usize
-    }
-
-    #[inline(always)]
-    fn push_index(&mut self, index: usize) {
-        self.push(index as u32);
-    }
-
-    #[inline(always)]
-    fn clear_queue(&mut self) {
-        self.clear();
-    }
-}
-
-#[inline]
-fn drain_hysteresis_queue_contiguous_scan_if_large<Q: HysteresisQueue>(
-    state: &mut [u8],
-    queue: &mut Q,
-    width: usize,
-    height: usize,
-    scan_index: usize,
-    queued_promotions: &mut usize,
-    queue_high_water: &mut usize,
-) {
-    if queue.queue_len() >= 4096 {
-        drain_hysteresis_queue_contiguous_scan(
-            state,
-            queue,
-            width,
-            height,
-            scan_index,
-            queued_promotions,
-            queue_high_water,
-        );
-    }
-}
-
-fn drain_hysteresis_queue_contiguous<Q: HysteresisQueue>(
-    state: &mut [u8],
-    queue: &mut Q,
-    width: usize,
-    height: usize,
-    queued_promotions: &mut usize,
-    queue_high_water: &mut usize,
-) {
-    let mut head = 0usize;
-    while head < queue.queue_len() {
-        *queue_high_water = (*queue_high_water).max(queue.queue_len());
-        let index = queue.queue_index(head);
-        head += 1;
-        let x = index % width;
-        let y = index / width;
-        promote_weak_hysteresis_neighbors_contiguous(state, queue, width, height, x, y);
-    }
-    *queue_high_water = (*queue_high_water).max(queue.queue_len());
-    *queued_promotions = queued_promotions.saturating_add(queue.queue_len());
-    queue.clear_queue();
-}
-
-fn drain_hysteresis_queue_contiguous_scan<Q: HysteresisQueue>(
-    state: &mut [u8],
-    queue: &mut Q,
-    width: usize,
-    height: usize,
-    scan_index: usize,
-    queued_promotions: &mut usize,
-    queue_high_water: &mut usize,
-) {
-    let mut head = 0usize;
-    while head < queue.queue_len() {
-        *queue_high_water = (*queue_high_water).max(queue.queue_len());
-        let index = queue.queue_index(head);
-        head += 1;
-        let x = index % width;
-        let y = index / width;
-        promote_weak_hysteresis_neighbors_contiguous_scan(
-            state,
-            queue,
-            width,
-            height,
-            x,
-            y,
-            index.max(scan_index),
-        );
-    }
-    *queue_high_water = (*queue_high_water).max(queue.queue_len());
-    *queued_promotions = queued_promotions.saturating_add(queue.queue_len());
-    queue.clear_queue();
-}
-
-#[inline]
-fn drain_hysteresis_queue_strided_scan_if_large<Q: HysteresisQueue>(
-    state: &mut [u8],
-    queue: &mut Q,
-    width: usize,
-    height: usize,
-    stride: usize,
-    scan_index: usize,
-    queued_promotions: &mut usize,
-    queue_high_water: &mut usize,
-) {
-    if queue.queue_len() >= 4096 {
-        drain_hysteresis_queue_strided_scan(
-            state,
-            queue,
-            width,
-            height,
-            stride,
-            scan_index,
-            queued_promotions,
-            queue_high_water,
-        );
-    }
-}
-
-fn drain_hysteresis_queue_strided_scan<Q: HysteresisQueue>(
-    state: &mut [u8],
-    queue: &mut Q,
-    width: usize,
-    height: usize,
-    stride: usize,
-    scan_index: usize,
-    queued_promotions: &mut usize,
-    queue_high_water: &mut usize,
-) {
-    let mut head = 0usize;
-    while head < queue.queue_len() {
-        *queue_high_water = (*queue_high_water).max(queue.queue_len());
-        let index = queue.queue_index(head);
-        head += 1;
-        let x = index % width;
-        let y = index / width;
-        promote_weak_hysteresis_neighbors_strided_scan(
-            state,
-            queue,
-            width,
-            height,
-            stride,
-            x,
-            y,
-            index.max(scan_index),
-        );
-    }
-    *queue_high_water = (*queue_high_water).max(queue.queue_len());
-    *queued_promotions = queued_promotions.saturating_add(queue.queue_len());
-    queue.clear_queue();
-}
-
-fn drain_hysteresis_queue_strided<Q: HysteresisQueue>(
-    state: &mut [u8],
-    queue: &mut Q,
-    width: usize,
-    height: usize,
-    stride: usize,
-    queued_promotions: &mut usize,
-    queue_high_water: &mut usize,
-) {
-    let mut head = 0usize;
-    while head < queue.queue_len() {
-        *queue_high_water = (*queue_high_water).max(queue.queue_len());
-        let index = queue.queue_index(head);
-        head += 1;
-        let x = index % width;
-        let y = index / width;
-        promote_weak_hysteresis_neighbors_strided(state, queue, width, height, stride, x, y);
-    }
-    *queue_high_water = (*queue_high_water).max(queue.queue_len());
-    *queued_promotions = queued_promotions.saturating_add(queue.queue_len());
-    queue.clear_queue();
 }
 
 pub(crate) fn classify_hysteresis_row(
@@ -577,10 +361,10 @@ pub(crate) fn classify_hysteresis_packed_row_offsets<
 ) {
     let low_sum = u16::from(low) << 8;
     let high_sum = u16::from(high) << 8;
-    for x in 0..state.len() {
+    for (x, value) in state.iter_mut().enumerate() {
         let start = x * BPP;
         let sum = eidos_frame::packed_luma_sum(data[start + R], data[start + G], data[start + B]);
-        state[x] = classify_hysteresis_luma_sum(sum, low_sum, high_sum);
+        *value = classify_hysteresis_luma_sum(sum, low_sum, high_sum);
     }
 }
 
@@ -706,12 +490,13 @@ pub(crate) fn promote_weak_hysteresis_neighbors_contiguous_scan<Q: HysteresisQue
 pub(crate) fn promote_weak_hysteresis_neighbors_strided<Q: HysteresisQueue>(
     state: &mut [u8],
     queue: &mut Q,
-    width: usize,
-    height: usize,
-    stride: usize,
+    shape: StridedHysteresisShape,
     x: usize,
     y: usize,
 ) {
+    let width = shape.width;
+    let height = shape.height;
+    let stride = shape.stride;
     if x > 0 && y > 0 && x + 1 < width && y + 1 < height {
         let center = y * stride + x;
         let queue_center = y * width + x;
@@ -742,13 +527,14 @@ pub(crate) fn promote_weak_hysteresis_neighbors_strided<Q: HysteresisQueue>(
 pub(crate) fn promote_weak_hysteresis_neighbors_strided_scan<Q: HysteresisQueue>(
     state: &mut [u8],
     queue: &mut Q,
-    width: usize,
-    height: usize,
-    stride: usize,
+    shape: StridedHysteresisShape,
     x: usize,
     y: usize,
     scan_index: usize,
 ) {
+    let width = shape.width;
+    let height = shape.height;
+    let stride = shape.stride;
     if x > 0 && y > 0 && x + 1 < width && y + 1 < height {
         let center = y * stride + x;
         let queue_center = y * width + x;

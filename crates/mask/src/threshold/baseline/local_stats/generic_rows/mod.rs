@@ -90,10 +90,10 @@ pub(crate) fn local_stats_threshold_packed_rows(
             window_squared_sum = window_squared_sum.saturating_add(column_squared_sums[x]);
         }
         let window_height = (summed_y_max - summed_y_min + 1) as u32;
-        for x in 0..width {
+        for (x, dst_pixel) in dst_data.iter_mut().enumerate().take(width) {
             let count = ((x_max - x_min + 1) as u32).saturating_mul(window_height);
             let start = x * bpp;
-            dst_data[x] = local_stats_threshold_value(
+            *dst_pixel = local_stats_threshold_value(
                 packed_luma_fast(&src_data[start..start + bpp], offsets),
                 window_sum,
                 window_squared_sum,

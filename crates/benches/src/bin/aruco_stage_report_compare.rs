@@ -1,4 +1,9 @@
-use std::{collections::BTreeMap, fs, path::PathBuf, time::Duration};
+use std::{
+    collections::BTreeMap,
+    fs,
+    path::{Path, PathBuf},
+    time::Duration,
+};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args = std::env::args().skip(1).collect::<Vec<_>>();
@@ -79,8 +84,8 @@ enum TableKind {
 }
 
 fn render_report(
-    eidos_path: &PathBuf,
-    opencv_path: &PathBuf,
+    eidos_path: &Path,
+    opencv_path: &Path,
     eidos: &StageReport,
     opencv: &StageReport,
 ) -> String {

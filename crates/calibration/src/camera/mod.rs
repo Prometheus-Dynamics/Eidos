@@ -607,16 +607,17 @@ fn solve_linear_3x3(mut a: [[f64; 4]; 3]) -> Option<[f64; 3]> {
         }
         a.swap(pivot, best);
         let div = a[pivot][pivot];
-        for col in pivot..4 {
-            a[pivot][col] /= div;
+        for value in a[pivot].iter_mut().skip(pivot) {
+            *value /= div;
         }
-        for row in 0..3 {
+        let pivot_row = a[pivot];
+        for (row, row_values) in a.iter_mut().enumerate() {
             if row == pivot {
                 continue;
             }
-            let factor = a[row][pivot];
-            for col in pivot..4 {
-                a[row][col] -= factor * a[pivot][col];
+            let factor = row_values[pivot];
+            for (col, value) in row_values.iter_mut().enumerate().skip(pivot) {
+                *value -= factor * pivot_row[col];
             }
         }
     }

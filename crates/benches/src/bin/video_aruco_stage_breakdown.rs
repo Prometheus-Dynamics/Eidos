@@ -3,7 +3,7 @@ use std::{
     fs::File,
     io::Write,
     io::{BufReader, Read},
-    path::PathBuf,
+    path::{Path, PathBuf},
     time::{Duration, Instant},
 };
 
@@ -123,9 +123,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let out = arg_value(&args, "--out").map(PathBuf::from);
     let mask_raw_out = arg_value(&args, "--mask-raw-out").map(PathBuf::from);
     let dictionary = dictionary(ArucoDictionaryKind::AprilTag36h11);
-    let mut config = ArucoDetectorConfig::default();
-    config.dictionary = ArucoDictionaryKind::AprilTag36h11;
-    config.max_correction_bits = dictionary.max_correction_bits;
+    let mut config = ArucoDetectorConfig {
+        dictionary: ArucoDictionaryKind::AprilTag36h11,
+        max_correction_bits: dictionary.max_correction_bits,
+        ..ArucoDetectorConfig::default()
+    };
     let contour_algorithm = arg_value(&args, "--contour-algorithm")
         .map(|value| parse_contour_algorithm(&value))
         .transpose()?
@@ -285,7 +287,7 @@ impl DetectorWorker {
 }
 
 fn run_sequential(
-    raw_gray: &PathBuf,
+    raw_gray: &Path,
     width: usize,
     height: usize,
     max_frames: Option<usize>,
@@ -327,7 +329,7 @@ fn run_sequential(
 }
 
 fn render(
-    input: &PathBuf,
+    input: &Path,
     width: usize,
     height: usize,
     contour_algorithm: ContourTraceAlgorithm,

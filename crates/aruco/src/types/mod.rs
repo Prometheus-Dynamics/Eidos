@@ -31,6 +31,12 @@ pub struct ArucoQuad {
     pub corners: [PointI; 4],
 }
 
+impl From<[PointI; 4]> for ArucoQuad {
+    fn from(corners: [PointI; 4]) -> Self {
+        Self { corners }
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ArucoQuads {
     pub items: Vec<ArucoQuad>,

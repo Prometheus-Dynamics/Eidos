@@ -85,9 +85,9 @@ pub(crate) fn average_or_measured(
 ) -> u8 {
     if channel_index == measured_index {
         measured
-    } else if count > 0 {
-        ((sum + count / 2) / count) as u8
     } else {
-        measured
+        (sum + count / 2)
+            .checked_div(count)
+            .map_or(measured, |average| average as u8)
     }
 }

@@ -388,16 +388,16 @@ pub(crate) fn horizontal_3tap_packed_row(
     }
     match channels {
         eidos_frame::PackedChannels::Rgb => {
-            return horizontal_3tap_packed_const_row::<0, 1, 2, 3>(data, width, out);
+            horizontal_3tap_packed_const_row::<0, 1, 2, 3>(data, width, out)
         }
         eidos_frame::PackedChannels::Bgr => {
-            return horizontal_3tap_packed_const_row::<2, 1, 0, 3>(data, width, out);
+            horizontal_3tap_packed_const_row::<2, 1, 0, 3>(data, width, out)
         }
         eidos_frame::PackedChannels::Bgra => {
-            return horizontal_3tap_packed_const_row::<2, 1, 0, 4>(data, width, out);
+            horizontal_3tap_packed_const_row::<2, 1, 0, 4>(data, width, out)
         }
         eidos_frame::PackedChannels::Rgba => {
-            return horizontal_3tap_packed_const_row::<0, 1, 2, 4>(data, width, out);
+            horizontal_3tap_packed_const_row::<0, 1, 2, 4>(data, width, out)
         }
     }
 }
@@ -422,9 +422,14 @@ pub(crate) fn horizontal_3tap_packed_const_row<
         prev
     };
     out[0] = 3 * u16::from(prev) + u16::from(center);
-    for x in 1..width.saturating_sub(1) {
+    for (x, out_cell) in out
+        .iter_mut()
+        .enumerate()
+        .take(width.saturating_sub(1))
+        .skip(1)
+    {
         let next = packed_luma_at::<R, G, B, BPP>(data, x + 1);
-        out[x] = u16::from(prev) + 2 * u16::from(center) + u16::from(next);
+        *out_cell = u16::from(prev) + 2 * u16::from(center) + u16::from(next);
         prev = center;
         center = next;
     }
@@ -487,13 +492,13 @@ pub(crate) fn gaussian_horizontal_sum_row(
     Ok(())
 }
 
-pub(crate) fn gaussian_horizontal_row_for_y<'a>(
+pub(crate) fn gaussian_horizontal_row_for_y(
     border: BorderMode,
-    horizontal_sums: &'a [u32],
+    horizontal_sums: &[u32],
     width: usize,
     height: usize,
     y: i32,
-) -> EidosResult<&'a [u32]> {
+) -> EidosResult<&[u32]> {
     let mapped_y = if y >= 0 && y < height as i32 {
         y as usize
     } else {

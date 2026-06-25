@@ -27,6 +27,8 @@ struct Args {
     clahe_clip_limit: u32,
 }
 
+type ParsedArgs = (Input, Option<PathBuf>, Option<PathBuf>, Args);
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ClaheMode {
     Exact,
@@ -34,8 +36,8 @@ enum ClaheMode {
 }
 
 enum PipelineClahe {
-    Exact(Clahe),
-    Bounded64(Clahe64),
+    Exact(Box<Clahe>),
+    Bounded64(Box<Clahe64>),
 }
 
 #[derive(Default)]
@@ -638,8 +640,7 @@ impl Input {
     }
 }
 
-fn parse_args()
--> Result<(Input, Option<PathBuf>, Option<PathBuf>, Args), Box<dyn std::error::Error>> {
+fn parse_args() -> Result<ParsedArgs, Box<dyn std::error::Error>> {
     let raw = std::env::args().skip(1).collect::<Vec<_>>();
     let video = arg_value(&raw, "--video").map(PathBuf::from);
     let raw_gray = arg_value(&raw, "--raw-gray").map(PathBuf::from);
@@ -732,9 +733,9 @@ impl PipelineClahe {
             ClaheMode::Exact => {
                 let mut clahe = Clahe::new(config);
                 clahe.set_metrics_level(CvMetricsLevel::Detailed);
-                Self::Exact(clahe)
+                Self::Exact(Box::new(clahe))
             }
-            ClaheMode::Bounded64 => Self::Bounded64(Clahe64::new(config)),
+            ClaheMode::Bounded64 => Self::Bounded64(Box::new(Clahe64::new(config))),
         }
     }
 

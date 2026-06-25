@@ -7,28 +7,92 @@ pub use eidos_geometry::PointI;
 pub type EidosResult<T> = Result<T, EidosError>;
 
 mod aruco3;
+mod candidate_quads;
+mod collapsed_quad_repair;
+mod compact_run_materialize;
+mod current_boundary_extrema;
+mod current_fused_hull_dp;
 #[path = "detect/mod.rs"]
 mod decode;
+mod detection_dedup;
+mod detection_runtime;
 mod detections;
 mod dictionaries;
 mod dictionary;
+mod final_geometry_cleanup;
+mod final_geometry_refine;
 mod geometry;
+mod grid_corner_refine;
+mod grid_evidence;
+mod labeled_rowrun_bands;
+mod live_detector_impl;
+mod live_fastedge_runtime;
+mod mask_cached_grids;
+mod mask_prep;
 mod pose;
+mod predecode_pregate;
+mod predecode_variants;
+mod roi_frontend_env;
+mod runtime_env;
+mod trace_roi_rank_decode;
 mod types;
+mod variant_grid_evidence;
 
 pub use aruco3::{
     Aruco3SegmentationConfig, aruco3_best_decode_level_by_width, aruco3_segmentation_scale,
     quad_manhattan_perimeter, scale_coord_between_levels,
 };
+pub use candidate_quads::{
+    CandidateQuadFinder, CandidateQuadFinderArgs, CandidateQuadFinderCompactRunBandsRoiArgs,
+    CandidateQuadFinderConfig, CandidateQuadFinderReport, CandidateQuadFinderRoiArgs,
+    CandidateQuadTiming,
+};
 pub use decode::{
     BitGrid, BitGridSampleMode, BitGridSampler, BitGridSamplerArgs, BitGridSamplerConfig,
     DecodeQuadsArgs, DecodeQuadsReport, DecodeReject, DecodedMarker, QuadDecoder,
     QuadDetectionDecoder, QuadDetectionDecoderConfig, decode_packed_bytes,
+    parse_bit_grid_sample_mode,
+};
+pub use detection_dedup::{
+    DetectionDedupMeta, LatticeExtrapolatedQuadConfig, QuadDedupConfig,
+    append_lattice_extrapolated_detection_quads, dedup_detection_metas_overlapping_any_id,
+    dedup_detection_metas_prefer_first, dedup_detection_metas_spatial_local,
+    dedup_detections_after_decode_cached, dedup_detections_after_decode_cached_with_scratch,
+    dedup_detections_prefer_first, dedup_detections_spatial_local,
+    dedup_overlapping_detections_prefer_first_any_id, dedup_quads_spatial_local,
+    detection_dedup_meta, detection_metas_likely_share_physical_tag,
+    detections_likely_share_physical_tag, filter_variant_detections_by_support,
+    filter_variant_quads_not_near_detections,
+    filter_variant_quads_not_near_detections_with_scratch, quad_bbox_iou, quad_bbox_iou_from_boxes,
+    variant_detections_support_each_other,
 };
 pub use dictionary::{detector_boundary, dictionary, hamming_bytes};
+pub use final_geometry_cleanup::{
+    FinalGeometryCleanupConfig, cleanup_final_detection_geometry,
+    cleanup_final_detection_geometry_with_scratch, quad_is_axis_aligned_bbox_like,
+};
+pub use geometry::{quad_area, quad_center};
+pub use grid_evidence::{
+    DetectionGridEvidenceScore, FastFalsePositiveGateConfig, detection_border_contrast_passes,
+    detection_grid_evidence_gate_passes, detection_grid_evidence_prefer,
+    detection_grid_evidence_score, detection_grid_evidence_weak_rejects,
+    detection_outer_border_contrast_passes, fast_false_positive_gate_rejects_detection,
+    fast_fp_expected_grid_evidence_is_weak, fast_fp_hamming_corrected_grid_evidence_passes,
+    fast_fp_outer_border_delta, lookup_marker_bytes, marker_bit, mean3x3_clamped_u8,
+    near_frame_partial_rejects_detection,
+};
+pub use live_fastedge_runtime::{
+    LiveFastedgeComponents, LiveFastedgeDetector, LiveFastedgeOutput, LiveFastedgeTiming,
+};
+pub use mask_prep::{ArucoMaskPrep, ArucoMaskPrepArgs, ArucoMaskPrepConfig};
 pub use pose::{
     PoseArgs, TagPose, TagPoseEstimator, TagPoses, estimate_tag_homography, estimate_tag_pose,
     project_tag_corners,
+};
+pub use predecode_pregate::{
+    apriltag16h5_predecode_tables, build_dictionary_key_bits16, build_dictionary_min_hamming16,
+    predecode_grid_pregate_enabled, predecode_point_pregate_enabled,
+    predecode_quad_grid_pregate_passes, top4_mean_u8,
 };
 pub use types::{
     ArucoDetection2d, ArucoDetections, ArucoDetectorBoundary, ArucoDictionary, ArucoDictionaryKind,
@@ -37,6 +101,7 @@ pub use types::{
     DictionaryLookupEntry, DictionaryLookupTable, DictionaryValidationReport, MarkerMetadata,
     RejectedCandidate, SampledGrid, SpatialMergeConfig, SpatialMergeScratch,
 };
+pub use variant_grid_evidence::variant_grid_evidence_passes;
 
 #[cfg(test)]
 mod tests;

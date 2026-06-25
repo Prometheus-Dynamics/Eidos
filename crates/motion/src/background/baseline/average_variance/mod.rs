@@ -4,6 +4,15 @@ pub(crate) use super::*;
 mod neon;
 #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
 mod x86;
+
+#[derive(Clone, Copy)]
+pub(crate) struct VarianceUpdateParams {
+    pub(crate) alpha: f32,
+    pub(crate) variance_alpha: f32,
+    pub(crate) absolute_threshold: f32,
+    pub(crate) sigma_threshold: f32,
+}
+
 pub(crate) fn update_average_adapt_always_row(
     source_row: eidos_frame::LumaRow<'_>,
     model: &mut [f32],
@@ -69,10 +78,7 @@ pub(crate) fn update_variance_adapt_always_row(
     mean: &mut [f32],
     variance: &mut [f32],
     dst: &mut [u8],
-    alpha: f32,
-    variance_alpha: f32,
-    absolute_threshold: f32,
-    sigma_threshold: f32,
+    params: VarianceUpdateParams,
 ) {
     match source_row.kind() {
         LumaSourceKind::Native | LumaSourceKind::Nv12 => {
@@ -83,10 +89,10 @@ pub(crate) fn update_variance_adapt_always_row(
                 mean,
                 variance,
                 dst,
-                alpha,
-                variance_alpha,
-                absolute_threshold,
-                sigma_threshold,
+                params.alpha,
+                params.variance_alpha,
+                params.absolute_threshold,
+                params.sigma_threshold,
             );
             #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
             let start = x86::update_variance_adapt_always_native_row(
@@ -94,10 +100,10 @@ pub(crate) fn update_variance_adapt_always_row(
                 mean,
                 variance,
                 dst,
-                alpha,
-                variance_alpha,
-                absolute_threshold,
-                sigma_threshold,
+                params.alpha,
+                params.variance_alpha,
+                params.absolute_threshold,
+                params.sigma_threshold,
             );
             #[cfg(not(any(
                 all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")),
@@ -111,16 +117,7 @@ pub(crate) fn update_variance_adapt_always_row(
                 .zip(dst.iter_mut())
                 .zip(source_row.data().iter().skip(start).take(width - start))
             {
-                update_variance_pixel(
-                    f32::from(value),
-                    mean,
-                    variance,
-                    dst,
-                    alpha,
-                    variance_alpha,
-                    absolute_threshold,
-                    sigma_threshold,
-                );
+                update_variance_pixel(f32::from(value), mean, variance, dst, params);
             }
         }
         LumaSourceKind::Yuyv => {
@@ -130,16 +127,7 @@ pub(crate) fn update_variance_adapt_always_row(
                 .zip(dst.iter_mut())
                 .zip(source_row.data().chunks_exact(2))
             {
-                update_variance_pixel(
-                    f32::from(pixel[0]),
-                    mean,
-                    variance,
-                    dst,
-                    alpha,
-                    variance_alpha,
-                    absolute_threshold,
-                    sigma_threshold,
-                );
+                update_variance_pixel(f32::from(pixel[0]), mean, variance, dst, params);
             }
         }
         LumaSourceKind::PackedColor(channels) => {
@@ -156,10 +144,7 @@ pub(crate) fn update_variance_adapt_always_row(
                     mean,
                     variance,
                     dst,
-                    alpha,
-                    variance_alpha,
-                    absolute_threshold,
-                    sigma_threshold,
+                    params,
                 );
             }
         }
@@ -172,17 +157,14 @@ pub(crate) fn update_variance_pixel(
     mean: &mut f32,
     variance: &mut f32,
     dst: &mut u8,
-    alpha: f32,
-    variance_alpha: f32,
-    absolute_threshold: f32,
-    sigma_threshold: f32,
+    params: VarianceUpdateParams,
 ) {
     let diff = current - *mean;
-    let sigma_gate = sigma_threshold * variance.max(0.0).sqrt();
-    let changed = diff.abs() > absolute_threshold.max(sigma_gate);
-    *mean += alpha * diff;
+    let sigma_gate = params.sigma_threshold * variance.max(0.0).sqrt();
+    let changed = diff.abs() > params.absolute_threshold.max(sigma_gate);
+    *mean += params.alpha * diff;
     let updated_diff = current - *mean;
-    *variance += variance_alpha * (updated_diff * updated_diff - *variance);
+    *variance += params.variance_alpha * (updated_diff * updated_diff - *variance);
     *variance = variance.max(0.0);
     *dst = if changed { 255 } else { 0 };
 }

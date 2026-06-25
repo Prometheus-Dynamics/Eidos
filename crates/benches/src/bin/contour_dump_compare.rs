@@ -1,4 +1,8 @@
-use std::{collections::BTreeMap, fs, path::PathBuf};
+use std::{
+    collections::BTreeMap,
+    fs,
+    path::{Path, PathBuf},
+};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args = std::env::args().skip(1).collect::<Vec<_>>();
@@ -36,7 +40,7 @@ struct ContourRow {
 }
 
 fn read_contours(
-    path: &PathBuf,
+    path: &Path,
 ) -> Result<BTreeMap<usize, Vec<ContourRow>>, Box<dyn std::error::Error>> {
     let text = fs::read_to_string(path)?;
     let mut frames = BTreeMap::<usize, Vec<ContourRow>>::new();
@@ -63,8 +67,8 @@ fn read_contours(
 }
 
 fn render_report(
-    eidos_path: &PathBuf,
-    opencv_path: &PathBuf,
+    eidos_path: &Path,
+    opencv_path: &Path,
     eidos: &BTreeMap<usize, Vec<ContourRow>>,
     opencv: &BTreeMap<usize, Vec<ContourRow>>,
 ) -> String {
@@ -91,12 +95,12 @@ fn render_report(
             opencv_by_bounds.entry(row.bounds()).or_default().push(*row);
         }
         for row in e {
-            if let Some(candidates) = opencv_by_bounds.get_mut(&row.bounds()) {
-                if let Some(other) = candidates.pop() {
-                    stats.bounds_matches += 1;
-                    stats.area_abs_delta += (row.area - other.area).abs();
-                    stats.perimeter_abs_delta += (row.perimeter - other.perimeter).abs();
-                }
+            if let Some(candidates) = opencv_by_bounds.get_mut(&row.bounds())
+                && let Some(other) = candidates.pop()
+            {
+                stats.bounds_matches += 1;
+                stats.area_abs_delta += (row.area - other.area).abs();
+                stats.perimeter_abs_delta += (row.perimeter - other.perimeter).abs();
             }
         }
     }

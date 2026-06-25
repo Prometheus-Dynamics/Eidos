@@ -1,0 +1,455 @@
+use crate::{ArucoQuad, ArucoQuads, EidosResult, PointI};
+use eidos_contour::{
+    CompactRunFrameBoundsQuadTraceArgs, CompactRunIndexedRoiQuadTraceArgs,
+    CompactRunRoiQuadTraceArgs, CompactRunRoiQuadTraceConfig, CompactRunRoiQuadTraceScratch,
+    CompactRunRoiQuadTracer, ContourCandidateQuadFinder, ContourCandidateQuadFinderArgs,
+    ContourCandidateQuadFinderCompactRunBandsRoiArgs, ContourCandidateQuadFinderConfig,
+    ContourCandidateQuadFinderReport, ContourCandidateQuadFinderRoiArgs,
+    ContourCandidateQuadTiming, PointF, QuadCandidate,
+};
+use eidos_core::{CvMetricsLevel, MaskFrame};
+use eidos_frame::FrameRoi;
+use eidos_geometry::HalfOpenBoxU;
+use eidos_mask::CompactRunImage;
+pub type CandidateQuadFinderConfig = ContourCandidateQuadFinderConfig;
+pub type CandidateQuadTiming = ContourCandidateQuadTiming;
+pub type CandidateQuadFinderReport = ContourCandidateQuadFinderReport;
+
+pub struct CandidateQuadFinder {
+    inner: ContourCandidateQuadFinder,
+    quads: ArucoQuads,
+    candidate_buffer: Vec<QuadCandidate>,
+    indexed_candidate_buffer: Vec<(usize, QuadCandidate)>,
+    compact_run_roi_quad_trace: CompactRunRoiQuadTraceScratch,
+}
+
+pub struct CandidateQuadFinderArgs<'a> {
+    pub mask: &'a MaskFrame,
+}
+
+pub struct CandidateQuadFinderRoiArgs<'a> {
+    pub mask: &'a MaskFrame,
+    pub roi: FrameRoi,
+}
+
+pub struct CandidateQuadFinderCompactRunBandsRoiArgs<'a, I>
+where
+    I: IntoIterator<Item = (usize, &'a CompactRunImage)>,
+{
+    pub frame_width: usize,
+    pub frame_height: usize,
+    pub bands: I,
+    pub roi: FrameRoi,
+}
+
+impl CandidateQuadFinder {
+    pub fn new(config: CandidateQuadFinderConfig) -> Self {
+        Self::new_with_external_only(config, true)
+    }
+
+    pub fn new_with_external_only(config: CandidateQuadFinderConfig, external_only: bool) -> Self {
+        Self {
+            inner: ContourCandidateQuadFinder::new_with_external_only(config.into(), external_only),
+            quads: ArucoQuads::default(),
+            candidate_buffer: Vec::new(),
+            indexed_candidate_buffer: Vec::new(),
+            compact_run_roi_quad_trace: CompactRunRoiQuadTraceScratch::default(),
+        }
+    }
+
+    pub fn apply(
+        &mut self,
+        args: CandidateQuadFinderArgs<'_>,
+    ) -> EidosResult<(&ArucoQuads, CandidateQuadFinderReport)> {
+        let (candidates, report) = self
+            .inner
+            .apply(ContourCandidateQuadFinderArgs { mask: args.mask })?;
+        map_candidates_to_quads(candidates.items.as_slice(), &mut self.quads);
+        Ok((&self.quads, report.into()))
+    }
+
+    pub fn apply_roi(
+        &mut self,
+        args: CandidateQuadFinderRoiArgs<'_>,
+    ) -> EidosResult<(&ArucoQuads, CandidateQuadFinderReport)> {
+        let (candidates, report) = self.inner.apply_roi(ContourCandidateQuadFinderRoiArgs {
+            mask: args.mask,
+            roi: args.roi,
+        })?;
+        map_candidates_to_quads(candidates.items.as_slice(), &mut self.quads);
+        Ok((&self.quads, report.into()))
+    }
+
+    pub fn apply_roi_quads_only(
+        &mut self,
+        args: CandidateQuadFinderRoiArgs<'_>,
+    ) -> EidosResult<&ArucoQuads> {
+        let candidates = self
+            .inner
+            .apply_roi_quads_only(ContourCandidateQuadFinderRoiArgs {
+                mask: args.mask,
+                roi: args.roi,
+            })?;
+        map_candidates_to_quads(candidates.items.as_slice(), &mut self.quads);
+        Ok(&self.quads)
+    }
+
+    pub fn apply_roi_quads_into(
+        &mut self,
+        args: CandidateQuadFinderRoiArgs<'_>,
+        dst: &mut ArucoQuads,
+    ) -> EidosResult<usize> {
+        self.candidate_buffer.clear();
+        self.inner.apply_roi_quads_into(
+            ContourCandidateQuadFinderRoiArgs {
+                mask: args.mask,
+                roi: args.roi,
+            },
+            &mut self.candidate_buffer,
+        )?;
+        append_candidates_to_quads(self.candidate_buffer.as_slice(), dst)
+    }
+
+    pub fn apply_contiguous_roi_quads_into(
+        &mut self,
+        rows_data: &[u8],
+        stride: usize,
+        width: usize,
+        height: usize,
+        roi_offset: PointI,
+        dst: &mut ArucoQuads,
+    ) -> EidosResult<usize> {
+        self.apply_contiguous_roi_quads_into_no_metrics(
+            rows_data, stride, width, height, roi_offset, dst,
+        )
+    }
+
+    pub fn apply_contiguous_roi_quads_into_no_metrics(
+        &mut self,
+        rows_data: &[u8],
+        stride: usize,
+        width: usize,
+        height: usize,
+        roi_offset: PointI,
+        dst: &mut ArucoQuads,
+    ) -> EidosResult<usize> {
+        self.candidate_buffer.clear();
+        self.inner.apply_contiguous_roi_quads_into_no_metrics(
+            rows_data,
+            stride,
+            width,
+            height,
+            roi_offset,
+            &mut self.candidate_buffer,
+        )?;
+        append_candidates_to_quads(self.candidate_buffer.as_slice(), dst)
+    }
+
+    pub fn apply_contiguous_roi_quads_into_no_metrics_timed(
+        &mut self,
+        rows_data: &[u8],
+        stride: usize,
+        width: usize,
+        height: usize,
+        roi_offset: PointI,
+        dst: &mut ArucoQuads,
+    ) -> EidosResult<CandidateQuadTiming> {
+        self.candidate_buffer.clear();
+        let timing = self
+            .inner
+            .apply_contiguous_roi_quads_into_no_metrics_timed(
+                rows_data,
+                stride,
+                width,
+                height,
+                roi_offset,
+                &mut self.candidate_buffer,
+            )?;
+        append_candidates_to_quads(self.candidate_buffer.as_slice(), dst)?;
+        Ok(timing.into())
+    }
+
+    pub fn apply_compact_run_bands_roi_quads_into_no_metrics<'a, I>(
+        &mut self,
+        args: CandidateQuadFinderCompactRunBandsRoiArgs<'a, I>,
+        dst: &mut ArucoQuads,
+    ) -> EidosResult<usize>
+    where
+        I: Clone + IntoIterator<Item = (usize, &'a CompactRunImage)>,
+    {
+        self.candidate_buffer.clear();
+        self.inner
+            .apply_compact_run_bands_roi_quads_into_no_metrics(
+                ContourCandidateQuadFinderCompactRunBandsRoiArgs {
+                    frame_width: args.frame_width,
+                    frame_height: args.frame_height,
+                    bands: args.bands,
+                    roi: args.roi,
+                },
+                &mut self.candidate_buffer,
+            )?;
+        append_candidates_to_quads(self.candidate_buffer.as_slice(), dst)
+    }
+
+    pub fn apply_compact_run_bands_roi_indexed_quads_into_no_metrics<'a, I>(
+        &mut self,
+        args: CandidateQuadFinderCompactRunBandsRoiArgs<'a, I>,
+        roi_index: usize,
+        dst: &mut Vec<(usize, ArucoQuad)>,
+    ) -> EidosResult<usize>
+    where
+        I: Clone + IntoIterator<Item = (usize, &'a CompactRunImage)>,
+    {
+        self.indexed_candidate_buffer.clear();
+        self.inner
+            .apply_compact_run_bands_roi_indexed_quads_into_no_metrics(
+                ContourCandidateQuadFinderCompactRunBandsRoiArgs {
+                    frame_width: args.frame_width,
+                    frame_height: args.frame_height,
+                    bands: args.bands,
+                    roi: args.roi,
+                },
+                roi_index,
+                &mut self.indexed_candidate_buffer,
+            )?;
+        append_indexed_candidates_to_quads(self.indexed_candidate_buffer.as_slice(), dst)
+    }
+
+    pub fn apply_compact_run_bands_roi_indexed_quads_i16_into_no_metrics<'a, I>(
+        &mut self,
+        args: CandidateQuadFinderCompactRunBandsRoiArgs<'a, I>,
+        roi_index: usize,
+        dst: &mut Vec<(usize, ArucoQuad)>,
+    ) -> EidosResult<usize>
+    where
+        I: IntoIterator<Item = (usize, &'a CompactRunImage)>,
+    {
+        self.indexed_candidate_buffer.clear();
+        self.inner
+            .apply_compact_run_bands_roi_indexed_quads_i16_into_no_metrics(
+                ContourCandidateQuadFinderCompactRunBandsRoiArgs {
+                    frame_width: args.frame_width,
+                    frame_height: args.frame_height,
+                    bands: args.bands,
+                    roi: args.roi,
+                },
+                roi_index,
+                &mut self.indexed_candidate_buffer,
+            )?;
+        append_indexed_candidates_to_quads(self.indexed_candidate_buffer.as_slice(), dst)
+    }
+
+    pub fn apply_compact_run_bands_roi_indexed_quads_into_no_metrics_timed<'a, I>(
+        &mut self,
+        args: CandidateQuadFinderCompactRunBandsRoiArgs<'a, I>,
+        roi_index: usize,
+        dst: &mut Vec<(usize, ArucoQuad)>,
+    ) -> EidosResult<CandidateQuadTiming>
+    where
+        I: Clone + IntoIterator<Item = (usize, &'a CompactRunImage)>,
+    {
+        self.indexed_candidate_buffer.clear();
+        let timing = self
+            .inner
+            .apply_compact_run_bands_roi_indexed_quads_into_no_metrics_timed(
+                ContourCandidateQuadFinderCompactRunBandsRoiArgs {
+                    frame_width: args.frame_width,
+                    frame_height: args.frame_height,
+                    bands: args.bands,
+                    roi: args.roi,
+                },
+                roi_index,
+                &mut self.indexed_candidate_buffer,
+            )?;
+        append_indexed_candidates_to_quads(self.indexed_candidate_buffer.as_slice(), dst)?;
+        Ok(timing.into())
+    }
+
+    pub fn apply_compact_run_bands_roi_quads_i16_into_no_metrics<'a, I>(
+        &mut self,
+        args: CandidateQuadFinderCompactRunBandsRoiArgs<'a, I>,
+        dst: &mut ArucoQuads,
+    ) -> EidosResult<usize>
+    where
+        I: IntoIterator<Item = (usize, &'a CompactRunImage)>,
+    {
+        self.candidate_buffer.clear();
+        self.inner
+            .apply_compact_run_bands_roi_quads_i16_into_no_metrics(
+                ContourCandidateQuadFinderCompactRunBandsRoiArgs {
+                    frame_width: args.frame_width,
+                    frame_height: args.frame_height,
+                    bands: args.bands,
+                    roi: args.roi,
+                },
+                &mut self.candidate_buffer,
+            )?;
+        append_candidates_to_quads(self.candidate_buffer.as_slice(), dst)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn apply_compact_run_rois_quads_into_no_metrics(
+        &mut self,
+        frame_width: usize,
+        frame_height: usize,
+        runs: &CompactRunImage,
+        rois: &[HalfOpenBoxU],
+        min_mask_pixels: usize,
+        crop_foreground: bool,
+        trace_i16: bool,
+        dst: &mut ArucoQuads,
+    ) -> EidosResult<usize> {
+        self.candidate_buffer.clear();
+        let report = CompactRunRoiQuadTracer::new(CompactRunRoiQuadTraceConfig {
+            crop_foreground,
+            trace_i16,
+        })
+        .trace_into(
+            &mut self.inner,
+            CompactRunRoiQuadTraceArgs {
+                frame_width,
+                frame_height,
+                runs,
+                rois,
+                min_mask_pixels,
+            },
+            &mut self.compact_run_roi_quad_trace,
+            &mut self.candidate_buffer,
+        )?;
+        let added = append_candidates_to_quads(self.candidate_buffer.as_slice(), dst)?;
+        debug_assert_eq!(added, report.quads_added);
+        Ok(added)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn apply_compact_run_indexed_rois_quads_into_no_metrics<I>(
+        &mut self,
+        frame_width: usize,
+        frame_height: usize,
+        runs: &CompactRunImage,
+        rois: &[HalfOpenBoxU],
+        roi_indices: I,
+        min_mask_pixels: usize,
+        crop_foreground: bool,
+        trace_i16: bool,
+        dst: &mut Vec<(usize, ArucoQuad)>,
+    ) -> EidosResult<usize>
+    where
+        I: IntoIterator<Item = usize>,
+    {
+        self.indexed_candidate_buffer.clear();
+        let report = CompactRunRoiQuadTracer::new(CompactRunRoiQuadTraceConfig {
+            crop_foreground,
+            trace_i16,
+        })
+        .trace_indexed_into(
+            &mut self.inner,
+            CompactRunIndexedRoiQuadTraceArgs {
+                frame_width,
+                frame_height,
+                runs,
+                rois,
+                roi_indices,
+                min_mask_pixels,
+            },
+            &mut self.compact_run_roi_quad_trace,
+            &mut self.indexed_candidate_buffer,
+        )?;
+        let added =
+            append_indexed_candidates_to_quads(self.indexed_candidate_buffer.as_slice(), dst)?;
+        debug_assert_eq!(added, report.quads_added);
+        Ok(added)
+    }
+
+    pub fn apply_compact_run_frame_bounds_quads_into_no_metrics(
+        &mut self,
+        frame_width: usize,
+        frame_height: usize,
+        runs: &CompactRunImage,
+        min_mask_pixels: usize,
+        crop_foreground: bool,
+        trace_i16: bool,
+        dst: &mut ArucoQuads,
+    ) -> EidosResult<usize> {
+        self.candidate_buffer.clear();
+        let report = CompactRunRoiQuadTracer::new(CompactRunRoiQuadTraceConfig {
+            crop_foreground,
+            trace_i16,
+        })
+        .trace_frame_bounds_into(
+            &mut self.inner,
+            CompactRunFrameBoundsQuadTraceArgs {
+                frame_width,
+                frame_height,
+                runs,
+                min_mask_pixels,
+            },
+            &mut self.compact_run_roi_quad_trace,
+            &mut self.candidate_buffer,
+        )?;
+        let added = append_candidates_to_quads(self.candidate_buffer.as_slice(), dst)?;
+        debug_assert_eq!(added, report.quads_added);
+        Ok(added)
+    }
+
+    pub fn apply_roi_quads_into_with_report(
+        &mut self,
+        args: CandidateQuadFinderRoiArgs<'_>,
+        dst: &mut ArucoQuads,
+    ) -> EidosResult<(usize, CandidateQuadFinderReport)> {
+        self.candidate_buffer.clear();
+        let (_, report) = self.inner.apply_roi_quads_into_with_report(
+            ContourCandidateQuadFinderRoiArgs {
+                mask: args.mask,
+                roi: args.roi,
+            },
+            &mut self.candidate_buffer,
+        )?;
+        let added = append_candidates_to_quads(self.candidate_buffer.as_slice(), dst)?;
+        Ok((added, report.into()))
+    }
+
+    pub fn set_contour_metrics_level(&mut self, level: CvMetricsLevel) {
+        self.inner.set_contour_metrics_level(level);
+    }
+}
+
+fn map_candidates_to_quads(candidates: &[QuadCandidate], dst: &mut ArucoQuads) {
+    dst.items.clear();
+    let _ = append_candidates_to_quads(candidates, dst);
+}
+
+fn append_candidates_to_quads(
+    candidates: &[QuadCandidate],
+    dst: &mut ArucoQuads,
+) -> EidosResult<usize> {
+    let start_len = dst.items.len();
+    dst.items.reserve(candidates.len());
+    dst.items.extend(
+        candidates
+            .iter()
+            .map(|candidate| aruco_quad_from_points(candidate.quad.corners)),
+    );
+    Ok(dst.items.len().saturating_sub(start_len))
+}
+
+fn append_indexed_candidates_to_quads(
+    candidates: &[(usize, QuadCandidate)],
+    dst: &mut Vec<(usize, ArucoQuad)>,
+) -> EidosResult<usize> {
+    let start_len = dst.len();
+    dst.reserve(candidates.len());
+    dst.extend(candidates.iter().map(|(roi_index, candidate)| {
+        (*roi_index, aruco_quad_from_points(candidate.quad.corners))
+    }));
+    Ok(dst.len().saturating_sub(start_len))
+}
+
+fn aruco_quad_from_points(points: [PointF; 4]) -> ArucoQuad {
+    ArucoQuad {
+        corners: points.map(|point| PointI {
+            x: point.x.round() as i32,
+            y: point.y.round() as i32,
+        }),
+    }
+}

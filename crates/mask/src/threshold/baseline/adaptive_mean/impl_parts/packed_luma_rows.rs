@@ -1,0 +1,693 @@
+pub(crate) fn adaptive_mean_radius3_packed_rows_u16(
+    config: AdaptiveThresholdConfig,
+    src: eidos_frame::LumaRows<'_>,
+    dst: &mut eidos_core::VisibleRowsMut<'_>,
+    scratch: &mut Scratch,
+    channels: PackedChannels,
+    luma_row_ring: &mut Vec<u8>,
+    luma_row_tags: &mut Vec<usize>,
+    polarity: ThresholdPolarity,
+) -> EidosResult<()> {
+    const RADIUS: usize = 3;
+    const RING_ROWS: usize = RADIUS * 2 + 1;
+    let height = src.len();
+    let width = src.width();
+    let bpp = channels.bytes_per_pixel();
+    let offsets = packed_rgb_offsets(channels);
+    luma_row_ring.resize(width.saturating_mul(RING_ROWS), 0);
+    luma_row_tags.clear();
+    luma_row_tags.resize(RING_ROWS, usize::MAX);
+    let column_sums = scratch.named_u16s("adaptive-radius3-column-sums", width);
+    let full_upper_table = rounded_threshold_upper_table(49, config.offset);
+    column_sums.fill(0);
+    let mut summed_y_min = 0usize;
+    let mut summed_y_max = 0usize;
+    if height > 0 {
+        summed_y_max = RADIUS.min(height.saturating_sub(1));
+        for yy in summed_y_min..=summed_y_max {
+            let src_row = ensure_adaptive_mean_packed_luma_row(
+                src,
+                width,
+                yy,
+                bpp,
+                offsets,
+                luma_row_ring,
+                luma_row_tags,
+            )?;
+            add_luma_row_u16(src_row, column_sums);
+        }
+    }
+    let mut result = Ok(());
+    dst.for_each_row_mut(|y, mut dst_row| {
+        if result.is_err() {
+            return;
+        }
+        let y_min = y.saturating_sub(RADIUS);
+        let y_max = y.saturating_add(RADIUS).min(height.saturating_sub(1));
+        while summed_y_min < y_min {
+            let src_row = match ensure_adaptive_mean_packed_luma_row(
+                src,
+                width,
+                summed_y_min,
+                bpp,
+                offsets,
+                luma_row_ring,
+                luma_row_tags,
+            ) {
+                Ok(row) => row,
+                Err(err) => {
+                    result = Err(err);
+                    return;
+                }
+            };
+            subtract_luma_row_u16(src_row, column_sums);
+            summed_y_min += 1;
+        }
+        while summed_y_max < y_max {
+            summed_y_max += 1;
+            let src_row = match ensure_adaptive_mean_packed_luma_row(
+                src,
+                width,
+                summed_y_max,
+                bpp,
+                offsets,
+                luma_row_ring,
+                luma_row_tags,
+            ) {
+                Ok(row) => row,
+                Err(err) => {
+                    result = Err(err);
+                    return;
+                }
+            };
+            add_luma_row_u16(src_row, column_sums);
+        }
+        let vertical_count = y_max.saturating_sub(y_min).saturating_add(1) as u32;
+        let src_data = match ensure_adaptive_mean_packed_luma_row(
+            src,
+            width,
+            y,
+            bpp,
+            offsets,
+            luma_row_ring,
+            luma_row_tags,
+        ) {
+            Ok(row) => row,
+            Err(err) => {
+                result = Err(err);
+                return;
+            }
+        };
+        adaptive_mean_radius3_threshold_luma_row_u16(
+            src_data,
+            1,
+            column_sums,
+            dst_row.data(),
+            width,
+            vertical_count,
+            config.offset,
+            &full_upper_table,
+            polarity,
+        );
+    });
+    result
+}
+
+pub(crate) fn ensure_adaptive_mean_packed_luma_row<'a>(
+    src: eidos_frame::LumaRows<'_>,
+    width: usize,
+    y: usize,
+    _bpp: usize,
+    _offsets: (usize, usize, usize),
+    luma_row_ring: &'a mut [u8],
+    luma_row_tags: &mut [usize],
+) -> EidosResult<&'a [u8]> {
+    let slot = y % luma_row_tags.len();
+    let out = &mut luma_row_ring[slot * width..(slot + 1) * width];
+    if luma_row_tags[slot] != y {
+        let row = src.row(y)?;
+        row.copy_luma_to(out)?;
+        luma_row_tags[slot] = y;
+    }
+    Ok(out)
+}
+
+pub(crate) fn add_luma_row(data: &[u8], column_sums: &mut [u32]) {
+    for (sum, value) in column_sums.iter_mut().zip(data.iter().copied()) {
+        *sum = sum.saturating_add(u32::from(value));
+    }
+}
+
+pub(crate) fn subtract_luma_row(data: &[u8], column_sums: &mut [u32]) {
+    for (sum, value) in column_sums.iter_mut().zip(data.iter().copied()) {
+        *sum = sum.saturating_sub(u32::from(value));
+    }
+}
+
+pub(crate) fn add_luma_row_u16(data: &[u8], column_sums: &mut [u16]) {
+    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    let start = super::neon::add_u8_to_u16_row(data, 1, column_sums);
+    #[cfg(all(
+        not(all(feature = "neon", target_arch = "aarch64")),
+        feature = "x86",
+        any(target_arch = "x86", target_arch = "x86_64")
+    ))]
+    let start = super::x86::add_u8_to_u16_row(data, 1, column_sums);
+    #[cfg(not(any(
+        all(feature = "neon", target_arch = "aarch64"),
+        all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))
+    )))]
+    let start = 0;
+    for (sum, value) in column_sums[start..]
+        .iter_mut()
+        .zip(data[start..].iter().copied())
+    {
+        *sum += u16::from(value);
+    }
+}
+
+pub(crate) fn subtract_luma_row_u16(data: &[u8], column_sums: &mut [u16]) {
+    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    let start = super::neon::subtract_u8_from_u16_row(data, 1, column_sums);
+    #[cfg(all(
+        not(all(feature = "neon", target_arch = "aarch64")),
+        feature = "x86",
+        any(target_arch = "x86", target_arch = "x86_64")
+    ))]
+    let start = super::x86::subtract_u8_from_u16_row(data, 1, column_sums);
+    #[cfg(not(any(
+        all(feature = "neon", target_arch = "aarch64"),
+        all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))
+    )))]
+    let start = 0;
+    for (sum, value) in column_sums[start..]
+        .iter_mut()
+        .zip(data[start..].iter().copied())
+    {
+        *sum -= u16::from(value);
+    }
+}
+
+pub(crate) fn adaptive_mean_threshold_strided_rows<const STRIDE: usize>(
+    config: AdaptiveThresholdConfig,
+    polarity: ThresholdPolarity,
+    src: eidos_frame::LumaRows<'_>,
+    dst: &mut eidos_core::VisibleRowsMut<'_>,
+    scratch: &mut Scratch,
+) -> EidosResult<()> {
+    let height = src.len();
+    let width = src.width();
+    let radius = config.radius;
+    let column_sums = scratch.named_u32s("adaptive-column-sums", width);
+    column_sums.fill(0);
+    let mut summed_y_min = 0usize;
+    let mut summed_y_max = 0usize;
+    if height > 0 {
+        summed_y_max = radius.min(height.saturating_sub(1));
+        for yy in summed_y_min..=summed_y_max {
+            let src_row = src.row(yy)?;
+            let data = src_row.data();
+            for (x, sum) in column_sums.iter_mut().enumerate().take(width) {
+                *sum = sum.saturating_add(u32::from(data[x * STRIDE]));
+            }
+        }
+    }
+    let mut result = Ok(());
+    dst.for_each_row_mut(|y, mut dst_row| {
+        if result.is_err() {
+            return;
+        }
+        let y_min = y.saturating_sub(radius);
+        let y_max = y.saturating_add(radius).min(height.saturating_sub(1));
+        while summed_y_min < y_min {
+            let Ok(src_row) = src.row(summed_y_min) else {
+                result = Err(EidosError::InvalidFrameDescriptor {
+                    reason: "adaptive threshold source row is outside frame data",
+                });
+                return;
+            };
+            let data = src_row.data();
+            for (x, sum) in column_sums.iter_mut().enumerate().take(width) {
+                *sum = sum.saturating_sub(u32::from(data[x * STRIDE]));
+            }
+            summed_y_min += 1;
+        }
+        while summed_y_max < y_max {
+            summed_y_max += 1;
+            let Ok(src_row) = src.row(summed_y_max) else {
+                result = Err(EidosError::InvalidFrameDescriptor {
+                    reason: "adaptive threshold source row is outside frame data",
+                });
+                return;
+            };
+            let data = src_row.data();
+            for (x, sum) in column_sums.iter_mut().enumerate().take(width) {
+                *sum = sum.saturating_add(u32::from(data[x * STRIDE]));
+            }
+        }
+        let vertical_count = y_max.saturating_sub(y_min).saturating_add(1) as u32;
+        let Ok(src_row) = src.row(y) else {
+            result = Err(EidosError::InvalidFrameDescriptor {
+                reason: "adaptive threshold source row is outside frame data",
+            });
+            return;
+        };
+        let src_data = src_row.data();
+        let dst_data = dst_row.data();
+        if radius == 3 {
+            adaptive_mean_radius3_threshold_luma_row(
+                src_data,
+                STRIDE,
+                column_sums,
+                dst_data,
+                width,
+                vertical_count,
+                config.offset,
+                polarity,
+            );
+        } else {
+            adaptive_mean_threshold_luma_row(
+                src_data,
+                STRIDE,
+                column_sums,
+                dst_data,
+                width,
+                radius,
+                vertical_count,
+                config.offset,
+                polarity,
+            );
+        }
+    });
+    result
+}
+
+pub(crate) fn adaptive_mean_radius3_strided_rows_u16<const STRIDE: usize>(
+    config: AdaptiveThresholdConfig,
+    polarity: ThresholdPolarity,
+    src: eidos_frame::LumaRows<'_>,
+    dst: &mut eidos_core::VisibleRowsMut<'_>,
+    scratch: &mut Scratch,
+    diagnostics: &mut AdaptiveMeanThresholdDiagnostics,
+    row_start: usize,
+    row_end: usize,
+) -> EidosResult<()> {
+    #[cfg(not(all(feature = "metrics", feature = "threshold-substage-timing")))]
+    let _ = diagnostics;
+    const RADIUS: usize = 3;
+    let height = src.len();
+    let width = src.width();
+    let row_start = row_start.min(height);
+    let row_end = row_end.min(height).max(row_start);
+    if row_start == row_end {
+        return Ok(());
+    }
+    let column_sums = scratch.named_u16s("adaptive-radius3-column-sums", width);
+    let full_upper_table = rounded_threshold_upper_table(49, config.offset);
+    #[cfg(all(feature = "metrics", feature = "threshold-substage-timing"))]
+    let column_init_start = std::time::Instant::now();
+    column_sums.fill(0);
+    let mut summed_y_min = row_start.saturating_sub(RADIUS);
+    let mut summed_y_max = row_start
+        .saturating_add(RADIUS)
+        .min(height.saturating_sub(1));
+    for yy in summed_y_min..=summed_y_max {
+        let src_row = src.row(yy)?;
+        add_strided_row_u16::<STRIDE>(src_row.data(), width, column_sums);
+    }
+    #[cfg(all(feature = "metrics", feature = "threshold-substage-timing"))]
+    {
+        diagnostics.column_init_ns = diagnostics
+            .column_init_ns
+            .saturating_add(column_init_start.elapsed().as_nanos());
+    }
+    let mut result = Ok(());
+    dst.for_each_row_mut(|y, mut dst_row| {
+        if result.is_err() {
+            return;
+        }
+        if y < row_start || y >= row_end {
+            return;
+        }
+        let y_min = y.saturating_sub(RADIUS);
+        let y_max = y.saturating_add(RADIUS).min(height.saturating_sub(1));
+        #[cfg(all(feature = "metrics", feature = "threshold-substage-timing"))]
+        let column_update_start = std::time::Instant::now();
+        while summed_y_min < y_min && summed_y_max < y_max {
+            let Ok(old_row) = src.row(summed_y_min) else {
+                result = Err(EidosError::InvalidFrameDescriptor {
+                    reason: "adaptive threshold source row is outside frame data",
+                });
+                return;
+            };
+            summed_y_max += 1;
+            let Ok(new_row) = src.row(summed_y_max) else {
+                result = Err(EidosError::InvalidFrameDescriptor {
+                    reason: "adaptive threshold source row is outside frame data",
+                });
+                return;
+            };
+            add_sub_strided_rows_u16::<STRIDE>(new_row.data(), old_row.data(), width, column_sums);
+            summed_y_min += 1;
+        }
+        while summed_y_min < y_min {
+            let Ok(src_row) = src.row(summed_y_min) else {
+                result = Err(EidosError::InvalidFrameDescriptor {
+                    reason: "adaptive threshold source row is outside frame data",
+                });
+                return;
+            };
+            subtract_strided_row_u16::<STRIDE>(src_row.data(), width, column_sums);
+            summed_y_min += 1;
+        }
+        while summed_y_max < y_max {
+            summed_y_max += 1;
+            let Ok(src_row) = src.row(summed_y_max) else {
+                result = Err(EidosError::InvalidFrameDescriptor {
+                    reason: "adaptive threshold source row is outside frame data",
+                });
+                return;
+            };
+            add_strided_row_u16::<STRIDE>(src_row.data(), width, column_sums);
+        }
+        #[cfg(all(feature = "metrics", feature = "threshold-substage-timing"))]
+        {
+            diagnostics.column_update_ns = diagnostics
+                .column_update_ns
+                .saturating_add(column_update_start.elapsed().as_nanos());
+        }
+        let vertical_count = y_max.saturating_sub(y_min).saturating_add(1) as u32;
+        let Ok(src_row) = src.row(y) else {
+            result = Err(EidosError::InvalidFrameDescriptor {
+                reason: "adaptive threshold source row is outside frame data",
+            });
+            return;
+        };
+        #[cfg(all(feature = "metrics", feature = "threshold-substage-timing"))]
+        let threshold_start = std::time::Instant::now();
+        adaptive_mean_radius3_threshold_luma_row_u16(
+            src_row.data(),
+            STRIDE,
+            column_sums,
+            dst_row.data(),
+            width,
+            vertical_count,
+            config.offset,
+            &full_upper_table,
+            polarity,
+        );
+        #[cfg(all(feature = "metrics", feature = "threshold-substage-timing"))]
+        {
+            diagnostics.threshold_rows_ns = diagnostics
+                .threshold_rows_ns
+                .saturating_add(threshold_start.elapsed().as_nanos());
+            diagnostics.rows_processed = diagnostics.rows_processed.saturating_add(1);
+        }
+    });
+    result
+}
+
+pub(crate) fn adaptive_mean_threshold_strided_rows_u16<const STRIDE: usize>(
+    config: AdaptiveThresholdConfig,
+    polarity: ThresholdPolarity,
+    src: eidos_frame::LumaRows<'_>,
+    dst: &mut eidos_core::VisibleRowsMut<'_>,
+    scratch: &mut Scratch,
+) -> EidosResult<()> {
+    let height = src.len();
+    let width = src.width();
+    let radius = config.radius;
+    let column_sums = scratch.named_u16s("adaptive-column-sums-u16", width);
+    column_sums.fill(0);
+    let mut summed_y_min = 0usize;
+    let mut summed_y_max = 0usize;
+    if height > 0 {
+        summed_y_max = radius.min(height.saturating_sub(1));
+        for yy in summed_y_min..=summed_y_max {
+            let src_row = src.row(yy)?;
+            add_strided_row_u16::<STRIDE>(src_row.data(), width, column_sums);
+        }
+    }
+    let mut result = Ok(());
+    dst.for_each_row_mut(|y, mut dst_row| {
+        if result.is_err() {
+            return;
+        }
+        let y_min = y.saturating_sub(radius);
+        let y_max = y.saturating_add(radius).min(height.saturating_sub(1));
+        while summed_y_min < y_min {
+            let Ok(src_row) = src.row(summed_y_min) else {
+                result = Err(EidosError::InvalidFrameDescriptor {
+                    reason: "adaptive threshold source row is outside frame data",
+                });
+                return;
+            };
+            subtract_strided_row_u16::<STRIDE>(src_row.data(), width, column_sums);
+            summed_y_min += 1;
+        }
+        while summed_y_max < y_max {
+            summed_y_max += 1;
+            let Ok(src_row) = src.row(summed_y_max) else {
+                result = Err(EidosError::InvalidFrameDescriptor {
+                    reason: "adaptive threshold source row is outside frame data",
+                });
+                return;
+            };
+            add_strided_row_u16::<STRIDE>(src_row.data(), width, column_sums);
+        }
+        let vertical_count = y_max.saturating_sub(y_min).saturating_add(1) as u32;
+        let Ok(src_row) = src.row(y) else {
+            result = Err(EidosError::InvalidFrameDescriptor {
+                reason: "adaptive threshold source row is outside frame data",
+            });
+            return;
+        };
+        adaptive_mean_threshold_luma_row_u16(
+            src_row.data(),
+            STRIDE,
+            column_sums,
+            dst_row.data(),
+            width,
+            radius,
+            vertical_count,
+            config.offset,
+            polarity,
+        );
+    });
+    result
+}
+
+#[inline]
+pub(crate) fn add_strided_row_u16<const STRIDE: usize>(
+    data: &[u8],
+    width: usize,
+    column_sums: &mut [u16],
+) {
+    let len = width.min(column_sums.len());
+    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    let start = super::neon::add_u8_to_u16_row(data, STRIDE, &mut column_sums[..len]);
+    #[cfg(all(
+        not(all(feature = "neon", target_arch = "aarch64")),
+        feature = "x86",
+        any(target_arch = "x86", target_arch = "x86_64")
+    ))]
+    let start = super::x86::add_u8_to_u16_row(data, STRIDE, &mut column_sums[..len]);
+    #[cfg(not(any(
+        all(feature = "neon", target_arch = "aarch64"),
+        all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))
+    )))]
+    let start = 0;
+    for (x, sum) in column_sums[start..len].iter_mut().enumerate() {
+        let x = start + x;
+        *sum += u16::from(data[x * STRIDE]);
+    }
+}
+
+#[inline]
+pub(crate) fn add_sub_strided_rows_u16<const STRIDE: usize>(
+    add_data: &[u8],
+    sub_data: &[u8],
+    width: usize,
+    column_sums: &mut [u16],
+) {
+    let len = width.min(column_sums.len());
+    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    let start = super::neon::add_sub_u8_rows_to_u16_row(
+        add_data,
+        sub_data,
+        STRIDE,
+        &mut column_sums[..len],
+    );
+    #[cfg(all(
+        not(all(feature = "neon", target_arch = "aarch64")),
+        feature = "x86",
+        any(target_arch = "x86", target_arch = "x86_64")
+    ))]
+    let start =
+        super::x86::add_sub_u8_rows_to_u16_row(add_data, sub_data, STRIDE, &mut column_sums[..len]);
+    #[cfg(not(any(
+        all(feature = "neon", target_arch = "aarch64"),
+        all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))
+    )))]
+    let start = 0;
+    for (x, sum) in column_sums[start..len].iter_mut().enumerate() {
+        let x = start + x;
+        *sum += u16::from(add_data[x * STRIDE]);
+        *sum -= u16::from(sub_data[x * STRIDE]);
+    }
+}
+
+#[inline]
+pub(crate) fn subtract_strided_row_u16<const STRIDE: usize>(
+    data: &[u8],
+    width: usize,
+    column_sums: &mut [u16],
+) {
+    let len = width.min(column_sums.len());
+    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    let start = super::neon::subtract_u8_from_u16_row(data, STRIDE, &mut column_sums[..len]);
+    #[cfg(all(
+        not(all(feature = "neon", target_arch = "aarch64")),
+        feature = "x86",
+        any(target_arch = "x86", target_arch = "x86_64")
+    ))]
+    let start = super::x86::subtract_u8_from_u16_row(data, STRIDE, &mut column_sums[..len]);
+    #[cfg(not(any(
+        all(feature = "neon", target_arch = "aarch64"),
+        all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))
+    )))]
+    let start = 0;
+    for (x, sum) in column_sums[start..len].iter_mut().enumerate() {
+        let x = start + x;
+        *sum -= u16::from(data[x * STRIDE]);
+    }
+}
+
+pub(crate) fn adaptive_mean_radius3_threshold_luma_row_u16(
+    src_data: &[u8],
+    src_stride: usize,
+    column_sums: &[u16],
+    dst_data: &mut [u8],
+    width: usize,
+    vertical_count: u32,
+    offset: i16,
+    full_upper_table: &[u32; 256],
+    polarity: ThresholdPolarity,
+) {
+    const RADIUS: usize = 3;
+    const FULL_WIDTH: u32 = 7;
+    if width == 0 {
+        return;
+    }
+    let left_end = width.min(RADIUS);
+    for x in 0..left_end {
+        let (window_sum, horizontal_count) = radius3_box_edge_window_u16(column_sums, width, x);
+        dst_data[x] = mean_threshold_value(
+            src_data[x * src_stride],
+            window_sum,
+            horizontal_count.saturating_mul(vertical_count).max(1),
+            offset,
+            polarity,
+        );
+    }
+    if width > RADIUS * 2 {
+        let mut window_sum = column_sums[..FULL_WIDTH as usize]
+            .iter()
+            .copied()
+            .map(u32::from)
+            .sum::<u32>();
+        let count = FULL_WIDTH.saturating_mul(vertical_count).max(1);
+        let row_upper_table;
+        let upper_table = if count == 49 {
+            full_upper_table
+        } else {
+            row_upper_table = rounded_threshold_upper_table(count, offset);
+            &row_upper_table
+        };
+        let half_count = count / 2;
+        let interior_end = width - RADIUS;
+        #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+        let mut x = if (src_stride == 1 || src_stride == 2)
+            && vertical_count == 7
+            && matches!(offset, 2..=10)
+        {
+            super::neon::adaptive_mean_radius3_offset_threshold_row_u16(
+                src_data,
+                src_stride,
+                column_sums,
+                dst_data,
+                width,
+                offset,
+                polarity,
+            )
+        } else {
+            RADIUS
+        };
+        #[cfg(all(
+            not(all(feature = "neon", target_arch = "aarch64")),
+            feature = "x86",
+            any(target_arch = "x86", target_arch = "x86_64")
+        ))]
+        let mut x = if (src_stride == 1 || src_stride == 2)
+            && vertical_count == 7
+            && matches!(offset, 2..=10)
+        {
+            super::x86::adaptive_mean_radius3_offset_threshold_row_u16(
+                src_data,
+                src_stride,
+                column_sums,
+                dst_data,
+                width,
+                offset,
+                polarity,
+            )
+        } else {
+            RADIUS
+        };
+        #[cfg(not(any(
+            all(feature = "neon", target_arch = "aarch64"),
+            all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))
+        )))]
+        let mut x = RADIUS;
+        if x > RADIUS && x < interior_end {
+            window_sum = column_sums[x - RADIUS..=x + RADIUS]
+                .iter()
+                .copied()
+                .map(u32::from)
+                .sum::<u32>();
+        }
+        while x < interior_end {
+            dst_data[x] = threshold_polarity_value(
+                rounded_mean_threshold_value_with_table(
+                    src_data[x * src_stride],
+                    window_sum,
+                    half_count,
+                    upper_table,
+                ),
+                polarity,
+            );
+            if x + 1 < interior_end {
+                window_sum = window_sum
+                    .saturating_sub(u32::from(column_sums[x - RADIUS]))
+                    .saturating_add(u32::from(column_sums[x + RADIUS + 1]));
+            }
+            x += 1;
+        }
+    }
+    let right_start = if width > RADIUS * 2 {
+        width - RADIUS
+    } else {
+        left_end
+    };
+    for x in right_start..width {
+        let (window_sum, horizontal_count) = radius3_box_edge_window_u16(column_sums, width, x);
+        dst_data[x] = mean_threshold_value(
+            src_data[x * src_stride],
+            window_sum,
+            horizontal_count.saturating_mul(vertical_count).max(1),
+            offset,
+            polarity,
+        );
+    }
+}
+

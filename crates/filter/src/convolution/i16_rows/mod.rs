@@ -150,8 +150,7 @@ pub(crate) fn convolve_rows_clamp(
         }
         for (x, dst) in dst_row.data()[..width].iter_mut().enumerate() {
             let mut sum = 0i32;
-            for ky in 0..config.height {
-                let row = rows[ky];
+            for (ky, row) in rows.iter().copied().enumerate().take(config.height) {
                 for kx in 0..config.width {
                     let xx = clamp_kernel_x(x, kx, radius_x, width);
                     sum += fast_luma(row, xx) as i32 * config.kernel[ky * config.width + kx] as i32;

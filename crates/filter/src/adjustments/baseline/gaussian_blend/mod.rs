@@ -228,7 +228,7 @@ pub(crate) fn blend_gaussian_3x3_linear_row(
     }
     for x in 0..len {
         let original = u16::from(row[x]);
-        let blurred = ((row0[x] + 2 * row1[x] + row2[x] + 8) >> 4) as u16;
+        let blurred = (row0[x] + 2 * row1[x] + row2[x] + 8) >> 4;
         row[x] = blend_gaussian_linear_value(original, blurred, mode);
     }
 }
@@ -419,11 +419,16 @@ pub(crate) fn horizontal_3tap_packed_row(
             &data[(width.min(2) - 1) * bpp..width.min(2) * bpp],
             channels,
         ));
-    for x in 1..width.saturating_sub(1) {
+    for (x, out_cell) in out
+        .iter_mut()
+        .enumerate()
+        .take(width.saturating_sub(1))
+        .skip(1)
+    {
         let prev = (x - 1) * bpp;
         let center = x * bpp;
         let next = (x + 1) * bpp;
-        out[x] = u32::from(packed_luma(&data[prev..prev + bpp], channels))
+        *out_cell = u32::from(packed_luma(&data[prev..prev + bpp], channels))
             + 2 * u32::from(packed_luma(&data[center..center + bpp], channels))
             + u32::from(packed_luma(&data[next..next + bpp], channels));
     }

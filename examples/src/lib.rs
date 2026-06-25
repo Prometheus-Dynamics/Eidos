@@ -115,7 +115,6 @@ pub fn preview_luma_and_mask(title: &str, image: &GrayImage, mask: &FrameLease) 
         preview.height,
         WindowOptions::default(),
     ) else {
-        println!("preview=unavailable");
         return;
     };
     window.set_target_fps(60);
@@ -153,7 +152,7 @@ fn preview_buffer(image: &GrayImage, mask: &FrameLease) -> Option<PreviewBuffer>
     let source_height = image.height() as usize;
     let scale_x = MAX_WINDOW_WIDTH as f32 / source_width.saturating_mul(2).max(1) as f32;
     let scale_y = MAX_WINDOW_HEIGHT as f32 / source_height.max(1) as f32;
-    let scale = scale_x.min(scale_y).min(1.0).max(0.01);
+    let scale = scale_x.min(scale_y).clamp(0.01, 1.0);
     let panel_width = ((source_width as f32 * scale).round() as usize).max(1);
     let panel_height = ((source_height as f32 * scale).round() as usize).max(1);
     let preview_width = panel_width.checked_mul(2)?;

@@ -92,6 +92,7 @@ pub fn absdiff_packed_luma_pair(
     );
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn threshold_state_packed_luma_pair(
     low: u8,
     high: u8,

@@ -34,6 +34,9 @@ Common options:
   --sheet               Save detections_sheet.png for each case.
   --overlays            Save per-frame detection overlays.
   --trace-profile       Save per-ROI compact trace profile CSVs.
+  --candidate-features  Save candidate quad feature CSV for gate analysis.
+  --cell-features       Save per-frame 8x8 cell feature CSV for gate analysis.
+  --component-features  Save component/root feature CSV for gate analysis.
   --baseline PATH       Compare detections to a local detections_all.csv.
   --no-baseline         Disable baseline comparison.
   --host USER@HOST      Override CM5 ssh target.
@@ -126,6 +129,18 @@ while [[ $# -gt 0 ]]; do
       ;;
     --trace-profile)
       args+=(--trace-profile)
+      shift
+      ;;
+    --candidate-features)
+      args+=(--candidate-features)
+      shift
+      ;;
+    --cell-features)
+      args+=(--cell-features)
+      shift
+      ;;
+    --component-features)
+      args+=(--component-features)
       shift
       ;;
     --baseline)

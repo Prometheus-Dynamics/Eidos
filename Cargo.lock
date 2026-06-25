@@ -234,13 +234,16 @@ name = "eidos-aruco"
 version = "1.0.0"
 dependencies = [
  "eidos-calibration",
+ "eidos-contour",
  "eidos-core",
  "eidos-frame",
  "eidos-geometry",
+ "eidos-mask",
  "eidos-sampling",
  "eidos-scratch",
  "eidos-test-fixtures",
  "rayon",
+ "smallvec",
 ]
 
 [[package]]
@@ -254,6 +257,7 @@ dependencies = [
  "eidos-core",
  "eidos-detectors",
  "eidos-draw",
+ "eidos-fastedge-env",
  "eidos-filter",
  "eidos-frame",
  "eidos-geometry",
@@ -319,8 +323,6 @@ dependencies = [
  "eidos-frame",
  "eidos-mask",
  "eidos-test-fixtures",
- "rayon",
- "smallvec",
 ]
 
 [[package]]
@@ -344,11 +346,16 @@ version = "1.0.0"
 dependencies = [
  "csv",
  "eidos",
+ "eidos-fastedge-env",
  "eidos-test-fixtures",
  "font8x8",
  "image",
  "minifb",
 ]
+
+[[package]]
+name = "eidos-fastedge-env"
+version = "1.0.0"
 
 [[package]]
 name = "eidos-filter"

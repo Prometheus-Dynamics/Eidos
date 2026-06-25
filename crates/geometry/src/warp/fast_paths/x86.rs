@@ -210,13 +210,13 @@ mod tests {
             let mut actual = vec![0x7f; width];
             let mut expected = actual.clone();
             let written = fill_linear_half_luma_row(&row0, &row1, &mut actual, dst_start, base_x);
-            for x in 0..written {
+            for (x, expected_pixel) in expected.iter_mut().enumerate().take(written) {
                 let sx = dst_start + x + base_x as usize;
                 let sum = u16::from(row0[sx])
                     + u16::from(row0[sx + 1])
                     + u16::from(row1[sx])
                     + u16::from(row1[sx + 1]);
-                expected[x] = ((sum + 2) >> 2) as u8;
+                *expected_pixel = ((sum + 2) >> 2) as u8;
             }
             assert_eq!(actual, expected, "width {width}");
         }
@@ -238,11 +238,11 @@ mod tests {
             let mut expected = actual.clone();
             let written =
                 fill_linear_fixed_luma_row(&row0, &row1, &mut actual, dst_start, base_x, wx, wy);
-            for x in 0..written {
+            for (x, expected_pixel) in expected.iter_mut().enumerate().take(written) {
                 let sx = dst_start + x + base_x as usize;
                 let top = f32::from(row0[sx]) * (1.0 - wx) + f32::from(row0[sx + 1]) * wx;
                 let bottom = f32::from(row1[sx]) * (1.0 - wx) + f32::from(row1[sx + 1]) * wx;
-                expected[x] = (top * (1.0 - wy) + bottom * wy + 0.5) as u8;
+                *expected_pixel = (top * (1.0 - wy) + bottom * wy + 0.5) as u8;
             }
             assert_eq!(actual, expected, "width {width}");
         }

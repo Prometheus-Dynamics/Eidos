@@ -357,8 +357,8 @@ impl<'a> LabelBufferMut<'a> {
 
     pub fn bytes(&self) -> usize {
         match self {
-            Self::U16(labels) => labels.len() * std::mem::size_of::<u16>(),
-            Self::U32(labels) => labels.len() * std::mem::size_of::<u32>(),
+            Self::U16(labels) => std::mem::size_of_val(*labels),
+            Self::U32(labels) => std::mem::size_of_val(*labels),
         }
     }
 

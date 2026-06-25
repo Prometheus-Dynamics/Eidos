@@ -248,7 +248,7 @@ pub struct ConsensusRejectedObservation {
     pub reason: ConsensusRejectReason,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct ConsensusResult {
     pub accepted: Vec<StructuredObservation>,
     pub rejected: Vec<ConsensusRejectedObservation>,

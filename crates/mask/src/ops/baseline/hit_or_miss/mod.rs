@@ -112,8 +112,8 @@ pub(crate) fn hit_or_miss_3x3_rows(
                 }
             }
         }
-        for x in 1..width - 1 {
-            dst[x] = if hit_or_miss_3x3_mask_matches(prev, curr, next, x, masks) {
+        for (x, dst) in dst.iter_mut().enumerate().take(width - 1).skip(1) {
+            *dst = if hit_or_miss_3x3_mask_matches(prev, curr, next, x, masks) {
                 255
             } else {
                 0

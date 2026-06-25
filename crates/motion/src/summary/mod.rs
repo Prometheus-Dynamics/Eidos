@@ -334,17 +334,13 @@ fn bounds_component_distance(left: MotionBounds, right: &Component) -> u32 {
 fn bounds_distance(left: MotionBounds, right: MotionBounds) -> u32 {
     let dx = if left.max_x < right.min_x {
         right.min_x - left.max_x
-    } else if right.max_x < left.min_x {
-        left.min_x - right.max_x
     } else {
-        0
+        left.min_x.saturating_sub(right.max_x)
     };
     let dy = if left.max_y < right.min_y {
         right.min_y - left.max_y
-    } else if right.max_y < left.min_y {
-        left.min_y - right.max_y
     } else {
-        0
+        left.min_y.saturating_sub(right.max_y)
     };
     dx.max(dy) as u32
 }

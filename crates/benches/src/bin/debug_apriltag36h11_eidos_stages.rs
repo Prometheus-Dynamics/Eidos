@@ -29,9 +29,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let selected = fs::read_to_string(root.join("opencv_selected.json"))?;
     let dictionary = dictionary(ArucoDictionaryKind::AprilTag36h11);
-    let mut config = ArucoDetectorConfig::default();
-    config.dictionary = ArucoDictionaryKind::AprilTag36h11;
-    config.max_correction_bits = dictionary.max_correction_bits;
+    let config = ArucoDetectorConfig {
+        dictionary: ArucoDictionaryKind::AprilTag36h11,
+        max_correction_bits: dictionary.max_correction_bits,
+        ..ArucoDetectorConfig::default()
+    };
     let mut mask_prep = ArucoMaskPrep::new(config.mask);
     let mut quad_finder = CandidateQuadFinder::new(config.quads);
     let mut decoder = QuadDetectionDecoder::new(dictionary, dictionary.max_correction_bits);

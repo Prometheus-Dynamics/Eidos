@@ -511,7 +511,7 @@ impl ContourFinder {
             self.hierarchy.clear();
 
             if use_tiny_labels && self.config.connectivity == ContourConnectivity::Four {
-                if self.trace_connected_component_boundaries_u8(&mask_rows, width, height) {
+                if self.trace_connected_component_boundaries_u8(mask_rows, width, height) {
                     use_tiny_labels = false;
                     continue 'trace_components;
                 }

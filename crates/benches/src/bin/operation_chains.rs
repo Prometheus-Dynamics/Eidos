@@ -109,7 +109,7 @@ fn run_mask_contour_draw_chain(
         let stage_start = Instant::now();
         drawer.apply(ContourDrawArgs {
             frame: &mut overlay,
-            contours: &contours,
+            contours,
         })?;
         stage.draw_ns += stage_start.elapsed().as_nanos();
         checksum = checksum

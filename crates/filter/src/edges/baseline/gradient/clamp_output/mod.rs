@@ -148,15 +148,15 @@ pub(crate) fn gradient_output_rows_clamp_strided(
         match gradient_clamp_kind(plan) {
             GradientClampKind::Sobel => {
                 write_gradient_output_strided_pixel(
-                    a,
-                    b,
-                    c,
-                    (0, 0, width.min(2) - 1),
-                    stride,
-                    SobelLikeKernel::Sobel,
+                    GradientStridedPixel {
+                        rows: [a, b, c],
+                        xs: (0, 0, width.min(2) - 1),
+                        stride,
+                        kernel: SobelLikeKernel::Sobel,
+                        orientation_values: orientation_slice.as_deref_mut(),
+                        offset: y * width,
+                    },
                     &mut magnitude_data[0],
-                    orientation_slice.as_deref_mut(),
-                    y * width,
                 );
                 for (x, magnitude) in magnitude_data
                     .iter_mut()
@@ -165,43 +165,43 @@ pub(crate) fn gradient_output_rows_clamp_strided(
                     .skip(1)
                 {
                     write_gradient_output_strided_pixel(
-                        a,
-                        b,
-                        c,
-                        (x - 1, x, x + 1),
-                        stride,
-                        SobelLikeKernel::Sobel,
+                        GradientStridedPixel {
+                            rows: [a, b, c],
+                            xs: (x - 1, x, x + 1),
+                            stride,
+                            kernel: SobelLikeKernel::Sobel,
+                            orientation_values: orientation_slice.as_deref_mut(),
+                            offset: y * width + x,
+                        },
                         magnitude,
-                        orientation_slice.as_deref_mut(),
-                        y * width + x,
                     );
                 }
                 if width > 1 {
                     let x = width - 1;
                     write_gradient_output_strided_pixel(
-                        a,
-                        b,
-                        c,
-                        (x - 1, x, x),
-                        stride,
-                        SobelLikeKernel::Sobel,
+                        GradientStridedPixel {
+                            rows: [a, b, c],
+                            xs: (x - 1, x, x),
+                            stride,
+                            kernel: SobelLikeKernel::Sobel,
+                            orientation_values: orientation_slice.as_deref_mut(),
+                            offset: y * width + x,
+                        },
                         &mut magnitude_data[x],
-                        orientation_slice.as_deref_mut(),
-                        y * width + x,
                     );
                 }
             }
             GradientClampKind::Prewitt => {
                 write_gradient_output_strided_pixel(
-                    a,
-                    b,
-                    c,
-                    (0, 0, width.min(2) - 1),
-                    stride,
-                    SobelLikeKernel::Prewitt,
+                    GradientStridedPixel {
+                        rows: [a, b, c],
+                        xs: (0, 0, width.min(2) - 1),
+                        stride,
+                        kernel: SobelLikeKernel::Prewitt,
+                        orientation_values: orientation_slice.as_deref_mut(),
+                        offset: y * width,
+                    },
                     &mut magnitude_data[0],
-                    orientation_slice.as_deref_mut(),
-                    y * width,
                 );
                 for (x, magnitude) in magnitude_data
                     .iter_mut()
@@ -210,43 +210,43 @@ pub(crate) fn gradient_output_rows_clamp_strided(
                     .skip(1)
                 {
                     write_gradient_output_strided_pixel(
-                        a,
-                        b,
-                        c,
-                        (x - 1, x, x + 1),
-                        stride,
-                        SobelLikeKernel::Prewitt,
+                        GradientStridedPixel {
+                            rows: [a, b, c],
+                            xs: (x - 1, x, x + 1),
+                            stride,
+                            kernel: SobelLikeKernel::Prewitt,
+                            orientation_values: orientation_slice.as_deref_mut(),
+                            offset: y * width + x,
+                        },
                         magnitude,
-                        orientation_slice.as_deref_mut(),
-                        y * width + x,
                     );
                 }
                 if width > 1 {
                     let x = width - 1;
                     write_gradient_output_strided_pixel(
-                        a,
-                        b,
-                        c,
-                        (x - 1, x, x),
-                        stride,
-                        SobelLikeKernel::Prewitt,
+                        GradientStridedPixel {
+                            rows: [a, b, c],
+                            xs: (x - 1, x, x),
+                            stride,
+                            kernel: SobelLikeKernel::Prewitt,
+                            orientation_values: orientation_slice.as_deref_mut(),
+                            offset: y * width + x,
+                        },
                         &mut magnitude_data[x],
-                        orientation_slice.as_deref_mut(),
-                        y * width + x,
                     );
                 }
             }
             GradientClampKind::Scharr => {
                 write_gradient_output_strided_pixel(
-                    a,
-                    b,
-                    c,
-                    (0, 0, width.min(2) - 1),
-                    stride,
-                    SobelLikeKernel::Scharr,
+                    GradientStridedPixel {
+                        rows: [a, b, c],
+                        xs: (0, 0, width.min(2) - 1),
+                        stride,
+                        kernel: SobelLikeKernel::Scharr,
+                        orientation_values: orientation_slice.as_deref_mut(),
+                        offset: y * width,
+                    },
                     &mut magnitude_data[0],
-                    orientation_slice.as_deref_mut(),
-                    y * width,
                 );
                 for (x, magnitude) in magnitude_data
                     .iter_mut()
@@ -255,29 +255,29 @@ pub(crate) fn gradient_output_rows_clamp_strided(
                     .skip(1)
                 {
                     write_gradient_output_strided_pixel(
-                        a,
-                        b,
-                        c,
-                        (x - 1, x, x + 1),
-                        stride,
-                        SobelLikeKernel::Scharr,
+                        GradientStridedPixel {
+                            rows: [a, b, c],
+                            xs: (x - 1, x, x + 1),
+                            stride,
+                            kernel: SobelLikeKernel::Scharr,
+                            orientation_values: orientation_slice.as_deref_mut(),
+                            offset: y * width + x,
+                        },
                         magnitude,
-                        orientation_slice.as_deref_mut(),
-                        y * width + x,
                     );
                 }
                 if width > 1 {
                     let x = width - 1;
                     write_gradient_output_strided_pixel(
-                        a,
-                        b,
-                        c,
-                        (x - 1, x, x),
-                        stride,
-                        SobelLikeKernel::Scharr,
+                        GradientStridedPixel {
+                            rows: [a, b, c],
+                            xs: (x - 1, x, x),
+                            stride,
+                            kernel: SobelLikeKernel::Scharr,
+                            orientation_values: orientation_slice.as_deref_mut(),
+                            offset: y * width + x,
+                        },
                         &mut magnitude_data[x],
-                        orientation_slice.as_deref_mut(),
-                        y * width + x,
                     );
                 }
             }

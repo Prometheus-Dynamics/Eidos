@@ -29,6 +29,14 @@ pub struct PatchOrigin {
     pub y: i32,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct SubpixelPatch {
+    pub origin: SamplePoint,
+    pub step_x: f32,
+    pub step_y: f32,
+    pub size: SampleSize,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SampleQuad {
     pub corners: [SamplePoint; 4],

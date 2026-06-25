@@ -40,8 +40,8 @@ pub(crate) fn blur_rows(
         for (x, dst) in dst_row.data().iter_mut().enumerate().take(width) {
             *dst = ((vertical_sums[x] + area / 2) / area).min(255) as u8;
         }
-        if y + 1 < height {
-            if let Err(err) = subtract_horizontal_sum_row(
+        if y + 1 < height
+            && let Err(err) = subtract_horizontal_sum_row(
                 width,
                 y as i32 - radius,
                 radius,
@@ -62,9 +62,9 @@ pub(crate) fn blur_rows(
                     horizontal_sums,
                     vertical_sums,
                 )
-            }) {
-                result = Err(err);
-            }
+            })
+        {
+            result = Err(err);
         }
     });
     result
@@ -271,13 +271,13 @@ pub(crate) fn subtract_horizontal_sum_row(
     Ok(())
 }
 
-pub(crate) fn horizontal_ring_row<'a>(
-    horizontal_sums: &'a [u32],
+pub(crate) fn horizontal_ring_row(
+    horizontal_sums: &[u32],
     width: usize,
     y: i32,
     radius: i32,
     ring_rows: usize,
-) -> EidosResult<&'a [u32]> {
+) -> EidosResult<&[u32]> {
     let slot = horizontal_ring_slot(y, radius, ring_rows)?;
     let start = slot
         .checked_mul(width)
@@ -296,13 +296,13 @@ pub(crate) fn horizontal_ring_row<'a>(
         })
 }
 
-pub(crate) fn horizontal_ring_row_mut<'a>(
-    horizontal_sums: &'a mut [u32],
+pub(crate) fn horizontal_ring_row_mut(
+    horizontal_sums: &mut [u32],
     width: usize,
     y: i32,
     radius: i32,
     ring_rows: usize,
-) -> EidosResult<&'a mut [u32]> {
+) -> EidosResult<&mut [u32]> {
     let slot = horizontal_ring_slot(y, radius, ring_rows)?;
     let start = slot
         .checked_mul(width)

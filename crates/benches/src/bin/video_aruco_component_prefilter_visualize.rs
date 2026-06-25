@@ -339,8 +339,22 @@ fn draw_quad(rgb: &mut [u8], width: usize, height: usize, quad: &ArucoQuad, colo
     for edge in 0..4 {
         let a = quad.corners[edge];
         let b = quad.corners[(edge + 1) & 3];
-        draw_line(rgb, width, height, a.x, a.y, b.x, b.y, color);
-        draw_line(rgb, width, height, a.x + 1, a.y, b.x + 1, b.y, color);
+        draw_line(
+            rgb,
+            width,
+            height,
+            DrawPoint { x: a.x, y: a.y },
+            DrawPoint { x: b.x, y: b.y },
+            color,
+        );
+        draw_line(
+            rgb,
+            width,
+            height,
+            DrawPoint { x: a.x + 1, y: a.y },
+            DrawPoint { x: b.x + 1, y: b.y },
+            color,
+        );
     }
 }
 
@@ -349,27 +363,77 @@ fn draw_rect(rgb: &mut [u8], width: usize, height: usize, roi: FrameRoi, color: 
     let y0 = roi.y as i32;
     let x1 = roi.x.saturating_add(roi.width.saturating_sub(1)) as i32;
     let y1 = roi.y.saturating_add(roi.height.saturating_sub(1)) as i32;
-    draw_line(rgb, width, height, x0, y0, x1, y0, color);
-    draw_line(rgb, width, height, x1, y0, x1, y1, color);
-    draw_line(rgb, width, height, x1, y1, x0, y1, color);
-    draw_line(rgb, width, height, x0, y1, x0, y0, color);
+    draw_line(
+        rgb,
+        width,
+        height,
+        DrawPoint { x: x0, y: y0 },
+        DrawPoint { x: x1, y: y0 },
+        color,
+    );
+    draw_line(
+        rgb,
+        width,
+        height,
+        DrawPoint { x: x1, y: y0 },
+        DrawPoint { x: x1, y: y1 },
+        color,
+    );
+    draw_line(
+        rgb,
+        width,
+        height,
+        DrawPoint { x: x1, y: y1 },
+        DrawPoint { x: x0, y: y1 },
+        color,
+    );
+    draw_line(
+        rgb,
+        width,
+        height,
+        DrawPoint { x: x0, y: y1 },
+        DrawPoint { x: x0, y: y0 },
+        color,
+    );
 }
 
 fn draw_cross(rgb: &mut [u8], width: usize, height: usize, x: i32, y: i32, color: [u8; 3]) {
-    draw_line(rgb, width, height, x - 4, y, x + 4, y, color);
-    draw_line(rgb, width, height, x, y - 4, x, y + 4, color);
+    draw_line(
+        rgb,
+        width,
+        height,
+        DrawPoint { x: x - 4, y },
+        DrawPoint { x: x + 4, y },
+        color,
+    );
+    draw_line(
+        rgb,
+        width,
+        height,
+        DrawPoint { x, y: y - 4 },
+        DrawPoint { x, y: y + 4 },
+        color,
+    );
+}
+
+#[derive(Clone, Copy)]
+struct DrawPoint {
+    x: i32,
+    y: i32,
 }
 
 fn draw_line(
     rgb: &mut [u8],
     width: usize,
     height: usize,
-    mut x0: i32,
-    mut y0: i32,
-    x1: i32,
-    y1: i32,
+    start: DrawPoint,
+    end: DrawPoint,
     color: [u8; 3],
 ) {
+    let mut x0 = start.x;
+    let mut y0 = start.y;
+    let x1 = end.x;
+    let y1 = end.y;
     let dx = (x1 - x0).abs();
     let sx = if x0 < x1 { 1 } else { -1 };
     let dy = -(y1 - y0).abs();

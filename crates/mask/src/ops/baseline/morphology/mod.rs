@@ -1,5 +1,9 @@
 pub(crate) use super::*;
 
+mod vhgw;
+
+use vhgw::*;
+
 pub(crate) fn morphology_single(
     src: &MaskFrame,
     dst: &mut MaskFrame,
@@ -67,41 +71,7 @@ fn morphology_rect_horizontal_vhgw(
     dilate: bool,
     scratch: &mut Vec<u8>,
 ) -> EidosResult<()> {
-    let src_rows = src.as_frame().visible_rows(0)?;
-    let mut dst_rows = dst.as_frame_mut().visible_rows_mut(0)?;
-    if src_rows.len() != dst_rows.len() || src_rows.row_bytes() != dst_rows.row_bytes() {
-        return Err(EidosError::IncompatibleFrames {
-            reason: "morphology source and destination shapes differ",
-        });
-    }
-    let width = src_rows.row_bytes();
-    let needed = width.saturating_mul(2);
-    if scratch.len() < needed {
-        scratch.resize(needed, 0);
-    }
-    let (prefix, suffix) = scratch[..needed].split_at_mut(width);
-    let mut result = Ok(());
-    dst_rows.for_each_row_mut(|y, mut dst_row| {
-        if result.is_err() {
-            return;
-        }
-        let Some(src_row) = src_rows.row(y) else {
-            result = Err(EidosError::InvalidFrameDescriptor {
-                reason: "morphology row is outside frame data",
-            });
-            return;
-        };
-        van_herk_gil_werman_row(
-            src_row.data(),
-            dst_row.data(),
-            radius,
-            dilate,
-            true,
-            prefix,
-            suffix,
-        );
-    });
-    result
+    vhgw_rect_horizontal(src, dst, radius, dilate, scratch)
 }
 
 fn morphology_rect_vertical_vhgw(
@@ -111,127 +81,7 @@ fn morphology_rect_vertical_vhgw(
     dilate: bool,
     scratch: &mut Vec<u8>,
 ) -> EidosResult<()> {
-    let src_rows = src.as_frame().visible_rows(0)?;
-    let dst_rows = dst.as_frame().visible_rows(0)?;
-    if src_rows.len() != dst_rows.len() || src_rows.row_bytes() != dst_rows.row_bytes() {
-        return Err(EidosError::IncompatibleFrames {
-            reason: "morphology source and destination shapes differ",
-        });
-    }
-    let height = src_rows.len();
-    let width = src_rows.row_bytes();
-    let mut dst_planes = dst.as_frame_mut().planes_mut();
-    let dst_plane = dst_planes
-        .get_mut(0)
-        .ok_or(EidosError::InvalidFrameDescriptor {
-            reason: "morphology destination has no writable plane",
-        })?;
-    let dst_stride = dst_plane.stride();
-    let dst_data = dst_plane.data();
-    let needed = height.saturating_mul(4);
-    if scratch.len() < needed {
-        scratch.resize(needed, 0);
-    }
-    let (column, rest) = scratch[..needed].split_at_mut(height);
-    let (out_column, rest) = rest.split_at_mut(height);
-    let (prefix, suffix) = rest.split_at_mut(height);
-
-    for x in 0..width {
-        for (y, value) in column.iter_mut().enumerate().take(height) {
-            let row = src_rows.row(y).ok_or(EidosError::InvalidFrameDescriptor {
-                reason: "morphology row is outside frame data",
-            })?;
-            *value = row.data()[x];
-        }
-        van_herk_gil_werman_row(column, out_column, radius, dilate, true, prefix, suffix);
-        for (y, value) in out_column.iter().copied().enumerate().take(height) {
-            dst_data[y * dst_stride + x] = value;
-        }
-    }
-    Ok(())
-}
-
-fn van_herk_gil_werman_row(
-    src: &[u8],
-    dst: &mut [u8],
-    radius: usize,
-    dilate: bool,
-    zero_edges_for_erosion: bool,
-    prefix: &mut [u8],
-    suffix: &mut [u8],
-) {
-    let len = src.len();
-    if len == 0 {
-        return;
-    }
-    let window = radius.saturating_mul(2).saturating_add(1).max(1);
-    debug_assert!(dst.len() >= len);
-    debug_assert!(prefix.len() >= len);
-    debug_assert!(suffix.len() >= len);
-    van_herk_gil_werman_row_impl(
-        src,
-        dst,
-        radius,
-        window,
-        dilate,
-        zero_edges_for_erosion,
-        prefix,
-        suffix,
-    );
-}
-
-fn van_herk_gil_werman_row_impl(
-    src: &[u8],
-    dst: &mut [u8],
-    radius: usize,
-    window: usize,
-    dilate: bool,
-    zero_edges_for_erosion: bool,
-    prefix: &mut [u8],
-    suffix: &mut [u8],
-) {
-    let len = src.len();
-    for i in 0..len {
-        if i % window == 0 {
-            prefix[i] = src[i];
-        } else {
-            prefix[i] = morphology_select(prefix[i - 1], src[i], dilate);
-        }
-    }
-    for i in (0..len).rev() {
-        if i + 1 == len || i % window == window - 1 {
-            suffix[i] = src[i];
-        } else {
-            suffix[i] = morphology_select(suffix[i + 1], src[i], dilate);
-        }
-    }
-    for (x, out) in dst.iter_mut().enumerate().take(len) {
-        let start = x.saturating_sub(radius);
-        let end = x.saturating_add(radius).min(len - 1);
-        if x < radius || x.saturating_add(radius) >= len {
-            *out = if zero_edges_for_erosion && !dilate {
-                0
-            } else {
-                morphology_window_value(&src[start..=end], dilate)
-            };
-            continue;
-        }
-        *out = morphology_select(suffix[start], prefix[end], dilate);
-    }
-}
-
-#[inline(always)]
-fn morphology_select(lhs: u8, rhs: u8, dilate: bool) -> u8 {
-    if dilate { lhs.max(rhs) } else { lhs.min(rhs) }
-}
-
-#[inline]
-fn morphology_window_value(values: &[u8], dilate: bool) -> u8 {
-    if dilate {
-        values.iter().copied().max().unwrap_or(0)
-    } else {
-        values.iter().copied().min().unwrap_or(0)
-    }
+    vhgw_rect_vertical(src, dst, radius, dilate, scratch)
 }
 
 fn morphology_rect_horizontal(
@@ -711,7 +561,7 @@ pub(crate) fn morphology_kernel_single(
             return;
         }
         for (x, dst) in dst_row.data().iter_mut().enumerate().take(width) {
-            match morphology_kernel_value(src_rows, width, height, x, y, &offsets, dilate) {
+            match morphology_kernel_value(src_rows, width, height, x, y, offsets, dilate) {
                 Ok(value) => *dst = value,
                 Err(err) => {
                     result = Err(err);
@@ -886,7 +736,7 @@ pub(crate) fn morphology_value(
                     reason: "morphology row is outside frame data",
                 });
             };
-            if row.data()[x_min..=x_max].iter().any(|value| *value == 0) {
+            if row.data()[x_min..=x_max].contains(&0) {
                 return Ok(0);
             }
         }

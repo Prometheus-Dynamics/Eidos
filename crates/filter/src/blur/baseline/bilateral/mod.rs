@@ -499,10 +499,10 @@ pub(crate) fn prepare_bilateral_disc_fixed_weights(
     let range_denom = 2.0 * config.range_sigma * config.range_sigma;
     let side_spatial = (-(1.0f32) / spatial_denom).exp();
     fixed_weights.resize(WEIGHT_COUNT, 0);
-    for dr in 0..=255usize {
+    for (dr, weight_slot) in fixed_weights.iter_mut().enumerate().take(256) {
         let diff = dr as f32;
         let weight = side_spatial * (-(diff * diff) / range_denom).exp();
-        fixed_weights[dr] = (weight * WEIGHT_SCALE).round().max(1.0) as u32;
+        *weight_slot = (weight * WEIGHT_SCALE).round().max(1.0) as u32;
     }
     fixed_weights[256] = WEIGHT_SCALE as u32;
 }

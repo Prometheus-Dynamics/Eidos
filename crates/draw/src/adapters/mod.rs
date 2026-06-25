@@ -526,11 +526,14 @@ fn pose_axes_primitives_into(
     }));
 }
 
+type PoseAxisSegment = (Option<PointI>, Rgba8);
+type PoseAxesSegments = (PointI, [PoseAxisSegment; 3]);
+
 fn pose_axes_segments(
     pose: DevicePose,
     calibration: CameraCalibration,
     style: PoseAxesStyle,
-) -> Option<(PointI, [(Option<PointI>, Rgba8); 3])> {
+) -> Option<PoseAxesSegments> {
     let origin = project_pose_point(pose, calibration, Point3::default())?;
     let axes = [
         (

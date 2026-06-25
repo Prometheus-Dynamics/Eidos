@@ -27,6 +27,11 @@ Options:
   --keep-remote            Do not delete the remote run directory after pulling results.
   --sheet                  Ask runner to write detections_sheet.png for each case.
   --write-overlays         Ask runner to write per-frame overlays for each case.
+  --sparse-gate-report     Ask runner to write sparse_gate_stats.csv and sparse_gate_summary.csv.
+  --sparse-gate-images     Ask runner to write black/white sparse gate images.
+  --candidate-features     Ask runner to write candidate_features.csv for filter analysis.
+  --cell-features          Ask runner to write cell_features_8x8.csv for gate analysis.
+  --component-features     Ask runner to write component_features.csv for root/filter analysis.
   --trace-profile          Save per-ROI compact trace profile CSVs for each case.
   -h, --help               Show this help.
 
@@ -69,11 +74,11 @@ cm5_bin="${CM5_BIN:-/tmp/eidos_detect_image_current}"
 baseline_csv="${CM5_BASELINE_CSV:-auto}"
 out_root="${CM5_OUT_ROOT:-metrics/cm5-fastedge-runs}"
 target="${CM5_TARGET:-aarch64-unknown-linux-gnu}"
-features="${CM5_FEATURES:-neon}"
+features="${CM5_FEATURES:-csv,neon}"
 threads="${RAYON_NUM_THREADS:-2}"
 preset="${CM5_PRESET:-current}"
 repeats="${CM5_REPEATS:-1}"
-rustflags="${RUSTFLAGS:-}"
+rustflags="${RUSTFLAGS:--C target-cpu=cortex-a76}"
 cargo_encoded_rustflags="${CARGO_ENCODED_RUSTFLAGS:-}"
 build=1
 upload=1
@@ -82,6 +87,11 @@ allow_fail=0
 sheet=0
 write_overlays=0
 trace_profile=0
+sparse_gate_report=0
+sparse_gate_images=0
+candidate_features=0
+cell_features=0
+component_features=0
 
 cases=()
 extra_cases=()
@@ -210,6 +220,27 @@ while [[ $# -gt 0 ]]; do
       write_overlays=1
       shift
       ;;
+    --sparse-gate-report)
+      sparse_gate_report=1
+      shift
+      ;;
+    --sparse-gate-images)
+      sparse_gate_report=1
+      sparse_gate_images=1
+      shift
+      ;;
+    --candidate-features)
+      candidate_features=1
+      shift
+      ;;
+    --cell-features)
+      cell_features=1
+      shift
+      ;;
+    --component-features)
+      component_features=1
+      shift
+      ;;
     --trace-profile)
       trace_profile=1
       shift
@@ -299,6 +330,13 @@ tmp_files+=("$build_log_tmp")
 
 if [[ "$build" -eq 1 ]]; then
   {
+    build_env=()
+    if [[ -n "$rustflags" ]]; then
+      build_env+=("RUSTFLAGS=$rustflags")
+    fi
+    if [[ -n "$cargo_encoded_rustflags" ]]; then
+      build_env+=("CARGO_ENCODED_RUSTFLAGS=$cargo_encoded_rustflags")
+    fi
     printf 'command='
     if [[ -n "$rustflags" ]]; then
       printf 'RUSTFLAGS=%q ' "$rustflags"
@@ -308,7 +346,11 @@ if [[ "$build" -eq 1 ]]; then
     fi
     printf '%q ' cross build -p eidos-examples --bin eidos_detect_image --release --target "$target" --features "$features"
     echo
-    cross build -p eidos-examples --bin eidos_detect_image --release --target "$target" --features "$features"
+    if [[ "${#build_env[@]}" -gt 0 ]]; then
+      env "${build_env[@]}" cross build -p eidos-examples --bin eidos_detect_image --release --target "$target" --features "$features"
+    else
+      cross build -p eidos-examples --bin eidos_detect_image --release --target "$target" --features "$features"
+    fi
   } 2>&1 | tee "$build_log_tmp"
 else
   {
@@ -414,6 +456,11 @@ done
   echo "sheet=$sheet"
   echo "write_overlays=$write_overlays"
   echo "trace_profile=$trace_profile"
+  echo "sparse_gate_report=$sparse_gate_report"
+  echo "sparse_gate_images=$sparse_gate_images"
+  echo "candidate_features=$candidate_features"
+  echo "cell_features=$cell_features"
+  echo "component_features=$component_features"
   echo
   echo "[binary_file]"
   file "$bin_path" 2>/dev/null || true
@@ -467,7 +514,12 @@ sha256sum "$local_dir/eidos_detect_image" > "$local_dir/archived_binary.sha256"
   printf '  "allow_fail": %s,\n' "$([[ "$allow_fail" -eq 1 ]] && echo true || echo false)"
   printf '  "sheet": %s,\n' "$([[ "$sheet" -eq 1 ]] && echo true || echo false)"
   printf '  "write_overlays": %s,\n' "$([[ "$write_overlays" -eq 1 ]] && echo true || echo false)"
-  printf '  "trace_profile": %s\n' "$([[ "$trace_profile" -eq 1 ]] && echo true || echo false)"
+  printf '  "trace_profile": %s,\n' "$([[ "$trace_profile" -eq 1 ]] && echo true || echo false)"
+  printf '  "sparse_gate_report": %s,\n' "$([[ "$sparse_gate_report" -eq 1 ]] && echo true || echo false)"
+  printf '  "sparse_gate_images": %s,\n' "$([[ "$sparse_gate_images" -eq 1 ]] && echo true || echo false)"
+  printf '  "candidate_features": %s,\n' "$([[ "$candidate_features" -eq 1 ]] && echo true || echo false)"
+  printf '  "cell_features": %s,\n' "$([[ "$cell_features" -eq 1 ]] && echo true || echo false)"
+  printf '  "component_features": %s\n' "$([[ "$component_features" -eq 1 ]] && echo true || echo false)"
   echo "}"
 } > "$local_dir/provenance.json"
 
@@ -489,6 +541,8 @@ sha256sum "$local_dir/eidos_detect_image" > "$local_dir/archived_binary.sha256"
   echo "preset: $preset"
   echo "case_count: ${#cases[@]}"
   echo "allow_fail: $allow_fail"
+  echo "sparse_gate_report: $sparse_gate_report"
+  echo "sparse_gate_images: $sparse_gate_images"
   echo
   echo "Important files:"
   echo "  build.log                    local cross build command and output"
@@ -518,6 +572,8 @@ sha256sum "$local_dir/eidos_detect_image" > "$local_dir/archived_binary.sha256"
   echo "  remote/stage_summary.csv     all case timing_stats.csv rows prefixed with case"
   echo "  remote/results/<case>/case_info.txt exact remote command/env for the case"
   echo "  remote/results/<case>/       per-case summary.csv, timing_stats.csv, detections"
+  echo "  remote/results/<case>/sparse_gate_stats.csv per-frame sparse gate work/coverage metrics when --sparse-gate-report is used"
+  echo "  remote/results/<case>/sparse_gate_summary.csv aggregate sparse gate metrics when --sparse-gate-report is used"
   echo "  remote/results/<case>/trace_profile.csv per-ROI trace profile when --trace-profile is used"
   echo "  remote/logs/<case>.log       full remote stdout/stderr for each case"
   echo "  detection_set_compare/       exact label,id set diff and full row diff against the first case"
@@ -570,6 +626,21 @@ if [[ "$sheet" -eq 1 ]]; then
 fi
 if [[ "$write_overlays" -eq 1 ]]; then
   runner_flags+=(--write-overlays)
+fi
+if [[ "$sparse_gate_report" -eq 1 ]]; then
+  runner_flags+=(--sparse-gate-report)
+fi
+if [[ "$sparse_gate_images" -eq 1 ]]; then
+  runner_flags+=(--sparse-gate-images)
+fi
+if [[ "$candidate_features" -eq 1 ]]; then
+  runner_flags+=(--candidate-features)
+fi
+if [[ "$cell_features" -eq 1 ]]; then
+  runner_flags+=(--cell-features)
+fi
+if [[ "$component_features" -eq 1 ]]; then
+  runner_flags+=(--component-features)
 fi
 
 remote_script="$local_dir/remote_run.sh"
@@ -695,8 +766,8 @@ while IFS=$'\t' read -r name envs; do
   fi
 
   det="$(awk -F, 'NR > 1 { s += $5 } END { print s + 0 }' "$out/summary.csv")"
-  trace_roi_avg="$(awk -F, 'NR > 1 { s += $40; n += 1 } END { if (n) printf "%.3f", s / n; else print "0.000" }' "$out/summary.csv")"
-  trace_roi_max="$(awk -F, 'NR > 1 { if ($40 > m) m = $40 } END { print m + 0 }' "$out/summary.csv")"
+  trace_roi_avg="$(awk -F, 'NR == 1 { for (i = 1; i <= NF; i++) if ($i == "trace_roi_count") col = i; next } col && NR > 1 { s += $col; n += 1 } END { if (n) printf "%.3f", s / n; else print "0.000" }' "$out/summary.csv")"
+  trace_roi_max="$(awk -F, 'NR == 1 { for (i = 1; i <= NF; i++) if ($i == "trace_roi_count") col = i; next } col && NR > 1 { if ($col > m) m = $col } END { print m + 0 }' "$out/summary.csv")"
   timing="$out/timing_stats.csv"
   awk -F, -v case_name="$name" 'NR > 1 { print case_name "," $0 }' "$timing" >> "$stage_summary"
   printf '%s,OK,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s\n' \

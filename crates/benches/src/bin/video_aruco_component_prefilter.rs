@@ -1,7 +1,7 @@
 use std::{
     fs::{self, File, OpenOptions},
     io::{BufReader, BufWriter, Read, Seek, SeekFrom, Write},
-    path::PathBuf,
+    path::{Path, PathBuf},
     time::{Duration, Instant},
 };
 
@@ -789,34 +789,34 @@ fn new_high_pass_run_bands(args: &Args) -> Vec<HighPassRunBand> {
 }
 
 fn mask_band_range(args: &Args, band_index: usize, band_count: usize) -> (usize, usize) {
-    if args.height > 1 {
-        if let Some(split_y) = args.mask_split_y {
-            let split_y = split_y.clamp(1, args.height.saturating_sub(1));
-            if band_count == 2 {
-                return if band_index == 0 {
-                    (0, split_y)
-                } else {
-                    (split_y, args.height)
-                };
-            }
-            if args.rayon_threads == Some(2) && band_count > 2 {
-                let split_band = band_count / 2;
-                if band_index < split_band {
-                    let band_height = split_y.div_ceil(split_band).max(1);
-                    let row_start = band_index.saturating_mul(band_height).min(split_y);
-                    let row_end = row_start.saturating_add(band_height).min(split_y);
-                    return (row_start, row_end);
-                }
-                let lower_bands = band_count - split_band;
-                let lower_height = args.height - split_y;
-                let local_band = band_index - split_band;
-                let band_height = lower_height.div_ceil(lower_bands).max(1);
-                let row_start = split_y
-                    .saturating_add(local_band.saturating_mul(band_height))
-                    .min(args.height);
-                let row_end = row_start.saturating_add(band_height).min(args.height);
+    if args.height > 1
+        && let Some(split_y) = args.mask_split_y
+    {
+        let split_y = split_y.clamp(1, args.height.saturating_sub(1));
+        if band_count == 2 {
+            return if band_index == 0 {
+                (0, split_y)
+            } else {
+                (split_y, args.height)
+            };
+        }
+        if args.rayon_threads == Some(2) && band_count > 2 {
+            let split_band = band_count / 2;
+            if band_index < split_band {
+                let band_height = split_y.div_ceil(split_band).max(1);
+                let row_start = band_index.saturating_mul(band_height).min(split_y);
+                let row_end = row_start.saturating_add(band_height).min(split_y);
                 return (row_start, row_end);
             }
+            let lower_bands = band_count - split_band;
+            let lower_height = args.height - split_y;
+            let local_band = band_index - split_band;
+            let band_height = lower_height.div_ceil(lower_bands).max(1);
+            let row_start = split_y
+                .saturating_add(local_band.saturating_mul(band_height))
+                .min(args.height);
+            let row_end = row_start.saturating_add(band_height).min(args.height);
+            return (row_start, row_end);
         }
     }
     let band_height = args.height.div_ceil(band_count).max(1);
@@ -2236,11 +2236,7 @@ fn sparse_run_roi_components_have_alt_connect_trigger(
     })
 }
 
-fn compact_row_runs_at<'a>(
-    bands: &'a [CompactHighPassRunBand],
-    band_count: usize,
-    y: usize,
-) -> &'a [RowRun] {
+fn compact_row_runs_at(bands: &[CompactHighPassRunBand], band_count: usize, y: usize) -> &[RowRun] {
     let band_count = band_count.min(bands.len());
     for (_, runs, row_start) in bands[..band_count].iter() {
         let band_y0 = *row_start;
@@ -2513,32 +2509,32 @@ fn apply_high_pass_dark_bright_runs_row_bands(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let band_count = args.mask_row_bands.max(1).min(args.height).min(bands.len());
     let bright_offset = args.bright_roi_offset.saturating_neg();
-    if band_count <= 1 {
-        if let Some((threshold, dark_runs, bright_runs)) = bands.first_mut() {
-            dark_runs.clear();
-            bright_runs.clear();
-            threshold.apply_dark_bright_runs_range(
-                src,
-                dark_runs,
-                bright_runs,
-                bright_offset,
-                0,
-                args.height,
-            )?;
-            dark_dst.rebuild_from_trusted_sorted_runs(
+    if band_count <= 1
+        && let Some((threshold, dark_runs, bright_runs)) = bands.first_mut()
+    {
+        dark_runs.clear();
+        bright_runs.clear();
+        threshold.apply_dark_bright_runs_range(
+            src,
+            dark_runs,
+            bright_runs,
+            bright_offset,
+            0,
+            args.height,
+        )?;
+        dark_dst.rebuild_from_trusted_sorted_runs(
+            args.width as u32,
+            args.height as u32,
+            dark_runs.iter().copied(),
+        );
+        if let Some(bright_dst) = bright_dst {
+            bright_dst.rebuild_from_trusted_sorted_runs(
                 args.width as u32,
                 args.height as u32,
-                dark_runs.iter().copied(),
+                bright_runs.iter().copied(),
             );
-            if let Some(bright_dst) = bright_dst {
-                bright_dst.rebuild_from_trusted_sorted_runs(
-                    args.width as u32,
-                    args.height as u32,
-                    bright_runs.iter().copied(),
-                );
-            }
-            return Ok(());
         }
+        return Ok(());
     }
 
     bands[..band_count]
@@ -2648,55 +2644,6 @@ fn apply_high_pass_runs_to_row_bands(
 }
 
 #[cfg(feature = "rayon")]
-fn apply_high_pass_compact_runs_row_bands(
-    args: &Args,
-    src: &FrameLease,
-    dst: &mut CompactRunImage,
-    bands: &mut [CompactHighPassRunBand],
-    polarity: ThresholdPolarity,
-) -> Result<(), Box<dyn std::error::Error>> {
-    let band_count = args.mask_row_bands.max(1).min(args.height).min(bands.len());
-    if band_count <= 1 {
-        if let Some((threshold, runs, _)) = bands.first_mut() {
-            ensure_box_high_pass_mask_threshold_config(threshold, args);
-            threshold.apply_compact_runs_range_with_polarity(
-                src,
-                runs,
-                polarity,
-                0,
-                args.height,
-            )?;
-            dst.rebuild_from_compact_row_bands(
-                args.width as u32,
-                args.height as u32,
-                std::iter::once((0, &*runs)),
-            )?;
-            return Ok(());
-        }
-    }
-
-    bands[..band_count]
-        .par_iter_mut()
-        .enumerate()
-        .try_for_each(|(band_index, (threshold, runs, row_start))| {
-            let (start, end) = mask_band_range(args, band_index, band_count);
-            *row_start = start;
-            ensure_box_high_pass_mask_threshold_config(threshold, args);
-            threshold.apply_compact_runs_range_with_polarity(src, runs, polarity, start, end)?;
-            Ok::<(), eidos_core::EidosError>(())
-        })?;
-    let _total_runs = compact_high_pass_run_count(bands, band_count);
-    dst.rebuild_from_compact_row_bands(
-        args.width as u32,
-        args.height as u32,
-        bands[..band_count]
-            .iter()
-            .map(|(_, runs, row_start)| (*row_start, runs)),
-    )?;
-    Ok(())
-}
-
-#[cfg(feature = "rayon")]
 fn apply_high_pass_compact_runs_to_row_bands(
     args: &Args,
     src: &FrameLease,
@@ -2704,19 +2651,13 @@ fn apply_high_pass_compact_runs_to_row_bands(
     polarity: ThresholdPolarity,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let band_count = args.mask_row_bands.max(1).min(args.height).min(bands.len());
-    if band_count <= 1 {
-        if let Some((threshold, runs, row_start)) = bands.first_mut() {
-            *row_start = 0;
-            ensure_box_high_pass_mask_threshold_config(threshold, args);
-            threshold.apply_compact_runs_range_with_polarity(
-                src,
-                runs,
-                polarity,
-                0,
-                args.height,
-            )?;
-            return Ok(());
-        }
+    if band_count <= 1
+        && let Some((threshold, runs, row_start)) = bands.first_mut()
+    {
+        *row_start = 0;
+        ensure_box_high_pass_mask_threshold_config(threshold, args);
+        threshold.apply_compact_runs_range_with_polarity(src, runs, polarity, 0, args.height)?;
+        return Ok(());
     }
 
     if band_count == 2 {
@@ -2799,6 +2740,16 @@ fn apply_high_pass_compact_runs_to_row_bands(
             Ok::<(), eidos_core::EidosError>(())
         })?;
     Ok(())
+}
+
+#[cfg(not(feature = "rayon"))]
+fn apply_high_pass_compact_runs_to_row_bands(
+    _args: &Args,
+    _src: &FrameLease,
+    _bands: &mut [CompactHighPassRunBand],
+    _polarity: ThresholdPolarity,
+) -> Result<(), Box<dyn std::error::Error>> {
+    Err("compact row-band high-pass thresholding requires the rayon feature".into())
 }
 
 fn compact_mask_args_match(prepared: Args, requested: Args) -> bool {
@@ -3040,23 +2991,17 @@ fn apply_high_pass_compact_runs_to_row_bands_timed(
         .min(args.height)
         .min(bands.len())
         .min(band_ns.len());
-    if band_count <= 1 {
-        if let Some((threshold, runs, row_start)) = bands.first_mut() {
-            *row_start = 0;
-            let start = Instant::now();
-            ensure_box_high_pass_mask_threshold_config(threshold, args);
-            threshold.apply_compact_runs_range_with_polarity(
-                src,
-                runs,
-                polarity,
-                0,
-                args.height,
-            )?;
-            if let Some(ns) = band_ns.first_mut() {
-                *ns = start.elapsed().as_nanos();
-            }
-            return Ok(());
+    if band_count <= 1
+        && let Some((threshold, runs, row_start)) = bands.first_mut()
+    {
+        *row_start = 0;
+        let start = Instant::now();
+        ensure_box_high_pass_mask_threshold_config(threshold, args);
+        threshold.apply_compact_runs_range_with_polarity(src, runs, polarity, 0, args.height)?;
+        if let Some(ns) = band_ns.first_mut() {
+            *ns = start.elapsed().as_nanos();
         }
+        return Ok(());
     }
 
     if band_count == 2 {
@@ -3168,6 +3113,17 @@ fn apply_high_pass_compact_runs_to_row_bands_timed(
     Ok(())
 }
 
+#[cfg(not(feature = "rayon"))]
+fn apply_high_pass_compact_runs_to_row_bands_timed(
+    _args: &Args,
+    _src: &FrameLease,
+    _bands: &mut [CompactHighPassRunBand],
+    _polarity: ThresholdPolarity,
+    _band_ns: &mut [u128],
+) -> Result<(), Box<dyn std::error::Error>> {
+    Err("timed compact row-band high-pass thresholding requires the rayon feature".into())
+}
+
 #[cfg(feature = "rayon")]
 fn apply_high_pass_compact_runs_to_row_bands_with_mask(
     args: &Args,
@@ -3182,22 +3138,21 @@ fn apply_high_pass_compact_runs_to_row_bands_with_mask(
         .min(args.height)
         .min(bands.len())
         .min(mask_bands.len());
-    if band_count <= 1 {
-        if let (Some((threshold, runs, row_start)), Some(mask_band)) =
+    if band_count <= 1
+        && let (Some((threshold, runs, row_start)), Some(mask_band)) =
             (bands.first_mut(), mask_bands.first_mut())
-        {
-            *row_start = 0;
-            ensure_box_high_pass_mask_threshold_config(threshold, args);
-            threshold.apply_compact_runs_mask_range_with_polarity(
-                src,
-                runs,
-                mask_band,
-                polarity,
-                0,
-                args.height,
-            )?;
-            return Ok(());
-        }
+    {
+        *row_start = 0;
+        ensure_box_high_pass_mask_threshold_config(threshold, args);
+        threshold.apply_compact_runs_mask_range_with_polarity(
+            src,
+            runs,
+            mask_band,
+            polarity,
+            0,
+            args.height,
+        )?;
+        return Ok(());
     }
 
     bands[..band_count]
@@ -3214,6 +3169,17 @@ fn apply_high_pass_compact_runs_to_row_bands_with_mask(
             Ok::<(), eidos_core::EidosError>(())
         })?;
     Ok(())
+}
+
+#[cfg(not(feature = "rayon"))]
+fn apply_high_pass_compact_runs_to_row_bands_with_mask(
+    _args: &Args,
+    _src: &FrameLease,
+    _bands: &mut [CompactHighPassRunBand],
+    _mask_bands: &mut [Vec<u8>],
+    _polarity: ThresholdPolarity,
+) -> Result<(), Box<dyn std::error::Error>> {
+    Err("masked compact row-band high-pass thresholding requires the rayon feature".into())
 }
 
 #[cfg(feature = "rayon")]
@@ -3259,6 +3225,17 @@ fn apply_high_pass_bitmask_row_bands(
     Ok(())
 }
 
+#[cfg(not(feature = "rayon"))]
+fn apply_high_pass_bitmask_row_bands(
+    _args: &Args,
+    _src: &FrameLease,
+    _dst: &mut BitMaskImage,
+    _bands: &mut [BitmaskHighPassBand],
+    _polarity: ThresholdPolarity,
+) -> Result<(), Box<dyn std::error::Error>> {
+    Err("bitmask row-band high-pass thresholding requires the rayon feature".into())
+}
+
 #[cfg(feature = "rayon")]
 fn apply_high_pass_runs_row_bands_with_polarity(
     args: &Args,
@@ -3268,11 +3245,11 @@ fn apply_high_pass_runs_row_bands_with_polarity(
     polarity: ThresholdPolarity,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let band_count = args.mask_row_bands.max(1).min(args.height).min(bands.len());
-    if band_count <= 1 {
-        if let Some((threshold, _)) = bands.first_mut() {
-            threshold.apply_runs_with_polarity(src, dst, polarity)?;
-            return Ok(());
-        }
+    if band_count <= 1
+        && let Some((threshold, _)) = bands.first_mut()
+    {
+        threshold.apply_runs_with_polarity(src, dst, polarity)?;
+        return Ok(());
     }
 
     bands[..band_count]
@@ -4291,10 +4268,9 @@ fn tile_roi_rescue_should_trigger(args: Args, normal_rois: &[FrameRoi]) -> bool 
         && spans_rescue_sheet
         && args.tile_roi_rescue_max_rois > 0
         && roi_count <= args.tile_roi_rescue_max_rois
+        && (args.tile_roi_rescue_max_normal_roi_area == 0 || area_sum <= max_normal_roi_area)
     {
-        if args.tile_roi_rescue_max_normal_roi_area == 0 || area_sum <= max_normal_roi_area {
-            return true;
-        }
+        return true;
     }
     if args.tile_roi_rescue_min_rois > 0 && roi_count >= args.tile_roi_rescue_min_rois {
         let min_rois_min_area =
@@ -4443,6 +4419,9 @@ pub(crate) struct RealtimeComponentPrefilterDetector {
     roi_quad_parallel_workers: Vec<RoiQuadParallelWorker>,
 }
 
+// The overlay bin includes this file as a module and uses this detector API; the
+// standalone experimental bin does not.
+#[allow(dead_code)]
 impl RealtimeComponentPrefilterDetector {
     pub(crate) fn new(
         width: usize,
@@ -4823,12 +4802,12 @@ impl RealtimeComponentPrefilterDetector {
                 self.src.as_frame(),
                 &self.raw_frame,
                 &mut self.mask,
-                &mut self.run_image,
-                &mut self.high_pass_run_bands,
-                &mut self.compact_high_pass_run_bands,
-                &mut self.bitmask_image,
-                &mut self.compact_run_image,
-                &mut self.weak_compact_run_image,
+                &self.run_image,
+                &self.high_pass_run_bands,
+                &self.compact_high_pass_run_bands,
+                &self.bitmask_image,
+                &self.compact_run_image,
+                &self.weak_compact_run_image,
                 &mut self.roi_high_pass_threshold,
                 &mut self.quad_finder,
                 &mut self.min_rect_contours,
@@ -4850,12 +4829,12 @@ impl RealtimeComponentPrefilterDetector {
                 self.src.as_frame(),
                 &self.raw_frame,
                 &mut self.mask,
-                &mut self.run_image,
-                &mut self.high_pass_run_bands,
-                &mut self.compact_high_pass_run_bands,
-                &mut self.bitmask_image,
-                &mut self.compact_run_image,
-                &mut self.weak_compact_run_image,
+                &self.run_image,
+                &self.high_pass_run_bands,
+                &self.compact_high_pass_run_bands,
+                &self.bitmask_image,
+                &self.compact_run_image,
+                &self.weak_compact_run_image,
                 &mut self.tile_rescue_roi_high_pass_threshold,
                 &mut self.quad_finder,
                 &mut self.min_rect_contours,
@@ -4877,12 +4856,12 @@ impl RealtimeComponentPrefilterDetector {
             self.src.as_frame(),
             &self.raw_frame,
             &mut self.mask,
-            &mut self.run_image,
-            &mut self.high_pass_run_bands,
-            &mut self.compact_high_pass_run_bands,
-            &mut self.bitmask_image,
-            &mut self.compact_run_image,
-            &mut self.weak_compact_run_image,
+            &self.run_image,
+            &self.high_pass_run_bands,
+            &self.compact_high_pass_run_bands,
+            &self.bitmask_image,
+            &self.compact_run_image,
+            &self.weak_compact_run_image,
             &mut self.roi_high_pass_threshold,
             &mut self.quad_finder,
             &mut self.min_rect_contours,
@@ -5029,12 +5008,12 @@ impl RealtimeComponentPrefilterDetector {
                     self.src.as_frame(),
                     &self.raw_frame,
                     &mut self.mask,
-                    &mut self.run_image,
-                    &mut self.high_pass_run_bands,
-                    &mut self.weak_rescue_compact_high_pass_run_bands,
-                    &mut self.bitmask_image,
-                    &mut self.compact_run_image,
-                    &mut self.weak_compact_run_image,
+                    &self.run_image,
+                    &self.high_pass_run_bands,
+                    &self.weak_rescue_compact_high_pass_run_bands,
+                    &self.bitmask_image,
+                    &self.compact_run_image,
+                    &self.weak_compact_run_image,
                     &mut self.weak_rescue_roi_high_pass_threshold,
                     &mut self.quad_finder,
                     &mut self.min_rect_contours,
@@ -6001,12 +5980,12 @@ impl RealtimeComponentPrefilterDetector {
                                 self.src.as_frame(),
                                 &self.raw_frame,
                                 &mut self.mask,
-                                &mut self.run_image,
-                                &mut self.high_pass_run_bands,
-                                &mut self.weak_rescue_compact_high_pass_run_bands,
-                                &mut self.bitmask_image,
-                                &mut self.compact_run_image,
-                                &mut self.weak_compact_run_image,
+                                &self.run_image,
+                                &self.high_pass_run_bands,
+                                &self.weak_rescue_compact_high_pass_run_bands,
+                                &self.bitmask_image,
+                                &self.compact_run_image,
+                                &self.weak_compact_run_image,
                                 &mut self.weak_rescue_roi_high_pass_threshold,
                                 &mut self.quad_finder,
                                 &mut self.min_rect_contours,
@@ -6055,12 +6034,12 @@ impl RealtimeComponentPrefilterDetector {
                                 self.src.as_frame(),
                                 &self.raw_frame,
                                 &mut self.mask,
-                                &mut self.run_image,
-                                &mut self.high_pass_run_bands,
-                                &mut self.weak_rescue_compact_high_pass_run_bands,
-                                &mut self.bitmask_image,
-                                &mut self.compact_run_image,
-                                &mut self.weak_compact_run_image,
+                                &self.run_image,
+                                &self.high_pass_run_bands,
+                                &self.weak_rescue_compact_high_pass_run_bands,
+                                &self.bitmask_image,
+                                &self.compact_run_image,
+                                &self.weak_compact_run_image,
                                 &mut self.weak_rescue_roi_high_pass_threshold,
                                 &mut self.quad_finder,
                                 &mut self.min_rect_contours,
@@ -6084,12 +6063,12 @@ impl RealtimeComponentPrefilterDetector {
                             self.src.as_frame(),
                             &self.raw_frame,
                             &mut self.mask,
-                            &mut self.run_image,
-                            &mut self.high_pass_run_bands,
-                            &mut self.weak_rescue_compact_high_pass_run_bands,
-                            &mut self.bitmask_image,
-                            &mut self.compact_run_image,
-                            &mut self.weak_compact_run_image,
+                            &self.run_image,
+                            &self.high_pass_run_bands,
+                            &self.weak_rescue_compact_high_pass_run_bands,
+                            &self.bitmask_image,
+                            &self.compact_run_image,
+                            &self.weak_compact_run_image,
                             &mut self.weak_rescue_roi_high_pass_threshold,
                             &mut self.quad_finder,
                             &mut self.min_rect_contours,
@@ -7037,6 +7016,7 @@ fn weak_rescue_plan(args: Args, kind: WeakRescueKind) -> WeakRescuePlan {
     WeakRescuePlan { args, kind }
 }
 
+#[cfg(test)]
 fn realtime_weak_rescue_should_trigger(
     args: Args,
     gray: &[u8],
@@ -7522,18 +7502,10 @@ fn weak_rescue_roi_candidate_can_skip_full(
     added_detections.saturating_mul(100) >= rois.len().saturating_mul(coverage_x100 as usize)
 }
 
-fn frame_luma_suggests_dim_or_close_tag(args: Args, gray: &[u8]) -> bool {
-    sample_frame_luma_stats(args, gray).is_some_and(frame_luma_stats_suggests_dim_or_close_tag)
-}
-
 fn frame_luma_stats_suggests_dim_or_close_tag(stats: FrameLumaStats) -> bool {
     (stats.dark_x1000 >= 200 && stats.bright_x1000 <= 60)
         || stats.dark_x1000 >= 520
         || stats.mean <= 70
-}
-
-fn frame_luma_suggests_bright_board_tag(args: Args, gray: &[u8]) -> bool {
-    sample_frame_luma_stats(args, gray).is_some_and(frame_luma_stats_suggests_bright_board_tag)
 }
 
 fn frame_luma_stats_suggests_bright_board_tag(stats: FrameLumaStats) -> bool {
@@ -7568,25 +7540,12 @@ fn frame_luma_stats_suggests_strong_bright_board_tag(stats: FrameLumaStats) -> b
     stats.bright_x1000 >= 300 && stats.dark_x1000 <= 120 && stats.variance >= 35 * 35
 }
 
-fn frame_luma_suggests_mixed_contrast_tag(args: Args, gray: &[u8]) -> bool {
-    sample_frame_luma_stats(args, gray).is_some_and(frame_luma_stats_suggests_mixed_contrast_tag)
-}
-
 fn frame_luma_stats_suggests_mixed_contrast_tag(stats: FrameLumaStats) -> bool {
     stats.dark_x1000 >= 180 && stats.bright_x1000 >= 80 && stats.variance >= 35 * 35
 }
 
-fn frame_luma_suggests_dim_board_tag(args: Args, gray: &[u8]) -> bool {
-    sample_frame_luma_stats(args, gray).is_some_and(frame_luma_stats_suggests_dim_board_tag)
-}
-
 fn frame_luma_stats_suggests_dim_board_tag(stats: FrameLumaStats) -> bool {
     stats.dark_x1000 >= 300 && stats.bright_x1000 <= 110 && stats.variance >= 30 * 30
-}
-
-fn frame_luma_suggests_low_contrast_board_tag(args: Args, gray: &[u8]) -> bool {
-    sample_frame_luma_stats(args, gray)
-        .is_some_and(frame_luma_stats_suggests_low_contrast_board_tag)
 }
 
 fn frame_luma_stats_suggests_low_contrast_board_tag(stats: FrameLumaStats) -> bool {
@@ -7685,10 +7644,10 @@ fn realtime_default_weak_rescue_args(args: Args) -> Args {
     {
         rescue.quad_proposal_mode = mode;
     }
-    if args.weak_rescue_roi_contour_algorithm_min_trace_area == 0 {
-        if let Some(algorithm) = args.weak_rescue_roi_contour_algorithm {
-            rescue.roi_contour_algorithm = algorithm;
-        }
+    if args.weak_rescue_roi_contour_algorithm_min_trace_area == 0
+        && let Some(algorithm) = args.weak_rescue_roi_contour_algorithm
+    {
+        rescue.roi_contour_algorithm = algorithm;
     }
     rescue.merge_gap = rescue
         .merge_gap
@@ -7709,10 +7668,9 @@ fn weak_rescue_trace_args(args: Args, rescue_args: Args, trace_rois: &[FrameRoi]
     let mut trace_args = rescue_args;
     if args.weak_rescue_roi_contour_algorithm_min_trace_area > 0
         && roi_area_sum(trace_rois) >= args.weak_rescue_roi_contour_algorithm_min_trace_area
+        && let Some(algorithm) = args.weak_rescue_roi_contour_algorithm
     {
-        if let Some(algorithm) = args.weak_rescue_roi_contour_algorithm {
-            trace_args.roi_contour_algorithm = algorithm;
-        }
+        trace_args.roi_contour_algorithm = algorithm;
     }
     trace_args
 }
@@ -8264,9 +8222,9 @@ fn area_balanced_roi_ranges(
     ranges
 }
 
-fn area_balanced_two_roi_ranges(
-    component_rois: &[FrameRoi],
-) -> (Option<(usize, usize)>, Option<(usize, usize)>) {
+type RoiIndexRange = Option<(usize, usize)>;
+
+fn area_balanced_two_roi_ranges(component_rois: &[FrameRoi]) -> (RoiIndexRange, RoiIndexRange) {
     match component_rois.len() {
         0 => (None, None),
         1 => (Some((0, 1)), None),
@@ -8411,7 +8369,6 @@ struct FrameRecord {
     estimated_total_us: u128,
     threshold_us: u128,
     ccl_us: u128,
-    bright_roi_us: u128,
     roi_us: u128,
     total_slack_us: i128,
     mask_slack_us: i128,
@@ -11471,10 +11428,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             .use_current_thread()
             .build_global()
             .map_err(|err| {
-                std::io::Error::new(
-                    std::io::ErrorKind::Other,
-                    format!("failed to initialize rayon thread pool: {err}"),
-                )
+                std::io::Error::other(format!("failed to initialize rayon thread pool: {err}"))
             })?;
     }
     #[cfg(not(feature = "rayon"))]
@@ -11604,11 +11558,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         max_area: args.cleanup_max_area,
     });
     let mut full_detector = if args.compare_full {
-        let mut full_config = ArucoDetectorConfig::default();
-        full_config.dictionary = args.dictionary;
-        full_config.max_correction_bits = dictionary(args.dictionary).max_correction_bits;
-        full_config.quads.contour_algorithm =
-            eidos_contour::ContourTraceAlgorithm::SuzukiAbeExternalBorderFollowing;
+        let full_config = ArucoDetectorConfig {
+            dictionary: args.dictionary,
+            max_correction_bits: dictionary(args.dictionary).max_correction_bits,
+            quads: CandidateQuadFinderConfig {
+                contour_algorithm:
+                    eidos_contour::ContourTraceAlgorithm::SuzukiAbeExternalBorderFollowing,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
         Some(ArucoDetector::new(full_config))
     } else {
         None
@@ -11657,7 +11616,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }),
         ..ContourFinderConfig::default()
     });
-    let mut single_trace_contours = ContourFinder::new(ContourFinderConfig {
+    let _single_trace_contours = ContourFinder::new(ContourFinderConfig {
         external_only: args.roi_contour_external_only(),
         algorithm: args.roi_contour_algorithm,
         approximation: contour_approximation_for_candidate_source(args),
@@ -11668,7 +11627,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }),
         ..ContourFinderConfig::default()
     });
-    let mut single_trace_quad_extractor = ContourQuadExtractor::new(ContourQuadExtractionConfig {
+    let _single_trace_quad_extractor = ContourQuadExtractor::new(ContourQuadExtractionConfig {
         min_width: args.min_width,
         min_height: args.min_height,
         min_points: 4,
@@ -12560,7 +12519,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             stats
                 .block2x2_scratch_bytes
                 .push(block2x2.scratch_capacity_bytes());
-        } else {
         }
 
         let start = Instant::now();
@@ -13318,7 +13276,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 estimated_total_us: estimated_us,
                 threshold_us,
                 ccl_us,
-                bright_roi_us: bright_roi_elapsed.as_micros(),
                 roi_us,
                 total_slack_us,
                 mask_slack_us,
@@ -13565,7 +13522,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 estimated_total_us: estimated_us,
                 threshold_us,
                 ccl_us,
-                bright_roi_us: bright_roi_elapsed.as_micros(),
                 roi_us,
                 total_slack_us,
                 mask_slack_us,
@@ -13621,17 +13577,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     } else {
         print!("{report}");
     }
-    if fail_on_count_mismatch {
-        if let Some(mismatch) = count_comparison
+    if fail_on_count_mismatch
+        && let Some(mismatch) = count_comparison
             .as_ref()
             .and_then(|comparison| comparison.mismatches.first())
-        {
-            eprintln!(
-                "count mismatch: frame={} field={} baseline={} current={}",
-                mismatch.frame, mismatch.field, mismatch.baseline, mismatch.current
-            );
-            return Err("count comparison mismatched baseline".into());
-        }
+    {
+        eprintln!(
+            "count mismatch: frame={} field={} baseline={} current={}",
+            mismatch.frame, mismatch.field, mismatch.baseline, mismatch.current
+        );
+        return Err("count comparison mismatched baseline".into());
     }
     Ok(())
 }
@@ -13776,9 +13731,9 @@ fn run_total_only(
     let mut fixed_dark_roi_evidence_components = Vec::new();
     let mut weak_tile_summary_scratch = WeakTileSummaryScratch::default();
     let mut weak_rescue_shared_frame_threshold_mask = mask_frame(args.width, args.height)?;
-    let mut weak_rescue_shared_threshold_rois = Vec::new();
-    let mut weak_rescue_shared_threshold_col_sums = Vec::new();
-    let mut weak_rescue_frame_integral = Vec::new();
+    let mut weak_rescue_shared_threshold_rois = Vec::<FrameRoi>::new();
+    let mut weak_rescue_shared_threshold_col_sums = Vec::<u32>::new();
+    let mut weak_rescue_frame_integral = Vec::<u64>::new();
     let mut csv = if let Some(path) = &csv_path {
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent)?;
@@ -17181,7 +17136,7 @@ fn run_total_only(
                     None,
                     args,
                     raw_frame,
-                    compact_high_pass_run_bands.as_ref(),
+                    compact_high_pass_run_bands,
                     &weak_rescue_lattice_detections,
                 )?;
                 let before_lattice_merge = detections.items.len();
@@ -17596,7 +17551,7 @@ fn run_total_only(
                             mask,
                             run_image,
                             high_pass_run_bands,
-                            &mut weak_rescue_compact_high_pass_run_bands,
+                            &weak_rescue_compact_high_pass_run_bands,
                             bitmask_image,
                             compact_run_image,
                             weak_compact_run_image,
@@ -17627,7 +17582,7 @@ fn run_total_only(
                     mask,
                     run_image,
                     high_pass_run_bands,
-                    &mut weak_rescue_compact_high_pass_run_bands,
+                    &weak_rescue_compact_high_pass_run_bands,
                     bitmask_image,
                     compact_run_image,
                     weak_compact_run_image,
@@ -17894,7 +17849,7 @@ fn run_total_only(
                             mask,
                             run_image,
                             high_pass_run_bands,
-                            &mut weak_rescue_compact_high_pass_run_bands,
+                            &weak_rescue_compact_high_pass_run_bands,
                             bitmask_image,
                             compact_run_image,
                             weak_compact_run_image,
@@ -17922,7 +17877,7 @@ fn run_total_only(
                         mask,
                         run_image,
                         high_pass_run_bands,
-                        &mut weak_rescue_compact_high_pass_run_bands,
+                        &weak_rescue_compact_high_pass_run_bands,
                         bitmask_image,
                         compact_run_image,
                         weak_compact_run_image,
@@ -18254,8 +18209,6 @@ fn run_total_only(
                                     .extend(weak_rescue_lattice_quads.items.iter().copied());
                                 dedup_roi_quads_before_decode(args, roi_quads);
                                 frame_weak_rescue_roi_count = weak_rescue_hole_rois.len();
-                                frame_weak_rescue_quad_count =
-                                    weak_rescue_lattice_quads.items.len();
                                 frame_weak_rescue_detection_count =
                                     weak_rescue_lattice_detections.items.len();
                                 weak_rescue_satisfied =
@@ -18464,7 +18417,6 @@ fn run_total_only(
                                 );
                             if low_res_can_skip_full {
                                 frame_weak_rescue_roi_count = weak_rescue_rois.len();
-                                frame_weak_rescue_quad_count = weak_rescue_quads.items.len();
                                 frame_weak_rescue_detection_count =
                                     weak_rescue_detections.items.len();
                                 *detections = candidate_detections;
@@ -18562,7 +18514,6 @@ fn run_total_only(
                     if weak_rescue_hole_detections.items.len()
                         >= args.weak_rescue_hole_skip_full_min_detections
                     {
-                        frame_weak_rescue_quad_count = weak_rescue_quads.items.len();
                         frame_weak_rescue_detection_count = weak_rescue_hole_detections.items.len();
                         detections
                             .items
@@ -18928,7 +18879,6 @@ fn run_total_only(
                             candidate_detections.items.len(),
                             weak_rescue_args.weak_rescue_component_bbox_skip_full_min_detections,
                         ) {
-                            frame_weak_rescue_quad_count = weak_rescue_quads.items.len();
                             frame_weak_rescue_detection_count = weak_rescue_detections.items.len();
                             *detections = candidate_detections;
                             component_rois.extend(weak_rescue_rois.iter().copied());
@@ -19001,7 +18951,6 @@ fn run_total_only(
                             candidate_detections.items.len(),
                             weak_rescue_args.weak_rescue_component_project_skip_full_min_detections,
                         ) {
-                            frame_weak_rescue_quad_count = weak_rescue_quads.items.len();
                             frame_weak_rescue_detection_count = weak_rescue_detections.items.len();
                             *detections = candidate_detections;
                             component_rois.extend(weak_rescue_rois.iter().copied());
@@ -19075,7 +19024,6 @@ fn run_total_only(
                             weak_rescue_args
                                 .weak_rescue_component_perimeter_skip_full_min_detections,
                         ) {
-                            frame_weak_rescue_quad_count = weak_rescue_quads.items.len();
                             frame_weak_rescue_detection_count = weak_rescue_detections.items.len();
                             *detections = candidate_detections;
                             component_rois.extend(weak_rescue_rois.iter().copied());
@@ -19148,7 +19096,6 @@ fn run_total_only(
                             candidate_detections.items.len(),
                             weak_rescue_args.weak_rescue_component_pca_skip_full_min_detections,
                         ) {
-                            frame_weak_rescue_quad_count = weak_rescue_quads.items.len();
                             frame_weak_rescue_detection_count = weak_rescue_detections.items.len();
                             *detections = candidate_detections;
                             component_rois.extend(weak_rescue_rois.iter().copied());
@@ -19221,7 +19168,6 @@ fn run_total_only(
                             candidate_detections.items.len(),
                             weak_rescue_args.weak_rescue_component_grid_skip_full_min_detections,
                         ) {
-                            frame_weak_rescue_quad_count = weak_rescue_quads.items.len();
                             frame_weak_rescue_detection_count = weak_rescue_detections.items.len();
                             *detections = candidate_detections;
                             component_rois.extend(weak_rescue_rois.iter().copied());
@@ -19298,7 +19244,6 @@ fn run_total_only(
                             weak_rescue_args
                                 .weak_rescue_component_neighbor_project_skip_full_min_detections,
                         ) {
-                            frame_weak_rescue_quad_count = weak_rescue_quads.items.len();
                             frame_weak_rescue_detection_count = weak_rescue_detections.items.len();
                             *detections = candidate_detections;
                             component_rois.extend(weak_rescue_rois.iter().copied());
@@ -19371,7 +19316,6 @@ fn run_total_only(
                             candidate_detections.items.len(),
                             weak_rescue_args.weak_rescue_component_lattice_skip_full_min_detections,
                         ) {
-                            frame_weak_rescue_quad_count = weak_rescue_quads.items.len();
                             frame_weak_rescue_detection_count = weak_rescue_detections.items.len();
                             *detections = candidate_detections;
                             component_rois.extend(weak_rescue_rois.iter().copied());
@@ -19454,7 +19398,7 @@ fn run_total_only(
                                 mask,
                                 run_image,
                                 high_pass_run_bands,
-                                &mut weak_rescue_compact_high_pass_run_bands,
+                                &weak_rescue_compact_high_pass_run_bands,
                                 bitmask_image,
                                 compact_run_image,
                                 weak_compact_run_image,
@@ -19482,7 +19426,7 @@ fn run_total_only(
                             mask,
                             run_image,
                             high_pass_run_bands,
-                            &mut weak_rescue_compact_high_pass_run_bands,
+                            &weak_rescue_compact_high_pass_run_bands,
                             bitmask_image,
                             compact_run_image,
                             weak_compact_run_image,
@@ -19581,7 +19525,6 @@ fn run_total_only(
                                 >= weak_rescue_args
                                     .weak_rescue_component_project_skip_full_min_detections
                             {
-                                frame_weak_rescue_quad_count = weak_rescue_quads.items.len();
                                 frame_weak_rescue_detection_count =
                                     weak_rescue_detections.items.len();
                                 *detections = candidate_detections;
@@ -19748,7 +19691,6 @@ fn run_total_only(
                             if weak_rescue_args.weak_rescue_component_boundary_merge_detections
                                 || should_skip_full
                             {
-                                frame_weak_rescue_quad_count = weak_rescue_quads.items.len();
                                 frame_weak_rescue_detection_count =
                                     weak_rescue_detections.items.len();
                                 *detections = candidate_detections;
@@ -19850,7 +19792,7 @@ fn run_total_only(
                                 mask,
                                 run_image,
                                 high_pass_run_bands,
-                                &mut weak_rescue_compact_high_pass_run_bands,
+                                &weak_rescue_compact_high_pass_run_bands,
                                 bitmask_image,
                                 compact_run_image,
                                 weak_compact_run_image,
@@ -19878,7 +19820,7 @@ fn run_total_only(
                             mask,
                             run_image,
                             high_pass_run_bands,
-                            &mut weak_rescue_compact_high_pass_run_bands,
+                            &weak_rescue_compact_high_pass_run_bands,
                             bitmask_image,
                             compact_run_image,
                             weak_compact_run_image,
@@ -20114,7 +20056,7 @@ fn run_total_only(
                             let mut early_stop_candidate_detections = None;
                             let mut running_candidate_detections = detections.clone();
                             let mut raw_trace_detection_count = 0usize;
-                            for trace_roi in weak_rescue_hole_rois.iter().copied() {
+                            for trace_roi in weak_rescue_hole_rois.iter() {
                                 weak_rescue_lattice_quads.items.clear();
                                 process_roi_quads_serial(
                                     weak_rescue_args,
@@ -20134,7 +20076,7 @@ fn run_total_only(
                                     &mut single_trace_quad_extractor,
                                     &mut hull_dp_scratch,
                                     &mut large_roi_tiles,
-                                    std::slice::from_ref(&trace_roi),
+                                    std::slice::from_ref(trace_roi),
                                     roi_morph_scratch,
                                     &mut weak_rescue_lattice_quads,
                                     None,
@@ -20219,7 +20161,6 @@ fn run_total_only(
                                     &weak_rescue_compact_high_pass_run_bands,
                                     &weak_rescue_hole_detections,
                                 )?;
-                                frame_weak_rescue_quad_count = weak_rescue_quads.items.len();
                                 frame_weak_rescue_detection_count = raw_trace_detection_count;
                                 *detections = candidate_detections;
                                 component_rois.extend(weak_rescue_hole_rois.iter().copied());
@@ -20412,7 +20353,6 @@ fn run_total_only(
                                 raw_trace_can_skip_full,
                             )?;
                             if raw_trace_can_skip_full {
-                                frame_weak_rescue_quad_count = weak_rescue_quads.items.len();
                                 frame_weak_rescue_detection_count =
                                     weak_rescue_hole_detections.items.len();
                                 *detections = candidate_detections;
@@ -21019,7 +20959,6 @@ fn run_total_only(
                                 &candidate_detections,
                             )
                         {
-                            frame_weak_rescue_quad_count = weak_rescue_quads.items.len();
                             frame_weak_rescue_detection_count =
                                 weak_rescue_hole_detections.items.len();
                             *detections = candidate_detections;
@@ -21252,7 +21191,7 @@ fn run_total_only(
                                 mask,
                                 run_image,
                                 high_pass_run_bands,
-                                &mut weak_rescue_compact_high_pass_run_bands,
+                                &weak_rescue_compact_high_pass_run_bands,
                                 bitmask_image,
                                 compact_run_image,
                                 weak_compact_run_image,
@@ -21314,7 +21253,7 @@ fn run_total_only(
                                 mask,
                                 run_image,
                                 high_pass_run_bands,
-                                &mut weak_rescue_compact_high_pass_run_bands,
+                                &weak_rescue_compact_high_pass_run_bands,
                                 bitmask_image,
                                 compact_run_image,
                                 weak_compact_run_image,
@@ -21345,7 +21284,7 @@ fn run_total_only(
                             mask,
                             run_image,
                             high_pass_run_bands,
-                            &mut weak_rescue_compact_high_pass_run_bands,
+                            &weak_rescue_compact_high_pass_run_bands,
                             bitmask_image,
                             compact_run_image,
                             weak_compact_run_image,
@@ -21613,7 +21552,7 @@ fn run_total_only(
                                 mask,
                                 run_image,
                                 high_pass_run_bands,
-                                &mut weak_rescue_compact_high_pass_run_bands,
+                                &weak_rescue_compact_high_pass_run_bands,
                                 bitmask_image,
                                 compact_run_image,
                                 weak_compact_run_image,
@@ -21892,81 +21831,77 @@ fn run_total_only(
                 projection_merge_accepted,
             );
         }
-        if args.low_res_blackhat_defer_after_rescue
-            || std::env::var_os("EIDOS_DEBUG_LOW_RES_BLACKHAT_DEFER_AFTER_RESCUE").is_some()
+        if (args.low_res_blackhat_defer_after_rescue
+            || std::env::var_os("EIDOS_DEBUG_LOW_RES_BLACKHAT_DEFER_AFTER_RESCUE").is_some())
+            && args.low_res_blackhat_defer_proposal_after_rescue
+            && deferred_low_res_blackhat_rois.is_empty()
+            && {
+                let unique_ids = detection_unique_id_count(detections);
+                unique_ids >= args.low_res_blackhat_defer_trigger_min_detections
+                    && unique_ids <= args.low_res_blackhat_defer_trigger_max_detections
+            }
+            && low_res_blackhat_guard_allows(args, raw_frame, component_rois)
         {
-            if args.low_res_blackhat_defer_proposal_after_rescue
-                && deferred_low_res_blackhat_rois.is_empty()
-                && {
-                    let unique_ids = detection_unique_id_count(detections);
-                    unique_ids >= args.low_res_blackhat_defer_trigger_min_detections
-                        && unique_ids <= args.low_res_blackhat_defer_trigger_max_detections
-                }
-                && low_res_blackhat_guard_allows(args, raw_frame, component_rois)
-            {
-                let low_res_probe_start = Instant::now();
-                let mut low_res_timing = LowResBlackhatTiming::default();
-                let empty_detections = ArucoDetections::default();
-                if let Some(low_res_rois) = low_res_blackhat_component_rois(
-                    args,
-                    raw_frame,
-                    &empty_detections,
-                    &mut low_res_blackhat_scratch,
-                    LowResBlackhatComponentRoiConfig {
-                        scale: args.low_res_blackhat_scale,
-                        sample_step: args.low_res_blackhat_sample_step,
-                        center_samples: args.low_res_blackhat_center_samples,
-                        sample_mode: args.low_res_blackhat_sample_mode,
-                        kernel: args.low_res_blackhat_kernel,
-                        threshold: args.low_res_blackhat_threshold,
-                        extra_threshold: args.low_res_blackhat_extra_threshold,
-                        pad: args.low_res_blackhat_pad,
-                        max_rois: args.low_res_blackhat_max_rois,
-                        max_total_roi_area: args.low_res_blackhat_max_total_roi_area,
-                        min_area: args.low_res_blackhat_min_area,
-                        max_area: args.low_res_blackhat_max_area,
-                        max_roi_area: args.low_res_blackhat_max_roi_area,
-                        large_roi_min_area: args.low_res_blackhat_large_roi_min_area,
-                        large_roi_max_aspect: args.low_res_blackhat_large_roi_max_aspect_x100
-                            as f32
-                            / 100.0,
-                        extra_roi_min_score_start: args.low_res_blackhat_extra_roi_min_score_start,
-                        extra_roi_min_score: args.low_res_blackhat_extra_roi_min_score,
-                        extra_roi_min_detections: args.low_res_blackhat_extra_roi_min_detections,
-                        suppress_overlap: args.low_res_blackhat_suppress_overlap_x100 as f32
-                            / 100.0,
-                        candidate_suppress_overlap: args
-                            .low_res_blackhat_candidate_suppress_overlap_x100
-                            as f32
-                            / 100.0,
-                        suppress_pad: args.low_res_blackhat_suppress_pad,
-                        score: args.low_res_blackhat_score,
-                    },
-                    args.total_deep_stage_timing.then_some(&mut low_res_timing),
-                ) {
-                    deferred_low_res_blackhat_rois.clear();
-                    deferred_low_res_blackhat_rois.extend(low_res_rois.iter().copied());
-                    dedupe_rois(&mut deferred_low_res_blackhat_rois, args);
-                    if let Some(writer) = &mut seed_roi_probe_csv {
-                        writeln!(
-                            writer,
-                            "{},low_blackhat_deferred_after_rescue,{},{},{},{},{}",
-                            frame_index,
-                            low_res_probe_start.elapsed().as_micros(),
-                            deferred_low_res_blackhat_rois.len(),
-                            total_roi_area(&deferred_low_res_blackhat_rois),
-                            max_roi_area(&deferred_low_res_blackhat_rois),
-                            rois_csv_boxes(&deferred_low_res_blackhat_rois)
-                        )?;
-                    }
-                } else if let Some(writer) = &mut seed_roi_probe_csv {
+            let low_res_probe_start = Instant::now();
+            let mut low_res_timing = LowResBlackhatTiming::default();
+            let empty_detections = ArucoDetections::default();
+            if let Some(low_res_rois) = low_res_blackhat_component_rois(
+                args,
+                raw_frame,
+                &empty_detections,
+                &mut low_res_blackhat_scratch,
+                LowResBlackhatComponentRoiConfig {
+                    scale: args.low_res_blackhat_scale,
+                    sample_step: args.low_res_blackhat_sample_step,
+                    center_samples: args.low_res_blackhat_center_samples,
+                    sample_mode: args.low_res_blackhat_sample_mode,
+                    kernel: args.low_res_blackhat_kernel,
+                    threshold: args.low_res_blackhat_threshold,
+                    extra_threshold: args.low_res_blackhat_extra_threshold,
+                    pad: args.low_res_blackhat_pad,
+                    max_rois: args.low_res_blackhat_max_rois,
+                    max_total_roi_area: args.low_res_blackhat_max_total_roi_area,
+                    min_area: args.low_res_blackhat_min_area,
+                    max_area: args.low_res_blackhat_max_area,
+                    max_roi_area: args.low_res_blackhat_max_roi_area,
+                    large_roi_min_area: args.low_res_blackhat_large_roi_min_area,
+                    large_roi_max_aspect: args.low_res_blackhat_large_roi_max_aspect_x100 as f32
+                        / 100.0,
+                    extra_roi_min_score_start: args.low_res_blackhat_extra_roi_min_score_start,
+                    extra_roi_min_score: args.low_res_blackhat_extra_roi_min_score,
+                    extra_roi_min_detections: args.low_res_blackhat_extra_roi_min_detections,
+                    suppress_overlap: args.low_res_blackhat_suppress_overlap_x100 as f32 / 100.0,
+                    candidate_suppress_overlap: args
+                        .low_res_blackhat_candidate_suppress_overlap_x100
+                        as f32
+                        / 100.0,
+                    suppress_pad: args.low_res_blackhat_suppress_pad,
+                    score: args.low_res_blackhat_score,
+                },
+                args.total_deep_stage_timing.then_some(&mut low_res_timing),
+            ) {
+                deferred_low_res_blackhat_rois.clear();
+                deferred_low_res_blackhat_rois.extend(low_res_rois.iter().copied());
+                dedupe_rois(&mut deferred_low_res_blackhat_rois, args);
+                if let Some(writer) = &mut seed_roi_probe_csv {
                     writeln!(
                         writer,
-                        "{},low_blackhat_deferred_after_rescue,{},0,0,0,",
+                        "{},low_blackhat_deferred_after_rescue,{},{},{},{},{}",
                         frame_index,
-                        low_res_probe_start.elapsed().as_micros()
+                        low_res_probe_start.elapsed().as_micros(),
+                        deferred_low_res_blackhat_rois.len(),
+                        total_roi_area(&deferred_low_res_blackhat_rois),
+                        max_roi_area(&deferred_low_res_blackhat_rois),
+                        rois_csv_boxes(&deferred_low_res_blackhat_rois)
                     )?;
                 }
+            } else if let Some(writer) = &mut seed_roi_probe_csv {
+                writeln!(
+                    writer,
+                    "{},low_blackhat_deferred_after_rescue,{},0,0,0,",
+                    frame_index,
+                    low_res_probe_start.elapsed().as_micros()
+                )?;
             }
         }
         if (args.low_res_blackhat_defer_after_rescue
@@ -22105,7 +22040,7 @@ fn run_total_only(
                 mask,
                 run_image,
                 high_pass_run_bands,
-                &mut weak_rescue_compact_high_pass_run_bands,
+                &weak_rescue_compact_high_pass_run_bands,
                 bitmask_image,
                 compact_run_image,
                 weak_compact_run_image,
@@ -22347,7 +22282,7 @@ fn run_total_only(
             let blackhat_rois = debug_rois_from_env("EIDOS_DEBUG_BLACKHAT_ROIS", args)
                 .or_else(|| {
                     std::env::var_os("EIDOS_DEBUG_BLACKHAT_TILE_RING_ROIS").map(|_| {
-                        debug_tile_ring_blackhat_rois_from_env(args, raw_frame, &detections, None)
+                        debug_tile_ring_blackhat_rois_from_env(args, raw_frame, detections, None)
                             .unwrap_or_default()
                     })
                 })
@@ -22369,20 +22304,19 @@ fn run_total_only(
                                 .map(|component| component.pixels)
                                 .sum::<usize>()
                         };
-                        if weak_pixels < min_weak_pixels {
-                            Vec::new()
-                        } else if args.dark_weak_blackhat
-                            && !dark_weak_blackhat_stat_gate_passes(
-                                args,
-                                debug_fused_weak_sample_stats,
-                            )
+                        if weak_pixels < min_weak_pixels
+                            || (args.dark_weak_blackhat
+                                && !dark_weak_blackhat_stat_gate_passes(
+                                    args,
+                                    debug_fused_weak_sample_stats,
+                                ))
                         {
                             Vec::new()
                         } else {
                             dark_weak_blackhat_rois(
                                 args,
                                 raw_frame,
-                                &detections,
+                                detections,
                                 Some(weak_rescue_rois.as_slice()),
                                 None,
                                 std::env::var_os("EIDOS_DEBUG_TILE_RING_SELECTOR_LOG").is_some(),
@@ -22393,7 +22327,7 @@ fn run_total_only(
                 })
                 .or_else(|| {
                     if std::env::var_os("EIDOS_DEBUG_BLACKHAT_SOLVED_DARK_ROIS").is_some() {
-                        debug_solved_dark_blackhat_rois_from_env(args, raw_frame, &detections)
+                        debug_solved_dark_blackhat_rois_from_env(args, raw_frame, detections)
                     } else {
                         None
                     }
@@ -22541,7 +22475,7 @@ fn run_total_only(
             if args.dark_weak_blackhat_new_ids_only
                 || std::env::var_os("EIDOS_DEBUG_BLACKHAT_NEW_IDS_ONLY").is_some()
             {
-                retain_auxiliary_new_ids_only(&detections, &mut weak_rescue_detections);
+                retain_auxiliary_new_ids_only(detections, &mut weak_rescue_detections);
             }
             detections
                 .items
@@ -22664,29 +22598,19 @@ fn run_total_only(
                 apply_roi_fill_if_requested(args, mask, roi, roi_morph_scratch)?;
                 quad_finder
                     .apply_roi_quads_into(CandidateQuadFinderRoiArgs { mask, roi }, roi_quads)?;
-                if matches!(
+                if (matches!(
                     args.quad_proposal_mode,
                     QuadProposalMode::DouglasPeuckerPlusHull
                 ) && should_apply_plus_hull_after_dp(
                     args,
                     roi,
                     roi_quads.items.len().saturating_sub(before_quads),
-                ) {
-                    apply_roi_hull_dp_quads_into(
-                        args,
-                        &mut min_rect_contours,
-                        &mut hull_dp_scratch,
-                        roi_morph_scratch,
-                        mask,
-                        roi,
-                        roi_quads,
-                    )?;
-                } else if roi_quads.items.len() == before_quads
+                )) || (roi_quads.items.len() == before_quads
                     && matches!(
                         args.quad_proposal_mode,
                         QuadProposalMode::DouglasPeuckerFallbackHull
                             | QuadProposalMode::DouglasPeuckerFallbackCloseHull
-                    )
+                    ))
                 {
                     apply_roi_hull_dp_quads_into(
                         args,
@@ -22982,7 +22906,7 @@ fn run_total_only(
 
 #[allow(clippy::too_many_arguments)]
 fn write_total_deep_frame_csv(
-    report_path: &PathBuf,
+    report_path: &Path,
     totals_ns: &[u128],
     detection_counts: &[usize],
     mask_ns: &[u128],
@@ -23150,8 +23074,23 @@ fn ns_to_us(value: u128) -> u128 {
     value / 1_000
 }
 
+fn div_or_zero_usize(numerator: usize, denominator: usize) -> usize {
+    numerator.checked_div(denominator).unwrap_or(0)
+}
+
+fn scaled_div_or_zero_usize(numerator: usize, scale: usize, denominator: usize) -> usize {
+    numerator
+        .saturating_mul(scale)
+        .checked_div(denominator)
+        .unwrap_or(0)
+}
+
+fn div_or_zero_u128(numerator: u128, denominator: u128) -> u128 {
+    numerator.checked_div(denominator).unwrap_or(0)
+}
+
 fn render_total_only_report(
-    raw_gray: &PathBuf,
+    raw_gray: &Path,
     args: Args,
     totals_ns: &[u128],
     detection_counts: &[usize],
@@ -23820,10 +23759,6 @@ fn weak_rescue_hole_component_filter_config(args: Args) -> ComponentFilterConfig
     }
 }
 
-fn component_passes(component: eidos_mask::Component, args: Args) -> bool {
-    component_reject_reason(component, args).is_none()
-}
-
 fn component_passes_after_component_prefilter(
     component: eidos_mask::Component,
     args: Args,
@@ -23947,10 +23882,10 @@ fn component_reject_reason(component: eidos_mask::Component, args: Args) -> Opti
     let bbox_area = width.saturating_mul(height).max(1);
     let scaled_area = u64::from(component.area) * 100;
     let bbox_area_u64 = u64::from(bbox_area);
-    if scaled_area < u64::from(args.min_extent_percent) * bbox_area_u64 {
-        if !component_passes_rescue_scaled(component, args, scaled_area, bbox_area_u64) {
-            return Some(RejectReason::ExtentLow);
-        }
+    if scaled_area < u64::from(args.min_extent_percent) * bbox_area_u64
+        && !component_passes_rescue_scaled(component, args, scaled_area, bbox_area_u64)
+    {
+        return Some(RejectReason::ExtentLow);
     }
     if scaled_area >= u64::from(args.max_extent_percent.saturating_add(1)) * bbox_area_u64 {
         return Some(RejectReason::ExtentHigh);
@@ -25427,12 +25362,8 @@ fn render_worst_roi_timing_breakdown(out: &mut String, records: &[FrameRecord]) 
             .saturating_mul(10_000)
             .saturating_div(total_time)
             .min(usize::MAX as u128) as usize;
-        let area_share = timing.area.saturating_mul(10_000) / total_area;
-        let density = if timing.area == 0 {
-            0
-        } else {
-            timing.foreground_pixels.saturating_mul(10_000) / timing.area
-        };
+        let area_share = scaled_div_or_zero_usize(timing.area, 10_000, total_area);
+        let density = scaled_div_or_zero_usize(timing.foreground_pixels, 10_000, timing.area);
         out.push_str(&format!(
             "| {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} |\n",
             index + 1,
@@ -25471,47 +25402,17 @@ fn render_roi_area_band_report(
         } else {
             format!("{}-{}", lower, band.max_area)
         };
-        let avg_roi_time = if totals.rois == 0 {
-            0
-        } else {
-            totals.elapsed_us / totals.rois as u128
-        };
-        let ns_per_px = if totals.area == 0 {
-            0
-        } else {
-            totals.elapsed_us.saturating_mul(1_000) / totals.area as u128
-        };
-        let quads_per_roi_x100 = if totals.rois == 0 {
-            0
-        } else {
-            totals.quads.saturating_mul(100) / totals.rois
-        };
+        let avg_roi_time = div_or_zero_u128(totals.elapsed_us, totals.rois as u128);
+        let ns_per_px =
+            div_or_zero_u128(totals.elapsed_us.saturating_mul(1_000), totals.area as u128);
+        let quads_per_roi_x100 = scaled_div_or_zero_usize(totals.quads, 100, totals.rois);
         let total_rows = totals.empty_rows.saturating_add(totals.non_empty_rows);
-        let non_empty_percent = if total_rows == 0 {
-            0
-        } else {
-            totals.non_empty_rows.saturating_mul(10_000) / total_rows
-        };
-        let density = if totals.area == 0 {
-            0
-        } else {
-            totals.foreground_pixels.saturating_mul(10_000) / totals.area
-        };
-        let runs_per_roi_x100 = if totals.rois == 0 {
-            0
-        } else {
-            totals.foreground_runs.saturating_mul(100) / totals.rois
-        };
-        let edges_per_roi_x100 = if totals.rois == 0 {
-            0
-        } else {
-            totals.boundary_edges.saturating_mul(100) / totals.rois
-        };
-        let zero_quad_roi_share = if totals.rois == 0 {
-            0
-        } else {
-            totals.zero_quad_rois.saturating_mul(10_000) / totals.rois
-        };
+        let non_empty_percent = scaled_div_or_zero_usize(totals.non_empty_rows, 10_000, total_rows);
+        let density = scaled_div_or_zero_usize(totals.foreground_pixels, 10_000, totals.area);
+        let runs_per_roi_x100 = scaled_div_or_zero_usize(totals.foreground_runs, 100, totals.rois);
+        let edges_per_roi_x100 = scaled_div_or_zero_usize(totals.boundary_edges, 100, totals.rois);
+        let zero_quad_roi_share =
+            scaled_div_or_zero_usize(totals.zero_quad_rois, 10_000, totals.rois);
         let zero_quad_time_share = if totals.elapsed_us == 0 {
             0
         } else {
@@ -25583,11 +25484,7 @@ fn render_zero_quad_roi_timing_report(
         .enumerate()
     {
         cumulative = cumulative.saturating_add(timing.elapsed_us);
-        let density = if timing.area == 0 {
-            0
-        } else {
-            timing.foreground_pixels.saturating_mul(10_000) / timing.area
-        };
+        let density = scaled_div_or_zero_usize(timing.foreground_pixels, 10_000, timing.area);
         let time_share = timing
             .elapsed_us
             .saturating_mul(10_000)
@@ -25645,11 +25542,8 @@ fn render_zero_quad_frame_report(out: &mut String, records: &[FrameRecord]) {
                 .saturating_div(record.roi_us)
                 .min(usize::MAX as u128) as usize
         };
-        let zero_area_share = if record.merged_roi_area == 0 {
-            0
-        } else {
-            record.zero_quad_roi_area.saturating_mul(10_000) / record.merged_roi_area
-        };
+        let zero_area_share =
+            scaled_div_or_zero_usize(record.zero_quad_roi_area, 10_000, record.merged_roi_area);
         out.push_str(&format!(
             "| {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} |\n",
             index + 1,
@@ -26491,8 +26385,8 @@ fn collect_decoded_adjacent_band_trace_rois(
             continue;
         }
         let clipped = intersect_frame_rois(roi, crop).unwrap_or(crop);
-        if clipped.width >= args.min_width as u32
-            && clipped.height >= args.min_height as u32
+        if clipped.width >= args.min_width
+            && clipped.height >= args.min_height
             && roi_area(clipped) < source_area
         {
             dst.push(clipped);
@@ -26554,8 +26448,8 @@ fn collect_decoded_bbox_trace_rois(
         let Some(clipped) = intersect_frame_rois(roi, crop) else {
             continue;
         };
-        if clipped.width >= args.min_width as u32
-            && clipped.height >= args.min_height as u32
+        if clipped.width >= args.min_width
+            && clipped.height >= args.min_height
             && roi_area(clipped) < source_area
         {
             dst.push(clipped);
@@ -26820,7 +26714,7 @@ fn collect_budgeted_trace_rois(args: Args, rois: &[FrameRoi], out: &mut Vec<Fram
 }
 
 fn rank_trace_rois_by_compact_foreground(
-    rois: &mut Vec<FrameRoi>,
+    rois: &mut [FrameRoi],
     bands: &[CompactHighPassRunBand],
     band_count: usize,
 ) {
@@ -26838,7 +26732,7 @@ fn rank_trace_rois_by_compact_foreground(
 
 fn rank_trace_rois_by_compact_geometry(
     args: Args,
-    rois: &mut Vec<FrameRoi>,
+    rois: &mut [FrameRoi],
     bands: &[CompactHighPassRunBand],
     band_count: usize,
 ) {
@@ -27127,7 +27021,7 @@ fn split_single_full_rescue_roi_if_requested(args: Args, rois: &mut Vec<FrameRoi
     let left_end = mid
         .saturating_add(overlap / 2)
         .min(roi.x.saturating_add(roi.width));
-    let right_start = mid.saturating_sub((overlap + 1) / 2).max(roi.x);
+    let right_start = mid.saturating_sub(overlap.div_ceil(2)).max(roi.x);
     if left_end <= roi.x || right_start >= roi.x.saturating_add(roi.width) {
         return;
     }
@@ -27391,11 +27285,11 @@ fn primary_compact_mask_run_stats(
 
 fn mask_density_x1000(stats: CompactMaskRunStats, width: usize, height: usize) -> usize {
     let frame_pixels = width.saturating_mul(height);
-    if frame_pixels == 0 {
-        0
-    } else {
-        stats.pixels.saturating_mul(1000) / frame_pixels
-    }
+    stats
+        .pixels
+        .saturating_mul(1000)
+        .checked_div(frame_pixels)
+        .unwrap_or(0)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -27621,11 +27515,10 @@ fn write_mask_oracle_score_row(
 }
 
 fn ratio_x1000(numerator: usize, denominator: usize) -> usize {
-    if denominator == 0 {
-        0
-    } else {
-        numerator.saturating_mul(1000) / denominator
-    }
+    numerator
+        .saturating_mul(1000)
+        .checked_div(denominator)
+        .unwrap_or(0)
 }
 
 fn clear_mask_oracle_dense(mask: &mut Vec<u8>, args: Args) {
@@ -27914,14 +27807,18 @@ fn score_dense_candidate_against_oracle(
     scratch.tag_hits.fill(0);
     let mut candidate_pixels = 0usize;
     let mut true_positive_pixels = 0usize;
-    for idx in 0..scratch.oracle.len().min(candidate.len()) {
-        if candidate[idx] == 0 {
+    for ((&candidate_value, &oracle_value), &label) in candidate
+        .iter()
+        .zip(scratch.oracle.iter())
+        .zip(scratch.tag_labels.iter())
+    {
+        if candidate_value == 0 {
             continue;
         }
         candidate_pixels = candidate_pixels.saturating_add(1);
-        if scratch.oracle[idx] != 0 {
+        if oracle_value != 0 {
             true_positive_pixels = true_positive_pixels.saturating_add(1);
-            let label = scratch.tag_labels[idx] as usize;
+            let label = label as usize;
             if label > 0
                 && let Some(hit) = scratch.tag_hits.get_mut(label - 1)
             {
@@ -28317,11 +28214,7 @@ fn finish_mask_oracle_score(
         true_positive_pixels,
         tags_total,
         tags_covered,
-        avg_tag_cover_x1000: if tags_total == 0 {
-            0
-        } else {
-            cover_sum_x1000 / tags_total
-        },
+        avg_tag_cover_x1000: div_or_zero_usize(cover_sum_x1000, tags_total),
         min_tag_cover_x1000: if min_cover_x1000 == usize::MAX {
             0
         } else {
@@ -29006,10 +28899,12 @@ fn tile_has_foreground(
     Ok(false)
 }
 
+type RoiActivity = (usize, usize, usize, usize, usize);
+
 fn roi_activity(
     mask: &MaskFrame,
     roi: FrameRoi,
-) -> Result<(usize, usize, usize, usize, usize), Box<dyn std::error::Error>> {
+) -> Result<RoiActivity, Box<dyn std::error::Error>> {
     let rows = mask.as_frame().visible_rows(0)?;
     let x0 = roi.x as usize;
     let width = roi.width as usize;
@@ -29367,15 +29262,14 @@ fn bridge_local_mask_horizontal_gaps(
     mask: &mut [u8],
     local_width: usize,
     local_height: usize,
-    filled_spans: &mut Vec<(usize, usize)>,
+    filled_spans: &[(usize, usize)],
     max_gap: usize,
 ) {
     if max_gap == 0 || local_width == 0 || local_height == 0 {
         return;
     }
     let original_span_count = filled_spans.len();
-    for span_index in 0..original_span_count {
-        let (span_start, span_end) = filled_spans[span_index];
+    for &(span_start, span_end) in filled_spans.iter().take(original_span_count) {
         let row = span_start / local_width;
         if row >= local_height {
             continue;
@@ -29655,14 +29549,14 @@ fn morph_roi(
         for hy in 0..halo_height {
             let src_row = &src[hy * halo_width..(hy + 1) * halo_width];
             let tmp_row = &mut tmp[hy * roi_width..(hy + 1) * roi_width];
-            for x_index in 0..roi_width {
+            for (x_index, tmp_pixel) in tmp_row.iter_mut().enumerate() {
                 let local_x = x_index + 1;
                 let hit = if erode {
                     src_row[local_x - 1] != 0 && src_row[local_x] != 0 && src_row[local_x + 1] != 0
                 } else {
                     src_row[local_x - 1] != 0 || src_row[local_x] != 0 || src_row[local_x + 1] != 0
                 };
-                tmp_row[x_index] = if hit { 255 } else { 0 };
+                *tmp_pixel = if hit { 255 } else { 0 };
             }
         }
         for y_index in 0..(y1 - y0) {
@@ -30348,14 +30242,13 @@ fn apply_parallel_worker_compact_run_roi_timed(
         let trace_start = measure.then(Instant::now);
         if let Some(quad) =
             run_boundary_extrema_quad(args, compact_high_pass_run_bands, band_count, roi)
+            && should_skip_dp_for_obvious_nontag_roi(roi, quad)
         {
-            if should_skip_dp_for_obvious_nontag_roi(roi, quad) {
-                worker.roi_quads.items.push(quad);
-                let trace_ns = trace_start
-                    .map(|start| start.elapsed().as_nanos())
-                    .unwrap_or(0);
-                return Ok((0, trace_ns, 1));
-            }
+            worker.roi_quads.items.push(quad);
+            let trace_ns = trace_start
+                .map(|start| start.elapsed().as_nanos())
+                .unwrap_or(0);
+            return Ok((0, trace_ns, 1));
         }
     }
 
@@ -30497,7 +30390,7 @@ fn apply_parallel_worker_compact_run_roi_timed(
             &mut worker.local_mask,
             local_width,
             local_height,
-            &mut worker.local_mask_filled_spans,
+            &worker.local_mask_filled_spans,
             args.roi_local_mask_bridge_x,
         );
         let trace_start = measure.then(Instant::now);
@@ -31013,7 +30906,7 @@ fn process_roi_quads_parallel_frame_roi_threshold(
     workers: &mut [RoiQuadParallelWorker],
     roi_quads: &mut ArucoQuads,
     mut quad_trace_rois: Option<&mut Vec<Option<FrameRoi>>>,
-    mut deep_timing: Option<&mut RoiQuadDeepTiming>,
+    deep_timing: Option<&mut RoiQuadDeepTiming>,
 ) -> Result<(), Box<dyn std::error::Error>> {
     if component_rois.is_empty() {
         return Ok(());
@@ -31091,7 +30984,7 @@ fn process_roi_quads_parallel_frame_roi_threshold(
         })
         .collect();
     for result in results {
-        result.map_err(|message| std::io::Error::new(std::io::ErrorKind::Other, message))?;
+        result.map_err(std::io::Error::other)?;
     }
     for worker in workers[..worker_count].iter() {
         roi_quads.items.extend_from_slice(&worker.roi_quads.items);
@@ -31099,7 +30992,7 @@ fn process_roi_quads_parallel_frame_roi_threshold(
             trace_rois.extend_from_slice(&worker.trace_rois);
         }
     }
-    if let Some(timing) = deep_timing.as_deref_mut() {
+    if let Some(timing) = deep_timing {
         timing.clear();
         for worker in workers[..worker_count].iter() {
             timing.merge(worker.deep_timing);
@@ -31121,7 +31014,7 @@ fn process_roi_quads_parallel_frame_roi_threshold_integral(
     workers: &mut [RoiQuadParallelWorker],
     roi_quads: &mut ArucoQuads,
     mut quad_trace_rois: Option<&mut Vec<Option<FrameRoi>>>,
-    mut deep_timing: Option<&mut RoiQuadDeepTiming>,
+    deep_timing: Option<&mut RoiQuadDeepTiming>,
 ) -> Result<(), Box<dyn std::error::Error>> {
     if component_rois.is_empty() {
         return Ok(());
@@ -31187,7 +31080,7 @@ fn process_roi_quads_parallel_frame_roi_threshold_integral(
         })
         .collect();
     for result in results {
-        result.map_err(|message| std::io::Error::new(std::io::ErrorKind::Other, message))?;
+        result.map_err(std::io::Error::other)?;
     }
     for worker in workers[..worker_count].iter() {
         roi_quads.items.extend_from_slice(&worker.roi_quads.items);
@@ -31195,7 +31088,7 @@ fn process_roi_quads_parallel_frame_roi_threshold_integral(
             trace_rois.extend_from_slice(&worker.trace_rois);
         }
     }
-    if let Some(timing) = deep_timing.as_deref_mut() {
+    if let Some(timing) = deep_timing {
         timing.clear();
         timing.materialize_ns = timing.materialize_ns.saturating_add(integral_build_ns);
         for worker in workers[..worker_count].iter() {
@@ -31215,7 +31108,7 @@ fn process_roi_quads_parallel_shared_mask(
     workers: &mut [RoiQuadParallelWorker],
     roi_quads: &mut ArucoQuads,
     mut quad_trace_rois: Option<&mut Vec<Option<FrameRoi>>>,
-    mut deep_timing: Option<&mut RoiQuadDeepTiming>,
+    deep_timing: Option<&mut RoiQuadDeepTiming>,
 ) -> Result<(), Box<dyn std::error::Error>> {
     if component_rois.is_empty() {
         return Ok(());
@@ -31305,7 +31198,7 @@ fn process_roi_quads_parallel_shared_mask(
         })
         .collect();
     for result in results {
-        result.map_err(|message| std::io::Error::new(std::io::ErrorKind::Other, message))?;
+        result.map_err(std::io::Error::other)?;
     }
     for worker in workers[..worker_count].iter() {
         roi_quads.items.extend_from_slice(&worker.roi_quads.items);
@@ -31313,7 +31206,7 @@ fn process_roi_quads_parallel_shared_mask(
             trace_rois.extend_from_slice(&worker.trace_rois);
         }
     }
-    if let Some(timing) = deep_timing.as_deref_mut() {
+    if let Some(timing) = deep_timing {
         timing.clear();
         for worker in workers[..worker_count].iter() {
             timing.merge(worker.deep_timing);
@@ -31631,7 +31524,7 @@ fn process_roi_quads_parallel_compact_runs(
             })
             .collect();
         for result in results {
-            result.map_err(|message| std::io::Error::new(std::io::ErrorKind::Other, message))?;
+            result.map_err(std::io::Error::other)?;
         }
         for worker in workers[..worker_count].iter() {
             roi_quads.items.extend_from_slice(&worker.roi_quads.items);
@@ -31724,8 +31617,8 @@ fn process_roi_quads_parallel_compact_runs(
             || process_worker(&mut left[0], left_range),
             || process_worker(&mut right[0], right_range),
         );
-        left_result.map_err(|message| std::io::Error::new(std::io::ErrorKind::Other, message))?;
-        right_result.map_err(|message| std::io::Error::new(std::io::ErrorKind::Other, message))?;
+        left_result.map_err(std::io::Error::other)?;
+        right_result.map_err(std::io::Error::other)?;
         roi_quads.items.extend_from_slice(&left[0].roi_quads.items);
         roi_quads.items.extend_from_slice(&right[0].roi_quads.items);
         if let Some(trace_rois) = quad_trace_rois.as_deref_mut() {
@@ -31813,7 +31706,7 @@ fn process_roi_quads_parallel_compact_runs(
         })
         .collect();
     for result in results {
-        result.map_err(|message| std::io::Error::new(std::io::ErrorKind::Other, message))?;
+        result.map_err(std::io::Error::other)?;
     }
     for worker in workers[..worker_count].iter() {
         roi_quads.items.extend_from_slice(&worker.roi_quads.items);
@@ -31821,7 +31714,7 @@ fn process_roi_quads_parallel_compact_runs(
             trace_rois.extend_from_slice(&worker.trace_rois);
         }
     }
-    if let Some(timing) = deep_timing.as_deref_mut() {
+    if let Some(timing) = deep_timing {
         timing.clear();
         for worker in workers[..worker_count].iter() {
             timing.merge(worker.deep_timing);
@@ -33727,12 +33620,12 @@ fn low_res_blackhat_component_rois(
     let mut rois = Vec::new();
     let mut selected_roi_area = 0usize;
     for candidate in scratch.candidates.iter().copied() {
-        if candidate_suppress_overlap < 1.0 {
-            if rois.iter().copied().any(|selected| {
+        if candidate_suppress_overlap < 1.0
+            && rois.iter().copied().any(|selected| {
                 roi_overlap_over_min_area(selected, candidate.roi) >= candidate_suppress_overlap
-            }) {
-                continue;
-            }
+            })
+        {
+            continue;
         }
         if rois.len() >= config.extra_roi_min_score_start
             && detections.items.len() < config.extra_roi_min_detections
@@ -33763,7 +33656,7 @@ fn low_res_blackhat_component_rois(
             rois.as_slice(),
         );
     }
-    if let Some(timing) = timing.as_deref_mut() {
+    if let Some(timing) = timing {
         timing.select_ns = select_start
             .map(|start| start.elapsed().as_nanos())
             .unwrap_or(0);
@@ -34105,11 +33998,12 @@ fn materialize_local_dark_mean_mask_rois(
         }
     }
 
-    let rows = dst.as_frame_mut().visible_rows_mut(0)?;
-    if rows.row_bytes() < width || rows.len() != height {
-        return Err("local-dark ROI mask dimensions do not match input".into());
+    {
+        let rows = dst.as_frame_mut().visible_rows_mut(0)?;
+        if rows.row_bytes() < width || rows.len() != height {
+            return Err("local-dark ROI mask dimensions do not match input".into());
+        }
     }
-    drop(rows);
 
     for roi in rois.iter().copied() {
         let roi_x = roi.x as usize;
@@ -34262,11 +34156,11 @@ fn materialize_blackhat_mask_rois_scaled(
             let row_start = (roi_y + local_y) * stride + roi_x;
             let dst_row = &mut data[row_start..row_start + roi_w];
             dst_row.fill(0);
-            for local_x in 0..roi_w {
+            for (local_x, dst_pixel) in dst_row.iter_mut().enumerate() {
                 let sx = (local_x / scale).min(small_w - 1);
                 let index = sy * small_w + sx;
                 if scratch_a[index].saturating_sub(small[index]) > threshold {
-                    dst_row[local_x] = 255;
+                    *dst_pixel = 255;
                 }
             }
         }
@@ -34323,7 +34217,7 @@ fn materialize_ring_dark_mask_rois(
             let row_start = y * stride;
             let dst_row = &mut data[row_start + roi_x..row_start + roi_x + roi_w];
             dst_row.fill(0);
-            for local_x in 0..roi_w {
+            for (local_x, dst_pixel) in dst_row.iter_mut().enumerate() {
                 let x = roi_x + local_x;
                 let pixel = raw[y * width + x];
                 let mut ring_max = 0u8;
@@ -34333,7 +34227,7 @@ fn materialize_ring_dark_mask_rois(
                     ring_max = ring_max.max(raw[sy * width + sx]);
                 }
                 if ring_max.saturating_sub(pixel) > threshold {
-                    dst_row[local_x] = 255;
+                    *dst_pixel = 255;
                 }
             }
         }
@@ -34356,11 +34250,12 @@ fn materialize_blackhat_mask_rois(
     scratch_c: &mut Vec<u8>,
     deque: &mut Vec<usize>,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let rows = dst.as_frame_mut().visible_rows_mut(0)?;
-    if rows.row_bytes() < width || rows.len() != height {
-        return Err("blackhat ROI mask dimensions do not match input".into());
+    {
+        let rows = dst.as_frame_mut().visible_rows_mut(0)?;
+        if rows.row_bytes() < width || rows.len() != height {
+            return Err("blackhat ROI mask dimensions do not match input".into());
+        }
     }
-    drop(rows);
 
     for roi in rois.iter().copied() {
         let roi_x = roi.x as usize;
@@ -34397,9 +34292,9 @@ fn materialize_blackhat_mask_rois(
             let local_y = global_y - roi_y;
             let dst_row = &mut row.data()[roi_x..roi_x + roi_w];
             let src_offset = local_y * roi_w;
-            for x in 0..roi_w {
+            for (x, dst_pixel) in dst_row.iter_mut().enumerate() {
                 let index = src_offset + x;
-                dst_row[x] = if scratch_a[index].saturating_sub(crop[index]) > threshold {
+                *dst_pixel = if scratch_a[index].saturating_sub(crop[index]) > threshold {
                     255
                 } else {
                     0
@@ -34441,9 +34336,9 @@ fn materialize_blackhat_mask(
     rows.for_each_row_mut(|y, mut row| {
         let dst_row = &mut row.data()[..width];
         let offset = y * width;
-        for x in 0..width {
+        for (x, dst_pixel) in dst_row.iter_mut().enumerate() {
             let index = offset + x;
-            dst_row[x] = if scratch_a[index].saturating_sub(raw[index]) > threshold {
+            *dst_pixel = if scratch_a[index].saturating_sub(raw[index]) > threshold {
                 255
             } else {
                 0
@@ -34565,7 +34460,7 @@ fn sliding_extrema_line(
     }
     let mut next = 0usize;
     let mut head = 0usize;
-    for center in 0..len {
+    for (center, dst_value) in dst.iter_mut().enumerate().take(len) {
         let end = center.saturating_add(radius).min(len - 1);
         while next <= end {
             while deque.len() > head {
@@ -34587,7 +34482,7 @@ fn sliding_extrema_line(
         while head < deque.len() && deque[head] < start {
             head += 1;
         }
-        dst[center] = src[deque[head]];
+        *dst_value = src[deque[head]];
         if head > 64 && head * 2 > deque.len() {
             deque.drain(0..head);
             head = 0;
@@ -34896,10 +34791,9 @@ fn refine_repeated_quad_and_direct_grid_decode(
         }
         if let Some(refined) =
             refine_quad_corners_local_from_gray(refined, gray, args.width, args.height, args)
+            && let Some(decoded) = try_refined(refined)
         {
-            if let Some(decoded) = try_refined(refined) {
-                return Some(decoded);
-            }
+            return Some(decoded);
         }
     }
 
@@ -34911,10 +34805,9 @@ fn refine_repeated_quad_and_direct_grid_decode(
         }
         if let Some(refined) =
             refine_quad_corners_local_from_gray(refined, gray, args.width, args.height, args)
+            && let Some(decoded) = try_refined(refined)
         {
-            if let Some(decoded) = try_refined(refined) {
-                return Some(decoded);
-            }
+            return Some(decoded);
         }
     }
 
@@ -35453,11 +35346,11 @@ fn refine_quad_by_grid_score(
         if !quad_passes_size_filters(candidate, args) {
             continue;
         }
-        if let Some(score) = quad_grid_score(candidate, grid, gray, args.width, args.height) {
-            if score > best_score + 8.0 {
-                best_score = score;
-                best_quad = candidate;
-            }
+        if let Some(score) = quad_grid_score(candidate, grid, gray, args.width, args.height)
+            && score > best_score + 8.0
+        {
+            best_score = score;
+            best_quad = candidate;
         }
     }
 
@@ -35482,12 +35375,11 @@ fn refine_quad_by_grid_score(
                         }
                         if let Some(score) =
                             quad_grid_score(candidate, grid, gray, args.width, args.height)
+                            && score > best_score + 4.0
                         {
-                            if score > best_score + 4.0 {
-                                best_score = score;
-                                best_quad = candidate;
-                                improved = true;
-                            }
+                            best_score = score;
+                            best_quad = candidate;
+                            improved = true;
                         }
                     }
                 }
@@ -35724,16 +35616,16 @@ fn refine_detection_edges_if_requested(args: Args, gray: &[u8], detections: &mut
         if let Some(refined) = refined {
             detection.quad = refined;
         }
-        if args.detection_refine_corners_local {
-            if let Some(refined) = refine_quad_corners_local_from_gray(
+        if args.detection_refine_corners_local
+            && let Some(refined) = refine_quad_corners_local_from_gray(
                 detection.quad,
                 gray,
                 args.width,
                 args.height,
                 args,
-            ) {
-                detection.quad = refined;
-            }
+            )
+        {
+            detection.quad = refined;
         }
     }
 }
@@ -36149,10 +36041,10 @@ fn refine_quad_edges_from_gray(
                 if let Some(point) = outermost_point {
                     edge_points.push(point);
                 }
-            } else if best_score >= 12 {
-                if let Some(point) = best_point {
-                    edge_points.push(point);
-                }
+            } else if best_score >= 12
+                && let Some(point) = best_point
+            {
+                edge_points.push(point);
             }
         }
         if edge_points.len() < 4 {
@@ -36583,7 +36475,7 @@ fn dedup_roi_quads_before_decode_with_sources(
     }
     quads.items.truncate(kept_len);
     sources.truncate(kept_len);
-    if let Some(trace_rois) = trace_rois.as_deref_mut() {
+    if let Some(trace_rois) = trace_rois {
         trace_rois.truncate(kept_len);
     }
 }
@@ -36648,7 +36540,7 @@ fn drop_quads_overlapping_existing_detections_before_decode(
     }
     quads.items.truncate(kept_len);
     sources.truncate(kept_len);
-    if let Some(trace_rois) = trace_rois.as_deref_mut() {
+    if let Some(trace_rois) = trace_rois {
         trace_rois.truncate(kept_len);
     }
 }
@@ -37866,11 +37758,11 @@ fn append_weak_rescue_sparse_component_robust_extrema_quads(
             ],
         };
         let mut used_left_extrapolate = false;
-        if args.weak_rescue_sparse_run_component_robust_extrema_left_extrapolate {
-            if let Some(point) = extrapolate_sparse_component_left_top_corner(component, args) {
-                quad.corners[0] = point;
-                used_left_extrapolate = true;
-            }
+        if args.weak_rescue_sparse_run_component_robust_extrema_left_extrapolate
+            && let Some(point) = extrapolate_sparse_component_left_top_corner(component, args)
+        {
+            quad.corners[0] = point;
+            used_left_extrapolate = true;
         }
         if unsupported_raw_min_only
             && args.weak_rescue_sparse_run_component_robust_extrema_left_extrapolate
@@ -37879,18 +37771,17 @@ fn append_weak_rescue_sparse_component_robust_extrema_quads(
             continue;
         }
         inset_quad_toward_center_if_requested(&mut quad, args);
-        if args.weak_rescue_sparse_run_component_robust_extrema_local_fit {
-            if let Some(gray) = gray {
-                if let Some(refined) = refine_quad_side_offsets_relaxed_from_gray(
-                    quad,
-                    gray,
-                    args.width,
-                    args.height,
-                    args,
-                ) {
-                    quad = refined;
-                }
-            }
+        if args.weak_rescue_sparse_run_component_robust_extrema_local_fit
+            && let Some(gray) = gray
+            && let Some(refined) = refine_quad_side_offsets_relaxed_from_gray(
+                quad,
+                gray,
+                args.width,
+                args.height,
+                args,
+            )
+        {
+            quad = refined;
         }
         clamp_quad_to_frame(&mut quad, args);
         if quad_passes_size_filters(quad, args) {
@@ -38412,7 +38303,7 @@ fn collect_luma_tile_patch_local_trace_rois(
             break;
         }
     }
-    if let (Some(timing), Some(start)) = (timing.as_deref_mut(), select_start) {
+    if let (Some(timing), Some(start)) = (timing, select_start) {
         timing.select_ns = start.elapsed().as_nanos();
         timing.rois = out.len();
     }
@@ -39269,11 +39160,11 @@ fn insert_nearest_weak_neighbor_seed(
     seed: WeakNeighborQuadSeed,
 ) {
     let mut slot = nearest.len();
-    for index in 0..nearest.len() {
-        if nearest[index].is_none_or(|(best, _)| dist2 < best) {
-            slot = index;
-            break;
-        }
+    if let Some(index) = nearest
+        .iter()
+        .position(|entry| entry.is_none_or(|(best, _)| dist2 < best))
+    {
+        slot = index;
     }
     if slot == nearest.len() {
         return;
@@ -39792,11 +39683,8 @@ fn estimate_component_grid_axes(components: &[WeakGridComponent]) -> Option<(f32
                 continue;
             }
             let mut slot = NEIGHBORS;
-            for index in 0..NEIGHBORS {
-                if dist2 < nearest[index].0 {
-                    slot = index;
-                    break;
-                }
+            if let Some(index) = nearest.iter().position(|entry| dist2 < entry.0) {
+                slot = index;
             }
             if slot == NEIGHBORS {
                 continue;
@@ -40887,10 +40775,10 @@ fn append_fast_evidence_tile_rois(
                     let hist_index = idx.saturating_mul(8).saturating_add(bin);
                     scratch.hist_bins[hist_index] = scratch.hist_bins[hist_index].saturating_add(1);
 
-                    if let Some(left) = previous {
-                        if u16::from(value.abs_diff(left)) >= edge_delta {
-                            scratch.edge_counts[idx] = scratch.edge_counts[idx].saturating_add(1);
-                        }
+                    if let Some(left) = previous
+                        && u16::from(value.abs_diff(left)) >= edge_delta
+                    {
+                        scratch.edge_counts[idx] = scratch.edge_counts[idx].saturating_add(1);
                     }
                     previous = Some(value);
 
@@ -40950,11 +40838,10 @@ fn append_fast_evidence_tile_rois(
                     local_max = local_max.max(neighbor);
                 }
             }
-            let local_mean = if local_count > 0 {
-                (local_sum / local_count) as u16
-            } else {
-                mean
-            };
+            let local_mean = local_sum
+                .checked_div(local_count)
+                .map(|value| value as u16)
+                .unwrap_or(mean);
             let local_dark = local_mean.saturating_sub(mean);
             let local_peak_dark = local_max.saturating_sub(mean);
             let margin = (range / 4).max(4);
@@ -41927,7 +41814,7 @@ fn append_sampled_tag_tile_seed_rois(
         }
     }
 
-    let local_radius = args.luma_tile_local_radius.max(1).min(3);
+    let local_radius = args.luma_tile_local_radius.clamp(1, 3);
     let mut seeds = Vec::<SampledTagTileSeed>::new();
     for ty in 0..tile_rows {
         let y0 = ty.saturating_sub(local_radius);
@@ -43035,11 +42922,11 @@ fn write_tile_seed_projection_fit_rows(
                 .iter()
                 .position(|scale| *scale as u32 == *scale_x100)
                 .unwrap_or(scale_order.len());
-            if scale_seed_bucket > 0 {
-                (*seed_rank / scale_seed_bucket, scale_rank, *seed_rank)
-            } else {
-                (0, scale_rank, *seed_rank)
-            }
+            (
+                seed_rank.checked_div(scale_seed_bucket).unwrap_or(0),
+                scale_rank,
+                *seed_rank,
+            )
         });
         candidates.truncate(emit_limit);
     }
@@ -43552,11 +43439,11 @@ fn append_tile_seed_projection_fit_rescue_detections(
                 .iter()
                 .position(|scale| *scale as u32 == *scale_x100)
                 .unwrap_or(scale_order.len());
-            if scale_seed_bucket > 0 {
-                (*seed_rank / scale_seed_bucket, scale_rank, *seed_rank)
-            } else {
-                (0, scale_rank, *seed_rank)
-            }
+            (
+                seed_rank.checked_div(scale_seed_bucket).unwrap_or(0),
+                scale_rank,
+                *seed_rank,
+            )
         });
         candidates.truncate(emit_limit);
     }
@@ -44338,7 +44225,7 @@ fn write_tile_seed_local_quad_rows(
             &mut local_mask,
             local_width,
             local_height,
-            &mut filled_spans,
+            &filled_spans,
             args.roi_local_mask_bridge_x,
         );
 
@@ -44505,7 +44392,7 @@ fn append_projection_fit_rois_for_seed(
         {
             continue;
         }
-        let offset = (roi.width / 7).max(4).min(28) as i32;
+        let offset = (roi.width / 7).clamp(4, 28) as i32;
         for (dx, dy) in [
             (0, 0),
             (-offset, 0),
@@ -45860,8 +45747,8 @@ fn refine_quad_by_stripe_profile(
     let screen_clockwise = area2 > 0.0;
     let mut offsets = [0i32; 4];
     let mut moved = false;
-    for side in 0..4 {
-        let Some(offset) = side_best_stripe_profile_offset(
+    for (side, offset_slot) in offsets.iter_mut().enumerate() {
+        let offset = side_best_stripe_profile_offset(
             points,
             side,
             screen_clockwise,
@@ -45871,10 +45758,8 @@ fn refine_quad_by_stripe_profile(
             gray,
             args.width,
             args.height,
-        ) else {
-            return None;
-        };
-        offsets[side] = offset;
+        )?;
+        *offset_slot = offset;
         moved |= offset != 0;
     }
     if !moved {
@@ -46864,7 +46749,7 @@ fn push_unique_quad_variant(variants: &mut Vec<ArucoQuad>, quad: ArucoQuad, max_
     if variants.len() >= max_variants {
         return;
     }
-    if variants.iter().any(|existing| *existing == quad) {
+    if variants.contains(&quad) {
         return;
     }
     variants.push(quad);
@@ -47449,7 +47334,7 @@ fn append_sampled_tag_direct_grid_hits_for_roi(
         {
             continue;
         }
-        let offset = (side / 5).max(4).min(32) as i32;
+        let offset = (side / 5).clamp(4, 32) as i32;
         let offsets = [
             (0, 0),
             (-offset, 0),
@@ -47717,7 +47602,7 @@ fn sampled_tag_run_bbox_roi(
     }
     let bbox_w = max_x.saturating_sub(min_x) as u32;
     let bbox_h = max_y.saturating_sub(min_y) as u32;
-    if bbox_w < args.min_width as u32 / 2 || bbox_h < args.min_height as u32 / 2 {
+    if bbox_w < args.min_width / 2 || bbox_h < args.min_height / 2 {
         return None;
     }
 
@@ -47856,24 +47741,28 @@ fn sampled_tag_run_window_score(
 
     let mut side_hits = 0usize;
     let mut side_samples = 0usize;
-    for i in 0..6 {
-        for value in [grid[0][i], grid[5][i], grid[i][0], grid[i][5]] {
-            side_samples += 1;
-            if value > outside_mean + 0.05 {
-                side_hits += 1;
-            }
+    for value in grid[0]
+        .iter()
+        .copied()
+        .chain(grid[5].iter().copied())
+        .chain(grid.iter().map(|row| row[0]))
+        .chain(grid.iter().map(|row| row[5]))
+    {
+        side_samples += 1;
+        if value > outside_mean + 0.05 {
+            side_hits += 1;
         }
     }
     let side_fraction = side_hits as f32 / side_samples.max(1) as f32;
     let mut transitions = 0.0f32;
-    for gy in 1..5 {
-        for gx in 1..4 {
-            transitions += (grid[gy][gx + 1] - grid[gy][gx]).abs();
+    for row in grid.iter().take(5).skip(1) {
+        for pair in row[1..5].windows(2) {
+            transitions += (pair[1] - pair[0]).abs();
         }
     }
-    for gy in 1..4 {
-        for gx in 1..5 {
-            transitions += (grid[gy + 1][gx] - grid[gy][gx]).abs();
+    for rows in grid[1..5].windows(2) {
+        for (&upper, &lower) in rows[0][1..5].iter().zip(rows[1][1..5].iter()) {
+            transitions += (lower - upper).abs();
         }
     }
     transitions /= 24.0;
@@ -47947,7 +47836,7 @@ fn build_sampled_tag_tile_mean_integral(
 
 #[allow(clippy::too_many_arguments)]
 fn sampled_tag_tile_window_score(
-    args: Args,
+    _args: Args,
     scratch: &LumaTileRoiScratch,
     tile_cols: usize,
     tile_rows: usize,
@@ -48063,24 +47952,28 @@ fn sampled_tag_tile_window_score(
 
     let mut side_dark_count = 0usize;
     let mut side_sample_count = 0usize;
-    for i in 0..6 {
-        for value in [grid[0][i], grid[5][i], grid[i][0], grid[i][5]] {
-            side_sample_count += 1;
-            if outside_mean - value > 18.0 {
-                side_dark_count += 1;
-            }
+    for value in grid[0]
+        .iter()
+        .copied()
+        .chain(grid[5].iter().copied())
+        .chain(grid.iter().map(|row| row[0]))
+        .chain(grid.iter().map(|row| row[5]))
+    {
+        side_sample_count += 1;
+        if outside_mean - value > 18.0 {
+            side_dark_count += 1;
         }
     }
     let dark_fraction = side_dark_count as f32 / side_sample_count.max(1) as f32;
     let mut transitions = 0.0f32;
-    for gy in 1..5 {
-        for gx in 1..4 {
-            transitions += (grid[gy][gx + 1] - grid[gy][gx]).abs();
+    for row in grid.iter().take(5).skip(1) {
+        for pair in row[1..5].windows(2) {
+            transitions += (pair[1] - pair[0]).abs();
         }
     }
-    for gy in 1..4 {
-        for gx in 1..5 {
-            transitions += (grid[gy + 1][gx] - grid[gy][gx]).abs();
+    for rows in grid[1..5].windows(2) {
+        for (&upper, &lower) in rows[0][1..5].iter().zip(rows[1][1..5].iter()) {
+            transitions += (lower - upper).abs();
         }
     }
     transitions /= 24.0;
@@ -48214,24 +48107,28 @@ fn sampled_tag_window_score(
 
     let mut side_dark_count = 0usize;
     let mut side_sample_count = 0usize;
-    for i in 0..6 {
-        for value in [grid[0][i], grid[5][i], grid[i][0], grid[i][5]] {
-            side_sample_count += 1;
-            if outside_mean - value > 18.0 {
-                side_dark_count += 1;
-            }
+    for value in grid[0]
+        .iter()
+        .copied()
+        .chain(grid[5].iter().copied())
+        .chain(grid.iter().map(|row| row[0]))
+        .chain(grid.iter().map(|row| row[5]))
+    {
+        side_sample_count += 1;
+        if outside_mean - value > 18.0 {
+            side_dark_count += 1;
         }
     }
     let dark_fraction = side_dark_count as f32 / side_sample_count.max(1) as f32;
     let mut transitions = 0.0f32;
-    for gy in 1..5 {
-        for gx in 1..4 {
-            transitions += (grid[gy][gx + 1] - grid[gy][gx]).abs();
+    for row in grid.iter().take(5).skip(1) {
+        for pair in row[1..5].windows(2) {
+            transitions += (pair[1] - pair[0]).abs();
         }
     }
-    for gy in 1..4 {
-        for gx in 1..5 {
-            transitions += (grid[gy + 1][gx] - grid[gy][gx]).abs();
+    for rows in grid[1..5].windows(2) {
+        for (&upper, &lower) in rows[0][1..5].iter().zip(rows[1][1..5].iter()) {
+            transitions += (lower - upper).abs();
         }
     }
     transitions /= 24.0;
@@ -48331,8 +48228,8 @@ fn append_binary_run_edges(
         if run.y as usize >= args.height {
             continue;
         }
-        let x0 = run.start_x as u32;
-        let x1 = run.end_x as u32;
+        let x0 = run.start_x;
+        let x1 = run.end_x;
         let len = x1.saturating_sub(x0);
         if len >= min_run && len <= max_run {
             edges.push(HorizontalEdgeRun {
@@ -49067,7 +48964,8 @@ fn append_adjacent_tag_homography_lattice_quads(
         }
         let mut v_axis_x = -h_axis_y;
         let mut v_axis_y = h_axis_x;
-        let Some((seed_center_x, seed_center_y)) = apply_homography_2d(&image_from_local, 0.5, 0.5)
+        let Some((_seed_center_x, seed_center_y)) =
+            apply_homography_2d(&image_from_local, 0.5, 0.5)
         else {
             continue;
         };
@@ -49082,8 +48980,8 @@ fn append_adjacent_tag_homography_lattice_quads(
         }
         let seed_col = seed_id % columns;
         let seed_row = seed_id / columns;
-        for id in 0..marker_count {
-            if id_present[id] {
+        for (id, &present) in id_present.iter().enumerate().take(marker_count) {
+            if present {
                 continue;
             }
             let col = id % columns;
@@ -49315,8 +49213,8 @@ fn append_detection_id_grid_lattice_quads(
         }
     }
 
-    for id in 0..marker_count {
-        if id_present[id] {
+    for (id, &present) in id_present.iter().enumerate().take(marker_count) {
+        if present {
             continue;
         }
         let col = (id % model.columns) as f32;
@@ -49476,8 +49374,8 @@ fn append_detection_id_grid_lattice_detections(
             *slot = true;
         }
     }
-    for id in 0..marker_count {
-        if id_present[id] {
+    for (id, &present) in id_present.iter().enumerate().take(marker_count) {
+        if present {
             continue;
         }
         let col = (id % model.columns) as f32;
@@ -49607,8 +49505,8 @@ fn append_two_seed_id_grid_lattice_detections(
     let unit_u = normalize2(model.ux, model.uy).unwrap_or((1.0, 0.0));
     let unit_v = normalize2(model.vx, model.vy).unwrap_or((0.0, 1.0));
     let occupied_radius2 = (model.spacing * 0.42).powi(2);
-    for id in 0..marker_count {
-        if id_present[id] {
+    for (id, &present) in id_present.iter().enumerate().take(marker_count) {
+        if present {
             continue;
         }
         let col = (id % model.columns) as f32;
@@ -49654,8 +49552,8 @@ fn append_two_seed_id_grid_lattice_detections(
             && target_y >= 0.0
             && target_x <= args.width as f32
             && target_y <= args.height as f32;
-        if !quad_passes_size_filters(quad, args)
-            && !(model.visible == marker_count
+        if !(quad_passes_size_filters(quad, args)
+            || model.visible == marker_count
                 && center_inside
                 && two_seed_relaxed_synthetic_quad_passes(quad, args))
         {
@@ -50300,7 +50198,7 @@ fn fit_best_row_major_id_grid_model(
     marker_count: usize,
     min_samples: usize,
 ) -> Option<IdGridModel> {
-    let max_columns = marker_count.min(10).max(2);
+    let max_columns = marker_count.clamp(2, 10);
     let mut best = None::<IdGridModel>;
     for columns in preferred_row_major_column_candidates(marker_count, max_columns) {
         let rows = marker_count.div_ceil(columns);
@@ -50376,10 +50274,10 @@ fn preferred_row_major_column_candidates(
 }
 
 fn project_id_grid_model(model: &IdGridModel, col: f32, row: f32) -> Option<(f32, f32)> {
-    if let Some(h) = model.homography {
-        if let Some(point) = project_homography(h, col, row) {
-            return Some(point);
-        }
+    if let Some(h) = model.homography
+        && let Some(point) = project_homography(h, col, row)
+    {
+        return Some(point);
     }
     Some((
         model.ax.mul_add(col, model.bx.mul_add(row, model.cx)),
@@ -50576,8 +50474,8 @@ fn solve_8x8(mut m: [[f32; 8]; 8], mut b: [f32; 8]) -> Option<[f32; 8]> {
     for pivot in 0..8 {
         let mut best = pivot;
         let mut best_abs = m[pivot][pivot].abs();
-        for row in (pivot + 1)..8 {
-            let value = m[row][pivot].abs();
+        for (row, matrix_row) in m.iter().enumerate().skip(pivot + 1) {
+            let value = matrix_row[pivot].abs();
             if value > best_abs {
                 best = row;
                 best_abs = value;
@@ -50591,10 +50489,12 @@ fn solve_8x8(mut m: [[f32; 8]; 8], mut b: [f32; 8]) -> Option<[f32; 8]> {
             b.swap(best, pivot);
         }
         let inv = 1.0 / m[pivot][pivot];
-        for col in pivot..8 {
-            m[pivot][col] *= inv;
+        for value in m[pivot].iter_mut().skip(pivot) {
+            *value *= inv;
         }
         b[pivot] *= inv;
+        let pivot_row = m[pivot];
+        let pivot_b = b[pivot];
         for row in 0..8 {
             if row == pivot {
                 continue;
@@ -50603,10 +50503,10 @@ fn solve_8x8(mut m: [[f32; 8]; 8], mut b: [f32; 8]) -> Option<[f32; 8]> {
             if factor == 0.0 {
                 continue;
             }
-            for col in pivot..8 {
-                m[row][col] -= factor * m[pivot][col];
+            for (col, value) in m[row].iter_mut().enumerate().skip(pivot) {
+                *value -= factor * pivot_row[col];
             }
-            b[row] -= factor * b[pivot];
+            b[row] -= factor * pivot_b;
         }
     }
     Some(b)
@@ -51651,17 +51551,13 @@ fn copy_gray_to_frame_count_weak_samples(
             bright += usize::from(value > 180);
         }
     }
-    let mean = if count == 0 { 0 } else { sum / count };
-    let mean_square = if count == 0 { 0 } else { sum_squares / count };
+    let mean = div_or_zero_usize(sum, count);
+    let mean_square = div_or_zero_usize(sum_squares, count);
     Ok(DarkWeakSampleStats {
         weak_pixels,
         mean,
         variance: mean_square.saturating_sub(mean * mean),
-        bright_x1000: if count == 0 {
-            0
-        } else {
-            bright.saturating_mul(1000) / count
-        },
+        bright_x1000: scaled_div_or_zero_usize(bright, 1000, count),
     })
 }
 
@@ -51858,9 +51754,9 @@ fn threshold_gradient_to_mask(
         if y == 0 || y + 1 >= height || width < 3 {
             return;
         }
-        for x in 1..width - 1 {
+        for (x, dst_pixel) in dst.iter_mut().enumerate().take(width - 1).skip(1) {
             if pixel_gradient_exceeds(raw, width, y, x, threshold) {
-                dst[x] = 255;
+                *dst_pixel = 255;
             }
         }
     });
@@ -52242,11 +52138,11 @@ struct LocalContrastUnionScratch {
     emitted: Vec<usize>,
 }
 
-fn local_contrast_analysis_image<'a>(
-    scratch: &'a LocalContrastUnionScratch,
+fn local_contrast_analysis_image(
+    scratch: &LocalContrastUnionScratch,
     width: usize,
     height: usize,
-) -> Option<&'a [u8]> {
+) -> Option<&[u8]> {
     let len = width.checked_mul(height)?;
     if scratch.tile_stretch.len() >= len {
         Some(&scratch.tile_stretch[..len])
@@ -52386,7 +52282,7 @@ struct TileStretchTopKTiming {
 
 fn write_tile_stretch_topk_rows(
     writer: &mut BufWriter<File>,
-    mut direct_decode_writer: Option<&mut BufWriter<File>>,
+    direct_decode_writer: Option<&mut BufWriter<File>>,
     frame_index: usize,
     gray: &[u8],
     width: usize,
@@ -52583,7 +52479,7 @@ fn write_tile_stretch_topk_rows(
 
     let direct_decode_start = Instant::now();
     let mut direct_decoded = 0usize;
-    if let Some(writer) = direct_decode_writer.as_deref_mut() {
+    if let Some(writer) = direct_decode_writer {
         let dict = dictionary(dictionary_kind);
         for (index, candidate_index) in scratch.emitted.iter().copied().enumerate() {
             let candidate = scratch.candidates[candidate_index];
@@ -53209,7 +53105,6 @@ struct DirectionalNearRefineResult {
 struct FittedDirectionalLine {
     m: f32,
     b: f32,
-    support: usize,
     position: f32,
 }
 
@@ -53283,7 +53178,7 @@ fn write_tile_stretch_directional_side_rows(
         .ok()
         .and_then(|value| value.parse::<usize>().ok())
         .unwrap_or(8);
-    let percentile = std::env::var("EIDOS_TILE_STRETCH_DIRECTIONAL_SIDE_PERCENTILE")
+    let _percentile = std::env::var("EIDOS_TILE_STRETCH_DIRECTIONAL_SIDE_PERCENTILE")
         .ok()
         .and_then(|value| value.parse::<usize>().ok())
         .unwrap_or(60)
@@ -53297,7 +53192,7 @@ fn write_tile_stretch_directional_side_rows(
         .and_then(|value| value.parse::<f32>().ok())
         .unwrap_or(0.08)
         .clamp(0.0, 1.0);
-    let min_run_ratio = std::env::var("EIDOS_TILE_STRETCH_DIRECTIONAL_SIDE_MIN_RUN_RATIO")
+    let _min_run_ratio = std::env::var("EIDOS_TILE_STRETCH_DIRECTIONAL_SIDE_MIN_RUN_RATIO")
         .ok()
         .and_then(|value| value.parse::<f32>().ok())
         .unwrap_or(0.18)
@@ -54020,7 +53915,6 @@ fn fit_vertical_directional_line(
         return FittedDirectionalLine {
             m: 0.0,
             b: axis_x,
-            support: n,
             position: axis_x,
         };
     }
@@ -54035,7 +53929,6 @@ fn fit_vertical_directional_line(
     FittedDirectionalLine {
         m: m.clamp(-1.4, 1.4),
         b,
-        support: n,
         position: m * ((evidence.y0 + evidence.y1) as f32 * 0.5) + b,
     }
 }
@@ -54082,7 +53975,6 @@ fn fit_horizontal_directional_line(
         return FittedDirectionalLine {
             m: 0.0,
             b: axis_y,
-            support: n,
             position: axis_y,
         };
     }
@@ -54097,7 +53989,6 @@ fn fit_horizontal_directional_line(
     FittedDirectionalLine {
         m: m.clamp(-1.4, 1.4),
         b,
-        support: n,
         position: m * ((evidence.x0 + evidence.x1) as f32 * 0.5) + b,
     }
 }
@@ -54146,110 +54037,6 @@ fn intersect_directional_lines(
     let x = (vertical.m * horizontal.b + vertical.b) / denom;
     let y = horizontal.m * x + horizontal.b;
     Some((x, y))
-}
-
-fn directional_axis_quads_from_evidence(
-    evidence: &DirectionalSideEvidence,
-    width: usize,
-    height: usize,
-) -> Vec<ArucoQuad> {
-    let mut out = Vec::with_capacity(96);
-    let mut xs = Vec::<usize>::new();
-    let mut ys = Vec::<usize>::new();
-    for gx in evidence.vertical_positions.iter().copied().take(6) {
-        xs.push((gx * evidence.sample_step).min(width.saturating_sub(1)));
-    }
-    for gy in evidence.horizontal_positions.iter().copied().take(6) {
-        ys.push((gy * evidence.sample_step).min(height.saturating_sub(1)));
-    }
-    if xs.len() < 2 {
-        xs.push(evidence.x0);
-        xs.push(evidence.x1.saturating_sub(1));
-    }
-    if ys.len() < 2 {
-        ys.push(evidence.y0);
-        ys.push(evidence.y1.saturating_sub(1));
-    }
-    xs.sort_unstable();
-    xs.dedup();
-    ys.sort_unstable();
-    ys.dedup();
-    for (left_index, &left) in xs.iter().enumerate() {
-        for &right in xs.iter().skip(left_index + 1) {
-            if right <= left + 12 {
-                continue;
-            }
-            for (top_index, &top) in ys.iter().enumerate() {
-                for &bottom in ys.iter().skip(top_index + 1) {
-                    if bottom <= top + 12 {
-                        continue;
-                    }
-                    push_directional_rect_variants(
-                        &mut out, left, top, right, bottom, width, height,
-                    );
-                    if out.len() >= 96 {
-                        return out;
-                    }
-                }
-            }
-        }
-    }
-    out
-}
-
-fn push_directional_rect_variants(
-    out: &mut Vec<ArucoQuad>,
-    left: usize,
-    top: usize,
-    right: usize,
-    bottom: usize,
-    width: usize,
-    height: usize,
-) {
-    if right <= left || bottom <= top || width == 0 || height == 0 {
-        return;
-    }
-    let w = (right - left) as f32;
-    let h = (bottom - top) as f32;
-    let variants = [
-        (0.0f32, 0.0f32),
-        (0.12, 0.0),
-        (-0.12, 0.0),
-        (0.24, 0.0),
-        (-0.24, 0.0),
-        (0.0, 0.12),
-        (0.0, -0.12),
-        (0.12, 0.08),
-        (-0.12, -0.08),
-    ];
-    for (skew_x, skew_y) in variants {
-        let sx = skew_x * w;
-        let sy = skew_y * h;
-        let points = [
-            (left as f32 - sx, top as f32 + sy),
-            (right as f32 + sx, top as f32 - sy),
-            (right as f32 - sx, bottom as f32 + sy),
-            (left as f32 + sx, bottom as f32 - sy),
-        ];
-        let mut corners = [PointI { x: 0, y: 0 }; 4];
-        let mut valid = true;
-        for (corner, (x, y)) in corners.iter_mut().zip(points) {
-            if !x.is_finite() || !y.is_finite() {
-                valid = false;
-                break;
-            }
-            let xi = x.round() as i32;
-            let yi = y.round() as i32;
-            if xi < 0 || yi < 0 || xi >= width as i32 || yi >= height as i32 {
-                valid = false;
-                break;
-            }
-            *corner = PointI { x: xi, y: yi };
-        }
-        if valid {
-            out.push(ArucoQuad { corners });
-        }
-    }
 }
 
 fn directional_vertical_summary_from_integral(
@@ -54406,139 +54193,6 @@ fn padded_seed_bounds(
         x1.saturating_add(pad).min(width),
         y1.saturating_add(pad).min(height),
     ))
-}
-
-fn directional_side_thresholds(
-    image: &[u8],
-    width: usize,
-    x0: usize,
-    y0: usize,
-    x1: usize,
-    y1: usize,
-    percentile: usize,
-    min_edge: u8,
-) -> (u8, u8) {
-    let mut hist_x = [0usize; 256];
-    let mut hist_y = [0usize; 256];
-    let mut count = 0usize;
-    if x1 <= x0 + 2 || y1 <= y0 + 2 {
-        return (min_edge, min_edge);
-    }
-    for y in y0 + 1..y1 - 1 {
-        let row = y * width;
-        let row_up = (y - 1) * width;
-        let row_down = (y + 1) * width;
-        for x in x0 + 1..x1 - 1 {
-            let dx = image[row + x + 1].abs_diff(image[row + x - 1]) as usize;
-            let dy = image[row_down + x].abs_diff(image[row_up + x]) as usize;
-            hist_x[dx] += 1;
-            hist_y[dy] += 1;
-            count = count.saturating_add(1);
-        }
-    }
-    if count == 0 {
-        return (min_edge, min_edge);
-    }
-    let rank = count.saturating_mul(percentile).saturating_div(100);
-    (
-        histogram_value_at_rank(&hist_x, rank).max(min_edge),
-        histogram_value_at_rank(&hist_y, rank).max(min_edge),
-    )
-}
-
-fn directional_vertical_summary(
-    image: &[u8],
-    width: usize,
-    x0: usize,
-    y0: usize,
-    x1: usize,
-    y1: usize,
-    threshold: u8,
-    min_count_ratio: f32,
-    min_run_ratio: f32,
-    min_separation_ratio: f32,
-    line_limit: usize,
-) -> DirectionalSideSummary {
-    if x1 <= x0 + 2 || y1 <= y0 + 2 {
-        return DirectionalSideSummary::default();
-    }
-    let height = y1 - y0;
-    let min_count = ((height as f32) * min_count_ratio).ceil().max(1.0) as usize;
-    let min_run = ((height as f32) * min_run_ratio).ceil().max(1.0) as usize;
-    let separation = ((x1 - x0) as f32 * min_separation_ratio).ceil().max(1.0) as usize;
-    let mut scored = Vec::<(usize, usize, usize)>::new();
-    for x in x0 + 1..x1 - 1 {
-        let mut count = 0usize;
-        let mut run = 0usize;
-        let mut best_run = 0usize;
-        for y in y0 + 1..y1 - 1 {
-            let row = y * width;
-            if image[row + x + 1].abs_diff(image[row + x - 1]) >= threshold {
-                count += 1;
-                run += 1;
-                best_run = best_run.max(run);
-            } else {
-                run = 0;
-            }
-        }
-        if count >= min_count && best_run >= min_run {
-            scored.push((x, count, best_run));
-        }
-    }
-    separated_directional_summary(scored, separation, line_limit)
-}
-
-fn directional_horizontal_summary(
-    image: &[u8],
-    width: usize,
-    x0: usize,
-    y0: usize,
-    x1: usize,
-    y1: usize,
-    threshold: u8,
-    min_count_ratio: f32,
-    min_run_ratio: f32,
-    min_separation_ratio: f32,
-    line_limit: usize,
-) -> DirectionalSideSummary {
-    if x1 <= x0 + 2 || y1 <= y0 + 2 {
-        return DirectionalSideSummary::default();
-    }
-    let width_len = x1 - x0;
-    let min_count = ((width_len as f32) * min_count_ratio).ceil().max(1.0) as usize;
-    let min_run = ((width_len as f32) * min_run_ratio).ceil().max(1.0) as usize;
-    let separation = ((y1 - y0) as f32 * min_separation_ratio).ceil().max(1.0) as usize;
-    let mut scored = Vec::<(usize, usize, usize)>::new();
-    for y in y0 + 1..y1 - 1 {
-        let row = y * width;
-        let row_up = (y - 1) * width;
-        let row_down = (y + 1) * width;
-        let mut count = 0usize;
-        let mut run = 0usize;
-        let mut best_run = 0usize;
-        for x in x0 + 1..x1 - 1 {
-            if image[row_down + x].abs_diff(image[row_up + x]) >= threshold {
-                count += 1;
-                run += 1;
-                best_run = best_run.max(run);
-            } else {
-                run = 0;
-            }
-        }
-        let _ = row;
-        if count >= min_count && best_run >= min_run {
-            scored.push((y, count, best_run));
-        }
-    }
-    separated_directional_summary(scored, separation, line_limit)
-}
-
-fn separated_directional_summary(
-    mut scored: Vec<(usize, usize, usize)>,
-    separation: usize,
-    line_limit: usize,
-) -> DirectionalSideSummary {
-    separated_directional_summary_with_positions(scored, separation, line_limit).0
 }
 
 fn separated_directional_summary_with_positions(
@@ -54859,7 +54513,7 @@ fn tile_stretch_queue_tile_id(
 
 fn write_local_contrast_union_rows(
     writer: &mut BufWriter<File>,
-    mut direct_decode_writer: Option<&mut BufWriter<File>>,
+    direct_decode_writer: Option<&mut BufWriter<File>>,
     frame_index: usize,
     gray: &[u8],
     width: usize,
@@ -54930,20 +54584,19 @@ fn write_local_contrast_union_rows(
             sample_grid,
             scratch,
         );
-        if feature_mode.uses_sample_payload_proxy() {
-            if let Some(secondary_grid) = secondary_sample_grid {
-                if secondary_grid != sample_grid {
-                    scan_local_contrast_union_candidates(
-                        source,
-                        width,
-                        height,
-                        stride,
-                        feature_mode,
-                        secondary_grid,
-                        scratch,
-                    );
-                }
-            }
+        if feature_mode.uses_sample_payload_proxy()
+            && let Some(secondary_grid) = secondary_sample_grid
+            && secondary_grid != sample_grid
+        {
+            scan_local_contrast_union_candidates(
+                source,
+                width,
+                height,
+                stride,
+                feature_mode,
+                secondary_grid,
+                scratch,
+            );
         }
         scan_us = scan_us.saturating_add(scan_start.elapsed().as_micros());
     }
@@ -54959,7 +54612,7 @@ fn write_local_contrast_union_rows(
 
     let direct_decode_start = Instant::now();
     let mut direct_decoded = 0usize;
-    if let Some(writer) = direct_decode_writer.as_deref_mut() {
+    if let Some(writer) = direct_decode_writer {
         let dict = dictionary(dictionary_kind);
         for (index, candidate_index) in scratch.emitted.iter().copied().enumerate() {
             let candidate = scratch.candidates[candidate_index];
@@ -55347,8 +55000,8 @@ fn materialize_local_contrast_dark_box11(
             let left_limit = x.saturating_sub(5);
             if x > 0 {
                 let previous_left_limit = (x - 1).saturating_sub(5);
-                for remove_x in previous_left_limit..left_limit {
-                    sum = sum.saturating_sub(u16::from(row[remove_x]));
+                for &value in &row[previous_left_limit..left_limit] {
+                    sum = sum.saturating_sub(u16::from(value));
                     count = count.saturating_sub(1);
                 }
             }
@@ -56872,17 +56525,17 @@ fn luma_local_extrema_candidate_for_window(
                 if run_start.is_none() {
                     run_start = Some(x);
                 }
-            } else if let Some(start_x) = run_start.take() {
-                if x.saturating_sub(start_x) >= min_run_width {
-                    extrema.push_run(start_x, x, y);
-                }
+            } else if let Some(start_x) = run_start.take()
+                && x.saturating_sub(start_x) >= min_run_width
+            {
+                extrema.push_run(start_x, x, y);
             }
             x = x.saturating_add(1);
         }
-        if let Some(start_x) = run_start.take() {
-            if x_end.saturating_sub(start_x) >= min_run_width {
-                extrema.push_run(start_x, x_end, y);
-            }
+        if let Some(start_x) = run_start.take()
+            && x_end.saturating_sub(start_x) >= min_run_width
+        {
+            extrema.push_run(start_x, x_end, y);
         }
         y = y.saturating_add(sample_y);
     }
@@ -59798,7 +59451,7 @@ mod tests {
         assert_eq!(args.tile_roi_rescue_mask_offset, Some(2));
         assert!(args.weak_rescue_split_full_roi);
         assert_eq!(args.weak_rescue_split_full_roi_overlap, 128);
-        assert_eq!(args.weak_rescue_split_full_roi_min_area, 500_000);
+        assert_eq!(args.weak_rescue_split_full_roi_min_area, 1_000_000);
         assert_eq!(args.weak_rescue_split_full_roi_min_width_percent, 75);
         assert_eq!(args.weak_rescue_split_full_roi_min_height_percent, 75);
         assert_eq!(args.mask_row_bands, 2);

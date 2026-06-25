@@ -69,7 +69,7 @@ unsafe fn non_max_suppression_interior_row_ssse3(
     let sector2_v = _mm_set1_epi8(2);
 
     let mut x = 1usize;
-    while x + 16 <= len - 1 {
+    while x + 16 < len {
         let value = unsafe { _mm_loadu_si128(curr.as_ptr().add(x) as *const __m128i) };
         let ori = unsafe { _mm_loadu_si128(orientation.as_ptr().add(x) as *const __m128i) };
         let shifted = _mm_add_epi8(ori, add_round);
@@ -127,7 +127,7 @@ unsafe fn laplacian_clamp_row_sse2(row0: &[u8], row1: &[u8], row2: &[u8], dst: &
     let len = row0.len().min(row1.len()).min(row2.len()).min(dst.len());
     let zero = _mm_setzero_si128();
     let mut x = 1usize;
-    while x + 8 <= len - 1 {
+    while x + 8 < len {
         let up = unsafe { load_u8x8_as_i16(row0.as_ptr().add(x)) };
         let center = unsafe { load_u8x8_as_i16(row1.as_ptr().add(x)) };
         let down = unsafe { load_u8x8_as_i16(row2.as_ptr().add(x)) };

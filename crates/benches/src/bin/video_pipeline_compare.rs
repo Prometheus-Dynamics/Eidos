@@ -1,4 +1,9 @@
-use std::{collections::BTreeMap, fs, path::PathBuf, time::Duration};
+use std::{
+    collections::BTreeMap,
+    fs,
+    path::{Path, PathBuf},
+    time::Duration,
+};
 
 #[derive(Default)]
 struct StageSamples {
@@ -39,7 +44,7 @@ enum Target {
 }
 
 fn collect_csv(
-    path: &PathBuf,
+    path: &Path,
     target: Target,
     stages: &mut BTreeMap<(String, &'static str), StageSamples>,
 ) -> Result<(), Box<dyn std::error::Error>> {
@@ -88,8 +93,8 @@ fn collect_csv(
 }
 
 fn render_report(
-    local: &PathBuf,
-    cm5: &PathBuf,
+    local: &Path,
+    cm5: &Path,
     stages: &BTreeMap<(String, &'static str), StageSamples>,
 ) -> String {
     let mut out = String::new();

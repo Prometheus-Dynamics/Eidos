@@ -12,7 +12,7 @@ use std::{
 mod component_prefilter;
 
 use eidos_aruco::{ArucoDetection2d, ArucoDictionaryKind, ArucoQuad};
-use eidos_core::{ColorSpace, FourCc, MaskFrame, MediaFormat, Resolution};
+use eidos_core::MaskFrame;
 use eidos_frame::FrameRoi;
 
 #[derive(Clone, Copy)]
@@ -21,31 +21,6 @@ struct Args {
     height: usize,
     max_frames: Option<usize>,
     dictionary: ArucoDictionaryKind,
-    min_width: u32,
-    min_height: u32,
-    min_area: u32,
-    max_area: u32,
-    min_extent_percent: u32,
-    rescue_min_extent_percent: Option<u32>,
-    rescue_min_side: u32,
-    rescue_min_area: u32,
-    max_extent_percent: u32,
-    min_aspect_x100: u32,
-    max_aspect_x100: u32,
-    roi_pad: u32,
-    roi_pad_max: u32,
-    roi_pad_divisor: u32,
-    rescue_roi_pad: Option<u32>,
-    rescue_roi_pad_max: Option<u32>,
-    rescue_roi_pad_divisor: Option<u32>,
-    mask_radius: usize,
-    mask_offset: i16,
-    mask_row_bands: usize,
-    quad_dp_fraction_x1000: u32,
-    decode_threshold: u8,
-    decode_border_bits: u8,
-    decode_corrections: Option<u8>,
-    skip_baseline: bool,
     raw_rgb_stage: Option<OutputStage>,
 }
 
@@ -97,98 +72,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         max_frames: arg_value(&raw, "--max-frames")
             .map(|value| value.parse())
             .transpose()?,
-        min_width: arg_value(&raw, "--min-width")
-            .map(|value| value.parse())
-            .transpose()?
-            .unwrap_or(20),
-        min_height: arg_value(&raw, "--min-height")
-            .map(|value| value.parse())
-            .transpose()?
-            .unwrap_or(20),
-        min_area: arg_value(&raw, "--min-area")
-            .map(|value| value.parse())
-            .transpose()?
-            .unwrap_or(300),
-        max_area: arg_value(&raw, "--max-area")
-            .map(|value| value.parse())
-            .transpose()?
-            .unwrap_or(u32::MAX),
-        min_extent_percent: arg_value(&raw, "--min-extent-percent")
-            .map(|value| value.parse())
-            .transpose()?
-            .unwrap_or(15),
-        rescue_min_extent_percent: arg_value(&raw, "--rescue-min-extent-percent")
-            .map(|value| value.parse())
-            .transpose()?,
-        rescue_min_side: arg_value(&raw, "--rescue-min-side")
-            .map(|value| value.parse())
-            .transpose()?
-            .unwrap_or(0),
-        rescue_min_area: arg_value(&raw, "--rescue-min-area")
-            .map(|value| value.parse())
-            .transpose()?
-            .unwrap_or(0),
-        max_extent_percent: arg_value(&raw, "--max-extent-percent")
-            .map(|value| value.parse())
-            .transpose()?
-            .unwrap_or(90),
-        min_aspect_x100: arg_value(&raw, "--min-aspect-x100")
-            .map(|value| value.parse())
-            .transpose()?
-            .unwrap_or(0),
-        max_aspect_x100: arg_value(&raw, "--max-aspect-x100")
-            .map(|value| value.parse())
-            .transpose()?
-            .unwrap_or(300),
-        roi_pad: arg_value(&raw, "--roi-pad")
-            .map(|value| value.parse())
-            .transpose()?
-            .unwrap_or(2),
-        roi_pad_max: arg_value(&raw, "--roi-pad-max")
-            .map(|value| value.parse())
-            .transpose()?
-            .unwrap_or(2),
-        roi_pad_divisor: arg_value(&raw, "--roi-pad-divisor")
-            .map(|value| value.parse())
-            .transpose()?
-            .unwrap_or(8),
-        rescue_roi_pad: arg_value(&raw, "--rescue-roi-pad")
-            .map(|value| value.parse())
-            .transpose()?,
-        rescue_roi_pad_max: arg_value(&raw, "--rescue-roi-pad-max")
-            .map(|value| value.parse())
-            .transpose()?,
-        rescue_roi_pad_divisor: arg_value(&raw, "--rescue-roi-pad-divisor")
-            .map(|value| value.parse())
-            .transpose()?,
-        mask_radius: arg_value(&raw, "--mask-radius")
-            .map(|value| value.parse())
-            .transpose()?
-            .unwrap_or(5),
-        mask_offset: arg_value(&raw, "--mask-offset")
-            .map(|value| value.parse())
-            .transpose()?
-            .unwrap_or(8),
-        mask_row_bands: arg_value(&raw, "--mask-row-bands")
-            .map(|value| value.parse())
-            .transpose()?
-            .unwrap_or(1),
-        quad_dp_fraction_x1000: arg_value(&raw, "--quad-dp-fraction-x1000")
-            .map(|value| value.parse())
-            .transpose()?
-            .unwrap_or(50),
-        decode_threshold: arg_value(&raw, "--decode-threshold")
-            .map(|value| value.parse())
-            .transpose()?
-            .unwrap_or(128),
-        decode_border_bits: arg_value(&raw, "--decode-border-bits")
-            .map(|value| value.parse())
-            .transpose()?
-            .unwrap_or(1),
-        decode_corrections: arg_value(&raw, "--decode-corrections")
-            .map(|value| value.parse())
-            .transpose()?,
-        skip_baseline: flag_present(&raw, "--skip-baseline"),
         raw_rgb_stage: arg_value(&raw, "--raw-rgb-stage")
             .map(|value| parse_output_stage(&value))
             .transpose()?,
@@ -259,7 +142,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut frames = 0usize;
     let mut component_detection_frames = 0usize;
     let mut component_detection_total = 0usize;
-    let mut baseline_detection_total = 0usize;
+    let baseline_detection_total = 0usize;
     let start = Instant::now();
     loop {
         if !read_frame(&mut input, &mut rgb, &mut gray)? {
@@ -274,7 +157,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             )
         };
         let mask = detector.materialize_threshold_mask()?;
-        mask_to_rgb(&mask, args.width, args.height, &mut mask_rgb)?;
+        mask_to_rgb(mask, args.width, args.height, &mut mask_rgb)?;
 
         if !detections.items.is_empty() {
             component_detection_frames = component_detection_frames.saturating_add(1);
@@ -646,97 +529,6 @@ fn draw_filled_circle(
     }
 }
 
-fn component_roi(component: eidos_mask::Component, args: Args) -> FrameRoi {
-    let pad = component_roi_pad(component, args);
-    let x0 = component.min_x.saturating_sub(pad);
-    let y0 = component.min_y.saturating_sub(pad);
-    let x1 = component
-        .max_x
-        .saturating_add(pad)
-        .min(args.width.saturating_sub(1) as u32);
-    let y1 = component
-        .max_y
-        .saturating_add(pad)
-        .min(args.height.saturating_sub(1) as u32);
-    FrameRoi {
-        x: x0,
-        y: y0,
-        width: x1.saturating_sub(x0).saturating_add(1),
-        height: y1.saturating_sub(y0).saturating_add(1),
-    }
-}
-
-fn component_roi_pad(component: eidos_mask::Component, args: Args) -> u32 {
-    let rescue_only = component_is_rescue_only(component, args);
-    let min_pad = if rescue_only {
-        args.rescue_roi_pad.unwrap_or(args.roi_pad)
-    } else {
-        args.roi_pad
-    };
-    let max_pad = if rescue_only {
-        args.rescue_roi_pad_max.unwrap_or(args.roi_pad_max)
-    } else {
-        args.roi_pad_max
-    }
-    .max(min_pad);
-    let divisor = if rescue_only {
-        args.rescue_roi_pad_divisor.unwrap_or(args.roi_pad_divisor)
-    } else {
-        args.roi_pad_divisor
-    }
-    .max(1);
-    let dynamic = component.width().min(component.height()) / divisor;
-    dynamic.clamp(min_pad, max_pad)
-}
-
-fn component_passes(component: eidos_mask::Component, args: Args) -> bool {
-    let width = component.width();
-    let height = component.height();
-    if width < args.min_width || height < args.min_height {
-        return false;
-    }
-    if component.area < args.min_area || component.area > args.max_area {
-        return false;
-    }
-    let extent_percent = component_extent_percent(component);
-    if extent_percent < args.min_extent_percent
-        && !component_passes_rescue(component, args, extent_percent)
-    {
-        return false;
-    }
-    if extent_percent > args.max_extent_percent {
-        return false;
-    }
-    let min_side = width.min(height).max(1);
-    let max_side = width.max(height);
-    let aspect_x100 = max_side.saturating_mul(100) / min_side;
-    aspect_x100 >= args.min_aspect_x100 && aspect_x100 <= args.max_aspect_x100
-}
-
-fn component_extent_percent(component: eidos_mask::Component) -> u32 {
-    let bbox_area = component.width().saturating_mul(component.height()).max(1);
-    component.area.saturating_mul(100) / bbox_area
-}
-
-fn component_passes_rescue(
-    component: eidos_mask::Component,
-    args: Args,
-    extent_percent: u32,
-) -> bool {
-    let Some(rescue_min_extent) = args.rescue_min_extent_percent else {
-        return false;
-    };
-    extent_percent >= rescue_min_extent
-        && component.width().min(component.height()) >= args.rescue_min_side
-        && component.area >= args.rescue_min_area
-}
-
-fn component_is_rescue_only(component: eidos_mask::Component, args: Args) -> bool {
-    let extent_percent = component_extent_percent(component);
-    extent_percent < args.min_extent_percent
-        && component_passes_rescue(component, args, extent_percent)
-}
-
 fn mask_to_rgb(
     mask: &MaskFrame,
     width: usize,
@@ -760,10 +552,6 @@ fn mask_to_rgb(
 fn arg_value(args: &[String], name: &str) -> Option<String> {
     args.windows(2)
         .find_map(|pair| (pair[0] == name).then(|| pair[1].clone()))
-}
-
-fn flag_present(args: &[String], name: &str) -> bool {
-    args.iter().any(|arg| arg == name)
 }
 
 fn parse_dictionary(value: &str) -> Result<ArucoDictionaryKind, Box<dyn std::error::Error>> {

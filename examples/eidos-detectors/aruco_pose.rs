@@ -28,6 +28,7 @@ fn main() -> EidosResult<()> {
                 min_points: 4,
                 contour_algorithm:
                     eidos::contour::ContourTraceAlgorithm::SuzukiAbeExternalBorderFollowing,
+                ..detectors::aruco::CandidateQuadFinderConfig::default()
             },
         });
     let detections = detector.apply(&frame)?;

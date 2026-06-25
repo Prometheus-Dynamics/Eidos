@@ -1,55 +1,69 @@
 use super::*;
+
+#[derive(Clone, Copy)]
+pub(crate) struct BenchReportContext<'a> {
+    pub(crate) row: &'a SupportMatrixRow,
+    pub(crate) size: BenchFrameSize,
+    pub(crate) iterations: u64,
+    pub(crate) setup_elapsed_ns: u128,
+    pub(crate) start: Instant,
+    pub(crate) checksum: u64,
+}
+
+impl<'a> BenchReportContext<'a> {
+    pub(crate) fn new(
+        row: &'a SupportMatrixRow,
+        size: BenchFrameSize,
+        iterations: u64,
+        setup_elapsed_ns: u128,
+        start: Instant,
+        checksum: u64,
+    ) -> Self {
+        Self {
+            row,
+            size,
+            iterations,
+            setup_elapsed_ns,
+            start,
+            checksum,
+        }
+    }
+}
+
 pub(crate) fn finish_report(
-    row: &SupportMatrixRow,
-    size: BenchFrameSize,
-    iterations: u64,
-    setup_elapsed_ns: u128,
-    start: Instant,
-    checksum: u64,
+    context: BenchReportContext<'_>,
     metrics: &CvOperationMetrics,
 ) -> Result<BenchReport, EidosError> {
-    finish_report_with_extra_retained(
-        row,
-        size,
-        iterations,
-        setup_elapsed_ns,
-        start,
-        checksum,
-        metrics,
-        0,
-    )
+    finish_report_with_extra_retained(context, metrics, 0)
 }
 
 pub(crate) fn finish_report_with_extra_retained(
-    row: &SupportMatrixRow,
-    size: BenchFrameSize,
-    iterations: u64,
-    setup_elapsed_ns: u128,
-    start: Instant,
-    checksum: u64,
+    context: BenchReportContext<'_>,
     metrics: &CvOperationMetrics,
     extra_retained_buffer_bytes: usize,
 ) -> Result<BenchReport, EidosError> {
-    black_box(checksum);
-    let operation_elapsed_ns = start.elapsed().as_nanos();
+    black_box(context.checksum);
+    let operation_elapsed_ns = context.start.elapsed().as_nanos();
     Ok(BenchReport {
         harness: selected_harness(),
         scenario: crate::BenchScenario::new(
-            row.crate_name,
-            row.operation,
-            format_label(row.input_format),
-            size,
+            context.row.crate_name,
+            context.row.operation,
+            format_label(context.row.input_format),
+            context.size,
             "tight",
             BenchReusePolicy::ReuseOperation,
         )
         .with_input_fixture(current_input_fixture())
-        .with_output_format(format_label(row.output_format)),
+        .with_output_format(format_label(context.row.output_format)),
         hardware: detect_hardware_info(),
         measurement: BenchMeasurement {
-            iterations,
-            setup_elapsed_ns,
+            iterations: context.iterations,
+            setup_elapsed_ns: context.setup_elapsed_ns,
             operation_elapsed_ns,
-            elapsed_ns: setup_elapsed_ns.saturating_add(operation_elapsed_ns),
+            elapsed_ns: context
+                .setup_elapsed_ns
+                .saturating_add(operation_elapsed_ns),
             scratch_high_water_bytes: metrics.counters.scratch_high_water_bytes,
             retained_buffer_bytes: retained_buffer_bytes(metrics)
                 .saturating_add(extra_retained_buffer_bytes),
@@ -60,35 +74,32 @@ pub(crate) fn finish_report_with_extra_retained(
 }
 
 pub(crate) fn finish_report_with_retained_override(
-    row: &SupportMatrixRow,
-    size: BenchFrameSize,
-    iterations: u64,
-    setup_elapsed_ns: u128,
-    start: Instant,
-    checksum: u64,
+    context: BenchReportContext<'_>,
     metrics: &CvOperationMetrics,
     retained_buffer_bytes: usize,
 ) -> Result<BenchReport, EidosError> {
-    black_box(checksum);
-    let operation_elapsed_ns = start.elapsed().as_nanos();
+    black_box(context.checksum);
+    let operation_elapsed_ns = context.start.elapsed().as_nanos();
     Ok(BenchReport {
         harness: selected_harness(),
         scenario: crate::BenchScenario::new(
-            row.crate_name,
-            row.operation,
-            format_label(row.input_format),
-            size,
+            context.row.crate_name,
+            context.row.operation,
+            format_label(context.row.input_format),
+            context.size,
             "tight",
             BenchReusePolicy::ReuseOperation,
         )
         .with_input_fixture(current_input_fixture())
-        .with_output_format(format_label(row.output_format)),
+        .with_output_format(format_label(context.row.output_format)),
         hardware: detect_hardware_info(),
         measurement: BenchMeasurement {
-            iterations,
-            setup_elapsed_ns,
+            iterations: context.iterations,
+            setup_elapsed_ns: context.setup_elapsed_ns,
             operation_elapsed_ns,
-            elapsed_ns: setup_elapsed_ns.saturating_add(operation_elapsed_ns),
+            elapsed_ns: context
+                .setup_elapsed_ns
+                .saturating_add(operation_elapsed_ns),
             scratch_high_water_bytes: metrics.counters.scratch_high_water_bytes,
             retained_buffer_bytes,
         },
@@ -98,56 +109,39 @@ pub(crate) fn finish_report_with_retained_override(
 }
 
 pub(crate) fn finish_report_with_scratch(
-    row: &SupportMatrixRow,
-    size: BenchFrameSize,
-    iterations: u64,
-    setup_elapsed_ns: u128,
-    start: Instant,
-    checksum: u64,
+    context: BenchReportContext<'_>,
     scratch_high_water_bytes: usize,
 ) -> Result<BenchReport, EidosError> {
-    finish_report_with_memory(
-        row,
-        size,
-        iterations,
-        setup_elapsed_ns,
-        start,
-        checksum,
-        scratch_high_water_bytes,
-        0,
-    )
+    finish_report_with_memory(context, scratch_high_water_bytes, 0)
 }
 
 pub(crate) fn finish_report_with_memory(
-    row: &SupportMatrixRow,
-    size: BenchFrameSize,
-    iterations: u64,
-    setup_elapsed_ns: u128,
-    start: Instant,
-    checksum: u64,
+    context: BenchReportContext<'_>,
     scratch_high_water_bytes: usize,
     retained_buffer_bytes: usize,
 ) -> Result<BenchReport, EidosError> {
-    black_box(checksum);
-    let operation_elapsed_ns = start.elapsed().as_nanos();
+    black_box(context.checksum);
+    let operation_elapsed_ns = context.start.elapsed().as_nanos();
     Ok(BenchReport {
         harness: selected_harness(),
         scenario: crate::BenchScenario::new(
-            row.crate_name,
-            row.operation,
-            format_label(row.input_format),
-            size,
+            context.row.crate_name,
+            context.row.operation,
+            format_label(context.row.input_format),
+            context.size,
             "tight",
             BenchReusePolicy::ReuseOperation,
         )
         .with_input_fixture(current_input_fixture())
-        .with_output_format(format_label(row.output_format)),
+        .with_output_format(format_label(context.row.output_format)),
         hardware: detect_hardware_info(),
         measurement: BenchMeasurement {
-            iterations,
-            setup_elapsed_ns,
+            iterations: context.iterations,
+            setup_elapsed_ns: context.setup_elapsed_ns,
             operation_elapsed_ns,
-            elapsed_ns: setup_elapsed_ns.saturating_add(operation_elapsed_ns),
+            elapsed_ns: context
+                .setup_elapsed_ns
+                .saturating_add(operation_elapsed_ns),
             scratch_high_water_bytes,
             retained_buffer_bytes,
         },

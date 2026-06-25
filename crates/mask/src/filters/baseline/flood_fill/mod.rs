@@ -1,8 +1,24 @@
 pub(crate) use super::*;
+mod output;
+pub(crate) use output::*;
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct FloodFillRunStats {
     pub(crate) filled_pixels: u32,
     pub(crate) queue_high_water: usize,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct LumaFloodMatch {
+    seed_value: u8,
+    tolerance: u8,
+}
+
+impl LumaFloodMatch {
+    #[inline(always)]
+    fn matches(self, row: eidos_frame::LumaRow<'_>, x: usize) -> bool {
+        luma_row_value(row, x).abs_diff(self.seed_value) <= self.tolerance
+    }
 }
 
 impl From<FloodFillRunStats> for FloodFillDiagnostics {
@@ -220,20 +236,16 @@ pub(crate) fn tolerance_luma_flood_fill(
         });
     }
     let seed_value = rows.row(seed_y)?.value(seed_x)?;
+    let matcher = LumaFloodMatch {
+        seed_value,
+        tolerance: config.tolerance,
+    };
     if matches!(
         config.output,
         FloodFillOutputMode::Mask | FloodFillOutputMode::Fill { value: 1..=u8::MAX }
     ) {
         return tolerance_luma_flood_fill_mask(
-            rows,
-            dst,
-            width,
-            height,
-            seed_x,
-            seed_y,
-            seed_value,
-            config.tolerance,
-            scratch,
+            rows, dst, width, height, seed_x, seed_y, matcher, scratch,
         );
     }
     let pixels = width.saturating_mul(height);
@@ -247,28 +259,11 @@ pub(crate) fn tolerance_luma_flood_fill(
     visited.fill(0);
     let stride = row_stride(width);
     let mut filled = 0u32;
-    if enqueue_matching_luma_bitset(
-        rows,
-        width,
-        visited,
-        stride,
-        queue,
-        seed_x,
-        seed_y,
-        seed_value,
-        config.tolerance,
-    )? {
+    if enqueue_matching_luma_bitset(rows, width, visited, stride, queue, seed_x, seed_y, matcher)? {
         filled = 1;
     }
     filled = filled.saturating_add(flood_luma_region_to_bitset(
-        rows,
-        width,
-        height,
-        visited,
-        stride,
-        queue,
-        seed_value,
-        config.tolerance,
+        rows, width, height, visited, stride, queue, matcher,
     )?);
     write_flood_output_from_luma_bitset(rows, dst, width, visited, stride, config.output)?;
     Ok(FloodFillRunStats {
@@ -321,8 +316,7 @@ pub(crate) fn tolerance_luma_flood_fill_mask(
     height: usize,
     seed_x: usize,
     seed_y: usize,
-    seed_value: u8,
-    tolerance: u8,
+    matcher: LumaFloodMatch,
     scratch: &mut Scratch,
 ) -> EidosResult<FloodFillRunStats> {
     let pixels = width.saturating_mul(height);
@@ -342,183 +336,25 @@ pub(crate) fn tolerance_luma_flood_fill_mask(
     let dst_data = plane.data();
     let mut filled = 0u32;
     if enqueue_matching_luma_output(
-        rows, width, dst_data, dst_stride, queue, seed_x, seed_y, seed_value, tolerance,
+        rows,
+        width,
+        dst_data,
+        dst_stride,
+        queue,
+        seed_x,
+        seed_y,
+        matcher.seed_value,
+        matcher.tolerance,
     )? {
         filled = 1;
     }
     filled = filled.saturating_add(flood_luma_region_to_output(
-        rows, width, height, dst_data, dst_stride, queue, seed_value, tolerance,
+        rows, width, height, dst_data, dst_stride, queue, matcher,
     )?);
     Ok(FloodFillRunStats {
         filled_pixels: filled,
         queue_high_water: queue.len(),
     })
-}
-
-pub(crate) fn flood_mask_region_to_output(
-    rows: eidos_core::VisibleRows<'_>,
-    width: usize,
-    height: usize,
-    dst_data: &mut [u8],
-    dst_stride: usize,
-    queue: &mut Vec<u32>,
-    target_on: bool,
-) -> EidosResult<u32> {
-    let mut filled = 0u32;
-    let mut head = 0usize;
-    while head < queue.len() {
-        let index = queue[head] as usize;
-        head += 1;
-        let mut left = index % width;
-        let mut right = left;
-        let y = index / width;
-
-        {
-            let src_row = rows.row(y).ok_or(EidosError::InvalidFrameDescriptor {
-                reason: "flood fill row is outside mask data",
-            })?;
-            let src_data = src_row.data();
-            let dst_row_start = y * dst_stride;
-            let dst_row = &mut dst_data[dst_row_start..dst_row_start + dst_stride];
-
-            while left > 0 {
-                let next = left - 1;
-                if output_marked_row(dst_row, next) {
-                    left = next;
-                } else if mark_matching_mask_output_row(src_data, dst_row, next, target_on) {
-                    filled = filled.saturating_add(1);
-                    left = next;
-                } else {
-                    break;
-                }
-            }
-
-            while right + 1 < width {
-                let next = right + 1;
-                if output_marked_row(dst_row, next) {
-                    right = next;
-                } else if mark_matching_mask_output_row(src_data, dst_row, next, target_on) {
-                    filled = filled.saturating_add(1);
-                    right = next;
-                } else {
-                    break;
-                }
-            }
-        }
-
-        if y > 0 {
-            filled = filled.saturating_add(enqueue_mask_neighbor_runs(
-                rows,
-                width,
-                dst_data,
-                dst_stride,
-                queue,
-                y - 1,
-                left,
-                right,
-                target_on,
-            )?);
-        }
-        if y + 1 < height {
-            filled = filled.saturating_add(enqueue_mask_neighbor_runs(
-                rows,
-                width,
-                dst_data,
-                dst_stride,
-                queue,
-                y + 1,
-                left,
-                right,
-                target_on,
-            )?);
-        }
-    }
-    Ok(filled)
-}
-
-pub(crate) fn flood_luma_region_to_output(
-    rows: eidos_frame::LumaRows<'_>,
-    width: usize,
-    height: usize,
-    dst_data: &mut [u8],
-    dst_stride: usize,
-    queue: &mut Vec<u32>,
-    seed_value: u8,
-    tolerance: u8,
-) -> EidosResult<u32> {
-    let mut filled = 0u32;
-    let mut head = 0usize;
-    while head < queue.len() {
-        let index = queue[head] as usize;
-        head += 1;
-        let mut left = index % width;
-        let mut right = left;
-        let y = index / width;
-
-        {
-            let src_row = rows.row(y)?;
-            let dst_row_start = y * dst_stride;
-            let dst_row = &mut dst_data[dst_row_start..dst_row_start + dst_stride];
-
-            while left > 0 {
-                let next = left - 1;
-                if output_marked_row(dst_row, next) {
-                    left = next;
-                } else if mark_matching_luma_output_row(
-                    src_row, dst_row, next, seed_value, tolerance,
-                ) {
-                    filled = filled.saturating_add(1);
-                    left = next;
-                } else {
-                    break;
-                }
-            }
-
-            while right + 1 < width {
-                let next = right + 1;
-                if output_marked_row(dst_row, next) {
-                    right = next;
-                } else if mark_matching_luma_output_row(
-                    src_row, dst_row, next, seed_value, tolerance,
-                ) {
-                    filled = filled.saturating_add(1);
-                    right = next;
-                } else {
-                    break;
-                }
-            }
-        }
-
-        if y > 0 {
-            filled = filled.saturating_add(enqueue_luma_neighbor_runs(
-                rows,
-                width,
-                dst_data,
-                dst_stride,
-                queue,
-                y - 1,
-                left,
-                right,
-                seed_value,
-                tolerance,
-            )?);
-        }
-        if y + 1 < height {
-            filled = filled.saturating_add(enqueue_luma_neighbor_runs(
-                rows,
-                width,
-                dst_data,
-                dst_stride,
-                queue,
-                y + 1,
-                left,
-                right,
-                seed_value,
-                tolerance,
-            )?);
-        }
-    }
-    Ok(filled)
 }
 
 pub(crate) fn flood_mask_region_to_bitset(
@@ -621,8 +457,7 @@ pub(crate) fn flood_luma_region_to_bitset(
     visited: &mut [u8],
     bitset_stride: usize,
     queue: &mut Vec<u32>,
-    seed_value: u8,
-    tolerance: u8,
+    matcher: LumaFloodMatch,
 ) -> EidosResult<u32> {
     let mut filled = 0u32;
     let mut head = 0usize;
@@ -646,8 +481,7 @@ pub(crate) fn flood_luma_region_to_bitset(
                     bitset_stride,
                     next,
                     y,
-                    seed_value,
-                    tolerance,
+                    matcher,
                 ) {
                     filled = filled.saturating_add(1);
                     left = next;
@@ -666,8 +500,7 @@ pub(crate) fn flood_luma_region_to_bitset(
                     bitset_stride,
                     next,
                     y,
-                    seed_value,
-                    tolerance,
+                    matcher,
                 ) {
                     filled = filled.saturating_add(1);
                     right = next;
@@ -687,8 +520,7 @@ pub(crate) fn flood_luma_region_to_bitset(
                 y - 1,
                 left,
                 right,
-                seed_value,
-                tolerance,
+                matcher,
             )?);
         }
         if y + 1 < height {
@@ -701,93 +533,11 @@ pub(crate) fn flood_luma_region_to_bitset(
                 y + 1,
                 left,
                 right,
-                seed_value,
-                tolerance,
+                matcher,
             )?);
         }
     }
     Ok(filled)
-}
-
-pub(crate) fn write_flood_output_from_mask_bitset(
-    src: eidos_core::VisibleRows<'_>,
-    dst: &mut MaskFrame,
-    width: usize,
-    visited: &[u8],
-    bitset_stride: usize,
-    mode: FloodFillOutputMode,
-) -> EidosResult<()> {
-    if matches!(mode, FloodFillOutputMode::Fill { value: 0 }) {
-        return zero_mask(dst);
-    }
-    let mut rows = dst.as_frame_mut().visible_rows_mut(0)?;
-    rows.for_each_row_mut(|y, mut row| {
-        for x in 0..width {
-            row.data()[x] = if !row_get(visited, bitset_stride, x, y) {
-                0
-            } else {
-                match mode {
-                    FloodFillOutputMode::Copy => {
-                        src.row(y).map(|src_row| src_row.data()[x]).unwrap_or(0)
-                    }
-                    FloodFillOutputMode::Mask => 255,
-                    FloodFillOutputMode::Fill { value } => {
-                        if value == 0 {
-                            0
-                        } else {
-                            255
-                        }
-                    }
-                }
-            };
-        }
-    });
-    Ok(())
-}
-
-pub(crate) fn write_flood_output_from_luma_bitset(
-    src: eidos_frame::LumaRows<'_>,
-    dst: &mut MaskFrame,
-    width: usize,
-    visited: &[u8],
-    bitset_stride: usize,
-    mode: FloodFillOutputMode,
-) -> EidosResult<()> {
-    if matches!(mode, FloodFillOutputMode::Fill { value: 0 }) {
-        return zero_mask(dst);
-    }
-    let mut rows = dst.as_frame_mut().visible_rows_mut(0)?;
-    let mut result = Ok(());
-    rows.for_each_row_mut(|y, mut row| {
-        if result.is_err() {
-            return;
-        }
-        let src_row = match src.row(y) {
-            Ok(row) => row,
-            Err(err) => {
-                result = Err(err);
-                return;
-            }
-        };
-        for x in 0..width {
-            row.data()[x] = if !row_get(visited, bitset_stride, x, y) {
-                0
-            } else {
-                match mode {
-                    FloodFillOutputMode::Copy => src_row.value(x).unwrap_or(0),
-                    FloodFillOutputMode::Mask => 255,
-                    FloodFillOutputMode::Fill { value } => {
-                        if value == 0 {
-                            0
-                        } else {
-                            255
-                        }
-                    }
-                }
-            };
-        }
-    });
-    result
 }
 
 #[inline(always)]
@@ -823,14 +573,13 @@ fn enqueue_matching_luma_bitset(
     queue: &mut Vec<u32>,
     x: usize,
     y: usize,
-    seed_value: u8,
-    tolerance: u8,
+    matcher: LumaFloodMatch,
 ) -> EidosResult<bool> {
     if row_get(visited, bitset_stride, x, y) {
         return Ok(false);
     }
     let row = rows.row(y)?;
-    if mark_matching_luma_bitset_row(row, visited, bitset_stride, x, y, seed_value, tolerance) {
+    if mark_matching_luma_bitset_row(row, visited, bitset_stride, x, y, matcher) {
         queue.push((y * width + x) as u32);
         return Ok(true);
     }
@@ -887,14 +636,13 @@ fn enqueue_luma_neighbor_runs_bitset(
     y: usize,
     left: usize,
     right: usize,
-    seed_value: u8,
-    tolerance: u8,
+    matcher: LumaFloodMatch,
 ) -> EidosResult<u32> {
     let mut filled = 0u32;
     let mut x = left;
     let row = rows.row(y)?;
     while x <= right {
-        if mark_matching_luma_bitset_row(row, visited, bitset_stride, x, y, seed_value, tolerance) {
+        if mark_matching_luma_bitset_row(row, visited, bitset_stride, x, y, matcher) {
             queue.push((y * width + x) as u32);
             filled = filled.saturating_add(1);
             x += 1;
@@ -903,15 +651,7 @@ fn enqueue_luma_neighbor_runs_bitset(
                     x += 1;
                     continue;
                 }
-                if !mark_matching_luma_bitset_row(
-                    row,
-                    visited,
-                    bitset_stride,
-                    x,
-                    y,
-                    seed_value,
-                    tolerance,
-                ) {
+                if !mark_matching_luma_bitset_row(row, visited, bitset_stride, x, y, matcher) {
                     break;
                 }
                 filled = filled.saturating_add(1);
@@ -950,13 +690,12 @@ fn mark_matching_luma_bitset_row(
     bitset_stride: usize,
     x: usize,
     y: usize,
-    seed_value: u8,
-    tolerance: u8,
+    matcher: LumaFloodMatch,
 ) -> bool {
     if row_get(visited, bitset_stride, x, y) {
         return false;
     }
-    if luma_row_value(row, x).abs_diff(seed_value) <= tolerance {
+    if matcher.matches(row, x) {
         row_set(visited, bitset_stride, x, y);
         return true;
     }

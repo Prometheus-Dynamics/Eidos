@@ -8,6 +8,51 @@ homepage.workspace = true
 rust-version.workspace = true
 description = "Benchmark harnesses and shared benchmark helpers for Eidos."
 publish = false
+autobins = false
+
+[[bin]]
+name = "approx_quality"
+path = "src/bin/approx_quality.rs"
+
+[[bin]]
+name = "aruco_stage_report_compare"
+path = "src/bin/aruco_stage_report_compare.rs"
+
+[[bin]]
+name = "contour_dump_compare"
+path = "src/bin/contour_dump_compare.rs"
+
+[[bin]]
+name = "debug_apriltag36h11_decode_quads"
+path = "src/bin/debug_apriltag36h11_decode_quads.rs"
+
+[[bin]]
+name = "debug_apriltag36h11_eidos_stages"
+path = "src/bin/debug_apriltag36h11_eidos_stages.rs"
+
+[[bin]]
+name = "debug_aruco_frame_failures"
+path = "src/bin/debug_aruco_frame_failures.rs"
+
+[[bin]]
+name = "decode_opencv_quads_from_csv"
+path = "src/bin/decode_opencv_quads_from_csv.rs"
+
+[[bin]]
+name = "detector_manager"
+path = "src/bin/detector_manager.rs"
+
+[[bin]]
+name = "eidos_contour_dump"
+path = "src/bin/eidos_contour_dump.rs"
+
+[[bin]]
+name = "mask_dump_compare"
+path = "src/bin/mask_dump_compare.rs"
+
+[[bin]]
+name = "operation_chains"
+path = "src/bin/operation_chains.rs"
 
 [[bin]]
 name = "styx_aruco16h5_realtime"
@@ -15,8 +60,42 @@ path = "src/bin/styx_aruco16h5_realtime.rs"
 required-features = ["styx-realtime"]
 
 [[bin]]
-name = "detector_manager"
-path = "src/bin/detector_manager.rs"
+name = "support_matrix"
+path = "src/bin/support_matrix.rs"
+
+[[bin]]
+name = "video_aruco_component_prefilter"
+path = "src/bin/video_aruco_component_prefilter.rs"
+required-features = ["experimental-video-prefilter"]
+
+[[bin]]
+name = "video_aruco_component_prefilter_overlay"
+path = "src/bin/video_aruco_component_prefilter_overlay.rs"
+required-features = ["experimental-video-prefilter"]
+
+[[bin]]
+name = "video_aruco_component_prefilter_visualize"
+path = "src/bin/video_aruco_component_prefilter_visualize.rs"
+
+[[bin]]
+name = "video_aruco_pyramid_pipeline"
+path = "src/bin/video_aruco_pyramid_pipeline.rs"
+
+[[bin]]
+name = "video_aruco_stage_breakdown"
+path = "src/bin/video_aruco_stage_breakdown.rs"
+
+[[bin]]
+name = "video_contour_real_masks"
+path = "src/bin/video_contour_real_masks.rs"
+
+[[bin]]
+name = "video_detector_pipeline"
+path = "src/bin/video_detector_pipeline.rs"
+
+[[bin]]
+name = "video_pipeline_compare"
+path = "src/bin/video_pipeline_compare.rs"
 
 [dependencies]
 eidos-core.workspace = true
@@ -28,6 +107,7 @@ eidos-contour = { workspace = true, features = ["metrics"] }
 eidos-detectors.workspace = true
 eidos-draw.workspace = true
 eidos-filter = { workspace = true, features = ["metrics"] }
+eidos-fastedge-env.workspace = true
 eidos-geometry = { workspace = true, features = ["metrics"] }
 eidos-mask = { workspace = true, features = ["metrics"] }
 eidos-motion = { workspace = true, features = ["metrics"] }
@@ -35,11 +115,12 @@ eidos-sampling.workspace = true
 eidos-scratch.workspace = true
 eidos-temporal.workspace = true
 eidos-test-fixtures.workspace = true
-rayon = { version = "1.11.0", optional = true }
+rayon = { workspace = true, optional = true }
 styx = { workspace = true, features = ["v4l2", "preview-window", "codec-jpeg-decoder"], optional = true }
 
 [features]
 default = []
+experimental-video-prefilter = ["rayon"]
 styx-realtime = ["dep:styx", "rayon"]
 rayon = [
     "eidos-color/rayon",
@@ -92,5 +173,15 @@ ccl-root-hit-diagnostics = ["eidos-mask/ccl-root-hit-diagnostics"]
 ccl-run-counters = ["eidos-mask/ccl-run-counters"]
 threshold-substage-timing = ["eidos-mask/threshold-substage-timing"]
 
-[lints]
-workspace = true
+[lints.rust]
+unsafe_code = "forbid"
+unsafe_op_in_unsafe_fn = "deny"
+unused_attributes = "deny"
+unused_lifetimes = "deny"
+
+[lints.clippy]
+dbg_macro = "deny"
+print_stderr = "allow"
+print_stdout = "allow"
+todo = "deny"
+unimplemented = "deny"

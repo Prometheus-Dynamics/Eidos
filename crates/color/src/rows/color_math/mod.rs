@@ -164,7 +164,7 @@ pub fn rgb8_to_lab(rgb: Rgb8) -> LabF32 {
 }
 
 pub(super) fn rgb_to_encoded_lab_fixed_tables() -> (
-    &'static Box<[i32; UNIT_LOOKUP_LEN]>,
+    &'static [i32; UNIT_LOOKUP_LEN],
     &'static RgbToXyzUnitIndexTables,
     &'static EncodedLabChannelTables,
 ) {
@@ -255,7 +255,7 @@ fn encoded_hue_ratio(diff: i16, delta: u8, sector: usize) -> u8 {
     encoded_hue_ratio_table()[((sector * 511 + (diff + 255) as usize) * 256) + delta as usize]
 }
 
-fn encoded_hue_ratio_table() -> &'static Box<[u8; 3 * 511 * 256]> {
+fn encoded_hue_ratio_table() -> &'static [u8; 3 * 511 * 256] {
     static TABLE: OnceLock<Box<[u8; 3 * 511 * 256]>> = OnceLock::new();
     TABLE.get_or_init(|| {
         let mut table = Box::new([0; 3 * 511 * 256]);
@@ -275,7 +275,7 @@ fn encoded_hue_ratio_table() -> &'static Box<[u8; 3 * 511 * 256]> {
     })
 }
 
-fn encoded_saturation_table() -> &'static Box<[u8; 256 * 256]> {
+fn encoded_saturation_table() -> &'static [u8; 256 * 256] {
     static TABLE: OnceLock<Box<[u8; 256 * 256]>> = OnceLock::new();
     TABLE.get_or_init(|| {
         let mut table = Box::new([0; 256 * 256]);
@@ -296,7 +296,7 @@ struct EncodedHsvValue {
     m: u8,
 }
 
-fn encoded_hsv_value_tables() -> &'static Box<[EncodedHsvValue; 256 * 256]> {
+fn encoded_hsv_value_tables() -> &'static [EncodedHsvValue; 256 * 256] {
     static TABLE: OnceLock<Box<[EncodedHsvValue; 256 * 256]>> = OnceLock::new();
     TABLE.get_or_init(|| {
         let mut table = Box::new(
@@ -395,8 +395,7 @@ pub(super) fn rgb_to_xyz_tables() -> &'static RgbToXyzTables {
             z_g: [0.0; 256],
             z_b: [0.0; 256],
         };
-        for value in 0..256 {
-            let linear = srgb[value];
+        for (value, &linear) in srgb.iter().enumerate().take(256) {
             tables.x_r[value] = 0.412_456_4 * linear / 0.950_47;
             tables.x_g[value] = 0.357_576_1 * linear / 0.950_47;
             tables.x_b[value] = 0.180_437_5 * linear / 0.950_47;
@@ -605,7 +604,7 @@ fn round_fixed_to_u8(numerator: i64, extra_denominator: i64) -> u8 {
     rounded.clamp(0, 255) as u8
 }
 
-pub(super) fn lab_f_fixed_table() -> &'static Box<[i32; UNIT_LOOKUP_LEN]> {
+pub(super) fn lab_f_fixed_table() -> &'static [i32; UNIT_LOOKUP_LEN] {
     static TABLE: OnceLock<Box<[i32; UNIT_LOOKUP_LEN]>> = OnceLock::new();
     TABLE.get_or_init(|| {
         let mut table = Box::new([0; UNIT_LOOKUP_LEN]);
@@ -617,7 +616,7 @@ pub(super) fn lab_f_fixed_table() -> &'static Box<[i32; UNIT_LOOKUP_LEN]> {
     })
 }
 
-pub(super) fn linear_to_srgb_unit_table() -> &'static Box<[u8; UNIT_LOOKUP_LEN]> {
+pub(super) fn linear_to_srgb_unit_table() -> &'static [u8; UNIT_LOOKUP_LEN] {
     static TABLE: OnceLock<Box<[u8; UNIT_LOOKUP_LEN]>> = OnceLock::new();
     TABLE.get_or_init(|| {
         let mut table = Box::new([0; UNIT_LOOKUP_LEN]);

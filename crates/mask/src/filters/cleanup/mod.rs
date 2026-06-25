@@ -36,7 +36,7 @@ impl RemoveSmallHoles {
         Self {
             config,
             scratch: Scratch::new(),
-            border_state: BorderClearState::default(),
+            border_state: BorderClearState,
             background: None,
             components: ConnectedComponents::new(),
             selected_labels: Vec::new(),

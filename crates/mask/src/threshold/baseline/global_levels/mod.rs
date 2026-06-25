@@ -69,8 +69,8 @@ pub(crate) fn triangle_level(histogram: &[u32; 256]) -> u8 {
     let end = left.max(right);
     let mut best = peak;
     let mut best_distance = -1.0;
-    for x in start..=end {
-        let y = histogram[x] as f64;
+    for (x, &bucket) in histogram.iter().enumerate().take(end + 1).skip(start) {
+        let y = bucket as f64;
         let distance = (dy * x as f64 - dx * y + x1 * y0 - y1 * x0).abs() / denom;
         if distance > best_distance {
             best_distance = distance;

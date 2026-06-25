@@ -8,6 +8,15 @@ pub(crate) use eidos_core::{
 };
 pub(crate) use eidos_frame::{validate_no_alias_if_required, validate_readable, validate_writable};
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct ResizeMetricsInput {
+    src_width: usize,
+    src_height: usize,
+    dst_width: usize,
+    dst_height: usize,
+    bytes_per_pixel: usize,
+}
+
 impl NearestResizer {
     pub fn new() -> Self {
         Self {
@@ -58,6 +67,13 @@ impl NearestResizer {
                 reason: "resize source and destination dimensions must be non-zero",
             });
         }
+        let metrics_input = ResizeMetricsInput {
+            src_width,
+            src_height,
+            dst_width,
+            dst_height,
+            bytes_per_pixel: bpp,
+        };
         self.metrics.select_path(kernel.path_kind);
         let src_rows = args.src.visible_rows(0)?;
         let mut dst_rows = args.dst.visible_rows_mut(0)?;
@@ -73,9 +89,7 @@ impl NearestResizer {
             );
             let result =
                 resize_linear(src_rows, &mut dst_rows, &self.linear_x, &self.linear_y, bpp);
-            self.finish_resize_metrics(
-                timer, result, src_width, src_height, dst_width, dst_height, bpp,
-            )
+            self.finish_resize_metrics(timer, result, metrics_input)
         } else if args.interpolation == Interpolation::Area {
             if let Some(result) = resize_area_half_fast(
                 &src_rows,
@@ -88,9 +102,7 @@ impl NearestResizer {
             ) {
                 let (result, backend) = result;
                 self.metrics.select_backend(backend);
-                return self.finish_resize_metrics(
-                    timer, result, src_width, src_height, dst_width, dst_height, bpp,
-                );
+                return self.finish_resize_metrics(timer, result, metrics_input);
             }
             let result = resize_area_downscale(
                 src_rows,
@@ -100,9 +112,7 @@ impl NearestResizer {
                 dst_width,
                 bpp,
             );
-            self.finish_resize_metrics(
-                timer, result, src_width, src_height, dst_width, dst_height, bpp,
-            )
+            self.finish_resize_metrics(timer, result, metrics_input)
         } else {
             if args.interpolation != Interpolation::Nearest {
                 return Err(EidosError::IncompatibleFrames {
@@ -120,9 +130,7 @@ impl NearestResizer {
             ) {
                 let (result, backend) = result;
                 self.metrics.select_backend(backend);
-                return self.finish_resize_metrics(
-                    timer, result, src_width, src_height, dst_width, dst_height, bpp,
-                );
+                return self.finish_resize_metrics(timer, result, metrics_input);
             }
             self.metrics.select_backend(CvBackendKind::Scalar);
             let mut result = Ok(());
@@ -147,9 +155,7 @@ impl NearestResizer {
                     }
                 }
             });
-            self.finish_resize_metrics(
-                timer, result, src_width, src_height, dst_width, dst_height, bpp,
-            )
+            self.finish_resize_metrics(timer, result, metrics_input)
         }
     }
 
@@ -194,6 +200,13 @@ impl NearestResizer {
                 reason: "resize destination dimensions must be non-zero",
             });
         }
+        let metrics_input = ResizeMetricsInput {
+            src_width: args.src_roi.width as usize,
+            src_height: args.src_roi.height as usize,
+            dst_width,
+            dst_height,
+            bytes_per_pixel: bpp,
+        };
         self.metrics.select_path(kernel.path_kind);
         let src_rows = args.src.visible_rows(0)?;
         let mut dst_rows = args.dst.visible_rows_mut(0)?;
@@ -220,35 +233,23 @@ impl NearestResizer {
                 })
             }
         };
-        self.finish_resize_metrics(
-            timer,
-            result,
-            args.src_roi.width as usize,
-            args.src_roi.height as usize,
-            dst_width,
-            dst_height,
-            bpp,
-        )
+        self.finish_resize_metrics(timer, result, metrics_input)
     }
 
     fn finish_resize_metrics(
         &mut self,
         timer: eidos_core::CvTimer,
         result: EidosResult<()>,
-        src_width: usize,
-        src_height: usize,
-        dst_width: usize,
-        dst_height: usize,
-        bytes_per_pixel: usize,
+        input: ResizeMetricsInput,
     ) -> EidosResult<()> {
         if result.is_ok() {
-            let input_pixels = src_width.saturating_mul(src_height);
-            let output_pixels = dst_width.saturating_mul(dst_height);
+            let input_pixels = input.src_width.saturating_mul(input.src_height);
+            let output_pixels = input.dst_width.saturating_mul(input.dst_height);
             self.metrics
                 .record_pixels(input_pixels as u64, output_pixels as u64);
             self.metrics.record_io_bytes(
-                input_pixels.saturating_mul(bytes_per_pixel) as u64,
-                output_pixels.saturating_mul(bytes_per_pixel) as u64,
+                input_pixels.saturating_mul(input.bytes_per_pixel) as u64,
+                output_pixels.saturating_mul(input.bytes_per_pixel) as u64,
             );
         }
         self.metrics.finish(timer);

@@ -539,9 +539,9 @@ pub(crate) fn mark_labeled_neighbor_row_u8(
     parent: &mut Option<usize>,
     parent_label: &mut u8,
 ) {
-    let label_row = &labels[row_base..row_base + right + 1];
-    for x in left..=right {
-        let label = label_row[x];
+    let label_row = &labels[row_base + left..row_base + right + 1];
+    for (offset, &label) in label_row.iter().enumerate() {
+        let x = left + offset;
         if label == 0 || label == BACKGROUND_VISITED_LABEL_U8 as u8 {
             continue;
         }

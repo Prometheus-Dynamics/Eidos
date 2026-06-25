@@ -60,8 +60,8 @@ impl IntegralMeanStddevNormalize {
             let row = integral_normalize_row(data, stride, y, "source")?;
             let mut row_sum = 0u32;
             let mut row_squared_sum = 0u64;
-            for x in 0..width {
-                let value = u32::from(row[x]);
+            for (x, &sample) in row.iter().enumerate().take(width) {
+                let value = u32::from(sample);
                 row_sum = row_sum.saturating_add(value);
                 row_squared_sum =
                     row_squared_sum.saturating_add(u64::from(value.saturating_mul(value)));
@@ -81,7 +81,7 @@ impl IntegralMeanStddevNormalize {
             let y0 = y.saturating_sub(radius);
             let y1 = y.saturating_add(radius).saturating_add(1).min(height);
             let row = integral_normalize_row_mut(data, stride, y, "destination")?;
-            for x in 0..width {
+            for (x, pixel) in row.iter_mut().enumerate().take(width) {
                 let x0 = x.saturating_sub(radius);
                 let x1 = x.saturating_add(radius).saturating_add(1).min(width);
                 let sum = integral_sum(&self.integral, integral_stride, x0, y0, x1, y1);
@@ -91,8 +91,8 @@ impl IntegralMeanStddevNormalize {
                 let mean = sum as f32 / count;
                 let variance = (squared_sum as f32 / count - mean * mean).max(0.0);
                 let stddev = variance.sqrt().max(min_stddev);
-                let normalized = ((row[x] as f32 - mean) * (target_stddev / stddev)) + target_mean;
-                row[x] = normalized.round().clamp(0.0, 255.0) as u8;
+                let normalized = ((*pixel as f32 - mean) * (target_stddev / stddev)) + target_mean;
+                *pixel = normalized.round().clamp(0.0, 255.0) as u8;
             }
         }
         Ok(())
