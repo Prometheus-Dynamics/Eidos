@@ -33,6 +33,7 @@ Common options:
   --threads N           Set RAYON_NUM_THREADS. Default: 2.
   --sheet               Save detections_sheet.png for each case.
   --overlays            Save per-frame detection overlays.
+  --mask-images         Save black/white CC-run mask images.
   --trace-profile       Save per-ROI compact trace profile CSVs.
   --candidate-features  Save candidate quad feature CSV for gate analysis.
   --cell-features       Save per-frame 8x8 cell feature CSV for gate analysis.
@@ -125,6 +126,10 @@ while [[ $# -gt 0 ]]; do
       ;;
     --overlays|--write-overlays)
       args+=(--write-overlays)
+      shift
+      ;;
+    --mask-images|--write-mask-images)
+      args+=(--write-mask-images)
       shift
       ;;
     --trace-profile)

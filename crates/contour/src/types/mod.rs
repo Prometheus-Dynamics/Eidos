@@ -1346,19 +1346,19 @@ pub trait ActiveHullRootedRunSpanEntry: Copy {
 
 impl ActiveHullRootedRunSpanEntry for eidos_mask::TraceComponentRunRootScanSpan {
     fn root(self) -> usize {
-        self.root
+        self.root()
     }
 
     fn y(self) -> usize {
-        self.y
+        self.y()
     }
 
     fn x0(self) -> usize {
-        self.x0
+        self.x0()
     }
 
     fn x1(self) -> usize {
-        self.x1
+        self.x1()
     }
 
     fn include_hull(self) -> bool {
@@ -7520,15 +7520,15 @@ impl HullRunSpanEntry for eidos_mask::BinaryRun {
 
 impl HullRunSpanEntry for eidos_mask::ComponentRunRecord {
     fn y(self) -> usize {
-        self.y
+        self.y as usize
     }
 
     fn x0(self) -> usize {
-        self.x0
+        self.x0 as usize
     }
 
     fn x1(self) -> usize {
-        self.x1
+        self.x1 as usize
     }
 }
 

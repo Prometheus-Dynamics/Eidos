@@ -1,15 +1,16 @@
+use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 use crate::runtime_env::{
-    direct_emit_frontend_rois, fast_false_positive_gate_runtime_config, live_extra_sample_mode,
-    live_fastedge_runtime_config, live_hull_dp_sampling_config, live_quad_finder_config,
-    live_trace_component_roi_config, outer_border_gate_interior_margin,
+    RoiFrontendMode, direct_emit_frontend_rois, fast_false_positive_gate_runtime_config,
+    live_extra_sample_mode, live_fastedge_runtime_config, live_hull_dp_sampling_config,
+    live_quad_finder_config, live_trace_component_roi_config, outer_border_gate_interior_margin,
     same_id_evidence_alternate_config, same_id_geometry_alternate_config,
     trace_current_labeled_config,
 };
 use crate::{
-    ArucoDictionaryKind, ArucoQuad, BitGridSampleMode, BitGridSamplerConfig, CandidateQuadFinder,
-    DecodeQuadsArgs, LatticeExtrapolatedQuadConfig, QuadDetectionDecoder,
+    ArucoDictionaryKind, ArucoQuad, ArucoQuads, BitGridSampleMode, BitGridSamplerConfig,
+    CandidateQuadFinder, DecodeQuadsArgs, LatticeExtrapolatedQuadConfig, QuadDetectionDecoder,
     QuadDetectionDecoderConfig, append_lattice_extrapolated_detection_quads,
     build_dictionary_key_bits16, build_dictionary_min_hamming16,
     compact_run_materialize::{
@@ -21,9 +22,9 @@ use crate::{
     detection_runtime::{
         decode_quads_into_union, decode_quads_primary_into_union,
         dedup_cross_id_overlaps_by_grid_evidence, dedup_roi_quads_before_decode,
-        filter_detections_by_fast_false_positive_gate, filter_detections_by_outer_border_gate,
-        filter_trace_rois_by_skip, mark_trace_rois_for_detection_quads,
-        replace_detections_with_same_id_evidence_alternates,
+        filter_corrected_detections_touching_frame, filter_detections_by_fast_false_positive_gate,
+        filter_detections_by_outer_border_gate, filter_trace_rois_by_skip,
+        mark_trace_rois_for_detection_quads, replace_detections_with_same_id_evidence_alternates,
         replace_detections_with_same_id_geometry_alternates,
     },
     dictionary,
@@ -31,20 +32,25 @@ use crate::{
         cleanup_final_detection_geometry_after_corner_refine_with_config_and_scratch,
         dedup_detections_after_decode, postprocess_detection_corners_if_enabled,
     },
+    grid_corner_refine::{points_to_quad, refine_quad_side_offsets_from_gray},
+    predecode_quad_grid_pregate_passes,
     predecode_variants::{
         build_predecode_quad_variants_with_frame_pregate,
         build_predecode_quad_variants_with_scratch, filter_predecode_quads_by_grid_pregate,
+        push_unique_quad_variant,
     },
     trace_roi_rank_decode::{
         prepare_predecode_variant_source_quads, prepare_supplemental_variant_source_quads,
     },
 };
 use eidos_core::{ColorSpace, FourCc, FrameLease, MaskFrame, MediaFormat, Resolution};
+use eidos_geometry::{PointI, min_area_rect_for_points_f32, point_quad_i_from_bounds};
 use eidos_mask::{
     CompactRunImage, ComponentGateMode, ConnectedComponents, ConnectedComponentsAlgorithm,
     TraceMaskMode,
 };
 
+use super::labeled_rowrun_bands::prebuild_current_labeled_run_geometry;
 use super::mask_cached_grids::{
     emit_fastedge_mask_cc_runs_from_cached_grids_for_mode_scoped,
     run_initial_mask_counts_for_pipeline,
@@ -53,8 +59,8 @@ use super::roi_frontend_env::run_roi_frontend_from_counts;
 use super::roi_frontend_env::{Frame, RoiBox, Scratch};
 use crate::filter_variant_quads_not_near_detections_with_scratch;
 use crate::live_fastedge_runtime::{
-    LiveFastedgeComponents, LiveFastedgeDetector, LiveFastedgeOutput, LiveFastedgeRuntimeConfig,
-    LiveFastedgeTiming, PredecodeVariantSource,
+    LiveFastedgeComponents, LiveFastedgeDetector, LiveFastedgeExternalCcRuns, LiveFastedgeOutput,
+    LiveFastedgeRuntimeConfig, LiveFastedgeTiming, PredecodeVariantSource,
     append_component_boundary_extrema_quad_source_if_enabled,
     append_component_hull_dp_quad_source_if_enabled, aruco_detections_with_capacity,
     aruco_quads_with_capacity, borrowed_live_luma_frame, copy_live_luma_to_frame,
@@ -71,6 +77,2099 @@ const PREDECODE_SCALES_X100: &[i32] = &[96, 104];
 const PREDECODE_SINGLE_SIDE_OFFSETS: &[i32] = &[32, 48, 64, 80];
 const PREDECODE_BBOX_SQUARE_SCALES_X100: &[i32] = &[100];
 const PREDECODE_SPLIT_SEGMENTS: &[i32] = &[2, 3, 4];
+const FAILED_QUAD_LOCAL_SCALES_X100: &[i32] = &[
+    90, 94, 86, 98, 100, 92, 96, 102, 104, 88, 106, 110, 84, 108, 112, 116, 120,
+];
+const FAILED_QUAD_LOCAL_OFFSETS: &[i32] = &[0, -3, 3, -2, 2, -4, 4, -6, 6];
+const FAILED_QUAD_LOCAL_PRIORITY_TRANSFORMS: &[(i32, i32, i32)] = &[
+    (100, 0, 0),
+    (94, 0, 0),
+    (90, 0, 0),
+    (86, 0, 0),
+    (98, 0, 0),
+    (102, 0, 0),
+    (100, 0, -3),
+    (94, 0, -3),
+    (90, 0, -3),
+    (86, 0, -3),
+    (98, 0, -3),
+    (102, 0, -3),
+    (100, -3, 0),
+    (94, -3, 0),
+    (90, -3, 0),
+    (86, -3, 0),
+    (98, -3, 0),
+    (100, 3, 0),
+    (94, 3, 0),
+    (90, 3, 0),
+    (86, 3, 0),
+    (98, 3, 0),
+    (100, -3, -3),
+    (94, -3, -3),
+    (90, -3, -3),
+    (86, -3, -3),
+    (100, 3, -3),
+    (94, 3, -3),
+    (90, 3, -3),
+    (100, 0, 3),
+    (94, 0, 3),
+    (90, 0, 3),
+];
+const FAILED_QUAD_FINE_SCALES_X100: &[i32] = &[100, 102, 98];
+const FAILED_QUAD_FINE_OFFSETS: &[(i32, i32)] = &[
+    (0, -1),
+    (-1, 0),
+    (1, 0),
+    (0, 1),
+    (-1, -1),
+    (1, -1),
+    (-1, 1),
+    (1, 1),
+];
+const FAILED_QUAD_EXTRA_PERSPECTIVE_PROBES: &[(i32, i32, i32)] = &[(100, 2, -4), (100, -6, 2)];
+
+fn failed_quad_local_search_enabled() -> bool {
+    env_flag_local("FASTEDGE_LIVE_FAILED_QUAD_LOCAL_SEARCH")
+}
+
+fn failed_quad_local_search_max_variants() -> usize {
+    env_usize_local("FASTEDGE_LIVE_FAILED_QUAD_LOCAL_MAX_VARIANTS", 256)
+}
+
+fn failed_quad_local_search_grid_total() -> usize {
+    env_usize_local("FASTEDGE_LIVE_FAILED_QUAD_LOCAL_GRID_TOTAL", 30)
+}
+
+fn failed_quad_local_search_grid_border() -> usize {
+    env_usize_local("FASTEDGE_LIVE_FAILED_QUAD_LOCAL_GRID_BORDER", 16)
+}
+
+fn failed_quad_fine_search_enabled() -> bool {
+    env_flag_local("FASTEDGE_LIVE_FAILED_QUAD_FINE_SEARCH")
+}
+
+fn failed_quad_fine_search_max_variants() -> usize {
+    env_usize_local("FASTEDGE_LIVE_FAILED_QUAD_FINE_MAX_VARIANTS", 64)
+}
+
+fn failed_quad_fine_search_min_delta() -> i16 {
+    env_i16_local("FASTEDGE_LIVE_FAILED_QUAD_FINE_MIN_DELTA", 4)
+}
+
+fn failed_quad_fine_search_min_range() -> i16 {
+    env_i16_local("FASTEDGE_LIVE_FAILED_QUAD_FINE_MIN_RANGE", 6)
+}
+
+fn live_extra_decoder_max_correction_bits() -> u8 {
+    env_usize_local("FASTEDGE_LIVE_EXTRA_DECODER_MAX_CORRECTION_BITS", 0).min(1) as u8
+}
+
+fn failed_quad_extra_perspective_max_variants() -> usize {
+    env_usize_local(
+        "FASTEDGE_LIVE_FAILED_QUAD_EXTRA_PERSPECTIVE_MAX_VARIANTS",
+        64,
+    )
+}
+
+fn trace_root_min_area() -> usize {
+    env_usize_local("FASTEDGE_LIVE_TRACE_ROOT_MIN_AREA", 0)
+}
+
+fn source_quad_snap_enabled() -> bool {
+    env_flag_local("FASTEDGE_LIVE_SOURCE_QUAD_SNAP")
+}
+
+fn source_quad_snap_max_center_px() -> i32 {
+    env_usize_local("FASTEDGE_LIVE_SOURCE_QUAD_SNAP_MAX_CENTER_PX", 80).min(i32::MAX as usize)
+        as i32
+}
+
+fn source_quad_snap_min_bbox_iou_x1000() -> i32 {
+    env_usize_local("FASTEDGE_LIVE_SOURCE_QUAD_SNAP_MIN_BBOX_IOU_X1000", 200).min(i32::MAX as usize)
+        as i32
+}
+
+fn source_quad_snap_min_area_ratio_x1000() -> i64 {
+    env_usize_local("FASTEDGE_LIVE_SOURCE_QUAD_SNAP_MIN_AREA_RATIO_X1000", 500)
+        .min(i64::MAX as usize) as i64
+}
+
+fn source_quad_snap_max_area_ratio_x1000() -> i64 {
+    env_usize_local("FASTEDGE_LIVE_SOURCE_QUAD_SNAP_MAX_AREA_RATIO_X1000", 2000)
+        .min(i64::MAX as usize) as i64
+}
+
+fn adjacent_quad_merge_enabled() -> bool {
+    env_flag_local("FASTEDGE_LIVE_ADJACENT_QUAD_MERGE")
+}
+
+fn adjacent_quad_merge_max_added() -> usize {
+    env_usize_local("FASTEDGE_LIVE_ADJACENT_QUAD_MERGE_MAX_ADDED", 96)
+}
+
+fn adjacent_quad_merge_drop_children_enabled() -> bool {
+    env_flag_local("FASTEDGE_LIVE_ADJACENT_QUAD_MERGE_DROP_CHILDREN")
+}
+
+fn adjacent_quad_merge_minrect_enabled() -> bool {
+    env_flag_local("FASTEDGE_LIVE_ADJACENT_QUAD_MERGE_MINRECT")
+}
+
+fn env_flag_local(name: &str) -> bool {
+    std::env::var_os(name)
+        .and_then(|value| value.to_str().map(|value| value.trim().to_owned()))
+        .is_some_and(|value| !value.is_empty() && value != "0" && value != "false")
+}
+
+fn env_usize_local(name: &str, default: usize) -> usize {
+    std::env::var_os(name)
+        .and_then(|value| value.to_str().and_then(|value| value.trim().parse().ok()))
+        .unwrap_or(default)
+}
+
+fn env_i16_local(name: &str, default: i16) -> i16 {
+    std::env::var_os(name)
+        .and_then(|value| value.to_str().and_then(|value| value.trim().parse().ok()))
+        .unwrap_or(default)
+}
+
+fn experimental_grid_box_predecode_only_enabled() -> bool {
+    std::env::var_os("FASTEDGE_EXPERIMENT_GRID_BOX_PREDECODE_ONLY")
+        .and_then(|value| value.to_str().map(|value| value.trim().to_owned()))
+        .is_some_and(|value| !value.is_empty() && value != "0" && value != "false")
+}
+
+fn live_component_frontend_enabled() -> bool {
+    std::env::var_os("FASTEDGE_LIVE_COMPONENT_FRONTEND")
+        .or_else(|| std::env::var_os("FASTEDGE_EXPERIMENT_COMPONENT_FRONTEND"))
+        .and_then(|value| value.to_str().map(|value| value.trim().to_owned()))
+        .is_some_and(|value| !value.is_empty() && value != "0" && value != "false")
+}
+
+fn compact_cc_runs_to_prepared_candidate_roots_enabled() -> bool {
+    std::env::var_os("FASTEDGE_COMPACT_CC_RUNS_TO_PREPARED_CANDIDATES")
+        .and_then(|value| value.to_str().map(|value| value.trim().to_owned()))
+        .is_some_and(|value| !value.is_empty() && value != "0" && value != "false")
+}
+
+fn compact_cc_runs_to_trace_touched_roots_enabled() -> bool {
+    std::env::var_os("FASTEDGE_COMPACT_CC_RUNS_TO_TRACE_TOUCHED_ROOTS")
+        .and_then(|value| value.to_str().map(|value| value.trim().to_owned()))
+        .is_some_and(|value| !value.is_empty() && value != "0" && value != "false")
+}
+
+fn compact_cc_runs_invalidates_prebuilt_geometry_enabled() -> bool {
+    std::env::var_os("FASTEDGE_COMPACT_CC_RUNS_INVALIDATE_GEOM")
+        .and_then(|value| value.to_str().map(|value| value.trim().to_owned()))
+        .is_some_and(|value| !value.is_empty() && value != "0" && value != "false")
+}
+
+fn clear_cc_runs_after_prebuilt_geometry_enabled() -> bool {
+    std::env::var_os("FASTEDGE_CLEAR_CC_RUNS_AFTER_PREBUILT_GEOM")
+        .and_then(|value| value.to_str().map(|value| value.trim().to_owned()))
+        .is_some_and(|value| !value.is_empty() && value != "0" && value != "false")
+}
+
+fn clear_cc_runs_after_prebuilt_geometry(scratch: &mut Scratch, height: usize) -> bool {
+    if !clear_cc_runs_after_prebuilt_geometry_enabled()
+        || !scratch.trace_current_geom_ready
+        || !scratch.trace_current_extrema_ready
+    {
+        return false;
+    }
+    scratch.cc_runs.clear();
+    scratch.cc_row_offsets.clear();
+    scratch.cc_row_offsets.resize(height.saturating_add(1), 0);
+    scratch.mask_cc_runs_ready = false;
+    scratch.mask_cc_run_labels_rooted = false;
+    scratch.trace_fused_runs.clear();
+    true
+}
+
+fn filter_trace_touched_roots_by_min_area(scratch: &mut Scratch) {
+    let min_area = trace_root_min_area();
+    if min_area == 0 || scratch.trace_touched_roots.is_empty() || scratch.cc_pixels.is_empty() {
+        return;
+    }
+    let labels = scratch.cc_pixels.len();
+    scratch.trace_touched_roots.retain(|root| {
+        let root = *root;
+        root < labels && scratch.cc_pixels[root] >= min_area
+    });
+    if scratch.direct_active_indices.len() == labels {
+        scratch.direct_active_indices.fill(0);
+        for root in scratch.trace_touched_roots.iter().copied() {
+            if root < labels {
+                scratch.direct_active_indices[root] = 1;
+            }
+        }
+    }
+}
+
+fn compact_cc_runs_to_trace_roots(scratch: &mut Scratch, height: usize) -> bool {
+    let use_candidate_roots = compact_cc_runs_to_prepared_candidate_roots_enabled();
+    let use_touched_roots = compact_cc_runs_to_trace_touched_roots_enabled();
+    if (!use_candidate_roots && !use_touched_roots)
+        || scratch.cc_parent.is_empty()
+        || scratch.cc_runs.is_empty()
+    {
+        return false;
+    }
+    let source_roots = if use_candidate_roots {
+        scratch.trace_candidate_roots.as_slice()
+    } else {
+        scratch.trace_touched_roots.as_slice()
+    };
+    if source_roots.is_empty() {
+        return false;
+    }
+
+    let labels = scratch.cc_parent.len();
+    scratch.split_active.clear();
+    scratch.split_active.resize(labels, 0);
+    for root in source_roots.iter().copied() {
+        if root < labels {
+            scratch.split_active[root] = 1;
+        }
+    }
+
+    let mut write = 0usize;
+    let run_count = scratch.cc_runs.len();
+    for read in 0..run_count {
+        let mut run = scratch.cc_runs[read];
+        let root = if scratch.mask_cc_run_labels_rooted {
+            run.label as usize
+        } else {
+            eidos_mask::component_label_find_readonly(
+                scratch.cc_parent.as_slice(),
+                run.label as usize,
+            )
+        };
+        if root < labels && scratch.split_active[root] != 0 {
+            run.label = root as u32;
+            scratch.cc_runs[write] = run;
+            write += 1;
+        }
+    }
+    scratch.cc_runs.truncate(write);
+    scratch.mask_cc_run_labels_rooted = true;
+    scratch.mask_cc_runs_ready = true;
+    scratch.trace_fused_runs.clear();
+
+    scratch.cc_row_offsets.clear();
+    scratch.cc_row_offsets.resize(height.saturating_add(1), 0);
+    for run in scratch.cc_runs.iter().copied() {
+        let y = run.y as usize;
+        if y < height {
+            scratch.cc_row_offsets[y + 1] = scratch.cc_row_offsets[y + 1].saturating_add(1);
+        }
+    }
+    for y in 0..height {
+        scratch.cc_row_offsets[y + 1] =
+            scratch.cc_row_offsets[y + 1].saturating_add(scratch.cc_row_offsets[y]);
+    }
+
+    if compact_cc_runs_invalidates_prebuilt_geometry_enabled() {
+        scratch.trace_current_geom_ready = false;
+        scratch.trace_current_chains_ready = false;
+        scratch.trace_current_extrema_ready = false;
+        scratch.trace_hull_row_spans.clear();
+        scratch.trace_hull_run_next.clear();
+    }
+
+    true
+}
+
+fn experimental_grid_box_predecode_max_area_x1000() -> usize {
+    std::env::var_os("FASTEDGE_EXPERIMENT_GRID_BOX_PREDECODE_MAX_AREA_X1000")
+        .and_then(|value| value.to_str().and_then(|value| value.parse::<usize>().ok()))
+        .unwrap_or(650)
+}
+
+fn experimental_grid_box_pregate_enabled() -> bool {
+    std::env::var_os("FASTEDGE_EXPERIMENT_GRID_BOX_PREGATE")
+        .and_then(|value| value.to_str().map(|value| value.trim().to_owned()))
+        .is_some_and(|value| !value.is_empty() && value != "0" && value != "false")
+}
+
+fn predecode_edge_refine_enabled() -> bool {
+    std::env::var_os("FASTEDGE_PREDECODE_EDGE_REFINE")
+        .and_then(|value| value.to_str().map(|value| value.trim().to_owned()))
+        .is_some_and(|value| !value.is_empty() && value != "0" && value != "false")
+}
+
+fn predecode_edge_refine_max_quads() -> usize {
+    std::env::var_os("FASTEDGE_PREDECODE_EDGE_REFINE_MAX_QUADS")
+        .and_then(|value| value.to_str().and_then(|value| value.parse::<usize>().ok()))
+        .unwrap_or(96)
+}
+
+fn predecode_edge_refine_pregate_enabled() -> bool {
+    std::env::var_os("FASTEDGE_PREDECODE_EDGE_REFINE_PREGATE")
+        .and_then(|value| value.to_str().map(|value| value.trim().to_owned()))
+        .is_some_and(|value| !value.is_empty() && value != "0" && value != "false")
+}
+
+fn experimental_active_cell_component_quads_enabled() -> bool {
+    std::env::var_os("FASTEDGE_EXPERIMENT_ACTIVE_CELL_COMPONENT_QUADS")
+        .and_then(|value| value.to_str().map(|value| value.trim().to_owned()))
+        .is_some_and(|value| !value.is_empty() && value != "0" && value != "false")
+}
+
+fn experimental_active_cell_boundary_quads_enabled() -> bool {
+    std::env::var_os("FASTEDGE_EXPERIMENT_ACTIVE_CELL_BOUNDARY_QUADS")
+        .and_then(|value| value.to_str().map(|value| value.trim().to_owned()))
+        .is_some_and(|value| !value.is_empty() && value != "0" && value != "false")
+}
+
+fn experimental_active_cell_boundary_include_bbox_enabled() -> bool {
+    std::env::var_os("FASTEDGE_EXPERIMENT_ACTIVE_CELL_BOUNDARY_INCLUDE_BBOX")
+        .and_then(|value| value.to_str().map(|value| value.trim().to_owned()))
+        .is_some_and(|value| !value.is_empty() && value != "0" && value != "false")
+}
+
+fn experimental_active_cell_boundary_dp_enabled() -> bool {
+    std::env::var_os("FASTEDGE_EXPERIMENT_ACTIVE_CELL_BOUNDARY_DP")
+        .and_then(|value| value.to_str().map(|value| value.trim().to_owned()))
+        .is_some_and(|value| !value.is_empty() && value != "0" && value != "false")
+}
+
+fn experimental_active_cell_edgelet_quads_enabled() -> bool {
+    std::env::var_os("FASTEDGE_EXPERIMENT_ACTIVE_CELL_EDGELET_QUADS")
+        .and_then(|value| value.to_str().map(|value| value.trim().to_owned()))
+        .is_some_and(|value| !value.is_empty() && value != "0" && value != "false")
+}
+
+fn experimental_active_cell_edgelet_rich_enabled() -> bool {
+    std::env::var_os("FASTEDGE_EXPERIMENT_ACTIVE_CELL_EDGELET_RICH")
+        .and_then(|value| value.to_str().map(|value| value.trim().to_owned()))
+        .map(|value| !value.is_empty() && value != "0" && value != "false")
+        .unwrap_or(true)
+}
+
+fn experimental_active_cell_edgelet_scan_step() -> usize {
+    std::env::var_os("FASTEDGE_EXPERIMENT_ACTIVE_CELL_EDGELET_SCAN_STEP")
+        .and_then(|value| value.to_str().and_then(|value| value.parse::<usize>().ok()))
+        .map(|value| value.clamp(1, 16))
+        .unwrap_or(3)
+}
+
+fn experimental_active_cell_edgelet_bbox_scan_pad() -> usize {
+    std::env::var_os("FASTEDGE_EXPERIMENT_ACTIVE_CELL_EDGELET_BBOX_SCAN_PAD")
+        .and_then(|value| value.to_str().and_then(|value| value.parse::<usize>().ok()))
+        .unwrap_or(crate::roi_frontend_env::MASK_TILE / 2)
+}
+
+fn experimental_active_cell_edgelet_min_side_points() -> usize {
+    std::env::var_os("FASTEDGE_EXPERIMENT_ACTIVE_CELL_EDGELET_MIN_SIDE_POINTS")
+        .and_then(|value| value.to_str().and_then(|value| value.parse::<usize>().ok()))
+        .map(|value| value.clamp(2, 24))
+        .unwrap_or(4)
+}
+
+fn experimental_active_cell_boundary_dp_fraction() -> f32 {
+    std::env::var_os("FASTEDGE_EXPERIMENT_ACTIVE_CELL_BOUNDARY_DP_FRACTION_X1000")
+        .and_then(|value| value.to_str().and_then(|value| value.parse::<usize>().ok()))
+        .map(|value| (value as f32 / 1000.0).clamp(0.001, 0.25))
+        .unwrap_or(0.04)
+}
+
+fn append_predecode_edge_refined_quads(
+    quads: &mut ArucoQuads,
+    gray: &[u8],
+    width: usize,
+    height: usize,
+    dictionary_key_bits16: &[u64; 1024],
+    dictionary_min_hamming16: &[u8; 65536],
+) -> usize {
+    if gray.len() < width.saturating_mul(height) {
+        return 0;
+    }
+    let original_len = quads.items.len();
+    let limit = original_len.min(predecode_edge_refine_max_quads());
+    let pregate_refined = predecode_edge_refine_pregate_enabled();
+    let mut added = 0usize;
+    if limit == 0 {
+        return 0;
+    }
+    for index in 0..limit {
+        let quad = quads.items[index];
+        let Some(refined) = refine_quad_side_offsets_from_gray(quad, gray, width, height) else {
+            continue;
+        };
+        if refined.corners == quad.corners {
+            continue;
+        }
+        if pregate_refined
+            && !predecode_quad_grid_pregate_passes(
+                gray,
+                width,
+                height,
+                refined,
+                4,
+                6,
+                true,
+                -1,
+                dictionary_key_bits16,
+                dictionary_min_hamming16,
+            )
+        {
+            continue;
+        }
+        quads.items.push(refined);
+        added += 1;
+    }
+    added
+}
+
+fn append_failed_quad_local_search_variants(
+    source: &ArucoQuads,
+    width: usize,
+    height: usize,
+    max_variants: usize,
+    dst: &mut ArucoQuads,
+) -> usize {
+    let start_len = dst.items.len();
+    if source.items.is_empty() || start_len >= max_variants {
+        return 0;
+    }
+
+    // Keep the global cap useful when many quads fail at once. The measured misses
+    // need scale diversity more than a deep offset grid at one scale.
+    for &(scale_x100, dx, dy) in FAILED_QUAD_LOCAL_PRIORITY_TRANSFORMS {
+        for &quad in source.items.iter() {
+            if dst.items.len() >= max_variants {
+                return dst.items.len().saturating_sub(start_len);
+            }
+            let candidate = scale_translate_quad_about_center(quad, scale_x100, dx, dy);
+            push_unique_quad_variant(dst, candidate, width, height, max_variants);
+        }
+    }
+
+    for &scale_x100 in FAILED_QUAD_LOCAL_SCALES_X100 {
+        for &dy in FAILED_QUAD_LOCAL_OFFSETS {
+            for &dx in FAILED_QUAD_LOCAL_OFFSETS {
+                for &quad in source.items.iter() {
+                    if dst.items.len() >= max_variants {
+                        return dst.items.len().saturating_sub(start_len);
+                    }
+                    let candidate = scale_translate_quad_about_center(quad, scale_x100, dx, dy);
+                    push_unique_quad_variant(dst, candidate, width, height, max_variants);
+                }
+            }
+        }
+    }
+
+    dst.items.len().saturating_sub(start_len)
+}
+
+fn append_failed_quad_extra_perspective_probe_variants(
+    source: &ArucoQuads,
+    width: usize,
+    height: usize,
+    max_variants: usize,
+    dst: &mut ArucoQuads,
+) -> usize {
+    let start_len = dst.items.len();
+    if source.items.is_empty() || start_len >= max_variants {
+        return 0;
+    }
+
+    for &(scale_x100, dx, dy) in FAILED_QUAD_EXTRA_PERSPECTIVE_PROBES {
+        for &quad in source.items.iter() {
+            if dst.items.len() >= max_variants {
+                return dst.items.len().saturating_sub(start_len);
+            }
+            let candidate = scale_translate_quad_about_center(quad, scale_x100, dx, dy);
+            push_unique_quad_variant(dst, candidate, width, height, max_variants);
+        }
+    }
+
+    dst.items.len().saturating_sub(start_len)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn append_failed_quad_fine_search_variants(
+    source: &ArucoQuads,
+    gray: &[u8],
+    width: usize,
+    height: usize,
+    max_variants: usize,
+    min_delta: i16,
+    min_range: i16,
+    dictionary_key_bits16: &[u64; 1024],
+    dictionary_min_hamming16: &[u8; 65536],
+    dst: &mut ArucoQuads,
+) -> usize {
+    let start_len = dst.items.len();
+    if source.items.is_empty() || gray.len() < width.saturating_mul(height) {
+        return 0;
+    }
+
+    for &scale_x100 in FAILED_QUAD_FINE_SCALES_X100 {
+        for &(dx, dy) in FAILED_QUAD_FINE_OFFSETS {
+            for &quad in source.items.iter() {
+                if dst.items.len().saturating_sub(start_len) >= max_variants {
+                    return dst.items.len().saturating_sub(start_len);
+                }
+                let candidate = scale_translate_quad_about_center(quad, scale_x100, dx, dy);
+                if predecode_quad_grid_pregate_passes(
+                    gray,
+                    width,
+                    height,
+                    candidate,
+                    min_delta,
+                    min_range,
+                    false,
+                    -1,
+                    dictionary_key_bits16,
+                    dictionary_min_hamming16,
+                ) {
+                    push_unique_quad_variant(dst, candidate, width, height, usize::MAX);
+                }
+            }
+        }
+    }
+
+    dst.items.len().saturating_sub(start_len)
+}
+
+fn scale_translate_quad_about_center(
+    quad: ArucoQuad,
+    scale_x100: i32,
+    dx: i32,
+    dy: i32,
+) -> ArucoQuad {
+    let mut cx4 = 0i32;
+    let mut cy4 = 0i32;
+    for corner in quad.corners {
+        cx4 += corner.x;
+        cy4 += corner.y;
+    }
+    let corners = quad.corners.map(|point| {
+        let x4 = cx4 + (point.x.saturating_mul(4).saturating_sub(cx4)) * scale_x100 / 100;
+        let y4 = cy4 + (point.y.saturating_mul(4).saturating_sub(cy4)) * scale_x100 / 100;
+        PointI {
+            x: ((x4 + 2) / 4).saturating_add(dx),
+            y: ((y4 + 2) / 4).saturating_add(dy),
+        }
+    });
+    ArucoQuad { corners }
+}
+
+#[derive(Clone, Copy)]
+struct QuadBoundsI {
+    x0: i32,
+    y0: i32,
+    x1: i32,
+    y1: i32,
+    area: i32,
+}
+
+fn append_adjacent_quad_merge_candidates(
+    quads: &mut ArucoQuads,
+    width: usize,
+    height: usize,
+    max_added: usize,
+) -> usize {
+    let original_len = quads.items.len();
+    if original_len < 2 || max_added == 0 {
+        return 0;
+    }
+    let bounds: Vec<QuadBoundsI> = quads
+        .items
+        .iter()
+        .take(original_len)
+        .map(|quad| quad_bounds_i(*quad))
+        .collect();
+    let mut parent: Vec<usize> = (0..original_len).collect();
+    let mut drop_child = vec![false; original_len];
+    for i in 0..original_len {
+        for j in (i + 1)..original_len {
+            if quad_bounds_should_merge(bounds[i], bounds[j]) {
+                union_indices(&mut parent, i, j);
+            }
+        }
+    }
+
+    let mut added = 0usize;
+    for i in 0..original_len {
+        if find_index(&mut parent, i) != i {
+            continue;
+        }
+        let mut count = 0usize;
+        let mut x0 = i32::MAX;
+        let mut y0 = i32::MAX;
+        let mut x1 = i32::MIN;
+        let mut y1 = i32::MIN;
+        let mut sum_area = 0i32;
+        for j in 0..original_len {
+            if find_index(&mut parent, j) != i {
+                continue;
+            }
+            let b = bounds[j];
+            count += 1;
+            x0 = x0.min(b.x0);
+            y0 = y0.min(b.y0);
+            x1 = x1.max(b.x1);
+            y1 = y1.max(b.y1);
+            sum_area = sum_area.saturating_add(b.area);
+        }
+        if !(2..=8).contains(&count) {
+            continue;
+        }
+        let w = x1.saturating_sub(x0).max(1);
+        let h = y1.saturating_sub(y0).max(1);
+        let union_area = w.saturating_mul(h).max(1);
+        if union_area < 900 || w.max(h).saturating_mul(100) > w.min(h).saturating_mul(240) {
+            continue;
+        }
+        if sum_area.saturating_mul(100) < union_area.saturating_mul(20) {
+            continue;
+        }
+        let before = quads.items.len();
+        let merged = if adjacent_quad_merge_minrect_enabled() {
+            let mut points = Vec::with_capacity(count.saturating_mul(4));
+            for j in 0..original_len {
+                if find_index(&mut parent, j) != i {
+                    continue;
+                }
+                points.extend(
+                    quads.items[j]
+                        .corners
+                        .iter()
+                        .map(|point| (point.x as f32, point.y as f32)),
+                );
+            }
+            min_area_rect_for_points_f32(points.as_slice())
+                .map(points_to_quad)
+                .unwrap_or(ArucoQuad {
+                    corners: point_quad_i_from_bounds(x0, y0, x1, y1),
+                })
+        } else {
+            ArucoQuad {
+                corners: point_quad_i_from_bounds(x0, y0, x1, y1),
+            }
+        };
+        push_unique_quad_variant(
+            quads,
+            merged,
+            width,
+            height,
+            original_len.saturating_add(max_added),
+        );
+        if quads.items.len() != before {
+            for j in 0..original_len {
+                if find_index(&mut parent, j) == i {
+                    drop_child[j] = true;
+                }
+            }
+            added += 1;
+            if added >= max_added {
+                break;
+            }
+        }
+    }
+    if added > 0 && adjacent_quad_merge_drop_children_enabled() {
+        let appended: Vec<ArucoQuad> = quads.items[original_len..].to_vec();
+        let mut merged_items = Vec::with_capacity(
+            original_len
+                .saturating_sub(drop_child.iter().filter(|drop| **drop).count())
+                .saturating_add(appended.len()),
+        );
+        for (index, quad) in quads.items.iter().take(original_len).copied().enumerate() {
+            if !drop_child[index] {
+                merged_items.push(quad);
+            }
+        }
+        merged_items.extend(appended);
+        quads.items = merged_items;
+    }
+    added
+}
+
+fn quad_bounds_i(quad: ArucoQuad) -> QuadBoundsI {
+    let mut x0 = i32::MAX;
+    let mut y0 = i32::MAX;
+    let mut x1 = i32::MIN;
+    let mut y1 = i32::MIN;
+    for point in quad.corners {
+        x0 = x0.min(point.x);
+        y0 = y0.min(point.y);
+        x1 = x1.max(point.x);
+        y1 = y1.max(point.y);
+    }
+    let w = x1.saturating_sub(x0).max(1);
+    let h = y1.saturating_sub(y0).max(1);
+    QuadBoundsI {
+        x0,
+        y0,
+        x1,
+        y1,
+        area: w.saturating_mul(h),
+    }
+}
+
+fn snap_detections_to_source_quads_if_enabled(
+    detections: &mut crate::ArucoDetections,
+    source_quads: &ArucoQuads,
+) -> usize {
+    if !source_quad_snap_enabled() || detections.items.is_empty() || source_quads.items.is_empty() {
+        return 0;
+    }
+
+    let max_center = source_quad_snap_max_center_px();
+    let max_center_dist2 = i64::from(max_center).saturating_mul(i64::from(max_center));
+    let min_bbox_iou = source_quad_snap_min_bbox_iou_x1000();
+    let min_area_ratio = source_quad_snap_min_area_ratio_x1000();
+    let max_area_ratio = source_quad_snap_max_area_ratio_x1000().max(min_area_ratio);
+
+    let mut changed = 0usize;
+    for detection in &mut detections.items {
+        let current = detection.quad;
+        let current_center = quad_center_i4(current);
+        let current_area = quad_area_x2_abs(current).max(1);
+        let current_bounds = quad_bounds_i(current);
+        let mut best_quad = None::<ArucoQuad>;
+        let mut best_score = i64::MAX;
+
+        for &candidate in source_quads.items.iter() {
+            let candidate_center = quad_center_i4(candidate);
+            let dx4 = candidate_center.0.saturating_sub(current_center.0);
+            let dy4 = candidate_center.1.saturating_sub(current_center.1);
+            let center_dist2 = dx4
+                .saturating_mul(dx4)
+                .saturating_add(dy4.saturating_mul(dy4))
+                / 16;
+            if center_dist2 > max_center_dist2 {
+                continue;
+            }
+
+            let candidate_area = quad_area_x2_abs(candidate).max(1);
+            let ratio_x1000 = if candidate_area >= current_area {
+                candidate_area.saturating_mul(1000) / current_area
+            } else {
+                current_area.saturating_mul(1000) / candidate_area
+            };
+            if ratio_x1000 < min_area_ratio || ratio_x1000 > max_area_ratio {
+                continue;
+            }
+
+            let bbox_iou = quad_bounds_iou_x1000(current_bounds, quad_bounds_i(candidate));
+            if bbox_iou < min_bbox_iou {
+                continue;
+            }
+
+            let score = center_dist2
+                .saturating_mul(1000)
+                .saturating_add((ratio_x1000 - 1000).abs().saturating_mul(64))
+                .saturating_sub(i64::from(bbox_iou).saturating_mul(2));
+            if score < best_score {
+                best_score = score;
+                best_quad = Some(candidate);
+            }
+        }
+
+        if let Some(candidate) = best_quad {
+            let snapped = reorder_quad_corners_to_match(candidate, current);
+            if snapped.corners != current.corners {
+                detection.quad = snapped;
+                changed += 1;
+            }
+        }
+    }
+
+    changed
+}
+
+fn quad_center_i4(quad: ArucoQuad) -> (i64, i64) {
+    let mut x4 = 0i64;
+    let mut y4 = 0i64;
+    for point in quad.corners {
+        x4 = x4.saturating_add(i64::from(point.x));
+        y4 = y4.saturating_add(i64::from(point.y));
+    }
+    (x4, y4)
+}
+
+fn quad_bounds_iou_x1000(a: QuadBoundsI, b: QuadBoundsI) -> i32 {
+    let x_overlap = a.x1.min(b.x1).saturating_sub(a.x0.max(b.x0)).max(0);
+    let y_overlap = a.y1.min(b.y1).saturating_sub(a.y0.max(b.y0)).max(0);
+    let inter = x_overlap.saturating_mul(y_overlap);
+    if inter <= 0 {
+        return 0;
+    }
+    let union = a.area.saturating_add(b.area).saturating_sub(inter).max(1);
+    inter.saturating_mul(1000) / union
+}
+
+fn reorder_quad_corners_to_match(candidate: ArucoQuad, reference: ArucoQuad) -> ArucoQuad {
+    let forward = candidate.corners;
+    let reverse = [
+        candidate.corners[0],
+        candidate.corners[3],
+        candidate.corners[2],
+        candidate.corners[1],
+    ];
+    let mut best = forward;
+    let mut best_score = i64::MAX;
+    for corners in [forward, reverse] {
+        for shift in 0..4 {
+            let ordered = [
+                corners[shift],
+                corners[(shift + 1) & 3],
+                corners[(shift + 2) & 3],
+                corners[(shift + 3) & 3],
+            ];
+            let score = ordered
+                .iter()
+                .zip(reference.corners.iter())
+                .map(|(left, right)| {
+                    let dx = i64::from(left.x).saturating_sub(i64::from(right.x));
+                    let dy = i64::from(left.y).saturating_sub(i64::from(right.y));
+                    dx.saturating_mul(dx).saturating_add(dy.saturating_mul(dy))
+                })
+                .sum();
+            if score < best_score {
+                best_score = score;
+                best = ordered;
+            }
+        }
+    }
+    ArucoQuad { corners: best }
+}
+
+fn quad_bounds_should_merge(a: QuadBoundsI, b: QuadBoundsI) -> bool {
+    let aw = a.x1.saturating_sub(a.x0).max(1);
+    let ah = a.y1.saturating_sub(a.y0).max(1);
+    let bw = b.x1.saturating_sub(b.x0).max(1);
+    let bh = b.y1.saturating_sub(b.y0).max(1);
+    let x_overlap = a.x1.min(b.x1).saturating_sub(a.x0.max(b.x0)).max(0);
+    let y_overlap = a.y1.min(b.y1).saturating_sub(a.y0.max(b.y0)).max(0);
+    let x_gap = a.x0.max(b.x0).saturating_sub(a.x1.min(b.x1)).max(0);
+    let y_gap = a.y0.max(b.y0).saturating_sub(a.y1.min(b.y1)).max(0);
+
+    let min_h = ah.min(bh);
+    let min_w = aw.min(bw);
+    let horizontal = y_overlap.saturating_mul(100) >= min_h.saturating_mul(40)
+        && x_gap <= 4.max(min_w.saturating_mul(45) / 100)
+        && y_gap <= 2;
+    let vertical = x_overlap.saturating_mul(100) >= min_w.saturating_mul(40)
+        && y_gap <= 4.max(min_w.saturating_mul(35) / 100)
+        && x_gap <= 2;
+    horizontal || vertical
+}
+
+fn find_index(parent: &mut [usize], index: usize) -> usize {
+    let parent_index = parent[index];
+    if parent_index == index {
+        return index;
+    }
+    let root = find_index(parent, parent_index);
+    parent[index] = root;
+    root
+}
+
+fn union_indices(parent: &mut [usize], a: usize, b: usize) {
+    let ra = find_index(parent, a);
+    let rb = find_index(parent, b);
+    if ra != rb {
+        parent[rb] = ra;
+    }
+}
+
+fn direct_experiment_threshold_params() -> (u8, u8) {
+    let (default_threshold, default_min_range) =
+        TRACE_MASK_MODE.fastedge_params().unwrap_or((5, 10));
+    let threshold = std::env::var("FASTEDGE_DIRECT_THRESHOLD")
+        .ok()
+        .and_then(|value| value.parse::<u8>().ok())
+        .unwrap_or(default_threshold);
+    let min_range = std::env::var("FASTEDGE_DIRECT_MIN_RANGE")
+        .ok()
+        .and_then(|value| value.parse::<u8>().ok())
+        .unwrap_or(default_min_range);
+    (threshold, min_range)
+}
+
+fn update_extrema_point(
+    point: PointI,
+    min_sum: &mut i32,
+    max_sum: &mut i32,
+    min_diff: &mut i32,
+    max_diff: &mut i32,
+    min_sum_point: &mut PointI,
+    max_sum_point: &mut PointI,
+    min_diff_point: &mut PointI,
+    max_diff_point: &mut PointI,
+) {
+    let sum = point.x.saturating_add(point.y);
+    let diff = point.x.saturating_sub(point.y);
+    if sum < *min_sum {
+        *min_sum = sum;
+        *min_sum_point = point;
+    }
+    if sum > *max_sum {
+        *max_sum = sum;
+        *max_sum_point = point;
+    }
+    if diff < *min_diff {
+        *min_diff = diff;
+        *min_diff_point = point;
+    }
+    if diff > *max_diff {
+        *max_diff = diff;
+        *max_diff_point = point;
+    }
+}
+
+fn append_experimental_active_cell_component_quads(
+    frame: &Frame,
+    scratch: &mut Scratch,
+    dst: &mut ArucoQuads,
+) {
+    dst.items.clear();
+    let width = frame.width;
+    let height = frame.height;
+    if width == 0 || height == 0 {
+        return;
+    }
+    let (threshold, min_range) = direct_experiment_threshold_params();
+    let shift = crate::roi_frontend_env::MASK_TILE / 2;
+    let cells_x = width.div_ceil(shift);
+    let cells_y = height.div_ceil(shift);
+    if cells_x == 0 || cells_y == 0 {
+        return;
+    }
+    eidos_mask::TraceFastCellGridActiveCellRunCleaner::new(
+        eidos_mask::TraceFastCellGridActiveCellRunCleanConfig {
+            mask_tile: crate::roi_frontend_env::MASK_TILE,
+            threshold,
+            min_range,
+            min_dark_pixels: 1,
+        },
+    )
+    .expect("valid active-cell component quad source config")
+    .build_into(
+        eidos_mask::TraceFastCellGridActiveCellRunCleanArgs {
+            luma: frame.gray.as_ref(),
+            width,
+            height,
+            tile_backgrounds: scratch.tile_backgrounds.as_slice(),
+            tile_ranges: scratch.tile_ranges.as_slice(),
+            tile_mins: scratch.tile_mins.as_slice(),
+            shifted_backgrounds: scratch.shifted_backgrounds.as_slice(),
+            shifted_ranges: scratch.shifted_ranges.as_slice(),
+            shifted_mins: scratch.shifted_mins.as_slice(),
+        },
+        &mut scratch.trace_fast_cell_grid_active_cell_run,
+        &mut scratch.trace_sparse_rowspan_cell_runs,
+    );
+    let _ = eidos_mask::FastCellGridActiveCellComponentCleaner::new(
+        eidos_mask::FastCellGridActiveCellComponentCleanConfig {
+            merge_gap: 1,
+            touching_merges: true,
+        },
+    )
+    .build_into(
+        eidos_mask::FastCellGridActiveCellComponentCleanArgs {
+            cell_runs: scratch.trace_sparse_rowspan_cell_runs.as_slice(),
+            cells_x,
+            cells_y,
+            cell_area: shift.saturating_mul(shift),
+            parent: &mut scratch.trace_sparse_rowspan_component_parent,
+            previous_runs: &mut scratch.trace_sparse_rowspan_component_prev_runs,
+            current_runs: &mut scratch.trace_sparse_rowspan_component_curr_runs,
+            component_runs: &mut scratch.trace_sparse_rowspan_component_runs,
+            x0: &mut scratch.trace_sparse_rowspan_component_x0,
+            y0: &mut scratch.trace_sparse_rowspan_component_y0,
+            x1: &mut scratch.trace_sparse_rowspan_component_x1,
+            y1: &mut scratch.trace_sparse_rowspan_component_y1,
+            pixels: &mut scratch.trace_sparse_rowspan_component_pixels,
+            touched_roots: &mut scratch.trace_sparse_rowspan_component_touched_roots,
+        },
+        &mut scratch.trace_fast_cell_grid_active_cell_component,
+    );
+
+    let labels = scratch.trace_sparse_rowspan_component_parent.len();
+    if labels == 0 {
+        return;
+    }
+    scratch.trace_min_sum.clear();
+    scratch.trace_max_sum.clear();
+    scratch.trace_min_diff.clear();
+    scratch.trace_max_diff.clear();
+    scratch.trace_min_sum.resize(labels, i32::MAX);
+    scratch.trace_max_sum.resize(labels, i32::MIN);
+    scratch.trace_min_diff.resize(labels, i32::MAX);
+    scratch.trace_max_diff.resize(labels, i32::MIN);
+    scratch.trace_min_sum_point.clear();
+    scratch.trace_max_sum_point.clear();
+    scratch.trace_min_diff_point.clear();
+    scratch.trace_max_diff_point.clear();
+    scratch
+        .trace_min_sum_point
+        .resize(labels, PointI { x: 0, y: 0 });
+    scratch
+        .trace_max_sum_point
+        .resize(labels, PointI { x: 0, y: 0 });
+    scratch
+        .trace_min_diff_point
+        .resize(labels, PointI { x: 0, y: 0 });
+    scratch
+        .trace_max_diff_point
+        .resize(labels, PointI { x: 0, y: 0 });
+
+    for run in scratch.trace_sparse_rowspan_component_runs.iter().copied() {
+        let root = run.label as usize;
+        if root >= labels {
+            continue;
+        }
+        let x0 = (run.x0 as usize).saturating_mul(shift).min(width) as i32;
+        let x1 = (run.x1 as usize).saturating_mul(shift).min(width) as i32;
+        let y0 = (run.y as usize).saturating_mul(shift).min(height) as i32;
+        let y1 = (run.y as usize)
+            .saturating_add(1)
+            .saturating_mul(shift)
+            .min(height) as i32;
+        if x0 >= x1 || y0 >= y1 {
+            continue;
+        }
+        for point in [
+            PointI { x: x0, y: y0 },
+            PointI { x: x1, y: y0 },
+            PointI { x: x1, y: y1 },
+            PointI { x: x0, y: y1 },
+        ] {
+            update_extrema_point(
+                point,
+                &mut scratch.trace_min_sum[root],
+                &mut scratch.trace_max_sum[root],
+                &mut scratch.trace_min_diff[root],
+                &mut scratch.trace_max_diff[root],
+                &mut scratch.trace_min_sum_point[root],
+                &mut scratch.trace_max_sum_point[root],
+                &mut scratch.trace_min_diff_point[root],
+                &mut scratch.trace_max_diff_point[root],
+            );
+        }
+    }
+
+    let frame_area = width.saturating_mul(height).max(1);
+    let max_area_x1000 = experimental_grid_box_predecode_max_area_x1000();
+    for root in scratch
+        .trace_sparse_rowspan_component_touched_roots
+        .iter()
+        .copied()
+    {
+        if root >= labels
+            || scratch
+                .trace_sparse_rowspan_component_pixels
+                .get(root)
+                .copied()
+                .unwrap_or(0)
+                < 64
+        {
+            continue;
+        }
+        let x0 = scratch.trace_sparse_rowspan_component_x0[root]
+            .saturating_mul(shift)
+            .min(width);
+        let y0 = scratch.trace_sparse_rowspan_component_y0[root]
+            .saturating_mul(shift)
+            .min(height);
+        let x1 = scratch.trace_sparse_rowspan_component_x1[root]
+            .saturating_mul(shift)
+            .min(width);
+        let y1 = scratch.trace_sparse_rowspan_component_y1[root]
+            .saturating_mul(shift)
+            .min(height);
+        let area = x1.saturating_sub(x0).saturating_mul(y1.saturating_sub(y0));
+        if area >= frame_area
+            || (max_area_x1000 > 0 && area.saturating_mul(1000) / frame_area > max_area_x1000)
+        {
+            continue;
+        }
+        let extrema = ArucoQuad {
+            corners: [
+                scratch.trace_min_sum_point[root],
+                scratch.trace_max_diff_point[root],
+                scratch.trace_max_sum_point[root],
+                scratch.trace_min_diff_point[root],
+            ],
+        };
+        dst.items.push(extrema);
+        let bbox = ArucoQuad {
+            corners: point_quad_i_from_bounds(x0 as i32, y0 as i32, x1 as i32, y1 as i32),
+        };
+        dst.items.push(bbox);
+    }
+}
+
+fn point_key(point: PointI) -> (i32, i32) {
+    (point.x, point.y)
+}
+
+fn candidate_quad_to_aruco_quad(candidate: eidos_contour::QuadCandidate) -> ArucoQuad {
+    ArucoQuad {
+        corners: candidate.quad.corners.map(|point| PointI {
+            x: point.x.round() as i32,
+            y: point.y.round() as i32,
+        }),
+    }
+}
+
+fn best_ordered_boundary_chain(segments: &[(PointI, PointI)], dst: &mut Vec<PointI>) -> bool {
+    dst.clear();
+    if segments.len() < 4 {
+        return false;
+    }
+
+    let mut next = HashMap::<(i32, i32), usize>::with_capacity(segments.len());
+    for (index, (start, _)) in segments.iter().copied().enumerate() {
+        next.entry(point_key(start)).or_insert(index);
+    }
+
+    let mut used = vec![false; segments.len()];
+    let mut best = Vec::<PointI>::new();
+    let mut chain = Vec::<PointI>::new();
+    for start_index in 0..segments.len() {
+        if used[start_index] {
+            continue;
+        }
+        chain.clear();
+        let (start, mut end) = segments[start_index];
+        used[start_index] = true;
+        chain.push(start);
+        chain.push(end);
+        while end != start {
+            let Some(&next_index) = next.get(&point_key(end)) else {
+                break;
+            };
+            if used[next_index] {
+                break;
+            }
+            let (_, next_end) = segments[next_index];
+            used[next_index] = true;
+            end = next_end;
+            chain.push(end);
+        }
+        if chain.len() > best.len() {
+            best.clear();
+            best.extend_from_slice(&chain);
+        }
+    }
+
+    if best.len() < 4 {
+        return false;
+    }
+    if best.first() == best.last() {
+        best.pop();
+    }
+    dst.extend_from_slice(&best);
+    dst.len() >= 4
+}
+
+fn append_active_cell_boundary_dp_quad(
+    segments: &[(PointI, PointI)],
+    width: usize,
+    height: usize,
+    dst: &mut ArucoQuads,
+) {
+    let mut chain = Vec::<PointI>::new();
+    if !best_ordered_boundary_chain(segments, &mut chain) {
+        return;
+    }
+
+    let contour = eidos_contour::Contour { points: chain };
+    let mut scratch = eidos_contour::DouglasPeuckerQuadScratch::default();
+    let config = eidos_contour::DouglasPeuckerConfig {
+        epsilon: 1.0,
+        closed: true,
+        epsilon_policy: eidos_contour::DouglasPeuckerEpsilonPolicy::PerimeterFraction {
+            fraction: experimental_active_cell_boundary_dp_fraction(),
+            min: 1.0,
+        },
+    };
+    let Some(candidate) =
+        eidos_contour::approximate_quad_douglas_peucker(&contour, config, &mut scratch)
+    else {
+        return;
+    };
+    push_unique_quad_variant(
+        dst,
+        candidate_quad_to_aruco_quad(candidate),
+        width,
+        height,
+        usize::MAX,
+    );
+}
+
+#[allow(clippy::too_many_arguments)]
+fn active_cell_cutoff_from_cached_grids(
+    scratch: &Scratch,
+    cell_x: usize,
+    cell_y: usize,
+    width: usize,
+    height: usize,
+    tile: usize,
+    threshold: u8,
+    min_range: u8,
+) -> Option<u8> {
+    let shift = tile / 2;
+    let tile_cols = width.div_ceil(tile);
+    let tile_rows = height.div_ceil(tile);
+    let shifted_tile_cols = (width + shift).div_ceil(tile);
+    let shifted_tile_rows = (height + shift).div_ceil(tile);
+    if tile_cols == 0 || tile_rows == 0 || shifted_tile_cols == 0 || shifted_tile_rows == 0 {
+        return None;
+    }
+    let tile_col = (cell_x / 2).min(tile_cols.saturating_sub(1));
+    let tile_row = (cell_y / 2).min(tile_rows.saturating_sub(1));
+    let shifted_tile_col = cell_x.div_ceil(2).min(shifted_tile_cols.saturating_sub(1));
+    let shifted_tile_row = cell_y.div_ceil(2).min(shifted_tile_rows.saturating_sub(1));
+    let tile_index = tile_row.saturating_mul(tile_cols).saturating_add(tile_col);
+    let shifted_index = shifted_tile_row
+        .saturating_mul(shifted_tile_cols)
+        .saturating_add(shifted_tile_col);
+    let threshold = u32::from(threshold);
+    if scratch.tile_ranges.get(tile_index).copied()? < min_range
+        || scratch.shifted_ranges.get(shifted_index).copied()? < min_range
+        || scratch.tile_backgrounds.get(tile_index).copied()? < threshold
+        || scratch.shifted_backgrounds.get(shifted_index).copied()? < threshold
+    {
+        return None;
+    }
+    let cutoff = scratch.tile_backgrounds[tile_index]
+        .saturating_sub(threshold)
+        .min(scratch.shifted_backgrounds[shifted_index].saturating_sub(threshold))
+        .min(u32::from(u8::MAX)) as u8;
+    if scratch.tile_mins.get(tile_index).copied()? > cutoff
+        || scratch.shifted_mins.get(shifted_index).copied()? > cutoff
+    {
+        return None;
+    }
+    Some(cutoff)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn push_edgelet_scan_x(
+    gray: &[u8],
+    width: usize,
+    height: usize,
+    y: usize,
+    x_start: isize,
+    x_end: isize,
+    step: isize,
+    cutoff: u8,
+    dst: &mut Vec<(f32, f32)>,
+) {
+    if y >= height || step == 0 {
+        return;
+    }
+    let row = y.saturating_mul(width);
+    let mut previous_x = x_start;
+    let mut previous_dark = false;
+    let mut have_previous = false;
+    let mut x = x_start;
+    loop {
+        if x >= 0 && (x as usize) < width {
+            let dark = gray[row + x as usize] <= cutoff;
+            if dark {
+                let edge_x = if have_previous && !previous_dark {
+                    (previous_x as f32 + x as f32) * 0.5
+                } else {
+                    x as f32
+                };
+                dst.push((edge_x, y as f32));
+                return;
+            }
+            previous_x = x;
+            previous_dark = dark;
+            have_previous = true;
+        }
+        if x == x_end {
+            break;
+        }
+        let next = x.saturating_add(step);
+        if (step > 0 && next > x_end) || (step < 0 && next < x_end) {
+            x = x_end;
+        } else {
+            x = next;
+        }
+    }
+}
+
+fn push_edgelet_scan_y(
+    gray: &[u8],
+    width: usize,
+    height: usize,
+    x: usize,
+    y_start: isize,
+    y_end: isize,
+    step: isize,
+    cutoff: u8,
+    dst: &mut Vec<(f32, f32)>,
+) {
+    if x >= width || step == 0 {
+        return;
+    }
+    let mut previous_y = y_start;
+    let mut previous_dark = false;
+    let mut have_previous = false;
+    let mut y = y_start;
+    loop {
+        if y >= 0 && (y as usize) < height {
+            let dark = gray[y as usize * width + x] <= cutoff;
+            if dark {
+                let edge_y = if have_previous && !previous_dark {
+                    (previous_y as f32 + y as f32) * 0.5
+                } else {
+                    y as f32
+                };
+                dst.push((x as f32, edge_y));
+                return;
+            }
+            previous_y = y;
+            previous_dark = dark;
+            have_previous = true;
+        }
+        if y == y_end {
+            break;
+        }
+        let next = y.saturating_add(step);
+        if (step > 0 && next > y_end) || (step < 0 && next < y_end) {
+            y = y_end;
+        } else {
+            y = next;
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn append_component_bbox_edgelet_points(
+    gray: &[u8],
+    width: usize,
+    height: usize,
+    x0: usize,
+    y0: usize,
+    x1: usize,
+    y1: usize,
+    cutoff: u8,
+    pad: usize,
+    step: usize,
+    side_points: &mut [Vec<(f32, f32)>; 4],
+) {
+    if x1 <= x0 || y1 <= y0 || width == 0 || height == 0 {
+        return;
+    }
+    let x_start = x0.saturating_sub(pad);
+    let y_start = y0.saturating_sub(pad);
+    let x_end = x1.saturating_add(pad).min(width);
+    let y_end = y1.saturating_add(pad).min(height);
+    if x_end <= x_start || y_end <= y_start {
+        return;
+    }
+
+    let step = step.max(1);
+    let mut y = y_start.saturating_add(step / 2);
+    while y < y_end {
+        push_edgelet_scan_x(
+            gray,
+            width,
+            height,
+            y,
+            x_start as isize,
+            x_end.saturating_sub(1) as isize,
+            1,
+            cutoff,
+            &mut side_points[3],
+        );
+        push_edgelet_scan_x(
+            gray,
+            width,
+            height,
+            y,
+            x_end.saturating_sub(1) as isize,
+            x_start as isize,
+            -1,
+            cutoff,
+            &mut side_points[1],
+        );
+        y = y.saturating_add(step);
+    }
+
+    let mut x = x_start.saturating_add(step / 2);
+    while x < x_end {
+        push_edgelet_scan_y(
+            gray,
+            width,
+            height,
+            x,
+            y_start as isize,
+            y_end.saturating_sub(1) as isize,
+            1,
+            cutoff,
+            &mut side_points[0],
+        );
+        push_edgelet_scan_y(
+            gray,
+            width,
+            height,
+            x,
+            y_end.saturating_sub(1) as isize,
+            y_start as isize,
+            -1,
+            cutoff,
+            &mut side_points[2],
+        );
+        x = x.saturating_add(step);
+    }
+}
+
+fn fit_edgelet_line_robust(points: &[(f32, f32)]) -> Option<eidos_geometry::FitLineF> {
+    let line = eidos_geometry::fit_line_pca_f32(points)?;
+    if points.len() < 8 {
+        return Some(line);
+    }
+
+    let nx = -line.dir.y;
+    let ny = line.dir.x;
+    let mut mean = 0.0f32;
+    for point in points {
+        mean += ((point.0 - line.point.x) * nx + (point.1 - line.point.y) * ny).abs();
+    }
+    mean /= points.len() as f32;
+
+    let mut variance = 0.0f32;
+    for point in points {
+        let distance = ((point.0 - line.point.x) * nx + (point.1 - line.point.y) * ny).abs();
+        let delta = distance - mean;
+        variance += delta * delta;
+    }
+    variance /= points.len() as f32;
+    let threshold = (mean + variance.sqrt() * 1.5).max(1.75);
+
+    let mut trimmed = Vec::<(f32, f32)>::with_capacity(points.len());
+    for point in points {
+        let distance = ((point.0 - line.point.x) * nx + (point.1 - line.point.y) * ny).abs();
+        if distance <= threshold {
+            trimmed.push(*point);
+        }
+    }
+    if trimmed.len() >= 4 && trimmed.len() < points.len() {
+        eidos_geometry::fit_line_pca_f32(trimmed.as_slice()).or(Some(line))
+    } else {
+        Some(line)
+    }
+}
+
+fn push_scaled_quad_variant(
+    dst: &mut ArucoQuads,
+    quad: ArucoQuad,
+    scale_x100: i32,
+    width: usize,
+    height: usize,
+) {
+    if scale_x100 == 100 {
+        push_unique_quad_variant(dst, quad, width, height, usize::MAX);
+        return;
+    }
+    let mut cx = 0.0f32;
+    let mut cy = 0.0f32;
+    for point in quad.corners {
+        cx += point.x as f32;
+        cy += point.y as f32;
+    }
+    cx *= 0.25;
+    cy *= 0.25;
+    let scale = scale_x100 as f32 / 100.0;
+    let mut corners = [PointI { x: 0, y: 0 }; 4];
+    for (dst_point, src_point) in corners.iter_mut().zip(quad.corners.iter()) {
+        dst_point.x = (cx + (src_point.x as f32 - cx) * scale).round() as i32;
+        dst_point.y = (cy + (src_point.y as f32 - cy) * scale).round() as i32;
+    }
+    push_unique_quad_variant(dst, ArucoQuad { corners }, width, height, usize::MAX);
+}
+
+fn push_axis_quad_from_edgelet_sides(
+    side_points: &[Vec<(f32, f32)>; 4],
+    width: usize,
+    height: usize,
+    dst: &mut ArucoQuads,
+) {
+    let min_points = experimental_active_cell_edgelet_min_side_points();
+    if side_points[0].len() < min_points
+        || side_points[1].len() < min_points
+        || side_points[2].len() < min_points
+        || side_points[3].len() < min_points
+    {
+        return;
+    }
+    let average_x = |points: &[(f32, f32)]| -> f32 {
+        points.iter().map(|point| point.0).sum::<f32>() / points.len() as f32
+    };
+    let average_y = |points: &[(f32, f32)]| -> f32 {
+        points.iter().map(|point| point.1).sum::<f32>() / points.len() as f32
+    };
+    let left = average_x(side_points[3].as_slice()).round() as i32;
+    let right = average_x(side_points[1].as_slice()).round() as i32;
+    let top = average_y(side_points[0].as_slice()).round() as i32;
+    let bottom = average_y(side_points[2].as_slice()).round() as i32;
+    if right.saturating_sub(left) < 4 || bottom.saturating_sub(top) < 4 {
+        return;
+    }
+    push_unique_quad_variant(
+        dst,
+        ArucoQuad {
+            corners: point_quad_i_from_bounds(left, top, right, bottom),
+        },
+        width,
+        height,
+        usize::MAX,
+    );
+}
+
+fn push_min_rect_quad_from_edgelet_points(
+    side_points: &[Vec<(f32, f32)>; 4],
+    width: usize,
+    height: usize,
+    dst: &mut ArucoQuads,
+) {
+    let point_count = side_points.iter().map(Vec::len).sum();
+    if point_count < 8 {
+        return;
+    }
+    let mut points = Vec::<(f32, f32)>::with_capacity(point_count);
+    for side in side_points {
+        points.extend_from_slice(side.as_slice());
+    }
+    let Some(rect) = min_area_rect_for_points_f32(points.as_slice()) else {
+        return;
+    };
+    push_unique_quad_variant(dst, points_to_quad(rect), width, height, usize::MAX);
+}
+
+fn append_active_cell_edgelet_quads(
+    side_points: &[Vec<(f32, f32)>; 4],
+    bbox: [PointI; 4],
+    width: usize,
+    height: usize,
+    dst: &mut ArucoQuads,
+) {
+    let mut lines = [eidos_geometry::FitLineF::default(); 4];
+    let min_points = experimental_active_cell_edgelet_min_side_points();
+    for side in 0..4 {
+        if side_points[side].len() < min_points {
+            if experimental_active_cell_edgelet_rich_enabled() {
+                push_min_rect_quad_from_edgelet_points(side_points, width, height, dst);
+                push_axis_quad_from_edgelet_sides(side_points, width, height, dst);
+            }
+            return;
+        }
+        let Some(line) = fit_edgelet_line_robust(side_points[side].as_slice()) else {
+            return;
+        };
+        lines[side] = line;
+    }
+
+    let mut scratch = eidos_geometry::PointQuadIFromFitLinesCleanScratch::default();
+    let (Some(corners), _) = eidos_geometry::PointQuadIFromFitLinesCleaner::find_corners(
+        eidos_geometry::PointQuadIFromFitLinesCleanArgs {
+            original: bbox,
+            lines,
+            frame_width: width,
+            frame_height: height,
+        },
+        eidos_geometry::PointQuadIFromFitLinesCleanConfig {
+            frame_slop: 8.0,
+            min_area2_abs: 32,
+            max_corner_move: width.max(height) as f32,
+        },
+        &mut scratch,
+    ) else {
+        if experimental_active_cell_edgelet_rich_enabled() {
+            push_min_rect_quad_from_edgelet_points(side_points, width, height, dst);
+            push_axis_quad_from_edgelet_sides(side_points, width, height, dst);
+        }
+        return;
+    };
+    let quad = ArucoQuad { corners };
+    push_unique_quad_variant(dst, quad, width, height, usize::MAX);
+    if experimental_active_cell_edgelet_rich_enabled() {
+        for scale_x100 in [94, 98, 102, 106] {
+            push_scaled_quad_variant(dst, quad, scale_x100, width, height);
+        }
+        push_min_rect_quad_from_edgelet_points(side_points, width, height, dst);
+        push_axis_quad_from_edgelet_sides(side_points, width, height, dst);
+    }
+}
+
+fn append_experimental_active_cell_boundary_quads(
+    frame: &Frame,
+    scratch: &mut Scratch,
+    dst: &mut ArucoQuads,
+) {
+    dst.items.clear();
+    let width = frame.width;
+    let height = frame.height;
+    if width == 0 || height == 0 {
+        return;
+    }
+
+    let (threshold, min_range) = direct_experiment_threshold_params();
+    let shift = crate::roi_frontend_env::MASK_TILE / 2;
+    let cells_x = width.div_ceil(shift);
+    let cells_y = height.div_ceil(shift);
+    if cells_x == 0 || cells_y == 0 {
+        return;
+    }
+
+    eidos_mask::TraceFastCellGridActiveCellRunCleaner::new(
+        eidos_mask::TraceFastCellGridActiveCellRunCleanConfig {
+            mask_tile: crate::roi_frontend_env::MASK_TILE,
+            threshold,
+            min_range,
+            min_dark_pixels: 1,
+        },
+    )
+    .expect("valid active-cell boundary quad source config")
+    .build_into(
+        eidos_mask::TraceFastCellGridActiveCellRunCleanArgs {
+            luma: frame.gray.as_ref(),
+            width,
+            height,
+            tile_backgrounds: scratch.tile_backgrounds.as_slice(),
+            tile_ranges: scratch.tile_ranges.as_slice(),
+            tile_mins: scratch.tile_mins.as_slice(),
+            shifted_backgrounds: scratch.shifted_backgrounds.as_slice(),
+            shifted_ranges: scratch.shifted_ranges.as_slice(),
+            shifted_mins: scratch.shifted_mins.as_slice(),
+        },
+        &mut scratch.trace_fast_cell_grid_active_cell_run,
+        &mut scratch.trace_sparse_rowspan_cell_runs,
+    );
+    let _ = eidos_mask::FastCellGridActiveCellComponentCleaner::new(
+        eidos_mask::FastCellGridActiveCellComponentCleanConfig {
+            merge_gap: 1,
+            touching_merges: true,
+        },
+    )
+    .build_into(
+        eidos_mask::FastCellGridActiveCellComponentCleanArgs {
+            cell_runs: scratch.trace_sparse_rowspan_cell_runs.as_slice(),
+            cells_x,
+            cells_y,
+            cell_area: shift.saturating_mul(shift),
+            parent: &mut scratch.trace_sparse_rowspan_component_parent,
+            previous_runs: &mut scratch.trace_sparse_rowspan_component_prev_runs,
+            current_runs: &mut scratch.trace_sparse_rowspan_component_curr_runs,
+            component_runs: &mut scratch.trace_sparse_rowspan_component_runs,
+            x0: &mut scratch.trace_sparse_rowspan_component_x0,
+            y0: &mut scratch.trace_sparse_rowspan_component_y0,
+            x1: &mut scratch.trace_sparse_rowspan_component_x1,
+            y1: &mut scratch.trace_sparse_rowspan_component_y1,
+            pixels: &mut scratch.trace_sparse_rowspan_component_pixels,
+            touched_roots: &mut scratch.trace_sparse_rowspan_component_touched_roots,
+        },
+        &mut scratch.trace_fast_cell_grid_active_cell_component,
+    );
+
+    let labels = scratch.trace_sparse_rowspan_component_parent.len();
+    if labels == 0 {
+        return;
+    }
+
+    let empty = usize::MAX;
+    let mut cell_roots = vec![empty; cells_x.saturating_mul(cells_y)];
+    for run in scratch.trace_sparse_rowspan_component_runs.iter().copied() {
+        let root = run.label as usize;
+        if root >= labels {
+            continue;
+        }
+        let y = run.y as usize;
+        if y >= cells_y {
+            continue;
+        }
+        let x0 = (run.x0 as usize).min(cells_x);
+        let x1 = (run.x1 as usize).min(cells_x);
+        for x in x0..x1 {
+            cell_roots[y * cells_x + x] = root;
+        }
+    }
+
+    let mut boundary_points = Vec::<Vec<(f32, f32)>>::new();
+    boundary_points.resize_with(labels, Vec::new);
+    let use_dp = experimental_active_cell_boundary_dp_enabled();
+    let use_edgelets = experimental_active_cell_edgelet_quads_enabled();
+    let mut boundary_segments = if use_dp {
+        let mut segments = Vec::<Vec<(PointI, PointI)>>::new();
+        segments.resize_with(labels, Vec::new);
+        Some(segments)
+    } else {
+        None
+    };
+    let mut edgelet_side_points = if use_edgelets {
+        let mut points = Vec::<[Vec<(f32, f32)>; 4]>::new();
+        points.resize_with(labels, || std::array::from_fn(|_| Vec::new()));
+        Some(points)
+    } else {
+        None
+    };
+    let mut edgelet_cutoff_sum = if use_edgelets {
+        vec![0u32; labels]
+    } else {
+        Vec::new()
+    };
+    let mut edgelet_cutoff_count = if use_edgelets {
+        vec![0u32; labels]
+    } else {
+        Vec::new()
+    };
+    for run in scratch.trace_sparse_rowspan_component_runs.iter().copied() {
+        let root = run.label as usize;
+        if root >= labels {
+            continue;
+        }
+        let y = run.y as usize;
+        if y >= cells_y {
+            continue;
+        }
+        let x0 = (run.x0 as usize).min(cells_x);
+        let x1 = (run.x1 as usize).min(cells_x);
+        for x in x0..x1 {
+            let cell_px0 = x.saturating_mul(shift).min(width);
+            let cell_px1 = x.saturating_add(1).saturating_mul(shift).min(width);
+            let cell_py0 = y.saturating_mul(shift).min(height);
+            let cell_py1 = y.saturating_add(1).saturating_mul(shift).min(height);
+            let px0 = cell_px0 as f32;
+            let px1 = cell_px1 as f32;
+            let py0 = cell_py0 as f32;
+            let py1 = cell_py1 as f32;
+            if px0 >= px1 || py0 >= py1 {
+                continue;
+            }
+            let row = y * cells_x;
+            let left_open = x == 0 || cell_roots[row + x - 1] != root;
+            let right_open = x + 1 >= cells_x || cell_roots[row + x + 1] != root;
+            let top_open = y == 0 || cell_roots[(y - 1) * cells_x + x] != root;
+            let bottom_open = y + 1 >= cells_y || cell_roots[(y + 1) * cells_x + x] != root;
+            let points = &mut boundary_points[root];
+            let cutoff = if use_edgelets {
+                active_cell_cutoff_from_cached_grids(
+                    scratch,
+                    x,
+                    y,
+                    width,
+                    height,
+                    crate::roi_frontend_env::MASK_TILE,
+                    threshold,
+                    min_range,
+                )
+            } else {
+                None
+            };
+            if let Some(cutoff) = cutoff {
+                edgelet_cutoff_sum[root] = edgelet_cutoff_sum[root].saturating_add(cutoff as u32);
+                edgelet_cutoff_count[root] = edgelet_cutoff_count[root].saturating_add(1);
+            }
+            if left_open {
+                let mid = (py0 + py1) * 0.5;
+                points.extend([(px0, py0), (px0, mid), (px0, py1)]);
+                if let Some(segments) = boundary_segments.as_mut() {
+                    segments[root].push((
+                        PointI {
+                            x: px0 as i32,
+                            y: py1 as i32,
+                        },
+                        PointI {
+                            x: px0 as i32,
+                            y: py0 as i32,
+                        },
+                    ));
+                }
+                if let (Some(cutoff), Some(side_points)) = (cutoff, edgelet_side_points.as_mut()) {
+                    let y_step = 4usize;
+                    let mut sy = cell_py0.saturating_add(2);
+                    while sy < cell_py1 {
+                        push_edgelet_scan_x(
+                            frame.gray.as_ref(),
+                            width,
+                            height,
+                            sy,
+                            cell_px0 as isize - 4,
+                            cell_px1.saturating_sub(1) as isize,
+                            1,
+                            cutoff,
+                            &mut side_points[root][3],
+                        );
+                        sy = sy.saturating_add(y_step);
+                    }
+                }
+            }
+            if right_open {
+                let mid = (py0 + py1) * 0.5;
+                points.extend([(px1, py0), (px1, mid), (px1, py1)]);
+                if let Some(segments) = boundary_segments.as_mut() {
+                    segments[root].push((
+                        PointI {
+                            x: px1 as i32,
+                            y: py0 as i32,
+                        },
+                        PointI {
+                            x: px1 as i32,
+                            y: py1 as i32,
+                        },
+                    ));
+                }
+                if let (Some(cutoff), Some(side_points)) = (cutoff, edgelet_side_points.as_mut()) {
+                    let y_step = 4usize;
+                    let mut sy = cell_py0.saturating_add(2);
+                    while sy < cell_py1 {
+                        push_edgelet_scan_x(
+                            frame.gray.as_ref(),
+                            width,
+                            height,
+                            sy,
+                            cell_px1 as isize + 3,
+                            cell_px0 as isize,
+                            -1,
+                            cutoff,
+                            &mut side_points[root][1],
+                        );
+                        sy = sy.saturating_add(y_step);
+                    }
+                }
+            }
+            if top_open {
+                let mid = (px0 + px1) * 0.5;
+                points.extend([(px0, py0), (mid, py0), (px1, py0)]);
+                if let Some(segments) = boundary_segments.as_mut() {
+                    segments[root].push((
+                        PointI {
+                            x: px0 as i32,
+                            y: py0 as i32,
+                        },
+                        PointI {
+                            x: px1 as i32,
+                            y: py0 as i32,
+                        },
+                    ));
+                }
+                if let (Some(cutoff), Some(side_points)) = (cutoff, edgelet_side_points.as_mut()) {
+                    let x_step = 4usize;
+                    let mut sx = cell_px0.saturating_add(2);
+                    while sx < cell_px1 {
+                        push_edgelet_scan_y(
+                            frame.gray.as_ref(),
+                            width,
+                            height,
+                            sx,
+                            cell_py0 as isize - 4,
+                            cell_py1.saturating_sub(1) as isize,
+                            1,
+                            cutoff,
+                            &mut side_points[root][0],
+                        );
+                        sx = sx.saturating_add(x_step);
+                    }
+                }
+            }
+            if bottom_open {
+                let mid = (px0 + px1) * 0.5;
+                points.extend([(px0, py1), (mid, py1), (px1, py1)]);
+                if let Some(segments) = boundary_segments.as_mut() {
+                    segments[root].push((
+                        PointI {
+                            x: px1 as i32,
+                            y: py1 as i32,
+                        },
+                        PointI {
+                            x: px0 as i32,
+                            y: py1 as i32,
+                        },
+                    ));
+                }
+                if let (Some(cutoff), Some(side_points)) = (cutoff, edgelet_side_points.as_mut()) {
+                    let x_step = 4usize;
+                    let mut sx = cell_px0.saturating_add(2);
+                    while sx < cell_px1 {
+                        push_edgelet_scan_y(
+                            frame.gray.as_ref(),
+                            width,
+                            height,
+                            sx,
+                            cell_py1 as isize + 3,
+                            cell_py0 as isize,
+                            -1,
+                            cutoff,
+                            &mut side_points[root][2],
+                        );
+                        sx = sx.saturating_add(x_step);
+                    }
+                }
+            }
+        }
+    }
+
+    if let Some(side_points) = edgelet_side_points.as_mut() {
+        let pad = experimental_active_cell_edgelet_bbox_scan_pad();
+        let step = experimental_active_cell_edgelet_scan_step();
+        for root in scratch
+            .trace_sparse_rowspan_component_touched_roots
+            .iter()
+            .copied()
+        {
+            if root >= labels || edgelet_cutoff_count.get(root).copied().unwrap_or(0) == 0 {
+                continue;
+            }
+            let x0 = scratch.trace_sparse_rowspan_component_x0[root]
+                .saturating_mul(shift)
+                .min(width);
+            let y0 = scratch.trace_sparse_rowspan_component_y0[root]
+                .saturating_mul(shift)
+                .min(height);
+            let x1 = scratch.trace_sparse_rowspan_component_x1[root]
+                .saturating_mul(shift)
+                .min(width);
+            let y1 = scratch.trace_sparse_rowspan_component_y1[root]
+                .saturating_mul(shift)
+                .min(height);
+            let cutoff = (edgelet_cutoff_sum[root] / edgelet_cutoff_count[root]).min(255) as u8;
+            append_component_bbox_edgelet_points(
+                frame.gray.as_ref(),
+                width,
+                height,
+                x0,
+                y0,
+                x1,
+                y1,
+                cutoff,
+                pad,
+                step,
+                &mut side_points[root],
+            );
+        }
+    }
+
+    let frame_area = width.saturating_mul(height).max(1);
+    let max_area_x1000 = experimental_grid_box_predecode_max_area_x1000();
+    let include_bbox = experimental_active_cell_boundary_include_bbox_enabled();
+    for root in scratch
+        .trace_sparse_rowspan_component_touched_roots
+        .iter()
+        .copied()
+    {
+        if root >= labels
+            || scratch
+                .trace_sparse_rowspan_component_pixels
+                .get(root)
+                .copied()
+                .unwrap_or(0)
+                < 64
+        {
+            continue;
+        }
+        let points = &boundary_points[root];
+        if points.len() < 8 {
+            continue;
+        }
+        let x0 = scratch.trace_sparse_rowspan_component_x0[root]
+            .saturating_mul(shift)
+            .min(width);
+        let y0 = scratch.trace_sparse_rowspan_component_y0[root]
+            .saturating_mul(shift)
+            .min(height);
+        let x1 = scratch.trace_sparse_rowspan_component_x1[root]
+            .saturating_mul(shift)
+            .min(width);
+        let y1 = scratch.trace_sparse_rowspan_component_y1[root]
+            .saturating_mul(shift)
+            .min(height);
+        let area = x1.saturating_sub(x0).saturating_mul(y1.saturating_sub(y0));
+        if area >= frame_area
+            || (max_area_x1000 > 0 && area.saturating_mul(1000) / frame_area > max_area_x1000)
+        {
+            continue;
+        }
+        if include_bbox {
+            dst.items.push(ArucoQuad {
+                corners: point_quad_i_from_bounds(x0 as i32, y0 as i32, x1 as i32, y1 as i32),
+            });
+        }
+        if let Some(segments) = boundary_segments.as_ref() {
+            append_active_cell_boundary_dp_quad(segments[root].as_slice(), width, height, dst);
+            continue;
+        }
+        if let Some(side_points) = edgelet_side_points.as_ref() {
+            append_active_cell_edgelet_quads(
+                &side_points[root],
+                point_quad_i_from_bounds(x0 as i32, y0 as i32, x1 as i32, y1 as i32),
+                width,
+                height,
+                dst,
+            );
+            continue;
+        }
+        let Some(rect) = min_area_rect_for_points_f32(points.as_slice()) else {
+            continue;
+        };
+        dst.items.push(points_to_quad(rect));
+    }
+}
+
+fn append_experimental_grid_box_predecode_quads(
+    rois: &[RoiBox],
+    width: usize,
+    height: usize,
+    dst: &mut ArucoQuads,
+) {
+    dst.items.clear();
+    let frame_area = width.saturating_mul(height).max(1);
+    let max_area_x1000 = experimental_grid_box_predecode_max_area_x1000();
+    for roi in rois.iter().copied() {
+        let x0 = roi.x0.min(width);
+        let y0 = roi.y0.min(height);
+        let x1 = roi.x1.min(width);
+        let y1 = roi.y1.min(height);
+        let box_w = x1.saturating_sub(x0);
+        let box_h = y1.saturating_sub(y0);
+        if box_w < 4 || box_h < 4 {
+            continue;
+        }
+        let area = box_w.saturating_mul(box_h);
+        if area >= frame_area {
+            continue;
+        }
+        if max_area_x1000 > 0 && area.saturating_mul(1000) / frame_area > max_area_x1000 {
+            continue;
+        }
+
+        dst.items.push(ArucoQuad {
+            corners: point_quad_i_from_bounds(x0 as i32, y0 as i32, x1 as i32, y1 as i32),
+        });
+
+        let side = box_w.max(box_h);
+        let cx = (x0 + x1) as i32 / 2;
+        let cy = (y0 + y1) as i32 / 2;
+        for scale_x100 in [90usize, 100, 110] {
+            let scaled = side.saturating_mul(scale_x100).saturating_add(50) / 100;
+            if scaled < 4 {
+                continue;
+            }
+            let half = (scaled as i32 + 1) / 2;
+            let sx0 = (cx - half).max(0);
+            let sy0 = (cy - half).max(0);
+            let sx1 = (cx + half).min(width as i32);
+            let sy1 = (cy + half).min(height as i32);
+            if sx1 - sx0 >= 4 && sy1 - sy0 >= 4 {
+                dst.items.push(ArucoQuad {
+                    corners: point_quad_i_from_bounds(sx0, sy0, sx1, sy1),
+                });
+            }
+        }
+    }
+}
 
 fn gray_frame(frame: &Frame) -> Result<FrameLease, Box<dyn std::error::Error>> {
     let resolution =
@@ -94,10 +2193,11 @@ fn prepare_trace_rois_from_current_components(
     max_area: usize,
     split_size: usize,
     split_pad: usize,
+    force_enabled: bool,
     dst: &mut Vec<RoiBox>,
 ) -> bool {
     let roi_config = live_trace_component_roi_config(min_area, max_area, split_pad);
-    if !roi_config.enabled {
+    if !force_enabled && !roi_config.enabled {
         return false;
     }
     let labels = scratch.cc_parent.len();
@@ -198,6 +2298,21 @@ fn filter_trace_rois_by_aspect(
         let min_side = width.min(height).max(1);
         width.max(height).saturating_mul(100) / min_side <= max_aspect_x100
     });
+}
+
+fn direct_active_cell_shape_counts(scratch: &Scratch) -> (usize, usize, usize) {
+    let mut total = 0usize;
+    let mut full = 0usize;
+    for cells in [
+        scratch.direct_active_cells.as_slice(),
+        scratch.direct_active_cells_b.as_slice(),
+        scratch.direct_active_cells_c.as_slice(),
+        scratch.direct_active_cells_d.as_slice(),
+    ] {
+        total = total.saturating_add(cells.len());
+        full = full.saturating_add(cells.iter().filter(|cell| cell.full_cell).count());
+    }
+    (total, full, total.saturating_sub(full))
 }
 
 fn filter_candidate_quads_by_shape(
@@ -383,12 +2498,28 @@ struct SupplementalVariantRunReport {
     decode_variants: Duration,
 }
 
+#[derive(Clone, Copy, Debug, Default)]
+struct FinalPostprocessTiming {
+    total: Duration,
+    outer_border_gate: Duration,
+    fast_fp_gate: Duration,
+    same_id_geom_alt: Duration,
+    same_id_evidence_alt: Duration,
+    cross_id_evidence: Duration,
+    corrected_edge_filter: Duration,
+    detection_dedup: Duration,
+    corner_postprocess: Duration,
+    geom_cleanup: Duration,
+    source_quad_snap: Duration,
+}
+
 struct SupplementalVariantRunArgs<'a> {
     source_frame: &'a FrameLease,
     live_config: LiveFastedgeRuntimeConfig,
     width: usize,
     height: usize,
     roi_quads: &'a crate::ArucoQuads,
+    roi_quads_deduped: bool,
     supplemental_variant_source_quads: &'a mut crate::ArucoQuads,
     detections: &'a mut crate::ArucoDetections,
     filtered_variant_quads: &'a mut crate::ArucoQuads,
@@ -444,7 +2575,7 @@ impl LiveFastedgeDetector {
         let extra_decoder = QuadDetectionDecoder::new_with_config(
             dictionary,
             QuadDetectionDecoderConfig {
-                max_correction_bits: 0,
+                max_correction_bits: live_extra_decoder_max_correction_bits(),
                 sampler: BitGridSamplerConfig {
                     marker_size: dictionary.marker_size,
                     threshold: 128,
@@ -517,7 +2648,7 @@ impl LiveFastedgeDetector {
         &mut self,
         raw_luma: &[u8],
     ) -> Result<LiveFastedgeOutput<'_>, Box<dyn std::error::Error>> {
-        self.detect_luma_inner(raw_luma, None)
+        self.detect_luma_inner(raw_luma, None, None)
     }
 
     pub fn detect_luma_arc(
@@ -525,13 +2656,31 @@ impl LiveFastedgeDetector {
         raw_luma: std::sync::Arc<[u8]>,
     ) -> Result<LiveFastedgeOutput<'_>, Box<dyn std::error::Error>> {
         let raw_luma_view = std::sync::Arc::clone(&raw_luma);
-        self.detect_luma_inner(raw_luma_view.as_ref(), Some(raw_luma))
+        self.detect_luma_inner(raw_luma_view.as_ref(), Some(raw_luma), None)
+    }
+
+    pub fn detect_luma_with_external_cc_runs(
+        &mut self,
+        raw_luma: &[u8],
+        external_cc: &LiveFastedgeExternalCcRuns,
+    ) -> Result<LiveFastedgeOutput<'_>, Box<dyn std::error::Error>> {
+        self.detect_luma_inner(raw_luma, None, Some(external_cc))
+    }
+
+    pub fn detect_luma_arc_with_external_cc_runs(
+        &mut self,
+        raw_luma: std::sync::Arc<[u8]>,
+        external_cc: &LiveFastedgeExternalCcRuns,
+    ) -> Result<LiveFastedgeOutput<'_>, Box<dyn std::error::Error>> {
+        let raw_luma_view = std::sync::Arc::clone(&raw_luma);
+        self.detect_luma_inner(raw_luma_view.as_ref(), Some(raw_luma), Some(external_cc))
     }
 
     fn detect_luma_inner(
         &mut self,
         raw_luma: &[u8],
         raw_luma_owned: Option<std::sync::Arc<[u8]>>,
+        external_cc: Option<&LiveFastedgeExternalCcRuns>,
     ) -> Result<LiveFastedgeOutput<'_>, Box<dyn std::error::Error>> {
         let source_setup_start = Instant::now();
         if raw_luma.len() != self.width.saturating_mul(self.height) {
@@ -594,17 +2743,27 @@ impl LiveFastedgeDetector {
         let trace_lpt_foreground_weight = live_config.trace_lpt_foreground_weight;
         let trace_lpt_run_weight = live_config.trace_lpt_run_weight;
         let parallel_trace_task_count = live_config.parallel_trace_task_count;
+        let component_frontend = live_component_frontend_enabled()
+            && matches!(roi_frontend_config.mode, RoiFrontendMode::FullFrame);
 
         let total_start = Instant::now();
 
         let mask_start = Instant::now();
-        let _ = run_initial_mask_counts_for_pipeline(
-            &self.frame,
-            &mut self.scratch,
-            TRACE_MASK_MODE,
-            true,
-            roi_frontend_config.mode.needs_tree_count(),
-        );
+        if external_cc.is_none() {
+            let _ = run_initial_mask_counts_for_pipeline(
+                &self.frame,
+                &mut self.scratch,
+                TRACE_MASK_MODE,
+                true,
+                roi_frontend_config.mode.needs_tree_count() && !component_frontend,
+            );
+        } else {
+            self.scratch.mask_profile_cell_us = 0.0;
+            self.scratch.mask_profile_grid_us = 0.0;
+            self.scratch.mask_profile_emit_us = 0.0;
+            self.scratch.roi_boxes.clear();
+            self.scratch.direct_active_cells.clear();
+        }
         let mask_prep = mask_start.elapsed();
         let mask_cell_stats =
             std::time::Duration::from_secs_f64(self.scratch.mask_profile_cell_us / 1_000_000.0);
@@ -612,6 +2771,483 @@ impl LiveFastedgeDetector {
             std::time::Duration::from_secs_f64(self.scratch.mask_profile_grid_us / 1_000_000.0);
         let mask_emit =
             std::time::Duration::from_secs_f64(self.scratch.mask_profile_emit_us / 1_000_000.0);
+
+        let roi_start = Instant::now();
+        if external_cc.is_some() || component_frontend {
+            self.scratch.roi_boxes.clear();
+            self.scratch.roi_boxes.push(RoiBox {
+                x0: 0,
+                y0: 0,
+                x1: self.width,
+                y1: self.height,
+            });
+        } else {
+            let _ =
+                run_roi_frontend_from_counts(&self.frame, &mut self.scratch, roi_frontend_config);
+        }
+        let ccl_roi_select = roi_start.elapsed();
+
+        let prepare_trace_rois_start = Instant::now();
+        if external_cc.is_some() {
+            self.trace_rois.clear();
+        } else if component_frontend {
+            self.trace_rois.clear();
+            self.trace_rois.push(RoiBox {
+                x0: 0,
+                y0: 0,
+                x1: self.width,
+                y1: self.height,
+            });
+        } else {
+            eidos_geometry::HalfOpenBoxPrepareCleaner::new(
+                eidos_geometry::HalfOpenBoxPrepareCleanConfig {
+                    min_area: trace_roi_min_area,
+                    max_area: trace_roi_max_area,
+                    split_size: trace_roi_split_size,
+                    split_pad: trace_roi_split_pad,
+                },
+            )
+            .prepare_into(
+                eidos_geometry::HalfOpenBoxPrepareCleanArgs {
+                    boxes: self.scratch.roi_boxes.as_slice(),
+                    width: self.width,
+                    height: self.height,
+                },
+                &mut self.scratch.half_open_box_prepare,
+                &mut self.trace_rois,
+            );
+        }
+        let prepare_trace_rois = prepare_trace_rois_start.elapsed();
+        self.output_rois.clear();
+        self.output_rois
+            .extend(self.trace_rois.iter().copied().map(frame_roi_from_box));
+        let output_trace_roi_count = self.trace_rois.len();
+
+        if experimental_grid_box_predecode_only_enabled() {
+            self.scratch.cc_runs.clear();
+            self.scratch.cc_parent.clear();
+            self.scratch.cc_x0.clear();
+            self.scratch.cc_y0.clear();
+            self.scratch.cc_x1.clear();
+            self.scratch.cc_y1.clear();
+            self.scratch.cc_pixels.clear();
+            self.scratch.trace_touched_roots.clear();
+            self.scratch.trace_fused_runs.clear();
+            self.scratch.trace_runs.clear();
+            self.scratch.trace_binary_runs.clear();
+
+            let quad_start = Instant::now();
+            if experimental_active_cell_boundary_quads_enabled() {
+                append_experimental_active_cell_boundary_quads(
+                    &self.frame,
+                    &mut self.scratch,
+                    &mut self.roi_quads,
+                );
+            } else if experimental_active_cell_component_quads_enabled() {
+                append_experimental_active_cell_component_quads(
+                    &self.frame,
+                    &mut self.scratch,
+                    &mut self.roi_quads,
+                );
+            } else {
+                append_experimental_grid_box_predecode_quads(
+                    self.trace_rois.as_slice(),
+                    self.width,
+                    self.height,
+                    &mut self.roi_quads,
+                );
+            }
+            let prepare_variant_source = Duration::ZERO;
+            self.variant_source_quads.items.clear();
+            let roi_quads = quad_start.elapsed();
+            let roi_quad_count_before_dedup = self.roi_quads.items.len();
+
+            let decode_start = Instant::now();
+            let quad_dedup_start = Instant::now();
+            if !live_config.skip_quad_dedup {
+                dedup_roi_quads_before_decode(&mut self.roi_quads);
+            }
+            let quad_dedup = quad_dedup_start.elapsed();
+            if experimental_grid_box_pregate_enabled() {
+                self.filtered_variant_quads.items.clear();
+                filter_predecode_quads_by_grid_pregate(
+                    source_frame,
+                    &self.roi_quads,
+                    4,
+                    6,
+                    true,
+                    -1,
+                    &self.dictionary_key_bits16,
+                    &self.dictionary_min_hamming16,
+                    &mut self.filtered_variant_quads,
+                )?;
+                self.roi_quads.items.clear();
+                self.roi_quads
+                    .items
+                    .extend_from_slice(self.filtered_variant_quads.items.as_slice());
+            }
+            let roi_quad_count_after_dedup = self.roi_quads.items.len();
+
+            self.detections.items.clear();
+            let decode_base_start = Instant::now();
+            decode_quads_into_union(
+                &mut self.decoder,
+                if base_extra_decode_enabled {
+                    Some(&mut self.extra_decoder)
+                } else {
+                    None
+                },
+                &mut self.extra_detections,
+                &mut self.base_extra_decode_quads,
+                &mut self.base_primary_decode_keys,
+                &live_config.base_extra_pregate,
+                source_frame,
+                &self.roi_quads,
+                &self.dictionary_key_bits16,
+                &self.dictionary_min_hamming16,
+                &mut self.detections,
+            )?;
+            let decode_base = decode_base_start.elapsed();
+            let base_extra_decode_quad_count = self.base_extra_decode_quads.items.len();
+
+            let mut build_primary_variants = Duration::ZERO;
+            let filter_primary_variants = Duration::ZERO;
+            let pregate_primary_variants = Duration::ZERO;
+            let mut decode_primary_variants = Duration::ZERO;
+            let mut primary_variant_quad_count = 0usize;
+            let mut filtered_primary_variant_quad_count = 0usize;
+            let mut pregated_primary_variant_quad_count = 0usize;
+            if primary_variants_enabled {
+                let build_primary_variants_start = Instant::now();
+                build_predecode_quad_variants_with_frame_pregate(
+                    source_frame,
+                    &self.roi_quads,
+                    self.width,
+                    self.height,
+                    Some(&self.detections),
+                    primary_skip_center_px,
+                    PREDECODE_SCALES_X100,
+                    EMPTY_I32,
+                    EMPTY_I32,
+                    PREDECODE_SINGLE_SIDE_OFFSETS,
+                    EMPTY_I32,
+                    EMPTY_I32,
+                    EMPTY_I32,
+                    EMPTY_I32,
+                    EMPTY_I32,
+                    true,
+                    PREDECODE_BBOX_SQUARE_SCALES_X100,
+                    true,
+                    EMPTY_I32,
+                    false,
+                    EMPTY_I32,
+                    EMPTY_I32,
+                    EMPTY_I32,
+                    EMPTY_I32,
+                    true,
+                    PREDECODE_SPLIT_SEGMENTS,
+                    true,
+                    220,
+                    PREDECODE_SPLIT_SCALES_X100,
+                    PREDECODE_SPLIT_EXTRA_SCALES_X100,
+                    PREDECODE_SPLIT_EXTRA_SCALE_SEGMENTS,
+                    PREDECODE_SPLIT_TRANSLATE_OFFSETS,
+                    true,
+                    true,
+                    primary_max_variants,
+                    0,
+                    0,
+                    false,
+                    12,
+                    0,
+                    true,
+                    -1,
+                    &self.dictionary_key_bits16,
+                    &self.dictionary_min_hamming16,
+                    &mut self.pregated_variant_quads,
+                    &mut self.variant_skip_centers,
+                    &mut self.variant_seen_keys,
+                )?;
+                build_primary_variants = build_primary_variants_start.elapsed();
+                primary_variant_quad_count = self.pregated_variant_quads.items.len();
+                filtered_primary_variant_quad_count = self.pregated_variant_quads.items.len();
+                pregated_primary_variant_quad_count = self.pregated_variant_quads.items.len();
+
+                let decode_primary_variants_start = Instant::now();
+                decode_quads_primary_into_union(
+                    &mut self.decoder,
+                    if variant_extra_decode_enabled {
+                        Some(&mut self.extra_decoder)
+                    } else {
+                        None
+                    },
+                    source_frame,
+                    &self.pregated_variant_quads,
+                    &mut self.extra_detections,
+                    &mut self.detections,
+                    1,
+                    &self.dictionary_lookup,
+                    30,
+                    16,
+                    0,
+                )?;
+                decode_primary_variants = decode_primary_variants_start.elapsed();
+            } else {
+                self.pregated_variant_quads.items.clear();
+            }
+
+            let final_postprocess = Self::run_final_postprocess(
+                source_frame,
+                live_config,
+                &mut self.detections,
+                &self.roi_quads,
+                &self.dictionary_lookup,
+                self.width,
+                self.height,
+                &mut self.same_id_evidence_kept_detections,
+                &mut self.same_id_evidence_kept_scores,
+                &mut self.cross_id_evidence_scores,
+                &mut self.cross_id_kept_scores,
+                &mut self.detection_dedup_metas,
+                &mut self.final_cleanup_drop,
+            )?;
+            let decode_post = decode_start.elapsed();
+
+            let (direct_active_cells, direct_full_active_cells, direct_partial_active_cells) =
+                direct_active_cell_shape_counts(&self.scratch);
+            let timing = LiveFastedgeTiming {
+                total: total_start.elapsed(),
+                source_setup,
+                mask_prep,
+                mask_cell_stats,
+                mask_grid_build,
+                mask_emit,
+                ccl_roi_select,
+                prepare_trace_rois,
+                emit_trace_cc_runs: Duration::ZERO,
+                materialize_compact_runs: Duration::ZERO,
+                roi_quads,
+                trace_compact_quads: Duration::ZERO,
+                append_hull_dp_quads: Duration::ZERO,
+                append_boundary_extrema_quads: Duration::ZERO,
+                trace_publish: Duration::ZERO,
+                trace_join: Duration::ZERO,
+                trace_workspace_prepare: Duration::ZERO,
+                trace_relabel: Duration::ZERO,
+                trace_root_chain: Duration::ZERO,
+                trace_post_compact: Duration::ZERO,
+                trace_ready_finalize: Duration::ZERO,
+                trace_prebuild: Duration::ZERO,
+                selective_trace_predecode: Duration::ZERO,
+                prepare_variant_source,
+                predecode_edge_refine: Duration::ZERO,
+                decode_post,
+                quad_dedup,
+                build_primary_variants,
+                decode_base,
+                filter_primary_variants,
+                pregate_primary_variants,
+                decode_primary_variants,
+                decode_primary_core: Duration::ZERO,
+                failed_local_filter_build: Duration::ZERO,
+                failed_local_decode: Duration::ZERO,
+                failed_extra_perspective_build: Duration::ZERO,
+                failed_extra_perspective_decode: Duration::ZERO,
+                failed_fine_filter_build: Duration::ZERO,
+                failed_fine_decode: Duration::ZERO,
+                prepare_supplemental_source: Duration::ZERO,
+                pregate_supplemental_source: Duration::ZERO,
+                build_supplemental_variants: Duration::ZERO,
+                pregate_supplemental_variants: Duration::ZERO,
+                decode_supplemental_variants: Duration::ZERO,
+                final_postprocess: final_postprocess.total,
+                final_outer_border_gate: final_postprocess.outer_border_gate,
+                final_fast_fp_gate: final_postprocess.fast_fp_gate,
+                final_same_id_geom_alt: final_postprocess.same_id_geom_alt,
+                final_same_id_evidence_alt: final_postprocess.same_id_evidence_alt,
+                final_cross_id_evidence: final_postprocess.cross_id_evidence,
+                final_corrected_edge_filter: final_postprocess.corrected_edge_filter,
+                final_detection_dedup: final_postprocess.detection_dedup,
+                final_corner_postprocess: final_postprocess.corner_postprocess,
+                final_geom_cleanup: final_postprocess.geom_cleanup,
+                final_source_quad_snap: final_postprocess.source_quad_snap,
+                trace_roi_count: output_trace_roi_count,
+                roi_quad_count_before_dedup,
+                roi_quad_count_after_dedup,
+                frame_pixels: self.width.saturating_mul(self.height),
+                mask_pixels: self.scratch.mask_pixels_cached,
+                direct_active_cells,
+                direct_full_active_cells,
+                direct_partial_active_cells,
+                direct_active_indices: self.scratch.direct_active_indices.len()
+                    + self.scratch.direct_active_indices_b.len(),
+                cc_run_count: 0,
+                trace_run_count: 0,
+                trace_binary_run_count: 0,
+                trace_fused_run_count: 0,
+                cc_label_count: self.scratch.cc_parent.len(),
+                trace_candidate_root_count: self.scratch.trace_candidate_roots.len(),
+                trace_touched_root_count: 0,
+                trace_pre_filter_run_count: 0,
+                trace_post_filter_run_count: 0,
+                trace_support_filter_dropped_runs: 0,
+                trace_support_filter_dropped_pixels: 0,
+                trace_same_candidate_rows: 0,
+                trace_same_hit_rows: 0,
+                trace_same_hit_runs: 0,
+                trace_label_event_run_count: 0,
+                trace_label_event_union_count: 0,
+                trace_roi_scope_requested: 0,
+                trace_roi_scope_used: 0,
+                trace_roi_scope_full_frame: 0,
+                trace_roi_scope_selected_area_x1000: 0,
+                trace_roi_scope_union_area_x1000: 0,
+                trace_roi_scope_summed_area_x1000: 0,
+                compact_run_count: 0,
+                trace_roi_area_sum: self
+                    .trace_rois
+                    .iter()
+                    .map(|roi| roi.x1.saturating_sub(roi.x0) * roi.y1.saturating_sub(roi.y0))
+                    .sum(),
+                trace_roi_area_max: self
+                    .trace_rois
+                    .iter()
+                    .map(|roi| roi.x1.saturating_sub(roi.x0) * roi.y1.saturating_sub(roi.y0))
+                    .max()
+                    .unwrap_or(0),
+                variant_source_quad_count: 0,
+                primary_variant_quad_count,
+                filtered_primary_variant_quad_count,
+                pregated_primary_variant_quad_count,
+                base_extra_decode_quad_count,
+                failed_local_source_quad_count: 0,
+                failed_local_variant_quad_count: 0,
+                failed_extra_perspective_quad_count: 0,
+                failed_fine_source_quad_count: 0,
+                failed_fine_variant_quad_count: 0,
+                primary_core_added_detection_count: 0,
+                failed_local_added_detection_count: 0,
+                failed_extra_perspective_added_detection_count: 0,
+                failed_fine_added_detection_count: 0,
+                supplemental_source_quad_count: 0,
+                pregated_supplemental_source_quad_count: 0,
+                supplemental_variant_quad_count: 0,
+                pregated_supplemental_variant_quad_count: 0,
+                supplemental_decode_quad_count: 0,
+            };
+            return Ok(LiveFastedgeOutput {
+                rois: self.output_rois.as_slice(),
+                quads: &self.roi_quads,
+                quad_sources: self.roi_quad_sources.as_slice(),
+                detections: &self.detections,
+                cc_runs: self.scratch.cc_runs.as_slice(),
+                components: LiveFastedgeComponents {
+                    parent: self.scratch.cc_parent.as_slice(),
+                    x0: self.scratch.cc_x0.as_slice(),
+                    y0: self.scratch.cc_y0.as_slice(),
+                    x1: self.scratch.cc_x1.as_slice(),
+                    y1: self.scratch.cc_y1.as_slice(),
+                    pixels: self.scratch.cc_pixels.as_slice(),
+                    touched_roots: self.scratch.trace_touched_roots.as_slice(),
+                },
+                timing,
+            });
+        }
+
+        let mut external_trace_prebuild = std::time::Duration::ZERO;
+        let emit_trace_cc_runs_start = Instant::now();
+        let trace_mask_pixels = if let Some(external_cc) = external_cc {
+            self.scratch.cc_runs.clear();
+            self.scratch
+                .cc_runs
+                .extend_from_slice(external_cc.runs.as_slice());
+            self.scratch.cc_row_offsets.clear();
+            self.scratch
+                .cc_row_offsets
+                .extend_from_slice(external_cc.row_offsets.as_slice());
+            self.scratch.cc_parent.clear();
+            self.scratch
+                .cc_parent
+                .extend_from_slice(external_cc.parent.as_slice());
+            self.scratch.cc_x0.clear();
+            self.scratch
+                .cc_x0
+                .extend_from_slice(external_cc.x0.as_slice());
+            self.scratch.cc_y0.clear();
+            self.scratch
+                .cc_y0
+                .extend_from_slice(external_cc.y0.as_slice());
+            self.scratch.cc_x1.clear();
+            self.scratch
+                .cc_x1
+                .extend_from_slice(external_cc.x1.as_slice());
+            self.scratch.cc_y1.clear();
+            self.scratch
+                .cc_y1
+                .extend_from_slice(external_cc.y1.as_slice());
+            self.scratch.cc_pixels.clear();
+            self.scratch
+                .cc_pixels
+                .extend_from_slice(external_cc.pixels.as_slice());
+            self.scratch.mask_ready = true;
+            self.scratch.mask_pixels_cached = external_cc.mask_pixels;
+            self.scratch.mask_cc_runs_ready = true;
+            self.scratch.mask_cc_labels_ready = true;
+            self.scratch.mask_cc_run_labels_rooted = false;
+            self.scratch.mask_cc_bounds_ready = true;
+            self.scratch.trace_current_geom_ready = false;
+            self.scratch.trace_current_chains_ready = false;
+            self.scratch.trace_current_extrema_ready = false;
+            self.scratch.trace_touched_roots.clear();
+            for label in 1..self.scratch.cc_parent.len() {
+                if self.scratch.cc_pixels.get(label).copied().unwrap_or(0) == 0 {
+                    continue;
+                }
+                let root = eidos_mask::component_label_find_readonly(
+                    self.scratch.cc_parent.as_slice(),
+                    label,
+                );
+                if root == label {
+                    self.scratch.trace_touched_roots.push(root);
+                }
+            }
+            self.scratch.trace_candidate_roots.clear();
+            self.scratch.trace_fused_runs.clear();
+            self.scratch.trace_profile_publish_us = 0.0;
+            self.scratch.trace_profile_join_us = 0.0;
+            self.scratch.trace_profile_workspace_prepare_us = 0.0;
+            self.scratch.trace_profile_relabel_us = 0.0;
+            self.scratch.trace_profile_root_chain_us = 0.0;
+            self.scratch.trace_profile_post_compact_us = 0.0;
+            self.scratch.trace_profile_ready_finalize_us = 0.0;
+            self.scratch.trace_profile_prebuild_us = 0.0;
+            let trace_config = trace_current_labeled_config();
+            if trace_config.use_prebuilt_current_geom
+                || trace_config.use_prebuilt_current_extrema
+                || trace_config.prepared_hull_fast
+            {
+                let prebuild_start = Instant::now();
+                prebuild_current_labeled_run_geometry(self.width, self.height, &mut self.scratch);
+                external_trace_prebuild = prebuild_start.elapsed();
+            }
+            external_cc.mask_pixels
+        } else {
+            let emit_trace_rois = if direct_emit_frontend_rois() {
+                self.emit_rois.clear();
+                self.emit_rois
+                    .extend(self.scratch.roi_boxes.iter().copied());
+                self.emit_rois.as_slice()
+            } else {
+                self.trace_rois.as_slice()
+            };
+            emit_fastedge_mask_cc_runs_from_cached_grids_for_mode_scoped(
+                &self.frame,
+                &mut self.scratch,
+                TRACE_MASK_MODE,
+                emit_trace_rois,
+            )
+        };
+        let emit_trace_cc_runs = emit_trace_cc_runs_start.elapsed();
         let trace_publish =
             std::time::Duration::from_secs_f64(self.scratch.trace_profile_publish_us / 1_000_000.0);
         let trace_join =
@@ -630,54 +3266,11 @@ impl LiveFastedgeDetector {
         let trace_ready_finalize = std::time::Duration::from_secs_f64(
             self.scratch.trace_profile_ready_finalize_us / 1_000_000.0,
         );
-        let trace_prebuild = std::time::Duration::from_secs_f64(
-            self.scratch.trace_profile_prebuild_us / 1_000_000.0,
-        );
-
-        let roi_start = Instant::now();
-        let _ = run_roi_frontend_from_counts(&self.frame, &mut self.scratch, roi_frontend_config);
-        let ccl_roi_select = roi_start.elapsed();
-
-        let prepare_trace_rois_start = Instant::now();
-        eidos_geometry::HalfOpenBoxPrepareCleaner::new(
-            eidos_geometry::HalfOpenBoxPrepareCleanConfig {
-                min_area: trace_roi_min_area,
-                max_area: trace_roi_max_area,
-                split_size: trace_roi_split_size,
-                split_pad: trace_roi_split_pad,
-            },
-        )
-        .prepare_into(
-            eidos_geometry::HalfOpenBoxPrepareCleanArgs {
-                boxes: self.scratch.roi_boxes.as_slice(),
-                width: self.width,
-                height: self.height,
-            },
-            &mut self.scratch.half_open_box_prepare,
-            &mut self.trace_rois,
-        );
-        let prepare_trace_rois = prepare_trace_rois_start.elapsed();
-        self.output_rois.clear();
-        self.output_rois
-            .extend(self.trace_rois.iter().copied().map(frame_roi_from_box));
-        let output_trace_roi_count = self.trace_rois.len();
-
-        let emit_trace_cc_runs_start = Instant::now();
-        let emit_trace_rois = if direct_emit_frontend_rois() {
-            self.emit_rois.clear();
-            self.emit_rois
-                .extend(self.scratch.roi_boxes.iter().copied());
-            self.emit_rois.as_slice()
-        } else {
-            self.trace_rois.as_slice()
-        };
-        let trace_mask_pixels = emit_fastedge_mask_cc_runs_from_cached_grids_for_mode_scoped(
-            &self.frame,
-            &mut self.scratch,
-            TRACE_MASK_MODE,
-            emit_trace_rois,
-        );
-        let emit_trace_cc_runs = emit_trace_cc_runs_start.elapsed();
+        let trace_prebuild = external_trace_prebuild
+            + std::time::Duration::from_secs_f64(
+                self.scratch.trace_profile_prebuild_us / 1_000_000.0,
+            );
+        filter_trace_touched_roots_by_min_area(&mut self.scratch);
         if prepare_trace_rois_from_current_components(
             &mut self.scratch,
             self.width,
@@ -686,11 +3279,15 @@ impl LiveFastedgeDetector {
             trace_roi_max_area,
             trace_roi_split_size,
             trace_roi_split_pad,
+            external_cc.is_some(),
             &mut self.trace_rois,
         ) {
             self.output_rois.clear();
             self.output_rois
                 .extend(self.trace_rois.iter().copied().map(frame_roi_from_box));
+        }
+        if !compact_cc_runs_to_trace_roots(&mut self.scratch, self.height) {
+            clear_cc_runs_after_prebuilt_geometry(&mut self.scratch, self.height);
         }
         let hull_uses_current_runs = live_config.append_hull_from_current
             && should_append_component_hull_dp_quad_source(quad_mode);
@@ -715,7 +3312,18 @@ impl LiveFastedgeDetector {
         }
 
         let quad_start = Instant::now();
-        let trace_rois_for_quads = if live_config.parallel_roi_trace
+        let base_trace_roi_area_sum = self
+            .trace_rois
+            .iter()
+            .map(|roi| roi.x1.saturating_sub(roi.x0) * roi.y1.saturating_sub(roi.y0))
+            .sum::<usize>();
+        let frame_area = self.width.saturating_mul(self.height).max(1);
+        let parallel_trace_area_allowed = live_config.parallel_trace_min_area_x1000 == 0
+            || base_trace_roi_area_sum.saturating_mul(1000) / frame_area
+                >= live_config.parallel_trace_min_area_x1000;
+        let parallel_roi_trace_enabled =
+            live_config.parallel_roi_trace && parallel_trace_area_allowed;
+        let trace_rois_for_quads = if parallel_roi_trace_enabled
             && prepare_live_parallel_trace_rois(
                 self.trace_rois.as_slice(),
                 self.width,
@@ -848,7 +3456,7 @@ impl LiveFastedgeDetector {
                     self.selective_trace_quads.items.clear();
                 } else if self.selective_trace_rois.len() >= 2
                     && self.parallel_roi_trace_workers.len() >= 2
-                    && live_config.parallel_roi_trace
+                    && parallel_roi_trace_enabled
                 {
                     trace_roi_quads_compact_parallel_two(
                         &mut self.parallel_roi_trace_workers,
@@ -953,7 +3561,7 @@ impl LiveFastedgeDetector {
                                 roi_quads.items.clear();
                             } else if trace_rois.len() >= 2
                                 && trace_workers.len() >= 2
-                                && live_config.parallel_roi_trace
+                                && parallel_roi_trace_enabled
                             {
                                 trace_roi_quads_compact_parallel_two(
                                     trace_workers,
@@ -1067,7 +3675,7 @@ impl LiveFastedgeDetector {
                         self.roi_quads.items.clear();
                     } else if trace_rois_for_quads.len() >= 2
                         && self.parallel_roi_trace_workers.len() >= 2
-                        && live_config.parallel_roi_trace
+                        && parallel_roi_trace_enabled
                     {
                         trace_roi_quads_compact_parallel_two(
                             &mut self.parallel_roi_trace_workers,
@@ -1201,6 +3809,41 @@ impl LiveFastedgeDetector {
             );
         }
 
+        let predecode_edge_refine_start = Instant::now();
+        if predecode_edge_refine_enabled()
+            && append_predecode_edge_refined_quads(
+                &mut self.roi_quads,
+                self.frame.gray.as_ref(),
+                self.width,
+                self.height,
+                &self.dictionary_key_bits16,
+                &self.dictionary_min_hamming16,
+            ) > 0
+        {
+            classify_live_quad_sources(
+                &self.roi_quads,
+                &self.variant_source_quads,
+                variant_source_hull_len,
+                &mut self.roi_quad_sources,
+            );
+        }
+        if adjacent_quad_merge_enabled()
+            && append_adjacent_quad_merge_candidates(
+                &mut self.roi_quads,
+                self.width,
+                self.height,
+                adjacent_quad_merge_max_added(),
+            ) > 0
+        {
+            classify_live_quad_sources(
+                &self.roi_quads,
+                &self.variant_source_quads,
+                variant_source_hull_len,
+                &mut self.roi_quad_sources,
+            );
+        }
+        let predecode_edge_refine = predecode_edge_refine_start.elapsed();
+
         let prepare_variant_source_start = Instant::now();
         if live_config.prepare_variant_source_stats {
             prepare_predecode_variant_source_quads(
@@ -1220,6 +3863,7 @@ impl LiveFastedgeDetector {
         let quad_dedup_start = Instant::now();
         if !live_config.skip_quad_dedup && !roi_quads_deduped {
             dedup_roi_quads_before_decode(&mut self.roi_quads);
+            roi_quads_deduped = true;
         }
         let quad_dedup = quad_dedup_start.elapsed();
         let roi_quad_count_after_dedup = self.roi_quads.items.len();
@@ -1436,7 +4080,25 @@ impl LiveFastedgeDetector {
         }
 
         let decode_primary_variants_start = Instant::now();
+        let mut decode_primary_core = Duration::ZERO;
+        let mut failed_local_filter_build = Duration::ZERO;
+        let mut failed_local_decode = Duration::ZERO;
+        let mut failed_extra_perspective_build = Duration::ZERO;
+        let mut failed_extra_perspective_decode = Duration::ZERO;
+        let mut failed_fine_filter_build = Duration::ZERO;
+        let mut failed_fine_decode = Duration::ZERO;
+        let mut failed_local_source_quad_count = 0usize;
+        let mut failed_local_variant_quad_count = 0usize;
+        let mut failed_extra_perspective_quad_count = 0usize;
+        let mut failed_fine_source_quad_count = 0usize;
+        let mut failed_fine_variant_quad_count = 0usize;
+        let mut primary_core_added_detection_count = 0usize;
+        let mut failed_local_added_detection_count = 0usize;
+        let mut failed_extra_perspective_added_detection_count = 0usize;
+        let mut failed_fine_added_detection_count = 0usize;
         if primary_variants_enabled {
+            let start = Instant::now();
+            let before = self.detections.items.len();
             decode_quads_primary_into_union(
                 &mut self.decoder,
                 if variant_extra_decode_enabled {
@@ -1454,6 +4116,134 @@ impl LiveFastedgeDetector {
                 16,
                 0,
             )?;
+            primary_core_added_detection_count = self.detections.items.len().saturating_sub(before);
+            decode_primary_core = start.elapsed();
+        }
+        if failed_quad_local_search_enabled() {
+            let start = Instant::now();
+            filter_variant_quads_not_near_detections_with_scratch(
+                &self.roi_quads,
+                &self.detections,
+                primary_skip_center_px,
+                &mut self.filtered_variant_quads,
+                &mut self.variant_skip_centers,
+            );
+            failed_local_source_quad_count = self.filtered_variant_quads.items.len();
+            self.pregated_variant_quads.items.clear();
+            append_failed_quad_local_search_variants(
+                &self.filtered_variant_quads,
+                self.width,
+                self.height,
+                failed_quad_local_search_max_variants(),
+                &mut self.pregated_variant_quads,
+            );
+            failed_local_variant_quad_count = self.pregated_variant_quads.items.len();
+            failed_local_filter_build = start.elapsed();
+            if !self.pregated_variant_quads.items.is_empty() {
+                let start = Instant::now();
+                let before = self.detections.items.len();
+                decode_quads_primary_into_union(
+                    &mut self.decoder,
+                    if variant_extra_decode_enabled {
+                        Some(&mut self.extra_decoder)
+                    } else {
+                        None
+                    },
+                    source_frame,
+                    &self.pregated_variant_quads,
+                    &mut self.extra_detections,
+                    &mut self.detections,
+                    1,
+                    &self.dictionary_lookup,
+                    failed_quad_local_search_grid_total(),
+                    failed_quad_local_search_grid_border(),
+                    0,
+                )?;
+                failed_local_added_detection_count =
+                    self.detections.items.len().saturating_sub(before);
+                failed_local_decode = start.elapsed();
+            }
+            let start = Instant::now();
+            self.variant_quads.items.clear();
+            append_failed_quad_extra_perspective_probe_variants(
+                &self.filtered_variant_quads,
+                self.width,
+                self.height,
+                failed_quad_extra_perspective_max_variants(),
+                &mut self.variant_quads,
+            );
+            failed_extra_perspective_quad_count = self.variant_quads.items.len();
+            failed_extra_perspective_build = start.elapsed();
+            if !self.variant_quads.items.is_empty() {
+                let start = Instant::now();
+                let before = self.detections.items.len();
+                decode_quads_primary_into_union(
+                    &mut self.decoder,
+                    Some(&mut self.extra_decoder),
+                    source_frame,
+                    &self.variant_quads,
+                    &mut self.extra_detections,
+                    &mut self.detections,
+                    1,
+                    &self.dictionary_lookup,
+                    failed_quad_local_search_grid_total(),
+                    failed_quad_local_search_grid_border(),
+                    0,
+                )?;
+                failed_extra_perspective_added_detection_count =
+                    self.detections.items.len().saturating_sub(before);
+                failed_extra_perspective_decode = start.elapsed();
+            }
+        }
+        if failed_quad_fine_search_enabled() {
+            let start = Instant::now();
+            filter_variant_quads_not_near_detections_with_scratch(
+                &self.roi_quads,
+                &self.detections,
+                primary_skip_center_px,
+                &mut self.filtered_variant_quads,
+                &mut self.variant_skip_centers,
+            );
+            failed_fine_source_quad_count = self.filtered_variant_quads.items.len();
+            self.pregated_variant_quads.items.clear();
+            append_failed_quad_fine_search_variants(
+                &self.filtered_variant_quads,
+                self.frame.gray.as_ref(),
+                self.width,
+                self.height,
+                failed_quad_fine_search_max_variants(),
+                failed_quad_fine_search_min_delta(),
+                failed_quad_fine_search_min_range(),
+                &self.dictionary_key_bits16,
+                &self.dictionary_min_hamming16,
+                &mut self.pregated_variant_quads,
+            );
+            failed_fine_variant_quad_count = self.pregated_variant_quads.items.len();
+            failed_fine_filter_build = start.elapsed();
+            if !self.pregated_variant_quads.items.is_empty() {
+                let start = Instant::now();
+                let before = self.detections.items.len();
+                decode_quads_primary_into_union(
+                    &mut self.decoder,
+                    if variant_extra_decode_enabled {
+                        Some(&mut self.extra_decoder)
+                    } else {
+                        None
+                    },
+                    source_frame,
+                    &self.pregated_variant_quads,
+                    &mut self.extra_detections,
+                    &mut self.detections,
+                    1,
+                    &self.dictionary_lookup,
+                    failed_quad_local_search_grid_total(),
+                    failed_quad_local_search_grid_border(),
+                    0,
+                )?;
+                failed_fine_added_detection_count =
+                    self.detections.items.len().saturating_sub(before);
+                failed_fine_decode = start.elapsed();
+            }
         }
         let decode_primary_variants = decode_primary_variants_start.elapsed();
 
@@ -1463,6 +4253,7 @@ impl LiveFastedgeDetector {
             width: self.width,
             height: self.height,
             roi_quads: &self.roi_quads,
+            roi_quads_deduped,
             supplemental_variant_source_quads: &mut self.supplemental_variant_source_quads,
             detections: &mut self.detections,
             filtered_variant_quads: &mut self.filtered_variant_quads,
@@ -1495,6 +4286,7 @@ impl LiveFastedgeDetector {
             source_frame,
             live_config,
             &mut self.detections,
+            &self.roi_quads,
             &self.dictionary_lookup,
             self.width,
             self.height,
@@ -1507,6 +4299,8 @@ impl LiveFastedgeDetector {
         )?;
         let decode_post = decode_start.elapsed();
 
+        let (direct_active_cells, direct_full_active_cells, direct_partial_active_cells) =
+            direct_active_cell_shape_counts(&self.scratch);
         let timing = LiveFastedgeTiming {
             total: total_start.elapsed(),
             source_setup,
@@ -1532,6 +4326,7 @@ impl LiveFastedgeDetector {
             trace_prebuild,
             selective_trace_predecode,
             prepare_variant_source,
+            predecode_edge_refine,
             decode_post,
             quad_dedup,
             build_primary_variants,
@@ -1539,32 +4334,55 @@ impl LiveFastedgeDetector {
             filter_primary_variants,
             pregate_primary_variants,
             decode_primary_variants,
+            decode_primary_core,
+            failed_local_filter_build,
+            failed_local_decode,
+            failed_extra_perspective_build,
+            failed_extra_perspective_decode,
+            failed_fine_filter_build,
+            failed_fine_decode,
             prepare_supplemental_source,
             pregate_supplemental_source,
             build_supplemental_variants,
             pregate_supplemental_variants,
             decode_supplemental_variants,
-            final_postprocess,
+            final_postprocess: final_postprocess.total,
+            final_outer_border_gate: final_postprocess.outer_border_gate,
+            final_fast_fp_gate: final_postprocess.fast_fp_gate,
+            final_same_id_geom_alt: final_postprocess.same_id_geom_alt,
+            final_same_id_evidence_alt: final_postprocess.same_id_evidence_alt,
+            final_cross_id_evidence: final_postprocess.cross_id_evidence,
+            final_corrected_edge_filter: final_postprocess.corrected_edge_filter,
+            final_detection_dedup: final_postprocess.detection_dedup,
+            final_corner_postprocess: final_postprocess.corner_postprocess,
+            final_geom_cleanup: final_postprocess.geom_cleanup,
+            final_source_quad_snap: final_postprocess.source_quad_snap,
             trace_roi_count,
             roi_quad_count_before_dedup,
             roi_quad_count_after_dedup,
             frame_pixels: self.width.saturating_mul(self.height),
             mask_pixels: self.scratch.mask_pixels_cached.max(trace_mask_pixels),
-            direct_active_cells: self.scratch.direct_active_cells.len()
-                + self.scratch.direct_active_cells_b.len()
-                + self.scratch.direct_active_cells_c.len()
-                + self.scratch.direct_active_cells_d.len(),
+            direct_active_cells,
+            direct_full_active_cells,
+            direct_partial_active_cells,
             direct_active_indices: self.scratch.direct_active_indices.len()
                 + self.scratch.direct_active_indices_b.len(),
             cc_run_count: self.scratch.cc_runs.len(),
             trace_run_count: self.scratch.trace_runs.len(),
             trace_binary_run_count: self.scratch.trace_binary_runs.len(),
             trace_fused_run_count: self.scratch.trace_fused_runs.len(),
+            cc_label_count: self.scratch.cc_parent.len(),
+            trace_candidate_root_count: self.scratch.trace_candidate_roots.len(),
             trace_touched_root_count: self.scratch.trace_touched_roots.len(),
             trace_pre_filter_run_count: self.scratch.trace_pre_filter_run_count,
             trace_post_filter_run_count: self.scratch.trace_post_filter_run_count,
             trace_support_filter_dropped_runs: self.scratch.trace_support_filter_dropped_runs,
             trace_support_filter_dropped_pixels: self.scratch.trace_support_filter_dropped_pixels,
+            trace_same_candidate_rows: self.scratch.trace_same_candidate_rows,
+            trace_same_hit_rows: self.scratch.trace_same_hit_rows,
+            trace_same_hit_runs: self.scratch.trace_same_hit_runs,
+            trace_label_event_run_count: self.scratch.trace_label_event_run_count,
+            trace_label_event_union_count: self.scratch.trace_label_event_union_count,
             trace_roi_scope_requested: self.scratch.trace_roi_scope_requested,
             trace_roi_scope_used: self.scratch.trace_roi_scope_used,
             trace_roi_scope_full_frame: self.scratch.trace_roi_scope_full_frame,
@@ -1579,6 +4397,15 @@ impl LiveFastedgeDetector {
             filtered_primary_variant_quad_count,
             pregated_primary_variant_quad_count,
             base_extra_decode_quad_count,
+            failed_local_source_quad_count,
+            failed_local_variant_quad_count,
+            failed_extra_perspective_quad_count,
+            failed_fine_source_quad_count,
+            failed_fine_variant_quad_count,
+            primary_core_added_detection_count,
+            failed_local_added_detection_count,
+            failed_extra_perspective_added_detection_count,
+            failed_fine_added_detection_count,
             supplemental_source_quad_count,
             pregated_supplemental_source_quad_count,
             supplemental_variant_quad_count,
@@ -1627,6 +4454,7 @@ impl LiveFastedgeDetector {
                 PredecodeVariantSource::Trace,
                 args.roi_quads,
                 args.supplemental_variant_source_quads,
+                args.roi_quads_deduped,
             );
             if live_config.supplemental_filter_source_near_detections {
                 filter_variant_quads_not_near_detections_with_scratch(
@@ -1769,6 +4597,7 @@ impl LiveFastedgeDetector {
         source_frame: &FrameLease,
         live_config: LiveFastedgeRuntimeConfig,
         detections: &mut crate::ArucoDetections,
+        source_quads: &ArucoQuads,
         dictionary_lookup: &crate::DictionaryLookupTable,
         width: usize,
         height: usize,
@@ -1778,17 +4607,21 @@ impl LiveFastedgeDetector {
         cross_id_kept_scores: &mut Vec<crate::DetectionGridEvidenceScore>,
         detection_dedup_metas: &mut Vec<crate::DetectionDedupMeta>,
         final_cleanup_drop: &mut Vec<bool>,
-    ) -> Result<std::time::Duration, Box<dyn std::error::Error>> {
+    ) -> Result<FinalPostprocessTiming, Box<dyn std::error::Error>> {
         let final_postprocess_start = Instant::now();
+        let mut timing = FinalPostprocessTiming::default();
         if !live_config.skip_outer_border_gate {
+            let start = Instant::now();
             let interior_margin = if live_config.cache_decode_post_env {
                 live_config.outer_border_gate_interior_margin
             } else {
                 outer_border_gate_interior_margin()
             };
             filter_detections_by_outer_border_gate(source_frame, detections, 8, interior_margin)?;
+            timing.outer_border_gate = start.elapsed();
         }
         if !live_config.skip_fast_fp_gate {
+            let start = Instant::now();
             if live_config.cache_decode_post_env {
                 filter_detections_by_fast_false_positive_gate(
                     source_frame,
@@ -1805,12 +4638,16 @@ impl LiveFastedgeDetector {
                     &fast_fp_gate,
                 )?;
             }
+            timing.fast_fp_gate = start.elapsed();
         }
         if live_config.cache_decode_post_env {
+            let start = Instant::now();
             replace_detections_with_same_id_geometry_alternates(
                 detections,
                 &live_config.same_id_geom_alt,
             );
+            timing.same_id_geom_alt = start.elapsed();
+            let start = Instant::now();
             replace_detections_with_same_id_evidence_alternates(
                 source_frame,
                 detections,
@@ -1819,10 +4656,14 @@ impl LiveFastedgeDetector {
                 same_id_evidence_kept_detections,
                 same_id_evidence_kept_scores,
             )?;
+            timing.same_id_evidence_alt = start.elapsed();
         } else {
             let same_id_geom_alt = same_id_geometry_alternate_config();
             let same_id_evidence_alt = same_id_evidence_alternate_config();
+            let start = Instant::now();
             replace_detections_with_same_id_geometry_alternates(detections, &same_id_geom_alt);
+            timing.same_id_geom_alt = start.elapsed();
+            let start = Instant::now();
             replace_detections_with_same_id_evidence_alternates(
                 source_frame,
                 detections,
@@ -1831,7 +4672,9 @@ impl LiveFastedgeDetector {
                 same_id_evidence_kept_detections,
                 same_id_evidence_kept_scores,
             )?;
+            timing.same_id_evidence_alt = start.elapsed();
         }
+        let start = Instant::now();
         dedup_cross_id_overlaps_by_grid_evidence(
             source_frame,
             detections,
@@ -1840,7 +4683,12 @@ impl LiveFastedgeDetector {
             cross_id_kept_scores,
             detection_dedup_metas,
         )?;
+        timing.cross_id_evidence = start.elapsed();
+        let start = Instant::now();
+        filter_corrected_detections_touching_frame(detections, source_frame);
+        timing.corrected_edge_filter = start.elapsed();
         if !live_config.skip_detection_dedup {
+            let start = Instant::now();
             if live_config.fast_detection_dedup {
                 dedup_detections_after_decode_cached_with_scratch(
                     detections,
@@ -1850,8 +4698,13 @@ impl LiveFastedgeDetector {
             } else {
                 dedup_detections_after_decode(detections, true, true);
             }
+            timing.detection_dedup = start.elapsed();
         }
+        let start = Instant::now();
+        snap_detections_to_source_quads_if_enabled(detections, source_quads);
+        timing.source_quad_snap = start.elapsed();
         if !live_config.skip_corner_postprocess {
+            let start = Instant::now();
             postprocess_detection_corners_if_enabled(
                 source_frame,
                 detections,
@@ -1859,8 +4712,10 @@ impl LiveFastedgeDetector {
                 height,
                 &live_config.corner_postprocess,
             )?;
+            timing.corner_postprocess = start.elapsed();
         }
         if !live_config.skip_final_geom_cleanup {
+            let start = Instant::now();
             cleanup_final_detection_geometry_after_corner_refine_with_config_and_scratch(
                 detections,
                 width,
@@ -1868,7 +4723,9 @@ impl LiveFastedgeDetector {
                 &live_config.final_geom_cleanup,
                 final_cleanup_drop,
             );
+            timing.geom_cleanup = start.elapsed();
         }
-        Ok(final_postprocess_start.elapsed())
+        timing.total = final_postprocess_start.elapsed();
+        Ok(timing)
     }
 }

@@ -1,3 +1,4 @@
+use crate::run_label::ComponentRunLabelEventSink;
 use crate::{
     ByteMaskRoiBounds, ComponentRowRunEntry, ComponentRunBufferedRowLabelConfig,
     ComponentRunEntryFullLabelArgs, ComponentRunEntryFullLabelScratch,
@@ -680,6 +681,7 @@ pub struct ThresholdActiveCellRowRunEmitArgs<'a> {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ThresholdActiveCellRowRunEmitConfig {
     pub merge_gap: usize,
+    pub skip_pixel_count: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -933,6 +935,9 @@ pub struct ThresholdActiveCellBandEntryRunLabelReport {
     pub row_count: usize,
     pub active_cell_count: usize,
     pub label_count: usize,
+    pub same_candidate_rows: usize,
+    pub same_hit_rows: usize,
+    pub same_hit_runs: usize,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -945,6 +950,9 @@ pub struct ThresholdActiveCellBandEntryRunLabelScratch<R, W> {
     stream_support_prev_prev_runs: Vec<R>,
     stream_support_prev_runs: Vec<R>,
     stream_support_curr_runs: Vec<R>,
+    slab_rows: Vec<Vec<R>>,
+    slab_pending: Vec<Option<(usize, usize)>>,
+    slab_words: Vec<u64>,
 }
 
 impl<R, W> Default for ThresholdActiveCellBandEntryRunLabelScratch<R, W> {
@@ -958,6 +966,9 @@ impl<R, W> Default for ThresholdActiveCellBandEntryRunLabelScratch<R, W> {
             stream_support_prev_prev_runs: Vec::new(),
             stream_support_prev_runs: Vec::new(),
             stream_support_curr_runs: Vec::new(),
+            slab_rows: Vec::new(),
+            slab_pending: Vec::new(),
+            slab_words: Vec::new(),
         }
     }
 }
@@ -2743,9 +2754,19 @@ fn push_bitmask16_component_runs(
     x0: usize,
     bits: u16,
     merge_gap: usize,
+    skip_pixel_count: bool,
     pending: &mut Option<(usize, usize)>,
 ) -> usize {
-    push_bitmask_component_runs(runs, y, x0, u64::from(bits), 16, merge_gap, pending)
+    push_bitmask_component_runs(
+        runs,
+        y,
+        x0,
+        u64::from(bits),
+        16,
+        merge_gap,
+        skip_pixel_count,
+        pending,
+    )
 }
 
 fn push_bitmask16_component_run_entries<R: ComponentRunSpanFromEntry>(
@@ -2754,9 +2775,19 @@ fn push_bitmask16_component_run_entries<R: ComponentRunSpanFromEntry>(
     x0: usize,
     bits: u16,
     merge_gap: usize,
+    skip_pixel_count: bool,
     pending: &mut Option<(usize, usize)>,
 ) -> usize {
-    push_bitmask_component_run_entries(runs, y, x0, u64::from(bits), 16, merge_gap, pending)
+    push_bitmask_component_run_entries(
+        runs,
+        y,
+        x0,
+        u64::from(bits),
+        16,
+        merge_gap,
+        skip_pixel_count,
+        pending,
+    )
 }
 
 fn push_bitmask_component_runs(
@@ -2766,11 +2797,21 @@ fn push_bitmask_component_runs(
     bits: u64,
     bit_count: usize,
     merge_gap: usize,
+    skip_pixel_count: bool,
     pending: &mut Option<(usize, usize)>,
 ) -> usize {
     let bit_count = bit_count.min(64);
-    let mut masked = bits & bit_mask_u64(bit_count);
-    let pixel_count = masked.count_ones() as usize;
+    let original_masked = bits & bit_mask_u64(bit_count);
+    let pixel_count = if skip_pixel_count {
+        0
+    } else {
+        original_masked.count_ones() as usize
+    };
+    let mut masked = if row_threshold_fill_run_gaps_enabled() && merge_gap > 0 {
+        fill_short_internal_bit_gaps(original_masked, bit_count, merge_gap)
+    } else {
+        original_masked
+    };
     while masked != 0 {
         let start = masked.trailing_zeros() as usize;
         let ones = (masked >> start).trailing_ones() as usize;
@@ -2788,11 +2829,21 @@ fn push_bitmask_component_run_entries<R: ComponentRunSpanFromEntry>(
     bits: u64,
     bit_count: usize,
     merge_gap: usize,
+    skip_pixel_count: bool,
     pending: &mut Option<(usize, usize)>,
 ) -> usize {
     let bit_count = bit_count.min(64);
-    let mut masked = bits & bit_mask_u64(bit_count);
-    let pixel_count = masked.count_ones() as usize;
+    let original_masked = bits & bit_mask_u64(bit_count);
+    let pixel_count = if skip_pixel_count {
+        0
+    } else {
+        original_masked.count_ones() as usize
+    };
+    let mut masked = if row_threshold_fill_run_gaps_enabled() && merge_gap > 0 {
+        fill_short_internal_bit_gaps(original_masked, bit_count, merge_gap)
+    } else {
+        original_masked
+    };
     while masked != 0 {
         let start = masked.trailing_zeros() as usize;
         let ones = (masked >> start).trailing_ones() as usize;
@@ -2810,6 +2861,39 @@ fn bit_mask_u64(bit_count: usize) -> u64 {
     } else {
         (1u64 << bit_count) - 1
     }
+}
+
+fn fill_short_internal_bit_gaps(bits: u64, bit_count: usize, max_gap: usize) -> u64 {
+    let bit_count = bit_count.min(64);
+    if bits == 0 || max_gap == 0 || bit_count == 0 {
+        return bits & bit_mask_u64(bit_count);
+    }
+    let mut filled = bits & bit_mask_u64(bit_count);
+    let mut pos = 0usize;
+    while pos < bit_count {
+        while pos < bit_count && ((filled >> pos) & 1) != 0 {
+            pos += 1;
+        }
+        let gap_start = pos;
+        while pos < bit_count && ((filled >> pos) & 1) == 0 {
+            pos += 1;
+        }
+        let gap_len = pos.saturating_sub(gap_start);
+        if gap_start > 0 && pos < bit_count && gap_len <= max_gap {
+            filled |= bit_mask_u64(gap_len) << gap_start;
+        }
+    }
+    filled & bit_mask_u64(bit_count)
+}
+
+fn read_bitmask8_scalar(row: &[u8], x0: usize, cutoff: u8) -> u8 {
+    let mut bits = 0u8;
+    for dx in 0..8 {
+        if row[x0 + dx] <= cutoff {
+            bits |= 1u8 << dx;
+        }
+    }
+    bits
 }
 
 #[allow(unsafe_code)]
@@ -2889,6 +2973,36 @@ fn row_threshold_pending_merge_enabled() -> bool {
 fn row_threshold_group_same_cutoff_enabled() -> bool {
     static VALUE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *VALUE.get_or_init(|| env_bool_local_row_threshold("FASTEDGE_DIRECT_ROW_GROUP_SAME_CUTOFF"))
+}
+
+fn row_threshold_fill_run_gaps_enabled() -> bool {
+    static VALUE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *VALUE.get_or_init(|| env_bool_local_row_threshold("FASTEDGE_DIRECT_FILL_RUN_GAPS"))
+}
+
+fn row_threshold_single8_bitmask_enabled() -> bool {
+    static VALUE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *VALUE.get_or_init(|| env_bool_local_row_threshold("FASTEDGE_DIRECT_SINGLE8_BITMASK"))
+}
+
+fn threshold_active_cell_skip_inactive_blocks_enabled() -> bool {
+    static VALUE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *VALUE.get_or_init(|| env_bool_local_row_threshold("FASTEDGE_DIRECT_SKIP_INACTIVE_CELL_BLOCKS"))
+}
+
+fn skip_zero_u8_blocks(values: &[u8], mut index: usize) -> usize {
+    const BLOCK: usize = 32;
+    let len = values.len();
+    while index + BLOCK <= len {
+        if values[index..index + BLOCK].iter().any(|value| *value != 0) {
+            break;
+        }
+        index += BLOCK;
+    }
+    while index < len && values[index] == 0 {
+        index += 1;
+    }
+    index
 }
 
 fn auto_group_active_cell_count(cells: &[ThresholdActiveCell], max_count: usize) -> usize {
@@ -3032,13 +3146,15 @@ impl DualGridThresholdRunBuilder {
             merge_gap: self.config.merge_gap,
         });
         let threshold_u32 = u32::from(self.config.threshold);
+        let low_contrast_full_filter = low_contrast_full_active_support_filter_config();
         let mut mask_pixels = 0usize;
         let mut y0 = args.y_start;
         while y0 < args.y_end {
             let y1 = (y0 + shift).min(args.y_end);
             let tile_y = (y0 / tile_size).min(tile_rows - 1);
             let shifted_tile_y = ((y0 + shift) / tile_size).min(shifted_tile_rows - 1);
-            let cell_row_base = (y0 / shift) * cells_x;
+            let cell_row = y0 / shift;
+            let cell_row_base = cell_row * cells_x;
             scratch.active_cells.clear();
 
             let mut x0 = 0usize;
@@ -3073,10 +3189,28 @@ impl DualGridThresholdRunBuilder {
                         let cell_min = args.cell_mins[cell_stat_index];
                         let cell_max = args.cell_maxs[cell_stat_index];
                         let full_cell = cell_max <= cutoff;
+                        let cell_range = cell_max.saturating_sub(cell_min);
+                        if full_cell
+                            && let Some(filter) = low_contrast_full_filter
+                            && cell_range < filter.min_range
+                            && !has_active_dark_cell_neighbor_support(
+                                filter,
+                                args.cell_mins,
+                                args.cell_maxs,
+                                cells_x,
+                                cells_y,
+                                cell_row,
+                                cell_index,
+                                cutoff,
+                            )
+                        {
+                            x0 += shift;
+                            cell_index += 1;
+                            continue;
+                        }
                         let has_range = full_cell
                             || self.config.min_mixed_cell_range == 0
-                            || cell_max.saturating_sub(cell_min)
-                                >= self.config.min_mixed_cell_range;
+                            || cell_range >= self.config.min_mixed_cell_range;
                         if cell_min <= cutoff
                             && has_range
                             && (self.config.min_dark_pixels == 0
@@ -3180,6 +3314,7 @@ impl DualGridThresholdRunBuilder {
                                     bits_report.bits,
                                     group_count * 16,
                                     self.config.merge_gap,
+                                    true,
                                     &mut pending,
                                 );
                                 cell_pos += group_count;
@@ -3206,6 +3341,7 @@ impl DualGridThresholdRunBuilder {
                                     x0,
                                     bitmask_report.bits,
                                     self.config.merge_gap,
+                                    true,
                                     &mut pending,
                                 );
                             } else {
@@ -3216,6 +3352,7 @@ impl DualGridThresholdRunBuilder {
                                     x0,
                                     bitmask_report.bits,
                                     self.config.merge_gap,
+                                    true,
                                     &mut cell_pending,
                                 );
                                 flush_pending_component_run(
@@ -3877,6 +4014,17 @@ impl ThresholdActiveCellSelector {
         args: ThresholdActiveCellSelectArgs<'_>,
         scratch: &mut ThresholdActiveCellSelectScratch,
     ) -> EidosResult<ThresholdActiveCellSelectReport> {
+        scratch.active_cells.clear();
+        let (_, report) = self.select_append(args, &mut scratch.active_cells)?;
+        Ok(report)
+    }
+
+    pub fn select_append(
+        &self,
+        args: ThresholdActiveCellSelectArgs<'_>,
+        active_cells: &mut Vec<ThresholdActiveCell>,
+    ) -> EidosResult<(std::ops::Range<usize>, ThresholdActiveCellSelectReport)> {
+        let start = active_cells.len();
         if self.config.tile_size < 2 {
             return Err(EidosError::InvalidFrameDescriptor {
                 reason: "threshold active-cell selector tile size is smaller than two",
@@ -3891,8 +4039,7 @@ impl ThresholdActiveCellSelector {
             });
         }
         if args.cell_row >= cells_y {
-            scratch.active_cells.clear();
-            return Ok(ThresholdActiveCellSelectReport::default());
+            return Ok((start..start, ThresholdActiveCellSelectReport::default()));
         }
 
         let tile_cols = args.width.div_ceil(self.config.tile_size);
@@ -3919,21 +4066,34 @@ impl ThresholdActiveCellSelector {
             });
         }
 
-        scratch.active_cells.clear();
         let isolated_filter = isolated_mixed_cell_filter_config();
         let isolated_full_filter = isolated_full_cell_filter_config();
+        let low_contrast_full_filter = low_contrast_full_active_support_filter_config();
         let tile_row = (args.cell_row / 2).min(tile_rows.saturating_sub(1));
         let shifted_tile_row = args
             .cell_row
             .div_ceil(2)
             .min(shifted_tile_rows.saturating_sub(1));
         let cell_row_base = args.cell_row * cells_x;
+        let active_cell_source = args.active_cells;
+        let skip_inactive_blocks =
+            active_cell_source.is_some() && threshold_active_cell_skip_inactive_blocks_enabled();
         let mut report = ThresholdActiveCellSelectReport::default();
-        for cell_index in 0..cells_x {
-            if let Some(active) = args.active_cells
-                && active[cell_row_base + cell_index] == 0
-            {
-                continue;
+        let mut cell_index = 0usize;
+        while cell_index < cells_x {
+            if let Some(active) = active_cell_source {
+                if skip_inactive_blocks && active[cell_row_base + cell_index] == 0 {
+                    let row_active = &active[cell_row_base..cell_row_base + cells_x];
+                    let next_cell_index = skip_zero_u8_blocks(row_active, cell_index);
+                    if next_cell_index > cell_index {
+                        cell_index = next_cell_index;
+                        continue;
+                    }
+                }
+                if active[cell_row_base + cell_index] == 0 {
+                    cell_index += 1;
+                    continue;
+                }
             }
             let tile_col = (cell_index / 2).min(tile_cols.saturating_sub(1));
             let shifted_tile_col = cell_index
@@ -3948,6 +4108,7 @@ impl ThresholdActiveCellSelector {
                 || tile_background < u32::from(self.config.threshold)
                 || shifted_background < u32::from(self.config.threshold)
             {
+                cell_index += 1;
                 continue;
             }
 
@@ -3956,11 +4117,13 @@ impl ThresholdActiveCellSelector {
                 .min(shifted_background.saturating_sub(u32::from(self.config.threshold)))
                 .min(u32::from(u8::MAX)) as u8;
             if args.tile_mins[tile_index] > cutoff || args.shifted_mins[shifted_index] > cutoff {
+                cell_index += 1;
                 continue;
             }
             let cell_stat_index = cell_row_base + cell_index;
             let cell_min = args.cell_mins[cell_stat_index];
             if cell_min > cutoff {
+                cell_index += 1;
                 continue;
             }
             let cell_max = args.cell_maxs[cell_stat_index];
@@ -3979,10 +4142,28 @@ impl ThresholdActiveCellSelector {
                         cell_index,
                     )
                 {
+                    cell_index += 1;
+                    continue;
+                }
+                if let Some(filter) = low_contrast_full_filter
+                    && cell_range < filter.min_range
+                    && !has_active_dark_cell_neighbor_support(
+                        filter,
+                        args.cell_mins,
+                        args.cell_maxs,
+                        cells_x,
+                        cells_y,
+                        args.cell_row,
+                        cell_index,
+                        cutoff,
+                    )
+                {
+                    cell_index += 1;
                     continue;
                 }
             } else {
                 if cell_range < self.config.min_mixed_cell_range {
+                    cell_index += 1;
                     continue;
                 }
                 if let Some(filter) = isolated_filter
@@ -3997,21 +4178,24 @@ impl ThresholdActiveCellSelector {
                         cell_index,
                     )
                 {
+                    cell_index += 1;
                     continue;
                 }
             }
 
             let x0 = cell_index * shift;
             if self.config.pack_full_spans && full_cell {
-                if let Some(last) = scratch.active_cells.last_mut()
+                if active_cells.len() > start
+                    && let Some(last) = active_cells.last_mut()
                     && last.full_cell
                     && usize::from(last.cutoff) == cell_index
                 {
                     last.cutoff = (cell_index + 1) as u8;
                     last.x1 = (x0 + shift).min(args.width) as u16;
+                    cell_index += 1;
                     continue;
                 }
-                scratch.active_cells.push(ThresholdActiveCell {
+                active_cells.push(ThresholdActiveCell {
                     index: cell_index as u16,
                     x0: x0 as u16,
                     x1: (x0 + shift).min(args.width) as u16,
@@ -4020,10 +4204,11 @@ impl ThresholdActiveCellSelector {
                     group_len: 1,
                 });
                 report.full_cell_count = report.full_cell_count.saturating_add(1);
+                cell_index += 1;
                 continue;
             }
 
-            scratch.active_cells.push(ThresholdActiveCell {
+            active_cells.push(ThresholdActiveCell {
                 index: cell_index as u16,
                 x0: x0 as u16,
                 x1: (x0 + shift).min(args.width) as u16,
@@ -4036,9 +4221,11 @@ impl ThresholdActiveCellSelector {
             } else {
                 report.partial_cell_count = report.partial_cell_count.saturating_add(1);
             }
+            cell_index += 1;
         }
-        report.active_cell_count = scratch.active_cells.len();
-        Ok(report)
+        let end = active_cells.len();
+        report.active_cell_count = end.saturating_sub(start);
+        Ok((start..end, report))
     }
 }
 
@@ -4088,6 +4275,23 @@ fn isolated_full_cell_filter_config() -> Option<IsolatedMixedCellFilterConfig> {
     })
 }
 
+fn low_contrast_full_active_support_filter_config() -> Option<IsolatedMixedCellFilterConfig> {
+    static VALUE: std::sync::OnceLock<Option<IsolatedMixedCellFilterConfig>> =
+        std::sync::OnceLock::new();
+    *VALUE.get_or_init(|| {
+        let min_range = env_u8_local("EIDOS_LOW_CONTRAST_FULL_CELL_MIN_RANGE", 0);
+        if min_range == 0 {
+            return None;
+        }
+        Some(IsolatedMixedCellFilterConfig {
+            min_range,
+            support_range: env_u8_local("EIDOS_LOW_CONTRAST_FULL_CELL_SUPPORT_RANGE", min_range),
+            support_count: env_usize_local("EIDOS_LOW_CONTRAST_FULL_CELL_SUPPORT_COUNT", 1).max(1),
+            radius: env_usize_local("EIDOS_LOW_CONTRAST_FULL_CELL_RADIUS", 1).clamp(1, 2),
+        })
+    })
+}
+
 fn env_u8_local(name: &str, default: u8) -> u8 {
     std::env::var(name)
         .ok()
@@ -4127,6 +4331,49 @@ fn has_mixed_cell_neighbor_support(
                 continue;
             };
             if cell_max.saturating_sub(cell_min) >= config.support_range {
+                support_count += 1;
+                if support_count >= config.support_count {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
+fn has_active_dark_cell_neighbor_support(
+    config: IsolatedMixedCellFilterConfig,
+    cell_mins: &[u8],
+    cell_maxs: &[u8],
+    cells_x: usize,
+    cells_y: usize,
+    cell_row: usize,
+    cell_col: usize,
+    cutoff: u8,
+) -> bool {
+    let row0 = cell_row.saturating_sub(config.radius);
+    let row1 = cell_row
+        .saturating_add(config.radius)
+        .saturating_add(1)
+        .min(cells_y);
+    let col0 = cell_col.saturating_sub(config.radius);
+    let col1 = cell_col
+        .saturating_add(config.radius)
+        .saturating_add(1)
+        .min(cells_x);
+    let mut support_count = 0usize;
+    for row in row0..row1 {
+        let row_base = row.saturating_mul(cells_x);
+        for col in col0..col1 {
+            if row == cell_row && col == cell_col {
+                continue;
+            }
+            let index = row_base + col;
+            let Some((&cell_min, &cell_max)) = cell_mins.get(index).zip(cell_maxs.get(index))
+            else {
+                continue;
+            };
+            if cell_min <= cutoff && cell_max.saturating_sub(cell_min) >= config.support_range {
                 support_count += 1;
                 if support_count >= config.support_count {
                     return true;
@@ -4270,8 +4517,12 @@ fn emit_threshold_active_cell_row_runs(
     });
     let bitmask_reader = RowThresholdBitmask16Reader::default();
     let mut bitmask_scratch = RowThresholdBitmask16Scratch;
+    let wide_reader = RowThresholdBitmaskWideReader::default();
+    let mut wide_scratch = RowThresholdBitmaskWideScratch::default();
     let mut report = ThresholdActiveCellRowRunEmitReport::default();
     let mut pending = None::<(usize, usize)>;
+    let auto_group_max = active_cell_auto_group_max();
+    let row_group_same_cutoff = row_threshold_group_same_cutoff_enabled();
     let mut cell_pos = 0usize;
     while cell_pos < args.active_cells.len() {
         let cell = args.active_cells[cell_pos];
@@ -4287,53 +4538,106 @@ fn emit_threshold_active_cell_row_runs(
             cell_pos += 1;
             continue;
         }
+        if row_group_same_cutoff && x1.saturating_sub(x0) == 16 {
+            let mut group_count = 1usize;
+            while group_count < 4 && cell_pos + group_count < args.active_cells.len() {
+                let next = args.active_cells[cell_pos + group_count];
+                let next_x0 = usize::from(next.x0).min(args.width);
+                let next_x1 = usize::from(next.x1).min(args.width);
+                if next.full_cell
+                    || next.cutoff != cell.cutoff
+                    || next_x0 != x0.saturating_add(group_count * 16)
+                    || next_x1.saturating_sub(next_x0) != 16
+                {
+                    break;
+                }
+                group_count += 1;
+            }
+            if group_count > 1 {
+                let bits = wide_reader.read_same_cutoff_bits_u64(
+                    RowThresholdBitmask64SameCutoffArgs {
+                        gray: args.gray,
+                        row_base,
+                        x0,
+                        cutoff: cell.cutoff,
+                        count: group_count,
+                    },
+                    &mut wide_scratch,
+                );
+                report.partial_cell_count = report.partial_cell_count.saturating_add(group_count);
+                if bits != 0 {
+                    report.pixel_count =
+                        report
+                            .pixel_count
+                            .saturating_add(push_bitmask_component_runs(
+                                runs,
+                                args.y,
+                                x0,
+                                bits,
+                                group_count * 16,
+                                config.merge_gap,
+                                config.skip_pixel_count,
+                                &mut pending,
+                            ));
+                }
+                cell_pos += group_count;
+                continue;
+            }
+        }
         let group_len = usize::from(cell.group_len);
         if group_len > 1
             && let Some((bits, bit_count)) =
                 read_grouped_active_cell_bits(row, &args.active_cells[cell_pos..], group_len)
         {
             report.partial_cell_count = report.partial_cell_count.saturating_add(group_len);
-            report.pixel_count = report
-                .pixel_count
-                .saturating_add(push_bitmask_component_runs(
-                    runs,
-                    args.y,
-                    x0,
-                    bits,
-                    bit_count,
-                    config.merge_gap,
-                    &mut pending,
-                ));
+            if bits != 0 {
+                report.pixel_count =
+                    report
+                        .pixel_count
+                        .saturating_add(push_bitmask_component_runs(
+                            runs,
+                            args.y,
+                            x0,
+                            bits,
+                            bit_count,
+                            config.merge_gap,
+                            config.skip_pixel_count,
+                            &mut pending,
+                        ));
+            }
             cell_pos += group_len;
             continue;
         }
-        let auto_group_len = auto_group_active_cell_count(
-            &args.active_cells[cell_pos..],
-            active_cell_auto_group_max(),
-        );
-        if auto_group_len > 1
+        if auto_group_max >= 2
+            && let auto_group_len =
+                auto_group_active_cell_count(&args.active_cells[cell_pos..], auto_group_max)
+            && auto_group_len > 1
             && let Some((bits, bit_count)) =
                 read_grouped_active_cell_bits(row, &args.active_cells[cell_pos..], auto_group_len)
         {
             report.partial_cell_count = report.partial_cell_count.saturating_add(auto_group_len);
-            report.pixel_count = report
-                .pixel_count
-                .saturating_add(push_bitmask_component_runs(
-                    runs,
-                    args.y,
-                    x0,
-                    bits,
-                    bit_count,
-                    config.merge_gap,
-                    &mut pending,
-                ));
+            if bits != 0 {
+                report.pixel_count =
+                    report
+                        .pixel_count
+                        .saturating_add(push_bitmask_component_runs(
+                            runs,
+                            args.y,
+                            x0,
+                            bits,
+                            bit_count,
+                            config.merge_gap,
+                            config.skip_pixel_count,
+                            &mut pending,
+                        ));
+            }
             cell_pos += auto_group_len;
             continue;
         }
         report.partial_cell_count = report.partial_cell_count.saturating_add(1);
         let span = x1.saturating_sub(x0);
         if span == 16 && x0.saturating_add(16) <= row.len() {
-            let bitmask_report = bitmask_reader.read(
+            let bits = bitmask_reader.read_bits(
                 RowThresholdBitmask16Args {
                     row,
                     x0,
@@ -4341,16 +4645,53 @@ fn emit_threshold_active_cell_row_runs(
                 },
                 &mut bitmask_scratch,
             );
-            report.pixel_count = report
-                .pixel_count
-                .saturating_add(push_bitmask16_component_runs(
-                    runs,
-                    args.y,
-                    x0,
-                    bitmask_report.bits,
-                    config.merge_gap,
-                    &mut pending,
-                ));
+            if bits != 0 {
+                report.pixel_count =
+                    report
+                        .pixel_count
+                        .saturating_add(push_bitmask16_component_runs(
+                            runs,
+                            args.y,
+                            x0,
+                            bits,
+                            config.merge_gap,
+                            config.skip_pixel_count,
+                            &mut pending,
+                        ));
+            }
+            cell_pos += 1;
+            continue;
+        }
+        if row_threshold_single8_bitmask_enabled() && span == 8 && x0.saturating_add(8) <= row.len()
+        {
+            let bits = if x0.saturating_add(16) <= row.len() {
+                bitmask_reader.read_bits(
+                    RowThresholdBitmask16Args {
+                        row,
+                        x0,
+                        cutoff: cell.cutoff,
+                    },
+                    &mut bitmask_scratch,
+                ) as u64
+                    & 0xff
+            } else {
+                read_bitmask8_scalar(row, x0, cell.cutoff) as u64
+            };
+            if bits != 0 {
+                report.pixel_count =
+                    report
+                        .pixel_count
+                        .saturating_add(push_bitmask_component_runs(
+                            runs,
+                            args.y,
+                            x0,
+                            bits,
+                            8,
+                            config.merge_gap,
+                            config.skip_pixel_count,
+                            &mut pending,
+                        ));
+            }
             cell_pos += 1;
             continue;
         }
@@ -4368,7 +4709,9 @@ fn emit_threshold_active_cell_row_runs(
                 push_pending_component_run(runs, y, start_x, end_x, config.merge_gap, &mut pending);
             },
         );
-        report.pixel_count = report.pixel_count.saturating_add(mark_report.pixel_count);
+        if !config.skip_pixel_count {
+            report.pixel_count = report.pixel_count.saturating_add(mark_report.pixel_count);
+        }
         cell_pos += 1;
     }
     flush_pending_component_run(runs, args.y, &mut pending);
@@ -4402,8 +4745,12 @@ fn emit_threshold_active_cell_row_run_entries<R: ComponentRunSpanFromEntry>(
     });
     let bitmask_reader = RowThresholdBitmask16Reader::default();
     let mut bitmask_scratch = RowThresholdBitmask16Scratch;
+    let wide_reader = RowThresholdBitmaskWideReader::default();
+    let mut wide_scratch = RowThresholdBitmaskWideScratch::default();
     let mut report = ThresholdActiveCellRowRunEmitReport::default();
     let mut pending = None::<(usize, usize)>;
+    let auto_group_max = active_cell_auto_group_max();
+    let row_group_same_cutoff = row_threshold_group_same_cutoff_enabled();
     let mut cell_pos = 0usize;
     while cell_pos < args.active_cells.len() {
         let cell = args.active_cells[cell_pos];
@@ -4419,55 +4766,106 @@ fn emit_threshold_active_cell_row_run_entries<R: ComponentRunSpanFromEntry>(
             cell_pos += 1;
             continue;
         }
+        if row_group_same_cutoff && x1.saturating_sub(x0) == 16 {
+            let mut group_count = 1usize;
+            while group_count < 4 && cell_pos + group_count < args.active_cells.len() {
+                let next = args.active_cells[cell_pos + group_count];
+                let next_x0 = usize::from(next.x0).min(args.width);
+                let next_x1 = usize::from(next.x1).min(args.width);
+                if next.full_cell
+                    || next.cutoff != cell.cutoff
+                    || next_x0 != x0.saturating_add(group_count * 16)
+                    || next_x1.saturating_sub(next_x0) != 16
+                {
+                    break;
+                }
+                group_count += 1;
+            }
+            if group_count > 1 {
+                let bits = wide_reader.read_same_cutoff_bits_u64(
+                    RowThresholdBitmask64SameCutoffArgs {
+                        gray: args.gray,
+                        row_base,
+                        x0,
+                        cutoff: cell.cutoff,
+                        count: group_count,
+                    },
+                    &mut wide_scratch,
+                );
+                report.partial_cell_count = report.partial_cell_count.saturating_add(group_count);
+                if bits != 0 {
+                    report.pixel_count =
+                        report
+                            .pixel_count
+                            .saturating_add(push_bitmask_component_run_entries(
+                                runs,
+                                args.y,
+                                x0,
+                                bits,
+                                group_count * 16,
+                                config.merge_gap,
+                                config.skip_pixel_count,
+                                &mut pending,
+                            ));
+                }
+                cell_pos += group_count;
+                continue;
+            }
+        }
         let group_len = usize::from(cell.group_len);
         if group_len > 1
             && let Some((bits, bit_count)) =
                 read_grouped_active_cell_bits(row, &args.active_cells[cell_pos..], group_len)
         {
             report.partial_cell_count = report.partial_cell_count.saturating_add(group_len);
-            report.pixel_count =
-                report
-                    .pixel_count
-                    .saturating_add(push_bitmask_component_run_entries(
-                        runs,
-                        args.y,
-                        x0,
-                        bits,
-                        bit_count,
-                        config.merge_gap,
-                        &mut pending,
-                    ));
+            if bits != 0 {
+                report.pixel_count =
+                    report
+                        .pixel_count
+                        .saturating_add(push_bitmask_component_run_entries(
+                            runs,
+                            args.y,
+                            x0,
+                            bits,
+                            bit_count,
+                            config.merge_gap,
+                            config.skip_pixel_count,
+                            &mut pending,
+                        ));
+            }
             cell_pos += group_len;
             continue;
         }
-        let auto_group_len = auto_group_active_cell_count(
-            &args.active_cells[cell_pos..],
-            active_cell_auto_group_max(),
-        );
-        if auto_group_len > 1
+        if auto_group_max >= 2
+            && let auto_group_len =
+                auto_group_active_cell_count(&args.active_cells[cell_pos..], auto_group_max)
+            && auto_group_len > 1
             && let Some((bits, bit_count)) =
                 read_grouped_active_cell_bits(row, &args.active_cells[cell_pos..], auto_group_len)
         {
             report.partial_cell_count = report.partial_cell_count.saturating_add(auto_group_len);
-            report.pixel_count =
-                report
-                    .pixel_count
-                    .saturating_add(push_bitmask_component_run_entries(
-                        runs,
-                        args.y,
-                        x0,
-                        bits,
-                        bit_count,
-                        config.merge_gap,
-                        &mut pending,
-                    ));
+            if bits != 0 {
+                report.pixel_count =
+                    report
+                        .pixel_count
+                        .saturating_add(push_bitmask_component_run_entries(
+                            runs,
+                            args.y,
+                            x0,
+                            bits,
+                            bit_count,
+                            config.merge_gap,
+                            config.skip_pixel_count,
+                            &mut pending,
+                        ));
+            }
             cell_pos += auto_group_len;
             continue;
         }
         report.partial_cell_count = report.partial_cell_count.saturating_add(1);
         let span = x1.saturating_sub(x0);
         if span == 16 && x0.saturating_add(16) <= row.len() {
-            let bitmask_report = bitmask_reader.read(
+            let bits = bitmask_reader.read_bits(
                 RowThresholdBitmask16Args {
                     row,
                     x0,
@@ -4475,17 +4873,53 @@ fn emit_threshold_active_cell_row_run_entries<R: ComponentRunSpanFromEntry>(
                 },
                 &mut bitmask_scratch,
             );
-            report.pixel_count =
-                report
-                    .pixel_count
-                    .saturating_add(push_bitmask16_component_run_entries(
-                        runs,
-                        args.y,
+            if bits != 0 {
+                report.pixel_count =
+                    report
+                        .pixel_count
+                        .saturating_add(push_bitmask16_component_run_entries(
+                            runs,
+                            args.y,
+                            x0,
+                            bits,
+                            config.merge_gap,
+                            config.skip_pixel_count,
+                            &mut pending,
+                        ));
+            }
+            cell_pos += 1;
+            continue;
+        }
+        if row_threshold_single8_bitmask_enabled() && span == 8 && x0.saturating_add(8) <= row.len()
+        {
+            let bits = if x0.saturating_add(16) <= row.len() {
+                bitmask_reader.read_bits(
+                    RowThresholdBitmask16Args {
+                        row,
                         x0,
-                        bitmask_report.bits,
-                        config.merge_gap,
-                        &mut pending,
-                    ));
+                        cutoff: cell.cutoff,
+                    },
+                    &mut bitmask_scratch,
+                ) as u64
+                    & 0xff
+            } else {
+                read_bitmask8_scalar(row, x0, cell.cutoff) as u64
+            };
+            if bits != 0 {
+                report.pixel_count =
+                    report
+                        .pixel_count
+                        .saturating_add(push_bitmask_component_run_entries(
+                            runs,
+                            args.y,
+                            x0,
+                            bits,
+                            8,
+                            config.merge_gap,
+                            config.skip_pixel_count,
+                            &mut pending,
+                        ));
+            }
             cell_pos += 1;
             continue;
         }
@@ -4510,12 +4944,663 @@ fn emit_threshold_active_cell_row_run_entries<R: ComponentRunSpanFromEntry>(
                 );
             },
         );
-        report.pixel_count = report.pixel_count.saturating_add(mark_report.pixel_count);
+        if !config.skip_pixel_count {
+            report.pixel_count = report.pixel_count.saturating_add(mark_report.pixel_count);
+        }
         cell_pos += 1;
     }
     flush_pending_component_run_entry(runs, args.y, &mut pending);
     report.run_count = runs.len().saturating_sub(run_start);
     Ok(report)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn emit_threshold_active_cell_slab_run_entries<R: ComponentRunSpanFromEntry>(
+    config: ThresholdActiveCellRowRunEmitConfig,
+    gray: &[u8],
+    width: usize,
+    y_start: usize,
+    y_end: usize,
+    active_cells: &[ThresholdActiveCell],
+    band_y_start: usize,
+    row_offsets: &mut [usize],
+    row_marker_scratch: &mut RowThresholdRunMarkScratch,
+    slab_rows: &mut Vec<Vec<R>>,
+    slab_pending: &mut Vec<Option<(usize, usize)>>,
+    runs: &mut Vec<R>,
+) -> EidosResult<ThresholdActiveCellRowRunEmitReport> {
+    if width > u32::MAX as usize || y_end > u32::MAX as usize {
+        return Err(EidosError::InvalidFrameDescriptor {
+            reason: "threshold active-cell slab emitter dimensions exceed run coordinates",
+        });
+    }
+    if y_start > y_end {
+        return Err(EidosError::InvalidFrameDescriptor {
+            reason: "threshold active-cell slab emitter y range is invalid",
+        });
+    }
+    let row_count = y_end.saturating_sub(y_start);
+    slab_rows.resize_with(row_count, Vec::new);
+    for row in slab_rows.iter_mut().take(row_count) {
+        row.clear();
+    }
+    slab_pending.clear();
+    slab_pending.resize(row_count, None);
+
+    let bitmask_reader = RowThresholdBitmask16Reader::default();
+    let mut bitmask_scratch = RowThresholdBitmask16Scratch;
+    let wide_reader = RowThresholdBitmaskWideReader::default();
+    let mut wide_scratch = RowThresholdBitmaskWideScratch::default();
+    let row_marker = RowThresholdRunMarker::new(RowThresholdRunMarkConfig {
+        merge_gap: config.merge_gap,
+    });
+    let auto_group_max = active_cell_auto_group_max();
+    let row_group_same_cutoff = row_threshold_group_same_cutoff_enabled();
+    let mut report = ThresholdActiveCellRowRunEmitReport::default();
+
+    let mut cell_pos = 0usize;
+    while cell_pos < active_cells.len() {
+        let cell = active_cells[cell_pos];
+        if cell.group_len == 0 {
+            cell_pos += 1;
+            continue;
+        }
+        let x0 = usize::from(cell.x0).min(width);
+        let x1 = usize::from(cell.x1).min(width);
+        if x0 >= x1 {
+            cell_pos += 1;
+            continue;
+        }
+        if cell.full_cell {
+            report.full_cell_count = report.full_cell_count.saturating_add(row_count);
+            for row_index in 0..row_count {
+                let y = y_start + row_index;
+                push_pending_component_run_entry(
+                    &mut slab_rows[row_index],
+                    y,
+                    x0,
+                    x1,
+                    config.merge_gap,
+                    &mut slab_pending[row_index],
+                );
+            }
+            cell_pos += 1;
+            continue;
+        }
+
+        let mut grouped = None::<(usize, usize, bool)>;
+        if row_group_same_cutoff && x1.saturating_sub(x0) == 16 {
+            let mut group_count = 1usize;
+            while group_count < 4 && cell_pos + group_count < active_cells.len() {
+                let next = active_cells[cell_pos + group_count];
+                let next_x0 = usize::from(next.x0).min(width);
+                let next_x1 = usize::from(next.x1).min(width);
+                if next.full_cell
+                    || next.cutoff != cell.cutoff
+                    || next_x0 != x0.saturating_add(group_count * 16)
+                    || next_x1.saturating_sub(next_x0) != 16
+                {
+                    break;
+                }
+                group_count += 1;
+            }
+            if group_count > 1 {
+                grouped = Some((group_count, group_count * 16, true));
+            }
+        }
+        if grouped.is_none() {
+            let group_len = usize::from(cell.group_len);
+            if group_len > 1
+                && read_grouped_active_cell_bits_for_first_row(
+                    gray,
+                    width,
+                    y_start,
+                    &active_cells[cell_pos..],
+                    group_len,
+                )
+                .is_some()
+            {
+                grouped = Some((group_len, group_len * 8, false));
+            }
+        }
+        if grouped.is_none()
+            && auto_group_max >= 2
+            && let auto_group_len =
+                auto_group_active_cell_count(&active_cells[cell_pos..], auto_group_max)
+            && auto_group_len > 1
+            && read_grouped_active_cell_bits_for_first_row(
+                gray,
+                width,
+                y_start,
+                &active_cells[cell_pos..],
+                auto_group_len,
+            )
+            .is_some()
+        {
+            grouped = Some((auto_group_len, auto_group_len * 8, false));
+        }
+
+        if let Some((group_count, bit_count, same_cutoff)) = grouped {
+            report.partial_cell_count = report
+                .partial_cell_count
+                .saturating_add(group_count.saturating_mul(row_count));
+            for row_index in 0..row_count {
+                let y = y_start + row_index;
+                let row_base = y.saturating_mul(width);
+                if row_base.saturating_add(width) > gray.len() {
+                    return Err(EidosError::InvalidFrameDescriptor {
+                        reason: "threshold active-cell slab emitter gray source is smaller than row",
+                    });
+                }
+                let bits = if same_cutoff {
+                    wide_reader.read_same_cutoff_bits_u64(
+                        RowThresholdBitmask64SameCutoffArgs {
+                            gray,
+                            row_base,
+                            x0,
+                            cutoff: cell.cutoff,
+                            count: group_count,
+                        },
+                        &mut wide_scratch,
+                    )
+                } else {
+                    let row = &gray[row_base..row_base + width];
+                    read_grouped_active_cell_bits(row, &active_cells[cell_pos..], group_count)
+                        .map(|(bits, _)| bits)
+                        .unwrap_or(0)
+                };
+                if bits != 0 {
+                    report.pixel_count =
+                        report
+                            .pixel_count
+                            .saturating_add(push_bitmask_component_run_entries(
+                                &mut slab_rows[row_index],
+                                y,
+                                x0,
+                                bits,
+                                bit_count,
+                                config.merge_gap,
+                                config.skip_pixel_count,
+                                &mut slab_pending[row_index],
+                            ));
+                }
+            }
+            cell_pos += group_count;
+            continue;
+        }
+
+        let span = x1.saturating_sub(x0);
+        report.partial_cell_count = report.partial_cell_count.saturating_add(row_count);
+        for row_index in 0..row_count {
+            let y = y_start + row_index;
+            let row_base = y.saturating_mul(width);
+            if row_base.saturating_add(width) > gray.len() {
+                return Err(EidosError::InvalidFrameDescriptor {
+                    reason: "threshold active-cell slab emitter gray source is smaller than row",
+                });
+            }
+            let row = &gray[row_base..row_base + width];
+            if span == 16 && x0.saturating_add(16) <= row.len() {
+                let bits = bitmask_reader.read_bits(
+                    RowThresholdBitmask16Args {
+                        row,
+                        x0,
+                        cutoff: cell.cutoff,
+                    },
+                    &mut bitmask_scratch,
+                );
+                if bits != 0 {
+                    report.pixel_count =
+                        report
+                            .pixel_count
+                            .saturating_add(push_bitmask16_component_run_entries(
+                                &mut slab_rows[row_index],
+                                y,
+                                x0,
+                                bits,
+                                config.merge_gap,
+                                config.skip_pixel_count,
+                                &mut slab_pending[row_index],
+                            ));
+                }
+            } else if row_threshold_single8_bitmask_enabled()
+                && span == 8
+                && x0.saturating_add(8) <= row.len()
+            {
+                let bits = if x0.saturating_add(16) <= row.len() {
+                    u64::from(bitmask_reader.read_bits(
+                        RowThresholdBitmask16Args {
+                            row,
+                            x0,
+                            cutoff: cell.cutoff,
+                        },
+                        &mut bitmask_scratch,
+                    )) & 0xff
+                } else {
+                    u64::from(read_bitmask8_scalar(row, x0, cell.cutoff))
+                };
+                if bits != 0 {
+                    report.pixel_count =
+                        report
+                            .pixel_count
+                            .saturating_add(push_bitmask_component_run_entries(
+                                &mut slab_rows[row_index],
+                                y,
+                                x0,
+                                bits,
+                                8,
+                                config.merge_gap,
+                                config.skip_pixel_count,
+                                &mut slab_pending[row_index],
+                            ));
+                }
+            } else {
+                let mark_report = row_marker.mark(
+                    RowThresholdRunMarkArgs {
+                        row,
+                        y,
+                        x0,
+                        x1,
+                        cutoff: cell.cutoff,
+                        mask_row: None,
+                    },
+                    row_marker_scratch,
+                    |y, start_x, end_x| {
+                        push_pending_component_run_entry(
+                            &mut slab_rows[row_index],
+                            y,
+                            start_x,
+                            end_x,
+                            config.merge_gap,
+                            &mut slab_pending[row_index],
+                        );
+                    },
+                );
+                if !config.skip_pixel_count {
+                    report.pixel_count = report.pixel_count.saturating_add(mark_report.pixel_count);
+                }
+            }
+        }
+        cell_pos += 1;
+    }
+
+    let run_start = runs.len();
+    for row_index in 0..row_count {
+        let y = y_start + row_index;
+        flush_pending_component_run_entry(
+            &mut slab_rows[row_index],
+            y,
+            &mut slab_pending[row_index],
+        );
+        let offset_index = y.saturating_sub(band_y_start);
+        if offset_index < row_offsets.len() {
+            row_offsets[offset_index] = runs.len();
+        }
+        runs.append(&mut slab_rows[row_index]);
+        if offset_index + 1 < row_offsets.len() {
+            row_offsets[offset_index + 1] = runs.len();
+        }
+    }
+    report.run_count = runs.len().saturating_sub(run_start);
+    Ok(report)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn emit_threshold_active_cell_slab_bitset_run_entries<R: ComponentRunSpanFromEntry>(
+    config: ThresholdActiveCellRowRunEmitConfig,
+    gray: &[u8],
+    width: usize,
+    y_start: usize,
+    y_end: usize,
+    active_cells: &[ThresholdActiveCell],
+    band_y_start: usize,
+    row_offsets: &mut [usize],
+    row_marker_scratch: &mut RowThresholdRunMarkScratch,
+    slab_words: &mut Vec<u64>,
+    runs: &mut Vec<R>,
+) -> EidosResult<ThresholdActiveCellRowRunEmitReport> {
+    if width > u32::MAX as usize || y_end > u32::MAX as usize {
+        return Err(EidosError::InvalidFrameDescriptor {
+            reason: "threshold active-cell slab bitset emitter dimensions exceed run coordinates",
+        });
+    }
+    if y_start > y_end {
+        return Err(EidosError::InvalidFrameDescriptor {
+            reason: "threshold active-cell slab bitset emitter y range is invalid",
+        });
+    }
+    let row_count = y_end.saturating_sub(y_start);
+    let words_per_row = width.div_ceil(64);
+    let word_count = row_count.saturating_mul(words_per_row);
+    slab_words.clear();
+    slab_words.resize(word_count, 0);
+
+    let bitmask_reader = RowThresholdBitmask16Reader::default();
+    let mut bitmask_scratch = RowThresholdBitmask16Scratch;
+    let wide_reader = RowThresholdBitmaskWideReader::default();
+    let mut wide_scratch = RowThresholdBitmaskWideScratch::default();
+    let row_marker = RowThresholdRunMarker::new(RowThresholdRunMarkConfig {
+        merge_gap: config.merge_gap,
+    });
+    let auto_group_max = active_cell_auto_group_max();
+    let row_group_same_cutoff = row_threshold_group_same_cutoff_enabled();
+    let mut report = ThresholdActiveCellRowRunEmitReport::default();
+
+    let mut cell_pos = 0usize;
+    while cell_pos < active_cells.len() {
+        let cell = active_cells[cell_pos];
+        if cell.group_len == 0 {
+            cell_pos += 1;
+            continue;
+        }
+        let x0 = usize::from(cell.x0).min(width);
+        let x1 = usize::from(cell.x1).min(width);
+        if x0 >= x1 {
+            cell_pos += 1;
+            continue;
+        }
+        if cell.full_cell {
+            report.full_cell_count = report.full_cell_count.saturating_add(row_count);
+            for row_index in 0..row_count {
+                let row_word_start = row_index.saturating_mul(words_per_row);
+                set_slab_bit_range(
+                    &mut slab_words[row_word_start..row_word_start + words_per_row],
+                    x0,
+                    x1,
+                );
+            }
+            cell_pos += 1;
+            continue;
+        }
+
+        let mut grouped = None::<(usize, usize, bool)>;
+        if row_group_same_cutoff && x1.saturating_sub(x0) == 16 {
+            let mut group_count = 1usize;
+            while group_count < 4 && cell_pos + group_count < active_cells.len() {
+                let next = active_cells[cell_pos + group_count];
+                let next_x0 = usize::from(next.x0).min(width);
+                let next_x1 = usize::from(next.x1).min(width);
+                if next.full_cell
+                    || next.cutoff != cell.cutoff
+                    || next_x0 != x0.saturating_add(group_count * 16)
+                    || next_x1.saturating_sub(next_x0) != 16
+                {
+                    break;
+                }
+                group_count += 1;
+            }
+            if group_count > 1 {
+                grouped = Some((group_count, group_count * 16, true));
+            }
+        }
+        if grouped.is_none() {
+            let group_len = usize::from(cell.group_len);
+            if group_len > 1
+                && read_grouped_active_cell_bits_for_first_row(
+                    gray,
+                    width,
+                    y_start,
+                    &active_cells[cell_pos..],
+                    group_len,
+                )
+                .is_some()
+            {
+                grouped = Some((group_len, group_len * 8, false));
+            }
+        }
+        if grouped.is_none()
+            && auto_group_max >= 2
+            && let auto_group_len =
+                auto_group_active_cell_count(&active_cells[cell_pos..], auto_group_max)
+            && auto_group_len > 1
+            && read_grouped_active_cell_bits_for_first_row(
+                gray,
+                width,
+                y_start,
+                &active_cells[cell_pos..],
+                auto_group_len,
+            )
+            .is_some()
+        {
+            grouped = Some((auto_group_len, auto_group_len * 8, false));
+        }
+
+        if let Some((group_count, bit_count, same_cutoff)) = grouped {
+            report.partial_cell_count = report
+                .partial_cell_count
+                .saturating_add(group_count.saturating_mul(row_count));
+            for row_index in 0..row_count {
+                let y = y_start + row_index;
+                let row_base = y.saturating_mul(width);
+                if row_base.saturating_add(width) > gray.len() {
+                    return Err(EidosError::InvalidFrameDescriptor {
+                        reason: "threshold active-cell slab bitset emitter gray source is smaller than row",
+                    });
+                }
+                let bits = if same_cutoff {
+                    wide_reader.read_same_cutoff_bits_u64(
+                        RowThresholdBitmask64SameCutoffArgs {
+                            gray,
+                            row_base,
+                            x0,
+                            cutoff: cell.cutoff,
+                            count: group_count,
+                        },
+                        &mut wide_scratch,
+                    )
+                } else {
+                    let row = &gray[row_base..row_base + width];
+                    read_grouped_active_cell_bits(row, &active_cells[cell_pos..], group_count)
+                        .map(|(bits, _)| bits)
+                        .unwrap_or(0)
+                };
+                if bits != 0 && !config.skip_pixel_count {
+                    report.pixel_count = report
+                        .pixel_count
+                        .saturating_add(bits.count_ones() as usize);
+                }
+                if bits != 0 {
+                    let row_word_start = row_index.saturating_mul(words_per_row);
+                    or_slab_bits(
+                        &mut slab_words[row_word_start..row_word_start + words_per_row],
+                        x0,
+                        bits,
+                        bit_count,
+                    );
+                }
+            }
+            cell_pos += group_count;
+            continue;
+        }
+
+        let span = x1.saturating_sub(x0);
+        report.partial_cell_count = report.partial_cell_count.saturating_add(row_count);
+        for row_index in 0..row_count {
+            let y = y_start + row_index;
+            let row_base = y.saturating_mul(width);
+            if row_base.saturating_add(width) > gray.len() {
+                return Err(EidosError::InvalidFrameDescriptor {
+                    reason: "threshold active-cell slab bitset emitter gray source is smaller than row",
+                });
+            }
+            let row = &gray[row_base..row_base + width];
+            let row_word_start = row_index.saturating_mul(words_per_row);
+            let row_words = &mut slab_words[row_word_start..row_word_start + words_per_row];
+            if span == 16 && x0.saturating_add(16) <= row.len() {
+                let bits = bitmask_reader.read_bits(
+                    RowThresholdBitmask16Args {
+                        row,
+                        x0,
+                        cutoff: cell.cutoff,
+                    },
+                    &mut bitmask_scratch,
+                );
+                if bits != 0 && !config.skip_pixel_count {
+                    report.pixel_count = report
+                        .pixel_count
+                        .saturating_add(bits.count_ones() as usize);
+                }
+                if bits != 0 {
+                    or_slab_bits(row_words, x0, u64::from(bits), 16);
+                }
+            } else if row_threshold_single8_bitmask_enabled()
+                && span == 8
+                && x0.saturating_add(8) <= row.len()
+            {
+                let bits = if x0.saturating_add(16) <= row.len() {
+                    u64::from(bitmask_reader.read_bits(
+                        RowThresholdBitmask16Args {
+                            row,
+                            x0,
+                            cutoff: cell.cutoff,
+                        },
+                        &mut bitmask_scratch,
+                    )) & 0xff
+                } else {
+                    u64::from(read_bitmask8_scalar(row, x0, cell.cutoff))
+                };
+                if bits != 0 && !config.skip_pixel_count {
+                    report.pixel_count = report
+                        .pixel_count
+                        .saturating_add(bits.count_ones() as usize);
+                }
+                if bits != 0 {
+                    or_slab_bits(row_words, x0, bits, 8);
+                }
+            } else {
+                let mark_report = row_marker.mark(
+                    RowThresholdRunMarkArgs {
+                        row,
+                        y,
+                        x0,
+                        x1,
+                        cutoff: cell.cutoff,
+                        mask_row: None,
+                    },
+                    row_marker_scratch,
+                    |_, start_x, end_x| {
+                        set_slab_bit_range(row_words, start_x, end_x);
+                    },
+                );
+                if !config.skip_pixel_count {
+                    report.pixel_count = report.pixel_count.saturating_add(mark_report.pixel_count);
+                }
+            }
+        }
+        cell_pos += 1;
+    }
+
+    let run_start = runs.len();
+    for row_index in 0..row_count {
+        let y = y_start + row_index;
+        let offset_index = y.saturating_sub(band_y_start);
+        if offset_index < row_offsets.len() {
+            row_offsets[offset_index] = runs.len();
+        }
+        let row_word_start = row_index.saturating_mul(words_per_row);
+        let row_words = &slab_words[row_word_start..row_word_start + words_per_row];
+        let mut pending = None;
+        if row_words.iter().any(|word| *word != 0) {
+            scan_slab_bitset_row_into_runs(
+                row_words,
+                width,
+                y,
+                config.merge_gap,
+                &mut pending,
+                runs,
+            );
+            flush_pending_component_run_entry(runs, y, &mut pending);
+        }
+        if offset_index + 1 < row_offsets.len() {
+            row_offsets[offset_index + 1] = runs.len();
+        }
+    }
+    report.run_count = runs.len().saturating_sub(run_start);
+    Ok(report)
+}
+
+fn set_slab_bit_range(row_words: &mut [u64], x0: usize, x1: usize) {
+    if x0 >= x1 {
+        return;
+    }
+    let mut x = x0;
+    while x < x1 {
+        let word_index = x / 64;
+        if word_index >= row_words.len() {
+            break;
+        }
+        let bit_index = x % 64;
+        let take = (64 - bit_index).min(x1 - x);
+        row_words[word_index] |= bit_mask_u64(take) << bit_index;
+        x += take;
+    }
+}
+
+fn or_slab_bits(row_words: &mut [u64], x0: usize, bits: u64, bit_count: usize) {
+    let bit_count = bit_count.min(64);
+    if bit_count == 0 {
+        return;
+    }
+    let masked = bits & bit_mask_u64(bit_count);
+    if masked == 0 {
+        return;
+    }
+    let word_index = x0 / 64;
+    if word_index >= row_words.len() {
+        return;
+    }
+    let bit_index = x0 % 64;
+    row_words[word_index] |= masked << bit_index;
+    if bit_index + bit_count > 64 && word_index + 1 < row_words.len() {
+        row_words[word_index + 1] |= masked >> (64 - bit_index);
+    }
+}
+
+fn scan_slab_bitset_row_into_runs<R: ComponentRunSpanFromEntry>(
+    row_words: &[u64],
+    width: usize,
+    y: usize,
+    merge_gap: usize,
+    pending: &mut Option<(usize, usize)>,
+    runs: &mut Vec<R>,
+) {
+    for (word_index, word) in row_words.iter().copied().enumerate() {
+        let word_x0 = word_index * 64;
+        if word_x0 >= width {
+            break;
+        }
+        let valid_bits = (width - word_x0).min(64);
+        let mut masked = word & bit_mask_u64(valid_bits);
+        while masked != 0 {
+            let start = masked.trailing_zeros() as usize;
+            let ones = (masked >> start).trailing_ones() as usize;
+            let end = (start + ones).min(valid_bits);
+            push_pending_component_run_entry(
+                runs,
+                y,
+                word_x0 + start,
+                word_x0 + end,
+                merge_gap,
+                pending,
+            );
+            masked &= !(bit_mask_u64(ones) << start);
+        }
+    }
+}
+
+fn read_grouped_active_cell_bits_for_first_row(
+    gray: &[u8],
+    width: usize,
+    y: usize,
+    cells: &[ThresholdActiveCell],
+    group_len: usize,
+) -> Option<(u64, usize)> {
+    let row_base = y.checked_mul(width)?;
+    let row_end = row_base.checked_add(width)?;
+    if row_end > gray.len() {
+        return None;
+    }
+    read_grouped_active_cell_bits(&gray[row_base..row_end], cells, group_len)
 }
 
 impl Default for ThresholdActiveCellRowRunEmitter {
@@ -4571,6 +5656,7 @@ impl ThresholdActiveCellBandRunBuilder {
         let row_emitter =
             ThresholdActiveCellRowRunEmitter::new(ThresholdActiveCellRowRunEmitConfig {
                 merge_gap: self.config.merge_gap,
+                skip_pixel_count: false,
             });
 
         let mut report = ThresholdActiveCellBandRunBuildReport::default();
@@ -4846,12 +5932,16 @@ fn append_supported_component_run_entries<R: ComponentRunSpanEntry>(
     }
     let mut dropped_runs = 0usize;
     let mut dropped_pixels = 0usize;
+    let mut prev_cursor = 0usize;
+    let mut next_cursor = 0usize;
     for run in row.iter().copied() {
         let len = run.component_x1().saturating_sub(run.component_x0());
         let keep = len >= config.keep_len
             || (len >= config.min_len && {
-                let prev_hit = has_supported_neighbor_entry_run(prev, run, config.gap);
-                let next_hit = has_supported_neighbor_entry_run(next, run, config.gap);
+                let prev_hit =
+                    has_supported_neighbor_entry_run_from(prev, &mut prev_cursor, run, config.gap);
+                let next_hit =
+                    has_supported_neighbor_entry_run_from(next, &mut next_cursor, run, config.gap);
                 if config.require_both_sides {
                     prev_hit && next_hit
                 } else {
@@ -4871,24 +5961,23 @@ fn append_supported_component_run_entries<R: ComponentRunSpanEntry>(
     }
 }
 
-fn has_supported_neighbor_entry_run<R: ComponentRunSpanEntry>(
+fn has_supported_neighbor_entry_run_from<R: ComponentRunSpanEntry>(
     row: &[R],
+    cursor: &mut usize,
     run: R,
     gap: usize,
 ) -> bool {
     let x0 = run.component_x0();
     let x1 = run.component_x1();
-    for candidate in row.iter().copied() {
-        let candidate_x0 = candidate.component_x0();
-        let candidate_x1 = candidate.component_x1();
-        if candidate_x0 > x1.saturating_add(gap) {
-            return false;
-        }
-        if candidate_x1.saturating_add(gap) >= x0 && x1.saturating_add(gap) >= candidate_x0 {
-            return true;
-        }
+    while *cursor < row.len() && row[*cursor].component_x1().saturating_add(gap) < x0 {
+        *cursor += 1;
     }
-    false
+    if *cursor >= row.len() {
+        return false;
+    }
+    let candidate = row[*cursor];
+    candidate.component_x0() <= x1.saturating_add(gap)
+        && candidate.component_x1().saturating_add(gap) >= x0
 }
 
 impl Default for ThresholdActiveCellBandRunBuilder {
@@ -4981,7 +6070,8 @@ impl ThresholdActiveCellBandEntryRunLabeler {
             && (run_support_filter_config().is_none()
                 || threshold_active_cell_stream_support_filter_enabled())
         {
-            return self.build_label_streaming(args, scratch);
+            let mut sink = ();
+            return self.build_label_streaming_with_events(args, scratch, &mut sink);
         }
 
         let run_report = ThresholdActiveCellBandRunBuilder::new(self.config.run).build(
@@ -5122,17 +6212,44 @@ impl ThresholdActiveCellBandEntryRunLabeler {
             row_count: run_report.row_count,
             active_cell_count: run_report.active_cell_count,
             label_count: args.parent.len(),
+            same_candidate_rows: 0,
+            same_hit_rows: 0,
+            same_hit_runs: 0,
         })
     }
 
-    fn build_label_streaming<R, W>(
+    pub fn build_label_with_events<R, W, S>(
         &self,
-        mut args: ThresholdActiveCellBandEntryRunLabelArgs<'_, R>,
+        args: ThresholdActiveCellBandEntryRunLabelArgs<'_, R>,
         scratch: &mut ThresholdActiveCellBandEntryRunLabelScratch<R, W>,
+        sink: &mut S,
     ) -> EidosResult<ThresholdActiveCellBandEntryRunLabelReport>
     where
         R: ComponentRunSpanMutEntry + ComponentRunSpanFromEntry,
         W: ComponentRowRunEntry,
+        S: ComponentRunLabelEventSink,
+    {
+        if threshold_active_cell_stream_label_rows_enabled()
+            && self.config.strategy == ThresholdActiveCellBandEntryRunLabelStrategy::InPlace
+            && (run_support_filter_config().is_none()
+                || threshold_active_cell_stream_support_filter_enabled())
+        {
+            return self.build_label_streaming_with_events(args, scratch, sink);
+        }
+
+        self.build_label(args, scratch)
+    }
+
+    fn build_label_streaming_with_events<R, W, S>(
+        &self,
+        mut args: ThresholdActiveCellBandEntryRunLabelArgs<'_, R>,
+        scratch: &mut ThresholdActiveCellBandEntryRunLabelScratch<R, W>,
+        sink: &mut S,
+    ) -> EidosResult<ThresholdActiveCellBandEntryRunLabelReport>
+    where
+        R: ComponentRunSpanMutEntry + ComponentRunSpanFromEntry,
+        W: ComponentRowRunEntry,
+        S: ComponentRunLabelEventSink,
     {
         let run_config = self.config.run;
         if run_config.tile_size < 2 {
@@ -5184,11 +6301,17 @@ impl ThresholdActiveCellBandEntryRunLabeler {
         let grouper = ThresholdActiveCellGrouper::new(run_config.group);
         let row_emit_config = ThresholdActiveCellRowRunEmitConfig {
             merge_gap: run_config.merge_gap,
+            skip_pixel_count: false,
         };
         let row_labeler = ComponentRunEntryInPlaceRowLabeler::new(self.config.label);
         let stream_support_filter = threshold_active_cell_stream_support_filter_enabled()
             .then(run_support_filter_config)
             .flatten();
+        let select_directly_into_output = args.active_cells_out.is_some()
+            && stream_support_filter.is_none()
+            && run_config.min_dark_pixels == 0
+            && !run_config.group.quad_partial_cells
+            && !run_config.group.pair_partial_cells;
         if stream_support_filter.is_some() {
             scratch.stream_support_prev_prev_runs.clear();
             scratch.stream_support_prev_runs.clear();
@@ -5201,66 +6324,216 @@ impl ThresholdActiveCellBandEntryRunLabeler {
         while y0 < args.y_end {
             let y1 = y0.saturating_add(shift).min(args.y_end);
             let cell_row = y0 / shift;
-            let select_report = selector.select(
-                ThresholdActiveCellSelectArgs {
-                    width: args.width,
-                    height: args.height,
-                    cell_row,
-                    active_cells: args.active_cells,
-                    tile_backgrounds: args.tile_backgrounds,
-                    tile_ranges: args.tile_ranges,
-                    tile_mins: args.tile_mins,
-                    shifted_backgrounds: args.shifted_backgrounds,
-                    shifted_ranges: args.shifted_ranges,
-                    shifted_mins: args.shifted_mins,
-                    cell_mins: args.cell_mins,
-                    cell_maxs: args.cell_maxs,
-                },
-                &mut scratch.run.band.selector,
-            )?;
-            if run_config.min_dark_pixels > 0 {
-                scratch.run.band.selector.active_cells.retain(|cell| {
-                    count_rect_threshold_pixels(
-                        args.gray,
-                        args.width,
-                        usize::from(cell.x0),
-                        usize::from(cell.x1).min(args.width),
-                        y0,
-                        y1,
-                        cell.cutoff,
-                        run_config.min_dark_pixels,
-                    )
-                });
-            }
-            if run_config.group.quad_partial_cells || run_config.group.pair_partial_cells {
-                let _ = grouper.apply(
-                    ThresholdActiveCellGroupArgs {
-                        active_cells: scratch.run.band.selector.active_cells.as_mut_slice(),
-                    },
-                    &mut scratch.run.band.group,
-                )?;
-            }
+            let select_args = ThresholdActiveCellSelectArgs {
+                width: args.width,
+                height: args.height,
+                cell_row,
+                active_cells: args.active_cells,
+                tile_backgrounds: args.tile_backgrounds,
+                tile_ranges: args.tile_ranges,
+                tile_mins: args.tile_mins,
+                shifted_backgrounds: args.shifted_backgrounds,
+                shifted_ranges: args.shifted_ranges,
+                shifted_mins: args.shifted_mins,
+                cell_mins: args.cell_mins,
+                cell_maxs: args.cell_maxs,
+            };
+            let mut direct_active_range = None;
+            let select_report = if select_directly_into_output {
+                let active_cells_out = args
+                    .active_cells_out
+                    .as_deref_mut()
+                    .expect("direct active-cell selection requires output storage");
+                let (range, report) = selector.select_append(select_args, active_cells_out)?;
+                direct_active_range = Some(range);
+                report
+            } else {
+                let report = selector.select(select_args, &mut scratch.run.band.selector)?;
+                if run_config.min_dark_pixels > 0 {
+                    scratch.run.band.selector.active_cells.retain(|cell| {
+                        count_rect_threshold_pixels(
+                            args.gray,
+                            args.width,
+                            usize::from(cell.x0),
+                            usize::from(cell.x1).min(args.width),
+                            y0,
+                            y1,
+                            cell.cutoff,
+                            run_config.min_dark_pixels,
+                        )
+                    });
+                }
+                if run_config.group.quad_partial_cells || run_config.group.pair_partial_cells {
+                    let _ = grouper.apply(
+                        ThresholdActiveCellGroupArgs {
+                            active_cells: scratch.run.band.selector.active_cells.as_mut_slice(),
+                        },
+                        &mut scratch.run.band.group,
+                    )?;
+                }
+                if let Some(active_cells_out) = args.active_cells_out.as_deref_mut() {
+                    active_cells_out
+                        .extend_from_slice(scratch.run.band.selector.active_cells.as_slice());
+                }
+                report
+            };
 
             report.active_cell_count = report
                 .active_cell_count
                 .saturating_add(select_report.active_cell_count);
-            if let Some(active_cells_out) = args.active_cells_out.as_deref_mut() {
-                active_cells_out
-                    .extend_from_slice(scratch.run.band.selector.active_cells.as_slice());
+            let active_cells_for_band = if let Some(range) = direct_active_range.as_ref() {
+                let active_cells_out = args
+                    .active_cells_out
+                    .as_ref()
+                    .expect("direct active-cell selection requires output storage");
+                &active_cells_out[range.clone()]
+            } else {
+                scratch.run.band.selector.active_cells.as_slice()
+            };
+
+            if stream_support_filter.is_none() && threshold_active_cell_slab_bitset_rows_enabled() {
+                let slab_report = emit_threshold_active_cell_slab_bitset_run_entries(
+                    row_emit_config,
+                    args.gray,
+                    args.width,
+                    y0,
+                    y1,
+                    active_cells_for_band,
+                    args.y_start,
+                    args.row_offsets.as_mut_slice(),
+                    &mut scratch.run.band.row_emit.row_marker,
+                    &mut scratch.slab_words,
+                    args.runs,
+                )?;
+                report.mask_pixels = report.mask_pixels.saturating_add(slab_report.pixel_count);
+                report.pre_filter_run_count = report
+                    .pre_filter_run_count
+                    .saturating_add(slab_report.run_count);
+                report.row_count = report.row_count.saturating_add(y1.saturating_sub(y0));
+                for y in y0..y1 {
+                    let row_index = y.saturating_sub(args.y_start);
+                    let row_end = args
+                        .row_offsets
+                        .get(row_index + 1)
+                        .copied()
+                        .unwrap_or(args.runs.len())
+                        .min(args.runs.len());
+                    let row_start = args
+                        .row_offsets
+                        .get(row_index)
+                        .copied()
+                        .unwrap_or(row_end)
+                        .min(row_end);
+                    if row_start < row_end {
+                        let label_report = row_labeler.apply_with_events(
+                            ComponentRunEntryInPlaceRowLabelArgs {
+                                runs: args.runs.as_mut_slice(),
+                                row_offsets: args.row_offsets.as_slice(),
+                                y,
+                                y_start: args.y_start,
+                                parent: args.parent,
+                                x0: args.x0.as_deref_mut(),
+                                y0: args.y0.as_deref_mut(),
+                                x1: args.x1.as_deref_mut(),
+                                y1: args.y1.as_deref_mut(),
+                                pixels: args.pixels.as_deref_mut(),
+                            },
+                            &mut scratch.in_place_label,
+                            sink,
+                        )?;
+                        report.same_candidate_rows = report
+                            .same_candidate_rows
+                            .saturating_add(usize::from(label_report.same_candidate_row));
+                        if label_report.same_hit_row {
+                            report.same_hit_rows = report.same_hit_rows.saturating_add(1);
+                            report.same_hit_runs = report
+                                .same_hit_runs
+                                .saturating_add(label_report.same_hit_run_count);
+                        }
+                    }
+                }
+                y0 = y1;
+                continue;
+            }
+
+            if stream_support_filter.is_none() && threshold_active_cell_slab_emit_rows_enabled() {
+                let slab_report = emit_threshold_active_cell_slab_run_entries(
+                    row_emit_config,
+                    args.gray,
+                    args.width,
+                    y0,
+                    y1,
+                    active_cells_for_band,
+                    args.y_start,
+                    args.row_offsets.as_mut_slice(),
+                    &mut scratch.run.band.row_emit.row_marker,
+                    &mut scratch.slab_rows,
+                    &mut scratch.slab_pending,
+                    args.runs,
+                )?;
+                report.mask_pixels = report.mask_pixels.saturating_add(slab_report.pixel_count);
+                report.pre_filter_run_count = report
+                    .pre_filter_run_count
+                    .saturating_add(slab_report.run_count);
+                report.row_count = report.row_count.saturating_add(y1.saturating_sub(y0));
+                for y in y0..y1 {
+                    let row_index = y.saturating_sub(args.y_start);
+                    let row_end = args
+                        .row_offsets
+                        .get(row_index + 1)
+                        .copied()
+                        .unwrap_or(args.runs.len())
+                        .min(args.runs.len());
+                    let row_start = args
+                        .row_offsets
+                        .get(row_index)
+                        .copied()
+                        .unwrap_or(row_end)
+                        .min(row_end);
+                    if row_start < row_end {
+                        let label_report = row_labeler.apply_with_events(
+                            ComponentRunEntryInPlaceRowLabelArgs {
+                                runs: args.runs.as_mut_slice(),
+                                row_offsets: args.row_offsets.as_slice(),
+                                y,
+                                y_start: args.y_start,
+                                parent: args.parent,
+                                x0: args.x0.as_deref_mut(),
+                                y0: args.y0.as_deref_mut(),
+                                x1: args.x1.as_deref_mut(),
+                                y1: args.y1.as_deref_mut(),
+                                pixels: args.pixels.as_deref_mut(),
+                            },
+                            &mut scratch.in_place_label,
+                            sink,
+                        )?;
+                        report.same_candidate_rows = report
+                            .same_candidate_rows
+                            .saturating_add(usize::from(label_report.same_candidate_row));
+                        report.same_hit_rows = report
+                            .same_hit_rows
+                            .saturating_add(usize::from(label_report.same_hit_row));
+                        report.same_hit_runs = report
+                            .same_hit_runs
+                            .saturating_add(label_report.same_hit_run_count);
+                    }
+                }
+                y0 = y1;
+                continue;
             }
 
             for y in y0..y1 {
                 let row_index = y.saturating_sub(args.y_start);
                 if let Some(filter_config) = stream_support_filter {
                     scratch.stream_support_curr_runs.clear();
-                    if !scratch.run.band.selector.active_cells.is_empty() {
+                    if !active_cells_for_band.is_empty() {
                         let row_report = emit_threshold_active_cell_row_run_entries(
                             row_emit_config,
                             ThresholdActiveCellRowRunEmitArgs {
                                 gray: args.gray,
                                 width: args.width,
                                 y,
-                                active_cells: scratch.run.band.selector.active_cells.as_slice(),
+                                active_cells: active_cells_for_band,
                             },
                             &mut scratch.run.band.row_emit.row_marker,
                             &mut scratch.stream_support_curr_runs,
@@ -5291,7 +6564,7 @@ impl ThresholdActiveCellBandEntryRunLabeler {
                             .saturating_add(support_report.dropped_pixels);
                         args.row_offsets[prev_row_index + 1] = args.runs.len();
                         if before < args.runs.len() {
-                            row_labeler.apply(
+                            let label_report = row_labeler.apply_with_events(
                                 ComponentRunEntryInPlaceRowLabelArgs {
                                     runs: args.runs.as_mut_slice(),
                                     row_offsets: args.row_offsets.as_slice(),
@@ -5305,7 +6578,17 @@ impl ThresholdActiveCellBandEntryRunLabeler {
                                     pixels: args.pixels.as_deref_mut(),
                                 },
                                 &mut scratch.in_place_label,
+                                sink,
                             )?;
+                            report.same_candidate_rows = report
+                                .same_candidate_rows
+                                .saturating_add(usize::from(label_report.same_candidate_row));
+                            report.same_hit_rows = report
+                                .same_hit_rows
+                                .saturating_add(usize::from(label_report.same_hit_row));
+                            report.same_hit_runs = report
+                                .same_hit_runs
+                                .saturating_add(label_report.same_hit_run_count);
                         }
                     }
                     scratch.stream_support_prev_prev_runs.clear();
@@ -5320,14 +6603,14 @@ impl ThresholdActiveCellBandEntryRunLabeler {
                     report.row_count = report.row_count.saturating_add(1);
                 } else {
                     args.row_offsets[row_index] = args.runs.len();
-                    if !scratch.run.band.selector.active_cells.is_empty() {
+                    if !active_cells_for_band.is_empty() {
                         let row_report = emit_threshold_active_cell_row_run_entries(
                             row_emit_config,
                             ThresholdActiveCellRowRunEmitArgs {
                                 gray: args.gray,
                                 width: args.width,
                                 y,
-                                active_cells: scratch.run.band.selector.active_cells.as_slice(),
+                                active_cells: active_cells_for_band,
                             },
                             &mut scratch.run.band.row_emit.row_marker,
                             &mut args.runs,
@@ -5343,7 +6626,7 @@ impl ThresholdActiveCellBandEntryRunLabeler {
                     let row_end = args.runs.len();
                     let row_start = args.row_offsets[row_index].min(row_end);
                     if row_start < row_end {
-                        row_labeler.apply(
+                        let label_report = row_labeler.apply_with_events(
                             ComponentRunEntryInPlaceRowLabelArgs {
                                 runs: args.runs.as_mut_slice(),
                                 row_offsets: args.row_offsets.as_slice(),
@@ -5357,7 +6640,17 @@ impl ThresholdActiveCellBandEntryRunLabeler {
                                 pixels: args.pixels.as_deref_mut(),
                             },
                             &mut scratch.in_place_label,
+                            sink,
                         )?;
+                        report.same_candidate_rows = report
+                            .same_candidate_rows
+                            .saturating_add(usize::from(label_report.same_candidate_row));
+                        report.same_hit_rows = report
+                            .same_hit_rows
+                            .saturating_add(usize::from(label_report.same_hit_row));
+                        report.same_hit_runs = report
+                            .same_hit_runs
+                            .saturating_add(label_report.same_hit_run_count);
                     }
                 }
             }
@@ -5385,7 +6678,7 @@ impl ThresholdActiveCellBandEntryRunLabeler {
                     .saturating_add(support_report.dropped_pixels);
                 args.row_offsets[prev_row_index + 1] = args.runs.len();
                 if before < args.runs.len() {
-                    row_labeler.apply(
+                    let label_report = row_labeler.apply_with_events(
                         ComponentRunEntryInPlaceRowLabelArgs {
                             runs: args.runs.as_mut_slice(),
                             row_offsets: args.row_offsets.as_slice(),
@@ -5399,7 +6692,17 @@ impl ThresholdActiveCellBandEntryRunLabeler {
                             pixels: args.pixels.as_deref_mut(),
                         },
                         &mut scratch.in_place_label,
+                        sink,
                     )?;
+                    report.same_candidate_rows = report
+                        .same_candidate_rows
+                        .saturating_add(usize::from(label_report.same_candidate_row));
+                    report.same_hit_rows = report
+                        .same_hit_rows
+                        .saturating_add(usize::from(label_report.same_hit_row));
+                    report.same_hit_runs = report
+                        .same_hit_runs
+                        .saturating_add(label_report.same_hit_run_count);
                 }
             }
         }
@@ -5418,8 +6721,32 @@ fn threshold_active_cell_stream_support_filter_enabled() -> bool {
     env_bool_local_row_threshold("FASTEDGE_DIRECT_STREAM_SUPPORT_FILTER")
 }
 
+fn threshold_active_cell_slab_emit_rows_enabled() -> bool {
+    static VALUE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *VALUE.get_or_init(|| {
+        env_bool_local_row_threshold_default("FASTEDGE_DIRECT_SLAB_EMIT_ROWS", true)
+    })
+}
+
+fn threshold_active_cell_slab_bitset_rows_enabled() -> bool {
+    env_bool_local_row_threshold("FASTEDGE_DIRECT_SLAB_BITSET_ROWS")
+}
+
+fn direct_skip_run_mask_pixel_counts_enabled() -> bool {
+    static VALUE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *VALUE
+        .get_or_init(|| env_bool_local_row_threshold("FASTEDGE_DIRECT_SKIP_RUN_MASK_PIXEL_COUNTS"))
+}
+
 fn env_bool_local_row_threshold(name: &str) -> bool {
     std::env::var_os(name).is_some_and(|value| {
+        let value = value.to_string_lossy();
+        value == "1" || value.eq_ignore_ascii_case("true") || value.eq_ignore_ascii_case("yes")
+    })
+}
+
+fn env_bool_local_row_threshold_default(name: &str, default: bool) -> bool {
+    std::env::var_os(name).map_or(default, |value| {
         let value = value.to_string_lossy();
         value == "1" || value.eq_ignore_ascii_case("true") || value.eq_ignore_ascii_case("yes")
     })
@@ -7422,7 +8749,7 @@ impl RowThresholdBitmask16Reader {
         }
         RowThresholdBitmask16Report {
             bits,
-            pixel_count: bits.count_ones() as u8,
+            pixel_count: row_threshold_bit_count_u8(u64::from(bits)),
         }
     }
 
@@ -7446,6 +8773,27 @@ impl RowThresholdBitmask16Reader {
         )
     }
 
+    #[allow(unsafe_code)]
+    pub fn read_bits(
+        &self,
+        args: RowThresholdBitmask16Args<'_>,
+        _scratch: &mut RowThresholdBitmask16Scratch,
+    ) -> u16 {
+        #[cfg(target_arch = "aarch64")]
+        if args.x0.saturating_add(16) <= args.row.len() {
+            return unsafe { self.read_bits_neon_aarch64(args.row, args.x0, args.cutoff) };
+        }
+
+        let mut bits = 0u16;
+        for dx in 0..16 {
+            let x = args.x0 + dx;
+            if x < args.row.len() && args.row[x] <= args.cutoff {
+                bits |= 1u16 << dx;
+            }
+        }
+        bits
+    }
+
     #[cfg(target_arch = "aarch64")]
     #[allow(unsafe_code)]
     unsafe fn read_neon_aarch64(
@@ -7461,8 +8809,18 @@ impl RowThresholdBitmask16Reader {
         let bits = unsafe { neon_movemask16_u8(maskv) };
         RowThresholdBitmask16Report {
             bits,
-            pixel_count: bits.count_ones() as u8,
+            pixel_count: row_threshold_bit_count_u8(u64::from(bits)),
         }
+    }
+
+    #[cfg(target_arch = "aarch64")]
+    #[allow(unsafe_code)]
+    unsafe fn read_bits_neon_aarch64(&self, row: &[u8], x0: usize, cutoff: u8) -> u16 {
+        use std::arch::aarch64::*;
+
+        let values = unsafe { vld1q_u8(row.as_ptr().add(x0)) };
+        let maskv = unsafe { vcleq_u8(values, vdupq_n_u8(cutoff)) };
+        unsafe { neon_movemask16_u8(maskv) }
     }
 }
 
@@ -7561,7 +8919,7 @@ impl RowThresholdBitmaskWideReader {
         let bits = u32::from(bits0) | (u32::from(bits1) << 16);
         RowThresholdBitmask32Report {
             bits,
-            pixel_count: bits.count_ones() as u8,
+            pixel_count: row_threshold_bit_count_u8(u64::from(bits)),
         }
     }
 
@@ -7581,15 +8939,35 @@ impl RowThresholdBitmaskWideReader {
         let bits = u32::from(bits0) | (u32::from(bits1) << 16);
         RowThresholdBitmask32Report {
             bits,
-            pixel_count: bits.count_ones() as u8,
+            pixel_count: row_threshold_bit_count_u8(u64::from(bits)),
         }
     }
 
+    #[allow(unsafe_code)]
     pub fn read_same_cutoff_u64(
         &self,
         args: RowThresholdBitmask64SameCutoffArgs<'_>,
         scratch: &mut RowThresholdBitmaskWideScratch,
     ) -> RowThresholdBitmask64Report {
+        #[cfg(target_arch = "aarch64")]
+        if args.count > 1
+            && args.count <= 4
+            && args
+                .row_base
+                .saturating_add(args.x0)
+                .saturating_add(args.count * 16)
+                <= args.gray.len()
+        {
+            return unsafe {
+                read_same_cutoff_u64_neon_aarch64(
+                    args.gray,
+                    args.row_base + args.x0,
+                    args.cutoff,
+                    args.count,
+                )
+            };
+        }
+
         let mut bits = 0u64;
         for index in 0..args.count.min(4) {
             bits |= u64::from(self.read_chunk(
@@ -7602,8 +8980,46 @@ impl RowThresholdBitmaskWideReader {
         }
         RowThresholdBitmask64Report {
             bits,
-            pixel_count: bits.count_ones() as u8,
+            pixel_count: row_threshold_bit_count_u8(bits),
         }
+    }
+
+    #[allow(unsafe_code)]
+    pub fn read_same_cutoff_bits_u64(
+        &self,
+        args: RowThresholdBitmask64SameCutoffArgs<'_>,
+        scratch: &mut RowThresholdBitmaskWideScratch,
+    ) -> u64 {
+        #[cfg(target_arch = "aarch64")]
+        if args.count > 1
+            && args.count <= 4
+            && args
+                .row_base
+                .saturating_add(args.x0)
+                .saturating_add(args.count * 16)
+                <= args.gray.len()
+        {
+            return unsafe {
+                read_same_cutoff_bits_u64_neon_aarch64(
+                    args.gray,
+                    args.row_base + args.x0,
+                    args.cutoff,
+                    args.count,
+                )
+            };
+        }
+
+        let mut bits = 0u64;
+        for index in 0..args.count.min(4) {
+            bits |= u64::from(self.read_chunk(
+                args.gray,
+                args.row_base,
+                args.x0.saturating_add(index * 16),
+                args.cutoff,
+                scratch,
+            )) << (index * 16);
+        }
+        bits
     }
 
     pub fn read_cutoffs_u64(
@@ -7629,7 +9045,7 @@ impl RowThresholdBitmaskWideReader {
         }
         RowThresholdBitmask64Report {
             bits,
-            pixel_count: bits.count_ones() as u8,
+            pixel_count: row_threshold_bit_count_u8(bits),
         }
     }
 
@@ -7654,6 +9070,58 @@ impl RowThresholdBitmaskWideReader {
                 &mut scratch.bitmask16,
             )
             .bits
+    }
+}
+
+#[cfg(target_arch = "aarch64")]
+#[allow(unsafe_code)]
+unsafe fn read_same_cutoff_u64_neon_aarch64(
+    gray: &[u8],
+    start: usize,
+    cutoff: u8,
+    count: usize,
+) -> RowThresholdBitmask64Report {
+    use std::arch::aarch64::*;
+
+    let cutv = unsafe { vdupq_n_u8(cutoff) };
+    let mut bits = 0u64;
+    for index in 0..count.min(4) {
+        let values = unsafe { vld1q_u8(gray.as_ptr().add(start + index * 16)) };
+        let maskv = unsafe { vcleq_u8(values, cutv) };
+        bits |= u64::from(unsafe { neon_movemask16_u8(maskv) }) << (index * 16);
+    }
+    RowThresholdBitmask64Report {
+        bits,
+        pixel_count: row_threshold_bit_count_u8(bits),
+    }
+}
+
+#[cfg(target_arch = "aarch64")]
+#[allow(unsafe_code)]
+unsafe fn read_same_cutoff_bits_u64_neon_aarch64(
+    gray: &[u8],
+    start: usize,
+    cutoff: u8,
+    count: usize,
+) -> u64 {
+    use std::arch::aarch64::*;
+
+    let cutv = unsafe { vdupq_n_u8(cutoff) };
+    let mut bits = 0u64;
+    for index in 0..count.min(4) {
+        let values = unsafe { vld1q_u8(gray.as_ptr().add(start + index * 16)) };
+        let maskv = unsafe { vcleq_u8(values, cutv) };
+        bits |= u64::from(unsafe { neon_movemask16_u8(maskv) }) << (index * 16);
+    }
+    bits
+}
+
+#[inline(always)]
+fn row_threshold_bit_count_u8(bits: u64) -> u8 {
+    if direct_skip_run_mask_pixel_counts_enabled() {
+        0
+    } else {
+        bits.count_ones() as u8
     }
 }
 
@@ -8994,6 +10462,16 @@ impl Default for Tile8PairSumCollector {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn skip_zero_u8_blocks_lands_on_next_active_value() {
+        let mut values = vec![0u8; 96];
+        values[65] = 1;
+
+        assert_eq!(skip_zero_u8_blocks(&values, 0), 65);
+        assert_eq!(skip_zero_u8_blocks(&values, 32), 65);
+        assert_eq!(skip_zero_u8_blocks(&values, 66), values.len());
+    }
 
     #[test]
     fn emits_threshold_runs_and_counts_source_pixels() {
@@ -11650,6 +13128,7 @@ mod tests {
 
         let report = ThresholdActiveCellRowRunEmitter::new(ThresholdActiveCellRowRunEmitConfig {
             merge_gap: 1,
+            skip_pixel_count: false,
         })
         .apply(
             ThresholdActiveCellRowRunEmitArgs {

@@ -65,8 +65,41 @@ pub(crate) struct Scratch {
         eidos_mask::TraceTwoRangeFastBoundsRelabelBottomDrainCleanScratch,
     pub(crate) trace_cached_grid_run_publish:
         eidos_mask::TraceCachedGridRunPublishCleanScratch<ComponentRunRecord>,
+    pub(crate) trace_fast_cell_grid_active_cell_run:
+        eidos_mask::TraceFastCellGridActiveCellRunCleanScratch,
+    pub(crate) trace_fast_cell_grid_selected_cell_exact_run:
+        eidos_mask::TraceFastCellGridSelectedCellExactRunCleanScratch,
+    pub(crate) trace_sparse_rowspan_cell_runs: Vec<eidos_mask::BinaryRun>,
+    pub(crate) trace_sparse_rowspan_component_runs: Vec<ComponentRunRecord>,
+    pub(crate) trace_sparse_rowspan_component_parent: Vec<usize>,
+    pub(crate) trace_sparse_rowspan_component_prev_runs: Vec<ComponentRowRunRecord>,
+    pub(crate) trace_sparse_rowspan_component_curr_runs: Vec<ComponentRowRunRecord>,
+    pub(crate) trace_sparse_rowspan_component_x0: Vec<usize>,
+    pub(crate) trace_sparse_rowspan_component_y0: Vec<usize>,
+    pub(crate) trace_sparse_rowspan_component_x1: Vec<usize>,
+    pub(crate) trace_sparse_rowspan_component_y1: Vec<usize>,
+    pub(crate) trace_sparse_rowspan_component_pixels: Vec<usize>,
+    pub(crate) trace_sparse_rowspan_component_touched_roots: Vec<usize>,
+    pub(crate) trace_fast_cell_grid_active_cell_component:
+        eidos_mask::FastCellGridActiveCellComponentCleanScratch,
+    pub(crate) trace_sparse_active_cells: Vec<u8>,
+    pub(crate) trace_sparse_rowspan_exact_runs: Vec<eidos_mask::BinaryRun>,
+    pub(crate) trace_current_component_run_full_label:
+        eidos_mask::TraceCurrentComponentRunFullLabelCleanScratch<ComponentRunRecord>,
+    pub(crate) trace_current_component_run_in_place_row_label:
+        eidos_mask::ComponentRunEntryInPlaceRowLabelScratch,
+    pub(crate) trace_geom_only_row_emit: eidos_mask::ThresholdActiveCellRowRunEmitScratch,
+    pub(crate) trace_geom_only_row_runs: Vec<eidos_mask::ComponentRunSpan>,
+    pub(crate) trace_geom_only_prev_row_runs: Vec<eidos_mask::ComponentRunSpan>,
+    pub(crate) trace_geom_only_online_label: eidos_mask::ComponentRunOnlineLabelScratch,
+    pub(crate) trace_geom_only_bottom_row_emit: eidos_mask::ThresholdActiveCellRowRunEmitScratch,
+    pub(crate) trace_geom_only_bottom_row_runs: Vec<eidos_mask::ComponentRunSpan>,
+    pub(crate) trace_geom_only_bottom_prev_row_runs: Vec<eidos_mask::ComponentRunSpan>,
+    pub(crate) trace_geom_only_bottom_online_label: eidos_mask::ComponentRunOnlineLabelScratch,
     pub(crate) trace_component_run_relabel_bounds_span_collect:
         eidos_mask::TraceComponentRunRelabelBoundsSpanCleanScratch,
+    pub(crate) trace_candidate_geom_top_root_runs: Vec<eidos_mask::ComponentRootRunSpan>,
+    pub(crate) trace_candidate_geom_bottom_root_runs: Vec<eidos_mask::ComponentRootRunSpan>,
     pub(crate) trace_component_run_post_compact_maybe:
         eidos_mask::TraceComponentRunPostCompactMaybeCleanScratch,
     pub(crate) trace_component_run_root_relabel:
@@ -178,6 +211,9 @@ pub(crate) struct Scratch {
     pub(crate) count_grid_projection_roi_split: eidos_mask::CountGridProjectionRoiSplitCleanScratch,
     pub(crate) count_grid_roi_post_filter: eidos_mask::CountGridRoiPostFilterCleanScratch,
     pub(crate) fast_cell_grid_roi: eidos_mask::FastCellGridRoiCleanScratch,
+    pub(crate) trace_fast_cell_grid_component_roi:
+        eidos_mask::TraceFastCellGridComponentRoiCleanScratch,
+    pub(crate) fast_cell_roi_merge: eidos_geometry::HalfOpenBoxMergeScratch,
     pub(crate) boundary_extrema_slot_quad_batch:
         eidos_contour::BoundaryExtremaSlotQuadBatchCleanScratch,
     pub(crate) boundary_extrema_slot_quad_batch_append:
@@ -220,6 +256,11 @@ pub(crate) struct Scratch {
     pub(crate) trace_post_filter_run_count: usize,
     pub(crate) trace_support_filter_dropped_runs: usize,
     pub(crate) trace_support_filter_dropped_pixels: usize,
+    pub(crate) trace_same_candidate_rows: usize,
+    pub(crate) trace_same_hit_rows: usize,
+    pub(crate) trace_same_hit_runs: usize,
+    pub(crate) trace_label_event_run_count: usize,
+    pub(crate) trace_label_event_union_count: usize,
     pub(crate) trace_roi_scope_requested: usize,
     pub(crate) trace_roi_scope_used: usize,
     pub(crate) trace_roi_scope_full_frame: usize,
@@ -524,6 +565,9 @@ pub(crate) fn run_roi_frontend_from_counts(
         RoiFrontendMode::FastedgeCell => {
             run_fastedge_cell_frontend_from_cached_grids(frame, scratch)
         }
+        RoiFrontendMode::FastedgeCellComponent => {
+            run_fastedge_cell_component_frontend_from_cached_grids(frame, scratch)
+        }
     }
 }
 
@@ -656,6 +700,124 @@ pub(crate) fn run_fastedge_cell_frontend_from_cached_grids(
         &mut scratch.fast_cell_grid_roi,
         &mut scratch.roi_boxes,
     );
+    let merge_gap = std::env::var("FASTEDGE_CELL_ROI_MERGE_GAP")
+        .ok()
+        .and_then(|value| value.parse::<usize>().ok())
+        .unwrap_or(0);
+    if merge_gap > 0 && scratch.roi_boxes.len() > 1 {
+        let max_frame_percent = std::env::var("FASTEDGE_CELL_ROI_MERGE_MAX_FRAME_PERCENT")
+            .ok()
+            .and_then(|value| value.parse::<usize>().ok())
+            .unwrap_or(4);
+        let boxes = std::mem::take(&mut scratch.roi_boxes);
+        let report =
+            eidos_geometry::HalfOpenBoxMergeFilter::new(eidos_geometry::HalfOpenBoxMergeConfig {
+                policy: eidos_geometry::HalfOpenBoxMergePolicy::Gap {
+                    gap: merge_gap,
+                    max_frame_percent,
+                },
+            })
+            .apply(
+                eidos_geometry::HalfOpenBoxMergeArgs {
+                    boxes,
+                    width,
+                    height,
+                },
+                &mut scratch.fast_cell_roi_merge,
+            );
+        scratch.roi_boxes = report.boxes;
+    }
+
+    RawCcParts
+}
+
+pub(crate) fn run_fastedge_cell_component_frontend_from_cached_grids(
+    frame: &Frame,
+    scratch: &mut Scratch,
+) -> RawCcParts {
+    let width = frame.width;
+    let height = frame.height;
+    scratch.roi_boxes.clear();
+    let config = fastedge_cell_roi_config();
+    let min_dark_pixels = std::env::var("FASTEDGE_CELL_COMPONENT_ROI_MIN_DARK_PIXELS")
+        .ok()
+        .and_then(|value| value.parse::<usize>().ok())
+        .unwrap_or(0);
+    let min_bbox_area = std::env::var("FASTEDGE_CELL_COMPONENT_ROI_MIN_BBOX_AREA")
+        .ok()
+        .and_then(|value| value.parse::<usize>().ok())
+        .unwrap_or(0);
+    let bridge_gap_cells = std::env::var("FASTEDGE_CELL_COMPONENT_ROI_BRIDGE_GAP_CELLS")
+        .ok()
+        .and_then(|value| value.parse::<usize>().ok())
+        .unwrap_or(1);
+    let builder = eidos_mask::TraceFastCellGridComponentRoiCleaner::new(
+        eidos_mask::TraceFastCellGridComponentRoiCleanConfig {
+            mask_tile: MASK_TILE,
+            threshold: config.threshold,
+            min_range: config.min_range,
+            min_dark_pixels,
+            min_bbox_area,
+            bridge_gap_cells,
+        },
+    )
+    .expect("fastedge cell component ROI builder should accept mask tile");
+    let _ = builder.build_into(
+        eidos_mask::TraceFastCellGridComponentRoiCleanArgs {
+            luma: frame.gray.as_ref(),
+            width,
+            height,
+            tile_backgrounds: &scratch.tile_backgrounds,
+            tile_ranges: &scratch.tile_ranges,
+            tile_mins: &scratch.tile_mins,
+            shifted_backgrounds: &scratch.shifted_backgrounds,
+            shifted_ranges: &scratch.shifted_ranges,
+            shifted_mins: &scratch.shifted_mins,
+            cell_mins: &scratch.cell_mins,
+        },
+        &mut scratch.trace_fast_cell_grid_component_roi,
+        &mut scratch.roi_boxes,
+    );
+    let pad = std::env::var("FASTEDGE_CELL_COMPONENT_ROI_PAD")
+        .ok()
+        .and_then(|value| value.parse::<usize>().ok())
+        .unwrap_or(config.pad);
+    if pad > 0 {
+        for roi in &mut scratch.roi_boxes {
+            roi.x0 = roi.x0.saturating_sub(pad);
+            roi.y0 = roi.y0.saturating_sub(pad);
+            roi.x1 = roi.x1.saturating_add(pad).min(width);
+            roi.y1 = roi.y1.saturating_add(pad).min(height);
+        }
+    }
+    let merge_gap = std::env::var("FASTEDGE_CELL_COMPONENT_ROI_MERGE_GAP")
+        .ok()
+        .and_then(|value| value.parse::<usize>().ok())
+        .unwrap_or(0);
+    if merge_gap > 0 && scratch.roi_boxes.len() > 1 {
+        let max_frame_percent =
+            std::env::var("FASTEDGE_CELL_COMPONENT_ROI_MERGE_MAX_FRAME_PERCENT")
+                .ok()
+                .and_then(|value| value.parse::<usize>().ok())
+                .unwrap_or(4);
+        let boxes = std::mem::take(&mut scratch.roi_boxes);
+        let report =
+            eidos_geometry::HalfOpenBoxMergeFilter::new(eidos_geometry::HalfOpenBoxMergeConfig {
+                policy: eidos_geometry::HalfOpenBoxMergePolicy::Gap {
+                    gap: merge_gap,
+                    max_frame_percent,
+                },
+            })
+            .apply(
+                eidos_geometry::HalfOpenBoxMergeArgs {
+                    boxes,
+                    width,
+                    height,
+                },
+                &mut scratch.fast_cell_roi_merge,
+            );
+        scratch.roi_boxes = report.boxes;
+    }
 
     RawCcParts
 }

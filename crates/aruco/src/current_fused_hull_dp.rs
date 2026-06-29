@@ -99,6 +99,38 @@ pub(crate) fn collect_current_hull_dp_quads_for_roots_into(
     hull_large_max_rows: usize,
     dst: &mut Vec<ArucoQuad>,
 ) -> usize {
+    collect_current_hull_dp_quads_for_roots_into_with_active(
+        scratch,
+        roots,
+        Some(&scratch.split_seen),
+        no_span,
+        frame_width,
+        frame_height,
+        hull_dp_row_points,
+        hull_dp_row4_max_rows,
+        hull_dp_max_sampled_rows,
+        hull_large_area,
+        hull_large_max_rows,
+        dst,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+#[inline(always)]
+fn collect_current_hull_dp_quads_for_roots_into_with_active(
+    scratch: &Scratch,
+    roots: &[usize],
+    active_roots: Option<&[u8]>,
+    no_span: usize,
+    frame_width: usize,
+    frame_height: usize,
+    hull_dp_row_points: usize,
+    hull_dp_row4_max_rows: usize,
+    hull_dp_max_sampled_rows: usize,
+    hull_large_area: usize,
+    hull_large_max_rows: usize,
+    dst: &mut Vec<ArucoQuad>,
+) -> usize {
     let config = trace_current_labeled_config();
     let hull_span_extrema = config.hull_span_extrema;
     let hull_span_extrema_only = hull_span_extrema && config.skip_hull_dp;
@@ -122,7 +154,7 @@ pub(crate) fn collect_current_hull_dp_quads_for_roots_into(
         eidos_contour::HullRowSpanChainHullDpQuadGateCleanArgs {
             collect: eidos_contour::HullRowSpanChainHullDpQuadCollectCleanArgs {
                 roots,
-                active_roots: Some(&scratch.split_seen),
+                active_roots,
                 no_span,
                 row_spans: &scratch.trace_hull_row_spans,
                 run_next: &scratch.trace_hull_run_next,
@@ -306,6 +338,38 @@ pub(crate) fn trace_current_labeled_fused_runs_component_hull_dp_quads(
     }
     if !skip_hull_dp && !prebuilt_current_geom {
         lazy_candidate_reset_enabled = false;
+    }
+    if config.prepared_hull_fast
+        && use_prepared_candidate_roots
+        && prebuilt_current_geom
+        && prebuilt_current_extrema
+        && !hull_extrema
+        && !hull_span_extrema
+        && !append_active_geom_alternates
+        && hull_gate_min_width == 0
+        && hull_gate_min_height == 0
+        && !allow_sliver_variants
+    {
+        let hull_dp_row4_max_rows = if hull_dp_row4_max_rows == 0 {
+            usize::MAX
+        } else {
+            hull_dp_row4_max_rows
+        };
+        collect_current_hull_dp_quads_for_roots_into_with_active(
+            scratch,
+            scratch.trace_candidate_roots.as_slice(),
+            None,
+            no_span,
+            frame_width,
+            frame_height,
+            hull_dp_row_points,
+            hull_dp_row4_max_rows,
+            hull_dp_max_sampled_rows,
+            hull_large_area,
+            hull_large_max_rows,
+            &mut dst.items,
+        );
+        return Ok(());
     }
     eidos_contour::ComponentBoundaryTraceWorkspacePrepareCleaner::default().prepare(
         eidos_contour::ComponentBoundaryTraceWorkspacePrepareCleanArgs {
@@ -1046,7 +1110,10 @@ pub(crate) fn trace_current_labeled_fused_runs_component_hull_dp_quads(
     } else {
         scratch.trace_touched_roots.as_slice()
     };
-    let mut active_extrema_quads = Vec::with_capacity(active_extrema_roots.len());
+    scratch.boundary_extrema_slot_quads.clear();
+    scratch
+        .boundary_extrema_slot_quads
+        .reserve(active_extrema_roots.len());
     eidos_contour::BoundaryExtremaSlotQuadBatchCleaner::default().find_into(
         eidos_contour::BoundaryExtremaSlotQuadBatchCleanArgs {
             roots: active_extrema_roots,
@@ -1059,7 +1126,7 @@ pub(crate) fn trace_current_labeled_fused_runs_component_hull_dp_quads(
             points_seen: &scratch.trace_points_seen,
         },
         &mut scratch.boundary_extrema_slot_quad_batch,
-        &mut active_extrema_quads,
+        &mut scratch.boundary_extrema_slot_quads,
     );
     eidos_contour::ComponentBoundaryActiveExtremaQuadEmitCleaner::new(
         eidos_contour::ComponentBoundaryActiveExtremaQuadEmitCleanConfig {
@@ -1086,7 +1153,7 @@ pub(crate) fn trace_current_labeled_fused_runs_component_hull_dp_quads(
             y1: scratch.cc_y1.as_slice(),
             frame_width,
             frame_height,
-            active_extrema_quads: active_extrema_quads.as_slice(),
+            active_extrema_quads: scratch.boundary_extrema_slot_quads.as_slice(),
             dst: &mut scratch.component_boundary_active_extrema_quad_candidates,
         },
         &mut scratch.component_boundary_active_extrema_quad_emit,
@@ -1098,10 +1165,11 @@ pub(crate) fn trace_current_labeled_fused_runs_component_hull_dp_quads(
                 .len(),
         ),
     );
-    let active_extrema_candidates = scratch
+    for candidate in scratch
         .component_boundary_active_extrema_quad_candidates
-        .clone();
-    for candidate in active_extrema_candidates {
+        .iter()
+        .copied()
+    {
         let quad = ArucoQuad::from(candidate.quad.corners);
         dst.items.push(quad);
         if allow_sliver_variants && candidate.append_sliver_variants {

@@ -6,9 +6,12 @@ use crate::{
     BoundaryExtremaHullRowSpanRunAppendCleanArgs, BoundaryExtremaHullRowSpanRunAppendCleanConfig,
     BoundaryExtremaHullRowSpanRunAppendCleanReport,
     BoundaryExtremaHullRowSpanRunAppendCleanScratch, BoundaryExtremaHullRowSpanRunAppendCleaner,
+    ClippedBoundaryExtremaRunUpdateArgs, ClippedBoundaryExtremaRunUpdateScratch,
+    ClippedBoundaryExtremaRunUpdater, HullRowSpanChainAppendArgs,
     HullRowSpanChainAppendManyCleanArgs, HullRowSpanChainAppendManyCleanScratch,
-    HullRowSpanChainAppendManyCleaner, HullRowSpanChainResetMergeCleanArgs,
-    HullRowSpanChainResetMergeCleanScratch, HullRowSpanChainResetMergeCleaner, HullRowSpanRecord,
+    HullRowSpanChainAppendManyCleaner, HullRowSpanChainAppendScratch, HullRowSpanChainAppender,
+    HullRowSpanChainResetMergeCleanArgs, HullRowSpanChainResetMergeCleanScratch,
+    HullRowSpanChainResetMergeCleaner, HullRowSpanRecord,
 };
 
 #[derive(Debug)]
@@ -319,6 +322,508 @@ pub struct ComponentRunRelabelHullGeometryPrepareCleaner {
 #[derive(Clone, Debug, Default)]
 pub struct ComponentRunRelabelHullGeometryEnsureCleaner {
     config: ComponentRunRelabelHullGeometryEnsureCleanConfig,
+}
+
+pub struct ComponentRunRootGeometrySidecarAppendCleanArgs<'a> {
+    pub root: usize,
+    pub y: usize,
+    pub x0: usize,
+    pub x1: usize,
+    pub frame_width: usize,
+    pub frame_height: usize,
+    pub no_span: usize,
+    pub min_sum: &'a mut [i32],
+    pub max_sum: &'a mut [i32],
+    pub min_diff: &'a mut [i32],
+    pub max_diff: &'a mut [i32],
+    pub min_sum_point: &'a mut [crate::PointI],
+    pub max_sum_point: &'a mut [crate::PointI],
+    pub min_diff_point: &'a mut [crate::PointI],
+    pub max_diff_point: &'a mut [crate::PointI],
+    pub points_seen: &'a mut [usize],
+    pub run_heads: &'a mut [usize],
+    pub run_tails: &'a mut [usize],
+    pub span_counts: &'a mut [usize],
+    pub run_next: &'a mut Vec<usize>,
+    pub row_spans: &'a mut Vec<HullRowSpanRecord>,
+}
+
+pub struct ComponentRunRootGeometrySidecarMergeCleanArgs<'a> {
+    pub keep: usize,
+    pub drop: usize,
+    pub no_span: usize,
+    pub min_sum: &'a mut [i32],
+    pub max_sum: &'a mut [i32],
+    pub min_diff: &'a mut [i32],
+    pub max_diff: &'a mut [i32],
+    pub min_sum_point: &'a mut [crate::PointI],
+    pub max_sum_point: &'a mut [crate::PointI],
+    pub min_diff_point: &'a mut [crate::PointI],
+    pub max_diff_point: &'a mut [crate::PointI],
+    pub points_seen: &'a mut [usize],
+    pub run_heads: &'a mut [usize],
+    pub run_tails: &'a mut [usize],
+    pub span_counts: &'a mut [usize],
+    pub run_next: &'a mut Vec<usize>,
+    pub row_spans: &'a mut Vec<HullRowSpanRecord>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ComponentRunRootGeometrySidecarCleanConfig {
+    pub build_extrema: bool,
+    pub build_hull_spans: bool,
+}
+
+impl Default for ComponentRunRootGeometrySidecarCleanConfig {
+    fn default() -> Self {
+        Self {
+            build_extrema: true,
+            build_hull_spans: true,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ComponentRunRootGeometrySidecarAppendCleanReport {
+    pub appended: bool,
+    pub extrema_updated: bool,
+    pub hull_span_appended: bool,
+    pub hull_tail_merged: bool,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ComponentRunRootGeometrySidecarMergeCleanReport {
+    pub merged: bool,
+    pub extrema_merged: bool,
+    pub hull_merged: bool,
+    pub hull_rebuilt: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ComponentRunRootGeometrySidecarCleanScratch {
+    append: BoundaryExtremaHullRowSpanRunAppendCleanScratch,
+    extrema_update: ClippedBoundaryExtremaRunUpdateScratch,
+    hull_append: HullRowSpanChainAppendScratch,
+    rebuild_spans: Vec<HullRowSpanRecord>,
+}
+
+pub struct ComponentRunRootGeometrySidecarCleaner {
+    config: ComponentRunRootGeometrySidecarCleanConfig,
+}
+
+impl ComponentRunRootGeometrySidecarCleaner {
+    pub fn new(config: ComponentRunRootGeometrySidecarCleanConfig) -> Self {
+        Self { config }
+    }
+
+    pub fn config(&self) -> ComponentRunRootGeometrySidecarCleanConfig {
+        self.config
+    }
+
+    pub fn append_run(
+        &self,
+        args: ComponentRunRootGeometrySidecarAppendCleanArgs<'_>,
+        scratch: &mut ComponentRunRootGeometrySidecarCleanScratch,
+    ) -> ComponentRunRootGeometrySidecarAppendCleanReport {
+        let mut extrema_updated = false;
+        let mut hull_span_appended = false;
+        let mut hull_tail_merged = false;
+
+        if self.config.build_extrema {
+            let update = ClippedBoundaryExtremaRunUpdater::default().update(
+                ClippedBoundaryExtremaRunUpdateArgs {
+                    root: args.root,
+                    y: args.y,
+                    x0: args.x0,
+                    x1: args.x1,
+                    frame_width: args.frame_width,
+                    frame_height: args.frame_height,
+                    min_sum: args.min_sum,
+                    max_sum: args.max_sum,
+                    min_diff: args.min_diff,
+                    max_diff: args.max_diff,
+                    min_sum_point: args.min_sum_point,
+                    max_sum_point: args.max_sum_point,
+                    min_diff_point: args.min_diff_point,
+                    max_diff_point: args.max_diff_point,
+                    points_seen: args.points_seen,
+                },
+                &mut scratch.extrema_update,
+            );
+            extrema_updated = update.updated;
+        }
+
+        if self.config.build_hull_spans {
+            let append = HullRowSpanChainAppender::default().append(
+                HullRowSpanChainAppendArgs {
+                    root: args.root,
+                    y: args.y,
+                    x0: args.x0,
+                    x1: args.x1,
+                    frame_height: args.frame_height,
+                    run_heads: args.run_heads,
+                    run_tails: args.run_tails,
+                    span_counts: args.span_counts,
+                    run_next: args.run_next,
+                    row_spans: args.row_spans,
+                },
+                &mut scratch.hull_append,
+            );
+            hull_span_appended = append.appended;
+            hull_tail_merged = append.merged_tail;
+        }
+
+        ComponentRunRootGeometrySidecarAppendCleanReport {
+            appended: true,
+            extrema_updated,
+            hull_span_appended,
+            hull_tail_merged,
+        }
+    }
+
+    pub fn merge_roots(
+        &self,
+        mut args: ComponentRunRootGeometrySidecarMergeCleanArgs<'_>,
+        scratch: &mut ComponentRunRootGeometrySidecarCleanScratch,
+    ) -> ComponentRunRootGeometrySidecarMergeCleanReport {
+        if args.keep == args.drop {
+            return ComponentRunRootGeometrySidecarMergeCleanReport::default();
+        }
+
+        let extrema_merged = self.config.build_extrema && merge_sidecar_extrema_slots(&mut args);
+        let (hull_merged, hull_rebuilt) = if self.config.build_hull_spans {
+            merge_sidecar_hull_slots(args, scratch)
+        } else {
+            (false, false)
+        };
+
+        ComponentRunRootGeometrySidecarMergeCleanReport {
+            merged: extrema_merged || hull_merged,
+            extrema_merged,
+            hull_merged,
+            hull_rebuilt,
+        }
+    }
+}
+
+impl Default for ComponentRunRootGeometrySidecarCleaner {
+    fn default() -> Self {
+        Self::new(ComponentRunRootGeometrySidecarCleanConfig::default())
+    }
+}
+
+fn merge_sidecar_extrema_slots(
+    args: &mut ComponentRunRootGeometrySidecarMergeCleanArgs<'_>,
+) -> bool {
+    let keep = args.keep;
+    let drop = args.drop;
+    let index = keep.max(drop);
+    if index >= args.min_sum.len()
+        || index >= args.max_sum.len()
+        || index >= args.min_diff.len()
+        || index >= args.max_diff.len()
+        || index >= args.min_sum_point.len()
+        || index >= args.max_sum_point.len()
+        || index >= args.min_diff_point.len()
+        || index >= args.max_diff_point.len()
+        || index >= args.points_seen.len()
+    {
+        return false;
+    }
+    if args.points_seen[drop] == 0 {
+        return false;
+    }
+    if args.points_seen[keep] == 0 {
+        args.min_sum[keep] = args.min_sum[drop];
+        args.max_sum[keep] = args.max_sum[drop];
+        args.min_diff[keep] = args.min_diff[drop];
+        args.max_diff[keep] = args.max_diff[drop];
+        args.min_sum_point[keep] = args.min_sum_point[drop];
+        args.max_sum_point[keep] = args.max_sum_point[drop];
+        args.min_diff_point[keep] = args.min_diff_point[drop];
+        args.max_diff_point[keep] = args.max_diff_point[drop];
+        args.points_seen[keep] = args.points_seen[drop];
+    } else {
+        if args.min_sum[drop] < args.min_sum[keep] {
+            args.min_sum[keep] = args.min_sum[drop];
+            args.min_sum_point[keep] = args.min_sum_point[drop];
+        }
+        if args.max_sum[drop] > args.max_sum[keep] {
+            args.max_sum[keep] = args.max_sum[drop];
+            args.max_sum_point[keep] = args.max_sum_point[drop];
+        }
+        if args.min_diff[drop] < args.min_diff[keep] {
+            args.min_diff[keep] = args.min_diff[drop];
+            args.min_diff_point[keep] = args.min_diff_point[drop];
+        }
+        if args.max_diff[drop] > args.max_diff[keep] {
+            args.max_diff[keep] = args.max_diff[drop];
+            args.max_diff_point[keep] = args.max_diff_point[drop];
+        }
+        args.points_seen[keep] = args.points_seen[keep].saturating_add(args.points_seen[drop]);
+    }
+
+    args.min_sum[drop] = i32::MAX;
+    args.max_sum[drop] = i32::MIN;
+    args.min_diff[drop] = i32::MAX;
+    args.max_diff[drop] = i32::MIN;
+    args.min_sum_point[drop] = crate::PointI { x: 0, y: 0 };
+    args.max_sum_point[drop] = crate::PointI { x: 0, y: 0 };
+    args.min_diff_point[drop] = crate::PointI { x: 0, y: 0 };
+    args.max_diff_point[drop] = crate::PointI { x: 0, y: 0 };
+    args.points_seen[drop] = 0;
+    true
+}
+
+fn merge_sidecar_hull_slots(
+    args: ComponentRunRootGeometrySidecarMergeCleanArgs<'_>,
+    scratch: &mut ComponentRunRootGeometrySidecarCleanScratch,
+) -> (bool, bool) {
+    let keep = args.keep;
+    let drop = args.drop;
+    if keep >= args.run_heads.len()
+        || drop >= args.run_heads.len()
+        || keep >= args.run_tails.len()
+        || drop >= args.run_tails.len()
+        || keep >= args.span_counts.len()
+        || drop >= args.span_counts.len()
+    {
+        return (false, false);
+    }
+    let drop_head = args.run_heads[drop];
+    if drop_head == args.no_span {
+        reset_sidecar_hull_slot(
+            drop,
+            args.no_span,
+            args.run_heads,
+            args.run_tails,
+            args.span_counts,
+        );
+        return (false, false);
+    }
+    let keep_head = args.run_heads[keep];
+    if keep_head == args.no_span {
+        args.run_heads[keep] = drop_head;
+        args.run_tails[keep] = args.run_tails[drop];
+        args.span_counts[keep] = args.span_counts[drop];
+        reset_sidecar_hull_slot(
+            drop,
+            args.no_span,
+            args.run_heads,
+            args.run_tails,
+            args.span_counts,
+        );
+        return (true, false);
+    }
+
+    let keep_tail = args.run_tails[keep];
+    let drop_tail = args.run_tails[drop];
+    if keep_tail >= args.row_spans.len()
+        || keep_head >= args.row_spans.len()
+        || drop_tail >= args.row_spans.len()
+        || drop_head >= args.row_spans.len()
+    {
+        return (false, false);
+    }
+
+    let keep_tail_y = args.row_spans[keep_tail].y;
+    let keep_head_y = args.row_spans[keep_head].y;
+    let drop_tail_y = args.row_spans[drop_tail].y;
+    let drop_head_y = args.row_spans[drop_head].y;
+
+    if keep_tail_y <= drop_head_y {
+        append_hull_chain_after_keep(keep, drop, args, keep_tail_y == drop_head_y);
+        (true, false)
+    } else if drop_tail_y <= keep_head_y {
+        prepend_hull_chain_before_keep(keep, drop, args, drop_tail_y == keep_head_y);
+        (true, false)
+    } else {
+        rebuild_interleaved_hull_chain(keep, drop, args, scratch);
+        (true, true)
+    }
+}
+
+fn reset_sidecar_hull_slot(
+    root: usize,
+    no_span: usize,
+    run_heads: &mut [usize],
+    run_tails: &mut [usize],
+    span_counts: &mut [usize],
+) {
+    run_heads[root] = no_span;
+    run_tails[root] = no_span;
+    span_counts[root] = 0;
+}
+
+fn append_hull_chain_after_keep(
+    keep: usize,
+    drop: usize,
+    args: ComponentRunRootGeometrySidecarMergeCleanArgs<'_>,
+    coalesce: bool,
+) {
+    let keep_tail = args.run_tails[keep];
+    let drop_head = args.run_heads[drop];
+    let drop_tail = args.run_tails[drop];
+    let drop_count = args.span_counts[drop];
+
+    if coalesce {
+        let next_after_drop_head = args
+            .run_next
+            .get(drop_head)
+            .copied()
+            .unwrap_or(args.no_span);
+        let drop_span = args.row_spans[drop_head];
+        let keep_span = &mut args.row_spans[keep_tail];
+        keep_span.min_x = keep_span.min_x.min(drop_span.min_x);
+        keep_span.max_x = keep_span.max_x.max(drop_span.max_x);
+        if keep_tail < args.run_next.len() {
+            args.run_next[keep_tail] = next_after_drop_head;
+        }
+        if drop_head == drop_tail {
+            args.run_tails[keep] = keep_tail;
+        } else {
+            args.run_tails[keep] = drop_tail;
+        }
+        args.span_counts[keep] =
+            args.span_counts[keep].saturating_add(drop_count.saturating_sub(1));
+    } else {
+        if keep_tail < args.run_next.len() {
+            args.run_next[keep_tail] = drop_head;
+        }
+        args.run_tails[keep] = drop_tail;
+        args.span_counts[keep] = args.span_counts[keep].saturating_add(drop_count);
+    }
+    reset_sidecar_hull_slot(
+        drop,
+        args.no_span,
+        args.run_heads,
+        args.run_tails,
+        args.span_counts,
+    );
+}
+
+fn prepend_hull_chain_before_keep(
+    keep: usize,
+    drop: usize,
+    args: ComponentRunRootGeometrySidecarMergeCleanArgs<'_>,
+    coalesce: bool,
+) {
+    let keep_head = args.run_heads[keep];
+    let keep_tail = args.run_tails[keep];
+    let drop_head = args.run_heads[drop];
+    let drop_tail = args.run_tails[drop];
+    let drop_count = args.span_counts[drop];
+
+    if coalesce {
+        let next_after_keep_head = args
+            .run_next
+            .get(keep_head)
+            .copied()
+            .unwrap_or(args.no_span);
+        let keep_span = args.row_spans[keep_head];
+        let drop_span = &mut args.row_spans[drop_tail];
+        drop_span.min_x = drop_span.min_x.min(keep_span.min_x);
+        drop_span.max_x = drop_span.max_x.max(keep_span.max_x);
+        if drop_tail < args.run_next.len() {
+            args.run_next[drop_tail] = next_after_keep_head;
+        }
+        args.run_heads[keep] = drop_head;
+        args.run_tails[keep] = if keep_head == keep_tail {
+            drop_tail
+        } else {
+            keep_tail
+        };
+        args.span_counts[keep] =
+            args.span_counts[keep].saturating_add(drop_count.saturating_sub(1));
+    } else {
+        if drop_tail < args.run_next.len() {
+            args.run_next[drop_tail] = keep_head;
+        }
+        args.run_heads[keep] = drop_head;
+        args.run_tails[keep] = keep_tail;
+        args.span_counts[keep] = args.span_counts[keep].saturating_add(drop_count);
+    }
+    reset_sidecar_hull_slot(
+        drop,
+        args.no_span,
+        args.run_heads,
+        args.run_tails,
+        args.span_counts,
+    );
+}
+
+fn rebuild_interleaved_hull_chain(
+    keep: usize,
+    drop: usize,
+    args: ComponentRunRootGeometrySidecarMergeCleanArgs<'_>,
+    scratch: &mut ComponentRunRootGeometrySidecarCleanScratch,
+) {
+    scratch.rebuild_spans.clear();
+    collect_sidecar_hull_chain(
+        args.run_heads[keep],
+        args.no_span,
+        args.run_next,
+        args.row_spans,
+        &mut scratch.rebuild_spans,
+    );
+    collect_sidecar_hull_chain(
+        args.run_heads[drop],
+        args.no_span,
+        args.run_next,
+        args.row_spans,
+        &mut scratch.rebuild_spans,
+    );
+    scratch.rebuild_spans.sort_by_key(|span| span.y);
+    reset_sidecar_hull_slot(
+        keep,
+        args.no_span,
+        args.run_heads,
+        args.run_tails,
+        args.span_counts,
+    );
+    reset_sidecar_hull_slot(
+        drop,
+        args.no_span,
+        args.run_heads,
+        args.run_tails,
+        args.span_counts,
+    );
+    for span in scratch.rebuild_spans.iter().copied() {
+        HullRowSpanChainAppender::default().append(
+            HullRowSpanChainAppendArgs {
+                root: keep,
+                y: span.y,
+                x0: span.min_x.max(0) as usize,
+                x1: span.max_x.max(0) as usize,
+                frame_height: usize::MAX,
+                run_heads: args.run_heads,
+                run_tails: args.run_tails,
+                span_counts: args.span_counts,
+                run_next: args.run_next,
+                row_spans: args.row_spans,
+            },
+            &mut scratch.hull_append,
+        );
+    }
+}
+
+fn collect_sidecar_hull_chain(
+    mut index: usize,
+    no_span: usize,
+    run_next: &[usize],
+    row_spans: &[HullRowSpanRecord],
+    out: &mut Vec<HullRowSpanRecord>,
+) {
+    while index != no_span && index < row_spans.len() {
+        out.push(row_spans[index]);
+        let Some(next) = run_next.get(index).copied() else {
+            break;
+        };
+        if next == index {
+            break;
+        }
+        index = next;
+    }
 }
 
 impl ComponentRunRelabelHullGeometryEnsureCleaner {
@@ -1178,6 +1683,7 @@ pub struct ComponentRunRelabelBoundsHullSpanCleanConfig {
     pub build_extrema: bool,
     pub build_hull_spans: bool,
     pub validate_runs: bool,
+    pub rewrite_run_labels: bool,
 }
 
 impl Default for ComponentRunRelabelBoundsHullSpanCleanConfig {
@@ -1186,6 +1692,7 @@ impl Default for ComponentRunRelabelBoundsHullSpanCleanConfig {
             build_extrema: true,
             build_hull_spans: true,
             validate_runs: true,
+            rewrite_run_labels: true,
         }
     }
 }
@@ -1235,11 +1742,13 @@ impl ComponentRunRelabelBoundsHullSpanCleaner {
             let no_span = usize::MAX;
 
             for run in args.runs.iter_mut() {
-                let root = args.parent[run.label.saturating_add(args.label_offset)];
-                run.label = root;
-                let y = run.y;
-                let x0 = run.x0;
-                let x1 = run.x1;
+                let root = args.parent[(run.label as usize).saturating_add(args.label_offset)];
+                if self.config.rewrite_run_labels {
+                    run.label = root as u32;
+                }
+                let y = run.y as usize;
+                let x0 = run.x0 as usize;
+                let x1 = run.x1 as usize;
                 let run_pixels = x1.saturating_sub(x0);
                 pixels_total = pixels_total.saturating_add(run_pixels);
 
@@ -1321,11 +1830,13 @@ impl ComponentRunRelabelBoundsHullSpanCleaner {
             let no_span = usize::MAX;
 
             for run in args.runs.iter_mut() {
-                let root = args.parent[run.label.saturating_add(args.label_offset)];
-                run.label = root;
-                let y = run.y;
-                let x0 = run.x0;
-                let x1 = run.x1;
+                let root = args.parent[(run.label as usize).saturating_add(args.label_offset)];
+                if self.config.rewrite_run_labels {
+                    run.label = root as u32;
+                }
+                let y = run.y as usize;
+                let x0 = run.x0 as usize;
+                let x1 = run.x1 as usize;
                 let run_pixels = x1.saturating_sub(x0);
                 pixels_total = pixels_total.saturating_add(run_pixels);
 
@@ -1844,6 +2355,7 @@ impl TwoRangeRelabelBoundsHullChainCleaner {
                 build_extrema: false,
                 build_hull_spans: true,
                 validate_runs: true,
+                rewrite_run_labels: true,
             },
         )
         .apply_with_parts(
@@ -2058,6 +2570,207 @@ impl TwoRangeRelabelBoundsHullChainBottomDrainCleaner {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn root_geometry_sidecar_appends_and_merges_root_slots() {
+        let no_span = usize::MAX;
+        let mut min_sum = vec![i32::MAX; 2];
+        let mut max_sum = vec![i32::MIN; 2];
+        let mut min_diff = vec![i32::MAX; 2];
+        let mut max_diff = vec![i32::MIN; 2];
+        let mut min_sum_point = vec![crate::PointI { x: 0, y: 0 }; 2];
+        let mut max_sum_point = vec![crate::PointI { x: 0, y: 0 }; 2];
+        let mut min_diff_point = vec![crate::PointI { x: 0, y: 0 }; 2];
+        let mut max_diff_point = vec![crate::PointI { x: 0, y: 0 }; 2];
+        let mut points_seen = vec![0usize; 2];
+        let mut run_heads = vec![no_span; 2];
+        let mut run_tails = vec![no_span; 2];
+        let mut span_counts = vec![0usize; 2];
+        let mut run_next = Vec::new();
+        let mut row_spans = Vec::new();
+        let mut scratch = ComponentRunRootGeometrySidecarCleanScratch::default();
+        let sidecar = ComponentRunRootGeometrySidecarCleaner::default();
+
+        let first = sidecar.append_run(
+            ComponentRunRootGeometrySidecarAppendCleanArgs {
+                root: 0,
+                y: 1,
+                x0: 2,
+                x1: 5,
+                frame_width: 16,
+                frame_height: 8,
+                no_span,
+                min_sum: &mut min_sum,
+                max_sum: &mut max_sum,
+                min_diff: &mut min_diff,
+                max_diff: &mut max_diff,
+                min_sum_point: &mut min_sum_point,
+                max_sum_point: &mut max_sum_point,
+                min_diff_point: &mut min_diff_point,
+                max_diff_point: &mut max_diff_point,
+                points_seen: &mut points_seen,
+                run_heads: &mut run_heads,
+                run_tails: &mut run_tails,
+                span_counts: &mut span_counts,
+                run_next: &mut run_next,
+                row_spans: &mut row_spans,
+            },
+            &mut scratch,
+        );
+        let second = sidecar.append_run(
+            ComponentRunRootGeometrySidecarAppendCleanArgs {
+                root: 1,
+                y: 2,
+                x0: 4,
+                x1: 7,
+                frame_width: 16,
+                frame_height: 8,
+                no_span,
+                min_sum: &mut min_sum,
+                max_sum: &mut max_sum,
+                min_diff: &mut min_diff,
+                max_diff: &mut max_diff,
+                min_sum_point: &mut min_sum_point,
+                max_sum_point: &mut max_sum_point,
+                min_diff_point: &mut min_diff_point,
+                max_diff_point: &mut max_diff_point,
+                points_seen: &mut points_seen,
+                run_heads: &mut run_heads,
+                run_tails: &mut run_tails,
+                span_counts: &mut span_counts,
+                run_next: &mut run_next,
+                row_spans: &mut row_spans,
+            },
+            &mut scratch,
+        );
+
+        assert!(first.extrema_updated && first.hull_span_appended);
+        assert!(second.extrema_updated && second.hull_span_appended);
+
+        let merge = sidecar.merge_roots(
+            ComponentRunRootGeometrySidecarMergeCleanArgs {
+                keep: 0,
+                drop: 1,
+                no_span,
+                min_sum: &mut min_sum,
+                max_sum: &mut max_sum,
+                min_diff: &mut min_diff,
+                max_diff: &mut max_diff,
+                min_sum_point: &mut min_sum_point,
+                max_sum_point: &mut max_sum_point,
+                min_diff_point: &mut min_diff_point,
+                max_diff_point: &mut max_diff_point,
+                points_seen: &mut points_seen,
+                run_heads: &mut run_heads,
+                run_tails: &mut run_tails,
+                span_counts: &mut span_counts,
+                run_next: &mut run_next,
+                row_spans: &mut row_spans,
+            },
+            &mut scratch,
+        );
+
+        assert_eq!(
+            merge,
+            ComponentRunRootGeometrySidecarMergeCleanReport {
+                merged: true,
+                extrema_merged: true,
+                hull_merged: true,
+                hull_rebuilt: false
+            }
+        );
+        assert_eq!(points_seen[1], 0);
+        assert_eq!(run_heads[1], no_span);
+        assert_eq!(span_counts, vec![2, 0]);
+        assert_eq!(run_next[run_heads[0]], run_tails[0]);
+    }
+
+    #[test]
+    fn root_geometry_sidecar_coalesces_split_seam_same_row_union() {
+        let no_span = usize::MAX;
+        let mut min_sum = vec![i32::MAX; 2];
+        let mut max_sum = vec![i32::MIN; 2];
+        let mut min_diff = vec![i32::MAX; 2];
+        let mut max_diff = vec![i32::MIN; 2];
+        let mut min_sum_point = vec![crate::PointI { x: 0, y: 0 }; 2];
+        let mut max_sum_point = vec![crate::PointI { x: 0, y: 0 }; 2];
+        let mut min_diff_point = vec![crate::PointI { x: 0, y: 0 }; 2];
+        let mut max_diff_point = vec![crate::PointI { x: 0, y: 0 }; 2];
+        let mut points_seen = vec![0usize; 2];
+        let mut run_heads = vec![no_span; 2];
+        let mut run_tails = vec![no_span; 2];
+        let mut span_counts = vec![0usize; 2];
+        let mut run_next = Vec::new();
+        let mut row_spans = Vec::new();
+        let mut scratch = ComponentRunRootGeometrySidecarCleanScratch::default();
+        let sidecar = ComponentRunRootGeometrySidecarCleaner::default();
+
+        for (root, x0, x1) in [(0, 2, 5), (1, 4, 8)] {
+            sidecar.append_run(
+                ComponentRunRootGeometrySidecarAppendCleanArgs {
+                    root,
+                    y: 3,
+                    x0,
+                    x1,
+                    frame_width: 16,
+                    frame_height: 8,
+                    no_span,
+                    min_sum: &mut min_sum,
+                    max_sum: &mut max_sum,
+                    min_diff: &mut min_diff,
+                    max_diff: &mut max_diff,
+                    min_sum_point: &mut min_sum_point,
+                    max_sum_point: &mut max_sum_point,
+                    min_diff_point: &mut min_diff_point,
+                    max_diff_point: &mut max_diff_point,
+                    points_seen: &mut points_seen,
+                    run_heads: &mut run_heads,
+                    run_tails: &mut run_tails,
+                    span_counts: &mut span_counts,
+                    run_next: &mut run_next,
+                    row_spans: &mut row_spans,
+                },
+                &mut scratch,
+            );
+        }
+
+        let merge = sidecar.merge_roots(
+            ComponentRunRootGeometrySidecarMergeCleanArgs {
+                keep: 0,
+                drop: 1,
+                no_span,
+                min_sum: &mut min_sum,
+                max_sum: &mut max_sum,
+                min_diff: &mut min_diff,
+                max_diff: &mut max_diff,
+                min_sum_point: &mut min_sum_point,
+                max_sum_point: &mut max_sum_point,
+                min_diff_point: &mut min_diff_point,
+                max_diff_point: &mut max_diff_point,
+                points_seen: &mut points_seen,
+                run_heads: &mut run_heads,
+                run_tails: &mut run_tails,
+                span_counts: &mut span_counts,
+                run_next: &mut run_next,
+                row_spans: &mut row_spans,
+            },
+            &mut scratch,
+        );
+
+        assert!(merge.hull_merged);
+        assert!(!merge.hull_rebuilt);
+        assert_eq!(span_counts, vec![1, 0]);
+        assert_eq!(run_heads[0], run_tails[0]);
+        let span = row_spans[run_heads[0]];
+        assert_eq!(
+            span,
+            HullRowSpanRecord {
+                y: 3,
+                min_x: 2,
+                max_x: 8
+            }
+        );
+    }
 
     #[test]
     fn prebuild_empty_workspace_clear_clears_selected_workspaces() {

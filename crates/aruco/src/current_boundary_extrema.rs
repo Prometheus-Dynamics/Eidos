@@ -18,8 +18,10 @@ pub(crate) fn append_current_labeled_component_boundary_extrema_quads(
         return Ok(());
     }
     let labels = scratch.cc_parent.len();
+    let has_run_source = !scratch.cc_runs.is_empty()
+        || (scratch.trace_current_geom_ready && scratch.trace_current_extrema_ready);
     if labels == 0
-        || scratch.cc_runs.is_empty()
+        || !has_run_source
         || scratch.cc_x0.len() < labels
         || scratch.cc_y0.len() < labels
         || scratch.cc_x1.len() < labels

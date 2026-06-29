@@ -156,7 +156,7 @@ impl ContourFinder {
         let sparse_clear = *COMPACT_SPARSE_CLEAR.get_or_init(|| {
             std::env::var("CONTOUR_COMPACT_SPARSE_CLEAR")
                 .map(|value| value == "1" || value.eq_ignore_ascii_case("true"))
-                .unwrap_or(false)
+                .unwrap_or(true)
         });
         if sparse_clear {
             self.suzuki_labels_u8[..padded_width].fill(0);
@@ -174,6 +174,7 @@ impl ContourFinder {
         let roi_y0 = roi.y as usize;
         let roi_x1 = roi_x0.saturating_add(width).min(frame_width);
         let roi_y1 = roi_y0.saturating_add(height).min(frame_height);
+        let mut full_row_count = 0usize;
         for (row_start, runs) in bands {
             let band_y0 = row_start;
             let band_y1 = band_y0.saturating_add(runs.height() as usize);
@@ -214,13 +215,20 @@ impl ContourFinder {
                     self.suzuki_labels_u8[row_base + dst_x0..row_base + dst_x1].fill(1);
                     foreground = foreground.saturating_add(dst_x1 - dst_x0);
                 }
-                self.suzuki_u8_row_states[dst_y] = if foreground == 0 {
+                let old_state = self.suzuki_u8_row_states[dst_y];
+                let new_state = if foreground == 0 {
                     SUZUKI_ROW_EMPTY
                 } else if foreground >= width {
                     SUZUKI_ROW_FULL
                 } else {
                     SUZUKI_ROW_MIXED
                 };
+                if old_state == SUZUKI_ROW_FULL && new_state != SUZUKI_ROW_FULL {
+                    full_row_count = full_row_count.saturating_sub(1);
+                } else if old_state != SUZUKI_ROW_FULL && new_state == SUZUKI_ROW_FULL {
+                    full_row_count = full_row_count.saturating_add(1);
+                }
+                self.suzuki_u8_row_states[dst_y] = new_state;
             }
         }
         if sparse_clear {
@@ -239,11 +247,7 @@ impl ContourFinder {
             }
         }
 
-        if self
-            .suzuki_u8_row_states
-            .iter()
-            .all(|state| *state == SUZUKI_ROW_FULL)
-        {
+        if full_row_count == height {
             self.trace_all_foreground_frame_contour(width, height);
             return false;
         }

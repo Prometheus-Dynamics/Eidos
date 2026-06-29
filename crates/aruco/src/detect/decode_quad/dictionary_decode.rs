@@ -53,11 +53,13 @@ impl QuadDecoder {
     pub fn new(dictionary: &'static ArucoDictionary) -> Self {
         let exact_lookup = build_exact_lookup(dictionary);
         let exact_hash = ExactLookupHash::new(&exact_lookup);
+        let hamming1_first_lookup = Hamming1FirstLookup::new(dictionary, &exact_hash);
         Self {
             dictionary,
             max_correction_bits: dictionary.max_correction_bits,
             exact_lookup,
             exact_hash,
+            hamming1_first_lookup,
         }
     }
 
@@ -81,6 +83,7 @@ impl QuadDecoder {
             self.max_correction_bits,
             &self.exact_lookup,
             &self.exact_hash,
+            &self.hamming1_first_lookup,
             key,
         )
     }
@@ -192,14 +195,29 @@ fn decode_packed_key_with_lookup_and_hash(
     max_correction_bits: u8,
     exact_lookup: &[ExactLookupEntry],
     exact_hash: &ExactLookupHash,
+    hamming1_first_lookup: &Hamming1FirstLookup,
     candidate_key: u64,
 ) -> Result<DecodedMarker, DecodeReject> {
+    let exact_hit = exact_hash.lookup(candidate_key);
+    if exact_hit.is_none()
+        && max_correction_bits == 1
+        && dictionary.marker_size == 4
+        && packed_marker_bytes(dictionary.marker_size) == 2
+    {
+        if let Some(decoded) = hamming1_first_lookup.lookup(candidate_key) {
+            return Ok(decoded);
+        }
+        return Err(DecodeReject::TooManyCorrections {
+            best_distance: 2,
+            max: 1,
+        });
+    }
     decode_packed_key_with_exact_hit(
         dictionary,
         max_correction_bits,
         exact_lookup,
         candidate_key,
-        exact_hash.lookup(candidate_key),
+        exact_hit,
     )
 }
 
@@ -310,6 +328,42 @@ impl ExactLookupHash {
             }
             index = (index + 1) & self.mask;
         }
+    }
+}
+
+impl Hamming1FirstLookup {
+    fn new(dictionary: &ArucoDictionary, exact_hash: &ExactLookupHash) -> Self {
+        if dictionary.marker_size != 4 || packed_marker_bytes(dictionary.marker_size) != 2 {
+            return Self::default();
+        }
+        let mut table = Self {
+            slots: vec![Hamming1FirstLookupSlot::default(); 1usize << 16],
+        };
+        for key in 0u64..(1u64 << 16) {
+            let mut bit = 0u32;
+            while bit < 16 {
+                if let Some(entry) = exact_hash.lookup(key ^ (1u64 << bit)) {
+                    table.slots[key as usize] = Hamming1FirstLookupSlot {
+                        id: entry.id,
+                        rotation: entry.rotation,
+                        occupied: true,
+                    };
+                    break;
+                }
+                bit += 1;
+            }
+        }
+        table
+    }
+
+    #[inline(always)]
+    pub(super) fn lookup(&self, candidate_key: u64) -> Option<DecodedMarker> {
+        let slot = self.slots.get((candidate_key & 0xffff) as usize)?;
+        slot.occupied.then_some(DecodedMarker {
+            id: slot.id,
+            rotation: slot.rotation,
+            hamming_distance: 1,
+        })
     }
 }
 

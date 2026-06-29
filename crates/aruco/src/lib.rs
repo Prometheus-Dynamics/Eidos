@@ -82,7 +82,8 @@ pub use grid_evidence::{
     near_frame_partial_rejects_detection,
 };
 pub use live_fastedge_runtime::{
-    LiveFastedgeComponents, LiveFastedgeDetector, LiveFastedgeOutput, LiveFastedgeTiming,
+    LiveFastedgeComponents, LiveFastedgeDetector, LiveFastedgeExternalCcRuns, LiveFastedgeOutput,
+    LiveFastedgeTiming,
 };
 pub use mask_prep::{ArucoMaskPrep, ArucoMaskPrepArgs, ArucoMaskPrepConfig};
 pub use pose::{

@@ -2,7 +2,10 @@ use crate::runtime_env::{
     collapsed_quad_repair_border_weight, collapsed_quad_repair_config,
     collapsed_quad_repair_local_component_config,
 };
-use crate::{ArucoDetections, ArucoQuad, BitGrid, PointI, quad_area, quad_center};
+use crate::{
+    ArucoDetections, ArucoDictionaryKind, ArucoQuad, BitGrid, PointI, dictionary, quad_area,
+    quad_center,
+};
 use eidos_core::FrameLease;
 use eidos_frame::{LumaPolicy, luma_source};
 use eidos_geometry::{
@@ -464,9 +467,15 @@ pub(crate) fn refine_detection_edges_if_enabled(
         return Ok(0);
     }
 
+    let dictionary = config
+        .grid_guard
+        .then(|| dictionary(ArucoDictionaryKind::AprilTag16h5));
     let mut changed = 0usize;
     for detection in &mut detections.items {
         let original = detection.quad;
+        let grid = dictionary.and_then(|dictionary| {
+            BitGrid::from_marker(dictionary, detection.id, detection.rotation)
+        });
         let refined = if config.use_side_offsets {
             refine_quad_side_offsets_from_gray_with_config(
                 detection.quad,
@@ -487,9 +496,48 @@ pub(crate) fn refine_detection_edges_if_enabled(
         {
             detection.quad = refined;
         }
+        if detection.quad.corners != original.corners && config.grid_guard {
+            let Some(grid) = grid.as_ref() else {
+                detection.quad = original;
+                continue;
+            };
+            let Some(original_score) = quad_grid_score(original, grid, gray, width, height) else {
+                detection.quad = original;
+                continue;
+            };
+            let Some(refined_score) = quad_grid_score(detection.quad, grid, gray, width, height)
+            else {
+                detection.quad = original;
+                continue;
+            };
+            if refined_score < original_score + config.grid_guard_min_gain {
+                detection.quad = original;
+                continue;
+            }
+        }
+        if detection.quad.corners != original.corners
+            && config.max_uneven_corner_move > 0.0
+            && quad_max_uneven_corner_move(original, detection.quad) > config.max_uneven_corner_move
+        {
+            detection.quad = original;
+            continue;
+        }
         if detection.quad.corners != original.corners {
             changed += 1;
         }
     }
     Ok(changed)
+}
+
+fn quad_max_uneven_corner_move(original: ArucoQuad, candidate: ArucoQuad) -> f32 {
+    let moves = std::array::from_fn::<_, 4, _>(|index| {
+        let dx = (candidate.corners[index].x - original.corners[index].x) as f32;
+        let dy = (candidate.corners[index].y - original.corners[index].y) as f32;
+        (dx * dx + dy * dy).sqrt()
+    });
+    let mean = moves.iter().sum::<f32>() * 0.25;
+    moves
+        .iter()
+        .map(|corner_move| (corner_move - mean).abs())
+        .fold(0.0, f32::max)
 }

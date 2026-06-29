@@ -39,6 +39,10 @@ name = "decode_opencv_quads_from_csv"
 path = "src/bin/decode_opencv_quads_from_csv.rs"
 
 [[bin]]
+name = "decode_candidate_quads_from_csv"
+path = "src/bin/decode_candidate_quads_from_csv.rs"
+
+[[bin]]
 name = "detector_manager"
 path = "src/bin/detector_manager.rs"
 
@@ -49,6 +53,46 @@ path = "src/bin/eidos_contour_dump.rs"
 [[bin]]
 name = "mask_dump_compare"
 path = "src/bin/mask_dump_compare.rs"
+
+[[bin]]
+name = "signedoff_mask_evidence_parity"
+path = "src/bin/signedoff_mask_evidence_parity.rs"
+
+[[bin]]
+name = "signedoff_mask_dump_all78"
+path = "src/bin/signedoff_mask_dump_all78.rs"
+
+[[bin]]
+name = "bradley_roth_mask_timing"
+path = "src/bin/bradley_roth_mask_timing.rs"
+
+[[bin]]
+name = "color_space_mask_timing"
+path = "src/bin/color_space_mask_timing.rs"
+
+[[bin]]
+name = "local_stats_mask_timing"
+path = "src/bin/local_stats_mask_timing.rs"
+
+[[bin]]
+name = "morph_contrast_mask_timing"
+path = "src/bin/morph_contrast_mask_timing.rs"
+
+[[bin]]
+name = "golden_mask_cc_timing"
+path = "src/bin/golden_mask_cc_timing.rs"
+
+[[bin]]
+name = "golden_mask_full_timing"
+path = "src/bin/golden_mask_full_timing.rs"
+
+[[bin]]
+name = "sparse_emit_mask_timing"
+path = "src/bin/sparse_emit_mask_timing.rs"
+
+[[bin]]
+name = "mask_candidate_suite"
+path = "src/bin/mask_candidate_suite.rs"
 
 [[bin]]
 name = "operation_chains"
@@ -115,7 +159,10 @@ eidos-sampling.workspace = true
 eidos-scratch.workspace = true
 eidos-temporal.workspace = true
 eidos-test-fixtures.workspace = true
+csv.workspace = true
+image = { workspace = true, features = ["jpeg", "png", "pnm"] }
 rayon = { workspace = true, optional = true }
+sha2.workspace = true
 styx = { workspace = true, features = ["v4l2", "preview-window", "codec-jpeg-decoder"], optional = true }
 
 [features]

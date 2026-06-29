@@ -27,6 +27,7 @@ Options:
   --keep-remote            Do not delete the remote run directory after pulling results.
   --sheet                  Ask runner to write detections_sheet.png for each case.
   --write-overlays         Ask runner to write per-frame overlays for each case.
+  --write-mask-images      Ask runner to write black/white CC-run mask images for each case.
   --sparse-gate-report     Ask runner to write sparse_gate_stats.csv and sparse_gate_summary.csv.
   --sparse-gate-images     Ask runner to write black/white sparse gate images.
   --candidate-features     Ask runner to write candidate_features.csv for filter analysis.
@@ -74,7 +75,7 @@ cm5_bin="${CM5_BIN:-/tmp/eidos_detect_image_current}"
 baseline_csv="${CM5_BASELINE_CSV:-auto}"
 out_root="${CM5_OUT_ROOT:-metrics/cm5-fastedge-runs}"
 target="${CM5_TARGET:-aarch64-unknown-linux-gnu}"
-features="${CM5_FEATURES:-csv,neon}"
+features="${CM5_FEATURES:-csv,neon,rayon}"
 threads="${RAYON_NUM_THREADS:-2}"
 preset="${CM5_PRESET:-current}"
 repeats="${CM5_REPEATS:-1}"
@@ -86,6 +87,7 @@ keep_remote=0
 allow_fail=0
 sheet=0
 write_overlays=0
+write_mask_images=0
 trace_profile=0
 sparse_gate_report=0
 sparse_gate_images=0
@@ -218,6 +220,10 @@ while [[ $# -gt 0 ]]; do
       ;;
     --write-overlays)
       write_overlays=1
+      shift
+      ;;
+    --write-mask-images)
+      write_mask_images=1
       shift
       ;;
     --sparse-gate-report)
@@ -455,6 +461,7 @@ done
   echo "allow_fail=$allow_fail"
   echo "sheet=$sheet"
   echo "write_overlays=$write_overlays"
+  echo "write_mask_images=$write_mask_images"
   echo "trace_profile=$trace_profile"
   echo "sparse_gate_report=$sparse_gate_report"
   echo "sparse_gate_images=$sparse_gate_images"
@@ -514,6 +521,7 @@ sha256sum "$local_dir/eidos_detect_image" > "$local_dir/archived_binary.sha256"
   printf '  "allow_fail": %s,\n' "$([[ "$allow_fail" -eq 1 ]] && echo true || echo false)"
   printf '  "sheet": %s,\n' "$([[ "$sheet" -eq 1 ]] && echo true || echo false)"
   printf '  "write_overlays": %s,\n' "$([[ "$write_overlays" -eq 1 ]] && echo true || echo false)"
+  printf '  "write_mask_images": %s,\n' "$([[ "$write_mask_images" -eq 1 ]] && echo true || echo false)"
   printf '  "trace_profile": %s,\n' "$([[ "$trace_profile" -eq 1 ]] && echo true || echo false)"
   printf '  "sparse_gate_report": %s,\n' "$([[ "$sparse_gate_report" -eq 1 ]] && echo true || echo false)"
   printf '  "sparse_gate_images": %s,\n' "$([[ "$sparse_gate_images" -eq 1 ]] && echo true || echo false)"
@@ -626,6 +634,9 @@ if [[ "$sheet" -eq 1 ]]; then
 fi
 if [[ "$write_overlays" -eq 1 ]]; then
   runner_flags+=(--write-overlays)
+fi
+if [[ "$write_mask_images" -eq 1 ]]; then
+  runner_flags+=(--write-mask-images)
 fi
 if [[ "$sparse_gate_report" -eq 1 ]]; then
   runner_flags+=(--sparse-gate-report)

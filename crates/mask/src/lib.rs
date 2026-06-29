@@ -36,6 +36,7 @@ mod grid_component_gate;
 mod grid_neighborhood;
 mod grid_smooth;
 mod labeled_rowrun_range;
+mod mask_candidates;
 mod ops;
 mod row_threshold_runs;
 mod run_complement;
@@ -45,6 +46,8 @@ mod run_interval_merge;
 mod run_label;
 mod run_materialize;
 mod run_morphology;
+mod signedoff_components;
+mod signedoff_dim_mask;
 mod threshold;
 mod tile_mean;
 mod trace_byte_mask_cleanup;
@@ -506,6 +509,11 @@ pub use labeled_rowrun_range::{
     TraceLabeledRowrunTwoRangePublishCleaner, TraceLabeledRowrunTwoRangePublishReport,
     TraceLabeledRowrunTwoRangePublishScratch, TraceLabeledRowrunTwoRangePublisher,
 };
+pub use mask_candidates::{
+    MorphContrastMode, RawMaskCandidateBackend, RawMaskCandidateImplementation,
+    RawMaskCandidateKind, RawMaskCandidateRun, RawMaskCandidateScratch, RawMaskCandidateStats,
+    raw_mask_candidate_implementation, run_raw_mask_candidate,
+};
 pub use ops::InvertMask;
 pub use row_threshold_runs::{
     CellStatsTileGridBuildArgs, CellStatsTileGridBuildCleanArgs, CellStatsTileGridBuildCleanConfig,
@@ -784,7 +792,9 @@ pub use run_label::{
     ComponentRunEntryRelabelBoundsCleanArgs, ComponentRunEntryRelabelBoundsCleanConfig,
     ComponentRunEntryRelabelBoundsCleanReport, ComponentRunEntryRelabelBoundsCleanScratch,
     ComponentRunEntryRelabelBoundsCleaner, ComponentRunEntryRelabelBoundsConfig,
-    ComponentRunEntryRelabelBoundsReport, ComponentRunEntryRelabelBoundsRunCollectArgs,
+    ComponentRunEntryRelabelBoundsReport, ComponentRunEntryRelabelBoundsRootRunArgs,
+    ComponentRunEntryRelabelBoundsRootRunCleanArgs,
+    ComponentRunEntryRelabelBoundsRootRunCleanReport, ComponentRunEntryRelabelBoundsRunCollectArgs,
     ComponentRunEntryRelabelBoundsRunCollectConfig, ComponentRunEntryRelabelBoundsRunCollectReport,
     ComponentRunEntryRelabelBoundsRunCollectScratch, ComponentRunEntryRelabelBoundsRunCollector,
     ComponentRunEntryRelabelBoundsScratch, ComponentRunEntrySplitBoundaryMergeArgs,
@@ -798,7 +808,8 @@ pub use run_label::{
     ComponentRunEntryWindowRowLabelScratch, ComponentRunEntryWindowRowLabeler,
     ComponentRunInPlaceRowLabelArgs, ComponentRunInPlaceRowLabelScratch,
     ComponentRunInPlaceRowLabeler, ComponentRunLabelArgs, ComponentRunLabelConfig,
-    ComponentRunLabelReport, ComponentRunLabelScratch, ComponentRunLabeler,
+    ComponentRunLabelEventSink, ComponentRunLabelReport, ComponentRunLabelRunEvent,
+    ComponentRunLabelScratch, ComponentRunLabelUnionEvent, ComponentRunLabeler,
     ComponentRunOnlineBoundsLabelArgs, ComponentRunOnlineBoundsLabeler,
     ComponentRunOnlineFreshBoundsLabelArgs, ComponentRunOnlineFreshBoundsLabeler,
     ComponentRunOnlineFreshLabeler, ComponentRunOnlineLabelArgs, ComponentRunOnlineLabelConfig,
@@ -984,7 +995,22 @@ pub use run_label::{
     TraceFullLabelFallbackWorkspacePrepareCleanScratch,
     TraceFullLabelFallbackWorkspacePrepareCleaner, TraceFullLabelFallbackWorkspacePrepareConfig,
     TraceFullLabelFallbackWorkspacePrepareReport, TraceFullLabelFallbackWorkspacePrepareScratch,
-    TraceFullLabelFallbackWorkspacePreparer, component_label_find_compress,
+    TraceFullLabelFallbackWorkspacePreparer, TraceTwoRangeFastBoundsRootRunRelabelArgs,
+    TraceTwoRangeFastBoundsRootRunRelabelBottomDrainArgs,
+    TraceTwoRangeFastBoundsRootRunRelabelBottomDrainCleanArgs,
+    TraceTwoRangeFastBoundsRootRunRelabelBottomDrainCleanConfig,
+    TraceTwoRangeFastBoundsRootRunRelabelBottomDrainCleanReport,
+    TraceTwoRangeFastBoundsRootRunRelabelBottomDrainCleanScratch,
+    TraceTwoRangeFastBoundsRootRunRelabelBottomDrainCleaner,
+    TraceTwoRangeFastBoundsRootRunRelabelBottomDrainReport,
+    TraceTwoRangeFastBoundsRootRunRelabelBottomDrainScratch,
+    TraceTwoRangeFastBoundsRootRunRelabelCleanArgs,
+    TraceTwoRangeFastBoundsRootRunRelabelCleanConfig,
+    TraceTwoRangeFastBoundsRootRunRelabelCleanReport,
+    TraceTwoRangeFastBoundsRootRunRelabelCleanScratch,
+    TraceTwoRangeFastBoundsRootRunRelabelCleaner, TraceTwoRangeFastBoundsRootRunRelabelConfig,
+    TraceTwoRangeFastBoundsRootRunRelabelReport, TraceTwoRangeFastBoundsRootRunRelabelScratch,
+    TraceTwoRangeFastBoundsRootRunRelabeler, component_label_find_compress,
     component_label_find_compressed_or_readonly, component_label_find_readonly,
     component_label_union_min_root, component_label_union_min_root_with_stats,
     component_label_union_new_label_min_root, component_label_union_new_label_min_root_with_stats,
@@ -1162,6 +1188,9 @@ pub use run_morphology::{
     TraceCurrentByteMaskOpen3ForegroundPublishReport,
     TraceCurrentByteMaskOpen3ForegroundPublishScratch,
     TraceCurrentByteMaskOpen3ForegroundPublisher,
+};
+pub use signedoff_dim_mask::{
+    SignedOffDimEvidence, SignedOffDimMaskArgs, SignedOffDimMaskBuilder, SignedOffDimMaskScratch,
 };
 pub use threshold::OtsuThreshold;
 pub use tile_mean::{TileMeanMaskConfig, threshold_tile_mean_to_mask};

@@ -2280,6 +2280,10 @@ pub type TraceCurrentComponentRunFullLabelCleanConfig = TraceCurrentComponentRun
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TraceDualGridDirectCellGateCleanConfig {
     pub min_box_area: usize,
+    pub min_component_cells: usize,
+    pub min_fill_x1000: usize,
+    pub max_aspect_x100: usize,
+    pub halo_cells: usize,
     pub min_dark_pixels: usize,
     pub min_mixed_cell_range: u8,
 }
@@ -2288,6 +2292,10 @@ impl Default for TraceDualGridDirectCellGateCleanConfig {
     fn default() -> Self {
         Self {
             min_box_area: 700,
+            min_component_cells: 0,
+            min_fill_x1000: 0,
+            max_aspect_x100: 0,
+            halo_cells: 0,
             min_dark_pixels: 0,
             min_mixed_cell_range: 0,
         }
@@ -6941,6 +6949,10 @@ impl TraceDualGridDirectCellGateCleaner {
                 threshold: args.threshold,
                 min_range: args.min_range,
                 min_box_area: self.config.min_box_area,
+                min_component_cells: self.config.min_component_cells,
+                min_fill_x1000: self.config.min_fill_x1000,
+                max_aspect_x100: self.config.max_aspect_x100,
+                halo_cells: self.config.halo_cells,
                 min_dark_pixels: self.config.min_dark_pixels,
                 min_mixed_cell_range: self.config.min_mixed_cell_range,
                 tile_backgrounds: args.tile_backgrounds,
@@ -11118,6 +11130,10 @@ mod tests {
         let report =
             TraceDualGridDirectCellGateCleaner::new(TraceDualGridDirectCellGateCleanConfig {
                 min_box_area: 1,
+                min_component_cells: 0,
+                min_fill_x1000: 0,
+                max_aspect_x100: 0,
+                halo_cells: 0,
                 min_dark_pixels: 0,
                 min_mixed_cell_range: 0,
             })

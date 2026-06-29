@@ -22,6 +22,9 @@ pub struct GridComponentBoxAreaGateArgs<'a> {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct GridComponentBoxAreaGateConfig {
     pub min_box_area: usize,
+    pub min_pixels: usize,
+    pub min_fill_x1000: usize,
+    pub max_aspect_x100: usize,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -46,6 +49,10 @@ pub struct DualGridDirectCellGateArgs<'a> {
     pub threshold: u8,
     pub min_range: u8,
     pub min_box_area: usize,
+    pub min_component_cells: usize,
+    pub min_fill_x1000: usize,
+    pub max_aspect_x100: usize,
+    pub halo_cells: usize,
     pub min_dark_pixels: usize,
     pub min_mixed_cell_range: u8,
     pub tile_backgrounds: &'a [u32],
@@ -75,6 +82,7 @@ pub struct DualGridDirectCellGateScratch {
     pub row_offsets: Vec<usize>,
     pub label: ComponentRunLabelScratch,
     pub active_labels: Vec<u8>,
+    pub halo_cells: Vec<u8>,
     pub active: DualGridDirectCellActiveScratch,
     pub area_gate: GridComponentBoxAreaGateScratch,
 }
@@ -449,8 +457,25 @@ impl GridComponentBoxAreaGate {
             let y1 = args.y1[label]
                 .saturating_mul(args.cell_size)
                 .min(args.height);
-            let box_area = x1.saturating_sub(x0).saturating_mul(y1.saturating_sub(y0));
-            if box_area >= self.config.min_box_area {
+            let box_width = x1.saturating_sub(x0);
+            let box_height = y1.saturating_sub(y0);
+            let box_area = box_width.saturating_mul(box_height);
+            let pixel_area = args.pixels[label]
+                .saturating_mul(args.cell_size)
+                .saturating_mul(args.cell_size);
+            let fill_x1000 = if box_area == 0 {
+                0
+            } else {
+                pixel_area.saturating_mul(1000) / box_area
+            };
+            let max_side = box_width.max(box_height);
+            let min_side = box_width.min(box_height).max(1);
+            let aspect_x100 = max_side.saturating_mul(100) / min_side;
+            if box_area >= self.config.min_box_area
+                && args.pixels[label] >= self.config.min_pixels
+                && (self.config.min_fill_x1000 == 0 || fill_x1000 >= self.config.min_fill_x1000)
+                && (self.config.max_aspect_x100 == 0 || aspect_x100 <= self.config.max_aspect_x100)
+            {
                 args.active_labels[label] = 1;
                 active_components += 1;
             }
@@ -462,7 +487,7 @@ impl GridComponentBoxAreaGate {
 
 impl Default for GridComponentBoxAreaGate {
     fn default() -> Self {
-        Self::new(GridComponentBoxAreaGateConfig { min_box_area: 0 })
+        Self::new(GridComponentBoxAreaGateConfig::default())
     }
 }
 
@@ -616,6 +641,9 @@ impl DualGridDirectCellGate {
 
         let area_report = GridComponentBoxAreaGate::new(GridComponentBoxAreaGateConfig {
             min_box_area: args.min_box_area,
+            min_pixels: args.min_component_cells,
+            min_fill_x1000: args.min_fill_x1000,
+            max_aspect_x100: args.max_aspect_x100,
         })
         .apply(
             GridComponentBoxAreaGateArgs {
@@ -650,6 +678,37 @@ impl DualGridDirectCellGate {
                     kept_cell_count += 1;
                 }
             }
+        }
+
+        if args.halo_cells > 0 && kept_cell_count > 0 {
+            scratch.halo_cells.clear();
+            scratch.halo_cells.resize(cell_count, 0);
+            let halo = args.halo_cells;
+            for cy in 0..cells_y {
+                let row_base = cy * cells_x;
+                for cx in 0..cells_x {
+                    if args.keep_cells[row_base + cx] == 0 {
+                        continue;
+                    }
+                    let y0 = cy.saturating_sub(halo);
+                    let y1 = cy.saturating_add(halo).saturating_add(1).min(cells_y);
+                    let x0 = cx.saturating_sub(halo);
+                    let x1 = cx.saturating_add(halo).saturating_add(1).min(cells_x);
+                    for hy in y0..y1 {
+                        let halo_base = hy * cells_x;
+                        for hx in x0..x1 {
+                            scratch.halo_cells[halo_base + hx] = 1;
+                        }
+                    }
+                }
+            }
+            kept_cell_count = scratch
+                .halo_cells
+                .iter()
+                .copied()
+                .filter(|cell| *cell != 0)
+                .count();
+            args.keep_cells.copy_from_slice(&scratch.halo_cells);
         }
 
         Ok(DualGridDirectCellGateReport {
@@ -1330,24 +1389,26 @@ mod tests {
         let mut active = vec![9, 9, 9];
         let mut scratch = GridComponentBoxAreaGateScratch;
 
-        let report =
-            GridComponentBoxAreaGate::new(GridComponentBoxAreaGateConfig { min_box_area: 128 })
-                .apply(
-                    GridComponentBoxAreaGateArgs {
-                        active_labels: &mut active,
-                        parent: &[0, 0, 2],
-                        x0: &[0, 1, 3],
-                        y0: &[0, 0, 1],
-                        x1: &[1, 2, 5],
-                        y1: &[1, 1, 3],
-                        pixels: &[1, 4, 5],
-                        width: 64,
-                        height: 64,
-                        cell_size: 8,
-                    },
-                    &mut scratch,
-                )
-                .unwrap();
+        let report = GridComponentBoxAreaGate::new(GridComponentBoxAreaGateConfig {
+            min_box_area: 128,
+            ..GridComponentBoxAreaGateConfig::default()
+        })
+        .apply(
+            GridComponentBoxAreaGateArgs {
+                active_labels: &mut active,
+                parent: &[0, 0, 2],
+                x0: &[0, 1, 3],
+                y0: &[0, 0, 1],
+                x1: &[1, 2, 5],
+                y1: &[1, 1, 3],
+                pixels: &[1, 4, 5],
+                width: 64,
+                height: 64,
+                cell_size: 8,
+            },
+            &mut scratch,
+        )
+        .unwrap();
 
         assert_eq!(
             report,
@@ -1385,6 +1446,10 @@ mod tests {
                     threshold: 6,
                     min_range: 11,
                     min_box_area: 1,
+                    min_component_cells: 0,
+                    min_fill_x1000: 0,
+                    max_aspect_x100: 0,
+                    halo_cells: 0,
                     min_dark_pixels: 0,
                     min_mixed_cell_range: 0,
                     tile_backgrounds: &vec![20; tw * th],
@@ -1439,6 +1504,10 @@ mod tests {
                     threshold: 6,
                     min_range: 11,
                     min_box_area: 1,
+                    min_component_cells: 0,
+                    min_fill_x1000: 0,
+                    max_aspect_x100: 0,
+                    halo_cells: 0,
                     min_dark_pixels: 0,
                     min_mixed_cell_range: 0,
                     tile_backgrounds: &vec![20; tw * th],
@@ -1853,6 +1922,10 @@ mod tests {
                     threshold: 6,
                     min_range: 11,
                     min_box_area: width * height + 1,
+                    min_component_cells: 0,
+                    min_fill_x1000: 0,
+                    max_aspect_x100: 0,
+                    halo_cells: 0,
                     min_dark_pixels: 0,
                     min_mixed_cell_range: 0,
                     tile_backgrounds: &vec![20; tw * th],

@@ -1,5 +1,5 @@
 use crate::runtime_env::{
-    edge_refine_scan_config, grid_corner_refine_config, live_edge_refine_config,
+    edge_refine_scan_config, env_f32, env_flag, grid_corner_refine_config, live_edge_refine_config,
     local_corner_refine_config,
 };
 use crate::{
@@ -23,6 +23,9 @@ pub(crate) struct LiveEdgeRefineConfig {
     pub(crate) enabled: bool,
     pub(crate) use_side_offsets: bool,
     pub(crate) use_local_corners: bool,
+    pub(crate) grid_guard: bool,
+    pub(crate) grid_guard_min_gain: f32,
+    pub(crate) max_uneven_corner_move: f32,
     pub(crate) search_px: i32,
     pub(crate) min_side_score: f32,
     pub(crate) sample_gap: f32,
@@ -112,6 +115,7 @@ pub(crate) fn refine_quad_by_grid_score_with_config(
     let min_gain = config.min_gain;
     let max_center_move = config.max_center_move;
     let max_corner_move = config.max_corner_move;
+    let shape_guard = grid_refine_shape_guard_config();
 
     for scale_x100 in config.scales_x100.iter().copied() {
         if scale_x100 == 100 {
@@ -128,7 +132,8 @@ pub(crate) fn refine_quad_by_grid_score_with_config(
             center,
             max_center_move,
             max_corner_move,
-        ) {
+        ) || !quad_refine_shape_guard_passes(quad, candidate, shape_guard)
+        {
             continue;
         }
         if let Some(score) = quad_grid_score(candidate, grid, gray, width, height)
@@ -166,7 +171,8 @@ pub(crate) fn refine_quad_by_grid_score_with_config(
                             center,
                             max_center_move,
                             max_corner_move,
-                        ) {
+                        ) || !quad_refine_shape_guard_passes(quad, candidate, shape_guard)
+                        {
                             continue;
                         }
                         if let Some(score) = quad_grid_score(candidate, grid, gray, width, height)
@@ -472,6 +478,7 @@ pub(crate) fn refine_quad_corners_local_from_gray(
 
     let (search, min_gain) = local_corner_refine_config();
     let original_center = quad_center(&quad);
+    let shape_guard = grid_refine_shape_guard_config();
     let mut changed = false;
     for corner in 0..4 {
         let original = points[corner];
@@ -499,6 +506,7 @@ pub(crate) fn refine_quad_corners_local_from_gray(
                 let candidate_quad = points_to_quad(candidate_points);
                 if quad_area(&candidate_quad) < 16.0
                     || quad_center_distance(candidate_quad, original_center) > 8.0
+                    || !quad_refine_shape_guard_passes(quad, candidate_quad, shape_guard)
                 {
                     continue;
                 }
@@ -526,7 +534,71 @@ pub(crate) fn refine_quad_corners_local_from_gray(
         return None;
     }
     let refined = points_to_quad(points);
-    (quad_area(&refined) >= 16.0).then_some(refined)
+    (quad_area(&refined) >= 16.0 && quad_refine_shape_guard_passes(quad, refined, shape_guard))
+        .then_some(refined)
+}
+
+#[derive(Clone, Copy)]
+struct GridRefineShapeGuardConfig {
+    enabled: bool,
+    max_uneven_corner_move: f32,
+    min_area_ratio: f32,
+    max_area_ratio: f32,
+}
+
+fn grid_refine_shape_guard_config() -> GridRefineShapeGuardConfig {
+    let min_area_ratio = env_f32("EIDOS_DETECTION_GRID_REFINE_MIN_AREA_RATIO", 0.0).max(0.0);
+    let max_area_ratio = env_f32("EIDOS_DETECTION_GRID_REFINE_MAX_AREA_RATIO", 0.0).max(0.0);
+    GridRefineShapeGuardConfig {
+        enabled: env_flag("EIDOS_DETECTION_GRID_REFINE_SHAPE_GUARD"),
+        max_uneven_corner_move: env_f32("EIDOS_DETECTION_GRID_REFINE_MAX_UNEVEN_CORNER_MOVE", 3.0)
+            .max(0.0),
+        min_area_ratio,
+        max_area_ratio,
+    }
+}
+
+fn quad_refine_shape_guard_passes(
+    original: ArucoQuad,
+    candidate: ArucoQuad,
+    config: GridRefineShapeGuardConfig,
+) -> bool {
+    if !config.enabled {
+        return true;
+    }
+
+    let original_area2 = eidos_geometry::signed_area2_points_f32(quad_to_points(original));
+    let candidate_area2 = eidos_geometry::signed_area2_points_f32(quad_to_points(candidate));
+    if original_area2.abs() <= f32::EPSILON
+        || candidate_area2.abs() <= f32::EPSILON
+        || original_area2 * candidate_area2 <= 0.0
+    {
+        return false;
+    }
+
+    let area_ratio = candidate_area2.abs() / original_area2.abs();
+    if config.min_area_ratio > 0.0 && area_ratio < config.min_area_ratio {
+        return false;
+    }
+    if config.max_area_ratio > 0.0 && area_ratio > config.max_area_ratio {
+        return false;
+    }
+
+    config.max_uneven_corner_move <= 0.0
+        || quad_max_uneven_corner_move(original, candidate) <= config.max_uneven_corner_move
+}
+
+fn quad_max_uneven_corner_move(original: ArucoQuad, candidate: ArucoQuad) -> f32 {
+    let moves = std::array::from_fn::<_, 4, _>(|index| {
+        let dx = (candidate.corners[index].x - original.corners[index].x) as f32;
+        let dy = (candidate.corners[index].y - original.corners[index].y) as f32;
+        (dx * dx + dy * dy).sqrt()
+    });
+    let mean = moves.iter().sum::<f32>() * 0.25;
+    moves
+        .iter()
+        .map(|corner_move| (corner_move - mean).abs())
+        .fold(0.0, f32::max)
 }
 
 pub(crate) fn quad_refine_candidate_valid(

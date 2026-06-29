@@ -131,6 +131,13 @@ pub(crate) fn build_predecode_quad_variants_with_scratch(
     dst.items.clear();
     build_skip_detection_centers_x4_into(skip_detections, skip_centers);
     seen.clear();
+    if predecode_seed_source_keys_enabled() && !include_base {
+        seen.extend(
+            src.items
+                .iter()
+                .map(|quad| point_quad_i_key_packed(quad.corners)),
+        );
+    }
     let variants_per_quad = usize::from(include_base)
         .saturating_add(scales_x100.len())
         .saturating_add(all_side_offsets.len())
@@ -326,96 +333,84 @@ pub(crate) fn build_predecode_quad_variants_with_scratch(
             continue;
         }
         if !source_near_skip_center {
-            for scale_x100 in scales_x100.iter().copied() {
-                push_unique_quad_variant_with_ctx(
-                    dst,
-                    ArucoQuad {
-                        corners: scale_point_quad_i_about_center(
-                            quad.corners,
-                            scale_x100 as f32 / 100.0,
-                        ),
-                    },
-                    &mut push_ctx,
-                );
-                if variant_source_exhausted(&push_ctx) {
-                    break;
-                }
-            }
-            if variant_source_exhausted(&push_ctx) {
-                continue;
-            }
-            for offset in all_side_offsets.iter().copied() {
-                push_side_offset_quad_variant_with_ctx(dst, quad, [offset; 4], &mut push_ctx);
-                if variant_source_exhausted(&push_ctx) {
-                    break;
-                }
-            }
-            if variant_source_exhausted(&push_ctx) {
-                continue;
-            }
-            for offset in pair_side_offsets.iter().copied() {
-                push_side_offset_quad_variant_with_ctx(
-                    dst,
-                    quad,
-                    [offset, 0, offset, 0],
-                    &mut push_ctx,
-                );
-                push_side_offset_quad_variant_with_ctx(
-                    dst,
-                    quad,
-                    [0, offset, 0, offset],
-                    &mut push_ctx,
-                );
-                if variant_source_exhausted(&push_ctx) {
-                    break;
-                }
-            }
-            if variant_source_exhausted(&push_ctx) {
-                continue;
-            }
-            for side in 0..4 {
-                for offset in single_side_offsets.iter().copied() {
-                    let mut offsets = [0i32; 4];
-                    offsets[side] = offset;
-                    push_side_offset_quad_variant_with_ctx(dst, quad, offsets, &mut push_ctx);
-                    if variant_source_exhausted(&push_ctx) {
-                        break;
-                    }
-                }
-                if variant_source_exhausted(&push_ctx) {
-                    break;
-                }
-            }
-            if variant_source_exhausted(&push_ctx) {
-                continue;
-            }
-            for scale_x100 in scaled_single_side_scales_x100.iter().copied() {
-                let scaled = ArucoQuad {
-                    corners: scale_point_quad_i_about_center(
-                        quad.corners,
-                        scale_x100 as f32 / 100.0,
-                    ),
-                };
-                for side in 0..4 {
-                    for offset in scaled_single_side_offsets.iter().copied() {
-                        let mut offsets = [0i32; 4];
-                        offsets[side] = offset;
-                        push_side_offset_quad_variant_with_ctx(dst, scaled, offsets, &mut push_ctx);
-                        if variant_source_exhausted(&push_ctx) {
-                            break;
-                        }
-                    }
-                    if variant_source_exhausted(&push_ctx) {
-                        break;
-                    }
-                }
-                if variant_source_exhausted(&push_ctx) {
-                    break;
-                }
-            }
+            push_predecode_side_adjustment_variants(
+                dst,
+                quad,
+                scales_x100,
+                all_side_offsets,
+                pair_side_offsets,
+                single_side_offsets,
+                scaled_single_side_scales_x100,
+                scaled_single_side_offsets,
+                &mut push_ctx,
+            );
         }
         if variant_push_exhausted(&push_ctx) {
             break;
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn push_predecode_side_adjustment_variants(
+    dst: &mut ArucoQuads,
+    quad: ArucoQuad,
+    scales_x100: &[i32],
+    all_side_offsets: &[i32],
+    pair_side_offsets: &[i32],
+    single_side_offsets: &[i32],
+    scaled_single_side_scales_x100: &[i32],
+    scaled_single_side_offsets: &[i32],
+    push_ctx: &mut VariantPushContext<'_>,
+) {
+    for scale_x100 in scales_x100.iter().copied() {
+        push_unique_quad_variant_with_ctx(
+            dst,
+            ArucoQuad {
+                corners: scale_point_quad_i_about_center(quad.corners, scale_x100 as f32 / 100.0),
+            },
+            push_ctx,
+        );
+        if variant_source_exhausted(push_ctx) {
+            return;
+        }
+    }
+    for offset in all_side_offsets.iter().copied() {
+        push_side_offset_quad_variant_with_ctx(dst, quad, [offset; 4], push_ctx);
+        if variant_source_exhausted(push_ctx) {
+            return;
+        }
+    }
+    for offset in pair_side_offsets.iter().copied() {
+        push_side_offset_quad_variant_with_ctx(dst, quad, [offset, 0, offset, 0], push_ctx);
+        push_side_offset_quad_variant_with_ctx(dst, quad, [0, offset, 0, offset], push_ctx);
+        if variant_source_exhausted(push_ctx) {
+            return;
+        }
+    }
+    for side in 0..4 {
+        for offset in single_side_offsets.iter().copied() {
+            let mut offsets = [0i32; 4];
+            offsets[side] = offset;
+            push_side_offset_quad_variant_with_ctx(dst, quad, offsets, push_ctx);
+            if variant_source_exhausted(push_ctx) {
+                return;
+            }
+        }
+    }
+    for scale_x100 in scaled_single_side_scales_x100.iter().copied() {
+        let scaled = ArucoQuad {
+            corners: scale_point_quad_i_about_center(quad.corners, scale_x100 as f32 / 100.0),
+        };
+        for side in 0..4 {
+            for offset in scaled_single_side_offsets.iter().copied() {
+                let mut offsets = [0i32; 4];
+                offsets[side] = offset;
+                push_side_offset_quad_variant_with_ctx(dst, scaled, offsets, push_ctx);
+                if variant_source_exhausted(push_ctx) {
+                    return;
+                }
+            }
         }
     }
 }
@@ -1097,4 +1092,11 @@ pub(crate) fn split_segment_count_matches_aspect(aspect_x100: i64, segments: i32
         5 => aspect_x100 >= 220,
         _ => true,
     }
+}
+
+fn predecode_seed_source_keys_enabled() -> bool {
+    std::env::var_os("FASTEDGE_PREDECODE_SEED_SOURCE_KEYS").is_some_and(|value| {
+        let value = value.to_string_lossy();
+        value == "1" || value.eq_ignore_ascii_case("true") || value.eq_ignore_ascii_case("yes")
+    })
 }

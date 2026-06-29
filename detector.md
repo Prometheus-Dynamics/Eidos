@@ -1,5 +1,990 @@
 # CM5 Fastedge ROI / Homography Rescue Work Summary
 
+## 2026-06-25 Whole-Detector Reassessment / Popcount Skip Trial
+
+Target device: CM5 only, 2 Rayon threads.
+
+## 2026-06-25 Architecture Exploration / Sparse Scope and Direct Coarse Quads
+
+Target device: CM5 only, 2 Rayon threads.
+
+Question:
+
+- Are we stuck because the current detector architecture is still a whole-frame row-run/component publisher?
+- Can coarse active-cell evidence either scope that publisher better or replace it with direct quads?
+
+### Follow-up exploration pass
+
+Local correctness probes:
+
+- ROI-to-cell keep map before global two-band publish:
+  - Implemented temporarily as an env-gated branch that converted frontend trace ROIs into the active-cell keep map used
+    by the existing global publisher.
+  - Local full suite dropped from `1362` to `1355`.
+  - Increasing ROI pad through `24`, `32`, `48`, `64`, and `96` did not recover the detection set.
+  - Stable losses included `c5,23`, `c5,5`, `c5,7`, `cap011,22`, `cap011,28`, `cap012,28`,
+    `cap021,25`, `g5-cap003,19`, `j4,5`, `j4,8`, `m2,6`, and `m7,18`.
+  - Decision: removed the branch. Frontend ROIs are not conservative enough to be the sole exact-run keep map.
+- Sparse component active-source retest:
+  - Retested existing `FASTEDGE_DIRECT_GEOM_ONLY=1 FASTEDGE_DIRECT_GEOM_ONLY_TWO_BAND=1
+    FASTEDGE_DIRECT_GEOM_ONLY_COMPONENT_ACTIVE_SOURCE=1` variants locally.
+  - All conservative filter/pad variants stayed at `1358`.
+  - Stable differences vs current: missing `cap011,22`, `cap021,25`, `g5-cap008,6`, `j1,25`, `m7,18`;
+    extra `g5-cap007,21`.
+  - Decision: still not a drop-in path; the loss is inherited by the source/path, not the component filter.
+- Direct active-cell component quads plus predecode side-offset edge refine:
+  - Temporarily wired the existing predecode edge-refine helper into the experimental direct-predecode return path.
+  - `FASTEDGE_EXPERIMENT_GRID_BOX_PREDECODE_ONLY=1 FASTEDGE_EXPERIMENT_ACTIVE_CELL_COMPONENT_QUADS=1`
+    remained at `304` detections with refine off, refine on, and refine+pregate.
+  - Decision: removed the temporary hook. The coarse active-cell quads are not close enough for side-offset refinement
+    to rescue.
+
+CM5 grouping sweep:
+
+`metrics/cm5-fastedge-runs/20260625T221742Z_17ce868f7e47_92257d3ff9bb_41b6d9e8ac8b`
+
+- `current`: exact `1362`, p95 `1.902`, `2.091 ms`.
+- `EIDOS_ACTIVE_CELL_AUTO_GROUP_MAX=4`: exact `1362`, p95 `2.072`, `1.803 ms`.
+- `EIDOS_ACTIVE_CELL_AUTO_GROUP_MAX=8`: exact `1362`, p95 `1.871`, `1.800 ms`.
+- `FASTEDGE_DIRECT_LEAN_PREGROUP=1 FASTEDGE_DIRECT_LEAN_GROUP_MAX=4`: exact `1362`, p95 `1.958`,
+  `2.047 ms`.
+- `FASTEDGE_DIRECT_LEAN_PREGROUP=1 FASTEDGE_DIRECT_LEAN_OCT_PENDING=1 FASTEDGE_DIRECT_LEAN_GROUP_MAX=8`:
+  exact `1362`, p95 `2.116`, `2.247 ms`.
+
+Repeat check:
+
+`metrics/cm5-fastedge-runs/20260625T221815Z_17ce868f7e47_92257d3ff9bb_41b6d9e8ac8b`
+
+- `current` p95 repeats: `2.078`, `1.830`, `2.026`, `2.041`, `2.194 ms`.
+- `EIDOS_ACTIVE_CELL_AUTO_GROUP_MAX=8` p95 repeats: `2.144`, `1.982`, `1.968`, `2.000`, `2.163 ms`.
+- All repeats exact `1362`.
+- Decision: do not promote group8. It is exact and sometimes better, but repeat p95 is neutral/slightly worse.
+
+Producer hoist probe:
+
+- Temporarily hoisted the generic row-run-entry emitter setup out of the streaming row loop by caching the
+  `RowThresholdRunMarker`, bitmask readers/scratch, and env-derived row-group flags for the whole band-label call.
+- Local full suite stayed exact at `1362`.
+- CM5 run:
+  `metrics/cm5-fastedge-runs/20260625T222323Z_17ce868f7e47_549830727719_7d0e826264aa`.
+- p95 repeats: `1.981`, `2.256`, `1.931 ms`; exact `1362`.
+- Stage p95 did not prove a win:
+  - `emit_trace_cc_runs`: `1.050`, `1.138`, `1.047 ms`
+  - `trace_publish`: `0.829`, `0.873`, `0.723 ms`
+- Decision: rejected and removed. The dominant cost is not the per-row construction/env lookup overhead; it remains the
+  row-run expansion/publish workload itself.
+
+### Sparse active-cell source into geom-only publisher
+
+Code trial:
+
+- Added env-gated `FASTEDGE_DIRECT_GEOM_ONLY_COMPONENT_ACTIVE_SOURCE=1`.
+- It builds coarse active-cell row spans from cached FastEdge grid data, converts them into an active-cell source map,
+  then feeds that source into the existing two-band geom-only streaming publisher.
+- Added `FASTEDGE_DIRECT_GEOM_ONLY_COMPONENT_ACTIVE_FILTER=1` to optionally component-filter the coarse active cells
+  before feeding the publisher.
+
+Fresh CM5 run:
+
+`metrics/cm5-fastedge-runs/20260625T205911Z_17ce868f7e47_c89a875c4564_05b6480208f9`
+
+- `current_r01`: exact `1362`, p95 `1.866 ms`.
+- `current_r02`: exact `1362`, p95 `2.119 ms`.
+- `geom_boundary`: `1358`, p95 `2.444-2.657 ms`.
+- `sparse_active`: `1358`, p95 `2.444-2.662 ms`.
+- `sparse_active_filter`: `1358`, p95 `2.464-2.526 ms`.
+- Missing vs current in all geom/sparse cases: `cap011,22`, `cap021,25`, `g5-cap008,6`, `j1,25`, `m7,18`.
+
+Conclusion:
+
+- Rejected as a speed path. The sparse source does not reduce the expensive work enough to offset its own setup cost,
+  and it inherits the geom-boundary detection loss.
+- This confirms that bolting coarse scope onto the existing publisher is not enough. The current architecture still
+  wants a rich full component artifact.
+
+### Direct active-cell component quad lower-bound
+
+Code trial:
+
+- Added env-gated `FASTEDGE_EXPERIMENT_ACTIVE_CELL_COMPONENT_QUADS=1`, used only with
+  `FASTEDGE_EXPERIMENT_GRID_BOX_PREDECODE_ONLY=1`.
+- It bypasses row-run/component publishing and builds candidate quads directly from coarse active-cell connected
+  components using component extrema plus bbox quads, then sends them through the existing predecode/decode path.
+
+Fresh CM5 run:
+
+`metrics/cm5-fastedge-runs/20260625T210244Z_17ce868f7e47_34abdd2d53a2_d3ac3a94c693`
+
+- `current`: exact `1362`, p95 `2.136 ms`.
+- old `gridbox_predecode`: `0` detections, p95 `0.468 ms`.
+- old `gridbox_predecode_pregate`: `0` detections, p95 `0.392 ms`.
+- `active_component_quads`: `304` detections, p95 `1.138 ms`.
+- `active_component_quads_pregate`: `286` detections, p95 `0.777 ms`.
+
+Conclusion:
+
+- Not remotely production-quality by itself, but it is a useful architecture signal.
+- Coarse active-cell component geometry carries substantially more tag information than ROI boxes while staying around
+  sub-ms. The missing gap is geometry quality: active-cell extrema are too crude, especially for skew/partial tags.
+- The next viable non-current path is not raw boxes or sparse keep maps. It is an active-cell boundary/marching-squares
+  or edgelet quad source that produces real polygon corners before decode.
+
+Follow-up trial:
+
+`metrics/cm5-fastedge-runs/20260625T210842Z_17ce868f7e47_cdf793cdaed3_6613fe6f1bdb`
+
+- Added a temporary oriented/PCA active-cell component variant and retested against current.
+- `current`: exact `1362`, p95 `2.118 ms`.
+- `active_component_quads`: `304` detections, p95 `0.898 ms`.
+- `active_component_oriented`: `304` detections, p95 `0.950 ms`.
+- `active_component_oriented_pregate`: `286` detections, p95 `0.967 ms`.
+
+Additional local full-suite probe:
+
+- Current detector control: `1362` detections.
+- `FASTEDGE_EXPERIMENT_GRID_BOX_PREDECODE_ONLY=1 FASTEDGE_EXPERIMENT_ACTIVE_CELL_COMPONENT_QUADS=1`:
+  `304` detections.
+- Same direct active-cell path plus coarse component bbox/extrema variant fan:
+  `357` detections, with much higher decode cost.
+- Same direct active-cell path plus boundary-line fitting from component cell-run samples:
+  `308` detections.
+
+Decision:
+
+- Rejected the extra variant fan and component boundary-line fitting code; the live code was cleaned back up after the
+  probe.
+- Active-cell components alone are too lossy to replace trace/quad geometry. They are useful as cheap evidence/culling,
+  but once the data is reduced to component bboxes/extrema/cell-run samples, too much side/corner detail has already
+  been thrown away.
+- A real replacement path would need to preserve finer boundary evidence before component-level shape loss, or fuse the
+  current row-label geometry so exact side evidence is produced without durable full-frame run/trace overhead.
+
+Decision:
+
+- Rejected the oriented active-cell component variant and removed the temporary code.
+- The failure was not just missing rotation. Coarse active-cell components do not contain enough exact border/corner
+  geometry to drive decode as a primary source.
+- The useful signal from this branch is architectural: skipping the broad current publisher can be sub-ms, but the
+  replacement must publish richer exact-run/hull geometry, not just coarse component boxes/extrema.
+
+### Current-head geom-only representation retest
+
+Fresh CM5 run:
+
+`metrics/cm5-fastedge-runs/20260625T211141Z_17ce868f7e47_cdf793cdaed3_6613fe6f1bdb`
+
+- `current_r01/r02`: exact `1362`, p95 `1.959-2.016 ms`.
+- `geom_only`: `1358`, p95 `2.424-2.515 ms`.
+- `geom2`: `1358`, p95 `2.503-2.810 ms`.
+- `geom2_sidecar`: `1358`, p95 `2.510-2.550 ms`.
+- `geom2_boundary_clear`: `1358`, p95 `2.435-2.463 ms`.
+
+Important stage read:
+
+- Current `emit_trace_cc_runs` p95 is still the main block: `1.041-1.219 ms`.
+- Current `trace_publish` p95 is `0.744-0.873 ms`, `trace_relabel` p95 is `0.183-0.186 ms`.
+- The useful trace ROIs are prepared after `emit_trace_cc_runs`, so they do not prevent the expensive broad publisher
+  from running.
+
+Decision:
+
+- Do not promote the existing geom-only env family. It is not exact and is slower on current head.
+- The next architecture path is a fused run-label geometry publisher:
+  - keep current exact active-cell thresholding,
+  - emit component bounds/pixels/touched roots plus hull row spans and boundary extrema during online row labeling,
+  - feed the existing hull-DP and boundary-extrema collectors from that sidecar,
+  - stop making broad durable `cc_runs` the main detector artifact unless a debug/materialization path explicitly asks
+    for it.
+
+### Candidate-only prebuild follow-up
+
+Code trial:
+
+- Added an env-gated candidate-only geometry prebuild probe:
+  - `FASTEDGE_PREBUILD_GEOM_CANDIDATE_ONLY=1`
+  - `FASTEDGE_PREBUILD_GEOM_CANDIDATE_MIN_AREA`
+  - `FASTEDGE_PREBUILD_GEOM_CANDIDATE_MIN_WIDTH`
+  - `FASTEDGE_PREBUILD_GEOM_CANDIDATE_MIN_HEIGHT`
+- First version copied root spans and filtered them after relabel.
+- Second version passed a read-only root bounds view into `TraceComponentRunRootRelabeler` so spans could be filtered
+  in-place before hull/extrema append.
+
+Fresh CM5 runs:
+
+- `metrics/cm5-fastedge-runs/20260625T212055Z_17ce868f7e47_0073206d77ff_22ec8417d99e`
+  - all cases exact `1362`;
+  - rough copy version sometimes looked faster, but the win did not hold under repeat.
+- `metrics/cm5-fastedge-runs/20260625T212135Z_17ce868f7e47_0073206d77ff_22ec8417d99e`
+  - all cases exact `1362`;
+  - mostly neutral/worse versus current.
+- `metrics/cm5-fastedge-runs/20260625T212621Z_17ce868f7e47_e50b5f7b8f3b_ea20ce05468b`
+  - all cases exact `1362`;
+  - current p95 range `1.784-2.435 ms`;
+  - candidate-only p95 range `1.768-2.527 ms`.
+
+Decision:
+
+- Exact but not a reliable win.
+- Filtering the geometry append after row-run publish/relabel is too late and too small. It can trim sidecar work, but
+  the dominant cost is still publishing/labeling the broad row-run stream.
+- The env-gated probe was removed. Keep this as rejected evidence, not as a detector path.
+
+### Architecture conclusion after subagent review
+
+The concern that we are still mostly using the same detector architecture is valid.
+
+What is already explored and rejected:
+
+- Padded ROI boxes as the row-run scope: loses detections or becomes full-frame coverage.
+- Coarse active-cell boxes/extrema as final quads: fast, but far too few detections.
+- Existing geom-only sidecar family: loses a small but real set of detections and is slower.
+- Candidate-only post-prebuild filtering: exact, but not a stable timing win.
+
+Viable paths left:
+
+1. Fused online-label geometry publisher.
+   - Use the current exact active-cell threshold/run/label semantics.
+   - While each row run is labeled and unioned, publish provisional bounds/pixels/root spans/extrema/hull spans.
+   - Merge that sidecar on the same union decisions, including band-boundary unions.
+   - Feed existing hull-DP and boundary-extrema candidate collectors from this sidecar.
+   - Goal: remove broad `cc_runs` rereads and make durable `cc_runs` debug/materialization-only.
+
+2. Direct active-cell line/corner source.
+   - Use active-cell components only as neighborhoods.
+   - Build real line hypotheses from active-cell boundaries or partial-cell edgelets instead of bbox/extrema.
+   - Run pregate before variant/decode explosion.
+   - Goal: a genuinely different sub-ms candidate source; quality risk is high because small/skewed/clipped tags need
+     better than 16 px lattice corners.
+
+3. Sparse interval culling inside the current row-run stream.
+   - The current code already has active-cell selection, grouped bitmask reads, and NEON/movemask helpers.
+   - The missing part is carrying sparse intervals forward as first-class geometry instead of expanding into broad
+     durable run lists and later proving most of them are not useful.
+
+Next prototype priority:
+
+- Start with the fused online-label geometry publisher because it preserves the known-good threshold/label semantics.
+- If it cannot beat the current p95 class while preserving exact detections, move to the direct active-cell line/corner
+  source instead of continuing to tune ROI gates.
+
+Candidate-root isolation recheck:
+
+- Retested the existing `TRACE_COMPACT_BUILD_CANDIDATE_ROOTS` family locally on the full 78-image suite.
+- Results:
+  - `TRACE_COMPACT_BUILD_CANDIDATE_ROOTS=1`: `48` detections.
+  - `TRACE_COMPACT_RETAIN_CANDIDATE_ROOTS=1`: `0` detections.
+  - build+retain: `0` detections.
+  - `TRACE_COMPACT_HULL_ONLY=1 TRACE_COMPACT_BUILD_CANDIDATE_ROOTS=1`: `48` detections.
+  - prepared-hull-fast stacked onto build+hull-only: `48` detections.
+- Tried a short-lived code probe to isolate candidate roots to the hull-DP root list while keeping active extrema on
+  touched roots. It still produced only `48` detections locally, so it was removed.
+- Decision: reject the current candidate-root hook as an architecture path. It is not an isolated "make hull cheaper"
+  lever; enabling it changes the broader candidate dataflow enough to collapse detections. A useful candidate sidecar
+  would need to be built as a separate no-side-effect producer, or geometry must be fused into the online row-label
+  publisher directly.
+
+Active-cell noise/data-shape rechecks:
+
+- `FASTEDGE_DIRECT_LEAN_FULL_SPANS=1`
+  - Local full-suite rows matched current exactly: `1362`, no missing, no extra.
+  - Work stats and timings were effectively unchanged:
+    - active cells avg stayed `1049.3`;
+    - partial active cells avg stayed `958.2`;
+    - cc runs avg stayed `5295.0`;
+    - local `emit_trace_cc_runs` p95 moved from about `4.88 ms` to about `5.24 ms`.
+  - Decision: exact but not a speed path. Full cells are not the dominant work; partial/noisy cells and later geometry are.
+- Isolated mixed-cell support filter sweep:
+  - `EIDOS_ISOLATED_MIXED_CELL_MIN_RANGE=12 ... SUPPORT_COUNT=1` stayed exact at `1362`.
+  - It only reduced active cells from avg `1049.3` to `1045.6` and cc runs from `5295.0` to `5282.7`.
+  - Stronger settings lost detections: `mixed16=1361`, `mixed20=1346`, `mixed16_s2=1359`.
+  - Decision: not enough noise is removable at this scalar cell-support level.
+- `FASTEDGE_DIRECT_CELL_GATE=1` component-level active-cell gate:
+  - Local sweep stayed around `1360` detections, not exact.
+  - Local p95 worsened badly because this routes into the slower keep-map/two-range path; `emit_trace_cc_runs` p95
+    jumped from about `5.02 ms` to about `26-27 ms`.
+  - Decision: reject as a bolt-on. Component gating may be useful only if integrated into the fast publisher without
+    changing the data path.
+
+Subagent architecture notes:
+
+- Fused online row-label geometry publisher remains the main exact-speed path:
+  - current row labeling already has all run/union information;
+  - current code later re-scans joined runs to rebuild bounds/extrema/hull spans;
+  - the viable prototype is an env-gated sidecar updated during online label/union, then merged across the two-range
+    boundary join, with `cc_runs` kept alive until sidecar parity is proven.
+- Direct threshold-edgelet source remains the main alternate quality/source path:
+  - active cells should only scope work and assign rough neighborhoods;
+  - candidate corners should come from exact threshold crossings in the original luma, not active-cell bbox/extrema;
+  - candidate-only should first beat the old direct active-cell lower bound (`304-357` detections) before any speed
+    discussion.
+
+Threshold-edgelet envelope prototype:
+
+- Tried an env-gated candidate-only prototype that used active-cell components as neighborhoods, then scanned exact
+  luma threshold crossings inside each component's cells to build row/column outer envelopes and fit a quad.
+- A stricter cutoff and a looser cutoff were both tested locally:
+  - without bbox fallback: `0` detections, avg `0.0` quads after dedup;
+  - with bbox fallback: detections came only from bbox fallback (`202`), not from threshold envelope quads.
+- Decision: removed the prototype code. The idea is still conceptually valid, but this implementation did not produce
+  usable geometry. A future attempt needs a stronger boundary model than min/max dark pixels, likely connected
+  boundary tracing within the component neighborhood or line fitting from transition normals instead of dark-pixel
+  envelopes.
+
+Follow-up local prototype:
+
+- Tried an env-gated post-join span sidecar that kept the exact current two-range row-run producer, remapped joined
+  labels into root spans, rebuilt bounds from those spans, and fed `ActiveHullRootedRunSpanBoundaryExtremaCleaner`.
+- Local full-suite smoke test on all 78 frames:
+  - baseline detections: `1362`
+  - sidecar detections: `1362`
+  - exact `detections_all.csv` rows matched.
+- Local x86 timing rejected it before CM5:
+  - baseline `trace_relabel` p95: about `0.607 ms`
+  - sidecar `trace_relabel` p95: about `2.434 ms`
+- The code probe was removed.
+
+Decision:
+
+- This proves exact root-span transport is possible, but the post-join implementation is the wrong architecture. It
+  creates a span vector and scans it after the current run stream already exists, while the existing specialized cleaner
+  already scans joined runs in one tight pass.
+- The real fused path must publish/merge geometry inside the online row-label append/union loop, or it is just another
+  expensive wrapper around the same row-run data.
+
+## 2026-06-25 Architecture Recheck / Cell-Component ROI Trial
+
+Target device: CM5 only, 2 Rayon threads.
+
+### Row-span sparse publish prototype
+
+Code trial:
+
+- Added env-gated `FASTEDGE_DIRECT_TRACE_ROW_SPANS=1`.
+- The prototype branches before the existing ROI coverage gate, builds coarse active-cell row spans from cached FastEdge
+  grid data, emits exact selected-cell threshold runs, sorts/merges them into `ComponentRunRecord`s, then feeds those
+  runs through the existing full-label/prebuild path.
+- Added `FASTEDGE_DIRECT_TRACE_ROW_SPAN_COMPONENT_FILTER=1` with
+  `FASTEDGE_DIRECT_TRACE_ROW_SPAN_COMPONENT_MIN_CELLS` to test whether cheap coarse component filtering could reduce
+  exact emitted runs before labeling.
+
+Fresh CM5 runs:
+
+- `metrics/cm5-fastedge-runs/20260625T191110Z_17ce868f7e47_b0bcd0f60c90_683991c948aa`
+  - current: exact `1362`, p95 range `1.76-2.18 ms`.
+  - raw row-span: `1363`, mismatch `missing=3 extra=4`, p95 range `4.95-5.41 ms`.
+- `metrics/cm5-fastedge-runs/20260625T191651Z_17ce868f7e47_b96ec1ba0e60_6fe9d370168a`
+  - current: exact `1362`, p95 range `1.90-2.09 ms`.
+  - row-span component min `4`: `1363`, mismatch `missing=3 extra=4`, p95 range `5.00-5.02 ms`.
+  - row-span component min `12`: `1363`, mismatch `missing=3 extra=4`, p95 range `4.75-5.21 ms`.
+  - row-span component min `24`: `1364`, mismatch `missing=3 extra=5`, p95 range `5.05-5.36 ms`.
+
+Important counters from the rebuilt CM5 run:
+
+- current `cc_run_count`: avg `5295`, p95 `9619`; `cc_label_count`: avg `308`, p95 `741`.
+- row-span/component-filter `cc_run_count`: avg `5817`, p95 `10606`; `cc_label_count`: avg `5817`, p95 `10606`.
+
+Conclusion:
+
+- Rejected this prototype as a detector path. It proves that sparse row-span selection cannot be bolted onto the current
+  detector through generic exact-run sort/full-label/prebuild. That shape creates more exact runs than current and loses
+  the compact streaming label behavior that makes the current publisher tolerable.
+- The architectural target is still a fused streaming geometry publisher: keep the current exact row-threshold/streaming
+  label pass, but emit/merge component bounds, touched roots, hull spans, and extrema directly, without making
+  full-frame `cc_runs` the central artifact.
+
+Question:
+
+- Are we over-invested in the same full row-run/component architecture?
+- Can a mocap-style coarse active-cell component pass select useful regions first, so empty/noisy areas never become
+  full row-run/component records?
+
+Code change:
+
+- Added env-selected ROI frontend mode `FASTEDGE_LIVE_ROI_FRONTEND=fastedge-cell-component`.
+- It uses cached FastEdge grid statistics, runs coarse 8x8-ish active-cell connected components via
+  `TraceFastCellGridComponentRoiCleaner`, expands/merges the resulting boxes, and feeds those boxes into the existing
+  exact downstream trace/decode path.
+- It is not default and does not change the current detector unless explicitly selected.
+
+Fresh CM5 run:
+
+`metrics/cm5-fastedge-runs/20260625T185937Z_17ce868f7e47_75b9f53f286b_17763bbcbd67`
+
+- `current`: exact `1362`, mean p95 `2.183 ms`, avg trace ROIs `37.244`, max trace ROIs `103`.
+- existing `fastedge-cell`: exact `1362`, mean p95 `2.116 ms`, avg trace ROIs `60.692`, max `215`.
+- new `fastedge-cell-component`: `1353`, mean p95 `2.300 ms`, avg trace ROIs `45.295`, max `103`.
+
+Generous closure retest:
+
+`metrics/cm5-fastedge-runs/20260625T190034Z_17ce868f7e47_75b9f53f286b_17763bbcbd67`
+
+- `FASTEDGE_CELL_COMPONENT_ROI_BRIDGE_GAP_CELLS=2 FASTEDGE_CELL_COMPONENT_ROI_PAD=32`:
+  exact `1362`, mean p95 `2.114 ms`, avg trace ROIs `46.410`, max `103`.
+- `FASTEDGE_CELL_COMPONENT_ROI_BRIDGE_GAP_CELLS=3 FASTEDGE_CELL_COMPONENT_ROI_PAD=48 FASTEDGE_CELL_ROI_MIN_RANGE=8`:
+  `1363` with one extra detection, mean p95 `2.497 ms`.
+
+Conclusion:
+
+- Coarse cell-component ROI selection can be made exact, but it does not reduce the dominant cost because the detector
+  still performs the broad current row-run/component publish/relabel path underneath.
+- This rejects ROI-frontend swapping as the main architectural fix.
+- The real architectural target remains a fused first-pass component geometry publisher: carry bbox/pixels/hull spans
+  from row labeling and merge compact label geometry by final root, instead of publishing all row-runs and later scanning
+  them again in `ComponentRunRelabelBoundsHullSpanCleaner`.
+
+Structural checks:
+
+- Existing root-chain/candidate-only hull path was tested as an alternative to all-root geometry prebuild.
+  - `chains_candidate` lost detections (`1313` vs current `1362`).
+  - `chains_no_extrema` stayed exact but was slower (`~2.3-2.7 ms` p95 class).
+  - Conclusion: root chains alone do not replace current all-root geometry. Without the current geometry/extrema shape,
+    later hull/boundary work gets more expensive or loses detections.
+- Existing stream support filtering was retested.
+  - The only exact setting was effectively timing noise.
+  - Stronger settings reduced some downstream work but lost detections.
+  - Conclusion: dropping short unsupported row-runs is not enough; the detector needs a better candidate/component data
+    shape, not a generic tiny-run filter.
+- Disabling lattice/supplemental paths exposed real detection debt but did not materially solve p95.
+  - `FASTEDGE_LIVE_LATTICE_RESCUE=0` dropped to `1342`.
+  - Primary-only dropped to `1287`.
+  - Conclusion: these paths are covering real misses, but they are not the main timing source.
+
+Code trial:
+
+- Added env-gated `FASTEDGE_DIRECT_SKIP_RUN_MASK_PIXEL_COUNTS=1`.
+- It skips direct row-run emitter popcounts used for trace mask-pixel accounting; it does not change active cells,
+  emitted runs, labels, roots, quads, or decode.
+- Fresh CM5 rebuilt A/B:
+  `metrics/cm5-fastedge-runs/20260625T183229Z_17ce868f7e47_1901eec0a558_d39ca233f5c0`
+  - current: exact `1362`, mean p95 `2.084 ms`
+  - skip-popcnt: exact `1362`, mean p95 `2.043 ms`
+  - `emit_trace_cc_runs` p95 improved from `1.220 ms` to `1.118 ms`
+- Earlier 5-repeat run showed a larger wall p95 movement:
+  `metrics/cm5-fastedge-runs/20260625T183012Z_17ce868f7e47_a353216b2658_b03d9ad65c02`
+  - current mean p95 `2.028 ms`
+  - skip-popcnt mean p95 `1.847 ms`
+
+Decision:
+
+- Keep the popcount skip env-gated, not defaulted yet.
+- It is exact and trims hot emitter work, but when enabled it currently zeroes trace mask-pixel work stats. Promoting it
+  requires either preserving mask-pixel telemetry from another stage or accepting less useful diagnostics.
+- This is a cleanup, not the architectural fix. The detector remains limited by broad row-run/component publication and
+  candidate geometry over noisy component structure.
+
+## 2026-06-25 Streaming Active-Cell Copy Removal
+
+Target device: CM5 only, 2 Rayon threads.
+
+Code change:
+
+- Added `ThresholdActiveCellSelector::select_append`, which appends selected cells directly into a caller-provided
+  active-cell buffer.
+- The streaming labeled row-run path now uses this only for the no-mutation fast path:
+  - no stream support filter,
+  - no `min_dark_pixels` retain,
+  - no partial-cell grouping.
+- This removes the previous select-into-scratch then copy-into-output pass for the current live default path.
+- It does not change mask policy, selected-cell order, row-run emission, labeling, candidate rules, decode rules, or
+  corner handling.
+
+Fresh rebuilt CM5 proof:
+
+`metrics/cm5-fastedge-runs/20260625T160646Z_17ce868f7e47_a14d3c13d392_3c0957021346`
+
+Binary SHA256:
+
+`3c0957021346f24d1595c480acf2d4e838dd8445dad50222d74050c1737c2784`
+
+Result:
+
+- `current_r01` through `current_r05`: exact `1362` detections.
+- Detection-set diff was empty for all repeats.
+- p95 range: `1.725-2.093 ms`.
+- `emit_trace_cc_runs` p95 range: `0.969-1.225 ms`.
+- `trace_publish` p95 range: `0.635-0.866 ms`.
+
+Representative work stats from `current_r01`:
+
+- `cc_run_count`: avg `5295`, p95 `9619`, max `14276`
+- `cc_label_count`: avg `308`, p95 `741`, max `1789`
+- `trace_touched_root_count`: avg `216`, p95 `576`, max `1419`
+- `trace_candidate_root_count`: avg `24`, p95 `39`, max `53`
+
+Conclusion: accepted as a narrow cleanup. It removes avoidable memory traffic and keeps exact detections, but it is not
+the architectural fix. The detector still pays broad row-run/component publication to end up with a small useful
+candidate-root set.
+
+### Rejected: post-bounds candidate hull sidecar
+
+Runs:
+
+- `metrics/cm5-fastedge-runs/20260625T161830Z_17ce868f7e47_02933f573df2_fc8b63c1bb7b`
+- `metrics/cm5-fastedge-runs/20260625T161951Z_17ce868f7e47_dd2995e9c767_c00ff0169e78`
+
+Tested:
+
+- `FASTEDGE_DIRECT_RELABEL_GEOM=0`
+- `FASTEDGE_DIRECT_RELABEL_GEOM=0 FASTEDGE_CANDIDATE_HULL_SIDECAR=1`
+
+Idea:
+
+- Keep exact full-frame row-run labels/bounds.
+- Build component ROIs and prepared candidate roots from bounds.
+- Rebuild hull/extrema sidecars only for prepared candidate roots, then use the prepared-hull fast path.
+
+Result:
+
+- `no_relabel_geom` stayed exact at `1362` but moved cost into `roi_quads`/hull and was slower than current.
+- `candidate_sidecar` dropped to `1313` detections, including after resolving run labels through the parent table.
+- p95 was not better than current.
+
+Conclusion: rejected and removed. A correct candidate-only geometry path cannot be a simple post-bounds sidecar append.
+The stronger path is still to carry/merge geometry from the row-labeling dataflow itself, or to make candidate-root
+selection available inside the relabel geometry builder without losing the source behavior used by later stages.
+
+## 2026-06-25 Whole-Pipeline Structural Recheck
+
+Target device: CM5 only, 2 Rayon threads.
+
+Fresh rebuilt baseline:
+
+`metrics/cm5-fastedge-runs/20260625T143505Z_17ce868f7e47_111e4efb1e2c_53eb2579b768`
+
+Binary SHA256:
+
+`53eb2579b768ceec102555c89b13c2f909a02ea5ac499f1cf0fac64a723eb3e7`
+
+Result:
+
+- `current_r01` through `current_r03`: exact `1362` detections.
+- p95 range: `1.864-2.076 ms`.
+- Dominant cost remains `emit_trace_cc_runs`, not compact contour tracing:
+  - `emit_trace_cc_runs` p95: `1.066-1.250 ms`
+  - `trace_publish` child p95: `0.700-0.810 ms`, with worse max spikes
+  - `trace_relabel` p95: `0.175-0.190 ms`
+  - `roi_quads` p95: `0.232-0.238 ms`
+  - `decode_post` p95: `0.260-0.288 ms`
+
+Important finding:
+
+- `FASTEDGE_DIRECT_TRACE_ROIS=1` is requested by default, but the direct row-run publish path falls back to full-frame on every frame in this run.
+- The reason is the ROI coverage gate: selected ROI area is above the full-frame fallback threshold and union coverage is full-frame (`trace_roi_scope_full_frame=1`, `trace_roi_scope_used=0`).
+- This explains why the detector still behaves like a whole-image row-run publisher even though ROI boxes exist.
+
+### Rejected: force direct ROI-scoped row-run publish
+
+Run:
+
+`metrics/cm5-fastedge-runs/20260625T143628Z_17ce868f7e47_111e4efb1e2c_53eb2579b768`
+
+Tested:
+
+- `FASTEDGE_DIRECT_TRACE_ROI_MAX_AREA_X1000=2000 FASTEDGE_DIRECT_TRACE_ROI_PAD=16`
+- `FASTEDGE_DIRECT_TRACE_ROI_MAX_AREA_X1000=2000 FASTEDGE_DIRECT_TRACE_ROI_PAD=8`
+- `FASTEDGE_DIRECT_TRACE_ROI_MAX_AREA_X1000=2000 FASTEDGE_DIRECT_TRACE_ROI_PAD=0`
+- `FASTEDGE_DIRECT_TRACE_ROI_MAX_AREA_X1000=1200 FASTEDGE_DIRECT_TRACE_ROI_UNION_GATE=1 FASTEDGE_DIRECT_TRACE_ROI_PAD=8`
+
+Result:
+
+- All forced ROI cases dropped to `1355` detections.
+- p95 worsened to about `3.18-3.36 ms`.
+- Missing set included real current detections such as `c5,23`, `cap011,22`, `cap012,28`, `j4,5`, `j4,8`, `m2,6`, and `m7,18`.
+
+Conclusion: rejected. The current ROI boxes are useful for later candidate geometry, but they are not a valid direct row-run emission window. Forcing them duplicates work and breaks needed component continuity.
+
+### Rejected: ROI boxes converted to fast-publisher cell keep
+
+Run:
+
+`metrics/cm5-fastedge-runs/20260625T145638Z_17ce868f7e47_f5324339dff6_004fe11d1724`
+
+Binary SHA256:
+
+`004fe11d17243fedaee54f8b5c0b91c7c7cca9a3ae90e94c5061066772f44746`
+
+Tested an env-gated prototype that converted the existing ROI boxes into a direct 16 px cell keep-map and fed that into the labeled row-run publisher:
+
+- `FASTEDGE_DIRECT_TRACE_ROIS_LEAN_CELL_KEEP=1 FASTEDGE_DIRECT_LEAN_CELL_KEEP=1 FASTEDGE_DIRECT_TRACE_ROIS_LEAN_CELL_KEEP_PAD=16`
+- same with pad `64`, `128`, and `256`
+
+Result:
+
+- All ROI-cell-keep cases dropped to `1355` detections.
+- p95 worsened to roughly `4.1-4.6 ms`.
+- The prototype was removed after the run.
+
+Conclusion: rejected. The useful lesson is architectural: today, providing `cell_keep` disables the 4/8-band fast publisher and routes through the slower two-range publisher. A future scoped-row-run path must either add keep-map support to the fast multi-band publisher or use a scope representation that does not kick the detector off the fast path.
+
+### Rejected: cell keep through multi-band publisher
+
+Runs:
+
+- `metrics/cm5-fastedge-runs/20260625T150113Z_17ce868f7e47_1691adac1ef7_3c287b7f0754`
+- `metrics/cm5-fastedge-runs/20260625T150309Z_17ce868f7e47_65a69c308406_4df30902820f`
+
+Binary SHA256:
+
+- `3c287b7f075454bba310701af9475bbb2da460fb50aba4cc892dc2a8ecc23669`
+- `4df30902820fabe60319e19ba102d56c54eb6d5345a1adab308213e2a5382cf3`
+
+Tested:
+
+- Existing direct cell gate routed through multi-band keep-map support.
+- ROI boxes converted to keep-map and routed through multi-band keep-map support.
+
+Result:
+
+- Existing cell gate stayed exact at `1362`, but p95 was worse than current (`~2.18-2.54 ms` vs current `~2.05-2.30 ms` in the same run).
+- ROI keep-map still dropped to `1355` detections and stayed around `4.1-4.6 ms` p95.
+- The prototype was removed after the run.
+
+Conclusion: rejected. This proves the failure is not just "cell_keep disables multi-band." The current ROI-derived keep map is not a valid row-run scope signal, and the keep-enabled range emitter remains too expensive when the kept area is broad. The next path needs a stronger candidate representation than padded ROI boxes: either direct component geometry from first-pass evidence, or row-interval/scanned-span emission that preserves continuity while skipping black rows without using a coarse keep map.
+
+### Rejected: reuse initial binary runs as component runs
+
+Run:
+
+`metrics/cm5-fastedge-runs/20260625T143714Z_17ce868f7e47_111e4efb1e2c_53eb2579b768`
+
+Tested:
+
+`FASTEDGE_USE_INITIAL_BINARY_RUNS=1`
+
+Result:
+
+- Exact `1362` detections.
+- Mean p95 was worse than current in the same run (`2.139 ms` vs `1.966 ms`).
+- The work stats show `trace_binary_run_count=0` in the current path, so this hook does not currently have reusable binary runs to consume.
+
+Conclusion: rejected as a no-op/non-win in the current architecture.
+
+### Rejected as detector: grid-box predecode-only path
+
+Run:
+
+`metrics/cm5-fastedge-runs/20260625T143809Z_17ce868f7e47_111e4efb1e2c_53eb2579b768`
+
+Tested:
+
+- `FASTEDGE_EXPERIMENT_GRID_BOX_PREDECODE_ONLY=1`
+- plus pregated/max-area variants.
+
+Result:
+
+- Very fast p95 (`0.596-0.968 ms`) but only `11-17` detections.
+
+Conclusion: useful lower-bound evidence only. Skipping component row-run geometry can hit sub-ms, but simple ROI boxes are nowhere near enough candidate quality.
+
+### Rejected: row-label dataflow toggles and bitmask LUT trial
+
+Runs:
+
+- `metrics/cm5-fastedge-runs/20260625T143902Z_17ce868f7e47_111e4efb1e2c_53eb2579b768`
+- `metrics/cm5-fastedge-runs/20260625T144214Z_17ce868f7e47_eb40a565c363_d181ff274679`
+- `metrics/cm5-fastedge-runs/20260625T144342Z_17ce868f7e47_111e4efb1e2c_53eb2579b768`
+
+Findings:
+
+- `FASTEDGE_DIRECT_REUSE_IDENTICAL_ROWS=1`: exact, but not stable and generally worse.
+- `FASTEDGE_DIRECT_STREAM_LABEL_ROWS=0`: exact, sometimes lower, but eight-repeat A/B did not hold a clear win.
+  - Current mean p95: `2.179 ms`
+  - No-stream mean p95: `2.136 ms`
+  - No-stream max repeat p95: `2.577 ms`
+- Env-gated `EIDOS_ROW_THRESHOLD_BITMASK16_LUT=1` was implemented and tested, then removed.
+  - It kept exact `1362` detections.
+  - It was slower/noisier: one repeat hit `3.422 ms` p95 and mean p95 was worse than current.
+
+Conclusion: these are not the structural fix. The problem is not just bitmask-to-run conversion or row streaming choice; it is the amount of row-run/component work that survives into the second publish.
+
+Current architectural conclusion:
+
+- The detector is still paying for whole-frame labeled row-run publication after a mask/ROI pass.
+- Direct ROI-scoping is invalid with the current ROI shape because it loses real detections and repeats too much work.
+- The next viable path is not another threshold/env sweep. It needs one of:
+  1. a new ROI representation specifically for row-run emission that preserves component continuity without covering the full frame,
+  2. a fused first-pass mask/run publisher that emits the component geometry needed by hull/boundary directly,
+  3. a candidate generator from the first mask evidence that is much stronger than raw grid boxes, so the expensive full component publish can be bypassed.
+
+## 2026-06-25 Active-Cell Pair Grouping Default
+
+Target device: CM5 only, 2 Rayon threads.
+
+### Accepted code change
+
+- Promoted `EIDOS_ACTIVE_CELL_AUTO_GROUP_MAX=2` into the shared live fastedge env defaults.
+- This routes adjacent 8-pixel active cells through the grouped bitmask reader instead of walking every partial cell with the scalar row marker path.
+- Detection policy is unchanged; this only changes how the same active cell evidence is emitted into row runs.
+
+### CM5 evidence
+
+Initial same-binary A/B:
+
+`metrics/cm5-fastedge-runs/20260625T141735Z_17ce868f7e47_111e4efb1e2c_f9813b368c0d`
+
+- `current`: exact `1362`, mean p95 `2.1018 ms`
+- `auto_group8`: exact `1362`, mean p95 `1.9201 ms`
+
+Group-size comparison on the rebuilt default-capable binary:
+
+`metrics/cm5-fastedge-runs/20260625T141925Z_17ce868f7e47_111e4efb1e2c_4ec80a86c06b`
+
+- `group2`: exact `1362`, mean p95 `1.9145 ms`
+- `group4`: exact `1362`, mean p95 `2.2094 ms`
+- `group8`: exact `1362`, mean p95 `2.1706 ms`
+
+Clean promoted-default proof:
+
+`metrics/cm5-fastedge-runs/20260625T142017Z_17ce868f7e47_111e4efb1e2c_53eb2579b768`
+
+Binary SHA256:
+
+`53eb2579b768ceec102555c89b13c2f909a02ea5ac499f1cf0fac64a723eb3e7`
+
+Detection-set result:
+
+- `current_r01` through `current_r05`: `1362` detections every run.
+
+Stage summary:
+
+| repeat | detect p95 ms | mask p95 ms | roi p95 ms | hull p95 ms | boundary p95 ms | decode p95 ms |
+|---|---:|---:|---:|---:|---:|---:|
+| `current_r01` | 1.932 | 0.437 | 0.235 | 0.158 | 0.084 | 0.261 |
+| `current_r02` | 1.894 | 0.375 | 0.233 | 0.175 | 0.079 | 0.256 |
+| `current_r03` | 1.832 | 0.382 | 0.241 | 0.161 | 0.084 | 0.269 |
+| `current_r04` | 1.820 | 0.370 | 0.236 | 0.159 | 0.083 | 0.261 |
+| `current_r05` | 2.094 | 0.405 | 0.231 | 0.151 | 0.081 | 0.251 |
+
+Conclusion: this is a real row-emission win, but not a full architectural fix. It confirms that part of the detector was still doing too much scalar per-cell row work. The next large target remains reducing the number of active partial cells/runs entering the row-run pipeline, or carrying candidate geometry forward so later stages do not reread the same run/root state.
+
+## 2026-06-25 Lean Row Emitter Same-Cutoff Grouping
+
+Target device: CM5 only, 2 Rayon threads.
+
+### Accepted code change
+
+- Ported the existing same-cutoff wide bitmask grouping from the older dual-grid row builder into the current lean active-cell row emitters.
+- A run of adjacent 16 px partial cells with the same cutoff is now read as one up-to-64-bit mask before pushing component runs.
+- Detection policy is unchanged; this only changes how adjacent same-threshold active cells are converted into row runs.
+
+### CM5 evidence
+
+Run:
+
+`metrics/cm5-fastedge-runs/20260625T150935Z_17ce868f7e47_d5d5d0dea463_56cd2129756d`
+
+Binary SHA256:
+
+`56cd2129756d865af86eb1f85afa00bb82cf44c8993388195d7a85d3736ba6dc`
+
+Compared patched default against disabling the path with `FASTEDGE_DIRECT_ROW_GROUP_SAME_CUTOFF=0`.
+
+Result:
+
+- Both cases stayed exact at `1362` detections.
+- Default/current mean p95 over 5 repeats: `1.970 ms`.
+- Same-cutoff disabled mean p95 over 5 repeats: `2.009 ms`.
+- `emit_trace_cc_runs` mean p95 moved from `1.128 ms` disabled to `1.118 ms` enabled.
+
+Conclusion: accepted as a small, behavior-preserving row-emission speedup. This is not enough by itself, but it removes duplicated 16 px bitmask reads in the current hot path.
+
+### Rejected for default: streaming vertical support filter
+
+Runs:
+
+- `metrics/cm5-fastedge-runs/20260625T151050Z_17ce868f7e47_d5d5d0dea463_56cd2129756d`
+- `metrics/cm5-fastedge-runs/20260625T151122Z_17ce868f7e47_d5d5d0dea463_56cd2129756d`
+- `metrics/cm5-fastedge-runs/20260625T151153Z_17ce868f7e47_d5d5d0dea463_56cd2129756d`
+
+Findings:
+
+- Default support filter settings lost detections (`1358-1359`), so they are rejected.
+- Conservative settings kept exact detections:
+  - `EIDOS_RUN_SUPPORT_FILTER=1`
+  - `FASTEDGE_DIRECT_STREAM_SUPPORT_FILTER=1`
+  - `EIDOS_RUN_SUPPORT_MIN_LEN=1`
+  - `EIDOS_RUN_SUPPORT_KEEP_LEN=8`
+  - `EIDOS_RUN_SUPPORT_GAP=1`
+- Longer 8-repeat A/B for that conservative setting:
+  - Current mean p95: `2.035 ms`
+  - Conservative support mean p95: `2.057 ms`
+  - It dropped about `64` runs on average (`5295` to `5231`), and reduced later stages:
+    - `roi_quads` p95: `0.241 -> 0.221 ms`
+    - `append_boundary_extrema_quads` p95: `0.083 -> 0.071 ms`
+    - `decode_post` p95: `0.279 -> 0.268 ms`
+  - But `trace_publish` got worse (`0.796 -> 0.908 ms` p95), so total did not improve.
+
+Conclusion: rejected for default. The idea is directionally useful because reducing short unsupported runs helps downstream stages, but the online support check is too expensive in the row hot loop. A future version would need a cheaper support decision, likely from row-span/neighbor occupancy produced during active-cell selection rather than per-run neighbor scans during streaming.
+
+## 2026-06-25 Component-Frontend Cleanup
+
+Target device: CM5 only, 2 Rayon threads.
+
+### Accepted code change
+
+- Added `FASTEDGE_LIVE_COMPONENT_FRONTEND=1` as the live default for the current `FullFrame` ROI frontend.
+- The old `FASTEDGE_EXPERIMENT_COMPONENT_FRONTEND=1` name remains as an alias for archived reruns.
+- The detector now skips initial tree-count ROI generation when the current component publisher is already the real
+  source of trace ROIs.
+- It seeds the component-ROI source with the full frame, publishes current components from the cached grids, then lets
+  `prepare_trace_rois_from_current_components` build the actual trace ROIs from component bounds.
+- This is not fallback logic and not a board shortcut. It removes a redundant count-grid ROI front-end from the current
+  full-frame/component-derived detector path.
+
+### CM5 evidence
+
+Prototype/fix run:
+
+`metrics/cm5-fastedge-runs/20260625T152507Z_17ce868f7e47_86aa789ce889_8e95a37a0482`
+
+Binary SHA256:
+
+`8e95a37a0482e2f07d29f52d6621a321de3b154a7480e4e2e2b72b2cd017ddd6`
+
+Result:
+
+- Current and component-front-end cases both stayed exact at `1362`.
+- Detection-set diff was empty for all repeats.
+- Mean p95 over 5 repeats:
+  - current: `2.089 ms`
+  - component front-end: `2.022 ms`
+
+Reversed-order proof:
+
+`metrics/cm5-fastedge-runs/20260625T152543Z_17ce868f7e47_86aa789ce889_8e95a37a0482`
+
+- Component front-end first, then current.
+- Both stayed exact at `1362`.
+- Mean p95 over 5 repeats:
+  - component front-end: `1.948 ms`
+  - current: `2.031 ms`
+
+Promoted-default proof:
+
+`metrics/cm5-fastedge-runs/20260625T152821Z_17ce868f7e47_087dd6d7a9c4_fc6be1e5a3b8`
+
+Binary SHA256:
+
+`fc6be1e5a3b89c27f706e7d1330f6e1d7b9fb37f6b7bea2bc08545c6f3cdeb2f`
+
+Same-binary A/B:
+
+| case | detections | mean detect p95 ms | mean `emit_trace_cc_runs` p95 ms | mean `trace_publish` p95 ms | mean `roi_quads` p95 ms | mean `decode_post` p95 ms |
+|---|---:|---:|---:|---:|---:|---:|
+| default component front-end | 1362 | 1.877 | 1.095 | 0.752 | 0.230 | 0.258 |
+| component front-end off | 1362 | 1.978 | 1.151 | 0.828 | 0.239 | 0.272 |
+
+Detection-set diff was empty for all repeats.
+
+Conclusion: accepted. This does not solve the main architecture problem, but it removes redundant ROI count-grid work
+and slightly reduces the current full-frame component publish tail without changing detections. The remaining p95 is
+still dominated by `emit_trace_cc_runs` / `trace_publish`, so the next major path is still a true fused first-pass
+component geometry publisher or a row-span scoped publisher that avoids broad run/root traffic.
+
+### Rejected follow-up: prepublish components during mask prep
+
+Run:
+
+`metrics/cm5-fastedge-runs/20260625T153217Z_17ce868f7e47_34feb63350bf_ff14c5796cc1`
+
+Binary SHA256:
+
+`ff14c5796cc1e0295aa8c27e2c46096a3967174e980ce468a1b6aba89ea23148`
+
+Tested:
+
+`FASTEDGE_LIVE_PREPUBLISH_COMPONENTS=1`
+
+Result:
+
+- Exact `1362` detections and empty detection-set diff.
+- Mean detect p95 worsened:
+  - default: `1.896 ms`
+  - prepublish: `1.960 ms`
+- The apparent `emit_trace_cc_runs` win was only a stage shift:
+  - `emit_trace_cc_runs` p95: `1.116 -> 0.002 ms`
+  - `mask_prep` p95: `0.415 -> 1.483 ms`
+
+Conclusion: rejected and removed. This proved that simply moving the same full-frame publish earlier is not the
+architecture fix. The real target is still fusing useful component geometry into the first pass or avoiding broad
+run/root traffic with a better scoped representation.
+
+### Rejected follow-up: specialized pair reader
+
+Tried replacing the generic grouped reader for the `group2` default with a narrow adjacent-pair reader to avoid duplicate validation/counting work.
+
+Run:
+
+`metrics/cm5-fastedge-runs/20260625T142510Z_17ce868f7e47_2c8e8b11e069_dda4df8b4772`
+
+Binary SHA256:
+
+`dda4df8b477225ff803f684b1ed6c252878d644e372eb4741d52b7c82ccebf20`
+
+Result:
+
+- `pair_fast`: exact `1362`, mean p95 `2.0369 ms`, `emit_trace_cc_runs` mean p95 `1.1541 ms`
+- `pair_generic`: exact `1362`, mean p95 `1.9829 ms`, `emit_trace_cc_runs` mean p95 `1.1072 ms`
+
+Conclusion: rejected and removed. The generic grouped path is better on CM5, likely because the extra branch/gate and narrower helper do not beat the existing grouped path's codegen.
+
+### Rejected follow-up: isolated mixed-cell filters
+
+Tried culling weak isolated mixed cells before row-run emission.
+
+Run:
+
+`metrics/cm5-fastedge-runs/20260625T142733Z_17ce868f7e47_111e4efb1e2c_53eb2579b768`
+
+Result:
+
+| case | detections | mean p95 ms | emit p95 ms |
+|---|---:|---:|---:|
+| `current` | 1362 | 1.9497 | 1.1428 |
+| `iso_mixed12` | 1362 | 2.1312 | 1.1909 |
+| `iso_mixed16` | 1361 | 2.2044 | 1.2589 |
+| `iso_mixed12_s2` | 1362 | 2.1535 | 1.2460 |
+
+Conclusion: rejected. This does not identify the noise that matters. It either adds overhead while preserving detections or drops a real detection.
+
+### Rejected follow-up: direct cell keep gate
+
+Retested the direct `cell_keep` gate with lean cell keep enabled.
+
+Run:
+
+`metrics/cm5-fastedge-runs/20260625T142833Z_17ce868f7e47_111e4efb1e2c_53eb2579b768`
+
+Result:
+
+| case | detections | mean p95 ms |
+|---|---:|---:|
+| `current` | 1362 | 2.2644 |
+| `gate64_h1` | 1362 | 2.4344 |
+| `gate256_h1` | 1362 | 2.4640 |
+| `gate700_h1` | 1362 | 2.4918 |
+
+Conclusion: rejected. The keep-cell map preserves detections here, but the gate overhead is larger than any row-run savings.
+
+### Rejected follow-up: vertical run-support filtering
+
+Tried filtering short row-runs by support in neighboring rows before labeling/candidate work.
+
+Run:
+
+`metrics/cm5-fastedge-runs/20260625T143016Z_17ce868f7e47_111e4efb1e2c_53eb2579b768`
+
+Result:
+
+| case | detections | mismatch | mean p95 ms |
+|---|---:|---|---:|
+| `current` | 1362 | exact | 1.9904 |
+| `support_default` | 1358 | missing 6, extra 3 | 1.9662 |
+| `support_both` | 1356 | missing 13, extra 6 | 2.1652 |
+| `support_loose` | 1359 | missing 4, extra 2 | 2.1152 |
+
+Conclusion: rejected. It reduces some downstream work but corrupts the detection set, so short-run vertical support is not a safe pruning rule as currently formulated.
+
 ## 2026-06-17 SIMD / Split / Decode Speed Pass: No Stable Landed Win
 
 Target device: CM5 only, 2 Rayon threads.
@@ -4110,3 +5095,1785 @@ Rejected linear variant dedup:
   - linear-seen mean p95 `1.7572 ms`
   - decode p95 also worsened (`0.3597 ms` -> `0.3727 ms`)
 - Result: removed. HashSet overhead is not the limiting factor for this path.
+
+## 2026-06-25 Structural Row/Run Probes
+
+Fresh CM5 diagnostic instrumentation:
+
+- Added work-stat counters for `trace_same_candidate_rows`, `trace_same_hit_rows`, and `trace_same_hit_runs`.
+- Verification run:
+  `metrics/cm5-fastedge-runs/20260625T163246Z_17ce868f7e47_c8c738f8b109_12ed5cc9b673`.
+- Fresh binary SHA:
+  `12ed5cc9b673c716554256c8d40e59f51f00aae2d82ddfab07367790cbc7a461`.
+- Exact `1362` detections across three repeats.
+- Current p95 range: `1.823-2.255 ms`.
+- Current p95 work shape:
+  - `cc_run_count` p95 `9618.8`
+  - `trace_touched_root_count` p95 `576.4`
+  - `trace_candidate_root_count` p95 `39.0`
+  - `trace_roi_count` p95 `83.1`
+
+Rejected/diagnostic A/Bs:
+
+- Early lean bounds:
+  `metrics/cm5-fastedge-runs/20260625T162310Z_17ce868f7e47_a14d3c13d392_3c0957021346`.
+  - `FASTEDGE_DIRECT_LEAN_BOUNDS=1` fell to `72` detections.
+  - `FASTEDGE_DIRECT_LEAN_BOUNDS=1 FASTEDGE_DIRECT_LEAN_BOUNDS_ROOTS=1` recovered to `1360`,
+    but p95 rose to roughly `5.4-5.7 ms`.
+  - Result: not usable. Bounds alone do not preserve the current geometry path.
+- Streaming vertical-support run filter:
+  `metrics/cm5-fastedge-runs/20260625T162531Z_17ce868f7e47_a14d3c13d392_3c0957021346`.
+  - Dropped hundreds of runs and many touched roots, but lost `3-4` detections and did not improve p95.
+  - Result: not usable as a generic noise cull.
+- Row grouping / grouped NEON read toggles:
+  `metrics/cm5-fastedge-runs/20260625T162639Z_17ce868f7e47_a14d3c13d392_3c0957021346`.
+  - Exact `1362`, but p95 was neutral/noisier.
+  - Result: row threshold reads are not the dominant remaining cost.
+- Identical-row reuse:
+  `metrics/cm5-fastedge-runs/20260625T163307Z_17ce868f7e47_c8c738f8b109_12ed5cc9b673`.
+  - Exact `1362`, but slower/noisier.
+  - With the flag on, p95 same-hit runs were only `635.85` out of `9618.8` p95 runs.
+  - Result: vertical-span compression is real but too small alone for a major speedup.
+
+Current interpretation:
+
+- The detector is not losing time to a simple full-row scan. The row emitter already uses active cells and NEON bitmasks.
+- The expensive shape is broad row-run/root publication: thousands of row runs and hundreds of roots are built so that
+  a few dozen candidate roots can generate quads.
+- The next serious architectural path is candidate-first component evidence: either build tag-shaped candidate roots
+  during row labeling, or build a compact component representation that never publishes non-candidate/noise roots into
+  the full geometry path.
+
+## 2026-06-25 Alternative Architecture Probes
+
+Direct geometry-only sidecar proof:
+
+- Env: `FASTEDGE_DIRECT_GEOM_ONLY=1`.
+- Run after boundary-extrema guard fix:
+  `metrics/cm5-fastedge-runs/20260625T192455Z_17ce868f7e47_b67fd4be2549_47b5e1e2176f`.
+- Quality: `1361` detections, `missing=2`, `extra=1`.
+- Timing: p95 `3.409-3.688 ms` versus current `1.843-2.094 ms`.
+- Diagnosis:
+  - It bypasses materialized `cc_runs`, but creates far too much provisional label/root work.
+  - `emit_trace_cc_runs` p95 worsened to `2.56-2.64 ms` and `trace_publish` p95 to about `1.68 ms`.
+  - This proves that "skip cc_runs" is not enough; the replacement must preserve compact component identity while
+    streaming, not create a label-shaped workload per row-run/span.
+
+ROI-first existing frontend probe:
+
+- Env cases:
+  - `FASTEDGE_LIVE_COMPONENT_FRONTEND=0 FASTEDGE_LIVE_ROI_FRONTEND=fastedge-cell-component FASTEDGE_DIRECT_EMIT_FRONTEND_ROIS=1`
+  - `FASTEDGE_LIVE_COMPONENT_FRONTEND=0 FASTEDGE_LIVE_ROI_FRONTEND=fastedge-cell FASTEDGE_DIRECT_EMIT_FRONTEND_ROIS=1`
+- Run:
+  `metrics/cm5-fastedge-runs/20260625T192748Z_17ce868f7e47_b67fd4be2549_47b5e1e2176f`.
+- Result:
+  - `fastedge-cell-component`: `1353` detections, p95 `1.976-2.176 ms`.
+  - `fastedge-cell`: exact `1362`, p95 `2.088-2.418 ms`.
+- Diagnosis:
+  - The existing ROI-first path does not shrink the hard-frame row-run stream.
+  - Current p95 `cc_run_count` was `9618.8`; ROI-first p95 stayed `9618.8`.
+  - It changes slicing/fragmentation and adds ROI frontend cost, so it cannot be the path forward without a stronger
+    pre-exact-run filter.
+
+Cell-gate / mostly-empty cull probe:
+
+- Existing slow gate run:
+  `metrics/cm5-fastedge-runs/20260625T192959Z_17ce868f7e47_b67fd4be2549_47b5e1e2176f`.
+- Follow-up patched proof allowed the gate to reach the four-band publisher; patch was removed after failing:
+  `metrics/cm5-fastedge-runs/20260625T193517Z_17ce868f7e47_713ec409b4c1_f162fc12390a`.
+- Result:
+  - Detection count fell to `1360`.
+  - p95 stayed bad at roughly `4.4-5.5 ms`.
+  - Run count reduction was modest: p95 `cc_run_count` about `9618.8 -> 8946-8952`.
+  - `trace_publish` p95 worsened from roughly `0.68-0.85 ms` to `2.78-3.16 ms`.
+- Diagnosis:
+  - The current keep-cell gate is the wrong abstraction. It spends too much to build/apply a keep map, and the keep map
+    is not selective enough on hard frames.
+  - A useful sparse path must either avoid exact row-run publication for rejected components entirely or compute
+    tag-shaped component evidence online during the normal row labeling pass.
+
+Current architectural conclusion:
+
+- The current detector is still mostly the same row-run/component architecture, and the evidence says that is the wall.
+- The best next direction is not more env sweeps. It is a new fused candidate-first path:
+  - stream row-runs once,
+  - maintain compact root bounds/density/hull-extrema evidence online,
+  - promote only roots with tag-like geometry/support into quad/corner/decode work,
+  - avoid publishing or rereading full non-candidate/noise roots.
+- A secondary path worth exploring is a truly sparse active-cell component path, but only if it proves a large hard-frame
+  run-count reduction before exact row emission. Existing ROI/cell-gate hooks did not achieve that.
+
+Follow-up direct-geometry probes:
+
+- Reusable-label direct geom-only path:
+  `metrics/cm5-fastedge-runs/20260625T194124Z_17ce868f7e47_23a2fa3f4f23_562362fc4e50`.
+  - Improved the original direct sidecar from roughly `3.4-3.7 ms` p95 to roughly `2.7 ms` p95.
+  - Still lost detections (`1361`, `missing=2 extra=1`) and remained slower than current.
+- Gap sweep:
+  `metrics/cm5-fastedge-runs/20260625T194340Z_17ce868f7e47_627d4de818e2_f21cd0793b5a`.
+  - `geomonly_gap1`: `1363`, `missing=0 extra=1`, p95 `2.56-2.74 ms`.
+  - `geomonly_gap2`: `1362`, `missing=1 extra=1`, p95 `2.53-2.73 ms`.
+  - Current in the same run: exact `1362`, p95 `1.78-1.93 ms`.
+  - Even when run/label counts were comparable to current, direct geom-only paid more in `trace_publish` and
+    `trace_relabel`.
+- Two-band direct geom-only prototype:
+  `metrics/cm5-fastedge-runs/20260625T195441Z_17ce868f7e47_df4a0800d2f4_95b6354f8106`.
+  - Env: `FASTEDGE_DIRECT_GEOM_ONLY=1 FASTEDGE_DIRECT_GEOM_ONLY_TWO_BAND=1`.
+  - Current: exact `1362`, p95 `1.748-2.164 ms`.
+  - Serial geom-only: `1358`, p95 `2.536-2.637 ms`.
+  - Two-band geom-only: `1358`, p95 `2.469-2.614 ms`.
+  - `trace_publish` stayed essentially in the same class as serial (`~1.17-1.19 ms` p95), and
+    `trace_relabel` stayed around `0.37-0.40 ms` p95.
+  - Result: rejected as a speed/quality direction. Parallelizing this sidecar does not fix the core problem because
+    the representation still carries too many noise/root spans into the same old memory-heavy geometry surface.
+
+Sparse active-chunk front-end proposal:
+
+- New representation to prototype outside the default path:
+  - scan active 16-pixel chunks with NEON compare/max culling,
+  - label chunk components first,
+  - reject only provably non-tag-like chunk components,
+  - emit exact row evidence only inside kept chunk components plus a conservative halo,
+  - populate the current downstream prebuilt geometry contract from kept exact evidence.
+- This is materially different from the existing detector because exact `ComponentRunRecord` rows stop being the first
+  durable artifact. The first durable artifact becomes a small active-chunk component graph.
+- Expected win condition:
+  - hard frames must show a large reduction before exact row-run publication,
+  - no loss of non-boundary detections,
+  - CM5 p95 improves because row-run vectors, root arrays, split joins, and relabel scans shrink before downstream
+    quad/corner/decode work.
+- Main risk:
+  - if chunk components over-merge noise with tags, the halo recreates the broad keep-map failure.
+  - therefore the first version needs diagnostic sheets and component stats, not just p95.
+
+Sparse active-chunk oracle result:
+
+- Added diagnostic-only chunk component stats to `eidos_detect_image --sparse-gate-report`:
+  - `chunk_component_stats.csv`
+  - `chunk_component_summary.csv`
+- CM5 artifact:
+  `metrics/cm5-fastedge-runs/20260625T200151Z_17ce868f7e47_7a773efcf535_eef90cfd8bd7`.
+- This diagnostic compresses the current exact foreground row-runs into occupied chunk cells, labels 8-connected
+  chunk components, and computes an oracle keep/reject split from current detections. It is not a detector path.
+
+Summary:
+
+| profile | bbox oracle coverage | active area avg | oracle kept area avg | oracle rejected active area avg | components avg | rejected components avg | diagnostic p95 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| `current_runs_8x8` | `9992/10000` | `3739/10000` | `2909/10000` | `829/10000` | `49` | `34` | `0.712 ms` |
+| `current_runs_16x8` | `10000/10000` | `4308/10000` | `3454/10000` | `852/10000` | `29` | `19` | `0.432 ms` |
+| `current_runs_16x16` | `10000/10000` | `4920/10000` | `4022/10000` | `897/10000` | `19` | `11` | `0.296 ms` |
+| `current_runs_32x8` | `10000/10000` | `5292/10000` | `4644/10000` | `647/10000` | `15` | `10` | `0.279 ms` |
+
+Interpretation:
+
+- Chunk components do compress root/component count heavily, but the ideal oracle only rejects about `6.5-9.0%` of
+  frame area from already-active exact-mask chunks on average.
+- Several worst frames have nearly no oracle-rejectable active area, which means a sparse component gate cannot be the
+  main p95 solution on this corpus.
+- The dacha-style "mostly black frame" premise does not apply strongly after the current mask: the exact active mask is
+  still broad (`~37-53%` average chunk area depending on chunk size), and tag/noise components often merge into the same
+  large regions.
+- Result: do not promote a chunk-component front-end as the primary speed path yet. It is useful as a diagnostic and may
+  help secondary root gating, but the next serious speed path should attack the exact path's data layout and repeated
+  row-run/root scans directly.
+
+Next architectural direction from this evidence:
+
+1. Keep the current exact active-cell thresholding/mask quality.
+2. Replace the durable row-run representation or parts of it with a packed/SoA form so hard frames do not move thousands
+   of 12-byte `ComponentRunRecord`s plus parallel root/bounds arrays through several passes.
+3. Build candidate-root geometry during labeling so later stages consume a small candidate-root list, not full active
+   root/run surfaces.
+4. Treat sparse/chunk components as an optional oracle/diagnostic for root gating, not the primary detector front-end.
+
+## 2026-06-25 Emitter / Representation Probes After Architecture Recheck
+
+Target device: CM5 only, rebuilt aarch64/neon binaries, 2 Rayon threads.
+
+### Compact root-scan span representation
+
+Code change:
+
+- Changed `TraceComponentRunRootScanSpan` storage from `usize, usize, usize, usize, bool` to
+  `u32, u16, u16, u16, bool` with accessor methods.
+- This preserves the existing detector architecture but reduces one replay buffer's per-entry footprint.
+
+Fresh CM5 run:
+
+`metrics/cm5-fastedge-runs/20260625T201024Z_17ce868f7e47_8451ff4626db_755280a8bc33`
+
+- `current_r01/r02/r03`: exact `1362`, no baseline or detection-set mismatches.
+- p95 range: `2.081-2.169 ms`.
+- `emit_trace_cc_runs` p95 range: `1.217-1.250 ms`.
+- `trace_publish` p95 range: `0.728-0.955 ms`.
+- `trace_relabel` p95 range: `0.178-0.180 ms`.
+
+Decision:
+
+- Functionally safe, but not a timing-class change. The wall is not just this span buffer width.
+
+### Trace-run popcount skip cleanup
+
+Code trial:
+
+- Added local `ThresholdActiveCellRowRunEmitConfig::skip_pixel_count`.
+- Added env-gated `FASTEDGE_DIRECT_SKIP_TRACE_RUN_MASK_PIXEL_COUNTS=1` so trace row-run emission can skip redundant
+  per-run pixel counts without zeroing initial cached mask-pixel telemetry.
+
+Fresh CM5 run:
+
+`metrics/cm5-fastedge-runs/20260625T201625Z_17ce868f7e47_43de64b61541_98df9aff9636`
+
+- All cases exact `1362`, no baseline or detection-set mismatches.
+- Mask telemetry stayed valid under `FASTEDGE_DIRECT_SKIP_TRACE_RUN_MASK_PIXEL_COUNTS=1`.
+- Current p95 range: `1.843-2.057 ms`.
+- Trace-skip p95 range: `1.942-2.167 ms`.
+- One representative repeat moved `emit_trace_cc_runs` from `1.117 ms` p95 to `0.921 ms` p95, but total p95 did not
+  reliably improve.
+
+Decision:
+
+- Rejected as a default for now. It is exact, but the total detector p95 is too noisy/neutral to justify promoting.
+
+### Fill short internal bit gaps before run scan
+
+Code trial:
+
+- Added env-gated `FASTEDGE_DIRECT_FILL_RUN_GAPS=1`.
+- Before scanning threshold bits into runs, fills zero gaps up to `merge_gap` inside the local bitmask. This is
+  output-equivalent in principle because the existing pending-run merge already merges those spans.
+
+Fresh CM5 run:
+
+`metrics/cm5-fastedge-runs/20260625T201918Z_17ce868f7e47_7a8b40c74d83_faf471c93f31`
+
+- All cases exact `1362`.
+- Current p95 range: `1.954-2.084 ms`.
+- Fill-gaps p95 range: `2.102-2.234 ms`.
+- Fill-gaps plus trace-popcount skip p95 range: `2.223-2.668 ms`.
+
+Decision:
+
+- Rejected. The extra bit-gap scan costs more than the pending merge it replaces.
+
+### Single 8-pixel active-cell bitmask path
+
+Code trial:
+
+- Added env-gated `FASTEDGE_DIRECT_SINGLE8_BITMASK=1`.
+- For an 8-wide partial active cell, bypasses generic scalar `RowThresholdRunMarker` and emits an 8-bit mask through the
+  existing bitmask run pusher.
+
+Fresh CM5 run:
+
+`metrics/cm5-fastedge-runs/20260625T202142Z_17ce868f7e47_57c033b9dd5e_ea751bd6c8c7`
+
+- All cases exact `1362`.
+- Current p95 range: `1.861-2.174 ms`.
+- Single8 p95 range: `2.094-2.225 ms`.
+- Single8 plus trace-popcount skip p95 range: `1.766-2.204 ms`.
+
+Decision:
+
+- Rejected/noisy. The simple single8 path does not reliably beat the scalar marker path on CM5.
+
+### Updated conclusion
+
+- The emitter micro-optimizations did not produce a reliable timing-class improvement.
+- Current hard-frame p95 still has roughly `9.6k` row-runs but only roughly `39` candidate roots. The detector is still
+  paying to publish and relabel broad active/noise structure that most downstream stages do not use.
+- The next credible architecture is a candidate-retained streaming publisher:
+  - keep current active-cell thresholding and row labeling,
+  - track full component bounds/pixels while streaming,
+  - retain temporary per-root run chains only until the component can be classified,
+  - publish durable runs/hull spans only for roots that pass the same candidate gates,
+  - defer split-band boundary roots until after band merge.
+- This is higher risk than another env sweep, but it is the first path found in this round that actually attacks the
+  `emit_trace_cc_runs` / `trace_publish` wall instead of reshuffling cost around it.
+
+### Candidate-retained run-surface contract probe
+
+Code trial:
+
+- Added env-gated late compaction in `live_detector_impl.rs`.
+- `FASTEDGE_COMPACT_CC_RUNS_TO_PREPARED_CANDIDATES=1` filters `scratch.cc_runs` to prepared candidate roots.
+- `FASTEDGE_COMPACT_CC_RUNS_TO_TRACE_TOUCHED_ROOTS=1` filters `scratch.cc_runs` to ROI-touched roots.
+- `FASTEDGE_COMPACT_CC_RUNS_INVALIDATE_GEOM=1` forces downstream geometry to rebuild from the compacted run surface.
+
+Fresh CM5 runs:
+
+- `metrics/cm5-fastedge-runs/20260625T202827Z_17ce868f7e47_fcab0d480126_97efe9a49e6e`
+- `metrics/cm5-fastedge-runs/20260625T203038Z_17ce868f7e47_ddce82e7d21e_743fb5f63451`
+
+Results:
+
+- Current rebuilt detector remains exact at `1362` detections with p95 around `1.84-1.99 ms` in these repeats.
+- Prepared-candidate compaction while keeping prebuilt geometry remains exact at `1362`, but is neutral/slower because
+  it filters after the expensive publish/relabel work already happened.
+- Prepared-candidate compaction plus forced geometry rebuild drops to `1318` detections. This proves the prepared
+  candidate set is too narrow to be the only durable run surface.
+- ROI-touched-root compaction plus forced geometry rebuild remains exact at `1362`, but is slower:
+  - `touched_rebuild_r01` p95 `2.084 ms`
+  - `touched_rebuild_r02` p95 `2.503 ms`
+  - `roi_quads` p95 increases from roughly `0.23 ms` to roughly `0.48 ms`
+  - `append_hull_dp_quads` p95 increases from roughly `0.16-0.17 ms` to roughly `0.33-0.34 ms`
+
+Decision:
+
+- Late compaction is rejected as a speed optimization.
+- It is useful evidence for architecture:
+  - candidate-only rebuild is not correct,
+  - ROI-touched-root rebuild is correct,
+  - therefore a new publisher should retain the ROI-touched correctness envelope while emitting/prebuilding only the
+    geometry that later stages actually need.
+- The target is not "filter `cc_runs` later"; the target is to avoid broad `cc_runs` publication in
+  `emit_trace_cc_runs` and publish candidate/touched-root geometry directly.
+
+### Geometry sidecar can outlive broad `cc_runs`
+
+Code trial:
+
+- Added env-gated `FASTEDGE_CLEAR_CC_RUNS_AFTER_PREBUILT_GEOM=1`.
+- After `prepare_trace_rois_from_current_components`, if `trace_current_geom_ready` and
+  `trace_current_extrema_ready` are true, the probe clears `scratch.cc_runs` and `scratch.cc_row_offsets` while leaving
+  the full-root geometry/extrema sidecar alive.
+
+Fresh CM5 run:
+
+`metrics/cm5-fastedge-runs/20260625T203556Z_17ce868f7e47_65ad200d496b_587f6b7bfa17`
+
+Results:
+
+- Current: exact `1362`; p95 repeats `2.226`, `1.929`, `2.298 ms`.
+- Clear-after-geom: exact `1362`; p95 repeats `1.769`, `1.959`, `1.996 ms`.
+- `FASTEDGE_DIRECT_GEOM_ONLY_TWO_BAND=1`: exact `1362`; p95 repeats `2.073`, `1.793`, `2.146 ms`.
+- Two-band plus clear-after-geom: exact `1362`; p95 repeats `2.062`, `2.043`, `2.304 ms`.
+
+Decision:
+
+- Clearing broad runs after prebuilt geometry is functionally valid for the current detector path.
+- It is not enough by itself because it happens after producer cost. It should be treated as a contract proof and a
+  potential default cleanup only after more repeats, not as the final speed path.
+- The producer still needs the real rewrite: build full-root geometry/extrema as the authoritative sidecar and avoid
+  keeping/publishing broad durable `cc_runs` except for debug or explicitly requested materialization.
+
+### Two-band geom-only span sidecar
+
+Code trial:
+
+- Added env-gated `FASTEDGE_DIRECT_GEOM_ONLY_TWO_BAND_SPAN_SIDECAR=1`.
+- In the two-band geom-only producer, each band now can append `TraceComponentRunRootScanSpan` records while row-labeling
+  instead of rebuilding the span list by rescanning merged `cc_runs` later.
+- The bottom band spans are offset by the top label count before the two-band join roots are resolved.
+
+Fresh CM5 run:
+
+`metrics/cm5-fastedge-runs/20260625T203922Z_17ce868f7e47_793757af9298_bc0edbe1af54`
+
+Results:
+
+- Current: exact `1362`; p95 repeats `2.028`, `1.781`, `1.799 ms`.
+- Two-band geom-only: exact `1362`; p95 repeats `2.122`, `1.946`, `2.334 ms`.
+- Two-band span sidecar: exact `1362`; p95 repeats `2.117`, `1.746`, `1.941 ms`.
+- Two-band span sidecar plus clear-after-geom: exact `1362`; p95 repeats `1.832`, `2.250`, `2.099 ms`.
+
+Decision:
+
+- Functionally valid: sidecar spans generated during row labeling preserve all detections.
+- Not promoted for speed yet. It is mixed/noisy and does not remove the expensive producer work because the split join
+  still needs broad band run vectors.
+- This is still a useful stepping stone: the next cut is to make the join update/consume sidecar geometry directly and
+  keep `ComponentRunRecord` vectors as temporary join workspaces rather than the detector's durable output surface.
+
+### Boundary-only two-band run retention
+
+Code trial:
+
+- Added env-gated `FASTEDGE_DIRECT_GEOM_ONLY_TWO_BAND_BOUNDARY_RUNS_ONLY=1`.
+- Requires `FASTEDGE_DIRECT_GEOM_ONLY_TWO_BAND_SPAN_SIDECAR=1`.
+- The two-band geom-only producer now can:
+  - emit full root-scan spans during row labeling,
+  - keep only the top band's final row and bottom band's first row as `ComponentRunRecord`s,
+  - merge the two label sets with a local split-boundary merge instead of appending the full bottom run vector,
+  - optionally clear retained boundary runs afterward with `FASTEDGE_CLEAR_CC_RUNS_AFTER_PREBUILT_GEOM=1`.
+- Also moved trace profile capture in `live_detector_impl.rs` to immediately after `emit_trace_cc_runs`; the old capture
+  point was before the producer ran, which made those profile fields stale.
+
+Fresh CM5 run:
+
+`metrics/cm5-fastedge-runs/20260625T204354Z_17ce868f7e47_dccf680ac3b9_1b9b998e2990`
+
+Results:
+
+- Current: exact `1362`; p95 repeats `1.922`, `1.894`, `2.195 ms`.
+- Two-band span sidecar: exact `1362`; p95 repeats `1.908`, `1.961`, `1.867 ms`.
+- Boundary-only retained runs: exact `1362`; p95 repeats `1.895`, `1.923`, `2.101 ms`.
+- Boundary-only plus clear-after-geom: exact `1362`; p95 repeats `1.918`, `1.787`, `1.834 ms`.
+
+Follow-up CM5 run after fixing trace-profile capture:
+
+`metrics/cm5-fastedge-runs/20260625T204843Z_17ce868f7e47_db6d1bf85561_de5a5fb58c47`
+
+- Current: exact `1362`; p95 repeats `2.054`, `1.918 ms`.
+- Boundary profile path: exact `1362`; p95 repeats `1.975`, `1.986 ms`.
+
+Decision:
+
+- Functionally valid: broad durable run retention can be reduced to boundary rows without losing detections.
+- Not a timing-class improvement. This proves the full post-join run vector is not the dominant wall.
+- The remaining producer wall is upstream row work: selecting active cells, emitting row runs, online labeling, and
+  emitting sidecar spans for every active row. The next real architecture cut needs to fuse row emission and online
+  labeling so `ComponentRunSpan`/`ComponentRunRecord` intermediate vectors are not rebuilt row-by-row.
+
+### Active-cell component replacement probe
+
+Code trial:
+
+- Tested direct active-cell component geometry candidates with:
+  - `FASTEDGE_EXPERIMENT_GRID_BOX_PREDECODE_ONLY=1`
+  - `FASTEDGE_EXPERIMENT_ACTIVE_CELL_COMPONENT_QUADS=1`
+- Briefly probed two local variants and removed them after they failed:
+  - component bbox/extrema fan candidates,
+  - boundary-line candidates fit from active-cell component runs.
+
+Local full-suite result:
+
+- Current control: `1362` detections.
+- Direct active-cell component boxes/extrema: `304` detections.
+- Variant fan: `357` detections and much higher decode pressure.
+- Boundary-line fit: `308` detections.
+
+Decision:
+
+- Rejected as a replacement architecture in this form.
+- Active-cell components are too coarse and too lossy to supply AprilTag quads directly. They can still be diagnostic
+  input for gating, but they cannot replace exact row-run/geometry evidence without a second precision stage.
+
+### Online hull sidecar architecture probe
+
+Code trial:
+
+- Added env-gated `FASTEDGE_DIRECT_GEOM_ONLY_TWO_BAND_ONLINE_HULL=1`.
+- The probe updates boundary extrema slots and hull row-span chains during two-band row labeling instead of scanning the
+  emitted root-scan span sidecar afterward.
+- It is only active with:
+  - `FASTEDGE_DIRECT_GEOM_ONLY=1`
+  - `FASTEDGE_DIRECT_GEOM_ONLY_TWO_BAND=1`
+  - `FASTEDGE_DIRECT_GEOM_ONLY_TWO_BAND_SPAN_SIDECAR=1`
+  - `FASTEDGE_DIRECT_GEOM_ONLY_TWO_BAND_BOUNDARY_RUNS_ONLY=1`
+
+Local full-suite result:
+
+- Baseline current control: `1362` detections.
+- Online hull prototype: `1358` detections.
+- Lost/shifted detections cluster in `j1`, `cap011`, `cap021`, `g5-cap008`, and `m7`.
+- Local timing also worsened: `emit_trace_cc_runs` roughly doubled because the probe added per-run hull/extrema work
+  inside the hot row-label loop instead of replacing row-run publication.
+
+Decision:
+
+- Rejected in this implementation.
+- The idea is still useful only if it removes a later pass or durable row-run publication. This version duplicated work:
+  it kept the same row-run/label producer and added online geometry side effects.
+- The correctness miss is consistent with unsafe chain stitching after component unions. A future version needs to use
+  the existing reset/merge hull-chain semantics or produce root-owned geometry directly, not concatenate label chains by
+  hand.
+
+### Guarded edge-refine quality probe
+
+Code change:
+
+- Added opt-in `EIDOS_DETECTION_EDGE_REFINE_GRID_GUARD=1`.
+- When `EIDOS_DETECTION_EDGE_REFINE=1` proposes an edge-refined quad, the guard scores the original and refined quads
+  against the decoded AprilTag bit grid using the existing grid evidence score.
+- The refined corners are accepted only if the grid score improves by
+  `EIDOS_DETECTION_EDGE_REFINE_GRID_GUARD_MIN_GAIN` (default `0.5`).
+- Original-grid scoring is deferred until after a candidate actually changes, so unchanged detections do not pay the
+  guard cost.
+
+Local full-suite screen:
+
+- Base: `1362` detections.
+- Unguarded edge refine: `1362` detections, `770` changed CSV rows vs base.
+- Guarded edge refine, min gain `0.5`: `1362` detections, `240` changed rows vs base.
+- Guarded edge refine, min gain `2`: `1362` detections, `100` changed rows vs base.
+- Guarded edge refine plus local-corner search: `1362` detections, but local timing was much worse and is not a speed
+  candidate.
+
+Fresh CM5 run:
+
+`metrics/cm5-fastedge-runs/20260625T231456Z_17ce868f7e47_ad3909e53318_4a771f8a67d0`
+
+- Built fresh aarch64 release binary:
+  - features `csv,neon,rayon`
+  - `RUSTFLAGS=-C target-cpu=cortex-a76`
+  - binary sha256 `4a771f8a67d07346769e091f7922c906178611a2e7608a31362ca4a7fcdb8130`
+  - two Rayon threads
+- `current_r01/r02`: exact `1362`, p95 `2.217`, `2.259 ms`.
+- `edge_guard2_r01/r02` with
+  `EIDOS_DETECTION_EDGE_REFINE=1 EIDOS_DETECTION_EDGE_REFINE_GRID_GUARD=1 EIDOS_DETECTION_EDGE_REFINE_GRID_GUARD_MIN_GAIN=2`:
+  exact `1362`, p95 `2.016`, `2.722 ms`.
+- Detection set stayed identical. Full detection rows changed by `50` detections (`50` old rows replaced by `50` new
+  corner rows) in each guarded repeat.
+- Postprocess p95 rose from `0.033 ms` to `0.262-0.284 ms`; decode/post aggregate p95 rose from about `0.28 ms` to
+  `0.47-0.53 ms`.
+- Visual sheet for review:
+  `metrics/cm5-fastedge-runs/20260625T231456Z_17ce868f7e47_ad3909e53318_4a771f8a67d0/current_vs_edge_guard2_r01_sheet.png`
+
+Decision:
+
+- Keep as a quality candidate for visual review; do not promote as a speed default.
+- This does not recover missing tags. It is a safer corner-quality filter: it lets edge refinement move corners only
+  when the decoded marker's own grid evidence agrees.
+
+### Architecture direction after deeper subagent review
+
+Two non-current paths remain worth real implementation work:
+
+- Fused exact row-run label + geometry publisher:
+  - current exact thresholding and online row labeling stay,
+  - durable `cc_runs`/`cc_row_offsets` stop being the main detector artifact,
+  - bounds, pixels, touched roots, boundary extrema, and hull row spans are produced during labeling,
+  - downstream sees `trace_current_geom_ready` / `trace_current_extrema_ready`,
+  - `cc_runs` materialization remains only for debug or fallback consumers that explicitly need it.
+- Active-cell boundary/edgelet quad source:
+  - do not collapse active-cell components to bbox/extrema,
+  - keep component-local boundary cells and marching-squares/edgelet support,
+  - refine boundary edgelets from luma/cutoff only near component boundaries,
+  - fit four sides from edgelets and use pregate before full decode.
+
+Decision:
+
+- The fused publisher is the most direct way to reduce the current p95 while preserving exact detection behavior, but it
+  is invasive because union/root merges must preserve hull-chain semantics.
+- The boundary/edgelet source is the more radical replacement path. It will not be judged by immediate full-count parity
+  at first; the right early metrics are candidate support, pregate pass count, and oracle overlap with known detections.
+
+### Bits-only emitter cleanup and lean pregroup check
+
+Code change:
+
+- Added CM5 NEON bits-only readers for hot row-threshold emitters:
+  - `RowThresholdBitmask16Reader::read_bits`
+  - `RowThresholdBitmaskWideReader::read_same_cutoff_bits_u64`
+- Switched the hot emitter paths to use those readers where the caller only needs threshold bits.
+- This removes redundant bit-count work in the reader; pixel counts are still produced by the run pusher unless the
+  existing skip-count env is explicitly enabled.
+
+Fresh CM5 runs:
+
+- Bits-only current path:
+  `metrics/cm5-fastedge-runs/20260625T220501Z_17ce868f7e47_a726836ccef4_e7f5a18b6d34`
+  - All three repeats exact `1362`.
+  - p95 repeats: `1.825`, `1.806`, `1.848 ms`.
+  - `emit_trace_cc_runs` p95 repeats: `1.173`, `1.009`, `1.114 ms`.
+  - `trace_publish` p95 repeats: `0.735`, `0.705`, `0.834 ms`.
+- Lean pregroup / skip-count comparison:
+  `metrics/cm5-fastedge-runs/20260625T220703Z_17ce868f7e47_a726836ccef4_e7f5a18b6d34`
+  - All cases exact `1362`.
+  - Current p95 repeats: `2.006`, `1.910 ms`.
+  - `FASTEDGE_DIRECT_LEAN_PREGROUP=1` p95 repeats: `2.213`, `1.764 ms`.
+  - `FASTEDGE_DIRECT_LEAN_PREGROUP=1 FASTEDGE_DIRECT_SKIP_RUN_MASK_PIXEL_COUNTS=1` p95 repeats:
+    `2.289`, `1.861 ms`.
+
+Work-shape evidence from the same CM5 run:
+
+- `direct_active_cells` p95: `2072.6`
+- `cc_run_count` p95: `9618.8`, max `14276`
+- `cc_label_count` p95: `741.1`, max `1789`
+- `trace_candidate_root_count` p95: `39.0`, max `53`
+- `trace_touched_root_count` p95: `576.4`, max `1419`
+
+Decision:
+
+- Keep the bits-only reader cleanup if it stays functionally clean; it is a low-risk code-level cleanup but not a
+  breakthrough.
+- Do not promote lean pregroup or skip-count defaults from this run. They are exact, but the timing is noisy and not a
+  reliable improvement.
+- The important evidence is architectural: hard frames still pay to emit and publish roughly `9.6k` row-runs and `741`
+  labels at p95 to produce only about `39` candidate roots. The next useful path must reduce the durable component
+  surface before publish, or compute candidate geometry while labeling so the broad row-run surface is no longer the
+  main output.
+
+### Active-cell full/partial shape diagnostic
+
+Code change:
+
+- Added `direct_full_active_cells` and `direct_partial_active_cells` to `LiveFastedgeTiming`.
+- Exported those fields through `detect_image` per-frame and work-stat CSVs.
+- This is diagnostic only; it should not alter detector behavior.
+
+Validation:
+
+- Local full-suite count stayed exact at `1362`.
+- `cargo fmt --check` and
+  `cargo check -p eidos-examples --bin eidos_detect_image --features csv,neon,rayon` pass.
+
+CM5 run:
+
+- `metrics/cm5-fastedge-runs/20260625T223148Z_17ce868f7e47_8aed860348cc_457d680fd676`
+- `--threads 2`, repeats `2`, current repo state.
+- Both repeats exact `1362`.
+- `detect_wall` p95:
+  - r01: `2.137 ms`
+  - r02: `1.983 ms`
+
+CM5 shape stats:
+
+- `direct_active_cells` avg `1049.3`, p95 `2072.6`, max `2543`.
+- `direct_full_active_cells` avg `91.1`, p95 `219.2`, max `230`.
+- `direct_partial_active_cells` avg `958.2`, p95 `1952.3`, max `2399`.
+- `cc_run_count` avg `5295.0`, p95 `9618.8`, max `14276`.
+- `trace_candidate_root_count` avg `23.9`, p95 `39.0`, max `53`.
+- `trace_roi_count` avg `37.2`, p95 `83.1`, max `103`.
+
+Decision:
+
+- A pure packed-rectangle/full-cell labeler is not enough. Full cells are only about `9%` of active cells on average;
+  partial cells dominate the work.
+- The next architecture trial should attack partial-cell row expansion:
+  - either direct interval-to-packed online labeling, avoiding `ComponentRunRecord`/row-offset materialization before
+    labeling,
+  - or component-local boundary extraction from active-cell occupancy, so geometry is produced without expanding the
+    whole row-run surface.
+- The current generic streaming label path already labels row-by-row, but still writes interval records into
+  `args.runs` and then labels those rows in place. The missing cut is direct packed append or direct geometry
+  extraction, not another env sweep.
+
+### Direct online append prototype rejection
+
+Prototype tried:
+
+- Added an opt-in `FASTEDGE_DIRECT_STREAM_ONLINE_APPEND=1` path inside
+  `ThresholdActiveCellBandEntryRunLabeler::build_label_streaming`.
+- The path emits row intervals to a per-row temporary buffer, appends them through
+  `ComponentRowRunOnlineBoundsAppendCleaner`, and writes labeled `ComponentRunRecord`s directly.
+- Also briefly tried the same idea on the slower sparse row-span route with
+  `FASTEDGE_DIRECT_ONLINE_LABEL_EXACT_RUNS=1`.
+
+Local current-path result:
+
+- Baseline: exact `1362`.
+- Prototype: exact `1362`.
+- Detection CSVs matched exactly.
+
+Why rejected:
+
+- Current-path local timing got worse:
+  - baseline `detect_wall` p95 `30.349 ms`, `emit_trace_cc_runs` p95 `5.096 ms`
+  - prototype `detect_wall` p95 `32.498 ms`, `emit_trace_cc_runs` p95 `6.842 ms`
+- Component label pressure got much worse:
+  - baseline `cc_label_count` avg `307.6`, p95-ish `735`
+  - prototype `cc_label_count` avg `5295.0`, p95-ish `9467`
+- The current in-place/window label path is not just overhead; it reuses/compresses labels aggressively. The direct
+  online append preserved detections but exploded label surface area, increasing join and relabel work.
+
+Decision:
+
+- Do not keep or promote this env path.
+- The next architectural attempt should preserve label reuse/compression while reducing run publication, or bypass
+  the component-run label surface entirely by producing candidate geometry from compressed component/boundary state.
+
+### Active-cell boundary quad replacement probe
+
+Prototype tried:
+
+- Added an opt-in active-cell boundary quad source:
+  - `FASTEDGE_EXPERIMENT_GRID_BOX_PREDECODE_ONLY=1`
+  - `FASTEDGE_EXPERIMENT_ACTIVE_CELL_BOUNDARY_QUADS=1`
+  - optional `FASTEDGE_EXPERIMENT_ACTIVE_CELL_BOUNDARY_INCLUDE_BBOX=1`
+- The path builds active-cell runs/components from the cached tile grids, marks occupied cells by root, extracts exposed
+  component-cell boundary points, fits a minimum-area rectangle, and decodes those quads directly.
+- This is a deliberate replacement probe: it bypasses the current full row-run trace/hull path instead of micro-tuning it.
+
+Local full-suite result:
+
+- Current control: `1362` detections.
+- Existing active-cell component bbox/extrema source: `304` detections.
+- Active-cell boundary min-rect source: `206` detections.
+- Boundary min-rect plus bbox candidates: `206` detections.
+- Predecode edge refine did not improve either source locally.
+
+Decision:
+
+- Rejected in this form.
+- The active-cell occupancy shape is too coarse/lossy to become the AprilTag quad source by itself. Adding bbox candidates
+  does not recover the lost detections, which means the failure is not just the rectangle representation.
+- The useful lesson is narrower: if we replace the current trace path, it needs boundary evidence at higher precision than
+  occupied cells. The next replacement attempt should use ordered edgelets or marching-squares-style boundary extraction
+  from luma/cutoff near active-cell boundaries, then fit sides from those edgelets before decode.
+
+### Ordered active-cell boundary DP probe
+
+Prototype tried:
+
+- Added `FASTEDGE_EXPERIMENT_ACTIVE_CELL_BOUNDARY_DP=1` behind the same active-cell boundary source.
+- Instead of fitting an unordered min-area rectangle to exposed component-cell edge points, this variant keeps directed
+  exposed cell edges, walks the largest ordered boundary chain, simplifies it with Douglas-Peucker, and decodes the
+  resulting quad.
+- Added `FASTEDGE_EXPERIMENT_ACTIVE_CELL_BOUNDARY_DP_FRACTION_X1000` to sweep the simplification fraction.
+
+Local full-suite result:
+
+- Current control: `1362` detections.
+- Active-cell boundary min-rect: `206`.
+- Ordered boundary DP sweep:
+  - fraction `5`: `111`
+  - fraction `10`: `111`
+  - fraction `20`: `206`
+  - fraction `30`: `297`
+  - fraction `40`: `310`
+  - fraction `60`: `313`
+  - fraction `80`: `315`
+  - fraction `100`: `314`
+  - fraction `140`: `240`
+- DP plus bbox at fraction `40`: `313`.
+- DP fraction `80` plus predecode side-offset edge refine: `315`.
+- DP fraction `80` plus edge refine plus pregate: `315`.
+
+Decision:
+
+- Rejected as a detector replacement in this form.
+- Preserving boundary order is real signal (`206 -> 315`), but it still recovers less than a quarter of the current
+  detections and does not improve with grayscale side-offset refinement. That means the seed geometry is not merely
+  slightly rough; it lacks the right side/corner evidence before refinement.
+- The next geometry replacement must sample luma/cutoff crossings near active-cell boundaries and fit side lines from
+  those edgelets. Cell-edge topology alone is too coarse.
+
+### Active-cell edgelet line-fit probe
+
+Prototype tried:
+
+- Added `FASTEDGE_EXPERIMENT_ACTIVE_CELL_EDGELET_QUADS=1` behind the active-cell boundary source.
+- Active-cell components still define the work scope, but geometry is fit from grayscale threshold crossings:
+  - compute per-cell cutoff from the same cached regular/shifted tile backgrounds used by active-cell selection,
+  - for each open side of each component cell, run a few perpendicular scans over `frame.gray`,
+  - collect first `gray <= cutoff` crossings into top/right/bottom/left side buckets,
+  - fit one PCA line per side,
+  - intersect the four fitted lines into an `ArucoQuad`.
+
+Local full-suite result:
+
+- Current control: `1362` detections.
+- Ordered boundary DP peak: `315`.
+- Edgelet line-fit only: `57`.
+- Edgelet line-fit plus bbox: `230`.
+
+Decision:
+
+- Rejected in this form.
+- The naive side-bucket edgelet implementation is worse than both DP and component bbox/extrema. It likely fails because
+  active-cell components merge or distort sides, so simple top/right/bottom/left buckets do not correspond to true marker
+  sides often enough.
+- This does not reject edgelets entirely, but it rejects this cheap implementation. A serious edgelet path would need
+  component-local contour ordering or RANSAC side assignment before fitting lines; simple side buckets are not enough.
+
+### Bottom workspace retention probe
+
+Prototype tried:
+
+- Added `FASTEDGE_DIRECT_CLEAR_BOTTOM_WORKSPACE_AFTER_JOIN=1`.
+- In the exact two-range direct row-run path, the bottom range is only join input. After
+  `TraceLabeledRowrunTwoRangeJoinCleaner` has merged it into the top/current surface, this probe clears retained
+  bottom/spill buffers before storing them back into `Scratch`.
+- The goal was to reduce repeated drain/reuse work without changing the authoritative current component outputs.
+
+Local full-suite result:
+
+- Current control: `1362` detections.
+- Clear-bottom workspace: `1362` detections.
+- Full detection rows matched exactly.
+- Local timing did not improve:
+  - current `detect_wall` p95 `29.950 ms`, `emit_trace_cc_runs` p95 `5.059 ms`
+  - clear-bottom `detect_wall` p95 `30.093 ms`, `emit_trace_cc_runs` p95 `5.045 ms`
+- Work stats are not equivalent because clearing the retained bottom active-cell vector changes diagnostic
+  `direct_active_cells` accounting, even though detector outputs match.
+
+Decision:
+
+- Do not promote as a speed path.
+- This is functionally safe under the probe, but it is at best a retention/diagnostic cleanup and does not attack the
+  producer wall. It is not worth a CM5 run unless we later need the workspace-retention contract.
+
+### Architecture Recheck: broad component producer is still the wall
+
+Question:
+
+- Are we really exploring different detector architectures, or only retuning the same broad
+  mask -> row-run -> relabel/geometry -> decode pipeline?
+
+Code read:
+
+- The current fast path still treats durable labeled row runs as the central artifact:
+  - `LiveFastedgeDetector::detect_luma_inner` calls
+    `emit_fastedge_mask_cc_runs_from_cached_grids_for_mode_scoped` before current-component trace ROIs can narrow work.
+  - `TraceLabeledRowrunTwoRangePublisher` emits top/bottom broad row-run streams.
+  - `TraceLabeledRowrunTwoRangeJoiner` appends bottom runs/parents, merges split-boundary labels, then compresses labels.
+  - `labeled_rowrun_bands.rs` still runs post-join relabel/geometry work to normalize run labels and build bounds,
+    extrema, hull spans, and root-run side data.
+  - `prepare_trace_rois_from_current_components` can produce current-component ROIs and `trace_candidate_roots`, but it
+    runs after the broad producer has already created and joined the component universe.
+- `ComponentRunOnlineBoundsLabeler` already updates bounds/pixels during online row labeling, but that alone is not
+  enough:
+  - run labels can become stale after later same-band unions,
+  - top/bottom split-boundary unions can merge roots after both halves are published,
+  - label compression only path-compresses `parent`; it does not remap all sidecar arrays,
+  - therefore a valid fused path needs union-aware sidecar merge and two-range join handling, not just `lean_bounds`.
+
+Fresh local correctness/work-shape run:
+
+- Command shape: current repo, local 78-image suite, no detector env overrides.
+- Output: exact current detection count, `1362`.
+- This timing is local/x86 signal only, not CM5 speed proof.
+
+Work-shape counters:
+
+| metric | local suite value |
+|---|---:|
+| avg `cc_run_count` | `5295.0` |
+| max `cc_run_count` | `14276` (`j2`) |
+| avg `cc_label_count` | `307.6` |
+| avg `trace_touched_root_count` | `215.6` |
+| max `trace_touched_root_count` | `1419` (`j2`) |
+| avg `trace_candidate_root_count` | `23.9` |
+| max `trace_candidate_root_count` | `53` (`j2`) |
+| avg `roi_quad_count_after_dedup` | `27.8` |
+| candidate/touched root ratio | `0.111` |
+
+Worst root-explosion examples:
+
+| frame | touched roots | candidate roots | ratio | cc runs | detections |
+|---|---:|---:|---:|---:|---:|
+| `j2` | `1419` | `53` | `0.037` | `14276` | `30` |
+| `cap010` | `625` | `35` | `0.056` | `8222` | `27` |
+| `m3` | `591` | `33` | `0.056` | `5774` | `30` |
+| `cap001` | `590` | `39` | `0.066` | `13617` | `29` |
+| `m2` | `574` | `34` | `0.059` | `5705` | `29` |
+
+Component feature read:
+
+- `--component-features` produced `16816` components on the local suite.
+- Cheap scalar filters can remove many tiny negatives, but simple filters are not clean enough to be the detector:
+  - `area >= 256` removes about `91.8%` of negative components but also drops many components overlapping current
+    detection boxes.
+  - `pixels >= 64` removes about `87.8%` of negative components with the same caveat.
+  - `area/aspect` combinations are useful prefilters, not enough as sole reject logic.
+
+Architecture conclusion:
+
+- The detector is still too close to the old architecture. The prepared-candidate-root mechanism is useful, but it is
+  applied after the expensive broad row-run/root universe is already built.
+- The main speed path is a fused online component publisher:
+  1. emit and label active-cell row runs as now,
+  2. update bounds/extrema/hull-row evidence as sidecars during label creation and union,
+  3. merge sidecars across the two-range split-boundary union,
+  4. finalize candidate roots from component evidence,
+  5. run hull/boundary/decode only for candidate roots,
+  6. keep durable `cc_runs` only as a debug/materialization fallback until parity is proven.
+- The alternate radical path is a direct edgelet/line-fit source from active cells, but the naive side-bucket prototype
+  only reached `57` detections (`230` with bbox fallback), so it needs real contour ordering/RANSAC side assignment
+  before it is worth comparing to the current detector.
+
+### Candidate Geometry After Bounds Prototype
+
+Prototype:
+
+- Added env-gated `FASTEDGE_DIRECT_CANDIDATE_GEOM_AFTER_BOUNDS=1`.
+- The path changes the direct row-run relabel stage when enabled:
+  1. run fast bounds relabel after the two-range join,
+  2. derive a geometry root set from current component bounds,
+  3. include both hull candidates and boundary-active roots (`bbox_area >= 1024`, plus current boundary min-side gate),
+  4. build extrema/hull-row spans only for that root set,
+  5. mark prebuilt current geometry/extrema ready for downstream hull/boundary consumers.
+- This is not a default. It is a structural prototype for candidate-scoped prebuilt geometry.
+
+Local result:
+
+- First strict hull-candidate-only version dropped from `1362` to `1317`; the misses were mostly tags carried by the
+  boundary/bbox supplement family.
+- Broadening the geometry set to hull candidates plus boundary-active roots restored exact local output:
+  - current: `1362`
+  - `FASTEDGE_DIRECT_CANDIDATE_GEOM_AFTER_BOUNDS=1`: `1362`
+  - detection row diff: no missing/extra rows locally.
+- Local timing was not a win because the prototype does fast-bounds relabel and then scans runs again for geometry.
+
+CM5 proof:
+
+- Fresh build/run:
+  `metrics/cm5-fastedge-runs/20260626T001107Z_17ce868f7e47_773875a777a3_e3922014393b`
+- Binary:
+  `e3922014393b4e451bcad0feb60689b7e1a7692887ffe8279219553a8956c394`
+- Both current and candidate cases were exact `1362`; all candidate missing/extra row files were empty.
+- Three-repeat p95 means:
+
+| case | detect wall p95 | emit p95 | relabel p95 | roi p95 | hull p95 | boundary p95 |
+|---|---:|---:|---:|---:|---:|---:|
+| current | `2.232 ms` | `1.347 ms` | `0.190 ms` | `0.237 ms` | `0.166 ms` | `0.085 ms` |
+| candidate-after-bounds | `2.135 ms` | `1.287 ms` | `0.321 ms` | `0.211 ms` | `0.156 ms` | `0.057 ms` |
+
+- Longer same-binary confirmation:
+  `metrics/cm5-fastedge-runs/20260626T001213Z_17ce868f7e47_773875a777a3_e3922014393b`
+- Eight-repeat p95 means:
+
+| case | detect wall p95 | emit p95 | relabel p95 | roi p95 | hull p95 | boundary p95 |
+|---|---:|---:|---:|---:|---:|---:|
+| current | `2.097 ms` | `1.266 ms` | `0.188 ms` | `0.235 ms` | `0.163 ms` | `0.082 ms` |
+| candidate-after-bounds | `2.294 ms` | `1.434 ms` | `0.321 ms` | `0.211 ms` | `0.158 ms` | `0.056 ms` |
+
+Decision:
+
+- Do not promote as a default speed path.
+- The prototype proves candidate-scoped prebuilt geometry can preserve the exact current detection set when the root
+  set includes both hull candidates and boundary-active roots.
+- The current implementation is slower over the longer CM5 confirmation because it performs a second run scan after
+  fast-bounds relabel. The useful next step is not more tuning around this env flag; it is fusing candidate/boundary
+  sidecar geometry updates into the relabel scan itself so the downstream `roi_quads`/boundary win is not paid for by a
+  new relabel pass.
+
+### Candidate Root-Span Handoff Probe
+
+Motivation:
+
+- The first candidate-after-bounds prototype was exact but re-scanned `cc_runs` to build candidate geometry.
+- To test whether the current architecture can be salvaged with a better handoff, the env-gated prototype was changed
+  to collect `ComponentRootRunSpan`s during the fast bounds relabel pass, then build candidate hull/extrema data from
+  those compact root spans instead of re-reading full run records.
+
+Implementation:
+
+- Added `trace_candidate_geom_top_root_runs` and `trace_candidate_geom_bottom_root_runs` scratch buffers.
+- In `FASTEDGE_DIRECT_CANDIDATE_GEOM_AFTER_BOUNDS=1`, direct two-range relabel now:
+  1. prepares bottom bounds,
+  2. relabels top and bottom run slices with `TraceComponentRunRelabelBoundsSpanCleanCollector`,
+  3. copies the emitted root-run spans for each half,
+  4. merges bottom bounds into top bounds,
+  5. builds candidate-scoped extrema/hull spans from the collected root spans.
+
+Local result:
+
+- Current local 78-image suite: `1362`.
+- Candidate root-span handoff: `1362`.
+- `detections_all.csv` diff: no difference.
+
+CM5 proof:
+
+- Fresh build/run:
+  `metrics/cm5-fastedge-runs/20260626T002040Z_17ce868f7e47_bff7fdc65917_999d5474b647`
+- Binary:
+  `999d5474b647ec7b696ee8a9c7fd338edda6ba850316547605bed19d74eee683`
+- Five repeats, both cases exact `1362`.
+
+Five-repeat p95 means:
+
+| case | detect wall p95 | internal p95 | mask p95 | roi p95 | hull p95 | boundary p95 | decode p95 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| current | `2.013 ms` | `1.984 ms` | `0.428 ms` | `0.235 ms` | `0.167 ms` | `0.082 ms` | `0.280 ms` |
+| candidate root-span handoff | `2.388 ms` | `2.370 ms` | `0.412 ms` | `0.210 ms` | `0.155 ms` | `0.057 ms` | `0.277 ms` |
+
+Read:
+
+- This improves some downstream work:
+  - ROI p95 improves by about `0.025 ms`.
+  - boundary p95 improves by about `0.025 ms`.
+  - hull p95 improves by about `0.013 ms`.
+- It loses much more in the producer/relabel side:
+  - writing all root spans during relabel makes `emit_trace_cc_runs`/`trace_relabel` heavier.
+  - The current detector still emits and relabels all row runs before it knows which roots matter.
+
+Decision:
+
+- Do not promote.
+- This is evidence against “same architecture plus more sidecars” when the sidecar is populated for every run.
+- The next architecture needs to avoid producing/writing data for all `cc_run_count` runs. The promising direction is
+  candidate-first sparsity:
+  1. keep the current mask/grid evidence,
+  2. form cheap per-cell or per-root evidence early,
+  3. reject obvious non-tag roots before full run-span/hull/boundary materialization,
+  4. only build geometry for candidate roots,
+  5. keep the current full row-run path as a debug/parity fallback until exactness is proven.
+
+### 2026-06-26 Architecture Reprobe
+
+Goal:
+
+- Check whether we are still trapped in the same detector architecture.
+- Give several non-default paths a fair pass, including producer-side pruning and direct quad alternatives.
+- Use local/x86 only for quick exactness/work-shape probes; treat CM5 as speed authority.
+
+Subagent architecture read:
+
+- Direct active-cell/edgelet quads are not currently a viable drop-in replacement:
+  - Prior cheap direct quad probes were far from exact (`304/1362`, `206/1362`, `315/1362`, naive edgelet `57/1362`,
+    `230/1362` with bbox fallback).
+  - Active cells are too coarse for ordered contour/side assignment by themselves.
+  - A future edgelet path needs ordered component-local contours or RANSAC side assignment, not top/right/bottom/left
+    buckets.
+- The safest early sparse hook remains the root-stable point after fast bounds relabel:
+  - `build_candidate_geometry_after_bounds` has root IDs, merged bounds, pixels, touched roots, and root-run spans.
+  - Earlier filtering inside band-local labeling is risky because root IDs are not stable across same-band and
+    split-boundary unions.
+
+Cell gate probe:
+
+- Tested local full-suite variants:
+  - `FASTEDGE_DIRECT_CELL_GATE=1 FASTEDGE_DIRECT_CELL_GATE_MIN_BBOX_AREA=700
+    FASTEDGE_DIRECT_CELL_GATE_MIN_COMPONENT_CELLS=3 FASTEDGE_DIRECT_CELL_GATE_HALO_CELLS=1`
+  - `MIN_BBOX_AREA=256 MIN_COMPONENT_CELLS=2 HALO=1`
+  - `MIN_BBOX_AREA=256 MIN_COMPONENT_CELLS=2 HALO=2`
+  - `MIN_BBOX_AREA=128 MIN_COMPONENT_CELLS=1 HALO=1`
+- All variants returned `1360`, not `1362`.
+- All variants were much slower locally because `cell_keep_slice` disables the faster 4/8-band direct path and forces
+  the slower two-range path.
+- Work-shape example:
+  - run count dropped from `5295` avg to about `4894-4908` avg,
+  - but local `emit_trace_cc_runs` p95 exploded from about `4.86 ms` to `25-27 ms`.
+- Decision: reject current cell gate as a speed path. The idea of active-cell pruning is valid, but this implementation
+  cuts the wrong way through the pipeline.
+
+Vertical support filter probe:
+
+- Existing knobs:
+  - `EIDOS_RUN_SUPPORT_FILTER=1`
+  - `FASTEDGE_DIRECT_STREAM_SUPPORT_FILTER=1`
+  - `EIDOS_RUN_SUPPORT_MIN_LEN`
+  - `EIDOS_RUN_SUPPORT_KEEP_LEN`
+  - `EIDOS_RUN_SUPPORT_GAP`
+  - `EIDOS_RUN_SUPPORT_BOTH`
+- Local exact variants:
+  - `MIN_LEN=1 KEEP_LEN=8 GAP=1`: `1362`
+  - `MIN_LEN=1 KEEP_LEN=6 GAP=1`: `1362`
+  - `MIN_LEN=1 KEEP_LEN=12 GAP=1`: `1362`
+  - `MIN_LEN=1 KEEP_LEN=16 GAP=1`: `1362`
+  - `MIN_LEN=1 KEEP_LEN=8 GAP=0`: `1362`
+- Local reject:
+  - `EIDOS_RUN_SUPPORT_BOTH=1`: `1359`
+- Local work-shape:
+
+| case | avg runs | avg touched roots | avg dropped runs | detections |
+|---|---:|---:|---:|---:|
+| current | `5295.0` | `215.6` | `0.0` | `1362` |
+| support `KEEP=8 GAP=1` | `5230.6` | `151.4` | `64.4` | `1362` |
+| support `KEEP=8 GAP=0` | `5225.0` | `145.8` | `70.0` | `1362` |
+| support `BOTH=1` | `4847.7` | `114.3` | `447.3` | `1359` |
+
+CM5 support proof:
+
+- `KEEP=8 GAP=1`, five repeats:
+  `metrics/cm5-fastedge-runs/20260626T002652Z_17ce868f7e47_bff7fdc65917_999d5474b647`
+  - current exact `1362`, detect p95 mean `2.066 ms`.
+  - support exact `1362`, detect p95 mean `1.938 ms`.
+  - boundary p95 improved from `0.082 ms` to `0.072 ms`.
+- Same setting in another five-repeat run:
+  `metrics/cm5-fastedge-runs/20260626T002723Z_17ce868f7e47_bff7fdc65917_999d5474b647`
+  - current exact `1362`, detect p95 mean `2.011 ms`.
+  - support exact `1362`, detect p95 mean `2.107 ms`.
+  - boundary p95 still improved from `0.082 ms` to `0.070 ms`.
+- `KEEP=8 GAP=0`, eight repeats:
+  `metrics/cm5-fastedge-runs/20260626T003107Z_17ce868f7e47_bff7fdc65917_999d5474b647`
+
+| case | detect p95 mean | internal p95 mean | roi p95 mean | hull p95 mean | boundary p95 mean | detections |
+|---|---:|---:|---:|---:|---:|---:|
+| current | `2.054 ms` | `2.039 ms` | `0.238 ms` | `0.163 ms` | `0.084 ms` | `1362` |
+| support `KEEP=8 GAP=0` | `2.078 ms` | `2.052 ms` | `0.218 ms` | `0.157 ms` | `0.071 ms` | `1362` |
+
+Support filter decision:
+
+- Exact, and it consistently reduces touched roots, ROI, and boundary time.
+- Not enough to promote as the main answer because total p95 is neutral/noisy and actual run count barely changes.
+- Keep as a useful ingredient for a future sparse producer, not as the breakthrough.
+
+Support plus candidate geometry:
+
+- CM5 run:
+  `metrics/cm5-fastedge-runs/20260626T002723Z_17ce868f7e47_bff7fdc65917_999d5474b647`
+- Env:
+  `EIDOS_RUN_SUPPORT_FILTER=1 FASTEDGE_DIRECT_STREAM_SUPPORT_FILTER=1 EIDOS_RUN_SUPPORT_MIN_LEN=1
+  EIDOS_RUN_SUPPORT_KEEP_LEN=8 EIDOS_RUN_SUPPORT_GAP=1 FASTEDGE_DIRECT_CANDIDATE_GEOM_AFTER_BOUNDS=1`
+- Exact `1362`.
+- Boundary p95 mean dropped to `0.042 ms`, but detect p95 mean was `2.317 ms`.
+- Decision: reject. Candidate geometry still spends too much producer/relabel work even when support filtering lowers root
+  noise.
+
+Skip row-run mask-pixel counting:
+
+- Local exact:
+  - `FASTEDGE_DIRECT_SKIP_RUN_MASK_PIXEL_COUNTS=1`: `1362`
+  - same plus support filter: `1362`
+- Local timing did not improve; `emit_trace_cc_runs` p95 was neutral/slightly worse.
+- Decision: do not CM5-test further for now. Pixel counting is not the row-run floor.
+
+Minimum dark-pixel active-cell cull:
+
+- Tested:
+  - `FASTEDGE_DIRECT_CELL_MIN_DARK=1`
+  - `FASTEDGE_DIRECT_CELL_MIN_DARK=2`
+  - `FASTEDGE_DIRECT_CELL_MIN_DARK=4`
+- All returned `1361`, so even the weakest setting loses a detection.
+- Work shape got worse:
+  - active cells fell (`1050` avg current to `1000`, `985`, `961`),
+  - but `cc_run_count` increased from `5295` avg to `5842-5871` avg,
+  - local `emit_trace_cc_runs` p95 rose from about `4.86 ms` to `5.61-5.88 ms`.
+- Decision: reject. It removes some cells but fragments the remaining evidence badly enough that row-run work grows.
+
+Current read after this pass:
+
+- The simple pruning knobs either:
+  - do not prune enough actual row runs while exact, or
+  - prune enough but lose detections, or
+  - force the pipeline onto a slower branch.
+- The actual architectural gap remains earlier than `build_candidate_geometry_after_bounds`: we need a producer that
+  does not emit/write the full row-run universe in the first place.
+- Best next implementation direction:
+  1. build a sparse active-cell/component producer that keeps the fast multi-band path,
+  2. uses support-like vertical evidence while active cells are still cheap,
+  3. emits row runs only for surviving candidate cell neighborhoods,
+  4. falls back to full-row emission only for ambiguous neighborhoods during parity testing,
+  5. proves exactness against the 78-image suite before CM5 timing.
+
+## 2026-06-26 follow-up: alternate architecture probes
+
+CM5 run:
+`metrics/cm5-fastedge-runs/20260626T011132Z_17ce868f7e47_53bfd7c5d476_d0eeb88074fc`
+
+- `FASTEDGE_DIRECT_SKIP_RUN_MASK_PIXEL_COUNTS=1` was exact (`1362`) after wiring the existing flag into the hot
+  streaming row emitter, but timing was not stable:
+  - current p95 repeats: `1.958`, `2.095`, `2.092 ms`
+  - skip-count p95 repeats: `2.185`, `1.798`, `2.348 ms`
+  - Decision: reject for default. Counting mask pixels is not the dominant hot-path cost.
+- Rich active-cell edgelets improved the candidate-only branch but are still not viable:
+  - env:
+    `FASTEDGE_EXPERIMENT_GRID_BOX_PREDECODE_ONLY=1 FASTEDGE_EXPERIMENT_ACTIVE_CELL_BOUNDARY_QUADS=1
+    FASTEDGE_EXPERIMENT_ACTIVE_CELL_EDGELET_QUADS=1 FASTEDGE_EXPERIMENT_ACTIVE_CELL_EDGELET_RICH=1
+    FASTEDGE_EXPERIMENT_GRID_BOX_PREGATE=1`
+  - detections: `275`
+  - p95: about `3.09-3.18 ms`
+  - missing: `1079`, extra: `1`
+  - no-pregate CM5 check only improved to `278` detections and was slower:
+    `metrics/cm5-fastedge-runs/20260626T011204Z_17ce868f7e47_53bfd7c5d476_d0eeb88074fc`
+  - Decision: geometry is the blocker, not pregate. Active-cell neighborhoods alone are too coarse unless a stronger
+    boundary/line model replaces this branch.
+
+Candidate geometry scan-after-bounds experiment:
+
+- Temporary env tested and removed:
+  `FASTEDGE_DIRECT_CANDIDATE_GEOM_AFTER_BOUNDS=1 FASTEDGE_DIRECT_CANDIDATE_GEOM_SCAN_AFTER_BOUNDS=1`
+- CM5 run:
+  `metrics/cm5-fastedge-runs/20260626T011647Z_17ce868f7e47_9376a391d0b9_8a12dd1f3137`
+- It was exact (`1362`) and proved that selecting candidate roots after bounds can feed current hull/extrema without
+  detection drift.
+- It did not beat current:
+  - current p95 repeats: `2.346`, `2.120`, `2.158 ms`
+  - old candidate geometry p95 repeats: `2.379`, `2.584`, `2.203 ms`
+  - scan-after-bounds p95 repeats: `2.446`, `2.387`, `2.102 ms`
+- Decision: reject/remove. Candidate-only geometry is not enough if it still needs a bounds relabel pass plus a run
+  scan. The useful lesson is exactness: the speed win requires moving candidate geometry into the online producer or
+  exposing union/merge sidecars, not another after-the-fact scan.
+
+Clear-bottom workspace:
+
+- CM5 eight-repeat run:
+  `metrics/cm5-fastedge-runs/20260626T011718Z_17ce868f7e47_9376a391d0b9_8a12dd1f3137`
+- Exact (`1362`) but not a stable enough win to promote:
+  - current p95 range: `1.822-2.227 ms`
+  - clear-bottom p95 range: `1.786-2.034 ms`
+  - overlap is large and p99/max noise remains.
+- Decision: leave off by default.
+
+Conclusion:
+
+- The current detector is still limited by producing and relabeling a broad row-run universe.
+- Existing active-cell candidate-only paths throw away too much geometry.
+- Existing after-bounds candidate geometry is exact but too late to save enough time.
+- The next serious implementation should be either:
+  1. online geometry sidecars in the row-run labeler with union-time hull/extrema merge, or
+  2. a true sparse bitmask-first row-run producer that emits exact runs only for conservative active neighborhoods and
+     keeps the fast multi-band label path.
+
+Lean-bounds in-place row label probe:
+
+- CM5 run:
+  `metrics/cm5-fastedge-runs/20260626T012827Z_17ce868f7e47_48e5545a6a46_4835cc70d4a5`
+- Temporary code tried to make `FASTEDGE_DIRECT_LEAN_BOUNDS=1` cheaper by labeling bounds directly in the in-place
+  row labeler instead of copying to row scratch.
+- Results:
+  - current: `1362` detections, p95 `2.144 ms`
+  - `FASTEDGE_DIRECT_LEAN_BOUNDS=1`: `72` detections, p95 `4.264 ms`
+  - `FASTEDGE_DIRECT_LEAN_BOUNDS=1 FASTEDGE_DIRECT_LEAN_BOUNDS_ROOTS=1`: `1360` detections, p95 `4.948 ms`,
+    missing `2`
+- Decision: reject and remove the temporary code. The bottleneck is not the row scratch copy alone; without correct
+  root relabeling/geometry, lean bounds loses detections, and adding roots brings correctness back but is much slower.
+
+Architecture probes after dacha-style sparse/early-cull review:
+
+- Stream vertical support filter:
+  - CM5 run:
+    `metrics/cm5-fastedge-runs/20260626T013127Z_17ce868f7e47_88623cedba93_3c2174797e81`
+  - Best timing case was `support_gap2`, but it was not exact:
+    - current: `1362` detections, p95 `1.785 ms`
+    - support_gap2: `1358` detections, p95 `1.819 ms`, missing `6`, extra `3`
+  - Work stats show it dropped runs/labels (`cc_run_count` avg `5295 -> 4741`, labels `308 -> 189`) but the row
+    buffering/support comparison cost erased the win and lost detections.
+  - Decision: reject. Filtering after row emission is too late.
+- Direct geom-only/two-band branch:
+  - CM5 run:
+    `metrics/cm5-fastedge-runs/20260626T013228Z_17ce868f7e47_88623cedba93_3c2174797e81`
+  - All tested variants (`geom2`, `geom2_sidecar`, `geom2_sidecar_boundary`, `geom2_sparse`) returned `1358`
+    detections with `5` missing and `1` extra. Best p95 was still slower than current:
+    - current p95 `1.863 ms`
+    - best geom-only p95 `2.488 ms`
+  - Decision: reject as-is. The branch proves sidecar mechanics but geometry/correctness is weaker than current.
+- More split bands / auto split:
+  - CM5 run:
+    `metrics/cm5-fastedge-runs/20260626T013251Z_17ce868f7e47_88623cedba93_3c2174797e81`
+  - Exact but slower:
+    - current p95 `1.889 ms`
+    - 3 bands `2.222 ms`, 4 bands `2.678 ms`, 6 bands `2.773 ms`, autosplit `2.335 ms`
+  - Decision: reject. With two Rayon threads, extra bands increase merge/join/cache overhead more than they improve
+    load balance.
+- Active-cell component gate:
+  - CM5 run:
+    `metrics/cm5-fastedge-runs/20260626T013349Z_17ce868f7e47_88623cedba93_3c2174797e81`
+  - All tested gates missed `2` detections and roughly doubled p95:
+    - current p95 `2.055 ms`
+    - gate variants p95 `4.45-4.78 ms`
+  - Decision: reject. A separate active-cell CC/gate pass is too expensive unless it replaces row-run publishing
+    outright.
+- Current-publisher root-span sidecar prototype:
+  - CM5 run:
+    `metrics/cm5-fastedge-runs/20260626T014018Z_17ce868f7e47_55e9840ca177_ca2d7224c403`
+  - Exact but slower:
+    - current: `1362` detections, p95 `1.727 ms`
+    - sidecar: `1362` detections, p95 `2.169 ms`
+  - Stage reason:
+    - `trace_publish` p95 rose `0.691 -> 0.761 ms`
+    - `trace_relabel` p95 rose `0.190 -> 0.562 ms`
+    - `emit_trace_cc_runs` p95 rose `0.984 -> 1.389 ms`
+  - Decision: reject and remove. Writing spans during publish plus rebuilding bounds/geometry costs more than the
+    current specialized relabel scan.
+
+Current implication:
+
+- The current architecture is not obviously wrong in the "one missing trick" sense; several plausible early-cull and
+  sidecar paths are slower or less correct on CM5.
+- The real remaining path to a large win is more radical than bolting a filter onto the current row-run stream:
+  process each active cell/slab into row masks/geometry once, avoid walking the active-cell list once per row, and make
+  that producer emit candidate geometry or compact row runs directly. Anything that still emits the full row-run
+  universe and then filters/scans it is now measured as too late.
+
+Slab active-cell row emitter:
+
+- Implemented `FASTEDGE_DIRECT_SLAB_EMIT_ROWS` in `crates/mask/src/row_threshold_runs.rs`.
+- This does not change mask evidence or detection rules. It emits the same active-cell thresholded row runs, but
+  processes each 8-row slab by walking the active-cell list once and buffering per-row runs, instead of walking the same
+  active-cell list once per row.
+- The path is now the default for the streaming active-cell row-label publisher; set
+  `FASTEDGE_DIRECT_SLAB_EMIT_ROWS=0` to compare against the older per-row emitter.
+- CM5 validation:
+  - First isolated run:
+    `metrics/cm5-fastedge-runs/20260626T015029Z_17ce868f7e47_5588f3d367a0_55d1a92b2683`
+    - current r01-r03 p95: `2.172`, `2.033`, `1.827 ms`
+    - slab r01-r03 p95: `1.671`, `1.822`, `1.734 ms`
+    - detections exact: `1362` for every case
+    - main stage movement: `emit_trace_cc_runs` p95 dropped from roughly `1.03-1.26 ms` to `0.89-1.04 ms`,
+      with `trace_publish` dropping from roughly `0.71-0.96 ms` to `0.57-0.72 ms`
+  - Default-vs-opt-out run after making slab default:
+    `metrics/cm5-fastedge-runs/20260626T015830Z_17ce868f7e47_b01dc39ddcb8_f8d9995bbb54`
+    - default/current p95: `1.920`, `2.204`, `1.706 ms`
+    - old per-row opt-out p95: `2.138`, `1.908`, `1.857 ms`
+    - detections exact: `1362` for every case
+- Decision: keep as default. The wall-time p95 is still noisy, but the stage-level win is real and the output is exact.
+  Do not present this as the final architecture; it is the first producer-level cut that preserves quality.
+
+Geometry/prebuild follow-up:
+
+- Existing prebuild geometry on top of slab does not help enough:
+  `metrics/cm5-fastedge-runs/20260626T015642Z_17ce868f7e47_5588f3d367a0_55d1a92b2683`
+  - slab p95 `1.684 ms`
+  - slab + `FASTEDGE_DIRECT_PREBUILD_GEOM=1` p95 `1.727 ms`
+  - slab + relabel geom p95 `2.188 ms`
+  - slab + specialized relabel geom p95 `2.379 ms`
+  - all exact at `1362`
+- The real geom-only branch must still stay rejected:
+  `metrics/cm5-fastedge-runs/20260626T020027Z_17ce868f7e47_b01dc39ddcb8_f8d9995bbb54`
+  - current p95 `1.761 ms`, `1362` detections
+  - `FASTEDGE_DIRECT_GEOM_ONLY=1 FASTEDGE_DIRECT_GEOM_ONLY_TWO_BAND=1` p95 `2.498 ms`, `1358` detections
+  - span-sidecar/boundary variants also returned `1358` detections and p95 `2.4-2.5 ms`
+- Important correction: setting only `FASTEDGE_DIRECT_GEOM_ONLY_TWO_BAND=1` does not enter the geom-only branch unless
+  `FASTEDGE_DIRECT_GEOM_ONLY=1` is also set. Treat any earlier "geom2" result without both flags as noise/current-path
+  timing, not a valid geom-only measurement.
+
+Next architecture target:
+
+- Build a slab-to-geometry producer, not another old geom-only toggle.
+- Desired contract:
+  - keep the exact active-cell slab row evidence that produces `1362`;
+  - label rows while the slab rows are hot;
+  - retain only split-boundary rows needed for top/bottom joining;
+  - emit bounds/pixels/root scan spans or hull/extrema prep directly;
+  - avoid durable full-frame `cc_runs` as the main artifact when later stages only need candidate geometry.
+- This attacks the remaining measured wall directly: high-run frames like `j2`, `cap001`, and `j3` still spend most of
+  their time in `emit_trace_cc_runs` / `trace_publish` because they produce 10k-14k row runs and hundreds to thousands
+  of labels.
+
+Follow-up architecture probes:
+
+- Existing `FASTEDGE_DIRECT_CANDIDATE_GEOM_AFTER_BOUNDS=1`:
+  - CM5 run:
+    `metrics/cm5-fastedge-runs/20260626T020235Z_17ce868f7e47_b01dc39ddcb8_f8d9995bbb54`
+  - Exact detections: `1362`
+  - Later stages improve:
+    - `roi_quads` p95 around `0.208-0.210 ms` vs current `0.228-0.233 ms`
+    - `append_boundary_extrema_quads` p95 around `0.057-0.061 ms` vs current `0.082-0.084 ms`
+  - Total loses because producer/relabel cost rises:
+    - candidate p95 around `1.96-2.06 ms`
+    - `trace_relabel` p95 around `0.43-0.50 ms` vs current `0.18-0.19 ms`
+  - Decision: reject as a default. The geometry contract works, but building it after bounds is too late.
+- Real geom-only two-band with both required flags:
+  - Required flags are `FASTEDGE_DIRECT_GEOM_ONLY=1 FASTEDGE_DIRECT_GEOM_ONLY_TWO_BAND=1`.
+  - CM5 run:
+    `metrics/cm5-fastedge-runs/20260626T020027Z_17ce868f7e47_b01dc39ddcb8_f8d9995bbb54`
+  - Result: `1358` detections and p95 around `2.4-2.5 ms`; reject.
+- Gap-enabled geom-only two-band experiment:
+  - Temporary env tried to allow the two-band geom-only path with current `run_merge_gap=5` instead of falling back to
+    single-band geom-only.
+  - CM5 run:
+    `metrics/cm5-fastedge-runs/20260626T020435Z_17ce868f7e47_54da208b0601_6baf717a3b3e`
+  - Still rejected:
+    - current: `1362`, p95 `1.949 ms`
+    - geom2 gap: `1358`, p95 `2.617 ms`
+    - geom2 gap sidecar: `1358`, p95 `2.354 ms`
+    - geom2 gap boundary: `1358`, p95 `2.272 ms`
+  - Missing set included `cap011 id22`, `cap021 id25`, `g5-cap008 id6`, `j1 id25`, `m7 id18`; extra included
+    `g5-cap007 id21`.
+  - Decision: remove the temporary flag/code. The loss is not just the merge-gap fallback; the online geom-only producer
+    is not equivalent to the exact labeled-rowrun producer.
+- Slab bitset row-run producer:
+  - Implemented env-gated path `FASTEDGE_DIRECT_SLAB_BITSET_ROWS=1` in `crates/mask/src/row_threshold_runs.rs`.
+  - This keeps the exact active-cell selection and downstream row labeler, but changes row-run production:
+    1. accumulate each active-cell slab into a flat per-row `u64` bitset;
+    2. scan each row left-to-right once into component runs;
+    3. preserve `merge_gap` through the existing pending-run merger.
+  - Correctness fix: count source hit bits while reading partial cells, do not count final OR'd row bits. Final bitset
+    bits include full cells and fallback gap fills, which do not match current `mask_pixels` accounting.
+  - CM5 runs:
+    - First exact smoke:
+      `metrics/cm5-fastedge-runs/20260626T020925Z_17ce868f7e47_323af267dab8_3f388d0592e8`
+      - current p95 `2.698 ms`, bitset p95 `1.881 ms`, both `1362`
+    - Five-repeat run:
+      `metrics/cm5-fastedge-runs/20260626T020937Z_17ce868f7e47_323af267dab8_3f388d0592e8`
+      - current p95 range `1.731-2.157 ms`
+      - bitset p95 range `1.697-2.181 ms`
+      - both exact at `1362`
+    - Corrected accounting smoke:
+      `metrics/cm5-fastedge-runs/20260626T021144Z_17ce868f7e47_ddd0ea58d220_1f49627f5458`
+      - current p95 `2.087 ms`, bitset p95 `1.830 ms`, both `1362`
+    - Word-range scan attempt:
+      `metrics/cm5-fastedge-runs/20260626T021513Z_17ce868f7e47_0fb644492fb0_b036b9b0140d`
+      - exact at `1362`, but worse overall: current p95 `1.784-1.905 ms`, bitset p95 `1.838-1.979 ms`
+      - Decision: reverted. Tracking per-row touched word ranges added bookkeeping and did not buy enough skipped scan
+        work on this data.
+    - Local-pending bitset scan:
+      `metrics/cm5-fastedge-runs/20260626T021810Z_17ce868f7e47_2ad39b740cbf_110533e891f1`
+      - current p95 `2.026`, `2.218`, `1.889 ms`
+      - bitset p95 `2.254`, `1.762`, `1.989 ms`
+      - both exact at `1362`
+      - Stage split still shows the same real wall: `emit_trace_cc_runs` p95 remains roughly `0.89-1.48 ms` and
+        `trace_publish` p95 remains roughly `0.61-1.13 ms`, depending on repeat.
+  - Decision: keep env-gated, not default yet. It is exact and genuinely different, but the measured gain overlaps
+    current slab-row emission too much. The important finding is architectural: row-run emission variants can move the
+    same stage around, but they still feed the same durable run/label/publish contract. The next serious path has to
+    replace that contract for candidate geometry, not just produce the same `cc_runs` artifact in another way.
+
+Architecture paths to try next:
+
+- Streaming candidate summaries:
+  - During slab row labeling, emit compact per-root summaries: bounds, pixels, row count, active edge rows, left/right
+    extrema, top/bottom spans, and sparse boundary samples.
+  - Keep only cross-slab join state plus summaries. Avoid making full-frame `cc_runs` the primary output.
+  - Target win: remove most of `trace_publish` and make hull/boundary quad sources read root summaries instead of
+    scanning run lists again.
+- Tile graph / active-cell component frontend:
+  - Label active cells or 16x8/tile spans first, then expand only surviving tile components to row evidence.
+  - This is not the old "geom-only" path. The quality rule is that selected tile components must still produce the exact
+    row evidence needed for the hard tags.
+  - Target win: ignore noise islands before row-run generation instead of after row-run generation.
+- Sparse boundary walker:
+  - Use the row-run stream to update border contacts online and emit boundary candidates directly, similar to Suzuki's
+    useful output but without materializing a full contour pass.
+  - Target win: keep the shape information needed by quads while skipping full connected-component publish.
+- Decode-first cheap quadrilateral probes:
+  - Use root summaries to generate 1-3 cheap quad hypotheses per candidate, decode them, and only run heavier corner
+    refinement on likely tags.
+  - Target win: reduce candidate fanout and false-positive work without adding rescue logic.
+
+### 2026-06-26 bold architecture probes
+
+Selected-cell exact compact trace:
+
+- Temporary env-gated implementation tried:
+  `FASTEDGE_EXPERIMENT_GRID_BOX_PREDECODE_ONLY=1 FASTEDGE_EXPERIMENT_SELECTED_CELL_COMPACT_TRACE=1`
+- Shape:
+  1. build active-cell row spans from cached grid stats;
+  2. expand only those selected cells into exact thresholded binary runs;
+  3. rebuild a `CompactRunImage`;
+  4. trace compact-run quads directly and decode, skipping `emit_trace_cc_runs`/`trace_publish`.
+- CM5 smoke:
+  `metrics/cm5-fastedge-runs/20260626T022819Z_17ce868f7e47_323c23a33fcd_8324940b9fb3`
+  - current: `1362`, p95 `1.944 ms`
+  - selected compact full-frame: `1282`, p95 `7.883 ms`
+  - `materialize_compact_runs` p95 `2.152 ms`
+  - `trace_compact_quads` p95 `5.252 ms`
+- CM5 rerun with component frontend disabled so count/grid ROIs feed the compact trace:
+  `metrics/cm5-fastedge-runs/20260626T022852Z_17ce868f7e47_323c23a33fcd_8324940b9fb3`
+  - current: `1362`, p95 `2.038 ms`
+  - selected compact ROI frontend: `492`, p95 `4.416 ms`
+- Decision: remove the temporary code. Exact selected-cell pixels are not enough when the candidate ROI/geometry source is
+  wrong. Full-frame compact trace explodes; count/grid ROIs are too lossy. This reinforces that a replacement path must
+  produce candidate root geometry while labeling, not after throwing away component structure.
+
+Fast-band cell gate:
+
+- Temporary implementation threaded `cell_keep` through the 4/8-band labeled-rowrun publishers so
+  `FASTEDGE_DIRECT_CELL_GATE=1` could stay on the fast-band scheduler instead of falling back to two-range.
+- CM5 smoke:
+  `metrics/cm5-fastedge-runs/20260626T023129Z_17ce868f7e47_80bc360d7b9f_b61235af34c4`
+  - current: `1362`, p95 `1.983 ms`
+  - `cell_gate4`: `1360`, p95 `4.809 ms`; missing `cap011 id22` and `m7 id18`
+  - `cell_gate8`: `0`, p95 `3.161 ms`
+  - `cell_gate4 emit_trace_cc_runs` p95 `3.798 ms` vs current `1.123 ms`
+- Decision: remove the temporary code. Preserving fast-band scheduling is not sufficient. The keep-map prepass and
+  fragmented selected work cost more than the runs it removes, and quality is still not exact.
+
+Revised next target:
+
+- The most promising path is still a streaming root-summary/geometry sidecar while current exact row semantics are
+  intact:
+  - update root bounds/pixels/extrema/hull-row spans as each row run is labeled;
+  - merge sidecars on root union and band seam union;
+  - feed `append_current_labeled_component_boundary_extrema_quads` / hull DP from sidecars;
+  - keep full `cc_runs` as a parity/debug artifact until exactness is proven, then stop making it mandatory.
+- This avoids the two failures above:
+  - it does not collapse active-cell geometry too early;
+  - it does not add a separate pruning prepass whose output fragments the run stream.
+
+### 2026-06-26 run-label rewrite and mask-composition probes
+
+Geometry run-label rewrite skip:
+
+- Added an opt-in `rewrite_run_labels` switch to `ComponentRunRelabelBoundsHullSpanCleanConfig`.
+- Wired `FASTEDGE_DIRECT_SKIP_GEOM_RUN_LABEL_REWRITE=1` for the current specialized relabel-geometry path.
+- Promoted it into `tools/fastedge-env` defaults after CM5 parity.
+- This skips `run.label = root` inside the geometry relabel loop when the current detector consumes prebuilt bounds/hull/extrema rather than rooted `cc_runs` labels.
+
+CM5 validation:
+
+- `metrics/cm5-fastedge-runs/20260626T024404Z_17ce868f7e47_643bf96d3627_5579a9da85b6`
+- Current repeats: exact `1362`; p95 `2.041`, `1.750`, `1.833`, `2.558`, `1.917 ms`.
+- Skip-label-rewrite repeats: exact `1362`; p95 `2.116`, `1.738`, `2.019`, `1.872`, `1.735 ms`.
+- Stage median movement:
+  - `emit_trace_cc_runs` p95 median `0.974 -> 0.991 ms` in this noisy run, but worst repeat improved `2.166 -> 1.232 ms`.
+  - `trace_publish` p95 median `0.643 -> 0.638 ms`; worst repeat improved `1.993 -> 0.906 ms`.
+  - `trace_relabel` p95 median `0.186 -> 0.175 ms`.
+- Stacked runs with `FASTEDGE_CLEAR_CC_RUNS_AFTER_PREBUILT_GEOM=1` and/or `FASTEDGE_DIRECT_SLAB_BITSET_ROWS=1` stayed exact but did not produce a reliable p95 win:
+  - `metrics/cm5-fastedge-runs/20260626T024447Z_17ce868f7e47_643bf96d3627_5579a9da85b6`
+
+Decision:
+
+- Keep/promote the run-label rewrite skip. It is exact and removes unnecessary broad-run memory writes in the current prebuilt-geometry configuration.
+- Do not claim it is the main breakthrough. The dominant wall is still the durable row-run/geometry contract.
+
+Mask cell16 tile32 composition probe:
+
+- Tried an env-gated `FASTEDGE_CELL16_TILE32_FAST=1` specialization for composing 32px regular/shifted tile stats from 16px cell stats.
+- CM5 run:
+  - `metrics/cm5-fastedge-runs/20260626T024919Z_17ce868f7e47_268af60a3edf_47a0949850d0`
+  - current with skip-label default: exact `1362`; p95 `1.734`, `2.081`, `1.999`, `2.676`, `1.945 ms`.
+  - tile32 fast: exact `1362`; p95 `1.855`, `1.906`, `1.897`, `1.868`, `1.873 ms`.
+  - mask p95 did not improve reliably; candidate mask p95 included `0.434`, `0.506`, `0.369`, `0.403`, `0.401 ms`.
+
+Decision:
+
+- Removed the temporary tile32 fast code. The fixed 32/16 tile composition is not the mask-prep bottleneck; the NEON cell-stat image scan dominates the mask stage.
+
+Current implication:
+
+- The low-risk memory-traffic trim is now in defaults.
+- The next major speed path remains the fused row-label geometry producer: root summaries/hull spans must be emitted while exact row runs are hot, then broad `cc_runs` should become a debug/parity artifact rather than the detector's primary geometry surface.
+
+### 2026-06-26 fused bounds and row-cursor follow-up
+
+Direct `Reuse + bounds` row-label primitive:
+
+- Added a direct in-place row-label path for `ComponentRunBufferedRowLabelMode::Reuse` when all bounds arrays are present.
+- The important mechanical fix is that a caller can now request bounds without automatically falling back through the buffered scratch-copy row labeler.
+- This is not promoted as a detector path by itself; it is an enabling primitive for future row-label sidecars.
+
+Bounds-only sidecar rejection:
+
+- Tested `FASTEDGE_DIRECT_LEAN_BOUNDS=1` and the worker's env-gated `EIDOS_MASK_FUSED_ENTRY_BOUNDS=1` `ReuseBounds` path.
+- CM5 runs:
+  - `metrics/cm5-fastedge-runs/20260626T025755Z_17ce868f7e47_7fa5010bbb9f_7582edb21046`
+  - `metrics/cm5-fastedge-runs/20260626T030011Z_17ce868f7e47_2670248a2e34_7703dc24c327`
+- Results:
+  - plain `lean_bounds`: `72` detections, p95 roughly `4.36-5.24 ms`.
+  - `lean_bounds_roots`: `1360` detections, p95 roughly `5.10-5.67 ms`.
+  - `EIDOS_MASK_FUSED_ENTRY_BOUNDS=1` did not fix this: `72` detections without root reuse, `1360` with root reuse, still around `5 ms` p95.
+- Decision: removed the broken env-gated `ReuseBounds` helper/test. Bounds-only fusion is the wrong artifact. The downstream geometry still needs hull/span/extrema information, so bounds-only either collapses detections or shifts more work later.
+
+Row-cursor label rejection:
+
+- Tried `FASTEDGE_DIRECT_ROW_CURSOR_LABEL=1`, which emitted each active-cell row into transient spans, labeled against the previous transient row, then published labeled durable runs once.
+- CM5 run:
+  - `metrics/cm5-fastedge-runs/20260626T025930Z_17ce868f7e47_2670248a2e34_7703dc24c327`
+- Results:
+  - current: exact `1362`; p95 `1.798`, `2.027`, `1.808`, `1.895`, `1.829 ms`.
+  - row cursor: exact `1362`; p95 `2.228`, `1.858`, `2.229`, `1.804`, `2.132 ms`.
+  - row cursor + bitset: exact `1362`; p95 `2.009`, `2.306`, `1.989`, `1.892`, `2.252 ms`.
+- Decision: removed the row-cursor env path. Avoiding one unlabeled durable write/read is not enough; the broad geometry publication over the durable `cc_runs` contract remains the wall.
+
+Revised direction:
+
+- Do not spend more time on bounds-only or cursor-only variants.
+- The next serious implementation needs to publish hull-row spans/root geometry while labeling, or at least stream relabeled root spans directly into hull/extrema appenders without constructing intermediate root-run vectors.
+- Exactness rule remains `1362` detections on all78 unless explicitly testing a diagnostic path.
+
+Follow-up code inspection:
+
+- The current `ComponentRunRelabelBoundsHullSpanCleaner` hot path already has a specialized compressed-label/no-validation branch that does not materialize `Vec<ComponentRootRunSpan>`.
+- In that branch it scans durable runs once, relabels/root-resolves, updates bounds, resets touched hull/extrema slots on first root touch, and appends hull row spans directly.
+- Therefore "remove the root-run temporary vector" is not the missing large win for the current detector. The missing large win is earlier: avoid this later broad durable-run scan by producing the same root-local hull/extrema sidecar during row labeling and seam union.
+
+### 2026-06-26 row-reuse slab default
+
+Promoted exact streaming-row defaults:
+
+- `FASTEDGE_DIRECT_REUSE_IDENTICAL_ROWS=1`
+- `FASTEDGE_ACTIVE_CELL_SLAB_EMIT_ROWS=1`
+
+Why:
+
+- The live defaults already enabled streaming row labels, but the identical-row reuse fast path was keyed by `FASTEDGE_DIRECT_REUSE_IDENTICAL_ROWS`, not by the older `FASTEDGE_DIRECT_REUSE_PREV_LABELS` naming.
+- The slab emitter processes the 8-row active-cell band together. It is still exact; it changes the row-run emission shape, not the detector semantics.
+
+CM5 A/B before promotion:
+
+- Run: `metrics/cm5-fastedge-runs/20260626T032005Z_17ce868f7e47_0b2fab9ef9c2_deba813ad972`
+- Current: exact `1362`; six-repeat p95 `2.279`, `2.084`, `2.010`, `2.147`, `2.285`, `2.063 ms`; mean p95 `2.145 ms`.
+- `FASTEDGE_DIRECT_REUSE_IDENTICAL_ROWS=1`: exact `1362`; p95 `2.037`, `2.104`, `2.069`, `1.947`, `1.937`, `1.827 ms`; mean p95 `1.987 ms`.
+- `FASTEDGE_DIRECT_REUSE_IDENTICAL_ROWS=1 FASTEDGE_ACTIVE_CELL_SLAB_EMIT_ROWS=1`: exact `1362`; p95 `1.929`, `1.901`, `1.933`, `1.723`, `1.766`, `1.714 ms`; mean p95 `1.828 ms`.
+
+Fresh default validation after promotion:
+
+- Run: `metrics/cm5-fastedge-runs/20260626T032110Z_17ce868f7e47_0b2fab9ef9c2_2b9d3c5940fe`
+- New default binary SHA: `2b9d3c5940fe74a3eef5d942c78ebce5d19962f84b6e3486403d6074a9a1a673`
+- Exact `1362` detections for all six repeats.
+- p95: `1.802`, `1.783`, `1.889`, `1.800`, `2.119`, `2.184 ms`; mean p95 `1.929 ms`.
+- Stage mean/max p95:
+  - `mask_prep`: mean `0.388 ms`, max `0.412 ms`
+  - `emit_trace_cc_runs`: mean `1.058 ms`, max `1.185 ms`
+  - `trace_publish`: mean `0.803 ms`, max `0.887 ms`
+  - `trace_relabel`: mean `0.174 ms`, max `0.182 ms`
+  - `roi_quads`: mean `0.236 ms`, max `0.253 ms`
+  - `decode_post`: mean `0.282 ms`, max `0.370 ms`
+
+Rejected same-pass options:
+
+- `FASTEDGE_DIRECT_GEOM_ONLY=1`: slower and only `1358` detections. Run: `metrics/cm5-fastedge-runs/20260626T031437Z_17ce868f7e47_0b2fab9ef9c2_deba813ad972`.
+- `FASTEDGE_DIRECT_CANDIDATE_GEOM_AFTER_BOUNDS=1`: exact but not faster; it reduced boundary-extrema cost while increasing `trace_relabel` by doing a second run/root-span collection. Run: `metrics/cm5-fastedge-runs/20260626T031609Z_17ce868f7e47_0b2fab9ef9c2_deba813ad972`.
+- `FASTEDGE_DIRECT_SPLIT_BANDS=4`: exact but slower. `FASTEDGE_DIRECT_SPLIT_BANDS=8`: broken for this path, returned `0` detections. Run: `metrics/cm5-fastedge-runs/20260626T031645Z_17ce868f7e47_0b2fab9ef9c2_deba813ad972`.
+- Low-contrast full-cell gates stayed exact but were timing-neutral/noisy. Run: `metrics/cm5-fastedge-runs/20260626T031246Z_17ce868f7e47_11e03a8eaf74_758c7cee3572`.
+
+Current implication:
+
+- This pass gives a modest exact default p95 improvement, not the final architecture win.
+- The remaining wall is still the exact row-run/component publish contract: `emit_trace_cc_runs`, especially `trace_publish`.
+- The next serious path remains fused online geometry: update root-local hull/extrema sidecars during row label and seam union so later `trace_relabel`/geometry scans become unnecessary.
+
+Sidecar hook prototype:
+
+- Added a bounded mask-level event hook prototype in `crates/mask/src/run_label.rs` and `crates/mask/src/labeled_rowrun_range.rs`.
+- It introduces:
+  - `ComponentRunLabelRunEvent`
+  - `ComponentRunLabelUnionEvent`
+  - `ComponentRunLabelEventSink`
+  - `ComponentRunEntryInPlaceRowLabeler::apply_with_events`
+  - split-boundary `merge_with_events`
+  - two-range `join_with_events`
+- The default detector path is unchanged unless `EIDOS_MASK_ROW_LABEL_GEOMETRY_EVENTS` is explicitly set and a caller uses the event APIs.
+- Purpose: give `aruco` a clean way to update contour-side root geometry during row label/seam union without making `mask` depend on `contour`.
+- Local verification after integration: `cargo fmt` and `cargo check -p eidos-examples --bin eidos_detect_image --features csv,rayon` pass.
+
+ROI-scope retest:
+
+- Tested `FASTEDGE_DIRECT_EMIT_FRONTEND_ROIS=1` with pads `16/32/64`, union gate, and forced `FASTEDGE_DIRECT_TRACE_ROI_MAX_AREA_X1000=1000`.
+- Runs:
+  - `metrics/cm5-fastedge-runs/20260626T032514Z_17ce868f7e47_06a27283c22f_3d6ec9ae3fd3`
+  - `metrics/cm5-fastedge-runs/20260626T032636Z_17ce868f7e47_c443836e3f18_5da014728b31`
+- All tested ROI-scope variants stayed exact at `1362`.
+- Work stats showed `cc_run_count`, `trace_pre_filter_run_count`, and `trace_post_filter_run_count` unchanged from current, so the ROI path did not actually reduce exact run publisher work.
+- Decision: do not promote ROI scoping as-is. If this path is revisited, first make the scoped publisher measurably reduce `cc_run_count`; timing alone is too noisy.
+
+### 2026-06-26 root-chain candidate and active-index emit follow-up
+
+Fresh CM5 proof runs after adding event counters, root-run capture, candidate root-run
+chains, and active-index mask emit:
+
+- `metrics/cm5-fastedge-runs/20260626T035603Z_17ce868f7e47_ba0ef44eacc3_bfe82d28727d`
+- `metrics/cm5-fastedge-runs/20260626T040032Z_17ce868f7e47_3c81dc03b3ca_38f7e396e4ca`
+- `metrics/cm5-fastedge-runs/20260626T040137Z_17ce868f7e47_5172c5362990_ea47834be14d`
+- `metrics/cm5-fastedge-runs/20260626T040520Z_17ce868f7e47_b8064b48a58b_ea47834be14d`
+
+Current exact baseline:
+
+- Exact `1362` detections on all current repeats.
+- Six-repeat run `20260626T040137...`: mean wall avg `1.355 ms`, mean wall p95 `2.162 ms`.
+- Bottleneck remains `emit_trace_cc_runs`; latest deep read puts `trace_publish` at roughly 70% of that stage.
+
+`FASTEDGE_FAST_CELL_GRID_ACTIVE_INDEX_EMIT=1`:
+
+- Exact `1362` detections for all six repeats.
+- Same six-repeat run: mean wall avg `1.262 ms`, mean wall p95 `2.153 ms`.
+- Decision: keep env-gated for now. It is exact and improves average time, but p95 barely moves, so it is not the architectural speed step.
+
+`FASTEDGE_DIRECT_CANDIDATE_GEOM_AFTER_BOUNDS=1` after root-run chain rewrite:
+
+- Bare-current run `20260626T040032...`: drops from `1362` to `1326`.
+- Explicit one-pass speed-env run `20260626T040520...`: base is already only `1358`; candidate drops further to `1325`.
+- It does reduce `append_boundary_extrema_quads` heavily, but the root candidate gate is losing real tags.
+- Decision: do not promote. Keep it as diagnostic evidence only, or fix exactness before any timing discussion.
+
+Current direction:
+
+- Stop trying to make candidate geometry a detector path until exactness is restored.
+- The next serious speed path is still an online geometry sidecar: update root-local bounds/extrema/hull spans during row labeling and split-band seam unions, then avoid the later broad durable-run publish/scan contract.
+
+First online geometry sidecar prototype:
+
+- Added env gate `FASTEDGE_DIRECT_ONLINE_GEOM_SIDECAR=1`.
+- It wires run/union label events into `ComponentRunRootGeometrySidecarCleaner` for the single `FASTEDGE_DIRECT_GEOM_ONLY=1` path.
+- CM5 run: `metrics/cm5-fastedge-runs/20260626T040940Z_17ce868f7e47_0e5e54756bfa_01d2c89a8630`
+- Result:
+  - `FASTEDGE_DIRECT_GEOM_ONLY=1`: `1330` detections, p95 `2.524 ms`.
+  - `FASTEDGE_DIRECT_GEOM_ONLY=1 FASTEDGE_DIRECT_ONLINE_GEOM_SIDECAR=1`: `4` detections, p95 `3.006 ms`.
+- Decision: not viable yet. The sidecar concept still targets the correct wall, but this prototype is missing equivalence with the existing geometry producer, likely around root normalization and/or split-band/two-band seam semantics.
+
+### 2026-06-26 exact sidecar cleanup and sparse zero-bit pass
+
+Exact selected-cell online geometry sidecar:
+
+- Added `FASTEDGE_DIRECT_EXACT_ONLINE_GEOM_SIDECAR=1` to attach geometry sidecar events to the selected-cell exact row-run producer instead of the earlier geom-only producer.
+- Reused the sidecar cleaner across events and re-enabled identical-row label reuse in this env path.
+- CM5 proof run: `metrics/cm5-fastedge-runs/20260626T042306Z_17ce868f7e47_31e1696f13ae_7185ae807b8e`
+  - `current`: exact `1362`; mean p95 `2.611 ms`.
+  - `exact_sidecar`: exact `1362`; mean p95 `2.197 ms`.
+  - Stage p95 mean moved:
+    - `emit_trace_cc_runs`: `1.678 -> 1.300 ms`
+    - `trace_publish`: `1.363 -> 1.008 ms`
+    - `trace_relabel`: `0.182 -> 0.171 ms`
+- Follow-up CM5 run after zero-bit sparse guards: `metrics/cm5-fastedge-runs/20260626T042922Z_17ce868f7e47_7dcc8f9011e2_c13fdb51a51b`
+  - `current`: exact `1362`; mean p95 `2.660 ms`.
+  - `exact_sidecar`: exact `1362`; mean p95 `2.211 ms`.
+  - Stage p95 mean:
+    - `current emit_trace_cc_runs`: `1.861 ms`, `trace_publish`: `1.506 ms`
+    - `exact_sidecar emit_trace_cc_runs`: `1.322 ms`, `trace_publish`: `1.021 ms`
+
+Sparse zero-bit emitter cleanup:
+
+- Added exact zero-bit skips in active-cell row emitters and slab emitters:
+  - grouped same-cutoff bitmasks
+  - grouped active-cell bitmasks
+  - 16-wide bitmasks
+  - 8-wide bitmasks
+  - all-zero slab bitset rows at final scan
+- This is source-equivalent: zero bitmasks previously produced no runs, but still paid helper/scanning overhead.
+- CM5 evidence says this is not a major p95 move by itself. Keep as low-risk cleanup, but do not count it as the speed breakthrough.
+
+Current conclusion:
+
+- The exact sidecar is now real and exact, and it consistently reduces broad publish/geometry cost, but the detector remains around a `2.1-2.3 ms` p95 class on CM5 for the exact sidecar path.
+- The remaining wall is not decode or corner postprocess. It is still the broad two-range row-run/geometry contract, especially `trace_publish` inside `emit_trace_cc_runs`.
+- The next serious implementation is the full two-range online geometry sidecar:
+  - collect top and bottom sidecars during `TraceLabeledRowrunTwoRangePublishCleaner::publish_with_events`,
+  - merge sidecars through `TraceLabeledRowrunTwoRangeJoinCleaner::join_with_events`,
+  - handle bottom label offset/compression exactly,
+  - mark prebuilt current geometry/extrema ready without the later broad relabel/geometry scan.
+- Anything less than that is likely another small/noisy optimization.
+
+### 2026-06-26 exact sidecar correction
+
+Important correction:
+
+- `ComponentRunEntryInPlaceRowLabeler::apply_with_events` was gated by `EIDOS_MASK_ROW_LABEL_GEOMETRY_EVENTS`
+  or `FASTEDGE_DIRECT_ONLINE_GEOM_SIDECAR`, but not by `FASTEDGE_DIRECT_EXACT_ONLINE_GEOM_SIDECAR`.
+- That means the earlier fast `FASTEDGE_DIRECT_EXACT_ONLINE_GEOM_SIDECAR=1` timings were not measuring real
+  exact-sidecar event emission. The detector stayed exact, but the sidecar speed label was misleading.
+- Fixed the event gate to include `FASTEDGE_DIRECT_EXACT_ONLINE_GEOM_SIDECAR`.
+
+CM5 proof with the corrected event gate:
+
+- Run: `metrics/cm5-fastedge-runs/20260626T052322Z_17ce868f7e47_958ee35115f3_bbd4575d98de`
+- `current`: exact `1362`, p95 repeats `2.757`, `2.553 ms`.
+- `row_major_sidecar_events`: exact `1362`, p95 repeats `3.086`, `3.080 ms`.
+- `component_runs_sidecar_events`: exact `1362`, p95 repeats `3.140`, `3.092 ms`.
+
+Direct sidecar append cleanup:
+
+- Replaced the sidecar per-run append path that constructed a generic cleaner plus `std::iter::once(...)`
+  for every run with direct clipped-extrema update plus direct hull-row-span append.
+- CM5 proof: `metrics/cm5-fastedge-runs/20260626T052634Z_17ce868f7e47_00c6f1b67309_24ad63d62aa9`
+- `current`: exact `1362`, p95 repeats `2.969`, `2.951 ms` in that noisy run.
+- `row_major_sidecar_direct_append`: exact `1362`, p95 repeats `3.045`, `3.081 ms`.
+- `component_runs_sidecar_direct_append`: exact `1362`, p95 repeats `3.065`, `3.043 ms`.
+- Conclusion: direct append is cleaner and exact, but it does not salvage the real sidecar-events path.
+
+Rejected/diagnostic from this pass:
+
+- Per-cell cutoff caching in the selected-cell exact row-major emit path did not improve CM5 p95 for the exact
+  candidates. It adds another materialization pass over selected cells and should not be treated as a promoted speed
+  path.
+- Real exact online sidecar emission is currently slower than the default detector. Do not cite the old `2.1-2.3 ms`
+  sidecar numbers as valid sidecar-event timings.
+
+Current speed direction after correction:
+
+- Treat the default/current detector as the honest baseline again.
+- The remaining wall is still `emit_trace_cc_runs`, especially `trace_publish`.
+- The serious next rewrite is not another sidecar wrapper: it is a streaming row pipeline that emits component runs,
+  labels the row, and produces the downstream geometry needed by ROI/quad generation without a later broad publish scan.
+
+### 2026-06-26 split-band and low-cost quality probes
+
+Split-band CM5 probe:
+
+- Run: `metrics/cm5-fastedge-runs/20260626T053005Z_17ce868f7e47_00c6f1b67309_24ad63d62aa9`
+- `current`: exact `1362`, p95 repeats `2.706`, `3.250`, `3.776 ms`.
+- `FASTEDGE_DIRECT_SPLIT_BANDS=4`: `1326` detections, p95 around `4.05-4.11 ms`.
+- `FASTEDGE_DIRECT_SPLIT_BANDS=8`: `0` detections, p95 around `3.8-4.0 ms`.
+- `FASTEDGE_FAST_CELL_GRID_ACTIVE_INDEX_EMIT=1`: exact `1362`, p95 repeats `2.903`, `3.156`, `2.818 ms`.
+- Decision: reject split4/split8 as detector paths. They are both non-exact and slower in this tree. Active-index emit remains exact but did not move p95.
+
+Speed preset retest:
+
+- Run: `metrics/cm5-fastedge-runs/20260626T053051Z_17ce868f7e47_00c6f1b67309_24ad63d62aa9`
+- Capped cap4 variants returned `1358`, so not valid for the exact detector.
+- `fast_no_compact_trace`: exact `1362`, p95 repeats `2.996`, `3.071 ms`, not a clear improvement over current.
+- `experimental_selective_trace`: exact `1362`, p95 repeats `3.241`, `2.712 ms`; too noisy and not a promoted speed path.
+
+Predecode variant priority probe:
+
+- Implemented and tested an env-gated ordering that tried cheap scale/side variants before split variants under the same cap.
+- Run: `metrics/cm5-fastedge-runs/20260626T053435Z_17ce868f7e47_921d1ed45da5_7d39e9038dcf`
+- `cap4_base`: `1358`; side-first dropped to `1357`.
+- `cap8_base`: exact `1362`; side-first dropped to `1361`.
+- Decision: rejected and removed. The ordering can recover/adjust corners in theory, but it lost detections under current caps.
+
+Predecode edge-refine cap probe:
+
+- Run: `metrics/cm5-fastedge-runs/20260626T053615Z_17ce868f7e47_423dc9e9fafe_e72309add761`
+- Full cap 96 edge refine with pregate returned `1363`, but `predecode_edge_refine` p95 was about `0.46 ms` and `roi_quads` p95 rose to about `0.66 ms`.
+- Bucketed cap 96 also returned `1363`, but was not cheaper.
+- Smaller caps run: `metrics/cm5-fastedge-runs/20260626T053705Z_17ce868f7e47_423dc9e9fafe_e72309add761`
+  - cap 8/16/24 all stayed at `1362`; no detection gain.
+  - cap 8 still raised `roi_quads` p95 to roughly `0.33-0.35 ms`.
+- Decision: not promoted as a speed-compatible quality path. The full edge-refine path changes corners and can add a detection, but the cost is too large for the current budget.

@@ -705,6 +705,145 @@ pub struct ComponentRootRunSpan {
 }
 
 #[derive(Debug)]
+pub struct ComponentRunEntryRelabelBoundsRootRunArgs<'a, R> {
+    pub bounds: ComponentRunEntryRelabelBoundsArgs<'a, R>,
+    pub frame_height: usize,
+    pub run_index_offset: usize,
+    pub root_runs: &'a mut Vec<ComponentRootRunSpan>,
+    pub root_run_index_offset: usize,
+    pub root_run_heads: Option<&'a mut [usize]>,
+    pub root_run_tails: Option<&'a mut [usize]>,
+    pub root_run_next: Option<&'a mut Vec<usize>>,
+    pub no_root_run: usize,
+}
+
+pub type ComponentRunEntryRelabelBoundsRootRunCleanArgs<'a, R> =
+    ComponentRunEntryRelabelBoundsRootRunArgs<'a, R>;
+pub type ComponentRunEntryRelabelBoundsRootRunCleanReport = ComponentRunEntryRelabelBoundsReport;
+
+#[derive(Debug)]
+pub struct TraceTwoRangeFastBoundsRootRunRelabelArgs<'a, R> {
+    pub runs: &'a mut [R],
+    pub top_run_len: usize,
+    pub bottom_label_offset: usize,
+    pub parent: &'a [usize],
+    pub width: usize,
+    pub height: usize,
+    pub top_x0: &'a mut Vec<usize>,
+    pub top_y0: &'a mut Vec<usize>,
+    pub top_x1: &'a mut Vec<usize>,
+    pub top_y1: &'a mut Vec<usize>,
+    pub top_pixels: &'a mut Vec<usize>,
+    pub top_touched_roots: &'a mut Vec<usize>,
+    pub top_root_runs: &'a mut Vec<ComponentRootRunSpan>,
+    pub bottom_x0: &'a mut Vec<usize>,
+    pub bottom_y0: &'a mut Vec<usize>,
+    pub bottom_x1: &'a mut Vec<usize>,
+    pub bottom_y1: &'a mut Vec<usize>,
+    pub bottom_pixels: &'a mut Vec<usize>,
+    pub bottom_touched_roots: &'a mut Vec<usize>,
+    pub bottom_root_runs: &'a mut Vec<ComponentRootRunSpan>,
+    pub root_run_heads: &'a mut Vec<usize>,
+    pub root_run_tails: &'a mut Vec<usize>,
+    pub root_run_next: &'a mut Vec<usize>,
+}
+
+pub type TraceTwoRangeFastBoundsRootRunRelabelCleanArgs<'a, R> =
+    TraceTwoRangeFastBoundsRootRunRelabelArgs<'a, R>;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct TraceTwoRangeFastBoundsRootRunRelabelConfig {
+    pub skip_bottom_bounds_prefill: bool,
+}
+
+pub type TraceTwoRangeFastBoundsRootRunRelabelCleanConfig =
+    TraceTwoRangeFastBoundsRootRunRelabelConfig;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct TraceTwoRangeFastBoundsRootRunRelabelReport {
+    pub top_run_count: usize,
+    pub bottom_run_count: usize,
+    pub touched_root_count: usize,
+    pub top_root_run_count: usize,
+    pub bottom_root_run_count: usize,
+}
+
+pub type TraceTwoRangeFastBoundsRootRunRelabelCleanReport =
+    TraceTwoRangeFastBoundsRootRunRelabelReport;
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct TraceTwoRangeFastBoundsRootRunRelabelScratch {
+    top_relabel: ComponentRunEntryRelabelBoundsScratch,
+    bottom_relabel: ComponentRunEntryRelabelBoundsScratch,
+    bounds_merge: ComponentBoundsMergeCleanScratch,
+}
+
+pub type TraceTwoRangeFastBoundsRootRunRelabelCleanScratch =
+    TraceTwoRangeFastBoundsRootRunRelabelScratch;
+
+pub struct TraceTwoRangeFastBoundsRootRunRelabeler {
+    config: TraceTwoRangeFastBoundsRootRunRelabelConfig,
+}
+
+pub struct TraceTwoRangeFastBoundsRootRunRelabelCleaner {
+    relabeler: TraceTwoRangeFastBoundsRootRunRelabeler,
+}
+
+#[derive(Debug)]
+pub struct TraceTwoRangeFastBoundsRootRunRelabelBottomDrainArgs<'a, R> {
+    pub runs: &'a mut [R],
+    pub top_run_len: usize,
+    pub bottom_label_offset: usize,
+    pub parent: &'a [usize],
+    pub width: usize,
+    pub height: usize,
+    pub top_x0: &'a mut Vec<usize>,
+    pub top_y0: &'a mut Vec<usize>,
+    pub top_x1: &'a mut Vec<usize>,
+    pub top_y1: &'a mut Vec<usize>,
+    pub top_pixels: &'a mut Vec<usize>,
+    pub top_touched_roots: &'a mut Vec<usize>,
+    pub top_root_runs: &'a mut Vec<ComponentRootRunSpan>,
+    pub bottom_x0: &'a mut Vec<usize>,
+    pub bottom_y0: &'a mut Vec<usize>,
+    pub bottom_x1: &'a mut Vec<usize>,
+    pub bottom_y1: &'a mut Vec<usize>,
+    pub bottom_pixels: &'a mut Vec<usize>,
+    pub bottom_touched_roots: &'a mut Vec<usize>,
+    pub bottom_root_runs: &'a mut Vec<ComponentRootRunSpan>,
+    pub root_run_heads: &'a mut Vec<usize>,
+    pub root_run_tails: &'a mut Vec<usize>,
+    pub root_run_next: &'a mut Vec<usize>,
+}
+
+pub type TraceTwoRangeFastBoundsRootRunRelabelBottomDrainCleanArgs<'a, R> =
+    TraceTwoRangeFastBoundsRootRunRelabelBottomDrainArgs<'a, R>;
+pub type TraceTwoRangeFastBoundsRootRunRelabelBottomDrainCleanConfig =
+    TraceTwoRangeFastBoundsRootRunRelabelConfig;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct TraceTwoRangeFastBoundsRootRunRelabelBottomDrainReport {
+    pub relabel: TraceTwoRangeFastBoundsRootRunRelabelReport,
+    pub bottom_touched_root_count: usize,
+}
+
+pub type TraceTwoRangeFastBoundsRootRunRelabelBottomDrainCleanReport =
+    TraceTwoRangeFastBoundsRootRunRelabelBottomDrainReport;
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct TraceTwoRangeFastBoundsRootRunRelabelBottomDrainScratch {
+    drain: ComponentTouchedRootListDrainScratch,
+    relabel: TraceTwoRangeFastBoundsRootRunRelabelScratch,
+}
+
+pub type TraceTwoRangeFastBoundsRootRunRelabelBottomDrainCleanScratch =
+    TraceTwoRangeFastBoundsRootRunRelabelBottomDrainScratch;
+
+pub struct TraceTwoRangeFastBoundsRootRunRelabelBottomDrainCleaner {
+    config: TraceTwoRangeFastBoundsRootRunRelabelBottomDrainCleanConfig,
+}
+
+#[derive(Debug)]
 pub struct ComponentRunEntryRelabelBoundsRunCollectArgs<'a, R> {
     pub runs: &'a mut [R],
     pub label_offset: usize,
@@ -1214,11 +1353,49 @@ pub struct TraceComponentRunRootChainAppendCleaner {
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct TraceComponentRunRootScanSpan {
-    pub root: usize,
-    pub y: usize,
-    pub x0: usize,
-    pub x1: usize,
+    pub root: u32,
+    pub y: u16,
+    pub x0: u16,
+    pub x1: u16,
     pub include_hull: bool,
+}
+
+impl TraceComponentRunRootScanSpan {
+    #[inline]
+    pub fn new(root: usize, y: usize, x0: usize, x1: usize, include_hull: bool) -> Self {
+        Self {
+            root: root as u32,
+            y: y as u16,
+            x0: x0 as u16,
+            x1: x1 as u16,
+            include_hull,
+        }
+    }
+
+    #[inline]
+    pub fn root(self) -> usize {
+        self.root as usize
+    }
+
+    #[inline]
+    pub fn y(self) -> usize {
+        self.y as usize
+    }
+
+    #[inline]
+    pub fn x0(self) -> usize {
+        self.x0 as usize
+    }
+
+    #[inline]
+    pub fn x1(self) -> usize {
+        self.x1 as usize
+    }
+
+    #[inline]
+    pub fn set_root(&mut self, root: usize) {
+        self.root = root as u32;
+    }
 }
 
 #[derive(Debug)]
@@ -2462,6 +2639,60 @@ pub struct ComponentRowRunOnlineBoundsAppendReport {
 pub struct ComponentLabelUnion {
     pub keep: usize,
     pub drop: usize,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ComponentRunLabelRunEvent {
+    pub run_index: usize,
+    pub y: usize,
+    pub x0: usize,
+    pub x1: usize,
+    pub label: usize,
+    pub root: usize,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ComponentRunLabelUnionEvent {
+    pub run_index: usize,
+    pub previous_run_index: usize,
+    pub current_label: usize,
+    pub previous_label: usize,
+    pub keep: usize,
+    pub drop: usize,
+}
+
+pub trait ComponentRunLabelEventSink {
+    fn run(&mut self, _event: ComponentRunLabelRunEvent) {}
+    fn union(&mut self, _event: ComponentRunLabelUnionEvent) {}
+}
+
+impl ComponentRunLabelEventSink for () {}
+
+impl<RunFn, UnionFn> ComponentRunLabelEventSink for (RunFn, UnionFn)
+where
+    RunFn: FnMut(ComponentRunLabelRunEvent),
+    UnionFn: FnMut(ComponentRunLabelUnionEvent),
+{
+    fn run(&mut self, event: ComponentRunLabelRunEvent) {
+        (self.0)(event);
+    }
+
+    fn union(&mut self, event: ComponentRunLabelUnionEvent) {
+        (self.1)(event);
+    }
+}
+
+pub fn component_run_label_geometry_events_enabled() -> bool {
+    env_bool_run_label("EIDOS_MASK_ROW_LABEL_GEOMETRY_EVENTS")
+        || env_bool_run_label("FASTEDGE_DIRECT_ONLINE_GEOM_SIDECAR")
+        || env_bool_run_label("FASTEDGE_DIRECT_EXACT_ONLINE_GEOM_SIDECAR")
+}
+
+fn env_bool_run_label(name: &str) -> bool {
+    std::env::var_os(name).is_some_and(|value| {
+        let value = value.to_string_lossy();
+        value == "1" || value.eq_ignore_ascii_case("true") || value.eq_ignore_ascii_case("yes")
+    })
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -3873,6 +4104,37 @@ impl Default for ComponentBoundsEnsureCleaner {
     }
 }
 
+fn append_component_root_run_span_chain(
+    root: usize,
+    root_run_index: usize,
+    no_root_run: usize,
+    root_run_heads: &mut [usize],
+    root_run_tails: &mut [usize],
+    root_run_next: &mut Vec<usize>,
+) -> bool {
+    if root >= root_run_heads.len() || root >= root_run_tails.len() {
+        return false;
+    }
+    if root_run_index == root_run_next.len() {
+        root_run_next.push(no_root_run);
+    } else if root_run_index < root_run_next.len() {
+        root_run_next[root_run_index] = no_root_run;
+    } else {
+        root_run_next.resize(root_run_index.saturating_add(1), no_root_run);
+    }
+
+    let tail = root_run_tails[root];
+    if tail == no_root_run {
+        root_run_heads[root] = root_run_index;
+    } else if tail < root_run_next.len() {
+        root_run_next[tail] = root_run_index;
+    } else {
+        return false;
+    }
+    root_run_tails[root] = root_run_index;
+    true
+}
+
 impl ComponentRunRelabelBounds {
     pub fn new(config: ComponentRunRelabelBoundsConfig) -> Self {
         Self { config }
@@ -3980,6 +4242,14 @@ impl ComponentRunEntryRelabelBoundsCleaner {
     ) -> EidosResult<ComponentRunEntryRelabelBoundsCleanReport> {
         self.relabeler.apply(args, scratch)
     }
+
+    pub fn apply_with_root_runs<R: ComponentRunSpanMutEntry>(
+        &self,
+        args: ComponentRunEntryRelabelBoundsRootRunCleanArgs<'_, R>,
+        scratch: &mut ComponentRunEntryRelabelBoundsCleanScratch,
+    ) -> EidosResult<ComponentRunEntryRelabelBoundsRootRunCleanReport> {
+        self.relabeler.apply_with_root_runs(args, scratch)
+    }
 }
 
 impl Default for ComponentRunEntryRelabelBoundsCleaner {
@@ -4060,11 +4330,358 @@ impl ComponentRunEntryRelabelBounds {
             pixels: pixels_total,
         })
     }
+
+    pub fn apply_with_root_runs<R: ComponentRunSpanMutEntry>(
+        &self,
+        args: ComponentRunEntryRelabelBoundsRootRunArgs<'_, R>,
+        scratch: &mut ComponentRunEntryRelabelBoundsScratch,
+    ) -> EidosResult<ComponentRunEntryRelabelBoundsReport> {
+        let ComponentRunEntryRelabelBoundsRootRunArgs {
+            bounds,
+            frame_height,
+            run_index_offset,
+            root_runs,
+            root_run_index_offset,
+            root_run_heads,
+            root_run_tails,
+            root_run_next,
+            no_root_run,
+        } = args;
+        let ComponentRunEntryRelabelBoundsArgs {
+            runs,
+            label_offset,
+            parent,
+            width,
+            height,
+            x0,
+            y0,
+            x1,
+            y1,
+            pixels,
+            touched_roots,
+        } = bounds;
+        if width > u32::MAX as usize || height > u32::MAX as usize {
+            return Err(EidosError::InvalidFrameDescriptor {
+                reason: "component run entry relabel bounds dimensions exceed run coordinates",
+            });
+        }
+        let label_count = pixels.len();
+        if x0.len() < label_count
+            || y0.len() < label_count
+            || x1.len() < label_count
+            || y1.len() < label_count
+        {
+            return Err(EidosError::InvalidFrameDescriptor {
+                reason: "component run entry relabel bounds arrays are inconsistent",
+            });
+        }
+        if runs.iter().any(|run| {
+            run.component_label().saturating_add(label_offset) >= parent.len()
+                || parent[run.component_label().saturating_add(label_offset)] >= label_count
+        }) {
+            return Err(EidosError::InvalidFrameDescriptor {
+                reason: "component run entry relabel bounds parent table is smaller than run labels",
+            });
+        }
+
+        let _ = scratch;
+        root_runs.clear();
+        let mut root_run_chain = match (root_run_heads, root_run_tails, root_run_next) {
+            (Some(heads), Some(tails), Some(next)) => Some((heads, tails, next)),
+            _ => None,
+        };
+        let run_count = runs.len();
+        let touched_start = touched_roots.len();
+        let mut pixels_total = 0usize;
+        for (relative_run_index, run) in runs.iter_mut().enumerate() {
+            let root = component_label_find_compressed_or_readonly(
+                parent,
+                run.component_label().saturating_add(label_offset),
+            );
+            run.set_component_label(root);
+            let y = run.component_y();
+            let run_x0 = run.component_x0();
+            let run_x1 = run.component_x1();
+            let run_pixels = run_x1.saturating_sub(run_x0);
+            pixels_total = pixels_total.saturating_add(run_pixels);
+            if pixels[root] == 0 {
+                touched_roots.push(root);
+                x0[root] = run_x0.min(width);
+                y0[root] = y.min(height);
+                x1[root] = run_x1.min(width);
+                y1[root] = y.saturating_add(1).min(height);
+                pixels[root] = run_pixels;
+            } else {
+                x0[root] = x0[root].min(run_x0);
+                y0[root] = y0[root].min(y);
+                x1[root] = x1[root].max(run_x1);
+                y1[root] = y1[root].max(y.saturating_add(1));
+                pixels[root] = pixels[root].saturating_add(run_pixels);
+            }
+
+            if run_x0 < run_x1 && y < frame_height {
+                let root_run_index = root_run_index_offset.saturating_add(root_runs.len());
+                root_runs.push(ComponentRootRunSpan {
+                    run_index: run_index_offset.saturating_add(relative_run_index),
+                    root,
+                    y,
+                    x0: run_x0,
+                    x1: run_x1,
+                });
+                if let Some((heads, tails, next)) = root_run_chain.as_mut() {
+                    append_component_root_run_span_chain(
+                        root,
+                        root_run_index,
+                        no_root_run,
+                        heads,
+                        tails,
+                        next,
+                    );
+                }
+            }
+        }
+
+        Ok(ComponentRunEntryRelabelBoundsReport {
+            run_count,
+            touched_root_count: touched_roots.len().saturating_sub(touched_start),
+            pixels: pixels_total,
+        })
+    }
 }
 
 impl Default for ComponentRunEntryRelabelBounds {
     fn default() -> Self {
         Self::new(ComponentRunEntryRelabelBoundsConfig)
+    }
+}
+
+impl TraceTwoRangeFastBoundsRootRunRelabeler {
+    pub fn new(config: TraceTwoRangeFastBoundsRootRunRelabelConfig) -> Self {
+        Self { config }
+    }
+
+    pub fn config(&self) -> TraceTwoRangeFastBoundsRootRunRelabelConfig {
+        self.config
+    }
+
+    pub fn relabel<R>(
+        &self,
+        args: TraceTwoRangeFastBoundsRootRunRelabelArgs<'_, R>,
+        scratch: &mut TraceTwoRangeFastBoundsRootRunRelabelScratch,
+    ) -> EidosResult<TraceTwoRangeFastBoundsRootRunRelabelReport>
+    where
+        R: ComponentRunSpanMutEntry,
+    {
+        args.bottom_touched_roots.clear();
+        ComponentBoundsPrepareCleaner::default().prepare(
+            ComponentBoundsPrepareCleanArgs {
+                label_count: args.parent.len(),
+                x0: &mut *args.bottom_x0,
+                y0: &mut *args.bottom_y0,
+                x1: &mut *args.bottom_x1,
+                y1: &mut *args.bottom_y1,
+                pixels: &mut *args.bottom_pixels,
+                touched_roots: &mut *args.bottom_touched_roots,
+            },
+            if self.config.skip_bottom_bounds_prefill {
+                ComponentBoundsPrepareMode::Zeroed
+            } else {
+                ComponentBoundsPrepareMode::Full {
+                    width: args.width,
+                    height: args.height,
+                }
+            },
+            &mut ComponentBoundsPrepareScratch,
+        );
+
+        let top_run_len = args.top_run_len.min(args.runs.len());
+        let (top_slice, bottom_slice) = args.runs.split_at_mut(top_run_len);
+        let no_root_run = usize::MAX;
+        args.root_run_heads.clear();
+        args.root_run_heads.resize(args.parent.len(), no_root_run);
+        args.root_run_tails.clear();
+        args.root_run_tails.resize(args.parent.len(), no_root_run);
+        args.root_run_next.clear();
+        ComponentRunEntryRelabelBoundsCleaner::default().apply_with_root_runs(
+            ComponentRunEntryRelabelBoundsRootRunArgs {
+                bounds: ComponentRunEntryRelabelBoundsArgs {
+                    runs: top_slice,
+                    label_offset: 0,
+                    parent: args.parent,
+                    width: args.width,
+                    height: args.height,
+                    x0: &mut *args.top_x0,
+                    y0: &mut *args.top_y0,
+                    x1: &mut *args.top_x1,
+                    y1: &mut *args.top_y1,
+                    pixels: &mut *args.top_pixels,
+                    touched_roots: &mut *args.top_touched_roots,
+                },
+                frame_height: args.height,
+                run_index_offset: 0,
+                root_runs: args.top_root_runs,
+                root_run_index_offset: 0,
+                root_run_heads: Some(args.root_run_heads.as_mut_slice()),
+                root_run_tails: Some(args.root_run_tails.as_mut_slice()),
+                root_run_next: Some(&mut *args.root_run_next),
+                no_root_run,
+            },
+            &mut scratch.top_relabel,
+        )?;
+        let bottom_root_run_index_offset = args.top_root_runs.len();
+        ComponentRunEntryRelabelBoundsCleaner::default().apply_with_root_runs(
+            ComponentRunEntryRelabelBoundsRootRunArgs {
+                bounds: ComponentRunEntryRelabelBoundsArgs {
+                    runs: bottom_slice,
+                    label_offset: args.bottom_label_offset,
+                    parent: args.parent,
+                    width: args.width,
+                    height: args.height,
+                    x0: &mut *args.bottom_x0,
+                    y0: &mut *args.bottom_y0,
+                    x1: &mut *args.bottom_x1,
+                    y1: &mut *args.bottom_y1,
+                    pixels: &mut *args.bottom_pixels,
+                    touched_roots: &mut *args.bottom_touched_roots,
+                },
+                frame_height: args.height,
+                run_index_offset: top_run_len,
+                root_runs: args.bottom_root_runs,
+                root_run_index_offset: bottom_root_run_index_offset,
+                root_run_heads: Some(args.root_run_heads.as_mut_slice()),
+                root_run_tails: Some(args.root_run_tails.as_mut_slice()),
+                root_run_next: Some(&mut *args.root_run_next),
+                no_root_run,
+            },
+            &mut scratch.bottom_relabel,
+        )?;
+        ComponentBoundsMergeCleaner::default().apply(
+            ComponentBoundsMergeCleanArgs {
+                src_touched_roots: args.bottom_touched_roots.as_slice(),
+                src_x0: &*args.bottom_x0,
+                src_y0: &*args.bottom_y0,
+                src_x1: &*args.bottom_x1,
+                src_y1: &*args.bottom_y1,
+                src_pixels: &*args.bottom_pixels,
+                dst_x0: &mut *args.top_x0,
+                dst_y0: &mut *args.top_y0,
+                dst_x1: &mut *args.top_x1,
+                dst_y1: &mut *args.top_y1,
+                dst_pixels: &mut *args.top_pixels,
+                dst_touched_roots: &mut *args.top_touched_roots,
+            },
+            &mut scratch.bounds_merge,
+        )?;
+        Ok(TraceTwoRangeFastBoundsRootRunRelabelReport {
+            top_run_count: top_run_len,
+            bottom_run_count: args.runs.len().saturating_sub(top_run_len),
+            touched_root_count: args.top_touched_roots.len(),
+            top_root_run_count: args.top_root_runs.len(),
+            bottom_root_run_count: args.bottom_root_runs.len(),
+        })
+    }
+}
+
+impl Default for TraceTwoRangeFastBoundsRootRunRelabeler {
+    fn default() -> Self {
+        Self::new(TraceTwoRangeFastBoundsRootRunRelabelConfig::default())
+    }
+}
+
+impl TraceTwoRangeFastBoundsRootRunRelabelCleaner {
+    pub fn new(config: TraceTwoRangeFastBoundsRootRunRelabelCleanConfig) -> Self {
+        Self {
+            relabeler: TraceTwoRangeFastBoundsRootRunRelabeler::new(config),
+        }
+    }
+
+    pub fn config(&self) -> TraceTwoRangeFastBoundsRootRunRelabelCleanConfig {
+        self.relabeler.config()
+    }
+
+    pub fn relabel<R>(
+        &self,
+        args: TraceTwoRangeFastBoundsRootRunRelabelCleanArgs<'_, R>,
+        scratch: &mut TraceTwoRangeFastBoundsRootRunRelabelCleanScratch,
+    ) -> EidosResult<TraceTwoRangeFastBoundsRootRunRelabelCleanReport>
+    where
+        R: ComponentRunSpanMutEntry,
+    {
+        self.relabeler.relabel(args, scratch)
+    }
+}
+
+impl Default for TraceTwoRangeFastBoundsRootRunRelabelCleaner {
+    fn default() -> Self {
+        Self::new(TraceTwoRangeFastBoundsRootRunRelabelConfig::default())
+    }
+}
+
+impl TraceTwoRangeFastBoundsRootRunRelabelBottomDrainCleaner {
+    pub fn new(config: TraceTwoRangeFastBoundsRootRunRelabelBottomDrainCleanConfig) -> Self {
+        Self { config }
+    }
+
+    pub fn config(&self) -> TraceTwoRangeFastBoundsRootRunRelabelBottomDrainCleanConfig {
+        self.config
+    }
+
+    pub fn relabel<R>(
+        &self,
+        args: TraceTwoRangeFastBoundsRootRunRelabelBottomDrainCleanArgs<'_, R>,
+        scratch: &mut TraceTwoRangeFastBoundsRootRunRelabelBottomDrainCleanScratch,
+    ) -> EidosResult<TraceTwoRangeFastBoundsRootRunRelabelBottomDrainCleanReport>
+    where
+        R: ComponentRunSpanMutEntry,
+    {
+        let mut bottom_touched_roots = ComponentTouchedRootListDrainer::default()
+            .drain(
+                ComponentTouchedRootListDrainArgs {
+                    touched_roots: args.bottom_touched_roots,
+                },
+                &mut scratch.drain,
+            )
+            .touched_roots;
+        let relabel = TraceTwoRangeFastBoundsRootRunRelabelCleaner::new(self.config).relabel(
+            TraceTwoRangeFastBoundsRootRunRelabelArgs {
+                runs: args.runs,
+                top_run_len: args.top_run_len,
+                bottom_label_offset: args.bottom_label_offset,
+                parent: args.parent,
+                width: args.width,
+                height: args.height,
+                top_x0: args.top_x0,
+                top_y0: args.top_y0,
+                top_x1: args.top_x1,
+                top_y1: args.top_y1,
+                top_pixels: args.top_pixels,
+                top_touched_roots: args.top_touched_roots,
+                top_root_runs: args.top_root_runs,
+                bottom_x0: args.bottom_x0,
+                bottom_y0: args.bottom_y0,
+                bottom_x1: args.bottom_x1,
+                bottom_y1: args.bottom_y1,
+                bottom_pixels: args.bottom_pixels,
+                bottom_touched_roots: &mut bottom_touched_roots,
+                bottom_root_runs: args.bottom_root_runs,
+                root_run_heads: args.root_run_heads,
+                root_run_tails: args.root_run_tails,
+                root_run_next: args.root_run_next,
+            },
+            &mut scratch.relabel,
+        )?;
+        let bottom_touched_root_count = bottom_touched_roots.len();
+        *args.bottom_touched_roots = bottom_touched_roots;
+        Ok(TraceTwoRangeFastBoundsRootRunRelabelBottomDrainReport {
+            relabel,
+            bottom_touched_root_count,
+        })
+    }
+}
+
+impl Default for TraceTwoRangeFastBoundsRootRunRelabelBottomDrainCleaner {
+    fn default() -> Self {
+        Self::new(TraceTwoRangeFastBoundsRootRunRelabelConfig::default())
     }
 }
 
@@ -5620,41 +6237,41 @@ impl TraceComponentRunRootScanner {
                     report.chained_count = report.chained_count.saturating_add(1);
                 }
                 if self.config.firstpass_extrema {
-                    args.spans.push(TraceComponentRunRootScanSpan {
+                    args.spans.push(TraceComponentRunRootScanSpan::new(
                         root,
-                        y: run.component_y(),
-                        x0: run.component_x0(),
-                        x1: run.component_x1(),
-                        include_hull: false,
-                    });
+                        run.component_y(),
+                        run.component_x0(),
+                        run.component_x1(),
+                        false,
+                    ));
                 }
             } else if self.config.onepass_geom {
-                args.spans.push(TraceComponentRunRootScanSpan {
+                args.spans.push(TraceComponentRunRootScanSpan::new(
                     root,
-                    y: run.component_y(),
-                    x0: run.component_x0(),
-                    x1: run.component_x1(),
-                    include_hull: self.config.onepass_include_hull,
-                });
+                    run.component_y(),
+                    run.component_x0(),
+                    run.component_x1(),
+                    self.config.onepass_include_hull,
+                ));
             } else if self.config.scan_runs_only {
                 if self.config.firstpass_extrema {
-                    args.spans.push(TraceComponentRunRootScanSpan {
+                    args.spans.push(TraceComponentRunRootScanSpan::new(
                         root,
-                        y: run.component_y(),
-                        x0: run.component_x0(),
-                        x1: run.component_x1(),
-                        include_hull: false,
-                    });
+                        run.component_y(),
+                        run.component_x0(),
+                        run.component_x1(),
+                        false,
+                    ));
                 }
             } else {
                 if self.config.firstpass_extrema {
-                    args.spans.push(TraceComponentRunRootScanSpan {
+                    args.spans.push(TraceComponentRunRootScanSpan::new(
                         root,
-                        y: run.component_y(),
-                        x0: run.component_x0(),
-                        x1: run.component_x1(),
-                        include_hull: false,
-                    });
+                        run.component_y(),
+                        run.component_x0(),
+                        run.component_x1(),
+                        false,
+                    ));
                 }
                 let packed = TraceComponentRunPackedAppendCleaner::default().append(
                     ComponentRunPackedAppendArgs {
@@ -5788,41 +6405,41 @@ impl TraceComponentRunRootBoundsScanner {
                     report.chained_count = report.chained_count.saturating_add(1);
                 }
                 if self.config.firstpass_extrema {
-                    args.spans.push(TraceComponentRunRootScanSpan {
+                    args.spans.push(TraceComponentRunRootScanSpan::new(
                         root,
-                        y: run.component_y(),
-                        x0: run.component_x0(),
-                        x1: run.component_x1(),
-                        include_hull: false,
-                    });
+                        run.component_y(),
+                        run.component_x0(),
+                        run.component_x1(),
+                        false,
+                    ));
                 }
             } else if self.config.onepass_geom {
-                args.spans.push(TraceComponentRunRootScanSpan {
+                args.spans.push(TraceComponentRunRootScanSpan::new(
                     root,
-                    y: run.component_y(),
-                    x0: run.component_x0(),
-                    x1: run.component_x1(),
-                    include_hull: self.config.onepass_include_hull,
-                });
+                    run.component_y(),
+                    run.component_x0(),
+                    run.component_x1(),
+                    self.config.onepass_include_hull,
+                ));
             } else if self.config.scan_runs_only {
                 if self.config.firstpass_extrema {
-                    args.spans.push(TraceComponentRunRootScanSpan {
+                    args.spans.push(TraceComponentRunRootScanSpan::new(
                         root,
-                        y: run.component_y(),
-                        x0: run.component_x0(),
-                        x1: run.component_x1(),
-                        include_hull: false,
-                    });
+                        run.component_y(),
+                        run.component_x0(),
+                        run.component_x1(),
+                        false,
+                    ));
                 }
             } else {
                 if self.config.firstpass_extrema {
-                    args.spans.push(TraceComponentRunRootScanSpan {
+                    args.spans.push(TraceComponentRunRootScanSpan::new(
                         root,
-                        y: run.component_y(),
-                        x0: run.component_x0(),
-                        x1: run.component_x1(),
-                        include_hull: false,
-                    });
+                        run.component_y(),
+                        run.component_x0(),
+                        run.component_x1(),
+                        false,
+                    ));
                 }
                 let packed = TraceComponentRunPackedAppendCleaner::default().append(
                     ComponentRunPackedAppendArgs {
@@ -6460,59 +7077,211 @@ impl ComponentRunEntryInPlaceRowLabeler {
                 ..ComponentRunEntryInPlaceRowLabelReport::default()
             });
         }
-        if self.config.mode == ComponentRunBufferedRowLabelMode::Reuse
-            && args.x0.is_none()
-            && args.y0.is_none()
-            && args.x1.is_none()
-            && args.y1.is_none()
-            && args.pixels.is_none()
-        {
-            return label_component_run_entries_reuse_in_place(
+        let runs = args.runs;
+        let parent = args.parent;
+        let bounds = (args.x0, args.y0, args.x1, args.y1, args.pixels);
+        match (self.config.mode, bounds) {
+            (ComponentRunBufferedRowLabelMode::Reuse, (None, None, None, None, None)) => {
+                return label_component_run_entries_reuse_in_place(
+                    self.config.online,
+                    runs,
+                    row_start,
+                    row_end,
+                    prev_row_start,
+                    prev_row_end,
+                    parent,
+                    None,
+                );
+            }
+            (
+                ComponentRunBufferedRowLabelMode::Reuse,
+                (Some(x0), Some(y0), Some(x1), Some(y1), Some(pixels)),
+            ) => {
+                return label_component_run_entries_reuse_in_place(
+                    self.config.online,
+                    runs,
+                    row_start,
+                    row_end,
+                    prev_row_start,
+                    prev_row_end,
+                    parent,
+                    Some(ComponentRunEntryInPlaceStatsMut {
+                        x0,
+                        y0,
+                        x1,
+                        y1,
+                        pixels,
+                    }),
+                );
+            }
+            (_, (x0, y0, x1, y1, pixels)) => {
+                scratch.runs.clear();
+                scratch.runs.extend(
+                    runs[row_start..row_end]
+                        .iter()
+                        .copied()
+                        .map(|run| run.to_component_run_span()),
+                );
+                scratch.previous.clear();
+                scratch.previous.extend(
+                    runs[prev_row_start..prev_row_end]
+                        .iter()
+                        .copied()
+                        .map(|run| run.to_component_run_span()),
+                );
+
+                let report = ComponentRunBufferedRowLabeler::new(self.config).apply(
+                    ComponentRunBufferedRowLabelArgs {
+                        current_runs: scratch.runs.as_mut_slice(),
+                        previous_runs: scratch.previous.as_slice(),
+                        parent,
+                        x0,
+                        y0,
+                        x1,
+                        y1,
+                        pixels,
+                    },
+                    &mut scratch.label,
+                )?;
+                for (dst, src) in runs[row_start..row_end]
+                    .iter_mut()
+                    .zip(scratch.runs.iter().copied())
+                {
+                    dst.set_component_label(src.label as usize);
+                }
+                Ok(report)
+            }
+        }
+    }
+
+    pub fn apply_with_events<R, S>(
+        &self,
+        args: ComponentRunEntryInPlaceRowLabelArgs<'_, R>,
+        scratch: &mut ComponentRunEntryInPlaceRowLabelScratch,
+        sink: &mut S,
+    ) -> EidosResult<ComponentRunEntryInPlaceRowLabelReport>
+    where
+        R: ComponentRunSpanMutEntry,
+        S: ComponentRunLabelEventSink,
+    {
+        if !component_run_label_geometry_events_enabled() {
+            return self.apply(args, scratch);
+        }
+
+        let row_index = args.y.saturating_sub(args.y_start);
+        if row_index + 1 >= args.row_offsets.len() {
+            return Err(EidosError::InvalidFrameDescriptor {
+                reason: "component run entry in-place row label row offsets are smaller than row index",
+            });
+        }
+        let row_start = args.row_offsets[row_index].min(args.runs.len());
+        let row_end = args.row_offsets[row_index + 1].min(args.runs.len());
+        if row_start > row_end {
+            return Err(EidosError::InvalidFrameDescriptor {
+                reason: "component run entry in-place row label offsets are not monotonic",
+            });
+        }
+        let (prev_row_start, prev_row_end) = if row_index == 0 {
+            (row_start, row_start)
+        } else {
+            (
+                args.row_offsets[row_index - 1].min(args.runs.len()),
+                args.row_offsets[row_index].min(args.runs.len()),
+            )
+        };
+        if prev_row_start > prev_row_end {
+            return Err(EidosError::InvalidFrameDescriptor {
+                reason: "component run entry in-place row label previous offsets are not monotonic",
+            });
+        }
+        if row_start == row_end {
+            return Ok(ComponentRunEntryInPlaceRowLabelReport {
+                previous_run_count: prev_row_end.saturating_sub(prev_row_start),
+                ..ComponentRunEntryInPlaceRowLabelReport::default()
+            });
+        }
+        let runs = args.runs;
+        let parent = args.parent;
+        let bounds = (args.x0, args.y0, args.x1, args.y1, args.pixels);
+        match (self.config.mode, bounds) {
+            (ComponentRunBufferedRowLabelMode::Reuse, (None, None, None, None, None)) => {
+                label_component_run_entries_reuse_in_place_with_events(
+                    self.config.online,
+                    runs,
+                    row_start,
+                    row_end,
+                    prev_row_start,
+                    prev_row_end,
+                    parent,
+                    None,
+                    sink,
+                )
+            }
+            (
+                ComponentRunBufferedRowLabelMode::Reuse,
+                (Some(x0), Some(y0), Some(x1), Some(y1), Some(pixels)),
+            ) => label_component_run_entries_reuse_in_place_with_events(
                 self.config.online,
-                args.runs,
+                runs,
                 row_start,
                 row_end,
                 prev_row_start,
                 prev_row_end,
-                args.parent,
-            );
-        }
+                parent,
+                Some(ComponentRunEntryInPlaceStatsMut {
+                    x0,
+                    y0,
+                    x1,
+                    y1,
+                    pixels,
+                }),
+                sink,
+            ),
+            (_, (x0, y0, x1, y1, pixels)) => {
+                scratch.runs.clear();
+                scratch.runs.extend(
+                    runs[row_start..row_end]
+                        .iter()
+                        .copied()
+                        .map(|run| run.to_component_run_span()),
+                );
+                scratch.previous.clear();
+                scratch.previous.extend(
+                    runs[prev_row_start..prev_row_end]
+                        .iter()
+                        .copied()
+                        .map(|run| run.to_component_run_span()),
+                );
 
-        scratch.runs.clear();
-        scratch.runs.extend(
-            args.runs[row_start..row_end]
-                .iter()
-                .copied()
-                .map(|run| run.to_component_run_span()),
-        );
-        scratch.previous.clear();
-        scratch.previous.extend(
-            args.runs[prev_row_start..prev_row_end]
-                .iter()
-                .copied()
-                .map(|run| run.to_component_run_span()),
-        );
-
-        let report = ComponentRunBufferedRowLabeler::new(self.config).apply(
-            ComponentRunBufferedRowLabelArgs {
-                current_runs: scratch.runs.as_mut_slice(),
-                previous_runs: scratch.previous.as_slice(),
-                parent: args.parent,
-                x0: args.x0,
-                y0: args.y0,
-                x1: args.x1,
-                y1: args.y1,
-                pixels: args.pixels,
-            },
-            &mut scratch.label,
-        )?;
-        for (dst, src) in args.runs[row_start..row_end]
-            .iter_mut()
-            .zip(scratch.runs.iter().copied())
-        {
-            dst.set_component_label(src.label as usize);
+                let report = ComponentRunBufferedRowLabeler::new(self.config).apply(
+                    ComponentRunBufferedRowLabelArgs {
+                        current_runs: scratch.runs.as_mut_slice(),
+                        previous_runs: scratch.previous.as_slice(),
+                        parent,
+                        x0,
+                        y0,
+                        x1,
+                        y1,
+                        pixels,
+                    },
+                    &mut scratch.label,
+                )?;
+                for (offset, src) in scratch.runs.iter().copied().enumerate() {
+                    let dst = &mut runs[row_start + offset];
+                    dst.set_component_label(src.label as usize);
+                    let label = src.label as usize;
+                    sink.run(ComponentRunLabelRunEvent {
+                        run_index: row_start + offset,
+                        y: src.y as usize,
+                        x0: src.start_x as usize,
+                        x1: src.end_x as usize,
+                        label,
+                        root: component_label_find_readonly(parent, label),
+                    });
+                }
+                Ok(report)
+            }
         }
-        Ok(report)
     }
 }
 
@@ -6520,6 +7289,14 @@ impl Default for ComponentRunEntryInPlaceRowLabeler {
     fn default() -> Self {
         Self::new(ComponentRunEntryInPlaceRowLabelConfig::default())
     }
+}
+
+struct ComponentRunEntryInPlaceStatsMut<'a> {
+    x0: &'a mut Vec<usize>,
+    y0: &'a mut Vec<usize>,
+    x1: &'a mut Vec<usize>,
+    y1: &'a mut Vec<usize>,
+    pixels: &'a mut Vec<usize>,
 }
 
 fn label_component_run_entries_reuse_in_place<R: ComponentRunSpanMutEntry>(
@@ -6530,6 +7307,7 @@ fn label_component_run_entries_reuse_in_place<R: ComponentRunSpanMutEntry>(
     prev_row_start: usize,
     prev_row_end: usize,
     parent: &mut Vec<usize>,
+    mut stats: Option<ComponentRunEntryInPlaceStatsMut<'_>>,
 ) -> EidosResult<ComponentRunEntryInPlaceRowLabelReport> {
     if prev_row_end > row_start || row_end > runs.len() {
         return Err(EidosError::InvalidFrameDescriptor {
@@ -6562,7 +7340,26 @@ fn label_component_run_entries_reuse_in_place<R: ComponentRunSpanMutEntry>(
             report.same_hit_row = true;
             report.same_hit_run_count = current_runs.len();
             for (current, previous) in current_runs.iter_mut().zip(previous_runs.iter()) {
-                current.set_component_label(previous.component_label());
+                let prev_label = previous.component_label();
+                let root = if let Some(stats) = stats.as_mut() {
+                    let root = if parent[prev_label] == prev_label {
+                        prev_label
+                    } else {
+                        report.find_count = report.find_count.saturating_add(1);
+                        cc_find(parent, prev_label)
+                    };
+                    let run_y = current.component_y();
+                    let run_pixels = current
+                        .component_x1()
+                        .saturating_sub(current.component_x0());
+                    stats.y1[root] = stats.y1[root].max(run_y.saturating_add(1));
+                    stats.pixels[root] = stats.pixels[root].saturating_add(run_pixels);
+                    report.bound_update_count = report.bound_update_count.saturating_add(1);
+                    root
+                } else {
+                    prev_label
+                };
+                current.set_component_label(root);
             }
             return Ok(report);
         }
@@ -6603,17 +7400,240 @@ fn label_component_run_entries_reuse_in_place<R: ComponentRunSpanMutEntry>(
                 } else {
                     report.union_count = report.union_count.saturating_add(1);
                     report.find_count = report.find_count.saturating_add(1);
-                    cc_union_new_label_min_root(parent, root, prev_label)
+                    if let Some(stats) = stats.as_mut() {
+                        cc_union_new_label_min_root_with_stats(
+                            parent,
+                            stats.x0,
+                            stats.y0,
+                            stats.x1,
+                            stats.y1,
+                            stats.pixels,
+                            root,
+                            prev_label,
+                        )
+                    } else {
+                        cc_union_new_label_min_root(parent, root, prev_label)
+                    }
                 };
             }
             prev_index += 1;
         }
+        let run_y = run.component_y();
+        let run_x0 = run.component_x0();
+        let run_x1 = run.component_x1();
+        let run_pixels = run_x1.saturating_sub(run_x0);
         if root == usize::MAX {
             root = parent.len();
             parent.push(root);
+            if let Some(stats) = stats.as_mut() {
+                stats.x0.push(run_x0);
+                stats.y0.push(run_y);
+                stats.x1.push(run_x1);
+                stats.y1.push(run_y.saturating_add(1));
+                stats.pixels.push(run_pixels);
+                report.bound_update_count = report.bound_update_count.saturating_add(1);
+            }
             report.new_label_count = report.new_label_count.saturating_add(1);
+        } else if let Some(stats) = stats.as_mut() {
+            root = cc_find(parent, root);
+            stats.x0[root] = stats.x0[root].min(run_x0);
+            stats.y0[root] = stats.y0[root].min(run_y);
+            stats.x1[root] = stats.x1[root].max(run_x1);
+            stats.y1[root] = stats.y1[root].max(run_y.saturating_add(1));
+            stats.pixels[root] = stats.pixels[root].saturating_add(run_pixels);
+            report.bound_update_count = report.bound_update_count.saturating_add(1);
         }
         run.set_component_label(root);
+    }
+    Ok(report)
+}
+
+fn label_component_run_entries_reuse_in_place_with_events<
+    R: ComponentRunSpanMutEntry,
+    S: ComponentRunLabelEventSink,
+>(
+    config: ComponentRunOnlineLabelConfig,
+    runs: &mut [R],
+    row_start: usize,
+    row_end: usize,
+    prev_row_start: usize,
+    prev_row_end: usize,
+    parent: &mut Vec<usize>,
+    mut stats: Option<ComponentRunEntryInPlaceStatsMut<'_>>,
+    sink: &mut S,
+) -> EidosResult<ComponentRunEntryInPlaceRowLabelReport> {
+    if prev_row_end > row_start || row_end > runs.len() {
+        return Err(EidosError::InvalidFrameDescriptor {
+            reason: "component run entry direct row label ranges overlap or exceed runs",
+        });
+    }
+    let mut report = ComponentRunEntryInPlaceRowLabelReport {
+        run_count: row_end.saturating_sub(row_start),
+        previous_run_count: prev_row_end.saturating_sub(prev_row_start),
+        ..ComponentRunEntryInPlaceRowLabelReport::default()
+    };
+    let (previous_area, current_area) = runs.split_at_mut(row_start);
+    let previous_runs = &previous_area[prev_row_start..prev_row_end];
+    let current_runs = &mut current_area[..row_end - row_start];
+    let merge_gap = config.merge_gap as usize;
+
+    if config.reuse_identical_previous_row
+        && !current_runs.is_empty()
+        && current_runs.len() == previous_runs.len()
+    {
+        report.same_candidate_row = true;
+        let same = current_runs
+            .iter()
+            .zip(previous_runs.iter())
+            .all(|(current, previous)| {
+                current.component_x0() == previous.component_x0()
+                    && current.component_x1() == previous.component_x1()
+            });
+        if same {
+            report.same_hit_row = true;
+            report.same_hit_run_count = current_runs.len();
+            for (offset, (current, previous)) in current_runs
+                .iter_mut()
+                .zip(previous_runs.iter())
+                .enumerate()
+            {
+                let prev_label = previous.component_label();
+                let root = if let Some(stats) = stats.as_mut() {
+                    let root = if parent[prev_label] == prev_label {
+                        prev_label
+                    } else {
+                        report.find_count = report.find_count.saturating_add(1);
+                        cc_find(parent, prev_label)
+                    };
+                    let run_y = current.component_y();
+                    let run_pixels = current
+                        .component_x1()
+                        .saturating_sub(current.component_x0());
+                    stats.y1[root] = stats.y1[root].max(run_y.saturating_add(1));
+                    stats.pixels[root] = stats.pixels[root].saturating_add(run_pixels);
+                    report.bound_update_count = report.bound_update_count.saturating_add(1);
+                    root
+                } else {
+                    prev_label
+                };
+                current.set_component_label(root);
+                sink.run(ComponentRunLabelRunEvent {
+                    run_index: row_start + offset,
+                    y: current.component_y(),
+                    x0: current.component_x0(),
+                    x1: current.component_x1(),
+                    label: root,
+                    root: component_label_find_readonly(parent, root),
+                });
+            }
+            return Ok(report);
+        }
+    }
+
+    let mut prev_start = 0usize;
+    for (offset, run) in current_runs.iter_mut().enumerate() {
+        let run_x0 = run.component_x0();
+        let run_x1 = run.component_x1();
+        let mut root = usize::MAX;
+        while prev_start < previous_runs.len()
+            && previous_runs[prev_start]
+                .component_x1()
+                .saturating_add(merge_gap)
+                < run_x0
+        {
+            prev_start += 1;
+            report.previous_advance_count = report.previous_advance_count.saturating_add(1);
+        }
+        let mut prev_index = prev_start;
+        while prev_index < previous_runs.len()
+            && previous_runs[prev_index].component_x0() <= run_x1.saturating_add(merge_gap)
+        {
+            report.previous_scan_count = report.previous_scan_count.saturating_add(1);
+            let prev = previous_runs[prev_index];
+            if prev.component_x1().saturating_add(merge_gap) >= run_x0
+                && run_x1.saturating_add(merge_gap) >= prev.component_x0()
+            {
+                report.overlap_count = report.overlap_count.saturating_add(1);
+                let prev_label = prev.component_label();
+                root = if root == usize::MAX {
+                    if config.resolve_first_previous_label {
+                        report.find_count = report.find_count.saturating_add(1);
+                        cc_find(parent, prev_label)
+                    } else {
+                        prev_label
+                    }
+                } else {
+                    report.union_count = report.union_count.saturating_add(1);
+                    report.find_count = report.find_count.saturating_add(1);
+                    let current_root = component_label_find_readonly(parent, root);
+                    let previous_root = cc_find(parent, prev_label);
+                    if current_root != previous_root {
+                        let (keep, drop) = if current_root < previous_root {
+                            (current_root, previous_root)
+                        } else {
+                            (previous_root, current_root)
+                        };
+                        sink.union(ComponentRunLabelUnionEvent {
+                            run_index: row_start + offset,
+                            previous_run_index: prev_row_start + prev_index,
+                            current_label: root,
+                            previous_label: prev_label,
+                            keep,
+                            drop,
+                        });
+                    }
+                    if let Some(stats) = stats.as_mut() {
+                        cc_union_new_label_min_root_with_prev_root_stats(
+                            parent,
+                            stats.x0,
+                            stats.y0,
+                            stats.x1,
+                            stats.y1,
+                            stats.pixels,
+                            root,
+                            previous_root,
+                        )
+                    } else {
+                        cc_union_new_label_min_root_with_prev_root(parent, root, previous_root)
+                    }
+                };
+            }
+            prev_index += 1;
+        }
+        let run_y = run.component_y();
+        let run_x0 = run.component_x0();
+        let run_x1 = run.component_x1();
+        let run_pixels = run_x1.saturating_sub(run_x0);
+        if root == usize::MAX {
+            root = parent.len();
+            parent.push(root);
+            if let Some(stats) = stats.as_mut() {
+                stats.x0.push(run_x0);
+                stats.y0.push(run_y);
+                stats.x1.push(run_x1);
+                stats.y1.push(run_y.saturating_add(1));
+                stats.pixels.push(run_pixels);
+                report.bound_update_count = report.bound_update_count.saturating_add(1);
+            }
+            report.new_label_count = report.new_label_count.saturating_add(1);
+        } else if let Some(stats) = stats.as_mut() {
+            root = cc_find(parent, root);
+            stats.x0[root] = stats.x0[root].min(run_x0);
+            stats.y0[root] = stats.y0[root].min(run_y);
+            stats.x1[root] = stats.x1[root].max(run_x1);
+            stats.y1[root] = stats.y1[root].max(run_y.saturating_add(1));
+            stats.pixels[root] = stats.pixels[root].saturating_add(run_pixels);
+            report.bound_update_count = report.bound_update_count.saturating_add(1);
+        }
+        run.set_component_label(root);
+        sink.run(ComponentRunLabelRunEvent {
+            run_index: row_start + offset,
+            y: run_y,
+            x0: run_x0,
+            x1: run_x1,
+            label: root,
+            root: component_label_find_readonly(parent, root),
+        });
     }
     Ok(report)
 }
@@ -6659,6 +7679,50 @@ impl ComponentRunEntrySplitBoundaryMerger {
             )
         }
     }
+
+    pub fn merge_with_events<R, S>(
+        &self,
+        args: ComponentRunEntrySplitBoundaryMergeArgs<'_, R>,
+        _scratch: &mut ComponentRunEntrySplitBoundaryMergeScratch,
+        sink: &mut S,
+    ) -> EidosResult<ComponentRunEntrySplitBoundaryMergeReport>
+    where
+        R: ComponentRunSpanEntry,
+        S: ComponentRunLabelEventSink,
+    {
+        if !component_run_label_geometry_events_enabled() {
+            return self.merge(args, _scratch);
+        }
+
+        if self.config.merge_bounds {
+            let (Some(x0), Some(y0), Some(x1), Some(y1), Some(pixels)) =
+                (args.x0, args.y0, args.x1, args.y1, args.pixels)
+            else {
+                return Err(EidosError::InvalidFrameDescriptor {
+                    reason: "component run entry split boundary bounds merge requires bounds arrays",
+                });
+            };
+            merge_component_run_entry_split_boundary_impl_with_events(
+                args.split_y,
+                args.current_label_offset,
+                args.runs,
+                args.row_offsets,
+                args.parent,
+                Some((x0, y0, x1, y1, pixels)),
+                sink,
+            )
+        } else {
+            merge_component_run_entry_split_boundary_impl_with_events(
+                args.split_y,
+                args.current_label_offset,
+                args.runs,
+                args.row_offsets,
+                args.parent,
+                None,
+                sink,
+            )
+        }
+    }
 }
 
 impl Default for ComponentRunEntrySplitBoundaryMerger {
@@ -6683,6 +7747,23 @@ impl TraceComponentRunSplitBoundaryMerger {
     ) -> EidosResult<TraceComponentRunSplitBoundaryMergeReport> {
         ComponentRunEntrySplitBoundaryMerger::new(self.config).merge(args, &mut scratch.merge)
     }
+
+    pub fn merge_with_events<R, S>(
+        &self,
+        args: TraceComponentRunSplitBoundaryMergeArgs<'_, R>,
+        scratch: &mut TraceComponentRunSplitBoundaryMergeScratch,
+        sink: &mut S,
+    ) -> EidosResult<TraceComponentRunSplitBoundaryMergeReport>
+    where
+        R: ComponentRunSpanEntry,
+        S: ComponentRunLabelEventSink,
+    {
+        ComponentRunEntrySplitBoundaryMerger::new(self.config).merge_with_events(
+            args,
+            &mut scratch.merge,
+            sink,
+        )
+    }
 }
 
 impl Default for TraceComponentRunSplitBoundaryMerger {
@@ -6706,6 +7787,23 @@ impl TraceComponentRunSplitBoundaryMergeCleaner {
         scratch: &mut TraceComponentRunSplitBoundaryMergeCleanScratch,
     ) -> EidosResult<TraceComponentRunSplitBoundaryMergeCleanReport> {
         TraceComponentRunSplitBoundaryMerger::new(self.config).merge(args, &mut scratch.merge)
+    }
+
+    pub fn merge_with_events<R, S>(
+        &self,
+        args: TraceComponentRunSplitBoundaryMergeCleanArgs<'_, R>,
+        scratch: &mut TraceComponentRunSplitBoundaryMergeCleanScratch,
+        sink: &mut S,
+    ) -> EidosResult<TraceComponentRunSplitBoundaryMergeCleanReport>
+    where
+        R: ComponentRunSpanEntry,
+        S: ComponentRunLabelEventSink,
+    {
+        TraceComponentRunSplitBoundaryMerger::new(self.config).merge_with_events(
+            args,
+            &mut scratch.merge,
+            sink,
+        )
     }
 }
 
@@ -7382,6 +8480,177 @@ impl ComponentRunOnlineBoundsLabeler {
             report.bound_update_count = report.bound_update_count.saturating_add(1);
 
             run.label = root as u32;
+            scratch.current_row_runs.push(*run);
+        }
+        Ok(report)
+    }
+
+    pub fn apply_with_events<S>(
+        &self,
+        args: ComponentRunOnlineBoundsLabelArgs<'_>,
+        scratch: &mut ComponentRunOnlineLabelScratch,
+        sink: &mut S,
+    ) -> EidosResult<ComponentRunOnlineLabelReport>
+    where
+        S: ComponentRunLabelEventSink,
+    {
+        if !component_run_label_geometry_events_enabled() {
+            return self.apply(args, scratch);
+        }
+
+        let parent_len = args.parent.len();
+        if args.x0.len() < parent_len
+            || args.y0.len() < parent_len
+            || args.x1.len() < parent_len
+            || args.y1.len() < parent_len
+            || args.pixels.len() < parent_len
+        {
+            return Err(EidosError::InvalidFrameDescriptor {
+                reason: "component run online bounds label stats are smaller than parent labels",
+            });
+        }
+
+        scratch.current_row_runs.clear();
+        let mut report = ComponentRunOnlineLabelReport {
+            run_count: args.current_runs.len(),
+            previous_run_count: args.previous_runs.len(),
+            ..ComponentRunOnlineLabelReport::default()
+        };
+        if self.config.reuse_identical_previous_row
+            && !args.current_runs.is_empty()
+            && args.current_runs.len() == args.previous_runs.len()
+        {
+            report.same_candidate_row = true;
+            let same = args.current_runs.iter().zip(args.previous_runs.iter()).all(
+                |(current, previous)| {
+                    current.start_x == previous.start_x && current.end_x == previous.end_x
+                },
+            );
+            if same {
+                report.same_hit_row = true;
+                report.same_hit_run_count = args.current_runs.len();
+                for (offset, (current, previous)) in args
+                    .current_runs
+                    .iter_mut()
+                    .zip(args.previous_runs)
+                    .enumerate()
+                {
+                    let prev_label = previous.label as usize;
+                    let root = if args.parent[prev_label] == prev_label {
+                        prev_label
+                    } else {
+                        report.find_count = report.find_count.saturating_add(1);
+                        cc_find(args.parent, prev_label)
+                    };
+                    let pixels = current.end_x.saturating_sub(current.start_x) as usize;
+                    args.y1[root] = (current.y as usize).saturating_add(1);
+                    args.pixels[root] = args.pixels[root].saturating_add(pixels);
+                    current.label = root as u32;
+                    report.bound_update_count = report.bound_update_count.saturating_add(1);
+                    sink.run(ComponentRunLabelRunEvent {
+                        run_index: offset,
+                        y: current.y as usize,
+                        x0: current.start_x as usize,
+                        x1: current.end_x as usize,
+                        label: root,
+                        root,
+                    });
+                    scratch.current_row_runs.push(*current);
+                }
+                return Ok(report);
+            }
+        }
+        let mut prev_start = 0usize;
+        for (offset, run) in args.current_runs.iter_mut().enumerate() {
+            let mut root = usize::MAX;
+            while prev_start < args.previous_runs.len()
+                && args.previous_runs[prev_start]
+                    .end_x
+                    .saturating_add(self.config.merge_gap)
+                    < run.start_x
+            {
+                prev_start += 1;
+                report.previous_advance_count = report.previous_advance_count.saturating_add(1);
+            }
+            let mut prev_index = prev_start;
+            while prev_index < args.previous_runs.len()
+                && args.previous_runs[prev_index].start_x
+                    <= run.end_x.saturating_add(self.config.merge_gap)
+            {
+                report.previous_scan_count = report.previous_scan_count.saturating_add(1);
+                let prev = args.previous_runs[prev_index];
+                if prev.end_x.saturating_add(self.config.merge_gap) >= run.start_x
+                    && run.end_x.saturating_add(self.config.merge_gap) >= prev.start_x
+                {
+                    report.overlap_count = report.overlap_count.saturating_add(1);
+                    root = if root == usize::MAX {
+                        report.find_count = report.find_count.saturating_add(1);
+                        cc_find(args.parent, prev.label as usize)
+                    } else {
+                        report.union_count = report.union_count.saturating_add(1);
+                        report.find_count = report.find_count.saturating_add(1);
+                        let current_root = component_label_find_readonly(args.parent, root);
+                        let previous_root = cc_find(args.parent, prev.label as usize);
+                        if current_root != previous_root {
+                            let (keep, drop) = if current_root < previous_root {
+                                (current_root, previous_root)
+                            } else {
+                                (previous_root, current_root)
+                            };
+                            sink.union(ComponentRunLabelUnionEvent {
+                                run_index: offset,
+                                previous_run_index: prev_index,
+                                current_label: root,
+                                previous_label: prev.label as usize,
+                                keep,
+                                drop,
+                            });
+                        }
+                        cc_union_new_label_min_root_with_prev_root_stats(
+                            args.parent,
+                            args.x0,
+                            args.y0,
+                            args.x1,
+                            args.y1,
+                            args.pixels,
+                            root,
+                            previous_root,
+                        )
+                    };
+                }
+                prev_index += 1;
+            }
+
+            let pixels = run.end_x.saturating_sub(run.start_x) as usize;
+            let y = run.y as usize;
+            if root == usize::MAX {
+                root = args.parent.len();
+                args.parent.push(root);
+                args.x0.push(run.start_x as usize);
+                args.y0.push(y);
+                args.x1.push(run.end_x as usize);
+                args.y1.push(y.saturating_add(1));
+                args.pixels.push(pixels);
+                report.new_label_count = report.new_label_count.saturating_add(1);
+            } else {
+                root = cc_find(args.parent, root);
+                args.x0[root] = args.x0[root].min(run.start_x as usize);
+                args.y0[root] = args.y0[root].min(y);
+                args.x1[root] = args.x1[root].max(run.end_x as usize);
+                args.y1[root] = args.y1[root].max(y.saturating_add(1));
+                args.pixels[root] = args.pixels[root].saturating_add(pixels);
+            }
+            report.bound_update_count = report.bound_update_count.saturating_add(1);
+
+            run.label = root as u32;
+            sink.run(ComponentRunLabelRunEvent {
+                run_index: offset,
+                y,
+                x0: run.start_x as usize,
+                x1: run.end_x as usize,
+                label: root,
+                root: component_label_find_readonly(args.parent, root),
+            });
             scratch.current_row_runs.push(*run);
         }
         Ok(report)
@@ -8222,6 +9491,84 @@ fn merge_component_run_entry_split_boundary_impl<R: ComponentRunSpanEntry>(
     Ok(report)
 }
 
+fn merge_component_run_entry_split_boundary_impl_with_events<
+    R: ComponentRunSpanEntry,
+    S: ComponentRunLabelEventSink,
+>(
+    split_y: usize,
+    current_label_offset: usize,
+    runs: &[R],
+    row_offsets: &[usize],
+    parent: &mut [usize],
+    mut bounds: Option<ComponentBoundsSlices<'_>>,
+    sink: &mut S,
+) -> EidosResult<ComponentRunSplitBoundaryMergeReport> {
+    let prev_start = row_offsets[split_y - 1].min(runs.len());
+    let prev_end = row_offsets[split_y].min(runs.len());
+    let curr_start = prev_end;
+    let curr_end = row_offsets[split_y + 1].min(runs.len());
+    if prev_start > prev_end || curr_start > curr_end {
+        return Err(EidosError::InvalidFrameDescriptor {
+            reason: "component run split boundary row offsets are not monotonic",
+        });
+    }
+
+    let mut report = ComponentRunSplitBoundaryMergeReport {
+        current_run_count: curr_end.saturating_sub(curr_start),
+        ..ComponentRunSplitBoundaryMergeReport::default()
+    };
+    let mut prev_start_index = prev_start;
+    for (current_offset, run) in runs[curr_start..curr_end].iter().copied().enumerate() {
+        while prev_start_index < prev_end
+            && runs[prev_start_index].component_x1() < run.component_x0()
+        {
+            prev_start_index += 1;
+            report.previous_scan_count = report.previous_scan_count.saturating_add(1);
+        }
+        let mut prev_index = prev_start_index;
+        let current_label = run.component_label().saturating_add(current_label_offset);
+        while prev_index < prev_end && runs[prev_index].component_x0() <= run.component_x1() {
+            let prev = runs[prev_index];
+            let previous_label = prev.component_label();
+            let current_root = cc_find(parent, current_label);
+            let previous_root = cc_find(parent, previous_label);
+            if current_root != previous_root {
+                let (keep, drop) = if current_root < previous_root {
+                    (current_root, previous_root)
+                } else {
+                    (previous_root, current_root)
+                };
+                sink.union(ComponentRunLabelUnionEvent {
+                    run_index: curr_start + current_offset,
+                    previous_run_index: prev_index,
+                    current_label,
+                    previous_label,
+                    keep,
+                    drop,
+                });
+            }
+            if let Some((ref mut x0, ref mut y0, ref mut x1, ref mut y1, ref mut pixels)) = bounds {
+                component_label_union_min_root_with_stats_from_roots(
+                    parent,
+                    *x0,
+                    *y0,
+                    *x1,
+                    *y1,
+                    *pixels,
+                    current_root,
+                    previous_root,
+                );
+            } else {
+                component_label_union_min_root_from_roots(parent, current_root, previous_root);
+            }
+            report.union_count = report.union_count.saturating_add(1);
+            prev_index += 1;
+            report.previous_scan_count = report.previous_scan_count.saturating_add(1);
+        }
+    }
+    Ok(report)
+}
+
 fn collect_component_run_bounds(
     args: ComponentRunBoundsCollectArgs<'_>,
     scratch: &mut ComponentRunBoundsCollectScratch,
@@ -8764,6 +10111,11 @@ impl Default for TraceComponentRunRootResolveCleaner {
 pub fn component_label_union_min_root(parent: &mut [usize], a: usize, b: usize) {
     let root_a = cc_find(parent, a);
     let root_b = cc_find(parent, b);
+    component_label_union_min_root_from_roots(parent, root_a, root_b);
+}
+
+#[inline]
+fn component_label_union_min_root_from_roots(parent: &mut [usize], root_a: usize, root_b: usize) {
     if root_a < root_b {
         parent[root_b] = root_a;
     } else if root_b < root_a {
@@ -8794,6 +10146,23 @@ pub fn component_label_union_min_root_with_stats(
 ) {
     let root_a = cc_find(parent, a);
     let root_b = cc_find(parent, b);
+    component_label_union_min_root_with_stats_from_roots(
+        parent, x0, y0, x1, y1, pixels, root_a, root_b,
+    );
+}
+
+#[inline]
+#[allow(clippy::too_many_arguments)]
+fn component_label_union_min_root_with_stats_from_roots(
+    parent: &mut [usize],
+    x0: &mut [usize],
+    y0: &mut [usize],
+    x1: &mut [usize],
+    y1: &mut [usize],
+    pixels: &mut [usize],
+    root_a: usize,
+    root_b: usize,
+) {
     if root_a == root_b {
         return;
     }
@@ -8841,6 +10210,14 @@ fn cc_find(parent: &mut [usize], mut index: usize) -> usize {
 
 fn cc_union_new_label_min_root(parent: &mut [usize], root: usize, prev_label: usize) -> usize {
     let prev_root = cc_find(parent, prev_label);
+    cc_union_new_label_min_root_with_prev_root(parent, root, prev_root)
+}
+
+fn cc_union_new_label_min_root_with_prev_root(
+    parent: &mut [usize],
+    root: usize,
+    prev_root: usize,
+) -> usize {
     if root == prev_root {
         return root;
     }
@@ -8864,6 +10241,22 @@ fn cc_union_new_label_min_root_with_stats(
     prev_label: usize,
 ) -> usize {
     let prev_root = cc_find(parent, prev_label);
+    cc_union_new_label_min_root_with_prev_root_stats(
+        parent, x0, y0, x1, y1, pixels, root, prev_root,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn cc_union_new_label_min_root_with_prev_root_stats(
+    parent: &mut [usize],
+    x0: &mut [usize],
+    y0: &mut [usize],
+    x1: &mut [usize],
+    y1: &mut [usize],
+    pixels: &mut [usize],
+    root: usize,
+    prev_root: usize,
+) -> usize {
     if root == prev_root {
         return root;
     }

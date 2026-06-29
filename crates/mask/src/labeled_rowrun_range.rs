@@ -1,19 +1,24 @@
+use crate::run_label::{
+    ComponentRunLabelEventSink, ComponentRunLabelRunEvent, component_label_find_readonly,
+    component_run_label_geometry_events_enabled,
+};
 use crate::{
     ComponentRowRunRecord, ComponentRunBufferedRowLabelConfig, ComponentRunBufferedRowLabelMode,
     ComponentRunEntryBandMergeSource, ComponentRunOnlineLabelConfig, ComponentRunRecord,
-    DualGridEntryThresholdWindowLabelArgs, DualGridEntryThresholdWindowLabelScratch,
-    DualGridEntryThresholdWindowLabeler, DualGridThresholdRunBuildConfig, EidosResult,
-    ThresholdActiveCell, ThresholdActiveCellBandEntryRunBuildConfig,
-    ThresholdActiveCellBandEntryRunLabelArgs, ThresholdActiveCellBandEntryRunLabelScratch,
-    ThresholdActiveCellBandEntryRunLabelStrategy, ThresholdActiveCellBandEntryRunLabeler,
-    ThresholdActiveCellGroupConfig, TraceComponentLabelCompressAllArgs,
-    TraceComponentLabelResolveScratch, TraceComponentLabelResolver, TraceComponentRunBandMergeArgs,
-    TraceComponentRunBandMergeConfig, TraceComponentRunBandMergeScratch,
-    TraceComponentRunBandMerger, TraceComponentRunSplitBoundaryMergeArgs,
-    TraceComponentRunSplitBoundaryMergeConfig, TraceComponentRunSplitBoundaryMergeScratch,
-    TraceComponentRunSplitBoundaryMerger, TraceComponentRunWorkspaceDrainArgs,
-    TraceComponentRunWorkspaceDrainReport, TraceComponentRunWorkspaceDrainScratch,
-    TraceComponentRunWorkspaceDrainer, TraceDualGridDirectRunCleanParams,
+    ComponentRunSpanEntry, DualGridEntryThresholdWindowLabelArgs,
+    DualGridEntryThresholdWindowLabelScratch, DualGridEntryThresholdWindowLabeler,
+    DualGridThresholdRunBuildConfig, EidosResult, ThresholdActiveCell,
+    ThresholdActiveCellBandEntryRunBuildConfig, ThresholdActiveCellBandEntryRunLabelArgs,
+    ThresholdActiveCellBandEntryRunLabelScratch, ThresholdActiveCellBandEntryRunLabelStrategy,
+    ThresholdActiveCellBandEntryRunLabeler, ThresholdActiveCellGroupConfig,
+    TraceComponentLabelCompressAllArgs, TraceComponentLabelResolveScratch,
+    TraceComponentLabelResolver, TraceComponentRunBandMergeArgs, TraceComponentRunBandMergeConfig,
+    TraceComponentRunBandMergeScratch, TraceComponentRunBandMerger,
+    TraceComponentRunSplitBoundaryMergeArgs, TraceComponentRunSplitBoundaryMergeConfig,
+    TraceComponentRunSplitBoundaryMergeScratch, TraceComponentRunSplitBoundaryMerger,
+    TraceComponentRunWorkspaceDrainArgs, TraceComponentRunWorkspaceDrainReport,
+    TraceComponentRunWorkspaceDrainScratch, TraceComponentRunWorkspaceDrainer,
+    TraceDualGridDirectRunCleanParams,
 };
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -160,6 +165,9 @@ pub struct LabeledRowrunRangeReport {
     pub post_filter_run_count: usize,
     pub support_filter_dropped_runs: usize,
     pub support_filter_dropped_pixels: usize,
+    pub same_candidate_rows: usize,
+    pub same_hit_rows: usize,
+    pub same_hit_runs: usize,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -625,6 +633,9 @@ pub struct TraceLabeledRowrunTwoRangePublishReport {
     pub bottom_post_filter_run_count: usize,
     pub support_filter_dropped_runs: usize,
     pub support_filter_dropped_pixels: usize,
+    pub same_candidate_rows: usize,
+    pub same_hit_rows: usize,
+    pub same_hit_runs: usize,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -1004,12 +1015,82 @@ impl LabeledRowrunRangeEmitter {
         })
     }
 
+    pub fn emit_with_events<S>(
+        &self,
+        args: LabeledRowrunRangeArgs<'_>,
+        config: LabeledRowrunRangeConfig,
+        scratch: &mut LabeledRowrunRangeScratch,
+        sink: &mut S,
+    ) -> EidosResult<LabeledRowrunRangeReport>
+    where
+        S: ComponentRunLabelEventSink,
+    {
+        if !component_run_label_geometry_events_enabled() {
+            return self.emit(args, config, scratch);
+        }
+
+        self.emit_with_events_enabled(args, config, scratch, sink)
+    }
+
+    fn emit_with_events_enabled<S>(
+        &self,
+        args: LabeledRowrunRangeArgs<'_>,
+        config: LabeledRowrunRangeConfig,
+        scratch: &mut LabeledRowrunRangeScratch,
+        sink: &mut S,
+    ) -> EidosResult<LabeledRowrunRangeReport>
+    where
+        S: ComponentRunLabelEventSink,
+    {
+        let hot_lean_path = config.specialize_defaults
+            && (args.cell_keep.is_none() || config.lean_cell_keep)
+            && config.threshold == 6
+            && config.min_range == 11
+            && !config.build_bounds
+            && config.lean_default
+            && !config.direct_profile
+            && (config.run_merge_gap == 1
+                || (!config.build_bounds && config.lean_default && !config.direct_profile))
+            && (config.min_dark_pixels == 0
+                || (!config.build_bounds && config.lean_default && !config.direct_profile))
+            && (config.min_mixed_cell_range == 10
+                || (!config.build_bounds && config.lean_default && !config.direct_profile))
+            && !config.count_pixels
+            && config.reuse_prev_labels
+            && config.reuse_raw_prev_labels;
+        if !hot_lean_path {
+            return self.emit(args, config, scratch);
+        }
+
+        args.runs.clear();
+        args.parent.clear();
+        args.prev_runs.clear();
+        args.curr_runs.clear();
+        args.row_offsets
+            .resize(args.y_end.saturating_sub(args.y_start) + 1, 0);
+        self.emit_lean_default_with_events(args, config, scratch, sink)
+    }
+
     fn emit_lean_default(
         &self,
         args: LabeledRowrunRangeArgs<'_>,
         config: LabeledRowrunRangeConfig,
         scratch: &mut LabeledRowrunRangeScratch,
     ) -> EidosResult<LabeledRowrunRangeReport> {
+        let mut sink = ();
+        self.emit_lean_default_with_events(args, config, scratch, &mut sink)
+    }
+
+    fn emit_lean_default_with_events<S>(
+        &self,
+        args: LabeledRowrunRangeArgs<'_>,
+        config: LabeledRowrunRangeConfig,
+        scratch: &mut LabeledRowrunRangeScratch,
+        sink: &mut S,
+    ) -> EidosResult<LabeledRowrunRangeReport>
+    where
+        S: ComponentRunLabelEventSink,
+    {
         let shift = config.mask_tile / 2;
         let cells_x = args.width.div_ceil(shift);
         let width_aligned = args.width.is_multiple_of(shift);
@@ -1074,7 +1155,7 @@ impl LabeledRowrunRangeEmitter {
                 strategy,
             },
         )
-        .build_label(
+        .build_label_with_events(
             ThresholdActiveCellBandEntryRunLabelArgs {
                 gray: args.gray,
                 width: args.width,
@@ -1105,6 +1186,7 @@ impl LabeledRowrunRangeEmitter {
                 pixels: lean.lean_bounds.then_some(args.pixels),
             },
             &mut scratch.active_cell_label,
+            sink,
         )?;
         Ok(LabeledRowrunRangeReport {
             mask_pixels: report.mask_pixels,
@@ -1112,6 +1194,9 @@ impl LabeledRowrunRangeEmitter {
             post_filter_run_count: report.run_count,
             support_filter_dropped_runs: report.support_filter_dropped_runs,
             support_filter_dropped_pixels: report.support_filter_dropped_pixels,
+            same_candidate_rows: report.same_candidate_rows,
+            same_hit_rows: report.same_hit_rows,
+            same_hit_runs: report.same_hit_runs,
         })
     }
 }
@@ -1124,6 +1209,19 @@ impl TraceLabeledRowrunRangeEmitter {
         scratch: &mut TraceLabeledRowrunRangeScratch,
     ) -> EidosResult<TraceLabeledRowrunRangeReport> {
         LabeledRowrunRangeEmitter.emit(args, config, &mut scratch.range)
+    }
+
+    pub fn emit_with_events<S>(
+        &self,
+        args: TraceLabeledRowrunRangeArgs<'_>,
+        config: TraceLabeledRowrunRangeConfig,
+        scratch: &mut TraceLabeledRowrunRangeScratch,
+        sink: &mut S,
+    ) -> EidosResult<TraceLabeledRowrunRangeReport>
+    where
+        S: ComponentRunLabelEventSink,
+    {
+        LabeledRowrunRangeEmitter.emit_with_events(args, config, &mut scratch.range, sink)
     }
 }
 
@@ -1292,6 +1390,118 @@ impl TraceLabeledRowrunTwoRangePublisher {
             support_filter_dropped_pixels: top_report
                 .support_filter_dropped_pixels
                 .saturating_add(bottom_report.support_filter_dropped_pixels),
+            same_candidate_rows: top_report
+                .same_candidate_rows
+                .saturating_add(bottom_report.same_candidate_rows),
+            same_hit_rows: top_report
+                .same_hit_rows
+                .saturating_add(bottom_report.same_hit_rows),
+            same_hit_runs: top_report
+                .same_hit_runs
+                .saturating_add(bottom_report.same_hit_runs),
+        })
+    }
+
+    pub fn publish_with_events<S>(
+        &self,
+        args: TraceLabeledRowrunTwoRangePublishArgs<'_>,
+        scratch: &mut TraceLabeledRowrunTwoRangePublishScratch,
+        sink: &mut S,
+    ) -> EidosResult<TraceLabeledRowrunTwoRangePublishReport>
+    where
+        S: ComponentRunLabelEventSink,
+    {
+        if !component_run_label_geometry_events_enabled() {
+            return self.publish(args, scratch);
+        }
+
+        let top_report = LabeledRowrunRangeEmitter.emit_with_events_enabled(
+            TraceLabeledRowrunRangeArgs {
+                gray: args.gray,
+                width: args.width,
+                height: args.height,
+                y_start: 0,
+                y_end: args.split_y,
+                tile_backgrounds: args.tile_backgrounds,
+                tile_ranges: args.tile_ranges,
+                tile_mins: args.tile_mins,
+                shifted_backgrounds: args.shifted_backgrounds,
+                shifted_ranges: args.shifted_ranges,
+                shifted_mins: args.shifted_mins,
+                cell_mins: args.cell_mins,
+                cell_maxs: args.cell_maxs,
+                cell_keep: args.cell_keep,
+                runs: args.top_runs,
+                parent: args.top_parent,
+                x0: args.top_x0,
+                y0: args.top_y0,
+                x1: args.top_x1,
+                y1: args.top_y1,
+                pixels: args.top_pixels,
+                row_offsets: args.top_row_offsets,
+                prev_runs: args.top_prev_runs,
+                curr_runs: args.top_curr_runs,
+                active_cells: args.top_active_cells,
+            },
+            args.config,
+            &mut scratch.top.range,
+            sink,
+        )?;
+        let bottom_report = LabeledRowrunRangeEmitter.emit_with_events_enabled(
+            TraceLabeledRowrunRangeArgs {
+                gray: args.gray,
+                width: args.width,
+                height: args.height,
+                y_start: args.split_y,
+                y_end: args.height,
+                tile_backgrounds: args.tile_backgrounds,
+                tile_ranges: args.tile_ranges,
+                tile_mins: args.tile_mins,
+                shifted_backgrounds: args.shifted_backgrounds,
+                shifted_ranges: args.shifted_ranges,
+                shifted_mins: args.shifted_mins,
+                cell_mins: args.cell_mins,
+                cell_maxs: args.cell_maxs,
+                cell_keep: args.cell_keep,
+                runs: args.bottom_runs,
+                parent: args.bottom_parent,
+                x0: args.bottom_x0,
+                y0: args.bottom_y0,
+                x1: args.bottom_x1,
+                y1: args.bottom_y1,
+                pixels: args.bottom_pixels,
+                row_offsets: args.bottom_row_offsets,
+                prev_runs: args.bottom_prev_runs,
+                curr_runs: args.bottom_curr_runs,
+                active_cells: args.bottom_active_cells,
+            },
+            args.config,
+            &mut scratch.bottom.range,
+            sink,
+        )?;
+
+        Ok(TraceLabeledRowrunTwoRangePublishReport {
+            top_mask_pixels: top_report.mask_pixels,
+            bottom_mask_pixels: bottom_report.mask_pixels,
+            top_pre_filter_run_count: top_report.pre_filter_run_count,
+            bottom_pre_filter_run_count: bottom_report.pre_filter_run_count,
+            top_post_filter_run_count: top_report.post_filter_run_count,
+            bottom_post_filter_run_count: bottom_report.post_filter_run_count,
+            support_filter_dropped_runs: top_report
+                .support_filter_dropped_runs
+                .saturating_add(bottom_report.support_filter_dropped_runs),
+            support_filter_dropped_pixels: top_report
+                .support_filter_dropped_pixels
+                .saturating_add(bottom_report.support_filter_dropped_pixels),
+            same_candidate_rows: top_report
+                .same_candidate_rows
+                .saturating_add(bottom_report.same_candidate_rows),
+            same_hit_rows: top_report
+                .same_hit_rows
+                .saturating_add(bottom_report.same_hit_rows),
+            same_hit_runs: top_report
+                .same_hit_runs
+                .saturating_add(bottom_report.same_hit_runs),
         })
     }
 }
@@ -1303,6 +1513,18 @@ impl TraceLabeledRowrunTwoRangePublishCleaner {
         scratch: &mut TraceLabeledRowrunTwoRangePublishCleanScratch,
     ) -> EidosResult<TraceLabeledRowrunTwoRangePublishCleanReport> {
         self.publisher.publish(args, scratch)
+    }
+
+    pub fn publish_with_events<S>(
+        &self,
+        args: TraceLabeledRowrunTwoRangePublishCleanArgs<'_>,
+        scratch: &mut TraceLabeledRowrunTwoRangePublishCleanScratch,
+        sink: &mut S,
+    ) -> EidosResult<TraceLabeledRowrunTwoRangePublishCleanReport>
+    where
+        S: ComponentRunLabelEventSink,
+    {
+        self.publisher.publish_with_events(args, scratch, sink)
     }
 }
 
@@ -1328,7 +1550,7 @@ impl TraceLabeledRowrunTwoRangeJoiner {
 
         if !args.defer_bottom_label_offset {
             for run in args.bottom_runs.iter_mut() {
-                run.label = run.label.saturating_add(top_label_len);
+                run.label = (run.label as usize).saturating_add(top_label_len) as u32;
             }
         }
 
@@ -1403,6 +1625,117 @@ impl TraceLabeledRowrunTwoRangeJoiner {
             compressed_label_count,
         })
     }
+
+    pub fn join_with_events<S>(
+        &self,
+        args: TraceLabeledRowrunTwoRangeJoinArgs<'_>,
+        scratch: &mut TraceLabeledRowrunTwoRangeJoinScratch,
+        sink: &mut S,
+    ) -> EidosResult<TraceLabeledRowrunTwoRangeJoinReport>
+    where
+        S: ComponentRunLabelEventSink,
+    {
+        if !component_run_label_geometry_events_enabled() {
+            return self.join(args, scratch);
+        }
+
+        let _ = self.config;
+        let top_run_len = args.top_runs.len();
+        let top_label_len = args.top_parent.len();
+        let bottom_run_count = args.bottom_runs.len();
+        let bottom_label_count = args.bottom_parent.len();
+        let current_label_offset = if args.defer_bottom_label_offset {
+            top_label_len
+        } else {
+            0
+        };
+
+        if !args.defer_bottom_label_offset {
+            for run in args.bottom_runs.iter_mut() {
+                run.label = (run.label as usize).saturating_add(top_label_len) as u32;
+            }
+        }
+
+        args.top_runs.reserve(args.bottom_runs.len());
+        args.top_runs.append(args.bottom_runs);
+        args.top_row_offsets.resize(args.height + 1, 0);
+        for (index, offset) in args.bottom_row_offsets.iter().copied().enumerate() {
+            if args.split_y + index < args.top_row_offsets.len() {
+                args.top_row_offsets[args.split_y + index] = top_run_len + offset;
+            }
+        }
+
+        args.top_parent.reserve(args.bottom_parent.len());
+        for parent in args.bottom_parent.iter().copied() {
+            args.top_parent.push(parent.saturating_add(top_label_len));
+        }
+
+        if args.build_bounds {
+            args.top_x0.append(args.bottom_x0);
+            args.top_y0.append(args.bottom_y0);
+            args.top_x1.append(args.bottom_x1);
+            args.top_y1.append(args.bottom_y1);
+            args.top_pixels.append(args.bottom_pixels);
+        }
+
+        for (offset, run) in args.top_runs[top_run_len..].iter().copied().enumerate() {
+            let label = run.component_label().saturating_add(current_label_offset);
+            sink.run(ComponentRunLabelRunEvent {
+                run_index: top_run_len + offset,
+                y: run.component_y(),
+                x0: run.component_x0(),
+                x1: run.component_x1(),
+                label,
+                root: component_label_find_readonly(args.top_parent.as_slice(), label),
+            });
+        }
+
+        let boundary_report =
+            TraceComponentRunSplitBoundaryMerger::new(TraceComponentRunSplitBoundaryMergeConfig {
+                merge_bounds: args.build_bounds,
+            })
+            .merge_with_events(
+                TraceComponentRunSplitBoundaryMergeArgs {
+                    split_y: args.split_y,
+                    current_label_offset,
+                    runs: args.top_runs.as_slice(),
+                    row_offsets: args.top_row_offsets.as_slice(),
+                    parent: args.top_parent,
+                    x0: args.build_bounds.then_some(args.top_x0),
+                    y0: args.build_bounds.then_some(args.top_y0),
+                    x1: args.build_bounds.then_some(args.top_x1),
+                    y1: args.build_bounds.then_some(args.top_y1),
+                    pixels: args.build_bounds.then_some(args.top_pixels),
+                },
+                &mut scratch.boundary_merge,
+                sink,
+            )?;
+
+        let mut compressed_label_count = 0usize;
+        if args.compress_labels {
+            let label_count = args.top_parent.len();
+            compressed_label_count = TraceComponentLabelResolver::default()
+                .compress_all(
+                    TraceComponentLabelCompressAllArgs {
+                        parent: args.top_parent,
+                        label_count,
+                    },
+                    &mut scratch.label_resolve,
+                )
+                .label_count;
+        }
+
+        Ok(TraceLabeledRowrunTwoRangeJoinReport {
+            top_run_len_before_join: top_run_len,
+            top_label_len_before_join: top_label_len,
+            run_count: args.top_runs.len(),
+            label_count: args.top_parent.len(),
+            bottom_run_count,
+            bottom_label_count,
+            boundary_union_count: boundary_report.union_count,
+            compressed_label_count,
+        })
+    }
 }
 
 impl Default for TraceLabeledRowrunTwoRangeJoiner {
@@ -1428,6 +1761,18 @@ impl TraceLabeledRowrunTwoRangeJoinCleaner {
         scratch: &mut TraceLabeledRowrunTwoRangeJoinCleanScratch,
     ) -> EidosResult<TraceLabeledRowrunTwoRangeJoinCleanReport> {
         self.joiner.join(args, scratch)
+    }
+
+    pub fn join_with_events<S>(
+        &self,
+        args: TraceLabeledRowrunTwoRangeJoinCleanArgs<'_>,
+        scratch: &mut TraceLabeledRowrunTwoRangeJoinCleanScratch,
+        sink: &mut S,
+    ) -> EidosResult<TraceLabeledRowrunTwoRangeJoinCleanReport>
+    where
+        S: ComponentRunLabelEventSink,
+    {
+        self.joiner.join_with_events(args, scratch, sink)
     }
 }
 
@@ -2294,6 +2639,9 @@ mod tests {
                 bottom_post_filter_run_count: 0,
                 support_filter_dropped_runs: 0,
                 support_filter_dropped_pixels: 0,
+                same_candidate_rows: 0,
+                same_hit_rows: 0,
+                same_hit_runs: 0,
             }
         );
         assert!(top_runs.is_empty());

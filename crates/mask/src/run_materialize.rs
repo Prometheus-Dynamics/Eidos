@@ -4210,10 +4210,10 @@ impl TraceBinaryRunComponentWorkspaceRestorer {
         args.component_runs.reserve(args.trace_runs.len());
         for (index, run) in args.trace_runs.iter().copied().enumerate() {
             args.component_runs.push(ComponentRunRecord {
-                y: run.y as usize,
-                x0: run.x0 as usize,
-                x1: run.x1 as usize,
-                label: index,
+                y: run.y as u16,
+                x0: run.x0 as u16,
+                x1: run.x1 as u16,
+                label: index as u32,
             });
         }
         args.component_row_offsets.clear();

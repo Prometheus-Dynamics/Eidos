@@ -226,13 +226,17 @@ pub(crate) fn live_edge_refine_config() -> crate::grid_corner_refine::LiveEdgeRe
         enabled: env_flag("EIDOS_DETECTION_EDGE_REFINE"),
         use_side_offsets,
         use_local_corners: env_flag("EIDOS_DETECTION_EDGE_REFINE_LOCAL_CORNERS"),
+        grid_guard: env_flag("EIDOS_DETECTION_EDGE_REFINE_GRID_GUARD"),
+        grid_guard_min_gain: env_f32("EIDOS_DETECTION_EDGE_REFINE_GRID_GUARD_MIN_GAIN", 0.5),
+        max_uneven_corner_move: env_f32("EIDOS_DETECTION_EDGE_REFINE_MAX_UNEVEN_CORNER_MOVE", 0.0)
+            .max(0.0),
         search_px: env_i32("EIDOS_DETECTION_EDGE_REFINE_SEARCH_PX", 8).clamp(2, 48),
         min_side_score: env_f32("EIDOS_DETECTION_EDGE_REFINE_MIN_SIDE_SCORE", 8.0),
         sample_gap: env_f32("EIDOS_DETECTION_EDGE_REFINE_SAMPLE_GAP", 2.0).max(1.0),
         side_sample_divisor: env_f32("EIDOS_DETECTION_EDGE_REFINE_SAMPLE_DIVISOR", 5.0)
             .clamp(2.0, 32.0),
         side_sample_min: env_usize("EIDOS_DETECTION_EDGE_REFINE_SAMPLE_MIN", 8).clamp(3, 64),
-        side_sample_max: env_usize("EIDOS_DETECTION_EDGE_REFINE_SAMPLE_MAX", 48).clamp(4, 96),
+        side_sample_max: env_usize("EIDOS_DETECTION_EDGE_REFINE_SAMPLE_MAX", 48).clamp(4, 48),
         closest_strong: env_flag("EIDOS_DETECTION_EDGE_REFINE_CLOSEST_STRONG"),
         outermost: env_flag("EIDOS_DETECTION_EDGE_REFINE_OUTERMOST"),
     }
@@ -473,7 +477,7 @@ fn direct_lean_config_from_env() -> eidos_mask::TraceLabeledRowrunRangeLeanClean
         pair_any_pending: env_flag("FASTEDGE_DIRECT_LEAN_PAIR_ANY_PENDING"),
         quad_pending: env_flag("FASTEDGE_DIRECT_LEAN_QUAD_PENDING"),
         oct_pending: env_flag("FASTEDGE_DIRECT_LEAN_OCT_PENDING"),
-        group_max: env_usize("FASTEDGE_DIRECT_LEAN_GROUP_MAX", 8).clamp(4, 8),
+        group_max: env_usize("FASTEDGE_DIRECT_LEAN_GROUP_MAX", 6).clamp(4, 8),
         quad_min: env_usize("FASTEDGE_DIRECT_LEAN_QUAD_MIN", 3).clamp(2, 4),
         gap2: env_flag("FASTEDGE_DIRECT_LEAN_GAP2"),
         gap2_inner: env_flag("FASTEDGE_DIRECT_LEAN_GAP2_INNER"),
@@ -521,6 +525,7 @@ pub(crate) struct FastedgeDirectRowrunConfig {
     pub(crate) relabel_geom_unchecked: bool,
     pub(crate) par_relabel_fast_bounds: bool,
     pub(crate) par_relabel_geom: bool,
+    pub(crate) candidate_geom_after_bounds: bool,
     pub(crate) relabel_skip_bounds_prefill: bool,
     pub(crate) post_compact: bool,
     pub(crate) prebuild_geom: bool,
@@ -537,9 +542,14 @@ pub(crate) struct FastedgeDirectRowrunConfig {
     pub(crate) trace_use_post_compact_runs: bool,
     pub(crate) cell_gate: bool,
     pub(crate) cell_gate_min_bbox_area: usize,
+    pub(crate) cell_gate_min_component_cells: usize,
+    pub(crate) cell_gate_min_fill_x1000: usize,
+    pub(crate) cell_gate_max_aspect_x100: usize,
+    pub(crate) cell_gate_halo_cells: usize,
     pub(crate) split_bands: usize,
     pub(crate) defer_bottom_label_offset: bool,
     pub(crate) build_fast_chains: bool,
+    pub(crate) clear_bottom_workspace_after_join: bool,
 }
 
 pub(crate) fn fastedge_direct_rowrun_config() -> FastedgeDirectRowrunConfig {
@@ -560,6 +570,7 @@ pub(crate) fn fastedge_direct_rowrun_config() -> FastedgeDirectRowrunConfig {
         relabel_geom_unchecked: env_flag("FASTEDGE_DIRECT_RELABEL_GEOM_UNCHECKED"),
         par_relabel_fast_bounds: env_flag("FASTEDGE_DIRECT_PAR_RELABEL_FAST_BOUNDS"),
         par_relabel_geom: env_flag("FASTEDGE_DIRECT_PAR_RELABEL_GEOM"),
+        candidate_geom_after_bounds: env_flag("FASTEDGE_DIRECT_CANDIDATE_GEOM_AFTER_BOUNDS"),
         relabel_skip_bounds_prefill: env_flag_default(
             "FASTEDGE_DIRECT_RELABEL_SKIP_BOUNDS_PREFILL",
             true,
@@ -579,12 +590,22 @@ pub(crate) fn fastedge_direct_rowrun_config() -> FastedgeDirectRowrunConfig {
         trace_use_post_compact_runs: env_flag("TRACE_USE_POST_COMPACT_RUNS"),
         cell_gate: env_flag("FASTEDGE_DIRECT_CELL_GATE"),
         cell_gate_min_bbox_area: env_usize("FASTEDGE_DIRECT_CELL_GATE_MIN_BBOX_AREA", 700),
+        cell_gate_min_component_cells: env_usize(
+            "FASTEDGE_DIRECT_CELL_GATE_MIN_COMPONENT_CELLS",
+            0,
+        ),
+        cell_gate_min_fill_x1000: env_usize("FASTEDGE_DIRECT_CELL_GATE_MIN_FILL_X1000", 0),
+        cell_gate_max_aspect_x100: env_usize("FASTEDGE_DIRECT_CELL_GATE_MAX_ASPECT_X100", 0),
+        cell_gate_halo_cells: env_usize("FASTEDGE_DIRECT_CELL_GATE_HALO_CELLS", 0),
         split_bands: env_usize("FASTEDGE_DIRECT_SPLIT_BANDS", 2),
         defer_bottom_label_offset: env_flag_default(
             "FASTEDGE_DIRECT_DEFER_BOTTOM_LABEL_OFFSET",
             true,
         ),
         build_fast_chains: env_flag("FASTEDGE_DIRECT_BUILD_FAST_CHAINS"),
+        clear_bottom_workspace_after_join: env_flag(
+            "FASTEDGE_DIRECT_CLEAR_BOTTOM_WORKSPACE_AFTER_JOIN",
+        ),
     }
 }
 
@@ -747,6 +768,7 @@ pub(crate) enum RoiFrontendMode {
     CountgridHystNoforceSupportSm,
     CountgridHystNoforceSupportSmOverlap,
     FastedgeCell,
+    FastedgeCellComponent,
 }
 
 impl RoiFrontendMode {
@@ -768,12 +790,16 @@ impl RoiFrontendMode {
                 Ok(Self::CountgridHystNoforceSupportSmOverlap)
             }
             "fastedge-cell" | "fastedge_cell" => Ok(Self::FastedgeCell),
-            _ => Err("--roi-frontend-mode must be tilecc-seedrun, full-frame, countgrid, countgrid-hyst, countgrid-hyst-axis-d6, countgrid-hyst-support-sm, countgrid-hyst-noforce-support-sm, countgrid-hyst-noforce-support-sm-overlap, or fastedge-cell".into()),
+            "fastedge-cell-component" | "fastedge_cell_component" => Ok(Self::FastedgeCellComponent),
+            _ => Err("--roi-frontend-mode must be tilecc-seedrun, full-frame, countgrid, countgrid-hyst, countgrid-hyst-axis-d6, countgrid-hyst-support-sm, countgrid-hyst-noforce-support-sm, countgrid-hyst-noforce-support-sm-overlap, fastedge-cell, or fastedge-cell-component".into()),
         }
     }
 
     pub(crate) fn needs_tree_count(self) -> bool {
-        !matches!(self, Self::FullFrame | Self::FastedgeCell)
+        !matches!(
+            self,
+            Self::FullFrame | Self::FastedgeCell | Self::FastedgeCellComponent
+        )
     }
 }
 
@@ -995,6 +1021,7 @@ pub(crate) fn live_fastedge_runtime_config()
         ),
         trace_lpt_run_weight: env_flag_default("FASTEDGE_LIVE_TRACE_LPT_RUN_WEIGHT", false),
         parallel_roi_trace: env_flag_default("FASTEDGE_LIVE_PARALLEL_ROI_TRACE", false),
+        parallel_trace_min_area_x1000: env_usize("FASTEDGE_LIVE_PARALLEL_TRACE_MIN_AREA_X1000", 0),
         parallel_trace_task_count: env_usize("FASTEDGE_LIVE_PARALLEL_TRACE_TASKS", 2).clamp(2, 8),
         trace_compact_i16: env_flag_default("FASTEDGE_LIVE_TRACE_COMPACT_I16", false),
         boundary_extrema_max_hull_quads: env_usize(
@@ -1018,10 +1045,7 @@ pub(crate) fn live_fastedge_runtime_config()
             "FASTEDGE_LIVE_CANDIDATE_HULL_MAX_ASPECT_X100",
             0,
         ),
-        candidate_hull_min_fill_x1000: env_usize(
-            "FASTEDGE_LIVE_CANDIDATE_HULL_MIN_FILL_X1000",
-            0,
-        ),
+        candidate_hull_min_fill_x1000: env_usize("FASTEDGE_LIVE_CANDIDATE_HULL_MIN_FILL_X1000", 0),
         candidate_hull_max_side_ratio_x100: env_usize(
             "FASTEDGE_LIVE_CANDIDATE_HULL_MAX_SIDE_RATIO_X100",
             0,
@@ -1131,6 +1155,7 @@ pub(crate) struct TraceCurrentLabeledConfig {
     pub(crate) retain_candidate_roots: bool,
     pub(crate) build_candidate_roots: bool,
     pub(crate) use_prepared_candidate_roots: bool,
+    pub(crate) prepared_hull_fast: bool,
     pub(crate) process_by_bbox_rows: bool,
     pub(crate) packed_run_flags: bool,
     pub(crate) parallel_hull: bool,
@@ -1238,6 +1263,7 @@ pub(crate) fn trace_current_labeled_config() -> &'static TraceCurrentLabeledConf
             retain_candidate_roots: env_flag("TRACE_COMPACT_RETAIN_CANDIDATE_ROOTS"),
             build_candidate_roots: env_flag("TRACE_COMPACT_BUILD_CANDIDATE_ROOTS"),
             use_prepared_candidate_roots: env_flag("TRACE_COMPACT_USE_PREPARED_CANDIDATE_ROOTS"),
+            prepared_hull_fast: env_flag("TRACE_COMPACT_PREPARED_HULL_FAST"),
             process_by_bbox_rows,
             packed_run_flags,
             parallel_hull: env_flag("TRACE_COMPACT_PAR_HULL"),

@@ -35,6 +35,7 @@ pub struct QuadDecoder {
     max_correction_bits: u8,
     exact_lookup: Vec<ExactLookupEntry>,
     exact_hash: ExactLookupHash,
+    hamming1_first_lookup: Hamming1FirstLookup,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -57,6 +58,19 @@ struct ExactLookupHashSlot {
     rotation: u8,
     occupied: bool,
 }
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct Hamming1FirstLookup {
+    slots: Vec<Hamming1FirstLookupSlot>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct Hamming1FirstLookupSlot {
+    id: u32,
+    rotation: u8,
+    occupied: bool,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct BitGridSamplerConfig {
     pub marker_size: u8,

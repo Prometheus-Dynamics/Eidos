@@ -404,9 +404,13 @@ fn best_threshold_decode(
     if values.is_empty() {
         return decoder.decode_packed_bytes([0u8; 7]);
     }
-    if decoder.max_correction_bits == 0 && decoder.dictionary.marker_size == 4 && values.len() == 16
-    {
-        return best_threshold_decode_exact16(decoder, values);
+    if decoder.dictionary.marker_size == 4 && values.len() == 16 {
+        if decoder.max_correction_bits == 0 {
+            return best_threshold_decode_exact16(decoder, values);
+        }
+        if decoder.max_correction_bits == 1 {
+            return best_threshold_decode_hamming1_exact16(decoder, values);
+        }
     }
     let byte_count = packed_marker_bytes(decoder.dictionary.marker_size);
     let mut sorted = [(0u8, 0usize); 49];
@@ -608,6 +612,82 @@ fn best_threshold_decode_exact16(
     Err(DecodeReject::TooManyCorrections {
         best_distance: 1,
         max: 0,
+    })
+}
+
+fn best_threshold_decode_hamming1_exact16(
+    decoder: &QuadDecoder,
+    values: &[u8],
+) -> Result<DecodedMarker, DecodeReject> {
+    let mut sorted = [(0u8, 0usize); 16];
+    for (index, value) in values.iter().copied().enumerate() {
+        sorted[index] = (value, index);
+    }
+    let mut i = 1usize;
+    while i < sorted.len() {
+        let current = sorted[i];
+        let mut j = i;
+        while j > 0 && sorted[j - 1].0 > current.0 {
+            sorted[j] = sorted[j - 1];
+            j -= 1;
+        }
+        sorted[j] = current;
+        i += 1;
+    }
+
+    let mut key = u16::MAX;
+    let mut unique_start = 0usize;
+    let mut off_start = 0usize;
+    let mut last_threshold = None::<u8>;
+    let mut first_hamming = None::<DecodedMarker>;
+    while unique_start < sorted.len() {
+        let previous = sorted[unique_start].0;
+        let mut next_start = unique_start + 1;
+        while next_start < sorted.len() && sorted[next_start].0 == previous {
+            next_start += 1;
+        }
+        if next_start >= sorted.len() {
+            break;
+        }
+        let current = sorted[next_start].0;
+        let threshold = ((u16::from(previous) + u16::from(current)) / 2) as u8;
+        unique_start = next_start;
+        if last_threshold == Some(threshold) {
+            continue;
+        }
+        while off_start < sorted.len() && sorted[off_start].0 < threshold {
+            key &= !(1u16 << (15 - sorted[off_start].1));
+            off_start += 1;
+        }
+        if let Some(decoded) = exact16_lookup_key(decoder, key) {
+            return Ok(decoded);
+        }
+        if first_hamming.is_none()
+            && let Some(decoded) = decoder.hamming1_first_lookup.lookup(u64::from(key))
+        {
+            first_hamming = Some(decoded);
+        }
+        last_threshold = Some(threshold);
+    }
+
+    let mut key128 = 0u16;
+    for (index, value) in values.iter().copied().enumerate() {
+        if value >= 128 {
+            key128 |= 1u16 << (15 - index);
+        }
+    }
+    if let Some(decoded) = exact16_lookup_key(decoder, key128) {
+        return Ok(decoded);
+    }
+    if first_hamming.is_none()
+        && let Some(decoded) = decoder.hamming1_first_lookup.lookup(u64::from(key128))
+    {
+        first_hamming = Some(decoded);
+    }
+
+    first_hamming.ok_or(DecodeReject::TooManyCorrections {
+        best_distance: 2,
+        max: 1,
     })
 }
 

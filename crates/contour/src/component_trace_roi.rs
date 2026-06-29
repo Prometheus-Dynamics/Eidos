@@ -186,6 +186,20 @@ impl ComponentTraceRoiPreparer {
                     .saturating_add(self.config.pad)
                     .min(args.frame_height),
             };
+            let prepared_width = padded.x1.saturating_sub(padded.x0);
+            let prepared_height = padded.y1.saturating_sub(padded.y0);
+            let prepared_area = prepared_width.saturating_mul(prepared_height);
+            if self.config.prepare.split_size == 0 {
+                if prepared_width != 0
+                    && prepared_height != 0
+                    && prepared_area >= self.config.prepare.min_area
+                    && (self.config.prepare.max_area == 0
+                        || prepared_area <= self.config.prepare.max_area)
+                {
+                    dst.push(padded);
+                }
+                continue;
+            }
             scratch.prepared_roi.clear();
             HalfOpenBoxPrepareCleaner::new(self.config.prepare).prepare_into(
                 HalfOpenBoxPrepareCleanArgs {

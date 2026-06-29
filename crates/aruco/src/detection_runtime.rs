@@ -103,20 +103,24 @@ pub(crate) fn decode_quads_into_union(
         for quad in quads.items.iter().copied() {
             let key = point_quad_i_key_packed(quad.corners);
             if primary_quad_keys.binary_search(&key).is_err() {
-                if let (Some(rows), Some(data)) = (pregate_rows.as_ref(), pregate_data)
-                    && !predecode_quad_grid_pregate_passes(
-                        data,
-                        rows.width(),
-                        rows.len(),
-                        quad,
-                        base_extra_pregate.min_delta,
-                        base_extra_pregate.min_range,
-                        base_extra_pregate.point_exact,
-                        base_extra_pregate.point_max_hamming,
-                        dictionary_key_bits16,
-                        dictionary_min_hamming16,
-                    )
-                {
+                let pregate_rejects =
+                    if let (Some(rows), Some(data)) = (pregate_rows.as_ref(), pregate_data) {
+                        !predecode_quad_grid_pregate_passes(
+                            data,
+                            rows.width(),
+                            rows.len(),
+                            quad,
+                            base_extra_pregate.min_delta,
+                            base_extra_pregate.min_range,
+                            base_extra_pregate.point_exact,
+                            base_extra_pregate.point_max_hamming,
+                            dictionary_key_bits16,
+                            dictionary_min_hamming16,
+                        )
+                    } else {
+                        false
+                    };
+                if pregate_rejects {
                     continue;
                 }
                 extra_quads.items.push(quad);
@@ -134,6 +138,7 @@ pub(crate) fn decode_quads_into_union(
             },
             extra_detections,
         )?;
+        filter_corrected_detections_touching_frame(extra_detections, frame);
         detections
             .items
             .extend(extra_detections.items.iter().copied());
@@ -181,10 +186,31 @@ pub(crate) fn decode_quads_primary_into_union(
             outer_border_gate_interior_margin(),
         )?;
     }
+    filter_corrected_detections_touching_frame(scratch_detections, frame);
     detections
         .items
         .extend(scratch_detections.items.iter().copied());
     Ok(())
+}
+
+pub(crate) fn filter_corrected_detections_touching_frame(
+    detections: &mut ArucoDetections,
+    frame: &FrameLease,
+) {
+    if !detections
+        .items
+        .iter()
+        .any(|detection| detection.hamming_distance > 0)
+    {
+        return;
+    }
+    let descriptor = frame.descriptor();
+    let width = descriptor.width as usize;
+    let height = descriptor.height as usize;
+    detections.items.retain(|detection| {
+        detection.hamming_distance == 0
+            || point_quad_i_frame_border_margin(detection.quad.corners, width, height) > 0
+    });
 }
 
 pub(crate) fn filter_variant_detections_by_grid_evidence(

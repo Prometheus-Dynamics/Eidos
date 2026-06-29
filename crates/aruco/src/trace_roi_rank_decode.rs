@@ -21,9 +21,14 @@ pub(crate) fn prepare_supplemental_variant_source_quads(
     source: PredecodeVariantSource,
     traced_quads: &ArucoQuads,
     dst: &mut ArucoQuads,
+    traced_quads_deduped: bool,
 ) {
     match source {
         PredecodeVariantSource::All => {
+            dst.items.clear();
+            dst.items.extend(traced_quads.items.iter().copied());
+        }
+        PredecodeVariantSource::Trace if traced_quads_deduped => {
             dst.items.clear();
             dst.items.extend(traced_quads.items.iter().copied());
         }

@@ -38,11 +38,16 @@ fn main() -> Result<(), Box<dyn Error>> {
     if args.write_overlays {
         fs::create_dir_all(&overlays_dir)?;
     }
+    let masks_dir = args.output_dir.join("masks");
+    if args.write_mask_images {
+        fs::create_dir_all(&masks_dir)?;
+    }
     let sparse_gate_dir = args.output_dir.join("sparse_gates");
     if args.sparse_gate_images {
         fs::create_dir_all(&sparse_gate_dir)?;
     }
     let mut sparse_gate_records = Vec::new();
+    let mut chunk_component_records = Vec::new();
 
     let mut combined = csv::Writer::from_path(args.output_dir.join("detections_all.csv"))?;
     combined.write_record([
@@ -214,6 +219,13 @@ fn main() -> Result<(), Box<dyn Error>> {
                 args.sparse_gate_images.then_some(sparse_gate_dir.as_path()),
             )?;
             sparse_gate_records.extend(records);
+            chunk_component_records.extend(profile_current_run_chunk_components(
+                &item.label,
+                loaded.width as usize,
+                loaded.height as usize,
+                output.detections,
+                output.cc_runs,
+            ));
         }
 
         let per_frame_csv = detections_dir.join(format!("{}.csv", item.label));
@@ -266,6 +278,14 @@ fn main() -> Result<(), Box<dyn Error>> {
                 loaded.height as i32,
             )?;
         }
+        if args.write_mask_images {
+            write_cc_run_mask_image(
+                &masks_dir.join(format!("{}.png", item.label)),
+                output.cc_runs,
+                loaded.width as usize,
+                loaded.height as usize,
+            )?;
+        }
 
         draw_detections(&mut loaded.overlay, output.detections)?;
         let overlay_image = frame_to_rgb_image(&loaded.overlay)?;
@@ -316,6 +336,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             trace_prebuild: output.timing.trace_prebuild,
             selective_trace_predecode: output.timing.selective_trace_predecode,
             prepare_variant_source: output.timing.prepare_variant_source,
+            predecode_edge_refine: output.timing.predecode_edge_refine,
             decode_post: output.timing.decode_post,
             quad_dedup: output.timing.quad_dedup,
             build_primary_variants: output.timing.build_primary_variants,
@@ -335,16 +356,25 @@ fn main() -> Result<(), Box<dyn Error>> {
             frame_pixels: output.timing.frame_pixels,
             mask_pixels: output.timing.mask_pixels,
             direct_active_cells: output.timing.direct_active_cells,
+            direct_full_active_cells: output.timing.direct_full_active_cells,
+            direct_partial_active_cells: output.timing.direct_partial_active_cells,
             direct_active_indices: output.timing.direct_active_indices,
             cc_run_count: output.timing.cc_run_count,
             trace_run_count: output.timing.trace_run_count,
             trace_binary_run_count: output.timing.trace_binary_run_count,
             trace_fused_run_count: output.timing.trace_fused_run_count,
+            cc_label_count: output.timing.cc_label_count,
+            trace_candidate_root_count: output.timing.trace_candidate_root_count,
             trace_touched_root_count: output.timing.trace_touched_root_count,
             trace_pre_filter_run_count: output.timing.trace_pre_filter_run_count,
             trace_post_filter_run_count: output.timing.trace_post_filter_run_count,
             trace_support_filter_dropped_runs: output.timing.trace_support_filter_dropped_runs,
             trace_support_filter_dropped_pixels: output.timing.trace_support_filter_dropped_pixels,
+            trace_same_candidate_rows: output.timing.trace_same_candidate_rows,
+            trace_same_hit_rows: output.timing.trace_same_hit_rows,
+            trace_same_hit_runs: output.timing.trace_same_hit_runs,
+            trace_label_event_run_count: output.timing.trace_label_event_run_count,
+            trace_label_event_union_count: output.timing.trace_label_event_union_count,
             trace_roi_scope_requested: output.timing.trace_roi_scope_requested,
             trace_roi_scope_used: output.timing.trace_roi_scope_used,
             trace_roi_scope_full_frame: output.timing.trace_roi_scope_full_frame,
@@ -396,6 +426,14 @@ fn main() -> Result<(), Box<dyn Error>> {
             &args.output_dir.join("sparse_gate_summary.csv"),
             &sparse_gate_records,
         )?;
+        write_chunk_component_stats_csv(
+            &args.output_dir.join("chunk_component_stats.csv"),
+            &chunk_component_records,
+        )?;
+        write_chunk_component_summary_csv(
+            &args.output_dir.join("chunk_component_summary.csv"),
+            &chunk_component_records,
+        )?;
     }
     if args.sheet {
         write_contact_sheet(
@@ -421,6 +459,7 @@ struct Args {
     raw_luma: Option<(u32, u32)>,
     sheet: bool,
     write_overlays: bool,
+    write_mask_images: bool,
     sparse_gate_report: bool,
     sparse_gate_images: bool,
     candidate_features: bool,
@@ -440,6 +479,7 @@ impl Args {
             raw_luma: None,
             sheet: false,
             write_overlays: false,
+            write_mask_images: false,
             sparse_gate_report: false,
             sparse_gate_images: false,
             candidate_features: false,
@@ -475,6 +515,7 @@ impl Args {
                 }
                 "--sheet" => args.sheet = true,
                 "--write-overlays" => args.write_overlays = true,
+                "--write-mask-images" => args.write_mask_images = true,
                 "--sparse-gate-report" => args.sparse_gate_report = true,
                 "--sparse-gate-images" => {
                     args.sparse_gate_report = true;
@@ -609,6 +650,32 @@ struct SparseGateRecord {
 }
 
 #[derive(Clone, Debug)]
+struct ChunkComponentRecord {
+    label: String,
+    profile: &'static str,
+    width: usize,
+    height: usize,
+    cell_width: usize,
+    cell_height: usize,
+    detections: usize,
+    detected_components: usize,
+    active_cells: usize,
+    active_area_x10000: usize,
+    components_total: usize,
+    components_kept_oracle: usize,
+    components_rejected_oracle: usize,
+    cells_kept_oracle: usize,
+    cells_rejected_oracle: usize,
+    kept_area_oracle_x10000: usize,
+    rejected_active_area_oracle_x10000: usize,
+    corner_covered_detections_oracle: usize,
+    bbox_covered_detections_oracle: usize,
+    max_component_cells: usize,
+    p95_component_cells: usize,
+    build_time: Duration,
+}
+
+#[derive(Clone, Debug)]
 struct RunRecord {
     label: String,
     input: PathBuf,
@@ -640,6 +707,7 @@ struct RunRecord {
     trace_prebuild: Duration,
     selective_trace_predecode: Duration,
     prepare_variant_source: Duration,
+    predecode_edge_refine: Duration,
     decode_post: Duration,
     quad_dedup: Duration,
     build_primary_variants: Duration,
@@ -659,16 +727,25 @@ struct RunRecord {
     frame_pixels: usize,
     mask_pixels: usize,
     direct_active_cells: usize,
+    direct_full_active_cells: usize,
+    direct_partial_active_cells: usize,
     direct_active_indices: usize,
     cc_run_count: usize,
     trace_run_count: usize,
     trace_binary_run_count: usize,
     trace_fused_run_count: usize,
+    cc_label_count: usize,
+    trace_candidate_root_count: usize,
     trace_touched_root_count: usize,
     trace_pre_filter_run_count: usize,
     trace_post_filter_run_count: usize,
     trace_support_filter_dropped_runs: usize,
     trace_support_filter_dropped_pixels: usize,
+    trace_same_candidate_rows: usize,
+    trace_same_hit_rows: usize,
+    trace_same_hit_runs: usize,
+    trace_label_event_run_count: usize,
+    trace_label_event_union_count: usize,
     trace_roi_scope_requested: usize,
     trace_roi_scope_used: usize,
     trace_roi_scope_full_frame: usize,
@@ -697,6 +774,7 @@ impl RunRecord {
             + self.append_boundary_extrema_quads
             + self.selective_trace_predecode
             + self.prepare_variant_source
+            + self.predecode_edge_refine
     }
 
     fn roi_unaccounted(&self) -> Duration {
@@ -1003,6 +1081,402 @@ fn profile_sparse_gates(
         });
     }
     Ok(records)
+}
+
+fn current_run_chunk_profiles() -> &'static [(&'static str, usize, usize)] {
+    &[
+        ("current_runs_8x8", 8, 8),
+        ("current_runs_16x8", 16, 8),
+        ("current_runs_16x16", 16, 16),
+        ("current_runs_32x8", 32, 8),
+    ]
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+struct DetectionBBox {
+    x0: usize,
+    y0: usize,
+    x1: usize,
+    y1: usize,
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+struct ChunkComponent {
+    cx0: usize,
+    cy0: usize,
+    cx1: usize,
+    cy1: usize,
+    cells: usize,
+}
+
+fn profile_current_run_chunk_components(
+    label: &str,
+    width: usize,
+    height: usize,
+    detections: &aruco::ArucoDetections,
+    runs: &[eidos::mask::ComponentRunRecord],
+) -> Vec<ChunkComponentRecord> {
+    let mut records = Vec::new();
+    for &(profile, cell_width, cell_height) in current_run_chunk_profiles() {
+        let start = Instant::now();
+        let cells_x = width.div_ceil(cell_width);
+        let cells_y = height.div_ceil(cell_height);
+        let mut active = vec![false; cells_x.saturating_mul(cells_y)];
+        mark_run_chunk_cells(
+            runs,
+            width,
+            height,
+            cell_width,
+            cell_height,
+            cells_x,
+            cells_y,
+            &mut active,
+        );
+        let active_cells = active.iter().filter(|&&value| value).count();
+        let active_area_px =
+            active_cell_area_px(&active, cells_x, width, height, cell_width, cell_height);
+        let (components, component_ids) = label_chunk_components(&active, cells_x, cells_y);
+        let detection_bboxes = detection_bboxes(detections, width, height);
+        let mut kept = vec![false; components.len()];
+        for (index, component) in components.iter().copied().enumerate() {
+            let (x0, y0, x1, y1) =
+                chunk_component_pixel_bbox(component, width, height, cell_width, cell_height);
+            if detection_bboxes.iter().any(|bbox| {
+                rects_intersect_usize(x0, y0, x1, y1, bbox.x0, bbox.y0, bbox.x1, bbox.y1)
+            }) {
+                kept[index] = true;
+            }
+        }
+        let components_kept_oracle = kept.iter().filter(|&&value| value).count();
+        let components_rejected_oracle = components.len().saturating_sub(components_kept_oracle);
+        let cells_kept_oracle = components
+            .iter()
+            .zip(kept.iter().copied())
+            .filter_map(|(component, keep)| keep.then_some(component.cells))
+            .sum::<usize>();
+        let cells_rejected_oracle = active_cells.saturating_sub(cells_kept_oracle);
+        let kept_area_px = kept_component_area_px(
+            &component_ids,
+            &kept,
+            cells_x,
+            width,
+            height,
+            cell_width,
+            cell_height,
+        );
+        let corner_covered_detections_oracle = detections
+            .items
+            .iter()
+            .filter(|detection| {
+                detection.quad.corners.iter().all(|corner| {
+                    point_in_kept_component(
+                        &component_ids,
+                        &kept,
+                        cells_x,
+                        cells_y,
+                        cell_width,
+                        cell_height,
+                        width,
+                        height,
+                        corner.x,
+                        corner.y,
+                    )
+                })
+            })
+            .count();
+        let bbox_covered_detections_oracle = detection_bboxes
+            .iter()
+            .filter(|bbox| {
+                bbox_intersects_kept_component(
+                    &component_ids,
+                    &kept,
+                    cells_x,
+                    cells_y,
+                    cell_width,
+                    cell_height,
+                    **bbox,
+                )
+            })
+            .count();
+        let component_sizes = components
+            .iter()
+            .map(|component| component.cells as u128)
+            .collect::<Vec<_>>();
+        records.push(ChunkComponentRecord {
+            label: label.to_owned(),
+            profile,
+            width,
+            height,
+            cell_width,
+            cell_height,
+            detections: detections.items.len(),
+            detected_components: components_kept_oracle,
+            active_cells,
+            active_area_x10000: ratio_x10000(active_area_px, width.saturating_mul(height)),
+            components_total: components.len(),
+            components_kept_oracle,
+            components_rejected_oracle,
+            cells_kept_oracle,
+            cells_rejected_oracle,
+            kept_area_oracle_x10000: ratio_x10000(kept_area_px, width.saturating_mul(height)),
+            rejected_active_area_oracle_x10000: ratio_x10000(
+                active_area_px.saturating_sub(kept_area_px),
+                width.saturating_mul(height),
+            ),
+            corner_covered_detections_oracle,
+            bbox_covered_detections_oracle,
+            max_component_cells: component_sizes.iter().copied().max().unwrap_or(0) as usize,
+            p95_component_cells: percentile_u128(component_sizes, 0.95) as usize,
+            build_time: start.elapsed(),
+        });
+    }
+    records
+}
+
+#[allow(clippy::too_many_arguments)]
+fn mark_run_chunk_cells(
+    runs: &[eidos::mask::ComponentRunRecord],
+    width: usize,
+    height: usize,
+    cell_width: usize,
+    cell_height: usize,
+    cells_x: usize,
+    cells_y: usize,
+    active: &mut [bool],
+) {
+    if cells_x == 0 || cells_y == 0 {
+        return;
+    }
+    for run in runs.iter().copied() {
+        let y = run.y as usize;
+        let x0 = (run.x0 as usize).min(width);
+        let x1 = (run.x1 as usize).min(width);
+        if y >= height || x0 >= x1 {
+            continue;
+        }
+        let cy = (y / cell_height).min(cells_y - 1);
+        let cx0 = (x0 / cell_width).min(cells_x - 1);
+        let cx1 = ((x1 - 1) / cell_width).min(cells_x - 1);
+        let row_base = cy * cells_x;
+        for cx in cx0..=cx1 {
+            active[row_base + cx] = true;
+        }
+    }
+}
+
+fn label_chunk_components(
+    active: &[bool],
+    cells_x: usize,
+    cells_y: usize,
+) -> (Vec<ChunkComponent>, Vec<usize>) {
+    let mut component_ids = vec![usize::MAX; active.len()];
+    let mut components = Vec::new();
+    let mut stack = Vec::<(usize, usize)>::new();
+    for cy in 0..cells_y {
+        for cx in 0..cells_x {
+            let index = cy * cells_x + cx;
+            if !active[index] || component_ids[index] != usize::MAX {
+                continue;
+            }
+            let component_id = components.len();
+            let mut component = ChunkComponent {
+                cx0: cx,
+                cy0: cy,
+                cx1: cx + 1,
+                cy1: cy + 1,
+                cells: 0,
+            };
+            component_ids[index] = component_id;
+            stack.clear();
+            stack.push((cx, cy));
+            while let Some((x, y)) = stack.pop() {
+                component.cells += 1;
+                component.cx0 = component.cx0.min(x);
+                component.cy0 = component.cy0.min(y);
+                component.cx1 = component.cx1.max(x + 1);
+                component.cy1 = component.cy1.max(y + 1);
+                let ny0 = y.saturating_sub(1);
+                let ny1 = (y + 2).min(cells_y);
+                let nx0 = x.saturating_sub(1);
+                let nx1 = (x + 2).min(cells_x);
+                for ny in ny0..ny1 {
+                    for nx in nx0..nx1 {
+                        if nx == x && ny == y {
+                            continue;
+                        }
+                        let next = ny * cells_x + nx;
+                        if active[next] && component_ids[next] == usize::MAX {
+                            component_ids[next] = component_id;
+                            stack.push((nx, ny));
+                        }
+                    }
+                }
+            }
+            components.push(component);
+        }
+    }
+    (components, component_ids)
+}
+
+fn active_cell_area_px(
+    active: &[bool],
+    cells_x: usize,
+    width: usize,
+    height: usize,
+    cell_width: usize,
+    cell_height: usize,
+) -> usize {
+    active
+        .iter()
+        .enumerate()
+        .filter_map(|(index, &is_active)| {
+            if !is_active {
+                return None;
+            }
+            let cx = index % cells_x;
+            let cy = index / cells_x;
+            let x0 = cx * cell_width;
+            let y0 = cy * cell_height;
+            let x1 = (x0 + cell_width).min(width);
+            let y1 = (y0 + cell_height).min(height);
+            Some(x1.saturating_sub(x0) * y1.saturating_sub(y0))
+        })
+        .sum()
+}
+
+fn kept_component_area_px(
+    component_ids: &[usize],
+    kept: &[bool],
+    cells_x: usize,
+    width: usize,
+    height: usize,
+    cell_width: usize,
+    cell_height: usize,
+) -> usize {
+    component_ids
+        .iter()
+        .enumerate()
+        .filter_map(|(index, &component_id)| {
+            if component_id == usize::MAX || !kept.get(component_id).copied().unwrap_or(false) {
+                return None;
+            }
+            let cx = index % cells_x;
+            let cy = index / cells_x;
+            let x0 = cx * cell_width;
+            let y0 = cy * cell_height;
+            let x1 = (x0 + cell_width).min(width);
+            let y1 = (y0 + cell_height).min(height);
+            Some(x1.saturating_sub(x0) * y1.saturating_sub(y0))
+        })
+        .sum()
+}
+
+fn detection_bboxes(
+    detections: &aruco::ArucoDetections,
+    width: usize,
+    height: usize,
+) -> Vec<DetectionBBox> {
+    detections
+        .items
+        .iter()
+        .map(|detection| {
+            let mut min_x = i32::MAX;
+            let mut min_y = i32::MAX;
+            let mut max_x = i32::MIN;
+            let mut max_y = i32::MIN;
+            for corner in detection.quad.corners {
+                min_x = min_x.min(corner.x);
+                min_y = min_y.min(corner.y);
+                max_x = max_x.max(corner.x);
+                max_y = max_y.max(corner.y);
+            }
+            DetectionBBox {
+                x0: (min_x.max(0) as usize).min(width),
+                y0: (min_y.max(0) as usize).min(height),
+                x1: (max_x.saturating_add(1).max(0) as usize).min(width),
+                y1: (max_y.saturating_add(1).max(0) as usize).min(height),
+            }
+        })
+        .collect()
+}
+
+fn chunk_component_pixel_bbox(
+    component: ChunkComponent,
+    width: usize,
+    height: usize,
+    cell_width: usize,
+    cell_height: usize,
+) -> (usize, usize, usize, usize) {
+    (
+        (component.cx0 * cell_width).min(width),
+        (component.cy0 * cell_height).min(height),
+        (component.cx1 * cell_width).min(width),
+        (component.cy1 * cell_height).min(height),
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn point_in_kept_component(
+    component_ids: &[usize],
+    kept: &[bool],
+    cells_x: usize,
+    cells_y: usize,
+    cell_width: usize,
+    cell_height: usize,
+    width: usize,
+    height: usize,
+    x: i32,
+    y: i32,
+) -> bool {
+    if x < 0 || y < 0 || cells_x == 0 || cells_y == 0 {
+        return false;
+    }
+    let x = (x as usize).min(width.saturating_sub(1));
+    let y = (y as usize).min(height.saturating_sub(1));
+    let cx = (x / cell_width).min(cells_x - 1);
+    let cy = (y / cell_height).min(cells_y - 1);
+    let component_id = component_ids[cy * cells_x + cx];
+    component_id != usize::MAX && kept.get(component_id).copied().unwrap_or(false)
+}
+
+fn bbox_intersects_kept_component(
+    component_ids: &[usize],
+    kept: &[bool],
+    cells_x: usize,
+    cells_y: usize,
+    cell_width: usize,
+    cell_height: usize,
+    bbox: DetectionBBox,
+) -> bool {
+    if cells_x == 0 || cells_y == 0 || bbox.x0 >= bbox.x1 || bbox.y0 >= bbox.y1 {
+        return false;
+    }
+    let cx0 = (bbox.x0 / cell_width).min(cells_x - 1);
+    let cy0 = (bbox.y0 / cell_height).min(cells_y - 1);
+    let cx1 = ((bbox.x1 - 1) / cell_width).min(cells_x - 1);
+    let cy1 = ((bbox.y1 - 1) / cell_height).min(cells_y - 1);
+    for cy in cy0..=cy1 {
+        for cx in cx0..=cx1 {
+            let component_id = component_ids[cy * cells_x + cx];
+            if component_id != usize::MAX && kept.get(component_id).copied().unwrap_or(false) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn rects_intersect_usize(
+    ax0: usize,
+    ay0: usize,
+    ax1: usize,
+    ay1: usize,
+    bx0: usize,
+    by0: usize,
+    bx1: usize,
+    by1: usize,
+) -> bool {
+    ax0 < bx1 && bx0 < ax1 && ay0 < by1 && by0 < ay1
 }
 
 fn build_sparse_block_stats(
@@ -1510,6 +1984,184 @@ fn write_sparse_gate_summary_csv(
             format!(
                 "{:.6}",
                 percentile_duration_ms(rows.iter().map(|row| row.total_time), 1.00)
+            ),
+        ])?;
+    }
+    writer.flush()?;
+    Ok(())
+}
+
+fn write_chunk_component_stats_csv(
+    path: &Path,
+    records: &[ChunkComponentRecord],
+) -> Result<(), Box<dyn Error>> {
+    let mut writer = csv::Writer::from_path(path)?;
+    writer.write_record([
+        "label",
+        "profile",
+        "width",
+        "height",
+        "cell_width",
+        "cell_height",
+        "detections",
+        "detected_components",
+        "active_cells",
+        "active_area_x10000",
+        "components_total",
+        "components_kept_oracle",
+        "components_rejected_oracle",
+        "cells_kept_oracle",
+        "cells_rejected_oracle",
+        "kept_area_oracle_x10000",
+        "rejected_active_area_oracle_x10000",
+        "corner_covered_detections_oracle",
+        "bbox_covered_detections_oracle",
+        "max_component_cells",
+        "p95_component_cells",
+        "build_us",
+    ])?;
+    for record in records {
+        writer.write_record([
+            record.label.clone(),
+            record.profile.to_string(),
+            record.width.to_string(),
+            record.height.to_string(),
+            record.cell_width.to_string(),
+            record.cell_height.to_string(),
+            record.detections.to_string(),
+            record.detected_components.to_string(),
+            record.active_cells.to_string(),
+            record.active_area_x10000.to_string(),
+            record.components_total.to_string(),
+            record.components_kept_oracle.to_string(),
+            record.components_rejected_oracle.to_string(),
+            record.cells_kept_oracle.to_string(),
+            record.cells_rejected_oracle.to_string(),
+            record.kept_area_oracle_x10000.to_string(),
+            record.rejected_active_area_oracle_x10000.to_string(),
+            record.corner_covered_detections_oracle.to_string(),
+            record.bbox_covered_detections_oracle.to_string(),
+            record.max_component_cells.to_string(),
+            record.p95_component_cells.to_string(),
+            us(record.build_time),
+        ])?;
+    }
+    writer.flush()?;
+    Ok(())
+}
+
+fn write_chunk_component_summary_csv(
+    path: &Path,
+    records: &[ChunkComponentRecord],
+) -> Result<(), Box<dyn Error>> {
+    let mut by_profile = HashMap::<&'static str, Vec<&ChunkComponentRecord>>::new();
+    for record in records {
+        by_profile.entry(record.profile).or_default().push(record);
+    }
+    let mut profiles = by_profile.keys().copied().collect::<Vec<_>>();
+    profiles.sort_unstable();
+    let mut writer = csv::Writer::from_path(path)?;
+    writer.write_record([
+        "profile",
+        "frames",
+        "detections",
+        "corner_covered_detections_oracle",
+        "corner_covered_detections_oracle_x10000",
+        "bbox_covered_detections_oracle",
+        "bbox_covered_detections_oracle_x10000",
+        "active_area_avg_x10000",
+        "active_area_p95_x10000",
+        "kept_area_oracle_avg_x10000",
+        "kept_area_oracle_p95_x10000",
+        "rejected_active_area_oracle_avg_x10000",
+        "rejected_active_area_oracle_p95_x10000",
+        "components_total_avg",
+        "components_total_p95",
+        "components_rejected_oracle_avg",
+        "components_rejected_oracle_p95",
+        "cells_rejected_oracle_avg",
+        "cells_rejected_oracle_p95",
+        "max_component_cells_p95",
+        "build_avg_ms",
+        "build_p50_ms",
+        "build_p95_ms",
+        "build_max_ms",
+    ])?;
+    for profile in profiles {
+        let rows = &by_profile[profile];
+        let detections = rows.iter().map(|row| row.detections).sum::<usize>();
+        let corner_covered = rows
+            .iter()
+            .map(|row| row.corner_covered_detections_oracle)
+            .sum::<usize>();
+        let bbox_covered = rows
+            .iter()
+            .map(|row| row.bbox_covered_detections_oracle)
+            .sum::<usize>();
+        let active_area = rows
+            .iter()
+            .map(|row| row.active_area_x10000 as u128)
+            .collect::<Vec<_>>();
+        let kept_area = rows
+            .iter()
+            .map(|row| row.kept_area_oracle_x10000 as u128)
+            .collect::<Vec<_>>();
+        let rejected_area = rows
+            .iter()
+            .map(|row| row.rejected_active_area_oracle_x10000 as u128)
+            .collect::<Vec<_>>();
+        let components_total = rows
+            .iter()
+            .map(|row| row.components_total as u128)
+            .collect::<Vec<_>>();
+        let components_rejected = rows
+            .iter()
+            .map(|row| row.components_rejected_oracle as u128)
+            .collect::<Vec<_>>();
+        let cells_rejected = rows
+            .iter()
+            .map(|row| row.cells_rejected_oracle as u128)
+            .collect::<Vec<_>>();
+        let max_component_cells = rows
+            .iter()
+            .map(|row| row.max_component_cells as u128)
+            .collect::<Vec<_>>();
+        writer.write_record([
+            profile.to_string(),
+            rows.len().to_string(),
+            detections.to_string(),
+            corner_covered.to_string(),
+            ratio_x10000(corner_covered, detections).to_string(),
+            bbox_covered.to_string(),
+            ratio_x10000(bbox_covered, detections).to_string(),
+            mean_u128(&active_area).to_string(),
+            percentile_u128(active_area, 0.95).to_string(),
+            mean_u128(&kept_area).to_string(),
+            percentile_u128(kept_area, 0.95).to_string(),
+            mean_u128(&rejected_area).to_string(),
+            percentile_u128(rejected_area, 0.95).to_string(),
+            mean_u128(&components_total).to_string(),
+            percentile_u128(components_total, 0.95).to_string(),
+            mean_u128(&components_rejected).to_string(),
+            percentile_u128(components_rejected, 0.95).to_string(),
+            mean_u128(&cells_rejected).to_string(),
+            percentile_u128(cells_rejected, 0.95).to_string(),
+            percentile_u128(max_component_cells, 0.95).to_string(),
+            format!(
+                "{:.6}",
+                mean_duration_ms(rows.iter().map(|row| row.build_time))
+            ),
+            format!(
+                "{:.6}",
+                percentile_duration_ms(rows.iter().map(|row| row.build_time), 0.50)
+            ),
+            format!(
+                "{:.6}",
+                percentile_duration_ms(rows.iter().map(|row| row.build_time), 0.95)
+            ),
+            format!(
+                "{:.6}",
+                percentile_duration_ms(rows.iter().map(|row| row.build_time), 1.00)
             ),
         ])?;
     }
@@ -2075,12 +2727,15 @@ fn accumulate_current_run_cells(
         return;
     }
     for run in runs.iter().copied() {
-        if run.y >= height || run.x0 >= width || run.x0 >= run.x1 {
+        let run_y = run.y as usize;
+        let run_x0 = run.x0 as usize;
+        let run_x1 = run.x1 as usize;
+        if run_y >= height || run_x0 >= width || run_x0 >= run_x1 {
             continue;
         }
-        let cy = (run.y / cell_height).min(cells_y - 1);
-        let x0 = run.x0.min(width);
-        let x1 = run.x1.min(width);
+        let cy = (run_y / cell_height).min(cells_y - 1);
+        let x0 = run_x0.min(width);
+        let x1 = run_x1.min(width);
         if x0 >= x1 {
             continue;
         }
@@ -2098,6 +2753,31 @@ fn accumulate_current_run_cells(
             run_pixels[index] = run_pixels[index].saturating_add(overlap as u32);
         }
     }
+}
+
+fn write_cc_run_mask_image(
+    path: &Path,
+    runs: &[eidos::mask::ComponentRunRecord],
+    width: usize,
+    height: usize,
+) -> Result<(), Box<dyn Error>> {
+    let mut image = RgbImage::new(width as u32, height as u32);
+    for run in runs.iter().copied() {
+        let y = run.y as usize;
+        if y >= height {
+            continue;
+        }
+        let x0 = (run.x0 as usize).min(width);
+        let x1 = (run.x1 as usize).min(width);
+        if x0 >= x1 {
+            continue;
+        }
+        for x in x0..x1 {
+            image.put_pixel(x as u32, y as u32, Rgb([255, 255, 255]));
+        }
+    }
+    image.save(path)?;
+    Ok(())
 }
 
 fn rects_intersect_i32(
@@ -2285,12 +2965,13 @@ fn write_component_features(
     let mut run_count = vec![0usize; label_count];
     let mut run_pixels = vec![0usize; label_count];
     for run in runs.iter().copied() {
-        let root = component_root(components.parent, run.label);
+        let root = component_root(components.parent, run.label as usize);
         if root >= label_count {
             continue;
         }
         run_count[root] = run_count[root].saturating_add(1);
-        run_pixels[root] = run_pixels[root].saturating_add(run.x1.saturating_sub(run.x0));
+        run_pixels[root] =
+            run_pixels[root].saturating_add((run.x1 as usize).saturating_sub(run.x0 as usize));
     }
 
     let mut touched = vec![false; label_count];
@@ -2678,6 +3359,7 @@ fn write_summary_csv(path: &Path, records: &[RunRecord]) -> Result<(), Box<dyn E
         "trace_prebuild_us",
         "selective_trace_predecode_us",
         "prepare_variant_source_us",
+        "predecode_edge_refine_us",
         "roi_accounted_children_us",
         "roi_unaccounted_us",
         "decode_post_us",
@@ -2702,16 +3384,25 @@ fn write_summary_csv(path: &Path, records: &[RunRecord]) -> Result<(), Box<dyn E
         "mask_pixels",
         "mask_density_x10000",
         "direct_active_cells",
+        "direct_full_active_cells",
+        "direct_partial_active_cells",
         "direct_active_indices",
         "cc_run_count",
         "trace_run_count",
         "trace_binary_run_count",
         "trace_fused_run_count",
+        "cc_label_count",
+        "trace_candidate_root_count",
         "trace_touched_root_count",
         "trace_pre_filter_run_count",
         "trace_post_filter_run_count",
         "trace_support_filter_dropped_runs",
         "trace_support_filter_dropped_pixels",
+        "trace_same_candidate_rows",
+        "trace_same_hit_rows",
+        "trace_same_hit_runs",
+        "trace_label_event_run_count",
+        "trace_label_event_union_count",
         "trace_roi_scope_requested",
         "trace_roi_scope_used",
         "trace_roi_scope_full_frame",
@@ -2768,6 +3459,7 @@ fn write_summary_csv(path: &Path, records: &[RunRecord]) -> Result<(), Box<dyn E
             us(record.trace_prebuild),
             us(record.selective_trace_predecode),
             us(record.prepare_variant_source),
+            us(record.predecode_edge_refine),
             us(record.roi_accounted_children()),
             us(record.roi_unaccounted()),
             us(record.decode_post),
@@ -2792,16 +3484,25 @@ fn write_summary_csv(path: &Path, records: &[RunRecord]) -> Result<(), Box<dyn E
             record.mask_pixels.to_string(),
             record.mask_density_x10000().to_string(),
             record.direct_active_cells.to_string(),
+            record.direct_full_active_cells.to_string(),
+            record.direct_partial_active_cells.to_string(),
             record.direct_active_indices.to_string(),
             record.cc_run_count.to_string(),
             record.trace_run_count.to_string(),
             record.trace_binary_run_count.to_string(),
             record.trace_fused_run_count.to_string(),
+            record.cc_label_count.to_string(),
+            record.trace_candidate_root_count.to_string(),
             record.trace_touched_root_count.to_string(),
             record.trace_pre_filter_run_count.to_string(),
             record.trace_post_filter_run_count.to_string(),
             record.trace_support_filter_dropped_runs.to_string(),
             record.trace_support_filter_dropped_pixels.to_string(),
+            record.trace_same_candidate_rows.to_string(),
+            record.trace_same_hit_rows.to_string(),
+            record.trace_same_hit_runs.to_string(),
+            record.trace_label_event_run_count.to_string(),
+            record.trace_label_event_union_count.to_string(),
             record.trace_roi_scope_requested.to_string(),
             record.trace_roi_scope_used.to_string(),
             record.trace_roi_scope_full_frame.to_string(),
@@ -2967,6 +3668,11 @@ fn write_timing_stats_csv(path: &Path, records: &[RunRecord]) -> Result<(), Box<
     )?;
     write_stage_stats(
         &mut writer,
+        "predecode_edge_refine",
+        records.iter().map(|record| record.predecode_edge_refine),
+    )?;
+    write_stage_stats(
+        &mut writer,
         "roi_accounted_children",
         records.iter().map(|record| record.roi_accounted_children()),
     )?;
@@ -3104,6 +3810,18 @@ fn write_work_stats_csv(path: &Path, records: &[RunRecord]) -> Result<(), Box<dy
     )?;
     write_usize_stats(
         &mut writer,
+        "direct_full_active_cells",
+        records.iter().map(|record| record.direct_full_active_cells),
+    )?;
+    write_usize_stats(
+        &mut writer,
+        "direct_partial_active_cells",
+        records
+            .iter()
+            .map(|record| record.direct_partial_active_cells),
+    )?;
+    write_usize_stats(
+        &mut writer,
         "direct_active_indices",
         records.iter().map(|record| record.direct_active_indices),
     )?;
@@ -3126,6 +3844,18 @@ fn write_work_stats_csv(path: &Path, records: &[RunRecord]) -> Result<(), Box<dy
         &mut writer,
         "trace_fused_run_count",
         records.iter().map(|record| record.trace_fused_run_count),
+    )?;
+    write_usize_stats(
+        &mut writer,
+        "cc_label_count",
+        records.iter().map(|record| record.cc_label_count),
+    )?;
+    write_usize_stats(
+        &mut writer,
+        "trace_candidate_root_count",
+        records
+            .iter()
+            .map(|record| record.trace_candidate_root_count),
     )?;
     write_usize_stats(
         &mut writer,
@@ -3159,6 +3889,37 @@ fn write_work_stats_csv(path: &Path, records: &[RunRecord]) -> Result<(), Box<dy
         records
             .iter()
             .map(|record| record.trace_support_filter_dropped_pixels),
+    )?;
+    write_usize_stats(
+        &mut writer,
+        "trace_same_candidate_rows",
+        records
+            .iter()
+            .map(|record| record.trace_same_candidate_rows),
+    )?;
+    write_usize_stats(
+        &mut writer,
+        "trace_same_hit_rows",
+        records.iter().map(|record| record.trace_same_hit_rows),
+    )?;
+    write_usize_stats(
+        &mut writer,
+        "trace_same_hit_runs",
+        records.iter().map(|record| record.trace_same_hit_runs),
+    )?;
+    write_usize_stats(
+        &mut writer,
+        "trace_label_event_run_count",
+        records
+            .iter()
+            .map(|record| record.trace_label_event_run_count),
+    )?;
+    write_usize_stats(
+        &mut writer,
+        "trace_label_event_union_count",
+        records
+            .iter()
+            .map(|record| record.trace_label_event_union_count),
     )?;
     write_usize_stats(
         &mut writer,

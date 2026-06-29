@@ -11,92 +11,106 @@ use super::runs::BinaryRun;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ComponentRowRunRecord {
-    pub x0: usize,
-    pub x1: usize,
-    pub label: usize,
+    pub x0: u16,
+    pub x1: u16,
+    pub label: u32,
 }
 
 impl ComponentRowRunEntry for ComponentRowRunRecord {
     fn new_component_row_run(x0: usize, x1: usize, label: usize) -> Self {
-        Self { x0, x1, label }
+        Self {
+            x0: x0 as u16,
+            x1: x1 as u16,
+            label: label as u32,
+        }
     }
 
     fn row_x0(self) -> usize {
-        self.x0
+        self.x0 as usize
     }
 
     fn row_x1(self) -> usize {
-        self.x1
+        self.x1 as usize
     }
 
     fn row_label(self) -> usize {
-        self.label
+        self.label as usize
     }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ComponentRunRecord {
-    pub y: usize,
-    pub x0: usize,
-    pub x1: usize,
-    pub label: usize,
+    pub y: u16,
+    pub x0: u16,
+    pub x1: u16,
+    pub label: u32,
 }
 
 impl LabeledRunSpanEntry for ComponentRunRecord {
     fn new_labeled_run(y: usize, x0: usize, x1: usize, label: usize) -> Self {
-        Self { y, x0, x1, label }
+        Self {
+            y: y as u16,
+            x0: x0 as u16,
+            x1: x1 as u16,
+            label: label as u32,
+        }
     }
 }
 
 impl MergeableLabeledRunSpan for ComponentRunRecord {
     fn new_labeled_run(y: usize, x0: usize, x1: usize, label: usize) -> Self {
-        Self { y, x0, x1, label }
+        Self {
+            y: y as u16,
+            x0: x0 as u16,
+            x1: x1 as u16,
+            label: label as u32,
+        }
     }
 
     fn interval(self) -> RunInterval {
         RunInterval {
-            y: self.y,
-            x0: self.x0,
-            x1: self.x1,
+            y: self.y as usize,
+            x0: self.x0 as usize,
+            x1: self.x1 as usize,
         }
     }
 
     fn set_x1(&mut self, x1: usize) {
-        self.x1 = x1;
+        self.x1 = x1 as u16;
     }
 }
 
 impl ComponentRunSpanEntry for ComponentRunRecord {
     fn component_y(self) -> usize {
-        self.y
+        self.y as usize
     }
 
     fn component_x0(self) -> usize {
-        self.x0
+        self.x0 as usize
     }
 
     fn component_x1(self) -> usize {
-        self.x1
+        self.x1 as usize
     }
 
     fn component_label(self) -> usize {
-        self.label
+        self.label as usize
     }
 }
 
 impl ComponentRunSpanMutEntry for ComponentRunRecord {
     fn set_component_label(&mut self, label: usize) {
-        self.label = label;
+        self.label = label as u32;
     }
 }
 
 impl ComponentRunSpanFromEntry for ComponentRunRecord {
     fn from_component_run_span(run: ComponentRunSpan) -> Self {
         Self {
-            y: run.y as usize,
-            x0: run.start_x as usize,
-            x1: run.end_x as usize,
-            label: run.label as usize,
+            y: run.y as u16,
+            x0: run.start_x as u16,
+            x1: run.end_x as u16,
+            label: run.label,
         }
     }
 }

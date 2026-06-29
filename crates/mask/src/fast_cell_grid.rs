@@ -70,6 +70,7 @@ pub struct FastCellGridMaskScratch {
     pub runs: RunImage,
     cell_active: Vec<u8>,
     cell_cutoffs: Vec<u8>,
+    active_cell_indices: Vec<usize>,
 }
 
 pub trait BinaryRunEntry: Copy {
@@ -631,7 +632,16 @@ pub struct FastCellGridSelectedCellExactRunReport {
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct FastCellGridSelectedCellExactRunScratch;
+pub struct FastCellGridSelectedCellExactRunScratch {
+    row_cells: Vec<FastCellGridSelectedCell>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct FastCellGridSelectedCell {
+    x0: u16,
+    x1: u16,
+    cutoff: u8,
+}
 
 pub struct FastCellGridSelectedCellExactRunBuilder {
     config: FastCellGridSelectedCellExactRunConfig,
@@ -1240,11 +1250,15 @@ impl FastCellGridMaskBuilder {
         runs.clear();
 
         let mut y0 = 0usize;
+        let active_index_emit = fast_cell_grid_active_index_emit_enabled();
         while y0 < height {
             let y1 = min(y0 + shift, height);
             let tya = min(y0 / mask_tile, th - 1);
             let tyb = min((y0 + shift) / mask_tile, shifted_th - 1);
             scratch.cell_active.fill(0);
+            if active_index_emit {
+                scratch.active_cell_indices.clear();
+            }
 
             let mut x0 = 0usize;
             let mut cell_index = 0usize;
@@ -1252,46 +1266,52 @@ impl FastCellGridMaskBuilder {
                 if let Some(cutoff) = self.cell_cutoff(x0, tya, tyb, tw, shifted_tw, scratch) {
                     scratch.cell_active[cell_index] = 1;
                     scratch.cell_cutoffs[cell_index] = cutoff;
+                    if active_index_emit {
+                        scratch.active_cell_indices.push(cell_index);
+                    }
                 }
                 x0 += shift;
                 cell_index += 1;
             }
 
+            if active_index_emit {
+                for y in y0..y1 {
+                    for active_pos in 0..scratch.active_cell_indices.len() {
+                        let cell_index = scratch.active_cell_indices[active_pos];
+                        let x0 = cell_index * shift;
+                        let x1 = min(x0 + shift, width);
+                        let cutoff = scratch.cell_cutoffs[cell_index];
+                        mask_pixels += emit_fast_cell_count_run_for_cell(
+                            gray, width, count_tile, count_cols, shift, x0, x1, y, cutoff, scratch,
+                            runs,
+                        );
+                    }
+                }
+                y0 += shift;
+                continue;
+            }
+
+            let skip_inactive_blocks = fast_cell_grid_skip_inactive_blocks_enabled();
             for y in y0..y1 {
-                let count_y = y / count_tile;
-                let mut x0 = 0usize;
                 let mut cell_index = 0usize;
-                while x0 < width {
+                while cell_index < cells_x {
+                    if skip_inactive_blocks && scratch.cell_active[cell_index] == 0 {
+                        let next_cell_index =
+                            skip_zero_u8_blocks(scratch.cell_active.as_slice(), cell_index);
+                        if next_cell_index > cell_index {
+                            cell_index = next_cell_index;
+                            continue;
+                        }
+                    }
+                    let x0 = cell_index * shift;
                     let x1 = min(x0 + shift, width);
                     if scratch.cell_active[cell_index] != 0 {
                         let cutoff = scratch.cell_cutoffs[cell_index];
-                        if x1 - x0 == shift && shift == 16 && count_tile == 8 {
-                            let (left, right) =
-                                append_count16_row_runs_le_u8(gray, width, x0, y, cutoff, runs);
-                            let base = count_y * count_cols + x0 / count_tile;
-                            if base + 1 < scratch.count_grid.len() {
-                                scratch.count_grid[base] =
-                                    scratch.count_grid[base].saturating_add(left);
-                                scratch.count_grid[base + 1] =
-                                    scratch.count_grid[base + 1].saturating_add(right);
-                            }
-                            mask_pixels += usize::from(left) + usize::from(right);
-                        } else {
-                            mask_pixels += append_count_partial_row_runs_le_u8(
-                                gray,
-                                width,
-                                x0,
-                                x1,
-                                y,
-                                cutoff,
-                                runs,
-                                &mut scratch.count_grid,
-                                count_cols,
-                                count_tile,
-                            );
-                        }
+                        mask_pixels += emit_fast_cell_count_run_for_cell(
+                            gray, width, count_tile, count_cols, shift, x0, x1, y, cutoff, scratch,
+                            runs,
+                        );
                     }
-                    x0 += shift;
                     cell_index += 1;
                 }
             }
@@ -2524,10 +2544,10 @@ impl FastCellGridActiveCellComponentBuilder {
             )?;
             if report.appended {
                 args.component_runs.push(ComponentRunRecord {
-                    y,
-                    x0,
-                    x1: x1.min(args.cells_x),
-                    label: report.label,
+                    y: y as u16,
+                    x0: x0 as u16,
+                    x1: x1.min(args.cells_x) as u16,
+                    label: report.label as u32,
                 });
             }
         }
@@ -2553,18 +2573,21 @@ impl FastCellGridActiveCellComponentBuilder {
         scratch.seen_roots[..labels].fill(0);
 
         for run in args.component_runs.iter_mut() {
-            let root = component_label_find_compress(args.parent, run.label);
-            run.label = root;
+            let root = component_label_find_compress(args.parent, run.label as usize);
+            run.label = root as u32;
+            let run_y = run.y as usize;
+            let run_x0 = run.x0 as usize;
+            let run_x1 = run.x1 as usize;
             if scratch.seen_roots[root] == 0 {
                 scratch.seen_roots[root] = 1;
                 args.touched_roots.push(root);
             }
-            args.x0[root] = args.x0[root].min(run.x0);
-            args.y0[root] = args.y0[root].min(run.y);
-            args.x1[root] = args.x1[root].max(run.x1);
-            args.y1[root] = args.y1[root].max(run.y.saturating_add(1));
+            args.x0[root] = args.x0[root].min(run_x0);
+            args.y0[root] = args.y0[root].min(run_y);
+            args.x1[root] = args.x1[root].max(run_x1);
+            args.y1[root] = args.y1[root].max(run_y.saturating_add(1));
             args.pixels[root] = args.pixels[root]
-                .saturating_add(run.x1.saturating_sub(run.x0).saturating_mul(args.cell_area));
+                .saturating_add(run_x1.saturating_sub(run_x0).saturating_mul(args.cell_area));
         }
 
         Ok(FastCellGridActiveCellComponentReport {
@@ -2712,6 +2735,453 @@ impl FastCellGridSelectedCellExactRunBuilder {
         }
     }
 
+    pub fn build_row_major_into(
+        &self,
+        args: FastCellGridSelectedCellExactRunArgs<'_>,
+        scratch: &mut FastCellGridSelectedCellExactRunScratch,
+        dst: &mut Vec<BinaryRun>,
+    ) -> FastCellGridSelectedCellExactRunReport {
+        dst.clear();
+        let width = args.width;
+        let height = args.height;
+        if width == 0 || height == 0 || args.luma.len() < width.saturating_mul(height) {
+            return FastCellGridSelectedCellExactRunReport::default();
+        }
+        let mask_tile = self.config.mask_tile;
+        let shift = mask_tile / 2;
+        let tw = width.div_ceil(mask_tile);
+        let th = height.div_ceil(mask_tile);
+        let shifted_tw = (width + shift).div_ceil(mask_tile);
+        let shifted_th = (height + shift).div_ceil(mask_tile);
+        let regular_tiles = tw.saturating_mul(th);
+        let shifted_tiles = shifted_tw.saturating_mul(shifted_th);
+        if args.tile_backgrounds.len() < regular_tiles
+            || args.tile_ranges.len() < regular_tiles
+            || args.tile_mins.len() < regular_tiles
+            || args.shifted_backgrounds.len() < shifted_tiles
+            || args.shifted_ranges.len() < shifted_tiles
+            || args.shifted_mins.len() < shifted_tiles
+        {
+            return FastCellGridSelectedCellExactRunReport::default();
+        }
+
+        let mut cells = 0usize;
+        let cell_rows = height.div_ceil(shift);
+        let mut run_index = 0usize;
+        for cy in 0..cell_rows {
+            while run_index < args.cell_runs.len() && args.cell_runs[run_index].y < cy as u32 {
+                run_index += 1;
+            }
+            let row_start = run_index;
+            let mut row_end = row_start;
+            while row_end < args.cell_runs.len() && args.cell_runs[row_end].y == cy as u32 {
+                row_end += 1;
+            }
+            if row_start == row_end {
+                continue;
+            }
+
+            let y0 = cy.saturating_mul(shift).min(height);
+            let y1 = cy.saturating_add(1).saturating_mul(shift).min(height);
+            if y0 >= y1 {
+                continue;
+            }
+            for cell_run in args.cell_runs[row_start..row_end].iter().copied() {
+                cells = cells.saturating_add(
+                    (cell_run.end_x as usize).saturating_sub(cell_run.start_x as usize),
+                );
+            }
+            let tya = min(y0 / mask_tile, th - 1);
+            let tyb = min((y0 + shift) / mask_tile, shifted_th - 1);
+            scratch.row_cells.clear();
+            for cell_run in args.cell_runs[row_start..row_end].iter().copied() {
+                let cell_x0 = cell_run.start_x as usize;
+                let cell_x1 = cell_run.end_x as usize;
+                for cx in cell_x0..cell_x1 {
+                    let Some(cutoff) = self.cell_cutoff(&args, cx, shift, tw, tya, shifted_tw, tyb)
+                    else {
+                        continue;
+                    };
+                    let x0 = cx.saturating_mul(shift).min(width);
+                    let x1 = cx.saturating_add(1).saturating_mul(shift).min(width);
+                    if x0 < x1 {
+                        scratch.row_cells.push(FastCellGridSelectedCell {
+                            x0: x0 as u16,
+                            x1: x1 as u16,
+                            cutoff,
+                        });
+                    }
+                }
+            }
+            for y in y0..y1 {
+                for cell in scratch.row_cells.iter().copied() {
+                    let x0 = cell.x0 as usize;
+                    let x1 = cell.x1 as usize;
+                    let cutoff = cell.cutoff;
+                    if x1.saturating_sub(x0) == 16 {
+                        let mut bits = bitmask16_le_u8_at(args.luma, width, x0, y, cutoff);
+                        while bits != 0 {
+                            let start = bits.trailing_zeros() as usize;
+                            let shifted = bits >> start;
+                            let len = (!shifted).trailing_zeros() as usize;
+                            let end = (start + len).min(16);
+                            push_or_extend_run(dst, y, x0 + start, x0 + end);
+                            bits &= bits.wrapping_add(1u16 << start);
+                        }
+                    } else {
+                        let row = y * width;
+                        let mut x = x0;
+                        while x < x1 {
+                            while x < x1 && args.luma[row + x] > cutoff {
+                                x += 1;
+                            }
+                            let run_start = x;
+                            while x < x1 && args.luma[row + x] <= cutoff {
+                                x += 1;
+                            }
+                            if run_start < x {
+                                push_or_extend_run(dst, y, run_start, x);
+                            }
+                        }
+                    }
+                }
+            }
+            run_index = row_end;
+        }
+
+        FastCellGridSelectedCellExactRunReport {
+            cells,
+            runs: dst.len(),
+        }
+    }
+
+    pub fn build_row_major_component_runs_into(
+        &self,
+        args: FastCellGridSelectedCellExactRunArgs<'_>,
+        scratch: &mut FastCellGridSelectedCellExactRunScratch,
+        dst_runs: &mut Vec<ComponentRunRecord>,
+        row_offsets: &mut Vec<usize>,
+    ) -> (FastCellGridSelectedCellExactRunReport, usize) {
+        dst_runs.clear();
+        row_offsets.clear();
+        let width = args.width;
+        let height = args.height;
+        row_offsets.resize(height.saturating_add(1), 0);
+        if width == 0 || height == 0 || args.luma.len() < width.saturating_mul(height) {
+            return (FastCellGridSelectedCellExactRunReport::default(), 0);
+        }
+        let mask_tile = self.config.mask_tile;
+        let shift = mask_tile / 2;
+        let tw = width.div_ceil(mask_tile);
+        let th = height.div_ceil(mask_tile);
+        let shifted_tw = (width + shift).div_ceil(mask_tile);
+        let shifted_th = (height + shift).div_ceil(mask_tile);
+        let regular_tiles = tw.saturating_mul(th);
+        let shifted_tiles = shifted_tw.saturating_mul(shifted_th);
+        if args.tile_backgrounds.len() < regular_tiles
+            || args.tile_ranges.len() < regular_tiles
+            || args.tile_mins.len() < regular_tiles
+            || args.shifted_backgrounds.len() < shifted_tiles
+            || args.shifted_ranges.len() < shifted_tiles
+            || args.shifted_mins.len() < shifted_tiles
+        {
+            return (FastCellGridSelectedCellExactRunReport::default(), 0);
+        }
+
+        let mut cells = 0usize;
+        let mut mask_pixels = 0usize;
+        let cell_rows = height.div_ceil(shift);
+        let mut run_index = 0usize;
+        let mut row_written = 0usize;
+        for cy in 0..cell_rows {
+            while row_written < cy.saturating_mul(shift).min(height) {
+                row_offsets[row_written] = dst_runs.len();
+                row_offsets[row_written + 1] = dst_runs.len();
+                row_written += 1;
+            }
+            while run_index < args.cell_runs.len() && args.cell_runs[run_index].y < cy as u32 {
+                run_index += 1;
+            }
+            let row_start = run_index;
+            let mut row_end = row_start;
+            while row_end < args.cell_runs.len() && args.cell_runs[row_end].y == cy as u32 {
+                row_end += 1;
+            }
+            let y0 = cy.saturating_mul(shift).min(height);
+            let y1 = cy.saturating_add(1).saturating_mul(shift).min(height);
+            if row_start == row_end || y0 >= y1 {
+                while row_written < y1 {
+                    row_offsets[row_written] = dst_runs.len();
+                    row_offsets[row_written + 1] = dst_runs.len();
+                    row_written += 1;
+                }
+                run_index = row_end;
+                continue;
+            }
+
+            for cell_run in args.cell_runs[row_start..row_end].iter().copied() {
+                cells = cells.saturating_add(
+                    (cell_run.end_x as usize).saturating_sub(cell_run.start_x as usize),
+                );
+            }
+            let tya = min(y0 / mask_tile, th - 1);
+            let tyb = min((y0 + shift) / mask_tile, shifted_th - 1);
+            scratch.row_cells.clear();
+            for cell_run in args.cell_runs[row_start..row_end].iter().copied() {
+                let cell_x0 = cell_run.start_x as usize;
+                let cell_x1 = cell_run.end_x as usize;
+                for cx in cell_x0..cell_x1 {
+                    let Some(cutoff) = self.cell_cutoff(&args, cx, shift, tw, tya, shifted_tw, tyb)
+                    else {
+                        continue;
+                    };
+                    let x0 = cx.saturating_mul(shift).min(width);
+                    let x1 = cx.saturating_add(1).saturating_mul(shift).min(width);
+                    if x0 < x1 {
+                        scratch.row_cells.push(FastCellGridSelectedCell {
+                            x0: x0 as u16,
+                            x1: x1 as u16,
+                            cutoff,
+                        });
+                    }
+                }
+            }
+            for y in y0..y1 {
+                row_offsets[y] = dst_runs.len();
+                let mut pending: Option<(usize, usize)> = None;
+                for cell in scratch.row_cells.iter().copied() {
+                    let x0 = cell.x0 as usize;
+                    let x1 = cell.x1 as usize;
+                    let cutoff = cell.cutoff;
+                    if x1.saturating_sub(x0) == 16 {
+                        let mut bits = bitmask16_le_u8_at(args.luma, width, x0, y, cutoff);
+                        while bits != 0 {
+                            let start = bits.trailing_zeros() as usize;
+                            let shifted = bits >> start;
+                            let len = (!shifted).trailing_zeros() as usize;
+                            let end = (start + len).min(16);
+                            append_component_run_interval(
+                                dst_runs,
+                                y,
+                                x0 + start,
+                                x0 + end,
+                                &mut pending,
+                                &mut mask_pixels,
+                            );
+                            bits &= bits.wrapping_add(1u16 << start);
+                        }
+                    } else {
+                        let row = y * width;
+                        let mut x = x0;
+                        while x < x1 {
+                            while x < x1 && args.luma[row + x] > cutoff {
+                                x += 1;
+                            }
+                            let run_start = x;
+                            while x < x1 && args.luma[row + x] <= cutoff {
+                                x += 1;
+                            }
+                            if run_start < x {
+                                append_component_run_interval(
+                                    dst_runs,
+                                    y,
+                                    run_start,
+                                    x,
+                                    &mut pending,
+                                    &mut mask_pixels,
+                                );
+                            }
+                        }
+                    }
+                }
+                flush_component_run_interval(dst_runs, y, &mut pending, &mut mask_pixels);
+                row_offsets[y + 1] = dst_runs.len();
+                row_written = y + 1;
+            }
+            run_index = row_end;
+        }
+        while row_written < height {
+            row_offsets[row_written] = dst_runs.len();
+            row_offsets[row_written + 1] = dst_runs.len();
+            row_written += 1;
+        }
+
+        (
+            FastCellGridSelectedCellExactRunReport {
+                cells,
+                runs: dst_runs.len(),
+            },
+            mask_pixels,
+        )
+    }
+
+    pub fn build_row_major_component_runs_with_row_callback_into<F>(
+        &self,
+        args: FastCellGridSelectedCellExactRunArgs<'_>,
+        scratch: &mut FastCellGridSelectedCellExactRunScratch,
+        dst_runs: &mut Vec<ComponentRunRecord>,
+        row_offsets: &mut Vec<usize>,
+        mut row_callback: F,
+    ) -> EidosResult<(FastCellGridSelectedCellExactRunReport, usize)>
+    where
+        F: FnMut(usize, &mut [ComponentRunRecord], &[usize]) -> EidosResult<()>,
+    {
+        dst_runs.clear();
+        row_offsets.clear();
+        let width = args.width;
+        let height = args.height;
+        row_offsets.resize(height.saturating_add(1), 0);
+        if width == 0 || height == 0 || args.luma.len() < width.saturating_mul(height) {
+            return Ok((FastCellGridSelectedCellExactRunReport::default(), 0));
+        }
+        let mask_tile = self.config.mask_tile;
+        let shift = mask_tile / 2;
+        let tw = width.div_ceil(mask_tile);
+        let th = height.div_ceil(mask_tile);
+        let shifted_tw = (width + shift).div_ceil(mask_tile);
+        let shifted_th = (height + shift).div_ceil(mask_tile);
+        let regular_tiles = tw.saturating_mul(th);
+        let shifted_tiles = shifted_tw.saturating_mul(shifted_th);
+        if args.tile_backgrounds.len() < regular_tiles
+            || args.tile_ranges.len() < regular_tiles
+            || args.tile_mins.len() < regular_tiles
+            || args.shifted_backgrounds.len() < shifted_tiles
+            || args.shifted_ranges.len() < shifted_tiles
+            || args.shifted_mins.len() < shifted_tiles
+        {
+            return Ok((FastCellGridSelectedCellExactRunReport::default(), 0));
+        }
+
+        let mut cells = 0usize;
+        let mut mask_pixels = 0usize;
+        let cell_rows = height.div_ceil(shift);
+        let mut run_index = 0usize;
+        let mut row_written = 0usize;
+        for cy in 0..cell_rows {
+            while row_written < cy.saturating_mul(shift).min(height) {
+                row_offsets[row_written] = dst_runs.len();
+                row_offsets[row_written + 1] = dst_runs.len();
+                row_written += 1;
+            }
+            while run_index < args.cell_runs.len() && args.cell_runs[run_index].y < cy as u32 {
+                run_index += 1;
+            }
+            let row_start = run_index;
+            let mut row_end = row_start;
+            while row_end < args.cell_runs.len() && args.cell_runs[row_end].y == cy as u32 {
+                row_end += 1;
+            }
+            let y0 = cy.saturating_mul(shift).min(height);
+            let y1 = cy.saturating_add(1).saturating_mul(shift).min(height);
+            if row_start == row_end || y0 >= y1 {
+                while row_written < y1 {
+                    row_offsets[row_written] = dst_runs.len();
+                    row_offsets[row_written + 1] = dst_runs.len();
+                    row_written += 1;
+                }
+                run_index = row_end;
+                continue;
+            }
+
+            for cell_run in args.cell_runs[row_start..row_end].iter().copied() {
+                cells = cells.saturating_add(
+                    (cell_run.end_x as usize).saturating_sub(cell_run.start_x as usize),
+                );
+            }
+            let tya = min(y0 / mask_tile, th - 1);
+            let tyb = min((y0 + shift) / mask_tile, shifted_th - 1);
+            scratch.row_cells.clear();
+            for cell_run in args.cell_runs[row_start..row_end].iter().copied() {
+                let cell_x0 = cell_run.start_x as usize;
+                let cell_x1 = cell_run.end_x as usize;
+                for cx in cell_x0..cell_x1 {
+                    let Some(cutoff) = self.cell_cutoff(&args, cx, shift, tw, tya, shifted_tw, tyb)
+                    else {
+                        continue;
+                    };
+                    let x0 = cx.saturating_mul(shift).min(width);
+                    let x1 = cx.saturating_add(1).saturating_mul(shift).min(width);
+                    if x0 < x1 {
+                        scratch.row_cells.push(FastCellGridSelectedCell {
+                            x0: x0 as u16,
+                            x1: x1 as u16,
+                            cutoff,
+                        });
+                    }
+                }
+            }
+            for y in y0..y1 {
+                row_offsets[y] = dst_runs.len();
+                let mut pending: Option<(usize, usize)> = None;
+                for cell in scratch.row_cells.iter().copied() {
+                    let x0 = cell.x0 as usize;
+                    let x1 = cell.x1 as usize;
+                    let cutoff = cell.cutoff;
+                    if x1.saturating_sub(x0) == 16 {
+                        let mut bits = bitmask16_le_u8_at(args.luma, width, x0, y, cutoff);
+                        while bits != 0 {
+                            let start = bits.trailing_zeros() as usize;
+                            let shifted = bits >> start;
+                            let len = (!shifted).trailing_zeros() as usize;
+                            let end = (start + len).min(16);
+                            append_component_run_interval(
+                                dst_runs,
+                                y,
+                                x0 + start,
+                                x0 + end,
+                                &mut pending,
+                                &mut mask_pixels,
+                            );
+                            bits &= bits.wrapping_add(1u16 << start);
+                        }
+                    } else {
+                        let row = y * width;
+                        let mut x = x0;
+                        while x < x1 {
+                            while x < x1 && args.luma[row + x] > cutoff {
+                                x += 1;
+                            }
+                            let run_start = x;
+                            while x < x1 && args.luma[row + x] <= cutoff {
+                                x += 1;
+                            }
+                            if run_start < x {
+                                append_component_run_interval(
+                                    dst_runs,
+                                    y,
+                                    run_start,
+                                    x,
+                                    &mut pending,
+                                    &mut mask_pixels,
+                                );
+                            }
+                        }
+                    }
+                }
+                flush_component_run_interval(dst_runs, y, &mut pending, &mut mask_pixels);
+                row_offsets[y + 1] = dst_runs.len();
+                row_written = y + 1;
+                if row_offsets[y] != row_offsets[y + 1] {
+                    row_callback(y, dst_runs.as_mut_slice(), row_offsets.as_slice())?;
+                }
+            }
+            run_index = row_end;
+        }
+        while row_written < height {
+            row_offsets[row_written] = dst_runs.len();
+            row_offsets[row_written + 1] = dst_runs.len();
+            row_written += 1;
+        }
+
+        Ok((
+            FastCellGridSelectedCellExactRunReport {
+                cells,
+                runs: dst_runs.len(),
+            },
+            mask_pixels,
+        ))
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn cell_cutoff(
         &self,
@@ -2746,6 +3216,59 @@ impl FastCellGridSelectedCellExactRunBuilder {
     }
 }
 
+fn append_component_run_interval(
+    dst_runs: &mut Vec<ComponentRunRecord>,
+    y: usize,
+    x0: usize,
+    x1: usize,
+    pending: &mut Option<(usize, usize)>,
+    mask_pixels: &mut usize,
+) {
+    if x0 >= x1 {
+        return;
+    }
+    match *pending {
+        Some((start, end)) if x0 <= end => {
+            *pending = Some((start, end.max(x1)));
+        }
+        Some((start, end)) => {
+            flush_component_run(dst_runs, y, start, end, mask_pixels);
+            *pending = Some((x0, x1));
+        }
+        None => *pending = Some((x0, x1)),
+    }
+}
+
+fn flush_component_run_interval(
+    dst_runs: &mut Vec<ComponentRunRecord>,
+    y: usize,
+    pending: &mut Option<(usize, usize)>,
+    mask_pixels: &mut usize,
+) {
+    if let Some((start, end)) = pending.take() {
+        flush_component_run(dst_runs, y, start, end, mask_pixels);
+    }
+}
+
+fn flush_component_run(
+    dst_runs: &mut Vec<ComponentRunRecord>,
+    y: usize,
+    x0: usize,
+    x1: usize,
+    mask_pixels: &mut usize,
+) {
+    if x0 >= x1 {
+        return;
+    }
+    *mask_pixels = mask_pixels.saturating_add(x1.saturating_sub(x0));
+    dst_runs.push(ComponentRunRecord {
+        y: y as u16,
+        x0: x0 as u16,
+        x1: x1 as u16,
+        label: 0,
+    });
+}
+
 impl TraceFastCellGridSelectedCellExactRunBuilder {
     pub fn new(config: TraceFastCellGridSelectedCellExactRunConfig) -> EidosResult<Self> {
         Ok(Self {
@@ -2765,6 +3288,31 @@ impl TraceFastCellGridSelectedCellExactRunBuilder {
     ) -> TraceFastCellGridSelectedCellExactRunReport {
         self.selected_exact_run
             .build_into(args, &mut scratch.selected_exact_run, dst)
+    }
+
+    pub fn build_row_major_into(
+        &self,
+        args: TraceFastCellGridSelectedCellExactRunArgs<'_>,
+        scratch: &mut TraceFastCellGridSelectedCellExactRunScratch,
+        dst: &mut Vec<BinaryRun>,
+    ) -> TraceFastCellGridSelectedCellExactRunReport {
+        self.selected_exact_run
+            .build_row_major_into(args, &mut scratch.selected_exact_run, dst)
+    }
+
+    pub fn build_row_major_component_runs_into(
+        &self,
+        args: TraceFastCellGridSelectedCellExactRunArgs<'_>,
+        scratch: &mut TraceFastCellGridSelectedCellExactRunScratch,
+        dst_runs: &mut Vec<ComponentRunRecord>,
+        row_offsets: &mut Vec<usize>,
+    ) -> (TraceFastCellGridSelectedCellExactRunReport, usize) {
+        self.selected_exact_run.build_row_major_component_runs_into(
+            args,
+            &mut scratch.selected_exact_run,
+            dst_runs,
+            row_offsets,
+        )
     }
 }
 
@@ -2786,6 +3334,26 @@ impl TraceFastCellGridSelectedCellExactRunCleaner {
         dst: &mut Vec<BinaryRun>,
     ) -> TraceFastCellGridSelectedCellExactRunCleanReport {
         self.builder.build_into(args, scratch, dst)
+    }
+
+    pub fn build_row_major_into(
+        &self,
+        args: TraceFastCellGridSelectedCellExactRunCleanArgs<'_>,
+        scratch: &mut TraceFastCellGridSelectedCellExactRunCleanScratch,
+        dst: &mut Vec<BinaryRun>,
+    ) -> TraceFastCellGridSelectedCellExactRunCleanReport {
+        self.builder.build_row_major_into(args, scratch, dst)
+    }
+
+    pub fn build_row_major_component_runs_into(
+        &self,
+        args: TraceFastCellGridSelectedCellExactRunCleanArgs<'_>,
+        scratch: &mut TraceFastCellGridSelectedCellExactRunCleanScratch,
+        dst_runs: &mut Vec<ComponentRunRecord>,
+        row_offsets: &mut Vec<usize>,
+    ) -> (TraceFastCellGridSelectedCellExactRunCleanReport, usize) {
+        self.builder
+            .build_row_major_component_runs_into(args, scratch, dst_runs, row_offsets)
     }
 }
 
@@ -2845,6 +3413,79 @@ fn roi_area(roi: HalfOpenBoxU) -> usize {
     roi.x1
         .saturating_sub(roi.x0)
         .saturating_mul(roi.y1.saturating_sub(roi.y0))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn emit_fast_cell_count_run_for_cell(
+    gray: &[u8],
+    width: usize,
+    count_tile: usize,
+    count_cols: usize,
+    shift: usize,
+    x0: usize,
+    x1: usize,
+    y: usize,
+    cutoff: u8,
+    scratch: &mut FastCellGridMaskScratch,
+    runs: &mut Vec<BinaryRun>,
+) -> usize {
+    if x1.saturating_sub(x0) == shift && shift == 16 && count_tile == 8 {
+        let (left, right) = append_count16_row_runs_le_u8(gray, width, x0, y, cutoff, runs);
+        let base = (y / count_tile) * count_cols + x0 / count_tile;
+        if base + 1 < scratch.count_grid.len() {
+            scratch.count_grid[base] = scratch.count_grid[base].saturating_add(left);
+            scratch.count_grid[base + 1] = scratch.count_grid[base + 1].saturating_add(right);
+        }
+        usize::from(left) + usize::from(right)
+    } else {
+        append_count_partial_row_runs_le_u8(
+            gray,
+            width,
+            x0,
+            x1,
+            y,
+            cutoff,
+            runs,
+            &mut scratch.count_grid,
+            count_cols,
+            count_tile,
+        )
+    }
+}
+
+fn fast_cell_grid_active_index_emit_enabled() -> bool {
+    static VALUE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *VALUE
+        .get_or_init(|| env_bool_local_fast_cell_grid("FASTEDGE_FAST_CELL_GRID_ACTIVE_INDEX_EMIT"))
+}
+
+fn fast_cell_grid_skip_inactive_blocks_enabled() -> bool {
+    static VALUE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *VALUE.get_or_init(|| {
+        env_bool_local_fast_cell_grid("FASTEDGE_FAST_CELL_GRID_SKIP_INACTIVE_BLOCKS")
+    })
+}
+
+fn env_bool_local_fast_cell_grid(name: &str) -> bool {
+    std::env::var_os(name).is_some_and(|value| {
+        let value = value.to_string_lossy();
+        value == "1" || value.eq_ignore_ascii_case("true") || value.eq_ignore_ascii_case("yes")
+    })
+}
+
+fn skip_zero_u8_blocks(values: &[u8], mut index: usize) -> usize {
+    const BLOCK: usize = 32;
+    let len = values.len();
+    while index + BLOCK <= len {
+        if values[index..index + BLOCK].iter().any(|value| *value != 0) {
+            break;
+        }
+        index += BLOCK;
+    }
+    while index < len && values[index] == 0 {
+        index += 1;
+    }
+    index
 }
 
 fn find_root(parent: &mut [usize], index: usize) -> usize {
@@ -3219,6 +3860,16 @@ fn push_or_extend_run(runs: &mut Vec<BinaryRun>, y: usize, x0: usize, x1: usize)
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn skip_zero_u8_blocks_lands_on_next_active_value() {
+        let mut values = vec![0u8; 96];
+        values[70] = 1;
+
+        assert_eq!(skip_zero_u8_blocks(&values, 0), 70);
+        assert_eq!(skip_zero_u8_blocks(&values, 32), 70);
+        assert_eq!(skip_zero_u8_blocks(&values, 71), values.len());
+    }
 
     #[test]
     fn emits_count_grid_and_runs_for_dark_cell() {
@@ -3909,7 +4560,7 @@ mod tests {
         let root = touched_roots[0];
         assert_eq!((x0[root], y0[root], x1[root], y1[root]), (1, 1, 4, 3));
         assert_eq!(pixels[root], 64);
-        assert!(component_runs.iter().all(|run| run.label == root));
+        assert!(component_runs.iter().all(|run| run.label == root as u32));
     }
 
     #[test]
@@ -3946,7 +4597,7 @@ mod tests {
                 min_range: 10,
             })
             .unwrap();
-        let mut scratch = FastCellGridSelectedCellExactRunScratch;
+        let mut scratch = FastCellGridSelectedCellExactRunScratch::default();
         let mut runs = Vec::new();
         let report = builder.build_into(
             FastCellGridSelectedCellExactRunArgs {
