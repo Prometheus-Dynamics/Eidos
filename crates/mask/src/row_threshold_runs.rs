@@ -2975,6 +2975,10 @@ fn row_threshold_group_same_cutoff_enabled() -> bool {
     *VALUE.get_or_init(|| env_bool_local_row_threshold("FASTEDGE_DIRECT_ROW_GROUP_SAME_CUTOFF"))
 }
 
+fn cached_threshold_solid_active_cells_enabled() -> bool {
+    env_bool_local_row_threshold("FASTEDGE_CACHED_THRESHOLD_SOLID_ACTIVE_CELLS")
+}
+
 fn row_threshold_fill_run_gaps_enabled() -> bool {
     static VALUE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *VALUE.get_or_init(|| env_bool_local_row_threshold("FASTEDGE_DIRECT_FILL_RUN_GAPS"))
@@ -3247,6 +3251,7 @@ impl DualGridThresholdRunBuilder {
                 let row_pending_merge = row_threshold_pending_merge_enabled();
                 let row_group_same_cutoff =
                     row_pending_merge && row_threshold_group_same_cutoff_enabled();
+                let solid_active_cells = cached_threshold_solid_active_cells_enabled();
                 let mut pending = None::<(usize, usize)>;
                 let bit_reader = RowThresholdBitmask16Reader::default();
                 let mut bit_scratch = RowThresholdBitmask16Scratch;
@@ -3257,6 +3262,21 @@ impl DualGridThresholdRunBuilder {
                     let cell = scratch.active_cells[cell_pos];
                     let x0 = usize::from(cell.x0);
                     let x1 = usize::from(cell.x1).min(args.width);
+                    if solid_active_cells {
+                        push_pending_component_run(
+                            &mut scratch.runs,
+                            y,
+                            x0,
+                            x1,
+                            self.config.merge_gap,
+                            &mut pending,
+                        );
+                        if self.config.count_pixels {
+                            mask_pixels = mask_pixels.saturating_add(x1.saturating_sub(x0));
+                        }
+                        cell_pos += 1;
+                        continue;
+                    }
                     if cell.full_cell {
                         if row_pending_merge {
                             push_pending_component_run(
@@ -4184,6 +4204,33 @@ impl ThresholdActiveCellSelector {
             }
 
             let x0 = cell_index * shift;
+            if cached_threshold_solid_active_cells_enabled() {
+                if active_cells.len() > start
+                    && let Some(last) = active_cells.last_mut()
+                    && last.full_cell
+                    && usize::from(last.cutoff) == cell_index
+                {
+                    last.cutoff = (cell_index + 1) as u8;
+                    last.x1 = (x0 + shift).min(args.width) as u16;
+                    cell_index += 1;
+                    continue;
+                }
+                active_cells.push(ThresholdActiveCell {
+                    index: cell_index as u16,
+                    x0: x0 as u16,
+                    x1: (x0 + shift).min(args.width) as u16,
+                    cutoff: (cell_index + 1) as u8,
+                    full_cell: true,
+                    group_len: 1,
+                });
+                if full_cell {
+                    report.full_cell_count = report.full_cell_count.saturating_add(1);
+                } else {
+                    report.partial_cell_count = report.partial_cell_count.saturating_add(1);
+                }
+                cell_index += 1;
+                continue;
+            }
             if self.config.pack_full_spans && full_cell {
                 if active_cells.len() > start
                     && let Some(last) = active_cells.last_mut()
@@ -7033,11 +7080,31 @@ impl DualGridCachedThresholdRunBuilder {
                 scratch.row_offsets[y] = scratch.runs.len();
                 let row_base = y * args.width;
                 let row = &args.gray[row_base..row_base + args.width];
+                let mut pending = None::<(usize, usize)>;
+                let solid_active_cells = cached_threshold_solid_active_cells_enabled();
                 let mut x0 = 0usize;
                 let mut cell_index = 0usize;
                 while x0 < args.width {
                     let x1 = (x0 + shift).min(args.width);
                     if scratch.active[cell_index] != 0 {
+                        if solid_active_cells {
+                            if let Some(mask) = args.mask.as_deref_mut() {
+                                let row_start = y * args.width;
+                                mask[row_start + x0..row_start + x1].fill(255);
+                            }
+                            push_pending_component_run(
+                                &mut scratch.runs,
+                                y,
+                                x0,
+                                x1,
+                                self.config.merge_gap,
+                                &mut pending,
+                            );
+                            mask_pixels = mask_pixels.saturating_add(x1.saturating_sub(x0));
+                            x0 = x1;
+                            cell_index += 1;
+                            continue;
+                        }
                         let mask_row = args.mask.as_deref_mut().map(|mask| {
                             let row_start = y * args.width;
                             &mut mask[row_start..row_start + args.width]
@@ -7052,13 +7119,27 @@ impl DualGridCachedThresholdRunBuilder {
                                 mask_row,
                             },
                             &mut scratch.row_marker,
-                            |y, x0, x1| push_or_extend_component_run(&mut scratch.runs, y, x0, x1),
+                            |y, x0, x1| {
+                                if self.config.merge_gap == 0 {
+                                    push_or_extend_component_run(&mut scratch.runs, y, x0, x1);
+                                } else {
+                                    push_pending_component_run(
+                                        &mut scratch.runs,
+                                        y,
+                                        x0,
+                                        x1,
+                                        self.config.merge_gap,
+                                        &mut pending,
+                                    );
+                                }
+                            },
                         );
                         mask_pixels = mask_pixels.saturating_add(report.pixel_count);
                     }
                     x0 = x1;
                     cell_index += 1;
                 }
+                flush_pending_component_run(&mut scratch.runs, y, &mut pending);
             }
             y0 = y1;
         }

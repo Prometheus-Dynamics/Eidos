@@ -3,6 +3,7 @@
 use std::{
     error::Error,
     fs::File,
+    hint::black_box,
     io::Write,
     path::{Path, PathBuf},
     time::Instant,
@@ -11,12 +12,13 @@ use std::{
 use eidos_core::{ColorSpace, FourCc, FrameLease, MaskFrame, MediaFormat, Resolution};
 use eidos_mask::{
     ComponentRunRecord, MorphContrastMode, RawMaskCandidateBackend, RawMaskCandidateKind,
-    RawMaskCandidateScratch, TraceCachedGridMaskCountRunEmitCleanArgs,
-    TraceCachedGridMaskCountRunEmitCleanConfig, TraceCachedGridMaskCountRunEmitCleanScratch,
-    TraceCachedGridMaskCountRunEmitCleaner, TraceFastCellGridBuildPrepareCleanArgs,
-    TraceFastCellGridBuildPrepareCleanConfig, TraceFastCellGridBuildPrepareCleanScratch,
-    TraceFastCellGridBuildPrepareCleaner, TileMeanMaskConfig, raw_mask_candidate_implementation,
-    run_raw_mask_candidate, threshold_tile_mean_to_mask,
+    RawMaskCandidateScratch, TileMeanMaskConfig, TileMeanMaskScratch,
+    TraceCachedGridMaskCountRunEmitCleanArgs, TraceCachedGridMaskCountRunEmitCleanConfig,
+    TraceCachedGridMaskCountRunEmitCleanScratch, TraceCachedGridMaskCountRunEmitCleaner,
+    TraceFastCellGridBuildPrepareCleanArgs, TraceFastCellGridBuildPrepareCleanConfig,
+    TraceFastCellGridBuildPrepareCleanScratch, TraceFastCellGridBuildPrepareCleaner,
+    raw_mask_candidate_implementation, run_raw_mask_candidate,
+    threshold_tile_mean_to_mask_with_scratch,
 };
 use image::{GrayImage, ImageBuffer, Luma, imageops::FilterType};
 
@@ -104,6 +106,7 @@ struct FastedgeVisualScratch {
 #[derive(Default)]
 struct TileMeanVisualScratch {
     frame: Option<MaskFrame>,
+    mask: TileMeanMaskScratch,
     width: usize,
     height: usize,
 }
@@ -315,14 +318,54 @@ fn run_tilemean_mask_into(
     dst: &mut [u8],
 ) -> Result<RawVisualCandidateStats, Box<dyn Error>> {
     ensure_tilemean_frame(scratch, width, height)?;
-    let frame = scratch.frame.as_mut().ok_or("tile-mean frame unavailable")?;
-    threshold_tile_mean_to_mask(luma, width, height, config, frame)?;
+    let frame = scratch
+        .frame
+        .as_mut()
+        .ok_or("tile-mean frame unavailable")?;
+    threshold_tile_mean_to_mask_with_scratch(
+        luma,
+        width,
+        height,
+        config,
+        frame,
+        &mut scratch.mask,
+    )?;
     let rows = frame.as_frame().visible_rows(0)?;
     for y in 0..height {
         let row = rows.row(y).ok_or("tile-mean mask row unavailable")?;
         dst[y * width..y * width + width].copy_from_slice(&row.data()[..width]);
     }
     Ok(mask_stats(dst))
+}
+
+fn run_tilemean_mask_producer_only(
+    luma: &[u8],
+    width: usize,
+    height: usize,
+    config: TileMeanMaskConfig,
+    scratch: &mut TileMeanVisualScratch,
+) -> Result<u64, Box<dyn Error>> {
+    ensure_tilemean_frame(scratch, width, height)?;
+    let frame = scratch
+        .frame
+        .as_mut()
+        .ok_or("tile-mean frame unavailable")?;
+    threshold_tile_mean_to_mask_with_scratch(
+        luma,
+        width,
+        height,
+        config,
+        frame,
+        &mut scratch.mask,
+    )?;
+    let rows = frame.as_frame().visible_rows(0)?;
+    let mut guard = width as u64 ^ ((height as u64) << 32);
+    for y in [0usize, height / 2, height.saturating_sub(1)] {
+        if let Some(row) = rows.row(y) {
+            guard = guard.wrapping_mul(1_000_003) ^ sample_bytes(&row.data()[..width]);
+        }
+    }
+    Ok(guard)
 }
 
 fn ensure_tilemean_frame(
@@ -338,9 +381,22 @@ fn ensure_tilemean_frame(
     scratch.frame = Some(MaskFrame::from_frame_unchecked(
         FrameLease::allocate_host_owned(format, 0)?,
     ));
+    scratch.mask.reserve_for_frame(width, height, 16);
+    scratch.mask.reserve_for_frame(width, height, 32);
     scratch.width = width;
     scratch.height = height;
     Ok(())
+}
+
+fn sample_bytes(bytes: &[u8]) -> u64 {
+    if bytes.is_empty() {
+        return 0;
+    }
+    let mid = bytes.len() / 2;
+    u64::from(bytes[0])
+        | (u64::from(bytes[mid]) << 8)
+        | (u64::from(bytes[bytes.len() - 1]) << 16)
+        | ((bytes.len() as u64) << 24)
 }
 
 fn run_fastedge_cellgrid_mask_into(
@@ -445,6 +501,109 @@ fn run_fastedge_cellgrid_mask_into(
     Ok(mask_stats(dst))
 }
 
+fn run_fastedge_cellgrid_mask_producer_only(
+    luma: &[u8],
+    width: usize,
+    height: usize,
+    threshold: u8,
+    min_range: u8,
+    scratch: &mut FastedgeVisualScratch,
+) -> Result<u64, Box<dyn Error>> {
+    const MASK_TILE: usize = 32;
+    const TREE_TILE: usize = 8;
+
+    scratch.runs_ready = false;
+    scratch.labels_ready = false;
+    scratch.labels_rooted = false;
+    scratch.bounds_ready = false;
+    scratch.geom_ready = false;
+    scratch.chains_ready = false;
+    scratch.extrema_ready = false;
+
+    TraceFastCellGridBuildPrepareCleaner::new(TraceFastCellGridBuildPrepareCleanConfig {
+        tile_size: MASK_TILE,
+        cell_size: 16,
+        smooth_radius: 1,
+        build_shifted: true,
+    })
+    .apply(
+        TraceFastCellGridBuildPrepareCleanArgs {
+            luma,
+            width,
+            height,
+            cell_sums: &mut scratch.cell_sums,
+            cell_mins: &mut scratch.cell_mins,
+            cell_maxs: &mut scratch.cell_maxs,
+            regular_means: &mut scratch.regular_means,
+            regular_backgrounds: &mut scratch.regular_backgrounds,
+            regular_ranges: &mut scratch.regular_ranges,
+            regular_mins: &mut scratch.regular_mins,
+            shifted_means: &mut scratch.shifted_means,
+            shifted_backgrounds: &mut scratch.shifted_backgrounds,
+            shifted_ranges: &mut scratch.shifted_ranges,
+            shifted_mins: &mut scratch.shifted_mins,
+            count_grid: &mut scratch.counts,
+            binary_runs: &mut scratch.runs,
+            row_offsets: &mut scratch.row_offsets,
+            cache_ready: &mut scratch.cache_ready,
+            cached_mask_pixels: &mut scratch.cached_mask_pixels,
+            component_runs_ready: Some(&mut scratch.runs_ready),
+            component_labels_ready: Some(&mut scratch.labels_ready),
+            component_labels_rooted: Some(&mut scratch.labels_rooted),
+            component_bounds_ready: Some(&mut scratch.bounds_ready),
+            component_geom_ready: Some(&mut scratch.geom_ready),
+            component_chains_ready: Some(&mut scratch.chains_ready),
+            component_extrema_ready: Some(&mut scratch.extrema_ready),
+        },
+        &mut scratch.prepare,
+    )?;
+
+    TraceCachedGridMaskCountRunEmitCleaner::new(TraceCachedGridMaskCountRunEmitCleanConfig {
+        mask_only: true,
+        single_grid: false,
+        fused_mask_runs: true,
+        tile_size: MASK_TILE,
+        count_tile_size: TREE_TILE,
+        threshold,
+        min_range,
+        parallel: false,
+        parallel_min_pixels: usize::MAX,
+    })
+    .emit(
+        TraceCachedGridMaskCountRunEmitCleanArgs {
+            gray: luma,
+            mask: &mut scratch.mask,
+            counts: &mut scratch.counts,
+            active_counts: &mut scratch.active_counts,
+            width,
+            height,
+            tile_backgrounds: &scratch.regular_backgrounds,
+            tile_ranges: &scratch.regular_ranges,
+            tile_mins: &scratch.regular_mins,
+            shifted_backgrounds: &scratch.shifted_backgrounds,
+            shifted_ranges: &scratch.shifted_ranges,
+            shifted_mins: &scratch.shifted_mins,
+            runs: &mut scratch.runs,
+            row_offsets: &mut scratch.row_offsets,
+            cache_ready: &mut scratch.cache_ready,
+            cached_mask_pixels: &mut scratch.cached_mask_pixels,
+            runs_ready: &mut scratch.runs_ready,
+            labels_ready: &mut scratch.labels_ready,
+            labels_rooted: &mut scratch.labels_rooted,
+            bounds_ready: &mut scratch.bounds_ready,
+            geom_ready: &mut scratch.geom_ready,
+            chains_ready: &mut scratch.chains_ready,
+            extrema_ready: &mut scratch.extrema_ready,
+        },
+        &mut scratch.emit,
+    )?;
+
+    Ok(
+        sample_bytes(&scratch.mask[..width.saturating_mul(height).min(scratch.mask.len())])
+            ^ scratch.cached_mask_pixels as u64,
+    )
+}
+
 fn mask_stats(mask: &[u8]) -> RawVisualCandidateStats {
     let mut checksum = 0u64;
     let mut active_pixels = 0u64;
@@ -486,6 +645,7 @@ struct Args {
     repeats: usize,
     warmup: usize,
     cell_width: u32,
+    survivor_producer_only: bool,
 }
 
 fn main() -> Result<(), Box<dyn Error>> {
@@ -498,11 +658,31 @@ fn main() -> Result<(), Box<dyn Error>> {
     let candidates = default_candidates();
     write_case_order(&args, &cases)?;
     write_backend_support(&args, &candidates)?;
+    if args.survivor_producer_only {
+        write_survivor_producer_only(&args, &cases, &candidates)?;
+        return Ok(());
+    }
     write_timings(&args, &cases, &candidates)?;
     if let Some(golden_dir) = &args.golden_dir {
         write_quality(&args, &cases, &candidates, golden_dir)?;
     }
     write_sheet(&args, &cases, &candidates)?;
+    Ok(())
+}
+
+fn write_survivor_producer_only(
+    args: &Args,
+    cases: &[Case],
+    candidates: &[Candidate],
+) -> Result<(), Box<dyn Error>> {
+    let filtered_columns = filtered_visual_columns(args, cases, candidates, 0.50, 0.95)?;
+    write_visual_columns(args, "visual_columns_filtered.csv", &filtered_columns)?;
+    write_visual_producer_timings(
+        args,
+        cases,
+        &filtered_columns,
+        "survivor_producer_timings.csv",
+    )?;
     Ok(())
 }
 
@@ -1302,6 +1482,266 @@ fn write_visual_timings(
     Ok(())
 }
 
+fn write_visual_producer_timings(
+    args: &Args,
+    cases: &[Case],
+    columns: &[VisualColumn],
+    file_name: &str,
+) -> Result<(), Box<dyn Error>> {
+    let max_pixels = cases.iter().map(Case::pixels).max().unwrap_or(0);
+    let mut mask = vec![0u8; max_pixels];
+    let mut raw_scratch = RawMaskCandidateScratch::new();
+    let mut fastedge_scratch = FastedgeVisualScratch::default();
+    let mut tilemean_scratch = TileMeanVisualScratch::default();
+    let mut csv = String::from(
+        "family,candidate,backend,implementation,producer_output,timing_scope,avg_ms,p50_ms,p90_ms,p95_ms,p99_ms,max_ms,guard\n",
+    );
+    for column in columns {
+        let mut samples = Vec::new();
+        let mut guard = 0u64;
+        let (producer_output, timing_scope) = producer_output_and_scope(*column);
+        for repeat in 0..args.repeats + args.warmup {
+            for case in cases {
+                let start = Instant::now();
+                let sample_guard = run_visual_column_producer_only(
+                    case,
+                    *column,
+                    &mut raw_scratch,
+                    &mut fastedge_scratch,
+                    &mut tilemean_scratch,
+                    &mut mask[..case.pixels()],
+                )?;
+                let elapsed = start.elapsed().as_secs_f64() * 1000.0;
+                black_box(sample_guard);
+                if repeat >= args.warmup {
+                    samples.push(elapsed);
+                    guard = guard.wrapping_add(sample_guard);
+                }
+            }
+        }
+        let summary = summarize(&samples);
+        csv.push_str(&format!(
+            "{},{},{},{},{},{},{:.6},{:.6},{:.6},{:.6},{:.6},{:.6},{}\n",
+            column.family(),
+            column.source_name(),
+            column.source_backend(),
+            column.source_implementation(),
+            producer_output,
+            timing_scope,
+            summary.avg,
+            summary.p50,
+            summary.p90,
+            summary.p95,
+            summary.p99,
+            summary.max,
+            guard,
+        ));
+    }
+    let mut file = File::create(args.out_dir.join(file_name))?;
+    file.write_all(csv.as_bytes())?;
+    Ok(())
+}
+
+fn write_tilemean_overhead_timings(
+    args: &Args,
+    cases: &[Case],
+    columns: &[VisualColumn],
+    file_name: &str,
+) -> Result<(), Box<dyn Error>> {
+    let mut csv =
+        String::from("candidate,substage,avg_ms,p50_ms,p90_ms,p95_ms,p99_ms,max_ms,guard\n");
+    for column in columns {
+        let VisualColumn::TileMean {
+            tile,
+            radius,
+            threshold,
+            min_range,
+        } = *column
+        else {
+            continue;
+        };
+        let name = column.source_name();
+        let config = TileMeanMaskConfig {
+            tile,
+            radius,
+            threshold,
+            min_range,
+        };
+        let (summary, guard) = time_tilemean_alloc_only(args, cases, config);
+        csv.push_str(&format!(
+            "{},alloc_tile_buffers,{:.6},{:.6},{:.6},{:.6},{:.6},{:.6},{}\n",
+            name,
+            summary.avg,
+            summary.p50,
+            summary.p90,
+            summary.p95,
+            summary.p99,
+            summary.max,
+            guard,
+        ));
+        let (summary, guard) = time_tilemean_clear_only(args, cases)?;
+        csv.push_str(&format!(
+            "{},clear_mask_frame,{:.6},{:.6},{:.6},{:.6},{:.6},{:.6},{}\n",
+            name,
+            summary.avg,
+            summary.p50,
+            summary.p90,
+            summary.p95,
+            summary.p99,
+            summary.max,
+            guard,
+        ));
+    }
+    let mut file = File::create(args.out_dir.join(file_name))?;
+    file.write_all(csv.as_bytes())?;
+    Ok(())
+}
+
+fn time_tilemean_alloc_only(
+    args: &Args,
+    cases: &[Case],
+    config: TileMeanMaskConfig,
+) -> (Summary, u64) {
+    let mut samples = Vec::new();
+    let mut guard = 0u64;
+    for repeat in 0..args.repeats + args.warmup {
+        for case in cases {
+            let start = Instant::now();
+            let tile = config.tile.max(1);
+            let tile_width = case.width.div_ceil(tile);
+            let tile_height = case.height.div_ceil(tile);
+            let len = tile_width.saturating_mul(tile_height);
+            let means = vec![0u32; len];
+            let backgrounds = vec![0u32; len];
+            let ranges = vec![0u8; len];
+            let sample_guard = means.len() as u64
+                ^ ((backgrounds.len() as u64) << 21)
+                ^ ((ranges.len() as u64) << 42);
+            black_box((&means, &backgrounds, &ranges));
+            let elapsed = start.elapsed().as_secs_f64() * 1000.0;
+            if repeat >= args.warmup {
+                samples.push(elapsed);
+                guard = guard.wrapping_add(sample_guard);
+            }
+        }
+    }
+    (summarize(&samples), guard)
+}
+
+fn time_tilemean_clear_only(args: &Args, cases: &[Case]) -> Result<(Summary, u64), Box<dyn Error>> {
+    let mut samples = Vec::new();
+    let mut scratch = TileMeanVisualScratch::default();
+    let mut guard = 0u64;
+    for repeat in 0..args.repeats + args.warmup {
+        for case in cases {
+            ensure_tilemean_frame(&mut scratch, case.width, case.height)?;
+            let frame = scratch
+                .frame
+                .as_mut()
+                .ok_or("tile-mean frame unavailable")?;
+            let start = Instant::now();
+            let sample_guard = clear_mask_frame_for_timing(frame, case.width, case.height)?;
+            let elapsed = start.elapsed().as_secs_f64() * 1000.0;
+            black_box(sample_guard);
+            if repeat >= args.warmup {
+                samples.push(elapsed);
+                guard = guard.wrapping_add(sample_guard);
+            }
+        }
+    }
+    Ok((summarize(&samples), guard))
+}
+
+fn clear_mask_frame_for_timing(
+    frame: &mut MaskFrame,
+    width: usize,
+    height: usize,
+) -> Result<u64, Box<dyn Error>> {
+    let mut planes = frame.as_frame_mut().planes_mut();
+    let plane = planes
+        .get_mut(0)
+        .ok_or("destination mask has no writable plane")?;
+    let stride = plane.stride();
+    let data = plane.data();
+    if stride == width {
+        data[..width.saturating_mul(height)].fill(0);
+    } else {
+        for y in 0..height {
+            data[y * stride..y * stride + width].fill(0);
+        }
+    }
+    Ok((width as u64) ^ ((height as u64) << 32) ^ sample_bytes(&data[..width.min(data.len())]))
+}
+
+fn producer_output_and_scope(column: VisualColumn) -> (&'static str, &'static str) {
+    match column {
+        VisualColumn::FastedgeCellGrid { .. } => ("byte_mask_vec", "producer_only_no_stats"),
+        VisualColumn::TileMean { .. } => ("mask_frame_byte_mask", "producer_only_no_stats"),
+        VisualColumn::Raw { .. } => ("byte_mask_or_runs", "producer_api_includes_inline_stats"),
+    }
+}
+
+fn run_visual_column_producer_only(
+    case: &Case,
+    column: VisualColumn,
+    raw_scratch: &mut RawMaskCandidateScratch,
+    fastedge_scratch: &mut FastedgeVisualScratch,
+    tilemean_scratch: &mut TileMeanVisualScratch,
+    mask: &mut [u8],
+) -> Result<u64, Box<dyn Error>> {
+    match column {
+        VisualColumn::Raw {
+            visual_kind,
+            visual_backend,
+            ..
+        } => {
+            let dst = if visual_kind.emits_mask() {
+                Some(mask)
+            } else {
+                None
+            };
+            let stats = run_raw_mask_candidate(
+                &case.luma,
+                case.width,
+                case.height,
+                visual_kind,
+                visual_backend,
+                raw_scratch,
+                dst,
+            );
+            Ok(stats.checksum)
+        }
+        VisualColumn::FastedgeCellGrid {
+            threshold,
+            min_range,
+        } => run_fastedge_cellgrid_mask_producer_only(
+            &case.luma,
+            case.width,
+            case.height,
+            threshold,
+            min_range,
+            fastedge_scratch,
+        ),
+        VisualColumn::TileMean {
+            tile,
+            radius,
+            threshold,
+            min_range,
+        } => run_tilemean_mask_producer_only(
+            &case.luma,
+            case.width,
+            case.height,
+            TileMeanMaskConfig {
+                tile,
+                radius,
+                threshold,
+                min_range,
+            },
+            tilemean_scratch,
+        ),
+    }
+}
+
 fn write_backend_support(args: &Args, candidates: &[Candidate]) -> Result<(), Box<dyn Error>> {
     let mut rows = String::from("family,candidate,visual_candidate,backend,implementation,timed\n");
     let mut seen = Vec::<(&'static str, RawMaskCandidateKind, RawMaskCandidateKind)>::new();
@@ -1508,6 +1948,18 @@ fn write_sheet(
     let filtered_columns = filtered_visual_columns(args, cases, candidates, 0.50, 0.95)?;
     write_visual_columns(args, "visual_columns_filtered.csv", &filtered_columns)?;
     write_visual_timings(args, cases, &filtered_columns, "survivor_timings.csv")?;
+    write_visual_producer_timings(
+        args,
+        cases,
+        &filtered_columns,
+        "survivor_producer_timings.csv",
+    )?;
+    write_tilemean_overhead_timings(
+        args,
+        cases,
+        &filtered_columns,
+        "tilemean_overhead_timings.csv",
+    )?;
     render_sheet(
         args,
         cases,
@@ -1635,8 +2087,7 @@ fn filtered_visual_columns(
         }
         let is_baseline = matches!(column, VisualColumn::FastedgeCellGrid { .. });
         let is_kept = is_baseline
-            || (max_frame_white_ratio < max_white_ratio
-                && max_frame_black_ratio < max_black_ratio);
+            || (max_frame_white_ratio < max_white_ratio && max_frame_black_ratio < max_black_ratio);
         csv.push_str(&format!(
             "{},{},{},{},{},{},{},{},{:.6},{:.6},{}\n",
             idx + 1,
@@ -1821,8 +2272,7 @@ fn compact_family(family: &str) -> &'static str {
 }
 
 fn compact_kind_name(name: &str) -> String {
-    name
-        .replace("sparse_threshold_", "THRESH_")
+    name.replace("sparse_threshold_", "THRESH_")
         .replace("sparse_local_contrast_", "LCON_")
         .replace("local_stats_", "")
         .replace("bradley_rolling_", "ROLL_")
@@ -1886,46 +2336,124 @@ fn draw_char(sheet: &mut GrayImage, x: u32, y: u32, ch: char, scale: u32, value:
 
 fn glyph_5x7(ch: char) -> [u32; 7] {
     match ch {
-        '0' => [0b01110, 0b10001, 0b10011, 0b10101, 0b11001, 0b10001, 0b01110],
-        '1' => [0b00100, 0b01100, 0b00100, 0b00100, 0b00100, 0b00100, 0b01110],
-        '2' => [0b01110, 0b10001, 0b00001, 0b00010, 0b00100, 0b01000, 0b11111],
-        '3' => [0b11110, 0b00001, 0b00001, 0b01110, 0b00001, 0b00001, 0b11110],
-        '4' => [0b00010, 0b00110, 0b01010, 0b10010, 0b11111, 0b00010, 0b00010],
-        '5' => [0b11111, 0b10000, 0b10000, 0b11110, 0b00001, 0b00001, 0b11110],
-        '6' => [0b00110, 0b01000, 0b10000, 0b11110, 0b10001, 0b10001, 0b01110],
-        '7' => [0b11111, 0b00001, 0b00010, 0b00100, 0b01000, 0b01000, 0b01000],
-        '8' => [0b01110, 0b10001, 0b10001, 0b01110, 0b10001, 0b10001, 0b01110],
-        '9' => [0b01110, 0b10001, 0b10001, 0b01111, 0b00001, 0b00010, 0b01100],
-        'A' => [0b01110, 0b10001, 0b10001, 0b11111, 0b10001, 0b10001, 0b10001],
-        'B' => [0b11110, 0b10001, 0b10001, 0b11110, 0b10001, 0b10001, 0b11110],
-        'C' => [0b01110, 0b10001, 0b10000, 0b10000, 0b10000, 0b10001, 0b01110],
-        'D' => [0b11110, 0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b11110],
-        'E' => [0b11111, 0b10000, 0b10000, 0b11110, 0b10000, 0b10000, 0b11111],
-        'F' => [0b11111, 0b10000, 0b10000, 0b11110, 0b10000, 0b10000, 0b10000],
-        'G' => [0b01110, 0b10001, 0b10000, 0b10111, 0b10001, 0b10001, 0b01110],
-        'H' => [0b10001, 0b10001, 0b10001, 0b11111, 0b10001, 0b10001, 0b10001],
-        'I' => [0b01110, 0b00100, 0b00100, 0b00100, 0b00100, 0b00100, 0b01110],
-        'J' => [0b00001, 0b00001, 0b00001, 0b00001, 0b10001, 0b10001, 0b01110],
-        'K' => [0b10001, 0b10010, 0b10100, 0b11000, 0b10100, 0b10010, 0b10001],
-        'L' => [0b10000, 0b10000, 0b10000, 0b10000, 0b10000, 0b10000, 0b11111],
-        'M' => [0b10001, 0b11011, 0b10101, 0b10101, 0b10001, 0b10001, 0b10001],
-        'N' => [0b10001, 0b11001, 0b10101, 0b10011, 0b10001, 0b10001, 0b10001],
-        'O' => [0b01110, 0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b01110],
-        'P' => [0b11110, 0b10001, 0b10001, 0b11110, 0b10000, 0b10000, 0b10000],
-        'Q' => [0b01110, 0b10001, 0b10001, 0b10001, 0b10101, 0b10010, 0b01101],
-        'R' => [0b11110, 0b10001, 0b10001, 0b11110, 0b10100, 0b10010, 0b10001],
-        'S' => [0b01111, 0b10000, 0b10000, 0b01110, 0b00001, 0b00001, 0b11110],
-        'T' => [0b11111, 0b00100, 0b00100, 0b00100, 0b00100, 0b00100, 0b00100],
-        'U' => [0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b01110],
-        'V' => [0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b01010, 0b00100],
-        'W' => [0b10001, 0b10001, 0b10001, 0b10101, 0b10101, 0b10101, 0b01010],
-        'X' => [0b10001, 0b10001, 0b01010, 0b00100, 0b01010, 0b10001, 0b10001],
-        'Y' => [0b10001, 0b10001, 0b01010, 0b00100, 0b00100, 0b00100, 0b00100],
-        'Z' => [0b11111, 0b00001, 0b00010, 0b00100, 0b01000, 0b10000, 0b11111],
-        '-' => [0b00000, 0b00000, 0b00000, 0b11111, 0b00000, 0b00000, 0b00000],
-        '_' => [0b00000, 0b00000, 0b00000, 0b00000, 0b00000, 0b00000, 0b11111],
+        '0' => [
+            0b01110, 0b10001, 0b10011, 0b10101, 0b11001, 0b10001, 0b01110,
+        ],
+        '1' => [
+            0b00100, 0b01100, 0b00100, 0b00100, 0b00100, 0b00100, 0b01110,
+        ],
+        '2' => [
+            0b01110, 0b10001, 0b00001, 0b00010, 0b00100, 0b01000, 0b11111,
+        ],
+        '3' => [
+            0b11110, 0b00001, 0b00001, 0b01110, 0b00001, 0b00001, 0b11110,
+        ],
+        '4' => [
+            0b00010, 0b00110, 0b01010, 0b10010, 0b11111, 0b00010, 0b00010,
+        ],
+        '5' => [
+            0b11111, 0b10000, 0b10000, 0b11110, 0b00001, 0b00001, 0b11110,
+        ],
+        '6' => [
+            0b00110, 0b01000, 0b10000, 0b11110, 0b10001, 0b10001, 0b01110,
+        ],
+        '7' => [
+            0b11111, 0b00001, 0b00010, 0b00100, 0b01000, 0b01000, 0b01000,
+        ],
+        '8' => [
+            0b01110, 0b10001, 0b10001, 0b01110, 0b10001, 0b10001, 0b01110,
+        ],
+        '9' => [
+            0b01110, 0b10001, 0b10001, 0b01111, 0b00001, 0b00010, 0b01100,
+        ],
+        'A' => [
+            0b01110, 0b10001, 0b10001, 0b11111, 0b10001, 0b10001, 0b10001,
+        ],
+        'B' => [
+            0b11110, 0b10001, 0b10001, 0b11110, 0b10001, 0b10001, 0b11110,
+        ],
+        'C' => [
+            0b01110, 0b10001, 0b10000, 0b10000, 0b10000, 0b10001, 0b01110,
+        ],
+        'D' => [
+            0b11110, 0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b11110,
+        ],
+        'E' => [
+            0b11111, 0b10000, 0b10000, 0b11110, 0b10000, 0b10000, 0b11111,
+        ],
+        'F' => [
+            0b11111, 0b10000, 0b10000, 0b11110, 0b10000, 0b10000, 0b10000,
+        ],
+        'G' => [
+            0b01110, 0b10001, 0b10000, 0b10111, 0b10001, 0b10001, 0b01110,
+        ],
+        'H' => [
+            0b10001, 0b10001, 0b10001, 0b11111, 0b10001, 0b10001, 0b10001,
+        ],
+        'I' => [
+            0b01110, 0b00100, 0b00100, 0b00100, 0b00100, 0b00100, 0b01110,
+        ],
+        'J' => [
+            0b00001, 0b00001, 0b00001, 0b00001, 0b10001, 0b10001, 0b01110,
+        ],
+        'K' => [
+            0b10001, 0b10010, 0b10100, 0b11000, 0b10100, 0b10010, 0b10001,
+        ],
+        'L' => [
+            0b10000, 0b10000, 0b10000, 0b10000, 0b10000, 0b10000, 0b11111,
+        ],
+        'M' => [
+            0b10001, 0b11011, 0b10101, 0b10101, 0b10001, 0b10001, 0b10001,
+        ],
+        'N' => [
+            0b10001, 0b11001, 0b10101, 0b10011, 0b10001, 0b10001, 0b10001,
+        ],
+        'O' => [
+            0b01110, 0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b01110,
+        ],
+        'P' => [
+            0b11110, 0b10001, 0b10001, 0b11110, 0b10000, 0b10000, 0b10000,
+        ],
+        'Q' => [
+            0b01110, 0b10001, 0b10001, 0b10001, 0b10101, 0b10010, 0b01101,
+        ],
+        'R' => [
+            0b11110, 0b10001, 0b10001, 0b11110, 0b10100, 0b10010, 0b10001,
+        ],
+        'S' => [
+            0b01111, 0b10000, 0b10000, 0b01110, 0b00001, 0b00001, 0b11110,
+        ],
+        'T' => [
+            0b11111, 0b00100, 0b00100, 0b00100, 0b00100, 0b00100, 0b00100,
+        ],
+        'U' => [
+            0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b01110,
+        ],
+        'V' => [
+            0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b01010, 0b00100,
+        ],
+        'W' => [
+            0b10001, 0b10001, 0b10001, 0b10101, 0b10101, 0b10101, 0b01010,
+        ],
+        'X' => [
+            0b10001, 0b10001, 0b01010, 0b00100, 0b01010, 0b10001, 0b10001,
+        ],
+        'Y' => [
+            0b10001, 0b10001, 0b01010, 0b00100, 0b00100, 0b00100, 0b00100,
+        ],
+        'Z' => [
+            0b11111, 0b00001, 0b00010, 0b00100, 0b01000, 0b10000, 0b11111,
+        ],
+        '-' => [
+            0b00000, 0b00000, 0b00000, 0b11111, 0b00000, 0b00000, 0b00000,
+        ],
+        '_' => [
+            0b00000, 0b00000, 0b00000, 0b00000, 0b00000, 0b00000, 0b11111,
+        ],
         ' ' => [0; 7],
-        _ => [0b11111, 0b00001, 0b00010, 0b00100, 0b00100, 0b00000, 0b00100],
+        _ => [
+            0b11111, 0b00001, 0b00010, 0b00100, 0b00100, 0b00000, 0b00100,
+        ],
     }
 }
 
@@ -1992,6 +2520,7 @@ impl Args {
         let mut repeats = 10usize;
         let mut warmup = 2usize;
         let mut cell_width = 320u32;
+        let mut survivor_producer_only = false;
         let mut iter = std::env::args_os().skip(1);
         while let Some(arg) = iter.next() {
             match arg.to_string_lossy().as_ref() {
@@ -2008,9 +2537,10 @@ impl Args {
                 "--cell-width" => {
                     cell_width = required_string(&mut iter, "--cell-width")?.parse()?
                 }
+                "--survivor-producer-only" => survivor_producer_only = true,
                 "-h" | "--help" => {
                     println!(
-                        "usage: mask_candidate_suite --manifest manifest.csv --input-dir stills --out-dir target/mask_candidate_suite [--repeats N] [--warmup N] [--cell-width PX]"
+                        "usage: mask_candidate_suite --manifest manifest.csv --input-dir stills --out-dir target/mask_candidate_suite [--repeats N] [--warmup N] [--cell-width PX] [--survivor-producer-only]"
                     );
                     std::process::exit(0);
                 }
@@ -2025,6 +2555,7 @@ impl Args {
             repeats,
             warmup,
             cell_width,
+            survivor_producer_only,
         })
     }
 }

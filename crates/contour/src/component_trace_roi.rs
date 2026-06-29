@@ -25,6 +25,9 @@ pub struct ComponentTraceRoiPrepareConfig {
     pub component_min_pixels: usize,
     pub component_min_density_x1000: usize,
     pub component_max_density_x1000: usize,
+    pub component_min_overlap_area: usize,
+    pub component_min_overlap_x1000: usize,
+    pub clip_to_source_roi: bool,
     pub pad: usize,
     pub prepare: HalfOpenBoxPrepareCleanConfig,
     pub hull_candidate: ComponentTraceRoiHullCandidateConfig,
@@ -165,23 +168,29 @@ impl ComponentTraceRoiPreparer {
             {
                 continue;
             }
-            if !args
-                .source_rois
-                .iter()
-                .copied()
-                .any(|roi| roi.intersection_area(bbox) > 0)
-            {
+            let Some(roi_bbox) = accepted_source_overlap(
+                bbox,
+                args.source_rois,
+                self.config.component_min_overlap_area,
+                self.config.component_min_overlap_x1000,
+                self.config.clip_to_source_roi,
+            ) else {
                 continue;
-            }
+            };
+            let trace_bbox = if self.config.clip_to_source_roi {
+                roi_bbox
+            } else {
+                bbox
+            };
 
             let padded = HalfOpenBoxU {
-                x0: bbox.x0.saturating_sub(self.config.pad),
-                y0: bbox.y0.saturating_sub(self.config.pad),
-                x1: bbox
+                x0: trace_bbox.x0.saturating_sub(self.config.pad),
+                y0: trace_bbox.y0.saturating_sub(self.config.pad),
+                x1: trace_bbox
                     .x1
                     .saturating_add(self.config.pad)
                     .min(args.frame_width),
-                y1: bbox
+                y1: trace_bbox
                     .y1
                     .saturating_add(self.config.pad)
                     .min(args.frame_height),
@@ -261,6 +270,56 @@ impl ComponentTraceRoiPreparer {
             candidate_roots.push(root);
         }
     }
+}
+
+fn accepted_source_overlap(
+    bbox: HalfOpenBoxU,
+    source_rois: &[HalfOpenBoxU],
+    min_overlap_area: usize,
+    min_overlap_x1000: usize,
+    clip_to_source_roi: bool,
+) -> Option<HalfOpenBoxU> {
+    if source_rois.is_empty() {
+        return Some(bbox);
+    }
+    let bbox_area = bbox.area();
+    if bbox_area == 0 {
+        return None;
+    }
+
+    let mut overlap_area_sum = 0usize;
+    let mut union = None::<HalfOpenBoxU>;
+    for roi in source_rois.iter().copied() {
+        let x0 = bbox.x0.max(roi.x0);
+        let y0 = bbox.y0.max(roi.y0);
+        let x1 = bbox.x1.min(roi.x1);
+        let y1 = bbox.y1.min(roi.y1);
+        if x0 >= x1 || y0 >= y1 {
+            continue;
+        }
+        let clipped = HalfOpenBoxU { x0, y0, x1, y1 };
+        overlap_area_sum = overlap_area_sum.saturating_add(clipped.area());
+        union = Some(match union {
+            Some(existing) => HalfOpenBoxU {
+                x0: existing.x0.min(clipped.x0),
+                y0: existing.y0.min(clipped.y0),
+                x1: existing.x1.max(clipped.x1),
+                y1: existing.y1.max(clipped.y1),
+            },
+            None => clipped,
+        });
+    }
+
+    let union = union?;
+    if overlap_area_sum < min_overlap_area {
+        return None;
+    }
+    if min_overlap_x1000 > 0
+        && overlap_area_sum.saturating_mul(1000) / bbox_area < min_overlap_x1000
+    {
+        return None;
+    }
+    Some(if clip_to_source_roi { union } else { bbox })
 }
 
 impl ComponentTraceRoiPrepareCleaner {

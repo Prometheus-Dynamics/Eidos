@@ -1193,7 +1193,10 @@ pub use signedoff_dim_mask::{
     SignedOffDimEvidence, SignedOffDimMaskArgs, SignedOffDimMaskBuilder, SignedOffDimMaskScratch,
 };
 pub use threshold::OtsuThreshold;
-pub use tile_mean::{TileMeanMaskConfig, threshold_tile_mean_to_mask};
+pub use tile_mean::{
+    TileMeanMaskConfig, TileMeanMaskScratch, threshold_tile_mean_to_mask,
+    threshold_tile_mean_to_mask_with_scratch,
+};
 pub use trace_byte_mask_cleanup::{
     TraceActiveCellByteMaskRunPublishCleanArgs, TraceActiveCellByteMaskRunPublishCleanConfig,
     TraceActiveCellByteMaskRunPublishCleanReport, TraceActiveCellByteMaskRunPublishCleanScratch,

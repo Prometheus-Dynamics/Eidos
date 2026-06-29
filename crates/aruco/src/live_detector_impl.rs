@@ -77,6 +77,22 @@ const PREDECODE_SCALES_X100: &[i32] = &[96, 104];
 const PREDECODE_SINGLE_SIDE_OFFSETS: &[i32] = &[32, 48, 64, 80];
 const PREDECODE_BBOX_SQUARE_SCALES_X100: &[i32] = &[100];
 const PREDECODE_SPLIT_SEGMENTS: &[i32] = &[2, 3, 4];
+const ACTIVE_CELL_LOCAL_SCALES_X100: &[i32] = &[100, 96, 104, 92, 108, 88, 112];
+const ACTIVE_CELL_LOCAL_OFFSETS: &[(i32, i32)] = &[
+    (0, 0),
+    (0, -4),
+    (-4, 0),
+    (4, 0),
+    (0, 4),
+    (0, -8),
+    (-8, 0),
+    (8, 0),
+    (0, 8),
+    (-6, -6),
+    (6, -6),
+    (-6, 6),
+    (6, 6),
+];
 const FAILED_QUAD_LOCAL_SCALES_X100: &[i32] = &[
     90, 94, 86, 98, 100, 92, 96, 102, 104, 88, 106, 110, 84, 108, 112, 116, 120,
 ];
@@ -264,6 +280,20 @@ fn compact_cc_runs_invalidates_prebuilt_geometry_enabled() -> bool {
         .is_some_and(|value| !value.is_empty() && value != "0" && value != "false")
 }
 
+fn solidify_cc_runs_to_component_bounds_enabled() -> bool {
+    std::env::var_os("FASTEDGE_SOLIDIFY_CC_RUNS_TO_BOUNDS")
+        .and_then(|value| value.to_str().map(|value| value.trim().to_owned()))
+        .is_some_and(|value| !value.is_empty() && value != "0" && value != "false")
+}
+
+fn compact_cc_runs_to_component_row_spans_enabled() -> bool {
+    env_flag_local("FASTEDGE_COMPACT_CC_RUNS_TO_ROW_SPANS")
+}
+
+fn compact_cc_runs_to_component_row_spans_max_area_x1000() -> usize {
+    env_usize_local("FASTEDGE_COMPACT_CC_RUNS_TO_ROW_SPANS_MAX_AREA_X1000", 4000)
+}
+
 fn clear_cc_runs_after_prebuilt_geometry_enabled() -> bool {
     std::env::var_os("FASTEDGE_CLEAR_CC_RUNS_AFTER_PREBUILT_GEOM")
         .and_then(|value| value.to_str().map(|value| value.trim().to_owned()))
@@ -380,6 +410,238 @@ fn compact_cc_runs_to_trace_roots(scratch: &mut Scratch, height: usize) -> bool 
     true
 }
 
+fn compact_cc_runs_to_component_row_spans(
+    scratch: &mut Scratch,
+    width: usize,
+    height: usize,
+) -> bool {
+    if !compact_cc_runs_to_component_row_spans_enabled()
+        || scratch.cc_parent.is_empty()
+        || scratch.cc_runs.is_empty()
+    {
+        return false;
+    }
+
+    let labels = scratch.cc_parent.len();
+    let source_roots = if !scratch.trace_candidate_roots.is_empty() {
+        scratch.trace_candidate_roots.as_slice()
+    } else {
+        scratch.trace_touched_roots.as_slice()
+    };
+    if source_roots.is_empty() {
+        return false;
+    }
+
+    scratch.split_active.clear();
+    scratch.split_active.resize(labels, 0);
+    for root in source_roots.iter().copied() {
+        if root >= labels {
+            continue;
+        }
+        let root = eidos_mask::component_label_find_readonly(scratch.cc_parent.as_slice(), root);
+        if root < labels {
+            scratch.split_active[root] = 1;
+        }
+    }
+
+    let mut row_min_x = vec![usize::MAX; labels];
+    let mut row_max_x = vec![0usize; labels];
+    let mut row_roots = Vec::<usize>::new();
+    let mut compacted_runs = Vec::<eidos_mask::ComponentRunRecord>::with_capacity(
+        source_roots.len().saturating_mul(height.min(64)),
+    );
+    let mut current_y = None::<usize>;
+    let mut active_source_runs = 0usize;
+    let mut active_source_pixels = 0usize;
+    let mut compacted_pixels = 0usize;
+
+    for run in scratch.cc_runs.iter().copied() {
+        let y = run.y as usize;
+        if y >= height {
+            continue;
+        }
+        if current_y != Some(y) {
+            flush_component_row_spans(
+                current_y,
+                &mut row_roots,
+                row_min_x.as_mut_slice(),
+                row_max_x.as_mut_slice(),
+                &mut compacted_runs,
+                &mut compacted_pixels,
+            );
+            current_y = Some(y);
+        }
+
+        let label = run.label as usize;
+        if label >= labels {
+            continue;
+        }
+        let root = if scratch.mask_cc_run_labels_rooted {
+            label
+        } else {
+            eidos_mask::component_label_find_readonly(scratch.cc_parent.as_slice(), label)
+        };
+        if root >= labels || scratch.split_active[root] == 0 {
+            continue;
+        }
+
+        let x0 = (run.x0 as usize).min(width);
+        let x1 = (run.x1 as usize).min(width);
+        if x0 >= x1 {
+            continue;
+        }
+        active_source_runs = active_source_runs.saturating_add(1);
+        active_source_pixels = active_source_pixels.saturating_add(x1.saturating_sub(x0));
+        if row_min_x[root] == usize::MAX {
+            row_roots.push(root);
+            row_min_x[root] = x0;
+            row_max_x[root] = x1;
+        } else {
+            row_min_x[root] = row_min_x[root].min(x0);
+            row_max_x[root] = row_max_x[root].max(x1);
+        }
+    }
+    flush_component_row_spans(
+        current_y,
+        &mut row_roots,
+        row_min_x.as_mut_slice(),
+        row_max_x.as_mut_slice(),
+        &mut compacted_runs,
+        &mut compacted_pixels,
+    );
+
+    if compacted_runs.is_empty()
+        || active_source_runs == 0
+        || compacted_runs.len() >= scratch.cc_runs.len()
+    {
+        return false;
+    }
+
+    let max_area_x1000 = compact_cc_runs_to_component_row_spans_max_area_x1000();
+    if max_area_x1000 > 0
+        && compacted_pixels.saturating_mul(1000)
+            > active_source_pixels.saturating_mul(max_area_x1000)
+    {
+        return false;
+    }
+
+    scratch.cc_runs = compacted_runs;
+    scratch.cc_row_offsets.clear();
+    scratch.cc_row_offsets.resize(height.saturating_add(1), 0);
+    for run in scratch.cc_runs.iter().copied() {
+        let y = run.y as usize;
+        if y < height {
+            scratch.cc_row_offsets[y + 1] = scratch.cc_row_offsets[y + 1].saturating_add(1);
+        }
+    }
+    for y in 0..height {
+        scratch.cc_row_offsets[y + 1] =
+            scratch.cc_row_offsets[y + 1].saturating_add(scratch.cc_row_offsets[y]);
+    }
+
+    scratch.mask_cc_runs_ready = true;
+    scratch.mask_cc_run_labels_rooted = true;
+    scratch.trace_fused_runs.clear();
+    true
+}
+
+fn flush_component_row_spans(
+    y: Option<usize>,
+    row_roots: &mut Vec<usize>,
+    row_min_x: &mut [usize],
+    row_max_x: &mut [usize],
+    dst: &mut Vec<eidos_mask::ComponentRunRecord>,
+    pixels: &mut usize,
+) {
+    let Some(y) = y else {
+        return;
+    };
+    row_roots.sort_unstable_by_key(|root| row_min_x[*root]);
+    for root in row_roots.drain(..) {
+        let x0 = row_min_x[root];
+        let x1 = row_max_x[root];
+        row_min_x[root] = usize::MAX;
+        row_max_x[root] = 0;
+        if x0 >= x1 {
+            continue;
+        }
+        *pixels = pixels.saturating_add(x1.saturating_sub(x0));
+        dst.push(eidos_mask::ComponentRunRecord {
+            y: y as u16,
+            x0: x0 as u16,
+            x1: x1 as u16,
+            label: root as u32,
+        });
+    }
+}
+
+fn solidify_cc_runs_to_component_bounds(scratch: &mut Scratch, height: usize) -> bool {
+    if !solidify_cc_runs_to_component_bounds_enabled()
+        || scratch.cc_parent.is_empty()
+        || scratch.cc_x0.is_empty()
+        || scratch.cc_y0.is_empty()
+        || scratch.cc_x1.is_empty()
+        || scratch.cc_y1.is_empty()
+    {
+        return false;
+    }
+
+    let labels = scratch.cc_parent.len();
+    scratch.split_active.clear();
+    scratch.split_active.resize(labels, 0);
+    let source_roots = if !scratch.trace_candidate_roots.is_empty() {
+        scratch.trace_candidate_roots.as_slice()
+    } else {
+        scratch.trace_touched_roots.as_slice()
+    };
+    if source_roots.is_empty() {
+        return false;
+    }
+    for root in source_roots.iter().copied() {
+        if root < labels && scratch.cc_parent[root] == root {
+            scratch.split_active[root] = 1;
+        }
+    }
+
+    scratch.cc_runs.clear();
+    scratch.cc_row_offsets.clear();
+    scratch.cc_row_offsets.resize(height.saturating_add(1), 0);
+    for root in 0..labels {
+        if scratch.split_active[root] == 0 {
+            continue;
+        }
+        let x0 = scratch.cc_x0[root];
+        let x1 = scratch.cc_x1[root];
+        let y0 = scratch.cc_y0[root].min(height);
+        let y1 = scratch.cc_y1[root].min(height);
+        if x0 >= x1 || y0 >= y1 {
+            continue;
+        }
+        for y in y0..y1 {
+            scratch.cc_runs.push(eidos_mask::ComponentRunRecord {
+                y: y as u16,
+                x0: x0 as u16,
+                x1: x1 as u16,
+                label: root as u32,
+            });
+            scratch.cc_row_offsets[y + 1] = scratch.cc_row_offsets[y + 1].saturating_add(1);
+        }
+    }
+    for y in 0..height {
+        scratch.cc_row_offsets[y + 1] =
+            scratch.cc_row_offsets[y + 1].saturating_add(scratch.cc_row_offsets[y]);
+    }
+    scratch.mask_cc_runs_ready = true;
+    scratch.mask_cc_run_labels_rooted = true;
+    scratch.trace_current_geom_ready = false;
+    scratch.trace_current_chains_ready = false;
+    scratch.trace_current_extrema_ready = false;
+    scratch.trace_hull_row_spans.clear();
+    scratch.trace_hull_run_next.clear();
+    scratch.trace_fused_runs.clear();
+    true
+}
+
 fn experimental_grid_box_predecode_max_area_x1000() -> usize {
     std::env::var_os("FASTEDGE_EXPERIMENT_GRID_BOX_PREDECODE_MAX_AREA_X1000")
         .and_then(|value| value.to_str().and_then(|value| value.parse::<usize>().ok()))
@@ -472,6 +734,242 @@ fn experimental_active_cell_boundary_dp_fraction() -> f32 {
         .and_then(|value| value.to_str().and_then(|value| value.parse::<usize>().ok()))
         .map(|value| (value as f32 / 1000.0).clamp(0.001, 0.25))
         .unwrap_or(0.04)
+}
+
+fn active_cell_preemit_rois_enabled() -> bool {
+    env_flag_local("FASTEDGE_ACTIVE_CELL_PREEMIT_ROIS")
+}
+
+fn active_cell_preemit_rois_min_cells() -> usize {
+    env_usize_local("FASTEDGE_ACTIVE_CELL_PREEMIT_ROIS_MIN_CELLS", 2)
+}
+
+fn active_cell_preemit_rois_pad_px() -> usize {
+    env_usize_local("FASTEDGE_ACTIVE_CELL_PREEMIT_ROIS_PAD_PX", 8)
+}
+
+fn active_cell_preemit_rois_max_area_x1000() -> usize {
+    env_usize_local("FASTEDGE_ACTIVE_CELL_PREEMIT_ROIS_MAX_AREA_X1000", 0)
+}
+
+fn build_active_cell_preemit_rois(frame: &Frame, scratch: &mut Scratch) -> bool {
+    if !active_cell_preemit_rois_enabled() || frame.width == 0 || frame.height == 0 {
+        return false;
+    }
+
+    let (threshold, min_range) = direct_experiment_threshold_params();
+    let shift = crate::roi_frontend_env::MASK_TILE / 2;
+    let cells_x = frame.width.div_ceil(shift);
+    let cells_y = frame.height.div_ceil(shift);
+    if cells_x == 0 || cells_y == 0 {
+        return false;
+    }
+
+    eidos_mask::TraceFastCellGridActiveCellRunCleaner::new(
+        eidos_mask::TraceFastCellGridActiveCellRunCleanConfig {
+            mask_tile: crate::roi_frontend_env::MASK_TILE,
+            threshold,
+            min_range,
+            min_dark_pixels: 1,
+        },
+    )
+    .expect("valid active-cell preemit ROI config")
+    .build_into(
+        eidos_mask::TraceFastCellGridActiveCellRunCleanArgs {
+            luma: frame.gray.as_ref(),
+            width: frame.width,
+            height: frame.height,
+            tile_backgrounds: scratch.tile_backgrounds.as_slice(),
+            tile_ranges: scratch.tile_ranges.as_slice(),
+            tile_mins: scratch.tile_mins.as_slice(),
+            shifted_backgrounds: scratch.shifted_backgrounds.as_slice(),
+            shifted_ranges: scratch.shifted_ranges.as_slice(),
+            shifted_mins: scratch.shifted_mins.as_slice(),
+        },
+        &mut scratch.trace_fast_cell_grid_active_cell_run,
+        &mut scratch.trace_sparse_rowspan_cell_runs,
+    );
+    let _ = eidos_mask::FastCellGridActiveCellComponentCleaner::new(
+        eidos_mask::FastCellGridActiveCellComponentCleanConfig {
+            merge_gap: 1,
+            touching_merges: true,
+        },
+    )
+    .build_into(
+        eidos_mask::FastCellGridActiveCellComponentCleanArgs {
+            cell_runs: scratch.trace_sparse_rowspan_cell_runs.as_slice(),
+            cells_x,
+            cells_y,
+            cell_area: shift.saturating_mul(shift),
+            parent: &mut scratch.trace_sparse_rowspan_component_parent,
+            previous_runs: &mut scratch.trace_sparse_rowspan_component_prev_runs,
+            current_runs: &mut scratch.trace_sparse_rowspan_component_curr_runs,
+            component_runs: &mut scratch.trace_sparse_rowspan_component_runs,
+            x0: &mut scratch.trace_sparse_rowspan_component_x0,
+            y0: &mut scratch.trace_sparse_rowspan_component_y0,
+            x1: &mut scratch.trace_sparse_rowspan_component_x1,
+            y1: &mut scratch.trace_sparse_rowspan_component_y1,
+            pixels: &mut scratch.trace_sparse_rowspan_component_pixels,
+            touched_roots: &mut scratch.trace_sparse_rowspan_component_touched_roots,
+        },
+        &mut scratch.trace_fast_cell_grid_active_cell_component,
+    );
+
+    scratch.roi_boxes.clear();
+    let min_cells = active_cell_preemit_rois_min_cells();
+    let pad = active_cell_preemit_rois_pad_px();
+    let max_area_x1000 = active_cell_preemit_rois_max_area_x1000();
+    let frame_area = frame.width.saturating_mul(frame.height).max(1);
+    let cell_area = shift.saturating_mul(shift).max(1);
+    for root in scratch
+        .trace_sparse_rowspan_component_touched_roots
+        .iter()
+        .copied()
+    {
+        let cells = scratch
+            .trace_sparse_rowspan_component_pixels
+            .get(root)
+            .copied()
+            .unwrap_or(0)
+            / cell_area;
+        if cells < min_cells {
+            continue;
+        }
+        let x0 = scratch
+            .trace_sparse_rowspan_component_x0
+            .get(root)
+            .copied()
+            .unwrap_or(0)
+            .saturating_mul(shift)
+            .saturating_sub(pad)
+            .min(frame.width);
+        let y0 = scratch
+            .trace_sparse_rowspan_component_y0
+            .get(root)
+            .copied()
+            .unwrap_or(0)
+            .saturating_mul(shift)
+            .saturating_sub(pad)
+            .min(frame.height);
+        let x1 = scratch
+            .trace_sparse_rowspan_component_x1
+            .get(root)
+            .copied()
+            .unwrap_or(0)
+            .saturating_mul(shift)
+            .saturating_add(pad)
+            .min(frame.width);
+        let y1 = scratch
+            .trace_sparse_rowspan_component_y1
+            .get(root)
+            .copied()
+            .unwrap_or(0)
+            .saturating_mul(shift)
+            .saturating_add(pad)
+            .min(frame.height);
+        let area = x1.saturating_sub(x0).saturating_mul(y1.saturating_sub(y0));
+        if x0 >= x1
+            || y0 >= y1
+            || (max_area_x1000 > 0 && area.saturating_mul(1000) / frame_area > max_area_x1000)
+        {
+            continue;
+        }
+        scratch.roi_boxes.push(RoiBox { x0, y0, x1, y1 });
+    }
+
+    !scratch.roi_boxes.is_empty()
+}
+
+fn experimental_active_cell_pregated_local_variants_enabled() -> bool {
+    env_flag_local("FASTEDGE_EXPERIMENT_ACTIVE_CELL_PREGATED_LOCAL_VARIANTS")
+}
+
+fn experimental_active_cell_pregated_local_max_added() -> usize {
+    env_usize_local(
+        "FASTEDGE_EXPERIMENT_ACTIVE_CELL_PREGATED_LOCAL_MAX_ADDED",
+        512,
+    )
+}
+
+fn experimental_active_cell_pregated_local_max_source() -> usize {
+    env_usize_local(
+        "FASTEDGE_EXPERIMENT_ACTIVE_CELL_PREGATED_LOCAL_MAX_SOURCE",
+        512,
+    )
+}
+
+fn experimental_active_cell_pregated_local_min_delta() -> i16 {
+    env_i16_local(
+        "FASTEDGE_EXPERIMENT_ACTIVE_CELL_PREGATED_LOCAL_MIN_DELTA",
+        1,
+    )
+}
+
+fn experimental_active_cell_pregated_local_min_range() -> i16 {
+    env_i16_local(
+        "FASTEDGE_EXPERIMENT_ACTIVE_CELL_PREGATED_LOCAL_MIN_RANGE",
+        0,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn append_active_cell_pregated_local_variants(
+    quads: &mut ArucoQuads,
+    gray: &[u8],
+    width: usize,
+    height: usize,
+    dictionary_key_bits16: &[u64; 1024],
+    dictionary_min_hamming16: &[u8; 65536],
+) -> usize {
+    if !experimental_active_cell_pregated_local_variants_enabled()
+        || gray.len() < width.saturating_mul(height)
+        || quads.items.is_empty()
+    {
+        return 0;
+    }
+
+    let original_len = quads.items.len();
+    let max_added = experimental_active_cell_pregated_local_max_added();
+    let max_source = experimental_active_cell_pregated_local_max_source().min(original_len);
+    if max_added == 0 || max_source == 0 {
+        return 0;
+    }
+
+    let min_delta = experimental_active_cell_pregated_local_min_delta();
+    let min_range = experimental_active_cell_pregated_local_min_range();
+    let cap = original_len.saturating_add(max_added);
+    let mut added = 0usize;
+    for index in 0..max_source {
+        let source = quads.items[index];
+        for &scale_x100 in ACTIVE_CELL_LOCAL_SCALES_X100 {
+            for &(dx, dy) in ACTIVE_CELL_LOCAL_OFFSETS {
+                if quads.items.len() >= cap {
+                    return added;
+                }
+                let candidate = scale_translate_quad_about_center(source, scale_x100, dx, dy);
+                if !predecode_quad_grid_pregate_passes(
+                    gray,
+                    width,
+                    height,
+                    candidate,
+                    min_delta,
+                    min_range,
+                    false,
+                    -1,
+                    dictionary_key_bits16,
+                    dictionary_min_hamming16,
+                ) {
+                    continue;
+                }
+                let before = quads.items.len();
+                push_unique_quad_variant(quads, candidate, width, height, cap);
+                if quads.items.len() != before {
+                    added += 1;
+                }
+            }
+        }
+    }
+    added
 }
 
 fn append_predecode_edge_refined_quads(
@@ -2247,6 +2745,9 @@ fn prepare_trace_rois_from_current_components(
             component_min_pixels: roi_config.min_pixels,
             component_min_density_x1000: roi_config.min_density_x1000,
             component_max_density_x1000: roi_config.max_density_x1000,
+            component_min_overlap_area: roi_config.min_overlap_area,
+            component_min_overlap_x1000: roi_config.min_overlap_x1000,
+            clip_to_source_roi: roi_config.clip_to_source_roi,
             pad: roi_config.pad,
             prepare: eidos_geometry::HalfOpenBoxPrepareCleanConfig {
                 min_area,
@@ -2764,6 +3265,8 @@ impl LiveFastedgeDetector {
             self.scratch.roi_boxes.clear();
             self.scratch.direct_active_cells.clear();
         }
+        let active_cell_preemit_rois_ready =
+            external_cc.is_none() && build_active_cell_preemit_rois(&self.frame, &mut self.scratch);
         let mask_prep = mask_start.elapsed();
         let mask_cell_stats =
             std::time::Duration::from_secs_f64(self.scratch.mask_profile_cell_us / 1_000_000.0);
@@ -2781,6 +3284,8 @@ impl LiveFastedgeDetector {
                 x1: self.width,
                 y1: self.height,
             });
+        } else if active_cell_preemit_rois_ready {
+            // The active-cell preemit pass has already populated roi_boxes.
         } else {
             let _ =
                 run_roi_frontend_from_counts(&self.frame, &mut self.scratch, roi_frontend_config);
@@ -2857,6 +3362,14 @@ impl LiveFastedgeDetector {
                     &mut self.roi_quads,
                 );
             }
+            let _ = append_active_cell_pregated_local_variants(
+                &mut self.roi_quads,
+                self.frame.gray.as_ref(),
+                self.width,
+                self.height,
+                &self.dictionary_key_bits16,
+                &self.dictionary_min_hamming16,
+            );
             let prepare_variant_source = Duration::ZERO;
             self.variant_source_quads.items.clear();
             let roi_quads = quad_start.elapsed();
@@ -3286,7 +3799,14 @@ impl LiveFastedgeDetector {
             self.output_rois
                 .extend(self.trace_rois.iter().copied().map(frame_roi_from_box));
         }
-        if !compact_cc_runs_to_trace_roots(&mut self.scratch, self.height) {
+        let compacted_cc_runs_to_row_spans =
+            compact_cc_runs_to_component_row_spans(&mut self.scratch, self.width, self.height);
+        if !compacted_cc_runs_to_row_spans {
+            let _ = solidify_cc_runs_to_component_bounds(&mut self.scratch, self.height);
+        }
+        if !compacted_cc_runs_to_row_spans
+            && !compact_cc_runs_to_trace_roots(&mut self.scratch, self.height)
+        {
             clear_cc_runs_after_prebuilt_geometry(&mut self.scratch, self.height);
         }
         let hull_uses_current_runs = live_config.append_hull_from_current

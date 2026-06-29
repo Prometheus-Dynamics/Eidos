@@ -27,6 +27,8 @@ pub(crate) struct Scratch {
     pub(crate) trace_fast_cell_grid_prepare_count_emit:
         eidos_mask::TraceFastCellGridPrepareCountEmitCleanScratch,
     pub(crate) trace_byte_mask_frame_copy: eidos_mask::TraceByteMaskFrameCopyCleanScratch,
+    pub(crate) trace_current_byte_mask_run_components:
+        eidos_mask::TraceCurrentByteMaskRunComponentsPublishScratch<ComponentRunRecord>,
     pub(crate) count_grid_hybrid_roi: eidos_mask::CountGridHybridRoiCleanScratch,
     pub(crate) byte_mask_count_grid: eidos_mask::ByteMaskCountGridCleanScratch,
     pub(crate) trace_dual_grid_image_count_mask:

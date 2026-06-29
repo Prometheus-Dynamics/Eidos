@@ -189,6 +189,13 @@ fn direct_skip_trace_run_mask_pixel_counts_enabled() -> bool {
     })
 }
 
+fn materialized_mask_cc_enabled() -> bool {
+    std::env::var_os("FASTEDGE_MATERIALIZED_MASK_CC").is_some_and(|value| {
+        let value = value.to_string_lossy();
+        value == "1" || value.eq_ignore_ascii_case("true") || value.eq_ignore_ascii_case("yes")
+    })
+}
+
 fn direct_geom_only_enabled() -> bool {
     static VALUE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *VALUE.get_or_init(|| {
@@ -2406,12 +2413,102 @@ pub(super) fn emit_fastedge_mask_cc_runs_from_cached_grids(
         );
     }
 
+    if materialized_mask_cc_enabled() {
+        let mask_report = eidos_mask::TraceCachedGridMaskCountRunEmitCleaner::new(
+            eidos_mask::TraceCachedGridMaskCountRunEmitCleanConfig {
+                mask_only: true,
+                single_grid: false,
+                fused_mask_runs: false,
+                tile_size: MASK_TILE,
+                count_tile_size: TREE_TILE,
+                threshold,
+                min_range,
+                parallel: cached_config.parallel_emit,
+                parallel_min_pixels: 640 * 720,
+            },
+        )
+        .emit(
+            eidos_mask::TraceCachedGridMaskCountRunEmitCleanArgs {
+                gray: &frame.gray,
+                mask: &mut scratch.mask,
+                counts: &mut scratch.tree_count,
+                active_counts: &mut scratch.tree_active,
+                width: frame.width,
+                height: frame.height,
+                tile_backgrounds: &scratch.tile_backgrounds,
+                tile_ranges: &scratch.tile_ranges,
+                tile_mins: &scratch.tile_mins,
+                shifted_backgrounds: &scratch.shifted_backgrounds,
+                shifted_ranges: &scratch.shifted_ranges,
+                shifted_mins: &scratch.shifted_mins,
+                cache_ready: &mut scratch.mask_ready,
+                cached_mask_pixels: &mut scratch.mask_pixels_cached,
+                runs: &mut scratch.cc_runs,
+                row_offsets: &mut scratch.cc_row_offsets,
+                runs_ready: &mut scratch.mask_cc_runs_ready,
+                labels_ready: &mut scratch.mask_cc_labels_ready,
+                labels_rooted: &mut scratch.mask_cc_run_labels_rooted,
+                bounds_ready: &mut scratch.mask_cc_bounds_ready,
+                geom_ready: &mut scratch.trace_current_geom_ready,
+                chains_ready: &mut scratch.trace_current_chains_ready,
+                extrema_ready: &mut scratch.trace_current_extrema_ready,
+            },
+            &mut scratch.trace_cached_grid_mask_count_run_emit,
+        )
+        .expect("valid fastedge cached-grid threshold mask emit inputs");
+
+        let publish_start = Instant::now();
+        eidos_mask::TraceCurrentByteMaskRunComponentsPublisher::new(
+            eidos_mask::TraceCurrentByteMaskRunComponentsPublishConfig {
+                foreground_is_nonzero: true,
+            },
+        )
+        .apply(
+            eidos_mask::TraceCurrentByteMaskRunComponentsPublishArgs {
+                mask: &mut scratch.mask,
+                width: frame.width,
+                height: frame.height,
+                parent: &mut scratch.cc_parent,
+                runs: &mut scratch.cc_runs,
+                row_offsets: &mut scratch.cc_row_offsets,
+                x0: &mut scratch.cc_x0,
+                y0: &mut scratch.cc_y0,
+                x1: &mut scratch.cc_x1,
+                y1: &mut scratch.cc_y1,
+                pixels: &mut scratch.cc_pixels,
+                previous_runs: &mut scratch.cc_prev_runs,
+                current_runs: &mut scratch.cc_curr_runs,
+            },
+            &mut scratch.trace_current_byte_mask_run_components,
+        )
+        .expect("valid fastedge materialized byte mask component inputs");
+
+        scratch.trace_profile_publish_us = elapsed_us(publish_start);
+        scratch.trace_profile_join_us = 0.0;
+        scratch.trace_profile_workspace_prepare_us = 0.0;
+        scratch.trace_profile_relabel_us = 0.0;
+        scratch.trace_profile_root_chain_us = 0.0;
+        scratch.trace_profile_post_compact_us = 0.0;
+        scratch.trace_profile_ready_finalize_us = 0.0;
+        scratch.trace_profile_prebuild_us = 0.0;
+        scratch.mask_ready = true;
+        scratch.mask_pixels_cached = mask_report.mask_pixels;
+        scratch.mask_cc_runs_ready = true;
+        scratch.mask_cc_labels_ready = true;
+        scratch.mask_cc_run_labels_rooted = false;
+        scratch.mask_cc_bounds_ready = true;
+        scratch.trace_current_geom_ready = false;
+        scratch.trace_current_chains_ready = false;
+        scratch.trace_current_extrema_ready = false;
+        return mask_report.mask_pixels;
+    }
+
     let report = eidos_mask::TraceCachedGridRunPublishCleaner::new(
         eidos_mask::TraceCachedGridRunPublishCleanConfig {
             tile_size: MASK_TILE,
             threshold,
             min_range,
-            merge_gap: 0,
+            merge_gap: direct_mask_run_tuning(MASK_TILE, threshold, min_range).run_merge_gap,
             clear_cache_before_publish: true,
         },
     )

@@ -95,6 +95,10 @@ name = "mask_candidate_suite"
 path = "src/bin/mask_candidate_suite.rs"
 
 [[bin]]
+name = "tilemean_variant_probe"
+path = "src/bin/tilemean_variant_probe.rs"
+
+[[bin]]
 name = "operation_chains"
 path = "src/bin/operation_chains.rs"
 

@@ -128,13 +128,6 @@ unsafe fn threshold_tile_mean_to_mask_neon(
         })?;
     let stride = plane.stride();
     let data = plane.data();
-    if stride == width {
-        std::ptr::write_bytes(data.as_mut_ptr(), 0, width.saturating_mul(height));
-    } else {
-        for y in 0..height {
-            std::ptr::write_bytes(data.as_mut_ptr().add(y * stride), 0, width);
-        }
-    }
     for ty in 0..tile_height {
         let y0 = ty * tile;
         let y1 = y0.saturating_add(tile).min(height);
@@ -144,6 +137,9 @@ unsafe fn threshold_tile_mean_to_mask_neon(
             let x0 = tx * tile;
             let x1 = x0.saturating_add(tile).min(width);
             if tile_ranges[index] < min_range || bg < u32::from(threshold) {
+                for y in y0..y1 {
+                    std::ptr::write_bytes(data.as_mut_ptr().add(y * stride + x0), 0, x1 - x0);
+                }
                 continue;
             }
             let cutoff = (bg - u32::from(threshold)) as u8;

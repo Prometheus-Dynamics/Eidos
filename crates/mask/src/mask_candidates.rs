@@ -213,7 +213,9 @@ pub fn raw_mask_candidate_implementation(
             | RawMaskCandidateKind::LocalStatsSauvolaRuns { .. }
             | RawMaskCandidateKind::LocalStatsNiblackMask { .. }
             | RawMaskCandidateKind::LocalStatsNiblackRuns { .. }
-            | RawMaskCandidateKind::MorphContrastMask { .. } => RawMaskCandidateImplementation::Native,
+            | RawMaskCandidateKind::MorphContrastMask { .. } => {
+                RawMaskCandidateImplementation::Native
+            }
         },
         #[cfg(all(feature = "neon", target_arch = "aarch64"))]
         RawMaskCandidateBackend::Neon => match kind {
@@ -2365,8 +2367,9 @@ unsafe fn sparse_local_contrast_mask_neon_inner(
         }
         let mut in_run = prev_last != 0;
         while x < width {
-            let active =
-                local_contrast_active_from_rows(row_min, row_max, width, height, x, y, radius, contrast);
+            let active = local_contrast_active_from_rows(
+                row_min, row_max, width, height, x, y, radius, contrast,
+            );
             dst[x] = if active { 255 } else { 0 };
             record_pixel(&mut out, x, y, active, &mut in_run);
             x += 1;
@@ -2416,8 +2419,9 @@ unsafe fn sparse_local_contrast_runs_neon_inner(
             x += 16;
         }
         while x < width {
-            let active =
-                local_contrast_active_from_rows(row_min, row_max, width, height, x, y, radius, contrast);
+            let active = local_contrast_active_from_rows(
+                row_min, row_max, width, height, x, y, radius, contrast,
+            );
             record_run_pixel(&mut out, &mut run_start, x, y, active, runs);
             x += 1;
         }
@@ -2465,7 +2469,9 @@ fn sparse_local_contrast_runs_x86(
     scratch: &mut RawMaskCandidateScratch,
 ) -> RawMaskCandidateStats {
     if !std::is_x86_feature_detected!("sse2") {
-        return sparse_local_contrast_chunk_runs(luma, width, height, contrast, radius, 32, scratch);
+        return sparse_local_contrast_chunk_runs(
+            luma, width, height, contrast, radius, 32, scratch,
+        );
     }
     prepare_local_contrast_rows(luma, width, height, radius, scratch);
     scratch.runs.clear();
@@ -2524,8 +2530,9 @@ unsafe fn sparse_local_contrast_mask_sse2(
         }
         let mut in_run = prev_last != 0;
         while x < width {
-            let active =
-                local_contrast_active_from_rows(row_min, row_max, width, height, x, y, radius, contrast);
+            let active = local_contrast_active_from_rows(
+                row_min, row_max, width, height, x, y, radius, contrast,
+            );
             dst[x] = if active { 255 } else { 0 };
             record_pixel(&mut out, x, y, active, &mut in_run);
             x += 1;
@@ -2571,8 +2578,9 @@ unsafe fn sparse_local_contrast_runs_sse2(
             x += 16;
         }
         while x < width {
-            let active =
-                local_contrast_active_from_rows(row_min, row_max, width, height, x, y, radius, contrast);
+            let active = local_contrast_active_from_rows(
+                row_min, row_max, width, height, x, y, radius, contrast,
+            );
             record_run_pixel(&mut out, &mut run_start, x, y, active, runs);
             x += 1;
         }

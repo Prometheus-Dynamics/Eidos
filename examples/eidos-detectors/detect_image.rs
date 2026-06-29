@@ -5,11 +5,17 @@ use eidos::{
     core::{ColorSpace, EidosError, FourCc, FrameLease, MediaFormat, Resolution, Rgba8},
     draw::{DetectionDrawArgs, DetectionDrawer, DrawArgs, DrawConfig, DrawPrimitive},
     io::{WriteDebugImage, write_ppm},
+    mask::{
+        ComponentRunOnlineBoundsLabelArgs, ComponentRunOnlineBoundsLabeler,
+        ComponentRunOnlineLabelConfig, ComponentRunOnlineLabelScratch, ComponentRunRecord,
+        ComponentRunSpan,
+    },
 };
 use font8x8::{BASIC_FONTS, UnicodeFonts};
 use image::{Rgb, RgbImage, imageops};
 use std::{
     collections::{HashMap, hash_map::Entry},
+    convert::TryInto,
     env,
     error::Error,
     fs::{self, File},
@@ -45,6 +51,10 @@ fn main() -> Result<(), Box<dyn Error>> {
     let sparse_gate_dir = args.output_dir.join("sparse_gates");
     if args.sparse_gate_images {
         fs::create_dir_all(&sparse_gate_dir)?;
+    }
+    let stage_sheets_dir = args.output_dir.join("stage_sheets");
+    if args.mask_dir.is_some() {
+        fs::create_dir_all(&stage_sheets_dir)?;
     }
     let mut sparse_gate_records = Vec::new();
     let mut chunk_component_records = Vec::new();
@@ -205,8 +215,34 @@ fn main() -> Result<(), Box<dyn Error>> {
             }
         };
 
+        let external_mask = if let Some(mask_dir) = args.mask_dir.as_deref() {
+            let mask = load_external_mask_for_label(
+                mask_dir,
+                &item.label,
+                loaded.width as usize,
+                loaded.height as usize,
+            )?;
+            Some(PreparedExternalMask {
+                external_cc: external_cc_runs_from_mask(
+                    &mask.bytes,
+                    loaded.width as usize,
+                    loaded.height as usize,
+                )?,
+                mask,
+            })
+        } else {
+            None
+        };
+
         let detect_start = Instant::now();
-        let output = detector.detect_luma_arc(std::sync::Arc::clone(&loaded.raw_luma))?;
+        let output = if let Some(mask) = external_mask.as_ref() {
+            detector.detect_luma_arc_with_external_cc_runs(
+                std::sync::Arc::clone(&loaded.raw_luma),
+                &mask.external_cc,
+            )?
+        } else {
+            detector.detect_luma_arc(std::sync::Arc::clone(&loaded.raw_luma))?
+        };
         let detect_elapsed = detect_start.elapsed();
 
         if args.sparse_gate_report || args.sparse_gate_images {
@@ -284,6 +320,23 @@ fn main() -> Result<(), Box<dyn Error>> {
                 output.cc_runs,
                 loaded.width as usize,
                 loaded.height as usize,
+            )?;
+        }
+        if let Some(mask) = external_mask.as_ref() {
+            write_mask_injection_stage_sheet(
+                MaskInjectionStageSheetArgs {
+                    input_luma: loaded.raw_luma.as_ref(),
+                    external_mask: &mask.mask.bytes,
+                    cc_runs: output.cc_runs,
+                    rois: output.rois,
+                    quads: output.quads,
+                    detections: output.detections,
+                    width: loaded.width as usize,
+                    height: loaded.height as usize,
+                    label: &item.label,
+                    mask_path: &mask.mask.path,
+                },
+                &stage_sheets_dir.join(format!("{}.png", item.label)),
             )?;
         }
 
@@ -454,6 +507,7 @@ struct Args {
     input_dir: Option<PathBuf>,
     input_list: Option<PathBuf>,
     manifest: Option<PathBuf>,
+    mask_dir: Option<PathBuf>,
     output_dir: PathBuf,
     dictionary: aruco::ArucoDictionaryKind,
     raw_luma: Option<(u32, u32)>,
@@ -474,6 +528,7 @@ impl Args {
             input_dir: None,
             input_list: None,
             manifest: None,
+            mask_dir: None,
             output_dir: PathBuf::from("detector-output"),
             dictionary: aruco::ArucoDictionaryKind::AprilTag16h5,
             raw_luma: None,
@@ -502,6 +557,9 @@ impl Args {
                 }
                 "--manifest" => {
                     args.manifest = Some(PathBuf::from(required_value(&mut iter, "--manifest")?))
+                }
+                "--mask-dir" => {
+                    args.mask_dir = Some(PathBuf::from(required_value(&mut iter, "--mask-dir")?))
                 }
                 "--output-dir" => {
                     args.output_dir = PathBuf::from(required_value(&mut iter, "--output-dir")?)
@@ -571,6 +629,48 @@ struct LoadedInput {
     overlay: FrameLease,
     width: u32,
     height: u32,
+}
+
+struct LoadedExternalMask {
+    path: PathBuf,
+    bytes: Vec<u8>,
+}
+
+struct PreparedExternalMask {
+    mask: LoadedExternalMask,
+    external_cc: aruco::LiveFastedgeExternalCcRuns,
+}
+
+struct MaskRuns {
+    runs: Vec<ComponentRunSpan>,
+    row_offsets: Vec<usize>,
+    mask_pixels: usize,
+}
+
+struct ExternalLabelScratch {
+    labeler: ComponentRunOnlineBoundsLabeler,
+    scratch: ComponentRunOnlineLabelScratch,
+    parent: Vec<usize>,
+    x0: Vec<usize>,
+    y0: Vec<usize>,
+    x1: Vec<usize>,
+    y1: Vec<usize>,
+    pixels: Vec<usize>,
+    previous: Vec<ComponentRunSpan>,
+    current: Vec<ComponentRunSpan>,
+}
+
+struct MaskInjectionStageSheetArgs<'a> {
+    input_luma: &'a [u8],
+    external_mask: &'a [u8],
+    cc_runs: &'a [ComponentRunRecord],
+    rois: &'a [eidos::frame::FrameRoi],
+    quads: &'a aruco::ArucoQuads,
+    detections: &'a aruco::ArucoDetections,
+    width: usize,
+    height: usize,
+    label: &'a str,
+    mask_path: &'a Path,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -2248,7 +2348,7 @@ fn required_value(
 
 fn print_usage() {
     println!(
-        "usage:\n  eidos_detect_image --input image.jpg --output-dir out [--sheet]\n  eidos_detect_image --input frame.gray.raw --raw-luma 1280x960 --output-dir out\n  eidos_detect_image --manifest manifest.csv --input-dir frames --output-dir out --sheet\n  eidos_detect_image --input-dir frames --raw-luma 1280x720 --output-dir out --sheet\n\nOutputs summary.csv, timing_stats.csv, detections_all.csv, detections/<label>.csv, and optionally detections_sheet.png. Use --sparse-gate-report to emit sparse_gate_stats.csv and sparse_gate_summary.csv; add --sparse-gate-images for black/white gate maps; add --cell-features for cell_features_8x8.csv; add --component-features for component_features.csv."
+        "usage:\n  eidos_detect_image --input image.jpg --output-dir out [--sheet]\n  eidos_detect_image --input frame.gray.raw --raw-luma 1280x960 --output-dir out\n  eidos_detect_image --manifest manifest.csv --input-dir frames --output-dir out --sheet\n  eidos_detect_image --input-dir frames --raw-luma 1280x720 --output-dir out --sheet\n  eidos_detect_image --input image.jpg --mask-dir masks --output-dir out\n\nOutputs summary.csv, timing_stats.csv, detections_all.csv, detections/<label>.csv, and optionally detections_sheet.png. Use --mask-dir to inject label-matched masks into the downstream detector path and emit stage_sheets/<label>.png. Mask lookup accepts <label>.png/.pgm/.pnm/.jpg/.jpeg/.bmp/.raw/.bin and <label>_solid.png. Use --sparse-gate-report to emit sparse_gate_stats.csv and sparse_gate_summary.csv; add --sparse-gate-images for black/white gate maps; add --cell-features for cell_features_8x8.csv; add --component-features for component_features.csv."
     );
 }
 
@@ -2430,6 +2530,239 @@ fn load_input_frame(
         width,
         height,
     })
+}
+
+fn load_external_mask_for_label(
+    mask_dir: &Path,
+    label: &str,
+    width: usize,
+    height: usize,
+) -> Result<LoadedExternalMask, Box<dyn Error>> {
+    let path = find_external_mask_path(mask_dir, label)
+        .ok_or_else(|| format!("no mask found for label {label} in {}", mask_dir.display()))?;
+    let expected = width.saturating_mul(height);
+    let bytes = if path
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("raw") || ext.eq_ignore_ascii_case("bin"))
+    {
+        let mut bytes = Vec::new();
+        File::open(&path)?.read_to_end(&mut bytes)?;
+        if bytes.len() != expected {
+            return Err(format!(
+                "mask byte count mismatch for {}: got {}, expected {} for {}x{}",
+                path.display(),
+                bytes.len(),
+                expected,
+                width,
+                height
+            )
+            .into());
+        }
+        bytes
+    } else {
+        let mask = image::open(&path)
+            .map_err(|err| format!("failed to load mask {}: {err}", path.display()))?
+            .into_luma8();
+        if mask.width() as usize != width || mask.height() as usize != height {
+            return Err(format!(
+                "mask dimensions do not match input for {label}: mask={}x{} input={}x{}",
+                mask.width(),
+                mask.height(),
+                width,
+                height
+            )
+            .into());
+        }
+        mask.into_raw()
+    };
+    Ok(LoadedExternalMask { path, bytes })
+}
+
+fn find_external_mask_path(mask_dir: &Path, label: &str) -> Option<PathBuf> {
+    const EXTENSIONS: &[&str] = &["png", "pgm", "pnm", "jpg", "jpeg", "bmp", "raw", "bin"];
+    for suffix in ["", "_solid"] {
+        for extension in EXTENSIONS {
+            let path = mask_dir.join(format!("{label}{suffix}.{extension}"));
+            if path.is_file() {
+                return Some(path);
+            }
+        }
+    }
+    None
+}
+
+fn external_cc_runs_from_mask(
+    mask: &[u8],
+    width: usize,
+    height: usize,
+) -> Result<aruco::LiveFastedgeExternalCcRuns, Box<dyn Error>> {
+    if mask.len() != width.saturating_mul(height) {
+        return Err("external mask byte count must match image dimensions".into());
+    }
+    if width > u16::MAX as usize || height > u16::MAX as usize {
+        return Err("external mask dimensions exceed component run coordinate range".into());
+    }
+
+    let mut mask_runs = MaskRuns {
+        runs: Vec::with_capacity(height.saturating_mul(width / 32 + 1)),
+        row_offsets: Vec::with_capacity(height.saturating_add(1)),
+        mask_pixels: 0,
+    };
+    emit_external_mask_runs(mask, width, height, &mut mask_runs);
+
+    let mut scratch = ExternalLabelScratch::new(width);
+    label_external_mask_runs(&mask_runs, &mut scratch)
+}
+
+fn emit_external_mask_runs(mask: &[u8], width: usize, height: usize, dst: &mut MaskRuns) {
+    dst.runs.clear();
+    dst.row_offsets.clear();
+    dst.mask_pixels = 0;
+    for y in 0..height {
+        dst.row_offsets.push(dst.runs.len());
+        let row = &mask[y * width..(y + 1) * width];
+        let mut x = 0usize;
+        while x < width {
+            while x + 16 <= width && load_u128(row, x) == 0 {
+                x += 16;
+            }
+            while x + 8 <= width && load_u64(row, x) == 0 {
+                x += 8;
+            }
+            while x < width && row[x] == 0 {
+                x += 1;
+            }
+            if x >= width {
+                break;
+            }
+            let start = x;
+            while x + 16 <= width && load_u128(row, x) == u128::MAX {
+                x += 16;
+            }
+            while x + 8 <= width && load_u64(row, x) == u64::MAX {
+                x += 8;
+            }
+            while x < width && row[x] != 0 {
+                x += 1;
+            }
+            let end = x;
+            dst.mask_pixels = dst.mask_pixels.saturating_add(end.saturating_sub(start));
+            dst.runs.push(ComponentRunSpan {
+                y: y as u32,
+                start_x: start as u32,
+                end_x: end as u32,
+                label: 0,
+            });
+        }
+    }
+    dst.row_offsets.push(dst.runs.len());
+}
+
+#[inline(always)]
+fn load_u64(row: &[u8], x: usize) -> u64 {
+    u64::from_ne_bytes(row[x..x + 8].try_into().expect("u64 chunk in bounds"))
+}
+
+#[inline(always)]
+fn load_u128(row: &[u8], x: usize) -> u128 {
+    u128::from_ne_bytes(row[x..x + 16].try_into().expect("u128 chunk in bounds"))
+}
+
+impl ExternalLabelScratch {
+    fn new(width: usize) -> Self {
+        Self {
+            labeler: ComponentRunOnlineBoundsLabeler::new(ComponentRunOnlineLabelConfig {
+                merge_gap: 0,
+                reuse_identical_previous_row: true,
+                resolve_first_previous_label: true,
+            }),
+            scratch: ComponentRunOnlineLabelScratch::default(),
+            parent: Vec::with_capacity(512),
+            x0: Vec::with_capacity(512),
+            y0: Vec::with_capacity(512),
+            x1: Vec::with_capacity(512),
+            y1: Vec::with_capacity(512),
+            pixels: Vec::with_capacity(512),
+            previous: Vec::with_capacity(width / 8 + 1),
+            current: Vec::with_capacity(width / 8 + 1),
+        }
+    }
+}
+
+fn label_external_mask_runs(
+    runs: &MaskRuns,
+    scratch: &mut ExternalLabelScratch,
+) -> Result<aruco::LiveFastedgeExternalCcRuns, Box<dyn Error>> {
+    scratch.parent.clear();
+    scratch.x0.clear();
+    scratch.y0.clear();
+    scratch.x1.clear();
+    scratch.y1.clear();
+    scratch.pixels.clear();
+    scratch.parent.push(0);
+    scratch.x0.push(0);
+    scratch.y0.push(0);
+    scratch.x1.push(0);
+    scratch.y1.push(0);
+    scratch.pixels.push(0);
+    scratch.previous.clear();
+    scratch.current.clear();
+
+    let mut external = aruco::LiveFastedgeExternalCcRuns {
+        runs: Vec::with_capacity(runs.runs.len()),
+        row_offsets: Vec::with_capacity(runs.row_offsets.len()),
+        parent: Vec::new(),
+        x0: Vec::new(),
+        y0: Vec::new(),
+        x1: Vec::new(),
+        y1: Vec::new(),
+        pixels: Vec::new(),
+        mask_pixels: runs.mask_pixels,
+    };
+
+    for y in 0..runs.row_offsets.len().saturating_sub(1) {
+        external.row_offsets.push(external.runs.len());
+        scratch.current.clear();
+        let start = runs.row_offsets[y];
+        let end = runs.row_offsets[y + 1];
+        scratch.current.extend_from_slice(&runs.runs[start..end]);
+        scratch.labeler.apply(
+            ComponentRunOnlineBoundsLabelArgs {
+                current_runs: scratch.current.as_mut_slice(),
+                previous_runs: scratch.previous.as_slice(),
+                parent: &mut scratch.parent,
+                x0: &mut scratch.x0,
+                y0: &mut scratch.y0,
+                x1: &mut scratch.x1,
+                y1: &mut scratch.y1,
+                pixels: &mut scratch.pixels,
+            },
+            &mut scratch.scratch,
+        )?;
+        external.runs.extend(
+            scratch
+                .current
+                .iter()
+                .copied()
+                .map(|run| ComponentRunRecord {
+                    y: run.y as u16,
+                    x0: run.start_x as u16,
+                    x1: run.end_x as u16,
+                    label: run.label,
+                }),
+        );
+        scratch.previous.clear();
+        scratch.previous.extend_from_slice(&scratch.current);
+    }
+    external.row_offsets.push(external.runs.len());
+    external.parent.extend_from_slice(&scratch.parent);
+    external.x0.extend_from_slice(&scratch.x0);
+    external.y0.extend_from_slice(&scratch.y0);
+    external.x1.extend_from_slice(&scratch.x1);
+    external.y1.extend_from_slice(&scratch.y1);
+    external.pixels.extend_from_slice(&scratch.pixels);
+    Ok(external)
 }
 
 fn luma_bytes_to_rgb_frame(
@@ -2777,6 +3110,287 @@ fn write_cc_run_mask_image(
         }
     }
     image.save(path)?;
+    Ok(())
+}
+
+fn write_mask_injection_stage_sheet(
+    args: MaskInjectionStageSheetArgs<'_>,
+    path: &Path,
+) -> Result<(), Box<dyn Error>> {
+    let mut input = luma_bytes_to_rgb_image(args.input_luma, args.width, args.height)?;
+    let mut mask = external_mask_to_rgb_image(args.external_mask, args.width, args.height)?;
+    let mut cc_roi = cc_runs_to_rgb_image(args.cc_runs, args.width, args.height);
+    let mut quads = luma_bytes_to_rgb_image(args.input_luma, args.width, args.height)?;
+    let mut detections = luma_bytes_to_rgb_image(args.input_luma, args.width, args.height)?;
+
+    darken_image(&mut quads, 2);
+    darken_image(&mut detections, 2);
+    draw_rois_on_image(&mut cc_roi, args.rois, Rgb([0, 220, 120]));
+    draw_quads_on_image(&mut quads, args.quads, Rgb([255, 220, 0]));
+    draw_detections_on_image(&mut detections, args.detections);
+
+    draw_text(
+        &mut input,
+        6,
+        6,
+        &format!("{} {}x{}", args.label, args.width, args.height),
+        Rgb([255, 255, 255]),
+        1,
+    );
+    draw_text(
+        &mut mask,
+        6,
+        6,
+        &format!(
+            "{} px",
+            args.external_mask
+                .iter()
+                .filter(|&&value| value != 0)
+                .count()
+        ),
+        Rgb([255, 255, 255]),
+        1,
+    );
+    draw_text(
+        &mut cc_roi,
+        6,
+        6,
+        &format!("runs={} roi={}", args.cc_runs.len(), args.rois.len()),
+        Rgb([255, 255, 255]),
+        1,
+    );
+    draw_text(
+        &mut quads,
+        6,
+        6,
+        &format!("quads={}", args.quads.items.len()),
+        Rgb([255, 255, 255]),
+        1,
+    );
+    draw_text(
+        &mut detections,
+        6,
+        6,
+        &format!("det={}", args.detections.items.len()),
+        Rgb([255, 255, 255]),
+        1,
+    );
+
+    let mask_name = args
+        .mask_path
+        .file_name()
+        .and_then(|value| value.to_str())
+        .unwrap_or("mask");
+    let columns = [
+        add_label_bar(input, "input"),
+        add_label_bar(mask, &format!("mask {mask_name}")),
+        add_label_bar(cc_roi, "CC/runs/ROI"),
+        add_label_bar(quads, "quads"),
+        add_label_bar(detections, "detections"),
+    ];
+    write_horizontal_stage_sheet(&columns, path)
+}
+
+fn luma_bytes_to_rgb_image(
+    bytes: &[u8],
+    width: usize,
+    height: usize,
+) -> Result<RgbImage, Box<dyn Error>> {
+    if bytes.len() != width.saturating_mul(height) {
+        return Err("luma byte count must match image dimensions".into());
+    }
+    let mut image = RgbImage::new(width as u32, height as u32);
+    for y in 0..height {
+        for x in 0..width {
+            let value = bytes[y * width + x];
+            image.put_pixel(x as u32, y as u32, Rgb([value, value, value]));
+        }
+    }
+    Ok(image)
+}
+
+fn external_mask_to_rgb_image(
+    bytes: &[u8],
+    width: usize,
+    height: usize,
+) -> Result<RgbImage, Box<dyn Error>> {
+    if bytes.len() != width.saturating_mul(height) {
+        return Err("mask byte count must match image dimensions".into());
+    }
+    let mut image = RgbImage::new(width as u32, height as u32);
+    for y in 0..height {
+        for x in 0..width {
+            let value = if bytes[y * width + x] == 0 { 0 } else { 255 };
+            image.put_pixel(x as u32, y as u32, Rgb([value, value, value]));
+        }
+    }
+    Ok(image)
+}
+
+fn cc_runs_to_rgb_image(
+    runs: &[eidos::mask::ComponentRunRecord],
+    width: usize,
+    height: usize,
+) -> RgbImage {
+    let mut image = RgbImage::from_pixel(width as u32, height as u32, Rgb([0, 0, 0]));
+    for run in runs.iter().copied() {
+        let y = run.y as usize;
+        if y >= height {
+            continue;
+        }
+        let color = component_color(run.label);
+        let x0 = (run.x0 as usize).min(width);
+        let x1 = (run.x1 as usize).min(width);
+        for x in x0..x1 {
+            image.put_pixel(x as u32, y as u32, color);
+        }
+    }
+    image
+}
+
+fn component_color(label: u32) -> Rgb<u8> {
+    let mut value = label.wrapping_mul(0x45d9f3b);
+    value ^= value >> 16;
+    Rgb([
+        80 + (value as u8 % 176),
+        80 + ((value >> 8) as u8 % 176),
+        80 + ((value >> 16) as u8 % 176),
+    ])
+}
+
+fn darken_image(image: &mut RgbImage, divisor: u8) {
+    for pixel in image.pixels_mut() {
+        pixel.0[0] /= divisor;
+        pixel.0[1] /= divisor;
+        pixel.0[2] /= divisor;
+    }
+}
+
+fn draw_rois_on_image(image: &mut RgbImage, rois: &[eidos::frame::FrameRoi], color: Rgb<u8>) {
+    for roi in rois.iter().copied() {
+        let x0 = roi.x as i32;
+        let y0 = roi.y as i32;
+        let x1 = roi.x.saturating_add(roi.width).saturating_sub(1) as i32;
+        let y1 = roi.y.saturating_add(roi.height).saturating_sub(1) as i32;
+        draw_rect_i32(image, x0, y0, x1, y1, color);
+    }
+}
+
+fn draw_quads_on_image(image: &mut RgbImage, quads: &aruco::ArucoQuads, color: Rgb<u8>) {
+    for quad in &quads.items {
+        draw_quad_corners(image, quad.corners, color);
+    }
+}
+
+fn draw_detections_on_image(image: &mut RgbImage, detections: &aruco::ArucoDetections) {
+    let corner_colors = [
+        Rgb([255, 60, 60]),
+        Rgb([60, 255, 60]),
+        Rgb([80, 140, 255]),
+        Rgb([255, 255, 60]),
+    ];
+    for detection in &detections.items {
+        draw_quad_corners(image, detection.quad.corners, Rgb([0, 255, 120]));
+        for (index, corner) in detection.quad.corners.iter().enumerate() {
+            draw_filled_square_i32(image, corner.x, corner.y, 2, corner_colors[index]);
+        }
+        let label_x = detection
+            .quad
+            .corners
+            .iter()
+            .map(|point| point.x)
+            .min()
+            .unwrap_or(0)
+            .max(0) as u32;
+        let label_y = detection
+            .quad
+            .corners
+            .iter()
+            .map(|point| point.y)
+            .min()
+            .unwrap_or(0)
+            .max(0) as u32;
+        draw_text(
+            image,
+            label_x,
+            label_y,
+            &detection.id.to_string(),
+            Rgb([255, 255, 255]),
+            1,
+        );
+    }
+}
+
+fn draw_quad_corners(image: &mut RgbImage, corners: [aruco::PointI; 4], color: Rgb<u8>) {
+    for index in 0..4 {
+        let a = corners[index];
+        let b = corners[(index + 1) & 3];
+        draw_line_i32(image, a.x, a.y, b.x, b.y, color);
+    }
+}
+
+fn draw_rect_i32(image: &mut RgbImage, x0: i32, y0: i32, x1: i32, y1: i32, color: Rgb<u8>) {
+    draw_line_i32(image, x0, y0, x1, y0, color);
+    draw_line_i32(image, x1, y0, x1, y1, color);
+    draw_line_i32(image, x1, y1, x0, y1, color);
+    draw_line_i32(image, x0, y1, x0, y0, color);
+}
+
+fn draw_line_i32(image: &mut RgbImage, mut x0: i32, mut y0: i32, x1: i32, y1: i32, color: Rgb<u8>) {
+    let dx = (x1 - x0).abs();
+    let sx = if x0 < x1 { 1 } else { -1 };
+    let dy = -(y1 - y0).abs();
+    let sy = if y0 < y1 { 1 } else { -1 };
+    let mut err = dx + dy;
+    loop {
+        put_pixel_i32(image, x0, y0, color);
+        if x0 == x1 && y0 == y1 {
+            break;
+        }
+        let e2 = err.saturating_mul(2);
+        if e2 >= dy {
+            err += dy;
+            x0 += sx;
+        }
+        if e2 <= dx {
+            err += dx;
+            y0 += sy;
+        }
+    }
+}
+
+fn draw_filled_square_i32(image: &mut RgbImage, x: i32, y: i32, radius: i32, color: Rgb<u8>) {
+    for yy in y - radius..=y + radius {
+        for xx in x - radius..=x + radius {
+            put_pixel_i32(image, xx, yy, color);
+        }
+    }
+}
+
+fn put_pixel_i32(image: &mut RgbImage, x: i32, y: i32, color: Rgb<u8>) {
+    if x >= 0 && y >= 0 && x < image.width() as i32 && y < image.height() as i32 {
+        image.put_pixel(x as u32, y as u32, color);
+    }
+}
+
+fn write_horizontal_stage_sheet(images: &[RgbImage], path: &Path) -> Result<(), Box<dyn Error>> {
+    if images.is_empty() {
+        return Ok(());
+    }
+    let gap = 4u32;
+    let width = images
+        .iter()
+        .map(RgbImage::width)
+        .sum::<u32>()
+        .saturating_add(gap.saturating_mul(images.len().saturating_sub(1) as u32));
+    let height = images.iter().map(RgbImage::height).max().unwrap_or(1);
+    let mut sheet = RgbImage::from_pixel(width, height, Rgb([20, 20, 20]));
+    let mut x = 0u32;
+    for image in images {
+        imageops::replace(&mut sheet, image, x as i64, 0);
+        x = x.saturating_add(image.width()).saturating_add(gap);
+    }
+    sheet.save(path)?;
     Ok(())
 }
 

@@ -143,6 +143,9 @@ pub(crate) struct LiveTraceComponentRoiConfig {
     pub(crate) max_density_x1000: usize,
     pub(crate) min_density_x1000: usize,
     pub(crate) max_aspect_x100: usize,
+    pub(crate) min_overlap_area: usize,
+    pub(crate) min_overlap_x1000: usize,
+    pub(crate) clip_to_source_roi: bool,
     pub(crate) pad: usize,
 }
 
@@ -159,6 +162,9 @@ pub(crate) fn live_trace_component_roi_config(
         max_density_x1000: env_usize("FASTEDGE_TRACE_COMPONENT_ROI_MAX_DENSITY_X1000", 0),
         min_density_x1000: env_usize("FASTEDGE_TRACE_COMPONENT_ROI_MIN_DENSITY_X1000", 0),
         max_aspect_x100: env_usize("FASTEDGE_TRACE_COMPONENT_ROI_MAX_ASPECT_X100", 0),
+        min_overlap_area: env_usize("FASTEDGE_TRACE_COMPONENT_ROI_MIN_OVERLAP_AREA", 0),
+        min_overlap_x1000: env_usize("FASTEDGE_TRACE_COMPONENT_ROI_MIN_OVERLAP_X1000", 0),
+        clip_to_source_roi: env_flag("FASTEDGE_TRACE_COMPONENT_ROI_CLIP_TO_SOURCE"),
         pad: env_usize("FASTEDGE_TRACE_COMPONENT_ROI_PAD", split_pad),
     }
 }
