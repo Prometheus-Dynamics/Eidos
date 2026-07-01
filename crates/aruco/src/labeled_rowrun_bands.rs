@@ -64,22 +64,6 @@ struct CandidateGeometryReuseStats {
     ready: bool,
 }
 
-#[derive(Default)]
-struct TraceLabelEventCounter {
-    run_count: usize,
-    union_count: usize,
-}
-
-impl ComponentRunLabelEventSink for TraceLabelEventCounter {
-    fn run(&mut self, _event: ComponentRunLabelRunEvent) {
-        self.run_count = self.run_count.saturating_add(1);
-    }
-
-    fn union(&mut self, _event: ComponentRunLabelUnionEvent) {
-        self.union_count = self.union_count.saturating_add(1);
-    }
-}
-
 struct TwoRangeOnlineGeomSidecarSink<'a> {
     frame_width: usize,
     frame_height: usize,
@@ -1545,6 +1529,11 @@ pub(super) fn emit_fastedge_mask_only_labeled_rowruns_nomask_parallel_from_cache
     let width = frame.width;
     let height = frame.height;
     scratch.trace_profile_publish_us = 0.0;
+    scratch.trace_profile_publish_select_us = 0.0;
+    scratch.trace_profile_publish_row_emit_us = 0.0;
+    scratch.trace_profile_publish_row_label_us = 0.0;
+    scratch.trace_profile_publish_top_us = 0.0;
+    scratch.trace_profile_publish_bottom_us = 0.0;
     scratch.trace_profile_join_us = 0.0;
     scratch.trace_profile_workspace_prepare_us = 0.0;
     scratch.trace_profile_relabel_us = 0.0;
@@ -1559,6 +1548,8 @@ pub(super) fn emit_fastedge_mask_only_labeled_rowruns_nomask_parallel_from_cache
     scratch.trace_same_candidate_rows = 0;
     scratch.trace_same_hit_rows = 0;
     scratch.trace_same_hit_runs = 0;
+    scratch.trace_empty_active_band_skip_count = 0;
+    scratch.trace_empty_active_row_skip_count = 0;
     scratch.trace_label_event_run_count = 0;
     scratch.trace_label_event_union_count = 0;
     let shift = MASK_TILE / 2;
@@ -1827,9 +1818,8 @@ pub(super) fn emit_fastedge_mask_only_labeled_rowruns_nomask_parallel_from_cache
     let cell_maxs = scratch.cell_maxs.as_slice();
 
     let trace_publish_start = Instant::now();
-    let mut label_event_counter = TraceLabelEventCounter::default();
     let range_report = eidos_mask::TraceLabeledRowrunTwoRangePublishCleaner::default()
-        .publish_with_events(
+        .publish(
             eidos_mask::TraceLabeledRowrunTwoRangePublishCleanArgs {
                 gray: frame.gray.as_ref(),
                 width,
@@ -1875,12 +1865,16 @@ pub(super) fn emit_fastedge_mask_only_labeled_rowruns_nomask_parallel_from_cache
                 bottom_active_cells: &mut bottom_active_cells,
             },
             &mut scratch.trace_labeled_rowrun_two_range_publish,
-            &mut label_event_counter,
         )
         .expect("mask labeled rowrun two-range publisher should accept split inputs");
     scratch.trace_profile_publish_us = elapsed_us(trace_publish_start);
-    scratch.trace_label_event_run_count = label_event_counter.run_count;
-    scratch.trace_label_event_union_count = label_event_counter.union_count;
+    scratch.trace_profile_publish_select_us = range_report.select_us;
+    scratch.trace_profile_publish_row_emit_us = range_report.row_emit_us;
+    scratch.trace_profile_publish_row_label_us = range_report.row_label_us;
+    scratch.trace_profile_publish_top_us = range_report.top_publish_us;
+    scratch.trace_profile_publish_bottom_us = range_report.bottom_publish_us;
+    scratch.trace_label_event_run_count = 0;
+    scratch.trace_label_event_union_count = 0;
     let top_mask_pixels = range_report.top_mask_pixels;
     let bottom_mask_pixels = range_report.bottom_mask_pixels;
     scratch.trace_pre_filter_run_count = range_report
@@ -1894,6 +1888,8 @@ pub(super) fn emit_fastedge_mask_only_labeled_rowruns_nomask_parallel_from_cache
     scratch.trace_same_candidate_rows = range_report.same_candidate_rows;
     scratch.trace_same_hit_rows = range_report.same_hit_rows;
     scratch.trace_same_hit_runs = range_report.same_hit_runs;
+    scratch.trace_empty_active_band_skip_count = range_report.empty_active_band_skip_count;
+    scratch.trace_empty_active_row_skip_count = range_report.empty_active_row_skip_count;
     let root_run_labels = config.relabel_roots;
     let compressed_labels = config.compress_labels;
     let relabel_bounds =

@@ -1,7 +1,7 @@
 use crate::geometry::{quad_area, quad_center};
 use crate::{ArucoDetection2d, ArucoDetections, ArucoQuad, ArucoQuads};
 use eidos_geometry::{
-    point_quad_i_avg_corner_dist2, point_quad_i_center_x4, point_quad_i_near_center_x4,
+    point_quad_i_center_x4, point_quad_i_min_cyclic_corner_dist2, point_quad_i_near_center_x4,
     point_quad_i_passes_basic_filters, point_quad_i_within_frame_slop, translate_point_quad_i,
 };
 
@@ -163,7 +163,9 @@ pub fn dedup_quads_spatial_local(quads: &mut ArucoQuads, config: QuadDedupConfig
             if larger > 0.0 && area.min(existing_area) / larger < config.min_area_ratio {
                 continue;
             }
-            if point_quad_i_avg_corner_dist2(quad.corners, existing.corners) > max_corner_dist2 {
+            if point_quad_i_min_cyclic_corner_dist2(quad.corners, existing.corners)
+                > max_corner_dist2
+            {
                 continue;
             }
             if area > existing_area {

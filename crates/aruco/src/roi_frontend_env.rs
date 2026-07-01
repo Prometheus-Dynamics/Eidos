@@ -202,6 +202,7 @@ pub(crate) struct Scratch {
         Vec<eidos_contour::ComponentBoundaryActiveExtremaQuadCandidate>,
     pub(crate) half_open_box_prepare: eidos_geometry::HalfOpenBoxPrepareCleanScratch,
     pub(crate) half_open_box_coverage_gate: eidos_geometry::HalfOpenBoxCoverageGateCleanScratch,
+    pub(crate) half_open_box_contained_prune: eidos_geometry::HalfOpenBoxContainedChildPruneScratch,
     pub(crate) trace_dual_grid_direct_cell_split_plan_1:
         eidos_mask::TraceDualGridDirectCellBandSplitPlanScratch<1>,
     pub(crate) trace_dual_grid_direct_cell_split_plan_3:
@@ -247,6 +248,11 @@ pub(crate) struct Scratch {
     pub(crate) mask_profile_grid_us: f64,
     pub(crate) mask_profile_emit_us: f64,
     pub(crate) trace_profile_publish_us: f64,
+    pub(crate) trace_profile_publish_select_us: f64,
+    pub(crate) trace_profile_publish_row_emit_us: f64,
+    pub(crate) trace_profile_publish_row_label_us: f64,
+    pub(crate) trace_profile_publish_top_us: f64,
+    pub(crate) trace_profile_publish_bottom_us: f64,
     pub(crate) trace_profile_join_us: f64,
     pub(crate) trace_profile_workspace_prepare_us: f64,
     pub(crate) trace_profile_relabel_us: f64,
@@ -261,6 +267,8 @@ pub(crate) struct Scratch {
     pub(crate) trace_same_candidate_rows: usize,
     pub(crate) trace_same_hit_rows: usize,
     pub(crate) trace_same_hit_runs: usize,
+    pub(crate) trace_empty_active_band_skip_count: usize,
+    pub(crate) trace_empty_active_row_skip_count: usize,
     pub(crate) trace_label_event_run_count: usize,
     pub(crate) trace_label_event_union_count: usize,
     pub(crate) trace_roi_scope_requested: usize,
@@ -286,6 +294,9 @@ pub(crate) struct Scratch {
     pub(crate) cc_curr_runs: Vec<ComponentRowRunRecord>,
     pub(crate) cc_row_offsets: Vec<usize>,
     pub(crate) trace_runs: Vec<ComponentRunRecord>,
+    pub(crate) trace_support_prev_runs: Vec<ComponentRunRecord>,
+    pub(crate) trace_support_curr_runs: Vec<ComponentRunRecord>,
+    pub(crate) trace_support_next_runs: Vec<ComponentRunRecord>,
     pub(crate) trace_binary_runs: Vec<BinaryTraceRun>,
     pub(crate) trace_row_offsets: Vec<usize>,
     pub(crate) direct_band_c_runs: Vec<ComponentRunRecord>,
@@ -350,35 +361,77 @@ pub(crate) fn build_fastedge_regular_grid_from_cell16(frame: &Frame, scratch: &m
 }
 
 fn build_fastedge_cell16_grids(frame: &Frame, scratch: &mut Scratch, build_shifted: bool) {
-    let start = Instant::now();
-    eidos_mask::DualGridTileStatsBuildCleaner::new(eidos_mask::DualGridTileStatsBuildCleanConfig {
+    let cell_start = Instant::now();
+    let cell_report =
+        eidos_mask::ImageCellGridStatsBuilder::new(eidos_mask::ImageCellGridStatsBuildConfig {
+            cell_size: 16,
+        })
+        .build(
+            eidos_mask::ImageCellGridStatsBuildArgs {
+                src: &frame.gray,
+                width: frame.width,
+                height: frame.height,
+                sums: &mut scratch.cell_sums,
+                mins: &mut scratch.cell_mins,
+                maxs: &mut scratch.cell_maxs,
+            },
+            &mut scratch.dual_grid_tile_stats.image_cells,
+        )
+        .expect("fastedge cell16 stats builder should accept frame dimensions");
+    scratch.mask_profile_cell_us = elapsed_us(cell_start);
+
+    let grid_start = Instant::now();
+    let cell_cols = cell_report.cols;
+    eidos_mask::CellStatsTileGridBuilder::new(eidos_mask::CellStatsTileGridBuildConfig {
         tile_size: MASK_TILE,
         cell_size: 16,
+        x_shift: 0,
+        y_shift: 0,
         smooth_radius: 1,
     })
-    .build_from_cell_stats(
-        eidos_mask::DualGridTileStatsCellBuildCleanArgs {
-            src: &frame.gray,
+    .build(
+        eidos_mask::CellStatsTileGridBuildArgs {
+            cell_sums: &scratch.cell_sums,
+            cell_mins: &scratch.cell_mins,
+            cell_maxs: &scratch.cell_maxs,
+            cell_cols,
             width: frame.width,
             height: frame.height,
-            cell_sums: &mut scratch.cell_sums,
-            cell_mins: &mut scratch.cell_mins,
-            cell_maxs: &mut scratch.cell_maxs,
-            regular_means: &mut scratch.tile_means,
-            regular_backgrounds: &mut scratch.tile_backgrounds,
-            regular_ranges: &mut scratch.tile_ranges,
-            regular_mins: &mut scratch.tile_mins,
-            shifted_means: &mut scratch.shifted_means,
-            shifted_backgrounds: &mut scratch.shifted_backgrounds,
-            shifted_ranges: &mut scratch.shifted_ranges,
-            shifted_mins: &mut scratch.shifted_mins,
-            build_shifted,
+            means: &mut scratch.tile_means,
+            backgrounds: &mut scratch.tile_backgrounds,
+            ranges: &mut scratch.tile_ranges,
+            mins: &mut scratch.tile_mins,
         },
-        &mut scratch.dual_grid_tile_stats,
+        &mut scratch.dual_grid_tile_stats.cell_regular,
     )
-    .expect("fastedge cell16 grid builder should accept frame dimensions");
-    scratch.mask_profile_cell_us = elapsed_us(start);
-    scratch.mask_profile_grid_us = scratch.mask_profile_cell_us;
+    .expect("fastedge regular grid builder should accept frame dimensions");
+    if build_shifted {
+        let shift = MASK_TILE / 2;
+        eidos_mask::CellStatsTileGridBuilder::new(eidos_mask::CellStatsTileGridBuildConfig {
+            tile_size: MASK_TILE,
+            cell_size: 16,
+            x_shift: shift,
+            y_shift: shift,
+            smooth_radius: 1,
+        })
+        .build(
+            eidos_mask::CellStatsTileGridBuildArgs {
+                cell_sums: &scratch.cell_sums,
+                cell_mins: &scratch.cell_mins,
+                cell_maxs: &scratch.cell_maxs,
+                cell_cols,
+                width: frame.width,
+                height: frame.height,
+                means: &mut scratch.shifted_means,
+                backgrounds: &mut scratch.shifted_backgrounds,
+                ranges: &mut scratch.shifted_ranges,
+                mins: &mut scratch.shifted_mins,
+            },
+            &mut scratch.dual_grid_tile_stats.cell_shifted,
+        )
+        .expect("fastedge shifted grid builder should accept frame dimensions");
+    }
+    scratch.mask_profile_grid_us = elapsed_us(grid_start);
 }
 
 pub(crate) fn countgrid_projection_boxes(frame: &Frame, scratch: &mut Scratch) -> Vec<RoiBox> {

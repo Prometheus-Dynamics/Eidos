@@ -4,13 +4,13 @@ use std::time::{Duration, Instant};
 use crate::runtime_env::{
     RoiFrontendMode, direct_emit_frontend_rois, fast_false_positive_gate_runtime_config,
     live_extra_sample_mode, live_fastedge_runtime_config, live_hull_dp_sampling_config,
-    live_quad_finder_config, live_trace_component_roi_config, outer_border_gate_interior_margin,
-    same_id_evidence_alternate_config, same_id_geometry_alternate_config,
-    trace_current_labeled_config,
+    live_primary_sample_mode, live_quad_finder_config, live_trace_component_roi_config,
+    outer_border_gate_interior_margin, same_id_evidence_alternate_config,
+    same_id_geometry_alternate_config, trace_current_labeled_config,
 };
 use crate::{
-    ArucoDictionaryKind, ArucoQuad, ArucoQuads, BitGridSampleMode, BitGridSamplerConfig,
-    CandidateQuadFinder, DecodeQuadsArgs, LatticeExtrapolatedQuadConfig, QuadDetectionDecoder,
+    ArucoDictionaryKind, ArucoQuad, ArucoQuads, BitGridSamplerConfig, CandidateQuadFinder,
+    DecodeQuadsArgs, LatticeExtrapolatedQuadConfig, QuadDetectionDecoder,
     QuadDetectionDecoderConfig, append_lattice_extrapolated_detection_quads,
     build_dictionary_key_bits16, build_dictionary_min_hamming16,
     compact_run_materialize::{
@@ -32,7 +32,9 @@ use crate::{
         cleanup_final_detection_geometry_after_corner_refine_with_config_and_scratch,
         dedup_detections_after_decode, postprocess_detection_corners_if_enabled,
     },
-    grid_corner_refine::{points_to_quad, refine_quad_side_offsets_from_gray},
+    grid_corner_refine::{
+        points_to_quad, refine_quad_corners_local_from_gray, refine_quad_side_offsets_from_gray,
+    },
     predecode_quad_grid_pregate_passes,
     predecode_variants::{
         build_predecode_quad_variants_with_frame_pregate,
@@ -59,13 +61,14 @@ use super::roi_frontend_env::run_roi_frontend_from_counts;
 use super::roi_frontend_env::{Frame, RoiBox, Scratch};
 use crate::filter_variant_quads_not_near_detections_with_scratch;
 use crate::live_fastedge_runtime::{
-    LiveFastedgeComponents, LiveFastedgeDetector, LiveFastedgeExternalCcRuns, LiveFastedgeOutput,
-    LiveFastedgeRuntimeConfig, LiveFastedgeTiming, PredecodeVariantSource,
-    append_component_boundary_extrema_quad_source_if_enabled,
+    LiveDecodeDebugQuads, LiveDecodePassStats, LiveFastedgeComponents, LiveFastedgeDetector,
+    LiveFastedgeExternalCcRuns, LiveFastedgeOutput, LiveFastedgeRuntimeConfig, LiveFastedgeTiming,
+    PredecodeVariantSource, append_component_boundary_extrema_quad_source_if_enabled,
     append_component_hull_dp_quad_source_if_enabled, aruco_detections_with_capacity,
     aruco_quads_with_capacity, borrowed_live_luma_frame, copy_live_luma_to_frame,
-    frame_roi_from_box, materialize_live_cc_runs_mask, new_parallel_roi_trace_workers,
-    prepare_live_parallel_trace_rois, should_append_component_boundary_extrema_quad_source,
+    frame_roi_from_box, live_debug_decode_quads_override_enabled, materialize_live_cc_runs_mask,
+    new_parallel_roi_trace_workers, prepare_live_parallel_trace_rois,
+    should_append_component_boundary_extrema_quad_source,
     should_append_component_hull_dp_quad_source,
 };
 
@@ -93,43 +96,14 @@ const ACTIVE_CELL_LOCAL_OFFSETS: &[(i32, i32)] = &[
     (-6, 6),
     (6, 6),
 ];
-const FAILED_QUAD_LOCAL_SCALES_X100: &[i32] = &[
-    90, 94, 86, 98, 100, 92, 96, 102, 104, 88, 106, 110, 84, 108, 112, 116, 120,
-];
-const FAILED_QUAD_LOCAL_OFFSETS: &[i32] = &[0, -3, 3, -2, 2, -4, 4, -6, 6];
-const FAILED_QUAD_LOCAL_PRIORITY_TRANSFORMS: &[(i32, i32, i32)] = &[
+const FAILED_QUAD_LOCAL_SELECTED_TRANSFORMS: &[(i32, i32, i32)] = &[
     (100, 0, 0),
-    (94, 0, 0),
-    (90, 0, 0),
-    (86, 0, 0),
-    (98, 0, 0),
     (102, 0, 0),
     (100, 0, -3),
     (94, 0, -3),
     (90, 0, -3),
-    (86, 0, -3),
     (98, 0, -3),
-    (102, 0, -3),
-    (100, -3, 0),
-    (94, -3, 0),
-    (90, -3, 0),
-    (86, -3, 0),
-    (98, -3, 0),
-    (100, 3, 0),
-    (94, 3, 0),
-    (90, 3, 0),
-    (86, 3, 0),
-    (98, 3, 0),
-    (100, -3, -3),
-    (94, -3, -3),
-    (90, -3, -3),
-    (86, -3, -3),
-    (100, 3, -3),
-    (94, 3, -3),
-    (90, 3, -3),
-    (100, 0, 3),
-    (94, 0, 3),
-    (90, 0, 3),
+    (90, -6, 2),
 ];
 const FAILED_QUAD_FINE_SCALES_X100: &[i32] = &[100, 102, 98];
 const FAILED_QUAD_FINE_OFFSETS: &[(i32, i32)] = &[
@@ -144,12 +118,19 @@ const FAILED_QUAD_FINE_OFFSETS: &[(i32, i32)] = &[
 ];
 const FAILED_QUAD_EXTRA_PERSPECTIVE_PROBES: &[(i32, i32, i32)] = &[(100, 2, -4), (100, -6, 2)];
 
+// 2026-07-01 baseline decode path:
+// base decode + selected sequential pregated failed-local only.
+// Keep lattice/supplemental/fine/failed-extra paths out of the default flow.
 fn failed_quad_local_search_enabled() -> bool {
-    env_flag_local("FASTEDGE_LIVE_FAILED_QUAD_LOCAL_SEARCH")
+    true
 }
 
 fn failed_quad_local_search_max_variants() -> usize {
     env_usize_local("FASTEDGE_LIVE_FAILED_QUAD_LOCAL_MAX_VARIANTS", 256)
+}
+
+fn failed_quad_local_selected_profile_transforms() -> &'static [(i32, i32, i32)] {
+    FAILED_QUAD_LOCAL_SELECTED_TRANSFORMS
 }
 
 fn failed_quad_local_search_grid_total() -> usize {
@@ -160,8 +141,76 @@ fn failed_quad_local_search_grid_border() -> usize {
     env_usize_local("FASTEDGE_LIVE_FAILED_QUAD_LOCAL_GRID_BORDER", 16)
 }
 
+fn failed_quad_local_min_support() -> usize {
+    env_usize_local("FASTEDGE_LIVE_FAILED_QUAD_LOCAL_MIN_SUPPORT", 1)
+}
+
+fn failed_quad_local_outer_delta() -> i16 {
+    env_i16_local("FASTEDGE_LIVE_FAILED_QUAD_LOCAL_OUTER_DELTA", 0)
+}
+
+fn failed_quad_edge_refine_enabled() -> bool {
+    false
+}
+
+fn failed_quad_edge_refine_after_transforms_enabled() -> bool {
+    false
+}
+
+#[derive(Clone, Copy)]
+enum FailedQuadEdgeRefineMode {
+    Side,
+    Local,
+    Both,
+}
+
+fn failed_quad_edge_refine_mode() -> FailedQuadEdgeRefineMode {
+    let value = std::env::var_os("FASTEDGE_LIVE_FAILED_QUAD_EDGE_REFINE_MODE")
+        .and_then(|value| value.to_str().map(|value| value.trim().to_owned()));
+    match value.as_deref() {
+        Some("local") | Some("corner") | Some("corners") => FailedQuadEdgeRefineMode::Local,
+        Some("both") | Some("side-local") | Some("side_local") => FailedQuadEdgeRefineMode::Both,
+        _ => FailedQuadEdgeRefineMode::Side,
+    }
+}
+
+fn failed_quad_local_transforms_enabled() -> bool {
+    true
+}
+
+fn failed_quad_local_pregate_enabled() -> bool {
+    true
+}
+
+fn failed_quad_local_pregate_min_delta() -> i16 {
+    env_i16_local("FASTEDGE_LIVE_FAILED_QUAD_LOCAL_PREGATE_MIN_DELTA", 4)
+}
+
+fn failed_quad_local_pregate_min_range() -> i16 {
+    env_i16_local("FASTEDGE_LIVE_FAILED_QUAD_LOCAL_PREGATE_MIN_RANGE", 6)
+}
+
+fn failed_quad_local_pregate_point_exact() -> bool {
+    env_flag_default_local("FASTEDGE_LIVE_FAILED_QUAD_LOCAL_PREGATE_POINT_EXACT", true)
+}
+
+fn failed_quad_local_pregate_point_max_hamming() -> i16 {
+    env_i16_local(
+        "FASTEDGE_LIVE_FAILED_QUAD_LOCAL_PREGATE_POINT_MAX_HAMMING",
+        -1,
+    )
+}
+
+fn failed_quad_extra_pregate_enabled() -> bool {
+    false
+}
+
+fn failed_quad_local_sequential_enabled() -> bool {
+    true
+}
+
 fn failed_quad_fine_search_enabled() -> bool {
-    env_flag_local("FASTEDGE_LIVE_FAILED_QUAD_FINE_SEARCH")
+    false
 }
 
 fn failed_quad_fine_search_max_variants() -> usize {
@@ -180,11 +229,38 @@ fn live_extra_decoder_max_correction_bits() -> u8 {
     env_usize_local("FASTEDGE_LIVE_EXTRA_DECODER_MAX_CORRECTION_BITS", 0).min(1) as u8
 }
 
+fn live_primary_decoder_max_correction_bits() -> u8 {
+    env_usize_local("FASTEDGE_LIVE_PRIMARY_DECODER_MAX_CORRECTION_BITS", 0).min(1) as u8
+}
+
 fn failed_quad_extra_perspective_max_variants() -> usize {
-    env_usize_local(
-        "FASTEDGE_LIVE_FAILED_QUAD_EXTRA_PERSPECTIVE_MAX_VARIANTS",
-        64,
-    )
+    0
+}
+
+fn failed_quad_extra_refilter_after_local_enabled() -> bool {
+    false
+}
+
+fn live_debug_decode_quads_enabled() -> bool {
+    live_debug_decode_quads_override_enabled() || env_flag_local("FASTEDGE_LIVE_DEBUG_DECODE_QUADS")
+}
+
+fn capture_debug_decode_quads(enabled: bool, source: &ArucoQuads, dst: &mut ArucoQuads) {
+    dst.items.clear();
+    if enabled {
+        dst.items.extend_from_slice(source.items.as_slice());
+    }
+}
+
+fn capture_debug_decode_detections(
+    enabled: bool,
+    source: &crate::ArucoDetections,
+    dst: &mut crate::ArucoDetections,
+) {
+    dst.items.clear();
+    if enabled {
+        dst.items.extend_from_slice(source.items.as_slice());
+    }
 }
 
 fn trace_root_min_area() -> usize {
@@ -215,6 +291,10 @@ fn source_quad_snap_max_area_ratio_x1000() -> i64 {
         .min(i64::MAX as usize) as i64
 }
 
+fn early_corner_postprocess_before_dedup_enabled() -> bool {
+    env_flag_local("FASTEDGE_LIVE_EARLY_CORNER_POSTPROCESS")
+}
+
 fn adjacent_quad_merge_enabled() -> bool {
     env_flag_local("FASTEDGE_LIVE_ADJACENT_QUAD_MERGE")
 }
@@ -231,10 +311,35 @@ fn adjacent_quad_merge_minrect_enabled() -> bool {
     env_flag_local("FASTEDGE_LIVE_ADJACENT_QUAD_MERGE_MINRECT")
 }
 
+fn trace_roi_contained_prune_enabled() -> bool {
+    env_flag_local("FASTEDGE_LIVE_TRACE_ROI_CONTAINED_PRUNE")
+}
+
+fn trace_roi_contained_prune_parent_max_frame_percent() -> usize {
+    env_usize_local(
+        "FASTEDGE_LIVE_TRACE_ROI_CONTAINED_PARENT_MAX_FRAME_PERCENT",
+        25,
+    )
+}
+
+fn trace_roi_contained_prune_child_intersection_percent() -> usize {
+    env_usize_local(
+        "FASTEDGE_LIVE_TRACE_ROI_CONTAINED_CHILD_INTERSECTION_PERCENT",
+        100,
+    )
+}
+
 fn env_flag_local(name: &str) -> bool {
     std::env::var_os(name)
         .and_then(|value| value.to_str().map(|value| value.trim().to_owned()))
         .is_some_and(|value| !value.is_empty() && value != "0" && value != "false")
+}
+
+fn env_flag_default_local(name: &str, default: bool) -> bool {
+    std::env::var_os(name)
+        .and_then(|value| value.to_str().map(|value| value.trim().to_owned()))
+        .map(|value| !value.is_empty() && value != "0" && value != "false")
+        .unwrap_or(default)
 }
 
 fn env_usize_local(name: &str, default: usize) -> usize {
@@ -1014,8 +1119,11 @@ fn append_predecode_edge_refined_quads(
         {
             continue;
         }
-        quads.items.push(refined);
-        added += 1;
+        let before = quads.items.len();
+        push_unique_quad_variant(quads, refined, width, height, usize::MAX);
+        if quads.items.len() != before {
+            added += 1;
+        }
     }
     added
 }
@@ -1032,9 +1140,7 @@ fn append_failed_quad_local_search_variants(
         return 0;
     }
 
-    // Keep the global cap useful when many quads fail at once. The measured misses
-    // need scale diversity more than a deep offset grid at one scale.
-    for &(scale_x100, dx, dy) in FAILED_QUAD_LOCAL_PRIORITY_TRANSFORMS {
+    for &(scale_x100, dx, dy) in failed_quad_local_selected_profile_transforms() {
         for &quad in source.items.iter() {
             if dst.items.len() >= max_variants {
                 return dst.items.len().saturating_sub(start_len);
@@ -1044,20 +1150,73 @@ fn append_failed_quad_local_search_variants(
         }
     }
 
-    for &scale_x100 in FAILED_QUAD_LOCAL_SCALES_X100 {
-        for &dy in FAILED_QUAD_LOCAL_OFFSETS {
-            for &dx in FAILED_QUAD_LOCAL_OFFSETS {
-                for &quad in source.items.iter() {
-                    if dst.items.len() >= max_variants {
-                        return dst.items.len().saturating_sub(start_len);
-                    }
-                    let candidate = scale_translate_quad_about_center(quad, scale_x100, dx, dy);
-                    push_unique_quad_variant(dst, candidate, width, height, max_variants);
-                }
-            }
+    dst.items.len().saturating_sub(start_len)
+}
+
+fn append_failed_quad_local_transform_variants(
+    source: &ArucoQuads,
+    width: usize,
+    height: usize,
+    scale_x100: i32,
+    dx: i32,
+    dy: i32,
+    max_variants: usize,
+    dst: &mut ArucoQuads,
+) -> usize {
+    let start_len = dst.items.len();
+    if source.items.is_empty() || start_len >= max_variants {
+        return 0;
+    }
+    for &quad in source.items.iter() {
+        if dst.items.len() >= max_variants {
+            break;
+        }
+        let candidate = scale_translate_quad_about_center(quad, scale_x100, dx, dy);
+        push_unique_quad_variant(dst, candidate, width, height, max_variants);
+    }
+    dst.items.len().saturating_sub(start_len)
+}
+
+fn append_failed_quad_edge_refined_variants(
+    source: &ArucoQuads,
+    gray: &[u8],
+    width: usize,
+    height: usize,
+    max_variants: usize,
+    dst: &mut ArucoQuads,
+) -> usize {
+    let start_len = dst.items.len();
+    if source.items.is_empty()
+        || start_len >= max_variants
+        || gray.len() < width.saturating_mul(height)
+    {
+        return 0;
+    }
+    let mode = failed_quad_edge_refine_mode();
+    for &quad in source.items.iter() {
+        if dst.items.len() >= max_variants {
+            break;
+        }
+        if matches!(
+            mode,
+            FailedQuadEdgeRefineMode::Side | FailedQuadEdgeRefineMode::Both
+        ) && let Some(refined) = refine_quad_side_offsets_from_gray(quad, gray, width, height)
+            && refined.corners != quad.corners
+        {
+            push_unique_quad_variant(dst, refined, width, height, max_variants);
+        }
+        if dst.items.len() >= max_variants {
+            break;
+        }
+        if matches!(
+            mode,
+            FailedQuadEdgeRefineMode::Local | FailedQuadEdgeRefineMode::Both
+        ) && let Some(refined) = refine_quad_corners_local_from_gray(quad, gray, width, height)
+            && refined.corners != quad.corners
+        {
+            push_unique_quad_variant(dst, refined, width, height, max_variants);
         }
     }
-
     dst.items.len().saturating_sub(start_len)
 }
 
@@ -2777,6 +2936,25 @@ fn prepare_trace_rois_from_current_components(
     );
     report.output_count != 0 && {
         filter_trace_rois_by_aspect(dst, roi_config.max_aspect_x100, frame_width, frame_height);
+        if trace_roi_contained_prune_enabled() && dst.len() > 1 {
+            let boxes = std::mem::take(dst);
+            let report = eidos_geometry::HalfOpenBoxContainedChildPruner::new(
+                eidos_geometry::HalfOpenBoxContainedChildPruneConfig {
+                    parent_max_frame_percent: trace_roi_contained_prune_parent_max_frame_percent(),
+                    child_intersection_percent:
+                        trace_roi_contained_prune_child_intersection_percent(),
+                },
+            )
+            .apply(
+                eidos_geometry::HalfOpenBoxContainedChildPruneArgs {
+                    boxes,
+                    width: frame_width,
+                    height: frame_height,
+                },
+                &mut scratch.half_open_box_contained_prune,
+            );
+            *dst = report.boxes;
+        }
         !dst.is_empty()
     }
 }
@@ -2997,6 +3175,7 @@ struct SupplementalVariantRunReport {
     build_variants: Duration,
     pregate_variants: Duration,
     decode_variants: Duration,
+    decode_stats: LiveDecodePassStats,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -3012,6 +3191,17 @@ struct FinalPostprocessTiming {
     corner_postprocess: Duration,
     geom_cleanup: Duration,
     source_quad_snap: Duration,
+    input_detection_count: usize,
+    after_outer_border_gate_count: usize,
+    after_fast_fp_gate_count: usize,
+    after_same_id_geom_alt_count: usize,
+    after_same_id_evidence_alt_count: usize,
+    after_cross_id_evidence_count: usize,
+    after_corrected_edge_filter_count: usize,
+    after_detection_dedup_count: usize,
+    after_source_quad_snap_count: usize,
+    after_corner_postprocess_count: usize,
+    after_geom_cleanup_count: usize,
 }
 
 struct SupplementalVariantRunArgs<'a> {
@@ -3033,8 +3223,13 @@ struct SupplementalVariantRunArgs<'a> {
     pregated_supplemental_variant_quads: &'a mut crate::ArucoQuads,
     decoder: &'a mut QuadDetectionDecoder,
     extra_decoder: &'a mut QuadDetectionDecoder,
+    extra_decode_quads: &'a mut crate::ArucoQuads,
+    primary_decode_keys: &'a mut Vec<u128>,
+    extra_decode_detections: &'a mut crate::ArucoDetections,
     extra_detections: &'a mut crate::ArucoDetections,
     dictionary_lookup: &'a crate::DictionaryLookupTable,
+    debug_decode_quads: bool,
+    debug_supplemental_decode_quads: &'a mut crate::ArucoQuads,
 }
 
 impl LiveFastedgeDetector {
@@ -3060,16 +3255,17 @@ impl LiveFastedgeDetector {
         let dictionary_lookup = dictionary.compact_lookup_table();
         let dictionary_key_bits16 = build_dictionary_key_bits16(&dictionary_lookup);
         let dictionary_min_hamming16 = build_dictionary_min_hamming16(&dictionary_lookup);
+        let primary_sample_mode = live_primary_sample_mode()?;
         let extra_sample_mode = live_extra_sample_mode()?;
         let decoder = QuadDetectionDecoder::new_with_config(
             dictionary,
             QuadDetectionDecoderConfig {
-                max_correction_bits: 0,
+                max_correction_bits: live_primary_decoder_max_correction_bits(),
                 sampler: BitGridSamplerConfig {
                     marker_size: dictionary.marker_size,
                     threshold: 128,
                     border_bits: 1,
-                    sample_mode: BitGridSampleMode::Mean3x3BestHamming,
+                    sample_mode: primary_sample_mode,
                 },
             },
         );
@@ -3133,6 +3329,15 @@ impl LiveFastedgeDetector {
             extra_detections: aruco_detections_with_capacity(64),
             selective_decode_detections: aruco_detections_with_capacity(64),
             base_extra_decode_quads: aruco_quads_with_capacity(192),
+            debug_base_decode_quads: aruco_quads_with_capacity(256),
+            debug_base_extra_decode_quads: aruco_quads_with_capacity(192),
+            debug_lattice_rescue_decode_quads: aruco_quads_with_capacity(96),
+            debug_primary_core_decode_quads: aruco_quads_with_capacity(256),
+            debug_failed_local_decode_quads: aruco_quads_with_capacity(128),
+            debug_failed_extra_perspective_decode_quads: aruco_quads_with_capacity(64),
+            debug_failed_fine_decode_quads: aruco_quads_with_capacity(96),
+            debug_supplemental_decode_quads: aruco_quads_with_capacity(192),
+            debug_pre_final_detections: aruco_detections_with_capacity(256),
             base_primary_decode_keys: Vec::with_capacity(192),
             detection_dedup_metas: Vec::with_capacity(128),
             same_id_evidence_kept_detections: Vec::with_capacity(96),
@@ -3401,9 +3606,56 @@ impl LiveFastedgeDetector {
             }
             let roi_quad_count_after_dedup = self.roi_quads.items.len();
 
+            let debug_decode_quads = live_debug_decode_quads_enabled();
+            capture_debug_decode_quads(
+                debug_decode_quads,
+                &self.roi_quads,
+                &mut self.debug_base_decode_quads,
+            );
+            capture_debug_decode_quads(
+                debug_decode_quads,
+                &crate::ArucoQuads::default(),
+                &mut self.debug_base_extra_decode_quads,
+            );
+            capture_debug_decode_quads(
+                debug_decode_quads,
+                &crate::ArucoQuads::default(),
+                &mut self.debug_lattice_rescue_decode_quads,
+            );
+            capture_debug_decode_quads(
+                debug_decode_quads,
+                &crate::ArucoQuads::default(),
+                &mut self.debug_primary_core_decode_quads,
+            );
+            capture_debug_decode_quads(
+                debug_decode_quads,
+                &crate::ArucoQuads::default(),
+                &mut self.debug_failed_local_decode_quads,
+            );
+            capture_debug_decode_quads(
+                debug_decode_quads,
+                &crate::ArucoQuads::default(),
+                &mut self.debug_failed_extra_perspective_decode_quads,
+            );
+            capture_debug_decode_quads(
+                debug_decode_quads,
+                &crate::ArucoQuads::default(),
+                &mut self.debug_failed_fine_decode_quads,
+            );
+            capture_debug_decode_quads(
+                debug_decode_quads,
+                &crate::ArucoQuads::default(),
+                &mut self.debug_supplemental_decode_quads,
+            );
+            capture_debug_decode_detections(
+                debug_decode_quads,
+                &crate::ArucoDetections::default(),
+                &mut self.debug_pre_final_detections,
+            );
+
             self.detections.items.clear();
             let decode_base_start = Instant::now();
-            decode_quads_into_union(
+            let decode_base_report = decode_quads_into_union(
                 &mut self.decoder,
                 if base_extra_decode_enabled {
                     Some(&mut self.extra_decoder)
@@ -3420,13 +3672,20 @@ impl LiveFastedgeDetector {
                 &self.dictionary_min_hamming16,
                 &mut self.detections,
             )?;
+            let decode_base_stats = LiveDecodePassStats::from_union_report(decode_base_report);
             let decode_base = decode_base_start.elapsed();
             let base_extra_decode_quad_count = self.base_extra_decode_quads.items.len();
+            capture_debug_decode_quads(
+                debug_decode_quads,
+                &self.base_extra_decode_quads,
+                &mut self.debug_base_extra_decode_quads,
+            );
 
             let mut build_primary_variants = Duration::ZERO;
             let filter_primary_variants = Duration::ZERO;
             let pregate_primary_variants = Duration::ZERO;
             let mut decode_primary_variants = Duration::ZERO;
+            let mut decode_primary_core_stats = LiveDecodePassStats::default();
             let mut primary_variant_quad_count = 0usize;
             let mut filtered_primary_variant_quad_count = 0usize;
             let mut pregated_primary_variant_quad_count = 0usize;
@@ -3487,13 +3746,21 @@ impl LiveFastedgeDetector {
                 pregated_primary_variant_quad_count = self.pregated_variant_quads.items.len();
 
                 let decode_primary_variants_start = Instant::now();
-                decode_quads_primary_into_union(
+                capture_debug_decode_quads(
+                    debug_decode_quads,
+                    &self.pregated_variant_quads,
+                    &mut self.debug_primary_core_decode_quads,
+                );
+                let decode_primary_report = decode_quads_primary_into_union(
                     &mut self.decoder,
                     if variant_extra_decode_enabled {
                         Some(&mut self.extra_decoder)
                     } else {
                         None
                     },
+                    &mut self.base_extra_decode_quads,
+                    &mut self.base_primary_decode_keys,
+                    &mut self.selective_decode_detections,
                     source_frame,
                     &self.pregated_variant_quads,
                     &mut self.extra_detections,
@@ -3504,11 +3771,18 @@ impl LiveFastedgeDetector {
                     16,
                     0,
                 )?;
+                decode_primary_core_stats =
+                    LiveDecodePassStats::from_union_report(decode_primary_report);
                 decode_primary_variants = decode_primary_variants_start.elapsed();
             } else {
                 self.pregated_variant_quads.items.clear();
             }
 
+            capture_debug_decode_detections(
+                debug_decode_quads,
+                &self.detections,
+                &mut self.debug_pre_final_detections,
+            );
             let final_postprocess = Self::run_final_postprocess(
                 source_frame,
                 live_config,
@@ -3544,6 +3818,11 @@ impl LiveFastedgeDetector {
                 append_hull_dp_quads: Duration::ZERO,
                 append_boundary_extrema_quads: Duration::ZERO,
                 trace_publish: Duration::ZERO,
+                trace_publish_select: Duration::ZERO,
+                trace_publish_row_emit: Duration::ZERO,
+                trace_publish_row_label: Duration::ZERO,
+                trace_publish_top: Duration::ZERO,
+                trace_publish_bottom: Duration::ZERO,
                 trace_join: Duration::ZERO,
                 trace_workspace_prepare: Duration::ZERO,
                 trace_relabel: Duration::ZERO,
@@ -3568,6 +3847,7 @@ impl LiveFastedgeDetector {
                 failed_extra_perspective_decode: Duration::ZERO,
                 failed_fine_filter_build: Duration::ZERO,
                 failed_fine_decode: Duration::ZERO,
+                lattice_rescue_decode: Duration::ZERO,
                 prepare_supplemental_source: Duration::ZERO,
                 pregate_supplemental_source: Duration::ZERO,
                 build_supplemental_variants: Duration::ZERO,
@@ -3584,6 +3864,29 @@ impl LiveFastedgeDetector {
                 final_corner_postprocess: final_postprocess.corner_postprocess,
                 final_geom_cleanup: final_postprocess.geom_cleanup,
                 final_source_quad_snap: final_postprocess.source_quad_snap,
+                final_input_detection_count: final_postprocess.input_detection_count,
+                final_after_outer_border_gate_count: final_postprocess
+                    .after_outer_border_gate_count,
+                final_after_fast_fp_gate_count: final_postprocess.after_fast_fp_gate_count,
+                final_after_same_id_geom_alt_count: final_postprocess.after_same_id_geom_alt_count,
+                final_after_same_id_evidence_alt_count: final_postprocess
+                    .after_same_id_evidence_alt_count,
+                final_after_cross_id_evidence_count: final_postprocess
+                    .after_cross_id_evidence_count,
+                final_after_corrected_edge_filter_count: final_postprocess
+                    .after_corrected_edge_filter_count,
+                final_after_detection_dedup_count: final_postprocess.after_detection_dedup_count,
+                final_after_source_quad_snap_count: final_postprocess.after_source_quad_snap_count,
+                final_after_corner_postprocess_count: final_postprocess
+                    .after_corner_postprocess_count,
+                final_after_geom_cleanup_count: final_postprocess.after_geom_cleanup_count,
+                decode_base_stats,
+                decode_primary_core_stats,
+                failed_local_decode_stats: LiveDecodePassStats::default(),
+                failed_extra_perspective_decode_stats: LiveDecodePassStats::default(),
+                failed_fine_decode_stats: LiveDecodePassStats::default(),
+                supplemental_decode_stats: LiveDecodePassStats::default(),
+                lattice_rescue_decode_stats: LiveDecodePassStats::default(),
                 trace_roi_count: output_trace_roi_count,
                 roi_quad_count_before_dedup,
                 roi_quad_count_after_dedup,
@@ -3608,6 +3911,8 @@ impl LiveFastedgeDetector {
                 trace_same_candidate_rows: 0,
                 trace_same_hit_rows: 0,
                 trace_same_hit_runs: 0,
+                trace_empty_active_band_skip_count: 0,
+                trace_empty_active_row_skip_count: 0,
                 trace_label_event_run_count: 0,
                 trace_label_event_union_count: 0,
                 trace_roi_scope_requested: 0,
@@ -3652,6 +3957,17 @@ impl LiveFastedgeDetector {
                 rois: self.output_rois.as_slice(),
                 quads: &self.roi_quads,
                 quad_sources: self.roi_quad_sources.as_slice(),
+                decode_debug_quads: LiveDecodeDebugQuads {
+                    base: &self.debug_base_decode_quads,
+                    base_extra: &self.debug_base_extra_decode_quads,
+                    lattice_rescue: &self.debug_lattice_rescue_decode_quads,
+                    primary_core: &self.debug_primary_core_decode_quads,
+                    failed_local: &self.debug_failed_local_decode_quads,
+                    failed_extra_perspective: &self.debug_failed_extra_perspective_decode_quads,
+                    failed_fine: &self.debug_failed_fine_decode_quads,
+                    supplemental: &self.debug_supplemental_decode_quads,
+                    pre_final_detections: &self.debug_pre_final_detections,
+                },
                 detections: &self.detections,
                 cc_runs: self.scratch.cc_runs.as_slice(),
                 components: LiveFastedgeComponents {
@@ -3727,6 +4043,11 @@ impl LiveFastedgeDetector {
             self.scratch.trace_candidate_roots.clear();
             self.scratch.trace_fused_runs.clear();
             self.scratch.trace_profile_publish_us = 0.0;
+            self.scratch.trace_profile_publish_select_us = 0.0;
+            self.scratch.trace_profile_publish_row_emit_us = 0.0;
+            self.scratch.trace_profile_publish_row_label_us = 0.0;
+            self.scratch.trace_profile_publish_top_us = 0.0;
+            self.scratch.trace_profile_publish_bottom_us = 0.0;
             self.scratch.trace_profile_join_us = 0.0;
             self.scratch.trace_profile_workspace_prepare_us = 0.0;
             self.scratch.trace_profile_relabel_us = 0.0;
@@ -3763,6 +4084,21 @@ impl LiveFastedgeDetector {
         let emit_trace_cc_runs = emit_trace_cc_runs_start.elapsed();
         let trace_publish =
             std::time::Duration::from_secs_f64(self.scratch.trace_profile_publish_us / 1_000_000.0);
+        let trace_publish_select = std::time::Duration::from_secs_f64(
+            self.scratch.trace_profile_publish_select_us / 1_000_000.0,
+        );
+        let trace_publish_row_emit = std::time::Duration::from_secs_f64(
+            self.scratch.trace_profile_publish_row_emit_us / 1_000_000.0,
+        );
+        let trace_publish_row_label = std::time::Duration::from_secs_f64(
+            self.scratch.trace_profile_publish_row_label_us / 1_000_000.0,
+        );
+        let trace_publish_top = std::time::Duration::from_secs_f64(
+            self.scratch.trace_profile_publish_top_us / 1_000_000.0,
+        );
+        let trace_publish_bottom = std::time::Duration::from_secs_f64(
+            self.scratch.trace_profile_publish_bottom_us / 1_000_000.0,
+        );
         let trace_join =
             std::time::Duration::from_secs_f64(self.scratch.trace_profile_join_us / 1_000_000.0);
         let trace_workspace_prepare = std::time::Duration::from_secs_f64(
@@ -4340,6 +4676,7 @@ impl LiveFastedgeDetector {
                 &self.dictionary_min_hamming16,
             ) > 0
         {
+            roi_quads_deduped = false;
             classify_live_quad_sources(
                 &self.roi_quads,
                 &self.variant_source_quads,
@@ -4355,6 +4692,7 @@ impl LiveFastedgeDetector {
                 adjacent_quad_merge_max_added(),
             ) > 0
         {
+            roi_quads_deduped = false;
             classify_live_quad_sources(
                 &self.roi_quads,
                 &self.variant_source_quads,
@@ -4384,6 +4722,12 @@ impl LiveFastedgeDetector {
         if !live_config.skip_quad_dedup && !roi_quads_deduped {
             dedup_roi_quads_before_decode(&mut self.roi_quads);
             roi_quads_deduped = true;
+            classify_live_quad_sources(
+                &self.roi_quads,
+                &self.variant_source_quads,
+                variant_source_hull_len,
+                &mut self.roi_quad_sources,
+            );
         }
         let quad_dedup = quad_dedup_start.elapsed();
         let roi_quad_count_after_dedup = self.roi_quads.items.len();
@@ -4441,8 +4785,25 @@ impl LiveFastedgeDetector {
             self.variant_quads.items.clear();
         }
 
+        let debug_decode_quads = live_debug_decode_quads_enabled();
+        capture_debug_decode_quads(
+            debug_decode_quads,
+            &self.roi_quads,
+            &mut self.debug_base_decode_quads,
+        );
+        self.debug_base_extra_decode_quads.items.clear();
+        self.debug_lattice_rescue_decode_quads.items.clear();
+        self.debug_primary_core_decode_quads.items.clear();
+        self.debug_failed_local_decode_quads.items.clear();
+        self.debug_failed_extra_perspective_decode_quads
+            .items
+            .clear();
+        self.debug_failed_fine_decode_quads.items.clear();
+        self.debug_supplemental_decode_quads.items.clear();
+        self.debug_pre_final_detections.items.clear();
+
         let decode_base_start = Instant::now();
-        decode_quads_into_union(
+        let decode_base_report = decode_quads_into_union(
             &mut self.decoder,
             if base_extra_decode_enabled {
                 Some(&mut self.extra_decoder)
@@ -4459,9 +4820,17 @@ impl LiveFastedgeDetector {
             &self.dictionary_min_hamming16,
             &mut self.detections,
         )?;
+        let decode_base_stats = LiveDecodePassStats::from_union_report(decode_base_report);
         let decode_base = decode_base_start.elapsed();
         let base_extra_decode_quad_count = self.base_extra_decode_quads.items.len();
+        capture_debug_decode_quads(
+            debug_decode_quads,
+            &self.base_extra_decode_quads,
+            &mut self.debug_base_extra_decode_quads,
+        );
 
+        let mut lattice_rescue_decode_stats = LiveDecodePassStats::default();
+        let mut lattice_rescue_decode = Duration::ZERO;
         if live_config.disable_compact_trace && live_config.lattice_rescue {
             self.supplemental_variant_source_quads.items.clear();
             append_lattice_extrapolated_detection_quads(
@@ -4484,13 +4853,22 @@ impl LiveFastedgeDetector {
                 &mut self.filtered_variant_quads,
                 &mut self.variant_skip_centers,
             );
-            decode_quads_primary_into_union(
+            let lattice_rescue_decode_start = Instant::now();
+            capture_debug_decode_quads(
+                debug_decode_quads,
+                &self.filtered_variant_quads,
+                &mut self.debug_lattice_rescue_decode_quads,
+            );
+            let lattice_rescue_report = decode_quads_primary_into_union(
                 &mut self.decoder,
                 if live_config.lattice_rescue_extra_decoder {
                     Some(&mut self.extra_decoder)
                 } else {
                     None
                 },
+                &mut self.base_extra_decode_quads,
+                &mut self.base_primary_decode_keys,
+                &mut self.selective_decode_detections,
                 source_frame,
                 &self.filtered_variant_quads,
                 &mut self.extra_detections,
@@ -4501,6 +4879,9 @@ impl LiveFastedgeDetector {
                 live_config.lattice_rescue_grid_border,
                 live_config.lattice_rescue_outer_delta,
             )?;
+            lattice_rescue_decode_stats =
+                LiveDecodePassStats::from_union_report(lattice_rescue_report);
+            lattice_rescue_decode = lattice_rescue_decode_start.elapsed();
         }
 
         let mut filter_primary_variants = std::time::Duration::ZERO;
@@ -4607,6 +4988,10 @@ impl LiveFastedgeDetector {
         let mut failed_extra_perspective_decode = Duration::ZERO;
         let mut failed_fine_filter_build = Duration::ZERO;
         let mut failed_fine_decode = Duration::ZERO;
+        let mut decode_primary_core_stats = LiveDecodePassStats::default();
+        let mut failed_local_decode_stats = LiveDecodePassStats::default();
+        let mut failed_extra_perspective_decode_stats = LiveDecodePassStats::default();
+        let mut failed_fine_decode_stats = LiveDecodePassStats::default();
         let mut failed_local_source_quad_count = 0usize;
         let mut failed_local_variant_quad_count = 0usize;
         let mut failed_extra_perspective_quad_count = 0usize;
@@ -4619,13 +5004,21 @@ impl LiveFastedgeDetector {
         if primary_variants_enabled {
             let start = Instant::now();
             let before = self.detections.items.len();
-            decode_quads_primary_into_union(
+            capture_debug_decode_quads(
+                debug_decode_quads,
+                &self.pregated_variant_quads,
+                &mut self.debug_primary_core_decode_quads,
+            );
+            let decode_primary_report = decode_quads_primary_into_union(
                 &mut self.decoder,
                 if variant_extra_decode_enabled {
                     Some(&mut self.extra_decoder)
                 } else {
                     None
                 },
+                &mut self.base_extra_decode_quads,
+                &mut self.base_primary_decode_keys,
+                &mut self.selective_decode_detections,
                 source_frame,
                 &self.pregated_variant_quads,
                 &mut self.extra_detections,
@@ -4636,6 +5029,8 @@ impl LiveFastedgeDetector {
                 16,
                 0,
             )?;
+            decode_primary_core_stats =
+                LiveDecodePassStats::from_union_report(decode_primary_report);
             primary_core_added_detection_count = self.detections.items.len().saturating_sub(before);
             decode_primary_core = start.elapsed();
         }
@@ -4649,70 +5044,373 @@ impl LiveFastedgeDetector {
                 &mut self.variant_skip_centers,
             );
             failed_local_source_quad_count = self.filtered_variant_quads.items.len();
-            self.pregated_variant_quads.items.clear();
-            append_failed_quad_local_search_variants(
-                &self.filtered_variant_quads,
-                self.width,
-                self.height,
-                failed_quad_local_search_max_variants(),
-                &mut self.pregated_variant_quads,
-            );
-            failed_local_variant_quad_count = self.pregated_variant_quads.items.len();
             failed_local_filter_build = start.elapsed();
-            if !self.pregated_variant_quads.items.is_empty() {
+            if failed_quad_local_sequential_enabled() {
+                self.variant_quads.items.clear();
+                self.variant_quads
+                    .items
+                    .extend(self.filtered_variant_quads.items.iter().copied());
+                let max_variants = failed_quad_local_search_max_variants();
+                let edge_refine_enabled = failed_quad_edge_refine_enabled();
+                let edge_refine_after_transforms =
+                    failed_quad_edge_refine_after_transforms_enabled();
+                if edge_refine_enabled
+                    && !edge_refine_after_transforms
+                    && !self.variant_quads.items.is_empty()
+                {
+                    let start = Instant::now();
+                    self.pregated_variant_quads.items.clear();
+                    append_failed_quad_edge_refined_variants(
+                        &self.variant_quads,
+                        self.frame.gray.as_ref(),
+                        self.width,
+                        self.height,
+                        max_variants,
+                        &mut self.pregated_variant_quads,
+                    );
+                    failed_local_variant_quad_count = failed_local_variant_quad_count
+                        .saturating_add(self.pregated_variant_quads.items.len());
+                    failed_local_filter_build += start.elapsed();
+                    if !self.pregated_variant_quads.items.is_empty() {
+                        if debug_decode_quads {
+                            self.debug_failed_local_decode_quads
+                                .items
+                                .extend(self.pregated_variant_quads.items.iter().copied());
+                        }
+                        let start = Instant::now();
+                        let before = self.detections.items.len();
+                        let failed_local_report = decode_quads_primary_into_union(
+                            &mut self.decoder,
+                            if variant_extra_decode_enabled {
+                                Some(&mut self.extra_decoder)
+                            } else {
+                                None
+                            },
+                            &mut self.base_extra_decode_quads,
+                            &mut self.base_primary_decode_keys,
+                            &mut self.selective_decode_detections,
+                            source_frame,
+                            &self.pregated_variant_quads,
+                            &mut self.extra_detections,
+                            &mut self.detections,
+                            failed_quad_local_min_support(),
+                            &self.dictionary_lookup,
+                            failed_quad_local_search_grid_total(),
+                            failed_quad_local_search_grid_border(),
+                            failed_quad_local_outer_delta(),
+                        )?;
+                        failed_local_decode_stats.add_assign(
+                            LiveDecodePassStats::from_union_report(failed_local_report),
+                        );
+                        let added = self.detections.items.len().saturating_sub(before);
+                        failed_local_added_detection_count =
+                            failed_local_added_detection_count.saturating_add(added);
+                        failed_local_decode += start.elapsed();
+                        if added > 0 {
+                            let start = Instant::now();
+                            filter_variant_quads_not_near_detections_with_scratch(
+                                &self.variant_quads,
+                                &self.detections,
+                                primary_skip_center_px,
+                                &mut self.filtered_variant_quads,
+                                &mut self.variant_skip_centers,
+                            );
+                            std::mem::swap(
+                                &mut self.variant_quads,
+                                &mut self.filtered_variant_quads,
+                            );
+                            failed_local_filter_build += start.elapsed();
+                        }
+                    }
+                }
+                let mut stop_failed_local = false;
+                macro_rules! run_failed_local_transform {
+                    ($scale_x100:expr, $dx:expr, $dy:expr) => {{
+                        if !stop_failed_local
+                            && failed_local_variant_quad_count < max_variants
+                            && !self.variant_quads.items.is_empty()
+                        {
+                            let start = Instant::now();
+                            self.pregated_variant_quads.items.clear();
+                            append_failed_quad_local_transform_variants(
+                                &self.variant_quads,
+                                self.width,
+                                self.height,
+                                $scale_x100,
+                                $dx,
+                                $dy,
+                                max_variants.saturating_sub(failed_local_variant_quad_count),
+                                &mut self.pregated_variant_quads,
+                            );
+                            if failed_quad_local_pregate_enabled()
+                                && !self.pregated_variant_quads.items.is_empty()
+                            {
+                                filter_predecode_quads_by_grid_pregate(
+                                    source_frame,
+                                    &self.pregated_variant_quads,
+                                    failed_quad_local_pregate_min_delta(),
+                                    failed_quad_local_pregate_min_range(),
+                                    failed_quad_local_pregate_point_exact(),
+                                    failed_quad_local_pregate_point_max_hamming(),
+                                    &self.dictionary_key_bits16,
+                                    &self.dictionary_min_hamming16,
+                                    &mut self.filtered_variant_quads,
+                                )?;
+                                std::mem::swap(
+                                    &mut self.pregated_variant_quads,
+                                    &mut self.filtered_variant_quads,
+                                );
+                            }
+                            failed_local_variant_quad_count = failed_local_variant_quad_count
+                                .saturating_add(self.pregated_variant_quads.items.len());
+                            failed_local_filter_build += start.elapsed();
+                            if !self.pregated_variant_quads.items.is_empty() {
+                                if debug_decode_quads {
+                                    self.debug_failed_local_decode_quads
+                                        .items
+                                        .extend(self.pregated_variant_quads.items.iter().copied());
+                                }
+                                let start = Instant::now();
+                                let before = self.detections.items.len();
+                                let failed_local_report = decode_quads_primary_into_union(
+                                    &mut self.decoder,
+                                    if variant_extra_decode_enabled {
+                                        Some(&mut self.extra_decoder)
+                                    } else {
+                                        None
+                                    },
+                                    &mut self.base_extra_decode_quads,
+                                    &mut self.base_primary_decode_keys,
+                                    &mut self.selective_decode_detections,
+                                    source_frame,
+                                    &self.pregated_variant_quads,
+                                    &mut self.extra_detections,
+                                    &mut self.detections,
+                                    failed_quad_local_min_support(),
+                                    &self.dictionary_lookup,
+                                    failed_quad_local_search_grid_total(),
+                                    failed_quad_local_search_grid_border(),
+                                    failed_quad_local_outer_delta(),
+                                )?;
+                                failed_local_decode_stats.add_assign(
+                                    LiveDecodePassStats::from_union_report(failed_local_report),
+                                );
+                                let added = self.detections.items.len().saturating_sub(before);
+                                failed_local_added_detection_count =
+                                    failed_local_added_detection_count.saturating_add(added);
+                                failed_local_decode += start.elapsed();
+                                if added > 0 {
+                                    let start = Instant::now();
+                                    filter_variant_quads_not_near_detections_with_scratch(
+                                        &self.variant_quads,
+                                        &self.detections,
+                                        primary_skip_center_px,
+                                        &mut self.filtered_variant_quads,
+                                        &mut self.variant_skip_centers,
+                                    );
+                                    std::mem::swap(
+                                        &mut self.variant_quads,
+                                        &mut self.filtered_variant_quads,
+                                    );
+                                    failed_local_filter_build += start.elapsed();
+                                }
+                            }
+                            stop_failed_local = failed_local_variant_quad_count >= max_variants
+                                || self.variant_quads.items.is_empty();
+                        }
+                    }};
+                }
+                if failed_quad_local_transforms_enabled() {
+                    for &(scale_x100, dx, dy) in failed_quad_local_selected_profile_transforms() {
+                        run_failed_local_transform!(scale_x100, dx, dy);
+                    }
+                }
+                if edge_refine_enabled
+                    && edge_refine_after_transforms
+                    && !self.variant_quads.items.is_empty()
+                {
+                    let start = Instant::now();
+                    self.pregated_variant_quads.items.clear();
+                    append_failed_quad_edge_refined_variants(
+                        &self.variant_quads,
+                        self.frame.gray.as_ref(),
+                        self.width,
+                        self.height,
+                        self.variant_quads.items.len(),
+                        &mut self.pregated_variant_quads,
+                    );
+                    failed_local_variant_quad_count = failed_local_variant_quad_count
+                        .saturating_add(self.pregated_variant_quads.items.len());
+                    failed_local_filter_build += start.elapsed();
+                    if !self.pregated_variant_quads.items.is_empty() {
+                        if debug_decode_quads {
+                            self.debug_failed_local_decode_quads
+                                .items
+                                .extend(self.pregated_variant_quads.items.iter().copied());
+                        }
+                        let start = Instant::now();
+                        let before = self.detections.items.len();
+                        let failed_local_report = decode_quads_primary_into_union(
+                            &mut self.decoder,
+                            if variant_extra_decode_enabled {
+                                Some(&mut self.extra_decoder)
+                            } else {
+                                None
+                            },
+                            &mut self.base_extra_decode_quads,
+                            &mut self.base_primary_decode_keys,
+                            &mut self.selective_decode_detections,
+                            source_frame,
+                            &self.pregated_variant_quads,
+                            &mut self.extra_detections,
+                            &mut self.detections,
+                            failed_quad_local_min_support(),
+                            &self.dictionary_lookup,
+                            failed_quad_local_search_grid_total(),
+                            failed_quad_local_search_grid_border(),
+                            failed_quad_local_outer_delta(),
+                        )?;
+                        failed_local_decode_stats.add_assign(
+                            LiveDecodePassStats::from_union_report(failed_local_report),
+                        );
+                        failed_local_added_detection_count = failed_local_added_detection_count
+                            .saturating_add(self.detections.items.len().saturating_sub(before));
+                        failed_local_decode += start.elapsed();
+                    }
+                }
+            } else {
                 let start = Instant::now();
-                let before = self.detections.items.len();
-                decode_quads_primary_into_union(
-                    &mut self.decoder,
-                    if variant_extra_decode_enabled {
-                        Some(&mut self.extra_decoder)
-                    } else {
-                        None
-                    },
-                    source_frame,
-                    &self.pregated_variant_quads,
-                    &mut self.extra_detections,
-                    &mut self.detections,
-                    1,
-                    &self.dictionary_lookup,
-                    failed_quad_local_search_grid_total(),
-                    failed_quad_local_search_grid_border(),
-                    0,
-                )?;
-                failed_local_added_detection_count =
-                    self.detections.items.len().saturating_sub(before);
-                failed_local_decode = start.elapsed();
+                self.pregated_variant_quads.items.clear();
+                append_failed_quad_local_search_variants(
+                    &self.filtered_variant_quads,
+                    self.width,
+                    self.height,
+                    failed_quad_local_search_max_variants(),
+                    &mut self.pregated_variant_quads,
+                );
+                failed_local_variant_quad_count = self.pregated_variant_quads.items.len();
+                if failed_quad_local_pregate_enabled()
+                    && !self.pregated_variant_quads.items.is_empty()
+                {
+                    filter_predecode_quads_by_grid_pregate(
+                        source_frame,
+                        &self.pregated_variant_quads,
+                        failed_quad_local_pregate_min_delta(),
+                        failed_quad_local_pregate_min_range(),
+                        failed_quad_local_pregate_point_exact(),
+                        failed_quad_local_pregate_point_max_hamming(),
+                        &self.dictionary_key_bits16,
+                        &self.dictionary_min_hamming16,
+                        &mut self.variant_quads,
+                    )?;
+                    std::mem::swap(&mut self.pregated_variant_quads, &mut self.variant_quads);
+                    failed_local_variant_quad_count = self.pregated_variant_quads.items.len();
+                }
+                failed_local_filter_build += start.elapsed();
+                if !self.pregated_variant_quads.items.is_empty() {
+                    let start = Instant::now();
+                    let before = self.detections.items.len();
+                    capture_debug_decode_quads(
+                        debug_decode_quads,
+                        &self.pregated_variant_quads,
+                        &mut self.debug_failed_local_decode_quads,
+                    );
+                    let failed_local_report = decode_quads_primary_into_union(
+                        &mut self.decoder,
+                        if variant_extra_decode_enabled {
+                            Some(&mut self.extra_decoder)
+                        } else {
+                            None
+                        },
+                        &mut self.base_extra_decode_quads,
+                        &mut self.base_primary_decode_keys,
+                        &mut self.selective_decode_detections,
+                        source_frame,
+                        &self.pregated_variant_quads,
+                        &mut self.extra_detections,
+                        &mut self.detections,
+                        failed_quad_local_min_support(),
+                        &self.dictionary_lookup,
+                        failed_quad_local_search_grid_total(),
+                        failed_quad_local_search_grid_border(),
+                        failed_quad_local_outer_delta(),
+                    )?;
+                    failed_local_decode_stats =
+                        LiveDecodePassStats::from_union_report(failed_local_report);
+                    failed_local_added_detection_count =
+                        self.detections.items.len().saturating_sub(before);
+                    failed_local_decode = start.elapsed();
+                }
             }
-            let start = Instant::now();
-            self.variant_quads.items.clear();
-            append_failed_quad_extra_perspective_probe_variants(
-                &self.filtered_variant_quads,
-                self.width,
-                self.height,
-                failed_quad_extra_perspective_max_variants(),
-                &mut self.variant_quads,
-            );
-            failed_extra_perspective_quad_count = self.variant_quads.items.len();
-            failed_extra_perspective_build = start.elapsed();
-            if !self.variant_quads.items.is_empty() {
+            let failed_extra_max_variants = failed_quad_extra_perspective_max_variants();
+            if failed_extra_max_variants > 0 {
                 let start = Instant::now();
-                let before = self.detections.items.len();
-                decode_quads_primary_into_union(
-                    &mut self.decoder,
-                    Some(&mut self.extra_decoder),
-                    source_frame,
-                    &self.variant_quads,
-                    &mut self.extra_detections,
-                    &mut self.detections,
-                    1,
-                    &self.dictionary_lookup,
-                    failed_quad_local_search_grid_total(),
-                    failed_quad_local_search_grid_border(),
-                    0,
-                )?;
-                failed_extra_perspective_added_detection_count =
-                    self.detections.items.len().saturating_sub(before);
-                failed_extra_perspective_decode = start.elapsed();
+                if failed_local_added_detection_count > 0
+                    && failed_quad_extra_refilter_after_local_enabled()
+                {
+                    filter_variant_quads_not_near_detections_with_scratch(
+                        &self.roi_quads,
+                        &self.detections,
+                        primary_skip_center_px,
+                        &mut self.filtered_variant_quads,
+                        &mut self.variant_skip_centers,
+                    );
+                }
+                self.variant_quads.items.clear();
+                append_failed_quad_extra_perspective_probe_variants(
+                    &self.filtered_variant_quads,
+                    self.width,
+                    self.height,
+                    failed_extra_max_variants,
+                    &mut self.variant_quads,
+                );
+                failed_extra_perspective_quad_count = self.variant_quads.items.len();
+                if failed_quad_extra_pregate_enabled() && !self.variant_quads.items.is_empty() {
+                    filter_predecode_quads_by_grid_pregate(
+                        source_frame,
+                        &self.variant_quads,
+                        failed_quad_local_pregate_min_delta(),
+                        failed_quad_local_pregate_min_range(),
+                        failed_quad_local_pregate_point_exact(),
+                        failed_quad_local_pregate_point_max_hamming(),
+                        &self.dictionary_key_bits16,
+                        &self.dictionary_min_hamming16,
+                        &mut self.pregated_variant_quads,
+                    )?;
+                    std::mem::swap(&mut self.variant_quads, &mut self.pregated_variant_quads);
+                    failed_extra_perspective_quad_count = self.variant_quads.items.len();
+                }
+                failed_extra_perspective_build = start.elapsed();
+                if !self.variant_quads.items.is_empty() {
+                    let start = Instant::now();
+                    let before = self.detections.items.len();
+                    capture_debug_decode_quads(
+                        debug_decode_quads,
+                        &self.variant_quads,
+                        &mut self.debug_failed_extra_perspective_decode_quads,
+                    );
+                    let failed_extra_report = decode_quads_primary_into_union(
+                        &mut self.decoder,
+                        Some(&mut self.extra_decoder),
+                        &mut self.base_extra_decode_quads,
+                        &mut self.base_primary_decode_keys,
+                        &mut self.selective_decode_detections,
+                        source_frame,
+                        &self.variant_quads,
+                        &mut self.extra_detections,
+                        &mut self.detections,
+                        1,
+                        &self.dictionary_lookup,
+                        failed_quad_local_search_grid_total(),
+                        failed_quad_local_search_grid_border(),
+                        0,
+                    )?;
+                    failed_extra_perspective_decode_stats =
+                        LiveDecodePassStats::from_union_report(failed_extra_report);
+                    failed_extra_perspective_added_detection_count =
+                        self.detections.items.len().saturating_sub(before);
+                    failed_extra_perspective_decode = start.elapsed();
+                }
             }
         }
         if failed_quad_fine_search_enabled() {
@@ -4743,13 +5441,21 @@ impl LiveFastedgeDetector {
             if !self.pregated_variant_quads.items.is_empty() {
                 let start = Instant::now();
                 let before = self.detections.items.len();
-                decode_quads_primary_into_union(
+                capture_debug_decode_quads(
+                    debug_decode_quads,
+                    &self.pregated_variant_quads,
+                    &mut self.debug_failed_fine_decode_quads,
+                );
+                let failed_fine_report = decode_quads_primary_into_union(
                     &mut self.decoder,
                     if variant_extra_decode_enabled {
                         Some(&mut self.extra_decoder)
                     } else {
                         None
                     },
+                    &mut self.base_extra_decode_quads,
+                    &mut self.base_primary_decode_keys,
+                    &mut self.selective_decode_detections,
                     source_frame,
                     &self.pregated_variant_quads,
                     &mut self.extra_detections,
@@ -4760,6 +5466,8 @@ impl LiveFastedgeDetector {
                     failed_quad_local_search_grid_border(),
                     0,
                 )?;
+                failed_fine_decode_stats =
+                    LiveDecodePassStats::from_union_report(failed_fine_report);
                 failed_fine_added_detection_count =
                     self.detections.items.len().saturating_sub(before);
                 failed_fine_decode = start.elapsed();
@@ -4786,8 +5494,13 @@ impl LiveFastedgeDetector {
             pregated_supplemental_variant_quads: &mut self.pregated_supplemental_variant_quads,
             decoder: &mut self.decoder,
             extra_decoder: &mut self.extra_decoder,
+            extra_decode_quads: &mut self.base_extra_decode_quads,
+            primary_decode_keys: &mut self.base_primary_decode_keys,
+            extra_decode_detections: &mut self.selective_decode_detections,
             extra_detections: &mut self.extra_detections,
             dictionary_lookup: &self.dictionary_lookup,
+            debug_decode_quads,
+            debug_supplemental_decode_quads: &mut self.debug_supplemental_decode_quads,
         })?;
         let supplemental_source_quad_count = supplemental_variants.source_quad_count;
         let pregated_supplemental_source_quad_count =
@@ -4801,7 +5514,13 @@ impl LiveFastedgeDetector {
         let build_supplemental_variants = supplemental_variants.build_variants;
         let pregate_supplemental_variants = supplemental_variants.pregate_variants;
         let decode_supplemental_variants = supplemental_variants.decode_variants;
+        let supplemental_decode_stats = supplemental_variants.decode_stats;
 
+        capture_debug_decode_detections(
+            debug_decode_quads,
+            &self.detections,
+            &mut self.debug_pre_final_detections,
+        );
         let final_postprocess = Self::run_final_postprocess(
             source_frame,
             live_config,
@@ -4837,6 +5556,11 @@ impl LiveFastedgeDetector {
             append_hull_dp_quads,
             append_boundary_extrema_quads,
             trace_publish,
+            trace_publish_select,
+            trace_publish_row_emit,
+            trace_publish_row_label,
+            trace_publish_top,
+            trace_publish_bottom,
             trace_join,
             trace_workspace_prepare,
             trace_relabel,
@@ -4861,6 +5585,7 @@ impl LiveFastedgeDetector {
             failed_extra_perspective_decode,
             failed_fine_filter_build,
             failed_fine_decode,
+            lattice_rescue_decode,
             prepare_supplemental_source,
             pregate_supplemental_source,
             build_supplemental_variants,
@@ -4877,6 +5602,26 @@ impl LiveFastedgeDetector {
             final_corner_postprocess: final_postprocess.corner_postprocess,
             final_geom_cleanup: final_postprocess.geom_cleanup,
             final_source_quad_snap: final_postprocess.source_quad_snap,
+            final_input_detection_count: final_postprocess.input_detection_count,
+            final_after_outer_border_gate_count: final_postprocess.after_outer_border_gate_count,
+            final_after_fast_fp_gate_count: final_postprocess.after_fast_fp_gate_count,
+            final_after_same_id_geom_alt_count: final_postprocess.after_same_id_geom_alt_count,
+            final_after_same_id_evidence_alt_count: final_postprocess
+                .after_same_id_evidence_alt_count,
+            final_after_cross_id_evidence_count: final_postprocess.after_cross_id_evidence_count,
+            final_after_corrected_edge_filter_count: final_postprocess
+                .after_corrected_edge_filter_count,
+            final_after_detection_dedup_count: final_postprocess.after_detection_dedup_count,
+            final_after_source_quad_snap_count: final_postprocess.after_source_quad_snap_count,
+            final_after_corner_postprocess_count: final_postprocess.after_corner_postprocess_count,
+            final_after_geom_cleanup_count: final_postprocess.after_geom_cleanup_count,
+            decode_base_stats,
+            decode_primary_core_stats,
+            failed_local_decode_stats,
+            failed_extra_perspective_decode_stats,
+            failed_fine_decode_stats,
+            supplemental_decode_stats,
+            lattice_rescue_decode_stats,
             trace_roi_count,
             roi_quad_count_before_dedup,
             roi_quad_count_after_dedup,
@@ -4901,6 +5646,8 @@ impl LiveFastedgeDetector {
             trace_same_candidate_rows: self.scratch.trace_same_candidate_rows,
             trace_same_hit_rows: self.scratch.trace_same_hit_rows,
             trace_same_hit_runs: self.scratch.trace_same_hit_runs,
+            trace_empty_active_band_skip_count: self.scratch.trace_empty_active_band_skip_count,
+            trace_empty_active_row_skip_count: self.scratch.trace_empty_active_row_skip_count,
             trace_label_event_run_count: self.scratch.trace_label_event_run_count,
             trace_label_event_union_count: self.scratch.trace_label_event_union_count,
             trace_roi_scope_requested: self.scratch.trace_roi_scope_requested,
@@ -4936,6 +5683,17 @@ impl LiveFastedgeDetector {
             rois: self.output_rois.as_slice(),
             quads: &self.roi_quads,
             quad_sources: self.roi_quad_sources.as_slice(),
+            decode_debug_quads: LiveDecodeDebugQuads {
+                base: &self.debug_base_decode_quads,
+                base_extra: &self.debug_base_extra_decode_quads,
+                lattice_rescue: &self.debug_lattice_rescue_decode_quads,
+                primary_core: &self.debug_primary_core_decode_quads,
+                failed_local: &self.debug_failed_local_decode_quads,
+                failed_extra_perspective: &self.debug_failed_extra_perspective_decode_quads,
+                failed_fine: &self.debug_failed_fine_decode_quads,
+                supplemental: &self.debug_supplemental_decode_quads,
+                pre_final_detections: &self.debug_pre_final_detections,
+            },
             detections: &self.detections,
             cc_runs: self.scratch.cc_runs.as_slice(),
             components: LiveFastedgeComponents {
@@ -5084,13 +5842,21 @@ impl LiveFastedgeDetector {
             report.decode_quad_count = supplemental_decode_quads.items.len();
 
             let decode_supplemental_variants_start = Instant::now();
-            decode_quads_primary_into_union(
+            capture_debug_decode_quads(
+                args.debug_decode_quads,
+                supplemental_decode_quads,
+                args.debug_supplemental_decode_quads,
+            );
+            let supplemental_decode_report = decode_quads_primary_into_union(
                 args.decoder,
                 if live_config.variant_extra_decode_enabled {
                     Some(args.extra_decoder)
                 } else {
                     None
                 },
+                args.extra_decode_quads,
+                args.primary_decode_keys,
+                args.extra_decode_detections,
                 source_frame,
                 supplemental_decode_quads,
                 args.extra_detections,
@@ -5101,6 +5867,8 @@ impl LiveFastedgeDetector {
                 18,
                 20,
             )?;
+            report.decode_stats =
+                LiveDecodePassStats::from_union_report(supplemental_decode_report);
             report.decode_variants = decode_supplemental_variants_start.elapsed();
         } else {
             args.supplemental_variant_source_quads.items.clear();
@@ -5130,6 +5898,7 @@ impl LiveFastedgeDetector {
     ) -> Result<FinalPostprocessTiming, Box<dyn std::error::Error>> {
         let final_postprocess_start = Instant::now();
         let mut timing = FinalPostprocessTiming::default();
+        timing.input_detection_count = detections.items.len();
         if !live_config.skip_outer_border_gate {
             let start = Instant::now();
             let interior_margin = if live_config.cache_decode_post_env {
@@ -5140,6 +5909,7 @@ impl LiveFastedgeDetector {
             filter_detections_by_outer_border_gate(source_frame, detections, 8, interior_margin)?;
             timing.outer_border_gate = start.elapsed();
         }
+        timing.after_outer_border_gate_count = detections.items.len();
         if !live_config.skip_fast_fp_gate {
             let start = Instant::now();
             if live_config.cache_decode_post_env {
@@ -5160,6 +5930,7 @@ impl LiveFastedgeDetector {
             }
             timing.fast_fp_gate = start.elapsed();
         }
+        timing.after_fast_fp_gate_count = detections.items.len();
         if live_config.cache_decode_post_env {
             let start = Instant::now();
             replace_detections_with_same_id_geometry_alternates(
@@ -5167,6 +5938,7 @@ impl LiveFastedgeDetector {
                 &live_config.same_id_geom_alt,
             );
             timing.same_id_geom_alt = start.elapsed();
+            timing.after_same_id_geom_alt_count = detections.items.len();
             let start = Instant::now();
             replace_detections_with_same_id_evidence_alternates(
                 source_frame,
@@ -5177,12 +5949,14 @@ impl LiveFastedgeDetector {
                 same_id_evidence_kept_scores,
             )?;
             timing.same_id_evidence_alt = start.elapsed();
+            timing.after_same_id_evidence_alt_count = detections.items.len();
         } else {
             let same_id_geom_alt = same_id_geometry_alternate_config();
             let same_id_evidence_alt = same_id_evidence_alternate_config();
             let start = Instant::now();
             replace_detections_with_same_id_geometry_alternates(detections, &same_id_geom_alt);
             timing.same_id_geom_alt = start.elapsed();
+            timing.after_same_id_geom_alt_count = detections.items.len();
             let start = Instant::now();
             replace_detections_with_same_id_evidence_alternates(
                 source_frame,
@@ -5193,6 +5967,20 @@ impl LiveFastedgeDetector {
                 same_id_evidence_kept_scores,
             )?;
             timing.same_id_evidence_alt = start.elapsed();
+            timing.after_same_id_evidence_alt_count = detections.items.len();
+        }
+        let early_corner_postprocess =
+            early_corner_postprocess_before_dedup_enabled() && !live_config.skip_corner_postprocess;
+        if early_corner_postprocess {
+            let start = Instant::now();
+            postprocess_detection_corners_if_enabled(
+                source_frame,
+                detections,
+                width,
+                height,
+                &live_config.corner_postprocess,
+            )?;
+            timing.corner_postprocess += start.elapsed();
         }
         let start = Instant::now();
         dedup_cross_id_overlaps_by_grid_evidence(
@@ -5204,9 +5992,11 @@ impl LiveFastedgeDetector {
             detection_dedup_metas,
         )?;
         timing.cross_id_evidence = start.elapsed();
+        timing.after_cross_id_evidence_count = detections.items.len();
         let start = Instant::now();
         filter_corrected_detections_touching_frame(detections, source_frame);
         timing.corrected_edge_filter = start.elapsed();
+        timing.after_corrected_edge_filter_count = detections.items.len();
         if !live_config.skip_detection_dedup {
             let start = Instant::now();
             if live_config.fast_detection_dedup {
@@ -5220,10 +6010,12 @@ impl LiveFastedgeDetector {
             }
             timing.detection_dedup = start.elapsed();
         }
+        timing.after_detection_dedup_count = detections.items.len();
         let start = Instant::now();
         snap_detections_to_source_quads_if_enabled(detections, source_quads);
         timing.source_quad_snap = start.elapsed();
-        if !live_config.skip_corner_postprocess {
+        timing.after_source_quad_snap_count = detections.items.len();
+        if !live_config.skip_corner_postprocess && !early_corner_postprocess {
             let start = Instant::now();
             postprocess_detection_corners_if_enabled(
                 source_frame,
@@ -5234,6 +6026,7 @@ impl LiveFastedgeDetector {
             )?;
             timing.corner_postprocess = start.elapsed();
         }
+        timing.after_corner_postprocess_count = detections.items.len();
         if !live_config.skip_final_geom_cleanup {
             let start = Instant::now();
             cleanup_final_detection_geometry_after_corner_refine_with_config_and_scratch(
@@ -5245,6 +6038,7 @@ impl LiveFastedgeDetector {
             );
             timing.geom_cleanup = start.elapsed();
         }
+        timing.after_geom_cleanup_count = detections.items.len();
         timing.total = final_postprocess_start.elapsed();
         Ok(timing)
     }

@@ -23,6 +23,17 @@ use eidos_mask::{BinaryRun, CompactRunImage, ComponentRunRecord, ConnectedCompon
 
 use crate::roi_frontend_env::{Frame, RoiBox, Scratch};
 
+static LIVE_DEBUG_DECODE_QUADS_ENABLED: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+pub fn set_live_debug_decode_quads_enabled(enabled: bool) {
+    LIVE_DEBUG_DECODE_QUADS_ENABLED.store(enabled, std::sync::atomic::Ordering::Relaxed);
+}
+
+pub(crate) fn live_debug_decode_quads_override_enabled() -> bool {
+    LIVE_DEBUG_DECODE_QUADS_ENABLED.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 pub(crate) fn frame_roi_from_box(roi: RoiBox) -> FrameRoi {
     FrameRoi {
         x: roi.x0 as u32,
@@ -35,6 +46,138 @@ pub(crate) fn frame_roi_from_box(roi: RoiBox) -> FrameRoi {
 pub(crate) fn aruco_quads_with_capacity(capacity: usize) -> ArucoQuads {
     ArucoQuads {
         items: Vec::with_capacity(capacity),
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+pub struct LiveDecodePassStats {
+    pub primary_input_count: usize,
+    pub primary_decoded_count: usize,
+    pub primary_rejected_count: usize,
+    pub primary_sampler_out_of_bounds_count: usize,
+    pub primary_correction_reject_count: usize,
+    pub primary_empty_dictionary_reject_count: usize,
+    pub primary_wrong_size_reject_count: usize,
+    pub extra_input_count: usize,
+    pub extra_decoded_count: usize,
+    pub extra_rejected_count: usize,
+    pub extra_sampler_out_of_bounds_count: usize,
+    pub extra_correction_reject_count: usize,
+    pub extra_empty_dictionary_reject_count: usize,
+    pub extra_wrong_size_reject_count: usize,
+    pub extra_pregate_rejected_count: usize,
+}
+
+impl LiveDecodePassStats {
+    pub fn add_assign(&mut self, other: Self) {
+        self.primary_input_count = self
+            .primary_input_count
+            .saturating_add(other.primary_input_count);
+        self.primary_decoded_count = self
+            .primary_decoded_count
+            .saturating_add(other.primary_decoded_count);
+        self.primary_rejected_count = self
+            .primary_rejected_count
+            .saturating_add(other.primary_rejected_count);
+        self.primary_sampler_out_of_bounds_count = self
+            .primary_sampler_out_of_bounds_count
+            .saturating_add(other.primary_sampler_out_of_bounds_count);
+        self.primary_correction_reject_count = self
+            .primary_correction_reject_count
+            .saturating_add(other.primary_correction_reject_count);
+        self.primary_empty_dictionary_reject_count = self
+            .primary_empty_dictionary_reject_count
+            .saturating_add(other.primary_empty_dictionary_reject_count);
+        self.primary_wrong_size_reject_count = self
+            .primary_wrong_size_reject_count
+            .saturating_add(other.primary_wrong_size_reject_count);
+        self.extra_input_count = self
+            .extra_input_count
+            .saturating_add(other.extra_input_count);
+        self.extra_decoded_count = self
+            .extra_decoded_count
+            .saturating_add(other.extra_decoded_count);
+        self.extra_rejected_count = self
+            .extra_rejected_count
+            .saturating_add(other.extra_rejected_count);
+        self.extra_sampler_out_of_bounds_count = self
+            .extra_sampler_out_of_bounds_count
+            .saturating_add(other.extra_sampler_out_of_bounds_count);
+        self.extra_correction_reject_count = self
+            .extra_correction_reject_count
+            .saturating_add(other.extra_correction_reject_count);
+        self.extra_empty_dictionary_reject_count = self
+            .extra_empty_dictionary_reject_count
+            .saturating_add(other.extra_empty_dictionary_reject_count);
+        self.extra_wrong_size_reject_count = self
+            .extra_wrong_size_reject_count
+            .saturating_add(other.extra_wrong_size_reject_count);
+        self.extra_pregate_rejected_count = self
+            .extra_pregate_rejected_count
+            .saturating_add(other.extra_pregate_rejected_count);
+    }
+
+    pub fn input_count(self) -> usize {
+        self.primary_input_count
+            .saturating_add(self.extra_input_count)
+    }
+
+    pub fn decoded_count(self) -> usize {
+        self.primary_decoded_count
+            .saturating_add(self.extra_decoded_count)
+    }
+
+    pub fn rejected_count(self) -> usize {
+        self.primary_rejected_count
+            .saturating_add(self.extra_rejected_count)
+    }
+
+    pub fn sampler_out_of_bounds_count(self) -> usize {
+        self.primary_sampler_out_of_bounds_count
+            .saturating_add(self.extra_sampler_out_of_bounds_count)
+    }
+
+    pub fn correction_reject_count(self) -> usize {
+        self.primary_correction_reject_count
+            .saturating_add(self.extra_correction_reject_count)
+    }
+
+    pub fn empty_dictionary_reject_count(self) -> usize {
+        self.primary_empty_dictionary_reject_count
+            .saturating_add(self.extra_empty_dictionary_reject_count)
+    }
+
+    pub fn wrong_size_reject_count(self) -> usize {
+        self.primary_wrong_size_reject_count
+            .saturating_add(self.extra_wrong_size_reject_count)
+    }
+
+    pub fn estimated_payload_sample_count(self) -> usize {
+        self.input_count().saturating_mul(16)
+    }
+
+    pub fn estimated_mean3x3_luma_load_count(self) -> usize {
+        self.estimated_payload_sample_count().saturating_mul(9)
+    }
+
+    pub(crate) fn from_union_report(report: crate::detection_runtime::DecodeUnionReport) -> Self {
+        Self {
+            primary_input_count: report.primary.input_count,
+            primary_decoded_count: report.primary.decoded_count,
+            primary_rejected_count: report.primary.rejected_count,
+            primary_sampler_out_of_bounds_count: report.primary.sampler_out_of_bounds_count,
+            primary_correction_reject_count: report.primary.correction_reject_count,
+            primary_empty_dictionary_reject_count: report.primary.empty_dictionary_reject_count,
+            primary_wrong_size_reject_count: report.primary.wrong_size_reject_count,
+            extra_input_count: report.extra.input_count,
+            extra_decoded_count: report.extra.decoded_count,
+            extra_rejected_count: report.extra.rejected_count,
+            extra_sampler_out_of_bounds_count: report.extra.sampler_out_of_bounds_count,
+            extra_correction_reject_count: report.extra.correction_reject_count,
+            extra_empty_dictionary_reject_count: report.extra.empty_dictionary_reject_count,
+            extra_wrong_size_reject_count: report.extra.wrong_size_reject_count,
+            extra_pregate_rejected_count: report.extra_pregate_rejected_count,
+        }
     }
 }
 
@@ -341,6 +484,11 @@ pub struct LiveFastedgeTiming {
     pub append_hull_dp_quads: std::time::Duration,
     pub append_boundary_extrema_quads: std::time::Duration,
     pub trace_publish: std::time::Duration,
+    pub trace_publish_select: std::time::Duration,
+    pub trace_publish_row_emit: std::time::Duration,
+    pub trace_publish_row_label: std::time::Duration,
+    pub trace_publish_top: std::time::Duration,
+    pub trace_publish_bottom: std::time::Duration,
     pub trace_join: std::time::Duration,
     pub trace_workspace_prepare: std::time::Duration,
     pub trace_relabel: std::time::Duration,
@@ -365,6 +513,7 @@ pub struct LiveFastedgeTiming {
     pub failed_extra_perspective_decode: std::time::Duration,
     pub failed_fine_filter_build: std::time::Duration,
     pub failed_fine_decode: std::time::Duration,
+    pub lattice_rescue_decode: std::time::Duration,
     pub prepare_supplemental_source: std::time::Duration,
     pub pregate_supplemental_source: std::time::Duration,
     pub build_supplemental_variants: std::time::Duration,
@@ -381,6 +530,24 @@ pub struct LiveFastedgeTiming {
     pub final_corner_postprocess: std::time::Duration,
     pub final_geom_cleanup: std::time::Duration,
     pub final_source_quad_snap: std::time::Duration,
+    pub final_input_detection_count: usize,
+    pub final_after_outer_border_gate_count: usize,
+    pub final_after_fast_fp_gate_count: usize,
+    pub final_after_same_id_geom_alt_count: usize,
+    pub final_after_same_id_evidence_alt_count: usize,
+    pub final_after_cross_id_evidence_count: usize,
+    pub final_after_corrected_edge_filter_count: usize,
+    pub final_after_detection_dedup_count: usize,
+    pub final_after_source_quad_snap_count: usize,
+    pub final_after_corner_postprocess_count: usize,
+    pub final_after_geom_cleanup_count: usize,
+    pub decode_base_stats: LiveDecodePassStats,
+    pub decode_primary_core_stats: LiveDecodePassStats,
+    pub failed_local_decode_stats: LiveDecodePassStats,
+    pub failed_extra_perspective_decode_stats: LiveDecodePassStats,
+    pub failed_fine_decode_stats: LiveDecodePassStats,
+    pub supplemental_decode_stats: LiveDecodePassStats,
+    pub lattice_rescue_decode_stats: LiveDecodePassStats,
     pub trace_roi_count: usize,
     pub roi_quad_count_before_dedup: usize,
     pub roi_quad_count_after_dedup: usize,
@@ -404,6 +571,8 @@ pub struct LiveFastedgeTiming {
     pub trace_same_candidate_rows: usize,
     pub trace_same_hit_rows: usize,
     pub trace_same_hit_runs: usize,
+    pub trace_empty_active_band_skip_count: usize,
+    pub trace_empty_active_row_skip_count: usize,
     pub trace_label_event_run_count: usize,
     pub trace_label_event_union_count: usize,
     pub trace_roi_scope_requested: usize,
@@ -440,10 +609,23 @@ pub struct LiveFastedgeOutput<'a> {
     pub rois: &'a [FrameRoi],
     pub quads: &'a ArucoQuads,
     pub quad_sources: &'a [u8],
+    pub decode_debug_quads: LiveDecodeDebugQuads<'a>,
     pub detections: &'a ArucoDetections,
     pub cc_runs: &'a [ComponentRunRecord],
     pub components: LiveFastedgeComponents<'a>,
     pub timing: LiveFastedgeTiming,
+}
+
+pub struct LiveDecodeDebugQuads<'a> {
+    pub base: &'a ArucoQuads,
+    pub base_extra: &'a ArucoQuads,
+    pub lattice_rescue: &'a ArucoQuads,
+    pub primary_core: &'a ArucoQuads,
+    pub failed_local: &'a ArucoQuads,
+    pub failed_extra_perspective: &'a ArucoQuads,
+    pub failed_fine: &'a ArucoQuads,
+    pub supplemental: &'a ArucoQuads,
+    pub pre_final_detections: &'a ArucoDetections,
 }
 
 pub struct LiveFastedgeComponents<'a> {
@@ -576,6 +758,15 @@ pub struct LiveFastedgeDetector {
     pub(crate) extra_detections: ArucoDetections,
     pub(crate) selective_decode_detections: ArucoDetections,
     pub(crate) base_extra_decode_quads: ArucoQuads,
+    pub(crate) debug_base_decode_quads: ArucoQuads,
+    pub(crate) debug_base_extra_decode_quads: ArucoQuads,
+    pub(crate) debug_lattice_rescue_decode_quads: ArucoQuads,
+    pub(crate) debug_primary_core_decode_quads: ArucoQuads,
+    pub(crate) debug_failed_local_decode_quads: ArucoQuads,
+    pub(crate) debug_failed_extra_perspective_decode_quads: ArucoQuads,
+    pub(crate) debug_failed_fine_decode_quads: ArucoQuads,
+    pub(crate) debug_supplemental_decode_quads: ArucoQuads,
+    pub(crate) debug_pre_final_detections: ArucoDetections,
     pub(crate) base_primary_decode_keys: Vec<u128>,
     pub(crate) detection_dedup_metas: Vec<DetectionDedupMeta>,
     pub(crate) same_id_evidence_kept_detections: Vec<ArucoDetection2d>,

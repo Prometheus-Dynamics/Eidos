@@ -97,6 +97,66 @@ pub fn predecode_quad_grid_pregate_passes(
             ))
 }
 
+pub fn predecode_quad_point_pregate_passes(
+    data: &[u8],
+    width: usize,
+    height: usize,
+    quad: ArucoQuad,
+    point_exact: bool,
+    point_max_hamming: i16,
+    dictionary_key_bits16: &[u64; 1024],
+    dictionary_min_hamming16: &[u8; 65536],
+) -> bool {
+    const GRID: usize = 6;
+    const PAYLOAD: usize = 16;
+    if width == 0 || height == 0 || data.len() < width.saturating_mul(height) {
+        return false;
+    }
+    let max_x = width.saturating_sub(1) as i32;
+    let max_y = height.saturating_sub(1) as i32;
+    let p00 = quad.corners[0];
+    let p10 = quad.corners[1];
+    let p11 = quad.corners[2];
+    let p01 = quad.corners[3];
+    let p00x = p00.x as f32;
+    let p00y = p00.y as f32;
+    let p10x = p10.x as f32;
+    let p10y = p10.y as f32;
+    let p11x = p11.x as f32;
+    let p11y = p11.y as f32;
+    let p01x = p01.x as f32;
+    let p01y = p01.y as f32;
+    let inv_grid = 1.0f32 / GRID as f32;
+    let mut payload = [0u8; PAYLOAD];
+    let mut payload_count = 0usize;
+
+    for gy in 1..GRID - 1 {
+        let v = (gy as f32 + 0.5) * inv_grid;
+        let left_x = p00x + (p01x - p00x) * v;
+        let left_y = p00y + (p01y - p00y) * v;
+        let right_x = p10x + (p11x - p10x) * v;
+        let right_y = p10y + (p11y - p10y) * v;
+        let step_x = (right_x - left_x) * inv_grid;
+        let step_y = (right_y - left_y) * inv_grid;
+        for gx in 1..GRID - 1 {
+            let sx = left_x + step_x * (gx as f32 + 0.5);
+            let sy = left_y + step_y * (gx as f32 + 0.5);
+            let x = (sx.round() as i32).clamp(0, max_x) as usize;
+            let y = (sy.round() as i32).clamp(0, max_y) as usize;
+            payload[payload_count] = data[y * width + x];
+            payload_count += 1;
+        }
+    }
+
+    point_pregate_payload_matches_apriltag16h5(
+        &payload[..payload_count],
+        point_exact,
+        point_max_hamming,
+        dictionary_key_bits16,
+        dictionary_min_hamming16,
+    )
+}
+
 pub fn predecode_grid_pregate_enabled(min_delta: i16, min_range: i16) -> bool {
     min_delta > 0 || min_range > 0
 }

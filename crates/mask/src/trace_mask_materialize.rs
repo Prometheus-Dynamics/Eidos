@@ -533,6 +533,7 @@ pub struct TraceCachedGridMaskCountRunEmitCleanArgs<'a, Run> {
     pub shifted_backgrounds: &'a [u32],
     pub shifted_ranges: &'a [u8],
     pub shifted_mins: &'a [u8],
+    pub active_cells: Option<&'a [u8]>,
     pub runs: &'a mut Vec<Run>,
     pub row_offsets: &'a mut Vec<usize>,
     pub cache_ready: &'a mut bool,
@@ -778,6 +779,7 @@ impl TraceCachedGridMaskCountRunEmitCleaner {
                 TraceDualGridCachedThresholdRunPublishCleanArgs {
                     gray: args.gray,
                     mask: Some(args.mask.as_mut_slice()),
+                    active_cells: None,
                     width: args.width,
                     height: args.height,
                     tile_backgrounds: args.tile_backgrounds,
@@ -786,6 +788,8 @@ impl TraceCachedGridMaskCountRunEmitCleaner {
                     shifted_backgrounds: args.shifted_backgrounds,
                     shifted_ranges: args.shifted_ranges,
                     shifted_mins: args.shifted_mins,
+                    cell_mins: None,
+                    cell_maxs: None,
                     runs: args.runs,
                     row_offsets: args.row_offsets,
                     cache_ready: None,
@@ -864,6 +868,7 @@ impl TraceCachedGridMaskCountRunEmitCleaner {
 
 pub struct TraceCachedGridRunPublishCleanArgs<'a, Run> {
     pub gray: &'a [u8],
+    pub active_cells: Option<&'a [u8]>,
     pub width: usize,
     pub height: usize,
     pub tile_backgrounds: &'a [u32],
@@ -872,6 +877,8 @@ pub struct TraceCachedGridRunPublishCleanArgs<'a, Run> {
     pub shifted_backgrounds: &'a [u32],
     pub shifted_ranges: &'a [u8],
     pub shifted_mins: &'a [u8],
+    pub cell_mins: Option<&'a [u8]>,
+    pub cell_maxs: Option<&'a [u8]>,
     pub runs: &'a mut Vec<Run>,
     pub row_offsets: &'a mut Vec<usize>,
     pub cache_ready: &'a mut bool,
@@ -955,6 +962,7 @@ impl TraceCachedGridRunPublishCleaner {
             TraceDualGridCachedThresholdRunPublishCleanArgs {
                 gray: args.gray,
                 mask: None,
+                active_cells: args.active_cells,
                 width: args.width,
                 height: args.height,
                 tile_backgrounds: args.tile_backgrounds,
@@ -963,6 +971,8 @@ impl TraceCachedGridRunPublishCleaner {
                 shifted_backgrounds: args.shifted_backgrounds,
                 shifted_ranges: args.shifted_ranges,
                 shifted_mins: args.shifted_mins,
+                cell_mins: args.cell_mins,
+                cell_maxs: args.cell_maxs,
                 runs: args.runs,
                 row_offsets: args.row_offsets,
                 cache_ready: Some(args.cache_ready),
@@ -1435,6 +1445,7 @@ mod tests {
                 shifted_backgrounds: &[20, 20, 20],
                 shifted_ranges: &[2, 2, 2],
                 shifted_mins: &[0, 0, 0],
+                active_cells: None,
                 runs: &mut runs,
                 row_offsets: &mut row_offsets,
                 cache_ready: &mut cache_ready,
@@ -1505,6 +1516,7 @@ mod tests {
         .publish(
             TraceCachedGridRunPublishCleanArgs {
                 gray: &gray,
+                active_cells: None,
                 width: 8,
                 height: 2,
                 tile_backgrounds: &[20, 20],
@@ -1513,6 +1525,8 @@ mod tests {
                 shifted_backgrounds: &[20, 20, 20],
                 shifted_ranges: &[2, 2, 2],
                 shifted_mins: &[0, 0, 0],
+                cell_mins: None,
+                cell_maxs: None,
                 runs: &mut runs,
                 row_offsets: &mut row_offsets,
                 cache_ready: &mut cache_ready,

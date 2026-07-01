@@ -158,7 +158,7 @@ impl TraceDirectMaskRunTuning {
 
 pub type TraceDirectMaskRunCleanTuning = TraceDirectMaskRunTuning;
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct LabeledRowrunRangeReport {
     pub mask_pixels: usize,
     pub pre_filter_run_count: usize,
@@ -168,6 +168,11 @@ pub struct LabeledRowrunRangeReport {
     pub same_candidate_rows: usize,
     pub same_hit_rows: usize,
     pub same_hit_runs: usize,
+    pub empty_active_band_skip_count: usize,
+    pub empty_active_row_skip_count: usize,
+    pub select_us: f64,
+    pub row_emit_us: f64,
+    pub row_label_us: f64,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -195,6 +200,17 @@ pub struct TraceLabeledRowrunRangeScratch {
 
 #[derive(Default)]
 pub struct TraceLabeledRowrunRangeEmitter;
+
+fn two_range_stage_wall_us(top: f64, bottom: f64) -> f64 {
+    #[cfg(feature = "rayon")]
+    {
+        top.max(bottom)
+    }
+    #[cfg(not(feature = "rayon"))]
+    {
+        top + bottom
+    }
+}
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct LabeledRowrunBand {
@@ -623,7 +639,7 @@ pub struct TraceLabeledRowrunTwoRangePublishArgs<'a> {
 
 pub type TraceLabeledRowrunTwoRangePublishCleanArgs<'a> = TraceLabeledRowrunTwoRangePublishArgs<'a>;
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct TraceLabeledRowrunTwoRangePublishReport {
     pub top_mask_pixels: usize,
     pub bottom_mask_pixels: usize,
@@ -636,6 +652,13 @@ pub struct TraceLabeledRowrunTwoRangePublishReport {
     pub same_candidate_rows: usize,
     pub same_hit_rows: usize,
     pub same_hit_runs: usize,
+    pub empty_active_band_skip_count: usize,
+    pub empty_active_row_skip_count: usize,
+    pub select_us: f64,
+    pub row_emit_us: f64,
+    pub row_label_us: f64,
+    pub top_publish_us: f64,
+    pub bottom_publish_us: f64,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -817,6 +840,24 @@ impl LabeledRowrunRangeEmitter {
     ) -> EidosResult<LabeledRowrunRangeReport> {
         let width = args.width;
         let height = args.height;
+        if config.specialize_defaults
+            && (args.cell_keep.is_none() || config.lean_cell_keep)
+            && config.threshold == 6
+            && config.min_range == 11
+            && !config.build_bounds
+            && config.lean_default
+            && (config.run_merge_gap == 1 || (!config.build_bounds && config.lean_default))
+            && (config.min_dark_pixels == 0 || (!config.build_bounds && config.lean_default))
+            && (config.min_mixed_cell_range == 10 || (!config.build_bounds && config.lean_default))
+            && !config.count_pixels
+            && config.reuse_prev_labels
+            && config.reuse_raw_prev_labels
+        {
+            args.prev_runs.clear();
+            args.curr_runs.clear();
+            return self.emit_lean_default(args, config, scratch);
+        }
+
         args.runs.clear();
         args.parent.clear();
         if config.build_bounds {
@@ -845,9 +886,6 @@ impl LabeledRowrunRangeEmitter {
             && config.reuse_prev_labels
             && config.reuse_raw_prev_labels
         {
-            if !config.build_bounds && config.lean_default && !config.direct_profile {
-                return self.emit_lean_default(args, config, scratch);
-            }
             if config.build_bounds {
                 DualGridEntryThresholdWindowLabeler::new(
                     crate::DualGridEntryThresholdWindowLabelConfig {
@@ -1048,13 +1086,9 @@ impl LabeledRowrunRangeEmitter {
             && config.min_range == 11
             && !config.build_bounds
             && config.lean_default
-            && !config.direct_profile
-            && (config.run_merge_gap == 1
-                || (!config.build_bounds && config.lean_default && !config.direct_profile))
-            && (config.min_dark_pixels == 0
-                || (!config.build_bounds && config.lean_default && !config.direct_profile))
-            && (config.min_mixed_cell_range == 10
-                || (!config.build_bounds && config.lean_default && !config.direct_profile))
+            && (config.run_merge_gap == 1 || (!config.build_bounds && config.lean_default))
+            && (config.min_dark_pixels == 0 || (!config.build_bounds && config.lean_default))
+            && (config.min_mixed_cell_range == 10 || (!config.build_bounds && config.lean_default))
             && !config.count_pixels
             && config.reuse_prev_labels
             && config.reuse_raw_prev_labels;
@@ -1197,6 +1231,11 @@ impl LabeledRowrunRangeEmitter {
             same_candidate_rows: report.same_candidate_rows,
             same_hit_rows: report.same_hit_rows,
             same_hit_runs: report.same_hit_runs,
+            empty_active_band_skip_count: report.empty_active_band_skip_count,
+            empty_active_row_skip_count: report.empty_active_row_skip_count,
+            select_us: report.select_us,
+            row_emit_us: report.row_emit_us,
+            row_label_us: report.row_label_us,
         })
     }
 }
@@ -1227,9 +1266,18 @@ impl TraceLabeledRowrunRangeEmitter {
 
 fn fastedge_direct_online_label_config() -> ComponentRunOnlineLabelConfig {
     ComponentRunOnlineLabelConfig {
+        merge_gap: env_usize_local("FASTEDGE_DIRECT_LABEL_MERGE_GAP", 0).min(u32::MAX as usize)
+            as u32,
         reuse_identical_previous_row: env_bool_local("FASTEDGE_DIRECT_REUSE_IDENTICAL_ROWS"),
         ..ComponentRunOnlineLabelConfig::default()
     }
+}
+
+fn env_usize_local(name: &str, default: usize) -> usize {
+    std::env::var(name)
+        .ok()
+        .and_then(|value| value.parse::<usize>().ok())
+        .unwrap_or(default)
 }
 
 fn env_bool_local(name: &str) -> bool {
@@ -1237,6 +1285,10 @@ fn env_bool_local(name: &str) -> bool {
         let value = value.to_string_lossy();
         value == "1" || value.eq_ignore_ascii_case("true") || value.eq_ignore_ascii_case("yes")
     })
+}
+
+fn two_range_publish_profile_enabled() -> bool {
+    env_bool_local("FASTEDGE_DIRECT_PROFILE") || env_bool_local("FASTEDGE_DIRECT_ROW_STAGE_PROFILE")
 }
 
 impl TraceLabeledRowrunBandEmitter {
@@ -1294,8 +1346,14 @@ impl TraceLabeledRowrunTwoRangePublisher {
         args: TraceLabeledRowrunTwoRangePublishArgs<'_>,
         scratch: &mut TraceLabeledRowrunTwoRangePublishScratch,
     ) -> EidosResult<TraceLabeledRowrunTwoRangePublishReport> {
+        let profile_ranges = two_range_publish_profile_enabled();
         let mut emit_top = |scratch: &mut TraceLabeledRowrunRangeScratch| {
-            TraceLabeledRowrunRangeEmitter
+            let start = if profile_ranges {
+                Some(std::time::Instant::now())
+            } else {
+                None
+            };
+            let result = TraceLabeledRowrunRangeEmitter
                 .emit(
                     TraceLabeledRowrunRangeArgs {
                         gray: args.gray,
@@ -1327,10 +1385,23 @@ impl TraceLabeledRowrunTwoRangePublisher {
                     args.config,
                     scratch,
                 )
-                .map(|report| report)
+                .map(|report| report);
+            result.map(|report| {
+                (
+                    report,
+                    start
+                        .map(|start| start.elapsed().as_secs_f64() * 1_000_000.0)
+                        .unwrap_or(0.0),
+                )
+            })
         };
         let mut emit_bottom = |scratch: &mut TraceLabeledRowrunRangeScratch| {
-            TraceLabeledRowrunRangeEmitter
+            let start = if profile_ranges {
+                Some(std::time::Instant::now())
+            } else {
+                None
+            };
+            let result = TraceLabeledRowrunRangeEmitter
                 .emit(
                     TraceLabeledRowrunRangeArgs {
                         gray: args.gray,
@@ -1362,7 +1433,15 @@ impl TraceLabeledRowrunTwoRangePublisher {
                     args.config,
                     scratch,
                 )
-                .map(|report| report)
+                .map(|report| report);
+            result.map(|report| {
+                (
+                    report,
+                    start
+                        .map(|start| start.elapsed().as_secs_f64() * 1_000_000.0)
+                        .unwrap_or(0.0),
+                )
+            })
         };
 
         #[cfg(feature = "rayon")]
@@ -1375,8 +1454,8 @@ impl TraceLabeledRowrunTwoRangePublisher {
         let (top_report, bottom_report) =
             (emit_top(&mut scratch.top), emit_bottom(&mut scratch.bottom));
 
-        let top_report = top_report?;
-        let bottom_report = bottom_report?;
+        let (top_report, top_publish_us) = top_report?;
+        let (bottom_report, bottom_publish_us) = bottom_report?;
         Ok(TraceLabeledRowrunTwoRangePublishReport {
             top_mask_pixels: top_report.mask_pixels,
             bottom_mask_pixels: bottom_report.mask_pixels,
@@ -1399,6 +1478,20 @@ impl TraceLabeledRowrunTwoRangePublisher {
             same_hit_runs: top_report
                 .same_hit_runs
                 .saturating_add(bottom_report.same_hit_runs),
+            empty_active_band_skip_count: top_report
+                .empty_active_band_skip_count
+                .saturating_add(bottom_report.empty_active_band_skip_count),
+            empty_active_row_skip_count: top_report
+                .empty_active_row_skip_count
+                .saturating_add(bottom_report.empty_active_row_skip_count),
+            select_us: two_range_stage_wall_us(top_report.select_us, bottom_report.select_us),
+            row_emit_us: two_range_stage_wall_us(top_report.row_emit_us, bottom_report.row_emit_us),
+            row_label_us: two_range_stage_wall_us(
+                top_report.row_label_us,
+                bottom_report.row_label_us,
+            ),
+            top_publish_us,
+            bottom_publish_us,
         })
     }
 
@@ -1415,6 +1508,7 @@ impl TraceLabeledRowrunTwoRangePublisher {
             return self.publish(args, scratch);
         }
 
+        let top_start = std::time::Instant::now();
         let top_report = LabeledRowrunRangeEmitter.emit_with_events_enabled(
             TraceLabeledRowrunRangeArgs {
                 gray: args.gray,
@@ -1447,6 +1541,8 @@ impl TraceLabeledRowrunTwoRangePublisher {
             &mut scratch.top.range,
             sink,
         )?;
+        let top_publish_us = top_start.elapsed().as_secs_f64() * 1_000_000.0;
+        let bottom_start = std::time::Instant::now();
         let bottom_report = LabeledRowrunRangeEmitter.emit_with_events_enabled(
             TraceLabeledRowrunRangeArgs {
                 gray: args.gray,
@@ -1479,6 +1575,7 @@ impl TraceLabeledRowrunTwoRangePublisher {
             &mut scratch.bottom.range,
             sink,
         )?;
+        let bottom_publish_us = bottom_start.elapsed().as_secs_f64() * 1_000_000.0;
 
         Ok(TraceLabeledRowrunTwoRangePublishReport {
             top_mask_pixels: top_report.mask_pixels,
@@ -1502,6 +1599,20 @@ impl TraceLabeledRowrunTwoRangePublisher {
             same_hit_runs: top_report
                 .same_hit_runs
                 .saturating_add(bottom_report.same_hit_runs),
+            empty_active_band_skip_count: top_report
+                .empty_active_band_skip_count
+                .saturating_add(bottom_report.empty_active_band_skip_count),
+            empty_active_row_skip_count: top_report
+                .empty_active_row_skip_count
+                .saturating_add(bottom_report.empty_active_row_skip_count),
+            select_us: two_range_stage_wall_us(top_report.select_us, bottom_report.select_us),
+            row_emit_us: two_range_stage_wall_us(top_report.row_emit_us, bottom_report.row_emit_us),
+            row_label_us: two_range_stage_wall_us(
+                top_report.row_label_us,
+                bottom_report.row_label_us,
+            ),
+            top_publish_us,
+            bottom_publish_us,
         })
     }
 }
@@ -1556,12 +1667,14 @@ impl TraceLabeledRowrunTwoRangeJoiner {
 
         args.top_runs.reserve(args.bottom_runs.len());
         args.top_runs.append(args.bottom_runs);
-        args.top_row_offsets.resize(args.height + 1, 0);
-        for (index, offset) in args.bottom_row_offsets.iter().copied().enumerate() {
-            if args.split_y + index < args.top_row_offsets.len() {
-                args.top_row_offsets[args.split_y + index] = top_run_len + offset;
-            }
-        }
+        append_joined_bottom_row_offsets(
+            args.top_row_offsets,
+            args.split_y,
+            args.height,
+            top_run_len,
+            bottom_run_count,
+            args.bottom_row_offsets,
+        );
 
         args.top_parent.reserve(args.bottom_parent.len());
         for parent in args.bottom_parent.iter().copied() {
@@ -1658,12 +1771,14 @@ impl TraceLabeledRowrunTwoRangeJoiner {
 
         args.top_runs.reserve(args.bottom_runs.len());
         args.top_runs.append(args.bottom_runs);
-        args.top_row_offsets.resize(args.height + 1, 0);
-        for (index, offset) in args.bottom_row_offsets.iter().copied().enumerate() {
-            if args.split_y + index < args.top_row_offsets.len() {
-                args.top_row_offsets[args.split_y + index] = top_run_len + offset;
-            }
-        }
+        append_joined_bottom_row_offsets(
+            args.top_row_offsets,
+            args.split_y,
+            args.height,
+            top_run_len,
+            bottom_run_count,
+            args.bottom_row_offsets,
+        );
 
         args.top_parent.reserve(args.bottom_parent.len());
         for parent in args.bottom_parent.iter().copied() {
@@ -1735,6 +1850,31 @@ impl TraceLabeledRowrunTwoRangeJoiner {
             boundary_union_count: boundary_report.union_count,
             compressed_label_count,
         })
+    }
+}
+
+fn append_joined_bottom_row_offsets(
+    top_row_offsets: &mut Vec<usize>,
+    split_y: usize,
+    height: usize,
+    top_run_len: usize,
+    bottom_run_count: usize,
+    bottom_row_offsets: &[usize],
+) {
+    let target_len = height.saturating_add(1);
+    let split_len = split_y.saturating_add(1).min(target_len);
+    top_row_offsets.resize(split_len, top_run_len);
+    if let Some(split_offset) = top_row_offsets.last_mut() {
+        *split_offset = top_run_len;
+    }
+
+    let remaining = target_len.saturating_sub(top_row_offsets.len());
+    top_row_offsets.reserve(remaining);
+    for offset in bottom_row_offsets.iter().copied().skip(1).take(remaining) {
+        top_row_offsets.push(top_run_len.saturating_add(offset));
+    }
+    if top_row_offsets.len() < target_len {
+        top_row_offsets.resize(target_len, top_run_len.saturating_add(bottom_run_count));
     }
 }
 
@@ -2642,6 +2782,11 @@ mod tests {
                 same_candidate_rows: 0,
                 same_hit_rows: 0,
                 same_hit_runs: 0,
+                empty_active_band_skip_count: 0,
+                empty_active_row_skip_count: 0,
+                select_us: 0.0,
+                row_emit_us: 0.0,
+                row_label_us: 0.0,
             }
         );
         assert!(top_runs.is_empty());

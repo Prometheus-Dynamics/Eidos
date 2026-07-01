@@ -1,10 +1,10 @@
 use crate::predecode_variants::LiveBaseExtraPregateConfig;
 use crate::runtime_env::{outer_border_gate_interior_margin, quad_dedup_config};
 use crate::{
-    ArucoDetection2d, ArucoDetections, ArucoQuad, ArucoQuads, DecodeQuadsArgs, DetectionDedupMeta,
-    DetectionGridEvidenceScore, DictionaryLookupTable, FastFalsePositiveGateConfig,
-    QuadDetectionDecoder, dedup_quads_spatial_local, detection_dedup_meta,
-    detection_grid_evidence_gate_passes, detection_grid_evidence_prefer,
+    ArucoDetection2d, ArucoDetections, ArucoQuad, ArucoQuads, DecodeQuadsArgs, DecodeQuadsReport,
+    DetectionDedupMeta, DetectionGridEvidenceScore, DictionaryLookupTable,
+    FastFalsePositiveGateConfig, QuadDetectionDecoder, dedup_quads_spatial_local,
+    detection_dedup_meta, detection_grid_evidence_gate_passes, detection_grid_evidence_prefer,
     detection_grid_evidence_score, detection_grid_evidence_weak_rejects,
     detection_metas_likely_share_physical_tag, detection_outer_border_contrast_passes,
     detections_likely_share_physical_tag, fast_false_positive_gate_rejects_detection,
@@ -59,6 +59,13 @@ pub(crate) fn sample_gray_mean3x3(
     (count > 0).then_some((sum / count) as u8)
 }
 
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct DecodeUnionReport {
+    pub(crate) primary: DecodeQuadsReport,
+    pub(crate) extra: DecodeQuadsReport,
+    pub(crate) extra_pregate_rejected_count: usize,
+}
+
 pub(crate) fn decode_quads_into_union(
     decoder: &mut QuadDetectionDecoder,
     extra_decoder: Option<&mut QuadDetectionDecoder>,
@@ -71,8 +78,10 @@ pub(crate) fn decode_quads_into_union(
     dictionary_key_bits16: &[u64; 1024],
     dictionary_min_hamming16: &[u8; 65536],
     detections: &mut ArucoDetections,
-) -> Result<(), Box<dyn std::error::Error>> {
+) -> Result<DecodeUnionReport, Box<dyn std::error::Error>> {
+    let mut report = DecodeUnionReport::default();
     decoder.apply_into(DecodeQuadsArgs { frame, quads }, detections)?;
+    report.primary = decoder.last_report();
     if let Some(extra_decoder) = extra_decoder {
         let pregate_rows = if base_extra_pregate.enabled {
             let source = luma_source(frame, LumaPolicy::PreferNative)?;
@@ -121,6 +130,8 @@ pub(crate) fn decode_quads_into_union(
                         false
                     };
                 if pregate_rejects {
+                    report.extra_pregate_rejected_count =
+                        report.extra_pregate_rejected_count.saturating_add(1);
                     continue;
                 }
                 extra_quads.items.push(quad);
@@ -128,7 +139,7 @@ pub(crate) fn decode_quads_into_union(
         }
         if extra_quads.items.is_empty() {
             extra_detections.items.clear();
-            return Ok(());
+            return Ok(report);
         }
 
         extra_decoder.apply_into(
@@ -138,17 +149,21 @@ pub(crate) fn decode_quads_into_union(
             },
             extra_detections,
         )?;
+        report.extra = extra_decoder.last_report();
         filter_corrected_detections_touching_frame(extra_detections, frame);
         detections
             .items
             .extend(extra_detections.items.iter().copied());
     }
-    Ok(())
+    Ok(report)
 }
 
 pub(crate) fn decode_quads_primary_into_union(
     decoder: &mut QuadDetectionDecoder,
     extra_decoder: Option<&mut QuadDetectionDecoder>,
+    extra_quads: &mut ArucoQuads,
+    primary_quad_keys: &mut Vec<u128>,
+    extra_decode_detections: &mut ArucoDetections,
     frame: &FrameLease,
     quads: &ArucoQuads,
     scratch_detections: &mut ArucoDetections,
@@ -158,15 +173,47 @@ pub(crate) fn decode_quads_primary_into_union(
     grid_gate_min_total: usize,
     grid_gate_min_border: usize,
     outer_border_min_delta: i16,
-) -> Result<(), Box<dyn std::error::Error>> {
+) -> Result<DecodeUnionReport, Box<dyn std::error::Error>> {
     if quads.items.is_empty() {
-        return Ok(());
+        return Ok(DecodeUnionReport::default());
     }
+    let mut report = DecodeUnionReport::default();
     decoder.apply_into(DecodeQuadsArgs { frame, quads }, scratch_detections)?;
+    report.primary = decoder.last_report();
     if let Some(extra_decoder) = extra_decoder {
-        let primary_items = scratch_detections.items.clone();
-        extra_decoder.apply_into(DecodeQuadsArgs { frame, quads }, scratch_detections)?;
-        scratch_detections.items.extend(primary_items);
+        primary_quad_keys.clear();
+        primary_quad_keys.extend(
+            scratch_detections
+                .items
+                .iter()
+                .map(|detection| point_quad_i_key_packed(detection.quad.corners)),
+        );
+        primary_quad_keys.sort_unstable();
+
+        extra_quads.items.clear();
+        extra_quads.items.reserve(quads.items.len());
+        for quad in quads.items.iter().copied() {
+            let key = point_quad_i_key_packed(quad.corners);
+            if primary_quad_keys.binary_search(&key).is_err() {
+                extra_quads.items.push(quad);
+            }
+        }
+
+        if !extra_quads.items.is_empty() {
+            extra_decoder.apply_into(
+                DecodeQuadsArgs {
+                    frame,
+                    quads: extra_quads,
+                },
+                extra_decode_detections,
+            )?;
+            report.extra = extra_decoder.last_report();
+            scratch_detections
+                .items
+                .extend(extra_decode_detections.items.iter().copied());
+        } else {
+            extra_decode_detections.items.clear();
+        }
     }
     filter_variant_detections_by_support(scratch_detections, min_support);
     if grid_gate_min_total > 0 || grid_gate_min_border > 0 {
@@ -190,7 +237,7 @@ pub(crate) fn decode_quads_primary_into_union(
     detections
         .items
         .extend(scratch_detections.items.iter().copied());
-    Ok(())
+    Ok(report)
 }
 
 pub(crate) fn filter_corrected_detections_touching_frame(

@@ -11,7 +11,7 @@ use crate::{
 };
 use eidos_core::EidosError;
 use eidos_geometry::HalfOpenBoxU;
-use std::cmp::min;
+use std::{cmp::min, time::Instant};
 
 const DEFAULT_MASK_TILE: usize = 32;
 const DEFAULT_COUNT_TILE: usize = 8;
@@ -154,6 +154,9 @@ pub struct DualGridTileStatsBuildReport {
     pub regular_tiles: usize,
     pub shifted_tiles: usize,
     pub cells: usize,
+    pub cell_stats_us: u64,
+    pub regular_grid_us: u64,
+    pub shifted_grid_us: u64,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -694,6 +697,7 @@ impl DualGridTileStatsBuilder {
         args: DualGridTileStatsImageBuildArgs<'_>,
         scratch: &mut DualGridTileStatsBuildScratch,
     ) -> EidosResult<DualGridTileStatsBuildReport> {
+        let regular_start = Instant::now();
         let report = ImageTileGridStatsBuilder::new(ImageTileGridStatsBuildConfig {
             tile_size: self.config.tile_size,
             x_shift: 0,
@@ -716,6 +720,9 @@ impl DualGridTileStatsBuilder {
             regular_tiles: report.tiles,
             shifted_tiles: 0,
             cells: 0,
+            cell_stats_us: 0,
+            regular_grid_us: elapsed_us_u64(regular_start),
+            shifted_grid_us: 0,
         })
     }
 
@@ -725,6 +732,7 @@ impl DualGridTileStatsBuilder {
         scratch: &mut DualGridTileStatsBuildScratch,
     ) -> EidosResult<DualGridTileStatsBuildReport> {
         let shift = self.config.tile_size / 2;
+        let shifted_start = Instant::now();
         let report = ImageTileGridStatsBuilder::new(ImageTileGridStatsBuildConfig {
             tile_size: self.config.tile_size,
             x_shift: shift,
@@ -747,6 +755,9 @@ impl DualGridTileStatsBuilder {
             regular_tiles: 0,
             shifted_tiles: report.tiles,
             cells: 0,
+            cell_stats_us: 0,
+            regular_grid_us: 0,
+            shifted_grid_us: elapsed_us_u64(shifted_start),
         })
     }
 
@@ -783,6 +794,9 @@ impl DualGridTileStatsBuilder {
             regular_tiles: regular_report.regular_tiles,
             shifted_tiles: shifted_report.shifted_tiles,
             cells: 0,
+            cell_stats_us: 0,
+            regular_grid_us: regular_report.regular_grid_us,
+            shifted_grid_us: shifted_report.shifted_grid_us,
         })
     }
 
@@ -791,6 +805,7 @@ impl DualGridTileStatsBuilder {
         args: DualGridTileStatsCellBuildArgs<'_>,
         scratch: &mut DualGridTileStatsBuildScratch,
     ) -> EidosResult<DualGridTileStatsBuildReport> {
+        let cell_start = Instant::now();
         let cell_report = ImageCellGridStatsBuilder::new(ImageCellGridStatsBuildConfig {
             cell_size: self.config.cell_size,
         })
@@ -805,7 +820,9 @@ impl DualGridTileStatsBuilder {
             },
             &mut scratch.image_cells,
         )?;
+        let cell_stats_us = elapsed_us_u64(cell_start);
 
+        let regular_start = Instant::now();
         let regular_tiles = self.build_from_cells(
             CellTileStatsBuildArgs {
                 cell_sums: args.cell_sums,
@@ -822,9 +839,11 @@ impl DualGridTileStatsBuilder {
             },
             &mut scratch.cell_regular,
         )?;
+        let regular_grid_us = elapsed_us_u64(regular_start);
         let shifted_tiles = if args.build_shifted {
             let shift = self.config.tile_size / 2;
-            self.build_from_cells(
+            let shifted_start = Instant::now();
+            let shifted_tiles = self.build_from_cells(
                 CellTileStatsBuildArgs {
                     cell_sums: args.cell_sums,
                     cell_mins: args.cell_mins,
@@ -839,15 +858,19 @@ impl DualGridTileStatsBuilder {
                     y_shift: shift,
                 },
                 &mut scratch.cell_shifted,
-            )?
+            )?;
+            (shifted_tiles, elapsed_us_u64(shifted_start))
         } else {
-            0
+            (0, 0)
         };
 
         Ok(DualGridTileStatsBuildReport {
             regular_tiles,
-            shifted_tiles,
+            shifted_tiles: shifted_tiles.0,
             cells: cell_report.cells,
+            cell_stats_us,
+            regular_grid_us,
+            shifted_grid_us: shifted_tiles.1,
         })
     }
 
@@ -881,6 +904,10 @@ impl DualGridTileStatsBuilder {
         )?;
         Ok(report.tiles)
     }
+}
+
+fn elapsed_us_u64(start: Instant) -> u64 {
+    start.elapsed().as_micros().min(u128::from(u64::MAX)) as u64
 }
 
 impl Default for DualGridTileStatsBuilder {

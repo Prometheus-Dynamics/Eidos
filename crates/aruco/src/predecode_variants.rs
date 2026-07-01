@@ -1,6 +1,7 @@
 use crate::{
     ArucoDetections, ArucoQuad, ArucoQuads, predecode_grid_pregate_enabled,
     predecode_point_pregate_enabled, predecode_quad_grid_pregate_passes,
+    predecode_quad_point_pregate_passes,
 };
 use eidos_core::FrameLease;
 use eidos_frame::{LumaPolicy, luma_source};
@@ -57,19 +58,34 @@ pub(crate) fn filter_predecode_quads_by_grid_pregate(
     }
 
     dst.items.reserve(quads.items.len());
+    let grid_enabled = predecode_grid_pregate_enabled(min_delta, min_range);
     for quad in quads.items.iter().copied() {
-        if predecode_quad_grid_pregate_passes(
-            data,
-            width,
-            height,
-            quad,
-            min_delta,
-            min_range,
-            point_exact,
-            point_max_hamming,
-            dictionary_key_bits16,
-            dictionary_min_hamming16,
-        ) {
+        let passes = if grid_enabled {
+            predecode_quad_grid_pregate_passes(
+                data,
+                width,
+                height,
+                quad,
+                min_delta,
+                min_range,
+                point_exact,
+                point_max_hamming,
+                dictionary_key_bits16,
+                dictionary_min_hamming16,
+            )
+        } else {
+            predecode_quad_point_pregate_passes(
+                data,
+                width,
+                height,
+                quad,
+                point_exact,
+                point_max_hamming,
+                dictionary_key_bits16,
+                dictionary_min_hamming16,
+            )
+        };
+        if passes {
             dst.items.push(quad);
         }
     }

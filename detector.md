@@ -1,5 +1,41 @@
 # CM5 Fastedge ROI / Homography Rescue Work Summary
 
+## 2026-07-01 Current Baseline: Default Fast Path
+
+This is the baseline for both regular detector runs and golden-mask runs.
+
+Do not treat older decode-stage/lattice/supplemental/fine-search notes below as the active direction. The current default
+decode path is:
+
+- base decode
+- selected, sequential, pregated failed-local decode
+- no failed-extra perspective decode
+- no fine-search decode
+- no lattice rescue
+- no supplemental decode
+- no final fast-FP gate
+
+Current CM5 proof, 2 Rayon threads, same cross-built binary:
+
+`metrics/cm5-fastedge-runs/20260701T213016Z_97a9eeb007fd_0e2593c12b61_a88249ea6cb5`
+
+- Regular detector stack:
+  - Artifact: `remote/results/regular_default`
+  - Detections: `1344`
+  - `detect_wall`: avg `1.082 ms`, p95 `1.753 ms`, max `2.174 ms`
+  - `decode_post`: p95 `0.171 ms`
+  - Decode passes: `base input=1970 added=1353`; `failed_local input=22 added=11`
+- Golden-mask detector stack:
+  - Artifact: `golden_default_manual`
+  - Masks: regenerated solid masks from `metrics/current/generated_golden_masks_20260701f/solid_masks`
+  - Detections: `1358`
+  - `detect_wall`: avg `0.369 ms`, p95 `0.570 ms`, max `0.840 ms`
+  - `decode_post`: p95 `0.265 ms`
+  - Decode passes: `base input=1813 added=1324`; `failed_local input=138 added=79`
+
+The regular/golden gap is currently upstream of decode. Regular p95 is dominated by mask/trace work, especially
+`mask_prep` and `emit_trace_cc_runs`; decode is not the regular bottleneck on this baseline.
+
 ## 2026-06-25 Whole-Detector Reassessment / Popcount Skip Trial
 
 Target device: CM5 only, 2 Rayon threads.

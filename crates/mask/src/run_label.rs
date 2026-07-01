@@ -1997,6 +1997,21 @@ pub struct ComponentRunEntryInPlaceRowLabelArgs<'a, R> {
     pub pixels: Option<&'a mut Vec<usize>>,
 }
 
+#[derive(Debug)]
+pub struct ComponentRunEntryInPlaceRowLabelRangeArgs<'a, R> {
+    pub runs: &'a mut [R],
+    pub row_start: usize,
+    pub row_end: usize,
+    pub prev_row_start: usize,
+    pub prev_row_end: usize,
+    pub parent: &'a mut Vec<usize>,
+    pub x0: Option<&'a mut Vec<usize>>,
+    pub y0: Option<&'a mut Vec<usize>>,
+    pub x1: Option<&'a mut Vec<usize>>,
+    pub y1: Option<&'a mut Vec<usize>>,
+    pub pixels: Option<&'a mut Vec<usize>>,
+}
+
 pub type ComponentRunEntryInPlaceRowLabelConfig = ComponentRunBufferedRowLabelConfig;
 pub type ComponentRunEntryInPlaceRowLabelReport = ComponentRunOnlineLabelReport;
 
@@ -7071,9 +7086,42 @@ impl ComponentRunEntryInPlaceRowLabeler {
                 reason: "component run entry in-place row label previous offsets are not monotonic",
             });
         }
-        if row_start == row_end {
+        self.apply_ranges(
+            ComponentRunEntryInPlaceRowLabelRangeArgs {
+                runs: args.runs,
+                row_start,
+                row_end,
+                prev_row_start,
+                prev_row_end,
+                parent: args.parent,
+                x0: args.x0,
+                y0: args.y0,
+                x1: args.x1,
+                y1: args.y1,
+                pixels: args.pixels,
+            },
+            scratch,
+        )
+    }
+
+    pub fn apply_ranges<R: ComponentRunSpanMutEntry>(
+        &self,
+        args: ComponentRunEntryInPlaceRowLabelRangeArgs<'_, R>,
+        scratch: &mut ComponentRunEntryInPlaceRowLabelScratch,
+    ) -> EidosResult<ComponentRunEntryInPlaceRowLabelReport> {
+        if args.prev_row_start > args.prev_row_end || args.row_start > args.row_end {
+            return Err(EidosError::InvalidFrameDescriptor {
+                reason: "component run entry in-place row label ranges are not monotonic",
+            });
+        }
+        if args.prev_row_end > args.row_start || args.row_end > args.runs.len() {
+            return Err(EidosError::InvalidFrameDescriptor {
+                reason: "component run entry in-place row label ranges overlap or exceed runs",
+            });
+        }
+        if args.row_start == args.row_end {
             return Ok(ComponentRunEntryInPlaceRowLabelReport {
-                previous_run_count: prev_row_end.saturating_sub(prev_row_start),
+                previous_run_count: args.prev_row_end.saturating_sub(args.prev_row_start),
                 ..ComponentRunEntryInPlaceRowLabelReport::default()
             });
         }
@@ -7085,10 +7133,10 @@ impl ComponentRunEntryInPlaceRowLabeler {
                 return label_component_run_entries_reuse_in_place(
                     self.config.online,
                     runs,
-                    row_start,
-                    row_end,
-                    prev_row_start,
-                    prev_row_end,
+                    args.row_start,
+                    args.row_end,
+                    args.prev_row_start,
+                    args.prev_row_end,
                     parent,
                     None,
                 );
@@ -7100,10 +7148,10 @@ impl ComponentRunEntryInPlaceRowLabeler {
                 return label_component_run_entries_reuse_in_place(
                     self.config.online,
                     runs,
-                    row_start,
-                    row_end,
-                    prev_row_start,
-                    prev_row_end,
+                    args.row_start,
+                    args.row_end,
+                    args.prev_row_start,
+                    args.prev_row_end,
                     parent,
                     Some(ComponentRunEntryInPlaceStatsMut {
                         x0,
@@ -7117,14 +7165,14 @@ impl ComponentRunEntryInPlaceRowLabeler {
             (_, (x0, y0, x1, y1, pixels)) => {
                 scratch.runs.clear();
                 scratch.runs.extend(
-                    runs[row_start..row_end]
+                    runs[args.row_start..args.row_end]
                         .iter()
                         .copied()
                         .map(|run| run.to_component_run_span()),
                 );
                 scratch.previous.clear();
                 scratch.previous.extend(
-                    runs[prev_row_start..prev_row_end]
+                    runs[args.prev_row_start..args.prev_row_end]
                         .iter()
                         .copied()
                         .map(|run| run.to_component_run_span()),
@@ -7143,7 +7191,7 @@ impl ComponentRunEntryInPlaceRowLabeler {
                     },
                     &mut scratch.label,
                 )?;
-                for (dst, src) in runs[row_start..row_end]
+                for (dst, src) in runs[args.row_start..args.row_end]
                     .iter_mut()
                     .zip(scratch.runs.iter().copied())
                 {

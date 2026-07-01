@@ -82,8 +82,9 @@ pub use grid_evidence::{
     near_frame_partial_rejects_detection,
 };
 pub use live_fastedge_runtime::{
-    LiveFastedgeComponents, LiveFastedgeDetector, LiveFastedgeExternalCcRuns, LiveFastedgeOutput,
-    LiveFastedgeTiming,
+    LiveDecodeDebugQuads, LiveDecodePassStats, LiveFastedgeComponents, LiveFastedgeDetector,
+    LiveFastedgeExternalCcRuns, LiveFastedgeOutput, LiveFastedgeTiming,
+    set_live_debug_decode_quads_enabled,
 };
 pub use mask_prep::{ArucoMaskPrep, ArucoMaskPrepArgs, ArucoMaskPrepConfig};
 pub use pose::{
@@ -93,7 +94,7 @@ pub use pose::{
 pub use predecode_pregate::{
     apriltag16h5_predecode_tables, build_dictionary_key_bits16, build_dictionary_min_hamming16,
     predecode_grid_pregate_enabled, predecode_point_pregate_enabled,
-    predecode_quad_grid_pregate_passes, top4_mean_u8,
+    predecode_quad_grid_pregate_passes, predecode_quad_point_pregate_passes, top4_mean_u8,
 };
 pub use types::{
     ArucoDetection2d, ArucoDetections, ArucoDetectorBoundary, ArucoDictionary, ArucoDictionaryKind,

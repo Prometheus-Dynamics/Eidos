@@ -26,6 +26,9 @@ use std::{
 
 fn main() -> Result<(), Box<dyn Error>> {
     let args = Args::parse()?;
+    if args.decode_stage_sheets || args.decode_debug_quads_csv {
+        aruco::set_live_debug_decode_quads_enabled(true);
+    }
     if args.dictionary != aruco::ArucoDictionaryKind::AprilTag16h5 {
         return Err("current fastedge detector supports only AprilTag16h5".into());
     }
@@ -53,8 +56,12 @@ fn main() -> Result<(), Box<dyn Error>> {
         fs::create_dir_all(&sparse_gate_dir)?;
     }
     let stage_sheets_dir = args.output_dir.join("stage_sheets");
-    if args.mask_dir.is_some() {
+    if args.mask_dir.is_some() || args.stage_sheets {
         fs::create_dir_all(&stage_sheets_dir)?;
+    }
+    let decode_stage_sheets_dir = args.output_dir.join("decode_stage_sheets");
+    if args.decode_stage_sheets {
+        fs::create_dir_all(&decode_stage_sheets_dir)?;
     }
     let mut sparse_gate_records = Vec::new();
     let mut chunk_component_records = Vec::new();
@@ -134,6 +141,42 @@ fn main() -> Result<(), Box<dyn Error>> {
     } else {
         None
     };
+    let mut decode_debug_quads = if args.decode_debug_quads_csv {
+        let mut writer = csv::Writer::from_path(args.output_dir.join("decode_debug_quads.csv"))?;
+        writer.write_record([
+            "label",
+            "pass",
+            "quad_index",
+            "detection_id",
+            "detection_rotation",
+            "detection_hamming",
+            "x0",
+            "y0",
+            "x1",
+            "y1",
+            "x2",
+            "y2",
+            "x3",
+            "y3",
+            "cx_x100",
+            "cy_x100",
+            "area_x2_abs",
+            "bbox_x0",
+            "bbox_y0",
+            "bbox_x1",
+            "bbox_y1",
+            "bbox_w",
+            "bbox_h",
+            "fill_x1000",
+            "side_min_x100",
+            "side_max_x100",
+            "side_ratio_x100",
+            "touches_frame",
+        ])?;
+        Some(writer)
+    } else {
+        None
+    };
     let mut cell_features = if args.cell_features {
         let mut writer = csv::Writer::from_path(args.output_dir.join("cell_features_8x8.csv"))?;
         writer.write_record([
@@ -192,6 +235,16 @@ fn main() -> Result<(), Box<dyn Error>> {
             "touches_frame",
             "run_count",
             "run_pixels",
+            "grid8_x0",
+            "grid8_y0",
+            "grid8_x1",
+            "grid8_y1",
+            "grid8_w",
+            "grid8_h",
+            "grid8_cells",
+            "grid8_fill_x1000",
+            "grid8_run_density_x1000",
+            "run_pixels_per_run_x100",
         ])?;
         Some(writer)
     } else {
@@ -201,6 +254,8 @@ fn main() -> Result<(), Box<dyn Error>> {
     let single_input = inputs.len() == 1;
     let mut records = Vec::with_capacity(inputs.len());
     let mut sheet_images = Vec::new();
+    let mut stage_sheet_rows = Vec::new();
+    let mut decode_stage_sheet_rows = Vec::new();
     let mut detectors = HashMap::<(u32, u32), aruco::LiveFastedgeDetector>::new();
     for item in inputs {
         let mut loaded = load_input_frame(&item.path, item.raw_luma)?;
@@ -314,6 +369,17 @@ fn main() -> Result<(), Box<dyn Error>> {
                 loaded.height as i32,
             )?;
         }
+        if let Some(writer) = decode_debug_quads.as_mut() {
+            write_decode_debug_quads(
+                writer,
+                &item.label,
+                output.quads,
+                &output.decode_debug_quads,
+                output.detections,
+                loaded.width as i32,
+                loaded.height as i32,
+            )?;
+        }
         if args.write_mask_images {
             write_cc_run_mask_image(
                 &masks_dir.join(format!("{}.png", item.label)),
@@ -338,6 +404,50 @@ fn main() -> Result<(), Box<dyn Error>> {
                 },
                 &stage_sheets_dir.join(format!("{}.png", item.label)),
             )?;
+        }
+        if args.stage_sheets {
+            let stage_row = build_detector_stage_sheet_row(DetectorStageSheetArgs {
+                input_luma: loaded.raw_luma.as_ref(),
+                cc_runs: output.cc_runs,
+                rois: output.rois,
+                quads: output.quads,
+                detections: output.detections,
+                width: loaded.width as usize,
+                height: loaded.height as usize,
+                label: &item.label,
+            })?;
+            stage_row.save(stage_sheets_dir.join(format!("{}.png", item.label)))?;
+            let preview_height = ((stage_row.height() as f32) * (2400.0 / stage_row.width() as f32))
+                .round()
+                .max(1.0) as u32;
+            stage_sheet_rows.push(imageops::resize(
+                &stage_row,
+                2400,
+                preview_height,
+                imageops::FilterType::Lanczos3,
+            ));
+        }
+        if args.decode_stage_sheets {
+            let decode_row = build_decode_stage_sheet_row(DecodeStageSheetArgs {
+                input_luma: loaded.raw_luma.as_ref(),
+                quads: output.quads,
+                decode_debug_quads: &output.decode_debug_quads,
+                detections: output.detections,
+                width: loaded.width as usize,
+                height: loaded.height as usize,
+                label: &item.label,
+            })?;
+            decode_row.save(decode_stage_sheets_dir.join(format!("{}.png", item.label)))?;
+            let preview_height = ((decode_row.height() as f32)
+                * (3600.0 / decode_row.width() as f32))
+                .round()
+                .max(1.0) as u32;
+            decode_stage_sheet_rows.push(imageops::resize(
+                &decode_row,
+                3600,
+                preview_height,
+                imageops::FilterType::Lanczos3,
+            ));
         }
 
         draw_detections(&mut loaded.overlay, output.detections)?;
@@ -380,6 +490,11 @@ fn main() -> Result<(), Box<dyn Error>> {
             append_hull_dp_quads: output.timing.append_hull_dp_quads,
             append_boundary_extrema_quads: output.timing.append_boundary_extrema_quads,
             trace_publish: output.timing.trace_publish,
+            trace_publish_select: output.timing.trace_publish_select,
+            trace_publish_row_emit: output.timing.trace_publish_row_emit,
+            trace_publish_row_label: output.timing.trace_publish_row_label,
+            trace_publish_top: output.timing.trace_publish_top,
+            trace_publish_bottom: output.timing.trace_publish_bottom,
             trace_join: output.timing.trace_join,
             trace_workspace_prepare: output.timing.trace_workspace_prepare,
             trace_relabel: output.timing.trace_relabel,
@@ -397,12 +512,56 @@ fn main() -> Result<(), Box<dyn Error>> {
             filter_primary_variants: output.timing.filter_primary_variants,
             pregate_primary_variants: output.timing.pregate_primary_variants,
             decode_primary_variants: output.timing.decode_primary_variants,
+            decode_primary_core: output.timing.decode_primary_core,
+            failed_local_filter_build: output.timing.failed_local_filter_build,
+            failed_local_decode: output.timing.failed_local_decode,
+            failed_extra_perspective_build: output.timing.failed_extra_perspective_build,
+            failed_extra_perspective_decode: output.timing.failed_extra_perspective_decode,
+            failed_fine_filter_build: output.timing.failed_fine_filter_build,
+            failed_fine_decode: output.timing.failed_fine_decode,
+            lattice_rescue_decode: output.timing.lattice_rescue_decode,
             prepare_supplemental_source: output.timing.prepare_supplemental_source,
             pregate_supplemental_source: output.timing.pregate_supplemental_source,
             build_supplemental_variants: output.timing.build_supplemental_variants,
             pregate_supplemental_variants: output.timing.pregate_supplemental_variants,
             decode_supplemental_variants: output.timing.decode_supplemental_variants,
             final_postprocess: output.timing.final_postprocess,
+            final_outer_border_gate: output.timing.final_outer_border_gate,
+            final_fast_fp_gate: output.timing.final_fast_fp_gate,
+            final_same_id_geom_alt: output.timing.final_same_id_geom_alt,
+            final_same_id_evidence_alt: output.timing.final_same_id_evidence_alt,
+            final_cross_id_evidence: output.timing.final_cross_id_evidence,
+            final_corrected_edge_filter: output.timing.final_corrected_edge_filter,
+            final_detection_dedup: output.timing.final_detection_dedup,
+            final_corner_postprocess: output.timing.final_corner_postprocess,
+            final_geom_cleanup: output.timing.final_geom_cleanup,
+            final_source_quad_snap: output.timing.final_source_quad_snap,
+            final_input_detection_count: output.timing.final_input_detection_count,
+            final_after_outer_border_gate_count: output.timing.final_after_outer_border_gate_count,
+            final_after_fast_fp_gate_count: output.timing.final_after_fast_fp_gate_count,
+            final_after_same_id_geom_alt_count: output.timing.final_after_same_id_geom_alt_count,
+            final_after_same_id_evidence_alt_count: output
+                .timing
+                .final_after_same_id_evidence_alt_count,
+            final_after_cross_id_evidence_count: output.timing.final_after_cross_id_evidence_count,
+            final_after_corrected_edge_filter_count: output
+                .timing
+                .final_after_corrected_edge_filter_count,
+            final_after_detection_dedup_count: output.timing.final_after_detection_dedup_count,
+            final_after_source_quad_snap_count: output.timing.final_after_source_quad_snap_count,
+            final_after_corner_postprocess_count: output
+                .timing
+                .final_after_corner_postprocess_count,
+            final_after_geom_cleanup_count: output.timing.final_after_geom_cleanup_count,
+            decode_base_stats: output.timing.decode_base_stats,
+            decode_primary_core_stats: output.timing.decode_primary_core_stats,
+            failed_local_decode_stats: output.timing.failed_local_decode_stats,
+            failed_extra_perspective_decode_stats: output
+                .timing
+                .failed_extra_perspective_decode_stats,
+            failed_fine_decode_stats: output.timing.failed_fine_decode_stats,
+            supplemental_decode_stats: output.timing.supplemental_decode_stats,
+            lattice_rescue_decode_stats: output.timing.lattice_rescue_decode_stats,
             trace_roi_count: output.timing.trace_roi_count,
             roi_quad_count_before_dedup: output.timing.roi_quad_count_before_dedup,
             roi_quad_count_after_dedup: output.timing.roi_quad_count_after_dedup,
@@ -426,6 +585,8 @@ fn main() -> Result<(), Box<dyn Error>> {
             trace_same_candidate_rows: output.timing.trace_same_candidate_rows,
             trace_same_hit_rows: output.timing.trace_same_hit_rows,
             trace_same_hit_runs: output.timing.trace_same_hit_runs,
+            trace_empty_active_band_skip_count: output.timing.trace_empty_active_band_skip_count,
+            trace_empty_active_row_skip_count: output.timing.trace_empty_active_row_skip_count,
             trace_label_event_run_count: output.timing.trace_label_event_run_count,
             trace_label_event_union_count: output.timing.trace_label_event_union_count,
             trace_roi_scope_requested: output.timing.trace_roi_scope_requested,
@@ -436,12 +597,24 @@ fn main() -> Result<(), Box<dyn Error>> {
             trace_roi_scope_summed_area_x1000: output.timing.trace_roi_scope_summed_area_x1000,
             compact_run_count: output.timing.compact_run_count,
             trace_roi_area_sum: output.timing.trace_roi_area_sum,
+            trace_roi_area_union: frame_roi_union_area(output.rois, loaded.width, loaded.height),
             trace_roi_area_max: output.timing.trace_roi_area_max,
             variant_source_quad_count: output.timing.variant_source_quad_count,
             primary_variant_quad_count: output.timing.primary_variant_quad_count,
             filtered_primary_variant_quad_count: output.timing.filtered_primary_variant_quad_count,
             pregated_primary_variant_quad_count: output.timing.pregated_primary_variant_quad_count,
             base_extra_decode_quad_count: output.timing.base_extra_decode_quad_count,
+            failed_local_source_quad_count: output.timing.failed_local_source_quad_count,
+            failed_local_variant_quad_count: output.timing.failed_local_variant_quad_count,
+            failed_extra_perspective_quad_count: output.timing.failed_extra_perspective_quad_count,
+            failed_fine_source_quad_count: output.timing.failed_fine_source_quad_count,
+            failed_fine_variant_quad_count: output.timing.failed_fine_variant_quad_count,
+            primary_core_added_detection_count: output.timing.primary_core_added_detection_count,
+            failed_local_added_detection_count: output.timing.failed_local_added_detection_count,
+            failed_extra_perspective_added_detection_count: output
+                .timing
+                .failed_extra_perspective_added_detection_count,
+            failed_fine_added_detection_count: output.timing.failed_fine_added_detection_count,
             supplemental_source_quad_count: output.timing.supplemental_source_quad_count,
             pregated_supplemental_source_quad_count: output
                 .timing
@@ -466,9 +639,14 @@ fn main() -> Result<(), Box<dyn Error>> {
     if let Some(mut writer) = component_features {
         writer.flush()?;
     }
+    if let Some(mut writer) = decode_debug_quads {
+        writer.flush()?;
+    }
 
     write_summary_csv(&args.output_dir.join("summary.csv"), &records)?;
     write_timing_stats_csv(&args.output_dir.join("timing_stats.csv"), &records)?;
+    write_pipeline_frame_stats_csv(&args.output_dir.join("pipeline_frame_stats.csv"), &records)?;
+    write_decode_pass_stats_csv(&args.output_dir.join("decode_pass_stats.csv"), &records)?;
     write_work_stats_csv(&args.output_dir.join("work_stats.csv"), &records)?;
     if args.sparse_gate_report || args.sparse_gate_images {
         write_sparse_gate_stats_csv(
@@ -496,6 +674,22 @@ fn main() -> Result<(), Box<dyn Error>> {
             &args.output_dir.join("detections_sheet.png"),
         )?;
     }
+    if args.stage_sheets {
+        write_contact_sheet(
+            &stage_sheet_rows,
+            1,
+            2400,
+            &args.output_dir.join("stage_sheets_all.png"),
+        )?;
+    }
+    if args.decode_stage_sheets {
+        write_contact_sheet(
+            &decode_stage_sheet_rows,
+            1,
+            3600,
+            &args.output_dir.join("decode_stage_sheets_all.png"),
+        )?;
+    }
 
     print_run_report(&records, &args.output_dir);
     Ok(())
@@ -512,6 +706,9 @@ struct Args {
     dictionary: aruco::ArucoDictionaryKind,
     raw_luma: Option<(u32, u32)>,
     sheet: bool,
+    stage_sheets: bool,
+    decode_stage_sheets: bool,
+    decode_debug_quads_csv: bool,
     write_overlays: bool,
     write_mask_images: bool,
     sparse_gate_report: bool,
@@ -533,6 +730,9 @@ impl Args {
             dictionary: aruco::ArucoDictionaryKind::AprilTag16h5,
             raw_luma: None,
             sheet: false,
+            stage_sheets: false,
+            decode_stage_sheets: false,
+            decode_debug_quads_csv: false,
             write_overlays: false,
             write_mask_images: false,
             sparse_gate_report: false,
@@ -572,6 +772,9 @@ impl Args {
                         Some(parse_resolution(&required_value(&mut iter, "--raw-luma")?)?)
                 }
                 "--sheet" => args.sheet = true,
+                "--stage-sheets" => args.stage_sheets = true,
+                "--decode-stage-sheets" => args.decode_stage_sheets = true,
+                "--decode-debug-quads-csv" => args.decode_debug_quads_csv = true,
                 "--write-overlays" => args.write_overlays = true,
                 "--write-mask-images" => args.write_mask_images = true,
                 "--sparse-gate-report" => args.sparse_gate_report = true,
@@ -671,6 +874,28 @@ struct MaskInjectionStageSheetArgs<'a> {
     height: usize,
     label: &'a str,
     mask_path: &'a Path,
+}
+
+struct DetectorStageSheetArgs<'a> {
+    input_luma: &'a [u8],
+    cc_runs: &'a [ComponentRunRecord],
+    rois: &'a [eidos::frame::FrameRoi],
+    quads: &'a aruco::ArucoQuads,
+    detections: &'a aruco::ArucoDetections,
+    width: usize,
+    height: usize,
+    label: &'a str,
+}
+
+#[derive(Clone, Copy)]
+struct DecodeStageSheetArgs<'a> {
+    input_luma: &'a [u8],
+    quads: &'a aruco::ArucoQuads,
+    decode_debug_quads: &'a aruco::LiveDecodeDebugQuads<'a>,
+    detections: &'a aruco::ArucoDetections,
+    width: usize,
+    height: usize,
+    label: &'a str,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -798,6 +1023,11 @@ struct RunRecord {
     append_hull_dp_quads: Duration,
     append_boundary_extrema_quads: Duration,
     trace_publish: Duration,
+    trace_publish_select: Duration,
+    trace_publish_row_emit: Duration,
+    trace_publish_row_label: Duration,
+    trace_publish_top: Duration,
+    trace_publish_bottom: Duration,
     trace_join: Duration,
     trace_workspace_prepare: Duration,
     trace_relabel: Duration,
@@ -815,12 +1045,48 @@ struct RunRecord {
     filter_primary_variants: Duration,
     pregate_primary_variants: Duration,
     decode_primary_variants: Duration,
+    decode_primary_core: Duration,
+    failed_local_filter_build: Duration,
+    failed_local_decode: Duration,
+    failed_extra_perspective_build: Duration,
+    failed_extra_perspective_decode: Duration,
+    failed_fine_filter_build: Duration,
+    failed_fine_decode: Duration,
+    lattice_rescue_decode: Duration,
     prepare_supplemental_source: Duration,
     pregate_supplemental_source: Duration,
     build_supplemental_variants: Duration,
     pregate_supplemental_variants: Duration,
     decode_supplemental_variants: Duration,
     final_postprocess: Duration,
+    final_outer_border_gate: Duration,
+    final_fast_fp_gate: Duration,
+    final_same_id_geom_alt: Duration,
+    final_same_id_evidence_alt: Duration,
+    final_cross_id_evidence: Duration,
+    final_corrected_edge_filter: Duration,
+    final_detection_dedup: Duration,
+    final_corner_postprocess: Duration,
+    final_geom_cleanup: Duration,
+    final_source_quad_snap: Duration,
+    final_input_detection_count: usize,
+    final_after_outer_border_gate_count: usize,
+    final_after_fast_fp_gate_count: usize,
+    final_after_same_id_geom_alt_count: usize,
+    final_after_same_id_evidence_alt_count: usize,
+    final_after_cross_id_evidence_count: usize,
+    final_after_corrected_edge_filter_count: usize,
+    final_after_detection_dedup_count: usize,
+    final_after_source_quad_snap_count: usize,
+    final_after_corner_postprocess_count: usize,
+    final_after_geom_cleanup_count: usize,
+    decode_base_stats: aruco::LiveDecodePassStats,
+    decode_primary_core_stats: aruco::LiveDecodePassStats,
+    failed_local_decode_stats: aruco::LiveDecodePassStats,
+    failed_extra_perspective_decode_stats: aruco::LiveDecodePassStats,
+    failed_fine_decode_stats: aruco::LiveDecodePassStats,
+    supplemental_decode_stats: aruco::LiveDecodePassStats,
+    lattice_rescue_decode_stats: aruco::LiveDecodePassStats,
     trace_roi_count: usize,
     roi_quad_count_before_dedup: usize,
     roi_quad_count_after_dedup: usize,
@@ -844,6 +1110,8 @@ struct RunRecord {
     trace_same_candidate_rows: usize,
     trace_same_hit_rows: usize,
     trace_same_hit_runs: usize,
+    trace_empty_active_band_skip_count: usize,
+    trace_empty_active_row_skip_count: usize,
     trace_label_event_run_count: usize,
     trace_label_event_union_count: usize,
     trace_roi_scope_requested: usize,
@@ -854,12 +1122,22 @@ struct RunRecord {
     trace_roi_scope_summed_area_x1000: usize,
     compact_run_count: usize,
     trace_roi_area_sum: usize,
+    trace_roi_area_union: usize,
     trace_roi_area_max: usize,
     variant_source_quad_count: usize,
     primary_variant_quad_count: usize,
     filtered_primary_variant_quad_count: usize,
     pregated_primary_variant_quad_count: usize,
     base_extra_decode_quad_count: usize,
+    failed_local_source_quad_count: usize,
+    failed_local_variant_quad_count: usize,
+    failed_extra_perspective_quad_count: usize,
+    failed_fine_source_quad_count: usize,
+    failed_fine_variant_quad_count: usize,
+    primary_core_added_detection_count: usize,
+    failed_local_added_detection_count: usize,
+    failed_extra_perspective_added_detection_count: usize,
+    failed_fine_added_detection_count: usize,
     supplemental_source_quad_count: usize,
     pregated_supplemental_source_quad_count: usize,
     supplemental_variant_quad_count: usize,
@@ -881,6 +1159,11 @@ impl RunRecord {
         self.roi_quads.saturating_sub(self.roi_accounted_children())
     }
 
+    fn trace_publish_unaccounted(&self) -> Duration {
+        self.trace_publish
+            .saturating_sub(self.trace_publish_top.max(self.trace_publish_bottom))
+    }
+
     fn decode_accounted_children(&self) -> Duration {
         self.quad_dedup
             + self.build_primary_variants
@@ -899,6 +1182,109 @@ impl RunRecord {
     fn decode_unaccounted(&self) -> Duration {
         self.decode_post
             .saturating_sub(self.decode_accounted_children())
+    }
+
+    fn decode_primary_variants_accounted_children(&self) -> Duration {
+        self.decode_primary_core
+            + self.failed_local_filter_build
+            + self.failed_local_decode
+            + self.failed_extra_perspective_build
+            + self.failed_extra_perspective_decode
+            + self.failed_fine_filter_build
+            + self.failed_fine_decode
+    }
+
+    fn decode_primary_variants_unaccounted(&self) -> Duration {
+        self.decode_primary_variants
+            .saturating_sub(self.decode_primary_variants_accounted_children())
+    }
+
+    fn decode_fallback_total(&self) -> Duration {
+        self.failed_local_filter_build
+            + self.failed_local_decode
+            + self.failed_extra_perspective_build
+            + self.failed_extra_perspective_decode
+            + self.failed_fine_filter_build
+            + self.failed_fine_decode
+    }
+
+    fn final_postprocess_accounted_children(&self) -> Duration {
+        self.final_outer_border_gate
+            + self.final_fast_fp_gate
+            + self.final_same_id_geom_alt
+            + self.final_same_id_evidence_alt
+            + self.final_cross_id_evidence
+            + self.final_corrected_edge_filter
+            + self.final_detection_dedup
+            + self.final_corner_postprocess
+            + self.final_geom_cleanup
+            + self.final_source_quad_snap
+    }
+
+    fn final_postprocess_unaccounted(&self) -> Duration {
+        self.final_postprocess
+            .saturating_sub(self.final_postprocess_accounted_children())
+    }
+
+    fn decode_total_input_count(&self) -> usize {
+        self.decode_pass_stats()
+            .iter()
+            .map(|pass| pass.stats.input_count())
+            .sum()
+    }
+
+    fn decode_total_estimated_luma_load_count(&self) -> usize {
+        self.decode_pass_stats()
+            .iter()
+            .map(|pass| pass.stats.estimated_mean3x3_luma_load_count())
+            .sum()
+    }
+
+    fn decode_pass_stats(&self) -> [DecodePassRecord; 7] {
+        [
+            DecodePassRecord {
+                name: "base",
+                elapsed: self.decode_base,
+                stats: self.decode_base_stats,
+                added_detections: self.decode_base_stats.decoded_count(),
+            },
+            DecodePassRecord {
+                name: "lattice_rescue",
+                elapsed: self.lattice_rescue_decode,
+                stats: self.lattice_rescue_decode_stats,
+                added_detections: self.lattice_rescue_decode_stats.decoded_count(),
+            },
+            DecodePassRecord {
+                name: "primary_core",
+                elapsed: self.decode_primary_core,
+                stats: self.decode_primary_core_stats,
+                added_detections: self.primary_core_added_detection_count,
+            },
+            DecodePassRecord {
+                name: "failed_local",
+                elapsed: self.failed_local_decode,
+                stats: self.failed_local_decode_stats,
+                added_detections: self.failed_local_added_detection_count,
+            },
+            DecodePassRecord {
+                name: "failed_extra_perspective",
+                elapsed: self.failed_extra_perspective_decode,
+                stats: self.failed_extra_perspective_decode_stats,
+                added_detections: self.failed_extra_perspective_added_detection_count,
+            },
+            DecodePassRecord {
+                name: "failed_fine",
+                elapsed: self.failed_fine_decode,
+                stats: self.failed_fine_decode_stats,
+                added_detections: self.failed_fine_added_detection_count,
+            },
+            DecodePassRecord {
+                name: "supplemental",
+                elapsed: self.decode_supplemental_variants,
+                stats: self.supplemental_decode_stats,
+                added_detections: self.supplemental_decode_stats.decoded_count(),
+            },
+        ]
     }
 
     fn mask_density_x10000(&self) -> usize {
@@ -922,6 +1308,25 @@ impl RunRecord {
         self.trace_roi_area_sum.saturating_mul(10_000) / self.frame_pixels
     }
 
+    fn trace_roi_area_overlap(&self) -> usize {
+        self.trace_roi_area_sum
+            .saturating_sub(self.trace_roi_area_union)
+    }
+
+    fn trace_roi_union_frame_coverage_x10000(&self) -> usize {
+        if self.frame_pixels == 0 {
+            return 0;
+        }
+        self.trace_roi_area_union.saturating_mul(10_000) / self.frame_pixels
+    }
+
+    fn trace_roi_overlap_x1000(&self) -> usize {
+        if self.trace_roi_area_sum == 0 {
+            return 0;
+        }
+        self.trace_roi_area_overlap().saturating_mul(1000) / self.trace_roi_area_sum
+    }
+
     fn candidate_quads_total(&self) -> usize {
         self.roi_quad_count_after_dedup
             + self.primary_variant_quad_count
@@ -935,6 +1340,14 @@ impl RunRecord {
         }
         self.candidate_quads_total().saturating_mul(100) / self.detections
     }
+}
+
+#[derive(Clone, Copy, Debug)]
+struct DecodePassRecord {
+    name: &'static str,
+    elapsed: Duration,
+    stats: aruco::LiveDecodePassStats,
+    added_detections: usize,
 }
 
 fn sparse_gate_profiles() -> &'static [SparseGateProfile] {
@@ -2348,7 +2761,7 @@ fn required_value(
 
 fn print_usage() {
     println!(
-        "usage:\n  eidos_detect_image --input image.jpg --output-dir out [--sheet]\n  eidos_detect_image --input frame.gray.raw --raw-luma 1280x960 --output-dir out\n  eidos_detect_image --manifest manifest.csv --input-dir frames --output-dir out --sheet\n  eidos_detect_image --input-dir frames --raw-luma 1280x720 --output-dir out --sheet\n  eidos_detect_image --input image.jpg --mask-dir masks --output-dir out\n\nOutputs summary.csv, timing_stats.csv, detections_all.csv, detections/<label>.csv, and optionally detections_sheet.png. Use --mask-dir to inject label-matched masks into the downstream detector path and emit stage_sheets/<label>.png. Mask lookup accepts <label>.png/.pgm/.pnm/.jpg/.jpeg/.bmp/.raw/.bin and <label>_solid.png. Use --sparse-gate-report to emit sparse_gate_stats.csv and sparse_gate_summary.csv; add --sparse-gate-images for black/white gate maps; add --cell-features for cell_features_8x8.csv; add --component-features for component_features.csv."
+        "usage:\n  eidos_detect_image --input image.jpg --output-dir out [--sheet]\n  eidos_detect_image --input frame.gray.raw --raw-luma 1280x960 --output-dir out\n  eidos_detect_image --manifest manifest.csv --input-dir frames --output-dir out --sheet\n  eidos_detect_image --input-dir frames --raw-luma 1280x720 --output-dir out --sheet\n  eidos_detect_image --input image.jpg --mask-dir masks --output-dir out\n\nOutputs summary.csv, timing_stats.csv, detections_all.csv, detections/<label>.csv, and optionally detections_sheet.png. Use --stage-sheets to emit input/mask/roi/quads/detections stage_sheets/<label>.png plus stage_sheets_all.png. Use --decode-stage-sheets to emit decode pass input boards in decode_stage_sheets/<label>.png plus decode_stage_sheets_all.png; add --decode-debug-quads-csv to emit exact per-pass decode quad corners without image sheets. Use --mask-dir to inject label-matched masks into the downstream detector path and emit stage_sheets/<label>.png. Mask lookup accepts <label>.png/.pgm/.pnm/.jpg/.jpeg/.bmp/.raw/.bin and <label>_solid.png. Use --sparse-gate-report to emit sparse_gate_stats.csv and sparse_gate_summary.csv; add --sparse-gate-images for black/white gate maps; add --cell-features for cell_features_8x8.csv; add --component-features for component_features.csv."
     );
 }
 
@@ -3191,6 +3604,246 @@ fn write_mask_injection_stage_sheet(
     write_horizontal_stage_sheet(&columns, path)
 }
 
+fn build_detector_stage_sheet_row(
+    args: DetectorStageSheetArgs<'_>,
+) -> Result<RgbImage, Box<dyn Error>> {
+    let mut input = luma_bytes_to_rgb_image(args.input_luma, args.width, args.height)?;
+    let mut mask = cc_runs_to_binary_rgb_image(args.cc_runs, args.width, args.height);
+    let mut roi = cc_runs_to_rgb_image(args.cc_runs, args.width, args.height);
+    let mut quads = luma_bytes_to_rgb_image(args.input_luma, args.width, args.height)?;
+    let mut detections = luma_bytes_to_rgb_image(args.input_luma, args.width, args.height)?;
+
+    darken_image(&mut quads, 2);
+    darken_image(&mut detections, 2);
+    draw_rois_on_image(&mut roi, args.rois, Rgb([0, 255, 120]));
+    draw_quads_on_image(&mut quads, args.quads, Rgb([255, 220, 0]));
+    draw_detections_on_image(&mut detections, args.detections);
+
+    let mask_pixels = args
+        .cc_runs
+        .iter()
+        .map(|run| usize::from(run.x1.saturating_sub(run.x0)))
+        .sum::<usize>();
+    draw_text(
+        &mut input,
+        6,
+        6,
+        &format!("{} {}x{}", args.label, args.width, args.height),
+        Rgb([255, 255, 255]),
+        1,
+    );
+    draw_text(
+        &mut mask,
+        6,
+        6,
+        &format!("runs={} px={mask_pixels}", args.cc_runs.len()),
+        Rgb([255, 255, 255]),
+        1,
+    );
+    draw_text(
+        &mut roi,
+        6,
+        6,
+        &format!("roi={}", args.rois.len()),
+        Rgb([255, 255, 255]),
+        1,
+    );
+    draw_text(
+        &mut quads,
+        6,
+        6,
+        &format!("quads={}", args.quads.items.len()),
+        Rgb([255, 255, 255]),
+        1,
+    );
+    draw_text(
+        &mut detections,
+        6,
+        6,
+        &format!("det={}", args.detections.items.len()),
+        Rgb([255, 255, 255]),
+        1,
+    );
+
+    let columns = [
+        add_label_bar(input, "input"),
+        add_label_bar(mask, "mask"),
+        add_label_bar(roi, "roi"),
+        add_label_bar(quads, "quads"),
+        add_label_bar(detections, "detections"),
+    ];
+    horizontal_stage_sheet_image(&columns)
+}
+
+fn build_decode_stage_sheet_row(
+    args: DecodeStageSheetArgs<'_>,
+) -> Result<RgbImage, Box<dyn Error>> {
+    let debug = args.decode_debug_quads;
+    let columns = [
+        build_decode_input_panel(args)?,
+        build_decode_quad_panel(args, args.quads, "roi quads", Rgb([255, 220, 0]))?,
+        build_decode_quad_panel(args, debug.base, "base decode", Rgb([80, 180, 255]))?,
+        build_decode_quad_panel(args, debug.base_extra, "base extra", Rgb([255, 120, 0]))?,
+        build_decode_quad_panel(
+            args,
+            debug.lattice_rescue,
+            "lattice rescue",
+            Rgb([140, 220, 255]),
+        )?,
+        build_decode_quad_panel(
+            args,
+            debug.primary_core,
+            "primary variants",
+            Rgb([180, 120, 255]),
+        )?,
+        build_decode_quad_panel(args, debug.failed_local, "failed local", Rgb([255, 80, 80]))?,
+        build_decode_quad_panel(
+            args,
+            debug.failed_extra_perspective,
+            "extra perspective",
+            Rgb([255, 80, 200]),
+        )?,
+        build_decode_quad_panel(args, debug.failed_fine, "failed fine", Rgb([255, 180, 80]))?,
+        build_decode_quad_panel(
+            args,
+            debug.supplemental,
+            "supplemental",
+            Rgb([80, 255, 160]),
+        )?,
+        build_decode_detections_panel(args)?,
+    ];
+    horizontal_stage_sheet_image(&columns)
+}
+
+fn build_decode_input_panel(args: DecodeStageSheetArgs<'_>) -> Result<RgbImage, Box<dyn Error>> {
+    let mut image = decode_panel_luma_image(args)?;
+    draw_text(
+        &mut image,
+        6,
+        6,
+        &format!("{} {}x{}", args.label, args.width, args.height),
+        Rgb([255, 255, 255]),
+        1,
+    );
+    Ok(add_label_bar(image, "input"))
+}
+
+fn build_decode_quad_panel(
+    args: DecodeStageSheetArgs<'_>,
+    quads: &aruco::ArucoQuads,
+    label: &str,
+    color: Rgb<u8>,
+) -> Result<RgbImage, Box<dyn Error>> {
+    let mut image = decode_panel_luma_image(args)?;
+    darken_image(&mut image, 2);
+    draw_scaled_quads_on_image(&mut image, quads, args.width, args.height, color);
+    let unique = exact_unique_quad_count(quads);
+    draw_text(
+        &mut image,
+        6,
+        6,
+        &format!("n={} unique={unique}", quads.items.len()),
+        Rgb([255, 255, 255]),
+        1,
+    );
+    Ok(add_label_bar(image, label))
+}
+
+fn build_decode_detections_panel(
+    args: DecodeStageSheetArgs<'_>,
+) -> Result<RgbImage, Box<dyn Error>> {
+    let mut image = decode_panel_luma_image(args)?;
+    darken_image(&mut image, 2);
+    draw_scaled_detections_on_image(&mut image, args.detections, args.width, args.height);
+    draw_text(
+        &mut image,
+        6,
+        6,
+        &format!("det={}", args.detections.items.len()),
+        Rgb([255, 255, 255]),
+        1,
+    );
+    Ok(add_label_bar(image, "detections"))
+}
+
+fn decode_panel_luma_image(args: DecodeStageSheetArgs<'_>) -> Result<RgbImage, Box<dyn Error>> {
+    const DECODE_PANEL_WIDTH: u32 = 420;
+    let image = luma_bytes_to_rgb_image(args.input_luma, args.width, args.height)?;
+    let panel_height =
+        ((args.height as f32) * (DECODE_PANEL_WIDTH as f32 / args.width as f32)).round() as u32;
+    Ok(imageops::resize(
+        &image,
+        DECODE_PANEL_WIDTH,
+        panel_height.max(1),
+        imageops::FilterType::Triangle,
+    ))
+}
+
+fn draw_scaled_quads_on_image(
+    image: &mut RgbImage,
+    quads: &aruco::ArucoQuads,
+    source_width: usize,
+    source_height: usize,
+    color: Rgb<u8>,
+) {
+    for quad in &quads.items {
+        draw_quad_corners(
+            image,
+            scale_corners(
+                quad.corners,
+                image.width(),
+                image.height(),
+                source_width,
+                source_height,
+            ),
+            color,
+        );
+    }
+}
+
+fn draw_scaled_detections_on_image(
+    image: &mut RgbImage,
+    detections: &aruco::ArucoDetections,
+    source_width: usize,
+    source_height: usize,
+) {
+    for detection in &detections.items {
+        draw_quad_corners(
+            image,
+            scale_corners(
+                detection.quad.corners,
+                image.width(),
+                image.height(),
+                source_width,
+                source_height,
+            ),
+            Rgb([0, 255, 120]),
+        );
+    }
+}
+
+fn scale_corners(
+    corners: [aruco::PointI; 4],
+    image_width: u32,
+    image_height: u32,
+    source_width: usize,
+    source_height: usize,
+) -> [aruco::PointI; 4] {
+    corners.map(|point| aruco::PointI {
+        x: ((point.x as f32) * (image_width as f32 / source_width.max(1) as f32)).round() as i32,
+        y: ((point.y as f32) * (image_height as f32 / source_height.max(1) as f32)).round() as i32,
+    })
+}
+
+fn exact_unique_quad_count(quads: &aruco::ArucoQuads) -> usize {
+    let mut seen = std::collections::HashSet::with_capacity(quads.items.len());
+    for quad in &quads.items {
+        let key = quad.corners.map(|point| (point.x, point.y));
+        seen.insert(key);
+    }
+    seen.len()
+}
+
 fn luma_bytes_to_rgb_image(
     bytes: &[u8],
     width: usize,
@@ -3243,6 +3896,26 @@ fn cc_runs_to_rgb_image(
         let x1 = (run.x1 as usize).min(width);
         for x in x0..x1 {
             image.put_pixel(x as u32, y as u32, color);
+        }
+    }
+    image
+}
+
+fn cc_runs_to_binary_rgb_image(
+    runs: &[eidos::mask::ComponentRunRecord],
+    width: usize,
+    height: usize,
+) -> RgbImage {
+    let mut image = RgbImage::from_pixel(width as u32, height as u32, Rgb([0, 0, 0]));
+    for run in runs.iter().copied() {
+        let y = run.y as usize;
+        if y >= height {
+            continue;
+        }
+        let x0 = (run.x0 as usize).min(width);
+        let x1 = (run.x1 as usize).min(width);
+        for x in x0..x1 {
+            image.put_pixel(x as u32, y as u32, Rgb([255, 255, 255]));
         }
     }
     image
@@ -3374,8 +4047,14 @@ fn put_pixel_i32(image: &mut RgbImage, x: i32, y: i32, color: Rgb<u8>) {
 }
 
 fn write_horizontal_stage_sheet(images: &[RgbImage], path: &Path) -> Result<(), Box<dyn Error>> {
+    let sheet = horizontal_stage_sheet_image(images)?;
+    sheet.save(path)?;
+    Ok(())
+}
+
+fn horizontal_stage_sheet_image(images: &[RgbImage]) -> Result<RgbImage, Box<dyn Error>> {
     if images.is_empty() {
-        return Ok(());
+        return Err("stage sheet requires at least one image".into());
     }
     let gap = 4u32;
     let width = images
@@ -3390,8 +4069,7 @@ fn write_horizontal_stage_sheet(images: &[RgbImage], path: &Path) -> Result<(), 
         imageops::replace(&mut sheet, image, x as i64, 0);
         x = x.saturating_add(image.width()).saturating_add(gap);
     }
-    sheet.save(path)?;
-    Ok(())
+    Ok(sheet)
 }
 
 fn rects_intersect_i32(
@@ -3405,6 +4083,69 @@ fn rects_intersect_i32(
     by1: i32,
 ) -> bool {
     ax0 < bx1 && bx0 < ax1 && ay0 < by1 && by0 < ay1
+}
+
+fn frame_roi_union_area(rois: &[eidos::frame::FrameRoi], width: u32, height: u32) -> usize {
+    let width = width as usize;
+    let height = height as usize;
+    if rois.is_empty() || width == 0 || height == 0 {
+        return 0;
+    }
+    let mut boxes = Vec::<(usize, usize, usize, usize)>::with_capacity(rois.len());
+    let mut y_edges = Vec::<usize>::with_capacity(rois.len().saturating_mul(2));
+    for roi in rois.iter().copied() {
+        let x0 = (roi.x as usize).min(width);
+        let y0 = (roi.y as usize).min(height);
+        let x1 = (roi.x as usize)
+            .saturating_add(roi.width as usize)
+            .min(width);
+        let y1 = (roi.y as usize)
+            .saturating_add(roi.height as usize)
+            .min(height);
+        if x0 >= x1 || y0 >= y1 {
+            continue;
+        }
+        boxes.push((x0, y0, x1, y1));
+        y_edges.push(y0);
+        y_edges.push(y1);
+    }
+    if boxes.is_empty() {
+        return 0;
+    }
+    y_edges.sort_unstable();
+    y_edges.dedup();
+    let mut intervals = Vec::<(usize, usize)>::with_capacity(boxes.len());
+    let mut area = 0usize;
+    for y_pair in y_edges.windows(2) {
+        let y0 = y_pair[0];
+        let y1 = y_pair[1];
+        if y0 >= y1 {
+            continue;
+        }
+        intervals.clear();
+        for &(x0, box_y0, x1, box_y1) in &boxes {
+            if box_y0 < y1 && y0 < box_y1 {
+                intervals.push((x0, x1));
+            }
+        }
+        if intervals.is_empty() {
+            continue;
+        }
+        intervals.sort_unstable();
+        let mut covered = 0usize;
+        let mut current = intervals[0];
+        for interval in intervals.iter().copied().skip(1) {
+            if interval.0 <= current.1 {
+                current.1 = current.1.max(interval.1);
+            } else {
+                covered = covered.saturating_add(current.1.saturating_sub(current.0));
+                current = interval;
+            }
+        }
+        covered = covered.saturating_add(current.1.saturating_sub(current.0));
+        area = area.saturating_add(covered.saturating_mul(y1.saturating_sub(y0)));
+    }
+    area
 }
 
 fn neighbor_range_count(
@@ -3506,6 +4247,207 @@ fn write_candidate_features(
             features.diag_ratio_x100.to_string(),
             features.edge_min_x100.to_string(),
             features.edge_max_x100.to_string(),
+            features.touches_frame.to_string(),
+        ])?;
+    }
+    Ok(())
+}
+
+fn write_decode_debug_quads(
+    writer: &mut csv::Writer<File>,
+    label: &str,
+    quads: &aruco::ArucoQuads,
+    debug: &aruco::LiveDecodeDebugQuads<'_>,
+    detections: &aruco::ArucoDetections,
+    frame_width: i32,
+    frame_height: i32,
+) -> Result<(), Box<dyn Error>> {
+    write_decode_debug_quad_rows(
+        writer,
+        label,
+        "roi_quads",
+        quads.items.iter().copied().map(|quad| (quad, None)),
+        frame_width,
+        frame_height,
+    )?;
+    write_decode_debug_quad_rows(
+        writer,
+        label,
+        "base",
+        debug.base.items.iter().copied().map(|quad| (quad, None)),
+        frame_width,
+        frame_height,
+    )?;
+    write_decode_debug_quad_rows(
+        writer,
+        label,
+        "base_extra",
+        debug
+            .base_extra
+            .items
+            .iter()
+            .copied()
+            .map(|quad| (quad, None)),
+        frame_width,
+        frame_height,
+    )?;
+    write_decode_debug_quad_rows(
+        writer,
+        label,
+        "lattice_rescue",
+        debug
+            .lattice_rescue
+            .items
+            .iter()
+            .copied()
+            .map(|quad| (quad, None)),
+        frame_width,
+        frame_height,
+    )?;
+    write_decode_debug_quad_rows(
+        writer,
+        label,
+        "primary_core",
+        debug
+            .primary_core
+            .items
+            .iter()
+            .copied()
+            .map(|quad| (quad, None)),
+        frame_width,
+        frame_height,
+    )?;
+    write_decode_debug_quad_rows(
+        writer,
+        label,
+        "failed_local",
+        debug
+            .failed_local
+            .items
+            .iter()
+            .copied()
+            .map(|quad| (quad, None)),
+        frame_width,
+        frame_height,
+    )?;
+    write_decode_debug_quad_rows(
+        writer,
+        label,
+        "failed_extra_perspective",
+        debug
+            .failed_extra_perspective
+            .items
+            .iter()
+            .copied()
+            .map(|quad| (quad, None)),
+        frame_width,
+        frame_height,
+    )?;
+    write_decode_debug_quad_rows(
+        writer,
+        label,
+        "failed_fine",
+        debug
+            .failed_fine
+            .items
+            .iter()
+            .copied()
+            .map(|quad| (quad, None)),
+        frame_width,
+        frame_height,
+    )?;
+    write_decode_debug_quad_rows(
+        writer,
+        label,
+        "supplemental",
+        debug
+            .supplemental
+            .items
+            .iter()
+            .copied()
+            .map(|quad| (quad, None)),
+        frame_width,
+        frame_height,
+    )?;
+    write_decode_debug_quad_rows(
+        writer,
+        label,
+        "pre_final_detections",
+        debug
+            .pre_final_detections
+            .items
+            .iter()
+            .copied()
+            .map(|detection| {
+                (
+                    detection.quad,
+                    Some((detection.id, detection.rotation, detection.hamming_distance)),
+                )
+            }),
+        frame_width,
+        frame_height,
+    )?;
+    write_decode_debug_quad_rows(
+        writer,
+        label,
+        "detections",
+        detections.items.iter().copied().map(|detection| {
+            (
+                detection.quad,
+                Some((detection.id, detection.rotation, detection.hamming_distance)),
+            )
+        }),
+        frame_width,
+        frame_height,
+    )
+}
+
+fn write_decode_debug_quad_rows<I>(
+    writer: &mut csv::Writer<File>,
+    label: &str,
+    pass: &str,
+    quads: I,
+    frame_width: i32,
+    frame_height: i32,
+) -> Result<(), Box<dyn Error>>
+where
+    I: IntoIterator<Item = (aruco::ArucoQuad, Option<(u32, u8, u8)>)>,
+{
+    for (quad_index, (quad, detection)) in quads.into_iter().enumerate() {
+        let features = quad_features(quad, frame_width, frame_height);
+        let (detection_id, detection_rotation, detection_hamming) = detection
+            .map(|(id, rotation, hamming)| {
+                (id.to_string(), rotation.to_string(), hamming.to_string())
+            })
+            .unwrap_or_else(|| (String::new(), String::new(), String::new()));
+        writer.write_record([
+            label.to_string(),
+            pass.to_string(),
+            quad_index.to_string(),
+            detection_id,
+            detection_rotation,
+            detection_hamming,
+            quad.corners[0].x.to_string(),
+            quad.corners[0].y.to_string(),
+            quad.corners[1].x.to_string(),
+            quad.corners[1].y.to_string(),
+            quad.corners[2].x.to_string(),
+            quad.corners[2].y.to_string(),
+            quad.corners[3].x.to_string(),
+            quad.corners[3].y.to_string(),
+            features.cx_x100.to_string(),
+            features.cy_x100.to_string(),
+            features.area_x2_abs.to_string(),
+            features.bbox_x0.to_string(),
+            features.bbox_y0.to_string(),
+            features.bbox_x1.to_string(),
+            features.bbox_y1.to_string(),
+            features.bbox_w.to_string(),
+            features.bbox_h.to_string(),
+            features.fill_x1000.to_string(),
+            features.side_min_x100.to_string(),
+            features.side_max_x100.to_string(),
+            features.side_ratio_x100.to_string(),
             features.touches_frame.to_string(),
         ])?;
     }
@@ -3626,6 +4568,25 @@ fn write_component_features(
         let min_dim = i64::from(w.min(h)).max(1);
         let aspect_x100 = (i64::from(w.max(h)).saturating_mul(100) / min_dim) as usize;
         let touches_frame = x0 <= 0 || y0 <= 0 || x1 >= frame_width || y1 >= frame_height;
+        let grid8_x0 = (x0.max(0) as usize) / 8;
+        let grid8_y0 = (y0.max(0) as usize) / 8;
+        let grid8_x1 = (x1.max(0) as usize).div_ceil(8);
+        let grid8_y1 = (y1.max(0) as usize).div_ceil(8);
+        let grid8_w = grid8_x1.saturating_sub(grid8_x0);
+        let grid8_h = grid8_y1.saturating_sub(grid8_y0);
+        let grid8_cells = grid8_w.saturating_mul(grid8_h);
+        let grid8_capacity = grid8_cells.saturating_mul(64).max(1);
+        let grid8_fill_x1000 = pixels.saturating_mul(1000) / grid8_capacity;
+        let grid8_run_density_x1000 = if grid8_cells == 0 {
+            0
+        } else {
+            run_count[root].saturating_mul(1000) / grid8_cells
+        };
+        let run_pixels_per_run_x100 = if run_count[root] == 0 {
+            0
+        } else {
+            run_pixels[root].saturating_mul(100) / run_count[root]
+        };
         let mut covered_detection_count = 0usize;
         let mut corner_count = 0usize;
         for detection in &detections.items {
@@ -3676,6 +4637,16 @@ fn write_component_features(
             touches_frame.to_string(),
             run_count[root].to_string(),
             run_pixels[root].to_string(),
+            grid8_x0.to_string(),
+            grid8_y0.to_string(),
+            grid8_x1.to_string(),
+            grid8_y1.to_string(),
+            grid8_w.to_string(),
+            grid8_h.to_string(),
+            grid8_cells.to_string(),
+            grid8_fill_x1000.to_string(),
+            grid8_run_density_x1000.to_string(),
+            run_pixels_per_run_x100.to_string(),
         ])?;
     }
     Ok(())
@@ -3964,6 +4935,12 @@ fn write_summary_csv(path: &Path, records: &[RunRecord]) -> Result<(), Box<dyn E
         "append_hull_dp_quads_us",
         "append_boundary_extrema_quads_us",
         "trace_publish_us",
+        "trace_publish_select_us",
+        "trace_publish_row_emit_us",
+        "trace_publish_row_label_us",
+        "trace_publish_top_us",
+        "trace_publish_bottom_us",
+        "trace_publish_unaccounted_us",
         "trace_join_us",
         "trace_workspace_prepare_us",
         "trace_relabel_us",
@@ -3983,14 +4960,50 @@ fn write_summary_csv(path: &Path, records: &[RunRecord]) -> Result<(), Box<dyn E
         "filter_primary_variants_us",
         "pregate_primary_variants_us",
         "decode_primary_variants_us",
+        "decode_primary_core_us",
+        "failed_local_filter_build_us",
+        "failed_local_decode_us",
+        "failed_extra_perspective_build_us",
+        "failed_extra_perspective_decode_us",
+        "failed_fine_filter_build_us",
+        "failed_fine_decode_us",
+        "lattice_rescue_decode_us",
+        "decode_primary_variants_accounted_children_us",
+        "decode_primary_variants_unaccounted_us",
+        "decode_fallback_total_us",
         "prepare_supplemental_source_us",
         "pregate_supplemental_source_us",
         "build_supplemental_variants_us",
         "pregate_supplemental_variants_us",
         "decode_supplemental_variants_us",
         "final_postprocess_us",
+        "final_outer_border_gate_us",
+        "final_fast_fp_gate_us",
+        "final_same_id_geom_alt_us",
+        "final_same_id_evidence_alt_us",
+        "final_cross_id_evidence_us",
+        "final_corrected_edge_filter_us",
+        "final_detection_dedup_us",
+        "final_corner_postprocess_us",
+        "final_geom_cleanup_us",
+        "final_source_quad_snap_us",
+        "final_input_detection_count",
+        "final_after_outer_border_gate_count",
+        "final_after_fast_fp_gate_count",
+        "final_after_same_id_geom_alt_count",
+        "final_after_same_id_evidence_alt_count",
+        "final_after_cross_id_evidence_count",
+        "final_after_corrected_edge_filter_count",
+        "final_after_detection_dedup_count",
+        "final_after_source_quad_snap_count",
+        "final_after_corner_postprocess_count",
+        "final_after_geom_cleanup_count",
+        "final_postprocess_accounted_children_us",
+        "final_postprocess_unaccounted_us",
         "decode_accounted_children_us",
         "decode_unaccounted_us",
+        "decode_total_input_quads",
+        "decode_total_estimated_mean3x3_luma_loads",
         "trace_roi_count",
         "roi_quad_count_before_dedup",
         "roi_quad_count_after_dedup",
@@ -4015,6 +5028,8 @@ fn write_summary_csv(path: &Path, records: &[RunRecord]) -> Result<(), Box<dyn E
         "trace_same_candidate_rows",
         "trace_same_hit_rows",
         "trace_same_hit_runs",
+        "trace_empty_active_band_skip_count",
+        "trace_empty_active_row_skip_count",
         "trace_label_event_run_count",
         "trace_label_event_union_count",
         "trace_roi_scope_requested",
@@ -4026,13 +5041,26 @@ fn write_summary_csv(path: &Path, records: &[RunRecord]) -> Result<(), Box<dyn E
         "compact_run_count",
         "trace_roi_area_sum",
         "trace_roi_area_avg",
+        "trace_roi_area_union",
+        "trace_roi_area_overlap",
+        "trace_roi_overlap_x1000",
         "trace_roi_area_max",
         "trace_roi_frame_coverage_x10000",
+        "trace_roi_union_frame_coverage_x10000",
         "variant_source_quad_count",
         "primary_variant_quad_count",
         "filtered_primary_variant_quad_count",
         "pregated_primary_variant_quad_count",
         "base_extra_decode_quad_count",
+        "failed_local_source_quad_count",
+        "failed_local_variant_quad_count",
+        "failed_extra_perspective_quad_count",
+        "failed_fine_source_quad_count",
+        "failed_fine_variant_quad_count",
+        "primary_core_added_detection_count",
+        "failed_local_added_detection_count",
+        "failed_extra_perspective_added_detection_count",
+        "failed_fine_added_detection_count",
         "supplemental_source_quad_count",
         "pregated_supplemental_source_quad_count",
         "supplemental_variant_quad_count",
@@ -4064,6 +5092,12 @@ fn write_summary_csv(path: &Path, records: &[RunRecord]) -> Result<(), Box<dyn E
             us(record.append_hull_dp_quads),
             us(record.append_boundary_extrema_quads),
             us(record.trace_publish),
+            us(record.trace_publish_select),
+            us(record.trace_publish_row_emit),
+            us(record.trace_publish_row_label),
+            us(record.trace_publish_top),
+            us(record.trace_publish_bottom),
+            us(record.trace_publish_unaccounted()),
             us(record.trace_join),
             us(record.trace_workspace_prepare),
             us(record.trace_relabel),
@@ -4083,14 +5117,50 @@ fn write_summary_csv(path: &Path, records: &[RunRecord]) -> Result<(), Box<dyn E
             us(record.filter_primary_variants),
             us(record.pregate_primary_variants),
             us(record.decode_primary_variants),
+            us(record.decode_primary_core),
+            us(record.failed_local_filter_build),
+            us(record.failed_local_decode),
+            us(record.failed_extra_perspective_build),
+            us(record.failed_extra_perspective_decode),
+            us(record.failed_fine_filter_build),
+            us(record.failed_fine_decode),
+            us(record.lattice_rescue_decode),
+            us(record.decode_primary_variants_accounted_children()),
+            us(record.decode_primary_variants_unaccounted()),
+            us(record.decode_fallback_total()),
             us(record.prepare_supplemental_source),
             us(record.pregate_supplemental_source),
             us(record.build_supplemental_variants),
             us(record.pregate_supplemental_variants),
             us(record.decode_supplemental_variants),
             us(record.final_postprocess),
+            us(record.final_outer_border_gate),
+            us(record.final_fast_fp_gate),
+            us(record.final_same_id_geom_alt),
+            us(record.final_same_id_evidence_alt),
+            us(record.final_cross_id_evidence),
+            us(record.final_corrected_edge_filter),
+            us(record.final_detection_dedup),
+            us(record.final_corner_postprocess),
+            us(record.final_geom_cleanup),
+            us(record.final_source_quad_snap),
+            record.final_input_detection_count.to_string(),
+            record.final_after_outer_border_gate_count.to_string(),
+            record.final_after_fast_fp_gate_count.to_string(),
+            record.final_after_same_id_geom_alt_count.to_string(),
+            record.final_after_same_id_evidence_alt_count.to_string(),
+            record.final_after_cross_id_evidence_count.to_string(),
+            record.final_after_corrected_edge_filter_count.to_string(),
+            record.final_after_detection_dedup_count.to_string(),
+            record.final_after_source_quad_snap_count.to_string(),
+            record.final_after_corner_postprocess_count.to_string(),
+            record.final_after_geom_cleanup_count.to_string(),
+            us(record.final_postprocess_accounted_children()),
+            us(record.final_postprocess_unaccounted()),
             us(record.decode_accounted_children()),
             us(record.decode_unaccounted()),
+            record.decode_total_input_count().to_string(),
+            record.decode_total_estimated_luma_load_count().to_string(),
             record.trace_roi_count.to_string(),
             record.roi_quad_count_before_dedup.to_string(),
             record.roi_quad_count_after_dedup.to_string(),
@@ -4115,6 +5185,8 @@ fn write_summary_csv(path: &Path, records: &[RunRecord]) -> Result<(), Box<dyn E
             record.trace_same_candidate_rows.to_string(),
             record.trace_same_hit_rows.to_string(),
             record.trace_same_hit_runs.to_string(),
+            record.trace_empty_active_band_skip_count.to_string(),
+            record.trace_empty_active_row_skip_count.to_string(),
             record.trace_label_event_run_count.to_string(),
             record.trace_label_event_union_count.to_string(),
             record.trace_roi_scope_requested.to_string(),
@@ -4126,13 +5198,28 @@ fn write_summary_csv(path: &Path, records: &[RunRecord]) -> Result<(), Box<dyn E
             record.compact_run_count.to_string(),
             record.trace_roi_area_sum.to_string(),
             record.trace_roi_area_avg().to_string(),
+            record.trace_roi_area_union.to_string(),
+            record.trace_roi_area_overlap().to_string(),
+            record.trace_roi_overlap_x1000().to_string(),
             record.trace_roi_area_max.to_string(),
             record.trace_roi_frame_coverage_x10000().to_string(),
+            record.trace_roi_union_frame_coverage_x10000().to_string(),
             record.variant_source_quad_count.to_string(),
             record.primary_variant_quad_count.to_string(),
             record.filtered_primary_variant_quad_count.to_string(),
             record.pregated_primary_variant_quad_count.to_string(),
             record.base_extra_decode_quad_count.to_string(),
+            record.failed_local_source_quad_count.to_string(),
+            record.failed_local_variant_quad_count.to_string(),
+            record.failed_extra_perspective_quad_count.to_string(),
+            record.failed_fine_source_quad_count.to_string(),
+            record.failed_fine_variant_quad_count.to_string(),
+            record.primary_core_added_detection_count.to_string(),
+            record.failed_local_added_detection_count.to_string(),
+            record
+                .failed_extra_perspective_added_detection_count
+                .to_string(),
+            record.failed_fine_added_detection_count.to_string(),
             record.supplemental_source_quad_count.to_string(),
             record.pregated_supplemental_source_quad_count.to_string(),
             record.supplemental_variant_quad_count.to_string(),
@@ -4235,6 +5322,38 @@ fn write_timing_stats_csv(path: &Path, records: &[RunRecord]) -> Result<(), Box<
     )?;
     write_stage_stats(
         &mut writer,
+        "trace_publish_select",
+        records.iter().map(|record| record.trace_publish_select),
+    )?;
+    write_stage_stats(
+        &mut writer,
+        "trace_publish_row_emit",
+        records.iter().map(|record| record.trace_publish_row_emit),
+    )?;
+    write_stage_stats(
+        &mut writer,
+        "trace_publish_row_label",
+        records.iter().map(|record| record.trace_publish_row_label),
+    )?;
+    write_stage_stats(
+        &mut writer,
+        "trace_publish_top",
+        records.iter().map(|record| record.trace_publish_top),
+    )?;
+    write_stage_stats(
+        &mut writer,
+        "trace_publish_bottom",
+        records.iter().map(|record| record.trace_publish_bottom),
+    )?;
+    write_stage_stats(
+        &mut writer,
+        "trace_publish_unaccounted",
+        records
+            .iter()
+            .map(|record| record.trace_publish_unaccounted()),
+    )?;
+    write_stage_stats(
+        &mut writer,
         "trace_join",
         records.iter().map(|record| record.trace_join),
     )?;
@@ -4332,6 +5451,71 @@ fn write_timing_stats_csv(path: &Path, records: &[RunRecord]) -> Result<(), Box<
     )?;
     write_stage_stats(
         &mut writer,
+        "decode_primary_core",
+        records.iter().map(|record| record.decode_primary_core),
+    )?;
+    write_stage_stats(
+        &mut writer,
+        "failed_local_filter_build",
+        records
+            .iter()
+            .map(|record| record.failed_local_filter_build),
+    )?;
+    write_stage_stats(
+        &mut writer,
+        "failed_local_decode",
+        records.iter().map(|record| record.failed_local_decode),
+    )?;
+    write_stage_stats(
+        &mut writer,
+        "failed_extra_perspective_build",
+        records
+            .iter()
+            .map(|record| record.failed_extra_perspective_build),
+    )?;
+    write_stage_stats(
+        &mut writer,
+        "failed_extra_perspective_decode",
+        records
+            .iter()
+            .map(|record| record.failed_extra_perspective_decode),
+    )?;
+    write_stage_stats(
+        &mut writer,
+        "failed_fine_filter_build",
+        records.iter().map(|record| record.failed_fine_filter_build),
+    )?;
+    write_stage_stats(
+        &mut writer,
+        "failed_fine_decode",
+        records.iter().map(|record| record.failed_fine_decode),
+    )?;
+    write_stage_stats(
+        &mut writer,
+        "lattice_rescue_decode",
+        records.iter().map(|record| record.lattice_rescue_decode),
+    )?;
+    write_stage_stats(
+        &mut writer,
+        "decode_primary_variants_accounted_children",
+        records
+            .iter()
+            .map(|record| record.decode_primary_variants_accounted_children()),
+    )?;
+    write_stage_stats(
+        &mut writer,
+        "decode_primary_variants_unaccounted",
+        records
+            .iter()
+            .map(|record| record.decode_primary_variants_unaccounted()),
+    )?;
+    write_stage_stats(
+        &mut writer,
+        "decode_fallback_total",
+        records.iter().map(|record| record.decode_fallback_total()),
+    )?;
+    write_stage_stats(
+        &mut writer,
         "prepare_supplemental_source",
         records
             .iter()
@@ -4372,6 +5556,74 @@ fn write_timing_stats_csv(path: &Path, records: &[RunRecord]) -> Result<(), Box<
     )?;
     write_stage_stats(
         &mut writer,
+        "final_outer_border_gate",
+        records.iter().map(|record| record.final_outer_border_gate),
+    )?;
+    write_stage_stats(
+        &mut writer,
+        "final_fast_fp_gate",
+        records.iter().map(|record| record.final_fast_fp_gate),
+    )?;
+    write_stage_stats(
+        &mut writer,
+        "final_same_id_geom_alt",
+        records.iter().map(|record| record.final_same_id_geom_alt),
+    )?;
+    write_stage_stats(
+        &mut writer,
+        "final_same_id_evidence_alt",
+        records
+            .iter()
+            .map(|record| record.final_same_id_evidence_alt),
+    )?;
+    write_stage_stats(
+        &mut writer,
+        "final_cross_id_evidence",
+        records.iter().map(|record| record.final_cross_id_evidence),
+    )?;
+    write_stage_stats(
+        &mut writer,
+        "final_corrected_edge_filter",
+        records
+            .iter()
+            .map(|record| record.final_corrected_edge_filter),
+    )?;
+    write_stage_stats(
+        &mut writer,
+        "final_detection_dedup",
+        records.iter().map(|record| record.final_detection_dedup),
+    )?;
+    write_stage_stats(
+        &mut writer,
+        "final_corner_postprocess",
+        records.iter().map(|record| record.final_corner_postprocess),
+    )?;
+    write_stage_stats(
+        &mut writer,
+        "final_geom_cleanup",
+        records.iter().map(|record| record.final_geom_cleanup),
+    )?;
+    write_stage_stats(
+        &mut writer,
+        "final_source_quad_snap",
+        records.iter().map(|record| record.final_source_quad_snap),
+    )?;
+    write_stage_stats(
+        &mut writer,
+        "final_postprocess_accounted_children",
+        records
+            .iter()
+            .map(|record| record.final_postprocess_accounted_children()),
+    )?;
+    write_stage_stats(
+        &mut writer,
+        "final_postprocess_unaccounted",
+        records
+            .iter()
+            .map(|record| record.final_postprocess_unaccounted()),
+    )?;
+    write_stage_stats(
+        &mut writer,
         "decode_accounted_children",
         records
             .iter()
@@ -4382,6 +5634,398 @@ fn write_timing_stats_csv(path: &Path, records: &[RunRecord]) -> Result<(), Box<
         "decode_unaccounted",
         records.iter().map(|record| record.decode_unaccounted()),
     )?;
+    writer.flush()?;
+    Ok(())
+}
+
+fn write_pipeline_frame_stats_csv(
+    path: &Path,
+    records: &[RunRecord],
+) -> Result<(), Box<dyn Error>> {
+    let mut writer = csv::Writer::from_path(path)?;
+    writer.write_record([
+        "label",
+        "stage",
+        "elapsed_us",
+        "input_count",
+        "output_count",
+        "work_count",
+        "note",
+    ])?;
+    for record in records {
+        write_pipeline_row(
+            &mut writer,
+            record,
+            "source_setup",
+            record.source_setup,
+            record.frame_pixels,
+            record.frame_pixels,
+            record.frame_pixels,
+            "",
+        )?;
+        write_pipeline_row(
+            &mut writer,
+            record,
+            "mask_prep",
+            record.mask_prep,
+            record.frame_pixels,
+            record.mask_pixels,
+            record.frame_pixels,
+            "",
+        )?;
+        write_pipeline_row(
+            &mut writer,
+            record,
+            "mask_cell_stats",
+            record.mask_cell_stats,
+            record.mask_pixels,
+            record.direct_active_cells,
+            record.direct_active_indices,
+            "",
+        )?;
+        write_pipeline_row(
+            &mut writer,
+            record,
+            "mask_grid_build",
+            record.mask_grid_build,
+            record.direct_active_cells,
+            record.direct_active_indices,
+            record.direct_active_cells,
+            "",
+        )?;
+        write_pipeline_row(
+            &mut writer,
+            record,
+            "mask_emit",
+            record.mask_emit,
+            record.direct_active_indices,
+            record.cc_run_count,
+            record.mask_pixels,
+            "",
+        )?;
+        write_pipeline_row(
+            &mut writer,
+            record,
+            "ccl_roi_select",
+            record.ccl_roi_select,
+            record.cc_run_count,
+            record.cc_label_count,
+            record.cc_run_count,
+            "",
+        )?;
+        write_pipeline_row(
+            &mut writer,
+            record,
+            "prepare_trace_rois",
+            record.prepare_trace_rois,
+            record.cc_label_count,
+            record.trace_roi_count,
+            record.trace_roi_area_union,
+            "",
+        )?;
+        write_pipeline_row(
+            &mut writer,
+            record,
+            "emit_trace_cc_runs",
+            record.emit_trace_cc_runs,
+            record.trace_roi_count,
+            record.trace_run_count,
+            record.trace_roi_area_sum,
+            "",
+        )?;
+        write_pipeline_row(
+            &mut writer,
+            record,
+            "materialize_compact_runs",
+            record.materialize_compact_runs,
+            record.trace_run_count,
+            record.compact_run_count,
+            record.trace_roi_area_sum,
+            "",
+        )?;
+        write_pipeline_row(
+            &mut writer,
+            record,
+            "roi_quads",
+            record.roi_quads,
+            record.trace_roi_count,
+            record.roi_quad_count_before_dedup,
+            record.compact_run_count,
+            "",
+        )?;
+        write_pipeline_row(
+            &mut writer,
+            record,
+            "quad_dedup",
+            record.quad_dedup,
+            record.roi_quad_count_before_dedup,
+            record.roi_quad_count_after_dedup,
+            record.roi_quad_count_before_dedup,
+            "",
+        )?;
+        write_pipeline_row(
+            &mut writer,
+            record,
+            "build_primary_variants",
+            record.build_primary_variants,
+            record.roi_quad_count_after_dedup,
+            record.primary_variant_quad_count,
+            record.primary_variant_quad_count,
+            "",
+        )?;
+        write_pipeline_row(
+            &mut writer,
+            record,
+            "filter_primary_variants",
+            record.filter_primary_variants,
+            record.primary_variant_quad_count,
+            record.filtered_primary_variant_quad_count,
+            record.primary_variant_quad_count,
+            "",
+        )?;
+        write_pipeline_row(
+            &mut writer,
+            record,
+            "pregate_primary_variants",
+            record.pregate_primary_variants,
+            record.filtered_primary_variant_quad_count,
+            record.pregated_primary_variant_quad_count,
+            record.filtered_primary_variant_quad_count,
+            "",
+        )?;
+        write_pipeline_row(
+            &mut writer,
+            record,
+            "decode_base",
+            record.decode_base,
+            record.decode_base_stats.input_count(),
+            record.decode_base_stats.decoded_count(),
+            record.decode_base_stats.estimated_mean3x3_luma_load_count(),
+            "estimated work is 16 payload samples * 9 luma loads per decode input",
+        )?;
+        write_pipeline_row(
+            &mut writer,
+            record,
+            "decode_primary_core",
+            record.decode_primary_core,
+            record.decode_primary_core_stats.input_count(),
+            record.decode_primary_core_stats.decoded_count(),
+            record
+                .decode_primary_core_stats
+                .estimated_mean3x3_luma_load_count(),
+            "estimated work is 16 payload samples * 9 luma loads per decode input",
+        )?;
+        write_pipeline_row(
+            &mut writer,
+            record,
+            "failed_local_build",
+            record.failed_local_filter_build,
+            record.failed_local_source_quad_count,
+            record.failed_local_variant_quad_count,
+            record.failed_local_variant_quad_count,
+            "",
+        )?;
+        write_pipeline_row(
+            &mut writer,
+            record,
+            "failed_local_decode",
+            record.failed_local_decode,
+            record.failed_local_decode_stats.input_count(),
+            record.failed_local_decode_stats.decoded_count(),
+            record
+                .failed_local_decode_stats
+                .estimated_mean3x3_luma_load_count(),
+            "estimated work is 16 payload samples * 9 luma loads per decode input",
+        )?;
+        write_pipeline_row(
+            &mut writer,
+            record,
+            "failed_extra_perspective_build",
+            record.failed_extra_perspective_build,
+            record.failed_local_source_quad_count,
+            record.failed_extra_perspective_quad_count,
+            record.failed_extra_perspective_quad_count,
+            "",
+        )?;
+        write_pipeline_row(
+            &mut writer,
+            record,
+            "failed_extra_perspective_decode",
+            record.failed_extra_perspective_decode,
+            record.failed_extra_perspective_decode_stats.input_count(),
+            record.failed_extra_perspective_decode_stats.decoded_count(),
+            record
+                .failed_extra_perspective_decode_stats
+                .estimated_mean3x3_luma_load_count(),
+            "estimated work is 16 payload samples * 9 luma loads per decode input",
+        )?;
+        write_pipeline_row(
+            &mut writer,
+            record,
+            "failed_fine_build",
+            record.failed_fine_filter_build,
+            record.failed_fine_source_quad_count,
+            record.failed_fine_variant_quad_count,
+            record.failed_fine_variant_quad_count,
+            "",
+        )?;
+        write_pipeline_row(
+            &mut writer,
+            record,
+            "failed_fine_decode",
+            record.failed_fine_decode,
+            record.failed_fine_decode_stats.input_count(),
+            record.failed_fine_decode_stats.decoded_count(),
+            record
+                .failed_fine_decode_stats
+                .estimated_mean3x3_luma_load_count(),
+            "estimated work is 16 payload samples * 9 luma loads per decode input",
+        )?;
+        write_pipeline_row(
+            &mut writer,
+            record,
+            "lattice_rescue_decode",
+            record.lattice_rescue_decode,
+            record.lattice_rescue_decode_stats.input_count(),
+            record.lattice_rescue_decode_stats.decoded_count(),
+            record
+                .lattice_rescue_decode_stats
+                .estimated_mean3x3_luma_load_count(),
+            "estimated work is 16 payload samples * 9 luma loads per decode input",
+        )?;
+        write_pipeline_row(
+            &mut writer,
+            record,
+            "prepare_supplemental_source",
+            record.prepare_supplemental_source,
+            record.roi_quad_count_after_dedup,
+            record.supplemental_source_quad_count,
+            record.roi_quad_count_after_dedup,
+            "",
+        )?;
+        write_pipeline_row(
+            &mut writer,
+            record,
+            "decode_supplemental_variants",
+            record.decode_supplemental_variants,
+            record.supplemental_decode_stats.input_count(),
+            record.supplemental_decode_stats.decoded_count(),
+            record
+                .supplemental_decode_stats
+                .estimated_mean3x3_luma_load_count(),
+            "estimated work is 16 payload samples * 9 luma loads per decode input",
+        )?;
+        write_pipeline_row(
+            &mut writer,
+            record,
+            "final_postprocess",
+            record.final_postprocess,
+            record.detections,
+            record.detections,
+            record.detections,
+            "",
+        )?;
+    }
+    writer.flush()?;
+    Ok(())
+}
+
+fn write_pipeline_row(
+    writer: &mut csv::Writer<File>,
+    record: &RunRecord,
+    stage: &str,
+    elapsed: Duration,
+    input_count: usize,
+    output_count: usize,
+    work_count: usize,
+    note: &str,
+) -> Result<(), Box<dyn Error>> {
+    writer.write_record([
+        record.label.clone(),
+        stage.to_string(),
+        us(elapsed),
+        input_count.to_string(),
+        output_count.to_string(),
+        work_count.to_string(),
+        note.to_string(),
+    ])?;
+    Ok(())
+}
+
+fn write_decode_pass_stats_csv(path: &Path, records: &[RunRecord]) -> Result<(), Box<dyn Error>> {
+    let mut writer = csv::Writer::from_path(path)?;
+    writer.write_record([
+        "label",
+        "pass",
+        "elapsed_us",
+        "primary_input_quads",
+        "primary_decoded",
+        "primary_rejected",
+        "primary_oob",
+        "primary_correction_reject",
+        "primary_empty_dictionary_reject",
+        "primary_wrong_size_reject",
+        "extra_input_quads",
+        "extra_decoded",
+        "extra_rejected",
+        "extra_oob",
+        "extra_correction_reject",
+        "extra_empty_dictionary_reject",
+        "extra_wrong_size_reject",
+        "extra_pregate_rejected",
+        "total_input_quads",
+        "total_decoded",
+        "total_rejected",
+        "total_oob",
+        "total_correction_reject",
+        "total_empty_dictionary_reject",
+        "total_wrong_size_reject",
+        "estimated_payload_samples",
+        "estimated_mean3x3_luma_loads",
+        "added_detections",
+    ])?;
+    for record in records {
+        for pass in record.decode_pass_stats() {
+            let stats = pass.stats;
+            if stats.input_count() == 0
+                && stats.extra_pregate_rejected_count == 0
+                && pass.elapsed.is_zero()
+                && pass.added_detections == 0
+            {
+                continue;
+            }
+            writer.write_record([
+                record.label.clone(),
+                pass.name.to_string(),
+                us(pass.elapsed),
+                stats.primary_input_count.to_string(),
+                stats.primary_decoded_count.to_string(),
+                stats.primary_rejected_count.to_string(),
+                stats.primary_sampler_out_of_bounds_count.to_string(),
+                stats.primary_correction_reject_count.to_string(),
+                stats.primary_empty_dictionary_reject_count.to_string(),
+                stats.primary_wrong_size_reject_count.to_string(),
+                stats.extra_input_count.to_string(),
+                stats.extra_decoded_count.to_string(),
+                stats.extra_rejected_count.to_string(),
+                stats.extra_sampler_out_of_bounds_count.to_string(),
+                stats.extra_correction_reject_count.to_string(),
+                stats.extra_empty_dictionary_reject_count.to_string(),
+                stats.extra_wrong_size_reject_count.to_string(),
+                stats.extra_pregate_rejected_count.to_string(),
+                stats.input_count().to_string(),
+                stats.decoded_count().to_string(),
+                stats.rejected_count().to_string(),
+                stats.sampler_out_of_bounds_count().to_string(),
+                stats.correction_reject_count().to_string(),
+                stats.empty_dictionary_reject_count().to_string(),
+                stats.wrong_size_reject_count().to_string(),
+                stats.estimated_payload_sample_count().to_string(),
+                stats.estimated_mean3x3_luma_load_count().to_string(),
+                pass.added_detections.to_string(),
+            ])?;
+        }
+    }
     writer.flush()?;
     Ok(())
 }
@@ -4523,6 +6167,20 @@ fn write_work_stats_csv(path: &Path, records: &[RunRecord]) -> Result<(), Box<dy
     )?;
     write_usize_stats(
         &mut writer,
+        "trace_empty_active_band_skip_count",
+        records
+            .iter()
+            .map(|record| record.trace_empty_active_band_skip_count),
+    )?;
+    write_usize_stats(
+        &mut writer,
+        "trace_empty_active_row_skip_count",
+        records
+            .iter()
+            .map(|record| record.trace_empty_active_row_skip_count),
+    )?;
+    write_usize_stats(
+        &mut writer,
         "trace_label_event_run_count",
         records
             .iter()
@@ -4547,6 +6205,46 @@ fn write_work_stats_csv(path: &Path, records: &[RunRecord]) -> Result<(), Box<dy
     )?;
     write_usize_stats(
         &mut writer,
+        "trace_roi_scope_requested",
+        records
+            .iter()
+            .map(|record| record.trace_roi_scope_requested),
+    )?;
+    write_usize_stats(
+        &mut writer,
+        "trace_roi_scope_used",
+        records.iter().map(|record| record.trace_roi_scope_used),
+    )?;
+    write_usize_stats(
+        &mut writer,
+        "trace_roi_scope_full_frame",
+        records
+            .iter()
+            .map(|record| record.trace_roi_scope_full_frame),
+    )?;
+    write_usize_stats(
+        &mut writer,
+        "trace_roi_scope_selected_area_x1000",
+        records
+            .iter()
+            .map(|record| record.trace_roi_scope_selected_area_x1000),
+    )?;
+    write_usize_stats(
+        &mut writer,
+        "trace_roi_scope_union_area_x1000",
+        records
+            .iter()
+            .map(|record| record.trace_roi_scope_union_area_x1000),
+    )?;
+    write_usize_stats(
+        &mut writer,
+        "trace_roi_scope_summed_area_x1000",
+        records
+            .iter()
+            .map(|record| record.trace_roi_scope_summed_area_x1000),
+    )?;
+    write_usize_stats(
+        &mut writer,
         "trace_roi_area_sum",
         records.iter().map(|record| record.trace_roi_area_sum),
     )?;
@@ -4554,6 +6252,23 @@ fn write_work_stats_csv(path: &Path, records: &[RunRecord]) -> Result<(), Box<dy
         &mut writer,
         "trace_roi_area_avg",
         records.iter().map(|record| record.trace_roi_area_avg()),
+    )?;
+    write_usize_stats(
+        &mut writer,
+        "trace_roi_area_union",
+        records.iter().map(|record| record.trace_roi_area_union),
+    )?;
+    write_usize_stats(
+        &mut writer,
+        "trace_roi_area_overlap",
+        records.iter().map(|record| record.trace_roi_area_overlap()),
+    )?;
+    write_usize_stats(
+        &mut writer,
+        "trace_roi_overlap_x1000",
+        records
+            .iter()
+            .map(|record| record.trace_roi_overlap_x1000()),
     )?;
     write_usize_stats(
         &mut writer,
@@ -4566,6 +6281,13 @@ fn write_work_stats_csv(path: &Path, records: &[RunRecord]) -> Result<(), Box<dy
         records
             .iter()
             .map(|record| record.trace_roi_frame_coverage_x10000()),
+    )?;
+    write_usize_stats(
+        &mut writer,
+        "trace_roi_union_frame_coverage_x10000",
+        records
+            .iter()
+            .map(|record| record.trace_roi_union_frame_coverage_x10000()),
     )?;
     write_usize_stats(
         &mut writer,
@@ -4583,10 +6305,31 @@ fn write_work_stats_csv(path: &Path, records: &[RunRecord]) -> Result<(), Box<dy
     )?;
     write_usize_stats(
         &mut writer,
+        "base_extra_decode_quad_count",
+        records
+            .iter()
+            .map(|record| record.base_extra_decode_quad_count),
+    )?;
+    write_usize_stats(
+        &mut writer,
         "supplemental_decode_quad_count",
         records
             .iter()
             .map(|record| record.supplemental_decode_quad_count),
+    )?;
+    write_usize_stats(
+        &mut writer,
+        "decode_total_input_quads",
+        records
+            .iter()
+            .map(|record| record.decode_total_input_count()),
+    )?;
+    write_usize_stats(
+        &mut writer,
+        "decode_total_estimated_mean3x3_luma_loads",
+        records
+            .iter()
+            .map(|record| record.decode_total_estimated_luma_load_count()),
     )?;
     write_usize_stats(
         &mut writer,

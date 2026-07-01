@@ -84,9 +84,9 @@ pub(crate) fn live_base_extra_pregate_config()
 
 pub(crate) fn quad_dedup_config() -> crate::QuadDedupConfig {
     crate::QuadDedupConfig {
-        center_dist_px: env_f32("FASTEDGE_QUAD_DEDUP_CENTER_PX", 4.0),
-        min_area_ratio: env_f32("FASTEDGE_QUAD_DEDUP_MIN_AREA_RATIO", 0.70),
-        max_corner_dist_px: env_f32("FASTEDGE_QUAD_DEDUP_MAX_CORNER_PX", 8.0),
+        center_dist_px: env_f32("FASTEDGE_QUAD_DEDUP_CENTER_PX", 16.0),
+        min_area_ratio: env_f32("FASTEDGE_QUAD_DEDUP_MIN_AREA_RATIO", 0.35),
+        max_corner_dist_px: env_f32("FASTEDGE_QUAD_DEDUP_MAX_CORNER_PX", 32.0),
     }
 }
 
@@ -131,6 +131,14 @@ pub(crate) fn live_extra_sample_mode()
     match runtime_string("FASTEDGE_LIVE_EXTRA_SAMPLE_MODE") {
         Some(value) => crate::parse_bit_grid_sample_mode(&value),
         None => Ok(crate::BitGridSampleMode::Mean3x3BestHammingPerspective),
+    }
+}
+
+pub(crate) fn live_primary_sample_mode()
+-> Result<crate::BitGridSampleMode, Box<dyn std::error::Error>> {
+    match runtime_string("FASTEDGE_LIVE_PRIMARY_SAMPLE_MODE") {
+        Some(value) => crate::parse_bit_grid_sample_mode(&value),
+        None => Ok(crate::BitGridSampleMode::Mean3x3BestHamming),
     }
 }
 
@@ -259,7 +267,7 @@ pub(crate) fn edge_refine_scan_config() -> (i32, f32, bool, bool) {
 
 pub(crate) fn local_corner_refine_config() -> (i32, f32) {
     (
-        env_i32("EIDOS_DETECTION_EDGE_REFINE_LOCAL_SEARCH_PX", 6).clamp(2, 12),
+        env_i32("EIDOS_DETECTION_EDGE_REFINE_LOCAL_SEARCH_PX", 6).clamp(1, 12),
         env_f32("EIDOS_DETECTION_EDGE_REFINE_LOCAL_MIN_GAIN", 3.0),
     )
 }
@@ -574,7 +582,7 @@ pub(crate) fn fastedge_direct_rowrun_config() -> FastedgeDirectRowrunConfig {
         relabel_geom_specialized: env_flag("FASTEDGE_DIRECT_RELABEL_GEOM_SPECIALIZED"),
         relabel_geom_defer_extrema: env_flag("FASTEDGE_DIRECT_RELABEL_GEOM_DEFER_EXTREMA"),
         relabel_geom_unchecked: env_flag("FASTEDGE_DIRECT_RELABEL_GEOM_UNCHECKED"),
-        par_relabel_fast_bounds: env_flag("FASTEDGE_DIRECT_PAR_RELABEL_FAST_BOUNDS"),
+        par_relabel_fast_bounds: env_flag_default("FASTEDGE_DIRECT_PAR_RELABEL_FAST_BOUNDS", true),
         par_relabel_geom: env_flag("FASTEDGE_DIRECT_PAR_RELABEL_GEOM"),
         candidate_geom_after_bounds: env_flag("FASTEDGE_DIRECT_CANDIDATE_GEOM_AFTER_BOUNDS"),
         relabel_skip_bounds_prefill: env_flag_default(
@@ -974,8 +982,10 @@ pub(crate) fn live_fastedge_runtime_config()
             && !env_flag("FASTEDGE_LIVE_DISABLE_VARIANT_EXTRA_DECODER"),
         primary_variants_enabled: !env_flag("FASTEDGE_LIVE_DISABLE_PRIMARY_VARIANTS"),
         fused_primary_variants: env_flag_default("FASTEDGE_LIVE_FUSED_PRIMARY_VARIANTS", false),
-        supplemental_variants_enabled: !env_flag("FASTEDGE_LIVE_DISABLE_SUPPLEMENTAL_VARIANTS")
-            && !env_flag("FASTEDGE_LIVE_DISABLE_SUPPLEMENTAL"),
+        // 2026-07-01 baseline: regular and golden both use base + selected
+        // failed-local decode. Do not re-enable supplemental/lattice/fast-FP
+        // as default behavior without a fresh CM5 baseline update.
+        supplemental_variants_enabled: false,
         primary_max_variants: env_usize("FASTEDGE_LIVE_PRIMARY_MAX_VARIANTS", 32_768),
         primary_skip_center_px: env_f32("FASTEDGE_LIVE_PRIMARY_SKIP_CENTER_PX", 1.0),
         supplemental_max_variants: env_usize("FASTEDGE_LIVE_SUPPLEMENTAL_MAX_VARIANTS", 108),
@@ -1041,7 +1051,7 @@ pub(crate) fn live_fastedge_runtime_config()
         parallel_quad_sources: env_flag_default("FASTEDGE_LIVE_PARALLEL_QUAD_SOURCES", false),
         dedup_quads_before_variants: env_flag_default(
             "FASTEDGE_LIVE_DEDUP_QUADS_BEFORE_VARIANTS",
-            false,
+            true,
         ),
         candidate_max_aspect_x100: env_usize("FASTEDGE_LIVE_CANDIDATE_MAX_ASPECT_X100", 0),
         candidate_min_fill_x1000: env_usize("FASTEDGE_LIVE_CANDIDATE_MIN_FILL_X1000", 0),
@@ -1069,7 +1079,7 @@ pub(crate) fn live_fastedge_runtime_config()
             0,
         ),
         prepare_variant_source_stats: env_flag("FASTEDGE_LIVE_PREPARE_VARIANT_SOURCE_STATS"),
-        lattice_rescue: env_flag("FASTEDGE_LIVE_LATTICE_RESCUE"),
+        lattice_rescue: false,
         lattice_rescue_min_step_px: env_f32("FASTEDGE_LIVE_LATTICE_RESCUE_MIN_STEP_PX", 20.0),
         lattice_rescue_max_step_px: env_f32("FASTEDGE_LIVE_LATTICE_RESCUE_MAX_STEP_PX", 76.0),
         lattice_rescue_min_area_ratio: env_f32("FASTEDGE_LIVE_LATTICE_RESCUE_MIN_AREA_RATIO", 0.55),
@@ -1093,7 +1103,7 @@ pub(crate) fn live_fastedge_runtime_config()
         ),
         skip_quad_dedup: env_flag("FASTEDGE_SKIP_QUAD_DEDUP"),
         skip_outer_border_gate: env_flag("FASTEDGE_LIVE_SKIP_OUTER_BORDER_GATE"),
-        skip_fast_fp_gate: env_flag("FASTEDGE_LIVE_SKIP_FAST_FP_GATE"),
+        skip_fast_fp_gate: true,
         skip_detection_dedup: env_flag("FASTEDGE_LIVE_SKIP_DETECTION_DEDUP"),
         fast_detection_dedup: env_flag("FASTEDGE_FAST_DETECTION_DEDUP"),
         skip_corner_postprocess: env_flag("FASTEDGE_LIVE_SKIP_CORNER_POSTPROCESS"),

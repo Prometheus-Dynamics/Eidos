@@ -147,6 +147,11 @@ path = "eidos-detectors/detect_image.rs"
 required-features = ["csv"]
 
 [[bin]]
+name = "eidos_detection_evidence_probe"
+path = "eidos-detectors/detection_evidence_probe.rs"
+required-features = ["csv"]
+
+[[bin]]
 name = "eidos_visual_sanity"
 path = "visual_sanity.rs"
 

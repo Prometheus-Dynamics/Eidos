@@ -16,6 +16,11 @@ Options:
   --pass PASS              sshpass password (default: root). Empty uses plain ssh.
   --remote-root DIR        CM5 corpus root containing manifest.csv.
   --remote-bin PATH        CM5 binary install path (default: /tmp/eidos_detect_image_current).
+  --build-timeout DURATION Local timeout for the cross build command
+                           (default: env CM5_BUILD_TIMEOUT or 20m).
+  --remote-timeout DURATION
+                           Local timeout for the CM5 detector run command
+                           (default: env CM5_REMOTE_TIMEOUT or 15m).
   --baseline-csv PATH      Local detections_all.csv to compare every case against.
                            Use "none" to disable. If omitted, only cases in this
                            run are compared against the first case.
@@ -26,6 +31,7 @@ Options:
   --allow-fail             Archive failed cases instead of returning a failing exit.
   --keep-remote            Do not delete the remote run directory after pulling results.
   --sheet                  Ask runner to write detections_sheet.png for each case.
+  --stage-sheets           Ask runner to write input/mask/roi/quads/detections stage sheets.
   --write-overlays         Ask runner to write per-frame overlays for each case.
   --write-mask-images      Ask runner to write black/white CC-run mask images for each case.
   --sparse-gate-report     Ask runner to write sparse_gate_stats.csv and sparse_gate_summary.csv.
@@ -37,7 +43,7 @@ Options:
   -h, --help               Show this help.
 
 Presets:
-  current  Run the current detector with its compiled/default env path.
+  current  Run the current baseline detector with its compiled/default env path.
   speed    Run current plus the current speed candidates we have been testing.
   legacy   Run the older broad ablation set.
   none     Run no defaults; useful with --case/--extra-case only.
@@ -48,6 +54,7 @@ Useful examples:
   scripts/cm5-fastedge-run.sh --preset speed --repeats 3
   scripts/cm5-fastedge-run.sh --case base:
   scripts/cm5-fastedge-run.sh --case 'roi_mode:FASTEDGE_LIVE_ROI_FRONTEND=countgrid-hyst'
+  scripts/cm5-fastedge-run.sh --case 'ab:FLAG_A=1,FLAG_B=0'
 
 Every run is archived under metrics/cm5-fastedge-runs/<run_id> with binary hashes,
 source hashes, dataset hashes, archive hashes, git diffs, device info, remote logs,
@@ -66,12 +73,46 @@ cleanup_tmp_files() {
     [[ -n "$tmp_file" ]] && rm -f "$tmp_file" || true
   done
 }
+active_remote_dir=""
+active_remote_dir_q=""
+cleanup_remote_run() {
+  [[ -n "${active_remote_dir:-}" ]] || return 0
+  declare -p ssh_base >/dev/null 2>&1 || return 0
+  [[ "${#ssh_base[@]}" -gt 0 ]] || return 0
+
+  local remote_pattern remote_rm
+  remote_pattern="${active_remote_dir//\//\\/}"
+  remote_rm="${active_remote_dir_q:-$(printf '%q' "$active_remote_dir")}"
+  timeout --foreground --kill-after=5s 10s "${ssh_base[@]}" "
+    for p in \$(ps -eo pid,args | awk '/$remote_pattern/ && !/awk/ { print \$1 }'); do
+      kill -TERM \$p 2>/dev/null || true
+    done
+    sleep 1
+    for p in \$(ps -eo pid,args | awk '/$remote_pattern/ && !/awk/ { print \$1 }'); do
+      kill -KILL \$p 2>/dev/null || true
+    done
+    rm -rf $remote_rm
+  " >/dev/null 2>&1 || true
+}
+abort_cleanup() {
+  trap - INT TERM
+  cleanup_remote_run
+  cleanup_tmp_files
+  exit 130
+}
 trap cleanup_tmp_files EXIT
+trap abort_cleanup INT TERM
 
 cm5_host="${CM5_HOST:-root@172.31.250.1}"
 cm5_pass="${CM5_PASS:-root}"
 cm5_root="${CM5_ROOT:-/var/lib/helios/eidos-opencv-neon/eidos/stills/local78_20260605}"
 cm5_bin="${CM5_BIN:-/tmp/eidos_detect_image_current}"
+cm5_build_timeout="${CM5_BUILD_TIMEOUT:-20m}"
+cm5_remote_timeout="${CM5_REMOTE_TIMEOUT:-15m}"
+cm5_transfer_timeout="${CM5_TRANSFER_TIMEOUT:-5m}"
+cm5_ssh_connect_timeout="${CM5_SSH_CONNECT_TIMEOUT:-10}"
+cm5_ssh_alive_interval="${CM5_SSH_ALIVE_INTERVAL:-15}"
+cm5_ssh_alive_count="${CM5_SSH_ALIVE_COUNT:-3}"
 baseline_csv="${CM5_BASELINE_CSV:-auto}"
 out_root="${CM5_OUT_ROOT:-metrics/cm5-fastedge-runs}"
 target="${CM5_TARGET:-aarch64-unknown-linux-gnu}"
@@ -86,6 +127,7 @@ upload=1
 keep_remote=0
 allow_fail=0
 sheet=0
+stage_sheets=0
 write_overlays=0
 write_mask_images=0
 trace_profile=0
@@ -99,33 +141,35 @@ cases=()
 extra_cases=()
 custom_cases=0
 
-speed_env_common="FASTEDGE_LIVE_FUSED_PRIMARY_VARIANTS=1 EIDOS_DETECTION_GUARDED_CORNER_SELECT=0 FASTEDGE_LIVE_APPEND_HULL_FROM_CURRENT=1 TRACE_COMPACT_HULL_ONLY=1 FASTEDGE_LIVE_DISABLE_VARIANT_EXTRA_DECODER=1 FASTEDGE_LIVE_TRACE_ROI_MIN_AREA=128"
+speed_env_common="FASTEDGE_LIVE_FUSED_PRIMARY_VARIANTS=1,EIDOS_DETECTION_GUARDED_CORNER_SELECT=0,FASTEDGE_LIVE_APPEND_HULL_FROM_CURRENT=1,TRACE_COMPACT_HULL_ONLY=1,FASTEDGE_LIVE_DISABLE_VARIANT_EXTRA_DECODER=1,FASTEDGE_LIVE_TRACE_ROI_MIN_AREA=128"
 
 preset_cases() {
   local name="$1"
   case "$name" in
     current)
+      # Current means the 2026-07-01 baseline defaults baked into the binary:
+      # base decode + selected sequential pregated failed-local decode only.
       printf '%s\n' "current:"
       ;;
     speed)
       printf '%s\n' \
         "current:" \
-        "best_overlap_seqtrace:${speed_env_common} FASTEDGE_LIVE_TRACE_ROI_SPLIT_SIZE=192 FASTEDGE_LIVE_TRACE_ROI_SPLIT_PAD=0 FASTEDGE_LIVE_PRIMARY_MAX_VARIANTS=4 FASTEDGE_LIVE_PARALLEL_ROI_TRACE=0 FASTEDGE_LIVE_PARALLEL_QUAD_SOURCES=1" \
-        "best_overlap_seqtrace_pregate:${speed_env_common} FASTEDGE_LIVE_TRACE_ROI_SPLIT_SIZE=192 FASTEDGE_LIVE_TRACE_ROI_SPLIT_PAD=0 FASTEDGE_LIVE_PRIMARY_MAX_VARIANTS=4 FASTEDGE_LIVE_PARALLEL_ROI_TRACE=0 FASTEDGE_LIVE_PARALLEL_QUAD_SOURCES=1 FASTEDGE_LIVE_BASE_EXTRA_PREGATE_MIN_DELTA=4 FASTEDGE_LIVE_BASE_EXTRA_PREGATE_MIN_RANGE=6" \
-        "best_split192_cap4_parallel:${speed_env_common} FASTEDGE_LIVE_TRACE_ROI_SPLIT_SIZE=192 FASTEDGE_LIVE_TRACE_ROI_SPLIT_PAD=0 FASTEDGE_LIVE_PRIMARY_MAX_VARIANTS=4 FASTEDGE_LIVE_PARALLEL_ROI_TRACE=1" \
-        "best_split192_cap4:${speed_env_common} FASTEDGE_LIVE_TRACE_ROI_SPLIT_SIZE=192 FASTEDGE_LIVE_TRACE_ROI_SPLIT_PAD=0 FASTEDGE_LIVE_PRIMARY_MAX_VARIANTS=4" \
-        "fast_no_compact_trace:${speed_env_common} FASTEDGE_LIVE_TRACE_ROI_SPLIT_SIZE=256 FASTEDGE_LIVE_TRACE_ROI_SPLIT_PAD=0 FASTEDGE_LIVE_PRIMARY_MAX_VARIANTS=8 FASTEDGE_LIVE_DISABLE_COMPACT_TRACE=1" \
-        "experimental_selective_trace:${speed_env_common} FASTEDGE_LIVE_TRACE_ROI_SPLIT_SIZE=256 FASTEDGE_LIVE_TRACE_ROI_SPLIT_PAD=0 FASTEDGE_LIVE_PRIMARY_MAX_VARIANTS=8 FASTEDGE_LIVE_SELECTIVE_COMPACT_TRACE=1 FASTEDGE_LIVE_SELECTIVE_TRACE_SKIP_COVER_X100=5"
+        "best_overlap_seqtrace:${speed_env_common},FASTEDGE_LIVE_TRACE_ROI_SPLIT_SIZE=192,FASTEDGE_LIVE_TRACE_ROI_SPLIT_PAD=0,FASTEDGE_LIVE_PRIMARY_MAX_VARIANTS=4,FASTEDGE_LIVE_PARALLEL_ROI_TRACE=0,FASTEDGE_LIVE_PARALLEL_QUAD_SOURCES=1" \
+        "best_overlap_seqtrace_pregate:${speed_env_common},FASTEDGE_LIVE_TRACE_ROI_SPLIT_SIZE=192,FASTEDGE_LIVE_TRACE_ROI_SPLIT_PAD=0,FASTEDGE_LIVE_PRIMARY_MAX_VARIANTS=4,FASTEDGE_LIVE_PARALLEL_ROI_TRACE=0,FASTEDGE_LIVE_PARALLEL_QUAD_SOURCES=1,FASTEDGE_LIVE_BASE_EXTRA_PREGATE_MIN_DELTA=4,FASTEDGE_LIVE_BASE_EXTRA_PREGATE_MIN_RANGE=6" \
+        "best_split192_cap4_parallel:${speed_env_common},FASTEDGE_LIVE_TRACE_ROI_SPLIT_SIZE=192,FASTEDGE_LIVE_TRACE_ROI_SPLIT_PAD=0,FASTEDGE_LIVE_PRIMARY_MAX_VARIANTS=4,FASTEDGE_LIVE_PARALLEL_ROI_TRACE=1" \
+        "best_split192_cap4:${speed_env_common},FASTEDGE_LIVE_TRACE_ROI_SPLIT_SIZE=192,FASTEDGE_LIVE_TRACE_ROI_SPLIT_PAD=0,FASTEDGE_LIVE_PRIMARY_MAX_VARIANTS=4" \
+        "fast_no_compact_trace:${speed_env_common},FASTEDGE_LIVE_TRACE_ROI_SPLIT_SIZE=256,FASTEDGE_LIVE_TRACE_ROI_SPLIT_PAD=0,FASTEDGE_LIVE_PRIMARY_MAX_VARIANTS=8,FASTEDGE_LIVE_DISABLE_COMPACT_TRACE=1" \
+        "experimental_selective_trace:${speed_env_common},FASTEDGE_LIVE_TRACE_ROI_SPLIT_SIZE=256,FASTEDGE_LIVE_TRACE_ROI_SPLIT_PAD=0,FASTEDGE_LIVE_PRIMARY_MAX_VARIANTS=8,FASTEDGE_LIVE_SELECTIVE_COMPACT_TRACE=1,FASTEDGE_LIVE_SELECTIVE_TRACE_SKIP_COVER_X100=5"
       ;;
     legacy)
       printf '%s\n' \
         "base:" \
-        "split2_o128:FASTEDGE_LIVE_PARALLEL_ROI_TRACE=1 FASTEDGE_LIVE_PARALLEL_TRACE_SPLITS=2 FASTEDGE_LIVE_PARALLEL_TRACE_OVERLAP=128" \
+        "split2_o128:FASTEDGE_LIVE_PARALLEL_ROI_TRACE=1,FASTEDGE_LIVE_PARALLEL_TRACE_SPLITS=2,FASTEDGE_LIVE_PARALLEL_TRACE_OVERLAP=128" \
         "no_guarded:EIDOS_DETECTION_GUARDED_CORNER_SELECT=0" \
-        "no_edge_no_guarded:EIDOS_DETECTION_EDGE_REFINE=0 EIDOS_DETECTION_GUARDED_CORNER_SELECT=0" \
+        "no_edge_no_guarded:EIDOS_DETECTION_EDGE_REFINE=0,EIDOS_DETECTION_GUARDED_CORNER_SELECT=0" \
         "no_hull:FASTEDGE_APPEND_COMPONENT_HULL_DP_QUADS=0" \
         "no_boundary:FASTEDGE_APPEND_COMPONENT_BOUNDARY_EXTREMA_QUADS=0" \
-        "no_hull_boundary:FASTEDGE_APPEND_COMPONENT_HULL_DP_QUADS=0 FASTEDGE_APPEND_COMPONENT_BOUNDARY_EXTREMA_QUADS=0"
+        "no_hull_boundary:FASTEDGE_APPEND_COMPONENT_HULL_DP_QUADS=0,FASTEDGE_APPEND_COMPONENT_BOUNDARY_EXTREMA_QUADS=0"
       ;;
     none)
       ;;
@@ -183,6 +227,16 @@ while [[ $# -gt 0 ]]; do
       cm5_bin="$2"
       shift 2
       ;;
+    --build-timeout)
+      [[ $# -ge 2 ]] || { echo "missing value for --build-timeout" >&2; exit 2; }
+      cm5_build_timeout="$2"
+      shift 2
+      ;;
+    --remote-timeout)
+      [[ $# -ge 2 ]] || { echo "missing value for --remote-timeout" >&2; exit 2; }
+      cm5_remote_timeout="$2"
+      shift 2
+      ;;
     --baseline-csv)
       [[ $# -ge 2 ]] || { echo "missing value for --baseline-csv" >&2; exit 2; }
       baseline_csv="$2"
@@ -216,6 +270,10 @@ while [[ $# -gt 0 ]]; do
       ;;
     --sheet)
       sheet=1
+      shift
+      ;;
+    --stage-sheets)
+      stage_sheets=1
       shift
       ;;
     --write-overlays)
@@ -314,8 +372,10 @@ need_cmd git
 need_cmd mktemp
 need_cmd sha256sum
 need_cmd sort
+need_cmd scp
 need_cmd ssh
 need_cmd tar
+need_cmd timeout
 if [[ "$build" -eq 1 ]]; then
   need_cmd cross
 fi
@@ -323,11 +383,28 @@ if [[ -n "$cm5_pass" ]]; then
   need_cmd sshpass
 fi
 
-ssh_opts=(-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR)
+ssh_opts=(
+  -o StrictHostKeyChecking=no
+  -o UserKnownHostsFile=/dev/null
+  -o LogLevel=ERROR
+  -o ConnectTimeout="$cm5_ssh_connect_timeout"
+  -o ServerAliveInterval="$cm5_ssh_alive_interval"
+  -o ServerAliveCountMax="$cm5_ssh_alive_count"
+)
 ssh_base=(ssh "${ssh_opts[@]}" "$cm5_host")
+scp_base=(scp -O "${ssh_opts[@]}")
 if [[ -n "$cm5_pass" ]]; then
   ssh_base=(sshpass -p "$cm5_pass" ssh "${ssh_opts[@]}" "$cm5_host")
+  scp_base=(sshpass -p "$cm5_pass" scp -O "${ssh_opts[@]}")
 fi
+
+ssh_transfer() {
+  timeout --foreground --kill-after=10s "$cm5_transfer_timeout" "${ssh_base[@]}" "$@"
+}
+
+ssh_remote_run() {
+  timeout --foreground --kill-after=10s "$cm5_remote_timeout" "${ssh_base[@]}" "$@"
+}
 
 target_dir="${CARGO_TARGET_DIR:-target}"
 bin_path="$target_dir/$target/release/eidos_detect_image"
@@ -350,12 +427,12 @@ if [[ "$build" -eq 1 ]]; then
     if [[ -n "$cargo_encoded_rustflags" ]]; then
       printf 'CARGO_ENCODED_RUSTFLAGS=%q ' "$cargo_encoded_rustflags"
     fi
-    printf '%q ' cross build -p eidos-examples --bin eidos_detect_image --release --target "$target" --features "$features"
+    printf '%q ' timeout --foreground --kill-after=10s "$cm5_build_timeout" cross build -p eidos-examples --bin eidos_detect_image --release --target "$target" --features "$features"
     echo
     if [[ "${#build_env[@]}" -gt 0 ]]; then
-      env "${build_env[@]}" cross build -p eidos-examples --bin eidos_detect_image --release --target "$target" --features "$features"
+      timeout --foreground --kill-after=10s "$cm5_build_timeout" env "${build_env[@]}" cross build -p eidos-examples --bin eidos_detect_image --release --target "$target" --features "$features"
     else
-      cross build -p eidos-examples --bin eidos_detect_image --release --target "$target" --features "$features"
+      timeout --foreground --kill-after=10s "$cm5_build_timeout" cross build -p eidos-examples --bin eidos_detect_image --release --target "$target" --features "$features"
     fi
   } 2>&1 | tee "$build_log_tmp"
 else
@@ -381,7 +458,7 @@ source_list_tmp="$(mktemp)"
 source_manifest_tmp="$(mktemp)"
 tmp_files+=("$source_list_raw_tmp" "$source_list_tmp" "$source_manifest_tmp")
 git ls-files -z --cached --others --exclude-standard \
-  Cargo.toml Cargo.lock crates examples scripts \
+  Cargo.toml Cargo.lock crates examples scripts tools \
   | sort -z > "$source_list_raw_tmp"
 while IFS= read -r -d '' source_file; do
   [[ -f "$source_file" ]] && printf '%s\0' "$source_file"
@@ -395,6 +472,8 @@ source_short="${source_tree_sha:0:12}"
 run_id="${stamp}_${git_short}_${source_short}_${bin_short}"
 local_dir="$out_root/$run_id"
 remote_dir="/tmp/eidos_cm5_fastedge_${run_id}"
+active_remote_dir="$remote_dir"
+active_remote_dir_q="$(printf '%q' "$remote_dir")"
 mkdir -p "$local_dir"
 ln -sfn "$run_id" "$out_root/latest"
 mv "$source_manifest_tmp" "$local_dir/source_files.sha256"
@@ -428,6 +507,10 @@ for spec in "${cases[@]}"; do
     echo "case name must be filesystem-safe, got: $name" >&2
     exit 2
   fi
+  if [[ "$envs" =~ [[:space:]] ]]; then
+    echo "case env overrides must be comma-separated with no whitespace, got: $spec" >&2
+    exit 2
+  fi
   printf '%s\t%s\n' "$name" "$envs" >> "$cases_tsv"
 done
 
@@ -453,6 +536,12 @@ done
   echo "cm5_host=$cm5_host"
   echo "cm5_root=$cm5_root"
   echo "cm5_bin=$cm5_bin"
+  echo "cm5_build_timeout=$cm5_build_timeout"
+  echo "cm5_remote_timeout=$cm5_remote_timeout"
+  echo "cm5_transfer_timeout=$cm5_transfer_timeout"
+  echo "cm5_ssh_connect_timeout=$cm5_ssh_connect_timeout"
+  echo "cm5_ssh_alive_interval=$cm5_ssh_alive_interval"
+  echo "cm5_ssh_alive_count=$cm5_ssh_alive_count"
   echo "baseline_csv=$baseline_csv"
   echo "remote_dir=$remote_dir"
   echo "threads=$threads"
@@ -460,6 +549,7 @@ done
   echo "case_count=${#cases[@]}"
   echo "allow_fail=$allow_fail"
   echo "sheet=$sheet"
+  echo "stage_sheets=$stage_sheets"
   echo "write_overlays=$write_overlays"
   echo "write_mask_images=$write_mask_images"
   echo "trace_profile=$trace_profile"
@@ -514,12 +604,16 @@ sha256sum "$local_dir/eidos_detect_image" > "$local_dir/archived_binary.sha256"
   printf '  "cm5_host": "%s",\n' "$cm5_host"
   printf '  "cm5_root": "%s",\n' "$cm5_root"
   printf '  "cm5_bin": "%s",\n' "$cm5_bin"
+  printf '  "cm5_build_timeout": "%s",\n' "$cm5_build_timeout"
+  printf '  "cm5_remote_timeout": "%s",\n' "$cm5_remote_timeout"
+  printf '  "cm5_transfer_timeout": "%s",\n' "$cm5_transfer_timeout"
   printf '  "baseline_csv": "%s",\n' "$baseline_csv"
   printf '  "threads": "%s",\n' "$threads"
   printf '  "repeats": "%s",\n' "$repeats"
   printf '  "preset": "%s",\n' "$preset"
   printf '  "allow_fail": %s,\n' "$([[ "$allow_fail" -eq 1 ]] && echo true || echo false)"
   printf '  "sheet": %s,\n' "$([[ "$sheet" -eq 1 ]] && echo true || echo false)"
+  printf '  "stage_sheets": %s,\n' "$([[ "$stage_sheets" -eq 1 ]] && echo true || echo false)"
   printf '  "write_overlays": %s,\n' "$([[ "$write_overlays" -eq 1 ]] && echo true || echo false)"
   printf '  "write_mask_images": %s,\n' "$([[ "$write_mask_images" -eq 1 ]] && echo true || echo false)"
   printf '  "trace_profile": %s,\n' "$([[ "$trace_profile" -eq 1 ]] && echo true || echo false)"
@@ -544,6 +638,9 @@ sha256sum "$local_dir/eidos_detect_image" > "$local_dir/archived_binary.sha256"
   echo "CARGO_ENCODED_RUSTFLAGS: $cargo_encoded_rustflags"
   echo "cm5_host: $cm5_host"
   echo "cm5_root: $cm5_root"
+  echo "cm5_build_timeout: $cm5_build_timeout"
+  echo "cm5_remote_timeout: $cm5_remote_timeout"
+  echo "cm5_transfer_timeout: $cm5_transfer_timeout"
   echo "rayon_threads: $threads"
   echo "repeats: $repeats"
   echo "preset: $preset"
@@ -580,6 +677,8 @@ sha256sum "$local_dir/eidos_detect_image" > "$local_dir/archived_binary.sha256"
   echo "  remote/stage_summary.csv     all case timing_stats.csv rows prefixed with case"
   echo "  remote/results/<case>/case_info.txt exact remote command/env for the case"
   echo "  remote/results/<case>/       per-case summary.csv, timing_stats.csv, detections"
+  echo "  remote/results/<case>/stage_sheets/ per-frame stage rows when --stage-sheets is used"
+  echo "  remote/results/<case>/stage_sheets_all.png combined stage sheet when --stage-sheets is used"
   echo "  remote/results/<case>/sparse_gate_stats.csv per-frame sparse gate work/coverage metrics when --sparse-gate-report is used"
   echo "  remote/results/<case>/sparse_gate_summary.csv aggregate sparse gate metrics when --sparse-gate-report is used"
   echo "  remote/results/<case>/trace_profile.csv per-ROI trace profile when --trace-profile is used"
@@ -593,8 +692,8 @@ sha256sum "$local_dir/eidos_detect_image" > "$local_dir/archived_binary.sha256"
   echo "#!/usr/bin/env bash"
   echo "set -euo pipefail"
   printf 'cd %q\n' "$repo_root"
-  printf 'CM5_HOST=%q CM5_ROOT=%q CM5_BIN=%q CM5_TARGET=%q CM5_FEATURES=%q CM5_BASELINE_CSV=%q RAYON_NUM_THREADS=%q RUSTFLAGS=%q CARGO_ENCODED_RUSTFLAGS=%q %q' \
-    "$cm5_host" "$cm5_root" "$cm5_bin" "$target" "$features" "$baseline_csv" "$threads" "$rustflags" "$cargo_encoded_rustflags" "scripts/cm5-fastedge-run.sh"
+  printf 'CM5_HOST=%q CM5_ROOT=%q CM5_BIN=%q CM5_BUILD_TIMEOUT=%q CM5_REMOTE_TIMEOUT=%q CM5_TRANSFER_TIMEOUT=%q CM5_TARGET=%q CM5_FEATURES=%q CM5_BASELINE_CSV=%q RAYON_NUM_THREADS=%q RUSTFLAGS=%q CARGO_ENCODED_RUSTFLAGS=%q %q' \
+    "$cm5_host" "$cm5_root" "$cm5_bin" "$cm5_build_timeout" "$cm5_remote_timeout" "$cm5_transfer_timeout" "$target" "$features" "$baseline_csv" "$threads" "$rustflags" "$cargo_encoded_rustflags" "scripts/cm5-fastedge-run.sh"
   for arg in "${original_args[@]}"; do
     printf ' %q' "$arg"
   done
@@ -609,14 +708,16 @@ remote_bin_q="$(printf '%q' "$cm5_bin")"
 remote_dir_q="$(printf '%q' "$remote_dir")"
 remote_root_q="$(printf '%q' "$cm5_root")"
 
-"${ssh_base[@]}" "rm -rf $remote_dir_q && mkdir -p $remote_dir_q/results $remote_dir_q/logs"
-"${ssh_base[@]}" "cat > $remote_dir_q/cases.tsv" < "$cases_tsv"
+ssh_transfer "rm -rf $remote_dir_q && mkdir -p $remote_dir_q/results $remote_dir_q/logs"
+ssh_transfer "cat > $remote_dir_q/cases.tsv" < "$cases_tsv"
 
 if [[ "$upload" -eq 1 ]]; then
-  "${ssh_base[@]}" "cat > ${remote_bin_q}.new && chmod +x ${remote_bin_q}.new && mv ${remote_bin_q}.new $remote_bin_q" < "$bin_path"
+  timeout --foreground --kill-after=10s "$cm5_transfer_timeout" \
+    "${scp_base[@]}" "$bin_path" "$cm5_host:${cm5_bin}.new"
+  ssh_transfer "chmod +x ${remote_bin_q}.new && mv ${remote_bin_q}.new $remote_bin_q"
 fi
 
-remote_bin_sha="$("${ssh_base[@]}" "sha256sum $remote_bin_q" | awk '{print $1}')"
+remote_bin_sha="$(ssh_transfer "sha256sum $remote_bin_q" | awk '{print $1}')"
 printf '%s  %s\n' "$remote_bin_sha" "$cm5_host:$cm5_bin" > "$local_dir/remote_binary.sha256"
 if [[ "$remote_bin_sha" != "$bin_sha" ]]; then
   {
@@ -631,6 +732,9 @@ fi
 runner_flags=()
 if [[ "$sheet" -eq 1 ]]; then
   runner_flags+=(--sheet)
+fi
+if [[ "$stage_sheets" -eq 1 ]]; then
+  runner_flags+=(--stage-sheets)
 fi
 if [[ "$write_overlays" -eq 1 ]]; then
   runner_flags+=(--write-overlays)
@@ -734,8 +838,7 @@ while IFS=$'\t' read -r name envs; do
   echo "running case=$name env=$envs"
   env_args=()
   if [[ -n "${envs:-}" ]]; then
-    # shellcheck disable=SC2206
-    env_args=($envs)
+    IFS=',' read -r -a env_args <<< "$envs"
   fi
   if [[ "$trace_profile" -eq 1 ]]; then
     env_args+=("FASTEDGE_LIVE_TRACE_PROFILE_CSV=$out/trace_profile.csv")
@@ -809,10 +912,27 @@ while IFS=$'\t' read -r name envs; do
 done < "$remote_dir/cases.tsv"
 REMOTE_SCRIPT
 
-"${ssh_base[@]}" "bash -s -- $remote_dir_q $remote_root_q $remote_bin_q $(printf '%q' "$threads") $(printf '%q' "$trace_profile") ${runner_flags[*]@Q}" < "$remote_script" | tee "$local_dir/remote_stdout.log"
+remote_run_args=("$remote_dir" "$cm5_root" "$cm5_bin" "$threads" "$trace_profile")
+remote_run_args+=("${runner_flags[@]}")
+remote_run_command="bash -s --"
+for remote_run_arg in "${remote_run_args[@]}"; do
+  remote_run_command+=" $(printf '%q' "$remote_run_arg")"
+done
+
+set +e
+ssh_remote_run "$remote_run_command" < "$remote_script" | tee "$local_dir/remote_stdout.log"
+remote_run_status="${PIPESTATUS[0]}"
+set -e
+if [[ "$remote_run_status" -ne 0 ]]; then
+  echo "remote CM5 run failed or timed out after $cm5_remote_timeout (status=$remote_run_status)" | tee -a "$local_dir/remote_stdout.log" >&2
+fi
 
 mkdir -p "$local_dir/remote"
-"${ssh_base[@]}" "tar -C $remote_dir_q -cf - ." | tar -C "$local_dir/remote" -xf -
+ssh_transfer "tar -C $remote_dir_q -cf - ." | tar -C "$local_dir/remote" -xf -
+
+if [[ "$remote_run_status" -ne 0 ]]; then
+  exit "$remote_run_status"
+fi
 
 cp "$local_dir/remote/remote_overview.csv" "$local_dir/overview.csv"
 cp "$local_dir/remote/stage_summary.csv" "$local_dir/stage_summary.csv"
@@ -975,7 +1095,7 @@ printf '%s  archive_files.sha256\n' "$archive_tree_sha" > "$local_dir/archive_tr
 } >> "$local_dir/SUMMARY.txt"
 
 if [[ "$keep_remote" -eq 0 ]]; then
-  "${ssh_base[@]}" "rm -rf $remote_dir_q" || true
+  ssh_transfer "rm -rf $remote_dir_q" || true
 fi
 
 echo

@@ -1,7 +1,8 @@
 use std::time::Instant;
 
 use crate::runtime_env::{
-    direct_mask_run_tuning, elapsed_us, fastedge_cached_grid_config, fastedge_direct_rowrun_config,
+    direct_mask_run_tuning, elapsed_us, env_flag, fastedge_cached_grid_config,
+    fastedge_direct_rowrun_config,
 };
 use eidos_mask::{
     BinaryRun, BinaryTraceRun, ComponentRowRunRecord, ComponentRunRecord, ComponentRunSpan,
@@ -284,6 +285,60 @@ fn direct_exact_component_runs_enabled() -> bool {
             let value = value.to_string_lossy();
             value == "1" || value.eq_ignore_ascii_case("true") || value.eq_ignore_ascii_case("yes")
         })
+    })
+}
+
+#[derive(Clone, Copy, Debug)]
+struct ExactRunSupportFilterConfig {
+    min_len: usize,
+    keep_len: usize,
+    gap: usize,
+    require_both_sides: bool,
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+struct ExactRunSupportFilterReport {
+    mask_pixels: usize,
+    dropped_runs: usize,
+    dropped_pixels: usize,
+}
+
+fn exact_run_support_filter_config() -> Option<ExactRunSupportFilterConfig> {
+    let enabled = std::env::var_os("EIDOS_RUN_SUPPORT_FILTER").is_some_and(|value| {
+        let value = value.to_string_lossy();
+        value == "1" || value.eq_ignore_ascii_case("true") || value.eq_ignore_ascii_case("yes")
+    });
+    enabled.then(|| ExactRunSupportFilterConfig {
+        min_len: std::env::var("EIDOS_RUN_SUPPORT_MIN_LEN")
+            .ok()
+            .and_then(|value| value.parse::<usize>().ok())
+            .unwrap_or(3),
+        keep_len: std::env::var("EIDOS_RUN_SUPPORT_KEEP_LEN")
+            .ok()
+            .and_then(|value| value.parse::<usize>().ok())
+            .unwrap_or(8),
+        gap: std::env::var("EIDOS_RUN_SUPPORT_GAP")
+            .ok()
+            .and_then(|value| value.parse::<usize>().ok())
+            .unwrap_or(1),
+        require_both_sides: std::env::var_os("EIDOS_RUN_SUPPORT_BOTH").is_some_and(|value| {
+            let value = value.to_string_lossy();
+            value == "1" || value.eq_ignore_ascii_case("true") || value.eq_ignore_ascii_case("yes")
+        }),
+    })
+}
+
+fn exact_run_support_fused_enabled() -> bool {
+    static VALUE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *VALUE.get_or_init(|| {
+        std::env::var_os("EIDOS_RUN_SUPPORT_FUSED")
+            .map(|value| {
+                let value = value.to_string_lossy();
+                value == "1"
+                    || value.eq_ignore_ascii_case("true")
+                    || value.eq_ignore_ascii_case("yes")
+            })
+            .unwrap_or(false)
     })
 }
 
@@ -1003,6 +1058,8 @@ fn emit_fastedge_geom_only_two_band_from_cached_grids(
     scratch.trace_same_candidate_rows = 0;
     scratch.trace_same_hit_rows = 0;
     scratch.trace_same_hit_runs = 0;
+    scratch.trace_empty_active_band_skip_count = 0;
+    scratch.trace_empty_active_row_skip_count = 0;
 
     scratch.cc_runs.clear();
     scratch.trace_runs.clear();
@@ -1207,6 +1264,8 @@ fn emit_fastedge_geom_only_two_band_from_cached_grids(
     scratch.trace_same_hit_runs = top_report
         .same_hit_runs
         .saturating_add(bottom_report.same_hit_runs);
+    scratch.trace_empty_active_band_skip_count = 0;
+    scratch.trace_empty_active_row_skip_count = 0;
     scratch.trace_profile_workspace_prepare_us = top_report.select_us + bottom_report.select_us;
     scratch.trace_profile_root_chain_us = top_report.row_emit_us + bottom_report.row_emit_us;
     scratch.trace_profile_post_compact_us = top_report.row_label_us + bottom_report.row_label_us;
@@ -1314,6 +1373,8 @@ fn emit_fastedge_geom_only_from_cached_grids(
     scratch.trace_same_candidate_rows = 0;
     scratch.trace_same_hit_rows = 0;
     scratch.trace_same_hit_runs = 0;
+    scratch.trace_empty_active_band_skip_count = 0;
+    scratch.trace_empty_active_row_skip_count = 0;
 
     scratch.cc_runs.clear();
     scratch.trace_runs.clear();
@@ -1836,10 +1897,16 @@ pub(super) fn run_initial_mask_counts_for_pipeline(
             &mut scratch.trace_fast_cell_grid_prepare_count_emit,
         )
         .expect("fastedge cell-grid prepare/count emit should accept frame dimensions");
-        scratch.mask_profile_cell_us = elapsed_us(start);
-        scratch.mask_profile_grid_us = scratch.mask_profile_cell_us;
+        let total_us = elapsed_us(start);
+        scratch.mask_profile_cell_us = report.prepare.cell_stats_us as f64;
+        scratch.mask_profile_grid_us = report
+            .prepare
+            .regular_grid_us
+            .saturating_add(report.prepare.shifted_grid_us)
+            as f64;
         if roi_frontend_needs_tree_count {
-            scratch.mask_profile_emit_us = scratch.mask_profile_cell_us;
+            let grid_prepare_us = scratch.mask_profile_cell_us + scratch.mask_profile_grid_us;
+            scratch.mask_profile_emit_us = (total_us - grid_prepare_us).max(0.0);
             report.mask_pixels
         } else {
             0
@@ -1854,7 +1921,7 @@ pub(super) fn run_fastedge_cellgrid_prepare(frame: &Frame, scratch: &mut Scratch
     scratch.mask_profile_grid_us = 0.0;
     scratch.mask_profile_emit_us = 0.0;
     let start = Instant::now();
-    eidos_mask::TraceFastCellGridPrepareCountEmitCleaner::new(
+    let report = eidos_mask::TraceFastCellGridPrepareCountEmitCleaner::new(
         eidos_mask::TraceFastCellGridPrepareCountEmitCleanConfig {
             mask_tile_size: MASK_TILE,
             count_tile_size: TREE_TILE,
@@ -1900,8 +1967,12 @@ pub(super) fn run_fastedge_cellgrid_prepare(frame: &Frame, scratch: &mut Scratch
         &mut scratch.trace_fast_cell_grid_prepare_count_emit,
     )
     .expect("fastedge cell grid build/prepare should accept frame dimensions");
-    scratch.mask_profile_cell_us = elapsed_us(start);
-    scratch.mask_profile_grid_us += scratch.mask_profile_cell_us;
+    let _total_us = elapsed_us(start);
+    scratch.mask_profile_cell_us = report.prepare.cell_stats_us as f64;
+    scratch.mask_profile_grid_us = report
+        .prepare
+        .regular_grid_us
+        .saturating_add(report.prepare.shifted_grid_us) as f64;
     0
 }
 
@@ -2023,6 +2094,96 @@ fn direct_trace_row_span_component_pad_cells() -> usize {
     })
 }
 
+fn direct_active_scope_cells_enabled() -> bool {
+    static VALUE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *VALUE.get_or_init(|| {
+        std::env::var_os("FASTEDGE_DIRECT_ACTIVE_SCOPE_CELLS").is_some_and(|value| {
+            let value = value.to_string_lossy();
+            value == "1" || value.eq_ignore_ascii_case("true") || value.eq_ignore_ascii_case("yes")
+        })
+    })
+}
+
+fn direct_active_scope_cells_pad() -> usize {
+    static VALUE: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+    *VALUE.get_or_init(|| {
+        std::env::var_os("FASTEDGE_DIRECT_ACTIVE_SCOPE_CELLS_PAD")
+            .and_then(|value| value.to_str().and_then(|value| value.parse::<usize>().ok()))
+            .unwrap_or(0)
+            .min(4)
+    })
+}
+
+fn build_direct_active_scope_cells(
+    frame: &Frame,
+    scratch: &mut Scratch,
+    threshold: u8,
+    min_range: u8,
+) -> bool {
+    if !direct_active_scope_cells_enabled() || frame.width == 0 || frame.height == 0 {
+        return false;
+    }
+    let shift = MASK_TILE / 2;
+    let cells_x = frame.width.div_ceil(shift);
+    let cells_y = frame.height.div_ceil(shift);
+    if cells_x == 0 || cells_y == 0 {
+        return false;
+    }
+    let _active_report = eidos_mask::TraceFastCellGridActiveCellRunCleaner::new(
+        eidos_mask::TraceFastCellGridActiveCellRunCleanConfig {
+            mask_tile: MASK_TILE,
+            threshold,
+            min_range,
+            min_dark_pixels: direct_trace_row_span_min_dark_pixels(),
+        },
+    )
+    .expect("valid fastedge active-scope cell configuration")
+    .build_into(
+        eidos_mask::TraceFastCellGridActiveCellRunCleanArgs {
+            luma: frame.gray.as_ref(),
+            width: frame.width,
+            height: frame.height,
+            tile_backgrounds: scratch.tile_backgrounds.as_slice(),
+            tile_ranges: scratch.tile_ranges.as_slice(),
+            tile_mins: scratch.tile_mins.as_slice(),
+            shifted_backgrounds: scratch.shifted_backgrounds.as_slice(),
+            shifted_ranges: scratch.shifted_ranges.as_slice(),
+            shifted_mins: scratch.shifted_mins.as_slice(),
+        },
+        &mut scratch.trace_fast_cell_grid_active_cell_run,
+        &mut scratch.trace_sparse_rowspan_cell_runs,
+    );
+    if direct_trace_row_span_component_filter_enabled() {
+        filter_sparse_rowspan_cell_runs_by_components(frame.width, frame.height, scratch);
+    }
+    scratch.trace_sparse_active_cells.clear();
+    scratch
+        .trace_sparse_active_cells
+        .resize(cells_x.saturating_mul(cells_y), 0);
+    let pad = direct_active_scope_cells_pad();
+    for run in scratch.trace_sparse_rowspan_cell_runs.iter().copied() {
+        let y = run.y as usize;
+        if y >= cells_y {
+            continue;
+        }
+        let y0 = y.saturating_sub(pad);
+        let y1 = y.saturating_add(pad).saturating_add(1).min(cells_y);
+        let x0 = (run.start_x as usize).saturating_sub(pad).min(cells_x);
+        let x1 = (run.end_x as usize).saturating_add(pad).min(cells_x);
+        if x0 >= x1 {
+            continue;
+        }
+        for yy in y0..y1 {
+            let row = yy.saturating_mul(cells_x);
+            scratch.trace_sparse_active_cells[row + x0..row + x1].fill(1);
+        }
+    }
+    scratch
+        .trace_sparse_active_cells
+        .iter()
+        .any(|value| *value != 0)
+}
+
 fn emit_fastedge_mask_only_rowruns_nomask_from_cached_grids_in_row_spans(
     frame: &Frame,
     scratch: &mut Scratch,
@@ -2072,6 +2233,9 @@ fn emit_fastedge_mask_only_rowruns_nomask_from_cached_grids_in_row_spans(
     }
 
     let publish_start = Instant::now();
+    let publish_stage_profile =
+        env_flag("FASTEDGE_DIRECT_PROFILE") || env_flag("FASTEDGE_DIRECT_ROW_STAGE_PROFILE");
+    let active_build_start = publish_stage_profile.then(Instant::now);
     let _active_report = eidos_mask::TraceFastCellGridActiveCellRunCleaner::new(
         eidos_mask::TraceFastCellGridActiveCellRunCleanConfig {
             mask_tile: MASK_TILE,
@@ -2096,12 +2260,18 @@ fn emit_fastedge_mask_only_rowruns_nomask_from_cached_grids_in_row_spans(
         &mut scratch.trace_fast_cell_grid_active_cell_run,
         &mut scratch.trace_sparse_rowspan_cell_runs,
     );
+    if let Some(active_build_start) = active_build_start {
+        scratch.trace_profile_publish_select_us = elapsed_us(active_build_start);
+    }
     if direct_trace_row_span_component_filter_enabled() {
         filter_sparse_rowspan_cell_runs_by_components(width, height, scratch);
     }
     let exact_component_runs = direct_exact_component_runs_enabled();
     let exact_row_major_runs = direct_exact_row_major_runs_enabled();
     let exact_online_geom_sidecar = direct_exact_online_geom_sidecar_enabled();
+    let exact_merge_gap = direct_mask_run_tuning(MASK_TILE, threshold, min_range).run_merge_gap;
+    let support_config = exact_run_support_filter_config();
+    let support_fused = support_config.is_some() && exact_run_support_fused_enabled();
     let exact_builder = eidos_mask::TraceFastCellGridSelectedCellExactRunCleaner::new(
         eidos_mask::TraceFastCellGridSelectedCellExactRunCleanConfig {
             mask_tile: MASK_TILE,
@@ -2122,7 +2292,9 @@ fn emit_fastedge_mask_only_rowruns_nomask_from_cached_grids_in_row_spans(
         shifted_ranges: scratch.shifted_ranges.as_slice(),
         shifted_mins: scratch.shifted_mins.as_slice(),
     };
-    let (exact_report, mask_pixels) = if exact_component_runs {
+    let exact_build_start = publish_stage_profile.then(Instant::now);
+    let mut merge_support_us = 0.0;
+    let (exact_report, mut mask_pixels) = if exact_component_runs {
         exact_builder.build_row_major_component_runs_into(
             exact_args,
             &mut scratch.trace_fast_cell_grid_selected_cell_exact_run,
@@ -2143,16 +2315,70 @@ fn emit_fastedge_mask_only_rowruns_nomask_from_cached_grids_in_row_spans(
                 &mut scratch.trace_sparse_rowspan_exact_runs,
             )
         };
-        let mask_pixels = sort_merge_sparse_exact_runs_into_current_components(
-            width,
-            height,
-            &mut scratch.trace_sparse_rowspan_exact_runs,
-            exact_row_major_runs,
-            &mut scratch.cc_runs,
-            &mut scratch.cc_row_offsets,
-        );
+        if let Some(exact_build_start) = exact_build_start {
+            scratch.trace_profile_publish_row_emit_us = elapsed_us(exact_build_start);
+        }
+        let merge_support_start = publish_stage_profile.then(Instant::now);
+        let mask_pixels = if support_fused {
+            let support_config = support_config.expect("checked fused support filter config");
+            let support_report = sort_merge_filter_sparse_exact_runs_into_current_components(
+                height,
+                &mut scratch.trace_sparse_rowspan_exact_runs,
+                exact_row_major_runs,
+                exact_merge_gap,
+                support_config,
+                &mut scratch.cc_runs,
+                &mut scratch.cc_row_offsets,
+                &mut scratch.trace_support_prev_runs,
+                &mut scratch.trace_support_curr_runs,
+                &mut scratch.trace_support_next_runs,
+            );
+            scratch.trace_support_filter_dropped_runs = support_report.dropped_runs;
+            scratch.trace_support_filter_dropped_pixels = support_report.dropped_pixels;
+            support_report.mask_pixels
+        } else {
+            sort_merge_sparse_exact_runs_into_current_components(
+                width,
+                height,
+                &mut scratch.trace_sparse_rowspan_exact_runs,
+                exact_row_major_runs,
+                exact_merge_gap,
+                &mut scratch.cc_runs,
+                &mut scratch.cc_row_offsets,
+            )
+        };
+        if let Some(merge_support_start) = merge_support_start {
+            merge_support_us += elapsed_us(merge_support_start);
+        }
         (exact_report, mask_pixels)
     };
+    if exact_component_runs && let Some(exact_build_start) = exact_build_start {
+        scratch.trace_profile_publish_row_emit_us = elapsed_us(exact_build_start);
+    }
+    if (!support_fused || exact_component_runs)
+        && let Some(support_config) = support_config
+    {
+        let support_start = publish_stage_profile.then(Instant::now);
+        let support_report = filter_component_runs_by_exact_vertical_support(
+            support_config,
+            height,
+            &mut scratch.cc_runs,
+            &mut scratch.cc_row_offsets,
+            &mut scratch.trace_row_offsets,
+            &mut scratch.split_active,
+        );
+        if support_report.dropped_runs > 0 {
+            mask_pixels = support_report.mask_pixels;
+            scratch.trace_support_filter_dropped_runs = support_report.dropped_runs;
+            scratch.trace_support_filter_dropped_pixels = support_report.dropped_pixels;
+        }
+        if let Some(support_start) = support_start {
+            merge_support_us += elapsed_us(support_start);
+        }
+    }
+    if publish_stage_profile {
+        scratch.trace_profile_publish_row_label_us = merge_support_us;
+    }
     scratch.trace_profile_publish_us = elapsed_us(publish_start);
     scratch.trace_pre_filter_run_count = exact_report.runs;
     scratch.trace_post_filter_run_count = scratch.cc_runs.len();
@@ -2201,6 +2427,21 @@ fn emit_fastedge_mask_only_rowruns_nomask_from_cached_grids_in_row_spans(
             scratch: &mut sidecar_scratch,
         };
         for y in 0..height {
+            let row_start = scratch
+                .cc_row_offsets
+                .get(y)
+                .copied()
+                .unwrap_or(scratch.cc_runs.len())
+                .min(scratch.cc_runs.len());
+            let row_end = scratch
+                .cc_row_offsets
+                .get(y.saturating_add(1))
+                .copied()
+                .unwrap_or(row_start)
+                .min(scratch.cc_runs.len());
+            if row_start == row_end {
+                continue;
+            }
             let report = labeler
                 .apply_with_events(
                     eidos_mask::ComponentRunEntryInPlaceRowLabelArgs {
@@ -2344,6 +2585,7 @@ fn sort_merge_sparse_exact_runs_into_current_components(
     height: usize,
     exact_runs: &mut Vec<BinaryRun>,
     already_sorted: bool,
+    merge_gap: usize,
     dst_runs: &mut Vec<ComponentRunRecord>,
     row_offsets: &mut Vec<usize>,
 ) -> usize {
@@ -2368,7 +2610,7 @@ fn sort_merge_sparse_exact_runs_into_current_components(
             let x1 = run.end_x as usize;
             if x0 < x1 {
                 match pending {
-                    Some((start, end)) if x0 <= end => {
+                    Some((start, end)) if x0 <= end.saturating_add(merge_gap) => {
                         pending = Some((start, end.max(x1)));
                     }
                     Some((start, end)) => {
@@ -2398,6 +2640,344 @@ fn sort_merge_sparse_exact_runs_into_current_components(
         row_offsets[y + 1] = dst_runs.len();
     }
     mask_pixels
+}
+
+#[allow(clippy::too_many_arguments)]
+fn sort_merge_filter_sparse_exact_runs_into_current_components(
+    height: usize,
+    exact_runs: &mut Vec<BinaryRun>,
+    already_sorted: bool,
+    merge_gap: usize,
+    support_config: ExactRunSupportFilterConfig,
+    dst_runs: &mut Vec<ComponentRunRecord>,
+    row_offsets: &mut Vec<usize>,
+    prev_runs: &mut Vec<ComponentRunRecord>,
+    curr_runs: &mut Vec<ComponentRunRecord>,
+    next_runs: &mut Vec<ComponentRunRecord>,
+) -> ExactRunSupportFilterReport {
+    if !already_sorted {
+        exact_runs.sort_unstable_by_key(|run| (run.y, run.start_x, run.end_x));
+    }
+    dst_runs.clear();
+    row_offsets.clear();
+    row_offsets.resize(height.saturating_add(1), 0);
+    prev_runs.clear();
+    curr_runs.clear();
+    next_runs.clear();
+
+    let mut run_index = 0usize;
+    collect_merged_sparse_exact_row(
+        exact_runs.as_slice(),
+        &mut run_index,
+        0,
+        merge_gap,
+        curr_runs,
+    );
+    collect_merged_sparse_exact_row(
+        exact_runs.as_slice(),
+        &mut run_index,
+        1,
+        merge_gap,
+        next_runs,
+    );
+
+    let mut mask_pixels = 0usize;
+    let mut merged_runs = curr_runs.len().saturating_add(next_runs.len());
+    let mut dropped_runs = 0usize;
+    let mut dropped_pixels = 0usize;
+
+    for y in 0..height {
+        row_offsets[y] = dst_runs.len();
+        publish_vertical_supported_exact_row(
+            support_config,
+            y,
+            prev_runs.as_slice(),
+            curr_runs.as_slice(),
+            next_runs.as_slice(),
+            dst_runs,
+            &mut mask_pixels,
+            &mut dropped_runs,
+            &mut dropped_pixels,
+        );
+        row_offsets[y + 1] = dst_runs.len();
+
+        std::mem::swap(prev_runs, curr_runs);
+        std::mem::swap(curr_runs, next_runs);
+        next_runs.clear();
+        let next_y = y.saturating_add(2);
+        if next_y < height {
+            collect_merged_sparse_exact_row(
+                exact_runs.as_slice(),
+                &mut run_index,
+                next_y,
+                merge_gap,
+                next_runs,
+            );
+            merged_runs = merged_runs.saturating_add(next_runs.len());
+        }
+    }
+
+    ExactRunSupportFilterReport {
+        mask_pixels,
+        dropped_runs: dropped_runs.min(merged_runs),
+        dropped_pixels,
+    }
+}
+
+fn collect_merged_sparse_exact_row(
+    exact_runs: &[BinaryRun],
+    run_index: &mut usize,
+    y: usize,
+    merge_gap: usize,
+    row_runs: &mut Vec<ComponentRunRecord>,
+) {
+    row_runs.clear();
+    let y_u32 = y as u32;
+    while *run_index < exact_runs.len() && exact_runs[*run_index].y < y_u32 {
+        *run_index += 1;
+    }
+    let mut pending: Option<(usize, usize)> = None;
+    while *run_index < exact_runs.len() && exact_runs[*run_index].y == y_u32 {
+        let run = exact_runs[*run_index];
+        let x0 = run.start_x as usize;
+        let x1 = run.end_x as usize;
+        if x0 < x1 {
+            match pending {
+                Some((start, end)) if x0 <= end.saturating_add(merge_gap) => {
+                    pending = Some((start, end.max(x1)));
+                }
+                Some((start, end)) => {
+                    row_runs.push(ComponentRunRecord {
+                        y: y as u16,
+                        x0: start as u16,
+                        x1: end as u16,
+                        label: 0,
+                    });
+                    pending = Some((x0, x1));
+                }
+                None => pending = Some((x0, x1)),
+            }
+        }
+        *run_index += 1;
+    }
+    if let Some((start, end)) = pending {
+        row_runs.push(ComponentRunRecord {
+            y: y as u16,
+            x0: start as u16,
+            x1: end as u16,
+            label: 0,
+        });
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn publish_vertical_supported_exact_row(
+    config: ExactRunSupportFilterConfig,
+    y: usize,
+    prev_row: &[ComponentRunRecord],
+    curr_row: &[ComponentRunRecord],
+    next_row: &[ComponentRunRecord],
+    dst_runs: &mut Vec<ComponentRunRecord>,
+    mask_pixels: &mut usize,
+    dropped_runs: &mut usize,
+    dropped_pixels: &mut usize,
+) {
+    let mut prev_cursor = 0usize;
+    let mut next_cursor = 0usize;
+    for run in curr_row.iter().copied() {
+        let len = (run.x1 as usize).saturating_sub(run.x0 as usize);
+        let keep = len >= config.keep_len
+            || (len >= config.min_len && {
+                let prev_hit =
+                    has_exact_vertical_support_from(prev_row, &mut prev_cursor, run, config.gap);
+                let next_hit =
+                    has_exact_vertical_support_from(next_row, &mut next_cursor, run, config.gap);
+                if config.require_both_sides {
+                    prev_hit && next_hit
+                } else {
+                    prev_hit || next_hit
+                }
+            });
+        if keep {
+            *mask_pixels = mask_pixels.saturating_add(len);
+            dst_runs.push(ComponentRunRecord {
+                y: y as u16,
+                x0: run.x0,
+                x1: run.x1,
+                label: 0,
+            });
+        } else {
+            *dropped_runs = dropped_runs.saturating_add(1);
+            *dropped_pixels = dropped_pixels.saturating_add(len);
+        }
+    }
+}
+
+fn filter_component_runs_by_exact_vertical_support(
+    config: ExactRunSupportFilterConfig,
+    height: usize,
+    runs: &mut Vec<ComponentRunRecord>,
+    row_offsets: &mut Vec<usize>,
+    temp_row_offsets: &mut Vec<usize>,
+    keep_flags: &mut Vec<u8>,
+) -> ExactRunSupportFilterReport {
+    if height == 0 || runs.is_empty() {
+        return ExactRunSupportFilterReport::default();
+    }
+    temp_row_offsets.clear();
+    temp_row_offsets.extend_from_slice(row_offsets.as_slice());
+    keep_flags.clear();
+    keep_flags.resize(runs.len(), 0);
+
+    let source_offsets = temp_row_offsets.as_slice();
+    let mut dropped_pixels = 0usize;
+    for row_index in 0..height {
+        let row_start = source_offsets
+            .get(row_index)
+            .copied()
+            .unwrap_or(runs.len())
+            .min(runs.len());
+        let row_end = source_offsets
+            .get(row_index + 1)
+            .copied()
+            .unwrap_or(row_start)
+            .min(runs.len());
+        if row_start >= row_end {
+            continue;
+        }
+
+        let (prev_start, prev_end) = if row_index == 0 {
+            (0, 0)
+        } else {
+            let start = source_offsets
+                .get(row_index - 1)
+                .copied()
+                .unwrap_or(runs.len())
+                .min(runs.len());
+            let end = source_offsets
+                .get(row_index)
+                .copied()
+                .unwrap_or(start)
+                .min(runs.len());
+            (start, end)
+        };
+        let (next_start, next_end) = if row_index + 1 >= height {
+            (0, 0)
+        } else {
+            let start = source_offsets
+                .get(row_index + 1)
+                .copied()
+                .unwrap_or(runs.len())
+                .min(runs.len());
+            let end = source_offsets
+                .get(row_index + 2)
+                .copied()
+                .unwrap_or(start)
+                .min(runs.len());
+            (start, end)
+        };
+        let prev_row = &runs[prev_start..prev_end];
+        let next_row = &runs[next_start..next_end];
+        let mut prev_cursor = 0usize;
+        let mut next_cursor = 0usize;
+
+        for run_index in row_start..row_end {
+            let run = runs[run_index];
+            let len = (run.x1 as usize).saturating_sub(run.x0 as usize);
+            let keep = len >= config.keep_len
+                || (len >= config.min_len && {
+                    let prev_hit = has_exact_vertical_support_from(
+                        prev_row,
+                        &mut prev_cursor,
+                        run,
+                        config.gap,
+                    );
+                    let next_hit = has_exact_vertical_support_from(
+                        next_row,
+                        &mut next_cursor,
+                        run,
+                        config.gap,
+                    );
+                    if config.require_both_sides {
+                        prev_hit && next_hit
+                    } else {
+                        prev_hit || next_hit
+                    }
+                });
+            if keep {
+                keep_flags[run_index] = 1;
+            } else {
+                dropped_pixels = dropped_pixels.saturating_add(len);
+            }
+        }
+    }
+
+    let original_run_count = runs.len();
+    let mut write = 0usize;
+    let mut mask_pixels = 0usize;
+    row_offsets.clear();
+    row_offsets.resize(height.saturating_add(1), 0);
+    for row_index in 0..height {
+        row_offsets[row_index] = write;
+        let row_start = source_offsets
+            .get(row_index)
+            .copied()
+            .unwrap_or(original_run_count)
+            .min(original_run_count);
+        let row_end = source_offsets
+            .get(row_index + 1)
+            .copied()
+            .unwrap_or(row_start)
+            .min(original_run_count);
+        for read in row_start..row_end {
+            if keep_flags.get(read).copied().unwrap_or(0) == 0 {
+                continue;
+            }
+            let mut run = runs[read];
+            run.label = 0;
+            mask_pixels =
+                mask_pixels.saturating_add((run.x1 as usize).saturating_sub(run.x0 as usize));
+            runs[write] = run;
+            write += 1;
+        }
+    }
+    runs.truncate(write);
+    row_offsets[height] = runs.len();
+    let dropped_runs = original_run_count.saturating_sub(runs.len());
+    temp_row_offsets.clear();
+    keep_flags.clear();
+    ExactRunSupportFilterReport {
+        mask_pixels,
+        dropped_runs,
+        dropped_pixels,
+    }
+}
+
+fn has_exact_vertical_support_from(
+    row: &[ComponentRunRecord],
+    cursor: &mut usize,
+    run: ComponentRunRecord,
+    gap: usize,
+) -> bool {
+    let x0 = run.x0 as usize;
+    let x1 = run.x1 as usize;
+    while *cursor < row.len() && (row[*cursor].x1 as usize).saturating_add(gap) < x0 {
+        *cursor += 1;
+    }
+    let mut index = *cursor;
+    while index < row.len() {
+        let other = row[index];
+        if (other.x0 as usize) > x1.saturating_add(gap) {
+            break;
+        }
+        if (other.x1 as usize).saturating_add(gap) >= x0
+            && (other.x0 as usize) <= x1.saturating_add(gap)
+        {
+            return true;
+        }
+        index += 1;
+    }
+    false
 }
 
 pub(super) fn emit_fastedge_mask_cc_runs_from_cached_grids(
@@ -2441,6 +3021,7 @@ pub(super) fn emit_fastedge_mask_cc_runs_from_cached_grids(
                 shifted_backgrounds: &scratch.shifted_backgrounds,
                 shifted_ranges: &scratch.shifted_ranges,
                 shifted_mins: &scratch.shifted_mins,
+                active_cells: None,
                 cache_ready: &mut scratch.mask_ready,
                 cached_mask_pixels: &mut scratch.mask_pixels_cached,
                 runs: &mut scratch.cc_runs,
@@ -2503,6 +3084,7 @@ pub(super) fn emit_fastedge_mask_cc_runs_from_cached_grids(
         return mask_report.mask_pixels;
     }
 
+    let active_scope_ready = build_direct_active_scope_cells(frame, scratch, threshold, min_range);
     let report = eidos_mask::TraceCachedGridRunPublishCleaner::new(
         eidos_mask::TraceCachedGridRunPublishCleanConfig {
             tile_size: MASK_TILE,
@@ -2515,6 +3097,8 @@ pub(super) fn emit_fastedge_mask_cc_runs_from_cached_grids(
     .publish(
         eidos_mask::TraceCachedGridRunPublishCleanArgs {
             gray: &frame.gray,
+            active_cells: active_scope_ready
+                .then_some(scratch.trace_sparse_active_cells.as_slice()),
             width: frame.width,
             height: frame.height,
             tile_backgrounds: scratch.tile_backgrounds.as_slice(),
@@ -2523,6 +3107,8 @@ pub(super) fn emit_fastedge_mask_cc_runs_from_cached_grids(
             shifted_backgrounds: scratch.shifted_backgrounds.as_slice(),
             shifted_ranges: scratch.shifted_ranges.as_slice(),
             shifted_mins: scratch.shifted_mins.as_slice(),
+            cell_mins: Some(scratch.cell_mins.as_slice()),
+            cell_maxs: Some(scratch.cell_maxs.as_slice()),
             runs: &mut scratch.cc_runs,
             row_offsets: &mut scratch.cc_row_offsets,
             cache_ready: &mut scratch.mask_ready,
@@ -2653,6 +3239,7 @@ pub(super) fn emit_fastedge_mask_counts_from_cached_grids(
                 shifted_backgrounds: &scratch.shifted_backgrounds,
                 shifted_ranges: &scratch.shifted_ranges,
                 shifted_mins: &scratch.shifted_mins,
+                active_cells: None,
                 cache_ready: &mut scratch.mask_ready,
                 cached_mask_pixels: &mut scratch.mask_pixels_cached,
                 runs: &mut scratch.cc_runs,
