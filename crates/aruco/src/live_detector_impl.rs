@@ -33,7 +33,8 @@ use crate::{
         dedup_detections_after_decode, postprocess_detection_corners_if_enabled,
     },
     grid_corner_refine::{
-        points_to_quad, refine_quad_corners_local_from_gray, refine_quad_side_offsets_from_gray,
+        points_to_quad, refine_quad_corners_local_from_gray_with_config,
+        refine_quad_side_offsets_from_gray,
     },
     predecode_quad_grid_pregate_passes,
     predecode_variants::{
@@ -97,13 +98,13 @@ const ACTIVE_CELL_LOCAL_OFFSETS: &[(i32, i32)] = &[
     (6, 6),
 ];
 const FAILED_QUAD_LOCAL_SELECTED_TRANSFORMS: &[(i32, i32, i32)] = &[
-    (100, 0, 0),
-    (102, 0, 0),
-    (100, 0, -3),
-    (94, 0, -3),
-    (90, 0, -3),
-    (98, 0, -3),
-    (90, -6, 2),
+    (100, 0, -2),
+    (100, 0, -6),
+    (100, 2, -4),
+    (100, -6, 2),
+    (100, -4, -4),
+    (100, -4, 0),
+    (98, -3, 0),
 ];
 const FAILED_QUAD_FINE_SCALES_X100: &[i32] = &[100, 102, 98];
 const FAILED_QUAD_FINE_OFFSETS: &[(i32, i32)] = &[
@@ -130,7 +131,31 @@ fn failed_quad_local_search_max_variants() -> usize {
 }
 
 fn failed_quad_local_selected_profile_transforms() -> &'static [(i32, i32, i32)] {
-    FAILED_QUAD_LOCAL_SELECTED_TRANSFORMS
+    static OVERRIDE: std::sync::OnceLock<Option<Vec<(i32, i32, i32)>>> = std::sync::OnceLock::new();
+    OVERRIDE
+        .get_or_init(|| parse_failed_quad_local_transform_override())
+        .as_deref()
+        .unwrap_or(FAILED_QUAD_LOCAL_SELECTED_TRANSFORMS)
+}
+
+fn parse_failed_quad_local_transform_override() -> Option<Vec<(i32, i32, i32)>> {
+    let raw = std::env::var("FASTEDGE_LIVE_FAILED_QUAD_LOCAL_TRANSFORMS").ok()?;
+    let mut transforms = Vec::new();
+    for entry in raw.split([';', '|']) {
+        let entry = entry.trim();
+        if entry.is_empty() {
+            continue;
+        }
+        let mut parts = entry.split([',', ':']).map(str::trim);
+        let scale_x100 = parts.next()?.parse::<i32>().ok()?;
+        let dx = parts.next()?.parse::<i32>().ok()?;
+        let dy = parts.next()?.parse::<i32>().ok()?;
+        if parts.next().is_some() {
+            return None;
+        }
+        transforms.push((scale_x100, dx, dy));
+    }
+    (!transforms.is_empty()).then_some(transforms)
 }
 
 fn failed_quad_local_search_grid_total() -> usize {
@@ -150,11 +175,30 @@ fn failed_quad_local_outer_delta() -> i16 {
 }
 
 fn failed_quad_edge_refine_enabled() -> bool {
-    false
+    env_flag_default_local("FASTEDGE_LIVE_FAILED_QUAD_EDGE_REFINE", true)
 }
 
 fn failed_quad_edge_refine_after_transforms_enabled() -> bool {
-    false
+    env_flag_default_local(
+        "FASTEDGE_LIVE_FAILED_QUAD_EDGE_REFINE_AFTER_TRANSFORMS",
+        true,
+    )
+}
+
+fn failed_quad_edge_refine_max_source_quads() -> usize {
+    env_usize_local("FASTEDGE_LIVE_FAILED_QUAD_EDGE_REFINE_MAX_SOURCE_QUADS", 4)
+}
+
+fn failed_quad_edge_refine_max_bbox_area() -> i32 {
+    env_i32_local("FASTEDGE_LIVE_FAILED_QUAD_EDGE_REFINE_MAX_BBOX_AREA", 6000).max(0)
+}
+
+fn failed_quad_edge_refine_local_search_px() -> i32 {
+    env_i32_local("FASTEDGE_LIVE_FAILED_QUAD_EDGE_REFINE_LOCAL_SEARCH_PX", 2).clamp(1, 12)
+}
+
+fn failed_quad_edge_refine_local_min_gain() -> f32 {
+    env_f32_local("FASTEDGE_LIVE_FAILED_QUAD_EDGE_REFINE_LOCAL_MIN_GAIN", 3.0)
 }
 
 #[derive(Clone, Copy)]
@@ -170,7 +214,10 @@ fn failed_quad_edge_refine_mode() -> FailedQuadEdgeRefineMode {
     match value.as_deref() {
         Some("local") | Some("corner") | Some("corners") => FailedQuadEdgeRefineMode::Local,
         Some("both") | Some("side-local") | Some("side_local") => FailedQuadEdgeRefineMode::Both,
-        _ => FailedQuadEdgeRefineMode::Side,
+        Some("side") | Some("offset") | Some("side-offset") | Some("side_offset") => {
+            FailedQuadEdgeRefineMode::Side
+        }
+        _ => FailedQuadEdgeRefineMode::Local,
     }
 }
 
@@ -349,6 +396,18 @@ fn env_usize_local(name: &str, default: usize) -> usize {
 }
 
 fn env_i16_local(name: &str, default: i16) -> i16 {
+    std::env::var_os(name)
+        .and_then(|value| value.to_str().and_then(|value| value.trim().parse().ok()))
+        .unwrap_or(default)
+}
+
+fn env_i32_local(name: &str, default: i32) -> i32 {
+    std::env::var_os(name)
+        .and_then(|value| value.to_str().and_then(|value| value.trim().parse().ok()))
+        .unwrap_or(default)
+}
+
+fn env_f32_local(name: &str, default: f32) -> f32 {
     std::env::var_os(name)
         .and_then(|value| value.to_str().and_then(|value| value.trim().parse().ok()))
         .unwrap_or(default)
@@ -1177,6 +1236,54 @@ fn append_failed_quad_local_transform_variants(
     dst.items.len().saturating_sub(start_len)
 }
 
+#[allow(clippy::too_many_arguments)]
+fn append_failed_quad_local_transform_variants_pregated(
+    source: &ArucoQuads,
+    gray: &[u8],
+    width: usize,
+    height: usize,
+    scale_x100: i32,
+    dx: i32,
+    dy: i32,
+    max_variants: usize,
+    min_delta: i16,
+    min_range: i16,
+    point_exact: bool,
+    point_max_hamming: i16,
+    dictionary_key_bits16: &[u64; 1024],
+    dictionary_min_hamming16: &[u8; 65536],
+    dst: &mut ArucoQuads,
+) -> usize {
+    let start_len = dst.items.len();
+    if source.items.is_empty()
+        || start_len >= max_variants
+        || gray.len() < width.saturating_mul(height)
+    {
+        return 0;
+    }
+    for &quad in source.items.iter() {
+        if dst.items.len() >= max_variants {
+            break;
+        }
+        let candidate = scale_translate_quad_about_center(quad, scale_x100, dx, dy);
+        if predecode_quad_grid_pregate_passes(
+            gray,
+            width,
+            height,
+            candidate,
+            min_delta,
+            min_range,
+            point_exact,
+            point_max_hamming,
+            dictionary_key_bits16,
+            dictionary_min_hamming16,
+        ) {
+            push_unique_quad_variant(dst, candidate, width, height, max_variants);
+        }
+    }
+    dst.items.len().saturating_sub(start_len)
+}
+
 fn append_failed_quad_edge_refined_variants(
     source: &ArucoQuads,
     gray: &[u8],
@@ -1193,9 +1300,17 @@ fn append_failed_quad_edge_refined_variants(
         return 0;
     }
     let mode = failed_quad_edge_refine_mode();
+    let max_source_quads = failed_quad_edge_refine_max_source_quads();
+    if max_source_quads > 0 && source.items.len() > max_source_quads {
+        return 0;
+    }
+    let max_bbox_area = failed_quad_edge_refine_max_bbox_area();
     for &quad in source.items.iter() {
         if dst.items.len() >= max_variants {
             break;
+        }
+        if max_bbox_area > 0 && quad_bounds_i(quad).area > max_bbox_area {
+            continue;
         }
         if matches!(
             mode,
@@ -1211,8 +1326,14 @@ fn append_failed_quad_edge_refined_variants(
         if matches!(
             mode,
             FailedQuadEdgeRefineMode::Local | FailedQuadEdgeRefineMode::Both
-        ) && let Some(refined) = refine_quad_corners_local_from_gray(quad, gray, width, height)
-            && refined.corners != quad.corners
+        ) && let Some(refined) = refine_quad_corners_local_from_gray_with_config(
+            quad,
+            gray,
+            width,
+            height,
+            failed_quad_edge_refine_local_search_px(),
+            failed_quad_edge_refine_local_min_gain(),
+        ) && refined.corners != quad.corners
         {
             push_unique_quad_variant(dst, refined, width, height, max_variants);
         }
@@ -5132,33 +5253,34 @@ impl LiveFastedgeDetector {
                         {
                             let start = Instant::now();
                             self.pregated_variant_quads.items.clear();
-                            append_failed_quad_local_transform_variants(
-                                &self.variant_quads,
-                                self.width,
-                                self.height,
-                                $scale_x100,
-                                $dx,
-                                $dy,
-                                max_variants.saturating_sub(failed_local_variant_quad_count),
-                                &mut self.pregated_variant_quads,
-                            );
-                            if failed_quad_local_pregate_enabled()
-                                && !self.pregated_variant_quads.items.is_empty()
-                            {
-                                filter_predecode_quads_by_grid_pregate(
-                                    source_frame,
-                                    &self.pregated_variant_quads,
+                            if failed_quad_local_pregate_enabled() {
+                                append_failed_quad_local_transform_variants_pregated(
+                                    &self.variant_quads,
+                                    self.frame.gray.as_ref(),
+                                    self.width,
+                                    self.height,
+                                    $scale_x100,
+                                    $dx,
+                                    $dy,
+                                    max_variants.saturating_sub(failed_local_variant_quad_count),
                                     failed_quad_local_pregate_min_delta(),
                                     failed_quad_local_pregate_min_range(),
                                     failed_quad_local_pregate_point_exact(),
                                     failed_quad_local_pregate_point_max_hamming(),
                                     &self.dictionary_key_bits16,
                                     &self.dictionary_min_hamming16,
-                                    &mut self.filtered_variant_quads,
-                                )?;
-                                std::mem::swap(
                                     &mut self.pregated_variant_quads,
-                                    &mut self.filtered_variant_quads,
+                                );
+                            } else {
+                                append_failed_quad_local_transform_variants(
+                                    &self.variant_quads,
+                                    self.width,
+                                    self.height,
+                                    $scale_x100,
+                                    $dx,
+                                    $dy,
+                                    max_variants.saturating_sub(failed_local_variant_quad_count),
+                                    &mut self.pregated_variant_quads,
                                 );
                             }
                             failed_local_variant_quad_count = failed_local_variant_quad_count

@@ -313,19 +313,27 @@ pub(crate) fn dedup_cross_id_overlaps_by_grid_evidence(
     metas.reserve(detections.items.len());
     metas.extend(detections.items.iter().copied().map(detection_dedup_meta));
 
-    let mut has_cross_id_overlap = false;
-    'scan: for left_index in 0..detections.items.len() {
+    let mut cross_id_overlap_indices = Vec::new();
+    let mut cross_id_overlap_flags = vec![false; detections.items.len()];
+    for left_index in 0..detections.items.len() {
         let left = metas[left_index];
-        for right in metas[(left_index + 1)..].iter().copied() {
+        for (right_offset, right) in metas[(left_index + 1)..].iter().copied().enumerate() {
+            let right_index = left_index + 1 + right_offset;
             if left.detection.id != right.detection.id
                 && detection_metas_likely_share_physical_tag(left, right)
             {
-                has_cross_id_overlap = true;
-                break 'scan;
+                if !cross_id_overlap_flags[left_index] {
+                    cross_id_overlap_flags[left_index] = true;
+                    cross_id_overlap_indices.push(left_index);
+                }
+                if !cross_id_overlap_flags[right_index] {
+                    cross_id_overlap_flags[right_index] = true;
+                    cross_id_overlap_indices.push(right_index);
+                }
             }
         }
     }
-    if !has_cross_id_overlap {
+    if cross_id_overlap_indices.is_empty() {
         return Ok(());
     }
 
@@ -342,8 +350,13 @@ pub(crate) fn dedup_cross_id_overlaps_by_grid_evidence(
 
     scores.clear();
     scores.reserve(detections.items.len());
-    scores.extend(detections.items.iter().copied().map(|detection| {
-        detection_grid_evidence_score(
+    scores.resize(
+        detections.items.len(),
+        DetectionGridEvidenceScore::default(),
+    );
+    for index in cross_id_overlap_indices {
+        let detection = detections.items[index];
+        scores[index] = detection_grid_evidence_score(
             data,
             width,
             height,
@@ -351,8 +364,8 @@ pub(crate) fn dedup_cross_id_overlaps_by_grid_evidence(
             detection.id,
             detection.rotation,
             lookup,
-        )
-    }));
+        );
+    }
 
     kept_scores.clear();
     kept_scores.reserve(detections.items.len());
@@ -387,6 +400,7 @@ pub(crate) fn dedup_cross_id_overlaps_by_grid_evidence(
         kept_len += 1;
     }
     detections.items.truncate(kept_len);
+    metas.truncate(kept_len);
     Ok(())
 }
 

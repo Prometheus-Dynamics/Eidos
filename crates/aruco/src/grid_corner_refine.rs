@@ -468,6 +468,18 @@ pub(crate) fn refine_quad_corners_local_from_gray(
     width: usize,
     height: usize,
 ) -> Option<ArucoQuad> {
+    let (search, min_gain) = local_corner_refine_config();
+    refine_quad_corners_local_from_gray_with_config(quad, gray, width, height, search, min_gain)
+}
+
+pub(crate) fn refine_quad_corners_local_from_gray_with_config(
+    quad: ArucoQuad,
+    gray: &[u8],
+    width: usize,
+    height: usize,
+    search: i32,
+    min_gain: f32,
+) -> Option<ArucoQuad> {
     if gray.len() < width.saturating_mul(height) {
         return None;
     }
@@ -476,7 +488,7 @@ pub(crate) fn refine_quad_corners_local_from_gray(
         return None;
     }
 
-    let (search, min_gain) = local_corner_refine_config();
+    let search = search.clamp(1, 12);
     let original_center = quad_center(&quad);
     let shape_guard = grid_refine_shape_guard_config();
     let mut changed = false;

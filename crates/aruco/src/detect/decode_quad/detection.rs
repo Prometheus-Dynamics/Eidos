@@ -713,7 +713,8 @@ fn exact16_fast_probe_mode() -> Exact16FastProbeMode {
             "both-values" | "both_values" | "128-minmax-values" => {
                 Exact16FastProbeMode::Fixed128ThenMinMaxThenValueSweep
             }
-            _ => Exact16FastProbeMode::Off,
+            "off" | "none" | "0" | "false" => Exact16FastProbeMode::Off,
+            _ => Exact16FastProbeMode::Fixed128ThenMinMax,
         }
     })
 }

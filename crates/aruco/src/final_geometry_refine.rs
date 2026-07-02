@@ -79,8 +79,10 @@ pub(crate) fn postprocess_detection_corners_if_enabled(
         changed += guarded_refine_detection_corners_if_enabled(frame, detections, width, height)?;
     }
 
-    for detection in &mut detections.items {
-        detection.quad = quad_start_marker_top_left(detection.quad, detection.rotation);
+    if marker_order_detection_corners_enabled() {
+        for detection in &mut detections.items {
+            detection.quad = quad_start_marker_top_left(detection.quad, detection.rotation);
+        }
     }
 
     let scale_x100 = config.post_scale_x100;
@@ -107,6 +109,15 @@ pub(crate) fn postprocess_detection_corners_if_enabled(
         }
     }
     Ok(changed)
+}
+
+fn marker_order_detection_corners_enabled() -> bool {
+    std::env::var_os("EIDOS_DETECTION_MARKER_ORDER_CORNERS")
+        .and_then(|value| value.to_str().map(str::to_owned))
+        .is_some_and(|value| {
+            let value = value.trim();
+            !value.is_empty() && value != "0" && !value.eq_ignore_ascii_case("false")
+        })
 }
 
 pub(crate) fn cleanup_final_detection_geometry_after_corner_refine_with_config_and_scratch(
