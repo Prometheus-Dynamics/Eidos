@@ -256,6 +256,131 @@ pub(crate) fn live_edge_refine_config() -> crate::grid_corner_refine::LiveEdgeRe
     }
 }
 
+pub(crate) fn large_edge_repair_config() -> (
+    bool,
+    f32,
+    f32,
+    f32,
+    f32,
+    f32,
+    f32,
+    f32,
+    usize,
+    crate::grid_corner_refine::LiveEdgeRefineConfig,
+) {
+    let enabled = env_flag_default("EIDOS_DETECTION_LARGE_EDGE_REPAIR", false);
+    let min_side = env_f32("EIDOS_DETECTION_LARGE_EDGE_REPAIR_MIN_SIDE", 120.0).max(8.0);
+    let min_frame_frac =
+        env_f32("EIDOS_DETECTION_LARGE_EDGE_REPAIR_MIN_FRAME_FRAC", 0.0).clamp(0.0, 1.0);
+    let min_move = env_f32("EIDOS_DETECTION_LARGE_EDGE_REPAIR_MIN_MOVE", 1.0).max(0.0);
+    let max_move = env_f32("EIDOS_DETECTION_LARGE_EDGE_REPAIR_MAX_MOVE", 0.0).max(0.0);
+    let min_area_ratio =
+        env_f32("EIDOS_DETECTION_LARGE_EDGE_REPAIR_MIN_AREA_RATIO", 0.60).clamp(0.0, 10.0);
+    let max_area_ratio =
+        env_f32("EIDOS_DETECTION_LARGE_EDGE_REPAIR_MAX_AREA_RATIO", 1.60).clamp(0.0, 10.0);
+    let target_border_below = env_f32(
+        "EIDOS_DETECTION_LARGE_EDGE_REPAIR_TARGET_BORDER_BELOW",
+        20.0,
+    );
+    let max_detections = env_usize("EIDOS_DETECTION_LARGE_EDGE_REPAIR_MAX_DETECTIONS", 2);
+    let config = crate::grid_corner_refine::LiveEdgeRefineConfig {
+        enabled,
+        use_side_offsets: true,
+        use_local_corners: false,
+        grid_guard: env_flag_default("EIDOS_DETECTION_LARGE_EDGE_REPAIR_GRID_GUARD", true),
+        grid_guard_min_gain: env_f32(
+            "EIDOS_DETECTION_LARGE_EDGE_REPAIR_GRID_GUARD_MIN_GAIN",
+            -20.0,
+        ),
+        max_uneven_corner_move: env_f32(
+            "EIDOS_DETECTION_LARGE_EDGE_REPAIR_MAX_UNEVEN_CORNER_MOVE",
+            0.0,
+        )
+        .max(0.0),
+        search_px: env_i32("EIDOS_DETECTION_LARGE_EDGE_REPAIR_SEARCH_PX", 20).clamp(2, 48),
+        min_side_score: env_f32("EIDOS_DETECTION_LARGE_EDGE_REPAIR_MIN_SIDE_SCORE", 1.0),
+        sample_gap: env_f32("EIDOS_DETECTION_LARGE_EDGE_REPAIR_SAMPLE_GAP", 2.0).max(1.0),
+        side_sample_divisor: env_f32("EIDOS_DETECTION_LARGE_EDGE_REPAIR_SAMPLE_DIVISOR", 10.0)
+            .clamp(2.0, 32.0),
+        side_sample_min: env_usize("EIDOS_DETECTION_LARGE_EDGE_REPAIR_SAMPLE_MIN", 8).clamp(3, 64),
+        side_sample_max: env_usize("EIDOS_DETECTION_LARGE_EDGE_REPAIR_SAMPLE_MAX", 24).clamp(4, 48),
+        closest_strong: env_flag("EIDOS_DETECTION_LARGE_EDGE_REPAIR_CLOSEST_STRONG"),
+        outermost: env_flag("EIDOS_DETECTION_LARGE_EDGE_REPAIR_OUTERMOST"),
+    };
+    (
+        enabled,
+        min_side,
+        min_frame_frac,
+        min_move,
+        max_move,
+        min_area_ratio,
+        max_area_ratio,
+        target_border_below,
+        max_detections,
+        config,
+    )
+}
+
+pub(crate) fn small_shift_repair_config() -> (bool, f32, f32, i32, f32, f32, f32) {
+    (
+        env_flag_default("EIDOS_DETECTION_SMALL_SHIFT_REPAIR", false),
+        env_f32("EIDOS_DETECTION_SMALL_SHIFT_REPAIR_MIN_SIDE", 31.0).max(1.0),
+        env_f32("EIDOS_DETECTION_SMALL_SHIFT_REPAIR_MAX_SIDE", 34.0).max(1.0),
+        env_i32("EIDOS_DETECTION_SMALL_SHIFT_REPAIR_MAX_SHIFT", 2).clamp(1, 12),
+        env_f32("EIDOS_DETECTION_SMALL_SHIFT_REPAIR_BORDER_BELOW", 35.0),
+        env_f32("EIDOS_DETECTION_SMALL_SHIFT_REPAIR_MIN_BORDER_GAIN", 5.0),
+        env_f32("EIDOS_DETECTION_SMALL_SHIFT_REPAIR_GRID_MIN_DELTA", -2.0),
+    )
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct PathologyCornerRepairConfig {
+    pub(crate) enabled: bool,
+    pub(crate) shadow: bool,
+    pub(crate) min_side_max: f32,
+    pub(crate) max_side_max: f32,
+    pub(crate) target_border_below: f32,
+    pub(crate) frame_margin: i32,
+    pub(crate) max_move: f32,
+    pub(crate) max_center: f32,
+    pub(crate) min_area_ratio: f32,
+    pub(crate) max_area_ratio: f32,
+    pub(crate) min_gain: f32,
+    pub(crate) side_search_px: i32,
+    pub(crate) side_sample_divisor: f32,
+    pub(crate) side_sample_max: usize,
+}
+
+pub(crate) fn pathology_corner_repair_config() -> PathologyCornerRepairConfig {
+    PathologyCornerRepairConfig {
+        enabled: env_flag_default("EIDOS_DETECTION_PATHOLOGY_CORNER_REPAIR", false),
+        shadow: env_flag("EIDOS_DETECTION_PATHOLOGY_CORNER_REPAIR_SHADOW"),
+        min_side_max: env_f32("EIDOS_DETECTION_PATHOLOGY_CORNER_MIN_SIDE_MAX", 72.0).max(1.0),
+        max_side_max: env_f32("EIDOS_DETECTION_PATHOLOGY_CORNER_MAX_SIDE_MAX", 360.0).max(1.0),
+        target_border_below: env_f32("EIDOS_DETECTION_PATHOLOGY_CORNER_BORDER_BELOW", 28.0),
+        frame_margin: env_i32("EIDOS_DETECTION_PATHOLOGY_CORNER_FRAME_MARGIN", 8).clamp(0, 48),
+        max_move: env_f32("EIDOS_DETECTION_PATHOLOGY_CORNER_MAX_MOVE", 18.0).max(0.0),
+        max_center: env_f32("EIDOS_DETECTION_PATHOLOGY_CORNER_MAX_CENTER_MOVE", 8.0).max(0.0),
+        min_area_ratio: env_f32("EIDOS_DETECTION_PATHOLOGY_CORNER_MIN_AREA_RATIO", 0.75)
+            .clamp(0.0, 10.0),
+        max_area_ratio: env_f32("EIDOS_DETECTION_PATHOLOGY_CORNER_MAX_AREA_RATIO", 1.35)
+            .clamp(0.0, 10.0),
+        min_gain: env_f32("EIDOS_DETECTION_PATHOLOGY_CORNER_MIN_GAIN", 3.0),
+        side_search_px: env_i32("EIDOS_DETECTION_PATHOLOGY_CORNER_SEARCH_PX", 14).clamp(2, 48),
+        side_sample_divisor: env_f32("EIDOS_DETECTION_PATHOLOGY_CORNER_SAMPLE_DIVISOR", 10.0)
+            .clamp(2.0, 32.0),
+        side_sample_max: env_usize("EIDOS_DETECTION_PATHOLOGY_CORNER_SAMPLE_MAX", 16).clamp(4, 48),
+    }
+}
+
+pub(crate) fn frame_clipped_corner_repair_config() -> (bool, i32, f32) {
+    (
+        env_flag_default("EIDOS_DETECTION_FRAME_CLIPPED_CORNER_REPAIR", true),
+        env_i32("EIDOS_DETECTION_FRAME_CLIPPED_CORNER_MARGIN", 4).clamp(1, 12),
+        env_f32("EIDOS_DETECTION_FRAME_CLIPPED_CORNER_SHORT_RATIO", 0.86).clamp(0.50, 1.00),
+    )
+}
+
 pub(crate) fn edge_refine_scan_config() -> (i32, f32, bool, bool) {
     (
         env_i32("EIDOS_DETECTION_EDGE_REFINE_SEARCH_PX", 8).clamp(2, 48),
@@ -330,6 +455,7 @@ pub(crate) fn live_corner_postprocess_config()
         edge_refine: live_edge_refine_config(),
         grid_refine_enabled: env_flag("EIDOS_DETECTION_GRID_REFINE"),
         collapsed_repair_enabled: env_flag("EIDOS_DETECTION_COLLAPSED_QUAD_REPAIR"),
+        spike_corner_repair_enabled: env_flag_default("EIDOS_DETECTION_SPIKE_CORNER_REPAIR", true),
         guarded_corner_select_enabled: env_flag("EIDOS_DETECTION_GUARDED_CORNER_SELECT"),
         post_scale_x100: env_usize("EIDOS_DETECTION_POST_SCALE_X100", 100),
         post_scale_min_frame_margin: env_usize("EIDOS_DETECTION_POST_SCALE_MIN_FRAME_MARGIN", 4)
@@ -382,6 +508,18 @@ pub(crate) fn final_geometry_cleanup_config() -> crate::FinalGeometryCleanupConf
             "EIDOS_DETECTION_FINAL_CONTAINER_ONE_CHILD_SLIVER_MIN_ASPECT",
             3.0,
         ),
+        drop_pathological_slivers: env_flag_default(
+            "EIDOS_DETECTION_FINAL_DROP_PATHOLOGICAL_SLIVERS",
+            true,
+        ),
+        pathological_sliver_min_aspect: env_f32(
+            "EIDOS_DETECTION_FINAL_PATHOLOGICAL_SLIVER_MIN_ASPECT",
+            4.0,
+        ),
+        pathological_sliver_hamming_min_aspect: env_f32(
+            "EIDOS_DETECTION_FINAL_PATHOLOGICAL_SLIVER_HAMMING_MIN_ASPECT",
+            3.5,
+        ),
     }
 }
 
@@ -392,7 +530,16 @@ pub(crate) struct GuardedCornerRefineConfig {
     pub(crate) use_threshold_outer: bool,
     pub(crate) use_grid: bool,
     pub(crate) use_side_offset: bool,
+    pub(crate) use_side_pair: bool,
     pub(crate) use_local: bool,
+    pub(crate) target_border_below: f32,
+    pub(crate) target_hamming_min: u8,
+    pub(crate) target_hamming_max: u8,
+    pub(crate) target_sparse_max_detections: usize,
+    pub(crate) target_min_side: f32,
+    pub(crate) target_frame_margin: i32,
+    pub(crate) target_collapsed: bool,
+    pub(crate) max_detections: usize,
 }
 
 pub(crate) fn guarded_corner_refine_config() -> GuardedCornerRefineConfig {
@@ -402,7 +549,20 @@ pub(crate) fn guarded_corner_refine_config() -> GuardedCornerRefineConfig {
         use_threshold_outer: env_flag_default("EIDOS_GUARDED_CORNER_USE_THRESHOLD_OUTER", true),
         use_grid: env_flag_default("EIDOS_GUARDED_CORNER_USE_GRID", true),
         use_side_offset: env_flag_default("EIDOS_GUARDED_CORNER_USE_SIDE_OFFSET", true),
+        use_side_pair: env_flag("EIDOS_GUARDED_CORNER_USE_SIDE_PAIR"),
         use_local: env_flag("EIDOS_GUARDED_CORNER_USE_LOCAL"),
+        target_border_below: env_f32("EIDOS_GUARDED_CORNER_TARGET_BORDER_BELOW", 0.0),
+        target_hamming_min: env_usize("EIDOS_GUARDED_CORNER_TARGET_HAMMING_MIN", 0).min(255) as u8,
+        target_hamming_max: env_usize("EIDOS_GUARDED_CORNER_TARGET_HAMMING_MAX", 255).min(255)
+            as u8,
+        target_sparse_max_detections: env_usize(
+            "EIDOS_GUARDED_CORNER_TARGET_SPARSE_MAX_DETECTIONS",
+            0,
+        ),
+        target_min_side: env_f32("EIDOS_GUARDED_CORNER_TARGET_MIN_SIDE", 0.0).max(0.0),
+        target_frame_margin: env_i32("EIDOS_GUARDED_CORNER_TARGET_FRAME_MARGIN", -1),
+        target_collapsed: env_flag("EIDOS_GUARDED_CORNER_TARGET_COLLAPSED"),
+        max_detections: env_usize("EIDOS_GUARDED_CORNER_MAX_DETECTIONS", 0),
     }
 }
 

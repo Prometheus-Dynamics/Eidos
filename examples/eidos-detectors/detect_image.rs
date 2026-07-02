@@ -290,6 +290,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         };
 
         let detect_start = Instant::now();
+        let _corner_trace_label = EnvVarGuard::set(&item.label);
         let output = if let Some(mask) = external_mask.as_ref() {
             detector.detect_luma_arc_with_external_cc_runs(
                 std::sync::Arc::clone(&loaded.raw_luma),
@@ -844,6 +845,24 @@ struct PreparedExternalMask {
     external_cc: aruco::LiveFastedgeExternalCcRuns,
 }
 
+struct EnvVarGuard {
+    previous: String,
+}
+
+impl EnvVarGuard {
+    fn set(value: &str) -> Self {
+        Self {
+            previous: aruco::set_corner_trace_label(value),
+        }
+    }
+}
+
+impl Drop for EnvVarGuard {
+    fn drop(&mut self) {
+        aruco::set_corner_trace_label(&self.previous);
+    }
+}
+
 struct MaskRuns {
     runs: Vec<ComponentRunSpan>,
     row_offsets: Vec<usize>,
@@ -1160,8 +1179,11 @@ impl RunRecord {
     }
 
     fn trace_publish_unaccounted(&self) -> Duration {
+        let parallel_children = self.trace_publish_top.max(self.trace_publish_bottom);
+        let sequential_children =
+            self.trace_publish_select + self.trace_publish_row_emit + self.trace_publish_row_label;
         self.trace_publish
-            .saturating_sub(self.trace_publish_top.max(self.trace_publish_bottom))
+            .saturating_sub(parallel_children.max(sequential_children))
     }
 
     fn decode_accounted_children(&self) -> Duration {

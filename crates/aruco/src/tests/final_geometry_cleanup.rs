@@ -110,6 +110,56 @@ fn final_cleanup_drops_multi_detection_container() {
 }
 
 #[test]
+fn final_cleanup_drops_one_child_side_sliver_container() {
+    let mut detections = ArucoDetections {
+        items: vec![
+            detection(
+                1,
+                1,
+                ArucoQuad {
+                    corners: [
+                        PointI { x: 62, y: 32 },
+                        PointI { x: 98, y: 24 },
+                        PointI { x: 83, y: 184 },
+                        PointI { x: 23, y: 172 },
+                    ],
+                },
+            ),
+            detection(2, 0, quad_at(42, 108, 20)),
+            detection(3, 0, quad_at(110, 30, 14)),
+        ],
+    };
+    let config = FinalGeometryCleanupConfig {
+        drop_right_edge_partial: false,
+        drop_cross_id_overlap: false,
+        container_min_area: 1_000.0,
+        container_max_child_area_ratio: 0.65,
+        container_min_children: 2,
+        container_one_child_sliver_min_area: 6_000.0,
+        container_one_child_sliver_min_aspect: 3.0,
+        ..FinalGeometryCleanupConfig::default()
+    };
+
+    let removed = cleanup_final_detection_geometry_with_scratch(
+        &mut detections,
+        160,
+        220,
+        &config,
+        &mut Vec::new(),
+    );
+
+    assert_eq!(removed, 1);
+    assert_eq!(
+        detections
+            .items
+            .iter()
+            .map(|detection| detection.id)
+            .collect::<Vec<_>>(),
+        vec![2, 3]
+    );
+}
+
+#[test]
 fn axis_aligned_bbox_like_allows_one_pixel_tolerance() {
     assert!(quad_is_axis_aligned_bbox_like(ArucoQuad {
         corners: [

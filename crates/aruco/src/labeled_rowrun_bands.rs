@@ -26,6 +26,13 @@ fn candidate_geom_profile_enabled() -> bool {
     })
 }
 
+fn candidate_geom_preflight_enabled() -> bool {
+    std::env::var_os("FASTEDGE_DIRECT_CANDIDATE_GEOM_PREFLIGHT").is_some_and(|value| {
+        let value = value.to_string_lossy();
+        value == "1" || value.eq_ignore_ascii_case("true") || value.eq_ignore_ascii_case("yes")
+    })
+}
+
 fn two_range_online_geom_sidecar_enabled() -> bool {
     static VALUE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *VALUE.get_or_init(|| {
@@ -437,14 +444,7 @@ fn build_candidate_geometry_after_bounds(
 ) -> bool {
     let config = trace_current_labeled_config();
     let boundary_config = current_component_boundary_trace_config();
-    if !config.use_prepared_candidate_roots
-        || !config.hull_only
-        || config.skip_hull_dp
-        || config.active_pregate_enabled
-        || config.skip_hull_when_active
-        || config.build_candidate_roots
-        || config.retain_candidate_roots
-    {
+    if !candidate_geometry_after_bounds_can_build(config) {
         return false;
     }
 
@@ -661,6 +661,18 @@ fn build_candidate_geometry_after_bounds(
     stats.skipped_root_runs = stats.input_root_runs.saturating_sub(stats.reused_root_runs);
     stats.ready = true;
     true
+}
+
+fn candidate_geometry_after_bounds_can_build(
+    config: &crate::runtime_env::TraceCurrentLabeledConfig,
+) -> bool {
+    config.use_prepared_candidate_roots
+        && config.hull_only
+        && !config.skip_hull_dp
+        && !config.active_pregate_enabled
+        && !config.skip_hull_when_active
+        && !config.build_candidate_roots
+        && !config.retain_candidate_roots
 }
 
 pub(super) fn prebuild_current_labeled_run_geometry(
@@ -2127,7 +2139,10 @@ pub(super) fn emit_fastedge_mask_only_labeled_rowruns_nomask_parallel_from_cache
                     scratch,
                     &mut touched_roots,
                 );
-            } else if candidate_geom_after_bounds {
+            } else if candidate_geom_after_bounds
+                && (!candidate_geom_preflight_enabled()
+                    || candidate_geometry_after_bounds_can_build(trace_current_labeled_config()))
+            {
                 candidate_geom_stats.bounds_runs_scanned = top_runs.len();
                 scratch.trace_candidate_geom_top_root_runs.clear();
                 scratch.trace_candidate_geom_bottom_root_runs.clear();

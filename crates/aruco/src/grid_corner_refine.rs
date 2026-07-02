@@ -689,6 +689,131 @@ pub(crate) fn quad_grid_score(
     Some(white_sum as f32 / white_count as f32 - black_sum as f32 / black_count as f32)
 }
 
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct QuadBoundaryAlignment {
+    pub(crate) best_mean: f32,
+    pub(crate) best_min: f32,
+    pub(crate) max_abs_offset: f32,
+    pub(crate) rms_offset: f32,
+}
+
+pub(crate) fn quad_boundary_alignment(
+    quad: ArucoQuad,
+    gray: &[u8],
+    width: usize,
+    height: usize,
+) -> Option<QuadBoundaryAlignment> {
+    if gray.len() < width.saturating_mul(height) {
+        return None;
+    }
+    let points = quad_to_points(quad);
+    let area2 = eidos_geometry::signed_area2_points_f32(points);
+    if area2.abs() <= f32::EPSILON {
+        return None;
+    }
+    let screen_clockwise = area2 > 0.0;
+    let mut score_sum = 0.0f32;
+    let mut score_min = f32::INFINITY;
+    let mut max_abs_offset = 0.0f32;
+    let mut offset_sq_sum = 0.0f32;
+    for side in 0..4 {
+        let (score, offset) = side_best_boundary_score(
+            points,
+            side,
+            0.12,
+            0.88,
+            screen_clockwise,
+            gray,
+            width,
+            height,
+        )?;
+        score_sum += score;
+        score_min = score_min.min(score);
+        let abs_offset = offset.unsigned_abs() as f32;
+        max_abs_offset = max_abs_offset.max(abs_offset);
+        offset_sq_sum += (offset * offset) as f32;
+    }
+    Some(QuadBoundaryAlignment {
+        best_mean: score_sum * 0.25,
+        best_min: score_min,
+        max_abs_offset,
+        rms_offset: (offset_sq_sum * 0.25).sqrt(),
+    })
+}
+
+#[allow(clippy::too_many_arguments)]
+fn side_best_boundary_score(
+    points: [(f32, f32); 4],
+    side: usize,
+    t0: f32,
+    t1: f32,
+    screen_clockwise: bool,
+    gray: &[u8],
+    width: usize,
+    height: usize,
+) -> Option<(f32, i32)> {
+    let mut best_score = f32::NEG_INFINITY;
+    let mut best_offset = 0i32;
+    for offset in -8..=8 {
+        let score = side_segment_border_score_at_offset(
+            points,
+            side,
+            t0,
+            t1,
+            screen_clockwise,
+            offset as f32,
+            gray,
+            width,
+            height,
+        )?;
+        if score > best_score {
+            best_score = score;
+            best_offset = offset;
+        }
+    }
+    Some((best_score, best_offset))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn side_segment_border_score_at_offset(
+    points: [(f32, f32); 4],
+    side: usize,
+    t0: f32,
+    t1: f32,
+    screen_clockwise: bool,
+    offset: f32,
+    gray: &[u8],
+    width: usize,
+    height: usize,
+) -> Option<f32> {
+    let a = points[side];
+    let b = points[(side + 1) & 3];
+    let dx = b.0 - a.0;
+    let dy = b.1 - a.1;
+    let len = (dx * dx + dy * dy).sqrt();
+    if len < 8.0 {
+        return None;
+    }
+    let (nx, ny) = if screen_clockwise {
+        (dy / len, -dx / len)
+    } else {
+        (-dy / len, dx / len)
+    };
+    let samples = ((len * (t1 - t0) / 6.0).round() as usize).clamp(3, 12);
+    let mut score = 0.0f32;
+    for sample in 0..samples {
+        let t = t0 + (t1 - t0) * (sample as f32 + 0.5) / samples as f32;
+        let base_x = a.0 + dx * t + nx * offset;
+        let base_y = a.1 + dy * t + ny * offset;
+        let inside =
+            sample_gray_nearest(gray, width, height, base_x - nx * 2.0, base_y - ny * 2.0)?;
+        let outside =
+            sample_gray_nearest(gray, width, height, base_x + nx * 2.0, base_y + ny * 2.0)?;
+        score += f32::from(outside) - f32::from(inside);
+    }
+    Some(score / samples as f32)
+}
+
 pub(crate) fn lines_to_refined_quad(
     original: ArucoQuad,
     lines: [FitLine; 4],

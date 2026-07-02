@@ -28,11 +28,18 @@ def read_manifest(path):
     rows = []
     with path.open(newline="") as handle:
         for row in csv.DictReader(handle):
-            width, height = row["resolution"].split("x")
+            label = row.get("id") or row.get("label")
+            raw = row.get("raw_gray") or row.get("raw")
+            if not label or not raw:
+                raise KeyError(f"{path}: manifest row missing id/label or raw_gray/raw")
+            if row.get("resolution"):
+                width, height = row["resolution"].split("x")
+            else:
+                width, height = row["width"], row["height"]
             rows.append(
                 {
-                    "label": row["id"],
-                    "raw": row["raw_gray"],
+                    "label": label,
+                    "raw": raw,
                     "width": int(width),
                     "height": int(height),
                 }

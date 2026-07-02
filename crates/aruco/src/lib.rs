@@ -3,8 +3,30 @@ pub use eidos_calibration::{
 };
 use eidos_core::EidosError;
 pub use eidos_geometry::PointI;
+use std::sync::{Mutex, OnceLock};
 
 pub type EidosResult<T> = Result<T, EidosError>;
+
+static CORNER_TRACE_LABEL: OnceLock<Mutex<String>> = OnceLock::new();
+
+pub fn set_corner_trace_label(label: &str) -> String {
+    let mut current = CORNER_TRACE_LABEL
+        .get_or_init(|| Mutex::new(String::new()))
+        .lock()
+        .expect("corner trace label mutex poisoned");
+    let previous = current.clone();
+    current.clear();
+    current.push_str(label);
+    previous
+}
+
+pub fn corner_trace_current_label() -> String {
+    CORNER_TRACE_LABEL
+        .get_or_init(|| Mutex::new(String::new()))
+        .lock()
+        .expect("corner trace label mutex poisoned")
+        .clone()
+}
 
 mod aruco3;
 mod candidate_quads;
