@@ -783,6 +783,20 @@ pub(crate) fn fastedge_direct_rowrun_config() -> FastedgeDirectRowrunConfig {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct FastedgeMaskPrepRowConfig {
+    pub(crate) cell_min_dark: usize,
+    pub(crate) mixed_cell_min_range: u8,
+}
+
+pub(crate) fn fastedge_mask_prep_row_config() -> FastedgeMaskPrepRowConfig {
+    static VALUE: std::sync::OnceLock<FastedgeMaskPrepRowConfig> = std::sync::OnceLock::new();
+    *VALUE.get_or_init(|| FastedgeMaskPrepRowConfig {
+        cell_min_dark: env_usize("FASTEDGE_DIRECT_CELL_MIN_DARK", 0),
+        mixed_cell_min_range: env_u8("FASTEDGE_DIRECT_MIXED_CELL_MIN_RANGE", 0),
+    })
+}
+
 pub(crate) fn fastedge_direct_explicit_band_splits_y(height: usize) -> Option<[usize; 3]> {
     env_split_ys("FASTEDGE_DIRECT_SPLIT_YS", height)
         .or_else(|| env_split_pcts("FASTEDGE_DIRECT_SPLIT_PCTS", height))

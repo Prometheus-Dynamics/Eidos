@@ -3,7 +3,7 @@ use crate::runtime_env::{RoiFrontendConfig, RoiFrontendMode, fastedge_cell_roi_c
 use eidos_contour::HullRowSpanRecord;
 use eidos_mask::{
     BinaryTraceRun, ComponentRowRunRecord, ComponentRunRecord, PackedComponentRun,
-    ThresholdActiveCell,
+    ThresholdActiveCell, ThresholdActiveCellBandRunEmitProfile,
 };
 use std::{sync::Arc, time::Instant};
 
@@ -27,8 +27,6 @@ pub(crate) struct Scratch {
     pub(crate) trace_fast_cell_grid_prepare_count_emit:
         eidos_mask::TraceFastCellGridPrepareCountEmitCleanScratch,
     pub(crate) trace_byte_mask_frame_copy: eidos_mask::TraceByteMaskFrameCopyCleanScratch,
-    pub(crate) trace_current_byte_mask_run_components:
-        eidos_mask::TraceCurrentByteMaskRunComponentsPublishScratch<ComponentRunRecord>,
     pub(crate) count_grid_hybrid_roi: eidos_mask::CountGridHybridRoiCleanScratch,
     pub(crate) byte_mask_count_grid: eidos_mask::ByteMaskCountGridCleanScratch,
     pub(crate) trace_dual_grid_image_count_mask:
@@ -246,6 +244,8 @@ pub(crate) struct Scratch {
     pub(crate) mask_pixels_cached: usize,
     pub(crate) mask_profile_cell_us: f64,
     pub(crate) mask_profile_grid_us: f64,
+    pub(crate) mask_profile_regular_grid_us: f64,
+    pub(crate) mask_profile_shifted_grid_us: f64,
     pub(crate) mask_profile_emit_us: f64,
     pub(crate) trace_profile_publish_us: f64,
     pub(crate) trace_profile_publish_select_us: f64,
@@ -253,6 +253,34 @@ pub(crate) struct Scratch {
     pub(crate) trace_profile_publish_row_label_us: f64,
     pub(crate) trace_profile_publish_top_us: f64,
     pub(crate) trace_profile_publish_bottom_us: f64,
+    pub(crate) trace_profile_publish_top_select_us: f64,
+    pub(crate) trace_profile_publish_bottom_select_us: f64,
+    pub(crate) trace_profile_publish_top_row_emit_us: f64,
+    pub(crate) trace_profile_publish_bottom_row_emit_us: f64,
+    pub(crate) trace_profile_publish_top_row_label_us: f64,
+    pub(crate) trace_profile_publish_bottom_row_label_us: f64,
+    pub(crate) trace_profile_slab_clear_us: f64,
+    pub(crate) trace_profile_slab_cell_fill_us: f64,
+    pub(crate) trace_profile_slab_bit_read_us: f64,
+    pub(crate) trace_profile_slab_run_push_us: f64,
+    pub(crate) trace_profile_slab_profile_us: f64,
+    pub(crate) trace_profile_slab_cell_fill_unaccounted_us: f64,
+    pub(crate) trace_profile_slab_scan_us: f64,
+    pub(crate) trace_profile_top_slab_clear_us: f64,
+    pub(crate) trace_profile_bottom_slab_clear_us: f64,
+    pub(crate) trace_profile_top_slab_cell_fill_us: f64,
+    pub(crate) trace_profile_bottom_slab_cell_fill_us: f64,
+    pub(crate) trace_profile_top_slab_bit_read_us: f64,
+    pub(crate) trace_profile_bottom_slab_bit_read_us: f64,
+    pub(crate) trace_profile_top_slab_run_push_us: f64,
+    pub(crate) trace_profile_bottom_slab_run_push_us: f64,
+    pub(crate) trace_profile_top_slab_profile_us: f64,
+    pub(crate) trace_profile_bottom_slab_profile_us: f64,
+    pub(crate) trace_profile_top_slab_cell_fill_unaccounted_us: f64,
+    pub(crate) trace_profile_bottom_slab_cell_fill_unaccounted_us: f64,
+    pub(crate) trace_profile_top_slab_scan_us: f64,
+    pub(crate) trace_profile_bottom_slab_scan_us: f64,
+    pub(crate) trace_emit_profile: ThresholdActiveCellBandRunEmitProfile,
     pub(crate) trace_profile_join_us: f64,
     pub(crate) trace_profile_workspace_prepare_us: f64,
     pub(crate) trace_profile_relabel_us: f64,
@@ -267,6 +295,12 @@ pub(crate) struct Scratch {
     pub(crate) trace_same_candidate_rows: usize,
     pub(crate) trace_same_hit_rows: usize,
     pub(crate) trace_same_hit_runs: usize,
+    pub(crate) trace_label_new_count: usize,
+    pub(crate) trace_label_union_count: usize,
+    pub(crate) trace_label_find_count: usize,
+    pub(crate) trace_label_previous_scan_count: usize,
+    pub(crate) trace_label_overlap_count: usize,
+    pub(crate) trace_label_bound_update_count: usize,
     pub(crate) trace_empty_active_band_skip_count: usize,
     pub(crate) trace_empty_active_row_skip_count: usize,
     pub(crate) trace_label_event_run_count: usize,
@@ -277,6 +311,16 @@ pub(crate) struct Scratch {
     pub(crate) trace_roi_scope_selected_area_x1000: usize,
     pub(crate) trace_roi_scope_union_area_x1000: usize,
     pub(crate) trace_roi_scope_summed_area_x1000: usize,
+    pub(crate) trace_candidate_geom_broad_runs_avoided: usize,
+    pub(crate) trace_candidate_geom_bounds_runs_scanned: usize,
+    pub(crate) trace_candidate_geom_touched_roots: usize,
+    pub(crate) trace_candidate_geom_considered_roots: usize,
+    pub(crate) trace_candidate_geom_candidate_roots: usize,
+    pub(crate) trace_candidate_geom_input_root_runs: usize,
+    pub(crate) trace_candidate_geom_reused_root_runs: usize,
+    pub(crate) trace_candidate_geom_skipped_root_runs: usize,
+    pub(crate) trace_candidate_geom_fallback_prebuild_skipped: usize,
+    pub(crate) trace_candidate_geom_ready: usize,
     pub(crate) tree_count: Vec<u8>,
     pub(crate) tree_active: Vec<u8>,
     pub(crate) tree_seed: Vec<u8>,
@@ -381,6 +425,7 @@ fn build_fastedge_cell16_grids(frame: &Frame, scratch: &mut Scratch, build_shift
     scratch.mask_profile_cell_us = elapsed_us(cell_start);
 
     let grid_start = Instant::now();
+    let regular_grid_start = Instant::now();
     let cell_cols = cell_report.cols;
     eidos_mask::CellStatsTileGridBuilder::new(eidos_mask::CellStatsTileGridBuildConfig {
         tile_size: MASK_TILE,
@@ -405,8 +450,11 @@ fn build_fastedge_cell16_grids(frame: &Frame, scratch: &mut Scratch, build_shift
         &mut scratch.dual_grid_tile_stats.cell_regular,
     )
     .expect("fastedge regular grid builder should accept frame dimensions");
+    scratch.mask_profile_regular_grid_us = elapsed_us(regular_grid_start);
+    scratch.mask_profile_shifted_grid_us = 0.0;
     if build_shifted {
         let shift = MASK_TILE / 2;
+        let shifted_grid_start = Instant::now();
         eidos_mask::CellStatsTileGridBuilder::new(eidos_mask::CellStatsTileGridBuildConfig {
             tile_size: MASK_TILE,
             cell_size: 16,
@@ -430,6 +478,7 @@ fn build_fastedge_cell16_grids(frame: &Frame, scratch: &mut Scratch, build_shift
             &mut scratch.dual_grid_tile_stats.cell_shifted,
         )
         .expect("fastedge shifted grid builder should accept frame dimensions");
+        scratch.mask_profile_shifted_grid_us = elapsed_us(shifted_grid_start);
     }
     scratch.mask_profile_grid_us = elapsed_us(grid_start);
 }

@@ -16,6 +16,7 @@ Options:
   --pass PASS              sshpass password (default: root). Empty uses plain ssh.
   --remote-root DIR        CM5 corpus root containing manifest.csv.
   --remote-bin PATH        CM5 binary install path (default: /tmp/eidos_detect_image_current).
+  --mask-dir DIR           Upload local masks and pass them to detector --mask-dir.
   --build-timeout DURATION Local timeout for the cross build command
                            (default: env CM5_BUILD_TIMEOUT or 20m).
   --remote-timeout DURATION
@@ -107,6 +108,7 @@ cm5_host="${CM5_HOST:-root@172.31.250.1}"
 cm5_pass="${CM5_PASS:-root}"
 cm5_root="${CM5_ROOT:-/var/lib/helios/eidos-opencv-neon/eidos/stills/local78_20260605}"
 cm5_bin="${CM5_BIN:-/tmp/eidos_detect_image_current}"
+mask_dir="${CM5_MASK_DIR:-}"
 cm5_build_timeout="${CM5_BUILD_TIMEOUT:-20m}"
 cm5_remote_timeout="${CM5_REMOTE_TIMEOUT:-15m}"
 cm5_transfer_timeout="${CM5_TRANSFER_TIMEOUT:-5m}"
@@ -225,6 +227,11 @@ while [[ $# -gt 0 ]]; do
     --remote-bin)
       [[ $# -ge 2 ]] || { echo "missing value for --remote-bin" >&2; exit 2; }
       cm5_bin="$2"
+      shift 2
+      ;;
+    --mask-dir)
+      [[ $# -ge 2 ]] || { echo "missing value for --mask-dir" >&2; exit 2; }
+      mask_dir="$2"
       shift 2
       ;;
     --build-timeout)
@@ -356,6 +363,10 @@ if [[ "$repeats" -gt 1 ]]; then
 fi
 if [[ -n "$baseline_csv" && ! -f "$baseline_csv" ]]; then
   echo "baseline CSV does not exist: $baseline_csv" >&2
+  exit 2
+fi
+if [[ -n "$mask_dir" && ! -d "$mask_dir" ]]; then
+  echo "mask dir does not exist: $mask_dir" >&2
   exit 2
 fi
 
@@ -536,6 +547,7 @@ done
   echo "cm5_host=$cm5_host"
   echo "cm5_root=$cm5_root"
   echo "cm5_bin=$cm5_bin"
+  echo "mask_dir=$mask_dir"
   echo "cm5_build_timeout=$cm5_build_timeout"
   echo "cm5_remote_timeout=$cm5_remote_timeout"
   echo "cm5_transfer_timeout=$cm5_transfer_timeout"
@@ -604,6 +616,7 @@ sha256sum "$local_dir/eidos_detect_image" > "$local_dir/archived_binary.sha256"
   printf '  "cm5_host": "%s",\n' "$cm5_host"
   printf '  "cm5_root": "%s",\n' "$cm5_root"
   printf '  "cm5_bin": "%s",\n' "$cm5_bin"
+  printf '  "mask_dir": "%s",\n' "$mask_dir"
   printf '  "cm5_build_timeout": "%s",\n' "$cm5_build_timeout"
   printf '  "cm5_remote_timeout": "%s",\n' "$cm5_remote_timeout"
   printf '  "cm5_transfer_timeout": "%s",\n' "$cm5_transfer_timeout"
@@ -638,6 +651,7 @@ sha256sum "$local_dir/eidos_detect_image" > "$local_dir/archived_binary.sha256"
   echo "CARGO_ENCODED_RUSTFLAGS: $cargo_encoded_rustflags"
   echo "cm5_host: $cm5_host"
   echo "cm5_root: $cm5_root"
+  echo "mask_dir: $mask_dir"
   echo "cm5_build_timeout: $cm5_build_timeout"
   echo "cm5_remote_timeout: $cm5_remote_timeout"
   echo "cm5_transfer_timeout: $cm5_transfer_timeout"
@@ -711,6 +725,15 @@ remote_root_q="$(printf '%q' "$cm5_root")"
 ssh_transfer "rm -rf $remote_dir_q && mkdir -p $remote_dir_q/results $remote_dir_q/logs"
 ssh_transfer "cat > $remote_dir_q/cases.tsv" < "$cases_tsv"
 
+if [[ -n "$mask_dir" ]]; then
+  remote_mask_dir="$remote_dir/masks"
+  remote_mask_dir_q="$(printf '%q' "$remote_mask_dir")"
+  ssh_transfer "mkdir -p $remote_mask_dir_q"
+  tar -C "$mask_dir" -cf - . | ssh_transfer "tar -C $remote_mask_dir_q -xf -"
+else
+  remote_mask_dir=""
+fi
+
 if [[ "$upload" -eq 1 ]]; then
   timeout --foreground --kill-after=10s "$cm5_transfer_timeout" \
     "${scp_base[@]}" "$bin_path" "$cm5_host:${cm5_bin}.new"
@@ -756,6 +779,9 @@ if [[ "$cell_features" -eq 1 ]]; then
 fi
 if [[ "$component_features" -eq 1 ]]; then
   runner_flags+=(--component-features)
+fi
+if [[ -n "$remote_mask_dir" ]]; then
+  runner_flags+=(--mask-dir "$remote_mask_dir")
 fi
 
 remote_script="$local_dir/remote_run.sh"

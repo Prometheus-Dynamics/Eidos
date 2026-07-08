@@ -31,11 +31,15 @@ use eidos_filter::{Clahe, Clahe64, ClaheConfig, EqualizeHistogram, LumaInPlaceAr
 use eidos_frame::FrameRoi;
 use eidos_mask::{
     AreaCleanupConfig, BinaryRun, BitMaskImage, BoxLocalHighPassThreshold,
-    BoxLocalHighPassThresholdConfig, CompactRunImage, Component, ComponentFilterConfig, Components,
-    ConnectedComponents, ConnectedComponentsAlgorithm, ConnectedComponentsArgs, MajorityFilter,
-    MaskInPlaceArgs, Morphology, MorphologyArgs, MorphologyConfig, MorphologyOp,
-    NeighborhoodConfig, RemoveSmallNoise, RoiThresholdArgs, RowRun, RunImage, SparsePruner,
-    ThresholdArgs, ThresholdPolarity,
+    BoxLocalHighPassThresholdConfig, CompactRunImage, Component, ComponentFilterConfig,
+    ComponentRunRecord, Components, ConnectedComponents, ConnectedComponentsAlgorithm,
+    ConnectedComponentsArgs, MajorityFilter, MaskInPlaceArgs, Morphology, MorphologyArgs,
+    MorphologyConfig, MorphologyOp, NeighborhoodConfig, RemoveSmallNoise, RoiThresholdArgs, RowRun,
+    RunImage, SparsePruner, ThresholdActiveCell, ThresholdArgs, ThresholdPolarity,
+    TraceDualGridThresholdRunPublishArgs, TraceDualGridThresholdRunPublishConfig,
+    TraceDualGridThresholdRunPublishScratch, TraceDualGridThresholdRunPublisher,
+    TraceFastCellGridBuildPrepareCleanArgs, TraceFastCellGridBuildPrepareCleanConfig,
+    TraceFastCellGridBuildPrepareCleanScratch, TraceFastCellGridBuildPrepareCleaner,
 };
 #[cfg(feature = "rayon")]
 use rayon::prelude::*;
@@ -43,6 +47,12 @@ use rayon::prelude::*;
 const TOP_ROI_AREA_COUNT: usize = 8;
 const TOP_ROI_TIMING_COUNT: usize = 8;
 const ZERO_QUAD_FRAME_HISTOGRAM_COUNT: usize = 8;
+const TRACE_MASK_TILE: usize = 32;
+const TRACE_MASK_CELL: usize = 16;
+const TRACE_MASK_THRESHOLD: u8 = 5;
+const TRACE_MASK_MIN_RANGE: u8 = 10;
+const TRACE_MASK_MIXED_CELL_MIN_RANGE: u8 = 0;
+const TRACE_MASK_MIN_DARK_PIXELS: usize = 0;
 const ROI_AREA_BANDS: [RoiAreaBand; 3] = [
     RoiAreaBand {
         name: "small",
@@ -62,6 +72,42 @@ type HighPassRunBand = (BoxLocalHighPassThreshold, Vec<BinaryRun>);
 type CompactHighPassRunBand = (BoxLocalHighPassThreshold, CompactRunImage, usize);
 type BitmaskHighPassBand = (BoxLocalHighPassThreshold, BitMaskImage, usize);
 type DualHighPassRunBand = (BoxLocalHighPassThreshold, Vec<BinaryRun>, Vec<BinaryRun>);
+
+#[derive(Default)]
+struct TraceCompactRunsScratch {
+    prepare: TraceFastCellGridBuildPrepareCleanScratch,
+    publish: TraceDualGridThresholdRunPublishScratch<ComponentRunRecord>,
+    cell_sums: Vec<u32>,
+    cell_mins: Vec<u8>,
+    cell_maxs: Vec<u8>,
+    regular_means: Vec<u32>,
+    regular_backgrounds: Vec<u32>,
+    regular_ranges: Vec<u8>,
+    regular_mins: Vec<u8>,
+    shifted_means: Vec<u32>,
+    shifted_backgrounds: Vec<u32>,
+    shifted_ranges: Vec<u8>,
+    shifted_mins: Vec<u8>,
+    counts: Vec<u8>,
+    runs: Vec<ComponentRunRecord>,
+    row_offsets: Vec<usize>,
+    active_cells: Vec<ThresholdActiveCell>,
+    cache_ready: bool,
+    cached_mask_pixels: usize,
+    runs_ready: bool,
+    labels_ready: bool,
+    labels_rooted: bool,
+    bounds_ready: bool,
+    geom_ready: bool,
+    chains_ready: bool,
+    extrema_ready: bool,
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+struct TraceCompactRunsReport {
+    mask_pixels: usize,
+    run_count: usize,
+}
 
 #[derive(Default)]
 struct TileRoiScratch {
@@ -928,6 +974,111 @@ fn compact_high_pass_pixel_count(bands: &[CompactHighPassRunBand], band_count: u
         .flat_map(|(_, runs, _)| runs.runs().iter().copied())
         .map(|run| run.width() as usize)
         .sum()
+}
+
+fn reset_trace_compact_runs_scratch_flags(scratch: &mut TraceCompactRunsScratch) {
+    scratch.cache_ready = false;
+    scratch.cached_mask_pixels = 0;
+    scratch.runs_ready = false;
+    scratch.labels_ready = false;
+    scratch.labels_rooted = false;
+    scratch.bounds_ready = false;
+    scratch.geom_ready = false;
+    scratch.chains_ready = false;
+    scratch.extrema_ready = false;
+}
+
+fn apply_trace_compact_runs(
+    args: Args,
+    luma: &[u8],
+    dst: &mut CompactRunImage,
+    scratch: &mut TraceCompactRunsScratch,
+) -> Result<TraceCompactRunsReport, Box<dyn std::error::Error>> {
+    reset_trace_compact_runs_scratch_flags(scratch);
+    TraceFastCellGridBuildPrepareCleaner::new(TraceFastCellGridBuildPrepareCleanConfig {
+        tile_size: TRACE_MASK_TILE,
+        cell_size: TRACE_MASK_CELL,
+        smooth_radius: 1,
+        build_shifted: true,
+    })
+    .apply(
+        TraceFastCellGridBuildPrepareCleanArgs {
+            luma,
+            width: args.width,
+            height: args.height,
+            cell_sums: &mut scratch.cell_sums,
+            cell_mins: &mut scratch.cell_mins,
+            cell_maxs: &mut scratch.cell_maxs,
+            regular_means: &mut scratch.regular_means,
+            regular_backgrounds: &mut scratch.regular_backgrounds,
+            regular_ranges: &mut scratch.regular_ranges,
+            regular_mins: &mut scratch.regular_mins,
+            shifted_means: &mut scratch.shifted_means,
+            shifted_backgrounds: &mut scratch.shifted_backgrounds,
+            shifted_ranges: &mut scratch.shifted_ranges,
+            shifted_mins: &mut scratch.shifted_mins,
+            count_grid: &mut scratch.counts,
+            binary_runs: &mut scratch.runs,
+            row_offsets: &mut scratch.row_offsets,
+            cache_ready: &mut scratch.cache_ready,
+            cached_mask_pixels: &mut scratch.cached_mask_pixels,
+            component_runs_ready: Some(&mut scratch.runs_ready),
+            component_labels_ready: Some(&mut scratch.labels_ready),
+            component_labels_rooted: Some(&mut scratch.labels_rooted),
+            component_bounds_ready: Some(&mut scratch.bounds_ready),
+            component_geom_ready: Some(&mut scratch.geom_ready),
+            component_chains_ready: Some(&mut scratch.chains_ready),
+            component_extrema_ready: Some(&mut scratch.extrema_ready),
+        },
+        &mut scratch.prepare,
+    )?;
+
+    let report = TraceDualGridThresholdRunPublisher::new(TraceDualGridThresholdRunPublishConfig {
+        tile_size: TRACE_MASK_TILE,
+        threshold: TRACE_MASK_THRESHOLD,
+        min_range: TRACE_MASK_MIN_RANGE,
+        merge_gap: usize::from(args.ccl_row_merge_gap),
+        min_dark_pixels: TRACE_MASK_MIN_DARK_PIXELS,
+        min_mixed_cell_range: TRACE_MASK_MIXED_CELL_MIN_RANGE,
+        count_pixels: true,
+    })
+    .publish(
+        TraceDualGridThresholdRunPublishArgs {
+            gray: luma,
+            width: args.width,
+            height: args.height,
+            y_start: 0,
+            y_end: args.height,
+            active_cells_source: None,
+            tile_backgrounds: &scratch.regular_backgrounds,
+            tile_ranges: &scratch.regular_ranges,
+            tile_mins: &scratch.regular_mins,
+            shifted_backgrounds: &scratch.shifted_backgrounds,
+            shifted_ranges: &scratch.shifted_ranges,
+            shifted_mins: &scratch.shifted_mins,
+            cell_mins: &scratch.cell_mins,
+            cell_maxs: &scratch.cell_maxs,
+            runs: &mut scratch.runs,
+            row_offsets: &mut scratch.row_offsets,
+            active_cells: &mut scratch.active_cells,
+        },
+        &mut scratch.publish,
+    )?;
+
+    dst.rebuild_from_sorted_row_runs(
+        args.width as u32,
+        args.height as u32,
+        scratch
+            .runs
+            .iter()
+            .copied()
+            .map(|run| (u32::from(run.y), u32::from(run.x0), u32::from(run.x1))),
+    )?;
+
+    Ok(TraceCompactRunsReport {
+        mask_pixels: report.mask_pixels,
+        run_count: report.run_count,
+    })
 }
 
 fn high_pass_run_pixel_count(bands: &[HighPassRunBand], band_count: usize) -> usize {
@@ -4077,6 +4228,7 @@ enum BinaryPath {
     Mask,
     Runs,
     CompactRuns,
+    TraceCompactRuns,
     BitMask,
     MaskCompactRuns,
 }
@@ -10623,11 +10775,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             "compact-runs" | "compact_runs" | "compact-run-image" | "compact_run_image" => {
                 BinaryPath::CompactRuns
             }
+            "trace-compact-runs" | "trace_compact_runs" | "v1-compact-runs"
+            | "v1_compact_runs" => BinaryPath::TraceCompactRuns,
             "bitmask" | "bit-mask" | "bit_mask" => BinaryPath::BitMask,
             "mask-compact-runs" | "mask_compact_runs" => BinaryPath::MaskCompactRuns,
             _ => {
                 return Err(
-                    "--binary-path must be mask, runs, compact-runs, bitmask, or mask-compact-runs"
+                    "--binary-path must be mask, runs, compact-runs, trace-compact-runs, bitmask, or mask-compact-runs"
                         .into(),
                 );
             }
@@ -11520,6 +11674,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut bright_run_scratch = Vec::new();
     let mut fixed_dark_roi_run_scratch = Vec::new();
     let mut compact_run_image = CompactRunImage::new(args.width as u32, args.height as u32);
+    let mut trace_compact_runs_scratch = TraceCompactRunsScratch::default();
     let mut bitmask_image = BitMaskImage::new(args.width as u32, args.height as u32);
     let mut weak_compact_run_image = CompactRunImage::new(args.width as u32, args.height as u32);
     let mut mask_prep = ArucoMaskPrep::new(ArucoMaskPrepConfig::default());
@@ -11852,7 +12007,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         &mut bright_run_scratch,
                     )?;
                 }
-                BinaryPath::CompactRuns | BinaryPath::MaskCompactRuns => {
+                BinaryPath::CompactRuns
+                | BinaryPath::TraceCompactRuns
+                | BinaryPath::MaskCompactRuns => {
                     threshold_dark_to_mask(
                         &raw_frame,
                         args.width,
@@ -11893,7 +12050,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         &mut bright_run_scratch,
                     )?;
                 }
-                BinaryPath::CompactRuns | BinaryPath::MaskCompactRuns => {
+                BinaryPath::CompactRuns
+                | BinaryPath::TraceCompactRuns
+                | BinaryPath::MaskCompactRuns => {
                     threshold_gradient_to_mask(
                         &raw_frame,
                         args.width,
@@ -11928,7 +12087,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 if args.mask_row_bands != 1
                     && !matches!(
                         args.binary_path,
-                        BinaryPath::Runs | BinaryPath::CompactRuns | BinaryPath::BitMask
+                        BinaryPath::Runs
+                            | BinaryPath::CompactRuns
+                            | BinaryPath::TraceCompactRuns
+                            | BinaryPath::BitMask
                     )
                 {
                     return Err(
@@ -11948,6 +12110,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             src: src.as_frame(),
                             dst: &mut mask,
                         })?;
+                    }
+                    (BinaryPath::TraceCompactRuns, cleanup) if cleanup != MaskCleanup::None => {
+                        return Err("--mask-cleanup currently does not support --binary-path trace-compact-runs".into());
                     }
                     (BinaryPath::BitMask, cleanup) if cleanup != MaskCleanup::None => {
                         high_pass_threshold.apply(ThresholdArgs {
@@ -12032,6 +12197,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                 high_pass_threshold
                                     .apply_compact_runs(src.as_frame(), &mut compact_run_image)?;
                             }
+                        }
+                        BinaryPath::TraceCompactRuns => {
+                            let trace_report = apply_trace_compact_runs(
+                                args,
+                                &raw_frame,
+                                &mut compact_run_image,
+                                &mut trace_compact_runs_scratch,
+                            )?;
+                            let _ = (trace_report.mask_pixels, trace_report.run_count);
                         }
                         BinaryPath::BitMask => {
                             high_pass_threshold
@@ -12217,11 +12391,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         } else if matches!(
             args.binary_path,
-            BinaryPath::CompactRuns | BinaryPath::MaskCompactRuns
+            BinaryPath::CompactRuns | BinaryPath::TraceCompactRuns | BinaryPath::MaskCompactRuns
         ) {
             if args.roi_ccl != RoiCcl::RunLength {
                 return Err(
-                    "--binary-path compact-runs/mask-compact-runs currently requires --roi-ccl run-length"
+                    "--binary-path compact-runs/trace-compact-runs/mask-compact-runs currently requires --roi-ccl run-length"
                         .into(),
                 );
             }
@@ -12434,7 +12608,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             )?;
             if matches!(
                 args.binary_path,
-                BinaryPath::CompactRuns | BinaryPath::MaskCompactRuns
+                BinaryPath::CompactRuns
+                    | BinaryPath::TraceCompactRuns
+                    | BinaryPath::MaskCompactRuns
             ) {
                 compact_run_image.rebuild_from_mask(&mask)?;
             } else if args.binary_path == BinaryPath::BitMask {
@@ -12451,6 +12627,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 BinaryPath::Runs => run_image.write_mask(&mut mask)?,
                 BinaryPath::CompactRuns if args.run_bands_direct && args.mask_row_bands > 1 => {}
                 BinaryPath::CompactRuns => compact_run_image.write_mask(&mut mask)?,
+                BinaryPath::TraceCompactRuns => compact_run_image.write_mask(&mut mask)?,
                 BinaryPath::BitMask => bitmask_image.write_mask(&mut mask)?,
             }
         }
@@ -14522,6 +14699,7 @@ fn run_total_only(
     let mut tile_rescue_scratch = TileRoiScratch::default();
     let rescue_roi_args = args.tile_roi_rescue_args();
     let tile_rescue_mask_args = args.tile_roi_rescue_mask_args();
+    let mut trace_compact_runs_scratch = TraceCompactRunsScratch::default();
     let mut bright_compact_high_pass_run_bands = new_compact_high_pass_run_bands(&args);
     let aux_tile_mask_args = aux_tile_mask_args(args);
     let mut aux_tile_compact_high_pass_run_bands =
@@ -15153,7 +15331,9 @@ fn run_total_only(
                         bright_run_scratch,
                     )?;
                 }
-                BinaryPath::CompactRuns | BinaryPath::MaskCompactRuns => {
+                BinaryPath::CompactRuns
+                | BinaryPath::TraceCompactRuns
+                | BinaryPath::MaskCompactRuns => {
                     threshold_dark_to_mask(
                         raw_frame,
                         args.width,
@@ -15194,7 +15374,9 @@ fn run_total_only(
                         bright_run_scratch,
                     )?;
                 }
-                BinaryPath::CompactRuns | BinaryPath::MaskCompactRuns => {
+                BinaryPath::CompactRuns
+                | BinaryPath::TraceCompactRuns
+                | BinaryPath::MaskCompactRuns => {
                     threshold_gradient_to_mask(
                         raw_frame,
                         args.width,
@@ -15229,7 +15411,10 @@ fn run_total_only(
                 if args.mask_row_bands != 1
                     && !matches!(
                         args.binary_path,
-                        BinaryPath::Runs | BinaryPath::CompactRuns | BinaryPath::BitMask
+                        BinaryPath::Runs
+                            | BinaryPath::CompactRuns
+                            | BinaryPath::TraceCompactRuns
+                            | BinaryPath::BitMask
                     )
                 {
                     return Err(
@@ -15249,6 +15434,9 @@ fn run_total_only(
                             src: src.as_frame(),
                             dst: mask,
                         })?;
+                    }
+                    (BinaryPath::TraceCompactRuns, cleanup) if cleanup != MaskCleanup::None => {
+                        return Err("--mask-cleanup currently does not support --binary-path trace-compact-runs".into());
                     }
                     (BinaryPath::BitMask, cleanup) if cleanup != MaskCleanup::None => {
                         high_pass_threshold.apply(ThresholdArgs {
@@ -15345,6 +15533,15 @@ fn run_total_only(
                                     .apply_compact_runs(src.as_frame(), compact_run_image)?;
                             }
                         }
+                        BinaryPath::TraceCompactRuns => {
+                            let trace_report = apply_trace_compact_runs(
+                                args,
+                                raw_frame,
+                                compact_run_image,
+                                &mut trace_compact_runs_scratch,
+                            )?;
+                            let _ = (trace_report.mask_pixels, trace_report.run_count);
+                        }
                         BinaryPath::BitMask => {
                             if args.run_bands_direct && args.mask_row_bands > 1 {
                                 apply_high_pass_bitmask_row_bands(
@@ -15413,7 +15610,9 @@ fn run_total_only(
             )?;
             if matches!(
                 args.binary_path,
-                BinaryPath::CompactRuns | BinaryPath::MaskCompactRuns
+                BinaryPath::CompactRuns
+                    | BinaryPath::TraceCompactRuns
+                    | BinaryPath::MaskCompactRuns
             ) {
                 compact_run_image.rebuild_from_mask(mask)?;
             } else if args.binary_path == BinaryPath::BitMask {
@@ -15489,6 +15688,10 @@ fn run_total_only(
                         )
                     }
                 }
+                BinaryPath::TraceCompactRuns => (
+                    compact_run_image.runs().len(),
+                    compact_run_image_pixel_count(compact_run_image),
+                ),
                 BinaryPath::MaskCompactRuns => (
                     compact_run_image.runs().len(),
                     compact_run_image_pixel_count(compact_run_image),
@@ -15576,11 +15779,11 @@ fn run_total_only(
             }
         } else if matches!(
             args.binary_path,
-            BinaryPath::CompactRuns | BinaryPath::MaskCompactRuns
+            BinaryPath::CompactRuns | BinaryPath::TraceCompactRuns | BinaryPath::MaskCompactRuns
         ) {
             if args.roi_ccl != RoiCcl::RunLength {
                 return Err(
-                    "--binary-path compact-runs/mask-compact-runs currently requires --roi-ccl run-length"
+                    "--binary-path compact-runs/trace-compact-runs/mask-compact-runs currently requires --roi-ccl run-length"
                         .into(),
                 );
             }
@@ -26051,6 +26254,7 @@ impl BinaryPath {
             Self::Mask => "mask",
             Self::Runs => "runs",
             Self::CompactRuns => "compact_runs",
+            Self::TraceCompactRuns => "trace_compact_runs",
             Self::BitMask => "bitmask",
             Self::MaskCompactRuns => "mask_compact_runs",
         }
@@ -27275,7 +27479,7 @@ fn primary_compact_mask_run_stats(
         )
     } else if matches!(
         args.binary_path,
-        BinaryPath::CompactRuns | BinaryPath::MaskCompactRuns
+        BinaryPath::CompactRuns | BinaryPath::TraceCompactRuns | BinaryPath::MaskCompactRuns
     ) {
         (1, compact_mask_run_stats_for_image(compact_run_image))
     } else {
@@ -29347,7 +29551,7 @@ fn prepare_roi_quad_mask(
                 materialize_run_image_roi(runs, dst, roi)?;
             }
         }
-        BinaryPath::CompactRuns => {
+        BinaryPath::CompactRuns | BinaryPath::TraceCompactRuns => {
             if let Some((bands, band_count)) = compact_run_bands {
                 materialize_compact_run_bands_roi(
                     bands,
@@ -51685,7 +51889,7 @@ fn apply_tile_mean_binary_path(
     match args.binary_path {
         BinaryPath::Mask => {}
         BinaryPath::Runs => run_image.rebuild_from_mask(mask)?,
-        BinaryPath::CompactRuns | BinaryPath::MaskCompactRuns => {
+        BinaryPath::CompactRuns | BinaryPath::TraceCompactRuns | BinaryPath::MaskCompactRuns => {
             compact_run_image.rebuild_from_mask(mask)?;
         }
         BinaryPath::BitMask => bitmask_image.rebuild_from_mask(mask)?,

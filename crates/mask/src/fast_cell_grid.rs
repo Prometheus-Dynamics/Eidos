@@ -3493,6 +3493,12 @@ fn fast_cell_grid_skip_inactive_blocks_enabled() -> bool {
     })
 }
 
+#[cfg_attr(not(target_arch = "aarch64"), allow(dead_code))]
+fn fast_cell_grid_bitmask16_neon_enabled() -> bool {
+    static VALUE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *VALUE.get_or_init(|| env_bool_local_fast_cell_grid("FASTEDGE_FAST_CELL_GRID_BITMASK16_NEON"))
+}
+
 fn env_bool_local_fast_cell_grid(name: &str) -> bool {
     std::env::var_os(name).is_some_and(|value| {
         let value = value.to_string_lossy();
@@ -3709,13 +3715,42 @@ fn push_partial_binary_intervals_le_u8(
     }
 }
 
+#[inline(always)]
+#[allow(unsafe_code)]
 fn bitmask16_le_u8_at(gray: &[u8], stride: usize, x0: usize, y: usize, cutoff: u8) -> u16 {
     let row = y * stride + x0;
+    #[cfg(target_arch = "aarch64")]
+    {
+        if fast_cell_grid_bitmask16_neon_enabled() {
+            return unsafe { bitmask16_le_u8_at_neon(gray, row, cutoff) };
+        }
+    }
+    bitmask16_le_u8_at_scalar(gray, row, cutoff)
+}
+
+#[inline(always)]
+fn bitmask16_le_u8_at_scalar(gray: &[u8], row: usize, cutoff: u8) -> u16 {
     let mut bits = 0u16;
     for dx in 0..16 {
         bits |= u16::from(gray[row + dx] <= cutoff) << dx;
     }
     bits
+}
+
+#[cfg(target_arch = "aarch64")]
+#[allow(unsafe_code)]
+#[inline(always)]
+unsafe fn bitmask16_le_u8_at_neon(gray: &[u8], row: usize, cutoff: u8) -> u16 {
+    use std::arch::aarch64::*;
+
+    let values = unsafe { vld1q_u8(gray.as_ptr().add(row)) };
+    let maskv = unsafe { vcleq_u8(values, vdupq_n_u8(cutoff)) };
+    let weights8 = unsafe { vcreate_u8(0x8040_2010_0804_0201) };
+    let weights = unsafe { vcombine_u8(weights8, weights8) };
+    let masked = unsafe { vandq_u8(maskv, weights) };
+    let lo = unsafe { vaddv_u8(vget_low_u8(masked)) } as u16;
+    let hi = unsafe { vaddv_u8(vget_high_u8(masked)) } as u16;
+    lo | (hi << 8)
 }
 
 fn smooth_backgrounds(src: &[u32], dst: &mut [u32], cols: usize, rows: usize, radius: usize) {

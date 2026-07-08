@@ -10,15 +10,15 @@ use crate::{
     DualGridThresholdRunBuildConfig, EidosResult, ThresholdActiveCell,
     ThresholdActiveCellBandEntryRunBuildConfig, ThresholdActiveCellBandEntryRunLabelArgs,
     ThresholdActiveCellBandEntryRunLabelScratch, ThresholdActiveCellBandEntryRunLabelStrategy,
-    ThresholdActiveCellBandEntryRunLabeler, ThresholdActiveCellGroupConfig,
-    TraceComponentLabelCompressAllArgs, TraceComponentLabelResolveScratch,
-    TraceComponentLabelResolver, TraceComponentRunBandMergeArgs, TraceComponentRunBandMergeConfig,
-    TraceComponentRunBandMergeScratch, TraceComponentRunBandMerger,
-    TraceComponentRunSplitBoundaryMergeArgs, TraceComponentRunSplitBoundaryMergeConfig,
-    TraceComponentRunSplitBoundaryMergeScratch, TraceComponentRunSplitBoundaryMerger,
-    TraceComponentRunWorkspaceDrainArgs, TraceComponentRunWorkspaceDrainReport,
-    TraceComponentRunWorkspaceDrainScratch, TraceComponentRunWorkspaceDrainer,
-    TraceDualGridDirectRunCleanParams,
+    ThresholdActiveCellBandEntryRunLabeler, ThresholdActiveCellBandRunEmitProfile,
+    ThresholdActiveCellGroupConfig, TraceComponentLabelCompressAllArgs,
+    TraceComponentLabelResolveScratch, TraceComponentLabelResolver, TraceComponentRunBandMergeArgs,
+    TraceComponentRunBandMergeConfig, TraceComponentRunBandMergeScratch,
+    TraceComponentRunBandMerger, TraceComponentRunSplitBoundaryMergeArgs,
+    TraceComponentRunSplitBoundaryMergeConfig, TraceComponentRunSplitBoundaryMergeScratch,
+    TraceComponentRunSplitBoundaryMerger, TraceComponentRunWorkspaceDrainArgs,
+    TraceComponentRunWorkspaceDrainReport, TraceComponentRunWorkspaceDrainScratch,
+    TraceComponentRunWorkspaceDrainer, TraceDualGridDirectRunCleanParams,
 };
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -163,16 +163,33 @@ pub struct LabeledRowrunRangeReport {
     pub mask_pixels: usize,
     pub pre_filter_run_count: usize,
     pub post_filter_run_count: usize,
+    pub active_cell_count: usize,
+    pub full_cell_count: usize,
+    pub partial_cell_count: usize,
     pub support_filter_dropped_runs: usize,
     pub support_filter_dropped_pixels: usize,
     pub same_candidate_rows: usize,
     pub same_hit_rows: usize,
     pub same_hit_runs: usize,
+    pub label_new_count: usize,
+    pub label_union_count: usize,
+    pub label_find_count: usize,
+    pub label_previous_scan_count: usize,
+    pub label_overlap_count: usize,
+    pub label_bound_update_count: usize,
     pub empty_active_band_skip_count: usize,
     pub empty_active_row_skip_count: usize,
     pub select_us: f64,
     pub row_emit_us: f64,
     pub row_label_us: f64,
+    pub slab_clear_us: f64,
+    pub slab_cell_fill_us: f64,
+    pub slab_bit_read_us: f64,
+    pub slab_run_push_us: f64,
+    pub slab_profile_us: f64,
+    pub slab_cell_fill_unaccounted_us: f64,
+    pub slab_scan_us: f64,
+    pub emit_profile: ThresholdActiveCellBandRunEmitProfile,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -647,11 +664,20 @@ pub struct TraceLabeledRowrunTwoRangePublishReport {
     pub bottom_pre_filter_run_count: usize,
     pub top_post_filter_run_count: usize,
     pub bottom_post_filter_run_count: usize,
+    pub active_cell_count: usize,
+    pub full_cell_count: usize,
+    pub partial_cell_count: usize,
     pub support_filter_dropped_runs: usize,
     pub support_filter_dropped_pixels: usize,
     pub same_candidate_rows: usize,
     pub same_hit_rows: usize,
     pub same_hit_runs: usize,
+    pub label_new_count: usize,
+    pub label_union_count: usize,
+    pub label_find_count: usize,
+    pub label_previous_scan_count: usize,
+    pub label_overlap_count: usize,
+    pub label_bound_update_count: usize,
     pub empty_active_band_skip_count: usize,
     pub empty_active_row_skip_count: usize,
     pub select_us: f64,
@@ -659,6 +685,34 @@ pub struct TraceLabeledRowrunTwoRangePublishReport {
     pub row_label_us: f64,
     pub top_publish_us: f64,
     pub bottom_publish_us: f64,
+    pub top_select_us: f64,
+    pub bottom_select_us: f64,
+    pub top_row_emit_us: f64,
+    pub bottom_row_emit_us: f64,
+    pub top_row_label_us: f64,
+    pub bottom_row_label_us: f64,
+    pub slab_clear_us: f64,
+    pub slab_cell_fill_us: f64,
+    pub slab_bit_read_us: f64,
+    pub slab_run_push_us: f64,
+    pub slab_profile_us: f64,
+    pub slab_cell_fill_unaccounted_us: f64,
+    pub slab_scan_us: f64,
+    pub top_slab_clear_us: f64,
+    pub bottom_slab_clear_us: f64,
+    pub top_slab_cell_fill_us: f64,
+    pub bottom_slab_cell_fill_us: f64,
+    pub top_slab_bit_read_us: f64,
+    pub bottom_slab_bit_read_us: f64,
+    pub top_slab_run_push_us: f64,
+    pub bottom_slab_run_push_us: f64,
+    pub top_slab_profile_us: f64,
+    pub bottom_slab_profile_us: f64,
+    pub top_slab_cell_fill_unaccounted_us: f64,
+    pub bottom_slab_cell_fill_unaccounted_us: f64,
+    pub top_slab_scan_us: f64,
+    pub bottom_slab_scan_us: f64,
+    pub emit_profile: ThresholdActiveCellBandRunEmitProfile,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -1163,13 +1217,14 @@ impl LabeledRowrunRangeEmitter {
             )
         };
 
+        let store_active_cells = direct_store_active_cells_enabled();
         let report = ThresholdActiveCellBandEntryRunLabeler::new(
             crate::ThresholdActiveCellBandEntryRunLabelConfig {
                 run: ThresholdActiveCellBandEntryRunBuildConfig {
                     tile_size: config.mask_tile,
                     threshold: 6,
                     min_range: 11,
-                    min_mixed_cell_range: 10,
+                    min_mixed_cell_range: config.min_mixed_cell_range,
                     min_dark_pixels: config.min_dark_pixels,
                     pack_full_spans,
                     merge_gap: if width_aligned && (gap2_partial_cells || gap2_inner_cells) {
@@ -1211,7 +1266,11 @@ impl LabeledRowrunRangeEmitter {
                 cell_maxs: args.cell_maxs,
                 runs: args.runs,
                 row_offsets: args.row_offsets,
-                active_cells_out: Some(args.active_cells),
+                active_cells_out: if store_active_cells {
+                    Some(args.active_cells)
+                } else {
+                    None
+                },
                 parent: args.parent,
                 x0: lean.lean_bounds.then_some(args.x0),
                 y0: lean.lean_bounds.then_some(args.y0),
@@ -1226,16 +1285,33 @@ impl LabeledRowrunRangeEmitter {
             mask_pixels: report.mask_pixels,
             pre_filter_run_count: report.pre_filter_run_count,
             post_filter_run_count: report.run_count,
+            active_cell_count: report.active_cell_count,
+            full_cell_count: report.full_cell_count,
+            partial_cell_count: report.partial_cell_count,
             support_filter_dropped_runs: report.support_filter_dropped_runs,
             support_filter_dropped_pixels: report.support_filter_dropped_pixels,
             same_candidate_rows: report.same_candidate_rows,
             same_hit_rows: report.same_hit_rows,
             same_hit_runs: report.same_hit_runs,
+            label_new_count: report.label_new_count,
+            label_union_count: report.label_union_count,
+            label_find_count: report.label_find_count,
+            label_previous_scan_count: report.label_previous_scan_count,
+            label_overlap_count: report.label_overlap_count,
+            label_bound_update_count: report.label_bound_update_count,
             empty_active_band_skip_count: report.empty_active_band_skip_count,
             empty_active_row_skip_count: report.empty_active_row_skip_count,
             select_us: report.select_us,
             row_emit_us: report.row_emit_us,
             row_label_us: report.row_label_us,
+            slab_clear_us: report.slab_clear_us,
+            slab_cell_fill_us: report.slab_cell_fill_us,
+            slab_bit_read_us: report.slab_bit_read_us,
+            slab_run_push_us: report.slab_run_push_us,
+            slab_profile_us: report.slab_profile_us,
+            slab_cell_fill_unaccounted_us: report.slab_cell_fill_unaccounted_us,
+            slab_scan_us: report.slab_scan_us,
+            emit_profile: report.emit_profile,
         })
     }
 }
@@ -1289,6 +1365,16 @@ fn env_bool_local(name: &str) -> bool {
 
 fn two_range_publish_profile_enabled() -> bool {
     env_bool_local("FASTEDGE_DIRECT_PROFILE") || env_bool_local("FASTEDGE_DIRECT_ROW_STAGE_PROFILE")
+}
+
+fn direct_store_active_cells_enabled() -> bool {
+    static VALUE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *VALUE.get_or_init(|| {
+        std::env::var_os("FASTEDGE_DIRECT_STORE_ACTIVE_CELLS").map_or(true, |value| {
+            let value = value.to_string_lossy();
+            value == "1" || value.eq_ignore_ascii_case("true") || value.eq_ignore_ascii_case("yes")
+        })
+    })
 }
 
 impl TraceLabeledRowrunBandEmitter {
@@ -1456,6 +1542,8 @@ impl TraceLabeledRowrunTwoRangePublisher {
 
         let (top_report, top_publish_us) = top_report?;
         let (bottom_report, bottom_publish_us) = bottom_report?;
+        let mut emit_profile = top_report.emit_profile;
+        emit_profile.add_assign(bottom_report.emit_profile);
         Ok(TraceLabeledRowrunTwoRangePublishReport {
             top_mask_pixels: top_report.mask_pixels,
             bottom_mask_pixels: bottom_report.mask_pixels,
@@ -1463,6 +1551,15 @@ impl TraceLabeledRowrunTwoRangePublisher {
             bottom_pre_filter_run_count: bottom_report.pre_filter_run_count,
             top_post_filter_run_count: top_report.post_filter_run_count,
             bottom_post_filter_run_count: bottom_report.post_filter_run_count,
+            active_cell_count: top_report
+                .active_cell_count
+                .saturating_add(bottom_report.active_cell_count),
+            full_cell_count: top_report
+                .full_cell_count
+                .saturating_add(bottom_report.full_cell_count),
+            partial_cell_count: top_report
+                .partial_cell_count
+                .saturating_add(bottom_report.partial_cell_count),
             support_filter_dropped_runs: top_report
                 .support_filter_dropped_runs
                 .saturating_add(bottom_report.support_filter_dropped_runs),
@@ -1478,6 +1575,24 @@ impl TraceLabeledRowrunTwoRangePublisher {
             same_hit_runs: top_report
                 .same_hit_runs
                 .saturating_add(bottom_report.same_hit_runs),
+            label_new_count: top_report
+                .label_new_count
+                .saturating_add(bottom_report.label_new_count),
+            label_union_count: top_report
+                .label_union_count
+                .saturating_add(bottom_report.label_union_count),
+            label_find_count: top_report
+                .label_find_count
+                .saturating_add(bottom_report.label_find_count),
+            label_previous_scan_count: top_report
+                .label_previous_scan_count
+                .saturating_add(bottom_report.label_previous_scan_count),
+            label_overlap_count: top_report
+                .label_overlap_count
+                .saturating_add(bottom_report.label_overlap_count),
+            label_bound_update_count: top_report
+                .label_bound_update_count
+                .saturating_add(bottom_report.label_bound_update_count),
             empty_active_band_skip_count: top_report
                 .empty_active_band_skip_count
                 .saturating_add(bottom_report.empty_active_band_skip_count),
@@ -1490,8 +1605,57 @@ impl TraceLabeledRowrunTwoRangePublisher {
                 top_report.row_label_us,
                 bottom_report.row_label_us,
             ),
+            slab_clear_us: two_range_stage_wall_us(
+                top_report.slab_clear_us,
+                bottom_report.slab_clear_us,
+            ),
+            slab_cell_fill_us: two_range_stage_wall_us(
+                top_report.slab_cell_fill_us,
+                bottom_report.slab_cell_fill_us,
+            ),
+            slab_bit_read_us: two_range_stage_wall_us(
+                top_report.slab_bit_read_us,
+                bottom_report.slab_bit_read_us,
+            ),
+            slab_run_push_us: two_range_stage_wall_us(
+                top_report.slab_run_push_us,
+                bottom_report.slab_run_push_us,
+            ),
+            slab_profile_us: two_range_stage_wall_us(
+                top_report.slab_profile_us,
+                bottom_report.slab_profile_us,
+            ),
+            slab_cell_fill_unaccounted_us: two_range_stage_wall_us(
+                top_report.slab_cell_fill_unaccounted_us,
+                bottom_report.slab_cell_fill_unaccounted_us,
+            ),
+            slab_scan_us: two_range_stage_wall_us(
+                top_report.slab_scan_us,
+                bottom_report.slab_scan_us,
+            ),
             top_publish_us,
             bottom_publish_us,
+            top_select_us: top_report.select_us,
+            bottom_select_us: bottom_report.select_us,
+            top_row_emit_us: top_report.row_emit_us,
+            bottom_row_emit_us: bottom_report.row_emit_us,
+            top_row_label_us: top_report.row_label_us,
+            bottom_row_label_us: bottom_report.row_label_us,
+            top_slab_clear_us: top_report.slab_clear_us,
+            bottom_slab_clear_us: bottom_report.slab_clear_us,
+            top_slab_cell_fill_us: top_report.slab_cell_fill_us,
+            bottom_slab_cell_fill_us: bottom_report.slab_cell_fill_us,
+            top_slab_bit_read_us: top_report.slab_bit_read_us,
+            bottom_slab_bit_read_us: bottom_report.slab_bit_read_us,
+            top_slab_run_push_us: top_report.slab_run_push_us,
+            bottom_slab_run_push_us: bottom_report.slab_run_push_us,
+            top_slab_profile_us: top_report.slab_profile_us,
+            bottom_slab_profile_us: bottom_report.slab_profile_us,
+            top_slab_cell_fill_unaccounted_us: top_report.slab_cell_fill_unaccounted_us,
+            bottom_slab_cell_fill_unaccounted_us: bottom_report.slab_cell_fill_unaccounted_us,
+            top_slab_scan_us: top_report.slab_scan_us,
+            bottom_slab_scan_us: bottom_report.slab_scan_us,
+            emit_profile,
         })
     }
 
@@ -1577,6 +1741,8 @@ impl TraceLabeledRowrunTwoRangePublisher {
         )?;
         let bottom_publish_us = bottom_start.elapsed().as_secs_f64() * 1_000_000.0;
 
+        let mut emit_profile = top_report.emit_profile;
+        emit_profile.add_assign(bottom_report.emit_profile);
         Ok(TraceLabeledRowrunTwoRangePublishReport {
             top_mask_pixels: top_report.mask_pixels,
             bottom_mask_pixels: bottom_report.mask_pixels,
@@ -1584,6 +1750,15 @@ impl TraceLabeledRowrunTwoRangePublisher {
             bottom_pre_filter_run_count: bottom_report.pre_filter_run_count,
             top_post_filter_run_count: top_report.post_filter_run_count,
             bottom_post_filter_run_count: bottom_report.post_filter_run_count,
+            active_cell_count: top_report
+                .active_cell_count
+                .saturating_add(bottom_report.active_cell_count),
+            full_cell_count: top_report
+                .full_cell_count
+                .saturating_add(bottom_report.full_cell_count),
+            partial_cell_count: top_report
+                .partial_cell_count
+                .saturating_add(bottom_report.partial_cell_count),
             support_filter_dropped_runs: top_report
                 .support_filter_dropped_runs
                 .saturating_add(bottom_report.support_filter_dropped_runs),
@@ -1599,6 +1774,24 @@ impl TraceLabeledRowrunTwoRangePublisher {
             same_hit_runs: top_report
                 .same_hit_runs
                 .saturating_add(bottom_report.same_hit_runs),
+            label_new_count: top_report
+                .label_new_count
+                .saturating_add(bottom_report.label_new_count),
+            label_union_count: top_report
+                .label_union_count
+                .saturating_add(bottom_report.label_union_count),
+            label_find_count: top_report
+                .label_find_count
+                .saturating_add(bottom_report.label_find_count),
+            label_previous_scan_count: top_report
+                .label_previous_scan_count
+                .saturating_add(bottom_report.label_previous_scan_count),
+            label_overlap_count: top_report
+                .label_overlap_count
+                .saturating_add(bottom_report.label_overlap_count),
+            label_bound_update_count: top_report
+                .label_bound_update_count
+                .saturating_add(bottom_report.label_bound_update_count),
             empty_active_band_skip_count: top_report
                 .empty_active_band_skip_count
                 .saturating_add(bottom_report.empty_active_band_skip_count),
@@ -1611,8 +1804,57 @@ impl TraceLabeledRowrunTwoRangePublisher {
                 top_report.row_label_us,
                 bottom_report.row_label_us,
             ),
+            slab_clear_us: two_range_stage_wall_us(
+                top_report.slab_clear_us,
+                bottom_report.slab_clear_us,
+            ),
+            slab_cell_fill_us: two_range_stage_wall_us(
+                top_report.slab_cell_fill_us,
+                bottom_report.slab_cell_fill_us,
+            ),
+            slab_bit_read_us: two_range_stage_wall_us(
+                top_report.slab_bit_read_us,
+                bottom_report.slab_bit_read_us,
+            ),
+            slab_run_push_us: two_range_stage_wall_us(
+                top_report.slab_run_push_us,
+                bottom_report.slab_run_push_us,
+            ),
+            slab_profile_us: two_range_stage_wall_us(
+                top_report.slab_profile_us,
+                bottom_report.slab_profile_us,
+            ),
+            slab_cell_fill_unaccounted_us: two_range_stage_wall_us(
+                top_report.slab_cell_fill_unaccounted_us,
+                bottom_report.slab_cell_fill_unaccounted_us,
+            ),
+            slab_scan_us: two_range_stage_wall_us(
+                top_report.slab_scan_us,
+                bottom_report.slab_scan_us,
+            ),
             top_publish_us,
             bottom_publish_us,
+            top_select_us: top_report.select_us,
+            bottom_select_us: bottom_report.select_us,
+            top_row_emit_us: top_report.row_emit_us,
+            bottom_row_emit_us: bottom_report.row_emit_us,
+            top_row_label_us: top_report.row_label_us,
+            bottom_row_label_us: bottom_report.row_label_us,
+            top_slab_clear_us: top_report.slab_clear_us,
+            bottom_slab_clear_us: bottom_report.slab_clear_us,
+            top_slab_cell_fill_us: top_report.slab_cell_fill_us,
+            bottom_slab_cell_fill_us: bottom_report.slab_cell_fill_us,
+            top_slab_bit_read_us: top_report.slab_bit_read_us,
+            bottom_slab_bit_read_us: bottom_report.slab_bit_read_us,
+            top_slab_run_push_us: top_report.slab_run_push_us,
+            bottom_slab_run_push_us: bottom_report.slab_run_push_us,
+            top_slab_profile_us: top_report.slab_profile_us,
+            bottom_slab_profile_us: bottom_report.slab_profile_us,
+            top_slab_cell_fill_unaccounted_us: top_report.slab_cell_fill_unaccounted_us,
+            bottom_slab_cell_fill_unaccounted_us: bottom_report.slab_cell_fill_unaccounted_us,
+            top_slab_scan_us: top_report.slab_scan_us,
+            bottom_slab_scan_us: bottom_report.slab_scan_us,
+            emit_profile,
         })
     }
 }
@@ -2777,16 +3019,55 @@ mod tests {
                 bottom_pre_filter_run_count: 0,
                 top_post_filter_run_count: 0,
                 bottom_post_filter_run_count: 0,
+                active_cell_count: 0,
+                full_cell_count: 0,
+                partial_cell_count: 0,
                 support_filter_dropped_runs: 0,
                 support_filter_dropped_pixels: 0,
                 same_candidate_rows: 0,
                 same_hit_rows: 0,
                 same_hit_runs: 0,
+                label_new_count: 0,
+                label_union_count: 0,
+                label_find_count: 0,
+                label_previous_scan_count: 0,
+                label_overlap_count: 0,
+                label_bound_update_count: 0,
                 empty_active_band_skip_count: 0,
                 empty_active_row_skip_count: 0,
                 select_us: 0.0,
                 row_emit_us: 0.0,
                 row_label_us: 0.0,
+                slab_clear_us: 0.0,
+                slab_cell_fill_us: 0.0,
+                slab_bit_read_us: 0.0,
+                slab_run_push_us: 0.0,
+                slab_profile_us: 0.0,
+                slab_cell_fill_unaccounted_us: 0.0,
+                slab_scan_us: 0.0,
+                top_publish_us: 0.0,
+                bottom_publish_us: 0.0,
+                top_select_us: 0.0,
+                bottom_select_us: 0.0,
+                top_row_emit_us: 0.0,
+                bottom_row_emit_us: 0.0,
+                top_row_label_us: 0.0,
+                bottom_row_label_us: 0.0,
+                top_slab_clear_us: 0.0,
+                bottom_slab_clear_us: 0.0,
+                top_slab_cell_fill_us: 0.0,
+                bottom_slab_cell_fill_us: 0.0,
+                top_slab_bit_read_us: 0.0,
+                bottom_slab_bit_read_us: 0.0,
+                top_slab_run_push_us: 0.0,
+                bottom_slab_run_push_us: 0.0,
+                top_slab_profile_us: 0.0,
+                bottom_slab_profile_us: 0.0,
+                top_slab_cell_fill_unaccounted_us: 0.0,
+                bottom_slab_cell_fill_unaccounted_us: 0.0,
+                top_slab_scan_us: 0.0,
+                bottom_slab_scan_us: 0.0,
+                emit_profile: Default::default(),
             }
         );
         assert!(top_runs.is_empty());

@@ -2,7 +2,7 @@ use std::time::Instant;
 
 use crate::runtime_env::{
     direct_mask_run_tuning, elapsed_us, env_flag, fastedge_cached_grid_config,
-    fastedge_direct_rowrun_config,
+    fastedge_direct_rowrun_config, fastedge_mask_prep_row_config, trace_current_labeled_config,
 };
 use eidos_mask::{
     BinaryRun, BinaryTraceRun, ComponentRowRunRecord, ComponentRunRecord, ComponentRunSpan,
@@ -195,6 +195,156 @@ fn materialized_mask_cc_enabled() -> bool {
         let value = value.to_string_lossy();
         value == "1" || value.eq_ignore_ascii_case("true") || value.eq_ignore_ascii_case("yes")
     })
+}
+
+fn emit_materialized_mask_online_cc_runs(
+    width: usize,
+    height: usize,
+    scratch: &mut Scratch,
+) -> Result<(), &'static str> {
+    if scratch.mask.len() < width.saturating_mul(height) {
+        return Err("materialized mask is smaller than frame dimensions");
+    }
+    scratch.cc_runs.clear();
+    scratch.cc_row_offsets.clear();
+    scratch.cc_row_offsets.resize(height.saturating_add(1), 0);
+    scratch.cc_parent.clear();
+    scratch.cc_x0.clear();
+    scratch.cc_y0.clear();
+    scratch.cc_x1.clear();
+    scratch.cc_y1.clear();
+    scratch.cc_pixels.clear();
+    scratch.cc_parent.push(0);
+    scratch.cc_x0.push(0);
+    scratch.cc_y0.push(0);
+    scratch.cc_x1.push(0);
+    scratch.cc_y1.push(0);
+    scratch.cc_pixels.push(0);
+    scratch.trace_geom_only_row_runs.clear();
+    scratch.trace_geom_only_prev_row_runs.clear();
+    scratch.trace_touched_roots.clear();
+    scratch.trace_candidate_roots.clear();
+    scratch.trace_fused_runs.clear();
+    scratch.trace_pre_filter_run_count = 0;
+    scratch.trace_post_filter_run_count = 0;
+    scratch.trace_same_candidate_rows = 0;
+    scratch.trace_same_hit_rows = 0;
+    scratch.trace_same_hit_runs = 0;
+
+    let labeler = eidos_mask::ComponentRunOnlineBoundsLabeler::new(
+        eidos_mask::ComponentRunOnlineLabelConfig {
+            merge_gap: 0,
+            reuse_identical_previous_row: true,
+            resolve_first_previous_label: true,
+        },
+    );
+    for y in 0..height {
+        scratch.cc_row_offsets[y] = scratch.cc_runs.len();
+        scratch.trace_geom_only_row_runs.clear();
+        let row = &scratch.mask[y.saturating_mul(width)..y.saturating_mul(width) + width];
+        emit_byte_mask_row_runs(row, y, &mut scratch.trace_geom_only_row_runs);
+        scratch.trace_pre_filter_run_count = scratch
+            .trace_pre_filter_run_count
+            .saturating_add(scratch.trace_geom_only_row_runs.len());
+        let report = labeler
+            .apply(
+                eidos_mask::ComponentRunOnlineBoundsLabelArgs {
+                    current_runs: scratch.trace_geom_only_row_runs.as_mut_slice(),
+                    previous_runs: scratch.trace_geom_only_prev_row_runs.as_slice(),
+                    parent: &mut scratch.cc_parent,
+                    x0: &mut scratch.cc_x0,
+                    y0: &mut scratch.cc_y0,
+                    x1: &mut scratch.cc_x1,
+                    y1: &mut scratch.cc_y1,
+                    pixels: &mut scratch.cc_pixels,
+                },
+                &mut scratch.trace_geom_only_online_label,
+            )
+            .map_err(|_| "materialized mask online label failed")?;
+        if report.same_candidate_row {
+            scratch.trace_same_candidate_rows = scratch.trace_same_candidate_rows.saturating_add(1);
+        }
+        if report.same_hit_row {
+            scratch.trace_same_hit_rows = scratch.trace_same_hit_rows.saturating_add(1);
+            scratch.trace_same_hit_runs = scratch
+                .trace_same_hit_runs
+                .saturating_add(report.same_hit_run_count);
+        }
+        scratch.trace_post_filter_run_count = scratch
+            .trace_post_filter_run_count
+            .saturating_add(scratch.trace_geom_only_row_runs.len());
+        scratch
+            .cc_runs
+            .extend(scratch.trace_geom_only_row_runs.iter().copied().map(|run| {
+                ComponentRunRecord {
+                    y: run.y as u16,
+                    x0: run.start_x as u16,
+                    x1: run.end_x as u16,
+                    label: run.label,
+                }
+            }));
+        scratch.trace_geom_only_prev_row_runs.clear();
+        scratch
+            .trace_geom_only_prev_row_runs
+            .extend_from_slice(scratch.trace_geom_only_row_runs.as_slice());
+    }
+    scratch.cc_row_offsets[height] = scratch.cc_runs.len();
+
+    for label in 1..scratch.cc_parent.len() {
+        if scratch.cc_pixels.get(label).copied().unwrap_or(0) == 0 {
+            continue;
+        }
+        let root = eidos_mask::component_label_find_readonly(scratch.cc_parent.as_slice(), label);
+        if root == label {
+            scratch.trace_touched_roots.push(root);
+        }
+    }
+    Ok(())
+}
+
+fn emit_byte_mask_row_runs(row: &[u8], y: usize, out: &mut Vec<ComponentRunSpan>) {
+    let width = row.len();
+    let mut x = 0usize;
+    while x < width {
+        while x + 16 <= width && load_mask_u128(row, x) == 0 {
+            x += 16;
+        }
+        while x + 8 <= width && load_mask_u64(row, x) == 0 {
+            x += 8;
+        }
+        while x < width && row[x] == 0 {
+            x += 1;
+        }
+        if x >= width {
+            break;
+        }
+        let start = x;
+        while x + 16 <= width && load_mask_u128(row, x) == u128::MAX {
+            x += 16;
+        }
+        while x + 8 <= width && load_mask_u64(row, x) == u64::MAX {
+            x += 8;
+        }
+        while x < width && row[x] != 0 {
+            x += 1;
+        }
+        out.push(ComponentRunSpan {
+            y: y as u32,
+            start_x: start as u32,
+            end_x: x as u32,
+            label: 0,
+        });
+    }
+}
+
+#[inline(always)]
+fn load_mask_u64(row: &[u8], x: usize) -> u64 {
+    u64::from_ne_bytes(row[x..x + 8].try_into().expect("u64 chunk in bounds"))
+}
+
+#[inline(always)]
+fn load_mask_u128(row: &[u8], x: usize) -> u128 {
+    u128::from_ne_bytes(row[x..x + 16].try_into().expect("u128 chunk in bounds"))
 }
 
 fn direct_geom_only_enabled() -> bool {
@@ -586,10 +736,11 @@ fn emit_fastedge_geom_only_band_from_cached_grids(
             pack_full_spans: false,
         });
     let row_emitter = eidos_mask::ThresholdActiveCellRowRunEmitter::new(
-        eidos_mask::ThresholdActiveCellRowRunEmitConfig {
+        eidos_mask::ThresholdActiveCellRowRunEmitConfig::with_env_gates(
             merge_gap,
-            skip_pixel_count: direct_skip_trace_run_mask_pixel_counts_enabled(),
-        },
+            direct_skip_trace_run_mask_pixel_counts_enabled(),
+            false,
+        ),
     );
     let labeler = eidos_mask::ComponentRunOnlineBoundsLabeler::new(
         eidos_mask::ComponentRunOnlineLabelConfig {
@@ -1044,6 +1195,17 @@ fn emit_fastedge_geom_only_two_band_from_cached_grids(
     }
 
     scratch.trace_profile_publish_us = 0.0;
+    scratch.trace_profile_publish_select_us = 0.0;
+    scratch.trace_profile_publish_row_emit_us = 0.0;
+    scratch.trace_profile_publish_row_label_us = 0.0;
+    scratch.trace_profile_publish_top_us = 0.0;
+    scratch.trace_profile_publish_bottom_us = 0.0;
+    scratch.trace_profile_publish_top_select_us = 0.0;
+    scratch.trace_profile_publish_bottom_select_us = 0.0;
+    scratch.trace_profile_publish_top_row_emit_us = 0.0;
+    scratch.trace_profile_publish_bottom_row_emit_us = 0.0;
+    scratch.trace_profile_publish_top_row_label_us = 0.0;
+    scratch.trace_profile_publish_bottom_row_label_us = 0.0;
     scratch.trace_profile_join_us = 0.0;
     scratch.trace_profile_workspace_prepare_us = 0.0;
     scratch.trace_profile_relabel_us = 0.0;
@@ -1359,6 +1521,17 @@ fn emit_fastedge_geom_only_from_cached_grids(
     let width = frame.width;
     let height = frame.height;
     scratch.trace_profile_publish_us = 0.0;
+    scratch.trace_profile_publish_select_us = 0.0;
+    scratch.trace_profile_publish_row_emit_us = 0.0;
+    scratch.trace_profile_publish_row_label_us = 0.0;
+    scratch.trace_profile_publish_top_us = 0.0;
+    scratch.trace_profile_publish_bottom_us = 0.0;
+    scratch.trace_profile_publish_top_select_us = 0.0;
+    scratch.trace_profile_publish_bottom_select_us = 0.0;
+    scratch.trace_profile_publish_top_row_emit_us = 0.0;
+    scratch.trace_profile_publish_bottom_row_emit_us = 0.0;
+    scratch.trace_profile_publish_top_row_label_us = 0.0;
+    scratch.trace_profile_publish_bottom_row_label_us = 0.0;
     scratch.trace_profile_join_us = 0.0;
     scratch.trace_profile_workspace_prepare_us = 0.0;
     scratch.trace_profile_relabel_us = 0.0;
@@ -1427,10 +1600,11 @@ fn emit_fastedge_geom_only_from_cached_grids(
         });
     let run_tuning = direct_mask_run_tuning(MASK_TILE, threshold, min_range);
     let row_emitter = eidos_mask::ThresholdActiveCellRowRunEmitter::new(
-        eidos_mask::ThresholdActiveCellRowRunEmitConfig {
-            merge_gap: run_tuning.run_merge_gap,
-            skip_pixel_count: direct_skip_trace_run_mask_pixel_counts_enabled(),
-        },
+        eidos_mask::ThresholdActiveCellRowRunEmitConfig::with_env_gates(
+            run_tuning.run_merge_gap,
+            direct_skip_trace_run_mask_pixel_counts_enabled(),
+            false,
+        ),
     );
     let labeler = eidos_mask::ComponentRunOnlineBoundsLabeler::new(
         eidos_mask::ComponentRunOnlineLabelConfig {
@@ -1770,6 +1944,8 @@ pub(super) fn run_initial_mask_counts(
 ) -> usize {
     scratch.mask_profile_cell_us = 0.0;
     scratch.mask_profile_grid_us = 0.0;
+    scratch.mask_profile_regular_grid_us = 0.0;
+    scratch.mask_profile_shifted_grid_us = 0.0;
     scratch.mask_profile_emit_us = 0.0;
     let plan = eidos_mask::TraceInitialMaskCountsPlanCleaner::default().plan(
         eidos_mask::TraceInitialMaskCountsPlanCleanArgs {
@@ -1850,7 +2026,7 @@ pub(super) fn run_initial_mask_counts_for_pipeline(
             .fastedge_params()
             .expect("direct cc-run fastedge mode must have params");
         let start = Instant::now();
-        let rowrun_config = fastedge_direct_rowrun_config();
+        let rowrun_config = fastedge_mask_prep_row_config();
         let report = eidos_mask::TraceFastCellGridPrepareCountEmitCleaner::new(
             eidos_mask::TraceFastCellGridPrepareCountEmitCleanConfig {
                 mask_tile_size: MASK_TILE,
@@ -1899,6 +2075,8 @@ pub(super) fn run_initial_mask_counts_for_pipeline(
         .expect("fastedge cell-grid prepare/count emit should accept frame dimensions");
         let total_us = elapsed_us(start);
         scratch.mask_profile_cell_us = report.prepare.cell_stats_us as f64;
+        scratch.mask_profile_regular_grid_us = report.prepare.regular_grid_us as f64;
+        scratch.mask_profile_shifted_grid_us = report.prepare.shifted_grid_us as f64;
         scratch.mask_profile_grid_us = report
             .prepare
             .regular_grid_us
@@ -1919,6 +2097,8 @@ pub(super) fn run_initial_mask_counts_for_pipeline(
 pub(super) fn run_fastedge_cellgrid_prepare(frame: &Frame, scratch: &mut Scratch) -> usize {
     scratch.mask_profile_cell_us = 0.0;
     scratch.mask_profile_grid_us = 0.0;
+    scratch.mask_profile_regular_grid_us = 0.0;
+    scratch.mask_profile_shifted_grid_us = 0.0;
     scratch.mask_profile_emit_us = 0.0;
     let start = Instant::now();
     let report = eidos_mask::TraceFastCellGridPrepareCountEmitCleaner::new(
@@ -1969,6 +2149,8 @@ pub(super) fn run_fastedge_cellgrid_prepare(frame: &Frame, scratch: &mut Scratch
     .expect("fastedge cell grid build/prepare should accept frame dimensions");
     let _total_us = elapsed_us(start);
     scratch.mask_profile_cell_us = report.prepare.cell_stats_us as f64;
+    scratch.mask_profile_regular_grid_us = report.prepare.regular_grid_us as f64;
+    scratch.mask_profile_shifted_grid_us = report.prepare.shifted_grid_us as f64;
     scratch.mask_profile_grid_us = report
         .prepare
         .regular_grid_us
@@ -1994,6 +2176,7 @@ pub(crate) fn emit_fastedge_mask_cc_runs_from_cached_grids_for_mode_scoped(
     rois: &[RoiBox],
 ) -> usize {
     let cached_config = fastedge_cached_grid_config();
+    reset_trace_slab_profile(scratch);
     scratch.trace_roi_scope_requested = usize::from(cached_config.direct_trace_rois);
     scratch.trace_roi_scope_used = 0;
     scratch.trace_roi_scope_full_frame = 0;
@@ -2045,6 +2228,30 @@ pub(crate) fn emit_fastedge_mask_cc_runs_from_cached_grids_for_mode_scoped(
     emit_fastedge_mask_only_rowruns_nomask_from_cached_grids_in_rois(
         frame, scratch, threshold, min_range, rois, pad,
     )
+}
+
+fn reset_trace_slab_profile(scratch: &mut Scratch) {
+    scratch.trace_profile_slab_clear_us = 0.0;
+    scratch.trace_profile_slab_cell_fill_us = 0.0;
+    scratch.trace_profile_slab_bit_read_us = 0.0;
+    scratch.trace_profile_slab_run_push_us = 0.0;
+    scratch.trace_profile_slab_profile_us = 0.0;
+    scratch.trace_profile_slab_cell_fill_unaccounted_us = 0.0;
+    scratch.trace_profile_slab_scan_us = 0.0;
+    scratch.trace_profile_top_slab_clear_us = 0.0;
+    scratch.trace_profile_bottom_slab_clear_us = 0.0;
+    scratch.trace_profile_top_slab_cell_fill_us = 0.0;
+    scratch.trace_profile_bottom_slab_cell_fill_us = 0.0;
+    scratch.trace_profile_top_slab_bit_read_us = 0.0;
+    scratch.trace_profile_bottom_slab_bit_read_us = 0.0;
+    scratch.trace_profile_top_slab_run_push_us = 0.0;
+    scratch.trace_profile_bottom_slab_run_push_us = 0.0;
+    scratch.trace_profile_top_slab_profile_us = 0.0;
+    scratch.trace_profile_bottom_slab_profile_us = 0.0;
+    scratch.trace_profile_top_slab_cell_fill_unaccounted_us = 0.0;
+    scratch.trace_profile_bottom_slab_cell_fill_unaccounted_us = 0.0;
+    scratch.trace_profile_top_slab_scan_us = 0.0;
+    scratch.trace_profile_bottom_slab_scan_us = 0.0;
 }
 
 fn direct_trace_row_spans_enabled() -> bool {
@@ -2197,6 +2404,17 @@ fn emit_fastedge_mask_only_rowruns_nomask_from_cached_grids_in_row_spans(
     let width = frame.width;
     let height = frame.height;
     scratch.trace_profile_publish_us = 0.0;
+    scratch.trace_profile_publish_select_us = 0.0;
+    scratch.trace_profile_publish_row_emit_us = 0.0;
+    scratch.trace_profile_publish_row_label_us = 0.0;
+    scratch.trace_profile_publish_top_us = 0.0;
+    scratch.trace_profile_publish_bottom_us = 0.0;
+    scratch.trace_profile_publish_top_select_us = 0.0;
+    scratch.trace_profile_publish_bottom_select_us = 0.0;
+    scratch.trace_profile_publish_top_row_emit_us = 0.0;
+    scratch.trace_profile_publish_bottom_row_emit_us = 0.0;
+    scratch.trace_profile_publish_top_row_label_us = 0.0;
+    scratch.trace_profile_publish_bottom_row_label_us = 0.0;
     scratch.trace_profile_join_us = 0.0;
     scratch.trace_profile_workspace_prepare_us = 0.0;
     scratch.trace_profile_relabel_us = 0.0;
@@ -3039,39 +3257,26 @@ pub(super) fn emit_fastedge_mask_cc_runs_from_cached_grids(
         .expect("valid fastedge cached-grid threshold mask emit inputs");
 
         let publish_start = Instant::now();
-        eidos_mask::TraceCurrentByteMaskRunComponentsPublisher::new(
-            eidos_mask::TraceCurrentByteMaskRunComponentsPublishConfig {
-                foreground_is_nonzero: true,
-            },
-        )
-        .apply(
-            eidos_mask::TraceCurrentByteMaskRunComponentsPublishArgs {
-                mask: &mut scratch.mask,
-                width: frame.width,
-                height: frame.height,
-                parent: &mut scratch.cc_parent,
-                runs: &mut scratch.cc_runs,
-                row_offsets: &mut scratch.cc_row_offsets,
-                x0: &mut scratch.cc_x0,
-                y0: &mut scratch.cc_y0,
-                x1: &mut scratch.cc_x1,
-                y1: &mut scratch.cc_y1,
-                pixels: &mut scratch.cc_pixels,
-                previous_runs: &mut scratch.cc_prev_runs,
-                current_runs: &mut scratch.cc_curr_runs,
-            },
-            &mut scratch.trace_current_byte_mask_run_components,
-        )
-        .expect("valid fastedge materialized byte mask component inputs");
-
+        emit_materialized_mask_online_cc_runs(frame.width, frame.height, scratch)
+            .expect("valid fastedge materialized byte mask online component inputs");
         scratch.trace_profile_publish_us = elapsed_us(publish_start);
+        scratch.trace_profile_publish_select_us = 0.0;
+        scratch.trace_profile_publish_row_emit_us = 0.0;
+        scratch.trace_profile_publish_row_label_us = 0.0;
+        scratch.trace_profile_publish_top_us = 0.0;
+        scratch.trace_profile_publish_bottom_us = 0.0;
+        scratch.trace_profile_publish_top_select_us = 0.0;
+        scratch.trace_profile_publish_bottom_select_us = 0.0;
+        scratch.trace_profile_publish_top_row_emit_us = 0.0;
+        scratch.trace_profile_publish_bottom_row_emit_us = 0.0;
+        scratch.trace_profile_publish_top_row_label_us = 0.0;
+        scratch.trace_profile_publish_bottom_row_label_us = 0.0;
         scratch.trace_profile_join_us = 0.0;
         scratch.trace_profile_workspace_prepare_us = 0.0;
         scratch.trace_profile_relabel_us = 0.0;
         scratch.trace_profile_root_chain_us = 0.0;
         scratch.trace_profile_post_compact_us = 0.0;
         scratch.trace_profile_ready_finalize_us = 0.0;
-        scratch.trace_profile_prebuild_us = 0.0;
         scratch.mask_ready = true;
         scratch.mask_pixels_cached = mask_report.mask_pixels;
         scratch.mask_cc_runs_ready = true;
@@ -3081,6 +3286,17 @@ pub(super) fn emit_fastedge_mask_cc_runs_from_cached_grids(
         scratch.trace_current_geom_ready = false;
         scratch.trace_current_chains_ready = false;
         scratch.trace_current_extrema_ready = false;
+        let trace_config = trace_current_labeled_config();
+        if trace_config.use_prebuilt_current_geom
+            || trace_config.use_prebuilt_current_extrema
+            || trace_config.prepared_hull_fast
+        {
+            let prebuild_start = Instant::now();
+            prebuild_current_labeled_run_geometry(frame.width, frame.height, scratch);
+            scratch.trace_profile_prebuild_us = elapsed_us(prebuild_start);
+        } else {
+            scratch.trace_profile_prebuild_us = 0.0;
+        }
         return mask_report.mask_pixels;
     }
 
@@ -3179,6 +3395,8 @@ pub(super) fn run_fastedge_mask_counts_mask_cellgrid(
 ) -> usize {
     scratch.mask_profile_cell_us = 0.0;
     scratch.mask_profile_grid_us = 0.0;
+    scratch.mask_profile_regular_grid_us = 0.0;
+    scratch.mask_profile_shifted_grid_us = 0.0;
     scratch.mask_profile_emit_us = 0.0;
     if single_grid {
         build_fastedge_regular_grid_from_cell16(frame, scratch);

@@ -1546,6 +1546,34 @@ pub(super) fn emit_fastedge_mask_only_labeled_rowruns_nomask_parallel_from_cache
     scratch.trace_profile_publish_row_label_us = 0.0;
     scratch.trace_profile_publish_top_us = 0.0;
     scratch.trace_profile_publish_bottom_us = 0.0;
+    scratch.trace_profile_publish_top_select_us = 0.0;
+    scratch.trace_profile_publish_bottom_select_us = 0.0;
+    scratch.trace_profile_publish_top_row_emit_us = 0.0;
+    scratch.trace_profile_publish_bottom_row_emit_us = 0.0;
+    scratch.trace_profile_publish_top_row_label_us = 0.0;
+    scratch.trace_profile_publish_bottom_row_label_us = 0.0;
+    scratch.trace_profile_slab_clear_us = 0.0;
+    scratch.trace_profile_slab_cell_fill_us = 0.0;
+    scratch.trace_profile_slab_bit_read_us = 0.0;
+    scratch.trace_profile_slab_run_push_us = 0.0;
+    scratch.trace_profile_slab_profile_us = 0.0;
+    scratch.trace_profile_slab_cell_fill_unaccounted_us = 0.0;
+    scratch.trace_profile_slab_scan_us = 0.0;
+    scratch.trace_profile_top_slab_clear_us = 0.0;
+    scratch.trace_profile_bottom_slab_clear_us = 0.0;
+    scratch.trace_profile_top_slab_cell_fill_us = 0.0;
+    scratch.trace_profile_bottom_slab_cell_fill_us = 0.0;
+    scratch.trace_profile_top_slab_bit_read_us = 0.0;
+    scratch.trace_profile_bottom_slab_bit_read_us = 0.0;
+    scratch.trace_profile_top_slab_run_push_us = 0.0;
+    scratch.trace_profile_bottom_slab_run_push_us = 0.0;
+    scratch.trace_profile_top_slab_profile_us = 0.0;
+    scratch.trace_profile_bottom_slab_profile_us = 0.0;
+    scratch.trace_profile_top_slab_cell_fill_unaccounted_us = 0.0;
+    scratch.trace_profile_bottom_slab_cell_fill_unaccounted_us = 0.0;
+    scratch.trace_profile_top_slab_scan_us = 0.0;
+    scratch.trace_profile_bottom_slab_scan_us = 0.0;
+    scratch.trace_emit_profile = Default::default();
     scratch.trace_profile_join_us = 0.0;
     scratch.trace_profile_workspace_prepare_us = 0.0;
     scratch.trace_profile_relabel_us = 0.0;
@@ -1560,10 +1588,26 @@ pub(super) fn emit_fastedge_mask_only_labeled_rowruns_nomask_parallel_from_cache
     scratch.trace_same_candidate_rows = 0;
     scratch.trace_same_hit_rows = 0;
     scratch.trace_same_hit_runs = 0;
+    scratch.trace_label_new_count = 0;
+    scratch.trace_label_union_count = 0;
+    scratch.trace_label_find_count = 0;
+    scratch.trace_label_previous_scan_count = 0;
+    scratch.trace_label_overlap_count = 0;
+    scratch.trace_label_bound_update_count = 0;
     scratch.trace_empty_active_band_skip_count = 0;
     scratch.trace_empty_active_row_skip_count = 0;
     scratch.trace_label_event_run_count = 0;
     scratch.trace_label_event_union_count = 0;
+    scratch.trace_candidate_geom_broad_runs_avoided = 0;
+    scratch.trace_candidate_geom_bounds_runs_scanned = 0;
+    scratch.trace_candidate_geom_touched_roots = 0;
+    scratch.trace_candidate_geom_considered_roots = 0;
+    scratch.trace_candidate_geom_candidate_roots = 0;
+    scratch.trace_candidate_geom_input_root_runs = 0;
+    scratch.trace_candidate_geom_reused_root_runs = 0;
+    scratch.trace_candidate_geom_skipped_root_runs = 0;
+    scratch.trace_candidate_geom_fallback_prebuild_skipped = 0;
+    scratch.trace_candidate_geom_ready = 0;
     let shift = MASK_TILE / 2;
     let config = fastedge_direct_rowrun_config();
     let profile_candidate_geom = candidate_geom_profile_enabled();
@@ -1885,6 +1929,42 @@ pub(super) fn emit_fastedge_mask_only_labeled_rowruns_nomask_parallel_from_cache
     scratch.trace_profile_publish_row_label_us = range_report.row_label_us;
     scratch.trace_profile_publish_top_us = range_report.top_publish_us;
     scratch.trace_profile_publish_bottom_us = range_report.bottom_publish_us;
+    scratch.trace_profile_publish_top_select_us = range_report.top_select_us;
+    scratch.trace_profile_publish_bottom_select_us = range_report.bottom_select_us;
+    scratch.trace_profile_publish_top_row_emit_us = range_report.top_row_emit_us;
+    scratch.trace_profile_publish_bottom_row_emit_us = range_report.bottom_row_emit_us;
+    scratch.trace_profile_publish_top_row_label_us = range_report.top_row_label_us;
+    scratch.trace_profile_publish_bottom_row_label_us = range_report.bottom_row_label_us;
+    scratch.trace_profile_slab_clear_us = range_report.slab_clear_us;
+    scratch.trace_profile_slab_cell_fill_us = range_report.slab_cell_fill_us;
+    scratch.trace_profile_slab_bit_read_us = range_report.slab_bit_read_us;
+    scratch.trace_profile_slab_run_push_us = range_report.slab_run_push_us;
+    scratch.trace_profile_slab_profile_us = range_report.slab_profile_us;
+    scratch.trace_profile_slab_cell_fill_unaccounted_us =
+        range_report.slab_cell_fill_unaccounted_us;
+    scratch.trace_profile_slab_scan_us = range_report.slab_scan_us;
+    scratch.trace_profile_top_slab_clear_us = range_report.top_slab_clear_us;
+    scratch.trace_profile_bottom_slab_clear_us = range_report.bottom_slab_clear_us;
+    scratch.trace_profile_top_slab_cell_fill_us = range_report.top_slab_cell_fill_us;
+    scratch.trace_profile_bottom_slab_cell_fill_us = range_report.bottom_slab_cell_fill_us;
+    scratch.trace_profile_top_slab_bit_read_us = range_report.top_slab_bit_read_us;
+    scratch.trace_profile_bottom_slab_bit_read_us = range_report.bottom_slab_bit_read_us;
+    scratch.trace_profile_top_slab_run_push_us = range_report.top_slab_run_push_us;
+    scratch.trace_profile_bottom_slab_run_push_us = range_report.bottom_slab_run_push_us;
+    scratch.trace_profile_top_slab_profile_us = range_report.top_slab_profile_us;
+    scratch.trace_profile_bottom_slab_profile_us = range_report.bottom_slab_profile_us;
+    scratch.trace_profile_top_slab_cell_fill_unaccounted_us =
+        range_report.top_slab_cell_fill_unaccounted_us;
+    scratch.trace_profile_bottom_slab_cell_fill_unaccounted_us =
+        range_report.bottom_slab_cell_fill_unaccounted_us;
+    scratch.trace_profile_top_slab_scan_us = range_report.top_slab_scan_us;
+    scratch.trace_profile_bottom_slab_scan_us = range_report.bottom_slab_scan_us;
+    scratch.trace_emit_profile = range_report.emit_profile;
+    if scratch.trace_emit_profile.active_cells == 0 && range_report.active_cell_count > 0 {
+        scratch.trace_emit_profile.active_cells = range_report.active_cell_count;
+        scratch.trace_emit_profile.full_cells = range_report.full_cell_count;
+        scratch.trace_emit_profile.partial_cells = range_report.partial_cell_count;
+    }
     scratch.trace_label_event_run_count = 0;
     scratch.trace_label_event_union_count = 0;
     let top_mask_pixels = range_report.top_mask_pixels;
@@ -1900,6 +1980,12 @@ pub(super) fn emit_fastedge_mask_only_labeled_rowruns_nomask_parallel_from_cache
     scratch.trace_same_candidate_rows = range_report.same_candidate_rows;
     scratch.trace_same_hit_rows = range_report.same_hit_rows;
     scratch.trace_same_hit_runs = range_report.same_hit_runs;
+    scratch.trace_label_new_count = range_report.label_new_count;
+    scratch.trace_label_union_count = range_report.label_union_count;
+    scratch.trace_label_find_count = range_report.label_find_count;
+    scratch.trace_label_previous_scan_count = range_report.label_previous_scan_count;
+    scratch.trace_label_overlap_count = range_report.label_overlap_count;
+    scratch.trace_label_bound_update_count = range_report.label_bound_update_count;
     scratch.trace_empty_active_band_skip_count = range_report.empty_active_band_skip_count;
     scratch.trace_empty_active_row_skip_count = range_report.empty_active_row_skip_count;
     let root_run_labels = config.relabel_roots;
@@ -2621,6 +2707,17 @@ pub(super) fn emit_fastedge_mask_only_labeled_rowruns_nomask_parallel_from_cache
         eidos_mask::TraceComponentRunReadyStatePrebuild::None => {}
     }
     scratch.trace_profile_prebuild_us = elapsed_us(trace_prebuild_start);
+    scratch.trace_candidate_geom_broad_runs_avoided = candidate_geom_stats.broad_geom_runs_avoided;
+    scratch.trace_candidate_geom_bounds_runs_scanned = candidate_geom_stats.bounds_runs_scanned;
+    scratch.trace_candidate_geom_touched_roots = candidate_geom_stats.touched_roots;
+    scratch.trace_candidate_geom_considered_roots = candidate_geom_stats.considered_roots;
+    scratch.trace_candidate_geom_candidate_roots = candidate_geom_stats.candidate_roots;
+    scratch.trace_candidate_geom_input_root_runs = candidate_geom_stats.input_root_runs;
+    scratch.trace_candidate_geom_reused_root_runs = candidate_geom_stats.reused_root_runs;
+    scratch.trace_candidate_geom_skipped_root_runs = candidate_geom_stats.skipped_root_runs;
+    scratch.trace_candidate_geom_fallback_prebuild_skipped =
+        usize::from(candidate_geom_stats.fallback_prebuild_skipped);
+    scratch.trace_candidate_geom_ready = usize::from(candidate_geom_stats.ready);
     if profile_candidate_geom && candidate_geom_after_bounds {
         log_candidate_geometry_reuse_stats(candidate_geom_stats);
     }

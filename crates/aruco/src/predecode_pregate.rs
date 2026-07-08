@@ -1,5 +1,14 @@
 use crate::{ArucoDictionaryKind, ArucoQuad, DictionaryLookupTable, dictionary};
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum PredecodeGridPregateOutcome {
+    Passed,
+    Invalid,
+    Range,
+    Delta,
+    Point,
+}
+
 pub fn predecode_quad_grid_pregate_passes(
     data: &[u8],
     width: usize,
@@ -12,13 +21,37 @@ pub fn predecode_quad_grid_pregate_passes(
     dictionary_key_bits16: &[u64; 1024],
     dictionary_min_hamming16: &[u8; 65536],
 ) -> bool {
+    predecode_quad_grid_pregate_outcome(
+        data,
+        width,
+        height,
+        quad,
+        min_delta,
+        min_range,
+        point_exact,
+        point_max_hamming,
+        dictionary_key_bits16,
+        dictionary_min_hamming16,
+    ) == PredecodeGridPregateOutcome::Passed
+}
+
+pub fn predecode_quad_grid_pregate_outcome(
+    data: &[u8],
+    width: usize,
+    height: usize,
+    quad: ArucoQuad,
+    min_delta: i16,
+    min_range: i16,
+    point_exact: bool,
+    point_max_hamming: i16,
+    dictionary_key_bits16: &[u64; 1024],
+    dictionary_min_hamming16: &[u8; 65536],
+) -> PredecodeGridPregateOutcome {
     const GRID: usize = 6;
     const PAYLOAD: usize = 16;
     if width == 0 || height == 0 || data.len() < width.saturating_mul(height) {
-        return false;
+        return PredecodeGridPregateOutcome::Invalid;
     }
-    let mut border_sum = 0u32;
-    let mut border_count = 0u32;
     let mut payload = [0u8; PAYLOAD];
     let mut payload_count = 0usize;
     let mut payload_min = u8::MAX;
@@ -39,6 +72,52 @@ pub fn predecode_quad_grid_pregate_passes(
     let p01y = p01.y as f32;
     let inv_grid = 1.0f32 / GRID as f32;
 
+    for gy in 1..GRID - 1 {
+        let v = (gy as f32 + 0.5) * inv_grid;
+        let left_x = p00x + (p01x - p00x) * v;
+        let left_y = p00y + (p01y - p00y) * v;
+        let right_x = p10x + (p11x - p10x) * v;
+        let right_y = p10y + (p11y - p10y) * v;
+        let step_x = (right_x - left_x) * inv_grid;
+        let step_y = (right_y - left_y) * inv_grid;
+        for gx in 1..GRID - 1 {
+            let sx = left_x + step_x * (gx as f32 + 0.5);
+            let sy = left_y + step_y * (gx as f32 + 0.5);
+            let x = (sx.round() as i32).clamp(0, max_x) as usize;
+            let y = (sy.round() as i32).clamp(0, max_y) as usize;
+            let value = data[y * width + x];
+            if payload_count < PAYLOAD {
+                payload[payload_count] = value;
+                payload_count += 1;
+                payload_min = payload_min.min(value);
+                payload_max = payload_max.max(value);
+            }
+        }
+    }
+
+    if payload_count == 0 {
+        return PredecodeGridPregateOutcome::Invalid;
+    }
+    if min_range > 0 && i16::from(payload_max).saturating_sub(i16::from(payload_min)) < min_range {
+        return PredecodeGridPregateOutcome::Range;
+    }
+    if predecode_point_pregate_enabled(point_exact, point_max_hamming)
+        && !point_pregate_payload_matches_apriltag16h5(
+            &payload[..payload_count],
+            point_exact,
+            point_max_hamming,
+            dictionary_key_bits16,
+            dictionary_min_hamming16,
+        )
+    {
+        return PredecodeGridPregateOutcome::Point;
+    }
+    if min_delta <= 0 {
+        return PredecodeGridPregateOutcome::Passed;
+    }
+
+    let mut border_sum = 0u32;
+    let mut border_count = 0u32;
     for gy in 0..GRID {
         let v = (gy as f32 + 0.5) * inv_grid;
         let left_x = p00x + (p01x - p00x) * v;
@@ -50,51 +129,27 @@ pub fn predecode_quad_grid_pregate_passes(
         let mut sx = left_x + step_x * 0.5;
         let mut sy = left_y + step_y * 0.5;
         for gx in 0..GRID {
-            let x = (sx.round() as i32).clamp(0, max_x) as usize;
-            let y = (sy.round() as i32).clamp(0, max_y) as usize;
-            let value = data[y * width + x];
             if gx == 0 || gy == 0 || gx + 1 == GRID || gy + 1 == GRID {
-                border_sum += u32::from(value);
+                let x = (sx.round() as i32).clamp(0, max_x) as usize;
+                let y = (sy.round() as i32).clamp(0, max_y) as usize;
+                border_sum += u32::from(data[y * width + x]);
                 border_count += 1;
-            } else if payload_count < PAYLOAD {
-                payload[payload_count] = value;
-                payload_count += 1;
-                payload_min = payload_min.min(value);
-                payload_max = payload_max.max(value);
             }
             sx += step_x;
             sy += step_y;
         }
     }
 
-    if border_count == 0 || payload_count == 0 {
-        return false;
-    }
-    if min_range > 0 && i16::from(payload_max).saturating_sub(i16::from(payload_min)) < min_range {
-        return false;
-    }
-    if min_delta <= 0 {
-        return !predecode_point_pregate_enabled(point_exact, point_max_hamming)
-            || point_pregate_payload_matches_apriltag16h5(
-                &payload[..payload_count],
-                point_exact,
-                point_max_hamming,
-                dictionary_key_bits16,
-                dictionary_min_hamming16,
-            );
+    if border_count == 0 {
+        return PredecodeGridPregateOutcome::Invalid;
     }
 
     let bright_mean = top4_mean_u8(&payload[..payload_count]) as i16;
     let border_mean = (border_sum / border_count) as i16;
-    bright_mean - border_mean >= min_delta
-        && (!predecode_point_pregate_enabled(point_exact, point_max_hamming)
-            || point_pregate_payload_matches_apriltag16h5(
-                &payload[..payload_count],
-                point_exact,
-                point_max_hamming,
-                dictionary_key_bits16,
-                dictionary_min_hamming16,
-            ))
+    if bright_mean - border_mean < min_delta {
+        return PredecodeGridPregateOutcome::Delta;
+    }
+    PredecodeGridPregateOutcome::Passed
 }
 
 pub fn predecode_quad_point_pregate_passes(
@@ -267,9 +322,10 @@ fn point_pregate_payload_matches_apriltag16h5(
     if values.len() != 16 {
         return true;
     }
-    let max_hamming = if point_exact {
-        0
-    } else if point_max_hamming >= 0 {
+    if point_exact {
+        return point_pregate_payload_matches_apriltag16h5_exact(values, key_bits);
+    }
+    let max_hamming = if point_max_hamming >= 0 {
         point_max_hamming as u8
     } else {
         return true;
@@ -326,6 +382,61 @@ fn point_pregate_payload_matches_apriltag16h5(
         }
     }
     point_key_passes(key128, max_hamming, key_bits, min_hamming)
+}
+
+fn point_pregate_payload_matches_apriltag16h5_exact(values: &[u8], key_bits: &[u64; 1024]) -> bool {
+    let mut sorted = [0u16; 16];
+    for (index, value) in values.iter().copied().enumerate() {
+        sorted[index] = (u16::from(value) << 4) | index as u16;
+    }
+    let mut i = 1usize;
+    while i < sorted.len() {
+        let current = sorted[i];
+        let mut j = i;
+        while j > 0 && sorted[j - 1] > current {
+            sorted[j] = sorted[j - 1];
+            j -= 1;
+        }
+        sorted[j] = current;
+        i += 1;
+    }
+
+    let mut key = u16::MAX;
+    let mut unique_start = 0usize;
+    let mut off_start = 0usize;
+    let mut last_threshold = None::<u8>;
+    while unique_start < sorted.len() {
+        let previous = (sorted[unique_start] >> 4) as u8;
+        let mut next_start = unique_start + 1;
+        while next_start < sorted.len() && (sorted[next_start] >> 4) as u8 == previous {
+            next_start += 1;
+        }
+        if next_start >= sorted.len() {
+            break;
+        }
+        let current = (sorted[next_start] >> 4) as u8;
+        let threshold = ((u16::from(previous) + u16::from(current)) / 2) as u8;
+        unique_start = next_start;
+        if last_threshold == Some(threshold) {
+            continue;
+        }
+        while off_start < sorted.len() && ((sorted[off_start] >> 4) as u8) < threshold {
+            key &= !(1u16 << (15 - (sorted[off_start] & 15)));
+            off_start += 1;
+        }
+        if dictionary_key_bits16_contains(key_bits, key) {
+            return true;
+        }
+        last_threshold = Some(threshold);
+    }
+
+    let mut key128 = 0u16;
+    for (index, value) in values.iter().copied().enumerate() {
+        if value >= 128 {
+            key128 |= 1u16 << (15 - index);
+        }
+    }
+    dictionary_key_bits16_contains(key_bits, key128)
 }
 
 #[inline(always)]

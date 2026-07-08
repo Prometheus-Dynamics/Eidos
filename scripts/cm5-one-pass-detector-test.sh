@@ -44,6 +44,7 @@ Common options:
   --pass PASS           Override sshpass password. Empty uses plain ssh.
   --remote-root DIR     Override remote still-suite folder containing manifest.csv.
   --remote-bin PATH     Override remote binary install path.
+  --mask-dir DIR        Upload local masks and pass them to detector --mask-dir.
   --out DIR             Override local archive root.
   --no-build            Reuse the existing local cross-built binary.
   --no-upload           Do not upload; still verify the remote binary hash.
@@ -157,7 +158,7 @@ while [[ $# -gt 0 ]]; do
       args+=(--baseline-csv none)
       shift
       ;;
-    --host|--pass|--remote-root|--remote-bin|--out)
+    --host|--pass|--remote-root|--remote-bin|--mask-dir|--out)
       [[ $# -ge 2 ]] || { echo "missing value for $1" >&2; exit 2; }
       args+=("$1" "$2")
       shift 2

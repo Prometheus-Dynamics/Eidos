@@ -24,6 +24,15 @@ use std::{
     time::{Duration, Instant},
 };
 
+const FAILED_LOCAL_SPLIT_KIND_NAMES: [&str; 6] = [
+    "parallelogram",
+    "side",
+    "base",
+    "base_translate",
+    "scaled",
+    "scaled_translate",
+];
+
 fn main() -> Result<(), Box<dyn Error>> {
     let args = Args::parse()?;
     if args.decode_stage_sheets || args.decode_debug_quads_csv {
@@ -253,6 +262,7 @@ fn main() -> Result<(), Box<dyn Error>> {
 
     let single_input = inputs.len() == 1;
     let mut records = Vec::with_capacity(inputs.len());
+    let mut external_prep_records = Vec::new();
     let mut sheet_images = Vec::new();
     let mut stage_sheet_rows = Vec::new();
     let mut decode_stage_sheet_rows = Vec::new();
@@ -271,20 +281,44 @@ fn main() -> Result<(), Box<dyn Error>> {
         };
 
         let external_mask = if let Some(mask_dir) = args.mask_dir.as_deref() {
+            let mask_load_start = Instant::now();
             let mask = load_external_mask_for_label(
                 mask_dir,
                 &item.label,
                 loaded.width as usize,
                 loaded.height as usize,
             )?;
-            Some(PreparedExternalMask {
-                external_cc: external_cc_runs_from_mask(
-                    &mask.bytes,
-                    loaded.width as usize,
-                    loaded.height as usize,
-                )?,
-                mask,
-            })
+            let mask_load = mask_load_start.elapsed();
+            let external_cc_start = Instant::now();
+            let (external_cc, external_profile) = external_cc_runs_from_mask(
+                &mask.bytes,
+                loaded.width as usize,
+                loaded.height as usize,
+            )?;
+            let external_cc_prep = external_cc_start.elapsed();
+            if external_cc_prep_profile_enabled() {
+                eprintln!(
+                    "external_cc_prep_us,{},{:.3},runs={},labels={},mask_pixels={}",
+                    item.label,
+                    external_cc_prep.as_secs_f64() * 1_000_000.0,
+                    external_cc.runs.len(),
+                    external_cc.parent.len(),
+                    external_cc.mask_pixels
+                );
+            }
+            external_prep_records.push(ExternalPrepRecord {
+                label: item.label.clone(),
+                mask_path: mask.path.clone(),
+                mask_load,
+                cc_total: external_cc_prep,
+                cc_emit_runs: external_profile.emit_runs,
+                cc_label_runs: external_profile.label_runs,
+                total: mask_load + external_cc_prep,
+                runs: external_cc.runs.len(),
+                labels: external_cc.parent.len(),
+                mask_pixels: external_cc.mask_pixels,
+            });
+            Some(PreparedExternalMask { external_cc, mask })
         } else {
             None
         };
@@ -363,7 +397,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             write_component_features(
                 writer,
                 &item.label,
-                output.components,
+                &output.components,
                 output.cc_runs,
                 output.detections,
                 loaded.width as i32,
@@ -395,6 +429,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                     input_luma: loaded.raw_luma.as_ref(),
                     external_mask: &mask.mask.bytes,
                     cc_runs: output.cc_runs,
+                    component_parent: output.components.parent,
                     rois: output.rois,
                     quads: output.quads,
                     detections: output.detections,
@@ -410,6 +445,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             let stage_row = build_detector_stage_sheet_row(DetectorStageSheetArgs {
                 input_luma: loaded.raw_luma.as_ref(),
                 cc_runs: output.cc_runs,
+                component_parent: output.components.parent,
                 rois: output.rois,
                 quads: output.quads,
                 detections: output.detections,
@@ -481,6 +517,8 @@ fn main() -> Result<(), Box<dyn Error>> {
             mask_prep: output.timing.mask_prep,
             mask_cell_stats: output.timing.mask_cell_stats,
             mask_grid_build: output.timing.mask_grid_build,
+            mask_regular_grid: output.timing.mask_regular_grid,
+            mask_shifted_grid: output.timing.mask_shifted_grid,
             mask_emit: output.timing.mask_emit,
             ccl_roi_select: output.timing.ccl_roi_select,
             prepare_trace_rois: output.timing.prepare_trace_rois,
@@ -496,6 +534,37 @@ fn main() -> Result<(), Box<dyn Error>> {
             trace_publish_row_label: output.timing.trace_publish_row_label,
             trace_publish_top: output.timing.trace_publish_top,
             trace_publish_bottom: output.timing.trace_publish_bottom,
+            trace_publish_top_select: output.timing.trace_publish_top_select,
+            trace_publish_bottom_select: output.timing.trace_publish_bottom_select,
+            trace_publish_top_row_emit: output.timing.trace_publish_top_row_emit,
+            trace_publish_bottom_row_emit: output.timing.trace_publish_bottom_row_emit,
+            trace_publish_top_row_label: output.timing.trace_publish_top_row_label,
+            trace_publish_bottom_row_label: output.timing.trace_publish_bottom_row_label,
+            trace_slab_clear: output.timing.trace_slab_clear,
+            trace_slab_cell_fill: output.timing.trace_slab_cell_fill,
+            trace_slab_bit_read: output.timing.trace_slab_bit_read,
+            trace_slab_run_push: output.timing.trace_slab_run_push,
+            trace_slab_profile: output.timing.trace_slab_profile,
+            trace_slab_cell_fill_unaccounted: output.timing.trace_slab_cell_fill_unaccounted,
+            trace_slab_scan: output.timing.trace_slab_scan,
+            trace_top_slab_clear: output.timing.trace_top_slab_clear,
+            trace_bottom_slab_clear: output.timing.trace_bottom_slab_clear,
+            trace_top_slab_cell_fill: output.timing.trace_top_slab_cell_fill,
+            trace_bottom_slab_cell_fill: output.timing.trace_bottom_slab_cell_fill,
+            trace_top_slab_bit_read: output.timing.trace_top_slab_bit_read,
+            trace_bottom_slab_bit_read: output.timing.trace_bottom_slab_bit_read,
+            trace_top_slab_run_push: output.timing.trace_top_slab_run_push,
+            trace_bottom_slab_run_push: output.timing.trace_bottom_slab_run_push,
+            trace_top_slab_profile: output.timing.trace_top_slab_profile,
+            trace_bottom_slab_profile: output.timing.trace_bottom_slab_profile,
+            trace_top_slab_cell_fill_unaccounted: output
+                .timing
+                .trace_top_slab_cell_fill_unaccounted,
+            trace_bottom_slab_cell_fill_unaccounted: output
+                .timing
+                .trace_bottom_slab_cell_fill_unaccounted,
+            trace_top_slab_scan: output.timing.trace_top_slab_scan,
+            trace_bottom_slab_scan: output.timing.trace_bottom_slab_scan,
             trace_join: output.timing.trace_join,
             trace_workspace_prepare: output.timing.trace_workspace_prepare,
             trace_relabel: output.timing.trace_relabel,
@@ -515,6 +584,11 @@ fn main() -> Result<(), Box<dyn Error>> {
             decode_primary_variants: output.timing.decode_primary_variants,
             decode_primary_core: output.timing.decode_primary_core,
             failed_local_filter_build: output.timing.failed_local_filter_build,
+            failed_local_initial_filter: output.timing.failed_local_initial_filter,
+            failed_local_edge_refine_build: output.timing.failed_local_edge_refine_build,
+            failed_local_split_build: output.timing.failed_local_split_build,
+            failed_local_transform_build: output.timing.failed_local_transform_build,
+            failed_local_refilter: output.timing.failed_local_refilter,
             failed_local_decode: output.timing.failed_local_decode,
             failed_extra_perspective_build: output.timing.failed_extra_perspective_build,
             failed_extra_perspective_decode: output.timing.failed_extra_perspective_decode,
@@ -586,16 +660,49 @@ fn main() -> Result<(), Box<dyn Error>> {
             trace_same_candidate_rows: output.timing.trace_same_candidate_rows,
             trace_same_hit_rows: output.timing.trace_same_hit_rows,
             trace_same_hit_runs: output.timing.trace_same_hit_runs,
+            trace_label_new_count: output.timing.trace_label_new_count,
+            trace_label_union_count: output.timing.trace_label_union_count,
+            trace_label_find_count: output.timing.trace_label_find_count,
+            trace_label_previous_scan_count: output.timing.trace_label_previous_scan_count,
+            trace_label_overlap_count: output.timing.trace_label_overlap_count,
+            trace_label_bound_update_count: output.timing.trace_label_bound_update_count,
             trace_empty_active_band_skip_count: output.timing.trace_empty_active_band_skip_count,
             trace_empty_active_row_skip_count: output.timing.trace_empty_active_row_skip_count,
             trace_label_event_run_count: output.timing.trace_label_event_run_count,
             trace_label_event_union_count: output.timing.trace_label_event_union_count,
+            trace_emit_profile: output.timing.trace_emit_profile,
             trace_roi_scope_requested: output.timing.trace_roi_scope_requested,
             trace_roi_scope_used: output.timing.trace_roi_scope_used,
             trace_roi_scope_full_frame: output.timing.trace_roi_scope_full_frame,
             trace_roi_scope_selected_area_x1000: output.timing.trace_roi_scope_selected_area_x1000,
             trace_roi_scope_union_area_x1000: output.timing.trace_roi_scope_union_area_x1000,
             trace_roi_scope_summed_area_x1000: output.timing.trace_roi_scope_summed_area_x1000,
+            trace_candidate_geom_broad_runs_avoided: output
+                .timing
+                .trace_candidate_geom_broad_runs_avoided,
+            trace_candidate_geom_bounds_runs_scanned: output
+                .timing
+                .trace_candidate_geom_bounds_runs_scanned,
+            trace_candidate_geom_touched_roots: output.timing.trace_candidate_geom_touched_roots,
+            trace_candidate_geom_considered_roots: output
+                .timing
+                .trace_candidate_geom_considered_roots,
+            trace_candidate_geom_candidate_roots: output
+                .timing
+                .trace_candidate_geom_candidate_roots,
+            trace_candidate_geom_input_root_runs: output
+                .timing
+                .trace_candidate_geom_input_root_runs,
+            trace_candidate_geom_reused_root_runs: output
+                .timing
+                .trace_candidate_geom_reused_root_runs,
+            trace_candidate_geom_skipped_root_runs: output
+                .timing
+                .trace_candidate_geom_skipped_root_runs,
+            trace_candidate_geom_fallback_prebuild_skipped: output
+                .timing
+                .trace_candidate_geom_fallback_prebuild_skipped,
+            trace_candidate_geom_ready: output.timing.trace_candidate_geom_ready,
             compact_run_count: output.timing.compact_run_count,
             trace_roi_area_sum: output.timing.trace_roi_area_sum,
             trace_roi_area_union: frame_roi_union_area(output.rois, loaded.width, loaded.height),
@@ -607,6 +714,20 @@ fn main() -> Result<(), Box<dyn Error>> {
             base_extra_decode_quad_count: output.timing.base_extra_decode_quad_count,
             failed_local_source_quad_count: output.timing.failed_local_source_quad_count,
             failed_local_variant_quad_count: output.timing.failed_local_variant_quad_count,
+            failed_local_split_generated_count: output.timing.failed_local_split_generated_count,
+            failed_local_split_pregate_attempt_count: output
+                .timing
+                .failed_local_split_pregate_attempt_count,
+            failed_local_split_pregate_reject_count: output
+                .timing
+                .failed_local_split_pregate_reject_count,
+            failed_local_split_accept_count: output.timing.failed_local_split_accept_count,
+            failed_local_split_kind_attempt_counts: output
+                .timing
+                .failed_local_split_kind_attempt_counts,
+            failed_local_split_kind_accept_counts: output
+                .timing
+                .failed_local_split_kind_accept_counts,
             failed_extra_perspective_quad_count: output.timing.failed_extra_perspective_quad_count,
             failed_fine_source_quad_count: output.timing.failed_fine_source_quad_count,
             failed_fine_variant_quad_count: output.timing.failed_fine_variant_quad_count,
@@ -649,6 +770,16 @@ fn main() -> Result<(), Box<dyn Error>> {
     write_pipeline_frame_stats_csv(&args.output_dir.join("pipeline_frame_stats.csv"), &records)?;
     write_decode_pass_stats_csv(&args.output_dir.join("decode_pass_stats.csv"), &records)?;
     write_work_stats_csv(&args.output_dir.join("work_stats.csv"), &records)?;
+    if !external_prep_records.is_empty() {
+        write_external_cc_prep_csv(
+            &args.output_dir.join("external_cc_prep.csv"),
+            &external_prep_records,
+        )?;
+        write_external_cc_prep_stats_csv(
+            &args.output_dir.join("external_cc_prep_stats.csv"),
+            &external_prep_records,
+        )?;
+    }
     if args.sparse_gate_report || args.sparse_gate_images {
         write_sparse_gate_stats_csv(
             &args.output_dir.join("sparse_gate_stats.csv"),
@@ -840,6 +971,26 @@ struct LoadedExternalMask {
     bytes: Vec<u8>,
 }
 
+#[derive(Clone, Debug)]
+struct ExternalCcPrepProfile {
+    emit_runs: Duration,
+    label_runs: Duration,
+}
+
+#[derive(Clone, Debug)]
+struct ExternalPrepRecord {
+    label: String,
+    mask_path: PathBuf,
+    mask_load: Duration,
+    cc_total: Duration,
+    cc_emit_runs: Duration,
+    cc_label_runs: Duration,
+    total: Duration,
+    runs: usize,
+    labels: usize,
+    mask_pixels: usize,
+}
+
 struct PreparedExternalMask {
     mask: LoadedExternalMask,
     external_cc: aruco::LiveFastedgeExternalCcRuns,
@@ -886,6 +1037,7 @@ struct MaskInjectionStageSheetArgs<'a> {
     input_luma: &'a [u8],
     external_mask: &'a [u8],
     cc_runs: &'a [ComponentRunRecord],
+    component_parent: &'a [usize],
     rois: &'a [eidos::frame::FrameRoi],
     quads: &'a aruco::ArucoQuads,
     detections: &'a aruco::ArucoDetections,
@@ -898,6 +1050,7 @@ struct MaskInjectionStageSheetArgs<'a> {
 struct DetectorStageSheetArgs<'a> {
     input_luma: &'a [u8],
     cc_runs: &'a [ComponentRunRecord],
+    component_parent: &'a [usize],
     rois: &'a [eidos::frame::FrameRoi],
     quads: &'a aruco::ArucoQuads,
     detections: &'a aruco::ArucoDetections,
@@ -1032,6 +1185,8 @@ struct RunRecord {
     mask_prep: Duration,
     mask_cell_stats: Duration,
     mask_grid_build: Duration,
+    mask_regular_grid: Duration,
+    mask_shifted_grid: Duration,
     mask_emit: Duration,
     ccl_roi_select: Duration,
     prepare_trace_rois: Duration,
@@ -1047,6 +1202,33 @@ struct RunRecord {
     trace_publish_row_label: Duration,
     trace_publish_top: Duration,
     trace_publish_bottom: Duration,
+    trace_publish_top_select: Duration,
+    trace_publish_bottom_select: Duration,
+    trace_publish_top_row_emit: Duration,
+    trace_publish_bottom_row_emit: Duration,
+    trace_publish_top_row_label: Duration,
+    trace_publish_bottom_row_label: Duration,
+    trace_slab_clear: Duration,
+    trace_slab_cell_fill: Duration,
+    trace_slab_bit_read: Duration,
+    trace_slab_run_push: Duration,
+    trace_slab_profile: Duration,
+    trace_slab_cell_fill_unaccounted: Duration,
+    trace_slab_scan: Duration,
+    trace_top_slab_clear: Duration,
+    trace_bottom_slab_clear: Duration,
+    trace_top_slab_cell_fill: Duration,
+    trace_bottom_slab_cell_fill: Duration,
+    trace_top_slab_bit_read: Duration,
+    trace_bottom_slab_bit_read: Duration,
+    trace_top_slab_run_push: Duration,
+    trace_bottom_slab_run_push: Duration,
+    trace_top_slab_profile: Duration,
+    trace_bottom_slab_profile: Duration,
+    trace_top_slab_cell_fill_unaccounted: Duration,
+    trace_bottom_slab_cell_fill_unaccounted: Duration,
+    trace_top_slab_scan: Duration,
+    trace_bottom_slab_scan: Duration,
     trace_join: Duration,
     trace_workspace_prepare: Duration,
     trace_relabel: Duration,
@@ -1066,6 +1248,11 @@ struct RunRecord {
     decode_primary_variants: Duration,
     decode_primary_core: Duration,
     failed_local_filter_build: Duration,
+    failed_local_initial_filter: Duration,
+    failed_local_edge_refine_build: Duration,
+    failed_local_split_build: Duration,
+    failed_local_transform_build: Duration,
+    failed_local_refilter: Duration,
     failed_local_decode: Duration,
     failed_extra_perspective_build: Duration,
     failed_extra_perspective_decode: Duration,
@@ -1129,16 +1316,33 @@ struct RunRecord {
     trace_same_candidate_rows: usize,
     trace_same_hit_rows: usize,
     trace_same_hit_runs: usize,
+    trace_label_new_count: usize,
+    trace_label_union_count: usize,
+    trace_label_find_count: usize,
+    trace_label_previous_scan_count: usize,
+    trace_label_overlap_count: usize,
+    trace_label_bound_update_count: usize,
     trace_empty_active_band_skip_count: usize,
     trace_empty_active_row_skip_count: usize,
     trace_label_event_run_count: usize,
     trace_label_event_union_count: usize,
+    trace_emit_profile: eidos::mask::ThresholdActiveCellBandRunEmitProfile,
     trace_roi_scope_requested: usize,
     trace_roi_scope_used: usize,
     trace_roi_scope_full_frame: usize,
     trace_roi_scope_selected_area_x1000: usize,
     trace_roi_scope_union_area_x1000: usize,
     trace_roi_scope_summed_area_x1000: usize,
+    trace_candidate_geom_broad_runs_avoided: usize,
+    trace_candidate_geom_bounds_runs_scanned: usize,
+    trace_candidate_geom_touched_roots: usize,
+    trace_candidate_geom_considered_roots: usize,
+    trace_candidate_geom_candidate_roots: usize,
+    trace_candidate_geom_input_root_runs: usize,
+    trace_candidate_geom_reused_root_runs: usize,
+    trace_candidate_geom_skipped_root_runs: usize,
+    trace_candidate_geom_fallback_prebuild_skipped: usize,
+    trace_candidate_geom_ready: usize,
     compact_run_count: usize,
     trace_roi_area_sum: usize,
     trace_roi_area_union: usize,
@@ -1150,6 +1354,12 @@ struct RunRecord {
     base_extra_decode_quad_count: usize,
     failed_local_source_quad_count: usize,
     failed_local_variant_quad_count: usize,
+    failed_local_split_generated_count: usize,
+    failed_local_split_pregate_attempt_count: usize,
+    failed_local_split_pregate_reject_count: usize,
+    failed_local_split_accept_count: usize,
+    failed_local_split_kind_attempt_counts: [usize; 6],
+    failed_local_split_kind_accept_counts: [usize; 6],
     failed_extra_perspective_quad_count: usize,
     failed_fine_source_quad_count: usize,
     failed_fine_variant_quad_count: usize,
@@ -1178,12 +1388,34 @@ impl RunRecord {
         self.roi_quads.saturating_sub(self.roi_accounted_children())
     }
 
+    fn mask_prep_unaccounted(&self) -> Duration {
+        self.mask_prep.saturating_sub(
+            self.mask_cell_stats + self.mask_regular_grid + self.mask_shifted_grid + self.mask_emit,
+        )
+    }
+
     fn trace_publish_unaccounted(&self) -> Duration {
         let parallel_children = self.trace_publish_top.max(self.trace_publish_bottom);
         let sequential_children =
             self.trace_publish_select + self.trace_publish_row_emit + self.trace_publish_row_label;
         self.trace_publish
             .saturating_sub(parallel_children.max(sequential_children))
+    }
+
+    fn trace_publish_top_unaccounted(&self) -> Duration {
+        self.trace_publish_top.saturating_sub(
+            self.trace_publish_top_select
+                + self.trace_publish_top_row_emit
+                + self.trace_publish_top_row_label,
+        )
+    }
+
+    fn trace_publish_bottom_unaccounted(&self) -> Duration {
+        self.trace_publish_bottom.saturating_sub(
+            self.trace_publish_bottom_select
+                + self.trace_publish_bottom_row_emit
+                + self.trace_publish_bottom_row_label,
+        )
     }
 
     fn decode_accounted_children(&self) -> Duration {
@@ -3027,11 +3259,18 @@ fn find_external_mask_path(mask_dir: &Path, label: &str) -> Option<PathBuf> {
     None
 }
 
+fn external_cc_prep_profile_enabled() -> bool {
+    std::env::var_os("EIDOS_EXTERNAL_CC_PREP_PROFILE").is_some_and(|value| {
+        let value = value.to_string_lossy();
+        value == "1" || value.eq_ignore_ascii_case("true") || value.eq_ignore_ascii_case("yes")
+    })
+}
+
 fn external_cc_runs_from_mask(
     mask: &[u8],
     width: usize,
     height: usize,
-) -> Result<aruco::LiveFastedgeExternalCcRuns, Box<dyn Error>> {
+) -> Result<(aruco::LiveFastedgeExternalCcRuns, ExternalCcPrepProfile), Box<dyn Error>> {
     if mask.len() != width.saturating_mul(height) {
         return Err("external mask byte count must match image dimensions".into());
     }
@@ -3044,10 +3283,21 @@ fn external_cc_runs_from_mask(
         row_offsets: Vec::with_capacity(height.saturating_add(1)),
         mask_pixels: 0,
     };
+    let emit_start = Instant::now();
     emit_external_mask_runs(mask, width, height, &mut mask_runs);
+    let emit_runs = emit_start.elapsed();
 
     let mut scratch = ExternalLabelScratch::new(width);
-    label_external_mask_runs(&mask_runs, &mut scratch)
+    let label_start = Instant::now();
+    let external = label_external_mask_runs(&mask_runs, &mut scratch)?;
+    let label_runs = label_start.elapsed();
+    Ok((
+        external,
+        ExternalCcPrepProfile {
+            emit_runs,
+            label_runs,
+        },
+    ))
 }
 
 fn emit_external_mask_runs(mask: &[u8], width: usize, height: usize, dst: &mut MaskRuns) {
@@ -3554,13 +3804,19 @@ fn write_mask_injection_stage_sheet(
 ) -> Result<(), Box<dyn Error>> {
     let mut input = luma_bytes_to_rgb_image(args.input_luma, args.width, args.height)?;
     let mut mask = external_mask_to_rgb_image(args.external_mask, args.width, args.height)?;
-    let mut cc_roi = cc_runs_to_rgb_image(args.cc_runs, args.width, args.height);
+    let mut cc = cc_runs_to_rgb_image(
+        args.cc_runs,
+        Some(args.component_parent),
+        args.width,
+        args.height,
+    );
+    let mut roi = cc.clone();
     let mut quads = luma_bytes_to_rgb_image(args.input_luma, args.width, args.height)?;
     let mut detections = luma_bytes_to_rgb_image(args.input_luma, args.width, args.height)?;
 
     darken_image(&mut quads, 2);
     darken_image(&mut detections, 2);
-    draw_rois_on_image(&mut cc_roi, args.rois, Rgb([0, 220, 120]));
+    draw_rois_on_image(&mut roi, args.rois, Rgb([0, 220, 120]));
     draw_quads_on_image(&mut quads, args.quads, Rgb([255, 220, 0]));
     draw_detections_on_image(&mut detections, args.detections);
 
@@ -3587,10 +3843,18 @@ fn write_mask_injection_stage_sheet(
         1,
     );
     draw_text(
-        &mut cc_roi,
+        &mut cc,
         6,
         6,
-        &format!("runs={} roi={}", args.cc_runs.len(), args.rois.len()),
+        &format!("runs={}", args.cc_runs.len()),
+        Rgb([255, 255, 255]),
+        1,
+    );
+    draw_text(
+        &mut roi,
+        6,
+        6,
+        &format!("roi={}", args.rois.len()),
         Rgb([255, 255, 255]),
         1,
     );
@@ -3619,7 +3883,8 @@ fn write_mask_injection_stage_sheet(
     let columns = [
         add_label_bar(input, "input"),
         add_label_bar(mask, &format!("mask {mask_name}")),
-        add_label_bar(cc_roi, "CC/runs/ROI"),
+        add_label_bar(cc, "cc"),
+        add_label_bar(roi, "roi"),
         add_label_bar(quads, "quads"),
         add_label_bar(detections, "detections"),
     ];
@@ -3631,7 +3896,13 @@ fn build_detector_stage_sheet_row(
 ) -> Result<RgbImage, Box<dyn Error>> {
     let mut input = luma_bytes_to_rgb_image(args.input_luma, args.width, args.height)?;
     let mut mask = cc_runs_to_binary_rgb_image(args.cc_runs, args.width, args.height);
-    let mut roi = cc_runs_to_rgb_image(args.cc_runs, args.width, args.height);
+    let mut cc = cc_runs_to_rgb_image(
+        args.cc_runs,
+        Some(args.component_parent),
+        args.width,
+        args.height,
+    );
+    let mut roi = cc.clone();
     let mut quads = luma_bytes_to_rgb_image(args.input_luma, args.width, args.height)?;
     let mut detections = luma_bytes_to_rgb_image(args.input_luma, args.width, args.height)?;
 
@@ -3663,6 +3934,14 @@ fn build_detector_stage_sheet_row(
         1,
     );
     draw_text(
+        &mut cc,
+        6,
+        6,
+        &format!("runs={}", args.cc_runs.len()),
+        Rgb([255, 255, 255]),
+        1,
+    );
+    draw_text(
         &mut roi,
         6,
         6,
@@ -3690,6 +3969,7 @@ fn build_detector_stage_sheet_row(
     let columns = [
         add_label_bar(input, "input"),
         add_label_bar(mask, "mask"),
+        add_label_bar(cc, "cc"),
         add_label_bar(roi, "roi"),
         add_label_bar(quads, "quads"),
         add_label_bar(detections, "detections"),
@@ -3904,6 +4184,7 @@ fn external_mask_to_rgb_image(
 
 fn cc_runs_to_rgb_image(
     runs: &[eidos::mask::ComponentRunRecord],
+    parent: Option<&[usize]>,
     width: usize,
     height: usize,
 ) -> RgbImage {
@@ -3913,7 +4194,13 @@ fn cc_runs_to_rgb_image(
         if y >= height {
             continue;
         }
-        let color = component_color(run.label);
+        let label = parent
+            .and_then(|parent| {
+                let label = run.label as usize;
+                (label < parent.len()).then(|| component_root(parent, label) as u32)
+            })
+            .unwrap_or(run.label);
+        let color = component_color(label);
         let x0 = (run.x0 as usize).min(width);
         let x1 = (run.x1 as usize).min(width);
         for x in x0..x1 {
@@ -4526,7 +4813,7 @@ fn write_roi_features(
 fn write_component_features(
     writer: &mut csv::Writer<File>,
     label: &str,
-    components: aruco::LiveFastedgeComponents<'_>,
+    components: &aruco::LiveFastedgeComponents<'_>,
     runs: &[eidos::mask::ComponentRunRecord],
     detections: &aruco::ArucoDetections,
     frame_width: i32,
@@ -4947,7 +5234,10 @@ fn write_summary_csv(path: &Path, records: &[RunRecord]) -> Result<(), Box<dyn E
         "mask_prep_us",
         "mask_cell_stats_us",
         "mask_grid_build_us",
+        "mask_regular_grid_us",
+        "mask_shifted_grid_us",
         "mask_emit_us",
+        "mask_prep_unaccounted_us",
         "ccl_roi_select_us",
         "prepare_trace_rois_us",
         "emit_trace_cc_runs_us",
@@ -4962,6 +5252,35 @@ fn write_summary_csv(path: &Path, records: &[RunRecord]) -> Result<(), Box<dyn E
         "trace_publish_row_label_us",
         "trace_publish_top_us",
         "trace_publish_bottom_us",
+        "trace_publish_top_select_us",
+        "trace_publish_bottom_select_us",
+        "trace_publish_top_row_emit_us",
+        "trace_publish_bottom_row_emit_us",
+        "trace_publish_top_row_label_us",
+        "trace_publish_bottom_row_label_us",
+        "trace_slab_clear_us",
+        "trace_slab_cell_fill_us",
+        "trace_slab_bit_read_us",
+        "trace_slab_run_push_us",
+        "trace_slab_profile_us",
+        "trace_slab_cell_fill_unaccounted_us",
+        "trace_slab_scan_us",
+        "trace_top_slab_clear_us",
+        "trace_bottom_slab_clear_us",
+        "trace_top_slab_cell_fill_us",
+        "trace_bottom_slab_cell_fill_us",
+        "trace_top_slab_bit_read_us",
+        "trace_bottom_slab_bit_read_us",
+        "trace_top_slab_run_push_us",
+        "trace_bottom_slab_run_push_us",
+        "trace_top_slab_profile_us",
+        "trace_bottom_slab_profile_us",
+        "trace_top_slab_cell_fill_unaccounted_us",
+        "trace_bottom_slab_cell_fill_unaccounted_us",
+        "trace_top_slab_scan_us",
+        "trace_bottom_slab_scan_us",
+        "trace_publish_top_unaccounted_us",
+        "trace_publish_bottom_unaccounted_us",
         "trace_publish_unaccounted_us",
         "trace_join_us",
         "trace_workspace_prepare_us",
@@ -4984,6 +5303,11 @@ fn write_summary_csv(path: &Path, records: &[RunRecord]) -> Result<(), Box<dyn E
         "decode_primary_variants_us",
         "decode_primary_core_us",
         "failed_local_filter_build_us",
+        "failed_local_initial_filter_us",
+        "failed_local_edge_refine_build_us",
+        "failed_local_split_build_us",
+        "failed_local_transform_build_us",
+        "failed_local_refilter_us",
         "failed_local_decode_us",
         "failed_extra_perspective_build_us",
         "failed_extra_perspective_decode_us",
@@ -5050,16 +5374,96 @@ fn write_summary_csv(path: &Path, records: &[RunRecord]) -> Result<(), Box<dyn E
         "trace_same_candidate_rows",
         "trace_same_hit_rows",
         "trace_same_hit_runs",
+        "trace_label_new_count",
+        "trace_label_union_count",
+        "trace_label_find_count",
+        "trace_label_previous_scan_count",
+        "trace_label_overlap_count",
+        "trace_label_bound_update_count",
         "trace_empty_active_band_skip_count",
         "trace_empty_active_row_skip_count",
         "trace_label_event_run_count",
         "trace_label_event_union_count",
+        "trace_emit_band_rows",
+        "trace_emit_active_cells",
+        "trace_emit_full_cells",
+        "trace_emit_partial_cells",
+        "trace_emit_max_active_cells",
+        "trace_emit_dispatch_full",
+        "trace_emit_dispatch_quad3",
+        "trace_emit_dispatch_quad4",
+        "trace_emit_dispatch_oct",
+        "trace_emit_dispatch_pair_same",
+        "trace_emit_dispatch_pair_any",
+        "trace_emit_dispatch_single_partial",
+        "trace_emit_dispatch_cached_mask",
+        "trace_emit_planned_bands",
+        "trace_emit_planned_active_cells",
+        "trace_emit_planned_row_runs",
+        "trace_emit_slab_vec_bands",
+        "trace_emit_slab_vec_active_cells",
+        "trace_emit_slab_vec_row_runs",
+        "trace_emit_slab_vec_row_capacity_hint_total",
+        "trace_emit_slab_vec_row_capacity_hint_max",
+        "trace_emit_slab_vec_row_reserve_rows",
+        "trace_emit_slab_vec_row_reserve_extra",
+        "trace_emit_slab_vec_row_capacity_growth_rows",
+        "trace_emit_slab_vec_row_capacity_growth_extra",
+        "trace_emit_slab_bitset_bands",
+        "trace_emit_slab_bitset_active_cells",
+        "trace_emit_slab_bitset_row_runs",
+        "trace_emit_band_bucket_0_32_bands",
+        "trace_emit_band_bucket_0_32_active_cells",
+        "trace_emit_band_bucket_0_32_row_runs",
+        "trace_emit_band_bucket_33_64_bands",
+        "trace_emit_band_bucket_33_64_active_cells",
+        "trace_emit_band_bucket_33_64_row_runs",
+        "trace_emit_band_bucket_65_96_bands",
+        "trace_emit_band_bucket_65_96_active_cells",
+        "trace_emit_band_bucket_65_96_row_runs",
+        "trace_emit_band_bucket_97_128_bands",
+        "trace_emit_band_bucket_97_128_active_cells",
+        "trace_emit_band_bucket_97_128_row_runs",
+        "trace_emit_band_bucket_129_plus_bands",
+        "trace_emit_band_bucket_129_plus_active_cells",
+        "trace_emit_band_bucket_129_plus_row_runs",
+        "trace_emit_group_probe_attempts",
+        "trace_emit_group_probe_successes",
+        "trace_emit_single_bitmask16_rows",
+        "trace_emit_single_bitmask8_rows",
+        "trace_emit_single_marker_rows",
+        "trace_emit_single_marker_runs",
+        "trace_emit_single_marker_pixels",
+        "trace_emit_grouped_mask_rows",
+        "trace_emit_grouped_zero_masks",
+        "trace_emit_grouped_full_masks",
+        "trace_emit_grouped_mixed_masks",
+        "trace_emit_single16_zero_masks",
+        "trace_emit_single16_full_masks",
+        "trace_emit_single16_mixed_masks",
+        "trace_emit_raw_zero_masks",
+        "trace_emit_raw_full_masks",
+        "trace_emit_raw_mixed_masks",
+        "trace_emit_popcnt_le4_masks",
+        "trace_emit_row_runs",
+        "trace_emit_max_row_runs",
+        "trace_emit_rows_over_32_runs",
         "trace_roi_scope_requested",
         "trace_roi_scope_used",
         "trace_roi_scope_full_frame",
         "trace_roi_scope_selected_area_x1000",
         "trace_roi_scope_union_area_x1000",
         "trace_roi_scope_summed_area_x1000",
+        "trace_candidate_geom_broad_runs_avoided",
+        "trace_candidate_geom_bounds_runs_scanned",
+        "trace_candidate_geom_touched_roots",
+        "trace_candidate_geom_considered_roots",
+        "trace_candidate_geom_candidate_roots",
+        "trace_candidate_geom_input_root_runs",
+        "trace_candidate_geom_reused_root_runs",
+        "trace_candidate_geom_skipped_root_runs",
+        "trace_candidate_geom_fallback_prebuild_skipped",
+        "trace_candidate_geom_ready",
         "compact_run_count",
         "trace_roi_area_sum",
         "trace_roi_area_avg",
@@ -5076,6 +5480,22 @@ fn write_summary_csv(path: &Path, records: &[RunRecord]) -> Result<(), Box<dyn E
         "base_extra_decode_quad_count",
         "failed_local_source_quad_count",
         "failed_local_variant_quad_count",
+        "failed_local_split_generated_count",
+        "failed_local_split_pregate_attempt_count",
+        "failed_local_split_pregate_reject_count",
+        "failed_local_split_accept_count",
+        "failed_local_split_parallelogram_attempt_count",
+        "failed_local_split_parallelogram_accept_count",
+        "failed_local_split_side_attempt_count",
+        "failed_local_split_side_accept_count",
+        "failed_local_split_base_attempt_count",
+        "failed_local_split_base_accept_count",
+        "failed_local_split_base_translate_attempt_count",
+        "failed_local_split_base_translate_accept_count",
+        "failed_local_split_scaled_attempt_count",
+        "failed_local_split_scaled_accept_count",
+        "failed_local_split_scaled_translate_attempt_count",
+        "failed_local_split_scaled_translate_accept_count",
         "failed_extra_perspective_quad_count",
         "failed_fine_source_quad_count",
         "failed_fine_variant_quad_count",
@@ -5104,7 +5524,10 @@ fn write_summary_csv(path: &Path, records: &[RunRecord]) -> Result<(), Box<dyn E
             us(record.mask_prep),
             us(record.mask_cell_stats),
             us(record.mask_grid_build),
+            us(record.mask_regular_grid),
+            us(record.mask_shifted_grid),
             us(record.mask_emit),
+            us(record.mask_prep_unaccounted()),
             us(record.ccl_roi_select),
             us(record.prepare_trace_rois),
             us(record.emit_trace_cc_runs),
@@ -5119,6 +5542,35 @@ fn write_summary_csv(path: &Path, records: &[RunRecord]) -> Result<(), Box<dyn E
             us(record.trace_publish_row_label),
             us(record.trace_publish_top),
             us(record.trace_publish_bottom),
+            us(record.trace_publish_top_select),
+            us(record.trace_publish_bottom_select),
+            us(record.trace_publish_top_row_emit),
+            us(record.trace_publish_bottom_row_emit),
+            us(record.trace_publish_top_row_label),
+            us(record.trace_publish_bottom_row_label),
+            us(record.trace_slab_clear),
+            us(record.trace_slab_cell_fill),
+            us(record.trace_slab_bit_read),
+            us(record.trace_slab_run_push),
+            us(record.trace_slab_profile),
+            us(record.trace_slab_cell_fill_unaccounted),
+            us(record.trace_slab_scan),
+            us(record.trace_top_slab_clear),
+            us(record.trace_bottom_slab_clear),
+            us(record.trace_top_slab_cell_fill),
+            us(record.trace_bottom_slab_cell_fill),
+            us(record.trace_top_slab_bit_read),
+            us(record.trace_bottom_slab_bit_read),
+            us(record.trace_top_slab_run_push),
+            us(record.trace_bottom_slab_run_push),
+            us(record.trace_top_slab_profile),
+            us(record.trace_bottom_slab_profile),
+            us(record.trace_top_slab_cell_fill_unaccounted),
+            us(record.trace_bottom_slab_cell_fill_unaccounted),
+            us(record.trace_top_slab_scan),
+            us(record.trace_bottom_slab_scan),
+            us(record.trace_publish_top_unaccounted()),
+            us(record.trace_publish_bottom_unaccounted()),
             us(record.trace_publish_unaccounted()),
             us(record.trace_join),
             us(record.trace_workspace_prepare),
@@ -5141,6 +5593,11 @@ fn write_summary_csv(path: &Path, records: &[RunRecord]) -> Result<(), Box<dyn E
             us(record.decode_primary_variants),
             us(record.decode_primary_core),
             us(record.failed_local_filter_build),
+            us(record.failed_local_initial_filter),
+            us(record.failed_local_edge_refine_build),
+            us(record.failed_local_split_build),
+            us(record.failed_local_transform_build),
+            us(record.failed_local_refilter),
             us(record.failed_local_decode),
             us(record.failed_extra_perspective_build),
             us(record.failed_extra_perspective_decode),
@@ -5207,16 +5664,164 @@ fn write_summary_csv(path: &Path, records: &[RunRecord]) -> Result<(), Box<dyn E
             record.trace_same_candidate_rows.to_string(),
             record.trace_same_hit_rows.to_string(),
             record.trace_same_hit_runs.to_string(),
+            record.trace_label_new_count.to_string(),
+            record.trace_label_union_count.to_string(),
+            record.trace_label_find_count.to_string(),
+            record.trace_label_previous_scan_count.to_string(),
+            record.trace_label_overlap_count.to_string(),
+            record.trace_label_bound_update_count.to_string(),
             record.trace_empty_active_band_skip_count.to_string(),
             record.trace_empty_active_row_skip_count.to_string(),
             record.trace_label_event_run_count.to_string(),
             record.trace_label_event_union_count.to_string(),
+            record.trace_emit_profile.band_rows.to_string(),
+            record.trace_emit_profile.active_cells.to_string(),
+            record.trace_emit_profile.full_cells.to_string(),
+            record.trace_emit_profile.partial_cells.to_string(),
+            record.trace_emit_profile.max_active_cells.to_string(),
+            record.trace_emit_profile.dispatch_full.to_string(),
+            record.trace_emit_profile.dispatch_quad3.to_string(),
+            record.trace_emit_profile.dispatch_quad4.to_string(),
+            record.trace_emit_profile.dispatch_oct.to_string(),
+            record.trace_emit_profile.dispatch_pair_same.to_string(),
+            record.trace_emit_profile.dispatch_pair_any.to_string(),
+            record
+                .trace_emit_profile
+                .dispatch_single_partial
+                .to_string(),
+            record.trace_emit_profile.dispatch_cached_mask.to_string(),
+            record.trace_emit_profile.planned_bands.to_string(),
+            record.trace_emit_profile.planned_active_cells.to_string(),
+            record.trace_emit_profile.planned_row_runs.to_string(),
+            record.trace_emit_profile.slab_vec_bands.to_string(),
+            record.trace_emit_profile.slab_vec_active_cells.to_string(),
+            record.trace_emit_profile.slab_vec_row_runs.to_string(),
+            record
+                .trace_emit_profile
+                .slab_vec_row_capacity_hint_total
+                .to_string(),
+            record
+                .trace_emit_profile
+                .slab_vec_row_capacity_hint_max
+                .to_string(),
+            record
+                .trace_emit_profile
+                .slab_vec_row_reserve_rows
+                .to_string(),
+            record
+                .trace_emit_profile
+                .slab_vec_row_reserve_extra
+                .to_string(),
+            record
+                .trace_emit_profile
+                .slab_vec_row_capacity_growth_rows
+                .to_string(),
+            record
+                .trace_emit_profile
+                .slab_vec_row_capacity_growth_extra
+                .to_string(),
+            record.trace_emit_profile.slab_bitset_bands.to_string(),
+            record
+                .trace_emit_profile
+                .slab_bitset_active_cells
+                .to_string(),
+            record.trace_emit_profile.slab_bitset_row_runs.to_string(),
+            record.trace_emit_profile.band_bucket_0_32_bands.to_string(),
+            record
+                .trace_emit_profile
+                .band_bucket_0_32_active_cells
+                .to_string(),
+            record
+                .trace_emit_profile
+                .band_bucket_0_32_row_runs
+                .to_string(),
+            record
+                .trace_emit_profile
+                .band_bucket_33_64_bands
+                .to_string(),
+            record
+                .trace_emit_profile
+                .band_bucket_33_64_active_cells
+                .to_string(),
+            record
+                .trace_emit_profile
+                .band_bucket_33_64_row_runs
+                .to_string(),
+            record
+                .trace_emit_profile
+                .band_bucket_65_96_bands
+                .to_string(),
+            record
+                .trace_emit_profile
+                .band_bucket_65_96_active_cells
+                .to_string(),
+            record
+                .trace_emit_profile
+                .band_bucket_65_96_row_runs
+                .to_string(),
+            record
+                .trace_emit_profile
+                .band_bucket_97_128_bands
+                .to_string(),
+            record
+                .trace_emit_profile
+                .band_bucket_97_128_active_cells
+                .to_string(),
+            record
+                .trace_emit_profile
+                .band_bucket_97_128_row_runs
+                .to_string(),
+            record
+                .trace_emit_profile
+                .band_bucket_129_plus_bands
+                .to_string(),
+            record
+                .trace_emit_profile
+                .band_bucket_129_plus_active_cells
+                .to_string(),
+            record
+                .trace_emit_profile
+                .band_bucket_129_plus_row_runs
+                .to_string(),
+            record.trace_emit_profile.group_probe_attempts.to_string(),
+            record.trace_emit_profile.group_probe_successes.to_string(),
+            record.trace_emit_profile.single_bitmask16_rows.to_string(),
+            record.trace_emit_profile.single_bitmask8_rows.to_string(),
+            record.trace_emit_profile.single_marker_rows.to_string(),
+            record.trace_emit_profile.single_marker_runs.to_string(),
+            record.trace_emit_profile.single_marker_pixels.to_string(),
+            record.trace_emit_profile.grouped_mask_rows.to_string(),
+            record.trace_emit_profile.grouped_zero_masks.to_string(),
+            record.trace_emit_profile.grouped_full_masks.to_string(),
+            record.trace_emit_profile.grouped_mixed_masks.to_string(),
+            record.trace_emit_profile.single16_zero_masks.to_string(),
+            record.trace_emit_profile.single16_full_masks.to_string(),
+            record.trace_emit_profile.single16_mixed_masks.to_string(),
+            record.trace_emit_profile.raw_zero_masks.to_string(),
+            record.trace_emit_profile.raw_full_masks.to_string(),
+            record.trace_emit_profile.raw_mixed_masks.to_string(),
+            record.trace_emit_profile.popcnt_le4_masks.to_string(),
+            record.trace_emit_profile.row_runs.to_string(),
+            record.trace_emit_profile.max_row_runs.to_string(),
+            record.trace_emit_profile.rows_over_32_runs.to_string(),
             record.trace_roi_scope_requested.to_string(),
             record.trace_roi_scope_used.to_string(),
             record.trace_roi_scope_full_frame.to_string(),
             record.trace_roi_scope_selected_area_x1000.to_string(),
             record.trace_roi_scope_union_area_x1000.to_string(),
             record.trace_roi_scope_summed_area_x1000.to_string(),
+            record.trace_candidate_geom_broad_runs_avoided.to_string(),
+            record.trace_candidate_geom_bounds_runs_scanned.to_string(),
+            record.trace_candidate_geom_touched_roots.to_string(),
+            record.trace_candidate_geom_considered_roots.to_string(),
+            record.trace_candidate_geom_candidate_roots.to_string(),
+            record.trace_candidate_geom_input_root_runs.to_string(),
+            record.trace_candidate_geom_reused_root_runs.to_string(),
+            record.trace_candidate_geom_skipped_root_runs.to_string(),
+            record
+                .trace_candidate_geom_fallback_prebuild_skipped
+                .to_string(),
+            record.trace_candidate_geom_ready.to_string(),
             record.compact_run_count.to_string(),
             record.trace_roi_area_sum.to_string(),
             record.trace_roi_area_avg().to_string(),
@@ -5233,6 +5838,22 @@ fn write_summary_csv(path: &Path, records: &[RunRecord]) -> Result<(), Box<dyn E
             record.base_extra_decode_quad_count.to_string(),
             record.failed_local_source_quad_count.to_string(),
             record.failed_local_variant_quad_count.to_string(),
+            record.failed_local_split_generated_count.to_string(),
+            record.failed_local_split_pregate_attempt_count.to_string(),
+            record.failed_local_split_pregate_reject_count.to_string(),
+            record.failed_local_split_accept_count.to_string(),
+            record.failed_local_split_kind_attempt_counts[0].to_string(),
+            record.failed_local_split_kind_accept_counts[0].to_string(),
+            record.failed_local_split_kind_attempt_counts[1].to_string(),
+            record.failed_local_split_kind_accept_counts[1].to_string(),
+            record.failed_local_split_kind_attempt_counts[2].to_string(),
+            record.failed_local_split_kind_accept_counts[2].to_string(),
+            record.failed_local_split_kind_attempt_counts[3].to_string(),
+            record.failed_local_split_kind_accept_counts[3].to_string(),
+            record.failed_local_split_kind_attempt_counts[4].to_string(),
+            record.failed_local_split_kind_accept_counts[4].to_string(),
+            record.failed_local_split_kind_attempt_counts[5].to_string(),
+            record.failed_local_split_kind_accept_counts[5].to_string(),
             record.failed_extra_perspective_quad_count.to_string(),
             record.failed_fine_source_quad_count.to_string(),
             record.failed_fine_variant_quad_count.to_string(),
@@ -5292,8 +5913,23 @@ fn write_timing_stats_csv(path: &Path, records: &[RunRecord]) -> Result<(), Box<
     )?;
     write_stage_stats(
         &mut writer,
+        "mask_regular_grid",
+        records.iter().map(|record| record.mask_regular_grid),
+    )?;
+    write_stage_stats(
+        &mut writer,
+        "mask_shifted_grid",
+        records.iter().map(|record| record.mask_shifted_grid),
+    )?;
+    write_stage_stats(
+        &mut writer,
         "mask_emit",
         records.iter().map(|record| record.mask_emit),
+    )?;
+    write_stage_stats(
+        &mut writer,
+        "mask_prep_unaccounted",
+        records.iter().map(|record| record.mask_prep_unaccounted()),
     )?;
     write_stage_stats(
         &mut writer,
@@ -5366,6 +6002,179 @@ fn write_timing_stats_csv(path: &Path, records: &[RunRecord]) -> Result<(), Box<
         &mut writer,
         "trace_publish_bottom",
         records.iter().map(|record| record.trace_publish_bottom),
+    )?;
+    write_stage_stats(
+        &mut writer,
+        "trace_publish_top_select",
+        records.iter().map(|record| record.trace_publish_top_select),
+    )?;
+    write_stage_stats(
+        &mut writer,
+        "trace_publish_bottom_select",
+        records
+            .iter()
+            .map(|record| record.trace_publish_bottom_select),
+    )?;
+    write_stage_stats(
+        &mut writer,
+        "trace_publish_top_row_emit",
+        records
+            .iter()
+            .map(|record| record.trace_publish_top_row_emit),
+    )?;
+    write_stage_stats(
+        &mut writer,
+        "trace_publish_bottom_row_emit",
+        records
+            .iter()
+            .map(|record| record.trace_publish_bottom_row_emit),
+    )?;
+    write_stage_stats(
+        &mut writer,
+        "trace_publish_top_row_label",
+        records
+            .iter()
+            .map(|record| record.trace_publish_top_row_label),
+    )?;
+    write_stage_stats(
+        &mut writer,
+        "trace_publish_bottom_row_label",
+        records
+            .iter()
+            .map(|record| record.trace_publish_bottom_row_label),
+    )?;
+    write_stage_stats(
+        &mut writer,
+        "trace_slab_clear",
+        records.iter().map(|record| record.trace_slab_clear),
+    )?;
+    write_stage_stats(
+        &mut writer,
+        "trace_slab_cell_fill",
+        records.iter().map(|record| record.trace_slab_cell_fill),
+    )?;
+    write_stage_stats(
+        &mut writer,
+        "trace_slab_bit_read",
+        records.iter().map(|record| record.trace_slab_bit_read),
+    )?;
+    write_stage_stats(
+        &mut writer,
+        "trace_slab_run_push",
+        records.iter().map(|record| record.trace_slab_run_push),
+    )?;
+    write_stage_stats(
+        &mut writer,
+        "trace_slab_profile",
+        records.iter().map(|record| record.trace_slab_profile),
+    )?;
+    write_stage_stats(
+        &mut writer,
+        "trace_slab_cell_fill_unaccounted",
+        records
+            .iter()
+            .map(|record| record.trace_slab_cell_fill_unaccounted),
+    )?;
+    write_stage_stats(
+        &mut writer,
+        "trace_slab_scan",
+        records.iter().map(|record| record.trace_slab_scan),
+    )?;
+    write_stage_stats(
+        &mut writer,
+        "trace_top_slab_clear",
+        records.iter().map(|record| record.trace_top_slab_clear),
+    )?;
+    write_stage_stats(
+        &mut writer,
+        "trace_bottom_slab_clear",
+        records.iter().map(|record| record.trace_bottom_slab_clear),
+    )?;
+    write_stage_stats(
+        &mut writer,
+        "trace_top_slab_cell_fill",
+        records.iter().map(|record| record.trace_top_slab_cell_fill),
+    )?;
+    write_stage_stats(
+        &mut writer,
+        "trace_bottom_slab_cell_fill",
+        records
+            .iter()
+            .map(|record| record.trace_bottom_slab_cell_fill),
+    )?;
+    write_stage_stats(
+        &mut writer,
+        "trace_top_slab_bit_read",
+        records.iter().map(|record| record.trace_top_slab_bit_read),
+    )?;
+    write_stage_stats(
+        &mut writer,
+        "trace_bottom_slab_bit_read",
+        records
+            .iter()
+            .map(|record| record.trace_bottom_slab_bit_read),
+    )?;
+    write_stage_stats(
+        &mut writer,
+        "trace_top_slab_run_push",
+        records.iter().map(|record| record.trace_top_slab_run_push),
+    )?;
+    write_stage_stats(
+        &mut writer,
+        "trace_bottom_slab_run_push",
+        records
+            .iter()
+            .map(|record| record.trace_bottom_slab_run_push),
+    )?;
+    write_stage_stats(
+        &mut writer,
+        "trace_top_slab_profile",
+        records.iter().map(|record| record.trace_top_slab_profile),
+    )?;
+    write_stage_stats(
+        &mut writer,
+        "trace_bottom_slab_profile",
+        records
+            .iter()
+            .map(|record| record.trace_bottom_slab_profile),
+    )?;
+    write_stage_stats(
+        &mut writer,
+        "trace_top_slab_cell_fill_unaccounted",
+        records
+            .iter()
+            .map(|record| record.trace_top_slab_cell_fill_unaccounted),
+    )?;
+    write_stage_stats(
+        &mut writer,
+        "trace_bottom_slab_cell_fill_unaccounted",
+        records
+            .iter()
+            .map(|record| record.trace_bottom_slab_cell_fill_unaccounted),
+    )?;
+    write_stage_stats(
+        &mut writer,
+        "trace_top_slab_scan",
+        records.iter().map(|record| record.trace_top_slab_scan),
+    )?;
+    write_stage_stats(
+        &mut writer,
+        "trace_bottom_slab_scan",
+        records.iter().map(|record| record.trace_bottom_slab_scan),
+    )?;
+    write_stage_stats(
+        &mut writer,
+        "trace_publish_top_unaccounted",
+        records
+            .iter()
+            .map(|record| record.trace_publish_top_unaccounted()),
+    )?;
+    write_stage_stats(
+        &mut writer,
+        "trace_publish_bottom_unaccounted",
+        records
+            .iter()
+            .map(|record| record.trace_publish_bottom_unaccounted()),
     )?;
     write_stage_stats(
         &mut writer,
@@ -5482,6 +6291,37 @@ fn write_timing_stats_csv(path: &Path, records: &[RunRecord]) -> Result<(), Box<
         records
             .iter()
             .map(|record| record.failed_local_filter_build),
+    )?;
+    write_stage_stats(
+        &mut writer,
+        "failed_local_initial_filter",
+        records
+            .iter()
+            .map(|record| record.failed_local_initial_filter),
+    )?;
+    write_stage_stats(
+        &mut writer,
+        "failed_local_edge_refine_build",
+        records
+            .iter()
+            .map(|record| record.failed_local_edge_refine_build),
+    )?;
+    write_stage_stats(
+        &mut writer,
+        "failed_local_split_build",
+        records.iter().map(|record| record.failed_local_split_build),
+    )?;
+    write_stage_stats(
+        &mut writer,
+        "failed_local_transform_build",
+        records
+            .iter()
+            .map(|record| record.failed_local_transform_build),
+    )?;
+    write_stage_stats(
+        &mut writer,
+        "failed_local_refilter",
+        records.iter().map(|record| record.failed_local_refilter),
     )?;
     write_stage_stats(
         &mut writer,
@@ -5718,11 +6558,41 @@ fn write_pipeline_frame_stats_csv(
         write_pipeline_row(
             &mut writer,
             record,
+            "mask_regular_grid",
+            record.mask_regular_grid,
+            record.direct_active_cells,
+            record.direct_active_indices,
+            record.direct_active_cells,
+            "",
+        )?;
+        write_pipeline_row(
+            &mut writer,
+            record,
+            "mask_shifted_grid",
+            record.mask_shifted_grid,
+            record.direct_active_cells,
+            record.direct_active_indices,
+            record.direct_active_cells,
+            "",
+        )?;
+        write_pipeline_row(
+            &mut writer,
+            record,
             "mask_emit",
             record.mask_emit,
             record.direct_active_indices,
             record.cc_run_count,
             record.mask_pixels,
+            "",
+        )?;
+        write_pipeline_row(
+            &mut writer,
+            record,
+            "mask_prep_unaccounted",
+            record.mask_prep_unaccounted(),
+            record.frame_pixels,
+            record.mask_pixels,
+            record.frame_pixels,
             "",
         )?;
         write_pipeline_row(
@@ -5752,6 +6622,76 @@ fn write_pipeline_frame_stats_csv(
             record.emit_trace_cc_runs,
             record.trace_roi_count,
             record.trace_run_count,
+            record.trace_roi_area_sum,
+            "",
+        )?;
+        write_pipeline_row(
+            &mut writer,
+            record,
+            "trace_publish",
+            record.trace_publish,
+            record.trace_roi_count,
+            record.trace_post_filter_run_count,
+            record.trace_roi_area_sum,
+            "",
+        )?;
+        write_pipeline_row(
+            &mut writer,
+            record,
+            "trace_publish_select",
+            record.trace_publish_select,
+            record.trace_roi_count,
+            record.direct_active_cells,
+            record.trace_roi_area_union,
+            "",
+        )?;
+        write_pipeline_row(
+            &mut writer,
+            record,
+            "trace_publish_row_emit",
+            record.trace_publish_row_emit,
+            record.direct_active_cells,
+            record.trace_pre_filter_run_count,
+            record.mask_pixels,
+            "",
+        )?;
+        write_pipeline_row(
+            &mut writer,
+            record,
+            "trace_publish_row_label",
+            record.trace_publish_row_label,
+            record.trace_pre_filter_run_count,
+            record.trace_post_filter_run_count,
+            record.trace_same_candidate_rows,
+            "",
+        )?;
+        write_pipeline_row(
+            &mut writer,
+            record,
+            "trace_publish_top",
+            record.trace_publish_top,
+            record.trace_roi_count,
+            record.trace_post_filter_run_count,
+            record.trace_roi_area_sum,
+            "top half wall time when row-stage profile is enabled",
+        )?;
+        write_pipeline_row(
+            &mut writer,
+            record,
+            "trace_publish_bottom",
+            record.trace_publish_bottom,
+            record.trace_roi_count,
+            record.trace_post_filter_run_count,
+            record.trace_roi_area_sum,
+            "bottom half wall time when row-stage profile is enabled",
+        )?;
+        write_pipeline_row(
+            &mut writer,
+            record,
+            "trace_publish_unaccounted",
+            record.trace_publish_unaccounted(),
+            record.trace_roi_count,
+            record.trace_post_filter_run_count,
             record.trace_roi_area_sum,
             "",
         )?;
@@ -6052,6 +6992,78 @@ fn write_decode_pass_stats_csv(path: &Path, records: &[RunRecord]) -> Result<(),
     Ok(())
 }
 
+fn write_external_cc_prep_csv(
+    path: &Path,
+    records: &[ExternalPrepRecord],
+) -> Result<(), Box<dyn Error>> {
+    let mut writer = csv::Writer::from_path(path)?;
+    writer.write_record([
+        "label",
+        "mask_path",
+        "mask_load_us",
+        "cc_total_us",
+        "cc_emit_runs_us",
+        "cc_label_runs_us",
+        "total_us",
+        "runs",
+        "labels",
+        "mask_pixels",
+    ])?;
+    for record in records {
+        writer.write_record([
+            record.label.clone(),
+            record.mask_path.display().to_string(),
+            us(record.mask_load),
+            us(record.cc_total),
+            us(record.cc_emit_runs),
+            us(record.cc_label_runs),
+            us(record.total),
+            record.runs.to_string(),
+            record.labels.to_string(),
+            record.mask_pixels.to_string(),
+        ])?;
+    }
+    writer.flush()?;
+    Ok(())
+}
+
+fn write_external_cc_prep_stats_csv(
+    path: &Path,
+    records: &[ExternalPrepRecord],
+) -> Result<(), Box<dyn Error>> {
+    let mut writer = csv::Writer::from_path(path)?;
+    writer.write_record([
+        "stage", "avg_ms", "p50_ms", "p90_ms", "p95_ms", "p99_ms", "max_ms",
+    ])?;
+    write_stage_stats(
+        &mut writer,
+        "external_mask_load",
+        records.iter().map(|record| record.mask_load),
+    )?;
+    write_stage_stats(
+        &mut writer,
+        "external_cc_total",
+        records.iter().map(|record| record.cc_total),
+    )?;
+    write_stage_stats(
+        &mut writer,
+        "external_cc_emit_runs",
+        records.iter().map(|record| record.cc_emit_runs),
+    )?;
+    write_stage_stats(
+        &mut writer,
+        "external_cc_label_runs",
+        records.iter().map(|record| record.cc_label_runs),
+    )?;
+    write_stage_stats(
+        &mut writer,
+        "external_prep_total",
+        records.iter().map(|record| record.total),
+    )?;
+    writer.flush()?;
+    Ok(())
+}
+
 fn write_stage_stats(
     writer: &mut csv::Writer<File>,
     name: &str,
@@ -6144,6 +7156,76 @@ fn write_work_stats_csv(path: &Path, records: &[RunRecord]) -> Result<(), Box<dy
     )?;
     write_usize_stats(
         &mut writer,
+        "trace_candidate_geom_broad_runs_avoided",
+        records
+            .iter()
+            .map(|record| record.trace_candidate_geom_broad_runs_avoided),
+    )?;
+    write_usize_stats(
+        &mut writer,
+        "trace_candidate_geom_bounds_runs_scanned",
+        records
+            .iter()
+            .map(|record| record.trace_candidate_geom_bounds_runs_scanned),
+    )?;
+    write_usize_stats(
+        &mut writer,
+        "trace_candidate_geom_touched_roots",
+        records
+            .iter()
+            .map(|record| record.trace_candidate_geom_touched_roots),
+    )?;
+    write_usize_stats(
+        &mut writer,
+        "trace_candidate_geom_considered_roots",
+        records
+            .iter()
+            .map(|record| record.trace_candidate_geom_considered_roots),
+    )?;
+    write_usize_stats(
+        &mut writer,
+        "trace_candidate_geom_candidate_roots",
+        records
+            .iter()
+            .map(|record| record.trace_candidate_geom_candidate_roots),
+    )?;
+    write_usize_stats(
+        &mut writer,
+        "trace_candidate_geom_input_root_runs",
+        records
+            .iter()
+            .map(|record| record.trace_candidate_geom_input_root_runs),
+    )?;
+    write_usize_stats(
+        &mut writer,
+        "trace_candidate_geom_reused_root_runs",
+        records
+            .iter()
+            .map(|record| record.trace_candidate_geom_reused_root_runs),
+    )?;
+    write_usize_stats(
+        &mut writer,
+        "trace_candidate_geom_skipped_root_runs",
+        records
+            .iter()
+            .map(|record| record.trace_candidate_geom_skipped_root_runs),
+    )?;
+    write_usize_stats(
+        &mut writer,
+        "trace_candidate_geom_fallback_prebuild_skipped",
+        records
+            .iter()
+            .map(|record| record.trace_candidate_geom_fallback_prebuild_skipped),
+    )?;
+    write_usize_stats(
+        &mut writer,
+        "trace_candidate_geom_ready",
+        records
+            .iter()
+            .map(|record| record.trace_candidate_geom_ready),
+    )?;
+    write_usize_stats(
+        &mut writer,
         "trace_pre_filter_run_count",
         records
             .iter()
@@ -6189,6 +7271,42 @@ fn write_work_stats_csv(path: &Path, records: &[RunRecord]) -> Result<(), Box<dy
     )?;
     write_usize_stats(
         &mut writer,
+        "trace_label_new_count",
+        records.iter().map(|record| record.trace_label_new_count),
+    )?;
+    write_usize_stats(
+        &mut writer,
+        "trace_label_union_count",
+        records.iter().map(|record| record.trace_label_union_count),
+    )?;
+    write_usize_stats(
+        &mut writer,
+        "trace_label_find_count",
+        records.iter().map(|record| record.trace_label_find_count),
+    )?;
+    write_usize_stats(
+        &mut writer,
+        "trace_label_previous_scan_count",
+        records
+            .iter()
+            .map(|record| record.trace_label_previous_scan_count),
+    )?;
+    write_usize_stats(
+        &mut writer,
+        "trace_label_overlap_count",
+        records
+            .iter()
+            .map(|record| record.trace_label_overlap_count),
+    )?;
+    write_usize_stats(
+        &mut writer,
+        "trace_label_bound_update_count",
+        records
+            .iter()
+            .map(|record| record.trace_label_bound_update_count),
+    )?;
+    write_usize_stats(
+        &mut writer,
         "trace_empty_active_band_skip_count",
         records
             .iter()
@@ -6214,6 +7332,454 @@ fn write_work_stats_csv(path: &Path, records: &[RunRecord]) -> Result<(), Box<dy
         records
             .iter()
             .map(|record| record.trace_label_event_union_count),
+    )?;
+    write_usize_stats(
+        &mut writer,
+        "trace_emit_band_rows",
+        records
+            .iter()
+            .map(|record| record.trace_emit_profile.band_rows),
+    )?;
+    write_usize_stats(
+        &mut writer,
+        "trace_emit_active_cells",
+        records
+            .iter()
+            .map(|record| record.trace_emit_profile.active_cells),
+    )?;
+    write_usize_stats(
+        &mut writer,
+        "trace_emit_full_cells",
+        records
+            .iter()
+            .map(|record| record.trace_emit_profile.full_cells),
+    )?;
+    write_usize_stats(
+        &mut writer,
+        "trace_emit_partial_cells",
+        records
+            .iter()
+            .map(|record| record.trace_emit_profile.partial_cells),
+    )?;
+    write_usize_stats(
+        &mut writer,
+        "trace_emit_max_active_cells",
+        records
+            .iter()
+            .map(|record| record.trace_emit_profile.max_active_cells),
+    )?;
+    write_usize_stats(
+        &mut writer,
+        "trace_emit_dispatch_full",
+        records
+            .iter()
+            .map(|record| record.trace_emit_profile.dispatch_full),
+    )?;
+    write_usize_stats(
+        &mut writer,
+        "trace_emit_dispatch_quad3",
+        records
+            .iter()
+            .map(|record| record.trace_emit_profile.dispatch_quad3),
+    )?;
+    write_usize_stats(
+        &mut writer,
+        "trace_emit_dispatch_quad4",
+        records
+            .iter()
+            .map(|record| record.trace_emit_profile.dispatch_quad4),
+    )?;
+    write_usize_stats(
+        &mut writer,
+        "trace_emit_dispatch_oct",
+        records
+            .iter()
+            .map(|record| record.trace_emit_profile.dispatch_oct),
+    )?;
+    write_usize_stats(
+        &mut writer,
+        "trace_emit_dispatch_pair_same",
+        records
+            .iter()
+            .map(|record| record.trace_emit_profile.dispatch_pair_same),
+    )?;
+    write_usize_stats(
+        &mut writer,
+        "trace_emit_dispatch_pair_any",
+        records
+            .iter()
+            .map(|record| record.trace_emit_profile.dispatch_pair_any),
+    )?;
+    write_usize_stats(
+        &mut writer,
+        "trace_emit_dispatch_single_partial",
+        records
+            .iter()
+            .map(|record| record.trace_emit_profile.dispatch_single_partial),
+    )?;
+    write_usize_stats(
+        &mut writer,
+        "trace_emit_dispatch_cached_mask",
+        records
+            .iter()
+            .map(|record| record.trace_emit_profile.dispatch_cached_mask),
+    )?;
+    write_usize_stats(
+        &mut writer,
+        "trace_emit_planned_bands",
+        records
+            .iter()
+            .map(|record| record.trace_emit_profile.planned_bands),
+    )?;
+    write_usize_stats(
+        &mut writer,
+        "trace_emit_planned_active_cells",
+        records
+            .iter()
+            .map(|record| record.trace_emit_profile.planned_active_cells),
+    )?;
+    write_usize_stats(
+        &mut writer,
+        "trace_emit_planned_row_runs",
+        records
+            .iter()
+            .map(|record| record.trace_emit_profile.planned_row_runs),
+    )?;
+    write_usize_stats(
+        &mut writer,
+        "trace_emit_slab_vec_bands",
+        records
+            .iter()
+            .map(|record| record.trace_emit_profile.slab_vec_bands),
+    )?;
+    write_usize_stats(
+        &mut writer,
+        "trace_emit_slab_vec_active_cells",
+        records
+            .iter()
+            .map(|record| record.trace_emit_profile.slab_vec_active_cells),
+    )?;
+    write_usize_stats(
+        &mut writer,
+        "trace_emit_slab_vec_row_runs",
+        records
+            .iter()
+            .map(|record| record.trace_emit_profile.slab_vec_row_runs),
+    )?;
+    write_usize_stats(
+        &mut writer,
+        "trace_emit_slab_vec_row_capacity_hint_total",
+        records
+            .iter()
+            .map(|record| record.trace_emit_profile.slab_vec_row_capacity_hint_total),
+    )?;
+    write_usize_stats(
+        &mut writer,
+        "trace_emit_slab_vec_row_capacity_hint_max",
+        records
+            .iter()
+            .map(|record| record.trace_emit_profile.slab_vec_row_capacity_hint_max),
+    )?;
+    write_usize_stats(
+        &mut writer,
+        "trace_emit_slab_vec_row_reserve_rows",
+        records
+            .iter()
+            .map(|record| record.trace_emit_profile.slab_vec_row_reserve_rows),
+    )?;
+    write_usize_stats(
+        &mut writer,
+        "trace_emit_slab_vec_row_reserve_extra",
+        records
+            .iter()
+            .map(|record| record.trace_emit_profile.slab_vec_row_reserve_extra),
+    )?;
+    write_usize_stats(
+        &mut writer,
+        "trace_emit_slab_vec_row_capacity_growth_rows",
+        records
+            .iter()
+            .map(|record| record.trace_emit_profile.slab_vec_row_capacity_growth_rows),
+    )?;
+    write_usize_stats(
+        &mut writer,
+        "trace_emit_slab_vec_row_capacity_growth_extra",
+        records
+            .iter()
+            .map(|record| record.trace_emit_profile.slab_vec_row_capacity_growth_extra),
+    )?;
+    write_usize_stats(
+        &mut writer,
+        "trace_emit_slab_bitset_bands",
+        records
+            .iter()
+            .map(|record| record.trace_emit_profile.slab_bitset_bands),
+    )?;
+    write_usize_stats(
+        &mut writer,
+        "trace_emit_slab_bitset_active_cells",
+        records
+            .iter()
+            .map(|record| record.trace_emit_profile.slab_bitset_active_cells),
+    )?;
+    write_usize_stats(
+        &mut writer,
+        "trace_emit_slab_bitset_row_runs",
+        records
+            .iter()
+            .map(|record| record.trace_emit_profile.slab_bitset_row_runs),
+    )?;
+    write_usize_stats(
+        &mut writer,
+        "trace_emit_band_bucket_0_32_bands",
+        records
+            .iter()
+            .map(|record| record.trace_emit_profile.band_bucket_0_32_bands),
+    )?;
+    write_usize_stats(
+        &mut writer,
+        "trace_emit_band_bucket_0_32_active_cells",
+        records
+            .iter()
+            .map(|record| record.trace_emit_profile.band_bucket_0_32_active_cells),
+    )?;
+    write_usize_stats(
+        &mut writer,
+        "trace_emit_band_bucket_0_32_row_runs",
+        records
+            .iter()
+            .map(|record| record.trace_emit_profile.band_bucket_0_32_row_runs),
+    )?;
+    write_usize_stats(
+        &mut writer,
+        "trace_emit_band_bucket_33_64_bands",
+        records
+            .iter()
+            .map(|record| record.trace_emit_profile.band_bucket_33_64_bands),
+    )?;
+    write_usize_stats(
+        &mut writer,
+        "trace_emit_band_bucket_33_64_active_cells",
+        records
+            .iter()
+            .map(|record| record.trace_emit_profile.band_bucket_33_64_active_cells),
+    )?;
+    write_usize_stats(
+        &mut writer,
+        "trace_emit_band_bucket_33_64_row_runs",
+        records
+            .iter()
+            .map(|record| record.trace_emit_profile.band_bucket_33_64_row_runs),
+    )?;
+    write_usize_stats(
+        &mut writer,
+        "trace_emit_band_bucket_65_96_bands",
+        records
+            .iter()
+            .map(|record| record.trace_emit_profile.band_bucket_65_96_bands),
+    )?;
+    write_usize_stats(
+        &mut writer,
+        "trace_emit_band_bucket_65_96_active_cells",
+        records
+            .iter()
+            .map(|record| record.trace_emit_profile.band_bucket_65_96_active_cells),
+    )?;
+    write_usize_stats(
+        &mut writer,
+        "trace_emit_band_bucket_65_96_row_runs",
+        records
+            .iter()
+            .map(|record| record.trace_emit_profile.band_bucket_65_96_row_runs),
+    )?;
+    write_usize_stats(
+        &mut writer,
+        "trace_emit_band_bucket_97_128_bands",
+        records
+            .iter()
+            .map(|record| record.trace_emit_profile.band_bucket_97_128_bands),
+    )?;
+    write_usize_stats(
+        &mut writer,
+        "trace_emit_band_bucket_97_128_active_cells",
+        records
+            .iter()
+            .map(|record| record.trace_emit_profile.band_bucket_97_128_active_cells),
+    )?;
+    write_usize_stats(
+        &mut writer,
+        "trace_emit_band_bucket_97_128_row_runs",
+        records
+            .iter()
+            .map(|record| record.trace_emit_profile.band_bucket_97_128_row_runs),
+    )?;
+    write_usize_stats(
+        &mut writer,
+        "trace_emit_band_bucket_129_plus_bands",
+        records
+            .iter()
+            .map(|record| record.trace_emit_profile.band_bucket_129_plus_bands),
+    )?;
+    write_usize_stats(
+        &mut writer,
+        "trace_emit_band_bucket_129_plus_active_cells",
+        records
+            .iter()
+            .map(|record| record.trace_emit_profile.band_bucket_129_plus_active_cells),
+    )?;
+    write_usize_stats(
+        &mut writer,
+        "trace_emit_band_bucket_129_plus_row_runs",
+        records
+            .iter()
+            .map(|record| record.trace_emit_profile.band_bucket_129_plus_row_runs),
+    )?;
+    write_usize_stats(
+        &mut writer,
+        "trace_emit_group_probe_attempts",
+        records
+            .iter()
+            .map(|record| record.trace_emit_profile.group_probe_attempts),
+    )?;
+    write_usize_stats(
+        &mut writer,
+        "trace_emit_group_probe_successes",
+        records
+            .iter()
+            .map(|record| record.trace_emit_profile.group_probe_successes),
+    )?;
+    write_usize_stats(
+        &mut writer,
+        "trace_emit_single_bitmask16_rows",
+        records
+            .iter()
+            .map(|record| record.trace_emit_profile.single_bitmask16_rows),
+    )?;
+    write_usize_stats(
+        &mut writer,
+        "trace_emit_single_bitmask8_rows",
+        records
+            .iter()
+            .map(|record| record.trace_emit_profile.single_bitmask8_rows),
+    )?;
+    write_usize_stats(
+        &mut writer,
+        "trace_emit_single_marker_rows",
+        records
+            .iter()
+            .map(|record| record.trace_emit_profile.single_marker_rows),
+    )?;
+    write_usize_stats(
+        &mut writer,
+        "trace_emit_single_marker_runs",
+        records
+            .iter()
+            .map(|record| record.trace_emit_profile.single_marker_runs),
+    )?;
+    write_usize_stats(
+        &mut writer,
+        "trace_emit_single_marker_pixels",
+        records
+            .iter()
+            .map(|record| record.trace_emit_profile.single_marker_pixels),
+    )?;
+    write_usize_stats(
+        &mut writer,
+        "trace_emit_grouped_mask_rows",
+        records
+            .iter()
+            .map(|record| record.trace_emit_profile.grouped_mask_rows),
+    )?;
+    write_usize_stats(
+        &mut writer,
+        "trace_emit_grouped_zero_masks",
+        records
+            .iter()
+            .map(|record| record.trace_emit_profile.grouped_zero_masks),
+    )?;
+    write_usize_stats(
+        &mut writer,
+        "trace_emit_grouped_full_masks",
+        records
+            .iter()
+            .map(|record| record.trace_emit_profile.grouped_full_masks),
+    )?;
+    write_usize_stats(
+        &mut writer,
+        "trace_emit_grouped_mixed_masks",
+        records
+            .iter()
+            .map(|record| record.trace_emit_profile.grouped_mixed_masks),
+    )?;
+    write_usize_stats(
+        &mut writer,
+        "trace_emit_single16_zero_masks",
+        records
+            .iter()
+            .map(|record| record.trace_emit_profile.single16_zero_masks),
+    )?;
+    write_usize_stats(
+        &mut writer,
+        "trace_emit_single16_full_masks",
+        records
+            .iter()
+            .map(|record| record.trace_emit_profile.single16_full_masks),
+    )?;
+    write_usize_stats(
+        &mut writer,
+        "trace_emit_single16_mixed_masks",
+        records
+            .iter()
+            .map(|record| record.trace_emit_profile.single16_mixed_masks),
+    )?;
+    write_usize_stats(
+        &mut writer,
+        "trace_emit_raw_zero_masks",
+        records
+            .iter()
+            .map(|record| record.trace_emit_profile.raw_zero_masks),
+    )?;
+    write_usize_stats(
+        &mut writer,
+        "trace_emit_raw_full_masks",
+        records
+            .iter()
+            .map(|record| record.trace_emit_profile.raw_full_masks),
+    )?;
+    write_usize_stats(
+        &mut writer,
+        "trace_emit_raw_mixed_masks",
+        records
+            .iter()
+            .map(|record| record.trace_emit_profile.raw_mixed_masks),
+    )?;
+    write_usize_stats(
+        &mut writer,
+        "trace_emit_popcnt_le4_masks",
+        records
+            .iter()
+            .map(|record| record.trace_emit_profile.popcnt_le4_masks),
+    )?;
+    write_usize_stats(
+        &mut writer,
+        "trace_emit_row_runs",
+        records
+            .iter()
+            .map(|record| record.trace_emit_profile.row_runs),
+    )?;
+    write_usize_stats(
+        &mut writer,
+        "trace_emit_max_row_runs",
+        records
+            .iter()
+            .map(|record| record.trace_emit_profile.max_row_runs),
+    )?;
+    write_usize_stats(
+        &mut writer,
+        "trace_emit_rows_over_32_runs",
+        records
+            .iter()
+            .map(|record| record.trace_emit_profile.rows_over_32_runs),
     )?;
     write_usize_stats(
         &mut writer,
@@ -6325,6 +7891,64 @@ fn write_work_stats_csv(path: &Path, records: &[RunRecord]) -> Result<(), Box<dy
             .iter()
             .map(|record| record.primary_variant_quad_count),
     )?;
+    write_usize_stats(
+        &mut writer,
+        "failed_local_source_quad_count",
+        records
+            .iter()
+            .map(|record| record.failed_local_source_quad_count),
+    )?;
+    write_usize_stats(
+        &mut writer,
+        "failed_local_variant_quad_count",
+        records
+            .iter()
+            .map(|record| record.failed_local_variant_quad_count),
+    )?;
+    write_usize_stats(
+        &mut writer,
+        "failed_local_split_generated_count",
+        records
+            .iter()
+            .map(|record| record.failed_local_split_generated_count),
+    )?;
+    write_usize_stats(
+        &mut writer,
+        "failed_local_split_pregate_attempt_count",
+        records
+            .iter()
+            .map(|record| record.failed_local_split_pregate_attempt_count),
+    )?;
+    write_usize_stats(
+        &mut writer,
+        "failed_local_split_pregate_reject_count",
+        records
+            .iter()
+            .map(|record| record.failed_local_split_pregate_reject_count),
+    )?;
+    write_usize_stats(
+        &mut writer,
+        "failed_local_split_accept_count",
+        records
+            .iter()
+            .map(|record| record.failed_local_split_accept_count),
+    )?;
+    for (kind_index, kind_name) in FAILED_LOCAL_SPLIT_KIND_NAMES.iter().enumerate() {
+        write_usize_stats(
+            &mut writer,
+            &format!("failed_local_split_{kind_name}_attempt_count"),
+            records
+                .iter()
+                .map(|record| record.failed_local_split_kind_attempt_counts[kind_index]),
+        )?;
+        write_usize_stats(
+            &mut writer,
+            &format!("failed_local_split_{kind_name}_accept_count"),
+            records
+                .iter()
+                .map(|record| record.failed_local_split_kind_accept_counts[kind_index]),
+        )?;
+    }
     write_usize_stats(
         &mut writer,
         "base_extra_decode_quad_count",

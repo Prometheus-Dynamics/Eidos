@@ -85,8 +85,12 @@ const TRACE_MASK_MODE: TraceMaskMode =
     TraceMaskMode::FullFastedgeThr5Range10CellGridMaskOnlyFusedCompact;
 const COMPONENT_GATE_MODE: ComponentGateMode = ComponentGateMode::NoiseMid;
 const HULL_DP_MIN_BBOX_AREA: usize = 520;
+const V1_TRACE_COMPONENT_ROI_MIN_PIXELS: usize = 448;
+const V1_PRIMARY_MAX_VARIANTS: usize = 16;
+const V1_PRIMARY_VARIANTS_MIN_CC_LABELS: usize = 600;
+const V1_PRIMARY_VARIANTS_MAX_MASK_PIXELS: usize = 80_000;
 const PREDECODE_SCALES_X100: &[i32] = &[96, 104];
-const PREDECODE_SINGLE_SIDE_OFFSETS: &[i32] = &[32, 48, 64, 80];
+const PREDECODE_SINGLE_SIDE_OFFSETS: &[i32] = &[64, 80];
 const PREDECODE_BBOX_SQUARE_SCALES_X100: &[i32] = &[100];
 const PREDECODE_SPLIT_SEGMENTS: &[i32] = &[2, 3, 4];
 const ACTIVE_CELL_LOCAL_SCALES_X100: &[i32] = &[100, 96, 104, 92, 108, 88, 112];
@@ -105,15 +109,7 @@ const ACTIVE_CELL_LOCAL_OFFSETS: &[(i32, i32)] = &[
     (-6, 6),
     (6, 6),
 ];
-const FAILED_QUAD_LOCAL_SELECTED_TRANSFORMS: &[(i32, i32, i32)] = &[
-    (100, 0, -2),
-    (100, 0, -6),
-    (100, 2, -4),
-    (100, -6, 2),
-    (100, -4, -4),
-    (100, -4, 0),
-    (98, -3, 0),
-];
+const FAILED_QUAD_LOCAL_SELECTED_TRANSFORMS: &[(i32, i32, i32)] = &[(100, 0, -6)];
 const FAILED_QUAD_FINE_SCALES_X100: &[i32] = &[100, 102, 98];
 const FAILED_QUAD_FINE_OFFSETS: &[(i32, i32)] = &[
     (0, -1),
@@ -127,11 +123,29 @@ const FAILED_QUAD_FINE_OFFSETS: &[(i32, i32)] = &[
 ];
 const FAILED_QUAD_EXTRA_PERSPECTIVE_PROBES: &[(i32, i32, i32)] = &[(100, 2, -4), (100, -6, 2)];
 
+#[derive(Clone, Copy, Debug, Default)]
+struct FailedQuadSplitVariantReport {
+    generated: usize,
+    pregate_attempts: usize,
+    pregate_rejected: usize,
+    accepted: usize,
+    kind_attempts: [usize; FAILED_QUAD_SPLIT_KIND_COUNT],
+    kind_accepts: [usize; FAILED_QUAD_SPLIT_KIND_COUNT],
+}
+
+const FAILED_QUAD_SPLIT_KIND_COUNT: usize = 6;
+const FAILED_QUAD_SPLIT_KIND_PARALLELOGRAM: usize = 0;
+const FAILED_QUAD_SPLIT_KIND_SIDE: usize = 1;
+const FAILED_QUAD_SPLIT_KIND_BASE: usize = 2;
+const FAILED_QUAD_SPLIT_KIND_BASE_TRANSLATE: usize = 3;
+const FAILED_QUAD_SPLIT_KIND_SCALED: usize = 4;
+const FAILED_QUAD_SPLIT_KIND_SCALED_TRANSLATE: usize = 5;
+
 // 2026-07-01 baseline decode path:
 // base decode + selected sequential pregated failed-local only.
 // Keep lattice/supplemental/fine/failed-extra paths out of the default flow.
 fn failed_quad_local_search_enabled() -> bool {
-    true
+    env_flag_default_local("FASTEDGE_LIVE_FAILED_QUAD_LOCAL_SEARCH", true)
 }
 
 fn failed_quad_local_search_max_variants() -> usize {
@@ -241,7 +255,7 @@ fn failed_quad_edge_refine_mode() -> FailedQuadEdgeRefineMode {
 }
 
 fn failed_quad_local_transforms_enabled() -> bool {
-    true
+    env_flag_default_local("FASTEDGE_LIVE_FAILED_QUAD_LOCAL_TRANSFORMS_ENABLED", true)
 }
 
 fn failed_quad_local_split_variants_enabled() -> bool {
@@ -263,16 +277,40 @@ fn failed_quad_local_split_max_attempts_per_source() -> usize {
     )
 }
 
+fn failed_quad_local_split_parallelogram_enabled() -> bool {
+    env_flag_default_local("FASTEDGE_LIVE_FAILED_QUAD_SPLIT_PARALLELOGRAM", true)
+}
+
+fn failed_quad_local_split_side_enabled() -> bool {
+    env_flag_default_local("FASTEDGE_LIVE_FAILED_QUAD_SPLIT_SIDE", true)
+}
+
+fn failed_quad_local_split_base_enabled() -> bool {
+    env_flag_default_local("FASTEDGE_LIVE_FAILED_QUAD_SPLIT_BASE", true)
+}
+
+fn failed_quad_local_split_base_translate_enabled() -> bool {
+    env_flag_default_local("FASTEDGE_LIVE_FAILED_QUAD_SPLIT_BASE_TRANSLATE", true)
+}
+
+fn failed_quad_local_split_scaled_enabled() -> bool {
+    env_flag_default_local("FASTEDGE_LIVE_FAILED_QUAD_SPLIT_SCALED", true)
+}
+
+fn failed_quad_local_split_scaled_translate_enabled() -> bool {
+    env_flag_default_local("FASTEDGE_LIVE_FAILED_QUAD_SPLIT_SCALED_TRANSLATE", true)
+}
+
 fn failed_quad_local_pregate_enabled() -> bool {
     env_flag_default_local("FASTEDGE_LIVE_FAILED_QUAD_LOCAL_PREGATE", true)
 }
 
 fn failed_quad_local_pregate_min_delta() -> i16 {
-    env_i16_local("FASTEDGE_LIVE_FAILED_QUAD_LOCAL_PREGATE_MIN_DELTA", 4)
+    env_i16_local("FASTEDGE_LIVE_FAILED_QUAD_LOCAL_PREGATE_MIN_DELTA", 12)
 }
 
 fn failed_quad_local_pregate_min_range() -> i16 {
-    env_i16_local("FASTEDGE_LIVE_FAILED_QUAD_LOCAL_PREGATE_MIN_RANGE", 6)
+    env_i16_local("FASTEDGE_LIVE_FAILED_QUAD_LOCAL_PREGATE_MIN_RANGE", 14)
 }
 
 fn failed_quad_local_pregate_point_exact() -> bool {
@@ -1276,10 +1314,11 @@ fn append_failed_quad_corner_split_variants(
     dst: &mut ArucoQuads,
     skip_centers: &mut Vec<(i32, i32)>,
     seen: &mut std::collections::HashSet<u128>,
-) -> usize {
+) -> FailedQuadSplitVariantReport {
+    let mut report = FailedQuadSplitVariantReport::default();
     let start_len = dst.items.len();
     if source.items.is_empty() || start_len >= max_variants {
-        return 0;
+        return report;
     }
 
     skip_centers.clear();
@@ -1297,6 +1336,12 @@ fn append_failed_quad_corner_split_variants(
         0
     };
     let skip_dist_x4_2 = skip_dist_x4.saturating_mul(skip_dist_x4);
+    let split_parallelogram = failed_quad_local_split_parallelogram_enabled();
+    let split_side = failed_quad_local_split_side_enabled();
+    let split_base = failed_quad_local_split_base_enabled();
+    let split_base_translate = failed_quad_local_split_base_translate_enabled();
+    let split_scaled = failed_quad_local_split_scaled_enabled();
+    let split_scaled_translate = failed_quad_local_split_scaled_translate_enabled();
     seen.clear();
 
     for &quad in &source.items {
@@ -1305,23 +1350,35 @@ fn append_failed_quad_corner_split_variants(
         }
         let mut source_output = 0usize;
         let mut source_attempts = 0usize;
-        let mut push_candidate = |candidate: ArucoQuad, dst: &mut ArucoQuads| {
+        let mut source_done = false;
+        let mut push_candidate = |kind: usize, candidate: ArucoQuad, dst: &mut ArucoQuads| {
             if dst.items.len() >= max_variants
                 || (max_output_per_source > 0 && source_output >= max_output_per_source)
                 || (max_attempts_per_source > 0 && source_attempts >= max_attempts_per_source)
-                || !point_quad_i_passes_basic_filters(candidate.corners)
-                || !point_quad_i_within_frame_slop(candidate.corners, width, height, 8)
-                || (skip_dist_x4 > 0
-                    && !skip_centers.is_empty()
-                    && point_quad_i_near_center_x4(candidate.corners, skip_centers, skip_dist_x4_2))
             {
-                return;
+                return true;
+            }
+            report.generated = report.generated.saturating_add(1);
+            if !point_quad_i_passes_basic_filters(candidate.corners)
+                || !point_quad_i_within_frame_slop(candidate.corners, width, height, 8)
+            {
+                return false;
+            }
+            if skip_dist_x4 > 0
+                && !skip_centers.is_empty()
+                && point_quad_i_near_center_x4(candidate.corners, skip_centers, skip_dist_x4_2)
+            {
+                return false;
             }
             let key = point_quad_i_key_packed(candidate.corners);
             if !seen.insert(key) {
-                return;
+                return false;
             }
             source_attempts += 1;
+            report.pregate_attempts = report.pregate_attempts.saturating_add(1);
+            if let Some(attempts) = report.kind_attempts.get_mut(kind) {
+                *attempts = attempts.saturating_add(1);
+            }
             if let Some(pregate) = pregate
                 && !predecode_quad_grid_pregate_passes(
                     pregate.data,
@@ -1336,41 +1393,66 @@ fn append_failed_quad_corner_split_variants(
                     pregate.dictionary_min_hamming16,
                 )
             {
-                return;
+                report.pregate_rejected = report.pregate_rejected.saturating_add(1);
+                return max_attempts_per_source > 0 && source_attempts >= max_attempts_per_source;
             }
             dst.items.push(candidate);
             source_output += 1;
+            report.accepted = report.accepted.saturating_add(1);
+            if let Some(accepts) = report.kind_accepts.get_mut(kind) {
+                *accepts = accepts.saturating_add(1);
+            }
+            dst.items.len() >= max_variants
+                || (max_output_per_source > 0 && source_output >= max_output_per_source)
+                || (max_attempts_per_source > 0 && source_attempts >= max_attempts_per_source)
         };
 
         let c = quad.corners;
-        let parallelograms = [
-            ArucoQuad {
-                corners: [point_i_add_sub(c[1], c[3], c[2]), c[1], c[2], c[3]],
-            },
-            ArucoQuad {
-                corners: [c[0], point_i_add_sub(c[0], c[2], c[3]), c[2], c[3]],
-            },
-            ArucoQuad {
-                corners: [c[0], c[1], point_i_add_sub(c[1], c[3], c[0]), c[3]],
-            },
-            ArucoQuad {
-                corners: [c[0], c[1], c[2], point_i_add_sub(c[0], c[2], c[1])],
-            },
-        ];
-        for candidate in parallelograms {
-            push_candidate(candidate, dst);
+        if split_parallelogram {
+            let parallelograms = [
+                ArucoQuad {
+                    corners: [point_i_add_sub(c[1], c[3], c[2]), c[1], c[2], c[3]],
+                },
+                ArucoQuad {
+                    corners: [c[0], point_i_add_sub(c[0], c[2], c[3]), c[2], c[3]],
+                },
+                ArucoQuad {
+                    corners: [c[0], c[1], point_i_add_sub(c[1], c[3], c[0]), c[3]],
+                },
+                ArucoQuad {
+                    corners: [c[0], c[1], c[2], point_i_add_sub(c[0], c[2], c[1])],
+                },
+            ];
+            for candidate in parallelograms {
+                if push_candidate(FAILED_QUAD_SPLIT_KIND_PARALLELOGRAM, candidate, dst) {
+                    source_done = true;
+                    break;
+                }
+            }
         }
 
-        if failed_quad_near_frame_for_side_completion(quad, width, height) {
+        if !source_done
+            && split_side
+            && failed_quad_near_frame_for_side_completion(quad, width, height)
+        {
             for side in 0..4 {
                 for offset in PREDECODE_SINGLE_SIDE_OFFSETS.iter().copied() {
                     let mut offsets = [0i32; 4];
                     offsets[side] = offset;
                     if let Some(candidate) = quad_from_side_offsets(quad, offsets, width, height) {
-                        push_candidate(candidate, dst);
+                        if push_candidate(FAILED_QUAD_SPLIT_KIND_SIDE, candidate, dst) {
+                            source_done = true;
+                            break;
+                        }
                     }
                 }
+                if source_done {
+                    break;
+                }
             }
+        }
+        if source_done {
+            continue;
         }
 
         let edge01 = point_i_distance_x100(c[0], c[1]);
@@ -1415,18 +1497,44 @@ fn append_failed_quad_corner_split_variants(
                         ],
                     }
                 };
-                push_split_candidate_translations(candidate, &mut push_candidate, dst);
+                if push_split_candidate_translations(
+                    candidate,
+                    FAILED_QUAD_SPLIT_KIND_BASE,
+                    FAILED_QUAD_SPLIT_KIND_BASE_TRANSLATE,
+                    split_base,
+                    split_base_translate,
+                    &mut push_candidate,
+                    dst,
+                ) {
+                    source_done = true;
+                    break;
+                }
                 if segments == 3 {
                     let scaled = ArucoQuad {
                         corners: scale_point_quad_i_about_center(candidate.corners, 1.10),
                     };
-                    push_split_candidate_translations(scaled, &mut push_candidate, dst);
+                    if push_split_candidate_translations(
+                        scaled,
+                        FAILED_QUAD_SPLIT_KIND_SCALED,
+                        FAILED_QUAD_SPLIT_KIND_SCALED_TRANSLATE,
+                        split_scaled,
+                        split_scaled_translate,
+                        &mut push_candidate,
+                        dst,
+                    ) {
+                        source_done = true;
+                        break;
+                    }
                 }
+            }
+            if source_done {
+                break;
             }
         }
     }
 
-    dst.items.len().saturating_sub(start_len)
+    report.accepted = dst.items.len().saturating_sub(start_len);
+    report
 }
 
 fn failed_quad_near_frame_for_side_completion(
@@ -1444,31 +1552,31 @@ fn failed_quad_near_frame_for_side_completion(
 
 fn push_split_candidate_translations(
     candidate: ArucoQuad,
-    push_candidate: &mut impl FnMut(ArucoQuad, &mut ArucoQuads),
+    base_kind: usize,
+    translate_kind: usize,
+    push_base: bool,
+    push_translate: bool,
+    push_candidate: &mut impl FnMut(usize, ArucoQuad, &mut ArucoQuads) -> bool,
     dst: &mut ArucoQuads,
-) {
-    push_candidate(candidate, dst);
-    for dx in PREDECODE_SPLIT_TRANSLATE_OFFSETS
-        .iter()
-        .copied()
-        .chain(std::iter::once(0))
-    {
-        for dy in PREDECODE_SPLIT_TRANSLATE_OFFSETS
-            .iter()
-            .copied()
-            .chain(std::iter::once(0))
-        {
-            if dx == 0 && dy == 0 {
-                continue;
-            }
-            push_candidate(
-                ArucoQuad {
-                    corners: translate_point_quad_i(candidate.corners, dx, dy),
-                },
-                dst,
-            );
+) -> bool {
+    if push_base && push_candidate(base_kind, candidate, dst) {
+        return true;
+    }
+    if !push_translate {
+        return false;
+    }
+    for &(dx, dy) in PREDECODE_SPLIT_TRANSLATIONS {
+        if push_candidate(
+            translate_kind,
+            ArucoQuad {
+                corners: translate_point_quad_i(candidate.corners, dx, dy),
+            },
+            dst,
+        ) {
+            return true;
         }
     }
+    false
 }
 
 #[inline(always)]
@@ -3401,6 +3509,7 @@ fn prepare_trace_rois_from_current_components(
     frame_height: usize,
     min_area: usize,
     max_area: usize,
+    min_pixels_override: usize,
     split_size: usize,
     split_pad: usize,
     force_enabled: bool,
@@ -3454,7 +3563,7 @@ fn prepare_trace_rois_from_current_components(
         eidos_contour::ComponentTraceRoiPrepareCleanConfig {
             component_min_area: roi_config.min_area,
             component_max_area: roi_config.max_area,
-            component_min_pixels: roi_config.min_pixels,
+            component_min_pixels: roi_config.min_pixels.max(min_pixels_override),
             component_min_density_x1000: roi_config.min_density_x1000,
             component_max_density_x1000: roi_config.max_density_x1000,
             component_min_overlap_area: roi_config.min_overlap_area,
@@ -3543,6 +3652,15 @@ fn direct_active_cell_shape_counts(scratch: &Scratch) -> (usize, usize, usize) {
     ] {
         total = total.saturating_add(cells.len());
         full = full.saturating_add(cells.iter().filter(|cell| cell.full_cell).count());
+    }
+    if total == 0 && scratch.trace_emit_profile.active_cells > 0 {
+        let total = scratch.trace_emit_profile.active_cells;
+        let full = scratch.trace_emit_profile.full_cells.min(total);
+        let partial = scratch
+            .trace_emit_profile
+            .partial_cells
+            .min(total.saturating_sub(full));
+        return (total, full, partial);
     }
     (total, full, total.saturating_sub(full))
 }
@@ -3708,6 +3826,7 @@ const PREDECODE_SPLIT_SCALES_X100: &[i32] = &[100];
 const PREDECODE_SPLIT_EXTRA_SCALES_X100: &[i32] = &[110];
 const PREDECODE_SPLIT_EXTRA_SCALE_SEGMENTS: &[i32] = &[3];
 const PREDECODE_SPLIT_TRANSLATE_OFFSETS: &[i32] = &[-2, 2];
+const PREDECODE_SPLIT_TRANSLATIONS: &[(i32, i32)] = &[(-2, -2), (-2, 2), (2, -2), (2, 2)];
 const SUPPLEMENTAL_SCALES_X100: &[i32] = &[96, 104];
 const SUPPLEMENTAL_SPLIT_SEGMENTS: &[i32] = &[2, 3, 4, 5];
 const SUPPLEMENTAL_SPLIT_SCALES_X100: &[i32] = &[100];
@@ -3845,6 +3964,10 @@ impl LiveFastedgeDetector {
             width,
             height,
             live_config,
+            force_current_boundary_quads: false,
+            force_trace_component_roi_min_pixels: 0,
+            force_primary_variants_min_cc_labels: 0,
+            force_primary_variants_max_mask_pixels: 0,
             frame,
             source_frame: Some(source_frame),
             mask_frame: eidos_mask::byte_mask_frame(width, height)?,
@@ -3901,6 +4024,27 @@ impl LiveFastedgeDetector {
             variant_skip_centers: Vec::with_capacity(96),
             variant_seen_keys: std::collections::HashSet::with_capacity(512),
         })
+    }
+
+    pub fn new_v1_reviewed(
+        width: usize,
+        height: usize,
+        dictionary_kind: ArucoDictionaryKind,
+    ) -> Result<Self, Box<dyn std::error::Error>> {
+        let mut detector = Self::new_current_reviewed(width, height, dictionary_kind)?;
+        detector.force_current_boundary_quads = false;
+        detector.force_trace_component_roi_min_pixels = V1_TRACE_COMPONENT_ROI_MIN_PIXELS;
+        detector.force_primary_variants_min_cc_labels = V1_PRIMARY_VARIANTS_MIN_CC_LABELS;
+        detector.force_primary_variants_max_mask_pixels = V1_PRIMARY_VARIANTS_MAX_MASK_PIXELS;
+        detector.live_config.disable_compact_trace = true;
+        detector.live_config.append_hull_from_current = true;
+        detector.live_config.append_current_boundary_extrema = true;
+        detector.live_config.fused_primary_variants = true;
+        detector.live_config.primary_max_variants = V1_PRIMARY_MAX_VARIANTS;
+        detector.live_config.skip_outer_border_gate = true;
+        detector.live_config.fast_detection_dedup = true;
+        detector.live_config.skip_corner_postprocess = true;
+        Ok(detector)
     }
 
     pub fn detect_luma(
@@ -3978,7 +4122,7 @@ impl LiveFastedgeDetector {
         let hull_dp_max_sampled_rows = hull_dp_sampling.max_sampled_rows;
         let base_extra_decode_enabled = live_config.base_extra_decode_enabled;
         let variant_extra_decode_enabled = live_config.variant_extra_decode_enabled;
-        let primary_variants_enabled = live_config.primary_variants_enabled;
+        let mut primary_variants_enabled = live_config.primary_variants_enabled;
         let fused_primary_variants = live_config.fused_primary_variants;
         let _supplemental_variants_enabled = live_config.supplemental_variants_enabled;
         let primary_max_variants = live_config.primary_max_variants;
@@ -4019,6 +4163,8 @@ impl LiveFastedgeDetector {
         } else {
             self.scratch.mask_profile_cell_us = 0.0;
             self.scratch.mask_profile_grid_us = 0.0;
+            self.scratch.mask_profile_regular_grid_us = 0.0;
+            self.scratch.mask_profile_shifted_grid_us = 0.0;
             self.scratch.mask_profile_emit_us = 0.0;
             self.scratch.roi_boxes.clear();
             self.scratch.direct_active_cells.clear();
@@ -4030,6 +4176,12 @@ impl LiveFastedgeDetector {
             std::time::Duration::from_secs_f64(self.scratch.mask_profile_cell_us / 1_000_000.0);
         let mask_grid_build =
             std::time::Duration::from_secs_f64(self.scratch.mask_profile_grid_us / 1_000_000.0);
+        let mask_regular_grid = std::time::Duration::from_secs_f64(
+            self.scratch.mask_profile_regular_grid_us / 1_000_000.0,
+        );
+        let mask_shifted_grid = std::time::Duration::from_secs_f64(
+            self.scratch.mask_profile_shifted_grid_us / 1_000_000.0,
+        );
         let mask_emit =
             std::time::Duration::from_secs_f64(self.scratch.mask_profile_emit_us / 1_000_000.0);
 
@@ -4361,6 +4513,8 @@ impl LiveFastedgeDetector {
                 mask_prep,
                 mask_cell_stats,
                 mask_grid_build,
+                mask_regular_grid,
+                mask_shifted_grid,
                 mask_emit,
                 ccl_roi_select,
                 prepare_trace_rois,
@@ -4376,6 +4530,33 @@ impl LiveFastedgeDetector {
                 trace_publish_row_label: Duration::ZERO,
                 trace_publish_top: Duration::ZERO,
                 trace_publish_bottom: Duration::ZERO,
+                trace_publish_top_select: Duration::ZERO,
+                trace_publish_bottom_select: Duration::ZERO,
+                trace_publish_top_row_emit: Duration::ZERO,
+                trace_publish_bottom_row_emit: Duration::ZERO,
+                trace_publish_top_row_label: Duration::ZERO,
+                trace_publish_bottom_row_label: Duration::ZERO,
+                trace_slab_clear: Duration::ZERO,
+                trace_slab_cell_fill: Duration::ZERO,
+                trace_slab_bit_read: Duration::ZERO,
+                trace_slab_run_push: Duration::ZERO,
+                trace_slab_profile: Duration::ZERO,
+                trace_slab_cell_fill_unaccounted: Duration::ZERO,
+                trace_slab_scan: Duration::ZERO,
+                trace_top_slab_clear: Duration::ZERO,
+                trace_bottom_slab_clear: Duration::ZERO,
+                trace_top_slab_cell_fill: Duration::ZERO,
+                trace_bottom_slab_cell_fill: Duration::ZERO,
+                trace_top_slab_bit_read: Duration::ZERO,
+                trace_bottom_slab_bit_read: Duration::ZERO,
+                trace_top_slab_run_push: Duration::ZERO,
+                trace_bottom_slab_run_push: Duration::ZERO,
+                trace_top_slab_profile: Duration::ZERO,
+                trace_bottom_slab_profile: Duration::ZERO,
+                trace_top_slab_cell_fill_unaccounted: Duration::ZERO,
+                trace_bottom_slab_cell_fill_unaccounted: Duration::ZERO,
+                trace_top_slab_scan: Duration::ZERO,
+                trace_bottom_slab_scan: Duration::ZERO,
                 trace_join: Duration::ZERO,
                 trace_workspace_prepare: Duration::ZERO,
                 trace_relabel: Duration::ZERO,
@@ -4395,6 +4576,11 @@ impl LiveFastedgeDetector {
                 decode_primary_variants,
                 decode_primary_core: Duration::ZERO,
                 failed_local_filter_build: Duration::ZERO,
+                failed_local_initial_filter: Duration::ZERO,
+                failed_local_edge_refine_build: Duration::ZERO,
+                failed_local_split_build: Duration::ZERO,
+                failed_local_transform_build: Duration::ZERO,
+                failed_local_refilter: Duration::ZERO,
                 failed_local_decode: Duration::ZERO,
                 failed_extra_perspective_build: Duration::ZERO,
                 failed_extra_perspective_decode: Duration::ZERO,
@@ -4464,16 +4650,33 @@ impl LiveFastedgeDetector {
                 trace_same_candidate_rows: 0,
                 trace_same_hit_rows: 0,
                 trace_same_hit_runs: 0,
+                trace_label_new_count: 0,
+                trace_label_union_count: 0,
+                trace_label_find_count: 0,
+                trace_label_previous_scan_count: 0,
+                trace_label_overlap_count: 0,
+                trace_label_bound_update_count: 0,
                 trace_empty_active_band_skip_count: 0,
                 trace_empty_active_row_skip_count: 0,
                 trace_label_event_run_count: 0,
                 trace_label_event_union_count: 0,
+                trace_emit_profile: Default::default(),
                 trace_roi_scope_requested: 0,
                 trace_roi_scope_used: 0,
                 trace_roi_scope_full_frame: 0,
                 trace_roi_scope_selected_area_x1000: 0,
                 trace_roi_scope_union_area_x1000: 0,
                 trace_roi_scope_summed_area_x1000: 0,
+                trace_candidate_geom_broad_runs_avoided: 0,
+                trace_candidate_geom_bounds_runs_scanned: 0,
+                trace_candidate_geom_touched_roots: 0,
+                trace_candidate_geom_considered_roots: 0,
+                trace_candidate_geom_candidate_roots: 0,
+                trace_candidate_geom_input_root_runs: 0,
+                trace_candidate_geom_reused_root_runs: 0,
+                trace_candidate_geom_skipped_root_runs: 0,
+                trace_candidate_geom_fallback_prebuild_skipped: 0,
+                trace_candidate_geom_ready: 0,
                 compact_run_count: 0,
                 trace_roi_area_sum: self
                     .trace_rois
@@ -4493,6 +4696,12 @@ impl LiveFastedgeDetector {
                 base_extra_decode_quad_count,
                 failed_local_source_quad_count: 0,
                 failed_local_variant_quad_count: 0,
+                failed_local_split_generated_count: 0,
+                failed_local_split_pregate_attempt_count: 0,
+                failed_local_split_pregate_reject_count: 0,
+                failed_local_split_accept_count: 0,
+                failed_local_split_kind_attempt_counts: [0; FAILED_QUAD_SPLIT_KIND_COUNT],
+                failed_local_split_kind_accept_counts: [0; FAILED_QUAD_SPLIT_KIND_COUNT],
                 failed_extra_perspective_quad_count: 0,
                 failed_fine_source_quad_count: 0,
                 failed_fine_variant_quad_count: 0,
@@ -4601,6 +4810,35 @@ impl LiveFastedgeDetector {
             self.scratch.trace_profile_publish_row_label_us = 0.0;
             self.scratch.trace_profile_publish_top_us = 0.0;
             self.scratch.trace_profile_publish_bottom_us = 0.0;
+            self.scratch.trace_profile_publish_top_select_us = 0.0;
+            self.scratch.trace_profile_publish_bottom_select_us = 0.0;
+            self.scratch.trace_profile_publish_top_row_emit_us = 0.0;
+            self.scratch.trace_profile_publish_bottom_row_emit_us = 0.0;
+            self.scratch.trace_profile_publish_top_row_label_us = 0.0;
+            self.scratch.trace_profile_publish_bottom_row_label_us = 0.0;
+            self.scratch.trace_profile_slab_clear_us = 0.0;
+            self.scratch.trace_profile_slab_cell_fill_us = 0.0;
+            self.scratch.trace_profile_slab_bit_read_us = 0.0;
+            self.scratch.trace_profile_slab_run_push_us = 0.0;
+            self.scratch.trace_profile_slab_profile_us = 0.0;
+            self.scratch.trace_profile_slab_cell_fill_unaccounted_us = 0.0;
+            self.scratch.trace_profile_slab_scan_us = 0.0;
+            self.scratch.trace_profile_top_slab_clear_us = 0.0;
+            self.scratch.trace_profile_bottom_slab_clear_us = 0.0;
+            self.scratch.trace_profile_top_slab_cell_fill_us = 0.0;
+            self.scratch.trace_profile_bottom_slab_cell_fill_us = 0.0;
+            self.scratch.trace_profile_top_slab_bit_read_us = 0.0;
+            self.scratch.trace_profile_bottom_slab_bit_read_us = 0.0;
+            self.scratch.trace_profile_top_slab_run_push_us = 0.0;
+            self.scratch.trace_profile_bottom_slab_run_push_us = 0.0;
+            self.scratch.trace_profile_top_slab_profile_us = 0.0;
+            self.scratch.trace_profile_bottom_slab_profile_us = 0.0;
+            self.scratch.trace_profile_top_slab_cell_fill_unaccounted_us = 0.0;
+            self.scratch
+                .trace_profile_bottom_slab_cell_fill_unaccounted_us = 0.0;
+            self.scratch.trace_profile_top_slab_scan_us = 0.0;
+            self.scratch.trace_profile_bottom_slab_scan_us = 0.0;
+            self.scratch.trace_emit_profile = Default::default();
             self.scratch.trace_profile_join_us = 0.0;
             self.scratch.trace_profile_workspace_prepare_us = 0.0;
             self.scratch.trace_profile_relabel_us = 0.0;
@@ -4635,6 +4873,14 @@ impl LiveFastedgeDetector {
             )
         };
         let emit_trace_cc_runs = emit_trace_cc_runs_start.elapsed();
+        if external_cc.is_some() && self.force_primary_variants_min_cc_labels > 0 {
+            let cc_label_count = self.scratch.cc_parent.len().saturating_sub(1);
+            let mask_pixels_allowed = self.force_primary_variants_max_mask_pixels == 0
+                || trace_mask_pixels <= self.force_primary_variants_max_mask_pixels;
+            primary_variants_enabled = primary_variants_enabled
+                && cc_label_count >= self.force_primary_variants_min_cc_labels
+                && mask_pixels_allowed;
+        }
         let trace_publish =
             std::time::Duration::from_secs_f64(self.scratch.trace_profile_publish_us / 1_000_000.0);
         let trace_publish_select = std::time::Duration::from_secs_f64(
@@ -4651,6 +4897,89 @@ impl LiveFastedgeDetector {
         );
         let trace_publish_bottom = std::time::Duration::from_secs_f64(
             self.scratch.trace_profile_publish_bottom_us / 1_000_000.0,
+        );
+        let trace_publish_top_select = std::time::Duration::from_secs_f64(
+            self.scratch.trace_profile_publish_top_select_us / 1_000_000.0,
+        );
+        let trace_publish_bottom_select = std::time::Duration::from_secs_f64(
+            self.scratch.trace_profile_publish_bottom_select_us / 1_000_000.0,
+        );
+        let trace_publish_top_row_emit = std::time::Duration::from_secs_f64(
+            self.scratch.trace_profile_publish_top_row_emit_us / 1_000_000.0,
+        );
+        let trace_publish_bottom_row_emit = std::time::Duration::from_secs_f64(
+            self.scratch.trace_profile_publish_bottom_row_emit_us / 1_000_000.0,
+        );
+        let trace_publish_top_row_label = std::time::Duration::from_secs_f64(
+            self.scratch.trace_profile_publish_top_row_label_us / 1_000_000.0,
+        );
+        let trace_publish_bottom_row_label = std::time::Duration::from_secs_f64(
+            self.scratch.trace_profile_publish_bottom_row_label_us / 1_000_000.0,
+        );
+        let trace_slab_clear = std::time::Duration::from_secs_f64(
+            self.scratch.trace_profile_slab_clear_us / 1_000_000.0,
+        );
+        let trace_slab_cell_fill = std::time::Duration::from_secs_f64(
+            self.scratch.trace_profile_slab_cell_fill_us / 1_000_000.0,
+        );
+        let trace_slab_bit_read = std::time::Duration::from_secs_f64(
+            self.scratch.trace_profile_slab_bit_read_us / 1_000_000.0,
+        );
+        let trace_slab_run_push = std::time::Duration::from_secs_f64(
+            self.scratch.trace_profile_slab_run_push_us / 1_000_000.0,
+        );
+        let trace_slab_profile = std::time::Duration::from_secs_f64(
+            self.scratch.trace_profile_slab_profile_us / 1_000_000.0,
+        );
+        let trace_slab_cell_fill_unaccounted = std::time::Duration::from_secs_f64(
+            self.scratch.trace_profile_slab_cell_fill_unaccounted_us / 1_000_000.0,
+        );
+        let trace_slab_scan = std::time::Duration::from_secs_f64(
+            self.scratch.trace_profile_slab_scan_us / 1_000_000.0,
+        );
+        let trace_top_slab_clear = std::time::Duration::from_secs_f64(
+            self.scratch.trace_profile_top_slab_clear_us / 1_000_000.0,
+        );
+        let trace_bottom_slab_clear = std::time::Duration::from_secs_f64(
+            self.scratch.trace_profile_bottom_slab_clear_us / 1_000_000.0,
+        );
+        let trace_top_slab_cell_fill = std::time::Duration::from_secs_f64(
+            self.scratch.trace_profile_top_slab_cell_fill_us / 1_000_000.0,
+        );
+        let trace_bottom_slab_cell_fill = std::time::Duration::from_secs_f64(
+            self.scratch.trace_profile_bottom_slab_cell_fill_us / 1_000_000.0,
+        );
+        let trace_top_slab_bit_read = std::time::Duration::from_secs_f64(
+            self.scratch.trace_profile_top_slab_bit_read_us / 1_000_000.0,
+        );
+        let trace_bottom_slab_bit_read = std::time::Duration::from_secs_f64(
+            self.scratch.trace_profile_bottom_slab_bit_read_us / 1_000_000.0,
+        );
+        let trace_top_slab_run_push = std::time::Duration::from_secs_f64(
+            self.scratch.trace_profile_top_slab_run_push_us / 1_000_000.0,
+        );
+        let trace_bottom_slab_run_push = std::time::Duration::from_secs_f64(
+            self.scratch.trace_profile_bottom_slab_run_push_us / 1_000_000.0,
+        );
+        let trace_top_slab_profile = std::time::Duration::from_secs_f64(
+            self.scratch.trace_profile_top_slab_profile_us / 1_000_000.0,
+        );
+        let trace_bottom_slab_profile = std::time::Duration::from_secs_f64(
+            self.scratch.trace_profile_bottom_slab_profile_us / 1_000_000.0,
+        );
+        let trace_top_slab_cell_fill_unaccounted = std::time::Duration::from_secs_f64(
+            self.scratch.trace_profile_top_slab_cell_fill_unaccounted_us / 1_000_000.0,
+        );
+        let trace_bottom_slab_cell_fill_unaccounted = std::time::Duration::from_secs_f64(
+            self.scratch
+                .trace_profile_bottom_slab_cell_fill_unaccounted_us
+                / 1_000_000.0,
+        );
+        let trace_top_slab_scan = std::time::Duration::from_secs_f64(
+            self.scratch.trace_profile_top_slab_scan_us / 1_000_000.0,
+        );
+        let trace_bottom_slab_scan = std::time::Duration::from_secs_f64(
+            self.scratch.trace_profile_bottom_slab_scan_us / 1_000_000.0,
         );
         let trace_join =
             std::time::Duration::from_secs_f64(self.scratch.trace_profile_join_us / 1_000_000.0);
@@ -4679,6 +5008,7 @@ impl LiveFastedgeDetector {
             self.height,
             trace_roi_min_area,
             trace_roi_max_area,
+            self.force_trace_component_roi_min_pixels,
             trace_roi_split_size,
             trace_roi_split_pad,
             external_cc.is_some(),
@@ -4698,15 +5028,21 @@ impl LiveFastedgeDetector {
         {
             clear_cc_runs_after_prebuilt_geometry(&mut self.scratch, self.height);
         }
-        let hull_uses_current_runs = live_config.append_hull_from_current
+        let force_current_boundary_quads =
+            self.force_current_boundary_quads && external_cc.is_some();
+        let hull_uses_current_runs = !force_current_boundary_quads
+            && live_config.append_hull_from_current
             && should_append_component_hull_dp_quad_source(quad_mode);
-        let boundary_uses_current_runs = live_config.append_hull_from_current
-            && live_config.append_current_boundary_extrema
-            && should_append_component_boundary_extrema_quad_source(quad_mode);
-        let compact_trace_disabled = live_config.disable_compact_trace;
+        let boundary_uses_current_runs = force_current_boundary_quads
+            || (live_config.append_hull_from_current
+                && live_config.append_current_boundary_extrema
+                && should_append_component_boundary_extrema_quad_source(quad_mode));
+        let compact_trace_disabled =
+            live_config.disable_compact_trace || force_current_boundary_quads;
         let lazy_boundary_compact_runs =
             compact_trace_disabled && hull_uses_current_runs && !boundary_uses_current_runs;
-        let compact_runs_needed = !lazy_boundary_compact_runs
+        let compact_runs_needed = !force_current_boundary_quads
+            && !lazy_boundary_compact_runs
             && (!compact_trace_disabled || !hull_uses_current_runs || !boundary_uses_current_runs);
         let mut materialize_compact_runs = std::time::Duration::ZERO;
         if compact_runs_needed {
@@ -4765,7 +5101,8 @@ impl LiveFastedgeDetector {
                 self.roi_quads.items.clear();
 
                 let append_hull_dp_quads_start = Instant::now();
-                if live_config.append_hull_from_current
+                if !force_current_boundary_quads
+                    && live_config.append_hull_from_current
                     && should_append_component_hull_dp_quad_source(quad_mode)
                 {
                     trace_current_labeled_fused_runs_component_hull_dp_quads(
@@ -4801,9 +5138,10 @@ impl LiveFastedgeDetector {
 
                 let append_boundary_extrema_quads_start = Instant::now();
                 if self.roi_quads.items.len() <= live_config.boundary_extrema_max_hull_quads {
-                    if live_config.append_hull_from_current
-                        && live_config.append_current_boundary_extrema
-                        && should_append_component_boundary_extrema_quad_source(quad_mode)
+                    if force_current_boundary_quads
+                        || (live_config.append_hull_from_current
+                            && live_config.append_current_boundary_extrema
+                            && should_append_component_boundary_extrema_quad_source(quad_mode))
                     {
                         append_current_labeled_component_boundary_extrema_quads(
                             &mut self.scratch,
@@ -5006,7 +5344,8 @@ impl LiveFastedgeDetector {
                         },
                         || -> Result<(std::time::Duration, std::time::Duration), String> {
                             let append_hull_dp_quads_start = Instant::now();
-                            if live_config.append_hull_from_current
+                            if !force_current_boundary_quads
+                                && live_config.append_hull_from_current
                                 && should_append_component_hull_dp_quad_source(quad_mode)
                             {
                                 trace_current_labeled_fused_runs_component_hull_dp_quads(
@@ -5041,11 +5380,12 @@ impl LiveFastedgeDetector {
                             let append_boundary_extrema_quads_start = Instant::now();
                             if aux_quads.items.len() <= live_config.boundary_extrema_max_hull_quads
                             {
-                                if live_config.append_hull_from_current
-                                    && live_config.append_current_boundary_extrema
-                                    && should_append_component_boundary_extrema_quad_source(
-                                        quad_mode,
-                                    )
+                                if force_current_boundary_quads
+                                    || (live_config.append_hull_from_current
+                                        && live_config.append_current_boundary_extrema
+                                        && should_append_component_boundary_extrema_quad_source(
+                                            quad_mode,
+                                        ))
                                 {
                                     append_current_labeled_component_boundary_extrema_quads(
                                         scratch, width, height, trace_rois, aux_quads,
@@ -5117,7 +5457,8 @@ impl LiveFastedgeDetector {
                     trace_compact_quads = trace_compact_quads_start.elapsed();
 
                     let append_hull_dp_quads_start = Instant::now();
-                    if live_config.append_hull_from_current
+                    if !force_current_boundary_quads
+                        && live_config.append_hull_from_current
                         && should_append_component_hull_dp_quad_source(quad_mode)
                     {
                         trace_current_labeled_fused_runs_component_hull_dp_quads(
@@ -5155,9 +5496,10 @@ impl LiveFastedgeDetector {
                         self.roi_quads.items.len()
                     };
                     if boundary_gate_count <= live_config.boundary_extrema_max_hull_quads {
-                        if live_config.append_hull_from_current
-                            && live_config.append_current_boundary_extrema
-                            && should_append_component_boundary_extrema_quad_source(quad_mode)
+                        if force_current_boundary_quads
+                            || (live_config.append_hull_from_current
+                                && live_config.append_current_boundary_extrema
+                                && should_append_component_boundary_extrema_quad_source(quad_mode))
                         {
                             append_current_labeled_component_boundary_extrema_quads(
                                 &mut self.scratch,
@@ -5533,9 +5875,13 @@ impl LiveFastedgeDetector {
             pregated_primary_variant_quad_count = self.pregated_variant_quads.items.len();
         }
 
-        let decode_primary_variants_start = Instant::now();
         let mut decode_primary_core = Duration::ZERO;
         let mut failed_local_filter_build = Duration::ZERO;
+        let mut failed_local_initial_filter = Duration::ZERO;
+        let mut failed_local_edge_refine_build = Duration::ZERO;
+        let mut failed_local_split_build = Duration::ZERO;
+        let mut failed_local_transform_build = Duration::ZERO;
+        let mut failed_local_refilter = Duration::ZERO;
         let mut failed_local_decode = Duration::ZERO;
         let mut failed_extra_perspective_build = Duration::ZERO;
         let mut failed_extra_perspective_decode = Duration::ZERO;
@@ -5547,6 +5893,12 @@ impl LiveFastedgeDetector {
         let mut failed_fine_decode_stats = LiveDecodePassStats::default();
         let mut failed_local_source_quad_count = 0usize;
         let mut failed_local_variant_quad_count = 0usize;
+        let mut failed_local_split_generated_count = 0usize;
+        let mut failed_local_split_pregate_attempt_count = 0usize;
+        let mut failed_local_split_pregate_reject_count = 0usize;
+        let mut failed_local_split_accept_count = 0usize;
+        let mut failed_local_split_kind_attempt_counts = [0usize; FAILED_QUAD_SPLIT_KIND_COUNT];
+        let mut failed_local_split_kind_accept_counts = [0usize; FAILED_QUAD_SPLIT_KIND_COUNT];
         let mut failed_extra_perspective_quad_count = 0usize;
         let mut failed_fine_source_quad_count = 0usize;
         let mut failed_fine_variant_quad_count = 0usize;
@@ -5597,13 +5949,23 @@ impl LiveFastedgeDetector {
                 &mut self.variant_skip_centers,
             );
             failed_local_source_quad_count = self.filtered_variant_quads.items.len();
-            failed_local_filter_build = start.elapsed();
+            failed_local_initial_filter = start.elapsed();
+            failed_local_filter_build = failed_local_initial_filter;
+            let max_variants = failed_quad_local_search_max_variants();
+            let local_min_support = failed_quad_local_min_support();
+            let local_grid_total = failed_quad_local_search_grid_total();
+            let local_grid_border = failed_quad_local_search_grid_border();
+            let local_outer_delta = failed_quad_local_outer_delta();
+            let pregate_enabled = failed_quad_local_pregate_enabled();
+            let pregate_min_delta = failed_quad_local_pregate_min_delta();
+            let pregate_min_range = failed_quad_local_pregate_min_range();
+            let pregate_point_exact = failed_quad_local_pregate_point_exact();
+            let pregate_point_max_hamming = failed_quad_local_pregate_point_max_hamming();
             if failed_quad_local_sequential_enabled() {
                 self.variant_quads.items.clear();
                 self.variant_quads
                     .items
                     .extend(self.filtered_variant_quads.items.iter().copied());
-                let max_variants = failed_quad_local_search_max_variants();
                 let edge_refine_enabled = failed_quad_edge_refine_enabled();
                 let edge_refine_after_transforms =
                     failed_quad_edge_refine_after_transforms_enabled();
@@ -5623,7 +5985,9 @@ impl LiveFastedgeDetector {
                     );
                     failed_local_variant_quad_count = failed_local_variant_quad_count
                         .saturating_add(self.pregated_variant_quads.items.len());
-                    failed_local_filter_build += start.elapsed();
+                    let elapsed = start.elapsed();
+                    failed_local_edge_refine_build += elapsed;
+                    failed_local_filter_build += elapsed;
                     if !self.pregated_variant_quads.items.is_empty() {
                         if debug_decode_quads {
                             self.debug_failed_local_decode_quads
@@ -5646,11 +6010,11 @@ impl LiveFastedgeDetector {
                             &self.pregated_variant_quads,
                             &mut self.extra_detections,
                             &mut self.detections,
-                            failed_quad_local_min_support(),
+                            local_min_support,
                             &self.dictionary_lookup,
-                            failed_quad_local_search_grid_total(),
-                            failed_quad_local_search_grid_border(),
-                            failed_quad_local_outer_delta(),
+                            local_grid_total,
+                            local_grid_border,
+                            local_outer_delta,
                         )?;
                         failed_local_decode_stats.add_assign(
                             LiveDecodePassStats::from_union_report(failed_local_report),
@@ -5672,7 +6036,9 @@ impl LiveFastedgeDetector {
                                 &mut self.variant_quads,
                                 &mut self.filtered_variant_quads,
                             );
-                            failed_local_filter_build += start.elapsed();
+                            let elapsed = start.elapsed();
+                            failed_local_refilter += elapsed;
+                            failed_local_filter_build += elapsed;
                         }
                     }
                 }
@@ -5683,7 +6049,6 @@ impl LiveFastedgeDetector {
                 {
                     let start = Instant::now();
                     self.pregated_variant_quads.items.clear();
-                    let pregate_enabled = failed_quad_local_pregate_enabled();
                     let gray = self.frame.gray.as_ref();
                     let pregate = (pregate_enabled
                         && gray.len() >= self.width.saturating_mul(self.height))
@@ -5691,14 +6056,14 @@ impl LiveFastedgeDetector {
                         data: gray,
                         width: self.width,
                         height: self.height,
-                        min_delta: failed_quad_local_pregate_min_delta(),
-                        min_range: failed_quad_local_pregate_min_range(),
-                        point_exact: failed_quad_local_pregate_point_exact(),
-                        point_max_hamming: failed_quad_local_pregate_point_max_hamming(),
+                        min_delta: pregate_min_delta,
+                        min_range: pregate_min_range,
+                        point_exact: pregate_point_exact,
+                        point_max_hamming: pregate_point_max_hamming,
                         dictionary_key_bits16: &self.dictionary_key_bits16,
                         dictionary_min_hamming16: &self.dictionary_min_hamming16,
                     });
-                    append_failed_quad_corner_split_variants(
+                    let split_report = append_failed_quad_corner_split_variants(
                         &self.variant_quads,
                         &self.detections,
                         primary_skip_center_px,
@@ -5712,9 +6077,29 @@ impl LiveFastedgeDetector {
                         &mut self.variant_skip_centers,
                         &mut self.variant_seen_keys,
                     );
+                    failed_local_split_generated_count =
+                        failed_local_split_generated_count.saturating_add(split_report.generated);
+                    failed_local_split_pregate_attempt_count =
+                        failed_local_split_pregate_attempt_count
+                            .saturating_add(split_report.pregate_attempts);
+                    failed_local_split_pregate_reject_count =
+                        failed_local_split_pregate_reject_count
+                            .saturating_add(split_report.pregate_rejected);
+                    failed_local_split_accept_count =
+                        failed_local_split_accept_count.saturating_add(split_report.accepted);
+                    for kind in 0..FAILED_QUAD_SPLIT_KIND_COUNT {
+                        failed_local_split_kind_attempt_counts[kind] =
+                            failed_local_split_kind_attempt_counts[kind]
+                                .saturating_add(split_report.kind_attempts[kind]);
+                        failed_local_split_kind_accept_counts[kind] =
+                            failed_local_split_kind_accept_counts[kind]
+                                .saturating_add(split_report.kind_accepts[kind]);
+                    }
                     failed_local_variant_quad_count = failed_local_variant_quad_count
                         .saturating_add(self.pregated_variant_quads.items.len());
-                    failed_local_filter_build += start.elapsed();
+                    let elapsed = start.elapsed();
+                    failed_local_split_build += elapsed;
+                    failed_local_filter_build += elapsed;
                     if !self.pregated_variant_quads.items.is_empty() {
                         if debug_decode_quads {
                             self.debug_failed_local_decode_quads
@@ -5737,11 +6122,11 @@ impl LiveFastedgeDetector {
                             &self.pregated_variant_quads,
                             &mut self.extra_detections,
                             &mut self.detections,
-                            failed_quad_local_min_support(),
+                            local_min_support,
                             &self.dictionary_lookup,
-                            failed_quad_local_search_grid_total(),
-                            failed_quad_local_search_grid_border(),
-                            failed_quad_local_outer_delta(),
+                            local_grid_total,
+                            local_grid_border,
+                            local_outer_delta,
                         )?;
                         failed_local_decode_stats.add_assign(
                             LiveDecodePassStats::from_union_report(failed_local_report),
@@ -5763,7 +6148,9 @@ impl LiveFastedgeDetector {
                                 &mut self.variant_quads,
                                 &mut self.filtered_variant_quads,
                             );
-                            failed_local_filter_build += start.elapsed();
+                            let elapsed = start.elapsed();
+                            failed_local_refilter += elapsed;
+                            failed_local_filter_build += elapsed;
                         }
                     }
                 }
@@ -5776,7 +6163,7 @@ impl LiveFastedgeDetector {
                         {
                             let start = Instant::now();
                             self.pregated_variant_quads.items.clear();
-                            if failed_quad_local_pregate_enabled() {
+                            if pregate_enabled {
                                 append_failed_quad_local_transform_variants_pregated(
                                     &self.variant_quads,
                                     self.frame.gray.as_ref(),
@@ -5786,10 +6173,10 @@ impl LiveFastedgeDetector {
                                     $dx,
                                     $dy,
                                     max_variants.saturating_sub(failed_local_variant_quad_count),
-                                    failed_quad_local_pregate_min_delta(),
-                                    failed_quad_local_pregate_min_range(),
-                                    failed_quad_local_pregate_point_exact(),
-                                    failed_quad_local_pregate_point_max_hamming(),
+                                    pregate_min_delta,
+                                    pregate_min_range,
+                                    pregate_point_exact,
+                                    pregate_point_max_hamming,
                                     &self.dictionary_key_bits16,
                                     &self.dictionary_min_hamming16,
                                     &mut self.pregated_variant_quads,
@@ -5809,7 +6196,9 @@ impl LiveFastedgeDetector {
                             }
                             failed_local_variant_quad_count = failed_local_variant_quad_count
                                 .saturating_add(self.pregated_variant_quads.items.len());
-                            failed_local_filter_build += start.elapsed();
+                            let elapsed = start.elapsed();
+                            failed_local_transform_build += elapsed;
+                            failed_local_filter_build += elapsed;
                             if !self.pregated_variant_quads.items.is_empty() {
                                 if debug_decode_quads {
                                     self.debug_failed_local_decode_quads
@@ -5832,11 +6221,11 @@ impl LiveFastedgeDetector {
                                     &self.pregated_variant_quads,
                                     &mut self.extra_detections,
                                     &mut self.detections,
-                                    failed_quad_local_min_support(),
+                                    local_min_support,
                                     &self.dictionary_lookup,
-                                    failed_quad_local_search_grid_total(),
-                                    failed_quad_local_search_grid_border(),
-                                    failed_quad_local_outer_delta(),
+                                    local_grid_total,
+                                    local_grid_border,
+                                    local_outer_delta,
                                 )?;
                                 failed_local_decode_stats.add_assign(
                                     LiveDecodePassStats::from_union_report(failed_local_report),
@@ -5858,7 +6247,9 @@ impl LiveFastedgeDetector {
                                         &mut self.variant_quads,
                                         &mut self.filtered_variant_quads,
                                     );
-                                    failed_local_filter_build += start.elapsed();
+                                    let elapsed = start.elapsed();
+                                    failed_local_refilter += elapsed;
+                                    failed_local_filter_build += elapsed;
                                 }
                             }
                             stop_failed_local = failed_local_variant_quad_count >= max_variants
@@ -5878,7 +6269,6 @@ impl LiveFastedgeDetector {
                 {
                     let start = Instant::now();
                     self.pregated_variant_quads.items.clear();
-                    let pregate_enabled = failed_quad_local_pregate_enabled();
                     let gray = self.frame.gray.as_ref();
                     let pregate = (pregate_enabled
                         && gray.len() >= self.width.saturating_mul(self.height))
@@ -5886,14 +6276,14 @@ impl LiveFastedgeDetector {
                         data: gray,
                         width: self.width,
                         height: self.height,
-                        min_delta: failed_quad_local_pregate_min_delta(),
-                        min_range: failed_quad_local_pregate_min_range(),
-                        point_exact: failed_quad_local_pregate_point_exact(),
-                        point_max_hamming: failed_quad_local_pregate_point_max_hamming(),
+                        min_delta: pregate_min_delta,
+                        min_range: pregate_min_range,
+                        point_exact: pregate_point_exact,
+                        point_max_hamming: pregate_point_max_hamming,
                         dictionary_key_bits16: &self.dictionary_key_bits16,
                         dictionary_min_hamming16: &self.dictionary_min_hamming16,
                     });
-                    append_failed_quad_corner_split_variants(
+                    let split_report = append_failed_quad_corner_split_variants(
                         &self.variant_quads,
                         &self.detections,
                         primary_skip_center_px,
@@ -5907,9 +6297,29 @@ impl LiveFastedgeDetector {
                         &mut self.variant_skip_centers,
                         &mut self.variant_seen_keys,
                     );
+                    failed_local_split_generated_count =
+                        failed_local_split_generated_count.saturating_add(split_report.generated);
+                    failed_local_split_pregate_attempt_count =
+                        failed_local_split_pregate_attempt_count
+                            .saturating_add(split_report.pregate_attempts);
+                    failed_local_split_pregate_reject_count =
+                        failed_local_split_pregate_reject_count
+                            .saturating_add(split_report.pregate_rejected);
+                    failed_local_split_accept_count =
+                        failed_local_split_accept_count.saturating_add(split_report.accepted);
+                    for kind in 0..FAILED_QUAD_SPLIT_KIND_COUNT {
+                        failed_local_split_kind_attempt_counts[kind] =
+                            failed_local_split_kind_attempt_counts[kind]
+                                .saturating_add(split_report.kind_attempts[kind]);
+                        failed_local_split_kind_accept_counts[kind] =
+                            failed_local_split_kind_accept_counts[kind]
+                                .saturating_add(split_report.kind_accepts[kind]);
+                    }
                     failed_local_variant_quad_count = failed_local_variant_quad_count
                         .saturating_add(self.pregated_variant_quads.items.len());
-                    failed_local_filter_build += start.elapsed();
+                    let elapsed = start.elapsed();
+                    failed_local_split_build += elapsed;
+                    failed_local_filter_build += elapsed;
                     if !self.pregated_variant_quads.items.is_empty() {
                         if debug_decode_quads {
                             self.debug_failed_local_decode_quads
@@ -5932,11 +6342,11 @@ impl LiveFastedgeDetector {
                             &self.pregated_variant_quads,
                             &mut self.extra_detections,
                             &mut self.detections,
-                            failed_quad_local_min_support(),
+                            local_min_support,
                             &self.dictionary_lookup,
-                            failed_quad_local_search_grid_total(),
-                            failed_quad_local_search_grid_border(),
-                            failed_quad_local_outer_delta(),
+                            local_grid_total,
+                            local_grid_border,
+                            local_outer_delta,
                         )?;
                         failed_local_decode_stats.add_assign(
                             LiveDecodePassStats::from_union_report(failed_local_report),
@@ -5958,7 +6368,9 @@ impl LiveFastedgeDetector {
                                 &mut self.variant_quads,
                                 &mut self.filtered_variant_quads,
                             );
-                            failed_local_filter_build += start.elapsed();
+                            let elapsed = start.elapsed();
+                            failed_local_refilter += elapsed;
+                            failed_local_filter_build += elapsed;
                         }
                     }
                 }
@@ -5978,7 +6390,9 @@ impl LiveFastedgeDetector {
                     );
                     failed_local_variant_quad_count = failed_local_variant_quad_count
                         .saturating_add(self.pregated_variant_quads.items.len());
-                    failed_local_filter_build += start.elapsed();
+                    let elapsed = start.elapsed();
+                    failed_local_edge_refine_build += elapsed;
+                    failed_local_filter_build += elapsed;
                     if !self.pregated_variant_quads.items.is_empty() {
                         if debug_decode_quads {
                             self.debug_failed_local_decode_quads
@@ -6001,11 +6415,11 @@ impl LiveFastedgeDetector {
                             &self.pregated_variant_quads,
                             &mut self.extra_detections,
                             &mut self.detections,
-                            failed_quad_local_min_support(),
+                            local_min_support,
                             &self.dictionary_lookup,
-                            failed_quad_local_search_grid_total(),
-                            failed_quad_local_search_grid_border(),
-                            failed_quad_local_outer_delta(),
+                            local_grid_total,
+                            local_grid_border,
+                            local_outer_delta,
                         )?;
                         failed_local_decode_stats.add_assign(
                             LiveDecodePassStats::from_union_report(failed_local_report),
@@ -6022,20 +6436,18 @@ impl LiveFastedgeDetector {
                     &self.filtered_variant_quads,
                     self.width,
                     self.height,
-                    failed_quad_local_search_max_variants(),
+                    max_variants,
                     &mut self.pregated_variant_quads,
                 );
                 failed_local_variant_quad_count = self.pregated_variant_quads.items.len();
-                if failed_quad_local_pregate_enabled()
-                    && !self.pregated_variant_quads.items.is_empty()
-                {
+                if pregate_enabled && !self.pregated_variant_quads.items.is_empty() {
                     filter_predecode_quads_by_grid_pregate(
                         source_frame,
                         &self.pregated_variant_quads,
-                        failed_quad_local_pregate_min_delta(),
-                        failed_quad_local_pregate_min_range(),
-                        failed_quad_local_pregate_point_exact(),
-                        failed_quad_local_pregate_point_max_hamming(),
+                        pregate_min_delta,
+                        pregate_min_range,
+                        pregate_point_exact,
+                        pregate_point_max_hamming,
                         &self.dictionary_key_bits16,
                         &self.dictionary_min_hamming16,
                         &mut self.variant_quads,
@@ -6043,7 +6455,9 @@ impl LiveFastedgeDetector {
                     std::mem::swap(&mut self.pregated_variant_quads, &mut self.variant_quads);
                     failed_local_variant_quad_count = self.pregated_variant_quads.items.len();
                 }
-                failed_local_filter_build += start.elapsed();
+                let elapsed = start.elapsed();
+                failed_local_transform_build += elapsed;
+                failed_local_filter_build += elapsed;
                 if !self.pregated_variant_quads.items.is_empty() {
                     let start = Instant::now();
                     let before = self.detections.items.len();
@@ -6066,11 +6480,11 @@ impl LiveFastedgeDetector {
                         &self.pregated_variant_quads,
                         &mut self.extra_detections,
                         &mut self.detections,
-                        failed_quad_local_min_support(),
+                        local_min_support,
                         &self.dictionary_lookup,
-                        failed_quad_local_search_grid_total(),
-                        failed_quad_local_search_grid_border(),
-                        failed_quad_local_outer_delta(),
+                        local_grid_total,
+                        local_grid_border,
+                        local_outer_delta,
                     )?;
                     failed_local_decode_stats =
                         LiveDecodePassStats::from_union_report(failed_local_report);
@@ -6106,10 +6520,10 @@ impl LiveFastedgeDetector {
                     filter_predecode_quads_by_grid_pregate(
                         source_frame,
                         &self.variant_quads,
-                        failed_quad_local_pregate_min_delta(),
-                        failed_quad_local_pregate_min_range(),
-                        failed_quad_local_pregate_point_exact(),
-                        failed_quad_local_pregate_point_max_hamming(),
+                        pregate_min_delta,
+                        pregate_min_range,
+                        pregate_point_exact,
+                        pregate_point_max_hamming,
                         &self.dictionary_key_bits16,
                         &self.dictionary_min_hamming16,
                         &mut self.pregated_variant_quads,
@@ -6138,8 +6552,8 @@ impl LiveFastedgeDetector {
                         &mut self.detections,
                         1,
                         &self.dictionary_lookup,
-                        failed_quad_local_search_grid_total(),
-                        failed_quad_local_search_grid_border(),
+                        local_grid_total,
+                        local_grid_border,
                         0,
                     )?;
                     failed_extra_perspective_decode_stats =
@@ -6210,7 +6624,9 @@ impl LiveFastedgeDetector {
                 failed_fine_decode = start.elapsed();
             }
         }
-        let decode_primary_variants = decode_primary_variants_start.elapsed();
+        // Keep the legacy bucket aligned with the primary-core path only.
+        // Failed-local and fine/extra rescue work have separate timing fields below.
+        let decode_primary_variants = decode_primary_core;
 
         let supplemental_variants = Self::run_supplemental_variants(SupplementalVariantRunArgs {
             source_frame,
@@ -6283,6 +6699,8 @@ impl LiveFastedgeDetector {
             mask_prep,
             mask_cell_stats,
             mask_grid_build,
+            mask_regular_grid,
+            mask_shifted_grid,
             mask_emit,
             ccl_roi_select,
             prepare_trace_rois,
@@ -6298,6 +6716,33 @@ impl LiveFastedgeDetector {
             trace_publish_row_label,
             trace_publish_top,
             trace_publish_bottom,
+            trace_publish_top_select,
+            trace_publish_bottom_select,
+            trace_publish_top_row_emit,
+            trace_publish_bottom_row_emit,
+            trace_publish_top_row_label,
+            trace_publish_bottom_row_label,
+            trace_slab_clear,
+            trace_slab_cell_fill,
+            trace_slab_bit_read,
+            trace_slab_run_push,
+            trace_slab_profile,
+            trace_slab_cell_fill_unaccounted,
+            trace_slab_scan,
+            trace_top_slab_clear,
+            trace_bottom_slab_clear,
+            trace_top_slab_cell_fill,
+            trace_bottom_slab_cell_fill,
+            trace_top_slab_bit_read,
+            trace_bottom_slab_bit_read,
+            trace_top_slab_run_push,
+            trace_bottom_slab_run_push,
+            trace_top_slab_profile,
+            trace_bottom_slab_profile,
+            trace_top_slab_cell_fill_unaccounted,
+            trace_bottom_slab_cell_fill_unaccounted,
+            trace_top_slab_scan,
+            trace_bottom_slab_scan,
             trace_join,
             trace_workspace_prepare,
             trace_relabel,
@@ -6317,6 +6762,11 @@ impl LiveFastedgeDetector {
             decode_primary_variants,
             decode_primary_core,
             failed_local_filter_build,
+            failed_local_initial_filter,
+            failed_local_edge_refine_build,
+            failed_local_split_build,
+            failed_local_transform_build,
+            failed_local_refilter,
             failed_local_decode,
             failed_extra_perspective_build,
             failed_extra_perspective_decode,
@@ -6383,16 +6833,45 @@ impl LiveFastedgeDetector {
             trace_same_candidate_rows: self.scratch.trace_same_candidate_rows,
             trace_same_hit_rows: self.scratch.trace_same_hit_rows,
             trace_same_hit_runs: self.scratch.trace_same_hit_runs,
+            trace_label_new_count: self.scratch.trace_label_new_count,
+            trace_label_union_count: self.scratch.trace_label_union_count,
+            trace_label_find_count: self.scratch.trace_label_find_count,
+            trace_label_previous_scan_count: self.scratch.trace_label_previous_scan_count,
+            trace_label_overlap_count: self.scratch.trace_label_overlap_count,
+            trace_label_bound_update_count: self.scratch.trace_label_bound_update_count,
             trace_empty_active_band_skip_count: self.scratch.trace_empty_active_band_skip_count,
             trace_empty_active_row_skip_count: self.scratch.trace_empty_active_row_skip_count,
             trace_label_event_run_count: self.scratch.trace_label_event_run_count,
             trace_label_event_union_count: self.scratch.trace_label_event_union_count,
+            trace_emit_profile: self.scratch.trace_emit_profile,
             trace_roi_scope_requested: self.scratch.trace_roi_scope_requested,
             trace_roi_scope_used: self.scratch.trace_roi_scope_used,
             trace_roi_scope_full_frame: self.scratch.trace_roi_scope_full_frame,
             trace_roi_scope_selected_area_x1000: self.scratch.trace_roi_scope_selected_area_x1000,
             trace_roi_scope_union_area_x1000: self.scratch.trace_roi_scope_union_area_x1000,
             trace_roi_scope_summed_area_x1000: self.scratch.trace_roi_scope_summed_area_x1000,
+            trace_candidate_geom_broad_runs_avoided: self
+                .scratch
+                .trace_candidate_geom_broad_runs_avoided,
+            trace_candidate_geom_bounds_runs_scanned: self
+                .scratch
+                .trace_candidate_geom_bounds_runs_scanned,
+            trace_candidate_geom_touched_roots: self.scratch.trace_candidate_geom_touched_roots,
+            trace_candidate_geom_considered_roots: self
+                .scratch
+                .trace_candidate_geom_considered_roots,
+            trace_candidate_geom_candidate_roots: self.scratch.trace_candidate_geom_candidate_roots,
+            trace_candidate_geom_input_root_runs: self.scratch.trace_candidate_geom_input_root_runs,
+            trace_candidate_geom_reused_root_runs: self
+                .scratch
+                .trace_candidate_geom_reused_root_runs,
+            trace_candidate_geom_skipped_root_runs: self
+                .scratch
+                .trace_candidate_geom_skipped_root_runs,
+            trace_candidate_geom_fallback_prebuild_skipped: self
+                .scratch
+                .trace_candidate_geom_fallback_prebuild_skipped,
+            trace_candidate_geom_ready: self.scratch.trace_candidate_geom_ready,
             compact_run_count: self.compact_runs.runs().len(),
             trace_roi_area_sum,
             trace_roi_area_max,
@@ -6403,6 +6882,12 @@ impl LiveFastedgeDetector {
             base_extra_decode_quad_count,
             failed_local_source_quad_count,
             failed_local_variant_quad_count,
+            failed_local_split_generated_count,
+            failed_local_split_pregate_attempt_count,
+            failed_local_split_pregate_reject_count,
+            failed_local_split_accept_count,
+            failed_local_split_kind_attempt_counts,
+            failed_local_split_kind_accept_counts,
             failed_extra_perspective_quad_count,
             failed_fine_source_quad_count,
             failed_fine_variant_quad_count,
