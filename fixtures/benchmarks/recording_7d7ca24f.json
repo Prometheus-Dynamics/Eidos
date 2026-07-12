@@ -1,0 +1,33 @@
+{
+  "name": "recording_7d7ca24f",
+  "source_mp4": "recording_7d7ca24f-cccd-439b-85d2-3f7bb69be009_1760371805089.mp4",
+  "source_mp4_sha256": "6bf5b9f1ada31367c42089deaec4c7a501b2991ac3cac0bbb99f78b7b1ffd5e9",
+  "raw_gray_sha256": "116c24de6a3bdf02b7884d6251b6467109c619519448975d8760ece5c3f5df97",
+  "raw_gray_bytes": 2091008000,
+  "width": 1280,
+  "height": 800,
+  "frames": 2042,
+  "dictionary": "apriltag36h11",
+  "accepted_reference": {
+    "version": "V651",
+    "detections": 3149,
+    "detection_frames": 1795,
+    "max_detections_per_frame": 3,
+    "detections_csv_sha256": "9e701d0a8d48f665d6822b273178f365b339a56b82df2faf2de792ef7983fa3d"
+  },
+  "historical_reference": {
+    "commit": "b5ad531",
+    "detections": 3000,
+    "detection_frames": 1763,
+    "max_detections_per_frame": 3,
+    "p50_ms": 0.95548,
+    "p95_ms": 1.45
+  },
+  "current_source_reference": {
+    "detections": 2989,
+    "detection_frames": 1764,
+    "max_detections_per_frame": 3,
+    "p50_ms": 1.14,
+    "p95_ms": 1.98
+  }
+}

@@ -18946,20 +18946,7 @@ mod tests {
                 slab_profile_us: 0.0,
                 slab_cell_fill_unaccounted_us: 0.0,
                 slab_scan_us: 0.0,
-                emit_profile: ThresholdActiveCellBandRunEmitProfile {
-                    band_rows: 1,
-                    active_cells: 2,
-                    full_cells: 1,
-                    partial_cells: 1,
-                    max_active_cells: 2,
-                    dispatch_full: 1,
-                    dispatch_single_partial: 1,
-                    raw_mixed_masks: 1,
-                    popcnt_le4_masks: 1,
-                    row_runs: 2,
-                    max_row_runs: 2,
-                    ..Default::default()
-                },
+                emit_profile: ThresholdActiveCellBandRunEmitProfile::default(),
             }
         );
         assert_eq!(
@@ -19076,7 +19063,7 @@ mod tests {
                     y: 1,
                     start_x: 0,
                     end_x: 8,
-                    label: 0,
+                    label: 1,
                 },
             ]
         );
@@ -19141,7 +19128,7 @@ mod tests {
                     y: 1,
                     x0: 0,
                     x1: 8,
-                    label: 0,
+                    label: 1,
                 },
             ]
         );

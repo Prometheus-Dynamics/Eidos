@@ -1,7 +1,7 @@
 use super::*;
 
 pub(super) enum RealtimeDetector {
-    FastedgeCurrent(Box<fastedge::LiveFastedgeDetector>),
+    FastedgeCurrent(Box<LiveFastedgeDetector>),
     Component(Box<component_prefilter::RealtimeComponentPrefilterDetector>),
 }
 
@@ -30,7 +30,7 @@ impl RealtimeDetector {
     ) -> Result<Self, Box<dyn Error>> {
         match profile {
             DetectorProfile::CurrentNoRescue => Ok(Self::FastedgeCurrent(Box::new(
-                fastedge::LiveFastedgeDetector::new_current_reviewed(width, height, dictionary)?,
+                LiveFastedgeDetector::new_current_reviewed(width, height, dictionary)?,
             ))),
             DetectorProfile::TestedStillFast => Ok(Self::Component(Box::new(
                 component_prefilter::RealtimeComponentPrefilterDetector::new_tested_still_fast(
@@ -79,8 +79,8 @@ impl RealtimeDetector {
     }
 }
 
-impl From<fastedge::LiveFastedgeTiming> for RealtimeTiming {
-    fn from(timing: fastedge::LiveFastedgeTiming) -> Self {
+impl From<LiveFastedgeTiming> for RealtimeTiming {
+    fn from(timing: LiveFastedgeTiming) -> Self {
         Self {
             total: timing.total,
             mask_prep: timing.mask_prep,

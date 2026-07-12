@@ -1,4 +1,4 @@
-pub(crate) use super::*;
+use super::*;
 pub(crate) use crate::helpers::{copy_pixel, validate_compatible_format};
 pub(crate) use crate::types::ResizeLinearIndex;
 pub(crate) use crate::{EidosResult, Interpolation, NearestResizer, ResizeArgs, ResizeRoiArgs};

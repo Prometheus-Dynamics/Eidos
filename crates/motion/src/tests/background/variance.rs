@@ -192,6 +192,76 @@ fn running_variance_background_matches_full_frame_oracle_for_sigma_and_update_po
 }
 
 #[test]
+fn running_variance_background_matches_oracle_across_simd_tail_widths() {
+    for frame_width in [5u32, 7, 9, 17] {
+        let width = frame_width as usize;
+        let first_values: Vec<u8> = (0..width)
+            .map(|x| 20u8.saturating_add((x * 9) as u8))
+            .collect();
+        let second_values: Vec<u8> = first_values
+            .iter()
+            .enumerate()
+            .map(|(x, &value)| value.saturating_add(10 + (x % 4) as u8 * 8))
+            .collect();
+        let first = grey_frame(frame_width, 1, 3, &first_values);
+        let second = grey_frame(frame_width, 1, 3, &second_values);
+        let config = RunningVarianceBackgroundConfig {
+            alpha: 0.4,
+            variance_alpha: 0.3,
+            threshold: 12,
+            sigma_threshold: 1.5,
+            initial_variance: 25.0,
+            update_policy: BackgroundUpdatePolicy::AdaptAlways,
+            ..RunningVarianceBackgroundConfig::default()
+        };
+        let mut model = RunningVarianceBackground::new(config);
+        let mut dst = motion_mask(frame_width, 1, 2);
+        let mut expected_mean: Vec<f32> =
+            first_values.iter().map(|&value| f32::from(value)).collect();
+        let mut expected_variance = vec![config.initial_variance; width];
+
+        model
+            .apply(RunningVarianceBackgroundArgs {
+                frame: &first,
+                dst: &mut dst,
+            })
+            .expect("initialize");
+        let expected = running_variance_oracle_step(
+            config,
+            &mut expected_mean,
+            &mut expected_variance,
+            &second_values,
+        );
+        model
+            .apply(RunningVarianceBackgroundArgs {
+                frame: &second,
+                dst: &mut dst,
+            })
+            .expect("update");
+
+        assert_eq!(
+            visible_mask_pixels(&dst, width, 1),
+            expected,
+            "width {width}"
+        );
+        assert_mask_padding(&dst, width, 1, 2);
+        for x in 0..width {
+            let actual = model
+                .confidence_at(x, 0, second_values[x])
+                .expect("confidence");
+            let normalized = (f32::from(second_values[x]) - expected_mean[x]).abs()
+                / expected_variance[x].max(1.0).sqrt().max(1.0);
+            let expected_confidence =
+                (1.0 - normalized / config.sigma_threshold.max(1.0)).clamp(0.0, 1.0);
+            assert!(
+                (actual.value - expected_confidence).abs() < 1e-6,
+                "confidence at width {width}, x {x}"
+            );
+        }
+    }
+}
+
+#[test]
 fn running_background_models_match_one_column_oracles_without_touching_padding() {
     let first_values = [10, 40, 80, 120, 200];
     let second_values = [12, 80, 50, 180, 160];

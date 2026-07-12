@@ -13,7 +13,10 @@ mod overlay;
 
 use cli::*;
 use detector::*;
-use eidos_aruco::{ArucoDetections, ArucoDictionaryKind, ArucoQuads, PointI, fastedge};
+use eidos_aruco::{
+    ArucoDetections, ArucoDictionaryKind, ArucoQuads, LiveFastedgeDetector, LiveFastedgeTiming,
+    PointI,
+};
 use eidos_core::{ColorSpace, FourCc, FrameLease, MaskFrame, MediaFormat, Resolution, Rgba8};
 use eidos_draw::{DetectionDrawArgs, DetectionDrawer, DrawArgs, DrawConfig, DrawPrimitive};
 use eidos_frame::FrameRoi;

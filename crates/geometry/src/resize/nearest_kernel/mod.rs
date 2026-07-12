@@ -1,4 +1,4 @@
-pub(crate) use super::*;
+use super::*;
 pub(crate) struct NearestResizeKernel {
     pub(crate) format: FourCc,
     pub(crate) path_kind: CvPathKind,

@@ -913,7 +913,7 @@ fn fill_live_external_cc_from_v1_scratch(
                 y: run.y as u16,
                 x0: run.start_x as u16,
                 x1: run.end_x as u16,
-                label: run.label,
+                label: run.label as u16,
             }),
     );
     external.row_offsets.clear();

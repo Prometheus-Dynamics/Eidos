@@ -142,6 +142,42 @@ fn tag_pose_smoothing_interpolates_translation_and_rotation() {
 }
 
 #[test]
+fn pose_smoothing_treats_negated_quaternions_as_the_same_rotation() {
+    let previous = TagPose {
+        id: 1,
+        translation: [0.0; 3],
+        rotation: [0.0, 0.0, 0.0, 1.0],
+    };
+    let mut current = TagPose {
+        id: 1,
+        translation: [0.0; 3],
+        rotation: [0.0, 0.0, 0.0, -1.0],
+    };
+
+    smooth_tag_pose(PoseSmoothingConfig::default(), &previous, &mut current);
+
+    assert_eq!(current.rotation, previous.rotation);
+
+    let mut smoother = PoseObservationSmoother::new(PoseSmoothingConfig::default(), 1);
+    let mut first = [PoseObservation {
+        id: 1,
+        position: [0.0; 3],
+        rotation: previous.rotation,
+        confidence: 1.0,
+    }];
+    smoother.apply(&mut first);
+    let mut second = [PoseObservation {
+        id: 1,
+        position: [0.0; 3],
+        rotation: [0.0, 0.0, 0.0, -1.0],
+        confidence: 1.0,
+    }];
+    smoother.apply(&mut second);
+
+    assert_eq!(second[0].rotation, previous.rotation);
+}
+
+#[test]
 fn rotation_and_generic_pose_observation_smoothing_are_available() {
     let previous = std::f32::consts::PI - 0.1;
     let current = -std::f32::consts::PI + 0.1;
@@ -323,6 +359,33 @@ fn track_stabilizer_promotes_tentative_tracks_to_confirmed() {
     assert_eq!(tracks[0].age_frames, 2);
     assert_eq!(tracks[0].hit_frames, 2);
     assert_eq!(stabilizer.track(1).expect("track").quality, 0.9);
+}
+
+#[test]
+fn track_stabilizer_counts_duplicate_ids_once_per_frame_and_keeps_last() {
+    let mut stabilizer = TrackStabilizer::new(TrackStabilizationConfig {
+        min_confirmed_observations: 2,
+        ..TrackStabilizationConfig::default()
+    });
+    let observations = [
+        observation_at(1, &[(0.0, 0.0)]),
+        observation_at(1, &[(5.0, 5.0)]),
+    ];
+
+    let tracks = stabilizer.update_for_frame(&observations, 10);
+
+    assert_eq!(tracks.len(), 1);
+    assert_eq!(tracks[0].hit_frames, 1);
+    assert_eq!(tracks[0].age_frames, 1);
+    assert_eq!(tracks[0].lifecycle, TrackLifecycle::Tentative);
+    assert_eq!(
+        tracks[0].observation.points[0],
+        ObservationPoint { x: 5.0, y: 5.0 }
+    );
+
+    let tracks = stabilizer.update_for_frame(&[observation_at(1, &[(6.0, 6.0)])], 11);
+    assert_eq!(tracks[0].hit_frames, 2);
+    assert_eq!(tracks[0].lifecycle, TrackLifecycle::Confirmed);
 }
 
 #[test]

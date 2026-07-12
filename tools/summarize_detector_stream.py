@@ -2,6 +2,7 @@
 
 import argparse
 import csv
+import hashlib
 import json
 import math
 from collections import Counter
@@ -47,6 +48,9 @@ def main():
     parser.add_argument("result_dir", type=Path)
     parser.add_argument("--expected-frames", type=int, required=True)
     parser.add_argument("--reference-detections", type=int, required=True)
+    parser.add_argument("--reference-detection-frames", type=int)
+    parser.add_argument("--reference-max-per-frame", type=int)
+    parser.add_argument("--reference-sha256")
     args = parser.parse_args()
 
     timing_path = args.result_dir / "frame_timings.csv"
@@ -81,6 +85,16 @@ def main():
         work_shape_summary[column] = value_summary(values)
 
     frame_counts = Counter(int(row["frame"]) for row in detection_rows)
+    detection_sha256 = hashlib.sha256(detection_path.read_bytes()).hexdigest()
+    payload_match = (
+        args.reference_sha256 is None or detection_sha256 == args.reference_sha256
+    )
+    shape_match = (
+        (args.reference_detection_frames is None
+         or len(frame_counts) == args.reference_detection_frames)
+        and (args.reference_max_per_frame is None
+             or max(frame_counts.values(), default=0) == args.reference_max_per_frame)
+    )
     summary = {
         "frames": len(timing_rows),
         "detections": len(detection_rows),
@@ -89,6 +103,17 @@ def main():
         "reference_detections": args.reference_detections,
         "detection_delta": len(detection_rows) - args.reference_detections,
         "reference_match": len(detection_rows) == args.reference_detections,
+        "reference_detection_frames": args.reference_detection_frames,
+        "reference_max_detections_per_frame": args.reference_max_per_frame,
+        "detection_sha256": detection_sha256,
+        "reference_sha256": args.reference_sha256,
+        "payload_match": payload_match,
+        "shape_match": shape_match,
+        "exact_match": (
+            len(detection_rows) == args.reference_detections
+            and shape_match
+            and payload_match
+        ),
         "timing": stage_summary,
         "work_shape": work_shape_summary,
     }
@@ -114,6 +139,7 @@ def main():
     print(
         "frames={frames} detections={detections} detection_frames={detection_frames} "
         "max_per_frame={max_detections_per_frame} delta={detection_delta} "
+        "payload_match={payload_match} exact_match={exact_match} "
         "p50_ms={p50:.6f} p95_ms={p95:.6f}".format(
             **summary,
             p50=wall.get("p50_ms", 0.0),

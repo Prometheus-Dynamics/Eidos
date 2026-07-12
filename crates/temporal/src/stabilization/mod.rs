@@ -66,8 +66,10 @@ impl TrackStabilizer {
     ) {
         self.seen_ids.clear();
         self.seen_ids.reserve(observations.len());
-        for observation in observations {
-            self.seen_ids.insert(observation.id);
+        for observation in observations.iter().rev() {
+            if !self.seen_ids.insert(observation.id) {
+                continue;
+            }
             match self.tracks.get_mut(&observation.id) {
                 Some(track) => update_seen_track(self.config, track, observation, frame_index),
                 None => {

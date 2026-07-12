@@ -1328,7 +1328,7 @@ fn label_row_runs_external_reuse<'a>(
                         y: run.y as u16,
                         x0: run.start_x as u16,
                         x1: run.end_x as u16,
-                        label: run.label,
+                        label: run.label as u16,
                     }),
             );
         scratch.previous.clear();

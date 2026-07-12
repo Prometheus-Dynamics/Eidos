@@ -25,6 +25,8 @@ Options:
   --baseline-csv PATH      Local detections_all.csv to compare every case against.
                            Use "none" to disable. If omitted, only cases in this
                            run are compared against the first case.
+  --reference-fixture PATH Exact accepted-output fixture for every case.
+                           Use "none" to disable (default: V651 local-78 fixture).
   --threads N              RAYON_NUM_THREADS for remote run (default: 2).
   --repeats N              Repeat each selected case N times in one upload/run (default: 1).
   --no-build               Skip cross build and upload the existing local binary.
@@ -117,6 +119,7 @@ cm5_ssh_connect_timeout="${CM5_SSH_CONNECT_TIMEOUT:-10}"
 cm5_ssh_alive_interval="${CM5_SSH_ALIVE_INTERVAL:-15}"
 cm5_ssh_alive_count="${CM5_SSH_ALIVE_COUNT:-3}"
 baseline_csv="${CM5_BASELINE_CSV:-auto}"
+reference_fixture="${CM5_REFERENCE_FIXTURE:-fixtures/benchmarks/v651-stills.json}"
 out_root="${CM5_OUT_ROOT:-metrics/cm5-fastedge-runs}"
 target="${CM5_TARGET:-aarch64-unknown-linux-gnu}"
 features="${CM5_FEATURES:-csv,neon,rayon}"
@@ -251,6 +254,11 @@ while [[ $# -gt 0 ]]; do
       baseline_csv="$2"
       shift 2
       ;;
+    --reference-fixture)
+      [[ $# -ge 2 ]] || { echo "missing value for --reference-fixture" >&2; exit 2; }
+      reference_fixture="$2"
+      shift 2
+      ;;
     --threads)
       [[ $# -ge 2 ]] || { echo "missing value for --threads" >&2; exit 2; }
       threads="$2"
@@ -369,6 +377,12 @@ if [[ "$repeats" -gt 1 ]]; then
 fi
 if [[ -n "$baseline_csv" && ! -f "$baseline_csv" ]]; then
   echo "baseline CSV does not exist: $baseline_csv" >&2
+  exit 2
+fi
+if [[ "$reference_fixture" == "none" ]]; then
+  reference_fixture=""
+elif [[ -n "$reference_fixture" && ! -f "$reference_fixture" ]]; then
+  echo "reference fixture does not exist: $reference_fixture" >&2
   exit 2
 fi
 if [[ -n "$mask_dir" && ! -d "$mask_dir" ]]; then
@@ -1081,6 +1095,36 @@ if [[ -n "$baseline_csv" ]]; then
 fi
 baseline_mismatch_count="$(wc -l < "$baseline_mismatch_file" | tr -d ' ')"
 
+reference_mismatch_file="$local_dir/reference_mismatch_cases.txt"
+: > "$reference_mismatch_file"
+reference_mismatch_count=0
+if [[ -n "$reference_fixture" ]]; then
+  reference_detections="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["accepted_reference"]["detections"])' "$reference_fixture")"
+  reference_sha="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["accepted_reference"]["detections_csv_sha256"])' "$reference_fixture")"
+  cp "$reference_fixture" "$local_dir/reference_fixture.json"
+  echo "case,detections,sha256,count_match,payload_match" > "$local_dir/reference_verification.csv"
+  while IFS=$'\t' read -r name _envs; do
+    [[ -n "$name" ]] || continue
+    detections_csv="$local_dir/remote/results/$name/detections_all.csv"
+    [[ -f "$detections_csv" ]] || continue
+    detections="$(awk 'END { print (NR > 0 ? NR - 1 : 0) }' "$detections_csv")"
+    payload_sha="$(sha256sum "$detections_csv" | awk '{print $1}')"
+    count_match=0
+    payload_match=0
+    [[ "$detections" -eq "$reference_detections" ]] && count_match=1
+    [[ "$payload_sha" == "$reference_sha" ]] && payload_match=1
+    printf '%s,%s,%s,%s,%s\n' \
+      "$name" "$detections" "$payload_sha" "$count_match" "$payload_match" \
+      >> "$local_dir/reference_verification.csv"
+    if [[ "$count_match" -ne 1 || "$payload_match" -ne 1 ]]; then
+      printf '%s,detections=%s,expected=%s,sha256=%s,expected_sha256=%s\n' \
+        "$name" "$detections" "$reference_detections" "$payload_sha" "$reference_sha" \
+        >> "$reference_mismatch_file"
+    fi
+  done < "$cases_tsv"
+  reference_mismatch_count="$(wc -l < "$reference_mismatch_file" | tr -d ' ')"
+fi
+
 {
   echo "CM5 fastedge test run"
   echo
@@ -1098,6 +1142,7 @@ baseline_mismatch_count="$(wc -l < "$baseline_mismatch_file" | tr -d ' ')"
   echo "failed_case_count=$failed_case_count"
   echo "detection_mismatch_count=$detection_mismatch_count"
   echo "baseline_mismatch_count=$baseline_mismatch_count"
+  echo "reference_mismatch_count=$reference_mismatch_count"
   echo
   echo "[overview]"
   cat "$local_dir/overview.csv"
@@ -1125,11 +1170,6 @@ archive_tree_sha="$(sha256sum "$archive_manifest_tmp" | awk '{print $1}')"
 mv "$archive_manifest_tmp" "$local_dir/archive_files.sha256"
 tmp_files=("${tmp_files[@]/$archive_manifest_tmp}")
 printf '%s  archive_files.sha256\n' "$archive_tree_sha" > "$local_dir/archive_tree.sha256"
-{
-  echo
-  echo "archive_tree_sha256=$archive_tree_sha"
-  echo "archive_files_sha256=$local_dir/archive_files.sha256"
-} >> "$local_dir/SUMMARY.txt"
 
 if [[ "$keep_remote" -eq 0 ]]; then
   ssh_transfer "rm -rf $remote_dir_q" || true
@@ -1152,6 +1192,12 @@ fi
 if [[ "$baseline_mismatch_count" -gt 0 && "$allow_fail" -eq 0 ]]; then
   echo "baseline_mismatches=$local_dir/baseline_mismatch_cases.txt" >&2
   cat "$baseline_mismatch_file" >&2
+  exit 1
+fi
+
+if [[ "$reference_mismatch_count" -gt 0 && "$allow_fail" -eq 0 ]]; then
+  echo "reference_mismatches=$reference_mismatch_file" >&2
+  cat "$reference_mismatch_file" >&2
   exit 1
 fi
 

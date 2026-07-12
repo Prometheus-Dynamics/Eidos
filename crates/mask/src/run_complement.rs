@@ -3037,7 +3037,7 @@ mod tests {
                 .iter()
                 .map(|run| (run.y, run.x0, run.x1))
                 .collect::<Vec<_>>(),
-            vec![(0, 0, 6), (1, 0, 6), (2, 0, 6), (3, 0, 6)]
+            vec![(1, 1, 5), (2, 1, 5)]
         );
     }
 

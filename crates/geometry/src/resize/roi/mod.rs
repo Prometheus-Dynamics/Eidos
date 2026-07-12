@@ -1,4 +1,4 @@
-pub(crate) use super::*;
+use super::*;
 pub(crate) use crate::types::ResizeLinearIndex;
 pub(crate) fn resize_roi_nearest(
     src_rows: eidos_core::VisibleRows<'_>,

@@ -1,0 +1,9 @@
+{
+  "name": "local78_20260605",
+  "images": 78,
+  "accepted_reference": {
+    "version": "V651",
+    "detections": 1368,
+    "detections_csv_sha256": "b8995ffe0f2390f532055bc7b654ffdd72be5fec2f1c2ce32442877d9f324375"
+  }
+}

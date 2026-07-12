@@ -3,6 +3,44 @@
 This file tracks meaningful detector/data-path versions for the CM5 regular/golden work.
 Only add a version when a real data path, stage boundary, or notable timing/detection result changes.
 
+## 2026-07-12 release-preparation audit and correctness repairs
+
+- Detector baseline remains **V651**. No V655 was assigned because this batch does not
+  change the production-size V651 hot path and has not produced new CM5 timing data.
+- Added the generic Rust-workspace and Eidos-specific release review prompts under
+  `docs/prompts/`, plus the 22-package audit in
+  `docs/release-review-2026-07-12.md`.
+- Restored default/no-Rayon ArUco compilation and made the full packed-word split valid
+  for short frames without changing the existing split for production dimensions.
+- Fixed the motion running-variance SIMD tail offset and added scalar/SIMD public-path
+  coverage for widths 5, 7, 9, and 17.
+- Fixed future-incompatible geometry/motion glob visibility, stale mask assertions,
+  temporal duplicate-ID frame accounting, and quaternion hemisphere interpolation.
+- Repaired stale benchmark binaries. `cargo check --workspace` and
+  `cargo check --workspace --all-targets --all-features` both pass; mask, motion, and
+  temporal pass 731/731, 59/59, and 38/38 tests respectively.
+- Added tracked exact V651 benchmark fixtures. Stills now require 1368 rows with CSV
+  SHA-256 `b8995ffe0f2390f532055bc7b654ffdd72be5fec2f1c2ce32442877d9f324375`;
+  video requires 3149 rows on 1795 frames, maximum three per frame, with CSV SHA-256
+  `9e701d0a8d48f665d6822b273178f365b339a56b82df2faf2de792ef7983fa3d`.
+- Fixed the still harness invalidating its own archive manifest by mutating
+  `SUMMARY.txt` after hashing it.
+- Fresh post-audit V651 CM5 verification (no detector version change):
+  - Stills: `metrics/cm5-fastedge-runs-v651-fresh-verification/20260712T133425Z_432b975f0e19_983273a78df3_e3ac2ca7c0c6/`.
+    Fresh binary SHA-256 `e3ac2ca7c0c60bdda8059583f92fd559e6920322c70b65fced73f886232c904f`
+    matched on host/device. All three trials reproduced exact 1368 and payload hash
+    `b8995ffe0f2390f532055bc7b654ffdd72be5fec2f1c2ce32442877d9f324375`.
+    Wall p50/p95 was `0.902278/1.545239`, `0.991861/1.575475`, and
+    `0.904481/1.550166 ms`.
+  - Video: `metrics/cm5-video-secondary-runs-v651-fresh-verification/20260712T133553Z_f8c3330ad514/`.
+    Fresh binary SHA-256 `f8c3330ad51413d8d92a33b8ef7a729f08beed627d98496bc10ddd93634f2ae1`.
+    All three trials reproduced exact 3149 on 1795/2042 frames, maximum three per
+    frame, and payload hash
+    `9e701d0a8d48f665d6822b273178f365b339a56b82df2faf2de792ef7983fa3d`.
+    Wall p50/p95 was `1.431167/1.779800`, `1.398629/1.763109`, and
+    `1.431296/1.800669 ms`. Exactness passed; the video timing remains above the
+    harness's aspirational `1.5 ms` p95 gate.
+
 ## V654 diagnostic - combined still and video PGO
 
 - Status: successful exact PGO experiment; not promoted as a required production build yet.

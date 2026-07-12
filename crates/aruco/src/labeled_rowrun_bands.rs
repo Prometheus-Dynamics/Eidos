@@ -1619,7 +1619,7 @@ pub(super) fn emit_fastedge_mask_only_labeled_rowruns_nomask_parallel_from_cache
     scratch.trace_candidate_geom_ready = 0;
     let shift = MASK_TILE / 2;
     let config = fastedge_direct_rowrun_config();
-    if full_packed_word_frontend_enabled() {
+    if full_packed_word_frontend_enabled() && full_packed_word_split_y(frame.height).is_some() {
         return emit_full_packed_word_frontend(frame, scratch, threshold, min_range);
     }
     #[cfg(feature = "threshold-substage-timing")]
@@ -2767,6 +2767,43 @@ fn full_packed_word_frontend_enabled() -> bool {
     })
 }
 
+fn full_packed_word_split_y(height: usize) -> Option<usize> {
+    if height < 2 {
+        return None;
+    }
+    let half_tile = MASK_TILE / 2;
+    if height < MASK_TILE {
+        return Some(height / 2);
+    }
+    Some(
+        (((height / 2) / half_tile) * half_tile).clamp(half_tile, height.saturating_sub(half_tile)),
+    )
+}
+
+#[cfg(test)]
+mod packed_word_split_tests {
+    use super::*;
+
+    #[test]
+    fn full_packed_word_split_is_valid_at_small_frame_boundaries() {
+        for height in 0..=96 {
+            let split = full_packed_word_split_y(height);
+            if height < 2 {
+                assert_eq!(split, None, "height {height}");
+            } else {
+                let split = split.expect("height supports two non-empty ranges");
+                assert!(
+                    split > 0 && split < height,
+                    "height {height}, split {split}"
+                );
+                if height >= MASK_TILE {
+                    assert_eq!(split % (MASK_TILE / 2), 0, "height {height}");
+                }
+            }
+        }
+    }
+}
+
 #[cfg(all(test, feature = "rayon"))]
 fn prepare_band_local_grids(
     frame: &Frame,
@@ -3033,8 +3070,8 @@ fn emit_full_packed_word_frontend(
         fused_min_area && !union_aware_area && direct_ccl_birth_area_slots_enabled();
     let survivor_dispatch = fused_min_area
         && std::env::var_os("FASTEDGE_DIRECT_SURVIVOR_DISPATCH").is_some_and(|value| value == "1");
-    let split_y = (((frame.height / 2) / (MASK_TILE / 2)) * (MASK_TILE / 2))
-        .clamp(MASK_TILE / 2, frame.height.saturating_sub(MASK_TILE / 2));
+    let split_y = full_packed_word_split_y(frame.height)
+        .expect("full packed-word frontend requires two non-empty row ranges");
     #[cfg(feature = "rayon")]
     let mut isolated_bottom = scratch
         .isolated_packed_bottom_workspace
@@ -3213,6 +3250,7 @@ fn emit_full_packed_word_frontend(
         }
         result
     };
+    #[cfg(feature = "rayon")]
     let bottom_job = || {
         let workspace = &mut *isolated_bottom;
         #[cfg(feature = "threshold-substage-timing")]
@@ -3360,6 +3398,7 @@ fn emit_full_packed_word_frontend(
         }
         result
     };
+    #[cfg(feature = "rayon")]
     let (top_frontend, bottom_frontend) = rayon::join(top_job, bottom_job);
     #[cfg(not(feature = "rayon"))]
     let (top_frontend, bottom_frontend) = (

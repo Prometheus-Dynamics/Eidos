@@ -9,6 +9,7 @@ pub fn smooth_tag_pose(config: PoseSmoothingConfig, previous: &TagPose, current:
     for (prev, curr) in previous.translation.iter().zip(&mut current.translation) {
         *curr = smooth_f32(alpha, *prev, *curr);
     }
+    align_quaternion_hemisphere(&previous.rotation, &mut current.rotation);
     for (prev, curr) in previous.rotation.iter().zip(&mut current.rotation) {
         *curr = smooth_f32(alpha, *prev, *curr);
     }
@@ -102,6 +103,7 @@ fn smooth_pose_observation(
     for (prev, curr) in previous.position.iter().zip(&mut current.position) {
         *curr = smooth_f32(alpha, *prev, *curr);
     }
+    align_quaternion_hemisphere(&previous.rotation, &mut current.rotation);
     for (prev, curr) in previous.rotation.iter().zip(&mut current.rotation) {
         *curr = smooth_f32(alpha, *prev, *curr);
     }
@@ -123,6 +125,19 @@ fn normalize_quaternion(rotation: &mut [f32; 4]) {
     let inv_len = 1.0 / len_sq.sqrt();
     for value in rotation {
         *value *= inv_len;
+    }
+}
+
+fn align_quaternion_hemisphere(previous: &[f32; 4], current: &mut [f32; 4]) {
+    let dot = previous
+        .iter()
+        .zip(current.iter())
+        .map(|(previous, current)| previous * current)
+        .sum::<f32>();
+    if dot < 0.0 {
+        for value in current {
+            *value = -*value;
+        }
     }
 }
 

@@ -113,8 +113,8 @@ pub(crate) fn update_variance_adapt_always_row(
             for (((mean, variance), dst), &value) in mean
                 .iter_mut()
                 .skip(start)
-                .zip(variance.iter_mut())
-                .zip(dst.iter_mut())
+                .zip(variance.iter_mut().skip(start))
+                .zip(dst.iter_mut().skip(start))
                 .zip(source_row.data().iter().skip(start).take(width - start))
             {
                 update_variance_pixel(f32::from(value), mean, variance, dst, params);

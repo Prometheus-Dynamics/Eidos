@@ -52,14 +52,17 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
-fixture="metrics/video-fixtures/recording_7d7ca24f.json"
+fixture="fixtures/benchmarks/recording_7d7ca24f.json"
 raw_sha="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["raw_gray_sha256"])' "$fixture")"
 raw_bytes="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["raw_gray_bytes"])' "$fixture")"
 frames="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["frames"])' "$fixture")"
 width="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["width"])' "$fixture")"
 height="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["height"])' "$fixture")"
 dictionary="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["dictionary"])' "$fixture")"
-reference_detections="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["historical_reference"]["detections"])' "$fixture")"
+reference_detections="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["accepted_reference"]["detections"])' "$fixture")"
+reference_detection_frames="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["accepted_reference"]["detection_frames"])' "$fixture")"
+reference_max_per_frame="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["accepted_reference"]["max_detections_per_frame"])' "$fixture")"
+reference_detection_sha="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["accepted_reference"]["detections_csv_sha256"])' "$fixture")"
 remote_detector_env="RAYON_NUM_THREADS=$threads"
 for assignment in "${detector_env[@]}"; do
   printf -v quoted_assignment '%q' "$assignment"
@@ -103,7 +106,7 @@ run_dir="$out_root/$run_id"
 mkdir -p "$run_dir"
 cp "$fixture" "$run_dir/fixture.json"
 cp "$binary" "$run_dir/eidos_detect_raw_stream"
-printf 'trial,detections,detection_frames,max_per_frame,p50_ms,p95_ms,qualified\n' > "$run_dir/overview.csv"
+printf 'trial,detections,detection_frames,max_per_frame,payload_match,p50_ms,p95_ms,qualified\n' > "$run_dir/overview.csv"
 
 suite_qualified=1
 for ((trial = 1; trial <= repeats; trial++)); do
@@ -121,14 +124,17 @@ for ((trial = 1; trial <= repeats; trial++)); do
   }
   python3 tools/summarize_detector_stream.py "$trial_dir" \
     --expected-frames "$frames" --reference-detections "$reference_detections" \
+    --reference-detection-frames "$reference_detection_frames" \
+    --reference-max-per-frame "$reference_max_per_frame" \
+    --reference-sha256 "$reference_detection_sha" \
     | tee "$trial_dir/SUMMARY.txt"
-  read -r detections detection_frames max_per_frame p50_ms p95_ms < <(
-    python3 -c 'import json,sys; s=json.load(open(sys.argv[1])); w=s["timing"]["wall"]; print(s["detections"],s["detection_frames"],s["max_detections_per_frame"],w["p50_ms"],w["p95_ms"])' "$trial_dir/summary.json"
+  read -r detections detection_frames max_per_frame payload_match exact_match p50_ms p95_ms < <(
+    python3 -c 'import json,sys; s=json.load(open(sys.argv[1])); w=s["timing"]["wall"]; print(s["detections"],s["detection_frames"],s["max_detections_per_frame"],int(s["payload_match"]),int(s["exact_match"]),w["p50_ms"],w["p95_ms"])' "$trial_dir/summary.json"
   )
-  qualified="$(python3 -c 'import sys; print(int(int(sys.argv[1]) >= int(sys.argv[2]) and float(sys.argv[3]) < float(sys.argv[4])))' "$detections" "$reference_detections" "$p95_ms" "$max_p95_ms")"
+  qualified="$(python3 -c 'import sys; print(int(int(sys.argv[1]) == 1 and float(sys.argv[2]) < float(sys.argv[3])))' "$exact_match" "$p95_ms" "$max_p95_ms")"
   [[ "$qualified" -eq 1 ]] || suite_qualified=0
-  printf '%s,%s,%s,%s,%.6f,%.6f,%s\n' \
-    "$trial" "$detections" "$detection_frames" "$max_per_frame" "$p50_ms" "$p95_ms" "$qualified" \
+  printf '%s,%s,%s,%s,%s,%.6f,%.6f,%s\n' \
+    "$trial" "$detections" "$detection_frames" "$max_per_frame" "$payload_match" "$p50_ms" "$p95_ms" "$qualified" \
     >> "$run_dir/overview.csv"
 done
 
@@ -166,7 +172,7 @@ printf '%s  %s\n' "$local_bin_sha" "eidos_detect_raw_stream" > "$run_dir/binary.
 printf 'features=%s\nrayon_threads=%s\n' "$features" "$threads" > "$run_dir/build_config.txt"
 
 if [[ "$suite_qualified" -ne 1 && "$allow_fail" -ne 1 ]]; then
-  echo "video suite missed >=$reference_detections detections or <$max_p95_ms ms p95" >&2
+  echo "video suite missed the exact V651 payload or <$max_p95_ms ms p95" >&2
   exit 1
 fi
 
