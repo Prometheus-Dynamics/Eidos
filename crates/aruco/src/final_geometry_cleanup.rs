@@ -1,8 +1,7 @@
-use crate::{ArucoDetection2d, ArucoDetections, ArucoQuad, quad_area, quad_bbox_iou, quad_center};
-use eidos_geometry::{
-    point_quad_i_bbox_area as quad_bbox_area, point_quad_i_bounding_size as quad_bbox_size,
-    point_quad_i_bounds as quad_bbox,
+use crate::{
+    ArucoDetection2d, ArucoDetections, ArucoQuad, quad_area, quad_bbox_iou_from_boxes, quad_center,
 };
+use eidos_geometry::point_quad_i_bounds as quad_bbox;
 
 #[derive(Clone, Copy, Debug)]
 pub struct FinalGeometryCleanupConfig {
@@ -26,6 +25,34 @@ pub struct FinalGeometryCleanupConfig {
     pub drop_pathological_slivers: bool,
     pub pathological_sliver_min_aspect: f32,
     pub pathological_sliver_hamming_min_aspect: f32,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct FinalGeometryCleanupMeta {
+    area: f32,
+    center: (f32, f32),
+    bbox: (i32, i32, i32, i32),
+    bbox_width: usize,
+    bbox_height: usize,
+    bbox_area: f32,
+    side_aspect: f32,
+}
+
+impl FinalGeometryCleanupMeta {
+    fn from_detection(detection: ArucoDetection2d) -> Self {
+        let bbox = quad_bbox(detection.quad.corners);
+        let bbox_width = bbox.2.saturating_sub(bbox.0).max(0) as usize;
+        let bbox_height = bbox.3.saturating_sub(bbox.1).max(0) as usize;
+        Self {
+            area: quad_area(&detection.quad),
+            center: quad_center(&detection.quad),
+            bbox,
+            bbox_width,
+            bbox_height,
+            bbox_area: bbox.2.saturating_sub(bbox.0) as f32 * bbox.3.saturating_sub(bbox.1) as f32,
+            side_aspect: quad_side_aspect(detection.quad),
+        }
+    }
 }
 
 impl Default for FinalGeometryCleanupConfig {
@@ -82,17 +109,43 @@ pub fn cleanup_final_detection_geometry_with_scratch(
     config: &FinalGeometryCleanupConfig,
     drop: &mut Vec<bool>,
 ) -> usize {
+    cleanup_final_detection_geometry_with_metadata_scratch(
+        detections,
+        width,
+        height,
+        config,
+        drop,
+        &mut Vec::new(),
+    )
+}
+
+pub(crate) fn cleanup_final_detection_geometry_with_metadata_scratch(
+    detections: &mut ArucoDetections,
+    width: usize,
+    height: usize,
+    config: &FinalGeometryCleanupConfig,
+    drop: &mut Vec<bool>,
+    metadata: &mut Vec<FinalGeometryCleanupMeta>,
+) -> usize {
     let config = config.normalized();
     if !config.enabled || detections.items.len() <= 1 || width == 0 || height == 0 {
         return 0;
     }
 
+    metadata.clear();
+    metadata.extend(
+        detections
+            .items
+            .iter()
+            .copied()
+            .map(FinalGeometryCleanupMeta::from_detection),
+    );
     drop.clear();
     drop.resize(detections.items.len(), false);
-    mark_final_right_edge_partials(detections, width, height, &config, drop);
-    mark_final_cross_id_overlap_conflicts(detections, &config, drop);
-    mark_final_multi_detection_containers(detections, &config, drop);
-    mark_final_pathological_slivers(detections, &config, drop);
+    mark_final_right_edge_partials_cached(detections, metadata, width, height, &config, drop);
+    mark_final_cross_id_overlap_conflicts_cached(detections, metadata, &config, drop);
+    mark_final_multi_detection_containers_cached(detections, metadata, &config, drop);
+    mark_final_pathological_slivers_cached(detections, metadata, &config, drop);
 
     let mut kept_len = 0usize;
     for (read_index, &should_drop) in drop.iter().enumerate().take(detections.items.len()) {
@@ -109,20 +162,9 @@ pub fn cleanup_final_detection_geometry_with_scratch(
     removed
 }
 
-pub fn quad_is_axis_aligned_bbox_like(quad: ArucoQuad) -> bool {
-    let (x0, y0, x1, y1) = quad_bbox(quad.corners);
-    for point in quad.corners {
-        let on_x_edge = (point.x - x0).abs() <= 1 || (point.x - x1).abs() <= 1;
-        let on_y_edge = (point.y - y0).abs() <= 1 || (point.y - y1).abs() <= 1;
-        if !on_x_edge || !on_y_edge {
-            return false;
-        }
-    }
-    true
-}
-
-fn mark_final_pathological_slivers(
+fn mark_final_pathological_slivers_cached(
     detections: &ArucoDetections,
+    metadata: &[FinalGeometryCleanupMeta],
     config: &FinalGeometryCleanupConfig,
     drop: &mut [bool],
 ) {
@@ -133,7 +175,7 @@ fn mark_final_pathological_slivers(
         if drop[index] {
             continue;
         }
-        let side_aspect = quad_side_aspect(detection.quad);
+        let side_aspect = metadata[index].side_aspect;
         if side_aspect >= config.pathological_sliver_min_aspect
             || (detection.hamming_distance > 0
                 && side_aspect >= config.pathological_sliver_hamming_min_aspect)
@@ -143,8 +185,9 @@ fn mark_final_pathological_slivers(
     }
 }
 
-fn mark_final_right_edge_partials(
+fn mark_final_right_edge_partials_cached(
     detections: &ArucoDetections,
+    metadata: &[FinalGeometryCleanupMeta],
     width: usize,
     height: usize,
     config: &FinalGeometryCleanupConfig,
@@ -154,26 +197,26 @@ fn mark_final_right_edge_partials(
         return;
     }
     let frame_max_x = width.saturating_sub(1) as i32;
-    for (index, detection) in detections.items.iter().copied().enumerate() {
+    for (index, _detection) in detections.items.iter().enumerate() {
         if drop[index] {
             continue;
         }
-        let (_min_x, min_y, max_x, max_y) = quad_bbox(detection.quad.corners);
-        let (center_x, _center_y) = quad_center(&detection.quad);
-        if max_x >= frame_max_x.saturating_sub(config.right_edge_margin)
-            && center_x > width as f32 * config.right_edge_center_frac
-            && (min_y as f32) > height as f32 * config.right_edge_min_y_frac
-            && (max_y as f32) < height as f32 * config.right_edge_max_y_frac
-            && quad_area(&detection.quad) < config.right_edge_max_poly_area
-            && quad_bbox_area(detection.quad.corners) < config.right_edge_max_bbox_area
+        let meta = metadata[index];
+        if meta.bbox.2 >= frame_max_x.saturating_sub(config.right_edge_margin)
+            && meta.center.0 > width as f32 * config.right_edge_center_frac
+            && (meta.bbox.1 as f32) > height as f32 * config.right_edge_min_y_frac
+            && (meta.bbox.3 as f32) < height as f32 * config.right_edge_max_y_frac
+            && meta.area < config.right_edge_max_poly_area
+            && meta.bbox_area < config.right_edge_max_bbox_area
         {
             drop[index] = true;
         }
     }
 }
 
-fn mark_final_cross_id_overlap_conflicts(
+fn mark_final_cross_id_overlap_conflicts_cached(
     detections: &ArucoDetections,
+    metadata: &[FinalGeometryCleanupMeta],
     config: &FinalGeometryCleanupConfig,
     drop: &mut [bool],
 ) {
@@ -193,28 +236,40 @@ fn mark_final_cross_id_overlap_conflicts(
             if left.id == right.id {
                 continue;
             }
-            let bbox_iou = quad_bbox_iou(left.quad, right.quad);
-            if bbox_iou < config.cross_id_min_bbox_iou {
+            let left_meta = metadata[left_index];
+            let right_meta = metadata[right_index];
+            if quad_bbox_iou_from_boxes(left_meta.bbox, right_meta.bbox)
+                < config.cross_id_min_bbox_iou
+            {
                 continue;
             }
-            let left_area = quad_area(&left.quad).max(1.0);
-            let right_area = quad_area(&right.quad).max(1.0);
+            let left_area = left_meta.area.max(1.0);
+            let right_area = right_meta.area.max(1.0);
             if left_area.min(right_area) / left_area.max(right_area)
                 < config.cross_id_min_area_ratio
             {
                 continue;
             }
-            let drop_index = cross_id_overlap_drop_index(left_index, left, right_index, right);
+            let drop_index = cross_id_overlap_drop_index_cached(
+                left_index,
+                left,
+                left_meta.area,
+                right_index,
+                right,
+                right_meta.area,
+            );
             drop[drop_index] = true;
         }
     }
 }
 
-fn cross_id_overlap_drop_index(
+fn cross_id_overlap_drop_index_cached(
     left_index: usize,
     left: ArucoDetection2d,
+    left_area: f32,
     right_index: usize,
     right: ArucoDetection2d,
+    right_area: f32,
 ) -> usize {
     if left.hamming_distance != right.hamming_distance {
         if left.hamming_distance > right.hamming_distance {
@@ -222,15 +277,16 @@ fn cross_id_overlap_drop_index(
         } else {
             right_index
         }
-    } else if quad_area(&left.quad) >= quad_area(&right.quad) {
+    } else if left_area >= right_area {
         left_index
     } else {
         right_index
     }
 }
 
-fn mark_final_multi_detection_containers(
+fn mark_final_multi_detection_containers_cached(
     detections: &ArucoDetections,
+    metadata: &[FinalGeometryCleanupMeta],
     config: &FinalGeometryCleanupConfig,
     drop: &mut [bool],
 ) {
@@ -242,15 +298,18 @@ fn mark_final_multi_detection_containers(
             continue;
         }
         let candidate = detections.items[candidate_index];
-        let candidate_area = quad_area(&candidate.quad).max(1.0);
+        let candidate_meta = metadata[candidate_index];
+        let candidate_area = candidate_meta.area.max(1.0);
         if candidate_area < config.container_min_area {
             continue;
         }
-        let (bbox_w, bbox_h) = quad_bbox_size(candidate.quad.corners);
-        let bbox_aspect = bbox_w.max(bbox_h) as f32 / bbox_w.min(bbox_h).max(1) as f32;
-        let side_aspect = quad_side_aspect(candidate.quad);
-        let contained_children = contained_detection_count(
-            detections,
+        let bbox_aspect = candidate_meta.bbox_width.max(candidate_meta.bbox_height) as f32
+            / candidate_meta
+                .bbox_width
+                .min(candidate_meta.bbox_height)
+                .max(1) as f32;
+        let contained_children = contained_detection_count_cached(
+            metadata,
             candidate_index,
             candidate,
             candidate_area,
@@ -261,11 +320,46 @@ fn mark_final_multi_detection_containers(
             || (contained_children >= 1
                 && candidate_area >= config.container_one_child_sliver_min_area
                 && (bbox_aspect >= config.container_one_child_sliver_min_aspect
-                    || side_aspect >= config.container_one_child_sliver_min_aspect))
+                    || candidate_meta.side_aspect >= config.container_one_child_sliver_min_aspect))
         {
             drop[candidate_index] = true;
         }
     }
+}
+
+fn contained_detection_count_cached(
+    metadata: &[FinalGeometryCleanupMeta],
+    candidate_index: usize,
+    candidate: ArucoDetection2d,
+    candidate_area: f32,
+    config: &FinalGeometryCleanupConfig,
+    drop: &[bool],
+) -> usize {
+    let mut contained_children = 0usize;
+    for (child_index, child_meta) in metadata.iter().copied().enumerate() {
+        if candidate_index == child_index || drop.get(child_index).copied().unwrap_or(false) {
+            continue;
+        }
+        if child_meta.area.max(1.0) >= candidate_area * config.container_max_child_area_ratio {
+            continue;
+        }
+        if point_in_quad_f32(child_meta.center, candidate.quad) {
+            contained_children += 1;
+        }
+    }
+    contained_children
+}
+
+pub fn quad_is_axis_aligned_bbox_like(quad: ArucoQuad) -> bool {
+    let (x0, y0, x1, y1) = quad_bbox(quad.corners);
+    for point in quad.corners {
+        let on_x_edge = (point.x - x0).abs() <= 1 || (point.x - x1).abs() <= 1;
+        let on_y_edge = (point.y - y0).abs() <= 1 || (point.y - y1).abs() <= 1;
+        if !on_x_edge || !on_y_edge {
+            return false;
+        }
+    }
+    true
 }
 
 fn quad_side_aspect(quad: ArucoQuad) -> f32 {
@@ -281,30 +375,6 @@ fn quad_side_aspect(quad: ArucoQuad) -> f32 {
         max_side = max_side.max(side);
     }
     max_side / min_side.max(1.0)
-}
-
-fn contained_detection_count(
-    detections: &ArucoDetections,
-    candidate_index: usize,
-    candidate: ArucoDetection2d,
-    candidate_area: f32,
-    config: &FinalGeometryCleanupConfig,
-    drop: &[bool],
-) -> usize {
-    let mut contained_children = 0usize;
-    for (child_index, child) in detections.items.iter().copied().enumerate() {
-        if candidate_index == child_index || drop.get(child_index).copied().unwrap_or(false) {
-            continue;
-        }
-        let child_area = quad_area(&child.quad).max(1.0);
-        if child_area >= candidate_area * config.container_max_child_area_ratio {
-            continue;
-        }
-        if point_in_quad_f32(quad_center(&child.quad), candidate.quad) {
-            contained_children += 1;
-        }
-    }
-    contained_children
 }
 
 fn point_in_quad_f32(point: (f32, f32), quad: ArucoQuad) -> bool {

@@ -3,6 +3,2391 @@
 This file tracks meaningful detector/data-path versions for the CM5 regular/golden work.
 Only add a version when a real data path, stage boundary, or notable timing/detection result changes.
 
+## V654 diagnostic - combined still and video PGO
+
+- Status: successful exact PGO experiment; not promoted as a required production build yet.
+- Training merged three complete 78-image runs and one complete 2,042-frame video run. Profile-use builds targeted Cortex-A76 and were tested independently on both workloads.
+- Three-trial still artifact: `metrics/cm5-fastedge-runs-v654-combined-pgo/20260712T072517Z_b465c807b1dd_48866ccd0b66_12c842396de4/`. Every trial retained exact `1368`. Wall average was `0.941589/0.935458/0.941645 ms`; p95 was `1.521289/1.492190/1.504492 ms`. Mean average/p95 was `0.939564/1.505990 ms`, improving V651 by `5.1%/4.2%`, but two trials still exceeded the strict `1.5 ms` target.
+- Still mean average/p95 stage changes versus V651: emit/CC `0.616125/1.050677 -> 0.582465/1.024067 ms`; decode/post `0.157526/0.236037 -> 0.150109/0.223028 ms`; final postprocess `0.022649/0.041133 -> 0.021693/0.041326 ms`. ROI/quads was effectively unchanged.
+- Three-trial video artifact: `metrics/cm5-video-secondary-runs-v654-combined-pgo/20260712T072602Z_d54ca7f7ed3a/`. Every trial retained exact `3149`. Wall p50/p95 was `1.404833/1.822552`, `1.422352/1.833691`, and `1.393935/1.766728 ms`. Mean wall p95 improved only `1.2%` versus V651.
+- Decision: combined PGO is the best single general-purpose profile tested, but it does not qualify the still target and gives up most of the video-only profile's tail win. Keep V651 source as the architecture baseline; PGO is an optional build lever, not a substitute for source optimization.
+
+## V653 diagnostic - video-trained PGO
+
+- Status: successful workload-specific PGO experiment; exact on both datasets but not suitable as the general default.
+- Three-trial video artifact: `metrics/cm5-video-secondary-runs-v653-video-pgo/20260712T072428Z_c769a8b59253/`. Every trial retained exact `3149`. Wall p50/p95 was `1.417769/1.806823`, `1.391741/1.740764`, and `1.416833/1.779897 ms`. Mean wall average/p95 improved from V651's `1.464626/1.828901` to `1.444892/1.775828 ms`, or `1.3%/2.9%` (`20/53 us`).
+- Video mean average/p95 stage changes versus V651: emit/CC `1.085842/1.360804 -> 1.082727/1.319718 ms`; ROI/quads `0.173074/0.224344 -> 0.168117/0.219640 ms`; decode/post `0.147651/0.207094 -> 0.140828/0.197942 ms`; final postprocess `0.002965/0.004708 -> 0.002389/0.003659 ms`.
+- Still cross-check artifact: `metrics/cm5-fastedge-runs-v653-video-pgo/20260712T072343Z_b465c807b1dd_48866ccd0b66_5961a015433a/`. Exact `1368` was retained, but mean p95 regressed from `1.571694` to `1.629167 ms` despite a small average improvement. The profile is over-specialized for the video's branch distribution and code layout.
+
+## V652 diagnostic - still-trained PGO and AArch64 profile build support
+
+- Status: successful workload-specific PGO experiment; strongest still result, exact on both datasets.
+- Training used three complete runs of all 78 stress images. The old CM5 cross sysroot lacks glibc's `memfd_create` symbol, while Rust profile generation keeps otherwise dead Styx memfd code linked. `tools/pgo/memfd_create_aarch64.S` provides a profile-build-only compatibility wrapper through AArch64 Linux syscall 279; it does not alter detector source or release behavior.
+- Three-trial still artifact: `metrics/cm5-fastedge-runs-v652-still-pgo/20260712T072212Z_b465c807b1dd_48866ccd0b66_c32dd17674af/`. Every trial retained exact `1368`. Wall average was `0.945647/0.933479/0.917213 ms`; p95 was `1.489173/1.570252/1.471400 ms`. Mean average/p95 improved from V651's `0.989921/1.571694` to `0.932113/1.510275 ms`, or `5.8%/3.9%` (`58/61 us`), but one trial remained above target.
+- Still mean average/p95 stage changes versus V651: emit/CC `0.616125/1.050677 -> 0.576166/1.024621 ms`; decode/post `0.157526/0.236037 -> 0.149538/0.219651 ms`; boundary extrema `0.008108/0.013327 -> 0.005942/0.009234 ms`; final postprocess `0.022649/0.041133 -> 0.021297/0.039760 ms`.
+- Video cross-check artifact: `metrics/cm5-video-secondary-runs-v652-still-pgo/20260712T072257Z_bd53757a365d/`. Every trial retained exact `3149`, but mean wall average/p95 slightly regressed to `1.473394/1.834528 ms`. The still profile does not generalize to the video workload.
+- Conclusion: PGO confirms code layout and branch weighting leave roughly `4%` still-tail headroom, concentrated in emit/CC and decode. It does not reveal a single removable stage and does not by itself meet the three-trial qualification rule.
+
+## V651 accepted consolidation - scoped recovery plus base-union instrumentation
+
+- V642's family-scoped failed-local removal and V643's non-overlapping base-union timers are consolidated after removing every rejected V645-V650 sampler/threshold experiment. Builds and `git diff --check` pass; no rejected runtime gates or specialized dual-sampler code remain.
+- Three-trial still proof: `metrics/cm5-fastedge-runs-v651-architecture-consolidated/20260712T064931Z_b465c807b1dd_517d989a7e15_10ff0f134483/`. Every trial retained exact `1368` with no detection mismatch. Wall average was `0.990840/1.006562/0.972361 ms`; p95 was `1.595250/1.645484/1.474349 ms`, so the overall three-trial `<1.5 ms` objective remains open.
+- Still mean average/p95 stage breakdown: emit/CC `0.616125/1.050677`, ROI/quads `0.159609/0.258243`, hull DP `0.079321/0.136732`, predecode edge refinement `0.060566/0.108318`, decode/post `0.157526/0.236037`, base decode `0.036340/0.060586`, failed-local build `0.062736/0.109234`, actual failed-local decode `0.003998/0.011847`, and final postprocess `0.022649/0.041133 ms`.
+- Three-trial video proof: `metrics/cm5-video-secondary-runs-v651-architecture-consolidated/20260712T065043Z_c9109456d4de/`. Every trial retained exact `3149` on `1795` frames. Wall p50/p95 was `1.423740/1.810884`, `1.436222/1.869745`, and `1.410056/1.806074 ms`.
+- Video mean average/p95 stage breakdown: emit/CC `1.085842/1.360804`, ROI/quads `0.173074/0.224345`, hull DP `0.107849/0.140471`, predecode edge refinement `0.043018/0.063676`, decode/post `0.147651/0.207094`, base decode `0.135840/0.195180`, and final postprocess `0.002965/0.004708 ms`. Failed-local is exactly zero.
+- Base-union detail proves the remaining video decode cost is intrinsic to two useful samplers: primary `0.075090/0.108569 ms`, perspective extra `0.058970/0.085726`, selection `0.000809/0.001203`, and publish `0.000272/0.000482 ms` average/p95. Removing either sampler loses 94-143 real outputs; fused sampling saves only about 3 us and changes 16h5 behavior.
+- Architectural conclusion: one canonical geometry owner is mandatory because independently published overlapping quads can reduce recall. Direct row-span line fitting proved hull geometry can be halved but lost 74 detections. The next geometry attempt must improve edge ownership within one component candidate. For the active latency objective, the dominant repeatable tail remains packed emit/CC (`1.05 ms` still and `1.36 ms` video p95), not decode bookkeeping.
+
+## V650 rejected - exact midpoint threshold histogram
+
+- Status: rejected and removed. V649's first histogram incorrectly cleared each intensity group immediately and returned `3164`; V650 reproduced the original adjacent-value midpoint and strict-less-than semantics exactly, restoring `3149`. Artifacts: `metrics/cm5-video-secondary-runs-v649-threshold-histogram/20260712T064400Z_33a405e997c9/` and `metrics/cm5-video-secondary-runs-v650-exact-threshold-histogram/20260712T064549Z_9ca745d83a1a/`.
+- The exact histogram was not faster: base decode averaged/p95 `0.140094/0.207945 ms`, and wall p50/p95 regressed to `1.484944/1.980068 ms`. Initializing 256 masks and scanning the byte domain cancels the avoided 36-element comparison sort.
+
+## V648 rejected - fixed primary threshold sweeps
+
+- Status: selector-only rejection. Five and seven fixed thresholds retained the perspective fallback but returned only `3115` and `3116` video detections. Artifacts: `metrics/cm5-video-secondary-runs-v648-sweep5-primary/20260712T064153Z_b39e1d228334/` and `metrics/cm5-video-secondary-runs-v648-sweep7-primary/20260712T064102Z_b39e1d228334/`.
+- Conclusion: 33-34 real detections require thresholds derived from observed payload values. The adaptive threshold search cannot be capped to a small fixed set.
+
+## V647 rejected - min/max primary with perspective fallback
+
+- Status: selector-only rejection. A cheap min/max primary plus the accepted perspective best-Hamming fallback returned `3065`, losing 84 detections, although wall p50/p95 improved to `1.399500/1.779866 ms`. Artifact: `metrics/cm5-video-secondary-runs-v647-minmax-primary/20260712T063938Z_b39e1d228334/`.
+- Conclusion: the standard adaptive best-threshold sampler supplies unique outputs that perspective sampling does not recover.
+
+## V646 rejected - perspective-first base decode
+
+- Status: selector-only rejection. Swapping the perspective sampler to primary and standard sampling to extra retained exact `3149`, but retries barely changed from `38.118` to `38.094` inputs/frame and base decode regressed to `0.144107/0.212941 ms` average/p95. Artifact: `metrics/cm5-video-secondary-runs-v646-perspective-first/20260712T063837Z_b39e1d228334/`.
+
+## V645 rejected - fused dual base sampler
+
+- Status: rejected and fully removed. A gated single-owner loop computed standard and projective coordinates together, reused 3x3 means at identical rounded pixels, decoded standard first, and decoded perspective only after failure. Still artifact: `metrics/cm5-fastedge-runs-v645-fused-dual-base/20260712T063300Z_b465c807b1dd_7c7ca43ba68b_ed34b6f1275c/`; it returned `1370` versus control `1368`, adding `cap006,id22` and changing source ownership/rows, so it was not exact for 16h5.
+- Video remained exact `3149`. Three-trial candidate artifact `metrics/cm5-video-secondary-runs-v645-fused-dual-proof3/20260712T063537Z_b39e1d228334/` versus same-binary control `metrics/cm5-video-secondary-runs-v645-control-proof3/20260712T063654Z_b39e1d228334/`: fused base decode improved only `0.140894 -> 0.138122 ms` average and `0.203871 -> 0.201933 ms` mean p95. Wall average slightly regressed; mean p95 improved about `11 us` amid larger trial variance. This is too small for the specialized duplicate path and altered still behavior.
+
+## V644 rejected - single perspective base sampler
+
+- Status: selector-only rejection. Perspective best-Hamming without the standard sampler returned `3055`, losing 94 video detections; standard-only V641 returned `3006`. Artifact: `metrics/cm5-video-secondary-runs-v644-single-perspective/20260712T062937Z_c9109456d4de/`. Both samplers supply unique detections.
+
+## V643 diagnostic retained - base union child timing
+
+- Non-overlapping base-union timers now report primary decode, extra-candidate selection, extra decode, and extra publish. Video artifact: `metrics/cm5-video-secondary-runs-v643-base-decode-child-timing/20260712T062810Z_c9109456d4de/`, exact `3149`.
+- Base decode averaged/p95 `0.137376/0.198860 ms`: primary `0.076304/0.112129`, perspective extra `0.059240/0.085387`, selection `0.000825/0.001204`, and publish `0.000301/0.000518 ms`. The cost is sampler/threshold work, not union bookkeeping.
+
+## V642 accepted - family-scoped failed-local recovery
+
+- The 16h5-tuned failed-local search now runs only for the AprilTag16h5 fast path. V641 proved that it supplies 31 stress-suite detections but zero outputs across all 2,042 AprilTag36h11 video frames; the generic base plus perspective-extra pair remains unchanged.
+- Still proof: `metrics/cm5-fastedge-runs-v642-family-scoped-failed-local/20260712T062318Z_b465c807b1dd_42cfdb11e72a_77fc531f3f65/`, exact `1368`. The 16h5 path and its stage breakdown are unchanged; wall p95 in the trial was `1.598110 ms` and remains dominated by the independent packed-frontend tail.
+- Three-trial video proof: `metrics/cm5-video-secondary-runs-v642-family-scoped-failed-local/20260712T062424Z_0e55feebb5d9/`, exact `3149` on `1795` frames in every trial. Wall p50/p95 was `1.466287/1.927824`, `1.436945/1.850497`, and `1.460371/1.939842 ms`.
+- Video `decode_post` average/p95 was `0.152526/0.218717`, `0.151621/0.216588`, and `0.152239/0.217367 ms`, improving roughly `41 us` average and `40 us` p95 versus V634's `0.193689/0.258164 ms`. Failed-local build and decode are now exactly zero; base decode remains `0.139-0.140 ms` average and `0.201-0.204 ms` p95.
+
+## V641 diagnostic - real-video decode dependency decomposition
+
+- Status: diagnostic only. Three one-factor CM5 video ablations used the V634-equivalent default binary on all 2,042 frames. Disabling the base extra decoder returned `3006`, losing 143 real detections; artifact `metrics/cm5-video-secondary-runs-v641-no-base-extra/20260712T061959Z_ab13976f0012/`. Disabling global predecode edge refinement returned the old `2982`, losing 167; artifact `metrics/cm5-video-secondary-runs-v641-no-preedge/20260712T062050Z_ab13976f0012/`.
+- Disabling failed-local recovery retained exact `3149` on `1795` frames, maximum three per frame, at wall p50/p95 `1.446797/1.927817 ms`; artifact `metrics/cm5-video-secondary-runs-v641-no-failed-local/20260712T062142Z_ab13976f0012/`. V634 control was `1.491000/1.901924 ms`; isolated wall tails remain noisy, but contribution is unambiguous.
+- Conclusion: the video's near-two-attempt base decode is not redundant; the perspective extra decoder supplies 143 real outputs, and global corner refinement supplies 167. In contrast, the current failed-local policy supplies zero video outputs while considering about 18 base-missed quads per frame. The next candidate should omit this 16h5-tuned rescue policy for non-16h5 grids while preserving the still suite unchanged.
+
+## V640 rejected - hull-first alternate quad ownership
+
+- Status: rejected with the V638/V639 row-span line solver and fully removed. V639 appended the direct-line candidate before the hull candidate and fell to `1330`, demonstrating that overlapping alternate geometry can displace a better physical-tag candidate during downstream deduplication. V640 reversed publication order, but still returned `1330`; later refinement/result selection remained sensitive to the extra overlapping candidate. Artifacts: `metrics/cm5-fastedge-runs-v639-rowspan-line-contribution/20260712T061640Z_b465c807b1dd_e5291489bf8e_aae37ff6e969/` and `metrics/cm5-fastedge-runs-v640-quad-ownership-order/20260712T061758Z_b465c807b1dd_9833be4f4576_99b9c48157e9/`.
+- Conclusion: alternate quad sources are not independent additive evidence. They compete for ownership of one physical tag before and after decoding, and a worse alternate can reduce recall even when the accepted hull remains present. Future geometry experiments must select one canonical quad per component or compare alternatives within one owned candidate; publishing both is invalid.
+
+## V638 rejected - direct row-span four-line quad
+
+- Status: rejected and removed. A new diagnostic solver used the existing sampled component row-span boundary points, assigned each point to the closest extrema-seed side, fit four PCA lines, and intersected them, replacing convex hull plus Douglas-Peucker without rescanning grayscale. Artifact: `metrics/cm5-fastedge-runs-v638-rowspan-line-quad/20260712T061511Z_b465c807b1dd_42b7a97165cd_4deee7b78b04/`.
+- It cut hull p95 from `0.135504` to `0.069828 ms` and ROI p95 from `0.263861` to `0.213729 ms`, proving that the hull/DP computation can be halved. Recall fell from `1368` to `1294`; removing global preedge returned `1291`. Adding the extrema candidate returned `1287`.
+- Conclusion: nearest-seed-side PCA is fast but row endpoints do not provide reliable four-side support for damaged, concave, or perspective components. The speed target is plausible, but the correct design needs a canonical per-component solver with stronger edge ownership rather than an independently published alternate.
+
+## V637 rejected - component-extrema seed plus photometric four-line fit
+
+- Status: rejected and removed. A diagnostic predecode mode replaced the accepted side-offset refiner with the existing four-edge gradient line fitter, testing current hull seeds, direct boundary-extrema seeds, and span-extrema-only seeds. Artifact: `metrics/cm5-fastedge-runs-v637-component-photometric-quad/20260712T061213Z_b465c807b1dd_1fced64436e1_81154d3f98a3/`.
+- Control retained `1368` at ROI/decode p95 `0.246883/0.256378 ms`. Gradient fitting on hull seeds returned `1366`, raised ROI p95 to `0.605015 ms`, and produced a `26.806241 ms` wall outlier. Boundary-extrema plus gradient fitting returned `1095` at `0.432874 ms` ROI p95. Span-extrema-only produced no detections.
+- Conclusion: the generic photometric four-line fitter is both too broad and less reliable than the accepted side-offset solver. Existing extrema do not retain enough component shape to replace hull DP. The next direct solver must consume the already-built row-span boundary points and avoid another image scan.
+
+## V636 rejected - failed-only universal corner refinement
+
+- Status: rejected and removed. A gated candidate disabled the global predecode refiner, applied that same in-place corner solver only to base-missed quads, decoded the corrected misses once, and removed newly successful candidates before the existing sequential fallback. Artifact: `metrics/cm5-fastedge-runs-v636-failed-only-universal-refine/20260712T061008Z_b465c807b1dd_e9d3087aa150_0c331eb1ce4b/`.
+- Control retained `1368` at wall/ROI/decode p95 `1.525937/0.273396/0.230438 ms`. Failed-only refinement returned `1366` and raised decode p95 to `0.277042 ms`; replacing the existing failed edge-refine variants still returned `1366` at `0.258095 ms` decode p95. Removing split construction as well returned only `1338`, although decode p95 fell to `0.159086 ms`.
+- Conclusion: the current global refiner's two unique still detections depend on correcting geometry before the initial base decode, and replaying it on misses does not recover them. It also cannot replace split recovery. A useful one-shot path needs a different component-to-quad solver, not a later placement of the existing operation.
+
+## V635 diagnostic - quad and decode architecture decomposition
+
+- Status: diagnostic only; V634 remains the accepted source. A same-binary CM5 matrix separately disabled global predecode edge refinement, failed-local recovery, the base extra decoder, and hull-DP geometry. Artifact: `metrics/cm5-fastedge-runs-v635-architecture-decomposition/20260712T060645Z_b465c807b1dd_0c60a65b23ce_3ec7ec995ebb/`.
+- Control retained exact `1368`; `roi_quads` averaged/p95 `0.165298/0.282315 ms`, including hull DP `0.080581/0.145925 ms` and global predecode edge refinement `0.063684/0.118494 ms`. `decode_post` averaged/p95 `0.163026/0.239917 ms`; base decode was only `0.038896/0.068997 ms`, while failed-local build/decode was `0.064461/0.115299` and `0.004148/0.012018 ms` respectively.
+- Disabling global edge refinement returned `1366` and reduced `roi_quads` average/p95 to `0.102982/0.160528 ms`. Disabling failed-local returned `1337` and reduced decode p95 to `0.105015 ms`. Disabling the base extra decoder returned `1359`. Boundary extrema without hull DP returned only `1105`, despite reducing hull work to effectively zero.
+- Conclusion: the strict/base decoder is already below `0.1 ms` on the still suite. The fixed taxes are global image refinement over every quad and failed-local candidate manufacture; however, both recovery paths and the extra decoder contribute real detections. The next experiment must move refinement onto base misses and measure whether one higher-quality miss correction can replace always-on refinement plus split construction. Direct extrema are not an adequate replacement for hull geometry.
+
+## V634 accepted - compile-time reportless rolling production builder
+
+- Both production ArUco workers now call a compile-time reportless rolling builder. The existing reporting method remains the exact test/diagnostic path, but production no longer accumulates per-slab active/full/partial counts, plan counts, or per-row counts that its callers immediately discarded. Mask words, CCL inputs, downstream topology, and public reporting behavior are unchanged.
+- Rolling/materialized exactness, the band-local halo fixture, and production builds passed. Three-trial CM5 artifact: `metrics/cm5-fastedge-runs-v634-reportless-rolling-builder-scout3/20260712T042931Z_b465c807b1dd_0c60a65b23ce_3ec7ec995ebb/`. Every trial retained exact `1368`; wall p95 was `1.509635/1.591234/1.567492 ms` versus V631's `1.527226/1.533446/1.648051 ms`. Average latency regressed by roughly `9 us`, so this is a tail rather than center win and still does not qualify all trials below `1.5 ms`.
+- Mandatory video: `metrics/cm5-video-secondary-runs-v634-reportless-rolling-builder/20260712T043100Z_ab13976f0012/`, exact `3149` at wall p50/p95 `1.491000/1.901924 ms`. Versus V631, p50 regressed by about `19 us` while p95 improved by about `42 us`; the active objective prioritizes the repeatable p95 reduction.
+
+## V633 rejected - derive retained CCL run count at finalization
+
+- Status: rejected and fully removed. The labels-only production CCL retains every emitted run, so the candidate removed the hot saturating `run_count` increment and derived the identical diagnostic once from the retained vector length. All 33 focused bitmask/CCL tests, rolling exactness tests, and the production build passed.
+- Three-trial CM5 artifact: `metrics/cm5-fastedge-runs-v633-derived-retained-run-count-scout3/20260712T042334Z_b465c807b1dd_8eef243df521_44039dcdfe33/`. Exact `1368` was retained, but wall average was effectively flat/slightly worse at `0.957190/0.975124/0.979336 ms`, and p95 was `1.616303/1.615606/1.657892 ms` versus V631's `1.527226/1.533446/1.648051 ms`.
+- Decision: restore per-run accounting. The final retained-vector dependency and changed code layout offset the removed increment; this does not reduce the active tail.
+
+## V632 rejected - eager validated neighbor-row window
+
+- Status: rejected and fully removed. The candidate validated the radius-two five-row cell-stat window once per slab and passed direct row references to all weak-cell support probes, removing repeated ring/tag/length validation from each candidate. The filter-enabled rolling/materialized differential fixture and production build passed.
+- Three-trial CM5 artifact: `metrics/cm5-fastedge-runs-v632-validated-neighbor-window-scout3/20260712T041904Z_b465c807b1dd_21113c7310a6_9c0c5dc23a40/`. Exact `1368` and ROI shape were retained, but wall average regressed to `1.021936/0.970240/0.994474 ms` and p95 to `1.703122/1.535525/1.722275 ms` versus V631's `0.943583/0.968110/0.993040` average and `1.527226/1.533446/1.648051` p95.
+- Decision: restore on-demand neighbor-row validation. V631 made the modulo cheap enough that paying five validations on every slab is worse than validating only rows reached by weak candidates.
+
+## V631 accepted - compile-time rolling ring cardinalities
+
+- The rolling frontend's invariant seven-row cell ring and three-row raw-grid rings are now named compile-time constants at every hot index site. This removes dynamic `Vec::len()` divisors from cell lookup, raw-grid construction, smoothing lookup, selection, and neighbor filtering while retaining the tag checks and identical storage topology.
+- Exact rolling/materialized differential tests and the production build passed. Three-trial CM5 artifact: `metrics/cm5-fastedge-runs-v631-fixed-ring-cardinality-scout3/20260712T041343Z_b465c807b1dd_aa098e8915d8_31e6b651c973/`. Every trial retained exact `1368`; wall average was `0.943583/0.968110/0.993040 ms`, and p95 was `1.527226/1.533446/1.648051 ms`. The goal remains unqualified, but center time improved by roughly `10 us` versus V629.
+- Mandatory video: `metrics/cm5-video-secondary-runs-v631-fixed-ring-cardinality/20260712T041513Z_d8eed41ea43f/`, exact `3149` at wall p50/p95 `1.471805/1.943684 ms`, improving another roughly `10 us` over V629's `1.482250/1.953353 ms`.
+
+## V630 rejected - sliding bounded grid smoothing
+
+- Status: rejected and fully removed. The candidate replaced the rolling radius-one smoother's repeated neighborhood scans and variable division with exact one-, two-, and three-row sliding kernels using constant divisors. Differential grid-mean and full rolling-mask fixtures passed.
+- Ordered matrix: `metrics/cm5-fastedge-runs-v630-sliding-smooth-matrix/20260712T040147Z_b465c807b1dd_04264a6e8475_e3be71eaffb7/`; reverse matrix: `metrics/cm5-fastedge-runs-v630-sliding-smooth-reverse/20260712T040224Z_b465c807b1dd_04264a6e8475_e3be71eaffb7/`. Every path retained exact `1368`. Across six observations smoothing-only improved center timing but mean wall p95 was only `1.605487 ms` versus control `1.618286 ms`, and combining it with V629 regressed mean average/p95 to `1.009073/1.627866 ms` versus V629 alone at `0.990971/1.559935 ms`.
+- Decision: remove it. The extra smoothing kernel/code layout interferes with the stronger raw-grid specialization and does not provide an independently useful tail win.
+
+## V629 accepted - fixed 2x2 interior raw-grid aggregation
+
+- Production rolling grid construction now directly combines the four cached 16x16 cell records for every full 32x32 tile and uses the exact fixed rounded mean `(sum + 512) >> 10`; clipped and irregular edge tiles retain the generic path. This removes dynamic inner loops and `UDIV` from the common tile topology without making assumptions about frame dimensions or content.
+- Exact rolling/materialized differential fixtures and production builds passed. Ordered still A/B: `metrics/cm5-fastedge-runs-v629-specialized-raw-grid-ordered/20260712T035806Z_b465c807b1dd_9d23db4da3fc_6215c6b26cf1/`. The larger ordered/reverse V630 matrices above supply six observations per V629/control path: both retained exact `1368`; V629 improved mean wall average/p95 `1.001389/1.618286 -> 0.990971/1.559935 ms` and emit/CC p95 `1.100197 -> 1.041165 ms`.
+- Mandatory paired video: candidate `metrics/cm5-video-secondary-runs-v629-specialized-raw-grid/20260712T040421Z_27eb13588110/`, control `metrics/cm5-video-secondary-runs-v629-control-paired/20260712T040519Z_27eb13588110/`. Both retained exact `3149`; V629 improved wall p50/p95 `1.534944/2.027832 -> 1.482250/1.953353 ms`.
+- Fresh ungated three-trial proof: `metrics/cm5-fastedge-runs-v629-baked3/20260712T041038Z_b465c807b1dd_99d0df64e4d3_88730a484ca3/`. Every trial retained exact `1368`; wall average was `0.995949/0.965015/0.974017 ms`, while p95 remained unqualified at `1.841653/1.605534/1.613376 ms` due to the variable emit tail.
+
+## V628 rejected - incremental rolling cell-row preparation
+
+- Status: rejected and fully removed. The candidate tracked the already-prepared end of the seven-cell-row rolling halo so each new 16-row slab checked only its single entering cell row instead of revisiting all seven tagged slots. The exact rolling differential fixtures and production build passed.
+- Three-trial same-binary CM5 artifact: `metrics/cm5-fastedge-runs-v628-incremental-cell-prep-ordered/20260712T035411Z_b465c807b1dd_f68fef8bccea_c3299746d4eb/`. Both paths retained exact `1368` and identical ROI shape. Candidate mean wall average/p95 regressed from `1.003241/1.663618 ms` to `1.040832/1.736051 ms`; emit/CC average was also not consistently improved.
+- Decision: restore the simple tagged-slot loop. At only six redundant tag checks per slab, the bookkeeping is below the useful optimization granularity and perturbs the hot loop more than it saves. Continue with the actual raw-grid arithmetic and memory traffic.
+
+## V627 accepted baseline consolidation - rolling-only production frontend
+
+- Status: accepted architecture cleanup; not a claimed speed win. After V625/V626 passed still and video checks, the production full-word frontend no longer consults `FASTEDGE_ROLLING_BAND_BUILD`, `FASTEDGE_DIRECT_WORD_LOCAL_BANDS`, or the old band-local preparation switch. Both workers unconditionally produce compact local masks through the rolling builder. Materialized grid preparation remains test-only as an exact differential oracle, and its unused production scratch fields are compiled out.
+- Focused rolling-mask, grid-smoothing, and ArUco halo-reference tests pass; the production example builds with `csv,neon,rayon` and with worker-substage instrumentation. This removes the possibility that an unset/stale environment value silently restores the V594 materialized path.
+- Fresh three-trial CM5 artifact: `metrics/cm5-fastedge-runs-v627-rolling-only-baked3/20260712T034741Z_b465c807b1dd_0b14267fa8b9_afae858b137f/`. Every trial retained exact `1368` and ROI shape `21.910/43`. Wall averages were `0.990311/1.008132/0.992786 ms`; p95 was `1.680709/1.592024/1.603284 ms`.
+- Conclusion: the rolling-only base is solidified, but the active `<1.5 ms` three-trial requirement remains unmet. The low ~`0.997 ms` center and variable p95 continue to implicate packed-worker scheduling/tail behavior rather than ordinary downstream work.
+
+## V626 accepted - cache repeated rolling background rows
+
+- Status: accepted and baked without a runtime gate. Consecutive 16-row slabs share either the same regular or shifted 32px tile row, but V625 recomputed the identical radius-one smoothed background row on both visits. V626 tags the two background vectors and returns immediately on the repeated grid row; raw tile rows, cutoffs, packed masks, and downstream data are unchanged.
+- Instrumented same-binary scout: `metrics/cm5-fastedge-runs-v626-rolling-background-cache-scout/20260712T034105Z_b465c807b1dd_dc541c962e21_c41b5250a698/`. Both paths retained exact `1368`. The target rolling-build average improved `0.238596 -> 0.234191 ms`; top/bottom worker averages improved by roughly `6/12 us`, and enclosing publish average improved `0.345635 -> 0.340643 ms`. One-shot p95 order favored the control and was not used as evidence.
+- Mandatory paired video: cached `metrics/cm5-video-secondary-runs-v626-background-cache/20260712T034236Z_2833aa4e4ed1/` versus uncached `metrics/cm5-video-secondary-runs-v626-uncached-paired/20260712T034328Z_2833aa4e4ed1/`. Both retained exact `3149`; cached wall p50/p95 improved `1.526852/1.996863 -> 1.488435/1.932861 ms`.
+- Decision: remove the comparison gate and environment lookup, retaining unconditional row tags. This is a small exact still-stage reduction and a clear real-video win; the three-trial still goal remains active.
+
+## V625 accepted - true rolling cell/grid packed frontend
+
+- Status: accepted and promoted as the default `FASTEDGE_ROLLING_BAND_BUILD` path. Each existing V594 worker now computes every needed frame-global 16x16 cell sum/min/max row once into a tagged seven-row ring, derives regular and shifted raw 32x32 tile rows from those cells, performs exact bounded radius-one smoothing over tagged three-row grid rings, and immediately selects/emits each 16-row packed slab. It preserves the existing two compact masks, labels-only CCL, split-boundary join, geometry, quads, and decode.
+- Unlike rejected V620, V625 never rescans raw 32x32 tile rectangles. The rolling selector also preserves the production isolated-mixed, isolated-full, and low-contrast-full neighbor filters in global cell coordinates. Differential coverage checks exact reports and packed words across dimensions around 16/32/64, partial edges, both aligned split residues modulo 32, active masks, grouping, randomized pixels, and production filter defaults.
+- Initial build-only scout failed before device timing because the rolling row helper lacked the existing local `unsafe_code` allowance around private NEON kernels; the second scout failed fast because production neighbor filters were intentionally unsupported by the first draft. Both contracts were fixed and covered before the valid comparison.
+- Valid instrumented scout: `metrics/cm5-fastedge-runs-v625-rolling-band-scout2/20260712T033300Z_b465c807b1dd_4a75190fbd36_618fab11d3de/`. Both paths retained exact `1368` and ROI shape `21.910/43`; rolling improved wall average/p50/p95 `1.072214/0.994703/1.824979 -> 1.004106/0.923315/1.630026 ms`.
+- Candidate-first production three-trial artifact: `metrics/cm5-fastedge-runs-v625-rolling-band-reverse3/20260712T033407Z_b465c807b1dd_4a75190fbd36_f4adb2d2cc25/`. Every path retained exact `1368`. Rolling average across trials was `0.987921 ms` versus materialized `1.036392 ms`; rolling p95 was `1.566574/1.674363/1.536713 ms` versus `1.601410/1.748938/1.684016 ms`. This is a real cost reduction but still misses the three-trial `<1.5 ms` goal.
+- Mandatory paired video: rolling `metrics/cm5-video-secondary-runs-v625-rolling-band/20260712T033521Z_565fb727d78e/` versus materialized `metrics/cm5-video-secondary-runs-v625-materialized-paired/20260712T033613Z_565fb727d78e/`. Both retained exact `3149`; rolling improved wall p50/p95 `1.576037/2.052954 -> 1.484963/1.911373 ms`.
+- Fresh baked-default proof: `metrics/cm5-fastedge-runs-v625-rolling-baked3/20260712T033818Z_b465c807b1dd_fc2975567d28_90e78bd1cbbf/`. Every trial retained exact `1368`; wall average was `0.992984/0.969525/1.019289 ms` and p95 `1.571116/1.520170/1.716049 ms`. The new base is faster but does not yet qualify `<1.5 ms` in any trial.
+- Refreshed baseline family matrix: `metrics/cm5-video-secondary-runs-v625-baseline-family-refresh/20260712T031742Z_d43e14bb3391/`. Correct 36h11 retained `3149`; wrong 25h9 and 36h10 were clean at zero, but wrong 16h5 still produced `1692` aliases and wrong ArUco4x4_50 produced `12289`. Physical lattice-size rejection remains an explicit completion blocker independent of this frontend win.
+
+## V624 rejected - incremental exact-pattern rejection during sampling
+
+- Status: rejected and fully removed. The candidate retained the scalar `f32` 6x6 sampler, but intersected V553's exact AprilTag16h5 dictionary-pattern bitset as each payload value arrived. It returned `Point` early only after the observed range had permanently satisfied `min_range` and no pattern remained; point-only calls could reject immediately. Randomized differential coverage preserved outcomes, and focused coverage proved some impossible payloads stopped before 16 samples.
+- Same-binary CM5 scout: `metrics/cm5-fastedge-runs-v624-incremental-exact-pregate-scout/20260712T030832Z_b465c807b1dd_3535ff3e0ff7_3beab2771e89/`. Both paths retained exact `1368`. The target decode p95 regressed `0.227761 -> 0.269281 ms` and average wall regressed `1.140830 -> 1.153703 ms`; the candidate's lower wall p95 came from unrelated fused-frontend variance.
+- Decision: restore V553's gather-then-reject structure. Interleaving dictionary bitset dependencies and branches into the short sampling loop costs more than the saved tail samples. Exact-pair threshold rejection is locally exhausted unless a future design batches multiple quads without scalar gather dependencies.
+
+## V623 rejected - exact fixed-point 6x6 pregate sampling
+
+- Status: rejected and fully removed. The candidate replaced the scalar `f32` bilinear coordinate calculation used by the 6x6 failed-local pregate with denominator-144 fixed-point interpolation, conservatively falling back to the original expression near half-pixel ambiguity. Randomized differential coverage compared 1.8 million coordinates, including negative/slop and integer-extreme corners, plus complete pregate outcomes.
+- Same-binary CM5 scout: `metrics/cm5-fastedge-runs-v623-integer-grid6-scout/20260712T030011Z_b465c807b1dd_bad327e9d0e1_f05a58836b4b/`. Both paths retained exact `1368`. Scalar wall/decode p95 was `1.780844/0.244776 ms`; fixed-point regressed to `1.867831/0.292908 ms` and also raised average wall `1.139032 -> 1.144589 ms`.
+- Decision: restore the compact scalar row interpolation and all V553 exact-pair behavior. A76 scalar floating point is cheaper here than repeated 64-bit integer products, conservative error bounds, and fallback control. The next exact pregate experiment should terminate impossible candidates during sampling rather than change coordinate arithmetic.
+
+## V622 diagnostic - current failed-local contribution
+
+- Status: diagnostic only; no default change. The accepted detector was rerun with `FASTEDGE_LIVE_FAILED_QUAD_LOCAL_SEARCH=0` to measure the complete cost and unique output of the sole post-base recovery path after V586's generic predecode corner refinement.
+- Same-binary CM5 artifact: `metrics/cm5-fastedge-runs-v622-failed-local-contribution/20260712T024949Z_b465c807b1dd_98c07ec7b17a_44fa608ede38/`. Control returned `1368`; removing failed-local returned `1337` and lost 32 unique image/ID pairs. Decode p95 fell `0.256395 -> 0.101837 ms`, and wall average fell `1.120142 -> 0.994413 ms`, but the isolated wall p95 moved only `1.790139 -> 1.768144 ms` because the independent packed-frontend tail dominated that sample.
+- Conclusion: failed-local still carries essential recall, but approximately `0.15 ms` p95 of recoverable decode work remains. The viable route is cheaper exact candidate sampling/rejection or better universal predecode geometry that makes those 32 recoveries unnecessary, not deleting the stage under the current corner contract.
+
+## V621 rejected - current failed-local split-family ablation
+
+- Status: rejected selector experiment; no source/default change. V586's two newer base detections created enough headroom that disabling either failed-local side or scaled-translate variants now retains exactly `1366`, unlike the V198-era result.
+- Still scout: `metrics/cm5-fastedge-runs-v621-current-failed-local-ablation/20260712T024657Z_b465c807b1dd_98c07ec7b17a_44fa608ede38/`. Control returned `1368` at wall average/p95 `1.005929/1.774756 ms`; no-side returned `1366` at `1.008976/1.691478 ms`; no-scaled-translate returned `1366` at `0.985177/1.663859 ms`. Removing any tested pair fell below the floor (`1353-1364`) in `metrics/cm5-fastedge-runs-v621b-current-failed-local-pairs/20260712T024924Z_b465c807b1dd_98c07ec7b17a_44fa608ede38/`.
+- Mandatory paired video: scaled-translate-off `metrics/cm5-video-secondary-runs-v621-no-scaled-translate/20260712T024808Z_d43e14bb3391/` and control `metrics/cm5-video-secondary-runs-v621-control-paired/20260712T024859Z_d43e14bb3391/` both retained exact `3149`, but candidate wall p50/p95 regressed `1.552277/2.040762 -> 1.592574/2.058838 ms`.
+- Decision: retain all split families. Losing two real stress detections for a roughly `21 us` still-center signal that reverses on real video is not a sufficient or general improvement.
+
+## V620 rejected - naive streaming band grid construction
+
+- Status: rejected and fully removed. The candidate generated cell statistics and smoothed regular/shifted tile rows immediately before each 16-row packed-mask slab, bypassing V594's materialized band-local grid preparation. A synthetic differential fixture passed, but the implementation rescanned up to three raw 32-pixel tile rows for every slab and did so independently for both grids.
+- Same-binary CM5 scout: `metrics/cm5-fastedge-runs-v620-streaming-band-scout/20260712T023921Z_b465c807b1dd_8766a9a63d42_f508a9aa55c8/`. Materialized V616 behavior returned exact `1368` at wall average/p50/p95 `1.055608/0.976602/1.673026 ms`; streaming returned only `1365` and regressed to `9.016544/6.404824/17.027539 ms`.
+- Decision: remove the gate, builder, scratch, row smoother, and incomplete differential fixture. A useful fusion must retain genuinely rolling cell/tile rows and prove production-wide byte equality before timing; recomputing rectangular statistics from source pixels is categorically the wrong execution shape.
+
+## V619 rejected - adaptive high-run survivor area
+
+- Status: rejected and fully removed. Existing V589 data showed that all detections lost at root area `768` belonged to frames below `6000` provisional runs. The candidate therefore retained area `432` normally and used `768` only after the joined CCL stream exceeded `6000` runs, without an extra pass or per-image identity.
+- Three-trial production artifact: `metrics/cm5-fastedge-runs-v619-adaptive-high-run-area/20260712T022858Z_b465c807b1dd_bbd3765ac409_2352bf55169d/`. Both paths retained exact `1368`. Candidate reduced ROI shape from `21.910/43` to `21.462/41`, but wall p95 regressed to `1.749670/1.777154/1.622290 ms` versus control `1.738714/1.601218/1.587399 ms`; average latency was effectively tied.
+- Decision: restore the universal area `432`. Removing roughly half an ROI per frame after CCL is too late and too little to affect the dominant packed frontend; the favorable per-frame deltas inferred from the earlier sequential V589 sweep were order variance.
+
+## V618 rejected - band-grid smoothing radius sweep
+
+- Status: rejected and fully removed. The candidate swept smoothing radius `0/1/2` for both regular and shifted V594 band-local grids and scaled the preparation halo to `32/64/96 px`. This tested whether a cheaper unsmoothed mask or a slightly more expensive cleaner mask could reduce total CC/downstream work.
+- Instrumented all-78 scout: `metrics/cm5-fastedge-runs-v618-grid-radius-scout/20260712T022224Z_b465c807b1dd_86c9e7367329_5185678b1804/`. Radius 1 retained exact `1368` at ROI shape `21.910/43`. Radius 0 changed topology to `23.372/49` and returned only `1276`; radius 2 reduced topology to `20.141/39` but returned only `1287`.
+- Decision: restore radius 1 and the exact 64-pixel halo. Global smoothing strength is highly coupled to real marker survival; neither cheaper fragmentation nor broader smoothing is a viable upstream shortcut.
+
+## V617 rejected - A76 UDOT cell-stat sums
+
+- Status: rejected and fully removed. The candidate used the CM5's ARMv8.2 `UDOT` instruction through stable inline assembly for the sum portion of each four-cell 16x16 NEON statistic kernel, retaining the existing min/max reductions and exact cell/grid/mask contract.
+- Instrumented A/B: `metrics/cm5-fastedge-runs-v617-cell16-dot-sum/20260712T021454Z_b465c807b1dd_2c066ea0523e_0f32c8be816e/`. Production candidate-first and control-first artifacts: `metrics/cm5-fastedge-runs-v617-cell16-dot-sum-reverse-production/20260712T021615Z_b465c807b1dd_2c066ea0523e_6b880a3edf01/` and `metrics/cm5-fastedge-runs-v617-cell16-dot-sum-ordered-production/20260712T021636Z_b465c807b1dd_2c066ea0523e_6b880a3edf01/`. Every case retained exact `1368`; across six production observations UDOT improved average latency by roughly `11 us` and mean p95 by roughly `15 us`, but individual p95 results remained order-sensitive.
+- Mandatory paired video candidate/control: `metrics/cm5-video-secondary-runs-v617-cell16-dot-sum/20260712T021809Z_e0de7c1f78da/` and `metrics/cm5-video-secondary-runs-v617-pairwise-control/20260712T021904Z_e0de7c1f78da/`. Both retained exact `3149`, but UDOT regressed wall p50/p95 from `1.551019/2.031162` to `1.593880/2.092741 ms`.
+- Decision: restore pairwise widening. A small hostile-still center gain does not justify a clear real-video regression, and this kernel cannot supply the remaining `0.13-0.21 ms` goal gap.
+
+## V616 diagnostic - production-feature timing rebaseline
+
+- Status: diagnostic only; accepted V594/V588 behavior is unchanged. After removing V613-V615, the current source was rebuilt without `threshold-substage-timing` so the active gap is measured without worker clocks or diagnostic CSV fields.
+- Three-trial artifact: `metrics/cm5-fastedge-runs-v616-production-rebaseline/20260712T020905Z_b465c807b1dd_6e188054383e_c17100c0ea93/`. Every trial retained exact `1368`, ROI shape `21.910/43`, and loaded-image-to-output wall p50 `1.063750/1.004278/1.047028 ms`. Wall p95 was `1.670573/1.705916/1.632761 ms`; internal p95 was `1.635544/1.691492/1.600402 ms`.
+- Conclusion: instrumentation overhead is not the remaining blocker. The production path still needs a repeatable `0.13-0.21 ms` p95 reduction to qualify all three trials below `1.5 ms`.
+
+## V615 rejected - early useful bottom-band task
+
+- Status: rejected and fully removed. Enabled by V594's band-local preparation, the candidate transferred the owned bottom workspace to one useful Rayon task at detector entry. That task performed bottom cell/grid preparation, packed build, and CCL while the caller ran the normal prefix; the emitter then received the workspace and ran only the top band. It removed the inert prewake and second queue transition without adding a thread.
+- Instrumented three-trial artifact: `metrics/cm5-fastedge-runs-v615-early-bottom-profile/20260712T020529Z_b465c807b1dd_726b451170c4_c4bcb11848ca/`. Control retained exact `1368`; candidate returned only `1362` with ROI shape changing from `21.910/43` to `21.987/44`, proving an unmodeled ordering dependency remains. Candidate wall p95 was also worse at `1.981424/2.056847/2.042415 ms` versus control `1.663896/1.747081/2.073739 ms` (the third control had a separate extreme outlier).
+- Decision: remove the task, channel, alternate bottom kernel, scratch state, and gate. Even before debugging the topology mismatch, this execution shape loses at its target. V594's bottom preparation is not safely independent at detector entry under the current contract.
+
+## V614 rejected - packed worker start barrier
+
+- Status: rejected and fully removed. The candidate retained V567's accepted prewake, spawned the real bottom-band job in a Rayon scope, waited until that job reported it had started, and only then ran the top band. It changed no mask/CC work and directly tested whether eliminating the release-to-steal race could bound V607's delayed-helper tail.
+- Instrumented three-trial artifact: `metrics/cm5-fastedge-runs-v614-start-barrier-profile/20260712T015924Z_b465c807b1dd_4155c53f047a_8ebafad21bf3/`. Both paths retained exact `1368`. Join wall p95 was `1.701179/1.624328/1.620868 ms`; the barrier regressed to `2.099717/1.693179/3.767261 ms`, with maxima up to `8.557871 ms`.
+- Decision: restore ordinary `rayon::join`. Blocking the caller until a scoped task is observed worsens CM5/Rayon scheduling and creates much larger stalls. Forced worker-start synchronization, FIFO scope scheduling, persistent workers, affinity, and real-time process policy are now all rejected; further progress must reduce actual worker/serial work or change the representation contract.
+
+## V613 rejected - FIFO-scoped packed worker scheduling
+
+- Status: rejected and fully removed. The candidate disabled the accepted prewake, queued the bottom-band job with `rayon::scope_fifo`, and processed the top band on the caller before leaving the scope. It tested whether a queued worker could avoid the delayed helper transition measured in V607.
+- Instrumented three-trial artifact: `metrics/cm5-fastedge-runs-v613-scope-fifo-profile/20260712T015118Z_b465c807b1dd_5eade2a3a89e_ff3db4027d06/`. Both paths retained exact `1368`. Join wall p95 was `1.775569/1.714658/1.720315 ms`; FIFO was `1.750044/1.749286/1.664153 ms`, but FIFO average latency worsened in two trials and its dispatch-gap p95 was unstable at `0.067889/0.414871/0.139166 ms` versus join's `0.084982/0.028019/0.282833 ms`.
+- Decision: restore unconditional prewake and `rayon::join`. FIFO merely moves the scheduler variance and does not provide a repeatable kernel or tail improvement.
+
+## V612 rejected diagnostic - real-time process scheduling
+
+- Status: rejected diagnostic; no detector code changed. The exact accepted binary was run under Linux `SCHED_FIFO` priority 20 to test whether ordinary process preemption alone explained the remaining CM5 tail.
+- Artifact: `metrics/cm5-fastedge-runs-v612-rt20/`. All three trials retained exact `1368`; wall p95 was `1.627779/1.688248/1.755591 ms`.
+- Decision: real-time process policy does not remove the tail or meet `<1.5 ms`. Continue reducing/scheduling detector work rather than depending on privileged deployment policy.
+
+## V611 rejected - tighten band-local preparation halo
+
+- Status: rejected and fully removed. The accepted V594 path prepared a fixed `64 px` cell-stat halo around each worker band. The existing full-grid differential fixture proved `48 px` is the exact minimum while `32 px` changes packed-mask rows.
+- Three-trial artifact: `metrics/cm5-fastedge-runs-v611-halo48/20260712T014502Z_b465c807b1dd_e33888f3cfe0_d981ec8178fc/`. Both paths retained exact `1368`. Halo 48 improved aggregate wall average by about `17 us` (`1.0740 -> 1.0572 ms`) but worsened mean p95 `1.7008 -> 1.7382 ms`.
+- Decision: restore the fixed 64-pixel halo. The active goal is tail latency, and a small center-only reduction does not justify another configurable baseline dimension.
+
+## V610 rejected - disable obsolete packed-helper prewake
+
+- Status: rejected and fully removed. V567's synchronized spin prewake was accepted before V594 moved grid preparation inside the two packed workers. V610 tested whether removing the old wake-task-to-real-task transition would reduce V607's delayed-helper tail.
+- Instrumented three-trial artifact: `metrics/cm5-fastedge-runs-v610-no-prewake-profile/20260712T014134Z_b465c807b1dd_2b61c4276a64_4a82d16359d9/`. Both paths retained exact `1368`. Prewake dispatch overhead median was `0.013260/0.006093/0.014092 ms`; no-prewake rose to `0.035704/0.037240/0.022148 ms`. No-prewake overhead average worsened in every trial and still retained `0.388870/0.392018/0.447296 ms` p95 stalls.
+- Detector wall p95 was `1.754080/1.811152/1.756755 ms` with prewake and `1.791629/1.773450/1.845946 ms` without it. Decision: restore unconditional prewake. It materially improves ordinary dispatch even though Linux/Rayon outliers remain.
+
+## V609 rejected - defer bottom-label rebasing into survivor compaction
+
+- Status: rejected and fully removed. The candidate joined the bottom range without rewriting every provisional bottom run, then added the top-label offset only while the accepted root-area compactor visited each run. A focused fixture proved identical retained records and row offsets against eager rebasing.
+- Three-trial all-78 artifact: `metrics/cm5-fastedge-runs-v609-defer-rebase/20260712T013644Z_b465c807b1dd_64ef0aff5c08_67cdf59a67d2/`. Both paths retained exact `1368`. Control wall average/p50 across trials was `1.047869/1.008293 ms`; candidate was worse at `1.068834/1.017737 ms`, and candidate p95 was `1.684659/1.665014/2.039616 ms`.
+- Decision: remove the gate, specialized compactor, and fixture. Deleting the eager bottom-only pass does not pay for adding a label-space branch to every provisional run in the survivor pass.
+
+## V608 rejected - restrict band-local grid smoothing to requested rows
+
+- Status: rejected and fully removed. `CellStatsTileGridBuilder::build_row_range` computed only the requested means but still smoothed the complete frame-sized regular and shifted grids in both workers. The candidate added an exact radius-one range smoother; exhaustive slice tests and the existing full-grid-versus-band-local packed-mask fixture passed.
+- Three-trial all-78 artifact: `metrics/cm5-fastedge-runs-v608-range-smooth/20260712T013219Z_b465c807b1dd_a8ca34e73912_2109002ecb28/`. Both paths retained exact `1368` and identical ROI shape. Candidate average/p50 worsened in two of three trials and candidate p95 was `1.593067/1.888737/1.859987 ms` versus control `1.797065/1.669056/1.668211 ms`.
+- Decision: remove the alternate smoother and gate. The grid contains only about one thousand entries; deleting unused smoothing rows is too small to survive code-layout and device-tail variance.
+
+## V607 diagnostic - packed frontend worker-critical-path instrumentation
+
+- The existing `threshold-substage-timing` feature now splits each accepted V594 worker into band-local grid preparation, packed-row build, and labels-only CCL without changing production builds. It records both workers separately and exposes the fields through the raw-stream CSV as well as the still runner.
+- All-78 artifact: `metrics/cm5-fastedge-runs-v607-worker-profile/20260712T012556Z_b465c807b1dd_b0840e5f9b72_2eded157b446/`, exact `1368`. Worker averages were preparation `0.160917/0.162701 ms`, packed build `0.097497/0.099690 ms`, and CCL `0.075536/0.087241 ms`. The kernels are balanced; grid preparation is the largest local component.
+- Framewise `trace_publish - max(top_worker,bottom_worker)` is far more important to the tail: median was `0.014444 ms`, but p90/p95/max was `0.348704/0.385555/0.612927 ms`. This identifies delayed worker start/queue transition as a major cause of the unstable emit tail. The first video profile artifact omitted these new CSV columns and is not valid for worker-substage interpretation; rerun after the raw-stream export fix.
+
+## V606 diagnostic - current baseline timing and synchronized video-stage audit
+
+- Status: diagnostic only; detector behavior and accepted V594 data path are unchanged. The raw-stream runner can now write four directly encoded, frame-synchronized audit videos from the exact production output: binary retained mask runs, connected components colored by canonical root, input-space ROIs plus candidate quads, and final decoded corners/IDs. Rendering and encoding happen after the timed detector call and are excluded from all CM5 numbers.
+- Fresh all-78 CM5 proof: `metrics/cm5-fastedge-runs-v606-current-video-audit/20260712T011541Z_b465c807b1dd_aecc6a3b9436_1177c421cf1a/`. All three trials retained exact `1368`; wall p50/p95 was `0.978158/1.568407`, `0.956195/1.702931`, and `0.981371/1.610510 ms`. Internal p95 was `1.551869/1.684261/1.594728 ms`.
+- Fresh 2,042-frame CM5 video proof: `metrics/cm5-video-secondary-runs-v606-current-video-audit/20260712T011805Z_836f108132f8/`. Every trial retained exact `3149`; wall p50/p95 was `1.543130/1.986358`, `1.563296/2.024029`, and `1.556177/1.936679 ms`. Trial-one p95 stage landmarks were emit/CC `1.467280`, ROI/quads `0.226060`, edge refine `0.062667`, decode/post `0.253137`, and final postprocess `0.005887 ms`.
+- Full visual artifact: `metrics/video-stage-audit-v606-current/20260712T011700Z/videos/`. Each MP4 is `1280x800`, `2042` frames, `3321/200 fps`, and `122.975008 s`. The local diagnostic pass also retained exact `3149` detections. Same-frame inspection at frame 956 confirmed nonblank mask/CC output, stable root coloring, visible ROI/quad geometry, and final IDs/corner order.
+- Conclusion: the current baseline remains exact but does not meet the active `<1.5 ms` CM5 p95 goal. Video still spends most of its tail in emit/CC (`1.434-1.502 ms` p95 across trials); rendering confirms the measured topology is the actual production topology rather than a reconstructed visualization.
+
+## V605 rejected - bilaterally supported exact gap-3 run merge
+
+- Status: rejected and fully removed. The candidate retained production gap `2`, then considered only a next run beginning after exactly three background pixels. It merged that run only when both adjacent packed rows were continuously foreground across the gap and one pixel into each side. The compile-time specialization added no candidate branch to baseline CCL, changed no mask pixels, and skipped band-edge rows.
+- Focused coverage proved bilateral support merges one run while unilateral support remains byte-exact. All-78 scout: `metrics/cm5-fastedge-runs-v605-bilateral-gap3-scout/20260712T010248Z_b465c807b1dd_622ed5e3b56c_3b06df68a546/`. Candidate retained exact `1368`, identical detection/corner rows and ROI shape. It removed only `1.820` of `5285.846` prefilter runs per image, changed no label births, and increased average wall `1.030305 -> 1.045672 ms`; the isolated p95 improvement was unsupported by target work.
+- Mandatory video candidate/control: `metrics/cm5-video-secondary-runs-v605-bilateral-gap3/20260712T010413Z_52cb7c8fa814/` and `metrics/cm5-video-secondary-runs-v605-control/20260712T010506Z_52cb7c8fa814/`. Both retained exact `3149`. Candidate removed only `16.565/13127.557` prefilter runs (`0.126%`) and zero births. Relabel average improved `0.194606 -> 0.185813 ms`, but emit average regressed `1.216704 -> 1.242550`, publish `0.787015 -> 0.831023`, and wall average/p50 `1.657624/1.602120 -> 1.659951/1.620926 ms`.
+- Decision: reject. Discovering rare supported gaps while scanning completed runs costs more than the downstream records it removes. Any next topology repair must derive near-threshold support while source pixels are already loaded during mask emission, not probe neighboring packed rows per completed run.
+
+## V604 rejected - reuse fused root areas during serial hull geometry
+
+- Status: rejected and fully removed. The candidate kept V588's accepted survivor compaction and separate hull traversal, but initialized each touched root's `cc_pixels` once from the already-canonical fused `root_areas` table instead of adding run width into `cc_pixels[root]` for every retained run. A differential fixture proved exact runs, offsets, bounds, pixels, touched-root order, hull links, and row spans. The three stale contour fixtures missing `min_side` were repaired with `0`, preserving their original unconstrained behavior and allowing the focused test to run.
+- Ordered/reverse still artifacts: `metrics/cm5-fastedge-runs-v604-root-pixels/20260712T005350Z_b465c807b1dd_c443ead038ed_e6f0c68aa5d3/` and `metrics/cm5-fastedge-runs-v604-root-pixels-reverse/20260712T005409Z_b465c807b1dd_c443ead038ed_e6f0c68aa5d3/`. Every case retained exact `1368`. Across 468 observations per path, wall p50/p95 improved `0.992296/1.760111 -> 0.980815/1.742963 ms`, but the actual relabel target regressed average/p50/p95 `0.099836/0.091333/0.177260 -> 0.103776/0.095537/0.186296 ms`.
+- Mandatory video candidate/control: `metrics/cm5-video-secondary-runs-v604-root-pixels/20260712T005545Z_8b7fe0ebe22f/` and `metrics/cm5-video-secondary-runs-v604-control/20260712T005627Z_8b7fe0ebe22f/`. Both retained exact `3149`; candidate wall p50/p95 moved `1.585574/2.075727 -> 1.573777/2.054051 ms`, but relabel again regressed average/p95 `0.192370/0.253185 -> 0.197854/0.260870 ms`. The apparent wall gain came from unrelated publish variance.
+- Decision: reject. The root-area first-touch load is colder than accumulating into the already-hot pixel table, even on video's `9155` retained runs/frame. V460's deferred question about reusing final root pixels is now answered; do not revisit without a layout that removes the pixel table entirely.
+
+## V603 retained baseline - compact local masks versus full-frame worker masks
+
+- Status: no default change. V514 had baked compact worker-local masks, while V590 later described them as rejected without removing the canonical environment default. V603 re-tested current local bands against `FASTEDGE_DIRECT_WORD_LOCAL_BANDS=0` after V594's band-local preparation change.
+- Ordered/reverse artifacts: `metrics/cm5-fastedge-runs-v603-local-vs-full/20260712T004827Z_b465c807b1dd_cddd452b8108_d05f80c1be05/` and `metrics/cm5-fastedge-runs-v603-local-vs-full-reverse/20260712T004851Z_b465c807b1dd_cddd452b8108_d05f80c1be05/`. All twelve cases retained exact `1368` and identical ROI shape.
+- Across 468 observations per path, compact local masks produced wall p50/p90/p95 `1.014685/1.702926/1.804056 ms` versus full-frame `1.025370/1.716963/1.842037 ms`. Full-frame's lower average `1.114460` versus `1.123207 ms` came from fewer unrelated extreme outliers and did not improve the required tail.
+- Decision: retain canonical `FASTEDGE_DIRECT_WORD_LOCAL_BANDS=1`. V514's structural removal of duplicate clearing/blank-row scans still benefits the modern tail; V590's contradictory prose does not represent the actual accepted default.
+
+## V602 rejected - packed-mask single-row vertical hole fill
+
+- Status: rejected and fully removed. The candidate applied `row[y] |= row[y-1] & row[y+1]` to each worker-owned packed-mask band before CCL, using two reusable one-row buffers so filled pixels could not cascade. The split-adjacent rows were intentionally unchanged because each Rayon worker owns only one side of the boundary.
+- Three-trial same-binary CM5 artifact: `metrics/cm5-fastedge-runs-v602-vertical-hole/20260712T004315Z_b465c807b1dd_bbb25d2dab30_a527a2e1e1e9/`. Control retained `1368` at wall p95 `1.771674/1.923831/1.803179 ms`; the candidate returned only `1367` at `1.979906/1.883946/2.027906 ms`.
+- The candidate consistently lost real `cap010/id28` and changed 25 other corner rows. It also increased ROI count `21.910 -> 21.936` rather than reducing downstream work.
+- Decision: do not spend a video run on a slower, non-exact candidate. A separate whole-packed-image morphology pass costs more than its topology savings and can merge structure that the detector needs to keep separate. Future topology repair must be fused into mask production or selective from measured component evidence, not globally applied after materialization.
+
+## V601 diagnostic - exact CCL topology and root-path counters
+
+- Feature-gated counters now distinguish label births, effective parent rewrites, union attempts, previous-row advances, overlap visits, canonical-root hits, full root walks, and identical adjacent rows/runs. The counted clone is diagnostic-only; production defaults remain unchanged.
+- All-78 artifact: `metrics/cm5-fastedge-runs-v601-ccl-detail/20260712T003212Z_b465c807b1dd_9e4b9df594be_2f9f079c3342/`. Average prefilter runs were `5285.846`, label births `302.462`, effective rewrites `85.795`, union attempts `153.474`, root finds `5439.321`, previous-row advances `4656.192`, and overlap visits `5136.859`. Of root finds, `5349.141` were canonical hits and only `90.179` required a full walk. Identical-row reuse could cover only `54.923` rows and `212.282` runs per image.
+- The video harness now honors and records `CM5_FEATURES`; its previous V600 video artifact had zero counters because the script silently built only `rayon,neon`. Corrected 2,042-frame artifact: `metrics/cm5-video-secondary-runs-v601-ccl-detail/20260712T004140Z_b7ca5e4255d4/`, exact `3149` detections. Video averages were `13127.557` prefilter runs, `1656.509` births, `344.416` effective rewrites, `734.550` union attempts, `13862.107` root finds, `12241.697` previous-row advances, and `12205.597` overlap visits; `97.265%` of finds were canonical hits.
+- Conclusion: video is genuinely more fragmented than the still corpus (`12.6%` versus `5.7%` label births per run), but overlap scanning is already near one visit and one previous-row advance per emitted run, and root compression is already effective. Do not pursue another union-find/root-walk micro-optimization without contrary PMU evidence.
+
+## V600 diagnostic - counted compact CCL scan
+
+- Added an exact feature-gated clone of the hot compact labels-only CCL assignment routine and exported its work shape through both loaded-image and raw-stream runners. The first valid all-78 run established that the hot loop is linear in emitted runs rather than exploding through repeated overlap or root traversal.
+- Artifact: `metrics/cm5-fastedge-runs-v600-ccl-counters/`. The original video artifact under `metrics/cm5-video-secondary-runs-v600-ccl-counters/` is invalid for counter interpretation because the video harness omitted the diagnostic features; V601 supersedes it.
+
+## V599 rejected - allocate root-area slots only on label birth
+
+- `FASTEDGE_DIRECT_CCL_BIRTH_AREA_SLOTS=1` moved root-area slot growth from every emitted run to the zero-overlap label-birth arm. Focused randomized differential coverage proved identical runs, labels, offsets, parents, and root areas.
+- CM5 artifact: `metrics/cm5-fastedge-runs-v599-birth-area-slots/`; every case retained exact `1368`. Control wall p95 was `1.723/1.595/1.709 ms`; candidate p95 was `1.648/1.770/1.879 ms`, with emit/publish generally worse. Video candidate/control retained exact `3149` and changed p50/p95 only `1.560/2.058 -> 1.558/1.976 ms` in one run.
+- Decision: reject and keep default-off. V601 later showed births are only `5.7%` of still runs and `12.6%` of video runs; changing this small bookkeeping site does not address the dominant packed scan/run publication cost.
+
+## V598 completed diagnostic - loaded-call PMU instrumentation
+
+- The old `perf stat` wrapper counted process startup, input, and output rather than only the loaded-frame detector call. The runners now support internal per-thread PMU collection around `detect` through `EIDOS_LOADED_CALL_PMU_CSV`, after the two-worker Rayon pool is initialized. The CM5 profile script now builds with `csv,neon,rayon` and `-C target-cpu=cortex-a76` by default.
+- Corrected collection opens one event group per detector TID, snapshots counters and enabled/running time immediately before the loaded call, reports deltas after it, requires the exact Rayon thread count, and fails rather than silently accepting unavailable events or multiplexed zero-runtime counters. Ignore the older cumulative/multiplexed V598 directories.
+- Valid CM5 artifacts: core `metrics/cm5-pmu-runs-v598-core5-delta-group/20260712T001658Z_b465c807b1dd/`, cache `metrics/cm5-pmu-runs-v598-cache4-delta-group/20260712T002029Z_b465c807b1dd/`, memory `metrics/cm5-pmu-runs-v598-memory4-delta-group/20260712T002050Z_b465c807b1dd/`, and frontend `metrics/cm5-pmu-runs-v598-front3-delta-group/20260712T002121Z_b465c807b1dd/`. Every scheduled event had running ratio `1.0`.
+- Loaded-call IPC was `1.874`; branch misses were `2.123%`, backend stalls `0.314/cycle`, frontend stalls `0.083/cycle`, L1D refill/access `1.811%`, memory accesses `0.442/cycle`, and DTLB walks `0.000117/cycle`. This rules out branch prediction and address translation as primary bottlenecks; optimization should reduce backend load/store/dependency work and complete passes rather than add branch-heavy rejection layers.
+
+## V597 rejected - band-local early CCL retirement
+
+- `FASTEDGE_DIRECT_EARLY_CCL_RETIRE=1` compacts each completed band to locally surviving roots before the serial split join, while retaining every root that touches the split boundary. Differential tests cover empty rows, union chains, partial words, and a component whose two sub-threshold halves survive only after the cross-band union.
+- Exactness: local all-78 and full-video runs retained exact `1368/3149` outputs with byte-identical detection CSVs. Temporary labels fell from `302.5 -> 34.7` average on stills and `1656.5 -> 56.7` on video, but final retained runs and downstream work were unchanged.
+- CM5 still proof: `metrics/cm5-fastedge-runs-v597-early-retire/20260711T234910Z_b465c807b1dd_f6c4e83a511f_7d37d8236fb4/`. Control p95 was `1.646665/1.775625/1.647864 ms`; candidate p95 was `1.702831/1.652822/1.740051 ms`, all at exact `1368` detections.
+- Mandatory video secondary: candidate `metrics/cm5-video-secondary-runs-v597-early-retire/20260711T235046Z_04544f3e43b0/` versus same-binary control `metrics/cm5-video-secondary-runs-v597-control/20260711T235212Z_04544f3e43b0/`. Both retained exact `3149`; candidate improved one-run p50/p95 `1.552907/2.050919 -> 1.524482/1.978442 ms`.
+- Decision: reject as a baseline. The video movement supports the dead-topology diagnosis, but deleting temporary labels after local CCL cannot refund label birth/union work and does not improve the required still workload consistently.
+
+## V596 diagnostic - larger physical-lattice family evidence
+
+- The untimed family report now searches low-Hamming larger-lattice codewords and compares projective photometric fit, within-cell consistency, contrast, and configured-versus-larger advantages. Credible witnesses are selected per physical lattice size so an unusable 5x5 overfit cannot suppress a valid 6x6 explanation; adjacent-size witnesses are limited to Hamming one to remove the known real-still false flag.
+- Correct 16h5 stress diagnostics retain all `1368` detector outputs and no longer flag the prior `c8` real detection. On the 36h11 video decoded incorrectly as 16h5, only `420/1692` aliases receive a decisive larger-lattice witness (`381` Hamming zero, `27` Hamming one, `12` Hamming two).
+- Decision: keep this report diagnostic-only. Dictionary-nearest evidence cannot reject the remaining aliases because damaged corners and weak cells prevent a clean larger-family decode. The next generic experiment must establish physical lattice size from cell-boundary/homogeneity evidence first and use dictionary membership only as optional confirmation.
+
+## V595 rejected - 16-bit survivor-root dispatch for run compaction
+
+- Status: rejected; `FASTEDGE_DIRECT_SURVIVOR_DISPATCH=1` remains default-off. V595 builds one dense `u16` label-to-surviving-root table after the split-boundary join, then uses its sentinel/non-sentinel value during V588's row-aware survivor copy instead of loading `parent[label]` followed by `root_areas[root]` for every run. Run records, labels, offsets, parents, areas, geometry, and downstream behavior remain unchanged.
+- All-78 CM5 scout: `metrics/cm5-fastedge-runs-v595-survivor-dispatch-scout/20260711T142900Z_b465c807b1dd_c0e88ca2e4c2_410591444ee3/`; both paths returned exact `1368` and identical ROI shape.
+- The target did not improve: emit/CC average/p50/p95 changed `0.468065/0.442565/0.805810 -> 0.470223/0.445407/0.812069 ms`; publish changed `0.212978/0.196260/0.473296 -> 0.215073/0.197555/0.489481 ms`. Wall average/p95 also regressed `0.990496/1.595601 -> 0.998543/1.601611 ms`.
+- Decision: do not promote or spend a video run. Parent and area tables are already sufficiently cache-resident; constructing and reading a second table merely relocates the same work.
+
+## V594 accepted architecture - band-local preparation inside the existing packed join
+
+- Status: accepted as the current full-word baseline and pinned by `FASTEDGE_DIRECT_FULL_WORD_BAND_LOCAL_PREP=1`. Each existing top/bottom Rayon closure now computes exact 16px cell statistics and regular/shifted grids for its band plus a 64px aligned halo, then immediately builds the packed mask and runs V588 CCL. This removes whole-frame serial preparation without adding another Rayon join or changing the split-boundary union.
+- Exactness: a focused differential test covers partial cells, tiles, and words and compares band-local packed masks against full-grid masks. Every CM5 still/video run retained exact `1368/3149`, identical ROI shape, and unchanged framewise video detections.
+- Scout: `metrics/cm5-fastedge-runs-v594-banded-prep-scout/20260711T143939Z_b465c807b1dd_76e51722d6cf_9025a193ebd1/`; wall average/p95 changed `1.012275/1.695650 -> 0.997934/1.599283 ms`. The accounting intentionally moves preparation under publish: mask prep average changed `0.178151 -> 0.001919 ms`, while publish changed `0.216783 -> 0.367062 ms`.
+- Reverse three-trial A/B: `metrics/cm5-fastedge-runs-v594-banded-prep-reverse3/20260711T144008Z_b465c807b1dd_76e51722d6cf_9025a193ebd1/`. Across 234 observations per path, wall average/p50/p95/p99 changed `1.002796/0.930778/1.654989/2.011675 -> 0.983318/0.924889/1.642808/2.001125 ms`.
+- Paired video: candidate `metrics/cm5-video-secondary-runs-v594-banded-prep/20260711T144145Z_b3c34aeb9046/`, control `metrics/cm5-video-secondary-runs-v594-control-paired/20260711T144224Z_b3c34aeb9046/`. Both returned exact `3149`; candidate improved wall p50/p95 `1.543601/1.958828 -> 1.512065/1.901183 ms`.
+- Fresh baked still proof: `metrics/cm5-fastedge-runs-v594-baked-3trial/20260711T144538Z_b465c807b1dd_dc0613dd38f9_e5b54fc9d330/`. It retained exact `1368`, but wall p95 was `1.811252/1.766896/1.554921 ms`; device-tail variance still dominates and the `<1.5 ms` goal is not met.
+- Fresh baked video/family proof: `metrics/cm5-video-secondary-runs-v594-baked-3trial/20260711T144648Z_9fb90ac5aba8/`. Correct 36h11 returned exact `3149` each trial at wall p95 `1.894610/1.912976/1.917408 ms`. Wrong 25h9 and 36h10 returned zero, but wrong 16h5 returned `1692` and wrong ArUco 4x4_50 returned `12289`; same/coarser-grid family aliasing after quads remains a hard qualification failure.
+- Decision: keep the exact two-core preparation architecture because paired and aggregate comparisons improve both workloads, but do not claim timing qualification. Continue against fragmented video topology/CCL and implement lattice-based family competition without sacrificing difficult correct-family stress detections.
+
+## V593 rejected - union-aware root-area accounting inside packed CCL
+
+- Status: rejected; the opt-in `FASTEDGE_DIRECT_FULL_WORD_UNION_AWARE_AREA=1` remains default-off. V593 allocates one area slot with each CCL label, transfers the losing root's accumulated area during each existing union, and adds each emitted run width directly to its current canonical root. This removes V588's per-run area-vector resize/zero path and final local label-to-root area consolidation without changing runs, parents, or root areas.
+- Correctness: an exhaustive differential test covers merge gaps `0/1/2`, randomized masks, partial words, cross-word runs, and y-offset output. All-78 CM5 scout: `metrics/cm5-fastedge-runs-v593-union-area-scout/20260711T142139Z_b465c807b1dd_7a96478618b9_3af338a05e3b/`; both paths returned exact `1368` and identical ROI shape.
+- The target did not improve: emit/CC average/p50/p95 changed `0.470078/0.444788/0.796699 -> 0.473056/0.438843/0.795096 ms`. Candidate wall average and p50 regressed `0.983793/0.918203 -> 0.993447/0.940370 ms`; the apparent wall-p95 change `1.597502 -> 1.534101 ms` came from neighboring-stage variance and is not supported by the target distribution.
+- Decision: do not promote and do not spend a video run on a target-local tie with worse center timing. V588's area maintenance is already cheap relative to bit scanning, run emission, and label overlap processing.
+
+## V592 rejected - failed-local substage ablations
+
+- Status: rejected; default decode rescue remains unchanged. Scout: `metrics/cm5-fastedge-runs-v592-failed-local-ablation/20260711T141102Z_b465c807b1dd_3070879e672e_0cab4b4fdabd/`; three-trial verification: `metrics/cm5-fastedge-runs-v592-failed-local-verify3/20260711T141136Z_b465c807b1dd_3070879e672e_0cab4b4fdabd/`.
+- Disabling local edge refinement retained `1368` but did not reduce decode p95 and averaged `1.648379 ms` wall p95 versus `1.615614 ms` control. Disabling parallelogram or base-translate variants reduced detections to `1359/1362`. Disabling side or scaled-translate variants returned `1366`, but side-off averaged `1.657858 ms` p95 and deleted two real recoveries; scaled-translate had no convincing scout wall gain.
+- Decision: the current failed-local pieces still earn unique detections, and removal does not produce a repeatable wall improvement. Keep the stage intact; optimize construction/fusion only if later instrumentation identifies redundant work.
+
+## V591 rejected - fused survivor compaction and geometry traversal
+
+- Status: rejected; the opt-in `FASTEDGE_DIRECT_FULL_WORD_FUSED_SURVIVOR_GEOMETRY=1` remains default-off. V591 combines V588's row-aware root-area survivor copy with the later canonical-label, bounds, pixel-count, touched-root, and hull-span traversal in one row-aware pass.
+- All-78 CM5 scout: `metrics/cm5-fastedge-runs-v591-fused-survivor-scout/20260711T141903Z_b465c807b1dd_a8f256434669_4f4221a1c97d/`; both paths returned exact `1368` and identical ROI shape.
+- Fusion made the target pass more expensive: `trace_relabel` average/p50/p95 changed `0.095341/0.085760/0.172593 -> 0.130754/0.120222/0.238789 ms`. Wall average/p50 also regressed `0.993540/0.916324 -> 1.014517/0.932565 ms`; the isolated wall-p95 movement `1.708650 -> 1.652004 ms` is unsupported tail noise.
+- Decision: reject. Mixing compaction, parent filtering, offset rewriting, and geometry state into one branchier traversal costs more than V588's simple dense survivor copy followed by the specialized geometry pass.
+
+## V590 rejected - band-local packed masks
+
+- Status: rejected; existing opt-in `FASTEDGE_DIRECT_WORD_LOCAL_BANDS=1` remains default-off. Each Rayon worker builds and labels a band-height packed mask with a y offset instead of retaining the full-frame packed shape.
+- All-78 scout: `metrics/cm5-fastedge-runs-v590-local-bands-scout/20260711T140448Z_b465c807b1dd_3070879e672e_0cab4b4fdabd/`; ordered three-trial: `metrics/cm5-fastedge-runs-v590-local-bands-3trial/20260711T140506Z_b465c807b1dd_3070879e672e_0cab4b4fdabd/`; reverse: `metrics/cm5-fastedge-runs-v590-local-bands-reverse3/20260711T140521Z_b465c807b1dd_3070879e672e_0cab4b4fdabd/`. Every case retained exact `1368`. Across six trials, p50/p95/p99 changed `0.933778/1.647408/1.994797 -> 0.927074/1.630334/1.976074 ms`, while average regressed `0.996383 -> 1.001207 ms`.
+- Paired video candidate: `metrics/cm5-video-secondary-runs-v590-local-bands/20260711T140627Z_1a8b6112663a/`; control: `metrics/cm5-video-secondary-runs-v590-control-paired/20260711T140708Z_1a8b6112663a/`. Both retained exact `3149` and tied at `1.957988/1.958146 ms p95`, but candidate p50 regressed `1.520324 -> 1.551148 ms`.
+- Decision: the small still-tail movement does not justify a clear video-center regression. Do not bake local bands.
+
+## V589 rejected - higher fused root-area threshold
+
+- Status: rejected; V588 remains at `432 px`. Broad sweep: `metrics/cm5-fastedge-runs-v589-root-area-sweep/20260711T140342Z_b465c807b1dd_3070879e672e_0cab4b4fdabd/`; narrow sweep: `metrics/cm5-fastedge-runs-v589-root-area-narrow/20260711T140404Z_b465c807b1dd_3070879e672e_0cab4b4fdabd/`; exact-448 three-trial check: `metrics/cm5-fastedge-runs-v589-root-area448-3trial/20260711T140422Z_b465c807b1dd_3070879e672e_0cab4b4fdabd/`.
+- `512/640/768 px` reduced detections to `1361/1343/1280`. `480` returned `1364`. `448` and `464` retained `1368`, but `448` averaged `1.590509 ms p95` versus `1.583754 ms` for the paired `432` control and `464` had no scout advantage.
+- Decision: extra area rejection starts deleting real small components before producing a repeatable timing win. Close this threshold direction.
+
+## V588 accepted - fused CCL root area and one-pass survivor compaction
+
+- Status: accepted and promoted through `FASTEDGE_DIRECT_FULL_WORD_FUSED_MIN_AREA=1`. The labels-only packed-word CCL now accumulates exact merged-run area while emitting runs, consolidates area during existing local parent canonicalization, merges top/bottom area during the existing split-boundary union, and performs one row-aware survivor copy that rewrites row offsets in place. It removes V587's full-run area census, survivor recount, and row-prefix rebuild.
+- Correctness: focused tests cover local union chains, merged gap pixels, cross-band area union, a split component whose individual halves are below `432 px` but joined area survives, empty rows, and in-place offset rewriting. All all-78 and video comparisons retained exact `1368` and `3149` detections respectively.
+- Initial all-78 scout: `metrics/cm5-fastedge-runs-v588-fused-area-scout/20260711T135227Z_b465c807b1dd_70c556f67be0_9984cd357d73/`. One-shot p95 was noisy and candidate-worse (`1.567137 -> 1.717291 ms`), so no decision was made from that 78-sample tail.
+- Three-trial ordered A/B: `metrics/cm5-fastedge-runs-v588-fused-area-3trial/20260711T135446Z_b465c807b1dd_70c556f67be0_9984cd357d73/`; reverse order: `metrics/cm5-fastedge-runs-v588-fused-area-reverse3/20260711T135553Z_b465c807b1dd_70c556f67be0_9984cd357d73/`. Across all six trials and 468 observations per path, wall p50/p95/p99 changed `0.954408/1.768352/2.126389 -> 0.940352/1.694871/2.051574 ms`. Average changed `1.020966 -> 1.028507 ms`; this is a small center-cost trade for a repeatable tail improvement.
+- Same-binary video control: `metrics/cm5-video-secondary-runs-v588-control/20260711T135342Z_0973420cb747/`; candidate: `metrics/cm5-video-secondary-runs-v588-fused-area/20260711T135420Z_0973420cb747/`. Exact `3149` was retained. Wall p50/p95 changed `1.548509/1.966860 -> 1.525657/1.939496 ms`, emit/CC p95 `1.148493 -> 1.103123 ms`, and relabel p95 `0.407129 -> 0.249324 ms`. Retained runs fell from `13,127.6` to `9,155.3` average.
+- Baked three-trial still proof: `metrics/cm5-fastedge-runs-v588-baked-3trial/20260711T135820Z_b465c807b1dd_3070879e672e_0cab4b4fdabd/`. Every trial returned `1368`; wall p95 was `1.651534/1.643440/1.646812 ms`. This is stable but remains above the `<1.5 ms` goal.
+- Baked three-trial video proof: `metrics/cm5-video-secondary-runs-v588-baked-3trial/20260711T135915Z_1a8b6112663a/`. Every trial returned exact `3149` on `1795` frames; wall p50 was `1.512463/1.504371/1.498269 ms` and p95 `1.931795/1.919870/1.886889 ms`.
+- Decision: promote because it improves the primary still tail and both video center/tail without changing work products. It does not meet the `<1.5 ms` qualification goal; baked three-trial proof, family matrix, and further emit optimization remain active.
+
+## V587 rejected - post-join exact root-area run compaction
+
+- Status: rejected and fully removed. The opt-in packed-word frontend experiment accumulated exact area by joined root, discarded every run belonging to roots below the existing `432 px` component threshold, canonicalized survivor labels, and rebuilt row offsets before retained-run geometry.
+- All-78 same-binary scout: `metrics/cm5-fastedge-runs-v587-early-area-scout/20260711T132424Z_b465c807b1dd_84c963916945_1d98f7650bcc/`. Both cases returned exact `1368`. Wall p95 was effectively unchanged (`1.697888 -> 1.692877 ms`), while ROI-stage p95 improved `0.290050 -> 0.253535 ms`; the added full-run area/compaction pass consumed the downstream saving.
+- Instrumented 2,042-frame 36h11 video control: `metrics/cm5-video-secondary-runs-v587-control-workshape/20260711T132528Z_45d6ce56eb8e/`. It returned exact `3149` detections on `1795` frames at `1.514296/1.939826 ms` p50/p95. The video averages `13,127.6` CC runs and `1,656.5` labels per frame, versus `5,285.8` runs and `302.5` labels for the still suite; this explains why real video is currently slower despite having only zero to three real tags per frame.
+- Instrumented video candidate: `metrics/cm5-video-secondary-runs-v587-early-area-workshape/20260711T132605Z_45d6ce56eb8e/`. It preserved exact `3149`, reduced retained runs from `13,127.6` to `9,155.3` average and relabel p95 from `0.399988` to `0.235813 ms`, but raised emit/CC p95 from `1.152050` to `1.227359 ms` and wall p95 from `1.939826` to `1.982006 ms`.
+- On the video control, emit time correlates with CC run count at `r=0.7265` and labels at `r=0.6805`, but only `r=0.2237` with mask pixels. The fitted run-count slope is about `47.3 us` per additional 1,000 runs. Fragmented topology and per-run bookkeeping, not foreground area or decoded-tag count, explain the real-video role reversal.
+- Decision: the rejection criterion is useful but must be accumulated during existing CCL work or before run materialization. A second full-run traversal cannot pay for itself. The raw-stream runner now emits untimed `work_shape.csv` counters so every future candidate is checked on both the hostile still suite and the pinned real-video fixture.
+- Family audit: the mask/CC/quad frontend is dictionary-independent, and the base sampler uses the requested marker size, but the full downstream path is not yet behaviorally family-agnostic. `supports_16h5_fast_path` still controls pregates, variants, evidence replacement/dedup, corner postprocess, and cleanup. The video remains valid frontend evidence, but promotion also requires removing or genericizing dictionary-independent work hidden behind that switch and rerunning the wrong-family matrix.
+- Same-binary family/upstream proof: `metrics/cm5-video-secondary-runs-v587-family-upstream-proof/20260711T132934Z_45d6ce56eb8e/`. Correct 36h11 and wrong 16h5 runs had frame-for-frame identical mask pixels, CC runs/labels, roots, ROIs, and quads. The wrong 16h5 path emitted `1692` outputs and was slower at `2.055687 ms p95`; its 16h5-only failed-quad variant build cost `0.243621 ms p95`. Family choice is isolated downstream of quads, but rescue policy is not yet generic.
+- Within-cell family diagnostic: `metrics/cm5-video-secondary-runs-v587-family-grid-within-cell/20260711T133057Z_45d6ce56eb8e/`. Correct 36h11 configured within-cell error was `0.085816 p50`, `0.167491 p95`, `0.251213 max`; wrong 16h5 was `0.472889 p50`, `4.575757 p95`. A `0.26` threshold preserves all `3149` current correct-video outputs and rejects `1412/1692` wrong outputs, while contrast and configured-code fit reduce survivors to `56`. This is strong diagnostic evidence, not a production gate: it still must preserve the hostile 16h5 suite and eliminate the final aliases.
+- All-78 correct-16h5 family diagnostic: `metrics/cm5-fastedge-runs-v587-family-grid-stills/20260711T133816Z_b465c807b1dd_2d99d5fa89cc_941ed66370af/`. It reported all `1368` outputs outside detector timing. Correct within-cell error was `0.051797 p50`, `0.163115 p95`, and `0.539749 max`; the video-safe `0.26` threshold would wrongly reject 14 real stress detections. A universal absolute fit threshold is rejected. Continue with decisive larger-lattice competition, where the physical alternative explains the same quad better, and treat same-grid shared codewords as intrinsically ambiguous.
+
+## V586 accepted quality baseline - trusted generic predecode side-offset fitting
+
+- Status: accepted and baked as the sole predecode corner-fit path. The grayscale side-offset fitter now runs for every dictionary, parses configuration once per pass, and replaces each eligible source quad in place. The append-variant path, fixed 16-bit pregate, and arbitrary max-quad cap were removed. Eligibility leaves original geometry unchanged for bbox area above `30,000` or opposite-side ratio above `1.60`; this prevents dubious large/collapsed proposals from becoming new decodes without rejecting existing detections.
+- Existing uncached all-78 append scout: `metrics/cm5-fastedge-runs-v586-preedge-existing-scout/20260711T125111Z_b465c807b1dd_93745f3fbfe5_0471ed0e5982/`. Full default sampling raised detections `1366 -> 1368`, adding real `c5/id4` and `cap002/id5`, but predecode refinement cost `0.435713 ms p95` and wall p95 regressed to `1.916072 ms`.
+- Cheap sampling sweep: `metrics/cm5-fastedge-runs-v586-preedge-cheap-sweep/20260711T125224Z_b465c807b1dd_93745f3fbfe5_0471ed0e5982/`. A +/-3 px search with `4..8` samples per side raised detections to `1371`, but repeated environment parsing still left refinement near `0.43 ms p95`.
+- Cached-config scout: `metrics/cm5-fastedge-runs-v586-cached-preedge-scout/20260711T125351Z_b465c807b1dd_26386e3e4ac5_b304f9d52d6d/`. The same `1371` output was retained while refinement fell to `0.059050 ms` average and `0.102162 ms p95`, proving most prior cost was repeated runtime configuration lookup rather than image work.
+- All-78 append/replace comparison: `metrics/cm5-fastedge-runs-v586-preedge-replace-scout/20260711T125640Z_b465c807b1dd_fa3391d92602_16b53e4c0105/`. Both modes returned `1371`; replacement reduced average wall `1.047617 -> 1.014449 ms` versus append. One-trial p95 remained frontend-tail dominated at `1.625541 ms` and is not qualification evidence.
+- Full-video append scout: `metrics/cm5-video-secondary-runs-v586-generic-preedge-append/20260711T125513Z_f505b01d1290/`. Exact Hamming-zero detections rose `2982 -> 3149`, detection frames `1738 -> 1795`, with maximum three per frame. Refinement p95 was `0.110083 ms`; loaded-frame wall p50/p95 was `1.579074/2.016204 ms`.
+- Full-video replacement scout: `metrics/cm5-video-secondary-runs-v586-generic-preedge-replace/20260711T125754Z_9c66b9f36bae/`. It retained the same `3149` exact detections and `1795` frames at `1.552389/2.022705 ms` p50/p95. Only two detection rows differed from append, each by one pixel at one or two corners. Replacement is the preferred one-quad contract, but family evidence, three-trial timing, negative matrices, and visual corner review remain pending.
+- Refined correct-video family diagnostic: `metrics/cm5-video-family-grid-v586-refined-correct/20260711T125910Z_9c66b9f36bae/`. Of `3149` exact outputs, `3129` passed the strict configured-grid fit and `20` remained low-evidence ambiguous. Refinement improves some weak fits but does not make a global expected-code residual safe for difficult tags.
+- Strict hot-path family-fit gate scout: `metrics/cm5-fastedge-runs-v586-family-gate-scout/20260711T130402Z_b465c807b1dd_63480c93101b_016b8075009d/`. The gate dropped the all-78 result `1371 -> 1338` and raised final postprocess p95 `0.043121 -> 0.197544 ms`; it is rejected and fully removed from the detector. Uneven illumination, partial tags, and edge cases make global dark/white residual too punitive. Continue family research with an untimed diagnostic that separates within-cell consistency from global class fit.
+- Three-trial all-78 candidate: `metrics/cm5-fastedge-runs-v586-preedge-replace-3trial/20260711T130717Z_b465c807b1dd_c1731da3e71b_16b53e4c0105/`. Every trial returned `1371`; wall p95 was `1.585298/1.549803/1.725860 ms`, so timing did not qualify.
+- Unguarded baked-default visual audit artifact: `metrics/cm5-fastedge-runs-v586-baked-visual/20260711T131020Z_b465c807b1dd_323ef8c450b3_297c69815364/`. Manual review rejected the raw `1371` count: real `c5/id4` and `cap002/id5` were recovered, but `cap006/id24` and `cap007/id12` are enormous scene-structure false decodes and `cap017/id12` has a severely collapsed/truncated quad. That default was reverted immediately and replaced by the source-quad trust gates below.
+- Trusted all-78 scout: `metrics/cm5-fastedge-runs-v586-trusted-preedge-scout/20260711T131456Z_b465c807b1dd_1e8e3eebc8a2_c64250b37162/`. It returned `1368`, adding only visually confirmed real `c5/id4` and `cap002/id5`, with no losses and none of the three malformed additions. One-trial wall p95 was `1.523442 ms`; timing remains unqualified.
+- Trusted full-video scout: `metrics/cm5-video-secondary-runs-v586-trusted-preedge/20260711T131602Z_2ed6d11ae406/`. It retained all `3149` Hamming-zero detections on `1795` frames, maximum three per frame, at `1.498927/1.928601 ms` p50/p95. The trust gates remove the still-image false additions without reducing video recall.
+- Decision: bake the trusted in-place fitter as the new regular baseline. Detection requirements are now exceeded on both datasets, but three-trial timing, wrong-family isolation, a fresh baked visual audit, and emit optimization remain active.
+
+## V585 rejected - stats-only compact components to ROI-local contours
+
+- Status: rejected and being fully removed. V585 kept the current cached-grid mask, Eight connectivity, merge gap, and component gates, but stopped after stats-only CCL, converted surviving component bounds directly into padded ROIs, and sent only those ROIs through the existing local-mask contour/quad path. It deliberately skipped retained-run publication, global run geometry, and ordinary-frontend rescue.
+- All-78 scout: `metrics/cm5-fastedge-runs-v585-compact-components-scout/20260711T123934Z_b465c807b1dd_5d034fcd30a8_dfa1ffd4b8ca/`. Detections fell `1366 -> 1236`; wall p95 regressed to `4.993255 ms`, with ROI selection/geometry at `3.840572 ms p95`.
+- Full 2,042-frame video scout: `metrics/cm5-video-secondary-runs-v585-compact-components-scout/20260711T124056Z_d352ae812852/`. Detections fell `2982 -> 2615`; wall p50/p95 regressed to `8.355064/11.306740 ms`.
+- Decision: remove the switch and compact-component ROI branch. The current regular mask's surviving component bounds are too broad/noisy to become direct contour ROIs. The historical video win was a coupled property of its compact high-pass mask, Four-connectivity component filtering, and small ROI geometry; moving only its stage boundary onto the current mask replaces one global traversal with much more expensive local contour work. Continue with exact early rejection/compaction inside the retained-run frontend and upstream corner fitting rather than broad component ROIs.
+
+## V584 in progress - explicit family-correct detector and video regression
+
+- Status: in progress and not accepted. `LiveFastedgeDetector` now constructs its dictionary, primary decoder, extra decoder, and correction policy from the requested `ArucoDictionaryKind` instead of rejecting and then hardcoding AprilTag16h5. Fixed 4x4/16h5 pregates, variant generation, grid evidence, and final cleanup gates are bypassed for other marker sizes until generic equivalents exist. Both still-image and raw-stream runners require an explicit dictionary.
+- The pinned secondary fixture is the 2,042-frame 1280x800 AprilTag36h11 recording at `/var/lib/helios/eidos-opencv-neon/eidos/input/recording_7d7ca24f_1280x800_gray.raw`, SHA-256 `116c24de6a3bdf02b7884d6251b6467109c619519448975d8760ece5c3f5df97`. Timing starts with the grayscale frame already in an `Arc<[u8]>` and ends when detections return; raw input and CSV output are outside the interval.
+- Current exact-correction video artifact: `metrics/cm5-fastedge-runs-v584-family-generic-video-exact/`. It returned `2982` all-Hamming-zero detections on `1738` frames, maximum three per frame. Loaded-frame wall average/p50/p95 was `1.612695/1.545778/2.130483 ms`. Stage p95 was mask `0.349519`, emit/CC `1.286509`, ROI/quads `0.185760`, decode/post `0.301156`, and final postprocess `0.005370 ms`.
+- Three-trial pinned-harness proof: `metrics/cm5-video-secondary-runs-v584-harness-proof/20260711T123233Z_9fc591655a42/`. All trials reproduced exactly `2982` detections; wall p95 was `2.017164/2.057740/2.037791 ms`. The harness now hash-checks the raw fixture, requires the explicit fixture dictionary, verifies the runner echoes that dictionary, times three trials separately, and fails promotion unless every trial has at least `3000` detections and p95 below `1.5 ms`.
+- Latest all-78 AprilTag16h5 scout: `metrics/cm5-fastedge-runs-v584-family-generic-final-scout/20260711T123142Z_b465c807b1dd_0836be2889a3_0471ed0e5982/`. It retained exact `1366`, with one-trial wall p95 `1.512157 ms`; this is a sanity result, not three-trial qualification.
+- A base-only run returned `2848`; enabling generic failed-local search added nothing. The extra perspective sample mode supplies the remaining `134` exact detections but raises decode work. The current path remains 18 detections short of the historical `3000` target and is not timing-qualified.
+- Event-level comparison against the current-source historical profile found `263` historical-only and `256` V584-only `(frame,id)` events across `434` frames. Of the historical-only events, `69` have no corresponding V584 source quad and `194` have a matching quad but fail before `pre_final_detections`; the latter have median `0.927` bbox IoU and `1.5 px` cyclic corner error against the historical successful quad. The count similarity therefore hides materially different quad streams. The upstream quality target is the historical small-ROI local-mask Suzuki/DP proposal with run-boundary fallback, or an equivalent edge fit, not more decode rescue.
+- Historical comparison: current-source `video_aruco_component_prefilter --profile cm5-golden-3000` returned `2989` detections at `1.98 ms p95`; recovered commit `b5ad531` returned `3000` at `1.45 ms p95`. That detector thresholded directly to compact runs, filtered CCL components early, formed small ROIs, and performed one 36h11 decode. The current still-image-oriented frontend retains richer run and geometry state on every video frame, which explains the role reversal and identifies emit/CC plus source-quad quality as the next upstream targets.
+- Family matrix warning: 36h10/25h9 produced zero on the 36h11 video and 25h9/36h10/36h11 produced zero on the 16h5 stills, but wrong 4x4 families can still exactly decode undersampled payloads. A dictionary lookup identifies a codeword in the requested family; it does not by itself prove that the physical marker belongs to that family. Promotion requires a generic family-consistency check and a harness-level fixture/dictionary mismatch failure.
+- Pinned full-video negative matrix: `metrics/cm5-video-secondary-runs-v584-family-matrix-proof/20260711T123702Z_9fc591655a42/`. The 36h11 fixture produced zero outputs under AprilTag25h9 and AprilTag36h10, but `1681` under AprilTag16h5 and `12156` under ArUco4x4_50. This isolates the remaining problem to smaller 4x4 sampling lattices plus adaptive threshold search, not generic dictionary selection. The video harness now archives these representative wrong-family runs and requires zero outputs; same-grid dictionaries with genuinely shared rendered codewords must be reported as semantically ambiguous rather than falsely claimed distinguishable.
+- Generic projective family-grid evidence is now available as a standalone, untimed diagnostic. It samples configurable 4x4 through 7x7 payloads plus border with five points per physical cell, scores expected-code photometric fit, searches alternative sizes with exact-only adaptive thresholds, and explicitly reports configured-best, alternative-size-better, insufficient evidence, or same-grid ambiguity. Synthetic perspective, blur, low-contrast, alternative-size, and shared-codeword tests pass. It is not yet in the detector hot path.
+- Correct 36h11 diagnostic: `metrics/cm5-video-family-grid-diagnostic-v584-correct/20260711T124446Z_baded8e0efee/`. Of all `2982` detections, `2958` were configured-best and `24` were low-evidence ambiguous; none preferred another grid size. Correct configured-fit median was about `0.106`, with maximum `0.388`.
+- Wrong-16h5 adaptive-threshold diagnostic: `metrics/cm5-video-family-grid-diagnostic-v584-best-threshold/20260711T124757Z_98065ec856f0/`. Of `1681` wrong-family outputs, `350` decisively preferred a 36h11 grid, `1330` remained insufficient/ambiguous, and one was same-grid ambiguous. Wrong configured-fit values begin around `0.327` and are usually far worse. A `0.32` configured-fit gate removes every wrong output but also removes 24 real 36h11 detections; a `0.39` gate preserves all current real detections but leaves 19 wrong ambiguous outputs after alternative competition. Do not integrate the gate until upstream corner fitting improves the 24 real weak-grid cases.
+
+## V583 rejected - fast variant hash scout
+
+- Status: rejected and fully restored to the V576 source baseline before V584 work. The u128 variant-key hashing experiment did not produce a coherent target-stage improvement on the all-78 scout. `predecode_variants.rs`, `live_fastedge_runtime.rs`, and `live_detector_impl.rs` were verified byte-identical to the archived V576 sources after removal.
+- Artifact: `metrics/cm5-fastedge-runs-v583-fast-variant-hash-scout/20260711T114331Z_b465c807b1dd_05e061d756bb_1fa10fb17170/`. Do not use V583 as a baseline.
+
+## V582 rejected - non-relocating segmented geometry arenas
+
+- Status: rejected and fully removed after one all-78 scout. Each packed worker built exact local bounds/pixels/hull spans after labels-only CCL and retained its span arena in place. After the V572 join, the candidate merged root-level bounds/pixels, reconstructed touched-root order, and consumed top/bottom chains through a y-ordered cursor merge directly into authoritative extrema slots. It copied no span arena, rescanned no joined runs, added no second join, and automatically fell back when optional per-ROI span consumption was enabled.
+- Artifact: `metrics/cm5-fastedge-runs-v582-segmented-geometry-scout/20260711T113506Z_b465c807b1dd_bdcb2fa340de_b96eb6d80b86/`. Root work shape remained `21.910/43`, but segmented extrema publication was not exact and detections fell `1366 -> 1097`; the candidate is invalid on correctness.
+- Timing independently rejects the structure before debugging that mismatch. Publish average/p95 regressed `0.224639/0.480779 -> 0.275513/0.602244 ms`, while relabel improved only `0.117942/0.218367 -> 0.080854/0.150854`. Moving local geometry into the critical workers therefore costs roughly `0.054 ms` more p95 than direct segmented consumption saves, even while the invalid extrema path performs less useful decode work.
+- Decision: remove the gate, two local geometry workspaces, cursor arena, local traversal, root merge, and segmented extrema consumer. Both production files match archived V576 byte-for-byte. V578 and V582 together exhaust per-band geometry: relocation loses, and non-relocating consumption still lengthens the worker critical path more than it removes serially.
+
+## V581 rejected - four-row-ahead cell16 source prefetch
+
+- Status: rejected and fully removed. The four-cell AArch64 statistic kernel temporarily issued `PRFM PLDL1KEEP` for the two source rows four and five rows ahead, giving two reduction iterations to cover line-fill latency for each upcoming 64-byte row segment. Loads, NEON reductions, stores, grids, and all output data were unchanged.
+- Cortex-A76 cross and production Rayon/NEON checks passed. Scout: `metrics/cm5-fastedge-runs-v581-cell16-prefetch-scout/20260711T112519Z_b465c807b1dd_889f4700aac6_8c4c9e3e061f/`; candidate-first reverse: `metrics/cm5-fastedge-runs-v581-cell16-prefetch-reverse3/20260711T112543Z_b465c807b1dd_889f4700aac6_8c4c9e3e061f/`. Every case retained exact `1366` and ROI shape `21.910/43`.
+- The scout's cell-stat p95 improvement `0.245050 -> 0.237450 ms` did not repeat. Reverse candidate cell-stat average was `0.131564/0.128487/0.130538 ms` versus control `0.120372/0.131628/0.123385`, and p95 was `0.240600/0.277500/0.236550` versus `0.229550/0.260500/0.229900`. Candidate wall p95 also lost overall.
+- Decision: remove the gate, boolean argument, and inline prefetch instructions. Hardware prefetch/cache behavior already handles this short interleaved-stride kernel better than explicit L1 prefetch, whose extra traffic consistently raises average work. `row_threshold_runs.rs` again matches archived V576 byte-for-byte.
+
+## V580 rejected - unchecked four-cell statistic stores
+
+- Status: rejected and fully removed after an assembly-guided same-binary scout. V576's generated AArch64 four-cell NEON loop performs three slice-bound checks per cell before storing sum/min/max. The candidate used unchecked pointer stores only after the outer loop and resized-array contracts proved `index + 3` valid; NEON loads, sums, minima, maxima, output order, and every array value remained unchanged.
+- Local Rayon/NEON plus Cortex-A76 cross checks passed. Artifact: `metrics/cm5-fastedge-runs-v580-unchecked-cell16-stores-scout/20260711T112225Z_b465c807b1dd_954e7f1c1dfa_c2493c9fa901/`; both cases retained exact `1366` and ROI shape `21.910/43`.
+- The center of the target distribution did not improve: cell-stat average/median changed `0.128282/0.090500 -> 0.129487/0.096000 ms`. Candidate p95 happened to improve `0.270200 -> 0.255200`, but wall p95 regressed `1.611016 -> 1.651022 ms` and no average/median evidence supports treating the tail movement as causal.
+- Decision: remove the gate and unchecked store branch. The predictable bounds checks are not a useful budget at current dimensions, while the extra hot-loop mode/code shape offsets their removal. `row_threshold_runs.rs` matches the archived V576 source byte-for-byte.
+
+## V579 rejected - rolling radius-one grid columns
+
+- Status: rejected and fully removed. The exact V576 radius-one smoother temporarily carried rolling vertical column sums across each output row, loading each source grid value once per output row instead of reloading overlapping three-column neighborhoods. Clipped edges, saturating accumulation, rounded division, and every output remained exact. A differential fixture covered grid sizes `1x1` through `11x9` including `u32::MAX` saturation cases.
+- Local mask tests and the Rayon/NEON production build passed. Same-binary CM5 artifact: `metrics/cm5-fastedge-runs-v579-radius1-rolling-scout/20260711T111740Z_b465c807b1dd_92f08c38bcda_c66d2f0ce03b/`; both cases retained exact `1366` and ROI shape `21.910/43`.
+- The target grid stage slightly regressed: grid-build average/p95 changed `0.036654/0.069150 -> 0.037705/0.072000 ms`, regular-grid p95 `0.035150 -> 0.037000`, and shifted-grid p95 `0.034000 -> 0.036000`. Candidate mask p95 was also worse `0.284599 -> 0.332778 ms`, driven mainly by an unrelated cell-stat tail, while wall p95's small apparent improvement was neighboring-stage variance.
+- Decision: remove the gate, rolling kernels, and differential fixture. The Cortex-A76 executes V576's independent fixed loads better than the rolling dependency chain at these tiny grid dimensions. `grid_smooth.rs` matches the archived V576 source byte-for-byte; the grid smoother is locally exhausted.
+
+## V578 rejected - local per-band geometry and selective boundary fallback
+
+- Status: rejected and fully removed after a staged exact experiment. The diagnostic first ran the existing unchecked bounds/pixels/hull-span traversal immediately after each local labels-only CCL inside the existing top/bottom Rayon closures, while retaining the normal serial result-producing geometry pass. The full candidate then adopted local geometry for roots unchanged by the V572 boundary join, reconstructed canonical touched-root order, and rebuilt only final roots merged across the split from a filtered joined-run list. It added no second join, no CCL event sidecars, and no changed mask/CC/decode semantics.
+- Cost probe: `metrics/cm5-fastedge-runs-v578-local-geometry-probe-scout/20260711T110433Z_b465c807b1dd_ce0163245079_b6d10ee53a8c/`. Exact `1366` was retained. Duplicate local geometry added about `0.056 ms` average and `0.160 ms` p95 to publish (`0.205888/0.417320 -> 0.261615/0.577105 ms`), versus the retained serial relabel's `0.119954/0.230910 ms`, leaving only a narrow theoretical margin.
+- Full selective artifact: `metrics/cm5-fastedge-runs-v578-selective-local-geometry-scout/20260711T111146Z_b465c807b1dd_84704ec766ab_d4fc3d774fd9/`. It retained exact `1366`, ROI shape `21.910/43`, and unchanged useful output. Relabel average/p95 improved `0.123780/0.227759 -> 0.103055/0.193626 ms`, but publish regressed `0.214998/0.494174 -> 0.270565/0.602337`, emit p95 regressed `0.838449 -> 0.985109`, and loaded-image wall p95 regressed `1.508316 -> 1.806418 ms`.
+- Decision: remove the gates, local geometry workspaces, helper route, selective span adoption, filtered fallback, and serial-helper refactor. Both touched production files match the archived V576 source byte-for-byte after removal. The merge still scans all runs and copies/adjusts local span arenas; its roughly `0.103 ms` serial average consumes most of the parallelized traversal saving. Do not revisit per-band geometry without eliminating span relocation itself.
+
+## V577 rejected - compact relabel root state
+
+- Status: rejected and fully removed. The specialized serial retained-run geometry traversal temporarily replaced six separate root-indexed bounds/pixel/hull arrays with one epoch-tagged 72-byte root record, then scattered only touched roots back into the canonical arrays. Parent resolution, touched-root order, row-span order, hull links, reports, and downstream representation remained exact.
+- The production Rayon/NEON build passed. The focused contour test target remained blocked before execution by the three pre-existing `ComponentBoundaryRootSelectConfig` fixtures missing `min_side`; all-78 CM5 differential testing therefore served as the stronger end-to-end contract.
+- Scout: `metrics/cm5-fastedge-runs-v577-compact-relabel-scout/20260711T105349Z_b465c807b1dd_3fc4db3e0dcf_43238c807d6a/`; candidate-first reverse: `metrics/cm5-fastedge-runs-v577-compact-relabel-reverse3/20260711T105528Z_b465c807b1dd_3fc4db3e0dcf_43238c807d6a/`. Every case retained exact `1366`, ROI shape `21.910/43`, and unchanged useful output.
+- The scout's wall p95 improvement `1.702730 -> 1.522610 ms` was an unrelated publish-tail swing: target relabel average was flat `0.119186 -> 0.119108 ms` and p95 worsened `0.215036 -> 0.225604`. In the reverse block, candidate relabel average was `0.115966/0.117256/0.115135 ms` versus control `0.116917/0.116666/0.117160`, while candidate p95 was `0.211486/0.219522/0.209245` versus control `0.210776/0.209166/0.205776`. Candidate wall timing also lost overall.
+- Decision: remove the gate, helper, root record, scratch storage, and export. One large record fetches fields not needed by every run and does not beat the existing cache-resident SoA layout. V576 remains the source baseline; do not infer a win from the scout's neighboring publisher variance.
+
+## V576 accepted - exact radius-one grid smoother specialization
+
+- Status: accepted and baked as the new source baseline. `GridMeanSmoother` now specializes its production radius-one case with fixed edge/interior kernels instead of executing generic clipped two-dimensional neighborhood loops for every regular and shifted grid value. It preserves the exact clipped 2x2/2x3/3x2/3x3 neighborhoods, saturating `u32` accumulation, rounded division, vector lengths, and generic behavior for every other radius or partial-buffer contract.
+- A differential fixture covers every grid size from `1x1` through `11x9`, ordinary values, and saturating `u32::MAX` inputs. Local mask tests and the Rayon/NEON production build passed.
+- Same-binary scout: `metrics/cm5-fastedge-runs-v576-radius1-smooth-scout/20260711T103650Z_b465c807b1dd_ad880e038735_cfa1869f35f4/`. Candidate retained exact `1366`, ROI shape `21.910/43`, reduced mask p95 `0.366907 -> 0.281386 ms`, and reduced wall p95 `1.850449 -> 1.526340 ms`.
+- Candidate-first reverse: `metrics/cm5-fastedge-runs-v576-radius1-smooth-reverse3/20260711T103714Z_b465c807b1dd_ad880e038735_cfa1869f35f4/`. All six cases retained exact output. Candidate wall p95 was `1.653951/1.653946/1.660709 ms` versus control `1.695272/1.676942/1.762210`; candidate mask p95 was `0.339450/0.319582/0.340778 ms` versus `0.350732/0.388780/0.357286`.
+- Fresh ungated baked artifact: `metrics/cm5-fastedge-runs-v576-radius1-smooth-baked3/20260711T103850Z_b465c807b1dd_4a586458e2ad_e5cfbc52eca9/`. It retained exact `1366`; wall p95 was `1.559701/1.486581/1.614400 ms`, mask p95 `0.319447/0.318217/0.296500`, and relabel p95 `0.219164/0.229333/0.238568 ms`.
+- Decision: keep. This deletes substantial fixed grid-control work and coherently improves the same-binary target, but only one baked trial is below `1.5 ms`; the goal remains active. Next target the measured all-run relabel traversal or move exact mask/grid preparation inside the two existing packed workers rather than revisiting generic smoothing.
+
+## V575 accepted cleanup - direct bottom workspace boundary join
+
+- Status: accepted cleanup on V574. The bottom packed workspace now remains in its cache-isolated box through the serial V572 boundary join. The join consumes its retained runs, row offsets, and flat parent table directly, removing six `Vec`-header swaps into and back out of the legacy scratch fields. The split, two Rayon workers, packed kernels, boundary unions, relabel input, and all downstream data remain unchanged.
+- Local Rayon/NEON and non-Rayon production builds plus the V572 chained-boundary fixture passed. Fresh CM5 artifact: `metrics/cm5-fastedge-runs-v575-direct-bottom-join-baked3/20260711T102815Z_b465c807b1dd_1678a1d90ace_b0b164cdd314/`. All three trials retained exact `1366` detections and the established ROI shape.
+- Loaded-image-to-output wall p95 was `1.566946/1.686104/1.683211 ms`. Emit p95 was `0.821182/0.805005/0.812781 ms`; its nested publish/join/relabel p95 values were `0.438509/0.016642/0.216473`, `0.435611/0.024566/0.218424`, and `0.466097/0.019180/0.219810 ms` respectively. Mask p95 was `0.354968/0.350974/0.362241 ms`.
+- Decision: keep the simpler direct ownership path as the source baseline. The removed swaps were not the remaining bottleneck, and the three-trial `<1.5 ms` goal remains active. Continue against mask preparation, packed publish, and relabel rather than the now-small boundary join.
+
+## V574 accepted cleanup - direct guaranteed isolated workspace
+
+- Status: accepted cleanup on V573. Detector construction now always creates the aligned bottom workspace; the Rayon frontend takes the guaranteed `Box` directly, removes the experiment environment lookup and impossible `Option`/legacy fallback branch, and compiles the old inline bottom mask/build/CCL fields only for non-Rayon builds. The ordinary two-worker join, kernels, output vectors, V572 boundary join, and all downstream data remain unchanged.
+- Local Rayon/NEON and non-Rayon production checks plus the V572 chained-parent fixture passed. Fresh CM5 artifact: `metrics/cm5-fastedge-runs-v574-direct-box-baked3/20260711T102540Z_b465c807b1dd_b4348fa83b9e_3eb4a98e7e77/`. All trials retained exact `1366` and ROI shape `21.910/43`; wall p95 was `1.684829/1.510560/1.712393 ms`.
+- Decision: keep the branch-free direct box as the new source baseline. It is a code-path cleanup, not a separate timing breakthrough; the three-trial `<1.5 ms` goal remains active.
+
+## V573 accepted - cache-isolated packed bottom workspace
+
+- Status: accepted and baked. A temporary layout test measured structural false sharing in V572's Rayon frontend: the adjacent top/bottom `BitMaskImage` headers shared one 64-byte line, the two 48-byte packed-builder scratches shared another, and the two 624-byte `ConnectedComponents` objects shared a third. V573 moves the bottom mask, builder, CCL, retained runs, row offsets, and parent table into one detector-owned `#[repr(align(64))]` boxed workspace. It preserves the same split, shared read-only grids, ordinary `rayon::join`, kernels, two-thread limit, and serial downstream path; only Vec headers move around the join, never payloads or grids.
+- Scout: `metrics/cm5-fastedge-runs-v573-isolated-bottom-scout/20260711T101746Z_b465c807b1dd_73c41bc5cc3e_19bd46de7dcb/`; candidate-first reverse: `metrics/cm5-fastedge-runs-v573-isolated-bottom-reverse3/20260711T101811Z_b465c807b1dd_73c41bc5cc3e_19bd46de7dcb/`; ten alternating pairs: `metrics/cm5-fastedge-runs-v573-isolated-bottom-alt10/20260711T101855Z_b465c807b1dd_73c41bc5cc3e_19bd46de7dcb/`. Every case retained exact `1366`, ROI shape `21.910/43`, and zero detection-set or corner-row differences.
+- Across ten pairs, wall average/p50/p95 improved `0.984131/0.937195/1.646708 -> 0.981267/0.925548/1.612261 ms`; emit p95 improved `0.854265 -> 0.832073`; publish average/p50/p95 improved `0.219151/0.200785/0.463692 -> 0.215951/0.194881/0.457652 ms`. V573 won six of ten wall-p95 pairs. The initial scout's roughly `0.1 ms` publish-p95 gain was device variance, but the longer proof supports a smaller real cache-contention win.
+- Experimental baked artifact before branch cleanup: `metrics/cm5-fastedge-runs-v573-baked3/20260711T102326Z_b465c807b1dd_331301d2fd1a_60c014e20ce2/`; wall p95 was `1.565833/1.721014/1.691279 ms` with exact output. Decision: accept the structural isolation and continue with V574 cleanup; this does not yet satisfy the three-trial goal.
+
+## V572 accepted - boundary-directed flat parent compression
+
+- Status: accepted and baked into the exact two-range packed frontend. Each band already exports a canonical flat parent table. After the boundary merger, V572 path-compresses labels appearing in the two boundary rows, which necessarily cover every root changed by a cross-band union, then flattens every label with one direct parent-of-parent load. This replaces generic full-forest `find_compress` for every label while preserving the parallel per-band canonical export, boundary union order, joined runs, and direct-root downstream contract.
+- A focused chained-boundary fixture proved the specialized result byte-for-byte against generic forest compression for aliases still pointing at formerly canonical local roots. Local mask tests and the production Rayon/NEON build passed.
+- Scout: `metrics/cm5-fastedge-runs-v572-flat-boundary-scout/20260711T094500Z_b465c807b1dd_100e60f60f52_404aa50460b4/`; candidate-first reverse: `metrics/cm5-fastedge-runs-v572-flat-boundary-reverse3/20260711T095020Z_b465c807b1dd_100e60f60f52_404aa50460b4/`. Every case retained exact `1366`, ROI shape `21.910/43`, and zero detection-set or corner-row differences.
+- The target win repeated in every reverse trial. Join average was `0.009296/0.009312/0.009815 ms` for V572 versus `0.011178/0.011505/0.010894 ms` control; join p95 was `0.016497/0.019678/0.017225 ms` versus `0.025481/0.024620/0.024499 ms`. Reverse mean wall p95 improved about `1.645 -> 1.683 ms`, though neighboring emit tails remained noisy and this small join cleanup is not a standalone end-to-end qualification.
+- Fresh ungated baked artifact: `metrics/cm5-fastedge-runs-v572-baked3/20260711T100450Z_b465c807b1dd_9a9ee321051b_a70329b0151b/`. It retained exact `1366`; wall p95 was `1.731440/1.505669/1.588339 ms`. The three-trial `<1.5 ms` goal remains active.
+- Decision: accept, remove the environment branch, and retain the differential fixture. V572 is the new regular baseline. The next meaningful work must return to packed publish/build/CCL or its scheduler tail; join is now comfortably below `0.02 ms` p95.
+
+## V571 rejected - rolling default16 grid metadata
+
+- Status: rejected and fully removed after one exact same-binary CM5 scout. The specialized 16x16-tile/8x8-cell selector reused each regular grid entry for its adjacent cell pair and carried each shifted entry into the following pair, removing roughly half of its grid-index arithmetic and repeated range/background/min loads. Selection predicates, cell order, cutoff math, packed mask construction, CCL, and downstream data were unchanged.
+- A deterministic differential test covered widths around cell/tile/word boundaries through `1280`, heights through `960`, every cell row, optional active-cell maps, randomized grid statistics, append prefixes, reports, and exact selected-cell rows. It passed before device testing.
+- Artifact: `metrics/cm5-fastedge-runs-v571-rolling-grid-scout/20260711T090423Z_b465c807b1dd_f1e861bb6475_e6aeb72f305f/`. Both cases retained exact `1366`, ROI shape `21.910/43`, and zero detection-set or corner-row differences.
+- Explicit rolling was slower than the compiler's current scalar loop shape: emit average/p95 regressed `0.464074/0.812999 -> 0.476220/0.882188 ms`; loaded-image-to-output wall average/p95 regressed `0.958879/1.626859 -> 0.989151/1.798907 ms`. The candidate median emit was effectively tied, while its larger tails and code footprint erased any reduced metadata loads.
+- Decision: remove the rolling selector, helper, environment switch, and differential test. The mask source is byte-identical to the archived V567 snapshot after removal. Do not revisit selector metadata reuse unless measurements first show selection itself, rather than packed replay/CCL, has become material.
+
+## V570 rejected - armed Rayon bottom-band handoff
+
+- Status: rejected and fully removed after one exact same-binary CM5 scout. V570 queued a Rayon task at detector entry, kept the existing helper awake through serial mask preparation, then handed that already-running task an owned copy of the prepared grid metadata so it could execute the unchanged bottom packed build plus labels-only CCL directly. The caller ran the unchanged top band and retained the canonical boundary join, geometry, downstream path, and two-thread limit.
+- Artifact: `metrics/cm5-fastedge-runs-v570-armed-rayon-scout/20260711T082734Z_b465c807b1dd_179becb8c070_b246e02c9685/`. Both cases retained exact `1366`, ROI shape `21.910/43`, and zero detection-set or corner-row differences.
+- The direct handoff made the target stage materially less stable: emit average/p95 regressed `0.470480/0.845152 -> 0.610078/1.696498 ms`, and loaded-image-to-output wall average/p95 regressed `0.981011/1.600103 -> 1.106680/2.087642 ms`. Mask, ROI, decode, and post p95 remained flat or improved, isolating the loss to the packed handoff. The owned grid copy and spin-state synchronization cost more than V567's second Rayon queue/steal transition and reproduced V568's scheduling-tail failure inside the managed pool.
+- Decision: remove the task module, mailbox, detector/scratch state, environment switch, and alternate frontend branch. The four touched V567 source files are byte-identical to the archived accepted snapshot after removal. Keep V567's synchronized prewake and stop pursuing spin-based direct worker handoffs on the CM5.
+
+## V569 rejected - parallel NEON cell16 statistics
+
+- Status: rejected and fully removed after one exact same-binary CM5 scout. V569 split the 60 rows of 16x16 cell statistics into disjoint top/bottom output slices and ran the unchanged A76 NEON kernels through the existing two-thread current-thread Rayon pool. Candidate mode disabled V567's helper prewake so the second worker performed useful mask work; regular/shifted grid construction and all downstream data remained unchanged.
+- Artifact: `metrics/cm5-fastedge-runs-v569-parallel-cell16-scout/20260711T081835Z_b465c807b1dd_71abc1aa0e9f_361386ce8df8/`. Both cases retained exact `1366`, ROI shape `21.910/43`, and identical detection/corner rows.
+- The NEON work is too small to amortize another join: cell-stat average/p95 regressed `0.119526/0.245850 -> 0.133244/0.249700 ms`, mask average/p95 regressed `0.181890/0.337377 -> 0.195982/0.343482 ms`, and wall p95 regressed `1.564771 -> 1.618209 ms`. The helper also slept again before packed CCL, worsening publish.
+- Decision: remove the split kernel, environment switch, and prewake exception. V567 remains baseline; mask cell statistics and dual-grid construction are locally exhausted under separate Rayon joins.
+
+## V568 rejected - owned persistent packed bottom worker
+
+- Status: rejected and fully removed. V568 replaced the packed frontend's Rayon helper with a detector-owned bottom-band thread and reduced the current-thread Rayon pool to one, preserving exactly two total threads. The helper owned its mask builder and CCL; a reusable mutex mailbox copied the prepared grid metadata, swapped retained runs/parents without copying, and kept the existing top kernel, boundary join, geometry, and downstream path exact.
+- Exactness: scout `metrics/cm5-fastedge-runs-v568-persistent-worker-scout/20260711T080523Z_b465c807b1dd_a82832c410ec_96b0def0c053/`, parked/spin scout `metrics/cm5-fastedge-runs-v568b-persistent-spin-scout/20260711T080808Z_b465c807b1dd_fa9d011219d2_7bca77117354/`, candidate-first reverse `metrics/cm5-fastedge-runs-v568-persistent-worker-reverse3/20260711T080829Z_b465c807b1dd_fa9d011219d2_7bca77117354/`, and ten alternating pairs `metrics/cm5-fastedge-runs-v568-persistent-worker-alt10/20260711T080902Z_b465c807b1dd_fa9d011219d2_7bca77117354/` all retained exact `1366`, ROI shape `21.910/43`, and identical detection/corner rows.
+- The normal parked worker often improved publish median by roughly `15-20 us`, confirming that direct ownership removes normal Rayon queue/latch cost. It introduced much worse rare Linux scheduling stalls, however: across ten pairs publish average/p95 regressed `0.211697/0.445915 -> 0.270754/0.796334 ms`, emit p95 `0.803329 -> 1.169173 ms`, and wall p95 `1.541198 -> 1.903064 ms`. An always-runnable idle-spin diagnostic was catastrophic at `9.621838 ms` wall p95 from sustained contention/thermal scheduling.
+- Decision: remove the worker module, mailbox, detector state, runner thread adjustment, and spin switch. A separately scheduled permanent helper is less stable than Rayon's managed worker on the CM5 even when its median is cheaper. V567 remains baseline.
+
+## V567 accepted - synchronized packed-helper prewake
+
+- Status: accepted and baked into the regular Rayon detector path. The detector now queues one job on its existing single helper at the beginning of timed serial mask preparation; that job stays awake on a detector-owned generation gate until immediately before the packed two-band join. This moves helper wake latency under useful mask work without changing masks, CCL, geometry, downstream data, or the two-thread maximum. A generation token and drop release prevent stale queued jobs from blocking later calls or error paths.
+- Exactness: scout `metrics/cm5-fastedge-runs-v567-sync-prewake-scout/20260711T075152Z_b465c807b1dd_f5dea756613c_3bb89532a704/`, candidate-first reverse `metrics/cm5-fastedge-runs-v567-sync-prewake-reverse3/20260711T075211Z_b465c807b1dd_f5dea756613c_3bb89532a704/`, and ten alternating pairs `metrics/cm5-fastedge-runs-v567-sync-prewake-alt10/20260711T075301Z_b465c807b1dd_f5dea756613c_3bb89532a704/` all retained exact `1366`, ROI shape `21.910/43`, and identical detection/corner rows.
+- Across ten alternating pairs, publish average/p95 improved `0.227321/0.471948 -> 0.212188/0.451825 ms`; enclosing emit improved `0.483899/0.838667 -> 0.467930/0.825980 ms`; wall average/p95 improved `0.993104/1.610789 -> 0.985235/1.604238 ms`. Wall and publish p95 pair wins were only `5/10`, so this is a measured small stage shave, not tail qualification.
+- Fresh baked-default artifact: `metrics/cm5-fastedge-runs-v567-baked3/20260711T075637Z_b465c807b1dd_9f54df597e74_d754e6e88f85/`. It retained exact `1366`; wall p95 was `1.681568/1.734119/1.622591 ms`, so the goal remains unqualified.
+- Decision: bake the synchronized prewake and remove its experiment gate. It improves the exact hot stage with no extra thread, but V568 must test an armed scoped bottom task to eliminate the remaining release-to-steal/latch transition. The three-trial goal remains active.
+
+## V566 rejected - sequential current packed frontend
+
+- Status: rejected and fully removed after one exact same-binary CM5 scout. V566 ran V560's unchanged top and bottom compact packed build+labels-only-CCL kernels sequentially on the caller, testing whether deterministic execution could beat the remaining Rayon helper wake/latch tail now that each half is smaller.
+- Artifact: `metrics/cm5-fastedge-runs-v566-packed-serial-scout/20260711T074439Z_b465c807b1dd_4d8d832ef6da_572f5f99a141/`. Both cases retained exact `1366`, ROI shape `21.910/43`, and identical detection/corner rows.
+- Sequential execution decisively lost: wall average/p95 regressed `0.975137/1.632340 -> 1.112221/1.925592 ms`. Even with variable neighboring stages, the `137 us` average penalty proves that the second core still overlaps substantial real work.
+- Decision: remove the scheduler switch. Keep two-core overlap and target the dispatch/latch tail itself with a persistent worker rather than serializing the packed frontend. V560 remains baseline.
+
+## V565 rejected - widen packed CCL horizontal merge gap
+
+- Status: rejected and fully removed after a same-binary CM5 sweep of the accepted gap `2` against gaps `3` and `4`. This tested whether joining one more horizontal background pixel inside CCL could cheaply collapse regular-mask fragmentation without a separate morphology pass.
+- Artifact: `metrics/cm5-fastedge-runs-v565-packed-ccl-gap-sweep/20260711T073838Z_b465c807b1dd_c8c0c1e38864_de70f8516c7b/`. Gap 2 returned `1366`, gap 3 returned `1368`, and gap 4 returned `1361`.
+- Gap 3 was not a quality gain: it lost the real `m4/id27` row and introduced large topology-induced `cap010/id0`, `cap017/id19`, and duplicate `j3/id6` rows. Its wall average improved only `0.981866 -> 0.970481 ms`; wall p95 moved `1.618910 -> 1.572697 ms`, but decode p95 regressed `0.233181 -> 0.249346 ms`. Gap 4 lost six baseline IDs and was rejected immediately.
+- Decision: restore the production maximum gap of `2` and remove the override and focused gap-3 fixture. Uniformly merging wider horizontal gaps changes marker topology rather than selectively repairing dead fragmentation; V560 remains baseline.
+
+## V564 rejected - dynamic heavy-half inline Rayon scheduling
+
+- Status: rejected and fully removed after one exact same-binary scout. The fixed 50/50 split and all top/bottom buffers stayed unchanged; the candidate counted cached 16x16 cells with local range at least `10` and dynamically placed the higher-scored half in Rayon's guaranteed inline closure so the lighter half could absorb helper wake/steal latency.
+- Artifact: `metrics/cm5-fastedge-runs-v564-dynamic-heavy-inline-scout/20260711T073137Z_b465c807b1dd_d0b48bac9185_93d837cfb75a/`. Both cases retained exact `1366`, ROI shape `21.910/43`, and zero detection/corner-row differences.
+- The candidate improved publish median `0.216074 -> 0.187139 ms`, but worsened publish p95 `0.487089 -> 0.511059 ms`, emit p95 `0.853034 -> 0.878731 ms`, and wall p95 `1.574139 -> 1.663397 ms`. Mask and join tails also worsened.
+- Decision: remove the scorer, environment gate, and dynamic closure-order branch. Cached cell range is not a reliable predictor of actual build+CCL critical work, matching V537's broader lesson. The next scheduling experiment must remove per-frame Rayon dispatch rather than predict around it. V560 remains baseline.
+
+## V563 rejected - in-place reportless labels-only packed CCL
+
+- Status: rejected and fully removed. Unlike V547/V548's second reportless hot-loop monomorph, V563 changed the sole existing labels-only CCL monomorph in place: component-producing calls retained diagnostics, while retained-runs/parents calls omitted scan/finalize clocks, overlap/run accounting, empty component finalization, and the discarded diagnostics payload.
+- Focused packed CCL global-Y/gap fixtures and the full release check passed. Baked artifact: `metrics/cm5-fastedge-runs-v563-inplace-reportless-ccl-baked3/20260711T072651Z_b465c807b1dd_6a3e32434268_88a115680d87/`. All trials retained exact `1366`, ROI shape `21.910/43`, and zero detection/corner-row differences.
+- The direct baked result decisively lost at its own stage: wall p95 was `1.672156/1.634215/1.718317 ms`; publish p95 was `0.489959/0.504108/0.480975 ms`; publish average was `0.228518/0.241715/0.230159 ms`. Every candidate wall trial missed the target, and publish average exceeded V560's `0.206199-0.229441 ms` range.
+- Decision: remove the const, altered APIs, and reportless branches without spending a reverse block. The discarded bookkeeping is not the cost center; shrinking this hot monomorph changes A76 layout/scheduling unfavorably. V560 remains baseline.
+
+## V562 rejected - CM5 CPU-affinity tail diagnosis
+
+- Status: rejected operational diagnostic with no detector-source change. This independently repeated V540's already-rejected affinity family on the exact later V560 binary. A tiny standalone launcher applied `sched_setaffinity` before executing V560, so its two Rayon threads inherited either CPUs `1,2` or CPUs `2,3`; CPU0 carries nearly all device interrupts on this CM5.
+- Compact artifact: `metrics/cm5-fastedge-runs-v562-affinity-diagnostic/` (exact binary hashes, logs, and timing summaries only; generated detection/pipeline bulk was removed). The archived detector binary remained V560 and therefore retained its exact `1366` output.
+- CPUs `1,2` produced wall p95 `1.612133/1.506218/1.645818 ms`; CPUs `2,3` produced `1.501972/1.651588/1.724581 ms`. Both are worse than V560's unpinned first two baked trials (`1.470172/1.472203 ms`). Emit tails also remained high.
+- Decision: CPU0 interrupt avoidance is not the missing win. Constraining the process reduces scheduler freedom and worsens tails; do not add detector affinity code or qualify the goal under a special launch condition. V560 remains the algorithm baseline.
+
+## V561 rejected - reuse cross-ID evidence metadata in final dedup
+
+- Status: rejected and fully removed after one exact same-binary CM5 scout. The candidate reused `DetectionDedupMeta` built by the immediately preceding cross-ID evidence pass when every stored detection still matched, with an exact rebuild fallback after any intervening list change.
+- Focused matching and stale-list fallback tests passed. Artifact: `metrics/cm5-fastedge-runs-v561-reuse-dedup-meta-scout/20260711T025501Z_b465c807b1dd_09bf958e39cc_0cfcdcdc8ba0/`; both cases retained exact `1366` with zero detection/corner-row differences.
+- The identity proof consumed the intended saving: final-dedup average regressed `0.006084 -> 0.006375 ms`, p95 was effectively tied at `0.012123 -> 0.012000 ms`, and candidate p99/max were much worse. Wall p95 also regressed `1.511117 -> 1.665583 ms` under unrelated frontend tails.
+- Decision: remove the API, gate, runtime field, and test. Rebuilding these small metadata records is cheaper and more stable than proving a previous vector is still synchronized. V560 remains baseline.
+
+## V560 accepted - cache final-cleanup geometry once per detection
+
+- Status: accepted and baked as the sole detector final-geometry cleanup path. After corner refinement, one reusable metadata vector now computes each detection's polygon area, center, bounds, bound dimensions/area, and side aspect once. The right-edge, cross-ID overlap, container, and pathological-sliver passes consume those exact values instead of recomputing them across passes and pair loops. The experiment switch and legacy detector branch were removed.
+- Exactness: a 10,000-case randomized differential test covered malformed/off-frame quads and varying cleanup-pass enablement before baking; all removed counts and output rows matched. Every CM5 control/candidate case retained exact `1366` detections with zero detection-set or corner-row differences. Focused cleanup tests and the full release check pass after baking.
+- Scout: `metrics/cm5-fastedge-runs-v560-cleanup-metadata-scout/20260711T024654Z_b465c807b1dd_febc5b705ad9_de7d05632e6f/`; candidate-first reverse: `metrics/cm5-fastedge-runs-v560-cleanup-metadata-reverse3/20260711T024721Z_b465c807b1dd_febc5b705ad9_de7d05632e6f/`; ten alternating pairs: `metrics/cm5-fastedge-runs-v560-cleanup-metadata-alt10/20260711T024753Z_b465c807b1dd_febc5b705ad9_de7d05632e6f/`.
+- Across ten alternating pairs, cleanup average/p95 improved `0.005410/0.013754 -> 0.003617/0.008887 ms`. Mean wall average improved `0.951114 -> 0.947071 ms`, and mean wall p95 improved `1.558965 -> 1.532591 ms`, although p95 pair wins were only `5/10` because packed publish tails remain much larger than this stage.
+- Fresh ungated baked-default artifact: `metrics/cm5-fastedge-runs-v560-baked3/20260711T025139Z_b465c807b1dd_8d5ebed374fc_28f67055dc06/`. It retained exact `1366`; wall p95 was `1.470172/1.472203/1.819788 ms`. V560 is a real isolated shave, but the third packed-publish-heavy trial means the three-trial goal remains active.
+- Decision: accept as the new baseline. Continue against emit/publish tails rather than adding more final-post complexity.
+
+## V559 accepted - cache corner-stage configuration and skip disabled repairs
+
+- Status: accepted and baked as the sole corner dispatch path. `LiveCornerPostprocessConfig` now captures frame-clipped parameters plus small-shift, pathology, large-edge, and marker-order enablement during detector construction. Per-frame processing calls the same frame-clipped repair body with cached parameters and does not enter disabled repair functions merely to parse their environment configuration. Enabled repair algorithms and corner decisions are unchanged.
+- Scout: `metrics/cm5-fastedge-runs-v559-cached-corner-config-scout/20260711T023710Z_b465c807b1dd_4df4e652bc4d_13535aa5a894/`; candidate-first reverse: `metrics/cm5-fastedge-runs-v559-cached-corner-config-reverse3/20260711T023734Z_b465c807b1dd_4df4e652bc4d_13535aa5a894/`. Every case retained exact `1366`, with zero detection-set or corner-row differences.
+- Reversed three-run means: corner-post average/p95 improved `0.033669/0.043710 -> 0.005160/0.013866 ms`; full final-post average/p95 improved `0.052590/0.073045 -> 0.024276/0.044803 ms`; wall average/p95 improved `0.977659/1.562240 -> 0.942629/1.480414 ms`. All three candidate reverse trials were below `1.5 ms`.
+- Fresh ungated baked-default artifact: `metrics/cm5-fastedge-runs-v559-baked3/20260711T023958Z_b465c807b1dd_bbe57e9e4f06_d0a693de75ff/`. It retained exact `1366`; wall p95 was `1.539159/1.569472/1.508544 ms`. This confirms the optimization but does not yet qualify the three-trial goal because packed publish/relabel tails moved independently.
+- Decision: accept and remove the experiment branch. V559 is the new baseline. The goal remains active.
+
+## V558 rejected - NEON fused bottom-run label rebase and append
+
+- Status: rejected and fully removed. Used the packed `ComponentRunRecord` layout as four interleaved `u16` streams: `vld4q_u16` loaded eight records, one vector add rebased eight labels, and `vst4q_u16` copied all fields to the joined top vector. Scalar tail handling and the original path outside AArch64/NEON preserved semantics.
+- Artifact: `metrics/cm5-fastedge-runs-v558-neon-rebase-append-scout/20260711T023213Z_b465c807b1dd_89cac9fd49cc_348c44aee5be/`. Both cases retained exact `1366` output with zero detection/corner-row differences.
+- The structure load/store did not beat the A76's scalar rebase plus optimized memcpy: join average improved only `0.010114 -> 0.009630 ms`, while join p95 regressed `0.017948 -> 0.022307 ms`. Reverse trials were not warranted.
+- Decision: remove the NEON kernel, gate, and test. Current `labeled_rowrun_range.rs` is byte-identical to archived V553 again. Do not revisit interleaved SIMD rebasing unless the record layout becomes structure-of-arrays.
+
+## V557 rejected - safe fused bottom-run label rebase and append
+
+- Status: rejected and fully removed. Replaced the separate in-place bottom-label pass plus `Vec::append` with one exact-size mapped extension that adjusted labels while copying records. A 10,000-case randomized test proved byte equivalence, including empty bands and wrapping `u16` labels.
+- Artifact: `metrics/cm5-fastedge-runs-v557-fused-rebase-append-scout/20260711T022850Z_b465c807b1dd_23ea0c9757a7_1d4e38987b62/`. It retained exact `1366` output.
+- Join average improved only `0.010324 -> 0.010064 ms`, join p95 regressed `0.018323 -> 0.021071 ms`, and wall p95 regressed `1.561702 -> 1.622643 ms`. Rust's existing scalar pass plus bulk append is already the better code shape.
+- Decision: remove the safe fused path, gate, and test; V558 tested the only credible SIMD successor separately.
+
+## V556 rejected - in-place hull input and no-copy Douglas-Peucker input
+
+- Status: rejected and fully removed. The prepared-root hull path sorted/deduplicated the collector's reusable boundary-point vector in place, built the same monotonic-chain hull, and let Douglas-Peucker read the hull slice directly. This removed three staging copies per candidate root while preserving root order, comparator, hull construction, epsilon, gate, and final quad order.
+- Focused randomized differential coverage was added but the contour test target remains blocked before execution by the three pre-existing `ComponentBoundaryRootSelectConfig` fixtures missing `min_side`. Production builds passed. CM5 provided full downstream equivalence: scout `metrics/cm5-fastedge-runs-v556-hull-in-place-scout/20260711T022227Z_b465c807b1dd_cf08de08680f_a0283eee4001/`; candidate-first reverse `metrics/cm5-fastedge-runs-v556-hull-in-place-reverse3/20260711T022250Z_b465c807b1dd_cf08de08680f_a0283eee4001/`; ten alternating pairs `metrics/cm5-fastedge-runs-v556-hull-in-place-alt10/20260711T022324Z_b465c807b1dd_cf08de08680f_a0283eee4001/`. Every case retained exact `1366` output.
+- Across ten alternating pairs, hull-DP average improved `0.079323 -> 0.076787 ms` and p95 `0.138351 -> 0.134405 ms`; ROI p95 improved `0.162744 -> 0.158022 ms`. The end-to-end result did not justify the extra API/code path: wall average regressed `0.967408 -> 0.978676 ms`, mean wall p95 was effectively tied (`1.583758` control versus `1.579403 ms` candidate), and V556 won only five of ten wall-p95 pairs.
+- Decision: remove the gate, APIs, test, and implementation. Archived V553 contour sources and current contour files are byte-identical again. Like V260, eliminating these small point copies is a real local shave that does not transfer to detector throughput; target the larger bottom-run rebase/copy pass next.
+
+## V555 rejected - unclamped sampling for fully interior pregate quads
+
+- Status: rejected and fully removed after one exact CM5 scout. Classified quads whose four corners are inside the frame and sampled their convex 6x6 payload/border points without per-sample clamps; edge/slop quads retained the old clamped path.
+- Artifact: `metrics/cm5-fastedge-runs-v555-interior-no-clamp-scout/20260711T021703Z_b465c807b1dd_30e3de97e1c0_cce68c152798/`. Both cases retained `1366` with zero detection-set or corner-row differences.
+- The target barely moved: failed-local split-build average `0.045111 -> 0.044712 ms` and p95 `0.095172 -> 0.093548 ms`, while decode average worsened `0.179440 -> 0.181350 ms`. The interior classification/code shape consumes the tiny clamp saving, so reverse trials were not warranted.
+- Decision: remove the gate and fast path. Keep V553 and target larger memory passes in hull DP or packed publish rather than A76 clamp instructions.
+
+## V554 rejected - ensure-only deferred-geometry workspace preparation
+
+- Status: rejected and fully removed. The packed path resized twelve extrema/hull-root vectors without filling existing slots, relying on the geometry traversal's first-root initialization and V552's surviving-root extrema reset. Bounds/pixels remained fully prepared, while run-chain vectors were still cleared and reserved.
+- Scout: `metrics/cm5-fastedge-runs-v554-ensure-only-geom-scout/20260711T021352Z_b465c807b1dd_f1d001e2214b_c76af35d4946/`; candidate-first reverse: `metrics/cm5-fastedge-runs-v554-ensure-only-geom-reverse3/20260711T021419Z_b465c807b1dd_f1d001e2214b_c76af35d4946/`. Every case retained exact `1366` output.
+- Reverse means rejected the change. Relabel p95 improved only `0.212316 -> 0.209816 ms`, while relabel average slightly worsened `0.116893 -> 0.117350 ms`. The enclosing emit p95 regressed `0.791125 -> 0.907225 ms`, and wall p95 regressed `1.527911 -> 1.657569 ms`.
+- Decision: remove the ensure-only path and gate. Splitting workspace preparation into an additional call/code path costs more than the avoided fills; keep V553's original single full preparation.
+
+## V553 accepted - exact dictionary-pattern rejector before failed-local threshold sorting
+
+- Status: accepted and baked into the exact AprilTag16h5 point pregate. Failed-local split generation exact-pregates about `72` candidates/frame and rejects about `71`; the old path insertion-sorted all 16 payload samples for every candidate before walking threshold keys. V553 represents the 120 valid rotated dictionary patterns in two `u64` words and eliminates patterns directly from contradictory sample-order pairs, stopping as soon as none remain. Rare possible matches fall through to the original threshold sorter, so this is a necessary-condition fast reject rather than a changed acceptance rule.
+- A focused randomized test compares V553 against the old threshold walk for 100,000 payloads. The first draft exposed the old walk's integer-midpoint behavior and was corrected before CM5 testing. The compact conflict table is built directly from the 120 dictionary entries and prewarmed during detector construction; no lazy table construction occurs inside loaded-image-to-output timing.
+- Scout artifact: `metrics/cm5-fastedge-runs-v553-prewarmed-scout/20260711T020805Z_b465c807b1dd_c491267fba52_a7a3180095e5/`; ten alternating same-binary pairs: `metrics/cm5-fastedge-runs-v553-prewarmed-alt10/20260711T020834Z_b465c807b1dd_c491267fba52_a7a3180095e5/`. Every case retained `1366`, with zero detection-set or corner-row differences.
+- Across ten alternating pairs, failed-local split-build p95 improved `0.119963 -> 0.096563 ms`, failed-local filter/build p95 `0.134178 -> 0.109802 ms`, and decode p95 `0.277637 -> 0.255812 ms`. Mean wall p95 improved `1.573452 -> 1.560499 ms`, winning six of ten pairs; wall average was effectively unchanged (`0.977638` control versus `0.978565 ms` candidate).
+- Fresh ungated baked-default artifact: `metrics/cm5-fastedge-runs-v553-baked3/20260711T021120Z_b465c807b1dd_84201f321f3c_2403d187db67/`. It retained exact `1366`; wall p95 was `1.676454/1.657801/1.579018 ms`, confirming that variable packed publish tails still prevent qualification despite the stable decode-kernel win.
+- Decision: accept and remove the experiment gate. This makes required recovery work cheaper without pruning candidates or detections. The three-trial `<1.5 ms` goal remains active.
+
+## V552 accepted - rebuild extrema only for roots that survive the canonical area gate
+
+- Status: accepted and baked into the packed frontend default. Deferred geometry already produces exact per-root pixel counts, while the following root filter rejects components below `FASTEDGE_LIVE_TRACE_ROOT_MIN_AREA` (canonical CM5 value `432`). V552 applies that same threshold to the touched-root list immediately before extrema reconstruction, so rejected roots no longer rebuild geometry that downstream cannot consume. Masking, packed CCL, parent/bounds/pixel accumulation, hull spans, surviving extrema, and downstream behavior are unchanged.
+- Scout: `metrics/cm5-fastedge-runs-v552-survivor-extrema-scout/20260711T015159Z_b465c807b1dd_d1a364134aaf_8177ecc955ef/`; candidate-first reverse: `metrics/cm5-fastedge-runs-v552-survivor-extrema-reverse3/20260711T015226Z_b465c807b1dd_d1a364134aaf_8177ecc955ef/`; ten alternating same-binary pairs: `metrics/cm5-fastedge-runs-v552-survivor-extrema-alt10/20260711T015300Z_b465c807b1dd_d1a364134aaf_8177ecc955ef/`. Every run retained `1366`, with zero detection-set or corner-row differences.
+- Across the ten alternating pairs, V552 improved mean wall average `1.005127 -> 0.989605 ms`, p50 `0.965037 -> 0.946933 ms`, and p95 `1.663687 -> 1.572279 ms`; it won wall p95 in eight of ten pairs. Relabel p95 improved `0.230724 -> 0.216228 ms`, and relabel average improved `0.123848 -> 0.118720 ms`.
+- Fresh ungated baked-default artifact: `metrics/cm5-fastedge-runs-v552-baked3/20260711T015610Z_b465c807b1dd_d7c797b5aa10_ea8a0d637a87/`. It retained exact `1366`; wall p95 was `1.538904/1.543345/1.664106 ms`, with wall averages `0.980825/0.983040/1.004733 ms`.
+- Decision: accept and remove the experiment gate. This is a real exact-data ownership win, but the three-trial `<1.5 ms` goal remains active. The next profile targets are failed-quad local variant construction, ROI hull work, and final corner postprocessing.
+
+## V551 rejected - parallel two-range deferred geometry
+
+- Status: rejected and fully removed. Split V546's joined retained runs at the original top-run boundary, ran its same unchecked/no-label-rewrite bounds-and-hull-span traversal concurrently into private top/bottom workspaces, merged bottom bounds and row-ordered hull chains with the existing exact root merge, then kept the existing single extrema rebuild. This differs from V508: geometry ran after stable canonical CCL roots instead of adding sidecars to the hot labeling loop.
+- The focused contour test target remains blocked before execution by the three pre-existing `ComponentBoundaryRootSelectConfig` fixtures missing `min_side`; the production Rayon build passed. Scout: `metrics/cm5-fastedge-runs-v551-parallel-geometry-scout/20260711T013715Z_b465c807b1dd_b0866e820ce6_0e74e569ebba/`; candidate-first reverse: `metrics/cm5-fastedge-runs-v551-parallel-geometry-reverse3/20260711T013748Z_b465c807b1dd_b0866e820ce6_0e74e569ebba/`. Every case retained `1366` with zero detection/corner-row differences.
+- The scout showed why the structural idea does not pay: geometry average improved only `0.1239 -> 0.1217 ms` and geometry p95 was unchanged (`0.2341` serial versus `0.2345 ms` parallel). The second Rayon synchronization, duplicate workspace preparation, and serial hull-chain/root merge consume the traversal overlap.
+- Reversal rejected the enclosing path: three-run wall p95 averaged `1.6552` candidate versus `1.6265 ms` control, and wall average regressed `1.0107 -> 1.0161 ms`. The candidate lost mean p95 and mean average despite exact output.
+- Decision: remove the contour Rayon dependency, parallel cleaner/config/report changes, packed gate, and alternate geometry path. The accepted V546 archived source and current files are byte-identical again. Do not revisit a second geometry join; geometry would need to fuse into the existing build/CCL worker without CCL-side bookkeeping or a second synchronization to have a credible ceiling.
+
+## V550 rejected - packed-builder row bounds for labels-only CCL
+
+- Status: rejected and fully removed. The packed builder retained a conservative horizontal scan window for each emitted row from its already-selected active cells; labels-only CCL skipped leading/trailing zero regions while preserving empty-row connectivity reset, gap-two bridging, overlap unions, retained runs, and parent export. A focused cross-word/empty-row/global-Y fixture proved exact runs, row offsets, and canonical parents.
+- V550a used tight cell-aligned bounds, which often forced the CCL from its 64-bit-aligned scanner onto the general scanner. Scout: `metrics/cm5-fastedge-runs-v550-row-bounds-scout/20260711T012805Z_b465c807b1dd_057a093e03c8_8aaef6efa86f/`; reverse: `metrics/cm5-fastedge-runs-v550-row-bounds-reverse3/20260711T012818Z_b465c807b1dd_057a093e03c8_8aaef6efa86f/`. Reversed mean wall p95 was effectively tied/slightly worse at `1.6130` versus `1.6127 ms`, with only about `1 us` mean-average improvement.
+- V550b rounded bounds outward to complete `u64` words, preserving the fast full-word scanner. Scout: `metrics/cm5-fastedge-runs-v550b-word-bounds-scout/20260711T013004Z_b465c807b1dd_7627f97048d6_00c8dfae5711/`; candidate-first reverse: `metrics/cm5-fastedge-runs-v550b-word-bounds-reverse3/20260711T013017Z_b465c807b1dd_7627f97048d6_00c8dfae5711/`. Every case retained exact `1366` output, but reversed wall p95 regressed in all trials, averaging `1.8139` candidate versus `1.6310 ms` control; wall average regressed `1.0084 -> 1.0356 ms`.
+- Decision: remove the row-bound sidecar, API, gate, and fixture. Writing/reading a per-row sidecar and changing worker code shape costs more than the skipped zero-word probes; do not revisit horizontal CCL bounds on this packed path. V546 remains baseline; V551 should target the materially larger serial deferred-geometry traversal instead.
+
+## V549 rejected - defer compact-parent widening to the serial band join
+
+- Status: rejected and fully removed. Kept each local packed-band CCL forest in its raw sentinel-prefixed `u16` representation, combined and boundary-unioned those compact forests, then widened/compressed once into the public `usize` parent table. This removed both worker-side canonical exports and the generic bottom-parent copy, but moved mandatory widening and root compression from the two parallel workers onto the serial join path.
+- Focused labels-only/global-row, two-range join, and split-boundary tests passed. Scout: `metrics/cm5-fastedge-runs-v549-compact-parent-join-scout/20260711T011605Z_b465c807b1dd_99bd563ce78d_fcd4a114901a/`; candidate-first reverse: `metrics/cm5-fastedge-runs-v549-compact-parent-join-reverse3/20260711T011659Z_b465c807b1dd_99bd563ce78d_fcd4a114901a/`. Every CM5 case retained `1366`; the harness reported zero detection-set and row/corner differences.
+- The one-pass scout falsely favored V549 p95 `1.5282` versus `1.5906 ms`. Reversal decisively rejected it: three-run wall p95 averaged `1.7032` candidate versus `1.5754 ms` V546, and wall average regressed `1.0012 -> 1.0363 ms`. Candidate p95 was worse in all three trials.
+- Decision: remove the raw-parent API, optional parent export, compact join, and runtime gate. On the two-thread CM5 path, parallel local canonicalization/widening is preferable even when it performs more aggregate work; do not revisit compact-parent propagation unless downstream can consume it without a serial `usize` conversion.
+
+## V548 rejected - no-report compact-row overlap assignment
+
+- Status: rejected and fully removed with V547. Extended the reportless compact-row CCL with a dedicated overlap assignment kernel that preserved every label/union decision but omitted the returned overlap enum and per-multi-overlap union count.
+- Scout: `metrics/cm5-fastedge-runs-v548-no-report-assign-scout/20260711T010551Z_b465c807b1dd_543b080bbf1c_d096a149d105/`; candidate-first reverse: `metrics/cm5-fastedge-runs-v548-no-report-assign-reverse3/20260711T010608Z_b465c807b1dd_543b080bbf1c_d096a149d105/`. Every case retained `1366`, exact ROI shape, and byte-identical corners.
+- The scout improved both average and p95, but reversal decisively rejected it: wall p95 averaged `1.6517` candidate versus `1.5944 ms` control, while wall average regressed `1.0035 -> 1.0171 ms`. Two candidate trials produced the worst tails.
+- Decision: remove the no-report assigner and the full reportless CCL route. Duplicating the large CCL monomorph/code layout costs more than the bookkeeping it removes.
+
+## V547 rejected - reportless compact-row labels-only CCL
+
+- Status: rejected and superseded by V548 before full removal. Kept the proven compact previous/current row representation and exact scanner, but compile-time omitted labels-only scan/finalize clocks, diagnostic counters, empty component finalization, and diagnostics publication. Existing component-producing APIs retained their reporting contract.
+- Scout: `metrics/cm5-fastedge-runs-v547-reportless-ccl-scout/20260711T010310Z_b465c807b1dd_121204386e95_074430e9b0c1/`; candidate-first reverse: `metrics/cm5-fastedge-runs-v547-reportless-ccl-reverse3/20260711T010330Z_b465c807b1dd_121204386e95_074430e9b0c1/`. Outputs were exact.
+- V547 reduced reversed mean p95 `1.6112 -> 1.5843 ms` but regressed wall average about `7 us`. Inspection showed the hot assignment still built discarded overlap reports; V548 removed those too and then failed decisively.
+- Decision: remove the complete reportless API, const route, gate, and test with V548. Keep V546 baked.
+
+## V546 accepted - reuse deferred geometry's authoritative mask-pixel total
+
+- Status: accepted and baked into the packed frontend default. The retained-run geometry traversal already sums every exact run width into its report, but the caller discarded it and rescanned the complete parent/pixel tables to reconstruct the same total. The caller now returns `geometry_report.pixels` directly; no mask, CCL, geometry, or downstream semantics change.
+- Scout: `metrics/cm5-fastedge-runs-v546-geometry-pixels-scout/20260711T005729Z_b465c807b1dd_321c675d3910_986b59871b41/`; candidate-first reverse: `metrics/cm5-fastedge-runs-v546-geometry-pixels-reverse3/20260711T005744Z_b465c807b1dd_321c675d3910_986b59871b41/`. Every case retained `1366`, exact ROI shape, and byte-identical corners.
+- Reversed three-run wall p95 averaged `1.5775` candidate versus `1.6175 ms` control, winning two of three trials; wall average improved `1.0150 -> 1.0105 ms`. This is a small exact ownership cleanup, not the complete `<1.5 ms` result.
+- Baked-default artifact: `metrics/cm5-fastedge-runs-v546-baked3/20260711T005916Z_b465c807b1dd_448af970ecf4_2ac07496bced/`. It retained exact `1366`; wall p95 was `1.6936/1.5692/1.5309 ms` (mean `1.5979 ms`). The high first trial confirms the remaining p95 tail is larger than this cleanup.
+- Decision: accept and remove the experiment gate plus redundant root scan. V546 on V538/V520 is the new regular CM5 baseline; the goal remains active.
+
+## V545 rejected - stateful full-word gap-two CCL scanner
+
+- Status: rejected and fully removed. Replaced the labels-only CCL's repeated full-word run lookup plus `(1..=2)` bridge probe with one stateful scanner that consumed contiguous runs and one/two-zero bridges without an extra morphology pass or mask write. This differs from V524's materialized packed-row closure pass.
+- A 1,000-row randomized cross-word test proved identical half-open merged runs against the existing scanner. CM5 scout: `metrics/cm5-fastedge-runs-v545-stateful-gap2-scout/20260711T005248Z_b465c807b1dd_a3bab5ce23f2_fa2c705df2db/`; both cases retained `1366`, exact ROI shape, and byte-identical corners.
+- The candidate decisively regressed wall average/p95 `1.0072/1.5523 -> 1.0236/1.7029 ms`; no reverse trial was warranted. The existing small inlined finder/probe sequence is better for the corpus than the larger combined state machine.
+- Decision: remove the scanner, gate, and test. V538/V520 remains the exact baseline.
+
+## V544 rejected - reportless packed local-band construction
+
+- Status: rejected and fully removed. Added a compile-time reportless local-band builder that preserved the exact selector, grouping, plan, and packed-word output while omitting selector active/full/partial counts plus builder row/plan/cell saturating arithmetic. The normal report-producing method remained the same-binary control.
+- Focused full-span selector equivalence passed. Scout: `metrics/cm5-fastedge-runs-v544-reportless-build-scout/20260711T004819Z_b465c807b1dd_313393e8b74c_32051b9f446a/`; candidate-first reverse: `metrics/cm5-fastedge-runs-v544-reportless-build-reverse3/20260711T004831Z_b465c807b1dd_313393e8b74c_32051b9f446a/`. Every case retained `1366`, exact ROI shape, and byte-identical corners.
+- The scout p95 improved `1.7193 -> 1.6516 ms`, but reversal rejected it: three-run wall p95 averaged `1.6202` candidate versus `1.5836 ms` control, and wall average regressed about `18 us` (`0.9968 -> 1.0147 ms`). The accounting is too cheap to offset the extra monomorph/code-layout cost.
+- Decision: remove the reportless selector/builder APIs, compile-time branches, test, and runtime gate. Keep V538/V520 and target the repeated gap-two CCL scanner work next.
+
+## V543 rejected - label packed CCL directly against retained run rows
+
+- Status: rejected and fully removed. Added a separately monomorphized labels-only CCL that used each previous retained `ComponentRunRecord` row as its overlap state instead of writing and rereading a second compact row vector. The final revision also omitted unused CCL timers/diagnostics and built row offsets by push rather than zero-fill/overwrite.
+- Randomized exactness tests covered all merge gaps `0..=2`, multiple rows, global Y offsets, retained records, row offsets, and canonical parents. Scout: `metrics/cm5-fastedge-runs-v543-direct-retained-scout/20260711T003903Z_b465c807b1dd_2be51f202df4_433e2739f4b1/`; reportless candidate-first reverse: `metrics/cm5-fastedge-runs-v543-direct-reportless-reverse3/20260711T004127Z_b465c807b1dd_df245762dd15_54f5bae4092b/`. Every CM5 case retained `1366`, exact ROI shape, and byte-identical corners.
+- The final candidate improved three-run wall average by only about `4 us` (`1.0232 -> 1.0190 ms`) while wall p95 worsened on average `1.6002 -> 1.6501 ms`, including one candidate `1.7830 ms` trial. Reading the wider retained record largely trades away the duplicate compact-row write.
+- Decision: remove the API, kernel, gate, and tests. Keep V538/V520 and target discarded per-cell packed-builder accounting next.
+
+## V542 rejected - breadth-first Rayon worker deques
+
+- Status: rejected and fully removed. Built V538's same two-thread current-thread pool with Rayon's breadth-first/FIFO worker deque policy. This changed scheduler queue order only; detector work, mask/CC data, and outputs were untouched.
+- Scout: `metrics/cm5-fastedge-runs-v542-fifo-scout/20260711T003132Z_b465c807b1dd_974cd281f202_5c79616d5199/`. Both cases retained `1366`, exact ROI shape, and byte-identical detection/corner rows.
+- FIFO worsened wall p95 `1.6143 -> 1.6997 ms` and internal p95 `1.5963 -> 1.6800 ms`; hull/decode p95 also rose. The control had one unrelated max outlier, but its p95 still decisively beat FIFO.
+- Decision: remove the queue-policy gate and restore V538's default LIFO deque. Core placement, explicit prewake, and deque order are now ruled out as useful scheduler fixes; return to reducing packed emitter/CCL worker work.
+
+## V541 rejected - overlap a Rayon helper prewake with mask preparation
+
+- Status: rejected and fully removed. At the start of the already-timed detector call, enqueued a tiny helper spin job so the one Rayon helper could wake during serial mask preparation rather than at the packed publish join. Swept `1/256/1024/4096` spin iterations; no image data or outputs changed.
+- Scout: `metrics/cm5-fastedge-runs-v541-prewake-scout/20260711T002941Z_b465c807b1dd_a324c7fef69b_db615ae13422/`; candidate-first reverse: `metrics/cm5-fastedge-runs-v541-prewake-reverse3/20260711T002957Z_b465c807b1dd_a324c7fef69b_db615ae13422/`. Every case retained `1366` and byte-identical corners.
+- Longer spins were clearly harmful. One spin looked neutral-to-slightly-favorable in the scout, but reversed three-run wall p95 averaged about `1.6003` versus V538 control `1.5901 ms`; wall averages were also slightly worse (`1.0080` versus `1.0062 ms`).
+- Decision: remove the prewake job and gate. Rayon's idle-search behavior already covers this window well enough; explicit dummy work adds queue/scheduling variance rather than removing the tail.
+
+## V540 rejected - constrain the V538 process to two CM5 cores
+
+- Status: rejected and fully removed. Applied Linux CPU affinity before creating V538's current-thread Rayon pool, constraining the caller and its one helper to cores 1-2. Detector code, timed work, thread count, and outputs were unchanged. The first two scout attempts were invalid harness/tooling failures (a comma-split environment value, then no `taskset` binary); the valid run used the `sched_setaffinity` API.
+- Valid scout: `metrics/cm5-fastedge-runs-v540-affinity12-scout3/20260711T002655Z_b465c807b1dd_89576d5ffded_276cadbb9197/`. Both cases retained `1366`, exact ROI shape, and byte-identical detection/corner rows.
+- Affinity regressed wall average/p50/p95 `1.0181/0.9717/1.5847 -> 1.0238/1.0112/1.6273 ms`; boundary/decode p95 also rose `0.2758/0.0733 -> 0.2910/0.0743 ms`. Migration across the four A76 cores is not the remaining tail source.
+- Decision: remove the affinity hook and dependency. Keep V538 unpinned and target the measured helper wake/publish tail directly.
+
+## V539 rejected - bottom-inline packed join under V538 pool topology
+
+- Status: rejected and fully removed. Added a generic same-binary join-order wrapper so the bottom band could run inline on current-thread worker 0 while the top band became the helper's stolen closure. Mask/CC/downstream semantics remained exact.
+- Scout: `metrics/cm5-fastedge-runs-v539-flip-join-current-thread-scout/20260711T002107Z_b465c807b1dd_f71051b11752_35d1ab22522a/`; candidate-first reverse: `metrics/cm5-fastedge-runs-v539-flip-join-reverse3/20260711T002125Z_b465c807b1dd_f71051b11752_35d1ab22522a/`. All cases retained `1366` and byte-identical corners.
+- Scout p95 favored bottom-inline `1.6642 -> 1.5822 ms`, but reverse means rejected it: bottom-inline p95 was about `1.7982` versus top-inline `1.6912 ms`. Static closure order cannot satisfy both bottom-heavy and top-heavy tail frames.
+- Decision: remove the gate/wrapper and retain V538's ordinary top-first `rayon::join`.
+
+## V538 accepted - CM5 runner uses the calling thread as Rayon worker 0
+
+- Status: accepted and promoted as the `eidos_detect_image` Rayon default, with `EIDOS_RAYON_USE_CURRENT_THREAD=0` retained only as a same-binary control. The runner now creates its two-thread global pool once at startup with `use_current_thread()`, matching the existing Styx realtime runner. Pool initialization remains outside every loaded-image-to-output timing.
+- This removes Rayon's external job injection, first worker wake, caller `LockLatch`, and caller resume from each detector invocation; only one helper worker must wake/steal. It does not change detector algorithms, mask/CC data, thread count, or any downstream output.
+- Scout: `metrics/cm5-fastedge-runs-v538-current-thread-pool-scout/20260711T001813Z_b465c807b1dd_ccb728b883d4_1e21db8c26cb/`; candidate-first reverse: `metrics/cm5-fastedge-runs-v538-current-thread-reverse3/20260711T001830Z_b465c807b1dd_ccb728b883d4_1e21db8c26cb/`. Every case retained `1366`, exact ROI shape, and byte-identical detection/corner rows.
+- Reversed three-trial means: wall average/p50/p95 improved `1.0793/1.0458/1.7845 -> 1.0414/1.0022/1.7247 ms`; emit p95 `1.0261 -> 0.9289`; publish average `0.2900 -> 0.2440`; join p95 `0.0320 -> 0.0191`. This is a real scheduling/placement win, not excluded setup time or precomputed image work.
+- Decision: accept. V520 detector data path plus V538 runner topology is the new regular CM5 baseline. The `<1.5 ms` three-run goal remains active.
+
+## V537 rejected - cached cell-range balanced packed split
+
+- Status: rejected and fully removed. Scanned the already-hot 16x16 `cell_mins/cell_maxs`, counted rows with mixed-cell range at least `10`, selected the aligned median work row, and clamped the split to 40–60%. This was a much cheaper successor to V515 and changed only the exact top/bottom boundary.
+- Scout artifact: `metrics/cm5-fastedge-runs-v537-range-balance-scout/20260711T001541Z_b465c807b1dd_9e50604b0c33_7c0a85c25c9e/`; both cases retained `1366`, exact ROI shape, and byte-identical detection/corner rows.
+- The predictor decisively regressed wall average/p95 `1.0924/1.9133 -> 1.2081/2.0783 ms`; mask prep, ROI, and downstream timings also drifted against it. Do not spend reverse trials or add the more expensive cached-moment predictor until the much larger measured Rayon external-entry tail is fixed.
+- Decision: remove the gate and predictor, restore V520 midpoint, and target runner pool placement next.
+
+## V536 rejected - static aligned packed-band split sweep
+
+- Status: rejected and fully removed. Replaced V520's aligned midpoint with a universal configurable `45/50/55%` split, preserving exactly two workers, one boundary join, and all mask/CC/downstream semantics.
+- Scout: `metrics/cm5-fastedge-runs-v536-static-split-scout/20260711T000839Z_b465c807b1dd_ea6b5d1995a8_ceec3f673e03/`; 55%-first reverse: `metrics/cm5-fastedge-runs-v536-split55-reverse3/20260711T000853Z_b465c807b1dd_ea6b5d1995a8_ceec3f673e03/`. Every case retained `1366`, exact ROI shape, and byte-identical corners.
+- The profile-directed 55% scout improved wall average/p95 `1.0402/1.7973 -> 1.0172/1.6345 ms`; 45% regressed. Reversed trials rejected 55%: candidate p95 was `2.0402/1.7599/2.0096` versus midpoint `1.8321/1.5837/1.8167 ms` (means about `1.937` versus `1.744`). A fixed offset helps bottom-heavy `j1/cap001` but hurts top-heavy `j2`; no universal static split solves both.
+- Decision: remove the gate and restore V520's midpoint. Any further split work must use a cheap already-computed predictor, not another selector pass and not per-image identity.
+
+## V535 diagnostic - packed worker build/CCL and scheduling-tail decomposition
+
+- Status: diagnostic complete; feature-only clocks removed. Timed packed build and labels-only CCL separately inside each of V520's two Rayon closures and compared their maximum/sum with enclosing publish wall time. Artifact: `metrics/cm5-fastedge-runs-v535-worker-profile/20260711T000457Z_b465c807b1dd_e86d9984907d_2af93a5c2edd/`; retained `1366` and exact ROI shape.
+- Tail-setter examples (top/bottom worker total, enclosing publish): `j1 351/521 -> 750 us`, `j2 505/418 -> 787`, `cap001 372/503 -> 554`, `j3 419/394 -> 449`. Other scheduler-tail frames were more extreme: `j4 286/377 -> 936` and `cap005 246/458 -> 815 us`.
+- Build and CCL both contribute materially, but current 50/50 work is also directionally imbalanced: `j1` and `cap001` are bottom-heavy, `j2` top-heavy, and `j3` nearly balanced. Hundreds of microseconds on isolated frames remain outside measured worker bodies, confirming a Rayon wake/scheduling tail previously seen in V14/V15. The next low-risk test is a universal aligned split sweep; do not add another selector pass or boundary.
+
+## V534 rejected - output-bound adaptive sparse packed-mask clearing
+
+- Status: rejected and fully removed with V533. Bound prior dirty metadata to the exact output allocation, moved touched-mask writes from every row to one plan-slice fill, tracked prior occupancy, and selected sparse stores only below a configurable `25/40/50%` crossover; dense, changed-shape, changed-output, and over-4096-pixel rows used V520's contiguous clear.
+- Matrix artifact: `metrics/cm5-fastedge-runs-v534-adaptive-sparse-clear-scout/20260710T235844Z_b465c807b1dd_62e4f41d9b19_2c2c0171cc58/`; candidate-first 25% reverse: `metrics/cm5-fastedge-runs-v534-sparse25-reverse3/20260710T235900Z_b465c807b1dd_62e4f41d9b19_2c2c0171cc58/`. Every case retained `1366`, exact ROI shape, and byte-identical detection/corner rows.
+- The 25% scout looked favorable (`2.0588 -> 1.7747 ms` wall p95), while 40% regressed and 50% lost the tail. Reversed trials rejected it decisively: candidate wall p95 trials were `2.0978/1.8620/2.0153 ms` versus control `1.6551/1.5858/1.7266`; mean was about `1.992` versus `1.656 ms`.
+- Decision: reject the adaptive variant and remove every gate, bitmap, count, output identity, helper, and test. V520's compact contiguous clear remains the correct A76 shape; the `<1.5 ms` goal remains active.
+
+## V533 rejected - previous-frame dirty-word packed-mask clear
+
+- Status: rejected and superseded by V534 before removal. Kept V520's exact OR emitter and CCL, but retained one conservative touched-word bitmap per local row and cleared only those words on the next same-shaped frame. Shape changes and widths above 4096 pixels fell back to a full clear.
+- Exact touched-word and stale-buffer/shape-change fixtures passed. Scout artifact: `metrics/cm5-fastedge-runs-v533-sparse-clear-scout/20260710T235611Z_b465c807b1dd_52b88c317309_552b28108de7/`; both cases retained `1366` with no detection/corner differences.
+- V533 improved wall average `1.1322 -> 1.1070 ms` but regressed wall p95 `1.9592 -> 2.0029`; the per-row sparse walk had no dense crossover and scratch metadata was not yet bound to the exact output. V534 fixed both issues and still failed reverse testing.
+
+## V532 rejected - hoist packed-word accumulator gate out of the row loop
+
+- Status: rejected and fully removed with V531. Hoisted the same-binary accumulator decision once per compact-band build, removing a cached environment-gate lookup from every emitted row while retaining V531's ordered one-store-per-word algorithm.
+- Scout artifact: `metrics/cm5-fastedge-runs-v532-hoisted-accumulator-scout/20260710T235036Z_b465c807b1dd_7a72879828c6_c5d126aea566/`; candidate-first reverse: `metrics/cm5-fastedge-runs-v532-hoisted-accumulator-reverse3/20260710T235057Z_b465c807b1dd_7a72879828c6_c5d126aea566/`. Every case retained `1366`, exact ROI shape, and byte-identical detection/corner rows.
+- The scout was promising: publish average/p95 improved `0.2693/0.5412 -> 0.2338/0.4674 ms`, emit `0.5331/1.0112 -> 0.4959/0.8279`, and wall p95 `1.7763 -> 1.5634`. Reversed three-trial means did not hold: publish p95 regressed `0.5428 -> 0.5917`, emit p95 `0.8963 -> 0.9771`, and wall p95 was only tied (`1.7243` control versus `1.7215 ms` candidate) while candidate wall average regressed about `9.5 us`.
+- Decision: reject. Ordered accumulation improves median work but replaces cheap contiguous A76 zero stores with a longer serial dependency chain and does not improve the tails reliably. Remove all code and keep V520 baseline; the `<1.5 ms` goal remains active.
+
+## V531 rejected - ordered packed-row word accumulator
+
+- Status: rejected and superseded by V532 before full removal. Proved the generated packed plan is pixel-disjoint and monotonically ordered, then accumulated fragments in one register and stored every output word exactly once. This eliminated both the half-mask bulk clear and repeated memory read-modify-write operations while preserving the exact packed mask.
+- A stale-`u64::MAX` fixture proved accumulated rows equal the current zero-then-OR emitter across full, grouped, single16, single8, marker, shared-word, cross-word, and tail-zero cases. Scout: `metrics/cm5-fastedge-runs-v531-word-accumulator-scout/20260710T234824Z_b465c807b1dd_fffb5a5f6baa_ddc8d9072cd3/`; reverse: `metrics/cm5-fastedge-runs-v531-word-accumulator-reverse3/20260710T234848Z_b465c807b1dd_fffb5a5f6baa_ddc8d9072cd3/`. All cases retained `1366` with no corner-row differences.
+- V531 showed a repeatable average/median signal but unstable tails. Reversed mean publish average improved `0.2763 -> 0.2635 ms` and emit average `0.5408 -> 0.5292`, while publish p95 regressed `0.6073 -> 0.6281` and wall p95 `1.8628 -> 1.9107`. V532 removed the per-row gate overhead but did not turn the mechanism into a stable p95 win.
+
+## V530 rejected - stream packed planning slabs directly into labels-only CCL
+
+- Status: rejected and fully removed. Added an exact incremental labels-only packed-row CCL and fed it reusable natural planning slabs from each of the existing two V520 workers. This removed the half-frame materialized-mask handoff while preserving the two-band boundary join, retained provisional run labels, parent forest, geometry, and every downstream stage.
+- A deterministic 129-pixel-wide/nonzero-y fixture proved streamed and materialized runs, row offsets, and canonical parents were byte-exact. CM5 artifact: `metrics/cm5-fastedge-runs-v530-stream-slab-scout/20260710T234138Z_b465c807b1dd_aa533d65c21f_58be1b2a45a7/`; both same-binary cases retained `1366`, exact ROI shape, and no detection/corner-row differences.
+- V530 versus V520 emit average/p95 was `0.5178/0.8660` versus `0.5119/0.8569 ms`; publish p95 was `0.5349` versus `0.4945`, and wall p95 was `1.7545` versus `1.5971`. The later half-mask read is already cache-cheap; interleaving CCL with each planning slab adds dependency/code-shape cost and does not remove the preceding zero stores.
+- Decision: reject without longer reversed trials and remove the gate, streaming API, slab emitter, scratch, and fixture. V520 remains baseline. The next exact experiment targets the actual duplicated writes: bulk zero initialization followed by OR emission.
+
+## V529 rejected - defer quarter-pair parent compression
+
+- Status: rejected and fully removed with V527/V528. Kept the exact V528 two-worker quarter reduction tree but left both local parent forests uncompressed, relying on the final AB+CD join's full compression to canonicalize once.
+- CM5 artifact: `metrics/cm5-fastedge-runs-v529-defer-local-compress-scout/20260710T233116Z_b465c807b1dd_a3730cc447db_012044669208/`. V520, V528, and V529 all retained `1366`, exact ROI shape, and byte-identical detection/corner rows.
+- V529 wall p95 was `1.9930 ms`, worse than V528's `1.7879` and V520's `1.9556` in the same noisy window; median was also worst at `1.0931 ms`. Deferring compression does not recover the quarter-worker overhead.
+- Decision: reject and remove every V527-V529 gate, helper, extra mask/CCL workspace, local join scratch, and branch. The quarter-band/cache-locality family is exhausted under the exact two-thread contract; V520 remains baseline and the `<1.5 ms` goal remains active.
+
+## V528 rejected - reused quarter workers with concurrent local joins
+
+- Status: rejected after the decisive scout. Each of exactly two Rayon workers reused one compact mask/builder/CCL context for two serial quarters, joined its adjacent pair locally, and returned AB or CD for one final global join. The C+D join correctly used bottom-half-local row offsets while retained run `y` stayed global.
+- CM5 artifact: `metrics/cm5-fastedge-runs-v528-reused-quarters-scout/20260710T232941Z_b465c807b1dd_8d7665591540_e967cc105928/`. V520, V527, and V528 all retained `1366`, exact ROI shape, and byte-identical detection/corner rows.
+- V528 versus V520 publish average/p95 was `0.3206/0.6074` versus `0.2732/0.5636 ms`; enclosing emit was `0.5843/1.1257` versus `0.5376/0.9524`, and wall p95 was `1.9200` versus `1.7627`. The final global join alone became cheaper, but concurrent local joins remained on each worker's critical path and outweighed quarter locality.
+- Decision: reject without wasting reversed trials. V529 tests the one remaining exact variant: skip both local full-forest compressions and compress only after the global join. The `<1.5 ms` goal remains active.
+
+## V527 rejected - two-worker serial quarter bands with flat joins
+
+- Status: rejected and retained only as the stepping stone for V528. Kept exactly one outer two-worker Rayon join; each worker built and labeled two aligned compact quarter bands serially. After both workers finished, three exact existing joins folded B, C, and D into A in row order. This isolated V521's cache-locality hypothesis from its nested four-task scheduling tail.
+- CM5 scout: `metrics/cm5-fastedge-runs-v527-serial-quarters-scout/20260710T232502Z_b465c807b1dd_ed460ec140a5_dedd0849a57e/`; rebuilt candidate-first reverse verification: `metrics/cm5-fastedge-runs-v527-serial-quarters-reverse3/20260710T232608Z_b465c807b1dd_ed460ec140a5_f385d58107d1/`. Every case retained `1366`, exact ROI shape, and byte-identical detection/corner rows.
+- Reversed three-trial candidate versus V520 mean p95 was publish `0.5423` versus `0.5681 ms`, join `0.0391` versus `0.0269`, emit `1.0164` versus `0.9795`, and internal total `1.8020` versus `1.8261`. Average publish and emit also regressed slightly. Quarter locality exists at the publish tail, but repeated serial joins/compressions erase it.
+- Decision: do not promote. V528 tests the proper two-worker reduction tree with one reusable mask/CCL context per worker, concurrent local joins, and one final global join. The `<1.5 ms` goal remains active.
+
+## V526 rejected - pixels-only CCL survivor geometry gate
+
+- Status: rejected and fully removed. Replaced V525's full component bounds tracking with a pixels-only eight-connectivity CCL kernel, merged the two compact-band pixel tables through the final parent forest, and rebuilt bounds/hull spans only for roots meeting the exact `432`-pixel gate. A deterministic union fixture proved pixel totals equal authoritative retained-run sums at every canonical root.
+- CM5 scout: `metrics/cm5-fastedge-runs-v526-pixel-stats-geom-scout/20260710T231544Z_b465c807b1dd_27e8c71b5ec9_77523d2f7e3b/`; candidate-first reverse verification: `metrics/cm5-fastedge-runs-v526-pixel-stats-geom-reverse3/20260710T231605Z_b465c807b1dd_27e8c71b5ec9_77523d2f7e3b/`. Every case retained `1366` and byte-identical detection/corner rows.
+- Reversed three-trial candidate versus V520 mean p95 was publish `0.5570` versus `0.5597 ms`, emit `0.9184` versus `0.9777`, geometry `0.2169` versus `0.2292`, internal total `1.7902` versus `1.7279`, and wall `1.8351` versus `1.7541`. The target stage moved, but average emit regressed slightly and the end-to-end result lost.
+- Decision: reject and remove the pixel-only kernel, API, join remap, gate, and test. The surviving-root geometry skip is too small once exact bounds still need reconstruction. The `<1.5 ms` goal remains active.
+
+## V525 rejected - full CCL stats survivor geometry gate
+
+- Status: rejected and fully removed. Reused V522's exact CCL component bounds/pixels and skipped hull-span/extrema construction for roots below the already-proven exact `432`-pixel survivor threshold, eliminating V460's standalone pixel census.
+- CM5 scout: `metrics/cm5-fastedge-runs-v525-stats-survivor-geom-scout/20260710T231132Z_b465c807b1dd_e8abd4100204_e24afd9e466c/`; candidate-first reverse verification: `metrics/cm5-fastedge-runs-v525-stats-survivor-geom-reverse3/20260710T231157Z_b465c807b1dd_e8abd4100204_e24afd9e466c/`. Every case retained `1366` and byte-identical detection/corner rows.
+- Geometry p95 improved consistently: reversed mean `0.1835` versus `0.2357 ms`. Full bounds tracking moved that cost upstream: publish p95 worsened `0.7348 -> 0.8390`, while emit was tied at `1.2393` versus `1.2390`. A later same-binary V526 scout made full-stats V525 decisively slower than both pixels-only and V520.
+- Decision: reject and supersede with V526, which was also rejected after verification. Remove the full-stats API, gate, and survivor-span loop. The `<1.5 ms` goal remains active.
+
+## V524 rejected - packed-word gap-two closure before CCL
+
+- Status: rejected and fully removed. Filled exactly bounded one- and two-pixel horizontal gaps in each packed row while the builder's words were hot, then ran gap-zero CCL. This replaced branchy per-run gap-two lookahead with a fixed word pass. A deterministic fixture covering cross-word gaps proved exact runs, row offsets, and parent forests.
+- CM5 artifact: `metrics/cm5-fastedge-runs-v524-gap2-closed-ccl-scout/20260710T230557Z_b465c807b1dd_1caca69e7835_c579dd5e8886/`. Both cases retained `1366`, exact ROI shape, and byte-identical detection/corner rows.
+- Candidate versus V520 publish average/p95 regressed `0.2723/0.5511 -> 0.3337/0.6398 ms`; emit regressed `0.5377/0.8781 -> 0.6021/1.1235`, and detector p95 regressed `1.6973 -> 2.0036`. The full packed-row pass costs more than the existing gap bridge loop.
+- Decision: reject after the decisive scout and remove the builder mode, closure kernel, CCL gate, and fixture. Gap-two normalization is not the material CCL bottleneck. The `<1.5 ms` goal remains active.
+
+## V523 rejected - defer local parent-forest canonicalization
+
+- Status: rejected and fully removed. Exported each compact band's provisional parent forest without local path compression, relying on the exact boundary join's root resolution and final combined compression to canonicalize once.
+- CM5 scout: `metrics/cm5-fastedge-runs-v523-raw-local-parent-scout/20260710T225853Z_b465c807b1dd_96ba975ae0be_c73da66c94ea/`; candidate-first reverse verification: `metrics/cm5-fastedge-runs-v523-raw-local-parent-reverse3/20260710T225929Z_b465c807b1dd_96ba975ae0be_c73da66c94ea/`. Every case retained `1366` and byte-identical detection/corner rows.
+- Across the reversed three trials, candidate versus V520 mean p95 was publish `0.6334` versus `0.6741 ms`, emit `1.1126` versus `1.0797`, and detector internal total `1.9269` versus `1.8152`. Average emit improved by only `0.0074 ms`; the saved local compression work did not produce a stable enclosing-stage win.
+- Decision: reject and remove the mode parameter, API, gate, and test. Keep canonical local parent output and target the much larger deferred geometry traversal directly. The `<1.5 ms` goal remains active.
+
+## V522 rejected - packed CCL component stats with span-only geometry
+
+- Status: rejected and fully removed. Re-enabled provisional bounds/pixel tracking inside each packed local CCL, exported exact provisional-label stats, let the existing boundary join merge them, and replaced the later geometry traversal with an exact row-major hull-span-only loop. Extrema reconstruction and every downstream consumer remained unchanged.
+- Added a deterministic global-y/run-gap fixture proving exported root bounds and pixels match authoritative retained-run reconstruction. CM5 scout: `metrics/cm5-fastedge-runs-v522-component-stats-scout/20260710T225107Z_b465c807b1dd_8a31a2f7d589_1e9e9c78138d/`; reverse verification: `metrics/cm5-fastedge-runs-v522-component-stats-reverse3/20260710T225139Z_b465c807b1dd_8a31a2f7d589_1e9e9c78138d/`. All cases retained `1366` and byte-identical detection/corner CSVs.
+- Three-trial candidate versus control mean p95: geometry `0.2214` versus `0.2305 ms`, emit `1.0629` versus `1.0847`, publish `0.6722` versus `0.6445`, join `0.0396` versus `0.0362`, and detector `1.9348` versus `1.8851`. The exact stats path saves only about `9 us` of geometry p95 while component tracking and export cost more upstream.
+- Decision: reject and remove the API, fixture, gate, stats export, and span-only loop. V520 remains baseline; labels-only packed CCL plus one deferred exact geometry pass is still the best measured ownership boundary. The `<1.5 ms` goal remains active.
+
+## V521 rejected - four compact packed bands on two workers
+
+- Status: rejected and fully removed. Split the frame into four aligned compact local masks, scheduled four independent build+labels-only-CCL jobs through nested Rayon joins on the same two-thread pool, then combined them with three exact existing boundary joins. Geometry and every downstream stage were unchanged.
+- CM5 artifact: `metrics/cm5-fastedge-runs-v521-four-local-bands-scout/20260710T224502Z_b465c807b1dd_1a788edd03ee_379cb1761256/`. Both cases retained `1366`, exact ROI shape, and byte-identical detection/corner CSVs.
+- Smaller jobs improved median publish (`0.295 -> 0.227 ms`) but introduced a much worse scheduling tail: publish p95 `0.515 -> 0.674 ms`, emit p95 `0.907 -> 1.178`, and detector p95 `1.636 -> 1.990`. Three joins also raised join average/p95 `0.0125/0.0336 -> 0.0193/0.0391 ms`.
+- Decision: reject and remove the gate, helper, extra masks/CCLs, and four-band branch. V520/V514's fixed two compact bands remain baseline; the `<1.5 ms` goal remains active.
+
+## V520 accepted correctness - packed retained-run labels remain provisional
+
+- Status: accepted correctness fix on V514. The packed join offsets bottom labels and compresses the combined parent forest, while the specialized geometry pass uses `rewrite_run_labels=false`; finalization nevertheless marked `mask_cc_run_labels_rooted=true`. It now truthfully publishes `false`, requiring any fallback run consumer to resolve through the already-compressed parent table.
+- The first V520 scout accidentally changed the generic chain-prebuild flag and was invalid for this question; that branch was restored before the corrected run. Correct artifact: `metrics/cm5-fastedge-runs-v520b-packed-run-label-metadata/20260710T224138Z_b465c807b1dd_d31707506d87_9e7ad98d0b68/`.
+- Corrected V520 retained `1366`, exact ROI shape, and a byte-identical all-78 detection/corner CSV versus V514 (`sha256 4f7f112ef7ae0542b96d621bca6673586da4b6b28a2be662fd3db6d4f1aa878e`). Active prebuilt hull/extrema consumers are unchanged; the corrected flag protects fallback paths.
+- Decision: keep. This is not claimed as a speed win, but removes a false data contract before further geometry work. The `<1.5 ms` goal remains active.
+
+## V519 diagnostic - packed geometry substage decomposition
+
+- Status: diagnostic complete; instrumentation removed. Split V514's retained-run geometry bucket into workspace preparation, root/bounds/hull-span traversal, and extrema reconstruction without changing geometry behavior.
+- CM5 artifact: `metrics/cm5-fastedge-runs-v519-geometry-profile/20260710T223647Z_b465c807b1dd_c342aeab7ef5_4ce2afacd68f/`; retained `1366` detections and exact ROI shape.
+- Average/p50/p95 timings were workspace `0.0132/0.0070/0.0233 ms`, root/bounds/span traversal `0.0827/0.0843/0.1587`, and extrema rebuild `0.0364/0.0326/0.0646`. Total instrumented geometry was `0.1328/0.1288/0.2445 ms`.
+- Decision: workspace micro-optimization is exhausted by V511. The only material geometry target is the run traversal plus extrema work, but V508 already proved maintaining complete hull sidecars inside packed CCL is slower and not exact. Investigate narrower exact data reuse and correct the packed-route run-label metadata before another sidecar implementation. The `<1.5 ms` goal remains active.
+
+## V518 rejected - parallel regular/shifted mask-grid build
+
+- Status: rejected and fully removed. Ran the independent regular `(0,0)` and shifted `(16,16)` `CellStatsTileGridBuilder` calls in a two-worker Rayon join after their shared cell statistics were ready. Pixel/grid semantics and downstream work were unchanged.
+- CM5 artifact: `metrics/cm5-fastedge-runs-v518-parallel-dual-grid-scout/20260710T223247Z_b465c807b1dd_c0a3b858bd7e_656b903214da/`; both cases retained `1366` detections and exact ROI shape.
+- The tasks are too small to repay scheduling/cache costs. `mask_grid_build` average/p95 changed `0.0566/0.1120 -> 0.0594/0.1120 ms`, and full `mask_prep` average changed `0.1774 -> 0.1853 ms` with p95 effectively flat (`0.3475 -> 0.3460`).
+- Decision: reject and restore the serial dual-grid build. V514 remains baseline and the `<1.5 ms` goal remains active.
+
+## V517 rejected - exact-pregate subset/superset comparability table
+
+- Status: rejected and fully removed. Before the existing 16-sample exact threshold sort, classified the payload at threshold 128 and used an 8 KB precomputed table to reject keys that were neither subsets nor supersets of any AprilTag16h5 code. Such keys cannot reach a dictionary code by moving a global threshold, so the shortcut was exact. A 250,000-payload randomized soundness test passed.
+- CM5 artifact: `metrics/cm5-fastedge-runs-v517-comparable-prefilter-scout/20260710T222752Z_b465c807b1dd_b05305c66459_9141cfcca6b9/`; both cases retained `1366` detections and identical candidate/decode shape.
+- The table was too permissive to save useful work: `failed_local_split_build` average/p95 was effectively flat at `0.0535/0.1142 -> 0.0536/0.1161 ms`. `decode_post` average was also flat (`0.1947 -> 0.1963 ms`); a candidate-only transform outlier worsened its p95.
+- Decision: reject and remove the table, gate, and test. Exact point-pregate micro-optimizations are now well covered by V168, V427, V516, and V517; return to the much larger packed frontend budget. V514 remains baseline and the `<1.5 ms` goal remains active.
+
+## V516 rejected - cached sampling lattice for translated split candidates
+
+- Status: rejected and fully removed. Cached the 36 rounded payload/border sample coordinates for a failed-local split quad and reused them for its integer-translated variants, replacing repeated bilinear lattice construction. A deterministic equivalence test covered skewed quads, frame clipping, and six pregate configurations before device testing.
+- CM5 artifact: `metrics/cm5-fastedge-runs-v516-translation-plan-scout/20260710T222242Z_b465c807b1dd_c37eda8cd383_adb882ef7858/`. Both cases retained `1366` detections and identical work shape.
+- The target did not improve: `failed_local_split_build` average/p95 changed `0.0553/0.1200 -> 0.0558/0.1266 ms`; `decode_post` changed `0.1964/0.2830 -> 0.1993/0.2868 ms`. Translation candidates are not enough of the stage to repay cache/key bookkeeping.
+- Decision: reject and remove the sample-plan type, evaluator, environment gate, and test. V514 remains the exact default baseline; the `<1.5 ms` three-run p95 goal remains active.
+
+## V515 rejected - cached-grid adaptive packed-band split
+
+- Status: rejected and fully removed. Re-ran the exact active-cell selector over cached grids, weighted partial cells more heavily than full cells, and selected an aligned half-work boundary before V514's two local-band jobs. Three weighting modes were swept; mode 2 was the only credible candidate.
+- Sweep artifact: `metrics/cm5-fastedge-runs-v515-balanced-split-sweep/20260710T220956Z_b465c807b1dd_4518114c9bd4_59fb4164c922/`; verification: `metrics/cm5-fastedge-runs-v515-balance2-verify3/20260710T221028Z_b465c807b1dd_4518114c9bd4_59fb4164c922/`. Every case retained `1366` and exact ROI shape.
+- Three-run detector p95 averaged `1.980 ms` for mode 2 versus fixed V514's `1.844`, losing two of three trials. The duplicate selector pass cost more than its improved worker balance.
+- Decision: reject. Remove the adaptive selector, weights, modes, and scratch. Keep V514's fixed aligned 50/50 local bands.
+
+## V514 accepted - compact local packed-word bands
+
+- Status: accepted and promoted through canonical default `FASTEDGE_DIRECT_WORD_LOCAL_BANDS=1`. Each Rayon worker now owns a compact contiguous bitmask containing only its rows, clears only that local band, runs CCL only over the local image, and emits retained runs with a global `y` offset. The exact existing two-range boundary join and all downstream geometry remain unchanged.
+- Added a deterministic y-offset CCL equivalence fixture covering retained runs, canonical parents, local row offsets, and global run coordinates. All CM5 cases retain `1366`, exact ROI shape, and byte-for-byte identical detection rows including corners.
+- Reverse-order verification: `metrics/cm5-fastedge-runs-v514-local-bands-verify3/20260710T220542Z_b465c807b1dd_29e3c0529f9f_ac0140855076/`. V514 won detector p95 in all three trials; mean p95 improved `1.894 -> 1.729 ms`. Publish average/p95 improved `0.307/0.667 -> 0.263/0.525 ms`, and enclosing emit average/p95 improved `0.573/1.137 -> 0.529/0.948`.
+- Baked-default artifact: `metrics/cm5-fastedge-runs-v514-default-bake3/20260710T220700Z_b465c807b1dd_e33df41a7839_a552e092aa92/`. All trials retained exact output; baked V514 p95 averaged `1.845 ms` versus the same binary's explicitly disabled full-frame path at `2.045 ms` in a noisier device window.
+- Decision: accept as the new regular baseline. It removes real duplicated full-frame memory clearing and blank-row CCL traversal. The `<1.5 ms` three-run p95 goal remains active.
+
+## V513 rejected - full-size masks with range-only clearing and CCL
+
+- Status: rejected and replaced by V514. Kept full-size per-worker bitmasks but cleared owned rows individually and scanned only those row ranges in CCL.
+- Scout: `metrics/cm5-fastedge-runs-v513-range-frontend-scout/20260710T220108Z_b465c807b1dd_ddc4f2c90754_16c530215b3c/` looked promising, but reverse verification `metrics/cm5-fastedge-runs-v513-range-frontend-verify3/20260710T220120Z_b465c807b1dd_ddc4f2c90754_16c530215b3c/` regressed detector p95 mean `1.750 -> 1.901 ms` and publish p95 `0.563 -> 0.604`.
+- Decision: reject. Per-row clearing loses the contiguous bulk-clear advantage. V514 preserves locality by allocating compact contiguous band masks instead.
+
+## V512 diagnostic - packed-word build/CCL worker decomposition
+
+- Status: diagnostic complete; instrumentation removed. Added temporary per-worker timing for packed-mask build and labels-only CCL. Artifact: `metrics/cm5-fastedge-runs-v512-word-frontend-profile/20260710T215601Z_b465c807b1dd_452e60904d51_45887ebed023/`; retained `1366`.
+- Across 78 frames, top/bottom build averaged about `102/112 us` with p95 `209/223`; CCL averaged `77/91 us` with p95 `175/191`. The parallel critical path averaged `213 us` and reached about `494 us` at p95. Publish correlated strongly with retained run count (`r=0.66-0.84`) but only moderately with provisional labels (`r=0.34-0.53`).
+- The audit exposed that both workers cleared full-frame masks and scanned full image heights despite owning half the rows. V513/V514 tested and corrected that structural duplication.
+
+## V511 rejected - hull-only packed geometry workspace preparation
+
+- Status: rejected and restored to V507. Replaced the generic geometry workspace preparation in the packed route with hull-only preparation: extrema vectors were only length-ensured, hull slots were initialized, and span vectors were cleared/reserved. The following extrema rebuild already resets every touched root.
+- Artifact: `metrics/cm5-fastedge-runs-v511-hull-only-workspace3/20260710T215249Z_b465c807b1dd_ca499b11a289_afe5ab0acdb0/`. All trials retained `1366` and exact ROI shape.
+- Relabel p95 improved by only about `0.006 ms` versus exact V507 reverse while average slightly regressed. The larger caller changed frontend code layout badly: detector p95 was `2.443/2.054/2.070 ms`, and publish tails dominated the regression.
+- Decision: reject. Full-label extrema initialization is not material at current label counts, and duplicating workspace preparation in the detector caller damages the much larger frontend. Restore the compact shared cleaner call.
+
+## V510 rejected - lockstep hull-span append specialization
+
+- Status: rejected and restored to V507. Used the packed geometry workspace invariant that `row_spans` and `run_next` are cleared and then grow one-for-one to remove three explicit vector-length shape branches from the unchecked compressed hull-span loop.
+- Artifact: `metrics/cm5-fastedge-runs-v510-lockstep-hull-append3/20260710T215038Z_b465c807b1dd_f03e7f5abbd7_907aadea7fe1/`. All trials retained `1366` and exact ROI shape.
+- Relabel p95 mean was `0.2344 ms`, effectively identical to V509's exact V507 reverse at `0.2347`; average improved by less than `0.002 ms`. Detector p95 was noisier/worse at `1.8395` versus `1.7818 ms`.
+- Decision: reject. The compiler and predictable branches already make these checks negligible. Restore the defensive generic behavior and target duplicated workspace initialization instead.
+
+## V509 rejected - in-place report-free packed geometry loop
+
+- Status: rejected and restored to exact V507. Removed report-only per-run pixel/emitted/skipped accumulators directly from the existing unchecked compressed hull-span loop, avoiding V497's duplicated API/loop while preserving all detector geometry outputs.
+- Candidate artifact: `metrics/cm5-fastedge-runs-v509-report-free-inplace3/20260710T214721Z_b465c807b1dd_4c1e7e444d3e_712b8a261bb8/`; exact restored reverse: `metrics/cm5-fastedge-runs-v509-reverse-v507-3/20260710T214835Z_b465c807b1dd_ea838235468c_3f13183d3340/`. All six trials retained `1366` and exact ROI shape; the reverse binary hash `3f13183d3340...` matches the accepted V507 production binary.
+- The targeted relabel improved as predicted: candidate versus reverse average `0.1215` versus `0.1266 ms`, and p95 mean `0.2242` versus `0.2347`. Full detector p95 was exactly tied at `1.781873` versus `1.781840 ms`; candidate emit/publish tails were noisier and erased the local gain.
+- Decision: reject. A real `5-10 us` local saving is not enough to weaken a public report contract when it produces zero end-to-end p95 movement. Keep V507's complete accounting and seek a larger structural saving.
+
+## V508 rejected - online geometry sidecars during packed-word CCL
+
+- Status: rejected and fully removed. Added an opt-in labels-only CCL event stream and per-band geometry sidecars intended to replace V507's deferred retained-run geometry pass.
+- The first scouts exposed a grow-versus-resize ownership bug: revisiting a low canonical root truncated higher provisional-label storage, leaving only `53` detections. A deterministic event-accounting test reproduced it, and changing sidecar storage to grow-only made component pixels and bounds coherent.
+- Corrected CM5 artifact: `metrics/cm5-fastedge-runs-v508c-online-geometry-fixed/20260710T214139Z_b465c807b1dd_d1ec0f2ccd1a_c06fb428ca89/`. V507 returned `1366`; V508 returned `1365`, changing one `m8` hull enough to lose a real tag. V508 average wall time regressed `1.195 -> 1.424 ms`, and average packed frontend/publish time regressed `0.399 -> 0.610 ms` while final geometry merge still cost `0.128 ms`.
+- Decision: reject. Per-run hull maintenance inside CCL duplicates merged-root finalization, lengthens the hot parallel loop, and is slower than V507's single compact retained-run traversal. Remove the event API, sidecars, env gates, and diagnostic test. Keep exact V507 as the production default.
+
+## V507 accepted - fused two-band packed-word build and labels-only CCL
+
+- Status: accepted and promoted as the regular production default through `FASTEDGE_DIRECT_FULL_WORD_FRONTEND=1`. Each of two aligned 50/50 Rayon workers builds its own packed-word band and immediately labels it with the V505 labels-only CCL; one exact production boundary join combines the bands, followed by one retained-run geometry pass.
+- Correctness is exact across all 78 images: `1366` detections, zero missing or extra detection rows including corner coordinates, and exact V498 ROI shape. Main feature-timed artifacts: `metrics/cm5-fastedge-runs-v507-fused-band-frontend3/20260710T212559Z_b465c807b1dd_8442834257e7_0161fea87d48/` and reverse `metrics/cm5-fastedge-runs-v507b-fused-band-frontend-reverse3/20260710T212621Z_b465c807b1dd_8442834257e7_0161fea87d48/`.
+- Across the balanced six feature-timed trials, detector p95 averaged about `1.732 ms` versus V498's `1.826`, and detector average improved `1.101 -> 1.058 ms`. V507 stage average/p50/p95 was packed emit `0.528/0.511/0.901`, fused frontend/publish `0.265/0.241/0.529`, boundary join `0.013/0.011/0.032`, and retained-run geometry `0.126/0.126/0.234 ms`.
+- Standard-feature production artifacts: `metrics/cm5-fastedge-runs-v507-production-default3/20260710T212842Z_b465c807b1dd_cd08a6dcfc79_3f13183d3340/` and reverse `metrics/cm5-fastedge-runs-v507-production-reverse3/20260710T212901Z_b465c807b1dd_cd08a6dcfc79_3f13183d3340/`. Six-trial p95 was effectively tied/slightly better at about `1.847` versus V498's `1.854 ms`, while average improved about `1.163 -> 1.108 ms`.
+- Decision: accept. This is the first exact end-to-end packed-word route to produce a repeatable average and balanced feature-timed p95 win. It replaces V498 as the regular baseline; the `<1.5 ms` p95 goal remains active.
+
+## V506 rejected - consecutive parallel build and parallel CCL joins
+
+- Status: rejected and superseded by V507. Built the two packed-word bands in one Rayon join, then labeled them in a second Rayon join before the exact boundary join.
+- Artifacts: `metrics/cm5-fastedge-runs-v506-parallel-label-ccl3/20260710T212305Z_b465c807b1dd_670eab72b1fc_1daa36bd1b78/` and reverse `metrics/cm5-fastedge-runs-v506b-parallel-label-ccl-reverse3/20260710T212341Z_b465c807b1dd_670eab72b1fc_1daa36bd1b78/`. Every trial retained `1366` and exact ROI shape, but candidate p95 ranged from `1.764` to `2.331 ms` and did not produce a stable advantage over V498.
+- Decision: reject the two-consecutive-join schedule. V507 fuses each worker's build and CCL into one job, eliminating the extra synchronization boundary while preserving the useful two-band topology.
+
+## V505c rejected - 60/40 parallel word-build split
+
+- Status: rejected and restored to V505b's 50/50 opt-in split. Used the accepted V498 publisher boundary for the two independent packed-word builders. Artifact: `metrics/cm5-fastedge-runs-v505c-labels-only-split60-3/20260710T211820Z_b465c807b1dd_ed004ec0692f_b3ea6c3ff2e6/`; all cases retained `1366` and exact ROI shape.
+- Candidate detector p95 averaged `2.209 ms` versus adjacent V498's noisy `1.863`; median also regressed. The split that balances the old run publisher does not balance independent word-mask construction.
+- Decision: reject. Restore 50/50 for the retained V505b experiment.
+
+## V505b retained experiment - labels-only word CCL
+
+- Status: retained as an opt-in research path under `FASTEDGE_DIRECT_FULL_WORD_FRONTEND=1`; V498 remains the production baseline. Added a compile-time labels-only eight-connectivity CCL kernel for the direct detector route. It retains exact runs, row offsets, and canonical parents but skips provisional area/bounds updates, component-stat unions, filtering, and final component materialization because the following geometry traversal computes authoritative stats.
+- Artifact: `metrics/cm5-fastedge-runs-v505b-labels-only3/20260710T211631Z_b465c807b1dd_5c800d857ec6_567037b0ab48/`; every case retained `1366`, exact ROI shape, and unchanged downstream output. CCL average/p95 fell from V505a's `0.170/0.330` to `0.144/0.285 ms`.
+- Against adjacent V498, emit p95 improved `1.069 -> 1.037 ms` and detector p95 narrowly improved `1.804 -> 1.796`, but detector average tied/regressed by about `0.003 ms` and median regressed `0.993 -> 1.023`. This is not a durable production win.
+- Decision: keep the isolated kernel and opt-in route for the next structural test, likely parallel two-band labeling/join or direct hull sidecars. Do not replace V498 yet.
+
+## V505a rejected - parallel two-band word construction
+
+- Status: rejected as a standalone win and superseded by V505b. Built aligned top/bottom packed masks concurrently into separate reusable bitmasks, then copied only the packed bottom rows into the primary mask before unchanged serial CCL and geometry. Artifact: `metrics/cm5-fastedge-runs-v505a-parallel-word3/20260710T211339Z_b465c807b1dd_b304a656d5bd_cdc832b00d89/`; all cases retained `1366` and exact ROI shape.
+- Parallel construction improved its average from about `0.192` to `0.175 ms`, only `0.017 ms`; full detector p95 remained `1.891` versus V498 `1.837`. Serial CCL plus deferred geometry still erased the small build gain.
+- Decision: parallel mask construction alone is insufficient. Retain it only inside the V505b opt-in route where duplicate CCL statistics are also removed.
+
+## V504c-V504g end-to-end word frontend iterations
+
+- V504c first wired exact retained runs into the detector and used the generic geometry prebuild. Artifact: `metrics/cm5-fastedge-runs-v504c-word-frontend3/20260710T210354Z_b465c807b1dd_9b41ae29c097_e44a2ab33a05/`. It retained `1366` but regressed detector p95 `1.770 -> 2.218 ms`; direct instrumentation in V504d (`metrics/cm5-fastedge-runs-v504d-word-profile/20260710T210531Z_b465c807b1dd_b074f3fc9a53_187fa5538657/`) found generic geometry cost `0.291 ms` average versus V498's specialized `0.093`.
+- V504e switched to V498's specialized unchecked hull-span cleaner but incorrectly marked unbuilt extrema ready, dropping to `1304` detections. Artifact: `metrics/cm5-fastedge-runs-v504e-word-specialized3/20260710T210737Z_b465c807b1dd_4c6fcbbdc40b_a7b04292f739/`. V504f built extrema per run and restored `1366`, but geometry cost `0.188 ms` and detector p95 remained `2.003` versus `1.722`: `metrics/cm5-fastedge-runs-v504f-word-extrema3/20260710T210905Z_b465c807b1dd_dde524208b81_24e5d8919f7b/`.
+- V504g deferred extrema to one merged hull span per component row. Artifact: `metrics/cm5-fastedge-runs-v504g-word-deferred-extrema3/20260710T211051Z_b465c807b1dd_50f040a9872b_0a47eba16649/`; it retained `1366`, reduced geometry to `0.124 ms`, and nearly tied detector average (`1.140` versus `1.128`) but still lost p95 (`1.993` versus `1.752`).
+- Decision: V504g established the correct geometry shape, but serial word build/CCL was not faster than V498's parallel publisher. V505 targets those remaining duplicated and serial costs; V498 stays default throughout.
+
+## V504b accepted foundation - retain exact production runs from word CCL
+
+- Status: accepted as an opt-in semantic and timing foundation; V498 remains the default. Added a separately monomorphized word-CCL entry that retains 8-byte `ComponentRunRecord`s and row offsets while labeling, without adding an optional sink branch to the ordinary CCL loop.
+- All-78 verification proved exact equality of every retained `(y, x0, x1)`, every row offset, and every component area/bound against V498. Artifact: `metrics/cm5-fastedge-runs-v504b-retained-runs16/20260710T210058Z_b465c807b1dd_15d7e69827e8_0d3ddaaa8fc7/`; all cases retained `1366` detections and exact ROI shape.
+- Same-binary repeated-probe averages put full word build + fast CCL at about `0.315 ms/frame` and build + CCL + retained runs at `0.333 ms/frame`. Retaining the complete production run stream therefore costs only about `0.018 ms/frame` average. The rough p95-side retained-run cost was noisier at about `0.087 ms` over CCL-only, but remains far below the old publisher budget.
+- Decision: retain and wire an opt-in end-to-end V504c route using the existing geometry prebuild. This is the first measured bridge from the word ceiling to the actual detector rather than an isolated replacement with missing downstream data.
+
+## V504a accepted foundation - one-pass eight-connectivity word CCL
+
+- Status: accepted in the unused word route; V498 remains the default. Added a dedicated no-diagnostics eight-connectivity overlap kernel that consumes the first overlap immediately and unions later overlaps in the same scan. The generic kernel counted all overlaps and then revisited them for multi-overlap runs.
+- Gap-one and production-gap-two randomized topology fixtures match the specialized production run labeler exactly. CM5 artifact: `metrics/cm5-fastedge-runs-v504a-fast-eight-ccl16/20260710T205756Z_b465c807b1dd_64c096969b9d_ad46eeaa0a92/`; every case retained `1366` and exact ROI shape.
+- Baseline-subtracted repeated-probe average CCL cost improved from about `0.183` to `0.152 ms/frame`, roughly 17%. The rough p95-side CCL cost improved from about `0.353` to `0.314 ms`; full word build + CCL averaged about `0.310 ms/frame`.
+- Decision: retain. This removes duplicated overlap visits from the exact connectivity mode V503 proved equivalent.
+
+## V503d accepted foundation - all-78 component parity
+
+- Status: accepted diagnostic proof; no default-path change. Added an opt-in verifier that runs an unfiltered direct word CCL and compares sorted `(area, min_x, min_y, max_x, max_y)` tuples against every finalized V498 production root, ignoring label numbering.
+- CM5 artifact: `metrics/cm5-fastedge-runs-v503d-word-component-verify/20260710T205541Z_b465c807b1dd_09e4fcd10c93_972ff9a41e9c/`. All 78 images passed exact component equality, retained `1366` detections, and preserved exact ROI shape.
+- Decision: the word route is semantically valid across the corpus. Continue by retaining the compact data needed by existing hull/ROI consumers instead of recreating the old publisher.
+
+## V503c diagnostic - full packed-word frontend ceiling
+
+- Status: diagnostic complete; no default-path change. Built complete frame-sized word masks from the existing cached grids and measured direct gap-two/eight-connectivity CCL over them. The first probe returned before CCL because the API did not yet accept gap two and is invalid; corrected artifact: `metrics/cm5-fastedge-runs-v503c2-full-word-ccl16/20260710T205134Z_b465c807b1dd_e3b19d8bdeec_a8ff697418b1/`.
+- Baseline-subtracted repeated-probe averages were about `0.164 ms/frame` for full packed-word construction, `0.347 ms` for construction + CCL, and therefore `0.183 ms` for CCL. Rough p95-side costs were about `0.363`, `0.717`, and `0.353 ms` respectively. Every case retained `1366` detections and exact ROI shape.
+- Decision: this is materially below the current roughly `0.95-1.05 ms` emit p95, but excludes downstream hull geometry. Establish exact component/run parity and price retained geometry inputs before claiming an end-to-end win.
+
+## V503b accepted foundation - packed plan to direct word rows
+
+- Status: accepted as an unused semantic foundation; V498 remains the default. Added a direct word-row emitter for every accepted packed-plan tag and an all-78 shadow verifier against the live V498 run stream. Artifact: `metrics/cm5-fastedge-runs-v503b-word-verify/20260710T204325Z_b465c807b1dd_5f193c0555f2_ef5f5c26f1b1/`; every image passed exact run-coordinate equality and retained `1366` detections.
+- Same-binary x64 replay artifact: `metrics/cm5-fastedge-runs-v503b-word-vs-runs64/20260710T204340Z_b465c807b1dd_5f193c0555f2_ef5f5c26f1b1/`. Baseline-subtracted direct word replay averaged about `0.053 ms/frame` versus `0.103 ms` for current run replay; rough p95-side costs were `0.082` versus `0.160 ms`.
+- Decision: direct word replay is about half the cost of materializing current runs from the same packed plan. Build and test a full-frame word frontend rather than changing threshold semantics.
+
+## V503a accepted foundation - production-equivalent word-CCL topology
+
+- Status: accepted as an unused semantic foundation; the detector default remains exact V498. Extended the existing `BitMaskImage` online CCL with an explicit `run_merge_gap` API supporting zero through the accepted lean path's effective value two. The nominal run gap is one, but `FASTEDGE_DIRECT_LEAN_GAP2=1` and `FASTEDGE_DIRECT_LEAN_GAP2_INNER=1` make the production packed emitter bridge up to two background pixels. Bridged pixels contribute to component area/bounds, matching current runs without altering the source bit mask.
+- The original public bitmask CCL method still passes gap zero, so existing behavior is unchanged. The new route rejects gaps above two instead of silently changing topology. Focused fixtures prove gap one bridges one background pixel, gap two bridges two, and every bridged pixel contributes to area.
+- A deterministic multi-row randomized equivalence fixture builds production `ComponentRunRecord` rows with merge gaps one and two, labels them with the exact specialized raw-gap0 kernel, canonicalizes their roots, and compares every component's area and bounds against direct word CCL. The matching vertical mode is `Connectivity::Eight`: production records are half-open, while the raw labeler's endpoint-equality overlap connects diagonally adjacent rows. The complete component sets match exactly.
+- Decision: retain the API and equivalence tests as V503's first hard gate. V503b-V503d subsequently proved exact row-run and component parity over all 78 images.
+
+## V502 rejected - zero provisional run labels
+
+- Status: rejected and fully removed; exact V498 source is restored. Both pending/full spans and V494's completed LUT8 batches wrote constant label zero instead of computing a provisional `runs.len()`-based label that the existing separate raw-gap0 row-label pass immediately overwrites. Union-find, row-label traversal, run geometry, and downstream stages were unchanged.
+- Packed replay, specialized/generic raw-gap0 equivalence, the V498 canonical-union regression, and full ArUco checks passed. Candidate: `metrics/cm5-fastedge-runs-v502-zero-provisional-labels3/20260710T202903Z_b465c807b1dd_51df83a6c4d5_e6558abe1703/`; adjacent restored V498: `metrics/cm5-fastedge-runs-v502-v498-reverse3/20260710T203019Z_b465c807b1dd_9dc9e4f13bd7_e8c4d99b8ea9/`. Every trial retained `1366` detections and exact V498 ROI shape.
+- Candidate versus adjacent control p95 means: detector `1.955` versus `1.882 ms`, emit `1.094` versus `1.049`, publisher `0.711` versus `0.694`, and relabel `0.1735` versus `0.1744`. The removed arithmetic is not a useful cost; the changed record-construction code shape loses more in the hot emitter.
+- Decision: reject. Keep V498/V494's provisional sequential labels. V488 already proved final-label fusion is worse, and V502 proves constant placeholders are also worse; provisional-label handling is exhausted.
+
+## V501 rejected - flat full-cell prune
+
+- Status: rejected and fully removed; V498 is restored. V459's feature map was searched for universal predicates that removed touched-run work while intersecting zero decoded-corner cells. No single threshold over local range, extrema, means, transitions, or neighbor support qualified. The cheapest paired candidate, `cell_max > 97 && cell_range < 8`, was inserted directly into the monomorphic default-16 active-cell selector with no extra pass or state.
+- Focused selector/replay tests and full ArUco check passed. CM5 artifact: `metrics/cm5-fastedge-runs-v501-flat-full-prune3/20260710T202507Z_b465c807b1dd_d4c9774a49df_c453eb8c48f5/`; all trials retained `1366` detections and exact V498 ROI shape. Detector p95s were `1.757/1.793/1.711 ms` and emit p95s `0.976/1.000/0.930`.
+- The candidate removed no production work: active cells, full/partial cells, run count, labels, and every downstream shape counter were exactly unchanged. The offline touched-cell map assigns runs by spatial overlap, including runs emitted by neighboring selected cells; it is therefore not evidence that the corresponding cell itself entered the production selector.
+- Decision: reject. Do not infer selector-pruning opportunity from spatial touched-cell attribution without recording the originating active cell. A future pruning diagnostic must export selected-cell provenance; V501's favorable timing is ordinary device noise because executed work did not change.
+
+## V500 diagnostic - V498 publisher decomposition
+
+- Status: diagnostic complete; no source or default-path change. Re-ran the exact accepted V498 binary with `FASTEDGE_DIRECT_PROFILE=1`: `metrics/cm5-fastedge-runs-v500-v498-profile/20260710T201537Z_b465c807b1dd_9dc9e4f13bd7_50acf23bc744/`. It retained all `1366` detections and exact V498 binary SHA-256 `50acf23bc744...`.
+- Intrusive-profile average/median/p95 timings were emitter `0.696/0.562/1.209 ms`, publisher `0.470/0.328/0.864`, selection `0.026/0.019/0.047`, row emission `0.227/0.164/0.493`, row labeling `0.055/0.050/0.103`, join p95 `0.0245`, and relabel p95 `0.1689 ms`. Top-side row emission remained the largest directly measured publisher child; top/bottom unaccounted work was only `0.076/0.054 ms` p95.
+- Work shape remained about `5,286` runs average / `9,615` p95, `304` labels average / `702` p95, and `5,004` planned runs average / `8,113` p95. Mixed-mask replay dominates the variable work: Single16 mixed masks were `4,818` average / `8,394` p95 and grouped mixed masks `1,969` / `4,196`.
+- Combined with V468's PMU attribution, threshold extraction itself is only about `10%` of emitter cycles. The remaining credible large lever is reducing active/mixed masks and expanded-run volume with a data-backed criterion; another threshold-reader or parent-table micro-optimization cannot close the goal.
+
+## V499 rejected - uninitialized LUT8 batch storage
+
+- Status: rejected and fully removed; V498/V494's safe initialized four-record batch is restored. Replaced the batch's first-entry branch and `[entry; 4]` initialization with a fixed `MaybeUninit` array, initialized-prefix proof, and one unsafe slice view before the same safe `extend_from_slice`.
+- Packed replay, canonical-union regression, and full ArUco checks passed. CM5 artifact: `metrics/cm5-fastedge-runs-v499-uninit-lut8-batch3/20260710T182952Z_b465c807b1dd_30ed6c9f3469_06916681d2b4/`; all trials retained `1366`, exact V498 ROI shape, and exact useful output.
+- Against the immediately preceding V498 block in the same noisy device window, emit p95 was effectively tied `1.079 -> 1.075 ms`, detector p95 `1.916 -> 1.917`, and publisher average regressed `0.361 -> 0.373 ms`.
+- Decision: reject. LLVM already handles the tiny initialized batch competitively; removing its branch/initialization does not produce a durable target-stage win and adds unsafe code without payoff.
+
+## V498 accepted - canonicalize the first raw label before union
+
+- Status: accepted as the new correctness baseline on top of V494. Fixed `cc_union_new_label_min_root` so a non-root first overlapping label is resolved before linking it with the next overlap. Previously a forest such as `[0, 1, 2, 2]` could union raw label `3` with label `1` by writing `3 -> 1`, detaching it from canonical root `2`; the corrected union links canonical roots and preserves the entire existing component.
+- Added an independent regression fixture proving labels `1`, `2`, and `3` resolve together after that union. Specialized-versus-generic labeling and full ArUco checks passed.
+- Candidate: `metrics/cm5-fastedge-runs-v498-canonical-first-union3/20260710T182349Z_b465c807b1dd_9dc9e4f13bd7_50acf23bc744/`; exact V494 reverse: `metrics/cm5-fastedge-runs-v498-v494-reverse3/20260710T182640Z_b465c807b1dd_ba27ab7294f0_da2cdaa18d4e/`. Both retained `1366`; the reverse binary SHA-256 exactly matches V494 (`da2cdaa18d4e...`).
+- The corrected forest removes one redundant ROI in `cap013` and one in `cap022`: average ROI count `21.936 -> 21.910`. `cap022` also drops one redundant quad. A direct CSV comparison proves all `1366` detection rows, IDs, rotations, Hamming values, and corner coordinates are exactly identical.
+- Timing was tied in the same noisy window: candidate versus reverse detector p95 means `1.916` versus `1.910 ms`. Relabel p95 was `0.168 ms`; run and label counts were unchanged. The extra root resolution executes only on multi-overlap unions and costs no measurable end-to-end time.
+- Decision: accept. This fixes real CC fragmentation and deletes downstream dead work without changing useful output. V498 is now the baseline; the `<1.5 ms` goal remains active.
+
+## V497 rejected - report-free specialized relabel/hull entry
+
+- Status: rejected and fully removed; V494 is restored. Added an explicit production entry for the accepted unchecked compressed-label hull-span loop that omitted the discarded report's `pixels_total`, `emitted_run_count`, and `skipped_run_count` accumulations while preserving all per-root pixels, bounds, touched roots, and hull chains.
+- Full ArUco check passed. CM5 artifact: `metrics/cm5-fastedge-runs-v497-report-free-relabel3/20260710T182009Z_b465c807b1dd_f6d498c5e655_5520fe83fd7e/`; all trials retained `1366` detections and identical ROI shape.
+- The targeted relabel average/median/p95 improved from V494 candidate A's `0.0939/0.0954/0.1714` to `0.0883/0.0880/0.1631 ms`, proving the counters survived enough optimization to cost about 6-8 us. The added cross-crate entry changed enclosing layout badly: publisher p95 regressed `0.628 -> 0.731`, emit `0.947 -> 1.051`, and detector p95 averaged `1.883 ms`.
+- Decision: reject. The deleted accounting is real but too small to justify a second large relabel monomorph/API entry. A future refactor may recover it only by shrinking the existing method in place without duplicating the fast loop.
+
+## V496 rejected - compact u16 range-label parent forest
+
+- Status: rejected and fully removed; exact V494 is restored. Added a `u16` union-find kernel for the specialized raw-gap0 row labeler, retained compact parents across consecutive fused planned bands, synchronized to the existing `usize` forest at fallback-band transitions and range exit, then passed the exact widened forest through unchanged join/relabel consumers.
+- Focused equivalence covered overlaps, union, reused roots, new labels, run labels, reports, and widened parent equality. Packed replay and full ArUco checks passed. Candidate: `metrics/cm5-fastedge-runs-v496-compact-range-parent3/20260710T180957Z_b465c807b1dd_6610abc8cd82_b552cfc9b528/`; restored V494 reverse: `metrics/cm5-fastedge-runs-v496-v494-reverse3/20260710T181359Z_b465c807b1dd_f7f5711b2d84_da2cdaa18d4e/`. Every trial retained `1366` detections and identical ROI shape; the reverse binary SHA-256 exactly matches accepted V494 (`da2cdaa18d4e...`).
+- Candidate detector average/median/p95 was `1.071/0.989/1.744 ms`, but the adjacent reverse suffered device/scheduler drift at `1.164/1.052/1.990`. The stage evidence is more useful: candidate publisher p95 `0.624 ms` is only `0.003 ms` below V494's accepted six-trial `0.627`, and relabel is downstream of the widening and moved only within noise. Parent storage is about 304 entries average / 702 p95 and already cache-resident as `usize`.
+- Decision: reject despite the flattering noisy total. Compacting the range-local parent table saves only a few microseconds at the target stage and cannot explain the end-to-end difference. Carrying compact parents through join and every downstream consumer is not justified by this measured ceiling. Restore V494 and target executed work at run cardinality instead.
+
+## V495 rejected - one Single16 batch across both LUT bytes
+
+- Status: rejected and fully removed; V494 is restored. Carried one fixed eight-entry completed-run buffer across both byte descriptors of each mixed 16-bit mask and flushed it once, instead of V494's independent four-entry batch per byte. Runs, pending gap-2 merges, labels, and output remained exact.
+- Packed/unpacked replay and full ArUco checks passed. CM5 artifact: `metrics/cm5-fastedge-runs-v495-single16-one-flush3/20260710T180122Z_b465c807b1dd_3c20504f80f5_42b2942f146c/`; all three trials retained `1366` detections and identical ROI shape.
+- V495 detector p95 averaged `1.928 ms`, emit `1.047`, and publisher `0.696`. Accepted V494's six-trial means are `1.801`, `0.945`, and `0.627 ms` respectively.
+- Decision: reject. Saving one slice extension does not repay the larger live stack record set and shared collector code shape on Cortex-A76. Keep V494's smaller byte-local batch and do not widen its batching scope without new assembly/PMU evidence.
+
+## V494 accepted - batch bounded LUT8 run appends
+
+- Status: accepted as the new baseline. The byte-run LUT still produces the exact same ordered 0-4 descriptors and uses the same gap-2 pending merge, but completed records are accumulated in a fixed four-entry stack array and appended with one `extend_from_slice` per LUT replay. This removes repeated final-vector capacity/length traffic while preserving V491's one-store 8-byte records and separate cache-hot row-label phase.
+- The implementation is safe Rust, adds no allocation or alternate runtime route, and retains the generic `Copy` record contract already met by all callers. Packed/unpacked eight-row replay, specialized raw-gap0 labeling, full ArUco Rayon check, and `git diff --check` passed.
+- Candidate A: `metrics/cm5-fastedge-runs-v494-lut8-batch4-3/20260710T175409Z_b465c807b1dd_f7f5711b2d84_da2cdaa18d4e/`; candidate B: `metrics/cm5-fastedge-runs-v494-lut8-batch4-b3/20260710T175448Z_b465c807b1dd_f7f5711b2d84_da2cdaa18d4e/`; control A: `metrics/cm5-fastedge-runs-v493-v491-reverse3/20260710T175026Z_b465c807b1dd_adac9ba466bf_ace5677040ff/`; control B: `metrics/cm5-fastedge-runs-v494-v491-reverse3/20260710T175639Z_b465c807b1dd_adac9ba466bf_ace5677040ff/`. Every trial retained `1366` detections and identical ROI shape. Both candidate blocks used exact binary SHA-256 `da2cdaa18d4e...`; both controls `ace5677040ff...`.
+- Across six balanced trials per side, candidate versus V491 detector average/median/p95 improved `1.105/1.019/1.843 -> 1.083/1.007/1.801 ms`. Emit p95 improved `1.027 -> 0.945`; publisher average/median/p95 improved `0.346/0.270/0.703 -> 0.315/0.280/0.627`.
+- Join and relabel p95 moved slightly backward (`0.0248 -> 0.0265` and `0.1693 -> 0.1713 ms`), while mask, ROI, decode, and final postprocess were effectively flat. The substantial target-stage and end-to-end gains outweigh those roughly 2-us movements.
+- Decision: accept. V494 directly removes executed per-run vector bookkeeping and survives balanced candidate/control ordering. The overall sub-`1.5 ms` p95 goal remains active.
+
+## V493 rejected - compact 6-byte hull-row spans
+
+- Status: rejected and fully removed; V491 is restored. Narrowed the downstream `HullRowSpanRecord` payload from `(usize, i32, i32)` to three `u16` coordinates, reducing each row span from 16 bytes to 6 while retaining the existing `usize` chain links, span order, component merges, and hull consumers. This stayed within the same 16-bit frame domain already required by V491 and changed no mask, CC, ROI, or decode semantics.
+- The full ArUco detector compiled and the representation test proved the 6-byte layout. The focused contour test target remains blocked by the three pre-existing `ComponentBoundaryRootSelectConfig` initializers missing `min_side`; this was already documented before V493.
+- Candidate artifact: `metrics/cm5-fastedge-runs-v493-compact-hull-span3/20260710T174847Z_b465c807b1dd_6aaaa39b4664_5982a37410e7/`; restored V491 reverse: `metrics/cm5-fastedge-runs-v493-v491-reverse3/20260710T175026Z_b465c807b1dd_adac9ba466bf_ace5677040ff/`. Every trial retained `1366` detections and identical ROI shape.
+- Candidate versus adjacent control three-trial means: detector average/median/p95 `1.148/1.067/1.863` versus `1.088/0.989/1.783 ms`; emit p95 `1.041` versus `0.995`; publisher average/median/p95 `0.381/0.326/0.701` versus `0.330/0.253/0.685`; relabel average/p95 `0.0927/0.1697` versus `0.0922/0.1714`.
+- Decision: reject. Cutting span bandwidth produced only about `0.002 ms` of relabel-tail movement and changed surrounding code layout enough to lose substantially more in publish and end-to-end timing. The wider hull record is not the current limiter. V491 source hash `adac9ba466bf...` is restored; target row emission or compact parent state without altering run extraction next.
+
+## V492 diagnostic - detailed V491 publisher decomposition
+
+- Status: diagnostic complete; no source/default change. Re-ran exact accepted V491 with `FASTEDGE_DIRECT_PROFILE=1`: `metrics/cm5-fastedge-runs-v492-v491-detailed-profile/20260710T174134Z_b465c807b1dd_adac9ba466bf_8640cacb2a67/`. It retained `1366` detections and exact V491 binary SHA-256 `8640cacb2a67...`.
+- Publisher stage average/p50/p95 was `0.396/0.313/0.779 ms`. Selection was `0.026/0.018/0.046`, row emission `0.205/0.156/0.463`, and row labeling `0.056/0.049/0.108`; top-side unaccounted work was only `0.054/0.068 ms`. Top row emission remained the largest directly measured substage.
+- Work shape was about `5,286` runs average / `9,615` p95 against only `304` labels average / `702` p95. The parent forest is therefore too small to explain row-emission cost by itself. About `5,004` average runs came through planned replay; mixed threshold masks and final run writes remain the high-volume work.
+- Decision: preserve V491 and prioritize changes that remove per-run vector/header work or retain compact state through an existing traversal. Do not add a run-record conversion pass, fuse union-find into extraction, or revisit the already-rejected alternate LUT/vertical-staging paths.
+
+## V491 accepted - direct 8-byte component-run records
+
+- Status: accepted as the new baseline. Narrowed `ComponentRunRecord::label` from `u32` to `u16`, making the direct `(label, y, x0, x1)` record exactly 8 bytes instead of 10. The record retains `y`, stays in the same vectors through emit/join/relabel/geometry, and requires no V473-style materialization pass. `ComponentRowRunRecord` remains unchanged. The detector's measured maximum run/label domain is about `16.6K`, safely below the representation's `65,535` maximum; this compact record is therefore intended for frame paths that already fit its `u16` coordinates and label count.
+- Record trait, specialized raw-gap0 label, packed/unpacked replay, and full Rayon detector checks passed. Candidate A: `metrics/cm5-fastedge-runs-v491-u16-label-record3/20260710T172719Z_b465c807b1dd_adac9ba466bf_8640cacb2a67/`; control A: `metrics/cm5-fastedge-runs-v491-v477-reverse3/20260710T172956Z_b465c807b1dd_d08c059daa0f_5138d2176ca3/`; candidate B: `metrics/cm5-fastedge-runs-v491-candidate-b3/20260710T173241Z_b465c807b1dd_adac9ba466bf_8640cacb2a67/`; control B: `metrics/cm5-fastedge-runs-v491-control-b3/20260710T173500Z_b465c807b1dd_d08c059daa0f_5138d2176ca3/`. Every trial retained `1366` detections and identical ROI shape; both candidate blocks used exact binary SHA-256 `8640cacb2a67...`, both controls `5138d2176ca3...`.
+- Across six balanced trials per side, candidate versus control detector average/median/p95 improved `1.133/1.036/1.867 -> 1.096/0.996/1.804 ms`. Emit p95 improved `1.054 -> 1.003`; publisher average/median/p95 improved `0.360/0.305/0.704 -> 0.328/0.264/0.648`; join improved `0.0117/0.0096/0.0282 -> 0.0106/0.0087/0.0248`.
+- Relabel p95 regressed `0.170 -> 0.177 ms`, likely from widening compact labels for parent indexing, but its average improved `0.101 -> 0.095`; ROI timing remained flat. The end-to-end and targeted emit/publish wins outweigh the small relabel tail movement.
+- Decision: accept. This is the first coherent memory-traffic win after V477 and differs fundamentally from V473: no conversion pass, no missing `y`, no alternate algorithm, and no output change. The overall sub-`1.5 ms` p95 goal remains active.
+
+## V490 rejected - 12-byte aligned run records
+
+- Status: rejected and reverted. Changed `ComponentRunRecord` from a 10-byte, 2-byte-aligned packed record to a direct 12-byte C-layout record. Field order and algorithms were unchanged. This made every 32-bit label naturally aligned instead of every second record placing it at a halfword-aligned address, at the cost of 20% more run traffic.
+- No byte-casting/serialization consumers exist; the record trait, specialized raw-gap0 label, packed/unpacked replay, and full Rayon detector checks passed. CM5 artifact: `metrics/cm5-fastedge-runs-v490-aligned12-record3/20260710T172320Z_b465c807b1dd_76eaeab25bbb_373fa5c8d0b1/`; every trial retained `1366` detections and identical ROI shape.
+- Candidate versus the immediately preceding exact V477 restoration: detector average/median/p95 `1.110/1.025/1.893` versus `1.089/1.057/1.808 ms`; emit p95 `1.040` versus `0.976`; publish average/median/p95 `0.332/0.279/0.660` versus `0.313/0.287/0.638`; join and relabel also slightly regressed.
+- Decision: reject. Cortex-A76 handles the halfword-aligned 32-bit labels better than the detector handles 20% more record bandwidth/cache footprint. Restore the 10-byte format. A direct 8-byte all-`u16` format is a distinct V491 experiment because it removes traffic without V473's conversion pass.
+
+## V489 rejected - monomorphic fused append/label sink
+
+- Status: rejected and fully removed. Followed V488 by restoring the exact grouped-LUT run expansion and replacing its per-completed-run `Option` dispatch with a compile-time label-sink specialization. The production monomorph always carried the fused label state; diagnostic/test replay used a provisional-label sink. This isolated fusion's dependency cost from V488's first implementation overhead.
+- Focused fused-versus-post-label and packed-versus-unpacked tests passed, as did the full Rayon detector check. CM5 artifact: `metrics/cm5-fastedge-runs-v489-monomorph-fused-label3/20260710T171529Z_b465c807b1dd_eb6f2fa57bf4_e8a22acee241/`; all trials retained `1366` detections and identical ROI shape.
+- Detector average/median/p95 were `1.200/1.061/2.061 ms`; emit p95 was `1.175` and publish average/median/p95 was `0.421/0.330/0.778`. The exact restored V477 block measured detector `1.089/1.057/1.808`, emit p95 `0.976`, and publish `0.313/0.287/0.638`.
+- Decision: reject. Even without option dispatch or lost LUT expansion, moving overlap scans, parent growth, and unions onto each run append lengthens the hottest emission dependency chain by about `0.108 ms` average publisher time. Separate cache-hot row labeling is cheaper than serializing run extraction around parent state. Restoration artifact: `metrics/cm5-fastedge-runs-v489-v477-restored3/20260710T172045Z_b465c807b1dd_d08c059daa0f_5138d2176ca3/`; its binary SHA-256 exactly matches the pre-experiment V477 reverse (`5138d2176ca3...`).
+
+## V488 rejected - optional fused append/label sink
+
+- Status: rejected and superseded by V489 before full rollback. Assigned the final raw-gap0 component label when each merged run was appended, eliminating the provisional `runs.len()` label store and the later current-row traversal. Parent/union behavior, row offsets, record layout, output, and report semantics matched focused mixed-overlap and identical-row fixtures.
+- CM5 artifact: `metrics/cm5-fastedge-runs-v488-fused-append-label3/20260710T171130Z_b465c807b1dd_72b8d60c058b_30d237c3243d/`; every trial retained `1366` and identical ROI shape. Detector average/median/p95 were `1.181/1.064/1.894 ms`; publish average/median/p95 were `0.420/0.351/0.777`, versus restored V477's `0.313/0.287/0.638`.
+- The first implementation carried an optional fused state through run expansion and omitted the grouped-LUT shortcut. V489 removed both confounders and became still slower, proving that fusion itself, not merely V488's dispatch, is the wrong dependency shape.
+- Decision: reject. Do not fuse union-find labeling into the packed run append loop. Provisional label stores remain a theoretically removable write, but preserving extraction's independent forward stream is worth more on Cortex-A76 than deleting that write and traversal.
+
+## V487 rejected - remove unused range prev/curr references in place
+
+- Status: rejected and reverted to V477. Removed the two `prev_runs`/`curr_runs` references from the existing range-emitter argument struct; those vectors were never read by the range emitter and were only cleared. Owning band/two-range callers cleared the same workspaces before dispatch, preserving their empty-state contract without introducing V486's second production monomorph.
+- Local Rayon production check and focused range, band, and two-range empty-window tests passed. Candidate artifact: `metrics/cm5-fastedge-runs-v487-remove-range-prev-curr3/20260710T170102Z_b465c807b1dd_fc667825e493_0ed7f1ea8174/`; immediate restored-V477 reverse: `metrics/cm5-fastedge-runs-v487-v477-reverse3/20260710T170317Z_b465c807b1dd_d08c059daa0f_5138d2176ca3/`. Every trial retained `1366` detections and identical ROI shape.
+- Candidate versus adjacent reverse p95 means were detector `1.862` versus `1.855 ms`, emit `1.055` versus `1.038`, publish `0.666` versus `0.656`, join `0.0234` versus `0.0274`, and relabel `0.1716` versus `0.1721`.
+- Decision: reject. The references and inner clears are semantically redundant but do not account for measured runtime; removing them only changes surrounding code shape. V477 remains restored. The next candidate must remove executed per-run work, specifically provisional label stores or the second row traversal, rather than shrink argument plumbing.
+
+## V486 rejected - separate lean no-bounds range entry
+
+- Status: rejected and reverted to V477. Added an internal exact-range entry used only when publish-time bounds, active-cell output, and cell-keep filtering were all absent and in-place lean labeling was active. It passed only gray/grid inputs plus runs, parents, and row offsets into each Rayon worker, omitting seven unused bounds/window/active vectors while preserving the generic publisher as fallback.
+- Local production check and focused two-range test passed. CM5 artifact: `metrics/cm5-fastedge-runs-v486-lean-no-bounds-range3/20260710T165536Z_b465c807b1dd_29c0ae23b664_add999d02966/`; all trials retained `1366` detections and identical ROI shape.
+- Detector p95s were `1.972`, `1.817`, and `2.030 ms` (`1.940` mean), substantially worse than the same-day V477 split60 block's `1.751 ms` mean. The candidate also regressed average/median and emit/publish timing.
+- Decision: reject. Duplicating the lean range monomorph and adding eligibility/fallback shape costs more instruction-cache pressure than the reduced argument state saves. Any future scratch slimming must refactor the existing monomorph in place rather than add a parallel production entry.
+
+## V485 diagnostic - current V477 fixed two-range split sweep
+
+- Status: diagnostic complete; no default or source change. Current detailed profiling showed the 60%-height top range heavier on average, so the exact same normal-unwind V477 binary was tested at fixed 45%, 50%, 55%, and accepted 60% boundaries. This avoids the already-rejected per-frame auto-split planner and changes only the row where exact top/bottom component ranges are joined.
+- Same-binary artifact: `metrics/cm5-fastedge-runs-v485-fixed-split-sweep/20260710T165020Z_b465c807b1dd_8afc30f1513a_c65ee15e0673/`; binary SHA-256 exactly matches the rebuilt V477 reverse (`c65ee15e0673...`). Every one of twelve cases retained `1366` detections and identical ROI shape.
+- Three-trial detector average/median/p95 means: split45 `1.107/1.030/1.791 ms`, split50 `1.126/1.020/2.013`, split55 `1.084/0.979/1.777`, and split60 `1.062/0.962/1.751`. Emit/publish p95 means were respectively `1.046/0.697`, `1.231/0.875`, `0.992/0.615`, and `0.941/0.614`.
+- Decision: retain the existing 60/100 default. Lower boundaries do not improve aggregate tails; fixed row position cannot predict frame-dependent emitted-run work. Do not revisit split tuning without a predictor cheaper and more accurate than active cells.
+
+## V484 rejected - CM5 panic-abort release build
+
+- Status: rejected build-only experiment; source remained exact V477. Built the same Cortex-A76, fat-LTO, one-codegen-unit detector with `CARGO_PROFILE_RELEASE_PANIC=abort` to test whether removing unwind machinery improved hot code layout. No PGO or per-image assumptions were used.
+- CM5 artifact: `metrics/cm5-fastedge-runs-v484-panic-abort3/20260710T164831Z_b465c807b1dd_8afc30f1513a_d6ceb463dde1/`; all three trials retained `1366` detections and identical ROI shape.
+- Detector p95s were `1.839`, `2.144`, and `1.708 ms` (`1.897` mean). The immediately preceding normal-unwind V477 reverse measured `1.819`, `1.818`, and `1.689 ms` (`1.776` mean). Abort also produced no coherent emit/publish improvement.
+- Decision: reject. Panic strategy and removed unwind machinery do not improve the measured successful path; keep the workspace's normal unwind release semantics.
+
+## V483 rejected - skip empty bottom emit-profile merge
+
+- Status: rejected and reverted to V477. Used `bottom_report.emit_profile.band_rows` as the established detailed-profile sentinel and skipped the 64-field saturating merge when the bottom profile was empty. Normal runs always have an empty profile; opt-in detailed profiling sets `band_rows` before returning and retained the existing merge.
+- Focused two-range publisher test and production check passed. Candidate artifact: `metrics/cm5-fastedge-runs-v483-skip-empty-profile-merge3/20260710T164418Z_b465c807b1dd_5a0021235b45_777cc79588e6/`; immediate rebuilt V477 reverse: `metrics/cm5-fastedge-runs-v483-v477-reverse3/20260710T164532Z_b465c807b1dd_8afc30f1513a_c65ee15e0673/`. Every trial retained `1366` detections and identical ROI shape.
+- Candidate versus adjacent reverse means were detector average/median/p95 `1.093/1.013/1.812` versus `1.078/1.001/1.776 ms`, emit p95 `1.029` versus `0.964`, and publisher average/median/p95 `0.323/0.267/0.644` versus `0.316/0.277/0.620`.
+- Decision: reject. Sixty-four zero-profile additions are not a material runtime bucket, and the branch/code-layout change worsens the required tail. V477 is restored.
+
+## V482 rejected - compact detailed-profile handoff across Rayon join
+
+- Status: rejected and reverted to V477. Converted each top/bottom range result into a private compact report before returning through `rayon::join`. The ordinary path carried `None` instead of the all-zero 512-byte `ThresholdActiveCellBandRunEmitProfile`; opt-in detailed profiling boxed and merged the complete profile. Public report types and detector metrics remained unchanged.
+- Local `cargo check -p eidos-aruco --features rayon` and the focused two-range publisher test passed. CM5 artifact: `metrics/cm5-fastedge-runs-v482-compact-profile-handoff3/20260710T164105Z_b465c807b1dd_100ebb914d99_0ef7bc0f35ee/`; every trial retained `1366` detections and identical ROI shape.
+- Candidate versus the immediately preceding rebuilt V477 control means were detector average/median/p95 `1.137/1.004/1.970` versus `1.049/0.999/1.730 ms`, emit p95 `1.107` versus `0.912`, and publisher average/median/p95 `0.355/0.279/0.695` versus `0.287/0.253/0.577`.
+- Decision: reject. Boxing/profile-presence branching and the larger conversion code shape cost materially more than transporting the inline zero profile. Keep the existing copyable report. A separate row-scoped deferred-`Vec`-length prototype was also stopped before device testing because the crate denies the unsafe initialization required; the safety policy remains intact.
+
+## V481 rejected - cache default selector eligibility per range
+
+- Status: rejected and reverted to V477. Cached the exact default-16 selector eligibility when constructing each range selector instead of rechecking four `OnceLock` feature values and fixed config fields for every eight-row band.
+- A profiled V477 run bounded the complete selector at only `0.026 ms` average and `0.049 ms` p95, versus `0.200/0.458 ms` for row emission: `metrics/cm5-fastedge-runs-v481-profile-v477/20260710T162753Z_b465c807b1dd_08654e1901c8_0f74976d125a/`.
+- Candidate artifact: `metrics/cm5-fastedge-runs-v481-cached-selector-mode3/20260710T163207Z_b465c807b1dd_f67a7710335a_22efdfb98bc4/`; all three trials retained `1366` detections and identical ROI shape. Candidate versus the immediately preceding rebuilt V477 control means were detector p95 `1.795` versus `1.730 ms`, emit p95 `1.004` versus `0.912`, and publish p95 `0.600` versus `0.577`.
+- Decision: reject. Selector eligibility is too small a bucket, and moving the checks perturbs the enclosing hot code unfavorably. Preserve the existing selector shape and target row emission's per-run append bookkeeping next.
+
+## V480 rejected - cache-line-isolated publisher side owners
+
+- Status: rejected and reverted to V477. During the two-thread top/bottom publish only, retained each side's eleven `Vec` headers inside its own 64-byte-aligned `TraceLabeledRowrunSideDrainReport` instead of destructuring both sides into adjacent stack locals. Downstream ownership and data order were unchanged.
+- Focused side-drain test and `cargo check -p eidos-aruco --features rayon` passed. Candidate artifact: `metrics/cm5-fastedge-runs-v480-cache-aligned-sides3/20260710T162302Z_b465c807b1dd_214bc5d43a5e_f87ad48b13cb/`; immediate rebuilt V477 reverse control: `metrics/cm5-fastedge-runs-v480-v477-reverse3/20260710T162459Z_b465c807b1dd_08654e1901c8_0f74976d125a/`. Every trial retained `1366` detections and identical ROI shape.
+- The first candidate looked positive against older V477 runs, but the adjacent reverse disproved it. Candidate versus reverse three-trial means were detector average/median/p95 `1.053/0.965/1.764` versus `1.049/0.999/1.730 ms`; emit p95 `0.979` versus `0.912`; publisher average/median/p95 `0.292/0.253/0.631` versus `0.287/0.253/0.577`; relabel remained effectively flat.
+- Decision: reject. The two publishers mutate disjoint heap allocations; isolating only their small `Vec` headers does not remove the dominant shared-memory/backend cost identified by V479. V477 source is restored, while V479's feature-gated PMU probes remain.
+
+## V479 diagnostic - exact row-label and complete-publish PMU attribution
+
+- Status: diagnostic complete; feature-gated probes remain available only under `threshold-substage-timing`. The ordinary V477 Cortex-A76 build is machine-identical: `.text` `77c708a5...` and `.rodata` `893e4877...`.
+- Added `FASTEDGE_DIRECT_ROW_LABEL_PROBE_ITERS=N`, which clears and rebuilds each top/bottom parent forest by replaying the exact production `apply_ranges_reuse_raw_gap0` kernel over already-emitted row arrays. Added `FASTEDGE_DIRECT_PUBLISH_PROBE_ITERS=N`, which repeats the complete parallel top/bottom range publish before the one result-producing pass. Both probes black-box checksums; normal downstream join, geometry, quads, and decode consume the final real pass.
+- All-78 same-binary contract: `metrics/cm5-fastedge-runs-v479-probe-contract/20260710T161625Z_b465c807b1dd_08654e1901c8_12e260ee8222/`. Probe-off, one extra label pass, and one extra publish all retained `1366` detections and identical ROI counts. One extra label pass added about `0.041 ms` average detector time; one extra publish added about `0.235 ms`.
+- Same feature binary SHA-256 `12e260ee8222...` was used for every PMU run: baseline `metrics/cm5-pmu-runs-v479-baseline/20260710T161654Z_b465c807b1dd/`, label x64 `metrics/cm5-pmu-runs-v479-label64/20260710T161709Z_b465c807b1dd/`, publish x64 `metrics/cm5-pmu-runs-v479-publish64/20260710T161726Z_b465c807b1dd/`, and total-emitter x64 `metrics/cm5-pmu-runs-v479-full64/20260710T161737Z_b465c807b1dd/`. Every run retained `1366`.
+- Baseline-subtracted average work per frame: exact row labeling `122K` cycles, `340K` instructions, `71.6K` predicted branches, `94.5K` L1D accesses, and `11.8K` backend-stall cycles; complete publish `886K`, `2.089M`, `433K`, `585K`, and `157K`; full emitter `1.414M`, `3.493M`, `710K`, `931K`, and `256K` respectively.
+- Row labeling is only `8.6%` of full-emitter cycles, `9.7%` of instructions, `10.1%` of branches/L1D traffic, and `4.6%` of backend stalls. Complete publish owns `62.7%` of cycles, `59.8%` of instructions, `61.0%` of branches, `62.9%` of L1D accesses, and `61.4%` of backend stalls. Work outside publish is still `528K` cycles, `1.404M` instructions, `346K` L1D accesses, and `98.9K` backend stalls.
+- Decision: row-label micro-optimizations cannot close the goal alone. Within publish, prior V468/V472 attribution leaves selection/control, run expansion, and parallel output state as the substantial unexplained work; after publish, join/workspace/relabel geometry remains about `37%` of cycles. V480 should test cache-line isolation of top/bottom publisher-owned state before another arithmetic rewrite.
+
+## V478 rejected - first-touch bounds preparation for geometry
+
+- Status: rejected and reverted to V477.
+- Broadened the existing zeroed-bounds preparation contract to the exact specialized, unchecked, deferred-extrema geometry route. Coordinate vectors retained their required lengths without refilling existing slots; every pixel slot was still reset to zero, and V477's first-touch relabel overwrote all four coordinates for active roots. This avoided the stale-root failure mode of the old lazy-bounds experiment.
+- Production check passed and all CM5 trials retained `1366` detections with identical ROI counts. Candidate artifact: `metrics/cm5-fastedge-runs-v478-first-touch-bounds3/20260710T160921Z_b465c807b1dd_da43477896cb_7d2abec6d78c/`. Immediate exact-V477 reverse: `metrics/cm5-fastedge-runs-v478-v477-reverse3/20260710T161007Z_b465c807b1dd_18a2de3f01a9_6d86e0d8c6fa/`.
+- Candidate versus reverse-control p95 means: detector `1.785` versus `1.736 ms`, emit `0.975` versus `0.947`, publish `0.645` versus `0.605`, and relabel `0.1744` versus `0.1719`. Relabel average/median also regressed `0.0921/0.0916 -> 0.0931/0.0942`.
+- Decision: reject. Avoiding coordinate prefill does not reduce the measured relabel path and worsens the immediate end-to-end comparison. V477 source and machine sections are restored (`.text` `77c708a5...`, `.rodata` `893e4877...`).
+
+## V477 accepted - row-major Y bounds from hull-span transitions
+
+- Status: accepted as the new baseline. The exact unchecked/compressed-label/hull-span production relabel loop now exploits its row-major run contract instead of read-modify-writing both Y bounds for every run.
+- `y0[root]` is initialized on first root touch and never minimized again because the first encountered run is the lowest row. `y1[root]` advances only when a new root-row hull span is appended. Defensive invalid runs retain the old `y1.max(...)` behavior, and a debug-only monotonic-row assertion documents the release invariant. X bounds, pixels, labels, parent roots, hull chains, and public outputs are unchanged.
+- Production `cargo check -p eidos-aruco --features rayon` passed. The broad contour test target remains blocked before execution by three pre-existing `ComponentBoundaryRootSelectConfig` test initializers missing `min_side` at `component_boundary_roots.rs:6222`, `6322`, and `8501`.
+- Initial candidate: `metrics/cm5-fastedge-runs-v477-row-major-y3/20260710T160305Z_b465c807b1dd_18a2de3f01a9_2ae4be1cabcf/`; exact V465 reverse control: `metrics/cm5-fastedge-runs-v477-reverse-control3/20260710T160424Z_b465c807b1dd_408965a95322_3f7e6ce9758a/`. Candidate versus control relabel average/median/p95 improved `0.0958/0.0965/0.1783 -> 0.0915/0.0920/0.1705 ms`; all runs retained `1366` detections and identical ROI counts.
+- Seven-run bake: `metrics/cm5-fastedge-runs-v477-row-major-y7/20260710T160554Z_b465c807b1dd_18a2de3f01a9_2ae4be1cabcf/`. Versus the recent exact V465 seven-run control, relabel average/median/p95 improved `0.0955/0.0973/0.1756 -> 0.0925/0.0935/0.1730 ms`, detector p95 improved `1.920 -> 1.863`, and every trial retained `1366`.
+- Balanced exact-binary C-A-A-C completion artifacts: candidate B `metrics/cm5-fastedge-runs-v477-abba-candidate-b/20260710T160627Z_b465c807b1dd_18a2de3f01a9_2ae4be1cabcf/` and control B `metrics/cm5-fastedge-runs-v477-abba-control-b/20260710T160647Z_b465c807b1dd_18a2de3f01a9_3f7e6ce9758a/`, combined with the initial/reverse blocks above.
+- Across the balanced six trials per side, detector p95 tied (`1.8410` candidate versus `1.8412 ms` control) while detector average/median improved `1.1232/1.0511 -> 1.1036/1.0257`. The targeted relabel average/median/p95 improved coherently `0.0955/0.0977/0.1762 -> 0.0919/0.0926/0.1713`; emit average/median improved `0.5826/0.5315 -> 0.5654/0.4852` with p95 tied.
+- Decision: accept. This deletes real executed memory traffic, improves the targeted stage in every comparison, improves ordinary detector latency, preserves the p95 tail, and adds no runtime gate or alternate path. V477 `.text` SHA-256 is `77c708a5b54066a0ebf0ec2e8021a3f800d55b2f1b5c95efa6faf72ab4b38e94`; `.rodata` remains `893e4877...`.
+
+## V476 rejected - ordinary row-label metric increments
+
+- Status: rejected and reverted. Replaced the six `saturating_add(1)` operation-counter updates in the exact raw-gap0 production label kernel with ordinary `+= 1`, preserving the complete report contract. Frame/run bounds make overflow unreachable for valid detector inputs.
+- Focused specialized-versus-generic label, parent, and report equivalence passed. Three-run CM5 artifact: `metrics/cm5-fastedge-runs-v476-plain-counts3/20260710T155754Z_b465c807b1dd_b170b67940a4_590d8ebbbae3/`; all trials retained `1366` detections and identical ROI counts.
+- P95 means were detector `1.929 ms`, emit `1.015`, and publish `0.651`. This did not beat the immediately surrounding V465/V475 measurements and offered no stable end-to-end reduction.
+- Decision: reject. Saturating counter arithmetic is not the limiting row-label cost; V465's exact counter behavior is restored.
+
+## V475 rejected - delete raw row-label operation metrics
+
+- Status: rejected after balanced exact-binary replay; code and focused-test contract were restored to V465.
+- Deleted six operation-counter writes directly from `label_component_run_entries_reuse_raw_gap0_in_place`, the exact production specialization. Unlike V463, this added no env lookup, route branch, or duplicate monomorph. Labels, parent unions, same-row metrics, detections, and ROI shape remained exact; the opt-in scan/overlap/union/find/new-label diagnostics became zero on this speed path.
+- Initial three-run candidate: `metrics/cm5-fastedge-runs-v475-uncounted-baked3/20260710T155131Z_b465c807b1dd_3525077384ae_a732c330138f/`; reverse control: `metrics/cm5-fastedge-runs-v475-reverse-control3/20260710T155301Z_b465c807b1dd_408965a95322_3f7e6ce9758a/`. Seven-run candidate: `metrics/cm5-fastedge-runs-v475-uncounted-baked7/20260710T155421Z_b465c807b1dd_3525077384ae_a732c330138f/`; exact V465 control: `metrics/cm5-fastedge-runs-v475-v465-control7/20260710T155611Z_b465c807b1dd_408965a95322_3f7e6ce9758a/`.
+- The seven-run candidate appeared positive: detector p95 `1.832` versus control `1.920 ms`, average `1.107` versus `1.126`, and emit p95 `1.040` versus `1.101`; detector median was flat and emit median slightly regressed.
+- Exact-binary ABBA artifacts: control A `metrics/cm5-fastedge-runs-v475-abba-control-a/20260710T155836Z_b465c807b1dd_408965a95322_3f7e6ce9758a/`, candidate A `metrics/cm5-fastedge-runs-v475-abba-candidate-a/20260710T155851Z_b465c807b1dd_408965a95322_a732c330138f/`, candidate B `metrics/cm5-fastedge-runs-v475-abba-candidate-b/20260710T155903Z_b465c807b1dd_408965a95322_a732c330138f/`, and control B `metrics/cm5-fastedge-runs-v475-abba-control-b/20260710T155920Z_b465c807b1dd_408965a95322_3f7e6ce9758a/`.
+- Across the balanced six trials per side, candidate average/median improved (`1.089/0.970` versus `1.114/1.016 ms`) but the goal metric regressed: detector p95 `1.886` versus `1.850`, emit p95 `1.103` versus `1.024`, and publish p95 `0.698` versus `0.652`.
+- Decision: reject. The average saving is real-looking, but it does not improve the required p95 and removes useful opt-in instrumentation. V465 remains the baseline.
+
+## V474 rejected - remove no-stats row-label bookkeeping
+
+- Status: rejected and reverted to exact V465 source/machine-code shape.
+- V473's safety trap exposed that `label_component_run_entries_reuse_in_place` fetched `y`, fetched `x0/x1` a second time, and computed run pixels for every run even when its optional bounds/statistics sink was absent. V474 reused the existing `x0/x1` loads and moved `y`/pixel work into the two statistics-only branches.
+- Every CM5 run retained `1366` detections and identical ROI counts. Exact V465 control: `metrics/cm5-fastedge-runs-v474-control3-exact/20260710T154256Z_b465c807b1dd_408965a95322_3f7e6ce9758a/`. Candidate: `metrics/cm5-fastedge-runs-v474-dead-work3/20260710T154425Z_b465c807b1dd_98ae8a804bf5_4ec4bc2d1973/`. Reverse control: `metrics/cm5-fastedge-runs-v474-reverse-control3/20260710T154558Z_b465c807b1dd_408965a95322_3f7e6ce9758a/`. Exact candidate machine-section replay: `metrics/cm5-fastedge-runs-v474-dead-work3-replay/20260710T154624Z_b465c807b1dd_408965a95322_574ee1bf55a6/`.
+- First adjacent control/candidate p95 means: detector `1.772 -> 1.848 ms`, internal `1.753 -> 1.827`, emit `0.962 -> 1.053`, and publish `0.645 -> 0.665`. The device then drifted slower, but the second adjacent reverse-control/candidate replay still worsened detector `2.023 -> 2.138` and internal `1.972 -> 2.105`; emit was noisy in the opposite direction (`1.144 -> 1.098`) and did not reproduce the first comparison.
+- Machine-section proof: both controls use exact V465 `.text`/`.rodata` hashes (`085ab5ad...` / `893e4877...`); both candidate runs use `.text` `8efeb581...` and the same `.rodata` `893e4877...`.
+- Follow-up call-chain audit confirmed the accepted production route dispatches `apply_ranges_reuse_raw_gap0`, not the generic helper changed by V474. The compact V473 prototype had fallen through the generic helper because its temporary record type could not use the production specialization. V474 therefore removed no executed production work; it only perturbed surrounding monomorph/code layout.
+- Decision: reject. Do not retain dead-code cleanup in a neighboring route as if it optimized the measured detector. V465 remains the accepted detector baseline; the next experiment must operate inside `label_component_run_entries_reuse_raw_gap0_in_place` or the exact downstream geometry route.
+
+## V473 rejected - private 8-byte row-indexed run records
+
+- Status: rejected and fully removed. The experiment preserved detector output but made the measured path slower.
+- Replaced the 10-byte public `(label, y, x0, x1)` record during two-range publish/join with a private 8-byte `(label, x0, x1)` record. Row offsets supplied `y`; compact records were materialized back into the public format before the unchanged geometry stages.
+- The first safety-trap scouts proved that the no-bounds labeling path still read `y` and computed run pixels even though no statistics sink consumed either value: `metrics/cm5-fastedge-runs-v473-compact8-scout/20260710T153056Z_b465c807b1dd_45f186ef1bae_23eaf956f468/` and caller-attributed `metrics/cm5-fastedge-runs-v473-compact8-caller/20260710T153309Z_b465c807b1dd_3d88d9a1d401_e807721b8292/`.
+- Valid three-run CM5 A/B artifact: `metrics/cm5-fastedge-runs-v473-compact8/20260710T153523Z_b465c807b1dd_75569695c69f_14f4d8b3b65c/`. Every control and candidate trial retained `1366` detections and identical ROI counts.
+- Control versus compact three-run p95 means: detector `1.789 -> 1.881 ms`, internal `1.773 -> 1.843`, `emit_trace_cc_runs` `0.989 -> 1.026`, publish `0.619 -> 0.648`, join `0.0260 -> 0.0266`, and relabel `0.1743 -> 0.1728`.
+- Decision: reject. Reduced record width did not offset the conversion pass and altered monomorph/code layout unfavorably. All compact-record detector, scratch, and generic API plumbing was removed. The independently exposed dead `y`/pixel bookkeeping is isolated as V474 rather than bundled with this failed representation change.
+
+## V472 diagnostic - packed plan-construction PMU attribution
+
+- Status: diagnostic complete; the normal detector route is unchanged. The reusable planner probe exists only under `threshold-substage-timing` and writes into separate diagnostic scratch. A normal Cortex-A76 build still exactly matches V465 `.text` and `.rodata` hashes (`085ab5ad...` / `893e4877...`).
+- Added `FASTEDGE_DIRECT_PACKED_PLAN_PROBE_ITERS=N`, which repeats the exact packed-plan constructor for every production-planned band over the real active-cell slice and first source row. The ordinary plan, replay, labeling, geometry, and final detector output still run once and provide the real result.
+- CM5 PMU artifacts: baseline `metrics/cm5-pmu-runs-v472-plan0/20260710T151702Z_b465c807b1dd/` and planner x64 `metrics/cm5-pmu-runs-v472-plan64/20260710T151805Z_b465c807b1dd/`. Both retained all `1366` detections.
+- Baseline-subtracted work per average frame for one complete plan build was about `13.2K` cycles, `50.1K` retired instructions, `9.4K` predicted branches, `20.8K` L1D accesses, and `2.0K` backend-stall cycles. Counter noise made several tiny miss deltas slightly negative, consistent with a cache-resident planner.
+- Relative to V468's full-emitter replay, plan construction is only about `0.94%` of cycles, `1.42%` of instructions, `1.26%` of predicted branches, `2.30%` of L1D accesses, and `0.86%` of backend stalls.
+- Decision: planner arithmetic and packed-record construction are exhausted as primary targets. With extraction near `10%`, complete packed replay near `24%`, and planning below `1%`, the dominant target is row labeling plus root/bounds/hull geometry and the run-record traffic they require.
+
+## V471 rejected - retain filtered runs in word-level CCL
+
+- Status: rejected ceiling experiment; the retained-run API, packed-row conversion API, harness modes, and all production-library changes were removed.
+- Starting from V470's word-level CCL, retained every labeled compact run during the scan, resolved its final root, and compacted the vector to roots meeting the exact `432`-pixel threshold. This measures the minimum storage/root-filter work needed before downstream hull/extrema geometry; it deliberately does not claim detector equivalence because the experimental CCL still lacks production gap-1 topology and geometry.
+- Same-binary all-78 artifact: `metrics/cm5-v1-runs-v471-word-cc-retain/20260710T150723Z_b465c807b1dd_0875880c35e6_6c99e4853e09/`; `2340` measured samples per case.
+- Plain word CCL versus retained-run word CCL: CCL p95 `0.282 -> 0.442 ms`, frontend p95 `1.176 -> 1.339`, and image-in/data-out p95 `1.188 -> 1.350`. Retention kept between `926` and `11,830` runs per frame from `1,720` to `16,568` input runs.
+- Decision: reject. Retaining and root-filtering consumes about `160 us` p95 before any hull/extrema work, making the route already slower than the existing fused harness's `1.226 ms` p95. A bitset first pass followed by run reconstruction is not a credible route to the detector target.
+
+## V470 diagnostic - word-level bitmask CCL ceiling
+
+- Status: diagnostic only; no detector path changed and the temporary benchmark/library plumbing was removed after V471.
+- Added an isolated harness mode that emits the existing exact LSB-first bit mask, converts rows into the library's `u64` word layout, then runs the existing online word-level CCL with a `432`-pixel component filter. The timings separately measure mask emission, byte-to-word conversion, and CCL. It is a compute ceiling rather than a detector candidate because it does not retain runs/hull geometry and uses exact four-connectivity rather than production gap-1 merging.
+- All-78 CM5 artifact: `metrics/cm5-v1-runs-v470-word-cc-ceiling/20260710T150357Z_b465c807b1dd_a5dcb5953571_b0ac9a95c89a/`; `2340` measured samples per case in one binary.
+- Word-layout conversion p95 was `0.119 ms`; word CCL/filter p95 was `0.275`; full experimental frontend p95 was `1.171`. The same binary's existing fused no-bitpack frontend measured `1.226 ms` p95. The raw ceiling was therefore only about `55 us` ahead before restoring any retained runs, gap-1 semantics, or geometry.
+- Decision: do not wire this path into the detector. V471 measured the unavoidable next storage/root-filter step and erased the ceiling. The useful result is that serial word CCL itself is cheap, but data needed by downstream geometry, not CCL statistics alone, determines viability.
+
+## V469 rejected - packed replay without pixel-count plumbing
+
+- Status: rejected after a seven-run candidate/control comparison; the candidate code was removed and V465 remains the production baseline.
+- Production already sets `FASTEDGE_DIRECT_SKIP_RUN_MASK_PIXEL_COUNTS=1`. V469 specialized the packed replay route structurally around that invariant: count-enabled callers fell back to the original route, while the production specialization omitted the zero pixel-report updates and passed a compile-time skip value through the grouped, Single16, and Single8 expanders.
+- Focused packed/unpacked replay equivalence passed and every CM5 trial retained `1366` detections with identical ROI shape.
+- Candidate artifacts: scout `metrics/cm5-fastedge-runs-v469-packed-no-count/20260710T144645Z_b465c807b1dd_7bc425ae052a_d5b87f2b928b/` and seven-run bake `metrics/cm5-fastedge-runs-v469-packed-no-count-baked/20260710T144826Z_b465c807b1dd_7bc425ae052a_d5b87f2b928b/`. Immediate restored-control artifact: `metrics/cm5-fastedge-runs-v469-v465-control7/20260710T145031Z_b465c807b1dd_6af95ed0db4b_d28b5b797518/`.
+- Candidate versus control seven-run means: detector p95 `1.843` versus `1.790 ms`, detector median `1.038` versus `0.989`, emit p95 `1.015` versus `1.009`, emit median `0.517` versus `0.505`, and publish p95 `0.657` versus `0.647`.
+- Decision: reject. Removing zero-valued report plumbing does not reduce the real packed-replay work and worsens total code shape. Restoration proof is exact V465 machine content: normal-build `.text` SHA-256 `085ab5ad6513a076dd8ce19b0920a680679a1a23261aed74766b39f2089f4ea2` and `.rodata` SHA-256 `893e48771edac35d19df8e1f426795bfba0a545c406bc8db768b0a1f6f59e9f2` both match archived V465.
+
+## V468 diagnostic - packed threshold-extraction PMU attribution
+
+- Status: diagnostic complete; no normal detector behavior or machine code changed. The probes compile only with `threshold-substage-timing`. Normal-build `.text` SHA-256 `085ab5ad6513a076dd8ce19b0920a680679a1a23261aed74766b39f2089f4ea2` and `.rodata` SHA-256 `893e48771edac35d19df8e1f426795bfba0a545c406bc8db768b0a1f6f59e9f2` exactly match archived V465; the full ELF hash can differ because feature plumbing/rebuilds change build metadata.
+- Added feature plumbing through the facade/examples and two diagnostic-only probes. `FASTEDGE_DIRECT_PACKED_MASK_PROBE_ITERS=N` traverses the actual packed plans over their real source rows, performs the same tag-specific threshold-mask reads, and black-boxes a checksum. `FASTEDGE_DIRECT_PACKED_REPLAY_PROBE_ITERS=N` additionally expands those masks into disposable run vectors without labeling. The normal emitter still runs once and supplies exact downstream data; no masks or per-image work are precomputed.
+- Contract artifact: `metrics/cm5-fastedge-runs-v468-mask-probe-contract/20260710T144053Z_b465c807b1dd_6af95ed0db4b_25623b04adef/`. Probe `0` and probe `16` both retained `1366` detections and identical ROI shape; sixteen extraction-only passes raised average wall time by about `0.511 ms`, proving engagement.
+- First CM5 PMU artifacts: baseline `metrics/cm5-pmu-runs-v468-probe0/20260710T144154Z_b465c807b1dd/`, extraction-only x64 `metrics/cm5-pmu-runs-v468-probe64/20260710T144301Z_b465c807b1dd/`, and full-emitter x64 `metrics/cm5-pmu-runs-v468-full-replay64/20260710T144312Z_b465c807b1dd/`.
+- Same-binary decomposition artifacts: baseline `metrics/cm5-pmu-runs-v468b-probe0/20260710T145454Z_b465c807b1dd/`, extraction-only x64 `metrics/cm5-pmu-runs-v468b-mask64/20260710T145608Z_b465c807b1dd/`, packed replay x64 `metrics/cm5-pmu-runs-v468b-replay64/20260710T145618Z_b465c807b1dd/`, and full emitter x64 `metrics/cm5-pmu-runs-v468b-full64/20260710T145631Z_b465c807b1dd/`. Every run retained `1366`.
+- Baseline-subtracted average work per frame was `145K` cycles / `535K` instructions for extraction, `346K` / `1.145M` for extraction plus run expansion, and `1.425M` / `3.582M` for the full emitter. Packed replay therefore accounts for only `24.3%` of full-emitter cycles and `32.0%` of instructions; extraction alone accounts for `10.2%` of cycles.
+- The work outside packed replay is about `1.080M` cycles, `2.436M` instructions, `530K` predicted branches, `11.7K` branch misses, `680K` L1D accesses, and `218K` backend-stall cycles per average frame. It owns roughly `75.7%` of cycles and `93.2%` of backend stalls.
+- Decision: move the optimization target beyond threshold extraction and run expansion into active selection/planning, row labeling, two-range join, relabel/geometry, and finalization. Preserve the feature-gated probes as reproducible diagnostics; another NEON mask reader or run-expansion microkernel cannot close the goal on its own.
+
+## V467 rejected - trust selector coordinates in the planner
+
+- Status: rejected after the seven-run bake; direct coordinate loads and debug assertions were removed. V465 remains the baseline.
+- Both active-cell selectors construct `x0` from a valid cell index and clamp `x1` to frame width; grouping does not alter coordinates. V467 used that private-path invariant to remove four repeated `.min(width)` operations from current/next-cell planning while retaining debug assertions.
+- Focused packed/unpacked replay equivalence passed. Initial artifact: `metrics/cm5-fastedge-runs-v467-trusted-plan-coords/20260710T142745Z_b465c807b1dd_5e4dc52dcaf3_56779d93d7c8/`; the first three detector p95s averaged `1.795 ms` and retained `1366`.
+- Seven-run bake: `metrics/cm5-fastedge-runs-v467-trusted-plan-coords-baked/20260710T142807Z_b465c807b1dd_5e4dc52dcaf3_56779d93d7c8/`; every trial retained `1366` and identical ROI shape.
+- V467 versus V465 seven-run means: emit p95 `1.051653` versus `1.051633 ms` (no change), publish p95 `0.694` versus `0.657`, detector p95 `1.894` versus `1.859`, and detector average `1.095` versus `1.098`.
+- Decision: reject. The coordinate clamps are not a measurable planner bottleneck; their removal merely perturbs code layout and worsens tails. Do not revisit coordinate arithmetic without instruction-level evidence that it has become material.
+- Restoration proof: `metrics/cm5-fastedge-runs-v467-v465-restored/20260710T142956Z_b465c807b1dd_f4569fc43b96_789fffa64ab1/`; rebuilt SHA-256 exactly matches accepted V465 (`789fffa64ab1...`), retained `1366`, and preserved the ROI shape.
+
+## V466 rejected - guard zero packed pixel-report updates
+
+- Status: rejected after the initial CM5 scout; all four guards were removed and V465 remains the baseline.
+- Production sets `FASTEDGE_DIRECT_SKIP_RUN_MASK_PIXEL_COUNTS=1`, so packed grouped, Single16, and Single8 run expanders return zero pixels. V466 guarded each corresponding `report.pixel_count += pushed_pixels` update with the existing skip flag, attempting to avoid a load/store of zero while preserving count-enabled behavior and exact runs.
+- Focused packed/unpacked replay equivalence passed. CM5 artifact: `metrics/cm5-fastedge-runs-v466-skip-zero-pixel-report/20260710T142246Z_b465c807b1dd_0019776aabae_deead22feda8/`; all three trials retained `1366` and identical ROI shape.
+- Detector p95s were `1.858`, `1.971`, and `1.941 ms`, averaging `1.924`, versus V465's seven-run `1.859 ms`. The candidate did not produce an emit-tail improvement sufficient to justify a reverse run.
+- Decision: reject. A repeated hot-loop branch is more expensive than the zero-valued saturating report update on this A76 path. Future report removal must be compile-time/structural and must not add per-operation control flow.
+- Restoration proof: `metrics/cm5-fastedge-runs-v466-v465-restored/20260710T142418Z_b465c807b1dd_f4569fc43b96_789fffa64ab1/`; rebuilt SHA-256 exactly matches accepted V465 (`789fffa64ab1...`), retained `1366`, and preserved the ROI shape.
+
+## V465 accepted - remove unconsumed planner cell counts
+
+- Status: accepted as the new baseline. The packed/default detector planner no longer accumulates `full_cell_count` and `partial_cell_count`; no gate or alternate route remains.
+- Source audit showed those three saturating counter updates executed for every planned full, grouped, and single operation, but the fused caller only consumes planner pixels, runs, optional profile detail, and timing. Detector-level full/partial counts already come from active-cell selection, so the planner values were never read or aggregated.
+- The planner's now-unused `row_count` parameter was removed with the writes. Plan construction, profile counters, threshold reads, row replay, run labeling, and every downstream stage remain unchanged.
+- Initial three-run artifact: `metrics/cm5-fastedge-runs-v465-dead-plan-counts/20260710T141411Z_b465c807b1dd_f4569fc43b96_789fffa64ab1/`. Immediate exact-V457 reverse control: `metrics/cm5-fastedge-runs-v465-v457-reverse-control/20260710T141530Z_b465c807b1dd_c62a60767f77_46110a257e3b/`.
+- Seven-run candidate bake: `metrics/cm5-fastedge-runs-v465-dead-plan-counts-baked/20260710T141723Z_b465c807b1dd_f4569fc43b96_789fffa64ab1/`. Seven-run exact-V457 control: `metrics/cm5-fastedge-runs-v465-v457-control7/20260710T141855Z_b465c807b1dd_c62a60767f77_46110a257e3b/`. Every trial retained `1366` detections and identical ROI shape.
+- Candidate versus control seven-run means: detector p95 `1.859` versus `1.882 ms`, detector average `1.098` versus `1.120`, detector median `0.996` versus `1.030`, emit p95 `1.052` versus `1.054`, emit median `0.488` versus `0.517`, publish p95 `0.657` versus `0.679`, and publish median `0.263` versus `0.294`.
+- Decision: accept. The tail win is modest, but deleting genuinely unconsumed writes improves both average and median substantially without adding a route, representation, branch, or semantic risk. V465 binary SHA-256 is `789fffa64ab1...`.
+
+## V464 rejected - vertically staged Single16 masks
+
+- Status: rejected after baked-default proof; the side buffer, operation-major NEON extractor, packed-payload rewrite, replay branch, gate, and expanded test were removed. V457 remains the baseline.
+- For each planned band, V464 traversed all packed `Single16` operations once, loaded their 16 source pixels across up to eight rows, produced eight masks, and rewrote each operation payload to index a compact `[u16; 8]` side buffer. Row replay then consumed the staged mask instead of reloading pixels and resolving movemask selection per row.
+- The existing eight-row all-operation replay test proved exact runs and profile counters for staged and direct packed paths. The focused release test and Cortex-A76 cross check passed.
+- Initial artifact: `metrics/cm5-fastedge-runs-v464-vertical-single16/20260710T140022Z_b465c807b1dd_ef3b19ef9a72_f750f916c3c4/`; reverse artifact: `metrics/cm5-fastedge-runs-v464-vertical-single16-reverse/20260710T140100Z_b465c807b1dd_ef3b19ef9a72_f750f916c3c4/`; balanced ABBA artifact: `metrics/cm5-fastedge-runs-v464-vertical-single16-abba/20260710T140151Z_b465c807b1dd_ef3b19ef9a72_f750f916c3c4/`. Every case retained `1366` and identical ROI shape, but the balanced run exposed a median regression hidden by control-side tails.
+- Baked artifact: `metrics/cm5-fastedge-runs-v464-vertical-single16-baked/20260710T140326Z_b465c807b1dd_8f5f7c2d7728_f3492eaef95e/`. Default-on versus explicit-off p95 means regressed: detector `1.890` versus `1.784 ms`, emit `1.091` versus `0.965`, publish `0.746` versus `0.626`, and internal total `1.857` versus `1.770`. Median detector likewise worsened `1.042` versus `0.987`, and median emit `0.527` versus `0.477`.
+- Decision: reject. Hoisting threshold reads out of row replay does not repay staging 16 bytes per `Single16`, rewriting plan payloads, and adding a second operation traversal. Any future batching must emit directly into the final row/run representation or remove a traversal rather than creating a side representation.
+- Restoration proof: `metrics/cm5-fastedge-runs-v464-v457-restored/20260710T141025Z_b465c807b1dd_c62a60767f77_46110a257e3b/`; rebuilt SHA-256 exactly matches accepted V457 (`46110a257e3b...`), retained `1366`, preserved the ROI shape, and measured `1.751 ms` p95 in this repeat.
+
+## V463 rejected - counter-free specialized raw label kernel
+
+- Status: rejected after the initial CM5 scout; the const specialization, private uncounted entry, caller gate, and expanded test were removed. V457 remains the baseline.
+- The accepted V445 raw-gap0 label kernel updates six diagnostic operation counters during previous-run scans, overlaps, unions, finds, and new labels. V463 added counted/uncounted compile-time forms and selected uncounted once per frame only when `FASTEDGE_DIRECT_LABEL_OP_COUNTERS=0`; diagnostic mode retained the original counted contract.
+- Focused equivalence proved exact run labels, parent unions, row counts, and identical-row state, with only the unconsumed operation counters zeroed. The A76 release check passed.
+- CM5 artifact: `metrics/cm5-fastedge-runs-v463-uncounted-raw-label/20260710T135258Z_b465c807b1dd_791604e02273_e7f01c0cd93e/`. All six cases retained `1366` and identical ROI shape.
+- Candidate versus control p95 means regressed: emit `1.046` versus `0.976 ms`, publish `0.641` versus `0.629`, internal total `1.845` versus `1.756`, and detector `1.877` versus `1.771`. Emit median also worsened `0.493 -> 0.531`.
+- Decision: reject without a reverse run. The extra monomorph and route branch damage the already-large fused function more than the discarded saturating updates cost. Preserve the existing counted kernel and default-off report aggregation.
+- Restoration proof: `metrics/cm5-fastedge-runs-v463-v457-restored/20260710T135604Z_b465c807b1dd_c62a60767f77_46110a257e3b/`; rebuilt SHA-256 exactly matches accepted V457 (`46110a257e3b...`), retained `1366`, and preserved the ROI shape.
+
+## V462 rejected - hoist Single16 movemask selector
+
+- Status: rejected; the direct reader, band-level gate, replay argument, and expanded equivalence test were removed. V457 remains the baseline.
+- A76 disassembly of exact V457 showed every packed `Single16` read reloading the initialized `FASTEDGE_DIRECT_MOVEMASK_ADDV` `OnceLock` before selecting the already-accepted addv reduction. V462 evaluated that boolean once per planned band and routed only tag-3 `Single16` masks through a direct addv reader; grouped and fallback paths remained unchanged.
+- The existing eight-row packed replay equivalence test was expanded to prove the hoisted and original paths both matched the unpacked reference across all six operation kinds, pending merges, exact runs, and profile counters. Local focused test and A76 release check passed.
+- Initial artifact: `metrics/cm5-fastedge-runs-v462-hoist-movemask-addv/20260710T134442Z_b465c807b1dd_52c3b1270e0a_818f13f897e9/`. Reverse seven-repeat artifact: `metrics/cm5-fastedge-runs-v462-hoist-movemask-addv-reverse/20260710T134517Z_b465c807b1dd_52c3b1270e0a_818f13f897e9/`. All twenty cases retained `1366` detections and identical ROI shape.
+- Combined ten-sample candidate versus control p95 means: emit `1.009` versus `1.018 ms`, publish `0.646` versus `0.633`, internal total `1.777` versus `1.759`, and detector `1.816` versus `1.788`. Emit medians also worsened `0.472 -> 0.481 ms`.
+- Decision: reject. Removing about `8,139` average selector loads/branches saves only about `9 us` at emit p95, while the larger inline branch/direct-reader shape increases enclosing publish pressure and loses end to end. Do not revisit movemask selector hoisting without a materially smaller code shape.
+- Restoration proof: `metrics/cm5-fastedge-runs-v462-v457-restored/20260710T134839Z_b465c807b1dd_c62a60767f77_46110a257e3b/`; rebuilt SHA-256 exactly matches accepted V457 (`46110a257e3b...`), retained `1366`, and preserved the ROI shape.
+
+## V461 rejected - uniform-mask uaddlv classifier
+
+- Status: rejected after baked-default verification; the classifier, gate, and temporary default were removed. V457 remains the baseline.
+- Reused each already-computed 16-byte NEON compare vector with one widening `uaddlv` reduction. All-zero and all-full vectors returned immediately; mixed vectors fell through to the accepted exact positional movemask. This targeted the measured roughly `41%` zero/full share without a second source-pixel scan.
+- Initial artifact: `metrics/cm5-fastedge-runs-v461-movemask-uniform/20260710T133558Z_b465c807b1dd_ff4ee8c0aa4f_7b048afa15fd/`; reverse artifact: `metrics/cm5-fastedge-runs-v461-movemask-uniform-reverse/20260710T133627Z_b465c807b1dd_ff4ee8c0aa4f_7b048afa15fd/`; balanced ABBA artifact: `metrics/cm5-fastedge-runs-v461-movemask-uniform-abba/20260710T133746Z_b465c807b1dd_ff4ee8c0aa4f_7b048afa15fd/`. Every case retained `1366` and identical ROI shape. Across the initial and reverse ten samples per side, detector p95 tied at `1.809 ms`, while candidate emit improved `1.026 -> 1.011`.
+- Balanced ABBA appeared stronger: candidate versus control emit p95 `1.021` versus `1.082 ms` and detector `1.826` versus `1.882`, motivating a fresh bake.
+- Baked artifact: `metrics/cm5-fastedge-runs-v461-movemask-uniform-baked/20260710T133912Z_b465c807b1dd_6b9c203f45dd_85608b499d3e/`. Fresh default-on versus explicit-off p95 means regressed: emit `1.085` versus `1.012 ms`, publish `0.721` versus `0.656`, and detector `1.934` versus `1.830`.
+- Decision: reject. Uniform early exits are mathematically exact, but the extra reduction and branches do not survive fresh code layout on the mixed-mask-dominant dataset.
+- Restoration proof: `metrics/cm5-fastedge-runs-v461-v457-restored/20260710T134144Z_b465c807b1dd_c62a60767f77_46110a257e3b/`; rebuilt SHA-256 exactly matches accepted V457 (`46110a257e3b...`), retained `1366`, and preserved the ROI shape.
+
+## V460 rejected - pre-count root pixels before hull geometry
+
+- Status: rejected; all candidate code, gate, config fields, and focused test were removed. V457 remains the baseline.
+- Used the V459 separator directly: after labels were compressed, a dense pass accumulated pixels by final root, then the specialized bounds/hull pass skipped every run whose root had fewer than the production `432`-pixel threshold.
+- Correctness work included explicit pixel-table reset for lazy workspaces and a focused survivor/rejection test covering exact bounds, pixels, hull spans, skipped runs, and rewritten labels. The production crates compiled; the broader contour test target remains blocked by three pre-existing `ComponentBoundaryRootSelectConfig` test initializers missing `min_side`.
+- Initial control-first artifact: `metrics/cm5-fastedge-runs-v460-geom-pixel-prefilter/20260710T132337Z_b465c807b1dd_43b6088680b4_a969b32fe23c/`. Reverse seven-repeat artifact: `metrics/cm5-fastedge-runs-v460-geom-pixel-prefilter-reverse/20260710T132420Z_b465c807b1dd_43b6088680b4_a969b32fe23c/`. All twenty cases retained `1366` detections and identical ROI shape.
+- Combined ten-sample candidate versus control p95 means: detector `1.853` versus `1.789 ms`, internal total `1.810` versus `1.767`, emit `1.045` versus `1.030`, publish `0.660` versus `0.619`, and relabel `0.1864` versus `0.1862`. Relabel median improved only `0.1022 -> 0.0974 ms`.
+- Decision: reject. Rescanning every run to avoid geometry for about `15%` of runs trades extra memory traffic for only about `5 us` of median relabel work and materially worsens tails. Root-size rejection is worth revisiting only if exact final-root pixels arrive as a byproduct of existing CC/union work; a standalone census is exhausted.
+- Restoration proof: `metrics/cm5-fastedge-runs-v460-v457-restored/20260710T132915Z_b465c807b1dd_c62a60767f77_46110a257e3b/`; rebuilt SHA-256 exactly matches accepted V457 (`46110a257e3b...`), retained `1366`, preserved the ROI shape, and measured `1.773 ms` p95 in this repeat.
+
+## V459 diagnostic - V457 component survivor map
+
+- Status: diagnostic only; no detector default changed.
+- Exact V457 binary with component and cell feature export: `metrics/cm5-fastedge-runs-v459-v457-feature-map/20260710T131419Z_b465c807b1dd_c62a60767f77_46110a257e3b/`; retained `1366` detections.
+- Across all images, `2,153` of `16,472` component roots reached ROI work and `14,319` did not. On this dataset pixel count perfectly separated them: touched minimum `440`, untouched maximum `428`; touched minimum run count was `9`, and touched minimum bounding-box area was `456`.
+- The suite contained `348,714` runs in surviving roots versus `63,582` runs and `286,589` pixels in rejected roots. This established that early size rejection is semantically clean, while V460 measured whether a separate counting pass is computationally worthwhile.
+
+## V458 rejected - gap-2-normalized byte LUT
+
+- Status: rejected; candidate LUT, helpers, gate, and exhaustive test removed. V457 remains the baseline.
+- Added a 256-entry byte LUT whose spans were pre-normalized under the exact production `merge_gap=2` contract. Mixed Single16 masks therefore skipped raw descriptors that the pending state machine would immediately merge, while cross-byte and cross-operation merging stayed unchanged.
+- Exhaustively proved exact run and pixel-count equivalence for all `65,536` masks across six incoming pending states before CM5 testing.
+- Initial three-pair artifact: `metrics/cm5-fastedge-runs-v458-gap2-byte-lut/20260710T130824Z_b465c807b1dd_264760e1b59d_978df4846e7a/`. All retained `1366`; candidate emit/publish p95 means were `0.965/0.624 ms` versus control `1.041/0.666`.
+- Seven-repeat reverse artifact: `metrics/cm5-fastedge-runs-v458-gap2-byte-lut-reverse/20260710T130857Z_b465c807b1dd_264760e1b59d_978df4846e7a/`. Combined ten-sample emit was effectively tied: candidate `0.990 ms` versus control `0.994`; total candidate was worse `1.831` versus `1.778`.
+- Balanced ABBA artifact: `metrics/cm5-fastedge-runs-v458-gap2-byte-lut-alternating/20260710T130942Z_b465c807b1dd_264760e1b59d_978df4846e7a/`. Candidate publish improved `0.689 -> 0.673 ms`, but emit worsened `1.054 -> 1.066` and detector p95 worsened `1.877 -> 1.905`.
+- Decision: reject. Deleting immediately merged descriptors helps the inner publish slice slightly, but the extra helper/LUT branch and code footprint cancel it at the enclosing emit stage and worsen total timing.
+- Restoration proof: `metrics/cm5-fastedge-runs-v458-v457-restored/20260710T131329Z_b465c807b1dd_c62a60767f77_46110a257e3b/`; rebuilt SHA-256 exactly matches accepted V457 (`46110a257e3b...`), retained `1366`, and measured `1.801 ms` p95 in this repeat.
+
+## V457 accepted - direct 16-byte packed replay
+
+- Status: accepted and default-on via `FASTEDGE_DIRECT_PACKED_PLAN16=1`; V457 is the new baseline.
+- Replaced only the fused production planned-row replay storage with a self-contained `16`-byte `{ meta: u64, payload: u64 }` record instead of the `24`-byte Rust enum. Full `u32` coordinates and `Grouped.first_bits` remain exact; grouped cell indices use a checked `u16` envelope with automatic fallback to the original plan outside it.
+- Packed replay dispatches directly on a three-bit tag and loads payload only for full spans, markers, or row-zero grouped masks. The original by-reference enum replay remains unchanged as the fallback/control path.
+- Added size/alignment, boundary round-trip, oversized-index rejection, and eight-row replay-equivalence tests covering all six operation kinds, cached row-zero bits, pending merges, exact runs, and profile counters.
+- Initial corrected three-pair artifact: `metrics/cm5-fastedge-runs-v457-packed-direct/20260710T130125Z_b465c807b1dd_4c5f2a94ace2_c788f207c9c1/`. All cases retained `1366`; packed emit/publish p95 means were `0.931/0.588 ms` versus control `0.977/0.600`.
+- Seven-repeat reverse artifact: `metrics/cm5-fastedge-runs-v457-packed-direct-reverse/20260710T130202Z_b465c807b1dd_4c5f2a94ace2_c788f207c9c1/`. Combined first/reverse ten-sample packed versus control means: detector `1.775` versus `1.809 ms`, emit `0.974` versus `1.026`, and publish `0.621` versus `0.650`; all retained `1366` and identical ROI shape.
+- Baked seven-pair artifact: `metrics/cm5-fastedge-runs-v457-packed-direct-baked/20260710T130417Z_b465c807b1dd_c62a60767f77_46110a257e3b/`. Default packed versus explicit off p95 means: detector `1.788` versus `1.844 ms`, emit `1.014` versus `1.044`, and internal total `1.772` versus `1.822`. Median emit improved `0.952` versus `1.041`. One default publish scheduler spike raised its publish mean, but total and emit gains survived the full proof.
+- Decision: accept. This is the first compact-plan design that preserves the dense build-then-replay phase, keeps first-row bits inline, avoids image rereads and side vectors, and produces a repeatable CM5 improvement.
+
+## V456 exploratory - packed replay with invalid control shape
+
+- Status: superseded by corrected V457; do not use V456 timings as acceptance evidence.
+- First implementation used generic `iter().copied()` plus enum reconstruction for both packed and control replay. That changed the accepted V445 control from by-reference matching, so its same-binary A/B did not isolate storage density.
+- Artifacts: `metrics/cm5-fastedge-runs-v456-packed-plan16/20260710T125505Z_b465c807b1dd_ec072b104180_0facbe55e087/` and reverse `metrics/cm5-fastedge-runs-v456-packed-plan16-reverse/20260710T125532Z_b465c807b1dd_ec072b104180_0facbe55e087/`. All cases retained `1366`, but these results are diagnostic only.
+- Lesson: compact storage must have a packed-specific direct decoder while leaving the accepted enum control loop untouched. V457 implements that requirement and strengthens the representation checks.
+
+## V455 rejected - batched mixed-cutoff plan dispatch
+
+- Status: rejected; all candidate code, env gate, and focused test removed.
+- Follow-up to V454: retained one grouped plan operation for adjacent 16-pixel cells with different cutoffs, but restored the existing per-cell NEON read and specialized 16-bit run extractor inside that operation. This isolated plan/match dispatch reduction from V454's expensive generic wide extractor.
+- CM5 artifact: `metrics/cm5-fastedge-runs-v455-batched-cutoff16/20260710T124447Z_b465c807b1dd_91a8bfaeda52_95555437d494/`.
+- All six cases retained `1366` detections and the exact ROI shape. Candidate versus same-binary control p95 means: detector `1.853` versus `1.680 ms`, emit `0.996` versus `0.933`, publish `0.651` versus `0.603`, and relabel `0.181` versus `0.174`.
+- Decision: reject without a reverse run. The nested grouped loop is materially worse than V445's flat specialized per-operation match even when run extraction is unchanged. Together V454/V455 show that mixed-cutoff grouping is not a useful A76 direction.
+- Restoration proof: `metrics/cm5-fastedge-runs-v455-v445-restored/20260710T124726Z_b465c807b1dd_d02e08d53ae6_590a849e3802/`; rebuilt SHA-256 exactly matches accepted V445 (`590a849e3802...`), retained `1366`, and measured `1.829 ms` p95 in this repeat.
+
+## V454 rejected - mixed-cutoff 16-cell wide extraction
+
+- Status: rejected; the wide mixed-cutoff extraction route was replaced by the narrower V455 follow-up.
+- Grouped adjacent 16-pixel partial cells with different cutoffs into one plan operation. Each cell retained its exact NEON threshold comparison, but their masks were combined and passed once through the generic 32-64-bit run extractor.
+- Unit equivalence covered the combined mask against individual 16-bit reads. All CM5 cases retained `1366` detections and the exact ROI shape.
+- Initial three-pair artifact: `metrics/cm5-fastedge-runs-v454-multi-cutoff16/20260710T124014Z_b465c807b1dd_78121df7d378_b457a3358356/`. Candidate versus control p95 means: emit `0.973` versus `1.014 ms`, publish `0.610` versus `0.625`, but total `1.812` versus `1.779`.
+- Seven-repeat reverse artifact: `metrics/cm5-fastedge-runs-v454-multi-cutoff16-reverse/20260710T124047Z_b465c807b1dd_78121df7d378_b457a3358356/`. Candidate emit/publish/total means regressed to `1.094/0.722/1.917 ms` versus control `0.944/0.608/1.731`, including two large publish tails.
+- Profile artifact: `metrics/cm5-fastedge-runs-v454-multi-cutoff16-profile/20260710T124142Z_b465c807b1dd_78121df7d378_b457a3358356/`. The route engaged substantially: average single-16 plan operations fell from about `509` to `178` per frame, with about `160` mixed-cutoff grouped operations replacing them.
+- Decision: grouping opportunities are real, but generic wide run extraction erases the dispatch saving and worsens tails. V455 retains grouped plan dispatch while restoring specialized per-cell 16-bit extraction.
+
+## V453 diagnostic - V445 fine-grained emit attribution
+
+- Status: diagnostic only; no default changed.
+- CM5 artifact: `metrics/cm5-fastedge-runs-v453-v445-emit-profile/20260710T123420Z_b465c807b1dd_d02e08d53ae6_590a849e3802/`; exact accepted V445 binary, `1366` detections.
+- P95 attribution: row emit `0.465 ms`, row label `0.093`, final geometry relabel `0.172`, join/compression `0.022`, and total publish `0.764`. Top publish was `0.649 ms` versus bottom `0.497`, but recent V376-V383 already rejected split and auto-split retuning on this code family.
+- Work routing: about `36.5` planned bands and `1.0` bitset band per frame; planned emission handled about `5004` of `5286` average runs. The practical target remains planned partial-cell emission, not join/compression or decode.
+
+## V452 diagnostic - exact V445 regular versus golden work shape
+
+- Status: diagnostic only; no detector code or default changed.
+- Re-ran the accepted V445 binary (`590a849e3802...`) against the generated golden masks to isolate the regular-path cost from downstream geometry/decode work.
+- CM5 artifact: `metrics/cm5-fastedge-runs-v452-v445-golden-compare/20260710T122737Z_b465c807b1dd_d02e08d53ae6_590a849e3802/`.
+- Golden five-run p95 means were `0.626 ms` total, `0.161 ms` emit, `0.149 ms` ROI/quads, `0.011 ms` boundary, `0.320 ms` decode, and `0.079 ms` final postprocess. These old masks return only `1346` detections, so they are a timing-pressure reference rather than the correctness baseline.
+- Accepted V445 regular p95 means were `1.878 ms` total, `0.350 ms` mask, `1.011 ms` emit, `0.639 ms` publish, `0.029 ms` join, `0.180 ms` relabel, `0.196 ms` ROI/quads, `0.050 ms` boundary, `0.300 ms` decode, and `0.076 ms` final postprocess.
+- Regular versus golden average work shape: `5286` versus `1632` CC runs, `304` versus `21` labels, `22.2` versus `18.5` candidate roots, and `21.9` versus `17.8` ROIs. Regular produces about `3.2x` the row runs and `14x` the labels for only about `20%` more useful roots.
+- Per-frame regular timing confirms the pressure source: `emit_trace_cc_runs` correlates most strongly with CC run count (`r=0.912`) and partial active cells (`r=0.897`); total timing likewise tracks partial active cells (`r=0.891`) and CC runs (`r=0.888`). Decode is not the regular/golden gap.
+- Decision: keep V445 unchanged. Focus the next experiments on deleting work from mandatory CC/finalization traversals or reducing useless partial-cell/run production without changing the `1366` detection contract; do not spend effort on decode or repeat rejected support filters without new evidence.
+
+## V451 rejected - compact plan after row-zero planning fusion
+
+- Status: rejected; compact enum, observer planner, first-row emitter, size test, env default, and all V450/V451 code removed.
+- Follow-up to V450: because planning already emitted row zero, removed `Grouped.first_bits` from the replay plan. This shrank `PlannedActiveCellRowEmit` from 24 to 12 bytes without V442's extra row-zero threshold reread; only rows one through seven traversed the compact plan. A unit size assertion passed.
+- CM5 artifact: `metrics/cm5-fastedge-runs-v451-compact-plan-first/20260710T122125Z_b465c807b1dd_e53a4caf0eaa_1b5d8f2ef6ba/`.
+- All seven repeats retained `1366`. Detector p95 mean/median/max `1.918/1.867/2.150 ms`; emit `1.070/1.030/1.200`; publish `0.686/0.673/0.759`.
+- Decision: reject. Even with the dead field removed, interleaving first-row mask expansion with plan construction and the compact seven-row replay remains worse than accepted V445 (`1.878` detector, `1.011` emit, `0.639` publish in its baked proof). Dense plan construction followed by dense replay is the better A76 shape.
+- Restoration proof: `metrics/cm5-fastedge-runs-v451-v445-restored/20260710T122545Z_b465c807b1dd_d02e08d53ae6_590a849e3802/`; rebuilt SHA-256 exactly matches accepted V445 (`590a849e3802...`) and retained `1366` detections.
+
+## V450 rejected - emit row zero while constructing replay plan
+
+- Status: rejected alone and superseded by the rejected V451 composition; all code removed.
+- Added an observed-plan builder that emitted each row-zero operation immediately as it was created, preserved pending merges across operations, labeled the completed row normally, and started plan replay at row one. This removed one complete plan traversal per eight-row band while retaining the original 24-byte plan.
+- CM5 artifact: `metrics/cm5-fastedge-runs-v450-plan-emit-first-row/20260710T121803Z_b465c807b1dd_7fc0b0dae8a8_766f157c639a/`.
+- All ten cases retained `1366`. V450 versus same-binary V445 p95 means: detector `1.904` versus `1.875 ms`; emit `1.048` versus `1.036`; publish `0.692` versus `0.687`.
+- Decision: no standalone win. Tested the only plausible payoff composition in V451 before removing the design.
+
+## V449 rejected - copy labels during identical-row comparison
+
+- Status: rejected; combined loop and env gate removed.
+- In V445's specialized row-label kernel, copied each previous raw label while comparing identical-row geometry. A complete match therefore avoided the second label-copy traversal; on mismatch, the normal overlap scan overwrote the speculative prefix labels without changing parent state or the final report.
+- Unit equivalence passed with the candidate enabled.
+- CM5 artifact: `metrics/cm5-fastedge-runs-v449-identical-copy-compare/20260710T121258Z_b465c807b1dd_81344006a52d_bbe978a1ceb3/`.
+- All ten cases retained `1366`. V449 had one `1.289 ms` publish scheduler spike. Excluding it, V449 publish averages about `0.630 ms`, still worse than V445's `0.617 ms`; non-spike emit is likewise not a durable improvement.
+- Decision: reject. Identical-row hits are too small a fraction of work for the altered compare-loop store pattern to pay. Preserve V445's separate compare/copy loops.
+
+## V448 rejected - label finalized runs inside planned emission
+
+- Status: rejected; streaming appender, callback emit helpers, duplicate planned emitter, tests, and env gate removed.
+- Replaced V445's immediate post-emit row-label walk with a finalized-run sink. The sink carried the sorted previous-row cursor, assigned raw first-overlap labels, performed later unions in scan order, allocated new labels from `parent.len()`, and appended each run with its final label. Pending spans were labeled only when finalized, including the final row flush. The normal V445 path remained the same-binary control.
+- Five-repeat artifact: `metrics/cm5-fastedge-runs-v448-stream-label-append/20260710T120532Z_b465c807b1dd_a1be6aef0797_5a4aa344b82e/`. All cases retained `1366`; the result was mixed and total p95 mean regressed `1.888 -> 1.954 ms`.
+- Ten-pair alternating artifact: `metrics/cm5-fastedge-runs-v448-stream-label-alternating/20260710T120608Z_b465c807b1dd_a1be6aef0797_5a4aa344b82e/`. All 20 cases retained `1366`. V448 versus V445 p95 mean/median/max: detector `1.933/1.911/2.103` versus `1.834/1.771/2.120 ms`; emit `1.084/1.094/1.256` versus `1.027/0.979/1.200`; publish `0.710/0.692/0.833` versus `0.650/0.617/0.789`.
+- Decision: reject. Although it removes the second row traversal, interleaving union-find branches and parent-table traffic with the tight mask-to-run expansion is materially worse than V445's two dense phases. Keep emit and label separate; seek a pass deletion that does not contaminate the emitter's hot loop.
+- Restoration proof: `metrics/cm5-fastedge-runs-v448-v445-restored/20260710T121041Z_b465c807b1dd_d02e08d53ae6_590a849e3802/`; rebuilt SHA-256 exactly matches accepted V445 (`590a849e3802...`) and retained `1366` detections.
+
+## V447 rejected - unchecked specialized label entry
+
+- Status: rejected; unchecked method and env/caller branches removed.
+- Added an opt-in release path that skipped V445's per-row monotonic/disjoint-range and absent-bounds validation after the fused caller had already established those invariants. Debug assertions retained the contract during development.
+- CM5 artifact: `metrics/cm5-fastedge-runs-v447-unchecked-label/20260710T115415Z_b465c807b1dd_d8943b845292_42cb02cb4d29/`.
+- All ten cases retained `1366`. Raw means favored V447 because V445's first repeat had a scheduler spike (`1.207 ms` publish). Excluding that repeat, V445 emit/publish average about `1.050/0.671 ms`, versus V447 `1.056/0.674`; there is no target-stage win.
+- Decision: reject. These validations are negligible or already optimized relative to row labeling. Keep the checked V445 entry and avoid expanding the unchecked API surface.
+- Restoration proof: `metrics/cm5-fastedge-runs-v447-v445-restored/20260710T115714Z_b465c807b1dd_ea0d3e794029_590a849e3802/`; rebuilt SHA-256 exactly matches accepted V445 (`590a849e3802...`), retained `1366`, and measured `1.785 ms` p95 in this repeat.
+
+## V446 rejected - remove specialized identical-row probe
+
+- Status: rejected; no-identical method, const specialization, env gate, and caller branch removed.
+- Starting from accepted V445, skipped identical-row equality/reuse only in the specialized raw-label kernel and always used the normal sorted overlap scan. This preserves connectivity but tests whether the speculative whole-row equality probe costs more than its small hit rate saves.
+- CM5 artifact: `metrics/cm5-fastedge-runs-v446-no-identical/20260710T115100Z_b465c807b1dd_789cdd76ecfd_70eb9127cd49/`.
+- All ten cases retained `1366`. V446 versus V445 p95 means: detector `1.882` versus `1.857 ms`; emit `1.064` versus `1.066`; publish `0.665` versus `0.687`. V445 had one `0.822 ms` publish spike; excluding it gives about `0.654 ms`, slightly better than V446. V446 relabel was also worse (`0.182` versus `0.175 ms`).
+- Decision: reject. The target stage is tied within noise and total timing moved backward. Keep identical-row reuse in the accepted V445 specialized kernel.
+
+## V445 accepted - specialized production row-label kernel
+
+- Status: accepted and default-on via `FASTEDGE_DIRECT_SPECIALIZED_KNOWN_LABEL=1`.
+- Added an exact row-label kernel for the contract used by the fused production publisher: known non-overlapping current/previous ranges, reuse mode, raw previous labels, zero label gap, identical-row reuse, and no online bounds arrays. It removes the generic mode/options/stats/merge-gap/first-root branches while preserving the same overlap, union, new-label, and report behavior. The generic API remains the fallback for every other contract.
+- Added `specialized_reuse_raw_gap0_matches_generic_row_labeling`, which checks runs, parent table, and report equality across overlap, union, reused-root, and new-label cases.
+- Initial five-repeat block artifact: `metrics/cm5-fastedge-runs-v445-specialized-known-label/20260710T114502Z_b465c807b1dd_f0ef5fed2527_52db4eeb1191/`. All cases retained `1366`; specialized publish p95 mean `0.625 ms` versus control `0.707`, emit `0.983` versus `1.083`, and total `1.825` versus `1.866`.
+- Ten-pair same-binary alternating artifact: `metrics/cm5-fastedge-runs-v445-specialized-alternating/20260710T114543Z_b465c807b1dd_f0ef5fed2527_52db4eeb1191/`. All 20 cases retained `1366`. Specialized publish mean/median/max `0.713/0.673/1.003 ms` versus control `0.817/0.741/1.420`; after excluding the single `1.420 ms` control scheduler spike, control publish still averages about `0.750 ms`.
+- Baked-default seven-pair artifact: `metrics/cm5-fastedge-runs-v445-specialized-baked/20260710T114711Z_b465c807b1dd_10f810106be8_590a849e3802/`. All 14 cases retained `1366`. Baked versus explicit-off p95 mean/median/max: detector `1.878/1.910/2.089` versus `1.944/1.884/2.303 ms`; emit `1.011/1.013/1.106` versus `1.100/1.126/1.271`; publish `0.639/0.636/0.714` versus `0.733/0.732/0.895`. Mask was effectively equal (`0.350` versus `0.351 ms`).
+- Decision: accept. Unlike prior small code-layout probes, the target-stage improvement survived alternating and baked-default proofs and is directly explained by deleting generic work from the hot label loop. V445 is the new baseline, still short of the `<1.5 ms` p95 goal.
+
+## V444 rejected - 8-byte active-cell records
+
+- Status: rejected; redundant-index removal, coordinate grouping substitution, and size test removed.
+- Removed `ThresholdActiveCell.index` and inferred adjacency from `x0/x1`, shrinking the record from 10 bytes to 8 while preserving selection, thresholding, run order, and downstream data. The intent was to reduce active-cell traffic in selection, planning, and eight-row replay.
+- CM5 artifact: `metrics/cm5-fastedge-runs-v444-active-cell8/20260710T113745Z_b465c807b1dd_6a5d7a7e428d_0c42a83f75d5/`.
+- All five repeats retained `1366` detections and the exact ROI shape (`21.936` average, `43` max). Detector p95 mean/median/max was `1.994/1.903/2.202 ms`; emit `1.123/1.105/1.311`; publish `0.800/0.738/0.978`.
+- Decision: reject. Compared with V430's accepted five-repeat means (`1.766` detector, `0.985` emit, `0.642` publish), the smaller active-cell record materially worsened both hot stages. The field is redundant semantically but beneficial to the current grouping/code-generation shape; record-size reduction alone is not a valid direction here.
+- Restoration proof: `metrics/cm5-fastedge-runs-v444-restored/20260710T114022Z_b465c807b1dd_af7350bfb30f_e1dd90868c4f/`; rebuilt SHA-256 exactly matches V421/V430/V436 (`e1dd90868c4f...`) and retained `1366` detections.
+
+## V443 rejected - specialized two-store run append
+
+- Status: rejected; trait API, unsafe specialized append, and test removed.
+- Kept the accepted public 10-byte `ComponentRunRecord` ABI but specialized its hot trait append on little-endian targets. After normal capacity growth it initialized a spare vector slot with one unaligned 64-bit store for `(label,y,x0)` plus one 16-bit `x1` store, replacing the compiler's four scalar stores. Other run types retained ordinary `Vec::push`. A 257-record growth/value test passed.
+- CM5 artifact: `metrics/cm5-fastedge-runs-v443-two-store-run/20260710T113219Z_b465c807b1dd_9536477e0439_c25cb76d2c80/`.
+- All five repeats retained `1366`. Detector p95 mean/median/max `1.886/1.845/2.097 ms`; emit `1.067/1.079/1.181`; publish `0.686/0.684/0.728`.
+- Decision: reject. Fewer stores do not compensate for the manual capacity/spare-slot control path, and the result is worse than V430's accepted emit/publish means.
+
+## V442 rejected - 12-byte plan with grouped row-zero reread
+
+- Status: rejected; code and size assertion removed.
+- Follow-up to V440: removed `Grouped.first_bits` entirely instead of moving it to side scratch. This shrank `PlannedActiveCellRowEmit` from `24` to `12` bytes and reread grouped pixels on row zero, trading one extra grouped NEON read per eight-row band for half-sized replay entries with no auxiliary buffer.
+- CM5 artifact: `metrics/cm5-fastedge-runs-v442-plan12-reread/20260710T112634Z_b465c807b1dd_8b80cfe4d9e7_c98dd13356ce/`.
+- All five repeats retained `1366`. Detector p95 mean/median/max `1.892/1.821/2.237 ms`; emit `1.076/1.011/1.332`; publish `0.710/0.690/0.874`.
+- Excluding the fifth-run scheduler spike still leaves emit/publish around `1.012/0.669 ms`, worse than V430's `0.985/0.642`. The extra first-row grouped threshold read costs more than the replay-stride reduction saves.
+- Decision: reject. Cached grouped first-row bits are intrinsically useful; neither side scratch (V440) nor rereading (V442) improved CM5.
+- Restoration proof: `metrics/cm5-fastedge-runs-v442-restored/20260710T112835Z_b465c807b1dd_af7350bfb30f_e1dd90868c4f/`; rebuilt SHA-256 exactly matches V421/V430/V436 (`e1dd90868c4f...`) and retained `1366` detections.
+
+## V441 rejected - hull-only geometry workspace preparation
+
+- Status: rejected for correctness; code, config field, and runtime gate removed.
+- Added an opt-in geometry workspace mode for the accepted specialized unchecked hull-span path. It prepared bounds and hull vectors but skipped full initialization of extrema scalar/point arrays, based on the apparent contract that extrema rebuilding is deferred and `FASTEDGE_DIRECT_GEOM_SKIP_EXTREMA_REBUILD=1`.
+- CM5 artifact: `metrics/cm5-fastedge-runs-v441-hull-only-prep/20260710T112332Z_b465c807b1dd_3d7d21b2e7c2_3b9c1ca91181/`.
+- Control retained `1366`; hull-only returned exactly `722` detections in all three repeats. ROI count stayed identical (`21.936` average, max `43`), but ROI/quads p95 rose from roughly `0.18 ms` to `0.50 ms` and hull append from about `0.047` to `0.455 ms`.
+- Conclusion: the extrema/hull initialization is part of the current downstream geometry contract despite the misleading deferred/skip flags. Do not skip these fills in isolation; a future cleanup must redesign `GEOM_SKIP_EXTREMA_REBUILD` and its ready-state consumers together.
+
+## V440 rejected - 16-byte planned replay entries
+
+- Status: rejected; code and side scratch removed.
+- Moved `Grouped.first_bits`, which is consumed only on row zero, from the repeatedly scanned `PlannedActiveCellRowEmit` enum into reusable side scratch indexed by plan position. A size assertion proved the hot enum shrank from `24` to `16` bytes; threshold reads, operation order, pending merges, labels, and downstream output remained exact.
+- CM5 artifact: `metrics/cm5-fastedge-runs-v440-plan16/20260710T111848Z_b465c807b1dd_99345f64a434_31d47cf03ab8/`.
+- All five repeats retained `1366` detections. Detector p95 mean/median/max was `1.878/1.827/2.180 ms`; emit `1.062/1.007/1.348`; publish `0.745/0.685/1.095`.
+- The first repeat had a scheduler spike. Excluding it, emit averaged about `0.990 ms` and publish `0.658 ms`, still not better than the accepted V430 five-repeat means `0.985/0.642 ms`. The side-vector construction and row-zero lookup cancel the one-third reduction in replay-plan stride on this dataset.
+- Decision: reject rather than retain another buffer and representation split without a durable CM5 win.
+- Restoration proof: `metrics/cm5-fastedge-runs-v440-restored/20260710T112106Z_b465c807b1dd_af7350bfb30f_e1dd90868c4f/`; rebuilt SHA-256 exactly matches V421/V430/V436 (`e1dd90868c4f...`), with `1366` detections and `1.855 ms` p95 in this repeat.
+
+## V439 rejected - packed 8-bit run LUT
+
+- Status: rejected after baked-default proof; code, test, table, and env default removed.
+- Re-encoded the hot `[(u32, u8); 256]` bitmask-to-run table as a single `[u32; 256]`: four six-bit `(start,len-1)` descriptors plus a three-bit run count. This halved the physical table from 2 KiB to 1 KiB and replaced the tuple's 32-bit plus byte loads with one 32-bit load while preserving descriptor order and every pending-run merge call. An exhaustive 256-mask unit test proved descriptor equivalence.
+- Initial 3-repeat artifact: `metrics/cm5-fastedge-runs-v439-packed-bitmask8-lut/20260710T111230Z_b465c807b1dd_cd55a9dcb918_ecfc39e42bbc/`. All cases retained `1366`; packed emit p95 mean `0.972 ms` versus control `1.090`, publish `0.634` versus `0.680`, detector `1.819` versus `1.889`.
+- Ten-pair alternating artifact: `metrics/cm5-fastedge-runs-v439-packed-bitmask8-lut-alternating/20260710T111256Z_b465c807b1dd_cd55a9dcb918_ecfc39e42bbc/`. All 20 cases retained `1366`; packed emit p95 mean/max `1.003/1.099 ms` versus control `1.028/1.188`, publish `0.655/0.717` versus `0.685/0.825`, detector `1.836/1.963` versus `1.871/2.202`.
+- Baked-default artifact: `metrics/cm5-fastedge-runs-v439-packed-bitmask8-lut-baked/20260710T111426Z_b465c807b1dd_f2a9ef19a664_22c9816e5020/`. The target stage reversed: baked emit p95 mean/max `1.050/1.138 ms` versus explicit-off `1.030/1.112`; publish was effectively equal (`0.680` versus `0.684`). Baked detector p95 happened to be lower (`1.871` versus `1.902`) because unrelated downstream timings favored it, not because emit improved.
+- Decision: reject. The packed decode's extra shifts did not survive fresh code layout as an emit win. Do not promote based on downstream variance.
+
+## V438 rejected - const-specialized planned replay
+
+- Status: rejected after baked-default proof; code and env default removed.
+- Added an opt-in const-generic specialization for the accepted fused planned row replay. It fixed the production values `merge_gap=2`, `skip_pixel_count=true`, `profile_emit=false`, and `fill_run_gaps=false` at compile time so the compiler could remove repeated runtime branches inside Single16/grouped replay and pending-run pushes. Thresholding, plan construction, run order, labeling, and downstream behavior were unchanged.
+- Initial 3-repeat artifact: `metrics/cm5-fastedge-runs-v438-specialized-planned-replay/20260710T110535Z_b465c807b1dd_0b10b4bcc4b1_a7209b7ba9c5/`. All six cases retained `1366`; specialized emit p95 mean was `1.013 ms` versus control `1.049 ms`, and detector p95 mean was `1.836` versus `1.880 ms`.
+- Ten-pair alternating artifact: `metrics/cm5-fastedge-runs-v438-specialized-planned-replay-alternating/20260710T110605Z_b465c807b1dd_0b10b4bcc4b1_a7209b7ba9c5/`. All 20 cases retained `1366`; specialized emit p95 mean/max was `1.042/1.174 ms` versus control `1.097/1.293`, publish `0.683/0.896` versus `0.724/0.802`, and detector `1.880/2.021` versus `1.921/2.248`.
+- Baked-default alternating artifact: `metrics/cm5-fastedge-runs-v438-baked-alternating/20260710T110824Z_b465c807b1dd_6769b071ca50_340abcdee03a/`. The fresh binary reversed the signal: baked emit p95 mean/max `1.037/1.134 ms` versus explicit-off `0.995/1.033`; detector `1.869/1.963` versus `1.841/1.943`. All 14 cases retained `1366`.
+- Decision: reject. The opt-in code shape happened to improve the first binary, but specialization itself did not survive baking. Do not keep another hot-path branch or duplicate monomorphization for this noise-level result.
+
+## V437 rejected - parallel unlabeled emit then full-stream label
+
+- Status: rejected; prototype removed and V430/V436 source restored.
+- Tested whether balancing the real row-emission work could avoid the failed cached-threshold and active-cell cost predictors: emit two unlabeled bands in parallel, concatenate in row order, then label the completed stream once.
+- The existing generic unlabeled publisher is not the production labeled emitter with labeling disabled. Across 78 frames it emitted `428341` runs versus the production path's `412296`; it therefore changed both work and detector shape before labeling.
+- The reusable full-label cleaner also reports `labels_rooted=true` even though its output runs retain fresh per-run labels plus a union-find parent table. Correcting that state was necessary for downstream root lookup, but did not make the two emitters equivalent.
+- CM5 artifacts:
+  - Unlabeled/no-label contract scout: `metrics/cm5-fastedge-runs-v437-emit-then-label-scout/20260710T105216Z_b465c807b1dd_af7350bfb30f_e1dd90868c4f/` (`0` detections because no label fallback exists in the main route).
+  - First full-label probe: `metrics/cm5-fastedge-runs-v437-emit-then-full-label/20260710T105403Z_b465c807b1dd_c4534ae91262_3d93cd17f3d7/` (incorrect rooted-ready state, `0` detections).
+  - Root-state correction: `metrics/cm5-fastedge-runs-v437-emit-then-full-label-fixed-state/20260710T105605Z_b465c807b1dd_6418cfb743f0_30731a3ec5bd/` (`495` detections; vertical label gap was also mismatched).
+  - Production vertical gap correction: `metrics/cm5-fastedge-runs-v437-emit-then-full-label-gap0/20260710T105720Z_b465c807b1dd_3e3369d74d37_d9e1e1e59ae9/` (`462` detections; p95 `2.944 ms` versus same-binary control `1.723 ms`).
+- Conclusion: this adapter cannot test dynamic scheduling because it changes the emitter. The true production equivalent is multi-band labeled publishing, already tested in V416-V417: 3 bands retained `1366` but had slightly worse/noisier long-run p95 than 2 bands, while 4 bands was clearly slower. With two Rayon threads, extra join/boundary work consumes the load-balance gain. Keep fixed two-band production publishing.
+- Restoration proof: `metrics/cm5-fastedge-runs-v437-restored/20260710T110012Z_b465c807b1dd_af7350bfb30f_e1dd90868c4f/`. The rebuilt binary exactly matches V421/V430/V436 SHA-256 `e1dd90868c4fef741aef7408d962b4df2769a67148742f259bd4578a592073e2`, retained `1366` detections, and measured `2.031 ms` p95 in this single repeat.
+
+## V431 cached-grid two-band cost split
+
+- Status: rejected after V433; proxy implementation removed and superseded by V434 exact preselection.
+- Adds opt-in `FASTEDGE_DIRECT_REUSE_CACHED_GRID_SPLIT=1` for the production two-band publisher.
+- Computes per-cell-row cost directly from the mask prep's cached regular/shifted thresholds and `cell_mins/maxs`. It mirrors the accepted selector's cheap active/full/partial predicates, stores only one cost per 8-pixel row band in reusable scratch, and never reads grayscale or constructs active-cell records.
+- Exposes base/full/partial cost weights for a CM5 scout. The goal is to recover the frame-specific top/bottom imbalance measured in V423 without V428's generic planner overhead.
+- Scout artifact: `metrics/cm5-fastedge-runs-v431-cached-grid-split/20260710T081105Z_b465c807b1dd_b1eaba85b695_ed5e3ce2f5bc/`.
+- All weight cases retained `1366` detections. Partial weight 4 was the best initial composition: detect p95 mean `1.943 ms` vs `2.130 ms` same-binary fixed control; publish `0.721` vs `0.858 ms`.
+
+## V432 cached-grid split interleaved proof
+
+- Status: short-run signal rejected by V433.
+- Artifact: `metrics/cm5-fastedge-runs-v432-cached-split-interleaved/20260710T081212Z_b465c807b1dd_b1eaba85b695_ed5e3ce2f5bc/`.
+- Interleaved fixed, partial-weight-4, and partial-weight-8 cases five times each. Every case retained `1366` detections.
+- Weight 4 detect p95 mean/max `1.861/1.908 ms`; weight 8 `1.910/1.997 ms`; fixed `2.103/2.772 ms` including one fixed scheduler spike.
+- Weight 4 publish p95 mean/max `0.647/0.688 ms`; fixed `0.860/1.392 ms`, or about `0.727 ms` mean excluding the fixed outlier. Emit p95 mean/max was `1.043/1.126 ms` for weight 4 vs fixed `1.199/1.743 ms`.
+
+## V433 cached-grid proxy split rejected
+
+- Status: rejected; proxy split code removed.
+- Artifact: `metrics/cm5-fastedge-runs-v433-cached-split-long-interleaved/20260710T081326Z_b465c807b1dd_b1eaba85b695_ed5e3ce2f5bc/`.
+- Ten alternating fixed/weight-4 pairs all retained `1366` detections, but the longer proof reversed V432: weight 4 detect p95 mean `1.994 ms` vs fixed `1.942 ms`; emit `1.136` vs `1.102 ms`; publish `0.768` vs `0.747 ms`.
+- Cached threshold predicates are not a sufficiently accurate cost proxy. Do not tune this model further.
+
+## V434 exact active-row preselection split
+
+- Status: rejected after V435; code and API additions removed.
+- Preselects the production selector's exact `ThresholdActiveCell` records once for every cell row, stores global row offsets, chooses the split from those exact records, and passes the same immutable records into both range publishers.
+- This removes the proxy mismatch and removes duplicate active-cell selection inside the parallel workers. The data path remains opt-in under `FASTEDGE_DIRECT_PRESELECT_ACTIVE_SPLIT=1` for CM5 proof.
+- Scout artifact: `metrics/cm5-fastedge-runs-v434-exact-preselect-split/20260710T081952Z_b465c807b1dd_ab23e10e3ff2_d634e8357c6a/`.
+- All variants retained `1366` detections. Partial weight 2 detect p95 mean/max `1.816/1.930 ms` vs fixed `1.887/1.942 ms`.
+- Exact preselection materially balanced publish: weight 2 publish p95 mean/max `0.572/0.596 ms` vs fixed `0.689/0.732 ms`. Serial preselection consumed most of that gain, leaving emit `1.001` vs `1.015 ms`; longer alternating proof is required.
+
+## V435 exact preselection long proof rejected
+
+- Status: rejected; V430 source restored.
+- Artifact: `metrics/cm5-fastedge-runs-v435-exact-preselect-long/20260710T082112Z_b465c807b1dd_ab23e10e3ff2_d634e8357c6a/`.
+- Ten alternating exact/fixed pairs all retained `1366` detections. Exact preselection regressed detect p95 mean/max to `2.116/3.215 ms` vs fixed `1.866/2.124 ms`; emit `1.201/2.368 ms` vs `1.026/1.149 ms`.
+- Long-run publish barely improved (`0.667` vs `0.679 ms`) and had a worse maximum (`1.104` vs `0.754 ms`). Active-cell records still do not predict actual emitted-run work accurately enough, and serial selection creates unacceptable tails.
+- Conclusion: dynamic splitting cannot be justified from cached thresholds or active-cell counts. A useful predictor would need actual row-run work, which is only known after paying most of emit itself. Keep the fixed two-band split.
+
+## V436 V430 restoration after dynamic-split experiments
+
+- Status: accepted restoration; V430/V421 remains the baseline.
+- Removes all V431-V435 runtime gates, scratch fields, and preselection API changes, then rebuilds to verify the exact V430/V421 binary and detector contract.
+- Artifact: `metrics/cm5-fastedge-runs-v436-v430-restored/20260710T082536Z_b465c807b1dd_af7350bfb30f_e1dd90868c4f/`.
+- Rebuilt binary SHA-256 exactly matches V421/V430: `e1dd90868c4fef741aef7408d962b4df2769a67148742f259bd4578a592073e2`.
+- Three repeats all retained `1366` detections. Detect p95 mean/max `1.871/2.023 ms`; emit `1.028/1.098 ms`; publish `0.665/0.724 ms`; decode p95 mean `0.280 ms`.
+
+## V423-V424 row-stage diagnosis and two-band split probe
+
+- Status: diagnostic retained; lower fixed splits rejected with no default change.
+- V423 artifact: `metrics/cm5-fastedge-runs-v423-row-profile/20260709T194114Z_b465c807b1dd_af7350bfb30f_e1dd90868c4f/`.
+- V423 preserved all `1366` detections and showed that row emission, not row labeling, dominates publish on the heavy frames. Examples: `j2` top/bottom row emit `520/323 us`, `j3` `549/360 us`, and `j5` `478/236 us`.
+- V424 artifact: `metrics/cm5-fastedge-runs-v424-lower-two-band-split/20260709T194227Z_b465c807b1dd_af7350bfb30f_e1dd90868c4f/`.
+- Tested the existing 50% split against 45% and 42.5% across five CM5 repeats each; every case retained `1366` detections.
+- The lower splits did not improve the aggregate tail. Mean detect p95 was `1.793 ms` at 50%, `2.013 ms` at 45%, and `1.869 ms` at 42.5%. Keep 50%.
+- Lesson: fixed scheduling cannot solve frame-dependent top/bottom imbalance. Continue against the concrete row replay/push work, which is the measured dominant publish cost.
+
+## V425-V426 LUT8 fixed-count replay rejected after V429
+
+- Status: rejected after longer verification; code removed.
+- V425 added an exact-output opt-in `FASTEDGE_DIRECT_LUT8_UNROLLED=1` path that replays the LUT's bounded 0-4 runs with fixed conditional pushes instead of a counted loop.
+- Target: mixed Single16 masks invoke LUT8 replay twice and dominate the planned emitter shape; this tests whether loop control is still material after V410 forced inlining.
+- V425 artifact: `metrics/cm5-fastedge-runs-v425-lut8-unrolled/20260709T194518Z_b465c807b1dd_75945fabe022_c2afc2b9486c/`.
+- All ten cases retained `1366` detections. In the same binary, five-repeat detect p95 mean improved from `2.042 ms` control to `1.861 ms` unrolled. The control's hot code layout regressed relative to V421, so this is a directional A/B rather than acceptance proof.
+- V426 removed the gate and old counted loop completely for a clean rebuilt verification.
+- V426 artifact: `metrics/cm5-fastedge-runs-v426-lut8-unrolled-baked/20260709T194741Z_b465c807b1dd_286ec8f6e3ad_6542285c1ffe/`.
+- Seven baked repeats retained `1366` detections. Versus V421, `trace_publish` p95 mean appeared to improve `0.657 -> 0.644 ms`, but total p95 mean was slightly worse (`1.832 -> 1.860 ms`). V429's longer identical-binary run did not confirm the publish result, so this provisional signal is superseded.
+
+## V427 integer fixed-grid failed-local pregate rejected
+
+- Status: rejected; code removed.
+- Adds opt-in `FASTEDGE_PREDECODE_INTEGER_GRID_SAMPLE=1` for the 6x6 predecode pregate sampler.
+- The candidate grid positions have fixed odd-twelfth coordinates. The probe computes their bilinear weights as integer numerators over 144, avoiding repeated floating-point interpolation for the 16 payload samples and 20 border samples while preserving the same grid geometry.
+- Artifact: `metrics/cm5-fastedge-runs-v427-integer-pregate/20260709T195134Z_b465c807b1dd_1820b5dcc2f0_5ec45c7dae16/`.
+- All cases retained `1366` detections, but five-repeat p95 means regressed: failed-local split build `0.119 -> 0.126 ms`, decode `0.282 -> 0.288 ms`, and total `1.784 -> 1.820 ms`.
+- The A76 floating-point interpolation is cheaper than the integer multiply/divide formulation. Removed the gate and integer sampler completely.
+
+## V428 two-band auto-split weight sweep rejected
+
+- Status: rejected; no default change.
+- Artifact: `metrics/cm5-fastedge-runs-v428-two-band-auto-split/20260709T195330Z_b465c807b1dd_286ec8f6e3ad_5ec45c7dae16/`.
+- Tested the existing dynamic split planner on the actual two-band publisher with active weights `4/8/16/32`, three CM5 repeats each, against the fixed 50% split. All cases retained `1366` detections.
+- Fixed split detect p95 mean was `1.813 ms`. Dynamic means were `2.337`, `2.107`, `2.182`, and `2.034 ms` respectively.
+- The planner's extra active-cell cost scan is more expensive than the recovered parallel balance. Keep the fixed two-band split; a future dynamic split would need to reuse already-produced active-cell metadata rather than rescan the grids.
+
+## V429 clean LUT8 replay baseline verification rejected
+
+- Status: rejected; V425/V426 code removed and V421 implementation restored.
+- Rebuild from the restored source with only the V426 fixed-count LUT8 replay retained, followed by ten full 78-image CM5 repeats.
+- Artifact: `metrics/cm5-fastedge-runs-v429-clean-lut8-baseline/20260709T195501Z_b465c807b1dd_286ec8f6e3ad_6542285c1ffe/`.
+- All ten repeats retained `1366` detections, but detect p95 mean/max were `1.989/2.537 ms`, emit p95 mean/max `1.167/1.778 ms`, and publish p95 mean/max `0.784/1.322 ms`.
+- The V426 and V429 binaries were byte-identical (`6542285c1ffe...`), proving the short-run apparent win was not stable. Restore the V421 counted LUT replay rather than promoting noise.
+
+## V430 V421 source restoration
+
+- Status: accepted restoration; V421 remains the detector baseline.
+- Restores the original counted LUT8 replay after rejecting V425/V426/V429 and rebuilds the accepted detector stack to verify binary identity, `1366` detections, and CM5 timing.
+- Artifact: `metrics/cm5-fastedge-runs-v430-v421-restored/20260709T195704Z_b465c807b1dd_af7350bfb30f_e1dd90868c4f/`.
+- The rebuilt binary SHA-256 is exactly the V421 hash: `e1dd90868c4fef741aef7408d962b4df2769a67148742f259bd4578a592073e2`.
+- Five repeats all retained `1366` detections. Detect p95 mean/max were `1.766/1.937 ms`; emit `0.985/1.047 ms`; publish `0.642/0.658 ms`.
+- Other p95 means: mask `0.354`, ROI/quads `0.190`, join `0.024`, relabel `0.175`, decode `0.274`, and final post `0.073 ms`.
+- This identical binary ranged from V421's `1.832 ms` seven-repeat p95 mean to V430's `1.766 ms`, while the rejected identical V426/V429 binary also swung widely. Future small changes need longer interleaved/reverse proof; sequential short-run differences below roughly tens of microseconds are not meaningful by themselves.
+
+## V399 exact production emit replay and CM5 PMU profile
+
+- Status: accepted diagnostic harness; no detector-default change.
+- Source changes:
+  - Added diagnostic-only `FASTEDGE_DIRECT_EMIT_REPLAY_ITERS` (default `1`).
+  - The gate repeats the real cached-grid emit/label call in memory and leaves the final exact run stream for downstream detection.
+- Contract artifact:
+  - `metrics/cm5-fastedge-runs-v399-emit-replay-contract/20260709T180926Z_b465c807b1dd_34208de4c064_a13e71287452/`
+  - Replay `1` and replay `16` both produced all `1366` detections in both repeats.
+  - Replay-16 detect p95 was `16.233 / 15.429 ms` versus replay-1 `2.053 / 1.944 ms`, proving the production emitter is actually replayed.
+- PMU artifacts:
+  - Replay 1: `metrics/cm5-pmu-runs-v399-replay1/20260709T181101Z_b465c807b1dd/`
+  - Replay 64: `metrics/cm5-pmu-runs-v399-replay64/20260709T180949Z_b465c807b1dd/`
+- Baseline-subtracted PMU work per additional emit of an average frame:
+  - `1.583M` CPU cycles and `4.043M` retired instructions.
+  - `826K` predicted branches and `14.7K` branch mispredictions.
+  - `1.244M` L1D accesses, `11.8K` L1D refills, `5.4K` L2 refills, and only `917` last-level read misses.
+  - `251K` backend-stall cycles versus `32K` frontend-stall cycles.
+- Lesson:
+  - The stage is instruction/branch-volume heavy with good IPC and modest miss rates; it is not primarily waiting on DRAM.
+  - Prefer deleting passes and instructions over global routing tweaks. Compact storage remains worth measuring for cache density, but PMU does not support treating memory bandwidth as the main cause.
+
+## V400-V403 packed run record promising; naive lazy roots rejected
+
+- Status: keep the 10-byte record as a provisional stack candidate; reject `FASTEDGE_DIRECT_RELABEL_ROOTS=0`.
+- V400/V402 source probe:
+  - Production already used a compact `ComponentRunRecord`, not the public 16-byte `ComponentRunSpan`.
+  - Changed the production record from a padded 12-byte layout to a `#[repr(C, packed(2))]` 10-byte layout with the `u32` label first and aligned.
+  - V400 scout: `metrics/cm5-fastedge-runs-v400-packed10-scout/20260709T181339Z_b465c807b1dd_c19d7e3561cd_10b195a00422/`
+  - V401 original 12-byte reverse: `metrics/cm5-fastedge-runs-v401-record12-reverse/20260709T181454Z_b465c807b1dd_34208de4c064_a13e71287452/`
+  - V402 packed rebuild: `metrics/cm5-fastedge-runs-v402-packed10-rebuild/20260709T181616Z_b465c807b1dd_c19d7e3561cd_10b195a00422/`
+- Combined same-toolchain results:
+  - Packed 10-byte, 10 repeats: detect p95 mean/max `1.919 / 2.160 ms`; emit p95 mean/max `1.109 / 1.390 ms`.
+  - Original 12-byte, 7 non-replay repeats: detect p95 mean/max `1.969 / 2.151 ms`; emit p95 mean/max `1.142 / 1.270 ms`.
+  - All packed/original cases retained `1366` detections.
+  - Mean improves by about `0.050 ms` total and `0.033 ms` emit, but the packed worst emit repeat is worse. Keep for combination testing rather than treating it as final alone.
+- V403 lazy-root probe:
+  - Artifact: `metrics/cm5-fastedge-runs-v403-lazy-root-labels/20260709T181738Z_b465c807b1dd_c19d7e3561cd_10b195a00422/`
+  - `FASTEDGE_DIRECT_RELABEL_ROOTS=0` fell from `1366` to `825` detections and reduced average ROI count from `21.936` to `8.897`.
+  - The gate controls required root-derived bounds/hull geometry as well as run-root handling, so it is not a valid lazy lookup switch.
+  - The current accepted default already has `FASTEDGE_DIRECT_SKIP_GEOM_RUN_LABEL_REWRITE=1`; the remaining `trace_relabel` time is primarily useful geometry construction, not a redundant full run-label rewrite.
+
+## V404-V409 emitter/label shape probes; transition and sorted-overlap paths rejected
+
+- Status: profiling retained as evidence; both code probes removed and no new default kept.
+- V404 emitter profile:
+  - Artifact: `metrics/cm5-fastedge-runs-v404-packed-emitter-profile/20260709T181850Z_b465c807b1dd_c19d7e3561cd_10b195a00422/`
+  - Average frame: `8139` Single16 row masks (`4818` mixed), `3374` grouped masks (`1969` mixed), and `5286` emitted runs.
+  - Single16 is the dominant mask-to-span shape, so it was targeted next.
+- V405 Single16 transition extraction:
+  - Artifact: `metrics/cm5-fastedge-runs-v405-single16-transition/20260709T182140Z_b465c807b1dd_5dff240fc7bd_a2633f66c339/`
+  - Replaced two 8-bit LUT chunks for mixed Single16 masks with start/end transition masks and trailing-zero scans.
+  - All cases retained `1366` detections.
+  - Transition on detect p95 mean/max `1.896 / 2.065 ms`; LUT off `1.880 / 1.931 ms`.
+  - Emit p95 mean `1.097 ms` on versus `1.093 ms` off. Rejected and removed.
+- V406 label-shape profile:
+  - Artifact: `metrics/cm5-fastedge-runs-v406-label-shape-profile/20260709T182325Z_b465c807b1dd_c19d7e3561cd_a2633f66c339/`
+  - Average frame: `4923` previous-row scans, `4923` overlaps, only `153` unions, and `212` runs handled by identical-row reuse.
+  - The overlap recheck is redundant for sorted/disjoint emitter rows, but identical-row reuse is too small to dominate the stage.
+- V407-V409 sorted/disjoint overlap probe:
+  - Scout: `metrics/cm5-fastedge-runs-v407-sorted-overlap/20260709T182618Z_b465c807b1dd_ee4bafd388fd_ea36f6a9cb86/`
+  - Baked verify: `metrics/cm5-fastedge-runs-v408-sorted-overlap-default/20260709T182735Z_b465c807b1dd_e12c86e23349_0ff92acd6fe7/`
+  - Reverse verify: `metrics/cm5-fastedge-runs-v409-sorted-overlap-default-reverse/20260709T182845Z_b465c807b1dd_e12c86e23349_0ff92acd6fe7/`
+  - Across 16 on/off repeats each, all retained `1366` detections.
+  - On emit p95 mean/max `1.073 / 1.303 ms`; off `1.078 / 1.348 ms`.
+  - On total p95 mean/max `1.898 / 2.159 ms`; off `1.891 / 2.280 ms`.
+  - The tiny emit/tail improvement did not improve total mean and did not justify a specialized labeling contract. Removed code and default.
+
+## V410-V414 forced-inline span helpers plus packed records accepted
+
+- Status: accepted source changes; all runs retained `1366` detections.
+- V410 forced-inline scout:
+  - Artifact: `metrics/cm5-fastedge-runs-v410-force-inline-span/20260709T183219Z_b465c807b1dd_b223fa61413e_fca661a10e52/`
+  - Forced inlining on the concrete mask-to-span helper chain: component run push, pending merge/flush, Single16 LUT emission, generic grouped emission, and grouped LUT chunks.
+- V411 unannotated source reversal:
+  - Artifact: `metrics/cm5-fastedge-runs-v411-unannotated-reverse/20260709T183346Z_b465c807b1dd_9958cd0ccd32_b484f55143a2/`
+- V412 forced-inline rebuild:
+  - Artifact: `metrics/cm5-fastedge-runs-v412-force-inline-rebuild/20260709T183509Z_b465c807b1dd_b223fa61413e_fca661a10e52/`
+- Inline combined V410/V412, 10 repeats:
+  - Detect p95 mean/max `1.878 / 2.080 ms`.
+  - Emit p95 mean/max `1.060 / 1.230 ms`.
+- Exact unannotated V411, 5 repeats:
+  - Detect p95 mean/max `2.002 / 2.189 ms`.
+  - Emit p95 mean/max `1.128 / 1.341 ms`.
+- Packed interaction:
+  - V413 inline plus original 12-byte record: `metrics/cm5-fastedge-runs-v413-inline-record12/20260709T183639Z_b465c807b1dd_a3882be9374d_f16d6908229a/`; detect p95 mean/max `2.002 / 2.099 ms`.
+  - V414 inline plus packed 10-byte rebuild: `metrics/cm5-fastedge-runs-v414-inline-packed10-rebuild/20260709T183754Z_b465c807b1dd_b223fa61413e_fca661a10e52/`; detect p95 mean/max `1.849 / 2.007 ms`.
+  - Keep the packed record and forced inlining together; their interaction is much stronger than either scout alone.
+- Verification cleanup:
+  - Changed packed `label` assertions to copy fields before comparison and added an explicit `size_of::<ComponentRunRecord>() == 10` assertion.
+  - Full `eidos-mask` lib run: `692` passed; four existing behavioral expectation tests failed (`3` row-threshold, `1` complement fill). The seven packed-field compile errors are fixed.
+
+## V415-V417 streaming label and band-count experiments rejected
+
+- Status: both experiments rejected; streaming code removed; keep the two-band default.
+- V415 true streaming emit+label fusion:
+  - Artifact: `metrics/cm5-fastedge-runs-v415-stream-label/20260709T184407Z_b465c807b1dd_7f01fd933cc5_6570af7cc459/`
+  - Added a short-lived streaming label primitive and emitter callback. Pending-merge-finalized spans were labeled against the previous row immediately, avoiding the later current-row walk.
+  - All on/off cases retained `1366` detections.
+  - Stream on emit p95 mean/max `1.087 / 1.256 ms`; off `1.120 / 1.223 ms`.
+  - Stream on total p95 mean/max `1.903 / 2.087 ms`; off `1.862 / 1.935 ms`.
+  - It saved about `0.033 ms` inside emit but lost about `0.042 ms` end to end due callback/code-shape overhead and loss of batch behavior. Removed completely.
+- V416 band-count sweep:
+  - Artifact: `metrics/cm5-fastedge-runs-v416-band-count-sweep/20260709T184757Z_b465c807b1dd_92f467b17414_fca661a10e52/`
+  - Tested `FASTEDGE_DIRECT_SPLIT_BANDS=1/2/3/4`; all retained `1366` detections.
+  - Three bands looked best in the first three-repeat scout; four bands was clearly slower.
+- V417 focused 3-band reverse:
+  - Artifact: `metrics/cm5-fastedge-runs-v417-bands3-reverse/20260709T184822Z_b465c807b1dd_92f467b17414_fca661a10e52/`
+  - Combined V416/V417, 11 repeats each:
+    - 2 bands total p95 mean/max `1.867 / 2.100 ms`; emit `1.064 / 1.247 ms`.
+    - 3 bands total p95 mean/max `1.901 / 2.172 ms`; emit `1.061 / 1.299 ms`.
+  - Join p95 was effectively equal (`0.0264` vs `0.0266 ms`); 3-band publish was noisier. Keep 2 bands.
+
+## V418-V421 final stack composition; grouped LUT now defaults off
+
+- Status: accepted final stack for this experiment series.
+- V418 grouped-LUT composition:
+  - Artifact: `metrics/cm5-fastedge-runs-v418-final-stack-lut-compose/20260709T184930Z_b465c807b1dd_92f467b17414_fca661a10e52/`
+  - Packed+inline with grouped LUT off, 8 repeats: total p95 mean/max `1.856 / 2.100 ms`; emit `1.053 / 1.269 ms`.
+  - Packed+inline with grouped LUT on, 8 repeats: total p95 mean/max `1.878 / 2.029 ms`; emit `1.091 / 1.265 ms`.
+  - All retained `1366` detections. The old V394 LUT win no longer composes with the new code shape.
+- V419 baked LUT-off default:
+  - Artifact: `metrics/cm5-fastedge-runs-v419-final-stack-lut-off-default/20260709T185104Z_b465c807b1dd_b92cdff1d9fb_e1dd90868c4f/`
+  - LUT-off default total p95 mean/max `1.801 / 1.849 ms`; explicit LUT-on `1.931 / 2.137 ms`.
+- V420 dead-branch removal rejected:
+  - Artifact: `metrics/cm5-fastedge-runs-v420-final-clean-stack/20260709T185251Z_b465c807b1dd_ad932cf2b9b3_17443af3c250/`
+  - Removing the disabled optional LUT code changed hot layout and regressed seven-repeat total p95 mean/max to `1.933 / 2.063 ms`.
+  - Restored the optional code and gate with baked default `0`; code layout still matters even when the branch is disabled.
+- V421 restored final verification:
+  - Artifact: `metrics/cm5-fastedge-runs-v421-restored-layout-default-off/20260709T185511Z_b465c807b1dd_af7350bfb30f_e1dd90868c4f/`
+  - Seven full 78-image repeats, all `1366` detections.
+  - Total detect p95 mean/max `1.832 / 2.023 ms`.
+  - `emit_trace_cc_runs` p95 mean/max `0.996 / 1.152 ms`.
+  - `trace_publish` p95 mean/max `0.657 / 0.859 ms`.
+  - Other p95 means: mask `0.345`, ROI/quads `0.197`, relabel `0.176`, decode `0.280`, final post `0.073 ms`.
+  - Accepted stack: 10-byte `ComponentRunRecord`, forced-inline span helper chain, two bands, grouped-LUT code retained but default off.
+
+## V422 final-stack CM5 PMU confirmation
+
+- Status: measurement confirms the V421 improvement is real CPU-work reduction.
+- Artifacts:
+  - Replay 1: `metrics/cm5-pmu-runs-v422-final-replay1/20260709T185732Z_b465c807b1dd/`
+  - Replay 64: `metrics/cm5-pmu-runs-v422-final-replay64/20260709T185616Z_b465c807b1dd/`
+- Baseline-subtracted work per additional emit of an average frame, compared with V399:
+  - CPU cycles: `1.583M -> 1.419M` (`-10.4%`).
+  - Retired instructions: `4.043M -> 3.660M` (`-9.5%`).
+  - Predicted branches: `826K -> 772K` (`-6.6%`).
+  - Branch mispredictions: `14.7K -> 12.8K` (`-12.8%`).
+  - L1D accesses: `1.244M -> 1.069M` (`-14.1%`).
+  - L1D refills: `11.8K -> 10.1K` (`-14.4%`).
+  - Backend-stall cycles: `251K -> 199K` (`-20.7%`).
+  - Last-level read misses: `917 -> 532` (`-42.0%`, small absolute count).
+- Conclusion:
+  - Packed run density plus forced inlining removed measurable instructions, cache traffic, and backend stalls. The V421 timing improvement is not merely wall-clock ordering noise.
+
+## V394-V398 grouped LUT emit historically accepted; superseded by V418-V421
+
+- Status: historical result; V418-V421 later changed the current default to `FASTEDGE_DIRECT_GROUPED_LUT_EMIT=0`. Rejected later config-hoist cleanup.
+- Source changes:
+  - `crates/mask/src/row_threshold_runs.rs`
+    - `push_bitmask_component_run_entries` can now emit byte-aligned grouped masks (`32/48/64` bits, no fill-gap mode) by replaying the existing `bitmask8` run LUT in chunks.
+    - Keeps the old zero/full-mask fast paths and preserves the same pending-run merge path.
+  - `tools/fastedge-env/src/lib.rs`
+    - Added default `FASTEDGE_DIRECT_GROUPED_LUT_EMIT=1` at this version; superseded by V419/V421.
+- Artifacts:
+  - First-order scout: `metrics/cm5-fastedge-runs-v394-grouped-lut-emit/20260709T075853Z_b465c807b1dd_f7c4418f2728_ea1fea35b124/`
+  - Reverse scout: `metrics/cm5-fastedge-runs-v395-grouped-lut-emit-reverse/20260709T075920Z_b465c807b1dd_f7c4418f2728_ea1fea35b124/`
+  - Baked default verify: `metrics/cm5-fastedge-runs-v396-grouped-lut-default-verify/20260709T080132Z_b465c807b1dd_f3af48b743d0_7c42b3837456/`
+  - Baked reverse verify: `metrics/cm5-fastedge-runs-v397-grouped-lut-default-reverse/20260709T080155Z_b465c807b1dd_f3af48b743d0_7c42b3837456/`
+  - Rejected config-hoist sanity: `metrics/cm5-fastedge-runs-v398-grouped-lut-config-hoist/20260709T080704Z_b465c807b1dd_cfeca514040f_4d5b1d95a003/`
+- Results:
+  - V394-V397 all preserved 1366 detections.
+  - Combined V394-V397 on/default detect p95 mean/median/max: `1.919 / 1.870 / 2.189 ms`.
+  - Combined V394-V397 off detect p95 mean/median/max: `1.963 / 1.932 / 2.233 ms`.
+  - Baked V396-V397 default detect p95 mean/median/max: `1.895 / 1.864 / 1.984 ms`.
+  - Baked V396-V397 explicit-off detect p95 mean/median/max: `1.923 / 1.893 / 2.177 ms`.
+  - Baked V396-V397 `emit_trace_cc_runs` p95 mean/max:
+    - default: `1.094 / 1.205 ms`
+    - explicit off: `1.110 / 1.335 ms`
+  - Baked V396-V397 `trace_publish` p95 mean/max:
+    - default: `0.717 / 0.793 ms`
+    - explicit off: `0.723 / 0.860 ms`
+- Rejected follow-up:
+  - Tried hoisting the gate into `ThresholdActiveCellRowRunEmitConfig` to avoid a hot helper `OnceLock` lookup.
+  - V398 preserved 1366 detections, but default-on p95 repeats were `2.132 / 2.206 / 1.897 ms` versus explicit-off `1.923 / 1.959 / 1.854 ms`.
+  - Removed the hoist; kept the proven helper-local gate.
+- Lesson:
+  - There is still real cost in converting grouped masks into run spans after the NEON read. Reusing the 8-bit LUT for grouped byte-aligned masks is a small exact win.
+  - Code-shape changes around the hot helper are fragile; even a seemingly cheaper config bool was worse on CM5.
+
+## V392-V393 planned Single16 fast replay rejected - code removed
+
+- Status: rejected; no source/default change.
+- Artifacts:
+  - First order: `metrics/cm5-fastedge-runs-v392-single16-fast/20260709T075211Z_b465c807b1dd_fc9d2e9271bd_476249669fc3/`
+  - Reverse order: `metrics/cm5-fastedge-runs-v393-single16-fast-reverse/20260709T075257Z_b465c807b1dd_fc9d2e9271bd_476249669fc3/`
+- What was tested:
+  - Short-lived code probe `FASTEDGE_DIRECT_PLANNED_SINGLE16_FAST=1`.
+  - After building a planned row emit band, detect whether every planned op was `Single16`.
+  - If pure `Single16`, replay through a tight loop instead of the mixed `PlannedActiveCellRowEmit` match ladder.
+- Results:
+  - All cases preserved 1366 detections.
+  - Combined default-on mean/median/max: `1.947 / 1.913 / 2.133 ms`.
+  - Combined explicit-off mean/median/max: `1.934 / 1.910 / 2.159 ms`.
+  - The fast path trimmed the worst tail slightly but lost on mean and median; emit/publish did not improve consistently.
+- Decision:
+  - Removed the code probe and env default.
+  - The bottleneck is not mainly the enum dispatch for pure `Single16` bands; the cost is still the actual bit reads, run pushing/merging, and downstream publish/label memory work.
+
+## V389-V391 planned/slab cutoff retest rejected - keep 48/56
+
+- Status: rejected; no source default change.
+- Artifacts:
+  - Cutoff sweep: `metrics/cm5-fastedge-runs-v389-current-cutoff-sweep/20260708T233215Z_b465c807b1dd_9adb368c7ebd_711ea888cb65/`
+  - Focused reverse: `metrics/cm5-fastedge-runs-v390-h64p64-reverse/20260708T233251Z_b465c807b1dd_9adb368c7ebd_711ea888cb65/`
+  - Baked default verify: `metrics/cm5-fastedge-runs-v391-h64p64-default-verify/20260708T233422Z_b465c807b1dd_23441b340249_4fde09a26609/`
+- What was tested:
+  - `FASTEDGE_DIRECT_SLAB_BITSET_HYBRID_MAX_ACTIVE_CELLS=56,FASTEDGE_DIRECT_PLANNED_BITMASKABLE_MAX_ACTIVE_CELLS=64`
+  - `FASTEDGE_DIRECT_SLAB_BITSET_HYBRID_MAX_ACTIVE_CELLS=64,FASTEDGE_DIRECT_PLANNED_BITMASKABLE_MAX_ACTIVE_CELLS=64`
+  - `FASTEDGE_DIRECT_SLAB_BITSET_HYBRID_MAX_ACTIVE_CELLS=64,FASTEDGE_DIRECT_PLANNED_BITMASKABLE_MAX_ACTIVE_CELLS=72`
+  - `FASTEDGE_DIRECT_SLAB_BITSET_HYBRID_MAX_ACTIVE_CELLS=72,FASTEDGE_DIRECT_PLANNED_BITMASKABLE_MAX_ACTIVE_CELLS=80`
+- Results:
+  - All tested cases preserved 1366 detections.
+  - V389 scout favored 64/64: mean/median/max `1.807 / 1.783 / 1.885 ms` vs current `1.992 / 2.054 / 2.066 ms`.
+  - V390 reverse still looked mildly positive combined with V389: 64/64 mean/median/max `1.878 / 1.844 / 2.077 ms` vs current `1.955 / 1.956 / 2.130 ms`.
+  - V391 fresh-source bake did not hold:
+    - 64/64 default mean/median/max `1.895 / 1.859 / 2.111 ms`.
+    - Explicit old 48/56 mean/median/max `1.886 / 1.868 / 2.066 ms`.
+- Decision:
+  - Reverted defaults to `FASTEDGE_DIRECT_SLAB_BITSET_HYBRID_MAX_ACTIVE_CELLS=48` and `FASTEDGE_DIRECT_PLANNED_BITMASKABLE_MAX_ACTIVE_CELLS=56`.
+  - The scout was a useful signal, but the baked default proof failed on mean and max.
+
+## V387-V388 fused known row-label ranges accepted - small exact-path cleanup
+
+- Status: accepted small code/default change.
+- Source changes:
+  - `crates/mask/src/row_threshold_runs.rs`
+    - In the fused planned emit+label loop, keep `row_start`/`row_end` directly after row emission.
+    - Carry the previous row range in locals for subsequent rows in the band.
+    - Skip the generic row-offset relookup path when `FASTEDGE_DIRECT_FUSED_KNOWN_LABEL_RANGES=1`.
+  - `tools/fastedge-env/src/lib.rs`
+    - Added default `FASTEDGE_DIRECT_FUSED_KNOWN_LABEL_RANGES=1`.
+- Artifacts:
+  - First order: `metrics/cm5-fastedge-runs-v387-known-label-ranges/20260708T233049Z_b465c807b1dd_9adb368c7ebd_711ea888cb65/`
+  - Reverse order: `metrics/cm5-fastedge-runs-v388-known-label-ranges-reverse/20260708T233124Z_b465c807b1dd_9adb368c7ebd_711ea888cb65/`
+- Results:
+  - All cases preserved 1366 detections.
+  - Combined default-on mean/median/max: `1.834 / 1.802 / 2.071 ms`.
+  - Combined explicit-off mean/median/max: `1.859 / 1.800 / 2.114 ms`.
+- Decision:
+  - Keep it as a bounded exact-path cleanup, not a major win.
+  - This is intentionally narrower than the rejected V368 local-label-range probe: it only changes the fused planned loop and keeps an opt-out gate.
+
+## V384-V386 clear bottom workspace accepted - new default
+
+- Status: accepted default change.
+- Source change:
+  - `tools/fastedge-env/src/lib.rs`
+    - Added `FASTEDGE_DIRECT_CLEAR_BOTTOM_WORKSPACE_AFTER_JOIN=1`.
+- Artifacts:
+  - Structure scout: `metrics/cm5-fastedge-runs-v384-current-structure-scout/20260708T232520Z_b465c807b1dd_647d8cd234ae_f942383c90d8/`
+  - Reverse verify: `metrics/cm5-fastedge-runs-v385-clear-bottom-reverse/20260708T232544Z_b465c807b1dd_647d8cd234ae_f942383c90d8/`
+  - Baked default verify: `metrics/cm5-fastedge-runs-v386-clear-bottom-default-verify/20260708T232700Z_b465c807b1dd_e8875c8e0ed4_485ac5cfc4c5/`
+- Results:
+  - All cases preserved 1366 detections.
+  - V384/V385 combined current mean/median/max: `1.875 / 1.821 / 2.040 ms`.
+  - V384/V385 combined clear-bottom mean/median/max: `1.812 / 1.801 / 1.895 ms`.
+  - V386 fresh-source bake:
+    - clear-bottom default mean/median/max `1.834 / 1.793 / 2.095 ms`.
+    - explicit off mean/median/max `1.899 / 1.885 / 2.149 ms`.
+- Lesson:
+  - Clearing bottom work vectors after the two-range join is useful on the current baseline even though an older version rejected it.
+  - The win is mostly memory/cache hygiene after join, not a detector behavior change.
+
+## V376-V383 split/no-defer scouts - no-defer bottom labels accepted
+
+- Status: accepted `FASTEDGE_DIRECT_DEFER_BOTTOM_LABEL_OFFSET=0`; other probes rejected.
+- Source change:
+  - `tools/fastedge-env/src/lib.rs`
+    - Added `FASTEDGE_DIRECT_DEFER_BOTTOM_LABEL_OFFSET=0`.
+- Artifacts:
+  - Split ratio scout: `metrics/cm5-fastedge-runs-v376-split-ratio-scout/20260708T231444Z_b465c807b1dd_5d93784f0119_4a5f07e965bc/`
+  - Split55 reverse: `metrics/cm5-fastedge-runs-v377-split55-reverse/20260708T231517Z_b465c807b1dd_5d93784f0119_4a5f07e965bc/`
+  - Auto-split scout: `metrics/cm5-fastedge-runs-v378-auto-split/20260708T231538Z_b465c807b1dd_5d93784f0119_4a5f07e965bc/`
+  - Zero-half LUT probe: `metrics/cm5-fastedge-runs-v379-skip-zero-half-lut/20260708T231731Z_b465c807b1dd_4a11ad586952_8d1cca9047a5/`
+  - Merge/label shape scout: `metrics/cm5-fastedge-runs-v380-merge-label-shape/20260708T231825Z_b465c807b1dd_5d93784f0119_8d1cca9047a5/`
+  - No-defer reverse: `metrics/cm5-fastedge-runs-v381-no-defer-bottom-reverse/20260708T231856Z_b465c807b1dd_5d93784f0119_8d1cca9047a5/`
+  - No-defer baked verify: `metrics/cm5-fastedge-runs-v382-no-defer-default-verify/20260708T232046Z_b465c807b1dd_647d8cd234ae_f942383c90d8/`
+  - No-defer baked reverse: `metrics/cm5-fastedge-runs-v383-no-defer-default-reverse/20260708T232224Z_b465c807b1dd_647d8cd234ae_f942383c90d8/`
+- Results:
+  - All accepted/rejected timing candidates in this block preserved 1366 detections except where noted in earlier rejected pregroup work.
+  - Split55 improved some emit repeats but failed reverse order; rejected.
+  - Auto-split was clearly slower; rejected.
+  - Zero-half LUT code probe had alternating spikes; code removed.
+  - Merge-gap 0/2 was mixed or worse; rejected.
+  - No-defer bottom label offset:
+    - V380/V381 combined no-defer mean/median/max `1.810 / 1.777 / 1.984 ms`.
+    - V380/V381 combined old-defer mean/median/max `1.876 / 1.866 / 1.966 ms`.
+    - V382/V383 baked no-defer mean/median/max `1.873 / 1.834 / 2.181 ms`.
+    - V382/V383 baked old-defer mean/median/max `1.942 / 1.915 / 2.175 ms`.
+- Lesson:
+  - No-defer mainly removes/simplifies the later bottom-offset relabel shape; it improves mean/median even though occasional wall spikes remain.
+  - Split changes are still order-sensitive; do not retune split ratio without a stronger per-frame reason.
+
+## V367-V375 emit/relabel probes rejected - no new default after V358
+
+- Status: rejected; no source default change beyond V358.
+- Artifacts:
+  - Pregroup scout: `metrics/cm5-fastedge-runs-v367-pregroup-scout/20260708T230145Z_b465c807b1dd_5d93784f0119_4a5f07e965bc/`
+  - Fused local label-range scout: `metrics/cm5-fastedge-runs-v368-local-label-ranges/20260708T230436Z_b465c807b1dd_b787d5a8bbab_f22ebeaabe90/`
+  - Fused local label-range reverse: `metrics/cm5-fastedge-runs-v369-local-label-ranges-reverse/20260708T230501Z_b465c807b1dd_b787d5a8bbab_f22ebeaabe90/`
+  - Existing emit switches: `metrics/cm5-fastedge-runs-v370-emit-existing-switches/20260708T230604Z_b465c807b1dd_5d93784f0119_f22ebeaabe90/`
+  - Relabel switches: `metrics/cm5-fastedge-runs-v371-relabel-switches/20260708T230639Z_b465c807b1dd_5d93784f0119_f22ebeaabe90/`
+  - Planned routing scout: `metrics/cm5-fastedge-runs-v372-planned-routing/20260708T230701Z_b465c807b1dd_5d93784f0119_f22ebeaabe90/`
+  - Hybrid0 reverse: `metrics/cm5-fastedge-runs-v373-hybrid0-reverse/20260708T230725Z_b465c807b1dd_5d93784f0119_f22ebeaabe90/`
+  - Hybrid0 baked default verify: `metrics/cm5-fastedge-runs-v374-hybrid0-default-verify/20260708T230853Z_b465c807b1dd_b2106bca23fb_2c69d4e3152f/`
+  - Hybrid0 baked reverse: `metrics/cm5-fastedge-runs-v375-hybrid0-default-reverse/20260708T230917Z_b465c807b1dd_b2106bca23fb_2c69d4e3152f/`
+- What was tested:
+  - Existing active-cell pregroup knobs:
+    - `FASTEDGE_DIRECT_LEAN_PREGROUP=1,FASTEDGE_DIRECT_LEAN_PAIR_PENDING=1`
+    - plus `FASTEDGE_DIRECT_LEAN_PAIR_ANY_PENDING=1`
+    - plus `FASTEDGE_DIRECT_LEAN_QUAD_PENDING=1`
+  - Short-lived code probe `FASTEDGE_DIRECT_FUSED_LOCAL_LABEL_RANGES=1` that kept row start/end ranges in locals in the fused planned emit+label loop. Code removed after reverse verify.
+  - Existing emit switches:
+    - `FASTEDGE_DIRECT_REUSE_IDENTICAL_ROWS=0`
+    - `FASTEDGE_DIRECT_ROW_PENDING_MERGE=0`
+    - `FASTEDGE_DIRECT_SLAB_BITSET_SCAN_ALL_ROWS=0,FASTEDGE_DIRECT_SLAB_BITSET_DIRTY_SCAN=1`
+    - `FASTEDGE_DIRECT_SLAB_BITSET_SCAN_ALL_ROWS=0,FASTEDGE_DIRECT_SLAB_BITSET_NONZERO_ROWS=1`
+  - Existing relabel switches:
+    - `FASTEDGE_DIRECT_PAR_RELABEL_GEOM=1`
+    - `FASTEDGE_DIRECT_PAR_RELABEL_FAST_BOUNDS=0`
+    - `FASTEDGE_DIRECT_RELABEL_LAZY_BOUNDS=1`
+  - Planned/slab routing:
+    - `FASTEDGE_DIRECT_SLAB_BITSET_HYBRID_MAX_ACTIVE_CELLS=0`
+    - `FASTEDGE_DIRECT_PLANNED_BITMASKABLE_MAX_ACTIVE_CELLS=96`
+    - `FASTEDGE_DIRECT_SLAB_BITSET_HYBRID_MAX_ACTIVE_CELLS=96`
+- Results:
+  - Pregroup:
+    - Pair pregroup preserved 1366 but was slower.
+    - Pair-any dropped to 1355 detections.
+    - Quad dropped to 1221 detections.
+    - Conclusion: pregrouping is not a safe run-shape compression layer for this detector.
+  - Fused local label ranges:
+    - First-order scout looked plausible: candidate total p95s `1.758 / 1.761 / 1.824 ms` vs current `2.087 / 1.841 / 1.808 ms`.
+    - Reverse verify rejected it. Candidate had emit spikes `1.347 / 1.407 ms` and total p95s up to `2.424 ms`.
+    - Code removed.
+  - Existing emit switches:
+    - `no_identical_reuse` was mixed and did not improve total p95.
+    - `no_row_pending` produced a `2.040 ms` total p95 and `1.177 ms` emit p95 spike.
+    - Dirty/nonzero slab scan modes did not beat current and added their own emit/total spikes.
+  - Relabel switches:
+    - `FASTEDGE_DIRECT_PAR_RELABEL_GEOM=1` was slower.
+    - `FASTEDGE_DIRECT_PAR_RELABEL_FAST_BOUNDS=0` was mixed and not a clear win.
+    - `FASTEDGE_DIRECT_RELABEL_LAZY_BOUNDS=1` dropped detections to 667.
+  - Planned/slab routing:
+    - Hybrid0 looked promising in V373 reverse verify:
+      - Hybrid0 total p95s: `1.751 / 1.789 / 1.933 / 1.799 / 1.743 ms`.
+      - Current total p95s: `2.020 / 1.802 / 1.777 / 1.798 / 2.141 ms`.
+      - Hybrid0 emit p95s: `0.966 / 0.988 / 1.082 / 1.053 / 0.966 ms`.
+    - Baked default verification did not hold:
+      - Combined V374+V375 baked hybrid0 total p95s: mean `1.835 ms`, median `1.806 ms`, max `2.128 ms`.
+      - Explicit old hybrid48 total p95s: mean `1.830 ms`, median `1.829 ms`, max `1.955 ms`.
+    - Reverted `FASTEDGE_DIRECT_SLAB_BITSET_HYBRID_MAX_ACTIVE_CELLS` to `48`.
+- Lesson:
+  - The current run shape is fragile: changes that reduce a visible operation in one order can move the spike elsewhere in reverse or baked verification.
+  - Hybrid0 suggests slab/planned routing is still a viable area, but the binary-level/default proof failed, so do not promote it.
+  - The next real emit attempt should probably measure per-frame outliers and correlate spikes with active-band shape before changing another global threshold.
+
+## V365-V366 auto4 profile and Rayon thread scout - no new default
+
+- Status: measurement/rejected; no source default change.
+- Artifacts:
+  - Auto4 vs auto8 detailed profile: `metrics/cm5-fastedge-runs-v365-auto4-vs-auto8-profile/20260708T225818Z_b465c807b1dd_5d93784f0119_4a5f07e965bc/`
+  - Rayon thread scout: `metrics/cm5-fastedge-runs-v366-rayon-threads-scout/20260708T225851Z_b465c807b1dd_5d93784f0119_4a5f07e965bc/`
+- Results:
+  - V365 auto4 and explicit auto8 both preserved 1366 detections.
+  - V365 showed the tracked emit work counters were identical between auto4 and auto8:
+    - `trace_emit_dispatch_pair_same`
+    - `trace_emit_dispatch_single_partial`
+    - `trace_emit_planned_row_runs`
+    - `trace_emit_single_bitmask16_rows`
+    - `trace_emit_grouped_mask_rows`
+    - `trace_emit_row_runs`
+  - Profile timings still favored auto4 in publish unaccounted:
+    - auto4 `trace_publish` p95 `0.788 ms`, unaccounted `0.254 ms`.
+    - auto8 `trace_publish` p95 `0.883 ms`, unaccounted `0.349 ms`.
+  - V366 tested `RAYON_NUM_THREADS=2/3/4`.
+    - 2-thread current detect p95s: `1.853 / 1.765 / 1.808 ms`.
+    - 3-thread detect p95s: `1.800 / 1.826 / 1.893 ms`.
+    - 4-thread detect p95s: `1.836 / 1.763 / 1.843 ms`.
+    - Emit p95s did not improve reliably; 3 threads was consistently worse in emit, and 4 threads was mixed with a mask spike.
+- Lesson:
+  - Keep `RAYON_NUM_THREADS=2`.
+  - Keep V358 auto4 as the baseline, but do not overstate it as a counter-shape change. Its benefit showed up as timing stability, not in the tracked work counters.
+
+## V359-V364 auto4 emit follow-up probes rejected - parallel publisher stays
+
+- Status: rejected; no additional default change after V358.
+- Artifacts:
+  - Same-cutoff scout: `metrics/cm5-fastedge-runs-v359-same-cutoff-scout/20260708T225127Z_b465c807b1dd_5d93784f0119_4a5f07e965bc/`
+  - No-same-group reverse verify: `metrics/cm5-fastedge-runs-v360-no-same-group-reverse-verify/20260708T225156Z_b465c807b1dd_5d93784f0119_4a5f07e965bc/`
+  - Planned/slab threshold scout: `metrics/cm5-fastedge-runs-v361-planned-threshold-scout/20260708T225238Z_b465c807b1dd_5d93784f0119_4a5f07e965bc/`
+  - Hybrid32 reverse verify: `metrics/cm5-fastedge-runs-v362-hybrid32-auto4-reverse-verify/20260708T225314Z_b465c807b1dd_5d93784f0119_4a5f07e965bc/`
+  - Auto4 detailed profile: `metrics/cm5-fastedge-runs-v363-auto4-active-publisher-profile/20260708T225346Z_b465c807b1dd_5d93784f0119_4a5f07e965bc/`
+  - Two-range sequential publish scout: `metrics/cm5-fastedge-runs-v364-two-range-seq-scout/20260708T225613Z_b465c807b1dd_108bf55bae84_1e819f75fbf0/`
+- What was tested:
+  - `FASTEDGE_DIRECT_UNROLL_SAME_CUTOFF_BITS=1`
+  - `FASTEDGE_DIRECT_ROW_GROUP_SAME_CUTOFF=0`
+  - Planned/slab thresholds:
+    - `FASTEDGE_DIRECT_SLAB_BITSET_HYBRID_MAX_ACTIVE_CELLS=32`
+    - `FASTEDGE_DIRECT_SLAB_BITSET_HYBRID_MAX_ACTIVE_CELLS=40`
+    - `FASTEDGE_DIRECT_SLAB_BITSET_HYBRID_MAX_ACTIVE_CELLS=56`
+    - `FASTEDGE_DIRECT_PLANNED_BITMASKABLE_MAX_ACTIVE_CELLS=48`
+  - A short-lived code probe `FASTEDGE_DIRECT_TWO_RANGE_PUBLISH_SEQ=1` that bypassed `rayon::join` in the two-range publisher; code removed after test.
+- Results:
+  - All tested cases preserved 1366 detections.
+  - Same-cutoff grouping:
+    - V359 no-same-group looked promising in first order, with emit p95s around `1.036 / 1.013 / 0.992 ms`.
+    - V360 reverse verify was mixed and not better than current; no-same-group emit p95s were `1.135 / 0.995 / 1.014 / 1.084 / 0.966 ms` vs current `1.065 / 0.946 / 0.999 / 1.009 / 0.971 ms`.
+    - Kept same-cutoff grouping enabled.
+  - Planned/slab threshold tuning:
+    - V361 scout had no stable winner; hybrid32 had two good repeats and one spike.
+    - V362 reverse verify rejected hybrid32; hybrid32 emit p95s `1.052 / 0.952 / 0.989 / 0.948 / 1.005 ms` vs current `1.031 / 0.970 / 1.014 / 0.979 / 1.123 ms`, total p95 mixed and not clearly better.
+  - Auto4 detailed profile:
+    - `emit_trace_cc_runs` p95 about 1.267 ms with profiling enabled.
+    - `trace_publish` p95 about 0.957 ms.
+    - Inside publish: row emit p95 about 0.476 ms, row label p95 about 0.114 ms, relabel p95 about 0.170 ms.
+    - Publish unaccounted was large under profiling, about 0.441 ms p95, so a sequential two-range probe was tested.
+  - Sequential two-range publish:
+    - Slower than parallel. Sequential detect p95s `1.990 / 1.996 / 2.058 ms` vs parallel `2.078 / 1.812 / 1.796 ms`.
+    - Kept `rayon::join`; removed the sequential probe.
+- Lesson:
+  - Under auto4, same-cutoff grouping and planned/slab thresholds are not stable wins.
+  - The parallel two-range publisher is still paying for itself; the profiling "publish unaccounted" bucket is not an invitation to serialize the two halves.
+  - Next viable emit work likely needs a new data shape inside row emit or row labeling, not another top-level routing knob.
+
+## V358 active-cell auto-group max lowered to 4 - new default
+
+- Status: accepted default change.
+- Source change:
+  - `tools/fastedge-env/src/lib.rs`
+  - `EIDOS_ACTIVE_CELL_AUTO_GROUP_MAX` default changed from `8` to `4`.
+- Why:
+  - V347 profile showed high planned-row read volume:
+    - `trace_emit_single_bitmask16_rows` p95 about 18.7k.
+    - `trace_emit_grouped_mask_rows` p95 about 10.2k.
+  - Same-cutoff groups are useful because they use wide NEON reads, but arbitrary auto-groups can trade fewer planned ops for more scalar grouped reads.
+  - Lowering auto-group max keeps useful grouping while avoiding some larger arbitrary groups.
+- Artifacts:
+  - Scout: `metrics/cm5-fastedge-runs-v356-auto-group-scout/20260708T224744Z_b465c807b1dd_b9936cabf491_1483b6ddc58a/`
+  - Reverse verify: `metrics/cm5-fastedge-runs-v357-auto-group4-reverse-verify/20260708T224819Z_b465c807b1dd_b9936cabf491_1483b6ddc58a/`
+  - Baked-default verify: `metrics/cm5-fastedge-runs-v358-auto-group4-default-verify/20260708T224946Z_b465c807b1dd_5d93784f0119_4a5f07e965bc/`
+- Results:
+  - All tested auto-group settings preserved 1366 detections.
+  - V356 scout:
+    - Current auto8 detect p95s: `1.755 / 1.861 / 1.851 ms`.
+    - Auto4 detect p95s: `1.775 / 1.764 / 1.724 ms`.
+    - Auto4 emit p95s: `0.986 / 0.963 / 0.950 ms` vs current `0.946 / 1.116 / 0.995 ms`.
+  - V357 reverse verify:
+    - Auto4 detect p95s: `1.991 / 1.794 / 1.763 / 1.891 / 1.743 ms`.
+    - Current auto8 detect p95s: `1.867 / 1.787 / 2.099 / 1.828 / 2.052 ms`.
+    - Auto4 lowered the worst total p95 spikes while preserving detections.
+  - V358 baked-default verify:
+    - New default auto4 detect p95s: `1.793 / 1.753 / 1.763 / 1.832 / 1.775 ms`.
+    - Explicit old auto8 detect p95s: `1.944 / 1.820 / 2.121 / 1.750 / 1.896 ms`.
+    - New default auto4 emit p95s: `1.042 / 0.955 / 0.995 / 1.059 / 0.994 ms`.
+    - Explicit old auto8 emit p95s: `1.131 / 1.018 / 1.192 / 1.004 / 0.974 ms`.
+- Lesson:
+  - The useful axis was not "more grouping is always faster"; it was choosing grouping that avoids expensive arbitrary scalar grouped reads.
+  - This is a small but real shape win and should be treated as the current baseline for future emit work.
+
+## V348-V355 active-publisher probes rejected - no new default
+
+- Status: rejected; no source default change.
+- Artifacts:
+  - Routing scout: `metrics/cm5-fastedge-runs-v348-active-publisher-routing-scout/20260708T223108Z_b465c807b1dd_b9936cabf491_a12f0e31c9f3/`
+  - Routing verify: `metrics/cm5-fastedge-runs-v349-active-publisher-routing-verify/20260708T223138Z_b465c807b1dd_b9936cabf491_a12f0e31c9f3/`
+  - `hybrid32_no_fuse` reverse verify: `metrics/cm5-fastedge-runs-v350-hybrid32-no-fuse-reverse-verify/20260708T223235Z_b465c807b1dd_b9936cabf491_a12f0e31c9f3/`
+  - `no_label_range` reverse verify: `metrics/cm5-fastedge-runs-v351-no-label-range-reverse-verify/20260708T223255Z_b465c807b1dd_b9936cabf491_a12f0e31c9f3/`
+  - Run-clear/prefill scout: `metrics/cm5-fastedge-runs-v352-run-clear-prefill-scout/20260708T223843Z_b465c807b1dd_7905d9681178_2f9a90fe1998/`
+  - Prefill reverse verify: `metrics/cm5-fastedge-runs-v353-gap1-prefill-reverse-verify/20260708T223918Z_b465c807b1dd_7905d9681178_2f9a90fe1998/`
+  - Planned-default fast scout: `metrics/cm5-fastedge-runs-v354-planned-default-fast-scout/20260708T224243Z_b465c807b1dd_2b8c71f222dd_5e8efe93e3b1/`
+  - Run-clear carry verify: `metrics/cm5-fastedge-runs-v355-run-clear-carry-verify/20260708T224515Z_b465c807b1dd_821b00723610_f250a99c15e9/`
+- What was tested:
+  - Existing routing knobs around the active labeled publisher:
+    - `FASTEDGE_DIRECT_FUSE_PLANNED_ROW_LABEL=0`
+    - `FASTEDGE_DIRECT_SLAB_BITSET_HYBRID_MAX_ACTIVE_CELLS=32`
+    - `FASTEDGE_DIRECT_LABEL_RANGE_APPLY=0`
+    - combinations of those knobs.
+  - Exact-output code probes in `row_threshold_runs.rs`:
+    - Replacing dynamic run-clear masks with a carry-clear helper.
+    - Gap-1 prefill of bitmasks before pushing runs.
+    - A default planned-row emitter specialization that removed generic profile/pixel/fill config work from the hot planned path.
+- Results:
+  - All cases preserved 1366 detections when the detector completed.
+  - V349 first-pass routing looked promising but did not survive reverse-order verifies:
+    - `hybrid32_no_fuse` V350: candidate detect p95s were not better than current; candidate emit p95s were about `1.087 ms` vs current about `1.083 ms`.
+    - `no_label_range` V351: candidate was worse; emit p95 about `1.366 ms` vs current about `1.188 ms`.
+  - V352 gap-1 prefill looked mildly promising in first order, but V353 reverse verify was mixed and noisy:
+    - prefill emit p95s: `1.232 / 1.014 / 1.165 / 1.155 / 0.991 ms`
+    - clear-only emit p95s: `1.125 / 1.021 / 1.177 / 1.197 / 1.150 ms`
+    - Not stable enough to keep, and it added a hot-path env branch.
+  - V354 default planned-row specialization was flat:
+    - clear-only emit p95s: `0.957 / 1.017 / 0.981 ms`
+    - specialized emit p95s: `0.947 / 1.044 / 0.986 ms`
+    - No clear win, and decode p95 drifted worse in two runs.
+  - V355 clean run-clear carry verify also failed to prove a reliable win:
+    - detect p95s: `1.917 / 1.751 / 1.767 / 1.946 / 2.008 ms`
+    - Kept detections, but not enough evidence to carry code forward.
+- Lesson:
+  - Existing active-publisher routing knobs are mostly noise/order traps.
+  - Tiny local bit-loop changes are not enough by themselves.
+  - The next emit strike needs a larger shape change with direct row-stage profiling enabled, likely reducing the planned-row operation count or changing how row emit and label share work, not just micro-optimizing individual run pushes.
+
+## V347 active labeled-publisher profile - next target identified
+
+- Status: measurement only; no source default change.
+- Artifact:
+  - `metrics/cm5-fastedge-runs-v347-active-publisher-profile/20260708T222954Z_b465c807b1dd_b9936cabf491_a12f0e31c9f3/`
+- Setup:
+  - `FASTEDGE_DIRECT_PROFILE=1,FASTEDGE_DIRECT_ROW_STAGE_PROFILE=1,FASTEDGE_DIRECT_EMIT_DETAIL_PROFILE=1`
+  - One CM5 pass over all 78 images.
+- Result:
+  - Preserved 1366 detections.
+  - `detect_wall` p95 about 1.923 ms.
+  - `emit_trace_cc_runs` p95 about 1.154 ms.
+  - `trace_publish` p95 about 0.787 ms.
+  - Inside publish:
+    - `trace_publish_row_emit` p95 about 0.495 ms.
+    - `trace_publish_row_label` p95 about 0.122 ms.
+    - Top band dominates: top row emit p95 about 0.495 ms vs bottom about 0.356 ms.
+    - Publish unaccounted p95 about 0.056 ms.
+  - After publish:
+    - `trace_relabel` p95 about 0.173 ms.
+    - `trace_join` p95 about 0.031 ms.
+- Lesson:
+  - The next real emit strike should be in the active labeled parallel publisher, especially row emission and then relabel.
+  - Row-span exact replay probes were aimed at the wrong path for the current default.
+
+## V341-V346 radical emit/front-end scouts rejected - no new default
+
+- Status: rejected; no default change.
+- Why:
+  - Pushed beyond local bitmask/push mechanics and tested larger shape changes aimed at cutting `emit_trace_cc_runs`.
+  - Also implemented a short-lived `FASTEDGE_DIRECT_EXACT_ROW_MAJOR_ONLINE_LABEL=1` probe for the row-span exact path, then removed it after finding it does not touch the default hot path and forced row-spans are not a valid detector path.
+- Artifacts:
+  - Existing radical gates scout: `metrics/cm5-fastedge-runs-v341-radical-scout/20260708T222044Z_b465c807b1dd_b9936cabf491_1483b6ddc58a/`
+  - Row-major online-label scouts: `metrics/cm5-fastedge-runs-v342-row-major-online-label-scout/20260708T222348Z_b465c807b1dd_4546ee19826f_3c11224237e7/` and `metrics/cm5-fastedge-runs-v343-row-major-online-label-gap1-scout/20260708T222641Z_b465c807b1dd_745bcca53961_a12f0e31c9f3/`
+  - Row-span/ROI scout: `metrics/cm5-fastedge-runs-v344-radical-rowspan-roi-scout/20260708T222723Z_b465c807b1dd_745bcca53961_a12f0e31c9f3/`
+  - Geom-only/current-component scout: `metrics/cm5-fastedge-runs-v345-geom-only-current-scout/20260708T222742Z_b465c807b1dd_745bcca53961_a12f0e31c9f3/`
+  - Split-band scout: `metrics/cm5-fastedge-runs-v346-split-band-scout/20260708T222757Z_b465c807b1dd_745bcca53961_a12f0e31c9f3/`
+- Results:
+  - Existing gates:
+    - `FASTEDGE_DIRECT_EXACT_ONLINE_GEOM_SIDECAR=1`: preserved 1366 but did not beat current.
+    - `FASTEDGE_DIRECT_GEOM_ONLY=1,FASTEDGE_DIRECT_GEOM_ONLY_TWO_BAND=1`: found 1368 but p95 was about 2.689 ms vs current about 2.146 ms in the scout.
+    - `FASTEDGE_LIVE_COMPONENT_FRONTEND=1`: preserved 1366 but did not beat current.
+  - Row-major online-label probe:
+    - Preserved 1366 when tested alone, but it did not engage on the default labeled-parallel publisher path.
+    - Forced row-span path with `FASTEDGE_DIRECT_TRACE_ROW_SPANS=1` returned 0 detections, with or without the online-label probe.
+  - ROI/component frontend:
+    - `FASTEDGE_LIVE_ROI_FRONTEND=fastedge-cell-component,...,FASTEDGE_DIRECT_EMIT_FRONTEND_ROIS=1` dropped to 1358 detections and was slower.
+  - Geom-only/current-component pairing:
+    - `current_no_compact` preserved 1366 but was slower.
+    - Geom-only pairings found 1368 but were much slower: about 2.769-3.854 ms p95 in the scout.
+  - Split-band publisher variants:
+    - `FASTEDGE_DIRECT_SPLIT_BANDS=4,FASTEDGE_DIRECT_AUTO_SPLIT=1` preserved 1366 but was slower.
+    - `FASTEDGE_DIRECT_SPLIT_BANDS=8` returned 0 detections.
+    - `FASTEDGE_DIRECT_SPLIT_BANDS=4,FASTEDGE_DIRECT_DEFER_BOTTOM_LABEL_OFFSET=0` preserved 1366 but was slower.
+- Lesson:
+  - The default hot route is the labeled parallel row-run publisher in `emit_fastedge_mask_only_rowruns_nomask_from_cached_grids`, not the row-span exact replay path.
+  - The current viable emit target is still the two-band labeled publisher internals: row emit/publish/join behavior, not row-span exact labeling.
+  - ROI/geom-only frontends can reduce or change downstream shape, but they either lose detections or trade the emit cost for worse geometry/relabel/post timing.
+
+## V340 unchecked scalar bitmask16 probe rejected - code removed
+
+- Status: rejected; code removed.
+- Why:
+  - After V339 showed the NEON bitmask16 probe was not repeatable, tested a different exact-output scalar helper change: an opt-in unchecked/unrolled 16-byte threshold reader behind `FASTEDGE_FAST_CELL_GRID_BITMASK16_UNCHECKED=1`.
+  - The goal was to remove loop/bounds-check overhead in the hot `bitmask16_le_u8_at` helper without changing threshold math.
+- Artifact:
+  - `metrics/cm5-fastedge-runs-v340-bitmask16-unchecked-scout/20260708T221455Z_b465c807b1dd_202d8185280a_ee0a832bfaa3/`
+- Results:
+  - Both cases preserved 1366 detections.
+  - Rejected: detect p95 mean was essentially unchanged, unchecked about 1.971 ms vs current about 1.971 ms.
+  - `emit_trace_cc_runs` p95 mean was also unchanged, unchecked about 1.143 ms vs current about 1.145 ms.
+  - ROI/decode/boundary p95 drifted slightly worse under the probe.
+- Lesson:
+  - The local bitmask16 scalar reader is not the practical bottleneck by itself.
+  - Further row-major exact work should reduce total row/cell replay volume or change a larger stage shape, not just bitmask helper mechanics.
+
+## V339 row-major exact emitter probes rejected - code removed
+
+- Status: rejected; code removed.
+- Why:
+  - V336/V338 evidence pointed at the row-major exact emitter inside `FastCellGridSelectedCellExactRunBuilder::build_row_major_into`.
+  - Tested two exact-output probes:
+    - `FASTEDGE_FAST_CELL_GRID_BITMASK16_NEON=1`: replace this file's scalar 16-byte threshold mask helper with an AArch64 NEON `vaddv_u8` movemask.
+    - `FASTEDGE_FAST_CELL_GRID_EXACT_ROW_MAJOR_PENDING_PUSH=1`: use the existing pending interval accumulator and `push_bitmask16_binary_intervals` inside the row-major exact loop instead of repeated `push_or_extend_run`.
+- Artifacts:
+  - NEON-only scout: `metrics/cm5-fastedge-runs-v339-fast-cell-bitmask16-neon/20260708T220747Z_b465c807b1dd_13b406e65c6d_9b037cb42840/`
+  - Pending/neon/combo scout: `metrics/cm5-fastedge-runs-v339-rowmajor-pending-neon-scout/20260708T221009Z_b465c807b1dd_19a4079a9ae6_3b05d2a5afe2/`
+  - Pending reverse verify: `metrics/cm5-fastedge-runs-v339-pending-push-verify/20260708T221044Z_b465c807b1dd_19a4079a9ae6_3b05d2a5afe2/`
+- Results:
+  - All cases preserved 1366 detections.
+  - NEON-only scout was weak/mixed: detect p95 mean about 1.868 ms vs current about 1.917 ms; `emit_trace_cc_runs` p95 mean about 1.016 ms vs current about 1.056 ms.
+  - Four-case scout did not confirm NEON: neon detect p95 mean about 1.975 ms vs current about 1.926 ms; combo was worse at about 2.113 ms.
+  - Pending looked plausible in scout: detect p95 mean about 1.865 ms vs current about 1.926 ms; `emit_trace_cc_runs` p95 mean about 1.077 ms vs current about 1.108 ms.
+  - Pending failed reverse verification: detect p95 mean about 1.965 ms vs current about 1.937 ms; `emit_trace_cc_runs` p95 mean about 1.137 ms vs current about 1.133 ms.
+- Lesson:
+  - The row-major exact emitter push mechanics are not a stable win when changed locally.
+  - The file-local scalar bitmask16 helper also did not produce a repeatable win, likely because the added branch/instruction shape is too small relative to publish variance.
+  - Continue looking for changes that reduce the number of active cells or row-mask reads entering this emitter, rather than only changing per-mask mechanics.
+
 ## V338 existing publish-routing retests rejected - no new default
 
 - Status: rejected; no source default change.

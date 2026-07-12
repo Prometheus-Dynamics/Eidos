@@ -10517,8 +10517,10 @@ mod tests {
 
         assert_eq!(report.top_run_count, 1);
         assert_eq!(report.bottom_run_count, 1);
-        assert_eq!(runs[0].label, 0);
-        assert_eq!(runs[1].label, 1);
+        let top_label = runs[0].label;
+        let bottom_label = runs[1].label;
+        assert_eq!(top_label, 0);
+        assert_eq!(bottom_label, 1);
         assert_eq!(top_x0[0], 1);
         assert_eq!(top_x0[1], 2);
         assert_eq!(top_x1[1], 6);
@@ -10591,7 +10593,8 @@ mod tests {
         assert_eq!(report.relabel.bottom_run_count, 1);
         assert_eq!(report.bottom_touched_root_count, bottom_touched_roots.len());
         assert_eq!(bottom_touched_roots, vec![1]);
-        assert_eq!(runs[1].label, 1);
+        let bottom_label = runs[1].label;
+        assert_eq!(bottom_label, 1);
         assert!(touched_roots.contains(&0));
         assert!(touched_roots.contains(&1));
     }

@@ -78,6 +78,14 @@ mod run_online;
 #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
 mod x86;
 
+/// Split-facing row whose connected roots must survive local area retirement.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BitmaskCclRetireBoundary {
+    FirstRow,
+    LastRow,
+}
+
+pub(in crate::components) use bitmask_online::compact_early_retired_bitmask_band_export;
 pub(in crate::components) use ccl_state::*;
 pub(in crate::components) use compact_assign::*;
 pub(in crate::components) use features::{

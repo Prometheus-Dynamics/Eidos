@@ -2,11 +2,12 @@ use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 use crate::runtime_env::{
-    RoiFrontendMode, direct_emit_frontend_rois, fast_false_positive_gate_runtime_config,
-    live_extra_sample_mode, live_fastedge_runtime_config, live_hull_dp_sampling_config,
-    live_primary_sample_mode, live_quad_finder_config, live_trace_component_roi_config,
-    outer_border_gate_interior_margin, same_id_evidence_alternate_config,
-    same_id_geometry_alternate_config, trace_current_labeled_config,
+    RoiFrontendMode, direct_emit_frontend_rois, direct_emit_replay_iters,
+    fast_false_positive_gate_runtime_config, live_extra_sample_mode, live_fastedge_runtime_config,
+    live_hull_dp_sampling_config, live_primary_sample_mode, live_quad_finder_config,
+    live_trace_component_roi_config, outer_border_gate_interior_margin,
+    same_id_evidence_alternate_config, same_id_geometry_alternate_config,
+    trace_current_labeled_config,
 };
 use crate::{
     ArucoDictionaryKind, ArucoQuad, ArucoQuads, BitGridSamplerConfig, CandidateQuadFinder,
@@ -36,7 +37,7 @@ use crate::{
     },
     grid_corner_refine::{
         points_to_quad, refine_quad_corners_local_from_gray_with_config,
-        refine_quad_side_offsets_from_gray,
+        refine_quad_side_offsets_from_gray, refine_quad_side_offsets_from_gray_with_config,
     },
     predecode_quad_grid_pregate_passes,
     predecode_variants::{
@@ -109,6 +110,52 @@ const ACTIVE_CELL_LOCAL_OFFSETS: &[(i32, i32)] = &[
     (-6, 6),
     (6, 6),
 ];
+
+#[cfg(feature = "rayon")]
+struct PackedFrontendPrewake {
+    gate: std::sync::Arc<std::sync::atomic::AtomicU64>,
+    token: u64,
+}
+
+#[cfg(feature = "rayon")]
+impl PackedFrontendPrewake {
+    fn start(gate: &std::sync::Arc<std::sync::atomic::AtomicU64>) -> Self {
+        let token = gate
+            .fetch_add(2, std::sync::atomic::Ordering::AcqRel)
+            .wrapping_add(2);
+        let worker_gate = std::sync::Arc::clone(gate);
+        rayon::spawn(move || {
+            while worker_gate.load(std::sync::atomic::Ordering::Acquire) == token {
+                std::hint::spin_loop();
+            }
+        });
+        Self {
+            gate: std::sync::Arc::clone(gate),
+            token,
+        }
+    }
+
+    fn release(&mut self) {
+        if self.token == 0 {
+            return;
+        }
+        let _ = self.gate.compare_exchange(
+            self.token,
+            self.token.wrapping_add(1),
+            std::sync::atomic::Ordering::Release,
+            std::sync::atomic::Ordering::Relaxed,
+        );
+        self.token = 0;
+    }
+}
+
+#[cfg(feature = "rayon")]
+impl Drop for PackedFrontendPrewake {
+    fn drop(&mut self) {
+        self.release();
+    }
+}
+
 const FAILED_QUAD_LOCAL_SELECTED_TRANSFORMS: &[(i32, i32, i32)] = &[(100, 0, -6)];
 const FAILED_QUAD_FINE_SCALES_X100: &[i32] = &[100, 102, 98];
 const FAILED_QUAD_FINE_OFFSETS: &[(i32, i32)] = &[
@@ -386,7 +433,7 @@ fn capture_debug_decode_detections(
     }
 }
 
-fn trace_root_min_area() -> usize {
+pub(crate) fn trace_root_min_area() -> usize {
     env_usize_local("FASTEDGE_LIVE_TRACE_ROOT_MIN_AREA", 0)
 }
 
@@ -628,7 +675,7 @@ fn compact_cc_runs_to_trace_roots(scratch: &mut Scratch, height: usize) -> bool 
             )
         };
         if root < labels && scratch.split_active[root] != 0 {
-            run.label = root as u32;
+            run.label = root as u16;
             scratch.cc_runs[write] = run;
             write += 1;
         }
@@ -822,7 +869,7 @@ fn flush_component_row_spans(
             y: y as u16,
             x0: x0 as u16,
             x1: x1 as u16,
-            label: root as u32,
+            label: root as u16,
         });
     }
 }
@@ -874,7 +921,7 @@ fn solidify_cc_runs_to_component_bounds(scratch: &mut Scratch, height: usize) ->
                 y: y as u16,
                 x0: x0 as u16,
                 x1: x1 as u16,
-                label: root as u32,
+                label: root as u16,
             });
             scratch.cc_row_offsets[y + 1] = scratch.cc_row_offsets[y + 1].saturating_add(1);
         }
@@ -909,19 +956,42 @@ fn experimental_grid_box_pregate_enabled() -> bool {
 fn predecode_edge_refine_enabled() -> bool {
     std::env::var_os("FASTEDGE_PREDECODE_EDGE_REFINE")
         .and_then(|value| value.to_str().map(|value| value.trim().to_owned()))
-        .is_some_and(|value| !value.is_empty() && value != "0" && value != "false")
+        .map(|value| !value.is_empty() && value != "0" && value != "false")
+        .unwrap_or(true)
 }
 
-fn predecode_edge_refine_max_quads() -> usize {
-    std::env::var_os("FASTEDGE_PREDECODE_EDGE_REFINE_MAX_QUADS")
-        .and_then(|value| value.to_str().and_then(|value| value.parse::<usize>().ok()))
-        .unwrap_or(96)
+fn predecode_edge_refine_max_bbox_area() -> i32 {
+    std::env::var("FASTEDGE_PREDECODE_EDGE_REFINE_MAX_BBOX_AREA")
+        .ok()
+        .and_then(|value| value.parse::<i32>().ok())
+        .unwrap_or(30_000)
+        .max(0)
 }
 
-fn predecode_edge_refine_pregate_enabled() -> bool {
-    std::env::var_os("FASTEDGE_PREDECODE_EDGE_REFINE_PREGATE")
-        .and_then(|value| value.to_str().map(|value| value.trim().to_owned()))
-        .is_some_and(|value| !value.is_empty() && value != "0" && value != "false")
+fn predecode_edge_refine_max_opposite_ratio_x100() -> usize {
+    std::env::var("FASTEDGE_PREDECODE_EDGE_REFINE_MAX_OPPOSITE_RATIO_X100")
+        .ok()
+        .and_then(|value| value.parse::<usize>().ok())
+        .unwrap_or(160)
+}
+
+fn quad_opposite_side_ratio_x100(quad: ArucoQuad) -> usize {
+    let mut lengths = [0.0f32; 4];
+    for (index, length) in lengths.iter_mut().enumerate() {
+        let a = quad.corners[index];
+        let b = quad.corners[(index + 1) & 3];
+        let dx = (b.x - a.x) as f32;
+        let dy = (b.y - a.y) as f32;
+        *length = dx.hypot(dy);
+    }
+    let ratio = |a: f32, b: f32| {
+        if a <= f32::EPSILON || b <= f32::EPSILON {
+            usize::MAX
+        } else {
+            ((a.max(b) / a.min(b)) * 100.0).round() as usize
+        }
+    };
+    ratio(lengths[0], lengths[2]).max(ratio(lengths[1], lengths[3]))
 }
 
 fn experimental_active_cell_component_quads_enabled() -> bool {
@@ -1224,53 +1294,46 @@ fn append_active_cell_pregated_local_variants(
     added
 }
 
-fn append_predecode_edge_refined_quads(
+fn refine_predecode_quads_in_place(
     quads: &mut ArucoQuads,
     gray: &[u8],
     width: usize,
     height: usize,
-    dictionary_key_bits16: &[u64; 1024],
-    dictionary_min_hamming16: &[u8; 65536],
 ) -> usize {
     if gray.len() < width.saturating_mul(height) {
         return 0;
     }
     let original_len = quads.items.len();
-    let limit = original_len.min(predecode_edge_refine_max_quads());
-    let pregate_refined = predecode_edge_refine_pregate_enabled();
+    let limit = original_len;
+    let edge_refine_config = crate::runtime_env::live_edge_refine_config();
+    let max_bbox_area = predecode_edge_refine_max_bbox_area();
+    let max_opposite_ratio_x100 = predecode_edge_refine_max_opposite_ratio_x100();
     let mut added = 0usize;
     if limit == 0 {
         return 0;
     }
     for index in 0..limit {
         let quad = quads.items[index];
-        let Some(refined) = refine_quad_side_offsets_from_gray(quad, gray, width, height) else {
+        if (max_bbox_area > 0 && quad_bounds_i(quad).area > max_bbox_area)
+            || (max_opposite_ratio_x100 > 0
+                && quad_opposite_side_ratio_x100(quad) > max_opposite_ratio_x100)
+        {
+            continue;
+        }
+        let Some(refined) = refine_quad_side_offsets_from_gray_with_config(
+            quad,
+            gray,
+            width,
+            height,
+            &edge_refine_config,
+        ) else {
             continue;
         };
         if refined.corners == quad.corners {
             continue;
         }
-        if pregate_refined
-            && !predecode_quad_grid_pregate_passes(
-                gray,
-                width,
-                height,
-                refined,
-                4,
-                6,
-                true,
-                -1,
-                dictionary_key_bits16,
-                dictionary_min_hamming16,
-            )
-        {
-            continue;
-        }
-        let before = quads.items.len();
-        push_unique_quad_variant(quads, refined, width, height, usize::MAX);
-        if quads.items.len() != before {
-            added += 1;
-        }
+        quads.items[index] = refined;
+        added += 1;
     }
     added
 }
@@ -1343,7 +1406,6 @@ fn append_failed_quad_corner_split_variants(
     let split_scaled = failed_quad_local_split_scaled_enabled();
     let split_scaled_translate = failed_quad_local_split_scaled_translate_enabled();
     seen.clear();
-
     for &quad in &source.items {
         if dst.items.len() >= max_variants {
             break;
@@ -3910,9 +3972,6 @@ impl LiveFastedgeDetector {
         height: usize,
         dictionary_kind: ArucoDictionaryKind,
     ) -> Result<Self, Box<dyn std::error::Error>> {
-        if dictionary_kind != ArucoDictionaryKind::AprilTag16h5 {
-            return Err("fastedge live profile is currently tuned for AprilTag16h5".into());
-        }
         let live_config = live_fastedge_runtime_config()?;
         let pixels = width
             .checked_mul(height)
@@ -3923,16 +3982,29 @@ impl LiveFastedgeDetector {
             gray: std::sync::Arc::from(vec![0u8; pixels]),
         };
         let source_frame = gray_frame(&frame)?;
-        let dictionary = dictionary(ArucoDictionaryKind::AprilTag16h5);
+        let dictionary = dictionary(dictionary_kind);
         let dictionary_lookup = dictionary.compact_lookup_table();
         let dictionary_key_bits16 = build_dictionary_key_bits16(&dictionary_lookup);
         let dictionary_min_hamming16 = build_dictionary_min_hamming16(&dictionary_lookup);
+        if dictionary_kind == ArucoDictionaryKind::AprilTag16h5 {
+            crate::predecode_pregate::prewarm_exact_pair_filter();
+        }
         let primary_sample_mode = live_primary_sample_mode()?;
         let extra_sample_mode = live_extra_sample_mode()?;
+        let primary_max_correction_bits = if dictionary_kind == ArucoDictionaryKind::AprilTag16h5 {
+            live_primary_decoder_max_correction_bits()
+        } else {
+            dictionary.max_correction_bits
+        };
+        let extra_max_correction_bits = if dictionary_kind == ArucoDictionaryKind::AprilTag16h5 {
+            live_extra_decoder_max_correction_bits()
+        } else {
+            dictionary.max_correction_bits
+        };
         let decoder = QuadDetectionDecoder::new_with_config(
             dictionary,
             QuadDetectionDecoderConfig {
-                max_correction_bits: live_primary_decoder_max_correction_bits(),
+                max_correction_bits: primary_max_correction_bits,
                 sampler: BitGridSamplerConfig {
                     marker_size: dictionary.marker_size,
                     threshold: 128,
@@ -3944,7 +4016,7 @@ impl LiveFastedgeDetector {
         let extra_decoder = QuadDetectionDecoder::new_with_config(
             dictionary,
             QuadDetectionDecoderConfig {
-                max_correction_bits: live_extra_decoder_max_correction_bits(),
+                max_correction_bits: extra_max_correction_bits,
                 sampler: BitGridSamplerConfig {
                     marker_size: dictionary.marker_size,
                     threshold: 128,
@@ -3959,10 +4031,21 @@ impl LiveFastedgeDetector {
             quad_finder_config,
             live_config.parallel_trace_task_count,
         );
+        #[allow(unused_mut)]
+        let mut scratch = Scratch::default();
+        #[cfg(feature = "rayon")]
+        {
+            let mut workspace = crate::roi_frontend_env::IsolatedPackedBottomWorkspace::default();
+            workspace
+                .ccl
+                .set_connectivity(eidos_mask::Connectivity::Eight);
+            scratch.isolated_packed_bottom_workspace = Some(Box::new(workspace));
+        }
 
         Ok(Self {
             width,
             height,
+            dictionary_kind,
             live_config,
             force_current_boundary_quads: false,
             force_trace_component_roi_min_pixels: 0,
@@ -3971,7 +4054,9 @@ impl LiveFastedgeDetector {
             frame,
             source_frame: Some(source_frame),
             mask_frame: eidos_mask::byte_mask_frame(width, height)?,
-            scratch: Scratch::default(),
+            scratch,
+            #[cfg(feature = "rayon")]
+            packed_prewake_gate: std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0)),
             compact_runs: CompactRunImage::new(width as u32, height as u32),
             binary_runs: Vec::with_capacity((pixels / 16).max(4096)),
             component_finder: ConnectedComponents::with_algorithm(
@@ -4021,6 +4106,7 @@ impl LiveFastedgeDetector {
             cross_id_evidence_scores: Vec::with_capacity(96),
             cross_id_kept_scores: Vec::with_capacity(96),
             final_cleanup_drop: Vec::with_capacity(96),
+            final_cleanup_metadata: Vec::with_capacity(96),
             variant_skip_centers: Vec::with_capacity(96),
             variant_seen_keys: std::collections::HashSet::with_capacity(512),
         })
@@ -4116,13 +4202,19 @@ impl LiveFastedgeDetector {
         let source_setup = source_setup_start.elapsed();
 
         let quad_mode = live_config.quad_mode;
+        let supports_16h5_fast_path = self.dictionary_kind == ArucoDictionaryKind::AprilTag16h5;
         let hull_dp_sampling = live_hull_dp_sampling_config();
         let hull_dp_row_points = hull_dp_sampling.row_points;
         let hull_dp_row4_max_rows = hull_dp_sampling.row4_max_rows;
         let hull_dp_max_sampled_rows = hull_dp_sampling.max_sampled_rows;
         let base_extra_decode_enabled = live_config.base_extra_decode_enabled;
         let variant_extra_decode_enabled = live_config.variant_extra_decode_enabled;
-        let mut primary_variants_enabled = live_config.primary_variants_enabled;
+        let mut base_extra_pregate = live_config.base_extra_pregate;
+        if !supports_16h5_fast_path {
+            base_extra_pregate.enabled = false;
+        }
+        let mut primary_variants_enabled =
+            supports_16h5_fast_path && live_config.primary_variants_enabled;
         let fused_primary_variants = live_config.fused_primary_variants;
         let _supplemental_variants_enabled = live_config.supplemental_variants_enabled;
         let primary_max_variants = live_config.primary_max_variants;
@@ -4148,8 +4240,12 @@ impl LiveFastedgeDetector {
         let parallel_trace_task_count = live_config.parallel_trace_task_count;
         let component_frontend = live_component_frontend_enabled()
             && matches!(roi_frontend_config.mode, RoiFrontendMode::FullFrame);
-
         let total_start = Instant::now();
+
+        #[cfg(feature = "rayon")]
+        let mut packed_prewake = external_cc
+            .is_none()
+            .then(|| PackedFrontendPrewake::start(&self.packed_prewake_gate));
 
         let mask_start = Instant::now();
         if external_cc.is_none() {
@@ -4370,13 +4466,17 @@ impl LiveFastedgeDetector {
                 &mut self.extra_detections,
                 &mut self.base_extra_decode_quads,
                 &mut self.base_primary_decode_keys,
-                &live_config.base_extra_pregate,
+                &base_extra_pregate,
                 source_frame,
                 &self.roi_quads,
                 &self.dictionary_key_bits16,
                 &self.dictionary_min_hamming16,
                 &mut self.detections,
             )?;
+            let decode_base_primary = decode_base_report.primary_elapsed;
+            let decode_base_extra_select = decode_base_report.extra_select_elapsed;
+            let decode_base_extra = decode_base_report.extra_elapsed;
+            let decode_base_extra_publish = decode_base_report.extra_publish_elapsed;
             let decode_base_stats = LiveDecodePassStats::from_union_report(decode_base_report);
             let decode_base = decode_base_start.elapsed();
             let base_extra_decode_quad_count = self.base_extra_decode_quads.items.len();
@@ -4491,6 +4591,7 @@ impl LiveFastedgeDetector {
             let final_postprocess = Self::run_final_postprocess(
                 source_frame,
                 live_config,
+                supports_16h5_fast_path,
                 &mut self.detections,
                 &self.roi_quads,
                 &self.dictionary_lookup,
@@ -4502,6 +4603,7 @@ impl LiveFastedgeDetector {
                 &mut self.cross_id_kept_scores,
                 &mut self.detection_dedup_metas,
                 &mut self.final_cleanup_drop,
+                &mut self.final_cleanup_metadata,
             )?;
             let decode_post = decode_start.elapsed();
 
@@ -4571,6 +4673,10 @@ impl LiveFastedgeDetector {
                 quad_dedup,
                 build_primary_variants,
                 decode_base,
+                decode_base_primary,
+                decode_base_extra_select,
+                decode_base_extra,
+                decode_base_extra_publish,
                 filter_primary_variants,
                 pregate_primary_variants,
                 decode_primary_variants,
@@ -4653,6 +4759,8 @@ impl LiveFastedgeDetector {
                 trace_label_new_count: 0,
                 trace_label_union_count: 0,
                 trace_label_find_count: 0,
+                trace_label_root_canonical_hit_count: 0,
+                trace_label_root_full_walk_count: 0,
                 trace_label_previous_scan_count: 0,
                 trace_label_overlap_count: 0,
                 trace_label_bound_update_count: 0,
@@ -4865,12 +4973,21 @@ impl LiveFastedgeDetector {
             } else {
                 self.trace_rois.as_slice()
             };
-            emit_fastedge_mask_cc_runs_from_cached_grids_for_mode_scoped(
-                &self.frame,
-                &mut self.scratch,
-                TRACE_MASK_MODE,
-                emit_trace_rois,
-            )
+            #[cfg(feature = "rayon")]
+            if let Some(prewake) = packed_prewake.as_mut() {
+                prewake.release();
+            }
+            let replay_iters = direct_emit_replay_iters();
+            let mut mask_pixels = 0;
+            for _ in 0..replay_iters {
+                mask_pixels = emit_fastedge_mask_cc_runs_from_cached_grids_for_mode_scoped(
+                    &self.frame,
+                    &mut self.scratch,
+                    TRACE_MASK_MODE,
+                    emit_trace_rois,
+                );
+            }
+            mask_pixels
         };
         let emit_trace_cc_runs = emit_trace_cc_runs_start.elapsed();
         if external_cc.is_some() && self.force_primary_variants_min_cc_labels > 0 {
@@ -5562,13 +5679,11 @@ impl LiveFastedgeDetector {
 
         let predecode_edge_refine_start = Instant::now();
         if predecode_edge_refine_enabled()
-            && append_predecode_edge_refined_quads(
+            && refine_predecode_quads_in_place(
                 &mut self.roi_quads,
                 self.frame.gray.as_ref(),
                 self.width,
                 self.height,
-                &self.dictionary_key_bits16,
-                &self.dictionary_min_hamming16,
             ) > 0
         {
             roi_quads_deduped = false;
@@ -5708,13 +5823,17 @@ impl LiveFastedgeDetector {
             &mut self.extra_detections,
             &mut self.base_extra_decode_quads,
             &mut self.base_primary_decode_keys,
-            &live_config.base_extra_pregate,
+            &base_extra_pregate,
             source_frame,
             &self.roi_quads,
             &self.dictionary_key_bits16,
             &self.dictionary_min_hamming16,
             &mut self.detections,
         )?;
+        let decode_base_primary = decode_base_report.primary_elapsed;
+        let decode_base_extra_select = decode_base_report.extra_select_elapsed;
+        let decode_base_extra = decode_base_report.extra_elapsed;
+        let decode_base_extra_publish = decode_base_report.extra_publish_elapsed;
         let decode_base_stats = LiveDecodePassStats::from_union_report(decode_base_report);
         let decode_base = decode_base_start.elapsed();
         let base_extra_decode_quad_count = self.base_extra_decode_quads.items.len();
@@ -5939,7 +6058,7 @@ impl LiveFastedgeDetector {
             primary_core_added_detection_count = self.detections.items.len().saturating_sub(before);
             decode_primary_core = start.elapsed();
         }
-        if failed_quad_local_search_enabled() {
+        if failed_quad_local_search_enabled() && supports_16h5_fast_path {
             let start = Instant::now();
             filter_variant_quads_not_near_detections_with_scratch(
                 &self.roi_quads,
@@ -5953,14 +6072,39 @@ impl LiveFastedgeDetector {
             failed_local_filter_build = failed_local_initial_filter;
             let max_variants = failed_quad_local_search_max_variants();
             let local_min_support = failed_quad_local_min_support();
-            let local_grid_total = failed_quad_local_search_grid_total();
-            let local_grid_border = failed_quad_local_search_grid_border();
-            let local_outer_delta = failed_quad_local_outer_delta();
-            let pregate_enabled = failed_quad_local_pregate_enabled();
-            let pregate_min_delta = failed_quad_local_pregate_min_delta();
-            let pregate_min_range = failed_quad_local_pregate_min_range();
-            let pregate_point_exact = failed_quad_local_pregate_point_exact();
-            let pregate_point_max_hamming = failed_quad_local_pregate_point_max_hamming();
+            let local_grid_total = if supports_16h5_fast_path {
+                failed_quad_local_search_grid_total()
+            } else {
+                0
+            };
+            let local_grid_border = if supports_16h5_fast_path {
+                failed_quad_local_search_grid_border()
+            } else {
+                0
+            };
+            let local_outer_delta = if supports_16h5_fast_path {
+                failed_quad_local_outer_delta()
+            } else {
+                0
+            };
+            let pregate_enabled = supports_16h5_fast_path && failed_quad_local_pregate_enabled();
+            let pregate_min_delta = if supports_16h5_fast_path {
+                failed_quad_local_pregate_min_delta()
+            } else {
+                0
+            };
+            let pregate_min_range = if supports_16h5_fast_path {
+                failed_quad_local_pregate_min_range()
+            } else {
+                0
+            };
+            let pregate_point_exact =
+                supports_16h5_fast_path && failed_quad_local_pregate_point_exact();
+            let pregate_point_max_hamming = if supports_16h5_fast_path {
+                failed_quad_local_pregate_point_max_hamming()
+            } else {
+                -1
+            };
             if failed_quad_local_sequential_enabled() {
                 self.variant_quads.items.clear();
                 self.variant_quads
@@ -6564,7 +6708,7 @@ impl LiveFastedgeDetector {
                 }
             }
         }
-        if failed_quad_fine_search_enabled() {
+        if supports_16h5_fast_path && failed_quad_fine_search_enabled() {
             let start = Instant::now();
             filter_variant_quads_not_near_detections_with_scratch(
                 &self.roi_quads,
@@ -6628,33 +6772,41 @@ impl LiveFastedgeDetector {
         // Failed-local and fine/extra rescue work have separate timing fields below.
         let decode_primary_variants = decode_primary_core;
 
-        let supplemental_variants = Self::run_supplemental_variants(SupplementalVariantRunArgs {
-            source_frame,
-            live_config,
-            width: self.width,
-            height: self.height,
-            roi_quads: &self.roi_quads,
-            roi_quads_deduped,
-            supplemental_variant_source_quads: &mut self.supplemental_variant_source_quads,
-            detections: &mut self.detections,
-            filtered_variant_quads: &mut self.filtered_variant_quads,
-            variant_skip_centers: &mut self.variant_skip_centers,
-            dictionary_key_bits16: &self.dictionary_key_bits16,
-            dictionary_min_hamming16: self.dictionary_min_hamming16.as_ref(),
-            pregated_supplemental_source_quads: &mut self.pregated_supplemental_source_quads,
-            supplemental_variant_quads: &mut self.supplemental_variant_quads,
-            variant_seen_keys: &mut self.variant_seen_keys,
-            pregated_supplemental_variant_quads: &mut self.pregated_supplemental_variant_quads,
-            decoder: &mut self.decoder,
-            extra_decoder: &mut self.extra_decoder,
-            extra_decode_quads: &mut self.base_extra_decode_quads,
-            primary_decode_keys: &mut self.base_primary_decode_keys,
-            extra_decode_detections: &mut self.selective_decode_detections,
-            extra_detections: &mut self.extra_detections,
-            dictionary_lookup: &self.dictionary_lookup,
-            debug_decode_quads,
-            debug_supplemental_decode_quads: &mut self.debug_supplemental_decode_quads,
-        })?;
+        let supplemental_variants = if supports_16h5_fast_path {
+            Self::run_supplemental_variants(SupplementalVariantRunArgs {
+                source_frame,
+                live_config,
+                width: self.width,
+                height: self.height,
+                roi_quads: &self.roi_quads,
+                roi_quads_deduped,
+                supplemental_variant_source_quads: &mut self.supplemental_variant_source_quads,
+                detections: &mut self.detections,
+                filtered_variant_quads: &mut self.filtered_variant_quads,
+                variant_skip_centers: &mut self.variant_skip_centers,
+                dictionary_key_bits16: &self.dictionary_key_bits16,
+                dictionary_min_hamming16: self.dictionary_min_hamming16.as_ref(),
+                pregated_supplemental_source_quads: &mut self.pregated_supplemental_source_quads,
+                supplemental_variant_quads: &mut self.supplemental_variant_quads,
+                variant_seen_keys: &mut self.variant_seen_keys,
+                pregated_supplemental_variant_quads: &mut self.pregated_supplemental_variant_quads,
+                decoder: &mut self.decoder,
+                extra_decoder: &mut self.extra_decoder,
+                extra_decode_quads: &mut self.base_extra_decode_quads,
+                primary_decode_keys: &mut self.base_primary_decode_keys,
+                extra_decode_detections: &mut self.selective_decode_detections,
+                extra_detections: &mut self.extra_detections,
+                dictionary_lookup: &self.dictionary_lookup,
+                debug_decode_quads,
+                debug_supplemental_decode_quads: &mut self.debug_supplemental_decode_quads,
+            })?
+        } else {
+            self.supplemental_variant_source_quads.items.clear();
+            self.pregated_supplemental_source_quads.items.clear();
+            self.supplemental_variant_quads.items.clear();
+            self.pregated_supplemental_variant_quads.items.clear();
+            SupplementalVariantRunReport::default()
+        };
         let supplemental_source_quad_count = supplemental_variants.source_quad_count;
         let pregated_supplemental_source_quad_count =
             supplemental_variants.pregated_source_quad_count;
@@ -6677,6 +6829,7 @@ impl LiveFastedgeDetector {
         let final_postprocess = Self::run_final_postprocess(
             source_frame,
             live_config,
+            supports_16h5_fast_path,
             &mut self.detections,
             &self.roi_quads,
             &self.dictionary_lookup,
@@ -6688,6 +6841,7 @@ impl LiveFastedgeDetector {
             &mut self.cross_id_kept_scores,
             &mut self.detection_dedup_metas,
             &mut self.final_cleanup_drop,
+            &mut self.final_cleanup_metadata,
         )?;
         let decode_post = decode_start.elapsed();
 
@@ -6757,6 +6911,10 @@ impl LiveFastedgeDetector {
             quad_dedup,
             build_primary_variants,
             decode_base,
+            decode_base_primary,
+            decode_base_extra_select,
+            decode_base_extra,
+            decode_base_extra_publish,
             filter_primary_variants,
             pregate_primary_variants,
             decode_primary_variants,
@@ -6836,6 +6994,8 @@ impl LiveFastedgeDetector {
             trace_label_new_count: self.scratch.trace_label_new_count,
             trace_label_union_count: self.scratch.trace_label_union_count,
             trace_label_find_count: self.scratch.trace_label_find_count,
+            trace_label_root_canonical_hit_count: self.scratch.trace_label_root_canonical_hit_count,
+            trace_label_root_full_walk_count: self.scratch.trace_label_root_full_walk_count,
             trace_label_previous_scan_count: self.scratch.trace_label_previous_scan_count,
             trace_label_overlap_count: self.scratch.trace_label_overlap_count,
             trace_label_bound_update_count: self.scratch.trace_label_bound_update_count,
@@ -7106,6 +7266,7 @@ impl LiveFastedgeDetector {
     fn run_final_postprocess(
         source_frame: &FrameLease,
         live_config: LiveFastedgeRuntimeConfig,
+        supports_16h5_fast_path: bool,
         detections: &mut crate::ArucoDetections,
         source_quads: &ArucoQuads,
         dictionary_lookup: &crate::DictionaryLookupTable,
@@ -7117,11 +7278,12 @@ impl LiveFastedgeDetector {
         cross_id_kept_scores: &mut Vec<crate::DetectionGridEvidenceScore>,
         detection_dedup_metas: &mut Vec<crate::DetectionDedupMeta>,
         final_cleanup_drop: &mut Vec<bool>,
+        final_cleanup_metadata: &mut Vec<crate::final_geometry_cleanup::FinalGeometryCleanupMeta>,
     ) -> Result<FinalPostprocessTiming, Box<dyn std::error::Error>> {
         let final_postprocess_start = Instant::now();
         let mut timing = FinalPostprocessTiming::default();
         timing.input_detection_count = detections.items.len();
-        if !live_config.skip_outer_border_gate {
+        if supports_16h5_fast_path && !live_config.skip_outer_border_gate {
             let start = Instant::now();
             let interior_margin = if live_config.cache_decode_post_env {
                 live_config.outer_border_gate_interior_margin
@@ -7132,7 +7294,7 @@ impl LiveFastedgeDetector {
             timing.outer_border_gate = start.elapsed();
         }
         timing.after_outer_border_gate_count = detections.items.len();
-        if !live_config.skip_fast_fp_gate {
+        if supports_16h5_fast_path && !live_config.skip_fast_fp_gate {
             let start = Instant::now();
             if live_config.cache_decode_post_env {
                 filter_detections_by_fast_false_positive_gate(
@@ -7161,16 +7323,18 @@ impl LiveFastedgeDetector {
             );
             timing.same_id_geom_alt = start.elapsed();
             timing.after_same_id_geom_alt_count = detections.items.len();
-            let start = Instant::now();
-            replace_detections_with_same_id_evidence_alternates(
-                source_frame,
-                detections,
-                dictionary_lookup,
-                &live_config.same_id_evidence_alt,
-                same_id_evidence_kept_detections,
-                same_id_evidence_kept_scores,
-            )?;
-            timing.same_id_evidence_alt = start.elapsed();
+            if supports_16h5_fast_path {
+                let start = Instant::now();
+                replace_detections_with_same_id_evidence_alternates(
+                    source_frame,
+                    detections,
+                    dictionary_lookup,
+                    &live_config.same_id_evidence_alt,
+                    same_id_evidence_kept_detections,
+                    same_id_evidence_kept_scores,
+                )?;
+                timing.same_id_evidence_alt = start.elapsed();
+            }
             timing.after_same_id_evidence_alt_count = detections.items.len();
         } else {
             let same_id_geom_alt = same_id_geometry_alternate_config();
@@ -7179,20 +7343,23 @@ impl LiveFastedgeDetector {
             replace_detections_with_same_id_geometry_alternates(detections, &same_id_geom_alt);
             timing.same_id_geom_alt = start.elapsed();
             timing.after_same_id_geom_alt_count = detections.items.len();
-            let start = Instant::now();
-            replace_detections_with_same_id_evidence_alternates(
-                source_frame,
-                detections,
-                dictionary_lookup,
-                &same_id_evidence_alt,
-                same_id_evidence_kept_detections,
-                same_id_evidence_kept_scores,
-            )?;
-            timing.same_id_evidence_alt = start.elapsed();
+            if supports_16h5_fast_path {
+                let start = Instant::now();
+                replace_detections_with_same_id_evidence_alternates(
+                    source_frame,
+                    detections,
+                    dictionary_lookup,
+                    &same_id_evidence_alt,
+                    same_id_evidence_kept_detections,
+                    same_id_evidence_kept_scores,
+                )?;
+                timing.same_id_evidence_alt = start.elapsed();
+            }
             timing.after_same_id_evidence_alt_count = detections.items.len();
         }
-        let early_corner_postprocess =
-            early_corner_postprocess_before_dedup_enabled() && !live_config.skip_corner_postprocess;
+        let early_corner_postprocess = supports_16h5_fast_path
+            && early_corner_postprocess_before_dedup_enabled()
+            && !live_config.skip_corner_postprocess;
         if early_corner_postprocess {
             let corner_before = corner_trace_enabled_local().then(|| {
                 detections
@@ -7226,16 +7393,18 @@ impl LiveFastedgeDetector {
                 )?;
             }
         }
-        let start = Instant::now();
-        dedup_cross_id_overlaps_by_grid_evidence(
-            source_frame,
-            detections,
-            dictionary_lookup,
-            cross_id_evidence_scores,
-            cross_id_kept_scores,
-            detection_dedup_metas,
-        )?;
-        timing.cross_id_evidence = start.elapsed();
+        if supports_16h5_fast_path {
+            let start = Instant::now();
+            dedup_cross_id_overlaps_by_grid_evidence(
+                source_frame,
+                detections,
+                dictionary_lookup,
+                cross_id_evidence_scores,
+                cross_id_kept_scores,
+                detection_dedup_metas,
+            )?;
+            timing.cross_id_evidence = start.elapsed();
+        }
         timing.after_cross_id_evidence_count = detections.items.len();
         let start = Instant::now();
         filter_corrected_detections_touching_frame(detections, source_frame);
@@ -7255,17 +7424,22 @@ impl LiveFastedgeDetector {
             timing.detection_dedup = start.elapsed();
         }
         timing.after_detection_dedup_count = detections.items.len();
-        let start = Instant::now();
-        snap_detections_to_source_quads_if_enabled(
-            source_frame,
-            detections,
-            source_quads,
-            width,
-            height,
-        );
-        timing.source_quad_snap = start.elapsed();
+        if supports_16h5_fast_path {
+            let start = Instant::now();
+            snap_detections_to_source_quads_if_enabled(
+                source_frame,
+                detections,
+                source_quads,
+                width,
+                height,
+            );
+            timing.source_quad_snap = start.elapsed();
+        }
         timing.after_source_quad_snap_count = detections.items.len();
-        if !live_config.skip_corner_postprocess && !early_corner_postprocess {
+        if supports_16h5_fast_path
+            && !live_config.skip_corner_postprocess
+            && !early_corner_postprocess
+        {
             let corner_before = corner_trace_enabled_local().then(|| {
                 detections
                     .items
@@ -7307,6 +7481,7 @@ impl LiveFastedgeDetector {
                 height,
                 &live_config.final_geom_cleanup,
                 final_cleanup_drop,
+                final_cleanup_metadata,
             );
             timing.geom_cleanup = start.elapsed();
         }

@@ -28,6 +28,12 @@ serde = { workspace = true, optional = true }
 
 [features]
 default = []
+ccl-root-hit-diagnostics = [
+    "ccl-run-counters",
+    "eidos-aruco/ccl-root-hit-diagnostics",
+    "eidos-mask/ccl-root-hit-diagnostics",
+]
+ccl-run-counters = ["eidos-aruco/ccl-run-counters", "eidos-mask/ccl-run-counters"]
 labels = ["eidos-core/labels", "eidos-io/labels"]
 metrics = [
     "eidos-color/metrics",
@@ -37,6 +43,10 @@ metrics = [
     "eidos-geometry/metrics",
     "eidos-mask/metrics",
     "eidos-motion/metrics",
+]
+threshold-substage-timing = [
+    "eidos-aruco/threshold-substage-timing",
+    "eidos-mask/threshold-substage-timing",
 ]
 rayon = [
     "eidos-color/rayon",

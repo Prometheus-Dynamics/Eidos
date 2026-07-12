@@ -17,14 +17,18 @@ csv = { workspace = true, optional = true }
 font8x8.workspace = true
 image = { workspace = true, features = ["png", "jpeg", "pnm"] }
 minifb = { workspace = true, optional = true }
+rayon = { workspace = true, optional = true }
 
 [features]
 default = []
+ccl-root-hit-diagnostics = ["ccl-run-counters", "eidos/ccl-root-hit-diagnostics"]
+ccl-run-counters = ["eidos/ccl-run-counters"]
 csv = ["dep:csv"]
 preview-window = ["dep:minifb"]
-rayon = ["eidos/rayon"]
+rayon = ["eidos/rayon", "dep:rayon"]
 simd = ["eidos/simd"]
 neon = ["eidos/neon"]
+threshold-substage-timing = ["eidos/threshold-substage-timing"]
 x86 = ["eidos/x86"]
 
 [[bin]]
@@ -147,6 +151,10 @@ path = "eidos-detectors/detect_image.rs"
 required-features = ["csv"]
 
 [[bin]]
+name = "eidos_detect_raw_stream"
+path = "eidos-detectors/detect_raw_stream.rs"
+
+[[bin]]
 name = "eidos_detection_evidence_probe"
 path = "eidos-detectors/detection_evidence_probe.rs"
 required-features = ["csv"]
@@ -155,5 +163,15 @@ required-features = ["csv"]
 name = "eidos_visual_sanity"
 path = "visual_sanity.rs"
 
-[lints]
-workspace = true
+[lints.rust]
+unsafe_code = "deny"
+unsafe_op_in_unsafe_fn = "deny"
+unused_lifetimes = "deny"
+unused_attributes = "deny"
+
+[lints.clippy]
+dbg_macro = "deny"
+print_stderr = "deny"
+print_stdout = "deny"
+todo = "deny"
+unimplemented = "deny"

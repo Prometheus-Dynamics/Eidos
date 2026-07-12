@@ -646,6 +646,8 @@ fn run_length_connected_components_matches_flood_fill_labels() {
         ConnectedComponentsDiagnostics {
             component_count: rle_found.items.len(),
             run_count: 7,
+            identical_row_count: rle.diagnostics().identical_row_count,
+            identical_row_run_count: rle.diagnostics().identical_row_run_count,
             zero_overlap_run_count: rle.diagnostics().zero_overlap_run_count,
             single_overlap_run_count: rle.diagnostics().single_overlap_run_count,
             multi_overlap_run_count: rle.diagnostics().multi_overlap_run_count,

@@ -10,7 +10,14 @@ use eidos_mask::{
     ComponentRunRecord,
 };
 
-use super::roi_frontend_env::{Frame, MASK_TILE, Scratch};
+#[cfg(feature = "rayon")]
+#[cfg(all(test, feature = "rayon"))]
+use super::roi_frontend_env::BandLocalGridWorkspace;
+use super::roi_frontend_env::{
+    Frame, MASK_TILE, Scratch, direct_ccl_birth_area_slots_enabled,
+    direct_early_ccl_retire_enabled, direct_full_word_fused_min_area_enabled,
+    direct_full_word_fused_survivor_geometry_enabled, direct_full_word_union_aware_area_enabled,
+};
 
 fn skip_geom_run_label_rewrite_enabled() -> bool {
     std::env::var_os("FASTEDGE_DIRECT_SKIP_GEOM_RUN_LABEL_REWRITE").is_some_and(|value| {
@@ -1591,6 +1598,8 @@ pub(super) fn emit_fastedge_mask_only_labeled_rowruns_nomask_parallel_from_cache
     scratch.trace_label_new_count = 0;
     scratch.trace_label_union_count = 0;
     scratch.trace_label_find_count = 0;
+    scratch.trace_label_root_canonical_hit_count = 0;
+    scratch.trace_label_root_full_walk_count = 0;
     scratch.trace_label_previous_scan_count = 0;
     scratch.trace_label_overlap_count = 0;
     scratch.trace_label_bound_update_count = 0;
@@ -1610,6 +1619,11 @@ pub(super) fn emit_fastedge_mask_only_labeled_rowruns_nomask_parallel_from_cache
     scratch.trace_candidate_geom_ready = 0;
     let shift = MASK_TILE / 2;
     let config = fastedge_direct_rowrun_config();
+    if full_packed_word_frontend_enabled() {
+        return emit_full_packed_word_frontend(frame, scratch, threshold, min_range);
+    }
+    #[cfg(feature = "threshold-substage-timing")]
+    probe_full_packed_word_frontend(frame, scratch, threshold, min_range);
     let profile_candidate_geom = candidate_geom_profile_enabled();
     scratch.mask_cc_run_labels_rooted = false;
     let lean_bounds = !build_bounds && config.lean_bounds;
@@ -2620,6 +2634,19 @@ pub(super) fn emit_fastedge_mask_only_labeled_rowruns_nomask_parallel_from_cache
     .expect("mask post-compact maybe cleaner should accept joined runs");
     scratch.trace_profile_post_compact_us = elapsed_us(trace_post_compact_start);
 
+    #[cfg(feature = "threshold-substage-timing")]
+    verify_full_packed_word_components(
+        top_runs.as_slice(),
+        top_offsets.as_slice(),
+        top_parent.as_slice(),
+        top_x0.as_slice(),
+        top_y0.as_slice(),
+        top_x1.as_slice(),
+        top_y1.as_slice(),
+        top_pixels.as_slice(),
+        scratch,
+    );
+
     if config.clear_bottom_workspace_after_join {
         bottom_runs.clear();
         bottom_parent.clear();
@@ -2722,4 +2749,1306 @@ pub(super) fn emit_fastedge_mask_only_labeled_rowruns_nomask_parallel_from_cache
         log_candidate_geometry_reuse_stats(candidate_geom_stats);
     }
     top_mask_pixels + bottom_mask_pixels
+}
+
+#[cfg(feature = "threshold-substage-timing")]
+fn packed_word_frontend_probe_iters(name: &str) -> usize {
+    std::env::var(name)
+        .ok()
+        .and_then(|value| value.parse::<usize>().ok())
+        .unwrap_or(0)
+        .min(10_000)
+}
+
+fn full_packed_word_frontend_enabled() -> bool {
+    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ENABLED.get_or_init(|| {
+        std::env::var_os("FASTEDGE_DIRECT_FULL_WORD_FRONTEND").is_some_and(|value| value != "0")
+    })
+}
+
+#[cfg(all(test, feature = "rayon"))]
+fn prepare_band_local_grids(
+    frame: &Frame,
+    y_start: usize,
+    y_end: usize,
+    grids: &mut BandLocalGridWorkspace,
+) -> Result<(), &'static str> {
+    const CELL_SIZE: usize = 16;
+    const PREP_HALO: usize = 64;
+
+    let prep_y_start = y_start.saturating_sub(PREP_HALO).div_euclid(CELL_SIZE) * CELL_SIZE;
+    let prep_y_end = y_end
+        .saturating_add(PREP_HALO)
+        .min(frame.height)
+        .div_ceil(CELL_SIZE)
+        .saturating_mul(CELL_SIZE)
+        .min(frame.height);
+    let cell_report =
+        eidos_mask::ImageCellGridStatsBuilder::new(eidos_mask::ImageCellGridStatsBuildConfig {
+            cell_size: CELL_SIZE,
+        })
+        .build_row_range(
+            eidos_mask::ImageCellGridStatsBuildArgs {
+                src: frame.gray.as_ref(),
+                width: frame.width,
+                height: frame.height,
+                sums: &mut grids.cell_sums,
+                mins: &mut grids.cell_mins,
+                maxs: &mut grids.cell_maxs,
+            },
+            prep_y_start,
+            prep_y_end,
+            &mut grids.cell_stats,
+        )
+        .map_err(|_| "band-local cell stats preparation failed")?;
+
+    let regular_rows = frame.height.div_ceil(MASK_TILE);
+    let regular_row_start = (y_start / MASK_TILE).min(regular_rows);
+    let regular_row_end = y_end.div_ceil(MASK_TILE).min(regular_rows);
+    eidos_mask::CellStatsTileGridBuilder::new(eidos_mask::CellStatsTileGridBuildConfig {
+        tile_size: MASK_TILE,
+        cell_size: CELL_SIZE,
+        x_shift: 0,
+        y_shift: 0,
+        smooth_radius: 1,
+    })
+    .build_row_range(
+        eidos_mask::CellStatsTileGridBuildArgs {
+            cell_sums: &grids.cell_sums,
+            cell_mins: &grids.cell_mins,
+            cell_maxs: &grids.cell_maxs,
+            cell_cols: cell_report.cols,
+            width: frame.width,
+            height: frame.height,
+            means: &mut grids.regular_means,
+            backgrounds: &mut grids.regular_backgrounds,
+            ranges: &mut grids.regular_ranges,
+            mins: &mut grids.regular_mins,
+        },
+        regular_row_start,
+        regular_row_end,
+        &mut grids.regular_grid,
+    )
+    .map_err(|_| "band-local regular grid preparation failed")?;
+
+    let shift = MASK_TILE / 2;
+    let shifted_rows = (frame.height + shift).div_ceil(MASK_TILE);
+    let shifted_row_start = ((y_start + shift) / MASK_TILE).min(shifted_rows);
+    let shifted_row_end = y_end
+        .saturating_sub(1)
+        .saturating_add(shift)
+        .checked_div(MASK_TILE)
+        .unwrap_or(0)
+        .saturating_add(usize::from(y_start < y_end))
+        .min(shifted_rows);
+    eidos_mask::CellStatsTileGridBuilder::new(eidos_mask::CellStatsTileGridBuildConfig {
+        tile_size: MASK_TILE,
+        cell_size: CELL_SIZE,
+        x_shift: shift,
+        y_shift: shift,
+        smooth_radius: 1,
+    })
+    .build_row_range(
+        eidos_mask::CellStatsTileGridBuildArgs {
+            cell_sums: &grids.cell_sums,
+            cell_mins: &grids.cell_mins,
+            cell_maxs: &grids.cell_maxs,
+            cell_cols: cell_report.cols,
+            width: frame.width,
+            height: frame.height,
+            means: &mut grids.shifted_means,
+            backgrounds: &mut grids.shifted_backgrounds,
+            ranges: &mut grids.shifted_ranges,
+            mins: &mut grids.shifted_mins,
+        },
+        shifted_row_start,
+        shifted_row_end,
+        &mut grids.shifted_grid,
+    )
+    .map_err(|_| "band-local shifted grid preparation failed")?;
+    Ok(())
+}
+
+#[cfg(feature = "rayon")]
+#[cfg(all(test, feature = "rayon"))]
+fn band_local_build_args<'a>(
+    frame: &'a Frame,
+    y_start: usize,
+    y_end: usize,
+    grids: &'a BandLocalGridWorkspace,
+) -> eidos_mask::ThresholdActiveCellBandRunBuildArgs<'a> {
+    eidos_mask::ThresholdActiveCellBandRunBuildArgs {
+        gray: frame.gray.as_ref(),
+        width: frame.width,
+        height: frame.height,
+        y_start,
+        y_end,
+        active_cells: None,
+        tile_backgrounds: &grids.regular_backgrounds,
+        tile_ranges: &grids.regular_ranges,
+        tile_mins: &grids.regular_mins,
+        shifted_backgrounds: &grids.shifted_backgrounds,
+        shifted_ranges: &grids.shifted_ranges,
+        shifted_mins: &grids.shifted_mins,
+        cell_mins: &grids.cell_mins,
+        cell_maxs: &grids.cell_maxs,
+    }
+}
+
+#[cfg(all(test, feature = "rayon"))]
+mod band_local_prep_tests {
+    use super::*;
+    use std::sync::Arc;
+
+    fn prepare_full_grids(frame: &Frame) -> BandLocalGridWorkspace {
+        let mut grids = BandLocalGridWorkspace::default();
+        let cells =
+            eidos_mask::ImageCellGridStatsBuilder::new(eidos_mask::ImageCellGridStatsBuildConfig {
+                cell_size: 16,
+            })
+            .build(
+                eidos_mask::ImageCellGridStatsBuildArgs {
+                    src: frame.gray.as_ref(),
+                    width: frame.width,
+                    height: frame.height,
+                    sums: &mut grids.cell_sums,
+                    mins: &mut grids.cell_mins,
+                    maxs: &mut grids.cell_maxs,
+                },
+                &mut grids.cell_stats,
+            )
+            .unwrap();
+        for (shift, means, backgrounds, ranges, mins, scratch) in [
+            (
+                0,
+                &mut grids.regular_means,
+                &mut grids.regular_backgrounds,
+                &mut grids.regular_ranges,
+                &mut grids.regular_mins,
+                &mut grids.regular_grid,
+            ),
+            (
+                MASK_TILE / 2,
+                &mut grids.shifted_means,
+                &mut grids.shifted_backgrounds,
+                &mut grids.shifted_ranges,
+                &mut grids.shifted_mins,
+                &mut grids.shifted_grid,
+            ),
+        ] {
+            eidos_mask::CellStatsTileGridBuilder::new(eidos_mask::CellStatsTileGridBuildConfig {
+                tile_size: MASK_TILE,
+                cell_size: 16,
+                x_shift: shift,
+                y_shift: shift,
+                smooth_radius: 1,
+            })
+            .build(
+                eidos_mask::CellStatsTileGridBuildArgs {
+                    cell_sums: &grids.cell_sums,
+                    cell_mins: &grids.cell_mins,
+                    cell_maxs: &grids.cell_maxs,
+                    cell_cols: cells.cols,
+                    width: frame.width,
+                    height: frame.height,
+                    means,
+                    backgrounds,
+                    ranges,
+                    mins,
+                },
+                scratch,
+            )
+            .unwrap();
+        }
+        grids
+    }
+
+    fn assert_band_mask_matches_full(frame: &Frame, y_start: usize, y_end: usize) {
+        let full = prepare_full_grids(frame);
+        let mut local = BandLocalGridWorkspace::default();
+        prepare_band_local_grids(frame, y_start, y_end, &mut local).unwrap();
+        let config = labeled_rowrun_range_config(MASK_TILE, 6, 11, false, false)
+            .packed_word_build_config(frame.width);
+        let builder = eidos_mask::ThresholdActiveCellPackedWordMaskBuilder::new(config);
+        let mut expected = eidos_mask::BitMaskImage::default();
+        let mut actual = eidos_mask::BitMaskImage::default();
+        let mut expected_scratch = eidos_mask::ThresholdActiveCellPackedWordMaskScratch::default();
+        let mut actual_scratch = eidos_mask::ThresholdActiveCellPackedWordMaskScratch::default();
+        builder
+            .build_local_band_for_ccl(
+                band_local_build_args(frame, y_start, y_end, &full),
+                &mut expected,
+                &mut expected_scratch,
+            )
+            .unwrap();
+        builder
+            .build_local_band_for_ccl(
+                band_local_build_args(frame, y_start, y_end, &local),
+                &mut actual,
+                &mut actual_scratch,
+            )
+            .unwrap();
+        assert_eq!(actual, expected, "band {y_start}..{y_end}");
+    }
+
+    #[test]
+    fn band_local_halo_matches_full_grid_packed_masks() {
+        for (width, height, split) in [(63, 95, 48), (65, 97, 48), (129, 161, 80)] {
+            let gray: Arc<[u8]> = (0..width * height)
+                .map(|index| {
+                    let x = index % width;
+                    let y = index / width;
+                    ((x * 37 + y * 19 + x * y * 3) & 0xff) as u8
+                })
+                .collect::<Vec<_>>()
+                .into();
+            let frame = Frame {
+                width,
+                height,
+                gray,
+            };
+            assert_band_mask_matches_full(&frame, 0, split);
+            assert_band_mask_matches_full(&frame, split, height);
+        }
+    }
+}
+
+fn emit_full_packed_word_frontend(
+    frame: &Frame,
+    scratch: &mut Scratch,
+    threshold: u8,
+    min_range: u8,
+) -> usize {
+    let range_config = labeled_rowrun_range_config(MASK_TILE, threshold, min_range, false, false);
+    let build_config = range_config.packed_word_build_config(frame.width);
+    let early_retire = direct_early_ccl_retire_enabled();
+    let local_bands = true;
+    let fused_survivor_geometry = direct_full_word_fused_survivor_geometry_enabled();
+    let fused_min_area =
+        direct_full_word_fused_min_area_enabled() || fused_survivor_geometry || early_retire;
+    let min_area = crate::live_detector_impl::trace_root_min_area();
+    let union_aware_area = fused_min_area && direct_full_word_union_aware_area_enabled();
+    let birth_area_slots =
+        fused_min_area && !union_aware_area && direct_ccl_birth_area_slots_enabled();
+    let survivor_dispatch = fused_min_area
+        && std::env::var_os("FASTEDGE_DIRECT_SURVIVOR_DISPATCH").is_some_and(|value| value == "1");
+    let split_y = (((frame.height / 2) / (MASK_TILE / 2)) * (MASK_TILE / 2))
+        .clamp(MASK_TILE / 2, frame.height.saturating_sub(MASK_TILE / 2));
+    #[cfg(feature = "rayon")]
+    let mut isolated_bottom = scratch
+        .isolated_packed_bottom_workspace
+        .take()
+        .expect("packed bottom workspace should be initialized");
+    let build_start = Instant::now();
+    let build_args = |y_start, y_end| eidos_mask::ThresholdActiveCellBandRunBuildArgs {
+        gray: frame.gray.as_ref(),
+        width: frame.width,
+        height: frame.height,
+        y_start,
+        y_end,
+        active_cells: None,
+        tile_backgrounds: scratch.tile_backgrounds.as_slice(),
+        tile_ranges: scratch.tile_ranges.as_slice(),
+        tile_mins: scratch.tile_mins.as_slice(),
+        shifted_backgrounds: scratch.shifted_backgrounds.as_slice(),
+        shifted_ranges: scratch.shifted_ranges.as_slice(),
+        shifted_mins: scratch.shifted_mins.as_slice(),
+        cell_mins: scratch.cell_mins.as_slice(),
+        cell_maxs: scratch.cell_maxs.as_slice(),
+    };
+    let top_builder = eidos_mask::ThresholdActiveCellPackedWordMaskBuilder::new(build_config);
+    let bottom_builder = eidos_mask::ThresholdActiveCellPackedWordMaskBuilder::new(build_config);
+    scratch
+        .packed_word_probe_ccl
+        .set_connectivity(eidos_mask::Connectivity::Eight);
+    #[cfg(not(feature = "rayon"))]
+    scratch
+        .packed_word_probe_ccl_b
+        .set_connectivity(eidos_mask::Connectivity::Eight);
+    #[cfg(feature = "rayon")]
+    let top_job = || {
+        #[cfg(feature = "threshold-substage-timing")]
+        let frontend_start = Instant::now();
+        #[cfg(feature = "threshold-substage-timing")]
+        let prepare_start = Instant::now();
+        let args = build_args(0, split_y);
+        #[cfg(feature = "threshold-substage-timing")]
+        {
+            scratch.trace_profile_publish_top_select_us = elapsed_us(prepare_start);
+        }
+        #[cfg(feature = "threshold-substage-timing")]
+        let packed_build_start = Instant::now();
+        let build = top_builder.build_rolling_local_band_for_ccl_reportless(
+            args,
+            &mut scratch.packed_word_probe_mask,
+            &mut scratch.packed_word_probe_build,
+        );
+        #[cfg(feature = "threshold-substage-timing")]
+        {
+            scratch.trace_profile_publish_top_row_emit_us = elapsed_us(packed_build_start);
+        }
+        #[cfg(feature = "threshold-substage-timing")]
+        let ccl_start = Instant::now();
+        let result = build.and_then(|_| {
+                if early_retire {
+                    scratch
+                        .packed_word_probe_ccl
+                        .apply_bitmask_with_y_offset_run_merge_gap_and_runs_labels_only_with_early_retirement(
+                            &scratch.packed_word_probe_mask,
+                            0,
+                            build_config.merge_gap,
+                            min_area,
+                            eidos_mask::BitmaskCclRetireBoundary::LastRow,
+                            &mut scratch.cc_runs,
+                            &mut scratch.cc_row_offsets,
+                            &mut scratch.cc_parent,
+                            &mut scratch.packed_word_root_areas,
+                        )
+                        .map(|_| ())
+                } else if birth_area_slots && local_bands {
+                    scratch
+                        .packed_word_probe_ccl
+                        .apply_bitmask_with_y_offset_run_merge_gap_and_runs_labels_only_with_birth_area_slots(
+                            &scratch.packed_word_probe_mask,
+                            0,
+                            build_config.merge_gap,
+                            &mut scratch.cc_runs,
+                            &mut scratch.cc_row_offsets,
+                            &mut scratch.cc_parent,
+                            &mut scratch.packed_word_root_areas,
+                        )
+                        .map(|_| ())
+                } else if birth_area_slots {
+                    scratch
+                        .packed_word_probe_ccl
+                        .apply_bitmask_without_label_image_run_merge_gap_and_runs_labels_only_with_birth_area_slots(
+                            &scratch.packed_word_probe_mask,
+                            build_config.merge_gap,
+                            &mut scratch.cc_runs,
+                            &mut scratch.cc_row_offsets,
+                            &mut scratch.cc_parent,
+                            &mut scratch.packed_word_root_areas,
+                        )
+                        .map(|_| ())
+                } else if union_aware_area && local_bands {
+                    scratch
+                        .packed_word_probe_ccl
+                        .apply_bitmask_with_y_offset_run_merge_gap_and_runs_labels_only_with_union_aware_root_areas(
+                            &scratch.packed_word_probe_mask,
+                            0,
+                            build_config.merge_gap,
+                            &mut scratch.cc_runs,
+                            &mut scratch.cc_row_offsets,
+                            &mut scratch.cc_parent,
+                            &mut scratch.packed_word_root_areas,
+                        )
+                        .map(|_| ())
+                } else if union_aware_area {
+                    scratch
+                        .packed_word_probe_ccl
+                        .apply_bitmask_without_label_image_run_merge_gap_and_runs_labels_only_with_union_aware_root_areas(
+                            &scratch.packed_word_probe_mask,
+                            build_config.merge_gap,
+                            &mut scratch.cc_runs,
+                            &mut scratch.cc_row_offsets,
+                            &mut scratch.cc_parent,
+                            &mut scratch.packed_word_root_areas,
+                        )
+                        .map(|_| ())
+                } else if fused_min_area && local_bands {
+                    scratch
+                        .packed_word_probe_ccl
+                        .apply_bitmask_with_y_offset_run_merge_gap_and_runs_labels_only_with_root_areas(
+                            &scratch.packed_word_probe_mask,
+                            0,
+                            build_config.merge_gap,
+                            &mut scratch.cc_runs,
+                            &mut scratch.cc_row_offsets,
+                            &mut scratch.cc_parent,
+                            &mut scratch.packed_word_root_areas,
+                        )
+                        .map(|_| ())
+                } else if fused_min_area {
+                    scratch
+                        .packed_word_probe_ccl
+                        .apply_bitmask_without_label_image_run_merge_gap_and_runs_labels_only_with_root_areas(
+                            &scratch.packed_word_probe_mask,
+                            build_config.merge_gap,
+                            &mut scratch.cc_runs,
+                            &mut scratch.cc_row_offsets,
+                            &mut scratch.cc_parent,
+                            &mut scratch.packed_word_root_areas,
+                        )
+                        .map(|_| ())
+                } else if local_bands {
+                    scratch
+                        .packed_word_probe_ccl
+                        .apply_bitmask_with_y_offset_run_merge_gap_and_runs_labels_only(
+                            &scratch.packed_word_probe_mask,
+                            0,
+                            build_config.merge_gap,
+                            &mut scratch.cc_runs,
+                            &mut scratch.cc_row_offsets,
+                            &mut scratch.cc_parent,
+                        )
+                        .map(|_| ())
+                } else {
+                    scratch
+                        .packed_word_probe_ccl
+                        .apply_bitmask_without_label_image_run_merge_gap_and_runs_labels_only(
+                            &scratch.packed_word_probe_mask,
+                            build_config.merge_gap,
+                            &mut scratch.cc_runs,
+                            &mut scratch.cc_row_offsets,
+                            &mut scratch.cc_parent,
+                        )
+                        .map(|_| ())
+                }
+            });
+        #[cfg(feature = "threshold-substage-timing")]
+        {
+            scratch.trace_profile_publish_top_row_label_us = elapsed_us(ccl_start);
+            scratch.trace_profile_publish_top_us = elapsed_us(frontend_start);
+        }
+        result
+    };
+    let bottom_job = || {
+        let workspace = &mut *isolated_bottom;
+        #[cfg(feature = "threshold-substage-timing")]
+        let frontend_start = Instant::now();
+        #[cfg(feature = "threshold-substage-timing")]
+        let prepare_start = Instant::now();
+        let args = build_args(split_y, frame.height);
+        #[cfg(feature = "threshold-substage-timing")]
+        {
+            workspace.profile_prepare_us = elapsed_us(prepare_start);
+        }
+        #[cfg(feature = "threshold-substage-timing")]
+        let packed_build_start = Instant::now();
+        let build = bottom_builder.build_rolling_local_band_for_ccl_reportless(
+            args,
+            &mut workspace.mask,
+            &mut workspace.build,
+        );
+        #[cfg(feature = "threshold-substage-timing")]
+        {
+            workspace.profile_build_us = elapsed_us(packed_build_start);
+        }
+        #[cfg(feature = "threshold-substage-timing")]
+        let ccl_start = Instant::now();
+        let result = build.and_then(|_| {
+                if early_retire {
+                    workspace
+                        .ccl
+                        .apply_bitmask_with_y_offset_run_merge_gap_and_runs_labels_only_with_early_retirement(
+                            &workspace.mask,
+                            split_y,
+                            build_config.merge_gap,
+                            min_area,
+                            eidos_mask::BitmaskCclRetireBoundary::FirstRow,
+                            &mut workspace.runs,
+                            &mut workspace.row_offsets,
+                            &mut workspace.parent,
+                            &mut workspace.root_areas,
+                        )
+                        .map(|_| ())
+                } else if birth_area_slots && local_bands {
+                    workspace
+                        .ccl
+                        .apply_bitmask_with_y_offset_run_merge_gap_and_runs_labels_only_with_birth_area_slots(
+                            &workspace.mask,
+                            split_y,
+                            build_config.merge_gap,
+                            &mut workspace.runs,
+                            &mut workspace.row_offsets,
+                            &mut workspace.parent,
+                            &mut workspace.root_areas,
+                        )
+                        .map(|_| ())
+                } else if birth_area_slots {
+                    workspace
+                        .ccl
+                        .apply_bitmask_without_label_image_run_merge_gap_and_runs_labels_only_with_birth_area_slots(
+                            &workspace.mask,
+                            build_config.merge_gap,
+                            &mut workspace.runs,
+                            &mut workspace.row_offsets,
+                            &mut workspace.parent,
+                            &mut workspace.root_areas,
+                        )
+                        .map(|_| ())
+                } else if union_aware_area && local_bands {
+                    workspace
+                        .ccl
+                        .apply_bitmask_with_y_offset_run_merge_gap_and_runs_labels_only_with_union_aware_root_areas(
+                            &workspace.mask,
+                            split_y,
+                            build_config.merge_gap,
+                            &mut workspace.runs,
+                            &mut workspace.row_offsets,
+                            &mut workspace.parent,
+                            &mut workspace.root_areas,
+                        )
+                        .map(|_| ())
+                } else if union_aware_area {
+                    workspace
+                        .ccl
+                        .apply_bitmask_without_label_image_run_merge_gap_and_runs_labels_only_with_union_aware_root_areas(
+                            &workspace.mask,
+                            build_config.merge_gap,
+                            &mut workspace.runs,
+                            &mut workspace.row_offsets,
+                            &mut workspace.parent,
+                            &mut workspace.root_areas,
+                        )
+                        .map(|_| ())
+                } else if fused_min_area && local_bands {
+                    workspace
+                        .ccl
+                        .apply_bitmask_with_y_offset_run_merge_gap_and_runs_labels_only_with_root_areas(
+                            &workspace.mask,
+                            split_y,
+                            build_config.merge_gap,
+                            &mut workspace.runs,
+                            &mut workspace.row_offsets,
+                            &mut workspace.parent,
+                            &mut workspace.root_areas,
+                        )
+                        .map(|_| ())
+                } else if fused_min_area {
+                    workspace
+                        .ccl
+                        .apply_bitmask_without_label_image_run_merge_gap_and_runs_labels_only_with_root_areas(
+                            &workspace.mask,
+                            build_config.merge_gap,
+                            &mut workspace.runs,
+                            &mut workspace.row_offsets,
+                            &mut workspace.parent,
+                            &mut workspace.root_areas,
+                        )
+                        .map(|_| ())
+                } else if local_bands {
+                    workspace
+                        .ccl
+                        .apply_bitmask_with_y_offset_run_merge_gap_and_runs_labels_only(
+                            &workspace.mask,
+                            split_y,
+                            build_config.merge_gap,
+                            &mut workspace.runs,
+                            &mut workspace.row_offsets,
+                            &mut workspace.parent,
+                        )
+                        .map(|_| ())
+                } else {
+                    workspace
+                        .ccl
+                        .apply_bitmask_without_label_image_run_merge_gap_and_runs_labels_only(
+                            &workspace.mask,
+                            build_config.merge_gap,
+                            &mut workspace.runs,
+                            &mut workspace.row_offsets,
+                            &mut workspace.parent,
+                        )
+                        .map(|_| ())
+                }
+            });
+        #[cfg(feature = "threshold-substage-timing")]
+        {
+            workspace.profile_ccl_us = elapsed_us(ccl_start);
+            workspace.profile_frontend_us = elapsed_us(frontend_start);
+        }
+        result
+    };
+    let (top_frontend, bottom_frontend) = rayon::join(top_job, bottom_job);
+    #[cfg(not(feature = "rayon"))]
+    let (top_frontend, bottom_frontend) = (
+        (if local_bands {
+            top_builder.build_local_band_for_ccl(
+                build_args(0, split_y),
+                &mut scratch.packed_word_probe_mask,
+                &mut scratch.packed_word_probe_build,
+            )
+        } else {
+            top_builder.build(
+                build_args(0, split_y),
+                &mut scratch.packed_word_probe_mask,
+                &mut scratch.packed_word_probe_build,
+            )
+        })
+            .and_then(|_| {
+                if early_retire {
+                    scratch
+                        .packed_word_probe_ccl
+                        .apply_bitmask_with_y_offset_run_merge_gap_and_runs_labels_only_with_early_retirement(
+                            &scratch.packed_word_probe_mask,
+                            0,
+                            build_config.merge_gap,
+                            min_area,
+                            eidos_mask::BitmaskCclRetireBoundary::LastRow,
+                            &mut scratch.cc_runs,
+                            &mut scratch.cc_row_offsets,
+                            &mut scratch.cc_parent,
+                            &mut scratch.packed_word_root_areas,
+                        )
+                        .map(|_| ())
+                } else if birth_area_slots {
+                    scratch
+                        .packed_word_probe_ccl_b
+                        .apply_bitmask_without_label_image_run_merge_gap_and_runs_labels_only_with_birth_area_slots(
+                            &scratch.packed_word_probe_mask_b,
+                            build_config.merge_gap,
+                            &mut scratch.packed_word_probe_runs,
+                            &mut scratch.packed_word_probe_row_offsets,
+                            &mut scratch.packed_word_probe_parent,
+                            &mut scratch.packed_word_root_areas_b,
+                        )
+                        .map(|_| ())
+                } else if union_aware_area {
+                    scratch
+                        .packed_word_probe_ccl
+                        .apply_bitmask_without_label_image_run_merge_gap_and_runs_labels_only_with_union_aware_root_areas(
+                            &scratch.packed_word_probe_mask,
+                            build_config.merge_gap,
+                            &mut scratch.cc_runs,
+                            &mut scratch.cc_row_offsets,
+                            &mut scratch.cc_parent,
+                            &mut scratch.packed_word_root_areas,
+                        )
+                        .map(|_| ())
+                } else if fused_min_area {
+                    scratch
+                        .packed_word_probe_ccl
+                        .apply_bitmask_without_label_image_run_merge_gap_and_runs_labels_only_with_root_areas(
+                            &scratch.packed_word_probe_mask,
+                            build_config.merge_gap,
+                            &mut scratch.cc_runs,
+                            &mut scratch.cc_row_offsets,
+                            &mut scratch.cc_parent,
+                            &mut scratch.packed_word_root_areas,
+                        )
+                        .map(|_| ())
+                } else {
+                    scratch
+                        .packed_word_probe_ccl
+                        .apply_bitmask_without_label_image_run_merge_gap_and_runs_labels_only(
+                            &scratch.packed_word_probe_mask,
+                            build_config.merge_gap,
+                            &mut scratch.cc_runs,
+                            &mut scratch.cc_row_offsets,
+                            &mut scratch.cc_parent,
+                        )
+                        .map(|_| ())
+                }
+            }),
+        (if local_bands {
+            bottom_builder.build_local_band_for_ccl(
+                build_args(split_y, frame.height),
+                &mut scratch.packed_word_probe_mask_b,
+                &mut scratch.packed_word_probe_build_b,
+            )
+        } else {
+            bottom_builder.build(
+                build_args(split_y, frame.height),
+                &mut scratch.packed_word_probe_mask_b,
+                &mut scratch.packed_word_probe_build_b,
+            )
+        })
+            .and_then(|_| {
+                if early_retire {
+                    scratch
+                        .packed_word_probe_ccl_b
+                        .apply_bitmask_with_y_offset_run_merge_gap_and_runs_labels_only_with_early_retirement(
+                            &scratch.packed_word_probe_mask_b,
+                            split_y,
+                            build_config.merge_gap,
+                            min_area,
+                            eidos_mask::BitmaskCclRetireBoundary::FirstRow,
+                            &mut scratch.packed_word_probe_runs,
+                            &mut scratch.packed_word_probe_row_offsets,
+                            &mut scratch.packed_word_probe_parent,
+                            &mut scratch.packed_word_root_areas_b,
+                        )
+                        .map(|_| ())
+                } else if union_aware_area {
+                    scratch
+                        .packed_word_probe_ccl_b
+                        .apply_bitmask_without_label_image_run_merge_gap_and_runs_labels_only_with_union_aware_root_areas(
+                            &scratch.packed_word_probe_mask_b,
+                            build_config.merge_gap,
+                            &mut scratch.packed_word_probe_runs,
+                            &mut scratch.packed_word_probe_row_offsets,
+                            &mut scratch.packed_word_probe_parent,
+                            &mut scratch.packed_word_root_areas_b,
+                        )
+                        .map(|_| ())
+                } else if fused_min_area {
+                    scratch
+                        .packed_word_probe_ccl_b
+                        .apply_bitmask_without_label_image_run_merge_gap_and_runs_labels_only_with_root_areas(
+                            &scratch.packed_word_probe_mask_b,
+                            build_config.merge_gap,
+                            &mut scratch.packed_word_probe_runs,
+                            &mut scratch.packed_word_probe_row_offsets,
+                            &mut scratch.packed_word_probe_parent,
+                            &mut scratch.packed_word_root_areas_b,
+                        )
+                        .map(|_| ())
+                } else {
+                    scratch
+                        .packed_word_probe_ccl_b
+                        .apply_bitmask_without_label_image_run_merge_gap_and_runs_labels_only(
+                            &scratch.packed_word_probe_mask_b,
+                            build_config.merge_gap,
+                            &mut scratch.packed_word_probe_runs,
+                            &mut scratch.packed_word_probe_row_offsets,
+                            &mut scratch.packed_word_probe_parent,
+                        )
+                        .map(|_| ())
+                }
+            }),
+    );
+    top_frontend.expect("packed word top frontend should build and label cached grids");
+    bottom_frontend.expect("packed word bottom frontend should build and label cached grids");
+    #[cfg(all(feature = "rayon", feature = "threshold-substage-timing"))]
+    {
+        scratch.trace_profile_publish_bottom_us = isolated_bottom.profile_frontend_us;
+        scratch.trace_profile_publish_bottom_select_us = isolated_bottom.profile_prepare_us;
+        scratch.trace_profile_publish_bottom_row_emit_us = isolated_bottom.profile_build_us;
+        scratch.trace_profile_publish_bottom_row_label_us = isolated_bottom.profile_ccl_us;
+        scratch.trace_profile_publish_select_us = scratch
+            .trace_profile_publish_top_select_us
+            .max(scratch.trace_profile_publish_bottom_select_us);
+        scratch.trace_profile_publish_row_emit_us = scratch
+            .trace_profile_publish_top_row_emit_us
+            .max(scratch.trace_profile_publish_bottom_row_emit_us);
+        scratch.trace_profile_publish_row_label_us = scratch
+            .trace_profile_publish_top_row_label_us
+            .max(scratch.trace_profile_publish_bottom_row_label_us);
+    }
+    let top_ccl_diagnostics = scratch.packed_word_probe_ccl.diagnostics();
+    #[cfg(feature = "rayon")]
+    let bottom_ccl_diagnostics = isolated_bottom.ccl.diagnostics();
+    #[cfg(not(feature = "rayon"))]
+    let bottom_ccl_diagnostics = scratch.packed_word_probe_ccl_b.diagnostics();
+    scratch.trace_same_hit_rows = top_ccl_diagnostics
+        .identical_row_count
+        .saturating_add(bottom_ccl_diagnostics.identical_row_count);
+    scratch.trace_same_hit_runs = top_ccl_diagnostics
+        .identical_row_run_count
+        .saturating_add(bottom_ccl_diagnostics.identical_row_run_count);
+    scratch.trace_label_new_count = top_ccl_diagnostics
+        .zero_overlap_run_count
+        .saturating_add(bottom_ccl_diagnostics.zero_overlap_run_count);
+    scratch.trace_label_union_count = top_ccl_diagnostics
+        .parent_rewrite_count
+        .saturating_add(bottom_ccl_diagnostics.parent_rewrite_count);
+    scratch.trace_label_find_count = top_ccl_diagnostics
+        .root_find_count
+        .saturating_add(bottom_ccl_diagnostics.root_find_count);
+    scratch.trace_label_root_canonical_hit_count = top_ccl_diagnostics
+        .root_canonical_hit_count
+        .saturating_add(bottom_ccl_diagnostics.root_canonical_hit_count);
+    scratch.trace_label_root_full_walk_count = top_ccl_diagnostics
+        .root_full_walk_count
+        .saturating_add(bottom_ccl_diagnostics.root_full_walk_count);
+    scratch.trace_label_previous_scan_count = top_ccl_diagnostics
+        .previous_index_advance_count
+        .saturating_add(bottom_ccl_diagnostics.previous_index_advance_count);
+    scratch.trace_label_overlap_count = top_ccl_diagnostics
+        .overlap_scan_iteration_count
+        .saturating_add(bottom_ccl_diagnostics.overlap_scan_iteration_count);
+    scratch.trace_label_event_run_count = top_ccl_diagnostics
+        .run_count
+        .saturating_add(bottom_ccl_diagnostics.run_count);
+    scratch.trace_label_event_union_count = top_ccl_diagnostics
+        .union_attempt_count
+        .saturating_add(bottom_ccl_diagnostics.union_attempt_count);
+    #[cfg(feature = "rayon")]
+    let (bottom_runs, bottom_row_offsets, bottom_parent, bottom_root_areas) = (
+        &mut isolated_bottom.runs,
+        &mut isolated_bottom.row_offsets,
+        &mut isolated_bottom.parent,
+        &mut isolated_bottom.root_areas,
+    );
+    #[cfg(not(feature = "rayon"))]
+    let (bottom_runs, bottom_row_offsets, bottom_parent, bottom_root_areas) = (
+        &mut scratch.packed_word_probe_runs,
+        &mut scratch.packed_word_probe_row_offsets,
+        &mut scratch.packed_word_probe_parent,
+        &mut scratch.packed_word_root_areas_b,
+    );
+    scratch.trace_profile_publish_us = elapsed_us(build_start);
+
+    let ccl_start = Instant::now();
+    scratch.cc_row_offsets.truncate(split_y.saturating_add(1));
+    if !local_bands {
+        bottom_row_offsets.copy_within(split_y..=frame.height, 0);
+    }
+    bottom_row_offsets.truncate(frame.height.saturating_sub(split_y).saturating_add(1));
+    let joiner = eidos_mask::TraceLabeledRowrunTwoRangeJoinCleaner::default();
+    let join_result = if fused_min_area {
+        joiner.join_with_root_areas(
+            eidos_mask::TraceLabeledRowrunTwoRangeJoinCleanArgs {
+                split_y,
+                height: frame.height,
+                defer_bottom_label_offset: false,
+                build_bounds: false,
+                compress_labels: true,
+                top_runs: &mut scratch.cc_runs,
+                top_parent: &mut scratch.cc_parent,
+                top_row_offsets: &mut scratch.cc_row_offsets,
+                top_x0: &mut scratch.cc_x0,
+                top_y0: &mut scratch.cc_y0,
+                top_x1: &mut scratch.cc_x1,
+                top_y1: &mut scratch.cc_y1,
+                top_pixels: &mut scratch.cc_pixels,
+                bottom_runs,
+                bottom_parent,
+                bottom_row_offsets,
+                bottom_x0: &mut scratch.seed_x0,
+                bottom_y0: &mut scratch.seed_y0,
+                bottom_x1: &mut scratch.seed_x1,
+                bottom_y1: &mut scratch.seed_y1,
+                bottom_pixels: &mut scratch.seed_pixels,
+            },
+            &mut scratch.packed_word_root_areas,
+            bottom_root_areas,
+            &mut scratch.trace_labeled_rowrun_two_range_join,
+        )
+    } else {
+        joiner.join(
+            eidos_mask::TraceLabeledRowrunTwoRangeJoinCleanArgs {
+                split_y,
+                height: frame.height,
+                defer_bottom_label_offset: false,
+                build_bounds: false,
+                compress_labels: true,
+                top_runs: &mut scratch.cc_runs,
+                top_parent: &mut scratch.cc_parent,
+                top_row_offsets: &mut scratch.cc_row_offsets,
+                top_x0: &mut scratch.cc_x0,
+                top_y0: &mut scratch.cc_y0,
+                top_x1: &mut scratch.cc_x1,
+                top_y1: &mut scratch.cc_y1,
+                top_pixels: &mut scratch.cc_pixels,
+                bottom_runs,
+                bottom_parent,
+                bottom_row_offsets,
+                bottom_x0: &mut scratch.seed_x0,
+                bottom_y0: &mut scratch.seed_y0,
+                bottom_x1: &mut scratch.seed_x1,
+                bottom_y1: &mut scratch.seed_y1,
+                bottom_pixels: &mut scratch.seed_pixels,
+            },
+            &mut scratch.trace_labeled_rowrun_two_range_join,
+        )
+    };
+    join_result.expect("packed word CCL ranges should join at their split boundary");
+    scratch.trace_profile_join_us = elapsed_us(ccl_start);
+
+    let mask_pixels = if fused_min_area {
+        scratch.packed_word_root_areas.iter().copied().sum()
+    } else {
+        0
+    };
+    let pre_filter_run_count = scratch.cc_runs.len();
+    let survivor_min_area = crate::live_detector_impl::trace_root_min_area();
+    if fused_min_area && !fused_survivor_geometry && survivor_dispatch {
+        eidos_mask::TraceLabeledRowrunTwoRangeJoinCleaner::compact_runs_by_survivor_dispatch_rows(
+            &mut scratch.cc_runs,
+            &mut scratch.cc_row_offsets,
+            &scratch.cc_parent,
+            &scratch.packed_word_root_areas,
+            survivor_min_area,
+            &mut scratch.packed_word_survivor_roots,
+        );
+    } else if fused_min_area && !fused_survivor_geometry {
+        eidos_mask::TraceLabeledRowrunTwoRangeJoinCleaner::compact_runs_by_root_area_rows(
+            &mut scratch.cc_runs,
+            &mut scratch.cc_row_offsets,
+            &scratch.cc_parent,
+            &scratch.packed_word_root_areas,
+            survivor_min_area,
+        );
+    }
+
+    scratch.trace_runs.clear();
+    scratch.seed_parent.clear();
+    scratch.cc_prev_runs.clear();
+    scratch.cc_curr_runs.clear();
+    scratch.cc_fg_prev_runs.clear();
+    scratch.cc_fg_curr_runs.clear();
+    scratch.direct_active_cells.clear();
+    scratch.direct_active_cells_b.clear();
+    scratch.cc_x0.clear();
+    scratch.cc_y0.clear();
+    scratch.cc_x1.clear();
+    scratch.cc_y1.clear();
+    scratch.cc_pixels.clear();
+    scratch.trace_pre_filter_run_count = pre_filter_run_count;
+    scratch.trace_profile_post_compact_us = 0.0;
+    scratch.mask_cc_runs_ready = true;
+    scratch.mask_cc_labels_ready = true;
+    scratch.mask_cc_run_labels_rooted = false;
+    scratch.trace_current_chains_ready = false;
+    let geometry_start = Instant::now();
+    let labels = scratch.cc_parent.len();
+    eidos_contour::ComponentRunRelabelWorkspacePrepareCleaner::new(
+        eidos_contour::ComponentRunRelabelWorkspacePrepareCleanConfig {
+            prepare_geom: true,
+            prepare_extrema: false,
+            prepare_chains: false,
+        },
+    )
+    .prepare(
+        eidos_contour::ComponentRunRelabelWorkspacePrepareCleanArgs {
+            labels,
+            run_capacity: scratch.cc_runs.len(),
+            bounds_mode: Some(eidos_mask::ComponentBoundsPrepareMode::Full {
+                width: frame.width,
+                height: frame.height,
+            }),
+            x0: &mut scratch.cc_x0,
+            y0: &mut scratch.cc_y0,
+            x1: &mut scratch.cc_x1,
+            y1: &mut scratch.cc_y1,
+            pixels: &mut scratch.cc_pixels,
+            touched_roots: &mut scratch.trace_touched_roots,
+            min_sum: &mut scratch.trace_min_sum,
+            max_sum: &mut scratch.trace_max_sum,
+            min_diff: &mut scratch.trace_min_diff,
+            max_diff: &mut scratch.trace_max_diff,
+            min_sum_point: &mut scratch.trace_min_sum_point,
+            max_sum_point: &mut scratch.trace_max_sum_point,
+            min_diff_point: &mut scratch.trace_min_diff_point,
+            max_diff_point: &mut scratch.trace_max_diff_point,
+            points_seen: &mut scratch.trace_points_seen,
+            hull_run_heads: &mut scratch.trace_hull_run_heads,
+            hull_run_tails: &mut scratch.trace_hull_run_tails,
+            hull_span_counts: &mut scratch.trace_hull_span_counts,
+            hull_run_next: &mut scratch.trace_hull_run_next,
+            hull_row_spans: &mut scratch.trace_hull_row_spans,
+            root_run_heads: &mut scratch.trace_root_run_heads,
+            root_run_tails: &mut scratch.trace_root_run_tails,
+            root_run_next: &mut scratch.trace_root_run_next,
+        },
+        &mut scratch.component_run_relabel_workspace_prepare,
+    );
+    let geometry_report = if fused_survivor_geometry {
+        eidos_contour::ComponentRunFusedSurvivorBoundsHullSpanCleaner.apply(
+            eidos_contour::ComponentRunFusedSurvivorBoundsHullSpanCleanArgs {
+                runs: &mut scratch.cc_runs,
+                row_offsets: &mut scratch.cc_row_offsets,
+                parent: &scratch.cc_parent,
+                root_areas: &scratch.packed_word_root_areas,
+                min_area: survivor_min_area,
+                frame_width: frame.width,
+                frame_height: frame.height,
+                x0: &mut scratch.cc_x0,
+                y0: &mut scratch.cc_y0,
+                x1: &mut scratch.cc_x1,
+                y1: &mut scratch.cc_y1,
+                pixels: &mut scratch.cc_pixels,
+                touched_roots: &mut scratch.trace_touched_roots,
+                run_heads: &mut scratch.trace_hull_run_heads,
+                run_tails: &mut scratch.trace_hull_run_tails,
+                span_counts: &mut scratch.trace_hull_span_counts,
+                run_next: &mut scratch.trace_hull_run_next,
+                row_spans: &mut scratch.trace_hull_row_spans,
+            },
+        )
+    } else {
+        let cleaner = eidos_contour::ComponentRunRelabelBoundsHullSpanCleaner::new(
+            eidos_contour::ComponentRunRelabelBoundsHullSpanCleanConfig {
+                build_extrema: false,
+                build_hull_spans: true,
+                validate_runs: false,
+                rewrite_run_labels: false,
+            },
+        );
+        let args = eidos_contour::ComponentRunRelabelBoundsHullSpanCleanArgs {
+            runs: &mut scratch.cc_runs,
+            label_offset: 0,
+            parent: &scratch.cc_parent,
+            labels_compressed: true,
+            frame_height: frame.height,
+            x0: &mut scratch.cc_x0,
+            y0: &mut scratch.cc_y0,
+            x1: &mut scratch.cc_x1,
+            y1: &mut scratch.cc_y1,
+            pixels: &mut scratch.cc_pixels,
+            touched_roots: &mut scratch.trace_touched_roots,
+            min_sum: &mut scratch.trace_min_sum,
+            max_sum: &mut scratch.trace_max_sum,
+            min_diff: &mut scratch.trace_min_diff,
+            max_diff: &mut scratch.trace_max_diff,
+            min_sum_point: &mut scratch.trace_min_sum_point,
+            max_sum_point: &mut scratch.trace_max_sum_point,
+            min_diff_point: &mut scratch.trace_min_diff_point,
+            max_diff_point: &mut scratch.trace_max_diff_point,
+            points_seen: &mut scratch.trace_points_seen,
+            run_heads: &mut scratch.trace_hull_run_heads,
+            run_tails: &mut scratch.trace_hull_run_tails,
+            span_counts: &mut scratch.trace_hull_span_counts,
+            run_next: &mut scratch.trace_hull_run_next,
+            row_spans: &mut scratch.trace_hull_row_spans,
+        };
+        cleaner.apply_with_parts(
+            args,
+            &mut scratch.trace_component_run_relabel_bounds_span_collect,
+            &mut scratch.boundary_extrema_hull_row_span_run_append,
+        )
+    };
+    let geometry_report = geometry_report
+        .expect("packed word component runs should accept specialized geometry relabel");
+    scratch.trace_post_filter_run_count = scratch.cc_runs.len();
+    let mut touched_roots = std::mem::take(&mut scratch.trace_touched_roots);
+    if !fused_survivor_geometry && survivor_min_area != 0 {
+        touched_roots
+            .retain(|root| scratch.cc_pixels.get(*root).copied().unwrap_or(0) >= survivor_min_area);
+    }
+    rebuild_current_extrema_from_hull_spans(
+        touched_roots.as_slice(),
+        frame.width,
+        frame.height,
+        scratch,
+    );
+    scratch.trace_touched_roots = touched_roots;
+    scratch.trace_profile_relabel_us = elapsed_us(geometry_start);
+    scratch.mask_cc_bounds_ready = true;
+    scratch.mask_cc_run_labels_rooted = false;
+    scratch.trace_current_geom_ready = true;
+    scratch.trace_current_extrema_ready = true;
+    let mask_pixels = if fused_min_area {
+        mask_pixels
+    } else {
+        geometry_report.pixels
+    };
+    #[cfg(feature = "rayon")]
+    {
+        scratch.isolated_packed_bottom_workspace = Some(isolated_bottom);
+    }
+    mask_pixels
+}
+
+#[cfg(feature = "threshold-substage-timing")]
+fn verify_full_packed_word_components(
+    runs: &[eidos_mask::ComponentRunRecord],
+    row_offsets: &[usize],
+    parent: &[usize],
+    x0: &[usize],
+    y0: &[usize],
+    x1: &[usize],
+    y1: &[usize],
+    pixels: &[usize],
+    scratch: &Scratch,
+) {
+    static VERIFY: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if !*VERIFY.get_or_init(|| {
+        std::env::var_os("FASTEDGE_DIRECT_FULL_WORD_VERIFY").is_some_and(|value| value != "0")
+    }) {
+        return;
+    }
+
+    let production_runs: Vec<_> = runs.iter().map(|run| (run.y, run.x0, run.x1)).collect();
+    let packed_runs: Vec<_> = scratch
+        .packed_word_probe_runs
+        .iter()
+        .map(|run| (run.y, run.x0, run.x1))
+        .collect();
+    assert_eq!(
+        packed_runs, production_runs,
+        "direct packed-word CCL runs differ from production runs"
+    );
+    assert_eq!(
+        scratch.packed_word_probe_row_offsets, row_offsets,
+        "direct packed-word CCL row offsets differ from production offsets"
+    );
+
+    let mut production = Vec::with_capacity(scratch.packed_word_probe_components.len());
+    for root in 0..parent.len() {
+        if parent[root] != root || pixels.get(root).copied().unwrap_or(0) == 0 {
+            continue;
+        }
+        let (Some(&min_x), Some(&min_y), Some(&end_x), Some(&end_y), Some(&area)) = (
+            x0.get(root),
+            y0.get(root),
+            x1.get(root),
+            y1.get(root),
+            pixels.get(root),
+        ) else {
+            panic!("packed-word verifier found incomplete production component geometry");
+        };
+        production.push((
+            area as u32,
+            min_x as u32,
+            min_y as u32,
+            end_x.saturating_sub(1) as u32,
+            end_y.saturating_sub(1) as u32,
+        ));
+    }
+    production.sort_unstable();
+
+    let mut packed: Vec<_> = scratch
+        .packed_word_probe_components
+        .iter()
+        .map(|component| {
+            (
+                component.area,
+                component.min_x,
+                component.min_y,
+                component.max_x,
+                component.max_y,
+            )
+        })
+        .collect();
+    packed.sort_unstable();
+
+    assert_eq!(
+        packed, production,
+        "direct packed-word CCL components differ from production run components"
+    );
+}
+
+#[cfg(feature = "threshold-substage-timing")]
+fn probe_full_packed_word_frontend(
+    frame: &Frame,
+    scratch: &mut Scratch,
+    threshold: u8,
+    min_range: u8,
+) {
+    static BUILD_ITERS: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+    static CCL_ITERS: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+    static RUN_CCL_ITERS: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+    static VERIFY: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    let build_iters = *BUILD_ITERS
+        .get_or_init(|| packed_word_frontend_probe_iters("FASTEDGE_DIRECT_FULL_WORD_PROBE_ITERS"));
+    let ccl_iters = *CCL_ITERS.get_or_init(|| {
+        packed_word_frontend_probe_iters("FASTEDGE_DIRECT_FULL_WORD_CCL_PROBE_ITERS")
+    });
+    let run_ccl_iters = *RUN_CCL_ITERS.get_or_init(|| {
+        packed_word_frontend_probe_iters("FASTEDGE_DIRECT_FULL_WORD_RUN_CCL_PROBE_ITERS")
+    });
+    let verify = *VERIFY.get_or_init(|| {
+        std::env::var_os("FASTEDGE_DIRECT_FULL_WORD_VERIFY").is_some_and(|value| value != "0")
+    });
+    if build_iters == 0 && ccl_iters == 0 && run_ccl_iters == 0 && !verify {
+        return;
+    }
+
+    let range_config = labeled_rowrun_range_config(MASK_TILE, threshold, min_range, false, false);
+    let build_config = range_config.packed_word_build_config(frame.width);
+    if build_config.merge_gap > 2 {
+        return;
+    }
+    let args = || eidos_mask::ThresholdActiveCellBandRunBuildArgs {
+        gray: frame.gray.as_ref(),
+        width: frame.width,
+        height: frame.height,
+        y_start: 0,
+        y_end: frame.height,
+        active_cells: None,
+        tile_backgrounds: scratch.tile_backgrounds.as_slice(),
+        tile_ranges: scratch.tile_ranges.as_slice(),
+        tile_mins: scratch.tile_mins.as_slice(),
+        shifted_backgrounds: scratch.shifted_backgrounds.as_slice(),
+        shifted_ranges: scratch.shifted_ranges.as_slice(),
+        shifted_mins: scratch.shifted_mins.as_slice(),
+        cell_mins: scratch.cell_mins.as_slice(),
+        cell_maxs: scratch.cell_maxs.as_slice(),
+    };
+    let builder = eidos_mask::ThresholdActiveCellPackedWordMaskBuilder::new(build_config);
+    let mut checksum = 0usize;
+    for _ in 0..build_iters {
+        let report = builder
+            .build(
+                args(),
+                &mut scratch.packed_word_probe_mask,
+                &mut scratch.packed_word_probe_build,
+            )
+            .expect("packed word frontend probe should accept cached grids");
+        checksum = checksum
+            .wrapping_add(report.active_cell_count)
+            .wrapping_add(report.plan_op_count);
+    }
+
+    scratch
+        .packed_word_probe_ccl
+        .set_connectivity(eidos_mask::Connectivity::Eight);
+    for _ in 0..ccl_iters {
+        let report = builder
+            .build(
+                args(),
+                &mut scratch.packed_word_probe_mask,
+                &mut scratch.packed_word_probe_build,
+            )
+            .expect("packed word CCL probe should accept cached grids");
+        let components = scratch
+            .packed_word_probe_ccl
+            .apply_bitmask_without_label_image_with_component_filter_and_run_merge_gap(
+                &scratch.packed_word_probe_mask,
+                eidos_mask::ComponentFilterConfig {
+                    min_area: Some(432),
+                    ..eidos_mask::ComponentFilterConfig::default()
+                },
+                build_config.merge_gap,
+            )
+            .expect("packed word CCL probe should accept direct word mask");
+        checksum = checksum
+            .wrapping_add(report.plan_op_count)
+            .wrapping_add(components.items.len());
+    }
+    for _ in 0..run_ccl_iters {
+        let report = builder
+            .build(
+                args(),
+                &mut scratch.packed_word_probe_mask,
+                &mut scratch.packed_word_probe_build,
+            )
+            .expect("packed word retained-run CCL probe should accept cached grids");
+        let components = scratch
+            .packed_word_probe_ccl
+            .apply_bitmask_without_label_image_with_component_filter_run_merge_gap_and_runs(
+                &scratch.packed_word_probe_mask,
+                eidos_mask::ComponentFilterConfig {
+                    min_area: Some(432),
+                    ..eidos_mask::ComponentFilterConfig::default()
+                },
+                build_config.merge_gap,
+                &mut scratch.packed_word_probe_runs,
+                &mut scratch.packed_word_probe_row_offsets,
+                &mut scratch.packed_word_probe_parent,
+            )
+            .expect("packed word retained-run CCL probe should accept direct word mask");
+        checksum = checksum
+            .wrapping_add(report.plan_op_count)
+            .wrapping_add(components.items.len())
+            .wrapping_add(scratch.packed_word_probe_runs.len());
+    }
+    if verify {
+        builder
+            .build(
+                args(),
+                &mut scratch.packed_word_probe_mask,
+                &mut scratch.packed_word_probe_build,
+            )
+            .expect("packed word verifier should accept cached grids");
+        let components = scratch
+            .packed_word_probe_ccl
+            .apply_bitmask_without_label_image_with_component_filter_run_merge_gap_and_runs(
+                &scratch.packed_word_probe_mask,
+                eidos_mask::ComponentFilterConfig::default(),
+                build_config.merge_gap,
+                &mut scratch.packed_word_probe_runs,
+                &mut scratch.packed_word_probe_row_offsets,
+                &mut scratch.packed_word_probe_parent,
+            )
+            .expect("packed word verifier should accept direct word mask");
+        scratch.packed_word_probe_components.clear();
+        scratch
+            .packed_word_probe_components
+            .extend_from_slice(components.items.as_slice());
+    }
+    std::hint::black_box(checksum);
 }

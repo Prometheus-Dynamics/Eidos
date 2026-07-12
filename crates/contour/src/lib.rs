@@ -290,7 +290,9 @@ pub use component_boundary_roots::{
 };
 pub use component_relabel_hull::{
     ComponentBoundsHullChainMergeCleanArgs, ComponentBoundsHullChainMergeCleanScratch,
-    ComponentBoundsHullChainMergeCleaner, ComponentRunPrebuildEmptyWorkspaceClearCleanArgs,
+    ComponentBoundsHullChainMergeCleaner, ComponentRunFusedSurvivorBoundsHullSpanCleanArgs,
+    ComponentRunFusedSurvivorBoundsHullSpanCleaner,
+    ComponentRunPrebuildEmptyWorkspaceClearCleanArgs,
     ComponentRunPrebuildEmptyWorkspaceClearCleanConfig,
     ComponentRunPrebuildEmptyWorkspaceClearCleanReport,
     ComponentRunPrebuildEmptyWorkspaceClearCleanScratch,

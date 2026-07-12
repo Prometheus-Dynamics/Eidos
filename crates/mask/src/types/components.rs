@@ -209,6 +209,8 @@ pub struct CclBoundaryMerge {
 pub struct ConnectedComponentsDiagnostics {
     pub component_count: usize,
     pub run_count: usize,
+    pub identical_row_count: usize,
+    pub identical_row_run_count: usize,
     pub zero_overlap_run_count: usize,
     pub single_overlap_run_count: usize,
     pub multi_overlap_run_count: usize,

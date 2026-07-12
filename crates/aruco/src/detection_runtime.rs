@@ -64,6 +64,10 @@ pub(crate) struct DecodeUnionReport {
     pub(crate) primary: DecodeQuadsReport,
     pub(crate) extra: DecodeQuadsReport,
     pub(crate) extra_pregate_rejected_count: usize,
+    pub(crate) primary_elapsed: std::time::Duration,
+    pub(crate) extra_select_elapsed: std::time::Duration,
+    pub(crate) extra_elapsed: std::time::Duration,
+    pub(crate) extra_publish_elapsed: std::time::Duration,
 }
 
 pub(crate) fn decode_quads_into_union(
@@ -80,9 +84,12 @@ pub(crate) fn decode_quads_into_union(
     detections: &mut ArucoDetections,
 ) -> Result<DecodeUnionReport, Box<dyn std::error::Error>> {
     let mut report = DecodeUnionReport::default();
+    let primary_start = std::time::Instant::now();
     decoder.apply_into(DecodeQuadsArgs { frame, quads }, detections)?;
+    report.primary_elapsed = primary_start.elapsed();
     report.primary = decoder.last_report();
     if let Some(extra_decoder) = extra_decoder {
+        let extra_select_start = std::time::Instant::now();
         let pregate_rows = if base_extra_pregate.enabled {
             let source = luma_source(frame, LumaPolicy::PreferNative)?;
             Some(source.rows()?)
@@ -138,10 +145,13 @@ pub(crate) fn decode_quads_into_union(
             }
         }
         if extra_quads.items.is_empty() {
+            report.extra_select_elapsed = extra_select_start.elapsed();
             extra_detections.items.clear();
             return Ok(report);
         }
+        report.extra_select_elapsed = extra_select_start.elapsed();
 
+        let extra_start = std::time::Instant::now();
         extra_decoder.apply_into(
             DecodeQuadsArgs {
                 frame,
@@ -149,11 +159,14 @@ pub(crate) fn decode_quads_into_union(
             },
             extra_detections,
         )?;
+        report.extra_elapsed = extra_start.elapsed();
         report.extra = extra_decoder.last_report();
+        let extra_publish_start = std::time::Instant::now();
         filter_corrected_detections_touching_frame(extra_detections, frame);
         detections
             .items
             .extend(extra_detections.items.iter().copied());
+        report.extra_publish_elapsed = extra_publish_start.elapsed();
     }
     Ok(report)
 }

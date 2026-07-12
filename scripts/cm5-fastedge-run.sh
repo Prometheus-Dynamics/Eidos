@@ -40,6 +40,7 @@ Options:
   --candidate-features     Ask runner to write candidate_features.csv for filter analysis.
   --cell-features          Ask runner to write cell_features_8x8.csv for gate analysis.
   --component-features     Ask runner to write component_features.csv for root/filter analysis.
+  --family-grid-report     Ask runner to write untimed per-detection family-grid evidence.
   --trace-profile          Save per-ROI compact trace profile CSVs for each case.
   -h, --help               Show this help.
 
@@ -138,6 +139,7 @@ sparse_gate_images=0
 candidate_features=0
 cell_features=0
 component_features=0
+family_grid_report=0
 
 cases=()
 extra_cases=()
@@ -310,6 +312,10 @@ while [[ $# -gt 0 ]]; do
       ;;
     --component-features)
       component_features=1
+      shift
+      ;;
+    --family-grid-report)
+      family_grid_report=1
       shift
       ;;
     --trace-profile)
@@ -570,6 +576,7 @@ done
   echo "candidate_features=$candidate_features"
   echo "cell_features=$cell_features"
   echo "component_features=$component_features"
+  echo "family_grid_report=$family_grid_report"
   echo
   echo "[binary_file]"
   file "$bin_path" 2>/dev/null || true
@@ -634,7 +641,8 @@ sha256sum "$local_dir/eidos_detect_image" > "$local_dir/archived_binary.sha256"
   printf '  "sparse_gate_images": %s,\n' "$([[ "$sparse_gate_images" -eq 1 ]] && echo true || echo false)"
   printf '  "candidate_features": %s,\n' "$([[ "$candidate_features" -eq 1 ]] && echo true || echo false)"
   printf '  "cell_features": %s,\n' "$([[ "$cell_features" -eq 1 ]] && echo true || echo false)"
-  printf '  "component_features": %s\n' "$([[ "$component_features" -eq 1 ]] && echo true || echo false)"
+  printf '  "component_features": %s,\n' "$([[ "$component_features" -eq 1 ]] && echo true || echo false)"
+  printf '  "family_grid_report": %s\n' "$([[ "$family_grid_report" -eq 1 ]] && echo true || echo false)"
   echo "}"
 } > "$local_dir/provenance.json"
 
@@ -779,6 +787,9 @@ if [[ "$cell_features" -eq 1 ]]; then
 fi
 if [[ "$component_features" -eq 1 ]]; then
   runner_flags+=(--component-features)
+fi
+if [[ "$family_grid_report" -eq 1 ]]; then
+  runner_flags+=(--family-grid-report)
 fi
 if [[ -n "$remote_mask_dir" ]]; then
   runner_flags+=(--mask-dir "$remote_mask_dir")

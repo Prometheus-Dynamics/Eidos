@@ -6,6 +6,7 @@ use crate::{
         FastFalsePositiveGateRuntimeConfig, SameIdEvidenceAlternateConfig,
         SameIdGeometryAlternateConfig,
     },
+    final_geometry_cleanup::FinalGeometryCleanupMeta,
     final_geometry_refine::LiveCornerPostprocessConfig,
     predecode_variants::LiveBaseExtraPregateConfig,
     runtime_env::{
@@ -535,6 +536,10 @@ pub struct LiveFastedgeTiming {
     pub quad_dedup: std::time::Duration,
     pub build_primary_variants: std::time::Duration,
     pub decode_base: std::time::Duration,
+    pub decode_base_primary: std::time::Duration,
+    pub decode_base_extra_select: std::time::Duration,
+    pub decode_base_extra: std::time::Duration,
+    pub decode_base_extra_publish: std::time::Duration,
     pub filter_primary_variants: std::time::Duration,
     pub pregate_primary_variants: std::time::Duration,
     pub decode_primary_variants: std::time::Duration,
@@ -611,6 +616,8 @@ pub struct LiveFastedgeTiming {
     pub trace_label_new_count: usize,
     pub trace_label_union_count: usize,
     pub trace_label_find_count: usize,
+    pub trace_label_root_canonical_hit_count: usize,
+    pub trace_label_root_full_walk_count: usize,
     pub trace_label_previous_scan_count: usize,
     pub trace_label_overlap_count: usize,
     pub trace_label_bound_update_count: usize,
@@ -782,6 +789,7 @@ pub(crate) struct LiveFastedgeRuntimeConfig {
 pub struct LiveFastedgeDetector {
     pub(crate) width: usize,
     pub(crate) height: usize,
+    pub(crate) dictionary_kind: crate::ArucoDictionaryKind,
     pub(crate) live_config: LiveFastedgeRuntimeConfig,
     pub(crate) force_current_boundary_quads: bool,
     pub(crate) force_trace_component_roi_min_pixels: usize,
@@ -791,6 +799,8 @@ pub struct LiveFastedgeDetector {
     pub(crate) source_frame: Option<FrameLease>,
     pub(crate) mask_frame: MaskFrame,
     pub(crate) scratch: Scratch,
+    #[cfg(feature = "rayon")]
+    pub(crate) packed_prewake_gate: std::sync::Arc<std::sync::atomic::AtomicU64>,
     pub(crate) compact_runs: CompactRunImage,
     pub(crate) binary_runs: Vec<BinaryRun>,
     pub(crate) component_finder: ConnectedComponents,
@@ -838,6 +848,7 @@ pub struct LiveFastedgeDetector {
     pub(crate) cross_id_evidence_scores: Vec<DetectionGridEvidenceScore>,
     pub(crate) cross_id_kept_scores: Vec<DetectionGridEvidenceScore>,
     pub(crate) final_cleanup_drop: Vec<bool>,
+    pub(crate) final_cleanup_metadata: Vec<FinalGeometryCleanupMeta>,
     pub(crate) variant_skip_centers: Vec<(i32, i32)>,
     pub(crate) variant_seen_keys: std::collections::HashSet<u128>,
 }

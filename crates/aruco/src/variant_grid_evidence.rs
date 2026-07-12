@@ -14,6 +14,9 @@ pub fn variant_grid_evidence_passes(
     min_total: usize,
     min_border: usize,
 ) -> bool {
+    if lookup.marker_size != 4 {
+        return true;
+    }
     let Some(marker_bytes) = lookup_marker_bytes(lookup, id, rotation) else {
         return true;
     };

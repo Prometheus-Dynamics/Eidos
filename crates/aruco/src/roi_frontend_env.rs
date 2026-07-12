@@ -12,6 +12,110 @@ use crate::runtime_env::elapsed_us;
 pub(crate) const MASK_TILE: usize = 32;
 pub(crate) const TREE_TILE: usize = 8;
 
+pub(crate) fn direct_full_word_fused_min_area_enabled() -> bool {
+    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ENABLED.get_or_init(|| {
+        direct_full_word_fused_min_area_value_enabled(
+            std::env::var_os("FASTEDGE_DIRECT_FULL_WORD_FUSED_MIN_AREA").as_deref(),
+        )
+    })
+}
+
+pub(crate) fn direct_full_word_fused_survivor_geometry_enabled() -> bool {
+    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ENABLED.get_or_init(|| {
+        direct_full_word_fused_survivor_geometry_value_enabled(
+            std::env::var_os("FASTEDGE_DIRECT_FULL_WORD_FUSED_SURVIVOR_GEOMETRY").as_deref(),
+        )
+    })
+}
+
+pub(crate) fn direct_full_word_union_aware_area_enabled() -> bool {
+    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ENABLED.get_or_init(|| {
+        std::env::var_os("FASTEDGE_DIRECT_FULL_WORD_UNION_AWARE_AREA")
+            .is_some_and(|value| value == "1")
+    })
+}
+
+pub(crate) fn direct_ccl_birth_area_slots_enabled() -> bool {
+    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ENABLED.get_or_init(|| {
+        std::env::var_os("FASTEDGE_DIRECT_CCL_BIRTH_AREA_SLOTS").is_some_and(|value| value == "1")
+    })
+}
+
+pub(crate) fn direct_early_ccl_retire_enabled() -> bool {
+    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ENABLED.get_or_init(|| {
+        direct_early_ccl_retire_value_enabled(
+            std::env::var_os("FASTEDGE_DIRECT_EARLY_CCL_RETIRE").as_deref(),
+        )
+    })
+}
+
+pub(crate) fn direct_full_word_band_local_prep_enabled() -> bool {
+    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ENABLED.get_or_init(|| {
+        cfg!(feature = "rayon")
+            && std::env::var_os("FASTEDGE_DIRECT_FULL_WORD_FRONTEND")
+                .is_some_and(|value| value != "0")
+            && std::env::var_os("FASTEDGE_DIRECT_FULL_WORD_BAND_LOCAL_PREP")
+                .is_none_or(|value| value != "0")
+    })
+}
+
+fn direct_full_word_fused_min_area_value_enabled(value: Option<&std::ffi::OsStr>) -> bool {
+    value.is_some_and(|value| value == "1")
+}
+
+fn direct_full_word_fused_survivor_geometry_value_enabled(value: Option<&std::ffi::OsStr>) -> bool {
+    value.is_some_and(|value| value == "1")
+}
+
+fn direct_early_ccl_retire_value_enabled(value: Option<&std::ffi::OsStr>) -> bool {
+    value.is_some_and(|value| value == "1")
+}
+
+#[cfg(test)]
+mod fused_min_area_tests {
+    use super::{
+        direct_early_ccl_retire_value_enabled, direct_full_word_fused_min_area_value_enabled,
+        direct_full_word_fused_survivor_geometry_value_enabled,
+    };
+
+    #[test]
+    fn early_ccl_retire_is_default_off_and_requires_one() {
+        assert!(!direct_early_ccl_retire_value_enabled(None));
+        assert!(!direct_early_ccl_retire_value_enabled(Some("0".as_ref())));
+        assert!(direct_early_ccl_retire_value_enabled(Some("1".as_ref())));
+    }
+
+    #[test]
+    fn fused_min_area_is_default_off_and_requires_one() {
+        assert!(!direct_full_word_fused_min_area_value_enabled(None));
+        assert!(!direct_full_word_fused_min_area_value_enabled(Some(
+            "0".as_ref()
+        )));
+        assert!(direct_full_word_fused_min_area_value_enabled(Some(
+            "1".as_ref()
+        )));
+    }
+
+    #[test]
+    fn fused_survivor_geometry_is_default_off_and_requires_one() {
+        assert!(!direct_full_word_fused_survivor_geometry_value_enabled(
+            None
+        ));
+        assert!(!direct_full_word_fused_survivor_geometry_value_enabled(
+            Some("0".as_ref())
+        ));
+        assert!(direct_full_word_fused_survivor_geometry_value_enabled(
+            Some("1".as_ref())
+        ));
+    }
+}
+
 #[derive(Clone)]
 pub(crate) struct Frame {
     pub(crate) width: usize,
@@ -19,8 +123,77 @@ pub(crate) struct Frame {
     pub(crate) gray: Arc<[u8]>,
 }
 
+#[cfg(feature = "rayon")]
+#[repr(align(64))]
+#[derive(Default)]
+pub(crate) struct IsolatedPackedBottomWorkspace {
+    pub(crate) mask: eidos_mask::BitMaskImage,
+    pub(crate) build: eidos_mask::ThresholdActiveCellPackedWordMaskScratch,
+    pub(crate) ccl: eidos_mask::ConnectedComponents,
+    pub(crate) runs: Vec<ComponentRunRecord>,
+    pub(crate) row_offsets: Vec<usize>,
+    pub(crate) parent: Vec<usize>,
+    pub(crate) root_areas: Vec<usize>,
+    #[cfg(test)]
+    pub(crate) grids: BandLocalGridWorkspace,
+    #[cfg(feature = "threshold-substage-timing")]
+    pub(crate) profile_frontend_us: f64,
+    #[cfg(feature = "threshold-substage-timing")]
+    pub(crate) profile_prepare_us: f64,
+    #[cfg(feature = "threshold-substage-timing")]
+    pub(crate) profile_build_us: f64,
+    #[cfg(feature = "threshold-substage-timing")]
+    pub(crate) profile_ccl_us: f64,
+}
+
+#[cfg(feature = "rayon")]
+#[cfg(test)]
+#[derive(Default)]
+pub(crate) struct BandLocalGridWorkspace {
+    pub(crate) cell_sums: Vec<u32>,
+    pub(crate) cell_mins: Vec<u8>,
+    pub(crate) cell_maxs: Vec<u8>,
+    pub(crate) regular_means: Vec<u32>,
+    pub(crate) regular_backgrounds: Vec<u32>,
+    pub(crate) regular_ranges: Vec<u8>,
+    pub(crate) regular_mins: Vec<u8>,
+    pub(crate) shifted_means: Vec<u32>,
+    pub(crate) shifted_backgrounds: Vec<u32>,
+    pub(crate) shifted_ranges: Vec<u8>,
+    pub(crate) shifted_mins: Vec<u8>,
+    pub(crate) cell_stats: eidos_mask::ImageCellGridStatsBuildScratch,
+    pub(crate) regular_grid: eidos_mask::CellStatsTileGridBuildScratch,
+    pub(crate) shifted_grid: eidos_mask::CellStatsTileGridBuildScratch,
+}
+
 #[derive(Default)]
 pub(crate) struct Scratch {
+    #[cfg(feature = "rayon")]
+    pub(crate) isolated_packed_bottom_workspace: Option<Box<IsolatedPackedBottomWorkspace>>,
+    pub(crate) packed_word_probe_mask: eidos_mask::BitMaskImage,
+    #[cfg(not(feature = "rayon"))]
+    pub(crate) packed_word_probe_mask_b: eidos_mask::BitMaskImage,
+    pub(crate) packed_word_probe_build: eidos_mask::ThresholdActiveCellPackedWordMaskScratch,
+    #[cfg(not(feature = "rayon"))]
+    pub(crate) packed_word_probe_build_b: eidos_mask::ThresholdActiveCellPackedWordMaskScratch,
+    pub(crate) packed_word_probe_ccl: eidos_mask::ConnectedComponents,
+    #[cfg(not(feature = "rayon"))]
+    pub(crate) packed_word_probe_ccl_b: eidos_mask::ConnectedComponents,
+    #[cfg(feature = "threshold-substage-timing")]
+    pub(crate) packed_word_probe_components: Vec<eidos_mask::Component>,
+    #[cfg(any(not(feature = "rayon"), feature = "threshold-substage-timing"))]
+    pub(crate) packed_word_probe_runs: Vec<ComponentRunRecord>,
+    #[cfg(any(not(feature = "rayon"), feature = "threshold-substage-timing"))]
+    pub(crate) packed_word_probe_row_offsets: Vec<usize>,
+    #[cfg(any(not(feature = "rayon"), feature = "threshold-substage-timing"))]
+    pub(crate) packed_word_probe_parent: Vec<usize>,
+    pub(crate) packed_word_root_areas: Vec<usize>,
+    pub(crate) packed_word_survivor_roots: Vec<u16>,
+    #[cfg(feature = "rayon")]
+    #[cfg(test)]
+    pub(crate) packed_word_top_grids: BandLocalGridWorkspace,
+    #[cfg(not(feature = "rayon"))]
+    pub(crate) packed_word_root_areas_b: Vec<usize>,
     pub(crate) trace_initial_mask_counts_plan: eidos_mask::TraceInitialMaskCountsPlanCleanScratch,
     pub(crate) trace_fast_cell_grid_mask_build_publish_cleanup:
         eidos_mask::TraceFastCellGridMaskBuildPublishCleanScratch,
@@ -298,6 +471,8 @@ pub(crate) struct Scratch {
     pub(crate) trace_label_new_count: usize,
     pub(crate) trace_label_union_count: usize,
     pub(crate) trace_label_find_count: usize,
+    pub(crate) trace_label_root_canonical_hit_count: usize,
+    pub(crate) trace_label_root_full_walk_count: usize,
     pub(crate) trace_label_previous_scan_count: usize,
     pub(crate) trace_label_overlap_count: usize,
     pub(crate) trace_label_bound_update_count: usize,

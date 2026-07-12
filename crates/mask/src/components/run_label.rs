@@ -212,6 +212,8 @@ impl ConnectedComponents {
         self.diagnostics = ConnectedComponentsDiagnostics {
             component_count: self.components.items.len(),
             run_count,
+            identical_row_count: 0,
+            identical_row_run_count: 0,
             zero_overlap_run_count: 0,
             single_overlap_run_count: 0,
             multi_overlap_run_count: 0,
@@ -424,6 +426,8 @@ impl ConnectedComponents {
         self.diagnostics = ConnectedComponentsDiagnostics {
             component_count: total_component_count,
             run_count,
+            identical_row_count: 0,
+            identical_row_run_count: 0,
             zero_overlap_run_count,
             single_overlap_run_count,
             multi_overlap_run_count,
@@ -556,6 +560,8 @@ impl ConnectedComponents {
         self.diagnostics = ConnectedComponentsDiagnostics {
             component_count: self.components.items.len(),
             run_count: self.runs.len(),
+            identical_row_count: 0,
+            identical_row_run_count: 0,
             zero_overlap_run_count: 0,
             single_overlap_run_count: 0,
             multi_overlap_run_count: 0,

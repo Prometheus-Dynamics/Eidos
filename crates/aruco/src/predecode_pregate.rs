@@ -385,6 +385,93 @@ fn point_pregate_payload_matches_apriltag16h5(
 }
 
 fn point_pregate_payload_matches_apriltag16h5_exact(values: &[u8], key_bits: &[u64; 1024]) -> bool {
+    point_pregate_payload_matches_apriltag16h5_exact_pairs(values, key_bits)
+}
+
+pub(crate) fn prewarm_exact_pair_filter() {
+    let _ = apriltag16h5_exact_pair_filter();
+}
+
+struct ExactPairFilter {
+    active: [u64; 2],
+    conflicts: [[[u64; 2]; 16]; 16],
+}
+
+fn apriltag16h5_exact_pair_filter() -> &'static ExactPairFilter {
+    static FILTER: std::sync::OnceLock<ExactPairFilter> = std::sync::OnceLock::new();
+    FILTER.get_or_init(|| {
+        let lookup = dictionary(ArucoDictionaryKind::AprilTag16h5).compact_lookup_table();
+        let mut active = [0u64; 2];
+        let mut conflicts = [[[0u64; 2]; 16]; 16];
+        for (key_index, entry) in lookup.entries.iter().enumerate() {
+            assert!(
+                key_index < 128,
+                "AprilTag16h5 exact pair filter exceeds two words"
+            );
+            let key = (u16::from(entry.bytes[0]) << 8) | u16::from(entry.bytes[1]);
+            let word = key_index >> 6;
+            let bit = 1u64 << (key_index & 63);
+            active[word] |= bit;
+            for (black, row) in conflicts.iter_mut().enumerate() {
+                if key & (1u16 << (15 - black)) != 0 {
+                    continue;
+                }
+                for (white, mask) in row.iter_mut().enumerate() {
+                    if key & (1u16 << (15 - white)) != 0 {
+                        mask[word] |= bit;
+                    }
+                }
+            }
+        }
+        ExactPairFilter { active, conflicts }
+    })
+}
+
+#[inline]
+fn point_pregate_payload_matches_apriltag16h5_exact_pairs(
+    values: &[u8],
+    key_bits: &[u64; 1024],
+) -> bool {
+    if point_pregate_key128_matches(values, key_bits) {
+        return true;
+    }
+    let filter = apriltag16h5_exact_pair_filter();
+    let mut candidates = filter.active;
+    for left in 0..15 {
+        let left_value = values[left];
+        for right in left + 1..16 {
+            let right_value = values[right];
+            if left_value >= right_value {
+                candidates[0] &= !filter.conflicts[left][right][0];
+                candidates[1] &= !filter.conflicts[left][right][1];
+            }
+            if right_value >= left_value {
+                candidates[0] &= !filter.conflicts[right][left][0];
+                candidates[1] &= !filter.conflicts[right][left][1];
+            }
+            if candidates == [0, 0] {
+                return false;
+            }
+        }
+    }
+    point_pregate_payload_matches_apriltag16h5_exact_sorted(values, key_bits)
+}
+
+#[inline]
+fn point_pregate_key128_matches(values: &[u8], key_bits: &[u64; 1024]) -> bool {
+    let mut key128 = 0u16;
+    for (index, value) in values.iter().copied().enumerate() {
+        if value >= 128 {
+            key128 |= 1u16 << (15 - index);
+        }
+    }
+    dictionary_key_bits16_contains(key_bits, key128)
+}
+
+fn point_pregate_payload_matches_apriltag16h5_exact_sorted(
+    values: &[u8],
+    key_bits: &[u64; 1024],
+) -> bool {
     let mut sorted = [0u16; 16];
     for (index, value) in values.iter().copied().enumerate() {
         sorted[index] = (u16::from(value) << 4) | index as u16;
@@ -430,13 +517,7 @@ fn point_pregate_payload_matches_apriltag16h5_exact(values: &[u8], key_bits: &[u
         last_threshold = Some(threshold);
     }
 
-    let mut key128 = 0u16;
-    for (index, value) in values.iter().copied().enumerate() {
-        if value >= 128 {
-            key128 |= 1u16 << (15 - index);
-        }
-    }
-    dictionary_key_bits16_contains(key_bits, key128)
+    point_pregate_key128_matches(values, key_bits)
 }
 
 #[inline(always)]
@@ -456,4 +537,27 @@ fn point_key_passes(
 #[inline(always)]
 fn dictionary_key_bits16_contains(bits: &[u64; 1024], key: u16) -> bool {
     (bits[(key as usize) >> 6] & (1u64 << (usize::from(key) & 63))) != 0
+}
+
+#[cfg(test)]
+mod exact_pair_filter_tests {
+    use super::*;
+
+    #[test]
+    fn exact_pair_filter_matches_sorted_threshold_walk() {
+        let (key_bits, _) = apriltag16h5_predecode_tables();
+        let mut state = 0x9e37_79b9_7f4a_7c15u64;
+        for _ in 0..100_000 {
+            let mut values = [0u8; 16];
+            for value in &mut values {
+                state ^= state << 7;
+                state ^= state >> 9;
+                state ^= state << 8;
+                *value = state as u8;
+            }
+            let pairs = point_pregate_payload_matches_apriltag16h5_exact_pairs(&values, key_bits);
+            let sorted = point_pregate_payload_matches_apriltag16h5_exact_sorted(&values, key_bits);
+            assert_eq!(pairs, sorted, "payload={values:?}");
+        }
+    }
 }

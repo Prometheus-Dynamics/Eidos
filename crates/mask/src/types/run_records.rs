@@ -38,12 +38,13 @@ impl ComponentRowRunEntry for ComponentRowRunRecord {
     }
 }
 
+#[repr(C, packed(2))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ComponentRunRecord {
+    pub label: u16,
     pub y: u16,
     pub x0: u16,
     pub x1: u16,
-    pub label: u32,
 }
 
 impl LabeledRunSpanEntry for ComponentRunRecord {
@@ -52,7 +53,7 @@ impl LabeledRunSpanEntry for ComponentRunRecord {
             y: y as u16,
             x0: x0 as u16,
             x1: x1 as u16,
-            label: label as u32,
+            label: label as u16,
         }
     }
 }
@@ -63,7 +64,7 @@ impl MergeableLabeledRunSpan for ComponentRunRecord {
             y: y as u16,
             x0: x0 as u16,
             x1: x1 as u16,
-            label: label as u32,
+            label: label as u16,
         }
     }
 
@@ -100,7 +101,7 @@ impl ComponentRunSpanEntry for ComponentRunRecord {
 
 impl ComponentRunSpanMutEntry for ComponentRunRecord {
     fn set_component_label(&mut self, label: usize) {
-        self.label = label as u32;
+        self.label = label as u16;
     }
 }
 
@@ -110,7 +111,7 @@ impl ComponentRunSpanFromEntry for ComponentRunRecord {
             y: run.y as u16,
             x0: run.start_x as u16,
             x1: run.end_x as u16,
-            label: run.label,
+            label: run.label as u16,
         }
     }
 }
@@ -184,7 +185,9 @@ mod tests {
         run.set_component_label(9);
 
         assert_eq!(run.x1, 22);
-        assert_eq!(run.label, 9);
+        let label = run.label;
+        assert_eq!(label, 9);
+        assert_eq!(std::mem::size_of::<ComponentRunRecord>(), 8);
     }
 
     #[test]

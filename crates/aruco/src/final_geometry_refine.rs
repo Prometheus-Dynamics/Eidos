@@ -1,15 +1,15 @@
+use crate::final_geometry_cleanup::cleanup_final_detection_geometry_with_metadata_scratch;
 use crate::runtime_env::{
-    collapsed_quad_pathology_config, fast_detection_dedup_enabled,
-    frame_clipped_corner_repair_config, guarded_corner_candidate_config,
+    collapsed_quad_pathology_config, fast_detection_dedup_enabled, guarded_corner_candidate_config,
     guarded_corner_refine_config, guarded_corner_score_config, guarded_threshold_outer_config,
     large_edge_repair_config, live_corner_postprocess_config, pathology_corner_repair_config,
     small_shift_repair_config,
 };
 use crate::{
     ArucoDetections, ArucoDictionaryKind, ArucoQuad, BitGrid, FinalGeometryCleanupConfig, PointI,
-    cleanup_final_detection_geometry_with_scratch, dedup_detections_after_decode_cached,
-    dedup_detections_prefer_first, dedup_detections_spatial_local,
-    dedup_overlapping_detections_prefer_first_any_id, dictionary, quad_area, quad_center,
+    dedup_detections_after_decode_cached, dedup_detections_prefer_first,
+    dedup_detections_spatial_local, dedup_overlapping_detections_prefer_first_any_id, dictionary,
+    quad_area, quad_center,
 };
 use eidos_core::FrameLease;
 use eidos_frame::{LumaPolicy, luma_source};
@@ -43,6 +43,11 @@ pub(crate) struct LiveCornerPostprocessConfig {
     pub(crate) guarded_corner_select_enabled: bool,
     pub(crate) post_scale_x100: usize,
     pub(crate) post_scale_min_frame_margin: i32,
+    pub(crate) frame_clipped_repair: (bool, i32, f32),
+    pub(crate) small_shift_repair_enabled: bool,
+    pub(crate) pathology_repair_enabled: bool,
+    pub(crate) large_edge_repair_enabled: bool,
+    pub(crate) marker_order_enabled: bool,
 }
 
 pub(crate) fn dedup_detections_after_decode(
@@ -83,15 +88,29 @@ pub(crate) fn postprocess_detection_corners_if_enabled(
     if config.spike_corner_repair_enabled {
         changed += repair_spike_detection_corners_if_enabled(frame, detections, width, height)?;
     }
-    changed += repair_frame_clipped_detection_corners_if_enabled(frame, detections, width, height)?;
-    changed += repair_small_shift_detection_corners_if_enabled(frame, detections, width, height)?;
-    changed += repair_pathological_detection_corners_if_enabled(frame, detections, width, height)?;
-    changed += repair_large_detection_edges_if_enabled(frame, detections, width, height)?;
+    changed += repair_frame_clipped_detection_corners_with_config(
+        frame,
+        detections,
+        width,
+        height,
+        config.frame_clipped_repair,
+    )?;
+    if config.small_shift_repair_enabled {
+        changed +=
+            repair_small_shift_detection_corners_if_enabled(frame, detections, width, height)?;
+    }
+    if config.pathology_repair_enabled {
+        changed +=
+            repair_pathological_detection_corners_if_enabled(frame, detections, width, height)?;
+    }
+    if config.large_edge_repair_enabled {
+        changed += repair_large_detection_edges_if_enabled(frame, detections, width, height)?;
+    }
     if config.guarded_corner_select_enabled {
         changed += guarded_refine_detection_corners_if_enabled(frame, detections, width, height)?;
     }
 
-    if marker_order_detection_corners_enabled() {
+    if config.marker_order_enabled {
         for detection in &mut detections.items {
             detection.quad = quad_start_marker_top_left(detection.quad, detection.rotation);
         }
@@ -123,7 +142,7 @@ pub(crate) fn postprocess_detection_corners_if_enabled(
     Ok(changed)
 }
 
-fn marker_order_detection_corners_enabled() -> bool {
+pub(crate) fn marker_order_detection_corners_enabled() -> bool {
     std::env::var_os("EIDOS_DETECTION_MARKER_ORDER_CORNERS")
         .and_then(|value| value.to_str().map(str::to_owned))
         .is_some_and(|value| {
@@ -276,8 +295,11 @@ pub(crate) fn cleanup_final_detection_geometry_after_corner_refine_with_config_a
     height: usize,
     config: &FinalGeometryCleanupConfig,
     drop: &mut Vec<bool>,
+    metadata: &mut Vec<crate::final_geometry_cleanup::FinalGeometryCleanupMeta>,
 ) -> usize {
-    cleanup_final_detection_geometry_with_scratch(detections, width, height, config, drop)
+    cleanup_final_detection_geometry_with_metadata_scratch(
+        detections, width, height, config, drop, metadata,
+    )
 }
 
 pub(crate) fn repair_collapsed_detection_corners_if_enabled(
@@ -1017,13 +1039,14 @@ pub(crate) fn repair_pathological_detection_corners_if_enabled(
     Ok(changed)
 }
 
-pub(crate) fn repair_frame_clipped_detection_corners_if_enabled(
+fn repair_frame_clipped_detection_corners_with_config(
     frame: &FrameLease,
     detections: &mut ArucoDetections,
     width: usize,
     height: usize,
+    config: (bool, i32, f32),
 ) -> Result<usize, Box<dyn std::error::Error>> {
-    let (enabled, margin, short_ratio) = frame_clipped_corner_repair_config();
+    let (enabled, margin, short_ratio) = config;
     if !enabled
         || width == 0
         || height == 0

@@ -61,6 +61,10 @@ impl ConnectedComponents {
         self.connectivity
     }
 
+    pub fn set_connectivity(&mut self, connectivity: Connectivity) {
+        self.connectivity = connectivity;
+    }
+
     pub fn label_image_format(&self) -> LabelImageFormat {
         LabelImageFormat {
             storage: LabelStorage::U32,
@@ -354,7 +358,263 @@ impl ConnectedComponents {
         bitmask: &BitMaskImage,
         filter: ComponentFilterConfig,
     ) -> EidosResult<&Components> {
-        self.apply_bitmask_without_label_image_online_with_filter(bitmask, Some(filter))
+        self.apply_bitmask_without_label_image_online_with_filter::<false, true, false, false, false>(
+            bitmask,
+            Some(filter),
+            0,
+            0,
+            None,
+            None,
+            None,
+            None,
+        )
+    }
+
+    pub fn apply_bitmask_without_label_image_with_component_filter_and_run_merge_gap(
+        &mut self,
+        bitmask: &BitMaskImage,
+        filter: ComponentFilterConfig,
+        run_merge_gap: usize,
+    ) -> EidosResult<&Components> {
+        self.apply_bitmask_without_label_image_online_with_filter::<false, true, false, false, false>(
+            bitmask,
+            Some(filter),
+            run_merge_gap,
+            0,
+            None,
+            None,
+            None,
+            None,
+        )
+    }
+
+    pub fn apply_bitmask_without_label_image_with_component_filter_run_merge_gap_and_runs(
+        &mut self,
+        bitmask: &BitMaskImage,
+        filter: ComponentFilterConfig,
+        run_merge_gap: usize,
+        runs: &mut Vec<crate::ComponentRunRecord>,
+        row_offsets: &mut Vec<usize>,
+        parent: &mut Vec<usize>,
+    ) -> EidosResult<&Components> {
+        self.apply_bitmask_without_label_image_online_with_filter::<true, true, false, false, false>(
+            bitmask,
+            Some(filter),
+            run_merge_gap,
+            0,
+            Some(runs),
+            Some(row_offsets),
+            Some(parent),
+            None,
+        )
+    }
+
+    pub fn apply_bitmask_without_label_image_run_merge_gap_and_runs_labels_only(
+        &mut self,
+        bitmask: &BitMaskImage,
+        run_merge_gap: usize,
+        runs: &mut Vec<crate::ComponentRunRecord>,
+        row_offsets: &mut Vec<usize>,
+        parent: &mut Vec<usize>,
+    ) -> EidosResult<&Components> {
+        self.apply_bitmask_without_label_image_online_with_filter::<true, false, false, false, false>(
+            bitmask,
+            None,
+            run_merge_gap,
+            0,
+            Some(runs),
+            Some(row_offsets),
+            Some(parent),
+            None,
+        )
+    }
+
+    pub fn apply_bitmask_with_y_offset_run_merge_gap_and_runs_labels_only(
+        &mut self,
+        bitmask: &BitMaskImage,
+        output_y_offset: usize,
+        run_merge_gap: usize,
+        runs: &mut Vec<crate::ComponentRunRecord>,
+        row_offsets: &mut Vec<usize>,
+        parent: &mut Vec<usize>,
+    ) -> EidosResult<&Components> {
+        self.apply_bitmask_without_label_image_online_with_filter::<true, false, false, false, false>(
+            bitmask,
+            None,
+            run_merge_gap,
+            output_y_offset,
+            Some(runs),
+            Some(row_offsets),
+            Some(parent),
+            None,
+        )
+    }
+
+    pub fn apply_bitmask_without_label_image_run_merge_gap_and_runs_labels_only_with_root_areas(
+        &mut self,
+        bitmask: &BitMaskImage,
+        run_merge_gap: usize,
+        runs: &mut Vec<crate::ComponentRunRecord>,
+        row_offsets: &mut Vec<usize>,
+        parent: &mut Vec<usize>,
+        root_areas: &mut Vec<usize>,
+    ) -> EidosResult<&Components> {
+        self.apply_bitmask_without_label_image_online_with_filter::<true, false, true, false, false>(
+            bitmask,
+            None,
+            run_merge_gap,
+            0,
+            Some(runs),
+            Some(row_offsets),
+            Some(parent),
+            Some(root_areas),
+        )
+    }
+
+    pub fn apply_bitmask_with_y_offset_run_merge_gap_and_runs_labels_only_with_root_areas(
+        &mut self,
+        bitmask: &BitMaskImage,
+        output_y_offset: usize,
+        run_merge_gap: usize,
+        runs: &mut Vec<crate::ComponentRunRecord>,
+        row_offsets: &mut Vec<usize>,
+        parent: &mut Vec<usize>,
+        root_areas: &mut Vec<usize>,
+    ) -> EidosResult<&Components> {
+        self.apply_bitmask_without_label_image_online_with_filter::<true, false, true, false, false>(
+            bitmask,
+            None,
+            run_merge_gap,
+            output_y_offset,
+            Some(runs),
+            Some(row_offsets),
+            Some(parent),
+            Some(root_areas),
+        )
+    }
+
+    pub fn apply_bitmask_without_label_image_run_merge_gap_and_runs_labels_only_with_birth_area_slots(
+        &mut self,
+        bitmask: &BitMaskImage,
+        run_merge_gap: usize,
+        runs: &mut Vec<crate::ComponentRunRecord>,
+        row_offsets: &mut Vec<usize>,
+        parent: &mut Vec<usize>,
+        root_areas: &mut Vec<usize>,
+    ) -> EidosResult<&Components> {
+        self.apply_bitmask_without_label_image_online_with_filter::<true, false, true, false, true>(
+            bitmask,
+            None,
+            run_merge_gap,
+            0,
+            Some(runs),
+            Some(row_offsets),
+            Some(parent),
+            Some(root_areas),
+        )
+    }
+
+    pub fn apply_bitmask_with_y_offset_run_merge_gap_and_runs_labels_only_with_birth_area_slots(
+        &mut self,
+        bitmask: &BitMaskImage,
+        output_y_offset: usize,
+        run_merge_gap: usize,
+        runs: &mut Vec<crate::ComponentRunRecord>,
+        row_offsets: &mut Vec<usize>,
+        parent: &mut Vec<usize>,
+        root_areas: &mut Vec<usize>,
+    ) -> EidosResult<&Components> {
+        self.apply_bitmask_without_label_image_online_with_filter::<true, false, true, false, true>(
+            bitmask,
+            None,
+            run_merge_gap,
+            output_y_offset,
+            Some(runs),
+            Some(row_offsets),
+            Some(parent),
+            Some(root_areas),
+        )
+    }
+
+    pub fn apply_bitmask_without_label_image_run_merge_gap_and_runs_labels_only_with_union_aware_root_areas(
+        &mut self,
+        bitmask: &BitMaskImage,
+        run_merge_gap: usize,
+        runs: &mut Vec<crate::ComponentRunRecord>,
+        row_offsets: &mut Vec<usize>,
+        parent: &mut Vec<usize>,
+        root_areas: &mut Vec<usize>,
+    ) -> EidosResult<&Components> {
+        self.apply_bitmask_without_label_image_online_with_filter::<true, false, true, true, false>(
+            bitmask,
+            None,
+            run_merge_gap,
+            0,
+            Some(runs),
+            Some(row_offsets),
+            Some(parent),
+            Some(root_areas),
+        )
+    }
+
+    pub fn apply_bitmask_with_y_offset_run_merge_gap_and_runs_labels_only_with_union_aware_root_areas(
+        &mut self,
+        bitmask: &BitMaskImage,
+        output_y_offset: usize,
+        run_merge_gap: usize,
+        runs: &mut Vec<crate::ComponentRunRecord>,
+        row_offsets: &mut Vec<usize>,
+        parent: &mut Vec<usize>,
+        root_areas: &mut Vec<usize>,
+    ) -> EidosResult<&Components> {
+        self.apply_bitmask_without_label_image_online_with_filter::<true, false, true, true, false>(
+            bitmask,
+            None,
+            run_merge_gap,
+            output_y_offset,
+            Some(runs),
+            Some(row_offsets),
+            Some(parent),
+            Some(root_areas),
+        )
+    }
+
+    /// Labels a local packed-mask band and retires closed roots below `min_area`
+    /// before publishing its run/label tables.
+    ///
+    /// Roots touching `pinned_boundary` are retained regardless of local area so
+    /// a later range join can account for components crossing the split.
+    pub fn apply_bitmask_with_y_offset_run_merge_gap_and_runs_labels_only_with_early_retirement(
+        &mut self,
+        bitmask: &BitMaskImage,
+        output_y_offset: usize,
+        run_merge_gap: usize,
+        min_area: usize,
+        pinned_boundary: BitmaskCclRetireBoundary,
+        runs: &mut Vec<crate::ComponentRunRecord>,
+        row_offsets: &mut Vec<usize>,
+        parent: &mut Vec<usize>,
+        root_areas: &mut Vec<usize>,
+    ) -> EidosResult<&Components> {
+        self.apply_bitmask_without_label_image_online_with_filter::<true, false, true, true, false>(
+            bitmask,
+            None,
+            run_merge_gap,
+            output_y_offset,
+            Some(runs),
+            Some(row_offsets),
+            Some(parent),
+            Some(root_areas),
+        )?;
+        compact_early_retired_bitmask_band_export(
+            runs,
+            row_offsets,
+            parent,
+            root_areas,
+            min_area,
+            pinned_boundary,
+        );
+        Ok(&self.components)
     }
 
     #[cfg(test)]

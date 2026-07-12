@@ -60,6 +60,8 @@ impl ConnectedComponents {
         self.diagnostics = ConnectedComponentsDiagnostics {
             component_count: self.components.items.len(),
             run_count: 0,
+            identical_row_count: 0,
+            identical_row_run_count: 0,
             zero_overlap_run_count: 0,
             single_overlap_run_count: 0,
             multi_overlap_run_count: 0,

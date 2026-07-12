@@ -1,24 +1,28 @@
+#[cfg(feature = "threshold-substage-timing")]
+use crate::run_label::ComponentRunEntryInPlaceRowLabelRangeArgs;
 use crate::run_label::{
-    ComponentRunLabelEventSink, ComponentRunLabelRunEvent, component_label_find_readonly,
-    component_run_label_geometry_events_enabled,
+    ComponentRunLabelEventSink, ComponentRunLabelRunEvent, component_label_find_compress,
+    component_label_find_readonly, component_run_label_geometry_events_enabled,
 };
 use crate::{
     ComponentRowRunRecord, ComponentRunBufferedRowLabelConfig, ComponentRunBufferedRowLabelMode,
-    ComponentRunEntryBandMergeSource, ComponentRunOnlineLabelConfig, ComponentRunRecord,
+    ComponentRunEntryBandMergeSource, ComponentRunEntrySplitBoundaryMergeArgs,
+    ComponentRunEntrySplitBoundaryMerger, ComponentRunOnlineLabelConfig, ComponentRunRecord,
     ComponentRunSpanEntry, DualGridEntryThresholdWindowLabelArgs,
     DualGridEntryThresholdWindowLabelScratch, DualGridEntryThresholdWindowLabeler,
     DualGridThresholdRunBuildConfig, EidosResult, ThresholdActiveCell,
     ThresholdActiveCellBandEntryRunBuildConfig, ThresholdActiveCellBandEntryRunLabelArgs,
     ThresholdActiveCellBandEntryRunLabelScratch, ThresholdActiveCellBandEntryRunLabelStrategy,
-    ThresholdActiveCellBandEntryRunLabeler, ThresholdActiveCellBandRunEmitProfile,
-    ThresholdActiveCellGroupConfig, TraceComponentLabelCompressAllArgs,
-    TraceComponentLabelResolveScratch, TraceComponentLabelResolver, TraceComponentRunBandMergeArgs,
-    TraceComponentRunBandMergeConfig, TraceComponentRunBandMergeScratch,
-    TraceComponentRunBandMerger, TraceComponentRunSplitBoundaryMergeArgs,
-    TraceComponentRunSplitBoundaryMergeConfig, TraceComponentRunSplitBoundaryMergeScratch,
-    TraceComponentRunSplitBoundaryMerger, TraceComponentRunWorkspaceDrainArgs,
-    TraceComponentRunWorkspaceDrainReport, TraceComponentRunWorkspaceDrainScratch,
-    TraceComponentRunWorkspaceDrainer, TraceDualGridDirectRunCleanParams,
+    ThresholdActiveCellBandEntryRunLabeler, ThresholdActiveCellBandRunBuildConfig,
+    ThresholdActiveCellBandRunEmitProfile, ThresholdActiveCellGroupConfig,
+    TraceComponentLabelCompressAllArgs, TraceComponentLabelResolveScratch,
+    TraceComponentLabelResolver, TraceComponentRunBandMergeArgs, TraceComponentRunBandMergeConfig,
+    TraceComponentRunBandMergeScratch, TraceComponentRunBandMerger,
+    TraceComponentRunSplitBoundaryMergeArgs, TraceComponentRunSplitBoundaryMergeConfig,
+    TraceComponentRunSplitBoundaryMergeScratch, TraceComponentRunSplitBoundaryMerger,
+    TraceComponentRunWorkspaceDrainArgs, TraceComponentRunWorkspaceDrainReport,
+    TraceComponentRunWorkspaceDrainScratch, TraceComponentRunWorkspaceDrainer,
+    TraceDualGridDirectRunCleanParams,
 };
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -96,6 +100,42 @@ impl LabeledRowrunRangeTuning {
             lean_default: self.lean_default,
             direct_profile: self.direct_profile,
             lean: self.lean,
+        }
+    }
+}
+
+impl LabeledRowrunRangeConfig {
+    pub fn packed_word_build_config(self, width: usize) -> ThresholdActiveCellBandRunBuildConfig {
+        let shift = self.mask_tile / 2;
+        let cells_x = width.div_ceil(shift);
+        let width_aligned = width.is_multiple_of(shift);
+        let pair_partial_cells = width_aligned && self.lean.pair_pending;
+        let gap2_partial_cells = width_aligned && self.lean.gap2;
+        let gap2_inner_cells = width_aligned && !gap2_partial_cells && self.lean.gap2_inner;
+        let pregroup = width_aligned && self.lean.pregroup;
+        ThresholdActiveCellBandRunBuildConfig {
+            tile_size: self.mask_tile,
+            threshold: self.threshold,
+            min_range: self.min_range,
+            min_mixed_cell_range: self.min_mixed_cell_range,
+            min_dark_pixels: self.min_dark_pixels,
+            pack_full_spans: self.lean.full_spans && cells_x <= u8::MAX as usize,
+            merge_gap: if gap2_partial_cells || gap2_inner_cells {
+                2
+            } else {
+                self.run_merge_gap
+            },
+            group: ThresholdActiveCellGroupConfig {
+                quad_partial_cells: pregroup && self.lean.quad_pending,
+                quad_partial_max: if self.lean.oct_pending {
+                    self.lean.group_max
+                } else {
+                    4
+                },
+                quad_partial_min: self.lean.quad_min,
+                pair_partial_cells: pregroup && pair_partial_cells,
+                pair_any_partial_cells: pair_partial_cells && self.lean.pair_any_pending,
+            },
         }
     }
 }
@@ -1367,6 +1407,67 @@ fn two_range_publish_profile_enabled() -> bool {
     env_bool_local("FASTEDGE_DIRECT_PROFILE") || env_bool_local("FASTEDGE_DIRECT_ROW_STAGE_PROFILE")
 }
 
+#[cfg(feature = "threshold-substage-timing")]
+fn two_range_publish_probe_iters() -> usize {
+    static VALUE: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+    *VALUE.get_or_init(|| env_usize_local("FASTEDGE_DIRECT_PUBLISH_PROBE_ITERS", 0).min(10_000))
+}
+
+#[cfg(feature = "threshold-substage-timing")]
+fn two_range_row_label_probe_iters() -> usize {
+    static VALUE: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+    *VALUE.get_or_init(|| env_usize_local("FASTEDGE_DIRECT_ROW_LABEL_PROBE_ITERS", 0).min(10_000))
+}
+
+#[cfg(feature = "threshold-substage-timing")]
+#[inline(never)]
+fn replay_raw_gap0_row_labels(
+    runs: &mut [ComponentRunRecord],
+    row_offsets: &[usize],
+    parent: &mut Vec<usize>,
+    iterations: usize,
+) -> EidosResult<usize> {
+    let labeler =
+        crate::ComponentRunEntryInPlaceRowLabeler::new(ComponentRunBufferedRowLabelConfig {
+            mode: ComponentRunBufferedRowLabelMode::Reuse,
+            online: fastedge_direct_online_label_config(),
+        });
+    let mut checksum = 0usize;
+    for _ in 0..iterations {
+        parent.clear();
+        for row_index in 0..row_offsets.len().saturating_sub(1) {
+            let row_start = row_offsets[row_index].min(runs.len());
+            let row_end = row_offsets[row_index + 1].min(runs.len());
+            if row_start == row_end {
+                continue;
+            }
+            let prev_row_start = if row_index == 0 {
+                row_start
+            } else {
+                row_offsets[row_index - 1].min(row_start)
+            };
+            labeler.apply_ranges_reuse_raw_gap0(ComponentRunEntryInPlaceRowLabelRangeArgs {
+                runs,
+                row_start,
+                row_end,
+                prev_row_start,
+                prev_row_end: row_start,
+                parent,
+                x0: None,
+                y0: None,
+                x1: None,
+                y1: None,
+                pixels: None,
+            })?;
+        }
+        checksum = checksum
+            .wrapping_add(parent.len())
+            .wrapping_add(runs.last().map_or(0, |run| run.label as usize));
+        std::hint::black_box(checksum);
+    }
+    Ok(checksum)
+}
+
 fn direct_store_active_cells_enabled() -> bool {
     static VALUE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *VALUE.get_or_init(|| {
@@ -1439,39 +1540,37 @@ impl TraceLabeledRowrunTwoRangePublisher {
             } else {
                 None
             };
-            let result = TraceLabeledRowrunRangeEmitter
-                .emit(
-                    TraceLabeledRowrunRangeArgs {
-                        gray: args.gray,
-                        width: args.width,
-                        height: args.height,
-                        y_start: 0,
-                        y_end: args.split_y,
-                        tile_backgrounds: args.tile_backgrounds,
-                        tile_ranges: args.tile_ranges,
-                        tile_mins: args.tile_mins,
-                        shifted_backgrounds: args.shifted_backgrounds,
-                        shifted_ranges: args.shifted_ranges,
-                        shifted_mins: args.shifted_mins,
-                        cell_mins: args.cell_mins,
-                        cell_maxs: args.cell_maxs,
-                        cell_keep: args.cell_keep,
-                        runs: args.top_runs,
-                        parent: args.top_parent,
-                        x0: args.top_x0,
-                        y0: args.top_y0,
-                        x1: args.top_x1,
-                        y1: args.top_y1,
-                        pixels: args.top_pixels,
-                        row_offsets: args.top_row_offsets,
-                        prev_runs: args.top_prev_runs,
-                        curr_runs: args.top_curr_runs,
-                        active_cells: args.top_active_cells,
-                    },
-                    args.config,
-                    scratch,
-                )
-                .map(|report| report);
+            let result = TraceLabeledRowrunRangeEmitter.emit(
+                TraceLabeledRowrunRangeArgs {
+                    gray: args.gray,
+                    width: args.width,
+                    height: args.height,
+                    y_start: 0,
+                    y_end: args.split_y,
+                    tile_backgrounds: args.tile_backgrounds,
+                    tile_ranges: args.tile_ranges,
+                    tile_mins: args.tile_mins,
+                    shifted_backgrounds: args.shifted_backgrounds,
+                    shifted_ranges: args.shifted_ranges,
+                    shifted_mins: args.shifted_mins,
+                    cell_mins: args.cell_mins,
+                    cell_maxs: args.cell_maxs,
+                    cell_keep: args.cell_keep,
+                    runs: args.top_runs,
+                    parent: args.top_parent,
+                    x0: args.top_x0,
+                    y0: args.top_y0,
+                    x1: args.top_x1,
+                    y1: args.top_y1,
+                    pixels: args.top_pixels,
+                    row_offsets: args.top_row_offsets,
+                    prev_runs: args.top_prev_runs,
+                    curr_runs: args.top_curr_runs,
+                    active_cells: args.top_active_cells,
+                },
+                args.config,
+                scratch,
+            );
             result.map(|report| {
                 (
                     report,
@@ -1487,39 +1586,37 @@ impl TraceLabeledRowrunTwoRangePublisher {
             } else {
                 None
             };
-            let result = TraceLabeledRowrunRangeEmitter
-                .emit(
-                    TraceLabeledRowrunRangeArgs {
-                        gray: args.gray,
-                        width: args.width,
-                        height: args.height,
-                        y_start: args.split_y,
-                        y_end: args.height,
-                        tile_backgrounds: args.tile_backgrounds,
-                        tile_ranges: args.tile_ranges,
-                        tile_mins: args.tile_mins,
-                        shifted_backgrounds: args.shifted_backgrounds,
-                        shifted_ranges: args.shifted_ranges,
-                        shifted_mins: args.shifted_mins,
-                        cell_mins: args.cell_mins,
-                        cell_maxs: args.cell_maxs,
-                        cell_keep: args.cell_keep,
-                        runs: args.bottom_runs,
-                        parent: args.bottom_parent,
-                        x0: args.bottom_x0,
-                        y0: args.bottom_y0,
-                        x1: args.bottom_x1,
-                        y1: args.bottom_y1,
-                        pixels: args.bottom_pixels,
-                        row_offsets: args.bottom_row_offsets,
-                        prev_runs: args.bottom_prev_runs,
-                        curr_runs: args.bottom_curr_runs,
-                        active_cells: args.bottom_active_cells,
-                    },
-                    args.config,
-                    scratch,
-                )
-                .map(|report| report);
+            let result = TraceLabeledRowrunRangeEmitter.emit(
+                TraceLabeledRowrunRangeArgs {
+                    gray: args.gray,
+                    width: args.width,
+                    height: args.height,
+                    y_start: args.split_y,
+                    y_end: args.height,
+                    tile_backgrounds: args.tile_backgrounds,
+                    tile_ranges: args.tile_ranges,
+                    tile_mins: args.tile_mins,
+                    shifted_backgrounds: args.shifted_backgrounds,
+                    shifted_ranges: args.shifted_ranges,
+                    shifted_mins: args.shifted_mins,
+                    cell_mins: args.cell_mins,
+                    cell_maxs: args.cell_maxs,
+                    cell_keep: args.cell_keep,
+                    runs: args.bottom_runs,
+                    parent: args.bottom_parent,
+                    x0: args.bottom_x0,
+                    y0: args.bottom_y0,
+                    x1: args.bottom_x1,
+                    y1: args.bottom_y1,
+                    pixels: args.bottom_pixels,
+                    row_offsets: args.bottom_row_offsets,
+                    prev_runs: args.bottom_prev_runs,
+                    curr_runs: args.bottom_curr_runs,
+                    active_cells: args.bottom_active_cells,
+                },
+                args.config,
+                scratch,
+            );
             result.map(|report| {
                 (
                     report,
@@ -1529,6 +1626,29 @@ impl TraceLabeledRowrunTwoRangePublisher {
                 )
             })
         };
+
+        #[cfg(feature = "threshold-substage-timing")]
+        for _ in 0..two_range_publish_probe_iters() {
+            #[cfg(feature = "rayon")]
+            let (probe_top, probe_bottom) = rayon::join(
+                || emit_top(&mut scratch.top),
+                || emit_bottom(&mut scratch.bottom),
+            );
+
+            #[cfg(not(feature = "rayon"))]
+            let (probe_top, probe_bottom) =
+                (emit_top(&mut scratch.top), emit_bottom(&mut scratch.bottom));
+
+            let (probe_top, _) = probe_top?;
+            let (probe_bottom, _) = probe_bottom?;
+            std::hint::black_box(
+                probe_top
+                    .mask_pixels
+                    .wrapping_add(probe_bottom.mask_pixels)
+                    .wrapping_add(probe_top.post_filter_run_count)
+                    .wrapping_add(probe_bottom.post_filter_run_count),
+            );
+        }
 
         #[cfg(feature = "rayon")]
         let (top_report, bottom_report) = rayon::join(
@@ -1540,8 +1660,57 @@ impl TraceLabeledRowrunTwoRangePublisher {
         let (top_report, bottom_report) =
             (emit_top(&mut scratch.top), emit_bottom(&mut scratch.bottom));
 
+        #[cfg(feature = "threshold-substage-timing")]
+        drop(emit_top);
+        #[cfg(feature = "threshold-substage-timing")]
+        drop(emit_bottom);
+
         let (top_report, top_publish_us) = top_report?;
         let (bottom_report, bottom_publish_us) = bottom_report?;
+
+        #[cfg(feature = "threshold-substage-timing")]
+        {
+            let iterations = two_range_row_label_probe_iters();
+            if iterations != 0 {
+                #[cfg(feature = "rayon")]
+                let (top_checksum, bottom_checksum) = rayon::join(
+                    || {
+                        replay_raw_gap0_row_labels(
+                            args.top_runs.as_mut_slice(),
+                            args.top_row_offsets.as_slice(),
+                            args.top_parent,
+                            iterations,
+                        )
+                    },
+                    || {
+                        replay_raw_gap0_row_labels(
+                            args.bottom_runs.as_mut_slice(),
+                            args.bottom_row_offsets.as_slice(),
+                            args.bottom_parent,
+                            iterations,
+                        )
+                    },
+                );
+
+                #[cfg(not(feature = "rayon"))]
+                let (top_checksum, bottom_checksum) = (
+                    replay_raw_gap0_row_labels(
+                        args.top_runs.as_mut_slice(),
+                        args.top_row_offsets.as_slice(),
+                        args.top_parent,
+                        iterations,
+                    ),
+                    replay_raw_gap0_row_labels(
+                        args.bottom_runs.as_mut_slice(),
+                        args.bottom_row_offsets.as_slice(),
+                        args.bottom_parent,
+                        iterations,
+                    ),
+                );
+
+                std::hint::black_box(top_checksum?.wrapping_add(bottom_checksum?));
+            }
+        }
         let mut emit_profile = top_report.emit_profile;
         emit_profile.add_assign(bottom_report.emit_profile);
         Ok(TraceLabeledRowrunTwoRangePublishReport {
@@ -1903,7 +2072,7 @@ impl TraceLabeledRowrunTwoRangeJoiner {
 
         if !args.defer_bottom_label_offset {
             for run in args.bottom_runs.iter_mut() {
-                run.label = (run.label as usize).saturating_add(top_label_len) as u32;
+                run.label = (run.label as usize).saturating_add(top_label_len) as u16;
             }
         }
 
@@ -1957,16 +2126,106 @@ impl TraceLabeledRowrunTwoRangeJoiner {
 
         let mut compressed_label_count = 0usize;
         if args.compress_labels {
-            let label_count = args.top_parent.len();
-            compressed_label_count = TraceComponentLabelResolver::default()
-                .compress_all(
-                    TraceComponentLabelCompressAllArgs {
-                        parent: args.top_parent,
-                        label_count,
-                    },
-                    &mut scratch.label_resolve,
-                )
-                .label_count;
+            compressed_label_count = compress_flat_two_range_boundary_parents(
+                args.top_runs.as_slice(),
+                args.top_row_offsets.as_slice(),
+                args.split_y,
+                if args.defer_bottom_label_offset {
+                    top_label_len
+                } else {
+                    0
+                },
+                args.top_parent,
+            );
+        }
+
+        Ok(TraceLabeledRowrunTwoRangeJoinReport {
+            top_run_len_before_join: top_run_len,
+            top_label_len_before_join: top_label_len,
+            run_count: args.top_runs.len(),
+            label_count: args.top_parent.len(),
+            bottom_run_count,
+            bottom_label_count,
+            boundary_union_count: boundary_report.union_count,
+            compressed_label_count,
+        })
+    }
+
+    pub fn join_with_root_areas(
+        &self,
+        args: TraceLabeledRowrunTwoRangeJoinArgs<'_>,
+        top_root_areas: &mut Vec<usize>,
+        bottom_root_areas: &mut Vec<usize>,
+    ) -> EidosResult<TraceLabeledRowrunTwoRangeJoinReport> {
+        let _ = self.config;
+        let top_run_len = args.top_runs.len();
+        let top_label_len = args.top_parent.len();
+        let bottom_run_count = args.bottom_runs.len();
+        let bottom_label_count = args.bottom_parent.len();
+        if args.build_bounds {
+            return Err(crate::EidosError::InvalidFrameDescriptor {
+                reason: "fused root-area range join does not build component bounds",
+            });
+        }
+        if top_root_areas.len() != top_label_len || bottom_root_areas.len() != bottom_label_count {
+            return Err(crate::EidosError::InvalidFrameDescriptor {
+                reason: "fused root-area range join areas do not match parent labels",
+            });
+        }
+
+        if !args.defer_bottom_label_offset {
+            for run in args.bottom_runs.iter_mut() {
+                run.label = (run.label as usize).saturating_add(top_label_len) as u16;
+            }
+        }
+        args.top_runs.reserve(args.bottom_runs.len());
+        args.top_runs.append(args.bottom_runs);
+        append_joined_bottom_row_offsets(
+            args.top_row_offsets,
+            args.split_y,
+            args.height,
+            top_run_len,
+            bottom_run_count,
+            args.bottom_row_offsets,
+        );
+
+        args.top_parent.reserve(bottom_label_count);
+        for parent in args.bottom_parent.iter().copied() {
+            args.top_parent.push(parent.saturating_add(top_label_len));
+        }
+        top_root_areas.reserve(bottom_label_count);
+        top_root_areas.append(bottom_root_areas);
+
+        let current_label_offset = if args.defer_bottom_label_offset {
+            top_label_len
+        } else {
+            0
+        };
+        let boundary_report = ComponentRunEntrySplitBoundaryMerger::default().merge_root_areas(
+            ComponentRunEntrySplitBoundaryMergeArgs {
+                split_y: args.split_y,
+                current_label_offset,
+                runs: args.top_runs.as_slice(),
+                row_offsets: args.top_row_offsets.as_slice(),
+                parent: args.top_parent,
+                x0: None,
+                y0: None,
+                x1: None,
+                y1: None,
+                pixels: None,
+            },
+            top_root_areas,
+        )?;
+
+        let mut compressed_label_count = 0usize;
+        if args.compress_labels {
+            compressed_label_count = compress_flat_two_range_boundary_parents(
+                args.top_runs.as_slice(),
+                args.top_row_offsets.as_slice(),
+                args.split_y,
+                current_label_offset,
+                args.top_parent,
+            );
         }
 
         Ok(TraceLabeledRowrunTwoRangeJoinReport {
@@ -2007,7 +2266,7 @@ impl TraceLabeledRowrunTwoRangeJoiner {
 
         if !args.defer_bottom_label_offset {
             for run in args.bottom_runs.iter_mut() {
-                run.label = (run.label as usize).saturating_add(top_label_len) as u32;
+                run.label = (run.label as usize).saturating_add(top_label_len) as u16;
             }
         }
 
@@ -2095,6 +2354,32 @@ impl TraceLabeledRowrunTwoRangeJoiner {
     }
 }
 
+fn compress_flat_two_range_boundary_parents<R: ComponentRunSpanEntry>(
+    runs: &[R],
+    row_offsets: &[usize],
+    split_y: usize,
+    current_label_offset: usize,
+    parent: &mut [usize],
+) -> usize {
+    let prev_start = row_offsets[split_y - 1].min(runs.len());
+    let prev_end = row_offsets[split_y].min(runs.len());
+    let curr_end = row_offsets[split_y + 1].min(runs.len());
+    for run in runs[prev_start..prev_end].iter().copied() {
+        component_label_find_compress(parent, run.component_label());
+    }
+    for run in runs[prev_end..curr_end].iter().copied() {
+        component_label_find_compress(
+            parent,
+            run.component_label().saturating_add(current_label_offset),
+        );
+    }
+    for label in 0..parent.len() {
+        let immediate = parent[label];
+        parent[label] = parent[immediate];
+    }
+    parent.len()
+}
+
 fn append_joined_bottom_row_offsets(
     top_row_offsets: &mut Vec<usize>,
     split_y: usize,
@@ -2120,6 +2405,77 @@ fn append_joined_bottom_row_offsets(
     }
 }
 
+fn compact_component_runs_by_root_area_rows(
+    runs: &mut Vec<ComponentRunRecord>,
+    row_offsets: &mut [usize],
+    parent: &[usize],
+    root_areas: &[usize],
+    min_area: usize,
+) -> usize {
+    let original_len = runs.len();
+    let mut write = 0usize;
+    for row in 0..row_offsets.len().saturating_sub(1) {
+        let row_start = row_offsets[row].min(original_len);
+        let row_end = row_offsets[row + 1].min(original_len);
+        row_offsets[row] = write;
+        for read in row_start..row_end {
+            let run = runs[read];
+            let root = parent
+                .get(run.label as usize)
+                .copied()
+                .unwrap_or(usize::MAX);
+            if root_areas.get(root).copied().unwrap_or(0) >= min_area {
+                runs[write] = run;
+                write += 1;
+            }
+        }
+    }
+    if let Some(last) = row_offsets.last_mut() {
+        *last = write;
+    }
+    runs.truncate(write);
+    original_len.saturating_sub(write)
+}
+
+fn compact_component_runs_by_survivor_dispatch_rows(
+    runs: &mut Vec<ComponentRunRecord>,
+    row_offsets: &mut [usize],
+    parent: &[usize],
+    root_areas: &[usize],
+    min_area: usize,
+    survivor_roots: &mut Vec<u16>,
+) -> usize {
+    survivor_roots.clear();
+    survivor_roots.reserve(parent.len());
+    survivor_roots.extend(parent.iter().copied().map(|root| {
+        if root_areas.get(root).copied().unwrap_or(0) >= min_area {
+            u16::try_from(root).unwrap_or(u16::MAX - 1)
+        } else {
+            u16::MAX
+        }
+    }));
+
+    let original_len = runs.len();
+    let mut write = 0usize;
+    for row in 0..row_offsets.len().saturating_sub(1) {
+        let row_start = row_offsets[row].min(original_len);
+        let row_end = row_offsets[row + 1].min(original_len);
+        row_offsets[row] = write;
+        for read in row_start..row_end {
+            let run = runs[read];
+            if survivor_roots[run.label as usize] != u16::MAX {
+                runs[write] = run;
+                write += 1;
+            }
+        }
+    }
+    if let Some(last) = row_offsets.last_mut() {
+        *last = write;
+    }
+    runs.truncate(write);
+    original_len.saturating_sub(write)
+}
+
 impl Default for TraceLabeledRowrunTwoRangeJoiner {
     fn default() -> Self {
         Self::new(TraceLabeledRowrunTwoRangeJoinConfig)
@@ -2143,6 +2499,45 @@ impl TraceLabeledRowrunTwoRangeJoinCleaner {
         scratch: &mut TraceLabeledRowrunTwoRangeJoinCleanScratch,
     ) -> EidosResult<TraceLabeledRowrunTwoRangeJoinCleanReport> {
         self.joiner.join(args, scratch)
+    }
+
+    pub fn join_with_root_areas(
+        &self,
+        args: TraceLabeledRowrunTwoRangeJoinCleanArgs<'_>,
+        top_root_areas: &mut Vec<usize>,
+        bottom_root_areas: &mut Vec<usize>,
+        _scratch: &mut TraceLabeledRowrunTwoRangeJoinCleanScratch,
+    ) -> EidosResult<TraceLabeledRowrunTwoRangeJoinCleanReport> {
+        self.joiner
+            .join_with_root_areas(args, top_root_areas, bottom_root_areas)
+    }
+
+    pub fn compact_runs_by_root_area_rows(
+        runs: &mut Vec<ComponentRunRecord>,
+        row_offsets: &mut [usize],
+        parent: &[usize],
+        root_areas: &[usize],
+        min_area: usize,
+    ) -> usize {
+        compact_component_runs_by_root_area_rows(runs, row_offsets, parent, root_areas, min_area)
+    }
+
+    pub fn compact_runs_by_survivor_dispatch_rows(
+        runs: &mut Vec<ComponentRunRecord>,
+        row_offsets: &mut [usize],
+        parent: &[usize],
+        root_areas: &[usize],
+        min_area: usize,
+        survivor_roots: &mut Vec<u16>,
+    ) -> usize {
+        compact_component_runs_by_survivor_dispatch_rows(
+            runs,
+            row_offsets,
+            parent,
+            root_areas,
+            min_area,
+            survivor_roots,
+        )
     }
 
     pub fn join_with_events<S>(
@@ -2798,6 +3193,53 @@ impl TraceLabeledRowrunFourBandPublishCleaner {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn flat_boundary_parent_compress_matches_generic_forest_compress() {
+        let runs = vec![
+            ComponentRunRecord {
+                y: 1,
+                x0: 0,
+                x1: 4,
+                label: 2,
+            },
+            ComponentRunRecord {
+                y: 1,
+                x0: 5,
+                x1: 9,
+                label: 4,
+            },
+            ComponentRunRecord {
+                y: 2,
+                x0: 0,
+                x1: 9,
+                label: 6,
+            },
+        ];
+        let row_offsets = [0usize, 0, 2, 3];
+        // Labels 3/5/7 still point at their formerly canonical local roots.
+        let mut generic = vec![0usize, 1, 1, 2, 2, 4, 4, 6, 8];
+        let mut specialized = generic.clone();
+        let label_count = generic.len();
+        TraceComponentLabelResolver::default().compress_all(
+            TraceComponentLabelCompressAllArgs {
+                parent: generic.as_mut_slice(),
+                label_count,
+            },
+            &mut TraceComponentLabelResolveScratch::default(),
+        );
+
+        let compressed = compress_flat_two_range_boundary_parents(
+            runs.as_slice(),
+            row_offsets.as_slice(),
+            2,
+            0,
+            specialized.as_mut_slice(),
+        );
+
+        assert_eq!(compressed, label_count);
+        assert_eq!(specialized, generic);
+    }
 
     #[test]
     fn trace_labeled_rowrun_range_emits_empty_window() {
@@ -3833,9 +4275,123 @@ mod tests {
         assert_eq!(report.run_count, 2);
         assert_eq!(report.label_count, 2);
         assert!(bottom_runs.is_empty());
-        assert_eq!(top_runs[1].label, 1);
+        let joined_label = top_runs[1].label;
+        assert_eq!(joined_label, 1);
         assert_eq!(top_parent, vec![0, 1]);
         assert_eq!(top_offsets, vec![0, 1, 1, 2, 2]);
+    }
+
+    #[test]
+    fn fused_root_area_join_keeps_component_only_large_after_boundary_union() {
+        let mut top_runs = vec![ComponentRunRecord {
+            y: 0,
+            x0: 0,
+            x1: 300,
+            label: 0,
+        }];
+        let mut top_parent = vec![0];
+        let mut top_offsets = vec![0, 1];
+        let mut top_root_areas = vec![300];
+        let mut bottom_runs = vec![ComponentRunRecord {
+            y: 1,
+            x0: 0,
+            x1: 300,
+            label: 0,
+        }];
+        let mut bottom_parent = vec![0];
+        let bottom_offsets = vec![0, 1];
+        let mut bottom_root_areas = vec![300];
+        let mut empty = Vec::new();
+
+        TraceLabeledRowrunTwoRangeJoiner::default()
+            .join_with_root_areas(
+                TraceLabeledRowrunTwoRangeJoinArgs {
+                    split_y: 1,
+                    height: 2,
+                    defer_bottom_label_offset: false,
+                    build_bounds: false,
+                    compress_labels: true,
+                    top_runs: &mut top_runs,
+                    top_parent: &mut top_parent,
+                    top_row_offsets: &mut top_offsets,
+                    top_x0: &mut empty,
+                    top_y0: &mut Vec::new(),
+                    top_x1: &mut Vec::new(),
+                    top_y1: &mut Vec::new(),
+                    top_pixels: &mut Vec::new(),
+                    bottom_runs: &mut bottom_runs,
+                    bottom_parent: &mut bottom_parent,
+                    bottom_row_offsets: &bottom_offsets,
+                    bottom_x0: &mut Vec::new(),
+                    bottom_y0: &mut Vec::new(),
+                    bottom_x1: &mut Vec::new(),
+                    bottom_y1: &mut Vec::new(),
+                    bottom_pixels: &mut Vec::new(),
+                },
+                &mut top_root_areas,
+                &mut bottom_root_areas,
+            )
+            .unwrap();
+
+        assert_eq!(top_root_areas, [600, 0]);
+        compact_component_runs_by_root_area_rows(
+            &mut top_runs,
+            &mut top_offsets,
+            &top_parent,
+            &top_root_areas,
+            432,
+        );
+        assert_eq!(top_runs.len(), 2);
+        assert_eq!(top_offsets, [0, 1, 2]);
+    }
+
+    #[test]
+    fn root_area_compaction_rewrites_empty_row_offsets_in_one_pass() {
+        let mut runs = vec![
+            ComponentRunRecord {
+                y: 0,
+                x0: 0,
+                x1: 3,
+                label: 0,
+            },
+            ComponentRunRecord {
+                y: 2,
+                x0: 5,
+                x1: 9,
+                label: 1,
+            },
+            ComponentRunRecord {
+                y: 3,
+                x0: 1,
+                x1: 6,
+                label: 2,
+            },
+        ];
+        let mut offsets = vec![0, 1, 1, 2, 3];
+        let parent = vec![0, 1, 2];
+        let root_areas = vec![3, 4, 5];
+
+        let removed = compact_component_runs_by_root_area_rows(
+            &mut runs,
+            &mut offsets,
+            &parent,
+            &root_areas,
+            5,
+        );
+
+        assert_eq!(removed, 2);
+        assert_eq!(runs.iter().map(|run| run.y).collect::<Vec<_>>(), [3]);
+        assert_eq!(offsets, [0, 0, 0, 0, 1]);
+
+        let removed = compact_component_runs_by_root_area_rows(
+            &mut runs,
+            &mut offsets,
+            &parent,
+            &root_areas,
+            0,
+        );
+        assert_eq!(removed, 0);
+        assert_eq!(offsets, [0, 0, 0, 0, 1]);
     }
 
     #[test]

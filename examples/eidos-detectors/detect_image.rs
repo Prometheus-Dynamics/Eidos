@@ -1,5 +1,8 @@
 #![allow(clippy::print_stdout, clippy::print_stderr)]
 
+#[path = "loaded_call_pmu.rs"]
+mod loaded_call_pmu;
+
 use eidos::{
     aruco,
     core::{ColorSpace, EidosError, FourCc, FrameLease, MediaFormat, Resolution, Rgba8},
@@ -35,11 +38,20 @@ const FAILED_LOCAL_SPLIT_KIND_NAMES: [&str; 6] = [
 
 fn main() -> Result<(), Box<dyn Error>> {
     let args = Args::parse()?;
+    #[cfg(feature = "rayon")]
+    if env::var_os("EIDOS_RAYON_USE_CURRENT_THREAD").is_none_or(|value| value != "0") {
+        let threads = env::var("RAYON_NUM_THREADS")
+            .ok()
+            .and_then(|value| value.parse::<usize>().ok())
+            .unwrap_or(2)
+            .max(1);
+        rayon::ThreadPoolBuilder::new()
+            .num_threads(threads)
+            .use_current_thread()
+            .build_global()?;
+    }
     if args.decode_stage_sheets || args.decode_debug_quads_csv {
         aruco::set_live_debug_decode_quads_enabled(true);
-    }
-    if args.dictionary != aruco::ArucoDictionaryKind::AprilTag16h5 {
-        return Err("current fastedge detector supports only AprilTag16h5".into());
     }
     fs::create_dir_all(&args.output_dir)?;
 
@@ -49,6 +61,10 @@ fn main() -> Result<(), Box<dyn Error>> {
     }
 
     eidos_fastedge_env::install_live_fastedge_env_defaults();
+    let mut loaded_call_pmu = env::var_os("EIDOS_LOADED_CALL_PMU_CSV")
+        .map(|path| loaded_call_pmu::LoadedCallPmu::open(Path::new(&path)))
+        .transpose()
+        .map_err(|error| format!("loaded-call PMU: {error}"))?;
 
     let detections_dir = args.output_dir.join("detections");
     fs::create_dir_all(&detections_dir)?;
@@ -91,6 +107,40 @@ fn main() -> Result<(), Box<dyn Error>> {
         "x3",
         "y3",
     ])?;
+    let mut family_grid = args
+        .family_grid_report
+        .then(|| csv::Writer::from_path(args.output_dir.join("family_grid.csv")))
+        .transpose()?;
+    if let Some(writer) = family_grid.as_mut() {
+        writer.write_record([
+            "label",
+            "detection_index",
+            "outcome",
+            "configured_error",
+            "configured_within_cell_error",
+            "configured_contrast",
+            "alternative_dictionary",
+            "alternative_size",
+            "alternative_id",
+            "alternative_rotation",
+            "alternative_error",
+            "alternative_within_cell_error",
+            "alternative_contrast",
+            "larger_dictionary",
+            "larger_size",
+            "larger_id",
+            "larger_rotation",
+            "larger_hamming",
+            "larger_threshold",
+            "larger_error",
+            "larger_within_cell_error",
+            "larger_contrast",
+            "configured_minus_larger_error",
+            "configured_minus_larger_within_cell_error",
+            "larger_ambiguous",
+            "larger_initial_thresholds_pass",
+        ])?;
+    }
     let mut candidate_features = if args.candidate_features {
         let mut writer = csv::Writer::from_path(args.output_dir.join("candidate_features.csv"))?;
         writer.write_record([
@@ -267,6 +317,18 @@ fn main() -> Result<(), Box<dyn Error>> {
     let mut stage_sheet_rows = Vec::new();
     let mut decode_stage_sheet_rows = Vec::new();
     let mut detectors = HashMap::<(u32, u32), aruco::LiveFastedgeDetector>::new();
+    let family_discriminator = args
+        .family_grid_report
+        .then(|| {
+            let alternatives = all_dictionaries()
+                .into_iter()
+                .filter(|kind| *kind != args.dictionary)
+                .map(aruco::dictionary)
+                .collect::<Vec<_>>();
+            aruco::FamilyGridDiscriminator::new(aruco::dictionary(args.dictionary), &alternatives)
+                .map_err(|error| format!("family discriminator: {error:?}"))
+        })
+        .transpose()?;
     for item in inputs {
         let mut loaded = load_input_frame(&item.path, item.raw_luma)?;
         let detector = match detectors.entry((loaded.width, loaded.height)) {
@@ -323,17 +385,51 @@ fn main() -> Result<(), Box<dyn Error>> {
             None
         };
 
-        let detect_start = Instant::now();
         let _corner_trace_label = EnvVarGuard::set(&item.label);
+        let detector_luma = std::sync::Arc::clone(&loaded.raw_luma);
+        if let Some(pmu) = loaded_call_pmu.as_mut() {
+            pmu.start()
+                .map_err(|error| format!("loaded-call PMU start: {error}"))?;
+        }
+        let detect_start = Instant::now();
         let output = if let Some(mask) = external_mask.as_ref() {
-            detector.detect_luma_arc_with_external_cc_runs(
-                std::sync::Arc::clone(&loaded.raw_luma),
-                &mask.external_cc,
-            )?
+            detector.detect_luma_arc_with_external_cc_runs(detector_luma, &mask.external_cc)?
         } else {
-            detector.detect_luma_arc(std::sync::Arc::clone(&loaded.raw_luma))?
+            detector.detect_luma_arc(detector_luma)?
         };
         let detect_elapsed = detect_start.elapsed();
+        if let Some(pmu) = loaded_call_pmu.as_mut() {
+            pmu.finish(&item.label)
+                .map_err(|error| format!("loaded-call PMU finish: {error}"))?;
+        }
+
+        if let (Some(discriminator), Some(writer)) =
+            (family_discriminator.as_ref(), family_grid.as_mut())
+        {
+            for (detection_index, detection) in output.detections.items.iter().enumerate() {
+                let result = discriminator
+                    .discriminate(aruco::FamilyGridDiscriminatorArgs {
+                        data: loaded.raw_luma.as_ref(),
+                        width: loaded.width as usize,
+                        height: loaded.height as usize,
+                        quad: detection.quad,
+                        configured_id: detection.id,
+                        configured_rotation: detection.rotation,
+                    })
+                    .map_err(|error| format!("family discriminator: {error:?}"))?;
+                let witness = discriminator
+                    .larger_lattice_witness(aruco::FamilyGridDiscriminatorArgs {
+                        data: loaded.raw_luma.as_ref(),
+                        width: loaded.width as usize,
+                        height: loaded.height as usize,
+                        quad: detection.quad,
+                        configured_id: detection.id,
+                        configured_rotation: detection.rotation,
+                    })
+                    .map_err(|error| format!("family discriminator: {error:?}"))?;
+                write_family_grid_row(writer, &item.label, detection_index, result, witness)?;
+            }
+        }
 
         if args.sparse_gate_report || args.sparse_gate_images {
             let records = profile_sparse_gates(
@@ -579,6 +675,10 @@ fn main() -> Result<(), Box<dyn Error>> {
             quad_dedup: output.timing.quad_dedup,
             build_primary_variants: output.timing.build_primary_variants,
             decode_base: output.timing.decode_base,
+            decode_base_primary: output.timing.decode_base_primary,
+            decode_base_extra_select: output.timing.decode_base_extra_select,
+            decode_base_extra: output.timing.decode_base_extra,
+            decode_base_extra_publish: output.timing.decode_base_extra_publish,
             filter_primary_variants: output.timing.filter_primary_variants,
             pregate_primary_variants: output.timing.pregate_primary_variants,
             decode_primary_variants: output.timing.decode_primary_variants,
@@ -663,6 +763,10 @@ fn main() -> Result<(), Box<dyn Error>> {
             trace_label_new_count: output.timing.trace_label_new_count,
             trace_label_union_count: output.timing.trace_label_union_count,
             trace_label_find_count: output.timing.trace_label_find_count,
+            trace_label_root_canonical_hit_count: output
+                .timing
+                .trace_label_root_canonical_hit_count,
+            trace_label_root_full_walk_count: output.timing.trace_label_root_full_walk_count,
             trace_label_previous_scan_count: output.timing.trace_label_previous_scan_count,
             trace_label_overlap_count: output.timing.trace_label_overlap_count,
             trace_label_bound_update_count: output.timing.trace_label_bound_update_count,
@@ -749,6 +853,9 @@ fn main() -> Result<(), Box<dyn Error>> {
         });
     }
     combined.flush()?;
+    if let Some(mut writer) = family_grid {
+        writer.flush()?;
+    }
     if let Some(mut writer) = candidate_features {
         writer.flush()?;
     }
@@ -763,6 +870,10 @@ fn main() -> Result<(), Box<dyn Error>> {
     }
     if let Some(mut writer) = decode_debug_quads {
         writer.flush()?;
+    }
+    if let Some(pmu) = loaded_call_pmu.as_mut() {
+        pmu.flush()
+            .map_err(|error| format!("loaded-call PMU flush: {error}"))?;
     }
 
     write_summary_csv(&args.output_dir.join("summary.csv"), &records)?;
@@ -848,6 +959,7 @@ struct Args {
     candidate_features: bool,
     cell_features: bool,
     component_features: bool,
+    family_grid_report: bool,
 }
 
 impl Args {
@@ -872,6 +984,7 @@ impl Args {
             candidate_features: false,
             cell_features: false,
             component_features: false,
+            family_grid_report: false,
         };
 
         let mut iter = env::args().skip(1);
@@ -917,6 +1030,7 @@ impl Args {
                 "--candidate-features" => args.candidate_features = true,
                 "--cell-features" => args.cell_features = true,
                 "--component-features" => args.component_features = true,
+                "--family-grid-report" => args.family_grid_report = true,
                 "--help" | "-h" => {
                     print_usage();
                     std::process::exit(0);
@@ -1243,6 +1357,10 @@ struct RunRecord {
     quad_dedup: Duration,
     build_primary_variants: Duration,
     decode_base: Duration,
+    decode_base_primary: Duration,
+    decode_base_extra_select: Duration,
+    decode_base_extra: Duration,
+    decode_base_extra_publish: Duration,
     filter_primary_variants: Duration,
     pregate_primary_variants: Duration,
     decode_primary_variants: Duration,
@@ -1319,6 +1437,8 @@ struct RunRecord {
     trace_label_new_count: usize,
     trace_label_union_count: usize,
     trace_label_find_count: usize,
+    trace_label_root_canonical_hit_count: usize,
+    trace_label_root_full_walk_count: usize,
     trace_label_previous_scan_count: usize,
     trace_label_overlap_count: usize,
     trace_label_bound_update_count: usize,
@@ -3015,7 +3135,7 @@ fn required_value(
 
 fn print_usage() {
     println!(
-        "usage:\n  eidos_detect_image --input image.jpg --output-dir out [--sheet]\n  eidos_detect_image --input frame.gray.raw --raw-luma 1280x960 --output-dir out\n  eidos_detect_image --manifest manifest.csv --input-dir frames --output-dir out --sheet\n  eidos_detect_image --input-dir frames --raw-luma 1280x720 --output-dir out --sheet\n  eidos_detect_image --input image.jpg --mask-dir masks --output-dir out\n\nOutputs summary.csv, timing_stats.csv, detections_all.csv, detections/<label>.csv, and optionally detections_sheet.png. Use --stage-sheets to emit input/mask/roi/quads/detections stage_sheets/<label>.png plus stage_sheets_all.png. Use --decode-stage-sheets to emit decode pass input boards in decode_stage_sheets/<label>.png plus decode_stage_sheets_all.png; add --decode-debug-quads-csv to emit exact per-pass decode quad corners without image sheets. Use --mask-dir to inject label-matched masks into the downstream detector path and emit stage_sheets/<label>.png. Mask lookup accepts <label>.png/.pgm/.pnm/.jpg/.jpeg/.bmp/.raw/.bin and <label>_solid.png. Use --sparse-gate-report to emit sparse_gate_stats.csv and sparse_gate_summary.csv; add --sparse-gate-images for black/white gate maps; add --cell-features for cell_features_8x8.csv; add --component-features for component_features.csv."
+        "usage:\n  eidos_detect_image --input image.jpg --output-dir out [--sheet]\n  eidos_detect_image --input frame.gray.raw --raw-luma 1280x960 --output-dir out\n  eidos_detect_image --manifest manifest.csv --input-dir frames --output-dir out --sheet\n  eidos_detect_image --input-dir frames --raw-luma 1280x720 --output-dir out --sheet\n  eidos_detect_image --input image.jpg --mask-dir masks --output-dir out\n\nOutputs summary.csv, timing_stats.csv, detections_all.csv, detections/<label>.csv, and optionally detections_sheet.png. Use --stage-sheets to emit input/mask/roi/quads/detections stage_sheets/<label>.png plus stage_sheets_all.png. Use --decode-stage-sheets to emit decode pass input boards in decode_stage_sheets/<label>.png plus decode_stage_sheets_all.png; add --decode-debug-quads-csv to emit exact per-pass decode quad corners without image sheets. Use --mask-dir to inject label-matched masks into the downstream detector path and emit stage_sheets/<label>.png. Mask lookup accepts <label>.png/.pgm/.pnm/.jpg/.jpeg/.bmp/.raw/.bin and <label>_solid.png. Use --sparse-gate-report to emit sparse_gate_stats.csv and sparse_gate_summary.csv; add --sparse-gate-images for black/white gate maps; add --cell-features for cell_features_8x8.csv; add --component-features for component_features.csv; add --family-grid-report for untimed per-detection configured/alternative fits in family_grid.csv."
     );
 }
 
@@ -3026,10 +3146,185 @@ fn parse_resolution(value: &str) -> Result<(u32, u32), Box<dyn Error>> {
     Ok((width.parse()?, height.parse()?))
 }
 
+fn all_dictionaries() -> [aruco::ArucoDictionaryKind; 22] {
+    use aruco::ArucoDictionaryKind::*;
+
+    [
+        Aruco4x4_50,
+        Aruco4x4_100,
+        Aruco4x4_250,
+        Aruco4x4_1000,
+        Aruco5x5_50,
+        Aruco5x5_100,
+        Aruco5x5_250,
+        Aruco5x5_1000,
+        Aruco6x6_50,
+        Aruco6x6_100,
+        Aruco6x6_250,
+        Aruco6x6_1000,
+        Aruco7x7_50,
+        Aruco7x7_100,
+        Aruco7x7_250,
+        Aruco7x7_1000,
+        ArucoOriginal,
+        ArucoMip36h12,
+        AprilTag16h5,
+        AprilTag25h9,
+        AprilTag36h10,
+        AprilTag36h11,
+    ]
+}
+
+fn write_family_grid_row(
+    writer: &mut csv::Writer<File>,
+    label: &str,
+    detection_index: usize,
+    result: aruco::FamilyGridDiscrimination,
+    witness: Option<aruco::FamilyGridLargerLatticeWitness>,
+) -> csv::Result<()> {
+    let (outcome, configured, alternative) = match result {
+        aruco::FamilyGridDiscrimination::ConfiguredBest { configured } => {
+            ("configured_best", Some(configured), None)
+        }
+        aruco::FamilyGridDiscrimination::AlternativeSizeBetter {
+            configured,
+            alternative,
+        } => ("alternative_size_better", configured, Some(alternative)),
+        aruco::FamilyGridDiscrimination::AmbiguousOrInsufficientEvidence {
+            configured,
+            alternative,
+        } => ("ambiguous", configured, alternative),
+        aruco::FamilyGridDiscrimination::SameGridAmbiguity {
+            configured,
+            competing,
+        } => ("same_grid_ambiguity", configured, Some(competing)),
+    };
+    let configured_error = configured
+        .map(|item| item.fit.normalized_error.to_string())
+        .unwrap_or_default();
+    let configured_within_cell_error = configured
+        .map(|item| item.fit.within_cell_error.to_string())
+        .unwrap_or_default();
+    let configured_contrast = configured
+        .map(|item| item.fit.contrast.to_string())
+        .unwrap_or_default();
+    let alternative = alternative
+        .map(|item| {
+            [
+                dictionary_name(item.dictionary).to_string(),
+                item.marker_size.to_string(),
+                item.id.to_string(),
+                item.rotation.to_string(),
+                item.fit.normalized_error.to_string(),
+                item.fit.within_cell_error.to_string(),
+                item.fit.contrast.to_string(),
+            ]
+        })
+        .unwrap_or_default();
+    let witness = witness
+        .map(|item| {
+            [
+                dictionary_name(item.dictionary).to_string(),
+                item.marker_size.to_string(),
+                item.id.to_string(),
+                item.rotation.to_string(),
+                item.hamming.to_string(),
+                item.threshold.to_string(),
+                item.fit.normalized_error.to_string(),
+                item.fit.within_cell_error.to_string(),
+                item.fit.contrast.to_string(),
+                item.configured_error_advantage.to_string(),
+                item.configured_within_cell_advantage.to_string(),
+                item.ambiguous.to_string(),
+                item.initial_thresholds_pass.to_string(),
+            ]
+        })
+        .unwrap_or_default();
+
+    writer.write_record([
+        label,
+        &detection_index.to_string(),
+        outcome,
+        &configured_error,
+        &configured_within_cell_error,
+        &configured_contrast,
+        &alternative[0],
+        &alternative[1],
+        &alternative[2],
+        &alternative[3],
+        &alternative[4],
+        &alternative[5],
+        &alternative[6],
+        &witness[0],
+        &witness[1],
+        &witness[2],
+        &witness[3],
+        &witness[4],
+        &witness[5],
+        &witness[6],
+        &witness[7],
+        &witness[8],
+        &witness[9],
+        &witness[10],
+        &witness[11],
+        &witness[12],
+    ])
+}
+
+fn dictionary_name(dictionary: aruco::ArucoDictionaryKind) -> &'static str {
+    use aruco::ArucoDictionaryKind::*;
+
+    match dictionary {
+        Aruco4x4_50 => "aruco4x4_50",
+        Aruco4x4_100 => "aruco4x4_100",
+        Aruco4x4_250 => "aruco4x4_250",
+        Aruco4x4_1000 => "aruco4x4_1000",
+        Aruco5x5_50 => "aruco5x5_50",
+        Aruco5x5_100 => "aruco5x5_100",
+        Aruco5x5_250 => "aruco5x5_250",
+        Aruco5x5_1000 => "aruco5x5_1000",
+        Aruco6x6_50 => "aruco6x6_50",
+        Aruco6x6_100 => "aruco6x6_100",
+        Aruco6x6_250 => "aruco6x6_250",
+        Aruco6x6_1000 => "aruco6x6_1000",
+        Aruco7x7_50 => "aruco7x7_50",
+        Aruco7x7_100 => "aruco7x7_100",
+        Aruco7x7_250 => "aruco7x7_250",
+        Aruco7x7_1000 => "aruco7x7_1000",
+        ArucoOriginal => "aruco_original",
+        ArucoMip36h12 => "aruco_mip_36h12",
+        AprilTag16h5 => "apriltag16h5",
+        AprilTag25h9 => "apriltag25h9",
+        AprilTag36h10 => "apriltag36h10",
+        AprilTag36h11 => "apriltag36h11",
+    }
+}
+
 fn parse_dictionary(value: &str) -> Result<aruco::ArucoDictionaryKind, Box<dyn Error>> {
-    match value.to_ascii_lowercase().as_str() {
+    match value.to_ascii_lowercase().replace(['-', '_'], "").as_str() {
+        "aruco4x450" => Ok(aruco::ArucoDictionaryKind::Aruco4x4_50),
+        "aruco4x4100" => Ok(aruco::ArucoDictionaryKind::Aruco4x4_100),
+        "aruco4x4250" => Ok(aruco::ArucoDictionaryKind::Aruco4x4_250),
+        "aruco4x41000" => Ok(aruco::ArucoDictionaryKind::Aruco4x4_1000),
+        "aruco5x550" => Ok(aruco::ArucoDictionaryKind::Aruco5x5_50),
+        "aruco5x5100" => Ok(aruco::ArucoDictionaryKind::Aruco5x5_100),
+        "aruco5x5250" => Ok(aruco::ArucoDictionaryKind::Aruco5x5_250),
+        "aruco5x51000" => Ok(aruco::ArucoDictionaryKind::Aruco5x5_1000),
+        "aruco6x650" => Ok(aruco::ArucoDictionaryKind::Aruco6x6_50),
+        "aruco6x6100" => Ok(aruco::ArucoDictionaryKind::Aruco6x6_100),
+        "aruco6x6250" => Ok(aruco::ArucoDictionaryKind::Aruco6x6_250),
+        "aruco6x61000" => Ok(aruco::ArucoDictionaryKind::Aruco6x6_1000),
+        "aruco7x750" => Ok(aruco::ArucoDictionaryKind::Aruco7x7_50),
+        "aruco7x7100" => Ok(aruco::ArucoDictionaryKind::Aruco7x7_100),
+        "aruco7x7250" => Ok(aruco::ArucoDictionaryKind::Aruco7x7_250),
+        "aruco7x71000" => Ok(aruco::ArucoDictionaryKind::Aruco7x7_1000),
+        "arucooriginal" => Ok(aruco::ArucoDictionaryKind::ArucoOriginal),
+        "arucomip36h12" | "mip36h12" => Ok(aruco::ArucoDictionaryKind::ArucoMip36h12),
         "apriltag16h5" | "tag16h5" | "16h5" => Ok(aruco::ArucoDictionaryKind::AprilTag16h5),
-        _ => Err(format!("unsupported dictionary for current fastedge detector: {value}").into()),
+        "apriltag25h9" | "tag25h9" | "25h9" => Ok(aruco::ArucoDictionaryKind::AprilTag25h9),
+        "apriltag36h10" | "tag36h10" | "36h10" => Ok(aruco::ArucoDictionaryKind::AprilTag36h10),
+        "apriltag36h11" | "tag36h11" | "36h11" => Ok(aruco::ArucoDictionaryKind::AprilTag36h11),
+        _ => Err(format!("unsupported dictionary: {value}").into()),
     }
 }
 
@@ -3434,7 +3729,7 @@ fn label_external_mask_runs(
                     y: run.y as u16,
                     x0: run.start_x as u16,
                     x1: run.end_x as u16,
-                    label: run.label,
+                    label: run.label as u16,
                 }),
         );
         scratch.previous.clear();
@@ -4199,7 +4494,7 @@ fn cc_runs_to_rgb_image(
                 let label = run.label as usize;
                 (label < parent.len()).then(|| component_root(parent, label) as u32)
             })
-            .unwrap_or(run.label);
+            .unwrap_or(u32::from(run.label));
         let color = component_color(label);
         let x0 = (run.x0 as usize).min(width);
         let x1 = (run.x1 as usize).min(width);
@@ -5298,6 +5593,10 @@ fn write_summary_csv(path: &Path, records: &[RunRecord]) -> Result<(), Box<dyn E
         "quad_dedup_us",
         "build_primary_variants_us",
         "decode_base_us",
+        "decode_base_primary_us",
+        "decode_base_extra_select_us",
+        "decode_base_extra_us",
+        "decode_base_extra_publish_us",
         "filter_primary_variants_us",
         "pregate_primary_variants_us",
         "decode_primary_variants_us",
@@ -5377,6 +5676,8 @@ fn write_summary_csv(path: &Path, records: &[RunRecord]) -> Result<(), Box<dyn E
         "trace_label_new_count",
         "trace_label_union_count",
         "trace_label_find_count",
+        "trace_label_root_canonical_hit_count",
+        "trace_label_root_full_walk_count",
         "trace_label_previous_scan_count",
         "trace_label_overlap_count",
         "trace_label_bound_update_count",
@@ -5588,6 +5889,10 @@ fn write_summary_csv(path: &Path, records: &[RunRecord]) -> Result<(), Box<dyn E
             us(record.quad_dedup),
             us(record.build_primary_variants),
             us(record.decode_base),
+            us(record.decode_base_primary),
+            us(record.decode_base_extra_select),
+            us(record.decode_base_extra),
+            us(record.decode_base_extra_publish),
             us(record.filter_primary_variants),
             us(record.pregate_primary_variants),
             us(record.decode_primary_variants),
@@ -5667,6 +5972,8 @@ fn write_summary_csv(path: &Path, records: &[RunRecord]) -> Result<(), Box<dyn E
             record.trace_label_new_count.to_string(),
             record.trace_label_union_count.to_string(),
             record.trace_label_find_count.to_string(),
+            record.trace_label_root_canonical_hit_count.to_string(),
+            record.trace_label_root_full_walk_count.to_string(),
             record.trace_label_previous_scan_count.to_string(),
             record.trace_label_overlap_count.to_string(),
             record.trace_label_bound_update_count.to_string(),
@@ -6264,6 +6571,28 @@ fn write_timing_stats_csv(path: &Path, records: &[RunRecord]) -> Result<(), Box<
         &mut writer,
         "decode_base",
         records.iter().map(|record| record.decode_base),
+    )?;
+    write_stage_stats(
+        &mut writer,
+        "decode_base_primary",
+        records.iter().map(|record| record.decode_base_primary),
+    )?;
+    write_stage_stats(
+        &mut writer,
+        "decode_base_extra_select",
+        records.iter().map(|record| record.decode_base_extra_select),
+    )?;
+    write_stage_stats(
+        &mut writer,
+        "decode_base_extra",
+        records.iter().map(|record| record.decode_base_extra),
+    )?;
+    write_stage_stats(
+        &mut writer,
+        "decode_base_extra_publish",
+        records
+            .iter()
+            .map(|record| record.decode_base_extra_publish),
     )?;
     write_stage_stats(
         &mut writer,
@@ -7283,6 +7612,20 @@ fn write_work_stats_csv(path: &Path, records: &[RunRecord]) -> Result<(), Box<dy
         &mut writer,
         "trace_label_find_count",
         records.iter().map(|record| record.trace_label_find_count),
+    )?;
+    write_usize_stats(
+        &mut writer,
+        "trace_label_root_canonical_hit_count",
+        records
+            .iter()
+            .map(|record| record.trace_label_root_canonical_hit_count),
+    )?;
+    write_usize_stats(
+        &mut writer,
+        "trace_label_root_full_walk_count",
+        records
+            .iter()
+            .map(|record| record.trace_label_root_full_walk_count),
     )?;
     write_usize_stats(
         &mut writer,

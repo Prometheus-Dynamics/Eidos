@@ -6221,6 +6221,7 @@ mod tests {
 
         let report = ComponentBoundaryRootSelector::new(ComponentBoundaryRootSelectConfig {
             min_bbox_area: 256,
+            min_side: 0,
             require_roi_intersection: true,
             prefilter: None,
             hull_gate: Some(HullDpUnionBboxGateConfig {
@@ -6321,6 +6322,7 @@ mod tests {
             ComponentBoundaryActiveRootSelector::new(ComponentBoundaryActiveRootSelectConfig {
                 select: ComponentBoundaryRootSelectConfig {
                     min_bbox_area: 256,
+                    min_side: 0,
                     require_roi_intersection: true,
                     prefilter: None,
                     hull_gate: None,
@@ -8500,6 +8502,7 @@ mod tests {
             ComponentRunBoundaryExtremaSelector::new(ComponentRunBoundaryExtremaSelectConfig {
                 roots: ComponentBoundaryRootSelectConfig {
                     min_bbox_area: 1,
+                    min_side: 0,
                     require_roi_intersection: true,
                     prefilter: None,
                     hull_gate: None,

@@ -7202,6 +7202,40 @@ impl ComponentRunEntryInPlaceRowLabeler {
         }
     }
 
+    pub fn apply_ranges_reuse_raw_gap0<R: ComponentRunSpanMutEntry>(
+        &self,
+        args: ComponentRunEntryInPlaceRowLabelRangeArgs<'_, R>,
+    ) -> EidosResult<ComponentRunEntryInPlaceRowLabelReport> {
+        if args.prev_row_start > args.prev_row_end || args.row_start > args.row_end {
+            return Err(EidosError::InvalidFrameDescriptor {
+                reason: "component run entry in-place row label ranges are not monotonic",
+            });
+        }
+        if args.prev_row_end > args.row_start || args.row_end > args.runs.len() {
+            return Err(EidosError::InvalidFrameDescriptor {
+                reason: "component run entry in-place row label ranges overlap or exceed runs",
+            });
+        }
+        if args.x0.is_some()
+            || args.y0.is_some()
+            || args.x1.is_some()
+            || args.y1.is_some()
+            || args.pixels.is_some()
+        {
+            return Err(EidosError::InvalidFrameDescriptor {
+                reason: "specialized raw row label path does not accept bounds arrays",
+            });
+        }
+        label_component_run_entries_reuse_raw_gap0_in_place(
+            args.runs,
+            args.row_start,
+            args.row_end,
+            args.prev_row_start,
+            args.prev_row_end,
+            args.parent,
+        )
+    }
+
     pub fn apply_with_events<R, S>(
         &self,
         args: ComponentRunEntryInPlaceRowLabelArgs<'_, R>,
@@ -7345,6 +7379,84 @@ struct ComponentRunEntryInPlaceStatsMut<'a> {
     x1: &'a mut Vec<usize>,
     y1: &'a mut Vec<usize>,
     pixels: &'a mut Vec<usize>,
+}
+
+fn label_component_run_entries_reuse_raw_gap0_in_place<R: ComponentRunSpanMutEntry>(
+    runs: &mut [R],
+    row_start: usize,
+    row_end: usize,
+    prev_row_start: usize,
+    prev_row_end: usize,
+    parent: &mut Vec<usize>,
+) -> EidosResult<ComponentRunEntryInPlaceRowLabelReport> {
+    let mut report = ComponentRunEntryInPlaceRowLabelReport {
+        run_count: row_end.saturating_sub(row_start),
+        previous_run_count: prev_row_end.saturating_sub(prev_row_start),
+        ..ComponentRunEntryInPlaceRowLabelReport::default()
+    };
+    if row_start == row_end {
+        return Ok(report);
+    }
+
+    let (previous_area, current_area) = runs.split_at_mut(row_start);
+    let previous_runs = &previous_area[prev_row_start..prev_row_end];
+    let current_runs = &mut current_area[..row_end - row_start];
+
+    if !current_runs.is_empty() && current_runs.len() == previous_runs.len() {
+        report.same_candidate_row = true;
+        let same = current_runs
+            .iter()
+            .zip(previous_runs.iter())
+            .all(|(current, previous)| {
+                current.component_x0() == previous.component_x0()
+                    && current.component_x1() == previous.component_x1()
+            });
+        if same {
+            report.same_hit_row = true;
+            report.same_hit_run_count = current_runs.len();
+            for (current, previous) in current_runs.iter_mut().zip(previous_runs.iter()) {
+                current.set_component_label(previous.component_label());
+            }
+            return Ok(report);
+        }
+    }
+
+    let mut prev_start = 0usize;
+    for run in current_runs.iter_mut() {
+        let run_x0 = run.component_x0();
+        let run_x1 = run.component_x1();
+        let mut root = usize::MAX;
+        while prev_start < previous_runs.len() && previous_runs[prev_start].component_x1() < run_x0
+        {
+            prev_start += 1;
+            report.previous_advance_count = report.previous_advance_count.saturating_add(1);
+        }
+        let mut prev_index = prev_start;
+        while prev_index < previous_runs.len() && previous_runs[prev_index].component_x0() <= run_x1
+        {
+            report.previous_scan_count = report.previous_scan_count.saturating_add(1);
+            let prev = previous_runs[prev_index];
+            if prev.component_x1() >= run_x0 && run_x1 >= prev.component_x0() {
+                report.overlap_count = report.overlap_count.saturating_add(1);
+                let prev_label = prev.component_label();
+                root = if root == usize::MAX {
+                    prev_label
+                } else {
+                    report.union_count = report.union_count.saturating_add(1);
+                    report.find_count = report.find_count.saturating_add(1);
+                    cc_union_new_label_min_root(parent, root, prev_label)
+                };
+            }
+            prev_index += 1;
+        }
+        if root == usize::MAX {
+            root = parent.len();
+            parent.push(root);
+            report.new_label_count = report.new_label_count.saturating_add(1);
+        }
+        run.set_component_label(root);
+    }
+    Ok(report)
 }
 
 fn label_component_run_entries_reuse_in_place<R: ComponentRunSpanMutEntry>(
@@ -7726,6 +7838,22 @@ impl ComponentRunEntrySplitBoundaryMerger {
                 None,
             )
         }
+    }
+
+    pub fn merge_root_areas<R: ComponentRunSpanEntry>(
+        &self,
+        args: ComponentRunEntrySplitBoundaryMergeArgs<'_, R>,
+        root_areas: &mut [usize],
+    ) -> EidosResult<ComponentRunEntrySplitBoundaryMergeReport> {
+        let _ = self.config;
+        merge_component_run_entry_split_boundary_root_areas_impl(
+            args.split_y,
+            args.current_label_offset,
+            args.runs,
+            args.row_offsets,
+            args.parent,
+            root_areas,
+        )
     }
 
     pub fn merge_with_events<R, S>(
@@ -9539,6 +9667,64 @@ fn merge_component_run_entry_split_boundary_impl<R: ComponentRunSpanEntry>(
     Ok(report)
 }
 
+fn merge_component_run_entry_split_boundary_root_areas_impl<R: ComponentRunSpanEntry>(
+    split_y: usize,
+    current_label_offset: usize,
+    runs: &[R],
+    row_offsets: &[usize],
+    parent: &mut [usize],
+    root_areas: &mut [usize],
+) -> EidosResult<ComponentRunSplitBoundaryMergeReport> {
+    if root_areas.len() < parent.len() {
+        return Err(EidosError::InvalidFrameDescriptor {
+            reason: "component run split boundary root areas are shorter than parent labels",
+        });
+    }
+    let prev_start = row_offsets[split_y - 1].min(runs.len());
+    let prev_end = row_offsets[split_y].min(runs.len());
+    let curr_start = prev_end;
+    let curr_end = row_offsets[split_y + 1].min(runs.len());
+    if prev_start > prev_end || curr_start > curr_end {
+        return Err(EidosError::InvalidFrameDescriptor {
+            reason: "component run split boundary row offsets are not monotonic",
+        });
+    }
+
+    let mut report = ComponentRunSplitBoundaryMergeReport {
+        current_run_count: curr_end.saturating_sub(curr_start),
+        ..ComponentRunSplitBoundaryMergeReport::default()
+    };
+    let mut prev_start_index = prev_start;
+    for run in runs[curr_start..curr_end].iter().copied() {
+        while prev_start_index < prev_end
+            && runs[prev_start_index].component_x1() < run.component_x0()
+        {
+            prev_start_index += 1;
+            report.previous_scan_count = report.previous_scan_count.saturating_add(1);
+        }
+        let mut prev_index = prev_start_index;
+        let current_label = run.component_label().saturating_add(current_label_offset);
+        while prev_index < prev_end && runs[prev_index].component_x0() <= run.component_x1() {
+            let current_root = cc_find(parent, current_label);
+            let previous_root = cc_find(parent, runs[prev_index].component_label());
+            if current_root != previous_root {
+                let (keep, drop) = if current_root < previous_root {
+                    (current_root, previous_root)
+                } else {
+                    (previous_root, current_root)
+                };
+                parent[drop] = keep;
+                let dropped_area = std::mem::take(&mut root_areas[drop]);
+                root_areas[keep] = root_areas[keep].saturating_add(dropped_area);
+            }
+            report.union_count = report.union_count.saturating_add(1);
+            prev_index += 1;
+            report.previous_scan_count = report.previous_scan_count.saturating_add(1);
+        }
+    }
+    Ok(report)
+}
+
 fn merge_component_run_entry_split_boundary_impl_with_events<
     R: ComponentRunSpanEntry,
     S: ComponentRunLabelEventSink,
@@ -10257,6 +10443,11 @@ fn cc_find(parent: &mut [usize], mut index: usize) -> usize {
 }
 
 fn cc_union_new_label_min_root(parent: &mut [usize], root: usize, prev_label: usize) -> usize {
+    let root = if parent[root] == root {
+        root
+    } else {
+        cc_find(parent, root)
+    };
     let prev_root = cc_find(parent, prev_label);
     cc_union_new_label_min_root_with_prev_root(parent, root, prev_root)
 }
@@ -11105,6 +11296,49 @@ mod tests {
     }
 
     #[test]
+    fn split_boundary_merger_combines_root_areas_once() {
+        let runs = vec![
+            crate::ComponentRunRecord {
+                y: 0,
+                x0: 1,
+                x1: 5,
+                label: 0,
+            },
+            crate::ComponentRunRecord {
+                y: 1,
+                x0: 2,
+                x1: 6,
+                label: 1,
+            },
+        ];
+        let row_offsets = [0, 1, 2];
+        let mut parent = vec![0, 1];
+        let mut root_areas = vec![300, 300];
+
+        let report = ComponentRunEntrySplitBoundaryMerger::default()
+            .merge_root_areas(
+                ComponentRunEntrySplitBoundaryMergeArgs {
+                    split_y: 1,
+                    current_label_offset: 0,
+                    runs: &runs,
+                    row_offsets: &row_offsets,
+                    parent: &mut parent,
+                    x0: None,
+                    y0: None,
+                    x1: None,
+                    y1: None,
+                    pixels: None,
+                },
+                &mut root_areas,
+            )
+            .unwrap();
+
+        assert_eq!(report.union_count, 1);
+        assert_eq!(parent, [0, 0]);
+        assert_eq!(root_areas, [600, 0]);
+    }
+
+    #[test]
     fn border_touch_marker_compresses_labels_and_marks_exterior_components() {
         let mut runs = vec![
             ComponentRunSpan {
@@ -11278,7 +11512,8 @@ mod tests {
                 label_updated: true,
             }
         );
-        assert_eq!(runs[0].label, 4);
+        let resolved_label = runs[0].label;
+        assert_eq!(resolved_label, 4);
     }
 
     #[test]
@@ -11313,7 +11548,8 @@ mod tests {
                 label_updated: false,
             }
         );
-        assert_eq!(runs[0].label, 3);
+        let rooted_label = runs[0].label;
+        assert_eq!(rooted_label, 3);
     }
 
     #[test]
@@ -15764,5 +16000,115 @@ mod tests {
         assert!(!geom_ready);
         assert!(!chains_ready);
         assert!(!extrema_ready);
+    }
+
+    #[test]
+    fn raw_gap0_union_resolves_the_first_overlapping_label() {
+        let mut parent = vec![0usize, 1, 2, 2];
+
+        let root = cc_union_new_label_min_root(&mut parent, 3, 1);
+
+        assert_eq!(root, 1);
+        assert_eq!(component_label_find_readonly(&parent, 1), 1);
+        assert_eq!(component_label_find_readonly(&parent, 2), 1);
+        assert_eq!(component_label_find_readonly(&parent, 3), 1);
+    }
+
+    #[test]
+    fn specialized_reuse_raw_gap0_matches_generic_row_labeling() {
+        let runs = vec![
+            ExternalRun {
+                y: 0,
+                x0: 0,
+                x1: 4,
+                label: 0,
+            },
+            ExternalRun {
+                y: 0,
+                x0: 6,
+                x1: 10,
+                label: 1,
+            },
+            ExternalRun {
+                y: 0,
+                x0: 12,
+                x1: 16,
+                label: 2,
+            },
+            ExternalRun {
+                y: 1,
+                x0: 1,
+                x1: 3,
+                label: 3,
+            },
+            ExternalRun {
+                y: 1,
+                x0: 4,
+                x1: 7,
+                label: 4,
+            },
+            ExternalRun {
+                y: 1,
+                x0: 13,
+                x1: 15,
+                label: 5,
+            },
+            ExternalRun {
+                y: 1,
+                x0: 20,
+                x1: 22,
+                label: 6,
+            },
+        ];
+        let mut generic_runs = runs.clone();
+        let mut specialized_runs = runs;
+        let mut generic_parent = vec![0, 1, 2];
+        let mut specialized_parent = generic_parent.clone();
+        let labeler = ComponentRunEntryInPlaceRowLabeler::new(ComponentRunBufferedRowLabelConfig {
+            mode: ComponentRunBufferedRowLabelMode::Reuse,
+            online: ComponentRunOnlineLabelConfig {
+                merge_gap: 0,
+                reuse_identical_previous_row: true,
+                resolve_first_previous_label: false,
+            },
+        });
+        let mut scratch = ComponentRunEntryInPlaceRowLabelScratch::default();
+
+        let generic_report = labeler
+            .apply_ranges(
+                ComponentRunEntryInPlaceRowLabelRangeArgs {
+                    runs: &mut generic_runs,
+                    row_start: 3,
+                    row_end: 7,
+                    prev_row_start: 0,
+                    prev_row_end: 3,
+                    parent: &mut generic_parent,
+                    x0: None,
+                    y0: None,
+                    x1: None,
+                    y1: None,
+                    pixels: None,
+                },
+                &mut scratch,
+            )
+            .unwrap();
+        let specialized_report = labeler
+            .apply_ranges_reuse_raw_gap0(ComponentRunEntryInPlaceRowLabelRangeArgs {
+                runs: &mut specialized_runs,
+                row_start: 3,
+                row_end: 7,
+                prev_row_start: 0,
+                prev_row_end: 3,
+                parent: &mut specialized_parent,
+                x0: None,
+                y0: None,
+                x1: None,
+                y1: None,
+                pixels: None,
+            })
+            .unwrap();
+        assert_eq!(specialized_report, generic_report);
+        assert_eq!(specialized_runs, generic_runs);
+        assert_eq!(specialized_parent, generic_parent);
     }
 }

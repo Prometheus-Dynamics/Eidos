@@ -16,7 +16,7 @@ use super::{
     },
     roi_frontend_env::{
         Frame, MASK_TILE, RoiBox, Scratch, TREE_TILE, build_fastedge_grids_from_cell16,
-        build_fastedge_regular_grid_from_cell16,
+        build_fastedge_regular_grid_from_cell16, direct_full_word_band_local_prep_enabled,
     },
 };
 
@@ -280,7 +280,7 @@ fn emit_materialized_mask_online_cc_runs(
                     y: run.y as u16,
                     x0: run.start_x as u16,
                     x1: run.end_x as u16,
-                    label: run.label,
+                    label: run.label as u16,
                 }
             }));
         scratch.trace_geom_only_prev_row_runs.clear();
@@ -851,7 +851,7 @@ fn emit_fastedge_geom_only_band_from_cached_grids(
                         y: run.y as u16,
                         x0: run.start_x as u16,
                         x1: run.end_x as u16,
-                        label: run.label,
+                        label: run.label as u16,
                     }));
                 }
             } else {
@@ -859,7 +859,7 @@ fn emit_fastedge_geom_only_band_from_cached_grids(
                     y: run.y as u16,
                     x0: run.start_x as u16,
                     x1: run.end_x as u16,
-                    label: run.label,
+                    label: run.label as u16,
                 }));
             }
             if let Some(spans) = root_scan_spans.as_deref_mut() {
@@ -2026,6 +2026,25 @@ pub(super) fn run_initial_mask_counts_for_pipeline(
             .fastedge_params()
             .expect("direct cc-run fastedge mode must have params");
         let start = Instant::now();
+        if direct_full_word_band_local_prep_enabled() && !roi_frontend_needs_tree_count {
+            scratch.mask_profile_cell_us = 0.0;
+            scratch.mask_profile_grid_us = 0.0;
+            scratch.mask_profile_regular_grid_us = 0.0;
+            scratch.mask_profile_shifted_grid_us = 0.0;
+            scratch.mask_profile_emit_us = 0.0;
+            scratch.trace_binary_runs.clear();
+            scratch.trace_row_offsets.clear();
+            scratch.mask_ready = false;
+            scratch.mask_pixels_cached = 0;
+            scratch.mask_cc_runs_ready = false;
+            scratch.mask_cc_labels_ready = false;
+            scratch.mask_cc_run_labels_rooted = false;
+            scratch.mask_cc_bounds_ready = false;
+            scratch.trace_current_geom_ready = false;
+            scratch.trace_current_chains_ready = false;
+            scratch.trace_current_extrema_ready = false;
+            return 0;
+        }
         let rowrun_config = fastedge_mask_prep_row_config();
         let report = eidos_mask::TraceFastCellGridPrepareCountEmitCleaner::new(
             eidos_mask::TraceFastCellGridPrepareCountEmitCleanConfig {

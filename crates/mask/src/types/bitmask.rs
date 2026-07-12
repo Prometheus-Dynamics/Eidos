@@ -36,6 +36,28 @@ impl BitMaskImage {
         &self.words[start..start + self.row_words]
     }
 
+    pub fn copy_row_range_from(
+        &mut self,
+        source: &Self,
+        y_start: usize,
+        y_end: usize,
+    ) -> EidosResult<()> {
+        if self.width != source.width
+            || self.height != source.height
+            || self.row_words != source.row_words
+            || y_start > y_end
+            || y_end > self.height as usize
+        {
+            return Err(EidosError::IncompatibleFrames {
+                reason: "bitmask row range source does not match destination",
+            });
+        }
+        let start = y_start.saturating_mul(self.row_words);
+        let end = y_end.saturating_mul(self.row_words);
+        self.words[start..end].copy_from_slice(&source.words[start..end]);
+        Ok(())
+    }
+
     pub fn reset_dimensions(&mut self, width: u32, height: u32) {
         let row_words = (width as usize).div_ceil(64);
         self.width = width;

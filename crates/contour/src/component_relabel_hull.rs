@@ -1707,6 +1707,137 @@ pub struct ComponentRunRelabelBoundsHullSpanCleaner {
     config: ComponentRunRelabelBoundsHullSpanCleanConfig,
 }
 
+pub struct ComponentRunFusedSurvivorBoundsHullSpanCleanArgs<'a> {
+    pub runs: &'a mut Vec<ComponentRunRecord>,
+    pub row_offsets: &'a mut [usize],
+    pub parent: &'a [usize],
+    pub root_areas: &'a [usize],
+    pub min_area: usize,
+    pub frame_width: usize,
+    pub frame_height: usize,
+    pub x0: &'a mut [usize],
+    pub y0: &'a mut [usize],
+    pub x1: &'a mut [usize],
+    pub y1: &'a mut [usize],
+    pub pixels: &'a mut [usize],
+    pub touched_roots: &'a mut Vec<usize>,
+    pub run_heads: &'a mut [usize],
+    pub run_tails: &'a mut [usize],
+    pub span_counts: &'a mut [usize],
+    pub run_next: &'a mut Vec<usize>,
+    pub row_spans: &'a mut Vec<HullRowSpanRecord>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ComponentRunFusedSurvivorBoundsHullSpanCleaner;
+
+impl ComponentRunFusedSurvivorBoundsHullSpanCleaner {
+    pub fn apply(
+        &self,
+        args: ComponentRunFusedSurvivorBoundsHullSpanCleanArgs<'_>,
+    ) -> eidos_mask::EidosResult<eidos_mask::TraceComponentRunRelabelBoundsSpanCleanReport> {
+        let original_len = args.runs.len();
+        let touched_start = args.touched_roots.len();
+        let no_span = usize::MAX;
+        let mut write = 0usize;
+        let mut emitted_run_count = 0usize;
+        let mut skipped_run_count = 0usize;
+        let mut pixels_total = 0usize;
+        let _ = args.frame_width;
+
+        for row in 0..args.row_offsets.len().saturating_sub(1) {
+            let row_start = args.row_offsets[row].min(original_len);
+            let row_end = args.row_offsets[row + 1].min(original_len);
+            args.row_offsets[row] = write;
+
+            for read in row_start..row_end {
+                let mut run = args.runs[read];
+                let root = args.parent[run.label as usize];
+                let root_area = args.root_areas[root];
+                if root_area < args.min_area {
+                    continue;
+                }
+
+                run.label = root as u16;
+                args.runs[write] = run;
+                write = write.saturating_add(1);
+
+                let y = run.y as usize;
+                let x0 = run.x0 as usize;
+                let x1 = run.x1 as usize;
+                if args.pixels[root] == 0 {
+                    args.touched_roots.push(root);
+                    args.x0[root] = x0;
+                    args.y0[root] = y;
+                    args.x1[root] = x1;
+                    args.y1[root] = y.saturating_add(1);
+                    args.pixels[root] = root_area;
+                    pixels_total = pixels_total.saturating_add(root_area);
+                    args.run_heads[root] = no_span;
+                    args.run_tails[root] = no_span;
+                    args.span_counts[root] = 0;
+                } else {
+                    args.x0[root] = args.x0[root].min(x0);
+                    args.x1[root] = args.x1[root].max(x1);
+                }
+
+                if x0 >= x1 || y >= args.frame_height {
+                    args.y1[root] = args.y1[root].max(y.saturating_add(1));
+                    skipped_run_count = skipped_run_count.saturating_add(1);
+                    continue;
+                }
+                emitted_run_count = emitted_run_count.saturating_add(1);
+
+                let tail = args.run_tails[root];
+                if tail != no_span && tail < args.row_spans.len() && args.row_spans[tail].y == y {
+                    let span = &mut args.row_spans[tail];
+                    span.min_x = span.min_x.min(x0 as i32);
+                    span.max_x = span.max_x.max(x1 as i32);
+                } else {
+                    args.y1[root] = y.saturating_add(1);
+                    let span_index = args.row_spans.len();
+                    args.row_spans.push(HullRowSpanRecord {
+                        y,
+                        min_x: x0 as i32,
+                        max_x: x1 as i32,
+                    });
+                    if span_index < args.run_next.len() {
+                        args.run_next[span_index] = no_span;
+                    } else {
+                        args.run_next.push(no_span);
+                    }
+                    if args.run_heads[root] == no_span {
+                        args.run_heads[root] = span_index;
+                    } else {
+                        let previous_tail = args.run_tails[root];
+                        if previous_tail < args.run_next.len() {
+                            args.run_next[previous_tail] = span_index;
+                        }
+                    }
+                    args.run_tails[root] = span_index;
+                    args.span_counts[root] = args.span_counts[root].saturating_add(1);
+                }
+            }
+        }
+
+        if let Some(last) = args.row_offsets.last_mut() {
+            *last = write;
+        }
+        args.runs.truncate(write);
+        let touched_end = args.touched_roots.len();
+        Ok(eidos_mask::TraceComponentRunRelabelBoundsSpanCleanReport {
+            run_count: write,
+            touched_start,
+            touched_end,
+            touched_root_count: touched_end.saturating_sub(touched_start),
+            emitted_run_count,
+            skipped_run_count,
+            pixels: pixels_total,
+            root_run_count: emitted_run_count,
+        })
+    }
+}
+
 impl ComponentRunRelabelBoundsHullSpanCleaner {
     pub fn new(config: ComponentRunRelabelBoundsHullSpanCleanConfig) -> Self {
         Self { config }
@@ -1740,13 +1871,20 @@ impl ComponentRunRelabelBoundsHullSpanCleaner {
             let mut emitted_run_count = 0usize;
             let mut skipped_run_count = 0usize;
             let no_span = usize::MAX;
+            #[cfg(debug_assertions)]
+            let mut previous_y = None;
 
             for run in args.runs.iter_mut() {
                 let root = args.parent[(run.label as usize).saturating_add(args.label_offset)];
                 if self.config.rewrite_run_labels {
-                    run.label = root as u32;
+                    run.label = root as u16;
                 }
                 let y = run.y as usize;
+                #[cfg(debug_assertions)]
+                {
+                    debug_assert!(previous_y.is_none_or(|previous| previous <= y));
+                    previous_y = Some(y);
+                }
                 let x0 = run.x0 as usize;
                 let x1 = run.x1 as usize;
                 let run_pixels = x1.saturating_sub(x0);
@@ -1764,13 +1902,12 @@ impl ComponentRunRelabelBoundsHullSpanCleaner {
                     args.span_counts[root] = 0;
                 } else {
                     args.x0[root] = args.x0[root].min(x0);
-                    args.y0[root] = args.y0[root].min(y);
                     args.x1[root] = args.x1[root].max(x1);
-                    args.y1[root] = args.y1[root].max(y.saturating_add(1));
                     args.pixels[root] = args.pixels[root].saturating_add(run_pixels);
                 }
 
                 if x0 >= x1 || y >= args.frame_height {
+                    args.y1[root] = args.y1[root].max(y.saturating_add(1));
                     skipped_run_count = skipped_run_count.saturating_add(1);
                     continue;
                 }
@@ -1782,6 +1919,7 @@ impl ComponentRunRelabelBoundsHullSpanCleaner {
                     span.min_x = span.min_x.min(x0 as i32);
                     span.max_x = span.max_x.max(x1 as i32);
                 } else {
+                    args.y1[root] = y.saturating_add(1);
                     let span_index = args.row_spans.len();
                     args.row_spans.push(HullRowSpanRecord {
                         y,
@@ -1832,7 +1970,7 @@ impl ComponentRunRelabelBoundsHullSpanCleaner {
             for run in args.runs.iter_mut() {
                 let root = args.parent[(run.label as usize).saturating_add(args.label_offset)];
                 if self.config.rewrite_run_labels {
-                    run.label = root as u32;
+                    run.label = root as u16;
                 }
                 let y = run.y as usize;
                 let x0 = run.x0 as usize;
@@ -2570,6 +2708,235 @@ impl TwoRangeRelabelBoundsHullChainBottomDrainCleaner {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[derive(Debug, PartialEq, Eq)]
+    struct SurvivorGeometryOutput {
+        runs: Vec<ComponentRunRecord>,
+        row_offsets: Vec<usize>,
+        x0: Vec<usize>,
+        y0: Vec<usize>,
+        x1: Vec<usize>,
+        y1: Vec<usize>,
+        pixels: Vec<usize>,
+        touched_roots: Vec<usize>,
+        run_heads: Vec<usize>,
+        run_tails: Vec<usize>,
+        span_counts: Vec<usize>,
+        run_next: Vec<usize>,
+        row_spans: Vec<HullRowSpanRecord>,
+    }
+
+    fn survivor_geometry_fixture() -> (Vec<ComponentRunRecord>, Vec<usize>, Vec<usize>, Vec<usize>)
+    {
+        (
+            vec![
+                ComponentRunRecord {
+                    y: 1,
+                    x0: 1,
+                    x1: 3,
+                    label: 2,
+                },
+                ComponentRunRecord {
+                    y: 1,
+                    x0: 4,
+                    x1: 7,
+                    label: 4,
+                },
+                ComponentRunRecord {
+                    y: 1,
+                    x0: 8,
+                    x1: 10,
+                    label: 1,
+                },
+                ComponentRunRecord {
+                    y: 3,
+                    x0: 0,
+                    x1: 2,
+                    label: 3,
+                },
+                ComponentRunRecord {
+                    y: 3,
+                    x0: 3,
+                    x1: 5,
+                    label: 5,
+                },
+                ComponentRunRecord {
+                    y: 3,
+                    x0: 6,
+                    x1: 9,
+                    label: 2,
+                },
+                ComponentRunRecord {
+                    y: 4,
+                    x0: 1,
+                    x1: 5,
+                    label: 0,
+                },
+                ComponentRunRecord {
+                    y: 4,
+                    x0: 6,
+                    x1: 8,
+                    label: 4,
+                },
+                ComponentRunRecord {
+                    y: 4,
+                    x0: 9,
+                    x1: 12,
+                    label: 3,
+                },
+            ],
+            vec![0, 0, 3, 3, 6, 9, 9],
+            vec![0, 0, 0, 3, 3, 5],
+            vec![11, 0, 0, 10, 0, 2],
+        )
+    }
+
+    fn empty_survivor_geometry_output(
+        runs: Vec<ComponentRunRecord>,
+        row_offsets: Vec<usize>,
+    ) -> SurvivorGeometryOutput {
+        let labels = 6;
+        SurvivorGeometryOutput {
+            runs,
+            row_offsets,
+            x0: vec![16; labels],
+            y0: vec![6; labels],
+            x1: vec![0; labels],
+            y1: vec![0; labels],
+            pixels: vec![0; labels],
+            touched_roots: Vec::new(),
+            run_heads: vec![usize::MAX; labels],
+            run_tails: vec![usize::MAX; labels],
+            span_counts: vec![0; labels],
+            run_next: Vec::new(),
+            row_spans: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn fused_survivor_geometry_matches_compaction_then_relabel_bounds_spans() {
+        let (runs, row_offsets, parent, root_areas) = survivor_geometry_fixture();
+        let mut old = empty_survivor_geometry_output(runs.clone(), row_offsets.clone());
+        eidos_mask::TraceLabeledRowrunTwoRangeJoinCleaner::compact_runs_by_root_area_rows(
+            &mut old.runs,
+            &mut old.row_offsets,
+            &parent,
+            &root_areas,
+            3,
+        );
+        let mut relabel_scratch =
+            eidos_mask::TraceComponentRunRelabelBoundsSpanCleanScratch::default();
+        let mut hull_scratch = BoundaryExtremaHullRowSpanRunAppendCleanScratch::default();
+        let mut unused_i32 = vec![0; parent.len()];
+        let mut unused_points = vec![crate::PointI { x: 0, y: 0 }; parent.len()];
+        let mut unused_seen = vec![0; parent.len()];
+        ComponentRunRelabelBoundsHullSpanCleaner::new(
+            ComponentRunRelabelBoundsHullSpanCleanConfig {
+                build_extrema: false,
+                build_hull_spans: true,
+                validate_runs: false,
+                rewrite_run_labels: true,
+            },
+        )
+        .apply_with_parts(
+            ComponentRunRelabelBoundsHullSpanCleanArgs {
+                runs: &mut old.runs,
+                label_offset: 0,
+                parent: &parent,
+                labels_compressed: true,
+                frame_height: 6,
+                x0: &mut old.x0,
+                y0: &mut old.y0,
+                x1: &mut old.x1,
+                y1: &mut old.y1,
+                pixels: &mut old.pixels,
+                touched_roots: &mut old.touched_roots,
+                min_sum: &mut unused_i32,
+                max_sum: &mut [],
+                min_diff: &mut [],
+                max_diff: &mut [],
+                min_sum_point: &mut unused_points,
+                max_sum_point: &mut [],
+                min_diff_point: &mut [],
+                max_diff_point: &mut [],
+                points_seen: &mut unused_seen,
+                run_heads: &mut old.run_heads,
+                run_tails: &mut old.run_tails,
+                span_counts: &mut old.span_counts,
+                run_next: &mut old.run_next,
+                row_spans: &mut old.row_spans,
+            },
+            &mut relabel_scratch,
+            &mut hull_scratch,
+        )
+        .unwrap();
+
+        let mut fused = empty_survivor_geometry_output(runs, row_offsets);
+        ComponentRunFusedSurvivorBoundsHullSpanCleaner
+            .apply(ComponentRunFusedSurvivorBoundsHullSpanCleanArgs {
+                runs: &mut fused.runs,
+                row_offsets: &mut fused.row_offsets,
+                parent: &parent,
+                root_areas: &root_areas,
+                min_area: 3,
+                frame_width: 16,
+                frame_height: 6,
+                x0: &mut fused.x0,
+                y0: &mut fused.y0,
+                x1: &mut fused.x1,
+                y1: &mut fused.y1,
+                pixels: &mut fused.pixels,
+                touched_roots: &mut fused.touched_roots,
+                run_heads: &mut fused.run_heads,
+                run_tails: &mut fused.run_tails,
+                span_counts: &mut fused.span_counts,
+                run_next: &mut fused.run_next,
+                row_spans: &mut fused.row_spans,
+            })
+            .unwrap();
+
+        assert_eq!(fused, old);
+        assert_eq!(fused.row_offsets, vec![0, 0, 3, 3, 5, 8, 8]);
+        assert_eq!(fused.touched_roots, vec![0, 3]);
+        assert_eq!(fused.pixels, vec![11, 0, 0, 10, 0, 0]);
+        assert_eq!(fused.span_counts, vec![3, 0, 0, 3, 0, 0]);
+        assert_eq!(fused.run_next, vec![3, 2, 5, 4, usize::MAX, usize::MAX]);
+        assert_eq!(
+            fused.row_spans,
+            vec![
+                HullRowSpanRecord {
+                    y: 1,
+                    min_x: 1,
+                    max_x: 10,
+                },
+                HullRowSpanRecord {
+                    y: 1,
+                    min_x: 4,
+                    max_x: 7,
+                },
+                HullRowSpanRecord {
+                    y: 3,
+                    min_x: 0,
+                    max_x: 2,
+                },
+                HullRowSpanRecord {
+                    y: 3,
+                    min_x: 6,
+                    max_x: 9,
+                },
+                HullRowSpanRecord {
+                    y: 4,
+                    min_x: 1,
+                    max_x: 5,
+                },
+                HullRowSpanRecord {
+                    y: 4,
+                    min_x: 6,
+                    max_x: 12,
+                },
+            ]
+        );
+    }
 
     #[test]
     fn root_geometry_sidecar_appends_and_merges_root_slots() {

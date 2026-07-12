@@ -20,6 +20,7 @@ mod compact_run_roi;
 mod component_gate_mode;
 mod component_shape;
 mod components;
+pub use components::BitmaskCclRetireBoundary;
 mod count_grid_projection_roi_split;
 mod count_grid_roi_bridge_merge;
 mod count_grid_roi_component_refine;
@@ -597,7 +598,9 @@ pub use row_threshold_runs::{
     ThresholdActiveCellBandRunBuildReport, ThresholdActiveCellBandRunBuildScratch,
     ThresholdActiveCellBandRunBuilder, ThresholdActiveCellBandRunEmitProfile,
     ThresholdActiveCellGroupArgs, ThresholdActiveCellGroupConfig, ThresholdActiveCellGroupReport,
-    ThresholdActiveCellGroupScratch, ThresholdActiveCellGrouper, ThresholdActiveCellRowRunEmitArgs,
+    ThresholdActiveCellGroupScratch, ThresholdActiveCellGrouper,
+    ThresholdActiveCellPackedWordMaskBuilder, ThresholdActiveCellPackedWordMaskReport,
+    ThresholdActiveCellPackedWordMaskScratch, ThresholdActiveCellRowRunEmitArgs,
     ThresholdActiveCellRowRunEmitConfig, ThresholdActiveCellRowRunEmitReport,
     ThresholdActiveCellRowRunEmitScratch, ThresholdActiveCellRowRunEmitter,
     ThresholdActiveCellSelectArgs, ThresholdActiveCellSelectConfig,

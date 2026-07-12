@@ -25,7 +25,10 @@ eidos-test-fixtures.workspace = true
 
 [features]
 default = []
+ccl-root-hit-diagnostics = ["ccl-run-counters", "eidos-mask/ccl-root-hit-diagnostics"]
+ccl-run-counters = ["eidos-mask/ccl-run-counters"]
 rayon = []
+threshold-substage-timing = ["eidos-mask/threshold-substage-timing"]
 simd = ["eidos-frame/simd", "eidos-geometry/simd", "eidos-sampling/simd"]
 neon = ["eidos-frame/neon", "eidos-geometry/neon", "eidos-mask/neon", "eidos-sampling/neon", "eidos-scratch/neon"]
 x86 = ["eidos-frame/x86", "eidos-geometry/x86", "eidos-mask/x86", "eidos-sampling/x86", "eidos-scratch/x86"]

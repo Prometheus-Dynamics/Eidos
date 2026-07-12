@@ -41,6 +41,7 @@ mod detection_runtime;
 mod detections;
 mod dictionaries;
 mod dictionary;
+mod family_grid_discriminator;
 mod final_geometry_cleanup;
 mod final_geometry_refine;
 mod geometry;
@@ -89,6 +90,11 @@ pub use detection_dedup::{
     variant_detections_support_each_other,
 };
 pub use dictionary::{detector_boundary, dictionary, hamming_bytes};
+pub use family_grid_discriminator::{
+    FamilyGridDiscrimination, FamilyGridDiscriminator, FamilyGridDiscriminatorArgs,
+    FamilyGridDiscriminatorConfig, FamilyGridDiscriminatorError, FamilyGridLargerLatticeWitness,
+    FamilyGridMatch, FamilyGridPhotometricFit,
+};
 pub use final_geometry_cleanup::{
     FinalGeometryCleanupConfig, cleanup_final_detection_geometry,
     cleanup_final_detection_geometry_with_scratch, quad_is_axis_aligned_bbox_like,

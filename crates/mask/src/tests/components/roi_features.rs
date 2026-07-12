@@ -35,6 +35,8 @@ fn connected_components_diagnostics_report_flood_fill_queue_high_water() {
         ConnectedComponentsDiagnostics {
             component_count: 1,
             run_count: 0,
+            identical_row_count: 0,
+            identical_row_run_count: 0,
             zero_overlap_run_count: 0,
             single_overlap_run_count: 0,
             multi_overlap_run_count: 0,

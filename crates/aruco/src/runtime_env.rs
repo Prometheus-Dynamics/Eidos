@@ -34,6 +34,10 @@ pub(crate) fn env_u8(name: &str, default: u8) -> u8 {
         .unwrap_or(default)
 }
 
+pub(crate) fn direct_emit_replay_iters() -> usize {
+    env_usize("FASTEDGE_DIRECT_EMIT_REPLAY_ITERS", 1).clamp(1, 10_000)
+}
+
 fn runtime_string(name: &str) -> Option<String> {
     std::env::var(name).ok()
 }
@@ -244,13 +248,13 @@ pub(crate) fn live_edge_refine_config() -> crate::grid_corner_refine::LiveEdgeRe
         grid_guard_min_gain: env_f32("EIDOS_DETECTION_EDGE_REFINE_GRID_GUARD_MIN_GAIN", 0.5),
         max_uneven_corner_move: env_f32("EIDOS_DETECTION_EDGE_REFINE_MAX_UNEVEN_CORNER_MOVE", 0.0)
             .max(0.0),
-        search_px: env_i32("EIDOS_DETECTION_EDGE_REFINE_SEARCH_PX", 8).clamp(2, 48),
+        search_px: env_i32("EIDOS_DETECTION_EDGE_REFINE_SEARCH_PX", 3).clamp(2, 48),
         min_side_score: env_f32("EIDOS_DETECTION_EDGE_REFINE_MIN_SIDE_SCORE", 8.0),
         sample_gap: env_f32("EIDOS_DETECTION_EDGE_REFINE_SAMPLE_GAP", 2.0).max(1.0),
-        side_sample_divisor: env_f32("EIDOS_DETECTION_EDGE_REFINE_SAMPLE_DIVISOR", 5.0)
+        side_sample_divisor: env_f32("EIDOS_DETECTION_EDGE_REFINE_SAMPLE_DIVISOR", 10.0)
             .clamp(2.0, 32.0),
-        side_sample_min: env_usize("EIDOS_DETECTION_EDGE_REFINE_SAMPLE_MIN", 8).clamp(3, 64),
-        side_sample_max: env_usize("EIDOS_DETECTION_EDGE_REFINE_SAMPLE_MAX", 48).clamp(4, 48),
+        side_sample_min: env_usize("EIDOS_DETECTION_EDGE_REFINE_SAMPLE_MIN", 4).clamp(3, 64),
+        side_sample_max: env_usize("EIDOS_DETECTION_EDGE_REFINE_SAMPLE_MAX", 8).clamp(4, 48),
         closest_strong: env_flag("EIDOS_DETECTION_EDGE_REFINE_CLOSEST_STRONG"),
         outermost: env_flag("EIDOS_DETECTION_EDGE_REFINE_OUTERMOST"),
     }
@@ -451,6 +455,10 @@ pub(crate) fn fast_detection_dedup_enabled() -> bool {
 
 pub(crate) fn live_corner_postprocess_config()
 -> crate::final_geometry_refine::LiveCornerPostprocessConfig {
+    let frame_clipped_repair = frame_clipped_corner_repair_config();
+    let small_shift_repair_enabled = small_shift_repair_config().0;
+    let pathology_repair_enabled = pathology_corner_repair_config().enabled;
+    let large_edge_repair_enabled = large_edge_repair_config().0;
     crate::final_geometry_refine::LiveCornerPostprocessConfig {
         edge_refine: live_edge_refine_config(),
         grid_refine_enabled: env_flag("EIDOS_DETECTION_GRID_REFINE"),
@@ -460,6 +468,12 @@ pub(crate) fn live_corner_postprocess_config()
         post_scale_x100: env_usize("EIDOS_DETECTION_POST_SCALE_X100", 100),
         post_scale_min_frame_margin: env_usize("EIDOS_DETECTION_POST_SCALE_MIN_FRAME_MARGIN", 4)
             as i32,
+        frame_clipped_repair,
+        small_shift_repair_enabled,
+        pathology_repair_enabled,
+        large_edge_repair_enabled,
+        marker_order_enabled: crate::final_geometry_refine::marker_order_detection_corners_enabled(
+        ),
     }
 }
 
