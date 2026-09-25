@@ -467,6 +467,49 @@ pub(crate) fn adaptive_mean_radius3_threshold_luma_row(
     }
 }
 
+/// Thresholds interior columns `radius..dst.len()` against a sliding
+/// full-width window whose initial sum covers columns `0..=2 * radius`.
+///
+/// `upper == 0` encodes "never on" and fails the unsigned compare, so the
+/// rule is branch-free. Zipped slices remove per-pixel bounds checks, and the
+/// window never drops below the column it releases, so updates need no
+/// saturation.
+#[inline]
+fn threshold_interior_row<T: Copy + Into<u32>>(
+    src_data: &[u8],
+    src_stride: usize,
+    column_sums: &[T],
+    dst: &mut [u8],
+    radius: usize,
+    mut window_sum: u32,
+    half_count: u32,
+    upper_table: &[u32; 256],
+    polarity: ThresholdPolarity,
+) {
+    let interior = dst.len() - radius;
+    let full_width = 2 * radius + 1;
+    let invert = threshold_polarity_value(0, polarity);
+    let emit = |window_sum: u32, value: u8| {
+        let on = window_sum + half_count < upper_table[usize::from(value)];
+        0u8.wrapping_sub(u8::from(on)) ^ invert
+    };
+    let mut pixels = dst[radius..]
+        .iter_mut()
+        .zip(src_data[radius * src_stride..].iter().step_by(src_stride));
+    // `updates` is one shorter and leads the zip, so exhausting it does not
+    // consume the final pixel.
+    let updates = column_sums[full_width..full_width + interior - 1]
+        .iter()
+        .zip(&column_sums[..interior - 1]);
+    for ((&entering, &leaving), (out, &value)) in updates.zip(pixels.by_ref()) {
+        *out = emit(window_sum, value);
+        window_sum = window_sum + entering.into() - leaving.into();
+    }
+    if let Some((out, &value)) = pixels.next() {
+        *out = emit(window_sum, value);
+    }
+}
+
 pub(crate) fn adaptive_mean_threshold_luma_row(
     src_data: &[u8],
     src_stride: usize,
@@ -495,27 +538,22 @@ pub(crate) fn adaptive_mean_threshold_luma_row(
     }
     if width > radius.saturating_mul(2) {
         let full_width = radius.saturating_mul(2).saturating_add(1);
-        let mut window_sum = column_sums[..full_width].iter().copied().sum::<u32>();
+        let window_sum = column_sums[..full_width].iter().copied().sum::<u32>();
         let count = (full_width as u32).saturating_mul(vertical_count).max(1);
         let upper_table = rounded_threshold_upper_table(count, offset);
         let half_count = count / 2;
         let interior_end = width - radius;
-        for x in radius..interior_end {
-            dst_data[x] = threshold_polarity_value(
-                rounded_mean_threshold_value_with_table(
-                    src_data[x * src_stride],
-                    window_sum,
-                    half_count,
-                    &upper_table,
-                ),
-                polarity,
-            );
-            if x + 1 < interior_end {
-                window_sum = window_sum
-                    .saturating_sub(column_sums[x - radius])
-                    .saturating_add(column_sums[x + radius + 1]);
-            }
-        }
+        threshold_interior_row(
+            src_data,
+            src_stride,
+            column_sums,
+            &mut dst_data[..interior_end],
+            radius,
+            window_sum,
+            half_count,
+            &upper_table,
+            polarity,
+        );
     }
     let right_start = if width > radius.saturating_mul(2) {
         width - radius
@@ -563,7 +601,7 @@ pub(crate) fn adaptive_mean_threshold_luma_row_u16(
     }
     if width > radius.saturating_mul(2) {
         let full_width = radius.saturating_mul(2).saturating_add(1);
-        let mut window_sum = column_sums[..full_width]
+        let window_sum = column_sums[..full_width]
             .iter()
             .copied()
             .map(u32::from)
@@ -572,22 +610,17 @@ pub(crate) fn adaptive_mean_threshold_luma_row_u16(
         let upper_table = rounded_threshold_upper_table(count, offset);
         let half_count = count / 2;
         let interior_end = width - radius;
-        for x in radius..interior_end {
-            dst_data[x] = threshold_polarity_value(
-                rounded_mean_threshold_value_with_table(
-                    src_data[x * src_stride],
-                    window_sum,
-                    half_count,
-                    &upper_table,
-                ),
-                polarity,
-            );
-            if x + 1 < interior_end {
-                window_sum = window_sum
-                    .saturating_sub(u32::from(column_sums[x - radius]))
-                    .saturating_add(u32::from(column_sums[x + radius + 1]));
-            }
-        }
+        threshold_interior_row(
+            src_data,
+            src_stride,
+            column_sums,
+            &mut dst_data[..interior_end],
+            radius,
+            window_sum,
+            half_count,
+            &upper_table,
+            polarity,
+        );
     }
     let right_start = if width > radius.saturating_mul(2) {
         width - radius

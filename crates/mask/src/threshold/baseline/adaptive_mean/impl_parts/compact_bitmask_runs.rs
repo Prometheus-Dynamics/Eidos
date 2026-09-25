@@ -701,30 +701,17 @@ pub(crate) fn adaptive_mean_threshold_packed_rows(
                 polarity,
             );
         } else {
-            let mut window_sum = 0u32;
-            let mut left = 0usize;
-            let mut right = 0usize;
-            for x in 0..width {
-                let target_right = x.saturating_add(radius).min(width.saturating_sub(1));
-                while right <= target_right {
-                    window_sum = window_sum.saturating_add(column_sums[right]);
-                    right += 1;
-                }
-                let target_left = x.saturating_sub(radius);
-                while left < target_left {
-                    window_sum = window_sum.saturating_sub(column_sums[left]);
-                    left += 1;
-                }
-                let horizontal_count = right.saturating_sub(left) as u32;
-                let count = horizontal_count.saturating_mul(vertical_count).max(1);
-                let mean = ((window_sum + count / 2) / count) as i16;
-                let value = src_data[x] as i16;
-                dst_data[x] = if value >= mean.saturating_sub(config.offset) {
-                    threshold_polarity_value(255, polarity)
-                } else {
-                    threshold_polarity_value(0, polarity)
-                };
-            }
+            adaptive_mean_threshold_luma_row(
+                src_data,
+                1,
+                column_sums,
+                dst_data,
+                width,
+                radius,
+                vertical_count,
+                config.offset,
+                polarity,
+            );
         }
     });
     result

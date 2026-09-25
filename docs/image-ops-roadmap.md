@@ -282,8 +282,13 @@ Landed 2026-09-25 (125 variants / 1,454 cells):
   `threshold_adaptive_mean_radius8`): 20 luma cells against
   `adaptiveThreshold(MEAN_C, 17, 5)`. Like the block-7 variant it is
   algorithm-variant, because Eidos clips the window at the border where
-  OpenCV replicates. First timing is `0.57x`–`0.60x` on luma inputs and about
-  `0.32x` on packed inputs; that is the next target for this family.
+  OpenCV replicates. First timing was `0.57x`–`0.60x` on luma inputs and about
+  `0.32x` on packed inputs. The general-radius row kernels now share one
+  bounds-check-free, saturation-free interior loop. The packed path had kept
+  a per-pixel division loop and now uses the table kernel: 1.2x–2.2x faster
+  with unchanged output, `0.72x`–`0.78x` on luma inputs and `0.65x`–`0.74x`
+  on packed inputs. The remaining gap is the packed-3 luma conversion and
+  the column-sum passes.
 - `merge_masks_shifted` (public `merge_masks`): 2 exact cells against
   `bitwise_or`. `MergeMasks` looked every source row up inside its pixel
   loop (18.4 ms). It is now allocation-free, whole-row, and single-pass for the
