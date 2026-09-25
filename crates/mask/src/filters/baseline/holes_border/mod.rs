@@ -212,55 +212,23 @@ pub(crate) fn fill_mask_holes(mask: &mut MaskFrame, scratch: &mut Scratch) -> Ei
         return Ok(());
     }
 
-    let visited_bytes = flat_len(pixels);
-    let (visited, queue) =
-        scratch.named_bytes_and_u32_stack_buffer("hole-fill-visited", visited_bytes);
+    // One byte per pixel marks background reachable from the border, so the
+    // span fill can mark whole runs and the final pass is a byte select.
+    let (visited, queue) = scratch.named_bytes_and_u32_stack_buffer("hole-fill-visited", pixels);
     visited.fill(0);
-
-    for y in 0..height {
-        enqueue_background_run(rows, width, visited, queue, 0, y)?;
-        if width > 1 {
-            enqueue_background_run(rows, width, visited, queue, width - 1, y)?;
-        }
-    }
-    for x in 0..width {
-        enqueue_background_run(rows, width, visited, queue, x, 0)?;
-        if height > 1 {
-            enqueue_background_run(rows, width, visited, queue, x, height - 1)?;
-        }
-    }
-
-    if queue.is_empty() {
-        let mut rows_mut = mask.as_frame_mut().visible_rows_mut(0)?;
-        rows_mut.for_each_row_mut(|_, mut row| {
-            for value in row.data()[..width].iter_mut() {
-                if *value == 0 {
-                    *value = 255;
-                }
-            }
-        });
-        return Ok(());
-    }
-
-    while let (Some(end_x), Some(start_x), Some(y)) = (queue.pop(), queue.pop(), queue.pop()) {
-        let y = y as usize;
-        let start_x = start_x as usize;
-        let end_x = end_x as usize;
-        if y > 0 {
-            enqueue_background_runs_in_span(rows, width, visited, queue, y - 1, start_x, end_x)?;
-        }
-        if y + 1 < height {
-            enqueue_background_runs_in_span(rows, width, visited, queue, y + 1, start_x, end_x)?;
-        }
-    }
+    let last_x = width - 1;
+    let last_y = height - 1;
+    let border = (0..width)
+        .flat_map(|x| [(x, 0), (x, last_y)])
+        .chain((0..height).flat_map(|y| [(0, y), (last_x, y)]));
+    span_fill_marks(rows, width, height, visited, width, queue, border, false)?;
 
     let mut rows_mut = mask.as_frame_mut().visible_rows_mut(0)?;
     rows_mut.for_each_row_mut(|y, mut row| {
-        for x in 0..width {
-            let index = y * width + x;
-            if row.data()[x] == 0 && !flat_get(visited, index) {
-                row.data()[x] = 255;
-            }
+        let reached = &visited[y * width..(y + 1) * width];
+        for (value, &reached) in row.data()[..width].iter_mut().zip(reached) {
+            // Unreached background is a hole; everything else is kept.
+            *value |= !reached & 0u8.wrapping_sub((*value == 0) as u8);
         }
     });
     Ok(())
@@ -303,76 +271,6 @@ pub(crate) fn mask_has_border_background(
     Ok(false)
 }
 
-pub(crate) fn enqueue_background_runs_in_span(
-    rows: eidos_core::VisibleRows<'_>,
-    width: usize,
-    visited: &mut [u8],
-    queue: &mut Vec<u32>,
-    y: usize,
-    start_x: usize,
-    end_x: usize,
-) -> EidosResult<()> {
-    let row = rows.row(y).ok_or(EidosError::InvalidFrameDescriptor {
-        reason: "hole fill row is outside mask data",
-    })?;
-    let mut x = start_x;
-    while x <= end_x {
-        let index = y * width + x;
-        if !flat_get(visited, index) && row.data()[x] == 0 {
-            enqueue_background_run(rows, width, visited, queue, x, y)?;
-        }
-        x += 1;
-    }
-    Ok(())
-}
-
-pub(crate) fn enqueue_background_run(
-    rows: eidos_core::VisibleRows<'_>,
-    width: usize,
-    visited: &mut [u8],
-    queue: &mut Vec<u32>,
-    x: usize,
-    y: usize,
-) -> EidosResult<()> {
-    let index = y * width + x;
-    if flat_get(visited, index) {
-        return Ok(());
-    }
-    let row = rows.row(y).ok_or(EidosError::InvalidFrameDescriptor {
-        reason: "hole fill row is outside mask data",
-    })?;
-    if row.data()[x] != 0 {
-        return Ok(());
-    }
-
-    let mut start_x = x;
-    while start_x > 0 {
-        let next = start_x - 1;
-        let next_index = y * width + next;
-        if flat_get(visited, next_index) || row.data()[next] != 0 {
-            break;
-        }
-        start_x = next;
-    }
-
-    let mut end_x = x;
-    while end_x + 1 < width {
-        let next = end_x + 1;
-        let next_index = y * width + next;
-        if flat_get(visited, next_index) || row.data()[next] != 0 {
-            break;
-        }
-        end_x = next;
-    }
-
-    let row_offset = y * width;
-    flat_set_range(visited, row_offset + start_x, row_offset + end_x);
-    queue.push(y as u32);
-    queue.push(start_x as u32);
-    queue.push(end_x as u32);
-    Ok(())
-}
-
 pub(crate) fn clear_border_components(
     mask: &mut MaskFrame,
     scratch: &mut Scratch,
@@ -387,98 +285,27 @@ pub(crate) fn clear_border_components(
         width.saturating_mul(height),
         "border clear queue exceeds u32 pixel index capacity",
     )?;
-    let (_, queue) = scratch.named_bytes_and_u32_stack_buffer("border-clear-in-place", 0);
-    let mut planes = mask.as_frame_mut().planes_mut();
-    let plane = planes
-        .get_mut(0)
-        .ok_or(EidosError::InvalidFrameDescriptor {
-            reason: "border clear mask has no writable plane",
-        })?;
-    let stride = plane.stride();
-    let data = plane.data();
-
     if width == 0 || height == 0 {
         return Ok(());
     }
+    // Foreground reachable from the border is marked in a byte plane by the
+    // shared span fill, then cleared with one branch-free pass.
+    let pixels = width * height;
+    let (reached, queue) = scratch.named_bytes_and_u32_stack_buffer("border-clear-reached", pixels);
+    reached.fill(0);
+    let last_x = width - 1;
+    let last_y = height - 1;
+    let border = (0..width)
+        .flat_map(|x| [(x, 0), (x, last_y)])
+        .chain((0..height).flat_map(|y| [(0, y), (last_x, y)]));
+    span_fill_marks(rows, width, height, reached, width, queue, border, true)?;
 
-    for x in 0..width {
-        flood_clear_border_seed(data, width, height, stride, queue, x, 0);
-        if height > 1 {
-            flood_clear_border_seed(data, width, height, stride, queue, x, height - 1);
+    let mut rows_mut = mask.as_frame_mut().visible_rows_mut(0)?;
+    rows_mut.for_each_row_mut(|y, mut row| {
+        let reached = &reached[y * width..(y + 1) * width];
+        for (value, &reached) in row.data()[..width].iter_mut().zip(reached) {
+            *value &= !reached;
         }
-    }
-    for y in 1..height.saturating_sub(1) {
-        flood_clear_border_seed(data, width, height, stride, queue, 0, y);
-        if width > 1 {
-            flood_clear_border_seed(data, width, height, stride, queue, width - 1, y);
-        }
-    }
+    });
     Ok(())
-}
-
-fn flood_clear_border_seed(
-    data: &mut [u8],
-    width: usize,
-    height: usize,
-    stride: usize,
-    queue: &mut Vec<u32>,
-    x: usize,
-    y: usize,
-) {
-    if data[y * stride + x] == 0 {
-        return;
-    }
-    // Queue entries are `(start index, end x)` run pairs.
-    queue.clear();
-    queue.push((y * width + x) as u32);
-    queue.push(x as u32);
-    data[y * stride + x] = 0;
-
-    let mut head = 0usize;
-    while head < queue.len() {
-        if head >= 4096 && head.saturating_mul(2) >= queue.len() {
-            queue.drain(0..head);
-            head = 0;
-        }
-        let index = queue[head] as usize;
-        let mut right = queue[head + 1] as usize;
-        head += 2;
-        let mut left = index % width;
-        let y = index / width;
-
-        while left > 0 && mark_matching_mask_in_place(data, stride, left - 1, y, true, 0) {
-            left -= 1;
-        }
-        while right + 1 < width && mark_matching_mask_in_place(data, stride, right + 1, y, true, 0)
-        {
-            right += 1;
-        }
-
-        if y > 0 {
-            enqueue_mask_neighbor_runs_in_place(
-                data,
-                width,
-                stride,
-                queue,
-                y - 1,
-                left,
-                right,
-                true,
-                0,
-            );
-        }
-        if y + 1 < height {
-            enqueue_mask_neighbor_runs_in_place(
-                data,
-                width,
-                stride,
-                queue,
-                y + 1,
-                left,
-                right,
-                true,
-                0,
-            );
-        }
-    }
 }

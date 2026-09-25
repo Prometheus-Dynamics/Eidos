@@ -1,84 +1,189 @@
 pub(crate) use super::*;
 
-pub(crate) fn flood_mask_region_to_output(
+/// Scanline fill of the 4-connected region around `(seed_x, seed_y)` into a
+/// zeroed output mask.
+///
+/// Each run is marked in full when first discovered and queued once; its
+/// neighbor rows are then scanned, skipping the parent run's already-marked
+/// extent. Every pixel is marked exactly once and the fill stays linear in
+/// the region size. See [`span_fill_marks`].
+pub(crate) fn flood_mask_spans_to_output(
     rows: eidos_core::VisibleRows<'_>,
     width: usize,
     height: usize,
     dst_data: &mut [u8],
     dst_stride: usize,
     queue: &mut Vec<u32>,
+    seed: (usize, usize),
     target_on: bool,
 ) -> EidosResult<u32> {
+    span_fill_marks(
+        rows,
+        width,
+        height,
+        dst_data,
+        dst_stride,
+        queue,
+        [seed],
+        target_on,
+    )
+}
+
+/// Marks with 255, in a zeroed `marks` plane, every pixel 4-connected to any
+/// seed through source pixels whose nonzero state equals `target_on`.
+///
+/// Seeds that do not match, or are already marked, are ignored. Returns the
+/// number of marked pixels.
+pub(crate) fn span_fill_marks(
+    rows: eidos_core::VisibleRows<'_>,
+    width: usize,
+    height: usize,
+    dst_data: &mut [u8],
+    dst_stride: usize,
+    queue: &mut Vec<u32>,
+    seeds: impl IntoIterator<Item = (usize, usize)>,
+    target_on: bool,
+) -> EidosResult<u32> {
+    let source_row = |y: usize| {
+        rows.row(y)
+            .map(|row| row.data())
+            .ok_or(EidosError::InvalidFrameDescriptor {
+                reason: "flood fill row is outside mask data",
+            })
+    };
+    let matches = |src: &[u8], x: usize| (src[x] != 0) == target_on;
+
+    // Queue entries are `(y, x0, x1, parent_y, parent_x0, parent_x1)`. Every
+    // queued span is a complete run: it is marked to its full extent when
+    // discovered, so a run is queued once no matter how many parents touch it.
+    queue.clear();
     let mut filled = 0u32;
+    for (seed_x, seed_y) in seeds {
+        let src = &source_row(seed_y)?[..width];
+        let dst = &mut dst_data[seed_y * dst_stride..seed_y * dst_stride + width];
+        if dst[seed_x] == 0 && matches(src, seed_x) {
+            let (start, end) = mark_run_around(src, dst, seed_x, target_on);
+            filled = filled.saturating_add((end - start) as u32);
+            queue.extend([
+                seed_y as u32,
+                start as u32,
+                (end - 1) as u32,
+                u32::MAX,
+                0,
+                0,
+            ]);
+        }
+    }
     let mut head = 0usize;
     while head < queue.len() {
-        let index = queue[head] as usize;
-        head += 1;
-        let mut left = index % width;
-        let mut right = left;
-        let y = index / width;
+        let y = queue[head] as usize;
+        let (x0, x1) = (queue[head + 1] as usize, queue[head + 2] as usize);
+        let parent = queue[head + 3];
+        let (parent_x0, parent_x1) = (queue[head + 4] as usize, queue[head + 5] as usize);
+        head += 6;
 
+        for neighbor in [y.checked_sub(1), (y + 1 < height).then_some(y + 1)]
+            .into_iter()
+            .flatten()
         {
-            let src_row = rows.row(y).ok_or(EidosError::InvalidFrameDescriptor {
-                reason: "flood fill row is outside mask data",
-            })?;
-            let src_data = src_row.data();
-            let dst_row_start = y * dst_stride;
-            let dst_row = &mut dst_data[dst_row_start..dst_row_start + dst_stride];
-
-            while left > 0 {
-                let next = left - 1;
-                if output_marked_row(dst_row, next) {
-                    left = next;
-                } else if mark_matching_mask_output_row(src_data, dst_row, next, target_on) {
-                    filled = filled.saturating_add(1);
-                    left = next;
-                } else {
-                    break;
-                }
-            }
-
-            while right + 1 < width {
-                let next = right + 1;
-                if output_marked_row(dst_row, next) {
-                    right = next;
-                } else if mark_matching_mask_output_row(src_data, dst_row, next, target_on) {
-                    filled = filled.saturating_add(1);
-                    right = next;
-                } else {
-                    break;
+            let src = &source_row(neighbor)?[..width];
+            let dst = &mut dst_data[neighbor * dst_stride..neighbor * dst_stride + width];
+            // Half-open column ranges. The parent run is fully marked, so the
+            // parent row only needs the columns outside its extent.
+            let ranges = if neighbor as u32 == parent {
+                [
+                    (x0, (x1 + 1).min(parent_x0)),
+                    (x0.max(parent_x1 + 1), x1 + 1),
+                ]
+            } else {
+                [(x0, x1 + 1), (0, 0)]
+            };
+            for (start, end) in ranges {
+                let mut x = start;
+                while x < end {
+                    if dst[x] != 0 || !matches(src, x) {
+                        x += 1;
+                        continue;
+                    }
+                    let (run_start, run_end) = mark_run_around(src, dst, x, target_on);
+                    filled = filled.saturating_add((run_end - run_start) as u32);
+                    queue.extend([
+                        neighbor as u32,
+                        run_start as u32,
+                        (run_end - 1) as u32,
+                        y as u32,
+                        x0 as u32,
+                        x1 as u32,
+                    ]);
+                    x = run_end;
                 }
             }
         }
 
-        if y > 0 {
-            filled = filled.saturating_add(enqueue_mask_neighbor_runs(
-                rows,
-                width,
-                dst_data,
-                dst_stride,
-                queue,
-                y - 1,
-                left,
-                right,
-                target_on,
-            )?);
-        }
-        if y + 1 < height {
-            filled = filled.saturating_add(enqueue_mask_neighbor_runs(
-                rows,
-                width,
-                dst_data,
-                dst_stride,
-                queue,
-                y + 1,
-                left,
-                right,
-                target_on,
-            )?);
+        if head >= 6 << 14 && head.saturating_mul(2) >= queue.len() {
+            queue.drain(..head);
+            head = 0;
         }
     }
     Ok(filled)
+}
+
+/// Byte-wise high bit set when the byte is nonzero.
+#[inline(always)]
+fn high_if_nonzero(word: u64) -> u64 {
+    const LOW7: u64 = 0x7f7f_7f7f_7f7f_7f7f;
+    ((word & LOW7).wrapping_add(LOW7) | word) & 0x8080_8080_8080_8080
+}
+
+/// High bit set for each byte that is unmarked in `dst` and matches in `src`.
+#[inline(always)]
+fn fillable_high_bits(src: &[u8], dst: &[u8], x: usize, target_on: bool) -> u64 {
+    const HIGH: u64 = 0x8080_8080_8080_8080;
+    let src_on = high_if_nonzero(u64::from_ne_bytes(src[x..x + 8].try_into().expect("eight")));
+    let matching = if target_on { src_on } else { !src_on & HIGH };
+    let dst_on = high_if_nonzero(u64::from_ne_bytes(dst[x..x + 8].try_into().expect("eight")));
+    matching & !dst_on & HIGH
+}
+
+/// Marks the whole unmarked matching run containing the fillable pixel `x`
+/// and returns its half-open extent.
+#[inline]
+fn mark_run_around(src: &[u8], dst: &mut [u8], x: usize, target_on: bool) -> (usize, usize) {
+    let mut start = x;
+    while start > 0 && dst[start - 1] == 0 && (src[start - 1] != 0) == target_on {
+        start -= 1;
+        dst[start] = 255;
+    }
+    let end = mark_matching_forward(src, dst, x, src.len(), target_on);
+    (start, end)
+}
+
+/// Marks unmarked pixels matching `target_on` from `x` up to `end`, stopping
+/// at the first pixel that is marked or does not match; returns that column.
+///
+/// Whole eight-byte words are tested and filled at once, so long runs cost one
+/// word operation per eight pixels instead of a branchy byte loop.
+#[inline]
+fn mark_matching_forward(
+    src: &[u8],
+    dst: &mut [u8],
+    mut x: usize,
+    end: usize,
+    target_on: bool,
+) -> usize {
+    const HIGH: u64 = 0x8080_8080_8080_8080;
+    while x + 8 <= end {
+        if fillable_high_bits(src, dst, x, target_on) != HIGH {
+            break;
+        }
+        dst[x..x + 8].fill(255);
+        x += 8;
+    }
+    while x < end && dst[x] == 0 && (src[x] != 0) == target_on {
+        dst[x] = 255;
+        x += 1;
+    }
+    x
 }
 
 pub(crate) fn flood_luma_region_to_output(

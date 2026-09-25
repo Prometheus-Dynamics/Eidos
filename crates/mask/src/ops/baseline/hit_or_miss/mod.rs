@@ -63,7 +63,7 @@ pub(crate) fn hit_or_miss_3x3_rows(
             .map_err(|_| EidosError::InvalidFrameDescriptor {
                 reason: "invalid hit-or-miss 3x3 kernel",
             })?;
-    let masks = hit_or_miss_3x3_masks(values);
+    let rules = hit_or_miss_3x3_byte_rules(values);
     let mut result = Ok(());
     dst_rows.for_each_row_mut(|y, mut dst_row| {
         if result.is_err() {
@@ -112,49 +112,53 @@ pub(crate) fn hit_or_miss_3x3_rows(
                 }
             }
         }
-        for (x, dst) in dst.iter_mut().enumerate().take(width - 1).skip(1) {
-            *dst = if hit_or_miss_3x3_mask_matches(prev, curr, next, x, masks) {
-                255
-            } else {
-                0
-            };
-        }
+        hit_or_miss_3x3_interior_row(
+            [&prev[..width], &curr[..width], &next[..width]],
+            &mut dst[1..width - 1],
+            rules,
+        );
     });
     result
 }
 
-#[inline]
-pub(crate) fn hit_or_miss_3x3_masks(values: [HitOrMissValue; 9]) -> (u16, u16) {
-    let mut foreground = 0u16;
-    let mut background = 0u16;
-    for (bit, value) in values.into_iter().enumerate() {
-        match value {
-            HitOrMissValue::Foreground => foreground |= 1 << bit,
-            HitOrMissValue::Background => background |= 1 << bit,
-            HitOrMissValue::Any => {}
-        }
-    }
-    (foreground, background)
+/// Per-cell `(must_be_on, must_be_off)` byte masks, row-major.
+type HitOrMiss3x3ByteRules = [(u8, u8); 9];
+
+fn hit_or_miss_3x3_byte_rules(values: [HitOrMissValue; 9]) -> HitOrMiss3x3ByteRules {
+    values.map(|value| match value {
+        HitOrMissValue::Foreground => (0xFF, 0),
+        HitOrMissValue::Background => (0, 0xFF),
+        HitOrMissValue::Any => (0, 0),
+    })
 }
 
-#[inline]
-pub(crate) fn hit_or_miss_3x3_mask_matches(
-    prev: &[u8],
-    curr: &[u8],
-    next: &[u8],
-    x: usize,
-    (foreground, background): (u16, u16),
-) -> bool {
-    let samples = ((prev[x - 1] != 0) as u16)
-        | (((prev[x] != 0) as u16) << 1)
-        | (((prev[x + 1] != 0) as u16) << 2)
-        | (((curr[x - 1] != 0) as u16) << 3)
-        | (((curr[x] != 0) as u16) << 4)
-        | (((curr[x + 1] != 0) as u16) << 5)
-        | (((next[x - 1] != 0) as u16) << 6)
-        | (((next[x] != 0) as u16) << 7)
-        | (((next[x + 1] != 0) as u16) << 8);
-    (samples & foreground) == foreground && (samples & background) == 0
+/// Writes outputs for columns `1..width - 1` of an interior row.
+///
+/// Each sample becomes a 0x00/0xFF byte; a cell rejects the pixel when it must
+/// be on and is off, or must be off and is on. The loop is branch-free over
+/// nine overlapping equal-length slices so the compiler can vectorize it.
+#[inline(never)]
+fn hit_or_miss_3x3_interior_row(rows: [&[u8]; 3], dst: &mut [u8], rules: HitOrMiss3x3ByteRules) {
+    let n = dst.len();
+    let taps: [&[u8]; 9] = [
+        &rows[0][..n],
+        &rows[0][1..n + 1],
+        &rows[0][2..n + 2],
+        &rows[1][..n],
+        &rows[1][1..n + 1],
+        &rows[1][2..n + 2],
+        &rows[2][..n],
+        &rows[2][1..n + 1],
+        &rows[2][2..n + 2],
+    ];
+    for (x, out) in dst.iter_mut().enumerate() {
+        let mut keep = 0xFFu8;
+        for (tap, (on, off)) in taps.iter().zip(rules) {
+            let sample = 0u8.wrapping_sub((tap[x] != 0) as u8);
+            keep &= !((on & !sample) | (off & sample));
+        }
+        *out = keep;
+    }
 }
 
 pub(crate) fn hit_or_miss_offsets(kernel: &HitOrMissKernel) -> Vec<HitOrMissOffset> {

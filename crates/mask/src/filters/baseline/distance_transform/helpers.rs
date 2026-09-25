@@ -103,11 +103,6 @@ pub(crate) fn capped_distance_increment(distance: u32) -> u32 {
     if distance < 255 { distance + 1 } else { 255 }
 }
 
-#[inline]
-pub(crate) fn capped_distance_increment_u8(distance: u8) -> u8 {
-    distance.saturating_add(1)
-}
-
 pub(crate) fn fill_constant_distance_output_if_trivial(
     rows: eidos_core::VisibleRows<'_>,
     dst: &mut MaskFrame,

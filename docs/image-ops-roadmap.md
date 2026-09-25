@@ -238,11 +238,35 @@ are now queued as `(start index, end x)` pairs. The existing
 randomized tests compare `BorderClear`, `HoleFill`, and in-place
 `SeededFloodFill` against 4-connected oracles and fail without the fix.
 
-First timing (7 samples, CPU 10; OpenCV/Eidos): L2 distance `1.12x`–`1.26x`,
-copy `0.86x`–`1.80x`, clear-border `0.86x`, L1/cityblock/chessboard
-distance `0.55x`–`0.64x`, fill-holes `0.35x`, flood fill `0.28x`, and
-hit-or-miss `0.09x`. These are algorithmic scalar gaps, not SIMD-width limits,
-and are the next queue for the topology family.
+Follow-up scalar work on the same cells (7 samples, CPU 10, against a one-off
+OpenCV 5 run of these 18 cells; the desktop was under interactive load, so
+figures are indicative). Every output stayed checksum-identical to OpenCV:
+
+| Variant | First Eidos | Now | OpenCV/Eidos now |
+| --- | ---: | ---: | ---: |
+| hit_or_miss_vertical_line3x3 | 23.4 ms | 1.47 ms | `1.44x`–`1.48x` |
+| flood_fill_seeded_center | 6.0 ms | 1.26 ms | `1.39x` |
+| fill_holes | 17.0 ms | 5.8 ms | `1.02x` |
+| distance_transform_chessboard | 22.6 ms | 10.0 ms | `1.25x`–`1.39x` |
+| distance_transform_l1 / cityblock | 15.5 ms | 9.7 ms | `0.89x`–`1.01x` |
+| distance_transform_l2 | 59.8 ms | 53.3 ms | `1.27x`–`1.41x` |
+| clear_border | (incorrect) | 3.5 ms | `0.93x`–`0.97x` |
+| mask_copy | 0.14 ms | 0.12 ms | `0.95x`–`2.03x` |
+
+The family is 12/18 wins at a `1.175x` geomean. The changes:
+
+- Hit-or-miss evaluates the 3x3 interior as a branch-free byte kernel:
+  per-cell must-be-on and must-be-off masks over nine overlapping slices.
+- Mask-output flood fill, `fill_holes`, and `clear_border` share one linear
+  span fill (`span_fill_marks`). It marks each run in full when discovered and
+  queues it once with its parent extent, skips the parent's filled extent,
+  and marks long runs eight bytes at a time. Hole fill and clear-border mark
+  a byte plane and finish with one branch-free select pass. The old bitset
+  path is removed.
+- L1 and chessboard passes split into a vectorizable vertical step and a
+  horizontal scan written as `x + prefix_min(row[k] - k)`. A block
+  prefix-min, a branch-free `min`, and a two-chain scan were each measured and
+  rejected as neutral or slower.
 
 The original proposal was eight color identities:
 `threshold_color`, `in_place_channel_swap`, `alpha_premultiply`,

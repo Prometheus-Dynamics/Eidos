@@ -902,3 +902,155 @@ fn in_place_seeded_flood_fill_matches_four_connected_oracle_on_random_masks() {
         }
     }
 }
+
+#[test]
+fn hit_or_miss_3x3_matches_brute_force_with_background_outside_on_random_masks() {
+    use HitOrMissValue::{Any, Background, Foreground};
+
+    let kernels = [
+        [
+            Any, Foreground, Any, Background, Foreground, Background, Any, Foreground, Any,
+        ],
+        [Foreground; 9],
+        [
+            Background, Background, Background, Any, Foreground, Any, Any, Any, Any,
+        ],
+        [Any; 9],
+    ];
+    for (width, height, source) in topology_cases() {
+        for values in kernels {
+            let mut expected = vec![0u8; width * height];
+            for y in 0..height {
+                for x in 0..width {
+                    let hit = values.iter().enumerate().all(|(cell, value)| {
+                        let sx = x as isize + (cell % 3) as isize - 1;
+                        let sy = y as isize + (cell / 3) as isize - 1;
+                        let on = sx >= 0
+                            && sy >= 0
+                            && (sx as usize) < width
+                            && (sy as usize) < height
+                            && source[sy as usize * width + sx as usize] != 0;
+                        match value {
+                            Foreground => on,
+                            Background => !on,
+                            Any => true,
+                        }
+                    });
+                    expected[y * width + x] = if hit { 255 } else { 0 };
+                }
+            }
+            let src = mask_frame(width as u32, height as u32, 3, &source);
+            let mut dst = mask_frame(width as u32, height as u32, 5, &vec![0x5A; width * height]);
+            HitOrMiss::new(HitOrMissKernel::new(3, 3, 1, 1, values.to_vec()))
+                .apply(HitOrMissArgs {
+                    src: &src,
+                    dst: &mut dst,
+                })
+                .expect("hit or miss");
+            assert_eq!(
+                visible_mask_bytes(&dst, width, height),
+                expected,
+                "hit-or-miss {width}x{height} kernel {values:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn mask_output_seeded_flood_fill_matches_four_connected_oracle_on_random_masks() {
+    for (width, height, source) in topology_cases() {
+        let src = mask_frame(width as u32, height as u32, 3, &source);
+        for (seed_x, seed_y) in [(0, 0), (width / 2, height / 2), (width - 1, height / 3)] {
+            let target_on = source[seed_y * width + seed_x] != 0;
+            let mut expected = vec![0u8; width * height];
+            let mut visited = vec![false; width * height];
+            for (x, y) in four_connected_region(
+                &source,
+                width,
+                height,
+                seed_x,
+                seed_y,
+                target_on,
+                &mut visited,
+            ) {
+                expected[y * width + x] = 255;
+            }
+            let mut dst = mask_frame(width as u32, height as u32, 5, &vec![0x33; width * height]);
+            let filled = SeededFloodFill::new(SeededFloodFillConfig { fill: 255 })
+                .apply_output(
+                    FloodFillOutputMode::Mask,
+                    FloodFillOutputArgs {
+                        src: &src,
+                        dst: &mut dst,
+                        seed_x: seed_x as u32,
+                        seed_y: seed_y as u32,
+                    },
+                )
+                .expect("mask-output flood fill");
+            assert_eq!(
+                visible_mask_bytes(&dst, width, height),
+                expected,
+                "mask-output flood fill {width}x{height} seed ({seed_x}, {seed_y})"
+            );
+            assert_eq!(
+                filled as usize,
+                expected.iter().filter(|&&value| value != 0).count(),
+                "filled count {width}x{height}"
+            );
+        }
+    }
+}
+
+#[test]
+fn l1_and_chessboard_distances_match_brute_force_on_random_masks() {
+    for (width, height, source) in topology_cases() {
+        let background = (0..width * height)
+            .filter(|&index| source[index] == 0)
+            .map(|index| (index % width, index / width))
+            .collect::<Vec<_>>();
+        for metric in [DistanceMetric::L1, DistanceMetric::Chessboard] {
+            let expected = (0..width * height)
+                .map(|index| {
+                    let (x, y) = (index % width, index / width);
+                    background
+                        .iter()
+                        .map(|&(bx, by)| {
+                            let (dx, dy) = (x.abs_diff(bx), y.abs_diff(by));
+                            match metric {
+                                DistanceMetric::L1 => dx + dy,
+                                _ => dx.max(dy),
+                            }
+                        })
+                        .min()
+                        .unwrap_or(255)
+                        .min(255) as u8
+                })
+                .collect::<Vec<_>>();
+            let src = mask_frame(width as u32, height as u32, 3, &source);
+            // A tight destination takes the in-place u8 passes; a padded one
+            // takes the scratch-buffer path.
+            for dst_padding in [0, 5] {
+                let mut dst = mask_frame(
+                    width as u32,
+                    height as u32,
+                    dst_padding,
+                    &vec![0x77; width * height],
+                );
+                DistanceTransform::new()
+                    .apply_metric(
+                        metric,
+                        DistanceTransformArgs {
+                            src: &src,
+                            dst: &mut dst,
+                        },
+                    )
+                    .expect("distance transform");
+                assert_eq!(
+                    visible_mask_bytes(&dst, width, height),
+                    expected,
+                    "{metric:?} {width}x{height} dst padding {dst_padding}"
+                );
+            }
+        }
+    }
+}

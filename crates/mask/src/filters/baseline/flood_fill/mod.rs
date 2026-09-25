@@ -296,15 +296,16 @@ pub(crate) fn seeded_flood_fill_output_mask(
         })?;
     let dst_stride = plane.stride();
     let dst_data = plane.data();
-    let mut filled = 0u32;
-    if enqueue_matching_mask_output(
-        rows, width, dst_data, dst_stride, queue, seed_x, seed_y, target_on,
-    )? {
-        filled = 1;
-    }
-    filled = filled.saturating_add(flood_mask_region_to_output(
-        rows, width, height, dst_data, dst_stride, queue, target_on,
-    )?);
+    let filled = flood_mask_spans_to_output(
+        rows,
+        width,
+        height,
+        dst_data,
+        dst_stride,
+        queue,
+        (seed_x, seed_y),
+        target_on,
+    )?;
     Ok(FloodFillRunStats {
         filled_pixels: filled,
         queue_high_water: queue.len(),

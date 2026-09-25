@@ -260,23 +260,26 @@ pub(crate) fn chessboard_backward_pass(distances: &mut [u32], width: usize, heig
     }
 }
 
+// Each raster pass is split into a vertical step, which only reads the
+// already-final neighbor row and so vectorizes, and a horizontal scan. The
+// scan `row[x] = min(row[x], row[x - 1] + 1)` equals
+// `x + min_{k <= x}(row[k] - k)`, so its loop-carried chain is a single `min`.
+// Saturation never applies in the scan because every input is at most 255;
+// the vertical step saturates exactly like the original combined pass.
+
 pub(crate) fn l1_forward_pass_u8(distances: &mut [u8], width: usize, height: usize) {
     if width == 0 || height == 0 {
         return;
     }
-    for x in 1..width {
-        distances[x] = distances[x].min(capped_distance_increment_u8(distances[x - 1]));
-    }
+    scan_left_to_right_u8(&mut distances[..width]);
     for y in 1..height {
-        let row_start = y * width;
-        let (before, row_and_after) = distances.split_at_mut(row_start);
-        let prev = &before[row_start - width..row_start];
+        let (before, row_and_after) = distances.split_at_mut(y * width);
+        let prev = &before[(y - 1) * width..];
         let row = &mut row_and_after[..width];
-        row[0] = row[0].min(capped_distance_increment_u8(prev[0]));
-        for x in 1..width {
-            let neighbor = row[x - 1].min(prev[x]);
-            row[x] = row[x].min(capped_distance_increment_u8(neighbor));
+        for (value, &above) in row.iter_mut().zip(prev) {
+            *value = (*value).min(above.saturating_add(1));
         }
+        scan_left_to_right_u8(row);
     }
 }
 
@@ -285,25 +288,14 @@ pub(crate) fn l1_backward_pass_u8(distances: &mut [u8], width: usize, height: us
         return;
     }
     let bottom = (height - 1) * width;
-    for x in (0..width.saturating_sub(1)).rev() {
-        let index = bottom + x;
-        distances[index] = distances[index].min(capped_distance_increment_u8(distances[index + 1]));
-    }
-    for y in (0..height.saturating_sub(1)).rev() {
-        let row_start = y * width;
-        let (_, row_and_after) = distances.split_at_mut(row_start);
-        let (row, after) = row_and_after.split_at_mut(width);
+    scan_right_to_left_u8(&mut distances[bottom..bottom + width]);
+    for y in (0..height - 1).rev() {
+        let (row, after) = distances[y * width..].split_at_mut(width);
         let next = &after[..width];
-        if width > 1 {
-            let x = width - 1;
-            row[x] = row[x].min(capped_distance_increment_u8(next[x]));
-            for x in (0..width - 1).rev() {
-                let neighbor = row[x + 1].min(next[x]);
-                row[x] = row[x].min(capped_distance_increment_u8(neighbor));
-            }
-        } else {
-            row[0] = row[0].min(capped_distance_increment_u8(next[0]));
+        for (value, &below) in row.iter_mut().zip(next) {
+            *value = (*value).min(below.saturating_add(1));
         }
+        scan_right_to_left_u8(row);
     }
 }
 
@@ -311,25 +303,13 @@ pub(crate) fn chessboard_forward_pass_u8(distances: &mut [u8], width: usize, hei
     if width == 0 || height == 0 {
         return;
     }
-    for x in 1..width {
-        distances[x] = distances[x].min(capped_distance_increment_u8(distances[x - 1]));
-    }
+    scan_left_to_right_u8(&mut distances[..width]);
     for y in 1..height {
-        let row_start = y * width;
-        let (before, row_and_after) = distances.split_at_mut(row_start);
-        let prev = &before[row_start - width..row_start];
+        let (before, row_and_after) = distances.split_at_mut(y * width);
+        let prev = &before[(y - 1) * width..y * width];
         let row = &mut row_and_after[..width];
-        let neighbor = prev[0].min(prev[1.min(width - 1)]);
-        row[0] = row[0].min(capped_distance_increment_u8(neighbor));
-        for x in 1..width.saturating_sub(1) {
-            let neighbor = row[x - 1].min(prev[x - 1]).min(prev[x]).min(prev[x + 1]);
-            row[x] = row[x].min(capped_distance_increment_u8(neighbor));
-        }
-        if width > 1 {
-            let x = width - 1;
-            let neighbor = row[x - 1].min(prev[x - 1]).min(prev[x]);
-            row[x] = row[x].min(capped_distance_increment_u8(neighbor));
-        }
+        min_with_three_neighbor_row_u8(row, prev);
+        scan_left_to_right_u8(row);
     }
 }
 
@@ -338,28 +318,71 @@ pub(crate) fn chessboard_backward_pass_u8(distances: &mut [u8], width: usize, he
         return;
     }
     let bottom = (height - 1) * width;
-    for x in (0..width.saturating_sub(1)).rev() {
-        let index = bottom + x;
-        distances[index] = distances[index].min(capped_distance_increment_u8(distances[index + 1]));
+    scan_right_to_left_u8(&mut distances[bottom..bottom + width]);
+    for y in (0..height - 1).rev() {
+        let (row, after) = distances[y * width..].split_at_mut(width);
+        min_with_three_neighbor_row_u8(row, &after[..width]);
+        scan_right_to_left_u8(row);
     }
-    for y in (0..height.saturating_sub(1)).rev() {
-        let row_start = y * width;
-        let (_, row_and_after) = distances.split_at_mut(row_start);
-        let (row, after) = row_and_after.split_at_mut(width);
-        let next = &after[..width];
-        if width > 1 {
-            let x = width - 1;
-            let neighbor = next[x].min(next[x - 1]);
-            row[x] = row[x].min(capped_distance_increment_u8(neighbor));
-        }
-        for x in (1..width.saturating_sub(1)).rev() {
-            let neighbor = row[x + 1].min(next[x - 1]).min(next[x]).min(next[x + 1]);
-            row[x] = row[x].min(capped_distance_increment_u8(neighbor));
-        }
-        let neighbor = row[1.min(width - 1)]
-            .min(next[0])
-            .min(next[1.min(width - 1)]);
-        row[0] = row[0].min(capped_distance_increment_u8(neighbor));
+}
+
+/// `row[x] = min(row[x], min(other[x - 1..=x + 1]) + 1)`, clamped at the edges.
+#[inline]
+fn min_with_three_neighbor_row_u8(row: &mut [u8], other: &[u8]) {
+    let width = row.len();
+    if width == 1 {
+        row[0] = row[0].min(other[0].saturating_add(1));
+        return;
+    }
+    row[0] = row[0].min(other[0].min(other[1]).saturating_add(1));
+    let interior = width - 2;
+    for (((value, &left), &center), &right) in row[1..width - 1]
+        .iter_mut()
+        .zip(&other[..interior])
+        .zip(&other[1..interior + 1])
+        .zip(&other[2..])
+    {
+        *value = (*value).min(left.min(center).min(right).saturating_add(1));
+    }
+    let last = width - 1;
+    row[last] = row[last].min(other[last - 1].min(other[last]).saturating_add(1));
+}
+
+/// Left-to-right `row[x] = min(row[x], row[x - 1] + 1)`.
+///
+/// The running minimum of `row[k] - k` keeps the loop-carried chain to one
+/// compare-and-select; a plain `i32` offset (rather than `enumerate` indices)
+/// keeps the loop body to a handful of 32-bit instructions.
+#[inline]
+fn scan_left_to_right_u8(row: &mut [u8]) {
+    assert!(
+        row.len() <= i32::MAX as usize / 2,
+        "distance rows fit i32 offsets"
+    );
+    let mut best = i32::MAX / 2;
+    let mut offset = 0i32;
+    for value in row.iter_mut() {
+        let candidate = i32::from(*value) + offset;
+        best = if candidate < best { candidate } else { best };
+        *value = (best - offset) as u8;
+        offset -= 1;
+    }
+}
+
+/// Right-to-left `row[x] = min(row[x], row[x + 1] + 1)`.
+#[inline]
+fn scan_right_to_left_u8(row: &mut [u8]) {
+    assert!(
+        row.len() <= i32::MAX as usize / 2,
+        "distance rows fit i32 offsets"
+    );
+    let mut best = i32::MAX / 2;
+    let mut offset = row.len() as i32;
+    for value in row.iter_mut().rev() {
+        offset -= 1;
+        let candidate = i32::from(*value) + offset;
+        best = if candidate < best { candidate } else { best };
+        *value = (best - offset) as u8;
     }
 }
 
