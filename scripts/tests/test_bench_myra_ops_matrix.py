@@ -73,11 +73,11 @@ class DesktopMatrixCliTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             matrix.parse_profiles("scalar,scalar", False)
 
-    def test_matrix_cardinality_is_the_checked_in_125_by_1454_contract(self) -> None:
-        self.assertEqual(125, matrix.EXPECTED_FULL_NAMED_OPERATION_VARIANTS)
-        self.assertEqual(1_454, matrix.EXPECTED_FULL_CELLS)
+    def test_matrix_cardinality_is_the_checked_in_127_by_1458_contract(self) -> None:
+        self.assertEqual(127, matrix.EXPECTED_FULL_NAMED_OPERATION_VARIANTS)
+        self.assertEqual(1_458, matrix.EXPECTED_FULL_CELLS)
         self.assertEqual(
-            1_454,
+            1_458,
             sum(matrix.EXPECTED_FULL_CATEGORY_CELLS.values()),
         )
 

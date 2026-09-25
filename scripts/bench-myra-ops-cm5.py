@@ -36,8 +36,8 @@ TARGET_CPU = "cortex-a76"
 RUSTFLAGS = f"-C target-cpu={TARGET_CPU}"
 DEFAULT_HOST = "root@172.31.250.1"
 DEFAULT_REMOTE_ROOT = "/tmp/eidos-myra-ops-cm5"
-FULL_MATRIX_NAMED_OPERATION_VARIANTS = 125
-FULL_MATRIX_CELL_COUNT = 1_454
+FULL_MATRIX_NAMED_OPERATION_VARIANTS = 127
+FULL_MATRIX_CELL_COUNT = 1_458
 IN_PLACE_RESET_BANK_CAPACITY = 4
 RAW_FIELDS = (
     "implementation",
@@ -271,6 +271,8 @@ EXPECTED_OPERATIONS = (
     *MASK_TOPOLOGY_OPERATIONS,
     "merge_masks_shifted",
     "apply_mask_luma128",
+    "mask_downscale_half_floor",
+    "remove_small_noise_area16",
 )
 LUMA_FORMATS = (
     "R8",
@@ -456,6 +458,8 @@ def full_expected_cells() -> frozenset[CellKey]:
             cells.add(("mask_topology", operation, format_name, format_name))
     for format_name in LUMA_OUTPUT_FORMATS:
         cells.add(("mask_merge", "merge_masks_shifted", format_name, format_name))
+        for operation in ("mask_downscale_half_floor", "remove_small_noise_area16"):
+            cells.add(("mask_cleanup", operation, format_name, format_name))
     for format_name in PACKED_FORMATS:
         cells.add(("color_apply_mask", "apply_mask_luma128", format_name, format_name))
     if len(EXPECTED_OPERATIONS) != FULL_MATRIX_NAMED_OPERATION_VARIANTS:
@@ -525,7 +529,7 @@ def parse_args(repo_root: Path) -> argparse.Namespace:
     timestamp = dt.datetime.now(dt.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     parser = argparse.ArgumentParser(
         description=(
-            "Cross-build eight exact AArch64 profiles of the 125-variant/1454-cell "
+            "Cross-build eight exact AArch64 profiles of the 127-variant/1458-cell "
             "Myra operation matrix, publish them atomically to a CM5, run the "
             "calibrated suite, and archive all evidence."
         )
@@ -943,8 +947,8 @@ def remote_runner_source() -> str:
           echo "rayon_threads=$rayon_threads"
           echo "operations=${operations:-all}"
           echo "route_sidecar=$route_sidecar"
-          echo "full_matrix_named_operation_variants=125"
-          echo "full_matrix_cell_count=1454"
+          echo "full_matrix_named_operation_variants=127"
+          echo "full_matrix_cell_count=1458"
           echo "profile_order=scalar,rayon,simd,simd+rayon,neon,neon+rayon,simd+neon,simd+neon+rayon"
         } > "$run_dir/run_parameters.txt"
 
@@ -2153,7 +2157,7 @@ def validate_operations(raw: str) -> None:
     unknown = sorted(set(operations) - set(EXPECTED_OPERATIONS))
     if unknown:
         raise ValueError(
-            f"--operations contains IDs outside the 125-variant matrix: {unknown}"
+            f"--operations contains IDs outside the 127-variant matrix: {unknown}"
         )
 
 

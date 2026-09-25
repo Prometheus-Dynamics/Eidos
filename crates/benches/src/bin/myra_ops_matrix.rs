@@ -56,6 +56,9 @@ use eidos_mask::{
     OtsuThresholdArgs, ThresholdArgs, ThresholdConfig, ThresholdLuma, TriangleThreshold,
 };
 use eidos_mask::{
+    AreaCleanupConfig, MaskDownscale, MaskDownscaleArgs, MaskDownscaleConfig, RemoveSmallNoise,
+};
+use eidos_mask::{
     BorderClear, DistanceMetric, DistanceTransform, DistanceTransformArgs, FloodFillOutputArgs,
     FloodFillOutputMode, HitOrMiss, HitOrMissArgs, HitOrMissKernel, HitOrMissValue, HoleFill,
     MaskCopy, MaskCopyArgs, MaskInPlaceArgs, SeededFloodFill, SeededFloodFillConfig,
@@ -294,6 +297,8 @@ const IN_PLACE_CHANNEL_SWAP_OPERATION: &str = "in_place_channel_swap";
 const COLOR_MASK_LUMA_OPERATION: &str = "threshold_color_luma64_192";
 const MERGE_MASKS_OPERATION: &str = "merge_masks_shifted";
 const APPLY_MASK_OPERATION: &str = "apply_mask_luma128";
+const MASK_DOWNSCALE_OPERATION: &str = "mask_downscale_half_floor";
+const REMOVE_SMALL_NOISE_OPERATION: &str = "remove_small_noise_area16";
 /// Binary-mask topology variants over the thresholded Myra mask. Every cell is
 /// same-format R8 or GREY; the last two run in place from a reset bank.
 const MASK_TOPOLOGY_OPERATIONS: &[&str] = &[
@@ -782,6 +787,9 @@ fn main() -> BenchResult<()> {
     }
     if wants_category(&args, "color_apply_mask") {
         run_apply_mask_matrix(&args, &rgb, &luma, &mut rows)?;
+    }
+    if wants_category(&args, "mask_cleanup") {
+        run_mask_cleanup_matrix(&args, &luma, &mut rows)?;
     }
     validate_emitted_matrix(&args, &rows, &expected_cells)?;
     let route_sidecar_csv = route_sidecar
@@ -2772,6 +2780,84 @@ fn run_color_mask_matrix(
     Ok(())
 }
 
+fn run_mask_cleanup_matrix(
+    args: &Args,
+    luma: &GrayImage,
+    rows: &mut Vec<SampleRow>,
+) -> BenchResult<()> {
+    let (width, height) = luma.dimensions();
+    for &format in LUMA_OUTPUT_FORMATS {
+        if !wants_format(args, format.name) {
+            continue;
+        }
+        let src = binary_mask_from_luma(format, luma)?;
+        if wants_operation(args, MASK_DOWNSCALE_OPERATION) {
+            let (out_width, out_height) = (width / 2, height / 2);
+            let mut dst = allocate_mask(out_width, out_height, format.fourcc)?;
+            let mut op = MaskDownscale::new(MaskDownscaleConfig { factor: 2 });
+            let metadata = CellMetadata::exact(
+                "mask_cleanup",
+                MASK_DOWNSCALE_OPERATION,
+                format.name,
+                format.name,
+            );
+            measure_cell(
+                args,
+                metadata,
+                Dimensions::output(width, height, out_width, out_height),
+                |action| match action {
+                    BenchAction::Run => {
+                        op.apply(MaskDownscaleArgs {
+                            src: &src,
+                            dst: &mut dst,
+                        })?;
+                        black_box(dst.as_frame());
+                        Ok(0)
+                    }
+                    BenchAction::Checksum => checksum_frame(dst.as_frame()),
+                },
+                rows,
+            )?;
+        }
+        if wants_operation(args, REMOVE_SMALL_NOISE_OPERATION) {
+            let mut bank = allocate_mask_reset_bank(width, height, format.fourcc, &src)?;
+            let mut op = RemoveSmallNoise::new(AreaCleanupConfig { max_area: 16 });
+            let metadata = CellMetadata::exact(
+                "mask_cleanup",
+                REMOVE_SMALL_NOISE_OPERATION,
+                format.name,
+                format.name,
+            );
+            measure_in_place_cell(
+                args,
+                metadata,
+                Dimensions::full(width, height),
+                |action| match action {
+                    InPlaceBenchAction::ResetBatch(count) => {
+                        reset_mask_bank(&src, &mut bank, count)?;
+                        Ok(0)
+                    }
+                    InPlaceBenchAction::Run(index) => {
+                        let mask = bank.get_mut(index).ok_or_else(|| {
+                            invalid_input("mask cleanup reset-bank index is out of range")
+                        })?;
+                        op.apply(MaskInPlaceArgs { mask })?;
+                        black_box(mask.as_frame());
+                        Ok(0)
+                    }
+                    InPlaceBenchAction::Checksum => {
+                        reset_mask_bank(&src, &mut bank, 1)?;
+                        op.apply(MaskInPlaceArgs { mask: &mut bank[0] })?;
+                        checksum_frame(bank[0].as_frame())
+                    }
+                },
+                rows,
+            )?;
+        }
+    }
+    Ok(())
+}
+
 fn run_mask_merge_matrix(
     args: &Args,
     luma: &GrayImage,
@@ -3283,6 +3369,7 @@ fn reference_kind(metadata: &CellMetadata) -> BenchResult<&'static str> {
         | "channel_swap_in_place"
         | "mask_topology"
         | "mask_merge" => "opencv_primitive",
+        "mask_cleanup" => "opencv_primitive_pipeline",
         "color_apply_mask" => "opencv_primitive_pipeline",
         "color_mask" => "opencv_primitive_pipeline",
         _ => {
@@ -3979,6 +4066,8 @@ fn runner_declared_variants() -> BTreeSet<(&'static str, &'static str)> {
     variants.insert(("color_mask", COLOR_MASK_LUMA_OPERATION));
     variants.insert(("mask_merge", MERGE_MASKS_OPERATION));
     variants.insert(("color_apply_mask", APPLY_MASK_OPERATION));
+    variants.insert(("mask_cleanup", MASK_DOWNSCALE_OPERATION));
+    variants.insert(("mask_cleanup", REMOVE_SMALL_NOISE_OPERATION));
     variants.extend(
         MASK_TOPOLOGY_OPERATIONS
             .iter()
@@ -4010,6 +4099,7 @@ fn runner_declared_variant_count() -> usize {
         + MASK_TOPOLOGY_OPERATIONS.len()
         + 1 // merge masks
         + 1 // apply mask
+        + 2 // mask downscale and small-noise removal
 }
 
 fn manifest_variant_keys() -> BTreeSet<(&'static str, &'static str)> {
@@ -4477,7 +4567,7 @@ fn print_help() {
          --warmup N               Untimed calls per cell (default 3)\n\
          --min-sample-ms MS       Calibrated window target (default 100)\n\
          --max-batch N            Calibration cap (default 1048576)\n\
-         --categories CSV         luma,filter,luma_arithmetic,luma_adjust,color_adjust,color_to_luma,colorspace,pyramid,sharpen,geometry,morphology,mask,motion,channel_swap,channel_swap_in_place,color_mask,mask_topology,mask_merge,color_apply_mask\n\
+         --categories CSV         luma,filter,luma_arithmetic,luma_adjust,color_adjust,color_to_luma,colorspace,pyramid,sharpen,geometry,morphology,mask,motion,channel_swap,channel_swap_in_place,color_mask,mask_topology,mask_merge,color_apply_mask,mask_cleanup\n\
          --operations CSV         Exact operation IDs\n\
          --formats CSV            Exact format labels"
     );
@@ -4552,7 +4642,7 @@ mod tests {
     #[test]
     fn runner_and_filters_are_locked_to_the_myra_manifest() {
         validate_runner_manifest().expect("runner declarations match manifest");
-        assert_eq!(runner_declared_variant_count(), 125);
+        assert_eq!(runner_declared_variant_count(), 127);
 
         let mut args = test_args();
         args.operations = Some(BTreeSet::from(["not_a_real_operation".to_owned()]));
@@ -4737,9 +4827,13 @@ mod tests {
     /// mask (6 packed).
     const THIRD_EXPANSION_VARIANTS: usize = 3;
     const THIRD_EXPANSION_CELLS: usize = 20 + 2 + 6;
+    /// Mask downscale and small-noise removal, each R8 and GREY.
+    const FOURTH_EXPANSION_VARIANTS: usize = 2;
+    const FOURTH_EXPANSION_CELLS: usize = 4;
     const LATER_EXPANSION_VARIANTS: usize =
-        MASK_TOPOLOGY_EXPANSION_VARIANTS + THIRD_EXPANSION_VARIANTS;
-    const LATER_EXPANSION_CELLS: usize = MASK_TOPOLOGY_EXPANSION_CELLS + THIRD_EXPANSION_CELLS;
+        MASK_TOPOLOGY_EXPANSION_VARIANTS + THIRD_EXPANSION_VARIANTS + FOURTH_EXPANSION_VARIANTS;
+    const LATER_EXPANSION_CELLS: usize =
+        MASK_TOPOLOGY_EXPANSION_CELLS + THIRD_EXPANSION_CELLS + FOURTH_EXPANSION_CELLS;
 
     #[test]
     fn mask_topology_expansion_adds_exactly_nine_variants_and_18_cells() {
@@ -4752,16 +4846,24 @@ mod tests {
             MASK_TOPOLOGY_EXPANSION_CELLS
         );
         assert_eq!(
-            FULL_MATRIX_NAMED_OPERATION_VARIANTS - THIRD_EXPANSION_VARIANTS,
+            FULL_MATRIX_NAMED_OPERATION_VARIANTS
+                - THIRD_EXPANSION_VARIANTS
+                - FOURTH_EXPANSION_VARIANTS,
             122
         );
-        assert_eq!(FULL_MATRIX_CELL_COUNT - THIRD_EXPANSION_CELLS, 1_426);
+        assert_eq!(
+            FULL_MATRIX_CELL_COUNT - THIRD_EXPANSION_CELLS - FOURTH_EXPANSION_CELLS,
+            1_426
+        );
     }
 
     #[test]
     fn third_expansion_adds_exactly_three_variants_and_28_cells() {
-        assert_eq!(FULL_MATRIX_NAMED_OPERATION_VARIANTS, 125);
-        assert_eq!(FULL_MATRIX_CELL_COUNT, 1_454);
+        assert_eq!(
+            FULL_MATRIX_NAMED_OPERATION_VARIANTS - FOURTH_EXPANSION_VARIANTS,
+            125
+        );
+        assert_eq!(FULL_MATRIX_CELL_COUNT - FOURTH_EXPANSION_CELLS, 1_454);
         assert_eq!(
             LUMA_INPUT_FORMATS.len() * LUMA_OUTPUT_FORMATS.len()
                 + LUMA_OUTPUT_FORMATS.len()

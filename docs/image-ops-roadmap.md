@@ -25,11 +25,11 @@ summaries and ad hoc notes are not.
 | Public operation identities | 191 |
 | Benchmark-eligible identities | 179 |
 | Provisionally excluded identities | 12 |
-| Eligible identities represented | 77 / 179 (43.0%) |
-| Eligible identities still missing | 102 |
+| Eligible identities represented | 79 / 179 (44.1%) |
+| Eligible identities still missing | 100 |
 | Represented identities at all-cell scalar parity | 15 / 63 (23.8%) |
 | Represented identities with exact cells at exact scalar parity | 10 / 37 (27.0%) |
-| Current represented matrix | 125 variants / 1,454 cells / 19 categories (the 2026-07-27 seal covered 111 / 1,390 / 14) |
+| Current represented matrix | 127 variants / 1,458 cells / 20 categories (the 2026-07-27 seal covered 111 / 1,390 / 14) |
 | Sealed-evidence exact scope | 76 variants / 522 cells |
 | Post-seal filtered exact progress | +12 complete variants / +61 winning cells; box 3x3 and 5x5 are each 8/8, sharpen is 4/4, Gaussian 3x3 and 5x5 are each 8/8, Median 5x5 is 8/8, Speckle radius-1 is 8/8, hysteresis is 8/8, frame difference is 8/8, exact-half Area/Linear are 2/8 and 3/8 at the default target, nearest-half and nearest-quarter are each 8/8, and retained mask-combine pass 1 is 0/16 |
 | Required backend profiles | 16: 8 desktop + 8 CM5 |
@@ -300,6 +300,19 @@ Landed 2026-09-25 (125 variants / 1,454 cells):
   pixels map eight mask bits through a compile-time table to three `u64`
   keep words. All six cells win at `1.63x`–`1.94x`.
 
+### Fourth expansion batch: mask cleanup
+
+Landed 2026-09-25 (127 variants / 1,458 cells), all exact:
+
+- `mask_downscale_half_floor` (public `downscale`): the 2x2 floor mean. OpenCV
+  has no floor area resize, so the recipe area-resizes a x4 16-bit copy (whose
+  2x2 mean is the exact block sum) and maps `sum / 4` to its floor with a
+  `-0.375` bias before `convertTo` rounding. Eidos wins at `1.45x`–`1.64x`.
+- `remove_small_noise_area16` (public `remove_small_noise`): in place, clears
+  4-connected foreground components of area at most 16. OpenCV needs
+  `connectedComponentsWithStats` plus a per-label keep table; Eidos wins at
+  about `7.7x`.
+
 The original proposal was eight color identities:
 `threshold_color`, `in_place_channel_swap`, `alpha_premultiply`,
 `alpha_unpremultiply`, `histogram_color`, `joint_histogram`,
@@ -406,11 +419,11 @@ Performance labels used during development:
 | filter | 34 | 25 | 9 | 0 | 9 |
 | frame | 1 | 0 | 0 | 1 | 1 |
 | geometry | 15 | 10 | 5 | 0 | 5 |
-| mask | 47 | 21 | 26 | 0 | 26 |
+| mask | 47 | 23 | 24 | 0 | 24 |
 | motion | 12 | 8 | 4 | 0 | 4 |
 | sampling | 7 | 0 | 7 | 0 | 7 |
 | temporal | 6 | 0 | 6 | 0 | 6 |
-| Total | 191 | 77 | 102 | 12 | 114 |
+| Total | 191 | 79 | 100 | 12 | 112 |
 
 The live support catalog currently emits 1,610 format rows across 194
 support/implementation crate-operation labels and 191 public summary

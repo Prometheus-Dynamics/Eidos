@@ -33,7 +33,7 @@ DEFAULT_PROFILES = (
 NEON_PROFILES = ("neon", "neon+rayon", "simd+neon", "simd+neon+rayon")
 FEATURE_ORDER = ("x86", "simd", "neon", "rayon")
 KNOWN_FEATURES = frozenset(FEATURE_ORDER)
-EXPECTED_FULL_NAMED_OPERATION_VARIANTS = 125
+EXPECTED_FULL_NAMED_OPERATION_VARIANTS = 127
 EXPECTED_FULL_CATEGORY_CELLS = {
     "channel_swap": 36,
     "channel_swap_in_place": 6,
@@ -48,6 +48,7 @@ EXPECTED_FULL_CATEGORY_CELLS = {
     "luma_adjust": 16,
     "luma_arithmetic": 100,
     "mask": 30,
+    "mask_cleanup": 4,
     "mask_merge": 2,
     "mask_topology": 18,
     "morphology": 56,
@@ -146,7 +147,7 @@ def parse_args() -> argparse.Namespace:
     stamp = dt.datetime.now(dt.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     parser = argparse.ArgumentParser(
         description=(
-            "Run the 125-variant/1,454-cell desktop backend matrix while reusing "
+            "Run the 127-variant/1,458-cell desktop backend matrix while reusing "
             "one independently pinned OpenCV 5 evidence corpus"
         )
     )

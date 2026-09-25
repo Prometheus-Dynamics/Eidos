@@ -32,8 +32,8 @@ constexpr std::uint64_t kFnvOffset = 14695981039346656037ULL;
 constexpr std::uint64_t kFnvPrime = 1099511628211ULL;
 constexpr double kTranslateX = 7.0;
 constexpr double kTranslateY = -5.0;
-constexpr std::size_t kFullMatrixNamedOperationVariants = 125;
-constexpr std::size_t kFullMatrixCellCount = 1'454;
+constexpr std::size_t kFullMatrixNamedOperationVariants = 127;
+constexpr std::size_t kFullMatrixCellCount = 1'458;
 constexpr std::size_t kInPlaceResetBankCapacity = 4;
 constexpr std::size_t kPyramidLevels = 4;
 constexpr std::uint8_t kMotionMaskThreshold = 8;
@@ -550,7 +550,8 @@ const char* reference_kind(const CellMetadata& metadata) {
         category == "mask_merge") {
         return "opencv_primitive";
     }
-    if (category == "color_mask" || category == "color_apply_mask") {
+    if (category == "color_mask" || category == "color_apply_mask" ||
+        category == "mask_cleanup") {
         return "opencv_primitive_pipeline";
     }
     fail("missing reference-kind classification for " + std::string(category) + "/" +
@@ -2659,6 +2660,80 @@ void run_mask_topology_matrix(
     }
 }
 
+// Mask cleanup cells over the thresholded Myra mask.
+// - Eidos downscales 2x by the floor of each 2x2 mean. INTER_AREA rounds, so
+//   the recipe resizes a x4 16-bit copy (whose 2x2 mean is the exact block
+//   sum) and maps sum/4 to its floor with a -0.375 bias before rounding.
+// - Small-noise removal clears 4-connected foreground components of area at
+//   most 16 through connectedComponentsWithStats and a per-label keep table.
+void run_mask_cleanup_matrix(
+    const Options& options,
+    std::ostream& csv,
+    const cv::Mat& luma) {
+    if (!selected(options.categories, "mask_cleanup")) {
+        return;
+    }
+    cv::Mat binary;
+    cv::threshold(luma, binary, 127.0, 255.0, cv::THRESH_BINARY);
+    const int width = binary.cols;
+    const int height = binary.rows;
+    for (const auto& format : kLumaOutputs) {
+        if (!selected(options.formats, format.name)) {
+            continue;
+        }
+        if (selected(options.operations, "mask_downscale_half_floor")) {
+            cv::Mat widened;
+            cv::Mat block_sums;
+            cv::Mat output(height / 2, width / 2, CV_8UC1);
+            const CellMetadata metadata{"mask_cleanup",
+                                        "mask_downscale_half_floor",
+                                        format.name,
+                                        format.name,
+                                        "exact_candidate",
+                                        "checksum decides equivalence"};
+            auto apply = [&]() {
+                binary.convertTo(widened, CV_16U, 4.0);
+                cv::resize(widened, block_sums, output.size(), 0.0, 0.0, cv::INTER_AREA);
+                block_sums.convertTo(output, CV_8U, 0.25, -0.375);
+            };
+            benchmark_cell(options, csv, metadata, width, height, output, apply);
+        }
+        if (selected(options.operations, "remove_small_noise_area16")) {
+            std::vector<cv::Mat> bank = make_reset_bank(binary);
+            cv::Mat labels;
+            cv::Mat stats;
+            cv::Mat centroids;
+            std::vector<std::uint8_t> keep;
+            const CellMetadata metadata{"mask_cleanup",
+                                        "remove_small_noise_area16",
+                                        format.name,
+                                        format.name,
+                                        "exact_candidate",
+                                        "checksum decides equivalence"};
+            auto reset = [&](std::size_t count) { reset_bank(binary, bank, count); };
+            auto apply = [&](std::size_t index) {
+                cv::Mat& mask = bank[index];
+                const int count = cv::connectedComponentsWithStats(
+                    mask, labels, stats, centroids, 4, CV_32S);
+                keep.assign(static_cast<std::size_t>(count), 0xFF);
+                for (int label = 1; label < count; ++label) {
+                    if (stats.at<int>(label, cv::CC_STAT_AREA) <= 16) {
+                        keep[static_cast<std::size_t>(label)] = 0;
+                    }
+                }
+                for (int y = 0; y < height; ++y) {
+                    auto* row = mask.ptr<std::uint8_t>(y);
+                    const auto* label_row = labels.ptr<int>(y);
+                    for (int x = 0; x < width; ++x) {
+                        row[x] &= keep[static_cast<std::size_t>(label_row[x])];
+                    }
+                }
+            };
+            benchmark_in_place_cell(options, csv, metadata, width, height, bank[0], reset, apply);
+        }
+    }
+}
+
 // Bytewise OR of the thresholded Myra mask and its shifted counterpart.
 void run_mask_merge_matrix(
     const Options& options,
@@ -2917,6 +2992,7 @@ int run(const Options& options) {
     run_mask_topology_matrix(options, csv, luma);
     run_mask_merge_matrix(options, csv, luma, shifted_luma);
     run_color_apply_mask_matrix(options, csv, rgb, luma);
+    run_mask_cleanup_matrix(options, csv, luma);
     if (gExecutedCellKeys != expected_cell_keys) {
         const std::size_t missing = static_cast<std::size_t>(std::count_if(
             expected_cell_keys.begin(), expected_cell_keys.end(), [](const auto& key) {
