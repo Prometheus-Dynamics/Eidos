@@ -840,3 +840,68 @@ fn color_mask_rejects_compressed_source() {
         EidosError::UnsupportedFormat { .. } | EidosError::FrameNotReadable { .. }
     ));
 }
+
+#[test]
+fn luma_range_mask_matches_per_pixel_luma_oracle_for_every_packed_layout_and_tail() {
+    use eidos_test_fixtures::FixturePattern;
+
+    let layouts = [
+        (FixtureFormat::Rgb3, 3, [0, 1, 2]),
+        (FixtureFormat::Rgb3FourCc, 3, [0, 1, 2]),
+        (FixtureFormat::Bgr3, 3, [2, 1, 0]),
+        (FixtureFormat::Bg24, 3, [2, 1, 0]),
+        (FixtureFormat::Rgba, 4, [0, 1, 2]),
+        (FixtureFormat::Bgra, 4, [2, 1, 0]),
+    ];
+    let ranges = [
+        (64, 192),
+        (0, 255),
+        (0, 0),
+        (255, 255),
+        (200, 100),
+        (127, 128),
+    ];
+    for (format, bpp, [r, g, b]) in layouts {
+        for width in 1..=70u32 {
+            let height = 3;
+            let frame = FrameFixture::new(FixtureSize { width, height })
+                .format(format)
+                .stride_padding(5)
+                .pattern(FixturePattern::DeterministicNoise {
+                    seed: 0x1A7E_0000 ^ width,
+                    low: 0,
+                    high: 255,
+                })
+                .build()
+                .expect("packed source");
+            let rows = frame.visible_rows(0).expect("source rows");
+            for (min, max) in ranges {
+                let mut dst = mask(width, height, 3);
+                ColorMask::new(ColorMaskConfig::LumaRange { min, max })
+                    .apply(ColorMaskArgs {
+                        src: &frame,
+                        dst: &mut dst,
+                    })
+                    .expect("luma range mask");
+                let out = dst.as_frame().visible_rows(0).expect("mask rows");
+                for y in 0..height as usize {
+                    let src = rows.row(y).expect("source row").data();
+                    let actual = out.row(y).expect("mask row").data();
+                    for x in 0..width as usize {
+                        let pixel = &src[x * bpp..];
+                        let luma = eidos_frame::rgb8_luma(Rgb8 {
+                            r: pixel[r],
+                            g: pixel[g],
+                            b: pixel[b],
+                        });
+                        let expected = if (min..=max).contains(&luma) { 255 } else { 0 };
+                        assert_eq!(
+                            actual[x], expected,
+                            "{format:?} width {width} y {y} x {x} range {min}..={max}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+}

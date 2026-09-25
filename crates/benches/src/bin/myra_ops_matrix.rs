@@ -20,8 +20,9 @@ use eidos_benches::{
     RouteSidecarCollector, expected_myra_matrix_cells, registered_myra_route_sidecar_declarations,
 };
 use eidos_color::{
-    ChannelSwap, ColorAdjust, ColorAdjustArgs, ColorAdjustConfig, ColorConvertArgs, ColorToLuma,
-    ColorToLumaArgs, HsvToRgbFrame, LabToRgbFrame, RgbToHsvFrame, RgbToLabFrame, RgbToYcbcrFrame,
+    ChannelSwap, ColorAdjust, ColorAdjustArgs, ColorAdjustConfig, ColorConvertArgs, ColorMask,
+    ColorMaskArgs, ColorMaskConfig, ColorToLuma, ColorToLumaArgs, HsvToRgbFrame,
+    InPlaceChannelSwap, LabToRgbFrame, RgbToHsvFrame, RgbToLabFrame, RgbToYcbcrFrame,
     YcbcrToRgbFrame,
 };
 use eidos_core::{
@@ -282,6 +283,8 @@ const MOTION_HIGHLIGHT_OPERATIONS: &[(MotionHighlightBlendMode, &str)] = &[
     ),
 ];
 const CHANNEL_SWAP_OPERATION: &str = "channel_swap";
+const IN_PLACE_CHANNEL_SWAP_OPERATION: &str = "in_place_channel_swap";
+const COLOR_MASK_LUMA_OPERATION: &str = "threshold_color_luma64_192";
 
 #[derive(Clone, Copy, Debug)]
 enum PackedColorspaceOperation {
@@ -742,6 +745,12 @@ fn main() -> BenchResult<()> {
     }
     if wants_category(&args, "channel_swap") {
         run_channel_swap_matrix(&args, &rgb, &luma, &mut rows)?;
+    }
+    if wants_category(&args, "channel_swap_in_place") {
+        run_in_place_channel_swap_matrix(&args, &rgb, &luma, &mut rows)?;
+    }
+    if wants_category(&args, "color_mask") {
+        run_color_mask_matrix(&args, &rgb, &luma, &mut rows)?;
     }
     validate_emitted_matrix(&args, &rows, &expected_cells)?;
     let route_sidecar_csv = route_sidecar
@@ -2620,6 +2629,111 @@ fn run_motion_matrix(
     Ok(())
 }
 
+fn run_in_place_channel_swap_matrix(
+    args: &Args,
+    rgb: &RgbImage,
+    luma: &GrayImage,
+    rows: &mut Vec<SampleRow>,
+) -> BenchResult<()> {
+    if !wants_operation(args, IN_PLACE_CHANNEL_SWAP_OPERATION) {
+        return Ok(());
+    }
+    let (width, height) = rgb.dimensions();
+    for &format in PACKED_FORMATS {
+        if !wants_format(args, format.name) {
+            continue;
+        }
+        let template = source_frame(format, rgb, luma)?;
+        let mut bank = allocate_frame_reset_bank(width, height, format.fourcc, &template)?;
+        let mut swap = InPlaceChannelSwap::new();
+        let metadata = CellMetadata::exact(
+            "channel_swap_in_place",
+            IN_PLACE_CHANNEL_SWAP_OPERATION,
+            format.name,
+            format.name,
+        );
+        measure_in_place_cell(
+            args,
+            metadata,
+            Dimensions::full(width, height),
+            |action| match action {
+                InPlaceBenchAction::ResetBatch(count) => {
+                    reset_frame_bank(&template, &mut bank, count)?;
+                    Ok(0)
+                }
+                InPlaceBenchAction::Run(index) => {
+                    let frame = bank.get_mut(index).ok_or_else(|| {
+                        invalid_input("channel-swap reset-bank index is out of range")
+                    })?;
+                    swap.apply(ColorAdjustArgs { frame })?;
+                    black_box(&*frame);
+                    Ok(0)
+                }
+                InPlaceBenchAction::Checksum => {
+                    reset_frame_bank(&template, &mut bank, 1)?;
+                    swap.apply(ColorAdjustArgs {
+                        frame: &mut bank[0],
+                    })?;
+                    checksum_frame(&bank[0])
+                }
+            },
+            rows,
+        )?;
+    }
+    Ok(())
+}
+
+fn run_color_mask_matrix(
+    args: &Args,
+    rgb: &RgbImage,
+    luma: &GrayImage,
+    rows: &mut Vec<SampleRow>,
+) -> BenchResult<()> {
+    if !wants_operation(args, COLOR_MASK_LUMA_OPERATION) {
+        return Ok(());
+    }
+    let (width, height) = rgb.dimensions();
+    for &input_format in PACKED_FORMATS {
+        if !wants_format(args, input_format.name) {
+            continue;
+        }
+        let src = source_frame(input_format, rgb, luma)?;
+        for &output_format in LUMA_OUTPUT_FORMATS {
+            if !wants_format(args, output_format.name) {
+                continue;
+            }
+            let mut op = ColorMask::new(ColorMaskConfig::LumaRange { min: 64, max: 192 });
+            let mut dst = allocate_mask(width, height, output_format.fourcc)?;
+            let metadata = CellMetadata {
+                category: "color_mask",
+                operation: COLOR_MASK_LUMA_OPERATION,
+                input_format: input_format.name,
+                output_format: output_format.name,
+                semantic_status: "conversion_semantics_may_differ",
+                semantic_note: "Eidos integer Rec601 and OpenCV coefficients may differ; checksum required",
+            };
+            measure_cell(
+                args,
+                metadata,
+                Dimensions::full(width, height),
+                |action| match action {
+                    BenchAction::Run => {
+                        op.apply(ColorMaskArgs {
+                            src: &src,
+                            dst: &mut dst,
+                        })?;
+                        black_box(dst.as_frame());
+                        Ok(0)
+                    }
+                    BenchAction::Checksum => checksum_frame(dst.as_frame()),
+                },
+                rows,
+            )?;
+        }
+    }
+    Ok(())
+}
+
 fn run_channel_swap_matrix(
     args: &Args,
     rgb: &RgbImage,
@@ -2878,8 +2992,15 @@ fn reference_kind(metadata: &CellMetadata) -> BenchResult<&'static str> {
                 .into());
             }
         },
-        "geometry" | "morphology" | "mask" | "luma_adjust" | "color_adjust" | "color_to_luma"
-        | "channel_swap" => "opencv_primitive",
+        "geometry"
+        | "morphology"
+        | "mask"
+        | "luma_adjust"
+        | "color_adjust"
+        | "color_to_luma"
+        | "channel_swap"
+        | "channel_swap_in_place" => "opencv_primitive",
+        "color_mask" => "opencv_primitive_pipeline",
         _ => {
             return Err(invalid_input(format!(
                 "missing reference-kind classification for {}/{}",
@@ -3570,6 +3691,8 @@ fn runner_declared_variants() -> BTreeSet<(&'static str, &'static str)> {
             .map(|(_, operation)| ("motion", *operation)),
     );
     variants.insert(("channel_swap", CHANNEL_SWAP_OPERATION));
+    variants.insert(("channel_swap_in_place", IN_PLACE_CHANNEL_SWAP_OPERATION));
+    variants.insert(("color_mask", COLOR_MASK_LUMA_OPERATION));
     variants
 }
 
@@ -3591,6 +3714,8 @@ fn runner_declared_variant_count() -> usize {
         + 7 // stateless/stateful motion variants outside highlighting
         + MOTION_HIGHLIGHT_OPERATIONS.len()
         + 1 // channel swap
+        + 1 // in-place channel swap
+        + 1 // luma-range color mask
 }
 
 fn manifest_variant_keys() -> BTreeSet<(&'static str, &'static str)> {
@@ -4058,7 +4183,7 @@ fn print_help() {
          --warmup N               Untimed calls per cell (default 3)\n\
          --min-sample-ms MS       Calibrated window target (default 100)\n\
          --max-batch N            Calibration cap (default 1048576)\n\
-         --categories CSV         luma,filter,luma_arithmetic,luma_adjust,color_adjust,color_to_luma,colorspace,pyramid,sharpen,geometry,morphology,mask,motion,channel_swap\n\
+         --categories CSV         luma,filter,luma_arithmetic,luma_adjust,color_adjust,color_to_luma,colorspace,pyramid,sharpen,geometry,morphology,mask,motion,channel_swap,channel_swap_in_place,color_mask\n\
          --operations CSV         Exact operation IDs\n\
          --formats CSV            Exact format labels"
     );
@@ -4133,7 +4258,7 @@ mod tests {
     #[test]
     fn runner_and_filters_are_locked_to_the_myra_manifest() {
         validate_runner_manifest().expect("runner declarations match manifest");
-        assert_eq!(runner_declared_variant_count(), 111);
+        assert_eq!(runner_declared_variant_count(), 113);
 
         let mut args = test_args();
         args.operations = Some(BTreeSet::from(["not_a_real_operation".to_owned()]));
@@ -4263,8 +4388,15 @@ mod tests {
         assert_eq!(mask_cells, 12);
         assert_eq!(motion_cells, 74);
         assert_eq!(filter_cells + mask_cells + motion_cells, 230);
-        assert_eq!(FULL_MATRIX_NAMED_OPERATION_VARIANTS - 2, 109);
-        assert_eq!(FULL_MATRIX_CELL_COUNT - 40, 1_350);
+        // Totals before the stateful-background and first color expansions.
+        assert_eq!(
+            FULL_MATRIX_NAMED_OPERATION_VARIANTS - 2 - FIRST_COLOR_EXPANSION_VARIANTS,
+            109
+        );
+        assert_eq!(
+            FULL_MATRIX_CELL_COUNT - 40 - FIRST_COLOR_EXPANSION_CELLS,
+            1_350
+        );
     }
 
     #[test]
@@ -4285,8 +4417,26 @@ mod tests {
             RunningVarianceBackground::supported_paths().len(),
             LUMA_INPUT_FORMATS.len() * LUMA_OUTPUT_FORMATS.len()
         );
-        assert_eq!(FULL_MATRIX_NAMED_OPERATION_VARIANTS, 111);
-        assert_eq!(FULL_MATRIX_CELL_COUNT, 1_390);
+        assert_eq!(
+            FULL_MATRIX_NAMED_OPERATION_VARIANTS - FIRST_COLOR_EXPANSION_VARIANTS,
+            111
+        );
+        assert_eq!(FULL_MATRIX_CELL_COUNT - FIRST_COLOR_EXPANSION_CELLS, 1_390);
+    }
+
+    /// In-place channel swap (6 packed same-format cells) and the luma-range
+    /// color mask (6 packed inputs x 2 luma outputs).
+    const FIRST_COLOR_EXPANSION_VARIANTS: usize = 2;
+    const FIRST_COLOR_EXPANSION_CELLS: usize = 6 + 12;
+
+    #[test]
+    fn first_color_expansion_adds_exactly_two_variants_and_18_cells() {
+        assert_eq!(FULL_MATRIX_NAMED_OPERATION_VARIANTS, 113);
+        assert_eq!(FULL_MATRIX_CELL_COUNT, 1_408);
+        assert_eq!(
+            PACKED_FORMATS.len() + PACKED_FORMATS.len() * LUMA_OUTPUT_FORMATS.len(),
+            18
+        );
     }
 
     #[test]

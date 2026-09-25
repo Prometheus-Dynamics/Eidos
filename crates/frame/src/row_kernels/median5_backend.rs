@@ -228,7 +228,7 @@ pub(super) unsafe fn row_pair<V: Median5Lanes>(
 #[inline(always)]
 fn block_starts<V: Median5Lanes>(len: usize) -> (usize, Option<usize>) {
     let full_blocks = len / V::LANES;
-    let final_block = (len % V::LANES != 0).then(|| len - V::LANES);
+    let final_block = (!len.is_multiple_of(V::LANES)).then(|| len - V::LANES);
     (full_blocks, final_block)
 }
 

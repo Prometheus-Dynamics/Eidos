@@ -25,11 +25,11 @@ summaries and ad hoc notes are not.
 | Public operation identities | 191 |
 | Benchmark-eligible identities | 179 |
 | Provisionally excluded identities | 12 |
-| Eligible identities represented | 63 / 179 (35.2%) |
-| Eligible identities still missing | 116 |
+| Eligible identities represented | 65 / 179 (36.3%) |
+| Eligible identities still missing | 114 |
 | Represented identities at all-cell scalar parity | 15 / 63 (23.8%) |
 | Represented identities with exact cells at exact scalar parity | 10 / 37 (27.0%) |
-| Current represented matrix | 111 variants / 1,390 cells / 14 categories |
+| Current represented matrix | 113 variants / 1,408 cells / 16 categories (the 2026-07-27 seal covered 111 / 1,390 / 14) |
 | Sealed-evidence exact scope | 76 variants / 522 cells |
 | Post-seal filtered exact progress | +12 complete variants / +61 winning cells; box 3x3 and 5x5 are each 8/8, sharpen is 4/4, Gaussian 3x3 and 5x5 are each 8/8, Median 5x5 is 8/8, Speckle radius-1 is 8/8, hysteresis is 8/8, frame difference is 8/8, exact-half Area/Linear are 2/8 and 3/8 at the default target, nearest-half and nearest-quarter are each 8/8, and retained mask-combine pass 1 is 0/16 |
 | Required backend profiles | 16: 8 desktop + 8 CM5 |
@@ -181,9 +181,35 @@ harder.
 7. Add a second pinned OpenCV 5 reference build for `video`, `calib3d`,
    `objdetect`, and selected `opencv_contrib` comparisons.
 
-### First expansion batch — estimate only
+### First expansion batch
 
-The proposed first expansion batch is eight color identities:
+Landed 2026-09-25: `in_place_channel_swap` (category `channel_swap_in_place`,
+6 PackedSameFormat cells, exact against in-place `cv::cvtColor`) and
+`threshold_color` as `threshold_color_luma64_192` (category `color_mask`, 12
+PackedToLumaOutput cells against `cvtColor` + `inRange`; conversion semantics
+differ, so every cell is timing-only). Both runners, the manifest, the three
+orchestrators, and their tests now expect 113 variants / 1,408 cells. The
+frozen 1,390-cell OpenCV corpus does not contain the 18 new cells, so the next
+full seal must run OpenCV fresh with the `compatibility-key-change` intent.
+
+First timing (Eidos-only against a one-off OpenCV run of the same 18 cells, 7
+samples, CPU 10): in-place swap is at parity (`1.056x`–`1.469x` on five cells;
+the sixth moved between RG24 and RGB3 across runs with identical code, so it
+is a measurement artifact). The luma-range mask was rewritten onto the shared
+`packed_luma_row` kernel plus a branch-free range loop: 2.5x–4.8x faster, with
+RGBA/BGRA now `1.107x`–`1.289x` against OpenCV. Packed-3 inputs stay at
+`0.63x` because the truncating packed-3 luma row cannot deinterleave with
+baseline SSE2; the x86 backend already owns that shuffle.
+
+`alpha_premultiply` and `alpha_unpremultiply` are deferred to the non-opaque
+alpha fixture (section 4, item 6). Myra decodes to fully opaque RGBA, where
+both libraries are the identity and checksums would match coincidentally.
+Their semantics also differ from OpenCV: Eidos premultiplies with
+`(v*a + 127) / 255` (correct rounding) against OpenCV's `(v*a + 128) / 255`,
+and unpremultiplies alpha-zero pixels to the stored value where OpenCV writes
+zero.
+
+The original proposal was eight color identities:
 `threshold_color`, `in_place_channel_swap`, `alpha_premultiply`,
 `alpha_unpremultiply`, `histogram_color`, `joint_histogram`,
 `measure_color_stats`, and `measure_color_percentiles`. The planning estimate
@@ -282,7 +308,7 @@ Performance labels used during development:
 | --- | ---: | ---: | ---: | ---: | ---: |
 | aruco | 4 | 0 | 4 | 0 | 4 |
 | calibration | 5 | 0 | 5 | 0 | 5 |
-| color | 21 | 9 | 12 | 0 | 12 |
+| color | 21 | 11 | 10 | 0 | 10 |
 | contour | 19 | 0 | 8 | 11 | 19 |
 | detectors | 4 | 0 | 4 | 0 | 4 |
 | draw | 16 | 0 | 16 | 0 | 16 |
@@ -293,7 +319,7 @@ Performance labels used during development:
 | motion | 12 | 8 | 4 | 0 | 4 |
 | sampling | 7 | 0 | 7 | 0 | 7 |
 | temporal | 6 | 0 | 6 | 0 | 6 |
-| Total | 191 | 63 | 116 | 12 | 128 |
+| Total | 191 | 65 | 114 | 12 | 126 |
 
 The live support catalog currently emits 1,610 format rows across 194
 support/implementation crate-operation labels and 191 public summary
@@ -1234,14 +1260,18 @@ identical across all nine runs and match OpenCV on every exact cell:
 | `simd` (portable) | `0.951x` | `1.027x`, 2/8 | `2.000x`, 8/8 beat both | `0.845x`, 4/12 |
 | `x86+simd` | `1.689x` | `1.825x`, 8/8 | — | `1.170x`, 12/12 |
 | `x86+rayon` | `8.215x` | `8.876x`, 8/8 | — | `1.186x`, 12/12 |
+| `rayon` | `4.420x` | `4.776x`, 8/8 | — | `0.769x`, 0/12 |
+| `simd+rayon` | `3.649x` | `3.942x`, 8/8 | — | `0.836x`, 2/12 |
+| `x86+simd+rayon` | `8.578x` | `9.269x`, 8/8 | — | `1.176x`, 12/12 |
 
 The portable leaf is about 5% slower than the scalar profile on x86-64: both
 issue SSE2, and the scalar route keeps register-allocation fences that the
 portable lane type lacks. It is a large gain over the pre-change `simd`
 profile, but it is not scalar parity. Evaluate it on CM5, where it competes
-with NEON, before tuning selection. This bracket is implementation
-evidence, not a formal 8+8 profile seal. The CM5 run and the remaining desktop
-profiles (`rayon`, `simd+rayon`, `x86+simd+rayon`) are still owed.
+with NEON, before tuning selection. All eight desktop profiles are 8/8 exact
+wins against frozen OpenCV 5; Rayon rows used CPUs 8–15 and were measured in a
+second pass with the same binaries' checksums. This is implementation
+evidence, not a formal 8+8 profile seal: the CM5 run is still owed.
 
 The same work fixed a pre-existing out-of-bounds bug in
 `filter/src/edges/neon.rs`: `while x < width - 2` wrapped for one-pixel rows,

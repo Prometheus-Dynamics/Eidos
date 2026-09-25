@@ -221,7 +221,7 @@ impl MyraFormatDomain {
 
 /// Formal full-matrix cardinality. Tests derive this independently from the
 /// manifest and reject duplicate cell identities.
-pub const MYRA_EXPECTED_MATRIX_CELL_COUNT: usize = 1_390;
+pub const MYRA_EXPECTED_MATRIX_CELL_COUNT: usize = 1_408;
 
 /// How literally a configured benchmark variant binds to its support-catalog
 /// operation label.
@@ -244,6 +244,12 @@ pub enum MyraCoverageBindingKind {
 macro_rules! myra_format_domain {
     ("channel_swap", $operation:tt) => {
         MyraFormatDomain::PackedToPacked
+    };
+    ("channel_swap_in_place", $operation:tt) => {
+        MyraFormatDomain::PackedSameFormat
+    };
+    ("color_mask", $operation:tt) => {
+        MyraFormatDomain::PackedToLumaOutput
     };
     ("color_adjust", $operation:tt) => {
         MyraFormatDomain::PackedSameFormat
@@ -369,10 +375,22 @@ macro_rules! myra_family_representative {
 pub const MYRA_OPERATION_VARIANTS: &[MyraOperationVariant] = &[
     myra_variant!("channel_swap", "channel_swap", "color", "channel_swap"),
     myra_variant!(
+        "channel_swap_in_place",
+        "in_place_channel_swap",
+        "color",
+        "in_place_channel_swap"
+    ),
+    myra_variant!(
         "color_adjust",
         "color_adjust_brightness8_contrast1p05",
         "color",
         "adjust_color"
+    ),
+    myra_variant!(
+        "color_mask",
+        "threshold_color_luma64_192",
+        "color",
+        "threshold_color"
     ),
     myra_variant!(
         "color_to_luma",
@@ -1087,7 +1105,7 @@ pub fn myra_operation_variants_csv() -> String {
     out
 }
 
-/// Expands all 111 configured variants into the exact deterministic format-cell
+/// Expands all 113 configured variants into the exact deterministic format-cell
 /// sequence expected from an unfiltered Myra runner invocation.
 pub fn expected_myra_matrix_cells() -> Vec<MyraMatrixCell> {
     let mut cells = Vec::with_capacity(MYRA_EXPECTED_MATRIX_CELL_COUNT);

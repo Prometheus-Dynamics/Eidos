@@ -31,8 +31,8 @@ constexpr std::uint64_t kFnvOffset = 14695981039346656037ULL;
 constexpr std::uint64_t kFnvPrime = 1099511628211ULL;
 constexpr double kTranslateX = 7.0;
 constexpr double kTranslateY = -5.0;
-constexpr std::size_t kFullMatrixNamedOperationVariants = 111;
-constexpr std::size_t kFullMatrixCellCount = 1'390;
+constexpr std::size_t kFullMatrixNamedOperationVariants = 113;
+constexpr std::size_t kFullMatrixCellCount = 1'408;
 constexpr std::size_t kInPlaceResetBankCapacity = 4;
 constexpr std::size_t kPyramidLevels = 4;
 constexpr std::uint8_t kMotionMaskThreshold = 8;
@@ -543,9 +543,11 @@ const char* reference_kind(const CellMetadata& metadata) {
     }
     if (category == "geometry" || category == "morphology" || category == "mask" ||
         category == "luma_adjust" || category == "color_adjust" ||
-        category == "color_to_luma" || category == "channel_swap") {
+        category == "color_to_luma" || category == "channel_swap" ||
+        category == "channel_swap_in_place") {
         return "opencv_primitive";
     }
+    if (category == "color_mask") return "opencv_primitive_pipeline";
     fail("missing reference-kind classification for " + std::string(category) + "/" +
          std::string(operation));
 }
@@ -2450,6 +2452,86 @@ int color_conversion_code(FormatSpec::Layout src, FormatSpec::Layout dst) {
     fail("unsupported packed channel conversion");
 }
 
+FormatSpec::Layout swapped_red_blue(FormatSpec::Layout layout) {
+    using Layout = FormatSpec::Layout;
+    switch (layout) {
+        case Layout::Rgb: return Layout::Bgr;
+        case Layout::Bgr: return Layout::Rgb;
+        case Layout::Rgba: return Layout::Bgra;
+        case Layout::Bgra: return Layout::Rgba;
+        default: fail("red/blue swap requires a packed color layout");
+    }
+}
+
+// Eidos swaps bytes zero and two of every packed pixel in place; the matching
+// OpenCV call converts each layout to its red/blue-swapped twin in place.
+void run_in_place_channel_swap_matrix(
+    const Options& options,
+    std::ostream& csv,
+    const cv::Mat& rgb,
+    const cv::Mat& luma) {
+    if (!selected(options.categories, "channel_swap_in_place") ||
+        !selected(options.operations, "in_place_channel_swap")) {
+        return;
+    }
+    for (const auto& format : kPacked) {
+        if (!selected(options.formats, format.name)) {
+            continue;
+        }
+        const cv::Mat source = packed_source(format, rgb, luma);
+        std::vector<cv::Mat> bank = make_reset_bank(source);
+        const int code = color_conversion_code(format.layout, swapped_red_blue(format.layout));
+        const CellMetadata metadata{"channel_swap_in_place",
+                                    "in_place_channel_swap",
+                                    format.name,
+                                    format.name,
+                                    "exact_candidate",
+                                    "checksum decides equivalence"};
+        auto reset = [&](std::size_t count) { reset_bank(source, bank, count); };
+        auto apply = [&](std::size_t index) { cv::cvtColor(bank[index], bank[index], code); };
+        benchmark_in_place_cell(
+            options, csv, metadata, source.cols, source.rows, bank[0], reset, apply);
+    }
+}
+
+// Luma-range color mask: packed color to luma, then an inclusive 64..=192
+// range test producing a 0/255 mask.
+void run_color_mask_matrix(
+    const Options& options,
+    std::ostream& csv,
+    const cv::Mat& rgb,
+    const cv::Mat& luma) {
+    if (!selected(options.categories, "color_mask") ||
+        !selected(options.operations, "threshold_color_luma64_192")) {
+        return;
+    }
+    for (const auto& input : kPacked) {
+        if (!selected(options.formats, input.name)) {
+            continue;
+        }
+        const cv::Mat source = packed_source(input, rgb, luma);
+        const int code = gray_conversion_code(input.layout);
+        for (const auto& output_format : kLumaOutputs) {
+            if (!selected(options.formats, output_format.name)) {
+                continue;
+            }
+            cv::Mat gray(source.rows, source.cols, CV_8UC1);
+            cv::Mat output(source.rows, source.cols, CV_8UC1);
+            CellMetadata metadata{"color_mask",
+                                  "threshold_color_luma64_192",
+                                  input.name,
+                                  output_format.name,
+                                  "conversion_semantics_may_differ",
+                                  "Eidos integer Rec601 and OpenCV coefficients may differ; checksum required"};
+            auto apply = [&]() {
+                cv::cvtColor(source, gray, code);
+                cv::inRange(gray, cv::Scalar(64), cv::Scalar(192), output);
+            };
+            benchmark_cell(options, csv, metadata, source.cols, source.rows, output, apply);
+        }
+    }
+}
+
 void run_channel_swap_matrix(
     const Options& options,
     std::ostream& csv,
@@ -2635,6 +2717,8 @@ int run(const Options& options) {
     run_mask_matrix(options, csv, luma, shifted_luma);
     run_motion_matrix(options, csv, rgb, luma, shifted_rgb, shifted_luma, motion_mask);
     run_channel_swap_matrix(options, csv, rgb, luma);
+    run_in_place_channel_swap_matrix(options, csv, rgb, luma);
+    run_color_mask_matrix(options, csv, rgb, luma);
     if (gExecutedCellKeys != expected_cell_keys) {
         const std::size_t missing = static_cast<std::size_t>(std::count_if(
             expected_cell_keys.begin(), expected_cell_keys.end(), [](const auto& key) {

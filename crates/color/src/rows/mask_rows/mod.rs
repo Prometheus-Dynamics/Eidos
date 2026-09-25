@@ -179,8 +179,6 @@ fn mask_luma_range_rows(
     src: eidos_core::VisibleRows<'_>,
     dst: &mut eidos_core::VisibleRowsMut<'_>,
 ) -> EidosResult<()> {
-    let bpp = channels.bytes_per_pixel();
-    let (r_index, g_index, b_index) = rgb_offsets(channels);
     let mut result = Ok(());
     dst.for_each_row_mut(|y, mut dst_row| {
         if result.is_err() {
@@ -192,21 +190,34 @@ fn mask_luma_range_rows(
             });
             return;
         };
-        for (pixel, dst) in src_row
-            .data()
-            .chunks_exact(bpp)
-            .zip(dst_row.data().iter_mut())
-            .take(width)
-        {
-            let luma = rgb8_luma(Rgb8 {
-                r: pixel[r_index],
-                g: pixel[g_index],
-                b: pixel[b_index],
-            });
-            *dst = if (min..=max).contains(&luma) { 255 } else { 0 };
-        }
+        let pixels = width
+            .min(src_row.data().len() / channels.bytes_per_pixel())
+            .min(dst_row.data().len());
+        let dst = &mut dst_row.data()[..pixels];
+        // The shared row kernel writes the same truncating Rec.601 luma as
+        // `rgb8_luma`; the range test then runs as one branch-free byte loop.
+        eidos_frame::packed_luma_row(channels, pixels, src_row.data(), dst);
+        luma_range_mask_in_place(min, max, dst);
     });
     result
+}
+
+/// Replaces each luma byte with 255 when it lies in `min..=max`, else 0.
+///
+/// An empty range (`min > max`) selects nothing, matching `RangeInclusive`.
+fn luma_range_mask_in_place(min: u8, max: u8, values: &mut [u8]) {
+    if min > max {
+        values.fill(0);
+        return;
+    }
+    let span = max - min;
+    for value in values {
+        *value = if value.wrapping_sub(min) <= span {
+            255
+        } else {
+            0
+        };
+    }
 }
 
 fn rgb_offsets(channels: PackedChannels) -> (usize, usize, usize) {
