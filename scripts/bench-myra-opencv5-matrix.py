@@ -26,15 +26,17 @@ EXPECTED_FULL_CATEGORY_CELLS = {
     "channel_swap": 36,
     "channel_swap_in_place": 6,
     "color_adjust": 6,
+    "color_apply_mask": 6,
     "color_mask": 12,
     "color_to_luma": 12,
     "colorspace": 216,
     "filter": 144,
     "geometry": 176,
-    "luma": 460,
+    "luma": 480,
     "luma_adjust": 16,
     "luma_arithmetic": 100,
     "mask": 30,
+    "mask_merge": 2,
     "mask_topology": 18,
     "morphology": 56,
     "motion": 124,
@@ -42,7 +44,7 @@ EXPECTED_FULL_CATEGORY_CELLS = {
     "sharpen": 4,
 }
 EXPECTED_FULL_CELLS = sum(EXPECTED_FULL_CATEGORY_CELLS.values())
-EXPECTED_FULL_NAMED_OPERATION_VARIANTS = 122
+EXPECTED_FULL_NAMED_OPERATION_VARIANTS = 125
 IN_PLACE_RESET_BANK_CAPACITY = 4
 IN_PLACE_BATCH_TIMING = (
     "logical batch split into reset-bank chunks; reset copies excluded and timed chunk durations summed"

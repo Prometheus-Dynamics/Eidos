@@ -25,11 +25,11 @@ summaries and ad hoc notes are not.
 | Public operation identities | 191 |
 | Benchmark-eligible identities | 179 |
 | Provisionally excluded identities | 12 |
-| Eligible identities represented | 74 / 179 (41.3%) |
-| Eligible identities still missing | 105 |
+| Eligible identities represented | 77 / 179 (43.0%) |
+| Eligible identities still missing | 102 |
 | Represented identities at all-cell scalar parity | 15 / 63 (23.8%) |
 | Represented identities with exact cells at exact scalar parity | 10 / 37 (27.0%) |
-| Current represented matrix | 122 variants / 1,426 cells / 17 categories (the 2026-07-27 seal covered 111 / 1,390 / 14) |
+| Current represented matrix | 125 variants / 1,454 cells / 19 categories (the 2026-07-27 seal covered 111 / 1,390 / 14) |
 | Sealed-evidence exact scope | 76 variants / 522 cells |
 | Post-seal filtered exact progress | +12 complete variants / +61 winning cells; box 3x3 and 5x5 are each 8/8, sharpen is 4/4, Gaussian 3x3 and 5x5 are each 8/8, Median 5x5 is 8/8, Speckle radius-1 is 8/8, hysteresis is 8/8, frame difference is 8/8, exact-half Area/Linear are 2/8 and 3/8 at the default target, nearest-half and nearest-quarter are each 8/8, and retained mask-combine pass 1 is 0/16 |
 | Required backend profiles | 16: 8 desktop + 8 CM5 |
@@ -274,6 +274,27 @@ The family is 12/18 wins at a `1.175x` geomean. The changes:
   prefix-min, a branch-free `min`, and a two-chain scan were each measured and
   rejected as neutral or slower.
 
+### Third expansion batch
+
+Landed 2026-09-25 (125 variants / 1,454 cells):
+
+- `threshold_adaptive_mean_radius8_c5` (public
+  `threshold_adaptive_mean_radius8`): 20 luma cells against
+  `adaptiveThreshold(MEAN_C, 17, 5)`. Like the block-7 variant it is
+  algorithm-variant, because Eidos clips the window at the border where
+  OpenCV replicates. First timing is `0.57x`–`0.60x` on luma inputs and about
+  `0.32x` on packed inputs; that is the next target for this family.
+- `merge_masks_shifted` (public `merge_masks`): 2 exact cells against
+  `bitwise_or`. `MergeMasks` looked every source row up inside its pixel
+  loop (18.4 ms). It is now allocation-free, whole-row, and single-pass for the
+  first pair: about 0.19 ms, `0.85x` of OpenCV's AVX2 `bitwise_or`, which is
+  bandwidth-bound. A new oracle test covers zero to three inputs.
+- `apply_mask_luma128` (public `apply_mask`): 6 exact in-place cells against
+  `compare` + masked `bitwise_and` that keeps alpha. The packed row kernel is
+  now branch-free. Four-byte pixels AND one `u32` keep mask, and three-byte
+  pixels map eight mask bits through a compile-time table to three `u64`
+  keep words. All six cells win at `1.63x`–`1.94x`.
+
 The original proposal was eight color identities:
 `threshold_color`, `in_place_channel_swap`, `alpha_premultiply`,
 `alpha_unpremultiply`, `histogram_color`, `joint_histogram`,
@@ -373,18 +394,18 @@ Performance labels used during development:
 | --- | ---: | ---: | ---: | ---: | ---: |
 | aruco | 4 | 0 | 4 | 0 | 4 |
 | calibration | 5 | 0 | 5 | 0 | 5 |
-| color | 21 | 11 | 10 | 0 | 10 |
+| color | 21 | 13 | 8 | 0 | 8 |
 | contour | 19 | 0 | 8 | 11 | 19 |
 | detectors | 4 | 0 | 4 | 0 | 4 |
 | draw | 16 | 0 | 16 | 0 | 16 |
 | filter | 34 | 25 | 9 | 0 | 9 |
 | frame | 1 | 0 | 0 | 1 | 1 |
 | geometry | 15 | 10 | 5 | 0 | 5 |
-| mask | 47 | 20 | 27 | 0 | 27 |
+| mask | 47 | 21 | 26 | 0 | 26 |
 | motion | 12 | 8 | 4 | 0 | 4 |
 | sampling | 7 | 0 | 7 | 0 | 7 |
 | temporal | 6 | 0 | 6 | 0 | 6 |
-| Total | 191 | 74 | 105 | 12 | 117 |
+| Total | 191 | 77 | 102 | 12 | 114 |
 
 The live support catalog currently emits 1,610 format rows across 194
 support/implementation crate-operation labels and 191 public summary

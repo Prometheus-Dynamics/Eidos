@@ -460,18 +460,58 @@ pub fn mask_clear_rgb_packed_row(
         .ok_or(EidosError::InvalidFrameDescriptor {
             reason: "packed mask-clear row is shorter than visible width",
         })?;
-    let offsets = packed_channel_offsets(channels);
-    for (x, mask) in mask.iter().copied().enumerate() {
-        if mask != 0 {
-            continue;
+    // Every packed layout keeps red, green, and blue in bytes 0..3 and alpha
+    // in byte 3, so clearing color is channel-order independent. Both loops
+    // are branch-free selects on the mask byte.
+    if bpp == 4 {
+        const ALPHA_ONLY: u32 = u32::from_le_bytes([0, 0, 0, 0xFF]);
+        for (pixel, &mask) in row.chunks_exact_mut(4).zip(mask) {
+            let keep = if mask != 0 { u32::MAX } else { ALPHA_ONLY };
+            let value = u32::from_le_bytes(pixel.try_into().expect("four-byte pixel"));
+            pixel.copy_from_slice(&(value & keep).to_le_bytes());
         }
-        let offset = x * bpp;
-        row[offset + offsets.r] = 0;
-        row[offset + offsets.g] = 0;
-        row[offset + offsets.b] = 0;
+    } else {
+        // Eight three-byte pixels are three words; a table maps the eight
+        // mask bits to the three per-word keep masks.
+        let (pixel_blocks, pixel_tail) = row.as_chunks_mut::<24>();
+        let (mask_blocks, mask_tail) = mask.as_chunks::<8>();
+        for (block, mask) in pixel_blocks.iter_mut().zip(mask_blocks) {
+            let mut bits = 0usize;
+            for (lane, &value) in mask.iter().enumerate() {
+                bits |= usize::from(value != 0) << lane;
+            }
+            let keep = &PACKED3_KEEP_WORDS[bits];
+            for (word, &keep) in block.as_chunks_mut::<8>().0.iter_mut().zip(keep) {
+                *word = (u64::from_le_bytes(*word) & keep).to_le_bytes();
+            }
+        }
+        for (pixel, &mask) in pixel_tail.chunks_exact_mut(3).zip(mask_tail) {
+            let keep = 0u8.wrapping_sub((mask != 0) as u8);
+            pixel[0] &= keep;
+            pixel[1] &= keep;
+            pixel[2] &= keep;
+        }
     }
     Ok(width)
 }
+
+/// For each 8-bit set of "keep" pixels, the three little-endian keep masks
+/// covering those eight three-byte pixels.
+const PACKED3_KEEP_WORDS: [[u64; 3]; 256] = {
+    let mut table = [[0u64; 3]; 256];
+    let mut bits = 0;
+    while bits < 256 {
+        let mut byte = 0;
+        while byte < 24 {
+            if bits & (1 << (byte / 3)) != 0 {
+                table[bits][byte / 8] |= 0xFF << ((byte % 8) * 8);
+            }
+            byte += 1;
+        }
+        bits += 1;
+    }
+    table
+};
 
 pub fn source_over_packed4_row(
     src_channels: PackedChannels,

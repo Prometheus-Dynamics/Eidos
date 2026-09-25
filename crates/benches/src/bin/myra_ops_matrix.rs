@@ -19,6 +19,7 @@ use eidos_benches::{
     CompiledRouteProfile, MYRA_EXPECTED_MATRIX_CELL_COUNT, MYRA_OPERATION_VARIANTS, MyraMatrixCell,
     RouteSidecarCollector, expected_myra_matrix_cells, registered_myra_route_sidecar_declarations,
 };
+use eidos_color::{ApplyMaskArgs, MaskApplicator, MergeMasks, MergeMasksArgs};
 use eidos_color::{
     ChannelSwap, ColorAdjust, ColorAdjustArgs, ColorAdjustConfig, ColorConvertArgs, ColorMask,
     ColorMaskArgs, ColorMaskConfig, ColorToLuma, ColorToLumaArgs, HsvToRgbFrame,
@@ -126,6 +127,7 @@ const LUMA_OPERATIONS: &[&str] = &[
     "threshold_otsu",
     "threshold_triangle",
     "threshold_adaptive_mean_block7_c5",
+    "threshold_adaptive_mean_radius8_c5",
     "threshold_adaptive_gaussian_block7_c5",
     "box_blur_3x3",
     "box_blur_5x5",
@@ -290,6 +292,8 @@ const MOTION_HIGHLIGHT_OPERATIONS: &[(MotionHighlightBlendMode, &str)] = &[
 const CHANNEL_SWAP_OPERATION: &str = "channel_swap";
 const IN_PLACE_CHANNEL_SWAP_OPERATION: &str = "in_place_channel_swap";
 const COLOR_MASK_LUMA_OPERATION: &str = "threshold_color_luma64_192";
+const MERGE_MASKS_OPERATION: &str = "merge_masks_shifted";
+const APPLY_MASK_OPERATION: &str = "apply_mask_luma128";
 /// Binary-mask topology variants over the thresholded Myra mask. Every cell is
 /// same-format R8 or GREY; the last two run in place from a reset bank.
 const MASK_TOPOLOGY_OPERATIONS: &[&str] = &[
@@ -773,6 +777,12 @@ fn main() -> BenchResult<()> {
     if wants_category(&args, "mask_topology") {
         run_mask_topology_matrix(&args, &luma, &mut rows)?;
     }
+    if wants_category(&args, "mask_merge") {
+        run_mask_merge_matrix(&args, &luma, &shifted_luma, &mut rows)?;
+    }
+    if wants_category(&args, "color_apply_mask") {
+        run_apply_mask_matrix(&args, &rgb, &luma, &mut rows)?;
+    }
     validate_emitted_matrix(&args, &rows, &expected_cells)?;
     let route_sidecar_csv = route_sidecar
         .as_ref()
@@ -920,8 +930,15 @@ fn run_luma_cell(
                 rows,
             )
         }
-        "threshold_adaptive_mean_block7_c5" | "threshold_adaptive_gaussian_block7_c5" => {
-            let config = AdaptiveThresholdConfig::from_opencv_block_size(7, 5)
+        "threshold_adaptive_mean_block7_c5"
+        | "threshold_adaptive_mean_radius8_c5"
+        | "threshold_adaptive_gaussian_block7_c5" => {
+            let block_size = if operation == "threshold_adaptive_mean_radius8_c5" {
+                17
+            } else {
+                7
+            };
+            let config = AdaptiveThresholdConfig::from_opencv_block_size(block_size, 5)
                 .ok_or_else(|| invalid_input("invalid adaptive threshold matrix config"))?;
             let mut mean = AdaptiveMeanThreshold::new(config);
             let mut gaussian = AdaptiveGaussianThreshold::new(config);
@@ -933,7 +950,7 @@ fn run_luma_cell(
                 |action| match action {
                     BenchAction::Run => {
                         let threshold_args = ThresholdArgs { src, dst: &mut dst };
-                        if operation == "threshold_adaptive_mean_block7_c5" {
+                        if operation.starts_with("threshold_adaptive_mean") {
                             mean.apply(threshold_args)?;
                         } else {
                             gaussian.apply(threshold_args)?;
@@ -2755,6 +2772,107 @@ fn run_color_mask_matrix(
     Ok(())
 }
 
+fn run_mask_merge_matrix(
+    args: &Args,
+    luma: &GrayImage,
+    shifted_luma: &GrayImage,
+    rows: &mut Vec<SampleRow>,
+) -> BenchResult<()> {
+    if !wants_operation(args, MERGE_MASKS_OPERATION) {
+        return Ok(());
+    }
+    let (width, height) = luma.dimensions();
+    for &format in LUMA_OUTPUT_FORMATS {
+        if !wants_format(args, format.name) {
+            continue;
+        }
+        let lhs = binary_mask_from_luma(format, luma)?;
+        let rhs = binary_mask_from_luma(format, shifted_luma)?;
+        let mut dst = allocate_mask(width, height, format.fourcc)?;
+        let mut op = MergeMasks::new();
+        let metadata = CellMetadata::exact(
+            "mask_merge",
+            MERGE_MASKS_OPERATION,
+            format.name,
+            format.name,
+        );
+        measure_cell(
+            args,
+            metadata,
+            Dimensions::full(width, height),
+            |action| match action {
+                BenchAction::Run => {
+                    op.apply(MergeMasksArgs {
+                        masks: &[&lhs, &rhs],
+                        dst: &mut dst,
+                    })?;
+                    black_box(dst.as_frame());
+                    Ok(0)
+                }
+                BenchAction::Checksum => checksum_frame(dst.as_frame()),
+            },
+            rows,
+        )?;
+    }
+    Ok(())
+}
+
+fn run_apply_mask_matrix(
+    args: &Args,
+    rgb: &RgbImage,
+    luma: &GrayImage,
+    rows: &mut Vec<SampleRow>,
+) -> BenchResult<()> {
+    if !wants_operation(args, APPLY_MASK_OPERATION) {
+        return Ok(());
+    }
+    let (width, height) = rgb.dimensions();
+    let mask = binary_mask_from_luma(R8_FORMAT, luma)?;
+    for &format in PACKED_FORMATS {
+        if !wants_format(args, format.name) {
+            continue;
+        }
+        let template = source_frame(format, rgb, luma)?;
+        let mut bank = allocate_frame_reset_bank(width, height, format.fourcc, &template)?;
+        let mut op = MaskApplicator::new();
+        let metadata = CellMetadata::exact(
+            "color_apply_mask",
+            APPLY_MASK_OPERATION,
+            format.name,
+            format.name,
+        );
+        measure_in_place_cell(
+            args,
+            metadata,
+            Dimensions::full(width, height),
+            |action| match action {
+                InPlaceBenchAction::ResetBatch(count) => {
+                    reset_frame_bank(&template, &mut bank, count)?;
+                    Ok(0)
+                }
+                InPlaceBenchAction::Run(index) => {
+                    let frame = bank.get_mut(index).ok_or_else(|| {
+                        invalid_input("apply-mask reset-bank index is out of range")
+                    })?;
+                    op.apply(ApplyMaskArgs { frame, mask: &mask })?;
+                    black_box(&*frame);
+                    Ok(0)
+                }
+                InPlaceBenchAction::Checksum => {
+                    reset_frame_bank(&template, &mut bank, 1)?;
+                    op.apply(ApplyMaskArgs {
+                        frame: &mut bank[0],
+                        mask: &mask,
+                    })?;
+                    checksum_frame(&bank[0])
+                }
+            },
+            rows,
+        )?;
+    }
+    Ok(())
+}
+
 fn run_mask_topology_matrix(
     args: &Args,
     luma: &GrayImage,
@@ -3012,7 +3130,7 @@ impl CellMetadata {
             "threshold_triangle" => {
                 Some("Triangle histogram selection and tie rules differ from OpenCV")
             }
-            "threshold_adaptive_mean_block7_c5" => Some(
+            "threshold_adaptive_mean_block7_c5" | "threshold_adaptive_mean_radius8_c5" => Some(
                 "Adaptive mean border, local-mean rounding, and comparison rules differ from OpenCV",
             ),
             "threshold_adaptive_gaussian_block7_c5" => Some(
@@ -3163,7 +3281,9 @@ fn reference_kind(metadata: &CellMetadata) -> BenchResult<&'static str> {
         | "color_to_luma"
         | "channel_swap"
         | "channel_swap_in_place"
-        | "mask_topology" => "opencv_primitive",
+        | "mask_topology"
+        | "mask_merge" => "opencv_primitive",
+        "color_apply_mask" => "opencv_primitive_pipeline",
         "color_mask" => "opencv_primitive_pipeline",
         _ => {
             return Err(invalid_input(format!(
@@ -3857,6 +3977,8 @@ fn runner_declared_variants() -> BTreeSet<(&'static str, &'static str)> {
     variants.insert(("channel_swap", CHANNEL_SWAP_OPERATION));
     variants.insert(("channel_swap_in_place", IN_PLACE_CHANNEL_SWAP_OPERATION));
     variants.insert(("color_mask", COLOR_MASK_LUMA_OPERATION));
+    variants.insert(("mask_merge", MERGE_MASKS_OPERATION));
+    variants.insert(("color_apply_mask", APPLY_MASK_OPERATION));
     variants.extend(
         MASK_TOPOLOGY_OPERATIONS
             .iter()
@@ -3886,6 +4008,8 @@ fn runner_declared_variant_count() -> usize {
         + 1 // in-place channel swap
         + 1 // luma-range color mask
         + MASK_TOPOLOGY_OPERATIONS.len()
+        + 1 // merge masks
+        + 1 // apply mask
 }
 
 fn manifest_variant_keys() -> BTreeSet<(&'static str, &'static str)> {
@@ -4353,7 +4477,7 @@ fn print_help() {
          --warmup N               Untimed calls per cell (default 3)\n\
          --min-sample-ms MS       Calibrated window target (default 100)\n\
          --max-batch N            Calibration cap (default 1048576)\n\
-         --categories CSV         luma,filter,luma_arithmetic,luma_adjust,color_adjust,color_to_luma,colorspace,pyramid,sharpen,geometry,morphology,mask,motion,channel_swap,channel_swap_in_place,color_mask,mask_topology\n\
+         --categories CSV         luma,filter,luma_arithmetic,luma_adjust,color_adjust,color_to_luma,colorspace,pyramid,sharpen,geometry,morphology,mask,motion,channel_swap,channel_swap_in_place,color_mask,mask_topology,mask_merge,color_apply_mask\n\
          --operations CSV         Exact operation IDs\n\
          --formats CSV            Exact format labels"
     );
@@ -4428,7 +4552,7 @@ mod tests {
     #[test]
     fn runner_and_filters_are_locked_to_the_myra_manifest() {
         validate_runner_manifest().expect("runner declarations match manifest");
-        assert_eq!(runner_declared_variant_count(), 122);
+        assert_eq!(runner_declared_variant_count(), 125);
 
         let mut args = test_args();
         args.operations = Some(BTreeSet::from(["not_a_real_operation".to_owned()]));
@@ -4609,8 +4733,13 @@ mod tests {
     /// Nine binary-mask topology variants, each R8->R8 and GREY->GREY.
     const MASK_TOPOLOGY_EXPANSION_VARIANTS: usize = 9;
     const MASK_TOPOLOGY_EXPANSION_CELLS: usize = 9 * 2;
-    const LATER_EXPANSION_VARIANTS: usize = MASK_TOPOLOGY_EXPANSION_VARIANTS;
-    const LATER_EXPANSION_CELLS: usize = MASK_TOPOLOGY_EXPANSION_CELLS;
+    /// Adaptive mean radius 8 (20 luma cells), merge masks (2) and apply
+    /// mask (6 packed).
+    const THIRD_EXPANSION_VARIANTS: usize = 3;
+    const THIRD_EXPANSION_CELLS: usize = 20 + 2 + 6;
+    const LATER_EXPANSION_VARIANTS: usize =
+        MASK_TOPOLOGY_EXPANSION_VARIANTS + THIRD_EXPANSION_VARIANTS;
+    const LATER_EXPANSION_CELLS: usize = MASK_TOPOLOGY_EXPANSION_CELLS + THIRD_EXPANSION_CELLS;
 
     #[test]
     fn mask_topology_expansion_adds_exactly_nine_variants_and_18_cells() {
@@ -4622,8 +4751,23 @@ mod tests {
             MASK_TOPOLOGY_OPERATIONS.len() * LUMA_OUTPUT_FORMATS.len(),
             MASK_TOPOLOGY_EXPANSION_CELLS
         );
-        assert_eq!(FULL_MATRIX_NAMED_OPERATION_VARIANTS, 122);
-        assert_eq!(FULL_MATRIX_CELL_COUNT, 1_426);
+        assert_eq!(
+            FULL_MATRIX_NAMED_OPERATION_VARIANTS - THIRD_EXPANSION_VARIANTS,
+            122
+        );
+        assert_eq!(FULL_MATRIX_CELL_COUNT - THIRD_EXPANSION_CELLS, 1_426);
+    }
+
+    #[test]
+    fn third_expansion_adds_exactly_three_variants_and_28_cells() {
+        assert_eq!(FULL_MATRIX_NAMED_OPERATION_VARIANTS, 125);
+        assert_eq!(FULL_MATRIX_CELL_COUNT, 1_454);
+        assert_eq!(
+            LUMA_INPUT_FORMATS.len() * LUMA_OUTPUT_FORMATS.len()
+                + LUMA_OUTPUT_FORMATS.len()
+                + PACKED_FORMATS.len(),
+            THIRD_EXPANSION_CELLS
+        );
     }
 
     #[test]

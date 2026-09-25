@@ -36,8 +36,8 @@ TARGET_CPU = "cortex-a76"
 RUSTFLAGS = f"-C target-cpu={TARGET_CPU}"
 DEFAULT_HOST = "root@172.31.250.1"
 DEFAULT_REMOTE_ROOT = "/tmp/eidos-myra-ops-cm5"
-FULL_MATRIX_NAMED_OPERATION_VARIANTS = 122
-FULL_MATRIX_CELL_COUNT = 1_426
+FULL_MATRIX_NAMED_OPERATION_VARIANTS = 125
+FULL_MATRIX_CELL_COUNT = 1_454
 IN_PLACE_RESET_BANK_CAPACITY = 4
 RAW_FIELDS = (
     "implementation",
@@ -111,6 +111,7 @@ LUMA_OPERATIONS = (
     "threshold_otsu",
     "threshold_triangle",
     "threshold_adaptive_mean_block7_c5",
+    "threshold_adaptive_mean_radius8_c5",
     "threshold_adaptive_gaussian_block7_c5",
     "box_blur_3x3",
     "box_blur_5x5",
@@ -268,6 +269,8 @@ EXPECTED_OPERATIONS = (
     "in_place_channel_swap",
     "threshold_color_luma64_192",
     *MASK_TOPOLOGY_OPERATIONS,
+    "merge_masks_shifted",
+    "apply_mask_luma128",
 )
 LUMA_FORMATS = (
     "R8",
@@ -451,6 +454,10 @@ def full_expected_cells() -> frozenset[CellKey]:
     for operation in MASK_TOPOLOGY_OPERATIONS:
         for format_name in LUMA_OUTPUT_FORMATS:
             cells.add(("mask_topology", operation, format_name, format_name))
+    for format_name in LUMA_OUTPUT_FORMATS:
+        cells.add(("mask_merge", "merge_masks_shifted", format_name, format_name))
+    for format_name in PACKED_FORMATS:
+        cells.add(("color_apply_mask", "apply_mask_luma128", format_name, format_name))
     if len(EXPECTED_OPERATIONS) != FULL_MATRIX_NAMED_OPERATION_VARIANTS:
         raise AssertionError("CM5 operation manifest count is stale")
     if len(cells) != FULL_MATRIX_CELL_COUNT:
@@ -518,7 +525,7 @@ def parse_args(repo_root: Path) -> argparse.Namespace:
     timestamp = dt.datetime.now(dt.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     parser = argparse.ArgumentParser(
         description=(
-            "Cross-build eight exact AArch64 profiles of the 122-variant/1426-cell "
+            "Cross-build eight exact AArch64 profiles of the 125-variant/1454-cell "
             "Myra operation matrix, publish them atomically to a CM5, run the "
             "calibrated suite, and archive all evidence."
         )
@@ -936,8 +943,8 @@ def remote_runner_source() -> str:
           echo "rayon_threads=$rayon_threads"
           echo "operations=${operations:-all}"
           echo "route_sidecar=$route_sidecar"
-          echo "full_matrix_named_operation_variants=122"
-          echo "full_matrix_cell_count=1426"
+          echo "full_matrix_named_operation_variants=125"
+          echo "full_matrix_cell_count=1454"
           echo "profile_order=scalar,rayon,simd,simd+rayon,neon,neon+rayon,simd+neon,simd+neon+rayon"
         } > "$run_dir/run_parameters.txt"
 
@@ -2146,7 +2153,7 @@ def validate_operations(raw: str) -> None:
     unknown = sorted(set(operations) - set(EXPECTED_OPERATIONS))
     if unknown:
         raise ValueError(
-            f"--operations contains IDs outside the 122-variant matrix: {unknown}"
+            f"--operations contains IDs outside the 125-variant matrix: {unknown}"
         )
 
 

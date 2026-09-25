@@ -23,18 +23,37 @@ impl MergeMasks {
             if result.is_err() {
                 return;
             }
-            for x in 0..dst_width {
-                let mut value = 0u8;
-                for rows in &mask_rows {
-                    let Some(row) = rows.row(y) else {
-                        result = Err(EidosError::InvalidFrameDescriptor {
-                            reason: "merge-mask row is outside mask data",
-                        });
-                        return;
-                    };
-                    value |= row.data()[x];
+            let dst = &mut dst_row.data()[..dst_width];
+            let source = |index: usize| {
+                mask_rows[index]
+                    .row(y)
+                    .map(|row| &row.data()[..dst_width])
+                    .ok_or(EidosError::InvalidFrameDescriptor {
+                        reason: "merge-mask row is outside mask data",
+                    })
+            };
+            // One vectorizable pass writes the first pair; any further masks
+            // are ORed in place.
+            let merged = (|| -> EidosResult<()> {
+                match mask_rows.len() {
+                    0 => dst.fill(0),
+                    1 => dst.copy_from_slice(source(0)?),
+                    count => {
+                        let (first, second) = (source(0)?, source(1)?);
+                        for ((value, &a), &b) in dst.iter_mut().zip(first).zip(second) {
+                            *value = a | b;
+                        }
+                        for index in 2..count {
+                            for (value, &mask) in dst.iter_mut().zip(source(index)?) {
+                                *value |= mask;
+                            }
+                        }
+                    }
                 }
-                dst_row.data()[x] = value;
+                Ok(())
+            })();
+            if let Err(err) = merged {
+                result = Err(err);
             }
         });
         result

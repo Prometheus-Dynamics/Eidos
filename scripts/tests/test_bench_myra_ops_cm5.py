@@ -36,8 +36,8 @@ class Cm5RouteSidecarTests(unittest.TestCase):
         self.assertIn('mkdir -p "$run_dir/raw" "$run_dir/routes"', source)
 
     def test_cm5_matrix_and_sidecar_schemas_are_locked(self) -> None:
-        self.assertEqual(122, cm5.FULL_MATRIX_NAMED_OPERATION_VARIANTS)
-        self.assertEqual(1_426, cm5.FULL_MATRIX_CELL_COUNT)
+        self.assertEqual(125, cm5.FULL_MATRIX_NAMED_OPERATION_VARIANTS)
+        self.assertEqual(1_454, cm5.FULL_MATRIX_CELL_COUNT)
         self.assertEqual("compiled_profile", cm5.ROUTE_SIDECAR_FIELDS[1])
         self.assertEqual("coverage_evaluation", cm5.ROUTE_SIDECAR_FIELDS[-1])
 

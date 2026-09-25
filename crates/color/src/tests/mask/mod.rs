@@ -905,3 +905,59 @@ fn luma_range_mask_matches_per_pixel_luma_oracle_for_every_packed_layout_and_tai
         }
     }
 }
+
+#[test]
+fn merge_masks_is_the_bytewise_or_of_every_input() {
+    for (width, height) in [(1u32, 1u32), (5, 3), (17, 4), (64, 9)] {
+        let pixels = (width * height) as usize;
+        let sources: Vec<Vec<u8>> = (0..3u32)
+            .map(|seed| {
+                (0..pixels)
+                    .map(|index| ((index as u32).wrapping_mul(2_654_435_761) ^ (seed * 97)) as u8)
+                    .collect()
+            })
+            .collect();
+        let masks: Vec<eidos_core::MaskFrame> = sources
+            .iter()
+            .enumerate()
+            .map(|(index, values)| {
+                let mut frame = mask(width, height, index);
+                let stride = frame.as_frame().planes()[0].stride();
+                let mut planes = frame.as_frame_mut().planes_mut();
+                let data = planes[0].data();
+                for y in 0..height as usize {
+                    let row = &values[y * width as usize..(y + 1) * width as usize];
+                    data[y * stride..y * stride + width as usize].copy_from_slice(row);
+                }
+                drop(planes);
+                frame
+            })
+            .collect();
+        for count in 0..=masks.len() {
+            let inputs: Vec<&eidos_core::MaskFrame> = masks[..count].iter().collect();
+            let mut dst = mask(width, height, 7);
+            MergeMasks::new()
+                .apply(MergeMasksArgs {
+                    masks: &inputs,
+                    dst: &mut dst,
+                })
+                .expect("merge masks");
+            let rows = dst.as_frame().visible_rows(0).expect("rows");
+            for y in 0..height as usize {
+                let actual = &rows.row(y).expect("row").data()[..width as usize];
+                let expected: Vec<u8> = (0..width as usize)
+                    .map(|x| {
+                        sources[..count]
+                            .iter()
+                            .fold(0u8, |acc, values| acc | values[y * width as usize + x])
+                    })
+                    .collect();
+                assert_eq!(
+                    actual,
+                    expected.as_slice(),
+                    "{count} masks {width}x{height} row {y}"
+                );
+            }
+        }
+    }
+}

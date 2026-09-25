@@ -221,7 +221,7 @@ impl MyraFormatDomain {
 
 /// Formal full-matrix cardinality. Tests derive this independently from the
 /// manifest and reject duplicate cell identities.
-pub const MYRA_EXPECTED_MATRIX_CELL_COUNT: usize = 1_426;
+pub const MYRA_EXPECTED_MATRIX_CELL_COUNT: usize = 1_454;
 
 /// How literally a configured benchmark variant binds to its support-catalog
 /// operation label.
@@ -286,6 +286,12 @@ macro_rules! myra_format_domain {
     };
     ("mask", $operation:tt) => {
         MyraFormatDomain::LumaOutputToLumaOutput
+    };
+    ("mask_merge", $operation:tt) => {
+        MyraFormatDomain::LumaSameFormat
+    };
+    ("color_apply_mask", $operation:tt) => {
+        MyraFormatDomain::PackedSameFormat
     };
     ("mask_topology", $operation:tt) => {
         MyraFormatDomain::LumaSameFormat
@@ -388,6 +394,12 @@ pub const MYRA_OPERATION_VARIANTS: &[MyraOperationVariant] = &[
         "color_adjust_brightness8_contrast1p05",
         "color",
         "adjust_color"
+    ),
+    myra_variant!(
+        "color_apply_mask",
+        "apply_mask_luma128",
+        "color",
+        "apply_mask"
     ),
     myra_variant!(
         "color_mask",
@@ -600,6 +612,12 @@ pub const MYRA_OPERATION_VARIANTS: &[MyraOperationVariant] = &[
         "mask",
         "threshold_adaptive_mean"
     ),
+    myra_variant!(
+        "luma",
+        "threshold_adaptive_mean_radius8_c5",
+        "mask",
+        "threshold_adaptive_mean_radius8"
+    ),
     myra_variant!("luma", "threshold_fixed_128", "mask", "threshold"),
     myra_variant!("luma", "threshold_fixed_192", "mask", "threshold"),
     myra_variant!("luma", "threshold_fixed_64", "mask", "threshold"),
@@ -701,6 +719,7 @@ pub const MYRA_OPERATION_VARIANTS: &[MyraOperationVariant] = &[
     myra_variant!("mask", "mask_or_shifted", "mask", "combine"),
     myra_variant!("mask", "mask_subtract_shifted", "mask", "combine"),
     myra_variant!("mask", "mask_xor_shifted", "mask", "combine"),
+    myra_variant!("mask_merge", "merge_masks_shifted", "color", "merge_masks"),
     myra_variant!("mask_topology", "clear_border", "mask", "clear_border"),
     myra_variant!(
         "mask_topology",
@@ -1147,7 +1166,7 @@ pub fn myra_operation_variants_csv() -> String {
     out
 }
 
-/// Expands all 122 configured variants into the exact deterministic format-cell
+/// Expands all 125 configured variants into the exact deterministic format-cell
 /// sequence expected from an unfiltered Myra runner invocation.
 pub fn expected_myra_matrix_cells() -> Vec<MyraMatrixCell> {
     let mut cells = Vec::with_capacity(MYRA_EXPECTED_MATRIX_CELL_COUNT);

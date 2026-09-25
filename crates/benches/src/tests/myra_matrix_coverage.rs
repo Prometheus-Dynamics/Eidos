@@ -27,7 +27,7 @@ fn myra_manifest_and_catalog_counts_are_machine_checked() {
         .map(|variant| (variant.category, variant.benchmark_operation))
         .collect::<BTreeSet<_>>();
 
-    assert_eq!(MYRA_OPERATION_VARIANTS.len(), 122);
+    assert_eq!(MYRA_OPERATION_VARIANTS.len(), 125);
     assert_eq!(variant_keys.len(), MYRA_OPERATION_VARIANTS.len());
     assert_eq!(inventory.support_rows, 1_610);
     assert_eq!(inventory.benchmarkable_support_rows, 1_589);
@@ -35,14 +35,14 @@ fn myra_manifest_and_catalog_counts_are_machine_checked() {
     assert_eq!(inventory.public_operations.len(), 191);
     assert_eq!(inventory.benchmark_eligible_operations.len(), 182);
     assert_eq!(inventory.benchmark_eligible_public_operations.len(), 179);
-    assert_eq!(inventory.manifest_variants, 122);
-    assert_eq!(inventory.represented_operations.len(), 76);
-    assert_eq!(inventory.directly_represented_operations.len(), 76);
-    assert_eq!(inventory.represented_public_operations.len(), 74);
+    assert_eq!(inventory.manifest_variants, 125);
+    assert_eq!(inventory.represented_operations.len(), 79);
+    assert_eq!(inventory.directly_represented_operations.len(), 79);
+    assert_eq!(inventory.represented_public_operations.len(), 77);
     assert_eq!(inventory.represented_internal_operations.len(), 2);
-    assert_eq!(inventory.eligible_missing_operations.len(), 105);
+    assert_eq!(inventory.eligible_missing_operations.len(), 102);
     assert_eq!(inventory.policy_excluded_public_operations.len(), 12);
-    assert_eq!(inventory.unrepresented_public_operations.len(), 117);
+    assert_eq!(inventory.unrepresented_public_operations.len(), 114);
     assert!(inventory.unknown_manifest_targets.is_empty());
     assert!(inventory.unknown_public_targets.is_empty());
     assert!(inventory.ineligible_manifest_targets.is_empty());
@@ -101,7 +101,7 @@ fn myra_format_domains_are_the_eight_exact_runner_shapes() {
 }
 
 #[test]
-fn myra_manifest_expands_to_1426_unique_expected_cells() {
+fn myra_manifest_expands_to_1454_unique_expected_cells() {
     let mut variants_by_domain = BTreeMap::<MyraFormatDomain, usize>::new();
     for variant in MYRA_OPERATION_VARIANTS {
         *variants_by_domain.entry(variant.format_domain).or_default() += 1;
@@ -109,10 +109,10 @@ fn myra_manifest_expands_to_1426_unique_expected_cells() {
     assert_eq!(
         variants_by_domain,
         BTreeMap::from([
-            (MyraFormatDomain::LumaInputToLumaOutput, 40),
-            (MyraFormatDomain::LumaSameFormat, 23),
+            (MyraFormatDomain::LumaInputToLumaOutput, 41),
+            (MyraFormatDomain::LumaSameFormat, 24),
             (MyraFormatDomain::LumaOutputToLumaOutput, 22),
-            (MyraFormatDomain::PackedSameFormat, 5),
+            (MyraFormatDomain::PackedSameFormat, 6),
             (MyraFormatDomain::DirectSameFormat, 22),
             (MyraFormatDomain::LumaInputToR8, 1),
             (MyraFormatDomain::PackedToLumaOutput, 2),
@@ -128,7 +128,7 @@ fn myra_manifest_expands_to_1426_unique_expected_cells() {
 
     let cells = expected_myra_matrix_cells();
     let unique_cells = cells.iter().copied().collect::<BTreeSet<_>>();
-    assert_eq!(cells.len(), 1_426);
+    assert_eq!(cells.len(), 1_454);
     assert_eq!(unique_cells.len(), cells.len());
 
     let cells_by_variant = cells.iter().fold(
@@ -153,7 +153,7 @@ fn myra_manifest_expands_to_1426_unique_expected_cells() {
     }
 
     let csv = expected_myra_matrix_cells_csv();
-    assert_eq!(csv.lines().count(), 1_427);
+    assert_eq!(csv.lines().count(), 1_455);
     assert!(csv.starts_with(
         "category,benchmark_operation,input_format,output_format\nchannel_swap,channel_swap,RG24,RG24\n"
     ));
@@ -215,15 +215,15 @@ fn myra_manifest_locks_current_policy_exclusions() {
 fn myra_coverage_markdown_keeps_support_and_opencv_coverage_separate() {
     let markdown = myra_matrix_coverage_markdown();
     assert!(markdown.contains("Support-benchmarkable format rows | 1589"));
-    assert!(markdown.contains("Configured Myra variants | 122"));
-    assert!(markdown.contains("Myra-represented public identities | 74"));
-    assert!(markdown.contains("Eligible public identities missing Myra coverage | 105"));
+    assert!(markdown.contains("Configured Myra variants | 125"));
+    assert!(markdown.contains("Myra-represented public identities | 77"));
+    assert!(markdown.contains("Eligible public identities missing Myra coverage | 102"));
     assert!(markdown.contains("| geometry | 15 | 10 | 5 | 0 | 5 |"));
     assert!(markdown.contains("`filter/prewitt_edges`"));
     assert!(markdown.contains("warp_perspective_keystone_nearest_replicate"));
 
     let csv = myra_operation_variants_csv();
-    assert_eq!(csv.lines().count(), 123);
+    assert_eq!(csv.lines().count(), 126);
     assert!(csv.starts_with("category,benchmark_operation,public_crate,public_operation,support_crate,support_operation,binding,format_domain,expected_cells\n"));
     assert!(
         csv.contains("luma,prewitt_l1_div3,filter,edge_luma,filter,prewitt_edges,internal_alias")

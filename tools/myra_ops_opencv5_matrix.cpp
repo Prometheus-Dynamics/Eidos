@@ -32,8 +32,8 @@ constexpr std::uint64_t kFnvOffset = 14695981039346656037ULL;
 constexpr std::uint64_t kFnvPrime = 1099511628211ULL;
 constexpr double kTranslateX = 7.0;
 constexpr double kTranslateY = -5.0;
-constexpr std::size_t kFullMatrixNamedOperationVariants = 122;
-constexpr std::size_t kFullMatrixCellCount = 1'426;
+constexpr std::size_t kFullMatrixNamedOperationVariants = 125;
+constexpr std::size_t kFullMatrixCellCount = 1'454;
 constexpr std::size_t kInPlaceResetBankCapacity = 4;
 constexpr std::size_t kPyramidLevels = 4;
 constexpr std::uint8_t kMotionMaskThreshold = 8;
@@ -97,6 +97,7 @@ constexpr const char* kLumaOperations[] = {
     "threshold_otsu",
     "threshold_triangle",
     "threshold_adaptive_mean_block7_c5",
+    "threshold_adaptive_mean_radius8_c5",
     "threshold_adaptive_gaussian_block7_c5",
     "box_blur_3x3",
     "box_blur_5x5",
@@ -545,10 +546,13 @@ const char* reference_kind(const CellMetadata& metadata) {
     if (category == "geometry" || category == "morphology" || category == "mask" ||
         category == "luma_adjust" || category == "color_adjust" ||
         category == "color_to_luma" || category == "channel_swap" ||
-        category == "channel_swap_in_place" || category == "mask_topology") {
+        category == "channel_swap_in_place" || category == "mask_topology" ||
+        category == "mask_merge") {
         return "opencv_primitive";
     }
-    if (category == "color_mask") return "opencv_primitive_pipeline";
+    if (category == "color_mask" || category == "color_apply_mask") {
+        return "opencv_primitive_pipeline";
+    }
     fail("missing reference-kind classification for " + std::string(category) + "/" +
          std::string(operation));
 }
@@ -882,7 +886,8 @@ CellMetadata luma_metadata(
     const char* algorithm_note = nullptr;
     if (name == "threshold_triangle") {
         algorithm_note = "Triangle histogram selection and tie rules differ from OpenCV";
-    } else if (name == "threshold_adaptive_mean_block7_c5") {
+    } else if (name == "threshold_adaptive_mean_block7_c5" ||
+               name == "threshold_adaptive_mean_radius8_c5") {
         algorithm_note =
             "Adaptive mean border, local-mean rounding, and comparison rules differ from OpenCV";
     } else if (name == "threshold_adaptive_gaussian_block7_c5") {
@@ -980,6 +985,9 @@ void run_luma_cell(
         } else if (name == "threshold_adaptive_mean_block7_c5") {
             cv::adaptiveThreshold(luma, output, 255.0, cv::ADAPTIVE_THRESH_MEAN_C,
                                   cv::THRESH_BINARY, 7, 5.0);
+        } else if (name == "threshold_adaptive_mean_radius8_c5") {
+            cv::adaptiveThreshold(luma, output, 255.0, cv::ADAPTIVE_THRESH_MEAN_C,
+                                  cv::THRESH_BINARY, 17, 5.0);
         } else if (name == "threshold_adaptive_gaussian_block7_c5") {
             cv::adaptiveThreshold(luma, output, 255.0, cv::ADAPTIVE_THRESH_GAUSSIAN_C,
                                   cv::THRESH_BINARY, 7, 5.0);
@@ -2651,6 +2659,74 @@ void run_mask_topology_matrix(
     }
 }
 
+// Bytewise OR of the thresholded Myra mask and its shifted counterpart.
+void run_mask_merge_matrix(
+    const Options& options,
+    std::ostream& csv,
+    const cv::Mat& luma,
+    const cv::Mat& shifted_luma) {
+    if (!selected(options.categories, "mask_merge") ||
+        !selected(options.operations, "merge_masks_shifted")) {
+        return;
+    }
+    cv::Mat lhs;
+    cv::Mat rhs;
+    cv::threshold(luma, lhs, 127.0, 255.0, cv::THRESH_BINARY);
+    cv::threshold(shifted_luma, rhs, 127.0, 255.0, cv::THRESH_BINARY);
+    for (const auto& format : kLumaOutputs) {
+        if (!selected(options.formats, format.name)) {
+            continue;
+        }
+        cv::Mat output(lhs.rows, lhs.cols, CV_8UC1);
+        const CellMetadata metadata{"mask_merge",
+                                    "merge_masks_shifted",
+                                    format.name,
+                                    format.name,
+                                    "exact_candidate",
+                                    "checksum decides equivalence"};
+        auto apply = [&]() { cv::bitwise_or(lhs, rhs, output); };
+        benchmark_cell(options, csv, metadata, lhs.cols, lhs.rows, output, apply);
+    }
+}
+
+// Eidos zeroes the color channels where the mask is zero and keeps alpha:
+// invert the mask, then AND the frame with (0, 0, 0[, 255]) under it.
+void run_color_apply_mask_matrix(
+    const Options& options,
+    std::ostream& csv,
+    const cv::Mat& rgb,
+    const cv::Mat& luma) {
+    if (!selected(options.categories, "color_apply_mask") ||
+        !selected(options.operations, "apply_mask_luma128")) {
+        return;
+    }
+    cv::Mat mask;
+    cv::threshold(luma, mask, 127.0, 255.0, cv::THRESH_BINARY);
+    cv::Mat inverted(mask.rows, mask.cols, CV_8UC1);
+    for (const auto& format : kPacked) {
+        if (!selected(options.formats, format.name)) {
+            continue;
+        }
+        const cv::Mat source = packed_source(format, rgb, luma);
+        std::vector<cv::Mat> bank = make_reset_bank(source);
+        const cv::Scalar keep_alpha =
+            format.channels == 4 ? cv::Scalar(0, 0, 0, 255) : cv::Scalar(0, 0, 0);
+        const CellMetadata metadata{"color_apply_mask",
+                                    "apply_mask_luma128",
+                                    format.name,
+                                    format.name,
+                                    "exact_candidate",
+                                    "checksum decides equivalence"};
+        auto reset = [&](std::size_t count) { reset_bank(source, bank, count); };
+        auto apply = [&](std::size_t index) {
+            cv::compare(mask, cv::Scalar(0), inverted, cv::CMP_EQ);
+            cv::bitwise_and(bank[index], keep_alpha, bank[index], inverted);
+        };
+        benchmark_in_place_cell(
+            options, csv, metadata, source.cols, source.rows, bank[0], reset, apply);
+    }
+}
+
 void run_channel_swap_matrix(
     const Options& options,
     std::ostream& csv,
@@ -2839,6 +2915,8 @@ int run(const Options& options) {
     run_in_place_channel_swap_matrix(options, csv, rgb, luma);
     run_color_mask_matrix(options, csv, rgb, luma);
     run_mask_topology_matrix(options, csv, luma);
+    run_mask_merge_matrix(options, csv, luma, shifted_luma);
+    run_color_apply_mask_matrix(options, csv, rgb, luma);
     if (gExecutedCellKeys != expected_cell_keys) {
         const std::size_t missing = static_cast<std::size_t>(std::count_if(
             expected_cell_keys.begin(), expected_cell_keys.end(), [](const auto& key) {
