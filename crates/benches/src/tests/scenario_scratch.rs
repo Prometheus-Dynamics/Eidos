@@ -194,7 +194,8 @@ fn topology_benchmark_rows_report_low_scratch_paths() {
         let report = crate::support::run_support_row(row, size, 1).expect("mask support row");
         assert!(
             report.measurement.scratch_high_water_bytes <= max_scratch,
-            "mask::{operation} should avoid full-frame topology scratch"
+            "mask::{operation} should avoid full-frame topology scratch: {} > {max_scratch}",
+            report.measurement.scratch_high_water_bytes
         );
     }
 }

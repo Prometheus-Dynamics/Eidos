@@ -288,24 +288,21 @@ pub(crate) fn clear_border_components(
     if width == 0 || height == 0 {
         return Ok(());
     }
-    // Foreground reachable from the border is marked in a byte plane by the
-    // shared span fill, then cleared with one branch-free pass.
-    let pixels = width * height;
-    let (reached, queue) = scratch.named_bytes_and_u32_stack_buffer("border-clear-reached", pixels);
-    reached.fill(0);
+    let (_, queue) = scratch.named_bytes_and_u32_stack_buffer("border-clear-in-place", 0);
+    let mut planes = mask.as_frame_mut().planes_mut();
+    let plane = planes
+        .get_mut(0)
+        .ok_or(EidosError::InvalidFrameDescriptor {
+            reason: "border clear mask has no writable plane",
+        })?;
+    let stride = plane.stride();
+    // Clearing in place needs no visited plane: a cleared pixel is background
+    // and can no longer be reached.
     let last_x = width - 1;
     let last_y = height - 1;
     let border = (0..width)
         .flat_map(|x| [(x, 0), (x, last_y)])
         .chain((0..height).flat_map(|y| [(0, y), (last_x, y)]));
-    span_fill_marks(rows, width, height, reached, width, queue, border, true)?;
-
-    let mut rows_mut = mask.as_frame_mut().visible_rows_mut(0)?;
-    rows_mut.for_each_row_mut(|y, mut row| {
-        let reached = &reached[y * width..(y + 1) * width];
-        for (value, &reached) in row.data()[..width].iter_mut().zip(reached) {
-            *value &= !reached;
-        }
-    });
+    span_fill_in_place(plane.data(), stride, width, height, queue, border, true, 0);
     Ok(())
 }

@@ -250,19 +250,25 @@ figures are indicative). Every output stayed checksum-identical to OpenCV:
 | distance_transform_chessboard | 22.6 ms | 10.0 ms | `1.25x`–`1.39x` |
 | distance_transform_l1 / cityblock | 15.5 ms | 9.7 ms | `0.89x`–`1.01x` |
 | distance_transform_l2 | 59.8 ms | 53.3 ms | `1.27x`–`1.41x` |
-| clear_border | (incorrect) | 3.5 ms | `0.93x`–`0.97x` |
+| clear_border | (incorrect) | 2.5 ms | about `1.35x` |
 | mask_copy | 0.14 ms | 0.12 ms | `0.95x`–`2.03x` |
 
 The family is 12/18 wins at a `1.175x` geomean. The changes:
 
 - Hit-or-miss evaluates the 3x3 interior as a branch-free byte kernel:
   per-cell must-be-on and must-be-off masks over nine overlapping slices.
-- Mask-output flood fill, `fill_holes`, and `clear_border` share one linear
-  span fill (`span_fill_marks`). It marks each run in full when discovered and
-  queues it once with its parent extent, skips the parent's filled extent,
-  and marks long runs eight bytes at a time. Hole fill and clear-border mark
-  a byte plane and finish with one branch-free select pass. The old bitset
-  path is removed.
+- Mask-output flood fill and `fill_holes` share one linear span fill
+  (`span_fill_marks`). It marks each run in full when discovered and queues
+  it once with its parent extent, skips the parent's filled extent, and marks
+  long runs eight bytes at a time. Hole fill marks a byte plane and finishes
+  with one branch-free select pass; the old bitset path is removed.
+- `clear_border` keeps its two-row scratch contract
+  (`topology_benchmark_rows_report_low_scratch_paths`). `span_fill_in_place`
+  clears whole runs in the mask itself, where a cleared pixel is its own
+  visited mark. It floods each border seed's component depth-first from a
+  compact `(y, x0, x1)` stack. A full-frame byte-plane variant was faster
+  but broke that contract and was replaced. The 32-byte budget on the 16x8
+  fixture had only been met by the pre-fix traversal, which skipped work.
 - L1 and chessboard passes split into a vectorizable vertical step and a
   horizontal scan written as `x + prefix_min(row[k] - k)`. A block
   prefix-min, a branch-free `min`, and a two-chain scan were each measured and

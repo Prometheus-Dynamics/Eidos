@@ -128,6 +128,88 @@ pub(crate) fn span_fill_marks(
     Ok(filled)
 }
 
+/// In-place counterpart of [`span_fill_marks`]: replaces with `fill_value`
+/// every pixel 4-connected to a seed through pixels whose nonzero state equals
+/// `target_on`, using no scratch beyond `stack`.
+///
+/// `fill_value` must have the opposite nonzero state, so a filled pixel stops
+/// matching and doubles as the "visited" mark. Runs are filled in full when
+/// discovered and pushed once as compact `(y, x0, x1)` entries. Each seed's
+/// component is flooded depth-first to completion before the next seed, which
+/// keeps the pending stack small for in-place, low-scratch callers.
+pub(crate) fn span_fill_in_place(
+    data: &mut [u8],
+    stride: usize,
+    width: usize,
+    height: usize,
+    stack: &mut Vec<u32>,
+    seeds: impl IntoIterator<Item = (usize, usize)>,
+    target_on: bool,
+    fill_value: u8,
+) -> u32 {
+    debug_assert_ne!(fill_value != 0, target_on);
+    let fillable = |value: u8| (value != 0) == target_on;
+    stack.clear();
+    let mut filled = 0u32;
+    for (seed_x, seed_y) in seeds {
+        let row = &mut data[seed_y * stride..seed_y * stride + width];
+        if !fillable(row[seed_x]) {
+            continue;
+        }
+        let (start, end) = fill_run_in_place(row, seed_x, target_on, fill_value);
+        filled = filled.saturating_add((end - start) as u32);
+        stack.extend([seed_y as u32, start as u32, (end - 1) as u32]);
+        while let (Some(x1), Some(x0), Some(y)) = (stack.pop(), stack.pop(), stack.pop()) {
+            let (y, x0, x1) = (y as usize, x0 as usize, x1 as usize);
+            for neighbor in [y.checked_sub(1), (y + 1 < height).then_some(y + 1)]
+                .into_iter()
+                .flatten()
+            {
+                let row = &mut data[neighbor * stride..neighbor * stride + width];
+                let mut x = x0;
+                while x <= x1 {
+                    if !fillable(row[x]) {
+                        x += 1;
+                        continue;
+                    }
+                    let (run_start, run_end) = fill_run_in_place(row, x, target_on, fill_value);
+                    filled = filled.saturating_add((run_end - run_start) as u32);
+                    stack.extend([neighbor as u32, run_start as u32, (run_end - 1) as u32]);
+                    x = run_end;
+                }
+            }
+        }
+    }
+    filled
+}
+
+/// Fills the whole matching run containing the fillable pixel `x` and returns
+/// its half-open extent; long runs are filled eight bytes at a time.
+#[inline]
+fn fill_run_in_place(row: &mut [u8], x: usize, target_on: bool, fill_value: u8) -> (usize, usize) {
+    let fillable = |value: u8| (value != 0) == target_on;
+    let mut start = x;
+    while start > 0 && fillable(row[start - 1]) {
+        start -= 1;
+        row[start] = fill_value;
+    }
+    let all_matching = if target_on { 0x8080_8080_8080_8080 } else { 0 };
+    let mut end = x;
+    while end + 8 <= row.len() {
+        let word = u64::from_ne_bytes(row[end..end + 8].try_into().expect("eight bytes"));
+        if high_if_nonzero(word) != all_matching {
+            break;
+        }
+        row[end..end + 8].fill(fill_value);
+        end += 8;
+    }
+    while end < row.len() && fillable(row[end]) {
+        row[end] = fill_value;
+        end += 1;
+    }
+    (start, end)
+}
+
 /// Byte-wise high bit set when the byte is nonzero.
 #[inline(always)]
 fn high_if_nonzero(word: u64) -> u64 {
