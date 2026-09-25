@@ -137,6 +137,47 @@ pub unsafe fn speckle_3x3_row_pair_interior(
     end
 }
 
+impl super::median5_backend::Median5Lanes for uint8x16_t {
+    const LANES: usize = U8_LANES;
+
+    #[inline(always)]
+    unsafe fn load(ptr: *const u8) -> Self {
+        unsafe { vld1q_u8(ptr) }
+    }
+
+    #[inline(always)]
+    unsafe fn store(ptr: *mut u8, value: Self) {
+        unsafe { vst1q_u8(ptr, value) }
+    }
+
+    #[inline(always)]
+    fn min(self, other: Self) -> Self {
+        unsafe { vminq_u8(self, other) }
+    }
+
+    #[inline(always)]
+    fn max(self, other: Self) -> Self {
+        unsafe { vmaxq_u8(self, other) }
+    }
+}
+
+/// Writes two adjacent Median 5x5 rows with 16-lane NEON vectors.
+///
+/// # Safety
+///
+/// The caller must select this leaf only for an AArch64 target with NEON.
+#[target_feature(enable = "neon")]
+#[inline(never)]
+pub unsafe fn median_5x5_row_pair(
+    rows: [&[u8]; 6],
+    width: usize,
+    dst0: &mut [u8],
+    dst1: &mut [u8],
+    scratch: &mut [u8],
+) -> bool {
+    unsafe { super::median5_backend::row_pair::<uint8x16_t>(rows, width, dst0, dst1, scratch) }
+}
+
 // Preserve the existing architecture-module facade while row ownership is
 // migrated operation by operation.
 pub use super::scalar::*;

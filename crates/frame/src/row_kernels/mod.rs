@@ -21,6 +21,14 @@ pub use speckle::{
     Speckle3x3RowPairBackend, Speckle3x3RowPairInteriorKernel, Speckle3x3RowPairInteriorPlan,
 };
 
+#[cfg(any(feature = "simd", feature = "x86", feature = "neon"))]
+mod median5_backend;
+#[cfg(any(feature = "simd", feature = "x86", feature = "neon"))]
+pub use median5_backend::{
+    Median5x5RowPairBackend, Median5x5RowPairKernel, Median5x5RowPairPlan,
+    median_5x5_row_pair_scratch_bytes,
+};
+
 #[cfg(feature = "simd")]
 pub mod simd;
 

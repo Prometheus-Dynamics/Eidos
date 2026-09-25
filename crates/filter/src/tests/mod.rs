@@ -15,6 +15,7 @@ mod dog_nms;
 mod edges;
 mod gaussian;
 mod local_filters;
+mod median5_routes;
 mod normalize;
 mod sharpen;
 

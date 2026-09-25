@@ -1061,3 +1061,45 @@ pub fn speckle_3x3_row_pair_interior(
     }
     end
 }
+
+impl super::median5_backend::Median5Lanes for u8x16 {
+    const LANES: usize = U8_LANES;
+
+    #[inline(always)]
+    unsafe fn load(ptr: *const u8) -> Self {
+        u8x16::new(unsafe { ptr.cast::<[u8; U8_LANES]>().read_unaligned() })
+    }
+
+    #[inline(always)]
+    unsafe fn store(ptr: *mut u8, value: Self) {
+        unsafe {
+            ptr.cast::<[u8; U8_LANES]>()
+                .write_unaligned(value.to_array())
+        }
+    }
+
+    #[inline(always)]
+    fn min(self, other: Self) -> Self {
+        u8x16::min(self, other)
+    }
+
+    #[inline(always)]
+    fn max(self, other: Self) -> Self {
+        u8x16::max(self, other)
+    }
+}
+
+/// Writes two adjacent Median 5x5 rows with the portable 16-lane vector.
+///
+/// Returns `false` without writing when the rows cannot hold one vector, the
+/// destinations clip differently, or `scratch` is too small.
+pub fn median_5x5_row_pair(
+    rows: [&[u8]; 6],
+    width: usize,
+    dst0: &mut [u8],
+    dst1: &mut [u8],
+    scratch: &mut [u8],
+) -> bool {
+    // SAFETY: `u8x16` needs no optional target feature.
+    unsafe { super::median5_backend::row_pair::<u8x16>(rows, width, dst0, dst1, scratch) }
+}

@@ -284,3 +284,85 @@ pub unsafe fn speckle_3x3_row_pair_interior_avx2(
     }
     end
 }
+
+impl super::median5_backend::Median5Lanes for __m128i {
+    const LANES: usize = 16;
+
+    #[inline(always)]
+    unsafe fn load(ptr: *const u8) -> Self {
+        unsafe { _mm_loadu_si128(ptr.cast()) }
+    }
+
+    #[inline(always)]
+    unsafe fn store(ptr: *mut u8, value: Self) {
+        unsafe { _mm_storeu_si128(ptr.cast(), value) }
+    }
+
+    #[inline(always)]
+    fn min(self, other: Self) -> Self {
+        unsafe { _mm_min_epu8(self, other) }
+    }
+
+    #[inline(always)]
+    fn max(self, other: Self) -> Self {
+        unsafe { _mm_max_epu8(self, other) }
+    }
+}
+
+impl super::median5_backend::Median5Lanes for __m256i {
+    const LANES: usize = 32;
+
+    #[inline(always)]
+    unsafe fn load(ptr: *const u8) -> Self {
+        unsafe { _mm256_loadu_si256(ptr.cast()) }
+    }
+
+    #[inline(always)]
+    unsafe fn store(ptr: *mut u8, value: Self) {
+        unsafe { _mm256_storeu_si256(ptr.cast(), value) }
+    }
+
+    #[inline(always)]
+    fn min(self, other: Self) -> Self {
+        unsafe { _mm256_min_epu8(self, other) }
+    }
+
+    #[inline(always)]
+    fn max(self, other: Self) -> Self {
+        unsafe { _mm256_max_epu8(self, other) }
+    }
+}
+
+/// Writes two adjacent Median 5x5 rows with 16-lane SSE2 vectors.
+///
+/// # Safety
+///
+/// SSE2 must be available.
+#[target_feature(enable = "sse2")]
+#[inline(never)]
+pub unsafe fn median_5x5_row_pair_sse2(
+    rows: [&[u8]; 6],
+    width: usize,
+    dst0: &mut [u8],
+    dst1: &mut [u8],
+    scratch: &mut [u8],
+) -> bool {
+    unsafe { super::median5_backend::row_pair::<__m128i>(rows, width, dst0, dst1, scratch) }
+}
+
+/// Writes two adjacent Median 5x5 rows with 32-lane AVX2 vectors.
+///
+/// # Safety
+///
+/// AVX2 must be available.
+#[target_feature(enable = "avx2")]
+#[inline(never)]
+pub unsafe fn median_5x5_row_pair_avx2(
+    rows: [&[u8]; 6],
+    width: usize,
+    dst0: &mut [u8],
+    dst1: &mut [u8],
+    scratch: &mut [u8],
+) -> bool {
+    unsafe { super::median5_backend::row_pair::<__m256i>(rows, width, dst0, dst1, scratch) }
+}

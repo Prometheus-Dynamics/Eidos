@@ -374,18 +374,22 @@ mod tests {
             return;
         }
 
-        #[cfg(feature = "simd")]
-        if super::super::simd::is_hardware_accelerated() {
-            assert_eq!(
-                Speckle3x3RowPairInteriorPlan::detect(18)
-                    .expect("portable Speckle plan")
-                    .backend(),
-                Speckle3x3RowPairBackend::PortableSimd
-            );
-            return;
-        }
+        // NEON returns above on AArch64; this tail is only reachable elsewhere.
+        #[cfg(not(all(feature = "neon", target_arch = "aarch64")))]
+        {
+            #[cfg(feature = "simd")]
+            if super::super::simd::is_hardware_accelerated() {
+                assert_eq!(
+                    Speckle3x3RowPairInteriorPlan::detect(18)
+                        .expect("portable Speckle plan")
+                        .backend(),
+                    Speckle3x3RowPairBackend::PortableSimd
+                );
+                return;
+            }
 
-        assert!(Speckle3x3RowPairInteriorPlan::detect(18).is_none());
+            assert!(Speckle3x3RowPairInteriorPlan::detect(18).is_none());
+        }
     }
 
     #[cfg(feature = "simd")]

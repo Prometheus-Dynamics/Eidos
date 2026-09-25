@@ -150,10 +150,60 @@ impl MedianBlur {
         };
         #[cfg(any(feature = "rayon", feature = "simd", feature = "x86", feature = "neon"))]
         let contiguous_scalar_5x5: Option<EidosResult<()>> = None;
+        #[cfg(any(feature = "simd", feature = "x86", feature = "neon"))]
+        let backend_plan =
+            if crate::blur::baseline::median_5x5_pair_route_applies(self.config, src_rows.kind())
+                && src_rows.len() >= 2
+            {
+                eidos_frame::row_kernels::Median5x5RowPairPlan::detect(src_rows.width())
+            } else {
+                None
+            };
+        #[cfg(any(feature = "rayon", feature = "simd", feature = "x86", feature = "neon"))]
+        let paired_5x5 =
+            if crate::blur::baseline::median_5x5_pair_route_applies(self.config, src_rows.kind()) {
+                let width = src_rows.width();
+                let source = src_rows.kind();
+                let scratch_bytes =
+                    crate::blur::baseline::Median5x5PairScratch::required_capacity_bytes(
+                        width, source,
+                    );
+                Some(
+                    match row_execution::for_each_visible_row_pair_mut_with_state(
+                        args.dst.as_frame_mut(),
+                        0,
+                        || crate::blur::baseline::Median5x5PairScratch::new(width, source),
+                        |scratch, y, first_dst, second_dst| {
+                            crate::blur::baseline::median_adjacent_rows_5x5(
+                                src_rows,
+                                y,
+                                first_dst,
+                                second_dst,
+                                scratch,
+                                #[cfg(any(feature = "simd", feature = "x86", feature = "neon"))]
+                                backend_plan,
+                            )
+                        },
+                    ) {
+                        Ok(report) => (Ok(()), Some(report), scratch_bytes),
+                        Err(err) => (Err(err), None, scratch_bytes),
+                    },
+                )
+            } else {
+                None
+            };
+        #[cfg(not(any(feature = "rayon", feature = "simd", feature = "x86", feature = "neon")))]
+        let paired_5x5: Option<(
+            EidosResult<()>,
+            Option<row_execution::RowExecutionReport>,
+            usize,
+        )> = None;
         let (result, execution, transient_scratch_per_worker) = if let Some(result) =
             contiguous_scalar_5x5
         {
             (result, None, 0)
+        } else if let Some(paired) = paired_5x5 {
+            paired
         } else if packed || retained_scalar_3x3 || retained_scalar_5x5 || cached_derived_fixed {
             let mut dst_rows = args.dst.as_frame_mut().visible_rows_mut(0)?;
             (
@@ -193,11 +243,14 @@ impl MedianBlur {
         if result.is_ok() {
             self.metrics
                 .record_stage_timing(2, row_start.elapsed().as_nanos());
-            self.metrics.select_backend(median_blur_backend(
-                self.config,
-                src_rows.kind(),
-                src_rows.width(),
-            ));
+            #[cfg(any(feature = "simd", feature = "x86", feature = "neon"))]
+            let backend = backend_plan.map_or_else(
+                || median_blur_backend(self.config, src_rows.kind(), src_rows.width()),
+                median_5x5_backend_kind,
+            );
+            #[cfg(not(any(feature = "simd", feature = "x86", feature = "neon")))]
+            let backend = median_blur_backend(self.config, src_rows.kind(), src_rows.width());
+            self.metrics.select_backend(backend);
             self.metrics.select_parallelism(
                 if execution.is_some_and(|report| report.used_rayon()) {
                     CvParallelismKind::Rayon
@@ -221,6 +274,18 @@ impl MedianBlur {
         }
         self.metrics.finish(timer);
         result
+    }
+}
+
+#[cfg(any(feature = "simd", feature = "x86", feature = "neon"))]
+fn median_5x5_backend_kind(plan: eidos_frame::row_kernels::Median5x5RowPairPlan) -> CvBackendKind {
+    use eidos_frame::row_kernels::Median5x5RowPairBackend;
+
+    match plan.backend() {
+        Median5x5RowPairBackend::X86Sse2 => CvBackendKind::X86Sse2,
+        Median5x5RowPairBackend::X86Avx2 => CvBackendKind::X86Avx2,
+        Median5x5RowPairBackend::Neon => CvBackendKind::Neon,
+        Median5x5RowPairBackend::PortableSimd => CvBackendKind::PortableSimd,
     }
 }
 

@@ -8,7 +8,7 @@ performance at least as fast as optimized, single-threaded OpenCV 5 in every
 applicable operation/format cell; verified portable-SIMD, x86, NEON, Rayon, and
 combined routes; broader native format coverage than OpenCV and image-rs.
 
-**Status:** 2026-09-24 · **Active gate:** G1a — exact scalar parity ·
+**Status:** 2026-09-25 · **Active gate:** G1a — exact scalar parity ·
 **Goal complete:** no
 
 This is the single authoritative control page for the image-operations goal.
@@ -1083,9 +1083,10 @@ declared format cells, but only 16 native/NV12/YUYV checksum-exact cells belong
 to the first wave. The 24 packed conversion-semantic cells remain explicit
 later work.
 
-Median 5x5 still has no genuine portable-SIMD, x86, or NEON leaf and disables
-its retained sorted-column/adjacent-row scalar route when *any* feature is
-enabled, including Rayon. Speckle now integrates its statically verified
+Median 5x5 now has portable-SIMD, x86 SSE2/AVX2, and AArch64 NEON row-pair
+leaves plus a serial/Rayon adjacent-row executor route for every feature build
+(2026-09-25; see "Median 5x5 backend implementation" below). Its CM5 profile
+seal is still owed. Speckle now integrates its statically verified
 portable-SIMD, x86 SSE2/AVX2, and AArch64 NEON row-pair leaves behind a
 once-per-apply plan. Only radius-1 Clamp with a nonzero threshold on the eight
 R8/GREY/NV12/YUYV cells is vector-eligible; architecture dispatch wins over
@@ -1165,9 +1166,9 @@ permission to tune routing from a single run.
 
 All 12 packed cells correctly remain scalar plus serial in every profile.
 Their CM5 geomeans versus the scalar binary range from `0.979388886x` to
-`1.003708713x`; none is counted as completed backend work. The next exact-wave
-implementation target is Median 5x5's three missing vector leaves and its two
-YUYV plus Rayon routes. Speckle's later packed wave needs actual format-native
+`1.003708713x`; none is counted as completed backend work. Median 5x5's three
+vector leaves and its two YUYV plus Rayon routes are now implemented (below);
+the remaining exact-wave work is their CM5 and full desktop profile seal. Speckle's later packed wave needs actual format-native
 backend leaves rather than feature-binary timing noise.
 
 The integrated source, all 16 desktop/CM5-profile runners, linked codegen,
@@ -1189,6 +1190,74 @@ stage comparison, and byte-identical deterministic rebuild. The CM5 result
 root and packaging trees were then removed, reclaiming 195,097,952 bytes and
 440 entries; all durable Speckle archives and the frozen OpenCV corpus were
 revalidated afterward.
+
+### Median 5x5 backend implementation — 2026-09-25
+
+`eidos-frame::row_kernels::Median5x5RowPairPlan` selects one leaf once per
+apply, with the same precedence as Speckle: AVX2 (width >= 32), SSE2, NEON,
+then portable SIMD (width >= 16). Every leaf instantiates one generic copy of
+the retained sorted-column schedule (`median5_backend::row_pair`): a vertical
+pass writes ten clamp-padded rank planes into worker-local scratch, then a
+selector pass reads five overlapping blocks per plane. A leaf declines rows
+narrower than one vector or with mismatched clipping, and `execute` then
+falls back to the scalar sorted-column oracle, so output is byte-identical in
+every profile. The leaves avoid closures in the hot path: a closure is
+compiled without the leaf's target features, and the first AVX2 build that used
+them ran 35x slower than scalar with every intrinsic behind a call. The final
+linked SSE2 and AVX2 leaves contain no calls except one cold, unreachable
+`expect` in plane setup, and 224 inline `pminub`/`pmaxub` each.
+
+Every Rayon or vector build now sends Native/NV12/YUYV through
+`row_execution::for_each_visible_row_pair_mut_with_state` with a worker-local
+rank/YUYV-ring scratch. This adds scalar+Rayon, vector+serial, and
+vector+Rayon routes, including the two YUYV+Rayon routes. Packed color in
+feature builds now uses the retained serial scalar sorted-column route instead
+of the older per-row block kernel. The no-feature build is byte-for-byte the
+sealed scalar route.
+
+Correctness: brute-force oracle tests for each leaf over every width up to
+three vectors plus five, duplicate-heavy and clamped-alias rows, and decline
+cases; facade tests for R8/GREY/NV12/YUYV at odd/even heights across vector
+boundaries, packed sources, and a 2-worker Rayon frame asserting executor and
+backend telemetry. They pass on desktop x86 in all feature profiles, and NEON,
+portable SIMD, and simd+neon+rayon pass under AArch64 QEMU (musl, static).
+
+Desktop Eidos-only bracket (Myra 2160x2880, 7 samples, 5 warmups, 50 ms
+minimum, CPU 10; Rayon on CPUs 8–15), against the frozen OpenCV 5 corpus and
+the pre-change build of the same profile as control. Output checksums are
+identical across all nine runs and match OpenCV on every exact cell:
+
+| Profile | Exact cells vs scalar profile | Exact OpenCV/Eidos | Exact vs pre-change control | Packed OpenCV/Eidos |
+| --- | ---: | ---: | ---: | ---: |
+| `scalar` (unchanged) | `1.000x` | `1.081x`, 8/8 | — | `0.847x`, 4/12 |
+| `x86` (AVX2) | `1.707x` | `1.845x`, 8/8 | `3.724x`, 8/8 beat both | `1.164x`, 12/12 |
+| `simd` (portable) | `0.951x` | `1.027x`, 2/8 | `2.000x`, 8/8 beat both | `0.845x`, 4/12 |
+| `x86+simd` | `1.689x` | `1.825x`, 8/8 | — | `1.170x`, 12/12 |
+| `x86+rayon` | `8.215x` | `8.876x`, 8/8 | — | `1.186x`, 12/12 |
+
+The portable leaf is about 5% slower than the scalar profile on x86-64: both
+issue SSE2, and the scalar route keeps register-allocation fences that the
+portable lane type lacks. It is a large gain over the pre-change `simd`
+profile, but it is not scalar parity. Evaluate it on CM5, where it competes
+with NEON, before tuning selection. This bracket is implementation
+evidence, not a formal 8+8 profile seal. The CM5 run and the remaining desktop
+profiles (`rayon`, `simd+rayon`, `x86+simd+rayon`) are still owed.
+
+The same work fixed a pre-existing out-of-bounds bug in
+`filter/src/edges/neon.rs`: `while x < width - 2` wrapped for one-pixel rows,
+which panicked in debug and read/wrote out of bounds in release. Both loops
+now use `width.saturating_sub(2)`. CI only type-checks AArch64, so this was
+never executed there.
+
+The bracket CSVs, analysis, scripts, change diff, leaf sources, linked SSE2
+and AVX2 assembly, binary hashes, and provenance are sealed at
+`../Eidos-metrics-archive-20260713/eidos-image-ops-median5-backends-20260925-v1.tar.zst`
+(41,078 bytes; SHA-256
+`5a0ece9c5d243f69ccb8a0bf856c6fdf8eee61b30c3126b52b59f9f4a3f6443e`). Its
+inner `artifacts.sha256` validated after independent extraction. The frozen
+OpenCV corpus was reused under trust pin
+`63534039404ff5733fd581a24201cbc321b0e179d2d6d1014946129db836e259`; neither
+C++ nor OpenCV was compiled or executed.
 
 ThresholdDifference retains the only explicit exclusions in the registered
 slice: its 20 required scalar backend routes and 20 required serial executor

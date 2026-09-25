@@ -1,5 +1,10 @@
 pub(crate) use super::*;
 
+#[cfg(any(feature = "rayon", feature = "simd", feature = "x86", feature = "neon"))]
+mod median5_pairs;
+#[cfg(any(feature = "rayon", feature = "simd", feature = "x86", feature = "neon"))]
+pub(crate) use median5_pairs::*;
+
 const MEDIAN_HISTOGRAM_SCAN_THRESHOLD: usize = 32;
 
 pub(crate) struct DerivedLuma3x3Scratch {
@@ -625,6 +630,17 @@ pub(crate) fn median_blur_rows(
             );
         }
     }
+    // Feature builds route Native/NV12/YUYV through adjacent row pairs; packed
+    // color keeps the retained serial sorted-column route.
+    #[cfg(any(feature = "rayon", feature = "simd", feature = "x86", feature = "neon"))]
+    if config.radius == 2
+        && config.border == BorderMode::Clamp
+        && matches!(src.kind(), LumaSourceKind::PackedColor(_))
+    {
+        return median_blur_rows_5x5_clamp_scalar_columns_derived(
+            src, dst, window, luma_ring, luma_tags,
+        );
+    }
     if config.radius == 2
         && config.border == BorderMode::Clamp
         && matches!(
@@ -708,7 +724,6 @@ pub(crate) fn median_blur_rows(
     result
 }
 
-#[cfg(not(any(feature = "rayon", feature = "simd", feature = "x86", feature = "neon")))]
 fn median_5x5_rank_scratch_bytes(width: usize) -> EidosResult<usize> {
     width
         .checked_add(4)
@@ -959,7 +974,6 @@ fn median_blur_rows_5x5_clamp_scalar_columns_native(
     result
 }
 
-#[cfg(not(any(feature = "rayon", feature = "simd", feature = "x86", feature = "neon")))]
 fn median_blur_rows_5x5_clamp_scalar_columns_derived(
     src: LumaRows<'_>,
     dst: &mut eidos_core::VisibleRowsMut<'_>,

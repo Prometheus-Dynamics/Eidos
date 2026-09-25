@@ -246,7 +246,7 @@ unsafe fn horizontal_rows_u8_radius1_radius2_neon(
         );
         x += 16;
     }
-    while x < width - 2 {
+    while x < width.saturating_sub(2) {
         radius1[x] = u16::from(row[x - 1]) + 2 * u16::from(row[x]) + u16::from(row[x + 1]);
         radius2[x] = radius2_scalar(row, x);
         x += 1;
@@ -288,7 +288,7 @@ unsafe fn horizontal_row_u8_radius2_neon(row: &[u8], out: &mut [u16]) {
         );
         x += 16;
     }
-    while x < width - 2 {
+    while x < width.saturating_sub(2) {
         out[x] = radius2_scalar(row, x);
         x += 1;
     }
