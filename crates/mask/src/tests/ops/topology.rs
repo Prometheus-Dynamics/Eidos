@@ -793,3 +793,112 @@ fn neighborhood_filters_match_oracles_across_bench_fixture_patterns() {
         assert_mask_padding(&sparse, width, height, 3);
     }
 }
+
+/// Deterministic masks whose foreground density varies by seed. Dense
+/// multi-row runs are what exposed the in-place span-fill bug: a queued run
+/// was filled in full but only its first pixel was propagated.
+fn random_topology_mask(width: usize, height: usize, seed: u32, density: u32) -> Vec<u8> {
+    let mut state = seed | 1;
+    (0..width * height)
+        .map(|_| {
+            state ^= state << 13;
+            state ^= state >> 17;
+            state ^= state << 5;
+            if state % 100 < density { 255 } else { 0 }
+        })
+        .collect()
+}
+
+fn topology_cases() -> impl Iterator<Item = (usize, usize, Vec<u8>)> {
+    let sizes = [
+        (1, 1),
+        (1, 7),
+        (7, 1),
+        (3, 3),
+        (5, 4),
+        (9, 9),
+        (16, 5),
+        (37, 23),
+        (64, 48),
+    ];
+    sizes.into_iter().flat_map(|(width, height)| {
+        [20, 45, 55, 70, 90].into_iter().map(move |density| {
+            let seed = 0x7A11_0000 ^ (width * 131 + height * 7 + density as usize) as u32;
+            (
+                width,
+                height,
+                random_topology_mask(width, height, seed, density),
+            )
+        })
+    })
+}
+
+#[test]
+fn border_clear_and_hole_fill_match_four_connected_oracles_on_random_masks() {
+    for (width, height, source) in topology_cases() {
+        let mut cleared = mask_frame(width as u32, height as u32, 3, &source);
+        BorderClear::new()
+            .apply(MaskInPlaceArgs { mask: &mut cleared })
+            .expect("border clear");
+        assert_eq!(
+            visible_mask_bytes(&cleared, width, height),
+            border_clear_oracle(&source, width, height),
+            "border clear {width}x{height}"
+        );
+
+        let mut filled = mask_frame(width as u32, height as u32, 3, &source);
+        HoleFill::new()
+            .apply(MaskInPlaceArgs { mask: &mut filled })
+            .expect("hole fill");
+        assert_eq!(
+            visible_mask_bytes(&filled, width, height),
+            hole_fill_oracle(&source, width, height),
+            "hole fill {width}x{height}"
+        );
+    }
+}
+
+#[test]
+fn in_place_seeded_flood_fill_matches_four_connected_oracle_on_random_masks() {
+    for (width, height, source) in topology_cases() {
+        let seeds = [
+            (0, 0),
+            (width / 2, height / 2),
+            (width - 1, height - 1),
+            (width / 3, height.saturating_sub(1)),
+        ];
+        for (seed_x, seed_y) in seeds {
+            for fill in [0u8, 255] {
+                let target_on = source[seed_y * width + seed_x] != 0;
+                let mut expected = source.clone();
+                if target_on != (fill != 0) {
+                    let mut visited = vec![false; width * height];
+                    for (x, y) in four_connected_region(
+                        &source,
+                        width,
+                        height,
+                        seed_x,
+                        seed_y,
+                        target_on,
+                        &mut visited,
+                    ) {
+                        expected[y * width + x] = fill;
+                    }
+                }
+                let mut mask = mask_frame(width as u32, height as u32, 3, &source);
+                SeededFloodFill::new(SeededFloodFillConfig { fill })
+                    .apply(SeededFloodFillArgs {
+                        mask: &mut mask,
+                        seed_x: seed_x as u32,
+                        seed_y: seed_y as u32,
+                    })
+                    .expect("seeded flood fill");
+                assert_eq!(
+                    visible_mask_bytes(&mask, width, height),
+                    expected,
+                    "flood fill {width}x{height} seed ({seed_x}, {seed_y}) fill {fill}"
+                );
+            }
+        }
+    }
+}

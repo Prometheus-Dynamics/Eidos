@@ -92,8 +92,8 @@ fn registered_sidecar_slice_has_one_declaration_per_cell_for_three_explicit_vari
 
 #[test]
 fn median_and_speckle_full_variant_preflight_succeeds_individually_and_together() {
-    assert_eq!(MYRA_OPERATION_VARIANTS.len(), 113);
-    assert_eq!(expected_myra_matrix_cells().len(), 1_408);
+    assert_eq!(MYRA_OPERATION_VARIANTS.len(), 122);
+    assert_eq!(expected_myra_matrix_cells().len(), 1_426);
     let declarations = declarations();
     let median = configured_declarations("median_5x5_clamp");
     let speckle = configured_declarations("speckle_radius1_threshold16_clamp");

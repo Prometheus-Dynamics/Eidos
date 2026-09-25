@@ -36,8 +36,8 @@ TARGET_CPU = "cortex-a76"
 RUSTFLAGS = f"-C target-cpu={TARGET_CPU}"
 DEFAULT_HOST = "root@172.31.250.1"
 DEFAULT_REMOTE_ROOT = "/tmp/eidos-myra-ops-cm5"
-FULL_MATRIX_NAMED_OPERATION_VARIANTS = 113
-FULL_MATRIX_CELL_COUNT = 1_408
+FULL_MATRIX_NAMED_OPERATION_VARIANTS = 122
+FULL_MATRIX_CELL_COUNT = 1_426
 IN_PLACE_RESET_BANK_CAPACITY = 4
 RAW_FIELDS = (
     "implementation",
@@ -234,6 +234,17 @@ MOTION_BACKGROUND_OPERATIONS = (
     "running_average_background_alpha0p05_threshold16",
     "running_variance_background_alpha0p05_variance0p05_sigma3_threshold16",
 )
+MASK_TOPOLOGY_OPERATIONS = (
+    "mask_copy",
+    "distance_transform_l1",
+    "distance_transform_cityblock",
+    "distance_transform_chessboard",
+    "distance_transform_l2",
+    "hit_or_miss_vertical_line3x3",
+    "flood_fill_seeded_center",
+    "clear_border",
+    "fill_holes",
+)
 EXPECTED_OPERATIONS = (
     *LUMA_OPERATIONS,
     *FILTER_OPERATIONS,
@@ -256,6 +267,7 @@ EXPECTED_OPERATIONS = (
     "channel_swap",
     "in_place_channel_swap",
     "threshold_color_luma64_192",
+    *MASK_TOPOLOGY_OPERATIONS,
 )
 LUMA_FORMATS = (
     "R8",
@@ -436,6 +448,9 @@ def full_expected_cells() -> frozenset[CellKey]:
             cells.add(
                 ("color_mask", "threshold_color_luma64_192", input_format, output_format)
             )
+    for operation in MASK_TOPOLOGY_OPERATIONS:
+        for format_name in LUMA_OUTPUT_FORMATS:
+            cells.add(("mask_topology", operation, format_name, format_name))
     if len(EXPECTED_OPERATIONS) != FULL_MATRIX_NAMED_OPERATION_VARIANTS:
         raise AssertionError("CM5 operation manifest count is stale")
     if len(cells) != FULL_MATRIX_CELL_COUNT:
@@ -503,7 +518,7 @@ def parse_args(repo_root: Path) -> argparse.Namespace:
     timestamp = dt.datetime.now(dt.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     parser = argparse.ArgumentParser(
         description=(
-            "Cross-build eight exact AArch64 profiles of the 113-variant/1408-cell "
+            "Cross-build eight exact AArch64 profiles of the 122-variant/1426-cell "
             "Myra operation matrix, publish them atomically to a CM5, run the "
             "calibrated suite, and archive all evidence."
         )
@@ -921,8 +936,8 @@ def remote_runner_source() -> str:
           echo "rayon_threads=$rayon_threads"
           echo "operations=${operations:-all}"
           echo "route_sidecar=$route_sidecar"
-          echo "full_matrix_named_operation_variants=113"
-          echo "full_matrix_cell_count=1408"
+          echo "full_matrix_named_operation_variants=122"
+          echo "full_matrix_cell_count=1426"
           echo "profile_order=scalar,rayon,simd,simd+rayon,neon,neon+rayon,simd+neon,simd+neon+rayon"
         } > "$run_dir/run_parameters.txt"
 
@@ -2131,7 +2146,7 @@ def validate_operations(raw: str) -> None:
     unknown = sorted(set(operations) - set(EXPECTED_OPERATIONS))
     if unknown:
         raise ValueError(
-            f"--operations contains IDs outside the 113-variant matrix: {unknown}"
+            f"--operations contains IDs outside the 122-variant matrix: {unknown}"
         )
 
 

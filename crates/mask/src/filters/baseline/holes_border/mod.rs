@@ -428,8 +428,10 @@ fn flood_clear_border_seed(
     if data[y * stride + x] == 0 {
         return;
     }
+    // Queue entries are `(start index, end x)` run pairs.
     queue.clear();
     queue.push((y * width + x) as u32);
+    queue.push(x as u32);
     data[y * stride + x] = 0;
 
     let mut head = 0usize;
@@ -439,9 +441,9 @@ fn flood_clear_border_seed(
             head = 0;
         }
         let index = queue[head] as usize;
-        head += 1;
+        let mut right = queue[head + 1] as usize;
+        head += 2;
         let mut left = index % width;
-        let mut right = left;
         let y = index / width;
 
         while left > 0 && mark_matching_mask_in_place(data, stride, left - 1, y, true, 0) {

@@ -21,6 +21,7 @@
 
 #include <opencv2/core.hpp>
 #include <opencv2/core/ocl.hpp>
+#include <opencv2/geometry/2d.hpp>
 #include <opencv2/imgcodecs.hpp>
 #include <opencv2/imgproc.hpp>
 
@@ -31,8 +32,8 @@ constexpr std::uint64_t kFnvOffset = 14695981039346656037ULL;
 constexpr std::uint64_t kFnvPrime = 1099511628211ULL;
 constexpr double kTranslateX = 7.0;
 constexpr double kTranslateY = -5.0;
-constexpr std::size_t kFullMatrixNamedOperationVariants = 113;
-constexpr std::size_t kFullMatrixCellCount = 1'408;
+constexpr std::size_t kFullMatrixNamedOperationVariants = 122;
+constexpr std::size_t kFullMatrixCellCount = 1'426;
 constexpr std::size_t kInPlaceResetBankCapacity = 4;
 constexpr std::size_t kPyramidLevels = 4;
 constexpr std::uint8_t kMotionMaskThreshold = 8;
@@ -544,7 +545,7 @@ const char* reference_kind(const CellMetadata& metadata) {
     if (category == "geometry" || category == "morphology" || category == "mask" ||
         category == "luma_adjust" || category == "color_adjust" ||
         category == "color_to_luma" || category == "channel_swap" ||
-        category == "channel_swap_in_place") {
+        category == "channel_swap_in_place" || category == "mask_topology") {
         return "opencv_primitive";
     }
     if (category == "color_mask") return "opencv_primitive_pipeline";
@@ -2532,6 +2533,124 @@ void run_color_mask_matrix(
     }
 }
 
+// Binary-mask topology cells over the thresholded Myra mask. Each OpenCV
+// recipe reproduces the Eidos semantics exactly:
+// - Eidos treats pixels outside the image as background for hit-or-miss and
+//   as neither side for flood/clear/fill, so the recipes pad explicitly.
+// - Distance transforms use OpenCV's 8-bit L1 path, or float output saturated
+//   by convertTo for chessboard and precise L2.
+void run_mask_topology_matrix(
+    const Options& options,
+    std::ostream& csv,
+    const cv::Mat& luma) {
+    if (!selected(options.categories, "mask_topology")) {
+        return;
+    }
+    cv::Mat binary(luma.rows, luma.cols, CV_8UC1);
+    cv::threshold(luma, binary, 127.0, 255.0, cv::THRESH_BINARY);
+    const int width = binary.cols;
+    const int height = binary.rows;
+    const cv::Rect inner(1, 1, width, height);
+    const cv::Mat hit_or_miss_kernel = (cv::Mat_<int>(3, 3) << 0, 1, 0, -1, 1, -1, 0, 1, 0);
+    const cv::Point seed(width / 2, height / 2);
+    const bool seed_on = binary.at<std::uint8_t>(seed) != 0;
+    const cv::Scalar seed_lo(seed_on ? 254 : 0);
+    const cv::Scalar seed_up(0);
+    const char* operations[] = {
+        "mask_copy",
+        "distance_transform_l1",
+        "distance_transform_cityblock",
+        "distance_transform_chessboard",
+        "distance_transform_l2",
+        "hit_or_miss_vertical_line3x3",
+        "flood_fill_seeded_center",
+        "clear_border",
+        "fill_holes",
+    };
+    for (const auto& format : kLumaOutputs) {
+        if (!selected(options.formats, format.name)) {
+            continue;
+        }
+        for (const char* operation : operations) {
+            if (!selected(options.operations, operation)) {
+                continue;
+            }
+            const std::string_view op(operation);
+            const CellMetadata metadata{"mask_topology",
+                                        operation,
+                                        format.name,
+                                        format.name,
+                                        "exact_candidate",
+                                        "checksum decides equivalence"};
+            cv::Mat padded(height + 2, width + 2, CV_8UC1);
+            if (op == "clear_border" || op == "fill_holes") {
+                std::vector<cv::Mat> bank = make_reset_bank(binary);
+                cv::Mat holes(height, width, CV_8UC1);
+                auto reset = [&](std::size_t count) { reset_bank(binary, bank, count); };
+                auto apply = [&](std::size_t index) {
+                    cv::Mat& mask = bank[index];
+                    if (op == "clear_border") {
+                        cv::copyMakeBorder(mask, padded, 1, 1, 1, 1, cv::BORDER_CONSTANT,
+                                           cv::Scalar(255));
+                        cv::floodFill(padded, cv::Point(0, 0), cv::Scalar(0), nullptr,
+                                      cv::Scalar(254), cv::Scalar(0),
+                                      4 | cv::FLOODFILL_FIXED_RANGE);
+                        padded(inner).copyTo(mask);
+                    } else {
+                        cv::copyMakeBorder(mask, padded, 1, 1, 1, 1, cv::BORDER_CONSTANT,
+                                           cv::Scalar(0));
+                        cv::floodFill(padded, cv::Point(0, 0), cv::Scalar(255), nullptr,
+                                      cv::Scalar(0), cv::Scalar(0),
+                                      4 | cv::FLOODFILL_FIXED_RANGE);
+                        cv::compare(padded(inner), cv::Scalar(0), holes, cv::CMP_EQ);
+                        cv::bitwise_or(mask, holes, mask);
+                    }
+                };
+                benchmark_in_place_cell(
+                    options, csv, metadata, width, height, bank[0], reset, apply);
+                continue;
+            }
+
+            cv::Mat output(height, width, CV_8UC1);
+            cv::Mat distance(height, width, CV_32FC1);
+            cv::Mat flood_image = binary.clone();
+            cv::Mat bordered(height + 2, width + 2, CV_8UC1);
+            cv::Mat* checksum_target = &output;
+            cv::Mat padded_view = padded(inner);
+            if (op == "hit_or_miss_vertical_line3x3" || op == "flood_fill_seeded_center") {
+                checksum_target = &padded_view;
+            }
+            auto apply = [&]() {
+                if (op == "mask_copy") {
+                    binary.copyTo(output);
+                } else if (op == "distance_transform_l1" || op == "distance_transform_cityblock") {
+                    cv::distanceTransform(binary, output, cv::DIST_L1, 3, CV_8U);
+                } else if (op == "distance_transform_chessboard") {
+                    cv::distanceTransform(binary, distance, cv::DIST_C, 3, CV_32F);
+                    distance.convertTo(output, CV_8U);
+                } else if (op == "distance_transform_l2") {
+                    cv::distanceTransform(binary, distance, cv::DIST_L2, cv::DIST_MASK_PRECISE,
+                                          CV_32F);
+                    distance.convertTo(output, CV_8U);
+                } else if (op == "hit_or_miss_vertical_line3x3") {
+                    cv::copyMakeBorder(binary, bordered, 1, 1, 1, 1, cv::BORDER_CONSTANT,
+                                       cv::Scalar(0));
+                    cv::morphologyEx(bordered, padded, cv::MORPH_HITMISS, hit_or_miss_kernel);
+                } else if (op == "flood_fill_seeded_center") {
+                    padded.setTo(0);
+                    cv::floodFill(flood_image, padded, seed, cv::Scalar(255), nullptr, seed_lo,
+                                  seed_up,
+                                  4 | cv::FLOODFILL_MASK_ONLY | cv::FLOODFILL_FIXED_RANGE |
+                                      (255 << 8));
+                } else {
+                    fail("unknown mask topology operation " + std::string(op));
+                }
+            };
+            benchmark_cell(options, csv, metadata, width, height, *checksum_target, apply);
+        }
+    }
+}
+
 void run_channel_swap_matrix(
     const Options& options,
     std::ostream& csv,
@@ -2719,6 +2838,7 @@ int run(const Options& options) {
     run_channel_swap_matrix(options, csv, rgb, luma);
     run_in_place_channel_swap_matrix(options, csv, rgb, luma);
     run_color_mask_matrix(options, csv, rgb, luma);
+    run_mask_topology_matrix(options, csv, luma);
     if (gExecutedCellKeys != expected_cell_keys) {
         const std::size_t missing = static_cast<std::size_t>(std::count_if(
             expected_cell_keys.begin(), expected_cell_keys.end(), [](const auto& key) {

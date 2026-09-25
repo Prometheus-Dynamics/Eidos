@@ -35,13 +35,14 @@ EXPECTED_FULL_CATEGORY_CELLS = {
     "luma_adjust": 16,
     "luma_arithmetic": 100,
     "mask": 30,
+    "mask_topology": 18,
     "morphology": 56,
     "motion": 124,
     "pyramid": 10,
     "sharpen": 4,
 }
 EXPECTED_FULL_CELLS = sum(EXPECTED_FULL_CATEGORY_CELLS.values())
-EXPECTED_FULL_NAMED_OPERATION_VARIANTS = 113
+EXPECTED_FULL_NAMED_OPERATION_VARIANTS = 122
 IN_PLACE_RESET_BANK_CAPACITY = 4
 IN_PLACE_BATCH_TIMING = (
     "logical batch split into reset-bank chunks; reset copies excluded and timed chunk durations summed"

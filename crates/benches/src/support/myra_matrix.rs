@@ -221,7 +221,7 @@ impl MyraFormatDomain {
 
 /// Formal full-matrix cardinality. Tests derive this independently from the
 /// manifest and reject duplicate cell identities.
-pub const MYRA_EXPECTED_MATRIX_CELL_COUNT: usize = 1_408;
+pub const MYRA_EXPECTED_MATRIX_CELL_COUNT: usize = 1_426;
 
 /// How literally a configured benchmark variant binds to its support-catalog
 /// operation label.
@@ -286,6 +286,9 @@ macro_rules! myra_format_domain {
     };
     ("mask", $operation:tt) => {
         MyraFormatDomain::LumaOutputToLumaOutput
+    };
+    ("mask_topology", $operation:tt) => {
+        MyraFormatDomain::LumaSameFormat
     };
     ("morphology", $operation:tt) => {
         MyraFormatDomain::LumaOutputToLumaOutput
@@ -698,6 +701,45 @@ pub const MYRA_OPERATION_VARIANTS: &[MyraOperationVariant] = &[
     myra_variant!("mask", "mask_or_shifted", "mask", "combine"),
     myra_variant!("mask", "mask_subtract_shifted", "mask", "combine"),
     myra_variant!("mask", "mask_xor_shifted", "mask", "combine"),
+    myra_variant!("mask_topology", "clear_border", "mask", "clear_border"),
+    myra_variant!(
+        "mask_topology",
+        "distance_transform_chessboard",
+        "mask",
+        "distance_transform_chessboard"
+    ),
+    myra_variant!(
+        "mask_topology",
+        "distance_transform_cityblock",
+        "mask",
+        "distance_transform_cityblock"
+    ),
+    myra_variant!(
+        "mask_topology",
+        "distance_transform_l1",
+        "mask",
+        "distance_transform"
+    ),
+    myra_variant!(
+        "mask_topology",
+        "distance_transform_l2",
+        "mask",
+        "distance_transform_l2"
+    ),
+    myra_variant!("mask_topology", "fill_holes", "mask", "fill_holes"),
+    myra_variant!(
+        "mask_topology",
+        "flood_fill_seeded_center",
+        "mask",
+        "flood_fill_seeded"
+    ),
+    myra_variant!(
+        "mask_topology",
+        "hit_or_miss_vertical_line3x3",
+        "mask",
+        "hit_or_miss"
+    ),
+    myra_variant!("mask_topology", "mask_copy", "mask", "copy"),
     myra_variant!(
         "morphology",
         "morphology_blackhat_binary_3x3",
@@ -1105,7 +1147,7 @@ pub fn myra_operation_variants_csv() -> String {
     out
 }
 
-/// Expands all 113 configured variants into the exact deterministic format-cell
+/// Expands all 122 configured variants into the exact deterministic format-cell
 /// sequence expected from an unfiltered Myra runner invocation.
 pub fn expected_myra_matrix_cells() -> Vec<MyraMatrixCell> {
     let mut cells = Vec::with_capacity(MYRA_EXPECTED_MATRIX_CELL_COUNT);

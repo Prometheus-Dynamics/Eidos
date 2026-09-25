@@ -92,16 +92,18 @@ pub(crate) fn seeded_flood_fill_roi(
         })?;
     let stride = plane.stride();
     let data = plane.data();
+    // Queue entries are `(start index, end x)` run pairs.
     queue.push((seed_y * width + seed_x) as u32);
+    queue.push(seed_x as u32);
     data[seed_y * stride + seed_x] = fill_value;
 
     let mut filled = 1u32;
     let mut head = 0usize;
     while head < queue.len() {
         let index = queue[head] as usize;
-        head += 1;
+        let mut right = queue[head + 1] as usize;
+        head += 2;
         let mut left = index % width;
-        let mut right = left;
         let y = index / width;
 
         while left > x_min

@@ -54,6 +54,11 @@ use eidos_mask::{
     MaskCombineOp, Morphology, MorphologyArgs, MorphologyConfig, MorphologyOp, OtsuThreshold,
     OtsuThresholdArgs, ThresholdArgs, ThresholdConfig, ThresholdLuma, TriangleThreshold,
 };
+use eidos_mask::{
+    BorderClear, DistanceMetric, DistanceTransform, DistanceTransformArgs, FloodFillOutputArgs,
+    FloodFillOutputMode, HitOrMiss, HitOrMissArgs, HitOrMissKernel, HitOrMissValue, HoleFill,
+    MaskCopy, MaskCopyArgs, MaskInPlaceArgs, SeededFloodFill, SeededFloodFillConfig,
+};
 use eidos_motion::{
     AbsoluteDifference, AbsoluteDifferenceArgs, BackgroundShadowPolicy, BackgroundUpdatePolicy,
     DifferenceMode, FrameDifference, FrameDifferenceArgs, FrameDifferenceConfig, HeatMapFade,
@@ -285,6 +290,19 @@ const MOTION_HIGHLIGHT_OPERATIONS: &[(MotionHighlightBlendMode, &str)] = &[
 const CHANNEL_SWAP_OPERATION: &str = "channel_swap";
 const IN_PLACE_CHANNEL_SWAP_OPERATION: &str = "in_place_channel_swap";
 const COLOR_MASK_LUMA_OPERATION: &str = "threshold_color_luma64_192";
+/// Binary-mask topology variants over the thresholded Myra mask. Every cell is
+/// same-format R8 or GREY; the last two run in place from a reset bank.
+const MASK_TOPOLOGY_OPERATIONS: &[&str] = &[
+    "mask_copy",
+    "distance_transform_l1",
+    "distance_transform_cityblock",
+    "distance_transform_chessboard",
+    "distance_transform_l2",
+    "hit_or_miss_vertical_line3x3",
+    "flood_fill_seeded_center",
+    "clear_border",
+    "fill_holes",
+];
 
 #[derive(Clone, Copy, Debug)]
 enum PackedColorspaceOperation {
@@ -751,6 +769,9 @@ fn main() -> BenchResult<()> {
     }
     if wants_category(&args, "color_mask") {
         run_color_mask_matrix(&args, &rgb, &luma, &mut rows)?;
+    }
+    if wants_category(&args, "mask_topology") {
+        run_mask_topology_matrix(&args, &luma, &mut rows)?;
     }
     validate_emitted_matrix(&args, &rows, &expected_cells)?;
     let route_sidecar_csv = route_sidecar
@@ -2734,6 +2755,148 @@ fn run_color_mask_matrix(
     Ok(())
 }
 
+fn run_mask_topology_matrix(
+    args: &Args,
+    luma: &GrayImage,
+    rows: &mut Vec<SampleRow>,
+) -> BenchResult<()> {
+    let (width, height) = luma.dimensions();
+    for &format in LUMA_OUTPUT_FORMATS {
+        if !wants_format(args, format.name) {
+            continue;
+        }
+        let src = binary_mask_from_luma(format, luma)?;
+        for &operation in MASK_TOPOLOGY_OPERATIONS {
+            if !wants_operation(args, operation) {
+                continue;
+            }
+            let metadata =
+                CellMetadata::exact("mask_topology", operation, format.name, format.name);
+            let dimensions = Dimensions::full(width, height);
+            if matches!(operation, "clear_border" | "fill_holes") {
+                let mut bank = allocate_mask_reset_bank(width, height, format.fourcc, &src)?;
+                let mut clear = BorderClear::new();
+                let mut holes = HoleFill::new();
+                let mut run = |mask: &mut MaskFrame| -> BenchResult<()> {
+                    if operation == "clear_border" {
+                        clear.apply(MaskInPlaceArgs { mask })?;
+                    } else {
+                        holes.apply(MaskInPlaceArgs { mask })?;
+                    }
+                    Ok(())
+                };
+                measure_in_place_cell(
+                    args,
+                    metadata,
+                    dimensions,
+                    |action| match action {
+                        InPlaceBenchAction::ResetBatch(count) => {
+                            reset_mask_bank(&src, &mut bank, count)?;
+                            Ok(0)
+                        }
+                        InPlaceBenchAction::Run(index) => {
+                            let mask = bank.get_mut(index).ok_or_else(|| {
+                                invalid_input("mask topology reset-bank index is out of range")
+                            })?;
+                            run(mask)?;
+                            black_box(mask.as_frame());
+                            Ok(0)
+                        }
+                        InPlaceBenchAction::Checksum => {
+                            reset_mask_bank(&src, &mut bank, 1)?;
+                            run(&mut bank[0])?;
+                            checksum_frame(bank[0].as_frame())
+                        }
+                    },
+                    rows,
+                )?;
+                continue;
+            }
+
+            let mut dst = allocate_mask(width, height, format.fourcc)?;
+            let mut copy = MaskCopy::new();
+            let mut distance = DistanceTransform::new();
+            let mut hit_or_miss = HitOrMiss::new(vertical_line_hit_or_miss_kernel());
+            let mut flood = SeededFloodFill::new(SeededFloodFillConfig { fill: 255 });
+            let metric = match operation {
+                "distance_transform_l1" | "distance_transform_cityblock" => {
+                    Some(DistanceMetric::L1)
+                }
+                "distance_transform_chessboard" => Some(DistanceMetric::Chessboard),
+                "distance_transform_l2" => Some(DistanceMetric::L2),
+                _ => None,
+            };
+            measure_cell(
+                args,
+                metadata,
+                dimensions,
+                |action| match action {
+                    BenchAction::Run => {
+                        match (operation, metric) {
+                            (_, Some(metric)) => distance.apply_metric(
+                                metric,
+                                DistanceTransformArgs {
+                                    src: &src,
+                                    dst: &mut dst,
+                                },
+                            )?,
+                            ("mask_copy", None) => copy.apply(MaskCopyArgs {
+                                src: &src,
+                                dst: &mut dst,
+                                roi: None,
+                            })?,
+                            ("hit_or_miss_vertical_line3x3", None) => {
+                                hit_or_miss.apply(HitOrMissArgs {
+                                    src: &src,
+                                    dst: &mut dst,
+                                })?
+                            }
+                            ("flood_fill_seeded_center", None) => {
+                                flood.apply_output(
+                                    FloodFillOutputMode::Mask,
+                                    FloodFillOutputArgs {
+                                        src: &src,
+                                        dst: &mut dst,
+                                        seed_x: width / 2,
+                                        seed_y: height / 2,
+                                    },
+                                )?;
+                            }
+                            _ => {
+                                return Err(invalid_input(format!(
+                                    "unknown mask topology operation {operation}"
+                                ))
+                                .into());
+                            }
+                        }
+                        black_box(dst.as_frame());
+                        Ok(0)
+                    }
+                    BenchAction::Checksum => checksum_frame(dst.as_frame()),
+                },
+                rows,
+            )?;
+        }
+    }
+    Ok(())
+}
+
+/// Foreground centre column with background left/right neighbours: a
+/// one-pixel-wide vertical line detector.
+fn vertical_line_hit_or_miss_kernel() -> HitOrMissKernel {
+    use HitOrMissValue::{Any, Background, Foreground};
+
+    HitOrMissKernel::new(
+        3,
+        3,
+        1,
+        1,
+        vec![
+            Any, Foreground, Any, Background, Foreground, Background, Any, Foreground, Any,
+        ],
+    )
+}
+
 fn run_channel_swap_matrix(
     args: &Args,
     rgb: &RgbImage,
@@ -2999,7 +3162,8 @@ fn reference_kind(metadata: &CellMetadata) -> BenchResult<&'static str> {
         | "color_adjust"
         | "color_to_luma"
         | "channel_swap"
-        | "channel_swap_in_place" => "opencv_primitive",
+        | "channel_swap_in_place"
+        | "mask_topology" => "opencv_primitive",
         "color_mask" => "opencv_primitive_pipeline",
         _ => {
             return Err(invalid_input(format!(
@@ -3693,6 +3857,11 @@ fn runner_declared_variants() -> BTreeSet<(&'static str, &'static str)> {
     variants.insert(("channel_swap", CHANNEL_SWAP_OPERATION));
     variants.insert(("channel_swap_in_place", IN_PLACE_CHANNEL_SWAP_OPERATION));
     variants.insert(("color_mask", COLOR_MASK_LUMA_OPERATION));
+    variants.extend(
+        MASK_TOPOLOGY_OPERATIONS
+            .iter()
+            .map(|operation| ("mask_topology", *operation)),
+    );
     variants
 }
 
@@ -3716,6 +3885,7 @@ fn runner_declared_variant_count() -> usize {
         + 1 // channel swap
         + 1 // in-place channel swap
         + 1 // luma-range color mask
+        + MASK_TOPOLOGY_OPERATIONS.len()
 }
 
 fn manifest_variant_keys() -> BTreeSet<(&'static str, &'static str)> {
@@ -4183,7 +4353,7 @@ fn print_help() {
          --warmup N               Untimed calls per cell (default 3)\n\
          --min-sample-ms MS       Calibrated window target (default 100)\n\
          --max-batch N            Calibration cap (default 1048576)\n\
-         --categories CSV         luma,filter,luma_arithmetic,luma_adjust,color_adjust,color_to_luma,colorspace,pyramid,sharpen,geometry,morphology,mask,motion,channel_swap,channel_swap_in_place,color_mask\n\
+         --categories CSV         luma,filter,luma_arithmetic,luma_adjust,color_adjust,color_to_luma,colorspace,pyramid,sharpen,geometry,morphology,mask,motion,channel_swap,channel_swap_in_place,color_mask,mask_topology\n\
          --operations CSV         Exact operation IDs\n\
          --formats CSV            Exact format labels"
     );
@@ -4258,7 +4428,7 @@ mod tests {
     #[test]
     fn runner_and_filters_are_locked_to_the_myra_manifest() {
         validate_runner_manifest().expect("runner declarations match manifest");
-        assert_eq!(runner_declared_variant_count(), 113);
+        assert_eq!(runner_declared_variant_count(), 122);
 
         let mut args = test_args();
         args.operations = Some(BTreeSet::from(["not_a_real_operation".to_owned()]));
@@ -4390,11 +4560,14 @@ mod tests {
         assert_eq!(filter_cells + mask_cells + motion_cells, 230);
         // Totals before the stateful-background and first color expansions.
         assert_eq!(
-            FULL_MATRIX_NAMED_OPERATION_VARIANTS - 2 - FIRST_COLOR_EXPANSION_VARIANTS,
+            FULL_MATRIX_NAMED_OPERATION_VARIANTS
+                - 2
+                - FIRST_COLOR_EXPANSION_VARIANTS
+                - LATER_EXPANSION_VARIANTS,
             109
         );
         assert_eq!(
-            FULL_MATRIX_CELL_COUNT - 40 - FIRST_COLOR_EXPANSION_CELLS,
+            FULL_MATRIX_CELL_COUNT - 40 - FIRST_COLOR_EXPANSION_CELLS - LATER_EXPANSION_CELLS,
             1_350
         );
     }
@@ -4418,21 +4591,48 @@ mod tests {
             LUMA_INPUT_FORMATS.len() * LUMA_OUTPUT_FORMATS.len()
         );
         assert_eq!(
-            FULL_MATRIX_NAMED_OPERATION_VARIANTS - FIRST_COLOR_EXPANSION_VARIANTS,
+            FULL_MATRIX_NAMED_OPERATION_VARIANTS
+                - FIRST_COLOR_EXPANSION_VARIANTS
+                - LATER_EXPANSION_VARIANTS,
             111
         );
-        assert_eq!(FULL_MATRIX_CELL_COUNT - FIRST_COLOR_EXPANSION_CELLS, 1_390);
+        assert_eq!(
+            FULL_MATRIX_CELL_COUNT - FIRST_COLOR_EXPANSION_CELLS - LATER_EXPANSION_CELLS,
+            1_390
+        );
     }
 
     /// In-place channel swap (6 packed same-format cells) and the luma-range
     /// color mask (6 packed inputs x 2 luma outputs).
     const FIRST_COLOR_EXPANSION_VARIANTS: usize = 2;
     const FIRST_COLOR_EXPANSION_CELLS: usize = 6 + 12;
+    /// Nine binary-mask topology variants, each R8->R8 and GREY->GREY.
+    const MASK_TOPOLOGY_EXPANSION_VARIANTS: usize = 9;
+    const MASK_TOPOLOGY_EXPANSION_CELLS: usize = 9 * 2;
+    const LATER_EXPANSION_VARIANTS: usize = MASK_TOPOLOGY_EXPANSION_VARIANTS;
+    const LATER_EXPANSION_CELLS: usize = MASK_TOPOLOGY_EXPANSION_CELLS;
+
+    #[test]
+    fn mask_topology_expansion_adds_exactly_nine_variants_and_18_cells() {
+        assert_eq!(
+            MASK_TOPOLOGY_OPERATIONS.len(),
+            MASK_TOPOLOGY_EXPANSION_VARIANTS
+        );
+        assert_eq!(
+            MASK_TOPOLOGY_OPERATIONS.len() * LUMA_OUTPUT_FORMATS.len(),
+            MASK_TOPOLOGY_EXPANSION_CELLS
+        );
+        assert_eq!(FULL_MATRIX_NAMED_OPERATION_VARIANTS, 122);
+        assert_eq!(FULL_MATRIX_CELL_COUNT, 1_426);
+    }
 
     #[test]
     fn first_color_expansion_adds_exactly_two_variants_and_18_cells() {
-        assert_eq!(FULL_MATRIX_NAMED_OPERATION_VARIANTS, 113);
-        assert_eq!(FULL_MATRIX_CELL_COUNT, 1_408);
+        assert_eq!(
+            FULL_MATRIX_NAMED_OPERATION_VARIANTS - LATER_EXPANSION_VARIANTS,
+            113
+        );
+        assert_eq!(FULL_MATRIX_CELL_COUNT - LATER_EXPANSION_CELLS, 1_408);
         assert_eq!(
             PACKED_FORMATS.len() + PACKED_FORMATS.len() * LUMA_OUTPUT_FORMATS.len(),
             18

@@ -25,11 +25,11 @@ summaries and ad hoc notes are not.
 | Public operation identities | 191 |
 | Benchmark-eligible identities | 179 |
 | Provisionally excluded identities | 12 |
-| Eligible identities represented | 65 / 179 (36.3%) |
-| Eligible identities still missing | 114 |
+| Eligible identities represented | 74 / 179 (41.3%) |
+| Eligible identities still missing | 105 |
 | Represented identities at all-cell scalar parity | 15 / 63 (23.8%) |
 | Represented identities with exact cells at exact scalar parity | 10 / 37 (27.0%) |
-| Current represented matrix | 113 variants / 1,408 cells / 16 categories (the 2026-07-27 seal covered 111 / 1,390 / 14) |
+| Current represented matrix | 122 variants / 1,426 cells / 17 categories (the 2026-07-27 seal covered 111 / 1,390 / 14) |
 | Sealed-evidence exact scope | 76 variants / 522 cells |
 | Post-seal filtered exact progress | +12 complete variants / +61 winning cells; box 3x3 and 5x5 are each 8/8, sharpen is 4/4, Gaussian 3x3 and 5x5 are each 8/8, Median 5x5 is 8/8, Speckle radius-1 is 8/8, hysteresis is 8/8, frame difference is 8/8, exact-half Area/Linear are 2/8 and 3/8 at the default target, nearest-half and nearest-quarter are each 8/8, and retained mask-combine pass 1 is 0/16 |
 | Required backend profiles | 16: 8 desktop + 8 CM5 |
@@ -209,6 +209,41 @@ Their semantics also differ from OpenCV: Eidos premultiplies with
 and unpremultiplies alpha-zero pixels to the stored value where OpenCV writes
 zero.
 
+### Second expansion batch: mask topology
+
+Landed 2026-09-25: nine exact `mask_topology` variants over the thresholded
+Myra mask (`>= 128`), each R8->R8 and GREY->GREY (18 cells): `mask_copy`,
+`distance_transform_l1` (public `distance_transform`),
+`distance_transform_cityblock`, `distance_transform_chessboard`,
+`distance_transform_l2`, `hit_or_miss_vertical_line3x3`,
+`flood_fill_seeded_center`, and in-place `clear_border` and `fill_holes`.
+The matrix is now 122 variants / 1,408 + 18 = 1,426 cells.
+
+Each OpenCV recipe reproduces Eidos semantics exactly; all 18 cells are
+checksum-identical to OpenCV 5. Hit-or-miss pads with constant 0 before
+`MORPH_HITMISS` because Eidos treats outside pixels as background. Flood fill
+uses `FLOODFILL_MASK_ONLY | FLOODFILL_FIXED_RANGE` on a seed-dependent range.
+Clear-border and fill-holes pad, `floodFill` from the corner, then crop or
+`compare` + `bitwise_or`. Chessboard and precise L2 saturate float output with
+`convertTo`; L1 uses OpenCV's native 8-bit path.
+
+Adding these cells exposed a real Eidos correctness bug. The in-place span
+fills behind `clear_border` and in-place `SeededFloodFill` filled a whole
+neighbor run but queued only its first pixel, whose rightward scan then
+stopped on the run's own already-filled pixels. The rest of each run never
+propagated vertically. On Myra, `clear_border` left border-connected
+foreground behind; a brute-force BFS oracle matched OpenCV, not Eidos. Runs
+are now queued as `(start index, end x)` pairs. The existing
+`border_clear_oracle` helper had never been called by any test; new
+randomized tests compare `BorderClear`, `HoleFill`, and in-place
+`SeededFloodFill` against 4-connected oracles and fail without the fix.
+
+First timing (7 samples, CPU 10; OpenCV/Eidos): L2 distance `1.12x`–`1.26x`,
+copy `0.86x`–`1.80x`, clear-border `0.86x`, L1/cityblock/chessboard
+distance `0.55x`–`0.64x`, fill-holes `0.35x`, flood fill `0.28x`, and
+hit-or-miss `0.09x`. These are algorithmic scalar gaps, not SIMD-width limits,
+and are the next queue for the topology family.
+
 The original proposal was eight color identities:
 `threshold_color`, `in_place_channel_swap`, `alpha_premultiply`,
 `alpha_unpremultiply`, `histogram_color`, `joint_histogram`,
@@ -315,11 +350,11 @@ Performance labels used during development:
 | filter | 34 | 25 | 9 | 0 | 9 |
 | frame | 1 | 0 | 0 | 1 | 1 |
 | geometry | 15 | 10 | 5 | 0 | 5 |
-| mask | 47 | 11 | 36 | 0 | 36 |
+| mask | 47 | 20 | 27 | 0 | 27 |
 | motion | 12 | 8 | 4 | 0 | 4 |
 | sampling | 7 | 0 | 7 | 0 | 7 |
 | temporal | 6 | 0 | 6 | 0 | 6 |
-| Total | 191 | 65 | 114 | 12 | 126 |
+| Total | 191 | 74 | 105 | 12 | 117 |
 
 The live support catalog currently emits 1,610 format rows across 194
 support/implementation crate-operation labels and 191 public summary

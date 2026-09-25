@@ -351,6 +351,12 @@ pub(crate) fn mark_matching_mask_in_place(
     false
 }
 
+/// Fills every matching run of row `y` inside `left..=right` and queues it as
+/// a `(start index, end x)` pair.
+///
+/// The whole run is filled here, so the consumer must start from the queued
+/// end: the filled pixels already look like non-matching pixels, and a scan
+/// from the start alone would stop after one pixel.
 pub(crate) fn enqueue_mask_neighbor_runs_in_place(
     data: &mut [u8],
     width: usize,
@@ -375,6 +381,7 @@ pub(crate) fn enqueue_mask_neighbor_runs_in_place(
                 filled = filled.saturating_add(1);
                 x += 1;
             }
+            queue.push((x - 1) as u32);
         } else {
             x += 1;
         }
