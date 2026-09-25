@@ -242,6 +242,7 @@ pub(in crate::components) fn assign_compact_run_label_eight_with_components_fast
 }
 
 #[inline(always)]
+#[cfg(not(feature = "ccl-run-counters"))]
 pub(in crate::components) fn assign_compact_run_label_eight_fast_no_components(
     current: &mut CompactComponentRun,
     previous_runs: &[CompactComponentRun],

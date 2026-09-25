@@ -1,4 +1,56 @@
 pub(crate) use super::*;
+
+pub(crate) struct PackedColorRowExecution {
+    pub(crate) rows: eidos_frame::row_execution::RowExecutionReport,
+    pub(crate) src_channels: PackedChannels,
+    pub(crate) dst_channels: PackedChannels,
+}
+
+pub(crate) fn channel_swap_frame(
+    args: ColorConvertArgs<'_>,
+) -> EidosResult<PackedColorRowExecution> {
+    validate_same_dimensions(args.src, args.dst)?;
+    let src = validate_readable(args.src)?;
+    let dst = validate_writable(args.dst)?;
+    let src_channels = match src.format_class() {
+        FrameFormatClass::PackedColor(channels) => channels,
+        _ => {
+            return Err(EidosError::UnsupportedFormat {
+                fourcc: args.src.descriptor().fourcc,
+            });
+        }
+    };
+    let dst_channels = match dst.format_class() {
+        FrameFormatClass::PackedColor(channels) => channels,
+        _ => {
+            return Err(EidosError::UnsupportedFormat {
+                fourcc: dst.frame().descriptor().fourcc,
+            });
+        }
+    };
+    let width = args.src.plane_shape(0)?.width;
+    let plan = crate::rows::PackedChannelOrderPlan::new(src_channels, dst_channels);
+    let dst_frame = dst.frame();
+    let rows = if plan.is_copy() {
+        eidos_frame::row_execution::copy_visible_plane(src.frame(), dst_frame, 0)?
+    } else {
+        validate_no_alias_if_required(src.frame(), dst_frame)?;
+        let src_rows = src.frame().visible_rows(0)?;
+        eidos_frame::row_execution::for_each_visible_row_mut(dst_frame, 0, |y, dst_row| {
+            let src_row = src_rows.row(y).ok_or(EidosError::InvalidFrameDescriptor {
+                reason: "packed color conversion source row is outside frame data",
+            })?;
+            crate::rows::channel_swap_row(plan, width, src_row.data(), dst_row);
+            Ok(())
+        })?
+    };
+    Ok(PackedColorRowExecution {
+        rows,
+        src_channels,
+        dst_channels,
+    })
+}
+
 pub(crate) fn convert_packed_color(
     args: ColorConvertArgs<'_>,
     convert: fn(

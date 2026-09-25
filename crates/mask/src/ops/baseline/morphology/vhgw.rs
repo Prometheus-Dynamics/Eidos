@@ -1,4 +1,6 @@
 use super::*;
+#[cfg(feature = "rayon")]
+use rayon::prelude::*;
 
 #[derive(Clone, Copy)]
 struct VhgwRowConfig {
@@ -19,15 +21,21 @@ pub(super) fn vhgw_rect_horizontal(
     radius: usize,
     dilate: bool,
     scratch: &mut Vec<u8>,
-) -> EidosResult<()> {
+) -> EidosResult<MorphologyExecutionReport> {
     let src_rows = src.as_frame().visible_rows(0)?;
-    let mut dst_rows = dst.as_frame_mut().visible_rows_mut(0)?;
+    let dst_rows = dst.as_frame().visible_rows(0)?;
     if src_rows.len() != dst_rows.len() || src_rows.row_bytes() != dst_rows.row_bytes() {
         return Err(EidosError::IncompatibleFrames {
             reason: "morphology source and destination shapes differ",
         });
     }
     let width = src_rows.row_bytes();
+    #[cfg(feature = "rayon")]
+    if should_parallel_vhgw(width, src_rows.len()) {
+        return vhgw_rect_horizontal_rayon(src_rows, dst, radius, dilate);
+    }
+
+    let mut dst_rows = dst.as_frame_mut().visible_rows_mut(0)?;
     let needed = width.saturating_mul(2);
     if scratch.len() < needed {
         scratch.resize(needed, 0);
@@ -54,7 +62,7 @@ pub(super) fn vhgw_rect_horizontal(
             suffix,
         );
     });
-    result
+    result.map(|_| MorphologyExecutionReport::serial())
 }
 
 pub(super) fn vhgw_rect_vertical(
@@ -63,7 +71,7 @@ pub(super) fn vhgw_rect_vertical(
     radius: usize,
     dilate: bool,
     scratch: &mut Vec<u8>,
-) -> EidosResult<()> {
+) -> EidosResult<MorphologyExecutionReport> {
     let src_rows = src.as_frame().visible_rows(0)?;
     let dst_rows = dst.as_frame().visible_rows(0)?;
     if src_rows.len() != dst_rows.len() || src_rows.row_bytes() != dst_rows.row_bytes() {
@@ -101,7 +109,97 @@ pub(super) fn vhgw_rect_vertical(
             dst_data[y * dst_stride + x] = value;
         }
     }
-    Ok(())
+    Ok(MorphologyExecutionReport::serial())
+}
+
+#[cfg(feature = "rayon")]
+fn vhgw_rect_horizontal_rayon(
+    src_rows: eidos_core::VisibleRows<'_>,
+    dst: &mut MaskFrame,
+    radius: usize,
+    dilate: bool,
+) -> EidosResult<MorphologyExecutionReport> {
+    let shape = dst.as_frame().plane_shape(0)?;
+    {
+        // Validate the complete writable layout before splitting it into
+        // disjoint mutable rows. This also materializes owned storage.
+        let rows = dst.as_frame_mut().visible_rows_mut(0)?;
+        debug_assert_eq!(rows.len(), shape.height);
+        debug_assert_eq!(rows.row_bytes(), shape.row_bytes);
+    }
+    let required_len = if shape.height == 0 || shape.row_bytes == 0 {
+        0
+    } else {
+        (shape.height - 1)
+            .checked_mul(shape.stride)
+            .and_then(|prefix| prefix.checked_add(shape.row_bytes))
+            .ok_or(EidosError::InvalidFrameDescriptor {
+                reason: "parallel VHGW destination span overflowed",
+            })?
+    };
+    let mut planes = dst.as_frame_mut().planes_mut();
+    let plane = planes
+        .get_mut(0)
+        .ok_or(EidosError::InvalidFrameDescriptor {
+            reason: "parallel VHGW destination has no writable plane",
+        })?;
+    let actual_len = plane.data().len();
+    let data = plane
+        .data()
+        .get_mut(..required_len)
+        .ok_or_else(|| EidosError::InvalidFrameLayout {
+            reason: format!(
+                "parallel VHGW destination is too small: expected {required_len} bytes, got {actual_len}"
+            ),
+        })?;
+    let workers = rayon::current_num_threads();
+    let target_bands = workers.saturating_mul(4).min(shape.height).max(1);
+    let rows_per_band = shape.height.div_ceil(target_bands);
+    let band_stride =
+        rows_per_band
+            .checked_mul(shape.stride)
+            .ok_or(EidosError::InvalidFrameDescriptor {
+                reason: "parallel VHGW band span overflowed",
+            })?;
+    data.par_chunks_mut(band_stride).enumerate().try_for_each(
+        |(band_index, band)| -> EidosResult<()> {
+            let first_y = band_index.saturating_mul(rows_per_band);
+            let mut prefix = vec![0; shape.row_bytes];
+            let mut suffix = vec![0; shape.row_bytes];
+            for (local_y, dst_row) in band.chunks_mut(shape.stride).enumerate() {
+                let y = first_y + local_y;
+                if y >= shape.height {
+                    break;
+                }
+                let src_row = src_rows.row(y).ok_or(EidosError::InvalidFrameDescriptor {
+                    reason: "parallel VHGW source row is outside frame data",
+                })?;
+                vhgw_row(
+                    src_row.data(),
+                    &mut dst_row[..shape.row_bytes],
+                    radius,
+                    dilate,
+                    true,
+                    &mut prefix,
+                    &mut suffix,
+                );
+            }
+            Ok(())
+        },
+    )?;
+
+    let mut report = MorphologyExecutionReport::default();
+    report.observe_parallelism(eidos_core::CvParallelismKind::Rayon, workers);
+    Ok(report)
+}
+
+#[cfg(feature = "rayon")]
+fn should_parallel_vhgw(width: usize, height: usize) -> bool {
+    let workers = rayon::current_num_threads();
+    workers > 1
+        && height >= workers.saturating_mul(2)
+        && width.saturating_mul(height)
+            >= workers.saturating_mul(eidos_frame::row_execution::AUTO_MIN_VISIBLE_BYTES_PER_WORKER)
 }
 
 fn vhgw_row(

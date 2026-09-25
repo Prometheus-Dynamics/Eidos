@@ -307,15 +307,12 @@ impl ConnectedComponents {
             );
         }
         if RETAIN_RUNS {
-            retained_row_offsets
-                .as_deref_mut()
-                .expect("retained bitmask CCL row offsets are required")[height] = retained_runs
-                .as_deref()
-                .expect("retained bitmask CCL runs are required")
-                .len();
-            let parent = retained_parent
-                .as_deref_mut()
-                .expect("retained bitmask CCL parent labels are required");
+            retained_row_offsets.expect("retained bitmask CCL row offsets are required")[height] =
+                retained_runs
+                    .as_deref()
+                    .expect("retained bitmask CCL runs are required")
+                    .len();
+            let parent = retained_parent.expect("retained bitmask CCL parent labels are required");
             parent.reserve(self.compact_parent_labels.len().saturating_sub(1));
             for label in 1..self.compact_parent_labels.len() {
                 #[cfg(feature = "ccl-run-counters")]
@@ -342,9 +339,8 @@ impl ConnectedComponents {
                 }
             }
             if TRACK_ROOT_AREAS && !UNION_AWARE_ROOT_AREAS {
-                let root_areas = retained_root_areas
-                    .as_deref_mut()
-                    .expect("retained bitmask CCL root areas are required");
+                let root_areas =
+                    retained_root_areas.expect("retained bitmask CCL root areas are required");
                 root_areas.copy_within(1..self.compact_parent_labels.len(), 0);
                 root_areas.truncate(self.compact_parent_labels.len().saturating_sub(1));
             }
@@ -422,6 +418,7 @@ impl ConnectedComponents {
     }
 }
 
+#[allow(clippy::ptr_arg)]
 pub(super) fn compact_early_retired_bitmask_band_export(
     runs: &mut Vec<crate::ComponentRunRecord>,
     row_offsets: &mut Vec<usize>,
@@ -488,6 +485,7 @@ mod tests {
         band
     }
 
+    #[allow(clippy::type_complexity)]
     fn survivor_components(
         runs: &[crate::ComponentRunRecord],
         parent: &[usize],

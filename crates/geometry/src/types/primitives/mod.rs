@@ -565,7 +565,7 @@ impl PointQuadIFromFitLinesFinder {
         _scratch: &mut PointQuadIFromFitLinesScratch,
     ) -> (Option<[PointI; 4]>, PointQuadIFromFitLinesReport) {
         let mut corners = [PointI { x: 0, y: 0 }; 4];
-        for index in 0..4 {
+        for (index, corner) in corners.iter_mut().enumerate() {
             let point =
                 match intersect_fit_lines_f32(args.lines[(index + 3) & 3], args.lines[index]) {
                     Some(point) => point,
@@ -578,7 +578,7 @@ impl PointQuadIFromFitLinesFinder {
             {
                 return (None, PointQuadIFromFitLinesReport { accepted: false });
             }
-            corners[index] = PointI {
+            *corner = PointI {
                 x: point.x.round() as i32,
                 y: point.y.round() as i32,
             };
@@ -828,9 +828,9 @@ pub fn point_quad_i_near_center_x4(
 
 pub fn point_quad_i_avg_corner_dist2(a: [PointI; 4], b: [PointI; 4]) -> f32 {
     let mut sum = 0.0;
-    for index in 0..4 {
-        let dx = (a[index].x - b[index].x) as f32;
-        let dy = (a[index].y - b[index].y) as f32;
+    for (a, b) in a.iter().zip(&b) {
+        let dx = (a.x - b.x) as f32;
+        let dy = (a.y - b.y) as f32;
         sum += dx * dx + dy * dy;
     }
     sum * 0.25
@@ -840,16 +840,16 @@ pub fn point_quad_i_min_cyclic_corner_dist2(a: [PointI; 4], b: [PointI; 4]) -> f
     let mut best = f32::INFINITY;
     for shift in 0..4usize {
         let mut sum = 0.0;
-        for index in 0..4 {
+        for (index, point) in a.iter().copied().enumerate() {
             let other = (index + shift) & 3;
-            sum += point_i_dist2_f32(a[index], b[other]);
+            sum += point_i_dist2_f32(point, b[other]);
         }
         best = best.min(sum * 0.25);
 
         let mut reverse_sum = 0.0;
-        for index in 0..4 {
+        for (index, point) in a.iter().copied().enumerate() {
             let other = (shift + 4 - index) & 3;
-            reverse_sum += point_i_dist2_f32(a[index], b[other]);
+            reverse_sum += point_i_dist2_f32(point, b[other]);
         }
         best = best.min(reverse_sum * 0.25);
     }

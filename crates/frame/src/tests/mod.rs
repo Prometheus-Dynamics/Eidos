@@ -12,9 +12,12 @@ mod neon_frame;
 mod neon_more;
 mod output_scalar;
 mod packed_color_rows;
+#[cfg(feature = "simd")]
+mod portable_simd;
 mod roi_chroma;
 mod row_blend_border;
 mod row_core;
+mod row_execution;
 mod row_misc;
 mod sum_morph;
 

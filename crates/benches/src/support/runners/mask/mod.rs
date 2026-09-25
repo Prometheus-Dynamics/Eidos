@@ -55,6 +55,7 @@ pub(crate) fn run_mask_catalog_row(
     let mut checksum = 0u64;
     let mut scratch_high_water_bytes = 0usize;
     let mut retained_buffer_bytes = 0usize;
+    let mut operation_metrics = None;
 
     match row.operation {
         "threshold_otsu" => {
@@ -257,17 +258,19 @@ pub(crate) fn run_mask_catalog_row(
             );
         }
         "invert" => {
-            let mut op = InvertMask::new();
+            let mut op = InvertMask::new().with_metrics_level(CvMetricsLevel::Summary);
             for _ in 0..iterations {
                 op.apply(InvertMaskArgs { mask: &mut dst })?;
                 checksum = checksum.saturating_add(dst.as_frame().descriptor().width as u64);
             }
+            operation_metrics = Some(op.metrics().clone());
         }
         "apply_luma_arithmetic" => {
             let mut op = GrayscaleArithmetic::new(GrayscaleArithmeticConfig {
                 op: GrayscaleArithmeticOp::AbsDiff,
                 threshold: Some(32),
-            });
+            })
+            .with_metrics_level(CvMetricsLevel::Summary);
             for _ in 0..iterations {
                 op.apply(GrayscaleArithmeticArgs {
                     lhs: &src,
@@ -276,9 +279,11 @@ pub(crate) fn run_mask_catalog_row(
                 })?;
                 checksum = checksum.saturating_add(dst.as_frame().descriptor().width as u64);
             }
+            operation_metrics = Some(op.metrics().clone());
         }
         "combine" => {
-            let mut op = MaskCombine::new(MaskCombineOp::Or);
+            let mut op =
+                MaskCombine::new(MaskCombineOp::Or).with_metrics_level(CvMetricsLevel::Summary);
             for _ in 0..iterations {
                 op.apply(MaskCombineArgs {
                     lhs: &mask,
@@ -287,12 +292,14 @@ pub(crate) fn run_mask_catalog_row(
                 })?;
                 checksum = checksum.saturating_add(dst.as_frame().descriptor().width as u64);
             }
+            operation_metrics = Some(op.metrics().clone());
         }
         "morphology" => {
             let mut op = Morphology::new(MorphologyConfig {
                 op: MorphologyOp::Open,
                 radius: 1,
-            });
+            })
+            .with_metrics_level(CvMetricsLevel::Summary);
             for _ in 0..iterations {
                 op.apply(MorphologyArgs {
                     src: &mask,
@@ -301,6 +308,7 @@ pub(crate) fn run_mask_catalog_row(
                 checksum = checksum.saturating_add(dst.as_frame().descriptor().width as u64);
             }
             scratch_high_water_bytes = op.scratch_capacity_bytes();
+            operation_metrics = Some(op.metrics().clone());
         }
         "morphology_erode_rect_radius2" | "morphology_dilate_rect_radius2" => {
             let morph_op = match row.operation {
@@ -311,7 +319,8 @@ pub(crate) fn run_mask_catalog_row(
             let mut op = Morphology::new(MorphologyConfig {
                 op: morph_op,
                 radius: 2,
-            });
+            })
+            .with_metrics_level(CvMetricsLevel::Summary);
             for _ in 0..iterations {
                 op.apply(MorphologyArgs {
                     src: &mask,
@@ -321,6 +330,7 @@ pub(crate) fn run_mask_catalog_row(
             }
             scratch_high_water_bytes = op.scratch_capacity_bytes();
             retained_buffer_bytes = op.scratch_capacity_bytes();
+            operation_metrics = Some(op.metrics().clone());
         }
         "hit_or_miss" => {
             let kernel = HitOrMissKernel::new(
@@ -636,8 +646,9 @@ pub(crate) fn run_mask_catalog_row(
         }
     }
 
-    finish_report_with_memory(
+    finish_report_with_optional_metrics_and_memory(
         BenchReportContext::new(row, size, iterations, setup_elapsed_ns, start, checksum),
+        operation_metrics,
         scratch_high_water_bytes,
         retained_buffer_bytes,
     )

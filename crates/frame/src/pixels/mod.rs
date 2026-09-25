@@ -10,6 +10,7 @@ mod neon;
 #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
 mod x86;
 
+include!("fallback/byte_word.rs");
 include!("fallback/packed_pixel_io.rs");
 include!("fallback/luma_threshold.rs");
 include!("fallback/grayscale_difference.rs");

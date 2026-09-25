@@ -52,6 +52,13 @@ fn color_to_luma_metrics_report_conversion_roi_and_coefficients() {
     assert_eq!(metrics.counters.output_pixels_written, 2);
     assert_eq!(metrics.counters.input_bytes_read, 6);
     assert_eq!(metrics.counters.output_bytes_written, 2);
+    assert_eq!(
+        metrics.selected_backend,
+        eidos_core::CvBackendKind::ScalarSpecialized,
+        "sparse ROI writes use the scalar kernel even in SIMD builds"
+    );
+    assert_eq!(metrics.selected_parallelism, CvParallelismKind::Serial);
+    assert_eq!(metrics.worker_threads, 1);
     assert_eq!(metrics.counters.conversions, 1);
     assert!(
         metrics
@@ -65,6 +72,37 @@ fn color_to_luma_metrics_report_conversion_roi_and_coefficients() {
             .iter()
             .any(|event| event.kind == CvEventKind::CoefficientPolicy && event.a == 2)
     );
+}
+
+#[cfg(all(feature = "simd", not(feature = "x86"), not(feature = "neon")))]
+#[test]
+fn color_to_luma_reports_the_backend_that_really_writes_pixels() {
+    let size = FixtureSize {
+        width: 32,
+        height: 4,
+    };
+    let src = FrameFixture::new(size)
+        .format(FixtureFormat::Rgb3)
+        .pattern(FixturePattern::HorizontalGradient)
+        .build()
+        .expect("src");
+    let mut dst = LumaFrame::try_from_frame(FrameFixture::new(size).build().expect("dst"))
+        .expect("luma wrapper");
+    let mut op = ColorToLuma::new().with_metrics_level(CvMetricsLevel::Summary);
+
+    op.apply(ColorToLumaArgs {
+        src: &src,
+        dst: &mut dst,
+    })
+    .expect("portable luma");
+
+    let expected_backend = if eidos_frame::row_kernels::simd::packed_luma_is_preferred() {
+        eidos_core::CvBackendKind::PortableSimd
+    } else {
+        eidos_core::CvBackendKind::ScalarSpecialized
+    };
+    assert_eq!(op.metrics().selected_backend, expected_backend);
+    assert_eq!(op.metrics().selected_parallelism, CvParallelismKind::Serial);
 }
 
 #[test]
@@ -110,6 +148,78 @@ fn color_to_luma_supported_paths_and_native_policy_rejection_are_reported() {
         op.metrics().events[0].kind,
         CvEventKind::PathRejectedByPolicy
     );
+}
+
+#[cfg(feature = "rayon")]
+#[test]
+fn color_to_luma_auto_parallelizes_large_strided_frames_without_touching_padding() {
+    let size = FixtureSize {
+        width: 512,
+        height: 512,
+    };
+    let src = FrameFixture::new(size)
+        .format(FixtureFormat::Bgra)
+        .stride_padding(7)
+        .pattern(FixturePattern::DeterministicNoise {
+            seed: 0xc010_2026,
+            low: 0,
+            high: 255,
+        })
+        .build()
+        .expect("src");
+    let src_rows = src.visible_rows(0).expect("source rows");
+    let mut expected = Vec::with_capacity(512 * 512);
+    for y in 0..512 {
+        let row = src_rows.row(y).expect("source row");
+        expected.extend(row.data().chunks_exact(4).take(512).map(|pixel| {
+            rgb8_to_luma(
+                eidos_frame::read_rgb8(pixel, eidos_frame::PackedChannels::Bgra),
+                LumaCoefficients::Rec601,
+            )
+        }));
+    }
+    let mut dst = LumaFrame::try_from_frame(
+        FrameFixture::new(size)
+            .stride_padding(5)
+            .build()
+            .expect("dst"),
+    )
+    .expect("luma wrapper");
+    let mut op = ColorToLuma::new().with_metrics_level(CvMetricsLevel::Summary);
+    let pool = rayon::ThreadPoolBuilder::new()
+        .num_threads(2)
+        .build()
+        .expect("pool");
+
+    pool.install(|| {
+        op.apply(ColorToLumaArgs {
+            src: &src,
+            dst: &mut dst,
+        })
+    })
+    .expect("color to luma");
+
+    let plane = dst.as_frame().planes().pop().expect("luma plane");
+    let mut actual = Vec::with_capacity(expected.len());
+    for row in plane.data().chunks_exact(517) {
+        actual.extend_from_slice(&row[..512]);
+        assert_eq!(&row[512..], &[0xa5; 5]);
+    }
+    let mismatch = actual
+        .iter()
+        .zip(&expected)
+        .enumerate()
+        .find(|(_, (actual, expected))| actual != expected);
+    assert!(mismatch.is_none(), "first luma mismatch: {mismatch:?}");
+    if cfg!(target_arch = "aarch64")
+        && op.metrics().selected_backend == eidos_core::CvBackendKind::Neon
+    {
+        assert_eq!(op.metrics().selected_parallelism, CvParallelismKind::Serial);
+        assert_eq!(op.metrics().worker_threads, 1);
+    } else {
+        assert_eq!(op.metrics().selected_parallelism, CvParallelismKind::Rayon);
+        assert_eq!(op.metrics().worker_threads, 2);
+    }
 }
 
 #[test]
@@ -372,21 +482,32 @@ fn packed_color_conversion_can_be_roi_limited() {
     .build()
     .expect("dst");
 
-    ChannelSwap::new()
-        .apply_roi(ColorConvertRoiArgs {
-            src: &src,
-            dst: &mut dst,
-            roi: eidos_frame::FrameRoi {
-                x: 1,
-                y: 0,
-                width: 1,
-                height: 1,
-            },
-        })
-        .expect("roi swap");
+    let mut op = ChannelSwap::new().with_metrics_level(CvMetricsLevel::Summary);
+    op.apply_roi(ColorConvertRoiArgs {
+        src: &src,
+        dst: &mut dst,
+        roi: eidos_frame::FrameRoi {
+            x: 1,
+            y: 0,
+            width: 1,
+            height: 1,
+        },
+    })
+    .expect("roi swap");
 
     assert_eq!(
         dst.planes().pop().expect("dst").data(),
         &[0, 0, 0, 50, 100, 200]
     );
+    assert_eq!(op.metrics().selected_path, CvPathKind::Converted);
+    assert_eq!(
+        op.metrics().selected_backend,
+        eidos_core::CvBackendKind::ScalarSpecialized
+    );
+    assert_eq!(op.metrics().selected_parallelism, CvParallelismKind::Serial);
+    assert_eq!(op.metrics().worker_threads, 1);
+    assert_eq!(op.metrics().counters.input_pixels_read, 1);
+    assert_eq!(op.metrics().counters.output_pixels_written, 1);
+    assert_eq!(op.metrics().counters.input_bytes_read, 3);
+    assert_eq!(op.metrics().counters.output_bytes_written, 3);
 }

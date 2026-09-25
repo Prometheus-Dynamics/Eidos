@@ -1,4 +1,5 @@
 use super::*;
+use eidos_core::CvOperationId;
 
 #[test]
 fn color_histogram_counts_logical_channels() {
@@ -40,6 +41,702 @@ fn color_histogram_counts_logical_channels() {
     assert_eq!(histogram.channels[1][20], 1);
     assert_eq!(histogram.channels[1][25], 2);
     assert_eq!(histogram.channels[2][30], 3);
+}
+
+#[test]
+fn color_histogram_reports_native_scalar_reduction_metrics() {
+    let frame = packed_frame(
+        FixtureFormat::Bgra,
+        3,
+        2,
+        5,
+        &[Rgba8 {
+            r: 1,
+            g: 2,
+            b: 3,
+            a: 4,
+        }; 6],
+    );
+    let mut operation = ColorHistogram::new().with_metrics_level(CvMetricsLevel::Summary);
+    let histogram = operation
+        .calculate(ColorHistogramArgs { src: &frame })
+        .expect("histogram");
+
+    assert_eq!(histogram.channel_count, 4);
+    assert_eq!(operation.metrics().selected_path, CvPathKind::Native);
+    assert_eq!(
+        operation.metrics().selected_backend,
+        CvBackendKind::ScalarSpecialized
+    );
+    assert_eq!(
+        operation.metrics().selected_parallelism,
+        CvParallelismKind::Serial
+    );
+    assert_eq!(operation.metrics().worker_threads, 1);
+    assert_eq!(operation.metrics().counters.input_pixels_read, 6);
+    assert_eq!(operation.metrics().counters.output_pixels_written, 0);
+    assert_eq!(operation.metrics().counters.input_bytes_read, 24);
+    assert_eq!(operation.metrics().counters.output_items, 4 * 256);
+    assert_eq!(ColorHistogram::supported_paths().len(), 6);
+}
+
+#[cfg(feature = "rayon")]
+#[test]
+fn color_histogram_rayon_matches_serial_for_large_strided_bgra() {
+    let width = 512u32;
+    let height = 256u32;
+    let pixels = (0..width * height)
+        .map(|index| Rgba8 {
+            r: (index as u8).wrapping_mul(17).wrapping_add(3),
+            g: (index as u8).wrapping_mul(29).wrapping_add(5),
+            b: (index as u8).wrapping_mul(43).wrapping_add(7),
+            a: (index as u8).wrapping_mul(61).wrapping_add(11),
+        })
+        .collect::<Vec<_>>();
+    let frame = packed_frame(FixtureFormat::Bgra, width, height, 11, &pixels);
+    let before = frame.planes().pop().expect("source plane").data().to_vec();
+    let serial_pool = rayon::ThreadPoolBuilder::new()
+        .num_threads(1)
+        .build()
+        .expect("serial pool");
+    let parallel_pool = rayon::ThreadPoolBuilder::new()
+        .num_threads(2)
+        .build()
+        .expect("parallel pool");
+    let mut serial = ColorHistogram::new().with_metrics_level(CvMetricsLevel::Summary);
+    let mut parallel = ColorHistogram::new().with_metrics_level(CvMetricsLevel::Summary);
+
+    let serial_result = serial_pool
+        .install(|| serial.calculate(ColorHistogramArgs { src: &frame }))
+        .expect("serial histogram");
+    let parallel_result = parallel_pool
+        .install(|| parallel.calculate(ColorHistogramArgs { src: &frame }))
+        .expect("parallel histogram");
+
+    assert_eq!(parallel_result, serial_result);
+    assert_eq!(
+        serial.metrics().selected_parallelism,
+        CvParallelismKind::Serial
+    );
+    assert_eq!(
+        parallel.metrics().selected_parallelism,
+        CvParallelismKind::Rayon
+    );
+    assert_eq!(parallel.metrics().worker_threads, 2);
+    assert_eq!(
+        frame.planes().pop().expect("source plane").data(),
+        before.as_slice()
+    );
+}
+
+#[test]
+fn joint_histogram_reports_native_scalar_reduction_metrics_and_paths() {
+    let pixels = [
+        Rgba8 {
+            r: 5,
+            g: 9,
+            b: 200,
+            a: 1,
+        },
+        Rgba8 {
+            r: 5,
+            g: 9,
+            b: 201,
+            a: 2,
+        },
+        Rgba8 {
+            r: 7,
+            g: 11,
+            b: 202,
+            a: 3,
+        },
+        Rgba8 {
+            r: 7,
+            g: 12,
+            b: 203,
+            a: 4,
+        },
+        Rgba8 {
+            r: 13,
+            g: 17,
+            b: 204,
+            a: 5,
+        },
+        Rgba8 {
+            r: 13,
+            g: 18,
+            b: 205,
+            a: 6,
+        },
+    ];
+    let frame = packed_frame(FixtureFormat::Bgra, 3, 2, 7, &pixels);
+    let mut bins = vec![7u32; JointHistogram::BIN_COUNT];
+    let mut operation = JointHistogram::new().with_metrics_level(CvMetricsLevel::Summary);
+    let histogram = operation
+        .calculate_into(JointHistogramArgs { src: &frame }, &mut bins)
+        .expect("joint histogram");
+
+    assert_eq!(histogram.bins[5 * 256 + 9], 2);
+    assert_eq!(histogram.bins[7 * 256 + 11], 1);
+    assert_eq!(histogram.bins[7 * 256 + 12], 1);
+    assert_eq!(histogram.bins.iter().sum::<u32>(), pixels.len() as u32);
+    assert_eq!(
+        operation.metrics().operation_id,
+        CvOperationId::ColorJointHistogram
+    );
+    assert_eq!(operation.metrics().selected_path, CvPathKind::Native);
+    assert_eq!(
+        operation.metrics().selected_backend,
+        CvBackendKind::ScalarSpecialized
+    );
+    assert_eq!(
+        operation.metrics().selected_parallelism,
+        CvParallelismKind::Serial
+    );
+    assert_eq!(operation.metrics().worker_threads, 1);
+    assert_eq!(operation.metrics().counters.input_pixels_read, 6);
+    assert_eq!(operation.metrics().counters.output_pixels_written, 0);
+    assert_eq!(operation.metrics().counters.input_bytes_read, 24);
+    assert_eq!(
+        operation.metrics().counters.output_bytes_written,
+        (JointHistogram::BIN_COUNT * std::mem::size_of::<u32>()) as u64
+    );
+    assert_eq!(
+        operation.metrics().counters.output_items,
+        JointHistogram::BIN_COUNT as u64
+    );
+    assert_eq!(
+        operation.metrics().counters.scratch_high_water_bytes,
+        JointHistogram::BIN_COUNT * std::mem::size_of::<u32>()
+    );
+    assert_eq!(
+        operation.metrics().output_storage,
+        eidos_core::CvOutputStorage::Borrowed
+    );
+
+    let expected_formats = [
+        FourCc::RG24,
+        FourCc::RGB3,
+        FourCc::BGR3,
+        FourCc::BG24,
+        FourCc::RGBA,
+        FourCc::BGRA,
+    ];
+    let paths = JointHistogram::supported_paths();
+    assert_eq!(paths.len(), expected_formats.len());
+    for (path, expected_format) in paths.iter().zip(expected_formats) {
+        assert_eq!(path.operation_id, CvOperationId::ColorJointHistogram);
+        assert_eq!(path.path_kind, CvPathKind::Native);
+        assert_eq!(path.input_format, expected_format);
+        assert_eq!(path.output_format, expected_format);
+        assert_eq!(path.io_shape.output_writes_per_pixel, 0);
+        assert!(path.expects_scratch);
+    }
+}
+
+#[test]
+fn joint_histogram_preserves_logical_rgb_semantics_for_every_packed_layout() {
+    let pixels = [
+        Rgba8 {
+            r: 3,
+            g: 250,
+            b: 71,
+            a: 9,
+        },
+        Rgba8 {
+            r: 64,
+            g: 129,
+            b: 8,
+            a: 19,
+        },
+        Rgba8 {
+            r: 128,
+            g: 63,
+            b: 201,
+            a: 29,
+        },
+        Rgba8 {
+            r: 255,
+            g: 0,
+            b: 99,
+            a: 39,
+        },
+    ];
+    let expected = joint_histogram_rg_oracle(&pixels);
+    let bins_per_channel = 7usize;
+    let mut expected_quantized = vec![0u32; bins_per_channel * bins_per_channel];
+    for pixel in pixels {
+        let first = usize::from(pixel.r) * bins_per_channel / 256;
+        let second = usize::from(pixel.g) * bins_per_channel / 256;
+        let index = first * bins_per_channel + second;
+        expected_quantized[index] += 1;
+    }
+
+    for format in [
+        FixtureFormat::Rgb3,
+        FixtureFormat::Rgb3FourCc,
+        FixtureFormat::Bgr3,
+        FixtureFormat::Bg24,
+        FixtureFormat::Rgba,
+        FixtureFormat::Bgra,
+    ] {
+        let frame = packed_frame(format, 2, 2, 9, &pixels);
+        let before = frame.planes().pop().expect("source plane").data().to_vec();
+        let mut operation = JointHistogram::new();
+        let full = operation
+            .calculate(JointHistogramArgs { src: &frame })
+            .expect("full joint histogram");
+        let quantized = operation
+            .calculate_quantized(JointHistogramArgs { src: &frame }, bins_per_channel)
+            .expect("quantized joint histogram");
+
+        assert_eq!(full.bins, expected, "{format:?}");
+        assert_eq!(quantized.bins, expected_quantized, "{format:?}");
+        assert_eq!(
+            frame.planes().pop().expect("source plane").data(),
+            before.as_slice(),
+            "{format:?}"
+        );
+    }
+}
+
+#[cfg(feature = "rayon")]
+#[test]
+fn joint_histogram_full_and_quantized_rayon_match_serial_on_padded_bgra() {
+    // 32 samples per 65,536-bin accumulator is the operation's full-histogram
+    // parallel break-even. This fixture lands exactly on that gate.
+    let width = 2_048u32;
+    let height = 1_024u32;
+    let pixels = (0..width * height)
+        .map(|index| Rgba8 {
+            r: (index as u8)
+                .wrapping_mul(17)
+                .wrapping_add((index >> 9) as u8),
+            g: (index as u8)
+                .wrapping_mul(29)
+                .wrapping_add((index >> 5) as u8),
+            b: (index as u8).wrapping_mul(43).wrapping_add(7),
+            a: (index as u8).wrapping_mul(61).wrapping_add(11),
+        })
+        .collect::<Vec<_>>();
+    let frame = packed_frame(FixtureFormat::Bgra, width, height, 13, &pixels);
+    let before = frame.planes().pop().expect("source plane").data().to_vec();
+    let serial_pool = rayon::ThreadPoolBuilder::new()
+        .num_threads(1)
+        .build()
+        .expect("serial pool");
+    let parallel_pool = rayon::ThreadPoolBuilder::new()
+        .num_threads(2)
+        .build()
+        .expect("parallel pool");
+    let mut serial = JointHistogram::new().with_metrics_level(CvMetricsLevel::Summary);
+    let mut parallel = JointHistogram::new().with_metrics_level(CvMetricsLevel::Summary);
+    let mut serial_bins = vec![0u32; JointHistogram::BIN_COUNT];
+    let mut parallel_bins = vec![0u32; JointHistogram::BIN_COUNT];
+
+    serial_pool
+        .install(|| serial.calculate_into(JointHistogramArgs { src: &frame }, &mut serial_bins))
+        .expect("serial full joint histogram");
+    parallel_pool
+        .install(|| parallel.calculate_into(JointHistogramArgs { src: &frame }, &mut parallel_bins))
+        .expect("parallel full joint histogram");
+
+    assert_eq!(parallel_bins, serial_bins);
+    assert_eq!(serial_bins.iter().sum::<u32>(), width * height);
+    assert_eq!(
+        serial.metrics().selected_parallelism,
+        CvParallelismKind::Serial
+    );
+    assert_eq!(
+        parallel.metrics().selected_parallelism,
+        CvParallelismKind::Rayon
+    );
+    assert_eq!(parallel.metrics().worker_threads, 2);
+    let full_parallel_scratch = parallel.metrics().counters.scratch_high_water_bytes;
+
+    let bins_per_channel = 16usize;
+    let quantized_bin_count = bins_per_channel * bins_per_channel;
+    let mut serial_quantized = vec![0u32; quantized_bin_count];
+    let mut parallel_quantized = vec![0u32; quantized_bin_count];
+    serial_pool
+        .install(|| {
+            serial.calculate_quantized_into(
+                JointHistogramArgs { src: &frame },
+                bins_per_channel,
+                &mut serial_quantized,
+            )
+        })
+        .expect("serial quantized joint histogram");
+    parallel_pool
+        .install(|| {
+            parallel.calculate_quantized_into(
+                JointHistogramArgs { src: &frame },
+                bins_per_channel,
+                &mut parallel_quantized,
+            )
+        })
+        .expect("parallel quantized joint histogram");
+
+    assert_eq!(parallel_quantized, serial_quantized);
+    assert_eq!(serial_quantized.iter().sum::<u32>(), width * height);
+    assert_eq!(
+        serial.metrics().selected_parallelism,
+        CvParallelismKind::Serial
+    );
+    assert_eq!(
+        parallel.metrics().selected_parallelism,
+        CvParallelismKind::Rayon
+    );
+    assert_eq!(parallel.metrics().worker_threads, 2);
+    assert!(parallel.metrics().counters.scratch_high_water_bytes < full_parallel_scratch);
+    assert_eq!(
+        frame.planes().pop().expect("source plane").data(),
+        before.as_slice()
+    );
+}
+
+#[test]
+fn color_stats_reductions_report_native_scalar_metrics_and_paths() {
+    let pixels = [
+        Rgba8 {
+            r: 1,
+            g: 2,
+            b: 3,
+            a: 4,
+        },
+        Rgba8 {
+            r: 11,
+            g: 12,
+            b: 13,
+            a: 14,
+        },
+        Rgba8 {
+            r: 21,
+            g: 22,
+            b: 23,
+            a: 24,
+        },
+        Rgba8 {
+            r: 31,
+            g: 32,
+            b: 33,
+            a: 34,
+        },
+        Rgba8 {
+            r: 41,
+            g: 42,
+            b: 43,
+            a: 44,
+        },
+        Rgba8 {
+            r: 51,
+            g: 52,
+            b: 53,
+            a: 54,
+        },
+    ];
+    let frame = packed_frame(FixtureFormat::Bgra, 3, 2, 7, &pixels);
+    let mut stats = ColorStats::new().with_metrics_level(CvMetricsLevel::Summary);
+    let result = stats
+        .calculate(ColorStatsArgs { src: &frame })
+        .expect("stats");
+
+    assert_color_stats_eq(&result, &color_stats_oracle(&pixels, 4));
+    assert_eq!(stats.metrics().operation_id, CvOperationId::ColorStats);
+    assert_eq!(stats.metrics().selected_path, CvPathKind::Native);
+    assert_eq!(
+        stats.metrics().selected_backend,
+        CvBackendKind::ScalarSpecialized
+    );
+    assert_eq!(
+        stats.metrics().selected_parallelism,
+        CvParallelismKind::Serial
+    );
+    assert_eq!(stats.metrics().worker_threads, 1);
+    assert_eq!(stats.metrics().counters.input_pixels_read, 6);
+    assert_eq!(stats.metrics().counters.output_pixels_written, 0);
+    assert_eq!(stats.metrics().counters.input_bytes_read, 24);
+    assert_eq!(stats.metrics().counters.output_items, 17);
+    assert!(stats.metrics().counters.scratch_high_water_bytes > 0);
+
+    let mut percentiles = ColorPercentileStats::new().with_metrics_level(CvMetricsLevel::Summary);
+    let percentile_result = percentiles
+        .calculate(ColorStatsArgs { src: &frame })
+        .expect("percentiles");
+    assert_eq!(percentile_result, color_percentiles_oracle(&pixels, 4));
+    assert_eq!(
+        percentiles.metrics().operation_id,
+        CvOperationId::ColorPercentileStats
+    );
+    assert_eq!(percentiles.metrics().selected_path, CvPathKind::Native);
+    assert_eq!(
+        percentiles.metrics().selected_backend,
+        CvBackendKind::ScalarSpecialized
+    );
+    assert_eq!(
+        percentiles.metrics().selected_parallelism,
+        CvParallelismKind::Serial
+    );
+    assert_eq!(percentiles.metrics().worker_threads, 1);
+    assert_eq!(percentiles.metrics().counters.input_pixels_read, 6);
+    assert_eq!(percentiles.metrics().counters.input_bytes_read, 24);
+    assert_eq!(percentiles.metrics().counters.output_items, 8);
+    assert!(
+        percentiles.metrics().counters.scratch_high_water_bytes
+            >= percentiles.scratch_capacity_bytes()
+    );
+
+    let expected_formats = [
+        FourCc::RG24,
+        FourCc::RGB3,
+        FourCc::BGR3,
+        FourCc::BG24,
+        FourCc::RGBA,
+        FourCc::BGRA,
+    ];
+    for (paths, operation_id) in [
+        (ColorStats::supported_paths(), CvOperationId::ColorStats),
+        (
+            ColorPercentileStats::supported_paths(),
+            CvOperationId::ColorPercentileStats,
+        ),
+    ] {
+        assert_eq!(paths.len(), expected_formats.len());
+        for (path, expected_format) in paths.iter().zip(expected_formats) {
+            assert_eq!(path.operation_id, operation_id);
+            assert_eq!(path.path_kind, CvPathKind::Native);
+            assert_eq!(path.input_format, expected_format);
+            assert_eq!(path.output_format, expected_format);
+            assert_eq!(path.io_shape.output_writes_per_pixel, 0);
+            assert!(path.expects_scratch);
+        }
+    }
+}
+
+#[test]
+fn color_stats_reductions_match_all_packed_channel_orders_with_padding() {
+    let pixels = [
+        Rgba8 {
+            r: 3,
+            g: 200,
+            b: 17,
+            a: 99,
+        },
+        Rgba8 {
+            r: 250,
+            g: 11,
+            b: 64,
+            a: 7,
+        },
+        Rgba8 {
+            r: 31,
+            g: 31,
+            b: 220,
+            a: 128,
+        },
+        Rgba8 {
+            r: 96,
+            g: 173,
+            b: 5,
+            a: 255,
+        },
+        Rgba8 {
+            r: 0,
+            g: 85,
+            b: 170,
+            a: 42,
+        },
+        Rgba8 {
+            r: 127,
+            g: 127,
+            b: 127,
+            a: 13,
+        },
+    ];
+    for (format, channel_count) in [
+        (FixtureFormat::Rgb3, 3),
+        (FixtureFormat::Bgr3, 3),
+        (FixtureFormat::Rgba, 4),
+        (FixtureFormat::Bgra, 4),
+    ] {
+        let frame = packed_frame(format, 3, 2, 9, &pixels);
+        let stats = ColorStats::new()
+            .calculate(ColorStatsArgs { src: &frame })
+            .expect("stats");
+        assert_color_stats_eq(&stats, &color_stats_oracle(&pixels, channel_count));
+
+        let percentiles = ColorPercentileStats::new()
+            .calculate(ColorStatsArgs { src: &frame })
+            .expect("percentiles");
+        assert_eq!(
+            percentiles,
+            color_percentiles_oracle(&pixels, channel_count),
+            "{format:?}"
+        );
+    }
+}
+
+#[cfg(feature = "rayon")]
+#[test]
+fn color_stats_reductions_rayon_match_serial_for_large_strided_bgra() {
+    let width = 512u32;
+    let height = 256u32;
+    let pixels = (0..width * height)
+        .map(|index| Rgba8 {
+            r: (index as u8).wrapping_mul(17).wrapping_add(3),
+            g: (index as u8).wrapping_mul(29).wrapping_add(5),
+            b: (index as u8).wrapping_mul(43).wrapping_add(7),
+            a: (index as u8).wrapping_mul(61).wrapping_add(11),
+        })
+        .collect::<Vec<_>>();
+    let frame = packed_frame(FixtureFormat::Bgra, width, height, 13, &pixels);
+    let before = frame.planes().pop().expect("source plane").data().to_vec();
+    let serial_pool = rayon::ThreadPoolBuilder::new()
+        .num_threads(1)
+        .build()
+        .expect("serial pool");
+    let parallel_pool = rayon::ThreadPoolBuilder::new()
+        .num_threads(2)
+        .build()
+        .expect("parallel pool");
+
+    let mut serial_stats = ColorStats::new().with_metrics_level(CvMetricsLevel::Summary);
+    let mut parallel_stats = ColorStats::new().with_metrics_level(CvMetricsLevel::Summary);
+    let serial_stats_result = serial_pool
+        .install(|| serial_stats.calculate(ColorStatsArgs { src: &frame }))
+        .expect("serial stats");
+    let parallel_stats_result = parallel_pool
+        .install(|| parallel_stats.calculate(ColorStatsArgs { src: &frame }))
+        .expect("parallel stats");
+    assert_eq!(parallel_stats_result, serial_stats_result);
+    assert_eq!(
+        serial_stats.metrics().selected_parallelism,
+        CvParallelismKind::Serial
+    );
+    assert_eq!(
+        parallel_stats.metrics().selected_parallelism,
+        CvParallelismKind::Rayon
+    );
+    assert_eq!(parallel_stats.metrics().worker_threads, 2);
+
+    let mut serial_percentiles =
+        ColorPercentileStats::new().with_metrics_level(CvMetricsLevel::Summary);
+    let mut parallel_percentiles =
+        ColorPercentileStats::new().with_metrics_level(CvMetricsLevel::Summary);
+    let serial_percentile_result = serial_pool
+        .install(|| serial_percentiles.calculate(ColorStatsArgs { src: &frame }))
+        .expect("serial percentiles");
+    let parallel_percentile_result = parallel_pool
+        .install(|| parallel_percentiles.calculate(ColorStatsArgs { src: &frame }))
+        .expect("parallel percentiles");
+    assert_eq!(parallel_percentile_result, serial_percentile_result);
+    assert_eq!(
+        serial_percentiles.metrics().selected_parallelism,
+        CvParallelismKind::Serial
+    );
+    assert_eq!(
+        parallel_percentiles.metrics().selected_parallelism,
+        CvParallelismKind::Rayon
+    );
+    assert_eq!(parallel_percentiles.metrics().worker_threads, 2);
+    assert_eq!(
+        frame.planes().pop().expect("source plane").data(),
+        before.as_slice()
+    );
+}
+
+#[test]
+fn color_stats_roi_masked_and_weighted_routes_report_serial_metrics() {
+    let frame = packed_frame(
+        FixtureFormat::Rgb3,
+        3,
+        1,
+        5,
+        &[
+            Rgba8 {
+                r: 10,
+                g: 20,
+                b: 30,
+                a: 255,
+            },
+            Rgba8 {
+                r: 40,
+                g: 50,
+                b: 60,
+                a: 255,
+            },
+            Rgba8 {
+                r: 70,
+                g: 80,
+                b: 90,
+                a: 255,
+            },
+        ],
+    );
+    let mut stats = ColorStats::new().with_metrics_level(CvMetricsLevel::Summary);
+    let roi = eidos_frame::FrameRoi {
+        x: 1,
+        y: 0,
+        width: 2,
+        height: 1,
+    };
+    let roi_result = stats
+        .calculate_roi(ColorStatsRoiArgs { src: &frame, roi })
+        .expect("ROI stats");
+    assert_eq!(roi_result.count, 2);
+    assert_eq!(
+        stats.metrics().selected_parallelism,
+        CvParallelismKind::Serial
+    );
+    assert_eq!(
+        stats.metrics().roi_dimensions.expect("ROI metrics").width,
+        2
+    );
+    assert_eq!(stats.metrics().counters.input_pixels_read, 2);
+    assert_eq!(stats.metrics().counters.input_bytes_read, 6);
+
+    let mut gate = crate::tests::helpers::mask(3, 1, 0);
+    gate.as_frame_mut()
+        .visible_rows_mut(0)
+        .expect("gate rows")
+        .for_each_row_mut(|_, mut row| row.data().copy_from_slice(&[0, 255, 255]));
+    let masked = stats
+        .calculate_masked(ColorStatsMaskedArgs {
+            src: &frame,
+            mask: &gate,
+        })
+        .expect("masked stats");
+    assert_eq!(masked.count, 2);
+    assert_eq!(
+        stats.metrics().selected_parallelism,
+        CvParallelismKind::Serial
+    );
+    assert_eq!(stats.metrics().counters.input_pixels_read, 3);
+    assert_eq!(stats.metrics().counters.input_bytes_read, 9);
+
+    let weighted = stats
+        .calculate_weighted(&[
+            WeightedColorSample {
+                rgb: Rgb8 { r: 0, g: 0, b: 0 },
+                weight: 1,
+            },
+            WeightedColorSample {
+                rgb: Rgb8 {
+                    r: 100,
+                    g: 50,
+                    b: 25,
+                },
+                weight: 3,
+            },
+        ])
+        .expect("weighted stats");
+    assert_eq!(weighted.count, 4);
+    assert_eq!(stats.metrics().input_format, Some(FourCc::RGB3));
+    assert_eq!(
+        stats.metrics().selected_parallelism,
+        CvParallelismKind::Serial
+    );
+    assert_eq!(stats.metrics().counters.input_pixels_read, 2);
 }
 
 #[test]

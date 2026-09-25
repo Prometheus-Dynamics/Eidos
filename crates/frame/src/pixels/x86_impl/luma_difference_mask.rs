@@ -279,7 +279,7 @@ fn erode_3x3_masks_sse2(
 }
 
 #[target_feature(enable = "ssse3")]
-unsafe fn packed_luma_row_bpp3_ssse3<const R: i8, const G: i8, const B: i8>(
+unsafe fn packed_luma_row_bpp3_ssse3<const R: i8, const G: i8, const B: i8, const ROUND: bool>(
     width: usize,
     src: &[u8],
     dst: &mut [u8],
@@ -296,13 +296,17 @@ unsafe fn packed_luma_row_bpp3_ssse3<const R: i8, const G: i8, const B: i8>(
         let r = gather_bpp3_channel::<R>(a, b, c);
         let g = gather_bpp3_channel::<G>(a, b, c);
         let b = gather_bpp3_channel::<B>(a, b, c);
-        let y = luma_16_u8(r, g, b);
+        let y = luma_16_u8_with_rounding::<ROUND>(r, g, b);
         unsafe { _mm_storeu_si128(dst.as_mut_ptr().add(x) as *mut __m128i, y) };
         x += 16;
     }
     while x < len {
         let base = x * 3;
-        dst[x] = scalar_packed_luma::<R, G, B>(src, base);
+        dst[x] = if ROUND {
+            scalar_packed_luma_rounded::<R, G, B>(src, base)
+        } else {
+            scalar_packed_luma::<R, G, B>(src, base)
+        };
         x += 1;
     }
 }
@@ -347,7 +351,7 @@ unsafe fn threshold_packed_luma_row_bpp3_ssse3<const R: i8, const G: i8, const B
 }
 
 #[target_feature(enable = "ssse3")]
-unsafe fn packed_luma_row_bpp4_ssse3<const R: i8, const G: i8, const B: i8>(
+unsafe fn packed_luma_row_bpp4_ssse3<const R: i8, const G: i8, const B: i8, const ROUND: bool>(
     width: usize,
     src: &[u8],
     dst: &mut [u8],
@@ -365,19 +369,23 @@ unsafe fn packed_luma_row_bpp4_ssse3<const R: i8, const G: i8, const B: i8>(
         let r = gather_bpp4_channel::<R>(a, b, c, d);
         let g = gather_bpp4_channel::<G>(a, b, c, d);
         let b = gather_bpp4_channel::<B>(a, b, c, d);
-        let y = luma_16_u8(r, g, b);
+        let y = luma_16_u8_with_rounding::<ROUND>(r, g, b);
         unsafe { _mm_storeu_si128(dst.as_mut_ptr().add(x) as *mut __m128i, y) };
         x += 16;
     }
     while x < len {
         let base = x * 4;
-        dst[x] = scalar_packed_luma::<R, G, B>(src, base);
+        dst[x] = if ROUND {
+            scalar_packed_luma_rounded::<R, G, B>(src, base)
+        } else {
+            scalar_packed_luma::<R, G, B>(src, base)
+        };
         x += 1;
     }
 }
 
 #[target_feature(enable = "avx2")]
-unsafe fn packed_luma_row_bpp4_avx2<const R: i8, const G: i8, const B: i8>(
+unsafe fn packed_luma_row_bpp4_avx2<const R: i8, const G: i8, const B: i8, const ROUND: bool>(
     width: usize,
     src: &[u8],
     dst: &mut [u8],
@@ -388,7 +396,10 @@ unsafe fn packed_luma_row_bpp4_avx2<const R: i8, const G: i8, const B: i8>(
     while x < simd_len {
         let base = x * 4;
         let pixels = unsafe { _mm256_loadu_si256(src.as_ptr().add(base) as *const __m256i) };
-        let sums = luma_sum_8_packed4_u16::<R, G, B>(pixels);
+        let mut sums = luma_sum_8_packed4_u16::<R, G, B>(pixels);
+        if ROUND {
+            sums = _mm256_add_epi16(sums, _mm256_set1_epi16(128));
+        }
         let values = _mm256_srli_epi16::<8>(sums);
         let packed = _mm256_packus_epi16(values, _mm256_setzero_si256());
         let packed = _mm256_permute4x64_epi64::<0xd8>(packed);
@@ -402,7 +413,11 @@ unsafe fn packed_luma_row_bpp4_avx2<const R: i8, const G: i8, const B: i8>(
     }
     while x < len {
         let base = x * 4;
-        dst[x] = scalar_packed_luma::<R, G, B>(src, base);
+        dst[x] = if ROUND {
+            scalar_packed_luma_rounded::<R, G, B>(src, base)
+        } else {
+            scalar_packed_luma::<R, G, B>(src, base)
+        };
         x += 1;
     }
 }
@@ -683,5 +698,17 @@ fn luma_16_u8(r: __m128i, g: __m128i, b: __m128i) -> __m128i {
     let (lo, hi) = luma_sum_16_u16(r, g, b);
     let lo = _mm_srli_epi16::<8>(lo);
     let hi = _mm_srli_epi16::<8>(hi);
+    _mm_packus_epi16(lo, hi)
+}
+
+#[target_feature(enable = "ssse3")]
+fn luma_16_u8_with_rounding<const ROUND: bool>(r: __m128i, g: __m128i, b: __m128i) -> __m128i {
+    if !ROUND {
+        return luma_16_u8(r, g, b);
+    }
+    let (lo, hi) = luma_sum_16_u16(r, g, b);
+    let rounding = _mm_set1_epi16(128);
+    let lo = _mm_srli_epi16::<8>(_mm_add_epi16(lo, rounding));
+    let hi = _mm_srli_epi16::<8>(_mm_add_epi16(hi, rounding));
     _mm_packus_epi16(lo, hi)
 }

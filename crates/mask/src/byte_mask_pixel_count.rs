@@ -321,15 +321,18 @@ impl Default for TraceByteMaskRingSupportCleaner {
 #[allow(unsafe_code)]
 #[inline(always)]
 fn count_nonzero_row(row: &[u8]) -> usize {
-    #[cfg(target_arch = "aarch64")]
+    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
     {
         return unsafe { count_nonzero_row_neon(row) };
     }
 
-    row.iter().filter(|value| **value != 0).count()
+    #[cfg(not(all(feature = "neon", target_arch = "aarch64")))]
+    {
+        row.iter().filter(|value| **value != 0).count()
+    }
 }
 
-#[cfg(target_arch = "aarch64")]
+#[cfg(all(feature = "neon", target_arch = "aarch64"))]
 #[allow(unsafe_code)]
 #[target_feature(enable = "neon")]
 unsafe fn count_nonzero_row_neon(row: &[u8]) -> usize {
@@ -339,7 +342,7 @@ unsafe fn count_nonzero_row_neon(row: &[u8]) -> usize {
     let mut x = 0usize;
     while x + 16 <= row.len() {
         let values = unsafe { vld1q_u8(row.as_ptr().add(x)) };
-        count += (unsafe { vaddlvq_u8(values) } as usize) / 255;
+        count += (vaddlvq_u8(values) as usize) / 255;
         x += 16;
     }
     while x < row.len() {

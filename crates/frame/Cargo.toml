@@ -10,12 +10,15 @@ description = "FrameLease validation and access helpers for Eidos."
 
 [dependencies]
 eidos-core.workspace = true
+rayon = { workspace = true, optional = true }
 smallvec.workspace = true
 styx.workspace = true
+wide = { workspace = true, optional = true }
 
 [features]
 default = []
-simd = []
+rayon = ["dep:rayon"]
+simd = ["dep:wide"]
 neon = []
 x86 = []
 
@@ -26,6 +29,12 @@ unused_lifetimes = "deny"
 unused_attributes = "deny"
 
 [lints.clippy]
+# Row kernels pass explicit plane/stride operands and use indexed loops
+# whose linked code is audited; keep those shapes.
+too_many_arguments = "allow"
+needless_range_loop = "allow"
+# Zero-guarded divisions read more clearly than `checked_div` chains.
+manual_checked_ops = "allow"
 dbg_macro = "deny"
 print_stderr = "deny"
 print_stdout = "deny"

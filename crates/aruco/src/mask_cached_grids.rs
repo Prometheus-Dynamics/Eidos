@@ -1029,6 +1029,7 @@ fn finish_fastedge_geom_only_from_merged_runs(
 }
 
 #[allow(clippy::too_many_arguments)]
+#[allow(clippy::ptr_arg)]
 fn join_fastedge_geom_only_two_band_boundary_runs(
     top_boundary_runs: &[ComponentRunRecord],
     bottom_boundary_runs: &[ComponentRunRecord],
@@ -2817,6 +2818,7 @@ fn filter_sparse_rowspan_cell_runs_by_components(
     }
 }
 
+#[allow(clippy::ptr_arg)]
 fn sort_merge_sparse_exact_runs_into_current_components(
     _width: usize,
     height: usize,

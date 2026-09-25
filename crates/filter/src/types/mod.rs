@@ -178,6 +178,7 @@ pub struct ConvolveLumaF32 {
     pub(crate) plan: F32KernelPlan,
     pub(crate) luma_ring: Vec<u8>,
     pub(crate) luma_tags: Vec<usize>,
+    pub(crate) metrics: CvMetricsState,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -186,8 +187,16 @@ pub struct ContrastStretchConfig {
     pub high: u8,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct ExactU8StretchAffine {
+    pub(crate) multiplier: u16,
+    pub(crate) bias: u16,
+}
+
 pub struct ContrastStretch {
     pub(crate) config: ContrastStretchConfig,
+    pub(crate) table: [u8; 256],
+    pub(crate) exact_affine: Option<ExactU8StretchAffine>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -265,9 +274,10 @@ pub struct TileMeanGainMapCorrection {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct MinMaxNormalize;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ApplyLut {
     pub(crate) table: [u8; 256],
+    pub(crate) metrics: CvMetricsState,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -488,6 +498,10 @@ pub struct ImagePyramidOutput {
 pub type PyramidWorkspace = ImagePyramidOutput;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
+/// Unsharp-mask parameters.
+///
+/// Weighted output values are rounded to nearest with ties to even, then
+/// saturated to the accepted luma range.
 pub struct UnsharpMaskConfig {
     pub radius: u32,
     pub amount: f32,
@@ -495,6 +509,10 @@ pub struct UnsharpMaskConfig {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
+/// High-boost sharpening parameters.
+///
+/// Weighted output values are rounded to nearest with ties to even, then
+/// saturated to the accepted luma range.
 pub struct HighBoostConfig {
     pub radius: u32,
     pub boost: f32,
@@ -505,6 +523,10 @@ pub struct BoxBlur {
     pub(crate) config: BlurConfig,
     pub(crate) vertical_sums: Vec<u32>,
     pub(crate) horizontal_sums: Vec<u32>,
+    pub(crate) horizontal_sums_u16: Vec<u16>,
+    pub(crate) horizontal_tags: Vec<usize>,
+    pub(crate) luma_ring: Vec<u8>,
+    pub(crate) luma_tags: Vec<usize>,
     pub(crate) metrics: CvMetricsState,
 }
 
@@ -537,6 +559,8 @@ pub struct RecursiveGaussianBlur {
 pub struct MedianBlur {
     pub(crate) config: BlurConfig,
     pub(crate) window: Vec<u8>,
+    pub(crate) luma_ring: Vec<u8>,
+    pub(crate) luma_tags: Vec<usize>,
     pub(crate) metrics: CvMetricsState,
 }
 
@@ -544,11 +568,13 @@ pub struct ConvolveLuma {
     pub(crate) config: ConvolutionConfig,
     pub(crate) luma_ring: Vec<u8>,
     pub(crate) luma_tags: Vec<usize>,
+    pub(crate) metrics: CvMetricsState,
 }
 
 pub struct EdgeLuma {
     pub(crate) config: EdgeConfig,
     pub(crate) luma_scratch: Vec<u8>,
+    pub(crate) metrics: CvMetricsState,
 }
 
 pub struct GradientOutput {
@@ -569,6 +595,7 @@ pub struct GammaConfig {
 pub struct GammaCorrection {
     pub(crate) config: GammaConfig,
     pub(crate) table: [u8; 256],
+    pub(crate) metrics: CvMetricsState,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -579,11 +606,13 @@ pub struct LogIntensityConfig {
 pub struct LogIntensityCorrection {
     pub(crate) config: LogIntensityConfig,
     pub(crate) table: [u8; 256],
+    pub(crate) metrics: CvMetricsState,
 }
 
 pub struct EqualizeHistogram {
     pub(crate) histogram: [u32; 256],
     pub(crate) table: [u8; 256],
+    pub(crate) metrics: CvMetricsState,
 }
 
 pub struct UnsharpMask {

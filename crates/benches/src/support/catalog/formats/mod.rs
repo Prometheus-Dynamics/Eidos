@@ -18,6 +18,7 @@ pub(crate) const SUPPORT_SUMMARY_FORMATS: &[FourCc] = &[
 
 pub(crate) const EMPTY_FORMATS: &[FourCc] = &[];
 pub(crate) const MASK_NATIVE: &[FourCc] = &[FourCc::R8, FourCc::GREY];
+pub(crate) const LUMA_FRAME_NATIVE: &[FourCc] = &[FourCc::R8, FourCc::GREY];
 pub(crate) const LUMA_NATIVE: &[FourCc] = &[FourCc::R8, FourCc::GREY, FourCc::NV12];
 pub(crate) const LUMA_DERIVED: &[FourCc] = &[
     FourCc::YUYV,
@@ -35,12 +36,6 @@ pub(crate) const PACKED_NATIVE: &[FourCc] = &[
     FourCc::BG24,
     FourCc::RGBA,
     FourCc::BGRA,
-];
-pub(crate) const PACKED_COLOR_DEPTH_CHANGE_PATHS: &[(FourCc, FourCc)] = &[
-    (FourCc::RG24, FourCc::RGBA),
-    (FourCc::RGBA, FourCc::RG24),
-    (FourCc::BGR3, FourCc::BGRA),
-    (FourCc::BGRA, FourCc::BGR3),
 ];
 pub(crate) const ALPHA_NATIVE: &[FourCc] = &[FourCc::RGBA, FourCc::BGRA];
 pub(crate) const BAYER_NATIVE: &[FourCc] =

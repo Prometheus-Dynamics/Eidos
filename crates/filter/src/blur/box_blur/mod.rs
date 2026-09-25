@@ -1,5 +1,5 @@
 use super::*;
-use crate::blur::baseline::blur_rows;
+use crate::blur::baseline::{blur_rows, try_blur_rows_3x3_clamp_parallel};
 use std::mem::size_of;
 impl BoxBlur {
     pub fn new(config: BlurConfig) -> Self {
@@ -7,6 +7,10 @@ impl BoxBlur {
             config,
             vertical_sums: Vec::new(),
             horizontal_sums: Vec::new(),
+            horizontal_sums_u16: Vec::new(),
+            horizontal_tags: Vec::new(),
+            luma_ring: Vec::new(),
+            luma_tags: Vec::new(),
             metrics: eidos_core::CvMetricsState::new(CvOperationId::FilterBoxBlur),
         }
     }
@@ -16,7 +20,10 @@ impl BoxBlur {
     }
 
     pub fn scratch_capacity_pixels(&self) -> usize {
-        self.vertical_sums.len().min(self.horizontal_sums.len())
+        self.vertical_sums
+            .len()
+            .min(self.horizontal_sums.len())
+            .max(self.vertical_sums.len().min(self.horizontal_sums_u16.len()))
     }
 
     pub fn supported_paths() -> &'static [CvPathDeclaration] {
@@ -64,23 +71,71 @@ impl BoxBlur {
         self.metrics.select_path(path);
         let src = luma_source(args.src, LumaPolicy::PreferNative)?;
         let src_rows = src.rows()?;
-        let mut dst_rows = args.dst.as_frame_mut().visible_rows_mut(0)?;
-        if src_rows.len() != dst_rows.len() || src_rows.width() != dst_rows.row_bytes() {
+        let dst_shape = args.dst.as_frame().plane_shape(0)?;
+        if src_rows.len() != dst_shape.height || src_rows.width() != dst_shape.row_bytes {
             return Err(EidosError::IncompatibleFrames {
                 reason: "blur source luma shape and destination luma shape differ",
             });
         }
-        let result = blur_rows(
-            self.config,
-            src_rows,
-            &mut dst_rows,
-            &mut self.vertical_sums,
-            &mut self.horizontal_sums,
-        );
+
+        let parallel = if self.config.radius == 1 && self.config.border == BorderMode::Clamp {
+            try_blur_rows_3x3_clamp_parallel(
+                src_rows,
+                args.dst.as_frame_mut(),
+                &mut self.vertical_sums,
+                &mut self.horizontal_sums_u16,
+            )
+        } else {
+            Ok(None)
+        };
+        let (result, execution) = match parallel {
+            Ok(Some(execution)) => (Ok(()), Some(execution)),
+            Ok(None) => (
+                blur_rows(
+                    self.config,
+                    src_rows,
+                    args.dst.as_frame_mut(),
+                    &mut self.vertical_sums,
+                    &mut self.horizontal_sums,
+                    &mut self.horizontal_sums_u16,
+                    &mut self.horizontal_tags,
+                    &mut self.luma_ring,
+                    &mut self.luma_tags,
+                ),
+                None,
+            ),
+            Err(err) => (Err(err), None),
+        };
         if result.is_ok() {
+            self.metrics.select_backend(
+                if self.config.radius == 1
+                    && self.config.border == BorderMode::Clamp
+                    && matches!(
+                        src_rows.kind(),
+                        LumaSourceKind::Native | LumaSourceKind::Nv12
+                    )
+                {
+                    box_3x3_backend()
+                } else {
+                    CvBackendKind::ScalarSpecialized
+                },
+            );
+            self.metrics.select_parallelism(
+                if execution.is_some_and(|execution| execution.report.used_rayon()) {
+                    CvParallelismKind::Rayon
+                } else {
+                    CvParallelismKind::Serial
+                },
+                execution.map_or(1, |execution| execution.report.worker_threads()),
+            );
             let pixels = u64::from(descriptor.width) * u64::from(descriptor.height);
-            let scratch_bytes =
-                (self.vertical_sums.len() + self.horizontal_sums.len()) * size_of::<u32>();
+            let scratch_bytes = (self.vertical_sums.len() + self.horizontal_sums.len())
+                * size_of::<u32>()
+                + self.horizontal_sums_u16.len() * size_of::<u16>()
+                + self.horizontal_tags.len() * size_of::<usize>()
+                + self.luma_ring.len()
+                + self.luma_tags.len() * size_of::<usize>()
+                + execution.map_or(0, |execution| execution.transient_scratch_bytes);
             self.metrics.record_pixels(pixels, pixels);
             self.metrics.record_io_bytes(
                 box_blur_input_bytes(kernel.input_format, descriptor.width, descriptor.height),
@@ -91,6 +146,35 @@ impl BoxBlur {
         self.metrics.finish(timer);
         result
     }
+}
+
+#[cfg(all(feature = "neon", target_arch = "aarch64"))]
+fn box_3x3_backend() -> CvBackendKind {
+    CvBackendKind::Neon
+}
+
+#[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
+fn box_3x3_backend() -> CvBackendKind {
+    let features = eidos_core::detected_x86_features();
+    if features.supports(eidos_core::X86Feature::Avx2) {
+        return CvBackendKind::X86Avx2;
+    }
+    if features.supports(eidos_core::X86Feature::Sse2) {
+        return CvBackendKind::X86Sse2;
+    }
+    CvBackendKind::ScalarSpecialized
+}
+
+#[cfg(not(any(
+    all(feature = "neon", target_arch = "aarch64"),
+    all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))
+)))]
+fn box_3x3_backend() -> CvBackendKind {
+    #[cfg(feature = "simd")]
+    if eidos_frame::row_kernels::simd::is_preferred_u8_backend() {
+        return CvBackendKind::PortableSimd;
+    }
+    CvBackendKind::ScalarSpecialized
 }
 
 impl CvInstrumentedOp for BoxBlur {

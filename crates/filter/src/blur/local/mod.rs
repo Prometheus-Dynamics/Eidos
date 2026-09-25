@@ -1,5 +1,10 @@
 use super::*;
-use crate::blur::baseline::local_filter_rows;
+use crate::blur::baseline::{
+    DerivedLuma3x3Scratch, Local5x5RowScratch, local_filter_5x5_min_max_range_row_pair,
+    local_filter_5x5_native_extrema_row_pair, local_filter_independent_row, local_filter_rows,
+    median_3x3_backend, median_blur_cached_derived_3x3_row,
+};
+use eidos_frame::row_execution;
 use std::time::Instant;
 
 luma_filter_paths!(
@@ -74,35 +79,170 @@ impl LocalFilter {
         let src_rows = src.rows()?;
         self.metrics
             .record_stage_timing(1, luma_start.elapsed().as_nanos());
-        let mut dst_rows = args.dst.as_frame_mut().visible_rows_mut(0)?;
-        if src_rows.len() != dst_rows.len() || src_rows.width() != dst_rows.row_bytes() {
+        let dst_shape = args.dst.as_frame().plane_shape(0)?;
+        if src_rows.len() != dst_shape.height || src_rows.width() != dst_shape.row_bytes {
             return Err(EidosError::IncompatibleFrames {
                 reason: "local filter source luma shape and destination luma shape differ",
             });
         }
+        if self.config.radius == 1 && self.config.border == BorderMode::Clamp {
+            self.window.reserve(9);
+        }
+
         let row_start = Instant::now();
-        let result = local_filter_rows(
-            self.config,
-            src_rows,
-            &mut dst_rows,
-            &mut self.window,
-            &mut self.row_tags,
-        );
+        let packed = matches!(src_rows.kind(), LumaSourceKind::PackedColor(_));
+        // Keep this source-neutral and ahead of the broad packed serial route:
+        // the worker-local kernel owns its derived-luma and extrema row rings.
+        let fixed_5x5_extrema = self.config.radius == 2
+            && self.config.border == BorderMode::Clamp
+            && matches!(
+                self.config.mode,
+                LocalFilterMode::Min | LocalFilterMode::Max | LocalFilterMode::Range
+            );
+        let large_native_extrema = self.config.radius > 2
+            && self.config.border == BorderMode::Clamp
+            && matches!(
+                self.config.mode,
+                LocalFilterMode::Min | LocalFilterMode::Max | LocalFilterMode::Range
+            )
+            && matches!(
+                src_rows.kind(),
+                LumaSourceKind::Native | LumaSourceKind::Nv12
+            );
+        let cached_yuyv_median = self.config.radius == 1
+            && self.config.border == BorderMode::Clamp
+            && self.config.mode == LocalFilterMode::Median
+            && src_rows.kind() == LumaSourceKind::Yuyv;
+        let (result, execution, transient_scratch_per_worker) = if fixed_5x5_extrema {
+            let width = src_rows.width();
+            let mode = self.config.mode;
+            let source = src_rows.kind();
+            let scratch_bytes = Local5x5RowScratch::required_capacity_bytes(width, mode, source);
+            let execution = match (source, mode) {
+                (LumaSourceKind::Native | LumaSourceKind::Nv12, LocalFilterMode::Min) => {
+                    row_execution::for_each_visible_row_pair_mut_with_state(
+                        args.dst.as_frame_mut(),
+                        0,
+                        || Local5x5RowScratch::new(width, LocalFilterMode::Min, source),
+                        |scratch, y, first_dst, second_dst| {
+                            local_filter_5x5_native_extrema_row_pair::<false>(
+                                src_rows, y, first_dst, second_dst, scratch,
+                            )
+                        },
+                    )
+                }
+                (LumaSourceKind::Native | LumaSourceKind::Nv12, LocalFilterMode::Max) => {
+                    row_execution::for_each_visible_row_pair_mut_with_state(
+                        args.dst.as_frame_mut(),
+                        0,
+                        || Local5x5RowScratch::new(width, LocalFilterMode::Max, source),
+                        |scratch, y, first_dst, second_dst| {
+                            local_filter_5x5_native_extrema_row_pair::<true>(
+                                src_rows, y, first_dst, second_dst, scratch,
+                            )
+                        },
+                    )
+                }
+                _ => row_execution::for_each_visible_row_pair_mut_with_state(
+                    args.dst.as_frame_mut(),
+                    0,
+                    || Local5x5RowScratch::new(width, mode, source),
+                    |scratch, y, first_dst, second_dst| {
+                        local_filter_5x5_min_max_range_row_pair(
+                            mode, src_rows, y, first_dst, second_dst, scratch,
+                        )
+                    },
+                ),
+            };
+            match execution {
+                Ok(report) => (Ok(()), Some(report), scratch_bytes),
+                Err(err) => (Err(err), None, scratch_bytes),
+            }
+        } else if packed || large_native_extrema {
+            let mut dst_rows = args.dst.as_frame_mut().visible_rows_mut(0)?;
+            (
+                local_filter_rows(
+                    self.config,
+                    src_rows,
+                    &mut dst_rows,
+                    &mut self.window,
+                    &mut self.row_tags,
+                ),
+                None,
+                0,
+            )
+        } else if cached_yuyv_median {
+            let width = src_rows.width();
+            match row_execution::for_each_visible_row_mut_with_state(
+                args.dst.as_frame_mut(),
+                0,
+                || DerivedLuma3x3Scratch::new(width),
+                |scratch, y, dst| median_blur_cached_derived_3x3_row(src_rows, y, dst, scratch),
+            ) {
+                Ok(report) => (Ok(()), Some(report), width.saturating_mul(3)),
+                Err(err) => (Err(err), None, width.saturating_mul(3)),
+            }
+        } else {
+            match row_execution::for_each_visible_row_mut(args.dst.as_frame_mut(), 0, |y, dst| {
+                local_filter_independent_row(self.config, src_rows, y, dst)
+            }) {
+                Ok(report) => (Ok(()), Some(report), 0),
+                Err(err) => (Err(err), None, 0),
+            }
+        };
         if result.is_ok() {
             self.metrics
                 .record_stage_timing(2, row_start.elapsed().as_nanos());
+            self.metrics.select_backend(local_filter_backend(
+                self.config,
+                src_rows.kind(),
+                src_rows.width(),
+            ));
+            self.metrics.select_parallelism(
+                if execution.is_some_and(|report| report.used_rayon()) {
+                    CvParallelismKind::Rayon
+                } else {
+                    CvParallelismKind::Serial
+                },
+                execution.map_or(1, |report| report.worker_threads()),
+            );
             let pixels = u64::from(descriptor.width) * u64::from(descriptor.height);
             self.metrics.record_pixels(pixels, pixels);
             self.metrics.record_io_bytes(
                 luma_filter_input_bytes(descriptor.fourcc, descriptor.width, descriptor.height),
                 luma_filter_output_bytes(descriptor.width, descriptor.height),
             );
-            self.metrics
-                .record_scratch_high_water(self.scratch_capacity_pixels());
-            self.metrics.finish(timer);
+            let transient_scratch = transient_scratch_per_worker
+                .saturating_mul(execution.map_or(1, |report| report.worker_threads()));
+            self.metrics.record_scratch_high_water(
+                self.scratch_capacity_pixels()
+                    .saturating_add(transient_scratch),
+            );
         }
+        self.metrics.finish(timer);
         result
     }
+}
+
+fn local_filter_backend(
+    config: LocalFilterConfig,
+    source: LumaSourceKind,
+    width: usize,
+) -> CvBackendKind {
+    if config.radius == 1
+        && config.border == BorderMode::Clamp
+        && config.mode == LocalFilterMode::Median
+        && matches!(
+            source,
+            LumaSourceKind::Native
+                | LumaSourceKind::Nv12
+                | LumaSourceKind::Yuyv
+                | LumaSourceKind::PackedColor(_)
+        )
+    {
+        return median_3x3_backend(width);
+    }
+    CvBackendKind::ScalarSpecialized
 }
 
 impl CvInstrumentedOp for LocalFilter {

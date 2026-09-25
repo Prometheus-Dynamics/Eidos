@@ -1,4 +1,4 @@
-use super::{CvBackendKind, CvEventKind, CvOperationId, CvPathKind};
+use super::{CvBackendKind, CvEventKind, CvOperationId, CvParallelismKind, CvPathKind};
 use crate::FourCc;
 #[cfg(feature = "serde")]
 use serde::{Deserialize, Serialize};
@@ -158,6 +158,10 @@ pub struct CvOperationMetrics {
     pub operation_id: CvOperationId,
     pub selected_path: CvPathKind,
     pub selected_backend: CvBackendKind,
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub selected_parallelism: CvParallelismKind,
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub worker_threads: u16,
     #[cfg_attr(feature = "serde", serde(with = "serde_optional_fourcc"))]
     pub input_format: Option<FourCc>,
     #[cfg_attr(feature = "serde", serde(with = "serde_optional_fourcc"))]
@@ -177,6 +181,8 @@ impl Default for CvOperationMetrics {
             operation_id: CvOperationId::Unknown,
             selected_path: CvPathKind::Unsupported,
             selected_backend: CvBackendKind::Unknown,
+            selected_parallelism: CvParallelismKind::Unknown,
+            worker_threads: 0,
             input_format: None,
             output_format: None,
             dimensions: None,

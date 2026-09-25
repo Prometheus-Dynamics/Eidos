@@ -362,7 +362,11 @@ unsafe fn replace_channel<const INDEX: usize>(
     }
 }
 
-unsafe fn mask_highlight_replace_bpp4_neon<const R: usize, const G: usize, const B: usize>(
+pub(super) unsafe fn mask_highlight_replace_bpp4_neon<
+    const R: usize,
+    const G: usize,
+    const B: usize,
+>(
     width: usize,
     mask: &[u8],
     row: &mut [u8],
@@ -415,7 +419,11 @@ unsafe fn mask_highlight_replace_bpp4_neon<const R: usize, const G: usize, const
     }
 }
 
-unsafe fn mask_highlight_average_bpp4_neon<const R: usize, const G: usize, const B: usize>(
+pub(super) unsafe fn mask_highlight_average_bpp4_neon<
+    const R: usize,
+    const G: usize,
+    const B: usize,
+>(
     width: usize,
     mask: &[u8],
     row: &mut [u8],
@@ -471,7 +479,11 @@ unsafe fn mask_highlight_average_bpp4_neon<const R: usize, const G: usize, const
     }
 }
 
-unsafe fn mask_highlight_additive_bpp4_neon<const R: usize, const G: usize, const B: usize>(
+pub(super) unsafe fn mask_highlight_additive_bpp4_neon<
+    const R: usize,
+    const G: usize,
+    const B: usize,
+>(
     width: usize,
     mask: &[u8],
     row: &mut [u8],
@@ -733,4 +745,3 @@ unsafe fn ycbcr_to_rgb_bpp4_neon<
         x += 1;
     }
 }
-

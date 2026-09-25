@@ -4,14 +4,14 @@ use super::GaussianBlendLinearMode;
 
 #[cfg(target_arch = "x86")]
 use std::arch::x86::{
-    __m128i, _mm_add_epi16, _mm_loadl_epi64, _mm_loadu_si128, _mm_max_epi16, _mm_min_epi16,
-    _mm_packus_epi16, _mm_set1_epi16, _mm_setzero_si128, _mm_slli_epi16, _mm_srai_epi16,
+    __m128i, _mm_add_epi16, _mm_and_si128, _mm_loadl_epi64, _mm_loadu_si128, _mm_max_epi16,
+    _mm_min_epi16, _mm_packus_epi16, _mm_set1_epi16, _mm_setzero_si128, _mm_slli_epi16,
     _mm_srli_epi16, _mm_storel_epi64, _mm_sub_epi16, _mm_unpacklo_epi8,
 };
 #[cfg(target_arch = "x86_64")]
 use std::arch::x86_64::{
-    __m128i, _mm_add_epi16, _mm_loadl_epi64, _mm_loadu_si128, _mm_max_epi16, _mm_min_epi16,
-    _mm_packus_epi16, _mm_set1_epi16, _mm_setzero_si128, _mm_slli_epi16, _mm_srai_epi16,
+    __m128i, _mm_add_epi16, _mm_and_si128, _mm_loadl_epi64, _mm_loadu_si128, _mm_max_epi16,
+    _mm_min_epi16, _mm_packus_epi16, _mm_set1_epi16, _mm_setzero_si128, _mm_slli_epi16,
     _mm_srli_epi16, _mm_storel_epi64, _mm_sub_epi16, _mm_unpacklo_epi8,
 };
 
@@ -40,6 +40,7 @@ unsafe fn blend_gaussian_3x3_linear_row_sse2(
 ) {
     let len = row.len();
     let zero = _mm_setzero_si128();
+    let one = _mm_set1_epi16(1);
     let max = _mm_set1_epi16(255);
     let round_blur = _mm_set1_epi16(8);
     let mut x = 0usize;
@@ -59,15 +60,23 @@ unsafe fn blend_gaussian_3x3_linear_row_sse2(
         let value = match mode {
             GaussianBlendLinearMode::UnsharpAmount050 => {
                 let three_original = _mm_add_epi16(_mm_slli_epi16(original, 1), original);
-                let n = _mm_add_epi16(three_original, _mm_sub_epi16_zero(blur));
-                _mm_srai_epi16(_mm_add_epi16(_mm_max_epi16(n, zero), _mm_set1_epi16(1)), 1)
+                let n = _mm_max_epi16(
+                    _mm_add_epi16(three_original, _mm_sub_epi16_zero(blur)),
+                    zero,
+                );
+                let tie = _mm_and_si128(_mm_srli_epi16(n, 1), one);
+                _mm_srli_epi16(_mm_add_epi16(n, tie), 1)
             }
             GaussianBlendLinearMode::UnsharpAmount075 => {
                 let seven_original =
                     _mm_add_epi16(_mm_slli_epi16(original, 3), _mm_sub_epi16_zero(original));
                 let three_blur = _mm_add_epi16(_mm_slli_epi16(blur, 1), blur);
-                let n = _mm_add_epi16(seven_original, _mm_sub_epi16_zero(three_blur));
-                _mm_srai_epi16(_mm_add_epi16(_mm_max_epi16(n, zero), _mm_set1_epi16(2)), 2)
+                let n = _mm_max_epi16(
+                    _mm_add_epi16(seven_original, _mm_sub_epi16_zero(three_blur)),
+                    zero,
+                );
+                let tie = _mm_and_si128(_mm_srli_epi16(n, 2), one);
+                _mm_srli_epi16(_mm_add_epi16(_mm_add_epi16(n, one), tie), 2)
             }
             GaussianBlendLinearMode::UnsharpAmount100 | GaussianBlendLinearMode::HighBoost20 => {
                 let two_original = _mm_slli_epi16(original, 1);
@@ -75,8 +84,12 @@ unsafe fn blend_gaussian_3x3_linear_row_sse2(
             }
             GaussianBlendLinearMode::HighBoost15 => {
                 let three_original = _mm_add_epi16(_mm_slli_epi16(original, 1), original);
-                let n = _mm_add_epi16(three_original, _mm_sub_epi16_zero(blur));
-                _mm_srai_epi16(_mm_add_epi16(_mm_max_epi16(n, zero), _mm_set1_epi16(1)), 1)
+                let n = _mm_max_epi16(
+                    _mm_add_epi16(three_original, _mm_sub_epi16_zero(blur)),
+                    zero,
+                );
+                let tie = _mm_and_si128(_mm_srli_epi16(n, 1), one);
+                _mm_srli_epi16(_mm_add_epi16(n, tie), 1)
             }
         };
         let value = _mm_min_epi16(value, max);

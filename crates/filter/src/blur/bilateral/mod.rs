@@ -1,5 +1,7 @@
 use super::*;
-use crate::blur::baseline::{BilateralStageTimings, bilateral_rows, validate_positive_sigma};
+use crate::blur::baseline::{
+    BilateralStageTimings, bilateral_rows, try_bilateral_rows_parallel, validate_positive_sigma,
+};
 use std::time::Instant;
 impl BilateralFilter {
     pub fn new(config: BilateralConfig) -> Self {
@@ -89,24 +91,48 @@ impl BilateralFilter {
         let src_rows = src.rows()?;
         self.metrics
             .record_stage_timing(1, luma_start.elapsed().as_nanos());
-        let mut dst_rows = args.dst.as_frame_mut().visible_rows_mut(0)?;
-        if src_rows.len() != dst_rows.len() || src_rows.width() != dst_rows.row_bytes() {
+        let dst_shape = args.dst.as_frame().plane_shape(0)?;
+        if src_rows.len() != dst_shape.height || src_rows.width() != dst_shape.row_bytes {
             return Err(EidosError::IncompatibleFrames {
                 reason: "bilateral source luma shape and destination luma shape differ",
             });
         }
         let mut stage_timings = BilateralStageTimings::new(self.metrics_level().records_detailed());
-        let result = bilateral_rows(
+        let parallel = try_bilateral_rows_parallel(
             self.config,
             src_rows,
-            &mut dst_rows,
+            args.dst.as_frame_mut(),
             &mut self.spatial_weights,
             &mut self.range_weights,
             &mut self.fixed_weights,
-            &mut self.luma_ring,
-            &mut self.luma_tags,
             &mut stage_timings,
         );
+        let (result, execution, transient_scratch_per_worker) = match parallel {
+            Ok(Some(execution)) => (
+                Ok(()),
+                Some(execution.report),
+                execution.transient_scratch_per_worker,
+            ),
+            Ok(None) => {
+                let mut dst_rows = args.dst.as_frame_mut().visible_rows_mut(0)?;
+                (
+                    bilateral_rows(
+                        self.config,
+                        src_rows,
+                        &mut dst_rows,
+                        &mut self.spatial_weights,
+                        &mut self.range_weights,
+                        &mut self.fixed_weights,
+                        &mut self.luma_ring,
+                        &mut self.luma_tags,
+                        &mut stage_timings,
+                    ),
+                    None,
+                    0,
+                )
+            }
+            Err(err) => (Err(err), None, 0),
+        };
         self.metrics
             .record_stage_timing(2, stage_timings.weight_prep_ns);
         self.metrics
@@ -114,17 +140,38 @@ impl BilateralFilter {
         self.metrics
             .record_stage_timing(4, stage_timings.accumulation_ns);
         if result.is_ok() {
+            self.metrics.select_backend(bilateral_backend(self.config));
+            self.metrics.select_parallelism(
+                if execution.is_some_and(|report| report.used_rayon()) {
+                    CvParallelismKind::Rayon
+                } else {
+                    CvParallelismKind::Serial
+                },
+                execution.map_or(1, |report| report.worker_threads()),
+            );
             let pixels = u64::from(descriptor.width) * u64::from(descriptor.height);
             self.metrics.record_pixels(pixels, pixels);
             self.metrics.record_io_bytes(
                 luma_filter_input_bytes(kernel.input_format, descriptor.width, descriptor.height),
                 luma_filter_output_bytes(descriptor.width, descriptor.height),
             );
-            self.metrics
-                .record_scratch_high_water(self.scratch_capacity_bytes());
+            let transient_scratch = transient_scratch_per_worker
+                .saturating_mul(execution.map_or(1, |report| report.worker_threads()));
+            self.metrics.record_scratch_high_water(
+                self.scratch_capacity_bytes()
+                    .saturating_add(transient_scratch),
+            );
         }
         self.metrics.finish(timer);
         result
+    }
+}
+
+fn bilateral_backend(config: BilateralConfig) -> CvBackendKind {
+    if config.radius == 1 && config.border == BorderMode::Clamp {
+        CvBackendKind::ScalarSpecialized
+    } else {
+        CvBackendKind::Scalar
     }
 }
 

@@ -491,6 +491,7 @@ pub enum CvBackendKind {
     X86Sse41 = 5,
     X86Avx2 = 6,
     Neon = 7,
+    PortableSimd = 8,
 }
 
 impl CvBackendKind {
@@ -505,6 +506,7 @@ impl CvBackendKind {
             Self::X86Sse41 => "x86-sse4.1",
             Self::X86Avx2 => "x86-avx2",
             Self::Neon => "neon",
+            Self::PortableSimd => "portable-simd",
         }
     }
 }
@@ -528,8 +530,50 @@ impl<'de> Deserialize<'de> for CvBackendKind {
             5 => Ok(Self::X86Sse41),
             6 => Ok(Self::X86Avx2),
             7 => Ok(Self::Neon),
+            8 => Ok(Self::PortableSimd),
             value => Err(serde::de::Error::custom(format!(
                 "unknown CvBackendKind id {value}"
+            ))),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[repr(u8)]
+pub enum CvParallelismKind {
+    #[default]
+    Unknown = 0,
+    Serial = 1,
+    Rayon = 2,
+}
+
+impl CvParallelismKind {
+    #[cfg(feature = "labels")]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Unknown => "unknown",
+            Self::Serial => "serial",
+            Self::Rayon => "rayon",
+        }
+    }
+}
+
+#[cfg(feature = "serde")]
+impl Serialize for CvParallelismKind {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_u8(*self as u8)
+    }
+}
+
+#[cfg(feature = "serde")]
+impl<'de> Deserialize<'de> for CvParallelismKind {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        match u8::deserialize(deserializer)? {
+            0 => Ok(Self::Unknown),
+            1 => Ok(Self::Serial),
+            2 => Ok(Self::Rayon),
+            value => Err(serde::de::Error::custom(format!(
+                "unknown CvParallelismKind id {value}"
             ))),
         }
     }

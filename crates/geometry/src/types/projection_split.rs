@@ -108,7 +108,7 @@ impl ProjectionSplitBoxer {
             let mut has_seed = self
                 .config
                 .seed_threshold
-                .map_or(true, |threshold| args.counts[index] >= threshold);
+                .is_none_or(|threshold| args.counts[index] >= threshold);
 
             while let Some(current) = scratch.stack.pop() {
                 let x = current % args.cols;

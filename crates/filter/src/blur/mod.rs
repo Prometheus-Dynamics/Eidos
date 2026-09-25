@@ -6,13 +6,14 @@ use crate::{
     RecursiveGaussianConfig, SpeckleDenoise, SpeckleDenoiseConfig,
 };
 use eidos_core::{
-    CvDimensions, CvInstrumentedOp, CvMetricsLevel, CvMetricsState, CvOperationId,
-    CvOperationMetrics, CvPathDeclaration, CvPathKind, CvPathPolicy, EidosError, FourCc,
+    CvBackendKind, CvDimensions, CvInstrumentedOp, CvMetricsLevel, CvMetricsState, CvOperationId,
+    CvOperationMetrics, CvParallelismKind, CvPathDeclaration, CvPathKind, CvPathPolicy, EidosError,
+    FourCc,
 };
 use eidos_frame::{
     FrameFormatClass, LumaPolicy, LumaRows, LumaSourceKind, PackedChannels, luma_source,
-    median_3x3_u8_clamp_row, validate_no_alias_if_required, validate_same_dimensions,
-    validate_writable, visible_frame_bytes,
+    validate_no_alias_if_required, validate_same_dimensions, validate_writable,
+    visible_frame_bytes,
 };
 use eidos_sampling::{border_coord, sample_luma};
 
@@ -58,7 +59,10 @@ macro_rules! luma_filter_paths {
     };
 }
 
+#[cfg(not(test))]
 mod baseline;
+#[cfg(test)]
+pub(crate) mod baseline;
 mod bilateral;
 mod bilateral_backend;
 mod box_blur;

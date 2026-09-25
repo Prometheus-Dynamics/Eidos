@@ -180,6 +180,186 @@ fn ycbcr_packed_rows_match_scalar_oracles_for_tail_widths() {
     }
 }
 
+#[test]
+fn accelerated_ycbcr_row_attempts_reject_non_bpp4_pairs_without_writing() {
+    let width = 13;
+    let src = vec![0x17; width * 4];
+    for (src_channels, dst_channels) in [
+        (PackedChannels::Rgb, PackedChannels::Rgba),
+        (PackedChannels::Rgba, PackedChannels::Rgb),
+        (PackedChannels::Bgr, PackedChannels::Bgra),
+        (PackedChannels::Bgra, PackedChannels::Bgr),
+    ] {
+        let mut rgb_to_ycbcr = vec![0x5a; width * 4];
+        assert!(!try_rgb_to_ycbcr_packed_row_accelerated(
+            src_channels,
+            dst_channels,
+            width,
+            &src,
+            &mut rgb_to_ycbcr,
+        ));
+        assert_eq!(rgb_to_ycbcr, vec![0x5a; width * 4]);
+
+        let mut ycbcr_to_rgb = vec![0xa5; width * 4];
+        assert!(!try_ycbcr_to_rgb_packed_row_accelerated(
+            src_channels,
+            dst_channels,
+            width,
+            &src,
+            &mut ycbcr_to_rgb,
+        ));
+        assert_eq!(ycbcr_to_rgb, vec![0xa5; width * 4]);
+    }
+}
+
+#[cfg(not(any(
+    all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")),
+    all(feature = "neon", target_arch = "aarch64")
+)))]
+#[test]
+fn accelerated_ycbcr_row_attempts_report_false_and_do_not_run_without_hardware_features() {
+    let width = 13;
+    let src: Vec<u8> = (0..width * 4)
+        .map(|index| ((index * 23 + 11) & 0xff) as u8)
+        .collect();
+
+    for src_channels in [PackedChannels::Rgba, PackedChannels::Bgra] {
+        for dst_channels in [PackedChannels::Rgba, PackedChannels::Bgra] {
+            let mut rgb_to_ycbcr = vec![0x5a; src.len()];
+            assert!(!try_rgb_to_ycbcr_packed_row_accelerated(
+                src_channels,
+                dst_channels,
+                width,
+                &src,
+                &mut rgb_to_ycbcr,
+            ));
+            assert_eq!(rgb_to_ycbcr, vec![0x5a; src.len()]);
+
+            let mut ycbcr_to_rgb = vec![0xa5; src.len()];
+            assert!(!try_ycbcr_to_rgb_packed_row_accelerated(
+                src_channels,
+                dst_channels,
+                width,
+                &src,
+                &mut ycbcr_to_rgb,
+            ));
+            assert_eq!(ycbcr_to_rgb, vec![0xa5; src.len()]);
+        }
+    }
+}
+
+#[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
+#[test]
+fn accelerated_ycbcr_row_attempts_report_x86_kernel_selection_exactly() {
+    let expected =
+        std::is_x86_feature_detected!("ssse3") && std::is_x86_feature_detected!("sse4.1");
+    for src_channels in [PackedChannels::Rgba, PackedChannels::Bgra] {
+        for dst_channels in [PackedChannels::Rgba, PackedChannels::Bgra] {
+            for width in [0usize, 1, 2, 3, 7, 15, 16, 17, 31, 32, 33, 65] {
+                let src_storage: Vec<u8> = (0..width * 4 + 5)
+                    .map(|index| ((index * 23 + width * 11 + 17) & 0xff) as u8)
+                    .collect();
+                let src = &src_storage[1..1 + width * 4];
+                let (sr, sg, sb) = packed_rgb_offsets(src_channels);
+                let (dy, dcb, dcr) = packed_rgb_offsets(dst_channels);
+
+                let mut ycbcr_storage = vec![0x5a; width * 4 + 7];
+                let ycbcr = &mut ycbcr_storage[3..3 + width * 4];
+                assert_eq!(
+                    try_rgb_to_ycbcr_packed_row_accelerated(
+                        src_channels,
+                        dst_channels,
+                        width,
+                        src,
+                        ycbcr,
+                    ),
+                    expected,
+                );
+                let mut expected_ycbcr = vec![0x5a; width * 4];
+                if expected {
+                    for x in 0..width {
+                        let offset = x * 4;
+                        let r = i32::from(src[offset + sr]);
+                        let g = i32::from(src[offset + sg]);
+                        let b = i32::from(src[offset + sb]);
+                        expected_ycbcr[offset + dy] =
+                            bt601_oracle(19_595 * r + 38_470 * g + 7_471 * b);
+                        expected_ycbcr[offset + dcb] =
+                            bt601_oracle(8_388_608 - 11_059 * r - 21_709 * g + 32_768 * b);
+                        expected_ycbcr[offset + dcr] =
+                            bt601_oracle(8_388_608 + 32_768 * r - 27_439 * g - 5_329 * b);
+                        expected_ycbcr[offset + 3] = src[offset + 3];
+                    }
+                }
+                assert_eq!(
+                    ycbcr, expected_ycbcr,
+                    "x86 RGB-to-YCbCr {src_channels:?}->{dst_channels:?} width {width}",
+                );
+
+                let (sy, scb, scr) = packed_rgb_offsets(src_channels);
+                let (dr, dg, db) = packed_rgb_offsets(dst_channels);
+                let mut rgb_storage = vec![0xa5; width * 4 + 9];
+                let rgb = &mut rgb_storage[2..2 + width * 4];
+                assert_eq!(
+                    try_ycbcr_to_rgb_packed_row_accelerated(
+                        src_channels,
+                        dst_channels,
+                        width,
+                        src,
+                        rgb,
+                    ),
+                    expected,
+                );
+                let mut expected_rgb = vec![0xa5; width * 4];
+                if expected {
+                    for x in 0..width {
+                        let offset = x * 4;
+                        let y = i32::from(src[offset + sy]) << 16;
+                        let cb = i32::from(src[offset + scb]) - 128;
+                        let cr = i32::from(src[offset + scr]) - 128;
+                        expected_rgb[offset + dr] = bt601_oracle(y + 91_881 * cr);
+                        expected_rgb[offset + dg] = bt601_oracle(y - 22_553 * cb - 46_802 * cr);
+                        expected_rgb[offset + db] = bt601_oracle(y + 116_130 * cb);
+                        expected_rgb[offset + 3] = src[offset + 3];
+                    }
+                }
+                assert_eq!(
+                    rgb, expected_rgb,
+                    "x86 YCbCr-to-RGB {src_channels:?}->{dst_channels:?} width {width}",
+                );
+            }
+        }
+    }
+}
+
+#[cfg(all(feature = "neon", target_arch = "aarch64"))]
+#[test]
+fn accelerated_ycbcr_row_attempts_report_neon_kernel_selection() {
+    let width = 13;
+    let src: Vec<u8> = (0..width * 4)
+        .map(|index| ((index * 23 + 11) & 0xff) as u8)
+        .collect();
+
+    for src_channels in [PackedChannels::Rgba, PackedChannels::Bgra] {
+        for dst_channels in [PackedChannels::Rgba, PackedChannels::Bgra] {
+            assert!(try_rgb_to_ycbcr_packed_row_accelerated(
+                src_channels,
+                dst_channels,
+                width,
+                &src,
+                &mut vec![0x5a; src.len()],
+            ));
+            assert!(try_ycbcr_to_rgb_packed_row_accelerated(
+                src_channels,
+                dst_channels,
+                width,
+                &src,
+                &mut vec![0xa5; src.len()],
+            ));
+        }
+    }
+}
+
 #[cfg(all(feature = "neon", target_arch = "aarch64"))]
 #[test]
 fn neon_packed4_rows_cover_channel_orders_unaligned_and_in_place_oracles() {

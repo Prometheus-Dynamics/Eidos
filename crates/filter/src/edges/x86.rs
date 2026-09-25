@@ -122,6 +122,51 @@ pub(crate) fn laplacian_clamp_row(row0: &[u8], row1: &[u8], row2: &[u8], dst: &m
     unsafe { laplacian_clamp_row_sse2(row0, row1, row2, &mut dst[..len]) }
 }
 
+pub(crate) fn cross_sharpen_clamp_row(
+    row0: &[u8],
+    row1: &[u8],
+    row2: &[u8],
+    dst: &mut [u8],
+    offset: i32,
+) -> usize {
+    let len = row0.len().min(row1.len()).min(row2.len()).min(dst.len());
+    if len < 10
+        || !(-31_747..=31_492).contains(&offset)
+        || !eidos_core::detected_x86_features().supports(eidos_core::X86Feature::Sse2)
+    {
+        return len.min(1);
+    }
+    unsafe { cross_sharpen_clamp_row_sse2(row0, row1, row2, &mut dst[..len], offset as i16) }
+}
+
+#[target_feature(enable = "sse2")]
+unsafe fn cross_sharpen_clamp_row_sse2(
+    row0: &[u8],
+    row1: &[u8],
+    row2: &[u8],
+    dst: &mut [u8],
+    offset: i16,
+) -> usize {
+    let len = dst.len();
+    let offset = _mm_set1_epi16(offset);
+    let zero = _mm_setzero_si128();
+    let mut x = 1usize;
+    while x + 8 < len {
+        let top = unsafe { load_u8x8_as_i16(row0.as_ptr().add(x)) };
+        let left = unsafe { load_u8x8_as_i16(row1.as_ptr().add(x - 1)) };
+        let center = unsafe { load_u8x8_as_i16(row1.as_ptr().add(x)) };
+        let right = unsafe { load_u8x8_as_i16(row1.as_ptr().add(x + 1)) };
+        let bottom = unsafe { load_u8x8_as_i16(row2.as_ptr().add(x)) };
+        let center5 = _mm_add_epi16(_mm_slli_epi16(center, 2), center);
+        let neighbors = _mm_add_epi16(_mm_add_epi16(top, bottom), _mm_add_epi16(left, right));
+        let sharpened = _mm_add_epi16(_mm_sub_epi16(center5, neighbors), offset);
+        let packed = _mm_packus_epi16(sharpened, zero);
+        unsafe { _mm_storel_epi64(dst.as_mut_ptr().add(x) as *mut __m128i, packed) };
+        x += 8;
+    }
+    x
+}
+
 #[target_feature(enable = "sse2")]
 unsafe fn laplacian_clamp_row_sse2(row0: &[u8], row1: &[u8], row2: &[u8], dst: &mut [u8]) -> usize {
     let len = row0.len().min(row1.len()).min(row2.len()).min(dst.len());

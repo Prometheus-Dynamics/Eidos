@@ -1,5 +1,9 @@
 use super::*;
-use crate::edges::baseline::{gaussian_to_buffer, laplacian_buffer_pixel, log_radius1_clamp_rows};
+#[cfg(feature = "rayon")]
+use crate::edges::baseline::gaussian_radius1_clamp_to_buffer_parallel;
+use crate::edges::baseline::{
+    gaussian_to_buffer, laplacian_luma_buffer_row, log_radius1_clamp_rows,
+};
 use std::time::Instant;
 impl LaplacianOfGaussian {
     pub fn new(config: LaplacianOfGaussianConfig) -> Self {
@@ -87,8 +91,12 @@ impl LaplacianOfGaussian {
             .record_stage_timing(1, luma_start.elapsed().as_nanos());
         let width = rows.width();
         let height = rows.len();
-        let mut dst_rows = args.dst.as_frame_mut().visible_rows_mut(0)?;
-        if self.config.radius == 1 && self.config.border == BorderMode::Clamp {
+        let fast_radius1 = self.config.radius == 1 && self.config.border == BorderMode::Clamp;
+        let scale_fast_path = fast_radius1
+            && !matches!(rows.kind(), LumaSourceKind::PackedColor(_))
+            && row_execution::auto_prefers_rayon(height, width.saturating_mul(height));
+        if fast_radius1 && !scale_fast_path {
+            let mut dst_rows = args.dst.as_frame_mut().visible_rows_mut(0)?;
             let rows_start = Instant::now();
             let result = log_radius1_clamp_rows(
                 rows,
@@ -99,39 +107,89 @@ impl LaplacianOfGaussian {
             self.metrics
                 .record_stage_timing(2, rows_start.elapsed().as_nanos());
             if result.is_ok() {
-                self.record_successful_metrics(kernel, descriptor.width, descriptor.height);
+                self.record_successful_metrics(
+                    kernel,
+                    descriptor.width,
+                    descriptor.height,
+                    log_backend(width),
+                    None,
+                );
             }
             self.metrics.finish(timer);
             return result;
         }
         self.blurred.resize(width.saturating_mul(height), 0);
         let blur_start = Instant::now();
-        gaussian_to_buffer(
-            self.config.radius,
-            self.config.border,
-            rows,
-            width,
-            height,
-            &mut self.blurred,
-            &mut self.gaussian_sums,
-            &mut self.gaussian_vertical_sums,
-        )?;
+        #[cfg(feature = "rayon")]
+        let used_parallel_radius1 = scale_fast_path;
+        #[cfg(not(feature = "rayon"))]
+        let used_parallel_radius1 = false;
+        if used_parallel_radius1 {
+            #[cfg(feature = "rayon")]
+            gaussian_radius1_clamp_to_buffer_parallel(
+                rows,
+                width,
+                height,
+                &mut self.blurred,
+                &mut self.gaussian_sums,
+                &mut self.gaussian_vertical_sums,
+            )?;
+        } else {
+            gaussian_to_buffer(
+                self.config.radius,
+                self.config.border,
+                rows,
+                width,
+                height,
+                &mut self.blurred,
+                &mut self.gaussian_sums,
+                &mut self.gaussian_vertical_sums,
+            )?;
+        }
         self.metrics
             .record_stage_timing(2, blur_start.elapsed().as_nanos());
         let laplacian_start = Instant::now();
-        dst_rows.for_each_row_mut(|y, mut row| {
-            for x in 0..width {
-                row.data()[x] = laplacian_buffer_pixel(&self.blurred, width, height, x, y);
-            }
-        });
+        let blurred = self.blurred.as_slice();
+        let execution =
+            row_execution::for_each_visible_row_mut(args.dst.as_frame_mut(), 0, |y, row| {
+                let y0 = y.saturating_sub(1);
+                let y2 = (y + 1).min(height.saturating_sub(1));
+                let top = &blurred[y0 * width..(y0 + 1) * width];
+                let center = &blurred[y * width..(y + 1) * width];
+                let bottom = &blurred[y2 * width..(y2 + 1) * width];
+                laplacian_luma_buffer_row(top, center, bottom, row);
+                Ok(())
+            })?;
         self.metrics
             .record_stage_timing(3, laplacian_start.elapsed().as_nanos());
-        self.record_successful_metrics(kernel, descriptor.width, descriptor.height);
+        self.record_successful_metrics(
+            kernel,
+            descriptor.width,
+            descriptor.height,
+            log_backend(width),
+            Some(execution),
+        );
         self.metrics.finish(timer);
         Ok(())
     }
 
-    fn record_successful_metrics(&mut self, kernel: &LumaFilterKernel, width: u32, height: u32) {
+    fn record_successful_metrics(
+        &mut self,
+        kernel: &LumaFilterKernel,
+        width: u32,
+        height: u32,
+        backend: CvBackendKind,
+        execution: Option<row_execution::RowExecutionReport>,
+    ) {
+        self.metrics.select_backend(backend);
+        self.metrics.select_parallelism(
+            if execution.is_some_and(|report| report.used_rayon()) {
+                CvParallelismKind::Rayon
+            } else {
+                CvParallelismKind::Serial
+            },
+            execution.map_or(1, |report| report.worker_threads()),
+        );
         let pixels = u64::from(width) * u64::from(height);
         self.metrics.record_pixels(pixels, pixels);
         self.metrics.record_io_bytes(
@@ -226,4 +284,37 @@ fn log_kernel(
         .ok_or(EidosError::UnsupportedFormat {
             fourcc: input_format,
         })
+}
+
+fn log_backend(width: usize) -> CvBackendKind {
+    if width < 10 {
+        return CvBackendKind::ScalarSpecialized;
+    }
+    log_vector_backend()
+}
+
+#[cfg(all(feature = "neon", target_arch = "aarch64"))]
+fn log_vector_backend() -> CvBackendKind {
+    CvBackendKind::Neon
+}
+
+#[cfg(all(
+    not(all(feature = "neon", target_arch = "aarch64")),
+    feature = "x86",
+    any(target_arch = "x86", target_arch = "x86_64")
+))]
+fn log_vector_backend() -> CvBackendKind {
+    if eidos_core::detected_x86_features().supports(eidos_core::X86Feature::Sse2) {
+        CvBackendKind::X86Sse2
+    } else {
+        CvBackendKind::ScalarSpecialized
+    }
+}
+
+#[cfg(not(any(
+    all(feature = "neon", target_arch = "aarch64"),
+    all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))
+)))]
+fn log_vector_backend() -> CvBackendKind {
+    CvBackendKind::ScalarSpecialized
 }

@@ -392,3 +392,211 @@ fn prepared_remap_plan_supports_zero_storage_translation_and_affine_maps() {
         visible_luma_bytes(&affine, 3, 2)
     );
 }
+
+#[test]
+fn nearest_clamp_fixed_compact_and_prepared_maps_match_raw_full_and_window_routes() {
+    let width = 4u32;
+    let height = 3u32;
+    let scale_bits = 4u8;
+    let fixed_points: Vec<(i32, i32)> = vec![
+        (-80, -80),
+        (-8, 8),
+        (7, 7),
+        (8, 8),
+        (23, 23),
+        (24, 24),
+        (39, 39),
+        (40, 40),
+        (56, 40),
+        (80, 16),
+        (16, 80),
+        (32, -80),
+    ];
+    let float_points = fixed_points
+        .iter()
+        .map(|&(x, y)| PointF {
+            x: x as f32 / 16.0,
+            y: y as f32 / 16.0,
+        })
+        .collect::<Vec<_>>();
+    let compact_points = fixed_points
+        .iter()
+        .map(|&(x, y)| (x as i16, y as i16))
+        .collect::<Vec<_>>();
+    let window = RectI {
+        x: 1,
+        y: 1,
+        width: 2,
+        height: 2,
+    };
+    let window_float_points = (window.y as usize..window.bottom() as usize)
+        .flat_map(|y| {
+            let points = &float_points;
+            (window.x as usize..window.right() as usize)
+                .map(move |x| points[y * width as usize + x])
+        })
+        .collect::<Vec<_>>();
+    let window_fixed_points = (window.y as usize..window.bottom() as usize)
+        .flat_map(|y| {
+            let points = &fixed_points;
+            (window.x as usize..window.right() as usize)
+                .map(move |x| points[y * width as usize + x])
+        })
+        .collect::<Vec<_>>();
+
+    for (format, bpp) in [
+        (FixtureFormat::R8, 1usize),
+        (FixtureFormat::Bgr3, 3usize),
+        (FixtureFormat::Bgra, 4usize),
+    ] {
+        let src = FrameFixture::new(FixtureSize { width, height })
+            .format(format)
+            .stride_padding(7)
+            .pattern(FixturePattern::DeterministicNoise {
+                seed: 0x91d5_2026,
+                low: 0,
+                high: 255,
+            })
+            .build()
+            .expect("source");
+        let make_dst = || {
+            FrameFixture::new(FixtureSize { width, height })
+                .format(format)
+                .stride_padding(5)
+                .pattern(FixturePattern::DeterministicNoise {
+                    seed: 0x51ed_2026,
+                    low: 0,
+                    high: 255,
+                })
+                .build()
+                .expect("destination")
+        };
+        let fixed_grid = FixedPointRemapGrid::new(width, height, scale_bits, fixed_points.clone())
+            .expect("fixed map");
+        let float_plan = PreparedRemapPlan::from_remap_grid(
+            RemapGrid::new(width, height, float_points.clone()).expect("float map"),
+        );
+        let fixed_plan = PreparedRemapPlan::from_fixed_point_grid(fixed_grid.clone());
+        let compact_plan = PreparedRemapPlan::from_compact_fixed_point_grid(
+            CompactFixedPointRemapGrid::new(width, height, scale_bits, compact_points.clone())
+                .expect("compact map"),
+        );
+
+        let mut raw_dst = make_dst();
+        let mut fixed_dst = make_dst();
+        let mut prepared_float_dst = make_dst();
+        let mut prepared_fixed_dst = make_dst();
+        let mut prepared_compact_dst = make_dst();
+        Remapper::new()
+            .apply(RemapArgs {
+                src: &src,
+                dst: &mut raw_dst,
+                map: &float_points,
+                interpolation: Interpolation::Nearest,
+                border: BorderMode::Clamp,
+            })
+            .expect("raw full remap");
+        Remapper::new()
+            .apply_fixed_point(FixedPointRemapArgs {
+                src: &src,
+                dst: &mut fixed_dst,
+                map: &fixed_grid,
+                interpolation: Interpolation::Nearest,
+                border: BorderMode::Clamp,
+            })
+            .expect("fixed full remap");
+        for (dst, plan) in [
+            (&mut prepared_float_dst, &float_plan),
+            (&mut prepared_fixed_dst, &fixed_plan),
+            (&mut prepared_compact_dst, &compact_plan),
+        ] {
+            Remapper::new()
+                .apply_prepared(PreparedRemapArgs {
+                    src: &src,
+                    dst,
+                    plan,
+                    interpolation: Interpolation::Nearest,
+                    border: BorderMode::Clamp,
+                })
+                .expect("prepared full remap");
+        }
+        let expected = visible_plane_bytes(&raw_dst, width as usize * bpp, height as usize);
+        for candidate in [
+            &fixed_dst,
+            &prepared_float_dst,
+            &prepared_fixed_dst,
+            &prepared_compact_dst,
+        ] {
+            assert_eq!(
+                visible_plane_bytes(candidate, width as usize * bpp, height as usize),
+                expected,
+                "full route format {format:?}"
+            );
+            assert_padding_bytes(candidate, width as usize * bpp, height as usize, 5);
+        }
+
+        let fixed_window_grid = FixedPointRemapGrid::new(
+            window.width,
+            window.height,
+            scale_bits,
+            window_fixed_points.clone(),
+        )
+        .expect("fixed window map");
+        let mut raw_window_dst = make_dst();
+        let mut fixed_window_dst = make_dst();
+        let mut prepared_float_window_dst = make_dst();
+        let mut prepared_fixed_window_dst = make_dst();
+        let mut prepared_compact_window_dst = make_dst();
+        Remapper::new()
+            .apply_window(RemapWindowArgs {
+                src: &src,
+                dst: &mut raw_window_dst,
+                dst_window: window,
+                map: &window_float_points,
+                interpolation: Interpolation::Nearest,
+                border: BorderMode::Clamp,
+            })
+            .expect("raw window remap");
+        Remapper::new()
+            .apply_fixed_point_window(FixedPointRemapWindowArgs {
+                src: &src,
+                dst: &mut fixed_window_dst,
+                dst_window: window,
+                map: &fixed_window_grid,
+                interpolation: Interpolation::Nearest,
+                border: BorderMode::Clamp,
+            })
+            .expect("fixed window remap");
+        for (dst, plan) in [
+            (&mut prepared_float_window_dst, &float_plan),
+            (&mut prepared_fixed_window_dst, &fixed_plan),
+            (&mut prepared_compact_window_dst, &compact_plan),
+        ] {
+            Remapper::new()
+                .apply_prepared_window(PreparedRemapWindowArgs {
+                    src: &src,
+                    dst,
+                    dst_window: window,
+                    plan,
+                    interpolation: Interpolation::Nearest,
+                    border: BorderMode::Clamp,
+                })
+                .expect("prepared window remap");
+        }
+        let expected_window =
+            visible_plane_bytes(&raw_window_dst, width as usize * bpp, height as usize);
+        for candidate in [
+            &fixed_window_dst,
+            &prepared_float_window_dst,
+            &prepared_fixed_window_dst,
+            &prepared_compact_window_dst,
+        ] {
+            assert_eq!(
+                visible_plane_bytes(candidate, width as usize * bpp, height as usize),
+                expected_window,
+                "window route format {format:?}"
+            );
+            assert_padding_bytes(candidate, width as usize * bpp, height as usize, 5);
+        }
+    }
+}

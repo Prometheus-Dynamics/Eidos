@@ -35,7 +35,11 @@ unsafe fn downscale_2x2_u8_row_ssse3(row0: &[u8], row1: &[u8], dst: &mut [u8]) {
 }
 
 #[target_feature(enable = "ssse3")]
-unsafe fn mask_highlight_replace_bpp4_ssse3<const R: usize, const G: usize, const B: usize>(
+pub(super) unsafe fn mask_highlight_replace_bpp4_ssse3<
+    const R: usize,
+    const G: usize,
+    const B: usize,
+>(
     width: usize,
     mask: &[u8],
     row: &mut [u8],
@@ -87,7 +91,11 @@ unsafe fn mask_highlight_replace_bpp4_ssse3<const R: usize, const G: usize, cons
 }
 
 #[target_feature(enable = "ssse3")]
-unsafe fn mask_highlight_average_bpp4_ssse3<const R: usize, const G: usize, const B: usize>(
+pub(super) unsafe fn mask_highlight_average_bpp4_ssse3<
+    const R: usize,
+    const G: usize,
+    const B: usize,
+>(
     width: usize,
     mask: &[u8],
     row: &mut [u8],
@@ -148,7 +156,11 @@ unsafe fn mask_highlight_average_bpp4_ssse3<const R: usize, const G: usize, cons
 }
 
 #[target_feature(enable = "ssse3")]
-unsafe fn mask_highlight_additive_bpp4_ssse3<const R: usize, const G: usize, const B: usize>(
+pub(super) unsafe fn mask_highlight_additive_bpp4_ssse3<
+    const R: usize,
+    const G: usize,
+    const B: usize,
+>(
     width: usize,
     mask: &[u8],
     row: &mut [u8],

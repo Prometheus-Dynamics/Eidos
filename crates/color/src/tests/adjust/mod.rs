@@ -1,6 +1,9 @@
 use super::*;
 use crate::tests::helpers::fill_pixels;
-use eidos_core::{FrameLease, Rgba8};
+use eidos_core::{
+    CvBackendKind, CvInstrumentedOp, CvMetricsLevel, CvParallelismKind, CvPathKind, FourCc,
+    FrameLease, Rgba8, cv_path_declaration,
+};
 use eidos_frame::{FrameFormatClass, PackedChannels};
 use eidos_test_fixtures::{FixtureFormat, FixtureSize, FrameFixture};
 mod channel;

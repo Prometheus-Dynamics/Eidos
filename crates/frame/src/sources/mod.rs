@@ -621,6 +621,34 @@ impl<'a> LumaRows<'a> {
         // contiguous byte range starting at row 0.
         Some(unsafe { std::slice::from_raw_parts(first.as_ptr(), len) })
     }
+
+    /// Returns the complete tight first-plane source bytes in their native
+    /// storage layout.
+    ///
+    /// Unlike [`Self::contiguous_data`], this includes packed-color or YUYV
+    /// bytes rather than promising one byte per luma sample. Callers retain
+    /// [`Self::kind`] to interpret the returned storage.
+    #[allow(unsafe_code)]
+    pub fn contiguous_source_data(&self) -> Option<&'a [u8]> {
+        let bytes_per_pixel = match self.kind {
+            LumaSourceKind::Native | LumaSourceKind::Nv12 => 1usize,
+            LumaSourceKind::Yuyv => 2usize,
+            LumaSourceKind::PackedColor(channels) => channels.bytes_per_pixel(),
+        };
+        let row_bytes = self.width.checked_mul(bytes_per_pixel)?;
+        if self.visible.stride() != row_bytes || self.visible.row_bytes() != row_bytes {
+            return None;
+        }
+        if self.visible.is_empty() {
+            return Some(&[]);
+        }
+        let first = self.visible.row(0)?.data();
+        let len = row_bytes.checked_mul(self.visible.len())?;
+        // SAFETY: VisibleRows validated that every visible row lies inside the
+        // backing plane. Equal stride and row width make those rows one
+        // contiguous source-encoded byte range starting at row 0.
+        Some(unsafe { std::slice::from_raw_parts(first.as_ptr(), len) })
+    }
 }
 
 impl<'a> LumaRow<'a> {

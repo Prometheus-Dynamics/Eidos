@@ -55,6 +55,7 @@ pub(crate) fn run_color_catalog_row(
     let start = Instant::now();
     let mut checksum = 0u64;
     let mut scratch_high_water_bytes = 0usize;
+    let mut operation_metrics = None;
 
     match row.operation {
         "threshold_color" => {
@@ -73,11 +74,13 @@ pub(crate) fn run_color_catalog_row(
                 contrast: 1.05,
                 saturation: 1.0,
                 hue_degrees: 0.0,
-            });
+            })
+            .with_metrics_level(CvMetricsLevel::Summary);
             for _ in 0..iterations {
                 op.apply(ColorAdjustArgs { frame: &mut frame })?;
                 checksum = checksum.saturating_add(frame.descriptor().width as u64);
             }
+            operation_metrics = Some(op.metrics().clone());
         }
         "bayer_to_luma" => {
             let mut op = BayerToLuma::new();
@@ -108,7 +111,7 @@ pub(crate) fn run_color_catalog_row(
             }
         }
         "channel_swap" => {
-            let mut op = ChannelSwap::new();
+            let mut op = ChannelSwap::new().with_metrics_level(CvMetricsLevel::Summary);
             for _ in 0..iterations {
                 op.apply(ColorConvertArgs {
                     src: &src,
@@ -116,27 +119,31 @@ pub(crate) fn run_color_catalog_row(
                 })?;
                 checksum = checksum.saturating_add(dst.descriptor().width as u64);
             }
+            operation_metrics = Some(op.metrics().clone());
         }
         "in_place_channel_swap" => {
-            let mut op = InPlaceChannelSwap::new();
+            let mut op = InPlaceChannelSwap::new().with_metrics_level(CvMetricsLevel::Summary);
             for _ in 0..iterations {
                 op.apply(ColorAdjustArgs { frame: &mut frame })?;
                 checksum = checksum.saturating_add(frame.descriptor().width as u64);
             }
+            operation_metrics = Some(op.metrics().clone());
         }
         "alpha_premultiply" => {
-            let mut op = AlphaPremultiply::new();
+            let mut op = AlphaPremultiply::new().with_metrics_level(CvMetricsLevel::Summary);
             for _ in 0..iterations {
                 op.apply(ColorAdjustArgs { frame: &mut frame })?;
                 checksum = checksum.saturating_add(frame.descriptor().width as u64);
             }
+            operation_metrics = Some(op.metrics().clone());
         }
         "alpha_unpremultiply" => {
-            let mut op = AlphaUnpremultiply::new();
+            let mut op = AlphaUnpremultiply::new().with_metrics_level(CvMetricsLevel::Summary);
             for _ in 0..iterations {
                 op.apply(ColorAdjustArgs { frame: &mut frame })?;
                 checksum = checksum.saturating_add(frame.descriptor().width as u64);
             }
+            operation_metrics = Some(op.metrics().clone());
         }
         "rgb_to_hsv" => {
             let mut op = RgbToHsvFrame::new();
@@ -199,38 +206,41 @@ pub(crate) fn run_color_catalog_row(
             }
         }
         "histogram_color" => {
-            let mut op = ColorHistogram::new();
+            let mut op = ColorHistogram::new().with_metrics_level(CvMetricsLevel::Summary);
             for _ in 0..iterations {
                 let result = op.calculate(ColorHistogramArgs { src: &src })?;
                 checksum = checksum.saturating_add(result.channels[0][0] as u64);
             }
             scratch_high_water_bytes = op.scratch_capacity_bytes();
+            operation_metrics = Some(op.metrics().clone());
         }
         "joint_histogram" => {
-            let mut op = JointHistogram::new();
+            let mut op = JointHistogram::new().with_metrics_level(CvMetricsLevel::Summary);
             let mut bins = vec![0u32; JointHistogram::BIN_COUNT];
             for _ in 0..iterations {
                 let result = op.calculate_into(JointHistogramArgs { src: &src }, &mut bins)?;
                 checksum = checksum.saturating_add(result.bins.len() as u64);
             }
-            scratch_high_water_bytes = 256usize
-                .saturating_mul(256)
-                .saturating_mul(size_of::<u32>());
+            scratch_high_water_bytes = op.metrics().counters.scratch_high_water_bytes;
+            operation_metrics = Some(op.metrics().clone());
         }
         "measure_color_stats" => {
-            let mut op = ColorStats::new();
+            let mut op = ColorStats::new().with_metrics_level(CvMetricsLevel::Summary);
             for _ in 0..iterations {
                 let result = op.calculate(ColorStatsArgs { src: &src })?;
                 checksum = checksum.saturating_add(result.count);
             }
+            scratch_high_water_bytes = op.metrics().counters.scratch_high_water_bytes;
+            operation_metrics = Some(op.metrics().clone());
         }
         "measure_color_percentiles" => {
-            let mut op = ColorPercentileStats::new();
+            let mut op = ColorPercentileStats::new().with_metrics_level(CvMetricsLevel::Summary);
             for _ in 0..iterations {
                 let result = op.calculate(ColorStatsArgs { src: &src })?;
                 checksum = checksum.saturating_add(result.p50[0] as u64);
             }
             scratch_high_water_bytes = op.scratch_capacity_bytes();
+            operation_metrics = Some(op.metrics().clone());
         }
         "apply_mask" => {
             let mut op = MaskApplicator::new();
@@ -265,8 +275,10 @@ pub(crate) fn run_color_catalog_row(
         }
     }
 
-    finish_report_with_scratch(
+    finish_report_with_optional_metrics_and_memory(
         BenchReportContext::new(row, size, iterations, setup_elapsed_ns, start, checksum),
+        operation_metrics,
         scratch_high_water_bytes,
+        0,
     )
 }

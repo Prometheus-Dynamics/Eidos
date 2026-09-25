@@ -222,6 +222,7 @@ pub struct MaskCombineArgs<'a> {
 
 pub struct MaskCombine {
     pub(crate) op: MaskCombineOp,
+    pub(crate) metrics: eidos_core::CvMetricsState,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -277,11 +278,43 @@ pub struct MorphologyArgs<'a> {
 
 pub struct Morphology {
     pub(crate) config: MorphologyConfig,
+    pub(crate) metrics: CvMetricsState,
     pub(crate) temp_a: Option<MaskFrame>,
     pub(crate) temp_b: Option<MaskFrame>,
+    pub(crate) packed_src: BitMaskImage,
+    pub(crate) packed_a: BitMaskImage,
+    pub(crate) packed_b: BitMaskImage,
     pub(crate) row_ring: Vec<u8>,
     pub(crate) kernel_offsets: Vec<(isize, isize)>,
     pub(crate) kernel_offsets_source: Option<MorphologyKernel>,
+}
+
+/// Fixed 3x3 grayscale morphology operation.
+///
+/// Unlike [`Morphology`], this operation preserves grayscale extrema instead
+/// of treating every non-zero sample as binary foreground.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GrayscaleMorphology3x3Op {
+    Erode,
+    Dilate,
+    Gradient,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct GrayscaleMorphology3x3Config {
+    pub op: GrayscaleMorphology3x3Op,
+}
+
+pub struct GrayscaleMorphology3x3Args<'a> {
+    pub src: &'a FrameLease,
+    pub dst: &'a mut FrameLease,
+}
+
+pub struct GrayscaleMorphology3x3 {
+    pub(crate) config: GrayscaleMorphology3x3Config,
+    pub(crate) metrics: CvMetricsState,
+    pub(crate) horizontal_min: Vec<u8>,
+    pub(crate) horizontal_max: Vec<u8>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

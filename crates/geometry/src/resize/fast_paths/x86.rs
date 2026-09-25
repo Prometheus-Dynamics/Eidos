@@ -91,7 +91,7 @@ unsafe fn resize_area_half_row_u8_sse2(row0: &[u8], row1: &[u8], dst: &mut [u8])
 #[target_feature(enable = "sse2")]
 unsafe fn resize_nearest_half_row_packed4_sse2(src: &[u8], dst: &mut [u8]) -> usize {
     let dst_pixels = dst.len() / 4;
-    let simd_pixels = dst_pixels & !2;
+    let simd_pixels = dst_pixels & !1;
     let mut x = 0usize;
     while x < simd_pixels {
         let a = src.as_ptr().add(x * 8) as *const u32;
@@ -102,4 +102,39 @@ unsafe fn resize_nearest_half_row_packed4_sse2(src: &[u8], dst: &mut [u8]) -> us
         x += 2;
     }
     x
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn packed4_nearest_prefix_rounds_down_without_overrunning_short_tails() {
+        for dst_pixels in 0usize..10 {
+            let src = (0..dst_pixels * 8)
+                .map(|index| index.wrapping_mul(29) as u8)
+                .collect::<Vec<_>>();
+            let mut dst = vec![0xa5; dst_pixels * 4];
+            let written = resize_nearest_half_row_packed4(&src, &mut dst);
+            let expected_written =
+                if eidos_core::detected_x86_features().supports(eidos_core::X86Feature::Sse2) {
+                    dst_pixels & !1
+                } else {
+                    0
+                };
+            assert_eq!(written, expected_written, "dst pixels {dst_pixels}");
+            for x in 0..written {
+                assert_eq!(
+                    &dst[x * 4..x * 4 + 4],
+                    &src[x * 8..x * 8 + 4],
+                    "dst pixels {dst_pixels}, pixel {x}"
+                );
+            }
+            assert_eq!(
+                &dst[written * 4..],
+                vec![0xa5; (dst_pixels - written) * 4],
+                "dst pixels {dst_pixels}"
+            );
+        }
+    }
 }

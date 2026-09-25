@@ -49,7 +49,7 @@ impl CandidateQuadFinder {
 
     pub fn new_with_external_only(config: CandidateQuadFinderConfig, external_only: bool) -> Self {
         Self {
-            inner: ContourCandidateQuadFinder::new_with_external_only(config.into(), external_only),
+            inner: ContourCandidateQuadFinder::new_with_external_only(config, external_only),
             quads: ArucoQuads::default(),
             candidate_buffer: Vec::new(),
             indexed_candidate_buffer: Vec::new(),
@@ -65,7 +65,7 @@ impl CandidateQuadFinder {
             .inner
             .apply(ContourCandidateQuadFinderArgs { mask: args.mask })?;
         map_candidates_to_quads(candidates.items.as_slice(), &mut self.quads);
-        Ok((&self.quads, report.into()))
+        Ok((&self.quads, report))
     }
 
     pub fn apply_roi(
@@ -77,7 +77,7 @@ impl CandidateQuadFinder {
             roi: args.roi,
         })?;
         map_candidates_to_quads(candidates.items.as_slice(), &mut self.quads);
-        Ok((&self.quads, report.into()))
+        Ok((&self.quads, report))
     }
 
     pub fn apply_roi_quads_only(
@@ -166,7 +166,7 @@ impl CandidateQuadFinder {
                 &mut self.candidate_buffer,
             )?;
         append_candidates_to_quads(self.candidate_buffer.as_slice(), dst)?;
-        Ok(timing.into())
+        Ok(timing)
     }
 
     pub fn apply_compact_run_bands_roi_quads_into_no_metrics<'a, I>(
@@ -262,7 +262,7 @@ impl CandidateQuadFinder {
                 &mut self.indexed_candidate_buffer,
             )?;
         append_indexed_candidates_to_quads(self.indexed_candidate_buffer.as_slice(), dst)?;
-        Ok(timing.into())
+        Ok(timing)
     }
 
     pub fn apply_compact_run_bands_roi_quads_i16_into_no_metrics<'a, I>(
@@ -406,7 +406,7 @@ impl CandidateQuadFinder {
             &mut self.candidate_buffer,
         )?;
         let added = append_candidates_to_quads(self.candidate_buffer.as_slice(), dst)?;
-        Ok((added, report.into()))
+        Ok((added, report))
     }
 
     pub fn set_contour_metrics_level(&mut self, level: CvMetricsLevel) {

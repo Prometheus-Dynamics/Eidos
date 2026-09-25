@@ -65,6 +65,7 @@ pub struct AbsoluteDifferenceRoiArgs<'a> {
 
 pub struct AbsoluteDifference {
     pub(crate) luma_policy: LumaPolicy,
+    pub(crate) metrics: CvMetricsState,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -88,6 +89,7 @@ pub struct ThresholdDifference {
     pub(crate) config: ThresholdDifferenceConfig,
     pub(crate) state_ring: Vec<u8>,
     pub(crate) state_tags: Vec<usize>,
+    pub(crate) metrics: CvMetricsState,
 }
 
 pub struct MotionTrailArgs<'a> {
@@ -112,6 +114,7 @@ impl Default for MotionTrailConfig {
 
 pub struct MotionTrail {
     pub(crate) config: MotionTrailConfig,
+    pub(crate) metrics: CvMetricsState,
 }
 
 pub struct HeatMapFadeArgs<'a> {
@@ -131,6 +134,7 @@ impl Default for HeatMapFadeConfig {
 
 pub struct HeatMapFade {
     pub(crate) config: HeatMapFadeConfig,
+    pub(crate) metrics: CvMetricsState,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -164,6 +168,7 @@ pub struct HighlightMotionArgs<'a> {
 
 pub struct MotionHighlighter {
     pub(crate) config: HighlightMotionConfig,
+    pub(crate) metrics: CvMetricsState,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

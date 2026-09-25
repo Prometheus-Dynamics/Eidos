@@ -243,6 +243,7 @@ fn append_top_runs_to_two_range_online_geom_sidecar(
     }
 }
 
+#[allow(clippy::print_stderr)] // env-gated profiling output
 fn finish_two_range_online_geom_sidecar(
     width: usize,
     height: usize,
@@ -373,6 +374,7 @@ fn finish_two_range_online_geom_sidecar(
     }
 }
 
+#[allow(clippy::print_stderr)] // env-gated profiling output
 fn log_candidate_geometry_reuse_stats(stats: CandidateGeometryReuseStats) {
     if candidate_geom_profile_enabled() {
         eprintln!(

@@ -120,8 +120,29 @@ pub(crate) fn finish_report_with_memory(
     scratch_high_water_bytes: usize,
     retained_buffer_bytes: usize,
 ) -> Result<BenchReport, EidosError> {
+    finish_report_with_optional_metrics_and_memory(
+        context,
+        None,
+        scratch_high_water_bytes,
+        retained_buffer_bytes,
+    )
+}
+
+/// Finishes a catalog-runner report while retaining its explicitly measured
+/// memory values and, when available, the operation's runtime telemetry.
+///
+/// Catalog runners often have more complete scratch/retained measurements than
+/// an operation's generic metrics counters (for example, output-owned pyramid
+/// storage). Those values must remain authoritative when telemetry is attached.
+pub(crate) fn finish_report_with_optional_metrics_and_memory(
+    context: BenchReportContext<'_>,
+    operation_metrics: Option<CvOperationMetrics>,
+    scratch_high_water_bytes: usize,
+    retained_buffer_bytes: usize,
+) -> Result<BenchReport, EidosError> {
     black_box(context.checksum);
     let operation_elapsed_ns = context.start.elapsed().as_nanos();
+    let metrics_enabled = operation_metrics.is_some();
     Ok(BenchReport {
         harness: selected_harness(),
         scenario: crate::BenchScenario::new(
@@ -145,8 +166,8 @@ pub(crate) fn finish_report_with_memory(
             scratch_high_water_bytes,
             retained_buffer_bytes,
         },
-        metrics_enabled: false,
-        operation_metrics: None,
+        metrics_enabled,
+        operation_metrics,
     })
 }
 

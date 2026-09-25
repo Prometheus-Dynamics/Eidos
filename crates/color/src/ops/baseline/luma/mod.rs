@@ -1,36 +1,37 @@
 pub(crate) use super::*;
-pub(crate) fn luma_rows_with_coefficients(
+pub(crate) fn luma_frame_with_coefficients(
     channels: PackedChannels,
     width: usize,
     src: eidos_core::VisibleRows<'_>,
-    dst: &mut eidos_core::VisibleRowsMut<'_>,
+    dst: &mut eidos_core::FrameLease,
     coefficients: LumaCoefficients,
-) -> EidosResult<()> {
+    work_hint: eidos_frame::row_execution::RowExecutionWorkHint,
+) -> EidosResult<eidos_frame::row_execution::RowExecutionReport> {
     let bpp = channels.bytes_per_pixel();
-    let mut result = Ok(());
-    dst.for_each_row_mut(|y, mut dst_row| {
-        if result.is_err() {
-            return;
-        }
-        let Some(src_row) = src.row(y) else {
-            result = Err(EidosError::InvalidFrameDescriptor {
+    eidos_frame::row_execution::for_each_visible_row_mut_with_hint(
+        dst,
+        0,
+        work_hint,
+        |y, dst_row| {
+            let src_row = src.row(y).ok_or(EidosError::InvalidFrameDescriptor {
                 reason: "luma source row is outside frame data",
-            });
-            return;
-        };
-        for (x, dst) in dst_row.data().iter_mut().enumerate().take(width) {
-            let start = x * bpp;
-            let Some(pixel) = src_row.data().get(start..start + bpp) else {
-                result = Err(EidosError::InvalidFrameDescriptor {
-                    reason: "packed color pixel is outside row data",
-                });
-                return;
-            };
-            let rgb = eidos_frame::read_rgb8(pixel, channels);
-            *dst = rgb8_to_luma(rgb, coefficients);
-        }
-    });
-    result
+            })?;
+            if coefficients == LumaCoefficients::Rec601 {
+                eidos_frame::packed_luma_row_rounded(channels, width, src_row.data(), dst_row);
+                return Ok(());
+            }
+            for (x, dst) in dst_row.iter_mut().enumerate().take(width) {
+                let start = x * bpp;
+                let pixel = src_row.data().get(start..start + bpp).ok_or(
+                    EidosError::InvalidFrameDescriptor {
+                        reason: "packed color pixel is outside row data",
+                    },
+                )?;
+                *dst = rgb8_to_luma(eidos_frame::read_rgb8(pixel, channels), coefficients);
+            }
+            Ok(())
+        },
+    )
 }
 
 pub(crate) fn luma_roi(

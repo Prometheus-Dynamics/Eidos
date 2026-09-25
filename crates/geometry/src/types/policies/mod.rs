@@ -3,6 +3,8 @@ use super::*;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Interpolation {
     Nearest,
+    /// Bilinear interpolation. Resize operations use half-pixel coordinates,
+    /// matching OpenCV's `INTER_LINEAR` convention for u8 images.
     Linear,
     Area,
     Cubic,

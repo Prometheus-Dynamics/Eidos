@@ -1,7 +1,13 @@
 use super::*;
+
+const COLOR_ADJUST_PATHS: [CvPathDeclaration; 6] = packed_native_paths(CvOperationId::ColorAdjust);
+
 impl ColorAdjust {
     pub fn new(config: ColorAdjustConfig) -> Self {
-        Self { config }
+        Self {
+            config,
+            metrics: eidos_core::CvMetricsState::new(CvOperationId::ColorAdjust),
+        }
     }
 
     pub fn config(&self) -> ColorAdjustConfig {
@@ -9,17 +15,44 @@ impl ColorAdjust {
     }
 
     pub fn apply(&mut self, args: ColorAdjustArgs<'_>) -> EidosResult<()> {
+        let descriptor = args.frame.descriptor();
+        let dimensions = CvDimensions {
+            width: descriptor.width,
+            height: descriptor.height,
+        };
+        let timer = self
+            .metrics
+            .begin(descriptor.fourcc, descriptor.fourcc, dimensions, None);
         let writable = validate_writable(args.frame)?;
         let channels = match writable.format_class() {
             FrameFormatClass::PackedColor(channels) => channels,
             _ => {
                 return Err(EidosError::UnsupportedFormat {
-                    fourcc: args.frame.descriptor().fourcc,
+                    fourcc: descriptor.fourcc,
                 });
             }
         };
-        let width = args.frame.plane_shape(0)?.width;
-        let mut rows = args.frame.visible_rows_mut(0)?;
-        adjust_rows(self.config, channels, width, &mut rows)
+        let width = descriptor.width as usize;
+        let bytes_per_pixel = channels.bytes_per_pixel();
+        let plan = PackedAdjustmentPlan::new(self.config, channels, width);
+        self.metrics.select_path(CvPathKind::Native);
+        self.metrics
+            .select_backend(CvBackendKind::ScalarSpecialized);
+        let result =
+            eidos_frame::row_execution::for_each_visible_row_mut(writable.frame(), 0, |_, row| {
+                plan.apply_row(row);
+                Ok(())
+            });
+        let pixels = u64::from(descriptor.width) * u64::from(descriptor.height);
+        finish_color_row_operation(
+            &mut self.metrics,
+            timer,
+            result,
+            pixels,
+            bytes_per_pixel,
+            bytes_per_pixel,
+        )
     }
 }
+
+impl_color_instrumented_op!(ColorAdjust, CvOperationId::ColorAdjust, &COLOR_ADJUST_PATHS);

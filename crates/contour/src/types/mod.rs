@@ -10675,7 +10675,7 @@ mod touched_row_sampler_tests {
         let height = 6usize;
         let mut mask = vec![0u8; width * height];
         for x in 2..6 {
-            mask[1 * width + x] = 255;
+            mask[width + x] = 255;
         }
         for x in 1..7 {
             mask[3 * width + x] = 255;

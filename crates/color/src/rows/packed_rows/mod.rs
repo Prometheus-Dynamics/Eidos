@@ -1,53 +1,62 @@
 use super::color_math::{
-    encoded_hsv_to_rgb, encoded_lab_tables, encoded_lab_to_rgb8_with_tables, hsv_to_rgb,
-    linear_to_srgb_unit_table, rgb_to_encoded_hsv, rgb_to_encoded_lab_fixed_tables,
-    rgb_to_encoded_lab_fixed_with_tables, rgb_to_hsv, rgb_to_ycbcr, ycbcr_to_rgb,
+    encoded_lab_tables, encoded_lab_to_rgb8_with_tables, hsv_to_rgb, linear_to_srgb_unit_table,
+    rgb_to_encoded_lab_fixed_tables, rgb_to_encoded_lab_fixed_with_tables, rgb_to_hsv,
+    rgb_to_ycbcr, rgb_to_ycbcr_centered_postshift, ycbcr_to_rgb,
 };
 use crate::{ColorAdjustConfig, EidosResult, Rgb8};
 use eidos_core::{EidosError, LumaFrame};
 use eidos_frame::{
-    FrameFormatClass, PackedChannels, packed_luma_row, read_rgb8, rgb_to_ycbcr_packed_row,
-    write_rgb8, ycbcr_to_rgb_packed_row,
+    FrameFormatClass, PackedChannels, read_rgb8, try_rgb_to_ycbcr_packed_row_accelerated,
+    try_ycbcr_to_rgb_packed_row_accelerated, write_rgb8,
 };
 
 mod channel_order;
-use channel_order::*;
+mod decoded_hsv_rows;
+mod encoded_hsv_rows;
+pub(crate) use channel_order::PackedChannelOrderPlan;
+use channel_order::{
+    PackedColorConversionPlan, PackedConversionMode, copy_packed_channel_order_row, rgba_offsets,
+};
 
-pub(crate) fn adjust_rows(
+pub(crate) struct PackedAdjustmentPlan {
     config: ColorAdjustConfig,
     channels: PackedChannels,
     width: usize,
-    rows: &mut eidos_core::VisibleRowsMut<'_>,
-) -> EidosResult<()> {
-    if config.saturation == 1.0 && config.hue_degrees == 0.0 {
-        let lut = adjustment_lut(config);
-        return adjust_rows_with_lut(channels, width, rows, &lut);
-    }
-    let bpp = channels.bytes_per_pixel();
-    rows.for_each_row_mut(|_, mut row| {
-        for pixel in row.data().chunks_exact_mut(bpp).take(width) {
-            adjust_pixel(config, channels, pixel);
-        }
-    });
-    Ok(())
+    lut: Option<[u8; 256]>,
 }
 
-fn adjust_rows_with_lut(
-    channels: PackedChannels,
-    width: usize,
-    rows: &mut eidos_core::VisibleRowsMut<'_>,
-    lut: &[u8; 256],
-) -> EidosResult<()> {
+impl PackedAdjustmentPlan {
+    pub(crate) fn new(config: ColorAdjustConfig, channels: PackedChannels, width: usize) -> Self {
+        let lut =
+            (config.saturation == 1.0 && config.hue_degrees == 0.0).then(|| adjustment_lut(config));
+        Self {
+            config,
+            channels,
+            width,
+            lut,
+        }
+    }
+
+    pub(crate) fn apply_row(&self, row: &mut [u8]) {
+        if let Some(lut) = &self.lut {
+            adjust_row_with_lut(self.channels, self.width, row, lut);
+            return;
+        }
+        let bpp = self.channels.bytes_per_pixel();
+        for pixel in row.chunks_exact_mut(bpp).take(self.width) {
+            adjust_pixel(self.config, self.channels, pixel);
+        }
+    }
+}
+
+fn adjust_row_with_lut(channels: PackedChannels, width: usize, row: &mut [u8], lut: &[u8; 256]) {
     let bpp = channels.bytes_per_pixel();
     let offsets = rgba_offsets(channels);
-    rows.for_each_row_mut(|_, mut row| {
-        for pixel in row.data().chunks_exact_mut(bpp).take(width) {
-            pixel[offsets.r] = lut[pixel[offsets.r] as usize];
-            pixel[offsets.g] = lut[pixel[offsets.g] as usize];
-            pixel[offsets.b] = lut[pixel[offsets.b] as usize];
-        }
-    });
-    Ok(())
+    for pixel in row.chunks_exact_mut(bpp).take(width) {
+        pixel[offsets.r] = lut[pixel[offsets.r] as usize];
+        pixel[offsets.g] = lut[pixel[offsets.g] as usize];
+        pixel[offsets.b] = lut[pixel[offsets.b] as usize];
+    }
 }
 
 fn adjustment_lut(config: ColorAdjustConfig) -> [u8; 256] {
@@ -94,8 +103,154 @@ pub(crate) fn validate_luma_dst(dst: &LumaFrame) -> EidosResult<()> {
     }
 }
 
-pub(crate) fn luma_rows(
-    channels: PackedChannels,
+pub(crate) fn channel_swap_row(
+    plan: PackedChannelOrderPlan,
+    width: usize,
+    src: &[u8],
+    dst: &mut [u8],
+) {
+    copy_packed_channel_order_row(plan, width, src, dst);
+}
+
+pub(crate) fn rgb_to_hsv_rows(
+    src_channels: PackedChannels,
+    dst_channels: PackedChannels,
+    width: usize,
+    src: eidos_core::VisibleRows<'_>,
+    dst: &mut eidos_core::VisibleRowsMut<'_>,
+) -> EidosResult<()> {
+    encoded_hsv_rows::transform(src_channels, dst_channels, width, src, dst)
+}
+
+pub(crate) fn hsv_to_rgb_rows(
+    src_channels: PackedChannels,
+    dst_channels: PackedChannels,
+    width: usize,
+    src: eidos_core::VisibleRows<'_>,
+    dst: &mut eidos_core::VisibleRowsMut<'_>,
+) -> EidosResult<()> {
+    decoded_hsv_rows::transform(src_channels, dst_channels, width, src, dst)
+}
+
+pub(crate) fn rgb_to_ycbcr_rows(
+    src_channels: PackedChannels,
+    dst_channels: PackedChannels,
+    width: usize,
+    src: eidos_core::VisibleRows<'_>,
+    dst: &mut eidos_core::VisibleRowsMut<'_>,
+) -> EidosResult<()> {
+    if transform_bpp4_rows_accelerated(
+        src_channels,
+        dst_channels,
+        width,
+        src,
+        dst,
+        try_rgb_to_ycbcr_packed_row_accelerated,
+    ) {
+        return Ok(());
+    }
+    if use_centered_rgb_to_ycbcr_route(src_channels, dst_channels) {
+        return transform_centered_rgb_to_ycbcr_rows(src_channels, dst_channels, width, src, dst);
+    }
+    transform_legacy_rgb_to_ycbcr_rows(src_channels, dst_channels, width, src, dst)
+}
+
+#[inline(never)]
+fn transform_legacy_rgb_to_ycbcr_rows(
+    src_channels: PackedChannels,
+    dst_channels: PackedChannels,
+    width: usize,
+    src: eidos_core::VisibleRows<'_>,
+    dst: &mut eidos_core::VisibleRowsMut<'_>,
+) -> EidosResult<()> {
+    transform_packed_rgb_rows(src_channels, dst_channels, width, src, dst, rgb_to_ycbcr)
+}
+
+#[inline]
+fn use_centered_rgb_to_ycbcr_route(
+    src_channels: PackedChannels,
+    dst_channels: PackedChannels,
+) -> bool {
+    matches!(
+        (src_channels, dst_channels),
+        (PackedChannels::Rgb, PackedChannels::Rgb)
+            | (PackedChannels::Rgb, PackedChannels::Rgba)
+            | (PackedChannels::Bgr, PackedChannels::Bgra)
+            | (PackedChannels::Rgba, PackedChannels::Rgba)
+            | (PackedChannels::Bgra, PackedChannels::Bgra)
+    )
+}
+
+const CENTERED_ALPHA_NONE: u8 = 0;
+const CENTERED_ALPHA_OPAQUE: u8 = 1;
+const CENTERED_ALPHA_COPY: u8 = 2;
+
+#[inline(never)]
+fn transform_centered_rgb_to_ycbcr_rows(
+    src_channels: PackedChannels,
+    dst_channels: PackedChannels,
+    width: usize,
+    src: eidos_core::VisibleRows<'_>,
+    dst: &mut eidos_core::VisibleRowsMut<'_>,
+) -> EidosResult<()> {
+    match (src_channels, dst_channels) {
+        (PackedChannels::Rgb, PackedChannels::Rgb) => {
+            transform_centered_rgb_to_ycbcr_layout_rows::<3, 3, 0, 1, 2, 0, 1, 2, CENTERED_ALPHA_NONE>(
+                width, src, dst,
+            )
+        }
+        (PackedChannels::Rgb, PackedChannels::Rgba) => {
+            transform_centered_rgb_to_ycbcr_layout_rows::<
+                3,
+                4,
+                0,
+                1,
+                2,
+                0,
+                1,
+                2,
+                CENTERED_ALPHA_OPAQUE,
+            >(width, src, dst)
+        }
+        (PackedChannels::Bgr, PackedChannels::Bgra) => {
+            transform_centered_rgb_to_ycbcr_layout_rows::<
+                3,
+                4,
+                2,
+                1,
+                0,
+                2,
+                1,
+                0,
+                CENTERED_ALPHA_OPAQUE,
+            >(width, src, dst)
+        }
+        (PackedChannels::Rgba, PackedChannels::Rgba) => {
+            transform_centered_rgb_to_ycbcr_layout_rows::<4, 4, 0, 1, 2, 0, 1, 2, CENTERED_ALPHA_COPY>(
+                width, src, dst,
+            )
+        }
+        (PackedChannels::Bgra, PackedChannels::Bgra) => {
+            transform_centered_rgb_to_ycbcr_layout_rows::<4, 4, 2, 1, 0, 2, 1, 0, CENTERED_ALPHA_COPY>(
+                width, src, dst,
+            )
+        }
+        _ => unreachable!("non-selected route reached centered RGB-to-YCbCr rows"),
+    }
+}
+
+#[inline]
+fn transform_centered_rgb_to_ycbcr_layout_rows<
+    const SRC_BPP: usize,
+    const DST_BPP: usize,
+    const SRC_R: usize,
+    const SRC_G: usize,
+    const SRC_B: usize,
+    const DST_R: usize,
+    const DST_G: usize,
+    const DST_B: usize,
+    const ALPHA_POLICY: u8,
+>(
     width: usize,
     src: eidos_core::VisibleRows<'_>,
     dst: &mut eidos_core::VisibleRowsMut<'_>,
@@ -107,85 +262,33 @@ pub(crate) fn luma_rows(
         }
         let Some(src_row) = src.row(y) else {
             result = Err(EidosError::InvalidFrameDescriptor {
-                reason: "luma source row is outside frame data",
+                reason: "packed color conversion source row is outside frame data",
             });
             return;
         };
-        match channels {
-            PackedChannels::Rgb => {
-                packed_luma_row(channels, width, src_row.data(), dst_row.data());
-            }
-            PackedChannels::Bgr => {
-                packed_luma_row(channels, width, src_row.data(), dst_row.data());
-            }
-            PackedChannels::Rgba => {
-                packed_luma_row(channels, width, src_row.data(), dst_row.data());
-            }
-            PackedChannels::Bgra => {
-                packed_luma_row(channels, width, src_row.data(), dst_row.data());
+        for (src_pixel, dst_pixel) in src_row
+            .data()
+            .chunks_exact(SRC_BPP)
+            .zip(dst_row.data().chunks_exact_mut(DST_BPP))
+            .take(width)
+        {
+            let converted = rgb_to_ycbcr_centered_postshift(Rgb8 {
+                r: src_pixel[SRC_R],
+                g: src_pixel[SRC_G],
+                b: src_pixel[SRC_B],
+            });
+            dst_pixel[DST_R] = converted.r;
+            dst_pixel[DST_G] = converted.g;
+            dst_pixel[DST_B] = converted.b;
+            match ALPHA_POLICY {
+                CENTERED_ALPHA_NONE => {}
+                CENTERED_ALPHA_OPAQUE => dst_pixel[3] = 255,
+                CENTERED_ALPHA_COPY => dst_pixel[3] = src_pixel[3],
+                _ => unreachable!("invalid centered RGB-to-YCbCr alpha policy"),
             }
         }
     });
     result
-}
-
-pub(crate) fn channel_swap_rows(
-    src_channels: PackedChannels,
-    dst_channels: PackedChannels,
-    width: usize,
-    src: eidos_core::VisibleRows<'_>,
-    dst: &mut eidos_core::VisibleRowsMut<'_>,
-) -> EidosResult<()> {
-    copy_packed_channel_order_rows(src_channels, dst_channels, width, src, dst)
-}
-
-pub(crate) fn rgb_to_hsv_rows(
-    src_channels: PackedChannels,
-    dst_channels: PackedChannels,
-    width: usize,
-    src: eidos_core::VisibleRows<'_>,
-    dst: &mut eidos_core::VisibleRowsMut<'_>,
-) -> EidosResult<()> {
-    transform_packed_rgb_rows(
-        src_channels,
-        dst_channels,
-        width,
-        src,
-        dst,
-        rgb_to_encoded_hsv,
-    )
-}
-
-pub(crate) fn hsv_to_rgb_rows(
-    src_channels: PackedChannels,
-    dst_channels: PackedChannels,
-    width: usize,
-    src: eidos_core::VisibleRows<'_>,
-    dst: &mut eidos_core::VisibleRowsMut<'_>,
-) -> EidosResult<()> {
-    transform_packed_rgb_rows(src_channels, dst_channels, width, src, dst, |rgb| {
-        encoded_hsv_to_rgb(rgb.r, rgb.g, rgb.b)
-    })
-}
-
-pub(crate) fn rgb_to_ycbcr_rows(
-    src_channels: PackedChannels,
-    dst_channels: PackedChannels,
-    width: usize,
-    src: eidos_core::VisibleRows<'_>,
-    dst: &mut eidos_core::VisibleRowsMut<'_>,
-) -> EidosResult<()> {
-    if transform_bpp4_rows_x86(
-        src_channels,
-        dst_channels,
-        width,
-        src,
-        dst,
-        rgb_to_ycbcr_packed_row,
-    ) {
-        return Ok(());
-    }
-    transform_packed_rgb_rows(src_channels, dst_channels, width, src, dst, rgb_to_ycbcr)
 }
 
 pub(crate) fn ycbcr_to_rgb_rows(
@@ -195,20 +298,32 @@ pub(crate) fn ycbcr_to_rgb_rows(
     src: eidos_core::VisibleRows<'_>,
     dst: &mut eidos_core::VisibleRowsMut<'_>,
 ) -> EidosResult<()> {
-    if transform_bpp4_rows_x86(
+    if transform_bpp4_rows_accelerated(
         src_channels,
         dst_channels,
         width,
         src,
         dst,
-        ycbcr_to_rgb_packed_row,
+        try_ycbcr_to_rgb_packed_row_accelerated,
     ) {
         return Ok(());
+    }
+    if matches!(
+        (src_channels, dst_channels),
+        (PackedChannels::Rgba, PackedChannels::Bgra) | (PackedChannels::Bgra, PackedChannels::Rgba)
+    ) {
+        return transform_packed_rgb_bpp4_cross_layout_rows(
+            src_channels,
+            width,
+            src,
+            dst,
+            ycbcr_to_rgb,
+        );
     }
     transform_packed_rgb_rows(src_channels, dst_channels, width, src, dst, ycbcr_to_rgb)
 }
 
-fn transform_bpp4_rows_x86(
+fn transform_bpp4_rows_accelerated(
     src_channels: PackedChannels,
     dst_channels: PackedChannels,
     width: usize,
@@ -243,6 +358,77 @@ fn transform_bpp4_rows_x86(
         );
     });
     ok
+}
+
+fn transform_packed_rgb_bpp4_cross_layout_rows<F>(
+    src_channels: PackedChannels,
+    width: usize,
+    src: eidos_core::VisibleRows<'_>,
+    dst: &mut eidos_core::VisibleRowsMut<'_>,
+    convert: F,
+) -> EidosResult<()>
+where
+    F: FnMut(Rgb8) -> Rgb8,
+{
+    match src_channels {
+        PackedChannels::Rgba => {
+            transform_packed_rgb_bpp4_layout_rows::<0, 1, 2, 2, 1, 0, F>(width, src, dst, convert)
+        }
+        PackedChannels::Bgra => {
+            transform_packed_rgb_bpp4_layout_rows::<2, 1, 0, 0, 1, 2, F>(width, src, dst, convert)
+        }
+        PackedChannels::Rgb | PackedChannels::Bgr => {
+            unreachable!("non-bpp4 source reached bpp4 cross-layout conversion")
+        }
+    }
+}
+
+fn transform_packed_rgb_bpp4_layout_rows<
+    const SRC_R: usize,
+    const SRC_G: usize,
+    const SRC_B: usize,
+    const DST_R: usize,
+    const DST_G: usize,
+    const DST_B: usize,
+    F,
+>(
+    width: usize,
+    src: eidos_core::VisibleRows<'_>,
+    dst: &mut eidos_core::VisibleRowsMut<'_>,
+    mut convert: F,
+) -> EidosResult<()>
+where
+    F: FnMut(Rgb8) -> Rgb8,
+{
+    let mut result = Ok(());
+    dst.for_each_row_mut(|y, mut dst_row| {
+        if result.is_err() {
+            return;
+        }
+        let Some(src_row) = src.row(y) else {
+            result = Err(EidosError::InvalidFrameDescriptor {
+                reason: "packed color conversion source row is outside frame data",
+            });
+            return;
+        };
+        for (src_pixel, dst_pixel) in src_row
+            .data()
+            .chunks_exact(4)
+            .zip(dst_row.data().chunks_exact_mut(4))
+            .take(width)
+        {
+            let converted = convert(Rgb8 {
+                r: src_pixel[SRC_R],
+                g: src_pixel[SRC_G],
+                b: src_pixel[SRC_B],
+            });
+            dst_pixel[DST_R] = converted.r;
+            dst_pixel[DST_G] = converted.g;
+            dst_pixel[DST_B] = converted.b;
+            dst_pixel[3] = src_pixel[3];
+        }
+    });
+    result
 }
 
 pub(crate) fn rgb_to_lab_rows(
@@ -731,4 +917,36 @@ where
         }
     });
     result
+}
+
+#[cfg(test)]
+mod rgb_to_ycbcr_route_tests {
+    use super::*;
+
+    #[test]
+    fn centered_postshift_is_bounded_to_the_five_benchmarked_physical_routes() {
+        const CHANNELS: [PackedChannels; 4] = [
+            PackedChannels::Rgb,
+            PackedChannels::Bgr,
+            PackedChannels::Rgba,
+            PackedChannels::Bgra,
+        ];
+        const CENTERED: [(PackedChannels, PackedChannels); 5] = [
+            (PackedChannels::Rgb, PackedChannels::Rgb),
+            (PackedChannels::Rgb, PackedChannels::Rgba),
+            (PackedChannels::Bgr, PackedChannels::Bgra),
+            (PackedChannels::Rgba, PackedChannels::Rgba),
+            (PackedChannels::Bgra, PackedChannels::Bgra),
+        ];
+
+        for src in CHANNELS {
+            for dst in CHANNELS {
+                assert_eq!(
+                    use_centered_rgb_to_ycbcr_route(src, dst),
+                    CENTERED.contains(&(src, dst)),
+                    "unexpected RGB-to-YCbCr route selection for {src:?}->{dst:?}",
+                );
+            }
+        }
+    }
 }

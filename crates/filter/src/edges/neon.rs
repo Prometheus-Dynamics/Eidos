@@ -2,10 +2,11 @@
 #![allow(unsafe_op_in_unsafe_fn)]
 
 use std::arch::aarch64::{
-    int16x8_t, uint16x8_t, vabsq_s16, vaddq_u8, vaddq_u16, vandq_u8, vandq_u16, vbicq_u16,
-    vbslq_u8, vceqq_u8, vcgeq_u8, vcgtq_u16, vdupq_n_u8, vdupq_n_u16, vget_high_u8, vget_low_u8,
-    vld1_u8, vld1q_u8, vld1q_u16, vmovl_u8, vqmovn_u16, vqmovun_s16, vreinterpretq_s16_u16,
-    vshlq_n_u16, vshrq_n_u8, vshrq_n_u16, vst1_u8, vst1q_u8, vst1q_u16, vsubq_s16, vsubq_u16,
+    int16x8_t, uint16x8_t, vabsq_s16, vaddq_s16, vaddq_u8, vaddq_u16, vandq_u8, vandq_u16,
+    vbicq_u16, vbslq_u8, vceqq_u8, vcgeq_u8, vcgtq_u16, vdupq_n_s16, vdupq_n_u8, vdupq_n_u16,
+    vget_high_u8, vget_low_u8, vld1_u8, vld1q_u8, vld1q_u16, vmovl_u8, vqmovn_u16, vqmovun_s16,
+    vreinterpretq_s16_u16, vshlq_n_u16, vshrq_n_u8, vshrq_n_u16, vst1_u8, vst1q_u8, vst1q_u16,
+    vsubq_s16, vsubq_u16,
 };
 
 pub(crate) fn non_max_suppression_interior_row(
@@ -34,6 +35,49 @@ pub(crate) fn laplacian_clamp_row(row0: &[u8], row1: &[u8], row2: &[u8], dst: &m
         return 1;
     }
     unsafe { laplacian_clamp_row_neon(row0, row1, row2, &mut dst[..len]) }
+}
+
+pub(crate) fn cross_sharpen_clamp_row(
+    row0: &[u8],
+    row1: &[u8],
+    row2: &[u8],
+    dst: &mut [u8],
+    offset: i32,
+) -> usize {
+    let len = row0.len().min(row1.len()).min(row2.len()).min(dst.len());
+    if len < 10 || !(-31_747..=31_492).contains(&offset) {
+        return len.min(1);
+    }
+    unsafe { cross_sharpen_clamp_row_neon(row0, row1, row2, &mut dst[..len], offset as i16) }
+}
+
+unsafe fn cross_sharpen_clamp_row_neon(
+    row0: &[u8],
+    row1: &[u8],
+    row2: &[u8],
+    dst: &mut [u8],
+    offset: i16,
+) -> usize {
+    let len = dst.len();
+    let offset = vdupq_n_s16(offset);
+    let mut x = 1usize;
+    while x + 8 < len {
+        let top = load_u8x8_as_i16(row0.as_ptr().add(x));
+        let left = load_u8x8_as_i16(row1.as_ptr().add(x - 1));
+        let center = load_u8x8_as_i16(row1.as_ptr().add(x));
+        let right = load_u8x8_as_i16(row1.as_ptr().add(x + 1));
+        let bottom = load_u8x8_as_i16(row2.as_ptr().add(x));
+        let center5 = add_u16x8_as_i16(
+            vreinterpretq_s16_u16(vshlq_n_u16::<2>(vreinterpretq_u16_s16(center))),
+            center,
+        );
+        let neighbors =
+            add_u16x8_as_i16(add_u16x8_as_i16(top, bottom), add_u16x8_as_i16(left, right));
+        let sharpened = vaddq_s16(vsubq_s16(center5, neighbors), offset);
+        vst1_u8(dst.as_mut_ptr().add(x), vqmovun_s16(sharpened));
+        x += 8;
+    }
+    x
 }
 
 pub(crate) fn horizontal_rows_u8_radius1_radius2(
@@ -341,7 +385,7 @@ unsafe fn radius2_sum(
 fn write_radius_edges(row: &[u8], mut radius1: Option<&mut [u16]>, radius2: &mut [u16]) {
     let width = row.len();
     if width == 1 {
-        if let Some(radius1) = radius1.as_deref_mut() {
+        if let Some(radius1) = radius1.as_mut() {
             radius1[0] = 4 * u16::from(row[0]);
         }
         radius2[0] = 16 * u16::from(row[0]);
@@ -350,7 +394,7 @@ fn write_radius_edges(row: &[u8], mut radius1: Option<&mut [u16]>, radius2: &mut
     if width == 2 {
         let left = u16::from(row[0]);
         let right = u16::from(row[1]);
-        if let Some(radius1) = radius1.as_deref_mut() {
+        if let Some(radius1) = radius1.as_mut() {
             radius1[0] = 3 * left + right;
             radius1[1] = left + 3 * right;
         }
@@ -358,7 +402,7 @@ fn write_radius_edges(row: &[u8], mut radius1: Option<&mut [u16]>, radius2: &mut
         radius2[1] = 5 * left + 11 * right;
         return;
     }
-    if let Some(radius1) = radius1.as_deref_mut() {
+    if let Some(radius1) = radius1.as_mut() {
         radius1[0] = 3 * u16::from(row[0]) + u16::from(row[1]);
         radius1[1] = u16::from(row[0]) + 2 * u16::from(row[1]) + u16::from(row[2]);
         radius1[width - 2] =

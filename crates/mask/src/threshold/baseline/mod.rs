@@ -11,7 +11,9 @@ mod hysteresis;
 pub(crate) use hysteresis::*;
 mod utils;
 pub(crate) use utils::*;
+mod global_histogram;
 mod global_levels;
+pub(crate) use global_histogram::*;
 #[cfg(all(feature = "neon", target_arch = "aarch64"))]
 mod neon;
 #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]

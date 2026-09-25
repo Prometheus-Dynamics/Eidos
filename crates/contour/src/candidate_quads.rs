@@ -97,19 +97,10 @@ where
     pub roi: FrameRoi,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub struct CompactRunRoiQuadTraceConfig {
     pub crop_foreground: bool,
     pub trace_i16: bool,
-}
-
-impl Default for CompactRunRoiQuadTraceConfig {
-    fn default() -> Self {
-        Self {
-            crop_foreground: false,
-            trace_i16: false,
-        }
-    }
 }
 
 #[derive(Debug)]

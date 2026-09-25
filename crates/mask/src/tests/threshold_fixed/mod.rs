@@ -2,8 +2,9 @@ use super::*;
 use eidos_test_fixtures::{FixtureFormat, FixturePattern, FixtureSize, FrameFixture};
 
 use eidos_core::{
-    CvEventKind, CvInstrumentedOp, CvMetricsLevel, CvOutputStorage, CvPathKind, CvPathPolicy,
-    EidosError, FourCc, FrameLease, MaskFrame, cv_path_declaration, set_global_metrics_level,
+    CvBackendKind, CvEventKind, CvInstrumentedOp, CvMetricsLevel, CvOutputStorage,
+    CvParallelismKind, CvPathKind, CvPathPolicy, EidosError, FourCc, FrameLease, MaskFrame,
+    cv_path_declaration, set_global_metrics_level,
 };
 use eidos_frame::FrameRoi;
 use eidos_geometry::{PointF, RectI};
@@ -33,6 +34,137 @@ fn thresholds_native_luma_into_mask() {
 
     let plane = mask.as_frame().planes().pop().expect("mask plane");
     assert_eq!(&plane.data()[0..4], &[0, 0, 255, 255]);
+}
+
+#[test]
+fn tightly_packed_native_threshold_matches_all_boundary_levels() {
+    let size = FixtureSize {
+        width: 257,
+        height: 9,
+    };
+    for format in [FixtureFormat::R8, FixtureFormat::Grey] {
+        let frame = FrameFixture::new(size)
+            .format(format)
+            .pattern(FixturePattern::DeterministicNoise {
+                seed: 0x5448_5245,
+                low: 0,
+                high: 255,
+            })
+            .build()
+            .expect("frame");
+        let source = visible_frame_bytes(&frame, size.width as usize, size.height as usize);
+
+        for level in [0u8, 1, 127, 128, 254, 255] {
+            let mut mask = mask_fixture_with_format(size, format);
+            assert_eq!(
+                mask.as_frame().descriptor().fourcc,
+                format.fourcc(),
+                "destination format must not be rewritten"
+            );
+            ThresholdLuma::new(ThresholdConfig { level })
+                .apply(ThresholdArgs {
+                    src: &frame,
+                    dst: &mut mask,
+                })
+                .expect("threshold");
+
+            let expected = source
+                .iter()
+                .map(|value| if *value >= level { 255 } else { 0 })
+                .collect::<Vec<_>>();
+            assert_eq!(
+                visible_mask_bytes(&mask, size.width as usize, size.height as usize),
+                expected,
+                "format {format:?}, level {level}"
+            );
+        }
+    }
+}
+
+#[test]
+fn threshold_level_zero_reports_scalar_fill_across_source_kinds() {
+    let size = FixtureSize {
+        width: 16,
+        height: 2,
+    };
+    for format in [
+        FixtureFormat::R8,
+        FixtureFormat::Nv12,
+        FixtureFormat::Yuyv,
+        FixtureFormat::Bgr3,
+    ] {
+        let frame = FrameFixture::new(size)
+            .format(format)
+            .pattern(FixturePattern::DeterministicNoise {
+                seed: 0x4c56_4c30,
+                low: 0,
+                high: 255,
+            })
+            .build()
+            .expect("frame");
+        let mut mask = FrameFixture::new(size).build_mask().expect("mask");
+        let mut op = ThresholdLuma::new(ThresholdConfig { level: 0 })
+            .with_metrics_level(CvMetricsLevel::Summary);
+
+        op.apply(ThresholdArgs {
+            src: &frame,
+            dst: &mut mask,
+        })
+        .expect("level-zero threshold");
+
+        assert_eq!(
+            visible_mask_bytes(&mask, size.width as usize, size.height as usize),
+            vec![255; size.width as usize * size.height as usize],
+            "format {format:?}"
+        );
+        assert_eq!(
+            op.metrics().selected_backend,
+            CvBackendKind::Scalar,
+            "format {format:?}"
+        );
+    }
+}
+
+#[test]
+fn threshold_level_zero_roi_reports_scalar_fill_backend() {
+    let size = FixtureSize {
+        width: 5,
+        height: 3,
+    };
+    let frame = FrameFixture::new(size)
+        .format(FixtureFormat::Bgr3)
+        .pattern(FixturePattern::DeterministicNoise {
+            seed: 0x524f_4930,
+            low: 0,
+            high: 255,
+        })
+        .build()
+        .expect("frame");
+    let mut mask = FrameFixture::new(size)
+        .pattern(FixturePattern::Solid(7))
+        .build_mask()
+        .expect("mask");
+    let mut op = ThresholdLuma::new(ThresholdConfig { level: 0 })
+        .with_metrics_level(CvMetricsLevel::Summary);
+
+    op.apply_roi(RoiThresholdArgs {
+        src: &frame,
+        dst: &mut mask,
+        roi: FrameRoi {
+            x: 1,
+            y: 1,
+            width: 3,
+            height: 1,
+        },
+    })
+    .expect("level-zero ROI threshold");
+
+    assert_eq!(
+        visible_mask_bytes(&mask, size.width as usize, size.height as usize),
+        vec![7, 7, 7, 7, 7, 7, 255, 255, 255, 7, 7, 7, 7, 7, 7]
+    );
+    assert_eq!(op.metrics().selected_backend, CvBackendKind::Scalar);
+    assert_eq!(op.metrics().selected_parallelism, CvParallelismKind::Serial);
 }
 
 #[test]
@@ -163,11 +295,141 @@ fn threshold_metrics_report_native_path_after_normal_apply() {
     assert_eq!(metrics.selected_path, CvPathKind::Native);
     assert_eq!(metrics.input_format, Some(FourCc::R8));
     assert_eq!(metrics.output_format, Some(FourCc::R8));
+    assert_eq!(metrics.selected_parallelism, CvParallelismKind::Serial);
+    assert_eq!(metrics.worker_threads, 1);
     assert_eq!(metrics.counters.input_pixels_read, 4);
     assert_eq!(metrics.counters.output_pixels_written, 4);
     assert_eq!(metrics.counters.input_bytes_read, 4);
     assert_eq!(metrics.counters.output_bytes_written, 4);
     assert_eq!(metrics.events[0].kind, CvEventKind::SelectedNativePath);
+}
+
+#[test]
+fn threshold_validation_rejection_does_not_claim_a_path_or_backend() {
+    let frame = FrameFixture::new(FixtureSize {
+        width: 4,
+        height: 2,
+    })
+    .build()
+    .expect("frame");
+    let mut mask = FrameFixture::new(FixtureSize {
+        width: 3,
+        height: 2,
+    })
+    .build_mask()
+    .expect("mask");
+    let mut op = ThresholdLuma::new(ThresholdConfig { level: 128 })
+        .with_metrics_level(CvMetricsLevel::Summary);
+
+    let error = op
+        .apply(ThresholdArgs {
+            src: &frame,
+            dst: &mut mask,
+        })
+        .expect_err("mismatched dimensions must be rejected");
+
+    assert!(matches!(error, EidosError::IncompatibleFrames { .. }));
+    assert_eq!(op.metrics().selected_path, CvPathKind::Unsupported);
+    assert_eq!(op.metrics().selected_backend, CvBackendKind::Unknown);
+    assert_eq!(
+        op.metrics().selected_parallelism,
+        CvParallelismKind::Unknown
+    );
+}
+
+#[cfg(all(
+    feature = "simd",
+    not(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))),
+    not(all(feature = "neon", target_arch = "aarch64"))
+))]
+#[test]
+fn threshold_metrics_report_portable_simd_when_it_is_the_preferred_backend() {
+    let frame = FrameFixture::new(FixtureSize {
+        width: 64,
+        height: 2,
+    })
+    .pattern(FixturePattern::HorizontalGradient)
+    .build()
+    .expect("frame");
+    let mut mask = FrameFixture::new(FixtureSize {
+        width: 64,
+        height: 2,
+    })
+    .build_mask()
+    .expect("mask");
+    let mut op = ThresholdLuma::new(ThresholdConfig { level: 32 })
+        .with_metrics_level(CvMetricsLevel::Summary);
+
+    op.apply(ThresholdArgs {
+        src: &frame,
+        dst: &mut mask,
+    })
+    .expect("threshold");
+
+    let expected = if eidos_frame::row_kernels::simd::is_preferred_u8_backend() {
+        CvBackendKind::PortableSimd
+    } else {
+        CvBackendKind::Scalar
+    };
+    assert_eq!(op.metrics().selected_backend, expected);
+}
+
+#[cfg(feature = "rayon")]
+#[test]
+fn threshold_auto_parallelizes_large_strided_frames_and_reports_workers() {
+    let size = FixtureSize {
+        width: 512,
+        height: 512,
+    };
+    let frame = FrameFixture::new(size)
+        .format(FixtureFormat::R8)
+        .stride_padding(7)
+        .pattern(FixturePattern::DeterministicNoise {
+            seed: 0x5eed_2026,
+            low: 0,
+            high: 255,
+        })
+        .build()
+        .expect("frame");
+    let expected = visible_frame_bytes(&frame, 512, 512)
+        .into_iter()
+        .map(|value| if value >= 128 { 255 } else { 0 })
+        .collect::<Vec<_>>();
+    let mut mask = FrameFixture::new(size)
+        .stride_padding(5)
+        .build_mask()
+        .expect("mask");
+    let mut op = ThresholdLuma::new(ThresholdConfig { level: 128 })
+        .with_metrics_level(CvMetricsLevel::Summary);
+    let pool = rayon::ThreadPoolBuilder::new()
+        .num_threads(2)
+        .build()
+        .expect("pool");
+
+    pool.install(|| {
+        op.apply(ThresholdArgs {
+            src: &frame,
+            dst: &mut mask,
+        })
+    })
+    .expect("threshold");
+
+    assert_eq!(
+        visible_mask_bytes(&mask, 512, 512),
+        expected,
+        "Rayon output must match the scalar oracle"
+    );
+    if cfg!(target_arch = "aarch64") {
+        assert_eq!(op.metrics().selected_parallelism, CvParallelismKind::Serial);
+        assert_eq!(op.metrics().worker_threads, 1);
+    } else {
+        assert_eq!(op.metrics().selected_parallelism, CvParallelismKind::Rayon);
+        assert_eq!(op.metrics().worker_threads, 2);
+    }
+    let plane = mask.as_frame().planes().pop().expect("mask plane");
+    for storage_row in plane.data().chunks_exact(517) {
+        assert_eq!(&storage_row[512..], &[0xa5; 5]);
+    }
 }
 
 #[test]
@@ -234,6 +496,8 @@ fn threshold_metrics_report_derived_luma_and_native_policy_rejection() {
 
     assert!(matches!(err, EidosError::OperationFailed { .. }));
     assert_eq!(op.metrics().counters.fallback_paths, 1);
+    assert_eq!(op.metrics().selected_path, CvPathKind::Unsupported);
+    assert_eq!(op.metrics().selected_backend, CvBackendKind::Unknown);
     assert_eq!(
         op.metrics().events[0].kind,
         CvEventKind::PathRejectedByPolicy
@@ -506,44 +770,44 @@ fn threshold_metrics_report_yuyv_derived_luma_path() {
 
 #[test]
 fn thresholds_nv12_luma_plane_without_touching_uv() {
-    let mut frame = FrameFixture::new(FixtureSize {
+    let size = FixtureSize {
         width: 4,
         height: 2,
-    })
-    .format(FixtureFormat::Nv12)
-    .build()
-    .expect("nv12 frame");
+    };
+    let mut frame = FrameFixture::new(size)
+        .format(FixtureFormat::Nv12)
+        .build()
+        .expect("nv12 frame");
     frame
         .visible_rows_mut(0)
         .expect("y plane")
         .for_each_row_mut(|_, mut row| {
             row.data().copy_from_slice(&[0, 64, 128, 255]);
         });
-    frame
-        .visible_rows_mut(1)
-        .expect("uv plane")
-        .for_each_row_mut(|_, mut row| {
-            row.data().fill(200);
-        });
-    let mut mask = FrameFixture::new(FixtureSize {
-        width: 4,
-        height: 2,
-    })
-    .build_mask()
-    .expect("mask");
+    frame.planes_mut()[1].data().fill(200);
+    let uv_before = frame.planes()[1].data().to_vec();
 
-    ThresholdLuma::new(ThresholdConfig { level: 128 })
-        .apply(ThresholdArgs {
-            src: &frame,
-            dst: &mut mask,
-        })
-        .expect("threshold");
+    for output_format in [FixtureFormat::R8, FixtureFormat::Grey] {
+        let mut mask = mask_fixture_with_format(size, output_format);
+        ThresholdLuma::new(ThresholdConfig { level: 128 })
+            .apply(ThresholdArgs {
+                src: &frame,
+                dst: &mut mask,
+            })
+            .expect("threshold");
 
-    let plane = mask.as_frame().planes().pop().expect("mask plane");
-    assert_eq!(&plane.data()[0..4], &[0, 0, 255, 255]);
-    assert_eq!(&plane.data()[4..8], &[0, 0, 255, 255]);
-    let uv = frame.visible_rows(1).expect("uv plane");
-    assert_eq!(uv.row(0).expect("uv row").data(), &[200, 200, 200, 200]);
+        assert_eq!(
+            visible_mask_bytes(&mask, size.width as usize, size.height as usize),
+            vec![0, 0, 255, 255, 0, 0, 255, 255],
+            "output {output_format:?}"
+        );
+        assert_eq!(mask.as_frame().descriptor().fourcc, output_format.fourcc());
+        assert_eq!(
+            frame.planes()[1].data(),
+            uv_before,
+            "NV12 UV storage changed for output {output_format:?}"
+        );
+    }
 }
 
 #[test]
@@ -720,4 +984,12 @@ fn visible_mask_bytes(mask: &MaskFrame, width: usize, height: usize) -> Vec<u8> 
         out.extend_from_slice(&plane.data()[start..start + width]);
     }
     out
+}
+
+fn mask_fixture_with_format(size: FixtureSize, format: FixtureFormat) -> MaskFrame {
+    let frame = FrameFixture::new(size)
+        .format(format)
+        .build()
+        .expect("mask frame");
+    MaskFrame::try_from_frame(frame).expect("mask")
 }

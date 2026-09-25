@@ -12,6 +12,7 @@ use eidos_mask::{
 };
 use sha2::{Digest, Sha256};
 
+#[allow(clippy::type_complexity)]
 const EVIDENCE_STAGES: &[(&str, fn(&SignedOffDimEvidence) -> &[u8])] = &[
     ("evidence_sau20_closed", |e| &e.sau20_closed),
     ("evidence_sau6_closed", |e| &e.sau6_closed),

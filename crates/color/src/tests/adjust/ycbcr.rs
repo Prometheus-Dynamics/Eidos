@@ -1,4 +1,10 @@
 use super::*;
+#[cfg(not(any(feature = "x86", feature = "neon")))]
+use eidos_core::{BufferPool, PlaneLayout};
+#[cfg(not(any(feature = "x86", feature = "neon")))]
+use eidos_frame::FrameRoi;
+#[cfg(not(any(feature = "x86", feature = "neon")))]
+use eidos_test_fixtures::FixturePattern;
 
 #[test]
 fn rgb_to_ycbcr_converts_packed_frame_and_preserves_alpha() {
@@ -294,6 +300,475 @@ fn ycbcr_roi_conversions_match_oracles_without_touching_other_pixels() {
         ]
     );
     assert_eq!(&roi_rgb_plane.data()[12..16], &[0, 0, 0, 0]);
+}
+
+#[cfg(not(any(feature = "x86", feature = "neon")))]
+#[test]
+fn feature_off_rgb_to_ycbcr_matches_all_layouts_alpha_padding_and_entry_points() {
+    const HEIGHT: u32 = 3;
+    const FORMATS: [FixtureFormat; 4] = [
+        FixtureFormat::Rgb3,
+        FixtureFormat::Bgr3,
+        FixtureFormat::Rgba,
+        FixtureFormat::Bgra,
+    ];
+
+    for src_format in FORMATS {
+        for dst_format in FORMATS {
+            for width in [1_u32, 2, 3, 7, 15, 16, 17, 31, 32, 33, 67] {
+                let src_padding = width as usize % 7 + 1;
+                let dst_padding = width as usize * 3 % 11 + 1;
+                let pixel_count = width as usize * HEIGHT as usize;
+                let pixels = (0..pixel_count)
+                    .map(|index| Rgba8 {
+                        r: (index * 37 + 11) as u8,
+                        g: (index * 71 + 97) as u8,
+                        b: (index * 83 + 43) as u8,
+                        a: (index * 41 + 23) as u8,
+                    })
+                    .collect::<Vec<_>>();
+                let src = packed_frame(src_format, width, HEIGHT, src_padding, &pixels);
+                let src_before = ycbcr_plane_bytes(&src);
+                let expected = pixels
+                    .iter()
+                    .copied()
+                    .map(|mut pixel| {
+                        if packed_bpp(src_format) == 3 {
+                            pixel.a = 255;
+                        }
+                        rgb_to_ycbcr_oracle(pixel, dst_format)
+                    })
+                    .collect::<Vec<_>>();
+                let mut direct =
+                    feature_off_ycbcr_destination(dst_format, width, HEIGHT, dst_padding);
+                let mut prepared =
+                    feature_off_ycbcr_destination(dst_format, width, HEIGHT, dst_padding);
+                let plan = RgbToYcbcrFrame::new()
+                    .prepare(&src, &prepared)
+                    .expect("all-layout RGB-to-YCbCr plan");
+
+                RgbToYcbcrFrame::new()
+                    .apply(ColorConvertArgs {
+                        src: &src,
+                        dst: &mut direct,
+                    })
+                    .expect("all-layout direct RGB-to-YCbCr");
+                RgbToYcbcrFrame::new()
+                    .apply_prepared(
+                        plan,
+                        ColorConvertArgs {
+                            src: &src,
+                            dst: &mut prepared,
+                        },
+                    )
+                    .expect("all-layout prepared RGB-to-YCbCr");
+
+                assert_eq!(
+                    ycbcr_plane_bytes(&direct),
+                    ycbcr_plane_bytes(&prepared),
+                    "RGB-to-YCbCr direct/prepared {src_format:?}->{dst_format:?} width {width}",
+                );
+                assert_eq!(
+                    visible_packed_pixels(&direct, dst_format, width as usize, HEIGHT as usize,),
+                    expected,
+                    "RGB-to-YCbCr oracle {src_format:?}->{dst_format:?} width {width}",
+                );
+                assert_row_padding(
+                    &direct,
+                    width as usize,
+                    HEIGHT as usize,
+                    packed_bpp(dst_format),
+                    dst_padding,
+                );
+
+                let roi = FrameRoi {
+                    x: width / 3,
+                    y: 1,
+                    width: width - 2 * (width / 3),
+                    height: 1,
+                };
+                let mut roi_dst =
+                    feature_off_ycbcr_destination(dst_format, width, HEIGHT, dst_padding);
+                let roi_before = ycbcr_plane_bytes(&roi_dst);
+                RgbToYcbcrFrame::new()
+                    .apply_roi(ColorConvertRoiArgs {
+                        src: &src,
+                        dst: &mut roi_dst,
+                        roi,
+                    })
+                    .expect("all-layout ROI RGB-to-YCbCr");
+                assert_feature_off_ycbcr_roi(
+                    &roi_dst,
+                    &roi_before,
+                    dst_format,
+                    width,
+                    HEIGHT,
+                    roi,
+                    &expected,
+                    "RGB-to-YCbCr all-layout",
+                );
+                assert_eq!(src_before, ycbcr_plane_bytes(&src));
+            }
+        }
+    }
+}
+
+#[cfg(not(any(feature = "x86", feature = "neon")))]
+#[test]
+fn feature_off_ycbcr_bpp4_routes_match_all_layouts_padding_and_entry_points() {
+    const HEIGHT: u32 = 3;
+    const FORMATS: [FixtureFormat; 2] = [FixtureFormat::Rgba, FixtureFormat::Bgra];
+
+    for src_format in FORMATS {
+        for dst_format in FORMATS {
+            for width in [1_u32, 2, 3, 7, 15, 16, 17, 31, 32, 33, 67] {
+                let src_padding = width as usize % 7 + 1;
+                let dst_padding = width as usize * 3 % 11 + 1;
+                let pixel_count = width as usize * HEIGHT as usize;
+                let rgb_pixels = (0..pixel_count)
+                    .map(|index| Rgba8 {
+                        r: (index * 37 + 11) as u8,
+                        g: (index * 71 + 97) as u8,
+                        b: (index * 83 + 43) as u8,
+                        a: (index * 41 + 23) as u8,
+                    })
+                    .collect::<Vec<_>>();
+                let ycbcr_pixels = (0..pixel_count)
+                    .map(|index| Rgba8 {
+                        r: (index * 29 + 17) as u8,
+                        g: (index * 53 + 131) as u8,
+                        b: (index * 89 + 67) as u8,
+                        a: (index * 47 + 31) as u8,
+                    })
+                    .collect::<Vec<_>>();
+
+                let rgb_src = packed_frame(src_format, width, HEIGHT, src_padding, &rgb_pixels);
+                let rgb_source_before = ycbcr_plane_bytes(&rgb_src);
+                let expected_ycbcr = rgb_pixels
+                    .iter()
+                    .copied()
+                    .map(|pixel| rgb_to_ycbcr_oracle(pixel, dst_format))
+                    .collect::<Vec<_>>();
+                let mut direct_ycbcr =
+                    feature_off_ycbcr_destination(dst_format, width, HEIGHT, dst_padding);
+                let mut prepared_ycbcr =
+                    feature_off_ycbcr_destination(dst_format, width, HEIGHT, dst_padding);
+                let plan = RgbToYcbcrFrame::new()
+                    .prepare(&rgb_src, &prepared_ycbcr)
+                    .expect("RGB-to-YCbCr plan");
+                RgbToYcbcrFrame::new()
+                    .apply(ColorConvertArgs {
+                        src: &rgb_src,
+                        dst: &mut direct_ycbcr,
+                    })
+                    .expect("direct RGB-to-YCbCr");
+                RgbToYcbcrFrame::new()
+                    .apply_prepared(
+                        plan,
+                        ColorConvertArgs {
+                            src: &rgb_src,
+                            dst: &mut prepared_ycbcr,
+                        },
+                    )
+                    .expect("prepared RGB-to-YCbCr");
+                assert_eq!(
+                    ycbcr_plane_bytes(&direct_ycbcr),
+                    ycbcr_plane_bytes(&prepared_ycbcr),
+                    "RGB-to-YCbCr direct/prepared {src_format:?}->{dst_format:?} width {width}",
+                );
+                assert_eq!(
+                    visible_packed_pixels(
+                        &direct_ycbcr,
+                        dst_format,
+                        width as usize,
+                        HEIGHT as usize,
+                    ),
+                    expected_ycbcr,
+                    "RGB-to-YCbCr oracle {src_format:?}->{dst_format:?} width {width}",
+                );
+                assert_row_padding(
+                    &direct_ycbcr,
+                    width as usize,
+                    HEIGHT as usize,
+                    4,
+                    dst_padding,
+                );
+
+                let roi = FrameRoi {
+                    x: width / 3,
+                    y: 1,
+                    width: width - 2 * (width / 3),
+                    height: 1,
+                };
+                let mut roi_ycbcr =
+                    feature_off_ycbcr_destination(dst_format, width, HEIGHT, dst_padding);
+                let roi_ycbcr_before = ycbcr_plane_bytes(&roi_ycbcr);
+                RgbToYcbcrFrame::new()
+                    .apply_roi(ColorConvertRoiArgs {
+                        src: &rgb_src,
+                        dst: &mut roi_ycbcr,
+                        roi,
+                    })
+                    .expect("ROI RGB-to-YCbCr");
+                assert_feature_off_ycbcr_roi(
+                    &roi_ycbcr,
+                    &roi_ycbcr_before,
+                    dst_format,
+                    width,
+                    HEIGHT,
+                    roi,
+                    &expected_ycbcr,
+                    "RGB-to-YCbCr",
+                );
+                assert_eq!(rgb_source_before, ycbcr_plane_bytes(&rgb_src));
+
+                let ycbcr_src = packed_frame(src_format, width, HEIGHT, src_padding, &ycbcr_pixels);
+                let ycbcr_source_before = ycbcr_plane_bytes(&ycbcr_src);
+                let expected_rgb = ycbcr_pixels
+                    .iter()
+                    .copied()
+                    .map(ycbcr_to_rgb_oracle)
+                    .collect::<Vec<_>>();
+                let mut direct_rgb =
+                    feature_off_ycbcr_destination(dst_format, width, HEIGHT, dst_padding);
+                let mut prepared_rgb =
+                    feature_off_ycbcr_destination(dst_format, width, HEIGHT, dst_padding);
+                let plan = YcbcrToRgbFrame::new()
+                    .prepare(&ycbcr_src, &prepared_rgb)
+                    .expect("YCbCr-to-RGB plan");
+                YcbcrToRgbFrame::new()
+                    .apply(ColorConvertArgs {
+                        src: &ycbcr_src,
+                        dst: &mut direct_rgb,
+                    })
+                    .expect("direct YCbCr-to-RGB");
+                YcbcrToRgbFrame::new()
+                    .apply_prepared(
+                        plan,
+                        ColorConvertArgs {
+                            src: &ycbcr_src,
+                            dst: &mut prepared_rgb,
+                        },
+                    )
+                    .expect("prepared YCbCr-to-RGB");
+                assert_eq!(
+                    ycbcr_plane_bytes(&direct_rgb),
+                    ycbcr_plane_bytes(&prepared_rgb),
+                    "YCbCr-to-RGB direct/prepared {src_format:?}->{dst_format:?} width {width}",
+                );
+                assert_eq!(
+                    visible_packed_pixels(&direct_rgb, dst_format, width as usize, HEIGHT as usize,),
+                    expected_rgb,
+                    "YCbCr-to-RGB oracle {src_format:?}->{dst_format:?} width {width}",
+                );
+                assert_row_padding(&direct_rgb, width as usize, HEIGHT as usize, 4, dst_padding);
+
+                let mut roi_rgb =
+                    feature_off_ycbcr_destination(dst_format, width, HEIGHT, dst_padding);
+                let roi_rgb_before = ycbcr_plane_bytes(&roi_rgb);
+                YcbcrToRgbFrame::new()
+                    .apply_roi(ColorConvertRoiArgs {
+                        src: &ycbcr_src,
+                        dst: &mut roi_rgb,
+                        roi,
+                    })
+                    .expect("ROI YCbCr-to-RGB");
+                assert_feature_off_ycbcr_roi(
+                    &roi_rgb,
+                    &roi_rgb_before,
+                    dst_format,
+                    width,
+                    HEIGHT,
+                    roi,
+                    &expected_rgb,
+                    "YCbCr-to-RGB",
+                );
+                assert_eq!(ycbcr_source_before, ycbcr_plane_bytes(&ycbcr_src));
+            }
+        }
+    }
+}
+
+#[cfg(not(any(feature = "x86", feature = "neon")))]
+#[test]
+fn feature_off_ycbcr_reverse_cross_layouts_handle_unaligned_tail_rows() {
+    const HEIGHT: u32 = 2;
+    const CROSS_LAYOUTS: [(FixtureFormat, FixtureFormat); 2] = [
+        (FixtureFormat::Rgba, FixtureFormat::Bgra),
+        (FixtureFormat::Bgra, FixtureFormat::Rgba),
+    ];
+
+    for (src_format, dst_format) in CROSS_LAYOUTS {
+        for width in [1_u32, 2, 3, 7, 15, 16, 17, 31, 32, 33, 67] {
+            let src_padding = width as usize % 5 + 1;
+            let dst_padding = width as usize * 3 % 7 + 1;
+            let pixels = (0..width as usize * HEIGHT as usize)
+                .map(|index| Rgba8 {
+                    r: (index * 29 + 17) as u8,
+                    g: (index * 53 + 131) as u8,
+                    b: (index * 89 + 67) as u8,
+                    a: (index * 47 + 31) as u8,
+                })
+                .collect::<Vec<_>>();
+            let mut src = feature_off_unaligned_ycbcr_frame(src_format, width, HEIGHT, src_padding);
+            fill_feature_off_unaligned_pixels(&mut src, src_format, width, &pixels);
+            let src_before = ycbcr_plane_bytes(&src);
+            let mut dst = feature_off_unaligned_ycbcr_frame(dst_format, width, HEIGHT, dst_padding);
+
+            assert_ne!(
+                src.visible_rows(0)
+                    .expect("unaligned source rows")
+                    .row(0)
+                    .expect("unaligned source row")
+                    .data()
+                    .as_ptr() as usize
+                    % 4,
+                0,
+            );
+            assert_ne!(
+                dst.visible_rows(0)
+                    .expect("unaligned destination rows")
+                    .row(0)
+                    .expect("unaligned destination row")
+                    .data()
+                    .as_ptr() as usize
+                    % 4,
+                0,
+            );
+
+            YcbcrToRgbFrame::new()
+                .apply(ColorConvertArgs {
+                    src: &src,
+                    dst: &mut dst,
+                })
+                .expect("unaligned YCbCr-to-RGB");
+
+            assert_eq!(
+                visible_packed_pixels(&dst, dst_format, width as usize, HEIGHT as usize),
+                pixels
+                    .iter()
+                    .copied()
+                    .map(ycbcr_to_rgb_oracle)
+                    .collect::<Vec<_>>(),
+                "unaligned YCbCr-to-RGB {src_format:?}->{dst_format:?} width {width}",
+            );
+            assert_row_padding(&dst, width as usize, HEIGHT as usize, 4, dst_padding);
+            assert_eq!(src_before, ycbcr_plane_bytes(&src));
+        }
+    }
+}
+
+#[cfg(not(any(feature = "x86", feature = "neon")))]
+fn feature_off_ycbcr_destination(
+    format: FixtureFormat,
+    width: u32,
+    height: u32,
+    padding: usize,
+) -> FrameLease {
+    FrameFixture::new(FixtureSize { width, height })
+        .format(format)
+        .stride_padding(padding)
+        .pattern(FixturePattern::Solid(0x3c))
+        .build()
+        .expect("YCbCr route destination")
+}
+
+#[cfg(not(any(feature = "x86", feature = "neon")))]
+fn feature_off_unaligned_ycbcr_frame(
+    format: FixtureFormat,
+    width: u32,
+    height: u32,
+    padding: usize,
+) -> FrameLease {
+    let template = FrameFixture::new(FixtureSize { width, height })
+        .format(format)
+        .build()
+        .expect("unaligned frame template");
+    let stride = width as usize * 4 + padding;
+    let len = stride * height as usize;
+    let pool = BufferPool::with_limits(1, len + 1, 1);
+    let mut buffer = pool.lease();
+    buffer.resize(len + 1);
+    buffer.as_mut_slice().fill(0xa5);
+    FrameLease::multi_plane(
+        template.meta().clone(),
+        [buffer].into_iter().collect(),
+        [PlaneLayout {
+            offset: 1,
+            len,
+            stride,
+        }]
+        .into_iter()
+        .collect(),
+    )
+}
+
+#[cfg(not(any(feature = "x86", feature = "neon")))]
+fn fill_feature_off_unaligned_pixels(
+    frame: &mut FrameLease,
+    format: FixtureFormat,
+    width: u32,
+    pixels: &[Rgba8],
+) {
+    let mut next = pixels.iter().copied();
+    frame
+        .visible_rows_mut(0)
+        .expect("unaligned mutable rows")
+        .for_each_row_mut(|_, mut row| {
+            for pixel in row.data().chunks_exact_mut(4).take(width as usize) {
+                encode_packed_pixel(format, next.next().expect("unaligned pixel"), pixel);
+            }
+        });
+    assert!(next.next().is_none());
+}
+
+#[cfg(not(any(feature = "x86", feature = "neon")))]
+fn assert_feature_off_ycbcr_roi(
+    dst: &FrameLease,
+    before: &[u8],
+    format: FixtureFormat,
+    width: u32,
+    height: u32,
+    roi: FrameRoi,
+    expected: &[Rgba8],
+    operation: &str,
+) {
+    let plane = dst.planes().pop().expect("destination plane");
+    let stride = plane.stride();
+    let bpp = packed_bpp(format);
+    for y in 0..height as usize {
+        for x in 0..width as usize {
+            let start = y * stride + x * bpp;
+            let inside = y >= roi.y as usize
+                && y < (roi.y + roi.height) as usize
+                && x >= roi.x as usize
+                && x < (roi.x + roi.width) as usize;
+            if inside {
+                assert_eq!(
+                    decode_packed_pixel(format, &plane.data()[start..start + bpp]),
+                    expected[y * width as usize + x],
+                    "ROI {operation} mismatch at ({x},{y})",
+                );
+            } else {
+                assert_eq!(
+                    &plane.data()[start..start + bpp],
+                    &before[start..start + bpp],
+                    "ROI {operation} touched ({x},{y})",
+                );
+            }
+        }
+        let visible = width as usize * bpp;
+        assert_eq!(
+            &plane.data()[y * stride + visible..(y + 1) * stride],
+            &before[y * stride + visible..(y + 1) * stride],
+            "ROI {operation} touched padding row {y}",
+        );
+    }
+}
+
+#[cfg(not(any(feature = "x86", feature = "neon")))]
+fn ycbcr_plane_bytes(frame: &FrameLease) -> Vec<u8> {
+    frame.planes().pop().expect("plane").data().to_vec()
 }
 
 #[test]

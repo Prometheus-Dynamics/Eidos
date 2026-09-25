@@ -1,8 +1,8 @@
 use super::helpers::fill_pixels;
 use super::*;
 use eidos_core::{
-    CvEventKind, CvInstrumentedOp, CvMetricsLevel, CvPathKind, CvPathPolicy, EidosError, FourCc,
-    LumaFrame, cv_path_declaration,
+    CvEventKind, CvInstrumentedOp, CvMetricsLevel, CvParallelismKind, CvPathKind, CvPathPolicy,
+    EidosError, FourCc, LumaFrame, cv_path_declaration,
 };
 use eidos_test_fixtures::{FixtureFormat, FixturePattern, FixtureSize, FrameFixture};
 mod conversions;

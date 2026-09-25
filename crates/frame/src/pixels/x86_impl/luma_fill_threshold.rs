@@ -9,27 +9,64 @@ pub(super) fn packed_luma_row(
     }
     match channels {
         PackedChannels::Rgb => {
-            unsafe { packed_luma_row_bpp3_ssse3::<0, 1, 2>(width, src, dst) };
+            unsafe { packed_luma_row_bpp3_ssse3::<0, 1, 2, false>(width, src, dst) };
             true
         }
         PackedChannels::Bgr => {
-            unsafe { packed_luma_row_bpp3_ssse3::<2, 1, 0>(width, src, dst) };
+            unsafe { packed_luma_row_bpp3_ssse3::<2, 1, 0, false>(width, src, dst) };
             true
         }
         PackedChannels::Rgba => {
             if has_avx2() {
-                unsafe { packed_luma_row_bpp4_avx2::<0, 1, 2>(width, src, dst) };
+                unsafe { packed_luma_row_bpp4_avx2::<0, 1, 2, false>(width, src, dst) };
                 return true;
             }
-            unsafe { packed_luma_row_bpp4_ssse3::<0, 1, 2>(width, src, dst) };
+            unsafe { packed_luma_row_bpp4_ssse3::<0, 1, 2, false>(width, src, dst) };
             true
         }
         PackedChannels::Bgra => {
             if has_avx2() {
-                unsafe { packed_luma_row_bpp4_avx2::<2, 1, 0>(width, src, dst) };
+                unsafe { packed_luma_row_bpp4_avx2::<2, 1, 0, false>(width, src, dst) };
                 return true;
             }
-            unsafe { packed_luma_row_bpp4_ssse3::<2, 1, 0>(width, src, dst) };
+            unsafe { packed_luma_row_bpp4_ssse3::<2, 1, 0, false>(width, src, dst) };
+            true
+        }
+    }
+}
+
+pub(super) fn packed_luma_row_rounded(
+    channels: PackedChannels,
+    width: usize,
+    src: &[u8],
+    dst: &mut [u8],
+) -> bool {
+    if !has_ssse3() {
+        return false;
+    }
+    match channels {
+        PackedChannels::Rgb => {
+            unsafe { packed_luma_row_bpp3_ssse3::<0, 1, 2, true>(width, src, dst) };
+            true
+        }
+        PackedChannels::Bgr => {
+            unsafe { packed_luma_row_bpp3_ssse3::<2, 1, 0, true>(width, src, dst) };
+            true
+        }
+        PackedChannels::Rgba => {
+            if has_avx2() {
+                unsafe { packed_luma_row_bpp4_avx2::<0, 1, 2, true>(width, src, dst) };
+                return true;
+            }
+            unsafe { packed_luma_row_bpp4_ssse3::<0, 1, 2, true>(width, src, dst) };
+            true
+        }
+        PackedChannels::Bgra => {
+            if has_avx2() {
+                unsafe { packed_luma_row_bpp4_avx2::<2, 1, 0, true>(width, src, dst) };
+                return true;
+            }
+            unsafe { packed_luma_row_bpp4_ssse3::<2, 1, 0, true>(width, src, dst) };
             true
         }
     }
@@ -746,4 +783,3 @@ pub(super) fn rgb_to_ycbcr_packed_row(
         _ => false,
     }
 }
-

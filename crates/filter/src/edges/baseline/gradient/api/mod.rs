@@ -1,100 +1,68 @@
 use super::*;
-pub(crate) fn laplacian_rows(
-    border: BorderMode,
+pub(crate) fn edge_luma_row(
+    config: EdgeConfig,
     src: LumaRows<'_>,
-    dst: &mut eidos_core::VisibleRowsMut<'_>,
+    y: usize,
+    dst: &mut [u8],
 ) -> EidosResult<()> {
-    if border == BorderMode::Clamp {
-        return laplacian_rows_clamp(src, dst);
+    let width = src.width();
+    if dst.len() < width {
+        return Err(EidosError::InvalidFrameDescriptor {
+            reason: "edge destination row is shorter than visible width",
+        });
     }
-    let width = src.width();
-    let height = src.len();
-    let mut result = Ok(());
-    dst.for_each_row_mut(|y, mut dst_row| {
-        if result.is_err() {
-            return;
-        }
-        for (x, dst) in dst_row.data().iter_mut().enumerate().take(width) {
-            match laplacian_pixel(border, src, width, height, x, y) {
-                Ok(value) => *dst = value,
-                Err(err) => {
-                    result = Err(err);
-                    return;
+    if config.border == BorderMode::Clamp {
+        if config.kernel == EdgeKernel::Roberts {
+            return match src.kind() {
+                LumaSourceKind::Native | LumaSourceKind::Nv12 => {
+                    roberts_clamp_strided_row::<1>(src, y, dst)
                 }
-            }
+                LumaSourceKind::Yuyv => roberts_clamp_strided_row::<2>(src, y, dst),
+                LumaSourceKind::PackedColor(_) => edge_luma_scalar_row(config, src, y, dst),
+            };
         }
-    });
-    result
-}
-
-pub(crate) fn scharr_rows(
-    border: BorderMode,
-    src: LumaRows<'_>,
-    dst: &mut eidos_core::VisibleRowsMut<'_>,
-) -> EidosResult<()> {
-    gradient_rows(border, src, dst, SCHARR_PLAN)
-}
-
-pub(crate) fn prewitt_rows(
-    border: BorderMode,
-    src: LumaRows<'_>,
-    dst: &mut eidos_core::VisibleRowsMut<'_>,
-) -> EidosResult<()> {
-    gradient_rows(border, src, dst, PREWITT_PLAN)
-}
-
-pub(crate) fn roberts_rows(
-    border: BorderMode,
-    src: LumaRows<'_>,
-    dst: &mut eidos_core::VisibleRowsMut<'_>,
-) -> EidosResult<()> {
-    let width = src.width();
-    let height = src.len();
-    let mut result = Ok(());
-    dst.for_each_row_mut(|y, mut dst_row| {
-        if result.is_err() {
-            return;
-        }
-        for (x, dst) in dst_row.data().iter_mut().enumerate().take(width) {
-            match roberts_pixel(border, src, width, height, x, y) {
-                Ok(value) => *dst = value,
-                Err(err) => {
-                    result = Err(err);
-                    return;
+        let stride = match src.kind() {
+            LumaSourceKind::Native | LumaSourceKind::Nv12 => Some(1),
+            LumaSourceKind::Yuyv => Some(2),
+            LumaSourceKind::PackedColor(_) => None,
+        };
+        if let Some(stride) = stride {
+            return match config.kernel {
+                EdgeKernel::Sobel => gradient_clamp_strided_row(src, y, SOBEL_PLAN, stride, dst),
+                EdgeKernel::Prewitt => {
+                    gradient_clamp_strided_row(src, y, PREWITT_PLAN, stride, dst)
                 }
-            }
+                EdgeKernel::Scharr => gradient_clamp_strided_row(src, y, SCHARR_PLAN, stride, dst),
+                EdgeKernel::Laplacian => laplacian_clamp_strided_row(src, y, stride, dst),
+                EdgeKernel::Roberts => unreachable!("Roberts clamp dispatches before 3x3 edges"),
+            };
         }
-    });
-    result
-}
-
-pub(crate) fn gradient_rows(
-    border: BorderMode,
-    src: LumaRows<'_>,
-    dst: &mut eidos_core::VisibleRowsMut<'_>,
-    plan: GradientKernelPlan,
-) -> EidosResult<()> {
-    if border == BorderMode::Clamp {
-        return gradient_rows_clamp(src, dst, plan);
     }
+    edge_luma_scalar_row(config, src, y, dst)
+}
+
+fn edge_luma_scalar_row(
+    config: EdgeConfig,
+    src: LumaRows<'_>,
+    y: usize,
+    dst: &mut [u8],
+) -> EidosResult<()> {
     let width = src.width();
     let height = src.len();
-    let mut result = Ok(());
-    dst.for_each_row_mut(|y, mut dst_row| {
-        if result.is_err() {
-            return;
-        }
-        for (x, dst) in dst_row.data().iter_mut().enumerate().take(width) {
-            match gradient_pixel(border, src, width, height, x, y, plan) {
-                Ok(value) => *dst = value,
-                Err(err) => {
-                    result = Err(err);
-                    return;
-                }
+    for (x, dst) in dst.iter_mut().enumerate().take(width) {
+        *dst = match config.kernel {
+            EdgeKernel::Sobel => sobel_pixel(config.border, src, width, height, x, y)?,
+            EdgeKernel::Prewitt => {
+                gradient_pixel(config.border, src, width, height, x, y, PREWITT_PLAN)?
             }
-        }
-    });
-    result
+            EdgeKernel::Scharr => {
+                gradient_pixel(config.border, src, width, height, x, y, SCHARR_PLAN)?
+            }
+            EdgeKernel::Laplacian => laplacian_pixel(config.border, src, width, height, x, y)?,
+            EdgeKernel::Roberts => roberts_pixel(config.border, src, width, height, x, y)?,
+        };
+    }
+    Ok(())
 }
 
 pub(crate) fn gradient_output_rows(

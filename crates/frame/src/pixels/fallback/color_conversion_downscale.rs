@@ -15,6 +15,11 @@ pub fn horizontal_3tap_luma_row_u16(data: &[u8], width: usize, out: &mut [u16]) 
             return;
         }
     }
+    #[cfg(feature = "simd")]
+    {
+        crate::row_kernels::simd::horizontal_binomial_3tap_u16(&data[..len], &mut out[..len]);
+    }
+    #[cfg(not(feature = "simd"))]
     horizontal_3tap_luma_row_u16_scalar(&data[..len], &mut out[..len]);
 }
 
@@ -54,6 +59,33 @@ pub fn rgb_to_ycbcr_packed_row(
     ) {
         return false;
     }
+    if try_rgb_to_ycbcr_packed_row_accelerated(src_channels, dst_channels, width, src, dst) {
+        return true;
+    }
+    rgb_to_ycbcr_packed_row_scalar(src_channels, dst_channels, width, src, dst);
+    true
+}
+
+/// Attempts a hardware-specific packed RGBA/BGRA RGB-to-YCbCr row kernel.
+///
+/// Returns `true` only when an x86 or NEON kernel was selected and ran. It
+/// never executes the scalar fallback and leaves `dst` untouched on `false`.
+pub fn try_rgb_to_ycbcr_packed_row_accelerated(
+    src_channels: PackedChannels,
+    dst_channels: PackedChannels,
+    width: usize,
+    src: &[u8],
+    dst: &mut [u8],
+) -> bool {
+    if !matches!(
+        (src_channels, dst_channels),
+        (
+            PackedChannels::Rgba | PackedChannels::Bgra,
+            PackedChannels::Rgba | PackedChannels::Bgra
+        )
+    ) {
+        return false;
+    }
     #[cfg(all(feature = "neon", target_arch = "aarch64"))]
     {
         if neon::rgb_to_ycbcr_packed_row(src_channels, dst_channels, width, src, dst) {
@@ -66,11 +98,42 @@ pub fn rgb_to_ycbcr_packed_row(
             return true;
         }
     }
-    rgb_to_ycbcr_packed_row_scalar(src_channels, dst_channels, width, src, dst);
-    true
+    #[cfg(not(any(
+        all(feature = "neon", target_arch = "aarch64"),
+        all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))
+    )))]
+    let _ = (width, src, dst);
+    false
 }
 
 pub fn ycbcr_to_rgb_packed_row(
+    src_channels: PackedChannels,
+    dst_channels: PackedChannels,
+    width: usize,
+    src: &[u8],
+    dst: &mut [u8],
+) -> bool {
+    if !matches!(
+        (src_channels, dst_channels),
+        (
+            PackedChannels::Rgba | PackedChannels::Bgra,
+            PackedChannels::Rgba | PackedChannels::Bgra
+        )
+    ) {
+        return false;
+    }
+    if try_ycbcr_to_rgb_packed_row_accelerated(src_channels, dst_channels, width, src, dst) {
+        return true;
+    }
+    ycbcr_to_rgb_packed_row_scalar(src_channels, dst_channels, width, src, dst);
+    true
+}
+
+/// Attempts a hardware-specific packed RGBA/BGRA YCbCr-to-RGB row kernel.
+///
+/// Returns `true` only when an x86 or NEON kernel was selected and ran. It
+/// never executes the scalar fallback and leaves `dst` untouched on `false`.
+pub fn try_ycbcr_to_rgb_packed_row_accelerated(
     src_channels: PackedChannels,
     dst_channels: PackedChannels,
     width: usize,
@@ -98,8 +161,12 @@ pub fn ycbcr_to_rgb_packed_row(
             return true;
         }
     }
-    ycbcr_to_rgb_packed_row_scalar(src_channels, dst_channels, width, src, dst);
-    true
+    #[cfg(not(any(
+        all(feature = "neon", target_arch = "aarch64"),
+        all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))
+    )))]
+    let _ = (width, src, dst);
+    false
 }
 
 pub fn downscale_2x2_u8_row(row0: &[u8], row1: &[u8], dst: &mut [u8]) {
@@ -562,11 +629,20 @@ pub fn median_3x3_u8_clamp_row(
     let mut x = neon::median_3x3_u8_clamp_row(row0, row1, row2, len, dst);
     #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
     let mut x = x86::median_3x3_u8_clamp_row(row0, row1, row2, len, dst);
+    #[cfg(all(
+        feature = "simd",
+        not(any(
+            all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")),
+            all(feature = "neon", target_arch = "aarch64")
+        ))
+    ))]
+    let mut x = crate::row_kernels::simd::median_3x3_u8_clamp_interior(row0, row1, row2, dst);
     #[cfg(not(any(
+        feature = "simd",
         all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")),
         all(feature = "neon", target_arch = "aarch64")
     )))]
-    let mut x = 1usize;
+    let mut x = median_3x3_u8_clamp_scalar_blocks(row0, row1, row2, len, dst);
     while x < len.saturating_sub(1) {
         dst[x] = median_3x3_u8_clamp_pixel(row0, row1, row2, x, len);
         x += 1;
@@ -575,6 +651,94 @@ pub fn median_3x3_u8_clamp_row(
         let last = len - 1;
         dst[last] = median_3x3_u8_clamp_pixel(row0, row1, row2, last, len);
     }
+}
+
+#[cfg(not(any(
+    feature = "simd",
+    all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")),
+    all(feature = "neon", target_arch = "aarch64")
+)))]
+#[inline]
+fn median_3x3_u8_clamp_scalar_blocks(
+    row0: &[u8],
+    row1: &[u8],
+    row2: &[u8],
+    len: usize,
+    dst: &mut [u8],
+) -> usize {
+    const LANES: usize = 16;
+    let mut x = 1usize;
+    while x + LANES < len {
+        let values = [
+            row0[x - 1..x - 1 + LANES]
+                .try_into()
+                .expect("16-byte median block"),
+            row0[x..x + LANES].try_into().expect("16-byte median block"),
+            row0[x + 1..x + 1 + LANES]
+                .try_into()
+                .expect("16-byte median block"),
+            row1[x - 1..x - 1 + LANES]
+                .try_into()
+                .expect("16-byte median block"),
+            row1[x..x + LANES].try_into().expect("16-byte median block"),
+            row1[x + 1..x + 1 + LANES]
+                .try_into()
+                .expect("16-byte median block"),
+            row2[x - 1..x - 1 + LANES]
+                .try_into()
+                .expect("16-byte median block"),
+            row2[x..x + LANES].try_into().expect("16-byte median block"),
+            row2[x + 1..x + 1 + LANES]
+                .try_into()
+                .expect("16-byte median block"),
+        ];
+        dst[x..x + LANES].copy_from_slice(&median9_u8_blocks(values));
+        x += LANES;
+    }
+    x
+}
+
+#[cfg(not(any(
+    feature = "simd",
+    all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")),
+    all(feature = "neon", target_arch = "aarch64")
+)))]
+#[inline]
+fn median9_u8_blocks(mut values: [[u8; 16]; 9]) -> [u8; 16] {
+    macro_rules! sort_pair {
+        ($a:expr, $b:expr) => {{
+            let a = values[$a];
+            let b = values[$b];
+            let mut low = [0u8; 16];
+            let mut high = [0u8; 16];
+            for lane in 0..16 {
+                low[lane] = a[lane].min(b[lane]);
+                high[lane] = a[lane].max(b[lane]);
+            }
+            values[$a] = low;
+            values[$b] = high;
+        }};
+    }
+    sort_pair!(1, 2);
+    sort_pair!(4, 5);
+    sort_pair!(7, 8);
+    sort_pair!(0, 1);
+    sort_pair!(3, 4);
+    sort_pair!(6, 7);
+    sort_pair!(1, 2);
+    sort_pair!(4, 5);
+    sort_pair!(7, 8);
+    sort_pair!(0, 3);
+    sort_pair!(5, 8);
+    sort_pair!(4, 7);
+    sort_pair!(3, 6);
+    sort_pair!(1, 4);
+    sort_pair!(2, 5);
+    sort_pair!(4, 7);
+    sort_pair!(4, 2);
+    sort_pair!(6, 4);
+    sort_pair!(4, 2);
+    values[4]
 }
 
 pub fn gradient_3x3_magnitude_u8_clamp_row(
@@ -595,22 +759,118 @@ pub fn gradient_3x3_magnitude_u8_clamp_row(
     }
     dst[0] = gradient_3x3_magnitude_u8_clamp_pixel(mode, row0, row1, row2, 0, len);
     #[cfg(all(feature = "neon", target_arch = "aarch64"))]
-    let mut x = neon::gradient_3x3_magnitude_u8_clamp_row(mode, row0, row1, row2, len, dst);
+    let x = neon::gradient_3x3_magnitude_u8_clamp_row(mode, row0, row1, row2, len, dst);
     #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
-    let mut x = x86::gradient_3x3_magnitude_u8_clamp_row(mode, row0, row1, row2, len, dst);
+    let x = x86::gradient_3x3_magnitude_u8_clamp_row(mode, row0, row1, row2, len, dst);
+    #[cfg(all(
+        feature = "simd",
+        not(any(
+            all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")),
+            all(feature = "neon", target_arch = "aarch64")
+        ))
+    ))]
+    let x = if crate::row_kernels::simd::gradient_is_preferred() {
+        crate::row_kernels::simd::gradient_3x3_magnitude_u8_clamp_interior(
+            mode, row0, row1, row2, len, dst,
+        )
+    } else {
+        1
+    };
     #[cfg(not(any(
+        feature = "simd",
         all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")),
         all(feature = "neon", target_arch = "aarch64")
     )))]
-    let mut x = 1usize;
-    while x < len.saturating_sub(1) {
-        dst[x] = gradient_3x3_magnitude_u8_clamp_pixel(mode, row0, row1, row2, x, len);
-        x += 1;
-    }
+    let x = 1usize;
+    let _ = gradient_3x3_magnitude_u8_clamp_scalar_interior(mode, row0, row1, row2, x, len, dst);
     if len > 1 {
         let last = len - 1;
         dst[last] = gradient_3x3_magnitude_u8_clamp_pixel(mode, row0, row1, row2, last, len);
     }
+}
+
+fn gradient_3x3_magnitude_u8_clamp_scalar_interior(
+    mode: Gradient3x3MagnitudeMode,
+    row0: &[u8],
+    row1: &[u8],
+    row2: &[u8],
+    start: usize,
+    len: usize,
+    dst: &mut [u8],
+) -> usize {
+    let start = start.max(1);
+    let end = len.saturating_sub(1);
+    if start >= end {
+        return start;
+    }
+    let top = &row0[start - 1..len];
+    let middle = &row1[start - 1..len];
+    let bottom = &row2[start - 1..len];
+    let output = &mut dst[start..end];
+
+    match mode {
+        Gradient3x3MagnitudeMode::Sobel => {
+            for (((top, middle), bottom), out) in top
+                .windows(3)
+                .zip(middle.windows(3))
+                .zip(bottom.windows(3))
+                .zip(output)
+            {
+                let tl = i16::from(top[0]);
+                let tc = i16::from(top[1]);
+                let tr = i16::from(top[2]);
+                let ml = i16::from(middle[0]);
+                let mr = i16::from(middle[2]);
+                let bl = i16::from(bottom[0]);
+                let bc = i16::from(bottom[1]);
+                let br = i16::from(bottom[2]);
+                let gx = tr + 2 * mr + br - tl - 2 * ml - bl;
+                let gy = bl + 2 * bc + br - tl - 2 * tc - tr;
+                *out = ((gx.unsigned_abs() + gy.unsigned_abs()) / 4).min(255) as u8;
+            }
+        }
+        Gradient3x3MagnitudeMode::Prewitt => {
+            for (((top, middle), bottom), out) in top
+                .windows(3)
+                .zip(middle.windows(3))
+                .zip(bottom.windows(3))
+                .zip(output)
+            {
+                let tl = i16::from(top[0]);
+                let tc = i16::from(top[1]);
+                let tr = i16::from(top[2]);
+                let ml = i16::from(middle[0]);
+                let mr = i16::from(middle[2]);
+                let bl = i16::from(bottom[0]);
+                let bc = i16::from(bottom[1]);
+                let br = i16::from(bottom[2]);
+                let gx = tr + mr + br - tl - ml - bl;
+                let gy = bl + bc + br - tl - tc - tr;
+                *out = ((gx.unsigned_abs() + gy.unsigned_abs()) / 3).min(255) as u8;
+            }
+        }
+        Gradient3x3MagnitudeMode::Scharr => {
+            for (((top, middle), bottom), out) in top
+                .windows(3)
+                .zip(middle.windows(3))
+                .zip(bottom.windows(3))
+                .zip(output)
+            {
+                let tl = i16::from(top[0]);
+                let tc = i16::from(top[1]);
+                let tr = i16::from(top[2]);
+                let ml = i16::from(middle[0]);
+                let mr = i16::from(middle[2]);
+                let bl = i16::from(bottom[0]);
+                let bc = i16::from(bottom[1]);
+                let br = i16::from(bottom[2]);
+                let gx = 3 * tr + 10 * mr + 3 * br - 3 * tl - 10 * ml - 3 * bl;
+                let gy = 3 * bl + 10 * bc + 3 * br - 3 * tl - 10 * tc - 3 * tr;
+                *out = ((gx.unsigned_abs() + gy.unsigned_abs()) / 16).min(255) as u8;
+            }
+        }
+    }
+    end
 }
 
 pub fn first_nonzero_u8(values: &[u8]) -> Option<usize> {

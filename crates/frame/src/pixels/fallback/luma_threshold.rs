@@ -24,6 +24,58 @@ pub fn packed_luma_row(channels: PackedChannels, width: usize, src: &[u8], dst: 
     }
 }
 
+/// Converts a packed RGB-family row to Rec.601 luma with nearest-integer rounding.
+///
+/// This is deliberately separate from [`packed_luma_row`], whose truncating
+/// policy is part of the existing low-level CV row contract.
+pub fn packed_luma_row_rounded(channels: PackedChannels, width: usize, src: &[u8], dst: &mut [u8]) {
+    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    {
+        if neon::packed_luma_row_rounded(channels, width, src, dst) {
+            return;
+        }
+    }
+    #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
+    {
+        if x86::packed_luma_row_rounded(channels, width, src, dst) {
+            return;
+        }
+    }
+    let bytes_per_pixel = channels.bytes_per_pixel();
+    let len = width.min(dst.len()).min(src.len() / bytes_per_pixel);
+    #[cfg(feature = "simd")]
+    let start = if crate::row_kernels::simd::packed_luma_is_preferred() {
+        crate::row_kernels::simd::packed_luma_row_rounded(channels, len, src, dst)
+    } else {
+        0
+    };
+    #[cfg(not(feature = "simd"))]
+    let start = 0usize;
+    let src = &src[start * bytes_per_pixel..];
+    let dst = &mut dst[start..len];
+    match channels {
+        PackedChannels::Rgb => packed_luma_row_rounded_layout::<3, 0, 1, 2>(src, dst),
+        PackedChannels::Bgr => packed_luma_row_rounded_layout::<3, 2, 1, 0>(src, dst),
+        PackedChannels::Rgba => packed_luma_row_rounded_layout::<4, 0, 1, 2>(src, dst),
+        PackedChannels::Bgra => packed_luma_row_rounded_layout::<4, 2, 1, 0>(src, dst),
+    }
+}
+
+#[inline]
+fn packed_luma_row_rounded_layout<
+    const BPP: usize,
+    const R: usize,
+    const G: usize,
+    const B: usize,
+>(
+    src: &[u8],
+    dst: &mut [u8],
+) {
+    for (pixel, value) in src.chunks_exact(BPP).zip(dst.iter_mut()) {
+        *value = packed_luma_rgb_rounded(pixel[R], pixel[G], pixel[B]);
+    }
+}
+
 pub fn threshold_packed_luma_row(
     channels: PackedChannels,
     level: u8,
@@ -80,7 +132,11 @@ pub fn threshold_luma_native_row(level: u8, src: &[u8], dst: &mut [u8]) {
             return;
         }
     }
-    threshold_luma_native_row_scalar(level, &src[..len], &mut dst[..len]);
+    #[cfg(feature = "simd")]
+    let start = crate::row_kernels::simd::threshold_luma(level, &src[..len], &mut dst[..len]);
+    #[cfg(not(feature = "simd"))]
+    let start = 0usize;
+    threshold_luma_native_row_scalar(level, &src[start..len], &mut dst[start..len]);
 }
 
 pub fn threshold_luma_strided_row(
@@ -128,9 +184,18 @@ pub fn range_mask_u8_row(
     let start = neon::range_mask_u8_row(min_value, max_value, src, &mut dst[..len]);
     #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
     let start = x86::range_mask_u8_row(min_value, max_value, src, &mut dst[..len]);
+    #[cfg(all(
+        feature = "simd",
+        not(any(
+            all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")),
+            all(feature = "neon", target_arch = "aarch64")
+        ))
+    ))]
+    let start = crate::row_kernels::simd::range_mask(min_value, max_value, src, &mut dst[..len]);
     #[cfg(not(any(
         all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")),
-        all(feature = "neon", target_arch = "aarch64")
+        all(feature = "neon", target_arch = "aarch64"),
+        feature = "simd"
     )))]
     let start = 0usize;
     for (src, dst) in src[start..].iter().zip(dst[start..].iter_mut()) {
@@ -185,9 +250,18 @@ pub fn equal_mask_u8_row(
     let start = neon::equal_mask_u8_row(value, src, &mut dst[..len]);
     #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
     let start = x86::equal_mask_u8_row(value, src, &mut dst[..len]);
+    #[cfg(all(
+        feature = "simd",
+        not(any(
+            all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")),
+            all(feature = "neon", target_arch = "aarch64")
+        ))
+    ))]
+    let start = crate::row_kernels::simd::equal_mask(value, src, &mut dst[..len]);
     #[cfg(not(any(
         all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")),
-        all(feature = "neon", target_arch = "aarch64")
+        all(feature = "neon", target_arch = "aarch64"),
+        feature = "simd"
     )))]
     let start = 0usize;
     for (src, dst) in src[start..].iter().zip(dst[start..].iter_mut()) {
@@ -210,9 +284,18 @@ pub fn greater_than_mask_u8_row(
     let start = neon::greater_than_mask_u8_row(threshold, src, &mut dst[..len]);
     #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
     let start = x86::greater_than_mask_u8_row(threshold, src, &mut dst[..len]);
+    #[cfg(all(
+        feature = "simd",
+        not(any(
+            all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")),
+            all(feature = "neon", target_arch = "aarch64")
+        ))
+    ))]
+    let start = crate::row_kernels::simd::greater_than_mask(threshold, src, &mut dst[..len]);
     #[cfg(not(any(
         all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")),
-        all(feature = "neon", target_arch = "aarch64")
+        all(feature = "neon", target_arch = "aarch64"),
+        feature = "simd"
     )))]
     let start = 0usize;
     for (src, dst) in src[start..].iter().zip(dst[start..].iter_mut()) {
@@ -231,9 +314,18 @@ pub fn abs_diff_u8_row(width: usize, lhs: &[u8], rhs: &[u8], dst: &mut [u8]) -> 
         neon::abs_diff_u8_row,
         #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
         x86::abs_diff_u8_row,
+        #[cfg(all(
+            feature = "simd",
+            not(any(
+                all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")),
+                all(feature = "neon", target_arch = "aarch64")
+            ))
+        ))]
+        crate::row_kernels::simd::absdiff_u8,
         #[cfg(not(any(
             all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")),
-            all(feature = "neon", target_arch = "aarch64")
+            all(feature = "neon", target_arch = "aarch64"),
+            feature = "simd"
         )))]
         zero_binary_u8_row,
         |lhs, rhs| lhs.abs_diff(rhs),
@@ -256,9 +348,18 @@ pub fn saturating_add_u8_row(
         neon::saturating_add_u8_row,
         #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
         x86::saturating_add_u8_row,
+        #[cfg(all(
+            feature = "simd",
+            not(any(
+                all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")),
+                all(feature = "neon", target_arch = "aarch64")
+            ))
+        ))]
+        crate::row_kernels::simd::saturating_add_u8,
         #[cfg(not(any(
             all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")),
-            all(feature = "neon", target_arch = "aarch64")
+            all(feature = "neon", target_arch = "aarch64"),
+            feature = "simd"
         )))]
         zero_binary_u8_row,
         |lhs, rhs| lhs.saturating_add(rhs),
@@ -281,9 +382,18 @@ pub fn saturating_sub_u8_row(
         neon::saturating_sub_u8_row,
         #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
         x86::saturating_sub_u8_row,
+        #[cfg(all(
+            feature = "simd",
+            not(any(
+                all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")),
+                all(feature = "neon", target_arch = "aarch64")
+            ))
+        ))]
+        crate::row_kernels::simd::saturating_sub_u8,
         #[cfg(not(any(
             all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")),
-            all(feature = "neon", target_arch = "aarch64")
+            all(feature = "neon", target_arch = "aarch64"),
+            feature = "simd"
         )))]
         zero_binary_u8_row,
         |lhs, rhs| lhs.saturating_sub(rhs),
@@ -301,9 +411,18 @@ pub fn min_u8_row(width: usize, lhs: &[u8], rhs: &[u8], dst: &mut [u8]) -> Eidos
         neon::min_u8_row,
         #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
         x86::min_u8_row,
+        #[cfg(all(
+            feature = "simd",
+            not(any(
+                all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")),
+                all(feature = "neon", target_arch = "aarch64")
+            ))
+        ))]
+        crate::row_kernels::simd::min_u8,
         #[cfg(not(any(
             all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")),
-            all(feature = "neon", target_arch = "aarch64")
+            all(feature = "neon", target_arch = "aarch64"),
+            feature = "simd"
         )))]
         zero_binary_u8_row,
         u8::min,
@@ -321,9 +440,18 @@ pub fn max_u8_row(width: usize, lhs: &[u8], rhs: &[u8], dst: &mut [u8]) -> Eidos
         neon::max_u8_row,
         #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
         x86::max_u8_row,
+        #[cfg(all(
+            feature = "simd",
+            not(any(
+                all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")),
+                all(feature = "neon", target_arch = "aarch64")
+            ))
+        ))]
+        crate::row_kernels::simd::max_u8,
         #[cfg(not(any(
             all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")),
-            all(feature = "neon", target_arch = "aarch64")
+            all(feature = "neon", target_arch = "aarch64"),
+            feature = "simd"
         )))]
         zero_binary_u8_row,
         u8::max,
@@ -351,9 +479,18 @@ pub fn clamp_u8_row(
     let start = neon::clamp_u8_row(low, high, src, &mut dst[..len]);
     #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
     let start = x86::clamp_u8_row(low, high, src, &mut dst[..len]);
+    #[cfg(all(
+        feature = "simd",
+        not(any(
+            all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")),
+            all(feature = "neon", target_arch = "aarch64")
+        ))
+    ))]
+    let start = crate::row_kernels::simd::clamp_u8(low, high, src, &mut dst[..len]);
     #[cfg(not(any(
         all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")),
-        all(feature = "neon", target_arch = "aarch64")
+        all(feature = "neon", target_arch = "aarch64"),
+        feature = "simd"
     )))]
     let start = 0usize;
     for (src, dst) in src[start..].iter().copied().zip(dst[start..].iter_mut()) {
@@ -510,6 +647,237 @@ pub fn unpack_binary_mask_bits_row(width: usize, src: &[u8], dst: &mut [u8]) -> 
         *dst = 0u8.wrapping_sub(bit);
     }
     Ok(width)
+}
+
+#[inline]
+pub fn binary_mask_word_row_len(width: usize) -> EidosResult<usize> {
+    width
+        .checked_add(63)
+        .map(|width| width / 64)
+        .ok_or(EidosError::InvalidFrameDescriptor {
+            reason: "binary mask word row count overflowed",
+        })
+}
+
+/// Packs a binary-mask row into LSB-first `u64` words.
+///
+/// Every non-zero source byte is foreground. Bits beyond `width` in the final
+/// word are always cleared, so the result can be consumed directly by packed
+/// neighbourhood operations without an additional tail canonicalization pass.
+pub fn pack_binary_mask_words_row(width: usize, src: &[u8], dst: &mut [u64]) -> EidosResult<usize> {
+    let word_len = binary_mask_word_row_len(width)?;
+    let src = src.get(..width).ok_or(EidosError::InvalidFrameDescriptor {
+        reason: "binary mask word-pack source row is shorter than visible width",
+    })?;
+    let dst = dst
+        .get_mut(..word_len)
+        .ok_or(EidosError::InvalidFrameDescriptor {
+            reason: "binary mask word-pack destination row is shorter than packed width",
+        })?;
+
+    // Build a complete destination word in a register before storing it.  The
+    // previous byte-at-a-time loop performed eight read/modify/write cycles on
+    // every destination word and carried the word/byte indexing through the
+    // hottest part of mask materialization.
+    let full_words = width / 64;
+    for word_index in 0..full_words {
+        let start = word_index * 64;
+        dst[word_index] = pack_nonzero_u8x64(&src[start..start + 64]);
+    }
+
+    let tail_start = full_words * 64;
+    if tail_start < width {
+        dst[full_words] = pack_nonzero_u8_tail(&src[tail_start..width]);
+    }
+    Ok(word_len)
+}
+
+/// Expands an LSB-first packed binary-mask row to canonical `0`/`255` bytes.
+pub fn unpack_binary_mask_words_row(
+    width: usize,
+    src: &[u64],
+    dst: &mut [u8],
+) -> EidosResult<usize> {
+    let word_len = binary_mask_word_row_len(width)?;
+    let src = src
+        .get(..word_len)
+        .ok_or(EidosError::InvalidFrameDescriptor {
+            reason: "binary mask word-unpack source row is shorter than packed width",
+        })?;
+    let dst = dst
+        .get_mut(..width)
+        .ok_or(EidosError::InvalidFrameDescriptor {
+            reason: "binary mask word-unpack destination row is shorter than visible width",
+        })?;
+
+    // Expand one complete packed word per loop.  Besides removing repeated
+    // division/modulo bookkeeping, this gives the optimizer eight independent
+    // table loads and stores to schedule together.
+    let full_words = width / 64;
+    for word_index in 0..full_words {
+        let start = word_index * 64;
+        unpack_binary_mask_word(src[word_index], &mut dst[start..start + 64]);
+    }
+
+    let tail_start = full_words * 64;
+    if tail_start < width {
+        unpack_binary_mask_word_tail(src[full_words], &mut dst[tail_start..width]);
+    }
+    Ok(width)
+}
+
+#[inline(always)]
+fn pack_nonzero_u8x64(src: &[u8]) -> u64 {
+    debug_assert!(src.len() >= 64);
+    let lane0 = load_u8x8_le(src, 0);
+    let lane1 = load_u8x8_le(src, 8);
+    let lane2 = load_u8x8_le(src, 16);
+    let lane3 = load_u8x8_le(src, 24);
+    let lane4 = load_u8x8_le(src, 32);
+    let lane5 = load_u8x8_le(src, 40);
+    let lane6 = load_u8x8_le(src, 48);
+    let lane7 = load_u8x8_le(src, 56);
+
+    // Binary masks commonly contain broad all-background/all-foreground
+    // spans. Preserve arbitrary-nonzero semantics while making canonical
+    // 64-pixel spans a load/compare/store path with no bit compaction.
+    if lane0 == 0
+        && lane1 == 0
+        && lane2 == 0
+        && lane3 == 0
+        && lane4 == 0
+        && lane5 == 0
+        && lane6 == 0
+        && lane7 == 0
+    {
+        return 0;
+    }
+    if lane0 == u64::MAX
+        && lane1 == u64::MAX
+        && lane2 == u64::MAX
+        && lane3 == u64::MAX
+        && lane4 == u64::MAX
+        && lane5 == u64::MAX
+        && lane6 == u64::MAX
+        && lane7 == u64::MAX
+    {
+        return u64::MAX;
+    }
+
+    u64::from(pack_nonzero_u8x8(lane0))
+        | (u64::from(pack_nonzero_u8x8(lane1)) << 8)
+        | (u64::from(pack_nonzero_u8x8(lane2)) << 16)
+        | (u64::from(pack_nonzero_u8x8(lane3)) << 24)
+        | (u64::from(pack_nonzero_u8x8(lane4)) << 32)
+        | (u64::from(pack_nonzero_u8x8(lane5)) << 40)
+        | (u64::from(pack_nonzero_u8x8(lane6)) << 48)
+        | (u64::from(pack_nonzero_u8x8(lane7)) << 56)
+}
+
+#[inline(always)]
+fn pack_nonzero_u8_tail(src: &[u8]) -> u64 {
+    debug_assert!(src.len() < 64);
+    let full_lanes = src.len() / 8;
+    let mut packed = 0u64;
+    for lane in 0..full_lanes {
+        packed |= u64::from(pack_nonzero_u8x8(load_u8x8_le(src, lane * 8))) << (lane * 8);
+    }
+    for (bit, value) in src[full_lanes * 8..].iter().copied().enumerate() {
+        packed |= u64::from(value != 0) << (full_lanes * 8 + bit);
+    }
+    packed
+}
+
+#[inline(always)]
+fn load_u8x8_le(src: &[u8], start: usize) -> u64 {
+    u64::from_le_bytes(
+        src[start..start + 8]
+            .try_into()
+            .expect("eight-byte binary mask chunk"),
+    )
+}
+
+#[inline(always)]
+fn unpack_binary_mask_word(word: u64, dst: &mut [u8]) {
+    debug_assert!(dst.len() >= 64);
+    if word == 0 {
+        dst[..64].fill(0);
+        return;
+    }
+    if word == u64::MAX {
+        dst[..64].fill(u8::MAX);
+        return;
+    }
+    unpack_binary_mask_byte(word, 0, dst, 0);
+    unpack_binary_mask_byte(word, 8, dst, 8);
+    unpack_binary_mask_byte(word, 16, dst, 16);
+    unpack_binary_mask_byte(word, 24, dst, 24);
+    unpack_binary_mask_byte(word, 32, dst, 32);
+    unpack_binary_mask_byte(word, 40, dst, 40);
+    unpack_binary_mask_byte(word, 48, dst, 48);
+    unpack_binary_mask_byte(word, 56, dst, 56);
+}
+
+#[inline(always)]
+fn unpack_binary_mask_word_tail(mut word: u64, dst: &mut [u8]) {
+    if word == 0 {
+        dst.fill(0);
+        return;
+    }
+    let valid_mask = (1u64 << dst.len()) - 1;
+    if word == valid_mask {
+        dst.fill(u8::MAX);
+        return;
+    }
+    let full_lanes = dst.len() / 8;
+    for lane in 0..full_lanes {
+        let start = lane * 8;
+        let expanded = BINARY_MASK_BYTE_EXPANSION[(word & 0xff) as usize].to_le_bytes();
+        dst[start..start + 8].copy_from_slice(&expanded);
+        word >>= 8;
+    }
+    for value in &mut dst[full_lanes * 8..] {
+        *value = 0u8.wrapping_sub((word & 1) as u8);
+        word >>= 1;
+    }
+}
+
+#[inline(always)]
+fn unpack_binary_mask_byte(word: u64, shift: usize, dst: &mut [u8], start: usize) {
+    let packed = ((word >> shift) & 0xff) as usize;
+    dst[start..start + 8].copy_from_slice(&BINARY_MASK_BYTE_EXPANSION[packed].to_le_bytes());
+}
+
+#[inline]
+fn pack_nonzero_u8x8(value: u64) -> u8 {
+    const LOW_BITS: u64 = 0x7f7f_7f7f_7f7f_7f7f;
+    const HIGH_BITS: u64 = 0x8080_8080_8080_8080;
+    const COMPACT_MSB: u64 = 0x0002_0408_1020_4081;
+
+    // Adding 0x7f sets each byte's high bit iff one of its low seven bits is
+    // set; OR-ing the original value also covers values with only bit seven.
+    let nonzero_high = (((value & LOW_BITS).wrapping_add(LOW_BITS)) | value) & HIGH_BITS;
+    ((nonzero_high.wrapping_mul(COMPACT_MSB)) >> 56) as u8
+}
+
+const BINARY_MASK_BYTE_EXPANSION: [u64; 256] = build_binary_mask_byte_expansion();
+
+const fn build_binary_mask_byte_expansion() -> [u64; 256] {
+    let mut table = [0u64; 256];
+    let mut value = 0usize;
+    while value < table.len() {
+        let mut expanded = 0u64;
+        let mut bit = 0usize;
+        while bit < 8 {
+            if value & (1 << bit) != 0 {
+                expanded |= 0xffu64 << (bit * 8);
+            }
+            bit += 1;
+        }
+        table[value] = expanded;
+        value += 1;
+    }
+    table
 }
 
 pub fn prefix_sum_u8_row(width: usize, src: &[u8], dst: &mut [u32]) -> EidosResult<u32> {
@@ -735,4 +1103,3 @@ pub fn difference_luma_native_mask_row(
         &mut dst[..len],
     );
 }
-

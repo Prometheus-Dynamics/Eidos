@@ -181,6 +181,15 @@ pub fn operation_metrics_markdown(metrics: &CvOperationMetrics) -> String {
         metrics.selected_backend as u8
     ));
     out.push_str(&format!(
+        "| Parallelism | {} ({}) |\n",
+        parallelism_kind_label(metrics.selected_parallelism),
+        metrics.selected_parallelism as u8
+    ));
+    out.push_str(&format!(
+        "| Worker threads | {} |\n",
+        metrics.worker_threads
+    ));
+    out.push_str(&format!(
         "| Input format | {} |\n",
         optional_fourcc_label(metrics.input_format)
     ));
@@ -426,6 +435,16 @@ pub(super) fn path_kind_label(kind: CvPathKind) -> String {
 #[cfg(feature = "labels")]
 pub(super) fn backend_kind_label(kind: CvBackendKind) -> &'static str {
     kind.label()
+}
+
+#[cfg(feature = "labels")]
+pub(super) fn parallelism_kind_label(kind: CvParallelismKind) -> &'static str {
+    kind.label()
+}
+
+#[cfg(not(feature = "labels"))]
+pub(super) fn parallelism_kind_label(kind: CvParallelismKind) -> String {
+    format!("{kind:?}")
 }
 
 #[cfg(not(feature = "labels"))]

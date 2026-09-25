@@ -1,6 +1,45 @@
 use super::*;
 
 #[test]
+fn sharpen_facades_declare_only_their_two_accepted_in_place_paths() {
+    for (operation_id, paths) in [
+        (
+            CvOperationId::FilterUnsharpMask,
+            UnsharpMask::supported_paths(),
+        ),
+        (
+            CvOperationId::FilterHighBoostSharpen,
+            HighBoostSharpen::supported_paths(),
+        ),
+    ] {
+        assert_eq!(paths.len(), 2, "{operation_id:?}");
+        for format in [FourCc::R8, FourCc::GREY] {
+            let path = cv_path_declaration(paths, format, format)
+                .unwrap_or_else(|| panic!("missing {operation_id:?} path for {format:?}"));
+            assert_eq!(path.operation_id, operation_id);
+            assert_eq!(path.path_kind, CvPathKind::Native);
+            assert_eq!(path.io_shape.input_reads_per_pixel, 1);
+            assert_eq!(path.io_shape.output_writes_per_pixel, 1);
+        }
+        for unsupported in [
+            FourCc::NV12,
+            FourCc::YUYV,
+            FourCc::RG24,
+            FourCc::RGB3,
+            FourCc::BGR3,
+            FourCc::BG24,
+            FourCc::RGBA,
+            FourCc::BGRA,
+        ] {
+            assert!(
+                cv_path_declaration(paths, unsupported, unsupported).is_none(),
+                "{operation_id:?} falsely declares {unsupported:?}"
+            );
+        }
+    }
+}
+
+#[test]
 fn unsharp_mask_boosts_local_contrast_in_place() {
     let mut frame = LumaFrame::from_frame_unchecked(
         FrameFixture::new(FixtureSize {
@@ -310,4 +349,178 @@ fn high_boost_metrics_report_in_place_io_scratch_and_stages() {
             .collect::<Vec<_>>(),
         vec![1, 2, 3]
     );
+}
+
+#[cfg(feature = "rayon")]
+#[test]
+fn gaussian_sharpen_composites_match_between_serial_and_rayon_with_padding() {
+    const WIDTH: usize = 258;
+    const HEIGHT: usize = 520;
+    let serial_pool = rayon::ThreadPoolBuilder::new()
+        .num_threads(1)
+        .build()
+        .expect("serial pool");
+    let parallel_pool = rayon::ThreadPoolBuilder::new()
+        .num_threads(2)
+        .build()
+        .expect("parallel pool");
+
+    for format in [FixtureFormat::R8, FixtureFormat::Grey] {
+        let fixture = || {
+            LumaFrame::from_frame_unchecked(
+                FrameFixture::new(FixtureSize {
+                    width: WIDTH as u32,
+                    height: HEIGHT as u32,
+                })
+                .format(format)
+                .stride_padding(11)
+                .pattern(FixturePattern::DeterministicNoise {
+                    seed: 0x5AA2_2026,
+                    low: 0,
+                    high: 255,
+                })
+                .build()
+                .expect("sharpen fixture"),
+            )
+        };
+
+        let mut serial_frame = fixture();
+        let mut parallel_frame = fixture();
+        let mut serial = UnsharpMask::new(UnsharpMaskConfig {
+            radius: 1,
+            amount: 0.75,
+            border: BorderMode::Clamp,
+        })
+        .with_metrics_level(CvMetricsLevel::Summary);
+        let mut parallel = UnsharpMask::new(UnsharpMaskConfig {
+            radius: 1,
+            amount: 0.75,
+            border: BorderMode::Clamp,
+        })
+        .with_metrics_level(CvMetricsLevel::Summary);
+        serial_pool
+            .install(|| {
+                serial.apply(LumaInPlaceArgs {
+                    frame: &mut serial_frame,
+                })
+            })
+            .expect("serial unsharp");
+        parallel_pool
+            .install(|| {
+                parallel.apply(LumaInPlaceArgs {
+                    frame: &mut parallel_frame,
+                })
+            })
+            .expect("parallel unsharp");
+        assert_gaussian_sharpen_parallel_metrics(&serial, &parallel, WIDTH, HEIGHT);
+        assert_eq!(
+            visible_luma_bytes(serial_frame.as_frame(), WIDTH, HEIGHT),
+            visible_luma_bytes(parallel_frame.as_frame(), WIDTH, HEIGHT),
+            "unsharp format {format:?}"
+        );
+        assert_luma_padding(parallel_frame.as_frame(), WIDTH, HEIGHT, 0xA5);
+
+        let mut serial_frame = fixture();
+        let mut parallel_frame = fixture();
+        let mut serial = HighBoostSharpen::new(HighBoostConfig {
+            radius: 1,
+            boost: 1.5,
+            border: BorderMode::Clamp,
+        })
+        .with_metrics_level(CvMetricsLevel::Summary);
+        let mut parallel = HighBoostSharpen::new(HighBoostConfig {
+            radius: 1,
+            boost: 1.5,
+            border: BorderMode::Clamp,
+        })
+        .with_metrics_level(CvMetricsLevel::Summary);
+        serial_pool
+            .install(|| {
+                serial.apply(LumaInPlaceArgs {
+                    frame: &mut serial_frame,
+                })
+            })
+            .expect("serial high boost");
+        parallel_pool
+            .install(|| {
+                parallel.apply(LumaInPlaceArgs {
+                    frame: &mut parallel_frame,
+                })
+            })
+            .expect("parallel high boost");
+        assert_gaussian_sharpen_parallel_metrics(&serial, &parallel, WIDTH, HEIGHT);
+        assert_eq!(
+            visible_luma_bytes(serial_frame.as_frame(), WIDTH, HEIGHT),
+            visible_luma_bytes(parallel_frame.as_frame(), WIDTH, HEIGHT),
+            "high boost format {format:?}"
+        );
+        assert_luma_padding(parallel_frame.as_frame(), WIDTH, HEIGHT, 0xA5);
+    }
+}
+
+#[cfg(feature = "rayon")]
+fn assert_gaussian_sharpen_parallel_metrics<T: CvInstrumentedOp>(
+    serial: &T,
+    parallel: &T,
+    width: usize,
+    height: usize,
+) {
+    let pixels = (width * height) as u64;
+    assert_eq!(
+        serial.metrics().selected_parallelism,
+        CvParallelismKind::Serial
+    );
+    assert_eq!(serial.metrics().worker_threads, 1);
+    assert_eq!(
+        parallel.metrics().selected_parallelism,
+        CvParallelismKind::Rayon
+    );
+    assert_eq!(parallel.metrics().worker_threads, 2);
+    assert_eq!(
+        parallel.metrics().selected_backend,
+        expected_gaussian_sharpen_backend(width)
+    );
+    assert_eq!(parallel.metrics().selected_path, CvPathKind::Native);
+    assert_eq!(parallel.metrics().counters.input_pixels_read, pixels);
+    assert_eq!(parallel.metrics().counters.output_pixels_written, pixels);
+    assert_eq!(parallel.metrics().counters.input_bytes_read, pixels);
+    assert_eq!(parallel.metrics().counters.output_bytes_written, pixels);
+    assert!(parallel.metrics().counters.scratch_high_water_bytes >= width * height * 2);
+}
+
+#[cfg(all(feature = "rayon", feature = "neon", target_arch = "aarch64"))]
+fn expected_gaussian_sharpen_backend(width: usize) -> CvBackendKind {
+    if width >= 8 {
+        CvBackendKind::Neon
+    } else {
+        CvBackendKind::ScalarSpecialized
+    }
+}
+
+#[cfg(all(
+    feature = "rayon",
+    feature = "x86",
+    any(target_arch = "x86", target_arch = "x86_64")
+))]
+fn expected_gaussian_sharpen_backend(width: usize) -> CvBackendKind {
+    if width >= 8 && eidos_core::detected_x86_features().supports(eidos_core::X86Feature::Sse2) {
+        CvBackendKind::X86Sse2
+    } else {
+        CvBackendKind::ScalarSpecialized
+    }
+}
+
+#[cfg(all(
+    feature = "rayon",
+    not(any(
+        all(feature = "neon", target_arch = "aarch64"),
+        all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))
+    ))
+))]
+fn expected_gaussian_sharpen_backend(width: usize) -> CvBackendKind {
+    #[cfg(feature = "simd")]
+    if width >= 18 && eidos_frame::row_kernels::simd::is_preferred_u8_backend() {
+        return CvBackendKind::PortableSimd;
+    }
+    CvBackendKind::ScalarSpecialized
 }

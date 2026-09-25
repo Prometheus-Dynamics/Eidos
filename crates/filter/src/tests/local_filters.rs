@@ -102,6 +102,9 @@ fn local_filter_metrics_report_native_path_and_scratch() {
     let metrics = filter.metrics();
     assert_eq!(metrics.operation_id, CvOperationId::FilterLocal);
     assert_eq!(metrics.selected_path, CvPathKind::Native);
+    assert_eq!(metrics.selected_backend, CvBackendKind::ScalarSpecialized);
+    assert_eq!(metrics.selected_parallelism, CvParallelismKind::Serial);
+    assert_eq!(metrics.worker_threads, 1);
     assert_eq!(metrics.input_format, Some(FourCc::R8));
     assert_eq!(metrics.output_format, Some(FourCc::R8));
     assert_eq!(metrics.counters.input_pixels_read, 3);
@@ -120,6 +123,10 @@ fn local_filter_metrics_report_native_path_and_scratch() {
             .collect::<Vec<_>>(),
         vec![1, 2]
     );
+    let path = cv_path_declaration(LocalFilter::supported_paths(), FourCc::R8, FourCc::R8)
+        .expect("native local-filter path");
+    assert_eq!(path.operation_id, CvOperationId::FilterLocal);
+    assert_eq!(path.path_kind, CvPathKind::Native);
 }
 
 #[test]
@@ -193,6 +200,363 @@ fn generic_local_min_max_mean_range_stream_without_window_scratch() {
         } else {
             assert!(filter.scratch_capacity_pixels() <= 10 * 5 + 5 * std::mem::size_of::<usize>());
         }
+    }
+}
+
+#[test]
+fn local_5x5_extrema_match_materialized_luma_oracle_for_every_supported_source() {
+    let formats = [
+        FixtureFormat::R8,
+        FixtureFormat::Grey,
+        FixtureFormat::Nv12,
+        FixtureFormat::Yuyv,
+        FixtureFormat::Rgb3,
+        FixtureFormat::Rgb3FourCc,
+        FixtureFormat::Bgr3,
+        FixtureFormat::Bg24,
+        FixtureFormat::Rgba,
+        FixtureFormat::Bgra,
+    ];
+    let general_sizes = [
+        (1, 1),
+        (1, 7),
+        (2, 3),
+        (3, 2),
+        (4, 4),
+        (5, 3),
+        (17, 9),
+        (65, 6),
+    ];
+    let yuyv_sizes = [(2, 1), (2, 7), (4, 3), (6, 2), (18, 9), (66, 6)];
+    let nv12_sizes = [(2, 2), (2, 8), (4, 4), (6, 2), (18, 10), (66, 6)];
+
+    for format in formats {
+        let sizes: &[(u32, u32)] = match format {
+            FixtureFormat::Yuyv => &yuyv_sizes,
+            FixtureFormat::Nv12 => &nv12_sizes,
+            _ => &general_sizes,
+        };
+        for &(width, height) in sizes {
+            let src = FrameFixture::new(FixtureSize { width, height })
+                .format(format)
+                .stride_padding(7)
+                .pattern(FixturePattern::DeterministicNoise {
+                    seed: 0x5EED_5A17 ^ width ^ height.rotate_left(7),
+                    low: 0,
+                    high: 255,
+                })
+                .build()
+                .expect("local 5x5 source");
+            let source = materialized_luma_bytes(&src);
+            let source_storage = src
+                .planes()
+                .iter()
+                .map(|plane| plane.data().to_vec())
+                .collect::<Vec<_>>();
+            for mode in [
+                LocalFilterMode::Min,
+                LocalFilterMode::Max,
+                LocalFilterMode::Range,
+            ] {
+                let expected =
+                    local_filter_clamp_oracle(&source, width as usize, height as usize, 2, mode);
+                for output_format in [FixtureFormat::R8, FixtureFormat::Grey] {
+                    let mut dst = LumaFrame::from_frame_unchecked(
+                        FrameFixture::new(FixtureSize { width, height })
+                            .format(output_format)
+                            .stride_padding(11)
+                            .build()
+                            .expect("local 5x5 destination"),
+                    );
+                    LocalFilter::new(LocalFilterConfig {
+                        radius: 2,
+                        mode,
+                        border: BorderMode::Clamp,
+                    })
+                    .apply(FrameToFrameArgs {
+                        src: &src,
+                        dst: &mut dst,
+                    })
+                    .expect("local 5x5 extrema");
+
+                    assert_eq!(
+                        visible_luma_bytes(dst.as_frame(), width as usize, height as usize),
+                        expected,
+                        "5x5 {mode:?} mismatch for {format:?} -> {output_format:?} at {width}x{height}"
+                    );
+                    assert_luma_padding(dst.as_frame(), width as usize, height as usize, 0xA5);
+                    for (plane, expected) in src.planes().iter().zip(&source_storage) {
+                        assert_eq!(
+                            plane.data(),
+                            expected,
+                            "5x5 {mode:?} modified {format:?} source storage"
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn local_5x5_rolling_refill_populates_only_missing_rows_across_source_kinds() {
+    use crate::blur::baseline::{Local5x5RowScratch, local_filter_5x5_min_max_range_row_pair};
+
+    let cases = [
+        (FixtureFormat::R8, 7u32, 7u32),
+        (FixtureFormat::Nv12, 8, 8),
+        (FixtureFormat::Yuyv, 8, 7),
+        (FixtureFormat::Rgb3, 7, 7),
+        (FixtureFormat::Rgba, 7, 7),
+    ];
+    for (format, width, height) in cases {
+        let src = FrameFixture::new(FixtureSize { width, height })
+            .format(format)
+            .stride_padding(7)
+            .pattern(FixturePattern::DeterministicNoise {
+                seed: 0x5011_1A6E ^ width ^ height.rotate_left(5),
+                low: 0,
+                high: 255,
+            })
+            .build()
+            .expect("rolling-refill source");
+        let materialized = materialized_luma_bytes(&src);
+        let luma = luma_source(&src, LumaPolicy::PreferNative).expect("rolling-refill luma");
+        let rows = luma.rows().expect("rolling-refill rows");
+        let width = width as usize;
+        let height = height as usize;
+
+        for mode in [
+            LocalFilterMode::Min,
+            LocalFilterMode::Max,
+            LocalFilterMode::Range,
+        ] {
+            let expected = local_filter_clamp_oracle(&materialized, width, height, 2, mode);
+            let mut scratch = Local5x5RowScratch::new(width, mode, rows.kind());
+            assert!(
+                scratch.horizontal_rows_are_aligned(),
+                "{format:?} {mode:?} horizontal rows must be cache-line aligned"
+            );
+            for y in (0..height).step_by(2) {
+                let mut first = vec![0; width];
+                let mut second = vec![0; width];
+                let second_dst = (y + 1 < height).then_some(second.as_mut_slice());
+                local_filter_5x5_min_max_range_row_pair(
+                    mode,
+                    rows,
+                    y,
+                    &mut first,
+                    second_dst,
+                    &mut scratch,
+                )
+                .expect("rolling-refill row pair");
+                assert_eq!(
+                    first,
+                    expected[y * width..(y + 1) * width],
+                    "{format:?} {mode:?} first row {y}"
+                );
+                if y + 1 < height {
+                    assert_eq!(
+                        second,
+                        expected[(y + 1) * width..(y + 2) * width],
+                        "{format:?} {mode:?} second row {}",
+                        y + 1
+                    );
+                }
+            }
+            assert_eq!(
+                scratch.horizontal_rows_populated(),
+                height,
+                "{format:?} {mode:?} should horizontally filter each source row exactly once"
+            );
+        }
+    }
+}
+
+#[test]
+fn local_5x5_native_extrema_specializations_match_oracles_and_roll_once() {
+    use crate::blur::baseline::{Local5x5RowScratch, local_filter_5x5_native_extrema_row_pair};
+
+    for (format, width, height) in [
+        (FixtureFormat::R8, 17u32, 9u32),
+        (FixtureFormat::Nv12, 18, 10),
+    ] {
+        let src = FrameFixture::new(FixtureSize { width, height })
+            .format(format)
+            .stride_padding(7)
+            .pattern(FixturePattern::DeterministicNoise {
+                seed: 0x51EC_1A17 ^ width ^ height.rotate_left(5),
+                low: 0,
+                high: 255,
+            })
+            .build()
+            .expect("native specialized source");
+        let materialized = materialized_luma_bytes(&src);
+        let luma =
+            luma_source(&src, LumaPolicy::PreferNative).expect("native specialized source luma");
+        let rows = luma.rows().expect("native specialized source rows");
+        let width = width as usize;
+        let height = height as usize;
+
+        for mode in [LocalFilterMode::Min, LocalFilterMode::Max] {
+            let expected = local_filter_clamp_oracle(&materialized, width, height, 2, mode);
+            let mut scratch = Local5x5RowScratch::new(width, mode, rows.kind());
+            for y in (0..height).step_by(2) {
+                let mut first = vec![0; width];
+                let mut second = vec![0; width];
+                let second_dst = (y + 1 < height).then_some(second.as_mut_slice());
+                match mode {
+                    LocalFilterMode::Min => local_filter_5x5_native_extrema_row_pair::<false>(
+                        rows,
+                        y,
+                        &mut first,
+                        second_dst,
+                        &mut scratch,
+                    ),
+                    LocalFilterMode::Max => local_filter_5x5_native_extrema_row_pair::<true>(
+                        rows,
+                        y,
+                        &mut first,
+                        second_dst,
+                        &mut scratch,
+                    ),
+                    _ => unreachable!(),
+                }
+                .expect("native specialized row pair");
+                assert_eq!(
+                    first,
+                    expected[y * width..(y + 1) * width],
+                    "{format:?} {mode:?} first row {y}"
+                );
+                if y + 1 < height {
+                    assert_eq!(
+                        second,
+                        expected[(y + 1) * width..(y + 2) * width],
+                        "{format:?} {mode:?} second row {}",
+                        y + 1
+                    );
+                }
+            }
+            assert_eq!(
+                scratch.horizontal_rows_populated(),
+                height,
+                "{format:?} {mode:?} should horizontally filter each direct-luma row once"
+            );
+        }
+    }
+}
+
+#[test]
+fn local_5x5_rolling_refill_resets_for_noncontiguous_worker_bands() {
+    use crate::blur::baseline::{Local5x5RowScratch, local_filter_5x5_min_max_range_row_pair};
+
+    const WIDTH: usize = 7;
+    const HEIGHT: usize = 7;
+    let src = FrameFixture::new(FixtureSize {
+        width: WIDTH as u32,
+        height: HEIGHT as u32,
+    })
+    .stride_padding(5)
+    .pattern(FixturePattern::DeterministicNoise {
+        seed: 0xBAAD_5EED,
+        low: 0,
+        high: 255,
+    })
+    .build()
+    .expect("rolling-refill reset source");
+    let materialized = materialized_luma_bytes(&src);
+    let expected = local_filter_clamp_oracle(&materialized, WIDTH, HEIGHT, 2, LocalFilterMode::Min);
+    let luma = luma_source(&src, LumaPolicy::PreferNative).expect("rolling-refill reset luma");
+    let rows = luma.rows().expect("rolling-refill reset rows");
+    let mut scratch = Local5x5RowScratch::new(WIDTH, LocalFilterMode::Min, rows.kind());
+
+    // This covers every output row, but deliberately jumps between bands:
+    // initialize in the middle, reset to the top, roll once, then reset to the
+    // odd final row. Valid ring tags may be reused across either reset.
+    for y in [4usize, 0, 2, 6] {
+        let mut first = vec![0; WIDTH];
+        let mut second = vec![0; WIDTH];
+        let second_dst = (y + 1 < HEIGHT).then_some(second.as_mut_slice());
+        local_filter_5x5_min_max_range_row_pair(
+            LocalFilterMode::Min,
+            rows,
+            y,
+            &mut first,
+            second_dst,
+            &mut scratch,
+        )
+        .expect("noncontiguous rolling-refill row pair");
+        assert_eq!(first, expected[y * WIDTH..(y + 1) * WIDTH]);
+        if y + 1 < HEIGHT {
+            assert_eq!(second, expected[(y + 1) * WIDTH..(y + 2) * WIDTH]);
+        }
+    }
+    assert_eq!(
+        scratch.horizontal_rows_populated(),
+        HEIGHT + 1,
+        "band resets should reuse valid tags and refill the one row evicted by the jump"
+    );
+}
+
+#[test]
+fn local_5x5_extrema_metrics_report_mode_and_source_aware_scratch() {
+    use crate::blur::baseline::Local5x5RowScratch;
+
+    const WIDTH: usize = 17;
+    const HEIGHT: usize = 9;
+    let cases = [
+        (FixtureFormat::R8, LocalFilterMode::Min),
+        (FixtureFormat::R8, LocalFilterMode::Range),
+        (FixtureFormat::Bgr3, LocalFilterMode::Min),
+        (FixtureFormat::Bgr3, LocalFilterMode::Range),
+    ];
+
+    for (format, mode) in cases {
+        let src = FrameFixture::new(FixtureSize {
+            width: WIDTH as u32,
+            height: HEIGHT as u32,
+        })
+        .format(format)
+        .stride_padding(7)
+        .pattern(FixturePattern::DeterministicNoise {
+            seed: 0x51A7_CAFE,
+            low: 0,
+            high: 255,
+        })
+        .build()
+        .expect("local 5x5 metrics source");
+        let source_kind = luma_source(&src, LumaPolicy::PreferNative)
+            .expect("local 5x5 metrics luma")
+            .rows()
+            .expect("local 5x5 metrics rows")
+            .kind();
+        let expected_scratch =
+            Local5x5RowScratch::required_capacity_bytes(WIDTH, mode, source_kind);
+        let mut dst = luma_dst(WIDTH as u32, HEIGHT as u32, 9);
+        let mut filter = LocalFilter::new(LocalFilterConfig {
+            radius: 2,
+            mode,
+            border: BorderMode::Clamp,
+        })
+        .with_metrics_level(CvMetricsLevel::Detailed);
+        filter
+            .apply(FrameToFrameArgs {
+                src: &src,
+                dst: &mut dst,
+            })
+            .expect("local 5x5 metrics filter");
+
+        assert_eq!(
+            filter.metrics().selected_parallelism,
+            CvParallelismKind::Serial
+        );
+        assert_eq!(filter.metrics().worker_threads, 1);
+        assert_eq!(
+            filter.metrics().counters.scratch_high_water_bytes,
+            expected_scratch,
+            "scratch mismatch for {format:?} {mode:?}"
+        );
+        assert_eq!(filter.scratch_capacity_pixels(), 0);
     }
 }
 
@@ -288,4 +652,274 @@ fn local_window_filters_match_oracles_for_one_row_and_one_column() {
         visible_luma_bytes(median_column.as_frame(), 1, 5),
         median_blur_oracle(&one_column, 1, 5, 1)
     );
+}
+
+#[cfg(feature = "rayon")]
+#[test]
+fn local_filter_parallel_rows_match_serial_for_formats_modes_radii_and_borders() {
+    const WIDTH: usize = 258;
+    const HEIGHT: usize = 520;
+    let serial_pool = rayon::ThreadPoolBuilder::new()
+        .num_threads(1)
+        .build()
+        .expect("serial pool");
+    let parallel_pool = rayon::ThreadPoolBuilder::new()
+        .num_threads(2)
+        .build()
+        .expect("parallel pool");
+    let configs = [
+        LocalFilterConfig {
+            radius: 1,
+            mode: LocalFilterMode::Median,
+            border: BorderMode::Clamp,
+        },
+        LocalFilterConfig {
+            radius: 2,
+            mode: LocalFilterMode::Min,
+            border: BorderMode::Clamp,
+        },
+        LocalFilterConfig {
+            radius: 2,
+            mode: LocalFilterMode::Max,
+            border: BorderMode::Clamp,
+        },
+        LocalFilterConfig {
+            radius: 2,
+            mode: LocalFilterMode::Range,
+            border: BorderMode::Clamp,
+        },
+        LocalFilterConfig {
+            radius: 2,
+            mode: LocalFilterMode::Rank { rank: 75 },
+            border: BorderMode::Reflect101,
+        },
+    ];
+
+    for format in [
+        FixtureFormat::R8,
+        FixtureFormat::Grey,
+        FixtureFormat::Nv12,
+        FixtureFormat::Yuyv,
+    ] {
+        let src = FrameFixture::new(FixtureSize {
+            width: WIDTH as u32,
+            height: HEIGHT as u32,
+        })
+        .format(format)
+        .stride_padding(7)
+        .pattern(FixturePattern::DeterministicNoise {
+            seed: 0x10_CA_15,
+            low: 0,
+            high: 255,
+        })
+        .build()
+        .expect("local-filter source");
+
+        for config in configs {
+            let mut serial_dst = luma_dst(WIDTH as u32, HEIGHT as u32, 13);
+            let mut parallel_dst = luma_dst(WIDTH as u32, HEIGHT as u32, 13);
+            let mut serial = LocalFilter::new(config).with_metrics_level(CvMetricsLevel::Summary);
+            let mut parallel = LocalFilter::new(config).with_metrics_level(CvMetricsLevel::Summary);
+            serial_pool
+                .install(|| {
+                    serial.apply(FrameToFrameArgs {
+                        src: &src,
+                        dst: &mut serial_dst,
+                    })
+                })
+                .expect("serial local filter");
+            parallel_pool
+                .install(|| {
+                    parallel.apply(FrameToFrameArgs {
+                        src: &src,
+                        dst: &mut parallel_dst,
+                    })
+                })
+                .expect("parallel local filter");
+
+            assert_eq!(
+                visible_luma_bytes(serial_dst.as_frame(), WIDTH, HEIGHT),
+                visible_luma_bytes(parallel_dst.as_frame(), WIDTH, HEIGHT),
+                "local-filter mismatch for {format:?}, {config:?}"
+            );
+            assert_eq!(
+                serial.metrics().selected_parallelism,
+                CvParallelismKind::Serial
+            );
+            assert_eq!(serial.metrics().worker_threads, 1);
+            assert_eq!(
+                parallel.metrics().selected_parallelism,
+                CvParallelismKind::Rayon
+            );
+            assert_eq!(parallel.metrics().worker_threads, 2);
+            assert_eq!(
+                parallel.metrics().selected_backend,
+                if config.radius == 1 && config.mode == LocalFilterMode::Median {
+                    expected_local_median_3x3_backend()
+                } else {
+                    CvBackendKind::ScalarSpecialized
+                }
+            );
+            if matches!(
+                format,
+                FixtureFormat::R8 | FixtureFormat::Grey | FixtureFormat::Nv12
+            ) && config.radius == 2
+                && matches!(
+                    config.mode,
+                    LocalFilterMode::Min | LocalFilterMode::Max | LocalFilterMode::Range
+                )
+            {
+                let source_kind = luma_source(&src, LumaPolicy::PreferNative)
+                    .expect("parallel local-filter luma")
+                    .rows()
+                    .expect("parallel local-filter rows")
+                    .kind();
+                assert_eq!(
+                    parallel.metrics().counters.scratch_high_water_bytes,
+                    crate::blur::baseline::Local5x5RowScratch::required_capacity_bytes(
+                        WIDTH,
+                        config.mode,
+                        source_kind,
+                    ) * 2
+                );
+            }
+            assert_luma_padding(serial_dst.as_frame(), WIDTH, HEIGHT, 0xA5);
+            assert_luma_padding(parallel_dst.as_frame(), WIDTH, HEIGHT, 0xA5);
+        }
+    }
+}
+
+#[cfg(feature = "rayon")]
+#[test]
+fn local_5x5_derived_extrema_rayon_matches_serial_and_reports_worker_scratch() {
+    const WIDTH: usize = 258;
+    const HEIGHT: usize = 521;
+    let serial_pool = rayon::ThreadPoolBuilder::new()
+        .num_threads(1)
+        .build()
+        .expect("serial pool");
+    let parallel_pool = rayon::ThreadPoolBuilder::new()
+        .num_threads(2)
+        .build()
+        .expect("parallel pool");
+
+    for format in [
+        FixtureFormat::Yuyv,
+        FixtureFormat::Rgb3,
+        FixtureFormat::Rgb3FourCc,
+        FixtureFormat::Bgr3,
+        FixtureFormat::Bg24,
+        FixtureFormat::Rgba,
+        FixtureFormat::Bgra,
+    ] {
+        let src = FrameFixture::new(FixtureSize {
+            width: WIDTH as u32,
+            height: HEIGHT as u32,
+        })
+        .format(format)
+        .stride_padding(7)
+        .pattern(FixturePattern::DeterministicNoise {
+            seed: 0x5A17_CA5E,
+            low: 0,
+            high: 255,
+        })
+        .build()
+        .expect("derived local-filter source");
+
+        for mode in [
+            LocalFilterMode::Min,
+            LocalFilterMode::Max,
+            LocalFilterMode::Range,
+        ] {
+            let config = LocalFilterConfig {
+                radius: 2,
+                mode,
+                border: BorderMode::Clamp,
+            };
+            let mut serial_dst = luma_dst(WIDTH as u32, HEIGHT as u32, 13);
+            let mut parallel_dst = luma_dst(WIDTH as u32, HEIGHT as u32, 13);
+            let mut serial = LocalFilter::new(config).with_metrics_level(CvMetricsLevel::Summary);
+            let mut parallel = LocalFilter::new(config).with_metrics_level(CvMetricsLevel::Summary);
+            serial_pool
+                .install(|| {
+                    serial.apply(FrameToFrameArgs {
+                        src: &src,
+                        dst: &mut serial_dst,
+                    })
+                })
+                .expect("serial derived local extrema");
+            parallel_pool
+                .install(|| {
+                    parallel.apply(FrameToFrameArgs {
+                        src: &src,
+                        dst: &mut parallel_dst,
+                    })
+                })
+                .expect("parallel derived local extrema");
+
+            assert_eq!(
+                visible_luma_bytes(serial_dst.as_frame(), WIDTH, HEIGHT),
+                visible_luma_bytes(parallel_dst.as_frame(), WIDTH, HEIGHT),
+                "derived local-extrema mismatch for {format:?} {mode:?}"
+            );
+            assert_eq!(
+                serial.metrics().selected_parallelism,
+                CvParallelismKind::Serial
+            );
+            assert_eq!(serial.metrics().worker_threads, 1);
+            assert_eq!(
+                parallel.metrics().selected_parallelism,
+                CvParallelismKind::Rayon
+            );
+            assert_eq!(parallel.metrics().worker_threads, 2);
+            let source_kind = luma_source(&src, LumaPolicy::PreferNative)
+                .expect("derived local-filter luma")
+                .rows()
+                .expect("derived local-filter rows")
+                .kind();
+            let per_worker = crate::blur::baseline::Local5x5RowScratch::required_capacity_bytes(
+                WIDTH,
+                mode,
+                source_kind,
+            );
+            assert_eq!(
+                parallel.metrics().counters.scratch_high_water_bytes,
+                per_worker * 2,
+                "Rayon scratch mismatch for {format:?} {mode:?}"
+            );
+            assert_luma_padding(serial_dst.as_frame(), WIDTH, HEIGHT, 0xA5);
+            assert_luma_padding(parallel_dst.as_frame(), WIDTH, HEIGHT, 0xA5);
+        }
+    }
+}
+
+#[cfg(all(feature = "neon", target_arch = "aarch64"))]
+fn expected_local_median_3x3_backend() -> CvBackendKind {
+    CvBackendKind::Neon
+}
+
+#[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
+fn expected_local_median_3x3_backend() -> CvBackendKind {
+    if eidos_core::detected_x86_features().supports(eidos_core::X86Feature::Sse2) {
+        CvBackendKind::X86Sse2
+    } else {
+        CvBackendKind::ScalarSpecialized
+    }
+}
+
+#[cfg(all(
+    feature = "rayon",
+    not(any(
+        all(feature = "neon", target_arch = "aarch64"),
+        all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))
+    ))
+))]
+fn expected_local_median_3x3_backend() -> CvBackendKind {
+    // The Rayon executor is independent of the median row backend, so a
+    // portable-SIMD build keeps reporting that kernel when it is preferred.
+    #[cfg(feature = "simd")]
+    if eidos_frame::row_kernels::simd::is_preferred_u8_backend() {
+        return CvBackendKind::PortableSimd;
+    }
+    CvBackendKind::ScalarSpecialized
 }

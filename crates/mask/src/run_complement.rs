@@ -243,7 +243,7 @@ impl<R> Default for ComponentRunEntryInteriorFillMaskScratch<R> {
         Self {
             exterior: ComponentRunExteriorMarkScratch::default(),
             fill: ComponentRunEntryInteriorFillLabelScratch::default(),
-            materialize: ComponentRunByteMaskMaterializeScratch::default(),
+            materialize: ComponentRunByteMaskMaterializeScratch,
             filter_materialize: ComponentRunEntryFilterMaterializeScratch::default(),
             span_runs: Vec::new(),
             span: ComponentRunInteriorFillMaskScratch::default(),
@@ -823,7 +823,7 @@ impl ComponentRunInteriorFillMaskBuilder {
         };
         let external_labels = args
             .external_labels
-            .unwrap_or_else(|| scratch.exterior.active.as_slice());
+            .unwrap_or(scratch.exterior.active.as_slice());
         let external_labels_by_run_index =
             args.external_labels.is_none() || self.config.external_labels_by_run_index;
 

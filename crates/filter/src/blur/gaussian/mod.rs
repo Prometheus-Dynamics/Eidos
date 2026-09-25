@@ -1,5 +1,7 @@
 use super::*;
-use crate::blur::baseline::{GaussianStageTimings, gaussian_blur_rows};
+use crate::blur::baseline::{
+    GaussianStageTimings, gaussian_blur_rows, try_gaussian_blur_rows_3x3_parallel,
+};
 use std::time::Instant;
 impl GaussianBlur {
     pub fn new(config: BlurConfig) -> Self {
@@ -93,37 +95,72 @@ impl GaussianBlur {
             });
         }
         self.metrics.select_path(path);
+        self.metrics
+            .select_backend(gaussian_blur_backend(self.config));
 
         let luma_start = Instant::now();
         let src = luma_source(args.src, LumaPolicy::PreferNative)?;
         let src_rows = src.rows()?;
         self.metrics
             .record_stage_timing(1, luma_start.elapsed().as_nanos());
-        let mut dst_rows = args.dst.as_frame_mut().visible_rows_mut(0)?;
-        if src_rows.len() != dst_rows.len() || src_rows.width() != dst_rows.row_bytes() {
+        let dst_shape = args.dst.as_frame().plane_shape(0)?;
+        if src_rows.len() != dst_shape.height || src_rows.width() != dst_shape.row_bytes {
             return Err(EidosError::IncompatibleFrames {
                 reason: "Gaussian blur source luma shape and destination luma shape differ",
             });
         }
         let mut stage_timings = GaussianStageTimings::new(self.metrics_level().records_detailed());
-        let result = gaussian_blur_rows(
-            self.config,
-            src_rows,
-            &mut dst_rows,
-            &mut self.vertical_sums,
-            &mut self.horizontal_sums,
-            &mut self.horizontal_sums_u16,
-            &mut self.horizontal_tags,
-            &mut self.luma_ring,
-            &mut self.luma_tags,
-            &mut self.kernel,
-            &mut stage_timings,
-        );
+        let parallel = if self.config.radius == 1 && self.config.border == BorderMode::Clamp {
+            try_gaussian_blur_rows_3x3_parallel(
+                src_rows,
+                args.dst.as_frame_mut(),
+                &mut self.horizontal_sums_u16,
+                &mut stage_timings,
+            )
+        } else {
+            Ok(None)
+        };
+        let (result, execution) = match parallel {
+            Ok(Some(execution)) => {
+                self.horizontal_tags.clear();
+                self.luma_tags.clear();
+                self.kernel.clear();
+                self.kernel.extend_from_slice(&[1, 2, 1]);
+                self.vertical_sums.clear();
+                self.horizontal_sums.clear();
+                (Ok(()), Some(execution))
+            }
+            Ok(None) => (
+                gaussian_blur_rows(
+                    self.config,
+                    src_rows,
+                    args.dst.as_frame_mut(),
+                    &mut self.vertical_sums,
+                    &mut self.horizontal_sums,
+                    &mut self.horizontal_sums_u16,
+                    &mut self.horizontal_tags,
+                    &mut self.luma_ring,
+                    &mut self.luma_tags,
+                    &mut self.kernel,
+                    &mut stage_timings,
+                ),
+                None,
+            ),
+            Err(err) => (Err(err), None),
+        };
         self.metrics
             .record_stage_timing(2, stage_timings.horizontal_ns);
         self.metrics
             .record_stage_timing(3, stage_timings.vertical_output_ns);
         if result.is_ok() {
+            self.metrics.select_parallelism(
+                if execution.is_some_and(|execution| execution.report.used_rayon()) {
+                    CvParallelismKind::Rayon
+                } else {
+                    CvParallelismKind::Serial
+                },
+                execution.map_or(1, |execution| execution.report.worker_threads()),
+            );
             let pixels = u64::from(descriptor.width) * u64::from(descriptor.height);
             self.metrics.record_pixels(pixels, pixels);
             self.metrics.record_io_bytes(
@@ -131,7 +168,9 @@ impl GaussianBlur {
                 luma_filter_output_bytes(descriptor.width, descriptor.height),
             );
             self.metrics
-                .record_scratch_high_water(self.scratch_capacity_bytes());
+                .record_scratch_high_water(self.scratch_capacity_bytes().saturating_add(
+                    execution.map_or(0, |execution| execution.transient_scratch_bytes),
+                ));
         }
         self.metrics.finish(timer);
         result
@@ -204,6 +243,42 @@ gaussian_blur_kernels! {
     (FourCc::BG24, CvPathKind::DerivedLuma, 3),
     (FourCc::RGBA, CvPathKind::DerivedLuma, 4),
     (FourCc::BGRA, CvPathKind::DerivedLuma, 4),
+}
+
+fn gaussian_blur_backend(config: BlurConfig) -> CvBackendKind {
+    if config.radius != 1 || config.border != BorderMode::Clamp {
+        return CvBackendKind::ScalarSpecialized;
+    }
+    gaussian_3x3_backend()
+}
+
+#[cfg(all(feature = "neon", target_arch = "aarch64"))]
+fn gaussian_3x3_backend() -> CvBackendKind {
+    CvBackendKind::Neon
+}
+
+#[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
+fn gaussian_3x3_backend() -> CvBackendKind {
+    let features = eidos_core::detected_x86_features();
+    if features.supports(eidos_core::X86Feature::Avx2) {
+        return CvBackendKind::X86Avx2;
+    }
+    if features.supports(eidos_core::X86Feature::Sse2) {
+        return CvBackendKind::X86Sse2;
+    }
+    CvBackendKind::ScalarSpecialized
+}
+
+#[cfg(not(any(
+    all(feature = "neon", target_arch = "aarch64"),
+    all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))
+)))]
+fn gaussian_3x3_backend() -> CvBackendKind {
+    #[cfg(feature = "simd")]
+    if eidos_frame::row_kernels::simd::is_preferred_u8_backend() {
+        return CvBackendKind::PortableSimd;
+    }
+    CvBackendKind::ScalarSpecialized
 }
 
 fn gaussian_blur_kernel(

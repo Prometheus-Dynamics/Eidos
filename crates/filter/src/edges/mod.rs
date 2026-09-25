@@ -1,5 +1,6 @@
 use crate::blur::{
-    LumaFilterKernel, luma_filter_input_bytes, luma_filter_output_bytes, luma_filter_path,
+    LumaFilterKernel, luma_filter_input_bytes, luma_filter_kernel, luma_filter_output_bytes,
+    luma_filter_path,
 };
 use crate::validation::{validate_edge_dst, validate_luma_dst};
 use crate::{
@@ -9,15 +10,58 @@ use crate::{
     NonMaxSuppressionConfig, SobelEdges,
 };
 use eidos_core::{
-    CvDimensions, CvInstrumentedOp, CvMetricsLevel, CvMetricsState, CvOperationId,
-    CvOperationMetrics, CvPathDeclaration, CvPathKind, CvPathPolicy, EidosError, FourCc,
+    CvBackendKind, CvDimensions, CvInstrumentedOp, CvMetricsLevel, CvMetricsState, CvOperationId,
+    CvOperationMetrics, CvParallelismKind, CvPathDeclaration, CvPathKind, CvPathPolicy, EidosError,
+    FourCc,
 };
 use eidos_frame::{
     Gradient3x3MagnitudeMode, LumaPolicy, LumaRow, LumaRows, LumaSourceKind, PackedChannels,
-    gradient_3x3_magnitude_u8_clamp_row, luma_source, validate_no_alias_if_required,
+    gradient_3x3_magnitude_u8_clamp_row, luma_source, row_execution, validate_no_alias_if_required,
     validate_same_dimensions, validate_writable,
 };
 use eidos_sampling::sample_luma;
+
+macro_rules! edge_filter_paths {
+    ($paths:ident, $path_fn:ident, $operation_id:expr) => {
+        const $paths: &[CvPathDeclaration] = &[
+            $path_fn(FourCc::R8, FourCc::R8, CvPathKind::Native, 1),
+            $path_fn(FourCc::R8, FourCc::GREY, CvPathKind::Native, 1),
+            $path_fn(FourCc::GREY, FourCc::R8, CvPathKind::Native, 1),
+            $path_fn(FourCc::GREY, FourCc::GREY, CvPathKind::Native, 1),
+            $path_fn(FourCc::NV12, FourCc::R8, CvPathKind::Native, 1),
+            $path_fn(FourCc::NV12, FourCc::GREY, CvPathKind::Native, 1),
+            $path_fn(FourCc::YUYV, FourCc::R8, CvPathKind::DerivedLuma, 2),
+            $path_fn(FourCc::YUYV, FourCc::GREY, CvPathKind::DerivedLuma, 2),
+            $path_fn(FourCc::RG24, FourCc::R8, CvPathKind::DerivedLuma, 3),
+            $path_fn(FourCc::RG24, FourCc::GREY, CvPathKind::DerivedLuma, 3),
+            $path_fn(FourCc::RGB3, FourCc::R8, CvPathKind::DerivedLuma, 3),
+            $path_fn(FourCc::RGB3, FourCc::GREY, CvPathKind::DerivedLuma, 3),
+            $path_fn(FourCc::BGR3, FourCc::R8, CvPathKind::DerivedLuma, 3),
+            $path_fn(FourCc::BGR3, FourCc::GREY, CvPathKind::DerivedLuma, 3),
+            $path_fn(FourCc::BG24, FourCc::R8, CvPathKind::DerivedLuma, 3),
+            $path_fn(FourCc::BG24, FourCc::GREY, CvPathKind::DerivedLuma, 3),
+            $path_fn(FourCc::RGBA, FourCc::R8, CvPathKind::DerivedLuma, 4),
+            $path_fn(FourCc::RGBA, FourCc::GREY, CvPathKind::DerivedLuma, 4),
+            $path_fn(FourCc::BGRA, FourCc::R8, CvPathKind::DerivedLuma, 4),
+            $path_fn(FourCc::BGRA, FourCc::GREY, CvPathKind::DerivedLuma, 4),
+        ];
+
+        const fn $path_fn(
+            input_format: FourCc,
+            output_format: FourCc,
+            path_kind: CvPathKind,
+            input_reads_per_pixel: u8,
+        ) -> CvPathDeclaration {
+            luma_filter_path(
+                $operation_id,
+                input_format,
+                output_format,
+                path_kind,
+                input_reads_per_pixel,
+            )
+        }
+    };
+}
 
 mod baseline;
 mod dog;
@@ -25,8 +69,8 @@ mod edge_luma;
 mod gradient_output;
 mod log;
 #[cfg(all(feature = "neon", target_arch = "aarch64"))]
-mod neon;
+pub(crate) mod neon;
 mod non_max;
 mod sobel;
 #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
-mod x86;
+pub(crate) mod x86;

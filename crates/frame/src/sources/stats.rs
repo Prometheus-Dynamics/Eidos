@@ -212,6 +212,9 @@ pub fn min_max_luma_rows(rows: LumaRows<'_>) -> EidosResult<(u8, u8)> {
                     min_value = min_value.min(row_min);
                     max_value = max_value.max(row_max);
                 }
+                if min_value == u8::MIN && max_value == u8::MAX {
+                    return Ok((min_value, max_value));
+                }
             }
         }
         LumaSourceKind::Yuyv => {
@@ -220,6 +223,9 @@ pub fn min_max_luma_rows(rows: LumaRows<'_>) -> EidosResult<(u8, u8)> {
                 if let Some((row_min, row_max)) = min_max_strided_u8_row(2, width, row.data())? {
                     min_value = min_value.min(row_min);
                     max_value = max_value.max(row_max);
+                }
+                if min_value == u8::MIN && max_value == u8::MAX {
+                    return Ok((min_value, max_value));
                 }
             }
         }
@@ -243,6 +249,9 @@ pub fn min_max_luma_rows(rows: LumaRows<'_>) -> EidosResult<(u8, u8)> {
                     let value = packed_luma_fast(pixel, offsets);
                     min_value = min_value.min(value);
                     max_value = max_value.max(value);
+                }
+                if min_value == u8::MIN && max_value == u8::MAX {
+                    return Ok((min_value, max_value));
                 }
             }
         }

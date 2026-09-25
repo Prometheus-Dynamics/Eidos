@@ -4,6 +4,55 @@ use crate::ops::baseline::{
 };
 use eidos_core::FrameLease;
 
+macro_rules! impl_packed_colorspace_paths {
+    ($type:ty, $operation_id:expr, $paths:ident) => {
+        static $paths: [CvPathDeclaration; 36] = packed_conversion_paths($operation_id);
+
+        impl $type {
+            /// Packed input/output layouts accepted by this color-space operation.
+            ///
+            /// The color-space transform is independent of the physical channel
+            /// order and alpha presence, so all six supported packed layouts can
+            /// be paired. Keeping this declaration on the unit facade preserves
+            /// its zero-sized public layout.
+            pub fn supported_paths() -> &'static [CvPathDeclaration] {
+                &$paths
+            }
+        }
+    };
+}
+
+impl_packed_colorspace_paths!(
+    RgbToHsvFrame,
+    CvOperationId::ColorRgbToHsv,
+    RGB_TO_HSV_PATHS
+);
+impl_packed_colorspace_paths!(
+    HsvToRgbFrame,
+    CvOperationId::ColorHsvToRgb,
+    HSV_TO_RGB_PATHS
+);
+impl_packed_colorspace_paths!(
+    RgbToYcbcrFrame,
+    CvOperationId::ColorRgbToYcbcr,
+    RGB_TO_YCBCR_PATHS
+);
+impl_packed_colorspace_paths!(
+    YcbcrToRgbFrame,
+    CvOperationId::ColorYcbcrToRgb,
+    YCBCR_TO_RGB_PATHS
+);
+impl_packed_colorspace_paths!(
+    RgbToLabFrame,
+    CvOperationId::ColorRgbToLab,
+    RGB_TO_LAB_PATHS
+);
+impl_packed_colorspace_paths!(
+    LabToRgbFrame,
+    CvOperationId::ColorLabToRgb,
+    LAB_TO_RGB_PATHS
+);
+
 fn validate_algorithm(
     plan: PreparedColorConvertPlan,
     expected: ColorConversionAlgorithm,

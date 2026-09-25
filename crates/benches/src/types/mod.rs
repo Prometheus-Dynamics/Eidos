@@ -293,6 +293,20 @@ impl BenchReport {
             .unwrap_or_else(|| "n/a".to_string())
     }
 
+    pub fn selected_parallelism_label(&self) -> String {
+        self.operation_metrics
+            .as_ref()
+            .map(|metrics| format!("{:?}", metrics.selected_parallelism))
+            .unwrap_or_else(|| "n/a".to_string())
+    }
+
+    pub fn worker_threads(&self) -> String {
+        self.operation_metrics
+            .as_ref()
+            .map(|metrics| metrics.worker_threads.to_string())
+            .unwrap_or_else(|| "n/a".to_string())
+    }
+
     pub fn metrics_input_format(&self) -> String {
         self.operation_metrics
             .as_ref()
@@ -319,7 +333,7 @@ impl BenchReport {
 
     pub fn to_stable_text(&self) -> String {
         format!(
-            "format=eidos-bench-report-v1\nharness={:?}\nscenario={}\ncrate={}\noperation={}\ninput_fixture={}\ninput_format={}\noutput_format={}\ndimensions={}x{}\nroi={}\ncpu_model={}\ncompiler_profile={}\niterations={}\nsetup_elapsed_ns={}\noperation_elapsed_ns={}\nelapsed_ns={}\nns_per_iter={}\nscratch_high_water_bytes={}\nretained_buffer_bytes={}\nmetrics_enabled={}\nmetrics_selected_path={}\nmetrics_selected_backend={}\nmetrics_input_format={}\nmetrics_output_format={}\nmetrics_roi={}\nnotes=descriptive baseline measurement only\n",
+            "format=eidos-bench-report-v1\nharness={:?}\nscenario={}\ncrate={}\noperation={}\ninput_fixture={}\ninput_format={}\noutput_format={}\ndimensions={}x{}\nroi={}\ncpu_model={}\ncompiler_profile={}\niterations={}\nsetup_elapsed_ns={}\noperation_elapsed_ns={}\nelapsed_ns={}\nns_per_iter={}\nscratch_high_water_bytes={}\nretained_buffer_bytes={}\nmetrics_enabled={}\nmetrics_selected_path={}\nmetrics_selected_backend={}\nmetrics_selected_parallelism={}\nmetrics_worker_threads={}\nmetrics_input_format={}\nmetrics_output_format={}\nmetrics_roi={}\nnotes=descriptive baseline measurement only\n",
             self.harness,
             self.scenario.name,
             self.scenario.crate_name,
@@ -342,6 +356,8 @@ impl BenchReport {
             self.metrics_enabled,
             self.selected_path_label(),
             self.selected_backend_label(),
+            self.selected_parallelism_label(),
+            self.worker_threads(),
             self.metrics_input_format(),
             self.metrics_output_format(),
             self.metrics_roi_label(),

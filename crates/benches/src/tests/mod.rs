@@ -1,6 +1,9 @@
 use super::*;
 
+mod myra_matrix_coverage;
 mod operation_inventory;
+mod route_contract;
+mod route_sidecar;
 mod scenario_scratch;
 mod support_backends;
 mod support_reports;
@@ -12,8 +15,19 @@ fn expected_backend(feature: eidos_core::X86Feature) -> &'static str {
         return eidos_core::detected_neon_features().backend_label(eidos_core::NeonFeature::Neon);
     }
 
-    #[cfg(not(all(feature = "neon", target_arch = "aarch64")))]
-    eidos_core::detected_x86_features().backend_label(feature)
+    #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
+    {
+        eidos_core::detected_x86_features().backend_label(feature)
+    }
+
+    #[cfg(not(any(
+        all(feature = "neon", target_arch = "aarch64"),
+        all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))
+    )))]
+    {
+        let _ = feature;
+        "scalar"
+    }
 }
 
 fn expected_backend_with_fallback(
@@ -26,8 +40,118 @@ fn expected_backend_with_fallback(
         return eidos_core::detected_neon_features().backend_label(eidos_core::NeonFeature::Neon);
     }
 
-    #[cfg(not(all(feature = "neon", target_arch = "aarch64")))]
-    eidos_core::detected_x86_features().backend_label_with_fallback(primary, fallback)
+    #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
+    {
+        eidos_core::detected_x86_features().backend_label_with_fallback(primary, fallback)
+    }
+
+    #[cfg(not(any(
+        all(feature = "neon", target_arch = "aarch64"),
+        all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))
+    )))]
+    {
+        let _ = (primary, fallback);
+        "scalar"
+    }
+}
+
+fn expected_backend_with_specialized_fallback(feature: eidos_core::X86Feature) -> &'static str {
+    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    {
+        let _ = feature;
+        if eidos_core::detected_neon_features().supports(eidos_core::NeonFeature::Neon) {
+            return "neon";
+        }
+    }
+
+    #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
+    {
+        if eidos_core::detected_x86_features().supports(feature) {
+            return eidos_core::detected_x86_features().backend_label(feature);
+        }
+    }
+
+    let _ = feature;
+    "scalar-specialized"
+}
+
+fn expected_backend_with_specialized_feature_fallback(
+    primary: eidos_core::X86Feature,
+    fallback: eidos_core::X86Feature,
+) -> &'static str {
+    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    {
+        let _ = (primary, fallback);
+        if eidos_core::detected_neon_features().supports(eidos_core::NeonFeature::Neon) {
+            return "neon";
+        }
+    }
+
+    #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
+    {
+        let features = eidos_core::detected_x86_features();
+        if features.supports(primary) {
+            return features.backend_label(primary);
+        }
+        if features.supports(fallback) {
+            return features.backend_label(fallback);
+        }
+    }
+
+    let _ = (primary, fallback);
+    "scalar-specialized"
+}
+
+fn expected_backend_with_portable_simd_fallback(feature: eidos_core::X86Feature) -> &'static str {
+    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    {
+        let _ = feature;
+        if eidos_core::detected_neon_features().supports(eidos_core::NeonFeature::Neon) {
+            return "neon";
+        }
+    }
+
+    #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
+    {
+        if eidos_core::detected_x86_features().supports(feature) {
+            return eidos_core::detected_x86_features().backend_label(feature);
+        }
+    }
+
+    #[cfg(feature = "simd")]
+    if eidos_frame::row_kernels::simd::is_preferred_u8_backend() {
+        return "portable-simd";
+    }
+
+    let _ = feature;
+    "scalar-specialized"
+}
+
+fn expected_gaussian_backend() -> &'static str {
+    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    {
+        if eidos_core::detected_neon_features().supports(eidos_core::NeonFeature::Neon) {
+            return "neon";
+        }
+    }
+
+    #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
+    {
+        let features = eidos_core::detected_x86_features();
+        if features.supports(eidos_core::X86Feature::Avx2) {
+            return "x86-avx2";
+        }
+        if features.supports(eidos_core::X86Feature::Sse2) {
+            return "x86-sse2";
+        }
+    }
+
+    #[cfg(feature = "simd")]
+    if eidos_frame::row_kernels::simd::is_preferred_u8_backend() {
+        return "portable-simd";
+    }
+
+    "scalar-specialized"
 }
 
 fn expected_scan_backend() -> &'static str {
@@ -38,11 +162,14 @@ fn expected_scan_backend() -> &'static str {
         }
     }
 
-    if eidos_core::detected_x86_features().supports(eidos_core::X86Feature::Sse2) {
-        "x86-sse2-scan"
-    } else {
-        "scalar"
+    #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
+    {
+        if eidos_core::detected_x86_features().supports(eidos_core::X86Feature::Sse2) {
+            return "x86-sse2-scan";
+        }
     }
+
+    "scalar"
 }
 
 fn expected_edge_packed_backend() -> &'static str {
@@ -53,16 +180,43 @@ fn expected_edge_packed_backend() -> &'static str {
         }
     }
 
-    let features = eidos_core::detected_x86_features();
-    if features.supports(eidos_core::X86Feature::Sse2)
-        && features.supports(eidos_core::X86Feature::Ssse3)
+    #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
     {
-        "x86-sse2+ssse3"
-    } else if features.supports(eidos_core::X86Feature::Sse2) {
-        "x86-sse2"
-    } else {
-        "scalar"
+        let features = eidos_core::detected_x86_features();
+        if features.supports(eidos_core::X86Feature::Ssse3) {
+            return "x86-ssse3";
+        }
+        if features.supports(eidos_core::X86Feature::Sse2) {
+            return "x86-sse2";
+        }
     }
+
+    // Edge dispatch uses the operation-specific gradient preference because
+    // the generic portable u8 backend can still lose on widening-heavy rows.
+    #[cfg(feature = "simd")]
+    if eidos_frame::row_kernels::simd::gradient_is_preferred() {
+        return "portable-simd";
+    }
+
+    "scalar-specialized"
+}
+
+fn expected_edge_native_backend() -> &'static str {
+    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    {
+        if eidos_core::detected_neon_features().supports(eidos_core::NeonFeature::Neon) {
+            return "neon";
+        }
+    }
+
+    #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
+    {
+        if eidos_core::detected_x86_features().supports(eidos_core::X86Feature::Sse2) {
+            return "x86-sse2";
+        }
+    }
+
+    "scalar-specialized"
 }
 
 fn expected_upstream_mask_backend() -> &'static str {

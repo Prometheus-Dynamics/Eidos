@@ -1,19 +1,20 @@
 use crate::{
     EidosResult, GrayscaleArithmetic, GrayscaleArithmeticArgs, GrayscaleArithmeticConfig,
-    GrayscaleArithmeticOp, HitOrMiss, HitOrMissArgs, HitOrMissKernel, HitOrMissValue,
-    InvertMaskArgs, MaskCombine, MaskCombineArgs, MaskCombineOp, MaskCopy, MaskCopyArgs, MaskFill,
-    MaskFillArgs, MaskSparseApply, MaskSparseApplyArgs, MorphologicalReconstruction,
-    MorphologicalReconstructionArgs, Morphology, MorphologyArgs, MorphologyConfig,
-    MorphologyKernel, MorphologyKernelConfig, MorphologyOp,
+    GrayscaleArithmeticOp, GrayscaleMorphology3x3, GrayscaleMorphology3x3Args,
+    GrayscaleMorphology3x3Config, GrayscaleMorphology3x3Op, HitOrMiss, HitOrMissArgs,
+    HitOrMissKernel, HitOrMissValue, InvertMaskArgs, MaskCombine, MaskCombineArgs, MaskCombineOp,
+    MaskCopy, MaskCopyArgs, MaskFill, MaskFillArgs, MaskSparseApply, MaskSparseApplyArgs,
+    MorphologicalReconstruction, MorphologicalReconstructionArgs, Morphology, MorphologyArgs,
+    MorphologyConfig, MorphologyKernel, MorphologyKernelConfig, MorphologyOp,
 };
 use eidos_core::{
     CvBackendKind, CvDimensions, CvInstrumentedOp, CvMetricsLevel, CvOperationId,
-    CvOperationMetrics, CvPathKind, CvPathPolicy, EidosError, FourCc, MaskFrame,
+    CvOperationMetrics, CvPathDeclaration, CvPathKind, CvPathPolicy, EidosError, FourCc, MaskFrame,
 };
 use eidos_frame::{
     FrameFormatClass, LumaPolicy, LumaSourceKind, PackedChannels, allocate_mask_like, luma_source,
-    validate_mask_dst, validate_no_alias_if_required, validate_same_dimensions, validate_writable,
-    visible_frame_bytes,
+    validate_mask_dst, validate_no_alias_if_required, validate_readable, validate_same_dimensions,
+    validate_writable, visible_frame_bytes,
 };
 
 mod baseline;

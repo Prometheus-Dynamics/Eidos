@@ -34,6 +34,7 @@ cargo doc --workspace --no-deps
 
 ## Documentation Index
 
+- [Image operations competitive parity work board](docs/image-ops-roadmap.md): authoritative OpenCV 5/image-rs scope, remaining counts, execution order, and benchmark evidence
 - [docs/README.md](docs/README.md): repository documentation index
 - [docs/development.md](docs/development.md): repo layout, commands, and validation conventions
 - [docs/testing.md](docs/testing.md): default and extended validation surfaces
@@ -41,4 +42,3 @@ cargo doc --workspace --no-deps
 - [testing/README.md](testing/README.md): local and CI validation entry points
 - [scripts/ci.sh](scripts/ci.sh): shared local CI entry point
 - [scripts/repo-clean.sh](scripts/repo-clean.sh): pre-commit cleanup and verification entry point
-

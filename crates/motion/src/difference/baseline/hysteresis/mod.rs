@@ -13,6 +13,108 @@ pub(crate) fn threshold_hysteresis_rows(
     config: ThresholdDifferenceConfig,
     prev: LumaRows<'_>,
     current: LumaRows<'_>,
+    dst: &mut eidos_core::FrameLease,
+    state_ring: &mut Vec<u8>,
+    state_tags: &mut Vec<usize>,
+) -> EidosResult<()> {
+    if let Some(dst) = dst.try_as_contiguous_visible_plane_mut(0)? {
+        return threshold_hysteresis_rows_contiguous(
+            config, prev, current, dst, state_ring, state_tags,
+        );
+    }
+    let mut dst = dst.visible_rows_mut(0)?;
+    threshold_hysteresis_rows_strided(config, prev, current, &mut dst, state_ring, state_tags)
+}
+
+fn threshold_hysteresis_rows_contiguous(
+    config: ThresholdDifferenceConfig,
+    prev: LumaRows<'_>,
+    current: LumaRows<'_>,
+    dst: &mut [u8],
+    state_ring: &mut Vec<u8>,
+    state_tags: &mut Vec<usize>,
+) -> EidosResult<()> {
+    const WEAK: u8 = 1;
+    const STRONG: u8 = 2;
+
+    let width = prev.width();
+    let height = prev.len();
+    let rows = ThresholdStateRows {
+        low: config.low,
+        high: config.high,
+        prev,
+        current,
+        width,
+    };
+    state_ring.resize(width.saturating_mul(4), 0);
+    state_tags.clear();
+    state_tags.resize(4, usize::MAX);
+
+    let mut y = 0usize;
+    while y + 1 < height {
+        let row_indices = [
+            y.saturating_sub(1),
+            y,
+            y + 1,
+            y.saturating_add(2).min(height - 1),
+        ];
+        let mut slots = [0usize; 4];
+        for (slot, row) in slots.iter_mut().zip(row_indices) {
+            *slot = ensure_threshold_state_row(&rows, row, state_ring, state_tags)?;
+        }
+        let prev_state = &state_ring[slots[0] * width..(slots[0] + 1) * width];
+        let current_state = &state_ring[slots[1] * width..(slots[1] + 1) * width];
+        let next_state = &state_ring[slots[2] * width..(slots[2] + 1) * width];
+        let after_next_state = &state_ring[slots[3] * width..(slots[3] + 1) * width];
+        let (through_current, after_current) = dst.split_at_mut((y + 1) * width);
+        let current_dst = &mut through_current[y * width..(y + 1) * width];
+        let next_dst = &mut after_current[..width];
+        eidos_frame::hysteresis_ternary_state_to_mask_row_pair(
+            prev_state,
+            current_state,
+            next_state,
+            after_next_state,
+            width,
+            current_dst,
+            next_dst,
+        );
+        y += 2;
+    }
+
+    if y < height {
+        let y0 = y.saturating_sub(1);
+        let y1 = y.saturating_add(1).min(height - 1);
+        let prev_slot = ensure_threshold_state_row(&rows, y0, state_ring, state_tags)?;
+        let current_slot = if y == y0 {
+            prev_slot
+        } else {
+            ensure_threshold_state_row(&rows, y, state_ring, state_tags)?
+        };
+        let next_slot = if y1 == y {
+            current_slot
+        } else {
+            ensure_threshold_state_row(&rows, y1, state_ring, state_tags)?
+        };
+        let prev_state = &state_ring[prev_slot * width..(prev_slot + 1) * width];
+        let current_state = &state_ring[current_slot * width..(current_slot + 1) * width];
+        let next_state = &state_ring[next_slot * width..(next_slot + 1) * width];
+        eidos_frame::hysteresis_state_to_mask_row(
+            WEAK,
+            STRONG,
+            prev_state,
+            current_state,
+            next_state,
+            width,
+            &mut dst[y * width..(y + 1) * width],
+        );
+    }
+    Ok(())
+}
+
+fn threshold_hysteresis_rows_strided(
+    config: ThresholdDifferenceConfig,
+    prev: LumaRows<'_>,
+    current: LumaRows<'_>,
     dst: &mut eidos_core::VisibleRowsMut<'_>,
     state_ring: &mut Vec<u8>,
     state_tags: &mut Vec<usize>,

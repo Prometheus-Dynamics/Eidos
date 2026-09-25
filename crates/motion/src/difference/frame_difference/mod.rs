@@ -66,18 +66,26 @@ impl FrameDifference {
         self.metrics.select_path(path);
         let prev_rows = prev.rows()?;
         let current_rows = current.rows()?;
-        let mut dst_rows = args.dst.as_frame_mut().visible_rows_mut(0)?;
-        if prev_rows.len() != current_rows.len()
-            || prev_rows.width() != current_rows.width()
-            || prev_rows.len() != dst_rows.len()
-            || prev_rows.width() != dst_rows.row_bytes()
-        {
-            return Err(EidosError::IncompatibleFrames {
-                reason: "motion difference source luma and destination mask shapes differ",
-            });
-        }
-        let result = difference_rows(self.config, prev_rows, current_rows, &mut dst_rows);
-        if result.is_ok() {
+        self.metrics.select_backend(frame_difference_backend(
+            prev_rows.kind(),
+            current_rows.kind(),
+            self.config.threshold,
+        ));
+        let result = difference_rows(
+            self.config,
+            prev_rows,
+            current_rows,
+            args.dst.as_frame_mut(),
+        );
+        if let Ok(execution) = &result {
+            self.metrics.select_parallelism(
+                if execution.used_rayon() {
+                    eidos_core::CvParallelismKind::Rayon
+                } else {
+                    eidos_core::CvParallelismKind::Serial
+                },
+                execution.worker_threads(),
+            );
             let pixels = u64::from(descriptor.width) * u64::from(descriptor.height);
             self.metrics.record_pixels(pixels.saturating_mul(2), pixels);
             self.metrics.record_pair_input_bytes(
@@ -103,7 +111,7 @@ impl FrameDifference {
             }
         }
         self.metrics.finish(timer);
-        result
+        result.map(|_| ())
     }
 
     pub fn apply_roi(&mut self, args: FrameDifferenceRoiArgs<'_>) -> EidosResult<()> {
@@ -147,6 +155,11 @@ impl FrameDifference {
         self.metrics.select_path(path);
         let prev_rows = prev.rows()?;
         let current_rows = current.rows()?;
+        self.metrics.select_backend(frame_difference_backend(
+            prev_rows.kind(),
+            current_rows.kind(),
+            self.config.threshold,
+        ));
         let mut dst_rows = args.dst.as_frame_mut().visible_rows_mut(0)?;
         let result = difference_roi_rows(
             self.config,
@@ -156,6 +169,8 @@ impl FrameDifference {
             args.roi,
         );
         if result.is_ok() {
+            self.metrics
+                .select_parallelism(eidos_core::CvParallelismKind::Serial, 1);
             let pixels = u64::from(args.roi.width) * u64::from(args.roi.height);
             self.metrics.record_pixels(pixels.saturating_mul(2), pixels);
             self.metrics.record_pair_input_bytes(
@@ -178,6 +193,64 @@ impl FrameDifference {
         self.metrics.finish(timer);
         result
     }
+}
+
+fn frame_difference_backend(
+    prev: LumaSourceKind,
+    current: LumaSourceKind,
+    threshold: u8,
+) -> CvBackendKind {
+    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    if matches!(
+        (prev, current),
+        (
+            LumaSourceKind::Native | LumaSourceKind::Nv12,
+            LumaSourceKind::Native | LumaSourceKind::Nv12
+        ) | (LumaSourceKind::Yuyv, LumaSourceKind::Yuyv)
+            | (
+                LumaSourceKind::PackedColor(_),
+                LumaSourceKind::PackedColor(_)
+            )
+    ) && (!matches!(
+        (prev, current),
+        (LumaSourceKind::Yuyv, LumaSourceKind::Yuyv)
+    ) || threshold != u8::MAX)
+        && eidos_core::detected_neon_features().supports(eidos_core::NeonFeature::Neon)
+    {
+        return CvBackendKind::Neon;
+    }
+    #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
+    {
+        let features = eidos_core::detected_x86_features();
+        match (prev, current) {
+            (
+                LumaSourceKind::Native | LumaSourceKind::Nv12,
+                LumaSourceKind::Native | LumaSourceKind::Nv12,
+            ) if features.supports(eidos_core::X86Feature::Sse2) => {
+                return CvBackendKind::X86Sse2;
+            }
+            (LumaSourceKind::Yuyv, LumaSourceKind::Yuyv)
+                if threshold != u8::MAX && features.supports(eidos_core::X86Feature::Sse2) =>
+            {
+                return CvBackendKind::X86Sse2;
+            }
+            (
+                LumaSourceKind::PackedColor(prev_channels),
+                LumaSourceKind::PackedColor(current_channels),
+            ) if features.supports(eidos_core::X86Feature::Ssse3) => {
+                if prev_channels.bytes_per_pixel() == 4
+                    && current_channels.bytes_per_pixel() == 4
+                    && features.supports(eidos_core::X86Feature::Avx2)
+                {
+                    return CvBackendKind::X86Avx2;
+                }
+                return CvBackendKind::X86Ssse3;
+            }
+            _ => {}
+        }
+    }
+    let _ = (prev, current, threshold);
+    CvBackendKind::ScalarSpecialized
 }
 
 impl CvInstrumentedOp for FrameDifference {

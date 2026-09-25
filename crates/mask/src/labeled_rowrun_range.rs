@@ -1471,7 +1471,7 @@ fn replay_raw_gap0_row_labels(
 fn direct_store_active_cells_enabled() -> bool {
     static VALUE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *VALUE.get_or_init(|| {
-        std::env::var_os("FASTEDGE_DIRECT_STORE_ACTIVE_CELLS").map_or(true, |value| {
+        std::env::var_os("FASTEDGE_DIRECT_STORE_ACTIVE_CELLS").is_none_or(|value| {
             let value = value.to_string_lossy();
             value == "1" || value.eq_ignore_ascii_case("true") || value.eq_ignore_ascii_case("yes")
         })
@@ -1659,11 +1659,6 @@ impl TraceLabeledRowrunTwoRangePublisher {
         #[cfg(not(feature = "rayon"))]
         let (top_report, bottom_report) =
             (emit_top(&mut scratch.top), emit_bottom(&mut scratch.bottom));
-
-        #[cfg(feature = "threshold-substage-timing")]
-        drop(emit_top);
-        #[cfg(feature = "threshold-substage-timing")]
-        drop(emit_bottom);
 
         let (top_report, top_publish_us) = top_report?;
         let (bottom_report, bottom_publish_us) = bottom_report?;
@@ -3226,7 +3221,7 @@ mod tests {
                 parent: generic.as_mut_slice(),
                 label_count,
             },
-            &mut TraceComponentLabelResolveScratch::default(),
+            &mut TraceComponentLabelResolveScratch,
         );
 
         let compressed = compress_flat_two_range_boundary_parents(

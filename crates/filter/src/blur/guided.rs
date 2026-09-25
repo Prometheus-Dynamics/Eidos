@@ -1,4 +1,7 @@
 use super::*;
+use eidos_frame::row_execution;
+#[cfg(feature = "rayon")]
+use rayon::prelude::*;
 use std::time::Instant;
 
 const FAST_GUIDED_FILTER_PATHS: &[CvPathDeclaration] = &[
@@ -131,8 +134,8 @@ impl FastGuidedFilter {
         let src_rows = src.rows()?;
         self.metrics
             .record_stage_timing(1, luma_start.elapsed().as_nanos());
-        let mut dst_rows = args.dst.as_frame_mut().visible_rows_mut(0)?;
-        if src_rows.len() != dst_rows.len() || src_rows.width() != dst_rows.row_bytes() {
+        let dst_shape = args.dst.as_frame().plane_shape(0)?;
+        if src_rows.len() != dst_shape.height || src_rows.width() != dst_shape.row_bytes {
             self.metrics.finish(timer);
             return Err(EidosError::IncompatibleFrames {
                 reason: "guided-filter source luma shape and destination luma shape differ",
@@ -143,7 +146,7 @@ impl FastGuidedFilter {
         let result = fast_guided_rows(
             self.config,
             src_rows,
-            &mut dst_rows,
+            args.dst.as_frame_mut(),
             &mut self.integral,
             &mut self.squared_integral,
             &mut self.coeff_a,
@@ -151,9 +154,23 @@ impl FastGuidedFilter {
             &mut self.f32_integral,
             &mut self.low_luma,
         );
+        let (result, execution) = match result {
+            Ok(report) => (Ok(()), Some(report)),
+            Err(err) => (Err(err), None),
+        };
         self.metrics
             .record_stage_timing(2, row_start.elapsed().as_nanos());
         if result.is_ok() {
+            self.metrics
+                .select_backend(CvBackendKind::ScalarSpecialized);
+            self.metrics.select_parallelism(
+                if execution.is_some_and(|report| report.used_rayon()) {
+                    CvParallelismKind::Rayon
+                } else {
+                    CvParallelismKind::Serial
+                },
+                execution.map_or(1, |report| report.worker_threads()),
+            );
             let pixels = u64::from(descriptor.width) * u64::from(descriptor.height);
             self.metrics.record_pixels(pixels, pixels);
             self.metrics.record_io_bytes(
@@ -206,14 +223,14 @@ impl CvInstrumentedOp for FastGuidedFilter {
 fn fast_guided_rows(
     config: FastGuidedFilterConfig,
     src: LumaRows<'_>,
-    dst: &mut eidos_core::VisibleRowsMut<'_>,
+    dst: &mut eidos_core::FrameLease,
     integral: &mut Vec<u32>,
     squared_integral: &mut Vec<u64>,
     coeff_a: &mut Vec<f32>,
     coeff_b: &mut Vec<f32>,
     f32_integral: &mut Vec<f32>,
     low_luma: &mut Vec<u8>,
-) -> EidosResult<()> {
+) -> EidosResult<row_execution::RowExecutionReport> {
     if !matches!(config.border, BorderMode::Clamp) {
         return Err(EidosError::OperationFailed {
             context: "eidos-filter::fast_guided_filter".to_owned(),
@@ -244,6 +261,7 @@ fn fast_guided_rows(
         .ok_or(EidosError::InvalidFrameDescriptor {
             reason: "guided-filter dimensions overflow",
         })?;
+    let use_rayon = row_execution::auto_prefers_rayon(height, pixels);
     let stride = width + 1;
     let integral_len =
         stride
@@ -257,61 +275,59 @@ fn fast_guided_rows(
     coeff_b.resize(pixels, 0.0);
     f32_integral.resize(integral_len, 0.0);
 
-    build_luma_integrals(src, width, height, integral, squared_integral)?;
+    build_luma_integrals(src, width, height, integral, squared_integral, use_rayon)?;
     let radius = config.radius as usize;
-    for y in 0..height {
+    compute_guided_coefficients(
+        integral,
+        squared_integral,
+        stride,
+        width,
+        height,
+        radius,
+        config.epsilon,
+        coeff_a,
+        coeff_b,
+        use_rayon,
+    );
+
+    build_f32_integral(coeff_a, width, height, f32_integral, use_rayon);
+    box_mean_coefficients(
+        f32_integral,
+        stride,
+        width,
+        height,
+        radius,
+        coeff_a,
+        use_rayon,
+    );
+
+    build_f32_integral(coeff_b, width, height, f32_integral, use_rayon);
+    box_mean_coefficients(
+        f32_integral,
+        stride,
+        width,
+        height,
+        radius,
+        coeff_b,
+        use_rayon,
+    );
+    row_execution::for_each_visible_row_mut(dst, 0, |y, dst_data| {
+        let src_row = src.row(y)?;
+        let src_data = src_row.data();
         for x in 0..width {
-            let (x0, y0, x1, y1, area) = clamp_window(width, height, radius, x, y);
-            let sum = integral_sum_u32(integral, stride, x0, y0, x1, y1) as f32;
-            let sq_sum = integral_sum_u64(squared_integral, stride, x0, y0, x1, y1) as f32;
-            let inv_area = 1.0 / area as f32;
-            let mean = sum * inv_area;
-            let corr = sq_sum * inv_area;
-            let variance = (corr - mean * mean).max(0.0);
-            let a = variance / (variance + config.epsilon);
-            let b = mean - a * mean;
             let index = y * width + x;
-            coeff_a[index] = a;
-            coeff_b[index] = b;
+            let q = coeff_a[index] * src_data[x] as f32 + coeff_b[index];
+            dst_data[x] = q.round().clamp(0.0, 255.0) as u8;
         }
-    }
-
-    build_f32_integral(coeff_a, width, height, f32_integral);
-    for y in 0..height {
-        for x in 0..width {
-            let (x0, y0, x1, y1, area) = clamp_window(width, height, radius, x, y);
-            coeff_a[y * width + x] =
-                integral_sum_f32(f32_integral, stride, x0, y0, x1, y1) / area as f32;
-        }
-    }
-
-    build_f32_integral(coeff_b, width, height, f32_integral);
-    for y in 0..height {
-        for x in 0..width {
-            let (x0, y0, x1, y1, area) = clamp_window(width, height, radius, x, y);
-            coeff_b[y * width + x] =
-                integral_sum_f32(f32_integral, stride, x0, y0, x1, y1) / area as f32;
-        }
-    }
-    dst.for_each_row_mut(|y, mut row| {
-        if let Ok(src_row) = src.row(y) {
-            let src_data = src_row.data();
-            let dst_data = row.data();
-            for x in 0..width {
-                let index = y * width + x;
-                let q = coeff_a[index] * src_data[x] as f32 + coeff_b[index];
-                dst_data[x] = q.round().clamp(0.0, 255.0) as u8;
-            }
-        }
-    });
-    Ok(())
+        Ok(())
+    })
 }
 
 #[allow(clippy::too_many_arguments)]
 fn fast_guided_rows_subsampled(
     config: FastGuidedFilterConfig,
     src: LumaRows<'_>,
-    dst: &mut eidos_core::VisibleRowsMut<'_>,
+    dst: &mut eidos_core::FrameLease,
     integral: &mut Vec<u32>,
     squared_integral: &mut Vec<u64>,
     coeff_a: &mut Vec<f32>,
@@ -321,7 +337,7 @@ fn fast_guided_rows_subsampled(
     width: usize,
     height: usize,
     subsampling: usize,
-) -> EidosResult<()> {
+) -> EidosResult<row_execution::RowExecutionReport> {
     let low_width = width.div_ceil(subsampling);
     let low_height = height.div_ceil(subsampling);
     let low_pixels =
@@ -330,16 +346,17 @@ fn fast_guided_rows_subsampled(
             .ok_or(EidosError::InvalidFrameDescriptor {
                 reason: "guided-filter low-resolution dimensions overflow",
             })?;
+    let use_rayon = row_execution::auto_prefers_rayon(height, width.saturating_mul(height));
     low_luma.resize(low_pixels, 0);
-    for low_y in 0..low_height {
-        let src_y = (low_y * subsampling).min(height - 1);
-        let row = src.row(src_y)?;
-        let data = row.data();
-        for low_x in 0..low_width {
-            let src_x = (low_x * subsampling).min(width - 1);
-            low_luma[low_y * low_width + low_x] = data[src_x];
-        }
-    }
+    downsample_luma_nearest(
+        src,
+        width,
+        height,
+        subsampling,
+        low_width,
+        low_luma,
+        use_rayon,
+    )?;
 
     let low_stride = low_width + 1;
     let low_integral_len =
@@ -353,57 +370,176 @@ fn fast_guided_rows_subsampled(
     coeff_a.resize(low_pixels, 0.0);
     coeff_b.resize(low_pixels, 0.0);
     f32_integral.resize(low_integral_len, 0.0);
-    build_luma_integrals_from_slice(low_luma, low_width, low_height, integral, squared_integral);
+    build_luma_integrals_from_slice(
+        low_luma,
+        low_width,
+        low_height,
+        integral,
+        squared_integral,
+        use_rayon,
+    );
 
     let radius = (config.radius as usize).div_ceil(subsampling).max(1);
-    for y in 0..low_height {
-        for x in 0..low_width {
-            let (x0, y0, x1, y1, area) = clamp_window(low_width, low_height, radius, x, y);
-            let sum = integral_sum_u32(integral, low_stride, x0, y0, x1, y1) as f32;
-            let sq_sum = integral_sum_u64(squared_integral, low_stride, x0, y0, x1, y1) as f32;
+    compute_guided_coefficients(
+        integral,
+        squared_integral,
+        low_stride,
+        low_width,
+        low_height,
+        radius,
+        config.epsilon,
+        coeff_a,
+        coeff_b,
+        use_rayon,
+    );
+
+    build_f32_integral(coeff_a, low_width, low_height, f32_integral, use_rayon);
+    box_mean_coefficients(
+        f32_integral,
+        low_stride,
+        low_width,
+        low_height,
+        radius,
+        coeff_a,
+        use_rayon,
+    );
+
+    build_f32_integral(coeff_b, low_width, low_height, f32_integral, use_rayon);
+    box_mean_coefficients(
+        f32_integral,
+        low_stride,
+        low_width,
+        low_height,
+        radius,
+        coeff_b,
+        use_rayon,
+    );
+    row_execution::for_each_visible_row_mut(dst, 0, |y, dst_data| {
+        let src_row = src.row(y)?;
+        let src_data = src_row.data();
+        let low_y = (y / subsampling).min(low_height - 1);
+        for x in 0..width {
+            let low_x = (x / subsampling).min(low_width - 1);
+            let low_index = low_y * low_width + low_x;
+            let q = coeff_a[low_index] * src_data[x] as f32 + coeff_b[low_index];
+            dst_data[x] = q.round().clamp(0.0, 255.0) as u8;
+        }
+        Ok(())
+    })
+}
+
+fn downsample_luma_nearest(
+    src: LumaRows<'_>,
+    width: usize,
+    height: usize,
+    subsampling: usize,
+    low_width: usize,
+    low_luma: &mut [u8],
+    use_rayon: bool,
+) -> EidosResult<()> {
+    #[cfg(feature = "rayon")]
+    if use_rayon {
+        return low_luma
+            .par_chunks_mut(low_width)
+            .enumerate()
+            .try_for_each(|(low_y, out)| {
+                let src_y = (low_y * subsampling).min(height - 1);
+                let row = src.row(src_y)?;
+                let data = row.data();
+                for (low_x, dst) in out.iter_mut().enumerate() {
+                    let src_x = (low_x * subsampling).min(width - 1);
+                    *dst = data[src_x];
+                }
+                Ok(())
+            });
+    }
+    let _ = use_rayon;
+    for (low_y, out) in low_luma.chunks_mut(low_width).enumerate() {
+        let src_y = (low_y * subsampling).min(height - 1);
+        let row = src.row(src_y)?;
+        let data = row.data();
+        for (low_x, dst) in out.iter_mut().enumerate() {
+            let src_x = (low_x * subsampling).min(width - 1);
+            *dst = data[src_x];
+        }
+    }
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn compute_guided_coefficients(
+    integral: &[u32],
+    squared_integral: &[u64],
+    stride: usize,
+    width: usize,
+    height: usize,
+    radius: usize,
+    epsilon: f32,
+    coeff_a: &mut [f32],
+    coeff_b: &mut [f32],
+    use_rayon: bool,
+) {
+    let row_fn = |y: usize, a_row: &mut [f32], b_row: &mut [f32]| {
+        for x in 0..width {
+            let (x0, y0, x1, y1, area) = clamp_window(width, height, radius, x, y);
+            let sum = integral_sum_u32(integral, stride, x0, y0, x1, y1) as f32;
+            let sq_sum = integral_sum_u64(squared_integral, stride, x0, y0, x1, y1) as f32;
             let inv_area = 1.0 / area as f32;
             let mean = sum * inv_area;
             let corr = sq_sum * inv_area;
             let variance = (corr - mean * mean).max(0.0);
-            let a = variance / (variance + config.epsilon);
-            let b = mean - a * mean;
-            let index = y * low_width + x;
-            coeff_a[index] = a;
-            coeff_b[index] = b;
+            let a = variance / (variance + epsilon);
+            a_row[x] = a;
+            b_row[x] = mean - a * mean;
         }
+    };
+    #[cfg(feature = "rayon")]
+    if use_rayon {
+        coeff_a
+            .par_chunks_mut(width)
+            .zip(coeff_b.par_chunks_mut(width))
+            .enumerate()
+            .for_each(|(y, (a_row, b_row))| row_fn(y, a_row, b_row));
+        return;
     }
+    let _ = use_rayon;
+    for (y, (a_row, b_row)) in coeff_a
+        .chunks_mut(width)
+        .zip(coeff_b.chunks_mut(width))
+        .enumerate()
+    {
+        row_fn(y, a_row, b_row);
+    }
+}
 
-    build_f32_integral(coeff_a, low_width, low_height, f32_integral);
-    for y in 0..low_height {
-        for x in 0..low_width {
-            let (x0, y0, x1, y1, area) = clamp_window(low_width, low_height, radius, x, y);
-            coeff_a[y * low_width + x] =
-                integral_sum_f32(f32_integral, low_stride, x0, y0, x1, y1) / area as f32;
+#[allow(clippy::too_many_arguments)]
+fn box_mean_coefficients(
+    integral: &[f32],
+    stride: usize,
+    width: usize,
+    height: usize,
+    radius: usize,
+    coefficients: &mut [f32],
+    use_rayon: bool,
+) {
+    let row_fn = |y: usize, row: &mut [f32]| {
+        for (x, coefficient) in row.iter_mut().enumerate() {
+            let (x0, y0, x1, y1, area) = clamp_window(width, height, radius, x, y);
+            *coefficient = integral_sum_f32(integral, stride, x0, y0, x1, y1) / area as f32;
         }
+    };
+    #[cfg(feature = "rayon")]
+    if use_rayon {
+        coefficients
+            .par_chunks_mut(width)
+            .enumerate()
+            .for_each(|(y, row)| row_fn(y, row));
+        return;
     }
-
-    build_f32_integral(coeff_b, low_width, low_height, f32_integral);
-    for y in 0..low_height {
-        for x in 0..low_width {
-            let (x0, y0, x1, y1, area) = clamp_window(low_width, low_height, radius, x, y);
-            coeff_b[y * low_width + x] =
-                integral_sum_f32(f32_integral, low_stride, x0, y0, x1, y1) / area as f32;
-        }
+    let _ = use_rayon;
+    for (y, row) in coefficients.chunks_mut(width).enumerate() {
+        row_fn(y, row);
     }
-    dst.for_each_row_mut(|y, mut row| {
-        if let Ok(src_row) = src.row(y) {
-            let src_data = src_row.data();
-            let dst_data = row.data();
-            let low_y = (y / subsampling).min(low_height - 1);
-            for x in 0..width {
-                let low_x = (x / subsampling).min(low_width - 1);
-                let low_index = low_y * low_width + low_x;
-                let q = coeff_a[low_index] * src_data[x] as f32 + coeff_b[low_index];
-                dst_data[x] = q.round().clamp(0.0, 255.0) as u8;
-            }
-        }
-    });
-    Ok(())
 }
 
 fn build_luma_integrals(
@@ -412,25 +548,75 @@ fn build_luma_integrals(
     height: usize,
     integral: &mut [u32],
     squared_integral: &mut [u64],
+    use_rayon: bool,
 ) -> EidosResult<()> {
     let stride = width + 1;
     integral.fill(0);
     squared_integral.fill(0);
-    for y in 0..height {
-        let row = src.row(y)?;
-        let data = row.data();
-        let mut row_sum = 0u32;
-        let mut row_sq_sum = 0u64;
-        for x in 0..width {
-            let value = data[x] as u32;
-            row_sum += value;
-            row_sq_sum += u64::from(value * value);
-            let dst_index = (y + 1) * stride + x + 1;
-            integral[dst_index] = integral[y * stride + x + 1] + row_sum;
-            squared_integral[dst_index] = squared_integral[y * stride + x + 1] + row_sq_sum;
+    if !use_rayon {
+        for y in 0..height {
+            let row = src.row(y)?;
+            let data = row
+                .data()
+                .get(..width)
+                .ok_or(EidosError::InvalidFrameDescriptor {
+                    reason: "guided-filter source row is shorter than visible width",
+                })?;
+            let mut row_sum = 0u32;
+            let mut row_sq_sum = 0u64;
+            for (x, &sample) in data.iter().enumerate() {
+                let value = sample as u32;
+                row_sum += value;
+                row_sq_sum += u64::from(value * value);
+                let index = (y + 1) * stride + x + 1;
+                integral[index] = integral[y * stride + x + 1] + row_sum;
+                squared_integral[index] = squared_integral[y * stride + x + 1] + row_sq_sum;
+            }
         }
+        return Ok(());
     }
-    Ok(())
+
+    #[cfg(feature = "rayon")]
+    {
+        let horizontal =
+            |y: usize, integral_row: &mut [u32], squared_row: &mut [u64]| -> EidosResult<()> {
+                let row = src.row(y)?;
+                let data = row
+                    .data()
+                    .get(..width)
+                    .ok_or(EidosError::InvalidFrameDescriptor {
+                        reason: "guided-filter source row is shorter than visible width",
+                    })?;
+                let mut row_sum = 0u32;
+                let mut row_sq_sum = 0u64;
+                for (x, &sample) in data.iter().enumerate() {
+                    let value = sample as u32;
+                    row_sum += value;
+                    row_sq_sum += u64::from(value * value);
+                    integral_row[x + 1] = row_sum;
+                    squared_row[x + 1] = row_sq_sum;
+                }
+                Ok(())
+            };
+        integral[stride..]
+            .par_chunks_mut(stride)
+            .zip(squared_integral[stride..].par_chunks_mut(stride))
+            .enumerate()
+            .try_for_each(|(y, (sum_row, square_row))| horizontal(y, sum_row, square_row))?;
+        for y in 0..height {
+            for x in 1..=width {
+                let above = integral[y * stride + x];
+                let index = (y + 1) * stride + x;
+                integral[index] += above;
+                let above_squared = squared_integral[y * stride + x];
+                squared_integral[index] += above_squared;
+            }
+        }
+        Ok(())
+    }
+
+    #[cfg(not(feature = "rayon"))]
+    unreachable!("the row scheduler cannot select Rayon without the feature");
 }
 
 fn build_luma_integrals_from_slice(
@@ -439,34 +625,112 @@ fn build_luma_integrals_from_slice(
     height: usize,
     integral: &mut [u32],
     squared_integral: &mut [u64],
+    use_rayon: bool,
 ) {
     let stride = width + 1;
     integral.fill(0);
     squared_integral.fill(0);
-    for y in 0..height {
-        let mut row_sum = 0u32;
-        let mut row_sq_sum = 0u64;
-        for x in 0..width {
-            let value = src[y * width + x] as u32;
-            row_sum += value;
-            row_sq_sum += u64::from(value * value);
-            let dst_index = (y + 1) * stride + x + 1;
-            integral[dst_index] = integral[y * stride + x + 1] + row_sum;
-            squared_integral[dst_index] = squared_integral[y * stride + x + 1] + row_sq_sum;
+    if !use_rayon {
+        for y in 0..height {
+            let mut row_sum = 0u32;
+            let mut row_sq_sum = 0u64;
+            for x in 0..width {
+                let value = src[y * width + x] as u32;
+                row_sum += value;
+                row_sq_sum += u64::from(value * value);
+                let index = (y + 1) * stride + x + 1;
+                integral[index] = integral[y * stride + x + 1] + row_sum;
+                squared_integral[index] = squared_integral[y * stride + x + 1] + row_sq_sum;
+            }
+        }
+        return;
+    }
+
+    #[cfg(feature = "rayon")]
+    {
+        let horizontal = |y: usize, integral_row: &mut [u32], squared_row: &mut [u64]| {
+            let mut row_sum = 0u32;
+            let mut row_sq_sum = 0u64;
+            for x in 0..width {
+                let value = src[y * width + x] as u32;
+                row_sum += value;
+                row_sq_sum += u64::from(value * value);
+                integral_row[x + 1] = row_sum;
+                squared_row[x + 1] = row_sq_sum;
+            }
+        };
+        integral[stride..]
+            .par_chunks_mut(stride)
+            .zip(squared_integral[stride..].par_chunks_mut(stride))
+            .enumerate()
+            .for_each(|(y, (sum_row, square_row))| horizontal(y, sum_row, square_row));
+        for y in 0..height {
+            for x in 1..=width {
+                let above = integral[y * stride + x];
+                let index = (y + 1) * stride + x;
+                integral[index] += above;
+                let above_squared = squared_integral[y * stride + x];
+                squared_integral[index] += above_squared;
+            }
         }
     }
+
+    #[cfg(not(feature = "rayon"))]
+    unreachable!("the row scheduler cannot select Rayon without the feature");
 }
 
-fn build_f32_integral(src: &[f32], width: usize, height: usize, integral: &mut [f32]) {
+fn build_f32_integral(
+    src: &[f32],
+    width: usize,
+    height: usize,
+    integral: &mut [f32],
+    use_rayon: bool,
+) {
     let stride = width + 1;
     integral.fill(0.0);
-    for y in 0..height {
-        let mut row_sum = 0.0f32;
-        for x in 0..width {
-            row_sum += src[y * width + x];
-            integral[(y + 1) * stride + x + 1] = integral[y * stride + x + 1] + row_sum;
+    if !use_rayon {
+        for y in 0..height {
+            let mut row_sum = 0.0f32;
+            for x in 0..width {
+                row_sum += src[y * width + x];
+                integral[(y + 1) * stride + x + 1] =
+                    vertical_f32_sum(integral[y * stride + x + 1], row_sum);
+            }
+        }
+        return;
+    }
+
+    #[cfg(feature = "rayon")]
+    {
+        let horizontal = |y: usize, integral_row: &mut [f32]| {
+            let mut row_sum = 0.0f32;
+            for x in 0..width {
+                row_sum += src[y * width + x];
+                integral_row[x + 1] = row_sum;
+            }
+        };
+        integral[stride..]
+            .par_chunks_mut(stride)
+            .enumerate()
+            .for_each(|(y, row)| horizontal(y, row));
+        for y in 0..height {
+            for x in 1..=width {
+                let above = integral[y * stride + x];
+                let index = (y + 1) * stride + x;
+                // Preserve the legacy integral builder's operand order exactly;
+                // this matters for bit-identical floating-point output.
+                integral[index] = vertical_f32_sum(above, integral[index]);
+            }
         }
     }
+
+    #[cfg(not(feature = "rayon"))]
+    unreachable!("the row scheduler cannot select Rayon without the feature");
+}
+
+#[inline(always)]
+fn vertical_f32_sum(above: f32, row_prefix: f32) -> f32 {
+    above + row_prefix
 }
 
 #[inline(always)]

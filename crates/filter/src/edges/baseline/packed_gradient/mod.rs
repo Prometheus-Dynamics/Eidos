@@ -1,44 +1,145 @@
 pub(crate) use super::*;
-pub(crate) fn laplacian_rows_clamp(
+#[cfg(feature = "rayon")]
+use rayon::prelude::*;
+
+pub(crate) fn gradient_yuyv_luma_ring_clamp_rows(
     src: LumaRows<'_>,
     dst: &mut eidos_core::VisibleRowsMut<'_>,
+    luma_ring: &mut Vec<u8>,
+    kernel: SobelLikeKernel,
 ) -> EidosResult<()> {
+    if !matches!(src.kind(), LumaSourceKind::Yuyv) {
+        return Err(EidosError::InvalidFrameDescriptor {
+            reason: "YUYV gradient luma ring requires YUYV rows",
+        });
+    }
     let width = src.width();
     let height = src.len();
-    match src.kind() {
-        LumaSourceKind::Native | LumaSourceKind::Nv12 => {
-            return laplacian_rows_clamp_strided(src, dst, 1);
-        }
-        LumaSourceKind::Yuyv => return laplacian_rows_clamp_strided(src, dst, 2),
-        LumaSourceKind::PackedColor(_) => {}
-    }
+    let required = width
+        .checked_mul(3)
+        .ok_or(EidosError::InvalidFrameDescriptor {
+            reason: "YUYV gradient luma ring byte count overflowed",
+        })?;
+    luma_ring.resize(required, 0);
+    let mut tags = [usize::MAX; 3];
     let mut result = Ok(());
     dst.for_each_row_mut(|y, mut dst_row| {
         if result.is_err() {
             return;
         }
-        let rows = match clamp_triplet(src, y, height) {
-            Ok(rows) => rows,
-            Err(err) => {
-                result = Err(err);
-                return;
-            }
-        };
-        let dst_data = &mut dst_row.data()[..width];
-        for (x, dst) in dst_data.iter_mut().enumerate() {
-            let left = x.saturating_sub(1);
-            let right = x.saturating_add(1).min(width.saturating_sub(1));
-            let center = fast_luma(rows[1], x) as i16;
-            let up = fast_luma(rows[0], x) as i16;
-            let down = fast_luma(rows[2], x) as i16;
-            let left = fast_luma(rows[1], left) as i16;
-            let right = fast_luma(rows[1], right) as i16;
-            *dst = (4 * center - up - down - left - right)
-                .unsigned_abs()
-                .min(255) as u8;
+        let y0 = y.saturating_sub(1);
+        let y1 = y;
+        let y2 = y.saturating_add(1).min(height.saturating_sub(1));
+        if let Err(err) =
+            eidos_frame::ensure_luma_row_ring_row(src, y0, luma_ring.as_mut_slice(), &mut tags)
+        {
+            result = Err(err);
+            return;
         }
+        if let Err(err) =
+            eidos_frame::ensure_luma_row_ring_row(src, y1, luma_ring.as_mut_slice(), &mut tags)
+        {
+            result = Err(err);
+            return;
+        }
+        if let Err(err) =
+            eidos_frame::ensure_luma_row_ring_row(src, y2, luma_ring.as_mut_slice(), &mut tags)
+        {
+            result = Err(err);
+            return;
+        }
+
+        let slot0 = y0 % tags.len();
+        let slot1 = y1 % tags.len();
+        let slot2 = y2 % tags.len();
+        let a = &luma_ring[slot0 * width..(slot0 + 1) * width];
+        let b = &luma_ring[slot1 * width..(slot1 + 1) * width];
+        let c = &luma_ring[slot2 * width..(slot2 + 1) * width];
+        let Some(output) = dst_row.data().get_mut(..width) else {
+            result = Err(EidosError::InvalidFrameDescriptor {
+                reason: "YUYV gradient destination row is shorter than visible width",
+            });
+            return;
+        };
+        write_gradient_magnitude_luma_row(a, b, c, width, kernel, output);
     });
     result
+}
+
+pub(crate) fn materialize_yuyv_luma_plane_parallel(
+    src: LumaRows<'_>,
+    luma: &mut Vec<u8>,
+) -> EidosResult<()> {
+    if !matches!(src.kind(), LumaSourceKind::Yuyv) {
+        return Err(EidosError::InvalidFrameDescriptor {
+            reason: "parallel YUYV luma materialization requires YUYV rows",
+        });
+    }
+    let width = src.width();
+    let height = src.len();
+    let required = width
+        .checked_mul(height)
+        .ok_or(EidosError::InvalidFrameDescriptor {
+            reason: "parallel YUYV luma plane byte count overflowed",
+        })?;
+    if required == 0 {
+        luma.clear();
+        return Ok(());
+    }
+
+    #[cfg(feature = "rayon")]
+    {
+        luma.resize(required, 0);
+        luma.par_chunks_mut(width)
+            .take(height)
+            .enumerate()
+            .try_for_each(|(y, output)| src.row(y)?.copy_luma_to(output).map(|_| ()))
+    }
+    #[cfg(not(feature = "rayon"))]
+    {
+        let _ = (src, luma);
+        Err(EidosError::OperationFailed {
+            context: "eidos-filter::edge_luma".to_owned(),
+            reason: "parallel YUYV luma materialization requires the rayon feature".to_owned(),
+        })
+    }
+}
+
+pub(crate) fn gradient_materialized_luma_clamp_row(
+    luma: &[u8],
+    width: usize,
+    height: usize,
+    y: usize,
+    kernel: SobelLikeKernel,
+    dst: &mut [u8],
+) -> EidosResult<()> {
+    let required = width
+        .checked_mul(height)
+        .ok_or(EidosError::InvalidFrameDescriptor {
+            reason: "materialized gradient luma plane byte count overflowed",
+        })?;
+    if luma.len() < required {
+        return Err(EidosError::InvalidFrameDescriptor {
+            reason: "materialized gradient luma plane is shorter than width times height",
+        });
+    }
+    if y >= height {
+        return Err(EidosError::InvalidFrameDescriptor {
+            reason: "materialized gradient row is outside the luma plane",
+        });
+    }
+    let dst = dst
+        .get_mut(..width)
+        .ok_or(EidosError::InvalidFrameDescriptor {
+            reason: "materialized gradient destination row is shorter than visible width",
+        })?;
+    let y0 = y.saturating_sub(1);
+    let y2 = y.saturating_add(1).min(height - 1);
+    let a = &luma[y0 * width..(y0 + 1) * width];
+    let b = &luma[y * width..(y + 1) * width];
+    let c = &luma[y2 * width..(y2 + 1) * width];
+    write_gradient_magnitude_luma_row(a, b, c, width, kernel, dst);
+    Ok(())
 }
 
 pub(crate) fn laplacian_packed_luma_ring_clamp_rows(
@@ -82,23 +183,44 @@ pub(crate) fn laplacian_packed_luma_ring_clamp_rows(
         let a = &luma_ring[slot0 * width..(slot0 + 1) * width];
         let b = &luma_ring[slot1 * width..(slot1 + 1) * width];
         let c = &luma_ring[slot2 * width..(slot2 + 1) * width];
-        let dst_data = &mut dst_row.data()[..width];
-        if width == 0 {
+        write_laplacian_luma_clamp_row(a, b, c, width, &mut dst_row.data()[..width]);
+    });
+    result
+}
+
+pub(crate) fn roberts_packed_luma_ring_clamp_rows(
+    src: LumaRows<'_>,
+    dst: &mut eidos_core::VisibleRowsMut<'_>,
+    luma_ring: &mut Vec<u8>,
+) -> EidosResult<()> {
+    let width = src.width();
+    let height = src.len();
+    luma_ring.resize(width.saturating_mul(2), 0);
+    let mut tags = [usize::MAX; 2];
+    let mut result = Ok(());
+    dst.for_each_row_mut(|y, mut dst_row| {
+        if result.is_err() {
             return;
         }
-        dst_data[0] = laplacian_luma_slices(a, b, c, 0, 0, width.min(2) - 1);
-        for (x, out) in dst_data
-            .iter_mut()
-            .enumerate()
-            .take(width.saturating_sub(1))
-            .skip(1)
+        let down_y = (y + 1).min(height.saturating_sub(1));
+        let current_slot = match ensure_packed_luma_ring_row(src, width, y, luma_ring, &mut tags) {
+            Ok(slot) => slot,
+            Err(err) => {
+                result = Err(err);
+                return;
+            }
+        };
+        let down_slot = match ensure_packed_luma_ring_row(src, width, down_y, luma_ring, &mut tags)
         {
-            *out = laplacian_luma_slices(a, b, c, x - 1, x, x + 1);
-        }
-        if width > 1 {
-            let x = width - 1;
-            dst_data[x] = laplacian_luma_slices(a, b, c, x - 1, x, x);
-        }
+            Ok(slot) => slot,
+            Err(err) => {
+                result = Err(err);
+                return;
+            }
+        };
+        let current = &luma_ring[current_slot * width..(current_slot + 1) * width];
+        let down = &luma_ring[down_slot * width..(down_slot + 1) * width];
+        write_roberts_strided_row::<1>(current, down, width, dst_row.data());
     });
     result
 }
@@ -193,70 +315,280 @@ pub(crate) fn write_gradient_magnitude_luma_row(
     gradient_3x3_magnitude_u8_clamp_row(mode, a, b, c, width, dst);
 }
 
-pub(crate) fn laplacian_rows_clamp_strided(
+pub(crate) fn laplacian_clamp_strided_row(
     src: LumaRows<'_>,
-    dst: &mut eidos_core::VisibleRowsMut<'_>,
+    y: usize,
     stride: usize,
+    dst: &mut [u8],
 ) -> EidosResult<()> {
     let width = src.width();
-    let height = src.len();
-    let mut result = Ok(());
-    dst.for_each_row_mut(|y, mut dst_row| {
-        if result.is_err() {
-            return;
-        }
-        let rows = match clamp_triplet(src, y, height) {
-            Ok(rows) => rows,
-            Err(err) => {
-                result = Err(err);
-                return;
-            }
-        };
-        let a = rows[0].data();
-        let b = rows[1].data();
-        let c = rows[2].data();
-        if !rows_have_strided_width([a, b, c], width, stride) {
-            result = Err(EidosError::InvalidFrameDescriptor {
-                reason: "Laplacian source row is shorter than visible width",
-            });
-            return;
-        }
-        let dst_data = &mut dst_row.data()[..width];
-        if width == 0 {
-            return;
-        }
-        dst_data[0] = laplacian_strided(a, b, c, 0, 0, width.min(2) - 1, stride);
-        #[cfg(all(feature = "neon", target_arch = "aarch64"))]
-        let mut x = if stride == 1 {
-            super::super::neon::laplacian_clamp_row(a, b, c, dst_data)
-        } else {
-            1
-        };
-        #[cfg(all(
-            not(all(feature = "neon", target_arch = "aarch64")),
-            feature = "x86",
-            any(target_arch = "x86", target_arch = "x86_64")
-        ))]
-        let mut x = if stride == 1 {
-            super::super::x86::laplacian_clamp_row(a, b, c, dst_data)
-        } else {
-            1
-        };
+    let rows = clamp_triplet(src, y, src.len())?;
+    let a = rows[0].data();
+    let b = rows[1].data();
+    let c = rows[2].data();
+    if !rows_have_strided_width([a, b, c], width, stride) {
+        return Err(EidosError::InvalidFrameDescriptor {
+            reason: "Laplacian source row is shorter than visible width",
+        });
+    }
+    let dst = dst
+        .get_mut(..width)
+        .ok_or(EidosError::InvalidFrameDescriptor {
+            reason: "Laplacian destination row is shorter than visible width",
+        })?;
+    if width == 0 {
+        return Ok(());
+    }
+    if stride == 1 {
         #[cfg(not(any(
             all(feature = "neon", target_arch = "aarch64"),
             all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))
         )))]
-        let mut x = 1usize;
-        while x < width.saturating_sub(1) {
-            dst_data[x] = laplacian_strided(a, b, c, x - 1, x, x + 1, stride);
-            x += 1;
+        {
+            write_laplacian_luma_clamp_row(a, b, c, width, dst);
+            return Ok(());
         }
-        if width > 1 {
-            let x = width - 1;
-            dst_data[x] = laplacian_strided(a, b, c, x - 1, x, x, stride);
+    } else if stride == 2 {
+        write_laplacian_yuyv_clamp_row(a, b, c, width, dst);
+        return Ok(());
+    }
+    dst[0] = laplacian_strided(a, b, c, 0, 0, width.min(2) - 1, stride);
+    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    let mut x = if stride == 1 {
+        super::super::neon::laplacian_clamp_row(a, b, c, dst)
+    } else {
+        1
+    };
+    #[cfg(all(
+        not(all(feature = "neon", target_arch = "aarch64")),
+        feature = "x86",
+        any(target_arch = "x86", target_arch = "x86_64")
+    ))]
+    let mut x = if stride == 1 {
+        super::super::x86::laplacian_clamp_row(a, b, c, dst)
+    } else {
+        1
+    };
+    #[cfg(not(any(
+        all(feature = "neon", target_arch = "aarch64"),
+        all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))
+    )))]
+    let mut x = 1usize;
+    while x < width.saturating_sub(1) {
+        dst[x] = laplacian_strided(a, b, c, x - 1, x, x + 1, stride);
+        x += 1;
+    }
+    if width > 1 {
+        let x = width - 1;
+        dst[x] = laplacian_strided(a, b, c, x - 1, x, x, stride);
+    }
+    Ok(())
+}
+
+/// Writes the fixed four-neighbour Laplacian for one materialized luma row.
+///
+/// The interior processes four pixels as independent `u16` lanes inside a
+/// `u64`. This is ordinary portable integer code rather than an architecture
+/// SIMD backend, while avoiding five separately checked loads and two clamp
+/// branches per pixel. Border and tail pixels remain scalar.
+pub(crate) fn write_laplacian_luma_clamp_row(
+    a: &[u8],
+    b: &[u8],
+    c: &[u8],
+    width: usize,
+    dst: &mut [u8],
+) {
+    let a = &a[..width];
+    let b = &b[..width];
+    let c = &c[..width];
+    let dst = &mut dst[..width];
+    if width == 0 {
+        return;
+    }
+
+    dst[0] = laplacian_response(b[0], a[0], c[0], b[0], b[width.min(2) - 1]);
+    let interior_end = width.saturating_sub(1);
+    let bulk_end = 1 + (interior_end.saturating_sub(1) / 4) * 4;
+    let mut x = 1usize;
+    while x < bulk_end {
+        let values = laplacian_four_luma(
+            load_four_luma(a, x),
+            load_four_luma(b, x),
+            load_four_luma(c, x),
+            load_four_luma(b, x - 1),
+            load_four_luma(b, x + 1),
+        );
+        dst[x..x + 4].copy_from_slice(&values.to_le_bytes());
+        x += 4;
+    }
+    while x < interior_end {
+        dst[x] = laplacian_response(b[x], a[x], c[x], b[x - 1], b[x + 1]);
+        x += 1;
+    }
+    if width > 1 {
+        let last = width - 1;
+        dst[last] = laplacian_response(b[last], a[last], c[last], b[last - 1], b[last]);
+    }
+}
+
+#[inline(always)]
+fn load_four_luma(row: &[u8], x: usize) -> u32 {
+    u32::from_le_bytes(row[x..x + 4].try_into().expect("four luma bytes"))
+}
+
+#[inline(always)]
+fn spread_four_luma(values: u32) -> u64 {
+    let values = u64::from(values);
+    let values = (values | (values << 16)) & 0x0000_FFFF_0000_FFFF;
+    (values | (values << 8)) & 0x00FF_00FF_00FF_00FF
+}
+
+#[inline(always)]
+fn laplacian_four_luma(up: u32, center: u32, down: u32, left: u32, right: u32) -> u32 {
+    laplacian_four_spread_luma(
+        spread_four_luma(up),
+        spread_four_luma(center),
+        spread_four_luma(down),
+        spread_four_luma(left),
+        spread_four_luma(right),
+    )
+}
+
+#[inline(always)]
+fn load_four_yuyv_luma(row: &[u8], x: usize) -> u64 {
+    const LOW_BYTES: u64 = 0x00FF_00FF_00FF_00FF;
+    let offset = x * 2;
+    u64::from_le_bytes(
+        row[offset..offset + 8]
+            .try_into()
+            .expect("four YUYV pixels"),
+    ) & LOW_BYTES
+}
+
+#[inline(always)]
+fn laplacian_four_spread_luma(up: u64, center: u64, down: u64, left: u64, right: u64) -> u32 {
+    const LANE_ONES: u64 = 0x0001_0001_0001_0001;
+    const BIAS: u64 = 0x0400_0400_0400_0400;
+
+    // Adding 1024 before the subtractions keeps every intermediate lane
+    // non-negative, so scalar carries and borrows never cross lane borders.
+    let biased = center
+        .wrapping_mul(4)
+        .wrapping_add(BIAS)
+        .wrapping_sub(up)
+        .wrapping_sub(down)
+        .wrapping_sub(left)
+        .wrapping_sub(right);
+    // XOR converts the 1024-biased lane to an 11-bit two's-complement
+    // response. Its bit ten then expands to the mask used for lane-wise abs.
+    let signed = biased ^ BIAS;
+    let negative = (signed & BIAS) >> 10;
+    let sign_mask = negative.wrapping_mul(0x07FF);
+    let magnitude = (signed ^ sign_mask).wrapping_add(negative);
+
+    // Any bit above the low byte expands to an all-ones lane, making the low
+    // byte exactly 255. Otherwise the exact magnitude is retained.
+    let high = (magnitude >> 8) & (3 * LANE_ONES);
+    let overflow = (high | (high >> 1)) & LANE_ONES;
+    let saturated = magnitude | overflow.wrapping_mul(u64::from(u16::MAX));
+    let low_lanes = saturated as u32 & 0x00FF_00FF;
+    let high_lanes = (saturated >> 32) as u32 & 0x00FF_00FF;
+    ((low_lanes | (low_lanes >> 8)) & 0xFFFF) | (high_lanes | (high_lanes >> 8)) << 16
+}
+
+fn write_laplacian_yuyv_clamp_row(a: &[u8], b: &[u8], c: &[u8], width: usize, dst: &mut [u8]) {
+    debug_assert!(a.len() >= width.saturating_mul(2).saturating_sub(1));
+    debug_assert!(b.len() >= width.saturating_mul(2).saturating_sub(1));
+    debug_assert!(c.len() >= width.saturating_mul(2).saturating_sub(1));
+    let dst = &mut dst[..width];
+    if width == 0 {
+        return;
+    }
+
+    dst[0] = laplacian_response(b[0], a[0], c[0], b[0], b[2.min((width - 1) * 2)]);
+    let interior_end = width.saturating_sub(1);
+    let bulk_end = 1 + (interior_end.saturating_sub(1) / 4) * 4;
+    let full_row_bytes = width.saturating_mul(2);
+    let mut x = 1usize;
+    if a.len() >= full_row_bytes && b.len() >= full_row_bytes && c.len() >= full_row_bytes {
+        while x < bulk_end {
+            let values = laplacian_four_spread_luma(
+                load_four_yuyv_luma(a, x),
+                load_four_yuyv_luma(b, x),
+                load_four_yuyv_luma(c, x),
+                load_four_yuyv_luma(b, x - 1),
+                load_four_yuyv_luma(b, x + 1),
+            );
+            dst[x..x + 4].copy_from_slice(&values.to_le_bytes());
+            x += 4;
         }
-    });
-    result
+    }
+    while x < interior_end {
+        let index = x * 2;
+        dst[x] = laplacian_response(b[index], a[index], c[index], b[index - 2], b[index + 2]);
+        x += 1;
+    }
+    if width > 1 {
+        let last = width - 1;
+        let index = last * 2;
+        dst[last] = laplacian_response(b[index], a[index], c[index], b[index - 2], b[index]);
+    }
+}
+
+pub(crate) fn roberts_clamp_strided_row<const STRIDE: usize>(
+    src: LumaRows<'_>,
+    y: usize,
+    dst: &mut [u8],
+) -> EidosResult<()> {
+    let width = src.width();
+    let down_y = (y + 1).min(src.len().saturating_sub(1));
+    let current = src.row(y)?.data();
+    let down = src.row(down_y)?.data();
+    let required = width
+        .saturating_sub(1)
+        .saturating_mul(STRIDE)
+        .saturating_add(usize::from(width > 0));
+    if current.len() < required || down.len() < required {
+        return Err(EidosError::InvalidFrameDescriptor {
+            reason: "Roberts source row is shorter than visible width",
+        });
+    }
+    let dst = dst
+        .get_mut(..width)
+        .ok_or(EidosError::InvalidFrameDescriptor {
+            reason: "Roberts destination row is shorter than visible width",
+        })?;
+    write_roberts_strided_row::<STRIDE>(current, down, width, dst);
+    Ok(())
+}
+
+fn write_roberts_strided_row<const STRIDE: usize>(
+    current: &[u8],
+    down: &[u8],
+    width: usize,
+    dst: &mut [u8],
+) {
+    let interior_end = width.saturating_sub(1);
+    for (x, out) in dst.iter_mut().enumerate().take(interior_end) {
+        let center_index = x * STRIDE;
+        let right_index = (x + 1) * STRIDE;
+        *out = roberts_samples(
+            current[center_index],
+            current[right_index],
+            down[center_index],
+            down[right_index],
+        );
+    }
+    if width > 0 {
+        let last = width - 1;
+        let index = last * STRIDE;
+        dst[last] = roberts_samples(current[index], current[index], down[index], down[index]);
+    }
+}
+
+#[inline(always)]
+fn roberts_samples(center: u8, right: u8, down: u8, diagonal: u8) -> u8 {
+    (u16::from(center.abs_diff(diagonal)) + u16::from(right.abs_diff(down))).min(255) as u8
 }
 
 pub(crate) fn gradient_components_clamp(
@@ -479,7 +811,7 @@ pub(crate) fn ensure_packed_luma_ring_row(
     width: usize,
     y: usize,
     luma_ring: &mut [u8],
-    tags: &mut [usize; 3],
+    tags: &mut [usize],
 ) -> EidosResult<usize> {
     let slot = y % tags.len();
     if tags[slot] == y {
@@ -512,13 +844,14 @@ pub(crate) fn laplacian_luma_slices(
     center: usize,
     right: usize,
 ) -> u8 {
-    (4 * i16::from(b[center])
-        - i16::from(a[center])
-        - i16::from(c[center])
-        - i16::from(b[left])
-        - i16::from(b[right]))
-    .unsigned_abs()
-    .min(255) as u8
+    laplacian_response(b[center], a[center], c[center], b[left], b[right])
+}
+
+#[inline(always)]
+fn laplacian_response(center: u8, up: u8, down: u8, left: u8, right: u8) -> u8 {
+    (4 * i16::from(center) - i16::from(up) - i16::from(down) - i16::from(left) - i16::from(right))
+        .unsigned_abs()
+        .min(255) as u8
 }
 
 pub(crate) fn rows_have_strided_width(rows: [&[u8]; 3], width: usize, stride: usize) -> bool {
@@ -695,14 +1028,13 @@ pub(crate) fn laplacian_strided(
     right: usize,
     stride: usize,
 ) -> u8 {
-    let center_value = sample_strided(b, center, stride);
-    let up = sample_strided(a, center, stride);
-    let down = sample_strided(c, center, stride);
-    let left = sample_strided(b, left, stride);
-    let right = sample_strided(b, right, stride);
-    (4 * center_value - up - down - left - right)
-        .unsigned_abs()
-        .min(255) as u8
+    laplacian_response(
+        b[center * stride],
+        a[center * stride],
+        c[center * stride],
+        b[left * stride],
+        b[right * stride],
+    )
 }
 
 pub(crate) fn gradient_magnitude(gx: i16, gy: i16, divisor: u16) -> u8 {
@@ -774,4 +1106,44 @@ pub(crate) fn gradient_orientation_atan2(gx: i16, gy: i16) -> u8 {
     }
     let angle = (gy as f32).atan2(gx as f32);
     ((angle + std::f32::consts::PI) * (255.0 / (std::f32::consts::PI * 2.0))).round() as u8
+}
+
+#[cfg(test)]
+mod laplacian_word_tests {
+    use super::{laplacian_four_luma, laplacian_response};
+
+    #[test]
+    fn four_lane_scalar_kernel_matches_independent_pixel_oracle() {
+        let mut state = 0xD1A5_0A4C_7E11_91A3u64;
+        for _ in 0..65_536 {
+            let mut next = || {
+                state ^= state << 13;
+                state ^= state >> 7;
+                state ^= state << 17;
+                state as u32
+            };
+            let up = next();
+            let center = next();
+            let down = next();
+            let left = next();
+            let right = next();
+            let actual = laplacian_four_luma(up, center, down, left, right).to_le_bytes();
+
+            for (lane, out) in actual.into_iter().enumerate() {
+                let shift = lane * 8;
+                let sample = |values: u32| (values >> shift) as u8;
+                assert_eq!(
+                    out,
+                    laplacian_response(
+                        sample(center),
+                        sample(up),
+                        sample(down),
+                        sample(left),
+                        sample(right),
+                    ),
+                    "lane {lane}, up={up:#010x}, center={center:#010x}, down={down:#010x}, left={left:#010x}, right={right:#010x}"
+                );
+            }
+        }
+    }
 }

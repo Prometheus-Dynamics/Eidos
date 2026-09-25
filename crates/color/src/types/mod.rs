@@ -79,6 +79,7 @@ impl Default for ColorAdjustConfig {
 
 pub struct ColorAdjust {
     pub(crate) config: ColorAdjustConfig,
+    pub(crate) metrics: CvMetricsState,
 }
 
 pub struct ColorToLumaArgs<'a> {
@@ -228,17 +229,21 @@ pub enum BayerDemosaicAlgorithm {
     GreenSmoothedBilinear3x3,
 }
 
-#[derive(Default)]
-pub struct ChannelSwap;
+pub struct ChannelSwap {
+    pub(crate) metrics: CvMetricsState,
+}
 
-#[derive(Default)]
-pub struct InPlaceChannelSwap;
+pub struct InPlaceChannelSwap {
+    pub(crate) metrics: CvMetricsState,
+}
 
-#[derive(Default)]
-pub struct AlphaPremultiply;
+pub struct AlphaPremultiply {
+    pub(crate) metrics: CvMetricsState,
+}
 
-#[derive(Default)]
-pub struct AlphaUnpremultiply;
+pub struct AlphaUnpremultiply {
+    pub(crate) metrics: CvMetricsState,
+}
 
 #[derive(Default)]
 pub struct RgbToHsvFrame;
@@ -281,6 +286,7 @@ pub struct ColorHistogramView<'a> {
 
 pub struct ColorHistogram {
     pub(crate) channels: [[u32; 256]; 4],
+    pub(crate) metrics: CvMetricsState,
 }
 
 pub struct JointHistogramArgs<'a> {
@@ -301,8 +307,9 @@ pub struct JointHistogramView<'a> {
     pub bins: &'a [u32],
 }
 
-#[derive(Default)]
-pub struct JointHistogram;
+pub struct JointHistogram {
+    pub(crate) metrics: CvMetricsState,
+}
 
 pub struct ColorStatsArgs<'a> {
     pub src: &'a FrameLease,
@@ -334,8 +341,9 @@ pub struct ColorStatsResult {
     pub max: [u8; 4],
 }
 
-#[derive(Default)]
-pub struct ColorStats;
+pub struct ColorStats {
+    pub(crate) metrics: CvMetricsState,
+}
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct ColorPercentiles {
@@ -346,12 +354,22 @@ pub struct ColorPercentiles {
 
 pub struct ColorPercentileStats {
     pub(crate) histograms: [[u32; 256]; 4],
+    pub(crate) metrics: CvMetricsState,
 }
 
 impl Default for ColorHistogram {
     fn default() -> Self {
         Self {
             channels: [[0; 256]; 4],
+            metrics: CvMetricsState::new(eidos_core::CvOperationId::ColorHistogram),
+        }
+    }
+}
+
+impl Default for JointHistogram {
+    fn default() -> Self {
+        Self {
+            metrics: CvMetricsState::new(eidos_core::CvOperationId::ColorJointHistogram),
         }
     }
 }
@@ -360,6 +378,15 @@ impl Default for ColorPercentileStats {
     fn default() -> Self {
         Self {
             histograms: [[0; 256]; 4],
+            metrics: CvMetricsState::new(eidos_core::CvOperationId::ColorPercentileStats),
+        }
+    }
+}
+
+impl Default for ColorStats {
+    fn default() -> Self {
+        Self {
+            metrics: CvMetricsState::new(eidos_core::CvOperationId::ColorStats),
         }
     }
 }

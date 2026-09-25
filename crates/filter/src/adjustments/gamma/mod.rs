@@ -5,6 +5,7 @@ impl GammaCorrection {
         let mut op = Self {
             config,
             table: [0; 256],
+            metrics: CvMetricsState::new(CvOperationId::FilterGammaCorrection),
         };
         op.rebuild_table();
         op
@@ -21,8 +22,17 @@ impl GammaCorrection {
         }
     }
 
+    pub fn scratch_capacity_bytes(&self) -> usize {
+        0
+    }
+
+    pub fn retained_capacity_bytes(&self) -> usize {
+        std::mem::size_of_val(&self.table)
+    }
+
     pub fn apply(&mut self, args: LumaInPlaceArgs<'_>) -> EidosResult<()> {
-        apply_luma_lut_in_place(args.frame, &self.table)
+        let retained_bytes = self.retained_capacity_bytes();
+        run_luma_lut_operation(&mut self.metrics, args.frame, &self.table, retained_bytes)
     }
 
     fn rebuild_table(&mut self) {
@@ -33,3 +43,12 @@ impl GammaCorrection {
         }
     }
 }
+
+const GAMMA_CORRECTION_PATHS: [CvPathDeclaration; 2] =
+    in_place_luma_paths(CvOperationId::FilterGammaCorrection, 1, false);
+
+impl_luma_adjustment_instrumented_op!(
+    GammaCorrection,
+    CvOperationId::FilterGammaCorrection,
+    &GAMMA_CORRECTION_PATHS
+);

@@ -1,5 +1,5 @@
 use super::*;
-use crate::ops::baseline::{luma_roi, luma_rows_with_coefficients, validate_roi};
+use crate::ops::baseline::{luma_frame_with_coefficients, luma_roi, validate_roi};
 impl ColorToLuma {
     pub fn new() -> Self {
         Self {
@@ -71,13 +71,32 @@ impl ColorToLuma {
         self.metrics
             .record_coefficient_policy(luma_coefficient_id(coefficients));
         let width = args.src.plane_shape(0)?.width;
-        let src_rows = args.src.visible_rows(0)?;
-        let mut dst_rows = args.dst.as_frame_mut().visible_rows_mut(0)?;
-        let result = if coefficients == LumaCoefficients::Rec601 {
-            luma_rows(channels, width, src_rows, &mut dst_rows)
+        let selected_backend = color_to_luma_backend(descriptor.fourcc, coefficients, width);
+        self.metrics.select_backend(selected_backend);
+        let work_hint = if selected_backend == CvBackendKind::Neon {
+            eidos_frame::row_execution::RowExecutionWorkHint::LightNative
         } else {
-            luma_rows_with_coefficients(channels, width, src_rows, &mut dst_rows, coefficients)
+            eidos_frame::row_execution::RowExecutionWorkHint::ComputeHeavy
         };
+        let src_rows = args.src.visible_rows(0)?;
+        let result = luma_frame_with_coefficients(
+            channels,
+            width,
+            src_rows,
+            args.dst.as_frame_mut(),
+            coefficients,
+            work_hint,
+        );
+        if let Ok(execution) = &result {
+            self.metrics.select_parallelism(
+                if execution.used_rayon() {
+                    eidos_core::CvParallelismKind::Rayon
+                } else {
+                    eidos_core::CvParallelismKind::Serial
+                },
+                execution.worker_threads(),
+            );
+        }
         if result.is_ok() {
             let pixels = u64::from(descriptor.width) * u64::from(descriptor.height);
             self.metrics.record_pixels(pixels, pixels);
@@ -87,7 +106,7 @@ impl ColorToLuma {
             );
         }
         self.metrics.finish(timer);
-        result
+        result.map(|_| ())
     }
 
     pub fn apply_roi(&mut self, args: ColorToLumaRoiArgs<'_>) -> EidosResult<()> {
@@ -144,8 +163,15 @@ impl ColorToLuma {
             .record_conversion(descriptor.fourcc, args.dst.as_frame().descriptor().fourcc);
         self.metrics
             .record_coefficient_policy(luma_coefficient_id(coefficients));
+        // The ROI implementation deliberately performs sparse scalar writes
+        // into the existing destination rather than touching pixels outside
+        // the requested rectangle.
+        self.metrics
+            .select_backend(CvBackendKind::ScalarSpecialized);
         let result = luma_roi(channels, args.src, args.dst, args.roi, coefficients);
         if result.is_ok() {
+            self.metrics
+                .select_parallelism(eidos_core::CvParallelismKind::Serial, 1);
             let pixels = u64::from(args.roi.width) * u64::from(args.roi.height);
             self.metrics.record_pixels(pixels, pixels);
             self.metrics.record_io_bytes(
@@ -156,6 +182,39 @@ impl ColorToLuma {
         self.metrics.finish(timer);
         result
     }
+}
+
+fn color_to_luma_backend(
+    input_format: FourCc,
+    coefficients: LumaCoefficients,
+    width: usize,
+) -> CvBackendKind {
+    if coefficients != LumaCoefficients::Rec601 || width < 8 {
+        return CvBackendKind::ScalarSpecialized;
+    }
+    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    if width >= 16 && eidos_core::detected_neon_features().supports(eidos_core::NeonFeature::Neon) {
+        return CvBackendKind::Neon;
+    }
+    #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
+    {
+        let features = eidos_core::detected_x86_features();
+        if width >= 16
+            && matches!(input_format, FourCc::RGBA | FourCc::BGRA)
+            && features.supports(eidos_core::X86Feature::Avx2)
+        {
+            return CvBackendKind::X86Avx2;
+        }
+        if width >= 16 && features.supports(eidos_core::X86Feature::Ssse3) {
+            return CvBackendKind::X86Ssse3;
+        }
+    }
+    #[cfg(feature = "simd")]
+    if eidos_frame::row_kernels::simd::packed_luma_is_preferred() {
+        return CvBackendKind::PortableSimd;
+    }
+    let _ = input_format;
+    CvBackendKind::ScalarSpecialized
 }
 
 impl Default for ColorToLuma {

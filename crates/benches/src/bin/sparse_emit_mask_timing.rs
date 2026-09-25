@@ -394,10 +394,10 @@ fn flush_pending_run(
     pending_start: &mut Option<usize>,
     end: usize,
 ) {
-    if let Some(start) = pending_start.take() {
-        if start < end {
-            push_run(runs, stats, y, start, end);
-        }
+    if let Some(start) = pending_start.take()
+        && start < end
+    {
+        push_run(runs, stats, y, start, end);
     }
 }
 
@@ -619,10 +619,10 @@ fn load_cases(args: &Args) -> Result<Vec<Case>, Box<dyn Error>> {
 
     for row in reader.records() {
         let row = row?;
-        if let Some(limit) = args.limit {
-            if cases.len() >= limit {
-                break;
-            }
+        if let Some(limit) = args.limit
+            && cases.len() >= limit
+        {
+            break;
         }
         let (width, height) = match (resolution_idx, width_idx, height_idx) {
             (Some(idx), _, _) => parse_resolution(row.get(idx).ok_or("missing resolution")?)?,

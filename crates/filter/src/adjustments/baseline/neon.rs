@@ -3,9 +3,9 @@
 
 use super::GaussianBlendLinearMode;
 use std::arch::aarch64::{
-    int16x8_t, vaddq_s16, vaddq_u16, vdupq_n_s16, vdupq_n_u16, vld1_u8, vld1q_u16, vmaxq_s16,
-    vminq_s16, vmovl_u8, vqmovn_u16, vreinterpretq_s16_u16, vreinterpretq_u16_s16, vshlq_n_s16,
-    vshlq_n_u16, vshrq_n_s16, vshrq_n_u16, vst1_u8, vsubq_s16,
+    int16x8_t, vaddq_s16, vaddq_u16, vandq_s16, vdupq_n_s16, vdupq_n_u16, vld1_u8, vld1q_u16,
+    vmaxq_s16, vminq_s16, vmovl_u8, vqmovn_u16, vreinterpretq_s16_u16, vreinterpretq_u16_s16,
+    vshlq_n_s16, vshlq_n_u16, vshrq_n_s16, vshrq_n_u16, vst1_u8, vsubq_s16,
 };
 
 pub(crate) fn blend_gaussian_3x3_linear_row(
@@ -44,19 +44,22 @@ unsafe fn blend_gaussian_3x3_linear_row_neon(
         let value = match mode {
             GaussianBlendLinearMode::UnsharpAmount050 => {
                 let three_original = vaddq_s16(vshlq_n_s16::<1>(original), original);
-                round_shift_positive_1(vmaxq_s16(vsubq_s16(three_original, blur), zero))
+                round_shift_ties_even_positive_1(vmaxq_s16(vsubq_s16(three_original, blur), zero))
             }
             GaussianBlendLinearMode::UnsharpAmount075 => {
                 let seven_original = vsubq_s16(vshlq_n_s16::<3>(original), original);
                 let three_blur = vaddq_s16(vshlq_n_s16::<1>(blur), blur);
-                round_shift_positive_2(vmaxq_s16(vsubq_s16(seven_original, three_blur), zero))
+                round_shift_ties_even_positive_2(vmaxq_s16(
+                    vsubq_s16(seven_original, three_blur),
+                    zero,
+                ))
             }
             GaussianBlendLinearMode::UnsharpAmount100 | GaussianBlendLinearMode::HighBoost20 => {
                 vmaxq_s16(vsubq_s16(vshlq_n_s16::<1>(original), blur), zero)
             }
             GaussianBlendLinearMode::HighBoost15 => {
                 let three_original = vaddq_s16(vshlq_n_s16::<1>(original), original);
-                round_shift_positive_1(vmaxq_s16(vsubq_s16(three_original, blur), zero))
+                round_shift_ties_even_positive_1(vmaxq_s16(vsubq_s16(three_original, blur), zero))
             }
         };
         let value = vminq_s16(value, max);
@@ -67,20 +70,23 @@ unsafe fn blend_gaussian_3x3_linear_row_neon(
         x += 8;
     }
     while x < len {
-        let blurred = ((row0[x] + 2 * row1[x] + row2[x] + 8) >> 4) as u16;
+        let blurred = (row0[x] + 2 * row1[x] + row2[x] + 8) >> 4;
         row[x] = super::blend_gaussian_linear_value(u16::from(row[x]), blurred, mode);
         x += 1;
     }
 }
 
 #[inline(always)]
-unsafe fn round_shift_positive_1(value: int16x8_t) -> int16x8_t {
-    vshrq_n_s16::<1>(vaddq_s16(value, vdupq_n_s16(1)))
+unsafe fn round_shift_ties_even_positive_1(value: int16x8_t) -> int16x8_t {
+    let tie = vandq_s16(vshrq_n_s16::<1>(value), vdupq_n_s16(1));
+    vshrq_n_s16::<1>(vaddq_s16(value, tie))
 }
 
 #[inline(always)]
-unsafe fn round_shift_positive_2(value: int16x8_t) -> int16x8_t {
-    vshrq_n_s16::<2>(vaddq_s16(value, vdupq_n_s16(2)))
+unsafe fn round_shift_ties_even_positive_2(value: int16x8_t) -> int16x8_t {
+    let one = vdupq_n_s16(1);
+    let tie = vandq_s16(vshrq_n_s16::<2>(value), one);
+    vshrq_n_s16::<2>(vaddq_s16(vaddq_s16(value, one), tie))
 }
 
 #[cfg(test)]

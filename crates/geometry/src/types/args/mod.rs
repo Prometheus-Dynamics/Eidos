@@ -154,22 +154,39 @@ pub struct NearestResizer {
 
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct ResizeLinearIndex {
-    pub(crate) first: usize,
-    pub(crate) second: usize,
+    pub(crate) first: u32,
     pub(crate) weight: u32,
 }
 
-#[derive(Default)]
-pub struct FrameRotator;
+impl ResizeLinearIndex {
+    #[inline(always)]
+    pub(crate) fn first_index(self) -> usize {
+        self.first as usize
+    }
 
-#[derive(Default)]
-pub struct FrameFlipper;
+    #[inline(always)]
+    pub(crate) fn second_index(self) -> usize {
+        let first = self.first_index();
+        if self.weight == 0 { first } else { first + 1 }
+    }
+}
 
-#[derive(Default)]
-pub struct FrameCropper;
+pub struct FrameRotator {
+    pub(crate) metrics: CvMetricsState,
+}
 
-#[derive(Default)]
-pub struct Remapper;
+pub struct FrameFlipper {
+    pub(crate) metrics: CvMetricsState,
+}
 
-#[derive(Default)]
-pub struct FrameWarper;
+pub struct FrameCropper {
+    pub(crate) metrics: CvMetricsState,
+}
+
+pub struct Remapper {
+    pub(crate) metrics: CvMetricsState,
+}
+
+pub struct FrameWarper {
+    pub(crate) metrics: CvMetricsState,
+}

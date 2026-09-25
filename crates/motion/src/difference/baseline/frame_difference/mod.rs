@@ -4,66 +4,146 @@ pub(crate) fn difference_rows(
     config: FrameDifferenceConfig,
     prev: LumaRows<'_>,
     current: LumaRows<'_>,
-    dst: &mut eidos_core::VisibleRowsMut<'_>,
-) -> EidosResult<()> {
+    dst: &mut eidos_core::FrameLease,
+) -> EidosResult<MotionRowExecutionReport> {
     let width = prev.width();
     let height = prev.len();
-    let cleanup_len = config.cleanup.map(|_| width.saturating_mul(height));
-    let mut cleanup = cleanup_len.map(|len| vec![0u8; len]);
-    let mut result = Ok(());
-    dst.for_each_row_mut(|y, mut dst_row| {
-        if result.is_err() {
-            return;
-        }
-        let prev_row = match prev.row(y) {
-            Ok(row) => row,
-            Err(err) => {
-                result = Err(err);
-                return;
-            }
-        };
-        let current_row = match current.row(y) {
-            Ok(row) => row,
-            Err(err) => {
-                result = Err(err);
-                return;
-            }
-        };
-        if difference_fast_row(config, prev_row, current_row, &mut dst_row).is_some() {
-            if let Some(cleanup) = cleanup.as_mut() {
-                cleanup[y * width..(y + 1) * width].copy_from_slice(&dst_row.data()[..width]);
-            }
-            return;
-        }
-        for (x, dst) in dst_row.data().iter_mut().enumerate().take(prev.width()) {
-            let value = match difference_pixel(config, prev_row, current_row, x) {
-                Ok(value) => value,
-                Err(err) => {
-                    result = Err(err);
-                    return;
-                }
-            };
-            *dst = value;
-            if let Some(cleanup) = cleanup.as_mut() {
-                cleanup[y * width + x] = value;
-            }
-        }
-    });
-    result?;
-    if let (Some(config), Some(cleanup)) = (config.cleanup, cleanup) {
-        cleanup_motion_rows(config, width, height, &cleanup, dst)?;
+    let dst_shape = dst.plane_shape(0)?;
+    if prev.len() != current.len()
+        || prev.width() != current.width()
+        || prev.len() != dst_shape.height
+        || prev.width() != dst_shape.row_bytes
+    {
+        return Err(EidosError::IncompatibleFrames {
+            reason: "motion difference source luma and destination mask shapes differ",
+        });
     }
-    Ok(())
+    let visible_len = width
+        .checked_mul(height)
+        .ok_or(EidosError::InvalidFrameDescriptor {
+            reason: "motion difference visible byte count overflowed",
+        })?;
+    let execution = if !eidos_frame::row_execution::auto_prefers_rayon(height, visible_len)
+        && difference_contiguous(config, prev, current, dst, visible_len)?
+    {
+        MotionRowExecutionReport::serial()
+    } else {
+        let rows = eidos_frame::row_execution::for_each_visible_row_mut(dst, 0, |y, dst_row| {
+            let prev_row = prev.row(y)?;
+            let current_row = current.row(y)?;
+            if difference_fast_row(config, prev_row, current_row, dst_row).is_some() {
+                return Ok(());
+            }
+            for (x, dst) in dst_row.iter_mut().enumerate().take(prev.width()) {
+                *dst = difference_pixel(config, prev_row, current_row, x)?;
+            }
+            Ok(())
+        })?;
+        MotionRowExecutionReport::from_rows(rows)
+    };
+    if let Some(cleanup_config) = config.cleanup {
+        let rows = dst.visible_rows(0)?;
+        let mut cleanup = Vec::with_capacity(width.saturating_mul(height));
+        for y in 0..height {
+            let row = rows.row(y).ok_or(EidosError::InvalidFrameDescriptor {
+                reason: "motion cleanup source row is outside frame data",
+            })?;
+            cleanup.extend_from_slice(&row.data()[..width]);
+        }
+        return cleanup_motion_rows(cleanup_config, width, height, &cleanup, dst)
+            .map(MotionRowExecutionReport::from_rows);
+    }
+    Ok(execution)
+}
+
+#[inline(never)]
+fn difference_contiguous(
+    config: FrameDifferenceConfig,
+    prev: LumaRows<'_>,
+    current: LumaRows<'_>,
+    dst: &mut eidos_core::FrameLease,
+    pixels: usize,
+) -> EidosResult<bool> {
+    let (Some(prev_data), Some(current_data)) = (
+        prev.contiguous_source_data(),
+        current.contiguous_source_data(),
+    ) else {
+        return Ok(false);
+    };
+    let Some(dst_data) = dst.try_as_contiguous_visible_plane_mut(0)? else {
+        return Ok(false);
+    };
+    let dst_data = dst_data
+        .get_mut(..pixels)
+        .ok_or(EidosError::InvalidFrameDescriptor {
+            reason: "motion difference contiguous destination is shorter than its visible span",
+        })?;
+
+    match (prev.kind(), current.kind()) {
+        (
+            LumaSourceKind::Native | LumaSourceKind::Nv12,
+            LumaSourceKind::Native | LumaSourceKind::Nv12,
+        ) => {
+            let prev_data = prev_data
+                .get(..pixels)
+                .ok_or(EidosError::InvalidFrameDescriptor {
+                    reason: "motion difference contiguous previous luma is too short",
+                })?;
+            let current_data =
+                current_data
+                    .get(..pixels)
+                    .ok_or(EidosError::InvalidFrameDescriptor {
+                        reason: "motion difference contiguous current luma is too short",
+                    })?;
+            difference_native_slices(config, prev_data, current_data, dst_data);
+        }
+        (LumaSourceKind::Yuyv, LumaSourceKind::Yuyv) => {
+            let source_len = pixels
+                .checked_mul(2)
+                .ok_or(EidosError::InvalidFrameDescriptor {
+                    reason: "motion difference contiguous YUYV byte count overflowed",
+                })?;
+            let prev_data =
+                prev_data
+                    .get(..source_len)
+                    .ok_or(EidosError::InvalidFrameDescriptor {
+                        reason: "motion difference contiguous previous YUYV data is too short",
+                    })?;
+            let current_data =
+                current_data
+                    .get(..source_len)
+                    .ok_or(EidosError::InvalidFrameDescriptor {
+                        reason: "motion difference contiguous current YUYV data is too short",
+                    })?;
+            difference_yuyv_slices(config, prev_data, current_data, dst_data);
+        }
+        (
+            LumaSourceKind::PackedColor(prev_channels),
+            LumaSourceKind::PackedColor(current_channels),
+        ) => {
+            difference_packed_slices(
+                config,
+                pixels,
+                prev_data,
+                prev_channels,
+                current_data,
+                current_channels,
+                dst_data,
+            );
+        }
+        _ => return Ok(false),
+    }
+    Ok(true)
 }
 
 pub(crate) fn difference_fast_row(
     config: FrameDifferenceConfig,
     prev_row: LumaRow<'_>,
     current_row: LumaRow<'_>,
-    dst_row: &mut eidos_core::VisibleRowMut<'_>,
+    dst_row: &mut [u8],
 ) -> Option<()> {
     let width = prev_row.width();
-    let dst = dst_row.data().get_mut(..width)?;
+    let dst = dst_row.get_mut(..width)?;
     if matches!(
         (prev_row.kind(), current_row.kind()),
         (
@@ -134,9 +214,4 @@ pub(crate) fn difference_packed_slices(
         current,
         dst,
     );
-}
-
-#[inline(always)]
-pub(crate) fn mask_if_gt(value: u8, threshold: u8) -> u8 {
-    0u8.wrapping_sub((value > threshold) as u8)
 }

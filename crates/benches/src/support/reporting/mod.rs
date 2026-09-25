@@ -1,13 +1,21 @@
 use super::*;
-#[cfg(all(feature = "neon", target_arch = "aarch64"))]
+use eidos_core::CvEventKind;
+#[cfg(all(test, feature = "neon", target_arch = "aarch64"))]
 use eidos_core::NeonFeature;
-use eidos_core::{CvBackendKind, CvEventKind, X86Feature};
+#[cfg(test)]
+use eidos_core::{CvBackendKind, X86Feature};
 use std::io::Write;
 
 mod markdown;
 pub use markdown::{
     support_benchmarks_markdown, support_metrics_coverage_markdown, support_metrics_crate_markdown,
     support_metrics_crate_markdowns, support_metrics_index_markdown,
+};
+mod capabilities;
+pub use capabilities::{
+    compiled_support_capabilities, observed_support_capabilities, support_backend_is_available,
+    support_backend_is_compiled, support_capabilities_csv, support_capabilities_markdown,
+    support_executor_is_compiled, support_route_observations_csv,
 };
 
 const DEFAULT_COLD_EVICTION_BYTES: usize = 64 * 1024 * 1024;
@@ -270,6 +278,7 @@ pub(crate) fn metrics_label_storage(
         .unwrap_or((None, None))
 }
 
+#[cfg(test)]
 pub(crate) fn backend_label(report: &SupportBenchmarkReport) -> &'static str {
     if let Some(label) = metrics_backend_label(report) {
         return label;
@@ -371,7 +380,7 @@ pub(crate) fn backend_label(report: &SupportBenchmarkReport) -> &'static str {
             detected_x86_edge_packed_backend()
         }
         ("filter", "non_max_suppression") => detected_x86_backend(X86Feature::Ssse3),
-        ("filter", "blur_median") => detected_x86_backend(X86Feature::Sse2),
+        ("filter", "blur_median" | "filter_local") => detected_x86_backend(X86Feature::Sse2),
         (
             "contour",
             "suzuki_abe_external_border_following" | "suzuki_abe_ccomp_border_following",
@@ -447,6 +456,7 @@ pub(crate) fn backend_label(report: &SupportBenchmarkReport) -> &'static str {
     }
 }
 
+#[cfg(test)]
 fn metrics_backend_label(report: &SupportBenchmarkReport) -> Option<&'static str> {
     let backend = report.report.operation_metrics.as_ref()?.selected_backend;
     match backend {
@@ -458,9 +468,11 @@ fn metrics_backend_label(report: &SupportBenchmarkReport) -> Option<&'static str
         CvBackendKind::X86Sse41 => Some("x86-sse4.1"),
         CvBackendKind::X86Avx2 => Some("x86-avx2"),
         CvBackendKind::Neon => Some("neon"),
+        CvBackendKind::PortableSimd => Some("portable-simd"),
     }
 }
 
+#[cfg(test)]
 fn detected_x86_backend(backend: X86Feature) -> &'static str {
     #[cfg(all(feature = "neon", target_arch = "aarch64"))]
     {
@@ -468,10 +480,22 @@ fn detected_x86_backend(backend: X86Feature) -> &'static str {
         return eidos_core::detected_neon_features().backend_label(NeonFeature::Neon);
     }
 
-    #[cfg(not(all(feature = "neon", target_arch = "aarch64")))]
-    eidos_core::detected_x86_features().backend_label(backend)
+    #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
+    {
+        eidos_core::detected_x86_features().backend_label(backend)
+    }
+
+    #[cfg(not(any(
+        all(feature = "neon", target_arch = "aarch64"),
+        all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))
+    )))]
+    {
+        let _ = backend;
+        "scalar"
+    }
 }
 
+#[cfg(test)]
 fn detected_x86_backend_with_fallback(primary: X86Feature, fallback: X86Feature) -> &'static str {
     #[cfg(all(feature = "neon", target_arch = "aarch64"))]
     {
@@ -479,10 +503,22 @@ fn detected_x86_backend_with_fallback(primary: X86Feature, fallback: X86Feature)
         return eidos_core::detected_neon_features().backend_label(NeonFeature::Neon);
     }
 
-    #[cfg(not(all(feature = "neon", target_arch = "aarch64")))]
-    eidos_core::detected_x86_features().backend_label_with_fallback(primary, fallback)
+    #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
+    {
+        eidos_core::detected_x86_features().backend_label_with_fallback(primary, fallback)
+    }
+
+    #[cfg(not(any(
+        all(feature = "neon", target_arch = "aarch64"),
+        all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))
+    )))]
+    {
+        let _ = (primary, fallback);
+        "scalar"
+    }
 }
 
+#[cfg(test)]
 fn detected_x86_scan_backend() -> &'static str {
     #[cfg(all(feature = "neon", target_arch = "aarch64"))]
     {
@@ -498,6 +534,7 @@ fn detected_x86_scan_backend() -> &'static str {
     }
 }
 
+#[cfg(test)]
 fn detected_x86_edge_packed_backend() -> &'static str {
     #[cfg(all(feature = "neon", target_arch = "aarch64"))]
     {
@@ -517,6 +554,7 @@ fn detected_x86_edge_packed_backend() -> &'static str {
     }
 }
 
+#[cfg(test)]
 fn detected_upstream_mask_backend() -> &'static str {
     #[cfg(all(feature = "neon", target_arch = "aarch64"))]
     {
@@ -528,6 +566,7 @@ fn detected_upstream_mask_backend() -> &'static str {
     "upstream-mask"
 }
 
+#[cfg(test)]
 fn detected_upstream_mask_contour_backend() -> &'static str {
     #[cfg(all(feature = "neon", target_arch = "aarch64"))]
     {
@@ -539,10 +578,12 @@ fn detected_upstream_mask_contour_backend() -> &'static str {
     "upstream-mask+contour"
 }
 
+#[cfg(test)]
 fn is_luma_native(fourcc: FourCc) -> bool {
     matches!(fourcc, FourCc::R8 | FourCc::GREY | FourCc::NV12)
 }
 
+#[cfg(test)]
 fn is_rgb_packed(fourcc: FourCc) -> bool {
     matches!(
         fourcc,
@@ -550,10 +591,12 @@ fn is_rgb_packed(fourcc: FourCc) -> bool {
     )
 }
 
+#[cfg(test)]
 fn is_four_channel_packed(fourcc: FourCc) -> bool {
     matches!(fourcc, FourCc::RGBA | FourCc::BGRA)
 }
 
+#[cfg(test)]
 fn is_three_channel_packed(fourcc: FourCc) -> bool {
     matches!(
         fourcc,

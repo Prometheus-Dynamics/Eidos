@@ -7,8 +7,10 @@ use eidos_core::{
     CvOperationMetrics, CvPathDeclaration, CvPathKind, CvPathPolicy, EidosError, FourCc,
     FrameAllocation, FrameLease, FrameMutability, FrameResidency, MediaFormat, Resolution,
 };
-use eidos_frame::{LumaPolicy, LumaSourceKind, luma_source, packed_luma};
+use eidos_frame::{LumaPolicy, LumaSourceKind, luma_source};
 use eidos_sampling::sample_luma;
+
+mod fusion;
 
 const IMAGE_PYRAMID_PATHS: &[CvPathDeclaration] = &[
     CvPathDeclaration::new(
@@ -33,6 +35,62 @@ const IMAGE_PYRAMID_PATHS: &[CvPathDeclaration] = &[
         FourCc::NV12,
         FourCc::R8,
         1,
+        1,
+    ),
+    CvPathDeclaration::new(
+        CvOperationId::FilterImagePyramid,
+        CvPathKind::DerivedLuma,
+        FourCc::YUYV,
+        FourCc::R8,
+        2,
+        1,
+    ),
+    CvPathDeclaration::new(
+        CvOperationId::FilterImagePyramid,
+        CvPathKind::DerivedLuma,
+        FourCc::RG24,
+        FourCc::R8,
+        3,
+        1,
+    ),
+    CvPathDeclaration::new(
+        CvOperationId::FilterImagePyramid,
+        CvPathKind::DerivedLuma,
+        FourCc::RGB3,
+        FourCc::R8,
+        3,
+        1,
+    ),
+    CvPathDeclaration::new(
+        CvOperationId::FilterImagePyramid,
+        CvPathKind::DerivedLuma,
+        FourCc::BGR3,
+        FourCc::R8,
+        3,
+        1,
+    ),
+    CvPathDeclaration::new(
+        CvOperationId::FilterImagePyramid,
+        CvPathKind::DerivedLuma,
+        FourCc::BG24,
+        FourCc::R8,
+        3,
+        1,
+    ),
+    CvPathDeclaration::new(
+        CvOperationId::FilterImagePyramid,
+        CvPathKind::DerivedLuma,
+        FourCc::RGBA,
+        FourCc::R8,
+        4,
+        1,
+    ),
+    CvPathDeclaration::new(
+        CvOperationId::FilterImagePyramid,
+        CvPathKind::DerivedLuma,
+        FourCc::BGRA,
+        FourCc::R8,
+        4,
         1,
     ),
 ];
@@ -116,9 +174,39 @@ impl ImagePyramid {
             src_rows.len() as u32,
             args.src.meta().timestamp,
         )?;
-        copy_luma_to_frame(src_rows, &mut output.levels[0])?;
+        let mut first_unbuilt_level = 1;
+        if self.config.levels > 1 && src_rows.width() >= 2 && src_rows.len() >= 2 {
+            let width = src_rows.width() / 2;
+            let height = src_rows.len() / 2;
+            ensure_luma_level(
+                output,
+                1,
+                width as u32,
+                height as u32,
+                args.src.meta().timestamp,
+            )?;
+            let fused = {
+                let (level_zero, level_one_and_after) = output.levels.split_at_mut(1);
+                fusion::try_build_first_two_levels(
+                    &src_rows,
+                    &mut level_zero[0],
+                    &mut level_one_and_after[0],
+                )?
+            };
+            if fused {
+                first_unbuilt_level = 2;
+                if width == 1 && height == 1 {
+                    output.levels.truncate(2);
+                    return Ok(());
+                }
+            } else {
+                copy_luma_to_frame(src_rows, &mut output.levels[0])?;
+            }
+        } else {
+            copy_luma_to_frame(src_rows, &mut output.levels[0])?;
+        }
 
-        for level in 1..self.config.levels {
+        for level in first_unbuilt_level..self.config.levels {
             let prev_rows = output.levels[level - 1].as_frame().visible_rows(0)?;
             let width = (prev_rows.row_bytes() / 2).max(1);
             let height = (prev_rows.len() / 2).max(1);
@@ -358,20 +446,11 @@ fn copy_luma_to_frame(src: eidos_frame::LumaRows<'_>, dst: &mut LumaFrame) -> Ei
                     });
                     return;
                 }
-                for (out, pixel) in dst.iter_mut().zip(src_row.data().chunks_exact(2)) {
-                    *out = pixel[0];
-                }
+                copy_yuyv_luma_row(src_row.data(), dst);
             }
-            LumaSourceKind::PackedColor(channels) => {
-                let bpp = channels.bytes_per_pixel();
-                if src_row.data().len() < width.saturating_mul(bpp) {
-                    result = Err(EidosError::InvalidFrameDescriptor {
-                        reason: "packed color row is shorter than pyramid level width",
-                    });
-                    return;
-                }
-                for (out, pixel) in dst.iter_mut().zip(src_row.data().chunks_exact(bpp)) {
-                    *out = packed_luma(pixel, channels);
+            LumaSourceKind::PackedColor(_) => {
+                if let Err(err) = src_row.copy_luma_to(dst) {
+                    result = Err(err);
                 }
             }
         }
@@ -461,15 +540,101 @@ fn downsample_luma_level_clamp_native(
             return;
         }
         let dst = &mut row.data()[..dst_width];
-        for (x, out) in dst.iter_mut().enumerate() {
-            let sx = x * 2;
-            let sx1 = (sx + 1).min(src_width.saturating_sub(1));
-            let sum = u32::from(top_data[sx])
-                + u32::from(top_data[sx1])
-                + u32::from(bottom_data[sx])
-                + u32::from(bottom_data[sx1]);
-            *out = ((sum + 2) / 4) as u8;
-        }
+        downsample_2x2_native_row(top_data, bottom_data, src_width, dst);
     });
     result
 }
+
+/// Extracts the Y bytes from one packed YUYV row.
+///
+/// Four pixels are compacted from each eight-byte word. This stays in the
+/// feature-independent scalar backend while giving LLVM a short, branch-free
+/// inner loop on both 64-bit targets. The scalar tail preserves odd widths.
+#[inline]
+fn copy_yuyv_luma_row(src: &[u8], dst: &mut [u8]) {
+    const EVEN_BYTES: u64 = 0x00ff_00ff_00ff_00ff;
+
+    let pixels = dst.len().min(src.len() / 2);
+    let word_end = pixels / 4 * 4;
+    let mut x = 0usize;
+    while x < word_end {
+        let offset = x * 2;
+        let word = u64::from_le_bytes(
+            src[offset..offset + 8]
+                .try_into()
+                .expect("eight-byte YUYV block"),
+        );
+        let luma_lanes = word & EVEN_BYTES;
+        let packed = pack_u8_from_u16_lanes(luma_lanes);
+        dst[x..x + 4].copy_from_slice(&packed.to_le_bytes());
+        x += 4;
+    }
+    while x < pixels {
+        dst[x] = src[x * 2];
+        x += 1;
+    }
+}
+
+/// Computes one exact 2x2 area-reduction row for contiguous luma.
+///
+/// The common loop widens four adjacent two-pixel pairs into independent
+/// 16-bit lanes, so lane sums cannot carry into one another. Each output is
+/// therefore exactly `(a + b + c + d + 2) / 4`, matching the scalar tail and
+/// preserving the pyramid's existing tie rule.
+#[inline]
+fn downsample_2x2_native_row(top: &[u8], bottom: &[u8], src_width: usize, dst: &mut [u8]) {
+    const EVEN_BYTES: u64 = 0x00ff_00ff_00ff_00ff;
+    const ROUNDING_BIAS: u64 = 0x0002_0002_0002_0002;
+
+    debug_assert!(src_width > 0);
+    debug_assert!(top.len() >= src_width);
+    debug_assert!(bottom.len() >= src_width);
+
+    let word_end = dst.len().min(src_width / 2) / 4 * 4;
+    let mut x = 0usize;
+    while x < word_end {
+        let offset = x * 2;
+        let top_word = u64::from_le_bytes(
+            top[offset..offset + 8]
+                .try_into()
+                .expect("eight-byte top luma block"),
+        );
+        let bottom_word = u64::from_le_bytes(
+            bottom[offset..offset + 8]
+                .try_into()
+                .expect("eight-byte bottom luma block"),
+        );
+        let sums = (top_word & EVEN_BYTES)
+            + ((top_word >> 8) & EVEN_BYTES)
+            + (bottom_word & EVEN_BYTES)
+            + ((bottom_word >> 8) & EVEN_BYTES)
+            + ROUNDING_BIAS;
+        let averages = (sums >> 2) & EVEN_BYTES;
+        let packed = pack_u8_from_u16_lanes(averages);
+        dst[x..x + 4].copy_from_slice(&packed.to_le_bytes());
+        x += 4;
+    }
+
+    let last = src_width.saturating_sub(1);
+    while x < dst.len() {
+        let sx = x * 2;
+        let sx1 = (sx + 1).min(last);
+        let sum = u32::from(top[sx])
+            + u32::from(top[sx1])
+            + u32::from(bottom[sx])
+            + u32::from(bottom[sx1]);
+        dst[x] = ((sum + 2) / 4) as u8;
+        x += 1;
+    }
+}
+
+#[inline(always)]
+fn pack_u8_from_u16_lanes(lanes: u64) -> u32 {
+    ((lanes & 0x0000_0000_0000_00ff)
+        | ((lanes >> 8) & 0x0000_0000_0000_ff00)
+        | ((lanes >> 16) & 0x0000_0000_00ff_0000)
+        | ((lanes >> 24) & 0x0000_0000_ff00_0000)) as u32
+}
+
+#[cfg(test)]
+mod tests;

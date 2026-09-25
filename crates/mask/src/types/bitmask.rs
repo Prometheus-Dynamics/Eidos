@@ -1,5 +1,6 @@
 use crate::EidosResult;
 use eidos_core::{EidosError, MaskFrame};
+use eidos_frame::{pack_binary_mask_words_row, unpack_binary_mask_words_row};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct BitMaskImage {
@@ -125,7 +126,10 @@ impl BitMaskImage {
         let rows = mask.as_frame().visible_rows(0)?;
         let width = rows.row_bytes();
         let height = rows.len();
-        self.reset_dimensions(width as u32, height as u32);
+        // Every packed row is overwritten below, so preserve the allocation
+        // without first clearing the complete image. This avoids a redundant
+        // full-buffer write on the morphology hot path.
+        self.reset_dimensions_for_overwrite(width as u32, height as u32);
         for y in 0..height {
             let src = rows
                 .row(y)
@@ -134,7 +138,7 @@ impl BitMaskImage {
                 })?
                 .data();
             let dst = self.row_words_mut(y);
-            pack_mask_row_bits(&src[..width], dst);
+            pack_binary_mask_words_row(width, src, dst)?;
         }
         Ok(())
     }
@@ -146,35 +150,21 @@ impl BitMaskImage {
                 reason: "bit mask dimensions do not match destination mask",
             });
         }
+        let mut unpack_error = None;
         rows.for_each_row_mut(|y, mut row| {
+            if unpack_error.is_some() {
+                return;
+            }
             let data = &mut row.data()[..self.width as usize];
-            data.fill(0);
             let words = self.row_words(y as u32);
-            for (word_index, mut word) in words.iter().copied().enumerate() {
-                let base = word_index * 64;
-                while word != 0 {
-                    let bit = word.trailing_zeros() as usize;
-                    let x = base + bit;
-                    if x < data.len() {
-                        data[x] = 255;
-                    }
-                    word &= word - 1;
-                }
+            if let Err(error) = unpack_binary_mask_words_row(self.width as usize, words, data) {
+                unpack_error = Some(error);
             }
         });
-        Ok(())
+        unpack_error.map_or(Ok(()), Err)
     }
 
     pub fn retained_bytes(&self) -> usize {
         self.words.capacity() * std::mem::size_of::<u64>()
-    }
-}
-
-fn pack_mask_row_bits(row: &[u8], dst: &mut [u64]) {
-    dst.fill(0);
-    for (x, value) in row.iter().copied().enumerate() {
-        if value != 0 {
-            dst[x >> 6] |= 1u64 << (x & 63);
-        }
     }
 }

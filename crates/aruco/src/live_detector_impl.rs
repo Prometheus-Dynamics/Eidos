@@ -202,7 +202,7 @@ fn failed_quad_local_search_max_variants() -> usize {
 fn failed_quad_local_selected_profile_transforms() -> &'static [(i32, i32, i32)] {
     static OVERRIDE: std::sync::OnceLock<Option<Vec<(i32, i32, i32)>>> = std::sync::OnceLock::new();
     OVERRIDE
-        .get_or_init(|| parse_failed_quad_local_transform_override())
+        .get_or_init(parse_failed_quad_local_transform_override)
         .as_deref()
         .unwrap_or(FAILED_QUAD_LOCAL_SELECTED_TRANSFORMS)
 }
@@ -1501,11 +1501,11 @@ fn append_failed_quad_corner_split_variants(
                 for offset in PREDECODE_SINGLE_SIDE_OFFSETS.iter().copied() {
                     let mut offsets = [0i32; 4];
                     offsets[side] = offset;
-                    if let Some(candidate) = quad_from_side_offsets(quad, offsets, width, height) {
-                        if push_candidate(FAILED_QUAD_SPLIT_KIND_SIDE, candidate, dst) {
-                            source_done = true;
-                            break;
-                        }
+                    if let Some(candidate) = quad_from_side_offsets(quad, offsets, width, height)
+                        && push_candidate(FAILED_QUAD_SPLIT_KIND_SIDE, candidate, dst)
+                    {
+                        source_done = true;
+                        break;
                     }
                 }
                 if source_done {
@@ -5524,10 +5524,8 @@ impl LiveFastedgeDetector {
                             Ok((hull_elapsed, append_boundary_extrema_quads_start.elapsed()))
                         },
                     );
-                    trace_compact_quads =
-                        trace_result.map_err(|message| std::io::Error::other(message))?;
-                    let aux_timings =
-                        aux_result.map_err(|message| std::io::Error::other(message))?;
+                    trace_compact_quads = trace_result.map_err(std::io::Error::other)?;
+                    let aux_timings = aux_result.map_err(std::io::Error::other)?;
                     append_hull_dp_quads = aux_timings.0;
                     append_boundary_extrema_quads = aux_timings.1;
                     variant_source_hull_len = self.variant_source_quads.items.len();
@@ -7281,8 +7279,10 @@ impl LiveFastedgeDetector {
         final_cleanup_metadata: &mut Vec<crate::final_geometry_cleanup::FinalGeometryCleanupMeta>,
     ) -> Result<FinalPostprocessTiming, Box<dyn std::error::Error>> {
         let final_postprocess_start = Instant::now();
-        let mut timing = FinalPostprocessTiming::default();
-        timing.input_detection_count = detections.items.len();
+        let mut timing = FinalPostprocessTiming {
+            input_detection_count: detections.items.len(),
+            ..FinalPostprocessTiming::default()
+        };
         if supports_16h5_fast_path && !live_config.skip_outer_border_gate {
             let start = Instant::now();
             let interior_margin = if live_config.cache_decode_post_env {

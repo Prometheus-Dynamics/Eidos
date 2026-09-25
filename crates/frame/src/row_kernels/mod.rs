@@ -6,7 +6,20 @@
 //! neon, and simd modules are backend slots only; they must not define a
 //! different algorithm.
 
+pub mod median;
 pub mod scalar;
+
+pub use median::{
+    median_5x5_u8_clamp_row, median_5x5_u8_clamp_row_pair_sorted_columns,
+    median_5x5_u8_clamp_row_sorted_columns, median_7x7_u8_clamp_row,
+};
+
+#[cfg(any(feature = "simd", feature = "x86", feature = "neon"))]
+mod speckle;
+#[cfg(any(feature = "simd", feature = "x86", feature = "neon"))]
+pub use speckle::{
+    Speckle3x3RowPairBackend, Speckle3x3RowPairInteriorKernel, Speckle3x3RowPairInteriorPlan,
+};
 
 #[cfg(feature = "simd")]
 pub mod simd;

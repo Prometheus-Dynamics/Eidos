@@ -1,7 +1,7 @@
 use super::{
     CvBackendKind, CvDimensions, CvEvent, CvEventKind, CvMetricsLevel, CvOperationId,
-    CvOperationMetrics, CvOutputStorage, CvPathDeclaration, CvPathKind, CvPathPolicy,
-    CvStageTiming,
+    CvOperationMetrics, CvOutputStorage, CvParallelismKind, CvPathDeclaration, CvPathKind,
+    CvPathPolicy, CvStageTiming,
 };
 use crate::FourCc;
 use std::sync::atomic::{AtomicU8, Ordering};
@@ -114,6 +114,11 @@ impl CvMetricsState {
         if self.level.records_summary() && backend != CvBackendKind::Unknown {
             self.push_event(CvEventKind::SelectedBackend, backend as u32, 0);
         }
+    }
+
+    pub fn select_parallelism(&mut self, parallelism: CvParallelismKind, worker_threads: usize) {
+        self.metrics.selected_parallelism = parallelism;
+        self.metrics.worker_threads = worker_threads.min(u16::MAX as usize) as u16;
     }
 
     pub fn reject_backend(&mut self, backend: CvBackendKind, reason_id: u32) {

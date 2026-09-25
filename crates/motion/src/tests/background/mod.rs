@@ -1,5 +1,10 @@
 use super::*;
-use eidos_core::{CvInstrumentedOp, CvMetricsLevel, CvPathKind, EidosError, FrameLease};
+#[cfg(feature = "rayon")]
+use eidos_core::CvBackendKind;
+use eidos_core::{
+    CvInstrumentedOp, CvMetricsLevel, CvParallelismKind, CvPathKind, CvPathPolicy, EidosError,
+    FourCc, FrameLease,
+};
 use eidos_test_fixtures::{FixtureFormat, FixturePattern, FixtureSize, FrameFixture};
 mod variance;
 
@@ -52,6 +57,11 @@ fn background_models_report_model_footprint_metrics() {
     assert_eq!(average.metrics().selected_path, CvPathKind::Native);
     assert_eq!(average.metrics().counters.model_bytes_read, 24);
     assert_eq!(average.metrics().counters.model_footprint_bytes, 24);
+    assert_eq!(
+        average.metrics().selected_parallelism,
+        CvParallelismKind::Serial
+    );
+    assert_eq!(average.metrics().worker_threads, 1);
 
     let mut variance = RunningVarianceBackground::new(RunningVarianceBackgroundConfig::default())
         .with_metrics_level(CvMetricsLevel::Summary);
@@ -64,6 +74,37 @@ fn background_models_report_model_footprint_metrics() {
     assert_eq!(variance.metrics().selected_path, CvPathKind::Native);
     assert_eq!(variance.metrics().counters.model_bytes_read, 48);
     assert_eq!(variance.metrics().counters.model_footprint_bytes, 48);
+    assert_eq!(RunningAverageBackground::supported_paths().len(), 20);
+    assert_eq!(RunningVarianceBackground::supported_paths().len(), 20);
+    assert!(
+        RunningAverageBackground::supported_paths()
+            .iter()
+            .any(|path| {
+                path.input_format == FourCc::NV12
+                    && path.output_format == FourCc::R8
+                    && path.path_kind == CvPathKind::Native
+            })
+    );
+}
+
+#[test]
+fn background_native_policy_rejects_derived_packed_luma() {
+    let frame = FrameFixture::new(FixtureSize {
+        width: 4,
+        height: 2,
+    })
+    .format(FixtureFormat::Bgr3)
+    .build()
+    .expect("frame");
+    let mut dst = motion_mask(4, 2, 0);
+    let error = RunningAverageBackground::new(RunningAverageBackgroundConfig::default())
+        .with_path_policy(CvPathPolicy::RequireNative)
+        .apply(RunningAverageBackgroundArgs {
+            frame: &frame,
+            dst: &mut dst,
+        })
+        .expect_err("packed luma must be rejected by native-only policy");
+    assert!(matches!(error, EidosError::OperationFailed { .. }));
 }
 
 #[test]
@@ -382,6 +423,216 @@ fn running_average_background_rejects_invalid_alpha_and_shape_changes() {
         })
         .expect_err("shape change should fail");
     assert!(matches!(err, EidosError::IncompatibleFrames { .. }));
+}
+
+#[cfg(feature = "rayon")]
+#[test]
+fn running_background_models_match_one_and_two_thread_pools_across_luma_sources() {
+    const WIDTH: usize = 258;
+    const HEIGHT: usize = 520;
+    const DST_PADDING: usize = 13;
+    let serial_pool = rayon::ThreadPoolBuilder::new()
+        .num_threads(1)
+        .build()
+        .expect("serial pool");
+    let parallel_pool = rayon::ThreadPoolBuilder::new()
+        .num_threads(2)
+        .build()
+        .expect("parallel pool");
+    let formats = [
+        FixtureFormat::R8,
+        FixtureFormat::Grey,
+        FixtureFormat::Nv12,
+        FixtureFormat::Yuyv,
+        FixtureFormat::Bgr3,
+        FixtureFormat::Rgba,
+    ];
+
+    for format in formats {
+        let exercises_conditional_update = format == FixtureFormat::Grey;
+        let update_policy = if exercises_conditional_update {
+            BackgroundUpdatePolicy::AdaptUnchangedOnly
+        } else {
+            BackgroundUpdatePolicy::AdaptAlways
+        };
+        let shadow_policy = if exercises_conditional_update {
+            BackgroundShadowPolicy::ConservativeDarker
+        } else {
+            BackgroundShadowPolicy::Disabled
+        };
+        let frames = [0xBA_C0_01, 0xBA_C0_02, 0xBA_C0_03].map(|seed| {
+            FrameFixture::new(FixtureSize {
+                width: WIDTH as u32,
+                height: HEIGHT as u32,
+            })
+            .format(format)
+            .stride_padding(7)
+            .pattern(FixturePattern::DeterministicNoise {
+                seed,
+                low: 0,
+                high: 255,
+            })
+            .build()
+            .expect("background source")
+        });
+
+        let average_config = RunningAverageBackgroundConfig {
+            alpha: 0.125,
+            threshold: 21,
+            update_policy,
+            shadow_policy,
+            ..RunningAverageBackgroundConfig::default()
+        };
+        let mut serial_average = RunningAverageBackground::new(average_config)
+            .with_metrics_level(CvMetricsLevel::Summary);
+        let mut parallel_average = RunningAverageBackground::new(average_config)
+            .with_metrics_level(CvMetricsLevel::Summary);
+        let mut serial_average_dst = motion_mask(WIDTH as u32, HEIGHT as u32, DST_PADDING);
+        let mut parallel_average_dst = motion_mask(WIDTH as u32, HEIGHT as u32, DST_PADDING);
+        for frame in &frames {
+            serial_pool
+                .install(|| {
+                    serial_average.apply(RunningAverageBackgroundArgs {
+                        frame,
+                        dst: &mut serial_average_dst,
+                    })
+                })
+                .expect("serial running average");
+            parallel_pool
+                .install(|| {
+                    parallel_average.apply(RunningAverageBackgroundArgs {
+                        frame,
+                        dst: &mut parallel_average_dst,
+                    })
+                })
+                .expect("parallel running average");
+            assert_eq!(
+                visible_mask_pixels(&serial_average_dst, WIDTH, HEIGHT),
+                visible_mask_pixels(&parallel_average_dst, WIDTH, HEIGHT),
+                "running-average mask mismatch for {format:?}"
+            );
+            assert_eq!(
+                serial_average.model, parallel_average.model,
+                "running-average model mismatch for {format:?}"
+            );
+            assert_eq!(
+                serial_average.metrics().selected_parallelism,
+                CvParallelismKind::Serial
+            );
+            assert_eq!(serial_average.metrics().worker_threads, 1);
+            assert_eq!(
+                parallel_average.metrics().selected_parallelism,
+                CvParallelismKind::Rayon
+            );
+            assert_eq!(parallel_average.metrics().worker_threads, 2);
+            assert_eq!(
+                parallel_average.metrics().selected_backend,
+                CvBackendKind::ScalarSpecialized
+            );
+            assert_mask_padding(&serial_average_dst, WIDTH, HEIGHT, DST_PADDING);
+            assert_mask_padding(&parallel_average_dst, WIDTH, HEIGHT, DST_PADDING);
+        }
+        assert_eq!(serial_average.frame_count(), frames.len() as u64);
+        assert_eq!(parallel_average.frame_count(), frames.len() as u64);
+
+        let variance_config = RunningVarianceBackgroundConfig {
+            alpha: 0.125,
+            variance_alpha: 0.25,
+            threshold: 11,
+            sigma_threshold: 1.5,
+            initial_variance: 25.0,
+            update_policy,
+            shadow_policy,
+            ..RunningVarianceBackgroundConfig::default()
+        };
+        let mut serial_variance = RunningVarianceBackground::new(variance_config)
+            .with_metrics_level(CvMetricsLevel::Summary);
+        let mut parallel_variance = RunningVarianceBackground::new(variance_config)
+            .with_metrics_level(CvMetricsLevel::Summary);
+        let mut serial_variance_dst = motion_mask(WIDTH as u32, HEIGHT as u32, DST_PADDING);
+        let mut parallel_variance_dst = motion_mask(WIDTH as u32, HEIGHT as u32, DST_PADDING);
+        for (step, frame) in frames.iter().enumerate() {
+            serial_pool
+                .install(|| {
+                    serial_variance.apply(RunningVarianceBackgroundArgs {
+                        frame,
+                        dst: &mut serial_variance_dst,
+                    })
+                })
+                .expect("serial running variance");
+            parallel_pool
+                .install(|| {
+                    parallel_variance.apply(RunningVarianceBackgroundArgs {
+                        frame,
+                        dst: &mut parallel_variance_dst,
+                    })
+                })
+                .expect("parallel running variance");
+            assert_eq!(
+                visible_mask_pixels(&serial_variance_dst, WIDTH, HEIGHT),
+                visible_mask_pixels(&parallel_variance_dst, WIDTH, HEIGHT),
+                "running-variance mask mismatch for {format:?}, step {step}"
+            );
+            assert_eq!(
+                serial_variance.mean, parallel_variance.mean,
+                "running-variance mean mismatch for {format:?}, step {step}"
+            );
+            assert_eq!(
+                serial_variance.variance, parallel_variance.variance,
+                "running-variance variance mismatch for {format:?}, step {step}"
+            );
+            assert_eq!(
+                serial_variance.metrics().selected_parallelism,
+                CvParallelismKind::Serial
+            );
+            assert_eq!(serial_variance.metrics().worker_threads, 1);
+            assert_eq!(
+                parallel_variance.metrics().selected_parallelism,
+                CvParallelismKind::Rayon
+            );
+            assert_eq!(parallel_variance.metrics().worker_threads, 2);
+            assert_eq!(
+                parallel_variance.metrics().selected_backend,
+                expected_running_variance_backend(
+                    format,
+                    step > 0 && !exercises_conditional_update
+                )
+            );
+            assert_mask_padding(&serial_variance_dst, WIDTH, HEIGHT, DST_PADDING);
+            assert_mask_padding(&parallel_variance_dst, WIDTH, HEIGHT, DST_PADDING);
+        }
+        assert_eq!(serial_variance.frame_count(), frames.len() as u64);
+        assert_eq!(parallel_variance.frame_count(), frames.len() as u64);
+    }
+}
+
+#[cfg(feature = "rayon")]
+fn expected_running_variance_backend(
+    format: FixtureFormat,
+    native_simd_route: bool,
+) -> CvBackendKind {
+    if !native_simd_route
+        || !matches!(
+            format,
+            FixtureFormat::R8 | FixtureFormat::Grey | FixtureFormat::Nv12
+        )
+    {
+        return CvBackendKind::ScalarSpecialized;
+    }
+    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    {
+        CvBackendKind::Neon
+    }
+    #[cfg(not(all(feature = "neon", target_arch = "aarch64")))]
+    {
+        #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
+        {
+            if eidos_core::detected_x86_features().supports(eidos_core::X86Feature::Sse2) {
+                return CvBackendKind::X86Sse2;
+            }
+        }
+        CvBackendKind::ScalarSpecialized
+    }
 }
 
 fn grey_frame(width: u32, height: u32, stride_padding: usize, pixels: &[u8]) -> FrameLease {

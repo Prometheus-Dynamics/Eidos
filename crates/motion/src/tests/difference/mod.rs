@@ -1,11 +1,13 @@
 use super::*;
+use eidos_core::CvBackendKind;
 use eidos_core::{
-    CvEventKind, CvInstrumentedOp, CvMetricsLevel, CvPathKind, CvPathPolicy, EidosError, FourCc,
-    FrameLease, MotionMask, Rgb8, cv_path_declaration,
+    CvEventKind, CvInstrumentedOp, CvMetricsLevel, CvParallelismKind, CvPathKind, CvPathPolicy,
+    EidosError, FourCc, FrameLease, MotionMask, Rgb8, cv_path_declaration,
 };
 use eidos_geometry::{PointF, RectI};
 use eidos_test_fixtures::{FixtureFormat, FixturePattern, FixtureSize, FrameFixture};
 mod packed_sources;
+mod threshold_hysteresis;
 
 #[test]
 fn frame_difference_identical_frames_produce_empty_mask() {
@@ -211,7 +213,289 @@ fn frame_difference_metrics_report_native_path_and_roi() {
     assert_eq!(metrics.counters.previous_input_bytes_read, 4);
     assert_eq!(metrics.counters.input_bytes_read, 4);
     assert_eq!(metrics.counters.output_bytes_written, 4);
+    assert_eq!(metrics.selected_parallelism, CvParallelismKind::Serial);
+    assert_eq!(metrics.worker_threads, 1);
     assert_eq!(metrics.events[0].kind, CvEventKind::SelectedNativePath);
+}
+
+#[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
+#[test]
+fn frame_difference_x86_metrics_match_the_kernel_selected_for_each_source_kind() {
+    fn selected_backend(
+        prev_format: FixtureFormat,
+        current_format: FixtureFormat,
+        threshold: u8,
+    ) -> CvBackendKind {
+        let size = FixtureSize {
+            width: 34,
+            height: 6,
+        };
+        let prev = FrameFixture::new(size)
+            .format(prev_format)
+            .pattern(FixturePattern::DeterministicNoise {
+                seed: 0x51ce_5005,
+                low: 0,
+                high: 255,
+            })
+            .build()
+            .expect("previous frame");
+        let current = FrameFixture::new(size)
+            .format(current_format)
+            .pattern(FixturePattern::DeterministicNoise {
+                seed: 0x51ce_6006,
+                low: 0,
+                high: 255,
+            })
+            .build()
+            .expect("current frame");
+        let mut dst = motion_mask(size.width, size.height, 0);
+        let mut op = FrameDifference::new(FrameDifferenceConfig {
+            threshold,
+            ..FrameDifferenceConfig::default()
+        })
+        .with_metrics_level(CvMetricsLevel::Summary);
+        op.apply(FrameDifferenceArgs {
+            prev: &prev,
+            current: &current,
+            dst: &mut dst,
+        })
+        .expect("frame difference");
+        op.metrics().selected_backend
+    }
+
+    let features = eidos_core::detected_x86_features();
+    let native = if features.supports(eidos_core::X86Feature::Sse2) {
+        CvBackendKind::X86Sse2
+    } else {
+        CvBackendKind::ScalarSpecialized
+    };
+    let packed3 = if features.supports(eidos_core::X86Feature::Ssse3) {
+        CvBackendKind::X86Ssse3
+    } else {
+        CvBackendKind::ScalarSpecialized
+    };
+    let packed4 = if features.supports(eidos_core::X86Feature::Ssse3)
+        && features.supports(eidos_core::X86Feature::Avx2)
+    {
+        CvBackendKind::X86Avx2
+    } else {
+        packed3
+    };
+
+    assert_eq!(
+        selected_backend(FixtureFormat::R8, FixtureFormat::Nv12, 16),
+        native
+    );
+    assert_eq!(
+        selected_backend(FixtureFormat::Rgb3, FixtureFormat::Bgr3, 16),
+        packed3
+    );
+    assert_eq!(
+        selected_backend(FixtureFormat::Rgba, FixtureFormat::Bgra, 16),
+        packed4
+    );
+    assert_eq!(
+        selected_backend(FixtureFormat::Yuyv, FixtureFormat::Yuyv, 16),
+        native
+    );
+    assert_eq!(
+        selected_backend(FixtureFormat::Yuyv, FixtureFormat::Yuyv, u8::MAX),
+        CvBackendKind::ScalarSpecialized
+    );
+    assert_eq!(
+        selected_backend(FixtureFormat::R8, FixtureFormat::Bgr3, 16),
+        CvBackendKind::ScalarSpecialized
+    );
+}
+
+#[cfg(feature = "rayon")]
+#[test]
+fn frame_difference_parallel_native_rows_match_oracle_and_preserve_padding() {
+    let size = FixtureSize {
+        width: 512,
+        height: 512,
+    };
+    let prev = FrameFixture::new(size)
+        .stride_padding(7)
+        .pattern(FixturePattern::DeterministicNoise {
+            seed: 0xd1ff_2026,
+            low: 0,
+            high: 255,
+        })
+        .build()
+        .expect("prev");
+    let current = FrameFixture::new(size)
+        .stride_padding(9)
+        .pattern(FixturePattern::DeterministicNoise {
+            seed: 0xd2ff_2026,
+            low: 0,
+            high: 255,
+        })
+        .build()
+        .expect("current");
+    let prev_rows = prev.visible_rows(0).expect("prev rows");
+    let current_rows = current.visible_rows(0).expect("current rows");
+    let mut expected = Vec::with_capacity(512 * 512);
+    let mut expected_abs = Vec::with_capacity(512 * 512);
+    for y in 0..512 {
+        for (prev, current) in prev_rows
+            .row(y)
+            .expect("prev row")
+            .data()
+            .iter()
+            .zip(current_rows.row(y).expect("current row").data())
+        {
+            let difference = current.abs_diff(*prev);
+            expected.push(0u8.wrapping_sub((difference > 31) as u8));
+            expected_abs.push(difference);
+        }
+    }
+    let mut dst = motion_mask(512, 512, 5);
+    let mut op = FrameDifference::new(FrameDifferenceConfig {
+        threshold: 31,
+        ..FrameDifferenceConfig::default()
+    })
+    .with_metrics_level(CvMetricsLevel::Summary);
+    let pool = rayon::ThreadPoolBuilder::new()
+        .num_threads(2)
+        .build()
+        .expect("pool");
+
+    pool.install(|| {
+        op.apply(FrameDifferenceArgs {
+            prev: &prev,
+            current: &current,
+            dst: &mut dst,
+        })
+    })
+    .expect("frame difference");
+
+    let plane = dst.as_frame().planes().pop().expect("dst plane");
+    let mut actual = Vec::with_capacity(expected.len());
+    for row in plane.data().chunks_exact(517) {
+        actual.extend_from_slice(&row[..512]);
+        assert!(row[512..].iter().all(|value| *value == 0xa5));
+    }
+    assert_eq!(actual, expected);
+    assert_eq!(op.metrics().selected_parallelism, CvParallelismKind::Rayon);
+    assert_eq!(op.metrics().worker_threads, 2);
+    assert!(matches!(
+        op.metrics().selected_backend,
+        CvBackendKind::ScalarSpecialized | CvBackendKind::X86Sse2 | CvBackendKind::Neon
+    ));
+
+    let mut heatmap = heatmap(512, 512, 5);
+    let mut absolute = AbsoluteDifference::new(eidos_frame::LumaPolicy::PreferNative)
+        .with_metrics_level(CvMetricsLevel::Summary);
+    pool.install(|| {
+        absolute.apply(AbsoluteDifferenceArgs {
+            prev: &prev,
+            current: &current,
+            dst: &mut heatmap,
+        })
+    })
+    .expect("absolute difference");
+    let plane = heatmap.as_frame().planes().pop().expect("heatmap plane");
+    let mut actual_abs = Vec::with_capacity(expected_abs.len());
+    for row in plane.data().chunks_exact(517) {
+        actual_abs.extend_from_slice(&row[..512]);
+        assert!(row[512..].iter().all(|value| *value == 0xa5));
+    }
+    assert_eq!(actual_abs, expected_abs);
+    assert_eq!(
+        absolute.metrics().selected_parallelism,
+        CvParallelismKind::Rayon
+    );
+    assert_eq!(absolute.metrics().worker_threads, 2);
+    assert!(matches!(
+        absolute.metrics().selected_backend,
+        CvBackendKind::ScalarSpecialized
+            | CvBackendKind::PortableSimd
+            | CvBackendKind::X86Sse2
+            | CvBackendKind::Neon
+    ));
+}
+
+#[cfg(feature = "rayon")]
+#[test]
+fn frame_difference_large_tight_planes_keep_rayon_selection_for_every_mode() {
+    let size = FixtureSize {
+        width: 512,
+        height: 512,
+    };
+    let prev = FrameFixture::new(size)
+        .pattern(FixturePattern::DeterministicNoise {
+            seed: 0x71ff_2026,
+            low: 0,
+            high: 255,
+        })
+        .build()
+        .expect("tight previous frame");
+    let current = FrameFixture::new(size)
+        .pattern(FixturePattern::DeterministicNoise {
+            seed: 0x72ff_2026,
+            low: 0,
+            high: 255,
+        })
+        .build()
+        .expect("tight current frame");
+    let prev_data = prev
+        .try_as_contiguous_visible_plane(0)
+        .expect("previous plane")
+        .expect("tight previous data");
+    let current_data = current
+        .try_as_contiguous_visible_plane(0)
+        .expect("current plane")
+        .expect("tight current data");
+    let pool = rayon::ThreadPoolBuilder::new()
+        .num_threads(2)
+        .build()
+        .expect("pool");
+
+    for mode in [
+        DifferenceMode::Absolute,
+        DifferenceMode::CurrentBrighter,
+        DifferenceMode::CurrentDarker,
+    ] {
+        let expected: Vec<_> = prev_data
+            .iter()
+            .zip(current_data)
+            .map(|(prev, current)| {
+                let delta = match mode {
+                    DifferenceMode::Absolute => current.abs_diff(*prev),
+                    DifferenceMode::CurrentBrighter => current.saturating_sub(*prev),
+                    DifferenceMode::CurrentDarker => prev.saturating_sub(*current),
+                };
+                0u8.wrapping_sub((delta > 31) as u8)
+            })
+            .collect();
+        let mut dst = motion_mask(512, 512, 0);
+        let mut op = FrameDifference::new(FrameDifferenceConfig {
+            threshold: 31,
+            mode,
+            ..FrameDifferenceConfig::default()
+        })
+        .with_metrics_level(CvMetricsLevel::Summary);
+
+        pool.install(|| {
+            op.apply(FrameDifferenceArgs {
+                prev: &prev,
+                current: &current,
+                dst: &mut dst,
+            })
+        })
+        .expect("parallel tight frame difference");
+
+        assert_eq!(
+            dst.as_frame()
+                .try_as_contiguous_visible_plane(0)
+                .expect("destination plane")
+                .expect("tight destination"),
+            expected
+        );
+        assert_eq!(op.metrics().selected_parallelism, CvParallelismKind::Rayon);
+        assert_eq!(op.metrics().worker_threads, 2);
+    }
 }
 
 #[test]
@@ -255,7 +539,9 @@ fn absolute_roi_threshold_and_heatmap_trail_primitives_work() {
     assert_eq!(&plane.data()[0..4], &[0, 50, 70, 0]);
 
     let mut roi_diff = heatmap(4, 2, 1);
-    AbsoluteDifference::new(eidos_frame::LumaPolicy::PreferNative)
+    let mut roi_absolute = AbsoluteDifference::new(eidos_frame::LumaPolicy::PreferNative)
+        .with_metrics_level(CvMetricsLevel::Summary);
+    roi_absolute
         .apply_roi(AbsoluteDifferenceRoiArgs {
             prev: &prev,
             current: &current,
@@ -272,6 +558,14 @@ fn absolute_roi_threshold_and_heatmap_trail_primitives_work() {
     assert_eq!(&plane.data()[0..4], &[0, 0, 70, 0]);
     assert_eq!(plane.data()[4], 0xA5);
     assert_eq!(&plane.data()[5..9], &[0, 0, 30, 0]);
+    assert_eq!(
+        roi_absolute.metrics().selected_backend,
+        CvBackendKind::ScalarSpecialized
+    );
+    assert_eq!(
+        roi_absolute.metrics().selected_parallelism,
+        CvParallelismKind::Serial
+    );
 
     let mut roi_mask = motion_mask(4, 2, 0);
     FrameDifference::new(FrameDifferenceConfig {
@@ -298,7 +592,8 @@ fn absolute_roi_threshold_and_heatmap_trail_primitives_work() {
         low: 25,
         high: 60,
         ..ThresholdDifferenceConfig::default()
-    });
+    })
+    .with_metrics_level(CvMetricsLevel::Summary);
     threshold
         .apply(FrameDifferenceArgs {
             prev: &prev,
@@ -315,6 +610,16 @@ fn absolute_roi_threshold_and_heatmap_trail_primitives_work() {
         })
         .expect("hysteresis reuse");
     assert_eq!(threshold.scratch_capacity_bytes(), scratch_capacity);
+    assert_eq!(threshold.metrics().selected_path, CvPathKind::Native);
+    assert_eq!(
+        threshold.metrics().selected_parallelism,
+        CvParallelismKind::Serial
+    );
+    assert_eq!(threshold.metrics().worker_threads, 1);
+    assert_eq!(
+        threshold.metrics().counters.scratch_high_water_bytes,
+        scratch_capacity
+    );
     let plane = hysteresis
         .as_frame()
         .planes()
@@ -339,6 +644,178 @@ fn absolute_roi_threshold_and_heatmap_trail_primitives_work() {
         .expect("fade");
     let plane = trail.as_frame().planes().pop().expect("trail plane");
     assert_eq!(&plane.data()[0..8], &[0, 6, 6, 0, 0, 0, 6, 0]);
+}
+
+#[test]
+fn motion_trail_accepts_every_nonzero_mask_byte_and_preserves_both_paddings() {
+    let width = 17usize;
+    let height = 3usize;
+    let mut mask = motion_mask(width as u32, height as u32, 5);
+    mask.as_frame_mut()
+        .visible_rows_mut(0)
+        .expect("mask rows")
+        .for_each_row_mut(|y, mut row| {
+            const MASK_VALUES: [u8; 8] = [0, 1, 2, 17, 127, 128, 254, 255];
+            for (x, value) in row.data().iter_mut().enumerate() {
+                *value = MASK_VALUES[(x * 5 + y * 3) % MASK_VALUES.len()];
+            }
+        });
+    let mask_before = mask
+        .as_frame()
+        .planes()
+        .pop()
+        .expect("mask plane")
+        .data()
+        .to_vec();
+
+    let mut heatmap = heatmap(width as u32, height as u32, 7);
+    heatmap
+        .as_frame_mut()
+        .visible_rows_mut(0)
+        .expect("heatmap rows")
+        .for_each_row_mut(|y, mut row| {
+            for (x, value) in row.data().iter_mut().enumerate() {
+                *value = ((x * 37 + y * 53 + 3) & 0xff) as u8;
+            }
+        });
+
+    let mask_rows = mask.as_frame().visible_rows(0).expect("mask rows");
+    let heat_rows = heatmap.as_frame().visible_rows(0).expect("heatmap rows");
+    let mut expected = Vec::with_capacity(width * height);
+    for y in 0..height {
+        for (&active, &value) in mask_rows
+            .row(y)
+            .expect("mask row")
+            .data()
+            .iter()
+            .zip(heat_rows.row(y).expect("heatmap row").data())
+        {
+            expected.push(if active == 0 {
+                value.saturating_sub(4)
+            } else {
+                value.saturating_add(32)
+            });
+        }
+    }
+
+    MotionTrail::new(MotionTrailConfig {
+        active_increment: 32,
+        inactive_decay: 4,
+    })
+    .apply(MotionTrailArgs {
+        mask: &mask,
+        heatmap: &mut heatmap,
+    })
+    .expect("trail");
+
+    let plane = heatmap.as_frame().planes().pop().expect("heatmap plane");
+    let stride = width + 7;
+    let mut actual = Vec::with_capacity(expected.len());
+    for row in plane.data().chunks_exact(stride) {
+        actual.extend_from_slice(&row[..width]);
+        assert!(row[width..].iter().all(|value| *value == 0xA5));
+    }
+    assert_eq!(actual, expected);
+    assert_eq!(
+        mask.as_frame().planes().pop().expect("mask plane").data(),
+        mask_before
+    );
+}
+
+#[cfg(feature = "rayon")]
+#[test]
+fn trail_and_fade_parallel_rows_match_oracle_and_preserve_padding() {
+    let width = 512usize;
+    let height = 512usize;
+    let mut mask = motion_mask(width as u32, height as u32, 7);
+    mask.as_frame_mut()
+        .visible_rows_mut(0)
+        .expect("mask rows")
+        .for_each_row_mut(|y, mut row| {
+            for (x, value) in row.data().iter_mut().enumerate() {
+                *value = if (x.wrapping_mul(17) + y.wrapping_mul(31)) % 5 == 0 {
+                    255
+                } else {
+                    0
+                };
+            }
+        });
+    let mut heatmap = heatmap(width as u32, height as u32, 9);
+    heatmap
+        .as_frame_mut()
+        .visible_rows_mut(0)
+        .expect("heatmap rows")
+        .for_each_row_mut(|y, mut row| {
+            for (x, value) in row.data().iter_mut().enumerate() {
+                *value = ((x * 11 + y * 23 + 7) & 0xff) as u8;
+            }
+        });
+    let mask_rows = mask.as_frame().visible_rows(0).expect("mask rows");
+    let heat_rows = heatmap.as_frame().visible_rows(0).expect("heatmap rows");
+    let mut expected = Vec::with_capacity(width * height);
+    for y in 0..height {
+        let mask_row = mask_rows.row(y).expect("mask row");
+        let heat_row = heat_rows.row(y).expect("heat row");
+        for (mask, value) in mask_row.data().iter().zip(heat_row.data()) {
+            let trailed = if *mask == 0 {
+                value.saturating_sub(13)
+            } else {
+                value.saturating_add(37)
+            };
+            expected.push(trailed.saturating_sub(5));
+        }
+    }
+
+    let pool = rayon::ThreadPoolBuilder::new()
+        .num_threads(2)
+        .build()
+        .expect("pool");
+    let mut trail = MotionTrail::new(MotionTrailConfig {
+        active_increment: 37,
+        inactive_decay: 13,
+    })
+    .with_metrics_level(CvMetricsLevel::Summary);
+    pool.install(|| {
+        trail.apply(MotionTrailArgs {
+            mask: &mask,
+            heatmap: &mut heatmap,
+        })
+    })
+    .expect("trail");
+    assert_eq!(
+        trail.metrics().selected_parallelism,
+        CvParallelismKind::Rayon
+    );
+    assert_eq!(trail.metrics().worker_threads, 2);
+    assert!(matches!(
+        trail.metrics().selected_backend,
+        CvBackendKind::ScalarSpecialized
+            | CvBackendKind::PortableSimd
+            | CvBackendKind::X86Sse2
+            | CvBackendKind::Neon
+    ));
+
+    let mut fade = HeatMapFade::new(HeatMapFadeConfig { decay: 5 })
+        .with_metrics_level(CvMetricsLevel::Summary);
+    pool.install(|| {
+        fade.apply(HeatMapFadeArgs {
+            heatmap: &mut heatmap,
+        })
+    })
+    .expect("fade");
+    assert_eq!(
+        fade.metrics().selected_parallelism,
+        CvParallelismKind::Rayon
+    );
+    assert_eq!(fade.metrics().worker_threads, 2);
+
+    let plane = heatmap.as_frame().planes().pop().expect("heatmap plane");
+    let mut actual = Vec::with_capacity(expected.len());
+    for row in plane.data().chunks_exact(width + 9) {
+        actual.extend_from_slice(&row[..width]);
+        assert!(row[width..].iter().all(|value| *value == 0xa5));
+    }
+    assert_eq!(actual, expected);
 }
 
 #[test]

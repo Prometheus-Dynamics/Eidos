@@ -1731,8 +1731,10 @@ fn emit_dual_grid_direct_bitpack(
         return Err("luma source is smaller than dimensions".into());
     }
     packed.resize(row_stride_bytes.saturating_mul(height), 0);
-    let mut report = DirectBitpackEmitReport::default();
-    report.cleared_bytes = packed.len();
+    let mut report = DirectBitpackEmitReport {
+        cleared_bytes: packed.len(),
+        ..DirectBitpackEmitReport::default()
+    };
     packed.fill(0);
     if width == 0 || height == 0 {
         return Ok(DirectBitpackEmitReport::default());
@@ -2390,11 +2392,11 @@ fn push_component_run_merged(
     if start_x >= end_x {
         return;
     }
-    if let Some(last) = runs.last_mut() {
-        if last.end_x as usize >= start_x {
-            last.end_x = last.end_x.max(end_x as u32);
-            return;
-        }
+    if let Some(last) = runs.last_mut()
+        && last.end_x as usize >= start_x
+    {
+        last.end_x = last.end_x.max(end_x as u32);
+        return;
     }
     runs.push(ComponentRunSpan {
         y: y as u32,
@@ -3096,6 +3098,7 @@ fn write_debug_png_from_bitpack(
     Ok(())
 }
 
+#[allow(clippy::ptr_arg)]
 fn write_meta(
     args: &Args,
     bitmask_path: &PathBuf,

@@ -32,6 +32,116 @@ pub(crate) fn threshold_luma_rows(
     result
 }
 
+pub(crate) fn threshold_luma_frame(
+    level: u8,
+    src: eidos_frame::LumaRows<'_>,
+    dst: &mut eidos_core::FrameLease,
+) -> EidosResult<ThresholdExecutionReport> {
+    let visible_bytes = src.width().saturating_mul(src.len());
+    if !eidos_frame::row_execution::auto_prefers_rayon_with_hint(
+        src.len(),
+        visible_bytes,
+        eidos_frame::row_execution::RowExecutionWorkHint::BandwidthBound,
+    ) && threshold_luma_tightly_packed(level, src, dst)?
+    {
+        return Ok(ThresholdExecutionReport::serial());
+    }
+
+    let rows = eidos_frame::row_execution::for_each_visible_row_mut_with_hint(
+        dst,
+        0,
+        eidos_frame::row_execution::RowExecutionWorkHint::BandwidthBound,
+        |y, dst_row| {
+            let src_row = src.row(y)?;
+            if threshold_luma_fast_slice(level, src_row, dst_row).is_some() {
+                return Ok(());
+            }
+            for (x, dst) in dst_row.iter_mut().enumerate().take(src.width()) {
+                *dst = threshold_value(src_row.value(x)?, level);
+            }
+            Ok(())
+        },
+    )?;
+    Ok(ThresholdExecutionReport::from_rows(rows))
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct ThresholdExecutionReport {
+    used_rayon: bool,
+    worker_threads: usize,
+}
+
+impl ThresholdExecutionReport {
+    const fn serial() -> Self {
+        Self {
+            used_rayon: false,
+            worker_threads: 1,
+        }
+    }
+
+    const fn from_rows(report: eidos_frame::row_execution::RowExecutionReport) -> Self {
+        Self {
+            used_rayon: report.used_rayon(),
+            worker_threads: report.worker_threads(),
+        }
+    }
+
+    pub(crate) const fn used_rayon(self) -> bool {
+        self.used_rayon
+    }
+
+    pub(crate) const fn worker_threads(self) -> usize {
+        self.worker_threads
+    }
+}
+
+/// Processes one contiguous native luma span when automatic scheduling has
+/// already selected serial execution. Calling the established row kernel once
+/// across the full plane removes per-row dispatch while retaining its exact
+/// scalar, portable SIMD, x86, or NEON implementation and tail semantics.
+fn threshold_luma_tightly_packed(
+    level: u8,
+    src: eidos_frame::LumaRows<'_>,
+    dst: &mut eidos_core::FrameLease,
+) -> EidosResult<bool> {
+    if !matches!(src.kind(), LumaSourceKind::Native | LumaSourceKind::Nv12) {
+        return Ok(false);
+    }
+    let Some(src_data) = src.contiguous_data() else {
+        return Ok(false);
+    };
+    let width = src.width();
+    let height = src.len();
+    let visible_len = width
+        .checked_mul(height)
+        .ok_or(EidosError::InvalidFrameDescriptor {
+            reason: "threshold contiguous visible byte count overflowed",
+        })?;
+    let shape = dst.plane_shape(0)?;
+    if shape.height != height || shape.row_bytes != width || shape.stride != width {
+        return Ok(false);
+    }
+    let src = src_data
+        .get(..visible_len)
+        .ok_or(EidosError::InvalidFrameDescriptor {
+            reason: "threshold contiguous source is shorter than its visible span",
+        })?;
+    let mut planes = dst.planes_mut();
+    let plane = planes
+        .get_mut(0)
+        .ok_or(EidosError::InvalidFrameDescriptor {
+            reason: "threshold destination has no writable plane",
+        })?;
+    let dst = plane
+        .data()
+        .get_mut(..visible_len)
+        .ok_or(EidosError::InvalidFrameDescriptor {
+            reason: "threshold contiguous destination is shorter than its visible span",
+        })?;
+    eidos_frame::threshold_luma_native_row(level, src, dst);
+    Ok(true)
+}
+
 pub(crate) fn threshold_luma_fast_row(
     level: u8,
     src_row: eidos_frame::LumaRow<'_>,

@@ -135,6 +135,7 @@ pub(crate) struct IsolatedPackedBottomWorkspace {
     pub(crate) parent: Vec<usize>,
     pub(crate) root_areas: Vec<usize>,
     #[cfg(test)]
+    #[allow(dead_code)]
     pub(crate) grids: BandLocalGridWorkspace,
     #[cfg(feature = "threshold-substage-timing")]
     pub(crate) profile_frontend_us: f64,
@@ -191,6 +192,7 @@ pub(crate) struct Scratch {
     pub(crate) packed_word_survivor_roots: Vec<u16>,
     #[cfg(feature = "rayon")]
     #[cfg(test)]
+    #[allow(dead_code)]
     pub(crate) packed_word_top_grids: BandLocalGridWorkspace,
     #[cfg(not(feature = "rayon"))]
     pub(crate) packed_word_root_areas_b: Vec<usize>,

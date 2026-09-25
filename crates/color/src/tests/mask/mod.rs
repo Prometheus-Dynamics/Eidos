@@ -620,7 +620,7 @@ fn color_to_luma_writes_luma_frame_without_touching_padding() {
         .expect("luma conversion");
 
     let plane = dst.as_frame().planes().pop().expect("plane");
-    assert_eq!(&plane.data()[0..2], &[76, 149]);
+    assert_eq!(&plane.data()[0..2], &[77, 149]);
     assert_eq!(&plane.data()[2..4], &[0xA5, 0xA5]);
 }
 
@@ -670,13 +670,101 @@ fn color_to_luma_preserves_padding_on_one_column_packed_rows() {
 
     let plane = dst.as_frame().planes().pop().expect("plane");
     let stride = plane.stride();
-    for (y, expected) in [76, 149, 28, 255].iter().enumerate() {
+    for (y, expected) in [77, 149, 29, 255].iter().enumerate() {
         assert_eq!(plane.data()[y * stride], *expected, "row {y}");
         assert_eq!(
             &plane.data()[y * stride + 1..y * stride + stride],
             &[0xA5; 2],
             "row {y} padding"
         );
+    }
+}
+
+#[test]
+fn color_to_luma_matches_all_packed_layouts_at_scalar_tail_widths() {
+    const HEIGHT: usize = 3;
+    for format in [
+        FixtureFormat::Rgb3,
+        FixtureFormat::Bgr3,
+        FixtureFormat::Rgba,
+        FixtureFormat::Bgra,
+    ] {
+        for width in [1usize, 2, 3, 7, 8, 9, 15, 16, 17, 31, 32, 33] {
+            let size = FixtureSize {
+                width: width as u32,
+                height: HEIGHT as u32,
+            };
+            let pixels: Vec<_> = (0..width * HEIGHT)
+                .map(|index| Rgb8 {
+                    r: (index as u8).wrapping_mul(37).wrapping_add(1),
+                    g: (index as u8).wrapping_mul(73).wrapping_add(19),
+                    b: (index as u8).wrapping_mul(151).wrapping_add(41),
+                })
+                .collect();
+            let mut src = FrameFixture::new(size)
+                .format(format)
+                .stride_padding(7)
+                .build()
+                .expect("packed source");
+            let bpp = if matches!(format, FixtureFormat::Rgba | FixtureFormat::Bgra) {
+                4
+            } else {
+                3
+            };
+            src.visible_rows_mut(0)
+                .expect("source rows")
+                .for_each_row_mut(|y, mut row| {
+                    for (x, packed) in row.data().chunks_exact_mut(bpp).take(width).enumerate() {
+                        let pixel = pixels[y * width + x];
+                        if matches!(format, FixtureFormat::Rgb3 | FixtureFormat::Rgba) {
+                            packed[..3].copy_from_slice(&[pixel.r, pixel.g, pixel.b]);
+                        } else {
+                            packed[..3].copy_from_slice(&[pixel.b, pixel.g, pixel.r]);
+                        }
+                        if bpp == 4 {
+                            packed[3] = (x as u8).wrapping_add(y as u8).wrapping_mul(29);
+                        }
+                    }
+                });
+            let mut dst = LumaFrame::try_from_frame(
+                FrameFixture::new(size)
+                    .stride_padding(5)
+                    .build()
+                    .expect("luma destination"),
+            )
+            .expect("luma wrapper");
+
+            ColorToLuma::new()
+                .apply(ColorToLumaArgs {
+                    src: &src,
+                    dst: &mut dst,
+                })
+                .expect("color to luma");
+
+            let src_plane = src.planes().pop().expect("source plane");
+            let src_visible_bytes = width * bpp;
+            for y in 0..HEIGHT {
+                let padding = y * src_plane.stride() + src_visible_bytes;
+                assert_eq!(&src_plane.data()[padding..padding + 7], &[0xa5; 7]);
+            }
+
+            let dst_plane = dst.as_frame().planes().pop().expect("destination plane");
+            for y in 0..HEIGHT {
+                for x in 0..width {
+                    let pixel = pixels[y * width + x];
+                    let sum = 77 * u16::from(pixel.r)
+                        + 150 * u16::from(pixel.g)
+                        + 29 * u16::from(pixel.b);
+                    assert_eq!(
+                        dst_plane.data()[y * dst_plane.stride() + x],
+                        ((sum + 128) >> 8) as u8,
+                        "format={format:?} width={width} x={x} y={y}"
+                    );
+                }
+                let padding = y * dst_plane.stride() + width;
+                assert_eq!(&dst_plane.data()[padding..padding + 5], &[0xa5; 5]);
+            }
+        }
     }
 }
 

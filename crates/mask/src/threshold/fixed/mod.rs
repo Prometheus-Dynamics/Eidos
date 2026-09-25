@@ -1,5 +1,5 @@
 use super::*;
-use crate::threshold::baseline::{threshold_luma_roi_rows, threshold_luma_rows};
+use crate::threshold::baseline::{threshold_luma_frame, threshold_luma_roi_rows};
 use crate::threshold::output::{allocate_mask_from_spec, mask_storage_bytes};
 impl ThresholdLuma {
     pub fn new(config: ThresholdConfig) -> Self {
@@ -48,9 +48,6 @@ impl ThresholdLuma {
                 reason: "selected threshold path is not native".to_owned(),
             });
         }
-        self.metrics.select_path(path);
-        self.metrics
-            .select_backend(threshold_luma_backend(kernel.input_format));
         let source = luma_source(args.src, LumaPolicy::PreferNative)?;
         validate_same_dimensions(args.src, args.dst.as_frame())?;
         validate_mask_dst(args.dst)?;
@@ -58,13 +55,29 @@ impl ThresholdLuma {
         validate_writable(args.dst.as_frame_mut())?;
 
         let source_rows = source.rows()?;
-        let mut dst_rows = args.dst.as_frame_mut().visible_rows_mut(0)?;
-        if source_rows.len() != dst_rows.len() || source_rows.width() != dst_rows.row_bytes() {
+        let dst_shape = args.dst.as_frame().plane_shape(0)?;
+        if source_rows.len() != dst_shape.height || source_rows.width() != dst_shape.row_bytes {
             return Err(EidosError::IncompatibleFrames {
                 reason: "threshold source luma shape and destination mask shape differ",
             });
         }
-        let result = threshold_luma_rows(self.config.level, source_rows, &mut dst_rows);
+        self.metrics.select_path(path);
+        self.metrics
+            .select_backend(threshold_luma_execution_backend(
+                kernel.input_format,
+                self.config.level,
+            ));
+        let result = threshold_luma_frame(self.config.level, source_rows, args.dst.as_frame_mut());
+        if let Ok(execution) = &result {
+            self.metrics.select_parallelism(
+                if execution.used_rayon() {
+                    eidos_core::CvParallelismKind::Rayon
+                } else {
+                    eidos_core::CvParallelismKind::Serial
+                },
+                execution.worker_threads(),
+            );
+        }
         if result.is_ok() {
             let pixels = u64::from(descriptor.width) * u64::from(descriptor.height);
             self.metrics.record_pixels(pixels, pixels);
@@ -74,7 +87,7 @@ impl ThresholdLuma {
             );
         }
         self.metrics.finish(timer);
-        result
+        result.map(|_| ())
     }
 
     pub fn apply_roi(&mut self, args: RoiThresholdArgs<'_>) -> EidosResult<()> {
@@ -109,13 +122,18 @@ impl ThresholdLuma {
                 reason: "selected threshold path is not native".to_owned(),
             });
         }
+        let mut dst_rows = args.dst.as_frame_mut().visible_rows_mut(0)?;
         self.metrics.select_path(path);
         self.metrics
-            .select_backend(threshold_luma_backend(kernel.input_format));
-        let mut dst_rows = args.dst.as_frame_mut().visible_rows_mut(0)?;
+            .select_backend(threshold_luma_execution_backend(
+                kernel.input_format,
+                self.config.level,
+            ));
         let result =
             threshold_luma_roi_rows(self.config.level, source_rows, &mut dst_rows, args.roi);
         if result.is_ok() {
+            self.metrics
+                .select_parallelism(eidos_core::CvParallelismKind::Serial, 1);
             let pixels = u64::from(args.roi.width) * u64::from(args.roi.height);
             self.metrics.record_pixels(pixels, pixels);
             self.metrics.record_io_bytes(
@@ -266,17 +284,41 @@ fn threshold_luma_kernel(
         })
 }
 
+fn threshold_luma_execution_backend(input_format: FourCc, level: u8) -> CvBackendKind {
+    if level == 0 {
+        CvBackendKind::Scalar
+    } else {
+        threshold_luma_backend(input_format)
+    }
+}
+
 #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
 fn threshold_luma_backend(input_format: FourCc) -> CvBackendKind {
-    let features = eidos_core::detected_x86_features();
+    threshold_luma_x86_backend(input_format, eidos_core::detected_x86_features())
+}
+
+#[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
+fn threshold_luma_x86_backend(
+    input_format: FourCc,
+    features: eidos_core::X86FeatureSet,
+) -> CvBackendKind {
     match input_format {
-        FourCc::R8 | FourCc::GREY | FourCc::NV12 | FourCc::YUYV => {
+        FourCc::R8 | FourCc::GREY | FourCc::NV12 => {
             if features.supports(eidos_core::X86Feature::Avx2) {
                 CvBackendKind::X86Avx2
             } else if features.supports(eidos_core::X86Feature::Sse2) {
                 CvBackendKind::X86Sse2
             } else {
                 CvBackendKind::Scalar
+            }
+        }
+        FourCc::YUYV => {
+            if features.supports(eidos_core::X86Feature::Avx2) {
+                CvBackendKind::X86Avx2
+            } else if features.supports(eidos_core::X86Feature::Sse2) {
+                CvBackendKind::X86Sse2
+            } else {
+                CvBackendKind::ScalarSpecialized
             }
         }
         FourCc::RGBA | FourCc::BGRA => {
@@ -296,6 +338,27 @@ fn threshold_luma_backend(input_format: FourCc) -> CvBackendKind {
             }
         }
         _ => CvBackendKind::Scalar,
+    }
+}
+
+#[cfg(all(
+    test,
+    feature = "x86",
+    any(target_arch = "x86", target_arch = "x86_64")
+))]
+mod x86_backend_tests {
+    use super::*;
+
+    #[test]
+    fn yuyv_without_sse2_reports_scalar_specialized() {
+        assert_eq!(
+            threshold_luma_x86_backend(FourCc::YUYV, eidos_core::X86FeatureSet::default()),
+            CvBackendKind::ScalarSpecialized
+        );
+        assert_eq!(
+            threshold_luma_x86_backend(FourCc::R8, eidos_core::X86FeatureSet::default()),
+            CvBackendKind::Scalar
+        );
     }
 }
 
@@ -325,6 +388,12 @@ fn threshold_luma_backend(input_format: FourCc) -> CvBackendKind {
     all(feature = "neon", target_arch = "aarch64")
 )))]
 fn threshold_luma_backend(input_format: FourCc) -> CvBackendKind {
+    #[cfg(feature = "simd")]
+    if matches!(input_format, FourCc::R8 | FourCc::GREY | FourCc::NV12)
+        && eidos_frame::row_kernels::simd::is_preferred_u8_backend()
+    {
+        return CvBackendKind::PortableSimd;
+    }
     threshold_luma_scalar_backend(input_format)
 }
 

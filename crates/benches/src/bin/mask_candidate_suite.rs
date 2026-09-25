@@ -2181,6 +2181,7 @@ fn push_visual_column(
     }
 }
 
+#[allow(clippy::vec_init_then_push)] // cfg-selected backend list
 fn preferred_backend_order() -> Vec<RawMaskCandidateBackend> {
     #[allow(unused_mut)]
     let mut out = Vec::new();

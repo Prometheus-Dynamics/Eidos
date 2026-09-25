@@ -25,8 +25,8 @@ ccl-root-hit-diagnostics = ["metrics"]
 ccl-run-counters = ["metrics"]
 ccl-substage-timing = ["metrics"]
 threshold-substage-timing = ["metrics"]
-rayon = ["dep:rayon"]
-simd = []
+rayon = ["dep:rayon", "eidos-frame/rayon"]
+simd = ["eidos-frame/simd"]
 neon = ["eidos-frame/neon", "eidos-scratch/neon"]
 x86 = ["eidos-frame/x86", "eidos-scratch/x86"]
 
@@ -37,6 +37,12 @@ unused_lifetimes = "deny"
 unused_attributes = "deny"
 
 [lints.clippy]
+# Row kernels pass explicit plane/stride operands and use indexed loops
+# whose linked code is audited; keep those shapes.
+too_many_arguments = "allow"
+needless_range_loop = "allow"
+# Zero-guarded divisions read more clearly than `checked_div` chains.
+manual_checked_ops = "allow"
 dbg_macro = "deny"
 print_stderr = "deny"
 print_stdout = "deny"

@@ -1,152 +1,290 @@
 use super::*;
 use eidos_frame::swap_rgb_bgr_packed_row;
 
-pub(crate) fn copy_packed_channel_order_rows(
-    src_channels: PackedChannels,
-    dst_channels: PackedChannels,
-    width: usize,
-    src: eidos_core::VisibleRows<'_>,
-    dst: &mut eidos_core::VisibleRowsMut<'_>,
-) -> EidosResult<()> {
-    let plan = PackedColorConversionPlan::new(src_channels, dst_channels);
-    if plan.mode == PackedConversionMode::AlphaChange {
-        return copy_packed_alpha_change_rows(src_channels, width, src, dst);
-    }
-    if plan.mode == PackedConversionMode::RgbBgrSwap {
-        return copy_packed_rgb_bgr_swap_rows(src_channels, width, src, dst);
-    }
-    let mut result = Ok(());
-    dst.for_each_row_mut(|y, mut dst_row| {
-        if result.is_err() {
-            return;
-        }
-        let Some(src_row) = src.row(y) else {
-            result = Err(EidosError::InvalidFrameDescriptor {
-                reason: "packed color conversion source row is outside frame data",
-            });
-            return;
-        };
-        for (src_pixel, dst_pixel) in src_row
-            .data()
-            .chunks_exact(plan.src_bpp)
-            .zip(dst_row.data().chunks_exact_mut(plan.dst_bpp))
-            .take(width)
-        {
-            dst_pixel[plan.dst_offsets.r] = src_pixel[plan.src_offsets.r];
-            dst_pixel[plan.dst_offsets.g] = src_pixel[plan.src_offsets.g];
-            dst_pixel[plan.dst_offsets.b] = src_pixel[plan.src_offsets.b];
-            if let Some(dst_a) = plan.dst_offsets.a {
-                dst_pixel[dst_a] = plan
-                    .src_offsets
-                    .a
-                    .map(|src_a| src_pixel[src_a])
-                    .unwrap_or(255);
-            }
-        }
-    });
-    result
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct PackedChannelOrderPlan {
+    kind: PackedChannelOrderKind,
 }
 
-fn copy_packed_alpha_change_rows(
-    src_channels: PackedChannels,
-    width: usize,
-    src: eidos_core::VisibleRows<'_>,
-    dst: &mut eidos_core::VisibleRowsMut<'_>,
-) -> EidosResult<()> {
-    let mut result = Ok(());
-    dst.for_each_row_mut(|y, mut dst_row| {
-        if result.is_err() {
-            return;
-        }
-        let Some(src_row) = src.row(y) else {
-            result = Err(EidosError::InvalidFrameDescriptor {
-                reason: "packed color conversion source row is outside frame data",
-            });
-            return;
+impl PackedChannelOrderPlan {
+    pub(crate) fn new(src_channels: PackedChannels, dst_channels: PackedChannels) -> Self {
+        let kind = match (src_channels, dst_channels) {
+            (PackedChannels::Rgb, PackedChannels::Rgb)
+            | (PackedChannels::Bgr, PackedChannels::Bgr) => PackedChannelOrderKind::Copy3,
+            (PackedChannels::Rgba, PackedChannels::Rgba)
+            | (PackedChannels::Bgra, PackedChannels::Bgra) => PackedChannelOrderKind::Copy4,
+            (PackedChannels::Rgb, PackedChannels::Bgr)
+            | (PackedChannels::Bgr, PackedChannels::Rgb) => PackedChannelOrderKind::Swap3,
+            (PackedChannels::Rgba, PackedChannels::Bgra)
+            | (PackedChannels::Bgra, PackedChannels::Rgba) => PackedChannelOrderKind::Swap4,
+            (PackedChannels::Rgb, PackedChannels::Rgba)
+            | (PackedChannels::Bgr, PackedChannels::Bgra) => PackedChannelOrderKind::AddAlpha,
+            (PackedChannels::Rgb, PackedChannels::Bgra)
+            | (PackedChannels::Bgr, PackedChannels::Rgba) => PackedChannelOrderKind::SwapAddAlpha,
+            (PackedChannels::Rgba, PackedChannels::Rgb)
+            | (PackedChannels::Bgra, PackedChannels::Bgr) => PackedChannelOrderKind::DropAlpha,
+            (PackedChannels::Rgba, PackedChannels::Bgr)
+            | (PackedChannels::Bgra, PackedChannels::Rgb) => PackedChannelOrderKind::SwapDropAlpha,
         };
-        match src_channels {
-            PackedChannels::Rgb => {
-                for (src_pixel, dst_pixel) in src_row
-                    .data()
-                    .chunks_exact(3)
-                    .zip(dst_row.data().chunks_exact_mut(4))
-                    .take(width)
-                {
-                    dst_pixel[0] = src_pixel[0];
-                    dst_pixel[1] = src_pixel[1];
-                    dst_pixel[2] = src_pixel[2];
-                    dst_pixel[3] = 255;
-                }
+        Self { kind }
+    }
+
+    pub(crate) const fn is_copy(self) -> bool {
+        matches!(
+            self.kind,
+            PackedChannelOrderKind::Copy3 | PackedChannelOrderKind::Copy4
+        )
+    }
+
+    #[inline]
+    pub(crate) fn apply_row(self, width: usize, src: &[u8], dst: &mut [u8]) {
+        match self.kind {
+            PackedChannelOrderKind::Copy3 => copy_packed_row::<3>(width, src, dst),
+            PackedChannelOrderKind::Copy4 => copy_packed_row::<4>(width, src, dst),
+            PackedChannelOrderKind::Swap3 => swap_rgb_bgr_row_3(width, src, dst),
+            PackedChannelOrderKind::Swap4 => {
+                // Keep the established scalar/SSSE3/NEON dispatch for the
+                // four-byte shuffle.
+                swap_rgb_bgr_packed_row(PackedChannels::Rgba, width, src, dst);
             }
-            PackedChannels::Rgba => {
-                for (src_pixel, dst_pixel) in src_row
-                    .data()
-                    .chunks_exact(4)
-                    .zip(dst_row.data().chunks_exact_mut(3))
-                    .take(width)
-                {
-                    dst_pixel[0] = src_pixel[0];
-                    dst_pixel[1] = src_pixel[1];
-                    dst_pixel[2] = src_pixel[2];
-                }
+            PackedChannelOrderKind::AddAlpha => {
+                convert_3_to_4::<false>(width, src, dst);
             }
-            PackedChannels::Bgr => {
-                for (src_pixel, dst_pixel) in src_row
-                    .data()
-                    .chunks_exact(3)
-                    .zip(dst_row.data().chunks_exact_mut(4))
-                    .take(width)
-                {
-                    dst_pixel[0] = src_pixel[0];
-                    dst_pixel[1] = src_pixel[1];
-                    dst_pixel[2] = src_pixel[2];
-                    dst_pixel[3] = 255;
-                }
+            PackedChannelOrderKind::SwapAddAlpha => {
+                convert_3_to_4::<true>(width, src, dst);
             }
-            PackedChannels::Bgra => {
-                for (src_pixel, dst_pixel) in src_row
-                    .data()
-                    .chunks_exact(4)
-                    .zip(dst_row.data().chunks_exact_mut(3))
-                    .take(width)
-                {
-                    dst_pixel[0] = src_pixel[0];
-                    dst_pixel[1] = src_pixel[1];
-                    dst_pixel[2] = src_pixel[2];
-                }
+            PackedChannelOrderKind::DropAlpha => {
+                convert_4_to_3::<false>(width, src, dst);
+            }
+            PackedChannelOrderKind::SwapDropAlpha => {
+                convert_4_to_3::<true>(width, src, dst);
             }
         }
-    });
-    result
+    }
 }
 
-fn copy_packed_rgb_bgr_swap_rows(
-    src_channels: PackedChannels,
-    width: usize,
-    src: eidos_core::VisibleRows<'_>,
-    dst: &mut eidos_core::VisibleRowsMut<'_>,
-) -> EidosResult<()> {
-    let mut result = Ok(());
-    dst.for_each_row_mut(|y, mut dst_row| {
-        if result.is_err() {
-            return;
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum PackedChannelOrderKind {
+    Copy3,
+    Copy4,
+    Swap3,
+    Swap4,
+    AddAlpha,
+    SwapAddAlpha,
+    DropAlpha,
+    SwapDropAlpha,
+}
+
+#[inline]
+fn copy_packed_row<const BPP: usize>(width: usize, src: &[u8], dst: &mut [u8]) {
+    let pixels = width.min(src.len() / BPP).min(dst.len() / BPP);
+    let bytes = pixels * BPP;
+    dst[..bytes].copy_from_slice(&src[..bytes]);
+}
+
+#[inline]
+fn swap_rgb_bgr_row_3(width: usize, src: &[u8], dst: &mut [u8]) {
+    let pixels = width.min(src.len() / 3).min(dst.len() / 3);
+    let bytes = pixels * 3;
+    let src = &src[..bytes];
+    let dst = &mut dst[..bytes];
+    let mut offset = 0usize;
+
+    // Two RGB pixels fit in the low six bytes of one scalar word. Stores
+    // overlap the next pair by two bytes; the following store or scalar tail
+    // immediately overwrites them. Exact slices above prove all pointer
+    // accesses are in bounds, and channel_swap_frame rejects aliasing.
+    // Four independent pair transforms give the compiler enough work to hide
+    // load and bit-permutation latency.
+    while offset + 26 <= bytes {
+        for pair_offset in [0usize, 6, 12, 18] {
+            let at = offset + pair_offset;
+            let word = read_u64_at(src, at);
+            write_u64_at(dst, at, swap_rgb24_pair(word));
         }
-        let Some(src_row) = src.row(y) else {
-            result = Err(EidosError::InvalidFrameDescriptor {
-                reason: "packed color conversion source row is outside frame data",
-            });
-            return;
+        offset += 24;
+    }
+
+    while offset + 8 <= bytes {
+        let word = read_u64_at(src, offset);
+        write_u64_at(dst, offset, swap_rgb24_pair(word));
+        offset += 6;
+    }
+
+    for (src_pixel, dst_pixel) in src[offset..bytes]
+        .chunks_exact(3)
+        .zip(dst[offset..bytes].chunks_exact_mut(3))
+    {
+        dst_pixel[0] = src_pixel[2];
+        dst_pixel[1] = src_pixel[1];
+        dst_pixel[2] = src_pixel[0];
+    }
+}
+
+#[inline]
+fn convert_3_to_4<const SWAP_RED_BLUE: bool>(width: usize, src: &[u8], dst: &mut [u8]) {
+    let pixels = width.min(src.len() / 3).min(dst.len() / 4);
+    let src_bytes = pixels * 3;
+    let dst_bytes = pixels * 4;
+    let src = &src[..src_bytes];
+    let dst = &mut dst[..dst_bytes];
+    let mut src_offset = 0usize;
+    let mut dst_offset = 0usize;
+
+    // Reading eight bytes for a six-byte pair lets the common interior use
+    // one load and one store. Exact slices prove pointer accesses are in
+    // bounds; the final one or two pixels remain scalar.
+    while src_offset + 26 <= src_bytes {
+        for pair in 0..4 {
+            let src_at = src_offset + pair * 6;
+            let dst_at = dst_offset + pair * 8;
+            let word = read_u64_at(src, src_at);
+            let output = if SWAP_RED_BLUE {
+                swap_add_opaque_alpha_pair(word)
+            } else {
+                add_opaque_alpha_pair(word)
+            };
+            write_u64_at(dst, dst_at, output);
+        }
+        src_offset += 24;
+        dst_offset += 32;
+    }
+    while src_offset + 8 <= src_bytes {
+        let word = read_u64_at(src, src_offset);
+        let output = if SWAP_RED_BLUE {
+            swap_add_opaque_alpha_pair(word)
+        } else {
+            add_opaque_alpha_pair(word)
         };
-        match src_channels {
-            PackedChannels::Rgb
-            | PackedChannels::Bgr
-            | PackedChannels::Rgba
-            | PackedChannels::Bgra => {
-                swap_rgb_bgr_packed_row(src_channels, width, src_row.data(), dst_row.data());
-            }
+        write_u64_at(dst, dst_offset, output);
+        src_offset += 6;
+        dst_offset += 8;
+    }
+
+    while src_offset < src_bytes {
+        let src_pixel = &src[src_offset..src_offset + 3];
+        let dst_pixel = &mut dst[dst_offset..dst_offset + 4];
+        if SWAP_RED_BLUE {
+            dst_pixel[..3].copy_from_slice(&[src_pixel[2], src_pixel[1], src_pixel[0]]);
+        } else {
+            dst_pixel[..3].copy_from_slice(src_pixel);
         }
-    });
-    result
+        dst_pixel[3] = 255;
+        src_offset += 3;
+        dst_offset += 4;
+    }
+}
+
+#[inline]
+fn convert_4_to_3<const SWAP_RED_BLUE: bool>(width: usize, src: &[u8], dst: &mut [u8]) {
+    let pixels = width.min(src.len() / 4).min(dst.len() / 3);
+    let src = &src[..pixels * 4];
+    let dst = &mut dst[..pixels * 3];
+    let mut index = 0usize;
+
+    // The fourth byte overlaps the following pixel and is overwritten by the
+    // next word or scalar tail. Keeping one pixel per store avoids the severe
+    // store-forwarding penalty of packing two 24-bit outputs into u64 stores.
+    while index + 1 < pixels {
+        let src_offset = index * 4;
+        let output = drop_alpha_pixel::<SWAP_RED_BLUE>(read_u32_at(src, src_offset));
+        let dst_offset = index * 3;
+        dst[dst_offset..dst_offset + 4].copy_from_slice(&output.to_le_bytes());
+        index += 1;
+    }
+
+    if index < pixels {
+        let src_offset = index * 4;
+        let dst_offset = index * 3;
+        let src_pixel = &src[src_offset..src_offset + 4];
+        let dst_pixel = &mut dst[dst_offset..dst_offset + 3];
+        if SWAP_RED_BLUE {
+            dst_pixel.copy_from_slice(&[src_pixel[2], src_pixel[1], src_pixel[0]]);
+        } else {
+            dst_pixel.copy_from_slice(&src_pixel[..3]);
+        }
+    }
+}
+
+#[inline(always)]
+fn drop_alpha_pixel<const SWAP_RED_BLUE: bool>(word: u32) -> u32 {
+    if SWAP_RED_BLUE {
+        ((word & 0x0000_00ff) << 16) | (word & 0x0000_ff00) | ((word & 0x00ff_0000) >> 16)
+    } else {
+        word & 0x00ff_ffff
+    }
+}
+
+#[inline(always)]
+#[allow(unsafe_code)]
+fn read_u32_at(bytes: &[u8], offset: usize) -> u32 {
+    debug_assert!(
+        offset
+            .checked_add(core::mem::size_of::<u32>())
+            .is_some_and(|end| end <= bytes.len())
+    );
+    // Each caller clips the row to an exact pixel extent and proves the
+    // fixed-width word lies inside it before entering the hot loop.
+    unsafe { u32::from_le(bytes.as_ptr().add(offset).cast::<u32>().read_unaligned()) }
+}
+
+#[inline(always)]
+#[allow(unsafe_code)]
+fn read_u64_at(bytes: &[u8], offset: usize) -> u64 {
+    debug_assert!(
+        offset
+            .checked_add(core::mem::size_of::<u64>())
+            .is_some_and(|end| end <= bytes.len())
+    );
+    // Each caller clips the row to an exact pixel extent and proves the
+    // fixed-width word lies inside it before entering the hot loop.
+    unsafe { u64::from_le(bytes.as_ptr().add(offset).cast::<u64>().read_unaligned()) }
+}
+
+#[inline(always)]
+#[allow(unsafe_code)]
+fn write_u64_at(bytes: &mut [u8], offset: usize, word: u64) {
+    debug_assert!(
+        offset
+            .checked_add(core::mem::size_of::<u64>())
+            .is_some_and(|end| end <= bytes.len())
+    );
+    // The same clipped-row proof covers the deliberately overlapping packed
+    // stores; a following store or the scalar tail rewrites the overlap.
+    unsafe {
+        bytes
+            .as_mut_ptr()
+            .add(offset)
+            .cast::<u64>()
+            .write_unaligned(word.to_le());
+    }
+}
+
+#[inline(always)]
+fn swap_rgb24_pair(word: u64) -> u64 {
+    let reversed = word.swap_bytes();
+    (reversed >> 40) | ((reversed & 0x0000_00ff_ffff_0000) << 8)
+}
+
+#[inline(always)]
+fn add_opaque_alpha_pair(word: u64) -> u64 {
+    const RGB24: u64 = 0x00ff_ffff;
+    const OPAQUE_ALPHA: u64 = 0xff00_0000_ff00_0000;
+    (word & RGB24) | ((word & (RGB24 << 24)) << 8) | OPAQUE_ALPHA
+}
+
+#[inline(always)]
+fn swap_add_opaque_alpha_pair(word: u64) -> u64 {
+    add_opaque_alpha_pair(swap_rgb24_pair(word))
+}
+
+pub(super) fn copy_packed_channel_order_row(
+    plan: PackedChannelOrderPlan,
+    width: usize,
+    src: &[u8],
+    dst: &mut [u8],
+) {
+    plan.apply_row(width, src, dst);
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -239,6 +377,185 @@ pub(crate) fn rgba_offsets(channels: PackedChannels) -> RgbaOffsets {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn channel_order_plan_specializes_every_physical_layout_pair() {
+        use PackedChannelOrderKind::*;
+
+        let cases = [
+            (PackedChannels::Rgb, PackedChannels::Rgb, Copy3),
+            (PackedChannels::Rgb, PackedChannels::Bgr, Swap3),
+            (PackedChannels::Rgb, PackedChannels::Rgba, AddAlpha),
+            (PackedChannels::Rgb, PackedChannels::Bgra, SwapAddAlpha),
+            (PackedChannels::Bgr, PackedChannels::Rgb, Swap3),
+            (PackedChannels::Bgr, PackedChannels::Bgr, Copy3),
+            (PackedChannels::Bgr, PackedChannels::Rgba, SwapAddAlpha),
+            (PackedChannels::Bgr, PackedChannels::Bgra, AddAlpha),
+            (PackedChannels::Rgba, PackedChannels::Rgb, DropAlpha),
+            (PackedChannels::Rgba, PackedChannels::Bgr, SwapDropAlpha),
+            (PackedChannels::Rgba, PackedChannels::Rgba, Copy4),
+            (PackedChannels::Rgba, PackedChannels::Bgra, Swap4),
+            (PackedChannels::Bgra, PackedChannels::Rgb, SwapDropAlpha),
+            (PackedChannels::Bgra, PackedChannels::Bgr, DropAlpha),
+            (PackedChannels::Bgra, PackedChannels::Rgba, Swap4),
+            (PackedChannels::Bgra, PackedChannels::Bgra, Copy4),
+        ];
+
+        for (src, dst, expected) in cases {
+            assert_eq!(PackedChannelOrderPlan::new(src, dst).kind, expected);
+        }
+    }
+
+    #[test]
+    fn scalar_pair_word_transforms_match_byte_layout_oracles() {
+        for seed in 0u32..4096 {
+            let bytes: [u8; 8] = std::array::from_fn(|lane| {
+                seed.wrapping_mul(0x9e37_79b9)
+                    .rotate_left((lane * 5) as u32)
+                    .wrapping_add((lane as u32).wrapping_mul(0x045d_9f3b)) as u8
+            });
+            let word = u64::from_le_bytes(bytes);
+
+            assert_eq!(
+                &swap_rgb24_pair(word).to_le_bytes()[..6],
+                &[bytes[2], bytes[1], bytes[0], bytes[5], bytes[4], bytes[3]],
+                "swap3 seed {seed}"
+            );
+            assert_eq!(
+                add_opaque_alpha_pair(word).to_le_bytes(),
+                [
+                    bytes[0], bytes[1], bytes[2], 255, bytes[3], bytes[4], bytes[5], 255,
+                ],
+                "add alpha seed {seed}"
+            );
+            assert_eq!(
+                swap_add_opaque_alpha_pair(word).to_le_bytes(),
+                [
+                    bytes[2], bytes[1], bytes[0], 255, bytes[5], bytes[4], bytes[3], 255,
+                ],
+                "swap-add alpha seed {seed}"
+            );
+        }
+    }
+
+    #[test]
+    fn scalar_channel_order_rows_match_oracle_at_every_block_tail_and_slice_limit() {
+        const CHANNELS: [PackedChannels; 4] = [
+            PackedChannels::Rgb,
+            PackedChannels::Bgr,
+            PackedChannels::Rgba,
+            PackedChannels::Bgra,
+        ];
+
+        for src_channels in CHANNELS {
+            for dst_channels in CHANNELS {
+                let plan = PackedChannelOrderPlan::new(src_channels, dst_channels);
+                for pixels in 0..=35usize {
+                    // One pass makes the requested width the limiting factor;
+                    // another makes both slices end in partial pixels. This
+                    // exercises every remainder of the two-pixel word kernels.
+                    assert_row_matches_oracle(
+                        plan,
+                        src_channels,
+                        dst_channels,
+                        pixels,
+                        pixels + 5,
+                        0,
+                        0,
+                    );
+                    for src_tail in 0..src_channels.bytes_per_pixel() {
+                        for dst_tail in 0..dst_channels.bytes_per_pixel() {
+                            assert_row_matches_oracle(
+                                plan,
+                                src_channels,
+                                dst_channels,
+                                pixels + 5,
+                                pixels,
+                                src_tail,
+                                dst_tail,
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    fn assert_row_matches_oracle(
+        plan: PackedChannelOrderPlan,
+        src_channels: PackedChannels,
+        dst_channels: PackedChannels,
+        requested_width: usize,
+        available_pixels: usize,
+        src_tail: usize,
+        dst_tail: usize,
+    ) {
+        let src_bpp = src_channels.bytes_per_pixel();
+        let dst_bpp = dst_channels.bytes_per_pixel();
+        let mut src = vec![0x6d; available_pixels * src_bpp + src_tail];
+        for (index, pixel) in src[..available_pixels * src_bpp]
+            .chunks_exact_mut(src_bpp)
+            .enumerate()
+        {
+            encode_test_pixel(src_channels, index, pixel);
+        }
+        let source_before = src.clone();
+        let mut actual = vec![0xa5; available_pixels * dst_bpp + dst_tail];
+        let mut expected = actual.clone();
+        let converted = requested_width.min(available_pixels);
+        for index in 0..converted {
+            let src_offset = index * src_bpp;
+            let dst_offset = index * dst_bpp;
+            convert_test_pixel(
+                src_channels,
+                dst_channels,
+                &src[src_offset..src_offset + src_bpp],
+                &mut expected[dst_offset..dst_offset + dst_bpp],
+            );
+        }
+
+        plan.apply_row(requested_width, &src, &mut actual);
+        assert_eq!(
+            actual, expected,
+            "{src_channels:?}->{dst_channels:?}, requested={requested_width}, available={available_pixels}, src_tail={src_tail}, dst_tail={dst_tail}"
+        );
+        assert_eq!(
+            src, source_before,
+            "source changed for {src_channels:?}->{dst_channels:?}"
+        );
+    }
+
+    fn encode_test_pixel(channels: PackedChannels, index: usize, pixel: &mut [u8]) {
+        let values = [
+            (index as u8).wrapping_mul(17).wrapping_add(3),
+            (index as u8).wrapping_mul(29).wrapping_add(5),
+            (index as u8).wrapping_mul(43).wrapping_add(7),
+            (index as u8).wrapping_mul(61).wrapping_add(11),
+        ];
+        let offsets = rgba_offsets(channels);
+        pixel[offsets.r] = values[0];
+        pixel[offsets.g] = values[1];
+        pixel[offsets.b] = values[2];
+        if let Some(alpha) = offsets.a {
+            pixel[alpha] = values[3];
+        }
+    }
+
+    fn convert_test_pixel(
+        src_channels: PackedChannels,
+        dst_channels: PackedChannels,
+        src: &[u8],
+        dst: &mut [u8],
+    ) {
+        let src_offsets = rgba_offsets(src_channels);
+        let dst_offsets = rgba_offsets(dst_channels);
+        dst[dst_offsets.r] = src[src_offsets.r];
+        dst[dst_offsets.g] = src[src_offsets.g];
+        dst[dst_offsets.b] = src[src_offsets.b];
+        if let Some(dst_alpha) = dst_offsets.a {
+            dst[dst_alpha] = src_offsets.a.map_or(255, |src_alpha| src[src_alpha]);
+        }
+    }
 
     #[test]
     fn packed_conversion_plan_classifies_layout_modes() {

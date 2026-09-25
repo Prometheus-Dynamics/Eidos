@@ -1,9 +1,13 @@
 use eidos_benches::{
-    BenchCacheMode, BenchFrameSize, BenchInputFixture, operation_support_summary,
-    operation_support_summary_markdown, run_support_rows_benchmarks_with_cache_mode,
+    BenchCacheMode, BenchFrameSize, BenchInputFixture, expected_myra_matrix_cells_csv,
+    myra_matrix_coverage_markdown, myra_operation_variants_csv, operation_support_summary,
+    operation_support_summary_markdown, registered_support_route_contracts,
+    run_support_rows_benchmarks_with_cache_mode,
     run_support_rows_benchmarks_with_fixture_and_cache_mode, support_benchmarks_markdown,
-    support_matrix_markdown, support_matrix_rows, support_metrics_coverage_markdown,
-    support_metrics_crate_markdowns, support_metrics_index_markdown,
+    support_capabilities_csv, support_capabilities_markdown, support_matrix_markdown,
+    support_matrix_rows, support_metrics_coverage_markdown, support_metrics_crate_markdowns,
+    support_metrics_index_markdown, support_route_contract_summary_csv, support_route_manifest_csv,
+    support_route_observations_csv,
 };
 use eidos_core::{CvPathKind, FourCc};
 use std::collections::BTreeSet;
@@ -13,6 +17,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let should_bench = args.iter().any(|arg| arg == "--bench");
     let matrix_out = arg_value(&args, "--matrix-out");
     let summary_out = arg_value(&args, "--summary-out");
+    let coverage_out = arg_value(&args, "--coverage-out");
+    let variant_manifest_out = arg_value(&args, "--variant-manifest-out");
+    let cell_manifest_out = arg_value(&args, "--cell-manifest-out");
+    let route_contract_manifest_out = arg_value(&args, "--route-contract-manifest-out");
+    let route_contract_summary_out = arg_value(&args, "--route-contract-summary-out");
     let bench_out = arg_value(&args, "--bench-out");
     let metrics_dir = arg_value(&args, "--metrics-dir");
     let crate_filter = csv_filter(&args, &["--crates", "--crate"]);
@@ -45,6 +54,27 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let should_print_matrix = matrix_out.is_none() && metrics_dir.is_none();
     if let Some(path) = summary_out {
         std::fs::write(path, &summary)?;
+    }
+    if let Some(path) = coverage_out {
+        std::fs::write(path, myra_matrix_coverage_markdown())?;
+    }
+    if let Some(path) = variant_manifest_out {
+        std::fs::write(path, myra_operation_variants_csv())?;
+    }
+    if let Some(path) = cell_manifest_out {
+        std::fs::write(path, expected_myra_matrix_cells_csv())?;
+    }
+    if let Some(path) = route_contract_manifest_out {
+        std::fs::write(
+            path,
+            support_route_manifest_csv(&registered_support_route_contracts()?)?,
+        )?;
+    }
+    if let Some(path) = route_contract_summary_out {
+        std::fs::write(
+            path,
+            support_route_contract_summary_csv(&registered_support_route_contracts()?)?,
+        )?;
     }
     let matrix = support_matrix_markdown(&rows);
     if let Some(path) = matrix_out {
@@ -337,7 +367,19 @@ fn write_metrics_dir(
     )?;
     std::fs::write(
         std::path::Path::new(path).join("coverage.md"),
-        support_metrics_coverage_markdown(),
+        support_metrics_coverage_markdown(reports),
+    )?;
+    std::fs::write(
+        std::path::Path::new(path).join("capabilities.md"),
+        support_capabilities_markdown(reports),
+    )?;
+    std::fs::write(
+        std::path::Path::new(path).join("capabilities.csv"),
+        support_capabilities_csv(reports),
+    )?;
+    std::fs::write(
+        std::path::Path::new(path).join("route-observations.csv"),
+        support_route_observations_csv(reports),
     )?;
     for (crate_name, markdown) in support_metrics_crate_markdowns(reports) {
         std::fs::write(

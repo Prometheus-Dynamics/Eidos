@@ -178,7 +178,7 @@ impl<const N: usize> WeightedAlignedBandSplitter<N> {
 
         let mut splits_cy = [0usize; N];
         let mut previous_cy = 0usize;
-        for target_index in 0..N {
+        for (target_index, split_cy_out) in splits_cy.iter_mut().enumerate() {
             let target = total_cost.saturating_mul(target_index + 1) / (N + 1);
             let remaining_splits = (N - 1).saturating_sub(target_index);
             let min_cy = previous_cy.saturating_add(1);
@@ -205,7 +205,7 @@ impl<const N: usize> WeightedAlignedBandSplitter<N> {
                     best_cy = split_cy;
                 }
             }
-            splits_cy[target_index] = best_cy;
+            *split_cy_out = best_cy;
             previous_cy = best_cy;
         }
 

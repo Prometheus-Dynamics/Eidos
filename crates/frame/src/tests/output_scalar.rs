@@ -341,6 +341,85 @@ fn temporal_byte_rows_match_scalar_oracles_for_tail_widths() {
 }
 
 #[test]
+fn masked_trail_row_matches_nonbinary_mask_oracle_at_swar_and_tail_boundaries() {
+    const WIDTHS: &[usize] = &[
+        0, 1, 2, 3, 4, 5, 7, 8, 9, 15, 16, 17, 31, 32, 33, 63, 64, 65,
+    ];
+    const MASK_VALUES: &[u8] = &[0, 1, 2, 17, 127, 128, 254, 255];
+    const PIXEL_VALUES: &[u8] = &[0, 1, 3, 4, 31, 32, 127, 223, 224, 251, 252, 254, 255];
+    const DELTAS: &[u8] = &[0, 1, 4, 32, 127, 254, 255];
+
+    for &width in WIDTHS {
+        let mask: Vec<u8> = (0..width + 5)
+            .map(|x| MASK_VALUES[(x * 5 + width) % MASK_VALUES.len()])
+            .collect();
+        for &add_value in DELTAS {
+            for &sub_value in DELTAS {
+                let mut row = vec![0xA5; width + 9];
+                for (x, value) in row[..width].iter_mut().enumerate() {
+                    *value =
+                        PIXEL_VALUES[(x * 7 + usize::from(add_value) + usize::from(sub_value))
+                            % PIXEL_VALUES.len()];
+                }
+                let mut expected = row.clone();
+                for x in 0..width {
+                    expected[x] = if mask[x] == 0 {
+                        expected[x].saturating_sub(sub_value)
+                    } else {
+                        expected[x].saturating_add(add_value)
+                    };
+                }
+
+                masked_saturating_add_else_sub_u8_row(width, &mask, &mut row, add_value, sub_value);
+
+                assert_eq!(
+                    row, expected,
+                    "width={width}, add={add_value}, sub={sub_value}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn masked_trail_row_uniform_and_mixed_words_match_exhaustive_byte_oracles() {
+    let mask = [
+        0, 0, 0, 0, 0, 0, 0, 0, // all inactive
+        1, 2, 17, 127, 128, 254, 255, 1, // all active, including nonbinary values
+        0, 255, 0, 1, 0, 128, 0, 2, // mixed
+    ];
+
+    for delta in u8::MIN..=u8::MAX {
+        for input in u8::MIN..=u8::MAX {
+            let mut row = [input; 24];
+            let expected = core::array::from_fn(|x| {
+                if mask[x] == 0 {
+                    input.saturating_sub(delta)
+                } else {
+                    input.saturating_add(delta)
+                }
+            });
+            masked_saturating_add_else_sub_u8_row(24, &mask, &mut row, delta, delta);
+            assert_eq!(row, expected, "input={input}, delta={delta}");
+        }
+    }
+
+    for width in [7usize, 8, 9, 15, 16, 17, 23, 24] {
+        let mut row: Vec<u8> = (0..29).map(|x| ((x * 37 + 11) & 0xff) as u8).collect();
+        let mut expected = row.clone();
+        for x in 0..width {
+            expected[x] = if mask[x] == 0 {
+                expected[x].saturating_sub(251)
+            } else {
+                expected[x].saturating_add(254)
+            };
+        }
+        masked_saturating_add_else_sub_u8_row(width, &mask, &mut row, 254, 251);
+        assert_eq!(row, expected, "width={width}");
+    }
+}
+
+#[test]
 fn mask_highlight_blend_packed_rows_match_scalar_oracles_for_tail_widths() {
     for channels in [
         PackedChannels::Rgb,

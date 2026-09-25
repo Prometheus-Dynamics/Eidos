@@ -505,7 +505,7 @@ impl DualGridDirectCellGate {
         args: DualGridDirectCellGateArgs<'_>,
         scratch: &mut DualGridDirectCellGateScratch,
     ) -> EidosResult<DualGridDirectCellGateReport> {
-        if args.tile_size == 0 || args.tile_size % 2 != 0 {
+        if args.tile_size == 0 || !args.tile_size.is_multiple_of(2) {
             return Err(EidosError::InvalidFrameDescriptor {
                 reason: "dual-grid direct cell gate tile size must be positive and even",
             });
@@ -816,7 +816,7 @@ impl DualGridDirectCellActiveChecker {
         args: DualGridDirectCellActiveArgs<'_>,
         scratch: &mut DualGridDirectCellActiveScratch,
     ) -> EidosResult<DualGridDirectCellActiveReport> {
-        if args.tile_size == 0 || args.tile_size % 2 != 0 {
+        if args.tile_size == 0 || !args.tile_size.is_multiple_of(2) {
             return Err(EidosError::InvalidFrameDescriptor {
                 reason: "dual-grid direct cell active tile size must be positive and even",
             });
@@ -878,7 +878,7 @@ impl DualGridDirectCellRowCostScorer {
         args: DualGridDirectCellRowCostArgs<'_>,
         scratch: &mut DualGridDirectCellRowCostScratch,
     ) -> EidosResult<DualGridDirectCellRowCostReport> {
-        if args.tile_size == 0 || args.tile_size % 2 != 0 {
+        if args.tile_size == 0 || !args.tile_size.is_multiple_of(2) {
             return Err(EidosError::InvalidFrameDescriptor {
                 reason: "dual-grid direct row cost tile size must be positive and even",
             });
@@ -1006,7 +1006,7 @@ impl<const N: usize> TraceDualGridDirectCellAutoBandSplitCleaner<N> {
         args: TraceDualGridDirectCellAutoBandSplitArgs<'_>,
         scratch: &mut TraceDualGridDirectCellAutoBandSplitScratch<N>,
     ) -> EidosResult<TraceDualGridDirectCellAutoBandSplitReport<N>> {
-        if args.tile_size == 0 || args.tile_size % 2 != 0 {
+        if args.tile_size == 0 || !args.tile_size.is_multiple_of(2) {
             return Err(EidosError::InvalidFrameDescriptor {
                 reason: "dual-grid direct auto split tile size must be positive and even",
             });
@@ -1112,7 +1112,7 @@ impl<const N: usize> TraceDualGridDirectCellEqualBandSplitter<N> {
         args: TraceDualGridDirectCellEqualBandSplitArgs<N>,
         scratch: &mut TraceDualGridDirectCellEqualBandSplitScratch,
     ) -> EidosResult<TraceDualGridDirectCellEqualBandSplitReport<N>> {
-        if args.tile_size == 0 || args.tile_size % 2 != 0 {
+        if args.tile_size == 0 || !args.tile_size.is_multiple_of(2) {
             return Err(EidosError::InvalidFrameDescriptor {
                 reason: "dual-grid equal band split tile size must be positive and even",
             });
@@ -1194,7 +1194,7 @@ impl<const N: usize> TraceDualGridDirectCellBandSplitPlanner<N> {
         args: TraceDualGridDirectCellBandSplitPlanArgs<'_, N>,
         scratch: &mut TraceDualGridDirectCellBandSplitPlanScratch<N>,
     ) -> EidosResult<TraceDualGridDirectCellBandSplitPlanReport<N>> {
-        if args.tile_size == 0 || args.tile_size % 2 != 0 {
+        if args.tile_size == 0 || !args.tile_size.is_multiple_of(2) {
             return Err(EidosError::InvalidFrameDescriptor {
                 reason: "dual-grid direct split planner tile size must be positive and even",
             });

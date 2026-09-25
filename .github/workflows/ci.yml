@@ -53,9 +53,60 @@ jobs:
       - name: Build docs
         run: cargo doc --workspace --no-deps
 
+  desktop-feature-matrix:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - profile: scalar
+            features: ""
+          - profile: rayon
+            features: rayon
+          - profile: simd
+            features: simd
+          - profile: simd+rayon
+            features: simd,rayon
+          - profile: x86
+            features: x86
+          - profile: x86+rayon
+            features: x86,rayon
+          - profile: x86+simd
+            features: x86,simd
+          - profile: x86+simd+rayon
+            features: x86,simd,rayon
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: desktop-${{ matrix.profile }}
+
+      - name: Check facade and benchmark profile
+        env:
+          EIDOS_FEATURES: ${{ matrix.features }}
+        run: |
+          feature_args=()
+          if [[ -n "$EIDOS_FEATURES" ]]; then
+            feature_args=(--features "$EIDOS_FEATURES")
+          fi
+          cargo check --locked --no-default-features "${feature_args[@]}" -p eidos
+          cargo test --locked --no-default-features "${feature_args[@]}" \
+            -p eidos-benches --bin myra_ops_matrix \
+            implementation_label_tracks_every_backend_feature
+          cargo test --locked --no-default-features "${feature_args[@]}" \
+            -p eidos-benches --bin myra_ops_bench \
+            implementation_labels_are_truthful_and_canonical
+
   non-x86-all-features:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - name: Checkout
         uses: actions/checkout@v5
@@ -73,6 +124,29 @@ jobs:
 
       - name: Check all features on non-x86 target
         run: cargo check --workspace --all-features --target aarch64-unknown-linux-gnu
+
+      - name: Check AArch64 benchmark profile combinations
+        run: |
+          for features in \
+            "" \
+            rayon \
+            simd \
+            simd,rayon \
+            neon \
+            neon,rayon \
+            simd,neon \
+            simd,neon,rayon
+          do
+            feature_args=()
+            if [[ -n "$features" ]]; then
+              feature_args=(--features "$features")
+            fi
+            cargo check --locked --target aarch64-unknown-linux-gnu \
+              --no-default-features "${feature_args[@]}" -p eidos
+            cargo check --locked --target aarch64-unknown-linux-gnu \
+              --no-default-features "${feature_args[@]}" --tests \
+              -p eidos-benches --bin myra_ops_matrix
+          done
 
   package-surface:
     runs-on: ubuntu-latest

@@ -258,6 +258,64 @@ fn warp_perspective_linear_packed4_uses_fixed_point_stepping() {
 }
 
 #[test]
+fn warp_perspective_linear_packed3_uses_const_generic_fixed_point_stepping() {
+    let source = [
+        0, 10, 20, 40, 50, 60, 80, 90, 100, 120, 130, 140, 160, 170, 180, 200, 210, 220,
+    ];
+    let mut src = FrameFixture::new(FixtureSize {
+        width: 3,
+        height: 2,
+    })
+    .format(FixtureFormat::Rgb3)
+    .stride_padding(2)
+    .build()
+    .expect("src");
+    src.visible_rows_mut(0)
+        .expect("rows")
+        .for_each_row_mut(|y, mut row| {
+            row.data()[0..9].copy_from_slice(&source[y * 9..y * 9 + 9]);
+        });
+    let mut dst = FrameFixture::new(FixtureSize {
+        width: 4,
+        height: 2,
+    })
+    .format(FixtureFormat::Rgb3)
+    .stride_padding(3)
+    .build()
+    .expect("dst");
+    let transform =
+        PerspectiveTransform::new([[1.0, 0.25, 0.0], [0.125, 1.0, 0.0], [0.125, 0.0, 1.0]]);
+
+    FrameWarper::new()
+        .warp_perspective(WarpPerspectiveArgs {
+            src: &src,
+            dst: &mut dst,
+            dst_to_src: transform,
+            interpolation: Interpolation::Linear,
+            border: BorderMode::Clamp,
+        })
+        .expect("fixed-point perspective packed3 linear warp");
+
+    let map = (0..2)
+        .flat_map(|y| {
+            (0..4).map(move |x| {
+                transform
+                    .apply(PointF {
+                        x: x as f32,
+                        y: y as f32,
+                    })
+                    .unwrap()
+            })
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        visible_plane_bytes(&dst, 12, 2),
+        packed3_linear_map_clamp_oracle(&source, 3, 2, &map)
+    );
+    assert_padding_bytes(&dst, 12, 2, 3);
+}
+
+#[test]
 fn warp_perspective_window_linear_packed4_uses_fixed_point_stepping() {
     let source = [
         0, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100, 110, 120, 130, 140, 150, 160, 170, 180, 190,

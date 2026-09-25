@@ -119,25 +119,6 @@ pub(crate) fn color_operation_id(operation: &str) -> CvOperationId {
     }
 }
 
-pub(crate) fn geometry_operation_id(operation: &str) -> CvOperationId {
-    match operation {
-        "rotate" => CvOperationId::GeometryFrameRotator,
-        "flip" => CvOperationId::GeometryFrameFlipper,
-        "crop" => CvOperationId::GeometryFrameCropper,
-        "remap"
-        | "remap_linear"
-        | "remap_general_nearest"
-        | "remap_prepared_translation_nearest"
-        | "remap_prepared_fixed_point_linear"
-        | "remap_prepared_compact_fixed_point_linear" => CvOperationId::GeometryRemapper,
-        "warp_affine_identity_copy" | "warp_affine_translation_nearest" => {
-            CvOperationId::GeometryFrameWarper
-        }
-        "warp_affine_linear" => CvOperationId::GeometryFrameWarper,
-        _ => CvOperationId::Unknown,
-    }
-}
-
 pub(crate) fn motion_operation_id(operation: &str) -> CvOperationId {
     match operation {
         "absolute_difference" => CvOperationId::MotionAbsoluteDifference,

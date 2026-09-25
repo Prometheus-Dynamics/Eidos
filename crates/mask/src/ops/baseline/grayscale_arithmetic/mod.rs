@@ -3,57 +3,45 @@ pub(crate) fn grayscale_arithmetic_rows(
     config: GrayscaleArithmeticConfig,
     lhs: eidos_frame::LumaRows<'_>,
     rhs: eidos_frame::LumaRows<'_>,
-    dst: &mut eidos_core::VisibleRowsMut<'_>,
-) -> EidosResult<()> {
+    dst: &mut eidos_core::FrameLease,
+) -> EidosResult<GrayscaleArithmeticExecutionReport> {
+    let dst_shape = dst.plane_shape(0)?;
     if lhs.len() != rhs.len()
         || lhs.width() != rhs.width()
-        || lhs.len() != dst.len()
-        || lhs.width() != dst.row_bytes()
+        || lhs.len() != dst_shape.height
+        || lhs.width() != dst_shape.row_bytes
     {
         return Err(EidosError::IncompatibleFrames {
             reason: "grayscale arithmetic source luma and destination mask shapes differ",
         });
     }
-    let width = lhs.width();
-    let mut result = Ok(());
-    dst.for_each_row_mut(|y, mut dst_row| {
-        if result.is_err() {
-            return;
+    if matches!(
+        (lhs.kind(), rhs.kind()),
+        (
+            LumaSourceKind::Native | LumaSourceKind::Nv12,
+            LumaSourceKind::Native | LumaSourceKind::Nv12
+        )
+    ) {
+        let visible_bytes = lhs.width().saturating_mul(lhs.len());
+        if !eidos_frame::row_execution::auto_prefers_rayon(lhs.len(), visible_bytes)
+            && grayscale_arithmetic_tightly_packed(config, lhs, rhs, dst)?
+        {
+            return Ok(GrayscaleArithmeticExecutionReport::serial());
         }
-        let lhs_row = match lhs.row(y) {
-            Ok(row) => row,
-            Err(err) => {
-                result = Err(err);
-                return;
-            }
-        };
-        let rhs_row = match rhs.row(y) {
-            Ok(row) => row,
-            Err(err) => {
-                result = Err(err);
-                return;
-            }
-        };
-        if grayscale_arithmetic_fast_row(config, lhs_row, rhs_row, &mut dst_row).is_some() {
-            return;
+    }
+
+    let width = lhs.width();
+    let rows = eidos_frame::row_execution::for_each_visible_row_mut(dst, 0, |y, dst_row| {
+        let lhs_row = lhs.row(y)?;
+        let rhs_row = rhs.row(y)?;
+        if grayscale_arithmetic_fast_row(config, lhs_row, rhs_row, dst_row).is_some() {
+            return Ok(());
         }
         for x in 0..width {
-            let lhs_value = match lhs_row.value(x) {
-                Ok(value) => value,
-                Err(err) => {
-                    result = Err(err);
-                    return;
-                }
-            };
-            let rhs_value = match rhs_row.value(x) {
-                Ok(value) => value,
-                Err(err) => {
-                    result = Err(err);
-                    return;
-                }
-            };
+            let lhs_value = lhs_row.value(x)?;
+            let rhs_value = rhs_row.value(x)?;
             let value = grayscale_arithmetic_value(config.op, lhs_value, rhs_value);
-            dst_row.data()[x] = match config.threshold {
+            dst_row[x] = match config.threshold {
                 Some(threshold) => {
                     if value >= threshold {
                         255
@@ -64,18 +52,118 @@ pub(crate) fn grayscale_arithmetic_rows(
                 None => value,
             };
         }
-    });
-    result
+        Ok(())
+    })?;
+    Ok(GrayscaleArithmeticExecutionReport::from_rows(rows))
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct GrayscaleArithmeticExecutionReport {
+    used_rayon: bool,
+    worker_threads: usize,
+}
+
+impl GrayscaleArithmeticExecutionReport {
+    const fn serial() -> Self {
+        Self {
+            used_rayon: false,
+            worker_threads: 1,
+        }
+    }
+
+    const fn from_rows(report: eidos_frame::row_execution::RowExecutionReport) -> Self {
+        Self {
+            used_rayon: report.used_rayon(),
+            worker_threads: report.worker_threads(),
+        }
+    }
+
+    pub(crate) const fn used_rayon(self) -> bool {
+        self.used_rayon
+    }
+
+    pub(crate) const fn worker_threads(self) -> usize {
+        self.worker_threads
+    }
+}
+
+/// Processes two contiguous native luma spans as one serial kernel call.
+///
+/// Automatic scheduling is checked before this helper is entered. Keeping the
+/// packed-plane route serial avoids bypassing Rayon on large frames while
+/// removing per-row dispatch for the small and medium native cases where the
+/// shared scheduler would run on the calling thread.
+#[inline(never)]
+fn grayscale_arithmetic_tightly_packed(
+    config: GrayscaleArithmeticConfig,
+    lhs: eidos_frame::LumaRows<'_>,
+    rhs: eidos_frame::LumaRows<'_>,
+    dst: &mut eidos_core::FrameLease,
+) -> EidosResult<bool> {
+    if !matches!(
+        (lhs.kind(), rhs.kind()),
+        (
+            LumaSourceKind::Native | LumaSourceKind::Nv12,
+            LumaSourceKind::Native | LumaSourceKind::Nv12
+        )
+    ) || !matches!(dst.descriptor().fourcc, FourCc::R8 | FourCc::GREY)
+    {
+        return Ok(false);
+    }
+    let (Some(lhs_data), Some(rhs_data)) = (lhs.contiguous_data(), rhs.contiguous_data()) else {
+        return Ok(false);
+    };
+    let width = lhs.width();
+    let height = lhs.len();
+    let visible_len = width
+        .checked_mul(height)
+        .ok_or(EidosError::InvalidFrameDescriptor {
+            reason: "grayscale arithmetic contiguous visible byte count overflowed",
+        })?;
+    let shape = dst.plane_shape(0)?;
+    if shape.height != height || shape.row_bytes != width || shape.stride != width {
+        return Ok(false);
+    }
+    let lhs = lhs_data
+        .get(..visible_len)
+        .ok_or(EidosError::InvalidFrameDescriptor {
+            reason: "grayscale arithmetic contiguous lhs is shorter than its visible span",
+        })?;
+    let rhs = rhs_data
+        .get(..visible_len)
+        .ok_or(EidosError::InvalidFrameDescriptor {
+            reason: "grayscale arithmetic contiguous rhs is shorter than its visible span",
+        })?;
+    let mut planes = dst.planes_mut();
+    let plane = planes
+        .get_mut(0)
+        .ok_or(EidosError::InvalidFrameDescriptor {
+            reason: "grayscale arithmetic destination has no writable plane",
+        })?;
+    let dst = plane
+        .data()
+        .get_mut(..visible_len)
+        .ok_or(EidosError::InvalidFrameDescriptor {
+            reason: "grayscale arithmetic contiguous destination is shorter than its visible span",
+        })?;
+    eidos_frame::grayscale_arithmetic_native_row(
+        grayscale_arithmetic_mode(config.op),
+        config.threshold,
+        lhs,
+        rhs,
+        dst,
+    );
+    Ok(true)
 }
 
 pub(crate) fn grayscale_arithmetic_fast_row(
     config: GrayscaleArithmeticConfig,
     lhs_row: eidos_frame::LumaRow<'_>,
     rhs_row: eidos_frame::LumaRow<'_>,
-    dst_row: &mut eidos_core::VisibleRowMut<'_>,
+    dst_row: &mut [u8],
 ) -> Option<()> {
     let width = lhs_row.width();
-    let dst = dst_row.data().get_mut(..width)?;
+    let dst = dst_row.get_mut(..width)?;
     if matches!(
         (lhs_row.kind(), rhs_row.kind()),
         (

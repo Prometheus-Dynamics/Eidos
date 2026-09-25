@@ -1,4 +1,5 @@
 use super::*;
+use std::sync::atomic::{AtomicU8, Ordering};
 
 pub(crate) fn is_identity_remap(map: &[PointF], width: usize) -> bool {
     if width == 0 {
@@ -58,12 +59,12 @@ pub(crate) fn affine_axis_aligned(
     Some((sx, sy, tx, ty))
 }
 
-pub(crate) fn translate_nearest_clamp_first_plane(
+pub(crate) fn execute_translate_nearest_clamp_first_plane(
     src: &eidos_core::FrameLease,
     dst: &mut eidos_core::FrameLease,
     tx: i32,
     ty: i32,
-) -> EidosResult<()> {
+) -> EidosResult<WarpRowExecution> {
     let format_class = validate_readable(src)?.format_class();
     let bpp = first_plane_bytes_per_pixel(format_class)?;
     let src_width = src.descriptor().width as usize;
@@ -71,42 +72,42 @@ pub(crate) fn translate_nearest_clamp_first_plane(
     let dst_width = dst.descriptor().width as usize;
     let dst_height = dst.descriptor().height as usize;
     if src_width == 0 || src_height == 0 || dst_width == 0 || dst_height == 0 {
-        return Ok(());
+        let rows = eidos_frame::row_execution::for_each_visible_row_mut(dst, 0, |_, _| Ok(()))?;
+        return Ok(WarpRowExecution::scalar(rows));
     }
     let src_rows = src.visible_rows(0)?;
-    let mut dst_rows = dst.visible_rows_mut(0)?;
-    let mut result = Ok(());
-    dst_rows.for_each_row_mut(|dy, mut dst_row| {
-        if result.is_err() {
-            return;
-        }
-        let sy = clamp_shifted_index(dy, ty, src_height);
-        let Some(src_row) = src_rows.row(sy) else {
-            result = Err(EidosError::InvalidFrameDescriptor {
+    let rows = eidos_frame::row_execution::for_each_visible_row_mut_with_hint(
+        dst,
+        0,
+        eidos_frame::row_execution::RowExecutionWorkHint::BandwidthBound,
+        |dy, dst_row| {
+            let sy = clamp_shifted_index(dy, ty, src_height);
+            let src_row = src_rows.row(sy).ok_or(EidosError::InvalidFrameDescriptor {
                 reason: "warp translation source row is outside frame data",
-            });
-            return;
-        };
-        let src_len = src_width.saturating_mul(bpp);
-        let dst_len = dst_width.saturating_mul(bpp);
-        let Some(src_data) = src_row.data().get(..src_len) else {
-            result = Err(EidosError::InvalidFrameDescriptor {
-                reason: "warp translation source row is shorter than visible width",
-            });
-            return;
-        };
-        let Some(dst_data) = dst_row.data().get_mut(..dst_len) else {
-            result = Err(EidosError::InvalidFrameDescriptor {
-                reason: "warp translation destination row is shorter than visible width",
-            });
-            return;
-        };
-        copy_translated_clamp_row(src_data, dst_data, src_width, dst_width, bpp, tx);
-    });
-    result
+            })?;
+            let src_len = src_width.saturating_mul(bpp);
+            let dst_len = dst_width.saturating_mul(bpp);
+            let src_data =
+                src_row
+                    .data()
+                    .get(..src_len)
+                    .ok_or(EidosError::InvalidFrameDescriptor {
+                        reason: "warp translation source row is shorter than visible width",
+                    })?;
+            let dst_data =
+                dst_row
+                    .get_mut(..dst_len)
+                    .ok_or(EidosError::InvalidFrameDescriptor {
+                        reason: "warp translation destination row is shorter than visible width",
+                    })?;
+            copy_translated_clamp_row(src_data, dst_data, src_width, dst_width, bpp, tx);
+            Ok(())
+        },
+    )?;
+    Ok(WarpRowExecution::scalar(rows))
 }
 
-pub(crate) fn scale_nearest_clamp_first_plane(
+pub(crate) fn execute_scale_nearest_clamp_first_plane(
     src: &eidos_core::FrameLease,
     dst: &mut eidos_core::FrameLease,
     bpp: usize,
@@ -114,13 +115,14 @@ pub(crate) fn scale_nearest_clamp_first_plane(
     sy: f32,
     tx: f32,
     ty: f32,
-) -> EidosResult<()> {
+) -> EidosResult<WarpRowExecution> {
     let src_width = src.descriptor().width as usize;
     let src_height = src.descriptor().height as usize;
     let dst_width = dst.descriptor().width as usize;
     let dst_height = dst.descriptor().height as usize;
     if src_width == 0 || src_height == 0 || dst_width == 0 || dst_height == 0 {
-        return Ok(());
+        let rows = eidos_frame::row_execution::for_each_visible_row_mut(dst, 0, |_, _| Ok(()))?;
+        return Ok(WarpRowExecution::scalar(rows));
     }
     if bpp == 0 || bpp > 4 {
         return Err(EidosError::InvalidFrameDescriptor {
@@ -129,51 +131,53 @@ pub(crate) fn scale_nearest_clamp_first_plane(
     }
 
     let src_rows = src.visible_rows(0)?;
-    let mut dst_rows = dst.visible_rows_mut(0)?;
-    let mut result = Ok(());
-    dst_rows.for_each_row_mut(|dy, mut dst_row| {
-        if result.is_err() {
-            return;
-        }
+    let rows = eidos_frame::row_execution::for_each_visible_row_mut(dst, 0, |dy, dst_row| {
         let syi = clamp_i32_to_index((dy as f32).mul_add(sy, ty).round() as i32, src_height);
-        let Some(src_row) = src_rows.row(syi) else {
-            result = Err(EidosError::InvalidFrameDescriptor {
+        let src_row = src_rows
+            .row(syi)
+            .ok_or(EidosError::InvalidFrameDescriptor {
                 reason: "warp scale source row is outside frame data",
-            });
-            return;
-        };
+            })?;
         let src_len = src_width.saturating_mul(bpp);
         let dst_len = dst_width.saturating_mul(bpp);
-        let Some(src_data) = src_row.data().get(..src_len) else {
-            result = Err(EidosError::InvalidFrameDescriptor {
+        let src_data = src_row
+            .data()
+            .get(..src_len)
+            .ok_or(EidosError::InvalidFrameDescriptor {
                 reason: "warp scale source row is shorter than visible width",
-            });
-            return;
-        };
-        let Some(dst_data) = dst_row.data().get_mut(..dst_len) else {
-            result = Err(EidosError::InvalidFrameDescriptor {
+            })?;
+        let dst_data = dst_row
+            .get_mut(..dst_len)
+            .ok_or(EidosError::InvalidFrameDescriptor {
                 reason: "warp scale destination row is shorter than visible width",
-            });
-            return;
-        };
+            })?;
         fill_nearest_axis_aligned_clamp_row(src_data, dst_data, src_width, dst_width, bpp, sx, tx);
-    });
-    result
+        Ok(())
+    })?;
+    Ok(WarpRowExecution::scalar(rows))
 }
 
-pub(crate) fn translate_linear_clamp_first_plane(
+pub(crate) fn execute_translate_linear_clamp_first_plane(
     src: &eidos_core::FrameLease,
     dst: &mut eidos_core::FrameLease,
     bpp: usize,
     tx: f32,
     ty: f32,
-) -> EidosResult<()> {
+) -> EidosResult<WarpRowExecution> {
+    // At integral coordinates bilinear interpolation has zero fractional
+    // weights and is exactly nearest-neighbor sampling. Reuse the bulk-copy
+    // translation path instead of paying four floating-point samples per
+    // output channel.
+    if let Some((tx, ty)) = integer_translation(crate::AffineTransform::translation(tx, ty)) {
+        return execute_translate_nearest_clamp_first_plane(src, dst, tx, ty);
+    }
     let src_width = src.descriptor().width as usize;
     let src_height = src.descriptor().height as usize;
     let dst_width = dst.descriptor().width as usize;
     let dst_height = dst.descriptor().height as usize;
     if src_width == 0 || src_height == 0 || dst_width == 0 || dst_height == 0 {
-        return Ok(());
+        let rows = eidos_frame::row_execution::for_each_visible_row_mut(dst, 0, |_, _| Ok(()))?;
+        return Ok(WarpRowExecution::scalar(rows));
     }
     if bpp == 0 || bpp > 4 {
         return Err(EidosError::InvalidFrameDescriptor {
@@ -182,61 +186,58 @@ pub(crate) fn translate_linear_clamp_first_plane(
     }
 
     let src_rows = src.visible_rows(0)?;
-    let mut dst_rows = dst.visible_rows_mut(0)?;
-    let mut result = Ok(());
-    dst_rows.for_each_row_mut(|dy, mut dst_row| {
-        if result.is_err() {
-            return;
-        }
+    let backend = AtomicU8::new(CvBackendKind::ScalarSpecialized as u8);
+    let rows = eidos_frame::row_execution::for_each_visible_row_mut(dst, 0, |dy, dst_row| {
         let y = dy as f32 + ty;
         let y0f = y.floor();
         let wy = y - y0f;
         let y0 = clamp_i32_to_index(y0f as i32, src_height);
         let y1 = clamp_i32_to_index((y0f as i32).saturating_add(1), src_height);
-        let Some(row0) = src_rows.row(y0) else {
-            result = Err(EidosError::InvalidFrameDescriptor {
-                reason: "warp linear source row is outside frame data",
-            });
-            return;
-        };
-        let Some(row1) = src_rows.row(y1) else {
-            result = Err(EidosError::InvalidFrameDescriptor {
-                reason: "warp linear source row is outside frame data",
-            });
-            return;
-        };
+        let row0 = src_rows.row(y0).ok_or(EidosError::InvalidFrameDescriptor {
+            reason: "warp linear source row is outside frame data",
+        })?;
+        let row1 = src_rows.row(y1).ok_or(EidosError::InvalidFrameDescriptor {
+            reason: "warp linear source row is outside frame data",
+        })?;
         let src_len = src_width.saturating_mul(bpp);
         let dst_len = dst_width.saturating_mul(bpp);
-        let Some(src0) = row0.data().get(..src_len) else {
-            result = Err(EidosError::InvalidFrameDescriptor {
+        let src0 = row0
+            .data()
+            .get(..src_len)
+            .ok_or(EidosError::InvalidFrameDescriptor {
                 reason: "warp linear source row is shorter than visible width",
-            });
-            return;
-        };
-        let Some(src1) = row1.data().get(..src_len) else {
-            result = Err(EidosError::InvalidFrameDescriptor {
+            })?;
+        let src1 = row1
+            .data()
+            .get(..src_len)
+            .ok_or(EidosError::InvalidFrameDescriptor {
                 reason: "warp linear source row is shorter than visible width",
-            });
-            return;
-        };
-        let Some(dst) = dst_row.data().get_mut(..dst_len) else {
-            result = Err(EidosError::InvalidFrameDescriptor {
+            })?;
+        let dst = dst_row
+            .get_mut(..dst_len)
+            .ok_or(EidosError::InvalidFrameDescriptor {
                 reason: "warp linear destination row is shorter than visible width",
-            });
-            return;
-        };
-        match bpp {
+            })?;
+        let row_backend = match bpp {
             1 => fill_linear_translation_luma_row(src0, src1, dst, src_width, tx, wy),
-            3 => fill_linear_translation_packed_row(src0, src1, dst, src_width, bpp, tx, wy),
+            3 => {
+                fill_linear_translation_packed_row(src0, src1, dst, src_width, bpp, tx, wy);
+                CvBackendKind::ScalarSpecialized
+            }
             4 => fill_linear_translation_packed4_row(src0, src1, dst, src_width, tx, wy),
             _ => {
-                result = Err(EidosError::InvalidFrameDescriptor {
+                return Err(EidosError::InvalidFrameDescriptor {
                     reason: "warp linear fast path supports luma, RGB/BGR, and RGBA/BGRA rows",
                 });
             }
-        }
-    });
-    result
+        };
+        backend.fetch_max(row_backend as u8, Ordering::Relaxed);
+        Ok(())
+    })?;
+    Ok(WarpRowExecution {
+        rows,
+        backend: axis_backend_from_u8(backend.load(Ordering::Relaxed)),
+    })
 }
 
 pub(crate) fn fill_linear_translation_luma_row(
@@ -246,7 +247,7 @@ pub(crate) fn fill_linear_translation_luma_row(
     src_width: usize,
     tx: f32,
     wy: f32,
-) {
+) -> CvBackendKind {
     #[cfg(any(
         all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")),
         all(feature = "neon", target_arch = "aarch64")
@@ -272,7 +273,7 @@ pub(crate) fn fill_linear_translation_luma_row(
             tx + tail_start as f32,
             wy,
         );
-        return;
+        return linear_vector_backend(vector_written);
     }
     #[cfg(any(
         all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")),
@@ -311,9 +312,10 @@ pub(crate) fn fill_linear_translation_luma_row(
             tx + tail_start as f32,
             wy,
         );
-        return;
+        return linear_vector_backend(vector_written);
     }
     fill_linear_translation_luma_row_scalar(row0, row1, dst, src_width, tx, wy);
+    CvBackendKind::ScalarSpecialized
 }
 
 fn fill_linear_translation_luma_row_scalar(
@@ -445,7 +447,7 @@ pub(crate) fn fill_linear_translation_packed4_row(
     src_width: usize,
     tx: f32,
     wy: f32,
-) {
+) -> CvBackendKind {
     #[cfg(any(
         all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")),
         all(feature = "neon", target_arch = "aarch64")
@@ -474,7 +476,7 @@ pub(crate) fn fill_linear_translation_packed4_row(
             tx + tail_start as f32,
             wy,
         );
-        return;
+        return linear_vector_backend(vector_written);
     }
     #[cfg(all(feature = "neon", target_arch = "aarch64"))]
     if tx - tx.floor() == 0.5
@@ -500,9 +502,40 @@ pub(crate) fn fill_linear_translation_packed4_row(
             tx + tail_start as f32,
             wy,
         );
-        return;
+        return linear_vector_backend(vector_written);
     }
     fill_linear_translation_packed_row(row0, row1, dst, src_width, 4, tx, wy);
+    CvBackendKind::ScalarSpecialized
+}
+
+#[inline]
+#[cfg(any(
+    all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")),
+    all(feature = "neon", target_arch = "aarch64")
+))]
+fn linear_vector_backend(vector_written: usize) -> CvBackendKind {
+    if vector_written == 0 {
+        return CvBackendKind::ScalarSpecialized;
+    }
+    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    {
+        return CvBackendKind::Neon;
+    }
+    #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
+    {
+        return CvBackendKind::X86Sse2;
+    }
+    #[allow(unreachable_code)]
+    CvBackendKind::ScalarSpecialized
+}
+
+#[inline]
+fn axis_backend_from_u8(value: u8) -> CvBackendKind {
+    match value {
+        value if value == CvBackendKind::Neon as u8 => CvBackendKind::Neon,
+        value if value == CvBackendKind::X86Sse2 as u8 => CvBackendKind::X86Sse2,
+        _ => CvBackendKind::ScalarSpecialized,
+    }
 }
 
 pub(crate) fn copy_translated_clamp_row(

@@ -1,5 +1,7 @@
 use super::*;
-use eidos_core::{CvInstrumentedOp, CvMetricsLevel, CvPathKind, MaskFrame};
+#[cfg(feature = "rayon")]
+use eidos_core::CvBackendKind;
+use eidos_core::{CvInstrumentedOp, CvMetricsLevel, CvParallelismKind, CvPathKind, MaskFrame};
 use eidos_frame::FrameRoi;
 use eidos_test_fixtures::{FixtureFormat, FixturePattern, FixtureSize, FrameFixture};
 mod basic;
@@ -38,6 +40,24 @@ fn visible_mask_bytes(mask: &MaskFrame, width: usize, height: usize) -> Vec<u8> 
         out.extend_from_slice(&plane.data()[start..start + width]);
     }
     out
+}
+
+fn assert_padding_bytes(
+    frame: &eidos_core::FrameLease,
+    visible_row_bytes: usize,
+    height: usize,
+    padding: usize,
+) {
+    let plane = frame.planes().pop().expect("plane");
+    for y in 0..height {
+        let start = y * plane.stride() + visible_row_bytes;
+        assert!(
+            plane.data()[start..start + padding]
+                .iter()
+                .all(|value| *value == 0xa5),
+            "padding changed on row {y}"
+        );
+    }
 }
 
 fn binarize_mask(mask: &mut MaskFrame, threshold: u8) {
@@ -178,7 +198,7 @@ fn dilate_rect_oracle(src: &[u8], width: usize, height: usize, radius: usize) ->
 fn subtract_mask_oracle(lhs: &[u8], rhs: &[u8]) -> Vec<u8> {
     lhs.iter()
         .zip(rhs)
-        .map(|(lhs, rhs)| lhs.saturating_sub(*rhs))
+        .map(|(lhs, rhs)| if *lhs != 0 && *rhs == 0 { 255 } else { 0 })
         .collect()
 }
 

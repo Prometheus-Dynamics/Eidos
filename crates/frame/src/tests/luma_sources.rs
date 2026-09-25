@@ -54,6 +54,76 @@ fn creates_luma_sources_for_every_first_class_format() {
 }
 
 #[test]
+fn contiguous_source_data_exposes_tight_encoded_planes_and_rejects_padding() {
+    for (fourcc, row_bytes) in [
+        (FourCc::R8, 4usize),
+        (FourCc::YUYV, 8),
+        (FourCc::BGR3, 12),
+        (FourCc::BGRA, 16),
+    ] {
+        let mut tight = frame(fourcc, 4, 3, row_bytes);
+        let mut expected = Vec::with_capacity(row_bytes * 3);
+        tight
+            .visible_rows_mut(0)
+            .expect("tight rows")
+            .for_each_row_mut(|y, mut row| {
+                for (x, byte) in row.data().iter_mut().enumerate() {
+                    *byte = (y * row_bytes + x) as u8;
+                }
+                expected.extend_from_slice(row.data());
+            });
+        let rows = luma_source(&tight, LumaPolicy::PreferNative)
+            .expect("tight source")
+            .rows()
+            .expect("tight luma rows");
+        assert_eq!(
+            rows.contiguous_source_data().expect("tight source data"),
+            expected,
+            "{fourcc:?}"
+        );
+        assert_eq!(
+            rows.contiguous_data().is_some(),
+            fourcc == FourCc::R8,
+            "{fourcc:?}"
+        );
+
+        let padded = frame(fourcc, 4, 3, row_bytes + 3);
+        let rows = luma_source(&padded, LumaPolicy::PreferNative)
+            .expect("padded source")
+            .rows()
+            .expect("padded luma rows");
+        assert!(rows.contiguous_source_data().is_none(), "padded {fourcc:?}");
+    }
+
+    let mut nv12 = FrameLease::allocate_host_owned(
+        MediaFormat::new(
+            FourCc::NV12,
+            Resolution::new(4, 4).expect("resolution"),
+            ColorSpace::Unknown,
+        ),
+        0,
+    )
+    .expect("NV12");
+    let mut expected = Vec::with_capacity(16);
+    nv12.visible_rows_mut(0)
+        .expect("NV12 Y rows")
+        .for_each_row_mut(|y, mut row| {
+            row.data()
+                .copy_from_slice(&[y as u8, y as u8 + 1, y as u8 + 2, y as u8 + 3]);
+            expected.extend_from_slice(row.data());
+        });
+    let rows = luma_source(&nv12, LumaPolicy::PreferNative)
+        .expect("NV12 source")
+        .rows()
+        .expect("NV12 rows");
+    assert_eq!(
+        rows.contiguous_source_data().expect("tight NV12 Y data"),
+        expected
+    );
+    assert_eq!(rows.contiguous_data(), Some(expected.as_slice()));
+}
+
+#[test]
 fn native_gray_and_nv12_luma_rows_borrow_plane_data_without_copy() {
     for fourcc in [FourCc::R8, FourCc::GREY] {
         let mut frame = frame(fourcc, 4, 2, 8);
@@ -535,6 +605,129 @@ fn min_max_luma_rows_use_shared_layout_rules() {
             *expected.iter().max().expect("max")
         )
     );
+}
+
+#[test]
+fn min_max_luma_rows_preserve_extrema_semantics_across_row_layouts() {
+    fn fill_padding(frame: &mut FrameLease, value: u8) {
+        frame
+            .planes_mut()
+            .first_mut()
+            .expect("plane")
+            .data()
+            .fill(value);
+    }
+
+    fn assert_padding(frame: &FrameLease, row_bytes: usize, stride: usize, height: usize) {
+        let plane = frame.planes().pop().expect("plane");
+        for y in 0..height {
+            assert!(
+                plane.data()[y * stride + row_bytes..(y + 1) * stride]
+                    .iter()
+                    .all(|&value| value == 0xA5)
+            );
+        }
+    }
+
+    for fourcc in [FourCc::R8, FourCc::GREY] {
+        let mut native = frame(fourcc, 4, 3, 8);
+        fill_padding(&mut native, 0xA5);
+        native
+            .visible_rows_mut(0)
+            .expect("native rows")
+            .for_each_row_mut(|y, mut row| {
+                let values = if y == 0 {
+                    [0, 255, 17, 99]
+                } else {
+                    [40 + y as u8, 80, 120, 160]
+                };
+                row.data().copy_from_slice(&values);
+            });
+        let rows = luma_source(&native, LumaPolicy::PreferNative)
+            .expect("native source")
+            .rows()
+            .expect("native rows");
+        assert_eq!(min_max_luma_rows(rows).expect("native min/max"), (0, 255));
+        assert_padding(&native, 4, 8, 3);
+    }
+
+    let mut yuyv = frame(FourCc::YUYV, 4, 3, 12);
+    fill_padding(&mut yuyv, 0xA5);
+    yuyv.visible_rows_mut(0)
+        .expect("YUYV rows")
+        .for_each_row_mut(|y, mut row| {
+            let luma = if y == 0 {
+                [0, 255, 17, 99]
+            } else {
+                [40 + y as u8, 80, 120, 160]
+            };
+            for (pixel, value) in row.data().chunks_exact_mut(2).zip(luma) {
+                pixel[0] = value;
+                pixel[1] = 128;
+            }
+        });
+    let rows = luma_source(&yuyv, LumaPolicy::PreferNative)
+        .expect("YUYV source")
+        .rows()
+        .expect("YUYV rows");
+    assert_eq!(min_max_luma_rows(rows).expect("YUYV min/max"), (0, 255));
+    assert_padding(&yuyv, 8, 12, 3);
+
+    let mut bgr = frame(FourCc::BGR3, 4, 3, 16);
+    fill_padding(&mut bgr, 0xA5);
+    bgr.visible_rows_mut(0)
+        .expect("BGR rows")
+        .for_each_row_mut(|y, mut row| {
+            let values = if y == 0 {
+                [0, 255, 17, 99]
+            } else {
+                [40 + y as u8, 80, 120, 160]
+            };
+            for (pixel, value) in row.data().chunks_exact_mut(3).zip(values) {
+                pixel.fill(value);
+            }
+        });
+    let rows = luma_source(&bgr, LumaPolicy::PreferNative)
+        .expect("BGR source")
+        .rows()
+        .expect("BGR rows");
+    assert_eq!(min_max_luma_rows(rows).expect("BGR min/max"), (0, 255));
+    assert_padding(&bgr, 12, 16, 3);
+
+    let mut nv12 = FrameLease::allocate_host_owned(
+        MediaFormat::new(
+            FourCc::NV12,
+            Resolution::new(4, 4).expect("resolution"),
+            ColorSpace::Unknown,
+        ),
+        0,
+    )
+    .expect("NV12");
+    nv12.visible_rows_mut(0)
+        .expect("NV12 Y rows")
+        .for_each_row_mut(|y, mut row| {
+            let values = if y == 0 {
+                [0, 255, 17, 99]
+            } else {
+                [40 + y as u8, 80, 120, 160]
+            };
+            row.data().copy_from_slice(&values);
+        });
+    let rows = luma_source(&nv12, LumaPolicy::PreferNative)
+        .expect("NV12 source")
+        .rows()
+        .expect("NV12 rows");
+    assert_eq!(min_max_luma_rows(rows).expect("NV12 min/max"), (0, 255));
+
+    let mut tiny = frame(FourCc::R8, 1, 1, 1);
+    tiny.visible_rows_mut(0)
+        .expect("tiny rows")
+        .for_each_row_mut(|_, mut row| row.data()[0] = 73);
+    let rows = luma_source(&tiny, LumaPolicy::PreferNative)
+        .expect("tiny source")
+        .rows()
+        .expect("tiny rows");
+    assert_eq!(min_max_luma_rows(rows).expect("tiny min/max"), (73, 73));
 }
 
 #[test]

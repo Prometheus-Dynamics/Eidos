@@ -1,5 +1,38 @@
 use super::*;
 
+#[cfg(feature = "rayon")]
+fn denoise_luma_dst(
+    width: u32,
+    height: u32,
+    stride_padding: usize,
+    format: FixtureFormat,
+) -> LumaFrame {
+    LumaFrame::from_frame_unchecked(
+        FrameFixture::new(FixtureSize { width, height })
+            .format(format)
+            .stride_padding(stride_padding)
+            .build()
+            .expect("denoise destination"),
+    )
+}
+
+fn speckle_3x3_clamp_oracle(src: &[u8], width: usize, height: usize, threshold: u8) -> Vec<u8> {
+    if threshold == 0 {
+        return src.to_vec();
+    }
+    let medians = median_blur_oracle(src, width, height, 1);
+    src.iter()
+        .zip(medians)
+        .map(|(&center, median)| {
+            if center.abs_diff(median) >= threshold {
+                median
+            } else {
+                center
+            }
+        })
+        .collect()
+}
+
 #[test]
 fn median_blur_reads_packed_bgr_luma_through_row_cache() {
     let pixels = [10, 90, 20, 40, 255, 60, 70, 30, 80];
@@ -38,6 +71,680 @@ fn median_blur_reads_packed_bgr_luma_through_row_cache() {
     );
     let plane = dst.as_frame().planes().pop().expect("dst plane");
     assert_eq!(&plane.data()[3..5], &[0xA5, 0xA5]);
+}
+
+#[test]
+fn median_3x3_matches_luma_oracle_for_every_declared_source_layout() {
+    const WIDTH: usize = 38;
+    const HEIGHT: usize = 10;
+    for (index, format) in [
+        FixtureFormat::R8,
+        FixtureFormat::Grey,
+        FixtureFormat::Nv12,
+        FixtureFormat::Yuyv,
+        FixtureFormat::Rgb3,
+        FixtureFormat::Rgb3FourCc,
+        FixtureFormat::Bgr3,
+        FixtureFormat::Bg24,
+        FixtureFormat::Rgba,
+        FixtureFormat::Bgra,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let src = FrameFixture::new(FixtureSize {
+            width: WIDTH as u32,
+            height: HEIGHT as u32,
+        })
+        .format(format)
+        .stride_padding(7)
+        .pattern(FixturePattern::DeterministicNoise {
+            seed: 0x3D_1A_90_u32.wrapping_add(index as u32),
+            low: 0,
+            high: 255,
+        })
+        .build()
+        .expect("median source");
+        let luma = materialized_luma_bytes(&src);
+        let mut dst = LumaFrame::from_frame_unchecked(
+            FrameFixture::new(FixtureSize {
+                width: WIDTH as u32,
+                height: HEIGHT as u32,
+            })
+            .format(if index.is_multiple_of(2) {
+                FixtureFormat::R8
+            } else {
+                FixtureFormat::Grey
+            })
+            .stride_padding(11)
+            .build()
+            .expect("median destination"),
+        );
+        MedianBlur::new(BlurConfig {
+            radius: 1,
+            border: BorderMode::Clamp,
+        })
+        .apply(FrameToFrameArgs {
+            src: &src,
+            dst: &mut dst,
+        })
+        .expect("median blur");
+
+        assert_eq!(
+            visible_luma_bytes(dst.as_frame(), WIDTH, HEIGHT),
+            median_blur_oracle(&luma, WIDTH, HEIGHT, 1),
+            "median source format {format:?}"
+        );
+        assert_luma_padding(dst.as_frame(), WIDTH, HEIGHT, 0xA5);
+    }
+}
+
+#[test]
+fn speckle_3x3_row_pairs_match_oracle_for_exact_formats_tails_strides_and_aliases() {
+    for (format_index, format) in [
+        FixtureFormat::R8,
+        FixtureFormat::Grey,
+        FixtureFormat::Nv12,
+        FixtureFormat::Yuyv,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let cases: &[(usize, usize)] = match format {
+            FixtureFormat::R8 | FixtureFormat::Grey => &[
+                (1, 1),
+                (2, 1),
+                (3, 2),
+                (15, 3),
+                (16, 4),
+                (17, 5),
+                (31, 6),
+                (32, 7),
+                (33, 8),
+                (66, 1),
+                (65, 9),
+            ],
+            FixtureFormat::Nv12 => &[(2, 2), (16, 2), (18, 4), (32, 6), (34, 8), (66, 10)],
+            FixtureFormat::Yuyv => &[(2, 1), (16, 2), (18, 3), (32, 4), (34, 5), (66, 7)],
+            _ => unreachable!("exact speckle source table"),
+        };
+        for (case_index, &(width, height)) in cases.iter().enumerate() {
+            let src = FrameFixture::new(FixtureSize {
+                width: width as u32,
+                height: height as u32,
+            })
+            .format(format)
+            .stride_padding(3 + case_index)
+            .pattern(FixturePattern::DeterministicNoise {
+                seed: 0x5E_3C_1E_u32.wrapping_add((format_index * 37 + case_index) as u32),
+                low: 0,
+                high: 255,
+            })
+            .build()
+            .expect("speckle row-pair source");
+            let source_before = src
+                .planes()
+                .into_iter()
+                .map(|plane| plane.data().to_vec())
+                .collect::<Vec<_>>();
+            let luma = materialized_luma_bytes(&src);
+
+            for (threshold_index, threshold) in [0, 1, 8, 127, 255].into_iter().enumerate() {
+                let expected = speckle_3x3_clamp_oracle(&luma, width, height, threshold);
+                for output_format in [FixtureFormat::R8, FixtureFormat::Grey] {
+                    let stride_padding = 5 + (case_index + threshold_index) % 9;
+                    let mut dst = LumaFrame::from_frame_unchecked(
+                        FrameFixture::new(FixtureSize {
+                            width: width as u32,
+                            height: height as u32,
+                        })
+                        .format(output_format)
+                        .stride_padding(stride_padding)
+                        .build()
+                        .expect("speckle row-pair destination"),
+                    );
+                    let mut speckle = SpeckleDenoise::new(SpeckleDenoiseConfig {
+                        radius: 1,
+                        threshold,
+                        border: BorderMode::Clamp,
+                    });
+                    speckle
+                        .apply(FrameToFrameArgs {
+                            src: &src,
+                            dst: &mut dst,
+                        })
+                        .expect("speckle row-pair facade");
+
+                    assert_eq!(
+                        visible_luma_bytes(dst.as_frame(), width, height),
+                        expected,
+                        "source {format:?}, destination {output_format:?}, \
+                         {width}x{height}, threshold {threshold}"
+                    );
+                    assert_luma_padding(dst.as_frame(), width, height, 0xA5);
+                    assert_eq!(
+                        src.planes()
+                            .into_iter()
+                            .map(|plane| plane.data().to_vec())
+                            .collect::<Vec<_>>(),
+                        source_before,
+                        "source changed for {format:?}, {width}x{height}, threshold {threshold}"
+                    );
+                    assert_eq!(
+                        speckle.metrics().selected_backend,
+                        expected_speckle_3x3_backend(width, height, threshold),
+                        "backend metrics for source {format:?}, destination {output_format:?}, \
+                         {width}x{height}, threshold {threshold}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn speckle_packed_aliases_and_luma_outputs_remain_scalar_and_serial() {
+    const WIDTH: usize = 66;
+    const HEIGHT: usize = 7;
+
+    for (format_index, format) in [
+        FixtureFormat::Rgb3,
+        FixtureFormat::Rgb3FourCc,
+        FixtureFormat::Bgr3,
+        FixtureFormat::Bg24,
+        FixtureFormat::Rgba,
+        FixtureFormat::Bgra,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let src = FrameFixture::new(FixtureSize {
+            width: WIDTH as u32,
+            height: HEIGHT as u32,
+        })
+        .format(format)
+        .stride_padding(3 + format_index)
+        .pattern(FixturePattern::DeterministicNoise {
+            seed: 0x5E_3C_C0_u32.wrapping_add(format_index as u32),
+            low: 0,
+            high: 255,
+        })
+        .build()
+        .expect("packed Speckle source");
+        let source_before = src
+            .planes()
+            .into_iter()
+            .map(|plane| plane.data().to_vec())
+            .collect::<Vec<_>>();
+        let luma = materialized_luma_bytes(&src);
+        let expected = speckle_3x3_clamp_oracle(&luma, WIDTH, HEIGHT, 8);
+
+        for output_format in [FixtureFormat::R8, FixtureFormat::Grey] {
+            let mut dst = LumaFrame::from_frame_unchecked(
+                FrameFixture::new(FixtureSize {
+                    width: WIDTH as u32,
+                    height: HEIGHT as u32,
+                })
+                .format(output_format)
+                .stride_padding(11)
+                .build()
+                .expect("packed Speckle destination"),
+            );
+            let mut speckle = SpeckleDenoise::new(SpeckleDenoiseConfig {
+                radius: 1,
+                threshold: 8,
+                border: BorderMode::Clamp,
+            })
+            .with_metrics_level(CvMetricsLevel::Summary);
+
+            speckle
+                .apply(FrameToFrameArgs {
+                    src: &src,
+                    dst: &mut dst,
+                })
+                .expect("packed Speckle");
+
+            assert_eq!(
+                visible_luma_bytes(dst.as_frame(), WIDTH, HEIGHT),
+                expected,
+                "source {format:?}, destination {output_format:?}"
+            );
+            assert_eq!(speckle.metrics().selected_path, CvPathKind::DerivedLuma);
+            assert_eq!(
+                speckle.metrics().selected_backend,
+                CvBackendKind::ScalarSpecialized
+            );
+            assert_eq!(
+                speckle.metrics().selected_parallelism,
+                CvParallelismKind::Serial
+            );
+            assert_eq!(speckle.metrics().worker_threads, 1);
+            assert_luma_padding(dst.as_frame(), WIDTH, HEIGHT, 0xA5);
+            assert_eq!(
+                src.planes()
+                    .into_iter()
+                    .map(|plane| plane.data().to_vec())
+                    .collect::<Vec<_>>(),
+                source_before,
+                "packed Speckle changed source {format:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn speckle_facade_rejects_shared_external_backing() {
+    use eidos_core::{
+        ColorSpace, ExternalBacking, FrameMeta, MediaFormat, PlaneLayout, Resolution,
+    };
+    use std::sync::Arc;
+
+    struct HostBacking(Vec<u8>);
+
+    impl ExternalBacking for HostBacking {
+        fn plane_data(&self, index: usize) -> Option<&[u8]> {
+            (index == 0).then_some(self.0.as_slice())
+        }
+
+        fn backing_bytes(&self) -> Option<usize> {
+            Some(self.0.len())
+        }
+    }
+
+    const WIDTH: usize = 66;
+    const HEIGHT: usize = 5;
+    let format = MediaFormat::new(
+        FourCc::R8,
+        Resolution::new(WIDTH as u32, HEIGHT as u32).expect("Speckle alias resolution"),
+        ColorSpace::Unknown,
+    );
+    let backing: Arc<dyn ExternalBacking> = Arc::new(HostBacking(vec![17; WIDTH * HEIGHT]));
+    let src = FrameLease::from_external(
+        FrameMeta::new(format, 0),
+        [PlaneLayout {
+            offset: 0,
+            len: WIDTH * HEIGHT,
+            stride: WIDTH,
+        }]
+        .into_iter()
+        .collect(),
+        backing.clone(),
+    );
+    let mut dst = LumaFrame::from_frame_unchecked(FrameLease::from_external(
+        FrameMeta::new(format, 0),
+        [PlaneLayout {
+            offset: 0,
+            len: WIDTH * HEIGHT,
+            stride: WIDTH,
+        }]
+        .into_iter()
+        .collect(),
+        backing,
+    ));
+
+    let err = SpeckleDenoise::new(SpeckleDenoiseConfig {
+        radius: 1,
+        threshold: 8,
+        border: BorderMode::Clamp,
+    })
+    .apply(FrameToFrameArgs {
+        src: &src,
+        dst: &mut dst,
+    })
+    .expect_err("shared Speckle backing must be rejected");
+
+    assert!(matches!(
+        err,
+        EidosError::IncompatibleFrames {
+            reason: "source and destination frames alias but this operation requires separate storage"
+        }
+    ));
+}
+
+#[test]
+fn median_5x5_matches_luma_oracle_for_every_declared_source_layout() {
+    const WIDTH: usize = 38;
+    const HEIGHT: usize = 10;
+    for (index, format) in [
+        FixtureFormat::R8,
+        FixtureFormat::Grey,
+        FixtureFormat::Nv12,
+        FixtureFormat::Yuyv,
+        FixtureFormat::Rgb3,
+        FixtureFormat::Rgb3FourCc,
+        FixtureFormat::Bgr3,
+        FixtureFormat::Bg24,
+        FixtureFormat::Rgba,
+        FixtureFormat::Bgra,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let src = FrameFixture::new(FixtureSize {
+            width: WIDTH as u32,
+            height: HEIGHT as u32,
+        })
+        .format(format)
+        .stride_padding(9)
+        .pattern(FixturePattern::DeterministicNoise {
+            seed: 0x5D1A_2500_u32.wrapping_add(index as u32),
+            low: 0,
+            high: 255,
+        })
+        .build()
+        .expect("median 5x5 source");
+        let luma = materialized_luma_bytes(&src);
+        let mut dst = LumaFrame::from_frame_unchecked(
+            FrameFixture::new(FixtureSize {
+                width: WIDTH as u32,
+                height: HEIGHT as u32,
+            })
+            .format(if index.is_multiple_of(2) {
+                FixtureFormat::R8
+            } else {
+                FixtureFormat::Grey
+            })
+            .stride_padding(11)
+            .build()
+            .expect("median 5x5 destination"),
+        );
+        MedianBlur::new(BlurConfig {
+            radius: 2,
+            border: BorderMode::Clamp,
+        })
+        .apply(FrameToFrameArgs {
+            src: &src,
+            dst: &mut dst,
+        })
+        .expect("median 5x5 blur");
+
+        assert_eq!(
+            visible_luma_bytes(dst.as_frame(), WIDTH, HEIGHT),
+            median_blur_oracle(&luma, WIDTH, HEIGHT, 2),
+            "median 5x5 source format {format:?}"
+        );
+        assert_luma_padding(dst.as_frame(), WIDTH, HEIGHT, 0xA5);
+    }
+}
+
+#[cfg(not(any(feature = "rayon", feature = "simd", feature = "x86", feature = "neon")))]
+#[test]
+fn median_5x5_tight_native_plane_route_matches_oracle_across_borders_and_tails() {
+    for (format_index, format) in [FixtureFormat::R8, FixtureFormat::Grey, FixtureFormat::Nv12]
+        .into_iter()
+        .enumerate()
+    {
+        let cases: &[(usize, usize)] = if format == FixtureFormat::Nv12 {
+            &[(2, 2), (14, 4), (16, 6), (18, 8), (38, 10)]
+        } else {
+            &[(1, 1), (15, 4), (16, 5), (17, 6), (17, 7), (38, 9)]
+        };
+        let mut blur = MedianBlur::new(BlurConfig {
+            radius: 2,
+            border: BorderMode::Clamp,
+        });
+        for (case_index, &(width, height)) in cases.iter().enumerate() {
+            let src = FrameFixture::new(FixtureSize {
+                width: width as u32,
+                height: height as u32,
+            })
+            .format(format)
+            .pattern(FixturePattern::DeterministicNoise {
+                seed: 0x5D5A_C010_u32.wrapping_add((format_index * 31 + case_index) as u32),
+                low: 0,
+                high: 255,
+            })
+            .build()
+            .expect("tight median 5x5 source");
+            let src_before: Vec<_> = src
+                .planes()
+                .into_iter()
+                .map(|plane| plane.data().to_vec())
+                .collect();
+            let luma = materialized_luma_bytes(&src);
+            assert!(
+                luma_source(&src, LumaPolicy::PreferNative)
+                    .expect("tight luma source")
+                    .rows()
+                    .expect("tight luma rows")
+                    .contiguous_data()
+                    .is_some(),
+                "fixture must expose tight native luma for {format:?}, {width}x{height}"
+            );
+
+            for output_format in [FixtureFormat::R8, FixtureFormat::Grey] {
+                let mut dst = LumaFrame::from_frame_unchecked(
+                    FrameFixture::new(FixtureSize {
+                        width: width as u32,
+                        height: height as u32,
+                    })
+                    .format(output_format)
+                    .build()
+                    .expect("tight median 5x5 destination"),
+                );
+                assert!(
+                    dst.as_frame_mut()
+                        .try_as_contiguous_visible_plane_mut(0)
+                        .expect("inspect tight median destination")
+                        .is_some(),
+                    "fixture must expose a tight destination"
+                );
+
+                blur.apply(FrameToFrameArgs {
+                    src: &src,
+                    dst: &mut dst,
+                })
+                .expect("tight median 5x5 blur");
+
+                assert_eq!(
+                    visible_luma_bytes(dst.as_frame(), width, height),
+                    median_blur_oracle(&luma, width, height, 2),
+                    "source {format:?}, destination {output_format:?}, {width}x{height}"
+                );
+                assert_eq!(
+                    src.planes()
+                        .into_iter()
+                        .map(|plane| plane.data().to_vec())
+                        .collect::<Vec<_>>(),
+                    src_before,
+                    "source changed for {format:?}, {width}x{height}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn median_5x5_handles_tiny_rows_and_reuses_native_and_derived_scratch() {
+    for (format_index, format) in [FixtureFormat::R8, FixtureFormat::Rgba]
+        .into_iter()
+        .enumerate()
+    {
+        let mut blur = MedianBlur::new(BlurConfig {
+            radius: 2,
+            border: BorderMode::Clamp,
+        });
+        for (case_index, (width, height)) in
+            [(1usize, 1usize), (2, 3), (3, 2), (4, 7), (17, 5), (33, 9)]
+                .into_iter()
+                .enumerate()
+        {
+            let src = FrameFixture::new(FixtureSize {
+                width: width as u32,
+                height: height as u32,
+            })
+            .format(format)
+            .stride_padding(5 + case_index)
+            .pattern(FixturePattern::DeterministicNoise {
+                seed: 0x5D5A_1100_u32.wrapping_add((format_index * 17 + case_index) as u32),
+                low: 0,
+                high: 255,
+            })
+            .build()
+            .expect("median 5x5 tiny/reuse source");
+            let luma = materialized_luma_bytes(&src);
+            let mut dst = LumaFrame::from_frame_unchecked(
+                FrameFixture::new(FixtureSize {
+                    width: width as u32,
+                    height: height as u32,
+                })
+                .format(if case_index.is_multiple_of(2) {
+                    FixtureFormat::R8
+                } else {
+                    FixtureFormat::Grey
+                })
+                .stride_padding(7 + format_index)
+                .build()
+                .expect("median 5x5 tiny/reuse destination"),
+            );
+
+            blur.apply(FrameToFrameArgs {
+                src: &src,
+                dst: &mut dst,
+            })
+            .expect("median 5x5 tiny/reuse blur");
+
+            assert_eq!(
+                visible_luma_bytes(dst.as_frame(), width, height),
+                median_blur_oracle(&luma, width, height, 2),
+                "median 5x5 source {format:?}, {width}x{height}"
+            );
+            assert_luma_padding(dst.as_frame(), width, height, 0xA5);
+        }
+    }
+}
+
+#[test]
+fn median_7x7_matches_luma_oracle_for_every_declared_source_layout() {
+    const WIDTH: usize = 42;
+    const HEIGHT: usize = 12;
+    for (index, format) in [
+        FixtureFormat::R8,
+        FixtureFormat::Grey,
+        FixtureFormat::Nv12,
+        FixtureFormat::Yuyv,
+        FixtureFormat::Rgb3,
+        FixtureFormat::Rgb3FourCc,
+        FixtureFormat::Bgr3,
+        FixtureFormat::Bg24,
+        FixtureFormat::Rgba,
+        FixtureFormat::Bgra,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let src = FrameFixture::new(FixtureSize {
+            width: WIDTH as u32,
+            height: HEIGHT as u32,
+        })
+        .format(format)
+        .stride_padding(9)
+        .pattern(FixturePattern::DeterministicNoise {
+            seed: 0x7D1A_4900_u32.wrapping_add(index as u32),
+            low: 0,
+            high: 255,
+        })
+        .build()
+        .expect("median 7x7 source");
+        let luma = materialized_luma_bytes(&src);
+        let mut dst = LumaFrame::from_frame_unchecked(
+            FrameFixture::new(FixtureSize {
+                width: WIDTH as u32,
+                height: HEIGHT as u32,
+            })
+            .format(if index.is_multiple_of(2) {
+                FixtureFormat::R8
+            } else {
+                FixtureFormat::Grey
+            })
+            .stride_padding(11)
+            .build()
+            .expect("median 7x7 destination"),
+        );
+        MedianBlur::new(BlurConfig {
+            radius: 3,
+            border: BorderMode::Clamp,
+        })
+        .apply(FrameToFrameArgs {
+            src: &src,
+            dst: &mut dst,
+        })
+        .expect("median 7x7 blur");
+
+        assert_eq!(
+            visible_luma_bytes(dst.as_frame(), WIDTH, HEIGHT),
+            median_blur_oracle(&luma, WIDTH, HEIGHT, 3),
+            "median source format {format:?}"
+        );
+        assert_luma_padding(dst.as_frame(), WIDTH, HEIGHT, 0xA5);
+    }
+}
+
+#[test]
+fn median_7x7_handles_tiny_rows_and_reuses_native_and_derived_scratch() {
+    for (format_index, format) in [FixtureFormat::R8, FixtureFormat::Rgba]
+        .into_iter()
+        .enumerate()
+    {
+        let mut blur = MedianBlur::new(BlurConfig {
+            radius: 3,
+            border: BorderMode::Clamp,
+        });
+        for (case_index, (width, height)) in [
+            (1usize, 1usize),
+            (2, 3),
+            (3, 2),
+            (4, 7),
+            (6, 4),
+            (17, 5),
+            (33, 9),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let src = FrameFixture::new(FixtureSize {
+                width: width as u32,
+                height: height as u32,
+            })
+            .format(format)
+            .stride_padding(5 + case_index)
+            .pattern(FixturePattern::DeterministicNoise {
+                seed: 0x7D7A_1300_u32.wrapping_add((format_index * 17 + case_index) as u32),
+                low: 0,
+                high: 255,
+            })
+            .build()
+            .expect("median 7x7 tiny/reuse source");
+            let luma = materialized_luma_bytes(&src);
+            let mut dst = LumaFrame::from_frame_unchecked(
+                FrameFixture::new(FixtureSize {
+                    width: width as u32,
+                    height: height as u32,
+                })
+                .format(if case_index.is_multiple_of(2) {
+                    FixtureFormat::R8
+                } else {
+                    FixtureFormat::Grey
+                })
+                .stride_padding(7 + format_index)
+                .build()
+                .expect("median 7x7 tiny/reuse destination"),
+            );
+
+            blur.apply(FrameToFrameArgs {
+                src: &src,
+                dst: &mut dst,
+            })
+            .expect("median 7x7 tiny/reuse blur");
+
+            assert_eq!(
+                visible_luma_bytes(dst.as_frame(), width, height),
+                median_blur_oracle(&luma, width, height, 3),
+                "median 7x7 source {format:?}, {width}x{height}"
+            );
+            assert_luma_padding(dst.as_frame(), width, height, 0xA5);
+        }
+    }
 }
 
 #[test]
@@ -157,6 +864,9 @@ fn median_blur_metrics_report_derived_luma_path_and_scratch() {
     let metrics = blur.metrics();
     assert_eq!(metrics.operation_id, CvOperationId::FilterMedianBlur);
     assert_eq!(metrics.selected_path, CvPathKind::DerivedLuma);
+    assert_eq!(metrics.selected_backend, CvBackendKind::ScalarSpecialized);
+    assert_eq!(metrics.selected_parallelism, CvParallelismKind::Serial);
+    assert_eq!(metrics.worker_threads, 1);
     assert_eq!(metrics.input_format, Some(FourCc::BGR3));
     assert_eq!(metrics.output_format, Some(FourCc::R8));
     assert_eq!(metrics.counters.input_pixels_read, 9);
@@ -165,7 +875,11 @@ fn median_blur_metrics_report_derived_luma_path_and_scratch() {
     assert_eq!(metrics.counters.output_bytes_written, 9);
     assert_eq!(
         metrics.counters.scratch_high_water_bytes,
-        blur.scratch_capacity_pixels()
+        blur.scratch_capacity_bytes()
+    );
+    assert_eq!(
+        blur.retained_capacity_bytes(),
+        blur.scratch_capacity_bytes()
     );
     assert_eq!(
         metrics
@@ -175,6 +889,10 @@ fn median_blur_metrics_report_derived_luma_path_and_scratch() {
             .collect::<Vec<_>>(),
         vec![1, 2]
     );
+    let path = cv_path_declaration(MedianBlur::supported_paths(), FourCc::BGR3, FourCc::R8)
+        .expect("BGR3 median path");
+    assert_eq!(path.operation_id, CvOperationId::FilterMedianBlur);
+    assert_eq!(path.path_kind, CvPathKind::DerivedLuma);
 }
 
 #[test]
@@ -283,6 +1001,9 @@ fn speckle_metrics_report_native_path_and_scratch() {
     let metrics = speckle.metrics();
     assert_eq!(metrics.operation_id, CvOperationId::FilterSpeckleDenoise);
     assert_eq!(metrics.selected_path, CvPathKind::Native);
+    assert_eq!(metrics.selected_backend, CvBackendKind::ScalarSpecialized);
+    assert_eq!(metrics.selected_parallelism, CvParallelismKind::Serial);
+    assert_eq!(metrics.worker_threads, 1);
     assert_eq!(metrics.input_format, Some(FourCc::R8));
     assert_eq!(metrics.output_format, Some(FourCc::R8));
     assert_eq!(metrics.counters.input_pixels_read, 9);
@@ -301,6 +1022,500 @@ fn speckle_metrics_report_native_path_and_scratch() {
             .collect::<Vec<_>>(),
         vec![1, 2]
     );
+    let path = cv_path_declaration(SpeckleDenoise::supported_paths(), FourCc::R8, FourCc::R8)
+        .expect("native speckle path");
+    assert_eq!(path.operation_id, CvOperationId::FilterSpeckleDenoise);
+    assert_eq!(path.path_kind, CvPathKind::Native);
+}
+
+#[cfg(feature = "rayon")]
+#[test]
+fn median_and_speckle_parallel_rows_match_serial_for_luma_formats_radii_and_borders() {
+    const WIDTH: usize = 258;
+    const HEIGHT: usize = 520;
+    let serial_pool = rayon::ThreadPoolBuilder::new()
+        .num_threads(1)
+        .build()
+        .expect("serial pool");
+    let parallel_pool = rayon::ThreadPoolBuilder::new()
+        .num_threads(2)
+        .build()
+        .expect("parallel pool");
+
+    for format in [
+        FixtureFormat::R8,
+        FixtureFormat::Grey,
+        FixtureFormat::Nv12,
+        FixtureFormat::Yuyv,
+    ] {
+        let src = FrameFixture::new(FixtureSize {
+            width: WIDTH as u32,
+            height: HEIGHT as u32,
+        })
+        .format(format)
+        .stride_padding(7)
+        .pattern(FixturePattern::DeterministicNoise {
+            seed: 0x4D_3D_1A,
+            low: 0,
+            high: 255,
+        })
+        .build()
+        .expect("neighborhood-filter source");
+
+        for config in [
+            BlurConfig {
+                radius: 1,
+                border: BorderMode::Clamp,
+            },
+            BlurConfig {
+                radius: 2,
+                border: BorderMode::Mirror,
+            },
+        ] {
+            let mut serial_dst = luma_dst(WIDTH as u32, HEIGHT as u32, 13);
+            let mut parallel_dst = luma_dst(WIDTH as u32, HEIGHT as u32, 13);
+            let mut serial = MedianBlur::new(config).with_metrics_level(CvMetricsLevel::Summary);
+            let mut parallel = MedianBlur::new(config).with_metrics_level(CvMetricsLevel::Summary);
+            serial_pool
+                .install(|| {
+                    serial.apply(FrameToFrameArgs {
+                        src: &src,
+                        dst: &mut serial_dst,
+                    })
+                })
+                .expect("serial median blur");
+            parallel_pool
+                .install(|| {
+                    parallel.apply(FrameToFrameArgs {
+                        src: &src,
+                        dst: &mut parallel_dst,
+                    })
+                })
+                .expect("parallel median blur");
+
+            assert_eq!(
+                visible_luma_bytes(serial_dst.as_frame(), WIDTH, HEIGHT),
+                visible_luma_bytes(parallel_dst.as_frame(), WIDTH, HEIGHT),
+                "median mismatch for {format:?}, {config:?}"
+            );
+            assert_eq!(
+                serial.metrics().selected_parallelism,
+                CvParallelismKind::Serial
+            );
+            assert_eq!(serial.metrics().worker_threads, 1);
+            assert_eq!(
+                parallel.metrics().selected_parallelism,
+                CvParallelismKind::Rayon
+            );
+            assert_eq!(parallel.metrics().worker_threads, 2);
+            assert_eq!(
+                parallel.metrics().selected_backend,
+                if config.radius == 1 {
+                    expected_median_3x3_backend()
+                } else {
+                    CvBackendKind::ScalarSpecialized
+                }
+            );
+            if format == FixtureFormat::Yuyv && config.radius == 1 {
+                assert_eq!(
+                    parallel.metrics().counters.scratch_high_water_bytes,
+                    9 + (WIDTH * 3 + 3 * std::mem::size_of::<usize>()) * 2
+                );
+            }
+            assert_luma_padding(serial_dst.as_frame(), WIDTH, HEIGHT, 0xA5);
+            assert_luma_padding(parallel_dst.as_frame(), WIDTH, HEIGHT, 0xA5);
+        }
+
+        for config in [
+            SpeckleDenoiseConfig {
+                radius: 1,
+                threshold: 8,
+                border: BorderMode::Clamp,
+            },
+            SpeckleDenoiseConfig {
+                radius: 2,
+                threshold: 21,
+                border: BorderMode::Reflect101,
+            },
+        ] {
+            let mut serial_dst = luma_dst(WIDTH as u32, HEIGHT as u32, 11);
+            let mut parallel_dst = luma_dst(WIDTH as u32, HEIGHT as u32, 11);
+            let mut serial =
+                SpeckleDenoise::new(config).with_metrics_level(CvMetricsLevel::Summary);
+            let mut parallel =
+                SpeckleDenoise::new(config).with_metrics_level(CvMetricsLevel::Summary);
+            serial_pool
+                .install(|| {
+                    serial.apply(FrameToFrameArgs {
+                        src: &src,
+                        dst: &mut serial_dst,
+                    })
+                })
+                .expect("serial speckle denoise");
+            parallel_pool
+                .install(|| {
+                    parallel.apply(FrameToFrameArgs {
+                        src: &src,
+                        dst: &mut parallel_dst,
+                    })
+                })
+                .expect("parallel speckle denoise");
+
+            assert_eq!(
+                visible_luma_bytes(serial_dst.as_frame(), WIDTH, HEIGHT),
+                visible_luma_bytes(parallel_dst.as_frame(), WIDTH, HEIGHT),
+                "speckle mismatch for {format:?}, {config:?}"
+            );
+            assert_eq!(
+                serial.metrics().selected_parallelism,
+                CvParallelismKind::Serial
+            );
+            assert_eq!(serial.metrics().worker_threads, 1);
+            assert_eq!(
+                parallel.metrics().selected_parallelism,
+                CvParallelismKind::Rayon
+            );
+            assert_eq!(parallel.metrics().worker_threads, 2);
+            assert_eq!(
+                parallel.metrics().selected_backend,
+                if config.radius == 1 {
+                    expected_speckle_3x3_backend(WIDTH, HEIGHT, config.threshold)
+                } else {
+                    CvBackendKind::ScalarSpecialized
+                }
+            );
+            assert_eq!(
+                serial.metrics().selected_backend,
+                parallel.metrics().selected_backend
+            );
+            if format == FixtureFormat::Yuyv && config.radius == 1 {
+                assert_eq!(
+                    parallel.metrics().counters.scratch_high_water_bytes,
+                    9 + WIDTH * 4 * 2
+                );
+            }
+            assert_luma_padding(serial_dst.as_frame(), WIDTH, HEIGHT, 0xA5);
+            assert_luma_padding(parallel_dst.as_frame(), WIDTH, HEIGHT, 0xA5);
+        }
+    }
+}
+
+#[cfg(feature = "rayon")]
+#[test]
+fn speckle_exact_backends_compose_with_serial_and_rayon_for_both_luma_outputs() {
+    const WIDTH: usize = 258;
+    const HEIGHT: usize = 520;
+    let serial_pool = rayon::ThreadPoolBuilder::new()
+        .num_threads(1)
+        .build()
+        .expect("serial Speckle pool");
+    let parallel_pool = rayon::ThreadPoolBuilder::new()
+        .num_threads(2)
+        .build()
+        .expect("parallel Speckle pool");
+
+    for (format_index, format) in [
+        FixtureFormat::R8,
+        FixtureFormat::Grey,
+        FixtureFormat::Nv12,
+        FixtureFormat::Yuyv,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let src = FrameFixture::new(FixtureSize {
+            width: WIDTH as u32,
+            height: HEIGHT as u32,
+        })
+        .format(format)
+        .stride_padding(5 + format_index)
+        .pattern(FixturePattern::DeterministicNoise {
+            seed: 0x5E_3C_BA_u32.wrapping_add(format_index as u32),
+            low: 0,
+            high: 255,
+        })
+        .build()
+        .expect("parallel Speckle source");
+        let source_before = src
+            .planes()
+            .into_iter()
+            .map(|plane| plane.data().to_vec())
+            .collect::<Vec<_>>();
+        let luma = materialized_luma_bytes(&src);
+
+        for output_format in [FixtureFormat::R8, FixtureFormat::Grey] {
+            for threshold in [1, 255] {
+                let expected = speckle_3x3_clamp_oracle(&luma, WIDTH, HEIGHT, threshold);
+                let mut serial_dst =
+                    denoise_luma_dst(WIDTH as u32, HEIGHT as u32, 9, output_format);
+                let mut parallel_dst =
+                    denoise_luma_dst(WIDTH as u32, HEIGHT as u32, 9, output_format);
+                let config = SpeckleDenoiseConfig {
+                    radius: 1,
+                    threshold,
+                    border: BorderMode::Clamp,
+                };
+                let mut serial =
+                    SpeckleDenoise::new(config).with_metrics_level(CvMetricsLevel::Summary);
+                let mut parallel =
+                    SpeckleDenoise::new(config).with_metrics_level(CvMetricsLevel::Summary);
+
+                serial_pool
+                    .install(|| {
+                        serial.apply(FrameToFrameArgs {
+                            src: &src,
+                            dst: &mut serial_dst,
+                        })
+                    })
+                    .expect("serial exact Speckle");
+                parallel_pool
+                    .install(|| {
+                        parallel.apply(FrameToFrameArgs {
+                            src: &src,
+                            dst: &mut parallel_dst,
+                        })
+                    })
+                    .expect("parallel exact Speckle");
+
+                assert_eq!(
+                    visible_luma_bytes(serial_dst.as_frame(), WIDTH, HEIGHT),
+                    expected,
+                    "serial source {format:?}, destination {output_format:?}, threshold {threshold}"
+                );
+                assert_eq!(
+                    visible_luma_bytes(parallel_dst.as_frame(), WIDTH, HEIGHT),
+                    expected,
+                    "parallel source {format:?}, destination {output_format:?}, threshold {threshold}"
+                );
+                let expected_backend = expected_speckle_3x3_backend(WIDTH, HEIGHT, threshold);
+                assert_eq!(serial.metrics().selected_backend, expected_backend);
+                assert_eq!(parallel.metrics().selected_backend, expected_backend);
+                assert_eq!(
+                    serial.metrics().selected_parallelism,
+                    CvParallelismKind::Serial
+                );
+                assert_eq!(
+                    parallel.metrics().selected_parallelism,
+                    CvParallelismKind::Rayon
+                );
+                assert_eq!(serial.metrics().worker_threads, 1);
+                assert_eq!(parallel.metrics().worker_threads, 2);
+                assert_luma_padding(serial_dst.as_frame(), WIDTH, HEIGHT, 0xA5);
+                assert_luma_padding(parallel_dst.as_frame(), WIDTH, HEIGHT, 0xA5);
+                assert_eq!(
+                    src.planes()
+                        .into_iter()
+                        .map(|plane| plane.data().to_vec())
+                        .collect::<Vec<_>>(),
+                    source_before,
+                    "parallel execution changed source {format:?}"
+                );
+            }
+        }
+    }
+}
+
+#[cfg(feature = "rayon")]
+#[test]
+fn speckle_yuyv_odd_height_runs_vector_tail_under_rayon() {
+    const WIDTH: usize = 258;
+    const HEIGHT: usize = 521;
+    let pool = rayon::ThreadPoolBuilder::new()
+        .num_threads(2)
+        .build()
+        .expect("odd-height Speckle pool");
+    let src = FrameFixture::new(FixtureSize {
+        width: WIDTH as u32,
+        height: HEIGHT as u32,
+    })
+    .format(FixtureFormat::Yuyv)
+    .stride_padding(7)
+    .pattern(FixturePattern::DeterministicNoise {
+        seed: 0x5E_3C_0D,
+        low: 0,
+        high: 255,
+    })
+    .build()
+    .expect("odd-height YUYV Speckle source");
+    let source_before = src
+        .planes()
+        .into_iter()
+        .map(|plane| plane.data().to_vec())
+        .collect::<Vec<_>>();
+    let luma = materialized_luma_bytes(&src);
+    let expected = speckle_3x3_clamp_oracle(&luma, WIDTH, HEIGHT, 255);
+    let mut dst = denoise_luma_dst(WIDTH as u32, HEIGHT as u32, 9, FixtureFormat::Grey);
+    let mut speckle = SpeckleDenoise::new(SpeckleDenoiseConfig {
+        radius: 1,
+        threshold: 255,
+        border: BorderMode::Clamp,
+    })
+    .with_metrics_level(CvMetricsLevel::Summary);
+
+    pool.install(|| {
+        speckle.apply(FrameToFrameArgs {
+            src: &src,
+            dst: &mut dst,
+        })
+    })
+    .expect("odd-height parallel Speckle");
+
+    assert_eq!(visible_luma_bytes(dst.as_frame(), WIDTH, HEIGHT), expected);
+    assert_eq!(speckle.metrics().selected_path, CvPathKind::DerivedLuma);
+    assert_eq!(
+        speckle.metrics().selected_backend,
+        expected_speckle_3x3_backend(WIDTH, HEIGHT, 255)
+    );
+    assert_eq!(
+        speckle.metrics().selected_parallelism,
+        CvParallelismKind::Rayon
+    );
+    assert_eq!(speckle.metrics().worker_threads, 2);
+    assert_luma_padding(dst.as_frame(), WIDTH, HEIGHT, 0xA5);
+    assert_eq!(
+        src.planes()
+            .into_iter()
+            .map(|plane| plane.data().to_vec())
+            .collect::<Vec<_>>(),
+        source_before
+    );
+}
+
+#[cfg(all(feature = "neon", target_arch = "aarch64"))]
+fn expected_median_3x3_backend() -> CvBackendKind {
+    CvBackendKind::Neon
+}
+
+#[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
+fn expected_median_3x3_backend() -> CvBackendKind {
+    if eidos_core::detected_x86_features().supports(eidos_core::X86Feature::Sse2) {
+        CvBackendKind::X86Sse2
+    } else {
+        CvBackendKind::ScalarSpecialized
+    }
+}
+
+#[cfg(all(
+    feature = "rayon",
+    not(any(
+        all(feature = "neon", target_arch = "aarch64"),
+        all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))
+    ))
+))]
+fn expected_median_3x3_backend() -> CvBackendKind {
+    #[cfg(feature = "simd")]
+    if eidos_frame::row_kernels::simd::is_preferred_u8_backend() {
+        return CvBackendKind::PortableSimd;
+    }
+    CvBackendKind::ScalarSpecialized
+}
+
+fn expected_speckle_3x3_backend(width: usize, height: usize, threshold: u8) -> CvBackendKind {
+    if height < 2 || threshold == 0 {
+        return CvBackendKind::ScalarSpecialized;
+    }
+    #[cfg(any(feature = "simd", feature = "x86", feature = "neon"))]
+    if let Some(plan) = eidos_frame::row_kernels::Speckle3x3RowPairInteriorPlan::detect(width) {
+        use eidos_frame::row_kernels::Speckle3x3RowPairBackend;
+
+        return match plan.backend() {
+            Speckle3x3RowPairBackend::X86Sse2 => CvBackendKind::X86Sse2,
+            Speckle3x3RowPairBackend::X86Avx2 => CvBackendKind::X86Avx2,
+            Speckle3x3RowPairBackend::Neon => CvBackendKind::Neon,
+            Speckle3x3RowPairBackend::PortableSimd => CvBackendKind::PortableSimd,
+        };
+    }
+    let _ = width;
+    CvBackendKind::ScalarSpecialized
+}
+
+#[cfg(feature = "rayon")]
+#[test]
+fn packed_neighborhood_luma_caches_remain_serial_on_large_frames() {
+    const WIDTH: usize = 258;
+    const HEIGHT: usize = 520;
+    let pool = rayon::ThreadPoolBuilder::new()
+        .num_threads(2)
+        .build()
+        .expect("parallel pool");
+    let src = FrameFixture::new(FixtureSize {
+        width: WIDTH as u32,
+        height: HEIGHT as u32,
+    })
+    .format(FixtureFormat::Bgr3)
+    .stride_padding(7)
+    .pattern(FixturePattern::DeterministicNoise {
+        seed: 0xCA_C4_ED,
+        low: 0,
+        high: 255,
+    })
+    .build()
+    .expect("packed source");
+
+    let mut median_dst = luma_dst(WIDTH as u32, HEIGHT as u32, 11);
+    let mut median = MedianBlur::new(BlurConfig {
+        radius: 1,
+        border: BorderMode::Clamp,
+    })
+    .with_metrics_level(CvMetricsLevel::Summary);
+    pool.install(|| {
+        median.apply(FrameToFrameArgs {
+            src: &src,
+            dst: &mut median_dst,
+        })
+    })
+    .expect("packed median");
+
+    let mut local_dst = luma_dst(WIDTH as u32, HEIGHT as u32, 11);
+    let mut local = LocalFilter::new(LocalFilterConfig {
+        radius: 1,
+        mode: LocalFilterMode::Median,
+        border: BorderMode::Clamp,
+    })
+    .with_metrics_level(CvMetricsLevel::Summary);
+    pool.install(|| {
+        local.apply(FrameToFrameArgs {
+            src: &src,
+            dst: &mut local_dst,
+        })
+    })
+    .expect("packed local median");
+
+    let mut speckle_dst = luma_dst(WIDTH as u32, HEIGHT as u32, 11);
+    let mut speckle = SpeckleDenoise::new(SpeckleDenoiseConfig {
+        radius: 1,
+        threshold: 9,
+        border: BorderMode::Clamp,
+    })
+    .with_metrics_level(CvMetricsLevel::Summary);
+    pool.install(|| {
+        speckle.apply(FrameToFrameArgs {
+            src: &src,
+            dst: &mut speckle_dst,
+        })
+    })
+    .expect("packed speckle");
+
+    for metrics in [median.metrics(), local.metrics(), speckle.metrics()] {
+        assert_eq!(metrics.selected_path, CvPathKind::DerivedLuma);
+        assert_eq!(metrics.selected_parallelism, CvParallelismKind::Serial);
+        assert_eq!(metrics.worker_threads, 1);
+    }
+    assert_eq!(
+        median.metrics().selected_backend,
+        expected_median_3x3_backend()
+    );
+    assert_eq!(
+        local.metrics().selected_backend,
+        expected_median_3x3_backend()
+    );
+    assert_eq!(
+        speckle.metrics().selected_backend,
+        CvBackendKind::ScalarSpecialized
+    );
+    assert_luma_padding(median_dst.as_frame(), WIDTH, HEIGHT, 0xA5);
+    assert_luma_padding(local_dst.as_frame(), WIDTH, HEIGHT, 0xA5);
+    assert_luma_padding(speckle_dst.as_frame(), WIDTH, HEIGHT, 0xA5);
 }
 
 #[test]
@@ -790,5 +2005,346 @@ fn bilateral_cached_derived_luma_matches_native_luma() {
         let plane = dst.as_frame().planes().pop().expect("derived dst");
         assert_eq!(plane.data(), expected.as_slice());
         assert!(op.scratch_capacity_bytes() >= 3 * 256 * std::mem::size_of::<u32>());
+    }
+}
+
+#[cfg(feature = "rayon")]
+#[test]
+fn bilateral_parallel_rows_match_serial_across_supported_luma_sources() {
+    const WIDTH: usize = 258;
+    const HEIGHT: usize = 520;
+    let serial_pool = rayon::ThreadPoolBuilder::new()
+        .num_threads(1)
+        .build()
+        .expect("serial pool");
+    let parallel_pool = rayon::ThreadPoolBuilder::new()
+        .num_threads(2)
+        .build()
+        .expect("parallel pool");
+    let config = BilateralConfig {
+        radius: 1,
+        spatial_sigma: 1.5,
+        range_sigma: 16.0,
+        border: BorderMode::Clamp,
+        spatial_support: BilateralSpatialSupport::Square,
+    };
+    let formats = [
+        (FixtureFormat::R8, CvPathKind::Native),
+        (FixtureFormat::Grey, CvPathKind::Native),
+        (FixtureFormat::Nv12, CvPathKind::Native),
+        (FixtureFormat::Yuyv, CvPathKind::DerivedLuma),
+        (FixtureFormat::Rgb3, CvPathKind::DerivedLuma),
+        (FixtureFormat::Rgb3FourCc, CvPathKind::DerivedLuma),
+        (FixtureFormat::Bgr3, CvPathKind::DerivedLuma),
+        (FixtureFormat::Bg24, CvPathKind::DerivedLuma),
+        (FixtureFormat::Rgba, CvPathKind::DerivedLuma),
+        (FixtureFormat::Bgra, CvPathKind::DerivedLuma),
+    ];
+
+    for (index, (format, expected_path)) in formats.into_iter().enumerate() {
+        let src = FrameFixture::new(FixtureSize {
+            width: WIDTH as u32,
+            height: HEIGHT as u32,
+        })
+        .format(format)
+        .stride_padding(7)
+        .pattern(FixturePattern::DeterministicNoise {
+            seed: 0xB1_1A_7E,
+            low: 0,
+            high: 255,
+        })
+        .build()
+        .expect("bilateral source");
+        let source_before = src
+            .planes()
+            .iter()
+            .map(|plane| plane.data().to_vec())
+            .collect::<Vec<_>>();
+        let output_format = if index % 2 == 0 {
+            FixtureFormat::R8
+        } else {
+            FixtureFormat::Grey
+        };
+        let mut serial_dst = denoise_luma_dst(WIDTH as u32, HEIGHT as u32, 13, output_format);
+        let mut parallel_dst = denoise_luma_dst(WIDTH as u32, HEIGHT as u32, 13, output_format);
+        let mut serial = BilateralFilter::new(config).with_metrics_level(CvMetricsLevel::Summary);
+        let mut parallel = BilateralFilter::new(config).with_metrics_level(CvMetricsLevel::Summary);
+
+        serial_pool
+            .install(|| {
+                serial.apply(FrameToFrameArgs {
+                    src: &src,
+                    dst: &mut serial_dst,
+                })
+            })
+            .expect("serial bilateral");
+        parallel_pool
+            .install(|| {
+                parallel.apply(FrameToFrameArgs {
+                    src: &src,
+                    dst: &mut parallel_dst,
+                })
+            })
+            .expect("parallel bilateral");
+
+        assert_eq!(
+            visible_luma_bytes(serial_dst.as_frame(), WIDTH, HEIGHT),
+            visible_luma_bytes(parallel_dst.as_frame(), WIDTH, HEIGHT),
+            "bilateral mismatch for {format:?}"
+        );
+        assert_eq!(serial.metrics().selected_path, expected_path);
+        assert_eq!(parallel.metrics().selected_path, expected_path);
+        assert_eq!(
+            serial.metrics().selected_backend,
+            CvBackendKind::ScalarSpecialized
+        );
+        assert_eq!(
+            parallel.metrics().selected_backend,
+            CvBackendKind::ScalarSpecialized
+        );
+        assert_eq!(
+            serial.metrics().selected_parallelism,
+            CvParallelismKind::Serial
+        );
+        assert_eq!(serial.metrics().worker_threads, 1);
+        assert_eq!(
+            parallel.metrics().selected_parallelism,
+            CvParallelismKind::Rayon
+        );
+        assert_eq!(parallel.metrics().worker_threads, 2);
+        if expected_path == CvPathKind::DerivedLuma {
+            let per_worker = WIDTH
+                .saturating_mul(3)
+                .saturating_add(3usize.saturating_mul(std::mem::size_of::<usize>()));
+            assert_eq!(
+                parallel.metrics().counters.scratch_high_water_bytes,
+                parallel
+                    .scratch_capacity_bytes()
+                    .saturating_add(per_worker.saturating_mul(2))
+            );
+        } else {
+            assert_eq!(
+                parallel.metrics().counters.scratch_high_water_bytes,
+                parallel.scratch_capacity_bytes()
+            );
+        }
+        for output_fourcc in [FourCc::R8, FourCc::GREY] {
+            let declared = cv_path_declaration(
+                BilateralFilter::supported_paths(),
+                format.fourcc(),
+                output_fourcc,
+            )
+            .expect("executed bilateral format must be declared");
+            assert_eq!(declared.path_kind, expected_path);
+            assert_eq!(declared.operation_id, CvOperationId::FilterBilateral);
+        }
+        let source_after = src
+            .planes()
+            .iter()
+            .map(|plane| plane.data().to_vec())
+            .collect::<Vec<_>>();
+        assert_eq!(source_after, source_before, "source changed for {format:?}");
+        assert_luma_padding(serial_dst.as_frame(), WIDTH, HEIGHT, 0xA5);
+        assert_luma_padding(parallel_dst.as_frame(), WIDTH, HEIGHT, 0xA5);
+    }
+}
+
+#[cfg(feature = "rayon")]
+#[test]
+fn bilateral_parallel_general_kernel_matches_serial() {
+    const WIDTH: usize = 258;
+    const HEIGHT: usize = 520;
+    let src = FrameFixture::new(FixtureSize {
+        width: WIDTH as u32,
+        height: HEIGHT as u32,
+    })
+    .format(FixtureFormat::R8)
+    .stride_padding(9)
+    .pattern(FixturePattern::DeterministicNoise {
+        seed: 0xB1_1A_7F,
+        low: 0,
+        high: 255,
+    })
+    .build()
+    .expect("general bilateral source");
+    let config = BilateralConfig {
+        radius: 2,
+        spatial_sigma: 2.0,
+        range_sigma: 24.0,
+        border: BorderMode::Reflect101,
+        spatial_support: BilateralSpatialSupport::Disc,
+    };
+    let mut serial_dst = luma_dst(WIDTH as u32, HEIGHT as u32, 13);
+    let mut parallel_dst = luma_dst(WIDTH as u32, HEIGHT as u32, 13);
+    let mut serial = BilateralFilter::new(config).with_metrics_level(CvMetricsLevel::Summary);
+    let mut parallel = BilateralFilter::new(config).with_metrics_level(CvMetricsLevel::Summary);
+    rayon::ThreadPoolBuilder::new()
+        .num_threads(1)
+        .build()
+        .expect("serial pool")
+        .install(|| {
+            serial.apply(FrameToFrameArgs {
+                src: &src,
+                dst: &mut serial_dst,
+            })
+        })
+        .expect("serial general bilateral");
+    rayon::ThreadPoolBuilder::new()
+        .num_threads(2)
+        .build()
+        .expect("parallel pool")
+        .install(|| {
+            parallel.apply(FrameToFrameArgs {
+                src: &src,
+                dst: &mut parallel_dst,
+            })
+        })
+        .expect("parallel general bilateral");
+
+    assert_eq!(
+        visible_luma_bytes(serial_dst.as_frame(), WIDTH, HEIGHT),
+        visible_luma_bytes(parallel_dst.as_frame(), WIDTH, HEIGHT)
+    );
+    assert_eq!(serial.metrics().selected_backend, CvBackendKind::Scalar);
+    assert_eq!(parallel.metrics().selected_backend, CvBackendKind::Scalar);
+    assert_eq!(
+        serial.metrics().selected_parallelism,
+        CvParallelismKind::Serial
+    );
+    assert_eq!(
+        parallel.metrics().selected_parallelism,
+        CvParallelismKind::Rayon
+    );
+    assert_eq!(parallel.metrics().worker_threads, 2);
+    assert_luma_padding(serial_dst.as_frame(), WIDTH, HEIGHT, 0xA5);
+    assert_luma_padding(parallel_dst.as_frame(), WIDTH, HEIGHT, 0xA5);
+}
+
+#[cfg(feature = "rayon")]
+#[test]
+fn fast_guided_parallel_rows_match_serial_for_native_formats_and_subsampling() {
+    const WIDTH: usize = 258;
+    const HEIGHT: usize = 520;
+    let serial_pool = rayon::ThreadPoolBuilder::new()
+        .num_threads(1)
+        .build()
+        .expect("serial pool");
+    let parallel_pool = rayon::ThreadPoolBuilder::new()
+        .num_threads(2)
+        .build()
+        .expect("parallel pool");
+
+    for (index, format) in [FixtureFormat::R8, FixtureFormat::Grey, FixtureFormat::Nv12]
+        .into_iter()
+        .enumerate()
+    {
+        let src = FrameFixture::new(FixtureSize {
+            width: WIDTH as u32,
+            height: HEIGHT as u32,
+        })
+        .format(format)
+        .stride_padding(7)
+        .pattern(FixturePattern::DeterministicNoise {
+            seed: 0xFA_57_6D,
+            low: 0,
+            high: 255,
+        })
+        .build()
+        .expect("guided source");
+        let source_before = src
+            .planes()
+            .iter()
+            .map(|plane| plane.data().to_vec())
+            .collect::<Vec<_>>();
+
+        for subsampling in [1, 3] {
+            let config = FastGuidedFilterConfig {
+                radius: 6,
+                epsilon: 96.0,
+                subsampling,
+                border: BorderMode::Clamp,
+            };
+            let output_format = if index % 2 == 0 {
+                FixtureFormat::R8
+            } else {
+                FixtureFormat::Grey
+            };
+            let mut serial_dst = denoise_luma_dst(WIDTH as u32, HEIGHT as u32, 13, output_format);
+            let mut parallel_dst = denoise_luma_dst(WIDTH as u32, HEIGHT as u32, 13, output_format);
+            let mut serial =
+                FastGuidedFilter::new(config).with_metrics_level(CvMetricsLevel::Summary);
+            let mut parallel =
+                FastGuidedFilter::new(config).with_metrics_level(CvMetricsLevel::Summary);
+
+            serial_pool
+                .install(|| {
+                    serial.apply(FrameToFrameArgs {
+                        src: &src,
+                        dst: &mut serial_dst,
+                    })
+                })
+                .expect("serial fast guided filter");
+            parallel_pool
+                .install(|| {
+                    parallel.apply(FrameToFrameArgs {
+                        src: &src,
+                        dst: &mut parallel_dst,
+                    })
+                })
+                .expect("parallel fast guided filter");
+
+            assert_eq!(
+                visible_luma_bytes(serial_dst.as_frame(), WIDTH, HEIGHT),
+                visible_luma_bytes(parallel_dst.as_frame(), WIDTH, HEIGHT),
+                "guided mismatch for {format:?}, subsampling {subsampling}"
+            );
+            assert_eq!(serial.metrics().selected_path, CvPathKind::Native);
+            assert_eq!(parallel.metrics().selected_path, CvPathKind::Native);
+            assert_eq!(
+                serial.metrics().selected_backend,
+                CvBackendKind::ScalarSpecialized
+            );
+            assert_eq!(
+                parallel.metrics().selected_backend,
+                CvBackendKind::ScalarSpecialized
+            );
+            assert_eq!(
+                serial.metrics().selected_parallelism,
+                CvParallelismKind::Serial
+            );
+            assert_eq!(serial.metrics().worker_threads, 1);
+            assert_eq!(
+                parallel.metrics().selected_parallelism,
+                CvParallelismKind::Rayon
+            );
+            assert_eq!(parallel.metrics().worker_threads, 2);
+            assert_eq!(
+                serial.metrics().counters.scratch_high_water_bytes,
+                serial.scratch_capacity_bytes()
+            );
+            assert_eq!(
+                parallel.metrics().counters.scratch_high_water_bytes,
+                parallel.scratch_capacity_bytes()
+            );
+            for output_fourcc in [FourCc::R8, FourCc::GREY] {
+                let declared = cv_path_declaration(
+                    FastGuidedFilter::supported_paths(),
+                    format.fourcc(),
+                    output_fourcc,
+                )
+                .expect("executed guided format must be declared");
+                assert_eq!(declared.path_kind, CvPathKind::Native);
+                assert_eq!(declared.operation_id, CvOperationId::FilterFastGuided);
+            }
+            assert_luma_padding(serial_dst.as_frame(), WIDTH, HEIGHT, 0xA5);
+            assert_luma_padding(parallel_dst.as_frame(), WIDTH, HEIGHT, 0xA5);
+        }
+
+        let source_after = src
+            .planes()
+            .iter()
+            .map(|plane| plane.data().to_vec())
+            .collect::<Vec<_>>();
+        assert_eq!(source_after, source_before, "source changed for {format:?}");
     }
 }

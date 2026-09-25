@@ -4104,7 +4104,7 @@ impl TraceMaskCleanupApplyCleaner {
         }
 
         if let Some(plan) = args.mode.preset_fill_plan() {
-            let rois = plan.use_roi_boxes.then_some(args.rois).unwrap_or(&[]);
+            let rois = if plan.use_roi_boxes { args.rois } else { &[] };
             return TraceByteMaskPresetFillPlanCleaner::default()
                 .apply(
                     TraceByteMaskPresetFillPlanCleanArgs {
@@ -4165,7 +4165,7 @@ impl TraceMaskCleanupApplyCleaner {
         }
 
         if let Some(plan) = args.mode.cached_edit_plan() {
-            let rois = plan.use_roi_boxes.then_some(args.rois).unwrap_or(&[]);
+            let rois = if plan.use_roi_boxes { args.rois } else { &[] };
             return TraceMaskCachedEditPlanApplyCleaner::default()
                 .apply(
                     TraceMaskCachedEditPlanApplyCleanArgs {

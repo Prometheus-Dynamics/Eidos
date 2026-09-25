@@ -1,82 +1,107 @@
 use super::*;
 
 impl FrameFlipper {
-    pub fn new() -> Self {
-        Self
-    }
-
     pub fn apply(&mut self, args: FlipArgs<'_>) -> EidosResult<()> {
-        validate_compatible_format(args.src, args.dst)?;
-        validate_no_alias_if_required(args.src, args.dst)?;
-        let readable = validate_readable(args.src)?;
-        validate_writable(args.dst)?;
-        let src_width = args.src.descriptor().width as usize;
-        let src_height = args.src.descriptor().height as usize;
-        if args.dst.descriptor().width as usize != src_width
-            || args.dst.descriptor().height as usize != src_height
-        {
-            return Err(EidosError::IncompatibleFrames {
-                reason: "flip destination dimensions must match source dimensions",
-            });
+        let descriptor = args.src.descriptor();
+        let timer = self.metrics.begin(
+            descriptor.fourcc,
+            args.dst.descriptor().fourcc,
+            CvDimensions {
+                width: descriptor.width,
+                height: descriptor.height,
+            },
+            None,
+        );
+        let result = flip_frame(args);
+        if result.is_ok() {
+            self.metrics.select_path(CvPathKind::Native);
+            self.metrics
+                .select_backend(eidos_core::CvBackendKind::ScalarSpecialized);
         }
-        let bpp = first_plane_bytes_per_pixel(readable.format_class())?;
-        let src_rows = args.src.visible_rows(0)?;
-        let mut dst_rows = args.dst.visible_rows_mut(0)?;
+        finish_transform_metrics(&mut self.metrics, timer, result)
+    }
+}
 
-        let mut result = Ok(());
-        dst_rows.for_each_row_mut(|dy, mut dst_row| {
-            if result.is_err() {
-                return;
-            }
+fn flip_frame(args: FlipArgs<'_>) -> EidosResult<TransformExecution> {
+    validate_compatible_format(args.src, args.dst)?;
+    validate_no_alias_if_required(args.src, args.dst)?;
+    let readable = validate_readable(args.src)?;
+    validate_writable(args.dst)?;
+    let src_width = args.src.descriptor().width as usize;
+    let src_height = args.src.descriptor().height as usize;
+    if args.dst.descriptor().width as usize != src_width
+        || args.dst.descriptor().height as usize != src_height
+    {
+        return Err(EidosError::IncompatibleFrames {
+            reason: "flip destination dimensions must match source dimensions",
+        });
+    }
+    let bpp =
+        writable_transform_bytes_per_pixel(readable.format_class(), args.src.descriptor().fourcc)?;
+    let visible_bytes = src_width.saturating_mul(src_height).saturating_mul(bpp);
+    if !eidos_frame::row_execution::auto_prefers_rayon_with_hint(
+        src_height,
+        visible_bytes,
+        eidos_frame::row_execution::RowExecutionWorkHint::BandwidthBound,
+    ) {
+        transfer_visible_rows_serial(
+            args.src,
+            args.dst,
+            src_width,
+            src_height,
+            bpp,
+            !matches!(args.axis, FlipAxis::Horizontal),
+            !matches!(args.axis, FlipAxis::Vertical),
+        )?;
+        return Ok(TransformExecution::serial(
+            (src_width as u64).saturating_mul(src_height as u64),
+            bpp,
+        ));
+    }
+    let src_rows = args.src.visible_rows(0)?;
+    let rows = eidos_frame::row_execution::for_each_visible_row_mut_with_hint(
+        args.dst,
+        0,
+        eidos_frame::row_execution::RowExecutionWorkHint::BandwidthBound,
+        |dy, dst_row| {
             let sy = match args.axis {
                 FlipAxis::Vertical | FlipAxis::Both => src_height - 1 - dy,
                 FlipAxis::Horizontal => dy,
             };
-            let Some(src_row) = src_rows.row(sy) else {
-                result = Err(EidosError::InvalidFrameDescriptor {
-                    reason: "flip source row is outside frame data",
-                });
-                return;
-            };
+            let src_row = src_rows.row(sy).ok_or(EidosError::InvalidFrameDescriptor {
+                reason: "flip source row is outside frame data",
+            })?;
             let row_len = src_width.saturating_mul(bpp);
             if matches!(args.axis, FlipAxis::Vertical) {
-                if let (Some(src), Some(dst)) = (
-                    src_row.data().get(..row_len),
-                    dst_row.data().get_mut(..row_len),
-                ) {
-                    dst.copy_from_slice(src);
-                    return;
-                }
-            } else if let (Some(src), Some(dst)) = (
-                src_row.data().get(..row_len),
-                dst_row.data().get_mut(..row_len),
-            ) {
-                if bpp == 1 {
-                    for (dst, src) in dst.iter_mut().zip(src.iter().rev()) {
-                        *dst = *src;
-                    }
-                    return;
-                }
-                for (dst_pixel, src_pixel) in dst
-                    .chunks_exact_mut(bpp)
-                    .zip(src.chunks_exact(bpp).rev())
-                    .take(src_width)
+                if let (Some(src), Some(dst)) =
+                    (src_row.data().get(..row_len), dst_row.get_mut(..row_len))
                 {
-                    dst_pixel.copy_from_slice(src_pixel);
+                    dst.copy_from_slice(src);
+                    return Ok(());
                 }
-                return;
+            } else if let (Some(src), Some(dst)) =
+                (src_row.data().get(..row_len), dst_row.get_mut(..row_len))
+            {
+                if bpp == 1 {
+                    reverse_luma_row(src, dst);
+                    return Ok(());
+                }
+                reverse_packed_row(src, dst, bpp);
+                return Ok(());
             }
             for dx in 0..src_width {
                 let sx = match args.axis {
                     FlipAxis::Horizontal | FlipAxis::Both => src_width - 1 - dx,
                     FlipAxis::Vertical => dx,
                 };
-                if let Err(err) = copy_pixel(src_row.data(), dst_row.data(), sx, dx, bpp, "flip") {
-                    result = Err(err);
-                    return;
-                }
+                copy_pixel(src_row.data(), dst_row, sx, dx, bpp, "flip")?;
             }
-        });
-        result
-    }
+            Ok(())
+        },
+    )?;
+    Ok(TransformExecution::from_row_report(
+        rows,
+        (src_width as u64).saturating_mul(src_height as u64),
+        bpp,
+    ))
 }

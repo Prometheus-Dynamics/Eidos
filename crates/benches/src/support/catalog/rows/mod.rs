@@ -17,12 +17,32 @@ pub(crate) fn append_paths(
             output_writes_per_pixel: path.io_shape.output_writes_per_pixel,
             materializes_intermediate: path.materializes_intermediate,
             expects_scratch: path.expects_scratch,
-            benchmarkable: is_benchmarkable(crate_name, operation, path),
+            benchmarkable: is_benchmarkable(
+                crate_name,
+                operation,
+                path.input_format,
+                path.output_format,
+            ),
         });
     }
 }
 
 pub(crate) fn append_mask_catalog_paths(rows: &mut Vec<SupportMatrixRow>) {
+    append_paths(rows, "mask", "invert", InvertMask::supported_paths());
+    append_paths(rows, "mask", "combine", MaskCombine::supported_paths());
+    append_paths(
+        rows,
+        "mask",
+        "apply_luma_arithmetic",
+        GrayscaleArithmetic::supported_paths(),
+    );
+    for operation in [
+        "morphology",
+        "morphology_erode_rect_radius2",
+        "morphology_dilate_rect_radius2",
+    ] {
+        append_paths(rows, "mask", operation, Morphology::supported_paths());
+    }
     for (operation, native, costly) in [
         ("threshold_otsu", LUMA_NATIVE, LUMA_DERIVED),
         ("threshold_adaptive_mean", LUMA_NATIVE, LUMA_DERIVED),
@@ -36,12 +56,6 @@ pub(crate) fn append_mask_catalog_paths(rows: &mut Vec<SupportMatrixRow>) {
         ("threshold_integral_sauvola", LUMA_NATIVE, LUMA_DERIVED),
         ("threshold_integral_niblack", LUMA_NATIVE, LUMA_DERIVED),
         ("threshold_mean_sauvola_cascade", LUMA_NATIVE, LUMA_DERIVED),
-        ("invert", MASK_NATIVE, EMPTY_FORMATS),
-        ("apply_luma_arithmetic", LUMA_NATIVE, LUMA_DERIVED),
-        ("combine", MASK_NATIVE, EMPTY_FORMATS),
-        ("morphology", MASK_NATIVE, EMPTY_FORMATS),
-        ("morphology_erode_rect_radius2", MASK_NATIVE, EMPTY_FORMATS),
-        ("morphology_dilate_rect_radius2", MASK_NATIVE, EMPTY_FORMATS),
         ("hit_or_miss", MASK_NATIVE, EMPTY_FORMATS),
         ("reconstruct_morphology", MASK_NATIVE, EMPTY_FORMATS),
         ("connected_components", MASK_NATIVE, EMPTY_FORMATS),
@@ -149,17 +163,46 @@ pub(crate) fn append_frame_catalog_paths(rows: &mut Vec<SupportMatrixRow>) {
 }
 
 pub(crate) fn append_filter_catalog_paths(rows: &mut Vec<SupportMatrixRow>) {
+    for (operation, paths) in [
+        ("blur_gaussian", GaussianBlur::supported_paths()),
+        ("blur_median", MedianBlur::supported_paths()),
+        ("blur_median_radius2", MedianBlur::supported_paths()),
+        ("convolve_luma", ConvolveLuma::supported_paths()),
+        ("edge_luma", EdgeLuma::supported_paths()),
+        ("sobel_edges", SobelEdges::supported_paths()),
+        ("prewitt_edges", EdgeLuma::supported_paths()),
+        ("scharr_edges", EdgeLuma::supported_paths()),
+        ("convolve_luma_f32", ConvolveLumaF32::supported_paths()),
+        ("filter_bilateral", BilateralFilter::supported_paths()),
+        ("filter_fast_guided", FastGuidedFilter::supported_paths()),
+        ("filter_local", LocalFilter::supported_paths()),
+        ("filter_local_range_radius2", LocalFilter::supported_paths()),
+        ("denoise_speckles", SpeckleDenoise::supported_paths()),
+        (
+            "difference_of_gaussians",
+            DifferenceOfGaussians::supported_paths(),
+        ),
+        (
+            "laplacian_of_gaussian",
+            LaplacianOfGaussian::supported_paths(),
+        ),
+        ("build_pyramid", ImagePyramid::supported_paths()),
+        ("unsharp_mask", UnsharpMask::supported_paths()),
+        ("high_boost_sharpen", HighBoostSharpen::supported_paths()),
+        ("clahe", Clahe::supported_paths()),
+        ("clahe_64bin", Clahe64::supported_paths()),
+        ("apply_lut", ApplyLut::supported_paths()),
+        ("gamma_correction", GammaCorrection::supported_paths()),
+        (
+            "log_intensity_correction",
+            LogIntensityCorrection::supported_paths(),
+        ),
+        ("equalize_histogram", EqualizeHistogram::supported_paths()),
+    ] {
+        append_paths(rows, "filter", operation, paths);
+    }
     for (operation, native, costly) in [
-        ("blur_gaussian", LUMA_NATIVE, LUMA_DERIVED),
-        ("blur_median", LUMA_NATIVE, LUMA_DERIVED),
-        ("blur_median_radius2", LUMA_NATIVE, LUMA_DERIVED),
-        ("convolve_luma", LUMA_NATIVE, LUMA_DERIVED),
-        ("edge_luma", LUMA_NATIVE, LUMA_DERIVED),
-        ("sobel_edges", LUMA_NATIVE, LUMA_DERIVED),
-        ("prewitt_edges", LUMA_NATIVE, LUMA_DERIVED),
-        ("scharr_edges", LUMA_NATIVE, LUMA_DERIVED),
         ("compute_gradient", LUMA_NATIVE, LUMA_DERIVED),
-        ("convolve_luma_f32", LUMA_NATIVE, LUMA_DERIVED),
         ("contrast_stretch", LUMA_NATIVE, EMPTY_FORMATS),
         (
             "tile_percentile_contrast_stretch",
@@ -176,23 +219,7 @@ pub(crate) fn append_filter_catalog_paths(rows: &mut Vec<SupportMatrixRow>) {
         ("row_ring_mean_stddev_normalize", LUMA_NATIVE, LUMA_DERIVED),
         ("tile_mean_gain_map_correction", LUMA_NATIVE, EMPTY_FORMATS),
         ("min_max_normalize", LUMA_NATIVE, EMPTY_FORMATS),
-        ("apply_lut", LUMA_NATIVE, EMPTY_FORMATS),
-        ("filter_bilateral", LUMA_NATIVE, LUMA_DERIVED),
-        ("filter_fast_guided", LUMA_NATIVE, EMPTY_FORMATS),
-        ("filter_local", LUMA_NATIVE, LUMA_DERIVED),
-        ("filter_local_range_radius2", LUMA_NATIVE, LUMA_DERIVED),
-        ("denoise_speckles", LUMA_NATIVE, LUMA_DERIVED),
-        ("difference_of_gaussians", LUMA_NATIVE, LUMA_DERIVED),
-        ("laplacian_of_gaussian", LUMA_NATIVE, LUMA_DERIVED),
         ("non_max_suppression", LUMA_NATIVE, EMPTY_FORMATS),
-        ("build_pyramid", LUMA_NATIVE, LUMA_DERIVED),
-        ("gamma_correction", LUMA_NATIVE, EMPTY_FORMATS),
-        ("log_intensity_correction", LUMA_NATIVE, EMPTY_FORMATS),
-        ("equalize_histogram", LUMA_NATIVE, EMPTY_FORMATS),
-        ("unsharp_mask", LUMA_NATIVE, LUMA_DERIVED),
-        ("high_boost_sharpen", LUMA_NATIVE, LUMA_DERIVED),
-        ("clahe", LUMA_NATIVE, EMPTY_FORMATS),
-        ("clahe_64bin", LUMA_NATIVE, EMPTY_FORMATS),
     ] {
         let operation_id = filter_operation_id(operation);
         for input_format in native {
@@ -219,6 +246,32 @@ pub(crate) fn append_filter_catalog_paths(rows: &mut Vec<SupportMatrixRow>) {
 }
 
 pub(crate) fn append_color_catalog_paths(rows: &mut Vec<SupportMatrixRow>) {
+    for (operation, paths) in [
+        ("adjust_color", ColorAdjust::supported_paths()),
+        (
+            "in_place_channel_swap",
+            InPlaceChannelSwap::supported_paths(),
+        ),
+        ("channel_swap", ChannelSwap::supported_paths()),
+        ("alpha_premultiply", AlphaPremultiply::supported_paths()),
+        ("alpha_unpremultiply", AlphaUnpremultiply::supported_paths()),
+        ("rgb_to_hsv", RgbToHsvFrame::supported_paths()),
+        ("hsv_to_rgb", HsvToRgbFrame::supported_paths()),
+        ("rgb_to_ycbcr", RgbToYcbcrFrame::supported_paths()),
+        ("ycbcr_to_rgb", YcbcrToRgbFrame::supported_paths()),
+        ("rgb_to_lab", RgbToLabFrame::supported_paths()),
+        ("lab_to_rgb", LabToRgbFrame::supported_paths()),
+        ("histogram_color", ColorHistogram::supported_paths()),
+        ("joint_histogram", JointHistogram::supported_paths()),
+        ("measure_color_stats", ColorStats::supported_paths()),
+        (
+            "measure_color_percentiles",
+            ColorPercentileStats::supported_paths(),
+        ),
+    ] {
+        append_paths(rows, "color", operation, paths);
+    }
+
     for input_format in PACKED_NATIVE {
         for output_format in MASK_NATIVE {
             rows.push(color_row(
@@ -240,66 +293,12 @@ pub(crate) fn append_color_catalog_paths(rows: &mut Vec<SupportMatrixRow>) {
         }
     }
 
-    for operation in [
-        "adjust_color",
-        "in_place_channel_swap",
-        "histogram_color",
-        "joint_histogram",
-        "measure_color_stats",
-        "measure_color_percentiles",
-        "apply_mask",
-    ] {
+    for operation in ["apply_mask"] {
         for input_format in PACKED_NATIVE {
             rows.push(color_row(
                 operation,
                 *input_format,
                 *input_format,
-                CvPathKind::Native,
-            ));
-        }
-    }
-
-    for input_format in PACKED_NATIVE {
-        rows.push(color_row(
-            "channel_swap",
-            *input_format,
-            swapped_color_format(*input_format),
-            CvPathKind::Native,
-        ));
-    }
-
-    for operation in ["alpha_premultiply", "alpha_unpremultiply"] {
-        for input_format in ALPHA_NATIVE {
-            rows.push(color_row(
-                operation,
-                *input_format,
-                *input_format,
-                CvPathKind::Native,
-            ));
-        }
-    }
-
-    for operation in [
-        "rgb_to_hsv",
-        "hsv_to_rgb",
-        "rgb_to_ycbcr",
-        "ycbcr_to_rgb",
-        "rgb_to_lab",
-        "lab_to_rgb",
-    ] {
-        for input_format in PACKED_NATIVE {
-            rows.push(color_row(
-                operation,
-                *input_format,
-                *input_format,
-                CvPathKind::Native,
-            ));
-        }
-        for (input_format, output_format) in PACKED_COLOR_DEPTH_CHANGE_PATHS {
-            rows.push(color_row(
-                operation,
-                *input_format,
-                *output_format,
                 CvPathKind::Native,
             ));
         }
@@ -358,50 +357,59 @@ pub(crate) fn color_row(
     row
 }
 
-pub(crate) fn swapped_color_format(format: FourCc) -> FourCc {
-    match format {
-        FourCc::RGBA => FourCc::BGRA,
-        FourCc::BGRA => FourCc::RGBA,
-        FourCc::BGR3 | FourCc::BG24 => FourCc::RGB3,
-        FourCc::RG24 | FourCc::RGB3 => FourCc::BGR3,
-        _ => format,
-    }
-}
-
 pub(crate) fn append_geometry_catalog_paths(rows: &mut Vec<SupportMatrixRow>) {
-    for operation in [
-        "rotate",
-        "flip",
-        "crop",
-        "remap",
-        "remap_linear",
-        "remap_general_nearest",
-        "remap_prepared_translation_nearest",
-        "remap_prepared_fixed_point_linear",
-        "remap_prepared_compact_fixed_point_linear",
-        "warp_affine_identity_copy",
-        "warp_affine_translation_nearest",
-        "warp_affine_linear",
+    for (operation, paths) in [
+        ("rotate", FrameRotator::supported_paths()),
+        ("flip", FrameFlipper::supported_paths()),
+        ("crop", FrameCropper::supported_paths()),
+        ("remap", Remapper::supported_paths()),
+        ("remap_linear", Remapper::supported_paths()),
+        ("remap_general_nearest", Remapper::supported_paths()),
+        (
+            "remap_prepared_translation_nearest",
+            Remapper::supported_paths(),
+        ),
+        (
+            "remap_prepared_fixed_point_linear",
+            Remapper::supported_paths(),
+        ),
+        (
+            "remap_prepared_compact_fixed_point_linear",
+            Remapper::supported_paths(),
+        ),
+        ("warp_affine_identity_copy", FrameWarper::supported_paths()),
+        (
+            "warp_affine_translation_nearest",
+            FrameWarper::supported_paths(),
+        ),
+        ("warp_affine_linear", FrameWarper::supported_paths()),
     ] {
-        for input_format in GEOMETRY_NATIVE {
-            rows.push(synthetic_row(
-                "geometry",
-                operation,
-                geometry_operation_id(operation),
-                *input_format,
-                *input_format,
-                CvPathKind::Native,
-            ));
-        }
+        append_paths(rows, "geometry", operation, paths);
     }
 }
 
 pub(crate) fn append_motion_catalog_paths(rows: &mut Vec<SupportMatrixRow>) {
+    for (operation, paths) in [
+        ("absolute_difference", AbsoluteDifference::supported_paths()),
+        (
+            "threshold_difference",
+            ThresholdDifference::supported_paths(),
+        ),
+        ("trail_motion", MotionTrail::supported_paths()),
+        ("heat_map_fade", HeatMapFade::supported_paths()),
+        ("highlight_motion", MotionHighlighter::supported_paths()),
+        (
+            "running_average_background",
+            RunningAverageBackground::supported_paths(),
+        ),
+        (
+            "running_variance_background",
+            RunningVarianceBackground::supported_paths(),
+        ),
+    ] {
+        append_paths(rows, "motion", operation, paths);
+    }
     for (operation, native, costly) in [
-        ("absolute_difference", LUMA_NATIVE, LUMA_DERIVED),
-        ("threshold_difference", LUMA_NATIVE, LUMA_DERIVED),
-        ("running_average_background", LUMA_NATIVE, LUMA_DERIVED),
-        ("running_variance_background", LUMA_NATIVE, LUMA_DERIVED),
         ("sparse_lucas_kanade", LUMA_NATIVE, LUMA_DERIVED),
         ("dense_block_matching", LUMA_NATIVE, LUMA_DERIVED),
         ("scene_change", LUMA_NATIVE, LUMA_DERIVED),
@@ -427,12 +435,7 @@ pub(crate) fn append_motion_catalog_paths(rows: &mut Vec<SupportMatrixRow>) {
             ));
         }
     }
-    for (operation, native) in [
-        ("trail_motion", MASK_NATIVE),
-        ("heat_map_fade", HEATMAP_NATIVE),
-        ("highlight_motion", PACKED_NATIVE),
-        ("extract_regions", MASK_NATIVE),
-    ] {
+    for (operation, native) in [("extract_regions", MASK_NATIVE)] {
         for input_format in native {
             rows.push(synthetic_row(
                 "motion",
@@ -703,7 +706,6 @@ pub(crate) fn synthetic_row(
                 | "sample_homography_grid_direct"
                 | "sample_cell_grid_direct"
         ),
-        benchmarkable: fixture_format_for_fourcc(input_format).is_some()
-            && fixture_format_for_fourcc(output_format).is_some(),
+        benchmarkable: is_benchmarkable(crate_name, operation, input_format, output_format),
     }
 }

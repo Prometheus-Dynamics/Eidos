@@ -107,6 +107,80 @@ fn median_3x3_u8_clamp_row_matches_scalar_oracle_for_tail_widths() {
 }
 
 #[test]
+fn median_5x5_u8_clamp_row_matches_oracle_for_borders_blocks_and_tails() {
+    for width in [
+        0usize, 1, 2, 3, 4, 5, 15, 16, 17, 18, 19, 20, 21, 31, 32, 33, 34, 35, 36, 37, 47, 48, 49,
+        64, 65,
+    ] {
+        let rows: [Vec<u8>; 5] = std::array::from_fn(|y| {
+            (0..width + 3)
+                .map(|x| ((x * 37 + y * 71 + x * y * 11 + 19) & 0xff) as u8)
+                .collect()
+        });
+        let row_refs = std::array::from_fn(|y| rows[y].as_slice());
+        let mut dst = vec![0xA5; width + 5];
+        crate::row_kernels::median_5x5_u8_clamp_row(row_refs, width, &mut dst);
+
+        assert_eq!(
+            &dst[..width],
+            fixed_median_row_oracle(&rows, width, 2),
+            "5x5 width {width}"
+        );
+        assert_eq!(&dst[width..], &[0xA5; 5], "5x5 guard width {width}");
+    }
+}
+
+#[test]
+fn median_7x7_u8_clamp_row_matches_oracle_for_borders_and_tails() {
+    for width in [
+        0usize, 1, 2, 3, 4, 5, 6, 7, 15, 16, 17, 18, 31, 32, 33, 49, 64, 65,
+    ] {
+        let rows: [Vec<u8>; 7] = std::array::from_fn(|y| {
+            (0..width + 3)
+                .map(|x| ((x * 53 + y * 29 + x * y * 17 + 7) & 0xff) as u8)
+                .collect()
+        });
+        let row_refs = std::array::from_fn(|y| rows[y].as_slice());
+        let mut dst = vec![0xA5; width + 5];
+        crate::row_kernels::median_7x7_u8_clamp_row(row_refs, width, &mut dst);
+
+        assert_eq!(
+            &dst[..width],
+            fixed_median_row_oracle(&rows, width, 3),
+            "7x7 width {width}"
+        );
+        assert_eq!(&dst[width..], &[0xA5; 5], "7x7 guard width {width}");
+    }
+}
+
+fn fixed_median_row_oracle<const ROWS: usize>(
+    rows: &[Vec<u8>; ROWS],
+    width: usize,
+    radius: usize,
+) -> Vec<u8> {
+    if width == 0 {
+        return Vec::new();
+    }
+    (0..width)
+        .map(|x| {
+            let mut values = Vec::with_capacity(ROWS * (radius * 2 + 1));
+            for row in rows {
+                for offset in 0..=radius * 2 {
+                    let xx = if offset <= radius {
+                        x.saturating_sub(radius - offset)
+                    } else {
+                        x.saturating_add(offset - radius).min(width - 1)
+                    };
+                    values.push(row[xx]);
+                }
+            }
+            values.sort_unstable();
+            values[values.len() / 2]
+        })
+        .collect()
+}
+
+#[test]
 fn fill_rows_match_expected_values_for_tail_widths() {
     let color = Rgba8 {
         r: 0x11,
@@ -210,6 +284,74 @@ fn sparse_apply_mask_row_matches_scalar_oracle_for_tail_widths() {
 }
 
 #[test]
+fn grayscale_arithmetic_native_abs_diff_matches_scalar_oracle_for_arbitrary_lengths() {
+    for len in 0usize..=97 {
+        let lhs: Vec<u8> = (0..len + 7)
+            .map(|index| ((index * 37 + len * 11 + 19) & 0xff) as u8)
+            .collect();
+        let rhs: Vec<u8> = (0..len)
+            .map(|index| ((index * 53 + len * 17 + 7) & 0xff) as u8)
+            .collect();
+        let mut dst = vec![0xA5; len + 5];
+
+        grayscale_arithmetic_native_row(
+            GrayscaleArithmeticMode::AbsDiff,
+            None,
+            &lhs,
+            &rhs,
+            &mut dst,
+        );
+
+        for x in 0..len {
+            assert_eq!(dst[x], lhs[x].abs_diff(rhs[x]), "len {len}, x {x}");
+        }
+        assert!(
+            dst[len..].iter().all(|value| *value == 0xA5),
+            "guard changed for len {len}"
+        );
+    }
+}
+
+#[test]
+fn grayscale_arithmetic_native_non_abs_values_match_scalar_oracles_for_arbitrary_lengths() {
+    let modes = [
+        GrayscaleArithmeticMode::SaturatingAdd,
+        GrayscaleArithmeticMode::SaturatingSubtract,
+        GrayscaleArithmeticMode::Min,
+        GrayscaleArithmeticMode::Max,
+    ];
+
+    for len in 0usize..=129 {
+        let lhs: Vec<u8> = (0..len + 7)
+            .map(|index| ((index * 37 + len * 11 + 19) & 0xff) as u8)
+            .collect();
+        let rhs: Vec<u8> = (0..len)
+            .map(|index| ((index * 53 + len * 17 + 7) & 0xff) as u8)
+            .collect();
+
+        for mode in modes {
+            let mut dst = vec![0xA5; len + 5];
+            grayscale_arithmetic_native_row(mode, None, &lhs, &rhs, &mut dst);
+
+            for x in 0..len {
+                let expected = match mode {
+                    GrayscaleArithmeticMode::SaturatingAdd => lhs[x].saturating_add(rhs[x]),
+                    GrayscaleArithmeticMode::SaturatingSubtract => lhs[x].saturating_sub(rhs[x]),
+                    GrayscaleArithmeticMode::Min => lhs[x].min(rhs[x]),
+                    GrayscaleArithmeticMode::Max => lhs[x].max(rhs[x]),
+                    GrayscaleArithmeticMode::AbsDiff => unreachable!(),
+                };
+                assert_eq!(dst[x], expected, "len {len}, mode {mode:?}, x {x}");
+            }
+            assert!(
+                dst[len..].iter().all(|value| *value == 0xA5),
+                "guard changed for len {len}, mode {mode:?}"
+            );
+        }
+    }
+}
+
+#[test]
 fn grayscale_arithmetic_strided_row_matches_scalar_oracle_for_tail_widths() {
     let modes = [
         GrayscaleArithmeticMode::AbsDiff,
@@ -256,6 +398,53 @@ fn grayscale_arithmetic_strided_row_matches_scalar_oracle_for_tail_widths() {
                 );
             }
         }
+    }
+}
+
+#[test]
+fn grayscale_arithmetic_stride2_min_values_match_oracle_for_arbitrary_widths_and_guards() {
+    for available in 0usize..=129 {
+        let lhs: Vec<u8> = (0..(available + 3) * 2 + 1)
+            .map(|index| {
+                if index & 1 == 0 {
+                    ((index * 37 + available * 11 + 19) & 0xff) as u8
+                } else {
+                    0
+                }
+            })
+            .collect();
+        let rhs: Vec<u8> = (0..available * 2 + 1)
+            .map(|index| {
+                if index & 1 == 0 {
+                    ((index * 53 + available * 17 + 7) & 0xff) as u8
+                } else {
+                    255
+                }
+            })
+            .collect();
+        let mut dst = vec![0xA5; available + 5];
+
+        grayscale_arithmetic_strided_row(
+            GrayscaleArithmeticMode::Min,
+            None,
+            2,
+            available + 4,
+            &lhs,
+            &rhs,
+            &mut dst,
+        );
+
+        for x in 0..available {
+            assert_eq!(
+                dst[x],
+                lhs[x * 2].min(rhs[x * 2]),
+                "available {available}, x {x}"
+            );
+        }
+        assert!(
+            dst[available..].iter().all(|value| *value == 0xA5),
+            "guard changed for available {available}"
+        );
     }
 }
 
@@ -319,18 +508,94 @@ fn grayscale_arithmetic_strided_row_matches_scalar_oracle_for_odd_strides() {
 }
 
 #[test]
+fn grayscale_arithmetic_stride2_clamps_to_shortest_row_and_preserves_guards() {
+    let modes = [
+        GrayscaleArithmeticMode::AbsDiff,
+        GrayscaleArithmeticMode::SaturatingAdd,
+        GrayscaleArithmeticMode::SaturatingSubtract,
+        GrayscaleArithmeticMode::Min,
+        GrayscaleArithmeticMode::Max,
+    ];
+    let thresholds = [None, Some(1u8), Some(127u8), Some(255u8)];
+    let lhs: Vec<u8> = (0..35 * 2 + 1)
+        .map(|index| ((index * 31 + 17) & 0xff) as u8)
+        .collect();
+    let rhs: Vec<u8> = (0..29 * 2 + 1)
+        .map(|index| ((index * 19 + 73) & 0xff) as u8)
+        .collect();
+
+    for mode in modes {
+        for threshold in thresholds {
+            let mut dst = [0xA5; 41];
+            grayscale_arithmetic_strided_row(mode, threshold, 2, 39, &lhs, &rhs, &mut dst[..33]);
+            for x in 0..29 {
+                let value = match mode {
+                    GrayscaleArithmeticMode::AbsDiff => lhs[x * 2].abs_diff(rhs[x * 2]),
+                    GrayscaleArithmeticMode::SaturatingAdd => lhs[x * 2].saturating_add(rhs[x * 2]),
+                    GrayscaleArithmeticMode::SaturatingSubtract => {
+                        lhs[x * 2].saturating_sub(rhs[x * 2])
+                    }
+                    GrayscaleArithmeticMode::Min => lhs[x * 2].min(rhs[x * 2]),
+                    GrayscaleArithmeticMode::Max => lhs[x * 2].max(rhs[x * 2]),
+                };
+                let expected = threshold.map_or(value, |threshold| {
+                    0u8.wrapping_sub((value >= threshold) as u8)
+                });
+                assert_eq!(
+                    dst[x], expected,
+                    "mode {mode:?}, threshold {threshold:?}, x {x}"
+                );
+            }
+            assert!(
+                dst[29..].iter().all(|value| *value == 0xA5),
+                "guard changed for mode {mode:?}, threshold {threshold:?}"
+            );
+        }
+    }
+}
+
+#[test]
 fn threshold_luma_strided_row_matches_scalar_oracle_for_tail_widths() {
-    for width in [0usize, 1, 2, 7, 15, 16, 17, 31, 32, 33, 47] {
-        let src: Vec<u8> = (0..width * 2)
-            .map(|index| ((index * 19 + 7) & 0xff) as u8)
-            .collect();
-        for level in [0u8, 1, 127, 128, 255] {
-            let mut dst = vec![0xA5; width];
-            threshold_luma_strided_row(level, 2, width, &src, &mut dst);
-            let expected: Vec<u8> = (0..width)
-                .map(|x| 0u8.wrapping_sub((src[x * 2] >= level) as u8))
+    for width in 0usize..=129 {
+        for level in u8::MIN..=u8::MAX {
+            let mut src: Vec<u8> = (0..width * 2 + 11)
+                .map(|index| {
+                    (index as u8)
+                        .wrapping_mul(73)
+                        .wrapping_add(width as u8)
+                        .wrapping_add(level.wrapping_mul(17))
+                })
                 .collect();
-            assert_eq!(dst, expected, "width {width}, level {level}");
+            let available_pixels = width.saturating_sub(width % 5);
+            let src_len = available_pixels * 2 + (width % 2);
+            for (x, value) in [0, level.saturating_sub(1), level, u8::MAX]
+                .into_iter()
+                .enumerate()
+                .take(available_pixels)
+            {
+                src[x * 2] = value;
+                src[x * 2 + 1] = value.wrapping_mul(29).wrapping_add(113);
+            }
+            let source_before = src.clone();
+            let dst_len = width.saturating_sub(width % 7);
+            let mut dst = vec![0xA5; dst_len + 9];
+            threshold_luma_strided_row(level, 2, width, &src[..src_len], &mut dst[..dst_len]);
+            let processed = width.min(available_pixels).min(dst_len);
+            for x in 0..processed {
+                assert_eq!(
+                    dst[x],
+                    0u8.wrapping_sub((src[x * 2] >= level) as u8),
+                    "width {width}, level {level}, x {x}"
+                );
+            }
+            assert!(
+                dst[processed..].iter().all(|value| *value == 0xA5),
+                "destination guard changed for width {width}, level {level}"
+            );
+            assert_eq!(
+                src, source_before,
+                "source changed for width {width}, level {level}"
+            );
         }
     }
 }

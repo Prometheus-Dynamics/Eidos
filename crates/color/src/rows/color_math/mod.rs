@@ -22,22 +22,39 @@ pub fn rgb_to_hsv(r: u8, g: u8, b: u8) -> (f32, f32, f32) {
 }
 
 pub fn rgb_to_encoded_hsv(rgb: Rgb8) -> Rgb8 {
+    rgb_to_encoded_hsv_with_tables(rgb, rgb_to_encoded_hsv_tables())
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct EncodedHsvTables {
+    hue_ratio: &'static [u8; 3 * 511 * 256],
+    saturation: &'static [u8; 256 * 256],
+}
+
+pub(super) fn rgb_to_encoded_hsv_tables() -> EncodedHsvTables {
+    EncodedHsvTables {
+        hue_ratio: encoded_hue_ratio_table(),
+        saturation: encoded_saturation_table(),
+    }
+}
+
+pub(super) fn rgb_to_encoded_hsv_with_tables(rgb: Rgb8, tables: EncodedHsvTables) -> Rgb8 {
     let max = rgb.r.max(rgb.g).max(rgb.b);
     let min = rgb.r.min(rgb.g).min(rgb.b);
     let delta = max.saturating_sub(min);
     let hue = if delta == 0 {
         0
     } else if max == rgb.r {
-        encoded_hue_ratio(rgb.g as i16 - rgb.b as i16, delta, 0)
+        encoded_hue_ratio_with_table(tables.hue_ratio, rgb.g as i16 - rgb.b as i16, delta, 0)
     } else if max == rgb.g {
-        encoded_hue_ratio(rgb.b as i16 - rgb.r as i16, delta, 1)
+        encoded_hue_ratio_with_table(tables.hue_ratio, rgb.b as i16 - rgb.r as i16, delta, 1)
     } else {
-        encoded_hue_ratio(rgb.r as i16 - rgb.g as i16, delta, 2)
+        encoded_hue_ratio_with_table(tables.hue_ratio, rgb.r as i16 - rgb.g as i16, delta, 2)
     };
     let saturation = if max == 0 {
         0
     } else {
-        encoded_saturation_table()[delta as usize * 256 + max as usize]
+        tables.saturation[delta as usize * 256 + max as usize]
     };
     Rgb8 {
         r: hue,
@@ -100,15 +117,30 @@ pub fn hsv_to_rgb(h: f32, s: f32, v: f32) -> Rgb8 {
 
 pub fn encoded_hsv_to_rgb(h: u8, s: u8, v: u8) -> Rgb8 {
     let hue = &encoded_hue_table()[h as usize];
-    let value = &encoded_hsv_value_tables()[s as usize * 256 + v as usize];
-    let x = hsv_x_byte(v, value.chroma_product, hue.x_factor_255);
+    let (chroma_product, m) = encoded_hsv_value_components(s, v);
+    let x = hsv_x_byte(v, chroma_product, hue.x_factor_255);
     let (r, g, b) = match hue.sector {
-        0 => (v, x, value.m),
-        1 => (x, v, value.m),
-        2 => (value.m, v, x),
-        3 => (value.m, x, v),
-        4 => (x, value.m, v),
-        _ => (v, value.m, x),
+        0 => (v, x, m),
+        1 => (x, v, m),
+        2 => (m, v, x),
+        3 => (m, x, v),
+        4 => (x, m, v),
+        _ => (v, m, x),
+    };
+    Rgb8 { r, g, b }
+}
+
+pub(super) fn encoded_hsv_to_rgb_direct_hue(h: u8, s: u8, v: u8) -> Rgb8 {
+    let hue = encoded_hue_direct(h);
+    let (chroma_product, m) = encoded_hsv_value_components(s, v);
+    let x = hsv_x_byte(v, chroma_product, hue.x_factor_255);
+    let (r, g, b) = match hue.sector {
+        0 => (v, x, m),
+        1 => (x, v, m),
+        2 => (m, v, x),
+        3 => (m, x, v),
+        4 => (x, m, v),
+        _ => (v, m, x),
     };
     Rgb8 { r, g, b }
 }
@@ -122,6 +154,23 @@ pub fn rgb_to_ycbcr(rgb: Rgb8) -> Rgb8 {
         b: bt601_i32_to_u8(
             8_388_608 + 32_768 * rgb.r as i32 - 27_439 * rgb.g as i32 - 5_329 * rgb.b as i32,
         ),
+    }
+}
+
+#[inline]
+pub(super) fn rgb_to_ycbcr_centered_postshift(rgb: Rgb8) -> Rgb8 {
+    let r = i32::from(rgb.r);
+    let g = i32::from(rgb.g);
+    let b = i32::from(rgb.b);
+    let dr = r - g;
+    let db = b - g;
+    let y = g + ((19_595 * dr + 7_471 * db + 32_768) >> 16);
+    let cb = 128 + (((db << 15) - 11_059 * dr + 32_768) >> 16);
+    let cr = 128 + (((dr << 15) - 5_329 * db + 32_768) >> 16);
+    Rgb8 {
+        r: y.clamp(0, 255) as u8,
+        g: cb.clamp(0, 255) as u8,
+        b: cr.clamp(0, 255) as u8,
     }
 }
 
@@ -251,8 +300,13 @@ fn srgb_to_linear(value: u8) -> f32 {
     }
 }
 
-fn encoded_hue_ratio(diff: i16, delta: u8, sector: usize) -> u8 {
-    encoded_hue_ratio_table()[((sector * 511 + (diff + 255) as usize) * 256) + delta as usize]
+fn encoded_hue_ratio_with_table(
+    table: &[u8; 3 * 511 * 256],
+    diff: i16,
+    delta: u8,
+    sector: usize,
+) -> u8 {
+    table[((sector * 511 + (diff + 255) as usize) * 256) + delta as usize]
 }
 
 fn encoded_hue_ratio_table() -> &'static [u8; 3 * 511 * 256] {
@@ -290,43 +344,100 @@ fn encoded_saturation_table() -> &'static [u8; 256 * 256] {
     })
 }
 
-#[derive(Clone, Copy)]
-struct EncodedHsvValue {
-    chroma_product: u32,
-    m: u8,
-}
-
-fn encoded_hsv_value_tables() -> &'static [EncodedHsvValue; 256 * 256] {
-    static TABLE: OnceLock<Box<[EncodedHsvValue; 256 * 256]>> = OnceLock::new();
-    TABLE.get_or_init(|| {
-        let mut table = Box::new(
-            [EncodedHsvValue {
-                chroma_product: 0,
-                m: 0,
-            }; 256 * 256],
-        );
-        for s in 0..256 {
-            for v in 0..256 {
-                let chroma_product = (v * s) as u32;
-                table[s * 256 + v] = EncodedHsvValue {
-                    chroma_product,
-                    m: (((v * 255 - v * s) + 127) / 255) as u8,
-                };
-            }
-        }
-        table
-    })
+#[inline]
+fn encoded_hsv_value_components(s: u8, v: u8) -> (u32, u8) {
+    let value = u32::from(v);
+    let chroma_product = value * u32::from(s);
+    let rounded_chroma = (chroma_product + 127) / 255;
+    debug_assert!(rounded_chroma <= value);
+    let m = (value - rounded_chroma) as u8;
+    (chroma_product, m)
 }
 
 fn hsv_x_byte(value: u8, chroma_product: u32, x_factor_255: u16) -> u8 {
     let value = value as u32;
-    let x_factor = x_factor_255 as u32;
-    ((value * 65_025 - chroma_product * 255 + chroma_product * x_factor + 32_512) / 65_025).min(255)
-        as u8
+    let inverse_x_factor = 255 - u32::from(x_factor_255);
+    let rounded_reduction = (chroma_product * inverse_x_factor + 32_512) / 65_025;
+    debug_assert!(rounded_reduction <= value);
+    (value - rounded_reduction) as u8
 }
 
 fn bt601_i32_to_u8(value: i32) -> u8 {
     ((value + 32_768) >> 16).clamp(0, 255) as u8
+}
+
+// Conservative bounds use |r-g|, |b-g| <= 255 and leave room for the
+// correction's 32,768 rounding bias before its fixed-point shift.
+const RGB_TO_YCBCR_Y_CORRECTION_ABS_BOUND: i32 = (19_595 + 7_471) * 255;
+const RGB_TO_YCBCR_CB_CORRECTION_ABS_BOUND: i32 = (32_768 + 11_059) * 255;
+const RGB_TO_YCBCR_CR_CORRECTION_ABS_BOUND: i32 = (32_768 + 5_329) * 255;
+const _: () = {
+    assert!(RGB_TO_YCBCR_Y_CORRECTION_ABS_BOUND <= i32::MAX - 32_768);
+    assert!(RGB_TO_YCBCR_CB_CORRECTION_ABS_BOUND <= i32::MAX - 32_768);
+    assert!(RGB_TO_YCBCR_CR_CORRECTION_ABS_BOUND <= i32::MAX - 32_768);
+};
+
+#[cfg(test)]
+mod rgb_to_ycbcr_centered_tests {
+    use super::*;
+
+    #[test]
+    fn public_and_centered_rgb_to_ycbcr_match_frozen_legacy_for_every_rgb8_value() {
+        let mut cases = 0_u64;
+        for r in 0..=u8::MAX {
+            for g in 0..=u8::MAX {
+                for b in 0..=u8::MAX {
+                    let rgb = Rgb8 { r, g, b };
+                    let expected = frozen_legacy_rgb_to_ycbcr(rgb);
+                    let public = rgb_to_ycbcr(rgb);
+                    if public != expected {
+                        panic!(
+                            "public RGB-to-YCbCr mismatch for ({r}, {g}, {b}): \
+                             {public:?} != {expected:?}"
+                        );
+                    }
+                    let centered = rgb_to_ycbcr_centered_postshift(rgb);
+                    if centered != expected {
+                        panic!(
+                            "centered RGB-to-YCbCr mismatch for ({r}, {g}, {b}): \
+                             {centered:?} != {expected:?}"
+                        );
+                    }
+                    cases += 1;
+                }
+            }
+        }
+        assert_eq!(cases, 16_777_216);
+    }
+
+    #[test]
+    fn centered_rgb_to_ycbcr_correction_bounds_fit_i32_with_rounding_headroom() {
+        for bound in [
+            RGB_TO_YCBCR_Y_CORRECTION_ABS_BOUND,
+            RGB_TO_YCBCR_CB_CORRECTION_ABS_BOUND,
+            RGB_TO_YCBCR_CR_CORRECTION_ABS_BOUND,
+        ] {
+            assert!(bound <= i32::MAX - 32_768);
+            assert!(-bound >= i32::MIN + 32_768);
+        }
+    }
+
+    // Frozen verbatim from the accepted Y1 implementation. Keep the original
+    // coefficient expansion here so this remains an independent oracle for
+    // subsequent algebraic rewrites.
+    fn frozen_legacy_rgb_to_ycbcr(rgb: Rgb8) -> Rgb8 {
+        Rgb8 {
+            r: bt601_i32_to_u8(
+                19_595 * rgb.r as i32 + 38_470 * rgb.g as i32 + 7_471 * rgb.b as i32,
+            ),
+            g: bt601_i32_to_u8(
+                8_388_608 - 11_059 * rgb.r as i32 - 21_709 * rgb.g as i32 + 32_768 * rgb.b as i32,
+            ),
+            b: bt601_i32_to_u8(
+                8_388_608 + 32_768 * rgb.r as i32 - 27_439 * rgb.g as i32 - 5_329 * rgb.b as i32,
+            ),
+        }
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -366,6 +477,26 @@ fn encoded_hue_table() -> &'static [EncodedHue; 256] {
         }
         table
     })
+}
+
+#[inline]
+fn encoded_hue_direct(h: u8) -> EncodedHue {
+    let scaled = u16::from(h) * 6;
+    let unwrapped_sector = scaled / 255;
+    let sector_offset = scaled - unwrapped_sector * 255;
+    let x_factor_255 = if unwrapped_sector & 1 == 0 {
+        sector_offset
+    } else {
+        255 - sector_offset
+    };
+    EncodedHue {
+        sector: if unwrapped_sector == 6 {
+            0
+        } else {
+            unwrapped_sector as u8
+        },
+        x_factor_255,
+    }
 }
 
 pub(super) struct RgbToXyzTables {
@@ -641,5 +772,123 @@ fn lab_f_inv(value: f32) -> f32 {
         value3
     } else {
         (value - 16.0 / 116.0) / 7.787
+    }
+}
+
+#[cfg(test)]
+mod encoded_hsv_direct_value_tests {
+    use super::*;
+
+    #[derive(Clone, Copy)]
+    struct LegacyEncodedHsvValue {
+        chroma_product: u32,
+        m: u8,
+    }
+
+    #[test]
+    fn direct_value_components_match_every_legacy_table_entry() {
+        let legacy = legacy_encoded_hsv_value_table();
+        assert_eq!(std::mem::size_of_val(legacy), 512 * 1024);
+
+        let mut cases = 0_u64;
+        for s in 0..=u8::MAX {
+            for v in 0..=u8::MAX {
+                let actual = encoded_hsv_value_components(s, v);
+                let expected = legacy[s as usize * 256 + v as usize];
+                assert_eq!(actual, (expected.chroma_product, expected.m));
+                cases += 1;
+            }
+        }
+        assert_eq!(cases, 65_536);
+    }
+
+    #[test]
+    fn direct_hue_components_match_every_table_entry() {
+        let table = encoded_hue_table();
+        for h in 0..=u8::MAX {
+            let actual = encoded_hue_direct(h);
+            let expected = table[h as usize];
+            assert_eq!(
+                (actual.sector, actual.x_factor_255),
+                (expected.sector, expected.x_factor_255),
+                "encoded hue mismatch for {h}"
+            );
+        }
+    }
+
+    #[test]
+    fn direct_encoded_hsv_to_rgb_matches_legacy_for_every_hsv8_value() {
+        let legacy = legacy_encoded_hsv_value_table();
+        let mut cases = 0_u64;
+        for h in 0..=u8::MAX {
+            for s in 0..=u8::MAX {
+                for v in 0..=u8::MAX {
+                    let actual = encoded_hsv_to_rgb(h, s, v);
+                    let direct_hue = encoded_hsv_to_rgb_direct_hue(h, s, v);
+                    let expected = legacy_encoded_hsv_to_rgb(h, s, v, legacy);
+                    if actual != expected {
+                        panic!(
+                            "HSV-to-RGB mismatch for ({h}, {s}, {v}): {actual:?} != {expected:?}"
+                        );
+                    }
+                    if direct_hue != expected {
+                        panic!(
+                            "direct-hue HSV-to-RGB mismatch for ({h}, {s}, {v}): {direct_hue:?} != {expected:?}"
+                        );
+                    }
+                    cases += 1;
+                }
+            }
+        }
+        assert_eq!(cases, 16_777_216);
+    }
+
+    fn legacy_encoded_hsv_to_rgb(
+        h: u8,
+        s: u8,
+        v: u8,
+        values: &[LegacyEncodedHsvValue; 256 * 256],
+    ) -> Rgb8 {
+        let hue = &encoded_hue_table()[h as usize];
+        let value = &values[s as usize * 256 + v as usize];
+        let x = legacy_hsv_x_byte(v, value.chroma_product, hue.x_factor_255);
+        let (r, g, b) = match hue.sector {
+            0 => (v, x, value.m),
+            1 => (x, v, value.m),
+            2 => (value.m, v, x),
+            3 => (value.m, x, v),
+            4 => (x, value.m, v),
+            _ => (v, value.m, x),
+        };
+        Rgb8 { r, g, b }
+    }
+
+    fn legacy_hsv_x_byte(value: u8, chroma_product: u32, x_factor_255: u16) -> u8 {
+        let value = value as u32;
+        let x_factor = x_factor_255 as u32;
+        ((value * 65_025 - chroma_product * 255 + chroma_product * x_factor + 32_512) / 65_025)
+            .min(255) as u8
+    }
+
+    fn legacy_encoded_hsv_value_table() -> &'static [LegacyEncodedHsvValue; 256 * 256] {
+        static TABLE: OnceLock<Box<[LegacyEncodedHsvValue; 256 * 256]>> = OnceLock::new();
+        TABLE.get_or_init(|| {
+            let mut table = Box::new(
+                [LegacyEncodedHsvValue {
+                    chroma_product: 0,
+                    m: 0,
+                }; 256 * 256],
+            );
+            for s in 0..256 {
+                for v in 0..256 {
+                    let chroma_product = (v * s) as u32;
+                    table[s * 256 + v] = LegacyEncodedHsvValue {
+                        chroma_product,
+                        m: (((v * 255 - v * s) + 127) / 255) as u8,
+                    };
+                }
+            }
+            table
+        })
     }
 }

@@ -1526,7 +1526,7 @@ impl TwoRangeComponentRunRootRelabelContourCleaner {
                             touched_roots: bounds.touched_roots,
                         }
                     }),
-                    packed_runs: packed_runs.as_mut().map(|runs| &mut **runs),
+                    packed_runs: packed_runs.as_deref_mut(),
                     min_sum: args.min_sum,
                     max_sum: args.max_sum,
                     min_diff: args.min_diff,
@@ -1568,7 +1568,7 @@ impl TwoRangeComponentRunRootRelabelContourCleaner {
                             touched_roots: bounds.touched_roots,
                         }
                     }),
-                    packed_runs: packed_runs.as_mut().map(|runs| &mut **runs),
+                    packed_runs: packed_runs.as_deref_mut(),
                     min_sum: args.min_sum,
                     max_sum: args.max_sum,
                     min_diff: args.min_diff,

@@ -1,17 +1,21 @@
 use super::*;
 use eidos_core::{
-    CvEventKind, CvInstrumentedOp, CvMetricsLevel, CvOperationId, CvPathKind, CvPathPolicy,
-    EidosError, FourCc, FrameLease, cv_path_declaration,
+    CvBackendKind, CvEventKind, CvInstrumentedOp, CvMetricsLevel, CvOperationId, CvParallelismKind,
+    CvPathKind, CvPathPolicy, EidosError, FourCc, FrameLease, cv_path_declaration,
 };
+use eidos_frame::{LumaPolicy, luma_source};
 use eidos_test_fixtures::{FixtureFormat, FixturePattern, FixtureSize, FrameFixture};
 mod adjustments_pyramid;
 mod box_blur;
 mod clahe;
+mod contrast_affine;
+mod convolution;
 mod denoise;
 mod dog_nms;
 mod edges;
 mod gaussian;
 mod local_filters;
+mod normalize;
 mod sharpen;
 
 fn luma_dst(width: u32, height: u32, stride_padding: usize) -> LumaFrame {
@@ -66,6 +70,21 @@ fn visible_luma_bytes(frame: &FrameLease, width: usize, height: usize) -> Vec<u8
     out
 }
 
+fn materialized_luma_bytes(frame: &FrameLease) -> Vec<u8> {
+    let rows = luma_source(frame, LumaPolicy::PreferNative)
+        .expect("luma source")
+        .rows()
+        .expect("luma rows");
+    let mut out = Vec::with_capacity(rows.width().saturating_mul(rows.len()));
+    for y in 0..rows.len() {
+        let row = rows.row(y).expect("luma row");
+        for x in 0..rows.width() {
+            out.push(row.value(x).expect("luma sample"));
+        }
+    }
+    out
+}
+
 fn assert_luma_padding(frame: &FrameLease, width: usize, height: usize, expected: u8) {
     let plane = frame.planes().pop().expect("plane");
     let stride = plane.stride();
@@ -97,6 +116,26 @@ fn box_blur_oracle(
                 }
             }
             out[y * width + x] = ((sum + area / 2) / area).min(255) as u8;
+        }
+    }
+    out
+}
+
+fn box_clamp_oracle(src: &[u8], width: usize, height: usize, radius: usize) -> Vec<u8> {
+    let diameter = radius * 2 + 1;
+    let area = (diameter * diameter) as u32;
+    let mut out = vec![0; width * height];
+    for y in 0..height {
+        for x in 0..width {
+            let mut sum = 0u32;
+            for dy in -(radius as isize)..=radius as isize {
+                let yy = (y as isize + dy).clamp(0, height as isize - 1) as usize;
+                for dx in -(radius as isize)..=radius as isize {
+                    let xx = (x as isize + dx).clamp(0, width as isize - 1) as usize;
+                    sum += u32::from(src[yy * width + xx]);
+                }
+            }
+            out[y * width + x] = ((sum + area / 2) / area) as u8;
         }
     }
     out
@@ -181,7 +220,7 @@ fn unsharp_oracle(src: &[u8], width: usize, height: usize, radius: usize, amount
         .zip(blurred)
         .map(|(&original, blurred)| {
             (f32::from(original) + (f32::from(original) - f32::from(blurred)) * amount)
-                .round()
+                .round_ties_even()
                 .clamp(0.0, 255.0) as u8
         })
         .collect()
@@ -200,7 +239,7 @@ fn high_boost_oracle(
         .zip(blurred)
         .map(|(&original, blurred)| {
             (f32::from(original) * boost - f32::from(blurred) * blur_weight)
-                .round()
+                .round_ties_even()
                 .clamp(0.0, 255.0) as u8
         })
         .collect()

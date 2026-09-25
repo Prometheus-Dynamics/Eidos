@@ -239,6 +239,8 @@ fn cv_observability_labels_are_feature_gated() {
     assert_eq!(CvPathKind::DerivedLuma.label(), "derived_luma");
     assert_eq!(CvBackendKind::X86Avx2.label(), "x86-avx2");
     assert_eq!(CvBackendKind::Neon.label(), "neon");
+    assert_eq!(CvBackendKind::PortableSimd.label(), "portable-simd");
+    assert_eq!(CvParallelismKind::Rayon.label(), "rayon");
     assert_eq!(CvEventKind::ReusedScratch.label(), "reused_scratch");
     assert_eq!(CvOutputStorage::Allocated.label(), "allocated");
 }
@@ -250,6 +252,8 @@ fn cv_observability_serde_uses_compact_numeric_ids() {
         operation_id: CvOperationId::MaskThresholdLuma,
         selected_path: CvPathKind::Native,
         selected_backend: CvBackendKind::X86Sse2,
+        selected_parallelism: CvParallelismKind::Rayon,
+        worker_threads: 4,
         input_format: Some(FourCc::R8),
         output_format: Some(FourCc::R8),
         dimensions: Some(CvDimensions {
@@ -283,12 +287,22 @@ fn cv_observability_serde_uses_compact_numeric_ids() {
     assert!(encoded.contains("\"operation_id\":1000"));
     assert!(encoded.contains("\"selected_path\":1"));
     assert!(encoded.contains("\"selected_backend\":3"));
+    assert!(encoded.contains("\"selected_parallelism\":2"));
+    assert!(encoded.contains("\"worker_threads\":4"));
     assert!(encoded.contains("\"output_storage\":2"));
     assert!(encoded.contains("\"kind\":1"));
     assert!(!encoded.contains("MaskThresholdLuma"));
 
     let decoded: CvOperationMetrics = serde_json::from_str(&encoded).expect("decode metrics");
     assert_eq!(decoded, metrics);
+
+    let mut legacy = serde_json::to_value(&metrics).expect("legacy value");
+    let object = legacy.as_object_mut().expect("metrics object");
+    object.remove("selected_parallelism");
+    object.remove("worker_threads");
+    let decoded: CvOperationMetrics = serde_json::from_value(legacy).expect("legacy metrics");
+    assert_eq!(decoded.selected_parallelism, CvParallelismKind::Unknown);
+    assert_eq!(decoded.worker_threads, 0);
 }
 
 #[test]

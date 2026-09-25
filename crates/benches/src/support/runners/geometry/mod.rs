@@ -61,10 +61,11 @@ pub(crate) fn run_geometry_catalog_row(
     let start = Instant::now();
     let mut checksum = 0u64;
     let mut retained_buffer_bytes = 0usize;
+    let operation_metrics;
 
     match row.operation {
         "rotate" => {
-            let mut op = FrameRotator::new();
+            let mut op = FrameRotator::new().with_metrics_level(CvMetricsLevel::Summary);
             for _ in 0..iterations {
                 op.apply(RotateArgs {
                     src: &src,
@@ -73,9 +74,10 @@ pub(crate) fn run_geometry_catalog_row(
                 })?;
                 checksum = checksum.saturating_add(dst.descriptor().width as u64);
             }
+            operation_metrics = Some(op.metrics().clone());
         }
         "flip" => {
-            let mut op = FrameFlipper::new();
+            let mut op = FrameFlipper::new().with_metrics_level(CvMetricsLevel::Summary);
             for _ in 0..iterations {
                 op.apply(FlipArgs {
                     src: &src,
@@ -84,9 +86,10 @@ pub(crate) fn run_geometry_catalog_row(
                 })?;
                 checksum = checksum.saturating_add(dst.descriptor().width as u64);
             }
+            operation_metrics = Some(op.metrics().clone());
         }
         "crop" => {
-            let mut op = FrameCropper::new();
+            let mut op = FrameCropper::new().with_metrics_level(CvMetricsLevel::Summary);
             for _ in 0..iterations {
                 op.apply(CropArgs {
                     src: &src,
@@ -95,9 +98,10 @@ pub(crate) fn run_geometry_catalog_row(
                 })?;
                 checksum = checksum.saturating_add(dst.descriptor().width as u64);
             }
+            operation_metrics = Some(op.metrics().clone());
         }
         "remap" => {
-            let mut op = Remapper::new();
+            let mut op = Remapper::new().with_metrics_level(CvMetricsLevel::Summary);
             for _ in 0..iterations {
                 op.apply(RemapArgs {
                     src: &src,
@@ -109,9 +113,10 @@ pub(crate) fn run_geometry_catalog_row(
                 checksum = checksum.saturating_add(dst.descriptor().width as u64);
             }
             retained_buffer_bytes = map.storage_bytes();
+            operation_metrics = Some(op.metrics().clone());
         }
         "remap_linear" => {
-            let mut op = Remapper::new();
+            let mut op = Remapper::new().with_metrics_level(CvMetricsLevel::Summary);
             for _ in 0..iterations {
                 op.apply(RemapArgs {
                     src: &src,
@@ -123,9 +128,10 @@ pub(crate) fn run_geometry_catalog_row(
                 checksum = checksum.saturating_add(dst.descriptor().width as u64);
             }
             retained_buffer_bytes = linear_map.storage_bytes();
+            operation_metrics = Some(op.metrics().clone());
         }
         "remap_general_nearest" => {
-            let mut op = Remapper::new();
+            let mut op = Remapper::new().with_metrics_level(CvMetricsLevel::Summary);
             for _ in 0..iterations {
                 op.apply(RemapArgs {
                     src: &src,
@@ -137,9 +143,10 @@ pub(crate) fn run_geometry_catalog_row(
                 checksum = checksum.saturating_add(dst.descriptor().width as u64);
             }
             retained_buffer_bytes = general_map.storage_bytes();
+            operation_metrics = Some(op.metrics().clone());
         }
         "remap_prepared_translation_nearest" => {
-            let mut op = Remapper::new();
+            let mut op = Remapper::new().with_metrics_level(CvMetricsLevel::Summary);
             for _ in 0..iterations {
                 op.apply_prepared(PreparedRemapArgs {
                     src: &src,
@@ -151,9 +158,10 @@ pub(crate) fn run_geometry_catalog_row(
                 checksum = checksum.saturating_add(dst.descriptor().width as u64);
             }
             retained_buffer_bytes = translation_plan.storage_bytes();
+            operation_metrics = Some(op.metrics().clone());
         }
         "remap_prepared_fixed_point_linear" => {
-            let mut op = Remapper::new();
+            let mut op = Remapper::new().with_metrics_level(CvMetricsLevel::Summary);
             for _ in 0..iterations {
                 op.apply_prepared(PreparedRemapArgs {
                     src: &src,
@@ -165,9 +173,10 @@ pub(crate) fn run_geometry_catalog_row(
                 checksum = checksum.saturating_add(dst.descriptor().width as u64);
             }
             retained_buffer_bytes = fixed_linear_plan.storage_bytes();
+            operation_metrics = Some(op.metrics().clone());
         }
         "remap_prepared_compact_fixed_point_linear" => {
-            let mut op = Remapper::new();
+            let mut op = Remapper::new().with_metrics_level(CvMetricsLevel::Summary);
             for _ in 0..iterations {
                 op.apply_prepared(PreparedRemapArgs {
                     src: &src,
@@ -179,9 +188,10 @@ pub(crate) fn run_geometry_catalog_row(
                 checksum = checksum.saturating_add(dst.descriptor().width as u64);
             }
             retained_buffer_bytes = compact_fixed_linear_plan.storage_bytes();
+            operation_metrics = Some(op.metrics().clone());
         }
         "warp_affine_identity_copy" => {
-            let mut op = FrameWarper::new();
+            let mut op = FrameWarper::new().with_metrics_level(CvMetricsLevel::Summary);
             for _ in 0..iterations {
                 op.warp_affine(WarpAffineArgs {
                     src: &src,
@@ -192,9 +202,10 @@ pub(crate) fn run_geometry_catalog_row(
                 })?;
                 checksum = checksum.saturating_add(dst.descriptor().width as u64);
             }
+            operation_metrics = Some(op.metrics().clone());
         }
         "warp_affine_translation_nearest" => {
-            let mut op = FrameWarper::new();
+            let mut op = FrameWarper::new().with_metrics_level(CvMetricsLevel::Summary);
             for _ in 0..iterations {
                 op.warp_affine(WarpAffineArgs {
                     src: &src,
@@ -205,9 +216,10 @@ pub(crate) fn run_geometry_catalog_row(
                 })?;
                 checksum = checksum.saturating_add(dst.descriptor().width as u64);
             }
+            operation_metrics = Some(op.metrics().clone());
         }
         "warp_affine_linear" => {
-            let mut op = FrameWarper::new();
+            let mut op = FrameWarper::new().with_metrics_level(CvMetricsLevel::Summary);
             for _ in 0..iterations {
                 op.warp_affine(WarpAffineArgs {
                     src: &src,
@@ -218,6 +230,7 @@ pub(crate) fn run_geometry_catalog_row(
                 })?;
                 checksum = checksum.saturating_add(dst.descriptor().width as u64);
             }
+            operation_metrics = Some(op.metrics().clone());
         }
         _ => {
             return Err(EidosError::OperationFailed {
@@ -230,8 +243,9 @@ pub(crate) fn run_geometry_catalog_row(
         }
     }
 
-    finish_report_with_memory(
+    finish_report_with_optional_metrics_and_memory(
         BenchReportContext::new(row, size, iterations, setup_elapsed_ns, start, checksum),
+        operation_metrics,
         0,
         retained_buffer_bytes,
     )

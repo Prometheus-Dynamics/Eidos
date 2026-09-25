@@ -1,10 +1,12 @@
 # Current Metrics
 
 Generated benchmark reports, CSVs, masks, overlays, and PMU dumps were wiped to
-remove stale detector history from the working tree.
+remove stale history from the working tree.
 
-This directory is now a scratch area. Keep source media local and regenerate
-fresh results for each serious comparison.
+This directory is only a placeholder; do not put live run trees here. Generate
+working evidence under `${EIDOS_BENCH_OUTPUT_ROOT:-/tmp}` and promote only a
+concise, checksum-verified final report. The current image-operations status is
+tracked in [`docs/image-ops-roadmap.md`](../../docs/image-ops-roadmap.md).
 
 Expected local inputs:
 

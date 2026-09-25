@@ -137,6 +137,7 @@ impl ExternalLabelScratch {
 }
 
 #[derive(Clone)]
+#[allow(dead_code)] // some counters are recorded for debugging only
 struct Record {
     label: String,
     expected_text: Option<String>,
@@ -288,17 +289,18 @@ fn main() -> Result<(), Box<dyn Error>> {
                 Duration::ZERO
             };
 
-            if args.write_masks && iteration == 0 {
-                if let Some(output_dir) = args.output_dir.as_deref() {
-                    let mask_dir = output_dir.join("rust_masks");
-                    fs::create_dir_all(&mask_dir)?;
-                    write_mask_png(
-                        &mask_dir.join(format!("{}_solid.png", case.label)),
-                        case.width,
-                        case.height,
-                        mask,
-                    )?;
-                }
+            if args.write_masks
+                && iteration == 0
+                && let Some(output_dir) = args.output_dir.as_deref()
+            {
+                let mask_dir = output_dir.join("rust_masks");
+                fs::create_dir_all(&mask_dir)?;
+                write_mask_png(
+                    &mask_dir.join(format!("{}_solid.png", case.label)),
+                    case.width,
+                    case.height,
+                    mask,
+                )?;
             }
 
             let (golden_emit, golden_label, external_cc) =

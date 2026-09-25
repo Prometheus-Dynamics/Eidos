@@ -37,7 +37,12 @@ pub(crate) fn run_filter_catalog_row(
     let setup_start = Instant::now();
     let src = build_frame(size, row.input_format)?;
     let mut dst = build_luma_frame(size, row.output_format)?;
-    let mut luma = build_luma_frame(size, FourCc::R8)?;
+    let luma_format = if matches!(row.input_format, FourCc::R8 | FourCc::GREY) {
+        row.input_format
+    } else {
+        FourCc::R8
+    };
+    let mut luma = build_luma_frame(size, luma_format)?;
     let mut edge = build_edge_frame(size)?;
     let mut edge_b = build_edge_frame(size)?;
     let mut orientation = build_luma_frame(size, FourCc::R8)?;
@@ -46,13 +51,15 @@ pub(crate) fn run_filter_catalog_row(
     let mut checksum = 0u64;
     let mut scratch_high_water_bytes = 0usize;
     let mut retained_buffer_bytes = 0usize;
+    let mut operation_metrics = None;
 
     match row.operation {
         "blur_gaussian" => {
             let mut op = GaussianBlur::new(BlurConfig {
                 radius: 1,
                 border: BorderMode::Clamp,
-            });
+            })
+            .with_metrics_level(CvMetricsLevel::Summary);
             for _ in 0..iterations {
                 op.apply(FrameToFrameArgs {
                     src: &src,
@@ -62,12 +69,14 @@ pub(crate) fn run_filter_catalog_row(
             }
             scratch_high_water_bytes = op.scratch_capacity_bytes();
             retained_buffer_bytes = op.retained_capacity_bytes();
+            operation_metrics = Some(op.metrics().clone());
         }
         "blur_median" => {
             let mut op = MedianBlur::new(BlurConfig {
                 radius: 1,
                 border: BorderMode::Clamp,
-            });
+            })
+            .with_metrics_level(CvMetricsLevel::Summary);
             for _ in 0..iterations {
                 op.apply(FrameToFrameArgs {
                     src: &src,
@@ -76,12 +85,14 @@ pub(crate) fn run_filter_catalog_row(
                 checksum = checksum.saturating_add(dst.as_frame().descriptor().width as u64);
             }
             scratch_high_water_bytes = op.scratch_capacity_pixels();
+            operation_metrics = Some(op.metrics().clone());
         }
         "blur_median_radius2" => {
             let mut op = MedianBlur::new(BlurConfig {
                 radius: 2,
                 border: BorderMode::Clamp,
-            });
+            })
+            .with_metrics_level(CvMetricsLevel::Summary);
             for _ in 0..iterations {
                 op.apply(FrameToFrameArgs {
                     src: &src,
@@ -90,6 +101,7 @@ pub(crate) fn run_filter_catalog_row(
                 checksum = checksum.saturating_add(dst.as_frame().descriptor().width as u64);
             }
             scratch_high_water_bytes = op.scratch_capacity_pixels();
+            operation_metrics = Some(op.metrics().clone());
         }
         "convolve_luma" => {
             let mut op = ConvolveLuma::new(ConvolutionConfig {
@@ -100,7 +112,8 @@ pub(crate) fn run_filter_catalog_row(
                 offset: 0,
                 border: BorderMode::Clamp,
                 normalization: KernelNormalization::None,
-            });
+            })
+            .with_metrics_level(CvMetricsLevel::Summary);
             for _ in 0..iterations {
                 op.apply(FrameToFrameArgs {
                     src: &src,
@@ -110,9 +123,11 @@ pub(crate) fn run_filter_catalog_row(
             }
             scratch_high_water_bytes = op.scratch_capacity_bytes();
             retained_buffer_bytes = op.retained_capacity_bytes();
+            operation_metrics = Some(op.metrics().clone());
         }
         "edge_luma" => {
-            let mut op = EdgeLuma::new(EdgeConfig::laplacian());
+            let mut op =
+                EdgeLuma::new(EdgeConfig::laplacian()).with_metrics_level(CvMetricsLevel::Summary);
             for _ in 0..iterations {
                 op.apply(EdgeArgs {
                     src: &src,
@@ -122,9 +137,10 @@ pub(crate) fn run_filter_catalog_row(
             }
             scratch_high_water_bytes = op.scratch_capacity_bytes();
             retained_buffer_bytes = op.retained_capacity_bytes();
+            operation_metrics = Some(op.metrics().clone());
         }
         "sobel_edges" => {
-            let mut op = SobelEdges::new();
+            let mut op = SobelEdges::new().with_metrics_level(CvMetricsLevel::Summary);
             for _ in 0..iterations {
                 op.apply(EdgeArgs {
                     src: &src,
@@ -134,9 +150,11 @@ pub(crate) fn run_filter_catalog_row(
             }
             scratch_high_water_bytes = op.scratch_capacity_bytes();
             retained_buffer_bytes = op.retained_capacity_bytes();
+            operation_metrics = Some(op.metrics().clone());
         }
         "prewitt_edges" => {
-            let mut op = EdgeLuma::new(EdgeConfig::prewitt());
+            let mut op =
+                EdgeLuma::new(EdgeConfig::prewitt()).with_metrics_level(CvMetricsLevel::Summary);
             for _ in 0..iterations {
                 op.apply(EdgeArgs {
                     src: &src,
@@ -146,9 +164,11 @@ pub(crate) fn run_filter_catalog_row(
             }
             scratch_high_water_bytes = op.scratch_capacity_bytes();
             retained_buffer_bytes = op.retained_capacity_bytes();
+            operation_metrics = Some(op.metrics().clone());
         }
         "scharr_edges" => {
-            let mut op = EdgeLuma::new(EdgeConfig::scharr());
+            let mut op =
+                EdgeLuma::new(EdgeConfig::scharr()).with_metrics_level(CvMetricsLevel::Summary);
             for _ in 0..iterations {
                 op.apply(EdgeArgs {
                     src: &src,
@@ -158,6 +178,7 @@ pub(crate) fn run_filter_catalog_row(
             }
             scratch_high_water_bytes = op.scratch_capacity_bytes();
             retained_buffer_bytes = op.retained_capacity_bytes();
+            operation_metrics = Some(op.metrics().clone());
         }
         "compute_gradient" => {
             let mut op = GradientOutput::new(EdgeConfig::sobel());
@@ -183,7 +204,7 @@ pub(crate) fn run_filter_catalog_row(
                 offset: 0.0,
                 border: BorderMode::Clamp,
             })?;
-            let mut op = ConvolveLumaF32::new(plan);
+            let mut op = ConvolveLumaF32::new(plan).with_metrics_level(CvMetricsLevel::Summary);
             for _ in 0..iterations {
                 op.apply(FrameToFrameArgs {
                     src: &src,
@@ -193,6 +214,7 @@ pub(crate) fn run_filter_catalog_row(
             }
             scratch_high_water_bytes = op.scratch_capacity_bytes();
             retained_buffer_bytes = op.retained_capacity_bytes();
+            operation_metrics = Some(op.metrics().clone());
         }
         "contrast_stretch" => {
             let mut op = ContrastStretch::new(ContrastStretchConfig { low: 16, high: 240 });
@@ -299,11 +321,14 @@ pub(crate) fn run_filter_catalog_row(
             for (index, value) in table.iter_mut().enumerate() {
                 *value = 255u8.saturating_sub(index as u8);
             }
-            let op = ApplyLut::new(table);
+            let mut op = ApplyLut::new(table).with_metrics_level(CvMetricsLevel::Summary);
             for _ in 0..iterations {
                 op.apply(LutArgs { frame: &mut luma })?;
                 checksum = checksum.saturating_add(luma.as_frame().descriptor().width as u64);
             }
+            scratch_high_water_bytes = op.scratch_capacity_bytes();
+            retained_buffer_bytes = op.retained_capacity_bytes();
+            operation_metrics = Some(op.metrics().clone());
         }
         "filter_bilateral" => {
             let mut op = BilateralFilter::new(BilateralConfig {
@@ -312,7 +337,8 @@ pub(crate) fn run_filter_catalog_row(
                 range_sigma: 16.0,
                 border: BorderMode::Clamp,
                 spatial_support: BilateralSpatialSupport::Disc,
-            });
+            })
+            .with_metrics_level(CvMetricsLevel::Summary);
             for _ in 0..iterations {
                 op.apply(FrameToFrameArgs {
                     src: &src,
@@ -322,6 +348,7 @@ pub(crate) fn run_filter_catalog_row(
             }
             scratch_high_water_bytes = op.scratch_capacity_bytes();
             retained_buffer_bytes = op.retained_capacity_bytes();
+            operation_metrics = Some(op.metrics().clone());
         }
         "filter_fast_guided" => {
             let mut op = FastGuidedFilter::new(FastGuidedFilterConfig {
@@ -329,7 +356,8 @@ pub(crate) fn run_filter_catalog_row(
                 epsilon: 64.0,
                 subsampling: 4,
                 border: BorderMode::Clamp,
-            });
+            })
+            .with_metrics_level(CvMetricsLevel::Summary);
             for _ in 0..iterations {
                 op.apply(FrameToFrameArgs {
                     src: &src,
@@ -339,13 +367,15 @@ pub(crate) fn run_filter_catalog_row(
             }
             scratch_high_water_bytes = op.scratch_capacity_bytes();
             retained_buffer_bytes = op.retained_capacity_bytes();
+            operation_metrics = Some(op.metrics().clone());
         }
         "filter_local" => {
             let mut op = LocalFilter::new(LocalFilterConfig {
                 radius: 1,
                 mode: LocalFilterMode::Median,
                 border: BorderMode::Clamp,
-            });
+            })
+            .with_metrics_level(CvMetricsLevel::Summary);
             for _ in 0..iterations {
                 op.apply(FrameToFrameArgs {
                     src: &src,
@@ -354,13 +384,15 @@ pub(crate) fn run_filter_catalog_row(
                 checksum = checksum.saturating_add(dst.as_frame().descriptor().width as u64);
             }
             scratch_high_water_bytes = op.scratch_capacity_pixels();
+            operation_metrics = Some(op.metrics().clone());
         }
         "filter_local_range_radius2" => {
             let mut op = LocalFilter::new(LocalFilterConfig {
                 radius: 2,
                 mode: LocalFilterMode::Range,
                 border: BorderMode::Clamp,
-            });
+            })
+            .with_metrics_level(CvMetricsLevel::Summary);
             for _ in 0..iterations {
                 op.apply(FrameToFrameArgs {
                     src: &src,
@@ -369,13 +401,15 @@ pub(crate) fn run_filter_catalog_row(
                 checksum = checksum.saturating_add(dst.as_frame().descriptor().width as u64);
             }
             scratch_high_water_bytes = op.scratch_capacity_pixels();
+            operation_metrics = Some(op.metrics().clone());
         }
         "denoise_speckles" => {
             let mut op = SpeckleDenoise::new(SpeckleDenoiseConfig {
                 radius: 1,
                 threshold: 8,
                 border: BorderMode::Clamp,
-            });
+            })
+            .with_metrics_level(CvMetricsLevel::Summary);
             for _ in 0..iterations {
                 op.apply(FrameToFrameArgs {
                     src: &src,
@@ -384,13 +418,15 @@ pub(crate) fn run_filter_catalog_row(
                 checksum = checksum.saturating_add(dst.as_frame().descriptor().width as u64);
             }
             scratch_high_water_bytes = op.scratch_capacity_pixels();
+            operation_metrics = Some(op.metrics().clone());
         }
         "difference_of_gaussians" => {
             let mut op = DifferenceOfGaussians::new(DifferenceOfGaussiansConfig {
                 small_radius: 1,
                 large_radius: 2,
                 border: BorderMode::Clamp,
-            });
+            })
+            .with_metrics_level(CvMetricsLevel::Summary);
             for _ in 0..iterations {
                 op.apply(FrameToFrameArgs {
                     src: &src,
@@ -400,12 +436,14 @@ pub(crate) fn run_filter_catalog_row(
             }
             scratch_high_water_bytes = op.scratch_capacity_bytes();
             retained_buffer_bytes = op.retained_capacity_bytes();
+            operation_metrics = Some(op.metrics().clone());
         }
         "laplacian_of_gaussian" => {
             let mut op = LaplacianOfGaussian::new(LaplacianOfGaussianConfig {
                 radius: 1,
                 border: BorderMode::Clamp,
-            });
+            })
+            .with_metrics_level(CvMetricsLevel::Summary);
             for _ in 0..iterations {
                 op.apply(EdgeArgs {
                     src: &src,
@@ -415,6 +453,7 @@ pub(crate) fn run_filter_catalog_row(
             }
             scratch_high_water_bytes = op.scratch_capacity_bytes();
             retained_buffer_bytes = op.retained_capacity_bytes();
+            operation_metrics = Some(op.metrics().clone());
         }
         "non_max_suppression" => {
             let mut op = NonMaxSuppression::new(NonMaxSuppressionConfig { threshold: 8 });
@@ -431,86 +470,105 @@ pub(crate) fn run_filter_catalog_row(
             let mut op = ImagePyramid::new(ImagePyramidConfig {
                 levels: 4,
                 border: BorderMode::Clamp,
-            });
+            })
+            .with_metrics_level(CvMetricsLevel::Summary);
             let mut output = ImagePyramidOutput::default();
             for _ in 0..iterations {
                 op.apply_into(FrameToOwnedPyramidArgs { src: &src }, &mut output)?;
                 checksum = checksum.saturating_add(output.levels.len() as u64);
             }
             retained_buffer_bytes = output.retained_capacity_bytes();
+            operation_metrics = Some(op.metrics().clone());
         }
         "gamma_correction" => {
-            let mut op = GammaCorrection::new(GammaConfig { gamma: 2.2 });
-            for _ in 0..iterations {
-                op.apply(LumaInPlaceArgs { frame: &mut luma })?;
-                checksum = checksum.saturating_add(luma.as_frame().descriptor().width as u64);
-            }
-        }
-        "log_intensity_correction" => {
-            let mut op = LogIntensityCorrection::new(LogIntensityConfig { gain: 8.0 });
-            for _ in 0..iterations {
-                op.apply(LumaInPlaceArgs { frame: &mut luma })?;
-                checksum = checksum.saturating_add(luma.as_frame().descriptor().width as u64);
-            }
-        }
-        "equalize_histogram" => {
-            let mut op = EqualizeHistogram::new();
+            let mut op = GammaCorrection::new(GammaConfig { gamma: 2.2 })
+                .with_metrics_level(CvMetricsLevel::Summary);
             for _ in 0..iterations {
                 op.apply(LumaInPlaceArgs { frame: &mut luma })?;
                 checksum = checksum.saturating_add(luma.as_frame().descriptor().width as u64);
             }
             scratch_high_water_bytes = op.scratch_capacity_bytes();
             retained_buffer_bytes = op.retained_capacity_bytes();
+            operation_metrics = Some(op.metrics().clone());
+        }
+        "log_intensity_correction" => {
+            let mut op = LogIntensityCorrection::new(LogIntensityConfig { gain: 8.0 })
+                .with_metrics_level(CvMetricsLevel::Summary);
+            for _ in 0..iterations {
+                op.apply(LumaInPlaceArgs { frame: &mut luma })?;
+                checksum = checksum.saturating_add(luma.as_frame().descriptor().width as u64);
+            }
+            scratch_high_water_bytes = op.scratch_capacity_bytes();
+            retained_buffer_bytes = op.retained_capacity_bytes();
+            operation_metrics = Some(op.metrics().clone());
+        }
+        "equalize_histogram" => {
+            let mut op = EqualizeHistogram::new().with_metrics_level(CvMetricsLevel::Summary);
+            for _ in 0..iterations {
+                op.apply(LumaInPlaceArgs { frame: &mut luma })?;
+                checksum = checksum.saturating_add(luma.as_frame().descriptor().width as u64);
+            }
+            scratch_high_water_bytes = op.scratch_capacity_bytes();
+            retained_buffer_bytes = op.retained_capacity_bytes();
+            operation_metrics = Some(op.metrics().clone());
         }
         "unsharp_mask" => {
             let mut op = UnsharpMask::new(UnsharpMaskConfig {
                 radius: 1,
                 amount: 0.75,
                 border: BorderMode::Clamp,
-            });
+            })
+            .with_metrics_level(CvMetricsLevel::Summary);
             for _ in 0..iterations {
                 op.apply(LumaInPlaceArgs { frame: &mut luma })?;
                 checksum = checksum.saturating_add(luma.as_frame().descriptor().width as u64);
             }
             scratch_high_water_bytes = op.scratch_capacity_bytes();
+            operation_metrics = Some(op.metrics().clone());
         }
         "high_boost_sharpen" => {
             let mut op = HighBoostSharpen::new(HighBoostConfig {
                 radius: 1,
                 boost: 1.5,
                 border: BorderMode::Clamp,
-            });
+            })
+            .with_metrics_level(CvMetricsLevel::Summary);
             for _ in 0..iterations {
                 op.apply(LumaInPlaceArgs { frame: &mut luma })?;
                 checksum = checksum.saturating_add(luma.as_frame().descriptor().width as u64);
             }
             scratch_high_water_bytes = op.scratch_capacity_bytes();
+            operation_metrics = Some(op.metrics().clone());
         }
         "clahe" => {
             let mut op = Clahe::new(ClaheConfig {
                 tile_width: 8,
                 tile_height: 8,
                 clip_limit: 4,
-            });
+            })
+            .with_metrics_level(CvMetricsLevel::Summary);
             for _ in 0..iterations {
                 op.apply(LumaInPlaceArgs { frame: &mut luma })?;
                 checksum = checksum.saturating_add(luma.as_frame().descriptor().width as u64);
             }
             scratch_high_water_bytes = op.scratch_capacity_bytes();
             retained_buffer_bytes = op.retained_capacity_bytes();
+            operation_metrics = Some(op.metrics().clone());
         }
         "clahe_64bin" => {
             let mut op = Clahe64::new(ClaheConfig {
                 tile_width: 8,
                 tile_height: 8,
                 clip_limit: 4,
-            });
+            })
+            .with_metrics_level(CvMetricsLevel::Summary);
             for _ in 0..iterations {
                 op.apply(LumaInPlaceArgs { frame: &mut luma })?;
                 checksum = checksum.saturating_add(luma.as_frame().descriptor().width as u64);
             }
             scratch_high_water_bytes = op.scratch_capacity_bytes();
             retained_buffer_bytes = op.retained_capacity_bytes();
+            operation_metrics = Some(op.metrics().clone());
         }
         _ => {
             return Err(EidosError::OperationFailed {
@@ -523,8 +581,9 @@ pub(crate) fn run_filter_catalog_row(
         }
     }
 
-    finish_report_with_memory(
+    finish_report_with_optional_metrics_and_memory(
         BenchReportContext::new(row, size, iterations, setup_elapsed_ns, start, checksum),
+        operation_metrics,
         scratch_high_water_bytes,
         retained_buffer_bytes,
     )

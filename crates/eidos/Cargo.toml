@@ -55,9 +55,11 @@ rayon = [
     "eidos-detectors/rayon",
     "eidos-draw/rayon",
     "eidos-filter/rayon",
+    "eidos-frame/rayon",
     "eidos-geometry/rayon",
     "eidos-mask/rayon",
     "eidos-motion/rayon",
+    "eidos-sampling/rayon",
 ]
 simd = [
     "eidos-color/simd",
@@ -69,6 +71,7 @@ simd = [
     "eidos-geometry/simd",
     "eidos-mask/simd",
     "eidos-motion/simd",
+    "eidos-sampling/simd",
 ]
 neon = [
     "eidos-color/neon",
@@ -80,6 +83,7 @@ neon = [
     "eidos-geometry/neon",
     "eidos-mask/neon",
     "eidos-motion/neon",
+    "eidos-sampling/neon",
 ]
 x86 = [
     "eidos-color/x86",
@@ -91,6 +95,7 @@ x86 = [
     "eidos-geometry/x86",
     "eidos-mask/x86",
     "eidos-motion/x86",
+    "eidos-sampling/x86",
 ]
 serde = [
     "dep:serde",

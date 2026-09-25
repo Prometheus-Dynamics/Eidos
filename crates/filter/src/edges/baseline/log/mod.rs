@@ -1,20 +1,4 @@
 pub(crate) use super::*;
-pub(crate) fn laplacian_buffer_pixel(
-    buffer: &[u8],
-    width: usize,
-    height: usize,
-    x: usize,
-    y: usize,
-) -> u8 {
-    let center = buffer[y * width + x] as i16;
-    let up = buffer[y.saturating_sub(1) * width + x] as i16;
-    let down = buffer[y.saturating_add(1).min(height.saturating_sub(1)) * width + x] as i16;
-    let left = buffer[y * width + x.saturating_sub(1)] as i16;
-    let right = buffer[y * width + x.saturating_add(1).min(width.saturating_sub(1))] as i16;
-    (4 * center - up - down - left - right)
-        .unsigned_abs()
-        .min(255) as u8
-}
 
 pub(crate) fn log_radius1_clamp_rows(
     src: LumaRows<'_>,
@@ -69,18 +53,48 @@ pub(crate) fn log_radius1_clamp_rows(
                 return;
             }
         };
-        for x in 0..width {
-            let left = x.saturating_sub(1);
-            let right = x.saturating_add(1).min(width.saturating_sub(1));
-            let value = 4 * i16::from(center[x])
-                - i16::from(top[x])
-                - i16::from(bottom[x])
-                - i16::from(center[left])
-                - i16::from(center[right]);
-            dst_row.data()[x] = value.unsigned_abs().min(255) as u8;
-        }
+        laplacian_luma_buffer_row(top, center, bottom, dst_row.data());
     });
     result
+}
+
+pub(crate) fn laplacian_luma_buffer_row(top: &[u8], center: &[u8], bottom: &[u8], dst: &mut [u8]) {
+    let width = top.len().min(center.len()).min(bottom.len()).min(dst.len());
+    if width == 0 {
+        return;
+    }
+    dst[0] = laplacian_luma_slices(top, center, bottom, 0, 0, width.min(2) - 1);
+    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    let mut x = super::super::neon::laplacian_clamp_row(
+        &top[..width],
+        &center[..width],
+        &bottom[..width],
+        &mut dst[..width],
+    );
+    #[cfg(all(
+        not(all(feature = "neon", target_arch = "aarch64")),
+        feature = "x86",
+        any(target_arch = "x86", target_arch = "x86_64")
+    ))]
+    let mut x = super::super::x86::laplacian_clamp_row(
+        &top[..width],
+        &center[..width],
+        &bottom[..width],
+        &mut dst[..width],
+    );
+    #[cfg(not(any(
+        all(feature = "neon", target_arch = "aarch64"),
+        all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))
+    )))]
+    let mut x = 1usize;
+    while x < width.saturating_sub(1) {
+        dst[x] = laplacian_luma_slices(top, center, bottom, x - 1, x, x + 1);
+        x += 1;
+    }
+    if width > 1 {
+        let x = width - 1;
+        dst[x] = laplacian_luma_slices(top, center, bottom, x - 1, x, x);
+    }
 }
 
 pub(crate) fn ensure_log_horizontal_radius1(

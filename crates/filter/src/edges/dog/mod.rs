@@ -1,5 +1,7 @@
 use super::*;
 use crate::edges::baseline::{gaussian_to_buffer, gaussian_to_buffer_luma_clamp};
+#[cfg(feature = "rayon")]
+use rayon::prelude::*;
 use std::time::Instant;
 impl DifferenceOfGaussians {
     pub fn new(config: DifferenceOfGaussiansConfig) -> Self {
@@ -100,10 +102,41 @@ impl DifferenceOfGaussians {
             .record_stage_timing(1, luma_start.elapsed().as_nanos());
         let width = rows.width();
         let height = rows.len();
-        if self.config.border == BorderMode::Clamp
+        let fast_1_2 = self.config.border == BorderMode::Clamp
             && self.config.small_radius == 1
-            && self.config.large_radius == 2
-        {
+            && self.config.large_radius == 2;
+        let scale_fast_path = fast_1_2
+            && !matches!(rows.kind(), LumaSourceKind::PackedColor(_))
+            && row_execution::auto_prefers_rayon(height, width.saturating_mul(height));
+        #[cfg(not(feature = "rayon"))]
+        let _ = scale_fast_path;
+        #[cfg(feature = "rayon")]
+        if fast_1_2 && scale_fast_path {
+            let rows_start = Instant::now();
+            let execution = dog_1_2_clamp_parallel(
+                rows,
+                args.dst.as_frame_mut(),
+                &mut self.small_horizontal_ring,
+                &mut self.large_horizontal_ring,
+                &mut self.luma,
+            )?;
+            self.small_ring_tags.clear();
+            self.large_ring_tags.clear();
+            self.packed_luma_ring.clear();
+            self.packed_luma_tags.clear();
+            self.metrics
+                .record_stage_timing(2, rows_start.elapsed().as_nanos());
+            self.record_successful_metrics(
+                kernel,
+                descriptor.width,
+                descriptor.height,
+                dog_ring_backend(width),
+                Some(execution),
+            );
+            self.metrics.finish(timer);
+            return Ok(());
+        }
+        if fast_1_2 {
             let mut dst_rows = args.dst.as_frame_mut().visible_rows_mut(0)?;
             let rows_start = Instant::now();
             let result = dog_1_2_clamp_ring(
@@ -119,7 +152,13 @@ impl DifferenceOfGaussians {
             self.metrics
                 .record_stage_timing(2, rows_start.elapsed().as_nanos());
             if result.is_ok() {
-                self.record_successful_metrics(kernel, descriptor.width, descriptor.height);
+                self.record_successful_metrics(
+                    kernel,
+                    descriptor.width,
+                    descriptor.height,
+                    dog_ring_backend(width),
+                    None,
+                );
             }
             self.metrics.finish(timer);
             return result;
@@ -184,22 +223,46 @@ impl DifferenceOfGaussians {
             self.metrics
                 .record_stage_timing(4, large_start.elapsed().as_nanos());
         }
-        let mut dst_rows = args.dst.as_frame_mut().visible_rows_mut(0)?;
         let combine_start = Instant::now();
-        dst_rows.for_each_row_mut(|y, mut row| {
-            for x in 0..width {
-                let index = y * width + x;
-                row.data()[x] = self.small[index].abs_diff(self.large[index]);
-            }
-        });
+        let small = self.small.as_slice();
+        let large = self.large.as_slice();
+        let execution =
+            row_execution::for_each_visible_row_mut(args.dst.as_frame_mut(), 0, |y, row| {
+                let start = y * width;
+                let end = start + width;
+                eidos_frame::abs_diff_u8_row(width, &small[start..end], &large[start..end], row)?;
+                Ok(())
+            })?;
         self.metrics
             .record_stage_timing(5, combine_start.elapsed().as_nanos());
-        self.record_successful_metrics(kernel, descriptor.width, descriptor.height);
+        self.record_successful_metrics(
+            kernel,
+            descriptor.width,
+            descriptor.height,
+            dog_absdiff_backend(width),
+            Some(execution),
+        );
         self.metrics.finish(timer);
         Ok(())
     }
 
-    fn record_successful_metrics(&mut self, kernel: &LumaFilterKernel, width: u32, height: u32) {
+    fn record_successful_metrics(
+        &mut self,
+        kernel: &LumaFilterKernel,
+        width: u32,
+        height: u32,
+        backend: CvBackendKind,
+        execution: Option<row_execution::RowExecutionReport>,
+    ) {
+        self.metrics.select_backend(backend);
+        self.metrics.select_parallelism(
+            if execution.is_some_and(|report| report.used_rayon()) {
+                CvParallelismKind::Rayon
+            } else {
+                CvParallelismKind::Serial
+            },
+            execution.map_or(1, |report| report.worker_threads()),
+        );
         let pixels = u64::from(width) * u64::from(height);
         self.metrics.record_pixels(pixels, pixels);
         self.metrics.record_io_bytes(
@@ -296,6 +359,69 @@ fn dog_kernel(
         })
 }
 
+fn dog_ring_backend(width: usize) -> CvBackendKind {
+    #[cfg(not(any(
+        all(feature = "neon", target_arch = "aarch64"),
+        all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))
+    )))]
+    let _ = width;
+    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    if width >= 8 {
+        return CvBackendKind::Neon;
+    }
+    #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
+    {
+        let features = eidos_core::detected_x86_features();
+        if width >= 16 && features.supports(eidos_core::X86Feature::Avx2) {
+            return CvBackendKind::X86Avx2;
+        }
+        if width >= 8
+            && !features.supports(eidos_core::X86Feature::Avx2)
+            && features.supports(eidos_core::X86Feature::Sse2)
+        {
+            return CvBackendKind::X86Sse2;
+        }
+    }
+    CvBackendKind::ScalarSpecialized
+}
+
+fn dog_absdiff_backend(width: usize) -> CvBackendKind {
+    if width < 16 {
+        return CvBackendKind::ScalarSpecialized;
+    }
+    dog_absdiff_vector_backend()
+}
+
+#[cfg(all(feature = "neon", target_arch = "aarch64"))]
+fn dog_absdiff_vector_backend() -> CvBackendKind {
+    CvBackendKind::Neon
+}
+
+#[cfg(all(
+    not(all(feature = "neon", target_arch = "aarch64")),
+    feature = "x86",
+    any(target_arch = "x86", target_arch = "x86_64")
+))]
+fn dog_absdiff_vector_backend() -> CvBackendKind {
+    if eidos_core::detected_x86_features().supports(eidos_core::X86Feature::Sse2) {
+        CvBackendKind::X86Sse2
+    } else {
+        CvBackendKind::ScalarSpecialized
+    }
+}
+
+#[cfg(not(any(
+    all(feature = "neon", target_arch = "aarch64"),
+    all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))
+)))]
+fn dog_absdiff_vector_backend() -> CvBackendKind {
+    #[cfg(feature = "simd")]
+    if eidos_frame::row_kernels::simd::is_preferred_u8_backend() {
+        return CvBackendKind::PortableSimd;
+    }
+    CvBackendKind::ScalarSpecialized
+}
+
 fn dog_1_2_clamp_ring(
     rows: LumaRows<'_>,
     dst: &mut eidos_core::VisibleRowsMut<'_>,
@@ -369,6 +495,77 @@ fn dog_1_2_clamp_ring(
     result
 }
 
+#[cfg(feature = "rayon")]
+fn dog_1_2_clamp_parallel(
+    rows: LumaRows<'_>,
+    dst: &mut eidos_core::FrameLease,
+    small_horizontal: &mut Vec<u16>,
+    large_horizontal: &mut Vec<u16>,
+    luma: &mut Vec<u8>,
+) -> EidosResult<row_execution::RowExecutionReport> {
+    let width = rows.width();
+    let height = rows.len();
+    let scratch_len = width
+        .checked_mul(height)
+        .ok_or(EidosError::InvalidFrameDescriptor {
+            reason: "parallel DoG horizontal scratch size overflowed",
+        })?;
+    small_horizontal.resize(scratch_len, 0);
+    large_horizontal.resize(scratch_len, 0);
+
+    if matches!(rows.kind(), LumaSourceKind::Yuyv) {
+        luma.resize(scratch_len, 0);
+        luma.par_chunks_mut(width)
+            .take(height)
+            .enumerate()
+            .try_for_each(|(y, out)| rows.row(y)?.copy_luma_to(out).map(|_| ()))?;
+    } else {
+        luma.clear();
+    }
+    let materialized = luma.as_slice();
+    small_horizontal
+        .par_chunks_mut(width)
+        .zip(large_horizontal.par_chunks_mut(width))
+        .enumerate()
+        .try_for_each(|(y, (small, large))| {
+            let source = if matches!(rows.kind(), LumaSourceKind::Yuyv) {
+                &materialized[y * width..(y + 1) * width]
+            } else {
+                let row = rows.row(y)?;
+                row.data()
+            };
+            horizontal_rows_u8_radius1_radius2(source, width, small, large);
+            Ok::<(), EidosError>(())
+        })?;
+
+    let small_horizontal = small_horizontal.as_slice();
+    let large_horizontal = large_horizontal.as_slice();
+    let execution = row_execution::for_each_visible_row_mut(dst, 0, |y, output| {
+        let sy0 = y.saturating_sub(1);
+        let sy2 = (y + 1).min(height - 1);
+        let ly0 = y.saturating_sub(2);
+        let ly1 = y.saturating_sub(1);
+        let ly3 = (y + 1).min(height - 1);
+        let ly4 = (y + 2).min(height - 1);
+        let small_row = |yy: usize| &small_horizontal[yy * width..(yy + 1) * width];
+        let large_row = |yy: usize| &large_horizontal[yy * width..(yy + 1) * width];
+        dog_combine_1_2_full_row(
+            small_row(sy0),
+            small_row(y),
+            small_row(sy2),
+            large_row(ly0),
+            large_row(ly1),
+            large_row(y),
+            large_row(ly3),
+            large_row(ly4),
+            output,
+        );
+        Ok(())
+    })?;
+    debug_assert!(execution.used_rayon());
+    Ok(execution)
+}
+
 fn dog_combine_1_2_clamp_row(
     y: usize,
     height: usize,
@@ -395,6 +592,21 @@ fn dog_combine_1_2_clamp_row(
     let l3 = &large_ring[(ly3 % 5) * width..(ly3 % 5 + 1) * width];
     let l4 = &large_ring[(ly4 % 5) * width..(ly4 % 5 + 1) * width];
 
+    dog_combine_1_2_full_row(s0, s1, s2, l0, l1, l2, l3, l4, &mut dst[..width]);
+}
+
+#[allow(clippy::too_many_arguments)]
+fn dog_combine_1_2_full_row(
+    s0: &[u16],
+    s1: &[u16],
+    s2: &[u16],
+    l0: &[u16],
+    l1: &[u16],
+    l2: &[u16],
+    l3: &[u16],
+    l4: &[u16],
+    dst: &mut [u8],
+) {
     #[cfg(all(feature = "neon", target_arch = "aarch64"))]
     let mut x = super::neon::dog_combine_1_2_clamp_row(s0, s1, s2, l0, l1, l2, l3, l4, dst);
     #[cfg(all(
@@ -408,7 +620,7 @@ fn dog_combine_1_2_clamp_row(
         all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))
     )))]
     let mut x = 0usize;
-    while x < width {
+    while x < dst.len() {
         let small = (s0[x] + 2 * s1[x] + s2[x] + 8) >> 4;
         let large = (l0[x] + 4 * l1[x] + 6 * l2[x] + 4 * l3[x] + l4[x] + 128) >> 8;
         dst[x] = small.abs_diff(large) as u8;
@@ -702,6 +914,17 @@ fn materialize_luma(
     height: usize,
     dst: &mut [u8],
 ) -> EidosResult<()> {
+    if width == 0 || height == 0 {
+        return Ok(());
+    }
+    #[cfg(feature = "rayon")]
+    if row_execution::auto_prefers_rayon(height, width.saturating_mul(height)) {
+        return dst
+            .par_chunks_mut(width)
+            .take(height)
+            .enumerate()
+            .try_for_each(|(y, out)| rows.row(y)?.copy_luma_to(out).map(|_| ()));
+    }
     for y in 0..height {
         let row = rows.row(y)?;
         let out = &mut dst[y * width..(y + 1) * width];

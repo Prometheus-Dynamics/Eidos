@@ -31,6 +31,20 @@ pub(crate) fn horizontal_3tap_native_row(data: &[u8], width: usize, out: &mut [u
     true
 }
 
+pub(crate) fn box_3tap_horizontal_row_u16(data: &[u8], width: usize, out: &mut [u16]) -> bool {
+    if eidos_core::detected_x86_features().supports(eidos_core::X86Feature::Avx2) {
+        let len = width.min(data.len()).min(out.len());
+        unsafe { box_3tap_horizontal_row_u16_avx2(&data[..len], out) };
+        return true;
+    }
+    if !eidos_core::detected_x86_features().supports(eidos_core::X86Feature::Sse2) {
+        return false;
+    }
+    let len = width.min(data.len()).min(out.len());
+    unsafe { box_3tap_horizontal_row_u16_sse2(&data[..len], out) };
+    true
+}
+
 pub(crate) fn horizontal_3tap_yuyv_row(data: &[u8], width: usize, out: &mut [u16]) -> bool {
     if !eidos_core::detected_x86_features().supports(eidos_core::X86Feature::Sse2) {
         return false;
@@ -144,6 +158,82 @@ unsafe fn horizontal_3tap_native_row_sse2(data: &[u8], out: &mut [u16]) {
         x += 1;
     }
     out[width - 1] = u16::from(data[width - 2]) + 3 * u16::from(data[width - 1]);
+}
+
+#[target_feature(enable = "avx2")]
+unsafe fn box_3tap_horizontal_row_u16_avx2(data: &[u8], out: &mut [u16]) {
+    let width = data.len();
+    if width == 0 {
+        return;
+    }
+    if width == 1 {
+        out[0] = 3 * u16::from(data[0]);
+        return;
+    }
+
+    out[0] = 2 * u16::from(data[0]) + u16::from(data[1]);
+    let mut x = 1usize;
+    while x + 16 <= width.saturating_sub(1) {
+        let left = unsafe { _mm_loadu_si128(data.as_ptr().add(x - 1) as *const __m128i) };
+        let center = unsafe { _mm_loadu_si128(data.as_ptr().add(x) as *const __m128i) };
+        let right = unsafe { _mm_loadu_si128(data.as_ptr().add(x + 1) as *const __m128i) };
+        let sum = _mm256_add_epi16(
+            _mm256_add_epi16(_mm256_cvtepu8_epi16(left), _mm256_cvtepu8_epi16(center)),
+            _mm256_cvtepu8_epi16(right),
+        );
+        unsafe { _mm256_storeu_si256(out.as_mut_ptr().add(x) as *mut __m256i, sum) };
+        x += 16;
+    }
+    while x < width - 1 {
+        out[x] = u16::from(data[x - 1]) + u16::from(data[x]) + u16::from(data[x + 1]);
+        x += 1;
+    }
+    out[width - 1] = u16::from(data[width - 2]) + 2 * u16::from(data[width - 1]);
+}
+
+#[target_feature(enable = "sse2")]
+unsafe fn box_3tap_horizontal_row_u16_sse2(data: &[u8], out: &mut [u16]) {
+    let width = data.len();
+    if width == 0 {
+        return;
+    }
+    if width == 1 {
+        out[0] = 3 * u16::from(data[0]);
+        return;
+    }
+
+    out[0] = 2 * u16::from(data[0]) + u16::from(data[1]);
+    let zero = _mm_setzero_si128();
+    let mut x = 1usize;
+    while x + 16 <= width.saturating_sub(1) {
+        let left = unsafe { _mm_loadu_si128(data.as_ptr().add(x - 1) as *const __m128i) };
+        let center = unsafe { _mm_loadu_si128(data.as_ptr().add(x) as *const __m128i) };
+        let right = unsafe { _mm_loadu_si128(data.as_ptr().add(x + 1) as *const __m128i) };
+        let lo = _mm_add_epi16(
+            _mm_add_epi16(
+                _mm_unpacklo_epi8(left, zero),
+                _mm_unpacklo_epi8(center, zero),
+            ),
+            _mm_unpacklo_epi8(right, zero),
+        );
+        let hi = _mm_add_epi16(
+            _mm_add_epi16(
+                _mm_unpackhi_epi8(left, zero),
+                _mm_unpackhi_epi8(center, zero),
+            ),
+            _mm_unpackhi_epi8(right, zero),
+        );
+        unsafe {
+            _mm_storeu_si128(out.as_mut_ptr().add(x) as *mut __m128i, lo);
+            _mm_storeu_si128(out.as_mut_ptr().add(x + 8) as *mut __m128i, hi);
+        }
+        x += 16;
+    }
+    while x < width - 1 {
+        out[x] = u16::from(data[x - 1]) + u16::from(data[x]) + u16::from(data[x + 1]);
+        x += 1;
+    }
+    out[width - 1] = u16::from(data[width - 2]) + 2 * u16::from(data[width - 1]);
 }
 
 #[target_feature(enable = "sse2")]
@@ -272,6 +362,24 @@ mod tests {
         out
     }
 
+    fn box_horizontal_oracle(row: &[u8]) -> Vec<u16> {
+        let width = row.len();
+        let mut out = vec![0; width];
+        if width == 0 {
+            return out;
+        }
+        if width == 1 {
+            out[0] = 3 * u16::from(row[0]);
+            return out;
+        }
+        out[0] = 2 * u16::from(row[0]) + u16::from(row[1]);
+        for x in 1..width - 1 {
+            out[x] = u16::from(row[x - 1]) + u16::from(row[x]) + u16::from(row[x + 1]);
+        }
+        out[width - 1] = u16::from(row[width - 2]) + 2 * u16::from(row[width - 1]);
+        out
+    }
+
     #[test]
     fn x86_horizontal_3tap_native_row_matches_scalar_tail_widths() {
         if !eidos_core::detected_x86_features().supports(eidos_core::X86Feature::Sse2) {
@@ -282,6 +390,19 @@ mod tests {
             let mut actual = vec![0; width];
             assert!(horizontal_3tap_native_row(&row, width, &mut actual));
             assert_eq!(actual, horizontal_oracle(&row), "width {width}");
+        }
+    }
+
+    #[test]
+    fn x86_box_3tap_horizontal_row_matches_scalar_tail_widths() {
+        if !eidos_core::detected_x86_features().supports(eidos_core::X86Feature::Sse2) {
+            return;
+        }
+        for width in [0, 1, 2, 3, 7, 8, 15, 16, 17, 31, 32, 33, 63, 64, 65, 1920] {
+            let row = data(width);
+            let mut actual = vec![0; width];
+            assert!(box_3tap_horizontal_row_u16(&row, width, &mut actual));
+            assert_eq!(actual, box_horizontal_oracle(&row), "width {width}");
         }
     }
 

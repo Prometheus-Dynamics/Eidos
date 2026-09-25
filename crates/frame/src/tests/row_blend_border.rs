@@ -86,7 +86,7 @@ fn gradient_3x3_magnitude_u8_clamp_row_matches_scalar_oracle_for_tail_widths() {
         Gradient3x3MagnitudeMode::Prewitt,
         Gradient3x3MagnitudeMode::Scharr,
     ] {
-        for width in [0usize, 1, 2, 3, 7, 8, 9, 15, 16, 17, 31, 32, 33, 49] {
+        for width in (0usize..=40).chain([47, 48, 49, 63, 64, 65, 257]) {
             let row0: Vec<u8> = (0..width)
                 .map(|index| ((index * 17 + 3) & 0xff) as u8)
                 .collect();
@@ -103,6 +103,27 @@ fn gradient_3x3_magnitude_u8_clamp_row_matches_scalar_oracle_for_tail_widths() {
                 .collect();
             assert_eq!(dst, expected, "{mode:?} width {width}");
         }
+    }
+}
+
+#[test]
+fn gradient_3x3_magnitude_u8_clamp_row_uses_shortest_buffer_and_preserves_tail() {
+    const GUARD: u8 = 0xA5;
+    for mode in [
+        Gradient3x3MagnitudeMode::Sobel,
+        Gradient3x3MagnitudeMode::Prewitt,
+        Gradient3x3MagnitudeMode::Scharr,
+    ] {
+        let row0: Vec<u8> = (0..67).map(|index| (index * 17 + 3) as u8).collect();
+        let row1: Vec<u8> = (0..49).map(|index| (index * 23 + 91) as u8).collect();
+        let row2: Vec<u8> = (0..61).map(|index| (index * 37 + 11) as u8).collect();
+        let mut dst = vec![GUARD; 73];
+        gradient_3x3_magnitude_u8_clamp_row(mode, &row0, &row1, &row2, 65, &mut dst);
+        let expected: Vec<u8> = (0..row1.len())
+            .map(|x| gradient_3x3_oracle(mode, &row0, &row1, &row2, x, row1.len()))
+            .collect();
+        assert_eq!(&dst[..row1.len()], expected, "{mode:?}");
+        assert!(dst[row1.len()..].iter().all(|value| *value == GUARD));
     }
 }
 

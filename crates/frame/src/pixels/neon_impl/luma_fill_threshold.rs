@@ -6,10 +6,27 @@ pub(super) fn packed_luma_row(
 ) -> bool {
     unsafe {
         match channels {
-            PackedChannels::Rgb => packed_luma_row_bpp3_neon::<0, 1, 2>(width, src, dst),
-            PackedChannels::Bgr => packed_luma_row_bpp3_neon::<2, 1, 0>(width, src, dst),
-            PackedChannels::Rgba => packed_luma_row_bpp4_neon::<0, 1, 2>(width, src, dst),
-            PackedChannels::Bgra => packed_luma_row_bpp4_neon::<2, 1, 0>(width, src, dst),
+            PackedChannels::Rgb => packed_luma_row_bpp3_neon::<0, 1, 2, false>(width, src, dst),
+            PackedChannels::Bgr => packed_luma_row_bpp3_neon::<2, 1, 0, false>(width, src, dst),
+            PackedChannels::Rgba => packed_luma_row_bpp4_neon::<0, 1, 2, false>(width, src, dst),
+            PackedChannels::Bgra => packed_luma_row_bpp4_neon::<2, 1, 0, false>(width, src, dst),
+        }
+    }
+    true
+}
+
+pub(super) fn packed_luma_row_rounded(
+    channels: PackedChannels,
+    width: usize,
+    src: &[u8],
+    dst: &mut [u8],
+) -> bool {
+    unsafe {
+        match channels {
+            PackedChannels::Rgb => packed_luma_row_bpp3_neon::<0, 1, 2, true>(width, src, dst),
+            PackedChannels::Bgr => packed_luma_row_bpp3_neon::<2, 1, 0, true>(width, src, dst),
+            PackedChannels::Rgba => packed_luma_row_bpp4_neon::<0, 1, 2, true>(width, src, dst),
+            PackedChannels::Bgra => packed_luma_row_bpp4_neon::<2, 1, 0, true>(width, src, dst),
         }
     }
     true
@@ -616,6 +633,14 @@ unsafe fn scalar_packed_luma<const R: usize, const G: usize, const B: usize>(
 }
 
 #[inline(always)]
+unsafe fn scalar_packed_luma_rounded<const R: usize, const G: usize, const B: usize>(
+    src: &[u8],
+    base: usize,
+) -> u8 {
+    super::packed_luma_rgb_rounded(src[base + R], src[base + G], src[base + B])
+}
+
+#[inline(always)]
 unsafe fn scalar_packed_luma_sum<const R: usize, const G: usize, const B: usize>(
     src: &[u8],
     base: usize,
@@ -627,6 +652,21 @@ unsafe fn scalar_packed_luma_sum<const R: usize, const G: usize, const B: usize>
 unsafe fn luma_from_channels(r: uint8x16_t, g: uint8x16_t, b: uint8x16_t) -> uint8x16_t {
     let lo = luma_sum_lo(r, g, b);
     let hi = luma_sum_hi(r, g, b);
+    vcombine_u8(vshrn_n_u16::<8>(lo), vshrn_n_u16::<8>(hi))
+}
+
+#[inline(always)]
+unsafe fn luma_from_channels_with_rounding<const ROUND: bool>(
+    r: uint8x16_t,
+    g: uint8x16_t,
+    b: uint8x16_t,
+) -> uint8x16_t {
+    if !ROUND {
+        return luma_from_channels(r, g, b);
+    }
+    let rounding = vdupq_n_u16(128);
+    let lo = vaddq_u16(luma_sum_lo(r, g, b), rounding);
+    let hi = vaddq_u16(luma_sum_hi(r, g, b), rounding);
     vcombine_u8(vshrn_n_u16::<8>(lo), vshrn_n_u16::<8>(hi))
 }
 
@@ -696,7 +736,12 @@ unsafe fn bpp4_channels<const R: usize, const G: usize, const B: usize>(
     )
 }
 
-unsafe fn packed_luma_row_bpp3_neon<const R: usize, const G: usize, const B: usize>(
+unsafe fn packed_luma_row_bpp3_neon<
+    const R: usize,
+    const G: usize,
+    const B: usize,
+    const ROUND: bool,
+>(
     width: usize,
     src: &[u8],
     dst: &mut [u8],
@@ -706,16 +751,25 @@ unsafe fn packed_luma_row_bpp3_neon<const R: usize, const G: usize, const B: usi
     let mut x = 0usize;
     while x < simd_len {
         let (r, g, b) = bpp3_channels::<R, G, B>(src, x * 3);
-        store_u8x16(dst, x, luma_from_channels(r, g, b));
+        store_u8x16(dst, x, luma_from_channels_with_rounding::<ROUND>(r, g, b));
         x += 16;
     }
     while x < len {
-        dst[x] = scalar_packed_luma::<R, G, B>(src, x * 3);
+        dst[x] = if ROUND {
+            scalar_packed_luma_rounded::<R, G, B>(src, x * 3)
+        } else {
+            scalar_packed_luma::<R, G, B>(src, x * 3)
+        };
         x += 1;
     }
 }
 
-unsafe fn packed_luma_row_bpp4_neon<const R: usize, const G: usize, const B: usize>(
+unsafe fn packed_luma_row_bpp4_neon<
+    const R: usize,
+    const G: usize,
+    const B: usize,
+    const ROUND: bool,
+>(
     width: usize,
     src: &[u8],
     dst: &mut [u8],
@@ -725,11 +779,15 @@ unsafe fn packed_luma_row_bpp4_neon<const R: usize, const G: usize, const B: usi
     let mut x = 0usize;
     while x < simd_len {
         let (r, g, b) = bpp4_channels::<R, G, B>(src, x * 4);
-        store_u8x16(dst, x, luma_from_channels(r, g, b));
+        store_u8x16(dst, x, luma_from_channels_with_rounding::<ROUND>(r, g, b));
         x += 16;
     }
     while x < len {
-        dst[x] = scalar_packed_luma::<R, G, B>(src, x * 4);
+        dst[x] = if ROUND {
+            scalar_packed_luma_rounded::<R, G, B>(src, x * 4)
+        } else {
+            scalar_packed_luma::<R, G, B>(src, x * 4)
+        };
         x += 1;
     }
 }
@@ -740,4 +798,3 @@ unsafe fn threshold_luma_sums(lo: uint16x8_t, hi: uint16x8_t, threshold: uint16x
     let hi = vshrn_n_u16::<8>(vcgeq_u16(hi, threshold));
     vcombine_u8(lo, hi)
 }
-

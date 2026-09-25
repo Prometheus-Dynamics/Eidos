@@ -1,6 +1,43 @@
 use super::*;
-use crate::threshold::baseline::{otsu_level, threshold_luma_rows, triangle_level};
+use crate::threshold::baseline::{
+    GlobalThresholdLumaLocation, build_global_threshold_histogram, otsu_level, threshold_luma_rows,
+    threshold_materialized_luma_rows, triangle_level,
+};
 use crate::threshold::output::allocate_mask_from_spec;
+
+#[inline]
+fn apply_histogram_threshold(
+    histogram: &mut [u32; 256],
+    args: OtsuThresholdArgs<'_>,
+    level_for_histogram: fn(&[u32; 256]) -> u8,
+    incompatible_shape_reason: &'static str,
+) -> EidosResult<u8> {
+    let source = luma_source(args.src, LumaPolicy::PreferNative)?;
+    validate_same_dimensions(args.src, args.dst.as_frame())?;
+    validate_mask_dst(args.dst)?;
+    validate_no_alias_if_required(args.src, args.dst.as_frame())?;
+    validate_writable(args.dst.as_frame_mut())?;
+
+    let source_rows = source.rows()?;
+    let mut dst_rows = args.dst.as_frame_mut().visible_rows_mut(0)?;
+    if source_rows.len() != dst_rows.len() || source_rows.width() != dst_rows.row_bytes() {
+        return Err(EidosError::IncompatibleFrames {
+            reason: incompatible_shape_reason,
+        });
+    }
+    let luma_location = build_global_threshold_histogram(source_rows, &mut dst_rows, histogram)?;
+    let level = level_for_histogram(histogram);
+    match luma_location {
+        GlobalThresholdLumaLocation::Source => {
+            threshold_luma_rows(level, source_rows, &mut dst_rows)?;
+        }
+        GlobalThresholdLumaLocation::Destination => {
+            threshold_materialized_luma_rows(level, &mut dst_rows);
+        }
+    }
+    Ok(level)
+}
+
 pub struct OtsuThreshold {
     histogram: [u32; 256],
 }
@@ -21,24 +58,12 @@ impl OtsuThreshold {
     }
 
     pub fn apply(&mut self, args: OtsuThresholdArgs<'_>) -> EidosResult<u8> {
-        let source = luma_source(args.src, LumaPolicy::PreferNative)?;
-        validate_same_dimensions(args.src, args.dst.as_frame())?;
-        validate_mask_dst(args.dst)?;
-        validate_no_alias_if_required(args.src, args.dst.as_frame())?;
-        validate_writable(args.dst.as_frame_mut())?;
-
-        let source_rows = source.rows()?;
-        self.build_histogram(source_rows)?;
-        let level = otsu_level(&self.histogram);
-
-        let mut dst_rows = args.dst.as_frame_mut().visible_rows_mut(0)?;
-        if source_rows.len() != dst_rows.len() || source_rows.width() != dst_rows.row_bytes() {
-            return Err(EidosError::IncompatibleFrames {
-                reason: "Otsu source luma shape and destination mask shape differ",
-            });
-        }
-        threshold_luma_rows(level, source_rows, &mut dst_rows)?;
-        Ok(level)
+        apply_histogram_threshold(
+            &mut self.histogram,
+            args,
+            otsu_level,
+            "Otsu source luma shape and destination mask shape differ",
+        )
     }
 
     pub fn apply_to_new(
@@ -55,10 +80,6 @@ impl OtsuThreshold {
         )?;
         let level = self.apply(OtsuThresholdArgs { src, dst: &mut dst })?;
         Ok((dst, level))
-    }
-
-    fn build_histogram(&mut self, rows: eidos_frame::LumaRows<'_>) -> EidosResult<()> {
-        eidos_frame::build_luma_histogram_rows(rows, &mut self.histogram)
     }
 }
 
@@ -84,18 +105,12 @@ impl TriangleThreshold {
     }
 
     pub fn apply(&mut self, args: OtsuThresholdArgs<'_>) -> EidosResult<u8> {
-        let source = luma_source(args.src, LumaPolicy::PreferNative)?;
-        validate_same_dimensions(args.src, args.dst.as_frame())?;
-        validate_mask_dst(args.dst)?;
-        validate_no_alias_if_required(args.src, args.dst.as_frame())?;
-        validate_writable(args.dst.as_frame_mut())?;
-
-        let source_rows = source.rows()?;
-        eidos_frame::build_luma_histogram_rows(source_rows, &mut self.histogram)?;
-        let level = triangle_level(&self.histogram);
-        let mut dst_rows = args.dst.as_frame_mut().visible_rows_mut(0)?;
-        threshold_luma_rows(level, source_rows, &mut dst_rows)?;
-        Ok(level)
+        apply_histogram_threshold(
+            &mut self.histogram,
+            args,
+            triangle_level,
+            "Triangle source luma shape and destination mask shape differ",
+        )
     }
 }
 

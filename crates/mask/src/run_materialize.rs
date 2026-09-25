@@ -1681,7 +1681,7 @@ impl ByteMaskEntryComponentRunPublisher {
         )?;
 
         args.runs.clear();
-        args.runs.extend(scratch.materialize.runs.drain(..));
+        args.runs.append(&mut scratch.materialize.runs);
         args.row_offsets.clear();
         args.row_offsets
             .extend_from_slice(scratch.materialize.row_offsets.as_slice());
@@ -1888,7 +1888,7 @@ impl ByteMaskEntryRoiComponentRunPublisher {
         )?;
 
         args.runs.clear();
-        args.runs.extend(scratch.materialize.runs.drain(..));
+        args.runs.append(&mut scratch.materialize.runs);
         args.row_offsets.clear();
         args.row_offsets
             .extend_from_slice(scratch.materialize.row_offsets.as_slice());
@@ -2290,7 +2290,7 @@ impl ComponentRunEntryRoiClipPublisher {
         )?;
 
         args.runs.clear();
-        args.runs.extend(scratch.clip.runs.drain(..));
+        args.runs.append(&mut scratch.clip.runs);
         args.row_offsets.clear();
         args.row_offsets
             .extend_from_slice(scratch.clip.row_offsets.as_slice());
@@ -2506,7 +2506,7 @@ impl ActiveCellByteMaskEntryComponentRunPublisher {
         )?;
 
         args.runs.clear();
-        args.runs.extend(scratch.materialize.runs.drain(..));
+        args.runs.append(&mut scratch.materialize.runs);
         args.row_offsets.clear();
         args.row_offsets
             .extend_from_slice(scratch.materialize.row_offsets.as_slice());

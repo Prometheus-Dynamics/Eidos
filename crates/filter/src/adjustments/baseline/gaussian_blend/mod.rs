@@ -1,4 +1,122 @@
 pub(crate) use super::*;
+use eidos_core::CvBackendKind;
+use eidos_frame::row_execution;
+#[cfg(feature = "rayon")]
+use rayon::prelude::*;
+
+#[derive(Clone, Copy)]
+#[cfg_attr(not(feature = "rayon"), allow(dead_code))]
+pub(crate) enum GaussianBlendPlan<'a> {
+    Linear(GaussianBlendLinearMode),
+    Table(&'a [u8]),
+}
+
+pub(crate) fn gaussian_blend_backend(width: usize, linear_plan: bool) -> CvBackendKind {
+    let minimum_width = if linear_plan { 8 } else { 18 };
+    if width < minimum_width {
+        return CvBackendKind::ScalarSpecialized;
+    }
+    gaussian_blend_vector_backend()
+}
+
+#[cfg(all(feature = "neon", target_arch = "aarch64"))]
+fn gaussian_blend_vector_backend() -> CvBackendKind {
+    CvBackendKind::Neon
+}
+
+#[cfg(all(
+    not(all(feature = "neon", target_arch = "aarch64")),
+    feature = "x86",
+    any(target_arch = "x86", target_arch = "x86_64")
+))]
+fn gaussian_blend_vector_backend() -> CvBackendKind {
+    if eidos_core::detected_x86_features().supports(eidos_core::X86Feature::Sse2) {
+        CvBackendKind::X86Sse2
+    } else {
+        CvBackendKind::ScalarSpecialized
+    }
+}
+
+#[cfg(not(any(
+    all(feature = "neon", target_arch = "aarch64"),
+    all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))
+)))]
+fn gaussian_blend_vector_backend() -> CvBackendKind {
+    #[cfg(feature = "simd")]
+    if eidos_frame::row_kernels::simd::is_preferred_u8_backend() {
+        return CvBackendKind::PortableSimd;
+    }
+    CvBackendKind::ScalarSpecialized
+}
+
+/// Full-horizontal-scratch route for a large native in-place 3x3 Gaussian
+/// blend. The original frame is not modified until every horizontal row has
+/// been captured, so the output rows are independent and can safely use the
+/// shared row executor.
+pub(crate) fn try_blend_gaussian_3x3_clamp_parallel_in_place(
+    frame: &mut crate::LumaFrame,
+    horizontal_sums: &mut Vec<u16>,
+    plan: GaussianBlendPlan<'_>,
+) -> EidosResult<Option<row_execution::RowExecutionReport>> {
+    #[cfg(feature = "rayon")]
+    {
+        let shape = frame.as_frame().plane_shape(0)?;
+        let width = shape.width;
+        let height = shape.height;
+        let visible_bytes = width.saturating_mul(height);
+        if width == 0 || height == 0 || !row_execution::auto_prefers_rayon(height, visible_bytes) {
+            return Ok(None);
+        }
+
+        let scratch_len = width
+            .checked_mul(height)
+            .ok_or(EidosError::InvalidFrameDescriptor {
+                reason: "parallel Gaussian blend scratch size overflowed",
+            })?;
+        horizontal_sums.resize(scratch_len, 0);
+        {
+            let source = luma_source(frame.as_frame(), LumaPolicy::PreferNative)?;
+            let rows = source.rows()?;
+            if !matches!(rows.kind(), LumaSourceKind::Native) {
+                return Ok(None);
+            }
+            horizontal_sums
+                .par_chunks_mut(width)
+                .enumerate()
+                .try_for_each(|(y, out)| {
+                    let row = rows.row(y)?;
+                    horizontal_3tap_native_row_u16(row.data(), width, out);
+                    Ok::<(), EidosError>(())
+                })?;
+        }
+
+        let horizontal_sums = horizontal_sums.as_slice();
+        let report = row_execution::for_each_visible_row_mut(frame.as_frame_mut(), 0, |y, row| {
+            let y0 = y.saturating_sub(1);
+            let y2 = (y + 1).min(height - 1);
+            let row0 = &horizontal_sums[y0 * width..(y0 + 1) * width];
+            let row1 = &horizontal_sums[y * width..(y + 1) * width];
+            let row2 = &horizontal_sums[y2 * width..(y2 + 1) * width];
+            match plan {
+                GaussianBlendPlan::Linear(mode) => {
+                    blend_gaussian_3x3_linear_row(row, row0, row1, row2, mode);
+                }
+                GaussianBlendPlan::Table(table) => {
+                    blend_gaussian_3x3_table_row(row, row0, row1, row2, table);
+                }
+            }
+            Ok(())
+        })?;
+        debug_assert!(report.used_rayon());
+        Ok(Some(report))
+    }
+
+    #[cfg(not(feature = "rayon"))]
+    {
+        let _ = (frame, horizontal_sums, plan);
+        Ok(None)
+    }
+}
 pub(crate) fn gaussian_blur_into_scratch(
     frame: &crate::LumaFrame,
     radius: u32,
@@ -226,42 +344,130 @@ pub(crate) fn blend_gaussian_3x3_linear_row(
             return;
         }
     }
-    for x in 0..len {
-        let original = u16::from(row[x]);
-        let blurred = (row0[x] + 2 * row1[x] + row2[x] + 8) >> 4;
-        row[x] = blend_gaussian_linear_value(original, blurred, mode);
+    match mode {
+        GaussianBlendLinearMode::UnsharpAmount050 | GaussianBlendLinearMode::HighBoost15 => {
+            blend_gaussian_3x3_linear_row_with(
+                &mut row[..len],
+                &row0[..len],
+                &row1[..len],
+                &row2[..len],
+                blend_gaussian_linear_ties_even_1,
+            );
+        }
+        GaussianBlendLinearMode::UnsharpAmount075 => {
+            blend_gaussian_3x3_linear_row_with(
+                &mut row[..len],
+                &row0[..len],
+                &row1[..len],
+                &row2[..len],
+                blend_gaussian_linear_ties_even_2,
+            );
+        }
+        GaussianBlendLinearMode::UnsharpAmount100 | GaussianBlendLinearMode::HighBoost20 => {
+            blend_gaussian_3x3_linear_row_with(
+                &mut row[..len],
+                &row0[..len],
+                &row1[..len],
+                &row2[..len],
+                blend_gaussian_linear_integer,
+            );
+        }
     }
 }
 
+#[inline(always)]
+fn blend_gaussian_3x3_linear_row_with<F>(
+    row: &mut [u8],
+    row0: &[u16],
+    row1: &[u16],
+    row2: &[u16],
+    blend: F,
+) where
+    F: Fn(u16, u16) -> u8,
+{
+    for x in 0..row.len() {
+        let original = u16::from(row[x]);
+        let blurred = (row0[x] + 2 * row1[x] + row2[x] + 8) >> 4;
+        row[x] = blend(original, blurred);
+    }
+}
+
+#[cfg_attr(not(feature = "rayon"), allow(dead_code))]
+pub(crate) fn blend_gaussian_3x3_table_row(
+    row: &mut [u8],
+    row0: &[u16],
+    row1: &[u16],
+    row2: &[u16],
+    blend_table: &[u8],
+) {
+    let len = row.len().min(row0.len()).min(row1.len()).min(row2.len());
+    let mut x = 0usize;
+    while x + 4 <= len {
+        blend_gaussian_3x3_pixel(row, row0, row1, row2, blend_table, x);
+        blend_gaussian_3x3_pixel(row, row0, row1, row2, blend_table, x + 1);
+        blend_gaussian_3x3_pixel(row, row0, row1, row2, blend_table, x + 2);
+        blend_gaussian_3x3_pixel(row, row0, row1, row2, blend_table, x + 3);
+        x += 4;
+    }
+    while x < len {
+        blend_gaussian_3x3_pixel(row, row0, row1, row2, blend_table, x);
+        x += 1;
+    }
+}
+
+#[cfg_attr(
+    not(any(
+        all(feature = "neon", target_arch = "aarch64"),
+        all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))
+    )),
+    allow(dead_code)
+)]
 #[inline(always)]
 pub(crate) fn blend_gaussian_linear_value(
     original: u16,
     blurred: u16,
     mode: GaussianBlendLinearMode,
 ) -> u8 {
-    let value = match mode {
-        GaussianBlendLinearMode::UnsharpAmount050 => {
-            // original + (original - blurred) * 0.5, rounded then clamped.
-            let n = 3 * i32::from(original) - i32::from(blurred);
-            if n <= 0 { 0 } else { ((n + 1) >> 1).min(255) }
+    match mode {
+        GaussianBlendLinearMode::UnsharpAmount050 | GaussianBlendLinearMode::HighBoost15 => {
+            blend_gaussian_linear_ties_even_1(original, blurred)
         }
         GaussianBlendLinearMode::UnsharpAmount075 => {
-            // original + (original - blurred) * 0.75, rounded then clamped.
-            let n = 7 * i32::from(original) - 3 * i32::from(blurred);
-            if n <= 0 { 0 } else { ((n + 2) >> 2).min(255) }
+            blend_gaussian_linear_ties_even_2(original, blurred)
         }
         GaussianBlendLinearMode::UnsharpAmount100 | GaussianBlendLinearMode::HighBoost20 => {
-            // original + (original - blurred), equivalent to high-boost 2.0.
-            let n = 2 * i32::from(original) - i32::from(blurred);
-            n.clamp(0, 255)
+            blend_gaussian_linear_integer(original, blurred)
         }
-        GaussianBlendLinearMode::HighBoost15 => {
-            // original * 1.5 - blurred * 0.5, rounded then clamped.
-            let n = 3 * i32::from(original) - i32::from(blurred);
-            if n <= 0 { 0 } else { ((n + 1) >> 1).min(255) }
-        }
-    };
-    value as u8
+    }
+}
+
+#[inline(always)]
+fn blend_gaussian_linear_ties_even_1(original: u16, blurred: u16) -> u8 {
+    // original + (original - blurred) * 0.5, nearest-even then clamped.
+    let n = 3 * i32::from(original) - i32::from(blurred);
+    if n <= 0 {
+        0
+    } else {
+        ((n + ((n >> 1) & 1)) >> 1).min(255) as u8
+    }
+}
+
+#[inline(always)]
+fn blend_gaussian_linear_ties_even_2(original: u16, blurred: u16) -> u8 {
+    // original + (original - blurred) * 0.75, nearest-even then clamped.
+    let n = 7 * i32::from(original) - 3 * i32::from(blurred);
+    if n <= 0 {
+        0
+    } else {
+        ((n + 1 + ((n >> 2) & 1)) >> 2).min(255) as u8
+    }
+}
+
+#[inline(always)]
+fn blend_gaussian_linear_integer(original: u16, blurred: u16) -> u8 {
+    // original + (original - blurred), equivalent to high-boost 2.0.
+    let n = 2 * i32::from(original) - i32::from(blurred);
+    n.clamp(0, 255) as u8
 }
 
 #[inline(always)]
@@ -437,5 +643,47 @@ pub(crate) fn horizontal_3tap_packed_row(
         let center = (width - 1) * bpp;
         out[width - 1] = u32::from(packed_luma(&data[prev..prev + bpp], channels))
             + 3 * u32::from(packed_luma(&data[center..center + bpp], channels));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fixed_linear_modes_round_ties_to_even_exhaustively() {
+        let modes = [
+            GaussianBlendLinearMode::UnsharpAmount050,
+            GaussianBlendLinearMode::UnsharpAmount075,
+            GaussianBlendLinearMode::UnsharpAmount100,
+            GaussianBlendLinearMode::HighBoost15,
+            GaussianBlendLinearMode::HighBoost20,
+        ];
+        for mode in modes {
+            for original in 0u16..=255 {
+                for blurred in 0u16..=255 {
+                    let expected = match mode {
+                        GaussianBlendLinearMode::UnsharpAmount050 => {
+                            (1.5 * f64::from(original) - 0.5 * f64::from(blurred)).round_ties_even()
+                        }
+                        GaussianBlendLinearMode::UnsharpAmount075 => (1.75 * f64::from(original)
+                            - 0.75 * f64::from(blurred))
+                        .round_ties_even(),
+                        GaussianBlendLinearMode::UnsharpAmount100
+                        | GaussianBlendLinearMode::HighBoost20 => {
+                            2.0 * f64::from(original) - f64::from(blurred)
+                        }
+                        GaussianBlendLinearMode::HighBoost15 => {
+                            (1.5 * f64::from(original) - 0.5 * f64::from(blurred)).round_ties_even()
+                        }
+                    }
+                    .clamp(0.0, 255.0) as u8;
+                    assert_eq!(
+                        blend_gaussian_linear_value(original, blurred, mode),
+                        expected
+                    );
+                }
+            }
+        }
     }
 }

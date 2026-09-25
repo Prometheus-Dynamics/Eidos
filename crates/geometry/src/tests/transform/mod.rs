@@ -1,12 +1,13 @@
 use super::*;
 use eidos_core::{
-    CvBackendKind, CvEventKind, CvInstrumentedOp, CvMetricsLevel, CvPathKind, FourCc, FrameLease,
-    cv_path_declaration,
+    CvBackendKind, CvEventKind, CvInstrumentedOp, CvMetricsLevel, CvOperationId, CvParallelismKind,
+    CvPathKind, FourCc, FrameLease, cv_path_declaration,
 };
 use eidos_sampling::{BorderMode, border_coord};
 use eidos_test_fixtures::{FixtureFormat, FixturePattern, FixtureSize, FrameFixture};
 mod affine;
 mod fast_paths;
+mod parallel_warp;
 mod perspective;
 mod remap_apply;
 mod remap_plan;
@@ -91,27 +92,21 @@ fn resize_linear_oracle(
 ) -> Vec<u8> {
     let mut out = vec![0; dst_width * dst_height];
     for dy in 0..dst_height {
-        let fy = if dst_height <= 1 {
-            0.0
-        } else {
-            dy as f32 * (src_height - 1) as f32 / (dst_height - 1) as f32
-        };
+        let fy = ((dy as f64 + 0.5) * src_height as f64 / dst_height as f64 - 0.5)
+            .clamp(0.0, (src_height - 1) as f64);
         let y0 = fy.floor() as usize;
         let y1 = (y0 + 1).min(src_height - 1);
-        let wy = fy - y0 as f32;
+        let wy = fy - y0 as f64;
         for dx in 0..dst_width {
-            let fx = if dst_width <= 1 {
-                0.0
-            } else {
-                dx as f32 * (src_width - 1) as f32 / (dst_width - 1) as f32
-            };
+            let fx = ((dx as f64 + 0.5) * src_width as f64 / dst_width as f64 - 0.5)
+                .clamp(0.0, (src_width - 1) as f64);
             let x0 = fx.floor() as usize;
             let x1 = (x0 + 1).min(src_width - 1);
-            let wx = fx - x0 as f32;
-            let p00 = src[y0 * src_width + x0] as f32;
-            let p10 = src[y0 * src_width + x1] as f32;
-            let p01 = src[y1 * src_width + x0] as f32;
-            let p11 = src[y1 * src_width + x1] as f32;
+            let wx = fx - x0 as f64;
+            let p00 = src[y0 * src_width + x0] as f64;
+            let p10 = src[y0 * src_width + x1] as f64;
+            let p01 = src[y1 * src_width + x0] as f64;
+            let p11 = src[y1 * src_width + x1] as f64;
             let top = p00 * (1.0 - wx) + p10 * wx;
             let bottom = p01 * (1.0 - wx) + p11 * wx;
             out[dy * dst_width + dx] = (top * (1.0 - wy) + bottom * wy).round() as u8;
@@ -368,6 +363,33 @@ fn packed3_linear_clamp_oracle(
                 out[(y * dst_width + x) * 3 + channel] =
                     (top * (1.0 - wy) + bottom * wy).round().clamp(0.0, 255.0) as u8;
             }
+        }
+    }
+    out
+}
+
+fn packed3_linear_map_clamp_oracle(
+    src: &[u8],
+    src_width: usize,
+    src_height: usize,
+    map: &[PointF],
+) -> Vec<u8> {
+    let mut out = vec![0; map.len() * 3];
+    for (index, point) in map.iter().enumerate() {
+        let x0 = point.x.floor() as i32;
+        let y0 = point.y.floor() as i32;
+        let wx = point.x - x0 as f32;
+        let wy = point.y - y0 as f32;
+        for channel in 0..3 {
+            let p00 = packed3_clamp_sample(src, src_width, src_height, x0, y0, channel) as f32;
+            let p10 = packed3_clamp_sample(src, src_width, src_height, x0 + 1, y0, channel) as f32;
+            let p01 = packed3_clamp_sample(src, src_width, src_height, x0, y0 + 1, channel) as f32;
+            let p11 =
+                packed3_clamp_sample(src, src_width, src_height, x0 + 1, y0 + 1, channel) as f32;
+            let top = p00 * (1.0 - wx) + p10 * wx;
+            let bottom = p01 * (1.0 - wx) + p11 * wx;
+            out[index * 3 + channel] =
+                (top * (1.0 - wy) + bottom * wy).round().clamp(0.0, 255.0) as u8;
         }
     }
     out

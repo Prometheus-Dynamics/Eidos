@@ -1,9 +1,15 @@
 mod types;
 pub use types::*;
+mod route_contract;
+pub use route_contract::*;
+mod route_sidecar;
+pub use route_sidecar::*;
 mod matrix_core;
 pub use matrix_core::*;
 mod reporting;
 pub use reporting::*;
+mod myra_matrix;
+pub use myra_matrix::*;
 mod catalog;
 pub(crate) use catalog::*;
 mod runners;

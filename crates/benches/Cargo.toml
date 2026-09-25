@@ -116,6 +116,14 @@ name = "support_matrix"
 path = "src/bin/support_matrix.rs"
 
 [[bin]]
+name = "myra_ops_bench"
+path = "src/bin/myra_ops_bench.rs"
+
+[[bin]]
+name = "myra_ops_matrix"
+path = "src/bin/myra_ops_matrix.rs"
+
+[[bin]]
 name = "video_aruco_component_prefilter"
 path = "src/bin/video_aruco_component_prefilter.rs"
 required-features = ["experimental-video-prefilter"]
@@ -184,9 +192,11 @@ rayon = [
     "eidos-detectors/rayon",
     "eidos-draw/rayon",
     "eidos-filter/rayon",
+    "eidos-frame/rayon",
     "eidos-geometry/rayon",
     "eidos-mask/rayon",
     "eidos-motion/rayon",
+    "eidos-sampling/rayon",
     "dep:rayon",
 ]
 simd = [
@@ -199,6 +209,7 @@ simd = [
     "eidos-geometry/simd",
     "eidos-mask/simd",
     "eidos-motion/simd",
+    "eidos-sampling/simd",
 ]
 neon = [
     "eidos-color/neon",
@@ -210,6 +221,7 @@ neon = [
     "eidos-geometry/neon",
     "eidos-mask/neon",
     "eidos-motion/neon",
+    "eidos-sampling/neon",
 ]
 x86 = [
     "eidos-color/x86",
@@ -221,6 +233,7 @@ x86 = [
     "eidos-geometry/x86",
     "eidos-mask/x86",
     "eidos-motion/x86",
+    "eidos-sampling/x86",
     "eidos-scratch/x86",
 ]
 ccl-substage-timing = ["eidos-mask/ccl-substage-timing"]
@@ -235,6 +248,12 @@ unused_attributes = "deny"
 unused_lifetimes = "deny"
 
 [lints.clippy]
+# Row kernels pass explicit plane/stride operands and use indexed loops
+# whose linked code is audited; keep those shapes.
+too_many_arguments = "allow"
+needless_range_loop = "allow"
+# Zero-guarded divisions read more clearly than `checked_div` chains.
+manual_checked_ops = "allow"
 dbg_macro = "deny"
 print_stderr = "allow"
 print_stdout = "allow"

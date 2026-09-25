@@ -1,4 +1,47 @@
 pub(crate) use super::*;
+
+pub(crate) fn ensure_derived_luma_ring_row(
+    src: LumaRows<'_>,
+    width: usize,
+    y: usize,
+    ring: &mut [u8],
+    tags: &mut [usize],
+) -> EidosResult<()> {
+    if tags.is_empty() || ring.len() < width.saturating_mul(tags.len()) {
+        return Err(EidosError::InvalidFrameDescriptor {
+            reason: "derived-luma row ring is shorter than its configured dimensions",
+        });
+    }
+    let slot = y % tags.len();
+    if tags[slot] == y {
+        return Ok(());
+    }
+    let row = src.row(y)?;
+    let out = &mut ring[slot * width..(slot + 1) * width];
+    match row.kind() {
+        LumaSourceKind::Yuyv => eidos_frame::luma_strided_row(2, width, row.data(), out),
+        LumaSourceKind::PackedColor(channels) => {
+            eidos_frame::packed_luma_row(channels, width, row.data(), out)
+        }
+        LumaSourceKind::Native | LumaSourceKind::Nv12 => {
+            return Err(EidosError::InvalidFrameDescriptor {
+                reason: "derived-luma row ring received a native luma source",
+            });
+        }
+    }
+    tags[slot] = y;
+    Ok(())
+}
+
+pub(crate) fn derived_luma_ring_row(
+    ring: &[u8],
+    width: usize,
+    y: usize,
+    ring_rows: usize,
+) -> &[u8] {
+    let slot = y % ring_rows;
+    &ring[slot * width..(slot + 1) * width]
+}
 pub(crate) fn prepare_gaussian_integer_kernel(radius: usize, weights: &mut Vec<u32>) {
     if radius == 0 {
         weights.clear();

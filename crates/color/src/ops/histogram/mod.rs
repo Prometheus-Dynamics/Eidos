@@ -1,6 +1,54 @@
 use super::*;
 use crate::ops::baseline::{histogram_roi, validate_roi};
 use crate::types::{ColorHistogramView, JointHistogramView};
+use eidos_frame::{
+    packed_channel_offsets,
+    row_execution::{RowExecutionPolicy, RowExecutionReport},
+};
+
+const COLOR_HISTOGRAM_PATHS: [CvPathDeclaration; 6] =
+    packed_native_paths(CvOperationId::ColorHistogram);
+const JOINT_HISTOGRAM_PATHS: [CvPathDeclaration; 6] = joint_histogram_paths();
+
+/// A parallel fold initializes and later merges one full bin array per task.
+/// Requiring this many samples per bin keeps those O(bin_count) costs from
+/// dominating sparse joint histograms. The shared executor's row/byte gates
+/// remain the final authority after this operation-specific gate passes.
+const JOINT_HISTOGRAM_MIN_SAMPLES_PER_BIN_FOR_PARALLEL: usize = 32;
+
+/// The immutable row executor currently caps fold leaves at four per worker.
+/// This bound lets metrics conservatively cover all simultaneously live bin
+/// arrays, rather than reporting only one accumulator per worker.
+const ROW_FOLD_TASKS_PER_WORKER_UPPER_BOUND: usize = 4;
+
+const fn joint_histogram_paths() -> [CvPathDeclaration; 6] {
+    let mut paths = [CvPathDeclaration::new(
+        CvOperationId::ColorJointHistogram,
+        CvPathKind::Native,
+        FourCc::RG24,
+        FourCc::RG24,
+        3,
+        0,
+    )
+    .with_scratch(true); 6];
+    let mut index = 0;
+    while index < PACKED_COLOR_FORMATS.len() {
+        let (format, bytes_per_pixel) = PACKED_COLOR_FORMATS[index];
+        paths[index] = CvPathDeclaration::new(
+            CvOperationId::ColorJointHistogram,
+            CvPathKind::Native,
+            format,
+            format,
+            bytes_per_pixel,
+            0,
+        )
+        .with_scratch(true);
+        index += 1;
+    }
+    paths
+}
+
+type ColorHistogramBins = [[u32; 256]; 4];
 
 impl ColorHistogram {
     pub fn new() -> Self {
@@ -12,10 +60,20 @@ impl ColorHistogram {
     }
 
     pub fn calculate(&mut self, args: ColorHistogramArgs<'_>) -> EidosResult<ColorHistogramResult> {
-        let channel_count = {
-            let view = calculate_color_histogram_into(args, &mut self.channels)?;
-            view.channel_count
-        };
+        let descriptor = args.src.descriptor();
+        let timer = self.metrics.begin(
+            descriptor.fourcc,
+            descriptor.fourcc,
+            CvDimensions {
+                width: descriptor.width,
+                height: descriptor.height,
+            },
+            None,
+        );
+        let result = calculate_color_histogram(args, &mut self.channels);
+        record_color_histogram_metrics(&mut self.metrics, &result, descriptor, None);
+        self.metrics.finish(timer);
+        let (channel_count, _) = result?;
         Ok(ColorHistogramResult {
             channel_count,
             channels: self.channels,
@@ -27,36 +85,90 @@ impl ColorHistogram {
         args: ColorHistogramArgs<'_>,
         channels_out: &'a mut [[u32; 256]; 4],
     ) -> EidosResult<ColorHistogramView<'a>> {
-        calculate_color_histogram_into(args, channels_out)
+        let descriptor = args.src.descriptor();
+        let timer = self.metrics.begin(
+            descriptor.fourcc,
+            descriptor.fourcc,
+            CvDimensions {
+                width: descriptor.width,
+                height: descriptor.height,
+            },
+            None,
+        );
+        let result = calculate_color_histogram(args, channels_out);
+        record_color_histogram_metrics(&mut self.metrics, &result, descriptor, None);
+        self.metrics.finish(timer);
+        let (channel_count, _) = result?;
+        Ok(ColorHistogramView {
+            channel_count,
+            channels: channels_out,
+        })
     }
 
     pub fn calculate_roi(
         &mut self,
         args: ColorHistogramRoiArgs<'_>,
     ) -> EidosResult<ColorHistogramResult> {
-        let src = validate_readable(args.src)?;
-        let channels = match src.format_class() {
-            FrameFormatClass::PackedColor(channels) => channels,
-            _ => {
-                return Err(EidosError::UnsupportedFormat {
-                    fourcc: args.src.descriptor().fourcc,
-                });
-            }
+        let descriptor = args.src.descriptor();
+        let roi_dimensions = CvDimensions {
+            width: args.roi.width,
+            height: args.roi.height,
         };
-        validate_roi(args.src, args.roi)?;
-        let mut result = ColorHistogramResult {
-            channel_count: channels.bytes_per_pixel(),
-            channels: [[0; 256]; 4],
-        };
-        histogram_roi(args.src, channels, args.roi, &mut result.channels)?;
-        Ok(result)
+        let timer = self.metrics.begin(
+            descriptor.fourcc,
+            descriptor.fourcc,
+            CvDimensions {
+                width: descriptor.width,
+                height: descriptor.height,
+            },
+            Some(roi_dimensions),
+        );
+        let result = (|| {
+            let src = validate_readable(args.src)?;
+            let channels = match src.format_class() {
+                FrameFormatClass::PackedColor(channels) => channels,
+                _ => {
+                    return Err(EidosError::UnsupportedFormat {
+                        fourcc: args.src.descriptor().fourcc,
+                    });
+                }
+            };
+            validate_roi(args.src, args.roi)?;
+            let mut result = ColorHistogramResult {
+                channel_count: channels.bytes_per_pixel(),
+                channels: [[0; 256]; 4],
+            };
+            histogram_roi(args.src, channels, args.roi, &mut result.channels)?;
+            Ok(result)
+        })();
+        if let Ok(histogram) = &result {
+            self.metrics.select_path(CvPathKind::Native);
+            self.metrics
+                .select_backend(CvBackendKind::ScalarSpecialized);
+            self.metrics
+                .select_parallelism(eidos_core::CvParallelismKind::Serial, 1);
+            record_histogram_work(
+                &mut self.metrics,
+                u64::from(args.roi.width) * u64::from(args.roi.height),
+                histogram.channel_count,
+                1,
+            );
+        }
+        self.metrics.finish(timer);
+        result
     }
 }
 
-fn calculate_color_histogram_into<'a>(
+impl_color_instrumented_op!(
+    ColorHistogram,
+    CvOperationId::ColorHistogram,
+    &COLOR_HISTOGRAM_PATHS
+);
+
+fn calculate_color_histogram(
     args: ColorHistogramArgs<'_>,
-    channels_out: &'a mut [[u32; 256]; 4],
-) -> EidosResult<ColorHistogramView<'a>> {
+    channels_out: &mut ColorHistogramBins,
+) -> EidosResult<(usize, RowExecutionReport)> {
     let src = validate_readable(args.src)?;
     let channels = match src.format_class() {
         FrameFormatClass::PackedColor(channels) => channels,
@@ -67,31 +179,119 @@ fn calculate_color_histogram_into<'a>(
         }
     };
     let width = args.src.plane_shape(0)?.width;
-    let src_rows = args.src.visible_rows(0)?;
-    channels_out.fill([0; 256]);
-    histogram_rows(channels, width, src_rows, channels_out)?;
-    Ok(ColorHistogramView {
-        channel_count: channels.bytes_per_pixel(),
-        channels: channels_out,
-    })
+    let bytes_per_pixel = channels.bytes_per_pixel();
+    let offsets = packed_channel_offsets(channels);
+    let (histogram, execution) = eidos_frame::row_execution::fold_visible_rows(
+        src.frame(),
+        0,
+        || [[0u32; 256]; 4],
+        |histogram, _, row| {
+            if let Some(alpha) = offsets.a {
+                for pixel in row.chunks_exact(bytes_per_pixel).take(width) {
+                    increment_histogram_bin(&mut histogram[0], pixel[offsets.r]);
+                    increment_histogram_bin(&mut histogram[1], pixel[offsets.g]);
+                    increment_histogram_bin(&mut histogram[2], pixel[offsets.b]);
+                    increment_histogram_bin(&mut histogram[3], pixel[alpha]);
+                }
+            } else {
+                for pixel in row.chunks_exact(bytes_per_pixel).take(width) {
+                    increment_histogram_bin(&mut histogram[0], pixel[offsets.r]);
+                    increment_histogram_bin(&mut histogram[1], pixel[offsets.g]);
+                    increment_histogram_bin(&mut histogram[2], pixel[offsets.b]);
+                }
+            }
+            Ok(())
+        },
+        |left, right| {
+            for channel in 0..offsets.channel_count {
+                for (left_bin, right_bin) in left[channel].iter_mut().zip(right[channel]) {
+                    *left_bin = left_bin.saturating_add(right_bin);
+                }
+            }
+            Ok(())
+        },
+    )?;
+    *channels_out = histogram;
+    Ok((offsets.channel_count, execution))
+}
+
+#[inline(always)]
+fn increment_histogram_bin(histogram: &mut [u32; 256], value: u8) {
+    histogram[value as usize] = histogram[value as usize].saturating_add(1);
+}
+
+fn record_color_histogram_metrics(
+    metrics: &mut eidos_core::CvMetricsState,
+    result: &EidosResult<(usize, RowExecutionReport)>,
+    descriptor: eidos_core::FrameLeaseDescriptor,
+    pixel_override: Option<u64>,
+) {
+    let Ok((channel_count, execution)) = result else {
+        return;
+    };
+    metrics.select_path(CvPathKind::Native);
+    metrics.select_backend(CvBackendKind::ScalarSpecialized);
+    record_row_parallelism(metrics, *execution);
+    let pixels = pixel_override.unwrap_or_else(|| {
+        u64::from(descriptor.width).saturating_mul(u64::from(descriptor.height))
+    });
+    record_histogram_work(metrics, pixels, *channel_count, execution.worker_threads());
+}
+
+fn record_histogram_work(
+    metrics: &mut eidos_core::CvMetricsState,
+    pixels: u64,
+    channel_count: usize,
+    worker_threads: usize,
+) {
+    let bins = channel_count.saturating_mul(256);
+    metrics.record_pixels(pixels, 0);
+    metrics.record_io_bytes(
+        pixels.saturating_mul(channel_count as u64),
+        bins.saturating_mul(std::mem::size_of::<u32>()) as u64,
+    );
+    metrics.record_output_items(bins as u64);
+    metrics.record_scratch_high_water(
+        std::mem::size_of::<ColorHistogramBins>().saturating_mul(worker_threads.max(1)),
+    );
 }
 
 impl JointHistogram {
     pub const BIN_COUNT: usize = 256 * 256;
 
     pub fn new() -> Self {
-        Self
+        Self::default()
     }
 
     pub fn calculate(&mut self, args: JointHistogramArgs<'_>) -> EidosResult<JointHistogramResult> {
+        let descriptor = args.src.descriptor();
+        let timer = self.metrics.begin(
+            descriptor.fourcc,
+            descriptor.fourcc,
+            CvDimensions {
+                width: descriptor.width,
+                height: descriptor.height,
+            },
+            None,
+        );
         let mut bins = vec![0u32; Self::BIN_COUNT];
-        let (first_channel, second_channel) = {
-            let view = self.calculate_into(args, &mut bins)?;
-            (view.first_channel, view.second_channel)
-        };
+        let result = calculate_joint_histogram(args, 256, &mut bins);
+        if let Ok((execution, bytes_per_pixel)) = &result {
+            self.metrics
+                .record_allocated_output(joint_histogram_bytes(Self::BIN_COUNT));
+            record_joint_histogram_metrics(
+                &mut self.metrics,
+                descriptor,
+                Self::BIN_COUNT,
+                *execution,
+                *bytes_per_pixel,
+            );
+        }
+        self.metrics.finish(timer);
+        result?;
         Ok(JointHistogramResult {
-            first_channel,
-            second_channel,
+            first_channel: 0,
+            second_channel: 1,
             bins,
         })
     }
@@ -101,27 +301,44 @@ impl JointHistogram {
         args: JointHistogramArgs<'_>,
         bins_per_channel: usize,
     ) -> EidosResult<JointHistogramResult> {
-        if !(1..=256).contains(&bins_per_channel) {
-            return Err(EidosError::OperationFailed {
-                context: "eidos-color::JointHistogram::calculate_quantized".to_owned(),
-                reason: "joint histogram bin count must be in 1..=256".to_owned(),
-            });
-        }
-        let expected_len =
-            bins_per_channel
-                .checked_mul(bins_per_channel)
-                .ok_or(EidosError::OperationFailed {
-                    context: "eidos-color::JointHistogram::calculate_quantized".to_owned(),
-                    reason: "joint histogram bin count overflowed".to_owned(),
-                })?;
-        let mut bins = vec![0u32; expected_len];
-        let (first_channel, second_channel) = {
-            let view = self.calculate_quantized_into(args, bins_per_channel, &mut bins)?;
-            (view.first_channel, view.second_channel)
+        let descriptor = args.src.descriptor();
+        let timer = self.metrics.begin(
+            descriptor.fourcc,
+            descriptor.fourcc,
+            CvDimensions {
+                width: descriptor.width,
+                height: descriptor.height,
+            },
+            None,
+        );
+        let expected_len = match checked_joint_histogram_bin_count(
+            bins_per_channel,
+            "eidos-color::JointHistogram::calculate_quantized",
+        ) {
+            Ok(expected_len) => expected_len,
+            Err(error) => {
+                self.metrics.finish(timer);
+                return Err(error);
+            }
         };
+        let mut bins = vec![0u32; expected_len];
+        let result = calculate_joint_histogram(args, bins_per_channel, &mut bins);
+        if let Ok((execution, bytes_per_pixel)) = &result {
+            self.metrics
+                .record_allocated_output(joint_histogram_bytes(expected_len));
+            record_joint_histogram_metrics(
+                &mut self.metrics,
+                descriptor,
+                expected_len,
+                *execution,
+                *bytes_per_pixel,
+            );
+        }
+        self.metrics.finish(timer);
+        result?;
         Ok(JointHistogramResult {
-            first_channel,
-            second_channel,
+            first_channel: 0,
+            second_channel: 1,
             bins,
         })
     }
@@ -131,25 +348,36 @@ impl JointHistogram {
         args: JointHistogramArgs<'_>,
         bins: &'a mut [u32],
     ) -> EidosResult<JointHistogramView<'a>> {
+        let descriptor = args.src.descriptor();
+        let timer = self.metrics.begin(
+            descriptor.fourcc,
+            descriptor.fourcc,
+            CvDimensions {
+                width: descriptor.width,
+                height: descriptor.height,
+            },
+            None,
+        );
         if bins.len() != Self::BIN_COUNT {
+            self.metrics.finish(timer);
             return Err(EidosError::OperationFailed {
                 context: "eidos-color::JointHistogram::calculate_into".to_owned(),
                 reason: "joint histogram requires 256x256 bins".to_owned(),
             });
         }
-        let src = validate_readable(args.src)?;
-        let channels = match src.format_class() {
-            FrameFormatClass::PackedColor(channels) => channels,
-            _ => {
-                return Err(EidosError::UnsupportedFormat {
-                    fourcc: args.src.descriptor().fourcc,
-                });
-            }
-        };
-        bins.fill(0);
-        let width = args.src.plane_shape(0)?.width;
-        let src_rows = args.src.visible_rows(0)?;
-        joint_histogram_rows(channels, width, src_rows, bins)?;
+        let result = calculate_joint_histogram(args, 256, bins);
+        if let Ok((execution, bytes_per_pixel)) = &result {
+            self.metrics.record_borrowed_output();
+            record_joint_histogram_metrics(
+                &mut self.metrics,
+                descriptor,
+                Self::BIN_COUNT,
+                *execution,
+                *bytes_per_pixel,
+            );
+        }
+        self.metrics.finish(timer);
+        result?;
         Ok(JointHistogramView {
             first_channel: 0,
             second_channel: 1,
@@ -163,45 +391,176 @@ impl JointHistogram {
         bins_per_channel: usize,
         bins: &'a mut [u32],
     ) -> EidosResult<JointHistogramView<'a>> {
-        if !(1..=256).contains(&bins_per_channel) {
-            return Err(EidosError::OperationFailed {
-                context: "eidos-color::JointHistogram::calculate_quantized_into".to_owned(),
-                reason: "joint histogram bin count must be in 1..=256".to_owned(),
-            });
-        }
-        let expected_len =
-            bins_per_channel
-                .checked_mul(bins_per_channel)
-                .ok_or(EidosError::OperationFailed {
-                    context: "eidos-color::JointHistogram::calculate_quantized_into".to_owned(),
-                    reason: "joint histogram bin count overflowed".to_owned(),
-                })?;
+        let descriptor = args.src.descriptor();
+        let timer = self.metrics.begin(
+            descriptor.fourcc,
+            descriptor.fourcc,
+            CvDimensions {
+                width: descriptor.width,
+                height: descriptor.height,
+            },
+            None,
+        );
+        let expected_len = match checked_joint_histogram_bin_count(
+            bins_per_channel,
+            "eidos-color::JointHistogram::calculate_quantized_into",
+        ) {
+            Ok(expected_len) => expected_len,
+            Err(error) => {
+                self.metrics.finish(timer);
+                return Err(error);
+            }
+        };
         if bins.len() != expected_len {
+            self.metrics.finish(timer);
             return Err(EidosError::OperationFailed {
                 context: "eidos-color::JointHistogram::calculate_quantized_into".to_owned(),
                 reason: "joint histogram bin storage does not match requested bin count".to_owned(),
             });
         }
-        if bins_per_channel == 256 {
-            return self.calculate_into(args, bins);
+        let result = calculate_joint_histogram(args, bins_per_channel, bins);
+        if let Ok((execution, bytes_per_pixel)) = &result {
+            self.metrics.record_borrowed_output();
+            record_joint_histogram_metrics(
+                &mut self.metrics,
+                descriptor,
+                expected_len,
+                *execution,
+                *bytes_per_pixel,
+            );
         }
-        let src = validate_readable(args.src)?;
-        let channels = match src.format_class() {
-            FrameFormatClass::PackedColor(channels) => channels,
-            _ => {
-                return Err(EidosError::UnsupportedFormat {
-                    fourcc: args.src.descriptor().fourcc,
-                });
-            }
-        };
-        bins.fill(0);
-        let width = args.src.plane_shape(0)?.width;
-        let src_rows = args.src.visible_rows(0)?;
-        joint_histogram_quantized_rows(channels, width, src_rows, bins_per_channel, bins)?;
+        self.metrics.finish(timer);
+        result?;
         Ok(JointHistogramView {
             first_channel: 0,
             second_channel: 1,
             bins,
         })
     }
+}
+
+impl_color_instrumented_op!(
+    JointHistogram,
+    CvOperationId::ColorJointHistogram,
+    &JOINT_HISTOGRAM_PATHS
+);
+
+fn checked_joint_histogram_bin_count(
+    bins_per_channel: usize,
+    context: &'static str,
+) -> EidosResult<usize> {
+    if !(1..=256).contains(&bins_per_channel) {
+        return Err(EidosError::OperationFailed {
+            context: context.to_owned(),
+            reason: "joint histogram bin count must be in 1..=256".to_owned(),
+        });
+    }
+    bins_per_channel
+        .checked_mul(bins_per_channel)
+        .ok_or_else(|| EidosError::OperationFailed {
+            context: context.to_owned(),
+            reason: "joint histogram bin count overflowed".to_owned(),
+        })
+}
+
+fn calculate_joint_histogram(
+    args: JointHistogramArgs<'_>,
+    bins_per_channel: usize,
+    bins_out: &mut [u32],
+) -> EidosResult<(RowExecutionReport, usize)> {
+    let src = validate_readable(args.src)?;
+    let channels = match src.format_class() {
+        FrameFormatClass::PackedColor(channels) => channels,
+        _ => {
+            return Err(EidosError::UnsupportedFormat {
+                fourcc: args.src.descriptor().fourcc,
+            });
+        }
+    };
+    let shape = args.src.plane_shape(0)?;
+    let bytes_per_pixel = channels.bytes_per_pixel();
+    let offsets = packed_channel_offsets(channels);
+    let bin_count = bins_per_channel.saturating_mul(bins_per_channel);
+    let pixels = shape.width.saturating_mul(shape.height);
+    let policy = joint_histogram_execution_policy(pixels, bin_count);
+    let (histogram, execution) = eidos_frame::row_execution::fold_visible_rows_with_policy(
+        src.frame(),
+        0,
+        policy,
+        || vec![0u32; bin_count],
+        |histogram, _, row| {
+            if bins_per_channel == 256 {
+                for pixel in row.chunks_exact(bytes_per_pixel).take(shape.width) {
+                    let index = usize::from(pixel[offsets.r]) * 256 + usize::from(pixel[offsets.g]);
+                    histogram[index] = histogram[index].saturating_add(1);
+                }
+            } else {
+                for pixel in row.chunks_exact(bytes_per_pixel).take(shape.width) {
+                    let first = usize::from(pixel[offsets.r]) * bins_per_channel / 256;
+                    let second = usize::from(pixel[offsets.g]) * bins_per_channel / 256;
+                    let index = first * bins_per_channel + second;
+                    histogram[index] = histogram[index].saturating_add(1);
+                }
+            }
+            Ok(())
+        },
+        |left, right| {
+            for (left_bin, right_bin) in left.iter_mut().zip(right) {
+                *left_bin = left_bin.saturating_add(right_bin);
+            }
+            Ok(())
+        },
+    )?;
+    bins_out.copy_from_slice(&histogram);
+    Ok((execution, bytes_per_pixel))
+}
+
+fn joint_histogram_execution_policy(pixels: usize, bin_count: usize) -> RowExecutionPolicy {
+    let parallel_break_even =
+        bin_count.saturating_mul(JOINT_HISTOGRAM_MIN_SAMPLES_PER_BIN_FOR_PARALLEL);
+    if pixels >= parallel_break_even {
+        RowExecutionPolicy::Auto
+    } else {
+        RowExecutionPolicy::Serial
+    }
+}
+
+fn record_joint_histogram_metrics(
+    metrics: &mut eidos_core::CvMetricsState,
+    descriptor: eidos_core::FrameLeaseDescriptor,
+    bin_count: usize,
+    execution: RowExecutionReport,
+    bytes_per_pixel: usize,
+) {
+    metrics.select_path(CvPathKind::Native);
+    metrics.select_backend(CvBackendKind::ScalarSpecialized);
+    record_row_parallelism(metrics, execution);
+    let pixels = u64::from(descriptor.width).saturating_mul(u64::from(descriptor.height));
+    metrics.record_pixels(pixels, 0);
+    metrics.record_io_bytes(
+        pixels.saturating_mul(bytes_per_pixel as u64),
+        joint_histogram_bytes(bin_count) as u64,
+    );
+    metrics.record_output_items(bin_count as u64);
+    metrics.record_scratch_high_water(joint_histogram_scratch_bytes(bin_count, execution));
+}
+
+fn joint_histogram_bytes(bin_count: usize) -> usize {
+    bin_count.saturating_mul(std::mem::size_of::<u32>())
+}
+
+fn joint_histogram_scratch_bytes(bin_count: usize, execution: RowExecutionReport) -> usize {
+    let live_accumulators = if execution.used_rayon() {
+        execution
+            .rows()
+            .min(
+                execution
+                    .worker_threads()
+                    .saturating_mul(ROW_FOLD_TASKS_PER_WORKER_UPPER_BOUND),
+            )
+            .max(1)
+    } else {
+        1
+    };
+    joint_histogram_bytes(bin_count).saturating_mul(live_accumulators)
 }

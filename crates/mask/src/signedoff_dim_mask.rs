@@ -350,7 +350,7 @@ impl SignedOffDimMaskBuilder {
         resize_zero(dst, pixels);
         let sau20_count = count_nonzero(&sau20_box[..pixels]);
         let sau20_frac = sau20_count as f64 / pixels.max(1) as f64;
-        if !(sau20_frac < 0.05 || sau20_frac > 0.50) {
+        if !!(0.05..=0.50).contains(&sau20_frac) {
             return Ok(());
         }
         let low_rescue = if (sau20_count as f64) < pixels as f64 * 0.04 {
@@ -3808,6 +3808,7 @@ fn choose_plain_projection_cut(
     (ratio <= trough_ratio).then_some((axis, trough))
 }
 
+#[allow(clippy::ptr_arg)]
 fn smooth_projection_in_place(values: &mut Vec<f64>) {
     let src = values.clone();
     for i in 0..values.len() {
@@ -3845,7 +3846,11 @@ fn py_round_usize(value: f64) -> usize {
     let frac = value - floor;
     let rounded = if (frac - 0.5).abs() < f64::EPSILON {
         let floor_i = floor as u64;
-        if floor_i % 2 == 0 { floor } else { floor + 1.0 }
+        if floor_i.is_multiple_of(2) {
+            floor
+        } else {
+            floor + 1.0
+        }
     } else if frac < 0.5 {
         floor
     } else {

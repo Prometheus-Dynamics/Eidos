@@ -56,50 +56,11 @@ pub(crate) fn ensure_luma_ring_row(
     }
     let row = src.row(y)?;
     let out = &mut luma_ring[slot * width..(slot + 1) * width];
-    match row.kind() {
-        LumaSourceKind::Native | LumaSourceKind::Nv12 => {
-            let src = row
-                .data()
-                .get(..width)
-                .ok_or(EidosError::InvalidFrameDescriptor {
-                    reason: "native luma row is shorter than visible width",
-                })?;
-            out.copy_from_slice(src);
-        }
-        LumaSourceKind::Yuyv => {
-            let row_bytes = width.saturating_mul(2);
-            let src = row
-                .data()
-                .get(..row_bytes)
-                .ok_or(EidosError::InvalidFrameDescriptor {
-                    reason: "YUYV luma row is shorter than visible width",
-                })?;
-            for (dst, pixel) in out.iter_mut().zip(src.chunks_exact(2)) {
-                *dst = pixel[0];
-            }
-        }
-        LumaSourceKind::PackedColor(channels) => {
-            let bpp = channels.bytes_per_pixel();
-            let row_bytes = width.saturating_mul(bpp);
-            let src = row
-                .data()
-                .get(..row_bytes)
-                .ok_or(EidosError::InvalidFrameDescriptor {
-                    reason: "packed color row is shorter than visible width",
-                })?;
-            match channels {
-                PackedChannels::Rgb | PackedChannels::Rgba => {
-                    for (dst, pixel) in out.iter_mut().zip(src.chunks_exact(bpp)) {
-                        *dst = rgb_luma(pixel[0], pixel[1], pixel[2]);
-                    }
-                }
-                PackedChannels::Bgr | PackedChannels::Bgra => {
-                    for (dst, pixel) in out.iter_mut().zip(src.chunks_exact(bpp)) {
-                        *dst = rgb_luma(pixel[2], pixel[1], pixel[0]);
-                    }
-                }
-            }
-        }
+    let copied = row.copy_luma_to(out)?;
+    if copied != width {
+        return Err(EidosError::InvalidFrameDescriptor {
+            reason: "luma ring row is shorter than visible width",
+        });
     }
     luma_tags[slot] = y;
     Ok(slot)

@@ -38,6 +38,72 @@ fn warp_affine_linear_translation_clamps_with_direct_luma_path() {
 }
 
 #[test]
+fn integral_linear_translation_reuses_exact_bulk_copy_path_for_all_pixel_widths() {
+    for (format, bpp) in [
+        (FixtureFormat::R8, 1usize),
+        (FixtureFormat::Rgb3, 3),
+        (FixtureFormat::Rgba, 4),
+    ] {
+        let src = FrameFixture::new(FixtureSize {
+            width: 17,
+            height: 9,
+        })
+        .format(format)
+        .stride_padding(5)
+        .pattern(FixturePattern::DeterministicNoise {
+            seed: 0x01A7_E6A1,
+            low: 0,
+            high: 255,
+        })
+        .build()
+        .expect("integer translation source");
+        let mut nearest = FrameFixture::new(FixtureSize {
+            width: 17,
+            height: 9,
+        })
+        .format(format)
+        .stride_padding(7)
+        .build()
+        .expect("nearest destination");
+        let mut linear = FrameFixture::new(FixtureSize {
+            width: 17,
+            height: 9,
+        })
+        .format(format)
+        .stride_padding(7)
+        .build()
+        .expect("linear destination");
+        let transform = AffineTransform::translation(3.0, -2.0);
+
+        FrameWarper::new()
+            .warp_affine(WarpAffineArgs {
+                src: &src,
+                dst: &mut nearest,
+                dst_to_src: transform,
+                interpolation: Interpolation::Nearest,
+                border: BorderMode::Clamp,
+            })
+            .expect("nearest integer translation");
+        FrameWarper::new()
+            .warp_affine(WarpAffineArgs {
+                src: &src,
+                dst: &mut linear,
+                dst_to_src: transform,
+                interpolation: Interpolation::Linear,
+                border: BorderMode::Clamp,
+            })
+            .expect("linear integer translation");
+
+        assert_eq!(
+            visible_plane_bytes(&linear, 17 * bpp, 9),
+            visible_plane_bytes(&nearest, 17 * bpp, 9),
+            "format {format:?}"
+        );
+        assert_padding_bytes(&linear, 17 * bpp, 9, 7);
+    }
+}
+
+#[test]
 fn warp_affine_linear_translation_luma_fast_path_matches_clamp_oracle_for_odd_width() {
     let source = [
         10, 20, 30, 40, 50, 60, 70, 80, 90, 100, 110, 120, 130, 140, 150,
@@ -325,4 +391,186 @@ fn affine_and_perspective_warp_cover_packed_color_and_reject_multiplane_writes()
             })
             .is_err()
     );
+}
+
+#[test]
+fn clamp_affine_and_perspective_match_raw_maps_for_all_direct_linear_and_nearest_routes() {
+    let size = FixtureSize {
+        width: 5,
+        height: 4,
+    };
+    let window = RectI {
+        x: 1,
+        y: 1,
+        width: 3,
+        height: 2,
+    };
+    let affine = AffineTransform::new([[1.0, 0.25, 0.125], [0.125, 1.0, 0.0625]]);
+    let perspective = PerspectiveTransform::new([
+        [1.0, 0.25, 0.125],
+        [0.125, 1.0, 0.0625],
+        [0.0625, 0.03125, 1.0],
+    ]);
+    let affine_map = (0..size.height as usize)
+        .flat_map(|y| {
+            (0..size.width as usize).map(move |x| {
+                affine.apply(PointF {
+                    x: x as f32,
+                    y: y as f32,
+                })
+            })
+        })
+        .collect::<Vec<_>>();
+    let perspective_map = (0..size.height as usize)
+        .flat_map(|y| {
+            (0..size.width as usize).map(move |x| {
+                perspective
+                    .apply(PointF {
+                        x: x as f32,
+                        y: y as f32,
+                    })
+                    .expect("sampleable perspective point")
+            })
+        })
+        .collect::<Vec<_>>();
+    let window_map = |map: &[PointF]| {
+        (window.y as usize..window.bottom() as usize)
+            .flat_map(|y| {
+                (window.x as usize..window.right() as usize)
+                    .map(move |x| map[y * size.width as usize + x])
+            })
+            .collect::<Vec<_>>()
+    };
+
+    for (format, bpp) in [
+        (FixtureFormat::R8, 1usize),
+        (FixtureFormat::Grey, 1usize),
+        (FixtureFormat::Rgb3, 3usize),
+        (FixtureFormat::Rgb3FourCc, 3usize),
+        (FixtureFormat::Bgr3, 3usize),
+        (FixtureFormat::Bg24, 3usize),
+        (FixtureFormat::Rgba, 4usize),
+        (FixtureFormat::Bgra, 4usize),
+    ] {
+        let src = FrameFixture::new(size)
+            .format(format)
+            .stride_padding(7)
+            .pattern(FixturePattern::DeterministicNoise {
+                seed: 0xa95f_2026,
+                low: 0,
+                high: 255,
+            })
+            .build()
+            .expect("source");
+        let make_dst = || {
+            FrameFixture::new(size)
+                .format(format)
+                .stride_padding(5)
+                .pattern(FixturePattern::DeterministicNoise {
+                    seed: 0x4a71_2026,
+                    low: 0,
+                    high: 255,
+                })
+                .build()
+                .expect("destination")
+        };
+
+        for interpolation in [Interpolation::Nearest, Interpolation::Linear] {
+            for (map, transform_kind) in [(&affine_map, 0u8), (&perspective_map, 1u8)] {
+                let mut raw = make_dst();
+                let mut warped = make_dst();
+                Remapper::new()
+                    .apply(RemapArgs {
+                        src: &src,
+                        dst: &mut raw,
+                        map,
+                        interpolation,
+                        border: BorderMode::Clamp,
+                    })
+                    .expect("raw remap");
+                if transform_kind == 0 {
+                    FrameWarper::new()
+                        .warp_affine(WarpAffineArgs {
+                            src: &src,
+                            dst: &mut warped,
+                            dst_to_src: affine,
+                            interpolation,
+                            border: BorderMode::Clamp,
+                        })
+                        .expect("affine warp");
+                } else {
+                    FrameWarper::new()
+                        .warp_perspective(WarpPerspectiveArgs {
+                            src: &src,
+                            dst: &mut warped,
+                            dst_to_src: perspective,
+                            interpolation,
+                            border: BorderMode::Clamp,
+                        })
+                        .expect("perspective warp");
+                }
+                assert_eq!(
+                    visible_plane_bytes(&warped, size.width as usize * bpp, size.height as usize),
+                    visible_plane_bytes(&raw, size.width as usize * bpp, size.height as usize),
+                    "full route format {format:?}, transform {transform_kind}, interpolation {interpolation:?}"
+                );
+                assert_padding_bytes(&warped, size.width as usize * bpp, size.height as usize, 5);
+
+                let mut raw_window = make_dst();
+                let mut warped_window = make_dst();
+                Remapper::new()
+                    .apply_window(RemapWindowArgs {
+                        src: &src,
+                        dst: &mut raw_window,
+                        dst_window: window,
+                        map: &window_map(map),
+                        interpolation,
+                        border: BorderMode::Clamp,
+                    })
+                    .expect("raw window remap");
+                if transform_kind == 0 {
+                    FrameWarper::new()
+                        .warp_affine_window(WarpAffineWindowArgs {
+                            src: &src,
+                            dst: &mut warped_window,
+                            dst_window: window,
+                            dst_to_src: affine,
+                            interpolation,
+                            border: BorderMode::Clamp,
+                        })
+                        .expect("affine window warp");
+                } else {
+                    FrameWarper::new()
+                        .warp_perspective_window(WarpPerspectiveWindowArgs {
+                            src: &src,
+                            dst: &mut warped_window,
+                            dst_window: window,
+                            dst_to_src: perspective,
+                            interpolation,
+                            border: BorderMode::Clamp,
+                        })
+                        .expect("perspective window warp");
+                }
+                assert_eq!(
+                    visible_plane_bytes(
+                        &warped_window,
+                        size.width as usize * bpp,
+                        size.height as usize,
+                    ),
+                    visible_plane_bytes(
+                        &raw_window,
+                        size.width as usize * bpp,
+                        size.height as usize,
+                    ),
+                    "window route format {format:?}, transform {transform_kind}, interpolation {interpolation:?}"
+                );
+                assert_padding_bytes(
+                    &warped_window,
+                    size.width as usize * bpp,
+                    size.height as usize,
+                    5,
+                );
+            }
+        }
+    }
 }

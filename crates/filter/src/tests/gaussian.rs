@@ -128,6 +128,183 @@ fn gaussian_blur_matches_oracle_across_bench_fixture_patterns() {
 }
 
 #[test]
+fn gaussian_radius_one_scalar_fenceposts_match_oracle_for_all_formats_and_strides() {
+    let general_sizes = [
+        (1, 1),
+        (2, 3),
+        (3, 2),
+        (15, 5),
+        (16, 5),
+        (17, 5),
+        (18, 5),
+        (31, 5),
+        (32, 5),
+        (33, 5),
+        (65, 6),
+    ];
+    let paired_sizes = [(2, 2), (4, 4), (16, 6), (18, 6), (32, 6), (34, 6), (66, 6)];
+
+    for (format_index, format) in [
+        FixtureFormat::R8,
+        FixtureFormat::Grey,
+        FixtureFormat::Nv12,
+        FixtureFormat::Yuyv,
+        FixtureFormat::Rgb3,
+        FixtureFormat::Rgb3FourCc,
+        FixtureFormat::Bgr3,
+        FixtureFormat::Bg24,
+        FixtureFormat::Rgba,
+        FixtureFormat::Bgra,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let sizes: &[(u32, u32)] = match format {
+            FixtureFormat::Nv12 | FixtureFormat::Yuyv => &paired_sizes,
+            _ => &general_sizes,
+        };
+        let mut blur = GaussianBlur::new(BlurConfig {
+            radius: 1,
+            border: BorderMode::Clamp,
+        });
+
+        for (shape_index, &(width, height)) in sizes.iter().enumerate() {
+            let src = FrameFixture::new(FixtureSize { width, height })
+                .format(format)
+                .stride_padding(5 + shape_index % 3)
+                .pattern(FixturePattern::DeterministicNoise {
+                    seed: 0x6A03_0000_u32
+                        .wrapping_add((format_index as u32) << 12)
+                        .wrapping_add(shape_index as u32),
+                    low: 0,
+                    high: 255,
+                })
+                .build()
+                .expect("Gaussian fencepost source");
+            let source = materialized_luma_bytes(&src);
+            let expected = gaussian_3x3_clamp_oracle(&source, width as usize, height as usize);
+
+            for (output_index, output_format) in [FixtureFormat::R8, FixtureFormat::Grey]
+                .into_iter()
+                .enumerate()
+            {
+                let mut dst = LumaFrame::from_frame_unchecked(
+                    FrameFixture::new(FixtureSize { width, height })
+                        .format(output_format)
+                        .stride_padding(9 + output_index)
+                        .build()
+                        .expect("Gaussian fencepost destination"),
+                );
+
+                blur.apply(FrameToFrameArgs {
+                    src: &src,
+                    dst: &mut dst,
+                })
+                .expect("Gaussian fencepost blur");
+
+                assert_eq!(
+                    visible_luma_bytes(dst.as_frame(), width as usize, height as usize),
+                    expected,
+                    "{format:?} -> {output_format:?} at {width}x{height}"
+                );
+                assert_luma_padding(dst.as_frame(), width as usize, height as usize, 0xA5);
+            }
+        }
+    }
+}
+
+#[cfg(not(any(
+    feature = "simd",
+    all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")),
+    all(feature = "neon", target_arch = "aarch64")
+)))]
+#[test]
+fn gaussian_radius_one_contiguous_row_pairs_match_oracle_across_layout_transitions() {
+    let general_sizes = [(1, 1), (17, 5), (18, 6), (33, 7)];
+    let paired_sizes = [(2, 2), (18, 6), (34, 8)];
+    let mut blur = GaussianBlur::new(BlurConfig {
+        radius: 1,
+        border: BorderMode::Clamp,
+    });
+
+    for (format_index, format) in [
+        FixtureFormat::Rgb3,
+        FixtureFormat::R8,
+        FixtureFormat::Bgra,
+        FixtureFormat::Nv12,
+        FixtureFormat::Grey,
+        FixtureFormat::Yuyv,
+        FixtureFormat::Rgb3FourCc,
+        FixtureFormat::Rgba,
+        FixtureFormat::Bgr3,
+        FixtureFormat::Bg24,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let sizes: &[(u32, u32)] = match format {
+            FixtureFormat::Nv12 | FixtureFormat::Yuyv => &paired_sizes,
+            _ => &general_sizes,
+        };
+        for (shape_index, &(width, height)) in sizes.iter().enumerate() {
+            let src = FrameFixture::new(FixtureSize { width, height })
+                .format(format)
+                .stride_padding(3 + shape_index)
+                .pattern(FixturePattern::DeterministicNoise {
+                    seed: 0x6A_03_1000_u32
+                        .wrapping_add((format_index as u32) << 12)
+                        .wrapping_add(shape_index as u32),
+                    low: 0,
+                    high: 255,
+                })
+                .build()
+                .expect("Gaussian contiguous-pair source");
+            let source = materialized_luma_bytes(&src);
+            let expected = gaussian_3x3_clamp_oracle(&source, width as usize, height as usize);
+
+            for output_format in [FixtureFormat::R8, FixtureFormat::Grey] {
+                let mut dst = LumaFrame::from_frame_unchecked(
+                    FrameFixture::new(FixtureSize { width, height })
+                        .format(output_format)
+                        .build()
+                        .expect("Gaussian contiguous-pair destination"),
+                );
+                assert!(
+                    dst.as_frame_mut()
+                        .try_as_contiguous_visible_plane_mut(0)
+                        .expect("inspect contiguous destination")
+                        .is_some(),
+                    "fixture must exercise the contiguous row-pair route"
+                );
+
+                blur.apply(FrameToFrameArgs {
+                    src: &src,
+                    dst: &mut dst,
+                })
+                .expect("Gaussian contiguous-pair blur");
+
+                assert_eq!(
+                    visible_luma_bytes(dst.as_frame(), width as usize, height as usize),
+                    expected,
+                    "{format:?} -> {output_format:?} at {width}x{height}"
+                );
+                assert_eq!(blur.horizontal_tags.len(), 3);
+                if matches!(
+                    format,
+                    FixtureFormat::Nv12 | FixtureFormat::R8 | FixtureFormat::Grey
+                ) {
+                    assert!(blur.luma_ring.is_empty());
+                    assert!(blur.luma_tags.is_empty());
+                } else {
+                    assert_eq!(blur.luma_ring.len(), width as usize * 4);
+                    assert_eq!(blur.luma_tags.len(), 4);
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn gaussian_blur_reads_packed_bgr_luma() {
     let src = FrameFixture::new(FixtureSize {
         width: 2,
@@ -155,6 +332,180 @@ fn gaussian_blur_reads_packed_bgr_luma() {
 }
 
 #[test]
+fn gaussian_radius_three_clamp_matches_oracle_for_short_rows_and_all_sources() {
+    const WIDTH: usize = 18;
+    const HEIGHT: usize = 12;
+    for (index, format) in [
+        FixtureFormat::R8,
+        FixtureFormat::Grey,
+        FixtureFormat::Nv12,
+        FixtureFormat::Yuyv,
+        FixtureFormat::Rgb3,
+        FixtureFormat::Bgr3,
+        FixtureFormat::Rgba,
+        FixtureFormat::Bgra,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let src = FrameFixture::new(FixtureSize {
+            width: WIDTH as u32,
+            height: HEIGHT as u32,
+        })
+        .format(format)
+        .stride_padding(9)
+        .pattern(FixturePattern::DeterministicNoise {
+            seed: 0x6A07_0000_u32.wrapping_add(index as u32),
+            low: 0,
+            high: 255,
+        })
+        .build()
+        .expect("radius-three Gaussian source");
+        let source = materialized_luma_bytes(&src);
+        let mut dst = luma_dst(WIDTH as u32, HEIGHT as u32, 7);
+        let mut gaussian = GaussianBlur::new(BlurConfig {
+            radius: 3,
+            border: BorderMode::Clamp,
+        });
+
+        for _ in 0..2 {
+            gaussian
+                .apply(FrameToFrameArgs {
+                    src: &src,
+                    dst: &mut dst,
+                })
+                .expect("radius-three Gaussian blur");
+        }
+
+        assert_eq!(
+            visible_luma_bytes(dst.as_frame(), WIDTH, HEIGHT),
+            gaussian_clamp_oracle(&source, WIDTH, HEIGHT, 3),
+            "source format {format:?}"
+        );
+        assert_luma_padding(dst.as_frame(), WIDTH, HEIGHT, 0xA5);
+    }
+
+    for (width, height) in [(1usize, 1usize), (1, 8), (2, 3), (3, 2), (6, 5), (7, 4)] {
+        let values = (0..width * height)
+            .map(|index| (index.wrapping_mul(61).wrapping_add(23) & 0xff) as u8)
+            .collect::<Vec<_>>();
+        let src = luma_src(width as u32, height as u32, 5, &values);
+        let mut dst = luma_dst(width as u32, height as u32, 3);
+
+        GaussianBlur::new(BlurConfig {
+            radius: 3,
+            border: BorderMode::Clamp,
+        })
+        .apply(FrameToFrameArgs {
+            src: &src,
+            dst: &mut dst,
+        })
+        .expect("short radius-three Gaussian blur");
+
+        assert_eq!(
+            visible_luma_bytes(dst.as_frame(), width, height),
+            gaussian_clamp_oracle(&values, width, height, 3),
+            "{width}x{height}"
+        );
+        assert_luma_padding(dst.as_frame(), width, height, 0xA5);
+    }
+}
+
+#[test]
+fn gaussian_radius_two_reuses_scratch_across_source_layouts() {
+    let mut blur = GaussianBlur::new(BlurConfig {
+        radius: 2,
+        border: BorderMode::Clamp,
+    })
+    .with_metrics_level(CvMetricsLevel::Detailed);
+
+    for (case_index, (format, width, height, horizontal_rows, luma_rows, expected_path)) in [
+        (
+            FixtureFormat::Rgb3,
+            5usize,
+            3usize,
+            5usize,
+            5usize,
+            CvPathKind::DerivedLuma,
+        ),
+        (FixtureFormat::Rgba, 6, 4, 5, 5, CvPathKind::DerivedLuma),
+        (FixtureFormat::R8, 3, 5, 5, 0, CvPathKind::Native),
+        (FixtureFormat::Yuyv, 4, 3, 5, 5, CvPathKind::DerivedLuma),
+        (FixtureFormat::Bgr3, 5, 4, 5, 5, CvPathKind::DerivedLuma),
+        (FixtureFormat::Bgra, 3, 5, 5, 5, CvPathKind::DerivedLuma),
+        (FixtureFormat::Nv12, 6, 4, 5, 0, CvPathKind::Native),
+        (FixtureFormat::Bg24, 2, 7, 5, 5, CvPathKind::DerivedLuma),
+        (
+            FixtureFormat::Rgb3FourCc,
+            1,
+            1,
+            5,
+            5,
+            CvPathKind::DerivedLuma,
+        ),
+        (FixtureFormat::Yuyv, 2, 1, 5, 5, CvPathKind::DerivedLuma),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let src = FrameFixture::new(FixtureSize {
+            width: width as u32,
+            height: height as u32,
+        })
+        .format(format)
+        .stride_padding(3 + case_index % 4)
+        .pattern(FixturePattern::DeterministicNoise {
+            seed: 0x6A05_0000_u32.wrapping_add(case_index as u32),
+            low: 0,
+            high: 255,
+        })
+        .build()
+        .expect("radius-two cross-layout Gaussian source");
+        let source = materialized_luma_bytes(&src);
+        let expected = gaussian_clamp_oracle(&source, width, height, 2);
+
+        for (output_index, output_format) in [FixtureFormat::R8, FixtureFormat::Grey]
+            .into_iter()
+            .enumerate()
+        {
+            let mut dst = LumaFrame::from_frame_unchecked(
+                FrameFixture::new(FixtureSize {
+                    width: width as u32,
+                    height: height as u32,
+                })
+                .format(output_format)
+                .stride_padding(7 + output_index)
+                .build()
+                .expect("radius-two cross-layout Gaussian destination"),
+            );
+
+            blur.apply(FrameToFrameArgs {
+                src: &src,
+                dst: &mut dst,
+            })
+            .expect("radius-two cross-layout Gaussian blur");
+
+            assert_eq!(
+                visible_luma_bytes(dst.as_frame(), width, height),
+                expected,
+                "{format:?} -> {output_format:?} at {width}x{height}"
+            );
+            assert_luma_padding(dst.as_frame(), width, height, 0xA5);
+            assert_eq!(blur.horizontal_sums_u16.len(), width * horizontal_rows);
+            assert_eq!(blur.horizontal_tags.len(), horizontal_rows);
+            assert_eq!(blur.luma_ring.len(), width * luma_rows);
+            assert_eq!(blur.luma_tags.len(), luma_rows.min(5));
+            assert_eq!(blur.metrics().selected_path, expected_path);
+            assert_eq!(
+                blur.metrics().selected_parallelism,
+                CvParallelismKind::Serial
+            );
+            assert_eq!(blur.metrics().stage_timings.len(), 3);
+        }
+    }
+}
+
+#[test]
 fn gaussian_blur_metrics_report_path_io_scratch_and_stages() {
     let src = luma_src(3, 3, 1, &[10, 20, 30, 40, 50, 60, 70, 80, 90]);
     let mut dst = luma_dst(3, 3, 1);
@@ -176,6 +527,9 @@ fn gaussian_blur_metrics_report_path_io_scratch_and_stages() {
         eidos_core::CvOperationId::FilterGaussianBlur
     );
     assert_eq!(metrics.selected_path, CvPathKind::Native);
+    assert_eq!(metrics.selected_backend, CvBackendKind::ScalarSpecialized);
+    assert_eq!(metrics.selected_parallelism, CvParallelismKind::Serial);
+    assert_eq!(metrics.worker_threads, 1);
     assert_eq!(metrics.input_format, Some(FourCc::R8));
     assert_eq!(metrics.output_format, Some(FourCc::R8));
     assert_eq!(metrics.counters.input_pixels_read, 9);
@@ -295,4 +649,182 @@ fn gaussian_blur_rejects_derived_luma_when_native_path_required() {
         blur.metrics().events[0].kind,
         CvEventKind::PathRejectedByPolicy
     );
+}
+
+#[cfg(feature = "rayon")]
+#[test]
+fn gaussian_parallel_bands_match_oracle_at_seams_tails_stride_and_formats() {
+    const WIDTH: usize = 258;
+    const HEIGHT: usize = 520;
+    let serial_pool = rayon::ThreadPoolBuilder::new()
+        .num_threads(1)
+        .build()
+        .expect("serial pool");
+    let parallel_pool = rayon::ThreadPoolBuilder::new()
+        .num_threads(2)
+        .build()
+        .expect("parallel pool");
+
+    for format in [FixtureFormat::R8, FixtureFormat::Grey, FixtureFormat::Nv12] {
+        let src = FrameFixture::new(FixtureSize {
+            width: WIDTH as u32,
+            height: HEIGHT as u32,
+        })
+        .format(format)
+        .stride_padding(7)
+        .pattern(FixturePattern::DeterministicNoise {
+            seed: 0x6A_55_1A,
+            low: 0,
+            high: 255,
+        })
+        .build()
+        .expect("native luma source");
+        let source_rows = src.visible_rows(0).expect("source luma rows");
+        let mut source = Vec::with_capacity(WIDTH * HEIGHT);
+        for row in source_rows.iter() {
+            source.extend_from_slice(row.data());
+        }
+        let expected = gaussian_3x3_clamp_oracle(&source, WIDTH, HEIGHT);
+        let mut serial_dst = luma_dst(WIDTH as u32, HEIGHT as u32, 13);
+        let mut parallel_dst = luma_dst(WIDTH as u32, HEIGHT as u32, 13);
+        let mut serial = GaussianBlur::new(BlurConfig {
+            radius: 1,
+            border: BorderMode::Clamp,
+        })
+        .with_metrics_level(CvMetricsLevel::Summary);
+        let mut parallel = GaussianBlur::new(BlurConfig {
+            radius: 1,
+            border: BorderMode::Clamp,
+        })
+        .with_metrics_level(CvMetricsLevel::Summary);
+
+        serial_pool
+            .install(|| {
+                serial.apply(FrameToFrameArgs {
+                    src: &src,
+                    dst: &mut serial_dst,
+                })
+            })
+            .expect("serial Gaussian blur");
+        parallel_pool
+            .install(|| {
+                parallel.apply(FrameToFrameArgs {
+                    src: &src,
+                    dst: &mut parallel_dst,
+                })
+            })
+            .expect("parallel Gaussian blur");
+
+        assert_eq!(
+            serial.metrics().selected_parallelism,
+            CvParallelismKind::Serial
+        );
+        assert_eq!(serial.metrics().worker_threads, 1);
+        assert_eq!(
+            parallel.metrics().selected_parallelism,
+            CvParallelismKind::Rayon
+        );
+        assert_eq!(parallel.metrics().worker_threads, 2);
+        assert_eq!(
+            parallel.metrics().selected_backend,
+            expected_gaussian_3x3_backend()
+        );
+        assert_eq!(parallel.horizontal_sums_u16.len(), WIDTH * 3);
+        let serial_bytes = visible_luma_bytes(serial_dst.as_frame(), WIDTH, HEIGHT);
+        let parallel_bytes = visible_luma_bytes(parallel_dst.as_frame(), WIDTH, HEIGHT);
+        assert_eq!(serial_bytes, expected, "serial format {format:?}");
+        assert_eq!(parallel_bytes, expected, "parallel format {format:?}");
+        let transient_band_bytes = WIDTH * 3 * std::mem::size_of::<u16>() * 2;
+        assert_eq!(
+            parallel.metrics().counters.scratch_high_water_bytes,
+            parallel.scratch_capacity_bytes() + transient_band_bytes
+        );
+        assert_luma_padding(parallel_dst.as_frame(), WIDTH, HEIGHT, 0xA5);
+    }
+}
+
+#[cfg(feature = "rayon")]
+#[test]
+fn gaussian_auto_fallback_keeps_serial_three_row_ring_below_gate() {
+    const WIDTH: usize = 67;
+    const HEIGHT: usize = 31;
+    let pool = rayon::ThreadPoolBuilder::new()
+        .num_threads(2)
+        .build()
+        .expect("pool");
+    let src = FrameFixture::new(FixtureSize {
+        width: WIDTH as u32,
+        height: HEIGHT as u32,
+    })
+    .stride_padding(5)
+    .pattern(FixturePattern::DeterministicNoise {
+        seed: 0x6A_55_0B,
+        low: 0,
+        high: 255,
+    })
+    .build()
+    .expect("source");
+    let source = visible_luma_bytes(&src, WIDTH, HEIGHT);
+    let mut dst = luma_dst(WIDTH as u32, HEIGHT as u32, 9);
+    let mut blur = GaussianBlur::new(BlurConfig {
+        radius: 1,
+        border: BorderMode::Clamp,
+    })
+    .with_metrics_level(CvMetricsLevel::Summary);
+
+    pool.install(|| {
+        blur.apply(FrameToFrameArgs {
+            src: &src,
+            dst: &mut dst,
+        })
+    })
+    .expect("Gaussian blur");
+
+    assert_eq!(
+        blur.metrics().selected_parallelism,
+        CvParallelismKind::Serial
+    );
+    assert_eq!(blur.metrics().worker_threads, 1);
+    assert_eq!(blur.horizontal_sums_u16.len(), WIDTH * 3);
+    assert_eq!(
+        visible_luma_bytes(dst.as_frame(), WIDTH, HEIGHT),
+        gaussian_3x3_clamp_oracle(&source, WIDTH, HEIGHT)
+    );
+    assert_luma_padding(dst.as_frame(), WIDTH, HEIGHT, 0xA5);
+}
+
+#[cfg(all(feature = "rayon", feature = "neon", target_arch = "aarch64"))]
+fn expected_gaussian_3x3_backend() -> CvBackendKind {
+    CvBackendKind::Neon
+}
+
+#[cfg(all(
+    feature = "rayon",
+    feature = "x86",
+    any(target_arch = "x86", target_arch = "x86_64")
+))]
+fn expected_gaussian_3x3_backend() -> CvBackendKind {
+    let features = eidos_core::detected_x86_features();
+    if features.supports(eidos_core::X86Feature::Avx2) {
+        return CvBackendKind::X86Avx2;
+    }
+    if features.supports(eidos_core::X86Feature::Sse2) {
+        return CvBackendKind::X86Sse2;
+    }
+    CvBackendKind::ScalarSpecialized
+}
+
+#[cfg(all(
+    feature = "rayon",
+    not(any(
+        all(feature = "neon", target_arch = "aarch64"),
+        all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))
+    ))
+))]
+fn expected_gaussian_3x3_backend() -> CvBackendKind {
+    #[cfg(feature = "simd")]
+    if eidos_frame::row_kernels::simd::is_preferred_u8_backend() {
+        return CvBackendKind::PortableSimd;
+    }
+    CvBackendKind::ScalarSpecialized
 }

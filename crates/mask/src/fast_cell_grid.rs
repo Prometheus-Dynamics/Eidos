@@ -250,6 +250,7 @@ pub struct FastCellGridMaskBuildPublishScratch {
     publish: FastCellGridMaskPublishScratch,
 }
 
+#[derive(Default)]
 pub struct FastCellGridMaskBuildPublisher {
     config: FastCellGridMaskConfig,
 }
@@ -263,6 +264,7 @@ pub struct TraceFastCellGridMaskBuildPublishScratch {
     build_publish: FastCellGridMaskBuildPublishScratch,
 }
 
+#[derive(Default)]
 pub struct TraceFastCellGridMaskBuildPublisher {
     config: TraceFastCellGridMaskBuildPublishConfig,
 }
@@ -982,7 +984,7 @@ struct CellTileStatsBuildArgs<'a> {
 
 impl FastCellGridMaskBuilder {
     pub fn new(config: FastCellGridMaskConfig) -> EidosResult<Self> {
-        if config.mask_tile == 0 || config.count_tile == 0 || config.mask_tile % 2 != 0 {
+        if config.mask_tile == 0 || config.count_tile == 0 || !config.mask_tile.is_multiple_of(2) {
             return Err(EidosError::InvalidFrameDescriptor {
                 reason: "fast cell grid mask tile configuration is invalid",
             });
@@ -1536,14 +1538,6 @@ impl FastCellGridMaskBuildPublisher {
     }
 }
 
-impl Default for FastCellGridMaskBuildPublisher {
-    fn default() -> Self {
-        Self {
-            config: FastCellGridMaskConfig::default(),
-        }
-    }
-}
-
 impl TraceFastCellGridMaskBuildPublisher {
     pub fn new(config: TraceFastCellGridMaskBuildPublishConfig) -> EidosResult<Self> {
         FastCellGridMaskBuildPublisher::new(config)?;
@@ -1564,17 +1558,9 @@ impl TraceFastCellGridMaskBuildPublisher {
     }
 }
 
-impl Default for TraceFastCellGridMaskBuildPublisher {
-    fn default() -> Self {
-        Self {
-            config: TraceFastCellGridMaskBuildPublishConfig::default(),
-        }
-    }
-}
-
 impl FastCellGridRoiBuilder {
     pub fn new(config: FastCellGridRoiConfig) -> EidosResult<Self> {
-        if config.mask_tile == 0 || config.mask_tile % 2 != 0 {
+        if config.mask_tile == 0 || !config.mask_tile.is_multiple_of(2) {
             return Err(EidosError::InvalidFrameDescriptor {
                 reason: "fast cell grid ROI mask tile configuration is invalid",
             });
@@ -1771,7 +1757,7 @@ impl Default for FastCellGridRoiCleaner {
 
 impl FastCellGridComponentRoiBuilder {
     pub fn new(config: FastCellGridComponentRoiConfig) -> EidosResult<Self> {
-        if config.mask_tile == 0 || config.mask_tile % 2 != 0 {
+        if config.mask_tile == 0 || !config.mask_tile.is_multiple_of(2) {
             return Err(EidosError::InvalidFrameDescriptor {
                 reason: "fast cell grid component ROI mask tile configuration is invalid",
             });
@@ -2061,7 +2047,7 @@ impl Default for TraceFastCellGridComponentRoiBuilder {
 
 impl FastCellGridExactRunBuilder {
     pub fn new(config: FastCellGridExactRunConfig) -> EidosResult<Self> {
-        if config.mask_tile == 0 || config.mask_tile % 2 != 0 {
+        if config.mask_tile == 0 || !config.mask_tile.is_multiple_of(2) {
             return Err(EidosError::InvalidFrameDescriptor {
                 reason: "fast cell grid exact run mask tile configuration is invalid",
             });
@@ -2292,7 +2278,7 @@ impl Default for FastCellGridExactRunBuilder {
 
 impl FastCellGridActiveCellRunBuilder {
     pub fn new(config: FastCellGridActiveCellRunConfig) -> EidosResult<Self> {
-        if config.mask_tile == 0 || config.mask_tile % 2 != 0 {
+        if config.mask_tile == 0 || !config.mask_tile.is_multiple_of(2) {
             return Err(EidosError::InvalidFrameDescriptor {
                 reason: "fast cell grid active cell run mask tile configuration is invalid",
             });
@@ -2660,7 +2646,7 @@ impl Default for FastCellGridActiveCellComponentCleaner {
 
 impl FastCellGridSelectedCellExactRunBuilder {
     pub fn new(config: FastCellGridSelectedCellExactRunConfig) -> EidosResult<Self> {
-        if config.mask_tile == 0 || config.mask_tile % 2 != 0 {
+        if config.mask_tile == 0 || !config.mask_tile.is_multiple_of(2) {
             return Err(EidosError::InvalidFrameDescriptor {
                 reason: "fast cell grid selected cell exact run mask tile configuration is invalid",
             });

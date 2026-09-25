@@ -7130,7 +7130,7 @@ impl ComponentRunEntryInPlaceRowLabeler {
         let bounds = (args.x0, args.y0, args.x1, args.y1, args.pixels);
         match (self.config.mode, bounds) {
             (ComponentRunBufferedRowLabelMode::Reuse, (None, None, None, None, None)) => {
-                return label_component_run_entries_reuse_in_place(
+                label_component_run_entries_reuse_in_place(
                     self.config.online,
                     runs,
                     args.row_start,
@@ -7139,29 +7139,27 @@ impl ComponentRunEntryInPlaceRowLabeler {
                     args.prev_row_end,
                     parent,
                     None,
-                );
+                )
             }
             (
                 ComponentRunBufferedRowLabelMode::Reuse,
                 (Some(x0), Some(y0), Some(x1), Some(y1), Some(pixels)),
-            ) => {
-                return label_component_run_entries_reuse_in_place(
-                    self.config.online,
-                    runs,
-                    args.row_start,
-                    args.row_end,
-                    args.prev_row_start,
-                    args.prev_row_end,
-                    parent,
-                    Some(ComponentRunEntryInPlaceStatsMut {
-                        x0,
-                        y0,
-                        x1,
-                        y1,
-                        pixels,
-                    }),
-                );
-            }
+            ) => label_component_run_entries_reuse_in_place(
+                self.config.online,
+                runs,
+                args.row_start,
+                args.row_end,
+                args.prev_row_start,
+                args.prev_row_end,
+                parent,
+                Some(ComponentRunEntryInPlaceStatsMut {
+                    x0,
+                    y0,
+                    x1,
+                    y1,
+                    pixels,
+                }),
+            ),
             (_, (x0, y0, x1, y1, pixels)) => {
                 scratch.runs.clear();
                 scratch.runs.extend(
@@ -9592,11 +9590,11 @@ fn merge_component_run_split_boundary_impl(
             if let Some((ref mut x0, ref mut y0, ref mut x1, ref mut y1, ref mut pixels)) = bounds {
                 component_label_union_min_root_with_stats(
                     parent,
-                    *x0,
-                    *y0,
-                    *x1,
-                    *y1,
-                    *pixels,
+                    x0,
+                    y0,
+                    x1,
+                    y1,
+                    pixels,
                     current_label,
                     prev.label as usize,
                 );
@@ -9648,11 +9646,11 @@ fn merge_component_run_entry_split_boundary_impl<R: ComponentRunSpanEntry>(
             if let Some((ref mut x0, ref mut y0, ref mut x1, ref mut y1, ref mut pixels)) = bounds {
                 component_label_union_min_root_with_stats(
                     parent,
-                    *x0,
-                    *y0,
-                    *x1,
-                    *y1,
-                    *pixels,
+                    x0,
+                    y0,
+                    x1,
+                    y1,
+                    pixels,
                     current_label,
                     prev.component_label(),
                 );
@@ -9784,11 +9782,11 @@ fn merge_component_run_entry_split_boundary_impl_with_events<
             if let Some((ref mut x0, ref mut y0, ref mut x1, ref mut y1, ref mut pixels)) = bounds {
                 component_label_union_min_root_with_stats_from_roots(
                     parent,
-                    *x0,
-                    *y0,
-                    *x1,
-                    *y1,
-                    *pixels,
+                    x0,
+                    y0,
+                    x1,
+                    y1,
+                    pixels,
                     current_root,
                     previous_root,
                 );

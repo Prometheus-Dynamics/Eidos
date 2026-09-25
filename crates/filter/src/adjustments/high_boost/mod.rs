@@ -1,7 +1,8 @@
 use super::*;
 use crate::adjustments::baseline::{
-    GaussianBlendLinearMode, blend_gaussian_3x3_clamp_in_place,
-    blend_gaussian_3x3_clamp_linear_in_place, gaussian_blur_into_scratch,
+    GaussianBlendLinearMode, GaussianBlendPlan, blend_gaussian_3x3_clamp_in_place,
+    blend_gaussian_3x3_clamp_linear_in_place, gaussian_blend_backend, gaussian_blur_into_scratch,
+    try_blend_gaussian_3x3_clamp_parallel_in_place,
 };
 use std::time::Instant;
 
@@ -63,15 +64,38 @@ impl HighBoostSharpen {
         }
         let boost = self.config.boost;
         let blur_weight = boost - 1.0;
+        let width = descriptor.width as usize;
         if self.config.radius == 1
             && self.config.border == crate::BorderMode::Clamp
             && let Some(mode) = GaussianBlendLinearMode::high_boost(boost)
         {
             let blend_start = Instant::now();
+            let execution = try_blend_gaussian_3x3_clamp_parallel_in_place(
+                args.frame,
+                &mut self.horizontal_sums,
+                GaussianBlendPlan::Linear(mode),
+            )?;
+            if let Some(execution) = execution {
+                self.metrics
+                    .record_stage_timing(3, blend_start.elapsed().as_nanos());
+                self.record_successful_metrics(
+                    descriptor.width,
+                    descriptor.height,
+                    gaussian_blend_backend(width, true),
+                    Some(execution),
+                );
+                self.metrics.finish(timer);
+                return Ok(());
+            }
             blend_gaussian_3x3_clamp_linear_in_place(args.frame, &mut self.horizontal_sums, mode)?;
             self.metrics
                 .record_stage_timing(3, blend_start.elapsed().as_nanos());
-            self.record_successful_metrics(descriptor.width, descriptor.height);
+            self.record_successful_metrics(
+                descriptor.width,
+                descriptor.height,
+                gaussian_blend_backend(width, true),
+                None,
+            );
             self.metrics.finish(timer);
             return Ok(());
         }
@@ -84,6 +108,23 @@ impl HighBoostSharpen {
             .record_stage_timing(1, table_start.elapsed().as_nanos());
         if self.config.radius == 1 && self.config.border == crate::BorderMode::Clamp {
             let blend_start = Instant::now();
+            let execution = try_blend_gaussian_3x3_clamp_parallel_in_place(
+                args.frame,
+                &mut self.horizontal_sums,
+                GaussianBlendPlan::Table(&self.blend_table),
+            )?;
+            if let Some(execution) = execution {
+                self.metrics
+                    .record_stage_timing(3, blend_start.elapsed().as_nanos());
+                self.record_successful_metrics(
+                    descriptor.width,
+                    descriptor.height,
+                    gaussian_blend_backend(width, false),
+                    Some(execution),
+                );
+                self.metrics.finish(timer);
+                return Ok(());
+            }
             blend_gaussian_3x3_clamp_in_place(
                 args.frame,
                 &mut self.horizontal_sums,
@@ -91,7 +132,12 @@ impl HighBoostSharpen {
             )?;
             self.metrics
                 .record_stage_timing(3, blend_start.elapsed().as_nanos());
-            self.record_successful_metrics(descriptor.width, descriptor.height);
+            self.record_successful_metrics(
+                descriptor.width,
+                descriptor.height,
+                gaussian_blend_backend(width, false),
+                None,
+            );
             self.metrics.finish(timer);
             return Ok(());
         }
@@ -105,23 +151,46 @@ impl HighBoostSharpen {
         )?;
         self.metrics
             .record_stage_timing(2, blur_start.elapsed().as_nanos());
-        let mut dst_rows = args.frame.as_frame_mut().visible_rows_mut(0)?;
         let blend_start = Instant::now();
-        dst_rows.for_each_row_mut(|y, mut row| {
-            for x in 0..width {
-                let original = row.data()[x] as usize;
-                let blurred = self.blurred[y * width + x] as usize;
-                row.data()[x] = self.blend_table[(original << 8) | blurred];
-            }
-        });
+        let blurred = self.blurred.as_slice();
+        let blend_table = self.blend_table.as_slice();
+        let execution =
+            row_execution::for_each_visible_row_mut(args.frame.as_frame_mut(), 0, |y, row| {
+                for x in 0..width {
+                    let original = row[x] as usize;
+                    let blurred = blurred[y * width + x] as usize;
+                    row[x] = blend_table[(original << 8) | blurred];
+                }
+                Ok(())
+            })?;
         self.metrics
             .record_stage_timing(3, blend_start.elapsed().as_nanos());
-        self.record_successful_metrics(descriptor.width, descriptor.height);
+        self.record_successful_metrics(
+            descriptor.width,
+            descriptor.height,
+            CvBackendKind::ScalarSpecialized,
+            Some(execution),
+        );
         self.metrics.finish(timer);
         Ok(())
     }
 
-    fn record_successful_metrics(&mut self, width: u32, height: u32) {
+    fn record_successful_metrics(
+        &mut self,
+        width: u32,
+        height: u32,
+        backend: CvBackendKind,
+        execution: Option<row_execution::RowExecutionReport>,
+    ) {
+        self.metrics.select_backend(backend);
+        self.metrics.select_parallelism(
+            if execution.is_some_and(|report| report.used_rayon()) {
+                CvParallelismKind::Rayon
+            } else {
+                CvParallelismKind::Serial
+            },
+            execution.map_or(1, |report| report.worker_threads()),
+        );
         let bytes = luma_frame_bytes(width, height);
         self.metrics.record_pixels(bytes, bytes);
         self.metrics.record_io_bytes(bytes, bytes);
@@ -177,7 +246,7 @@ fn build_high_boost_vec_table(boost: f32, blur_weight: f32, table: &mut Vec<u8>)
         for blurred in 0..=255usize {
             table[(original << 8) | blurred] = (original as f32 * boost
                 - blurred as f32 * blur_weight)
-                .round()
+                .round_ties_even()
                 .clamp(0.0, 255.0) as u8;
         }
     }

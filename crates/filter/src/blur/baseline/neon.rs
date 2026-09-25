@@ -2,13 +2,20 @@
 #![allow(unsafe_op_in_unsafe_fn)]
 
 use std::arch::aarch64::{
-    uint16x8_t, vaddq_u16, vdupq_n_u16, vget_high_u8, vget_low_u8, vld1q_u8, vld1q_u16, vld2q_u8,
-    vmovl_u8, vqmovn_u16, vshlq_n_u16, vshrq_n_u16, vst1_u8, vst1q_u16,
+    uint16x8_t, vaddq_u16, vcombine_u16, vdupq_n_u16, vget_high_u8, vget_high_u16, vget_low_u8,
+    vget_low_u16, vld1q_u8, vld1q_u16, vld2q_u8, vmovl_u8, vmull_n_u16, vqmovn_u16, vshlq_n_u16,
+    vshrn_n_u32, vshrq_n_u16, vst1_u8, vst1q_u16,
 };
 
 pub(crate) fn horizontal_3tap_native_row(data: &[u8], width: usize, out: &mut [u16]) -> bool {
     let len = width.min(data.len()).min(out.len());
     unsafe { horizontal_3tap_native_row_neon(&data[..len], out) };
+    true
+}
+
+pub(crate) fn box_3tap_horizontal_row_u16(data: &[u8], width: usize, out: &mut [u16]) -> bool {
+    let len = width.min(data.len()).min(out.len());
+    unsafe { box_3tap_horizontal_row_u16_neon(&data[..len], out) };
     true
 }
 
@@ -31,6 +38,22 @@ pub(crate) fn gaussian_3tap_vertical_row_u16(
         .min(row2.len())
         .min(dst.len());
     unsafe { gaussian_3tap_vertical_row_u16_neon(row0, row1, row2, &mut dst[..len]) };
+    true
+}
+
+pub(crate) fn box_3tap_vertical_row_u16(
+    row0: &[u16],
+    row1: &[u16],
+    row2: &[u16],
+    dst: &mut [u8],
+    width: usize,
+) -> bool {
+    let len = width
+        .min(row0.len())
+        .min(row1.len())
+        .min(row2.len())
+        .min(dst.len());
+    unsafe { box_3tap_vertical_row_u16_neon(row0, row1, row2, &mut dst[..len]) };
     true
 }
 
@@ -58,6 +81,32 @@ unsafe fn horizontal_3tap_native_row_neon(data: &[u8], out: &mut [u16]) {
         x += 1;
     }
     out[width - 1] = u16::from(data[width - 2]) + 3 * u16::from(data[width - 1]);
+}
+
+unsafe fn box_3tap_horizontal_row_u16_neon(data: &[u8], out: &mut [u16]) {
+    let width = data.len();
+    if width == 0 {
+        return;
+    }
+    if width == 1 {
+        out[0] = 3 * u16::from(data[0]);
+        return;
+    }
+
+    out[0] = 2 * u16::from(data[0]) + u16::from(data[1]);
+    let mut x = 1usize;
+    while x + 16 <= width.saturating_sub(1) {
+        let left = vld1q_u8(data.as_ptr().add(x - 1));
+        let center = vld1q_u8(data.as_ptr().add(x));
+        let right = vld1q_u8(data.as_ptr().add(x + 1));
+        store_box_3tap_u8x16(left, center, right, out, x);
+        x += 16;
+    }
+    while x < width - 1 {
+        out[x] = u16::from(data[x - 1]) + u16::from(data[x]) + u16::from(data[x + 1]);
+        x += 1;
+    }
+    out[width - 1] = u16::from(data[width - 2]) + 2 * u16::from(data[width - 1]);
 }
 
 unsafe fn horizontal_3tap_yuyv_row_neon(data: &[u8], out: &mut [u16]) {
@@ -116,6 +165,31 @@ unsafe fn gaussian_3tap_vertical_row_u16_neon(
     }
 }
 
+unsafe fn box_3tap_vertical_row_u16_neon(row0: &[u16], row1: &[u16], row2: &[u16], dst: &mut [u8]) {
+    let len = dst.len();
+    let round = vdupq_n_u16(4);
+    let mut x = 0usize;
+    while x + 8 <= len {
+        let sum = vaddq_u16(
+            vaddq_u16(
+                vld1q_u16(row0.as_ptr().add(x)),
+                vld1q_u16(row1.as_ptr().add(x)),
+            ),
+            vaddq_u16(vld1q_u16(row2.as_ptr().add(x)), round),
+        );
+        // ceil(2^16 / 9) is exact for every possible rounded 3x3
+        // box sum (0..=2299), avoiding scalar integer division.
+        let lo = vshrn_n_u32::<16>(vmull_n_u16(vget_low_u16(sum), 7_282));
+        let hi = vshrn_n_u32::<16>(vmull_n_u16(vget_high_u16(sum), 7_282));
+        vst1_u8(dst.as_mut_ptr().add(x), vqmovn_u16(vcombine_u16(lo, hi)));
+        x += 8;
+    }
+    while x < len {
+        dst[x] = ((row0[x] + row1[x] + row2[x] + 4) / 9) as u8;
+        x += 1;
+    }
+}
+
 #[inline(always)]
 unsafe fn store_horizontal_3tap_u8x16(
     left: std::arch::aarch64::uint8x16_t,
@@ -132,6 +206,26 @@ unsafe fn store_horizontal_3tap_u8x16(
     let hi = horizontal_3tap_half(
         vmovl_u8(vget_high_u8(left)),
         vmovl_u8(vget_high_u8(center)),
+        vmovl_u8(vget_high_u8(right)),
+    );
+    vst1q_u16(out.as_mut_ptr().add(x), lo);
+    vst1q_u16(out.as_mut_ptr().add(x + 8), hi);
+}
+
+#[inline(always)]
+unsafe fn store_box_3tap_u8x16(
+    left: std::arch::aarch64::uint8x16_t,
+    center: std::arch::aarch64::uint8x16_t,
+    right: std::arch::aarch64::uint8x16_t,
+    out: &mut [u16],
+    x: usize,
+) {
+    let lo = vaddq_u16(
+        vaddq_u16(vmovl_u8(vget_low_u8(left)), vmovl_u8(vget_low_u8(center))),
+        vmovl_u8(vget_low_u8(right)),
+    );
+    let hi = vaddq_u16(
+        vaddq_u16(vmovl_u8(vget_high_u8(left)), vmovl_u8(vget_high_u8(center))),
         vmovl_u8(vget_high_u8(right)),
     );
     vst1q_u16(out.as_mut_ptr().add(x), lo);
@@ -175,6 +269,24 @@ mod tests {
         out
     }
 
+    fn box_horizontal_oracle(row: &[u8]) -> Vec<u16> {
+        let width = row.len();
+        let mut out = vec![0; width];
+        if width == 0 {
+            return out;
+        }
+        if width == 1 {
+            out[0] = 3 * u16::from(row[0]);
+            return out;
+        }
+        out[0] = 2 * u16::from(row[0]) + u16::from(row[1]);
+        for x in 1..width - 1 {
+            out[x] = u16::from(row[x - 1]) + u16::from(row[x]) + u16::from(row[x + 1]);
+        }
+        out[width - 1] = u16::from(row[width - 2]) + 2 * u16::from(row[width - 1]);
+        out
+    }
+
     #[test]
     fn neon_horizontal_3tap_native_row_matches_scalar_tail_widths() {
         for width in [0, 1, 2, 3, 7, 8, 15, 16, 17, 31, 32, 33, 63, 64, 65, 1920] {
@@ -182,6 +294,16 @@ mod tests {
             let mut actual = vec![0; width];
             assert!(horizontal_3tap_native_row(&row, width, &mut actual));
             assert_eq!(actual, horizontal_oracle(&row), "width {width}");
+        }
+    }
+
+    #[test]
+    fn neon_box_3tap_horizontal_row_matches_scalar_tail_widths() {
+        for width in [0, 1, 2, 3, 7, 8, 15, 16, 17, 31, 32, 33, 63, 64, 65, 1920] {
+            let row = data(width);
+            let mut actual = vec![0; width];
+            assert!(box_3tap_horizontal_row_u16(&row, width, &mut actual));
+            assert_eq!(actual, box_horizontal_oracle(&row), "width {width}");
         }
     }
 
@@ -216,6 +338,27 @@ mod tests {
             ));
             let expected: Vec<u8> = (0..width)
                 .map(|x| ((row0[x] + 2 * row1[x] + row2[x] + 8) >> 4) as u8)
+                .collect();
+            assert_eq!(actual, expected, "width {width}");
+        }
+    }
+
+    #[test]
+    fn neon_box_3tap_vertical_row_matches_scalar_tail_widths() {
+        for width in [0, 1, 2, 7, 8, 9, 15, 16, 17, 31, 32, 33, 65, 1920] {
+            let row0: Vec<u16> = (0..width).map(|x| ((x * 53 + 7) % 766) as u16).collect();
+            let row1: Vec<u16> = (0..width).map(|x| ((x * 97 + 11) % 766) as u16).collect();
+            let row2: Vec<u16> = (0..width).map(|x| ((x * 193 + 17) % 766) as u16).collect();
+            let mut actual = vec![0; width];
+            assert!(box_3tap_vertical_row_u16(
+                &row0,
+                &row1,
+                &row2,
+                &mut actual,
+                width
+            ));
+            let expected: Vec<u8> = (0..width)
+                .map(|x| ((row0[x] + row1[x] + row2[x] + 4) / 9) as u8)
                 .collect();
             assert_eq!(actual, expected, "width {width}");
         }

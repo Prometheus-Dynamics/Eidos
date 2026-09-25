@@ -168,9 +168,18 @@ pub fn saturating_sub_constant_u8_row(width: usize, row: &mut [u8], value: u8) {
     let start = neon::saturating_sub_constant_u8_row(&mut row[..len], value);
     #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
     let start = x86::saturating_sub_constant_u8_row(&mut row[..len], value);
+    #[cfg(all(
+        feature = "simd",
+        not(any(
+            all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")),
+            all(feature = "neon", target_arch = "aarch64")
+        ))
+    ))]
+    let start = crate::row_kernels::simd::saturating_sub_constant_u8_prefix(&mut row[..len], value);
     #[cfg(not(any(
         all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")),
-        all(feature = "neon", target_arch = "aarch64")
+        all(feature = "neon", target_arch = "aarch64"),
+        feature = "simd"
     )))]
     let start = 0usize;
     saturating_sub_constant_u8_row_scalar(&mut row[start..len], value);
@@ -201,9 +210,23 @@ pub fn masked_saturating_add_else_sub_u8_row(
         add_value,
         sub_value,
     );
+    #[cfg(all(
+        feature = "simd",
+        not(any(
+            all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")),
+            all(feature = "neon", target_arch = "aarch64")
+        ))
+    ))]
+    let start = crate::row_kernels::simd::masked_saturating_add_else_sub_u8_prefix(
+        &mask[..len],
+        &mut row[..len],
+        add_value,
+        sub_value,
+    );
     #[cfg(not(any(
         all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")),
-        all(feature = "neon", target_arch = "aarch64")
+        all(feature = "neon", target_arch = "aarch64"),
+        feature = "simd"
     )))]
     let start = 0usize;
     masked_saturating_add_else_sub_u8_row_scalar(
@@ -752,5 +775,5 @@ pub fn packed_luma_rgb_rounded(r: u8, g: u8, b: u8) -> u8 {
 /// changing edge behavior through an intermediate rounded or truncated luma.
 #[inline(always)]
 pub fn packed_luma_sum(r: u8, g: u8, b: u8) -> u16 {
-    LUMA_R[r as usize] + LUMA_G[g as usize] + LUMA_B[b as usize]
+    LUMA_REC601_R * u16::from(r) + LUMA_REC601_G * u16::from(g) + LUMA_REC601_B * u16::from(b)
 }

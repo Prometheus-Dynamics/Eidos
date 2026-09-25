@@ -1,5 +1,8 @@
 use super::*;
-use eidos_core::{EidosError, FrameLease, Rgba8};
+use eidos_core::{
+    CvBackendKind, CvInstrumentedOp, CvMetricsLevel, CvOperationCounters, CvParallelismKind,
+    CvPathKind, EidosError, FrameLease, Rgba8,
+};
 use eidos_test_fixtures::{FixtureFormat, FixtureSize, FrameFixture};
 
 #[test]
@@ -71,6 +74,76 @@ fn motion_highlighter_rejects_read_only_overlay_destination() {
         .expect_err("read-only frame should fail");
 
     assert!(matches!(err, EidosError::FrameNotWritable { .. }));
+}
+
+#[test]
+fn motion_highlighter_rejects_overlapping_shared_external_backing() {
+    use eidos_core::{
+        ColorSpace, ExternalBacking, FourCc, FrameMeta, MaskFrame, MediaFormat, PlaneLayout,
+        Resolution,
+    };
+    use std::sync::Arc;
+
+    struct HostBacking(Vec<u8>);
+
+    impl ExternalBacking for HostBacking {
+        fn plane_data(&self, index: usize) -> Option<&[u8]> {
+            (index == 0).then_some(self.0.as_slice())
+        }
+
+        fn backing_bytes(&self) -> Option<usize> {
+            Some(self.0.len())
+        }
+    }
+
+    const WIDTH: usize = 3;
+    const HEIGHT: usize = 2;
+    let resolution =
+        Resolution::new(WIDTH as u32, HEIGHT as u32).expect("highlight alias resolution");
+    let backing: Arc<dyn ExternalBacking> = Arc::new(HostBacking(vec![0; WIDTH * HEIGHT * 3]));
+    let mut frame = FrameLease::from_external(
+        FrameMeta::new(
+            MediaFormat::new(FourCc::RGB3, resolution, ColorSpace::Srgb),
+            0,
+        ),
+        [PlaneLayout {
+            offset: 0,
+            len: WIDTH * HEIGHT * 3,
+            stride: WIDTH * 3,
+        }]
+        .into_iter()
+        .collect(),
+        backing.clone(),
+    );
+    let mask = MaskFrame::try_from_frame(FrameLease::from_external(
+        FrameMeta::new(
+            MediaFormat::new(FourCc::R8, resolution, ColorSpace::Unknown),
+            0,
+        ),
+        [PlaneLayout {
+            offset: 0,
+            len: WIDTH * HEIGHT,
+            stride: WIDTH,
+        }]
+        .into_iter()
+        .collect(),
+        backing,
+    ))
+    .expect("shared-backing mask");
+
+    let err = MotionHighlighter::new(HighlightMotionConfig::default())
+        .apply(HighlightMotionArgs {
+            frame: &mut frame,
+            mask: &mask,
+        })
+        .expect_err("shared highlight backing must be rejected");
+
+    assert!(matches!(
+        err,
+        EidosError::IncompatibleFrames {
+            reason: "source and destination frames alias but this operation requires separate storage"
+        }
+    ));
 }
 
 #[test]
@@ -154,7 +227,9 @@ fn motion_highlighter_blend_modes_match_packed_layout_oracles() {
 
     for format in [
         FixtureFormat::Rgb3,
+        FixtureFormat::Rgb3FourCc,
         FixtureFormat::Bgr3,
+        FixtureFormat::Bg24,
         FixtureFormat::Rgba,
         FixtureFormat::Bgra,
     ] {
@@ -179,8 +254,495 @@ fn motion_highlighter_blend_modes_match_packed_layout_oracles() {
                 highlight_oracle_bytes(format, &pixels, color, blend),
                 "format {format:?} blend {blend:?}"
             );
+            assert_packed_padding(&frame, format, 2, 2, 3);
         }
     }
+}
+
+#[test]
+fn motion_highlighter_small_serial_routes_report_exact_metrics() {
+    const WIDTH: usize = 3;
+    const HEIGHT: usize = 2;
+    const PIXELS: u64 = (WIDTH * HEIGHT) as u64;
+
+    for format in [FixtureFormat::Rgb3, FixtureFormat::Bgra] {
+        let bpp = packed_bpp(format);
+        for blend in [
+            MotionHighlightBlendMode::Replace,
+            MotionHighlightBlendMode::SourceOver,
+            MotionHighlightBlendMode::Additive,
+        ] {
+            let mut frame = FrameFixture::new(FixtureSize {
+                width: WIDTH as u32,
+                height: HEIGHT as u32,
+            })
+            .format(format)
+            .stride_padding(5)
+            .build()
+            .expect("metrics frame");
+            let mut mask = FrameFixture::new(FixtureSize {
+                width: WIDTH as u32,
+                height: HEIGHT as u32,
+            })
+            .stride_padding(3)
+            .build_mask()
+            .expect("metrics mask");
+            mask.as_frame_mut()
+                .visible_rows_mut(0)
+                .expect("metrics mask rows")
+                .for_each_row_mut(|y, mut row| {
+                    for (x, value) in row.data().iter_mut().enumerate() {
+                        *value = if (x + y) % 2 == 0 { 17 } else { 0 };
+                    }
+                });
+            let mask_before = mask
+                .as_frame()
+                .planes()
+                .pop()
+                .expect("metrics mask plane")
+                .data()
+                .to_vec();
+
+            let mut op = MotionHighlighter::new(HighlightMotionConfig {
+                color: HighlightColor { r: 9, g: 19, b: 29 },
+            })
+            .with_metrics_level(CvMetricsLevel::Summary);
+            op.apply_with_blend(
+                HighlightMotionArgs {
+                    frame: &mut frame,
+                    mask: &mask,
+                },
+                blend,
+            )
+            .expect("metrics highlight");
+
+            assert_eq!(op.metrics().selected_path, CvPathKind::Native);
+            assert_eq!(
+                op.metrics().selected_backend,
+                CvBackendKind::ScalarSpecialized
+            );
+            assert_eq!(op.metrics().selected_parallelism, CvParallelismKind::Serial);
+            assert_eq!(op.metrics().worker_threads, 1);
+            assert_eq!(
+                op.metrics().counters,
+                CvOperationCounters {
+                    input_pixels_read: PIXELS * 2,
+                    output_pixels_written: PIXELS,
+                    input_bytes_read: PIXELS * (bpp as u64 + 1),
+                    output_bytes_written: PIXELS * bpp as u64,
+                    ..CvOperationCounters::default()
+                }
+            );
+            assert_eq!(
+                mask.as_frame()
+                    .planes()
+                    .pop()
+                    .expect("metrics mask plane after")
+                    .data(),
+                mask_before
+            );
+        }
+    }
+}
+
+#[test]
+fn motion_highlighter_tight_plane_matches_strided_routes_and_exact_metrics() {
+    const WIDTH: usize = 3;
+    const HEIGHT: usize = 6;
+    const PIXELS: usize = WIDTH * HEIGHT;
+    const MASK_VALUES: [u8; PIXELS] = [
+        0, 1, 2, 17, 127, 128, 254, 255, 0, 3, 64, 192, 0, 9, 99, 201, 253, 255,
+    ];
+
+    let source: Vec<Rgba8> = (0..PIXELS)
+        .map(|index| Rgba8 {
+            r: ((index * 31 + 7) & 0xff) as u8,
+            g: ((index * 17 + 19) & 0xff) as u8,
+            b: ((index * 47 + 29) & 0xff) as u8,
+            a: ((index * 13 + 101) & 0xff) as u8,
+        })
+        .collect();
+    let color = HighlightColor {
+        r: 239,
+        g: 71,
+        b: 193,
+    };
+
+    for format in [
+        FixtureFormat::Rgb3,
+        FixtureFormat::Rgb3FourCc,
+        FixtureFormat::Bgr3,
+        FixtureFormat::Bg24,
+        FixtureFormat::Rgba,
+        FixtureFormat::Bgra,
+    ] {
+        let bpp = packed_bpp(format);
+        for blend in [
+            MotionHighlightBlendMode::Replace,
+            MotionHighlightBlendMode::SourceOver,
+            MotionHighlightBlendMode::Additive,
+        ] {
+            let expected =
+                masked_highlight_oracle_bytes(format, &source, &MASK_VALUES, color, blend);
+
+            // Exercise the flattened route plus each one-sided strided fallback.
+            for (frame_padding, mask_padding) in [(0usize, 0usize), (5, 0), (0, 3)] {
+                let mut frame =
+                    packed_frame_with_padding(format, WIDTH, HEIGHT, frame_padding, &source);
+                let mask = highlight_mask_with_padding(WIDTH, HEIGHT, mask_padding, &MASK_VALUES);
+                let mask_before = mask
+                    .as_frame()
+                    .planes()
+                    .pop()
+                    .expect("route mask plane")
+                    .data()
+                    .to_vec();
+
+                let mut op = MotionHighlighter::new(HighlightMotionConfig { color })
+                    .with_metrics_level(CvMetricsLevel::Summary);
+                op.apply_with_blend(
+                    HighlightMotionArgs {
+                        frame: &mut frame,
+                        mask: &mask,
+                    },
+                    blend,
+                )
+                .expect("tight/strided highlight");
+
+                assert_eq!(
+                    visible_packed_bytes(&frame, format, WIDTH, HEIGHT),
+                    expected,
+                    "format={format:?}, blend={blend:?}, frame_padding={frame_padding}, mask_padding={mask_padding}"
+                );
+                assert_eq!(
+                    mask.as_frame()
+                        .planes()
+                        .pop()
+                        .expect("route mask after")
+                        .data(),
+                    mask_before,
+                    "mask must remain immutable"
+                );
+                if frame_padding != 0 {
+                    assert_packed_padding(&frame, format, WIDTH, HEIGHT, frame_padding);
+                }
+
+                let kernel_width = if frame_padding == 0 && mask_padding == 0 {
+                    PIXELS
+                } else {
+                    WIDTH
+                };
+                let expected_backend = if bpp == 4 {
+                    expected_packed4_highlight_backend(kernel_width)
+                } else {
+                    CvBackendKind::ScalarSpecialized
+                };
+                assert_eq!(op.metrics().selected_path, CvPathKind::Native);
+                assert_eq!(op.metrics().selected_backend, expected_backend);
+                assert_eq!(op.metrics().selected_parallelism, CvParallelismKind::Serial);
+                assert_eq!(op.metrics().worker_threads, 1);
+                assert_eq!(
+                    op.metrics().counters,
+                    CvOperationCounters {
+                        input_pixels_read: (PIXELS * 2) as u64,
+                        output_pixels_written: PIXELS as u64,
+                        input_bytes_read: (PIXELS * (bpp + 1)) as u64,
+                        output_bytes_written: (PIXELS * bpp) as u64,
+                        ..CvOperationCounters::default()
+                    }
+                );
+            }
+        }
+    }
+}
+
+#[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
+#[test]
+fn motion_highlighter_x86_backend_fenceposts_match_executed_leaf() {
+    for width in [3usize, 4] {
+        for blend in [
+            MotionHighlightBlendMode::Replace,
+            MotionHighlightBlendMode::SourceOver,
+            MotionHighlightBlendMode::Additive,
+        ] {
+            assert_motion_highlight_bgra_backend(width, blend);
+        }
+    }
+}
+
+#[cfg(all(feature = "neon", target_arch = "aarch64"))]
+#[test]
+fn motion_highlighter_neon_backend_fenceposts_match_executed_leaf() {
+    for width in [15usize, 16] {
+        for blend in [
+            MotionHighlightBlendMode::Replace,
+            MotionHighlightBlendMode::SourceOver,
+            MotionHighlightBlendMode::Additive,
+        ] {
+            assert_motion_highlight_bgra_backend(width, blend);
+        }
+    }
+}
+
+#[cfg(feature = "rayon")]
+#[test]
+fn motion_highlighter_parallel_bgra_rows_match_oracle_and_preserve_padding() {
+    let width = 512usize;
+    let height = 256usize;
+    let mut frame = FrameFixture::new(FixtureSize {
+        width: width as u32,
+        height: height as u32,
+    })
+    .format(FixtureFormat::Bgra)
+    .stride_padding(11)
+    .build()
+    .expect("frame");
+    frame
+        .visible_rows_mut(0)
+        .expect("frame rows")
+        .for_each_row_mut(|y, mut row| {
+            for (x, pixel) in row.data().chunks_exact_mut(4).enumerate() {
+                pixel.copy_from_slice(&[
+                    ((x * 3 + y) & 0xff) as u8,
+                    ((x + y * 5) & 0xff) as u8,
+                    ((x * 7 + y * 11) & 0xff) as u8,
+                    ((x * 13 + y * 17) & 0xff) as u8,
+                ]);
+            }
+        });
+    let mut mask = FrameFixture::new(FixtureSize {
+        width: width as u32,
+        height: height as u32,
+    })
+    .stride_padding(7)
+    .build_mask()
+    .expect("mask");
+    mask.as_frame_mut()
+        .visible_rows_mut(0)
+        .expect("mask rows")
+        .for_each_row_mut(|y, mut row| {
+            for (x, value) in row.data().iter_mut().enumerate() {
+                *value = if (x + y * 3) % 7 == 0 { 255 } else { 0 };
+            }
+        });
+    let source_rows = frame.visible_rows(0).expect("source rows");
+    let mask_rows = mask.as_frame().visible_rows(0).expect("mask rows");
+    let mut expected = Vec::with_capacity(width * height * 4);
+    for y in 0..height {
+        let source = source_rows.row(y).expect("source row");
+        let mask = mask_rows.row(y).expect("mask row");
+        for (pixel, active) in source.data().chunks_exact(4).zip(mask.data()) {
+            if *active == 0 {
+                expected.extend_from_slice(pixel);
+            } else {
+                expected.extend_from_slice(&[29, 19, 9, pixel[3]]);
+            }
+        }
+    }
+
+    let pool = rayon::ThreadPoolBuilder::new()
+        .num_threads(2)
+        .build()
+        .expect("pool");
+    let mut op = MotionHighlighter::new(HighlightMotionConfig {
+        color: HighlightColor { r: 9, g: 19, b: 29 },
+    })
+    .with_metrics_level(CvMetricsLevel::Summary);
+    pool.install(|| {
+        op.apply(HighlightMotionArgs {
+            frame: &mut frame,
+            mask: &mask,
+        })
+    })
+    .expect("highlight");
+
+    assert_eq!(op.metrics().selected_parallelism, CvParallelismKind::Rayon);
+    assert_eq!(op.metrics().worker_threads, 2);
+    assert_eq!(
+        op.metrics().selected_backend,
+        expected_packed4_highlight_backend(width)
+    );
+    let plane = frame.planes().pop().expect("frame plane");
+    let stride = width * 4 + 11;
+    let mut actual = Vec::with_capacity(expected.len());
+    for row in plane.data().chunks_exact(stride) {
+        actual.extend_from_slice(&row[..width * 4]);
+        assert!(row[width * 4..].iter().all(|value| *value == 0xa5));
+    }
+    assert_eq!(actual, expected);
+}
+
+#[cfg(feature = "rayon")]
+#[test]
+fn motion_highlighter_auto_rayon_keeps_tight_planes_on_row_executor() {
+    const WIDTH: usize = 512;
+    const HEIGHT: usize = 256;
+    let mut frame = FrameFixture::new(FixtureSize {
+        width: WIDTH as u32,
+        height: HEIGHT as u32,
+    })
+    .format(FixtureFormat::Bgra)
+    .build()
+    .expect("tight rayon frame");
+    let mut mask = FrameFixture::new(FixtureSize {
+        width: WIDTH as u32,
+        height: HEIGHT as u32,
+    })
+    .build_mask()
+    .expect("tight rayon mask");
+    mask.as_frame_mut()
+        .visible_rows_mut(0)
+        .expect("tight rayon mask rows")
+        .for_each_row_mut(|y, mut row| {
+            for (x, value) in row.data().iter_mut().enumerate() {
+                *value = if (x + y) % 5 == 0 { 17 } else { 0 };
+            }
+        });
+
+    let pool = rayon::ThreadPoolBuilder::new()
+        .num_threads(2)
+        .build()
+        .expect("tight rayon pool");
+    let mut op = MotionHighlighter::new(HighlightMotionConfig {
+        color: HighlightColor { r: 9, g: 19, b: 29 },
+    })
+    .with_metrics_level(CvMetricsLevel::Summary);
+    pool.install(|| {
+        op.apply(HighlightMotionArgs {
+            frame: &mut frame,
+            mask: &mask,
+        })
+    })
+    .expect("tight rayon highlight");
+
+    assert_eq!(op.metrics().selected_parallelism, CvParallelismKind::Rayon);
+    assert_eq!(op.metrics().worker_threads, 2);
+    let data = frame
+        .try_as_contiguous_visible_plane(0)
+        .expect("tight rayon frame layout")
+        .expect("tight rayon frame plane");
+    assert_eq!(&data[0..4], &[29, 19, 9, 0]);
+    assert_eq!(&data[4..8], &[0, 0, 0, 0]);
+    let row_boundary = WIDTH * 4;
+    assert_eq!(&data[row_boundary..row_boundary + 4], &[0, 0, 0, 0]);
+    assert_eq!(
+        &data[row_boundary + 4 * 4..row_boundary + 5 * 4],
+        &[29, 19, 9, 0]
+    );
+}
+
+#[cfg(any(
+    all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")),
+    all(feature = "neon", target_arch = "aarch64")
+))]
+fn assert_motion_highlight_bgra_backend(width: usize, blend: MotionHighlightBlendMode) {
+    const HEIGHT: usize = 2;
+    let mut frame = FrameFixture::new(FixtureSize {
+        width: width as u32,
+        height: HEIGHT as u32,
+    })
+    .format(FixtureFormat::Bgra)
+    .stride_padding(5)
+    .build()
+    .expect("fence frame");
+    frame
+        .visible_rows_mut(0)
+        .expect("fence frame rows")
+        .for_each_row_mut(|y, mut row| {
+            for (x, pixel) in row.data().chunks_exact_mut(4).enumerate() {
+                pixel.copy_from_slice(&[
+                    ((x * 31 + y * 7) & 0xff) as u8,
+                    ((x * 13 + y * 29) & 0xff) as u8,
+                    ((x * 47 + y * 3) & 0xff) as u8,
+                    ((x * 19 + y * 23) & 0xff) as u8,
+                ]);
+            }
+        });
+    let mut mask = FrameFixture::new(FixtureSize {
+        width: width as u32,
+        height: HEIGHT as u32,
+    })
+    .stride_padding(3)
+    .build_mask()
+    .expect("fence mask");
+    mask.as_frame_mut()
+        .visible_rows_mut(0)
+        .expect("fence mask rows")
+        .for_each_row_mut(|y, mut row| {
+            for (x, value) in row.data().iter_mut().enumerate() {
+                *value = if (x + y) % 3 == 1 { 0 } else { 17 };
+            }
+        });
+
+    let color = HighlightColor {
+        r: 239,
+        g: 71,
+        b: 193,
+    };
+    let mut expected = visible_packed_bytes(&frame, FixtureFormat::Bgra, width, HEIGHT);
+    let mask_rows = mask.as_frame().visible_rows(0).expect("fence mask rows");
+    for y in 0..HEIGHT {
+        let mask_row = mask_rows.row(y).expect("fence mask row");
+        for (x, active) in mask_row.data().iter().copied().enumerate() {
+            if active == 0 {
+                continue;
+            }
+            let offset = (y * width + x) * 4;
+            let pixel = Rgba8 {
+                r: expected[offset + 2],
+                g: expected[offset + 1],
+                b: expected[offset],
+                a: expected[offset + 3],
+            };
+            let highlighted = highlight_pixel_oracle(pixel, color, blend);
+            expected[offset..offset + 4].copy_from_slice(&[
+                highlighted.b,
+                highlighted.g,
+                highlighted.r,
+                highlighted.a,
+            ]);
+        }
+    }
+
+    let mut op = MotionHighlighter::new(HighlightMotionConfig { color })
+        .with_metrics_level(CvMetricsLevel::Summary);
+    op.apply_with_blend(
+        HighlightMotionArgs {
+            frame: &mut frame,
+            mask: &mask,
+        },
+        blend,
+    )
+    .expect("fence highlight");
+
+    assert_eq!(
+        op.metrics().selected_backend,
+        expected_packed4_highlight_backend(width),
+        "width={width}, blend={blend:?}"
+    );
+    assert_eq!(op.metrics().selected_parallelism, CvParallelismKind::Serial);
+    assert_eq!(
+        visible_packed_bytes(&frame, FixtureFormat::Bgra, width, HEIGHT),
+        expected
+    );
+    assert_packed_padding(&frame, FixtureFormat::Bgra, width, HEIGHT, 5);
+}
+
+fn expected_packed4_highlight_backend(width: usize) -> CvBackendKind {
+    #[cfg(not(any(
+        all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")),
+        all(feature = "neon", target_arch = "aarch64")
+    )))]
+    let _ = width;
+    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    if width >= 16 && eidos_core::detected_neon_features().supports(eidos_core::NeonFeature::Neon) {
+        return CvBackendKind::Neon;
+    }
+    #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
+    if width >= 4 && eidos_core::detected_x86_features().supports(eidos_core::X86Feature::Ssse3) {
+        return CvBackendKind::X86Ssse3;
+    }
+    CvBackendKind::ScalarSpecialized
 }
 
 fn packed_frame(format: FixtureFormat, pixels: &[Rgba8]) -> FrameLease {
@@ -206,6 +768,39 @@ fn packed_frame(format: FixtureFormat, pixels: &[Rgba8]) -> FrameLease {
     frame
 }
 
+fn packed_frame_with_padding(
+    format: FixtureFormat,
+    width: usize,
+    height: usize,
+    padding: usize,
+    pixels: &[Rgba8],
+) -> FrameLease {
+    assert_eq!(pixels.len(), width * height);
+    let mut frame = FrameFixture::new(FixtureSize {
+        width: width as u32,
+        height: height as u32,
+    })
+    .format(format)
+    .stride_padding(padding)
+    .build()
+    .expect("patterned packed frame");
+    frame
+        .visible_rows_mut(0)
+        .expect("patterned packed rows")
+        .for_each_row_mut(|y, mut row| {
+            let bpp = packed_bpp(format);
+            for x in 0..width {
+                let start = x * bpp;
+                encode_pixel(
+                    format,
+                    pixels[y * width + x],
+                    &mut row.data()[start..start + bpp],
+                );
+            }
+        });
+    frame
+}
+
 fn highlight_mask() -> eidos_core::MaskFrame {
     let mut mask = FrameFixture::new(FixtureSize {
         width: 2,
@@ -218,8 +813,32 @@ fn highlight_mask() -> eidos_core::MaskFrame {
         .visible_rows_mut(0)
         .expect("rows")
         .for_each_row_mut(|y, mut row| {
-            row.data()[0] = if y == 0 { 255 } else { 0 };
-            row.data()[1] = if y == 0 { 0 } else { 255 };
+            row.data()[0] = if y == 0 { 1 } else { 0 };
+            row.data()[1] = if y == 0 { 0 } else { 254 };
+        });
+    mask
+}
+
+fn highlight_mask_with_padding(
+    width: usize,
+    height: usize,
+    padding: usize,
+    values: &[u8],
+) -> eidos_core::MaskFrame {
+    assert_eq!(values.len(), width * height);
+    let mut mask = FrameFixture::new(FixtureSize {
+        width: width as u32,
+        height: height as u32,
+    })
+    .stride_padding(padding)
+    .build_mask()
+    .expect("patterned highlight mask");
+    mask.as_frame_mut()
+        .visible_rows_mut(0)
+        .expect("patterned highlight mask rows")
+        .for_each_row_mut(|y, mut row| {
+            row.data()
+                .copy_from_slice(&values[y * width..(y + 1) * width]);
         });
     mask
 }
@@ -241,6 +860,21 @@ fn visible_packed_bytes(
     out
 }
 
+fn assert_packed_padding(
+    frame: &FrameLease,
+    format: FixtureFormat,
+    width: usize,
+    height: usize,
+    padding: usize,
+) {
+    let row_bytes = width * packed_bpp(format);
+    let plane = frame.planes().pop().expect("plane");
+    assert_eq!(plane.stride(), row_bytes + padding);
+    for row in plane.data().chunks_exact(plane.stride()).take(height) {
+        assert!(row[row_bytes..].iter().all(|value| *value == 0xA5));
+    }
+}
+
 fn highlight_oracle_bytes(
     format: FixtureFormat,
     pixels: &[Rgba8],
@@ -254,6 +888,28 @@ fn highlight_oracle_bytes(
             highlight_pixel_oracle(pixel, color, blend)
         } else {
             pixel
+        };
+        let start = out.len();
+        out.resize(start + packed_bpp(format), 0);
+        encode_pixel(format, pixel, &mut out[start..]);
+    }
+    out
+}
+
+fn masked_highlight_oracle_bytes(
+    format: FixtureFormat,
+    pixels: &[Rgba8],
+    mask: &[u8],
+    color: HighlightColor,
+    blend: MotionHighlightBlendMode,
+) -> Vec<u8> {
+    assert_eq!(pixels.len(), mask.len());
+    let mut out = Vec::with_capacity(pixels.len() * packed_bpp(format));
+    for (&pixel, &active) in pixels.iter().zip(mask) {
+        let pixel = if active == 0 {
+            pixel
+        } else {
+            highlight_pixel_oracle(pixel, color, blend)
         };
         let start = out.len();
         out.resize(start + packed_bpp(format), 0);
@@ -291,8 +947,12 @@ fn highlight_pixel_oracle(
 
 fn encode_pixel(format: FixtureFormat, pixel: Rgba8, dst: &mut [u8]) {
     match format {
-        FixtureFormat::Rgb3 => dst.copy_from_slice(&[pixel.r, pixel.g, pixel.b]),
-        FixtureFormat::Bgr3 => dst.copy_from_slice(&[pixel.b, pixel.g, pixel.r]),
+        FixtureFormat::Rgb3 | FixtureFormat::Rgb3FourCc => {
+            dst.copy_from_slice(&[pixel.r, pixel.g, pixel.b]);
+        }
+        FixtureFormat::Bgr3 | FixtureFormat::Bg24 => {
+            dst.copy_from_slice(&[pixel.b, pixel.g, pixel.r]);
+        }
         FixtureFormat::Rgba => dst.copy_from_slice(&[pixel.r, pixel.g, pixel.b, pixel.a]),
         FixtureFormat::Bgra => dst.copy_from_slice(&[pixel.b, pixel.g, pixel.r, pixel.a]),
         _ => unreachable!("test only uses packed color formats"),
@@ -301,7 +961,10 @@ fn encode_pixel(format: FixtureFormat, pixel: Rgba8, dst: &mut [u8]) {
 
 fn packed_bpp(format: FixtureFormat) -> usize {
     match format {
-        FixtureFormat::Rgb3 | FixtureFormat::Bgr3 => 3,
+        FixtureFormat::Rgb3
+        | FixtureFormat::Rgb3FourCc
+        | FixtureFormat::Bgr3
+        | FixtureFormat::Bg24 => 3,
         FixtureFormat::Rgba | FixtureFormat::Bgra => 4,
         _ => unreachable!("test only uses packed color formats"),
     }

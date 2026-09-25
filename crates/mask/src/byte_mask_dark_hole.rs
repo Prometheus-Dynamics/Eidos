@@ -18,7 +18,7 @@ pub struct TraceByteMaskDarkHoleBoxesArgs<'a> {
 
 pub type TraceByteMaskDarkHoleBoxesCleanArgs<'a> = TraceByteMaskDarkHoleBoxesArgs<'a>;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub struct TraceByteMaskDarkHoleBoxesConfig {
     pub foreground_is_nonzero: bool,
     pub min_side: usize,
@@ -33,22 +33,6 @@ pub struct TraceByteMaskDarkHoleBoxesConfig {
 
 pub type TraceByteMaskDarkHoleBoxesCleanConfig = TraceByteMaskDarkHoleBoxesConfig;
 
-impl Default for TraceByteMaskDarkHoleBoxesConfig {
-    fn default() -> Self {
-        Self {
-            foreground_is_nonzero: false,
-            min_side: 0,
-            max_side: 0,
-            max_aspect_x100: 0,
-            min_area: 0,
-            min_density_x1000: 0,
-            min_ring_sides: 0,
-            min_ring_pixels: 0,
-            max_boxes: 0,
-        }
-    }
-}
-
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct TraceByteMaskDarkHoleBoxesReport {
     pub label_count: usize,
@@ -59,7 +43,7 @@ pub struct TraceByteMaskDarkHoleBoxesReport {
 
 pub type TraceByteMaskDarkHoleBoxesCleanReport = TraceByteMaskDarkHoleBoxesReport;
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Default)]
 pub struct TraceByteMaskDarkHoleBoxesScratch {
     pub parent: Vec<usize>,
     pub runs: Vec<ComponentRunRecord>,
@@ -76,25 +60,6 @@ pub struct TraceByteMaskDarkHoleBoxesScratch {
 }
 
 pub type TraceByteMaskDarkHoleBoxesCleanScratch = TraceByteMaskDarkHoleBoxesScratch;
-
-impl Default for TraceByteMaskDarkHoleBoxesScratch {
-    fn default() -> Self {
-        Self {
-            parent: Vec::new(),
-            runs: Vec::new(),
-            row_offsets: Vec::new(),
-            x0: Vec::new(),
-            y0: Vec::new(),
-            x1: Vec::new(),
-            y1: Vec::new(),
-            pixels: Vec::new(),
-            previous_runs: Vec::new(),
-            current_runs: Vec::new(),
-            components: TraceByteMaskRunComponentsCleanScratch::default(),
-            ring_support: TraceByteMaskRingSupportCleanScratch::default(),
-        }
-    }
-}
 
 pub struct TraceByteMaskDarkHoleBoxesFinder {
     config: TraceByteMaskDarkHoleBoxesConfig,

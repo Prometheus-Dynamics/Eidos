@@ -164,6 +164,119 @@ pub(super) fn median_3x3_u8_clamp_row(
     unsafe { median_3x3_u8_clamp_row_sse2(row0, row1, row2, width, dst) }
 }
 
+#[target_feature(enable = "avx2")]
+unsafe fn gradient_3x3_magnitude_u8_clamp_row_avx2(
+    mode: Gradient3x3MagnitudeMode,
+    row0: &[u8],
+    row1: &[u8],
+    row2: &[u8],
+    width: usize,
+    dst: &mut [u8],
+) -> usize {
+    let len = width
+        .min(row0.len())
+        .min(row1.len())
+        .min(row2.len())
+        .min(dst.len());
+    if len < 18 {
+        return 1;
+    }
+    let zero = _mm256_setzero_si256();
+    let mut x = 1usize;
+    while x + 16 < len {
+        let tl = unsafe { load_u8x16_as_i16_avx2(row0.as_ptr().add(x - 1)) };
+        let tc = unsafe { load_u8x16_as_i16_avx2(row0.as_ptr().add(x)) };
+        let tr = unsafe { load_u8x16_as_i16_avx2(row0.as_ptr().add(x + 1)) };
+        let ml = unsafe { load_u8x16_as_i16_avx2(row1.as_ptr().add(x - 1)) };
+        let mr = unsafe { load_u8x16_as_i16_avx2(row1.as_ptr().add(x + 1)) };
+        let bl = unsafe { load_u8x16_as_i16_avx2(row2.as_ptr().add(x - 1)) };
+        let bc = unsafe { load_u8x16_as_i16_avx2(row2.as_ptr().add(x)) };
+        let br = unsafe { load_u8x16_as_i16_avx2(row2.as_ptr().add(x + 1)) };
+        let (gx, gy) = match mode {
+            Gradient3x3MagnitudeMode::Sobel => {
+                let right = _mm256_add_epi16(_mm256_add_epi16(tr, br), _mm256_add_epi16(mr, mr));
+                let left = _mm256_add_epi16(_mm256_add_epi16(tl, bl), _mm256_add_epi16(ml, ml));
+                let bottom =
+                    _mm256_add_epi16(_mm256_add_epi16(bl, br), _mm256_add_epi16(bc, bc));
+                let top = _mm256_add_epi16(_mm256_add_epi16(tl, tr), _mm256_add_epi16(tc, tc));
+                (
+                    _mm256_sub_epi16(right, left),
+                    _mm256_sub_epi16(bottom, top),
+                )
+            }
+            Gradient3x3MagnitudeMode::Prewitt => {
+                let right = _mm256_add_epi16(_mm256_add_epi16(tr, mr), br);
+                let left = _mm256_add_epi16(_mm256_add_epi16(tl, ml), bl);
+                let bottom = _mm256_add_epi16(_mm256_add_epi16(bl, bc), br);
+                let top = _mm256_add_epi16(_mm256_add_epi16(tl, tc), tr);
+                (
+                    _mm256_sub_epi16(right, left),
+                    _mm256_sub_epi16(bottom, top),
+                )
+            }
+            Gradient3x3MagnitudeMode::Scharr => {
+                let three = _mm256_set1_epi16(3);
+                let ten = _mm256_set1_epi16(10);
+                let right = _mm256_add_epi16(
+                    _mm256_add_epi16(
+                        _mm256_mullo_epi16(tr, three),
+                        _mm256_mullo_epi16(br, three),
+                    ),
+                    _mm256_mullo_epi16(mr, ten),
+                );
+                let left = _mm256_add_epi16(
+                    _mm256_add_epi16(
+                        _mm256_mullo_epi16(tl, three),
+                        _mm256_mullo_epi16(bl, three),
+                    ),
+                    _mm256_mullo_epi16(ml, ten),
+                );
+                let bottom = _mm256_add_epi16(
+                    _mm256_add_epi16(
+                        _mm256_mullo_epi16(bl, three),
+                        _mm256_mullo_epi16(br, three),
+                    ),
+                    _mm256_mullo_epi16(bc, ten),
+                );
+                let top = _mm256_add_epi16(
+                    _mm256_add_epi16(
+                        _mm256_mullo_epi16(tl, three),
+                        _mm256_mullo_epi16(tr, three),
+                    ),
+                    _mm256_mullo_epi16(tc, ten),
+                );
+                (
+                    _mm256_sub_epi16(right, left),
+                    _mm256_sub_epi16(bottom, top),
+                )
+            }
+        };
+        let sum = _mm256_add_epi16(_mm256_abs_epi16(gx), _mm256_abs_epi16(gy));
+        let scaled = match mode {
+            Gradient3x3MagnitudeMode::Sobel => _mm256_srli_epi16(sum, 2),
+            Gradient3x3MagnitudeMode::Prewitt => {
+                _mm256_mulhi_epu16(sum, _mm256_set1_epi16(21_846))
+            }
+            Gradient3x3MagnitudeMode::Scharr => _mm256_srli_epi16(sum, 4),
+        };
+        let packed = _mm256_packus_epi16(scaled, zero);
+        let ordered = _mm256_permute4x64_epi64::<0xd8>(packed);
+        unsafe {
+            _mm_storeu_si128(
+                dst.as_mut_ptr().add(x) as *mut __m128i,
+                _mm256_castsi256_si128(ordered),
+            );
+        }
+        x += 16;
+    }
+    x
+}
+
+#[target_feature(enable = "avx2")]
+unsafe fn load_u8x16_as_i16_avx2(ptr: *const u8) -> __m256i {
+    _mm256_cvtepu8_epi16(unsafe { _mm_loadu_si128(ptr as *const __m128i) })
+}
+
 pub(super) fn first_nonzero_u8(values: &[u8]) -> Option<usize> {
     if !has_sse2() {
         return super::first_nonzero_u8_scalar(values);
@@ -319,6 +432,11 @@ pub(super) fn gradient_3x3_magnitude_u8_clamp_row(
     width: usize,
     dst: &mut [u8],
 ) -> usize {
+    if has_avx2() {
+        return unsafe {
+            gradient_3x3_magnitude_u8_clamp_row_avx2(mode, row0, row1, row2, width, dst)
+        };
+    }
     if !has_sse2() {
         return 1;
     }

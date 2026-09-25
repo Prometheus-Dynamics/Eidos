@@ -47,6 +47,312 @@ impl BilateralStageTimings {
     }
 }
 
+#[derive(Debug)]
+pub(crate) struct BilateralDerived3x3Scratch {
+    luma_ring: Vec<u8>,
+    luma_tags: Vec<usize>,
+}
+
+impl BilateralDerived3x3Scratch {
+    fn new(width: usize) -> Self {
+        Self {
+            luma_ring: vec![0; width.saturating_mul(3)],
+            luma_tags: vec![usize::MAX; 3],
+        }
+    }
+
+    pub(crate) fn capacity_bytes(&self) -> usize {
+        self.luma_ring.capacity().saturating_add(
+            self.luma_tags
+                .capacity()
+                .saturating_mul(std::mem::size_of::<usize>()),
+        )
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct BilateralParallelExecution {
+    pub(crate) report: eidos_frame::row_execution::RowExecutionReport,
+    pub(crate) transient_scratch_per_worker: usize,
+}
+
+/// Uses independent output rows only when the shared scheduler's work gate
+/// selects Rayon. Returning `None` keeps the existing retained, low-memory
+/// serial implementation (including its three-row derived-luma cache).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn try_bilateral_rows_parallel(
+    config: BilateralConfig,
+    src: LumaRows<'_>,
+    dst: &mut eidos_core::FrameLease,
+    spatial_weights: &mut Vec<f32>,
+    range_weights: &mut Vec<f32>,
+    fixed_weights: &mut Vec<u32>,
+    timings: &mut BilateralStageTimings,
+) -> EidosResult<Option<BilateralParallelExecution>> {
+    let width = src.width();
+    let height = src.len();
+    if !eidos_frame::row_execution::auto_prefers_rayon(height, width.saturating_mul(height)) {
+        return Ok(None);
+    }
+
+    let prep_stage = timings.start();
+    if config.radius == 1 && config.border == BorderMode::Clamp {
+        prepare_bilateral_3x3_fixed_weights(config, fixed_weights);
+    } else {
+        prepare_bilateral_float_weights(config, spatial_weights, range_weights);
+    }
+    timings.add_weight_prep(prep_stage);
+
+    let output_stage = timings.start();
+    let (report, transient_scratch_per_worker) = if config.radius == 1
+        && config.border == BorderMode::Clamp
+    {
+        match src.kind() {
+            LumaSourceKind::Native | LumaSourceKind::Nv12 => {
+                let report =
+                    eidos_frame::row_execution::for_each_visible_row_mut(dst, 0, |y, dst_row| {
+                        bilateral_3x3_clamp_independent_row(config, src, fixed_weights, y, dst_row)
+                    })?;
+                (report, 0)
+            }
+            LumaSourceKind::Yuyv | LumaSourceKind::PackedColor(_) => {
+                let report = eidos_frame::row_execution::for_each_visible_row_mut_with_state(
+                    dst,
+                    0,
+                    || BilateralDerived3x3Scratch::new(width),
+                    |scratch, y, dst_row| {
+                        bilateral_3x3_clamp_cached_independent_row(
+                            config,
+                            src,
+                            fixed_weights,
+                            scratch,
+                            y,
+                            dst_row,
+                        )
+                    },
+                )?;
+                let transient = BilateralDerived3x3Scratch::new(width).capacity_bytes();
+                (report, transient)
+            }
+        }
+    } else {
+        let report = eidos_frame::row_execution::for_each_visible_row_mut(dst, 0, |y, dst_row| {
+            bilateral_independent_row(config, src, spatial_weights, range_weights, y, dst_row)
+        })?;
+        (report, 0)
+    };
+    timings.add_accumulation(output_stage);
+    debug_assert!(report.used_rayon());
+    Ok(Some(BilateralParallelExecution {
+        report,
+        transient_scratch_per_worker,
+    }))
+}
+
+fn prepare_bilateral_float_weights(
+    config: BilateralConfig,
+    spatial_weights: &mut Vec<f32>,
+    range_weights: &mut Vec<f32>,
+) {
+    let radius = config.radius as i32;
+    let diameter = config.radius.saturating_mul(2).saturating_add(1) as usize;
+    let spatial_denom = 2.0 * config.spatial_sigma * config.spatial_sigma;
+    let range_denom = 2.0 * config.range_sigma * config.range_sigma;
+    spatial_weights.resize(diameter.saturating_mul(diameter), 0.0);
+    for ky in 0..diameter {
+        for kx in 0..diameter {
+            let dx = kx as i32 - radius;
+            let dy = ky as i32 - radius;
+            spatial_weights[ky * diameter + kx] =
+                (-((dx * dx + dy * dy) as f32) / spatial_denom).exp();
+        }
+    }
+    range_weights.resize(256, 0.0);
+    for (dr, weight) in range_weights.iter_mut().enumerate() {
+        let dr = dr as f32;
+        *weight = (-(dr * dr) / range_denom).exp();
+    }
+}
+
+fn prepare_bilateral_3x3_fixed_weights(config: BilateralConfig, fixed_weights: &mut Vec<u32>) {
+    if common_bilateral_disc_fixed_weights(config).is_none()
+        && config.spatial_support == BilateralSpatialSupport::Disc
+    {
+        prepare_bilateral_disc_fixed_weights(config, fixed_weights);
+    } else if config.spatial_support == BilateralSpatialSupport::Square {
+        prepare_bilateral_fixed_weights(config, fixed_weights);
+    }
+}
+
+fn bilateral_independent_row(
+    config: BilateralConfig,
+    src: LumaRows<'_>,
+    spatial_weights: &[f32],
+    range_weights: &[f32],
+    y: usize,
+    dst_row: &mut [u8],
+) -> EidosResult<()> {
+    let radius = config.radius as i32;
+    let width = src.width();
+    let height = src.len();
+    let diameter = config.radius.saturating_mul(2).saturating_add(1) as usize;
+    let dst_row = dst_row
+        .get_mut(..width)
+        .ok_or(EidosError::InvalidFrameDescriptor {
+            reason: "bilateral destination row is shorter than visible width",
+        })?;
+    for (x, dst) in dst_row.iter_mut().enumerate() {
+        let center = sample_luma(config.border, src, width, height, x as i32, y as i32)?;
+        let mut weighted = 0.0f32;
+        let mut weights = 0.0f32;
+        for yy in y as i32 - radius..=y as i32 + radius {
+            for xx in x as i32 - radius..=x as i32 + radius {
+                let dx = xx - x as i32;
+                let dy = yy - y as i32;
+                if config.spatial_support == BilateralSpatialSupport::Disc
+                    && dx * dx + dy * dy > radius * radius
+                {
+                    continue;
+                }
+                let sample = sample_luma(config.border, src, width, height, xx, yy)?;
+                let spatial_index = ((dy + radius) as usize) * diameter + (dx + radius) as usize;
+                let weight = spatial_weights[spatial_index]
+                    * range_weights[sample.abs_diff(center) as usize];
+                weighted += sample as f32 * weight;
+                weights += weight;
+            }
+        }
+        *dst = (weighted / weights.max(f32::EPSILON))
+            .round()
+            .clamp(0.0, 255.0) as u8;
+    }
+    Ok(())
+}
+
+fn bilateral_3x3_clamp_independent_row(
+    config: BilateralConfig,
+    src: LumaRows<'_>,
+    fixed_weights: &[u32],
+    y: usize,
+    dst_row: &mut [u8],
+) -> EidosResult<()> {
+    let width = src.width();
+    let height = src.len();
+    let row0 = src.row(y.saturating_sub(1))?;
+    let row1 = src.row(y)?;
+    let row2 = src.row((y + 1).min(height.saturating_sub(1)))?;
+    let a = row0
+        .data()
+        .get(..width)
+        .ok_or(EidosError::InvalidFrameDescriptor {
+            reason: "bilateral source row is shorter than visible width",
+        })?;
+    let b = row1
+        .data()
+        .get(..width)
+        .ok_or(EidosError::InvalidFrameDescriptor {
+            reason: "bilateral source row is shorter than visible width",
+        })?;
+    let c = row2
+        .data()
+        .get(..width)
+        .ok_or(EidosError::InvalidFrameDescriptor {
+            reason: "bilateral source row is shorter than visible width",
+        })?;
+    bilateral_3x3_fixed_output_row(config, a, b, c, fixed_weights, dst_row)
+}
+
+fn bilateral_3x3_clamp_cached_independent_row(
+    config: BilateralConfig,
+    src: LumaRows<'_>,
+    fixed_weights: &[u32],
+    scratch: &mut BilateralDerived3x3Scratch,
+    y: usize,
+    dst_row: &mut [u8],
+) -> EidosResult<()> {
+    let width = src.width();
+    let height = src.len();
+    let slot0 = ensure_bilateral_luma_ring_row(
+        src,
+        width,
+        y.saturating_sub(1),
+        &mut scratch.luma_ring,
+        &mut scratch.luma_tags,
+    )?;
+    let slot1 = ensure_bilateral_luma_ring_row(
+        src,
+        width,
+        y,
+        &mut scratch.luma_ring,
+        &mut scratch.luma_tags,
+    )?;
+    let slot2 = ensure_bilateral_luma_ring_row(
+        src,
+        width,
+        (y + 1).min(height.saturating_sub(1)),
+        &mut scratch.luma_ring,
+        &mut scratch.luma_tags,
+    )?;
+    let a = &scratch.luma_ring[slot0 * width..(slot0 + 1) * width];
+    let b = &scratch.luma_ring[slot1 * width..(slot1 + 1) * width];
+    let c = &scratch.luma_ring[slot2 * width..(slot2 + 1) * width];
+    bilateral_3x3_fixed_output_row(config, a, b, c, fixed_weights, dst_row)
+}
+
+fn bilateral_3x3_fixed_output_row(
+    config: BilateralConfig,
+    a: &[u8],
+    b: &[u8],
+    c: &[u8],
+    fixed_weights: &[u32],
+    dst_row: &mut [u8],
+) -> EidosResult<()> {
+    let width = b.len();
+    let dst = dst_row
+        .get_mut(..width)
+        .ok_or(EidosError::InvalidFrameDescriptor {
+            reason: "bilateral destination row is shorter than visible width",
+        })?;
+    if width == 0 {
+        return Ok(());
+    }
+    if config.spatial_support == BilateralSpatialSupport::Disc {
+        let common_weights = common_bilateral_disc_fixed_weights(config);
+        let (side_weights, center_weight) = if let Some(common_weights) = common_weights {
+            (&common_weights[0..256], common_weights[256])
+        } else {
+            (&fixed_weights[0..256], fixed_weights[256])
+        };
+        dst[0] =
+            bilateral_3x3_fixed_disc_clamp_edge(a, b, c, 0, width, side_weights, center_weight);
+        ScalarBilateral3x3::disc_interior_row(a, b, c, dst, side_weights, center_weight);
+        if width > 1 {
+            let x = width - 1;
+            dst[x] =
+                bilateral_3x3_fixed_disc_clamp_edge(a, b, c, x, width, side_weights, center_weight);
+        }
+    } else {
+        dst[0] = bilateral_3x3_fixed_clamp_edge(config, a, b, c, 0, width, fixed_weights);
+        let corner_weights = &fixed_weights[0..256];
+        let side_weights = &fixed_weights[256..512];
+        let center_weight = fixed_weights[2 * 256];
+        ScalarBilateral3x3::square_interior_row(
+            a,
+            b,
+            c,
+            dst,
+            corner_weights,
+            side_weights,
+            center_weight,
+        );
+        if width > 1 {
+            let x = width - 1;
+            dst[x] = bilateral_3x3_fixed_clamp_edge(config, a, b, c, x, width, fixed_weights);
+        }
+    }
+    Ok(())
+}
+
 pub(crate) fn bilateral_rows(
     config: BilateralConfig,
     src: LumaRows<'_>,

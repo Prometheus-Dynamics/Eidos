@@ -3052,7 +3052,7 @@ impl DualGridEntryRoiThresholdRunPublisher {
         )?;
 
         args.runs.clear();
-        args.runs.extend(scratch.build.runs.drain(..));
+        args.runs.append(&mut scratch.build.runs);
         args.row_offsets.clear();
         args.row_offsets
             .extend_from_slice(scratch.build.row_offsets.as_slice());
@@ -3483,7 +3483,7 @@ fn push_bitmask_component_run_entries<R: ComponentRunSpanFromEntry + Copy>(
     if grouped_lut_emit_enabled()
         && !fill_run_gaps
         && bit_count <= 64
-        && bit_count % 8 == 0
+        && bit_count.is_multiple_of(8)
         && bit_count > 16
     {
         return push_bitmask_component_run_entries_lut8_chunks(
@@ -3632,12 +3632,12 @@ fn read_grouped_active_cell_bits_with_spec(
     cells: &[ThresholdActiveCell],
     spec: GroupedActiveCellBitsSpec,
 ) -> (u64, usize) {
-    #[cfg(target_arch = "aarch64")]
+    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
     if spec.all_eight_wide && spec.x0.saturating_add(spec.count.div_ceil(2) * 16) <= row.len() {
         return unsafe { read_grouped_active_cell_bits_neon(row, spec.x0, &cells[..spec.count]) };
     }
 
-    #[cfg(not(target_arch = "aarch64"))]
+    #[cfg(not(all(feature = "neon", target_arch = "aarch64")))]
     let _ = spec.all_eight_wide;
 
     read_grouped_active_cell_bits_scalar(row, spec.x0, &cells[..spec.count], spec.bit_count)
@@ -3672,13 +3672,13 @@ fn read_bitmask16_bits_prechecked(
     scratch: &mut RowThresholdBitmask16Scratch,
 ) -> u16 {
     debug_assert!(x0.saturating_add(16) <= row.len());
-    #[cfg(target_arch = "aarch64")]
+    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
     {
         let _ = scratch;
         return unsafe { reader.read_bits_neon_aarch64(row, x0, cutoff) };
     }
 
-    #[cfg(not(target_arch = "aarch64"))]
+    #[cfg(not(all(feature = "neon", target_arch = "aarch64")))]
     {
         reader.read_bits(RowThresholdBitmask16Args { row, x0, cutoff }, scratch)
     }
@@ -3718,7 +3718,7 @@ fn read_same_cutoff_bits_u64_prechecked(
     scratch: &mut RowThresholdBitmaskWideScratch,
 ) -> u64 {
     debug_assert!((2..=4).contains(&count));
-    #[cfg(target_arch = "aarch64")]
+    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
     {
         let _ = reader;
         let _ = scratch;
@@ -3732,7 +3732,7 @@ fn read_same_cutoff_bits_u64_prechecked(
         return unsafe { read_same_cutoff_bits_u64_neon_aarch64(gray, start, cutoff, count) };
     }
 
-    #[cfg(not(target_arch = "aarch64"))]
+    #[cfg(not(all(feature = "neon", target_arch = "aarch64")))]
     {
         reader.read_same_cutoff_bits_u64(
             RowThresholdBitmask64SameCutoffArgs {
@@ -3778,13 +3778,13 @@ fn grouped_lut_emit_enabled() -> bool {
     *VALUE.get_or_init(|| env_bool_local_row_threshold("FASTEDGE_DIRECT_GROUPED_LUT_EMIT"))
 }
 
-#[cfg_attr(not(target_arch = "aarch64"), allow(dead_code))]
+#[cfg_attr(not(all(feature = "neon", target_arch = "aarch64")), allow(dead_code))]
 fn row_threshold_unroll_same_cutoff_bits_enabled() -> bool {
     static VALUE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *VALUE.get_or_init(|| env_bool_local_row_threshold("FASTEDGE_DIRECT_UNROLL_SAME_CUTOFF_BITS"))
 }
 
-#[cfg_attr(not(target_arch = "aarch64"), allow(dead_code))]
+#[cfg_attr(not(all(feature = "neon", target_arch = "aarch64")), allow(dead_code))]
 fn row_threshold_movemask_addv_enabled() -> bool {
     static VALUE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *VALUE.get_or_init(|| env_bool_local_row_threshold("FASTEDGE_DIRECT_MOVEMASK_ADDV"))
@@ -4001,7 +4001,7 @@ fn auto_group_active_cell_count(cells: &[ThresholdActiveCell], max_count: usize)
     if count >= 2 { count } else { 0 }
 }
 
-#[cfg(target_arch = "aarch64")]
+#[cfg(all(feature = "neon", target_arch = "aarch64"))]
 #[allow(unsafe_code)]
 unsafe fn read_grouped_active_cell_bits_neon(
     row: &[u8],
@@ -5505,7 +5505,10 @@ fn select_threshold_active_cells_default16_append(
     let shifted_tile_cols = (args.width + SHIFT).div_ceil(TILE_SIZE);
     let shifted_tile_rows = (args.height + SHIFT).div_ceil(TILE_SIZE);
     let tile_row = (args.cell_row / 2).min(tile_rows.saturating_sub(1));
-    let shifted_tile_row = ((args.cell_row + 1) / 2).min(shifted_tile_rows.saturating_sub(1));
+    let shifted_tile_row = args
+        .cell_row
+        .div_ceil(2)
+        .min(shifted_tile_rows.saturating_sub(1));
     let cell_row_base = args.cell_row * cells_x;
     let active_cell_source = args.active_cells;
     let mut report = ThresholdActiveCellSelectReport::default();
@@ -5518,7 +5521,9 @@ fn select_threshold_active_cells_default16_append(
             continue;
         }
         let tile_col = (cell_index / 2).min(tile_cols.saturating_sub(1));
-        let shifted_tile_col = ((cell_index + 1) / 2).min(shifted_tile_cols.saturating_sub(1));
+        let shifted_tile_col = cell_index
+            .div_ceil(2)
+            .min(shifted_tile_cols.saturating_sub(1));
         let tile_index = tile_row * tile_cols + tile_col;
         let shifted_index = shifted_tile_row * shifted_tile_cols + shifted_tile_col;
 
@@ -9167,7 +9172,7 @@ fn ensure_rolling_cell_row(
     row.tag = cell_row;
 }
 
-#[cfg_attr(target_arch = "aarch64", allow(unsafe_code))]
+#[cfg_attr(all(feature = "neon", target_arch = "aarch64"), allow(unsafe_code))]
 fn fill_cell16_stats_rolling_row(
     src: &[u8],
     width: usize,
@@ -9181,7 +9186,7 @@ fn fill_cell16_stats_rolling_row(
     let y0 = cell_row * CELL;
     let y1 = (y0 + CELL).min(height);
 
-    #[cfg(target_arch = "aarch64")]
+    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
     {
         let mut cx = 0usize;
         while cx + 3 < sums.len() && cx * CELL + CELL * 4 <= width {
@@ -9217,7 +9222,7 @@ fn fill_cell16_stats_rolling_row(
         return;
     }
 
-    #[cfg(not(target_arch = "aarch64"))]
+    #[cfg(not(all(feature = "neon", target_arch = "aarch64")))]
     for cx in 0..sums.len() {
         let x0 = cx * CELL;
         let x1 = (x0 + CELL).min(width);
@@ -9632,7 +9637,7 @@ impl ThresholdActiveCellPackedWordMaskBuilder {
         scratch: &mut ThresholdActiveCellPackedWordMaskScratch,
         local_band_output: bool,
     ) -> EidosResult<ThresholdActiveCellPackedWordMaskReport> {
-        if self.config.tile_size < 2 || self.config.tile_size % 2 != 0 {
+        if self.config.tile_size < 2 || !self.config.tile_size.is_multiple_of(2) {
             return Err(EidosError::InvalidFrameDescriptor {
                 reason: "packed word mask builder tile size is not positive and even",
             });
@@ -11155,7 +11160,7 @@ impl ThresholdActiveCellBandEntryRunLabeler {
                             RowThresholdRunMarker::new(RowThresholdRunMarkConfig {
                                 merge_gap: row_emit_config.merge_gap,
                             });
-                        let mut probe_row_marker_scratch = RowThresholdRunMarkScratch::default();
+                        let mut probe_row_marker_scratch = RowThresholdRunMarkScratch;
                         let mut checksum = 0usize;
                         for _ in 0..packed_replay_probe_iters {
                             probe_runs.clear();
@@ -11637,7 +11642,7 @@ impl ThresholdActiveCellBandEntryRunLabeler {
                                 active_cells: active_cells_for_band,
                             },
                             &mut scratch.run.band.row_emit.row_marker,
-                            &mut args.runs,
+                            args.runs,
                         )?;
                         row_threshold_profile_add(&mut report.row_emit_us, emit_start);
                         report.mask_pixels =
@@ -14246,7 +14251,7 @@ impl RowThresholdBitmask16Reader {
         args: RowThresholdBitmask16Args<'_>,
         _scratch: &mut RowThresholdBitmask16Scratch,
     ) -> RowThresholdBitmask16Report {
-        #[cfg(target_arch = "aarch64")]
+        #[cfg(all(feature = "neon", target_arch = "aarch64"))]
         if args.x0.saturating_add(16) <= args.row.len() {
             return unsafe { self.read_neon_aarch64(args.row, args.x0, args.cutoff) };
         }
@@ -14290,7 +14295,7 @@ impl RowThresholdBitmask16Reader {
         args: RowThresholdBitmask16Args<'_>,
         _scratch: &mut RowThresholdBitmask16Scratch,
     ) -> u16 {
-        #[cfg(target_arch = "aarch64")]
+        #[cfg(all(feature = "neon", target_arch = "aarch64"))]
         if args.x0.saturating_add(16) <= args.row.len() {
             return unsafe { self.read_bits_neon_aarch64(args.row, args.x0, args.cutoff) };
         }
@@ -14305,7 +14310,7 @@ impl RowThresholdBitmask16Reader {
         bits
     }
 
-    #[cfg(target_arch = "aarch64")]
+    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
     #[allow(unsafe_code)]
     unsafe fn read_neon_aarch64(
         &self,
@@ -14324,7 +14329,7 @@ impl RowThresholdBitmask16Reader {
         }
     }
 
-    #[cfg(target_arch = "aarch64")]
+    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
     #[allow(unsafe_code)]
     unsafe fn read_bits_neon_aarch64(&self, row: &[u8], x0: usize, cutoff: u8) -> u16 {
         use std::arch::aarch64::*;
@@ -14460,7 +14465,7 @@ impl RowThresholdBitmaskWideReader {
         args: RowThresholdBitmask64SameCutoffArgs<'_>,
         scratch: &mut RowThresholdBitmaskWideScratch,
     ) -> RowThresholdBitmask64Report {
-        #[cfg(target_arch = "aarch64")]
+        #[cfg(all(feature = "neon", target_arch = "aarch64"))]
         if args.count > 1
             && args.count <= 4
             && args
@@ -14501,7 +14506,7 @@ impl RowThresholdBitmaskWideReader {
         args: RowThresholdBitmask64SameCutoffArgs<'_>,
         scratch: &mut RowThresholdBitmaskWideScratch,
     ) -> u64 {
-        #[cfg(target_arch = "aarch64")]
+        #[cfg(all(feature = "neon", target_arch = "aarch64"))]
         if args.count > 1
             && args.count <= 4
             && args
@@ -14594,7 +14599,7 @@ impl RowThresholdBitmaskWideReader {
     }
 }
 
-#[cfg(target_arch = "aarch64")]
+#[cfg(all(feature = "neon", target_arch = "aarch64"))]
 #[allow(unsafe_code)]
 unsafe fn read_same_cutoff_u64_neon_aarch64(
     gray: &[u8],
@@ -14617,7 +14622,7 @@ unsafe fn read_same_cutoff_u64_neon_aarch64(
     }
 }
 
-#[cfg(target_arch = "aarch64")]
+#[cfg(all(feature = "neon", target_arch = "aarch64"))]
 #[allow(unsafe_code)]
 unsafe fn read_same_cutoff_bits_u64_neon_aarch64(
     gray: &[u8],
@@ -14637,7 +14642,7 @@ unsafe fn read_same_cutoff_bits_u64_neon_aarch64(
     bits
 }
 
-#[cfg(target_arch = "aarch64")]
+#[cfg(all(feature = "neon", target_arch = "aarch64"))]
 #[allow(unsafe_code)]
 unsafe fn read_same_cutoff_bits_u64_neon_aarch64_unrolled(
     gray: &[u8],
@@ -14704,7 +14709,7 @@ impl RowThresholdBitmask16Filler {
         args: RowThresholdBitmask16FillArgs<'_>,
         scratch: &mut RowThresholdBitmask16FillScratch,
     ) -> RowThresholdBitmask16FillReport {
-        #[cfg(target_arch = "aarch64")]
+        #[cfg(all(feature = "neon", target_arch = "aarch64"))]
         if args.x0.saturating_add(16) <= args.stride {
             return unsafe { self.fill_neon_aarch64(args) };
         }
@@ -14743,7 +14748,7 @@ impl RowThresholdBitmask16Filler {
         report
     }
 
-    #[cfg(target_arch = "aarch64")]
+    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
     #[allow(unsafe_code)]
     unsafe fn fill_neon_aarch64(
         &self,
@@ -14782,7 +14787,7 @@ impl RowThresholdBitmask16Filler {
     }
 }
 
-#[cfg(target_arch = "aarch64")]
+#[cfg(all(feature = "neon", target_arch = "aarch64"))]
 #[allow(unsafe_code)]
 unsafe fn neon_movemask16_u8(maskv: std::arch::aarch64::uint8x16_t) -> u16 {
     use std::arch::aarch64::*;
@@ -14802,7 +14807,7 @@ unsafe fn neon_movemask16_u8(maskv: std::arch::aarch64::uint8x16_t) -> u16 {
     lo | (hi << 8)
 }
 
-#[cfg(target_arch = "aarch64")]
+#[cfg(all(feature = "neon", target_arch = "aarch64"))]
 #[allow(unsafe_code)]
 unsafe fn neon_movemask16_u8_addv(maskv: std::arch::aarch64::uint8x16_t) -> u16 {
     use std::arch::aarch64::*;
@@ -15310,7 +15315,7 @@ impl ImageCellGridStatsBuilder {
         args.mins.resize(cells, 0);
         args.maxs.resize(cells, 0);
 
-        #[cfg(target_arch = "aarch64")]
+        #[cfg(all(feature = "neon", target_arch = "aarch64"))]
         if cell_size == 16 {
             fill_cell16_stats_neon(
                 args.src,
@@ -15365,8 +15370,8 @@ impl ImageCellGridStatsBuilder {
         }
         if y_start > y_end
             || y_end > args.height
-            || y_start % self.config.cell_size != 0
-            || (y_end != args.height && y_end % self.config.cell_size != 0)
+            || !y_start.is_multiple_of(self.config.cell_size)
+            || (y_end != args.height && !y_end.is_multiple_of(self.config.cell_size))
         {
             return Err(EidosError::InvalidFrameDescriptor {
                 reason: "image cell grid stats builder row range is not cell aligned",
@@ -15394,7 +15399,7 @@ impl ImageCellGridStatsBuilder {
         let row_start = y_start / cell_size;
         let row_end = y_end.div_ceil(cell_size).min(rows);
 
-        #[cfg(target_arch = "aarch64")]
+        #[cfg(all(feature = "neon", target_arch = "aarch64"))]
         if cell_size == 16 {
             fill_cell16_stats_neon_range(
                 args.src,
@@ -15438,7 +15443,7 @@ impl ImageCellGridStatsBuilder {
     }
 }
 
-#[cfg(target_arch = "aarch64")]
+#[cfg(all(feature = "neon", target_arch = "aarch64"))]
 #[allow(unsafe_code)]
 fn fill_cell16_stats_neon(
     src: &[u8],
@@ -15457,7 +15462,7 @@ fn fill_cell16_stats_neon(
     );
 }
 
-#[cfg(target_arch = "aarch64")]
+#[cfg(all(feature = "neon", target_arch = "aarch64"))]
 #[allow(unsafe_code)]
 fn fill_cell16_stats_neon_range(
     src: &[u8],
@@ -15513,7 +15518,7 @@ fn fill_cell16_stats_neon_range(
     }
 }
 
-#[cfg(target_arch = "aarch64")]
+#[cfg(all(feature = "neon", target_arch = "aarch64"))]
 #[allow(unsafe_code, unsafe_op_in_unsafe_fn)]
 #[inline(always)]
 unsafe fn neon_tile_stats_u8(
@@ -15608,7 +15613,7 @@ unsafe fn neon_tile_stats_u8(
     (sum, min_value, max_value)
 }
 
-#[cfg(target_arch = "aarch64")]
+#[cfg(all(feature = "neon", target_arch = "aarch64"))]
 #[allow(unsafe_code, unsafe_op_in_unsafe_fn)]
 #[inline(always)]
 unsafe fn neon_four_cell16_stats_u8(
@@ -15706,7 +15711,7 @@ unsafe fn neon_four_cell16_stats_u8(
     ]
 }
 
-#[cfg(target_arch = "aarch64")]
+#[cfg(all(feature = "neon", target_arch = "aarch64"))]
 #[allow(unsafe_code, unsafe_op_in_unsafe_fn)]
 #[inline(always)]
 unsafe fn neon_two_cell16_stats_u8(
@@ -19621,8 +19626,8 @@ mod tests {
         let mut packed_bitmask_scratch = RowThresholdBitmask16Scratch;
         let mut unpacked_wide_scratch = RowThresholdBitmaskWideScratch::default();
         let mut packed_wide_scratch = RowThresholdBitmaskWideScratch::default();
-        let mut unpacked_marker_scratch = RowThresholdRunMarkScratch::default();
-        let mut packed_marker_scratch = RowThresholdRunMarkScratch::default();
+        let mut unpacked_marker_scratch = RowThresholdRunMarkScratch;
+        let mut packed_marker_scratch = RowThresholdRunMarkScratch;
         let mut word_bitmask_scratch = RowThresholdBitmask16Scratch;
         let mut word_wide_scratch = RowThresholdBitmaskWideScratch::default();
         let mut row_words = vec![0u64; width.div_ceil(64)];
@@ -19714,7 +19719,7 @@ mod tests {
 
         for merge_gap in [1, 2] {
             let mut runs = Vec::<crate::ComponentRunRecord>::new();
-            let mut row_offsets = vec![0usize; HEIGHT + 1];
+            let mut row_offsets = [0usize; HEIGHT + 1];
             for (y, bits) in rows.into_iter().enumerate() {
                 row_offsets[y] = runs.len();
                 let mut pending = None;

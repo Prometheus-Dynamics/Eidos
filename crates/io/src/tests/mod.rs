@@ -128,6 +128,8 @@ pub(super) fn operation_metrics_reports_render_markdown_and_compact_json() {
         operation_id: CvOperationId::MaskThresholdLuma,
         selected_path: CvPathKind::Native,
         selected_backend: CvBackendKind::ScalarSpecialized,
+        selected_parallelism: eidos_core::CvParallelismKind::Rayon,
+        worker_threads: 2,
         input_format: Some(FourCc::R8),
         output_format: Some(FourCc::R8),
         dimensions: Some(CvDimensions {
@@ -171,6 +173,8 @@ pub(super) fn operation_metrics_reports_render_markdown_and_compact_json() {
     assert!(markdown.contains("(1000)"));
     assert!(markdown.contains("(1) |"));
     assert!(markdown.contains("(2) |"));
+    assert!(markdown.contains("| Parallelism |"));
+    assert!(markdown.contains("| Worker threads | 2 |"));
     assert!(markdown.contains("| Input bytes read | 2 |"));
     assert!(markdown.contains("| Model footprint bytes | 8 |"));
     assert!(markdown.contains("| Output bytes written | 2 |"));
@@ -179,6 +183,7 @@ pub(super) fn operation_metrics_reports_render_markdown_and_compact_json() {
     assert!(json.contains("\"operation_id\": 1000"));
     assert!(json.contains("\"selected_path\": 1"));
     assert!(json.contains("\"selected_backend\": 2"));
+    assert!(json.contains("\"selected_parallelism\": 2"));
     assert!(!json.contains("MaskThresholdLuma"));
     assert_eq!(decoded, metrics);
     let _ = fs::remove_file(path);

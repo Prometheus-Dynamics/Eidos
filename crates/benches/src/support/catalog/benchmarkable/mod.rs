@@ -2,10 +2,11 @@ use super::*;
 pub(crate) fn is_benchmarkable(
     crate_name: &str,
     operation: &str,
-    path: &CvPathDeclaration,
+    input_format: FourCc,
+    output_format: FourCc,
 ) -> bool {
-    fixture_format_for_fourcc(path.input_format).is_some()
-        && fixture_format_for_fourcc(path.output_format).is_some()
+    fixture_format_for_fourcc(input_format).is_some()
+        && fixture_format_for_fourcc(output_format).is_some()
         && matches!(
             (crate_name, operation),
             ("mask", "threshold")
@@ -62,6 +63,8 @@ pub(crate) fn is_benchmarkable(
                 | ("filter", "convolve_luma")
                 | ("filter", "edge_luma")
                 | ("filter", "sobel_edges")
+                | ("filter", "prewitt_edges")
+                | ("filter", "scharr_edges")
                 | ("filter", "compute_gradient")
                 | ("filter", "convolve_luma_f32")
                 | ("filter", "contrast_stretch")
@@ -94,6 +97,7 @@ pub(crate) fn is_benchmarkable(
                 | ("color", "adjust_color")
                 | ("color", "bayer_to_luma")
                 | ("color", "bayer_demosaic_to_rgb")
+                | ("color", "bayer_demosaic_bilinear_3x3_to_rgb")
                 | ("color", "channel_swap")
                 | ("color", "in_place_channel_swap")
                 | ("color", "alpha_premultiply")

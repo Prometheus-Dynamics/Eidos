@@ -12,6 +12,7 @@ description = "Frame geometry operations for Eidos."
 eidos-core.workspace = true
 eidos-frame.workspace = true
 eidos-sampling.workspace = true
+rayon = { workspace = true, optional = true }
 
 [dev-dependencies]
 eidos-test-fixtures.workspace = true
@@ -19,10 +20,10 @@ eidos-test-fixtures.workspace = true
 [features]
 default = []
 metrics = ["eidos-core/metrics"]
-rayon = []
-simd = []
-neon = ["eidos-frame/neon"]
-x86 = ["eidos-frame/x86"]
+rayon = ["dep:rayon", "eidos-frame/rayon"]
+simd = ["eidos-frame/simd", "eidos-sampling/simd"]
+neon = ["eidos-frame/neon", "eidos-sampling/neon"]
+x86 = ["eidos-frame/x86", "eidos-sampling/x86"]
 
 [lints.rust]
 unsafe_code = "deny"
@@ -31,6 +32,12 @@ unused_lifetimes = "deny"
 unused_attributes = "deny"
 
 [lints.clippy]
+# Row kernels pass explicit plane/stride operands and use indexed loops
+# whose linked code is audited; keep those shapes.
+too_many_arguments = "allow"
+needless_range_loop = "allow"
+# Zero-guarded divisions read more clearly than `checked_div` chains.
+manual_checked_ops = "allow"
 dbg_macro = "deny"
 print_stderr = "deny"
 print_stdout = "deny"

@@ -96,6 +96,255 @@ fn equalize_histogram_reports_fixed_scratch_capacity_across_frames() {
 }
 
 #[test]
+fn lookup_adjustments_declare_and_report_native_scalar_paths() {
+    fn assert_paths(
+        paths: &'static [eidos_core::CvPathDeclaration],
+        operation_id: CvOperationId,
+        input_reads_per_pixel: u8,
+        expects_scratch: bool,
+    ) {
+        for format in [FourCc::R8, FourCc::GREY] {
+            let path = cv_path_declaration(paths, format, format).expect("native luma path");
+            assert_eq!(path.operation_id, operation_id);
+            assert_eq!(path.path_kind, CvPathKind::Native);
+            assert_eq!(path.io_shape.input_reads_per_pixel, input_reads_per_pixel);
+            assert_eq!(path.io_shape.output_writes_per_pixel, 1);
+            assert_eq!(path.expects_scratch, expects_scratch);
+        }
+        assert!(cv_path_declaration(paths, FourCc::BGR3, FourCc::BGR3).is_none());
+    }
+
+    assert_paths(
+        ApplyLut::supported_paths(),
+        CvOperationId::FilterApplyLut,
+        1,
+        false,
+    );
+    assert_paths(
+        GammaCorrection::supported_paths(),
+        CvOperationId::FilterGammaCorrection,
+        1,
+        false,
+    );
+    assert_paths(
+        LogIntensityCorrection::supported_paths(),
+        CvOperationId::FilterLogIntensityCorrection,
+        1,
+        false,
+    );
+    assert_paths(
+        EqualizeHistogram::supported_paths(),
+        CvOperationId::FilterEqualizeHistogram,
+        2,
+        true,
+    );
+
+    let pixels = [0, 16, 64, 128, 192, 224, 240, 255];
+    let mut frame = luma_frame(4, 2, 3, &pixels);
+    let mut table = [0u8; 256];
+    for (index, value) in table.iter_mut().enumerate() {
+        *value = 255 - index as u8;
+    }
+    let mut lut = ApplyLut::new(table)
+        .with_metrics_level(CvMetricsLevel::Summary)
+        .with_path_policy(CvPathPolicy::RequireNative);
+    lut.apply(LutArgs { frame: &mut frame }).expect("lut");
+    assert_lookup_metrics(
+        lut.metrics(),
+        CvOperationId::FilterApplyLut,
+        8,
+        8,
+        0,
+        std::mem::size_of::<[u8; 256]>(),
+    );
+    assert_luma_padding(frame.as_frame(), 4, 2, 0xA5);
+
+    let mut gamma_frame = luma_frame(4, 2, 3, &pixels);
+    let mut gamma = GammaCorrection::new(GammaConfig { gamma: 2.2 })
+        .with_metrics_level(CvMetricsLevel::Summary);
+    gamma
+        .apply(LumaInPlaceArgs {
+            frame: &mut gamma_frame,
+        })
+        .expect("gamma");
+    assert_lookup_metrics(
+        gamma.metrics(),
+        CvOperationId::FilterGammaCorrection,
+        8,
+        8,
+        0,
+        std::mem::size_of::<[u8; 256]>(),
+    );
+
+    let mut log_frame = luma_frame(4, 2, 3, &pixels);
+    let mut log = LogIntensityCorrection::new(LogIntensityConfig { gain: 8.0 })
+        .with_metrics_level(CvMetricsLevel::Summary);
+    log.apply(LumaInPlaceArgs {
+        frame: &mut log_frame,
+    })
+    .expect("log correction");
+    assert_lookup_metrics(
+        log.metrics(),
+        CvOperationId::FilterLogIntensityCorrection,
+        8,
+        8,
+        0,
+        std::mem::size_of::<[u8; 256]>(),
+    );
+
+    let mut equalize_frame = luma_frame(4, 2, 3, &pixels);
+    let mut equalize = EqualizeHistogram::new().with_metrics_level(CvMetricsLevel::Summary);
+    equalize
+        .apply(LumaInPlaceArgs {
+            frame: &mut equalize_frame,
+        })
+        .expect("equalize");
+    assert_lookup_metrics(
+        equalize.metrics(),
+        CvOperationId::FilterEqualizeHistogram,
+        16,
+        8,
+        std::mem::size_of::<[u32; 256]>(),
+        equalize.retained_capacity_bytes(),
+    );
+    assert_eq!(equalize.histogram().iter().copied().sum::<u32>(), 8);
+    assert_luma_padding(equalize_frame.as_frame(), 4, 2, 0xA5);
+}
+
+fn assert_lookup_metrics(
+    metrics: &eidos_core::CvOperationMetrics,
+    operation_id: CvOperationId,
+    input_pixels: u64,
+    output_pixels: u64,
+    scratch_bytes: usize,
+    retained_bytes: usize,
+) {
+    assert_eq!(metrics.operation_id, operation_id);
+    assert_eq!(metrics.input_format, Some(FourCc::R8));
+    assert_eq!(metrics.output_format, Some(FourCc::R8));
+    assert_eq!(metrics.selected_path, CvPathKind::Native);
+    assert_eq!(metrics.selected_backend, CvBackendKind::ScalarSpecialized);
+    assert_eq!(metrics.selected_parallelism, CvParallelismKind::Serial);
+    assert_eq!(metrics.worker_threads, 1);
+    assert_eq!(metrics.counters.input_pixels_read, input_pixels);
+    assert_eq!(metrics.counters.output_pixels_written, output_pixels);
+    assert_eq!(metrics.counters.input_bytes_read, input_pixels);
+    assert_eq!(metrics.counters.output_bytes_written, output_pixels);
+    assert_eq!(metrics.counters.scratch_high_water_bytes, scratch_bytes);
+    assert_eq!(
+        metrics.counters.retained_buffer_high_water_bytes,
+        retained_bytes
+    );
+}
+
+#[cfg(feature = "rayon")]
+#[test]
+fn lookup_adjustments_match_between_one_and_two_thread_pools_with_padding() {
+    const WIDTH: usize = 512;
+    const HEIGHT: usize = 256;
+    const PADDING: usize = 19;
+    let pixels = (0..WIDTH * HEIGHT)
+        .map(|index| {
+            let x = index % WIDTH;
+            let y = index / WIDTH;
+            ((x * 37 + y * 53 + (x ^ y) * 11) & 0xFF) as u8
+        })
+        .collect::<Vec<_>>();
+    let serial_pool = rayon::ThreadPoolBuilder::new()
+        .num_threads(1)
+        .build()
+        .expect("serial pool");
+    let parallel_pool = rayon::ThreadPoolBuilder::new()
+        .num_threads(2)
+        .build()
+        .expect("parallel pool");
+
+    let mut table = [0u8; 256];
+    for (index, value) in table.iter_mut().enumerate() {
+        *value = (index as u8).rotate_left(1);
+    }
+    assert_lookup_parallel_parity(
+        "apply LUT",
+        &pixels,
+        &serial_pool,
+        &parallel_pool,
+        || ApplyLut::new(table),
+        |op, frame| op.apply(LutArgs { frame }),
+    );
+    assert_lookup_parallel_parity(
+        "gamma correction",
+        &pixels,
+        &serial_pool,
+        &parallel_pool,
+        || GammaCorrection::new(GammaConfig { gamma: 2.2 }),
+        |op, frame| op.apply(LumaInPlaceArgs { frame }),
+    );
+    assert_lookup_parallel_parity(
+        "log correction",
+        &pixels,
+        &serial_pool,
+        &parallel_pool,
+        || LogIntensityCorrection::new(LogIntensityConfig { gain: 8.0 }),
+        |op, frame| op.apply(LumaInPlaceArgs { frame }),
+    );
+    assert_lookup_parallel_parity(
+        "histogram equalization",
+        &pixels,
+        &serial_pool,
+        &parallel_pool,
+        EqualizeHistogram::new,
+        |op, frame| op.apply(LumaInPlaceArgs { frame }),
+    );
+
+    fn assert_lookup_parallel_parity<Op, Make, Apply>(
+        label: &str,
+        pixels: &[u8],
+        serial_pool: &rayon::ThreadPool,
+        parallel_pool: &rayon::ThreadPool,
+        make: Make,
+        apply: Apply,
+    ) where
+        Op: CvInstrumentedOp + Send,
+        Make: Fn() -> Op,
+        Apply: Fn(&mut Op, &mut LumaFrame) -> EidosResult<()> + Sync,
+    {
+        let mut serial_frame = luma_frame(WIDTH as u32, HEIGHT as u32, PADDING, pixels);
+        let mut parallel_frame = luma_frame(WIDTH as u32, HEIGHT as u32, PADDING, pixels);
+        let mut serial = make();
+        let mut parallel = make();
+        serial.set_metrics_level(CvMetricsLevel::Summary);
+        parallel.set_metrics_level(CvMetricsLevel::Summary);
+
+        serial_pool
+            .install(|| apply(&mut serial, &mut serial_frame))
+            .unwrap_or_else(|error| panic!("serial {label} failed: {error}"));
+        parallel_pool
+            .install(|| apply(&mut parallel, &mut parallel_frame))
+            .unwrap_or_else(|error| panic!("parallel {label} failed: {error}"));
+
+        assert_eq!(
+            serial.metrics().selected_parallelism,
+            CvParallelismKind::Serial,
+            "{label}"
+        );
+        assert_eq!(serial.metrics().worker_threads, 1, "{label}");
+        assert_eq!(
+            parallel.metrics().selected_parallelism,
+            CvParallelismKind::Rayon,
+            "{label}"
+        );
+        assert_eq!(parallel.metrics().worker_threads, 2, "{label}");
+        assert_eq!(
+            visible_luma_bytes(serial_frame.as_frame(), WIDTH, HEIGHT),
+            visible_luma_bytes(parallel_frame.as_frame(), WIDTH, HEIGHT),
+            "{label}"
+        );
+        assert_luma_padding(serial_frame.as_frame(), WIDTH, HEIGHT, 0xA5);
+        assert_luma_padding(parallel_frame.as_frame(), WIDTH, HEIGHT, 0xA5);
+    }
+}
+
+#[test]
 fn lut_contrast_stretch_and_minmax_normalize_mutate_luma_in_place() {
     let mut frame = LumaFrame::from_frame_unchecked(
         FrameFixture::new(FixtureSize {
@@ -452,6 +701,94 @@ fn filter_format_policy_exposes_supported_and_rejected_sources() {
     assert_eq!(
         compressed.support,
         FilterFormatSupport::UnsupportedCompressed
+    );
+}
+
+#[test]
+fn image_pyramid_declares_and_accepts_its_ten_luma_sources() {
+    let cases = [
+        (FixtureFormat::R8, FourCc::R8, CvPathKind::Native, 1),
+        (FixtureFormat::Grey, FourCc::GREY, CvPathKind::Native, 1),
+        (FixtureFormat::Nv12, FourCc::NV12, CvPathKind::Native, 1),
+        (
+            FixtureFormat::Yuyv,
+            FourCc::YUYV,
+            CvPathKind::DerivedLuma,
+            2,
+        ),
+        (
+            FixtureFormat::Rgb3,
+            FourCc::RG24,
+            CvPathKind::DerivedLuma,
+            3,
+        ),
+        (
+            FixtureFormat::Rgb3FourCc,
+            FourCc::RGB3,
+            CvPathKind::DerivedLuma,
+            3,
+        ),
+        (
+            FixtureFormat::Bgr3,
+            FourCc::BGR3,
+            CvPathKind::DerivedLuma,
+            3,
+        ),
+        (
+            FixtureFormat::Bg24,
+            FourCc::BG24,
+            CvPathKind::DerivedLuma,
+            3,
+        ),
+        (
+            FixtureFormat::Rgba,
+            FourCc::RGBA,
+            CvPathKind::DerivedLuma,
+            4,
+        ),
+        (
+            FixtureFormat::Bgra,
+            FourCc::BGRA,
+            CvPathKind::DerivedLuma,
+            4,
+        ),
+    ];
+
+    assert_eq!(ImagePyramid::supported_paths().len(), cases.len());
+    for (fixture_format, input_format, expected_kind, input_bytes) in cases {
+        let path = cv_path_declaration(ImagePyramid::supported_paths(), input_format, FourCc::R8)
+            .unwrap_or_else(|| panic!("missing pyramid path for {input_format:?}"));
+        assert_eq!(path.operation_id, CvOperationId::FilterImagePyramid);
+        assert_eq!(path.path_kind, expected_kind);
+        assert_eq!(path.io_shape.input_reads_per_pixel, input_bytes);
+        assert_eq!(path.io_shape.output_writes_per_pixel, 1);
+
+        let src = FrameFixture::new(FixtureSize {
+            width: 4,
+            height: 4,
+        })
+        .format(fixture_format)
+        .stride_padding(3)
+        .pattern(FixturePattern::HorizontalGradient)
+        .build()
+        .expect("pyramid source");
+        let mut pyramid = ImagePyramid::new(ImagePyramidConfig {
+            levels: 2,
+            border: BorderMode::Clamp,
+        })
+        .with_metrics_level(CvMetricsLevel::Summary);
+        let output = pyramid
+            .apply(FrameToOwnedPyramidArgs { src: &src })
+            .unwrap_or_else(|error| {
+                panic!("declared pyramid path for {input_format:?} was rejected: {error}")
+            });
+        assert_eq!(output.levels.len(), 2);
+        assert_eq!(output.levels[0].as_frame().descriptor().fourcc, FourCc::R8);
+        assert_eq!(pyramid.metrics().selected_path, expected_kind);
+    }
+
+    assert!(
+        cv_path_declaration(ImagePyramid::supported_paths(), FourCc::MJPG, FourCc::R8).is_none()
     );
 }
 
