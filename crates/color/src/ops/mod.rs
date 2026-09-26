@@ -108,14 +108,7 @@ fn record_row_parallelism(
     metrics: &mut eidos_core::CvMetricsState,
     execution: eidos_frame::row_execution::RowExecutionReport,
 ) {
-    metrics.select_parallelism(
-        if execution.used_rayon() {
-            eidos_core::CvParallelismKind::Rayon
-        } else {
-            eidos_core::CvParallelismKind::Serial
-        },
-        execution.worker_threads(),
-    );
+    execution.record_into(metrics);
 }
 
 fn finish_color_row_operation(

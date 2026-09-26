@@ -51,14 +51,7 @@ impl AbsoluteDifference {
         ));
         let result = write_abs_diff_rows(prev_rows, current_rows, args.dst.as_frame_mut());
         if let Ok(execution) = &result {
-            self.metrics.select_parallelism(
-                if execution.used_rayon() {
-                    eidos_core::CvParallelismKind::Rayon
-                } else {
-                    eidos_core::CvParallelismKind::Serial
-                },
-                execution.worker_threads(),
-            );
+            execution.record_into(&mut self.metrics);
             record_absolute_difference_metrics(
                 &mut self.metrics,
                 args.prev,

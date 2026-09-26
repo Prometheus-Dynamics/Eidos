@@ -26,11 +26,7 @@ impl TransformExecution {
         bytes_per_pixel: usize,
     ) -> Self {
         Self {
-            parallelism: if rows.used_rayon() {
-                CvParallelismKind::Rayon
-            } else {
-                CvParallelismKind::Serial
-            },
+            parallelism: rows.parallelism(),
             worker_threads: rows.worker_threads(),
             pixels,
             bytes_per_pixel,

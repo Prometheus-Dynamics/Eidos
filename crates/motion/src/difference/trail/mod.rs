@@ -73,7 +73,7 @@ impl MotionTrail {
             },
         );
         if let Ok(execution) = &result {
-            record_row_execution(&mut self.metrics, *execution);
+            execution.record_into(&mut self.metrics);
             let pixels = u64::from(mask_descriptor.width) * u64::from(mask_descriptor.height);
             self.metrics.record_pixels(pixels.saturating_mul(2), pixels);
             self.metrics

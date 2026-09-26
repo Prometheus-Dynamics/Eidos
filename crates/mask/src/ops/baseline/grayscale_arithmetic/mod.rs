@@ -4,7 +4,7 @@ pub(crate) fn grayscale_arithmetic_rows(
     lhs: eidos_frame::LumaRows<'_>,
     rhs: eidos_frame::LumaRows<'_>,
     dst: &mut eidos_core::FrameLease,
-) -> EidosResult<GrayscaleArithmeticExecutionReport> {
+) -> EidosResult<eidos_frame::row_execution::ExecutionSummary> {
     let dst_shape = dst.plane_shape(0)?;
     if lhs.len() != rhs.len()
         || lhs.width() != rhs.width()
@@ -26,7 +26,7 @@ pub(crate) fn grayscale_arithmetic_rows(
         if !eidos_frame::row_execution::auto_prefers_rayon(lhs.len(), visible_bytes)
             && grayscale_arithmetic_tightly_packed(config, lhs, rhs, dst)?
         {
-            return Ok(GrayscaleArithmeticExecutionReport::serial());
+            return Ok(eidos_frame::row_execution::ExecutionSummary::serial());
         }
     }
 
@@ -54,37 +54,7 @@ pub(crate) fn grayscale_arithmetic_rows(
         }
         Ok(())
     })?;
-    Ok(GrayscaleArithmeticExecutionReport::from_rows(rows))
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct GrayscaleArithmeticExecutionReport {
-    used_rayon: bool,
-    worker_threads: usize,
-}
-
-impl GrayscaleArithmeticExecutionReport {
-    const fn serial() -> Self {
-        Self {
-            used_rayon: false,
-            worker_threads: 1,
-        }
-    }
-
-    const fn from_rows(report: eidos_frame::row_execution::RowExecutionReport) -> Self {
-        Self {
-            used_rayon: report.used_rayon(),
-            worker_threads: report.worker_threads(),
-        }
-    }
-
-    pub(crate) const fn used_rayon(self) -> bool {
-        self.used_rayon
-    }
-
-    pub(crate) const fn worker_threads(self) -> usize {
-        self.worker_threads
-    }
+    Ok(eidos_frame::row_execution::ExecutionSummary::from(rows))
 }
 
 /// Processes two contiguous native luma spans as one serial kernel call.

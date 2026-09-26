@@ -7,8 +7,7 @@ pub(crate) use crate::{
     WarpPerspectiveWindowArgs,
 };
 pub(crate) use eidos_core::{
-    CvDimensions, CvMetricsState, CvOperationId, CvParallelismKind, CvPathDeclaration, CvPathKind,
-    EidosError, FourCc,
+    CvDimensions, CvMetricsState, CvOperationId, CvPathDeclaration, CvPathKind, EidosError, FourCc,
 };
 pub(crate) use eidos_frame::{
     FrameFormatClass, validate_no_alias_if_required, validate_readable, validate_writable,
@@ -64,14 +63,7 @@ fn finish_warp_metrics(
     if let Ok(execution) = &result {
         metrics.select_path(CvPathKind::Native);
         metrics.select_backend(execution.kernel.backend);
-        metrics.select_parallelism(
-            if execution.kernel.rows.used_rayon() {
-                CvParallelismKind::Rayon
-            } else {
-                CvParallelismKind::Serial
-            },
-            execution.kernel.rows.worker_threads(),
-        );
+        execution.kernel.rows.record_into(metrics);
         metrics.record_pixels(
             execution.input_pixels as u64,
             execution.output_pixels as u64,

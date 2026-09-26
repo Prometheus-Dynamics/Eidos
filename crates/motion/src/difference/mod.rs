@@ -39,17 +39,3 @@ pub(crate) fn pointwise_u8_backend(width: usize) -> CvBackendKind {
     let _ = width;
     CvBackendKind::ScalarSpecialized
 }
-
-pub(crate) fn record_row_execution(
-    metrics: &mut eidos_core::CvMetricsState,
-    execution: eidos_frame::row_execution::RowExecutionReport,
-) {
-    metrics.select_parallelism(
-        if execution.used_rayon() {
-            CvParallelismKind::Rayon
-        } else {
-            CvParallelismKind::Serial
-        },
-        execution.worker_threads(),
-    );
-}

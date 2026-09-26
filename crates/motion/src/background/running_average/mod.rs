@@ -1,8 +1,8 @@
 use super::baseline::*;
 use super::*;
 use eidos_core::{
-    CvBackendKind, CvDimensions, CvInstrumentedOp, CvOperationId, CvParallelismKind,
-    CvPathDeclaration, CvPathKind, CvPathPolicy, FourCc,
+    CvBackendKind, CvDimensions, CvInstrumentedOp, CvOperationId, CvPathDeclaration, CvPathKind,
+    CvPathPolicy, FourCc,
 };
 use eidos_frame::{LumaSourceKind, row_execution};
 use std::mem::size_of;
@@ -178,14 +178,7 @@ pub(crate) fn record_background_parallelism(
     metrics: &mut eidos_core::CvMetricsState,
     report: row_execution::RowExecutionReport,
 ) {
-    metrics.select_parallelism(
-        if report.used_rayon() {
-            CvParallelismKind::Rayon
-        } else {
-            CvParallelismKind::Serial
-        },
-        report.worker_threads(),
-    );
+    report.record_into(metrics);
 }
 
 eidos_core::impl_cv_instrumented_op!(

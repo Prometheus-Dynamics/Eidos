@@ -49,7 +49,7 @@ pub(crate) fn write_abs_diff_rows(
     prev: LumaRows<'_>,
     current: LumaRows<'_>,
     dst: &mut eidos_core::FrameLease,
-) -> EidosResult<MotionRowExecutionReport> {
+) -> EidosResult<eidos_frame::row_execution::ExecutionSummary> {
     let dst_shape = dst.plane_shape(0)?;
     if prev.len() != current.len()
         || prev.width() != current.width()
@@ -69,7 +69,7 @@ pub(crate) fn write_abs_diff_rows(
     if !eidos_frame::row_execution::auto_prefers_rayon(prev.len(), visible_len)
         && write_abs_diff_contiguous(prev, current, dst, visible_len)?
     {
-        return Ok(MotionRowExecutionReport::serial());
+        return Ok(eidos_frame::row_execution::ExecutionSummary::serial());
     }
 
     let rows = eidos_frame::row_execution::for_each_visible_row_mut(dst, 0, |y, dst_row| {
@@ -83,7 +83,7 @@ pub(crate) fn write_abs_diff_rows(
         }
         Ok(())
     })?;
-    Ok(MotionRowExecutionReport::from_rows(rows))
+    Ok(eidos_frame::row_execution::ExecutionSummary::from(rows))
 }
 
 /// Processes compatible tight source planes as one serial absolute-difference

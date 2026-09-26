@@ -103,6 +103,98 @@ impl RowExecutionReport {
     pub const fn visible_bytes(self) -> usize {
         self.visible_bytes
     }
+
+    /// The executor this traversal ran on, as operation telemetry names it.
+    pub const fn parallelism(self) -> eidos_core::CvParallelismKind {
+        ExecutionSummary::from_rows(self).parallelism()
+    }
+
+    /// Records this traversal's executor and worker count as the operation's
+    /// selected parallelism.
+    pub fn record_into(self, metrics: &mut eidos_core::CvMetricsState) {
+        ExecutionSummary::from_rows(self).record_into(metrics);
+    }
+}
+
+/// The executor an operation used, merged across all of its traversals.
+///
+/// Multi-pass operations fold each pass in with [`ExecutionSummary::merge`]:
+/// the operation counts as parallel if any pass ran on Rayon, and reports the
+/// largest worker pool it used.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ExecutionSummary {
+    used_rayon: bool,
+    worker_threads: usize,
+}
+
+impl ExecutionSummary {
+    pub const fn serial() -> Self {
+        Self {
+            used_rayon: false,
+            worker_threads: 1,
+        }
+    }
+
+    pub const fn from_rows(report: RowExecutionReport) -> Self {
+        Self {
+            used_rayon: report.used_rayon(),
+            worker_threads: report.worker_threads(),
+        }
+    }
+
+    pub const fn from_parallelism(
+        parallelism: eidos_core::CvParallelismKind,
+        worker_threads: usize,
+    ) -> Self {
+        Self {
+            used_rayon: matches!(parallelism, eidos_core::CvParallelismKind::Rayon),
+            worker_threads,
+        }
+    }
+
+    pub fn merge(&mut self, other: impl Into<Self>) {
+        let other = other.into();
+        self.used_rayon |= other.used_rayon;
+        self.worker_threads = self.worker_threads.max(other.worker_threads);
+    }
+
+    pub const fn used_rayon(self) -> bool {
+        self.used_rayon
+    }
+
+    pub const fn worker_threads(self) -> usize {
+        if self.worker_threads == 0 {
+            1
+        } else {
+            self.worker_threads
+        }
+    }
+
+    pub const fn parallelism(self) -> eidos_core::CvParallelismKind {
+        if self.used_rayon {
+            eidos_core::CvParallelismKind::Rayon
+        } else {
+            eidos_core::CvParallelismKind::Serial
+        }
+    }
+
+    /// Records the executor and worker count as the operation's selected
+    /// parallelism.
+    pub fn record_into(self, metrics: &mut eidos_core::CvMetricsState) {
+        metrics.select_parallelism(self.parallelism(), self.worker_threads());
+    }
+}
+
+impl Default for ExecutionSummary {
+    fn default() -> Self {
+        Self::serial()
+    }
+}
+
+impl From<RowExecutionReport> for ExecutionSummary {
+    fn from(report: RowExecutionReport) -> Self {
+        Self::from_rows(report)
+    }
 }
 
 /// Returns whether the shared automatic row scheduler would select Rayon for

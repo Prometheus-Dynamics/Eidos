@@ -21,7 +21,7 @@ pub(super) fn vhgw_rect_horizontal(
     radius: usize,
     dilate: bool,
     scratch: &mut Vec<u8>,
-) -> EidosResult<MorphologyExecutionReport> {
+) -> EidosResult<eidos_frame::row_execution::ExecutionSummary> {
     let src_rows = src.as_frame().visible_rows(0)?;
     let dst_rows = dst.as_frame().visible_rows(0)?;
     if src_rows.len() != dst_rows.len() || src_rows.row_bytes() != dst_rows.row_bytes() {
@@ -62,7 +62,7 @@ pub(super) fn vhgw_rect_horizontal(
             suffix,
         );
     });
-    result.map(|_| MorphologyExecutionReport::serial())
+    result.map(|_| eidos_frame::row_execution::ExecutionSummary::serial())
 }
 
 pub(super) fn vhgw_rect_vertical(
@@ -71,7 +71,7 @@ pub(super) fn vhgw_rect_vertical(
     radius: usize,
     dilate: bool,
     scratch: &mut Vec<u8>,
-) -> EidosResult<MorphologyExecutionReport> {
+) -> EidosResult<eidos_frame::row_execution::ExecutionSummary> {
     let src_rows = src.as_frame().visible_rows(0)?;
     let dst_rows = dst.as_frame().visible_rows(0)?;
     if src_rows.len() != dst_rows.len() || src_rows.row_bytes() != dst_rows.row_bytes() {
@@ -109,7 +109,7 @@ pub(super) fn vhgw_rect_vertical(
             dst_data[y * dst_stride + x] = value;
         }
     }
-    Ok(MorphologyExecutionReport::serial())
+    Ok(eidos_frame::row_execution::ExecutionSummary::serial())
 }
 
 #[cfg(feature = "rayon")]
@@ -118,7 +118,7 @@ fn vhgw_rect_horizontal_rayon(
     dst: &mut MaskFrame,
     radius: usize,
     dilate: bool,
-) -> EidosResult<MorphologyExecutionReport> {
+) -> EidosResult<eidos_frame::row_execution::ExecutionSummary> {
     let shape = dst.as_frame().plane_shape(0)?;
     {
         // Validate the complete writable layout before splitting it into
@@ -188,8 +188,13 @@ fn vhgw_rect_horizontal_rayon(
         },
     )?;
 
-    let mut report = MorphologyExecutionReport::default();
-    report.observe_parallelism(eidos_core::CvParallelismKind::Rayon, workers);
+    let mut report = eidos_frame::row_execution::ExecutionSummary::default();
+    report.merge(
+        eidos_frame::row_execution::ExecutionSummary::from_parallelism(
+            eidos_core::CvParallelismKind::Rayon,
+            workers,
+        ),
+    );
     Ok(report)
 }
 

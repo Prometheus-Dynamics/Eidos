@@ -63,7 +63,7 @@ impl HeatMapFade {
             },
         );
         if let Ok(execution) = &result {
-            record_row_execution(&mut self.metrics, *execution);
+            execution.record_into(&mut self.metrics);
             let pixels = u64::from(descriptor.width) * u64::from(descriptor.height);
             self.metrics.record_pixels(pixels, pixels);
             self.metrics.record_io_bytes(pixels, pixels);

@@ -19,7 +19,7 @@ pub(crate) fn morphology_rect_separable_bytes(
     dst: &mut MaskFrame,
     radius: usize,
     dilate: bool,
-) -> EidosResult<MorphologyExecutionReport> {
+) -> EidosResult<eidos_frame::row_execution::ExecutionSummary> {
     let src_rows = src.as_frame().visible_rows(0)?;
     let width = src_rows.row_bytes();
     let height = src_rows.len();
@@ -44,8 +44,8 @@ pub(crate) fn morphology_rect_separable_bytes(
             Ok(())
         },
     )?;
-    let mut report = MorphologyExecutionReport::default();
-    report.observe_rows(row_report);
+    let mut report = eidos_frame::row_execution::ExecutionSummary::default();
+    report.merge(row_report);
     Ok(report)
 }
 

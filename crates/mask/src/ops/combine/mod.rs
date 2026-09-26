@@ -45,14 +45,7 @@ impl MaskCombine {
             args.dst.as_frame_mut(),
         );
         if let Ok(execution) = &result {
-            self.metrics.select_parallelism(
-                if execution.used_rayon() {
-                    eidos_core::CvParallelismKind::Rayon
-                } else {
-                    eidos_core::CvParallelismKind::Serial
-                },
-                execution.worker_threads(),
-            );
+            execution.record_into(&mut self.metrics);
             let pixels = u64::from(descriptor.width) * u64::from(descriptor.height);
             self.metrics.record_pixels(pixels.saturating_mul(2), pixels);
             self.metrics

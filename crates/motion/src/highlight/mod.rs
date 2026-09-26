@@ -152,16 +152,7 @@ impl MotionHighlighter {
                 plan.apply(mask_row.data(), row);
                 Ok(())
             })
-            .map(|execution| {
-                (
-                    if execution.used_rayon() {
-                        CvParallelismKind::Rayon
-                    } else {
-                        CvParallelismKind::Serial
-                    },
-                    execution.worker_threads(),
-                )
-            })
+            .map(|execution| (execution.parallelism(), execution.worker_threads()))
         };
         if let Ok(&(parallelism, worker_threads)) = result.as_ref() {
             self.metrics.select_parallelism(parallelism, worker_threads);

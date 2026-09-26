@@ -4,7 +4,7 @@ pub(crate) fn combine_frames(
     lhs: &eidos_core::FrameLease,
     rhs: &eidos_core::FrameLease,
     dst: &mut eidos_core::FrameLease,
-) -> EidosResult<MaskCombineExecutionReport> {
+) -> EidosResult<eidos_frame::row_execution::ExecutionSummary> {
     // The facade has already established mask-compatible one-byte formats and
     // equal logical dimensions. Deriving the span from that validated
     // descriptor avoids repeating three full plane-layout walks on the tight
@@ -27,11 +27,11 @@ pub(crate) fn combine_frames(
     if !eidos_frame::row_execution::auto_prefers_rayon(height, visible_len)
         && combine_tightly_packed(mode, lhs, rhs, dst, visible_len)?
     {
-        return Ok(MaskCombineExecutionReport::serial());
+        return Ok(eidos_frame::row_execution::ExecutionSummary::serial());
     }
 
     let rows = combine_rows_fallback(mode, lhs, rhs, dst, height, row_bytes)?;
-    Ok(MaskCombineExecutionReport::from_rows(rows))
+    Ok(eidos_frame::row_execution::ExecutionSummary::from(rows))
 }
 
 #[inline(never)]
@@ -64,36 +64,6 @@ fn combine_rows_fallback(
         eidos_frame::combine_binary_mask_row(mode, lhs_row.data(), rhs_row.data(), dst_row);
         Ok(())
     })
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct MaskCombineExecutionReport {
-    used_rayon: bool,
-    worker_threads: usize,
-}
-
-impl MaskCombineExecutionReport {
-    const fn serial() -> Self {
-        Self {
-            used_rayon: false,
-            worker_threads: 1,
-        }
-    }
-
-    const fn from_rows(report: eidos_frame::row_execution::RowExecutionReport) -> Self {
-        Self {
-            used_rayon: report.used_rayon(),
-            worker_threads: report.worker_threads(),
-        }
-    }
-
-    pub(crate) const fn used_rayon(self) -> bool {
-        self.used_rayon
-    }
-
-    pub(crate) const fn worker_threads(self) -> usize {
-        self.worker_threads
-    }
 }
 
 /// Combines three tight mask planes in one kernel call.

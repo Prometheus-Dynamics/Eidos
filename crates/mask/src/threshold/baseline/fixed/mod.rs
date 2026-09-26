@@ -36,7 +36,7 @@ pub(crate) fn threshold_luma_frame(
     level: u8,
     src: eidos_frame::LumaRows<'_>,
     dst: &mut eidos_core::FrameLease,
-) -> EidosResult<ThresholdExecutionReport> {
+) -> EidosResult<eidos_frame::row_execution::ExecutionSummary> {
     let visible_bytes = src.width().saturating_mul(src.len());
     if !eidos_frame::row_execution::auto_prefers_rayon_with_hint(
         src.len(),
@@ -44,7 +44,7 @@ pub(crate) fn threshold_luma_frame(
         eidos_frame::row_execution::RowExecutionWorkHint::BandwidthBound,
     ) && threshold_luma_tightly_packed(level, src, dst)?
     {
-        return Ok(ThresholdExecutionReport::serial());
+        return Ok(eidos_frame::row_execution::ExecutionSummary::serial());
     }
 
     let rows = eidos_frame::row_execution::for_each_visible_row_mut_with_hint(
@@ -62,37 +62,7 @@ pub(crate) fn threshold_luma_frame(
             Ok(())
         },
     )?;
-    Ok(ThresholdExecutionReport::from_rows(rows))
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct ThresholdExecutionReport {
-    used_rayon: bool,
-    worker_threads: usize,
-}
-
-impl ThresholdExecutionReport {
-    const fn serial() -> Self {
-        Self {
-            used_rayon: false,
-            worker_threads: 1,
-        }
-    }
-
-    const fn from_rows(report: eidos_frame::row_execution::RowExecutionReport) -> Self {
-        Self {
-            used_rayon: report.used_rayon(),
-            worker_threads: report.worker_threads(),
-        }
-    }
-
-    pub(crate) const fn used_rayon(self) -> bool {
-        self.used_rayon
-    }
-
-    pub(crate) const fn worker_threads(self) -> usize {
-        self.worker_threads
-    }
+    Ok(eidos_frame::row_execution::ExecutionSummary::from(rows))
 }
 
 /// Processes one contiguous native luma span when automatic scheduling has

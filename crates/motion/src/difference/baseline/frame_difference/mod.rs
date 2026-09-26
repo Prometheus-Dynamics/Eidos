@@ -5,7 +5,7 @@ pub(crate) fn difference_rows(
     prev: LumaRows<'_>,
     current: LumaRows<'_>,
     dst: &mut eidos_core::FrameLease,
-) -> EidosResult<MotionRowExecutionReport> {
+) -> EidosResult<eidos_frame::row_execution::ExecutionSummary> {
     let width = prev.width();
     let height = prev.len();
     let dst_shape = dst.plane_shape(0)?;
@@ -26,7 +26,7 @@ pub(crate) fn difference_rows(
     let execution = if !eidos_frame::row_execution::auto_prefers_rayon(height, visible_len)
         && difference_contiguous(config, prev, current, dst, visible_len)?
     {
-        MotionRowExecutionReport::serial()
+        eidos_frame::row_execution::ExecutionSummary::serial()
     } else {
         let rows = eidos_frame::row_execution::for_each_visible_row_mut(dst, 0, |y, dst_row| {
             let prev_row = prev.row(y)?;
@@ -39,7 +39,7 @@ pub(crate) fn difference_rows(
             }
             Ok(())
         })?;
-        MotionRowExecutionReport::from_rows(rows)
+        eidos_frame::row_execution::ExecutionSummary::from(rows)
     };
     if let Some(cleanup_config) = config.cleanup {
         let rows = dst.visible_rows(0)?;
@@ -51,7 +51,7 @@ pub(crate) fn difference_rows(
             cleanup.extend_from_slice(&row.data()[..width]);
         }
         return cleanup_motion_rows(cleanup_config, width, height, &cleanup, dst)
-            .map(MotionRowExecutionReport::from_rows);
+            .map(eidos_frame::row_execution::ExecutionSummary::from_rows);
     }
     Ok(execution)
 }

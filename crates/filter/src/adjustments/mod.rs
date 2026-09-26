@@ -122,14 +122,7 @@ pub(crate) fn run_luma_lut_operation(
     if let Ok(execution) = &result {
         metrics.select_path(CvPathKind::Native);
         metrics.select_backend(CvBackendKind::ScalarSpecialized);
-        metrics.select_parallelism(
-            if execution.used_rayon() {
-                CvParallelismKind::Rayon
-            } else {
-                CvParallelismKind::Serial
-            },
-            execution.worker_threads(),
-        );
+        execution.record_into(metrics);
         let pixels = luma_frame_bytes(descriptor.width, descriptor.height);
         metrics.record_pixels(pixels, pixels);
         metrics.record_io_bytes(pixels, pixels);

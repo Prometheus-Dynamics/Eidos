@@ -1,11 +1,11 @@
 use super::*;
 use crate::BitMaskImage;
 use crate::ops::baseline::{
-    MorphologyExecutionReport, PackedRectMode, allocate_temp_like, grayscale_morphology_rect3x3,
-    kernel_offsets_into, morphology_gradient_rect3x3, morphology_kernel_single,
-    morphology_open_rect3x3_streaming, morphology_rect_packed_gradient,
-    morphology_rect_packed_pass, morphology_rect_separable_bytes, morphology_rect_separable_single,
-    morphology_rect_van_herk_gil_werman_single, morphology_single, subtract_packed_masks,
+    PackedRectMode, allocate_temp_like, grayscale_morphology_rect3x3, kernel_offsets_into,
+    morphology_gradient_rect3x3, morphology_kernel_single, morphology_open_rect3x3_streaming,
+    morphology_rect_packed_gradient, morphology_rect_packed_pass, morphology_rect_separable_bytes,
+    morphology_rect_separable_single, morphology_rect_van_herk_gil_werman_single,
+    morphology_single, subtract_packed_masks,
 };
 
 impl Morphology {
@@ -86,11 +86,11 @@ impl Morphology {
         &mut self,
         args: MorphologyArgs<'_>,
         op: MorphologyOp,
-    ) -> EidosResult<MorphologyExecutionReport> {
-        let mut report = MorphologyExecutionReport::default();
+    ) -> EidosResult<eidos_frame::row_execution::ExecutionSummary> {
+        let mut report = eidos_frame::row_execution::ExecutionSummary::default();
         match op {
             MorphologyOp::Erode => {
-                report.observe(morphology_kernel_single(
+                report.merge(morphology_kernel_single(
                     args.src,
                     args.dst,
                     &self.kernel_offsets,
@@ -98,7 +98,7 @@ impl Morphology {
                 )?);
             }
             MorphologyOp::Dilate => {
-                report.observe(morphology_kernel_single(
+                report.merge(morphology_kernel_single(
                     args.src,
                     args.dst,
                     &self.kernel_offsets,
@@ -107,13 +107,13 @@ impl Morphology {
             }
             MorphologyOp::Open => {
                 let tmp = reusable_temp_like(&mut self.temp_a, args.src)?;
-                report.observe(morphology_kernel_single(
+                report.merge(morphology_kernel_single(
                     args.src,
                     tmp,
                     &self.kernel_offsets,
                     false,
                 )?);
-                report.observe(morphology_kernel_single(
+                report.merge(morphology_kernel_single(
                     tmp,
                     args.dst,
                     &self.kernel_offsets,
@@ -122,13 +122,13 @@ impl Morphology {
             }
             MorphologyOp::Close => {
                 let tmp = reusable_temp_like(&mut self.temp_a, args.src)?;
-                report.observe(morphology_kernel_single(
+                report.merge(morphology_kernel_single(
                     args.src,
                     tmp,
                     &self.kernel_offsets,
                     true,
                 )?);
-                report.observe(morphology_kernel_single(
+                report.merge(morphology_kernel_single(
                     tmp,
                     args.dst,
                     &self.kernel_offsets,
@@ -138,19 +138,19 @@ impl Morphology {
             MorphologyOp::Gradient => {
                 let eroded = reusable_temp_like(&mut self.temp_a, args.src)?;
                 let dilated = reusable_temp_like(&mut self.temp_b, args.src)?;
-                report.observe(morphology_kernel_single(
+                report.merge(morphology_kernel_single(
                     args.src,
                     eroded,
                     &self.kernel_offsets,
                     false,
                 )?);
-                report.observe(morphology_kernel_single(
+                report.merge(morphology_kernel_single(
                     args.src,
                     dilated,
                     &self.kernel_offsets,
                     true,
                 )?);
-                report.observe(combine_masks(
+                report.merge(combine_masks(
                     MaskCombineOp::Subtract,
                     dilated,
                     eroded,
@@ -160,19 +160,19 @@ impl Morphology {
             MorphologyOp::TopHat => {
                 let eroded = reusable_temp_like(&mut self.temp_a, args.src)?;
                 let opened = reusable_temp_like(&mut self.temp_b, args.src)?;
-                report.observe(morphology_kernel_single(
+                report.merge(morphology_kernel_single(
                     args.src,
                     eroded,
                     &self.kernel_offsets,
                     false,
                 )?);
-                report.observe(morphology_kernel_single(
+                report.merge(morphology_kernel_single(
                     eroded,
                     opened,
                     &self.kernel_offsets,
                     true,
                 )?);
-                report.observe(combine_masks(
+                report.merge(combine_masks(
                     MaskCombineOp::Subtract,
                     args.src,
                     opened,
@@ -182,19 +182,19 @@ impl Morphology {
             MorphologyOp::BlackHat => {
                 let dilated = reusable_temp_like(&mut self.temp_a, args.src)?;
                 let closed = reusable_temp_like(&mut self.temp_b, args.src)?;
-                report.observe(morphology_kernel_single(
+                report.merge(morphology_kernel_single(
                     args.src,
                     dilated,
                     &self.kernel_offsets,
                     true,
                 )?);
-                report.observe(morphology_kernel_single(
+                report.merge(morphology_kernel_single(
                     dilated,
                     closed,
                     &self.kernel_offsets,
                     false,
                 )?);
-                report.observe(combine_masks(
+                report.merge(combine_masks(
                     MaskCombineOp::Subtract,
                     closed,
                     args.src,
@@ -246,7 +246,7 @@ impl Morphology {
         args: MorphologyArgs<'_>,
         op: MorphologyOp,
         radius: usize,
-    ) -> EidosResult<MorphologyExecutionReport> {
+    ) -> EidosResult<eidos_frame::row_execution::ExecutionSummary> {
         if should_use_packed_rect(args.src, radius) {
             // Single rect erode/dilate passes replace the scalar packed route
             // with a separable byte min/max that the compiler vectorizes,
@@ -263,13 +263,13 @@ impl Morphology {
             return self.apply_packed_rect_op(args, op, radius);
         }
 
-        let mut report = MorphologyExecutionReport::default();
+        let mut report = eidos_frame::row_execution::ExecutionSummary::default();
         match op {
             MorphologyOp::Erode | MorphologyOp::Dilate => {
                 let dilate = matches!(op, MorphologyOp::Dilate);
                 if radius > 1 {
                     let tmp = reusable_temp_like(&mut self.temp_a, args.src)?;
-                    report.observe(morphology_rect_pass(
+                    report.merge(morphology_rect_pass(
                         args.src,
                         tmp,
                         args.dst,
@@ -278,12 +278,12 @@ impl Morphology {
                         &mut self.row_ring,
                     )?);
                 } else {
-                    report.observe(morphology_single(args.src, args.dst, radius, dilate)?);
+                    report.merge(morphology_single(args.src, args.dst, radius, dilate)?);
                 }
             }
             MorphologyOp::Open => {
                 if radius == 1 && !should_materialize_parallel_open(args.src) {
-                    report.observe(morphology_open_rect3x3_streaming(
+                    report.merge(morphology_open_rect3x3_streaming(
                         args.src,
                         args.dst,
                         &mut self.row_ring,
@@ -291,7 +291,7 @@ impl Morphology {
                 } else {
                     let eroded = reusable_temp_like(&mut self.temp_a, args.src)?;
                     let scratch = reusable_temp_like(&mut self.temp_b, args.src)?;
-                    report.observe(morphology_rect_pass(
+                    report.merge(morphology_rect_pass(
                         args.src,
                         scratch,
                         eroded,
@@ -299,7 +299,7 @@ impl Morphology {
                         false,
                         &mut self.row_ring,
                     )?);
-                    report.observe(morphology_rect_pass(
+                    report.merge(morphology_rect_pass(
                         eroded,
                         scratch,
                         args.dst,
@@ -313,7 +313,7 @@ impl Morphology {
                 if radius > 1 {
                     let dilated = reusable_temp_like(&mut self.temp_a, args.src)?;
                     let scratch = reusable_temp_like(&mut self.temp_b, args.src)?;
-                    report.observe(morphology_rect_pass(
+                    report.merge(morphology_rect_pass(
                         args.src,
                         scratch,
                         dilated,
@@ -321,7 +321,7 @@ impl Morphology {
                         true,
                         &mut self.row_ring,
                     )?);
-                    report.observe(morphology_rect_pass(
+                    report.merge(morphology_rect_pass(
                         dilated,
                         scratch,
                         args.dst,
@@ -331,17 +331,17 @@ impl Morphology {
                     )?);
                 } else {
                     let tmp = reusable_temp_like(&mut self.temp_a, args.src)?;
-                    report.observe(morphology_single(args.src, tmp, radius, true)?);
-                    report.observe(morphology_single(tmp, args.dst, radius, false)?);
+                    report.merge(morphology_single(args.src, tmp, radius, true)?);
+                    report.merge(morphology_single(tmp, args.dst, radius, false)?);
                 }
             }
             MorphologyOp::Gradient => {
                 if radius == 1 {
-                    report.observe(morphology_gradient_rect3x3(args.src, args.dst)?);
+                    report.merge(morphology_gradient_rect3x3(args.src, args.dst)?);
                 } else {
                     let eroded = reusable_temp_like(&mut self.temp_a, args.src)?;
                     let dilated = reusable_temp_like(&mut self.temp_b, args.src)?;
-                    report.observe(morphology_rect_pass(
+                    report.merge(morphology_rect_pass(
                         args.src,
                         args.dst,
                         eroded,
@@ -349,7 +349,7 @@ impl Morphology {
                         false,
                         &mut self.row_ring,
                     )?);
-                    report.observe(morphology_rect_pass(
+                    report.merge(morphology_rect_pass(
                         args.src,
                         args.dst,
                         dilated,
@@ -357,7 +357,7 @@ impl Morphology {
                         true,
                         &mut self.row_ring,
                     )?);
-                    report.observe(combine_masks(
+                    report.merge(combine_masks(
                         MaskCombineOp::Subtract,
                         dilated,
                         eroded,
@@ -369,7 +369,7 @@ impl Morphology {
                 let eroded = reusable_temp_like(&mut self.temp_a, args.src)?;
                 let opened = reusable_temp_like(&mut self.temp_b, args.src)?;
                 if radius > 1 {
-                    report.observe(morphology_rect_pass(
+                    report.merge(morphology_rect_pass(
                         args.src,
                         args.dst,
                         eroded,
@@ -377,7 +377,7 @@ impl Morphology {
                         false,
                         &mut self.row_ring,
                     )?);
-                    report.observe(morphology_rect_pass(
+                    report.merge(morphology_rect_pass(
                         eroded,
                         args.dst,
                         opened,
@@ -386,10 +386,10 @@ impl Morphology {
                         &mut self.row_ring,
                     )?);
                 } else {
-                    report.observe(morphology_single(args.src, eroded, radius, false)?);
-                    report.observe(morphology_single(eroded, opened, radius, true)?);
+                    report.merge(morphology_single(args.src, eroded, radius, false)?);
+                    report.merge(morphology_single(eroded, opened, radius, true)?);
                 }
-                report.observe(combine_masks(
+                report.merge(combine_masks(
                     MaskCombineOp::Subtract,
                     args.src,
                     opened,
@@ -400,7 +400,7 @@ impl Morphology {
                 let dilated = reusable_temp_like(&mut self.temp_a, args.src)?;
                 let closed = reusable_temp_like(&mut self.temp_b, args.src)?;
                 if radius > 1 {
-                    report.observe(morphology_rect_pass(
+                    report.merge(morphology_rect_pass(
                         args.src,
                         args.dst,
                         dilated,
@@ -408,7 +408,7 @@ impl Morphology {
                         true,
                         &mut self.row_ring,
                     )?);
-                    report.observe(morphology_rect_pass(
+                    report.merge(morphology_rect_pass(
                         dilated,
                         args.dst,
                         closed,
@@ -417,10 +417,10 @@ impl Morphology {
                         &mut self.row_ring,
                     )?);
                 } else {
-                    report.observe(morphology_single(args.src, dilated, radius, true)?);
-                    report.observe(morphology_single(dilated, closed, radius, false)?);
+                    report.merge(morphology_single(args.src, dilated, radius, true)?);
+                    report.merge(morphology_single(dilated, closed, radius, false)?);
                 }
-                report.observe(combine_masks(
+                report.merge(combine_masks(
                     MaskCombineOp::Subtract,
                     closed,
                     args.src,
@@ -436,12 +436,12 @@ impl Morphology {
         args: MorphologyArgs<'_>,
         op: MorphologyOp,
         radius: usize,
-    ) -> EidosResult<MorphologyExecutionReport> {
+    ) -> EidosResult<eidos_frame::row_execution::ExecutionSummary> {
         self.packed_src.rebuild_from_mask(args.src)?;
-        let mut report = MorphologyExecutionReport::default();
+        let mut report = eidos_frame::row_execution::ExecutionSummary::default();
         let result_in_a = match op {
             MorphologyOp::Erode => {
-                report.observe(morphology_rect_packed_pass(
+                report.merge(morphology_rect_packed_pass(
                     &self.packed_src,
                     &mut self.packed_a,
                     radius,
@@ -450,7 +450,7 @@ impl Morphology {
                 true
             }
             MorphologyOp::Dilate => {
-                report.observe(morphology_rect_packed_pass(
+                report.merge(morphology_rect_packed_pass(
                     &self.packed_src,
                     &mut self.packed_a,
                     radius,
@@ -459,13 +459,13 @@ impl Morphology {
                 true
             }
             MorphologyOp::Open => {
-                report.observe(morphology_rect_packed_pass(
+                report.merge(morphology_rect_packed_pass(
                     &self.packed_src,
                     &mut self.packed_a,
                     radius,
                     PackedRectMode::Erode,
                 )?);
-                report.observe(morphology_rect_packed_pass(
+                report.merge(morphology_rect_packed_pass(
                     &self.packed_a,
                     &mut self.packed_b,
                     radius,
@@ -474,13 +474,13 @@ impl Morphology {
                 false
             }
             MorphologyOp::Close => {
-                report.observe(morphology_rect_packed_pass(
+                report.merge(morphology_rect_packed_pass(
                     &self.packed_src,
                     &mut self.packed_a,
                     radius,
                     PackedRectMode::Dilate,
                 )?);
-                report.observe(morphology_rect_packed_pass(
+                report.merge(morphology_rect_packed_pass(
                     &self.packed_a,
                     &mut self.packed_b,
                     radius,
@@ -489,7 +489,7 @@ impl Morphology {
                 false
             }
             MorphologyOp::Gradient => {
-                report.observe(morphology_rect_packed_gradient(
+                report.merge(morphology_rect_packed_gradient(
                     &self.packed_src,
                     &mut self.packed_a,
                     radius,
@@ -497,19 +497,19 @@ impl Morphology {
                 true
             }
             MorphologyOp::TopHat => {
-                report.observe(morphology_rect_packed_pass(
+                report.merge(morphology_rect_packed_pass(
                     &self.packed_src,
                     &mut self.packed_a,
                     radius,
                     PackedRectMode::Erode,
                 )?);
-                report.observe(morphology_rect_packed_pass(
+                report.merge(morphology_rect_packed_pass(
                     &self.packed_a,
                     &mut self.packed_b,
                     radius,
                     PackedRectMode::Dilate,
                 )?);
-                report.observe(subtract_packed_masks(
+                report.merge(subtract_packed_masks(
                     &self.packed_src,
                     &self.packed_b,
                     &mut self.packed_a,
@@ -517,19 +517,19 @@ impl Morphology {
                 true
             }
             MorphologyOp::BlackHat => {
-                report.observe(morphology_rect_packed_pass(
+                report.merge(morphology_rect_packed_pass(
                     &self.packed_src,
                     &mut self.packed_a,
                     radius,
                     PackedRectMode::Dilate,
                 )?);
-                report.observe(morphology_rect_packed_pass(
+                report.merge(morphology_rect_packed_pass(
                     &self.packed_a,
                     &mut self.packed_b,
                     radius,
                     PackedRectMode::Erode,
                 )?);
-                report.observe(subtract_packed_masks(
+                report.merge(subtract_packed_masks(
                     &self.packed_b,
                     &self.packed_src,
                     &mut self.packed_a,
@@ -546,15 +546,13 @@ impl Morphology {
         Ok(report)
     }
 
-    fn record_success(&mut self, width: u32, height: u32, report: MorphologyExecutionReport) {
-        self.metrics.select_parallelism(
-            if report.used_rayon() {
-                eidos_core::CvParallelismKind::Rayon
-            } else {
-                eidos_core::CvParallelismKind::Serial
-            },
-            report.worker_threads(),
-        );
+    fn record_success(
+        &mut self,
+        width: u32,
+        height: u32,
+        report: eidos_frame::row_execution::ExecutionSummary,
+    ) {
+        report.record_into(&mut self.metrics);
         let pixels = u64::from(width).saturating_mul(u64::from(height));
         self.metrics.record_pixels(pixels, pixels);
         self.metrics.record_io_bytes(pixels, pixels);
@@ -571,7 +569,7 @@ fn morphology_rect_pass(
     radius: usize,
     dilate: bool,
     row_scratch: &mut Vec<u8>,
-) -> EidosResult<MorphologyExecutionReport> {
+) -> EidosResult<eidos_frame::row_execution::ExecutionSummary> {
     if radius >= 4 {
         morphology_rect_van_herk_gil_werman_single(src, scratch, dst, radius, dilate, row_scratch)
     } else if radius > 1 {
@@ -637,14 +635,7 @@ impl GrayscaleMorphology3x3 {
             &mut self.horizontal_max,
         );
         if let Ok(report) = result.as_ref() {
-            self.metrics.select_parallelism(
-                if report.used_rayon() {
-                    eidos_core::CvParallelismKind::Rayon
-                } else {
-                    eidos_core::CvParallelismKind::Serial
-                },
-                report.worker_threads(),
-            );
+            report.record_into(&mut self.metrics);
             let pixels = u64::from(descriptor.width).saturating_mul(u64::from(descriptor.height));
             self.metrics.record_pixels(pixels, pixels);
             self.metrics.record_io_bytes(pixels, pixels);
@@ -697,14 +688,16 @@ fn combine_masks(
     lhs: &MaskFrame,
     rhs: &MaskFrame,
     dst: &mut MaskFrame,
-) -> EidosResult<MorphologyExecutionReport> {
+) -> EidosResult<eidos_frame::row_execution::ExecutionSummary> {
     let mut combine = MaskCombine::new(op);
     combine.apply(MaskCombineArgs { lhs, rhs, dst })?;
     let metrics = combine.metrics();
-    let mut report = MorphologyExecutionReport::default();
-    report.observe_parallelism(
-        metrics.selected_parallelism,
-        usize::from(metrics.worker_threads),
+    let mut report = eidos_frame::row_execution::ExecutionSummary::default();
+    report.merge(
+        eidos_frame::row_execution::ExecutionSummary::from_parallelism(
+            metrics.selected_parallelism,
+            usize::from(metrics.worker_threads),
+        ),
     );
     Ok(report)
 }

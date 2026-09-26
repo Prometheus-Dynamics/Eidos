@@ -242,14 +242,7 @@ impl NearestResizer {
         input: ResizeMetricsInput,
     ) -> EidosResult<()> {
         if let Ok(execution) = &result {
-            self.metrics.select_parallelism(
-                if execution.used_rayon() {
-                    eidos_core::CvParallelismKind::Rayon
-                } else {
-                    eidos_core::CvParallelismKind::Serial
-                },
-                execution.worker_threads(),
-            );
+            execution.record_into(&mut self.metrics);
             let input_pixels = input.src_width.saturating_mul(input.src_height);
             let output_pixels = input.dst_width.saturating_mul(input.dst_height);
             self.metrics

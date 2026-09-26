@@ -8,58 +8,12 @@ mod separable_bytes;
 pub(crate) use separable_bytes::*;
 use vhgw::*;
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) struct MorphologyExecutionReport {
-    used_rayon: bool,
-    worker_threads: usize,
-}
-
-impl MorphologyExecutionReport {
-    pub(crate) const fn serial() -> Self {
-        Self {
-            used_rayon: false,
-            worker_threads: 1,
-        }
-    }
-
-    pub(crate) fn observe_rows(&mut self, report: eidos_frame::row_execution::RowExecutionReport) {
-        self.used_rayon |= report.used_rayon();
-        self.worker_threads = self.worker_threads.max(report.worker_threads());
-    }
-
-    pub(crate) fn observe(&mut self, report: Self) {
-        self.used_rayon |= report.used_rayon;
-        self.worker_threads = self.worker_threads.max(report.worker_threads);
-    }
-
-    pub(crate) fn observe_parallelism(
-        &mut self,
-        parallelism: eidos_core::CvParallelismKind,
-        worker_threads: usize,
-    ) {
-        self.used_rayon |= matches!(parallelism, eidos_core::CvParallelismKind::Rayon);
-        self.worker_threads = self.worker_threads.max(worker_threads);
-    }
-
-    pub(crate) const fn used_rayon(self) -> bool {
-        self.used_rayon
-    }
-
-    pub(crate) const fn worker_threads(self) -> usize {
-        if self.worker_threads == 0 {
-            1
-        } else {
-            self.worker_threads
-        }
-    }
-}
-
 pub(crate) fn morphology_single(
     src: &MaskFrame,
     dst: &mut MaskFrame,
     radius: usize,
     dilate: bool,
-) -> EidosResult<MorphologyExecutionReport> {
+) -> EidosResult<eidos_frame::row_execution::ExecutionSummary> {
     let src_rows = src.as_frame().visible_rows(0)?;
     let dst_rows = dst.as_frame().visible_rows(0)?;
     if src_rows.len() != dst_rows.len() || src_rows.row_bytes() != dst_rows.row_bytes() {
@@ -82,8 +36,8 @@ pub(crate) fn morphology_single(
             Ok(())
         },
     )?;
-    let mut report = MorphologyExecutionReport::default();
-    report.observe_rows(row_report);
+    let mut report = eidos_frame::row_execution::ExecutionSummary::default();
+    report.merge(row_report);
     Ok(report)
 }
 
@@ -94,9 +48,9 @@ pub(crate) fn morphology_rect_van_herk_gil_werman_single(
     radius: usize,
     dilate: bool,
     scratch: &mut Vec<u8>,
-) -> EidosResult<MorphologyExecutionReport> {
+) -> EidosResult<eidos_frame::row_execution::ExecutionSummary> {
     let mut report = morphology_rect_horizontal_vhgw(src, tmp, radius, dilate, scratch)?;
-    report.observe(morphology_rect_vertical_vhgw(
+    report.merge(morphology_rect_vertical_vhgw(
         tmp, dst, radius, dilate, scratch,
     )?);
     Ok(report)
@@ -108,9 +62,9 @@ pub(crate) fn morphology_rect_separable_single(
     dst: &mut MaskFrame,
     radius: usize,
     dilate: bool,
-) -> EidosResult<MorphologyExecutionReport> {
+) -> EidosResult<eidos_frame::row_execution::ExecutionSummary> {
     let mut report = morphology_rect_horizontal(src, tmp, radius, dilate)?;
-    report.observe(morphology_rect_vertical(tmp, dst, radius, dilate)?);
+    report.merge(morphology_rect_vertical(tmp, dst, radius, dilate)?);
     Ok(report)
 }
 
@@ -120,7 +74,7 @@ fn morphology_rect_horizontal_vhgw(
     radius: usize,
     dilate: bool,
     scratch: &mut Vec<u8>,
-) -> EidosResult<MorphologyExecutionReport> {
+) -> EidosResult<eidos_frame::row_execution::ExecutionSummary> {
     vhgw_rect_horizontal(src, dst, radius, dilate, scratch)
 }
 
@@ -130,7 +84,7 @@ fn morphology_rect_vertical_vhgw(
     radius: usize,
     dilate: bool,
     scratch: &mut Vec<u8>,
-) -> EidosResult<MorphologyExecutionReport> {
+) -> EidosResult<eidos_frame::row_execution::ExecutionSummary> {
     vhgw_rect_vertical(src, dst, radius, dilate, scratch)
 }
 
@@ -139,7 +93,7 @@ fn morphology_rect_horizontal(
     dst: &mut MaskFrame,
     radius: usize,
     dilate: bool,
-) -> EidosResult<MorphologyExecutionReport> {
+) -> EidosResult<eidos_frame::row_execution::ExecutionSummary> {
     let src_rows = src.as_frame().visible_rows(0)?;
     let dst_rows = dst.as_frame().visible_rows(0)?;
     if src_rows.len() != dst_rows.len() || src_rows.row_bytes() != dst_rows.row_bytes() {
@@ -163,8 +117,8 @@ fn morphology_rect_horizontal(
             }
             Ok(())
         })?;
-    let mut report = MorphologyExecutionReport::default();
-    report.observe_rows(row_report);
+    let mut report = eidos_frame::row_execution::ExecutionSummary::default();
+    report.merge(row_report);
     Ok(report)
 }
 
@@ -173,7 +127,7 @@ fn morphology_rect_vertical(
     dst: &mut MaskFrame,
     radius: usize,
     dilate: bool,
-) -> EidosResult<MorphologyExecutionReport> {
+) -> EidosResult<eidos_frame::row_execution::ExecutionSummary> {
     let src_rows = src.as_frame().visible_rows(0)?;
     let dst_rows = dst.as_frame().visible_rows(0)?;
     if src_rows.len() != dst_rows.len() || src_rows.row_bytes() != dst_rows.row_bytes() {
@@ -194,8 +148,8 @@ fn morphology_rect_vertical(
             }
             Ok(())
         })?;
-    let mut report = MorphologyExecutionReport::default();
-    report.observe_rows(row_report);
+    let mut report = eidos_frame::row_execution::ExecutionSummary::default();
+    report.merge(row_report);
     Ok(report)
 }
 
@@ -406,7 +360,7 @@ pub(crate) fn morphology_rect3x3_single(
     src_rows: eidos_core::VisibleRows<'_>,
     dst: &mut MaskFrame,
     dilate: bool,
-) -> EidosResult<MorphologyExecutionReport> {
+) -> EidosResult<eidos_frame::row_execution::ExecutionSummary> {
     let height = src_rows.len();
     let width = src_rows.row_bytes();
     let row_report =
@@ -463,8 +417,8 @@ pub(crate) fn morphology_rect3x3_single(
             }
             Ok(())
         })?;
-    let mut report = MorphologyExecutionReport::default();
-    report.observe_rows(row_report);
+    let mut report = eidos_frame::row_execution::ExecutionSummary::default();
+    report.merge(row_report);
     Ok(report)
 }
 
@@ -472,7 +426,7 @@ pub(crate) fn morphology_open_rect3x3_streaming(
     src: &MaskFrame,
     dst: &mut MaskFrame,
     row_ring: &mut Vec<u8>,
-) -> EidosResult<MorphologyExecutionReport> {
+) -> EidosResult<eidos_frame::row_execution::ExecutionSummary> {
     let src_rows = src.as_frame().visible_rows(0)?;
     let dst_rows = dst.as_frame().visible_rows(0)?;
     let height = src_rows.len();
@@ -495,7 +449,7 @@ pub(crate) fn morphology_open_rect3x3_streaming(
             let start = y * stride;
             dst_data[start..start + width].fill(0);
         }
-        return Ok(MorphologyExecutionReport::serial());
+        return Ok(eidos_frame::row_execution::ExecutionSummary::serial());
     }
 
     let needed = width * 4;
@@ -513,7 +467,7 @@ pub(crate) fn morphology_open_rect3x3_streaming(
         }
     }
     write_dilated_ring_row(row_ring, width, height, height - 1, dst_data, stride);
-    Ok(MorphologyExecutionReport::serial())
+    Ok(eidos_frame::row_execution::ExecutionSummary::serial())
 }
 
 fn erode_rect3x3_row(
@@ -602,7 +556,7 @@ fn ring_row(row_ring: &[u8], width: usize, slot: usize) -> &[u8] {
 pub(crate) fn morphology_gradient_rect3x3(
     src: &MaskFrame,
     dst: &mut MaskFrame,
-) -> EidosResult<MorphologyExecutionReport> {
+) -> EidosResult<eidos_frame::row_execution::ExecutionSummary> {
     let src_rows = src.as_frame().visible_rows(0)?;
     let dst_rows = dst.as_frame().visible_rows(0)?;
     if src_rows.len() != dst_rows.len() || src_rows.row_bytes() != dst_rows.row_bytes() {
@@ -654,15 +608,15 @@ pub(crate) fn morphology_gradient_rect3x3(
             );
             Ok(())
         })?;
-    let mut report = MorphologyExecutionReport::default();
-    report.observe_rows(row_report);
+    let mut report = eidos_frame::row_execution::ExecutionSummary::default();
+    report.merge(row_report);
     Ok(report)
 }
 
 pub(crate) fn morphology_gradient_generic(
     src_rows: eidos_core::VisibleRows<'_>,
     dst: &mut MaskFrame,
-) -> EidosResult<MorphologyExecutionReport> {
+) -> EidosResult<eidos_frame::row_execution::ExecutionSummary> {
     let height = src_rows.len();
     let width = src_rows.row_bytes();
     let row_report = eidos_frame::row_execution::for_each_visible_row_mut(
@@ -677,8 +631,8 @@ pub(crate) fn morphology_gradient_generic(
             Ok(())
         },
     )?;
-    let mut report = MorphologyExecutionReport::default();
-    report.observe_rows(row_report);
+    let mut report = eidos_frame::row_execution::ExecutionSummary::default();
+    report.merge(row_report);
     Ok(report)
 }
 
@@ -688,7 +642,7 @@ pub(crate) fn grayscale_morphology_rect3x3(
     op: GrayscaleMorphology3x3Op,
     horizontal_min: &mut Vec<u8>,
     horizontal_max: &mut Vec<u8>,
-) -> EidosResult<MorphologyExecutionReport> {
+) -> EidosResult<eidos_frame::row_execution::ExecutionSummary> {
     let src_rows = src.visible_rows(0)?;
     let dst_rows = dst.visible_rows(0)?;
     if src_rows.len() != dst_rows.len() || src_rows.row_bytes() != dst_rows.row_bytes() {
@@ -751,7 +705,7 @@ fn grayscale_morphology_rect3x3_independent(
     op: GrayscaleMorphology3x3Op,
     width: usize,
     height: usize,
-) -> EidosResult<MorphologyExecutionReport> {
+) -> EidosResult<eidos_frame::row_execution::ExecutionSummary> {
     let mode = match op {
         GrayscaleMorphology3x3Op::Erode => eidos_frame::GrayscaleMorphology3x3Mode::Min,
         GrayscaleMorphology3x3Op::Dilate => eidos_frame::GrayscaleMorphology3x3Mode::Max,
@@ -789,8 +743,8 @@ fn grayscale_morphology_rect3x3_independent(
         );
         Ok(())
     })?;
-    let mut report = MorphologyExecutionReport::default();
-    report.observe_rows(row_report);
+    let mut report = eidos_frame::row_execution::ExecutionSummary::default();
+    report.merge(row_report);
     Ok(report)
 }
 
@@ -801,7 +755,7 @@ fn grayscale_morphology_rect3x3_separable_serial<const NEED_MIN: bool, const NEE
     horizontal_max: &mut Vec<u8>,
     width: usize,
     height: usize,
-) -> EidosResult<MorphologyExecutionReport> {
+) -> EidosResult<eidos_frame::row_execution::ExecutionSummary> {
     debug_assert!(NEED_MIN || NEED_MAX);
     debug_assert!(width >= 3);
     debug_assert!(height >= 3);
@@ -893,7 +847,7 @@ fn grayscale_morphology_rect3x3_separable_serial<const NEED_MIN: bool, const NEE
         );
     });
     result?;
-    Ok(MorphologyExecutionReport::serial())
+    Ok(eidos_frame::row_execution::ExecutionSummary::serial())
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1049,7 +1003,7 @@ pub(crate) fn morphology_kernel_single(
     dst: &mut MaskFrame,
     offsets: &[(isize, isize)],
     dilate: bool,
-) -> EidosResult<MorphologyExecutionReport> {
+) -> EidosResult<eidos_frame::row_execution::ExecutionSummary> {
     let src_rows = src.as_frame().visible_rows(0)?;
     let dst_rows = dst.as_frame().visible_rows(0)?;
     if src_rows.len() != dst_rows.len() || src_rows.row_bytes() != dst_rows.row_bytes() {
@@ -1069,8 +1023,8 @@ pub(crate) fn morphology_kernel_single(
             Ok(())
         },
     )?;
-    let mut report = MorphologyExecutionReport::default();
-    report.observe_rows(row_report);
+    let mut report = eidos_frame::row_execution::ExecutionSummary::default();
+    report.merge(row_report);
     Ok(report)
 }
 

@@ -1,8 +1,6 @@
 use crate::{BitMaskImage, EidosResult};
 use eidos_core::EidosError;
 
-use super::MorphologyExecutionReport;
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum PackedRectMode {
     Erode,
@@ -17,7 +15,7 @@ pub(crate) fn morphology_rect_packed_pass(
     dst: &mut BitMaskImage,
     radius: usize,
     mode: PackedRectMode,
-) -> EidosResult<MorphologyExecutionReport> {
+) -> EidosResult<eidos_frame::row_execution::ExecutionSummary> {
     validate_packed_rect_radius(radius)?;
     dst.reset_dimensions_for_overwrite(src.width, src.height);
 
@@ -29,7 +27,7 @@ pub(crate) fn morphology_rect_packed_pass(
         _ => unreachable!("packed morphology radius was validated"),
     }
 
-    Ok(MorphologyExecutionReport::serial())
+    Ok(eidos_frame::row_execution::ExecutionSummary::serial())
 }
 
 fn morphology_rect_packed_pass_impl<const RADIUS: usize, const DILATE: bool>(
@@ -61,7 +59,7 @@ pub(crate) fn morphology_rect_packed_gradient(
     src: &BitMaskImage,
     dst: &mut BitMaskImage,
     radius: usize,
-) -> EidosResult<MorphologyExecutionReport> {
+) -> EidosResult<eidos_frame::row_execution::ExecutionSummary> {
     validate_packed_rect_radius(radius)?;
     dst.reset_dimensions_for_overwrite(src.width, src.height);
 
@@ -71,7 +69,7 @@ pub(crate) fn morphology_rect_packed_gradient(
         _ => unreachable!("packed morphology radius was validated"),
     }
 
-    Ok(MorphologyExecutionReport::serial())
+    Ok(eidos_frame::row_execution::ExecutionSummary::serial())
 }
 
 fn morphology_rect_packed_gradient_impl<const RADIUS: usize>(
@@ -104,7 +102,7 @@ pub(crate) fn subtract_packed_masks(
     lhs: &BitMaskImage,
     rhs: &BitMaskImage,
     dst: &mut BitMaskImage,
-) -> EidosResult<MorphologyExecutionReport> {
+) -> EidosResult<eidos_frame::row_execution::ExecutionSummary> {
     validate_same_packed_dimensions(lhs, rhs)?;
     dst.reset_dimensions_for_overwrite(lhs.width, lhs.height);
     for index in 0..lhs.words.len() {
@@ -112,7 +110,7 @@ pub(crate) fn subtract_packed_masks(
     }
     // `lhs` is already tail-canonical, and subtraction can only clear its
     // bits, so a separate per-row tail masking pass cannot change the result.
-    Ok(MorphologyExecutionReport::serial())
+    Ok(eidos_frame::row_execution::ExecutionSummary::serial())
 }
 
 #[inline]
