@@ -371,10 +371,9 @@ mod tests {
                     .backend(),
                 Speckle3x3RowPairBackend::Neon
             );
-            return;
         }
 
-        // NEON returns above on AArch64; this tail is only reachable elsewhere.
+        // The remaining backends are only compiled where NEON is not.
         #[cfg(not(all(feature = "neon", target_arch = "aarch64")))]
         {
             #[cfg(feature = "simd")]

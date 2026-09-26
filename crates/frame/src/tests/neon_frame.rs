@@ -10,10 +10,22 @@ fn neon_frame_rows_match_scalar_oracles_across_fixture_shapes() {
                 .map(|x| ((x * 255 / width.max(1)) as u8).wrapping_add(salt as u8))
                 .collect(),
             "sparse" => (0..width)
-                .map(|x| if (x + salt) % 23 == 0 { 255 } else { 0 })
+                .map(|x| {
+                    if (x + salt).is_multiple_of(23) {
+                        255
+                    } else {
+                        0
+                    }
+                })
                 .collect(),
             "dense" => (0..width)
-                .map(|x| if (x + salt) % 19 == 0 { 0 } else { 255 })
+                .map(|x| {
+                    if (x + salt).is_multiple_of(19) {
+                        0
+                    } else {
+                        255
+                    }
+                })
                 .collect(),
             "equal_rows" => vec![127; width],
             "random" => (0..width)

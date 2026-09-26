@@ -21,6 +21,7 @@ mod row_core;
 mod row_execution;
 mod row_misc;
 mod sum_morph;
+mod vector;
 
 struct GpuOnlyBacking;
 

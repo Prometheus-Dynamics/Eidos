@@ -23,6 +23,7 @@ pub mod row_kernels;
 mod sources;
 mod types;
 mod validation;
+pub mod vector;
 
 pub use allocation::*;
 pub use output::*;

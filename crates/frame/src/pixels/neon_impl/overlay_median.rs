@@ -123,7 +123,7 @@ unsafe fn median_3x3_u8_clamp_row_neon(
         return 1;
     }
     let mut x = 1usize;
-    while x + 16 <= len - 1 {
+    while x + 16 < len {
         let mut values = [
             load_u8x16(row0, x - 1),
             load_u8x16(row0, x),
