@@ -330,6 +330,16 @@ typed manifest must generate the real count before it becomes a gate.
 - Scalar is the baseline and must match or beat optimized, single-threaded
   OpenCV 5 in every applicable operation/format cell before SIMD or Rayon is
   credited.
+- The reference is OpenCV as a user gets it from a normal install: default
+  build options, including its runtime CPU dispatch (AVX2 on the desktop
+  reference) and IPP. It is not an OpenCV build stripped down to match the
+  Eidos baseline target. (Owner decision, 2026-09-25.) The intent is that Eidos
+  is plainly better than what people already use. Scalar should beat that
+  reference wherever it can, including cells where OpenCV's wider vectors
+  leave the SSE2 baseline close but behind. Where the gap is bounded by vector
+  width (median 3x3, packed-3 deinterleave, channel order, byte reversal,
+  binary morphology), the explicit SIMD and Rayon profiles are what make Eidos
+  faster, and they are expected to widen the lead everywhere else.
 - Portable SIMD, x86, NEON, Rayon, and supported combinations require explicit
   correctness, route-selection, and performance evidence.
 - Dependencies remain thin and purposeful. Eidos owns the kernels whose
