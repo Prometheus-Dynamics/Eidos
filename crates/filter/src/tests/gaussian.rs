@@ -251,7 +251,7 @@ fn gaussian_radius_one_contiguous_row_pairs_match_oracle_across_layout_transitio
                 .format(format)
                 .stride_padding(3 + shape_index)
                 .pattern(FixturePattern::DeterministicNoise {
-                    seed: 0x6A_03_1000_u32
+                    seed: 0x6A03_1000_u32
                         .wrapping_add((format_index as u32) << 12)
                         .wrapping_add(shape_index as u32),
                     low: 0,

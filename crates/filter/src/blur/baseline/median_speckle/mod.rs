@@ -848,7 +848,7 @@ pub(crate) fn median_blur_rows_5x5_clamp_scalar_columns_native_contiguous(
         output_y += 2;
     }
 
-    if height % 2 == 0 {
+    if height.is_multiple_of(2) {
         let bottom0 = dst_rows
             .next()
             .expect("validated median penultimate destination row");
