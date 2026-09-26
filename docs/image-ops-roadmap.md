@@ -340,6 +340,17 @@ typed manifest must generate the real count before it becomes a gate.
   width (median 3x3, packed-3 deinterleave, channel order, byte reversal,
   binary morphology), the explicit SIMD and Rayon profiles are what make Eidos
   faster, and they are expected to widen the lead everywhere else.
+- Eidos keeps `default = []`: a plain install is the scalar build, so the scalar
+  build must carry the "plainly better" claim itself. (Owner decision,
+  2026-09-25.)
+- The default build is portable Rust only: no `std::arch` intrinsics, not even
+  ISA-baseline SSE2/NEON. Explicit intrinsics belong to the opt-in `x86`,
+  `neon`, and `simd` features. (Owner decision, 2026-09-25.) Scalar gains
+  come from algorithms and code shapes the compiler vectorizes on its own. The
+  retained no-feature Median 5x5 route predates this rule: it uses
+  `std::arch::x86_64::__m128i` loads and empty `asm!` register fences to steer
+  codegen (no SIMD arithmetic). It needs an owner decision before it is
+  changed.
 - Portable SIMD, x86, NEON, Rayon, and supported combinations require explicit
   correctness, route-selection, and performance evidence.
 - Dependencies remain thin and purposeful. Eidos owns the kernels whose
