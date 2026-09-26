@@ -313,6 +313,24 @@ Landed 2026-09-25 (127 variants / 1,458 cells), all exact:
   `connectedComponentsWithStats` plus a per-label keep table; Eidos wins at
   about `7.7x`.
 
+### Scalar follow-ups under the portable-default rule (2026-09-25)
+
+- Dense nearest remap: **retained**. Rows run in 256-point chunks: a
+  branch-free pass clamps in float (a NaN-safe `max`/`min`), rounds half away
+  from zero exactly, and forms `u32` source offsets, then a gather copies the
+  pixels. Non-finite chunks fall back to the point sampler, so the
+  serial-prefix error contract holds. Output is byte-identical; the Myra
+  checker-offset cells go from about 9–11 ms to 7.2–8.8 ms (about `0.63x`
+  luma, `0.62x` four-byte, and `0.73x` three-byte against the seal's OpenCV
+  times). A first version using saturating `as` casts and a checked gather
+  was 1.6x slower, which shows the unchecked conversion and gather are what
+  let it vectorize. The 50 MB interleaved float map read is the floor both
+  libraries share.
+- Packed three-byte luma rows: **rejected and reverted**. One
+  little-endian `u32` load per pixel was 1.17x faster in an isolated
+  micro-benchmark, but in place `color_to_luma` slowed to `0.91x`–`0.93x` on all
+  four packed-3 cells, and the luma-mask cells were inconclusive under load.
+
 The original proposal was eight color identities:
 `threshold_color`, `in_place_channel_swap`, `alpha_premultiply`,
 `alpha_unpremultiply`, `histogram_color`, `joint_histogram`,
