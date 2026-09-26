@@ -164,10 +164,7 @@ impl ColorStats {
         let timer = self.metrics.begin(
             descriptor.fourcc,
             descriptor.fourcc,
-            CvDimensions {
-                width: descriptor.width,
-                height: descriptor.height,
-            },
+            CvDimensions::from(&descriptor),
             None,
         );
         let result = calculate_full_stats(args);
@@ -183,10 +180,7 @@ impl ColorStats {
         let timer = self.metrics.begin(
             descriptor.fourcc,
             descriptor.fourcc,
-            CvDimensions {
-                width: descriptor.width,
-                height: descriptor.height,
-            },
+            CvDimensions::from(&descriptor),
             Some(CvDimensions {
                 width: args.roi.width,
                 height: args.roi.height,
@@ -219,10 +213,7 @@ impl ColorStats {
         let timer = self.metrics.begin(
             descriptor.fourcc,
             descriptor.fourcc,
-            CvDimensions {
-                width: descriptor.width,
-                height: descriptor.height,
-            },
+            CvDimensions::from(&descriptor),
             None,
         );
         let result = (|| {
@@ -294,10 +285,7 @@ impl ColorPercentileStats {
         let timer = self.metrics.begin(
             descriptor.fourcc,
             descriptor.fourcc,
-            CvDimensions {
-                width: descriptor.width,
-                height: descriptor.height,
-            },
+            CvDimensions::from(&descriptor),
             None,
         );
         let result = calculate_full_percentiles(args);

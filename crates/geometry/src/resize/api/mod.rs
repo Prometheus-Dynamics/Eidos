@@ -35,10 +35,7 @@ impl NearestResizer {
         let timer = self.metrics.begin(
             src_descriptor.fourcc,
             dst_descriptor.fourcc,
-            CvDimensions {
-                width: src_descriptor.width,
-                height: src_descriptor.height,
-            },
+            CvDimensions::from(&src_descriptor),
             None,
         );
         validate_compatible_format(args.src, args.dst)?;
@@ -173,10 +170,7 @@ impl NearestResizer {
         let timer = self.metrics.begin(
             src_descriptor.fourcc,
             dst_descriptor.fourcc,
-            CvDimensions {
-                width: src_descriptor.width,
-                height: src_descriptor.height,
-            },
+            CvDimensions::from(&src_descriptor),
             Some(CvDimensions {
                 width: args.src_roi.width,
                 height: args.src_roi.height,

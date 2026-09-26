@@ -88,6 +88,41 @@ impl CvMetricsState {
         CvTimer::start(self.level)
     }
 
+    /// Times one operation call and records what it selected.
+    ///
+    /// `work` runs the operation and returns its value together with a
+    /// [`CvRun`] describing the path, backend and executor it actually used.
+    /// Failed calls record only the timing, like a hand-written `begin` /
+    /// `finish` pair.
+    pub fn measure<T>(
+        &mut self,
+        input_format: FourCc,
+        output_format: FourCc,
+        dimensions: CvDimensions,
+        work: impl FnOnce() -> crate::EidosResult<(T, CvRun)>,
+    ) -> crate::EidosResult<T> {
+        let timer = self.begin(input_format, output_format, dimensions, None);
+        let result = work();
+        if let Ok((_, run)) = &result {
+            self.record_run(*run);
+        }
+        self.finish(timer);
+        result.map(|(value, _)| value)
+    }
+
+    /// Records the selections and volumes of a completed call.
+    pub fn record_run(&mut self, run: CvRun) {
+        self.select_path(run.path);
+        self.select_backend(run.backend);
+        self.select_parallelism(run.parallelism, run.worker_threads);
+        if run.input_pixels != 0 || run.output_pixels != 0 {
+            self.record_pixels(run.input_pixels, run.output_pixels);
+        }
+        if run.input_bytes != 0 || run.output_bytes != 0 {
+            self.record_io_bytes(run.input_bytes, run.output_bytes);
+        }
+    }
+
     pub fn finish(&mut self, timer: CvTimer) {
         if self.level.records_timing() {
             self.metrics.elapsed_ns = timer.elapsed_ns();
@@ -458,5 +493,58 @@ fn path_policy_from_u8(value: u8) -> CvPathPolicy {
         3 => CvPathPolicy::AllowDerivedLuma,
         4 => CvPathPolicy::AllowMaterializedIntermediate,
         _ => CvPathPolicy::Auto,
+    }
+}
+
+/// What one operation call selected and processed. Built by the operation and
+/// recorded through [`CvMetricsState::measure`] or
+/// [`CvMetricsState::record_run`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CvRun {
+    pub path: CvPathKind,
+    pub backend: CvBackendKind,
+    pub parallelism: CvParallelismKind,
+    pub worker_threads: usize,
+    pub input_pixels: u64,
+    pub output_pixels: u64,
+    pub input_bytes: u64,
+    pub output_bytes: u64,
+}
+
+impl CvRun {
+    /// A serial call on `path` with `backend` and no recorded volumes.
+    pub const fn new(path: CvPathKind, backend: CvBackendKind) -> Self {
+        Self {
+            path,
+            backend,
+            parallelism: CvParallelismKind::Serial,
+            worker_threads: 1,
+            input_pixels: 0,
+            output_pixels: 0,
+            input_bytes: 0,
+            output_bytes: 0,
+        }
+    }
+
+    pub const fn with_parallelism(
+        mut self,
+        parallelism: CvParallelismKind,
+        worker_threads: usize,
+    ) -> Self {
+        self.parallelism = parallelism;
+        self.worker_threads = worker_threads;
+        self
+    }
+
+    pub const fn with_pixels(mut self, input: u64, output: u64) -> Self {
+        self.input_pixels = input;
+        self.output_pixels = output;
+        self
+    }
+
+    pub const fn with_io_bytes(mut self, input: u64, output: u64) -> Self {
+        self.input_bytes = input;
+        self.output_bytes = output;
+        self
     }
 }

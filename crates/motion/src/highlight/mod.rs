@@ -79,10 +79,7 @@ impl MotionHighlighter {
         let timer = self.metrics.begin(
             descriptor.fourcc,
             descriptor.fourcc,
-            CvDimensions {
-                width: descriptor.width,
-                height: descriptor.height,
-            },
+            CvDimensions::from(&descriptor),
             None,
         );
         validate_same_dimensions(args.mask.as_frame(), args.frame)?;

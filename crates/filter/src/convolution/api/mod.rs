@@ -43,10 +43,7 @@ impl ConvolveLuma {
     pub fn apply(&mut self, args: FrameToFrameArgs<'_>) -> EidosResult<()> {
         let descriptor = args.src.descriptor();
         let output_format = args.dst.as_frame().descriptor().fourcc;
-        let dimensions = CvDimensions {
-            width: descriptor.width,
-            height: descriptor.height,
-        };
+        let dimensions = CvDimensions::from(&descriptor);
         let timer = self
             .metrics
             .begin(descriptor.fourcc, output_format, dimensions, None);
@@ -172,10 +169,7 @@ impl ConvolveLumaF32 {
     pub fn apply(&mut self, args: FrameToFrameArgs<'_>) -> EidosResult<()> {
         let descriptor = args.src.descriptor();
         let output_format = args.dst.as_frame().descriptor().fourcc;
-        let dimensions = CvDimensions {
-            width: descriptor.width,
-            height: descriptor.height,
-        };
+        let dimensions = CvDimensions::from(&descriptor);
         let timer = self
             .metrics
             .begin(descriptor.fourcc, output_format, dimensions, None);

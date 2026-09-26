@@ -6,10 +6,7 @@ impl FrameCropper {
         let timer = self.metrics.begin(
             descriptor.fourcc,
             args.dst.descriptor().fourcc,
-            CvDimensions {
-                width: descriptor.width,
-                height: descriptor.height,
-            },
+            CvDimensions::from(&descriptor),
             Some(CvDimensions {
                 width: args.rect.width,
                 height: args.rect.height,

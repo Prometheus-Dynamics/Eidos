@@ -63,10 +63,7 @@ impl RunningVarianceBackground {
 
     pub fn apply(&mut self, args: RunningVarianceBackgroundArgs<'_>) -> EidosResult<()> {
         let descriptor = args.frame.descriptor();
-        let dimensions = CvDimensions {
-            width: descriptor.width,
-            height: descriptor.height,
-        };
+        let dimensions = CvDimensions::from(&descriptor);
         let timer = self.metrics.begin(
             descriptor.fourcc,
             args.dst.as_frame().descriptor().fourcc,

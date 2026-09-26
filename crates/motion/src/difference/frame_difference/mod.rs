@@ -19,10 +19,7 @@ impl FrameDifference {
 
     pub fn apply(&mut self, args: FrameDifferenceArgs<'_>) -> EidosResult<()> {
         let descriptor = args.prev.descriptor();
-        let dimensions = CvDimensions {
-            width: descriptor.width,
-            height: descriptor.height,
-        };
+        let dimensions = CvDimensions::from(&descriptor);
         let timer = self.metrics.begin(
             descriptor.fourcc,
             args.dst.as_frame().descriptor().fourcc,
@@ -99,10 +96,7 @@ impl FrameDifference {
 
     pub fn apply_roi(&mut self, args: FrameDifferenceRoiArgs<'_>) -> EidosResult<()> {
         let descriptor = args.prev.descriptor();
-        let dimensions = CvDimensions {
-            width: descriptor.width,
-            height: descriptor.height,
-        };
+        let dimensions = CvDimensions::from(&descriptor);
         let roi_dimensions = Some(CvDimensions {
             width: args.roi.width,
             height: args.roi.height,

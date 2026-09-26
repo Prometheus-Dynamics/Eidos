@@ -64,10 +64,7 @@ fn apply_alpha(
     premultiply: bool,
 ) -> EidosResult<()> {
     let descriptor = frame.descriptor();
-    let dimensions = CvDimensions {
-        width: descriptor.width,
-        height: descriptor.height,
-    };
+    let dimensions = CvDimensions::from(&descriptor);
     let timer = metrics.begin(descriptor.fourcc, descriptor.fourcc, dimensions, None);
     let result = alpha_rows(frame, premultiply);
     if let Ok(execution) = &result {

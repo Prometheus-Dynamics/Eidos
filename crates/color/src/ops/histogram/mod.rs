@@ -64,10 +64,7 @@ impl ColorHistogram {
         let timer = self.metrics.begin(
             descriptor.fourcc,
             descriptor.fourcc,
-            CvDimensions {
-                width: descriptor.width,
-                height: descriptor.height,
-            },
+            CvDimensions::from(&descriptor),
             None,
         );
         let result = calculate_color_histogram(args, &mut self.channels);
@@ -89,10 +86,7 @@ impl ColorHistogram {
         let timer = self.metrics.begin(
             descriptor.fourcc,
             descriptor.fourcc,
-            CvDimensions {
-                width: descriptor.width,
-                height: descriptor.height,
-            },
+            CvDimensions::from(&descriptor),
             None,
         );
         let result = calculate_color_histogram(args, channels_out);
@@ -117,10 +111,7 @@ impl ColorHistogram {
         let timer = self.metrics.begin(
             descriptor.fourcc,
             descriptor.fourcc,
-            CvDimensions {
-                width: descriptor.width,
-                height: descriptor.height,
-            },
+            CvDimensions::from(&descriptor),
             Some(roi_dimensions),
         );
         let result = (|| {
@@ -268,10 +259,7 @@ impl JointHistogram {
         let timer = self.metrics.begin(
             descriptor.fourcc,
             descriptor.fourcc,
-            CvDimensions {
-                width: descriptor.width,
-                height: descriptor.height,
-            },
+            CvDimensions::from(&descriptor),
             None,
         );
         let mut bins = vec![0u32; Self::BIN_COUNT];
@@ -305,10 +293,7 @@ impl JointHistogram {
         let timer = self.metrics.begin(
             descriptor.fourcc,
             descriptor.fourcc,
-            CvDimensions {
-                width: descriptor.width,
-                height: descriptor.height,
-            },
+            CvDimensions::from(&descriptor),
             None,
         );
         let expected_len = match checked_joint_histogram_bin_count(
@@ -352,10 +337,7 @@ impl JointHistogram {
         let timer = self.metrics.begin(
             descriptor.fourcc,
             descriptor.fourcc,
-            CvDimensions {
-                width: descriptor.width,
-                height: descriptor.height,
-            },
+            CvDimensions::from(&descriptor),
             None,
         );
         if bins.len() != Self::BIN_COUNT {
@@ -395,10 +377,7 @@ impl JointHistogram {
         let timer = self.metrics.begin(
             descriptor.fourcc,
             descriptor.fourcc,
-            CvDimensions {
-                width: descriptor.width,
-                height: descriptor.height,
-            },
+            CvDimensions::from(&descriptor),
             None,
         );
         let expected_len = match checked_joint_histogram_bin_count(

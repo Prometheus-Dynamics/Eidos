@@ -37,10 +37,7 @@ impl MotionTrail {
         let timer = self.metrics.begin(
             mask_descriptor.fourcc,
             heat_descriptor.fourcc,
-            CvDimensions {
-                width: mask_descriptor.width,
-                height: mask_descriptor.height,
-            },
+            CvDimensions::from(&mask_descriptor),
             None,
         );
         validate_same_dimensions(args.mask.as_frame(), args.heatmap.as_frame())?;

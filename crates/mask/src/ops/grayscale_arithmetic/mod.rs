@@ -22,10 +22,7 @@ impl GrayscaleArithmetic {
         let timer = self.metrics.begin(
             descriptor.fourcc,
             dst_descriptor.fourcc,
-            CvDimensions {
-                width: descriptor.width,
-                height: descriptor.height,
-            },
+            CvDimensions::from(&descriptor),
             None,
         );
         validate_same_dimensions(args.lhs, args.rhs)?;

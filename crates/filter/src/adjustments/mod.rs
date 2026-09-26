@@ -112,10 +112,7 @@ pub(crate) fn run_luma_lut_operation(
     let timer = metrics.begin(
         descriptor.fourcc,
         descriptor.fourcc,
-        CvDimensions {
-            width: descriptor.width,
-            height: descriptor.height,
-        },
+        CvDimensions::from(&descriptor),
         None,
     );
     let result = apply_luma_lut_in_place(frame, table);

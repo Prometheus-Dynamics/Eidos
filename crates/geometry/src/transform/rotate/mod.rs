@@ -17,10 +17,7 @@ impl FrameRotator {
         let timer = self.metrics.begin(
             descriptor.fourcc,
             args.dst.descriptor().fourcc,
-            CvDimensions {
-                width: descriptor.width,
-                height: descriptor.height,
-            },
+            CvDimensions::from(&descriptor),
             None,
         );
         let result = rotate_frame(args);

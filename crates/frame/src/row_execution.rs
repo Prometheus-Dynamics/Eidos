@@ -178,6 +178,11 @@ impl ExecutionSummary {
         }
     }
 
+    /// Sets this executor on a call record.
+    pub const fn on(self, run: eidos_core::CvRun) -> eidos_core::CvRun {
+        run.with_parallelism(self.parallelism(), self.worker_threads())
+    }
+
     /// Records the executor and worker count as the operation's selected
     /// parallelism.
     pub fn record_into(self, metrics: &mut eidos_core::CvMetricsState) {

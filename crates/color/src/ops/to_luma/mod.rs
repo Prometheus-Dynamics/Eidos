@@ -21,10 +21,7 @@ impl ColorToLuma {
         coefficients: LumaCoefficients,
     ) -> EidosResult<()> {
         let descriptor = args.src.descriptor();
-        let dimensions = CvDimensions {
-            width: descriptor.width,
-            height: descriptor.height,
-        };
+        let dimensions = CvDimensions::from(&descriptor);
         let timer = self.metrics.begin(
             descriptor.fourcc,
             args.dst.as_frame().descriptor().fourcc,
@@ -102,10 +99,7 @@ impl ColorToLuma {
         coefficients: LumaCoefficients,
     ) -> EidosResult<()> {
         let descriptor = args.src.descriptor();
-        let dimensions = CvDimensions {
-            width: descriptor.width,
-            height: descriptor.height,
-        };
+        let dimensions = CvDimensions::from(&descriptor);
         let roi_dimensions = Some(CvDimensions {
             width: args.roi.width,
             height: args.roi.height,

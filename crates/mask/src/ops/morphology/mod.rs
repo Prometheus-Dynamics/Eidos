@@ -56,10 +56,7 @@ impl Morphology {
         let timer = self.metrics.begin(
             descriptor.fourcc,
             output_format,
-            CvDimensions {
-                width: descriptor.width,
-                height: descriptor.height,
-            },
+            CvDimensions::from(&descriptor),
             None,
         );
         validate_morphology_args(args.src, args.dst)?;
@@ -219,10 +216,7 @@ impl Morphology {
         let timer = self.metrics.begin(
             descriptor.fourcc,
             output_format,
-            CvDimensions {
-                width: descriptor.width,
-                height: descriptor.height,
-            },
+            CvDimensions::from(&descriptor),
             None,
         );
         validate_morphology_args(args.src, args.dst)?;
@@ -616,10 +610,7 @@ impl GrayscaleMorphology3x3 {
         let timer = self.metrics.begin(
             descriptor.fourcc,
             output_format,
-            CvDimensions {
-                width: descriptor.width,
-                height: descriptor.height,
-            },
+            CvDimensions::from(&descriptor),
             None,
         );
         validate_grayscale_morphology_args(args.src, args.dst)?;

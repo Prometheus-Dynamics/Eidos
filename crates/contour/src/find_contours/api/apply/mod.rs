@@ -10,10 +10,7 @@ impl ContourFinder {
         args: ContourFinderArgs<'_>,
     ) -> EidosResult<ContourFinderMetricsOutput<'_>> {
         let descriptor = args.mask.as_frame().descriptor();
-        let dimensions = CvDimensions {
-            width: descriptor.width,
-            height: descriptor.height,
-        };
+        let dimensions = CvDimensions::from(&descriptor);
         let timer = self
             .metrics
             .begin(descriptor.fourcc, descriptor.fourcc, dimensions, None);

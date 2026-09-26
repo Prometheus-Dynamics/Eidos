@@ -32,10 +32,7 @@ impl BoxBlur {
 
     pub fn apply(&mut self, args: FrameToFrameArgs<'_>) -> EidosResult<()> {
         let descriptor = args.src.descriptor();
-        let dimensions = CvDimensions {
-            width: descriptor.width,
-            height: descriptor.height,
-        };
+        let dimensions = CvDimensions::from(&descriptor);
         let timer = self.metrics.begin(
             descriptor.fourcc,
             args.dst.as_frame().descriptor().fourcc,

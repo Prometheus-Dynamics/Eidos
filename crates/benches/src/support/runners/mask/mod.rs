@@ -358,6 +358,7 @@ pub(crate) fn run_mask_catalog_row(
                 })?;
                 checksum = checksum.saturating_add(dst.as_frame().descriptor().width as u64);
             }
+            operation_metrics = Some(op.metrics().clone());
         }
         "reconstruct_morphology" => {
             let mut op = MorphologicalReconstruction::new(Connectivity::Four);

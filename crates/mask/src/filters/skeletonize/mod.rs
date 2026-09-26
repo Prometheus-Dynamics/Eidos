@@ -80,10 +80,7 @@ impl Skeletonize {
         let timer = self.metrics.begin(
             descriptor.fourcc,
             dst_descriptor.fourcc,
-            CvDimensions {
-                width: descriptor.width,
-                height: descriptor.height,
-            },
+            CvDimensions::from(&descriptor),
             None,
         );
         self.metrics.select_path(CvPathKind::Native);

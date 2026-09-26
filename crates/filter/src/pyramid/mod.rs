@@ -124,10 +124,7 @@ impl ImagePyramid {
         output: &mut ImagePyramidOutput,
     ) -> EidosResult<()> {
         let descriptor = args.src.descriptor();
-        let dimensions = CvDimensions {
-            width: descriptor.width,
-            height: descriptor.height,
-        };
+        let dimensions = CvDimensions::from(&descriptor);
         let timer = self
             .metrics
             .begin(descriptor.fourcc, FourCc::R8, dimensions, None);

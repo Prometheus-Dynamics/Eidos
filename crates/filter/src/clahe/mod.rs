@@ -87,10 +87,7 @@ impl Clahe {
 
     pub fn apply(&mut self, args: LumaInPlaceArgs<'_>) -> EidosResult<()> {
         let descriptor = args.frame.as_frame().descriptor();
-        let dimensions = CvDimensions {
-            width: descriptor.width,
-            height: descriptor.height,
-        };
+        let dimensions = CvDimensions::from(&descriptor);
         let timer = self
             .metrics
             .begin(descriptor.fourcc, descriptor.fourcc, dimensions, None);
@@ -235,10 +232,7 @@ impl Clahe64 {
 
     pub fn apply(&mut self, args: LumaInPlaceArgs<'_>) -> EidosResult<()> {
         let descriptor = args.frame.as_frame().descriptor();
-        let dimensions = CvDimensions {
-            width: descriptor.width,
-            height: descriptor.height,
-        };
+        let dimensions = CvDimensions::from(&descriptor);
         let timer = self
             .metrics
             .begin(descriptor.fourcc, descriptor.fourcc, dimensions, None);

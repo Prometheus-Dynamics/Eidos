@@ -37,10 +37,7 @@ impl HeatMapFade {
         let timer = self.metrics.begin(
             descriptor.fourcc,
             descriptor.fourcc,
-            CvDimensions {
-                width: descriptor.width,
-                height: descriptor.height,
-            },
+            CvDimensions::from(&descriptor),
             None,
         );
         validate_heatmap_r8(args.heatmap)?;

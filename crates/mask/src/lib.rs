@@ -1,5 +1,9 @@
 use eidos_core::EidosError;
 
+/// Formats every binary-mask operation reads and writes.
+pub(crate) const MASK_FORMATS: [eidos_core::FourCc; 2] =
+    [eidos_core::FourCc::R8, eidos_core::FourCc::GREY];
+
 pub type EidosResult<T> = Result<T, EidosError>;
 
 mod bitmask_runs;

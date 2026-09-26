@@ -341,6 +341,7 @@ pub struct HitOrMissArgs<'a> {
 pub struct HitOrMiss {
     pub(crate) kernel: HitOrMissKernel,
     pub(crate) offsets: Vec<HitOrMissOffset>,
+    pub(crate) metrics: eidos_core::CvMetricsState,
 }
 
 #[derive(Clone, Copy)]

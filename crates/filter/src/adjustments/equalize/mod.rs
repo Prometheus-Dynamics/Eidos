@@ -27,10 +27,7 @@ impl EqualizeHistogram {
         let timer = self.metrics.begin(
             descriptor.fourcc,
             descriptor.fourcc,
-            CvDimensions {
-                width: descriptor.width,
-                height: descriptor.height,
-            },
+            CvDimensions::from(&descriptor),
             None,
         );
         let result = (|| {

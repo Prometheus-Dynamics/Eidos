@@ -50,10 +50,7 @@ impl LaplacianOfGaussian {
     pub fn apply(&mut self, args: EdgeArgs<'_>) -> EidosResult<()> {
         let descriptor = args.src.descriptor();
         let output_format = args.dst.as_frame().descriptor().fourcc;
-        let dimensions = CvDimensions {
-            width: descriptor.width,
-            height: descriptor.height,
-        };
+        let dimensions = CvDimensions::from(&descriptor);
         let timer = self
             .metrics
             .begin(descriptor.fourcc, output_format, dimensions, None);

@@ -75,10 +75,7 @@ impl ThresholdDifference {
         let timer = self.metrics.begin(
             descriptor.fourcc,
             output_format,
-            CvDimensions {
-                width: descriptor.width,
-                height: descriptor.height,
-            },
+            CvDimensions::from(&descriptor),
             None,
         );
         if self.config.low > self.config.high {

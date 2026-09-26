@@ -121,10 +121,7 @@ impl Remapper {
         let timer = self.metrics.begin(
             src_descriptor.fourcc,
             dst_descriptor.fourcc,
-            CvDimensions {
-                width: src_descriptor.width,
-                height: src_descriptor.height,
-            },
+            CvDimensions::from(&src_descriptor),
             None,
         );
         finish_warp_metrics(&mut self.metrics, timer, remap_apply(args))
@@ -136,10 +133,7 @@ impl Remapper {
         let timer = self.metrics.begin(
             src_descriptor.fourcc,
             dst_descriptor.fourcc,
-            CvDimensions {
-                width: src_descriptor.width,
-                height: src_descriptor.height,
-            },
+            CvDimensions::from(&src_descriptor),
             Some(CvDimensions {
                 width: args.dst_window.width,
                 height: args.dst_window.height,
@@ -154,10 +148,7 @@ impl Remapper {
         let timer = self.metrics.begin(
             src_descriptor.fourcc,
             dst_descriptor.fourcc,
-            CvDimensions {
-                width: src_descriptor.width,
-                height: src_descriptor.height,
-            },
+            CvDimensions::from(&src_descriptor),
             None,
         );
         finish_warp_metrics(&mut self.metrics, timer, remap_apply_fixed_point(args))
@@ -172,10 +163,7 @@ impl Remapper {
         let timer = self.metrics.begin(
             src_descriptor.fourcc,
             dst_descriptor.fourcc,
-            CvDimensions {
-                width: src_descriptor.width,
-                height: src_descriptor.height,
-            },
+            CvDimensions::from(&src_descriptor),
             Some(CvDimensions {
                 width: args.dst_window.width,
                 height: args.dst_window.height,
@@ -194,10 +182,7 @@ impl Remapper {
         let timer = self.metrics.begin(
             src_descriptor.fourcc,
             dst_descriptor.fourcc,
-            CvDimensions {
-                width: src_descriptor.width,
-                height: src_descriptor.height,
-            },
+            CvDimensions::from(&src_descriptor),
             None,
         );
         finish_warp_metrics(&mut self.metrics, timer, remap_apply_prepared(args))
@@ -209,10 +194,7 @@ impl Remapper {
         let timer = self.metrics.begin(
             src_descriptor.fourcc,
             dst_descriptor.fourcc,
-            CvDimensions {
-                width: src_descriptor.width,
-                height: src_descriptor.height,
-            },
+            CvDimensions::from(&src_descriptor),
             Some(CvDimensions {
                 width: args.dst_window.width,
                 height: args.dst_window.height,
@@ -724,10 +706,7 @@ impl FrameWarper {
         let timer = self.metrics.begin(
             src_descriptor.fourcc,
             dst_descriptor.fourcc,
-            CvDimensions {
-                width: src_descriptor.width,
-                height: src_descriptor.height,
-            },
+            CvDimensions::from(&src_descriptor),
             None,
         );
         finish_warp_metrics(&mut self.metrics, timer, warp_affine_apply(args))
@@ -739,10 +718,7 @@ impl FrameWarper {
         let timer = self.metrics.begin(
             src_descriptor.fourcc,
             dst_descriptor.fourcc,
-            CvDimensions {
-                width: src_descriptor.width,
-                height: src_descriptor.height,
-            },
+            CvDimensions::from(&src_descriptor),
             Some(CvDimensions {
                 width: args.dst_window.width,
                 height: args.dst_window.height,
@@ -757,10 +733,7 @@ impl FrameWarper {
         let timer = self.metrics.begin(
             src_descriptor.fourcc,
             dst_descriptor.fourcc,
-            CvDimensions {
-                width: src_descriptor.width,
-                height: src_descriptor.height,
-            },
+            CvDimensions::from(&src_descriptor),
             None,
         );
         finish_warp_metrics(&mut self.metrics, timer, warp_perspective_apply(args))
@@ -775,10 +748,7 @@ impl FrameWarper {
         let timer = self.metrics.begin(
             src_descriptor.fourcc,
             dst_descriptor.fourcc,
-            CvDimensions {
-                width: src_descriptor.width,
-                height: src_descriptor.height,
-            },
+            CvDimensions::from(&src_descriptor),
             Some(CvDimensions {
                 width: args.dst_window.width,
                 height: args.dst_window.height,

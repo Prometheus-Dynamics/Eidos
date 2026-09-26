@@ -18,6 +18,15 @@ pub struct CvDimensions {
     pub height: u32,
 }
 
+impl From<&crate::FrameLeaseDescriptor> for CvDimensions {
+    fn from(descriptor: &crate::FrameLeaseDescriptor) -> Self {
+        Self {
+            width: descriptor.width,
+            height: descriptor.height,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[repr(u8)]
 pub enum CvOutputStorage {
@@ -101,6 +110,31 @@ impl CvPathDeclaration {
             materializes_intermediate: false,
             expects_scratch: false,
         }
+    }
+
+    /// Declares the same native path (output format = input format) for each
+    /// of `formats`, for operations whose path set is one row per format.
+    pub const fn native_for<const N: usize>(
+        operation_id: CvOperationId,
+        formats: [FourCc; N],
+        input_reads_per_pixel: u8,
+        output_writes_per_pixel: u8,
+    ) -> [Self; N] {
+        let mut paths = [Self::new(
+            operation_id,
+            CvPathKind::Native,
+            FourCc::R8,
+            FourCc::R8,
+            input_reads_per_pixel,
+            output_writes_per_pixel,
+        ); N];
+        let mut index = 0;
+        while index < N {
+            paths[index].input_format = formats[index];
+            paths[index].output_format = formats[index];
+            index += 1;
+        }
+        paths
     }
 
     pub const fn with_materialized_intermediate(mut self, enabled: bool) -> Self {

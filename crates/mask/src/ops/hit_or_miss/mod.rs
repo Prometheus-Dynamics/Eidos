@@ -21,7 +21,15 @@ impl HitOrMissKernel {
 impl HitOrMiss {
     pub fn new(kernel: HitOrMissKernel) -> Self {
         let offsets = hit_or_miss_offsets(&kernel);
-        Self { kernel, offsets }
+        Self {
+            kernel,
+            offsets,
+            metrics: eidos_core::CvMetricsState::new(CvOperationId::MaskHitOrMiss),
+        }
+    }
+
+    pub fn supported_paths() -> &'static [CvPathDeclaration] {
+        HIT_OR_MISS_PATHS
     }
 
     pub fn kernel(&self) -> &HitOrMissKernel {
@@ -29,11 +37,31 @@ impl HitOrMiss {
     }
 
     pub fn apply(&mut self, args: HitOrMissArgs<'_>) -> EidosResult<()> {
-        validate_mask_dst(args.src)?;
-        validate_mask_dst(args.dst)?;
-        validate_same_dimensions(args.src.as_frame(), args.dst.as_frame())?;
-        validate_no_alias_if_required(args.src.as_frame(), args.dst.as_frame())?;
-        validate_writable(args.dst.as_frame_mut())?;
-        hit_or_miss_rows(args.src, args.dst, &self.kernel, &self.offsets)
+        let descriptor = args.src.as_frame().descriptor();
+        let (kernel, offsets) = (&self.kernel, &self.offsets);
+        self.metrics.measure(
+            descriptor.fourcc,
+            args.dst.as_frame().descriptor().fourcc,
+            CvDimensions::from(&descriptor),
+            || {
+                validate_mask_dst(args.src)?;
+                validate_mask_dst(args.dst)?;
+                validate_same_dimensions(args.src.as_frame(), args.dst.as_frame())?;
+                validate_no_alias_if_required(args.src.as_frame(), args.dst.as_frame())?;
+                validate_writable(args.dst.as_frame_mut())?;
+                hit_or_miss_rows(args.src, args.dst, kernel, offsets)?;
+                let pixels = u64::from(descriptor.width) * u64::from(descriptor.height);
+                let reads = pixels.saturating_mul(offsets.len() as u64);
+                let run = CvRun::new(CvPathKind::Native, CvBackendKind::ScalarSpecialized)
+                    .with_pixels(pixels, pixels)
+                    .with_io_bytes(reads, pixels);
+                Ok(((), run))
+            },
+        )
     }
 }
+
+eidos_core::impl_cv_instrumented_op!(HitOrMiss, CvOperationId::MaskHitOrMiss);
+
+const HIT_OR_MISS_PATHS: &[CvPathDeclaration] =
+    &CvPathDeclaration::native_for(CvOperationId::MaskHitOrMiss, crate::MASK_FORMATS, 9, 1);

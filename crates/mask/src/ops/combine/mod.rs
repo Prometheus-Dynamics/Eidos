@@ -21,10 +21,7 @@ impl MaskCombine {
         let timer = self.metrics.begin(
             descriptor.fourcc,
             args.dst.as_frame().descriptor().fourcc,
-            CvDimensions {
-                width: descriptor.width,
-                height: descriptor.height,
-            },
+            CvDimensions::from(&descriptor),
             None,
         );
         validate_mask_dst(args.lhs)?;

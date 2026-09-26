@@ -60,10 +60,7 @@ impl RunningAverageBackground {
 
     pub fn apply(&mut self, args: RunningAverageBackgroundArgs<'_>) -> EidosResult<()> {
         let descriptor = args.frame.descriptor();
-        let dimensions = CvDimensions {
-            width: descriptor.width,
-            height: descriptor.height,
-        };
+        let dimensions = CvDimensions::from(&descriptor);
         let timer = self.metrics.begin(
             descriptor.fourcc,
             args.dst.as_frame().descriptor().fourcc,

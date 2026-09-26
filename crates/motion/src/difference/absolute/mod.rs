@@ -18,10 +18,7 @@ impl AbsoluteDifference {
         let timer = self.metrics.begin(
             descriptor.fourcc,
             args.dst.as_frame().descriptor().fourcc,
-            CvDimensions {
-                width: descriptor.width,
-                height: descriptor.height,
-            },
+            CvDimensions::from(&descriptor),
             None,
         );
         validate_same_dimensions(args.prev, args.current)?;
@@ -69,10 +66,7 @@ impl AbsoluteDifference {
         let timer = self.metrics.begin(
             descriptor.fourcc,
             args.dst.as_frame().descriptor().fourcc,
-            CvDimensions {
-                width: descriptor.width,
-                height: descriptor.height,
-            },
+            CvDimensions::from(&descriptor),
             Some(CvDimensions {
                 width: args.roi.width,
                 height: args.roi.height,

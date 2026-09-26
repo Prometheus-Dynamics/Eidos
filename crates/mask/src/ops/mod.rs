@@ -9,7 +9,7 @@ use crate::{
 };
 use eidos_core::{
     CvBackendKind, CvDimensions, CvInstrumentedOp, CvOperationId, CvPathDeclaration, CvPathKind,
-    CvPathPolicy, EidosError, FourCc, MaskFrame,
+    CvPathPolicy, CvRun, EidosError, FourCc, MaskFrame,
 };
 use eidos_frame::{
     FrameFormatClass, LumaPolicy, LumaSourceKind, PackedChannels, allocate_mask_like, luma_source,
