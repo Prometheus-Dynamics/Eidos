@@ -14,7 +14,11 @@ checked on four axes. `portable-simd`, `x86` and `neon` are vector backends;
 `ledger` merges observation directories into `docs/backend-coverage.csv` and
 a Markdown summary. `run` builds and runs the profiles first: the x86 ones
 locally, and `neon` on an aarch64 board through a cargo runner. It then
-writes the ledger.
+writes the ledger. For the CM5 dev board:
+
+    scripts/backend-coverage.py run --work-dir target/backend-coverage \
+        --aarch64-runner scripts/aarch64-remote-runner.sh \
+        --aarch64-remote root@helios:/tmp/eidos-dev
 """
 
 from __future__ import annotations
@@ -231,7 +235,7 @@ def main() -> int:
         obs_dirs = {}
         for axis in AXES:
             out_dir = args.work_dir.resolve() / axis
-            run_profile(axis, out_dir, args.aarch64_runner, args.aarch64_remote)
+            run_profile(axis, out_dir, str(pathlib.Path(args.aarch64_runner).resolve()) if args.aarch64_runner else None, args.aarch64_remote)
             obs_dirs[axis] = out_dir
     else:
         obs_dirs = {}
