@@ -4,6 +4,8 @@ mod packed;
 mod vhgw;
 
 pub(crate) use packed::*;
+mod separable_bytes;
+pub(crate) use separable_bytes::*;
 use vhgw::*;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

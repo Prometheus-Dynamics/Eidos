@@ -331,6 +331,28 @@ Landed 2026-09-25 (127 variants / 1,458 cells), all exact:
   micro-benchmark, but in place `color_to_luma` slowed to `0.91x`–`0.93x` on all
   four packed-3 cells, and the luma-mask cells were inconclusive under load.
 
+### Scalar attempts on width-bound families (2026-09-25)
+
+- Binary erode/dilate (radius 1 and 2): **retained**. Wherever the scalar
+  packed route would run, single erode/dilate passes now use a separable
+  byte min/max (vertical over `2r + 1` rows, then horizontal, 0/255 normalize)
+  that the compiler vectorizes with baseline `pminub`/`pmaxub`. This avoids the
+  bit pack/unpack that dominated the packed route. Output is byte-identical;
+  an interleaved A/B/A/B under load gave 3x3 erode about 0.60 ms against
+  0.88–0.91 ms (about `1.46x`), 3x3 dilate about 0.72–0.81 ms against
+  0.89–1.24 ms, and 5x5 about 1.0 ms against 1.05–1.27 ms. That is still
+  short of OpenCV's 0.37 ms (3x3) and 0.48 ms (5x5). Radius-2 single passes
+  now also run across Rayon workers. Compound ops (open, close, gradient,
+  top-hat, black-hat) stay packed, because packing once and chaining bit ops
+  (about 1.06 ms at 3x3) beats two separable passes. Profiles with explicit
+  vector routes keep them. New oracle cases cover frames large enough for
+  the route.
+- Packed three-byte channel swap: **no retained change**. A three-word
+  24-byte SWAR permutation matched the current six-byte-pair kernel (3.50 ms
+  against 3.54 ms in isolation); two- and four-block lane batching and a fixed
+  48-byte permutation were slower. Without a byte shuffle the swap stays about
+  2.5x a plain copy, while OpenCV's AVX2 swap runs near copy speed.
+
 The original proposal was eight color identities:
 `threshold_color`, `in_place_channel_swap`, `alpha_premultiply`,
 `alpha_unpremultiply`, `histogram_color`, `joint_histogram`,

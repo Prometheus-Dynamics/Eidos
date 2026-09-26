@@ -1054,3 +1054,76 @@ fn l1_and_chessboard_distances_match_brute_force_on_random_masks() {
         }
     }
 }
+
+#[test]
+fn separable_byte_rect_morphology_matches_brute_force_on_random_masks() {
+    let mut cases: Vec<(usize, usize, Vec<u8>)> = topology_cases().collect();
+    // Frames narrower or shorter than a radius-2 window.
+    for (width, height) in [(1, 9), (2, 9), (4, 9), (9, 1), (9, 3), (4, 4)] {
+        cases.push((
+            width,
+            height,
+            random_topology_mask(width, height, 0xB17E, 60),
+        ));
+    }
+    // Frames at least 64 wide with 16K pixels take the separable byte route.
+    for (width, height, density) in [(160, 120, 55), (131, 127, 80), (257, 64, 35)] {
+        cases.push((
+            width,
+            height,
+            random_topology_mask(width, height, 0x5E9A ^ width as u32, density),
+        ));
+    }
+    for (width, height, source) in cases {
+        for radius in [1usize, 2] {
+            for dilate in [false, true] {
+                let expected: Vec<u8> = (0..width * height)
+                    .map(|index| {
+                        let (x, y) = ((index % width) as isize, (index / width) as isize);
+                        let r = radius as isize;
+                        let mut all = true;
+                        let mut any = false;
+                        for dy in -r..=r {
+                            for dx in -r..=r {
+                                let (sx, sy) = (x + dx, y + dy);
+                                let on = sx >= 0
+                                    && sy >= 0
+                                    && (sx as usize) < width
+                                    && (sy as usize) < height
+                                    && source[sy as usize * width + sx as usize] != 0;
+                                all &= on;
+                                any |= on;
+                            }
+                        }
+                        if (dilate && any) || (!dilate && all) {
+                            255
+                        } else {
+                            0
+                        }
+                    })
+                    .collect();
+                let src = mask_frame(width as u32, height as u32, 3, &source);
+                let mut dst =
+                    mask_frame(width as u32, height as u32, 5, &vec![0x4D; width * height]);
+                Morphology::new(MorphologyConfig {
+                    op: if dilate {
+                        MorphologyOp::Dilate
+                    } else {
+                        MorphologyOp::Erode
+                    },
+                    radius,
+                })
+                .apply(MorphologyArgs {
+                    src: &src,
+                    dst: &mut dst,
+                })
+                .expect("rect morphology");
+                assert_eq!(
+                    visible_mask_bytes(&dst, width, height),
+                    expected,
+                    "{width}x{height} radius {radius} dilate {dilate}"
+                );
+            }
+        }
+    }
+}

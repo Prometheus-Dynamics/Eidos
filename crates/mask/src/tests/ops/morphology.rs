@@ -480,11 +480,17 @@ fn assert_packed_rect_morphology(radius: usize) {
                 );
                 assert_mask_padding(&src, WIDTH, HEIGHT, 3);
                 assert_mask_padding(&dst, WIDTH, HEIGHT, 5);
-                assert_eq!(morphology.packed_src.width(), WIDTH as u32);
-                assert_eq!(morphology.packed_src.height(), HEIGHT as u32);
                 assert!(morphology.temp_a.is_none());
                 assert!(morphology.temp_b.is_none());
-                assert!(morphology.scratch_capacity_bytes() >= WIDTH * HEIGHT / 8 * 2);
+                if matches!(op, MorphologyOp::Erode | MorphologyOp::Dilate) {
+                    // Single rect passes use the separable byte route.
+                    assert_eq!(morphology.packed_src.width(), 0);
+                    assert_eq!(morphology.scratch_capacity_bytes(), 0);
+                } else {
+                    assert_eq!(morphology.packed_src.width(), WIDTH as u32);
+                    assert_eq!(morphology.packed_src.height(), HEIGHT as u32);
+                    assert!(morphology.scratch_capacity_bytes() >= WIDTH * HEIGHT / 8 * 2);
+                }
                 assert_eq!(
                     morphology.metrics().selected_backend,
                     eidos_core::CvBackendKind::ScalarSpecialized
@@ -526,7 +532,7 @@ fn packed_radius2_route_obeys_geometry_thresholds_in_all_feature_profiles() {
         binarize_mask(&mut src, 128);
         let mut dst = native_mask(FixtureFormat::Grey, size, 5, FixturePattern::Solid(0x33));
         let mut morphology = Morphology::new(MorphologyConfig {
-            op: MorphologyOp::Erode,
+            op: MorphologyOp::Open,
             radius,
         })
         .with_metrics_level(CvMetricsLevel::Summary);
@@ -1282,7 +1288,11 @@ fn binary_morphology_parallel_routes_match_serial_and_preserve_padding_for_nativ
                     parallel.metrics().selected_backend,
                     eidos_core::CvBackendKind::Neon | eidos_core::CvBackendKind::PortableSimd
                 );
-            let packed_radius2 = radius == 2;
+            // Radius 2 compound ops stay on the serial packed route; single
+            // erode/dilate passes use the separable byte route, which runs
+            // across Rayon workers.
+            let packed_radius2 =
+                radius == 2 && !matches!(op, MorphologyOp::Erode | MorphologyOp::Dilate);
             if packed_radius2 || aarch64_accelerated_open {
                 assert_eq!(
                     parallel.metrics().selected_parallelism,

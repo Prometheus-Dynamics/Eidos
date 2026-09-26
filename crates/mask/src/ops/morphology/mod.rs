@@ -4,7 +4,7 @@ use crate::ops::baseline::{
     MorphologyExecutionReport, PackedRectMode, allocate_temp_like, grayscale_morphology_rect3x3,
     kernel_offsets_into, morphology_gradient_rect3x3, morphology_kernel_single,
     morphology_open_rect3x3_streaming, morphology_rect_packed_gradient,
-    morphology_rect_packed_pass, morphology_rect_separable_single,
+    morphology_rect_packed_pass, morphology_rect_separable_bytes, morphology_rect_separable_single,
     morphology_rect_van_herk_gil_werman_single, morphology_single, subtract_packed_masks,
 };
 
@@ -258,6 +258,18 @@ impl Morphology {
         radius: usize,
     ) -> EidosResult<MorphologyExecutionReport> {
         if should_use_packed_rect(args.src, radius) {
+            // Single rect erode/dilate passes replace the scalar packed route
+            // with a separable byte min/max that the compiler vectorizes,
+            // avoiding the bit pack/unpack cost. Profiles with explicit
+            // vector routes keep them.
+            if matches!(op, MorphologyOp::Erode | MorphologyOp::Dilate) {
+                return morphology_rect_separable_bytes(
+                    args.src,
+                    args.dst,
+                    radius,
+                    matches!(op, MorphologyOp::Dilate),
+                );
+            }
             return self.apply_packed_rect_op(args, op, radius);
         }
 
