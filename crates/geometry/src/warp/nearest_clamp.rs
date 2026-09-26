@@ -84,6 +84,84 @@ impl<'a> ValidatedNearestClampSource<'a> {
     }
 }
 
+impl ValidatedNearestClampSource<'_> {
+    /// Writes one destination row from a dense map row in two passes per
+    /// 256-point chunk: branch-free index math the compiler vectorizes, then
+    /// a gather. Results match [`NearestClampRowSampler::write_point`]
+    /// exactly: rounding is half away from zero, Clamp is applied in the
+    /// float domain (rounding is monotonic, so this commutes), and a
+    /// non-finite coordinate returns the same error after writing every
+    /// earlier pixel.
+    #[allow(unsafe_code)]
+    pub(crate) fn write_dense_row<const BPP: usize, T>(
+        self,
+        points: &[T],
+        point: impl Fn(&T) -> PointF,
+        dst: &mut [u8],
+    ) -> EidosResult<()> {
+        const CHUNK: usize = 256;
+        let exact = self.width <= 1 << 23
+            && self.height <= 1 << 23
+            && u32::try_from(self.data.len()).is_ok();
+        if !exact {
+            let mut sampler = self.row_sampler::<BPP>();
+            for (map_point, dst_pixel) in points.iter().zip(dst.chunks_exact_mut(BPP)) {
+                sampler.write_point(point(map_point), dst_pixel)?;
+            }
+            return Ok(());
+        }
+        let x_max = (self.width - 1) as f32;
+        let y_max = (self.height - 1) as f32;
+        // `new` proved the last row's extent fits `data`, which fits `u32`.
+        let stride = self.stride as u32;
+        let mut offsets = [0u32; CHUNK];
+        for (chunk, dst_chunk) in points.chunks(CHUNK).zip(dst.chunks_mut(CHUNK * BPP)) {
+            let mut finite = true;
+            for (offset, map_point) in offsets.iter_mut().zip(chunk) {
+                let PointF { x, y } = point(map_point);
+                finite &= x.is_finite() & y.is_finite();
+                // `max` returns the non-NaN operand, so both values land in
+                // `0.0..=max` even for NaN or infinity.
+                let sx = round_half_up_nonnegative(x.max(0.0).min(x_max));
+                let sy = round_half_up_nonnegative(y.max(0.0).min(y_max));
+                *offset = sy * stride + sx * BPP as u32;
+            }
+            if !finite {
+                // Keep the serial contract: pixels before the first invalid
+                // coordinate are written, then the error is returned.
+                let mut sampler = self.row_sampler::<BPP>();
+                for (map_point, dst_pixel) in chunk.iter().zip(dst_chunk.chunks_exact_mut(BPP)) {
+                    sampler.write_point(point(map_point), dst_pixel)?;
+                }
+                unreachable!("a non-finite coordinate always fails write_point");
+            }
+            for (dst_pixel, &offset) in dst_chunk.chunks_exact_mut(BPP).zip(&offsets) {
+                // SAFETY: `sx <= width - 1` and `sy <= height - 1`, and `new`
+                // proved `(height - 1) * stride + width * BPP <= data.len()`,
+                // so `offset..offset + BPP` is inside `data`.
+                let source = unsafe {
+                    self.data
+                        .get_unchecked(offset as usize..offset as usize + BPP)
+                };
+                dst_pixel.copy_from_slice(source);
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Rounds a value in `0.0..2^23` half up, exactly: the truncation and the
+/// fractional part are both exact in `f32` over that range.
+#[inline(always)]
+#[allow(unsafe_code)]
+fn round_half_up_nonnegative(value: f32) -> u32 {
+    debug_assert!((0.0..8_388_608.0).contains(&value));
+    // SAFETY: callers clamp into `0.0..2^23`, which is finite and in range, so
+    // the unchecked conversion avoids saturating fixups and vectorizes.
+    let truncated = unsafe { value.to_int_unchecked::<i32>() };
+    (truncated + i32::from(value - truncated as f32 >= 0.5)) as u32
+}
+
 /// Row-local nearest Clamp sampler.
 ///
 /// Arbitrary maps still work, while the common case where mapped y remains
@@ -395,6 +473,75 @@ mod tests {
                 f32::from_bits(0xffff_ffff),
             ] {
                 assert_eq!(round_clamp_coordinate(invalid, len), None);
+            }
+        }
+    }
+
+    #[test]
+    fn dense_row_matches_point_sampler_for_every_bpp_and_edge_value() {
+        use crate::PointF;
+        use eidos_test_fixtures::{FixtureFormat, FixturePattern};
+
+        let mut values = vec![-f32::MAX, -1e30, -1.5, -0.5, -0.49999997, -0.0, 0.0, 0.25];
+        for index in [0.0f32, 1.0, 5.0, 17.0, 18.0, 19.0] {
+            for delta in [-0.5f32, 0.5] {
+                let boundary = index + delta;
+                if boundary >= 0.0 {
+                    values.push(f32::from_bits(boundary.to_bits().saturating_sub(1)));
+                    values.push(boundary);
+                    values.push(f32::from_bits(boundary.to_bits() + 1));
+                }
+            }
+            values.push(index);
+        }
+        values.extend([19.49999, 19.5, 20.0, 1e30, f32::MAX]);
+
+        for (format, bpp) in [
+            (FixtureFormat::Grey, 1usize),
+            (FixtureFormat::Rgb3, 3),
+            (FixtureFormat::Rgba, 4),
+        ] {
+            let (width, height) = (20usize, 7usize);
+            let frame = FrameFixture::new(FixtureSize {
+                width: width as u32,
+                height: height as u32,
+            })
+            .format(format)
+            .stride_padding(3)
+            .pattern(FixturePattern::DeterministicNoise {
+                seed: 0x0DE5_E000,
+                low: 0,
+                high: 255,
+            })
+            .build()
+            .expect("frame");
+            // 300 points cross the 256-point chunk boundary.
+            let points: Vec<PointF> = (0..300)
+                .map(|index| PointF {
+                    x: values[index % values.len()],
+                    y: values[(index * 7 + 3) % values.len()],
+                })
+                .collect();
+            macro_rules! check {
+                ($bpp:literal) => {{
+                    let source = ValidatedNearestClampSource::new::<$bpp>(&frame, width, height)
+                        .expect("source");
+                    let mut expected = vec![0u8; points.len() * $bpp];
+                    let mut sampler = source.row_sampler::<$bpp>();
+                    for (point, pixel) in points.iter().zip(expected.chunks_exact_mut($bpp)) {
+                        sampler.write_point(*point, pixel).expect("finite point");
+                    }
+                    let mut actual = vec![0u8; points.len() * $bpp];
+                    source
+                        .write_dense_row::<$bpp, PointF>(&points, |point| *point, &mut actual)
+                        .expect("dense row");
+                    assert_eq!(actual, expected, "bpp {}", $bpp);
+                }};
+            }
+            match bpp {
+                1 => check!(1),
+                3 => check!(3),
+                _ => check!(4),
             }
         }
     }
