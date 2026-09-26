@@ -8,13 +8,68 @@ performance at least as fast as optimized, single-threaded OpenCV 5 in every
 applicable operation/format cell; verified portable-SIMD, x86, NEON, Rayon, and
 combined routes; broader native format coverage than OpenCV and image-rs.
 
-**Status:** 2026-09-25 · **Active gate:** G1a — exact scalar parity ·
-**Goal complete:** no
+**Status:** 2026-09-26 · **Active gate:** backend feature completeness
+(section 1a) · **Goal complete:** no
 
 This is the single authoritative control page for the image-operations goal.
 The detector roadmap in `docs/TODO.md` is a separate workstream. Checked
 manifests, tests, and checksum-verified benchmark artifacts are evidence; chat
 summaries and ad hoc notes are not.
+
+## 1a. Backend feature-completeness program (2026-09-26)
+
+The owner set this as the active priority on 2026-09-26. Backend coverage
+comes first: every public pixel operation, in every mode, radius and format,
+gets a route in each opt-in vector feature (`x86`, `neon`, `simd`) and uses
+`rayon` wherever the work splits. The default build stays portable scalar;
+SIMD is always opt-in. Per-cell OpenCV tuning resumes after coverage.
+
+**Measured starting point.** `support_matrix --metrics-dir` at 320x240 under
+`x86,simd,rayon` runs 182 operations:
+
+| State | Operations |
+| --- | ---: |
+| Vector route on every format cell | 22 |
+| Vector route on some cells | 14 |
+| Reports scalar only | 40 |
+| Reports no backend telemetry | 106 |
+
+**Source inventory:** only ~55 of ~170 public operations have any vector
+path, and most of those cover one mode: radius 1 only, one format, or one
+exact kernel. Every kernel is hand-written once per backend (`x86_impl/`,
+`neon_impl/`, `row_kernels/simd.rs`). The `simd` feature is the `wide`
+crate, not `std::simd`, and is compiled out whenever `x86` or `neon` is on.
+Some routes report the wrong backend:
+- `BoxBlur` reports AVX2 while its vertical pass is scalar.
+- `FrameDifference::apply_roi` reports a vector backend over a scalar loop.
+- The raw mask candidates report `Native` for every kind.
+
+**Phases.**
+0. *Coverage you can trust.*
+   - Every pixel operation reports its selected backend.
+   - Every operation/mode/format declares each backend as required or
+     inapplicable (with a reason) in the route-contract registry.
+   - A test gate checks observed routes against the declarations for each
+     profile, including NEON on the CM5 dev board, and wrong labels are
+     fixed.
+   - Non-pixel code (pose math, smoothing, point-list contour analysis) is
+     declared inapplicable.
+1. *Write each kernel once.*
+   - A thin internal vector layer in `eidos-frame`, implemented for
+     SSE2/AVX2 (`x86`, runtime-dispatched), NEON (`neon`) and `wide`
+     (`simd`).
+   - Kernels are generic over that layer, with one harness proving every
+     backend byte-identical to scalar.
+   - Existing hand-tuned kernels stay where they win and fold in once a
+     generic one matches them.
+2. *Fill the gaps family by family.*
+   - Extend existing vector kernels to all modes first (radii, formats,
+     borders).
+   - Then cover the scalar-only families: color and luma conversions,
+     blur and filters, morphology and thresholds, geometry, motion and
+     draw, and component and distance scans.
+   - A route is done only when it is byte-identical to scalar and never
+     slower than scalar.
 
 ## 1. Remaining work at a glance
 
