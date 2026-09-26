@@ -1341,7 +1341,7 @@ checksum = "67b1b7a3b5fe4f1376887184045fcf45c69e92af734b7aaddc05fb777b6fbd03"
 [[package]]
 name = "styx"
 version = "2.0.0"
-source = "git+https://github.com/Prometheus-Dynamics/Styx.git?branch=dev#12ec2bea7034ab83125181031886ee469c5de8b9"
+source = "git+https://github.com/Prometheus-Dynamics/Styx.git?branch=dev#2995304c6655849819b59c0c6a27b7ff7d1bdfa9"
 dependencies = [
  "libc",
  "minifb",
@@ -1359,7 +1359,7 @@ dependencies = [
 [[package]]
 name = "styx-capture"
 version = "2.0.0"
-source = "git+https://github.com/Prometheus-Dynamics/Styx.git?branch=dev#12ec2bea7034ab83125181031886ee469c5de8b9"
+source = "git+https://github.com/Prometheus-Dynamics/Styx.git?branch=dev#2995304c6655849819b59c0c6a27b7ff7d1bdfa9"
 dependencies = [
  "smallvec",
  "styx-core-rs",
@@ -1368,7 +1368,7 @@ dependencies = [
 [[package]]
 name = "styx-codec"
 version = "2.0.0"
-source = "git+https://github.com/Prometheus-Dynamics/Styx.git?branch=dev#12ec2bea7034ab83125181031886ee469c5de8b9"
+source = "git+https://github.com/Prometheus-Dynamics/Styx.git?branch=dev#2995304c6655849819b59c0c6a27b7ff7d1bdfa9"
 dependencies = [
  "jpeg-decoder",
  "parking_lot",
@@ -1381,7 +1381,7 @@ dependencies = [
 [[package]]
 name = "styx-core-rs"
 version = "2.0.0"
-source = "git+https://github.com/Prometheus-Dynamics/Styx.git?branch=dev#12ec2bea7034ab83125181031886ee469c5de8b9"
+source = "git+https://github.com/Prometheus-Dynamics/Styx.git?branch=dev#2995304c6655849819b59c0c6a27b7ff7d1bdfa9"
 dependencies = [
  "crossbeam-queue",
  "libc",
@@ -1394,7 +1394,7 @@ dependencies = [
 [[package]]
 name = "styx-v4l2"
 version = "2.0.0"
-source = "git+https://github.com/Prometheus-Dynamics/Styx.git?branch=dev#12ec2bea7034ab83125181031886ee469c5de8b9"
+source = "git+https://github.com/Prometheus-Dynamics/Styx.git?branch=dev#2995304c6655849819b59c0c6a27b7ff7d1bdfa9"
 dependencies = [
  "smallvec",
  "styx-capture",
