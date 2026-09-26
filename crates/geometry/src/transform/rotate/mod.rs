@@ -354,9 +354,13 @@ fn rotate_quarter_turn_dispatched_band<const BYTES_PER_PIXEL: usize, const CLOCK
     }
 }
 
+/// Source rows per cache block in the paired luma quarter-turn.
+const LUMA_SOURCE_BLOCK_ROWS: usize = 128;
+
 /// Transposes complete 8x8 luma tiles in one word per source and destination
 /// row. The scalar byte-gather tail only covers incomplete tiles.
 #[inline]
+#[allow(unsafe_code)]
 fn rotate_luma_quarter_turn_band<const CLOCKWISE: bool>(
     src: &[u8],
     src_stride: usize,
@@ -375,45 +379,51 @@ fn rotate_luma_quarter_turn_band<const CLOCKWISE: bool>(
     let paired_band_rows = band_rows / PAIRED_TILE_PIXELS * PAIRED_TILE_PIXELS;
     let full_source_rows = src_height / WORD_PIXELS * WORD_PIXELS;
 
-    for local_y_start in (0..paired_band_rows).step_by(PAIRED_TILE_PIXELS) {
-        let destination_y = dst_y_start + local_y_start;
-        let source_x_start = if CLOCKWISE {
-            destination_y
-        } else {
-            src_width - destination_y - PAIRED_TILE_PIXELS
-        };
-        for source_y_start in (0..full_source_rows).step_by(WORD_PIXELS) {
-            let (lower_columns, upper_columns) = load_transposed_luma_tile_pair::<CLOCKWISE>(
-                src,
-                src_stride,
-                source_y_start,
-                source_x_start,
-            );
-            let (first_tile, second_tile) = if CLOCKWISE {
-                (lower_columns, upper_columns)
-            } else {
-                (upper_columns, lower_columns)
-            };
-
-            let destination_x = if CLOCKWISE {
-                src_height - source_y_start - WORD_PIXELS
-            } else {
-                source_y_start
-            };
-            store_transposed_luma_tile::<CLOCKWISE>(
-                first_tile,
-                dst_band,
-                dst_stride,
-                local_y_start,
-                destination_x,
-            );
-            store_transposed_luma_tile::<CLOCKWISE>(
-                second_tile,
-                dst_band,
-                dst_stride,
-                local_y_start + WORD_PIXELS,
-                destination_x,
-            );
+    if paired_band_rows != 0 && full_source_rows != 0 {
+        // Every paired tile reads 16 bytes from source rows below
+        // `full_source_rows` at columns inside `0..src_width`, and writes 8
+        // bytes at columns inside `0..src_height` of band rows below
+        // `paired_band_rows`. These two checks bound all of those accesses.
+        assert!(
+            (full_source_rows - 1) * src_stride + src_width <= src.len()
+                && (paired_band_rows - 1) * dst_stride + src_height <= dst_band.len(),
+            "quarter-turn luma band exceeds its validated plane spans"
+        );
+        // Blocking the source rows keeps each block's 16-byte strips resident
+        // across the band's column pairs instead of streaming the whole
+        // source height once per pair.
+        for block_start in (0..full_source_rows).step_by(LUMA_SOURCE_BLOCK_ROWS) {
+            let block_end = (block_start + LUMA_SOURCE_BLOCK_ROWS).min(full_source_rows);
+            for local_y_start in (0..paired_band_rows).step_by(PAIRED_TILE_PIXELS) {
+                let destination_y = dst_y_start + local_y_start;
+                let source_x_start = if CLOCKWISE {
+                    destination_y
+                } else {
+                    src_width - destination_y - PAIRED_TILE_PIXELS
+                };
+                for source_y_start in (block_start..block_end).step_by(WORD_PIXELS) {
+                    let destination_x = if CLOCKWISE {
+                        src_height - source_y_start - WORD_PIXELS
+                    } else {
+                        source_y_start
+                    };
+                    // SAFETY: the assertion above bounds the source rows,
+                    // source columns, band rows and destination columns this
+                    // tile touches.
+                    unsafe {
+                        rotate_luma_tile_pair_unchecked::<CLOCKWISE>(
+                            src,
+                            src_stride,
+                            source_y_start,
+                            source_x_start,
+                            dst_band,
+                            dst_stride,
+                            local_y_start,
+                            destination_x,
+                        );
+                    }
+                }
+            }
         }
     }
 
@@ -497,13 +507,26 @@ fn store_transposed_luma_tile<const CLOCKWISE: bool>(
     }
 }
 
+/// Rotates one 16-column by 8-row source tile into 16 destination rows.
+///
+/// # Safety
+///
+/// Source rows `source_y_start..source_y_start + 8` must hold bytes
+/// `source_x_start..source_x_start + 16` inside `src`, and band rows
+/// `local_y_start..local_y_start + 16` must hold bytes
+/// `destination_x..destination_x + 8` inside `dst_band`.
 #[inline(always)]
-fn load_transposed_luma_tile_pair<const CLOCKWISE: bool>(
+#[allow(unsafe_code, clippy::too_many_arguments)]
+unsafe fn rotate_luma_tile_pair_unchecked<const CLOCKWISE: bool>(
     src: &[u8],
     src_stride: usize,
     source_y_start: usize,
     source_x_start: usize,
-) -> ([u64; 8], [u64; 8]) {
+    dst_band: &mut [u8],
+    dst_stride: usize,
+    local_y_start: usize,
+    destination_x: usize,
+) {
     let mut lower_columns = [0u64; 8];
     let mut upper_columns = [0u64; 8];
     for row_offset in 0..8 {
@@ -513,18 +536,43 @@ fn load_transposed_luma_tile_pair<const CLOCKWISE: bool>(
             7 - row_offset
         };
         let start = (source_y_start + source_row_offset) * src_stride + source_x_start;
-        let source_word = u128::from_le_bytes(
-            src[start..start + 16]
-                .try_into()
-                .expect("validated paired luma transpose word"),
-        );
+        // SAFETY: the caller guarantees `start..start + 16` is inside `src`.
+        let source_word =
+            u128::from_le(unsafe { src.as_ptr().add(start).cast::<u128>().read_unaligned() });
         lower_columns[row_offset] = source_word as u64;
         upper_columns[row_offset] = (source_word >> 64) as u64;
     }
-    (
+    let (lower_columns, upper_columns) = (
         transpose_luma_8x8(lower_columns),
         transpose_luma_8x8(upper_columns),
-    )
+    );
+    let (first_tile, second_tile) = if CLOCKWISE {
+        (lower_columns, upper_columns)
+    } else {
+        (upper_columns, lower_columns)
+    };
+    let destination = dst_band.as_mut_ptr();
+    for local_y in 0..8 {
+        let (first, second) = if CLOCKWISE {
+            (first_tile[7 - local_y], second_tile[7 - local_y])
+        } else {
+            (first_tile[local_y], second_tile[local_y])
+        };
+        let first_start = (local_y_start + local_y) * dst_stride + destination_x;
+        let second_start = first_start + 8 * dst_stride;
+        // SAFETY: the caller guarantees 8 bytes at `destination_x` in band
+        // rows `local_y_start..local_y_start + 16` are inside `dst_band`.
+        unsafe {
+            destination
+                .add(first_start)
+                .cast::<u64>()
+                .write_unaligned(first.to_le());
+            destination
+                .add(second_start)
+                .cast::<u64>()
+                .write_unaligned(second.to_le());
+        }
+    }
 }
 
 #[inline(always)]

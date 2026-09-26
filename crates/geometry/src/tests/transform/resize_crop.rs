@@ -2236,6 +2236,59 @@ fn quarter_turn_later_bands_and_tiles_cover_all_direct_layouts() {
 }
 
 #[test]
+fn quarter_turn_luma_source_blocks_cover_block_boundaries_and_padding() {
+    // Heights straddle the 128-row source blocks of the paired luma tiles,
+    // including partial final blocks and non-multiple-of-8 row tails.
+    let widths = [16u32, 40, 48];
+    let heights = [127u32, 128, 129, 136, 263];
+
+    for width in widths {
+        for height in heights {
+            let mut src = FrameFixture::new(FixtureSize { width, height })
+                .format(FixtureFormat::Grey)
+                .stride_padding(9)
+                .build()
+                .expect("blocked luma quarter-turn source");
+            src.visible_rows_mut(0)
+                .expect("blocked luma quarter-turn source rows")
+                .for_each_row_mut(|y, mut row| {
+                    for (x, value) in row.data()[..width as usize].iter_mut().enumerate() {
+                        *value = y.wrapping_mul(131).wrapping_add(x.wrapping_mul(29)) as u8;
+                    }
+                });
+            let source = visible_plane_bytes(&src, width as usize, height as usize);
+
+            for rotation in [Rotation::Rotate90, Rotation::Rotate270] {
+                let mut dst = FrameFixture::new(FixtureSize {
+                    width: height,
+                    height: width,
+                })
+                .format(FixtureFormat::Grey)
+                .stride_padding(11)
+                .build()
+                .expect("blocked luma quarter-turn destination");
+                dst.planes_mut()[0].data().fill(0xa5);
+
+                FrameRotator::new()
+                    .apply(RotateArgs {
+                        src: &src,
+                        dst: &mut dst,
+                        rotation,
+                    })
+                    .expect("blocked luma quarter-turn");
+
+                assert_eq!(
+                    visible_plane_bytes(&dst, height as usize, width as usize),
+                    rotate_direct_oracle(&source, width as usize, height as usize, 1, rotation),
+                    "width={width} height={height} rotation={rotation:?}"
+                );
+                assert_padding_bytes(&dst, height as usize, width as usize, 11);
+            }
+        }
+    }
+}
+
+#[test]
 fn quarter_turn_scalar_metrics_cover_luma_packed3_and_packed4() {
     let width = 37u32;
     let height = 29u32;
