@@ -1,6 +1,17 @@
 use super::*;
 
 impl FrameRotator {
+    /// Allocates a destination for rotating `src` by `rotation`, with the
+    /// source's format, color space and timestamp and the rotated size.
+    pub fn allocate_output(
+        src: &eidos_core::FrameLease,
+        rotation: Rotation,
+    ) -> EidosResult<eidos_core::FrameLease> {
+        let descriptor = src.descriptor();
+        let (width, height) = rotation.output_size(descriptor.width, descriptor.height);
+        eidos_frame::allocate_resized_like(src, width, height)
+    }
+
     pub fn apply(&mut self, args: RotateArgs<'_>) -> EidosResult<()> {
         let descriptor = args.src.descriptor();
         let timer = self.metrics.begin(
@@ -29,22 +40,15 @@ fn rotate_frame(args: RotateArgs<'_>) -> EidosResult<TransformExecution> {
     validate_writable(args.dst)?;
     let src_width = args.src.descriptor().width as usize;
     let src_height = args.src.descriptor().height as usize;
+    let expected = args
+        .rotation
+        .output_size(src_width as u32, src_height as u32);
     let dst_width = args.dst.descriptor().width as usize;
     let dst_height = args.dst.descriptor().height as usize;
-    match args.rotation {
-        Rotation::Rotate180 if dst_width != src_width || dst_height != src_height => {
-            return Err(EidosError::IncompatibleFrames {
-                reason: "180-degree rotation requires matching dimensions",
-            });
-        }
-        Rotation::Rotate90 | Rotation::Rotate270
-            if dst_width != src_height || dst_height != src_width =>
-        {
-            return Err(EidosError::IncompatibleFrames {
-                reason: "90/270-degree rotation requires swapped dimensions",
-            });
-        }
-        _ => {}
+    if (dst_width as u32, dst_height as u32) != expected {
+        return Err(EidosError::IncompatibleFrames {
+            reason: "rotation destination must have the rotated source dimensions",
+        });
     }
     let bpp =
         writable_transform_bytes_per_pixel(readable.format_class(), args.src.descriptor().fourcc)?;

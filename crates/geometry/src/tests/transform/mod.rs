@@ -458,3 +458,44 @@ fn sample_constant(
         src[y as usize * src_width + x as usize]
     }
 }
+
+#[test]
+fn allocate_output_sizes_rotations_and_round_trips_through_bytes() {
+    let (width, height) = (6u32, 4u32);
+    let source: Vec<u8> = (0..width * height).map(|value| value as u8).collect();
+    let mut src = eidos_frame::from_bytes(FourCc::R8, width, height, &source).expect("source");
+    src.meta_mut().timestamp = 9;
+
+    for rotation in [Rotation::Rotate90, Rotation::Rotate180, Rotation::Rotate270] {
+        let mut dst = FrameRotator::allocate_output(&src, rotation).expect("rotation output");
+        let descriptor = dst.descriptor();
+        assert_eq!(
+            (descriptor.width, descriptor.height),
+            rotation.output_size(width, height)
+        );
+        assert_eq!(dst.meta().timestamp, 9);
+
+        FrameRotator::new()
+            .apply(RotateArgs {
+                src: &src,
+                dst: &mut dst,
+                rotation,
+            })
+            .expect("rotate");
+        assert_eq!(
+            dst.to_visible_vec().expect("rotated bytes"),
+            rotate_luma_oracle(&source, width as usize, height as usize, rotation),
+            "{rotation:?}"
+        );
+    }
+
+    let mut wrong = eidos_frame::allocate(FourCc::R8, width, height).expect("unrotated size");
+    assert!(matches!(
+        FrameRotator::new().apply(RotateArgs {
+            src: &src,
+            dst: &mut wrong,
+            rotation: Rotation::Rotate90,
+        }),
+        Err(EidosError::IncompatibleFrames { .. })
+    ));
+}

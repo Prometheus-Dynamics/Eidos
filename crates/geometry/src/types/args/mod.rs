@@ -7,6 +7,17 @@ pub enum Rotation {
     Rotate270,
 }
 
+impl Rotation {
+    /// Output `(width, height)` for a `width` x `height` input: quarter turns
+    /// swap the sides and a half turn keeps them.
+    pub fn output_size(self, width: u32, height: u32) -> (u32, u32) {
+        match self {
+            Self::Rotate90 | Self::Rotate270 => (height, width),
+            Self::Rotate180 => (width, height),
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FlipAxis {
     Horizontal,

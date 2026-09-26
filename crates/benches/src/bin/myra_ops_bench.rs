@@ -16,9 +16,7 @@ use std::process::Command;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use eidos_color::{ColorToLuma, ColorToLumaArgs};
-use eidos_core::{
-    ColorSpace, EdgeFrame, FourCc, FrameLease, LumaFrame, MaskFrame, MediaFormat, Resolution,
-};
+use eidos_core::{EdgeFrame, FourCc, FrameLease, LumaFrame, MaskFrame};
 use eidos_filter::{
     BlurConfig, BorderMode, BoxBlur, ConvolutionConfig, ConvolveLuma, EdgeArgs, FrameToFrameArgs,
     GaussianBlur, KernelNormalization, MedianBlur, SobelEdges,
@@ -248,7 +246,7 @@ fn run_eidos_benchmarks(
 
     if wants_operation(args, "resize_nearest_half") {
         let mut op = NearestResizer::new();
-        let mut dst = allocate_r8_frame(half.output_width, half.output_height)?;
+        let mut dst = eidos_frame::allocate(FourCc::R8, half.output_width, half.output_height)?;
         measure_operation(
             args,
             &implementation,
@@ -272,7 +270,7 @@ fn run_eidos_benchmarks(
 
     if wants_operation(args, "resize_linear_half") {
         let mut op = NearestResizer::new();
-        let mut dst = allocate_r8_frame(half.output_width, half.output_height)?;
+        let mut dst = eidos_frame::allocate(FourCc::R8, half.output_width, half.output_height)?;
         measure_operation(
             args,
             &implementation,
@@ -296,7 +294,7 @@ fn run_eidos_benchmarks(
 
     if wants_operation(args, "resize_area_half_2x2") {
         let mut op = NearestResizer::new();
-        let mut dst = allocate_r8_frame(half.output_width, half.output_height)?;
+        let mut dst = eidos_frame::allocate(FourCc::R8, half.output_width, half.output_height)?;
         measure_operation(
             args,
             &implementation,
@@ -452,7 +450,7 @@ fn run_eidos_benchmarks(
 
     if wants_operation(args, "flip_horizontal") {
         let mut op = FrameFlipper::new();
-        let mut dst = allocate_r8_frame(width, height)?;
+        let mut dst = eidos_frame::allocate(FourCc::R8, width, height)?;
         measure_operation(
             args,
             &implementation,
@@ -476,7 +474,7 @@ fn run_eidos_benchmarks(
 
     if wants_operation(args, "rotate_180") {
         let mut op = FrameRotator::new();
-        let mut dst = allocate_r8_frame(width, height)?;
+        let mut dst = eidos_frame::allocate(FourCc::R8, width, height)?;
         measure_operation(
             args,
             &implementation,
@@ -500,7 +498,7 @@ fn run_eidos_benchmarks(
 
     if wants_operation(args, "center_crop_half") {
         let mut op = FrameCropper::new();
-        let mut dst = allocate_r8_frame(half.output_width, half.output_height)?;
+        let mut dst = eidos_frame::allocate(FourCc::R8, half.output_width, half.output_height)?;
         let rect = center_half_rect(width, height);
         measure_operation(
             args,
@@ -580,7 +578,7 @@ fn run_eidos_benchmarks(
 
     if wants_operation(args, "warp_affine_translate_nearest_replicate") {
         let mut op = FrameWarper::new();
-        let mut dst = allocate_r8_frame(width, height)?;
+        let mut dst = eidos_frame::allocate(FourCc::R8, width, height)?;
         let dst_to_src = AffineTransform::translation(AFFINE_TRANSLATE_X, AFFINE_TRANSLATE_Y);
         measure_operation(
             args,
@@ -849,7 +847,7 @@ where
 
 fn rgb_frame_from_image(image: &RgbImage) -> BenchResult<FrameLease> {
     let (width, height) = image.dimensions();
-    let mut frame = allocate_frame(width, height, FourCc::RGB3, ColorSpace::Srgb)?;
+    let mut frame = eidos_frame::allocate(FourCc::RGB3, width, height)?;
     let row_bytes = width as usize * 3;
     let source = image.as_raw();
     let mut rows = frame.visible_rows_mut(0)?;
@@ -862,7 +860,7 @@ fn rgb_frame_from_image(image: &RgbImage) -> BenchResult<FrameLease> {
 
 fn luma_frame_from_image(image: &GrayImage) -> BenchResult<LumaFrame> {
     let (width, height) = image.dimensions();
-    let mut frame = allocate_r8_frame(width, height)?;
+    let mut frame = eidos_frame::allocate(FourCc::R8, width, height)?;
     let row_bytes = width as usize;
     let source = image.as_raw();
     let mut rows = frame.visible_rows_mut(0)?;
@@ -873,39 +871,27 @@ fn luma_frame_from_image(image: &GrayImage) -> BenchResult<LumaFrame> {
     Ok(LumaFrame::try_from_frame(frame)?)
 }
 
-fn allocate_frame(
-    width: u32,
-    height: u32,
-    fourcc: FourCc,
-    color_space: ColorSpace,
-) -> BenchResult<FrameLease> {
-    let resolution = Resolution::new(width, height)
-        .ok_or_else(|| invalid_input("frame dimensions must be non-zero"))?;
-    Ok(FrameLease::allocate_host_owned(
-        MediaFormat::new(fourcc, resolution, color_space),
-        0,
-    )?)
-}
-
-fn allocate_r8_frame(width: u32, height: u32) -> BenchResult<FrameLease> {
-    allocate_frame(width, height, FourCc::R8, ColorSpace::Unknown)
-}
-
 fn allocate_luma(width: u32, height: u32) -> BenchResult<LumaFrame> {
-    Ok(LumaFrame::try_from_frame(allocate_r8_frame(
-        width, height,
+    Ok(LumaFrame::try_from_frame(eidos_frame::allocate(
+        FourCc::R8,
+        width,
+        height,
     )?)?)
 }
 
 fn allocate_mask(width: u32, height: u32) -> BenchResult<MaskFrame> {
-    Ok(MaskFrame::try_from_frame(allocate_r8_frame(
-        width, height,
+    Ok(MaskFrame::try_from_frame(eidos_frame::allocate(
+        FourCc::R8,
+        width,
+        height,
     )?)?)
 }
 
 fn allocate_edge(width: u32, height: u32) -> BenchResult<EdgeFrame> {
-    Ok(EdgeFrame::try_from_frame(allocate_r8_frame(
-        width, height,
+    Ok(EdgeFrame::try_from_frame(eidos_frame::allocate(
+        FourCc::R8,
+        width,
+        height,
     )?)?)
 }
 

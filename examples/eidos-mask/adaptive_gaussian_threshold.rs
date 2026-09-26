@@ -1,13 +1,12 @@
 #![allow(clippy::print_stdout)]
 
-use std::{
-    path::{Path, PathBuf},
-    time::Instant,
-};
+use std::{path::PathBuf, time::Instant};
 
-use eidos::{FrameLease, MaskFrame, core::EidosError, frame, mask};
-use eidos_examples::{default_image, load_luma_frame, preview_luma_and_mask};
-use image::GrayImage;
+use eidos::mask;
+use eidos_examples::{
+    active_mask_pixels, default_image, load_luma_frame, new_mask, output_path,
+    preview_luma_and_mask, save_mask_png,
+};
 
 const RADIUS: usize = 12;
 const OFFSET: i16 = 4;
@@ -38,7 +37,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         dst.as_frame(),
     );
 
-    let output = output_path("adaptive_gaussian_threshold.png")?;
+    let output = output_path("eidos-mask", "adaptive_gaussian_threshold.png")?;
     save_mask_png(dst.as_frame(), &output)?;
 
     println!("adaptive_gaussian_threshold");
@@ -49,46 +48,5 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("operation_ms={operation_ms:.3}");
     println!("active_pixels={}", active_mask_pixels(dst.as_frame())?);
     println!("output={}", output.display());
-    Ok(())
-}
-
-fn new_mask(src: &FrameLease) -> Result<MaskFrame, EidosError> {
-    frame::allocate_mask_like(frame::AllocateMaskLike {
-        src,
-        timestamp: 0,
-        stride_alignment: None,
-        plane_alignment: None,
-    })
-}
-
-fn active_mask_pixels(frame: &FrameLease) -> Result<usize, EidosError> {
-    let mut active = 0usize;
-    let shape = frame.plane_shape(0)?;
-    for row in frame.visible_rows(0)?.iter().take(shape.height) {
-        active += row.data().iter().filter(|value| **value != 0).count();
-    }
-    Ok(active)
-}
-
-fn output_path(name: &str) -> Result<PathBuf, std::io::Error> {
-    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("output")
-        .join("eidos-mask")
-        .join(name);
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)?;
-    }
-    Ok(path)
-}
-
-fn save_mask_png(frame: &FrameLease, path: &Path) -> Result<(), Box<dyn std::error::Error>> {
-    let shape = frame.plane_shape(0)?;
-    let mut image = GrayImage::new(shape.width as u32, shape.height as u32);
-    for (y, row) in frame.visible_rows(0)?.iter().take(shape.height).enumerate() {
-        for (x, value) in row.data().iter().take(shape.width).enumerate() {
-            image.put_pixel(x as u32, y as u32, image::Luma([*value]));
-        }
-    }
-    image.save(path)?;
     Ok(())
 }

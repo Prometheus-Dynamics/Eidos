@@ -2,10 +2,7 @@ use std::path::{Path, PathBuf};
 
 use eidos::{
     FrameLease, MaskFrame,
-    core::{
-        BufferPool, ColorSpace, EidosError, FourCc, FrameAllocation, FrameMeta, FrameMutability,
-        FrameResidency, LumaFrame, MediaFormat, Resolution, plane_layout_with_stride,
-    },
+    core::{EidosError, FourCc, LumaFrame},
     frame, mask,
 };
 use image::{GrayImage, Luma};
@@ -27,38 +24,22 @@ pub fn load_luma_frame(path: &Path) -> Result<LoadedLuma, Box<dyn std::error::Er
     } else {
         generate_gradient_image(320, 180)
     };
-    let frame = luma_image_to_frame(&gray, 0)?;
+    let frame = frame::from_bytes(FourCc::R8, gray.width(), gray.height(), gray.as_raw())?;
     Ok(LoadedLuma {
         width: gray.width(),
         height: gray.height(),
-        frame: LumaFrame::from_frame_unchecked(frame),
+        frame: LumaFrame::try_from_frame(frame)?,
         gray,
     })
 }
 
 pub fn new_mask(src: &FrameLease) -> Result<MaskFrame, EidosError> {
-    frame::allocate_mask_like(frame::AllocateMaskLike {
-        src,
-        timestamp: 0,
-        stride_alignment: None,
-        plane_alignment: None,
-    })
+    let descriptor = src.descriptor();
+    frame::allocate_mask(descriptor.width, descriptor.height)
 }
 
 pub fn new_mask_dims(width: u32, height: u32) -> Result<MaskFrame, EidosError> {
-    let resolution = Resolution::new(width, height).ok_or(EidosError::InvalidFrameDescriptor {
-        reason: "mask dimensions must be non-zero",
-    })?;
-    let format = MediaFormat::new(FourCc::R8, resolution, ColorSpace::Unknown);
-    let frame = FrameLease::allocate(FrameAllocation {
-        format,
-        timestamp: 0,
-        mutability: FrameMutability::Mutable,
-        residency: FrameResidency::HostOwned,
-        stride_alignment: None,
-        plane_alignment: None,
-    })?;
-    Ok(MaskFrame::from_frame_unchecked(frame))
+    frame::allocate_mask(width, height)
 }
 
 pub fn threshold_mask(src: &FrameLease, level: u8) -> Result<MaskFrame, EidosError> {
@@ -69,12 +50,11 @@ pub fn threshold_mask(src: &FrameLease, level: u8) -> Result<MaskFrame, EidosErr
 }
 
 pub fn active_mask_pixels(frame: &FrameLease) -> Result<usize, EidosError> {
-    let mut active = 0usize;
-    let shape = frame.plane_shape(0)?;
-    for row in frame.visible_rows(0)?.iter().take(shape.height) {
-        active += row.data().iter().filter(|value| **value != 0).count();
-    }
-    Ok(active)
+    Ok(frame
+        .to_visible_vec()?
+        .iter()
+        .filter(|value| **value != 0)
+        .count())
 }
 
 pub fn output_path(crate_name: &str, name: &str) -> Result<PathBuf, std::io::Error> {
@@ -89,14 +69,10 @@ pub fn output_path(crate_name: &str, name: &str) -> Result<PathBuf, std::io::Err
 }
 
 pub fn save_mask_png(frame: &FrameLease, path: &Path) -> Result<(), Box<dyn std::error::Error>> {
-    let shape = frame.plane_shape(0)?;
-    let mut image = GrayImage::new(shape.width as u32, shape.height as u32);
-    for (y, row) in frame.visible_rows(0)?.iter().take(shape.height).enumerate() {
-        for (x, value) in row.data().iter().take(shape.width).enumerate() {
-            image.put_pixel(x as u32, y as u32, Luma([*value]));
-        }
-    }
-    image.save(path)?;
+    let descriptor = frame.descriptor();
+    GrayImage::from_raw(descriptor.width, descriptor.height, frame.to_visible_vec()?)
+        .ok_or("mask bytes do not match its dimensions")?
+        .save(path)?;
     Ok(())
 }
 
@@ -189,23 +165,4 @@ fn generate_gradient_image(width: u32, height: u32) -> GrayImage {
         *pixel = Luma([value]);
     }
     image
-}
-
-fn luma_image_to_frame(image: &GrayImage, timestamp: u64) -> Result<FrameLease, EidosError> {
-    let resolution = Resolution::new(image.width(), image.height()).ok_or(
-        EidosError::InvalidFrameDescriptor {
-            reason: "image dimensions must be non-zero",
-        },
-    )?;
-    let layout =
-        plane_layout_with_stride(resolution.width, resolution.height, image.width() as usize);
-    let pool = BufferPool::with_limits(1, layout.len.max(1), 1);
-    let mut buffer = pool.lease();
-    buffer.resize(layout.len);
-    buffer.as_mut_slice().copy_from_slice(image.as_raw());
-    let format = MediaFormat::new(FourCc::R8, resolution, ColorSpace::Unknown);
-    let meta = FrameMeta::new(format, timestamp).with_mutability(FrameMutability::Mutable);
-    let frame = FrameLease::single_plane(meta, buffer, layout.len, layout.stride);
-    frame.validate_plane_layouts()?;
-    Ok(frame)
 }

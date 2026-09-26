@@ -27,8 +27,8 @@ use eidos_color::{
     YcbcrToRgbFrame,
 };
 use eidos_core::{
-    ColorSpace, CvInstrumentedOp, CvOperationMetrics, EdgeFrame, FourCc, FrameLease, HeatMapFrame,
-    LumaFrame, MaskFrame, MediaFormat, MotionMask, Resolution,
+    CvInstrumentedOp, CvOperationMetrics, EdgeFrame, FourCc, FrameLease, HeatMapFrame, LumaFrame,
+    MaskFrame, MotionMask,
 };
 use eidos_filter::{
     ApplyLut, BilateralConfig, BilateralFilter, BilateralSpatialSupport, BlurConfig, BorderMode,
@@ -1646,7 +1646,7 @@ fn run_colorspace_matrix(
                     continue;
                 }
                 let mut op = PackedColorspaceFacade::new(operation_kind);
-                let mut dst = allocate_frame(width, height, output_format.fourcc)?;
+                let mut dst = eidos_frame::allocate(output_format.fourcc, width, height)?;
                 let metadata =
                     colorspace_metadata(operation, input_format.name, output_format.name);
                 measure_cell(
@@ -1906,7 +1906,7 @@ fn run_geometry_cell(
                 _ => unreachable!(),
             };
             let mut op = NearestResizer::new();
-            let mut dst = allocate_frame(output_width, output_height, format.fourcc)?;
+            let mut dst = eidos_frame::allocate(format.fourcc, output_width, output_height)?;
             measure_frame_geometry(args, metadata, dimensions, &mut dst, rows, |dst| {
                 op.apply(ResizeArgs {
                     src,
@@ -1923,7 +1923,7 @@ fn run_geometry_cell(
                 _ => unreachable!(),
             };
             let mut op = FrameFlipper::new();
-            let mut dst = allocate_frame(width, height, format.fourcc)?;
+            let mut dst = eidos_frame::allocate(format.fourcc, width, height)?;
             measure_frame_geometry(args, metadata, dimensions, &mut dst, rows, |dst| {
                 op.apply(FlipArgs { src, dst, axis })
             })
@@ -1936,7 +1936,7 @@ fn run_geometry_cell(
                 _ => unreachable!(),
             };
             let mut op = FrameRotator::new();
-            let mut dst = allocate_frame(output_width, output_height, format.fourcc)?;
+            let mut dst = FrameRotator::allocate_output(src, rotation)?;
             measure_frame_geometry(args, metadata, dimensions, &mut dst, rows, |dst| {
                 op.apply(RotateArgs { src, dst, rotation })
             })
@@ -1944,7 +1944,7 @@ fn run_geometry_cell(
         "center_crop_half" => {
             let rect = center_half_rect(width, height);
             let mut op = FrameCropper::new();
-            let mut dst = allocate_frame(output_width, output_height, format.fourcc)?;
+            let mut dst = eidos_frame::allocate(format.fourcc, output_width, output_height)?;
             measure_frame_geometry(args, metadata, dimensions, &mut dst, rows, |dst| {
                 op.apply(CropArgs { src, dst, rect })
             })
@@ -1954,7 +1954,7 @@ fn run_geometry_cell(
         | "warp_affine_shear_nearest_replicate"
         | "warp_affine_shear_linear_replicate" => {
             let mut op = FrameWarper::new();
-            let mut dst = allocate_frame(width, height, format.fourcc)?;
+            let mut dst = eidos_frame::allocate(format.fourcc, width, height)?;
             let dst_to_src = if operation.starts_with("warp_affine_translate_") {
                 AffineTransform::translation(AFFINE_TRANSLATE_X, AFFINE_TRANSLATE_Y)
             } else {
@@ -1978,7 +1978,7 @@ fn run_geometry_cell(
         "warp_perspective_keystone_nearest_replicate"
         | "warp_perspective_keystone_linear_replicate" => {
             let mut op = FrameWarper::new();
-            let mut dst = allocate_frame(width, height, format.fourcc)?;
+            let mut dst = eidos_frame::allocate(format.fourcc, width, height)?;
             let interpolation = if operation.contains("_nearest_") {
                 Interpolation::Nearest
             } else {
@@ -1997,7 +1997,7 @@ fn run_geometry_cell(
         "remap_checker_offset_nearest_replicate" | "remap_checker_offset_linear_replicate" => {
             let map = dense_remap.ok_or_else(|| invalid_input("dense remap was not prepared"))?;
             let mut op = Remapper::new();
-            let mut dst = allocate_frame(width, height, format.fourcc)?;
+            let mut dst = eidos_frame::allocate(format.fourcc, width, height)?;
             let interpolation = if operation.contains("_nearest_") {
                 Interpolation::Nearest
             } else {
@@ -2077,7 +2077,7 @@ fn run_morphology_matrix(
         if !wants_format(args, input_format.name) {
             continue;
         }
-        let mut src_frame = allocate_frame(width, height, input_format.fourcc)?;
+        let mut src_frame = eidos_frame::allocate(input_format.fourcc, width, height)?;
         fill_binary_mask(
             &mut src_frame,
             luma.as_raw(),
@@ -2189,7 +2189,7 @@ fn run_mask_matrix(
                 }
                 let mut op =
                     GrayscaleMorphology3x3::new(GrayscaleMorphology3x3Config { op: morphology_op });
-                let mut dst = allocate_frame(width, height, output_format.fourcc)?;
+                let mut dst = eidos_frame::allocate(output_format.fourcc, width, height)?;
                 let metadata =
                     CellMetadata::exact("mask", operation, input_format.name, output_format.name);
                 measure_cell(
@@ -3121,7 +3121,7 @@ fn run_channel_swap_matrix(
                 continue;
             }
             let mut op = ChannelSwap::new();
-            let mut dst = allocate_frame(width, height, output_format.fourcc)?;
+            let mut dst = eidos_frame::allocate(output_format.fourcc, width, height)?;
             let metadata = CellMetadata::exact(
                 CHANNEL_SWAP_OPERATION,
                 CHANNEL_SWAP_OPERATION,
@@ -3565,7 +3565,7 @@ where
 
 fn source_frame(spec: FormatSpec, rgb: &RgbImage, luma: &GrayImage) -> BenchResult<FrameLease> {
     let (width, height) = rgb.dimensions();
-    let mut frame = allocate_frame(width, height, spec.fourcc)?;
+    let mut frame = eidos_frame::allocate(spec.fourcc, width, height)?;
     match spec.fourcc {
         FourCc::R8 | FourCc::GREY => {
             fill_plane_rows(
@@ -3644,7 +3644,7 @@ fn motion_mask_fixture(luma: &GrayImage, shifted_luma: &GrayImage) -> BenchResul
 
 fn binary_mask_from_luma(format: FormatSpec, luma: &GrayImage) -> BenchResult<MaskFrame> {
     let (width, height) = luma.dimensions();
-    let mut frame = allocate_frame(width, height, format.fourcc)?;
+    let mut frame = eidos_frame::allocate(format.fourcc, width, height)?;
     fill_binary_mask(&mut frame, luma.as_raw(), width as usize, height as usize)?;
     Ok(MaskFrame::try_from_frame(frame)?)
 }
@@ -3700,7 +3700,7 @@ fn allocate_frame_reset_bank(
 ) -> BenchResult<Vec<FrameLease>> {
     let mut bank = Vec::with_capacity(IN_PLACE_RESET_BANK_CAPACITY);
     for _ in 0..IN_PLACE_RESET_BANK_CAPACITY {
-        let mut frame = allocate_frame(width, height, fourcc)?;
+        let mut frame = eidos_frame::allocate(fourcc, width, height)?;
         copy_first_plane_storage(template, &mut frame)?;
         bank.push(frame);
     }
@@ -3914,50 +3914,33 @@ fn fill_binary_mask(
     Ok(())
 }
 
-fn allocate_frame(width: u32, height: u32, fourcc: FourCc) -> BenchResult<FrameLease> {
-    let resolution = Resolution::new(width, height)
-        .ok_or_else(|| invalid_input("frame dimensions must be non-zero"))?;
-    let color = if matches!(
-        fourcc,
-        FourCc::RG24 | FourCc::RGB3 | FourCc::BGR3 | FourCc::BG24 | FourCc::RGBA | FourCc::BGRA
-    ) {
-        ColorSpace::Srgb
-    } else {
-        ColorSpace::Unknown
-    };
-    Ok(FrameLease::allocate_host_owned(
-        MediaFormat::new(fourcc, resolution, color),
-        0,
-    )?)
-}
-
 fn allocate_luma(width: u32, height: u32, fourcc: FourCc) -> BenchResult<LumaFrame> {
-    Ok(LumaFrame::try_from_frame(allocate_frame(
-        width, height, fourcc,
+    Ok(LumaFrame::try_from_frame(eidos_frame::allocate(
+        fourcc, width, height,
     )?)?)
 }
 
 fn allocate_edge(width: u32, height: u32, fourcc: FourCc) -> BenchResult<EdgeFrame> {
-    Ok(EdgeFrame::try_from_frame(allocate_frame(
-        width, height, fourcc,
+    Ok(EdgeFrame::try_from_frame(eidos_frame::allocate(
+        fourcc, width, height,
     )?)?)
 }
 
 fn allocate_mask(width: u32, height: u32, fourcc: FourCc) -> BenchResult<MaskFrame> {
-    Ok(MaskFrame::try_from_frame(allocate_frame(
-        width, height, fourcc,
+    Ok(MaskFrame::try_from_frame(eidos_frame::allocate(
+        fourcc, width, height,
     )?)?)
 }
 
 fn allocate_heatmap(width: u32, height: u32, fourcc: FourCc) -> BenchResult<HeatMapFrame> {
-    Ok(HeatMapFrame::try_from_frame(allocate_frame(
-        width, height, fourcc,
+    Ok(HeatMapFrame::try_from_frame(eidos_frame::allocate(
+        fourcc, width, height,
     )?)?)
 }
 
 fn allocate_motion_mask(width: u32, height: u32, fourcc: FourCc) -> BenchResult<MotionMask> {
-    Ok(MotionMask::try_from_frame(allocate_frame(
-        width, height, fourcc,
+    Ok(MotionMask::try_from_frame(eidos_frame::allocate(
+        fourcc, width, height,
     )?)?)
 }
 

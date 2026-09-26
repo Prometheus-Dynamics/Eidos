@@ -197,18 +197,8 @@ pub fn load_pgm_with_report<P: AsRef<Path>>(
 ) -> EidosResult<(FrameLease, DebugImageLoadReport)> {
     let bytes = fs::read(args.path)?;
     let (header, pixels) = parse_pnm(&bytes, b"P5", 1)?;
-    let resolution =
-        Resolution::new(header.width, header.height).ok_or(EidosError::InvalidFrameDescriptor {
-            reason: "PGM width and height must be non-zero",
-        })?;
-    let frame = build_single_plane_frame(
-        FourCc::R8,
-        resolution,
-        ColorSpace::Unknown,
-        args.timestamp,
-        header.width as usize,
-        pixels,
-    )?;
+    let mut frame = eidos_frame::from_bytes(FourCc::R8, header.width, header.height, pixels)?;
+    frame.meta_mut().timestamp = args.timestamp;
     let metrics = decode_metrics(
         CvOperationId::IoPgmDecode,
         FourCc::R8,
@@ -243,18 +233,8 @@ pub fn load_ppm_with_report<P: AsRef<Path>>(
 ) -> EidosResult<(FrameLease, DebugImageLoadReport)> {
     let bytes = fs::read(args.path)?;
     let (header, pixels) = parse_pnm(&bytes, b"P6", 3)?;
-    let resolution =
-        Resolution::new(header.width, header.height).ok_or(EidosError::InvalidFrameDescriptor {
-            reason: "PPM width and height must be non-zero",
-        })?;
-    let frame = build_single_plane_frame(
-        FourCc::RGB3,
-        resolution,
-        ColorSpace::Srgb,
-        args.timestamp,
-        header.width as usize * 3,
-        pixels,
-    )?;
+    let mut frame = eidos_frame::from_bytes(FourCc::RGB3, header.width, header.height, pixels)?;
+    frame.meta_mut().timestamp = args.timestamp;
     let metrics = decode_metrics(
         CvOperationId::IoPpmDecode,
         FourCc::RGB3,
@@ -454,29 +434,4 @@ pub(super) fn consume_pnm_raster_delimiter(bytes: &[u8], cursor: &mut usize) -> 
             reason: "PNM header is missing raster delimiter",
         }),
     }
-}
-
-pub(super) fn build_single_plane_frame(
-    fourcc: FourCc,
-    resolution: Resolution,
-    color: ColorSpace,
-    timestamp: u64,
-    stride: usize,
-    pixels: &[u8],
-) -> EidosResult<FrameLease> {
-    let format = MediaFormat::new(fourcc, resolution, color);
-    let pool = BufferPool::with_limits(1, pixels.len().max(1), 1);
-    let meta = FrameMeta::new(format, timestamp).with_mutability(FrameMutability::Mutable);
-    let mut frame = FrameLease::single_plane(meta, pool.lease(), pixels.len(), stride);
-    {
-        let mut planes = frame.planes_mut();
-        let Some(mut plane) = planes.pop() else {
-            return Err(EidosError::InvalidFrameDescriptor {
-                reason: "loaded debug image frame has no writable plane",
-            });
-        };
-        plane.data().copy_from_slice(pixels);
-    }
-    frame.validate_plane_layouts()?;
-    Ok(frame)
 }

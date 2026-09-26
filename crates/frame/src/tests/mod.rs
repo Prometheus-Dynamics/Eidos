@@ -5,6 +5,7 @@ use eidos_core::{
 use smallvec::smallvec;
 use std::sync::Arc;
 use styx::core::buffer::ExternalBacking;
+mod allocation;
 mod frame_formats;
 mod luma_motion;
 mod luma_sources;

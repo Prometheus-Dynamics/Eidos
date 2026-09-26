@@ -26,6 +26,52 @@
 //! The facade does not implement CV kernels or detector orchestration. It keeps
 //! stable APIs grouped by owning crate so callers can see where each method lives.
 //!
+//! ## Quick start
+//!
+//! Frames go in and out as tightly packed bytes. Every operation is built once
+//! from its config and then applied to a source and a destination it does not
+//! allocate, so a reused operation keeps its scratch memory between frames.
+//!
+//! ```
+//! use eidos::{FourCc, LumaFrame, filter, frame, geometry, mask};
+//!
+//! # fn main() -> eidos::core::EidosResult<()> {
+//! let (width, height) = (64, 48);
+//! let pixels: Vec<u8> = (0..width * height).map(|i| (i % 251) as u8).collect();
+//! let src = frame::from_bytes(FourCc::R8, width, height, &pixels)?;
+//!
+//! // Rotate: the operation sizes its own output.
+//! let rotation = geometry::Rotation::Rotate90;
+//! let mut rotated = geometry::FrameRotator::allocate_output(&src, rotation)?;
+//! geometry::FrameRotator::new().apply(geometry::RotateArgs {
+//!     src: &src,
+//!     dst: &mut rotated,
+//!     rotation,
+//! })?;
+//!
+//! // Blur, then threshold into a mask.
+//! let mut blurred = LumaFrame::try_from_frame(frame::allocate(FourCc::R8, height, width)?)?;
+//! filter::GaussianBlur::new(filter::BlurConfig {
+//!     radius: 1,
+//!     border: filter::BorderMode::Clamp,
+//! })
+//! .apply(filter::FrameToFrameArgs {
+//!     src: &rotated,
+//!     dst: &mut blurred,
+//! })?;
+//! let mut binary = frame::allocate_mask(height, width)?;
+//! mask::ThresholdLuma::new(mask::ThresholdConfig { level: 120 }).apply(mask::ThresholdArgs {
+//!     src: blurred.as_frame(),
+//!     dst: &mut binary,
+//! })?;
+//!
+//! // Read the result back without row padding.
+//! let bytes = binary.as_frame().to_visible_vec()?;
+//! assert_eq!(bytes.len(), (width * height) as usize);
+//! # Ok(())
+//! # }
+//! ```
+//!
 //! ```no_run
 //! use eidos::{FrameLease, MaskFrame, frame, mask};
 //!
@@ -79,8 +125,8 @@ pub use eidos_color as color;
 pub use eidos_contour as contour;
 pub use eidos_core as core;
 pub use eidos_core::{
-    EdgeFrame, EidosError, EidosId, FrameLease, HeatMapFrame, LumaFrame, MaskFrame, MotionMask,
-    OverlayFrame, RasterRole,
+    EdgeFrame, EidosError, EidosId, FourCc, FrameLease, HeatMapFrame, LumaFrame, MaskFrame,
+    MotionMask, OverlayFrame, RasterRole,
 };
 pub use eidos_detectors as detectors;
 pub use eidos_draw as draw;

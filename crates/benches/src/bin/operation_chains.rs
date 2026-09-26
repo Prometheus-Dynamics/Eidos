@@ -3,10 +3,7 @@ use eidos_benches::{
     with_input_fixture,
 };
 use eidos_contour::{ContourFinder, ContourFinderArgs, ContourFinderConfig, ContourTraceAlgorithm};
-use eidos_core::{
-    ColorSpace, EidosError, FourCc, FrameLease, LumaFrame, MaskFrame, MediaFormat, Resolution,
-    Rgba8,
-};
+use eidos_core::{EidosError, FourCc, FrameLease, LumaFrame, MaskFrame, Rgba8};
 use eidos_draw::{ContourDrawArgs, ContourDrawer, DrawConfig};
 use eidos_mask::{AdaptiveMeanThreshold, AdaptiveThresholdConfig, ThresholdArgs};
 use std::time::Instant;
@@ -132,19 +129,11 @@ fn run_mask_contour_draw_chain(
 }
 
 fn allocate_mask(size: BenchFrameSize) -> Result<MaskFrame, EidosError> {
-    let format = MediaFormat::new(FourCc::R8, resolution(size)?, ColorSpace::Unknown);
-    MaskFrame::try_from_frame(FrameLease::allocate_host_owned(format, 0)?)
+    eidos_frame::allocate_mask(size.width, size.height)
 }
 
 fn allocate_rgb(size: BenchFrameSize) -> Result<FrameLease, EidosError> {
-    let format = MediaFormat::new(FourCc::RGB3, resolution(size)?, ColorSpace::Srgb);
-    Ok(FrameLease::allocate_host_owned(format, 0)?)
-}
-
-fn resolution(size: BenchFrameSize) -> Result<Resolution, EidosError> {
-    Resolution::new(size.width, size.height).ok_or(EidosError::InvalidFrameDescriptor {
-        reason: "chain dimensions must be non-zero",
-    })
+    eidos_frame::allocate(FourCc::RGB3, size.width, size.height)
 }
 
 fn copy_mask_to_rgb(mask: &FrameLease, rgb: &mut FrameLease) -> Result<(), EidosError> {

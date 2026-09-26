@@ -3,9 +3,9 @@ use crate::{
     LumaFrame,
 };
 use eidos_core::{
-    ColorSpace, CvDimensions, CvInstrumentedOp, CvMetricsLevel, CvMetricsState, CvOperationId,
+    CvDimensions, CvInstrumentedOp, CvMetricsLevel, CvMetricsState, CvOperationId,
     CvOperationMetrics, CvPathDeclaration, CvPathKind, CvPathPolicy, EidosError, FourCc,
-    FrameAllocation, FrameLease, FrameMutability, FrameResidency, MediaFormat, Resolution,
+    FrameLease,
 };
 use eidos_frame::{LumaPolicy, LumaSourceKind, luma_source};
 use eidos_sampling::sample_luma;
@@ -398,18 +398,8 @@ fn ensure_luma_level(
 }
 
 fn allocate_luma_frame(width: u32, height: u32, timestamp: u64) -> EidosResult<LumaFrame> {
-    let resolution = Resolution::new(width, height).ok_or(EidosError::InvalidFrameDescriptor {
-        reason: "image pyramid level dimensions must be non-zero",
-    })?;
-    let format = MediaFormat::new(FourCc::R8, resolution, ColorSpace::Unknown);
-    let frame = FrameLease::allocate(FrameAllocation {
-        format,
-        timestamp,
-        mutability: FrameMutability::Mutable,
-        residency: FrameResidency::HostOwned,
-        stride_alignment: None,
-        plane_alignment: None,
-    })?;
+    let mut frame = eidos_frame::allocate(FourCc::R8, width, height)?;
+    frame.meta_mut().timestamp = timestamp;
     Ok(LumaFrame::from_frame_unchecked(frame))
 }
 
