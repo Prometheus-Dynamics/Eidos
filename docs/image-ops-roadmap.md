@@ -352,6 +352,35 @@ Landed 2026-09-25 (127 variants / 1,458 cells), all exact:
   against 3.54 ms in isolation); two- and four-block lane batching and a fixed
   48-byte permutation were slower. Without a byte shuffle the swap stays about
   2.5x a plain copy, while OpenCV's AVX2 swap runs near copy speed.
+- Median 3x3: **no retained change**. Quiet-machine micro-benchmarks of
+  three portable shapes (per-plane sorting networks 3.5 ms, row-pair shared
+  column sorts 3.55 ms, fused 2.9 ms) all lost to the current kernel's
+  1.37 ms. OpenCV takes 0.65 ms. This family needs the vector backends.
+- Luma horizontal flip: **no retained change**. On a quiet machine the
+  current forward `u128` byte-swap kernel took 0.21–0.22 ms. Backward
+  `u128` swaps (0.28 ms), `u16` lane reversal (0.23 ms), and 16- and
+  32-byte array reversals (0.39–0.40 ms) were all slower. A plain row copy
+  takes 0.12 ms and OpenCV 0.13–0.145 ms, so the gap is the missing byte
+  shuffle.
+- Packed four-byte quarter turns: **retained, now 4/4 wins**. The 4x4
+  `u128` tiles keep their full-height band traversal but skip per-access
+  bounds checks after one span assertion per band. Source-row blocking of
+  64–256 rows was tried and lost to the unblocked form here. The Myra
+  BGRA/RGBA rotate_90/rotate_270 cells drop from 3.3–3.8 ms to
+  2.46–2.94 ms with unchanged checksums, against OpenCV's 3.12–3.65 ms
+  (about `1.2x`–`1.3x`).
+- Luma quarter turns: **retained**. The paired 8x8 SWAR tiles now walk
+  128-row source blocks across each band's column pairs, and their loads and
+  stores skip per-access bounds checks after one span assertion per band.
+  A micro-benchmark on the 2160x2880 frame showed that a plain
+  load/store pass over the traversal (0.65 ms) cost more than OpenCV's whole
+  kernel. Blocking only paid off once the per-tile bounds checks were gone:
+  the safe pre-sliced form reached 0.90 ms and the unchecked form 0.77 ms,
+  against 1.07 ms. The Myra cells move from about 1.06 ms to 0.75–0.83 ms
+  with unchanged checksums (about `0.37x`–`0.41x` to `0.50x`–`0.57x`
+  against OpenCV's 0.40–0.44 ms). What remains is the SWAR arithmetic
+  itself (0.38 ms over the 0.38 ms memory floor), so parity needs the
+  vector transpose backends.
 
 The original proposal was eight color identities:
 `threshold_color`, `in_place_channel_swap`, `alpha_premultiply`,
@@ -1199,7 +1228,7 @@ the binary hashes are still recorded in each `DECISION.md`.
 | Area half resize | 6 / 8 at the default target | `0.898308x` default; `1.236075x` native | Default BPP1 wins, while packed-3 and packed-4 remain open. Preserve the shared Area/Linear facade and move gains into a genuinely better scalar leaf or an explicit backend rather than format conversion |
 | Nearest half/quarter resize | 0 / 16 in retained current-source results (6 / 16 in the fresh seal) | Half is `1.956662x` default and `3.543047x` native; quarter is `1.301643695x` default | The paired safe packed-3 half leaf and sparse packed-4 quarter leaf close all six fresh-seal losses while leaving the public nearest-resize facade unchanged; scalar timing is frozen |
 | Binary morphology | 56 / 56 | `0.649985x` in the current-source control (`0.647564x` in the fresh seal) | Pack/unpack is about 0.655 ms and 63%–76% of a simple call. Direct scalar byte words, canonical-input branches, and row-hot packed publish all regressed; meaningful parity now requires a different representation contract or a vector backend rather than more scalar route churn |
-| Quarter turns | 6 / 16 in the retained current-source bracket (13 / 16 in the fresh seal) | `0.857313x` in the retained diagnostic bracket (`0.851355x` in the sole formal family run; `0.713315x` in the fresh seal) | All packed-3 cells now win. Remaining luma needs roughly 2.4x–2.7x and belongs to real portable/x86/NEON transpose kernels; packed-4 rotate-270 remains about 18%–22% below parity |
+| Quarter turns | 6 / 16 in the retained current-source bracket (13 / 16 in the fresh seal); 4 luma aliases after the 2026-09-26 scalar follow-ups | `0.857313x` in the retained diagnostic bracket (`0.851355x` in the sole formal family run; `0.713315x` in the fresh seal) | All packed-3 and, since 2026-09-26, all four packed-4 cells win (see "Scalar attempts on width-bound families"). Remaining luma needs roughly 1.8x–2.0x and belongs to real portable/x86/NEON transpose kernels |
 
 These priorities are shared implementation roots, not proposals for additional
 public APIs. Filtered brackets must preserve fresh-seal checksums and rerun every

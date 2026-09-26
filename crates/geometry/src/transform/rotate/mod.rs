@@ -720,6 +720,7 @@ fn transpose_three_byte_column(rows: [u128; 4], column: usize) -> u128 {
 /// `u128` source words and four `u128` destination words while channel order
 /// inside every pixel remains untouched.
 #[inline]
+#[allow(unsafe_code)]
 fn rotate_four_byte_quarter_turn_band<const CLOCKWISE: bool>(
     src: &[u8],
     src_stride: usize,
@@ -731,55 +732,71 @@ fn rotate_four_byte_quarter_turn_band<const CLOCKWISE: bool>(
 ) {
     const TILE_PIXELS: usize = 4;
     const BYTES_PER_PIXEL: usize = 4;
-    const TILE_BYTES: usize = TILE_PIXELS * BYTES_PER_PIXEL;
 
     let dst_y_start = band_index * QUARTER_TURN_BAND_ROWS;
     let band_rows = (src_width - dst_y_start).min(QUARTER_TURN_BAND_ROWS);
     let full_band_rows = band_rows / TILE_PIXELS * TILE_PIXELS;
     let full_source_rows = src_height / TILE_PIXELS * TILE_PIXELS;
 
-    for local_y_start in (0..full_band_rows).step_by(TILE_PIXELS) {
-        let destination_y = dst_y_start + local_y_start;
-        let source_x_start = if CLOCKWISE {
-            destination_y
-        } else {
-            src_width - destination_y - TILE_PIXELS
-        };
-        let source_x_byte = source_x_start * BYTES_PER_PIXEL;
-        for source_y_start in (0..full_source_rows).step_by(TILE_PIXELS) {
-            let mut source_rows = [0u128; TILE_PIXELS];
-            for (row_offset, source_word) in source_rows.iter_mut().enumerate() {
-                let source_row_offset = if CLOCKWISE {
-                    row_offset
-                } else {
-                    TILE_PIXELS - 1 - row_offset
-                };
-                let start = (source_y_start + source_row_offset) * src_stride + source_x_byte;
-                *source_word = u128::from_le_bytes(
-                    src[start..start + TILE_BYTES]
-                        .try_into()
-                        .expect("validated four-byte transpose word"),
-                );
-            }
-
-            let destination_x = if CLOCKWISE {
-                src_height - source_y_start - TILE_PIXELS
+    if full_band_rows != 0 && full_source_rows != 0 {
+        // Every tile reads 16 bytes from source rows below
+        // `full_source_rows` inside each row's `src_width` pixels, and writes
+        // 16 bytes inside the `src_height` pixels of band rows below
+        // `full_band_rows`. These two checks bound all of those accesses.
+        assert!(
+            (full_source_rows - 1) * src_stride + src_width * BYTES_PER_PIXEL <= src.len()
+                && (full_band_rows - 1) * dst_stride + src_height * BYTES_PER_PIXEL
+                    <= dst_band.len(),
+            "quarter-turn four-byte band exceeds its validated plane spans"
+        );
+        let source = src.as_ptr();
+        let destination = dst_band.as_mut_ptr();
+        for local_y_start in (0..full_band_rows).step_by(TILE_PIXELS) {
+            let destination_y = dst_y_start + local_y_start;
+            let source_x_start = if CLOCKWISE {
+                destination_y
             } else {
-                source_y_start
+                src_width - destination_y - TILE_PIXELS
             };
-            let destination_start = destination_x * BYTES_PER_PIXEL;
-            let destination_rows = dst_band[local_y_start * dst_stride..]
-                .chunks_mut(dst_stride)
-                .take(TILE_PIXELS);
-            let transposed = transpose_four_byte_4x4(source_rows);
-            for (local_y, destination_row) in destination_rows.enumerate() {
-                let output = if CLOCKWISE {
-                    transposed[TILE_PIXELS - 1 - local_y]
+            let source_x_byte = source_x_start * BYTES_PER_PIXEL;
+            for source_y_start in (0..full_source_rows).step_by(TILE_PIXELS) {
+                let mut source_rows = [0u128; TILE_PIXELS];
+                for (row_offset, source_word) in source_rows.iter_mut().enumerate() {
+                    let source_row_offset = if CLOCKWISE {
+                        row_offset
+                    } else {
+                        TILE_PIXELS - 1 - row_offset
+                    };
+                    let start = (source_y_start + source_row_offset) * src_stride + source_x_byte;
+                    // SAFETY: the assertion above bounds this source row
+                    // and its 16 bytes at `source_x_byte`.
+                    *source_word =
+                        u128::from_le(unsafe { source.add(start).cast::<u128>().read_unaligned() });
+                }
+
+                let destination_x = if CLOCKWISE {
+                    src_height - source_y_start - TILE_PIXELS
                 } else {
-                    transposed[local_y]
+                    source_y_start
                 };
-                destination_row[destination_start..destination_start + TILE_BYTES]
-                    .copy_from_slice(&output.to_le_bytes());
+                let destination_start = destination_x * BYTES_PER_PIXEL;
+                let transposed = transpose_four_byte_4x4(source_rows);
+                for local_y in 0..TILE_PIXELS {
+                    let output = if CLOCKWISE {
+                        transposed[TILE_PIXELS - 1 - local_y]
+                    } else {
+                        transposed[local_y]
+                    };
+                    let start = (local_y_start + local_y) * dst_stride + destination_start;
+                    // SAFETY: the assertion above bounds this band row
+                    // and its 16 bytes at `destination_start`.
+                    unsafe {
+                        destination
+                            .add(start)
+                            .cast::<u128>()
+                            .write_unaligned(output.to_le());
+                    }
+                }
             }
         }
     }
