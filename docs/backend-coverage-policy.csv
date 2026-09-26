@@ -1,0 +1,5 @@
+crate,operation,axis,reason
+aruco,*,*,composes pixel operations from other crates; its own loops decode quads and bits rather than process frames
+detectors,*,*,composition of aruco and mask pipelines; pixel work is covered in the crates it calls
+calibration,*,*,camera and pose solvers over point sets; no pixel kernel
+temporal,*,*,observation smoothing and tracking over detections; no pixel kernel
