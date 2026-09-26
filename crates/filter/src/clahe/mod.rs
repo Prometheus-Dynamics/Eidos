@@ -1,8 +1,8 @@
 use crate::validation::validate_luma_dst;
 use crate::{Clahe, Clahe64, ClaheConfig, EidosResult, LumaInPlaceArgs};
 use eidos_core::{
-    CvDimensions, CvInstrumentedOp, CvMetricsLevel, CvMetricsState, CvOperationId,
-    CvOperationMetrics, CvPathDeclaration, CvPathKind, CvPathPolicy, EidosError, FourCc,
+    CvDimensions, CvInstrumentedOp, CvMetricsState, CvOperationId, CvPathDeclaration, CvPathKind,
+    CvPathPolicy, EidosError, FourCc,
 };
 use eidos_frame::validate_writable;
 mod kernel;
@@ -83,16 +83,6 @@ impl Clahe {
 
     pub fn supported_paths() -> &'static [CvPathDeclaration] {
         CLAHE_PATHS
-    }
-
-    pub fn with_metrics_level(mut self, level: CvMetricsLevel) -> Self {
-        self.set_metrics_level(level);
-        self
-    }
-
-    pub fn with_path_policy(mut self, policy: CvPathPolicy) -> Self {
-        self.set_path_policy(policy);
-        self
     }
 
     pub fn apply(&mut self, args: LumaInPlaceArgs<'_>) -> EidosResult<()> {
@@ -243,16 +233,6 @@ impl Clahe64 {
         CLAHE_64_PATHS
     }
 
-    pub fn with_metrics_level(mut self, level: CvMetricsLevel) -> Self {
-        self.set_metrics_level(level);
-        self
-    }
-
-    pub fn with_path_policy(mut self, policy: CvPathPolicy) -> Self {
-        self.set_path_policy(policy);
-        self
-    }
-
     pub fn apply(&mut self, args: LumaInPlaceArgs<'_>) -> EidosResult<()> {
         let descriptor = args.frame.as_frame().descriptor();
         let dimensions = CvDimensions {
@@ -341,70 +321,6 @@ impl Clahe64 {
     }
 }
 
-impl CvInstrumentedOp for Clahe {
-    fn operation_id(&self) -> CvOperationId {
-        CvOperationId::FilterClahe
-    }
+eidos_core::impl_cv_instrumented_op!(Clahe, CvOperationId::FilterClahe);
 
-    fn supported_paths(&self) -> &'static [CvPathDeclaration] {
-        Self::supported_paths()
-    }
-
-    fn metrics_level(&self) -> CvMetricsLevel {
-        self.metrics.level()
-    }
-
-    fn set_metrics_level(&mut self, level: CvMetricsLevel) {
-        self.metrics.set_level(level);
-    }
-
-    fn path_policy(&self) -> CvPathPolicy {
-        self.metrics.path_policy()
-    }
-
-    fn set_path_policy(&mut self, policy: CvPathPolicy) {
-        self.metrics.set_path_policy(policy);
-    }
-
-    fn metrics(&self) -> &CvOperationMetrics {
-        self.metrics.metrics()
-    }
-
-    fn reset_metrics(&mut self) {
-        self.metrics.reset();
-    }
-}
-
-impl CvInstrumentedOp for Clahe64 {
-    fn operation_id(&self) -> CvOperationId {
-        CvOperationId::FilterClahe64
-    }
-
-    fn supported_paths(&self) -> &'static [CvPathDeclaration] {
-        Self::supported_paths()
-    }
-
-    fn metrics_level(&self) -> CvMetricsLevel {
-        self.metrics.level()
-    }
-
-    fn set_metrics_level(&mut self, level: CvMetricsLevel) {
-        self.metrics.set_level(level);
-    }
-
-    fn path_policy(&self) -> CvPathPolicy {
-        self.metrics.path_policy()
-    }
-
-    fn set_path_policy(&mut self, policy: CvPathPolicy) {
-        self.metrics.set_path_policy(policy);
-    }
-
-    fn metrics(&self) -> &CvOperationMetrics {
-        self.metrics.metrics()
-    }
-
-    fn reset_metrics(&mut self) {
-        self.metrics.reset();
-    }
-}
+eidos_core::impl_cv_instrumented_op!(Clahe64, CvOperationId::FilterClahe64);

@@ -4,9 +4,8 @@ use crate::{
     RotateArgs, Rotation,
 };
 use eidos_core::{
-    CvDimensions, CvInstrumentedOp, CvMetricsLevel, CvMetricsState, CvOperationId,
-    CvOperationMetrics, CvParallelismKind, CvPathDeclaration, CvPathKind, CvPathPolicy, EidosError,
-    FourCc,
+    CvDimensions, CvMetricsState, CvOperationId, CvParallelismKind, CvPathDeclaration, CvPathKind,
+    EidosError, FourCc,
 };
 use eidos_frame::{
     FrameFormatClass, validate_no_alias_if_required, validate_readable, validate_writable,
@@ -633,20 +632,6 @@ macro_rules! impl_transform_instrumentation {
                     metrics: CvMetricsState::new($operation_id),
                 }
             }
-
-            pub fn supported_paths() -> &'static [CvPathDeclaration] {
-                $paths
-            }
-
-            pub fn with_metrics_level(mut self, level: CvMetricsLevel) -> Self {
-                self.set_metrics_level(level);
-                self
-            }
-
-            pub fn with_path_policy(mut self, policy: CvPathPolicy) -> Self {
-                self.set_path_policy(policy);
-                self
-            }
         }
 
         impl Default for $type {
@@ -655,39 +640,7 @@ macro_rules! impl_transform_instrumentation {
             }
         }
 
-        impl CvInstrumentedOp for $type {
-            fn operation_id(&self) -> CvOperationId {
-                $operation_id
-            }
-
-            fn supported_paths(&self) -> &'static [CvPathDeclaration] {
-                Self::supported_paths()
-            }
-
-            fn metrics_level(&self) -> CvMetricsLevel {
-                self.metrics.level()
-            }
-
-            fn set_metrics_level(&mut self, level: CvMetricsLevel) {
-                self.metrics.set_level(level);
-            }
-
-            fn path_policy(&self) -> CvPathPolicy {
-                self.metrics.path_policy()
-            }
-
-            fn set_path_policy(&mut self, policy: CvPathPolicy) {
-                self.metrics.set_path_policy(policy);
-            }
-
-            fn metrics(&self) -> &CvOperationMetrics {
-                self.metrics.metrics()
-            }
-
-            fn reset_metrics(&mut self) {
-                self.metrics.reset();
-            }
-        }
+        eidos_core::impl_cv_instrumented_op!($type, $operation_id, paths = $paths);
     };
 }
 

@@ -28,10 +28,10 @@ impl Default for AlphaPremultiply {
     }
 }
 
-impl_color_instrumented_op!(
+eidos_core::impl_cv_instrumented_op!(
     AlphaPremultiply,
     CvOperationId::ColorAlphaPremultiply,
-    ALPHA_PREMULTIPLY_PATHS
+    paths = ALPHA_PREMULTIPLY_PATHS
 );
 
 impl AlphaUnpremultiply {
@@ -52,10 +52,10 @@ impl Default for AlphaUnpremultiply {
     }
 }
 
-impl_color_instrumented_op!(
+eidos_core::impl_cv_instrumented_op!(
     AlphaUnpremultiply,
     CvOperationId::ColorAlphaUnpremultiply,
-    ALPHA_UNPREMULTIPLY_PATHS
+    paths = ALPHA_UNPREMULTIPLY_PATHS
 );
 
 fn apply_alpha(

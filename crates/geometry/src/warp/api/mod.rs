@@ -7,9 +7,8 @@ pub(crate) use crate::{
     WarpPerspectiveWindowArgs,
 };
 pub(crate) use eidos_core::{
-    CvDimensions, CvInstrumentedOp, CvMetricsLevel, CvMetricsState, CvOperationId,
-    CvOperationMetrics, CvParallelismKind, CvPathDeclaration, CvPathKind, CvPathPolicy, EidosError,
-    FourCc,
+    CvDimensions, CvMetricsState, CvOperationId, CvParallelismKind, CvPathDeclaration, CvPathKind,
+    EidosError, FourCc,
 };
 pub(crate) use eidos_frame::{
     FrameFormatClass, validate_no_alias_if_required, validate_readable, validate_writable,
@@ -122,16 +121,6 @@ impl Remapper {
 
     pub fn supported_paths() -> &'static [CvPathDeclaration] {
         REMAP_PATHS
-    }
-
-    pub fn with_metrics_level(mut self, level: CvMetricsLevel) -> Self {
-        self.set_metrics_level(level);
-        self
-    }
-
-    pub fn with_path_policy(mut self, policy: CvPathPolicy) -> Self {
-        self.set_path_policy(policy);
-        self
     }
 
     pub fn apply(&mut self, args: RemapArgs<'_>) -> EidosResult<()> {
@@ -247,39 +236,7 @@ impl Default for Remapper {
     }
 }
 
-impl CvInstrumentedOp for Remapper {
-    fn operation_id(&self) -> CvOperationId {
-        CvOperationId::GeometryRemapper
-    }
-
-    fn supported_paths(&self) -> &'static [CvPathDeclaration] {
-        Self::supported_paths()
-    }
-
-    fn metrics_level(&self) -> CvMetricsLevel {
-        self.metrics.level()
-    }
-
-    fn set_metrics_level(&mut self, level: CvMetricsLevel) {
-        self.metrics.set_level(level);
-    }
-
-    fn path_policy(&self) -> CvPathPolicy {
-        self.metrics.path_policy()
-    }
-
-    fn set_path_policy(&mut self, policy: CvPathPolicy) {
-        self.metrics.set_path_policy(policy);
-    }
-
-    fn metrics(&self) -> &CvOperationMetrics {
-        self.metrics.metrics()
-    }
-
-    fn reset_metrics(&mut self) {
-        self.metrics.reset();
-    }
-}
+eidos_core::impl_cv_instrumented_op!(Remapper, CvOperationId::GeometryRemapper);
 
 fn remap_apply(args: RemapArgs<'_>) -> EidosResult<WarpOperationExecution> {
     validate_warp_frames(args.src, args.dst)?;
@@ -769,16 +726,6 @@ impl FrameWarper {
         WARP_PATHS
     }
 
-    pub fn with_metrics_level(mut self, level: CvMetricsLevel) -> Self {
-        self.set_metrics_level(level);
-        self
-    }
-
-    pub fn with_path_policy(mut self, policy: CvPathPolicy) -> Self {
-        self.set_path_policy(policy);
-        self
-    }
-
     pub fn warp_affine(&mut self, args: WarpAffineArgs<'_>) -> EidosResult<()> {
         let src_descriptor = args.src.descriptor();
         let dst_descriptor = args.dst.descriptor();
@@ -859,39 +806,7 @@ impl Default for FrameWarper {
     }
 }
 
-impl CvInstrumentedOp for FrameWarper {
-    fn operation_id(&self) -> CvOperationId {
-        CvOperationId::GeometryFrameWarper
-    }
-
-    fn supported_paths(&self) -> &'static [CvPathDeclaration] {
-        Self::supported_paths()
-    }
-
-    fn metrics_level(&self) -> CvMetricsLevel {
-        self.metrics.level()
-    }
-
-    fn set_metrics_level(&mut self, level: CvMetricsLevel) {
-        self.metrics.set_level(level);
-    }
-
-    fn path_policy(&self) -> CvPathPolicy {
-        self.metrics.path_policy()
-    }
-
-    fn set_path_policy(&mut self, policy: CvPathPolicy) {
-        self.metrics.set_path_policy(policy);
-    }
-
-    fn metrics(&self) -> &CvOperationMetrics {
-        self.metrics.metrics()
-    }
-
-    fn reset_metrics(&mut self) {
-        self.metrics.reset();
-    }
-}
+eidos_core::impl_cv_instrumented_op!(FrameWarper, CvOperationId::GeometryFrameWarper);
 
 fn warp_affine_apply(args: WarpAffineArgs<'_>) -> EidosResult<WarpOperationExecution> {
     validate_warp_frames(args.src, args.dst)?;

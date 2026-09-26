@@ -40,16 +40,6 @@ impl ConvolveLuma {
         CONVOLVE_LUMA_PATHS
     }
 
-    pub fn with_metrics_level(mut self, level: CvMetricsLevel) -> Self {
-        self.set_metrics_level(level);
-        self
-    }
-
-    pub fn with_path_policy(mut self, policy: CvPathPolicy) -> Self {
-        self.set_path_policy(policy);
-        self
-    }
-
     pub fn apply(&mut self, args: FrameToFrameArgs<'_>) -> EidosResult<()> {
         let descriptor = args.src.descriptor();
         let output_format = args.dst.as_frame().descriptor().fourcc;
@@ -177,16 +167,6 @@ impl ConvolveLumaF32 {
 
     pub fn supported_paths() -> &'static [CvPathDeclaration] {
         CONVOLVE_LUMA_F32_PATHS
-    }
-
-    pub fn with_metrics_level(mut self, level: CvMetricsLevel) -> Self {
-        self.set_metrics_level(level);
-        self
-    }
-
-    pub fn with_path_policy(mut self, policy: CvPathPolicy) -> Self {
-        self.set_path_policy(policy);
-        self
     }
 
     pub fn apply(&mut self, args: FrameToFrameArgs<'_>) -> EidosResult<()> {
@@ -389,46 +369,8 @@ fn cross_sharpen_backend(
     CvBackendKind::ScalarSpecialized
 }
 
-macro_rules! impl_convolution_instrumented_op {
-    ($type:ty, $operation_id:expr) => {
-        impl CvInstrumentedOp for $type {
-            fn operation_id(&self) -> CvOperationId {
-                $operation_id
-            }
-
-            fn supported_paths(&self) -> &'static [CvPathDeclaration] {
-                Self::supported_paths()
-            }
-
-            fn metrics_level(&self) -> CvMetricsLevel {
-                self.metrics.level()
-            }
-
-            fn set_metrics_level(&mut self, level: CvMetricsLevel) {
-                self.metrics.set_level(level);
-            }
-
-            fn path_policy(&self) -> CvPathPolicy {
-                self.metrics.path_policy()
-            }
-
-            fn set_path_policy(&mut self, policy: CvPathPolicy) {
-                self.metrics.set_path_policy(policy);
-            }
-
-            fn metrics(&self) -> &CvOperationMetrics {
-                self.metrics.metrics()
-            }
-
-            fn reset_metrics(&mut self) {
-                self.metrics.reset();
-            }
-        }
-    };
-}
-
-impl_convolution_instrumented_op!(ConvolveLuma, CvOperationId::FilterConvolveLuma);
-impl_convolution_instrumented_op!(ConvolveLumaF32, CvOperationId::FilterConvolveLumaF32);
+eidos_core::impl_cv_instrumented_op!(ConvolveLuma, CvOperationId::FilterConvolveLuma);
+eidos_core::impl_cv_instrumented_op!(ConvolveLumaF32, CvOperationId::FilterConvolveLumaF32);
 
 pub(crate) fn validate_kernel(config: ConvolutionConfig) -> EidosResult<()> {
     if config.width == 0

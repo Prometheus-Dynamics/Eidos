@@ -1,4 +1,5 @@
 mod ids;
+mod instrumented;
 mod records;
 mod state;
 

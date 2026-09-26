@@ -1,8 +1,8 @@
 use super::baseline::*;
 use super::*;
 use eidos_core::{
-    CvBackendKind, CvDimensions, CvInstrumentedOp, CvMetricsLevel, CvOperationId,
-    CvOperationMetrics, CvParallelismKind, CvPathDeclaration, CvPathKind, CvPathPolicy, FourCc,
+    CvBackendKind, CvDimensions, CvInstrumentedOp, CvOperationId, CvParallelismKind,
+    CvPathDeclaration, CvPathKind, CvPathPolicy, FourCc,
 };
 use eidos_frame::{LumaSourceKind, row_execution};
 use std::mem::size_of;
@@ -41,16 +41,6 @@ impl RunningAverageBackground {
 
     pub fn model_footprint_bytes(&self) -> usize {
         self.model.capacity().saturating_mul(size_of::<f32>())
-    }
-
-    pub fn with_metrics_level(mut self, level: CvMetricsLevel) -> Self {
-        self.set_metrics_level(level);
-        self
-    }
-
-    pub fn with_path_policy(mut self, policy: CvPathPolicy) -> Self {
-        self.set_path_policy(policy);
-        self
     }
 
     pub fn reset(&mut self) {
@@ -198,39 +188,10 @@ pub(crate) fn record_background_parallelism(
     );
 }
 
-impl CvInstrumentedOp for RunningAverageBackground {
-    fn operation_id(&self) -> CvOperationId {
-        CvOperationId::MotionRunningAverageBackground
-    }
-
-    fn supported_paths(&self) -> &'static [CvPathDeclaration] {
-        Self::supported_paths()
-    }
-
-    fn metrics_level(&self) -> CvMetricsLevel {
-        self.metrics.level()
-    }
-
-    fn set_metrics_level(&mut self, level: CvMetricsLevel) {
-        self.metrics.set_level(level);
-    }
-
-    fn path_policy(&self) -> CvPathPolicy {
-        self.metrics.path_policy()
-    }
-
-    fn set_path_policy(&mut self, policy: CvPathPolicy) {
-        self.metrics.set_path_policy(policy);
-    }
-
-    fn metrics(&self) -> &CvOperationMetrics {
-        self.metrics.metrics()
-    }
-
-    fn reset_metrics(&mut self) {
-        self.metrics.reset();
-    }
-}
+eidos_core::impl_cv_instrumented_op!(
+    RunningAverageBackground,
+    CvOperationId::MotionRunningAverageBackground
+);
 
 pub(crate) fn background_luma_path(kind: LumaSourceKind) -> CvPathKind {
     match kind {

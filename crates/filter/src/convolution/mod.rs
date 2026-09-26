@@ -1,7 +1,7 @@
 use crate::blur::{luma_filter_input_bytes, luma_filter_kernel, luma_filter_output_bytes};
 use eidos_core::{
-    CvBackendKind, CvDimensions, CvInstrumentedOp, CvMetricsLevel, CvMetricsState, CvOperationId,
-    CvOperationMetrics, CvParallelismKind, CvPathDeclaration, CvPathKind, CvPathPolicy, FourCc,
+    CvBackendKind, CvDimensions, CvInstrumentedOp, CvMetricsState, CvOperationId,
+    CvParallelismKind, CvPathDeclaration, CvPathKind, CvPathPolicy, FourCc,
 };
 use eidos_frame::{LumaSourceKind, row_execution};
 

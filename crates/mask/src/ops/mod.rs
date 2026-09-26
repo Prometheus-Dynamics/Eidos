@@ -8,8 +8,8 @@ use crate::{
     MorphologyConfig, MorphologyKernel, MorphologyKernelConfig, MorphologyOp,
 };
 use eidos_core::{
-    CvBackendKind, CvDimensions, CvInstrumentedOp, CvMetricsLevel, CvOperationId,
-    CvOperationMetrics, CvPathDeclaration, CvPathKind, CvPathPolicy, EidosError, FourCc, MaskFrame,
+    CvBackendKind, CvDimensions, CvInstrumentedOp, CvOperationId, CvPathDeclaration, CvPathKind,
+    CvPathPolicy, EidosError, FourCc, MaskFrame,
 };
 use eidos_frame::{
     FrameFormatClass, LumaPolicy, LumaSourceKind, PackedChannels, allocate_mask_like, luma_source,

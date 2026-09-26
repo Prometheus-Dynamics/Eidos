@@ -6,9 +6,8 @@ use crate::{
     RecursiveGaussianConfig, SpeckleDenoise, SpeckleDenoiseConfig,
 };
 use eidos_core::{
-    CvBackendKind, CvDimensions, CvInstrumentedOp, CvMetricsLevel, CvMetricsState, CvOperationId,
-    CvOperationMetrics, CvParallelismKind, CvPathDeclaration, CvPathKind, CvPathPolicy, EidosError,
-    FourCc,
+    CvBackendKind, CvDimensions, CvInstrumentedOp, CvMetricsState, CvOperationId,
+    CvParallelismKind, CvPathDeclaration, CvPathKind, CvPathPolicy, EidosError, FourCc,
 };
 use eidos_frame::{
     FrameFormatClass, LumaPolicy, LumaRows, LumaSourceKind, PackedChannels, luma_source,

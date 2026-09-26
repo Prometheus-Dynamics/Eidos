@@ -159,10 +159,10 @@ impl ColorHistogram {
     }
 }
 
-impl_color_instrumented_op!(
+eidos_core::impl_cv_instrumented_op!(
     ColorHistogram,
     CvOperationId::ColorHistogram,
-    &COLOR_HISTOGRAM_PATHS
+    paths = &COLOR_HISTOGRAM_PATHS
 );
 
 fn calculate_color_histogram(
@@ -439,10 +439,10 @@ impl JointHistogram {
     }
 }
 
-impl_color_instrumented_op!(
+eidos_core::impl_cv_instrumented_op!(
     JointHistogram,
     CvOperationId::ColorJointHistogram,
-    &JOINT_HISTOGRAM_PATHS
+    paths = &JOINT_HISTOGRAM_PATHS
 );
 
 fn checked_joint_histogram_bin_count(

@@ -3,8 +3,7 @@ use crate::{
     LumaFrame,
 };
 use eidos_core::{
-    CvDimensions, CvInstrumentedOp, CvMetricsLevel, CvMetricsState, CvOperationId,
-    CvOperationMetrics, CvPathDeclaration, CvPathKind, CvPathPolicy, EidosError, FourCc,
+    CvDimensions, CvMetricsState, CvOperationId, CvPathDeclaration, CvPathKind, EidosError, FourCc,
     FrameLease,
 };
 use eidos_frame::{LumaPolicy, LumaSourceKind, luma_source};
@@ -109,11 +108,6 @@ impl ImagePyramid {
 
     pub fn supported_paths() -> &'static [CvPathDeclaration] {
         IMAGE_PYRAMID_PATHS
-    }
-
-    pub fn with_metrics_level(mut self, level: CvMetricsLevel) -> Self {
-        self.set_metrics_level(level);
-        self
     }
 
     pub fn apply(&mut self, args: FrameToOwnedPyramidArgs<'_>) -> EidosResult<ImagePyramidOutput> {
@@ -233,39 +227,7 @@ impl ImagePyramid {
     }
 }
 
-impl CvInstrumentedOp for ImagePyramid {
-    fn operation_id(&self) -> CvOperationId {
-        CvOperationId::FilterImagePyramid
-    }
-
-    fn supported_paths(&self) -> &'static [CvPathDeclaration] {
-        Self::supported_paths()
-    }
-
-    fn metrics_level(&self) -> CvMetricsLevel {
-        self.metrics.level()
-    }
-
-    fn set_metrics_level(&mut self, level: CvMetricsLevel) {
-        self.metrics.set_level(level);
-    }
-
-    fn path_policy(&self) -> CvPathPolicy {
-        self.metrics.path_policy()
-    }
-
-    fn set_path_policy(&mut self, policy: CvPathPolicy) {
-        self.metrics.set_path_policy(policy);
-    }
-
-    fn metrics(&self) -> &CvOperationMetrics {
-        self.metrics.metrics()
-    }
-
-    fn reset_metrics(&mut self) {
-        self.metrics.reset();
-    }
-}
+eidos_core::impl_cv_instrumented_op!(ImagePyramid, CvOperationId::FilterImagePyramid);
 
 impl ImagePyramidOutput {
     pub fn retained_capacity_bytes(&self) -> usize {

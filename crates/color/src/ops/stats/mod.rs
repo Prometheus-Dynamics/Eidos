@@ -274,7 +274,11 @@ impl ColorStats {
     }
 }
 
-impl_color_instrumented_op!(ColorStats, CvOperationId::ColorStats, &COLOR_STATS_PATHS);
+eidos_core::impl_cv_instrumented_op!(
+    ColorStats,
+    CvOperationId::ColorStats,
+    paths = &COLOR_STATS_PATHS
+);
 
 impl ColorPercentileStats {
     pub fn new() -> Self {
@@ -307,10 +311,10 @@ impl ColorPercentileStats {
     }
 }
 
-impl_color_instrumented_op!(
+eidos_core::impl_cv_instrumented_op!(
     ColorPercentileStats,
     CvOperationId::ColorPercentileStats,
-    &COLOR_PERCENTILE_STATS_PATHS
+    paths = &COLOR_PERCENTILE_STATS_PATHS
 );
 
 fn calculate_full_stats(

@@ -6,9 +6,8 @@ use crate::{
     MotionTrailConfig, ThresholdDifference, ThresholdDifferenceConfig,
 };
 use eidos_core::{
-    CvBackendKind, CvDimensions, CvInstrumentedOp, CvMetricsLevel, CvOperationId,
-    CvOperationMetrics, CvParallelismKind, CvPathDeclaration, CvPathKind, CvPathPolicy, EidosError,
-    FourCc,
+    CvBackendKind, CvDimensions, CvInstrumentedOp, CvOperationId, CvParallelismKind,
+    CvPathDeclaration, CvPathKind, CvPathPolicy, EidosError, FourCc,
 };
 use eidos_frame::{
     FrameFormatClass, LumaSourceKind, PackedChannels, luma_source, validate_no_alias_if_required,

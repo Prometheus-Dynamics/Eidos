@@ -247,11 +247,6 @@ impl ContourFinder {
     pub fn supported_paths() -> &'static [CvPathDeclaration] {
         CONTOUR_FINDER_PATHS
     }
-
-    pub fn with_metrics_level(mut self, level: CvMetricsLevel) -> Self {
-        self.set_metrics_level(level);
-        self
-    }
 }
 
 fn measure_contour_points(points: &[PointI]) -> ContourMeasurement {

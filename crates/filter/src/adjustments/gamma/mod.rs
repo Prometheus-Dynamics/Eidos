@@ -47,8 +47,8 @@ impl GammaCorrection {
 const GAMMA_CORRECTION_PATHS: [CvPathDeclaration; 2] =
     in_place_luma_paths(CvOperationId::FilterGammaCorrection, 1, false);
 
-impl_luma_adjustment_instrumented_op!(
+eidos_core::impl_cv_instrumented_op!(
     GammaCorrection,
     CvOperationId::FilterGammaCorrection,
-    &GAMMA_CORRECTION_PATHS
+    paths = &GAMMA_CORRECTION_PATHS
 );

@@ -98,8 +98,8 @@ impl Default for EqualizeHistogram {
 const EQUALIZE_HISTOGRAM_PATHS: [CvPathDeclaration; 2] =
     in_place_luma_paths(CvOperationId::FilterEqualizeHistogram, 2, true);
 
-impl_luma_adjustment_instrumented_op!(
+eidos_core::impl_cv_instrumented_op!(
     EqualizeHistogram,
     CvOperationId::FilterEqualizeHistogram,
-    &EQUALIZE_HISTOGRAM_PATHS
+    paths = &EQUALIZE_HISTOGRAM_PATHS
 );

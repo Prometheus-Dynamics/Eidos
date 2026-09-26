@@ -9,9 +9,8 @@ use crate::{
     ThresholdArgs, ThresholdConfig, ThresholdLuma, ThresholdOutputArgs, TriangleThreshold,
 };
 use eidos_core::{
-    CvBackendKind, CvDimensions, CvInstrumentedOp, CvMetricsLevel, CvOperationId,
-    CvOperationMetrics, CvPathDeclaration, CvPathKind, CvPathPolicy, EidosError, FourCc,
-    FrameLease, MaskFrame,
+    CvBackendKind, CvDimensions, CvInstrumentedOp, CvOperationId, CvPathDeclaration, CvPathKind,
+    CvPathPolicy, EidosError, FourCc, FrameLease, MaskFrame,
 };
 use eidos_frame::{
     FrameFormatClass, LumaPolicy, LumaSourceKind, PackedChannels, allocate_mask_like, luma_source,

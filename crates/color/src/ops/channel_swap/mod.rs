@@ -114,10 +114,10 @@ impl Default for ChannelSwap {
     }
 }
 
-impl_color_instrumented_op!(
+eidos_core::impl_cv_instrumented_op!(
     ChannelSwap,
     CvOperationId::ColorChannelSwap,
-    &CHANNEL_SWAP_PATHS
+    paths = &CHANNEL_SWAP_PATHS
 );
 
 impl InPlaceChannelSwap {
@@ -167,10 +167,10 @@ impl Default for InPlaceChannelSwap {
     }
 }
 
-impl_color_instrumented_op!(
+eidos_core::impl_cv_instrumented_op!(
     InPlaceChannelSwap,
     CvOperationId::ColorInPlaceChannelSwap,
-    &IN_PLACE_CHANNEL_SWAP_PATHS
+    paths = &IN_PLACE_CHANNEL_SWAP_PATHS
 );
 
 fn channel_swap_backend(

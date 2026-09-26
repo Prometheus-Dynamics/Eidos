@@ -29,4 +29,8 @@ impl ApplyLut {
 const APPLY_LUT_PATHS: [CvPathDeclaration; 2] =
     in_place_luma_paths(CvOperationId::FilterApplyLut, 1, false);
 
-impl_luma_adjustment_instrumented_op!(ApplyLut, CvOperationId::FilterApplyLut, &APPLY_LUT_PATHS);
+eidos_core::impl_cv_instrumented_op!(
+    ApplyLut,
+    CvOperationId::FilterApplyLut,
+    paths = &APPLY_LUT_PATHS
+);

@@ -9,68 +9,13 @@ use crate::{
     TilePercentileContrastConfig, TilePercentileContrastStretch, UnsharpMask, UnsharpMaskConfig,
 };
 use eidos_core::{
-    CvBackendKind, CvDimensions, CvInstrumentedOp, CvMetricsLevel, CvMetricsState, CvOperationId,
-    CvOperationMetrics, CvParallelismKind, CvPathDeclaration, CvPathKind, CvPathPolicy, EidosError,
-    FourCc,
+    CvBackendKind, CvDimensions, CvMetricsState, CvOperationId, CvParallelismKind,
+    CvPathDeclaration, CvPathKind, EidosError, FourCc,
 };
 use eidos_frame::{
     LumaPolicy, LumaSourceKind, luma_source, row_execution, validate_no_alias_if_required,
     validate_same_dimensions, validate_writable,
 };
-
-macro_rules! impl_luma_adjustment_instrumented_op {
-    ($type:ty, $operation_id:expr, $paths:expr) => {
-        impl $type {
-            pub fn supported_paths() -> &'static [CvPathDeclaration] {
-                $paths
-            }
-
-            pub fn with_metrics_level(mut self, level: CvMetricsLevel) -> Self {
-                self.set_metrics_level(level);
-                self
-            }
-
-            pub fn with_path_policy(mut self, policy: CvPathPolicy) -> Self {
-                self.set_path_policy(policy);
-                self
-            }
-        }
-
-        impl CvInstrumentedOp for $type {
-            fn operation_id(&self) -> CvOperationId {
-                $operation_id
-            }
-
-            fn supported_paths(&self) -> &'static [CvPathDeclaration] {
-                Self::supported_paths()
-            }
-
-            fn metrics_level(&self) -> CvMetricsLevel {
-                self.metrics.level()
-            }
-
-            fn set_metrics_level(&mut self, level: CvMetricsLevel) {
-                self.metrics.set_level(level);
-            }
-
-            fn path_policy(&self) -> CvPathPolicy {
-                self.metrics.path_policy()
-            }
-
-            fn set_path_policy(&mut self, policy: CvPathPolicy) {
-                self.metrics.set_path_policy(policy);
-            }
-
-            fn metrics(&self) -> &CvOperationMetrics {
-                self.metrics.metrics()
-            }
-
-            fn reset_metrics(&mut self) {
-                self.metrics.reset();
-            }
-        }
-    };
-}
 
 mod baseline;
 mod contrast;

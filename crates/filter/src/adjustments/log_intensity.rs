@@ -55,8 +55,8 @@ impl LogIntensityCorrection {
 const LOG_INTENSITY_CORRECTION_PATHS: [CvPathDeclaration; 2] =
     in_place_luma_paths(CvOperationId::FilterLogIntensityCorrection, 1, false);
 
-impl_luma_adjustment_instrumented_op!(
+eidos_core::impl_cv_instrumented_op!(
     LogIntensityCorrection,
     CvOperationId::FilterLogIntensityCorrection,
-    &LOG_INTENSITY_CORRECTION_PATHS
+    paths = &LOG_INTENSITY_CORRECTION_PATHS
 );

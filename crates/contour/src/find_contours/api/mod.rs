@@ -7,8 +7,7 @@ pub(crate) use crate::{
     Contours, EidosResult, PointI, RectI,
 };
 pub(crate) use eidos_core::{
-    CvDimensions, CvInstrumentedOp, CvMetricsLevel, CvOperationId, CvOperationMetrics,
-    CvPathDeclaration, CvPathKind, CvPathPolicy, EidosError, FourCc,
+    CvDimensions, CvOperationId, CvPathDeclaration, CvPathKind, EidosError, FourCc,
 };
 pub(crate) use eidos_frame::validate_mask_dst;
 pub(crate) use smallvec::SmallVec;

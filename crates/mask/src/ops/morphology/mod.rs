@@ -32,16 +32,6 @@ impl Morphology {
         MORPHOLOGY_PATHS
     }
 
-    pub fn with_metrics_level(mut self, level: CvMetricsLevel) -> Self {
-        self.set_metrics_level(level);
-        self
-    }
-
-    pub fn with_path_policy(mut self, policy: CvPathPolicy) -> Self {
-        self.set_path_policy(policy);
-        self
-    }
-
     pub fn scratch_capacity_bytes(&self) -> usize {
         retained_mask_capacity_bytes(self.temp_a.as_ref())
             .saturating_add(retained_mask_capacity_bytes(self.temp_b.as_ref()))
@@ -591,39 +581,7 @@ fn morphology_rect_pass(
     }
 }
 
-impl CvInstrumentedOp for Morphology {
-    fn operation_id(&self) -> CvOperationId {
-        CvOperationId::MaskMorphology
-    }
-
-    fn supported_paths(&self) -> &'static [CvPathDeclaration] {
-        Self::supported_paths()
-    }
-
-    fn metrics_level(&self) -> CvMetricsLevel {
-        self.metrics.level()
-    }
-
-    fn set_metrics_level(&mut self, level: CvMetricsLevel) {
-        self.metrics.set_level(level);
-    }
-
-    fn path_policy(&self) -> CvPathPolicy {
-        self.metrics.path_policy()
-    }
-
-    fn set_path_policy(&mut self, policy: CvPathPolicy) {
-        self.metrics.set_path_policy(policy);
-    }
-
-    fn metrics(&self) -> &CvOperationMetrics {
-        self.metrics.metrics()
-    }
-
-    fn reset_metrics(&mut self) {
-        self.metrics.reset();
-    }
-}
+eidos_core::impl_cv_instrumented_op!(Morphology, CvOperationId::MaskMorphology);
 
 impl GrayscaleMorphology3x3 {
     pub fn new(config: GrayscaleMorphology3x3Config) -> Self {
@@ -652,16 +610,6 @@ impl GrayscaleMorphology3x3 {
         self.horizontal_min
             .capacity()
             .saturating_add(self.horizontal_max.capacity())
-    }
-
-    pub fn with_metrics_level(mut self, level: CvMetricsLevel) -> Self {
-        self.set_metrics_level(level);
-        self
-    }
-
-    pub fn with_path_policy(mut self, policy: CvPathPolicy) -> Self {
-        self.set_path_policy(policy);
-        self
     }
 
     pub fn apply(&mut self, args: GrayscaleMorphology3x3Args<'_>) -> EidosResult<()> {
@@ -706,39 +654,7 @@ impl GrayscaleMorphology3x3 {
     }
 }
 
-impl CvInstrumentedOp for GrayscaleMorphology3x3 {
-    fn operation_id(&self) -> CvOperationId {
-        CvOperationId::MaskMorphology
-    }
-
-    fn supported_paths(&self) -> &'static [CvPathDeclaration] {
-        Self::supported_paths()
-    }
-
-    fn metrics_level(&self) -> CvMetricsLevel {
-        self.metrics.level()
-    }
-
-    fn set_metrics_level(&mut self, level: CvMetricsLevel) {
-        self.metrics.set_level(level);
-    }
-
-    fn path_policy(&self) -> CvPathPolicy {
-        self.metrics.path_policy()
-    }
-
-    fn set_path_policy(&mut self, policy: CvPathPolicy) {
-        self.metrics.set_path_policy(policy);
-    }
-
-    fn metrics(&self) -> &CvOperationMetrics {
-        self.metrics.metrics()
-    }
-
-    fn reset_metrics(&mut self) {
-        self.metrics.reset();
-    }
-}
+eidos_core::impl_cv_instrumented_op!(GrayscaleMorphology3x3, CvOperationId::MaskMorphology);
 
 fn validate_morphology_args(src: &MaskFrame, dst: &mut MaskFrame) -> EidosResult<()> {
     validate_mask_dst(src)?;

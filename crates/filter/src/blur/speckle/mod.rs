@@ -46,16 +46,6 @@ impl SpeckleDenoise {
         SPECKLE_DENOISE_PATHS
     }
 
-    pub fn with_metrics_level(mut self, level: CvMetricsLevel) -> Self {
-        self.set_metrics_level(level);
-        self
-    }
-
-    pub fn with_path_policy(mut self, policy: CvPathPolicy) -> Self {
-        self.set_path_policy(policy);
-        self
-    }
-
     pub fn apply(&mut self, args: FrameToFrameArgs<'_>) -> EidosResult<()> {
         let descriptor = args.src.descriptor();
         let output_format = args.dst.as_frame().descriptor().fourcc;
@@ -188,36 +178,4 @@ impl SpeckleDenoise {
     }
 }
 
-impl CvInstrumentedOp for SpeckleDenoise {
-    fn operation_id(&self) -> CvOperationId {
-        CvOperationId::FilterSpeckleDenoise
-    }
-
-    fn supported_paths(&self) -> &'static [CvPathDeclaration] {
-        Self::supported_paths()
-    }
-
-    fn metrics_level(&self) -> CvMetricsLevel {
-        self.metrics.level()
-    }
-
-    fn set_metrics_level(&mut self, level: CvMetricsLevel) {
-        self.metrics.set_level(level);
-    }
-
-    fn path_policy(&self) -> CvPathPolicy {
-        self.metrics.path_policy()
-    }
-
-    fn set_path_policy(&mut self, policy: CvPathPolicy) {
-        self.metrics.set_path_policy(policy);
-    }
-
-    fn metrics(&self) -> &CvOperationMetrics {
-        self.metrics.metrics()
-    }
-
-    fn reset_metrics(&mut self) {
-        self.metrics.reset();
-    }
-}
+eidos_core::impl_cv_instrumented_op!(SpeckleDenoise, CvOperationId::FilterSpeckleDenoise);

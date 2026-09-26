@@ -55,4 +55,8 @@ impl ColorAdjust {
     }
 }
 
-impl_color_instrumented_op!(ColorAdjust, CvOperationId::ColorAdjust, &COLOR_ADJUST_PATHS);
+eidos_core::impl_cv_instrumented_op!(
+    ColorAdjust,
+    CvOperationId::ColorAdjust,
+    paths = &COLOR_ADJUST_PATHS
+);
