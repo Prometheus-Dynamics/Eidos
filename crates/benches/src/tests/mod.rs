@@ -8,6 +8,23 @@ mod scenario_scratch;
 mod support_backends;
 mod support_reports;
 
+/// The label of the backend `eidos_frame::vector::dispatch` selects in this
+/// build on this CPU.
+fn expected_dispatch_backend() -> &'static str {
+    struct Probe;
+    impl eidos_frame::vector::U8Kernel for Probe {
+        type Output = ();
+        fn run<V: eidos_frame::vector::U8x>(self) {}
+    }
+    match eidos_frame::vector::dispatch(Probe).1 {
+        eidos_core::CvBackendKind::X86Sse2 => "x86-sse2",
+        eidos_core::CvBackendKind::X86Avx2 => "x86-avx2",
+        eidos_core::CvBackendKind::Neon => "neon",
+        eidos_core::CvBackendKind::PortableSimd => "portable-simd",
+        _ => "scalar-specialized",
+    }
+}
+
 fn expected_backend(feature: eidos_core::X86Feature) -> &'static str {
     #[cfg(all(feature = "neon", target_arch = "aarch64"))]
     {

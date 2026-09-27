@@ -7,6 +7,21 @@ pub(crate) struct WarpRowExecution {
     pub(crate) backend: CvBackendKind,
 }
 
+/// The backend stored in an atomic row-backend accumulator.
+pub(crate) fn warp_backend_from_u8(value: u8) -> CvBackendKind {
+    [
+        CvBackendKind::X86Sse2,
+        CvBackendKind::X86Ssse3,
+        CvBackendKind::X86Sse41,
+        CvBackendKind::X86Avx2,
+        CvBackendKind::Neon,
+        CvBackendKind::PortableSimd,
+    ]
+    .into_iter()
+    .find(|&kind| kind as u8 == value)
+    .unwrap_or(CvBackendKind::ScalarSpecialized)
+}
+
 impl WarpRowExecution {
     pub(crate) const fn scalar(rows: RowExecutionReport) -> Self {
         Self {

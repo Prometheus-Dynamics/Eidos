@@ -804,8 +804,8 @@ where
             reason: "warp linear destination row is shorter than visible width",
         });
     };
-    Ok(Some(fill_linear_translation_luma_row(
-        row0, row1, dst, src_width, tx, wy,
+    Ok(Some(fill_linear_translation_row(
+        row0, row1, dst, src_width, 1, tx, wy,
     )))
 }
 
@@ -869,8 +869,8 @@ where
             reason: "warp linear destination row is shorter than visible width",
         });
     };
-    Ok(Some(fill_linear_translation_packed4_row(
-        row0, row1, dst, src_width, tx, wy,
+    Ok(Some(fill_linear_translation_row(
+        row0, row1, dst, src_width, 4, tx, wy,
     )))
 }
 
@@ -934,20 +934,13 @@ where
             reason: "warp linear destination row is shorter than visible width",
         });
     };
-    fill_linear_translation_packed_row(row0, row1, dst, src_width, 3, tx, wy);
-    Ok(Some(CvBackendKind::ScalarSpecialized))
+    Ok(Some(fill_linear_translation_row(
+        row0, row1, dst, src_width, 3, tx, wy,
+    )))
 }
 
 fn update_warp_backend(backend: &AtomicU8, selected: CvBackendKind) {
     backend.fetch_max(selected as u8, Ordering::Relaxed);
-}
-
-fn warp_backend_from_u8(value: u8) -> CvBackendKind {
-    match value {
-        value if value == CvBackendKind::Neon as u8 => CvBackendKind::Neon,
-        value if value == CvBackendKind::X86Sse2 as u8 => CvBackendKind::X86Sse2,
-        _ => CvBackendKind::ScalarSpecialized,
-    }
 }
 
 #[inline(always)]

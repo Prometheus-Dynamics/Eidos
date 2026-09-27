@@ -21,11 +21,6 @@ impl FrameRotator {
             None,
         );
         let result = rotate_frame(args);
-        if result.is_ok() {
-            self.metrics.select_path(CvPathKind::Native);
-            self.metrics
-                .select_backend(eidos_core::CvBackendKind::ScalarSpecialized);
-        }
         finish_transform_metrics(&mut self.metrics, timer, result)
     }
 }
@@ -65,54 +60,60 @@ fn rotate_frame(args: RotateArgs<'_>) -> EidosResult<TransformExecution> {
         visible_bytes,
         eidos_frame::row_execution::RowExecutionWorkHint::BandwidthBound,
     ) {
-        transfer_visible_rows_serial(args.src, args.dst, src_width, src_height, bpp, true, true)?;
+        let backend = transfer_visible_rows_serial(
+            args.src, args.dst, src_width, src_height, bpp, true, true,
+        )?;
         return Ok(TransformExecution::serial(
             (src_width as u64).saturating_mul(src_height as u64),
             bpp,
-        ));
+        )
+        .with_backend(backend));
     }
     let src_rows = args.src.visible_rows(0)?;
-    let rows = eidos_frame::row_execution::for_each_visible_row_mut_with_hint(
-        args.dst,
-        0,
-        eidos_frame::row_execution::RowExecutionWorkHint::BandwidthBound,
-        |dy, dst_row| {
-            if matches!(args.rotation, Rotation::Rotate180) {
-                let sy = src_height - 1 - dy;
-                let src_row = src_rows.row(sy).ok_or(EidosError::InvalidFrameDescriptor {
-                    reason: "rotate source row is outside frame data",
-                })?;
-                let row_len = src_width.saturating_mul(bpp);
-                if let (Some(src), Some(dst)) =
-                    (src_row.data().get(..row_len), dst_row.get_mut(..row_len))
-                {
-                    if bpp == 1 {
-                        reverse_luma_row(src, dst);
-                        return Ok(());
+    let (rows, backend) =
+        eidos_frame::backend_tally::tally(CvBackendKind::ScalarSpecialized, || {
+            eidos_frame::row_execution::for_each_visible_row_mut_with_hint(
+                args.dst,
+                0,
+                eidos_frame::row_execution::RowExecutionWorkHint::BandwidthBound,
+                |dy, dst_row| {
+                    if matches!(args.rotation, Rotation::Rotate180) {
+                        let sy = src_height - 1 - dy;
+                        let src_row =
+                            src_rows.row(sy).ok_or(EidosError::InvalidFrameDescriptor {
+                                reason: "rotate source row is outside frame data",
+                            })?;
+                        let row_len = src_width.saturating_mul(bpp);
+                        if let (Some(src), Some(dst)) =
+                            (src_row.data().get(..row_len), dst_row.get_mut(..row_len))
+                        {
+                            let backend = reverse_row(src, dst, bpp);
+                            eidos_frame::backend_tally::note(backend, src_width);
+                            return Ok(());
+                        }
                     }
-                    reverse_packed_row(src, dst, bpp);
-                    return Ok(());
-                }
-            }
-            for dx in 0..dst_width {
-                let (sx, sy) = match args.rotation {
-                    Rotation::Rotate90 => (dy, src_height - 1 - dx),
-                    Rotation::Rotate180 => (src_width - 1 - dx, src_height - 1 - dy),
-                    Rotation::Rotate270 => (src_width - 1 - dy, dx),
-                };
-                let src_row = src_rows.row(sy).ok_or(EidosError::InvalidFrameDescriptor {
-                    reason: "rotate source row is outside frame data",
-                })?;
-                copy_pixel(src_row.data(), dst_row, sx, dx, bpp, "rotate")?;
-            }
-            Ok(())
-        },
-    )?;
+                    for dx in 0..dst_width {
+                        let (sx, sy) = match args.rotation {
+                            Rotation::Rotate90 => (dy, src_height - 1 - dx),
+                            Rotation::Rotate180 => (src_width - 1 - dx, src_height - 1 - dy),
+                            Rotation::Rotate270 => (src_width - 1 - dy, dx),
+                        };
+                        let src_row =
+                            src_rows.row(sy).ok_or(EidosError::InvalidFrameDescriptor {
+                                reason: "rotate source row is outside frame data",
+                            })?;
+                        copy_pixel(src_row.data(), dst_row, sx, dx, bpp, "rotate")?;
+                    }
+                    Ok(())
+                },
+            )
+        });
     Ok(TransformExecution::from_row_report(
-        rows,
+        rows?,
         (src_width as u64).saturating_mul(src_height as u64),
         bpp,
-    ))
+    )
+    .with_backend(backend))
 }
 
 const QUARTER_TURN_BAND_ROWS: usize = 32;

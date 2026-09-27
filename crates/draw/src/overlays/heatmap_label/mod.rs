@@ -63,7 +63,28 @@ impl LabelMapDrawer {
     }
 }
 
-/// Colorizes a heat map with per-pixel scalar writes.
+/// The vector-layer colorization for a frame, or `None` where the per-pixel
+/// scalar writes run: rows narrower than one span, and backends without
+/// native channel splits, where storing the split channels costs more than
+/// the scalar pixel writes.
+fn vector_colorize(
+    channels: eidos_frame::PackedChannels,
+    blend: BlendMode,
+    alpha: u8,
+    width: usize,
+) -> Option<Colorize> {
+    let blend = match blend {
+        BlendMode::Replace => ColorBlend::Replace,
+        BlendMode::SourceOver => ColorBlend::SourceOver,
+        BlendMode::Additive => ColorBlend::Additive,
+    };
+    (width >= MIN_VECTOR_SPAN && eidos_frame::vector::fast_channel_split())
+        .then(|| Colorize::new(channels, blend, alpha))
+}
+
+/// Colorizes a heat map. A style that normalizes values to themselves runs
+/// on the vector layer; any other range needs a per-value table lookup,
+/// which the layer lacks, so it stays with per-pixel scalar writes.
 fn draw_heat_map(
     args: HeatMapDrawArgs<'_>,
     style: HeatMapStyle,
@@ -87,9 +108,52 @@ fn draw_heat_map(
     let width = args.frame.descriptor().width as usize;
     let height = u64::from(args.frame.descriptor().height);
     let bpp = channels.bytes_per_pixel();
+    let vector = if style.min_value == 0 && style.max_value == u8::MAX {
+        vector_colorize(channels, config.blend, style.alpha, width)
+    } else {
+        None
+    };
+    let mut backend = CvBackendKind::ScalarSpecialized;
     let heat_rows = heatmap.visible_rows(0)?;
     let mut frame_rows = args.frame.visible_rows_mut(0)?;
     let mut result = Ok(());
+    // The vector rows run in a loop of their own, which leaves the scalar
+    // rows' code as it was.
+    if let Some(colorize) = vector {
+        frame_rows.for_each_row_mut(|y, mut row| {
+            if result.is_err() {
+                return;
+            }
+            let Some(heat_row) = heat_rows.row(y) else {
+                result = Err(EidosError::InvalidFrameDescriptor {
+                    reason: "heatmap visualization row is outside heatmap data",
+                });
+                return;
+            };
+            if heat_row.data().len() < width {
+                result = Err(EidosError::InvalidFrameDescriptor {
+                    reason: "heatmap visualization pixel is outside heatmap data",
+                });
+                return;
+            }
+            if row.data().len() < width * bpp {
+                result = Err(EidosError::InvalidFrameDescriptor {
+                    reason: "heatmap visualization pixel is outside frame data",
+                });
+                return;
+            }
+            backend = heat_map_row(
+                style.color_map,
+                colorize,
+                width,
+                heat_row.data(),
+                row.data(),
+            );
+        });
+        result?;
+        let written = (width as u64).saturating_mul(height);
+        return Ok(colorize_run(backend, written, 1, bpp));
+    }
     frame_rows.for_each_row_mut(|y, mut row| {
         if result.is_err() {
             return;
@@ -120,10 +184,17 @@ fn draw_heat_map(
     result?;
     // Every heat-map pixel is colorized.
     let written = (width as u64).saturating_mul(height);
-    Ok(scalar_colorize_run(written, 1, bpp))
+    Ok(colorize_run(
+        CvBackendKind::ScalarSpecialized,
+        written,
+        1,
+        bpp,
+    ))
 }
 
-/// Colorizes a label map with per-pixel scalar writes.
+/// Colorizes a label map. Without a background color, label 0 is skipped
+/// and every other label hashes to its color on the vector layer; a
+/// background color keeps the per-pixel scalar writes.
 fn draw_label_map(
     args: LabelMapDrawArgs<'_>,
     style: LabelMapStyle,
@@ -152,9 +223,44 @@ fn draw_label_map(
     };
     let width = args.labels.width as usize;
     let bpp = channels.bytes_per_pixel();
+    let vector = if style.background.is_none() {
+        vector_colorize(channels, config.blend, style.alpha, width)
+    } else {
+        None
+    };
     let mut frame_rows = args.frame.visible_rows_mut(0)?;
     let mut result = Ok(());
     let mut written = 0u64;
+    // The vector rows run in a loop of their own, which leaves the scalar
+    // rows' code as it was.
+    if let Some(colorize) = vector {
+        let mut backend = CvBackendKind::ScalarSpecialized;
+        let mut label_bytes = vec![0u8; width * 4];
+        frame_rows.for_each_row_mut(|y, mut row| {
+            if result.is_err() {
+                return;
+            }
+            if row.data().len() < width * bpp {
+                result = Err(EidosError::InvalidFrameDescriptor {
+                    reason: "label map visualization pixel is outside frame data",
+                });
+                return;
+            }
+            let labels = &args.labels.labels[y * width..(y + 1) * width];
+            for (bytes, label) in label_bytes.chunks_exact_mut(4).zip(labels) {
+                bytes.copy_from_slice(&label.to_le_bytes());
+            }
+            backend = label_map_row(colorize, width, &label_bytes, row.data());
+            written += labels.iter().filter(|&&label| label != 0).count() as u64;
+        });
+        result?;
+        return Ok(colorize_run(
+            backend,
+            written,
+            std::mem::size_of::<u32>() as u64,
+            bpp,
+        ));
+    }
     frame_rows.for_each_row_mut(|y, mut row| {
         if result.is_err() {
             return;
@@ -177,17 +283,24 @@ fn draw_label_map(
         }
     });
     result?;
-    Ok(scalar_colorize_run(
+    Ok(colorize_run(
+        CvBackendKind::ScalarSpecialized,
         written,
         std::mem::size_of::<u32>() as u64,
         bpp,
     ))
 }
 
-/// The record of a colorization that wrote `written` pixels one at a time,
-/// reading `source_bytes_per_pixel` of source data for each.
-fn scalar_colorize_run(written: u64, source_bytes_per_pixel: u64, bpp: usize) -> CvRun {
-    CvRun::new(CvPathKind::Native, CvBackendKind::ScalarSpecialized)
+/// The record of a colorization that wrote `written` pixels on `backend`,
+/// reading `source_bytes_per_pixel` of source data for each. Every row of a
+/// frame takes the same route.
+fn colorize_run(
+    backend: CvBackendKind,
+    written: u64,
+    source_bytes_per_pixel: u64,
+    bpp: usize,
+) -> CvRun {
+    CvRun::new(CvPathKind::Native, backend)
         .with_pixels(written, written)
         .with_io_bytes(
             written.saturating_mul(source_bytes_per_pixel),

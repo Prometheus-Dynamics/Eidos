@@ -412,16 +412,8 @@ fn integer_translation_auto_route_matches_serial_and_reports_selected_executor()
     }
 }
 
+/// Half-pixel translations average on the vector layer.
 #[cfg(feature = "rayon")]
-#[allow(unreachable_code)]
 fn expected_linear_translation_backend() -> CvBackendKind {
-    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
-    {
-        return CvBackendKind::Neon;
-    }
-    #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
-    if eidos_core::detected_x86_features().supports(eidos_core::X86Feature::Sse2) {
-        return CvBackendKind::X86Sse2;
-    }
-    CvBackendKind::ScalarSpecialized
+    super::vector_routes::vector_backend()
 }

@@ -9,6 +9,14 @@ use eidos_frame::{
     read_rgba8, source_over_rgba_packed_row_with_backend, validate_writable, write_rgba8,
 };
 
+mod colorize;
+mod vector;
+pub(crate) use colorize::{Colorize, heat_map_row, label_map_row};
+pub(crate) use vector::{
+    ColorBlend, PixelPattern, dispatched_backend, masked_pattern_row, pattern_span,
+    saturating_add_row,
+};
+
 /// The record of a draw call that wrote `summary.pixels` pixels in place at
 /// `bytes_per_pixel`.
 ///
@@ -152,7 +160,16 @@ pub(crate) fn measure_draw<T>(
     )
 }
 
+/// Spans and rows narrower than this stay on the scalar kernels: dispatch
+/// and pattern setup cost more than the vector blend saves.
+pub(crate) const MIN_VECTOR_SPAN: usize = 32;
+/// Three-byte fills are plain byte copies; the vector fill wins from here.
+const MIN_VECTOR_FILL3: usize = 64;
+
 /// Writes one span and returns the backend that wrote it.
+///
+/// Four-byte fills keep the eidos-frame pattern store, which measured faster
+/// than the vector-layer fill on every backend.
 pub(crate) fn write_span(
     row: &mut [u8],
     channels: PackedChannels,
@@ -166,16 +183,29 @@ pub(crate) fn write_span(
     let Some(span) = row.get_mut(start..start.saturating_add(width.saturating_mul(bpp))) else {
         return CvBackendKind::ScalarSpecialized;
     };
+    let blend = match blend {
+        // Transparent source-over and additive colors leave the span as is;
+        // an opaque source-over color is a fill.
+        BlendMode::SourceOver | BlendMode::Additive if color.a == 0 => {
+            return CvBackendKind::ScalarSpecialized;
+        }
+        BlendMode::Replace => ColorBlend::Replace,
+        BlendMode::SourceOver if color.a == u8::MAX => ColorBlend::Replace,
+        BlendMode::SourceOver => ColorBlend::SourceOver,
+        BlendMode::Additive => ColorBlend::Additive,
+    };
     match blend {
-        BlendMode::Replace => fill_rgba8_row_with_backend(channels, width, span, color),
-        BlendMode::SourceOver => {
+        ColorBlend::Replace if bpp == 4 || width < MIN_VECTOR_FILL3 => {
+            fill_rgba8_row_with_backend(channels, width, span, color)
+        }
+        ColorBlend::SourceOver if width < MIN_VECTOR_SPAN => {
             source_over_rgba_packed_row_with_backend(channels, width, span, color)
         }
-        BlendMode::Additive => {
-            // eidos-frame has no vector kernel for a constant-color additive span.
+        ColorBlend::Additive if width < MIN_VECTOR_SPAN => {
             additive_rgba_packed_row(channels, width, span, color);
             CvBackendKind::ScalarSpecialized
         }
+        blend => pattern_span(PixelPattern::new(channels, color, blend), width, span),
     }
 }
 

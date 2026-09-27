@@ -10,11 +10,6 @@ impl FrameFlipper {
             None,
         );
         let result = flip_frame(args);
-        if result.is_ok() {
-            self.metrics.select_path(CvPathKind::Native);
-            self.metrics
-                .select_backend(eidos_core::CvBackendKind::ScalarSpecialized);
-        }
         finish_transform_metrics(&mut self.metrics, timer, result)
     }
 }
@@ -41,7 +36,7 @@ fn flip_frame(args: FlipArgs<'_>) -> EidosResult<TransformExecution> {
         visible_bytes,
         eidos_frame::row_execution::RowExecutionWorkHint::BandwidthBound,
     ) {
-        transfer_visible_rows_serial(
+        let backend = transfer_visible_rows_serial(
             args.src,
             args.dst,
             src_width,
@@ -53,52 +48,54 @@ fn flip_frame(args: FlipArgs<'_>) -> EidosResult<TransformExecution> {
         return Ok(TransformExecution::serial(
             (src_width as u64).saturating_mul(src_height as u64),
             bpp,
-        ));
+        )
+        .with_backend(backend));
     }
     let src_rows = args.src.visible_rows(0)?;
-    let rows = eidos_frame::row_execution::for_each_visible_row_mut_with_hint(
-        args.dst,
-        0,
-        eidos_frame::row_execution::RowExecutionWorkHint::BandwidthBound,
-        |dy, dst_row| {
-            let sy = match args.axis {
-                FlipAxis::Vertical | FlipAxis::Both => src_height - 1 - dy,
-                FlipAxis::Horizontal => dy,
-            };
-            let src_row = src_rows.row(sy).ok_or(EidosError::InvalidFrameDescriptor {
-                reason: "flip source row is outside frame data",
-            })?;
-            let row_len = src_width.saturating_mul(bpp);
-            if matches!(args.axis, FlipAxis::Vertical) {
-                if let (Some(src), Some(dst)) =
-                    (src_row.data().get(..row_len), dst_row.get_mut(..row_len))
-                {
-                    dst.copy_from_slice(src);
-                    return Ok(());
-                }
-            } else if let (Some(src), Some(dst)) =
-                (src_row.data().get(..row_len), dst_row.get_mut(..row_len))
-            {
-                if bpp == 1 {
-                    reverse_luma_row(src, dst);
-                    return Ok(());
-                }
-                reverse_packed_row(src, dst, bpp);
-                return Ok(());
-            }
-            for dx in 0..src_width {
-                let sx = match args.axis {
-                    FlipAxis::Horizontal | FlipAxis::Both => src_width - 1 - dx,
-                    FlipAxis::Vertical => dx,
-                };
-                copy_pixel(src_row.data(), dst_row, sx, dx, bpp, "flip")?;
-            }
-            Ok(())
-        },
-    )?;
+    let (rows, backend) =
+        eidos_frame::backend_tally::tally(CvBackendKind::ScalarSpecialized, || {
+            eidos_frame::row_execution::for_each_visible_row_mut_with_hint(
+                args.dst,
+                0,
+                eidos_frame::row_execution::RowExecutionWorkHint::BandwidthBound,
+                |dy, dst_row| {
+                    let sy = match args.axis {
+                        FlipAxis::Vertical | FlipAxis::Both => src_height - 1 - dy,
+                        FlipAxis::Horizontal => dy,
+                    };
+                    let src_row = src_rows.row(sy).ok_or(EidosError::InvalidFrameDescriptor {
+                        reason: "flip source row is outside frame data",
+                    })?;
+                    let row_len = src_width.saturating_mul(bpp);
+                    if matches!(args.axis, FlipAxis::Vertical) {
+                        if let (Some(src), Some(dst)) =
+                            (src_row.data().get(..row_len), dst_row.get_mut(..row_len))
+                        {
+                            dst.copy_from_slice(src);
+                            return Ok(());
+                        }
+                    } else if let (Some(src), Some(dst)) =
+                        (src_row.data().get(..row_len), dst_row.get_mut(..row_len))
+                    {
+                        let backend = reverse_row(src, dst, bpp);
+                        eidos_frame::backend_tally::note(backend, src_width);
+                        return Ok(());
+                    }
+                    for dx in 0..src_width {
+                        let sx = match args.axis {
+                            FlipAxis::Horizontal | FlipAxis::Both => src_width - 1 - dx,
+                            FlipAxis::Vertical => dx,
+                        };
+                        copy_pixel(src_row.data(), dst_row, sx, dx, bpp, "flip")?;
+                    }
+                    Ok(())
+                },
+            )
+        });
     Ok(TransformExecution::from_row_report(
-        rows,
+        rows?,
         (src_width as u64).saturating_mul(src_height as u64),
         bpp,
-    ))
+    )
+    .with_backend(backend))
 }

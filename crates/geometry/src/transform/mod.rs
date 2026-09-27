@@ -4,15 +4,17 @@ use crate::{
     RotateArgs, Rotation,
 };
 use eidos_core::{
-    CvDimensions, CvMetricsState, CvOperationId, CvParallelismKind, CvPathDeclaration, CvPathKind,
-    EidosError, FourCc,
+    CvBackendKind, CvDimensions, CvMetricsState, CvOperationId, CvParallelismKind,
+    CvPathDeclaration, CvPathKind, EidosError, FourCc,
 };
+use eidos_frame::vector::{U8Kernel, U8x};
 use eidos_frame::{
     FrameFormatClass, validate_no_alias_if_required, validate_readable, validate_writable,
 };
 
 #[derive(Clone, Copy, Debug)]
 struct TransformExecution {
+    backend: CvBackendKind,
     parallelism: CvParallelismKind,
     worker_threads: usize,
     pixels: u64,
@@ -26,6 +28,7 @@ impl TransformExecution {
         bytes_per_pixel: usize,
     ) -> Self {
         Self {
+            backend: CvBackendKind::ScalarSpecialized,
             parallelism: rows.parallelism(),
             worker_threads: rows.worker_threads(),
             pixels,
@@ -35,6 +38,7 @@ impl TransformExecution {
 
     fn serial(pixels: u64, bytes_per_pixel: usize) -> Self {
         Self {
+            backend: CvBackendKind::ScalarSpecialized,
             parallelism: CvParallelismKind::Serial,
             worker_threads: 1,
             pixels,
@@ -45,11 +49,17 @@ impl TransformExecution {
     #[cfg(feature = "rayon")]
     fn rayon(pixels: u64, bytes_per_pixel: usize, worker_threads: usize) -> Self {
         Self {
+            backend: CvBackendKind::ScalarSpecialized,
             parallelism: CvParallelismKind::Rayon,
             worker_threads,
             pixels,
             bytes_per_pixel,
         }
+    }
+
+    /// Records the backend that wrote the output pixels.
+    fn with_backend(self, backend: CvBackendKind) -> Self {
+        Self { backend, ..self }
     }
 }
 
@@ -59,6 +69,8 @@ fn finish_transform_metrics(
     result: EidosResult<TransformExecution>,
 ) -> EidosResult<()> {
     if let Ok(execution) = &result {
+        metrics.select_path(CvPathKind::Native);
+        metrics.select_backend(execution.backend);
         metrics.select_parallelism(execution.parallelism, execution.worker_threads);
         metrics.record_pixels(execution.pixels, execution.pixels);
         let bytes = execution
@@ -171,6 +183,113 @@ fn reverse_luma_row(src: &[u8], dst: &mut [u8]) {
     {
         *destination = *source;
     }
+}
+
+/// Whether luma reverses on the vector layer: only where lane reversal is a
+/// native shuffle (AVX2, NEON). The `wide` and array reversals measured 2-3x
+/// slower than `u128::swap_bytes`.
+///
+/// Packed pixels stay on the scalar word code: reversed per channel through
+/// `load3`/`load4` they measured 1.2-2.5x slower even on AVX2, and need a
+/// primitive that reverses 3- and 4-byte groups in place.
+fn vector_luma_reverse() -> bool {
+    eidos_frame::vector::fast_channel_split()
+}
+
+/// Reverses a luma row reading `src` forward, like [`reverse_luma_row`].
+#[inline(always)]
+fn reverse_luma_row_vector<V: U8x>(src: &[u8], dst: &mut [u8]) {
+    let source_blocks = src.chunks_exact(V::LANES);
+    let source_tail = source_blocks.remainder();
+    let mut destination_blocks = dst.rchunks_exact_mut(V::LANES);
+    for (source, destination) in source_blocks.zip(destination_blocks.by_ref()) {
+        V::load(source).reverse().store(destination);
+    }
+    reverse_fixed_pixels::<1>(source_tail, destination_blocks.into_remainder());
+}
+
+/// Reverses a luma span writing `dst` forward, like [`reverse_luma_span`].
+#[inline(always)]
+fn reverse_luma_span_vector<V: U8x>(src: &[u8], dst: &mut [u8]) {
+    let source_blocks = src.rchunks_exact(V::LANES);
+    let source_tail = source_blocks.remainder();
+    let mut destination_blocks = dst.chunks_exact_mut(V::LANES);
+    for (source, destination) in source_blocks.zip(destination_blocks.by_ref()) {
+        V::load(source).reverse().store(destination);
+    }
+    reverse_fixed_pixels::<1>(source_tail, destination_blocks.into_remainder());
+}
+
+/// A luma plane reversal on the dispatched backend, the vector form of
+/// [`reverse_plane_data_serial`] for one-byte pixels.
+struct LumaPlane<'a> {
+    src: &'a [u8],
+    src_stride: usize,
+    dst: &'a mut [u8],
+    dst_stride: usize,
+    row_bytes: usize,
+    height: usize,
+    reverse_rows: bool,
+}
+
+impl U8Kernel for LumaPlane<'_> {
+    type Output = ();
+
+    #[inline(always)]
+    fn run<V: U8x>(self) {
+        let Self {
+            src,
+            src_stride,
+            dst,
+            dst_stride,
+            row_bytes,
+            height,
+            reverse_rows,
+        } = self;
+        if reverse_rows && src_stride == row_bytes && dst_stride == row_bytes {
+            reverse_luma_span_vector::<V>(src, dst);
+            return;
+        }
+        for destination_y in 0..height {
+            let source_y = if reverse_rows {
+                height - 1 - destination_y
+            } else {
+                destination_y
+            };
+            let source_start = source_y * src_stride;
+            let destination_start = destination_y * dst_stride;
+            reverse_luma_row_vector::<V>(
+                &src[source_start..source_start + row_bytes],
+                &mut dst[destination_start..destination_start + row_bytes],
+            );
+        }
+    }
+}
+
+/// Reverses the pixels of one row and returns the backend that wrote it, for
+/// the row-parallel flip and rotate paths.
+fn reverse_row(src: &[u8], dst: &mut [u8], bytes_per_pixel: usize) -> CvBackendKind {
+    struct LumaRow<'a> {
+        src: &'a [u8],
+        dst: &'a mut [u8],
+    }
+    impl U8Kernel for LumaRow<'_> {
+        type Output = ();
+
+        #[inline(always)]
+        fn run<V: U8x>(self) {
+            reverse_luma_row_vector::<V>(self.src, self.dst);
+        }
+    }
+    if bytes_per_pixel == 1 {
+        if vector_luma_reverse() {
+            return eidos_frame::vector::dispatch(LumaRow { src, dst }).1;
+        }
+        reverse_luma_row(src, dst);
+    } else {
+        reverse_packed_row(src, dst, bytes_per_pixel);
+    }
+    CvBackendKind::ScalarSpecialized
 }
 
 /// Reverses one packed RGB/RGBA row without changing channel order inside a
@@ -460,7 +579,8 @@ fn copy_reversed_plane_rows_serial(
     }
 }
 
-/// Transfers every visible row after validating both plane layouts once.
+/// Transfers every visible row after validating both plane layouts once, and
+/// returns the backend that wrote them.
 ///
 /// Serial flip/rotate paths use this instead of re-entering the fallible frame
 /// row accessor for every scanline. `reverse_rows` selects bottom-to-top source
@@ -475,7 +595,7 @@ fn transfer_visible_rows_serial(
     bytes_per_pixel: usize,
     reverse_rows: bool,
     reverse_pixels: bool,
-) -> EidosResult<()> {
+) -> EidosResult<CvBackendKind> {
     let row_bytes =
         width
             .checked_mul(bytes_per_pixel)
@@ -537,10 +657,22 @@ fn transfer_visible_rows_serial(
             row_bytes,
             height,
         );
-        return Ok(());
+        return Ok(CvBackendKind::ScalarSpecialized);
     }
 
     match bytes_per_pixel {
+        1 if vector_luma_reverse() => {
+            let ((), backend) = eidos_frame::vector::dispatch(LumaPlane {
+                src: src_data,
+                src_stride: src_shape.stride,
+                dst: dst_data,
+                dst_stride: dst_shape.stride,
+                row_bytes,
+                height,
+                reverse_rows,
+            });
+            return Ok(backend);
+        }
         1 => reverse_plane_data_serial::<1>(
             src_data,
             src_shape.stride,
@@ -579,7 +711,7 @@ fn transfer_visible_rows_serial(
             reverse_rows,
         ),
     }
-    Ok(())
+    Ok(CvBackendKind::ScalarSpecialized)
 }
 
 const fn transform_path(

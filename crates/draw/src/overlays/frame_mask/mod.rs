@@ -1,4 +1,7 @@
-pub(crate) use crate::pixels::{draw_run, write_pixel};
+pub(crate) use crate::pixels::{
+    ColorBlend, Colorize, MIN_VECTOR_SPAN, PixelPattern, dispatched_backend, draw_run,
+    heat_map_row, label_map_row, masked_pattern_row, saturating_add_row, write_pixel,
+};
 pub(crate) use crate::{
     BlendMode, DrawConfig, EidosResult, FrameOverlay, FrameOverlayArgs, HeatMapColorMap,
     HeatMapDrawArgs, HeatMapDrawer, HeatMapStyle, LabelMapDrawArgs, LabelMapDrawer, LabelMapStyle,
@@ -87,7 +90,27 @@ fn overlay_mask(
     let mask_rows = mask.as_frame().visible_rows(0)?;
     let mut frame_rows = frame.visible_rows_mut(0)?;
     let mut result = Ok(());
-    let ((), summary) =
+    // The vector rows run in a loop of their own; sharing the scalar rows'
+    // loop cost those 10-20% through their inlined per-pixel kernels.
+    let vector = vector_mask_blend(channels, color, blend, width)
+        .map(|blend| PixelPattern::new(channels, color, blend));
+    let ((), summary) = if let Some(pattern) = vector {
+        eidos_frame::backend_tally::tally_summary(CvBackendKind::ScalarSpecialized, || {
+            frame_rows.for_each_row_mut(|y, mut row| {
+                if result.is_err() {
+                    return;
+                }
+                let Some(mask_row) = mask_rows.row(y) else {
+                    result = Err(EidosError::InvalidFrameDescriptor {
+                        reason: "mask overlay row is outside mask data",
+                    });
+                    return;
+                };
+                let backend = masked_pattern_row(pattern, width, mask_row.data(), row.data());
+                eidos_frame::backend_tally::note(backend, width);
+            });
+        })
+    } else {
         eidos_frame::backend_tally::tally_summary(CvBackendKind::ScalarSpecialized, || {
             frame_rows.for_each_row_mut(|y, mut row| {
                 if result.is_err() {
@@ -132,13 +155,39 @@ fn overlay_mask(
                 };
                 eidos_frame::backend_tally::note(backend, width);
             });
-        });
+        })
+    };
     result?;
     // Every covered pixel reads one mask byte and may write the frame pixel.
     let pixels = summary.pixels;
     let bpp = channels.bytes_per_pixel() as u64;
     Ok(draw_run(summary, channels.bytes_per_pixel())
         .with_io_bytes(pixels, pixels.saturating_mul(bpp)))
+}
+
+/// The vector-layer blend for a mask overlay, or `None` where the eidos-frame
+/// row kernels run.
+///
+/// Masked pixels need the row split into channel registers, which only pays
+/// off where the split is a native shuffle: through per-pixel copies (SSE2,
+/// `wide`, arrays) the vector rows measured 1.3-2x slower than the scalar
+/// ones. Four-byte replace keeps its SSSE3/NEON kernel, which measured
+/// faster, and transparent source-over and additive colors write nothing.
+fn vector_mask_blend(
+    channels: eidos_frame::PackedChannels,
+    color: Rgba8,
+    blend: BlendMode,
+    width: usize,
+) -> Option<ColorBlend> {
+    let blend = match blend {
+        BlendMode::Replace if channels.bytes_per_pixel() == 4 => return None,
+        BlendMode::SourceOver | BlendMode::Additive if color.a == 0 => return None,
+        BlendMode::Replace => ColorBlend::Replace,
+        BlendMode::SourceOver if color.a == u8::MAX => ColorBlend::Replace,
+        BlendMode::SourceOver => ColorBlend::SourceOver,
+        BlendMode::Additive => ColorBlend::Additive,
+    };
+    (width >= MIN_VECTOR_SPAN && eidos_frame::vector::fast_channel_split()).then_some(blend)
 }
 
 impl FrameOverlay {
@@ -212,6 +261,7 @@ fn overlay_frame(
         }
     };
     let width = window.width as usize;
+    let vector = vector_additive_rows(src_channels, dst_channels, blend, width);
     let src_visible_rows = src.visible_rows(0)?;
     let mut dst_rows = dst.visible_rows_mut(0)?;
     let mut result = Ok(());
@@ -234,6 +284,7 @@ fn overlay_frame(
                     src_visible_row.data(),
                     dst_row.data(),
                     blend,
+                    vector,
                 ) {
                     Ok(backend) => eidos_frame::backend_tally::note(backend, width),
                     Err(error) => result = Err(error),
@@ -274,13 +325,39 @@ fn write_frame_overlay_row(
     src: &[u8],
     dst: &mut [u8],
     blend: BlendMode,
+    vector: bool,
 ) -> EidosResult<CvBackendKind> {
+    let bytes = width.saturating_mul(src_channels.bytes_per_pixel());
+    if vector && src.len() >= bytes && dst.len() >= bytes {
+        return Ok(saturating_add_row(&src[..bytes], &mut dst[..bytes]));
+    }
     let blend = match blend {
         BlendMode::Replace => PackedOverlayBlendMode::Replace,
         BlendMode::SourceOver => PackedOverlayBlendMode::SourceOver,
         BlendMode::Additive => PackedOverlayBlendMode::Additive,
     };
     overlay_packed_row_with_backend(src_channels, dst_channels, width, src, dst, blend)
+}
+
+/// Whether a frame overlay's rows run on the vector layer: only same-layout
+/// additive rows of opaque three-byte pixels, which are saturating byte adds.
+///
+/// Every other overlay either copies or reads a per-pixel alpha. Through
+/// `load4` the alpha blends measured no faster than the SSSE3 and NEON
+/// kernels in eidos-frame on AVX2, and 15-20% slower than the scalar rows on
+/// `wide` and the portable arrays. The arrays also add bytes slower than the
+/// auto-vectorized scalar loop, so they keep it.
+fn vector_additive_rows(
+    src_channels: eidos_frame::PackedChannels,
+    dst_channels: eidos_frame::PackedChannels,
+    blend: BlendMode,
+    width: usize,
+) -> bool {
+    src_channels == dst_channels
+        && src_channels.bytes_per_pixel() == 3
+        && blend == BlendMode::Additive
+        && width >= MIN_VECTOR_SPAN
+        && dispatched_backend() != CvBackendKind::ScalarSpecialized
 }
 
 /// Operation ids of one overlay, in `[Replace, SourceOver, Additive]` order.

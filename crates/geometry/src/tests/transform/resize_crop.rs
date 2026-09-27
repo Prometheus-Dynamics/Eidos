@@ -1486,7 +1486,7 @@ fn flip_writes_to_matching_destination() {
     assert_eq!(op.metrics().selected_path, CvPathKind::Native);
     assert_eq!(
         op.metrics().selected_backend,
-        CvBackendKind::ScalarSpecialized
+        super::vector_routes::expected_reverse_backend(1)
     );
     assert_eq!(op.metrics().selected_parallelism, CvParallelismKind::Serial);
     assert_eq!(op.metrics().worker_threads, 1);

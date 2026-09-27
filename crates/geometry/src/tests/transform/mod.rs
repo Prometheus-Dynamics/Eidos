@@ -12,6 +12,7 @@ mod perspective;
 mod remap_apply;
 mod remap_plan;
 mod resize_crop;
+mod vector_routes;
 
 fn luma_frame(width: u32, height: u32, stride_padding: usize, pixels: &[u8]) -> FrameLease {
     let mut frame = FrameFixture::new(FixtureSize { width, height })

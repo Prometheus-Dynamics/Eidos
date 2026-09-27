@@ -1,4 +1,5 @@
 use super::*;
+use eidos_frame::vector::{I16x, Lane1, U8Kernel, U8x};
 use std::sync::atomic::{AtomicU8, Ordering};
 
 pub(crate) fn is_identity_remap(map: &[PointF], width: usize) -> bool {
@@ -219,12 +220,7 @@ pub(crate) fn execute_translate_linear_clamp_first_plane(
                 reason: "warp linear destination row is shorter than visible width",
             })?;
         let row_backend = match bpp {
-            1 => fill_linear_translation_luma_row(src0, src1, dst, src_width, tx, wy),
-            3 => {
-                fill_linear_translation_packed_row(src0, src1, dst, src_width, bpp, tx, wy);
-                CvBackendKind::ScalarSpecialized
-            }
-            4 => fill_linear_translation_packed4_row(src0, src1, dst, src_width, tx, wy),
+            1 | 3 | 4 => fill_linear_translation_row(src0, src1, dst, src_width, bpp, tx, wy),
             _ => {
                 return Err(EidosError::InvalidFrameDescriptor {
                     reason: "warp linear fast path supports luma, RGB/BGR, and RGBA/BGRA rows",
@@ -236,50 +232,44 @@ pub(crate) fn execute_translate_linear_clamp_first_plane(
     })?;
     Ok(WarpRowExecution {
         rows,
-        backend: axis_backend_from_u8(backend.load(Ordering::Relaxed)),
+        backend: warp_backend_from_u8(backend.load(Ordering::Relaxed)),
     })
 }
 
-pub(crate) fn fill_linear_translation_luma_row(
+/// Writes one bilinear row sampled at `x + tx` from source rows `row0` and
+/// `row1` blended by `wy`, and returns the backend that wrote it.
+///
+/// Half-pixel shifts average four neighbours per byte, which runs on the
+/// vector layer for every layout. Other luma fractions use the float
+/// kernels where the build has them; everything else is scalar.
+pub(crate) fn fill_linear_translation_row(
     row0: &[u8],
     row1: &[u8],
     dst: &mut [u8],
     src_width: usize,
+    bpp: usize,
     tx: f32,
     wy: f32,
 ) -> CvBackendKind {
-    #[cfg(any(
-        all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")),
-        all(feature = "neon", target_arch = "aarch64")
-    ))]
     if tx - tx.floor() == 0.5
         && wy == 0.5
-        && let Some((start, end)) = half_pixel_interior_span(tx, dst.len(), src_width)
+        && let Some((start, end)) = half_pixel_interior_span(tx, dst.len() / bpp, src_width)
     {
-        let base_x = tx.floor() as i32;
-        fill_linear_translation_luma_row_scalar(row0, row1, &mut dst[..start], src_width, tx, wy);
-        #[cfg(all(feature = "neon", target_arch = "aarch64"))]
-        let vector_written =
-            neon::fill_linear_half_luma_row(row0, row1, &mut dst[start..end], start, base_x);
-        #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
-        let vector_written =
-            x86::fill_linear_half_luma_row(row0, row1, &mut dst[start..end], start, base_x);
-        let tail_start = start + vector_written;
-        fill_linear_translation_luma_row_scalar(
-            row0,
-            row1,
-            &mut dst[tail_start..],
-            src_width,
-            tx + tail_start as f32,
-            wy,
-        );
-        return linear_vector_backend(vector_written);
+        let src_start = (start as i64 + tx.floor() as i64) as usize * bpp;
+        let (head, rest) = dst.split_at_mut(start * bpp);
+        let (interior, tail) = rest.split_at_mut((end - start) * bpp);
+        fill_linear_translation_row_scalar(row0, row1, head, src_width, bpp, tx, wy);
+        let backend = fill_linear_half_row(row0, row1, interior, src_start, bpp);
+        fill_linear_translation_row_scalar(row0, row1, tail, src_width, bpp, tx + end as f32, wy);
+        return backend;
     }
     #[cfg(any(
         all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")),
         all(feature = "neon", target_arch = "aarch64")
     ))]
-    if let Some((start, end)) = half_pixel_interior_span(tx, dst.len(), src_width) {
+    if bpp == 1
+        && let Some((start, end)) = half_pixel_interior_span(tx, dst.len(), src_width)
+    {
         let base_x = tx.floor() as i32;
         let wx = tx - tx.floor();
         fill_linear_translation_luma_row_scalar(row0, row1, &mut dst[..start], src_width, tx, wy);
@@ -314,8 +304,24 @@ pub(crate) fn fill_linear_translation_luma_row(
         );
         return linear_vector_backend(vector_written);
     }
-    fill_linear_translation_luma_row_scalar(row0, row1, dst, src_width, tx, wy);
+    fill_linear_translation_row_scalar(row0, row1, dst, src_width, bpp, tx, wy);
     CvBackendKind::ScalarSpecialized
+}
+
+fn fill_linear_translation_row_scalar(
+    row0: &[u8],
+    row1: &[u8],
+    dst: &mut [u8],
+    src_width: usize,
+    bpp: usize,
+    tx: f32,
+    wy: f32,
+) {
+    if bpp == 1 {
+        fill_linear_translation_luma_row_scalar(row0, row1, dst, src_width, tx, wy);
+    } else {
+        fill_linear_translation_packed_row_scalar(row0, row1, dst, src_width, bpp, tx, wy);
+    }
 }
 
 fn fill_linear_translation_luma_row_scalar(
@@ -347,12 +353,12 @@ fn half_pixel_interior_span(tx: f32, dst_width: usize, src_width: usize) -> Opti
         return None;
     }
     let base_x = tx.floor() as i64;
-    let start = 0i64.max(-base_x) as usize;
-    let end = (dst_width as i64).min(src_width as i64 - 1 - base_x) as usize;
-    (end > start).then_some((start, end))
+    let start = 0i64.max(-base_x);
+    let end = (dst_width as i64).min(src_width as i64 - 1 - base_x);
+    (end > start).then_some((start as usize, end as usize))
 }
 
-pub(crate) fn fill_linear_translation_packed_row(
+fn fill_linear_translation_packed_row_scalar(
     row0: &[u8],
     row1: &[u8],
     dst: &mut [u8],
@@ -361,39 +367,6 @@ pub(crate) fn fill_linear_translation_packed_row(
     tx: f32,
     wy: f32,
 ) {
-    if bpp == 3
-        && tx - tx.floor() == 0.5
-        && wy == 0.5
-        && let Some((start, end)) = half_pixel_interior_span(tx, dst.len() / bpp, src_width)
-    {
-        let base_x = tx.floor() as i32;
-        fill_linear_translation_packed_row(
-            row0,
-            row1,
-            &mut dst[..start * bpp],
-            src_width,
-            bpp,
-            tx,
-            wy,
-        );
-        fill_linear_half_packed3_row_scalar(
-            row0,
-            row1,
-            &mut dst[start * bpp..end * bpp],
-            start,
-            base_x,
-        );
-        fill_linear_translation_packed_row(
-            row0,
-            row1,
-            &mut dst[end * bpp..],
-            src_width,
-            bpp,
-            tx + end as f32,
-            wy,
-        );
-        return;
-    }
     for dx in 0..(dst.len() / bpp) {
         let x = dx as f32 + tx;
         let x0f = x.floor();
@@ -416,98 +389,77 @@ pub(crate) fn fill_linear_translation_packed_row(
     }
 }
 
-fn fill_linear_half_packed3_row_scalar(
+/// Writes `(a + b + c + d + 2) >> 2` for every byte of `dst`, where `a` and
+/// `c` are byte `src_start + j` of `row0` and `row1` and `b` and `d` the
+/// bytes one pixel (`bpp` bytes) to their right: the half-pixel bilinear
+/// sample, exact against the float formula. Returns the backend that ran.
+///
+/// The bytes are independent, so packed layouts need no channel split.
+fn fill_linear_half_row(
     row0: &[u8],
     row1: &[u8],
     dst: &mut [u8],
-    dst_start_x: usize,
-    base_x: i32,
-) -> usize {
-    let pixels = dst.len() / 3;
-    for x in 0..pixels {
-        let sx = (dst_start_x + x) as i32 + base_x;
-        debug_assert!(sx >= 0);
-        let src_start = sx as usize * 3;
-        let dst_start = x * 3;
-        for channel in 0..3 {
-            let sum = u16::from(row0[src_start + channel])
-                + u16::from(row0[src_start + 3 + channel])
-                + u16::from(row1[src_start + channel])
-                + u16::from(row1[src_start + 3 + channel]);
-            dst[dst_start + channel] = ((sum + 2) >> 2) as u8;
+    src_start: usize,
+    bpp: usize,
+) -> CvBackendKind {
+    struct Job<'a> {
+        row0: &'a [u8],
+        row1: &'a [u8],
+        bpp: usize,
+        dst: &'a mut [u8],
+    }
+    impl U8Kernel for Job<'_> {
+        type Output = ();
+        #[inline(always)]
+        fn run<V: U8x>(self) {
+            let Self {
+                row0,
+                row1,
+                bpp,
+                dst,
+            } = self;
+            let full = dst.len() / V::LANES * V::LANES;
+            let (blocks, tail) = dst.split_at_mut(full);
+            for (index, block) in blocks.chunks_exact_mut(V::LANES).enumerate() {
+                average4::<V>(row0, row1, bpp, index * V::LANES, block);
+            }
+            for (index, value) in tail.chunks_exact_mut(1).enumerate() {
+                average4::<Lane1>(row0, row1, bpp, full + index, value);
+            }
         }
     }
-    pixels
+    let len = dst.len();
+    // `row0` and `row1` start at the first byte read; the pixel to the right
+    // follows `bpp` bytes later.
+    let row0 = &row0[src_start..src_start + len + bpp];
+    let row1 = &row1[src_start..src_start + len + bpp];
+    let (_, backend) = eidos_frame::vector::dispatch(Job {
+        row0,
+        row1,
+        bpp,
+        dst,
+    });
+    backend
 }
 
-pub(crate) fn fill_linear_translation_packed4_row(
-    row0: &[u8],
-    row1: &[u8],
-    dst: &mut [u8],
-    src_width: usize,
-    tx: f32,
-    wy: f32,
-) -> CvBackendKind {
-    #[cfg(any(
-        all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")),
-        all(feature = "neon", target_arch = "aarch64")
-    ))]
-    #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
-    if tx - tx.floor() == 0.5
-        && wy == 0.5
-        && let Some((start, end)) = half_pixel_interior_span(tx, dst.len() / 4, src_width)
-    {
-        let base_x = tx.floor() as i32;
-        fill_linear_translation_packed_row(row0, row1, &mut dst[..start * 4], src_width, 4, tx, wy);
-        let vector_written = x86::fill_linear_half_packed4_row(
-            row0,
-            row1,
-            &mut dst[start * 4..end * 4],
-            start,
-            base_x,
-        );
-        let tail_start = start + vector_written;
-        fill_linear_translation_packed_row(
-            row0,
-            row1,
-            &mut dst[tail_start * 4..],
-            src_width,
-            4,
-            tx + tail_start as f32,
-            wy,
-        );
-        return linear_vector_backend(vector_written);
-    }
-    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
-    if tx - tx.floor() == 0.5
-        && wy == 0.5
-        && let Some((start, end)) = half_pixel_interior_span(tx, dst.len() / 4, src_width)
-    {
-        let base_x = tx.floor() as i32;
-        fill_linear_translation_packed_row(row0, row1, &mut dst[..start * 4], src_width, 4, tx, wy);
-        let vector_written = neon::fill_linear_half_packed4_row(
-            row0,
-            row1,
-            &mut dst[start * 4..end * 4],
-            start,
-            base_x,
-        );
-        let tail_start = start + vector_written;
-        fill_linear_translation_packed_row(
-            row0,
-            row1,
-            &mut dst[tail_start * 4..],
-            src_width,
-            4,
-            tx + tail_start as f32,
-            wy,
-        );
-        return linear_vector_backend(vector_written);
-    }
-    fill_linear_translation_packed_row(row0, row1, dst, src_width, 4, tx, wy);
-    CvBackendKind::ScalarSpecialized
+/// One register of [`fill_linear_half_row`] starting at byte `at`.
+#[inline(always)]
+fn average4<V: U8x>(row0: &[u8], row1: &[u8], bpp: usize, at: usize, dst: &mut [u8]) {
+    let round = V::I16::splat(2);
+    let [a0, a1] = V::load(&row0[at..]).widen();
+    let [b0, b1] = V::load(&row0[at + bpp..]).widen();
+    let [c0, c1] = V::load(&row1[at..]).widen();
+    let [d0, d1] = V::load(&row1[at + bpp..]).widen();
+    let low = a0.wrapping_add(b0).wrapping_add(c0).wrapping_add(d0);
+    let high = a1.wrapping_add(b1).wrapping_add(c1).wrapping_add(d1);
+    V::narrow_sat([
+        low.wrapping_add(round).shr::<2>(),
+        high.wrapping_add(round).shr::<2>(),
+    ])
+    .store(dst);
 }
 
+/// The backend of the float luma kernels: vector when they wrote any pixel.
 #[inline]
 #[cfg(any(
     all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")),
@@ -527,15 +479,6 @@ fn linear_vector_backend(vector_written: usize) -> CvBackendKind {
     }
     #[allow(unreachable_code)]
     CvBackendKind::ScalarSpecialized
-}
-
-#[inline]
-fn axis_backend_from_u8(value: u8) -> CvBackendKind {
-    match value {
-        value if value == CvBackendKind::Neon as u8 => CvBackendKind::Neon,
-        value if value == CvBackendKind::X86Sse2 as u8 => CvBackendKind::X86Sse2,
-        _ => CvBackendKind::ScalarSpecialized,
-    }
 }
 
 pub(crate) fn copy_translated_clamp_row(
@@ -625,5 +568,45 @@ fn clamp_i32_to_index(value: i32, len: usize) -> usize {
         0
     } else {
         (value as usize).min(len - 1)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn row(len: usize, seed: usize) -> Vec<u8> {
+        (0..len)
+            .map(|index| match (index + seed) % 9 {
+                0 => 0,
+                1 => 255,
+                _ => (index * 37 + seed * 13) as u8,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn half_pixel_rows_match_the_float_formula_at_every_register_tail() {
+        for bpp in [1usize, 3, 4] {
+            for width in (1..=70).chain([95, 96, 97, 255, 256, 257]) {
+                let row0 = row(width * bpp, width);
+                let row1 = row(width * bpp, width + 5);
+                for tx in [-3.5f32, -0.5, 0.5, 1.5, 7.5] {
+                    let mut expected = vec![0u8; width * bpp];
+                    fill_linear_translation_row_scalar(
+                        &row0,
+                        &row1,
+                        &mut expected,
+                        width,
+                        bpp,
+                        tx,
+                        0.5,
+                    );
+                    let mut actual = vec![0u8; width * bpp];
+                    fill_linear_translation_row(&row0, &row1, &mut actual, width, bpp, tx, 0.5);
+                    assert_eq!(actual, expected, "bpp={bpp} width={width} tx={tx}");
+                }
+            }
+        }
     }
 }

@@ -541,7 +541,9 @@ fn geometry_support_reports_expected_backend_labels() {
         width: 32,
         height: 16,
     };
-    let expected_sse2 = expected_backend_with_specialized_fallback(eidos_core::X86Feature::Sse2);
+    // Half-pixel linear translations average on the vector layer in every
+    // layout.
+    let expected_half_pixel = expected_dispatch_backend();
     let cases = [
         (
             "warp_affine_identity_copy",
@@ -561,19 +563,29 @@ fn geometry_support_reports_expected_backend_labels() {
             FourCc::RGB3,
             "scalar-specialized",
         ),
-        ("warp_affine_linear", FourCc::R8, FourCc::R8, expected_sse2),
+        (
+            "warp_affine_linear",
+            FourCc::R8,
+            FourCc::R8,
+            expected_half_pixel,
+        ),
         (
             "warp_affine_linear",
             FourCc::RGB3,
             FourCc::RGB3,
-            "scalar-specialized",
+            expected_half_pixel,
         ),
-        ("remap_linear", FourCc::RGBA, FourCc::RGBA, expected_sse2),
+        (
+            "remap_linear",
+            FourCc::RGBA,
+            FourCc::RGBA,
+            expected_half_pixel,
+        ),
         (
             "remap_linear",
             FourCc::RGB3,
             FourCc::RGB3,
-            "scalar-specialized",
+            expected_half_pixel,
         ),
         ("remap", FourCc::R8, FourCc::R8, "scalar-specialized"),
     ];

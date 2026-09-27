@@ -70,9 +70,10 @@ fn filled_rect_reports_the_span_fill_backend() {
         draw_backend(FixtureFormat::Rgba, DrawConfig::default()),
         packed4_fill_backend()
     );
+    // Three-byte fills and blended spans this wide run on the vector layer.
     assert_eq!(
         draw_backend(FixtureFormat::Rgb3, DrawConfig::default()),
-        CvBackendKind::ScalarSpecialized
+        crate::pixels::dispatched_backend()
     );
     assert_eq!(
         draw_backend(FixtureFormat::R8, DrawConfig::default()),
@@ -86,7 +87,7 @@ fn filled_rect_reports_the_span_fill_backend() {
                 ..DrawConfig::default()
             }
         ),
-        CvBackendKind::ScalarSpecialized
+        crate::pixels::dispatched_backend()
     );
 }
 
@@ -156,7 +157,7 @@ fn overlays_report_the_operation_id_of_their_blend() {
 }
 
 #[test]
-fn heat_map_reports_scalar_colorization() {
+fn heat_map_reports_the_colorization_backend() {
     let mut dst = frame(FixtureFormat::Rgba);
     let heatmap = HeatMapFrame::try_from_frame(frame(FixtureFormat::R8)).expect("heat map");
     let mut drawer = HeatMapDrawer::new(HeatMapStyle::default(), DrawConfig::default())
@@ -169,6 +170,13 @@ fn heat_map_reports_scalar_colorization() {
         .expect("heat map");
     let metrics = drawer.metrics();
     assert_eq!(metrics.operation_id, CvOperationId::DrawHeatMap);
-    assert_eq!(metrics.selected_backend, CvBackendKind::ScalarSpecialized);
+    // The default style colorizes on the vector layer where channels split
+    // natively.
+    let expected = if eidos_frame::vector::fast_channel_split() {
+        crate::pixels::dispatched_backend()
+    } else {
+        CvBackendKind::ScalarSpecialized
+    };
+    assert_eq!(metrics.selected_backend, expected);
     assert_eq!(metrics.counters.output_pixels_written, 64 * 8);
 }
