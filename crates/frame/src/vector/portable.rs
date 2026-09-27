@@ -1,7 +1,7 @@
 //! `wide` lane type for the `simd` feature: portable SIMD that lowers to the
 //! target's baseline vector unit.
 
-use wide::{i16x8, i32x4, u8x16};
+use wide::{CmpEq, CmpGt, i16x8, i32x4, u8x16};
 
 use super::{I16x, I32x, U8x, sealed::Sealed};
 
@@ -16,16 +16,13 @@ impl U8x for WideU8 {
 
     #[inline(always)]
     fn widen(self) -> [WideI16; 2] {
-        let lanes = self.0.to_array();
-        let half = |offset: usize| {
-            WideI16(i16x8::new(std::array::from_fn(|index| {
-                i16::from(lanes[offset + index])
-            })))
-        };
-        [half(0), half(8)]
+        [
+            WideI16(i16x8::from_u8x16_low(self.0)),
+            WideI16(i16x8::from_u8x16_high(self.0)),
+        ]
     }
     #[inline(always)]
-    fn narrow_sat(parts: [WideI16; 2]) -> Self {
+    fn narrow_mask(parts: [WideI16; 2]) -> Self {
         let (low, high) = (parts[0].0.to_array(), parts[1].0.to_array());
         Self(u8x16::new(std::array::from_fn(|index| {
             let value = if index < 8 {
@@ -33,8 +30,18 @@ impl U8x for WideU8 {
             } else {
                 high[index - 8]
             };
-            value.clamp(0, 255) as u8
+            value as u8
         })))
+    }
+    #[inline(always)]
+    fn reverse(self) -> Self {
+        let mut lanes = self.0.to_array();
+        lanes.reverse();
+        Self(u8x16::new(lanes))
+    }
+    #[inline(always)]
+    fn narrow_sat(parts: [WideI16; 2]) -> Self {
+        Self(u8x16::narrow_i16x8(parts[0].0, parts[1].0))
     }
 
     #[inline(always)]
@@ -98,6 +105,34 @@ impl Sealed for WideI32 {}
 
 impl I16x for WideI16 {
     type I32 = WideI32;
+    #[inline(always)]
+    fn eq_mask(self, other: Self) -> Self {
+        Self(self.0.simd_eq(other.0))
+    }
+    #[inline(always)]
+    fn gt_mask(self, other: Self) -> Self {
+        Self(self.0.simd_gt(other.0))
+    }
+    #[inline(always)]
+    fn and(self, other: Self) -> Self {
+        Self(self.0 & other.0)
+    }
+    #[inline(always)]
+    fn or(self, other: Self) -> Self {
+        Self(self.0 | other.0)
+    }
+    #[inline(always)]
+    fn xor(self, other: Self) -> Self {
+        Self(self.0 ^ other.0)
+    }
+    #[inline(always)]
+    fn select(mask: Self, if_set: Self, if_clear: Self) -> Self {
+        Self(mask.0.blend(if_set.0, if_clear.0))
+    }
+    #[inline(always)]
+    fn all_ones() -> Self {
+        Self(i16x8::splat(-1))
+    }
 
     #[inline(always)]
     fn splat(value: i16) -> Self {
@@ -156,6 +191,34 @@ impl I16x for WideI16 {
 }
 
 impl I32x for WideI32 {
+    #[inline(always)]
+    fn eq_mask(self, other: Self) -> Self {
+        Self(self.0.simd_eq(other.0))
+    }
+    #[inline(always)]
+    fn gt_mask(self, other: Self) -> Self {
+        Self(self.0.simd_gt(other.0))
+    }
+    #[inline(always)]
+    fn and(self, other: Self) -> Self {
+        Self(self.0 & other.0)
+    }
+    #[inline(always)]
+    fn or(self, other: Self) -> Self {
+        Self(self.0 | other.0)
+    }
+    #[inline(always)]
+    fn xor(self, other: Self) -> Self {
+        Self(self.0 ^ other.0)
+    }
+    #[inline(always)]
+    fn select(mask: Self, if_set: Self, if_clear: Self) -> Self {
+        Self(mask.0.blend(if_set.0, if_clear.0))
+    }
+    #[inline(always)]
+    fn all_ones() -> Self {
+        Self(i32x4::splat(-1))
+    }
     #[inline(always)]
     fn splat(value: i32) -> Self {
         Self(i32x4::splat(value))

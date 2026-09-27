@@ -126,8 +126,27 @@ macro_rules! impl_u8 {
             fn narrow_sat(parts: [Self::I16; 2]) -> Self {
                 impl_u8!(@narrow $kind, parts, $ty)
             }
+            #[inline(always)]
+            fn narrow_mask(parts: [Self::I16; 2]) -> Self {
+                // Mask lanes are 0 or -1; map -1 to 0xFF.
+                let [low, high] = parts;
+                Self::narrow_sat([
+                    <$i16 as I16x>::splat(0).wrapping_sub(low).wrapping_mul(<$i16 as I16x>::splat(255)),
+                    <$i16 as I16x>::splat(0).wrapping_sub(high).wrapping_mul(<$i16 as I16x>::splat(255)),
+                ])
+            }
+            #[inline(always)]
+            fn reverse(self) -> Self {
+                impl_u8!(@reverse $kind, self, $ty)
+            }
         }
     };
+    (@reverse one, $self:expr, $ty:ident) => { $self };
+    (@reverse array, $self:expr, $ty:ident) => {{
+        let mut lanes = $self.0;
+        lanes.reverse();
+        $ty(lanes)
+    }};
     (@load one, $ty:ident, $src:expr) => { $ty($src[0]) };
     (@load array, $ty:ident, $src:expr) => { $ty($src[..16].try_into().expect("16-byte chunk")) };
     (@store one, $self:expr, $dst:expr) => { $dst[0] = $self.0 };
@@ -190,6 +209,30 @@ macro_rules! impl_i16 {
                 lanewise!(map $kind $ty, self, |a: i16| a.wrapping_shl(N as u32))
             }
             #[inline(always)]
+            fn eq_mask(self, other: Self) -> Self {
+                lanewise!($kind $ty, self, other, |a, b| if a == b { -1 } else { 0 })
+            }
+            #[inline(always)]
+            fn gt_mask(self, other: Self) -> Self {
+                lanewise!($kind $ty, self, other, |a, b| if a > b { -1 } else { 0 })
+            }
+            #[inline(always)]
+            fn and(self, other: Self) -> Self {
+                lanewise!($kind $ty, self, other, |a, b| a & b)
+            }
+            #[inline(always)]
+            fn or(self, other: Self) -> Self {
+                lanewise!($kind $ty, self, other, |a, b| a | b)
+            }
+            #[inline(always)]
+            fn xor(self, other: Self) -> Self {
+                lanewise!($kind $ty, self, other, |a, b| a ^ b)
+            }
+            #[inline(always)]
+            fn all_ones() -> Self {
+                Self::splat(-1)
+            }
+            #[inline(always)]
             fn widen(self) -> [Self::I32; 2] {
                 impl_i16!(@widen $kind, self, $i32)
             }
@@ -248,6 +291,30 @@ macro_rules! impl_i32 {
             #[inline(always)]
             fn max(self, other: Self) -> Self {
                 lanewise!($kind $ty, self, other, i32::max)
+            }
+            #[inline(always)]
+            fn eq_mask(self, other: Self) -> Self {
+                lanewise!($kind $ty, self, other, |a, b| if a == b { -1 } else { 0 })
+            }
+            #[inline(always)]
+            fn gt_mask(self, other: Self) -> Self {
+                lanewise!($kind $ty, self, other, |a, b| if a > b { -1 } else { 0 })
+            }
+            #[inline(always)]
+            fn and(self, other: Self) -> Self {
+                lanewise!($kind $ty, self, other, |a, b| a & b)
+            }
+            #[inline(always)]
+            fn or(self, other: Self) -> Self {
+                lanewise!($kind $ty, self, other, |a, b| a | b)
+            }
+            #[inline(always)]
+            fn xor(self, other: Self) -> Self {
+                lanewise!($kind $ty, self, other, |a, b| a ^ b)
+            }
+            #[inline(always)]
+            fn all_ones() -> Self {
+                Self::splat(-1)
             }
             #[inline(always)]
             fn shr<const N: i32>(self) -> Self {

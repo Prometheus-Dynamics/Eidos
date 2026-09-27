@@ -305,3 +305,117 @@ fn every_backend_splits_and_merges_packed_channels() {
         assert_eq!(alpha_got, alpha_want, "backend {backend:?} alpha plane");
     }
 }
+
+#[derive(Clone, Copy)]
+struct MaskOp(usize);
+
+impl Map2 for MaskOp {
+    fn apply<V: U8x>(self, a: V, b: V) -> V {
+        let [a0, a1] = a.widen();
+        let [b0, b1] = b.widen();
+        match self.0 {
+            // 16-bit compare, narrowed to a byte mask.
+            0 => V::narrow_mask([a0.gt_mask(b0), a1.gt_mask(b1)]),
+            1 => V::narrow_mask([a0.eq_mask(b0), a1.eq_mask(b1)]),
+            // 16-bit select: max via compare.
+            2 => V::narrow_sat([
+                V::I16::select(a0.gt_mask(b0), a0, b0),
+                V::I16::select(a1.gt_mask(b1), a1, b1),
+            ]),
+            // 32-bit compare and select: the larger of a - 100 and b.
+            _ => {
+                let halves = [(a0, b0), (a1, b1)].map(|(x, y)| {
+                    let [x0, x1] = x.widen();
+                    let [y0, y1] = y.widen();
+                    let pick = |x: I32Of<V>, y: I32Of<V>| {
+                        let shifted = x.wrapping_sub(I32Of::<V>::splat(100));
+                        // The trailing and/or/xor are identities that exercise those ops.
+                        I32Of::<V>::select(shifted.gt_mask(y), shifted, y)
+                            .and(I32Of::<V>::all_ones())
+                            .or(I32Of::<V>::splat(0))
+                            .xor(I32Of::<V>::splat(0))
+                    };
+                    <V::I16 as I16x>::narrow_sat([pick(x0, y0), pick(x1, y1)])
+                });
+                V::narrow_sat(halves)
+            }
+        }
+    }
+}
+
+fn mask_reference(a: u8, b: u8) -> [u8; 4] {
+    let mask = |c: bool| if c { 0xFF } else { 0 };
+    [
+        mask(a > b),
+        mask(a == b),
+        a.max(b),
+        (i32::from(a) - 100).max(i32::from(b)).clamp(0, 255) as u8,
+    ]
+}
+
+struct MaskJob {
+    lhs: Vec<u8>,
+    rhs: Vec<u8>,
+}
+
+impl U8Kernel for MaskJob {
+    type Output = Vec<Vec<u8>>;
+    fn run<V: U8x>(self) -> Self::Output {
+        (0..4)
+            .map(|op| {
+                let mut dst = vec![0; self.lhs.len()];
+                map2_lanes::<V, MaskOp>(MaskOp(op), &self.lhs, &self.rhs, &mut dst);
+                dst
+            })
+            .collect()
+    }
+}
+
+#[test]
+fn every_backend_matches_the_scalar_reference_for_masks_and_select() {
+    for len in [0, 1, 17, 33, 65_536] {
+        let (lhs, rhs) = operands(len);
+        for (backend, results) in for_each_backend(|| MaskJob {
+            lhs: lhs.clone(),
+            rhs: rhs.clone(),
+        }) {
+            for (op, got) in results.iter().enumerate() {
+                let want: Vec<u8> = lhs
+                    .iter()
+                    .zip(&rhs)
+                    .map(|(&a, &b)| mask_reference(a, b)[op])
+                    .collect();
+                assert_eq!(got, &want, "backend {backend:?}, mask op {op}, len {len}");
+            }
+        }
+    }
+}
+
+struct ReverseJob(Vec<u8>);
+
+impl U8Kernel for ReverseJob {
+    type Output = (usize, Vec<u8>);
+    fn run<V: U8x>(self) -> Self::Output {
+        let mut out = self.0.clone();
+        for (src, dst) in self
+            .0
+            .chunks_exact(V::LANES)
+            .zip(out.chunks_exact_mut(V::LANES))
+        {
+            V::load(src).reverse().store(dst);
+        }
+        (V::LANES, out)
+    }
+}
+
+#[test]
+fn every_backend_reverses_lanes() {
+    let data: Vec<u8> = (0..96).map(|i| (i * 5 + 1) as u8).collect();
+    for (backend, (lanes, got)) in for_each_backend(|| ReverseJob(data.clone())) {
+        let want: Vec<u8> = data
+            .chunks_exact(lanes)
+            .flat_map(|chunk| chunk.iter().rev().copied())
+            .collect();
+        assert_eq!(got, want, "backend {backend:?}");
+    }
+}

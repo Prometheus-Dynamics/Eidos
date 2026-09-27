@@ -81,6 +81,24 @@ impl U8x for Sse2U8 {
     fn narrow_sat(parts: [Sse2I16; 2]) -> Self {
         Self(unsafe { _mm_packus_epi16(parts[0].0, parts[1].0) })
     }
+    #[inline(always)]
+    fn narrow_mask(parts: [Sse2I16; 2]) -> Self {
+        Self(unsafe { _mm_packs_epi16(parts[0].0, parts[1].0) })
+    }
+    /// SSE2 has no byte shuffle: reverse the 32-bit words, then the 16-bit
+    /// halves inside each word, then the bytes inside each half.
+    #[inline(always)]
+    fn reverse(self) -> Self {
+        unsafe {
+            let words = _mm_shuffle_epi32::<0b00_01_10_11>(self.0);
+            let halves =
+                _mm_shufflehi_epi16::<0b10_11_00_01>(_mm_shufflelo_epi16::<0b10_11_00_01>(words));
+            Self(_mm_or_si128(
+                _mm_slli_epi16::<8>(halves),
+                _mm_srli_epi16::<8>(halves),
+            ))
+        }
+    }
 
     #[inline(always)]
     fn load(src: &[u8]) -> Self {
@@ -167,6 +185,24 @@ impl U8x for Avx2U8 {
     #[inline(always)]
     fn narrow_sat(parts: [Avx2I16; 2]) -> Self {
         Self(unsafe { _mm256_packus_epi16(parts[0].0, parts[1].0) })
+    }
+    #[inline(always)]
+    fn narrow_mask(parts: [Avx2I16; 2]) -> Self {
+        Self(unsafe { _mm256_packs_epi16(parts[0].0, parts[1].0) })
+    }
+    /// Reverse the bytes inside each 128-bit half, then swap the halves.
+    #[inline(always)]
+    fn reverse(self) -> Self {
+        unsafe {
+            let within = _mm256_shuffle_epi8(
+                self.0,
+                _mm256_setr_epi8(
+                    15, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0, 15, 14, 13, 12, 11, 10,
+                    9, 8, 7, 6, 5, 4, 3, 2, 1, 0,
+                ),
+            );
+            Self(_mm256_permute4x64_epi64::<0b01_00_11_10>(within))
+        }
     }
     #[inline(always)]
     fn load3(src: &[u8]) -> [Self; 3] {
@@ -281,6 +317,39 @@ impl Sealed for Avx2I32 {}
 // `Sse2U8` / `Avx2U8`, which exist only inside the matching `run_*` entry.
 impl I16x for Sse2I16 {
     type I32 = Sse2I32;
+    #[inline(always)]
+    fn eq_mask(self, other: Self) -> Self {
+        Self(unsafe { _mm_cmpeq_epi16(self.0, other.0) })
+    }
+    #[inline(always)]
+    fn gt_mask(self, other: Self) -> Self {
+        Self(unsafe { _mm_cmpgt_epi16(self.0, other.0) })
+    }
+    #[inline(always)]
+    fn and(self, other: Self) -> Self {
+        Self(unsafe { _mm_and_si128(self.0, other.0) })
+    }
+    #[inline(always)]
+    fn or(self, other: Self) -> Self {
+        Self(unsafe { _mm_or_si128(self.0, other.0) })
+    }
+    #[inline(always)]
+    fn xor(self, other: Self) -> Self {
+        Self(unsafe { _mm_xor_si128(self.0, other.0) })
+    }
+    #[inline(always)]
+    fn select(mask: Self, if_set: Self, if_clear: Self) -> Self {
+        Self(unsafe {
+            _mm_or_si128(
+                _mm_and_si128(mask.0, if_set.0),
+                _mm_andnot_si128(mask.0, if_clear.0),
+            )
+        })
+    }
+    #[inline(always)]
+    fn all_ones() -> Self {
+        Self(unsafe { _mm_set1_epi16(-1) })
+    }
 
     #[inline(always)]
     fn splat(value: i16) -> Self {
@@ -331,6 +400,39 @@ impl I16x for Sse2I16 {
 }
 
 impl I32x for Sse2I32 {
+    #[inline(always)]
+    fn eq_mask(self, other: Self) -> Self {
+        Self(unsafe { _mm_cmpeq_epi32(self.0, other.0) })
+    }
+    #[inline(always)]
+    fn gt_mask(self, other: Self) -> Self {
+        Self(unsafe { _mm_cmpgt_epi32(self.0, other.0) })
+    }
+    #[inline(always)]
+    fn and(self, other: Self) -> Self {
+        Self(unsafe { _mm_and_si128(self.0, other.0) })
+    }
+    #[inline(always)]
+    fn or(self, other: Self) -> Self {
+        Self(unsafe { _mm_or_si128(self.0, other.0) })
+    }
+    #[inline(always)]
+    fn xor(self, other: Self) -> Self {
+        Self(unsafe { _mm_xor_si128(self.0, other.0) })
+    }
+    #[inline(always)]
+    fn select(mask: Self, if_set: Self, if_clear: Self) -> Self {
+        Self(unsafe {
+            _mm_or_si128(
+                _mm_and_si128(mask.0, if_set.0),
+                _mm_andnot_si128(mask.0, if_clear.0),
+            )
+        })
+    }
+    #[inline(always)]
+    fn all_ones() -> Self {
+        Self(unsafe { _mm_set1_epi32(-1) })
+    }
     #[inline(always)]
     fn splat(value: i32) -> Self {
         Self(unsafe { _mm_set1_epi32(value) })
@@ -388,6 +490,39 @@ impl I32x for Sse2I32 {
 
 impl I16x for Avx2I16 {
     type I32 = Avx2I32;
+    #[inline(always)]
+    fn eq_mask(self, other: Self) -> Self {
+        Self(unsafe { _mm256_cmpeq_epi16(self.0, other.0) })
+    }
+    #[inline(always)]
+    fn gt_mask(self, other: Self) -> Self {
+        Self(unsafe { _mm256_cmpgt_epi16(self.0, other.0) })
+    }
+    #[inline(always)]
+    fn and(self, other: Self) -> Self {
+        Self(unsafe { _mm256_and_si256(self.0, other.0) })
+    }
+    #[inline(always)]
+    fn or(self, other: Self) -> Self {
+        Self(unsafe { _mm256_or_si256(self.0, other.0) })
+    }
+    #[inline(always)]
+    fn xor(self, other: Self) -> Self {
+        Self(unsafe { _mm256_xor_si256(self.0, other.0) })
+    }
+    #[inline(always)]
+    fn select(mask: Self, if_set: Self, if_clear: Self) -> Self {
+        Self(unsafe {
+            _mm256_or_si256(
+                _mm256_and_si256(mask.0, if_set.0),
+                _mm256_andnot_si256(mask.0, if_clear.0),
+            )
+        })
+    }
+    #[inline(always)]
+    fn all_ones() -> Self {
+        Self(unsafe { _mm256_set1_epi16(-1) })
+    }
 
     #[inline(always)]
     fn splat(value: i16) -> Self {
@@ -438,6 +573,39 @@ impl I16x for Avx2I16 {
 }
 
 impl I32x for Avx2I32 {
+    #[inline(always)]
+    fn eq_mask(self, other: Self) -> Self {
+        Self(unsafe { _mm256_cmpeq_epi32(self.0, other.0) })
+    }
+    #[inline(always)]
+    fn gt_mask(self, other: Self) -> Self {
+        Self(unsafe { _mm256_cmpgt_epi32(self.0, other.0) })
+    }
+    #[inline(always)]
+    fn and(self, other: Self) -> Self {
+        Self(unsafe { _mm256_and_si256(self.0, other.0) })
+    }
+    #[inline(always)]
+    fn or(self, other: Self) -> Self {
+        Self(unsafe { _mm256_or_si256(self.0, other.0) })
+    }
+    #[inline(always)]
+    fn xor(self, other: Self) -> Self {
+        Self(unsafe { _mm256_xor_si256(self.0, other.0) })
+    }
+    #[inline(always)]
+    fn select(mask: Self, if_set: Self, if_clear: Self) -> Self {
+        Self(unsafe {
+            _mm256_or_si256(
+                _mm256_and_si256(mask.0, if_set.0),
+                _mm256_andnot_si256(mask.0, if_clear.0),
+            )
+        })
+    }
+    #[inline(always)]
+    fn all_ones() -> Self {
+        Self(unsafe { _mm256_set1_epi32(-1) })
+    }
     #[inline(always)]
     fn splat(value: i32) -> Self {
         Self(unsafe { _mm256_set1_epi32(value) })

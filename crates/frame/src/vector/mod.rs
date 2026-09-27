@@ -55,6 +55,11 @@ pub trait U8x: Copy + sealed::Sealed {
     fn widen(self) -> [Self::I16; 2];
     /// Packs two 16-bit registers back, clamping each lane to `0..=255`.
     fn narrow_sat(parts: [Self::I16; 2]) -> Self;
+    /// Packs two 16-bit masks (lanes `0` or `-1`) into a byte mask
+    /// (`0x00` or `0xFF`), with the same lane order as [`U8x::narrow_sat`].
+    fn narrow_mask(parts: [Self::I16; 2]) -> Self;
+    /// Reverses the lane order: lane `i` moves to lane `LANES - 1 - i`.
+    fn reverse(self) -> Self;
 
     /// Splits `3 * LANES` packed bytes into three channel registers.
     fn load3(src: &[u8]) -> [Self; 3] {
@@ -152,6 +157,19 @@ pub trait I16x: Copy + sealed::Sealed {
     fn shr<const N: i32>(self) -> Self;
     /// Left shift by `N` (`0..=15`), discarding high bits.
     fn shl<const N: i32>(self) -> Self;
+    /// All-ones lanes where `self == other`, zero elsewhere.
+    fn eq_mask(self, other: Self) -> Self;
+    /// All-ones lanes where `self > other` (signed), zero elsewhere.
+    fn gt_mask(self, other: Self) -> Self;
+    fn and(self, other: Self) -> Self;
+    fn or(self, other: Self) -> Self;
+    fn xor(self, other: Self) -> Self;
+    /// Takes lanes of `if_set` where `mask` is all-ones, else of `if_clear`.
+    fn select(mask: Self, if_set: Self, if_clear: Self) -> Self {
+        mask.and(if_set)
+            .or(mask.xor(Self::all_ones()).and(if_clear))
+    }
+    fn all_ones() -> Self;
     /// Sign-extends into two 32-bit registers; [`I16x::narrow_sat`] inverts it.
     fn widen(self) -> [Self::I32; 2];
     /// Packs two 32-bit registers back, clamping to the `i16` range.
@@ -168,6 +186,19 @@ pub trait I32x: Copy + sealed::Sealed {
     fn wrapping_mul(self, other: Self) -> Self;
     fn min(self, other: Self) -> Self;
     fn max(self, other: Self) -> Self;
+    /// All-ones lanes where `self == other`, zero elsewhere.
+    fn eq_mask(self, other: Self) -> Self;
+    /// All-ones lanes where `self > other` (signed), zero elsewhere.
+    fn gt_mask(self, other: Self) -> Self;
+    fn and(self, other: Self) -> Self;
+    fn or(self, other: Self) -> Self;
+    fn xor(self, other: Self) -> Self;
+    /// Takes lanes of `if_set` where `mask` is all-ones, else of `if_clear`.
+    fn select(mask: Self, if_set: Self, if_clear: Self) -> Self {
+        mask.and(if_set)
+            .or(mask.xor(Self::all_ones()).and(if_clear))
+    }
+    fn all_ones() -> Self;
     /// Arithmetic right shift by `N` (`1..=31`).
     fn shr<const N: i32>(self) -> Self;
     /// Left shift by `N` (`0..=31`), discarding high bits.

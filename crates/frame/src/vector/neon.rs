@@ -36,6 +36,17 @@ impl U8x for NeonU8 {
         Self(unsafe { vqmovun_high_s16(vqmovun_s16(parts[0].0), parts[1].0) })
     }
     #[inline(always)]
+    fn narrow_mask(parts: [NeonI16; 2]) -> Self {
+        Self(unsafe { vreinterpretq_u8_s8(vqmovn_high_s16(vqmovn_s16(parts[0].0), parts[1].0)) })
+    }
+    #[inline(always)]
+    fn reverse(self) -> Self {
+        unsafe {
+            let halves = vrev64q_u8(self.0);
+            Self(vextq_u8::<8>(halves, halves))
+        }
+    }
+    #[inline(always)]
     fn load3(src: &[u8]) -> [Self; 3] {
         assert!(src.len() >= 48);
         let planes = unsafe { vld3q_u8(src.as_ptr()) };
@@ -148,6 +159,34 @@ impl Sealed for NeonI32 {}
 // SAFETY (all methods below): NEON is part of the aarch64 baseline.
 impl I16x for NeonI16 {
     type I32 = NeonI32;
+    #[inline(always)]
+    fn eq_mask(self, other: Self) -> Self {
+        Self(unsafe { vreinterpretq_s16_u16(vceqq_s16(self.0, other.0)) })
+    }
+    #[inline(always)]
+    fn gt_mask(self, other: Self) -> Self {
+        Self(unsafe { vreinterpretq_s16_u16(vcgtq_s16(self.0, other.0)) })
+    }
+    #[inline(always)]
+    fn and(self, other: Self) -> Self {
+        Self(unsafe { vandq_s16(self.0, other.0) })
+    }
+    #[inline(always)]
+    fn or(self, other: Self) -> Self {
+        Self(unsafe { vorrq_s16(self.0, other.0) })
+    }
+    #[inline(always)]
+    fn xor(self, other: Self) -> Self {
+        Self(unsafe { veorq_s16(self.0, other.0) })
+    }
+    #[inline(always)]
+    fn select(mask: Self, if_set: Self, if_clear: Self) -> Self {
+        Self(unsafe { vbslq_s16(vreinterpretq_u16_s16(mask.0), if_set.0, if_clear.0) })
+    }
+    #[inline(always)]
+    fn all_ones() -> Self {
+        Self(unsafe { vdupq_n_s16(-1) })
+    }
 
     #[inline(always)]
     fn splat(value: i16) -> Self {
@@ -197,6 +236,34 @@ impl I16x for NeonI16 {
 }
 
 impl I32x for NeonI32 {
+    #[inline(always)]
+    fn eq_mask(self, other: Self) -> Self {
+        Self(unsafe { vreinterpretq_s32_u32(vceqq_s32(self.0, other.0)) })
+    }
+    #[inline(always)]
+    fn gt_mask(self, other: Self) -> Self {
+        Self(unsafe { vreinterpretq_s32_u32(vcgtq_s32(self.0, other.0)) })
+    }
+    #[inline(always)]
+    fn and(self, other: Self) -> Self {
+        Self(unsafe { vandq_s32(self.0, other.0) })
+    }
+    #[inline(always)]
+    fn or(self, other: Self) -> Self {
+        Self(unsafe { vorrq_s32(self.0, other.0) })
+    }
+    #[inline(always)]
+    fn xor(self, other: Self) -> Self {
+        Self(unsafe { veorq_s32(self.0, other.0) })
+    }
+    #[inline(always)]
+    fn select(mask: Self, if_set: Self, if_clear: Self) -> Self {
+        Self(unsafe { vbslq_s32(vreinterpretq_u32_s32(mask.0), if_set.0, if_clear.0) })
+    }
+    #[inline(always)]
+    fn all_ones() -> Self {
+        Self(unsafe { vdupq_n_s32(-1) })
+    }
     #[inline(always)]
     fn splat(value: i32) -> Self {
         Self(unsafe { vdupq_n_s32(value) })
