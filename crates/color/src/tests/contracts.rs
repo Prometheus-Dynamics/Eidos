@@ -123,7 +123,10 @@ fn expected_ycbcr_backend(four_channel_pair: bool) -> CvBackendKind {
         }
     }
     #[cfg(all(feature = "neon", target_arch = "aarch64"))]
-    return CvBackendKind::Neon;
+    {
+        let _ = four_channel_pair;
+        return CvBackendKind::Neon;
+    }
     #[allow(unreachable_code)]
     {
         let _ = four_channel_pair;
