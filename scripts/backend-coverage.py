@@ -130,7 +130,9 @@ def build_ledger(
 def write_ledger(ledger: list[dict[str, str]], path: pathlib.Path) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("w", newline="") as handle:
-        writer = csv.DictWriter(handle, fieldnames=(*CELL_FIELDS, "axis", "status", "reason"))
+        writer = csv.DictWriter(
+            handle, fieldnames=(*CELL_FIELDS, "axis", "status", "reason"), lineterminator="\n"
+        )
         writer.writeheader()
         writer.writerows(ledger)
 
