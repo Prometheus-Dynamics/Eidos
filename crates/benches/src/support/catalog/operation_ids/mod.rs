@@ -107,8 +107,9 @@ pub(crate) fn sampling_operation_id(operation: &str) -> CvOperationId {
 pub(crate) fn draw_operation_id(operation: &str) -> CvOperationId {
     match operation {
         "draw_primitives" => CvOperationId::DrawPrimitives,
-        "overlay_mask" | "overlay_mask_source_over" => CvOperationId::DrawMaskOverlaySourceOver,
-        "overlay_mask_replace" => CvOperationId::DrawMaskOverlayReplace,
+        "overlay_mask_source_over" => CvOperationId::DrawMaskOverlaySourceOver,
+        // The `overlay_mask` runner uses the default Replace blend.
+        "overlay_mask" | "overlay_mask_replace" => CvOperationId::DrawMaskOverlayReplace,
         "overlay_mask_additive" => CvOperationId::DrawMaskOverlayAdditive,
         "draw_contours" => CvOperationId::DrawContours,
         "draw_detections" => CvOperationId::DrawDetections,

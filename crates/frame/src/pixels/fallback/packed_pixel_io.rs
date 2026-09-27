@@ -52,27 +52,49 @@ pub fn write_rgb8(pixel: &mut [u8], channels: PackedChannels, rgb: Rgb8) {
 }
 
 pub fn fill_rgba8_row(channels: PackedChannels, width: usize, row: &mut [u8], color: Rgba8) {
+    fill_rgba8_row_with_backend(channels, width, row, color);
+}
+
+/// [`fill_rgba8_row`], returning the backend that filled the row: the vector
+/// backend when its kernel covered any pixel, otherwise `ScalarSpecialized`.
+pub fn fill_rgba8_row_with_backend(
+    channels: PackedChannels,
+    width: usize,
+    row: &mut [u8],
+    color: Rgba8,
+) -> eidos_core::CvBackendKind {
     let bpp = channels.bytes_per_pixel();
     let len = width.min(row.len() / bpp);
     if len == 0 {
-        return;
+        return eidos_core::CvBackendKind::ScalarSpecialized;
     }
     if matches!(channels, PackedChannels::Rgba | PackedChannels::Bgra) {
         let pattern = packed_rgba_pattern(channels, color);
-        fill_packed4_pattern_row(len, row, pattern);
-        return;
+        return fill_packed4_pattern_row_with_backend(len, row, pattern);
     }
     let mut pixel = [0u8; 4];
     write_rgba8(&mut pixel[..bpp], channels, color);
     for chunk in row.chunks_exact_mut(bpp).take(len) {
         chunk.copy_from_slice(&pixel[..bpp]);
     }
+    eidos_core::CvBackendKind::ScalarSpecialized
 }
 
 pub fn fill_packed4_pattern_row(width: usize, row: &mut [u8], pattern: [u8; 4]) {
+    fill_packed4_pattern_row_with_backend(width, row, pattern);
+}
+
+/// [`fill_packed4_pattern_row`], returning the backend that filled the row:
+/// the vector backend when its kernel covered any pixel, otherwise
+/// `ScalarSpecialized` (the vector kernels skip rows shorter than one vector).
+pub fn fill_packed4_pattern_row_with_backend(
+    width: usize,
+    row: &mut [u8],
+    pattern: [u8; 4],
+) -> eidos_core::CvBackendKind {
     let len = width.min(row.len() / 4);
     if len == 0 {
-        return;
+        return eidos_core::CvBackendKind::ScalarSpecialized;
     }
     #[cfg(all(feature = "neon", target_arch = "aarch64"))]
     let mut x = neon::fill_packed4_row(len, row, pattern);
@@ -83,11 +105,29 @@ pub fn fill_packed4_pattern_row(width: usize, row: &mut [u8], pattern: [u8; 4]) 
         all(feature = "neon", target_arch = "aarch64")
     )))]
     let mut x = 0usize;
+    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    let backend = if x > 0 {
+        eidos_core::CvBackendKind::Neon
+    } else {
+        eidos_core::CvBackendKind::ScalarSpecialized
+    };
+    #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
+    let backend = if x > 0 {
+        eidos_core::CvBackendKind::X86Sse2
+    } else {
+        eidos_core::CvBackendKind::ScalarSpecialized
+    };
+    #[cfg(not(any(
+        all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")),
+        all(feature = "neon", target_arch = "aarch64")
+    )))]
+    let backend = eidos_core::CvBackendKind::ScalarSpecialized;
     while x < len {
         let start = x * 4;
         row[start..start + 4].copy_from_slice(&pattern);
         x += 1;
     }
+    backend
 }
 
 pub fn fill_u8_row(width: usize, row: &mut [u8], value: u8) {

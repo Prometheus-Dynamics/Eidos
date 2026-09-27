@@ -439,49 +439,57 @@ pub struct PreparedFrameOverlayArgs<'a> {
     pub window: PreparedOverlayWindow,
 }
 
-#[derive(Default)]
 pub struct PrimitiveDrawer {
     pub(crate) config: DrawConfig,
+    pub(crate) metrics: eidos_core::CvMetricsState,
 }
 
 pub struct MaskOverlay {
     pub(crate) color: Rgba8,
     pub(crate) config: DrawConfig,
+    pub(crate) metrics: eidos_core::CvMetricsState,
 }
 
 pub struct ContourDrawer {
     pub(crate) color: Rgba8,
     pub(crate) config: DrawConfig,
+    pub(crate) metrics: eidos_core::CvMetricsState,
 }
 
 pub struct DetectionDrawer {
     pub(crate) color: Rgba8,
     pub(crate) config: DrawConfig,
+    pub(crate) metrics: eidos_core::CvMetricsState,
 }
 
 pub struct ComponentLabelDrawer {
     pub(crate) style: ComponentLabelStyle,
     pub(crate) config: DrawConfig,
+    pub(crate) metrics: eidos_core::CvMetricsState,
 }
 
 pub struct PoseAxesDrawer {
     pub(crate) style: PoseAxesStyle,
     pub(crate) config: DrawConfig,
+    pub(crate) metrics: eidos_core::CvMetricsState,
 }
 
 pub struct FlowVectorDrawer {
     pub(crate) style: FlowVectorStyle,
     pub(crate) config: DrawConfig,
+    pub(crate) metrics: eidos_core::CvMetricsState,
 }
 
 pub struct HeatMapDrawer {
     pub(crate) style: HeatMapStyle,
     pub(crate) config: DrawConfig,
+    pub(crate) metrics: eidos_core::CvMetricsState,
 }
 
 pub struct LabelMapDrawer {
     pub(crate) style: LabelMapStyle,
     pub(crate) config: DrawConfig,
+    pub(crate) metrics: eidos_core::CvMetricsState,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -591,4 +599,5 @@ impl Default for LabelMapStyle {
 
 pub struct FrameOverlay {
     pub(crate) config: DrawConfig,
+    pub(crate) metrics: eidos_core::CvMetricsState,
 }

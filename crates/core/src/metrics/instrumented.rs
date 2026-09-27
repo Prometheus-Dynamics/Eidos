@@ -7,6 +7,10 @@
 /// the inherent `supported_paths()` constructor-time accessor. Without it,
 /// the type must already define `Self::supported_paths()`.
 ///
+/// Pass `per_instance` in place of an operation id for a type whose id is
+/// chosen per instance (for example by blend mode) and stored in its
+/// `metrics` state at construction.
+///
 /// ```ignore
 /// eidos_core::impl_cv_instrumented_op!(
 ///     SpeckleDenoise,
@@ -15,15 +19,7 @@
 /// ```
 #[macro_export]
 macro_rules! impl_cv_instrumented_op {
-    ($type:ty, $operation_id:expr, paths = $paths:expr $(,)?) => {
-        impl $type {
-            pub fn supported_paths() -> &'static [$crate::CvPathDeclaration] {
-                $paths
-            }
-        }
-        $crate::impl_cv_instrumented_op!($type, $operation_id);
-    };
-    ($type:ty, $operation_id:expr $(,)?) => {
+    (@impl $type:ty, |$state:ident| $operation_id:expr) => {
         impl $type {
             pub fn with_metrics_level(mut self, level: $crate::CvMetricsLevel) -> Self {
                 $crate::CvInstrumentedOp::set_metrics_level(&mut self, level);
@@ -38,6 +34,7 @@ macro_rules! impl_cv_instrumented_op {
 
         impl $crate::CvInstrumentedOp for $type {
             fn operation_id(&self) -> $crate::CvOperationId {
+                let $state = &self.metrics;
                 $operation_id
             }
 
@@ -69,5 +66,24 @@ macro_rules! impl_cv_instrumented_op {
                 self.metrics.reset();
             }
         }
+    };
+    ($type:ty, per_instance, paths = $paths:expr $(,)?) => {
+        impl $type {
+            pub fn supported_paths() -> &'static [$crate::CvPathDeclaration] {
+                $paths
+            }
+        }
+        $crate::impl_cv_instrumented_op!(@impl $type, |state| state.metrics().operation_id);
+    };
+    ($type:ty, $operation_id:expr, paths = $paths:expr $(,)?) => {
+        impl $type {
+            pub fn supported_paths() -> &'static [$crate::CvPathDeclaration] {
+                $paths
+            }
+        }
+        $crate::impl_cv_instrumented_op!($type, $operation_id);
+    };
+    ($type:ty, $operation_id:expr $(,)?) => {
+        $crate::impl_cv_instrumented_op!(@impl $type, |_state| $operation_id);
     };
 }

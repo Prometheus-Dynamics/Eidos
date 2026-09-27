@@ -1,3 +1,4 @@
+use crate::pixels::{DrawRows, DrawTarget, measure_draw};
 use crate::{
     ComponentLabelDrawArgs, ComponentLabelDrawer, ComponentLabelStyle, ContourDrawArgs,
     ContourDrawer, DetectionDrawArgs, DetectionDrawer, DrawConfig, DrawPrimitive, EidosResult,
@@ -12,112 +13,89 @@ use eidos_aruco::ArucoDetection2d;
 use eidos_calibration::{
     CameraCalibration, DevicePose, Point3, Rotation3, Translation3, project_camera_point,
 };
-use eidos_core::EidosError;
-use eidos_frame::{FrameFormatClass, validate_writable};
+use eidos_core::{
+    CvBackendKind, CvDimensions, CvMetricsState, CvOperationId, CvPathDeclaration, CvPathKind,
+    CvRun,
+};
 use eidos_mask::{Component, Components};
 use eidos_motion::{FlowVector, SparseFlowObservation, SparseFlowStatus};
 
 impl ContourDrawer {
     pub fn new(color: Rgba8, config: DrawConfig) -> Self {
-        Self { color, config }
+        Self {
+            color,
+            config,
+            metrics: CvMetricsState::new(CvOperationId::DrawContours),
+        }
     }
 
     pub fn apply(&mut self, args: ContourDrawArgs<'_>) -> EidosResult<()> {
-        let descriptor = args.frame.descriptor();
-        let width = descriptor.width as i32;
-        let height = descriptor.height as i32;
-        let fourcc = descriptor.fourcc;
-        let writable = validate_writable(args.frame)?;
-        match writable.format_class() {
-            FrameFormatClass::PackedColor(channels) => {
-                let mut rows = args.frame.visible_rows_mut(0)?;
-                for contour in &args.contours.items {
-                    for segment in contour.points.windows(2) {
-                        draw_line(
-                            &mut rows,
-                            channels,
-                            width,
-                            height,
-                            segment[0],
-                            segment[1],
-                            self.color,
-                            self.config,
-                        )?;
+        let (color, config) = (self.color, self.config);
+        measure_draw(&mut self.metrics, args.frame, |target| {
+            match target {
+                DrawTarget::Packed(rows, channels, width, height) => {
+                    for contour in &args.contours.items {
+                        for segment in contour.points.windows(2) {
+                            draw_line(
+                                rows, channels, width, height, segment[0], segment[1], color,
+                                config,
+                            )?;
+                        }
                     }
                 }
-                Ok(())
-            }
-            FrameFormatClass::Luma8 => {
-                let mut rows = args.frame.visible_rows_mut(0)?;
-                for contour in &args.contours.items {
-                    for segment in contour.points.windows(2) {
-                        draw_luma_line(
-                            &mut rows,
-                            width,
-                            height,
-                            segment[0],
-                            segment[1],
-                            self.color,
-                            self.config,
-                        )?;
+                DrawTarget::Luma(rows, width, height) => {
+                    for contour in &args.contours.items {
+                        for segment in contour.points.windows(2) {
+                            draw_luma_line(
+                                rows, width, height, segment[0], segment[1], color, config,
+                            )?;
+                        }
                     }
                 }
-                Ok(())
             }
-            _ => Err(EidosError::UnsupportedFormat { fourcc }),
-        }
+            Ok(())
+        })
     }
 }
 
 impl DetectionDrawer {
     pub fn new(color: Rgba8, config: DrawConfig) -> Self {
-        Self { color, config }
+        Self {
+            color,
+            config,
+            metrics: CvMetricsState::new(CvOperationId::DrawDetections),
+        }
     }
 
     pub fn apply(&mut self, args: DetectionDrawArgs<'_>) -> EidosResult<()> {
-        let descriptor = args.frame.descriptor();
-        let width = descriptor.width as i32;
-        let height = descriptor.height as i32;
-        let fourcc = descriptor.fourcc;
-        let writable = validate_writable(args.frame)?;
-        match writable.format_class() {
-            FrameFormatClass::PackedColor(channels) => {
-                let mut rows = args.frame.visible_rows_mut(0)?;
-                for detection in &args.detections.items {
-                    draw_detection_edges(
-                        &mut rows,
-                        channels,
-                        width,
-                        height,
-                        detection,
-                        self.color,
-                        self.config,
-                    )?;
+        let (color, config) = (self.color, self.config);
+        measure_draw(&mut self.metrics, args.frame, |target| {
+            match target {
+                DrawTarget::Packed(rows, channels, width, height) => {
+                    for detection in &args.detections.items {
+                        draw_detection_edges(
+                            rows, channels, width, height, detection, color, config,
+                        )?;
+                    }
                 }
-                Ok(())
-            }
-            FrameFormatClass::Luma8 => {
-                let mut rows = args.frame.visible_rows_mut(0)?;
-                for detection in &args.detections.items {
-                    draw_luma_detection_edges(
-                        &mut rows,
-                        width,
-                        height,
-                        detection,
-                        self.color,
-                        self.config,
-                    )?;
+                DrawTarget::Luma(rows, width, height) => {
+                    for detection in &args.detections.items {
+                        draw_luma_detection_edges(rows, width, height, detection, color, config)?;
+                    }
                 }
-                Ok(())
             }
-            _ => Err(EidosError::UnsupportedFormat { fourcc }),
-        }
+            Ok(())
+        })
     }
 }
 
 impl ComponentLabelDrawer {
     pub fn new(style: ComponentLabelStyle, config: DrawConfig) -> Self {
-        Self { style, config }
+        Self {
+            style,
+            config,
+            metrics: CvMetricsState::new(CvOperationId::DrawComponentLabels),
+        }
     }
 
     pub fn style(&self) -> ComponentLabelStyle {
@@ -152,68 +130,79 @@ impl ComponentLabelDrawer {
     }
 
     pub fn component_labels(&self, components: &Components) -> Vec<LabelText> {
-        let mut labels = Vec::with_capacity(components.items.len());
-        self.component_labels_into(components, &mut labels);
-        labels
+        component_labels(components, self.style)
     }
 
     pub fn component_labels_into(&self, components: &Components, labels: &mut Vec<LabelText>) {
-        labels.clear();
-        if labels.capacity() < components.items.len() {
-            labels.reserve(components.items.len());
-        }
-        labels.extend(
-            components
-                .items
-                .iter()
-                .map(|component| component_label(*component, self.style)),
-        );
+        component_labels_into(components, self.style, labels);
     }
 
     pub fn apply(&mut self, args: ComponentLabelDrawArgs<'_>) -> EidosResult<Vec<LabelText>> {
-        let descriptor = args.frame.descriptor();
-        let width = descriptor.width as i32;
-        let height = descriptor.height as i32;
-        let fourcc = descriptor.fourcc;
-        let writable = validate_writable(args.frame)?;
-        match writable.format_class() {
-            FrameFormatClass::PackedColor(channels) => {
-                let mut rows = args.frame.visible_rows_mut(0)?;
-                for component in &args.components.items {
-                    draw_rect(
-                        &mut rows,
-                        channels,
-                        width,
-                        height,
-                        component_rect(*component),
-                        self.style.bounds_color,
-                        false,
-                        self.config,
-                    )?;
+        let (style, config) = (self.style, self.config);
+        measure_draw(&mut self.metrics, args.frame, |target| {
+            match target {
+                DrawTarget::Packed(rows, channels, width, height) => {
+                    for component in &args.components.items {
+                        draw_rect(
+                            rows,
+                            channels,
+                            width,
+                            height,
+                            component_rect(*component),
+                            style.bounds_color,
+                            false,
+                            config,
+                        )?;
+                    }
+                }
+                DrawTarget::Luma(rows, width, height) => {
+                    for component in &args.components.items {
+                        draw_luma_rect_outline(
+                            rows,
+                            width,
+                            height,
+                            component_rect(*component),
+                            style.bounds_color,
+                            config,
+                        )?;
+                    }
                 }
             }
-            FrameFormatClass::Luma8 => {
-                let mut rows = args.frame.visible_rows_mut(0)?;
-                for component in &args.components.items {
-                    draw_luma_rect_outline(
-                        &mut rows,
-                        width,
-                        height,
-                        component_rect(*component),
-                        self.style.bounds_color,
-                        self.config,
-                    )?;
-                }
-            }
-            _ => return Err(EidosError::UnsupportedFormat { fourcc }),
-        }
-        Ok(self.component_labels(args.components))
+            Ok(component_labels(args.components, style))
+        })
     }
+}
+
+fn component_labels(components: &Components, style: ComponentLabelStyle) -> Vec<LabelText> {
+    let mut labels = Vec::with_capacity(components.items.len());
+    component_labels_into(components, style, &mut labels);
+    labels
+}
+
+fn component_labels_into(
+    components: &Components,
+    style: ComponentLabelStyle,
+    labels: &mut Vec<LabelText>,
+) {
+    labels.clear();
+    if labels.capacity() < components.items.len() {
+        labels.reserve(components.items.len());
+    }
+    labels.extend(
+        components
+            .items
+            .iter()
+            .map(|component| component_label(*component, style)),
+    );
 }
 
 impl PoseAxesDrawer {
     pub fn new(style: PoseAxesStyle, config: DrawConfig) -> Self {
-        Self { style, config }
+        Self {
+            style,
+            config,
+            metrics: CvMetricsState::new(CvOperationId::DrawPoseAxes),
+        }
     }
 
     pub fn style(&self) -> PoseAxesStyle {
@@ -240,49 +229,57 @@ impl PoseAxesDrawer {
     }
 
     pub fn apply(&mut self, args: PoseAxesDrawArgs<'_>) -> EidosResult<()> {
-        let Some((origin, axes)) = pose_axes_segments(args.pose, args.calibration, self.style)
-        else {
-            return Ok(());
+        let (style, config) = (self.style, self.config);
+        let Some((origin, axes)) = pose_axes_segments(args.pose, args.calibration, style) else {
+            // The origin does not project: the call writes nothing and, as
+            // before, does not validate the frame.
+            let descriptor = args.frame.descriptor();
+            return self.metrics.measure(
+                descriptor.fourcc,
+                descriptor.fourcc,
+                CvDimensions::from(&descriptor),
+                || {
+                    let run = CvRun::new(CvPathKind::Native, CvBackendKind::ScalarSpecialized);
+                    Ok(((), run))
+                },
+            );
         };
-        let descriptor = args.frame.descriptor();
-        let width = descriptor.width as i32;
-        let height = descriptor.height as i32;
-        let fourcc = descriptor.fourcc;
-        let writable = validate_writable(args.frame)?;
-        match writable.format_class() {
-            FrameFormatClass::PackedColor(channels) => {
-                let mut rows = args.frame.visible_rows_mut(0)?;
-                let mut target = RasterTarget {
-                    rows: &mut rows,
-                    channels,
-                    width,
-                    height,
-                    config: self.config,
-                };
-                for (end, color) in axes {
-                    if let Some(end) = end {
-                        draw_arrow(&mut target, origin, end, color, self.style.head_len)?;
+        measure_draw(&mut self.metrics, args.frame, |target| {
+            match target {
+                DrawTarget::Packed(rows, channels, width, height) => {
+                    let mut target = RasterTarget {
+                        rows,
+                        channels,
+                        width,
+                        height,
+                        config,
+                    };
+                    for (end, color) in axes {
+                        if let Some(end) = end {
+                            draw_arrow(&mut target, origin, end, color, style.head_len)?;
+                        }
                     }
                 }
-                Ok(())
-            }
-            FrameFormatClass::Luma8 => {
-                let mut rows = args.frame.visible_rows_mut(0)?;
-                for (end, color) in axes {
-                    if let Some(end) = end {
-                        draw_luma_line(&mut rows, width, height, origin, end, color, self.config)?;
+                DrawTarget::Luma(rows, width, height) => {
+                    for (end, color) in axes {
+                        if let Some(end) = end {
+                            draw_luma_line(rows, width, height, origin, end, color, config)?;
+                        }
                     }
                 }
-                Ok(())
             }
-            _ => Err(EidosError::UnsupportedFormat { fourcc }),
-        }
+            Ok(())
+        })
     }
 }
 
 impl FlowVectorDrawer {
     pub fn new(style: FlowVectorStyle, config: DrawConfig) -> Self {
-        Self { style, config }
+        Self {
+            style,
+            config,
+            metrics: CvMetricsState::new(CvOperationId::DrawFlowVectors),
+        }
     }
 
     pub fn style(&self) -> FlowVectorStyle {
@@ -315,50 +312,85 @@ impl FlowVectorDrawer {
     }
 
     pub fn apply(&mut self, args: FlowVectorDrawArgs<'_>) -> EidosResult<()> {
-        let descriptor = args.frame.descriptor();
-        let width = descriptor.width as i32;
-        let height = descriptor.height as i32;
-        let fourcc = descriptor.fourcc;
-        let writable = validate_writable(args.frame)?;
-        match writable.format_class() {
-            FrameFormatClass::PackedColor(channels) => {
-                let mut rows = args.frame.visible_rows_mut(0)?;
-                let mut target = RasterTarget {
-                    rows: &mut rows,
-                    channels,
-                    width,
-                    height,
-                    config: self.config,
-                };
-                for observation in args.observations {
-                    let Some((start, end, color, head_len)) =
-                        flow_observation_arrow(*observation, self.style)
-                    else {
-                        continue;
+        let (style, config) = (self.style, self.config);
+        measure_draw(&mut self.metrics, args.frame, |target| {
+            match target {
+                DrawTarget::Packed(rows, channels, width, height) => {
+                    let mut target = RasterTarget {
+                        rows,
+                        channels,
+                        width,
+                        height,
+                        config,
                     };
-                    draw_arrow(&mut target, start, end, color, head_len)?;
+                    for observation in args.observations {
+                        let Some((start, end, color, head_len)) =
+                            flow_observation_arrow(*observation, style)
+                        else {
+                            continue;
+                        };
+                        draw_arrow(&mut target, start, end, color, head_len)?;
+                    }
                 }
-                Ok(())
-            }
-            FrameFormatClass::Luma8 => {
-                let mut rows = args.frame.visible_rows_mut(0)?;
-                for observation in args.observations {
-                    let Some((start, end, color, _head_len)) =
-                        flow_observation_arrow(*observation, self.style)
-                    else {
-                        continue;
-                    };
-                    draw_luma_line(&mut rows, width, height, start, end, color, self.config)?;
+                DrawTarget::Luma(rows, width, height) => {
+                    for observation in args.observations {
+                        let Some((start, end, color, _head_len)) =
+                            flow_observation_arrow(*observation, style)
+                        else {
+                            continue;
+                        };
+                        draw_luma_line(rows, width, height, start, end, color, config)?;
+                    }
                 }
-                Ok(())
             }
-            _ => Err(EidosError::UnsupportedFormat { fourcc }),
-        }
+            Ok(())
+        })
     }
 }
 
+eidos_core::impl_cv_instrumented_op!(
+    ContourDrawer,
+    CvOperationId::DrawContours,
+    paths = &ADAPTER_PATHS[0]
+);
+eidos_core::impl_cv_instrumented_op!(
+    DetectionDrawer,
+    CvOperationId::DrawDetections,
+    paths = &ADAPTER_PATHS[1]
+);
+eidos_core::impl_cv_instrumented_op!(
+    ComponentLabelDrawer,
+    CvOperationId::DrawComponentLabels,
+    paths = &ADAPTER_PATHS[2]
+);
+eidos_core::impl_cv_instrumented_op!(
+    PoseAxesDrawer,
+    CvOperationId::DrawPoseAxes,
+    paths = &ADAPTER_PATHS[3]
+);
+eidos_core::impl_cv_instrumented_op!(
+    FlowVectorDrawer,
+    CvOperationId::DrawFlowVectors,
+    paths = &ADAPTER_PATHS[4]
+);
+
+/// One native path per drawable format for each adapter, in the order the
+/// adapters register above.
+const ADAPTER_PATHS: [[CvPathDeclaration; 8]; 5] = [
+    CvPathDeclaration::native_for(CvOperationId::DrawContours, crate::DRAW_FORMATS, 1, 1),
+    CvPathDeclaration::native_for(CvOperationId::DrawDetections, crate::DRAW_FORMATS, 1, 1),
+    CvPathDeclaration::native_for(
+        CvOperationId::DrawComponentLabels,
+        crate::DRAW_FORMATS,
+        1,
+        1,
+    ),
+    CvPathDeclaration::native_for(CvOperationId::DrawPoseAxes, crate::DRAW_FORMATS, 1, 1),
+    CvPathDeclaration::native_for(CvOperationId::DrawFlowVectors, crate::DRAW_FORMATS, 1, 1),
+];
+
 fn draw_detection_edges(
-    rows: &mut eidos_core::VisibleRowsMut<'_>,
+    rows: &mut DrawRows<'_>,
     channels: eidos_frame::PackedChannels,
     width: i32,
     height: i32,
@@ -383,7 +415,7 @@ fn draw_detection_edges(
 }
 
 fn draw_luma_detection_edges(
-    rows: &mut eidos_core::VisibleRowsMut<'_>,
+    rows: &mut DrawRows<'_>,
     width: i32,
     height: i32,
     detection: &ArucoDetection2d,
@@ -432,7 +464,7 @@ fn component_label(component: Component, style: ComponentLabelStyle) -> LabelTex
 }
 
 fn draw_luma_rect_outline(
-    rows: &mut eidos_core::VisibleRowsMut<'_>,
+    rows: &mut DrawRows<'_>,
     width: i32,
     height: i32,
     rect: RectI,

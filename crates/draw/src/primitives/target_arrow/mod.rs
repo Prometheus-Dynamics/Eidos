@@ -1,6 +1,6 @@
 pub(crate) use super::*;
 pub(crate) struct RasterTarget<'rows, 'frame> {
-    pub(crate) rows: &'rows mut VisibleRowsMut<'frame>,
+    pub(crate) rows: &'rows mut DrawRows<'frame>,
     pub(crate) channels: PackedChannels,
     pub(crate) width: i32,
     pub(crate) height: i32,

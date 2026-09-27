@@ -1,5 +1,5 @@
 pub(crate) use super::*;
-pub(crate) use crate::pixels::write_luma_pixel;
+pub(crate) use crate::pixels::{DrawRows, DrawTarget, measure_draw, write_luma_pixel};
 pub(crate) use crate::raster::{
     draw_circle, draw_ellipse, draw_line, draw_point, draw_polygon, draw_polyline, draw_rect,
 };
@@ -7,12 +7,21 @@ pub(crate) use crate::{
     DrawArgs, DrawConfig, DrawPrimitive, EidosResult, PointF, PointI, PreparedDrawBatchArgs,
     PrimitiveDrawer, RectI, Rgba8,
 };
-pub(crate) use eidos_core::{EidosError, VisibleRowsMut};
-pub(crate) use eidos_frame::{FrameFormatClass, PackedChannels, validate_writable};
+pub(crate) use eidos_core::{CvMetricsState, CvOperationId, CvPathDeclaration, EidosError};
+pub(crate) use eidos_frame::PackedChannels;
+
+impl Default for PrimitiveDrawer {
+    fn default() -> Self {
+        Self::new(DrawConfig::default())
+    }
+}
 
 impl PrimitiveDrawer {
     pub fn new(config: DrawConfig) -> Self {
-        Self { config }
+        Self {
+            config,
+            metrics: CvMetricsState::new(CvOperationId::DrawPrimitives),
+        }
     }
 
     pub fn config(&self) -> DrawConfig {
@@ -41,50 +50,62 @@ impl PrimitiveDrawer {
             debug_assert_eq!(primitives.len(), bounds.len());
         }
         let descriptor = frame.descriptor();
-        let width = descriptor.width as i32;
-        let height = descriptor.height as i32;
-        let fourcc = descriptor.fourcc;
         let frame_bounds = RectI {
             x: 0,
             y: 0,
             width: descriptor.width,
             height: descriptor.height,
         };
-        let writable = validate_writable(frame)?;
-        match writable.format_class() {
-            FrameFormatClass::PackedColor(channels) => {
-                let mut rows = frame.visible_rows_mut(0)?;
-                for (index, primitive) in primitives.iter().enumerate() {
-                    if precomputed_bounds
-                        .and_then(|bounds| bounds.get(index))
-                        .is_some_and(|bounds| !bounds.intersects(frame_bounds))
-                    {
-                        continue;
+        let visible = |index: usize| {
+            !precomputed_bounds
+                .and_then(|bounds| bounds.get(index))
+                .is_some_and(|bounds| !bounds.intersects(frame_bounds))
+        };
+        let raster = PrimitiveRaster {
+            config: self.config,
+        };
+        measure_draw(&mut self.metrics, frame, |target| {
+            match target {
+                DrawTarget::Packed(rows, channels, width, height) => {
+                    for (index, primitive) in primitives.iter().enumerate() {
+                        if visible(index) {
+                            raster
+                                .draw_packed_primitive(rows, channels, width, height, primitive)?;
+                        }
                     }
-                    self.draw_packed_primitive(&mut rows, channels, width, height, primitive)?;
                 }
-                Ok(())
-            }
-            FrameFormatClass::Luma8 => {
-                let mut rows = frame.visible_rows_mut(0)?;
-                for (index, primitive) in primitives.iter().enumerate() {
-                    if precomputed_bounds
-                        .and_then(|bounds| bounds.get(index))
-                        .is_some_and(|bounds| !bounds.intersects(frame_bounds))
-                    {
-                        continue;
+                DrawTarget::Luma(rows, width, height) => {
+                    for (index, primitive) in primitives.iter().enumerate() {
+                        if visible(index) {
+                            raster.draw_luma_primitive(rows, width, height, primitive)?;
+                        }
                     }
-                    self.draw_luma_primitive(&mut rows, width, height, primitive)?;
                 }
-                Ok(())
             }
-            _ => Err(EidosError::UnsupportedFormat { fourcc }),
-        }
+            Ok(())
+        })
     }
+}
 
+eidos_core::impl_cv_instrumented_op!(
+    PrimitiveDrawer,
+    CvOperationId::DrawPrimitives,
+    paths = &PRIMITIVE_PATHS
+);
+
+const PRIMITIVE_PATHS: [CvPathDeclaration; 8] =
+    CvPathDeclaration::native_for(CvOperationId::DrawPrimitives, crate::DRAW_FORMATS, 1, 1);
+
+/// The rasterizer behind [`PrimitiveDrawer`], split from it so the drawer's
+/// metrics can time a call while the rasterizer runs.
+struct PrimitiveRaster {
+    config: DrawConfig,
+}
+
+impl PrimitiveRaster {
     fn draw_packed_primitive(
         &self,
-        rows: &mut VisibleRowsMut<'_>,
+        rows: &mut DrawRows<'_>,
         channels: PackedChannels,
         width: i32,
         height: i32,
@@ -383,7 +404,7 @@ impl PrimitiveDrawer {
 
     fn draw_luma_primitive(
         &self,
-        rows: &mut VisibleRowsMut<'_>,
+        rows: &mut DrawRows<'_>,
         width: i32,
         height: i32,
         primitive: &DrawPrimitive,
@@ -573,7 +594,7 @@ impl PrimitiveDrawer {
 }
 
 fn draw_luma_polyline(
-    rows: &mut VisibleRowsMut<'_>,
+    rows: &mut DrawRows<'_>,
     width: i32,
     height: i32,
     points: &[PointI],
@@ -602,7 +623,7 @@ fn draw_luma_polyline(
 }
 
 fn draw_luma_rect_outline(
-    rows: &mut VisibleRowsMut<'_>,
+    rows: &mut DrawRows<'_>,
     width: i32,
     height: i32,
     rect: RectI,
@@ -633,7 +654,7 @@ fn draw_luma_rect_outline(
 }
 
 fn draw_luma_circle_outline(
-    rows: &mut VisibleRowsMut<'_>,
+    rows: &mut DrawRows<'_>,
     width: i32,
     height: i32,
     center: PointI,

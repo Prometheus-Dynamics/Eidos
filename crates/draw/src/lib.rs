@@ -13,6 +13,28 @@ pub use eidos_geometry::{PointF, PointI, Quad, RectI, RotatedRect, SizeF};
 
 pub type EidosResult<T> = Result<T, EidosError>;
 
+/// Packed color formats every draw operation writes.
+pub(crate) const PACKED_FORMATS: [eidos_core::FourCc; 6] = [
+    eidos_core::FourCc::RG24,
+    eidos_core::FourCc::RGB3,
+    eidos_core::FourCc::BGR3,
+    eidos_core::FourCc::BG24,
+    eidos_core::FourCc::RGBA,
+    eidos_core::FourCc::BGRA,
+];
+
+/// Formats the primitive rasterizers write: packed color and 8-bit luma.
+pub(crate) const DRAW_FORMATS: [eidos_core::FourCc; 8] = [
+    eidos_core::FourCc::RG24,
+    eidos_core::FourCc::RGB3,
+    eidos_core::FourCc::BGR3,
+    eidos_core::FourCc::BG24,
+    eidos_core::FourCc::RGBA,
+    eidos_core::FourCc::BGRA,
+    eidos_core::FourCc::R8,
+    eidos_core::FourCc::GREY,
+];
+
 mod adapters;
 mod overlays;
 mod pixels;

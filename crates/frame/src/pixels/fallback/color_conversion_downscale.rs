@@ -311,16 +311,28 @@ pub fn mask_apply_rgba_replace_packed_row(
     row: &mut [u8],
     color: Rgba8,
 ) -> bool {
+    mask_apply_rgba_replace_packed_row_with_backend(channels, width, mask, row, color);
+    true
+}
+
+/// [`mask_apply_rgba_replace_packed_row`], returning the backend that ran.
+pub fn mask_apply_rgba_replace_packed_row_with_backend(
+    channels: PackedChannels,
+    width: usize,
+    mask: &[u8],
+    row: &mut [u8],
+    color: Rgba8,
+) -> eidos_core::CvBackendKind {
     #[cfg(all(feature = "neon", target_arch = "aarch64"))]
     {
         if neon::mask_apply_rgba_replace_packed_row(channels, width, mask, row, color) {
-            return true;
+            return eidos_core::CvBackendKind::Neon;
         }
     }
     #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
     {
         if x86::mask_apply_rgba_replace_packed_row(channels, width, mask, row, color) {
-            return true;
+            return eidos_core::CvBackendKind::X86Ssse3;
         }
     }
     match channels {
@@ -337,7 +349,7 @@ pub fn mask_apply_rgba_replace_packed_row(
             mask_apply_rgba_replace_packed_row_scalar::<4, 2, 1, 0, 3>(width, mask, row, color)
         }
     }
-    true
+    eidos_core::CvBackendKind::ScalarSpecialized
 }
 
 pub fn source_over_rgba_packed_row(
@@ -346,12 +358,24 @@ pub fn source_over_rgba_packed_row(
     row: &mut [u8],
     color: Rgba8,
 ) -> bool {
+    source_over_rgba_packed_row_with_backend(channels, width, row, color);
+    true
+}
+
+/// [`source_over_rgba_packed_row`], returning the backend that ran. An opaque
+/// color is a fill; a transparent one writes nothing and reports
+/// `ScalarSpecialized`.
+pub fn source_over_rgba_packed_row_with_backend(
+    channels: PackedChannels,
+    width: usize,
+    row: &mut [u8],
+    color: Rgba8,
+) -> eidos_core::CvBackendKind {
     if color.a == 0 {
-        return true;
+        return eidos_core::CvBackendKind::ScalarSpecialized;
     }
     if color.a == 255 {
-        fill_rgba8_row(channels, width, row, color);
-        return true;
+        return fill_rgba8_row_with_backend(channels, width, row, color);
     }
     match channels {
         PackedChannels::Rgb => {
@@ -367,7 +391,7 @@ pub fn source_over_rgba_packed_row(
             source_over_rgba_packed_row_scalar::<4, 2, 1, 0, 3>(width, row, color)
         }
     }
-    true
+    eidos_core::CvBackendKind::ScalarSpecialized
 }
 
 pub fn additive_rgba_packed_row(
@@ -524,25 +548,37 @@ pub fn source_over_packed4_row(
     src: &[u8],
     dst: &mut [u8],
 ) -> bool {
+    source_over_packed4_row_with_backend(src_channels, dst_channels, width, src, dst).is_some()
+}
+
+/// [`source_over_packed4_row`], returning the backend that ran, or `None` when the
+/// layouts are not one shared four-channel layout.
+pub fn source_over_packed4_row_with_backend(
+    src_channels: PackedChannels,
+    dst_channels: PackedChannels,
+    width: usize,
+    src: &[u8],
+    dst: &mut [u8],
+) -> Option<eidos_core::CvBackendKind> {
     if src_channels != dst_channels
         || !matches!(src_channels, PackedChannels::Rgba | PackedChannels::Bgra)
     {
-        return false;
+        return None;
     }
     #[cfg(all(feature = "neon", target_arch = "aarch64"))]
     {
         if neon::source_over_packed4_row(width, src, dst) {
-            return true;
+            return Some(eidos_core::CvBackendKind::Neon);
         }
     }
     #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
     {
         if x86::source_over_packed4_row(width, src, dst) {
-            return true;
+            return Some(eidos_core::CvBackendKind::X86Ssse3);
         }
     }
     source_over_packed4_row_scalar(width, src, dst);
-    true
+    Some(eidos_core::CvBackendKind::ScalarSpecialized)
 }
 
 pub fn additive_packed4_row(
@@ -552,25 +588,37 @@ pub fn additive_packed4_row(
     src: &[u8],
     dst: &mut [u8],
 ) -> bool {
+    additive_packed4_row_with_backend(src_channels, dst_channels, width, src, dst).is_some()
+}
+
+/// [`additive_packed4_row`], returning the backend that ran, or `None` when the
+/// layouts are not one shared four-channel layout.
+pub fn additive_packed4_row_with_backend(
+    src_channels: PackedChannels,
+    dst_channels: PackedChannels,
+    width: usize,
+    src: &[u8],
+    dst: &mut [u8],
+) -> Option<eidos_core::CvBackendKind> {
     if src_channels != dst_channels
         || !matches!(src_channels, PackedChannels::Rgba | PackedChannels::Bgra)
     {
-        return false;
+        return None;
     }
     #[cfg(all(feature = "neon", target_arch = "aarch64"))]
     {
         if neon::additive_packed4_row(width, src, dst) {
-            return true;
+            return Some(eidos_core::CvBackendKind::Neon);
         }
     }
     #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
     {
         if x86::additive_packed4_row(width, src, dst) {
-            return true;
+            return Some(eidos_core::CvBackendKind::X86Ssse3);
         }
     }
     additive_packed4_row_scalar(width, src, dst);
-    true
+    Some(eidos_core::CvBackendKind::ScalarSpecialized)
 }
 
 #[derive(Clone, Copy)]
@@ -590,15 +638,30 @@ pub fn overlay_packed_row(
     dst: &mut [u8],
     blend: PackedOverlayBlendMode,
 ) -> EidosResult<()> {
+    overlay_packed_row_with_backend(src_channels, dst_channels, width, src, dst, blend).map(|_| ())
+}
+
+/// [`overlay_packed_row`], returning the backend that ran. The same-layout
+/// copy and every layout-converting path are scalar (`ScalarSpecialized`).
+pub fn overlay_packed_row_with_backend(
+    src_channels: PackedChannels,
+    dst_channels: PackedChannels,
+    width: usize,
+    src: &[u8],
+    dst: &mut [u8],
+    blend: PackedOverlayBlendMode,
+) -> EidosResult<eidos_core::CvBackendKind> {
     if blend == PackedOverlayBlendMode::SourceOver
-        && source_over_packed4_row(src_channels, dst_channels, width, src, dst)
+        && let Some(backend) =
+            source_over_packed4_row_with_backend(src_channels, dst_channels, width, src, dst)
     {
-        return Ok(());
+        return Ok(backend);
     }
     if blend == PackedOverlayBlendMode::Additive
-        && additive_packed4_row(src_channels, dst_channels, width, src, dst)
+        && let Some(backend) =
+            additive_packed4_row_with_backend(src_channels, dst_channels, width, src, dst)
     {
-        return Ok(());
+        return Ok(backend);
     }
 
     let src_layout = packed_overlay_layout(src_channels);
@@ -629,14 +692,14 @@ pub fn overlay_packed_row(
             || (blend == PackedOverlayBlendMode::SourceOver && src_layout.a.is_none()))
     {
         dst.copy_from_slice(src);
-        return Ok(());
+        return Ok(eidos_core::CvBackendKind::ScalarSpecialized);
     }
     if src_channels == dst_channels
         && blend == PackedOverlayBlendMode::Additive
         && src_layout.a.is_none()
     {
         additive_same_layout_opaque_row(src, dst);
-        return Ok(());
+        return Ok(eidos_core::CvBackendKind::ScalarSpecialized);
     }
 
     match blend {
@@ -650,7 +713,7 @@ pub fn overlay_packed_row(
             additive_overlay_row(src_layout, dst_layout, width, src, dst)
         }
     }
-    Ok(())
+    Ok(eidos_core::CvBackendKind::ScalarSpecialized)
 }
 
 pub fn median_3x3_u8_clamp_row(

@@ -1,12 +1,12 @@
 pub(crate) use super::*;
 
-pub(crate) use crate::pixels::{DrawSpan, write_pixel, write_span};
+pub(crate) use crate::pixels::{BackendTally, DrawRows, DrawSpan, write_pixel, write_span};
 pub(crate) use crate::{DrawConfig, EidosResult, PointI, RectI, Rgba8};
 pub(crate) use eidos_core::EidosError;
 pub(crate) use eidos_frame::PackedChannels;
 
 pub(crate) fn draw_rect(
-    rows: &mut eidos_core::VisibleRowsMut<'_>,
+    rows: &mut DrawRows<'_>,
     channels: PackedChannels,
     width: i32,
     height: i32,
@@ -75,7 +75,7 @@ pub(crate) fn draw_rect(
 }
 
 fn draw_filled_rect_span(
-    rows: &mut eidos_core::VisibleRowsMut<'_>,
+    rows: &mut DrawRows<'_>,
     channels: PackedChannels,
     width: i32,
     height: i32,
@@ -96,6 +96,7 @@ fn draw_filled_rect_span(
     };
     let end = first_span.end_byte(channels)?;
     let mut result = Ok(());
+    let mut tally = BackendTally::default();
     rows.for_each_row_mut(|y, mut row| {
         if result.is_err() || y < top as usize || y > bottom as usize {
             return;
@@ -107,13 +108,15 @@ fn draw_filled_rect_span(
             return;
         }
         let span = DrawSpan { y, ..first_span };
-        write_span(row.data(), channels, span, color, config.blend);
+        let backend = write_span(row.data(), channels, span, color, config.blend);
+        tally.record(backend, span.width as u64);
     });
+    rows.merge(tally);
     result
 }
 
 pub(crate) fn draw_polyline(
-    rows: &mut eidos_core::VisibleRowsMut<'_>,
+    rows: &mut DrawRows<'_>,
     channels: PackedChannels,
     width: i32,
     height: i32,
@@ -146,7 +149,7 @@ pub(crate) fn draw_polyline(
 }
 
 pub(crate) fn draw_polygon(
-    rows: &mut eidos_core::VisibleRowsMut<'_>,
+    rows: &mut DrawRows<'_>,
     channels: PackedChannels,
     width: i32,
     height: i32,

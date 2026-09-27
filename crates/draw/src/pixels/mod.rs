@@ -1,9 +1,101 @@
-use crate::{BlendMode, Rgba8};
-use eidos_core::EidosError;
-use eidos_frame::{
-    PackedChannels, additive_rgba_packed_row, fill_rgba8_row, read_rgba8,
-    source_over_rgba_packed_row, write_rgba8,
+use crate::{BlendMode, EidosResult, Rgba8};
+use eidos_core::{
+    CvBackendKind, CvDimensions, CvMetricsState, CvPathKind, CvRun, EidosError, FrameLease,
+    VisibleRowMut, VisibleRowsMut,
 };
+use eidos_frame::{
+    FrameFormatClass, PackedChannels, additive_rgba_packed_row, fill_rgba8_row_with_backend,
+    read_rgba8, source_over_rgba_packed_row_with_backend, validate_writable, write_rgba8,
+};
+
+/// Pixels one draw call wrote, split by the backend that wrote them.
+///
+/// Rule: a call reports the backend that wrote the most pixels; ties,
+/// including calls that wrote nothing, report `ScalarSpecialized`. A row a
+/// vector kernel wrote counts entirely as vector, including the short scalar
+/// tail the kernel leaves.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct BackendTally {
+    scalar_pixels: u64,
+    vector_pixels: u64,
+    vector_backend: Option<CvBackendKind>,
+}
+
+impl BackendTally {
+    pub(crate) fn record(&mut self, backend: CvBackendKind, pixels: u64) {
+        match backend {
+            CvBackendKind::Unknown | CvBackendKind::Scalar | CvBackendKind::ScalarSpecialized => {
+                self.scalar_pixels = self.scalar_pixels.saturating_add(pixels);
+            }
+            vector => {
+                self.vector_pixels = self.vector_pixels.saturating_add(pixels);
+                self.vector_backend = Some(vector);
+            }
+        }
+    }
+
+    pub(crate) fn merge(&mut self, other: Self) {
+        self.scalar_pixels = self.scalar_pixels.saturating_add(other.scalar_pixels);
+        self.vector_pixels = self.vector_pixels.saturating_add(other.vector_pixels);
+        if other.vector_backend.is_some() {
+            self.vector_backend = other.vector_backend;
+        }
+    }
+
+    pub(crate) fn backend(&self) -> CvBackendKind {
+        match self.vector_backend {
+            Some(vector) if self.vector_pixels > self.scalar_pixels => vector,
+            _ => CvBackendKind::ScalarSpecialized,
+        }
+    }
+
+    pub(crate) fn pixels(&self) -> u64 {
+        self.scalar_pixels.saturating_add(self.vector_pixels)
+    }
+
+    /// The record of a call that wrote these pixels in place at
+    /// `bytes_per_pixel`.
+    pub(crate) fn run(&self, bytes_per_pixel: usize) -> CvRun {
+        let pixels = self.pixels();
+        CvRun::new(CvPathKind::Native, self.backend())
+            .with_pixels(pixels, pixels)
+            .with_io_bytes(0, pixels.saturating_mul(bytes_per_pixel as u64))
+    }
+}
+
+/// Destination rows of one draw call, with the tally of what wrote them.
+pub(crate) struct DrawRows<'a> {
+    rows: VisibleRowsMut<'a>,
+    tally: BackendTally,
+}
+
+impl<'a> DrawRows<'a> {
+    pub(crate) fn new(rows: VisibleRowsMut<'a>) -> Self {
+        Self {
+            rows,
+            tally: BackendTally::default(),
+        }
+    }
+
+    pub(crate) fn for_each_row_mut<F>(&mut self, f: F)
+    where
+        F: FnMut(usize, VisibleRowMut<'_>),
+    {
+        self.rows.for_each_row_mut(f);
+    }
+
+    pub(crate) fn record(&mut self, backend: CvBackendKind, pixels: u64) {
+        self.tally.record(backend, pixels);
+    }
+
+    pub(crate) fn merge(&mut self, tally: BackendTally) {
+        self.tally.merge(tally);
+    }
+
+    pub(crate) fn tally(&self) -> BackendTally {
+        self.tally
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct DrawSpan {
@@ -64,36 +156,73 @@ pub(crate) fn read_pixel(pixel: &[u8], channels: PackedChannels) -> Rgba8 {
     read_rgba8(pixel, channels)
 }
 
+/// The destination of one draw call: packed color rows with their layout,
+/// or 8-bit luma rows, each with the frame width and height.
+pub(crate) enum DrawTarget<'rows, 'frame> {
+    Packed(&'rows mut DrawRows<'frame>, PackedChannels, i32, i32),
+    Luma(&'rows mut DrawRows<'frame>, i32, i32),
+}
+
+/// Runs one draw call on `frame` under `metrics`, reporting the backend
+/// of the primitive work it performed by the [`BackendTally`] rule.
+pub(crate) fn measure_draw<T>(
+    metrics: &mut CvMetricsState,
+    frame: &mut FrameLease,
+    draw: impl FnOnce(DrawTarget<'_, '_>) -> EidosResult<T>,
+) -> EidosResult<T> {
+    let descriptor = frame.descriptor();
+    metrics.measure(
+        descriptor.fourcc,
+        descriptor.fourcc,
+        CvDimensions::from(&descriptor),
+        || {
+            let width = descriptor.width as i32;
+            let height = descriptor.height as i32;
+            let (value, tally, bpp) = match validate_writable(frame)?.format_class() {
+                FrameFormatClass::PackedColor(channels) => {
+                    let mut rows = DrawRows::new(frame.visible_rows_mut(0)?);
+                    let value = draw(DrawTarget::Packed(&mut rows, channels, width, height))?;
+                    (value, rows.tally(), channels.bytes_per_pixel())
+                }
+                FrameFormatClass::Luma8 => {
+                    let mut rows = DrawRows::new(frame.visible_rows_mut(0)?);
+                    let value = draw(DrawTarget::Luma(&mut rows, width, height))?;
+                    (value, rows.tally(), 1)
+                }
+                _ => {
+                    return Err(EidosError::UnsupportedFormat {
+                        fourcc: descriptor.fourcc,
+                    });
+                }
+            };
+            Ok((value, tally.run(bpp)))
+        },
+    )
+}
+
+/// Writes one span and returns the backend that wrote it.
 pub(crate) fn write_span(
     row: &mut [u8],
     channels: PackedChannels,
     span: DrawSpan,
     color: Rgba8,
     blend: BlendMode,
-) {
-    write_pixel_span(row, channels, span.start_x, span.width, color, blend);
-}
-
-pub(crate) fn write_pixel_span(
-    row: &mut [u8],
-    channels: PackedChannels,
-    start_x: usize,
-    width: usize,
-    color: Rgba8,
-    blend: BlendMode,
-) {
+) -> CvBackendKind {
     let bpp = channels.bytes_per_pixel();
-    let start = start_x.saturating_mul(bpp);
+    let width = span.width;
+    let start = span.start_x.saturating_mul(bpp);
     let Some(span) = row.get_mut(start..start.saturating_add(width.saturating_mul(bpp))) else {
-        return;
+        return CvBackendKind::ScalarSpecialized;
     };
-    match (channels, blend) {
-        (_, BlendMode::Replace) => fill_rgba8_row(channels, width, span, color),
-        (_, BlendMode::SourceOver) => {
-            source_over_rgba_packed_row(channels, width, span, color);
+    match blend {
+        BlendMode::Replace => fill_rgba8_row_with_backend(channels, width, span, color),
+        BlendMode::SourceOver => {
+            source_over_rgba_packed_row_with_backend(channels, width, span, color)
         }
-        (_, BlendMode::Additive) => {
+        BlendMode::Additive => {
+            // eidos-frame has no vector kernel for a constant-color additive span.
             additive_rgba_packed_row(channels, width, span, color);
+            CvBackendKind::ScalarSpecialized
         }
     }
 }

@@ -1,6 +1,6 @@
 pub(crate) use super::*;
 pub(crate) fn fill_polygon(
-    rows: &mut eidos_core::VisibleRowsMut<'_>,
+    rows: &mut DrawRows<'_>,
     channels: PackedChannels,
     width: i32,
     height: i32,
@@ -57,7 +57,7 @@ pub(crate) fn fill_polygon(
 }
 
 pub(crate) fn draw_circle(
-    rows: &mut eidos_core::VisibleRowsMut<'_>,
+    rows: &mut DrawRows<'_>,
     channels: PackedChannels,
     bounds: RectI,
     center: PointI,
@@ -91,7 +91,7 @@ pub(crate) fn draw_circle(
 }
 
 pub(crate) fn draw_ellipse(
-    rows: &mut eidos_core::VisibleRowsMut<'_>,
+    rows: &mut DrawRows<'_>,
     channels: PackedChannels,
     bounds: RectI,
     center: PointI,
@@ -130,7 +130,7 @@ pub(crate) fn draw_ellipse(
 }
 
 pub(crate) fn draw_line(
-    rows: &mut eidos_core::VisibleRowsMut<'_>,
+    rows: &mut DrawRows<'_>,
     channels: PackedChannels,
     width: i32,
     height: i32,
@@ -180,7 +180,7 @@ pub(crate) fn draw_line(
 }
 
 fn draw_horizontal_line_span(
-    rows: &mut eidos_core::VisibleRowsMut<'_>,
+    rows: &mut DrawRows<'_>,
     channels: PackedChannels,
     width: i32,
     height: i32,
@@ -194,6 +194,7 @@ fn draw_horizontal_line_span(
     };
     let end_byte = span.end_byte(channels)?;
     let mut result = Ok(());
+    let mut tally = BackendTally::default();
     rows.for_each_row_mut(|y, mut row| {
         if y != span.y || result.is_err() {
             return;
@@ -204,13 +205,15 @@ fn draw_horizontal_line_span(
             });
             return;
         }
-        write_span(row.data(), channels, span, color, config.blend);
+        let backend = write_span(row.data(), channels, span, color, config.blend);
+        tally.record(backend, span.width as u64);
     });
+    rows.merge(tally);
     result
 }
 
 pub(crate) fn draw_point(
-    rows: &mut eidos_core::VisibleRowsMut<'_>,
+    rows: &mut DrawRows<'_>,
     channels: PackedChannels,
     width: i32,
     height: i32,
@@ -242,5 +245,8 @@ pub(crate) fn draw_point(
         };
         write_pixel(pixel, channels, color, config.blend);
     });
+    if result.is_ok() {
+        rows.record(eidos_core::CvBackendKind::ScalarSpecialized, 1);
+    }
     result
 }

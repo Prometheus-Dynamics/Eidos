@@ -575,33 +575,37 @@ fn draw_motion_filter_sampling_support_reports_expected_backend_labels() {
     let expected_edge_native = expected_edge_native_backend();
     let expected_edge_packed = expected_edge_packed_backend();
     let cases = [
+        // A draw call reports the backend that wrote the most pixels. At 32x16
+        // the batch's scalar line and outline outweigh its filled rectangle,
+        // and the contour spans are narrower than one vector; see
+        // `draw_span_fills_report_vector_backend_when_they_dominate`.
         (
             "draw",
             "draw_primitives",
             FourCc::RGBA,
             FourCc::RGBA,
-            expected_sse2,
+            "scalar-specialized",
         ),
         (
             "draw",
             "draw_contours",
             FourCc::RGBA,
             FourCc::RGBA,
-            expected_sse2,
+            "scalar-specialized",
         ),
         (
             "draw",
             "overlay_mask_replace",
             FourCc::RGBA,
             FourCc::RGBA,
-            expected_ssse3,
+            expected_specialized_ssse3,
         ),
         (
             "draw",
             "overlay_frame_source_over",
             FourCc::RGBA,
             FourCc::RGBA,
-            expected_ssse3,
+            expected_specialized_ssse3,
         ),
         (
             "motion",
@@ -683,6 +687,35 @@ fn draw_motion_filter_sampling_support_reports_expected_backend_labels() {
             crate::support::backend_label(report),
             expected_backend,
             "{crate_name}/{operation} {input_format:?}->{output_format:?} backend label should track support reporting"
+        );
+    }
+}
+
+#[test]
+fn draw_span_fills_report_vector_backend_when_they_dominate() {
+    let rows = support_matrix_rows();
+    let size = BenchFrameSize {
+        width: 320,
+        height: 240,
+    };
+    let expected = expected_backend_with_specialized_fallback(eidos_core::X86Feature::Sse2);
+    for operation in ["draw_primitives", "draw_contours"] {
+        let rows = rows
+            .iter()
+            .filter(|row| {
+                row.crate_name == "draw"
+                    && row.operation == operation
+                    && row.input_format == FourCc::RGBA
+            })
+            .cloned()
+            .collect::<Vec<_>>();
+        assert_eq!(rows.len(), 1, "missing draw/{operation} RGBA support row");
+        let reports = run_support_rows_benchmarks(&rows, size, 1).expect("support row");
+        let report = reports.first().expect("support report");
+        assert_eq!(
+            crate::support::backend_label(report),
+            expected,
+            "draw/{operation} RGBA at 320x240 is dominated by span fills"
         );
     }
 }

@@ -1,6 +1,6 @@
 pub(crate) use super::*;
 pub(crate) fn draw_luma_line(
-    rows: &mut VisibleRowsMut<'_>,
+    rows: &mut DrawRows<'_>,
     width: i32,
     height: i32,
     start: PointI,
@@ -35,7 +35,7 @@ pub(crate) fn draw_luma_line(
 }
 
 pub(crate) fn draw_luma_point(
-    rows: &mut VisibleRowsMut<'_>,
+    rows: &mut DrawRows<'_>,
     width: i32,
     height: i32,
     point: PointI,
@@ -60,5 +60,8 @@ pub(crate) fn draw_luma_point(
         };
         write_luma_pixel(pixel, color, config.blend);
     });
+    if result.is_ok() {
+        rows.record(eidos_core::CvBackendKind::ScalarSpecialized, 1);
+    }
     result
 }
