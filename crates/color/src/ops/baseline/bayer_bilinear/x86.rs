@@ -26,12 +26,13 @@ pub(super) fn demosaic_rggb_standard_row<const BGR: bool, const BPP: usize>(
     width: usize,
     mut x: usize,
     even_row: bool,
-) -> usize {
+) -> (usize, Option<eidos_core::CvBackendKind>) {
     if (BPP != 3 && BPP != 4)
         || !eidos_core::detected_x86_features().supports(eidos_core::X86Feature::Sse2)
     {
-        return x;
+        return (x, None);
     }
+    let start = x;
     let end = width.saturating_sub(1);
     let use_ssse3_store =
         BPP == 3 && eidos_core::detected_x86_features().supports(eidos_core::X86Feature::Ssse3);
@@ -53,7 +54,7 @@ pub(super) fn demosaic_rggb_standard_row<const BGR: bool, const BPP: usize>(
         }
         x += 16;
     }
-    x
+    (x, chunk_backend(start, x, use_ssse3_store))
 }
 
 pub(super) fn demosaic_green_start_standard_row<
@@ -68,12 +69,13 @@ pub(super) fn demosaic_green_start_standard_row<
     width: usize,
     mut x: usize,
     even_row: bool,
-) -> usize {
+) -> (usize, Option<eidos_core::CvBackendKind>) {
     if (BPP != 3 && BPP != 4)
         || !eidos_core::detected_x86_features().supports(eidos_core::X86Feature::Sse2)
     {
-        return x;
+        return (x, None);
     }
+    let start = x;
     let end = width.saturating_sub(1);
     let primary_even = !even_row;
     let red_on_primary = RED_FIRST_ON_EVEN == even_row;
@@ -97,7 +99,22 @@ pub(super) fn demosaic_green_start_standard_row<
         }
         x += 16;
     }
-    x
+    (x, chunk_backend(start, x, use_ssse3_store))
+}
+
+/// The backend of a row whose vector chunks covered `start..end`: SSE2
+/// arithmetic, with SSSE3 shuffles for three-channel stores. `None` when no
+/// chunk ran and the scalar loop wrote the whole row.
+fn chunk_backend(
+    start: usize,
+    end: usize,
+    use_ssse3_store: bool,
+) -> Option<eidos_core::CvBackendKind> {
+    (end > start).then_some(if use_ssse3_store {
+        eidos_core::CvBackendKind::X86Ssse3
+    } else {
+        eidos_core::CvBackendKind::X86Sse2
+    })
 }
 
 #[target_feature(enable = "sse2")]

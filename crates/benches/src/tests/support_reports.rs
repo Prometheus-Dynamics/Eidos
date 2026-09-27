@@ -198,9 +198,9 @@ fn support_metrics_markdown_groups_reports_by_crate() {
     assert!(coverage.contains("# Eidos Metrics Coverage Gaps"));
     assert!(coverage.contains("| mask | threshold_otsu |"));
     assert!(!coverage.contains("| filter | blur_gaussian |"));
-    assert!(coverage.contains("| color | threshold_color |"));
-    assert!(coverage.contains("| color | bayer_to_luma |"));
-    assert!(coverage.contains("| color | bayer_demosaic_to_rgb |"));
+    assert!(!coverage.contains("| color | threshold_color |"));
+    assert!(!coverage.contains("| color | bayer_to_luma |"));
+    assert!(!coverage.contains("| color | bayer_demosaic_to_rgb |"));
     assert!(!coverage.contains("| color | convert_to_luma |"));
     assert!(
         crate_markdowns

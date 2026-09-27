@@ -101,7 +101,20 @@ impl CvMetricsState {
         dimensions: CvDimensions,
         work: impl FnOnce() -> crate::EidosResult<(T, CvRun)>,
     ) -> crate::EidosResult<T> {
-        let timer = self.begin(input_format, output_format, dimensions, None);
+        self.measure_roi(input_format, output_format, dimensions, None, work)
+    }
+
+    /// [`measure`](Self::measure) for a call restricted to a region of
+    /// interest, which is recorded alongside the frame dimensions.
+    pub fn measure_roi<T>(
+        &mut self,
+        input_format: FourCc,
+        output_format: FourCc,
+        dimensions: CvDimensions,
+        roi_dimensions: Option<CvDimensions>,
+        work: impl FnOnce() -> crate::EidosResult<(T, CvRun)>,
+    ) -> crate::EidosResult<T> {
+        let timer = self.begin(input_format, output_format, dimensions, roi_dimensions);
         let result = work();
         if let Ok((_, run)) = &result {
             self.record_run(*run);

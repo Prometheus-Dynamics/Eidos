@@ -18,8 +18,9 @@ use crate::{
     RgbToHsvFrame, RgbToLabFrame, RgbToYcbcrFrame, WeightedColorSample, YcbcrToRgbFrame,
 };
 use eidos_core::{
-    CvBackendKind, CvDimensions, CvInstrumentedOp, CvOperationId, CvPathDeclaration, CvPathKind,
-    CvPathPolicy, EidosError, FourCc, Rgba8,
+    CvBackendKind, CvDimensions, CvInstrumentedOp, CvMetricsState, CvOperationId,
+    CvPathDeclaration, CvPathKind, CvPathPolicy, CvRun, EidosError, FourCc, FrameLeaseDescriptor,
+    Rgba8,
 };
 use eidos_frame::{
     BayerPattern, FrameFormatClass, FrameRoi, PackedChannels, mask_clear_rgb_packed_row,
@@ -94,6 +95,114 @@ const fn packed_conversion_paths(operation_id: CvOperationId) -> [CvPathDeclarat
         input_index += 1;
     }
     paths
+}
+
+/// Single-channel one-byte layouts: binary masks and luma planes.
+const SINGLE_BYTE_FORMATS: [(FourCc, u8); 2] = [(FourCc::R8, 1), (FourCc::GREY, 1)];
+
+/// Single-plane Bayer mosaics, one byte per pixel.
+const BAYER_FORMATS: [(FourCc, u8); 4] = [
+    (FourCc::RGGB, 1),
+    (FourCc::BGGR, 1),
+    (FourCc::GBRG, 1),
+    (FourCc::GRBG, 1),
+];
+
+/// Writes one `path_kind` declaration for every `inputs` x `outputs` pair
+/// into `paths` from `start`, and returns the index after the last one.
+const fn write_format_pair_paths(
+    paths: &mut [CvPathDeclaration],
+    start: usize,
+    operation_id: CvOperationId,
+    path_kind: CvPathKind,
+    inputs: &[(FourCc, u8)],
+    outputs: &[(FourCc, u8)],
+) -> usize {
+    let mut index = start;
+    let mut input_index = 0;
+    while input_index < inputs.len() {
+        let (input_format, input_bytes) = inputs[input_index];
+        let mut output_index = 0;
+        while output_index < outputs.len() {
+            let (output_format, output_bytes) = outputs[output_index];
+            paths[index] = CvPathDeclaration::new(
+                operation_id,
+                path_kind,
+                input_format,
+                output_format,
+                input_bytes,
+                output_bytes,
+            );
+            index += 1;
+            output_index += 1;
+        }
+        input_index += 1;
+    }
+    index
+}
+
+/// Declares `path_kind` for every `inputs` x `outputs` pair.
+const fn format_pair_paths<const N: usize>(
+    operation_id: CvOperationId,
+    path_kind: CvPathKind,
+    inputs: &[(FourCc, u8)],
+    outputs: &[(FourCc, u8)],
+) -> [CvPathDeclaration; N] {
+    let mut paths =
+        [CvPathDeclaration::new(operation_id, path_kind, FourCc::R8, FourCc::R8, 1, 1); N];
+    let end = write_format_pair_paths(&mut paths, 0, operation_id, path_kind, inputs, outputs);
+    assert!(end == N, "declared path count does not match format pairs");
+    paths
+}
+
+/// A call record for an operation that reads and writes `pixels` pixels at
+/// the given per-pixel byte widths.
+fn color_run(
+    path: CvPathKind,
+    backend: CvBackendKind,
+    pixels: u64,
+    input_bytes_per_pixel: usize,
+    output_bytes_per_pixel: usize,
+) -> CvRun {
+    CvRun::new(path, backend)
+        .with_pixels(pixels, pixels)
+        .with_io_bytes(
+            pixels.saturating_mul(input_bytes_per_pixel as u64),
+            pixels.saturating_mul(output_bytes_per_pixel as u64),
+        )
+}
+
+fn frame_pixels(descriptor: &FrameLeaseDescriptor) -> u64 {
+    u64::from(descriptor.width) * u64::from(descriptor.height)
+}
+
+fn roi_dimensions(roi: FrameRoi) -> CvDimensions {
+    CvDimensions {
+        width: roi.width,
+        height: roi.height,
+    }
+}
+
+fn roi_pixels(roi: FrameRoi) -> u64 {
+    u64::from(roi.width) * u64::from(roi.height)
+}
+
+/// Times one pixel call on a frame described by `input` and records the
+/// [`CvRun`] its `work` returns.
+fn measure_color(
+    metrics: &mut CvMetricsState,
+    input: &FrameLeaseDescriptor,
+    output_format: FourCc,
+    roi: Option<FrameRoi>,
+    work: impl FnOnce() -> EidosResult<CvRun>,
+) -> EidosResult<()> {
+    metrics.measure_roi(
+        input.fourcc,
+        output_format,
+        CvDimensions::from(input),
+        roi.map(roi_dimensions),
+        || work().map(|run| ((), run)),
+    )
 }
 
 fn packed_conversion_path(input_format: FourCc, output_format: FourCc) -> CvPathKind {

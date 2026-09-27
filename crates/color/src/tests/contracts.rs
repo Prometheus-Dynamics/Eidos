@@ -1,6 +1,7 @@
 use super::*;
 use eidos_core::{
-    CvOperationId, CvPathDeclaration, CvPathKind, FourCc, FrameLease, cv_path_declaration,
+    CvBackendKind, CvInstrumentedOp, CvOperationId, CvPathDeclaration, CvPathKind, FourCc,
+    FrameLease, cv_path_declaration,
 };
 use eidos_test_fixtures::{FixtureFormat, FixturePattern, FixtureSize, FrameFixture};
 
@@ -97,14 +98,156 @@ fn packed_colorspace_facades_declare_and_accept_every_layout_pair() {
     }
 }
 
+fn fixture(format: FixtureFormat, width: u32) -> FrameLease {
+    FrameFixture::new(FixtureSize { width, height: 4 })
+        .format(format)
+        .pattern(FixturePattern::HorizontalGradient)
+        .build()
+        .expect("fixture")
+}
+
+/// The RGBA/BGRA YCbCr hardware kernel, when this build and CPU run one.
+fn expected_ycbcr_vector_backend() -> Option<CvBackendKind> {
+    #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
+    if std::is_x86_feature_detected!("ssse3") && std::is_x86_feature_detected!("sse4.1") {
+        return Some(CvBackendKind::X86Sse41);
+    }
+    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    return Some(CvBackendKind::Neon);
+    #[allow(unreachable_code)]
+    None
+}
+
 #[test]
-fn packed_colorspace_facades_remain_zero_sized() {
-    assert_eq!(std::mem::size_of::<RgbToHsvFrame>(), 0);
-    assert_eq!(std::mem::size_of::<HsvToRgbFrame>(), 0);
-    assert_eq!(std::mem::size_of::<RgbToYcbcrFrame>(), 0);
-    assert_eq!(std::mem::size_of::<YcbcrToRgbFrame>(), 0);
-    assert_eq!(std::mem::size_of::<RgbToLabFrame>(), 0);
-    assert_eq!(std::mem::size_of::<LabToRgbFrame>(), 0);
+fn packed_colorspace_reports_the_route_that_ran() {
+    let rgba = fixture(FixtureFormat::Rgba, 64);
+    let rgb = fixture(FixtureFormat::Rgb3, 64);
+
+    let mut ycbcr = RgbToYcbcrFrame::new();
+    let mut dst = fixture(FixtureFormat::Bgra, 64);
+    ycbcr
+        .apply(ColorConvertArgs {
+            src: &rgba,
+            dst: &mut dst,
+        })
+        .expect("rgba ycbcr");
+    let metrics = ycbcr.metrics();
+    assert_eq!(metrics.operation_id, CvOperationId::ColorRgbToYcbcr);
+    assert_eq!(metrics.input_format, Some(FourCc::RGBA));
+    assert_eq!(metrics.output_format, Some(FourCc::BGRA));
+    assert_eq!(metrics.selected_path, CvPathKind::Converted);
+    assert_eq!(
+        metrics.selected_backend,
+        expected_ycbcr_vector_backend().unwrap_or(CvBackendKind::ScalarSpecialized)
+    );
+
+    // Three-channel layouts never take the hardware kernel.
+    let mut dst = fixture(FixtureFormat::Rgb3, 64);
+    ycbcr
+        .apply(ColorConvertArgs {
+            src: &rgb,
+            dst: &mut dst,
+        })
+        .expect("rgb ycbcr");
+    assert_eq!(ycbcr.metrics().selected_path, CvPathKind::Native);
+    assert_eq!(
+        ycbcr.metrics().selected_backend,
+        CvBackendKind::ScalarSpecialized
+    );
+
+    let mut to_rgb = YcbcrToRgbFrame::new();
+    let mut dst = fixture(FixtureFormat::Rgba, 64);
+    let plan = to_rgb.prepare(&rgba, &dst).expect("plan");
+    to_rgb
+        .apply_prepared(
+            plan,
+            ColorConvertArgs {
+                src: &rgba,
+                dst: &mut dst,
+            },
+        )
+        .expect("prepared ycbcr to rgb");
+    assert_eq!(to_rgb.metrics().selected_path, CvPathKind::Native);
+    assert_eq!(
+        to_rgb.metrics().selected_backend,
+        expected_ycbcr_vector_backend().unwrap_or(CvBackendKind::ScalarSpecialized)
+    );
+
+    let mut lab = RgbToLabFrame::new();
+    let mut dst = fixture(FixtureFormat::Rgb3, 64);
+    lab.apply_roi(ColorConvertRoiArgs {
+        src: &rgb,
+        dst: &mut dst,
+        roi: eidos_frame::FrameRoi {
+            x: 1,
+            y: 1,
+            width: 3,
+            height: 2,
+        },
+    })
+    .expect("lab roi");
+    let metrics = lab.metrics();
+    assert_eq!(metrics.selected_path, CvPathKind::Native);
+    assert_eq!(metrics.selected_backend, CvBackendKind::ScalarSpecialized);
+    assert_eq!(metrics.roi_dimensions.expect("roi").width, 3);
+}
+
+/// The standard-bilinear four-channel demosaic kernel, when this build and
+/// CPU run one (four-channel stores need no SSSE3 shuffle).
+fn expected_bayer_rgba_vector_backend() -> Option<CvBackendKind> {
+    #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
+    if std::is_x86_feature_detected!("sse2") {
+        return Some(CvBackendKind::X86Sse2);
+    }
+    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    return Some(CvBackendKind::Neon);
+    #[allow(unreachable_code)]
+    None
+}
+
+#[test]
+fn bayer_demosaic_reports_vector_only_for_standard_bilinear() {
+    let bayer = fixture(FixtureFormat::BayerRggb, 64);
+    let mut dst = fixture(FixtureFormat::Rgba, 64);
+
+    let mut smoothed = BayerDemosaicToRgb::new();
+    smoothed
+        .apply(ColorConvertArgs {
+            src: &bayer,
+            dst: &mut dst,
+        })
+        .expect("smoothed demosaic");
+    assert_eq!(smoothed.metrics().selected_path, CvPathKind::Native);
+    assert_eq!(
+        smoothed.metrics().selected_backend,
+        CvBackendKind::ScalarSpecialized
+    );
+
+    let mut bilinear = BayerDemosaicToRgb::new_with_algorithm(BayerDemosaicAlgorithm::Bilinear3x3);
+    bilinear
+        .apply(ColorConvertArgs {
+            src: &bayer,
+            dst: &mut dst,
+        })
+        .expect("bilinear demosaic");
+    assert_eq!(
+        bilinear.metrics().selected_backend,
+        expected_bayer_rgba_vector_backend().unwrap_or(CvBackendKind::ScalarSpecialized)
+    );
+
+    // A row too narrow for one 16-pixel chunk stays scalar.
+    let narrow = fixture(FixtureFormat::BayerRggb, 8);
+    let mut narrow_dst = fixture(FixtureFormat::Rgba, 8);
+    bilinear
+        .apply(ColorConvertArgs {
+            src: &narrow,
+            dst: &mut narrow_dst,
+        })
+        .expect("narrow demosaic");
+    assert_eq!(
+        bilinear.metrics().selected_backend,
+        CvBackendKind::ScalarSpecialized
+    );
 }
 
 fn apply_rgb_to_hsv(src: &FrameLease, dst: &mut FrameLease) -> EidosResult<()> {

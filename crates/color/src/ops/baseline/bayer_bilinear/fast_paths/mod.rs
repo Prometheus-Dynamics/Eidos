@@ -3,6 +3,65 @@ use super::neon;
 #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
 use super::x86;
 use super::*;
+
+/// Runs the vector standard-bilinear row kernel for an RGGB/BGGR interior row
+/// from `x` and returns where the scalar loop resumes, plus the backend when
+/// any vector chunk ran. Builds without a vector backend resume at `x`.
+#[inline(always)]
+#[allow(unused_variables)]
+fn rggb_standard_row_vector<const BGR: bool, const BPP: usize>(
+    top: &[u8],
+    center: &[u8],
+    bottom: &[u8],
+    dst: &mut [u8],
+    width: usize,
+    x: usize,
+    even_row: bool,
+) -> (usize, Option<CvBackendKind>) {
+    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    return neon::demosaic_rggb_standard_row::<BGR, BPP>(
+        top, center, bottom, dst, width, x, even_row,
+    );
+    #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
+    return x86::demosaic_rggb_standard_row::<BGR, BPP>(
+        top, center, bottom, dst, width, x, even_row,
+    );
+    #[allow(unreachable_code)]
+    (x, None)
+}
+
+/// [`rggb_standard_row_vector`] for GBRG/GRBG interior rows.
+#[inline(always)]
+#[allow(unused_variables)]
+fn green_start_standard_row_vector<
+    const BGR: bool,
+    const BPP: usize,
+    const RED_FIRST_ON_EVEN: bool,
+>(
+    top: &[u8],
+    center: &[u8],
+    bottom: &[u8],
+    dst: &mut [u8],
+    width: usize,
+    x: usize,
+    even_row: bool,
+) -> (usize, Option<CvBackendKind>) {
+    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    return neon::demosaic_green_start_standard_row::<BGR, BPP, RED_FIRST_ON_EVEN>(
+        top, center, bottom, dst, width, x, even_row,
+    );
+    #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
+    return x86::demosaic_green_start_standard_row::<BGR, BPP, RED_FIRST_ON_EVEN>(
+        top, center, bottom, dst, width, x, even_row,
+    );
+    #[allow(unreachable_code)]
+    (x, None)
+}
+
+/// Demosaics RGGB (or, with channels swapped, BGGR) rows and returns the
+/// backend of the interior kernel: the vector backend when any interior row
+/// ran vector chunks, otherwise the specialized scalar loop. The
+/// green-smoothed variant never takes the vector kernel.
 #[inline(always)]
 pub(crate) fn demosaic_rggb_bilinear_fast<
     const BGR: bool,
@@ -13,8 +72,9 @@ pub(crate) fn demosaic_rggb_bilinear_fast<
     dst_rows: &mut eidos_core::VisibleRowsMut<'_>,
     width: usize,
     height: usize,
-) -> EidosResult<()> {
+) -> EidosResult<CvBackendKind> {
     let plan = BayerDemosaicPlan::new(BayerPattern::Rggb);
+    let mut backend = CvBackendKind::ScalarSpecialized;
     let mut result = Ok(());
     dst_rows.for_each_row_mut(|y, mut dst_row| {
         if result.is_err() {
@@ -49,9 +109,8 @@ pub(crate) fn demosaic_rggb_bilinear_fast<
 
         let interior_end = width - 1;
         let mut x = 1usize;
-        #[cfg(all(feature = "neon", target_arch = "aarch64"))]
         if !GREEN_SMOOTHED {
-            x = neon::demosaic_rggb_standard_row::<BGR, BPP>(
+            let (next, vector_backend) = rggb_standard_row_vector::<BGR, BPP>(
                 top,
                 center,
                 bottom,
@@ -60,18 +119,10 @@ pub(crate) fn demosaic_rggb_bilinear_fast<
                 x,
                 y & 1 == 0,
             );
-        }
-        #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
-        if !GREEN_SMOOTHED {
-            x = x86::demosaic_rggb_standard_row::<BGR, BPP>(
-                top,
-                center,
-                bottom,
-                dst,
-                width,
-                x,
-                y & 1 == 0,
-            );
+            x = next;
+            if let Some(vector_backend) = vector_backend {
+                backend = vector_backend;
+            }
         }
         if y & 1 == 0 {
             for pair in dst[x * BPP..interior_end * BPP].chunks_exact_mut(BPP * 2) {
@@ -150,9 +201,10 @@ pub(crate) fn demosaic_rggb_bilinear_fast<
             last.b,
         );
     });
-    result
+    result.map(|()| backend)
 }
 
+/// [`demosaic_rggb_bilinear_fast`] for the green-first GBRG/GRBG patterns.
 #[inline(always)]
 pub(crate) fn demosaic_green_start_bilinear_fast<
     const BGR: bool,
@@ -165,8 +217,9 @@ pub(crate) fn demosaic_green_start_bilinear_fast<
     width: usize,
     height: usize,
     pattern: BayerPattern,
-) -> EidosResult<()> {
+) -> EidosResult<CvBackendKind> {
     let plan = BayerDemosaicPlan::new(pattern);
+    let mut backend = CvBackendKind::ScalarSpecialized;
     let mut result = Ok(());
     dst_rows.for_each_row_mut(|y, mut dst_row| {
         if result.is_err() {
@@ -202,17 +255,15 @@ pub(crate) fn demosaic_green_start_bilinear_fast<
         let even_row = y & 1 == 0;
         let interior_end = width - 1;
         let mut x = 1usize;
-        #[cfg(all(feature = "neon", target_arch = "aarch64"))]
         if !GREEN_SMOOTHED {
-            x = neon::demosaic_green_start_standard_row::<BGR, BPP, RED_FIRST_ON_EVEN>(
-                top, center, bottom, dst, width, x, even_row,
-            );
-        }
-        #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
-        if !GREEN_SMOOTHED {
-            x = x86::demosaic_green_start_standard_row::<BGR, BPP, RED_FIRST_ON_EVEN>(
-                top, center, bottom, dst, width, x, even_row,
-            );
+            let (next, vector_backend) =
+                green_start_standard_row_vector::<BGR, BPP, RED_FIRST_ON_EVEN>(
+                    top, center, bottom, dst, width, x, even_row,
+                );
+            x = next;
+            if let Some(vector_backend) = vector_backend {
+                backend = vector_backend;
+            }
         }
         if RED_FIRST_ON_EVEN && even_row {
             for pair in dst[x * BPP..interior_end * BPP].chunks_exact_mut(BPP * 2) {
@@ -357,5 +408,5 @@ pub(crate) fn demosaic_green_start_bilinear_fast<
             last.b,
         );
     });
-    result
+    result.map(|()| backend)
 }

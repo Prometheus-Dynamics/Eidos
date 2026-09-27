@@ -4,7 +4,7 @@ use super::color_math::{
     rgb_to_ycbcr, rgb_to_ycbcr_centered_postshift, ycbcr_to_rgb,
 };
 use crate::{ColorAdjustConfig, EidosResult, Rgb8};
-use eidos_core::{EidosError, LumaFrame};
+use eidos_core::{CvBackendKind, EidosError, LumaFrame};
 use eidos_frame::{
     FrameFormatClass, PackedChannels, read_rgb8, try_rgb_to_ycbcr_packed_row_accelerated,
     try_ycbcr_to_rgb_packed_row_accelerated, write_rgb8,
@@ -118,8 +118,9 @@ pub(crate) fn rgb_to_hsv_rows(
     width: usize,
     src: eidos_core::VisibleRows<'_>,
     dst: &mut eidos_core::VisibleRowsMut<'_>,
-) -> EidosResult<()> {
+) -> EidosResult<CvBackendKind> {
     encoded_hsv_rows::transform(src_channels, dst_channels, width, src, dst)
+        .map(|()| CvBackendKind::ScalarSpecialized)
 }
 
 pub(crate) fn hsv_to_rgb_rows(
@@ -128,8 +129,9 @@ pub(crate) fn hsv_to_rgb_rows(
     width: usize,
     src: eidos_core::VisibleRows<'_>,
     dst: &mut eidos_core::VisibleRowsMut<'_>,
-) -> EidosResult<()> {
+) -> EidosResult<CvBackendKind> {
     decoded_hsv_rows::transform(src_channels, dst_channels, width, src, dst)
+        .map(|()| CvBackendKind::ScalarSpecialized)
 }
 
 pub(crate) fn rgb_to_ycbcr_rows(
@@ -138,8 +140,8 @@ pub(crate) fn rgb_to_ycbcr_rows(
     width: usize,
     src: eidos_core::VisibleRows<'_>,
     dst: &mut eidos_core::VisibleRowsMut<'_>,
-) -> EidosResult<()> {
-    if transform_bpp4_rows_accelerated(
+) -> EidosResult<CvBackendKind> {
+    if let Some(backend) = transform_bpp4_rows_accelerated(
         src_channels,
         dst_channels,
         width,
@@ -147,12 +149,14 @@ pub(crate) fn rgb_to_ycbcr_rows(
         dst,
         try_rgb_to_ycbcr_packed_row_accelerated,
     ) {
-        return Ok(());
+        return Ok(backend);
     }
     if use_centered_rgb_to_ycbcr_route(src_channels, dst_channels) {
-        return transform_centered_rgb_to_ycbcr_rows(src_channels, dst_channels, width, src, dst);
+        transform_centered_rgb_to_ycbcr_rows(src_channels, dst_channels, width, src, dst)?;
+    } else {
+        transform_legacy_rgb_to_ycbcr_rows(src_channels, dst_channels, width, src, dst)?;
     }
-    transform_legacy_rgb_to_ycbcr_rows(src_channels, dst_channels, width, src, dst)
+    Ok(CvBackendKind::ScalarSpecialized)
 }
 
 #[inline(never)]
@@ -297,8 +301,8 @@ pub(crate) fn ycbcr_to_rgb_rows(
     width: usize,
     src: eidos_core::VisibleRows<'_>,
     dst: &mut eidos_core::VisibleRowsMut<'_>,
-) -> EidosResult<()> {
-    if transform_bpp4_rows_accelerated(
+) -> EidosResult<CvBackendKind> {
+    if let Some(backend) = transform_bpp4_rows_accelerated(
         src_channels,
         dst_channels,
         width,
@@ -306,31 +310,35 @@ pub(crate) fn ycbcr_to_rgb_rows(
         dst,
         try_ycbcr_to_rgb_packed_row_accelerated,
     ) {
-        return Ok(());
+        return Ok(backend);
     }
     if matches!(
         (src_channels, dst_channels),
         (PackedChannels::Rgba, PackedChannels::Bgra) | (PackedChannels::Bgra, PackedChannels::Rgba)
     ) {
-        return transform_packed_rgb_bpp4_cross_layout_rows(
-            src_channels,
-            width,
-            src,
-            dst,
-            ycbcr_to_rgb,
-        );
+        transform_packed_rgb_bpp4_cross_layout_rows(src_channels, width, src, dst, ycbcr_to_rgb)?;
+    } else {
+        transform_packed_rgb_rows(src_channels, dst_channels, width, src, dst, ycbcr_to_rgb)?;
     }
-    transform_packed_rgb_rows(src_channels, dst_channels, width, src, dst, ycbcr_to_rgb)
+    Ok(CvBackendKind::ScalarSpecialized)
 }
 
+/// A hardware packed row kernel that returns its backend when it ran.
+type AcceleratedPackedRow =
+    fn(PackedChannels, PackedChannels, usize, &[u8], &mut [u8]) -> Option<CvBackendKind>;
+
+/// Runs a hardware bpp4 row kernel over every row and returns its backend,
+/// or `None` when any row was not handled so the caller's scalar route
+/// rewrites the whole frame. A frame with no rows reports `None`; the scalar
+/// route then has nothing to write either.
 fn transform_bpp4_rows_accelerated(
     src_channels: PackedChannels,
     dst_channels: PackedChannels,
     width: usize,
     src: eidos_core::VisibleRows<'_>,
     dst: &mut eidos_core::VisibleRowsMut<'_>,
-    transform: fn(PackedChannels, PackedChannels, usize, &[u8], &mut [u8]) -> bool,
-) -> bool {
+    transform: AcceleratedPackedRow,
+) -> Option<CvBackendKind> {
     if !matches!(
         (src_channels, dst_channels),
         (
@@ -338,9 +346,10 @@ fn transform_bpp4_rows_accelerated(
             PackedChannels::Rgba | PackedChannels::Bgra
         )
     ) {
-        return false;
+        return None;
     }
     let mut ok = true;
+    let mut backend = None;
     dst.for_each_row_mut(|y, mut dst_row| {
         if !ok {
             return;
@@ -349,15 +358,16 @@ fn transform_bpp4_rows_accelerated(
             ok = false;
             return;
         };
-        ok = transform(
+        backend = transform(
             src_channels,
             dst_channels,
             width,
             src_row.data(),
             dst_row.data(),
         );
+        ok = backend.is_some();
     });
-    ok
+    if ok { backend } else { None }
 }
 
 fn transform_packed_rgb_bpp4_cross_layout_rows<F>(
@@ -437,20 +447,18 @@ pub(crate) fn rgb_to_lab_rows(
     width: usize,
     src: eidos_core::VisibleRows<'_>,
     dst: &mut eidos_core::VisibleRowsMut<'_>,
-) -> EidosResult<()> {
+) -> EidosResult<CvBackendKind> {
     let (lab_f, xyz, encode) = rgb_to_encoded_lab_fixed_tables();
     if src_channels == dst_channels {
-        return transform_packed_rgb_rows_same_layout_indexed(
-            src_channels,
-            width,
-            src,
-            dst,
-            |rgb| rgb_to_encoded_lab_fixed_with_tables(rgb, lab_f, xyz, encode),
-        );
+        transform_packed_rgb_rows_same_layout_indexed(src_channels, width, src, dst, |rgb| {
+            rgb_to_encoded_lab_fixed_with_tables(rgb, lab_f, xyz, encode)
+        })?;
+    } else {
+        transform_packed_rgb_rows(src_channels, dst_channels, width, src, dst, |rgb| {
+            rgb_to_encoded_lab_fixed_with_tables(rgb, lab_f, xyz, encode)
+        })?;
     }
-    transform_packed_rgb_rows(src_channels, dst_channels, width, src, dst, |rgb| {
-        rgb_to_encoded_lab_fixed_with_tables(rgb, lab_f, xyz, encode)
-    })
+    Ok(CvBackendKind::ScalarSpecialized)
 }
 
 pub(crate) fn lab_to_rgb_rows(
@@ -459,15 +467,17 @@ pub(crate) fn lab_to_rgb_rows(
     width: usize,
     src: eidos_core::VisibleRows<'_>,
     dst: &mut eidos_core::VisibleRowsMut<'_>,
-) -> EidosResult<()> {
+) -> EidosResult<CvBackendKind> {
     let lab = encoded_lab_tables();
     let srgb = linear_to_srgb_unit_table();
     if src_channels == dst_channels {
-        return lab_to_rgb_rows_same_layout(src_channels, width, src, dst, lab, srgb);
+        lab_to_rgb_rows_same_layout(src_channels, width, src, dst, lab, srgb)?;
+    } else {
+        transform_packed_rgb_rows(src_channels, dst_channels, width, src, dst, |rgb| {
+            encoded_lab_to_rgb8_with_tables(rgb.r, rgb.g, rgb.b, lab, srgb)
+        })?;
     }
-    transform_packed_rgb_rows(src_channels, dst_channels, width, src, dst, |rgb| {
-        encoded_lab_to_rgb8_with_tables(rgb.r, rgb.g, rgb.b, lab, srgb)
-    })
+    Ok(CvBackendKind::ScalarSpecialized)
 }
 
 fn lab_to_rgb_rows_same_layout(

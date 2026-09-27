@@ -1,9 +1,9 @@
 use super::color_math::{rgb_to_hsl, rgb_to_hsv};
 use crate::{ColorMaskConfig, EidosResult, HslRange, HsvRange, Rgb8};
-use eidos_core::{EidosError, Rgba8};
+use eidos_core::{CvBackendKind, EidosError, Rgba8};
 use eidos_frame::{
     PackedChannels, PackedColorChannel, packed_channel_range_mask_row, range_mask_strided_u8_row,
-    range_mask_u8_row, read_rgba8, rgb8_luma, yuv_to_rgb8,
+    range_mask_u8_row_with_backend, read_rgba8, rgb8_luma, yuv_to_rgb8,
 };
 
 pub(crate) fn mask_rows(
@@ -300,13 +300,16 @@ fn mask_yuyv_luma_range_rows(
     result
 }
 
+/// Writes the NV12 color mask and returns the backend of its per-pixel test:
+/// the shared range-mask row kernel for a luma range, otherwise scalar YUV to
+/// RGB conversion and matching.
 pub(crate) fn mask_nv12_rows(
     config: &ColorMaskConfig,
     width: usize,
     y_rows: eidos_core::VisibleRows<'_>,
     uv_rows: eidos_core::VisibleRows<'_>,
     dst: &mut eidos_core::VisibleRowsMut<'_>,
-) -> EidosResult<()> {
+) -> EidosResult<CvBackendKind> {
     if let ColorMaskConfig::LumaRange { min, max } = config {
         return mask_nv12_luma_range_rows(*min, *max, width, y_rows, dst);
     }
@@ -351,17 +354,18 @@ pub(crate) fn mask_nv12_rows(
             };
         }
     });
-    result
+    result.map(|()| CvBackendKind::ScalarSpecialized)
 }
 
+/// Every row has the same width, so every row reports the same backend.
 fn mask_nv12_luma_range_rows(
     min: u8,
     max: u8,
     width: usize,
     y_rows: eidos_core::VisibleRows<'_>,
     dst: &mut eidos_core::VisibleRowsMut<'_>,
-) -> EidosResult<()> {
-    let mut result = Ok(());
+) -> EidosResult<CvBackendKind> {
+    let mut result = Ok(CvBackendKind::ScalarSpecialized);
     dst.for_each_row_mut(|y, mut dst_row| {
         if result.is_err() {
             return;
@@ -372,7 +376,8 @@ fn mask_nv12_luma_range_rows(
             });
             return;
         };
-        result = range_mask_u8_row(min, max, width, y_row.data(), dst_row.data()).map(|_| ());
+        result = range_mask_u8_row_with_backend(min, max, width, y_row.data(), dst_row.data())
+            .map(|(_, backend)| backend);
     });
     result
 }

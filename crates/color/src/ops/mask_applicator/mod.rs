@@ -1,38 +1,70 @@
 use super::*;
+
+static MASK_APPLICATOR_PATHS: [CvPathDeclaration; 6] =
+    packed_native_paths(CvOperationId::ColorMaskApplicator);
+
 impl MaskApplicator {
     pub fn new() -> Self {
-        Self
+        Self {
+            metrics: CvMetricsState::new(CvOperationId::ColorMaskApplicator),
+        }
     }
 
     pub fn apply(&mut self, args: ApplyMaskArgs<'_>) -> EidosResult<()> {
-        let writable = validate_writable(args.frame)?;
-        let channels = match writable.format_class() {
-            FrameFormatClass::PackedColor(channels) => channels,
-            _ => {
-                return Err(EidosError::UnsupportedFormat {
-                    fourcc: args.frame.descriptor().fourcc,
-                });
-            }
-        };
-        validate_same_dimensions(args.mask.as_frame(), args.frame)?;
-        validate_mask_dst(args.mask)?;
-        let width = args.frame.plane_shape(0)?.width;
-        let mask_rows = args.mask.as_frame().visible_rows(0)?;
-        let mut frame_rows = args.frame.visible_rows_mut(0)?;
-        let mut result = Ok(());
-        frame_rows.for_each_row_mut(|y, mut frame_row| {
-            if result.is_err() {
-                return;
-            }
-            let Some(mask_row) = mask_rows.row(y) else {
-                result = Err(EidosError::InvalidFrameDescriptor {
-                    reason: "apply-mask row is outside mask data",
-                });
-                return;
+        let input = args.frame.descriptor();
+        measure_color(&mut self.metrics, &input, input.fourcc, None, || {
+            let writable = validate_writable(args.frame)?;
+            let channels = match writable.format_class() {
+                FrameFormatClass::PackedColor(channels) => channels,
+                _ => {
+                    return Err(EidosError::UnsupportedFormat {
+                        fourcc: input.fourcc,
+                    });
+                }
             };
-            result = mask_clear_rgb_packed_row(channels, width, mask_row.data(), frame_row.data())
-                .map(|_| ());
-        });
-        result
+            validate_same_dimensions(args.mask.as_frame(), args.frame)?;
+            validate_mask_dst(args.mask)?;
+            let width = args.frame.plane_shape(0)?.width;
+            let mask_rows = args.mask.as_frame().visible_rows(0)?;
+            let mut frame_rows = args.frame.visible_rows_mut(0)?;
+            let mut result = Ok(());
+            frame_rows.for_each_row_mut(|y, mut frame_row| {
+                if result.is_err() {
+                    return;
+                }
+                let Some(mask_row) = mask_rows.row(y) else {
+                    result = Err(EidosError::InvalidFrameDescriptor {
+                        reason: "apply-mask row is outside mask data",
+                    });
+                    return;
+                };
+                result =
+                    mask_clear_rgb_packed_row(channels, width, mask_row.data(), frame_row.data())
+                        .map(|_| ());
+            });
+            result?;
+            // The shared row kernel is a scalar word-wide select on the mask.
+            // Each pixel reads its color and one mask byte.
+            let bpp = channels.bytes_per_pixel();
+            Ok(color_run(
+                CvPathKind::Native,
+                CvBackendKind::ScalarSpecialized,
+                frame_pixels(&input),
+                bpp + 1,
+                bpp,
+            ))
+        })
     }
 }
+
+impl Default for MaskApplicator {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+eidos_core::impl_cv_instrumented_op!(
+    MaskApplicator,
+    CvOperationId::ColorMaskApplicator,
+    paths = &MASK_APPLICATOR_PATHS
+);

@@ -22,10 +22,11 @@ pub(super) fn demosaic_rggb_standard_row<const BGR: bool, const BPP: usize>(
     width: usize,
     mut x: usize,
     even_row: bool,
-) -> usize {
+) -> (usize, Option<eidos_core::CvBackendKind>) {
     if BPP != 3 && BPP != 4 {
-        return x;
+        return (x, None);
     }
+    let start = x;
     let end = width.saturating_sub(1);
     while x + 15 < end {
         unsafe {
@@ -33,7 +34,7 @@ pub(super) fn demosaic_rggb_standard_row<const BGR: bool, const BPP: usize>(
         }
         x += 16;
     }
-    x
+    (x, (x > start).then_some(eidos_core::CvBackendKind::Neon))
 }
 
 pub(super) fn demosaic_green_start_standard_row<
@@ -48,10 +49,11 @@ pub(super) fn demosaic_green_start_standard_row<
     width: usize,
     mut x: usize,
     even_row: bool,
-) -> usize {
+) -> (usize, Option<eidos_core::CvBackendKind>) {
     if BPP != 3 && BPP != 4 {
-        return x;
+        return (x, None);
     }
+    let start = x;
     let end = width.saturating_sub(1);
     let primary_even = !even_row;
     let red_on_primary = RED_FIRST_ON_EVEN == even_row;
@@ -69,7 +71,7 @@ pub(super) fn demosaic_green_start_standard_row<
         }
         x += 16;
     }
-    x
+    (x, (x > start).then_some(eidos_core::CvBackendKind::Neon))
 }
 
 unsafe fn demosaic_standard_chunk_16<const BGR: bool, const BPP: usize>(
@@ -271,7 +273,7 @@ mod tests {
                 let bottom = row(width + 32, 11);
                 let mut actual = vec![0x7f; width * BPP];
                 let mut expected_dst = actual.clone();
-                let written = demosaic_rggb_standard_row::<BGR, BPP>(
+                let (written, backend) = demosaic_rggb_standard_row::<BGR, BPP>(
                     &top,
                     &center,
                     &bottom,
@@ -286,6 +288,10 @@ mod tests {
                     write_expected::<BGR, BPP>(&mut expected_dst, x, red, green, blue);
                 }
                 assert_eq!(actual, expected_dst, "width {width} even_row {even_row}");
+                assert_eq!(
+                    backend,
+                    (written > 1).then_some(eidos_core::CvBackendKind::Neon)
+                );
             }
         }
     }
@@ -298,7 +304,7 @@ mod tests {
                 let bottom = row(width + 32, 19);
                 let mut actual = vec![0x7f; width * BPP];
                 let mut expected_dst = actual.clone();
-                let written = demosaic_green_start_standard_row::<BGR, BPP, RED_FIRST>(
+                let (written, backend) = demosaic_green_start_standard_row::<BGR, BPP, RED_FIRST>(
                     &top,
                     &center,
                     &bottom,
@@ -315,6 +321,10 @@ mod tests {
                     write_expected::<BGR, BPP>(&mut expected_dst, x, red, green, blue);
                 }
                 assert_eq!(actual, expected_dst, "width {width} even_row {even_row}");
+                assert_eq!(
+                    backend,
+                    (written > 1).then_some(eidos_core::CvBackendKind::Neon)
+                );
             }
         }
     }

@@ -52,6 +52,7 @@ pub struct ColorMaskMaskedArgs<'a> {
 
 pub struct ColorMask {
     pub(crate) config: ColorMaskConfig,
+    pub(crate) metrics: CvMetricsState,
 }
 
 pub struct ColorAdjustArgs<'a> {
@@ -212,11 +213,13 @@ pub struct LabF32 {
     pub b: f32,
 }
 
-#[derive(Default)]
-pub struct BayerToLuma;
+pub struct BayerToLuma {
+    pub(crate) metrics: CvMetricsState,
+}
 
 pub struct BayerDemosaicToRgb {
     pub(crate) algorithm: BayerDemosaicAlgorithm,
+    pub(crate) metrics: CvMetricsState,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -245,23 +248,29 @@ pub struct AlphaUnpremultiply {
     pub(crate) metrics: CvMetricsState,
 }
 
-#[derive(Default)]
-pub struct RgbToHsvFrame;
+pub struct RgbToHsvFrame {
+    pub(crate) metrics: CvMetricsState,
+}
 
-#[derive(Default)]
-pub struct HsvToRgbFrame;
+pub struct HsvToRgbFrame {
+    pub(crate) metrics: CvMetricsState,
+}
 
-#[derive(Default)]
-pub struct RgbToYcbcrFrame;
+pub struct RgbToYcbcrFrame {
+    pub(crate) metrics: CvMetricsState,
+}
 
-#[derive(Default)]
-pub struct YcbcrToRgbFrame;
+pub struct YcbcrToRgbFrame {
+    pub(crate) metrics: CvMetricsState,
+}
 
-#[derive(Default)]
-pub struct RgbToLabFrame;
+pub struct RgbToLabFrame {
+    pub(crate) metrics: CvMetricsState,
+}
 
-#[derive(Default)]
-pub struct LabToRgbFrame;
+pub struct LabToRgbFrame {
+    pub(crate) metrics: CvMetricsState,
+}
 
 pub struct ColorHistogramArgs<'a> {
     pub src: &'a FrameLease,
@@ -427,13 +436,15 @@ pub struct ApplyMaskArgs<'a> {
     pub mask: &'a MaskFrame,
 }
 
-#[derive(Default)]
-pub struct MaskApplicator;
+pub struct MaskApplicator {
+    pub(crate) metrics: CvMetricsState,
+}
 
 pub struct MergeMasksArgs<'a> {
     pub masks: &'a [&'a MaskFrame],
     pub dst: &'a mut MaskFrame,
 }
 
-#[derive(Default)]
-pub struct MergeMasks;
+pub struct MergeMasks {
+    pub(crate) metrics: CvMetricsState,
+}

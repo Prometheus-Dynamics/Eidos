@@ -1,11 +1,13 @@
 use super::*;
+/// Demosaics `src` into packed `dst` and returns the backend of the interior
+/// kernel that ran.
 pub(crate) fn demosaic_bayer_to_packed(
     src: &eidos_core::FrameLease,
     dst: &mut eidos_core::FrameLease,
     pattern: BayerPattern,
     dst_channels: PackedChannels,
     algorithm: crate::BayerDemosaicAlgorithm,
-) -> EidosResult<()> {
+) -> EidosResult<CvBackendKind> {
     let width = src.descriptor().width as usize;
     let height = src.descriptor().height as usize;
     let src_rows = src.visible_rows(0)?;
@@ -446,5 +448,5 @@ pub(crate) fn demosaic_bayer_to_packed(
             }
         }
     });
-    result
+    result.map(|()| CvBackendKind::ScalarSpecialized)
 }

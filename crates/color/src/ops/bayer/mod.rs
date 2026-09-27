@@ -1,34 +1,78 @@
 use super::*;
 use crate::ops::baseline::{copy_single_plane_to_luma, demosaic_bayer_to_packed};
+
+static BAYER_TO_LUMA_PATHS: [CvPathDeclaration; 8] = format_pair_paths(
+    CvOperationId::ColorBayerToLuma,
+    CvPathKind::Native,
+    &BAYER_FORMATS,
+    &SINGLE_BYTE_FORMATS,
+);
+
+static BAYER_DEMOSAIC_PATHS: [CvPathDeclaration; 24] = format_pair_paths(
+    CvOperationId::ColorBayerDemosaicToRgb,
+    CvPathKind::Native,
+    &BAYER_FORMATS,
+    &PACKED_COLOR_FORMATS,
+);
+
 impl BayerToLuma {
     pub fn new() -> Self {
-        Self
+        Self {
+            metrics: CvMetricsState::new(CvOperationId::ColorBayerToLuma),
+        }
     }
 
     pub fn apply(&mut self, args: ColorToLumaArgs<'_>) -> EidosResult<()> {
-        validate_same_dimensions(args.src, args.dst.as_frame())?;
-        validate_no_alias_if_required(args.src, args.dst.as_frame())?;
-        validate_host_readable_layout(args.src)?;
-        validate_writable(args.dst.as_frame_mut())?;
-        validate_luma_dst(args.dst)?;
-        match FrameFormatClass::from_fourcc(args.src.descriptor().fourcc) {
-            FrameFormatClass::Bayer(_) => copy_single_plane_to_luma(args.src, args.dst),
-            _ => Err(EidosError::UnsupportedFormat {
-                fourcc: args.src.descriptor().fourcc,
-            }),
-        }
+        let input = args.src.descriptor();
+        let output_format = args.dst.as_frame().descriptor().fourcc;
+        measure_color(&mut self.metrics, &input, output_format, None, || {
+            validate_same_dimensions(args.src, args.dst.as_frame())?;
+            validate_no_alias_if_required(args.src, args.dst.as_frame())?;
+            validate_host_readable_layout(args.src)?;
+            validate_writable(args.dst.as_frame_mut())?;
+            validate_luma_dst(args.dst)?;
+            match FrameFormatClass::from_fourcc(input.fourcc) {
+                FrameFormatClass::Bayer(_) => copy_single_plane_to_luma(args.src, args.dst)?,
+                _ => {
+                    return Err(EidosError::UnsupportedFormat {
+                        fourcc: input.fourcc,
+                    });
+                }
+            }
+            // The raw mosaic bytes are the luma plane: a plain row copy.
+            Ok(color_run(
+                CvPathKind::Native,
+                CvBackendKind::ScalarSpecialized,
+                frame_pixels(&input),
+                1,
+                1,
+            ))
+        })
     }
 }
 
+impl Default for BayerToLuma {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+eidos_core::impl_cv_instrumented_op!(
+    BayerToLuma,
+    CvOperationId::ColorBayerToLuma,
+    paths = &BAYER_TO_LUMA_PATHS
+);
+
 impl BayerDemosaicToRgb {
     pub fn new() -> Self {
-        Self {
-            algorithm: BayerDemosaicAlgorithm::GreenSmoothedBilinear3x3,
-        }
+        Self::new_with_algorithm(BayerDemosaicAlgorithm::GreenSmoothedBilinear3x3)
     }
 
     pub fn new_with_algorithm(algorithm: BayerDemosaicAlgorithm) -> Self {
-        Self { algorithm }
+        Self {
+            algorithm,
+            metrics: CvMetricsState::new(CvOperationId::ColorBayerDemosaicToRgb),
+        }
     }
 
     pub fn algorithm(&self) -> BayerDemosaicAlgorithm {
@@ -36,26 +80,39 @@ impl BayerDemosaicToRgb {
     }
 
     pub fn apply(&mut self, args: ColorConvertArgs<'_>) -> EidosResult<()> {
-        validate_same_dimensions(args.src, args.dst)?;
-        validate_no_alias_if_required(args.src, args.dst)?;
-        validate_host_readable_layout(args.src)?;
-        let pattern = match FrameFormatClass::from_fourcc(args.src.descriptor().fourcc) {
-            FrameFormatClass::Bayer(pattern) => pattern,
-            _ => {
-                return Err(EidosError::UnsupportedFormat {
-                    fourcc: args.src.descriptor().fourcc,
-                });
-            }
-        };
-        let dst_channels = match validate_writable(args.dst)?.format_class() {
-            FrameFormatClass::PackedColor(channels) => channels,
-            _ => {
-                return Err(EidosError::UnsupportedFormat {
-                    fourcc: args.dst.descriptor().fourcc,
-                });
-            }
-        };
-        demosaic_bayer_to_packed(args.src, args.dst, pattern, dst_channels, self.algorithm)
+        let input = args.src.descriptor();
+        let output_format = args.dst.descriptor().fourcc;
+        let algorithm = self.algorithm;
+        measure_color(&mut self.metrics, &input, output_format, None, || {
+            validate_same_dimensions(args.src, args.dst)?;
+            validate_no_alias_if_required(args.src, args.dst)?;
+            validate_host_readable_layout(args.src)?;
+            let pattern = match FrameFormatClass::from_fourcc(input.fourcc) {
+                FrameFormatClass::Bayer(pattern) => pattern,
+                _ => {
+                    return Err(EidosError::UnsupportedFormat {
+                        fourcc: input.fourcc,
+                    });
+                }
+            };
+            let dst_channels = match validate_writable(args.dst)?.format_class() {
+                FrameFormatClass::PackedColor(channels) => channels,
+                _ => {
+                    return Err(EidosError::UnsupportedFormat {
+                        fourcc: output_format,
+                    });
+                }
+            };
+            let backend =
+                demosaic_bayer_to_packed(args.src, args.dst, pattern, dst_channels, algorithm)?;
+            Ok(color_run(
+                CvPathKind::Native,
+                backend,
+                frame_pixels(&input),
+                1,
+                dst_channels.bytes_per_pixel(),
+            ))
+        })
     }
 }
 
@@ -64,3 +121,9 @@ impl Default for BayerDemosaicToRgb {
         Self::new()
     }
 }
+
+eidos_core::impl_cv_instrumented_op!(
+    BayerDemosaicToRgb,
+    CvOperationId::ColorBayerDemosaicToRgb,
+    paths = &BAYER_DEMOSAIC_PATHS
+);

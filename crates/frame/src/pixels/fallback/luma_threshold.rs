@@ -176,6 +176,18 @@ pub fn range_mask_u8_row(
     src: &[u8],
     dst: &mut [u8],
 ) -> EidosResult<usize> {
+    range_mask_u8_row_with_backend(min_value, max_value, width, src, dst).map(|(len, _)| len)
+}
+
+/// [`range_mask_u8_row`] that also returns the backend which wrote the row:
+/// the vector kernel when it produced any output, otherwise the scalar loop.
+pub fn range_mask_u8_row_with_backend(
+    min_value: u8,
+    max_value: u8,
+    width: usize,
+    src: &[u8],
+    dst: &mut [u8],
+) -> EidosResult<(usize, eidos_core::CvBackendKind)> {
     let len = width.min(dst.len());
     let src = src.get(..len).ok_or(EidosError::InvalidFrameDescriptor {
         reason: "u8 range mask source row is shorter than visible width",
@@ -201,7 +213,39 @@ pub fn range_mask_u8_row(
     for (src, dst) in src[start..].iter().zip(dst[start..].iter_mut()) {
         *dst = 0u8.wrapping_sub((min_value <= *src && *src <= max_value) as u8);
     }
-    Ok(len)
+    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    let vector_backend = eidos_core::CvBackendKind::Neon;
+    #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
+    let vector_backend = eidos_core::CvBackendKind::X86Sse2;
+    // The portable kernel returns the whole length; its vector body covers
+    // the full 16-lane prefix, which is non-empty once one vector fits.
+    #[cfg(all(
+        feature = "simd",
+        not(any(
+            all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")),
+            all(feature = "neon", target_arch = "aarch64")
+        ))
+    ))]
+    let (start, vector_backend) = (
+        if len >= crate::row_kernels::simd::U8_LANES {
+            start
+        } else {
+            0
+        },
+        eidos_core::CvBackendKind::PortableSimd,
+    );
+    #[cfg(not(any(
+        all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")),
+        all(feature = "neon", target_arch = "aarch64"),
+        feature = "simd"
+    )))]
+    let vector_backend = eidos_core::CvBackendKind::ScalarSpecialized;
+    let backend = if start > 0 {
+        vector_backend
+    } else {
+        eidos_core::CvBackendKind::ScalarSpecialized
+    };
+    Ok((len, backend))
 }
 
 pub fn range_mask_strided_u8_row(

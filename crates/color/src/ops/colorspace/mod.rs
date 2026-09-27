@@ -4,21 +4,30 @@ use crate::ops::baseline::{
 };
 use eidos_core::FrameLease;
 
+/// Declares a packed color-space operation's paths, constructor and
+/// telemetry.
+///
+/// The color-space transform is independent of the physical channel order and
+/// alpha presence, so all six supported packed layouts can be paired.
 macro_rules! impl_packed_colorspace_paths {
-    ($type:ty, $operation_id:expr, $paths:ident) => {
+    ($type:ident, $operation_id:expr, $paths:ident) => {
         static $paths: [CvPathDeclaration; 36] = packed_conversion_paths($operation_id);
 
         impl $type {
-            /// Packed input/output layouts accepted by this color-space operation.
-            ///
-            /// The color-space transform is independent of the physical channel
-            /// order and alpha presence, so all six supported packed layouts can
-            /// be paired. Keeping this declaration on the unit facade preserves
-            /// its zero-sized public layout.
-            pub fn supported_paths() -> &'static [CvPathDeclaration] {
-                &$paths
+            pub fn new() -> Self {
+                Self {
+                    metrics: CvMetricsState::new($operation_id),
+                }
             }
         }
+
+        impl Default for $type {
+            fn default() -> Self {
+                Self::new()
+            }
+        }
+
+        eidos_core::impl_cv_instrumented_op!($type, $operation_id, paths = &$paths);
     };
 }
 
@@ -67,10 +76,6 @@ fn validate_algorithm(
 }
 
 impl RgbToHsvFrame {
-    pub fn new() -> Self {
-        Self
-    }
-
     pub fn prepare(
         &self,
         src: &FrameLease,
@@ -80,7 +85,10 @@ impl RgbToHsvFrame {
     }
 
     pub fn apply(&mut self, args: ColorConvertArgs<'_>) -> EidosResult<()> {
-        convert_packed_color(args, rgb_to_hsv_rows)
+        let (input, output_format) = (args.src.descriptor(), args.dst.descriptor().fourcc);
+        measure_color(&mut self.metrics, &input, output_format, None, || {
+            convert_packed_color(args, rgb_to_hsv_rows)
+        })
     }
 
     pub fn apply_prepared(
@@ -88,34 +96,37 @@ impl RgbToHsvFrame {
         plan: PreparedColorConvertPlan,
         args: ColorConvertArgs<'_>,
     ) -> EidosResult<()> {
-        convert_packed_color_prepared(
-            validate_algorithm(plan, ColorConversionAlgorithm::RgbToHsv)?,
-            args,
-        )
+        let (input, output_format) = (args.src.descriptor(), args.dst.descriptor().fourcc);
+        measure_color(&mut self.metrics, &input, output_format, None, || {
+            convert_packed_color_prepared(
+                validate_algorithm(plan, ColorConversionAlgorithm::RgbToHsv)?,
+                args,
+            )
+        })
     }
 
     pub fn apply_roi(&mut self, args: ColorConvertRoiArgs<'_>) -> EidosResult<()> {
-        convert_packed_color_roi(args, |rgba| {
-            let hsv = rgb_to_encoded_hsv(crate::Rgb8 {
-                r: rgba.r,
-                g: rgba.g,
-                b: rgba.b,
-            });
-            Rgba8 {
-                r: hsv.r,
-                g: hsv.g,
-                b: hsv.b,
-                a: rgba.a,
-            }
+        let (input, output_format) = (args.src.descriptor(), args.dst.descriptor().fourcc);
+        let roi = Some(args.roi);
+        measure_color(&mut self.metrics, &input, output_format, roi, || {
+            convert_packed_color_roi(args, |rgba| {
+                let hsv = rgb_to_encoded_hsv(crate::Rgb8 {
+                    r: rgba.r,
+                    g: rgba.g,
+                    b: rgba.b,
+                });
+                Rgba8 {
+                    r: hsv.r,
+                    g: hsv.g,
+                    b: hsv.b,
+                    a: rgba.a,
+                }
+            })
         })
     }
 }
 
 impl HsvToRgbFrame {
-    pub fn new() -> Self {
-        Self
-    }
-
     pub fn prepare(
         &self,
         src: &FrameLease,
@@ -125,7 +136,10 @@ impl HsvToRgbFrame {
     }
 
     pub fn apply(&mut self, args: ColorConvertArgs<'_>) -> EidosResult<()> {
-        convert_packed_color(args, hsv_to_rgb_rows)
+        let (input, output_format) = (args.src.descriptor(), args.dst.descriptor().fourcc);
+        measure_color(&mut self.metrics, &input, output_format, None, || {
+            convert_packed_color(args, hsv_to_rgb_rows)
+        })
     }
 
     pub fn apply_prepared(
@@ -133,30 +147,33 @@ impl HsvToRgbFrame {
         plan: PreparedColorConvertPlan,
         args: ColorConvertArgs<'_>,
     ) -> EidosResult<()> {
-        convert_packed_color_prepared(
-            validate_algorithm(plan, ColorConversionAlgorithm::HsvToRgb)?,
-            args,
-        )
+        let (input, output_format) = (args.src.descriptor(), args.dst.descriptor().fourcc);
+        measure_color(&mut self.metrics, &input, output_format, None, || {
+            convert_packed_color_prepared(
+                validate_algorithm(plan, ColorConversionAlgorithm::HsvToRgb)?,
+                args,
+            )
+        })
     }
 
     pub fn apply_roi(&mut self, args: ColorConvertRoiArgs<'_>) -> EidosResult<()> {
-        convert_packed_color_roi(args, |rgba| {
-            let rgb = encoded_hsv_to_rgb(rgba.r, rgba.g, rgba.b);
-            Rgba8 {
-                r: rgb.r,
-                g: rgb.g,
-                b: rgb.b,
-                a: rgba.a,
-            }
+        let (input, output_format) = (args.src.descriptor(), args.dst.descriptor().fourcc);
+        let roi = Some(args.roi);
+        measure_color(&mut self.metrics, &input, output_format, roi, || {
+            convert_packed_color_roi(args, |rgba| {
+                let rgb = encoded_hsv_to_rgb(rgba.r, rgba.g, rgba.b);
+                Rgba8 {
+                    r: rgb.r,
+                    g: rgb.g,
+                    b: rgb.b,
+                    a: rgba.a,
+                }
+            })
         })
     }
 }
 
 impl RgbToYcbcrFrame {
-    pub fn new() -> Self {
-        Self
-    }
-
     pub fn prepare(
         &self,
         src: &FrameLease,
@@ -166,7 +183,10 @@ impl RgbToYcbcrFrame {
     }
 
     pub fn apply(&mut self, args: ColorConvertArgs<'_>) -> EidosResult<()> {
-        convert_packed_color(args, rgb_to_ycbcr_rows)
+        let (input, output_format) = (args.src.descriptor(), args.dst.descriptor().fourcc);
+        measure_color(&mut self.metrics, &input, output_format, None, || {
+            convert_packed_color(args, rgb_to_ycbcr_rows)
+        })
     }
 
     pub fn apply_prepared(
@@ -174,34 +194,37 @@ impl RgbToYcbcrFrame {
         plan: PreparedColorConvertPlan,
         args: ColorConvertArgs<'_>,
     ) -> EidosResult<()> {
-        convert_packed_color_prepared(
-            validate_algorithm(plan, ColorConversionAlgorithm::RgbToYcbcr)?,
-            args,
-        )
+        let (input, output_format) = (args.src.descriptor(), args.dst.descriptor().fourcc);
+        measure_color(&mut self.metrics, &input, output_format, None, || {
+            convert_packed_color_prepared(
+                validate_algorithm(plan, ColorConversionAlgorithm::RgbToYcbcr)?,
+                args,
+            )
+        })
     }
 
     pub fn apply_roi(&mut self, args: ColorConvertRoiArgs<'_>) -> EidosResult<()> {
-        convert_packed_color_roi(args, |rgba| {
-            let ycbcr = crate::rgb_to_ycbcr(crate::Rgb8 {
-                r: rgba.r,
-                g: rgba.g,
-                b: rgba.b,
-            });
-            Rgba8 {
-                r: ycbcr.r,
-                g: ycbcr.g,
-                b: ycbcr.b,
-                a: rgba.a,
-            }
+        let (input, output_format) = (args.src.descriptor(), args.dst.descriptor().fourcc);
+        let roi = Some(args.roi);
+        measure_color(&mut self.metrics, &input, output_format, roi, || {
+            convert_packed_color_roi(args, |rgba| {
+                let ycbcr = crate::rgb_to_ycbcr(crate::Rgb8 {
+                    r: rgba.r,
+                    g: rgba.g,
+                    b: rgba.b,
+                });
+                Rgba8 {
+                    r: ycbcr.r,
+                    g: ycbcr.g,
+                    b: ycbcr.b,
+                    a: rgba.a,
+                }
+            })
         })
     }
 }
 
 impl YcbcrToRgbFrame {
-    pub fn new() -> Self {
-        Self
-    }
-
     pub fn prepare(
         &self,
         src: &FrameLease,
@@ -211,7 +234,10 @@ impl YcbcrToRgbFrame {
     }
 
     pub fn apply(&mut self, args: ColorConvertArgs<'_>) -> EidosResult<()> {
-        convert_packed_color(args, ycbcr_to_rgb_rows)
+        let (input, output_format) = (args.src.descriptor(), args.dst.descriptor().fourcc);
+        measure_color(&mut self.metrics, &input, output_format, None, || {
+            convert_packed_color(args, ycbcr_to_rgb_rows)
+        })
     }
 
     pub fn apply_prepared(
@@ -219,34 +245,37 @@ impl YcbcrToRgbFrame {
         plan: PreparedColorConvertPlan,
         args: ColorConvertArgs<'_>,
     ) -> EidosResult<()> {
-        convert_packed_color_prepared(
-            validate_algorithm(plan, ColorConversionAlgorithm::YcbcrToRgb)?,
-            args,
-        )
+        let (input, output_format) = (args.src.descriptor(), args.dst.descriptor().fourcc);
+        measure_color(&mut self.metrics, &input, output_format, None, || {
+            convert_packed_color_prepared(
+                validate_algorithm(plan, ColorConversionAlgorithm::YcbcrToRgb)?,
+                args,
+            )
+        })
     }
 
     pub fn apply_roi(&mut self, args: ColorConvertRoiArgs<'_>) -> EidosResult<()> {
-        convert_packed_color_roi(args, |rgba| {
-            let rgb = crate::ycbcr_to_rgb(crate::Rgb8 {
-                r: rgba.r,
-                g: rgba.g,
-                b: rgba.b,
-            });
-            Rgba8 {
-                r: rgb.r,
-                g: rgb.g,
-                b: rgb.b,
-                a: rgba.a,
-            }
+        let (input, output_format) = (args.src.descriptor(), args.dst.descriptor().fourcc);
+        let roi = Some(args.roi);
+        measure_color(&mut self.metrics, &input, output_format, roi, || {
+            convert_packed_color_roi(args, |rgba| {
+                let rgb = crate::ycbcr_to_rgb(crate::Rgb8 {
+                    r: rgba.r,
+                    g: rgba.g,
+                    b: rgba.b,
+                });
+                Rgba8 {
+                    r: rgb.r,
+                    g: rgb.g,
+                    b: rgb.b,
+                    a: rgba.a,
+                }
+            })
         })
     }
 }
 
 impl RgbToLabFrame {
-    pub fn new() -> Self {
-        Self
-    }
-
     pub fn prepare(
         &self,
         src: &FrameLease,
@@ -256,7 +285,10 @@ impl RgbToLabFrame {
     }
 
     pub fn apply(&mut self, args: ColorConvertArgs<'_>) -> EidosResult<()> {
-        convert_packed_color(args, rgb_to_lab_rows)
+        let (input, output_format) = (args.src.descriptor(), args.dst.descriptor().fourcc);
+        measure_color(&mut self.metrics, &input, output_format, None, || {
+            convert_packed_color(args, rgb_to_lab_rows)
+        })
     }
 
     pub fn apply_prepared(
@@ -264,34 +296,37 @@ impl RgbToLabFrame {
         plan: PreparedColorConvertPlan,
         args: ColorConvertArgs<'_>,
     ) -> EidosResult<()> {
-        convert_packed_color_prepared(
-            validate_algorithm(plan, ColorConversionAlgorithm::RgbToLab)?,
-            args,
-        )
+        let (input, output_format) = (args.src.descriptor(), args.dst.descriptor().fourcc);
+        measure_color(&mut self.metrics, &input, output_format, None, || {
+            convert_packed_color_prepared(
+                validate_algorithm(plan, ColorConversionAlgorithm::RgbToLab)?,
+                args,
+            )
+        })
     }
 
     pub fn apply_roi(&mut self, args: ColorConvertRoiArgs<'_>) -> EidosResult<()> {
-        convert_packed_color_roi(args, |rgba| {
-            let lab = rgb_to_encoded_lab(crate::Rgb8 {
-                r: rgba.r,
-                g: rgba.g,
-                b: rgba.b,
-            });
-            Rgba8 {
-                r: lab.r,
-                g: lab.g,
-                b: lab.b,
-                a: rgba.a,
-            }
+        let (input, output_format) = (args.src.descriptor(), args.dst.descriptor().fourcc);
+        let roi = Some(args.roi);
+        measure_color(&mut self.metrics, &input, output_format, roi, || {
+            convert_packed_color_roi(args, |rgba| {
+                let lab = rgb_to_encoded_lab(crate::Rgb8 {
+                    r: rgba.r,
+                    g: rgba.g,
+                    b: rgba.b,
+                });
+                Rgba8 {
+                    r: lab.r,
+                    g: lab.g,
+                    b: lab.b,
+                    a: rgba.a,
+                }
+            })
         })
     }
 }
 
 impl LabToRgbFrame {
-    pub fn new() -> Self {
-        Self
-    }
-
     pub fn prepare(
         &self,
         src: &FrameLease,
@@ -301,7 +336,10 @@ impl LabToRgbFrame {
     }
 
     pub fn apply(&mut self, args: ColorConvertArgs<'_>) -> EidosResult<()> {
-        convert_packed_color(args, lab_to_rgb_rows)
+        let (input, output_format) = (args.src.descriptor(), args.dst.descriptor().fourcc);
+        measure_color(&mut self.metrics, &input, output_format, None, || {
+            convert_packed_color(args, lab_to_rgb_rows)
+        })
     }
 
     pub fn apply_prepared(
@@ -309,21 +347,28 @@ impl LabToRgbFrame {
         plan: PreparedColorConvertPlan,
         args: ColorConvertArgs<'_>,
     ) -> EidosResult<()> {
-        convert_packed_color_prepared(
-            validate_algorithm(plan, ColorConversionAlgorithm::LabToRgb)?,
-            args,
-        )
+        let (input, output_format) = (args.src.descriptor(), args.dst.descriptor().fourcc);
+        measure_color(&mut self.metrics, &input, output_format, None, || {
+            convert_packed_color_prepared(
+                validate_algorithm(plan, ColorConversionAlgorithm::LabToRgb)?,
+                args,
+            )
+        })
     }
 
     pub fn apply_roi(&mut self, args: ColorConvertRoiArgs<'_>) -> EidosResult<()> {
-        convert_packed_color_roi(args, |rgba| {
-            let rgb = encoded_lab_to_rgb8(rgba.r, rgba.g, rgba.b);
-            Rgba8 {
-                r: rgb.r,
-                g: rgb.g,
-                b: rgb.b,
-                a: rgba.a,
-            }
+        let (input, output_format) = (args.src.descriptor(), args.dst.descriptor().fourcc);
+        let roi = Some(args.roi);
+        measure_color(&mut self.metrics, &input, output_format, roi, || {
+            convert_packed_color_roi(args, |rgba| {
+                let rgb = encoded_lab_to_rgb8(rgba.r, rgba.g, rgba.b);
+                Rgba8 {
+                    r: rgb.r,
+                    g: rgb.g,
+                    b: rgb.b,
+                    a: rgba.a,
+                }
+            })
         })
     }
 }

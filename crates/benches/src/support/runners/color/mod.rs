@@ -55,7 +55,7 @@ pub(crate) fn run_color_catalog_row(
     let start = Instant::now();
     let mut checksum = 0u64;
     let mut scratch_high_water_bytes = 0usize;
-    let mut operation_metrics = None;
+    let operation_metrics;
 
     match row.operation {
         "threshold_color" => {
@@ -67,6 +67,7 @@ pub(crate) fn run_color_catalog_row(
                 })?;
                 checksum = checksum.saturating_add(mask_dst.as_frame().descriptor().width as u64);
             }
+            operation_metrics = Some(op.metrics().clone());
         }
         "adjust_color" => {
             let mut op = ColorAdjust::new(ColorAdjustConfig {
@@ -94,6 +95,7 @@ pub(crate) fn run_color_catalog_row(
                 })?;
                 checksum = checksum.saturating_add(dst.as_frame().descriptor().width as u64);
             }
+            operation_metrics = Some(op.metrics().clone());
         }
         "bayer_demosaic_to_rgb" | "bayer_demosaic_bilinear_3x3_to_rgb" => {
             let algorithm = if row.operation == "bayer_demosaic_bilinear_3x3_to_rgb" {
@@ -109,6 +111,7 @@ pub(crate) fn run_color_catalog_row(
                 })?;
                 checksum = checksum.saturating_add(dst.descriptor().width as u64);
             }
+            operation_metrics = Some(op.metrics().clone());
         }
         "channel_swap" => {
             let mut op = ChannelSwap::new().with_metrics_level(CvMetricsLevel::Summary);
@@ -154,6 +157,7 @@ pub(crate) fn run_color_catalog_row(
                 })?;
                 checksum = checksum.saturating_add(dst.descriptor().width as u64);
             }
+            operation_metrics = Some(op.metrics().clone());
         }
         "hsv_to_rgb" => {
             let mut op = HsvToRgbFrame::new();
@@ -164,6 +168,7 @@ pub(crate) fn run_color_catalog_row(
                 })?;
                 checksum = checksum.saturating_add(dst.descriptor().width as u64);
             }
+            operation_metrics = Some(op.metrics().clone());
         }
         "rgb_to_ycbcr" => {
             let mut op = RgbToYcbcrFrame::new();
@@ -174,6 +179,7 @@ pub(crate) fn run_color_catalog_row(
                 })?;
                 checksum = checksum.saturating_add(dst.descriptor().width as u64);
             }
+            operation_metrics = Some(op.metrics().clone());
         }
         "ycbcr_to_rgb" => {
             let mut op = YcbcrToRgbFrame::new();
@@ -184,6 +190,7 @@ pub(crate) fn run_color_catalog_row(
                 })?;
                 checksum = checksum.saturating_add(dst.descriptor().width as u64);
             }
+            operation_metrics = Some(op.metrics().clone());
         }
         "rgb_to_lab" => {
             let mut op = RgbToLabFrame::new();
@@ -194,6 +201,7 @@ pub(crate) fn run_color_catalog_row(
                 })?;
                 checksum = checksum.saturating_add(dst.descriptor().width as u64);
             }
+            operation_metrics = Some(op.metrics().clone());
         }
         "lab_to_rgb" => {
             let mut op = LabToRgbFrame::new();
@@ -204,6 +212,7 @@ pub(crate) fn run_color_catalog_row(
                 })?;
                 checksum = checksum.saturating_add(dst.descriptor().width as u64);
             }
+            operation_metrics = Some(op.metrics().clone());
         }
         "histogram_color" => {
             let mut op = ColorHistogram::new().with_metrics_level(CvMetricsLevel::Summary);
@@ -251,6 +260,7 @@ pub(crate) fn run_color_catalog_row(
                 })?;
                 checksum = checksum.saturating_add(frame.descriptor().width as u64);
             }
+            operation_metrics = Some(op.metrics().clone());
         }
         "merge_masks" => {
             let masks = [&mask, &mask_b];
@@ -263,6 +273,7 @@ pub(crate) fn run_color_catalog_row(
                 checksum = checksum.saturating_add(mask_dst.as_frame().descriptor().width as u64);
             }
             scratch_high_water_bytes = masks.len().saturating_mul(size_of::<usize>());
+            operation_metrics = Some(op.metrics().clone());
         }
         _ => {
             return Err(EidosError::OperationFailed {

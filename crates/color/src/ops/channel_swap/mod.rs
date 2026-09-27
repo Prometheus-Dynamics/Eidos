@@ -90,7 +90,7 @@ impl ChannelSwap {
             self.metrics.record_conversion(input.fourcc, output.fourcc);
         }
 
-        let result = convert_packed_color_roi(args, |rgba| rgba);
+        let result = convert_packed_color_roi(args, |rgba| rgba).map(|_| ());
         if result.is_ok() {
             self.metrics
                 .select_parallelism(eidos_core::CvParallelismKind::Serial, 1);

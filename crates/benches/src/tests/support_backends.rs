@@ -3,16 +3,21 @@ use super::*;
 #[test]
 fn bayer_bilinear_support_reports_expected_backend_labels() {
     let rows = support_matrix_rows();
+    // Wide enough for the vector kernel's 16-pixel interior chunks; narrower
+    // rows run entirely in the scalar loop and report it.
     let size = BenchFrameSize {
-        width: 16,
+        width: 64,
         height: 16,
     };
     let cases = [
         (
             FourCc::RGB3,
-            expected_backend(eidos_core::X86Feature::Ssse3),
+            expected_backend_with_specialized_fallback(eidos_core::X86Feature::Ssse3),
         ),
-        (FourCc::RGBA, expected_backend(eidos_core::X86Feature::Sse2)),
+        (
+            FourCc::RGBA,
+            expected_backend_with_specialized_fallback(eidos_core::X86Feature::Sse2),
+        ),
     ];
 
     for (output_format, expected_backend) in cases {
@@ -50,7 +55,7 @@ fn color_packed_support_reports_expected_backend_labels() {
     };
     let expected_specialized_ssse3 =
         expected_backend_with_specialized_fallback(eidos_core::X86Feature::Ssse3);
-    let expected_sse41 = expected_backend(eidos_core::X86Feature::Sse41);
+    let expected_sse41 = expected_backend_with_specialized_fallback(eidos_core::X86Feature::Sse41);
     let cases = [
         (
             "convert_to_luma",

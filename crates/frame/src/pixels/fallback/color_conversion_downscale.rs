@@ -59,7 +59,7 @@ pub fn rgb_to_ycbcr_packed_row(
     ) {
         return false;
     }
-    if try_rgb_to_ycbcr_packed_row_accelerated(src_channels, dst_channels, width, src, dst) {
+    if try_rgb_to_ycbcr_packed_row_accelerated(src_channels, dst_channels, width, src, dst).is_some() {
         return true;
     }
     rgb_to_ycbcr_packed_row_scalar(src_channels, dst_channels, width, src, dst);
@@ -68,15 +68,15 @@ pub fn rgb_to_ycbcr_packed_row(
 
 /// Attempts a hardware-specific packed RGBA/BGRA RGB-to-YCbCr row kernel.
 ///
-/// Returns `true` only when an x86 or NEON kernel was selected and ran. It
-/// never executes the scalar fallback and leaves `dst` untouched on `false`.
+/// Returns the backend only when an x86 or NEON kernel was selected and ran.
+/// It never executes the scalar fallback and leaves `dst` untouched on `None`.
 pub fn try_rgb_to_ycbcr_packed_row_accelerated(
     src_channels: PackedChannels,
     dst_channels: PackedChannels,
     width: usize,
     src: &[u8],
     dst: &mut [u8],
-) -> bool {
+) -> Option<eidos_core::CvBackendKind> {
     if !matches!(
         (src_channels, dst_channels),
         (
@@ -84,18 +84,20 @@ pub fn try_rgb_to_ycbcr_packed_row_accelerated(
             PackedChannels::Rgba | PackedChannels::Bgra
         )
     ) {
-        return false;
+        return None;
     }
     #[cfg(all(feature = "neon", target_arch = "aarch64"))]
     {
         if neon::rgb_to_ycbcr_packed_row(src_channels, dst_channels, width, src, dst) {
-            return true;
+            return Some(eidos_core::CvBackendKind::Neon);
         }
     }
     #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
     {
+        // The x86 kernel is SSE4.1 arithmetic with SSSE3 shuffles and runs
+        // only when both are detected.
         if x86::rgb_to_ycbcr_packed_row(src_channels, dst_channels, width, src, dst) {
-            return true;
+            return Some(eidos_core::CvBackendKind::X86Sse41);
         }
     }
     #[cfg(not(any(
@@ -103,7 +105,7 @@ pub fn try_rgb_to_ycbcr_packed_row_accelerated(
         all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))
     )))]
     let _ = (width, src, dst);
-    false
+    None
 }
 
 pub fn ycbcr_to_rgb_packed_row(
@@ -122,7 +124,7 @@ pub fn ycbcr_to_rgb_packed_row(
     ) {
         return false;
     }
-    if try_ycbcr_to_rgb_packed_row_accelerated(src_channels, dst_channels, width, src, dst) {
+    if try_ycbcr_to_rgb_packed_row_accelerated(src_channels, dst_channels, width, src, dst).is_some() {
         return true;
     }
     ycbcr_to_rgb_packed_row_scalar(src_channels, dst_channels, width, src, dst);
@@ -131,15 +133,15 @@ pub fn ycbcr_to_rgb_packed_row(
 
 /// Attempts a hardware-specific packed RGBA/BGRA YCbCr-to-RGB row kernel.
 ///
-/// Returns `true` only when an x86 or NEON kernel was selected and ran. It
-/// never executes the scalar fallback and leaves `dst` untouched on `false`.
+/// Returns the backend only when an x86 or NEON kernel was selected and ran.
+/// It never executes the scalar fallback and leaves `dst` untouched on `None`.
 pub fn try_ycbcr_to_rgb_packed_row_accelerated(
     src_channels: PackedChannels,
     dst_channels: PackedChannels,
     width: usize,
     src: &[u8],
     dst: &mut [u8],
-) -> bool {
+) -> Option<eidos_core::CvBackendKind> {
     if !matches!(
         (src_channels, dst_channels),
         (
@@ -147,18 +149,20 @@ pub fn try_ycbcr_to_rgb_packed_row_accelerated(
             PackedChannels::Rgba | PackedChannels::Bgra
         )
     ) {
-        return false;
+        return None;
     }
     #[cfg(all(feature = "neon", target_arch = "aarch64"))]
     {
         if neon::ycbcr_to_rgb_packed_row(src_channels, dst_channels, width, src, dst) {
-            return true;
+            return Some(eidos_core::CvBackendKind::Neon);
         }
     }
     #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
     {
+        // The x86 kernel is SSE4.1 arithmetic with SSSE3 shuffles and runs
+        // only when both are detected.
         if x86::ycbcr_to_rgb_packed_row(src_channels, dst_channels, width, src, dst) {
-            return true;
+            return Some(eidos_core::CvBackendKind::X86Sse41);
         }
     }
     #[cfg(not(any(
@@ -166,7 +170,7 @@ pub fn try_ycbcr_to_rgb_packed_row_accelerated(
         all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))
     )))]
     let _ = (width, src, dst);
-    false
+    None
 }
 
 pub fn downscale_2x2_u8_row(row0: &[u8], row1: &[u8], dst: &mut [u8]) {

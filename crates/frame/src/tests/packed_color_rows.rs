@@ -191,23 +191,29 @@ fn accelerated_ycbcr_row_attempts_reject_non_bpp4_pairs_without_writing() {
         (PackedChannels::Bgra, PackedChannels::Bgr),
     ] {
         let mut rgb_to_ycbcr = vec![0x5a; width * 4];
-        assert!(!try_rgb_to_ycbcr_packed_row_accelerated(
-            src_channels,
-            dst_channels,
-            width,
-            &src,
-            &mut rgb_to_ycbcr,
-        ));
+        assert!(
+            try_rgb_to_ycbcr_packed_row_accelerated(
+                src_channels,
+                dst_channels,
+                width,
+                &src,
+                &mut rgb_to_ycbcr,
+            )
+            .is_none()
+        );
         assert_eq!(rgb_to_ycbcr, vec![0x5a; width * 4]);
 
         let mut ycbcr_to_rgb = vec![0xa5; width * 4];
-        assert!(!try_ycbcr_to_rgb_packed_row_accelerated(
-            src_channels,
-            dst_channels,
-            width,
-            &src,
-            &mut ycbcr_to_rgb,
-        ));
+        assert!(
+            try_ycbcr_to_rgb_packed_row_accelerated(
+                src_channels,
+                dst_channels,
+                width,
+                &src,
+                &mut ycbcr_to_rgb,
+            )
+            .is_none()
+        );
         assert_eq!(ycbcr_to_rgb, vec![0xa5; width * 4]);
     }
 }
@@ -226,23 +232,29 @@ fn accelerated_ycbcr_row_attempts_report_false_and_do_not_run_without_hardware_f
     for src_channels in [PackedChannels::Rgba, PackedChannels::Bgra] {
         for dst_channels in [PackedChannels::Rgba, PackedChannels::Bgra] {
             let mut rgb_to_ycbcr = vec![0x5a; src.len()];
-            assert!(!try_rgb_to_ycbcr_packed_row_accelerated(
-                src_channels,
-                dst_channels,
-                width,
-                &src,
-                &mut rgb_to_ycbcr,
-            ));
+            assert!(
+                try_rgb_to_ycbcr_packed_row_accelerated(
+                    src_channels,
+                    dst_channels,
+                    width,
+                    &src,
+                    &mut rgb_to_ycbcr,
+                )
+                .is_none()
+            );
             assert_eq!(rgb_to_ycbcr, vec![0x5a; src.len()]);
 
             let mut ycbcr_to_rgb = vec![0xa5; src.len()];
-            assert!(!try_ycbcr_to_rgb_packed_row_accelerated(
-                src_channels,
-                dst_channels,
-                width,
-                &src,
-                &mut ycbcr_to_rgb,
-            ));
+            assert!(
+                try_ycbcr_to_rgb_packed_row_accelerated(
+                    src_channels,
+                    dst_channels,
+                    width,
+                    &src,
+                    &mut ycbcr_to_rgb,
+                )
+                .is_none()
+            );
             assert_eq!(ycbcr_to_rgb, vec![0xa5; src.len()]);
         }
     }
@@ -253,6 +265,7 @@ fn accelerated_ycbcr_row_attempts_report_false_and_do_not_run_without_hardware_f
 fn accelerated_ycbcr_row_attempts_report_x86_kernel_selection_exactly() {
     let expected =
         std::is_x86_feature_detected!("ssse3") && std::is_x86_feature_detected!("sse4.1");
+    let expected_backend = expected.then_some(eidos_core::CvBackendKind::X86Sse41);
     for src_channels in [PackedChannels::Rgba, PackedChannels::Bgra] {
         for dst_channels in [PackedChannels::Rgba, PackedChannels::Bgra] {
             for width in [0usize, 1, 2, 3, 7, 15, 16, 17, 31, 32, 33, 65] {
@@ -273,7 +286,7 @@ fn accelerated_ycbcr_row_attempts_report_x86_kernel_selection_exactly() {
                         src,
                         ycbcr,
                     ),
-                    expected,
+                    expected_backend,
                 );
                 let mut expected_ycbcr = vec![0x5a; width * 4];
                 if expected {
@@ -308,7 +321,7 @@ fn accelerated_ycbcr_row_attempts_report_x86_kernel_selection_exactly() {
                         src,
                         rgb,
                     ),
-                    expected,
+                    expected_backend,
                 );
                 let mut expected_rgb = vec![0xa5; width * 4];
                 if expected {
@@ -342,20 +355,24 @@ fn accelerated_ycbcr_row_attempts_report_neon_kernel_selection() {
 
     for src_channels in [PackedChannels::Rgba, PackedChannels::Bgra] {
         for dst_channels in [PackedChannels::Rgba, PackedChannels::Bgra] {
-            assert!(try_rgb_to_ycbcr_packed_row_accelerated(
-                src_channels,
-                dst_channels,
-                width,
-                &src,
-                &mut vec![0x5a; src.len()],
-            ));
-            assert!(try_ycbcr_to_rgb_packed_row_accelerated(
-                src_channels,
-                dst_channels,
-                width,
-                &src,
-                &mut vec![0xa5; src.len()],
-            ));
+            assert!(
+                try_rgb_to_ycbcr_packed_row_accelerated(
+                    src_channels,
+                    dst_channels,
+                    width,
+                    &src,
+                    &mut vec![0x5a; src.len()],
+                ) == Some(eidos_core::CvBackendKind::Neon)
+            );
+            assert!(
+                try_ycbcr_to_rgb_packed_row_accelerated(
+                    src_channels,
+                    dst_channels,
+                    width,
+                    &src,
+                    &mut vec![0xa5; src.len()],
+                ) == Some(eidos_core::CvBackendKind::Neon)
+            );
         }
     }
 }
