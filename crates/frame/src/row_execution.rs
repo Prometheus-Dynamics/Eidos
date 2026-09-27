@@ -1542,6 +1542,9 @@ where
 {
     use rayon::prelude::*;
 
+    // Output notes made on workers count toward the caller's tally.
+    let tally = crate::backend_tally::capture();
+
     if rows == 0 || row_bytes == 0 {
         return Ok(());
     }
@@ -1558,7 +1561,7 @@ where
                     .ok_or(EidosError::InvalidFrameDescriptor {
                         reason: "mutable Rayon row execution encountered a short row",
                     })?;
-            row_fn(y, visible)
+            tally.run(|| row_fn(y, visible))
         })
 }
 
@@ -1579,6 +1582,9 @@ where
 {
     use rayon::prelude::*;
 
+    // Output notes made on workers count toward the caller's tally.
+    let tally = crate::backend_tally::capture();
+
     if rows == 0 || row_bytes == 0 {
         return Ok(());
     }
@@ -1595,7 +1601,7 @@ where
                     .ok_or(EidosError::InvalidFrameDescriptor {
                         reason: "stateful mutable Rayon row execution encountered a short row",
                     })?;
-            row_fn(state, y, visible)
+            tally.run(|| row_fn(state, y, visible))
         })
 }
 
@@ -1616,6 +1622,9 @@ where
     F: Fn(&mut State, usize, &mut [u8], Option<&mut [u8]>) -> EidosResult<()> + Sync,
 {
     use rayon::prelude::*;
+
+    // Output notes made on workers count toward the caller's tally.
+    let tally = crate::backend_tally::capture();
 
     if rows == 0 || row_bytes == 0 {
         return Ok(());
@@ -1653,7 +1662,7 @@ where
                         reason: "paired mutable Rayon row execution encountered a short final row",
                     },
                 )?;
-                row_pair_fn(state, y, first, None)
+                tally.run(|| row_pair_fn(state, y, first, None))
             }
         })
 }
@@ -1676,6 +1685,9 @@ where
 {
     use rayon::prelude::*;
 
+    // Output notes made on workers count toward the caller's tally.
+    let tally = crate::backend_tally::capture();
+
     if rows == 0 || row_bytes == 0 {
         return Ok(());
     }
@@ -1692,7 +1704,7 @@ where
                     reason: "auxiliary mutable Rayon row execution encountered a short frame row",
                 },
             )?;
-            row_fn(y, visible, auxiliary_row)
+            tally.run(|| row_fn(y, visible, auxiliary_row))
         })
 }
 
@@ -1717,6 +1729,9 @@ where
 {
     use rayon::prelude::*;
 
+    // Output notes made on workers count toward the caller's tally.
+    let tally = crate::backend_tally::capture();
+
     if rows == 0 || row_bytes == 0 {
         return Ok(());
     }
@@ -1735,7 +1750,7 @@ where
                     .ok_or(EidosError::InvalidFrameDescriptor {
                         reason: "two-auxiliary mutable Rayon row execution encountered a short frame row",
                     })?;
-            row_fn(y, visible, first_row, second_row)
+            tally.run(|| row_fn(y, visible, first_row, second_row))
         })
 }
 

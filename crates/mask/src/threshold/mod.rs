@@ -45,7 +45,7 @@ fn measure_luma_threshold(
         CvDimensions::from(&descriptor),
         || {
             let (result, backend) =
-                crate::telemetry::tally_backend(CvBackendKind::Scalar, threshold);
+                eidos_frame::backend_tally::tally(CvBackendKind::Scalar, threshold);
             result?;
             let run = crate::telemetry::luma_to_mask_run(descriptor.fourcc, width, height, backend);
             Ok(((), run))

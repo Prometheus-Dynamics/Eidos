@@ -328,20 +328,14 @@ pub(crate) fn classify_hysteresis_packed_row_shared_thresholds(
     packed_classification: &mut [u8],
 ) {
     let width = state.len().min(packed_classification.len());
-    crate::telemetry::note_backend(eidos_frame::threshold_packed_luma_row_with_backend(
+    eidos_frame::threshold_packed_luma_row(
         channels,
         low,
         width,
         data,
         &mut packed_classification[..width],
-    ));
-    crate::telemetry::note_backend(eidos_frame::threshold_packed_luma_row_with_backend(
-        channels,
-        high,
-        width,
-        data,
-        &mut state[..width],
-    ));
+    );
+    eidos_frame::threshold_packed_luma_row(channels, high, width, data, &mut state[..width]);
     for x in 0..width {
         state[x] = if state[x] != 0 {
             2

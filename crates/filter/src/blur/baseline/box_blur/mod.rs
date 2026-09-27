@@ -1043,16 +1043,20 @@ pub(crate) fn try_blur_rows_3x3_clamp_parallel(
         vertical_sums.fill(0);
         horizontal_sums.resize(scratch_len, 0);
 
-        let backend = crate::backend::RowBackend::default();
-        let report = eidos_frame::row_execution::for_each_visible_row_mut_with_state(
-            dst,
-            0,
-            || Box3x3BandState::new(scratch_len),
-            |state, y, dst_row| {
-                backend.note(state.write_output_row(src, width, height, y, dst_row)?);
-                Ok(())
-            },
-        )?;
+        let (report, backend) =
+            eidos_frame::backend_tally::tally(CvBackendKind::ScalarSpecialized, || {
+                eidos_frame::row_execution::for_each_visible_row_mut_with_state(
+                    dst,
+                    0,
+                    || Box3x3BandState::new(scratch_len),
+                    |state, y, dst_row| {
+                        let row_backend = state.write_output_row(src, width, height, y, dst_row)?;
+                        eidos_frame::backend_tally::note(row_backend, width);
+                        Ok(())
+                    },
+                )
+            });
+        let report = report?;
         debug_assert!(report.used_rayon());
         let transient_scratch_bytes = scratch_len
             .saturating_mul(std::mem::size_of::<u16>())
@@ -1062,7 +1066,7 @@ pub(crate) fn try_blur_rows_3x3_clamp_parallel(
                 report,
                 transient_scratch_bytes,
             },
-            backend.get(),
+            backend,
         )))
     }
 

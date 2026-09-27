@@ -14,6 +14,7 @@ pub use eidos_core::{
 pub type EidosResult<T> = Result<T, EidosError>;
 
 mod allocation;
+pub mod backend_tally;
 mod output;
 mod pixels;
 #[doc(hidden)]

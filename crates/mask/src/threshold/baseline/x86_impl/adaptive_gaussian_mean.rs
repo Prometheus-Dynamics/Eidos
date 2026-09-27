@@ -20,7 +20,7 @@ pub(crate) fn adaptive_mean_box_offset_threshold_row_compact_runs_u16<const RADI
     let len = width
         .min(src_data.len() / src_stride)
         .min(column_sums.len());
-    note_backend(Backend::X86Sse2);
+    eidos_frame::backend_tally::note(Backend::X86Sse2, width);
     unsafe {
         adaptive_mean_box_offset_threshold_row_compact_runs_u16_sse2::<RADIUS>(
             src_data,
@@ -51,7 +51,7 @@ pub(crate) fn adaptive_mean_radius3_offset_threshold_row_bitmask_u16(
     };
     let len = width.min(column_sums.len()).min(src_data.len());
     if eidos_core::detected_x86_features().supports(eidos_core::X86Feature::Avx2) {
-        note_backend(Backend::X86Avx2);
+        eidos_frame::backend_tally::note(Backend::X86Avx2, width);
         unsafe {
             return adaptive_mean_radius3_offset_threshold_row_bitmask_u16_avx2(
                 src_data,
@@ -66,7 +66,7 @@ pub(crate) fn adaptive_mean_radius3_offset_threshold_row_bitmask_u16(
     if !eidos_core::detected_x86_features().supports(eidos_core::X86Feature::Sse2) {
         return 3;
     }
-    note_backend(Backend::X86Sse2);
+    eidos_frame::backend_tally::note(Backend::X86Sse2, width);
     unsafe {
         adaptive_mean_radius3_offset_threshold_row_bitmask_u16_sse2(
             src_data,
@@ -107,7 +107,7 @@ pub(crate) fn adaptive_gaussian_radius3_offset5_threshold_row_u16(
         .min(row5.len())
         .min(row6.len())
         .min(dst_data.len());
-    note_backend(Backend::X86Avx2);
+    eidos_frame::backend_tally::note(Backend::X86Avx2, width);
     unsafe {
         adaptive_gaussian_radius3_offset5_threshold_row_u16_avx2(
             src_data, row0, row1, row2, row3, row4, row5, row6, dst_data, len,
@@ -616,7 +616,6 @@ pub(crate) fn classify_hysteresis_native_row(
         return 0;
     }
     let len = data.len().min(state.len());
-    note_backend(Backend::X86Sse2);
     unsafe { classify_hysteresis_native_row_sse2(data, low, high, state, len) }
 }
 
@@ -630,7 +629,6 @@ pub(crate) fn classify_hysteresis_strided2_row(
         return 0;
     }
     let len = state.len().min(data.len() / 2);
-    note_backend(Backend::X86Sse2);
     unsafe { classify_hysteresis_strided2_row_sse2(data, low, high, state, len) }
 }
 
@@ -717,7 +715,7 @@ pub(crate) fn finalize_hysteresis_state_row(state: &mut [u8]) -> usize {
     if !eidos_core::detected_x86_features().supports(eidos_core::X86Feature::Sse2) {
         return 0;
     }
-    note_backend(Backend::X86Sse2);
+    eidos_frame::backend_tally::note(Backend::X86Sse2, state.len());
     unsafe { finalize_hysteresis_state_row_sse2(state) }
 }
 

@@ -15,7 +15,6 @@ use std::arch::aarch64::{
     vsubq_s16, vsubq_u16, vsubq_u32,
 };
 
-use crate::telemetry::note_backend;
 use eidos_core::CvBackendKind as Backend;
 
 include!("neon_impl/local_stats_rows.rs");

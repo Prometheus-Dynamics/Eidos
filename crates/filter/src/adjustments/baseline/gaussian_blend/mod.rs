@@ -53,26 +53,30 @@ pub(crate) fn try_blend_gaussian_3x3_clamp_parallel_in_place(
         }
 
         let horizontal_sums = horizontal_sums.as_slice();
-        let backend = crate::backend::RowBackend::default();
-        let report = row_execution::for_each_visible_row_mut(frame.as_frame_mut(), 0, |y, row| {
-            let y0 = y.saturating_sub(1);
-            let y2 = (y + 1).min(height - 1);
-            let row0 = &horizontal_sums[y0 * width..(y0 + 1) * width];
-            let row1 = &horizontal_sums[y * width..(y + 1) * width];
-            let row2 = &horizontal_sums[y2 * width..(y2 + 1) * width];
-            backend.note(match plan {
-                GaussianBlendPlan::Linear(mode) => {
-                    blend_gaussian_3x3_linear_row(row, row0, row1, row2, mode)
-                }
-                GaussianBlendPlan::Table(table) => {
-                    blend_gaussian_3x3_table_row(row, row0, row1, row2, table);
-                    CvBackendKind::ScalarSpecialized
-                }
+        let (report, backend) =
+            eidos_frame::backend_tally::tally(CvBackendKind::ScalarSpecialized, || {
+                row_execution::for_each_visible_row_mut(frame.as_frame_mut(), 0, |y, row| {
+                    let y0 = y.saturating_sub(1);
+                    let y2 = (y + 1).min(height - 1);
+                    let row0 = &horizontal_sums[y0 * width..(y0 + 1) * width];
+                    let row1 = &horizontal_sums[y * width..(y + 1) * width];
+                    let row2 = &horizontal_sums[y2 * width..(y2 + 1) * width];
+                    let row_backend = match plan {
+                        GaussianBlendPlan::Linear(mode) => {
+                            blend_gaussian_3x3_linear_row(row, row0, row1, row2, mode)
+                        }
+                        GaussianBlendPlan::Table(table) => {
+                            blend_gaussian_3x3_table_row(row, row0, row1, row2, table);
+                            CvBackendKind::ScalarSpecialized
+                        }
+                    };
+                    eidos_frame::backend_tally::note(row_backend, width);
+                    Ok(())
+                })
             });
-            Ok(())
-        })?;
+        let report = report?;
         debug_assert!(report.used_rayon());
-        Ok(Some((report, backend.get())))
+        Ok(Some((report, backend)))
     }
 
     #[cfg(not(feature = "rayon"))]

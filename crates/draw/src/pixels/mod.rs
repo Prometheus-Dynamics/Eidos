@@ -3,78 +3,34 @@ use eidos_core::{
     CvBackendKind, CvDimensions, CvMetricsState, CvPathKind, CvRun, EidosError, FrameLease,
     VisibleRowMut, VisibleRowsMut,
 };
+use eidos_frame::backend_tally::TallySummary;
 use eidos_frame::{
     FrameFormatClass, PackedChannels, additive_rgba_packed_row, fill_rgba8_row_with_backend,
     read_rgba8, source_over_rgba_packed_row_with_backend, validate_writable, write_rgba8,
 };
 
-/// Pixels one draw call wrote, split by the backend that wrote them.
+/// The record of a draw call that wrote `summary.pixels` pixels in place at
+/// `bytes_per_pixel`.
 ///
-/// Rule: a call reports the backend that wrote the most pixels; ties,
-/// including calls that wrote nothing, report `ScalarSpecialized`. A row a
-/// vector kernel wrote counts entirely as vector, including the short scalar
-/// tail the kernel leaves.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct BackendTally {
-    scalar_pixels: u64,
-    vector_pixels: u64,
-    vector_backend: Option<CvBackendKind>,
+/// A call reports the backend that wrote the most pixels
+/// ([`eidos_frame::backend_tally`]); calls that wrote nothing report
+/// `ScalarSpecialized`. A span a vector kernel wrote counts entirely as
+/// vector, including the short scalar tail the kernel leaves.
+pub(crate) fn draw_run(summary: TallySummary, bytes_per_pixel: usize) -> CvRun {
+    CvRun::new(CvPathKind::Native, summary.backend)
+        .with_pixels(summary.pixels, summary.pixels)
+        .with_io_bytes(0, summary.pixels.saturating_mul(bytes_per_pixel as u64))
 }
 
-impl BackendTally {
-    pub(crate) fn record(&mut self, backend: CvBackendKind, pixels: u64) {
-        match backend {
-            CvBackendKind::Unknown | CvBackendKind::Scalar | CvBackendKind::ScalarSpecialized => {
-                self.scalar_pixels = self.scalar_pixels.saturating_add(pixels);
-            }
-            vector => {
-                self.vector_pixels = self.vector_pixels.saturating_add(pixels);
-                self.vector_backend = Some(vector);
-            }
-        }
-    }
-
-    pub(crate) fn merge(&mut self, other: Self) {
-        self.scalar_pixels = self.scalar_pixels.saturating_add(other.scalar_pixels);
-        self.vector_pixels = self.vector_pixels.saturating_add(other.vector_pixels);
-        if other.vector_backend.is_some() {
-            self.vector_backend = other.vector_backend;
-        }
-    }
-
-    pub(crate) fn backend(&self) -> CvBackendKind {
-        match self.vector_backend {
-            Some(vector) if self.vector_pixels > self.scalar_pixels => vector,
-            _ => CvBackendKind::ScalarSpecialized,
-        }
-    }
-
-    pub(crate) fn pixels(&self) -> u64 {
-        self.scalar_pixels.saturating_add(self.vector_pixels)
-    }
-
-    /// The record of a call that wrote these pixels in place at
-    /// `bytes_per_pixel`.
-    pub(crate) fn run(&self, bytes_per_pixel: usize) -> CvRun {
-        let pixels = self.pixels();
-        CvRun::new(CvPathKind::Native, self.backend())
-            .with_pixels(pixels, pixels)
-            .with_io_bytes(0, pixels.saturating_mul(bytes_per_pixel as u64))
-    }
-}
-
-/// Destination rows of one draw call, with the tally of what wrote them.
+/// Destination rows of one draw call. Writes are noted in the enclosing
+/// [`eidos_frame::backend_tally`].
 pub(crate) struct DrawRows<'a> {
     rows: VisibleRowsMut<'a>,
-    tally: BackendTally,
 }
 
 impl<'a> DrawRows<'a> {
     pub(crate) fn new(rows: VisibleRowsMut<'a>) -> Self {
-        Self {
-            rows,
-            tally: BackendTally::default(),
-        }
+        Self { rows }
     }
 
     pub(crate) fn for_each_row_mut<F>(&mut self, f: F)
@@ -85,15 +41,7 @@ impl<'a> DrawRows<'a> {
     }
 
     pub(crate) fn record(&mut self, backend: CvBackendKind, pixels: u64) {
-        self.tally.record(backend, pixels);
-    }
-
-    pub(crate) fn merge(&mut self, tally: BackendTally) {
-        self.tally.merge(tally);
-    }
-
-    pub(crate) fn tally(&self) -> BackendTally {
-        self.tally
+        eidos_frame::backend_tally::note(backend, pixels as usize);
     }
 }
 
@@ -164,7 +112,7 @@ pub(crate) enum DrawTarget<'rows, 'frame> {
 }
 
 /// Runs one draw call on `frame` under `metrics`, reporting the backend
-/// of the primitive work it performed by the [`BackendTally`] rule.
+/// that wrote most of its pixels.
 pub(crate) fn measure_draw<T>(
     metrics: &mut CvMetricsState,
     frame: &mut FrameLease,
@@ -178,24 +126,28 @@ pub(crate) fn measure_draw<T>(
         || {
             let width = descriptor.width as i32;
             let height = descriptor.height as i32;
-            let (value, tally, bpp) = match validate_writable(frame)?.format_class() {
-                FrameFormatClass::PackedColor(channels) => {
-                    let mut rows = DrawRows::new(frame.visible_rows_mut(0)?);
-                    let value = draw(DrawTarget::Packed(&mut rows, channels, width, height))?;
-                    (value, rows.tally(), channels.bytes_per_pixel())
-                }
-                FrameFormatClass::Luma8 => {
-                    let mut rows = DrawRows::new(frame.visible_rows_mut(0)?);
-                    let value = draw(DrawTarget::Luma(&mut rows, width, height))?;
-                    (value, rows.tally(), 1)
-                }
-                _ => {
-                    return Err(EidosError::UnsupportedFormat {
-                        fourcc: descriptor.fourcc,
-                    });
-                }
-            };
-            Ok((value, tally.run(bpp)))
+            let format = validate_writable(frame)?.format_class();
+            let (value, summary) =
+                eidos_frame::backend_tally::tally_summary(CvBackendKind::ScalarSpecialized, || {
+                    match format {
+                        FrameFormatClass::PackedColor(channels) => {
+                            let mut rows = DrawRows::new(frame.visible_rows_mut(0)?);
+                            let value =
+                                draw(DrawTarget::Packed(&mut rows, channels, width, height))?;
+                            Ok((value, channels.bytes_per_pixel()))
+                        }
+                        FrameFormatClass::Luma8 => {
+                            let mut rows = DrawRows::new(frame.visible_rows_mut(0)?);
+                            let value = draw(DrawTarget::Luma(&mut rows, width, height))?;
+                            Ok((value, 1))
+                        }
+                        _ => Err(EidosError::UnsupportedFormat {
+                            fourcc: descriptor.fourcc,
+                        }),
+                    }
+                });
+            let (value, bpp) = value?;
+            Ok((value, draw_run(summary, bpp)))
         },
     )
 }

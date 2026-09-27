@@ -3,7 +3,6 @@ pub(crate) fn add_u8_to_u16_row(data: &[u8], stride: usize, column_sums: &mut [u
         return 0;
     }
     let len = column_sums.len().min(data.len() / stride);
-    note_backend(Backend::Neon);
     unsafe {
         match stride {
             1 => add_u8_to_u16_row_stride1_neon(data, column_sums, len),
@@ -22,7 +21,6 @@ pub(crate) fn subtract_u8_from_u16_row(
         return 0;
     }
     let len = column_sums.len().min(data.len() / stride);
-    note_backend(Backend::Neon);
     unsafe {
         match stride {
             1 => subtract_u8_from_u16_row_stride1_neon(data, column_sums, len),
@@ -45,7 +43,6 @@ pub(crate) fn add_sub_u8_rows_to_u16_row(
         .len()
         .min(add_data.len() / stride)
         .min(sub_data.len() / stride);
-    note_backend(Backend::Neon);
     unsafe {
         match stride {
             1 => add_sub_u8_rows_to_u16_row_stride1_neon(add_data, sub_data, column_sums, len),
@@ -63,7 +60,6 @@ pub(crate) fn gaussian_radius3_vertical_u16(
     let len = rows
         .iter()
         .fold(width.min(column_sums.len()), |len, row| len.min(row.len()));
-    note_backend(Backend::Neon);
     unsafe { gaussian_radius3_vertical_u16_neon(rows, column_sums, len) }
 }
 
@@ -81,7 +77,6 @@ pub(crate) fn add_local_stats_radius3_row(
         .min(column_sums.len())
         .min(column_squared_sums.len())
         .min(data.len() / stride);
-    note_backend(Backend::Neon);
     unsafe {
         match stride {
             1 => add_local_stats_radius3_row_stride1_neon(
@@ -115,7 +110,6 @@ pub(crate) fn subtract_local_stats_radius3_row(
         .min(column_sums.len())
         .min(column_squared_sums.len())
         .min(data.len() / stride);
-    note_backend(Backend::Neon);
     unsafe {
         match stride {
             1 => subtract_local_stats_radius3_row_stride1_neon(
@@ -174,7 +168,7 @@ pub(crate) fn adaptive_mean_radius3_offset_threshold_row_u16(
         } else {
             src_data.len() / src_stride
         });
-    note_backend(Backend::Neon);
+    eidos_frame::backend_tally::note(Backend::Neon, width);
     unsafe {
         match src_stride {
             1 => adaptive_mean_radius3_offset5_threshold_row_u16_stride1_neon(
@@ -217,7 +211,7 @@ pub(crate) fn adaptive_mean_radius3_offset_threshold_row_runs_shrn_u16(
     } else {
         src_data.len() / src_stride
     });
-    note_backend(Backend::Neon);
+    eidos_frame::backend_tally::note(Backend::Neon, width);
     unsafe {
         match src_stride {
             1 => adaptive_mean_radius3_offset_threshold_row_runs_shrn_stride1_neon(
@@ -269,7 +263,7 @@ pub(crate) fn adaptive_mean_radius3_dark_bright_threshold_row_runs_shrn_u16(
     } else {
         src_data.len() / src_stride
     });
-    note_backend(Backend::Neon);
+    eidos_frame::backend_tally::note(Backend::Neon, width);
     unsafe {
         match src_stride {
             1 => adaptive_mean_radius3_dark_bright_threshold_row_runs_shrn_stride1_neon(
@@ -321,7 +315,7 @@ pub(crate) fn adaptive_mean_radius3_offset_threshold_row_compact_runs_shrn_u16(
     } else {
         src_data.len() / src_stride
     });
-    note_backend(Backend::Neon);
+    eidos_frame::backend_tally::note(Backend::Neon, width);
     unsafe {
         match src_stride {
             1 => adaptive_mean_radius3_offset_threshold_row_compact_runs_shrn_stride1_neon(
@@ -368,7 +362,7 @@ pub(crate) fn adaptive_mean_box_offset_threshold_row_compact_runs_shrn_u16<const
     } else {
         src_data.len() / src_stride
     });
-    note_backend(Backend::Neon);
+    eidos_frame::backend_tally::note(Backend::Neon, width);
     unsafe {
         match src_stride {
             1 => adaptive_mean_box_offset_threshold_row_compact_runs_shrn_stride1_neon::<RADIUS>(
@@ -416,7 +410,7 @@ pub(crate) fn adaptive_mean_large_box_offset_threshold_row_compact_runs_u16<cons
     } else {
         src_data.len() / src_stride
     });
-    note_backend(Backend::Neon);
+    eidos_frame::backend_tally::note(Backend::Neon, width);
     unsafe {
         match src_stride {
             1 => adaptive_mean_large_box_offset_threshold_row_compact_runs_neon::<RADIUS, 1>(
@@ -469,7 +463,7 @@ pub(crate) fn adaptive_mean_radius5_add_sub_threshold_row_compact_runs_shrn_u16(
         })
         .min(add_data.len())
         .min(sub_data.len());
-    note_backend(Backend::Neon);
+    eidos_frame::backend_tally::note(Backend::Neon, width);
     unsafe {
         match (src_stride, polarity) {
             (1, ThresholdPolarity::Binary) => {
@@ -569,7 +563,7 @@ pub(crate) fn adaptive_mean_box_add_sub_threshold_row_compact_runs_shrn_u16<cons
         })
         .min(add_data.len())
         .min(sub_data.len());
-    note_backend(Backend::Neon);
+    eidos_frame::backend_tally::note(Backend::Neon, width);
     unsafe {
         match (src_stride, polarity) {
             (1, ThresholdPolarity::Binary) => {
@@ -645,7 +639,7 @@ pub(crate) fn adaptive_mean_box_offset_threshold_row_compact_runs_mask_shrn_u16<
         } else {
             src_data.len() / src_stride
         });
-    note_backend(Backend::Neon);
+    eidos_frame::backend_tally::note(Backend::Neon, width);
     unsafe {
         match src_stride {
             1 => {
@@ -695,7 +689,7 @@ pub(crate) fn adaptive_mean_radius3_offset_threshold_row_bitmask_shrn_u16(
     } else {
         src_data.len() / src_stride
     });
-    note_backend(Backend::Neon);
+    eidos_frame::backend_tally::note(Backend::Neon, width);
     unsafe {
         match src_stride {
             1 => adaptive_mean_radius3_offset_threshold_row_bitmask_shrn_stride1_neon(
@@ -740,7 +734,7 @@ pub(crate) fn adaptive_mean_box_offset_threshold_row_bitmask_shrn_u16<const RADI
     } else {
         src_data.len() / src_stride
     });
-    note_backend(Backend::Neon);
+    eidos_frame::backend_tally::note(Backend::Neon, width);
     unsafe {
         match src_stride {
             1 => adaptive_mean_box_offset_threshold_row_bitmask_shrn_stride1_neon::<RADIUS>(

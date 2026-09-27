@@ -24,7 +24,7 @@ pub(crate) fn adaptive_gaussian_radius3_offset5_threshold_row_u16(
         .min(row5.len())
         .min(row6.len())
         .min(dst_data.len());
-    note_backend(Backend::Neon);
+    eidos_frame::backend_tally::note(Backend::Neon, width);
     unsafe {
         adaptive_gaussian_radius3_offset5_threshold_row_u16_neon(
             src_data, row0, row1, row2, row3, row4, row5, row6, dst_data, len,
@@ -39,7 +39,6 @@ pub(crate) fn classify_hysteresis_native_row(
     state: &mut [u8],
 ) -> usize {
     let len = data.len().min(state.len());
-    note_backend(Backend::Neon);
     unsafe { classify_hysteresis_native_row_neon(data, low, high, state, len) }
 }
 
@@ -50,12 +49,11 @@ pub(crate) fn classify_hysteresis_strided2_row(
     state: &mut [u8],
 ) -> usize {
     let len = state.len().min(data.len() / 2);
-    note_backend(Backend::Neon);
     unsafe { classify_hysteresis_strided2_row_neon(data, low, high, state, len) }
 }
 
 pub(crate) fn finalize_hysteresis_state_row(state: &mut [u8]) -> usize {
-    note_backend(Backend::Neon);
+    eidos_frame::backend_tally::note(Backend::Neon, state.len());
     unsafe { finalize_hysteresis_state_row_neon(state) }
 }
 

@@ -1,0 +1,141 @@
+//! Which backend wrote an operation's output.
+//!
+//! One rule for every operation: an operation reports the backend that wrote
+//! the majority of its output pixels. Intermediate passes (column sums,
+//! histograms, statistics, luma materialization) do not count, so an
+//! operation only reports a vector backend when the pass that produces its
+//! output is vectorized.
+//!
+//! [`tally`] scopes a count to one operation call. Kernels that write output
+//! call [`note`] with the backend they ran and the pixels they wrote. The
+//! count is shared and atomic, and [`crate::row_execution`] carries it onto
+//! its Rayon workers, so notes made on any worker are included. Code that
+//! spawns its own Rayon work does the same with [`capture`].
+
+use std::cell::RefCell;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use eidos_core::CvBackendKind;
+
+const KINDS: [CvBackendKind; 9] = [
+    CvBackendKind::Unknown,
+    CvBackendKind::Scalar,
+    CvBackendKind::ScalarSpecialized,
+    CvBackendKind::X86Sse2,
+    CvBackendKind::X86Ssse3,
+    CvBackendKind::X86Sse41,
+    CvBackendKind::X86Avx2,
+    CvBackendKind::Neon,
+    CvBackendKind::PortableSimd,
+];
+
+/// Output pixels written per backend during one operation call.
+#[derive(Default)]
+struct Counts([AtomicU64; KINDS.len()]);
+
+impl Counts {
+    fn add(&self, backend: CvBackendKind, pixels: u64) {
+        self.0[backend as usize].fetch_add(pixels, Ordering::Relaxed);
+    }
+
+    fn add_all(&self, other: &Self) {
+        for (target, source) in self.0.iter().zip(&other.0) {
+            target.fetch_add(source.load(Ordering::Relaxed), Ordering::Relaxed);
+        }
+    }
+
+    fn total(&self) -> u64 {
+        self.0
+            .iter()
+            .map(|count| count.load(Ordering::Relaxed))
+            .sum()
+    }
+
+    /// The backend with the most output pixels. Ties go to the earlier,
+    /// narrower kind, and an empty count yields `None`.
+    fn majority(&self) -> Option<CvBackendKind> {
+        let mut best: Option<(CvBackendKind, u64)> = None;
+        for kind in KINDS {
+            let pixels = self.0[kind as usize].load(Ordering::Relaxed);
+            if pixels != 0 && best.is_none_or(|(_, most)| pixels > most) {
+                best = Some((kind, pixels));
+            }
+        }
+        best.map(|(kind, _)| kind)
+    }
+}
+
+thread_local! {
+    static CURRENT: RefCell<Option<Arc<Counts>>> = const { RefCell::new(None) };
+}
+
+/// What one tallied call wrote.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TallySummary {
+    /// The backend that wrote the majority of the output pixels, or the
+    /// fallback when nothing was noted.
+    pub backend: CvBackendKind,
+    /// Output pixels noted across all backends.
+    pub pixels: u64,
+}
+
+/// Runs `work` with a fresh count and returns the backend that wrote the
+/// majority of the output pixels noted during it, or `fallback` when nothing
+/// was noted. The count also rolls up into any enclosing tally.
+pub fn tally<T>(fallback: CvBackendKind, work: impl FnOnce() -> T) -> (T, CvBackendKind) {
+    let (value, summary) = tally_summary(fallback, work);
+    (value, summary.backend)
+}
+
+/// [`tally`], also returning how many output pixels were noted.
+pub fn tally_summary<T>(fallback: CvBackendKind, work: impl FnOnce() -> T) -> (T, TallySummary) {
+    let counts = Arc::new(Counts::default());
+    let outer = CURRENT.with(|current| current.replace(Some(Arc::clone(&counts))));
+    let value = work();
+    CURRENT.with(|current| *current.borrow_mut() = outer.clone());
+    if let Some(outer) = outer {
+        outer.add_all(&counts);
+    }
+    let summary = TallySummary {
+        backend: counts.majority().unwrap_or(fallback),
+        pixels: counts.total(),
+    };
+    (value, summary)
+}
+
+/// Records that `backend` wrote `pixels` output pixels, for the enclosing
+/// [`tally`] if there is one.
+#[inline]
+pub fn note(backend: CvBackendKind, pixels: usize) {
+    if pixels == 0 {
+        return;
+    }
+    CURRENT.with(|current| {
+        if let Some(counts) = current.borrow().as_ref() {
+            counts.add(backend, pixels as u64);
+        }
+    });
+}
+
+/// The calling thread's active tally, to carry onto worker threads.
+#[derive(Clone, Default)]
+pub struct TallyContext(Option<Arc<Counts>>);
+
+/// Captures the active tally so work run on other threads is counted.
+pub fn capture() -> TallyContext {
+    TallyContext(CURRENT.with(|current| current.borrow().clone()))
+}
+
+impl TallyContext {
+    /// Runs `work` on this thread with the captured tally active.
+    pub fn run<T>(&self, work: impl FnOnce() -> T) -> T {
+        if self.0.is_none() {
+            return work();
+        }
+        let outer = CURRENT.with(|current| current.replace(self.0.clone()));
+        let value = work();
+        CURRENT.with(|current| *current.borrow_mut() = outer);
+        value
+    }
+}

@@ -5,15 +5,12 @@ pub(crate) fn add_u8_to_u16_row(data: &[u8], stride: usize, column_sums: &mut [u
     let len = column_sums.len().min(data.len() / stride);
     match stride {
         1 if eidos_core::detected_x86_features().supports(eidos_core::X86Feature::Avx2) => {
-            note_backend(Backend::X86Avx2);
             unsafe { add_u8_to_u16_row_stride1_avx2(data, column_sums, len) }
         }
         1 => {
-            note_backend(Backend::X86Sse2);
             unsafe { add_u8_to_u16_row_stride1_sse2(data, column_sums, len) }
         }
         2 => {
-            note_backend(Backend::X86Sse2);
             unsafe { add_u8_to_u16_row_stride2_sse2(data, column_sums, len) }
         }
         _ => 0,
@@ -31,15 +28,12 @@ pub(crate) fn subtract_u8_from_u16_row(
     let len = column_sums.len().min(data.len() / stride);
     match stride {
         1 if eidos_core::detected_x86_features().supports(eidos_core::X86Feature::Avx2) => {
-            note_backend(Backend::X86Avx2);
             unsafe { subtract_u8_from_u16_row_stride1_avx2(data, column_sums, len) }
         }
         1 => {
-            note_backend(Backend::X86Sse2);
             unsafe { subtract_u8_from_u16_row_stride1_sse2(data, column_sums, len) }
         }
         2 => {
-            note_backend(Backend::X86Sse2);
             unsafe { subtract_u8_from_u16_row_stride2_sse2(data, column_sums, len) }
         }
         _ => 0,
@@ -61,15 +55,12 @@ pub(crate) fn add_sub_u8_rows_to_u16_row(
         .min(sub_data.len() / stride);
     match stride {
         1 if eidos_core::detected_x86_features().supports(eidos_core::X86Feature::Avx2) => {
-            note_backend(Backend::X86Avx2);
             unsafe { add_sub_u8_rows_to_u16_row_stride1_avx2(add_data, sub_data, column_sums, len) }
         }
         1 => {
-            note_backend(Backend::X86Sse2);
             unsafe { add_sub_u8_rows_to_u16_row_stride1_sse2(add_data, sub_data, column_sums, len) }
         }
         2 => {
-            note_backend(Backend::X86Sse2);
             unsafe { add_sub_u8_rows_to_u16_row_stride2_sse2(add_data, sub_data, column_sums, len) }
         }
         _ => 0,
@@ -87,7 +78,6 @@ pub(crate) fn gaussian_radius3_vertical_u16(
     let len = rows
         .iter()
         .fold(width.min(column_sums.len()), |len, row| len.min(row.len()));
-    note_backend(Backend::X86Sse2);
     unsafe { gaussian_radius3_vertical_u16_sse2(rows, column_sums, len) }
 }
 
@@ -105,9 +95,6 @@ pub(crate) fn add_local_stats_radius3_row(
         .min(column_sums.len())
         .min(column_squared_sums.len())
         .min(data.len() / stride);
-    if matches!(stride, 1 | 2) {
-        note_backend(Backend::X86Sse2);
-    }
     match stride {
         1 => unsafe {
             add_local_stats_radius3_row_stride1_sse2(data, column_sums, column_squared_sums, len)
@@ -133,9 +120,6 @@ pub(crate) fn subtract_local_stats_radius3_row(
         .min(column_sums.len())
         .min(column_squared_sums.len())
         .min(data.len() / stride);
-    if matches!(stride, 1 | 2) {
-        note_backend(Backend::X86Sse2);
-    }
     match stride {
         1 => unsafe {
             subtract_local_stats_radius3_row_stride1_sse2(
@@ -694,7 +678,7 @@ pub(crate) fn adaptive_mean_radius3_offset_threshold_row_u16(
         .min(dst_data.len());
     if src_stride == 1 {
         if eidos_core::detected_x86_features().supports(eidos_core::X86Feature::Avx2) {
-            note_backend(Backend::X86Avx2);
+            eidos_frame::backend_tally::note(Backend::X86Avx2, width);
             return unsafe {
                 adaptive_mean_radius3_offset5_threshold_row_u16_avx2(
                     src_data,
@@ -706,7 +690,7 @@ pub(crate) fn adaptive_mean_radius3_offset_threshold_row_u16(
                 )
             };
         }
-        note_backend(Backend::X86Sse2);
+        eidos_frame::backend_tally::note(Backend::X86Sse2, width);
         unsafe {
             adaptive_mean_radius3_offset5_threshold_row_u16_sse2(
                 src_data,
@@ -718,7 +702,7 @@ pub(crate) fn adaptive_mean_radius3_offset_threshold_row_u16(
             )
         }
     } else if src_stride == 2 {
-        note_backend(Backend::X86Sse2);
+        eidos_frame::backend_tally::note(Backend::X86Sse2, width);
         unsafe {
             adaptive_mean_radius3_offset5_threshold_row_u16_strided2_sse2(
                 src_data,
@@ -756,7 +740,7 @@ pub(crate) fn adaptive_mean_radius3_offset_threshold_row_compact_runs_u16(
         .min(src_data.len() / src_stride)
         .min(column_sums.len());
     if src_stride == 1 {
-        note_backend(Backend::X86Sse2);
+        eidos_frame::backend_tally::note(Backend::X86Sse2, width);
         unsafe {
             return adaptive_mean_radius3_offset_threshold_row_compact_runs_u16_sse2(
                 src_data,

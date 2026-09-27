@@ -30,7 +30,6 @@ use std::arch::x86_64::{
     _mm256_slli_epi16, _mm256_storeu_si256, _mm256_sub_epi16, _mm256_xor_si256,
 };
 
-use crate::telemetry::note_backend;
 use eidos_core::CvBackendKind as Backend;
 
 include!("x86_impl/local_stats_rows.rs");

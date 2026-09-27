@@ -194,7 +194,6 @@ fn draw_horizontal_line_span(
     };
     let end_byte = span.end_byte(channels)?;
     let mut result = Ok(());
-    let mut tally = BackendTally::default();
     rows.for_each_row_mut(|y, mut row| {
         if y != span.y || result.is_err() {
             return;
@@ -206,9 +205,8 @@ fn draw_horizontal_line_span(
             return;
         }
         let backend = write_span(row.data(), channels, span, color, config.blend);
-        tally.record(backend, span.width as u64);
+        eidos_frame::backend_tally::note(backend, span.width);
     });
-    rows.merge(tally);
     result
 }
 
