@@ -29,8 +29,11 @@ pub(crate) fn build_luma_frame(
     LumaFrame::try_from_frame(build_frame(size, fourcc)?)
 }
 
-pub(crate) fn build_edge_frame(size: BenchFrameSize) -> Result<EdgeFrame, EidosError> {
-    EdgeFrame::try_from_frame(build_frame(size, FourCc::R8)?)
+pub(crate) fn build_edge_frame(
+    size: BenchFrameSize,
+    fourcc: FourCc,
+) -> Result<EdgeFrame, EidosError> {
+    EdgeFrame::try_from_frame(build_frame(size, fourcc)?)
 }
 
 pub(crate) fn build_mask_frame(

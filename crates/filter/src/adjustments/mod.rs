@@ -10,8 +10,9 @@ use crate::{
 };
 use eidos_core::{
     CvBackendKind, CvDimensions, CvMetricsState, CvOperationId, CvParallelismKind,
-    CvPathDeclaration, CvPathKind, EidosError, FourCc,
+    CvPathDeclaration, CvPathKind, CvRun, EidosError, FourCc,
 };
+use eidos_frame::row_execution::ExecutionSummary;
 use eidos_frame::{
     LumaPolicy, LumaSourceKind, luma_source, row_execution, validate_no_alias_if_required,
     validate_same_dimensions, validate_writable,
@@ -70,6 +71,18 @@ pub(crate) const fn in_place_luma_paths(
 
 pub(crate) fn luma_frame_bytes(width: u32, height: u32) -> u64 {
     u64::from(width) * u64::from(height)
+}
+
+/// A serial, scalar, in-place luma call that reads the frame `passes` times
+/// and writes it once.
+pub(crate) fn scalar_in_place_luma_run(
+    descriptor: &eidos_core::FrameLeaseDescriptor,
+    passes: u64,
+) -> CvRun {
+    let pixels = luma_frame_bytes(descriptor.width, descriptor.height);
+    CvRun::new(CvPathKind::Native, CvBackendKind::ScalarSpecialized)
+        .with_pixels(pixels, pixels)
+        .with_io_bytes(pixels * passes, pixels)
 }
 
 pub(crate) fn apply_luma_lut_in_place(

@@ -1,7 +1,7 @@
 use super::*;
 use crate::adjustments::baseline::{
     GaussianBlendLinearMode, GaussianBlendPlan, blend_gaussian_3x3_clamp_in_place,
-    blend_gaussian_3x3_clamp_linear_in_place, gaussian_blend_backend, gaussian_blur_into_scratch,
+    blend_gaussian_3x3_clamp_linear_in_place, gaussian_blur_into_scratch,
     try_blend_gaussian_3x3_clamp_parallel_in_place,
 };
 use std::time::Instant;
@@ -49,7 +49,6 @@ impl UnsharpMask {
         validate_writable(args.frame.as_frame_mut())?;
         self.metrics.select_path(CvPathKind::Native);
         let amount = self.config.amount.max(0.0);
-        let width = descriptor.width as usize;
         if self.config.radius == 1
             && self.config.border == crate::BorderMode::Clamp
             && let Some(mode) = GaussianBlendLinearMode::unsharp_amount(amount)
@@ -60,27 +59,26 @@ impl UnsharpMask {
                 &mut self.horizontal_sums,
                 GaussianBlendPlan::Linear(mode),
             )?;
-            if let Some(execution) = execution {
+            if let Some((execution, backend)) = execution {
                 self.metrics
                     .record_stage_timing(3, blend_start.elapsed().as_nanos());
                 self.record_successful_metrics(
                     descriptor.width,
                     descriptor.height,
-                    gaussian_blend_backend(width, true),
+                    backend,
                     Some(execution),
                 );
                 self.metrics.finish(timer);
                 return Ok(());
             }
-            blend_gaussian_3x3_clamp_linear_in_place(args.frame, &mut self.horizontal_sums, mode)?;
+            let backend = blend_gaussian_3x3_clamp_linear_in_place(
+                args.frame,
+                &mut self.horizontal_sums,
+                mode,
+            )?;
             self.metrics
                 .record_stage_timing(3, blend_start.elapsed().as_nanos());
-            self.record_successful_metrics(
-                descriptor.width,
-                descriptor.height,
-                gaussian_blend_backend(width, true),
-                None,
-            );
+            self.record_successful_metrics(descriptor.width, descriptor.height, backend, None);
             self.metrics.finish(timer);
             return Ok(());
         }
@@ -98,13 +96,13 @@ impl UnsharpMask {
                 &mut self.horizontal_sums,
                 GaussianBlendPlan::Table(&self.blend_table),
             )?;
-            if let Some(execution) = execution {
+            if let Some((execution, backend)) = execution {
                 self.metrics
                     .record_stage_timing(3, blend_start.elapsed().as_nanos());
                 self.record_successful_metrics(
                     descriptor.width,
                     descriptor.height,
-                    gaussian_blend_backend(width, false),
+                    backend,
                     Some(execution),
                 );
                 self.metrics.finish(timer);
@@ -120,7 +118,7 @@ impl UnsharpMask {
             self.record_successful_metrics(
                 descriptor.width,
                 descriptor.height,
-                gaussian_blend_backend(width, false),
+                CvBackendKind::ScalarSpecialized,
                 None,
             );
             self.metrics.finish(timer);

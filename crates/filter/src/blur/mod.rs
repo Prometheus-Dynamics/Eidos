@@ -57,6 +57,7 @@ macro_rules! luma_filter_paths {
         }
     };
 }
+pub(crate) use luma_filter_paths;
 
 #[cfg(not(test))]
 mod baseline;
@@ -112,6 +113,15 @@ pub(crate) const fn luma_filter_path(
         1,
     )
     .with_scratch(true)
+}
+
+/// Path a luma source actually took: native luma bytes or luma derived from
+/// packed/YUYV samples.
+pub(crate) const fn luma_source_path(kind: LumaSourceKind) -> CvPathKind {
+    match kind {
+        LumaSourceKind::Native | LumaSourceKind::Nv12 => CvPathKind::Native,
+        LumaSourceKind::Yuyv | LumaSourceKind::PackedColor(_) => CvPathKind::DerivedLuma,
+    }
 }
 
 pub(crate) fn luma_filter_kernel(

@@ -785,6 +785,8 @@ fn median9_u8_blocks(mut values: [[u8; 16]; 9]) -> [u8; 16] {
     values[4]
 }
 
+/// Writes one clamp-border 3x3 gradient magnitude row and returns the backend
+/// whose vector body ran; rows too narrow for it report `ScalarSpecialized`.
 pub fn gradient_3x3_magnitude_u8_clamp_row(
     mode: Gradient3x3MagnitudeMode,
     row0: &[u8],
@@ -792,20 +794,24 @@ pub fn gradient_3x3_magnitude_u8_clamp_row(
     row2: &[u8],
     width: usize,
     dst: &mut [u8],
-) {
+) -> eidos_core::CvBackendKind {
+    use eidos_core::CvBackendKind;
     let len = width
         .min(row0.len())
         .min(row1.len())
         .min(row2.len())
         .min(dst.len());
     if len == 0 {
-        return;
+        return CvBackendKind::ScalarSpecialized;
     }
     dst[0] = gradient_3x3_magnitude_u8_clamp_pixel(mode, row0, row1, row2, 0, len);
     #[cfg(all(feature = "neon", target_arch = "aarch64"))]
-    let x = neon::gradient_3x3_magnitude_u8_clamp_row(mode, row0, row1, row2, len, dst);
+    let (x, vector) = (
+        neon::gradient_3x3_magnitude_u8_clamp_row(mode, row0, row1, row2, len, dst),
+        CvBackendKind::Neon,
+    );
     #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
-    let x = x86::gradient_3x3_magnitude_u8_clamp_row(mode, row0, row1, row2, len, dst);
+    let (x, vector) = x86::gradient_3x3_magnitude_u8_clamp_row(mode, row0, row1, row2, len, dst);
     #[cfg(all(
         feature = "simd",
         not(any(
@@ -813,23 +819,31 @@ pub fn gradient_3x3_magnitude_u8_clamp_row(
             all(feature = "neon", target_arch = "aarch64")
         ))
     ))]
-    let x = if crate::row_kernels::simd::gradient_is_preferred() {
-        crate::row_kernels::simd::gradient_3x3_magnitude_u8_clamp_interior(
-            mode, row0, row1, row2, len, dst,
+    let (x, vector) = if crate::row_kernels::simd::gradient_is_preferred() {
+        (
+            crate::row_kernels::simd::gradient_3x3_magnitude_u8_clamp_interior(
+                mode, row0, row1, row2, len, dst,
+            ),
+            CvBackendKind::PortableSimd,
         )
     } else {
-        1
+        (1, CvBackendKind::ScalarSpecialized)
     };
     #[cfg(not(any(
         feature = "simd",
         all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")),
         all(feature = "neon", target_arch = "aarch64")
     )))]
-    let x = 1usize;
+    let (x, vector) = (1usize, CvBackendKind::ScalarSpecialized);
     let _ = gradient_3x3_magnitude_u8_clamp_scalar_interior(mode, row0, row1, row2, x, len, dst);
     if len > 1 {
         let last = len - 1;
         dst[last] = gradient_3x3_magnitude_u8_clamp_pixel(mode, row0, row1, row2, last, len);
+    }
+    if x > 1 {
+        vector
+    } else {
+        CvBackendKind::ScalarSpecialized
     }
 }
 

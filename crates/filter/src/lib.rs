@@ -5,6 +5,7 @@ pub use eidos_sampling::BorderMode;
 pub type EidosResult<T> = Result<T, EidosError>;
 
 mod adjustments;
+mod backend;
 mod blur;
 mod clahe;
 mod contracts;

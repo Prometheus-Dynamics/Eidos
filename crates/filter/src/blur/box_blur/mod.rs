@@ -75,8 +75,10 @@ impl BoxBlur {
         } else {
             Ok(None)
         };
+        // The reported backend is the one the vertical pass (which writes the
+        // output pixels) ran; see `crate::backend` for the labeling rule.
         let (result, execution) = match parallel {
-            Ok(Some(execution)) => (Ok(()), Some(execution)),
+            Ok(Some((execution, backend))) => (Ok(backend), Some(execution)),
             Ok(None) => (
                 blur_rows(
                     self.config,
@@ -93,20 +95,8 @@ impl BoxBlur {
             ),
             Err(err) => (Err(err), None),
         };
-        if result.is_ok() {
-            self.metrics.select_backend(
-                if self.config.radius == 1
-                    && self.config.border == BorderMode::Clamp
-                    && matches!(
-                        src_rows.kind(),
-                        LumaSourceKind::Native | LumaSourceKind::Nv12
-                    )
-                {
-                    box_3x3_backend()
-                } else {
-                    CvBackendKind::ScalarSpecialized
-                },
-            );
+        if let Ok(backend) = result {
+            self.metrics.select_backend(backend);
             self.metrics.select_parallelism(
                 if execution.is_some_and(|execution| execution.report.used_rayon()) {
                     CvParallelismKind::Rayon
@@ -131,37 +121,8 @@ impl BoxBlur {
             self.metrics.record_scratch_high_water(scratch_bytes);
         }
         self.metrics.finish(timer);
-        result
+        result.map(|_| ())
     }
-}
-
-#[cfg(all(feature = "neon", target_arch = "aarch64"))]
-fn box_3x3_backend() -> CvBackendKind {
-    CvBackendKind::Neon
-}
-
-#[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
-fn box_3x3_backend() -> CvBackendKind {
-    let features = eidos_core::detected_x86_features();
-    if features.supports(eidos_core::X86Feature::Avx2) {
-        return CvBackendKind::X86Avx2;
-    }
-    if features.supports(eidos_core::X86Feature::Sse2) {
-        return CvBackendKind::X86Sse2;
-    }
-    CvBackendKind::ScalarSpecialized
-}
-
-#[cfg(not(any(
-    all(feature = "neon", target_arch = "aarch64"),
-    all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))
-)))]
-fn box_3x3_backend() -> CvBackendKind {
-    #[cfg(feature = "simd")]
-    if eidos_frame::row_kernels::simd::is_preferred_u8_backend() {
-        return CvBackendKind::PortableSimd;
-    }
-    CvBackendKind::ScalarSpecialized
 }
 
 eidos_core::impl_cv_instrumented_op!(BoxBlur, CvOperationId::FilterBoxBlur);

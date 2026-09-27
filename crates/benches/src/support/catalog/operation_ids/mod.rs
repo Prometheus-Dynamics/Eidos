@@ -51,46 +51,6 @@ pub(crate) fn mask_operation_id(operation: &str) -> CvOperationId {
     }
 }
 
-pub(crate) fn filter_operation_id(operation: &str) -> CvOperationId {
-    match operation {
-        "blur_gaussian" => CvOperationId::FilterGaussianBlur,
-        "blur_median" | "blur_median_radius2" => CvOperationId::FilterMedianBlur,
-        "convolve_luma" => CvOperationId::FilterConvolveLuma,
-        "edge_luma" => CvOperationId::FilterEdgeLuma,
-        "sobel_edges" => CvOperationId::FilterSobelEdges,
-        "prewitt_edges" | "scharr_edges" => CvOperationId::FilterEdgeLuma,
-        "compute_gradient" => CvOperationId::FilterGradientOutput,
-        "convolve_luma_f32" => CvOperationId::FilterConvolveLumaF32,
-        "contrast_stretch" => CvOperationId::FilterContrastStretch,
-        "tile_percentile_contrast_stretch" => CvOperationId::FilterTilePercentileContrastStretch,
-        "tile_mean_stddev_normalize" => CvOperationId::FilterTileMeanStddevNormalize,
-        "tile_mean_stddev_fixed_point_normalize" => {
-            CvOperationId::FilterTileMeanStddevFixedPointNormalize
-        }
-        "integral_mean_stddev_normalize" => CvOperationId::FilterIntegralMeanStddevNormalize,
-        "row_ring_mean_stddev_normalize" => CvOperationId::FilterRowRingMeanStddevNormalize,
-        "tile_mean_gain_map_correction" => CvOperationId::FilterTileMeanGainMapCorrection,
-        "min_max_normalize" => CvOperationId::FilterMinMaxNormalize,
-        "apply_lut" => CvOperationId::FilterApplyLut,
-        "filter_bilateral" => CvOperationId::FilterBilateral,
-        "filter_fast_guided" => CvOperationId::FilterFastGuided,
-        "filter_local" | "filter_local_range_radius2" => CvOperationId::FilterLocal,
-        "denoise_speckles" => CvOperationId::FilterSpeckleDenoise,
-        "difference_of_gaussians" => CvOperationId::FilterDifferenceOfGaussians,
-        "laplacian_of_gaussian" => CvOperationId::FilterLaplacianOfGaussian,
-        "non_max_suppression" => CvOperationId::FilterNonMaxSuppression,
-        "build_pyramid" => CvOperationId::FilterImagePyramid,
-        "gamma_correction" => CvOperationId::FilterGammaCorrection,
-        "log_intensity_correction" => CvOperationId::FilterLogIntensityCorrection,
-        "equalize_histogram" => CvOperationId::FilterEqualizeHistogram,
-        "unsharp_mask" => CvOperationId::FilterUnsharpMask,
-        "high_boost_sharpen" => CvOperationId::FilterHighBoostSharpen,
-        "clahe" => CvOperationId::FilterClahe,
-        "clahe_64bin" => CvOperationId::FilterClahe64,
-        _ => CvOperationId::Unknown,
-    }
-}
-
 pub(crate) fn color_operation_id(operation: &str) -> CvOperationId {
     match operation {
         "threshold_color" => CvOperationId::ColorMask,

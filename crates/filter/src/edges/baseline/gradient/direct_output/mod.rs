@@ -5,7 +5,7 @@ pub(crate) fn gradient_output_rows_clamp_direct(
     magnitude: &mut crate::EdgeFrame,
     orientation: &mut crate::LumaFrame,
     luma_ring: &mut Vec<u8>,
-) -> EidosResult<()> {
+) -> EidosResult<CvBackendKind> {
     let plan = gradient_kernel(config.kernel).ok_or(EidosError::IncompatibleFrames {
         reason: "gradient output requires a directional edge kernel",
     })?;
@@ -69,6 +69,7 @@ pub(crate) fn gradient_output_rows_clamp_direct(
         LumaSourceKind::PackedColor(_) => {
             luma_ring.resize(width.saturating_mul(3), 0);
             let mut tags = [usize::MAX; 3];
+            let mut backend = CvBackendKind::ScalarSpecialized;
             for y in 0..height {
                 let y0 = y.saturating_sub(1);
                 let y1 = y;
@@ -83,7 +84,7 @@ pub(crate) fn gradient_output_rows_clamp_direct(
                     visible_output_row_mut(magnitude_data, magnitude_stride, width, y)?;
                 let orientation_row =
                     visible_output_row_mut(orientation_data, orientation_stride, width, y)?;
-                write_gradient_output_direct_row(
+                backend = write_gradient_output_direct_row(
                     a,
                     b,
                     c,
@@ -94,7 +95,7 @@ pub(crate) fn gradient_output_rows_clamp_direct(
                     orientation_row,
                 );
             }
-            Ok(())
+            Ok(backend)
         }
     }
 }
@@ -109,7 +110,8 @@ pub(crate) fn gradient_output_direct_strided_rows(
     magnitude_stride: usize,
     orientation_data: &mut [u8],
     orientation_stride: usize,
-) -> EidosResult<()> {
+) -> EidosResult<CvBackendKind> {
+    let mut backend = CvBackendKind::ScalarSpecialized;
     for y in 0..height {
         let rows = clamp_triplet(src, y, height)?;
         let a = rows[0].data();
@@ -123,7 +125,7 @@ pub(crate) fn gradient_output_direct_strided_rows(
         let magnitude_row = visible_output_row_mut(magnitude_data, magnitude_stride, width, y)?;
         let orientation_row =
             visible_output_row_mut(orientation_data, orientation_stride, width, y)?;
-        write_gradient_output_direct_row(
+        backend = write_gradient_output_direct_row(
             a,
             b,
             c,
@@ -134,7 +136,7 @@ pub(crate) fn gradient_output_direct_strided_rows(
             orientation_row,
         );
     }
-    Ok(())
+    Ok(backend)
 }
 
 pub(crate) fn visible_output_row_mut(
@@ -168,9 +170,9 @@ pub(crate) fn write_gradient_output_direct_row(
     plan: GradientKernelPlan,
     magnitude: &mut [u8],
     orientation: &mut [u8],
-) {
+) -> CvBackendKind {
     if width == 0 {
-        return;
+        return CvBackendKind::ScalarSpecialized;
     }
     let kernel = match gradient_clamp_kind(plan) {
         GradientClampKind::Sobel => SobelLikeKernel::Sobel,
@@ -184,9 +186,11 @@ pub(crate) fn write_gradient_output_direct_row(
             SobelLikeKernel::Prewitt => Gradient3x3MagnitudeMode::Prewitt,
             SobelLikeKernel::Scharr => Gradient3x3MagnitudeMode::Scharr,
         };
-        gradient_3x3_magnitude_u8_clamp_row(mode, a, b, c, width, magnitude);
+        // Magnitude is the primary output, so its kernel sets the label; the
+        // orientation row is secondary scalar output (see `crate::backend`).
+        let backend = gradient_3x3_magnitude_u8_clamp_row(mode, a, b, c, width, magnitude);
         write_gradient_orientation_direct_row(a, b, c, width, kernel, orientation);
-        return;
+        return backend;
     }
     write_gradient_output_direct_pixel(
         a,
@@ -223,6 +227,7 @@ pub(crate) fn write_gradient_output_direct_row(
             &mut orientation[x],
         );
     }
+    CvBackendKind::ScalarSpecialized
 }
 
 pub(crate) fn write_gradient_orientation_direct_row(

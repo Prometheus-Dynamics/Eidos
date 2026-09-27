@@ -3,20 +3,41 @@ use crate::adjustments::baseline::{build_stretch_table, min_max_luma};
 
 impl MinMaxNormalize {
     pub fn new() -> Self {
-        Self
+        Self {
+            metrics: CvMetricsState::new(CvOperationId::FilterMinMaxNormalize),
+        }
     }
 
     pub fn apply(&mut self, args: LumaInPlaceArgs<'_>) -> EidosResult<(u8, u8)> {
-        validate_luma_dst(args.frame)?;
-        validate_writable(args.frame.as_frame_mut())?;
-        let (min_value, max_value) = min_max_luma(args.frame)?;
-        if min_value == max_value || (min_value == 0 && max_value == u8::MAX) {
-            return Ok((min_value, max_value));
-        }
-        let mut table = [0u8; 256];
-        build_stretch_table(min_value, max_value, &mut table);
-        apply_luma_lut_in_place(args.frame, &table)?;
-        Ok((min_value, max_value))
+        let descriptor = args.frame.as_frame().descriptor();
+        self.metrics.measure(
+            descriptor.fourcc,
+            descriptor.fourcc,
+            CvDimensions::from(&descriptor),
+            || {
+                validate_luma_dst(args.frame)?;
+                validate_writable(args.frame.as_frame_mut())?;
+                // The min/max scan is auxiliary; the scalar LUT pass writes
+                // the output, so it sets the backend.
+                let (min_value, max_value) = min_max_luma(args.frame)?;
+                let pixels = luma_frame_bytes(descriptor.width, descriptor.height);
+                let run = CvRun::new(CvPathKind::Native, CvBackendKind::ScalarSpecialized);
+                if min_value == max_value || (min_value == 0 && max_value == u8::MAX) {
+                    let run = run.with_pixels(pixels, 0).with_io_bytes(pixels, 0);
+                    return Ok(((min_value, max_value), run));
+                }
+                let mut table = [0u8; 256];
+                build_stretch_table(min_value, max_value, &mut table);
+                let execution = apply_luma_lut_in_place(args.frame, &table)?;
+                let run = run
+                    .with_pixels(pixels, pixels)
+                    .with_io_bytes(pixels * 2, pixels);
+                Ok((
+                    (min_value, max_value),
+                    ExecutionSummary::from(execution).on(run),
+                ))
+            },
+        )
     }
 }
 
@@ -25,3 +46,12 @@ impl Default for MinMaxNormalize {
         Self::new()
     }
 }
+
+eidos_core::impl_cv_instrumented_op!(
+    MinMaxNormalize,
+    CvOperationId::FilterMinMaxNormalize,
+    paths = &MIN_MAX_NORMALIZE_PATHS
+);
+
+const MIN_MAX_NORMALIZE_PATHS: [CvPathDeclaration; 2] =
+    in_place_luma_paths(CvOperationId::FilterMinMaxNormalize, 2, false);

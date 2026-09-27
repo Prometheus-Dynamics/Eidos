@@ -284,13 +284,23 @@ fn normalization_facades_preserve_validation_and_error_precedence() {
 }
 
 #[test]
-fn minmax_normalize_remains_a_copyable_unit_operation() {
-    fn assert_copy<T: Copy>() {}
-    assert_copy::<MinMaxNormalize>();
-    assert_eq!(std::mem::size_of::<MinMaxNormalize>(), 0);
-    let op = MinMaxNormalize::new();
-    let copied = op;
-    assert_eq!(op, copied);
+fn minmax_normalize_reports_its_scalar_lut_pass() {
+    let mut frame = formatted_luma_frame(FixtureFormat::R8, 4, 1, 3, &[10, 20, 30, 40]);
+    let mut op = MinMaxNormalize::new().with_metrics_level(CvMetricsLevel::Summary);
+    assert_eq!(
+        op.clone(),
+        MinMaxNormalize::default().with_metrics_level(CvMetricsLevel::Summary)
+    );
+    let range = op
+        .apply(LumaInPlaceArgs { frame: &mut frame })
+        .expect("normalize");
+    assert_eq!(range, (10, 40));
+    let metrics = op.metrics();
+    assert_eq!(metrics.operation_id, CvOperationId::FilterMinMaxNormalize);
+    assert_eq!(metrics.selected_path, CvPathKind::Native);
+    assert_eq!(metrics.selected_backend, CvBackendKind::ScalarSpecialized);
+    assert_eq!(metrics.counters.input_pixels_read, 4);
+    assert_eq!(metrics.counters.output_pixels_written, 4);
 }
 
 #[cfg(feature = "rayon")]

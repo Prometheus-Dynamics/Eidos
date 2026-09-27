@@ -13,6 +13,7 @@ impl ContrastStretch {
             config,
             table,
             exact_affine,
+            metrics: CvMetricsState::new(CvOperationId::FilterContrastStretch),
         }
     }
 
@@ -21,22 +22,45 @@ impl ContrastStretch {
     }
 
     pub fn apply(&mut self, args: LumaInPlaceArgs<'_>) -> EidosResult<()> {
-        validate_luma_dst(args.frame)?;
-        validate_writable(args.frame.as_frame_mut())?;
-        if self.config.low >= self.config.high {
-            return Err(EidosError::InvalidFrameDescriptor {
-                reason: "contrast stretch low must be less than high",
-            });
-        }
-        if self.config.low == 0 && self.config.high == u8::MAX {
-            return Ok(());
-        }
-        if let Some(affine) = self.exact_affine {
-            let range = self.config.high - self.config.low;
-            apply_luma_exact_stretch_affine_in_place(args.frame, self.config.low, range, affine)
-                .map(|_| ())
-        } else {
-            apply_luma_lut_in_place(args.frame, &self.table).map(|_| ())
-        }
+        let descriptor = args.frame.as_frame().descriptor();
+        let (config, table, exact_affine) = (self.config, &self.table, self.exact_affine);
+        self.metrics.measure(
+            descriptor.fourcc,
+            descriptor.fourcc,
+            CvDimensions::from(&descriptor),
+            || {
+                validate_luma_dst(args.frame)?;
+                validate_writable(args.frame.as_frame_mut())?;
+                if config.low >= config.high {
+                    return Err(EidosError::InvalidFrameDescriptor {
+                        reason: "contrast stretch low must be less than high",
+                    });
+                }
+                let run = CvRun::new(CvPathKind::Native, CvBackendKind::ScalarSpecialized);
+                if config.low == 0 && config.high == u8::MAX {
+                    return Ok(((), run));
+                }
+                let execution = if let Some(affine) = exact_affine {
+                    let range = config.high - config.low;
+                    apply_luma_exact_stretch_affine_in_place(args.frame, config.low, range, affine)?
+                } else {
+                    apply_luma_lut_in_place(args.frame, table)?
+                };
+                let pixels = luma_frame_bytes(descriptor.width, descriptor.height);
+                let run = run
+                    .with_pixels(pixels, pixels)
+                    .with_io_bytes(pixels, pixels);
+                Ok(((), ExecutionSummary::from(execution).on(run)))
+            },
+        )
     }
 }
+
+eidos_core::impl_cv_instrumented_op!(
+    ContrastStretch,
+    CvOperationId::FilterContrastStretch,
+    paths = &CONTRAST_STRETCH_PATHS
+);
+
+const CONTRAST_STRETCH_PATHS: [CvPathDeclaration; 2] =
+    in_place_luma_paths(CvOperationId::FilterContrastStretch, 1, false);

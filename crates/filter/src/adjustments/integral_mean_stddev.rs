@@ -6,6 +6,7 @@ impl IntegralMeanStddevNormalize {
             config,
             integral: Vec::new(),
             squared_integral: Vec::new(),
+            metrics: CvMetricsState::new(CvOperationId::FilterIntegralMeanStddevNormalize),
         }
     }
 
@@ -29,75 +30,106 @@ impl IntegralMeanStddevNormalize {
     }
 
     pub fn apply(&mut self, args: LumaInPlaceArgs<'_>) -> EidosResult<()> {
-        validate_luma_dst(args.frame)?;
-        validate_writable(args.frame.as_frame_mut())?;
-        if self.config.target_stddev == 0 || self.config.min_stddev == 0 {
-            return Err(EidosError::InvalidFrameDescriptor {
-                reason: "integral mean/stddev normalization stddev values must be non-zero",
-            });
-        }
-
-        let shape = args.frame.as_frame().plane_shape(0)?;
-        let width = shape.width;
-        let height = shape.height;
-        let integral_stride = width.saturating_add(1);
-        let integral_len = integral_stride.saturating_mul(height.saturating_add(1));
-        self.integral.clear();
-        self.squared_integral.clear();
-        self.integral.resize(integral_len, 0);
-        self.squared_integral.resize(integral_len, 0);
-
-        let mut planes = args.frame.as_frame_mut().planes_mut();
-        let Some(mut plane) = planes.pop() else {
-            return Err(EidosError::InvalidFrameDescriptor {
-                reason: "integral mean/stddev normalize frame has no luma plane",
-            });
-        };
-        let stride = plane.stride();
-        let data = plane.data();
-
-        for y in 0..height {
-            let row = integral_normalize_row(data, stride, y, "source")?;
-            let mut row_sum = 0u32;
-            let mut row_squared_sum = 0u64;
-            for (x, &sample) in row.iter().enumerate().take(width) {
-                let value = u32::from(sample);
-                row_sum = row_sum.saturating_add(value);
-                row_squared_sum =
-                    row_squared_sum.saturating_add(u64::from(value.saturating_mul(value)));
-                self.integral[(y + 1) * integral_stride + x + 1] =
-                    self.integral[y * integral_stride + x + 1].saturating_add(row_sum);
-                self.squared_integral[(y + 1) * integral_stride + x + 1] = self.squared_integral
-                    [y * integral_stride + x + 1]
-                    .saturating_add(row_squared_sum);
-            }
-        }
-
-        let radius = self.config.radius;
-        let target_mean = self.config.target_mean as f32;
-        let target_stddev = self.config.target_stddev as f32;
-        let min_stddev = self.config.min_stddev as f32;
-        for y in 0..height {
-            let y0 = y.saturating_sub(radius);
-            let y1 = y.saturating_add(radius).saturating_add(1).min(height);
-            let row = integral_normalize_row_mut(data, stride, y, "destination")?;
-            for (x, pixel) in row.iter_mut().enumerate().take(width) {
-                let x0 = x.saturating_sub(radius);
-                let x1 = x.saturating_add(radius).saturating_add(1).min(width);
-                let sum = integral_sum(&self.integral, integral_stride, x0, y0, x1, y1);
-                let squared_sum =
-                    integral_sum_u64(&self.squared_integral, integral_stride, x0, y0, x1, y1);
-                let count = (x1 - x0).saturating_mul(y1 - y0).max(1) as f32;
-                let mean = sum as f32 / count;
-                let variance = (squared_sum as f32 / count - mean * mean).max(0.0);
-                let stddev = variance.sqrt().max(min_stddev);
-                let normalized = ((*pixel as f32 - mean) * (target_stddev / stddev)) + target_mean;
-                *pixel = normalized.round().clamp(0.0, 255.0) as u8;
-            }
-        }
-        Ok(())
+        let descriptor = args.frame.as_frame().descriptor();
+        let Self {
+            config,
+            integral,
+            squared_integral,
+            metrics,
+        } = self;
+        metrics.measure(
+            descriptor.fourcc,
+            descriptor.fourcc,
+            CvDimensions::from(&descriptor),
+            || {
+                integral_normalize(*config, integral, squared_integral, args.frame)?;
+                Ok(((), scalar_in_place_luma_run(&descriptor, 2)))
+            },
+        )
     }
 }
+
+fn integral_normalize(
+    config: IntegralMeanStddevNormalizeConfig,
+    integral: &mut Vec<u32>,
+    squared_integral: &mut Vec<u64>,
+    frame: &mut eidos_core::LumaFrame,
+) -> EidosResult<()> {
+    validate_luma_dst(frame)?;
+    validate_writable(frame.as_frame_mut())?;
+    if config.target_stddev == 0 || config.min_stddev == 0 {
+        return Err(EidosError::InvalidFrameDescriptor {
+            reason: "integral mean/stddev normalization stddev values must be non-zero",
+        });
+    }
+
+    let shape = frame.as_frame().plane_shape(0)?;
+    let width = shape.width;
+    let height = shape.height;
+    let integral_stride = width.saturating_add(1);
+    let integral_len = integral_stride.saturating_mul(height.saturating_add(1));
+    integral.clear();
+    squared_integral.clear();
+    integral.resize(integral_len, 0);
+    squared_integral.resize(integral_len, 0);
+
+    let mut planes = frame.as_frame_mut().planes_mut();
+    let Some(mut plane) = planes.pop() else {
+        return Err(EidosError::InvalidFrameDescriptor {
+            reason: "integral mean/stddev normalize frame has no luma plane",
+        });
+    };
+    let stride = plane.stride();
+    let data = plane.data();
+
+    for y in 0..height {
+        let row = integral_normalize_row(data, stride, y, "source")?;
+        let mut row_sum = 0u32;
+        let mut row_squared_sum = 0u64;
+        for (x, &sample) in row.iter().enumerate().take(width) {
+            let value = u32::from(sample);
+            row_sum = row_sum.saturating_add(value);
+            row_squared_sum =
+                row_squared_sum.saturating_add(u64::from(value.saturating_mul(value)));
+            integral[(y + 1) * integral_stride + x + 1] =
+                integral[y * integral_stride + x + 1].saturating_add(row_sum);
+            squared_integral[(y + 1) * integral_stride + x + 1] =
+                squared_integral[y * integral_stride + x + 1].saturating_add(row_squared_sum);
+        }
+    }
+
+    let radius = config.radius;
+    let target_mean = config.target_mean as f32;
+    let target_stddev = config.target_stddev as f32;
+    let min_stddev = config.min_stddev as f32;
+    for y in 0..height {
+        let y0 = y.saturating_sub(radius);
+        let y1 = y.saturating_add(radius).saturating_add(1).min(height);
+        let row = integral_normalize_row_mut(data, stride, y, "destination")?;
+        for (x, pixel) in row.iter_mut().enumerate().take(width) {
+            let x0 = x.saturating_sub(radius);
+            let x1 = x.saturating_add(radius).saturating_add(1).min(width);
+            let sum = integral_sum(integral, integral_stride, x0, y0, x1, y1);
+            let squared_sum = integral_sum_u64(squared_integral, integral_stride, x0, y0, x1, y1);
+            let count = (x1 - x0).saturating_mul(y1 - y0).max(1) as f32;
+            let mean = sum as f32 / count;
+            let variance = (squared_sum as f32 / count - mean * mean).max(0.0);
+            let stddev = variance.sqrt().max(min_stddev);
+            let normalized = ((*pixel as f32 - mean) * (target_stddev / stddev)) + target_mean;
+            *pixel = normalized.round().clamp(0.0, 255.0) as u8;
+        }
+    }
+    Ok(())
+}
+
+eidos_core::impl_cv_instrumented_op!(
+    IntegralMeanStddevNormalize,
+    CvOperationId::FilterIntegralMeanStddevNormalize,
+    paths = &INTEGRAL_NORMALIZE_PATHS
+);
+
+const INTEGRAL_NORMALIZE_PATHS: [CvPathDeclaration; 2] =
+    in_place_luma_paths(CvOperationId::FilterIntegralMeanStddevNormalize, 2, true);
 
 fn integral_normalize_row<'a>(
     data: &'a [u8],

@@ -4,7 +4,7 @@ pub(crate) fn non_max_suppression_rows(
     orientation: &crate::LumaFrame,
     dst: &mut crate::EdgeFrame,
     config: NonMaxSuppressionConfig,
-) -> EidosResult<()> {
+) -> EidosResult<CvBackendKind> {
     let mag_rows = magnitude.as_frame().visible_rows(0)?;
     let ori_rows = orientation.as_frame().visible_rows(0)?;
     let width = mag_rows.row_bytes();
@@ -55,7 +55,7 @@ pub(crate) fn non_max_suppression_rows(
             row.data()[x] = if value >= n0 && value >= n1 { value } else { 0 };
         }
     });
-    result
+    result.map(|()| CvBackendKind::ScalarSpecialized)
 }
 
 pub(crate) fn non_max_suppression_rows_interior(
@@ -65,8 +65,9 @@ pub(crate) fn non_max_suppression_rows_interior(
     width: usize,
     height: usize,
     threshold: u8,
-) -> EidosResult<()> {
+) -> EidosResult<CvBackendKind> {
     let mut result = Ok(());
+    let mut backend = CvBackendKind::ScalarSpecialized;
     dst_rows.for_each_row_mut(|y, mut row| {
         if result.is_err() {
             return;
@@ -132,22 +133,33 @@ pub(crate) fn non_max_suppression_rows_interior(
             return;
         }
         #[cfg(all(feature = "neon", target_arch = "aarch64"))]
-        let mut x = super::super::neon::non_max_suppression_interior_row(
-            prev, curr, next, ori, dst, threshold,
+        let (mut x, vector) = (
+            super::super::neon::non_max_suppression_interior_row(
+                prev, curr, next, ori, dst, threshold,
+            ),
+            CvBackendKind::Neon,
         );
         #[cfg(all(
             not(all(feature = "neon", target_arch = "aarch64")),
             feature = "x86",
             any(target_arch = "x86", target_arch = "x86_64")
         ))]
-        let mut x = super::super::x86::non_max_suppression_interior_row(
-            prev, curr, next, ori, dst, threshold,
+        let (mut x, vector) = (
+            super::super::x86::non_max_suppression_interior_row(
+                prev, curr, next, ori, dst, threshold,
+            ),
+            CvBackendKind::X86Ssse3,
         );
         #[cfg(not(any(
             all(feature = "neon", target_arch = "aarch64"),
             all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))
         )))]
-        let mut x = 1usize;
+        let (mut x, vector) = (1usize, CvBackendKind::ScalarSpecialized);
+        // The vector kernels return the first column they left for the
+        // scalar loop; anything past column 1 means they ran.
+        if x > 1 {
+            backend = vector;
+        }
         macro_rules! suppress_one {
             ($x:expr) => {{
                 let idx = $x;
@@ -188,7 +200,7 @@ pub(crate) fn non_max_suppression_rows_interior(
                 0
             });
     });
-    result
+    result.map(|()| backend)
 }
 
 pub(crate) fn non_max_suppression_pixel(

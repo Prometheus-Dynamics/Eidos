@@ -431,16 +431,21 @@ pub(super) fn gradient_3x3_magnitude_u8_clamp_row(
     row2: &[u8],
     width: usize,
     dst: &mut [u8],
-) -> usize {
+) -> (usize, eidos_core::CvBackendKind) {
+    use eidos_core::CvBackendKind;
     if has_avx2() {
-        return unsafe {
-            gradient_3x3_magnitude_u8_clamp_row_avx2(mode, row0, row1, row2, width, dst)
-        };
+        return (
+            unsafe { gradient_3x3_magnitude_u8_clamp_row_avx2(mode, row0, row1, row2, width, dst) },
+            CvBackendKind::X86Avx2,
+        );
     }
     if !has_sse2() {
-        return 1;
+        return (1, CvBackendKind::ScalarSpecialized);
     }
-    unsafe { gradient_3x3_magnitude_u8_clamp_row_sse2(mode, row0, row1, row2, width, dst) }
+    (
+        unsafe { gradient_3x3_magnitude_u8_clamp_row_sse2(mode, row0, row1, row2, width, dst) },
+        CvBackendKind::X86Sse2,
+    )
 }
 
 #[target_feature(enable = "sse2")]

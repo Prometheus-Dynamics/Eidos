@@ -1069,37 +1069,17 @@ fn box_3x3_clamp_oracle(src: &[u8], width: usize, height: usize) -> Vec<u8> {
     out
 }
 
+/// The vertical pass writes the output, so it sets the backend; the AVX2/SSE2
+/// horizontal pass on x86 is auxiliary.
 #[cfg(all(feature = "rayon", feature = "neon", target_arch = "aarch64"))]
 fn expected_parallel_box_backend() -> CvBackendKind {
     CvBackendKind::Neon
 }
 
-#[cfg(all(
-    feature = "rayon",
-    feature = "x86",
-    any(target_arch = "x86", target_arch = "x86_64")
-))]
-fn expected_parallel_box_backend() -> CvBackendKind {
-    let features = eidos_core::detected_x86_features();
-    if features.supports(eidos_core::X86Feature::Avx2) {
-        return CvBackendKind::X86Avx2;
-    }
-    if features.supports(eidos_core::X86Feature::Sse2) {
-        return CvBackendKind::X86Sse2;
-    }
-    CvBackendKind::ScalarSpecialized
-}
-
-#[cfg(all(
-    feature = "rayon",
-    not(any(
-        all(feature = "neon", target_arch = "aarch64"),
-        all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))
-    ))
-))]
+#[cfg(all(feature = "rayon", not(all(feature = "neon", target_arch = "aarch64"))))]
 fn expected_parallel_box_backend() -> CvBackendKind {
     #[cfg(feature = "simd")]
-    if eidos_frame::row_kernels::simd::is_preferred_u8_backend() {
+    if eidos_frame::row_kernels::simd::is_hardware_accelerated() {
         return CvBackendKind::PortableSimd;
     }
     CvBackendKind::ScalarSpecialized

@@ -517,10 +517,8 @@ fn expected_gaussian_sharpen_backend(width: usize) -> CvBackendKind {
         all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))
     ))
 ))]
-fn expected_gaussian_sharpen_backend(width: usize) -> CvBackendKind {
-    #[cfg(feature = "simd")]
-    if width >= 18 && eidos_frame::row_kernels::simd::is_preferred_u8_backend() {
-        return CvBackendKind::PortableSimd;
-    }
+fn expected_gaussian_sharpen_backend(_width: usize) -> CvBackendKind {
+    // Only the auxiliary horizontal pass has a portable-SIMD kernel; the blend
+    // that writes the output is scalar.
     CvBackendKind::ScalarSpecialized
 }

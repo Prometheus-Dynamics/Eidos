@@ -11,44 +11,6 @@ pub(crate) enum GaussianBlendPlan<'a> {
     Table(&'a [u8]),
 }
 
-pub(crate) fn gaussian_blend_backend(width: usize, linear_plan: bool) -> CvBackendKind {
-    let minimum_width = if linear_plan { 8 } else { 18 };
-    if width < minimum_width {
-        return CvBackendKind::ScalarSpecialized;
-    }
-    gaussian_blend_vector_backend()
-}
-
-#[cfg(all(feature = "neon", target_arch = "aarch64"))]
-fn gaussian_blend_vector_backend() -> CvBackendKind {
-    CvBackendKind::Neon
-}
-
-#[cfg(all(
-    not(all(feature = "neon", target_arch = "aarch64")),
-    feature = "x86",
-    any(target_arch = "x86", target_arch = "x86_64")
-))]
-fn gaussian_blend_vector_backend() -> CvBackendKind {
-    if eidos_core::detected_x86_features().supports(eidos_core::X86Feature::Sse2) {
-        CvBackendKind::X86Sse2
-    } else {
-        CvBackendKind::ScalarSpecialized
-    }
-}
-
-#[cfg(not(any(
-    all(feature = "neon", target_arch = "aarch64"),
-    all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))
-)))]
-fn gaussian_blend_vector_backend() -> CvBackendKind {
-    #[cfg(feature = "simd")]
-    if eidos_frame::row_kernels::simd::is_preferred_u8_backend() {
-        return CvBackendKind::PortableSimd;
-    }
-    CvBackendKind::ScalarSpecialized
-}
-
 /// Full-horizontal-scratch route for a large native in-place 3x3 Gaussian
 /// blend. The original frame is not modified until every horizontal row has
 /// been captured, so the output rows are independent and can safely use the
@@ -57,7 +19,7 @@ pub(crate) fn try_blend_gaussian_3x3_clamp_parallel_in_place(
     frame: &mut crate::LumaFrame,
     horizontal_sums: &mut Vec<u16>,
     plan: GaussianBlendPlan<'_>,
-) -> EidosResult<Option<row_execution::RowExecutionReport>> {
+) -> EidosResult<Option<(row_execution::RowExecutionReport, CvBackendKind)>> {
     #[cfg(feature = "rayon")]
     {
         let shape = frame.as_frame().plane_shape(0)?;
@@ -91,24 +53,26 @@ pub(crate) fn try_blend_gaussian_3x3_clamp_parallel_in_place(
         }
 
         let horizontal_sums = horizontal_sums.as_slice();
+        let backend = crate::backend::RowBackend::default();
         let report = row_execution::for_each_visible_row_mut(frame.as_frame_mut(), 0, |y, row| {
             let y0 = y.saturating_sub(1);
             let y2 = (y + 1).min(height - 1);
             let row0 = &horizontal_sums[y0 * width..(y0 + 1) * width];
             let row1 = &horizontal_sums[y * width..(y + 1) * width];
             let row2 = &horizontal_sums[y2 * width..(y2 + 1) * width];
-            match plan {
+            backend.note(match plan {
                 GaussianBlendPlan::Linear(mode) => {
-                    blend_gaussian_3x3_linear_row(row, row0, row1, row2, mode);
+                    blend_gaussian_3x3_linear_row(row, row0, row1, row2, mode)
                 }
                 GaussianBlendPlan::Table(table) => {
                     blend_gaussian_3x3_table_row(row, row0, row1, row2, table);
+                    CvBackendKind::ScalarSpecialized
                 }
-            }
+            });
             Ok(())
         })?;
         debug_assert!(report.used_rayon());
-        Ok(Some(report))
+        Ok(Some((report, backend.get())))
     }
 
     #[cfg(not(feature = "rayon"))]
@@ -224,10 +188,11 @@ pub(crate) fn blend_gaussian_3x3_clamp_linear_in_place(
     frame: &mut crate::LumaFrame,
     horizontal_sums: &mut Vec<u16>,
     mode: GaussianBlendLinearMode,
-) -> EidosResult<usize> {
+) -> EidosResult<CvBackendKind> {
     let shape = frame.as_frame().plane_shape(0)?;
     let width = shape.width;
     let height = shape.height;
+    let mut backend = CvBackendKind::ScalarSpecialized;
     horizontal_sums.resize(width.saturating_mul(3), 0);
     let mut tags = [usize::MAX; 3];
     let mut planes = frame.as_frame_mut().planes_mut();
@@ -270,9 +235,9 @@ pub(crate) fn blend_gaussian_3x3_clamp_linear_in_place(
             .ok_or(EidosError::InvalidFrameDescriptor {
                 reason: "luma row is outside plane data",
             })?;
-        blend_gaussian_3x3_linear_row(row, row0, row1, row2, mode);
+        backend = blend_gaussian_3x3_linear_row(row, row0, row1, row2, mode);
     }
-    Ok(width)
+    Ok(backend)
 }
 
 #[derive(Clone, Copy)]
@@ -308,14 +273,27 @@ impl GaussianBlendLinearMode {
     }
 }
 
+/// Blends one row and returns the backend that ran. The SSE2 and NEON
+/// kernels are eight lanes wide; narrower rows run only their scalar tails.
 pub(crate) fn blend_gaussian_3x3_linear_row(
     row: &mut [u8],
     row0: &[u16],
     row1: &[u16],
     row2: &[u16],
     mode: GaussianBlendLinearMode,
-) {
+) -> CvBackendKind {
     let len = row.len().min(row0.len()).min(row1.len()).min(row2.len());
+    #[cfg(any(
+        all(feature = "neon", target_arch = "aarch64"),
+        all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))
+    ))]
+    let vector = |backend| {
+        if len >= 8 {
+            backend
+        } else {
+            CvBackendKind::ScalarSpecialized
+        }
+    };
     #[cfg(all(feature = "neon", target_arch = "aarch64"))]
     {
         if super::neon::blend_gaussian_3x3_linear_row(
@@ -325,7 +303,7 @@ pub(crate) fn blend_gaussian_3x3_linear_row(
             &row2[..len],
             mode,
         ) {
-            return;
+            return vector(CvBackendKind::Neon);
         }
     }
     #[cfg(all(
@@ -341,7 +319,7 @@ pub(crate) fn blend_gaussian_3x3_linear_row(
             &row2[..len],
             mode,
         ) {
-            return;
+            return vector(CvBackendKind::X86Sse2);
         }
     }
     match mode {
@@ -373,6 +351,7 @@ pub(crate) fn blend_gaussian_3x3_linear_row(
             );
         }
     }
+    CvBackendKind::ScalarSpecialized
 }
 
 #[inline(always)]

@@ -10,7 +10,8 @@ pub(crate) fn blur_rows(
     horizontal_tags: &mut Vec<usize>,
     luma_ring: &mut Vec<u8>,
     luma_tags: &mut Vec<usize>,
-) -> EidosResult<()> {
+) -> EidosResult<CvBackendKind> {
+    const SCALAR: CvBackendKind = CvBackendKind::ScalarSpecialized;
     if config.radius == 1 && config.border == BorderMode::Clamp {
         if cfg!(not(any(
             feature = "simd",
@@ -28,7 +29,8 @@ pub(crate) fn blur_rows(
                     horizontal_sums_u16,
                     luma_ring,
                     luma_tags,
-                );
+                )
+                .map(|()| SCALAR);
             }
             let mut dst = dst_frame.visible_rows_mut(0)?;
             return blur_rows_3x3_clamp_scalar(
@@ -38,7 +40,8 @@ pub(crate) fn blur_rows(
                 horizontal_sums_u16,
                 luma_ring,
                 luma_tags,
-            );
+            )
+            .map(|()| SCALAR);
         }
         let mut dst = dst_frame.visible_rows_mut(0)?;
         if matches!(src.kind(), LumaSourceKind::Native | LumaSourceKind::Nv12) {
@@ -49,7 +52,7 @@ pub(crate) fn blur_rows(
                 horizontal_sums_u16,
             );
         }
-        return blur_rows_3x3_clamp(src, &mut dst, vertical_sums, horizontal_sums);
+        return blur_rows_3x3_clamp(src, &mut dst, vertical_sums, horizontal_sums).map(|()| SCALAR);
     }
     if config.radius == 2 && config.border == BorderMode::Clamp {
         vertical_sums.resize(src.width(), 0);
@@ -62,7 +65,8 @@ pub(crate) fn blur_rows(
                 horizontal_tags,
                 luma_ring,
                 luma_tags,
-            );
+            )
+            .map(|()| SCALAR);
         }
         let mut dst = dst_frame.visible_rows_mut(0)?;
         return blur_rows_5x5_clamp(
@@ -72,7 +76,8 @@ pub(crate) fn blur_rows(
             horizontal_tags,
             luma_ring,
             luma_tags,
-        );
+        )
+        .map(|()| SCALAR);
     }
     if config.radius == 3 && config.border == BorderMode::Clamp {
         horizontal_sums.clear();
@@ -85,7 +90,8 @@ pub(crate) fn blur_rows(
             horizontal_tags,
             luma_ring,
             luma_tags,
-        );
+        )
+        .map(|()| SCALAR);
     }
     let radius = config.radius as i32;
     let width = src.width();
@@ -146,7 +152,7 @@ pub(crate) fn blur_rows(
             result = Err(err);
         }
     });
-    result
+    result.map(|()| SCALAR)
 }
 
 fn blur_rows_3x3_clamp_scalar_contiguous(
@@ -1017,7 +1023,7 @@ pub(crate) fn try_blur_rows_3x3_clamp_parallel(
     dst: &mut eidos_core::FrameLease,
     vertical_sums: &mut Vec<u32>,
     horizontal_sums: &mut Vec<u16>,
-) -> EidosResult<Option<ParallelBlurExecution>> {
+) -> EidosResult<Option<(ParallelBlurExecution, CvBackendKind)>> {
     #[cfg(feature = "rayon")]
     {
         let width = src.width();
@@ -1037,20 +1043,27 @@ pub(crate) fn try_blur_rows_3x3_clamp_parallel(
         vertical_sums.fill(0);
         horizontal_sums.resize(scratch_len, 0);
 
+        let backend = crate::backend::RowBackend::default();
         let report = eidos_frame::row_execution::for_each_visible_row_mut_with_state(
             dst,
             0,
             || Box3x3BandState::new(scratch_len),
-            |state, y, dst_row| state.write_output_row(src, width, height, y, dst_row),
+            |state, y, dst_row| {
+                backend.note(state.write_output_row(src, width, height, y, dst_row)?);
+                Ok(())
+            },
         )?;
         debug_assert!(report.used_rayon());
         let transient_scratch_bytes = scratch_len
             .saturating_mul(std::mem::size_of::<u16>())
             .saturating_mul(report.worker_threads());
-        Ok(Some(ParallelBlurExecution {
-            report,
-            transient_scratch_bytes,
-        }))
+        Ok(Some((
+            ParallelBlurExecution {
+                report,
+                transient_scratch_bytes,
+            },
+            backend.get(),
+        )))
     }
 
     #[cfg(not(feature = "rayon"))]
@@ -1082,7 +1095,7 @@ impl Box3x3BandState {
         height: usize,
         y: usize,
         dst: &mut [u8],
-    ) -> EidosResult<()> {
+    ) -> EidosResult<CvBackendKind> {
         let source_rows = [y.saturating_sub(1), y, y.saturating_add(1).min(height - 1)];
         for source_y in source_rows {
             self.ensure_horizontal_row(src, width, source_y)?;
@@ -1091,8 +1104,7 @@ impl Box3x3BandState {
         let row0 = scratch_row_u16(&self.horizontal_sums, width, source_rows[0] % 3)?;
         let row1 = scratch_row_u16(&self.horizontal_sums, width, source_rows[1] % 3)?;
         let row2 = scratch_row_u16(&self.horizontal_sums, width, source_rows[2] % 3)?;
-        box_3tap_vertical_row(row0, row1, row2, dst, width);
-        Ok(())
+        Ok(box_3tap_vertical_row(row0, row1, row2, dst, width))
     }
 
     fn ensure_horizontal_row(
@@ -1176,11 +1188,12 @@ pub(crate) fn blur_rows_3x3_clamp_native_u16(
     dst: &mut eidos_core::VisibleRowsMut<'_>,
     vertical_sums: &mut Vec<u32>,
     horizontal_sums: &mut Vec<u16>,
-) -> EidosResult<()> {
+) -> EidosResult<CvBackendKind> {
     let width = src.width();
     let height = src.len();
+    let mut backend = CvBackendKind::ScalarSpecialized;
     if width == 0 || height == 0 {
-        return Ok(());
+        return Ok(backend);
     }
     vertical_sums.resize(width, 0);
     vertical_sums.fill(0);
@@ -1219,7 +1232,7 @@ pub(crate) fn blur_rows_3x3_clamp_native_u16(
                     return;
                 }
             };
-            box_3tap_vertical_row(row0, row1, row2, dst_row.data(), width);
+            backend = box_3tap_vertical_row(row0, row1, row2, dst_row.data(), width);
         }
         if y + 1 < height {
             let logical_new_y = y as i32 + 2;
@@ -1247,7 +1260,7 @@ pub(crate) fn blur_rows_3x3_clamp_native_u16(
             }
         }
     });
-    result
+    result.map(|()| backend)
 }
 
 fn box_blur_3x3_clamp_scalar_row(rows: [&[u8]; 3], dst: &mut [u8]) {
@@ -1360,10 +1373,26 @@ fn rounded_divide_by_9(sum: u16) -> u8 {
     ((u32::from(sum + 4) * 7_282) >> 16) as u8
 }
 
-fn box_3tap_vertical_row(row0: &[u16], row1: &[u16], row2: &[u16], dst: &mut [u8], width: usize) {
+/// Writes one output row of the 3x3 box and returns the backend that ran.
+/// Both vector kernels are eight lanes wide; narrower rows run only their
+/// scalar tails.
+fn box_3tap_vertical_row(
+    row0: &[u16],
+    row1: &[u16],
+    row2: &[u16],
+    dst: &mut [u8],
+    width: usize,
+) -> CvBackendKind {
+    let vector = |backend| {
+        if width >= 8 {
+            backend
+        } else {
+            CvBackendKind::ScalarSpecialized
+        }
+    };
     #[cfg(all(feature = "neon", target_arch = "aarch64"))]
     if super::neon::box_3tap_vertical_row_u16(row0, row1, row2, dst, width) {
-        return;
+        return vector(CvBackendKind::Neon);
     }
     #[cfg(feature = "simd")]
     {
@@ -1373,10 +1402,15 @@ fn box_3tap_vertical_row(row0: &[u16], row1: &[u16], row2: &[u16], dst: &mut [u8
             &row2[..width],
             &mut dst[..width],
         );
+        vector(crate::backend::portable_simd_backend())
     }
     #[cfg(not(feature = "simd"))]
-    for (x, dst) in dst.iter_mut().enumerate().take(width) {
-        *dst = rounded_divide_by_9(row0[x] + row1[x] + row2[x]);
+    {
+        let _ = vector;
+        for (x, dst) in dst.iter_mut().enumerate().take(width) {
+            *dst = rounded_divide_by_9(row0[x] + row1[x] + row2[x]);
+        }
+        CvBackendKind::ScalarSpecialized
     }
 }
 

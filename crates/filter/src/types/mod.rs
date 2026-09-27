@@ -197,6 +197,7 @@ pub struct ContrastStretch {
     pub(crate) config: ContrastStretchConfig,
     pub(crate) table: [u8; 256],
     pub(crate) exact_affine: Option<ExactU8StretchAffine>,
+    pub(crate) metrics: CvMetricsState,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -210,6 +211,7 @@ pub struct TilePercentileContrastConfig {
 pub struct TilePercentileContrastStretch {
     pub(crate) config: TilePercentileContrastConfig,
     pub(crate) histogram: [u32; 256],
+    pub(crate) metrics: CvMetricsState,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -223,10 +225,12 @@ pub struct TileMeanStddevNormalizeConfig {
 
 pub struct TileMeanStddevNormalize {
     pub(crate) config: TileMeanStddevNormalizeConfig,
+    pub(crate) metrics: CvMetricsState,
 }
 
 pub struct TileMeanStddevFixedPointNormalize {
     pub(crate) config: TileMeanStddevNormalizeConfig,
+    pub(crate) metrics: CvMetricsState,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -241,6 +245,7 @@ pub struct IntegralMeanStddevNormalize {
     pub(crate) config: IntegralMeanStddevNormalizeConfig,
     pub(crate) integral: Vec<u32>,
     pub(crate) squared_integral: Vec<u64>,
+    pub(crate) metrics: CvMetricsState,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -255,6 +260,7 @@ pub struct RowRingMeanStddevNormalize {
     pub(crate) config: RowRingMeanStddevNormalizeConfig,
     pub(crate) column_sums: Vec<u32>,
     pub(crate) column_squared_sums: Vec<u64>,
+    pub(crate) metrics: CvMetricsState,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -269,10 +275,13 @@ pub struct TileMeanGainMapConfig {
 pub struct TileMeanGainMapCorrection {
     pub(crate) config: TileMeanGainMapConfig,
     pub(crate) gains_milli: Vec<u16>,
+    pub(crate) metrics: CvMetricsState,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct MinMaxNormalize;
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MinMaxNormalize {
+    pub(crate) metrics: CvMetricsState,
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ApplyLut {
@@ -408,6 +417,7 @@ pub struct NonMaxSuppressionConfig {
 
 pub struct NonMaxSuppression {
     pub(crate) config: NonMaxSuppressionConfig,
+    pub(crate) metrics: CvMetricsState,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -581,6 +591,7 @@ pub struct GradientOutput {
     pub(crate) config: EdgeConfig,
     pub(crate) orientation_values: Vec<u8>,
     pub(crate) luma_scratch: Vec<u8>,
+    pub(crate) metrics: CvMetricsState,
 }
 
 pub struct SobelEdges {

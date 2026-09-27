@@ -29,8 +29,8 @@ fn myra_manifest_and_catalog_counts_are_machine_checked() {
 
     assert_eq!(MYRA_OPERATION_VARIANTS.len(), 127);
     assert_eq!(variant_keys.len(), MYRA_OPERATION_VARIANTS.len());
-    assert_eq!(inventory.support_rows, 1_610);
-    assert_eq!(inventory.benchmarkable_support_rows, 1_589);
+    assert_eq!(inventory.support_rows, 1_622);
+    assert_eq!(inventory.benchmarkable_support_rows, 1_601);
     assert_eq!(inventory.internal_operations.len(), 194);
     assert_eq!(inventory.public_operations.len(), 191);
     assert_eq!(inventory.benchmark_eligible_operations.len(), 182);
@@ -214,7 +214,7 @@ fn myra_manifest_locks_current_policy_exclusions() {
 #[test]
 fn myra_coverage_markdown_keeps_support_and_opencv_coverage_separate() {
     let markdown = myra_matrix_coverage_markdown();
-    assert!(markdown.contains("Support-benchmarkable format rows | 1589"));
+    assert!(markdown.contains("Support-benchmarkable format rows | 1601"));
     assert!(markdown.contains("Configured Myra variants | 127"));
     assert!(markdown.contains("Myra-represented public identities | 79"));
     assert!(markdown.contains("Eligible public identities missing Myra coverage | 100"));

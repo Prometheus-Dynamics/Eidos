@@ -198,50 +198,36 @@ pub(crate) fn append_filter_catalog_paths(rows: &mut Vec<SupportMatrixRow>) {
             LogIntensityCorrection::supported_paths(),
         ),
         ("equalize_histogram", EqualizeHistogram::supported_paths()),
-    ] {
-        append_paths(rows, "filter", operation, paths);
-    }
-    for (operation, native, costly) in [
-        ("compute_gradient", LUMA_NATIVE, LUMA_DERIVED),
-        ("contrast_stretch", LUMA_NATIVE, EMPTY_FORMATS),
+        ("compute_gradient", GradientOutput::supported_paths()),
+        ("contrast_stretch", ContrastStretch::supported_paths()),
         (
             "tile_percentile_contrast_stretch",
-            LUMA_NATIVE,
-            EMPTY_FORMATS,
+            TilePercentileContrastStretch::supported_paths(),
         ),
-        ("tile_mean_stddev_normalize", LUMA_NATIVE, EMPTY_FORMATS),
+        (
+            "tile_mean_stddev_normalize",
+            TileMeanStddevNormalize::supported_paths(),
+        ),
         (
             "tile_mean_stddev_fixed_point_normalize",
-            LUMA_NATIVE,
-            EMPTY_FORMATS,
+            TileMeanStddevFixedPointNormalize::supported_paths(),
         ),
-        ("integral_mean_stddev_normalize", LUMA_NATIVE, EMPTY_FORMATS),
-        ("row_ring_mean_stddev_normalize", LUMA_NATIVE, LUMA_DERIVED),
-        ("tile_mean_gain_map_correction", LUMA_NATIVE, EMPTY_FORMATS),
-        ("min_max_normalize", LUMA_NATIVE, EMPTY_FORMATS),
-        ("non_max_suppression", LUMA_NATIVE, EMPTY_FORMATS),
+        (
+            "integral_mean_stddev_normalize",
+            IntegralMeanStddevNormalize::supported_paths(),
+        ),
+        (
+            "row_ring_mean_stddev_normalize",
+            RowRingMeanStddevNormalize::supported_paths(),
+        ),
+        (
+            "tile_mean_gain_map_correction",
+            TileMeanGainMapCorrection::supported_paths(),
+        ),
+        ("min_max_normalize", MinMaxNormalize::supported_paths()),
+        ("non_max_suppression", NonMaxSuppression::supported_paths()),
     ] {
-        let operation_id = filter_operation_id(operation);
-        for input_format in native {
-            rows.push(synthetic_row(
-                "filter",
-                operation,
-                operation_id,
-                *input_format,
-                FourCc::R8,
-                CvPathKind::Native,
-            ));
-        }
-        for input_format in costly {
-            rows.push(synthetic_row(
-                "filter",
-                operation,
-                operation_id,
-                *input_format,
-                FourCc::R8,
-                CvPathKind::DerivedLuma,
-            ));
-        }
+        append_paths(rows, "filter", operation, paths);
     }
 }
 

@@ -636,7 +636,7 @@ fn draw_motion_filter_sampling_support_reports_expected_backend_labels() {
             "non_max_suppression",
             FourCc::R8,
             FourCc::R8,
-            expected_ssse3,
+            expected_specialized_ssse3,
         ),
         (
             "filter",
