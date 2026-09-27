@@ -6,36 +6,32 @@ cell on one axis.
 
 | Axis | covered | missing | untelemetered | inapplicable |
 | --- | ---: | ---: | ---: | ---: |
-| portable-simd | 162 | 1303 | 0 | 136 |
-| x86 | 605 | 896 | 0 | 100 |
-| neon | 615 | 886 | 0 | 100 |
-| rayon | 502 | 1025 | 0 | 74 |
+| portable-simd | 495 | 950 | 0 | 156 |
+| x86 | 841 | 640 | 0 | 120 |
+| neon | 851 | 630 | 0 | 120 |
+| rayon | 526 | 1001 | 0 | 74 |
 
 ## Operations not fully covered
 
 | Crate | Operation | portable-simd | x86 | neon | rayon |
 | --- | --- | --- | --- | --- | --- |
 | color | adjust_color | 0/6 | 0/6 | 0/6 | yes |
-| color | alpha_premultiply | 0/2 | yes | yes | yes |
 | color | alpha_unpremultiply | 0/2 | 0/2 | 0/2 | yes |
-| color | apply_mask | 0/6 | 0/6 | 0/6 | 0/6 |
-| color | bayer_demosaic_bilinear_3x3_to_rgb | 0/24 | yes | yes | 0/24 |
-| color | bayer_demosaic_to_rgb | 0/24 | 0/24 | 0/24 | 0/24 |
+| color | apply_mask | 0/6 | yes | yes | 0/6 |
+| color | bayer_demosaic_bilinear_3x3_to_rgb | yes | yes | yes | 0/24 |
+| color | bayer_demosaic_to_rgb | yes | yes | yes | 0/24 |
 | color | bayer_to_luma | n/a | n/a | n/a | 0/8 |
 | color | channel_swap | n/a | 26/36 | 26/36 | yes |
 | color | convert_to_luma | 0/12 | yes | yes | yes |
-| color | histogram_color | 0/6 | 0/6 | 0/6 | yes |
 | color | hsv_to_rgb | 0/36 | 0/36 | 0/36 | 0/36 |
-| color | in_place_channel_swap | 0/6 | 0/6 | 0/6 | yes |
-| color | joint_histogram | 0/6 | 0/6 | 0/6 | 0/6 |
+| color | in_place_channel_swap | 0/6 | yes | yes | yes |
+| color | joint_histogram | n/a | n/a | n/a | 0/6 |
 | color | lab_to_rgb | 0/36 | 0/36 | 0/36 | 0/36 |
-| color | measure_color_percentiles | 0/6 | 0/6 | 0/6 | yes |
-| color | measure_color_stats | 0/6 | 0/6 | 0/6 | yes |
-| color | merge_masks | 0/2 | 0/2 | 0/2 | 0/2 |
+| color | merge_masks | yes | yes | yes | 0/2 |
 | color | rgb_to_hsv | 0/36 | 0/36 | 0/36 | 0/36 |
 | color | rgb_to_lab | 0/36 | 0/36 | 0/36 | 0/36 |
 | color | rgb_to_ycbcr | 0/36 | yes | yes | 0/36 |
-| color | threshold_color | 2/16 | 2/16 | 2/16 | 0/16 |
+| color | threshold_color | 2/16 | 14/16 | 14/16 | 0/16 |
 | color | ycbcr_to_rgb | 0/36 | yes | yes | 0/36 |
 | contour | connected_component_boundaries | 0/2 | 0/2 | 0/2 | 0/2 |
 | contour | connected_component_external_boundaries | 0/2 | 0/2 | 0/2 | 0/2 |
@@ -62,10 +58,9 @@ cell on one axis.
 | draw | overlay_mask_replace | 0/6 | 2/6 | 2/6 | 0/6 |
 | draw | overlay_mask_source_over | 0/6 | 0/6 | 0/6 | 0/6 |
 | filter | apply_lut | 0/2 | 0/2 | 0/2 | yes |
-| filter | blur_box | 6/20 | 0/20 | 6/20 | 6/20 |
+| filter | blur_box | yes | 14/20 | yes | 6/20 |
 | filter | blur_gaussian | yes | yes | yes | 6/20 |
 | filter | blur_median | yes | yes | yes | 8/20 |
-| filter | blur_median_radius2 | 8/20 | 8/20 | 8/20 | 8/20 |
 | filter | build_pyramid | 0/10 | 0/10 | 0/10 | 0/10 |
 | filter | clahe | 0/2 | 0/2 | 0/2 | 0/2 |
 | filter | clahe_64bin | 0/2 | 0/2 | 0/2 | 0/2 |
@@ -73,25 +68,23 @@ cell on one axis.
 | filter | contrast_stretch | 0/2 | 0/2 | 0/2 | yes |
 | filter | convolve_luma | yes | yes | yes | 6/20 |
 | filter | convolve_luma_f32 | 18/20 | 18/20 | 18/20 | 8/20 |
-| filter | denoise_speckles | 8/20 | 8/20 | 8/20 | 8/20 |
 | filter | difference_of_gaussians | 0/20 | yes | yes | 8/20 |
-| filter | edge_luma | 0/20 | 6/20 | 6/20 | 8/20 |
+| filter | edge_luma | yes | yes | yes | 8/20 |
 | filter | equalize_histogram | 0/2 | 0/2 | 0/2 | yes |
 | filter | filter_bilateral | 0/20 | 0/20 | 0/20 | yes |
 | filter | filter_fast_guided | 0/6 | 0/6 | 0/6 | yes |
 | filter | filter_local | yes | yes | yes | 8/20 |
-| filter | filter_local_range_radius2 | 0/20 | 0/20 | 0/20 | yes |
 | filter | gamma_correction | 0/2 | 0/2 | 0/2 | yes |
 | filter | high_boost_sharpen | 0/2 | yes | yes | yes |
 | filter | integral_mean_stddev_normalize | 0/2 | 0/2 | 0/2 | 0/2 |
-| filter | laplacian_of_gaussian | 0/20 | yes | yes | 8/20 |
+| filter | laplacian_of_gaussian | yes | yes | yes | 8/20 |
 | filter | log_intensity_correction | 0/2 | 0/2 | 0/2 | yes |
-| filter | min_max_normalize | 0/2 | 0/2 | 0/2 | yes |
-| filter | non_max_suppression | 0/2 | yes | yes | 0/2 |
+| filter | min_max_normalize | 0/2 | yes | yes | yes |
+| filter | non_max_suppression | yes | yes | yes | 0/2 |
 | filter | prewitt_edges | 0/20 | yes | yes | 8/20 |
 | filter | row_ring_mean_stddev_normalize | 0/20 | 0/20 | 0/20 | 0/20 |
-| filter | scharr_edges | 0/20 | yes | yes | 8/20 |
-| filter | sobel_edges | 0/20 | yes | yes | 8/20 |
+| filter | scharr_edges | yes | yes | yes | 8/20 |
+| filter | sobel_edges | yes | yes | yes | 8/20 |
 | filter | tile_mean_gain_map_correction | 0/2 | 0/2 | 0/2 | 0/2 |
 | filter | tile_mean_stddev_fixed_point_normalize | 0/2 | 0/2 | 0/2 | 0/2 |
 | filter | tile_mean_stddev_normalize | 0/2 | 0/2 | 0/2 | 0/2 |
@@ -110,7 +103,7 @@ cell on one axis.
 | geometry | rotate | 0/8 | 0/8 | 0/8 | yes |
 | geometry | warp_affine_linear | 0/8 | 4/8 | 4/8 | yes |
 | geometry | warp_affine_translation_nearest | 0/8 | 0/8 | 0/8 | yes |
-| mask | apply_luma_arithmetic | 0/20 | yes | yes | yes |
+| mask | apply_luma_arithmetic | 6/20 | yes | yes | yes |
 | mask | apply_sparse | 0/2 | yes | yes | 0/2 |
 | mask | clear_border | 0/2 | 0/2 | 0/2 | 0/2 |
 | mask | combine | 0/4 | yes | yes | yes |
@@ -144,26 +137,26 @@ cell on one axis.
 | mask | skeletonize | 0/2 | 0/2 | 0/2 | 0/2 |
 | mask | skeletonize_zhang_suen | 0/2 | 0/2 | 0/2 | 0/2 |
 | mask | threshold | 6/20 | yes | yes | yes |
-| mask | threshold_adaptive_gaussian | 0/20 | 6/20 | 6/20 | 0/20 |
-| mask | threshold_adaptive_mean | 0/20 | yes | yes | 0/20 |
-| mask | threshold_adaptive_mean_radius8 | 0/20 | 0/20 | 0/20 | 0/20 |
-| mask | threshold_bradley_roth | 0/20 | 0/20 | 0/20 | 0/20 |
-| mask | threshold_hysteresis | 0/20 | yes | yes | 0/20 |
+| mask | threshold_adaptive_gaussian | 6/20 | yes | yes | 0/20 |
+| mask | threshold_adaptive_mean | yes | yes | yes | 0/20 |
+| mask | threshold_adaptive_mean_radius8 | 0/20 | yes | yes | 0/20 |
+| mask | threshold_bradley_roth | yes | yes | yes | 0/20 |
+| mask | threshold_hysteresis | yes | yes | yes | 0/20 |
 | mask | threshold_integral_niblack | 0/20 | 0/20 | 0/20 | 0/20 |
 | mask | threshold_integral_sauvola | 0/20 | 0/20 | 0/20 | 0/20 |
 | mask | threshold_mean_sauvola_cascade | 0/20 | 0/20 | 0/20 | 0/20 |
 | mask | threshold_niblack | 0/20 | 0/20 | 0/20 | 0/20 |
-| mask | threshold_otsu | 6/20 | 6/20 | 6/20 | 0/20 |
+| mask | threshold_otsu | yes | yes | yes | 0/20 |
 | mask | threshold_sauvola | 0/20 | 0/20 | 0/20 | 0/20 |
-| mask | threshold_triangle | 6/20 | 6/20 | 6/20 | 0/20 |
+| mask | threshold_triangle | yes | yes | yes | 0/20 |
 | motion | absolute_difference | 6/20 | yes | yes | yes |
-| motion | difference | 0/20 | yes | yes | yes |
-| motion | extract_regions | 0/2 | 0/2 | 0/2 | 0/2 |
-| motion | highlight_motion | 0/6 | 2/6 | 2/6 | yes |
+| motion | difference | 6/20 | yes | yes | yes |
+| motion | extract_regions | n/a | n/a | n/a | 0/2 |
+| motion | highlight_motion | 0/6 | yes | yes | yes |
 | motion | running_average_background | 0/20 | 0/20 | 0/20 | yes |
 | motion | running_variance_background | 0/20 | 0/20 | 0/20 | yes |
-| motion | scene_change | 0/10 | yes | yes | 0/10 |
-| motion | threshold_difference | 0/20 | 0/20 | 0/20 | 0/20 |
+| motion | scene_change | 9/10 | yes | yes | 0/10 |
+| motion | threshold_difference | yes | yes | yes | 0/20 |
 | sampling | extract_patch | 0/1 | 0/1 | 0/1 | 0/1 |
 | sampling | sample_cell_grid_direct | 0/1 | 0/1 | 0/1 | 0/1 |
 | sampling | sample_grid | 0/1 | 0/1 | 0/1 | 0/1 |

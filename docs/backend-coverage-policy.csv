@@ -18,3 +18,15 @@ mask,copy,portable-simd,whole-row copy through the platform memcpy which is alre
 mask,copy,x86,whole-row copy through the platform memcpy which is already vectorized
 mask,copy,neon,whole-row copy through the platform memcpy which is already vectorized
 color,channel_swap,portable-simd,pure byte permutation: wide has no native channel split on baseline targets and the scalar word kernel measured faster (2026-09-26)
+color,histogram_color,portable-simd,each pixel increments a data-dependent bin; needs scatter with conflict detection
+color,histogram_color,x86,each pixel increments a data-dependent bin; needs scatter with conflict detection
+color,histogram_color,neon,each pixel increments a data-dependent bin; needs scatter with conflict detection
+color,joint_histogram,portable-simd,each pixel increments a data-dependent bin; needs scatter with conflict detection
+color,joint_histogram,x86,each pixel increments a data-dependent bin; needs scatter with conflict detection
+color,joint_histogram,neon,each pixel increments a data-dependent bin; needs scatter with conflict detection
+color,measure_color_percentiles,portable-simd,percentiles come from a data-dependent histogram scatter
+color,measure_color_percentiles,x86,percentiles come from a data-dependent histogram scatter
+color,measure_color_percentiles,neon,percentiles come from a data-dependent histogram scatter
+motion,extract_regions,portable-simd,output is run-length union-find labeling; inherently sequential
+motion,extract_regions,x86,output is run-length union-find labeling; inherently sequential
+motion,extract_regions,neon,output is run-length union-find labeling; inherently sequential

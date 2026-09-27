@@ -69,6 +69,29 @@ The 70 cells per vector axis that moved from covered to missing are mask
 local-statistics thresholds whose column sums are vectorized but whose
 output compare is scalar.
 
+**Phase 2, first wave (2026-09-27).** The vector layer gained an integer
+tower (u8/i16/i32), packed-channel split/merge, masks/select and lane
+reversal. Ported families: color (channel order, YCbCr, Bayer, luma,
+threshold-color, stats, premultiply), mask thresholds, filter windows/edges/
+suppression, and motion luma-pair/hysteresis. Output stays byte-identical,
+and a route is used only where it measured faster.
+
+| Axis | Covered | Missing | Coverage |
+| --- | ---: | ---: | ---: |
+| x86 | 841 | 660 | 56% |
+| NEON (measured on the CM5) | 851 | 650 | 57% |
+| portable-SIMD (`wide`) | 495 | 970 | 34% |
+| Rayon | 526 | 1,001 | 34% |
+
+Blocked on layer primitives the agents reported:
+- f32 lanes: background models, Sauvola/Niblack, bilateral and guided
+  filters, normalizers.
+- 16-bit load/store: box and DoG vertical passes.
+- byte table lookup: LUT adjustments, alpha unpremultiply.
+- two-channel split: YUYV.
+- unsigned 16-bit multiply-high: exact small divides.
+- transpose: rotate 90/270.
+
 **Phases.**
 0. *Coverage you can trust.*
    - Every pixel operation reports its selected backend.
