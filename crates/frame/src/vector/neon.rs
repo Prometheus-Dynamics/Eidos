@@ -40,6 +40,13 @@ impl U8x for NeonU8 {
         Self(unsafe { vreinterpretq_u8_s8(vqmovn_high_s16(vqmovn_s16(parts[0].0), parts[1].0)) })
     }
     #[inline(always)]
+    fn reverse_quads(self) -> Self {
+        unsafe {
+            let halves = vrev64q_u32(vreinterpretq_u32_u8(self.0));
+            Self(vreinterpretq_u8_u32(vextq_u32::<2>(halves, halves)))
+        }
+    }
+    #[inline(always)]
     fn reverse(self) -> Self {
         unsafe {
             let halves = vrev64q_u8(self.0);

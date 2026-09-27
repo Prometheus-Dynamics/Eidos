@@ -190,8 +190,10 @@ fn reverse_luma_row(src: &[u8], dst: &mut [u8]) {
 /// slower than `u128::swap_bytes`.
 ///
 /// Packed pixels stay on the scalar word code: reversed per channel through
-/// `load3`/`load4` they measured 1.2-2.5x slower even on AVX2, and need a
-/// primitive that reverses 3- and 4-byte groups in place.
+/// `load3`/`load4` they measured 1.2-2.5x slower even on AVX2. Four-byte
+/// pixels reversed whole with `U8x::reverse_quads` (one `vpermd`) were still
+/// 1.1-1.4x slower on AVX2 (Myra flip and rotate-180 cells) than the
+/// existing word copies, which horizontal flips also run in row tiles.
 fn vector_luma_reverse() -> bool {
     eidos_frame::vector::fast_channel_split()
 }

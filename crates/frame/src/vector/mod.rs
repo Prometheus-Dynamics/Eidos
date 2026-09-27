@@ -60,6 +60,21 @@ pub trait U8x: Copy + sealed::Sealed {
     fn narrow_mask(parts: [Self::I16; 2]) -> Self;
     /// Reverses the lane order: lane `i` moves to lane `LANES - 1 - i`.
     fn reverse(self) -> Self;
+    /// Reverses the order of 4-byte groups, keeping the bytes inside each
+    /// group: whole 32-bit pixels move, their channels stay in order.
+    /// Single-lane registers have no whole group and are returned unchanged.
+    fn reverse_quads(self) -> Self {
+        if Self::LANES < 4 {
+            return self;
+        }
+        let mut lanes = [0u8; 32];
+        self.store(&mut lanes);
+        let mut out = [0u8; 32];
+        for (group, chunk) in lanes[..Self::LANES].chunks_exact(4).rev().enumerate() {
+            out[4 * group..4 * group + 4].copy_from_slice(chunk);
+        }
+        Self::load(&out)
+    }
 
     /// Loads `LANES` 16-bit values in the lane order [`U8x::widen`]
     /// produces, so they line up lane by lane with a widened register.

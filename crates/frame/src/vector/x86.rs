@@ -120,6 +120,10 @@ impl U8x for Sse2U8 {
             (_mm_cvtsi128_si32(sums) + _mm_extract_epi16::<4>(sums)) as u32
         }
     }
+    #[inline(always)]
+    fn reverse_quads(self) -> Self {
+        Self(unsafe { _mm_shuffle_epi32::<0b00_01_10_11>(self.0) })
+    }
     /// SSE2 has no byte shuffle: reverse the 32-bit words, then the 16-bit
     /// halves inside each word, then the bytes inside each half.
     #[inline(always)]
@@ -340,6 +344,12 @@ impl U8x for Avx2U8 {
                 _mm256_permute2x128_si256::<0x31>(low, high),
             );
         }
+    }
+    #[inline(always)]
+    fn reverse_quads(self) -> Self {
+        Self(unsafe {
+            _mm256_permutevar8x32_epi32(self.0, _mm256_setr_epi32(7, 6, 5, 4, 3, 2, 1, 0))
+        })
     }
     /// Reverse the bytes inside each 128-bit half, then swap the halves.
     #[inline(always)]

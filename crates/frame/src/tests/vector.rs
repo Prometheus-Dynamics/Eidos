@@ -736,3 +736,33 @@ fn every_backend_matches_the_scalar_reference_for_16_bit_multiplies() {
         assert_eq!(pairs, want_pairs, "backend {backend:?}, mul_add_pairs");
     }
 }
+
+struct ReverseQuadsJob(Vec<u8>);
+
+impl U8Kernel for ReverseQuadsJob {
+    type Output = (usize, Vec<u8>);
+    fn run<V: U8x>(self) -> Self::Output {
+        let mut out = self.0.clone();
+        for (src, dst) in self
+            .0
+            .chunks_exact(V::LANES)
+            .zip(out.chunks_exact_mut(V::LANES))
+        {
+            V::load(src).reverse_quads().store(dst);
+        }
+        (V::LANES, out)
+    }
+}
+
+#[test]
+fn every_backend_reverses_four_byte_groups() {
+    let data: Vec<u8> = (0..96).map(|i| (i * 13 + 7) as u8).collect();
+    for (backend, (lanes, got)) in for_each_backend(|| ReverseQuadsJob(data.clone())) {
+        let want: Vec<u8> = data
+            .chunks_exact(lanes)
+            .flat_map(|register| register.chunks_exact(4).rev().flatten().copied())
+            .collect();
+        assert_eq!(got, want, "backend {backend:?}");
+    }
+    assert_eq!(Lane1(9).reverse_quads(), Lane1(9));
+}

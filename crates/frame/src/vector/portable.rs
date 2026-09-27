@@ -40,6 +40,12 @@ impl U8x for WideU8 {
         Self(cast(u8x16::new(*table).swizzle(index)))
     }
     #[inline(always)]
+    fn reverse_quads(self) -> Self {
+        let mut quads: [u32; 4] = cast(self.0);
+        quads.reverse();
+        Self(cast(quads))
+    }
+    #[inline(always)]
     fn reverse(self) -> Self {
         let mut lanes = self.0.to_array();
         lanes.reverse();
