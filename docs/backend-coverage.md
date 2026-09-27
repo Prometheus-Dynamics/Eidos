@@ -6,9 +6,9 @@ cell on one axis.
 
 | Axis | covered | missing | untelemetered | inapplicable |
 | --- | ---: | ---: | ---: | ---: |
-| portable-simd | 162 | 1339 | 0 | 100 |
-| x86 | 517 | 984 | 0 | 100 |
-| neon | 527 | 974 | 0 | 100 |
+| portable-simd | 162 | 1303 | 0 | 136 |
+| x86 | 605 | 896 | 0 | 100 |
+| neon | 615 | 886 | 0 | 100 |
 | rayon | 502 | 1025 | 0 | 74 |
 
 ## Operations not fully covered
@@ -22,7 +22,7 @@ cell on one axis.
 | color | bayer_demosaic_bilinear_3x3_to_rgb | 0/24 | yes | yes | 0/24 |
 | color | bayer_demosaic_to_rgb | 0/24 | 0/24 | 0/24 | 0/24 |
 | color | bayer_to_luma | n/a | n/a | n/a | 0/8 |
-| color | channel_swap | 0/36 | 2/36 | 2/36 | yes |
+| color | channel_swap | n/a | 26/36 | 26/36 | yes |
 | color | convert_to_luma | 0/12 | yes | yes | yes |
 | color | histogram_color | 0/6 | 0/6 | 0/6 | yes |
 | color | hsv_to_rgb | 0/36 | 0/36 | 0/36 | 0/36 |
@@ -34,9 +34,9 @@ cell on one axis.
 | color | merge_masks | 0/2 | 0/2 | 0/2 | 0/2 |
 | color | rgb_to_hsv | 0/36 | 0/36 | 0/36 | 0/36 |
 | color | rgb_to_lab | 0/36 | 0/36 | 0/36 | 0/36 |
-| color | rgb_to_ycbcr | 0/36 | 4/36 | 4/36 | 0/36 |
+| color | rgb_to_ycbcr | 0/36 | yes | yes | 0/36 |
 | color | threshold_color | 2/16 | 2/16 | 2/16 | 0/16 |
-| color | ycbcr_to_rgb | 0/36 | 4/36 | 4/36 | 0/36 |
+| color | ycbcr_to_rgb | 0/36 | yes | yes | 0/36 |
 | contour | connected_component_boundaries | 0/2 | 0/2 | 0/2 | 0/2 |
 | contour | connected_component_external_boundaries | 0/2 | 0/2 | 0/2 | 0/2 |
 | contour | link_runs_ccomp_boundaries | 0/2 | 0/2 | 0/2 | 0/2 |
