@@ -8,7 +8,6 @@
 //! reports `ScalarSpecialized`. Row dispatchers return the backend they ran
 //! and operations record that value rather than predicting it.
 
-#[cfg(feature = "simd")]
 use eidos_core::CvBackendKind;
 
 /// Label for the portable `simd` row kernels: `PortableSimd` when `wide`
@@ -20,4 +19,14 @@ pub(crate) const fn portable_simd_backend() -> CvBackendKind {
     } else {
         CvBackendKind::ScalarSpecialized
     }
+}
+
+/// Notes one output row whose first `vector_pixels` came from `backend`'s
+/// full registers and whose borders and tail ran as single lanes.
+pub(crate) fn note_vector_row(backend: CvBackendKind, width: usize, vector_pixels: usize) {
+    eidos_frame::backend_tally::note(backend, vector_pixels);
+    eidos_frame::backend_tally::note(
+        CvBackendKind::ScalarSpecialized,
+        width.saturating_sub(vector_pixels),
+    );
 }

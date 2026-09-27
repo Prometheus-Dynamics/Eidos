@@ -1,10 +1,10 @@
 use super::*;
 use crate::edges::baseline::{
-    SobelLikeKernel, edge_luma_row, gradient_materialized_luma_clamp_row,
-    gradient_yuyv_luma_ring_clamp_rows, laplacian_packed_luma_ring_clamp_rows,
-    materialize_yuyv_luma_plane_parallel, prewitt_packed_luma_ring_clamp_rows,
-    roberts_packed_luma_ring_clamp_rows, scharr_packed_luma_ring_clamp_rows,
-    sobel_packed_luma_ring_clamp_rows,
+    SobelLikeKernel, edge_3x3_clamp_rows_vector, edge_3x3_ring_bytes, edge_luma_row,
+    gradient_materialized_luma_clamp_row, gradient_yuyv_luma_ring_clamp_rows,
+    laplacian_packed_luma_ring_clamp_rows, materialize_yuyv_luma_plane_parallel,
+    prewitt_packed_luma_ring_clamp_rows, roberts_packed_luma_ring_clamp_rows,
+    scharr_packed_luma_ring_clamp_rows, sobel_packed_luma_ring_clamp_rows,
 };
 
 edge_filter_paths!(
@@ -85,7 +85,11 @@ impl EdgeLuma {
             });
         }
 
-        let packed_ring = self.config.border == BorderMode::Clamp
+        let vector_route = edge_3x3_vector_route_applies(self.config);
+        let mut tallied_backend = None;
+        let mut transient_scratch = 0usize;
+        let packed_ring = !vector_route
+            && self.config.border == BorderMode::Clamp
             && matches!(src_rows.kind(), LumaSourceKind::PackedColor(_));
         let yuyv_gradient = yuyv_gradient_kernel(self.config, src_rows.kind());
         let yuyv_gradient_rayon = if yuyv_gradient.is_some() {
@@ -98,7 +102,18 @@ impl EdgeLuma {
         } else {
             false
         };
-        let (result, execution) = if packed_ring {
+        let (result, execution) = if vector_route {
+            match edge_3x3_clamp_rows_vector(self.config.kernel, src_rows, args.dst.as_frame_mut())
+            {
+                Ok((report, backend)) => {
+                    tallied_backend = Some(backend);
+                    transient_scratch =
+                        edge_3x3_ring_bytes(src_rows).saturating_mul(report.worker_threads());
+                    (Ok(()), Some(report))
+                }
+                Err(err) => (Err(err), None),
+            }
+        } else if packed_ring {
             let mut dst_rows = args.dst.as_frame_mut().visible_rows_mut(0)?;
             let result = match self.config.kernel {
                 EdgeKernel::Sobel => sobel_packed_luma_ring_clamp_rows(
@@ -172,12 +187,15 @@ impl EdgeLuma {
         };
 
         if result.is_ok() {
-            self.metrics.select_backend(edge_luma_backend(
-                self.config,
-                src_rows.kind(),
-                src_rows.width(),
-                yuyv_gradient.is_some(),
-            ));
+            self.metrics
+                .select_backend(tallied_backend.unwrap_or_else(|| {
+                    edge_luma_backend(
+                        self.config,
+                        src_rows.kind(),
+                        src_rows.width(),
+                        yuyv_gradient.is_some(),
+                    )
+                }));
             self.metrics.select_parallelism(
                 if execution.is_some_and(|report| report.used_rayon()) {
                     CvParallelismKind::Rayon
@@ -193,11 +211,36 @@ impl EdgeLuma {
                 luma_filter_output_bytes(descriptor.width, descriptor.height),
             );
             self.metrics
-                .record_scratch_high_water(self.scratch_capacity_bytes());
+                .record_scratch_high_water(self.scratch_capacity_bytes() + transient_scratch);
         }
         self.metrics.finish(timer);
         result
     }
+}
+
+/// Whether the vector-layer 3x3 route writes this configuration, chosen by
+/// measurement against the retained routes:
+///
+/// - Laplacian, every vector build: faster than the retained SSE2 native
+///   kernel and the scalar derived-luma routes.
+/// - Sobel and Scharr on `wide` only: level with its scalar-backed routes.
+///   The x86 and NEON builds keep their hand-written gradient kernels.
+/// - Prewitt never: its exact 16-bit division by three is slower than every
+///   retained route.
+fn edge_3x3_vector_route_applies(config: EdgeConfig) -> bool {
+    const HAND_GRADIENTS: bool = cfg!(any(
+        all(
+            feature = "x86",
+            any(target_arch = "x86", target_arch = "x86_64")
+        ),
+        all(feature = "neon", target_arch = "aarch64")
+    ));
+    config.border == BorderMode::Clamp
+        && match config.kernel {
+            EdgeKernel::Laplacian => cfg!(any(feature = "simd", feature = "x86", feature = "neon")),
+            EdgeKernel::Sobel | EdgeKernel::Scharr => cfg!(feature = "simd") && !HAND_GRADIENTS,
+            EdgeKernel::Prewitt | EdgeKernel::Roberts => false,
+        }
 }
 
 fn yuyv_gradient_kernel(config: EdgeConfig, source: LumaSourceKind) -> Option<SobelLikeKernel> {
@@ -225,9 +268,8 @@ fn edge_luma_backend(
         EdgeKernel::Sobel | EdgeKernel::Prewitt | EdgeKernel::Scharr => {
             !matches!(source, LumaSourceKind::Yuyv) || materialized_yuyv_gradient
         }
-        EdgeKernel::Laplacian => {
-            matches!(source, LumaSourceKind::Native | LumaSourceKind::Nv12)
-        }
+        // Vector builds run Laplacian on the vector-layer route.
+        EdgeKernel::Laplacian => false,
         EdgeKernel::Roberts => false,
     };
     if !vectorized {

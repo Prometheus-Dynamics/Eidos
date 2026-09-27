@@ -1,5 +1,8 @@
 use super::*;
-use crate::blur::baseline::{blur_rows, try_blur_rows_3x3_clamp_parallel};
+use crate::blur::baseline::{
+    ParallelBlurExecution, blur_rows, box_3x3_vector_route_applies, box_blur_rows_3x3_clamp_vector,
+    try_blur_rows_3x3_clamp_parallel,
+};
 use std::mem::size_of;
 impl BoxBlur {
     pub fn new(config: BlurConfig) -> Self {
@@ -65,7 +68,20 @@ impl BoxBlur {
             });
         }
 
-        let parallel = if self.config.radius == 1 && self.config.border == BorderMode::Clamp {
+        let clamp_3x3 = self.config.radius == 1 && self.config.border == BorderMode::Clamp;
+        let parallel = if clamp_3x3 && box_3x3_vector_route_applies(src_rows.kind()) {
+            box_blur_rows_3x3_clamp_vector(src_rows, args.dst.as_frame_mut()).map(
+                |(report, backend)| {
+                    Some((
+                        ParallelBlurExecution {
+                            report,
+                            transient_scratch_bytes: 0,
+                        },
+                        backend,
+                    ))
+                },
+            )
+        } else if clamp_3x3 {
             try_blur_rows_3x3_clamp_parallel(
                 src_rows,
                 args.dst.as_frame_mut(),

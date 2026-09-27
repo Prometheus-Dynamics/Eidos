@@ -217,16 +217,10 @@ fn local_5x5_extrema_match_materialized_luma_oracle_for_every_supported_source()
         FixtureFormat::Rgba,
         FixtureFormat::Bgra,
     ];
-    let general_sizes = [
-        (1, 1),
-        (1, 7),
-        (2, 3),
-        (3, 2),
-        (4, 4),
-        (5, 3),
-        (17, 9),
-        (65, 6),
-    ];
+    let general_sizes = (1..=70)
+        .map(|width| (width, 1 + width % 7))
+        .chain([(1, 7), (130, 9), (1037, 5)])
+        .collect::<Vec<_>>();
     let yuyv_sizes = [(2, 1), (2, 7), (4, 3), (6, 2), (18, 9), (66, 6)];
     let nv12_sizes = [(2, 2), (2, 8), (4, 4), (6, 2), (18, 10), (66, 6)];
 
@@ -234,7 +228,7 @@ fn local_5x5_extrema_match_materialized_luma_oracle_for_every_supported_source()
         let sizes: &[(u32, u32)] = match format {
             FixtureFormat::Yuyv => &yuyv_sizes,
             FixtureFormat::Nv12 => &nv12_sizes,
-            _ => &general_sizes,
+            _ => general_sizes.as_slice(),
         };
         for &(width, height) in sizes {
             let src = FrameFixture::new(FixtureSize { width, height })
@@ -268,16 +262,23 @@ fn local_5x5_extrema_match_materialized_luma_oracle_for_every_supported_source()
                             .build()
                             .expect("local 5x5 destination"),
                     );
-                    LocalFilter::new(LocalFilterConfig {
+                    let mut filter = LocalFilter::new(LocalFilterConfig {
                         radius: 2,
                         mode,
                         border: BorderMode::Clamp,
                     })
-                    .apply(FrameToFrameArgs {
-                        src: &src,
-                        dst: &mut dst,
-                    })
-                    .expect("local 5x5 extrema");
+                    .with_metrics_level(CvMetricsLevel::Summary);
+                    filter
+                        .apply(FrameToFrameArgs {
+                            src: &src,
+                            dst: &mut dst,
+                        })
+                        .expect("local 5x5 extrema");
+                    assert_eq!(
+                        filter.metrics().selected_backend,
+                        expected_lane_rows_backend(width as usize, 0, width as usize),
+                        "5x5 {mode:?} backend for {format:?} at {width}x{height}"
+                    );
 
                     assert_eq!(
                         visible_luma_bytes(dst.as_frame(), width as usize, height as usize),
@@ -756,6 +757,14 @@ fn local_filter_parallel_rows_match_serial_for_formats_modes_radii_and_borders()
                 parallel.metrics().selected_backend,
                 if config.radius == 1 && config.mode == LocalFilterMode::Median {
                     expected_local_median_3x3_backend()
+                } else if config.radius == 2
+                    && config.border == BorderMode::Clamp
+                    && matches!(
+                        config.mode,
+                        LocalFilterMode::Min | LocalFilterMode::Max | LocalFilterMode::Range
+                    )
+                {
+                    expected_lane_rows_backend(WIDTH, 0, WIDTH)
                 } else {
                     CvBackendKind::ScalarSpecialized
                 }

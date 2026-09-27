@@ -91,23 +91,19 @@ impl SpeckleDenoise {
             && self.config.threshold != 0
             && matches!(
                 src_rows.kind(),
-                LumaSourceKind::Native | LumaSourceKind::Nv12 | LumaSourceKind::Yuyv
+                LumaSourceKind::Native
+                    | LumaSourceKind::Nv12
+                    | LumaSourceKind::Yuyv
+                    | LumaSourceKind::PackedColor(_)
             );
-        let packed = matches!(src_rows.kind(), LumaSourceKind::PackedColor(_));
         #[cfg(any(feature = "simd", feature = "x86", feature = "neon"))]
         let backend_plan = if paired_exact_3x3 && src_rows.len() >= 2 {
             eidos_frame::row_kernels::Speckle3x3RowPairInteriorPlan::detect(src_rows.width())
         } else {
             None
         };
-        let (result, execution, transient_scratch_per_worker) = if packed {
-            let mut dst_rows = args.dst.as_frame_mut().visible_rows_mut(0)?;
-            (
-                speckle_rows(self.config, src_rows, &mut dst_rows, &mut self.window),
-                None,
-                0,
-            )
-        } else if paired_exact_3x3 {
+        let packed = matches!(src_rows.kind(), LumaSourceKind::PackedColor(_));
+        let (result, execution, transient_scratch_per_worker) = if paired_exact_3x3 {
             let width = src_rows.width();
             let source = src_rows.kind();
             let scratch_bytes = Speckle3x3PairScratch::required_capacity_bytes(width, source);
@@ -131,6 +127,13 @@ impl SpeckleDenoise {
                 Ok(report) => (Ok(()), Some(report), scratch_bytes),
                 Err(err) => (Err(err), None, scratch_bytes),
             }
+        } else if packed {
+            let mut dst_rows = args.dst.as_frame_mut().visible_rows_mut(0)?;
+            (
+                speckle_rows(self.config, src_rows, &mut dst_rows, &mut self.window),
+                None,
+                0,
+            )
         } else {
             match row_execution::for_each_visible_row_mut(args.dst.as_frame_mut(), 0, |y, dst| {
                 speckle_independent_row(self.config, src_rows, y, dst)

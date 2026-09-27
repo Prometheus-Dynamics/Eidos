@@ -85,12 +85,15 @@ impl LaplacianOfGaussian {
         if fast_radius1 && !scale_fast_path {
             let mut dst_rows = args.dst.as_frame_mut().visible_rows_mut(0)?;
             let rows_start = Instant::now();
-            let result = log_radius1_clamp_rows(
-                rows,
-                &mut dst_rows,
-                &mut self.blurred,
-                &mut self.gaussian_sums,
-            );
+            let (result, backend) =
+                eidos_frame::backend_tally::tally(CvBackendKind::ScalarSpecialized, || {
+                    log_radius1_clamp_rows(
+                        rows,
+                        &mut dst_rows,
+                        &mut self.blurred,
+                        &mut self.gaussian_sums,
+                    )
+                });
             self.metrics
                 .record_stage_timing(2, rows_start.elapsed().as_nanos());
             if result.is_ok() {
@@ -98,7 +101,7 @@ impl LaplacianOfGaussian {
                     kernel,
                     descriptor.width,
                     descriptor.height,
-                    log_backend(width),
+                    backend,
                     None,
                 );
             }
@@ -137,23 +140,26 @@ impl LaplacianOfGaussian {
             .record_stage_timing(2, blur_start.elapsed().as_nanos());
         let laplacian_start = Instant::now();
         let blurred = self.blurred.as_slice();
-        let execution =
-            row_execution::for_each_visible_row_mut(args.dst.as_frame_mut(), 0, |y, row| {
-                let y0 = y.saturating_sub(1);
-                let y2 = (y + 1).min(height.saturating_sub(1));
-                let top = &blurred[y0 * width..(y0 + 1) * width];
-                let center = &blurred[y * width..(y + 1) * width];
-                let bottom = &blurred[y2 * width..(y2 + 1) * width];
-                laplacian_luma_buffer_row(top, center, bottom, row);
-                Ok(())
-            })?;
+        let (execution, backend) =
+            eidos_frame::backend_tally::tally(CvBackendKind::ScalarSpecialized, || {
+                row_execution::for_each_visible_row_mut(args.dst.as_frame_mut(), 0, |y, row| {
+                    let y0 = y.saturating_sub(1);
+                    let y2 = (y + 1).min(height.saturating_sub(1));
+                    let top = &blurred[y0 * width..(y0 + 1) * width];
+                    let center = &blurred[y * width..(y + 1) * width];
+                    let bottom = &blurred[y2 * width..(y2 + 1) * width];
+                    laplacian_luma_buffer_row(top, center, bottom, row);
+                    Ok(())
+                })
+            });
+        let execution = execution?;
         self.metrics
             .record_stage_timing(3, laplacian_start.elapsed().as_nanos());
         self.record_successful_metrics(
             kernel,
             descriptor.width,
             descriptor.height,
-            log_backend(width),
+            backend,
             Some(execution),
         );
         self.metrics.finish(timer);
@@ -242,37 +248,4 @@ fn log_kernel(
         .ok_or(EidosError::UnsupportedFormat {
             fourcc: input_format,
         })
-}
-
-fn log_backend(width: usize) -> CvBackendKind {
-    if width < 10 {
-        return CvBackendKind::ScalarSpecialized;
-    }
-    log_vector_backend()
-}
-
-#[cfg(all(feature = "neon", target_arch = "aarch64"))]
-fn log_vector_backend() -> CvBackendKind {
-    CvBackendKind::Neon
-}
-
-#[cfg(all(
-    not(all(feature = "neon", target_arch = "aarch64")),
-    feature = "x86",
-    any(target_arch = "x86", target_arch = "x86_64")
-))]
-fn log_vector_backend() -> CvBackendKind {
-    if eidos_core::detected_x86_features().supports(eidos_core::X86Feature::Sse2) {
-        CvBackendKind::X86Sse2
-    } else {
-        CvBackendKind::ScalarSpecialized
-    }
-}
-
-#[cfg(not(any(
-    all(feature = "neon", target_arch = "aarch64"),
-    all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))
-)))]
-fn log_vector_backend() -> CvBackendKind {
-    CvBackendKind::ScalarSpecialized
 }

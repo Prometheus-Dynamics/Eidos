@@ -581,3 +581,72 @@ fn gradient_output_can_write_magnitude_only() {
         .expect("magnitude plane");
     assert_eq!(&plane.data()[0..3], &[1, 2, 1]);
 }
+
+#[test]
+fn non_max_suppression_matches_oracle_for_every_width_orientation_and_threshold() {
+    let fill = |frame: &mut FrameLease, values: &[u8], width: usize| {
+        let mut rows = frame.visible_rows_mut(0).expect("rows");
+        rows.for_each_row_mut(|y, mut row| {
+            row.data()[..width].copy_from_slice(&values[y * width..(y + 1) * width]);
+        });
+    };
+    let sizes = (1..=70usize)
+        .map(|width| (width, 1 + width % 5))
+        .chain([(130, 6), (1037, 4)]);
+    for (width, height) in sizes {
+        let pixels = width * height;
+        // Orientation walks every byte so each sector boundary is hit; the
+        // magnitude mixes noise with runs of equal values and the extremes.
+        let orientation: Vec<u8> = (0..pixels).map(|i| (i * 37 + width) as u8).collect();
+        let magnitude: Vec<u8> = (0..pixels)
+            .map(|i| match i % 11 {
+                0 => 0,
+                1 => 255,
+                2 | 3 => 128,
+                _ => ((i * 2_654_435_761) >> 13) as u8,
+            })
+            .collect();
+        let mut magnitude_frame = edge_dst(width as u32, height as u32, 3);
+        let mut orientation_frame = luma_dst(width as u32, height as u32, 2);
+        fill(magnitude_frame.as_frame_mut(), &magnitude, width);
+        fill(orientation_frame.as_frame_mut(), &orientation, width);
+        for threshold in [0u8, 1, 128, 255] {
+            let mut dst = edge_dst(width as u32, height as u32, 5);
+            let mut op = NonMaxSuppression::new(NonMaxSuppressionConfig { threshold })
+                .with_metrics_level(CvMetricsLevel::Summary);
+            op.apply(EdgeToEdgeArgs {
+                magnitude: &magnitude_frame,
+                orientation: &orientation_frame,
+                dst: &mut dst,
+            })
+            .expect("NMS");
+            assert_eq!(
+                visible_luma_bytes(dst.as_frame(), width, height),
+                non_max_suppression_oracle(&magnitude, &orientation, width, height, threshold),
+                "{width}x{height} threshold {threshold}"
+            );
+            assert_luma_padding(dst.as_frame(), width, height, 0xA5);
+            // Interior rows run `width - 2` vector columns; border rows and
+            // frames under three rows are scalar.
+            let interior_rows = height.saturating_sub(2);
+            let (backend, lanes) = dispatched_vector_backend();
+            let vector = if width >= 3 {
+                (width - 2) / lanes * lanes * interior_rows
+            } else {
+                0
+            };
+            let expected = if cfg!(any(feature = "simd", feature = "x86", feature = "neon"))
+                && vector * 2 > pixels
+            {
+                backend
+            } else {
+                CvBackendKind::ScalarSpecialized
+            };
+            assert_eq!(
+                op.metrics().selected_backend,
+                expected,
+                "{width}x{height} backend"
+            );
+        }
+    }
+}

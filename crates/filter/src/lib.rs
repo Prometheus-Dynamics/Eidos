@@ -11,6 +11,7 @@ mod clahe;
 mod contracts;
 mod convolution;
 mod edges;
+mod lanes;
 mod pyramid;
 mod types;
 mod validation;

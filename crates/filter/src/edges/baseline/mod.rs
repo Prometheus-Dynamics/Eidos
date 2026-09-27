@@ -11,3 +11,5 @@ mod gradient;
 pub(crate) use gradient::*;
 mod packed_gradient;
 pub(crate) use packed_gradient::*;
+mod vector;
+pub(crate) use vector::*;

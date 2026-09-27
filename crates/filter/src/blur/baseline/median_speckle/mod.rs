@@ -28,7 +28,7 @@ pub(crate) struct Speckle3x3PairScratch {
 
 impl Speckle3x3PairScratch {
     pub(crate) fn new(width: usize, source: LumaSourceKind) -> Self {
-        let cached_rows = usize::from(source == LumaSourceKind::Yuyv).saturating_mul(4);
+        let cached_rows = usize::from(source_needs_luma_cache(source)).saturating_mul(4);
         Self {
             rows: vec![0; width.saturating_mul(cached_rows)],
             tags: [usize::MAX; 4],
@@ -36,12 +36,19 @@ impl Speckle3x3PairScratch {
     }
 
     pub(crate) fn required_capacity_bytes(width: usize, source: LumaSourceKind) -> usize {
-        if source == LumaSourceKind::Yuyv {
+        if source_needs_luma_cache(source) {
             width.saturating_mul(4)
         } else {
             0
         }
     }
+}
+
+fn source_needs_luma_cache(source: LumaSourceKind) -> bool {
+    matches!(
+        source,
+        LumaSourceKind::Yuyv | LumaSourceKind::PackedColor(_)
+    )
 }
 
 #[cfg(all(feature = "neon", target_arch = "aarch64"))]
@@ -368,8 +375,9 @@ pub(crate) fn speckle_independent_row(
 }
 
 /// Processes two adjacent exact 3x3 speckle rows while sharing their middle
-/// source rows. Native and NV12 sources are borrowed directly. YUYV luma is
-/// decoded into a worker-local four-row ring, so the same facade route remains
+/// source rows. Native and NV12 sources are borrowed directly. YUYV and packed
+/// color luma is decoded into a worker-local four-row ring, so the same facade
+/// route remains
 /// safe under both serial and Rayon row-pair execution.
 pub(crate) fn speckle_adjacent_rows_3x3(
     config: SpeckleDenoiseConfig,
@@ -441,7 +449,7 @@ pub(crate) fn speckle_adjacent_rows_3x3(
                 );
             }
         }
-        LumaSourceKind::Yuyv => {
+        LumaSourceKind::Yuyv | LumaSourceKind::PackedColor(_) => {
             let row_count = if second_dst.is_some() { 4 } else { 3 };
             for &yy in &ys[..row_count] {
                 ensure_packed_luma_cache_row(src, width, yy, &mut scratch.rows, &mut scratch.tags)?;
@@ -484,11 +492,6 @@ pub(crate) fn speckle_adjacent_rows_3x3(
                     first_dst,
                 );
             }
-        }
-        LumaSourceKind::PackedColor(_) => {
-            return Err(EidosError::InvalidFrameDescriptor {
-                reason: "paired speckle rows do not accept packed-color luma",
-            });
         }
     }
     Ok(())
@@ -630,17 +633,6 @@ pub(crate) fn median_blur_rows(
             );
         }
     }
-    // Feature builds route Native/NV12/YUYV through adjacent row pairs; packed
-    // color keeps the retained serial sorted-column route.
-    #[cfg(any(feature = "rayon", feature = "simd", feature = "x86", feature = "neon"))]
-    if config.radius == 2
-        && config.border == BorderMode::Clamp
-        && matches!(src.kind(), LumaSourceKind::PackedColor(_))
-    {
-        return median_blur_rows_5x5_clamp_scalar_columns_derived(
-            src, dst, window, luma_ring, luma_tags,
-        );
-    }
     if config.radius == 2
         && config.border == BorderMode::Clamp
         && matches!(
@@ -724,6 +716,7 @@ pub(crate) fn median_blur_rows(
     result
 }
 
+#[cfg(not(any(feature = "rayon", feature = "simd", feature = "x86", feature = "neon")))]
 fn median_5x5_rank_scratch_bytes(width: usize) -> EidosResult<usize> {
     width
         .checked_add(4)
@@ -974,6 +967,7 @@ fn median_blur_rows_5x5_clamp_scalar_columns_native(
     result
 }
 
+#[cfg(not(any(feature = "rayon", feature = "simd", feature = "x86", feature = "neon")))]
 fn median_blur_rows_5x5_clamp_scalar_columns_derived(
     src: LumaRows<'_>,
     dst: &mut eidos_core::VisibleRowsMut<'_>,

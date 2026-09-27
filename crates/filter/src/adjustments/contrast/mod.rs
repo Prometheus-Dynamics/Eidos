@@ -36,16 +36,22 @@ impl ContrastStretch {
                         reason: "contrast stretch low must be less than high",
                     });
                 }
-                let run = CvRun::new(CvPathKind::Native, CvBackendKind::ScalarSpecialized);
                 if config.low == 0 && config.high == u8::MAX {
-                    return Ok(((), run));
+                    return Ok((
+                        (),
+                        CvRun::new(CvPathKind::Native, CvBackendKind::ScalarSpecialized),
+                    ));
                 }
-                let execution = if let Some(affine) = exact_affine {
+                let (execution, backend) = if let Some(affine) = exact_affine {
                     let range = config.high - config.low;
                     apply_luma_exact_stretch_affine_in_place(args.frame, config.low, range, affine)?
                 } else {
-                    apply_luma_lut_in_place(args.frame, table)?
+                    (
+                        apply_luma_lut_in_place(args.frame, table)?,
+                        CvBackendKind::ScalarSpecialized,
+                    )
                 };
+                let run = CvRun::new(CvPathKind::Native, backend);
                 let pixels = luma_frame_bytes(descriptor.width, descriptor.height);
                 let run = run
                     .with_pixels(pixels, pixels)

@@ -1084,3 +1084,73 @@ fn expected_parallel_box_backend() -> CvBackendKind {
     }
     CvBackendKind::ScalarSpecialized
 }
+
+#[test]
+fn box_3x3_derived_luma_matches_oracle_for_every_width_and_reports_its_backend() {
+    let formats = [
+        FixtureFormat::Yuyv,
+        FixtureFormat::Rgb3,
+        FixtureFormat::Bgr3,
+        FixtureFormat::Bg24,
+        FixtureFormat::Rgba,
+        FixtureFormat::Bgra,
+    ];
+    let sizes =
+        (1..=70u32)
+            .map(|width| (width, 1 + width % 5))
+            .chain([(1, 6), (130, 7), (1037, 4)]);
+    for (width, height) in sizes {
+        for (format_index, format) in formats.into_iter().enumerate() {
+            if format == FixtureFormat::Yuyv && width % 2 == 1 {
+                continue;
+            }
+            for pattern in [
+                FixturePattern::DeterministicNoise {
+                    seed: 0xB0C5_0000 ^ width << 4 ^ height ^ format_index as u32,
+                    low: 0,
+                    high: 255,
+                },
+                FixturePattern::Solid(255),
+            ] {
+                let src = FrameFixture::new(FixtureSize { width, height })
+                    .format(format)
+                    .stride_padding(3)
+                    .pattern(pattern)
+                    .build()
+                    .expect("derived box source");
+                let luma = materialized_luma_bytes(&src);
+                let mut dst = luma_dst(width, height, 5);
+                let mut blur = BoxBlur::new(BlurConfig {
+                    radius: 1,
+                    border: BorderMode::Clamp,
+                })
+                .with_metrics_level(CvMetricsLevel::Summary);
+                blur.apply(FrameToFrameArgs {
+                    src: &src,
+                    dst: &mut dst,
+                })
+                .expect("derived box blur");
+                assert_eq!(
+                    visible_luma_bytes(dst.as_frame(), width as usize, height as usize),
+                    box_clamp_oracle(&luma, width as usize, height as usize, 1),
+                    "{format:?} {width}x{height}"
+                );
+                assert_luma_padding(dst.as_frame(), width as usize, height as usize, 0xA5);
+                let expected = if cfg!(any(feature = "simd", feature = "x86", feature = "neon")) {
+                    expected_lane_rows_backend(
+                        width as usize,
+                        1,
+                        (width as usize).saturating_sub(1),
+                    )
+                } else {
+                    CvBackendKind::ScalarSpecialized
+                };
+                assert_eq!(
+                    blur.metrics().selected_backend,
+                    expected,
+                    "{format:?} {width}x{height} backend"
+                );
+            }
+        }
+    }
+}

@@ -1,5 +1,8 @@
 pub(crate) use super::*;
 
+mod extrema;
+use extrema::*;
+
 const LOCAL_5X5_RING_ROWS: usize = 6;
 const LOCAL_5X5_ROW_ALIGNMENT: usize = 64;
 
@@ -93,8 +96,6 @@ impl AlignedRowRing {
 pub(crate) struct Local5x5RowScratch {
     horizontal_min: AlignedRowRing,
     horizontal_max: AlignedRowRing,
-    horizontal_pair_min: Vec<u8>,
-    horizontal_pair_max: Vec<u8>,
     horizontal_tags: Vec<usize>,
     luma_ring: Vec<u8>,
     luma_tags: Vec<usize>,
@@ -109,8 +110,6 @@ impl Local5x5RowScratch {
         let row_elements = width.saturating_mul(LOCAL_5X5_RING_ROWS);
         let needs_min = matches!(mode, LocalFilterMode::Min | LocalFilterMode::Range);
         let needs_max = matches!(mode, LocalFilterMode::Max | LocalFilterMode::Range);
-        let pairs_min = mode == LocalFilterMode::Min;
-        let pairs_max = mode == LocalFilterMode::Max;
         let derived = matches!(
             source,
             LumaSourceKind::Yuyv | LumaSourceKind::PackedColor(_)
@@ -118,8 +117,6 @@ impl Local5x5RowScratch {
         Self {
             horizontal_min: AlignedRowRing::new(width, LOCAL_5X5_RING_ROWS, needs_min),
             horizontal_max: AlignedRowRing::new(width, LOCAL_5X5_RING_ROWS, needs_max),
-            horizontal_pair_min: vec![0; width.saturating_mul(usize::from(pairs_min))],
-            horizontal_pair_max: vec![0; width.saturating_mul(usize::from(pairs_max))],
             horizontal_tags: vec![usize::MAX; LOCAL_5X5_RING_ROWS],
             luma_ring: vec![0; row_elements.saturating_mul(usize::from(derived))],
             luma_tags: vec![usize::MAX; LOCAL_5X5_RING_ROWS.saturating_mul(usize::from(derived))],
@@ -151,7 +148,6 @@ impl Local5x5RowScratch {
             LocalFilterMode::Range => 2,
             LocalFilterMode::Mean | LocalFilterMode::Median | LocalFilterMode::Rank { .. } => 0,
         };
-        let pair_planes = usize::from(matches!(mode, LocalFilterMode::Min | LocalFilterMode::Max));
         let derived = usize::from(matches!(
             source,
             LumaSourceKind::Yuyv | LumaSourceKind::PackedColor(_)
@@ -167,7 +163,6 @@ impl Local5x5RowScratch {
                     .saturating_mul(LOCAL_5X5_RING_ROWS)
                     .saturating_mul(derived),
             )
-            .saturating_add(width.saturating_mul(pair_planes))
             .saturating_add(
                 LOCAL_5X5_RING_ROWS
                     .saturating_mul(1usize.saturating_add(derived))
@@ -232,69 +227,21 @@ pub(crate) fn local_filter_5x5_min_max_range_row_pair(
     second_dst: Option<&mut [u8]>,
     scratch: &mut Local5x5RowScratch,
 ) -> EidosResult<()> {
-    let width = src.width();
-    let height = src.len();
-    if let Some(second_dst) = second_dst {
-        let ys = [
-            y.saturating_sub(2),
-            y.saturating_sub(1),
-            y,
-            (y + 1).min(height.saturating_sub(1)),
-            (y + 2).min(height.saturating_sub(1)),
-            (y + 3).min(height.saturating_sub(1)),
-        ];
-        prepare_local_5x5_scratch_horizontal_rows(
-            src,
-            width,
-            y,
-            ys[0],
-            ys[LOCAL_5X5_RING_ROWS - 1],
-            scratch,
-        )?;
-        match mode {
-            LocalFilterMode::Min => {
-                let rows = ys.map(|yy| scratch.horizontal_min.row(yy % LOCAL_5X5_RING_ROWS));
-                write_local_5x5_min_row_pair(rows, width, first_dst, second_dst);
-            }
-            LocalFilterMode::Max => {
-                let rows = ys.map(|yy| scratch.horizontal_max.row(yy % LOCAL_5X5_RING_ROWS));
-                write_local_5x5_max_row_pair(rows, width, first_dst, second_dst);
-            }
-            LocalFilterMode::Range => {
-                let min_rows = ys.map(|yy| scratch.horizontal_min.row(yy % LOCAL_5X5_RING_ROWS));
-                let max_rows = ys.map(|yy| scratch.horizontal_max.row(yy % LOCAL_5X5_RING_ROWS));
-                write_local_5x5_range_row_pair(min_rows, max_rows, width, first_dst, second_dst);
-            }
-            LocalFilterMode::Mean | LocalFilterMode::Median | LocalFilterMode::Rank { .. } => {
-                unreachable!()
-            }
+    let ys = local_5x5_pair_source_rows(src.len(), y);
+    let last_y = ys[if second_dst.is_some() { 5 } else { 4 }];
+    prepare_local_5x5_scratch_horizontal_rows(src, src.width(), y, ys[0], last_y, scratch)?;
+    match mode {
+        LocalFilterMode::Min => {
+            write_local_5x5_ring_rows::<MIN>(scratch, ys, first_dst, second_dst)
         }
-    } else {
-        let ys = [
-            y.saturating_sub(2),
-            y.saturating_sub(1),
-            y,
-            (y + 1).min(height.saturating_sub(1)),
-            (y + 2).min(height.saturating_sub(1)),
-        ];
-        prepare_local_5x5_scratch_horizontal_rows(src, width, y, ys[0], ys[4], scratch)?;
-        match mode {
-            LocalFilterMode::Min => {
-                let rows = ys.map(|yy| scratch.horizontal_min.row(yy % LOCAL_5X5_RING_ROWS));
-                write_local_5x5_min_row(rows, width, first_dst);
-            }
-            LocalFilterMode::Max => {
-                let rows = ys.map(|yy| scratch.horizontal_max.row(yy % LOCAL_5X5_RING_ROWS));
-                write_local_5x5_max_row(rows, width, first_dst);
-            }
-            LocalFilterMode::Range => {
-                let min_rows = ys.map(|yy| scratch.horizontal_min.row(yy % LOCAL_5X5_RING_ROWS));
-                let max_rows = ys.map(|yy| scratch.horizontal_max.row(yy % LOCAL_5X5_RING_ROWS));
-                write_local_5x5_range_row(min_rows, max_rows, width, first_dst);
-            }
-            LocalFilterMode::Mean | LocalFilterMode::Median | LocalFilterMode::Rank { .. } => {
-                unreachable!()
-            }
+        LocalFilterMode::Max => {
+            write_local_5x5_ring_rows::<MAX>(scratch, ys, first_dst, second_dst)
+        }
+        LocalFilterMode::Range => {
+            write_local_5x5_ring_rows::<RANGE>(scratch, ys, first_dst, second_dst)
+        }
+        LocalFilterMode::Mean | LocalFilterMode::Median | LocalFilterMode::Rank { .. } => {
+            unreachable!()
         }
     }
     Ok(())
@@ -321,63 +268,60 @@ pub(crate) fn local_filter_5x5_native_extrema_row_pair<const FIND_MAX: bool>(
     let width = src.width();
     debug_assert!(
         width == 0
-            || if FIND_MAX {
-                scratch.horizontal_min.is_empty()
-                    && !scratch.horizontal_max.is_empty()
-                    && scratch.horizontal_pair_min.is_empty()
-                    && scratch.horizontal_pair_max.len() >= width
-            } else {
-                !scratch.horizontal_min.is_empty()
-                    && scratch.horizontal_max.is_empty()
-                    && scratch.horizontal_pair_min.len() >= width
-                    && scratch.horizontal_pair_max.is_empty()
-            }
+            || scratch.horizontal_min.is_empty() == FIND_MAX
+                && scratch.horizontal_max.is_empty() != FIND_MAX
     );
-    let height = src.len();
-    if let Some(second_dst) = second_dst {
-        let ys = [
-            y.saturating_sub(2),
-            y.saturating_sub(1),
-            y,
-            (y + 1).min(height.saturating_sub(1)),
-            (y + 2).min(height.saturating_sub(1)),
-            (y + 3).min(height.saturating_sub(1)),
-        ];
-        prepare_local_5x5_native_extrema_horizontal_rows::<FIND_MAX>(
-            src,
-            width,
-            y,
-            ys[0],
-            ys[LOCAL_5X5_RING_ROWS - 1],
-            scratch,
-        )?;
-        if FIND_MAX {
-            let rows = ys.map(|yy| scratch.horizontal_max.row(yy % LOCAL_5X5_RING_ROWS));
-            write_local_5x5_max_row_pair(rows, width, first_dst, second_dst);
-        } else {
-            let rows = ys.map(|yy| scratch.horizontal_min.row(yy % LOCAL_5X5_RING_ROWS));
-            write_local_5x5_min_row_pair(rows, width, first_dst, second_dst);
-        }
+    let ys = local_5x5_pair_source_rows(src.len(), y);
+    let last_y = ys[if second_dst.is_some() { 5 } else { 4 }];
+    prepare_local_5x5_native_extrema_horizontal_rows::<FIND_MAX>(
+        src, width, y, ys[0], last_y, scratch,
+    )?;
+    if FIND_MAX {
+        write_local_5x5_ring_rows::<MAX>(scratch, ys, first_dst, second_dst);
     } else {
-        let ys = [
-            y.saturating_sub(2),
-            y.saturating_sub(1),
-            y,
-            (y + 1).min(height.saturating_sub(1)),
-            (y + 2).min(height.saturating_sub(1)),
-        ];
-        prepare_local_5x5_native_extrema_horizontal_rows::<FIND_MAX>(
-            src, width, y, ys[0], ys[4], scratch,
-        )?;
-        if FIND_MAX {
-            let rows = ys.map(|yy| scratch.horizontal_max.row(yy % LOCAL_5X5_RING_ROWS));
-            write_local_5x5_max_row(rows, width, first_dst);
-        } else {
-            let rows = ys.map(|yy| scratch.horizontal_min.row(yy % LOCAL_5X5_RING_ROWS));
-            write_local_5x5_min_row(rows, width, first_dst);
-        }
+        write_local_5x5_ring_rows::<MIN>(scratch, ys, first_dst, second_dst);
     }
     Ok(())
+}
+
+/// Clamped source rows `y - 2..=y + 3` of an output-row pair at `y`.
+fn local_5x5_pair_source_rows(height: usize, y: usize) -> [usize; LOCAL_5X5_RING_ROWS] {
+    let last = height.saturating_sub(1);
+    [
+        y.saturating_sub(2),
+        y.saturating_sub(1),
+        y,
+        (y + 1).min(last),
+        (y + 2).min(last),
+        (y + 3).min(last),
+    ]
+}
+
+/// Writes output row `ys[2]` and, for a pair, the row after it from the
+/// horizontal rings.
+fn write_local_5x5_ring_rows<const MODE: u8>(
+    scratch: &Local5x5RowScratch,
+    ys: [usize; LOCAL_5X5_RING_ROWS],
+    first_dst: &mut [u8],
+    second_dst: Option<&mut [u8]>,
+) {
+    let min_ring = if MODE == MAX {
+        &scratch.horizontal_max
+    } else {
+        &scratch.horizontal_min
+    };
+    let max_ring = if MODE == MIN {
+        &scratch.horizontal_min
+    } else {
+        &scratch.horizontal_max
+    };
+    write_local_5x5_rows::<MODE>(
+        ys.map(|yy| min_ring.row(yy % LOCAL_5X5_RING_ROWS)),
+        ys.map(|yy| max_ring.row(yy % LOCAL_5X5_RING_ROWS)),
+        min_ring.width,
+        first_dst,
+        second_dst,
+    );
 }
 
 /// Advances the worker-local six-row ring for an adjacent output-row pair.
@@ -472,20 +416,10 @@ fn populate_local_5x5_native_extrema_horizontal_row<const FIND_MAX: bool>(
     }
     if FIND_MAX {
         let max = scratch.horizontal_max.row_mut(slot);
-        horizontal_5x5_max_clamp_row_selected(
-            row.data(),
-            width,
-            max,
-            &mut scratch.horizontal_pair_max,
-        )?;
+        horizontal_5x5_extrema_row::<MAX>(row.data(), width, &mut [], max)?;
     } else {
         let min = scratch.horizontal_min.row_mut(slot);
-        horizontal_5x5_min_clamp_row_selected(
-            row.data(),
-            width,
-            min,
-            &mut scratch.horizontal_pair_min,
-        )?;
+        horizontal_5x5_extrema_row::<MIN>(row.data(), width, min, &mut [])?;
     }
     scratch.horizontal_tags[slot] = y;
     #[cfg(test)]
@@ -545,25 +479,15 @@ fn populate_local_5x5_scratch_horizontal_row(
         (true, true) => {
             let min = scratch.horizontal_min.row_mut(slot);
             let max = scratch.horizontal_max.row_mut(slot);
-            horizontal_5x5_min_max_clamp_row(source, width, min, max)?;
+            horizontal_5x5_extrema_row::<RANGE>(source, width, min, max)?;
         }
         (true, false) => {
             let min = scratch.horizontal_min.row_mut(slot);
-            horizontal_5x5_min_clamp_row_selected(
-                source,
-                width,
-                min,
-                &mut scratch.horizontal_pair_min,
-            )?;
+            horizontal_5x5_extrema_row::<MIN>(source, width, min, &mut [])?;
         }
         (false, true) => {
             let max = scratch.horizontal_max.row_mut(slot);
-            horizontal_5x5_max_clamp_row_selected(
-                source,
-                width,
-                max,
-                &mut scratch.horizontal_pair_max,
-            )?;
+            horizontal_5x5_extrema_row::<MAX>(source, width, &mut [], max)?;
         }
         (false, false) => unreachable!(),
     }
@@ -573,532 +497,6 @@ fn populate_local_5x5_scratch_horizontal_row(
         scratch.horizontal_rows_populated += 1;
     }
     Ok(())
-}
-
-#[inline]
-fn horizontal_5x5_min_clamp_row_selected(
-    data: &[u8],
-    width: usize,
-    out: &mut [u8],
-    pairs: &mut [u8],
-) -> EidosResult<()> {
-    if cfg!(target_feature = "avx2") {
-        horizontal_5x5_min_clamp_row(data, width, out)
-    } else {
-        horizontal_5x5_min_clamp_row_paired(data, width, out, pairs)
-    }
-}
-
-#[inline]
-fn horizontal_5x5_max_clamp_row_selected(
-    data: &[u8],
-    width: usize,
-    out: &mut [u8],
-    pairs: &mut [u8],
-) -> EidosResult<()> {
-    if cfg!(target_feature = "avx2") {
-        horizontal_5x5_max_clamp_row(data, width, out)
-    } else {
-        horizontal_5x5_max_clamp_row_paired(data, width, out, pairs)
-    }
-}
-
-fn horizontal_5x5_min_clamp_row(data: &[u8], width: usize, out: &mut [u8]) -> EidosResult<()> {
-    validate_local_5x5_horizontal_slices(data, width, out.len())?;
-    let left_end = width.min(2);
-    for (x, out) in out.iter_mut().enumerate().take(left_end) {
-        let start = x.saturating_sub(2);
-        let end = x.saturating_add(2).min(width.saturating_sub(1));
-        *out = *data[start..=end].iter().min().unwrap_or(&0);
-    }
-    let interior_end = width.saturating_sub(2);
-    let mut x = 2usize;
-    if cfg!(target_feature = "avx2") {
-        while x.saturating_add(128) <= interior_end {
-            horizontal_5x5_min_clamp_block_128(data, out, x);
-            x += 128;
-        }
-    }
-    for x in x..interior_end {
-        out[x] = min_5(data[x - 2], data[x - 1], data[x], data[x + 1], data[x + 2]);
-    }
-    for (x, out) in out
-        .iter_mut()
-        .enumerate()
-        .take(width)
-        .skip(interior_end.max(left_end))
-    {
-        let start = x.saturating_sub(2);
-        let end = x.saturating_add(2).min(width.saturating_sub(1));
-        *out = *data[start..=end].iter().min().unwrap_or(&0);
-    }
-    Ok(())
-}
-
-fn horizontal_5x5_max_clamp_row(data: &[u8], width: usize, out: &mut [u8]) -> EidosResult<()> {
-    validate_local_5x5_horizontal_slices(data, width, out.len())?;
-    let left_end = width.min(2);
-    for (x, out) in out.iter_mut().enumerate().take(left_end) {
-        let start = x.saturating_sub(2);
-        let end = x.saturating_add(2).min(width.saturating_sub(1));
-        *out = *data[start..=end].iter().max().unwrap_or(&0);
-    }
-    let interior_end = width.saturating_sub(2);
-    let mut x = 2usize;
-    if cfg!(target_feature = "avx2") {
-        while x.saturating_add(128) <= interior_end {
-            horizontal_5x5_max_clamp_block_128(data, out, x);
-            x += 128;
-        }
-    }
-    for x in x..interior_end {
-        out[x] = max_5(data[x - 2], data[x - 1], data[x], data[x + 1], data[x + 2]);
-    }
-    for (x, out) in out
-        .iter_mut()
-        .enumerate()
-        .take(width)
-        .skip(interior_end.max(left_end))
-    {
-        let start = x.saturating_sub(2);
-        let end = x.saturating_add(2).min(width.saturating_sub(1));
-        *out = *data[start..=end].iter().max().unwrap_or(&0);
-    }
-    Ok(())
-}
-
-#[inline(always)]
-fn horizontal_5x5_min_clamp_block_128(data: &[u8], out: &mut [u8], x: usize) {
-    let input: &[u8; 132] = data[x - 2..x + 130]
-        .try_into()
-        .expect("validated 5x5 minimum input block");
-    let output: &mut [u8; 128] = (&mut out[x..x + 128])
-        .try_into()
-        .expect("validated 5x5 minimum output block");
-    for lane in 0..32 {
-        output[lane] = min_5_balanced(
-            input[lane],
-            input[lane + 1],
-            input[lane + 2],
-            input[lane + 3],
-            input[lane + 4],
-        );
-        output[lane + 32] = min_5_balanced(
-            input[lane + 32],
-            input[lane + 33],
-            input[lane + 34],
-            input[lane + 35],
-            input[lane + 36],
-        );
-        output[lane + 64] = min_5_balanced(
-            input[lane + 64],
-            input[lane + 65],
-            input[lane + 66],
-            input[lane + 67],
-            input[lane + 68],
-        );
-        output[lane + 96] = min_5_balanced(
-            input[lane + 96],
-            input[lane + 97],
-            input[lane + 98],
-            input[lane + 99],
-            input[lane + 100],
-        );
-    }
-}
-
-#[inline(always)]
-fn horizontal_5x5_max_clamp_block_128(data: &[u8], out: &mut [u8], x: usize) {
-    let input: &[u8; 132] = data[x - 2..x + 130]
-        .try_into()
-        .expect("validated 5x5 maximum input block");
-    let output: &mut [u8; 128] = (&mut out[x..x + 128])
-        .try_into()
-        .expect("validated 5x5 maximum output block");
-    for lane in 0..32 {
-        output[lane] = max_5_balanced(
-            input[lane],
-            input[lane + 1],
-            input[lane + 2],
-            input[lane + 3],
-            input[lane + 4],
-        );
-        output[lane + 32] = max_5_balanced(
-            input[lane + 32],
-            input[lane + 33],
-            input[lane + 34],
-            input[lane + 35],
-            input[lane + 36],
-        );
-        output[lane + 64] = max_5_balanced(
-            input[lane + 64],
-            input[lane + 65],
-            input[lane + 66],
-            input[lane + 67],
-            input[lane + 68],
-        );
-        output[lane + 96] = max_5_balanced(
-            input[lane + 96],
-            input[lane + 97],
-            input[lane + 98],
-            input[lane + 99],
-            input[lane + 100],
-        );
-    }
-}
-
-fn horizontal_5x5_min_max_clamp_row(
-    data: &[u8],
-    width: usize,
-    min_out: &mut [u8],
-    max_out: &mut [u8],
-) -> EidosResult<()> {
-    validate_local_5x5_horizontal_slices(data, width, min_out.len().min(max_out.len()))?;
-    let left_end = width.min(2);
-    for x in 0..left_end {
-        let start = x.saturating_sub(2);
-        let end = x.saturating_add(2).min(width.saturating_sub(1));
-        let mut min = u8::MAX;
-        let mut max = u8::MIN;
-        for value in data[start..=end].iter().copied() {
-            min = min.min(value);
-            max = max.max(value);
-        }
-        min_out[x] = min;
-        max_out[x] = max;
-    }
-    let interior_end = width.saturating_sub(2);
-    for x in 2..interior_end {
-        let a = data[x - 2];
-        let b = data[x - 1];
-        let c = data[x];
-        let d = data[x + 1];
-        let e = data[x + 2];
-        min_out[x] = min_5(a, b, c, d, e);
-        max_out[x] = max_5(a, b, c, d, e);
-    }
-    for x in interior_end.max(left_end)..width {
-        let start = x.saturating_sub(2);
-        let end = x.saturating_add(2).min(width.saturating_sub(1));
-        let mut min = u8::MAX;
-        let mut max = u8::MIN;
-        for value in data[start..=end].iter().copied() {
-            min = min.min(value);
-            max = max.max(value);
-        }
-        min_out[x] = min;
-        max_out[x] = max;
-    }
-    Ok(())
-}
-
-fn horizontal_5x5_min_clamp_row_paired(
-    data: &[u8],
-    width: usize,
-    out: &mut [u8],
-    pairs: &mut [u8],
-) -> EidosResult<()> {
-    validate_local_5x5_horizontal_slices(data, width, out.len().min(pairs.len()))?;
-    if width < 5 {
-        return horizontal_5x5_min_clamp_row(data, width, out);
-    }
-    for x in 0..width - 1 {
-        pairs[x] = data[x].min(data[x + 1]);
-    }
-    out[0] = pairs[0].min(data[2]);
-    out[1] = pairs[0].min(pairs[2]);
-    for x in 2..width - 2 {
-        out[x] = pairs[x - 2].min(pairs[x]).min(data[x + 2]);
-    }
-    out[width - 2] = pairs[width - 4].min(pairs[width - 2]);
-    out[width - 1] = pairs[width - 3].min(data[width - 1]);
-    Ok(())
-}
-
-fn horizontal_5x5_max_clamp_row_paired(
-    data: &[u8],
-    width: usize,
-    out: &mut [u8],
-    pairs: &mut [u8],
-) -> EidosResult<()> {
-    validate_local_5x5_horizontal_slices(data, width, out.len().min(pairs.len()))?;
-    if width < 5 {
-        return horizontal_5x5_max_clamp_row(data, width, out);
-    }
-    for x in 0..width - 1 {
-        pairs[x] = data[x].max(data[x + 1]);
-    }
-    out[0] = pairs[0].max(data[2]);
-    out[1] = pairs[0].max(pairs[2]);
-    for x in 2..width - 2 {
-        out[x] = pairs[x - 2].max(pairs[x]).max(data[x + 2]);
-    }
-    out[width - 2] = pairs[width - 4].max(pairs[width - 2]);
-    out[width - 1] = pairs[width - 3].max(data[width - 1]);
-    Ok(())
-}
-
-#[inline(always)]
-fn min_5(a: u8, b: u8, c: u8, d: u8, e: u8) -> u8 {
-    a.min(b).min(c).min(d).min(e)
-}
-
-#[inline(always)]
-fn min_5_balanced(a: u8, b: u8, c: u8, d: u8, e: u8) -> u8 {
-    a.min(b).min(c.min(d)).min(e)
-}
-
-#[inline(always)]
-fn max_5(a: u8, b: u8, c: u8, d: u8, e: u8) -> u8 {
-    a.max(b).max(c).max(d).max(e)
-}
-
-#[inline(always)]
-fn max_5_balanced(a: u8, b: u8, c: u8, d: u8, e: u8) -> u8 {
-    a.max(b).max(c.max(d)).max(e)
-}
-
-#[inline(always)]
-fn min_4_balanced(a: u8, b: u8, c: u8, d: u8) -> u8 {
-    a.min(b).min(c.min(d))
-}
-
-#[inline(always)]
-fn max_4_balanced(a: u8, b: u8, c: u8, d: u8) -> u8 {
-    a.max(b).max(c.max(d))
-}
-
-fn validate_local_5x5_horizontal_slices(
-    data: &[u8],
-    width: usize,
-    output_len: usize,
-) -> EidosResult<()> {
-    if data.len() < width || output_len < width {
-        return Err(EidosError::InvalidFrameDescriptor {
-            reason: "local 5x5 source or horizontal scratch row is shorter than visible width",
-        });
-    }
-    Ok(())
-}
-
-fn write_local_5x5_min_row(rows: [&[u8]; 5], width: usize, dst: &mut [u8]) {
-    for (x, out) in dst.iter_mut().enumerate().take(width) {
-        *out = rows[0][x]
-            .min(rows[1][x])
-            .min(rows[2][x])
-            .min(rows[3][x])
-            .min(rows[4][x]);
-    }
-}
-
-fn write_local_5x5_max_row(rows: [&[u8]; 5], width: usize, dst: &mut [u8]) {
-    for (x, out) in dst.iter_mut().enumerate().take(width) {
-        *out = rows[0][x]
-            .max(rows[1][x])
-            .max(rows[2][x])
-            .max(rows[3][x])
-            .max(rows[4][x]);
-    }
-}
-
-fn write_local_5x5_range_row(
-    min_rows: [&[u8]; 5],
-    max_rows: [&[u8]; 5],
-    width: usize,
-    dst: &mut [u8],
-) {
-    for (x, out) in dst.iter_mut().enumerate().take(width) {
-        let min = min_rows[0][x]
-            .min(min_rows[1][x])
-            .min(min_rows[2][x])
-            .min(min_rows[3][x])
-            .min(min_rows[4][x]);
-        let max = max_rows[0][x]
-            .max(max_rows[1][x])
-            .max(max_rows[2][x])
-            .max(max_rows[3][x])
-            .max(max_rows[4][x]);
-        *out = max.saturating_sub(min);
-    }
-}
-
-fn write_local_5x5_min_row_pair(
-    rows: [&[u8]; 6],
-    width: usize,
-    first_dst: &mut [u8],
-    second_dst: &mut [u8],
-) {
-    let mut x = 0usize;
-    if cfg!(target_feature = "avx2") {
-        let block_count = width / 128;
-        let (row0, _) = rows[0][..width].as_chunks::<128>();
-        let (row1, _) = rows[1][..width].as_chunks::<128>();
-        let (row2, _) = rows[2][..width].as_chunks::<128>();
-        let (row3, _) = rows[3][..width].as_chunks::<128>();
-        let (row4, _) = rows[4][..width].as_chunks::<128>();
-        let (row5, _) = rows[5][..width].as_chunks::<128>();
-        let (first, _) = first_dst[..width].as_chunks_mut::<128>();
-        let (second, _) = second_dst[..width].as_chunks_mut::<128>();
-        for block in 0..block_count {
-            write_local_5x5_min_row_pair_block_128(
-                [
-                    &row0[block],
-                    &row1[block],
-                    &row2[block],
-                    &row3[block],
-                    &row4[block],
-                    &row5[block],
-                ],
-                &mut first[block],
-                &mut second[block],
-            );
-        }
-        x = block_count * 128;
-    }
-    for x in x..width {
-        let shared = rows[1][x].min(rows[2][x]).min(rows[3][x]).min(rows[4][x]);
-        first_dst[x] = rows[0][x].min(shared);
-        second_dst[x] = shared.min(rows[5][x]);
-    }
-}
-
-fn write_local_5x5_max_row_pair(
-    rows: [&[u8]; 6],
-    width: usize,
-    first_dst: &mut [u8],
-    second_dst: &mut [u8],
-) {
-    let mut x = 0usize;
-    if cfg!(target_feature = "avx2") {
-        let block_count = width / 128;
-        let (row0, _) = rows[0][..width].as_chunks::<128>();
-        let (row1, _) = rows[1][..width].as_chunks::<128>();
-        let (row2, _) = rows[2][..width].as_chunks::<128>();
-        let (row3, _) = rows[3][..width].as_chunks::<128>();
-        let (row4, _) = rows[4][..width].as_chunks::<128>();
-        let (row5, _) = rows[5][..width].as_chunks::<128>();
-        let (first, _) = first_dst[..width].as_chunks_mut::<128>();
-        let (second, _) = second_dst[..width].as_chunks_mut::<128>();
-        for block in 0..block_count {
-            write_local_5x5_max_row_pair_block_128(
-                [
-                    &row0[block],
-                    &row1[block],
-                    &row2[block],
-                    &row3[block],
-                    &row4[block],
-                    &row5[block],
-                ],
-                &mut first[block],
-                &mut second[block],
-            );
-        }
-        x = block_count * 128;
-    }
-    for x in x..width {
-        let shared = rows[1][x].max(rows[2][x]).max(rows[3][x]).max(rows[4][x]);
-        first_dst[x] = rows[0][x].max(shared);
-        second_dst[x] = shared.max(rows[5][x]);
-    }
-}
-
-#[inline(always)]
-fn write_local_5x5_min_row_pair_block_128(
-    rows: [&[u8; 128]; 6],
-    first: &mut [u8; 128],
-    second: &mut [u8; 128],
-) {
-    for lane in 0..32 {
-        let shared0 = min_4_balanced(rows[1][lane], rows[2][lane], rows[3][lane], rows[4][lane]);
-        let shared1 = min_4_balanced(
-            rows[1][lane + 32],
-            rows[2][lane + 32],
-            rows[3][lane + 32],
-            rows[4][lane + 32],
-        );
-        let shared2 = min_4_balanced(
-            rows[1][lane + 64],
-            rows[2][lane + 64],
-            rows[3][lane + 64],
-            rows[4][lane + 64],
-        );
-        let shared3 = min_4_balanced(
-            rows[1][lane + 96],
-            rows[2][lane + 96],
-            rows[3][lane + 96],
-            rows[4][lane + 96],
-        );
-        first[lane] = rows[0][lane].min(shared0);
-        second[lane] = shared0.min(rows[5][lane]);
-        first[lane + 32] = rows[0][lane + 32].min(shared1);
-        second[lane + 32] = shared1.min(rows[5][lane + 32]);
-        first[lane + 64] = rows[0][lane + 64].min(shared2);
-        second[lane + 64] = shared2.min(rows[5][lane + 64]);
-        first[lane + 96] = rows[0][lane + 96].min(shared3);
-        second[lane + 96] = shared3.min(rows[5][lane + 96]);
-    }
-}
-
-#[inline(always)]
-fn write_local_5x5_max_row_pair_block_128(
-    rows: [&[u8; 128]; 6],
-    first: &mut [u8; 128],
-    second: &mut [u8; 128],
-) {
-    for lane in 0..32 {
-        let shared0 = max_4_balanced(rows[1][lane], rows[2][lane], rows[3][lane], rows[4][lane]);
-        let shared1 = max_4_balanced(
-            rows[1][lane + 32],
-            rows[2][lane + 32],
-            rows[3][lane + 32],
-            rows[4][lane + 32],
-        );
-        let shared2 = max_4_balanced(
-            rows[1][lane + 64],
-            rows[2][lane + 64],
-            rows[3][lane + 64],
-            rows[4][lane + 64],
-        );
-        let shared3 = max_4_balanced(
-            rows[1][lane + 96],
-            rows[2][lane + 96],
-            rows[3][lane + 96],
-            rows[4][lane + 96],
-        );
-        first[lane] = rows[0][lane].max(shared0);
-        second[lane] = shared0.max(rows[5][lane]);
-        first[lane + 32] = rows[0][lane + 32].max(shared1);
-        second[lane + 32] = shared1.max(rows[5][lane + 32]);
-        first[lane + 64] = rows[0][lane + 64].max(shared2);
-        second[lane + 64] = shared2.max(rows[5][lane + 64]);
-        first[lane + 96] = rows[0][lane + 96].max(shared3);
-        second[lane + 96] = shared3.max(rows[5][lane + 96]);
-    }
-}
-
-fn write_local_5x5_range_row_pair(
-    min_rows: [&[u8]; 6],
-    max_rows: [&[u8]; 6],
-    width: usize,
-    first_dst: &mut [u8],
-    second_dst: &mut [u8],
-) {
-    for x in 0..width {
-        let shared_min = min_rows[1][x]
-            .min(min_rows[2][x])
-            .min(min_rows[3][x])
-            .min(min_rows[4][x]);
-        let shared_max = max_rows[1][x]
-            .max(max_rows[2][x])
-            .max(max_rows[3][x])
-            .max(max_rows[4][x]);
-        first_dst[x] = max_rows[0][x]
-            .max(shared_max)
-            .saturating_sub(min_rows[0][x].min(shared_min));
-        second_dst[x] = shared_max
-            .max(max_rows[5][x])
-            .saturating_sub(shared_min.min(min_rows[5][x]));
-    }
 }
 
 fn local_direct_row(
@@ -1293,25 +691,6 @@ pub(crate) fn local_filter_rows(
     if config.radius == 1 && config.border == BorderMode::Clamp {
         window.reserve(9);
         return local_filter_rows_3x3_clamp(config.mode, src, dst, window);
-    }
-    if config.radius == 2
-        && config.border == BorderMode::Clamp
-        && matches!(
-            config.mode,
-            LocalFilterMode::Min | LocalFilterMode::Max | LocalFilterMode::Range
-        )
-        && matches!(
-            src.kind(),
-            eidos_frame::LumaSourceKind::Native | eidos_frame::LumaSourceKind::Nv12
-        )
-    {
-        return local_filter_rows_5x5_min_max_range_clamp_native(
-            config.mode,
-            src,
-            dst,
-            window,
-            row_tags,
-        );
     }
     if config.radius > 2
         && config.border == BorderMode::Clamp
@@ -1717,106 +1096,6 @@ fn copy_luma_range_frame_to_rows(
         }
     });
     result
-}
-
-pub(crate) fn local_filter_rows_5x5_min_max_range_clamp_native(
-    mode: LocalFilterMode,
-    src: LumaRows<'_>,
-    dst: &mut eidos_core::VisibleRowsMut<'_>,
-    row_cache: &mut Vec<u8>,
-    row_tags: &mut Vec<usize>,
-) -> EidosResult<()> {
-    let width = src.width();
-    let height = src.len();
-    row_cache.resize(width.saturating_mul(10), 0);
-    row_tags.resize(5, usize::MAX);
-    let mut result = Ok(());
-    dst.for_each_row_mut(|y, mut dst_row| {
-        if result.is_err() {
-            return;
-        }
-        let ys = [
-            y.saturating_sub(2),
-            y.saturating_sub(1),
-            y,
-            (y + 1).min(height.saturating_sub(1)),
-            (y + 2).min(height.saturating_sub(1)),
-        ];
-        for yy in ys {
-            if let Err(err) =
-                ensure_local_5x5_min_max_horizontal_row(src, width, yy, row_cache, row_tags)
-            {
-                result = Err(err);
-                return;
-            }
-        }
-        let (min_rows, max_rows) = row_cache.split_at(width * row_tags.len());
-        let min0 = local_row_ring_slice(min_rows, width, row_tags.len(), ys[0]);
-        let min1 = local_row_ring_slice(min_rows, width, row_tags.len(), ys[1]);
-        let min2 = local_row_ring_slice(min_rows, width, row_tags.len(), ys[2]);
-        let min3 = local_row_ring_slice(min_rows, width, row_tags.len(), ys[3]);
-        let min4 = local_row_ring_slice(min_rows, width, row_tags.len(), ys[4]);
-        let max0 = local_row_ring_slice(max_rows, width, row_tags.len(), ys[0]);
-        let max1 = local_row_ring_slice(max_rows, width, row_tags.len(), ys[1]);
-        let max2 = local_row_ring_slice(max_rows, width, row_tags.len(), ys[2]);
-        let max3 = local_row_ring_slice(max_rows, width, row_tags.len(), ys[3]);
-        let max4 = local_row_ring_slice(max_rows, width, row_tags.len(), ys[4]);
-        for (x, dst) in dst_row.data().iter_mut().enumerate().take(width) {
-            let min = min0[x].min(min1[x]).min(min2[x]).min(min3[x]).min(min4[x]);
-            let max = max0[x].max(max1[x]).max(max2[x]).max(max3[x]).max(max4[x]);
-            *dst = match mode {
-                LocalFilterMode::Min => min,
-                LocalFilterMode::Max => max,
-                LocalFilterMode::Range => max.saturating_sub(min),
-                LocalFilterMode::Mean | LocalFilterMode::Median | LocalFilterMode::Rank { .. } => {
-                    unreachable!()
-                }
-            };
-        }
-    });
-    result
-}
-
-fn local_row_ring_slice(rows: &[u8], width: usize, slots: usize, y: usize) -> &[u8] {
-    let slot = y % slots;
-    &rows[slot * width..(slot + 1) * width]
-}
-
-fn ensure_local_5x5_min_max_horizontal_row(
-    src: LumaRows<'_>,
-    width: usize,
-    y: usize,
-    row_cache: &mut [u8],
-    row_tags: &mut [usize],
-) -> EidosResult<()> {
-    let slot = y % row_tags.len();
-    if row_tags[slot] == y {
-        return Ok(());
-    }
-    let row = src.row(y)?;
-    let data = row.data();
-    if data.len() < width {
-        return Err(EidosError::InvalidFrameDescriptor {
-            reason: "native luma row is shorter than visible width",
-        });
-    }
-    let (min_rows, max_rows) = row_cache.split_at_mut(width * row_tags.len());
-    let min_row = &mut min_rows[slot * width..(slot + 1) * width];
-    let max_row = &mut max_rows[slot * width..(slot + 1) * width];
-    for x in 0..width {
-        let start = x.saturating_sub(2);
-        let end = (x + 2).min(width.saturating_sub(1));
-        let mut min = u8::MAX;
-        let mut max = u8::MIN;
-        for value in data[start..=end].iter().copied() {
-            min = min.min(value);
-            max = max.max(value);
-        }
-        min_row[x] = min;
-        max_row[x] = max;
-    }
-    row_tags[slot] = y;
-    Ok(())
 }
 
 pub(crate) fn speckle_rows(

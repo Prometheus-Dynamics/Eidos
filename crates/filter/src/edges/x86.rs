@@ -2,125 +2,24 @@
 
 #[cfg(target_arch = "x86")]
 use std::arch::x86::{
-    __m128i, __m256i, _mm_add_epi8, _mm_add_epi16, _mm_and_si128, _mm_andnot_si128, _mm_cmpeq_epi8,
-    _mm_cmpgt_epi16, _mm_loadl_epi64, _mm_loadu_si128, _mm_max_epu8, _mm_or_si128,
-    _mm_packus_epi16, _mm_set1_epi8, _mm_set1_epi16, _mm_setr_epi8, _mm_setzero_si128,
-    _mm_shuffle_epi8, _mm_slli_epi16, _mm_srli_epi16, _mm_storel_epi64, _mm_storeu_si128,
-    _mm_sub_epi16, _mm_unpacklo_epi8, _mm_xor_si128, _mm256_add_epi16, _mm256_and_si256,
-    _mm256_andnot_si256, _mm256_castsi256_si128, _mm256_cmpgt_epi16, _mm256_cvtepu8_epi16,
-    _mm256_extracti128_si256, _mm256_loadu_si256, _mm256_set1_epi16, _mm256_slli_epi16,
-    _mm256_srli_epi16, _mm256_storeu_si256, _mm256_sub_epi16,
+    __m128i, __m256i, _mm_add_epi16, _mm_and_si128, _mm_andnot_si128, _mm_cmpgt_epi16,
+    _mm_loadl_epi64, _mm_loadu_si128, _mm_packus_epi16, _mm_set1_epi16, _mm_setzero_si128,
+    _mm_slli_epi16, _mm_srli_epi16, _mm_storel_epi64, _mm_storeu_si128, _mm_sub_epi16,
+    _mm_unpacklo_epi8, _mm256_add_epi16, _mm256_and_si256, _mm256_andnot_si256,
+    _mm256_castsi256_si128, _mm256_cmpgt_epi16, _mm256_cvtepu8_epi16, _mm256_extracti128_si256,
+    _mm256_loadu_si256, _mm256_set1_epi16, _mm256_slli_epi16, _mm256_srli_epi16,
+    _mm256_storeu_si256, _mm256_sub_epi16,
 };
 #[cfg(target_arch = "x86_64")]
 use std::arch::x86_64::{
-    __m128i, __m256i, _mm_add_epi8, _mm_add_epi16, _mm_and_si128, _mm_andnot_si128, _mm_cmpeq_epi8,
-    _mm_cmpgt_epi16, _mm_loadl_epi64, _mm_loadu_si128, _mm_max_epu8, _mm_or_si128,
-    _mm_packus_epi16, _mm_set1_epi8, _mm_set1_epi16, _mm_setr_epi8, _mm_setzero_si128,
-    _mm_shuffle_epi8, _mm_slli_epi16, _mm_srli_epi16, _mm_storel_epi64, _mm_storeu_si128,
-    _mm_sub_epi16, _mm_unpacklo_epi8, _mm_xor_si128, _mm256_add_epi16, _mm256_and_si256,
-    _mm256_andnot_si256, _mm256_castsi256_si128, _mm256_cmpgt_epi16, _mm256_cvtepu8_epi16,
-    _mm256_extracti128_si256, _mm256_loadu_si256, _mm256_set1_epi16, _mm256_slli_epi16,
-    _mm256_srli_epi16, _mm256_storeu_si256, _mm256_sub_epi16,
+    __m128i, __m256i, _mm_add_epi16, _mm_and_si128, _mm_andnot_si128, _mm_cmpgt_epi16,
+    _mm_loadl_epi64, _mm_loadu_si128, _mm_packus_epi16, _mm_set1_epi16, _mm_setzero_si128,
+    _mm_slli_epi16, _mm_srli_epi16, _mm_storel_epi64, _mm_storeu_si128, _mm_sub_epi16,
+    _mm_unpacklo_epi8, _mm256_add_epi16, _mm256_and_si256, _mm256_andnot_si256,
+    _mm256_castsi256_si128, _mm256_cmpgt_epi16, _mm256_cvtepu8_epi16, _mm256_extracti128_si256,
+    _mm256_loadu_si256, _mm256_set1_epi16, _mm256_slli_epi16, _mm256_srli_epi16,
+    _mm256_storeu_si256, _mm256_sub_epi16,
 };
-
-pub(crate) fn non_max_suppression_interior_row(
-    prev: &[u8],
-    curr: &[u8],
-    next: &[u8],
-    orientation: &[u8],
-    dst: &mut [u8],
-    threshold: u8,
-) -> usize {
-    let len = prev
-        .len()
-        .min(curr.len())
-        .min(next.len())
-        .min(orientation.len())
-        .min(dst.len());
-    if len < 18 || !eidos_core::detected_x86_features().supports(eidos_core::X86Feature::Ssse3) {
-        return 1;
-    }
-    unsafe { non_max_suppression_interior_row_ssse3(prev, curr, next, orientation, dst, threshold) }
-}
-
-#[target_feature(enable = "ssse3")]
-unsafe fn non_max_suppression_interior_row_ssse3(
-    prev: &[u8],
-    curr: &[u8],
-    next: &[u8],
-    orientation: &[u8],
-    dst: &mut [u8],
-    threshold: u8,
-) -> usize {
-    let len = prev
-        .len()
-        .min(curr.len())
-        .min(next.len())
-        .min(orientation.len())
-        .min(dst.len());
-    let sector_lut = _mm_setr_epi8(0, 0, 1, 1, 2, 2, 3, 3, 0, 0, 1, 1, 2, 2, 3, 3);
-    let low_nibble = _mm_set1_epi8(0x0f);
-    let add_round = _mm_set1_epi8(16);
-    let threshold_v = _mm_set1_epi8(threshold as i8);
-    let zero = _mm_setzero_si128();
-    let ones = _mm_cmpeq_epi8(zero, zero);
-    let sector0_v = _mm_setzero_si128();
-    let sector1_v = _mm_set1_epi8(1);
-    let sector2_v = _mm_set1_epi8(2);
-
-    let mut x = 1usize;
-    while x + 16 < len {
-        let value = unsafe { _mm_loadu_si128(curr.as_ptr().add(x) as *const __m128i) };
-        let ori = unsafe { _mm_loadu_si128(orientation.as_ptr().add(x) as *const __m128i) };
-        let shifted = _mm_add_epi8(ori, add_round);
-        let nibble = _mm_and_si128(_mm_srli_epi16(shifted, 4), low_nibble);
-        let sector = _mm_shuffle_epi8(sector_lut, nibble);
-
-        let left = unsafe { _mm_loadu_si128(curr.as_ptr().add(x - 1) as *const __m128i) };
-        let right = unsafe { _mm_loadu_si128(curr.as_ptr().add(x + 1) as *const __m128i) };
-        let up_left = unsafe { _mm_loadu_si128(prev.as_ptr().add(x - 1) as *const __m128i) };
-        let up = unsafe { _mm_loadu_si128(prev.as_ptr().add(x) as *const __m128i) };
-        let up_right = unsafe { _mm_loadu_si128(prev.as_ptr().add(x + 1) as *const __m128i) };
-        let down_left = unsafe { _mm_loadu_si128(next.as_ptr().add(x - 1) as *const __m128i) };
-        let down = unsafe { _mm_loadu_si128(next.as_ptr().add(x) as *const __m128i) };
-        let down_right = unsafe { _mm_loadu_si128(next.as_ptr().add(x + 1) as *const __m128i) };
-
-        let mask0 = _mm_cmpeq_epi8(sector, sector0_v);
-        let mask1 = _mm_cmpeq_epi8(sector, sector1_v);
-        let mask2 = _mm_cmpeq_epi8(sector, sector2_v);
-        let mask012 = _mm_or_si128(_mm_or_si128(mask0, mask1), mask2);
-        let mask3 = _mm_andnot_si128(mask012, ones);
-
-        let n0 = _mm_or_si128(
-            _mm_or_si128(_mm_and_si128(mask0, left), _mm_and_si128(mask1, up_right)),
-            _mm_or_si128(_mm_and_si128(mask2, up), _mm_and_si128(mask3, up_left)),
-        );
-        let n1 = _mm_or_si128(
-            _mm_or_si128(_mm_and_si128(mask0, right), _mm_and_si128(mask1, down_left)),
-            _mm_or_si128(_mm_and_si128(mask2, down), _mm_and_si128(mask3, down_right)),
-        );
-        let ge_threshold = _mm_cmpeq_epi8(_mm_max_epu8(value, threshold_v), value);
-        let ge_n0 = _mm_cmpeq_epi8(_mm_max_epu8(value, n0), value);
-        let ge_n1 = _mm_cmpeq_epi8(_mm_max_epu8(value, n1), value);
-        let keep = _mm_and_si128(ge_threshold, _mm_and_si128(ge_n0, ge_n1));
-        unsafe {
-            _mm_storeu_si128(
-                dst.as_mut_ptr().add(x) as *mut __m128i,
-                _mm_and_si128(value, keep),
-            );
-        }
-        x += 16;
-    }
-    x
-}
-
-pub(crate) fn laplacian_clamp_row(row0: &[u8], row1: &[u8], row2: &[u8], dst: &mut [u8]) -> usize {
-    let len = row0.len().min(row1.len()).min(row2.len()).min(dst.len());
-    if len < 10 || !eidos_core::detected_x86_features().supports(eidos_core::X86Feature::Sse2) {
-        return 1;
-    }
-    unsafe { laplacian_clamp_row_sse2(row0, row1, row2, &mut dst[..len]) }
-}
 
 pub(crate) fn cross_sharpen_clamp_row(
     row0: &[u8],
@@ -168,36 +67,9 @@ unsafe fn cross_sharpen_clamp_row_sse2(
 }
 
 #[target_feature(enable = "sse2")]
-unsafe fn laplacian_clamp_row_sse2(row0: &[u8], row1: &[u8], row2: &[u8], dst: &mut [u8]) -> usize {
-    let len = row0.len().min(row1.len()).min(row2.len()).min(dst.len());
-    let zero = _mm_setzero_si128();
-    let mut x = 1usize;
-    while x + 8 < len {
-        let up = unsafe { load_u8x8_as_i16(row0.as_ptr().add(x)) };
-        let center = unsafe { load_u8x8_as_i16(row1.as_ptr().add(x)) };
-        let down = unsafe { load_u8x8_as_i16(row2.as_ptr().add(x)) };
-        let left = unsafe { load_u8x8_as_i16(row1.as_ptr().add(x - 1)) };
-        let right = unsafe { load_u8x8_as_i16(row1.as_ptr().add(x + 1)) };
-        let neighbors = _mm_add_epi16(_mm_add_epi16(up, down), _mm_add_epi16(left, right));
-        let response = _mm_sub_epi16(_mm_slli_epi16(center, 2), neighbors);
-        let magnitude = unsafe { abs_i16(response, zero) };
-        let packed = _mm_packus_epi16(magnitude, zero);
-        unsafe { _mm_storel_epi64(dst.as_mut_ptr().add(x) as *mut __m128i, packed) };
-        x += 8;
-    }
-    x
-}
-
-#[target_feature(enable = "sse2")]
 unsafe fn load_u8x8_as_i16(ptr: *const u8) -> __m128i {
     let bytes = unsafe { _mm_loadl_epi64(ptr as *const __m128i) };
     _mm_unpacklo_epi8(bytes, _mm_setzero_si128())
-}
-
-#[target_feature(enable = "sse2")]
-unsafe fn abs_i16(value: __m128i, zero: __m128i) -> __m128i {
-    let mask = _mm_cmpgt_epi16(zero, value);
-    _mm_sub_epi16(_mm_xor_si128(value, mask), mask)
 }
 
 pub(crate) fn horizontal_rows_u8_radius1_radius2(
@@ -710,50 +582,6 @@ mod tests {
             + 6 * u16::from(row[x])
             + 4 * u16::from(row[xp1])
             + u16::from(row[xp2])
-    }
-
-    fn laplacian(row0: &[u8], row1: &[u8], row2: &[u8], x: usize) -> u8 {
-        let width = row1.len();
-        let left = x.saturating_sub(1);
-        let right = (x + 1).min(width - 1);
-        let response = 4 * i16::from(row1[x])
-            - i16::from(row0[x])
-            - i16::from(row2[x])
-            - i16::from(row1[left])
-            - i16::from(row1[right]);
-        response.unsigned_abs().min(255) as u8
-    }
-
-    #[test]
-    fn x86_laplacian_row_matches_scalar_tail_widths() {
-        if !eidos_core::detected_x86_features().supports(eidos_core::X86Feature::Sse2) {
-            return;
-        }
-        for width in [0, 1, 2, 3, 7, 8, 9, 15, 16, 17, 31, 32, 33, 65] {
-            let row0 = row(width);
-            let row1: Vec<u8> = (0..width)
-                .map(|x| ((x * 13 + x / 3 * 11 + 19) & 0xff) as u8)
-                .collect();
-            let row2: Vec<u8> = (0..width)
-                .map(|x| ((x * 7 + x / 2 * 23 + 31) & 0xff) as u8)
-                .collect();
-            let mut actual = vec![0; width];
-            if width > 0 {
-                actual[0] = laplacian(&row0, &row1, &row2, 0);
-            }
-            let mut x = laplacian_clamp_row(&row0, &row1, &row2, &mut actual);
-            while x < width.saturating_sub(1) {
-                actual[x] = laplacian(&row0, &row1, &row2, x);
-                x += 1;
-            }
-            if width > 1 {
-                actual[width - 1] = laplacian(&row0, &row1, &row2, width - 1);
-            }
-            let expected: Vec<u8> = (0..width)
-                .map(|x| laplacian(&row0, &row1, &row2, x))
-                .collect();
-            assert_eq!(actual, expected, "width {width}");
-        }
     }
 
     #[test]

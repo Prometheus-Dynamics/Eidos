@@ -100,47 +100,54 @@ impl LocalFilter {
             && self.config.border == BorderMode::Clamp
             && self.config.mode == LocalFilterMode::Median
             && src_rows.kind() == LumaSourceKind::Yuyv;
+        // Routes that note their output rows report the tallied backend; the
+        // others keep the static label from `local_filter_backend`.
+        let mut tallied_backend = None;
         let (result, execution, transient_scratch_per_worker) = if fixed_5x5_extrema {
             let width = src_rows.width();
             let mode = self.config.mode;
             let source = src_rows.kind();
             let scratch_bytes = Local5x5RowScratch::required_capacity_bytes(width, mode, source);
-            let execution = match (source, mode) {
-                (LumaSourceKind::Native | LumaSourceKind::Nv12, LocalFilterMode::Min) => {
-                    row_execution::for_each_visible_row_pair_mut_with_state(
-                        args.dst.as_frame_mut(),
-                        0,
-                        || Local5x5RowScratch::new(width, LocalFilterMode::Min, source),
-                        |scratch, y, first_dst, second_dst| {
-                            local_filter_5x5_native_extrema_row_pair::<false>(
-                                src_rows, y, first_dst, second_dst, scratch,
+            let (execution, backend) =
+                eidos_frame::backend_tally::tally(CvBackendKind::ScalarSpecialized, || {
+                    match (source, mode) {
+                        (LumaSourceKind::Native | LumaSourceKind::Nv12, LocalFilterMode::Min) => {
+                            row_execution::for_each_visible_row_pair_mut_with_state(
+                                args.dst.as_frame_mut(),
+                                0,
+                                || Local5x5RowScratch::new(width, LocalFilterMode::Min, source),
+                                |scratch, y, first_dst, second_dst| {
+                                    local_filter_5x5_native_extrema_row_pair::<false>(
+                                        src_rows, y, first_dst, second_dst, scratch,
+                                    )
+                                },
                             )
-                        },
-                    )
-                }
-                (LumaSourceKind::Native | LumaSourceKind::Nv12, LocalFilterMode::Max) => {
-                    row_execution::for_each_visible_row_pair_mut_with_state(
-                        args.dst.as_frame_mut(),
-                        0,
-                        || Local5x5RowScratch::new(width, LocalFilterMode::Max, source),
-                        |scratch, y, first_dst, second_dst| {
-                            local_filter_5x5_native_extrema_row_pair::<true>(
-                                src_rows, y, first_dst, second_dst, scratch,
+                        }
+                        (LumaSourceKind::Native | LumaSourceKind::Nv12, LocalFilterMode::Max) => {
+                            row_execution::for_each_visible_row_pair_mut_with_state(
+                                args.dst.as_frame_mut(),
+                                0,
+                                || Local5x5RowScratch::new(width, LocalFilterMode::Max, source),
+                                |scratch, y, first_dst, second_dst| {
+                                    local_filter_5x5_native_extrema_row_pair::<true>(
+                                        src_rows, y, first_dst, second_dst, scratch,
+                                    )
+                                },
                             )
-                        },
-                    )
-                }
-                _ => row_execution::for_each_visible_row_pair_mut_with_state(
-                    args.dst.as_frame_mut(),
-                    0,
-                    || Local5x5RowScratch::new(width, mode, source),
-                    |scratch, y, first_dst, second_dst| {
-                        local_filter_5x5_min_max_range_row_pair(
-                            mode, src_rows, y, first_dst, second_dst, scratch,
-                        )
-                    },
-                ),
-            };
+                        }
+                        _ => row_execution::for_each_visible_row_pair_mut_with_state(
+                            args.dst.as_frame_mut(),
+                            0,
+                            || Local5x5RowScratch::new(width, mode, source),
+                            |scratch, y, first_dst, second_dst| {
+                                local_filter_5x5_min_max_range_row_pair(
+                                    mode, src_rows, y, first_dst, second_dst, scratch,
+                                )
+                            },
+                        ),
+                    }
+                });
+            tallied_backend = Some(backend);
             match execution {
                 Ok(report) => (Ok(()), Some(report), scratch_bytes),
                 Err(err) => (Err(err), None, scratch_bytes),
@@ -180,11 +187,10 @@ impl LocalFilter {
         if result.is_ok() {
             self.metrics
                 .record_stage_timing(2, row_start.elapsed().as_nanos());
-            self.metrics.select_backend(local_filter_backend(
-                self.config,
-                src_rows.kind(),
-                src_rows.width(),
-            ));
+            self.metrics
+                .select_backend(tallied_backend.unwrap_or_else(|| {
+                    local_filter_backend(self.config, src_rows.kind(), src_rows.width())
+                }));
             self.metrics.select_parallelism(
                 if execution.is_some_and(|report| report.used_rayon()) {
                     CvParallelismKind::Rayon

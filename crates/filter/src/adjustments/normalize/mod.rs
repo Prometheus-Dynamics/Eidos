@@ -1,5 +1,8 @@
 use super::*;
-use crate::adjustments::baseline::{build_stretch_table, min_max_luma};
+use crate::adjustments::STRETCH_ON_VECTOR_LAYER;
+use crate::adjustments::baseline::{
+    build_stretch_table, derive_exact_u8_stretch_affine, min_max_luma,
+};
 
 impl MinMaxNormalize {
     pub fn new() -> Self {
@@ -17,8 +20,8 @@ impl MinMaxNormalize {
             || {
                 validate_luma_dst(args.frame)?;
                 validate_writable(args.frame.as_frame_mut())?;
-                // The min/max scan is auxiliary; the scalar LUT pass writes
-                // the output, so it sets the backend.
+                // The min/max scan is auxiliary; the stretch pass writes the
+                // output, so it sets the backend.
                 let (min_value, max_value) = min_max_luma(args.frame)?;
                 let pixels = luma_frame_bytes(descriptor.width, descriptor.height);
                 let run = CvRun::new(CvPathKind::Native, CvBackendKind::ScalarSpecialized);
@@ -26,10 +29,23 @@ impl MinMaxNormalize {
                     let run = run.with_pixels(pixels, 0).with_io_bytes(pixels, 0);
                     return Ok(((min_value, max_value), run));
                 }
-                let mut table = [0u8; 256];
-                build_stretch_table(min_value, max_value, &mut table);
-                let execution = apply_luma_lut_in_place(args.frame, &table)?;
-                let run = run
+                let range = max_value - min_value;
+                // Without the vector stretch the 256-entry LUT is the faster
+                // scalar route.
+                let affine = STRETCH_ON_VECTOR_LAYER
+                    .then(|| derive_exact_u8_stretch_affine(range))
+                    .flatten();
+                let (execution, backend) = if let Some(affine) = affine {
+                    apply_luma_exact_stretch_affine_in_place(args.frame, min_value, range, affine)?
+                } else {
+                    let mut table = [0u8; 256];
+                    build_stretch_table(min_value, max_value, &mut table);
+                    (
+                        apply_luma_lut_in_place(args.frame, &table)?,
+                        CvBackendKind::ScalarSpecialized,
+                    )
+                };
+                let run = CvRun::new(CvPathKind::Native, backend)
                     .with_pixels(pixels, pixels)
                     .with_io_bytes(pixels * 2, pixels);
                 Ok((

@@ -28,6 +28,7 @@ mod log_intensity;
 mod lut;
 mod normalize;
 mod row_ring_mean_stddev;
+mod stretch_vector;
 mod tile_gain_map;
 mod tile_mean_stddev;
 mod tile_percentile;
@@ -99,20 +100,44 @@ pub(crate) fn apply_luma_lut_in_place(
     })
 }
 
+/// Whether the exact stretch runs on the vector layer: x86 and NEON builds.
+/// On `wide` alone it measured about 20% slower than the scalar loop, which
+/// LLVM auto-vectorizes, so that build and the default one keep the loop.
+pub(crate) const STRETCH_ON_VECTOR_LAYER: bool = cfg!(any(
+    all(
+        feature = "x86",
+        any(target_arch = "x86", target_arch = "x86_64")
+    ),
+    all(feature = "neon", target_arch = "aarch64")
+));
+
+/// Stretches every row in place with the exact affine, returning the executor
+/// report and the backend that wrote most pixels.
 pub(crate) fn apply_luma_exact_stretch_affine_in_place(
     frame: &mut eidos_core::LumaFrame,
     low: u8,
     range: u8,
     affine: crate::ExactU8StretchAffine,
-) -> EidosResult<row_execution::RowExecutionReport> {
+) -> EidosResult<(row_execution::RowExecutionReport, CvBackendKind)> {
     validate_luma_dst(frame)?;
     validate_writable(frame.as_frame_mut())?;
-    row_execution::for_each_visible_row_mut(frame.as_frame_mut(), 0, |_, row| {
-        for value in row {
-            *value = baseline::exact_u8_stretch_affine_value(*value, low, range, affine);
-        }
-        Ok(())
-    })
+    let (report, backend) =
+        eidos_frame::backend_tally::tally(CvBackendKind::ScalarSpecialized, || {
+            row_execution::for_each_visible_row_mut(frame.as_frame_mut(), 0, |_, row| {
+                if STRETCH_ON_VECTOR_LAYER {
+                    let (vector, backend) =
+                        stretch_vector::stretch_row_in_place(row, low, range, affine);
+                    crate::backend::note_vector_row(backend, row.len(), vector);
+                } else {
+                    for value in row {
+                        *value =
+                            baseline::exact_u8_stretch_affine_value(*value, low, range, affine);
+                    }
+                }
+                Ok(())
+            })
+        });
+    Ok((report?, backend))
 }
 
 pub(crate) fn run_luma_lut_operation(

@@ -144,3 +144,87 @@ fn exact_affine_route_matches_between_serial_and_rayon_with_padding() {
         assert_luma_padding(parallel.as_frame(), WIDTH, HEIGHT, 0xA5);
     }
 }
+
+#[test]
+fn stretch_and_min_max_normalize_match_oracle_for_every_range_and_width() {
+    let vector_build = crate::adjustments::STRETCH_ON_VECTOR_LAYER;
+    for low in (0u8..=250).step_by(10) {
+        for high in [low + 1, low.saturating_add(3), low.saturating_add(90), 255] {
+            if high <= low || (low == 0 && high == 255) {
+                continue;
+            }
+            for width in (1..=70usize).chain([1037]) {
+                let height = 2;
+                let pixels: Vec<u8> = (0..width * height)
+                    .map(|i| match i % 7 {
+                        0 => 0,
+                        1 => 255,
+                        2 => low,
+                        3 => high,
+                        _ => (i * 97 + width) as u8,
+                    })
+                    .collect();
+                let mut frame = formatted_luma_frame(FixtureFormat::R8, width, height, 5, &pixels);
+                let mut op = ContrastStretch::new(ContrastStretchConfig { low, high })
+                    .with_metrics_level(CvMetricsLevel::Summary);
+                op.apply(LumaInPlaceArgs { frame: &mut frame })
+                    .expect("contrast stretch");
+                let expected: Vec<u8> = pixels
+                    .iter()
+                    .map(|&value| stretch_oracle(value, low, high))
+                    .collect();
+                assert_eq!(
+                    visible_luma_bytes(frame.as_frame(), width, height),
+                    expected,
+                    "{low}..{high} width {width}"
+                );
+                let expected_backend = if vector_build && op.exact_affine.is_some() {
+                    expected_lane_rows_backend(width, 0, width)
+                } else {
+                    CvBackendKind::ScalarSpecialized
+                };
+                assert_eq!(op.metrics().selected_backend, expected_backend);
+            }
+        }
+    }
+
+    for width in (1..=70usize).chain([1037]) {
+        let pixels: Vec<u8> = (0..width * 3).map(|i| 40 + (i * 13 % 150) as u8).collect();
+        let (min, max) = (
+            *pixels.iter().min().expect("min"),
+            *pixels.iter().max().expect("max"),
+        );
+        let mut frame = formatted_luma_frame(FixtureFormat::Grey, width, 3, 3, &pixels);
+        let mut op = MinMaxNormalize::new().with_metrics_level(CvMetricsLevel::Summary);
+        op.apply(LumaInPlaceArgs { frame: &mut frame })
+            .expect("min-max normalize");
+        if min == max {
+            continue;
+        }
+        let expected: Vec<u8> = pixels
+            .iter()
+            .map(|&value| stretch_oracle(value, min, max))
+            .collect();
+        assert_eq!(
+            visible_luma_bytes(frame.as_frame(), width, 3),
+            expected,
+            "width {width}"
+        );
+        let has_affine = ContrastStretch::new(ContrastStretchConfig {
+            low: min,
+            high: max,
+        })
+        .exact_affine
+        .is_some();
+        let expected_backend = if vector_build && has_affine {
+            expected_lane_rows_backend(width, 0, width)
+        } else {
+            CvBackendKind::ScalarSpecialized
+        };
+        assert_eq!(
+            op.metrics().selected_backend,
+            expected_backend,
+            "width {width}"
+        );
+    }
+}

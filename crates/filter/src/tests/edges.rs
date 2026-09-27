@@ -282,6 +282,27 @@ fn sobel_parallel_native_rows_match_serial_for_tail_stride_and_formats() {
     }
 }
 
+/// Mirrors `EdgeLuma`'s choice of the vector-layer 3x3 route.
+fn edge_vector_route(kernel: EdgeKernel) -> bool {
+    let hand_gradients = cfg!(any(
+        all(
+            feature = "x86",
+            any(target_arch = "x86", target_arch = "x86_64")
+        ),
+        all(feature = "neon", target_arch = "aarch64")
+    ));
+    match kernel {
+        EdgeKernel::Laplacian => cfg!(any(feature = "simd", feature = "x86", feature = "neon")),
+        EdgeKernel::Sobel | EdgeKernel::Scharr => cfg!(feature = "simd") && !hand_gradients,
+        EdgeKernel::Prewitt | EdgeKernel::Roberts => false,
+    }
+}
+
+/// The label of a vector-route edge frame `width` columns wide.
+fn expected_edge_vector_backend(width: usize) -> CvBackendKind {
+    expected_lane_rows_backend(width, 1, width.saturating_sub(1))
+}
+
 #[cfg(all(feature = "neon", target_arch = "aarch64"))]
 fn expected_sobel_backend(width: usize) -> CvBackendKind {
     if width >= 18 {
@@ -311,11 +332,7 @@ fn expected_sobel_backend(width: usize) -> CvBackendKind {
     ))
 ))]
 fn expected_sobel_backend(width: usize) -> CvBackendKind {
-    if width >= 18 && eidos_frame::row_kernels::simd::gradient_is_preferred() {
-        CvBackendKind::PortableSimd
-    } else {
-        CvBackendKind::ScalarSpecialized
-    }
+    expected_edge_vector_backend(width)
 }
 
 #[cfg(not(any(
@@ -386,7 +403,9 @@ fn yuyv_directional_clamp_matches_tiny_odd_and_tail_oracles_with_stable_ring() {
                     );
                     assert_luma_padding(dst.as_frame(), width, height, 0xA5);
                     assert_eq!(op.retained_capacity_bytes(), retained_after_first);
-                    assert!(op.scratch_capacity_bytes() >= width * 3);
+                    if !edge_vector_route(config.kernel) {
+                        assert!(op.scratch_capacity_bytes() >= width * 3);
+                    }
 
                     let metrics = op.metrics();
                     let pixels = (width * height) as u64;
@@ -395,16 +414,18 @@ fn yuyv_directional_clamp_matches_tiny_odd_and_tail_oracles_with_stable_ring() {
                     assert_eq!(metrics.worker_threads, 1);
                     assert_eq!(
                         metrics.selected_backend,
-                        expected_yuyv_gradient_backend(width)
+                        expected_yuyv_gradient_backend(config.kernel, width)
                     );
                     assert_eq!(metrics.counters.input_pixels_read, pixels);
                     assert_eq!(metrics.counters.output_pixels_written, pixels);
                     assert_eq!(metrics.counters.input_bytes_read, pixels * 2);
                     assert_eq!(metrics.counters.output_bytes_written, pixels);
-                    assert_eq!(
-                        metrics.counters.scratch_high_water_bytes,
-                        op.scratch_capacity_bytes()
-                    );
+                    if !edge_vector_route(config.kernel) {
+                        assert_eq!(
+                            metrics.counters.scratch_high_water_bytes,
+                            op.scratch_capacity_bytes()
+                        );
+                    }
                 }
             }
         }
@@ -443,7 +464,7 @@ fn yuyv_directional_backend_metrics_follow_contiguous_kernel_crossovers() {
 
             assert_eq!(
                 op.metrics().selected_backend,
-                expected_yuyv_gradient_backend(width),
+                expected_yuyv_gradient_backend(config.kernel, width),
                 "kernel {:?}, width {width}",
                 config.kernel
             );
@@ -491,7 +512,11 @@ fn yuyv_directional_materialization_route_is_narrowly_gated() {
         assert_eq!(op.scratch_capacity_bytes(), 0, "kernel {kernel:?}");
         assert_eq!(
             op.metrics().selected_backend,
-            CvBackendKind::ScalarSpecialized
+            if edge_vector_route(kernel) {
+                expected_edge_vector_backend(WIDTH)
+            } else {
+                CvBackendKind::ScalarSpecialized
+            }
         );
     }
 
@@ -558,7 +583,9 @@ fn yuyv_directional_materialization_route_is_narrowly_gated() {
                 "format {format:?}, kernel {:?}",
                 config.kernel
             );
-            if format == FixtureFormat::Bgr3 {
+            if edge_vector_route(config.kernel) {
+                assert_eq!(op.scratch_capacity_bytes(), 0);
+            } else if format == FixtureFormat::Bgr3 {
                 assert!(op.scratch_capacity_bytes() >= WIDTH * 3);
             } else {
                 assert_eq!(op.scratch_capacity_bytes(), 0);
@@ -601,6 +628,11 @@ fn yuyv_directional_clamp_uses_ring_at_one_thread_and_full_plane_at_two() {
         EdgeConfig::prewitt(),
         EdgeConfig::scharr(),
     ] {
+        if edge_vector_route(config.kernel) {
+            // The vector route's own Rayon coverage is in
+            // `edge_vector_route_matches_oracle_across_widths_and_workers`.
+            continue;
+        }
         let expected = edge_kernel_oracle(&luma, WIDTH, HEIGHT, config.kernel);
         for output_format in [FixtureFormat::R8, FixtureFormat::Grey] {
             let make_dst = || {
@@ -692,7 +724,7 @@ fn assert_yuyv_gradient_metrics(
     assert_eq!(metrics.selected_path, CvPathKind::DerivedLuma);
     assert_eq!(
         metrics.selected_backend,
-        expected_yuyv_gradient_backend(258)
+        expected_yuyv_gradient_backend_retained(258)
     );
     assert_eq!(metrics.selected_parallelism, parallelism);
     assert_eq!(metrics.worker_threads, workers);
@@ -703,8 +735,16 @@ fn assert_yuyv_gradient_metrics(
     assert!(metrics.counters.scratch_high_water_bytes >= minimum_scratch);
 }
 
+fn expected_yuyv_gradient_backend(kernel: EdgeKernel, width: usize) -> CvBackendKind {
+    if edge_vector_route(kernel) {
+        expected_edge_vector_backend(width)
+    } else {
+        expected_yuyv_gradient_backend_retained(width)
+    }
+}
+
 #[cfg(all(feature = "neon", target_arch = "aarch64"))]
-fn expected_yuyv_gradient_backend(width: usize) -> CvBackendKind {
+fn expected_yuyv_gradient_backend_retained(width: usize) -> CvBackendKind {
     if width >= 18 {
         CvBackendKind::Neon
     } else {
@@ -713,7 +753,7 @@ fn expected_yuyv_gradient_backend(width: usize) -> CvBackendKind {
 }
 
 #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
-fn expected_yuyv_gradient_backend(width: usize) -> CvBackendKind {
+fn expected_yuyv_gradient_backend_retained(width: usize) -> CvBackendKind {
     if width >= 10 && eidos_core::detected_x86_features().supports(eidos_core::X86Feature::Sse2) {
         CvBackendKind::X86Sse2
     } else {
@@ -728,7 +768,7 @@ fn expected_yuyv_gradient_backend(width: usize) -> CvBackendKind {
         all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))
     ))
 ))]
-fn expected_yuyv_gradient_backend(width: usize) -> CvBackendKind {
+fn expected_yuyv_gradient_backend_retained(width: usize) -> CvBackendKind {
     if width >= 18 && eidos_frame::row_kernels::simd::gradient_is_preferred() {
         CvBackendKind::PortableSimd
     } else {
@@ -741,7 +781,7 @@ fn expected_yuyv_gradient_backend(width: usize) -> CvBackendKind {
     all(feature = "neon", target_arch = "aarch64"),
     all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))
 )))]
-fn expected_yuyv_gradient_backend(_width: usize) -> CvBackendKind {
+fn expected_yuyv_gradient_backend_retained(_width: usize) -> CvBackendKind {
     CvBackendKind::ScalarSpecialized
 }
 
@@ -911,7 +951,8 @@ fn laplacian_clamp_matches_luma_oracle_for_every_declared_source_layout() {
                     | FixtureFormat::Bg24
                     | FixtureFormat::Rgba
                     | FixtureFormat::Bgra
-            ) {
+            ) && !edge_vector_route(EdgeKernel::Laplacian)
+            {
                 assert!(op.scratch_capacity_bytes() >= WIDTH * 3);
             }
         }
@@ -1559,35 +1600,130 @@ fn expected_dog_output_backend(width: usize) -> CvBackendKind {
     CvBackendKind::ScalarSpecialized
 }
 
-#[cfg(all(feature = "rayon", feature = "neon", target_arch = "aarch64"))]
+#[cfg(feature = "rayon")]
 fn expected_log_output_backend(width: usize) -> CvBackendKind {
-    if width >= 10 {
-        CvBackendKind::Neon
+    if cfg!(any(feature = "simd", feature = "x86", feature = "neon")) {
+        expected_edge_vector_backend(width)
     } else {
         CvBackendKind::ScalarSpecialized
     }
 }
 
-#[cfg(all(
-    feature = "rayon",
-    feature = "x86",
-    any(target_arch = "x86", target_arch = "x86_64")
-))]
-fn expected_log_output_backend(width: usize) -> CvBackendKind {
-    if width >= 10 && eidos_core::detected_x86_features().supports(eidos_core::X86Feature::Sse2) {
-        CvBackendKind::X86Sse2
-    } else {
-        CvBackendKind::ScalarSpecialized
+#[test]
+fn edge_vector_route_matches_oracle_across_widths_and_workers() {
+    let formats = [
+        FixtureFormat::R8,
+        FixtureFormat::Nv12,
+        FixtureFormat::Yuyv,
+        FixtureFormat::Rgb3,
+        FixtureFormat::Bgra,
+    ];
+    let sizes = (1..=70u32)
+        .map(|width| (width, 1 + width % 4))
+        .chain([(130, 5), (1036, 3)]);
+    for (width, height) in sizes {
+        for (format_index, format) in formats.into_iter().enumerate() {
+            let even = width % 2 == 0 && height % 2 == 0;
+            if (format == FixtureFormat::Nv12 && !even)
+                || (format == FixtureFormat::Yuyv && width % 2 == 1)
+            {
+                continue;
+            }
+            for pattern in [
+                FixturePattern::DeterministicNoise {
+                    seed: 0xED6E_0000 ^ width << 3 ^ height ^ format_index as u32,
+                    low: 0,
+                    high: 255,
+                },
+                FixturePattern::Solid(255),
+            ] {
+                let src = FrameFixture::new(FixtureSize { width, height })
+                    .format(format)
+                    .stride_padding(3)
+                    .pattern(pattern)
+                    .build()
+                    .expect("edge source");
+                let luma = materialized_luma_bytes(&src);
+                for config in [
+                    EdgeConfig::sobel(),
+                    EdgeConfig::prewitt(),
+                    EdgeConfig::scharr(),
+                    EdgeConfig::laplacian(),
+                ] {
+                    let mut dst = edge_dst(width, height, 5);
+                    let mut op = EdgeLuma::new(config).with_metrics_level(CvMetricsLevel::Summary);
+                    op.apply(EdgeArgs {
+                        src: &src,
+                        dst: &mut dst,
+                    })
+                    .expect("edge");
+                    assert_eq!(
+                        visible_luma_bytes(dst.as_frame(), width as usize, height as usize),
+                        edge_kernel_oracle(&luma, width as usize, height as usize, config.kernel),
+                        "{:?} {format:?} {width}x{height}",
+                        config.kernel
+                    );
+                    assert_luma_padding(dst.as_frame(), width as usize, height as usize, 0xA5);
+                    if edge_vector_route(config.kernel) {
+                        assert_eq!(
+                            op.metrics().selected_backend,
+                            expected_edge_vector_backend(width as usize),
+                            "{:?} {format:?} {width}x{height} backend",
+                            config.kernel
+                        );
+                    }
+                }
+            }
+        }
     }
-}
 
-#[cfg(all(
-    feature = "rayon",
-    not(any(
-        all(feature = "neon", target_arch = "aarch64"),
-        all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))
-    ))
-))]
-fn expected_log_output_backend(_width: usize) -> CvBackendKind {
-    CvBackendKind::ScalarSpecialized
+    #[cfg(feature = "rayon")]
+    {
+        const WIDTH: usize = 258;
+        const HEIGHT: usize = 520;
+        let pool = rayon::ThreadPoolBuilder::new()
+            .num_threads(2)
+            .build()
+            .expect("parallel pool");
+        for format in [FixtureFormat::R8, FixtureFormat::Yuyv, FixtureFormat::Rgb3] {
+            let src = FrameFixture::new(FixtureSize {
+                width: WIDTH as u32,
+                height: HEIGHT as u32,
+            })
+            .format(format)
+            .pattern(FixturePattern::DeterministicNoise {
+                seed: 0xED6E_2000 + format as u32,
+                low: 0,
+                high: 255,
+            })
+            .build()
+            .expect("parallel edge source");
+            let luma = materialized_luma_bytes(&src);
+            for config in [EdgeConfig::sobel(), EdgeConfig::laplacian()] {
+                if !edge_vector_route(config.kernel) {
+                    continue;
+                }
+                let mut dst = edge_dst(WIDTH as u32, HEIGHT as u32, 5);
+                let mut op = EdgeLuma::new(config).with_metrics_level(CvMetricsLevel::Summary);
+                pool.install(|| {
+                    op.apply(EdgeArgs {
+                        src: &src,
+                        dst: &mut dst,
+                    })
+                })
+                .expect("parallel edge");
+                assert_eq!(
+                    visible_luma_bytes(dst.as_frame(), WIDTH, HEIGHT),
+                    edge_kernel_oracle(&luma, WIDTH, HEIGHT, config.kernel)
+                );
+                let metrics = op.metrics();
+                assert_eq!(metrics.selected_parallelism, CvParallelismKind::Rayon);
+                assert_eq!(metrics.worker_threads, 2);
+                assert_eq!(
+                    metrics.selected_backend,
+                    expected_edge_vector_backend(WIDTH)
+                );
+            }
+        }
+    }
 }

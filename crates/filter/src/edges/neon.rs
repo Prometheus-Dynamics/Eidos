@@ -2,40 +2,11 @@
 #![allow(unsafe_op_in_unsafe_fn)]
 
 use std::arch::aarch64::{
-    int16x8_t, uint16x8_t, vabsq_s16, vaddq_s16, vaddq_u8, vaddq_u16, vandq_u8, vandq_u16,
-    vbicq_u16, vbslq_u8, vceqq_u8, vcgeq_u8, vcgtq_u16, vdupq_n_s16, vdupq_n_u8, vdupq_n_u16,
-    vget_high_u8, vget_low_u8, vld1_u8, vld1q_u8, vld1q_u16, vmovl_u8, vqmovn_u16, vqmovun_s16,
-    vreinterpretq_s16_u16, vshlq_n_u16, vshrq_n_u8, vshrq_n_u16, vst1_u8, vst1q_u8, vst1q_u16,
-    vsubq_s16, vsubq_u16,
+    int16x8_t, uint16x8_t, vaddq_s16, vaddq_u16, vandq_u16, vbicq_u16, vcgtq_u16, vdupq_n_s16,
+    vdupq_n_u16, vget_high_u8, vget_low_u8, vld1_u8, vld1q_u8, vld1q_u16, vmovl_u8, vqmovn_u16,
+    vqmovun_s16, vreinterpretq_s16_u16, vshlq_n_u16, vshrq_n_u16, vst1_u8, vst1q_u16, vsubq_s16,
+    vsubq_u16,
 };
-
-pub(crate) fn non_max_suppression_interior_row(
-    prev: &[u8],
-    curr: &[u8],
-    next: &[u8],
-    orientation: &[u8],
-    dst: &mut [u8],
-    threshold: u8,
-) -> usize {
-    let len = prev
-        .len()
-        .min(curr.len())
-        .min(next.len())
-        .min(orientation.len())
-        .min(dst.len());
-    if len < 18 {
-        return 1;
-    }
-    unsafe { non_max_suppression_interior_row_neon(prev, curr, next, orientation, dst, threshold) }
-}
-
-pub(crate) fn laplacian_clamp_row(row0: &[u8], row1: &[u8], row2: &[u8], dst: &mut [u8]) -> usize {
-    let len = row0.len().min(row1.len()).min(row2.len()).min(dst.len());
-    if len < 10 {
-        return 1;
-    }
-    unsafe { laplacian_clamp_row_neon(row0, row1, row2, &mut dst[..len]) }
-}
 
 pub(crate) fn cross_sharpen_clamp_row(
     row0: &[u8],
@@ -119,86 +90,6 @@ pub(crate) fn dog_combine_1_2_clamp_row(
         .min(l3.len())
         .min(l4.len());
     unsafe { dog_combine_1_2_clamp_row_neon(s0, s1, s2, l0, l1, l2, l3, l4, &mut dst[..len]) }
-}
-
-unsafe fn non_max_suppression_interior_row_neon(
-    prev: &[u8],
-    curr: &[u8],
-    next: &[u8],
-    orientation: &[u8],
-    dst: &mut [u8],
-    threshold: u8,
-) -> usize {
-    let len = prev
-        .len()
-        .min(curr.len())
-        .min(next.len())
-        .min(orientation.len())
-        .min(dst.len());
-    let add_round = vdupq_n_u8(16);
-    let sector_mask = vdupq_n_u8(3);
-    let threshold_v = vdupq_n_u8(threshold);
-    let sector0 = vdupq_n_u8(0);
-    let sector1 = vdupq_n_u8(1);
-    let sector2 = vdupq_n_u8(2);
-
-    let mut x = 1usize;
-    while x + 16 < len {
-        let value = vld1q_u8(curr.as_ptr().add(x));
-        let ori = vld1q_u8(orientation.as_ptr().add(x));
-        let sector = vandq_u8(vshrq_n_u8::<5>(vaddq_u8(ori, add_round)), sector_mask);
-
-        let left = vld1q_u8(curr.as_ptr().add(x - 1));
-        let right = vld1q_u8(curr.as_ptr().add(x + 1));
-        let up_left = vld1q_u8(prev.as_ptr().add(x - 1));
-        let up = vld1q_u8(prev.as_ptr().add(x));
-        let up_right = vld1q_u8(prev.as_ptr().add(x + 1));
-        let down_left = vld1q_u8(next.as_ptr().add(x - 1));
-        let down = vld1q_u8(next.as_ptr().add(x));
-        let down_right = vld1q_u8(next.as_ptr().add(x + 1));
-
-        let mask0 = vceqq_u8(sector, sector0);
-        let mask1 = vceqq_u8(sector, sector1);
-        let mask2 = vceqq_u8(sector, sector2);
-
-        let n0 = vbslq_u8(
-            mask0,
-            left,
-            vbslq_u8(mask1, up_right, vbslq_u8(mask2, up, up_left)),
-        );
-        let n1 = vbslq_u8(
-            mask0,
-            right,
-            vbslq_u8(mask1, down_left, vbslq_u8(mask2, down, down_right)),
-        );
-        let keep = vandq_u8(
-            vcgeq_u8(value, threshold_v),
-            vandq_u8(vcgeq_u8(value, n0), vcgeq_u8(value, n1)),
-        );
-        vst1q_u8(dst.as_mut_ptr().add(x), vandq_u8(value, keep));
-        x += 16;
-    }
-    x
-}
-
-unsafe fn laplacian_clamp_row_neon(row0: &[u8], row1: &[u8], row2: &[u8], dst: &mut [u8]) -> usize {
-    let len = dst.len();
-    let mut x = 1usize;
-    while x + 8 < len {
-        let up = load_u8x8_as_i16(row0.as_ptr().add(x));
-        let center = load_u8x8_as_i16(row1.as_ptr().add(x));
-        let down = load_u8x8_as_i16(row2.as_ptr().add(x));
-        let left = load_u8x8_as_i16(row1.as_ptr().add(x - 1));
-        let right = load_u8x8_as_i16(row1.as_ptr().add(x + 1));
-        let neighbors = add_u16x8_as_i16(add_u16x8_as_i16(up, down), add_u16x8_as_i16(left, right));
-        let response = vsubq_s16(
-            vreinterpretq_s16_u16(vshlq_n_u16::<2>(vreinterpretq_u16_s16(center))),
-            neighbors,
-        );
-        vst1_u8(dst.as_mut_ptr().add(x), vqmovun_s16(vabsq_s16(response)));
-        x += 8;
-    }
-    x
 }
 
 unsafe fn horizontal_rows_u8_radius1_radius2_neon(
@@ -474,47 +365,6 @@ mod tests {
             + 6 * u16::from(row[x])
             + 4 * u16::from(row[xp1])
             + u16::from(row[xp2])
-    }
-
-    fn laplacian(row0: &[u8], row1: &[u8], row2: &[u8], x: usize) -> u8 {
-        let width = row1.len();
-        let left = x.saturating_sub(1);
-        let right = (x + 1).min(width - 1);
-        let response = 4 * i16::from(row1[x])
-            - i16::from(row0[x])
-            - i16::from(row2[x])
-            - i16::from(row1[left])
-            - i16::from(row1[right]);
-        response.unsigned_abs().min(255) as u8
-    }
-
-    #[test]
-    fn neon_laplacian_row_matches_scalar_tail_widths() {
-        for width in [0, 1, 2, 3, 7, 8, 9, 15, 16, 17, 31, 32, 33, 65, 1920] {
-            let row0 = row(width);
-            let row1: Vec<u8> = (0..width)
-                .map(|x| ((x * 13 + x / 3 * 11 + 19) & 0xff) as u8)
-                .collect();
-            let row2: Vec<u8> = (0..width)
-                .map(|x| ((x * 7 + x / 2 * 23 + 31) & 0xff) as u8)
-                .collect();
-            let mut actual = vec![0; width];
-            if width > 0 {
-                actual[0] = laplacian(&row0, &row1, &row2, 0);
-            }
-            let mut x = laplacian_clamp_row(&row0, &row1, &row2, &mut actual);
-            while x < width.saturating_sub(1) {
-                actual[x] = laplacian(&row0, &row1, &row2, x);
-                x += 1;
-            }
-            if width > 1 {
-                actual[width - 1] = laplacian(&row0, &row1, &row2, width - 1);
-            }
-            let expected: Vec<u8> = (0..width)
-                .map(|x| laplacian(&row0, &row1, &row2, x))
-                .collect();
-            assert_eq!(actual, expected, "width {width}");
-        }
     }
 
     #[test]

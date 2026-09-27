@@ -243,7 +243,7 @@ fn speckle_3x3_row_pairs_match_oracle_for_exact_formats_tails_strides_and_aliase
 }
 
 #[test]
-fn speckle_packed_aliases_and_luma_outputs_remain_scalar_and_serial() {
+fn speckle_packed_aliases_and_luma_outputs_use_the_paired_route() {
     const WIDTH: usize = 66;
     const HEIGHT: usize = 7;
 
@@ -312,7 +312,7 @@ fn speckle_packed_aliases_and_luma_outputs_remain_scalar_and_serial() {
             assert_eq!(speckle.metrics().selected_path, CvPathKind::DerivedLuma);
             assert_eq!(
                 speckle.metrics().selected_backend,
-                CvBackendKind::ScalarSpecialized
+                expected_speckle_3x3_backend(WIDTH, HEIGHT, 8)
             );
             assert_eq!(
                 speckle.metrics().selected_parallelism,
@@ -1431,7 +1431,7 @@ fn expected_speckle_3x3_backend(width: usize, height: usize, threshold: u8) -> C
 
 #[cfg(feature = "rayon")]
 #[test]
-fn packed_neighborhood_luma_caches_remain_serial_on_large_frames() {
+fn packed_neighborhood_luma_caches_on_large_frames() {
     const WIDTH: usize = 258;
     const HEIGHT: usize = 520;
     let pool = rayon::ThreadPoolBuilder::new()
@@ -1496,11 +1496,23 @@ fn packed_neighborhood_luma_caches_remain_serial_on_large_frames() {
     })
     .expect("packed speckle");
 
-    for metrics in [median.metrics(), local.metrics(), speckle.metrics()] {
+    for metrics in [median.metrics(), local.metrics()] {
         assert_eq!(metrics.selected_path, CvPathKind::DerivedLuma);
         assert_eq!(metrics.selected_parallelism, CvParallelismKind::Serial);
         assert_eq!(metrics.worker_threads, 1);
     }
+    // Speckle decodes packed luma into a worker-local ring, so it runs in
+    // parallel like the native sources.
+    assert_eq!(speckle.metrics().selected_path, CvPathKind::DerivedLuma);
+    assert_eq!(
+        speckle.metrics().selected_parallelism,
+        CvParallelismKind::Rayon
+    );
+    assert_eq!(speckle.metrics().worker_threads, 2);
+    assert_eq!(
+        visible_luma_bytes(speckle_dst.as_frame(), WIDTH, HEIGHT),
+        speckle_3x3_clamp_oracle(&materialized_luma_bytes(&src), WIDTH, HEIGHT, 9)
+    );
     assert_eq!(
         median.metrics().selected_backend,
         expected_median_3x3_backend()
@@ -1511,7 +1523,7 @@ fn packed_neighborhood_luma_caches_remain_serial_on_large_frames() {
     );
     assert_eq!(
         speckle.metrics().selected_backend,
-        CvBackendKind::ScalarSpecialized
+        expected_speckle_3x3_backend(WIDTH, HEIGHT, 9)
     );
     assert_luma_padding(median_dst.as_frame(), WIDTH, HEIGHT, 0xA5);
     assert_luma_padding(local_dst.as_frame(), WIDTH, HEIGHT, 0xA5);

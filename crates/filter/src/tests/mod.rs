@@ -19,6 +19,31 @@ mod median5_routes;
 mod normalize;
 mod sharpen;
 
+/// The backend `vector::dispatch` selects here and its register width.
+fn dispatched_vector_backend() -> (CvBackendKind, usize) {
+    struct Probe;
+    impl eidos_frame::vector::U8Kernel for Probe {
+        type Output = usize;
+        fn run<V: eidos_frame::vector::U8x>(self) -> usize {
+            V::LANES
+        }
+    }
+    let (lanes, backend) = eidos_frame::vector::dispatch(Probe);
+    (backend, lanes)
+}
+
+/// The label of an operation whose output rows run full registers from
+/// column `start` to `end` of `width` and single lanes elsewhere.
+fn expected_lane_rows_backend(width: usize, start: usize, end: usize) -> CvBackendKind {
+    let (backend, lanes) = dispatched_vector_backend();
+    let vector = end.saturating_sub(start) / lanes * lanes;
+    if vector * 2 > width {
+        backend
+    } else {
+        CvBackendKind::ScalarSpecialized
+    }
+}
+
 fn luma_dst(width: u32, height: u32, stride_padding: usize) -> LumaFrame {
     LumaFrame::from_frame_unchecked(
         FrameFixture::new(FixtureSize { width, height })

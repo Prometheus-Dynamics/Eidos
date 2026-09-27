@@ -1,5 +1,8 @@
 pub(crate) use super::*;
 
+mod vector;
+pub(crate) use vector::{box_3x3_vector_route_applies, box_blur_rows_3x3_clamp_vector};
+
 pub(crate) fn blur_rows(
     config: BlurConfig,
     src: LumaRows<'_>,

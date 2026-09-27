@@ -37,7 +37,10 @@ fn rank_bytes(width: usize) -> usize {
 }
 
 fn cached_row_bytes(width: usize, source: LumaSourceKind) -> usize {
-    if source == LumaSourceKind::Yuyv {
+    if matches!(
+        source,
+        LumaSourceKind::Yuyv | LumaSourceKind::PackedColor(_)
+    ) {
         width.saturating_mul(PAIR_SOURCE_ROWS)
     } else {
         0
@@ -50,7 +53,10 @@ pub(crate) fn median_5x5_pair_route_applies(config: BlurConfig, source: LumaSour
         && config.border == BorderMode::Clamp
         && matches!(
             source,
-            LumaSourceKind::Native | LumaSourceKind::Nv12 | LumaSourceKind::Yuyv
+            LumaSourceKind::Native
+                | LumaSourceKind::Nv12
+                | LumaSourceKind::Yuyv
+                | LumaSourceKind::PackedColor(_)
         )
 }
 
@@ -94,17 +100,12 @@ pub(crate) fn median_adjacent_rows_5x5(
             ];
             native.each_ref().map(|row| row.data())
         }
-        LumaSourceKind::Yuyv => {
+        LumaSourceKind::Yuyv | LumaSourceKind::PackedColor(_) => {
             for &yy in &ys[..row_count] {
                 ensure_packed_luma_cache_row(src, width, yy, &mut scratch.rows, &mut scratch.tags)?;
             }
             let cached = &scratch.rows;
             ys.map(|yy| packed_luma_cache_row_with_slots(cached, width, yy, PAIR_SOURCE_ROWS))
-        }
-        LumaSourceKind::PackedColor(_) => {
-            return Err(EidosError::InvalidFrameDescriptor {
-                reason: "paired median rows do not accept packed-color luma",
-            });
         }
     };
     if rows[..row_count].iter().any(|row| row.len() < width) {

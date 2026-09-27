@@ -22,8 +22,8 @@ pub fn median_5x5_route_contracts() -> Vec<SupportRouteContract> {
 }
 
 /// Complete route contract for the configured radius-1/threshold-16 Speckle
-/// variant. The eight native/NV12/YUYV cells currently own vector row-pair
-/// leaves; packed vector/executor work remains a required later obligation.
+/// variant. Every cell, packed color included, runs the vector row-pair
+/// leaves on the shared row executor.
 pub fn speckle_radius1_route_contracts() -> Vec<SupportRouteContract> {
     expand_luma_filter_contracts(
         "denoise_speckles",

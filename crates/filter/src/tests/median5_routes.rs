@@ -1,10 +1,14 @@
 use super::*;
 
-const PAIRED_FORMATS: [FixtureFormat; 4] = [
+const PAIRED_FORMATS: [FixtureFormat; 8] = [
     FixtureFormat::R8,
     FixtureFormat::Grey,
     FixtureFormat::Nv12,
     FixtureFormat::Yuyv,
+    FixtureFormat::Rgb3,
+    FixtureFormat::Bg24,
+    FixtureFormat::Rgba,
+    FixtureFormat::Bgra,
 ];
 
 fn median5_source(format: FixtureFormat, width: usize, height: usize, seed: u32) -> FrameLease {
@@ -37,7 +41,7 @@ fn apply_median5(src: &FrameLease, width: usize, height: usize) -> (Vec<u8>, Med
     (visible_luma_bytes(dst.as_frame(), width, height), median)
 }
 
-/// The backend a feature build reports for a paired Native/NV12/YUYV frame.
+/// The backend a feature build reports for a paired frame.
 fn expected_median_5x5_backend(width: usize, height: usize) -> CvBackendKind {
     if height < 2 {
         return CvBackendKind::ScalarSpecialized;
@@ -110,26 +114,9 @@ fn median_5x5_matches_oracle_across_pair_parity_and_vector_boundaries() {
     }
 }
 
-#[test]
-fn median_5x5_packed_sources_stay_scalar_and_serial() {
-    const WIDTH: usize = 40;
-    const HEIGHT: usize = 9;
-    for format in [FixtureFormat::Rgb3, FixtureFormat::Bgra] {
-        let src = median5_source(format, WIDTH, HEIGHT, 0x9AC4_ED05);
-        let luma = materialized_luma_bytes(&src);
-        let (actual, median) = apply_median5(&src, WIDTH, HEIGHT);
-
-        assert_eq!(actual, median_blur_oracle(&luma, WIDTH, HEIGHT, 2));
-        let metrics = median.metrics();
-        assert_eq!(metrics.selected_backend, CvBackendKind::ScalarSpecialized);
-        assert_eq!(metrics.selected_parallelism, CvParallelismKind::Serial);
-        assert_eq!(metrics.worker_threads, 1);
-    }
-}
-
 #[cfg(feature = "rayon")]
 #[test]
-fn median_5x5_rayon_pairs_match_oracle_for_native_nv12_and_yuyv() {
+fn median_5x5_rayon_pairs_match_oracle_for_every_source() {
     const WIDTH: usize = 258;
     const HEIGHT: usize = 520;
     let pool = rayon::ThreadPoolBuilder::new()

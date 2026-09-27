@@ -1,4 +1,7 @@
 pub(crate) use super::*;
+
+mod vector;
+pub(crate) use vector::non_max_suppression_rows_vector;
 pub(crate) fn non_max_suppression_rows(
     magnitude: &crate::EdgeFrame,
     orientation: &crate::LumaFrame,
@@ -67,7 +70,6 @@ pub(crate) fn non_max_suppression_rows_interior(
     threshold: u8,
 ) -> EidosResult<CvBackendKind> {
     let mut result = Ok(());
-    let mut backend = CvBackendKind::ScalarSpecialized;
     dst_rows.for_each_row_mut(|y, mut row| {
         if result.is_err() {
             return;
@@ -132,34 +134,7 @@ pub(crate) fn non_max_suppression_rows_interior(
         if result.is_err() {
             return;
         }
-        #[cfg(all(feature = "neon", target_arch = "aarch64"))]
-        let (mut x, vector) = (
-            super::super::neon::non_max_suppression_interior_row(
-                prev, curr, next, ori, dst, threshold,
-            ),
-            CvBackendKind::Neon,
-        );
-        #[cfg(all(
-            not(all(feature = "neon", target_arch = "aarch64")),
-            feature = "x86",
-            any(target_arch = "x86", target_arch = "x86_64")
-        ))]
-        let (mut x, vector) = (
-            super::super::x86::non_max_suppression_interior_row(
-                prev, curr, next, ori, dst, threshold,
-            ),
-            CvBackendKind::X86Ssse3,
-        );
-        #[cfg(not(any(
-            all(feature = "neon", target_arch = "aarch64"),
-            all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))
-        )))]
-        let (mut x, vector) = (1usize, CvBackendKind::ScalarSpecialized);
-        // The vector kernels return the first column they left for the
-        // scalar loop; anything past column 1 means they ran.
-        if x > 1 {
-            backend = vector;
-        }
+        let mut x = 1usize;
         macro_rules! suppress_one {
             ($x:expr) => {{
                 let idx = $x;
@@ -200,7 +175,7 @@ pub(crate) fn non_max_suppression_rows_interior(
                 0
             });
     });
-    result.map(|()| backend)
+    result.map(|()| CvBackendKind::ScalarSpecialized)
 }
 
 pub(crate) fn non_max_suppression_pixel(
