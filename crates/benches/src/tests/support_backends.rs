@@ -566,8 +566,6 @@ fn draw_motion_filter_sampling_support_reports_expected_backend_labels() {
         width: 32,
         height: 16,
     };
-    let expected_sse2 = expected_backend(eidos_core::X86Feature::Sse2);
-    let expected_ssse3 = expected_backend(eidos_core::X86Feature::Ssse3);
     let expected_specialized_ssse3 =
         expected_backend_with_specialized_fallback(eidos_core::X86Feature::Ssse3);
     let expected_median =
