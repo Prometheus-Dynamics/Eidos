@@ -44,6 +44,29 @@ Some routes report the wrong backend:
 - `FrameDifference::apply_roi` reports a vector backend over a scalar loop.
 - The raw mask candidates report `Native` for every kind.
 
+**Phase 0 result (2026-09-26).** Every pixel operation in the support
+harness now reports the backend that actually ran; the rare exceptions are
+the non-pixel crates (aruco, detectors, calibration, temporal), which the
+policy marks inapplicable. The generated ledger
+[`backend-coverage.csv`](backend-coverage.csv) and its
+[summary](backend-coverage.md) are the Phase 2 to-do list. Regenerate them
+with `scripts/backend-coverage.py run` (NEON runs on the CM5 through
+`scripts/aarch64-remote-runner.sh`).
+
+| Axis | Covered | Missing | Coverage |
+| --- | ---: | ---: | ---: |
+| x86 | 587 | 960 | 38% |
+| NEON (measured on the CM5) | 597 | 950 | 39% |
+| Rayon (1080p) | 502 | 1,045 | 32% |
+| portable-SIMD (`wide`) | 162 | 1,385 | 10% |
+
+Follow-up before Phase 2 adds Rayon to more kernels: backend aggregation
+exists in three forms (filter `RowBackend`, draw pixel-weighted
+`BackendTally`, mask per-thread `note_backend`). The mask form would miss
+notes made on Rayon workers. Unify them into one thread-safe tally in
+`eidos-frame`, then migrate families onto `eidos_frame::vector`, whose
+`dispatch` returns the backend by construction.
+
 **Phases.**
 0. *Coverage you can trust.*
    - Every pixel operation reports its selected backend.
