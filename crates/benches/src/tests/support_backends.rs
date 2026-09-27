@@ -9,16 +9,9 @@ fn bayer_bilinear_support_reports_expected_backend_labels() {
         width: 64,
         height: 16,
     };
-    let cases = [
-        (
-            FourCc::RGB3,
-            expected_backend_with_specialized_fallback(eidos_core::X86Feature::Ssse3),
-        ),
-        (
-            FourCc::RGBA,
-            expected_backend_with_specialized_fallback(eidos_core::X86Feature::Sse2),
-        ),
-    ];
+    // Both algorithms and output layouts run the vector-layer kernel.
+    let expected = expected_vector_route(eidos_core::X86Feature::Avx2, "scalar-specialized");
+    let cases = [(FourCc::RGB3, expected), (FourCc::RGBA, expected)];
 
     for (output_format, expected_backend) in cases {
         let rows = rows
@@ -64,12 +57,19 @@ fn color_packed_support_reports_expected_backend_labels() {
     } else {
         expected_backend_with_specialized_fallback(eidos_core::X86Feature::Avx2)
     };
+    // Three-channel luma runs the vector layer on AVX2/NEON and the SSSE3
+    // row kernel on older x86.
+    let expected_rgb_luma = if expected_backend(eidos_core::X86Feature::Avx2) == "x86-avx2" {
+        "x86-avx2"
+    } else {
+        expected_specialized_ssse3
+    };
     let cases = [
         (
             "convert_to_luma",
             FourCc::RGB3,
             FourCc::R8,
-            expected_specialized_ssse3,
+            expected_rgb_luma,
         ),
         (
             "channel_swap",
@@ -81,7 +81,7 @@ fn color_packed_support_reports_expected_backend_labels() {
             "alpha_premultiply",
             FourCc::RGBA,
             FourCc::RGBA,
-            expected_specialized_ssse3,
+            expected_vector_route(eidos_core::X86Feature::Avx2, "scalar-specialized"),
         ),
         ("rgb_to_ycbcr", FourCc::RGBA, FourCc::RGBA, expected_ycbcr),
         ("ycbcr_to_rgb", FourCc::RGBA, FourCc::RGBA, expected_ycbcr),

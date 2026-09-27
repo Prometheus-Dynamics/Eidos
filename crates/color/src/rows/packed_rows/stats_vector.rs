@@ -168,23 +168,23 @@ fn fold_sums<V: U8x>(lanes: &mut [LaneSums<V>; 4], totals: &mut ChannelSums) {
 /// The total of non-negative 32-bit lanes, byte plane by byte plane.
 #[inline(always)]
 fn lane_total<V: U8x>(quarters: [[I32Of<V>; 2]; 2]) -> u64 {
-    byte_plane_total::<V, 0>(quarters)
-        + (byte_plane_total::<V, 8>(quarters) << 8)
-        + (byte_plane_total::<V, 16>(quarters) << 16)
-        + (byte_plane_total::<V, 24>(quarters) << 24)
+    byte_plane_total::<V, 24>(quarters)
+        + (byte_plane_total::<V, 16>(quarters) << 8)
+        + (byte_plane_total::<V, 8>(quarters) << 16)
+        + (byte_plane_total::<V, 0>(quarters) << 24)
 }
 
-/// The total of byte `SHIFT / 8` of every lane.
+/// The total of byte `(24 - LIFT) / 8` of every lane.
 #[inline(always)]
-fn byte_plane_total<V: U8x, const SHIFT: i32>(quarters: [[I32Of<V>; 2]; 2]) -> u64 {
+fn byte_plane_total<V: U8x, const LIFT: i32>(quarters: [[I32Of<V>; 2]; 2]) -> u64 {
     let plane = V::narrow_sat([
         <V::I16 as I16x>::narrow_sat([
-            byte_of::<V, SHIFT>(quarters[0][0]),
-            byte_of::<V, SHIFT>(quarters[0][1]),
+            byte_of::<V, LIFT>(quarters[0][0]),
+            byte_of::<V, LIFT>(quarters[0][1]),
         ]),
         <V::I16 as I16x>::narrow_sat([
-            byte_of::<V, SHIFT>(quarters[1][0]),
-            byte_of::<V, SHIFT>(quarters[1][1]),
+            byte_of::<V, LIFT>(quarters[1][0]),
+            byte_of::<V, LIFT>(quarters[1][1]),
         ]),
     ]);
     let mut bytes = [0u8; 32];
@@ -192,14 +192,12 @@ fn byte_plane_total<V: U8x, const SHIFT: i32>(quarters: [[I32Of<V>; 2]; 2]) -> u
     bytes[..V::LANES].iter().map(|&byte| u64::from(byte)).sum()
 }
 
+/// Byte `(24 - LIFT) / 8` of each lane: lift it into the top byte, then
+/// shift it back down. Both counts stay inside every backend's immediate
+/// range (NEON rejects a right shift by zero even in an untaken branch).
 #[inline(always)]
-fn byte_of<V: U8x, const SHIFT: i32>(value: I32Of<V>) -> I32Of<V> {
-    let shifted = if SHIFT == 0 {
-        value
-    } else {
-        value.shr::<SHIFT>()
-    };
-    shifted.and(I32Of::<V>::splat(0xFF))
+fn byte_of<V: U8x, const LIFT: i32>(value: I32Of<V>) -> I32Of<V> {
+    value.shl::<LIFT>().shr::<24>().and(I32Of::<V>::splat(0xFF))
 }
 
 #[cfg(test)]

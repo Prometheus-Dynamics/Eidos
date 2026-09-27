@@ -698,9 +698,16 @@ fn catalog_color_reductions_forward_observed_metrics() {
             .as_ref()
             .expect("color reduction operation must forward metrics");
         assert_eq!(metrics.selected_path, eidos_core::CvPathKind::Native);
+        // Stats sum on the vector layer; percentiles build a histogram.
+        let expected = if operation == "measure_color_stats" {
+            expected_vector_route(eidos_core::X86Feature::Avx2, "scalar-specialized")
+        } else {
+            "scalar-specialized"
+        };
         assert_eq!(
-            metrics.selected_backend,
-            eidos_core::CvBackendKind::ScalarSpecialized
+            crate::support::backend_label(report),
+            expected,
+            "{operation}"
         );
         assert_eq!(
             metrics.selected_parallelism,
