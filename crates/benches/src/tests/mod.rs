@@ -218,32 +218,18 @@ fn expected_edge_packed_backend() -> &'static str {
         }
     }
 
-    // Edge dispatch uses the operation-specific gradient preference because
-    // the generic portable u8 backend can still lose on widening-heavy rows.
+    // Packed gradients take the vector layer on wide-only builds.
     #[cfg(feature = "simd")]
-    if eidos_frame::row_kernels::simd::gradient_is_preferred() {
+    if eidos_frame::row_kernels::simd::is_hardware_accelerated() {
         return "portable-simd";
     }
 
     "scalar-specialized"
 }
 
+/// Native-luma edges (the Laplacian) always run on the vector layer.
 fn expected_edge_native_backend() -> &'static str {
-    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
-    {
-        if eidos_core::detected_neon_features().supports(eidos_core::NeonFeature::Neon) {
-            return "neon";
-        }
-    }
-
-    #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
-    {
-        if eidos_core::detected_x86_features().supports(eidos_core::X86Feature::Sse2) {
-            return "x86-sse2";
-        }
-    }
-
-    "scalar-specialized"
+    expected_vector_route(eidos_core::X86Feature::Avx2, "scalar-specialized")
 }
 
 fn expected_upstream_mask_backend() -> &'static str {

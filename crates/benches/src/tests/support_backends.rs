@@ -589,8 +589,10 @@ fn geometry_support_reports_expected_backend_labels() {
 #[test]
 fn draw_motion_filter_sampling_support_reports_expected_backend_labels() {
     let rows = support_matrix_rows();
+    // Wide enough that every backend fills whole registers in each row's
+    // interior, so labels reflect routes rather than tail handling.
     let size = BenchFrameSize {
-        width: 32,
+        width: 128,
         height: 16,
     };
     let expected_specialized_ssse3 =
@@ -600,9 +602,9 @@ fn draw_motion_filter_sampling_support_reports_expected_backend_labels() {
     let expected_edge_native = expected_edge_native_backend();
     let expected_edge_packed = expected_edge_packed_backend();
     let cases = [
-        // A draw call reports the backend that wrote the most pixels. At 32x16
-        // the batch's scalar line and outline outweigh its filled rectangle,
-        // and the contour spans are narrower than one vector; see
+        // A draw call reports the backend that wrote the most pixels. At
+        // 128x16 the primitive batch's scalar lines and outlines still outweigh
+        // its filled rectangle, while the contour spans are vector fills; see
         // `draw_span_fills_report_vector_backend_when_they_dominate`.
         (
             "draw",
@@ -616,7 +618,7 @@ fn draw_motion_filter_sampling_support_reports_expected_backend_labels() {
             "draw_contours",
             FourCc::RGBA,
             FourCc::RGBA,
-            "scalar-specialized",
+            expected_backend_with_specialized_fallback(eidos_core::X86Feature::Sse2),
         ),
         (
             "draw",
@@ -665,7 +667,7 @@ fn draw_motion_filter_sampling_support_reports_expected_backend_labels() {
             "non_max_suppression",
             FourCc::R8,
             FourCc::R8,
-            expected_specialized_ssse3,
+            expected_vector_route(eidos_core::X86Feature::Avx2, "scalar-specialized"),
         ),
         (
             "filter",
@@ -690,6 +692,7 @@ fn draw_motion_filter_sampling_support_reports_expected_backend_labels() {
         ),
     ];
 
+    let mut mismatches = Vec::new();
     for (crate_name, operation, input_format, output_format, expected_backend) in cases {
         let rows = rows
             .iter()
@@ -708,12 +711,19 @@ fn draw_motion_filter_sampling_support_reports_expected_backend_labels() {
         );
         let reports = run_support_rows_benchmarks(&rows, size, 1).expect("support row");
         let report = reports.first().expect("support report");
-        assert_eq!(
-            crate::support::backend_label(report),
-            expected_backend,
-            "{crate_name}/{operation} {input_format:?}->{output_format:?} backend label should track support reporting"
-        );
+        let actual = crate::support::backend_label(report);
+        if actual != expected_backend {
+            mismatches.push(format!(
+                "{crate_name}/{operation} {input_format:?}->{output_format:?}: \
+                 reported {actual}, expected {expected_backend}"
+            ));
+        }
     }
+    assert!(
+        mismatches.is_empty(),
+        "backend labels should track support reporting:\n{}",
+        mismatches.join("\n")
+    );
 }
 
 #[test]
