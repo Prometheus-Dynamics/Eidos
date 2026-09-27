@@ -7,8 +7,8 @@ cell on one axis.
 | Axis | covered | missing | untelemetered | inapplicable |
 | --- | ---: | ---: | ---: | ---: |
 | portable-simd | 162 | 1385 | 0 | 54 |
-| x86 | 587 | 960 | 0 | 54 |
-| neon | 597 | 950 | 0 | 54 |
+| x86 | 517 | 1030 | 0 | 54 |
+| neon | 527 | 1020 | 0 | 54 |
 | rayon | 502 | 1045 | 0 | 54 |
 
 ## Operations not fully covered
@@ -146,17 +146,17 @@ cell on one axis.
 | mask | skeletonize | 0/2 | 0/2 | 0/2 | 0/2 |
 | mask | skeletonize_zhang_suen | 0/2 | 0/2 | 0/2 | 0/2 |
 | mask | threshold | 6/20 | yes | yes | yes |
-| mask | threshold_adaptive_gaussian | 0/20 | yes | yes | 0/20 |
+| mask | threshold_adaptive_gaussian | 0/20 | 6/20 | 6/20 | 0/20 |
 | mask | threshold_adaptive_mean | 0/20 | yes | yes | 0/20 |
-| mask | threshold_adaptive_mean_radius8 | 0/20 | 8/20 | 8/20 | 0/20 |
+| mask | threshold_adaptive_mean_radius8 | 0/20 | 0/20 | 0/20 | 0/20 |
 | mask | threshold_bradley_roth | 0/20 | 0/20 | 0/20 | 0/20 |
 | mask | threshold_hysteresis | 0/20 | yes | yes | 0/20 |
 | mask | threshold_integral_niblack | 0/20 | 0/20 | 0/20 | 0/20 |
 | mask | threshold_integral_sauvola | 0/20 | 0/20 | 0/20 | 0/20 |
-| mask | threshold_mean_sauvola_cascade | 0/20 | 8/20 | 8/20 | 0/20 |
-| mask | threshold_niblack | 0/20 | yes | yes | 0/20 |
+| mask | threshold_mean_sauvola_cascade | 0/20 | 0/20 | 0/20 | 0/20 |
+| mask | threshold_niblack | 0/20 | 0/20 | 0/20 | 0/20 |
 | mask | threshold_otsu | 6/20 | 6/20 | 6/20 | 0/20 |
-| mask | threshold_sauvola | 0/20 | yes | yes | 0/20 |
+| mask | threshold_sauvola | 0/20 | 0/20 | 0/20 | 0/20 |
 | mask | threshold_triangle | 6/20 | 6/20 | 6/20 | 0/20 |
 | motion | absolute_difference | 6/20 | yes | yes | yes |
 | motion | dense_block_matching | 0/10 | 0/10 | 0/10 | 0/10 |

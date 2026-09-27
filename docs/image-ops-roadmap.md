@@ -53,19 +53,21 @@ policy marks inapplicable. The generated ledger
 with `scripts/backend-coverage.py run` (NEON runs on the CM5 through
 `scripts/aarch64-remote-runner.sh`).
 
+Every crate labels by one rule, `eidos_frame::backend_tally`: an operation
+reports the backend that wrote the majority of its output pixels, so
+vectorized intermediate passes (column sums, histograms) do not count. Under
+that rule:
+
 | Axis | Covered | Missing | Coverage |
 | --- | ---: | ---: | ---: |
-| x86 | 587 | 960 | 38% |
-| NEON (measured on the CM5) | 597 | 950 | 39% |
+| x86 | 517 | 1,030 | 33% |
+| NEON (measured on the CM5) | 527 | 1,020 | 34% |
 | Rayon (1080p) | 502 | 1,045 | 32% |
 | portable-SIMD (`wide`) | 162 | 1,385 | 10% |
 
-Follow-up before Phase 2 adds Rayon to more kernels: backend aggregation
-exists in three forms (filter `RowBackend`, draw pixel-weighted
-`BackendTally`, mask per-thread `note_backend`). The mask form would miss
-notes made on Rayon workers. Unify them into one thread-safe tally in
-`eidos-frame`, then migrate families onto `eidos_frame::vector`, whose
-`dispatch` returns the backend by construction.
+The 70 cells per vector axis that moved from covered to missing are mask
+local-statistics thresholds whose column sums are vectorized but whose
+output compare is scalar.
 
 **Phases.**
 0. *Coverage you can trust.*
