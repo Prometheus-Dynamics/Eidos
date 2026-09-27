@@ -34,7 +34,14 @@ impl ConnectedComponents {
             any(target_arch = "x86", target_arch = "x86_64"),
             not(all(feature = "neon", target_arch = "aarch64"))
         ))]
-        let next_run = x86::best_next_foreground_run();
+        let (next_run, scan_backend) = x86::best_next_foreground_run();
+        #[cfg(not(all(
+            feature = "x86",
+            any(target_arch = "x86", target_arch = "x86_64"),
+            not(all(feature = "neon", target_arch = "aarch64"))
+        )))]
+        let scan_backend = next_foreground_run_backend();
+        self.scan_backend = scan_backend;
         for y in 0..height {
             let row = mask_rows.row(y, "component RLE scan row is outside frame data")?;
             self.current_runs.clear();
@@ -297,7 +304,14 @@ impl ConnectedComponents {
             any(target_arch = "x86", target_arch = "x86_64"),
             not(all(feature = "neon", target_arch = "aarch64"))
         ))]
-        let next_run = x86::best_next_foreground_run();
+        let (next_run, scan_backend) = x86::best_next_foreground_run();
+        #[cfg(not(all(
+            feature = "x86",
+            any(target_arch = "x86", target_arch = "x86_64"),
+            not(all(feature = "neon", target_arch = "aarch64"))
+        )))]
+        let scan_backend = next_foreground_run_backend();
+        self.scan_backend = scan_backend;
         for y in 0..height {
             let row = mask_rows.row(y, "component RLE scan row is outside frame data")?;
             self.compact_current_runs.clear();

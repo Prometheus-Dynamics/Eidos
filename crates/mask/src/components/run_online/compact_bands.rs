@@ -583,15 +583,25 @@ impl ConnectedComponents {
         requested_bands: usize,
         filter: Option<ComponentFilterConfig>,
     ) -> EidosResult<&Components> {
-        validate_mask_dst(args.mask)?;
-        let rows = args.mask.as_frame().visible_rows(0)?;
-        let width = rows.row_bytes();
-        let height = rows.len();
+        self.measure_labeling(args.mask, None, |this| {
+            this.label_run_length_bands(args, requested_bands, filter)
+        })
+    }
+
+    /// Labels the mask band by band (serially) and merges the band seams.
+    fn label_run_length_bands(
+        &mut self,
+        args: ConnectedComponentsArgs<'_>,
+        requested_bands: usize,
+        filter: Option<ComponentFilterConfig>,
+    ) -> EidosResult<()> {
+        let (rows, width, height) = full_mask_rows(args.mask)?;
         let plan = CclBandPlan::new(width as u32, height as u32, requested_bands);
         if plan.bands.len() <= 1 {
-            return self.apply_run_length_rows_without_label_image_online_with_filter(
+            self.apply_run_length_rows_without_label_image_online_with_filter(
                 &rows, width, height, 0, 0, filter,
-            );
+            )?;
+            return Ok(());
         }
 
         let mut outputs = Vec::with_capacity(plan.bands.len());
@@ -797,6 +807,6 @@ impl ConnectedComponents {
                 .saturating_add(merge_ns)
                 .saturating_sub(filter_ns),
         };
-        Ok(&self.components)
+        Ok(())
     }
 }

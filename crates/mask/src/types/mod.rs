@@ -361,6 +361,7 @@ pub struct MorphologicalReconstruction {
     pub(crate) connectivity: Connectivity,
     pub(crate) current: Vec<u8>,
     pub(crate) queue: Vec<u32>,
+    pub(crate) metrics: eidos_core::CvMetricsState,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -375,6 +376,7 @@ pub struct MaskDownscaleArgs<'a> {
 
 pub struct MaskDownscale {
     pub(crate) config: MaskDownscaleConfig,
+    pub(crate) metrics: CvMetricsState,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -530,6 +532,7 @@ impl WatershedPrepAlgorithm {
 
 pub struct HoleFill {
     pub(crate) scratch: Scratch,
+    pub(crate) metrics: CvMetricsState,
 }
 
 #[derive(Default)]
@@ -544,30 +547,35 @@ impl BorderClearState {
 pub struct BorderClear {
     pub(crate) scratch: Scratch,
     pub(crate) state: BorderClearState,
+    pub(crate) metrics: CvMetricsState,
 }
 
 pub struct SeededFloodFill {
     pub(crate) config: SeededFloodFillConfig,
     pub(crate) scratch: Scratch,
     pub(crate) diagnostics: FloodFillDiagnostics,
+    pub(crate) metrics: CvMetricsState,
 }
 
 pub struct ToleranceLumaFloodFill {
     pub(crate) config: LumaFloodFillConfig,
     pub(crate) scratch: Scratch,
     pub(crate) diagnostics: FloodFillDiagnostics,
+    pub(crate) metrics: CvMetricsState,
 }
 
 pub struct DistanceTransform {
     pub(crate) scratch: Scratch,
     pub(crate) signed_inverted: Option<MaskFrame>,
     pub(crate) signed_inside: Option<MaskFrame>,
+    pub(crate) metrics: CvMetricsState,
 }
 
 pub struct RemoveSmallNoise {
     pub(crate) config: AreaCleanupConfig,
     pub(crate) components: ConnectedComponents,
     pub(crate) selected_labels: Vec<u32>,
+    pub(crate) metrics: CvMetricsState,
 }
 
 pub struct RemoveSmallHoles {
@@ -577,23 +585,27 @@ pub struct RemoveSmallHoles {
     pub(crate) background: Option<MaskFrame>,
     pub(crate) components: ConnectedComponents,
     pub(crate) selected_labels: Vec<u32>,
+    pub(crate) metrics: CvMetricsState,
 }
 
 pub struct WatershedPrep {
     pub(crate) config: WatershedPrepConfig,
     pub(crate) distance: DistanceTransform,
+    pub(crate) metrics: CvMetricsState,
 }
 
 pub struct MajorityFilter {
     pub(crate) config: NeighborhoodConfig,
     pub(crate) integral: Vec<u32>,
     pub(crate) output: Vec<u8>,
+    pub(crate) metrics: CvMetricsState,
 }
 
 pub struct SparsePruner {
     pub(crate) config: NeighborhoodConfig,
     pub(crate) integral: Vec<u32>,
     pub(crate) output: Vec<u8>,
+    pub(crate) metrics: CvMetricsState,
 }
 
 pub struct Skeletonize {
@@ -704,6 +716,7 @@ pub struct GradientGate {
     pub(crate) gray_mask: Option<MaskFrame>,
     pub(crate) gradient: Option<MaskFrame>,
     pub(crate) morphology: Morphology,
+    pub(crate) metrics: CvMetricsState,
 }
 
 pub struct ThresholdLuma {
@@ -718,6 +731,7 @@ pub struct AdaptiveMeanThreshold {
     pub(crate) luma_row_ring: Vec<u8>,
     pub(crate) luma_row_tags: Vec<usize>,
     pub(crate) diagnostics: AdaptiveMeanThresholdDiagnostics,
+    pub(crate) metrics: CvMetricsState,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -736,11 +750,13 @@ pub struct AdaptiveGaussianThreshold {
     pub(crate) radius3_packed_column_sums: Vec<u16>,
     pub(crate) luma_row_ring: Vec<u8>,
     pub(crate) luma_row_tags: Vec<usize>,
+    pub(crate) metrics: CvMetricsState,
 }
 
 pub struct BradleyRothThreshold {
     pub(crate) config: BradleyRothThresholdConfig,
     pub(crate) integral: Vec<u32>,
+    pub(crate) metrics: CvMetricsState,
 }
 
 pub struct BoxLocalHighPassThreshold {
@@ -753,45 +769,55 @@ pub struct MeanSauvolaCascadeThreshold {
     pub(crate) scratch: Scratch,
     pub(crate) column_sums: Vec<u32>,
     pub(crate) column_squared_sums: Vec<u64>,
+    pub(crate) metrics: CvMetricsState,
 }
 
 pub struct HysteresisThreshold {
     pub(crate) config: HysteresisThresholdConfig,
     pub(crate) scratch: Scratch,
     pub(crate) diagnostics: HysteresisThresholdDiagnostics,
+    pub(crate) metrics: CvMetricsState,
 }
 
 pub struct TriangleThreshold {
     pub(crate) histogram: [u32; 256],
+    pub(crate) metrics: CvMetricsState,
 }
 
 pub struct SauvolaThreshold {
     pub(crate) config: LocalThresholdConfig,
     pub(crate) scratch: Scratch,
+    pub(crate) metrics: CvMetricsState,
 }
 
 pub struct NiblackThreshold {
     pub(crate) config: LocalThresholdConfig,
     pub(crate) scratch: Scratch,
+    pub(crate) metrics: CvMetricsState,
 }
 
 pub struct IntegralSauvolaThreshold {
     pub(crate) config: LocalThresholdConfig,
     pub(crate) integral: Vec<u32>,
     pub(crate) squared_integral: Vec<u64>,
+    pub(crate) metrics: CvMetricsState,
 }
 
 pub struct IntegralNiblackThreshold {
     pub(crate) config: LocalThresholdConfig,
     pub(crate) integral: Vec<u32>,
     pub(crate) squared_integral: Vec<u64>,
+    pub(crate) metrics: CvMetricsState,
 }
 
-#[derive(Default)]
-pub struct MaskCopy;
+pub struct MaskCopy {
+    pub(crate) metrics: CvMetricsState,
+}
 
-#[derive(Default)]
-pub struct MaskFill;
+pub struct MaskFill {
+    pub(crate) metrics: CvMetricsState,
+}
 
-#[derive(Default)]
-pub struct MaskSparseApply;
+pub struct MaskSparseApply {
+    pub(crate) metrics: CvMetricsState,
+}

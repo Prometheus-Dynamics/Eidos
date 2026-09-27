@@ -1,9 +1,10 @@
 pub(crate) use super::*;
+/// Copies the ROI (or the whole mask) and returns the ROI copied.
 pub(crate) fn copy_mask_rows(
     src: &MaskFrame,
     dst: &mut MaskFrame,
     roi: Option<eidos_frame::FrameRoi>,
-) -> EidosResult<()> {
+) -> EidosResult<eidos_frame::FrameRoi> {
     let src_rows = src.as_frame().visible_rows(0)?;
     let mut dst_rows = dst.as_frame_mut().visible_rows_mut(0)?;
     let bounds = eidos_frame::FrameRoi {
@@ -33,14 +34,16 @@ pub(crate) fn copy_mask_rows(
             result = Err(err);
         }
     });
-    result
+    result.map(|()| roi)
 }
 
+/// Fills the ROI (or the whole mask) and returns the ROI filled and the
+/// backend the row fill ran.
 pub(crate) fn fill_mask_rows(
     mask: &mut MaskFrame,
     value: u8,
     roi: Option<eidos_frame::FrameRoi>,
-) -> EidosResult<()> {
+) -> EidosResult<(eidos_frame::FrameRoi, CvBackendKind)> {
     let mut rows = mask.as_frame_mut().visible_rows_mut(0)?;
     let bounds = eidos_frame::FrameRoi {
         x: 0,
@@ -51,25 +54,33 @@ pub(crate) fn fill_mask_rows(
     let roi = roi.unwrap_or(bounds);
     validate_roi(bounds, roi)?;
     let value = if value == 0 { 0 } else { 255 };
+    let mut backend = CvBackendKind::Scalar;
     rows.for_each_row_mut(|y, mut row| {
         if y >= roi.y as usize && y < (roi.y + roi.height) as usize {
             let x0 = roi.x as usize;
-            eidos_frame::fill_u8_row(roi.width as usize, &mut row.data()[x0..], value);
+            backend = eidos_frame::fill_u8_row_with_backend(
+                roi.width as usize,
+                &mut row.data()[x0..],
+                value,
+            );
         }
     });
-    Ok(())
+    Ok((roi, backend))
 }
 
+/// Writes `value` where `src` is set and returns the number of pixels written
+/// and the backend the row kernel ran.
 pub(crate) fn sparse_apply_mask_rows(
     src: &MaskFrame,
     dst: &mut MaskFrame,
     value: u8,
-) -> EidosResult<u32> {
+) -> EidosResult<(u32, CvBackendKind)> {
     let src_rows = src.as_frame().visible_rows(0)?;
     let width = src_rows.row_bytes();
     let mut dst_rows = dst.as_frame_mut().visible_rows_mut(0)?;
     let value = if value == 0 { 0 } else { 255 };
     let mut changed = 0u32;
+    let mut backend = CvBackendKind::Scalar;
     let mut result = Ok(());
     dst_rows.for_each_row_mut(|y, mut dst_row| {
         if result.is_err() {
@@ -81,13 +92,15 @@ pub(crate) fn sparse_apply_mask_rows(
             });
             return;
         };
-        changed = changed.saturating_add(eidos_frame::sparse_apply_mask_row(
+        let (row_changed, row_backend) = eidos_frame::sparse_apply_mask_row_with_backend(
             &src_row.data()[..width],
             &mut dst_row.data()[..width],
             value,
-        ));
+        );
+        changed = changed.saturating_add(row_changed);
+        backend = row_backend;
     });
-    result.map(|()| changed)
+    result.map(|()| (changed, backend))
 }
 
 pub(crate) fn validate_roi(

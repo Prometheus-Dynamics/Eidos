@@ -53,6 +53,7 @@ mod run_materialize;
 mod run_morphology;
 mod signedoff_components;
 mod signedoff_dim_mask;
+mod telemetry;
 mod threshold;
 mod tile_mean;
 mod trace_byte_mask_cleanup;

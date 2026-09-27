@@ -1,10 +1,12 @@
 pub(crate) use super::*;
+/// Thresholds every row serially and returns the backend the row kernel used.
 pub(crate) fn threshold_luma_rows(
     level: u8,
     src: eidos_frame::LumaRows<'_>,
     dst: &mut eidos_core::VisibleRowsMut<'_>,
-) -> EidosResult<()> {
+) -> EidosResult<CvBackendKind> {
     let mut result = Ok(());
+    let mut backend = CvBackendKind::Scalar;
     dst.for_each_row_mut(|y, mut dst_row| {
         if result.is_err() {
             return;
@@ -15,9 +17,11 @@ pub(crate) fn threshold_luma_rows(
             });
             return;
         };
-        if threshold_luma_fast_row(level, src_row, &mut dst_row).is_some() {
+        if let Some(row_backend) = threshold_luma_fast_row(level, src_row, &mut dst_row) {
+            backend = row_backend;
             return;
         }
+        backend = CvBackendKind::Scalar;
         let dst_data = dst_row.data();
         for (x, dst) in dst_data.iter_mut().enumerate().take(src.width()) {
             match src_row.value(x) {
@@ -29,7 +33,7 @@ pub(crate) fn threshold_luma_rows(
             }
         }
     });
-    result
+    result.map(|()| backend)
 }
 
 pub(crate) fn threshold_luma_frame(
@@ -116,37 +120,42 @@ pub(crate) fn threshold_luma_fast_row(
     level: u8,
     src_row: eidos_frame::LumaRow<'_>,
     dst_row: &mut eidos_core::VisibleRowMut<'_>,
-) -> Option<()> {
+) -> Option<CvBackendKind> {
     threshold_luma_fast_slice(level, src_row, dst_row.data())
 }
 
+/// Thresholds one row through the eidos-frame row kernels and returns the
+/// backend they ran, or `None` when the row needs the per-sample fallback.
 pub(crate) fn threshold_luma_fast_slice(
     level: u8,
     src_row: eidos_frame::LumaRow<'_>,
     dst_row: &mut [u8],
-) -> Option<()> {
+) -> Option<CvBackendKind> {
     let width = src_row.width();
     let dst = dst_row.get_mut(..width)?;
     if level == 0 {
         dst.fill(255);
-        return Some(());
+        return Some(CvBackendKind::Scalar);
     }
     match src_row.kind() {
         LumaSourceKind::Native | LumaSourceKind::Nv12 => {
             let src = src_row.data().get(..width)?;
-            eidos_frame::threshold_luma_native_row(level, src, dst);
-            Some(())
+            Some(eidos_frame::threshold_luma_native_row_with_backend(
+                level, src, dst,
+            ))
         }
         LumaSourceKind::Yuyv => {
             let src = src_row.data().get(..width.saturating_mul(2))?;
-            eidos_frame::threshold_luma_strided_row(level, 2, width, src, dst);
-            Some(())
+            Some(eidos_frame::threshold_luma_strided_row_with_backend(
+                level, 2, width, src, dst,
+            ))
         }
         LumaSourceKind::PackedColor(channels) => {
             let bpp = channels.bytes_per_pixel();
             let src = src_row.data().get(..width.saturating_mul(bpp))?;
-            eidos_frame::threshold_packed_luma_row(channels, level, width, src, dst);
-            Some(())
+            Some(eidos_frame::threshold_packed_luma_row_with_backend(
+                channels, level, width, src, dst,
+            ))
         }
     }
 }

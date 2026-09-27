@@ -131,17 +131,38 @@ pub fn fill_packed4_pattern_row_with_backend(
 }
 
 pub fn fill_u8_row(width: usize, row: &mut [u8], value: u8) {
+    fill_u8_row_with_backend(width, row, value);
+}
+
+/// [`fill_u8_row`] that also returns the backend that ran: the SIMD backend
+/// when its leaf filled any bytes, otherwise scalar.
+pub fn fill_u8_row_with_backend(
+    width: usize,
+    row: &mut [u8],
+    value: u8,
+) -> eidos_core::CvBackendKind {
     let len = width.min(row.len());
     #[cfg(all(feature = "neon", target_arch = "aarch64"))]
-    let start = neon::fill_u8_row(len, row, value);
+    let (start, simd_backend) = (
+        neon::fill_u8_row(len, row, value),
+        eidos_core::CvBackendKind::Neon,
+    );
     #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
-    let start = x86::fill_u8_row(len, row, value);
+    let (start, simd_backend) = (
+        x86::fill_u8_row(len, row, value),
+        eidos_core::CvBackendKind::X86Sse2,
+    );
     #[cfg(not(any(
         all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")),
         all(feature = "neon", target_arch = "aarch64")
     )))]
-    let start = 0usize;
+    let (start, simd_backend) = (0usize, eidos_core::CvBackendKind::Scalar);
     row[start..len].fill(value);
+    if start != 0 {
+        simd_backend
+    } else {
+        eidos_core::CvBackendKind::Scalar
+    }
 }
 
 pub fn copy_u8_row(width: usize, src: &[u8], dst: &mut [u8]) -> EidosResult<usize> {
@@ -183,20 +204,32 @@ pub fn copy_packed_row(
 }
 
 pub fn sparse_apply_mask_row(src: &[u8], dst: &mut [u8], value: u8) -> u32 {
+    sparse_apply_mask_row_with_backend(src, dst, value).0
+}
+
+/// [`sparse_apply_mask_row`] that also returns the backend that ran.
+pub fn sparse_apply_mask_row_with_backend(
+    src: &[u8],
+    dst: &mut [u8],
+    value: u8,
+) -> (u32, eidos_core::CvBackendKind) {
     let len = src.len().min(dst.len());
     #[cfg(all(feature = "neon", target_arch = "aarch64"))]
     {
         if let Some(changed) = neon::sparse_apply_mask_row(&src[..len], &mut dst[..len], value) {
-            return changed;
+            return (changed, eidos_core::CvBackendKind::Neon);
         }
     }
     #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
     {
         if let Some(changed) = x86::sparse_apply_mask_row(&src[..len], &mut dst[..len], value) {
-            return changed;
+            return (changed, eidos_core::CvBackendKind::X86Sse2);
         }
     }
-    sparse_apply_mask_row_scalar(&src[..len], &mut dst[..len], value)
+    (
+        sparse_apply_mask_row_scalar(&src[..len], &mut dst[..len], value),
+        eidos_core::CvBackendKind::Scalar,
+    )
 }
 
 pub fn saturating_sub_constant_u8_row(width: usize, row: &mut [u8], value: u8) {

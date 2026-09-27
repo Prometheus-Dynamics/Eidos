@@ -9,13 +9,12 @@ use crate::{
     ThresholdArgs, ThresholdConfig, ThresholdLuma, ThresholdOutputArgs, TriangleThreshold,
 };
 use eidos_core::{
-    CvBackendKind, CvDimensions, CvInstrumentedOp, CvOperationId, CvPathDeclaration, CvPathKind,
-    CvPathPolicy, EidosError, FourCc, FrameLease, MaskFrame,
+    CvBackendKind, CvDimensions, CvInstrumentedOp, CvOperationId, CvPathDeclaration, CvPathPolicy,
+    EidosError, FourCc, FrameLease, MaskFrame,
 };
 use eidos_frame::{
-    FrameFormatClass, LumaPolicy, LumaSourceKind, PackedChannels, allocate_mask_like, luma_source,
-    roi_view, validate_mask_dst, validate_no_alias_if_required, validate_same_dimensions,
-    validate_writable, visible_frame_bytes,
+    LumaPolicy, LumaSourceKind, PackedChannels, allocate_mask_like, luma_source, roi_view,
+    validate_mask_dst, validate_no_alias_if_required, validate_same_dimensions, validate_writable,
 };
 use eidos_scratch::{Scratch, ScratchDiagnostics};
 
@@ -27,3 +26,35 @@ mod hysteresis;
 mod output;
 
 pub use global::OtsuThreshold;
+
+/// Times one luma-to-mask threshold call over a `width` x `height` region of
+/// `src`. The recorded backend is the widest kernel the row dispatchers noted
+/// while `threshold` ran (scalar when none vectorized), on the native or
+/// derived-luma path `src`'s format takes.
+fn measure_luma_threshold(
+    metrics: &mut eidos_core::CvMetricsState,
+    src: &FrameLease,
+    dst_format: FourCc,
+    (width, height): (u32, u32),
+    threshold: impl FnOnce() -> EidosResult<()>,
+) -> EidosResult<()> {
+    let descriptor = src.descriptor();
+    metrics.measure(
+        descriptor.fourcc,
+        dst_format,
+        CvDimensions::from(&descriptor),
+        || {
+            let (result, backend) =
+                crate::telemetry::tally_backend(CvBackendKind::Scalar, threshold);
+            result?;
+            let run = crate::telemetry::luma_to_mask_run(descriptor.fourcc, width, height, backend);
+            Ok(((), run))
+        },
+    )
+}
+
+/// The full visible region of `src`.
+fn full_region(src: &FrameLease) -> (u32, u32) {
+    let descriptor = src.descriptor();
+    (descriptor.width, descriptor.height)
+}

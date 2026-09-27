@@ -14,15 +14,25 @@ use std::arch::x86_64::{
     _mm256_cmpeq_epi8, _mm256_loadu_si256, _mm256_movemask_epi8, _mm256_setzero_si256,
 };
 
-pub(crate) fn best_next_foreground_run() -> NextForegroundRunFn {
+/// Selects the run-scan kernel for this CPU and the backend it runs.
+pub(crate) fn best_next_foreground_run() -> (NextForegroundRunFn, eidos_core::CvBackendKind) {
     let features = eidos_core::detected_x86_features();
     if features.supports(eidos_core::X86Feature::Avx2) {
-        return next_foreground_run_avx2_checked;
+        return (
+            next_foreground_run_avx2_checked,
+            eidos_core::CvBackendKind::X86Avx2,
+        );
     }
     if !features.supports(eidos_core::X86Feature::Sse2) {
-        return next_foreground_run_scalar;
+        return (
+            next_foreground_run_scalar,
+            eidos_core::CvBackendKind::Scalar,
+        );
     }
-    next_foreground_run_sse2_checked
+    (
+        next_foreground_run_sse2_checked,
+        eidos_core::CvBackendKind::X86Sse2,
+    )
 }
 
 fn next_foreground_run_avx2_checked(row: &[u8], x: usize, width: usize) -> Option<(usize, usize)> {

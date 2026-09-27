@@ -5,11 +5,11 @@ impl ConnectedComponents {
         &mut self,
         args: ConnectedComponentsArgs<'_>,
     ) -> EidosResult<&Components> {
-        validate_mask_dst(args.mask)?;
-        let rows = args.mask.as_frame().visible_rows(0)?;
-        let width = rows.row_bytes();
-        let height = rows.len();
-        self.apply_flood_fill_rows(&rows, width, height, 0, 0)
+        self.measure_labeling(args.mask, None, |this| {
+            let (rows, width, height) = full_mask_rows(args.mask)?;
+            this.apply_flood_fill_rows(&rows, width, height, 0, 0)?;
+            Ok(())
+        })
     }
 
     pub(in crate::components) fn apply_flood_fill_rows<R: ComponentRowSource + ?Sized>(

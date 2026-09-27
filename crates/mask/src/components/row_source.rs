@@ -97,3 +97,13 @@ impl ComponentRowSource for [&[u8]] {
             .ok_or(EidosError::InvalidFrameDescriptor { reason })
     }
 }
+
+/// Validates `mask` and returns its visible rows with their width and height.
+pub(in crate::components) fn full_mask_rows(
+    mask: &eidos_core::MaskFrame,
+) -> EidosResult<(eidos_core::VisibleRows<'_>, usize, usize)> {
+    validate_mask_dst(mask)?;
+    let rows = mask.as_frame().visible_rows(0)?;
+    let (width, height) = (rows.row_bytes(), rows.len());
+    Ok((rows, width, height))
+}

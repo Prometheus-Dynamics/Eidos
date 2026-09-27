@@ -55,7 +55,7 @@ pub(crate) fn run_mask_catalog_row(
     let mut checksum = 0u64;
     let mut scratch_high_water_bytes = 0usize;
     let mut retained_buffer_bytes = 0usize;
-    let mut operation_metrics = None;
+    let operation_metrics;
 
     match row.operation {
         "threshold_otsu" => {
@@ -66,6 +66,7 @@ pub(crate) fn run_mask_catalog_row(
                     dst: &mut dst,
                 })? as u64);
             }
+            operation_metrics = Some(op.metrics().clone());
             scratch_high_water_bytes = op.scratch_capacity_bytes();
         }
         "threshold_triangle" => {
@@ -76,6 +77,7 @@ pub(crate) fn run_mask_catalog_row(
                     dst: &mut dst,
                 })? as u64);
             }
+            operation_metrics = Some(op.metrics().clone());
             scratch_high_water_bytes = op.scratch_capacity_bytes();
         }
         "threshold_adaptive_mean" => {
@@ -90,6 +92,7 @@ pub(crate) fn run_mask_catalog_row(
                 })?;
                 checksum = checksum.saturating_add(dst.as_frame().descriptor().width as u64);
             }
+            operation_metrics = Some(op.metrics().clone());
             set_scratch_diagnostics(
                 op.scratch_diagnostics(),
                 &mut scratch_high_water_bytes,
@@ -108,6 +111,7 @@ pub(crate) fn run_mask_catalog_row(
                 })?;
                 checksum = checksum.saturating_add(dst.as_frame().descriptor().width as u64);
             }
+            operation_metrics = Some(op.metrics().clone());
             set_scratch_diagnostics(
                 op.scratch_diagnostics(),
                 &mut scratch_high_water_bytes,
@@ -126,6 +130,7 @@ pub(crate) fn run_mask_catalog_row(
                 })?;
                 checksum = checksum.saturating_add(dst.as_frame().descriptor().width as u64);
             }
+            operation_metrics = Some(op.metrics().clone());
             set_scratch_diagnostics(
                 op.scratch_diagnostics(),
                 &mut scratch_high_water_bytes,
@@ -144,6 +149,7 @@ pub(crate) fn run_mask_catalog_row(
                 })?;
                 checksum = checksum.saturating_add(dst.as_frame().descriptor().width as u64);
             }
+            operation_metrics = Some(op.metrics().clone());
             set_scratch_diagnostics(
                 op.scratch_diagnostics(),
                 &mut scratch_high_water_bytes,
@@ -159,6 +165,7 @@ pub(crate) fn run_mask_catalog_row(
                 })?;
                 checksum = checksum.saturating_add(dst.as_frame().descriptor().width as u64);
             }
+            operation_metrics = Some(op.metrics().clone());
             set_scratch_diagnostics(
                 op.scratch_diagnostics(),
                 &mut scratch_high_water_bytes,
@@ -177,6 +184,7 @@ pub(crate) fn run_mask_catalog_row(
                 })?;
                 checksum = checksum.saturating_add(dst.as_frame().descriptor().width as u64);
             }
+            operation_metrics = Some(op.metrics().clone());
             set_scratch_diagnostics(
                 op.scratch_diagnostics(),
                 &mut scratch_high_water_bytes,
@@ -195,6 +203,7 @@ pub(crate) fn run_mask_catalog_row(
                 })?;
                 checksum = checksum.saturating_add(dst.as_frame().descriptor().width as u64);
             }
+            operation_metrics = Some(op.metrics().clone());
             set_scratch_diagnostics(
                 op.scratch_diagnostics(),
                 &mut scratch_high_water_bytes,
@@ -213,6 +222,7 @@ pub(crate) fn run_mask_catalog_row(
                 })?;
                 checksum = checksum.saturating_add(dst.as_frame().descriptor().width as u64);
             }
+            operation_metrics = Some(op.metrics().clone());
             set_scratch_diagnostics(
                 op.scratch_diagnostics(),
                 &mut scratch_high_water_bytes,
@@ -231,6 +241,7 @@ pub(crate) fn run_mask_catalog_row(
                 })?;
                 checksum = checksum.saturating_add(dst.as_frame().descriptor().width as u64);
             }
+            operation_metrics = Some(op.metrics().clone());
             set_scratch_diagnostics(
                 op.scratch_diagnostics(),
                 &mut scratch_high_water_bytes,
@@ -251,6 +262,7 @@ pub(crate) fn run_mask_catalog_row(
                 })?;
                 checksum = checksum.saturating_add(dst.as_frame().descriptor().width as u64);
             }
+            operation_metrics = Some(op.metrics().clone());
             set_scratch_diagnostics(
                 op.scratch_diagnostics(),
                 &mut scratch_high_water_bytes,
@@ -370,6 +382,7 @@ pub(crate) fn run_mask_catalog_row(
                 })?;
                 checksum = checksum.saturating_add(dst.as_frame().descriptor().width as u64);
             }
+            operation_metrics = Some(op.metrics().clone());
             scratch_high_water_bytes = op.scratch_capacity_bytes();
         }
         "connected_components"
@@ -401,6 +414,7 @@ pub(crate) fn run_mask_catalog_row(
                 };
                 checksum = checksum.saturating_add(count as u64);
             }
+            operation_metrics = Some(op.metrics().clone());
             scratch_high_water_bytes = op.scratch_capacity_bytes();
             if row.operation == "component_stats_run_length_release_workspace" {
                 let components = op.take_components_and_release_retained_workspace();
@@ -418,6 +432,7 @@ pub(crate) fn run_mask_catalog_row(
                 checksum =
                     checksum.saturating_add(downscale_dst.as_frame().descriptor().width as u64);
             }
+            operation_metrics = Some(op.metrics().clone());
         }
         "fill_holes" => {
             let mut op = HoleFill::new();
@@ -425,6 +440,7 @@ pub(crate) fn run_mask_catalog_row(
                 op.apply(MaskInPlaceArgs { mask: &mut dst })?;
                 checksum = checksum.saturating_add(dst.as_frame().descriptor().width as u64);
             }
+            operation_metrics = Some(op.metrics().clone());
             set_scratch_diagnostics(
                 op.scratch_diagnostics(),
                 &mut scratch_high_water_bytes,
@@ -437,6 +453,7 @@ pub(crate) fn run_mask_catalog_row(
                 op.apply(MaskInPlaceArgs { mask: &mut dst })?;
                 checksum = checksum.saturating_add(dst.as_frame().descriptor().width as u64);
             }
+            operation_metrics = Some(op.metrics().clone());
             scratch_high_water_bytes = op.scratch_capacity_bytes();
         }
         "flood_fill_seeded" => {
@@ -452,6 +469,7 @@ pub(crate) fn run_mask_catalog_row(
                     },
                 )? as u64);
             }
+            operation_metrics = Some(op.metrics().clone());
             set_scratch_diagnostics(
                 op.scratch_diagnostics(),
                 &mut scratch_high_water_bytes,
@@ -471,6 +489,7 @@ pub(crate) fn run_mask_catalog_row(
                     seed_y: size.height / 2,
                 })? as u64);
             }
+            operation_metrics = Some(op.metrics().clone());
             set_scratch_diagnostics(
                 op.scratch_diagnostics(),
                 &mut scratch_high_water_bytes,
@@ -500,6 +519,7 @@ pub(crate) fn run_mask_catalog_row(
                 )?;
                 checksum = checksum.saturating_add(dst.as_frame().descriptor().width as u64);
             }
+            operation_metrics = Some(op.metrics().clone());
             set_scratch_diagnostics(
                 op.scratch_diagnostics(),
                 &mut scratch_high_water_bytes,
@@ -516,6 +536,7 @@ pub(crate) fn run_mask_catalog_row(
                 op.apply(MaskInPlaceArgs { mask: &mut dst })?;
                 checksum = checksum.saturating_add(dst.as_frame().descriptor().width as u64);
             }
+            operation_metrics = Some(op.metrics().clone());
             scratch_high_water_bytes = op.scratch_capacity_bytes();
         }
         "remove_small_holes" => {
@@ -524,6 +545,7 @@ pub(crate) fn run_mask_catalog_row(
                 op.apply(MaskInPlaceArgs { mask: &mut dst })?;
                 checksum = checksum.saturating_add(dst.as_frame().descriptor().width as u64);
             }
+            operation_metrics = Some(op.metrics().clone());
             scratch_high_water_bytes = op.scratch_capacity_bytes();
         }
         "prepare_watershed" => {
@@ -535,6 +557,7 @@ pub(crate) fn run_mask_catalog_row(
                 })?;
                 checksum = checksum.saturating_add(dst.as_frame().descriptor().width as u64);
             }
+            operation_metrics = Some(op.metrics().clone());
             set_scratch_diagnostics(
                 op.scratch_diagnostics(),
                 &mut scratch_high_water_bytes,
@@ -550,6 +573,7 @@ pub(crate) fn run_mask_catalog_row(
                 op.apply(MaskInPlaceArgs { mask: &mut dst })?;
                 checksum = checksum.saturating_add(dst.as_frame().descriptor().width as u64);
             }
+            operation_metrics = Some(op.metrics().clone());
             scratch_high_water_bytes = op.scratch_capacity_bytes();
         }
         "prune_sparse" => {
@@ -561,6 +585,7 @@ pub(crate) fn run_mask_catalog_row(
                 op.apply(MaskInPlaceArgs { mask: &mut dst })?;
                 checksum = checksum.saturating_add(dst.as_frame().descriptor().width as u64);
             }
+            operation_metrics = Some(op.metrics().clone());
             scratch_high_water_bytes = op.scratch_capacity_bytes();
         }
         "skeletonize" => {
@@ -605,6 +630,7 @@ pub(crate) fn run_mask_catalog_row(
                 })?;
                 checksum = checksum.saturating_add(dst.as_frame().descriptor().width as u64);
             }
+            operation_metrics = Some(op.metrics().clone());
             scratch_high_water_bytes = op.scratch_capacity_bytes();
         }
         "copy" => {
@@ -617,6 +643,7 @@ pub(crate) fn run_mask_catalog_row(
                 })?;
                 checksum = checksum.saturating_add(dst.as_frame().descriptor().width as u64);
             }
+            operation_metrics = Some(op.metrics().clone());
         }
         "fill" => {
             let mut op = MaskFill::new();
@@ -628,6 +655,7 @@ pub(crate) fn run_mask_catalog_row(
                 })?;
                 checksum = checksum.saturating_add(dst.as_frame().descriptor().width as u64);
             }
+            operation_metrics = Some(op.metrics().clone());
         }
         "apply_sparse" => {
             let mut op = MaskSparseApply::new();
@@ -638,6 +666,7 @@ pub(crate) fn run_mask_catalog_row(
                     value: 255,
                 })? as u64);
             }
+            operation_metrics = Some(op.metrics().clone());
         }
         _ => {
             return Err(EidosError::OperationFailed {

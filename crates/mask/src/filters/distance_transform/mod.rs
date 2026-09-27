@@ -1,4 +1,5 @@
 use super::baseline::*;
+use crate::telemetry::{mask_run, pixel_count};
 
 impl DistanceTransform {
     pub fn new() -> Self {
@@ -6,7 +7,12 @@ impl DistanceTransform {
             scratch: Scratch::new(),
             signed_inverted: None,
             signed_inside: None,
+            metrics: eidos_core::CvMetricsState::new(CvOperationId::MaskDistanceTransform),
         }
+    }
+
+    pub fn supported_paths() -> &'static [CvPathDeclaration] {
+        DISTANCE_TRANSFORM_PATHS
     }
 
     pub fn scratch_diagnostics(&self) -> ScratchDiagnostics {
@@ -19,7 +25,7 @@ impl DistanceTransform {
     }
 
     pub fn apply(&mut self, args: DistanceTransformArgs<'_>) -> EidosResult<()> {
-        distance_transform_l1(args.src, args.dst, &mut self.scratch)
+        self.apply_metric(DistanceMetric::L1, args)
     }
 
     pub fn apply_metric(
@@ -27,46 +33,86 @@ impl DistanceTransform {
         metric: DistanceMetric,
         args: DistanceTransformArgs<'_>,
     ) -> EidosResult<()> {
-        match metric {
-            DistanceMetric::L1 => distance_transform_l1(args.src, args.dst, &mut self.scratch),
-            DistanceMetric::Chessboard => {
-                distance_transform_chessboard(args.src, args.dst, &mut self.scratch)
-            }
-            DistanceMetric::L2 => distance_transform_l2(args.src, args.dst, &mut self.scratch),
-            DistanceMetric::SignedL2Bias128 => self.apply_signed_l2_bias128(args),
-        }
+        let descriptor = args.src.as_frame().descriptor();
+        let (scratch, signed_inverted, signed_inside) = (
+            &mut self.scratch,
+            &mut self.signed_inverted,
+            &mut self.signed_inside,
+        );
+        self.metrics.measure(
+            descriptor.fourcc,
+            args.dst.as_frame().descriptor().fourcc,
+            CvDimensions::from(&descriptor),
+            || {
+                match metric {
+                    DistanceMetric::L1 => distance_transform_l1(args.src, args.dst, scratch)?,
+                    DistanceMetric::Chessboard => {
+                        distance_transform_chessboard(args.src, args.dst, scratch)?
+                    }
+                    DistanceMetric::L2 => distance_transform_l2(args.src, args.dst, scratch)?,
+                    DistanceMetric::SignedL2Bias128 => {
+                        signed_l2_bias128(args, scratch, signed_inverted, signed_inside)?
+                    }
+                }
+                let pixels = pixel_count(descriptor.width, descriptor.height);
+                Ok(((), distance_run(pixels)))
+            },
+        )
     }
 
     pub fn apply_signed_l2_bias128(&mut self, args: DistanceTransformArgs<'_>) -> EidosResult<()> {
-        validate_mask_dst(args.src)?;
-        validate_mask_dst(args.dst)?;
-        validate_same_dimensions(args.src.as_frame(), args.dst.as_frame())?;
-        validate_no_alias_if_required(args.src.as_frame(), args.dst.as_frame())?;
-        validate_writable(args.dst.as_frame_mut())?;
-
-        ensure_reusable_mask_like(args.src, &mut self.signed_inverted)?;
-        ensure_reusable_mask_like(args.src, &mut self.signed_inside)?;
-
-        let inverted = self
-            .signed_inverted
-            .as_mut()
-            .expect("signed distance inverted buffer");
-        invert_binary_mask_into(args.src, inverted)?;
-
-        let inside = self
-            .signed_inside
-            .as_mut()
-            .expect("signed distance inside buffer");
-        distance_transform_l2(args.src, inside, &mut self.scratch)?;
-
-        distance_transform_l2(inverted, args.dst, &mut self.scratch)?;
-
-        encode_signed_l2_bias128_with_outside_in_dst(args.src, inside, args.dst)
+        self.apply_metric(DistanceMetric::SignedL2Bias128, args)
     }
 
     pub fn label_policy(&self) -> DistanceLabelPolicy {
         DistanceLabelPolicy::NotProduced
     }
+}
+
+eidos_core::impl_cv_instrumented_op!(DistanceTransform, CvOperationId::MaskDistanceTransform);
+
+const DISTANCE_TRANSFORM_PATHS: &[CvPathDeclaration] = &CvPathDeclaration::native_for(
+    CvOperationId::MaskDistanceTransform,
+    crate::MASK_FORMATS,
+    1,
+    1,
+);
+
+/// Every distance metric (and the watershed seed threshold built on the L2
+/// transform) runs scalar two-pass / Felzenszwalb-Huttenlocher kernels
+/// specialised for u8 masks. Only the constant-mask pre-check is vectorized.
+pub(super) fn distance_run(pixels: u64) -> CvRun {
+    mask_run(CvBackendKind::ScalarSpecialized, pixels, pixels)
+}
+
+fn signed_l2_bias128(
+    args: DistanceTransformArgs<'_>,
+    scratch: &mut Scratch,
+    signed_inverted: &mut Option<MaskFrame>,
+    signed_inside: &mut Option<MaskFrame>,
+) -> EidosResult<()> {
+    validate_mask_dst(args.src)?;
+    validate_mask_dst(args.dst)?;
+    validate_same_dimensions(args.src.as_frame(), args.dst.as_frame())?;
+    validate_no_alias_if_required(args.src.as_frame(), args.dst.as_frame())?;
+    validate_writable(args.dst.as_frame_mut())?;
+
+    ensure_reusable_mask_like(args.src, signed_inverted)?;
+    ensure_reusable_mask_like(args.src, signed_inside)?;
+
+    let inverted = signed_inverted
+        .as_mut()
+        .expect("signed distance inverted buffer");
+    invert_binary_mask_into(args.src, inverted)?;
+
+    let inside = signed_inside
+        .as_mut()
+        .expect("signed distance inside buffer");
+    distance_transform_l2(args.src, inside, scratch)?;
+
+    distance_transform_l2(inverted, args.dst, scratch)?;
+
+    encode_signed_l2_bias128_with_outside_in_dst(args.src, inside, args.dst)
 }
 
 impl Default for DistanceTransform {

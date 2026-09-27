@@ -972,23 +972,44 @@ pub fn invert_mask_row(row: &mut [u8]) {
 }
 
 pub fn gate_mask_by_threshold_row(mask: &mut [u8], gradient: &[u8], min_gradient: u8) {
+    gate_mask_by_threshold_row_with_backend(mask, gradient, min_gradient);
+}
+
+/// [`gate_mask_by_threshold_row`] that also returns the backend that ran: the
+/// SIMD backend when its leaf gated any bytes, otherwise scalar.
+pub fn gate_mask_by_threshold_row_with_backend(
+    mask: &mut [u8],
+    gradient: &[u8],
+    min_gradient: u8,
+) -> eidos_core::CvBackendKind {
     let len = mask.len().min(gradient.len());
     if min_gradient == 0 {
-        return;
+        return eidos_core::CvBackendKind::Scalar;
     }
     #[cfg(all(feature = "neon", target_arch = "aarch64"))]
-    let start = neon::gate_mask_by_threshold_row(&mut mask[..len], &gradient[..len], min_gradient);
+    let (start, simd_backend) = (
+        neon::gate_mask_by_threshold_row(&mut mask[..len], &gradient[..len], min_gradient),
+        eidos_core::CvBackendKind::Neon,
+    );
     #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
-    let start = x86::gate_mask_by_threshold_row(&mut mask[..len], &gradient[..len], min_gradient);
+    let (start, simd_backend) = (
+        x86::gate_mask_by_threshold_row(&mut mask[..len], &gradient[..len], min_gradient),
+        eidos_core::CvBackendKind::X86Sse2,
+    );
     #[cfg(not(any(
         all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")),
         all(feature = "neon", target_arch = "aarch64")
     )))]
-    let start = 0usize;
+    let (start, simd_backend) = (0usize, eidos_core::CvBackendKind::Scalar);
     for x in start..len {
         if gradient[x] < min_gradient {
             mask[x] = 0;
         }
+    }
+    if start != 0 {
+        simd_backend
+    } else {
+        eidos_core::CvBackendKind::Scalar
     }
 }
 

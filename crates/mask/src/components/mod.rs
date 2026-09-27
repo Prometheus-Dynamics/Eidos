@@ -93,7 +93,9 @@ pub(in crate::components) use features::{
 };
 pub(in crate::components) use foreground::*;
 pub(in crate::components) use label_union::*;
-pub(in crate::components) use row_source::{ComponentRowSource, component_roi_rows};
+pub(in crate::components) use row_source::{
+    ComponentRowSource, component_roi_rows, full_mask_rows,
+};
 
 impl Default for ConnectedComponents {
     fn default() -> Self {

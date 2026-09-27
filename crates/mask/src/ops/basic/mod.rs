@@ -1,5 +1,6 @@
 use super::*;
 use crate::ops::baseline::{copy_mask_rows, fill_mask_rows, sparse_apply_mask_rows};
+use crate::telemetry::{mask_run, pixel_count};
 pub struct InvertMask {
     metrics: eidos_core::CvMetricsState,
 }
@@ -82,42 +83,129 @@ const fn invert_mask_path(format: FourCc) -> CvPathDeclaration {
 
 impl MaskCopy {
     pub fn new() -> Self {
-        Self
+        Self {
+            metrics: eidos_core::CvMetricsState::new(CvOperationId::MaskCopy),
+        }
+    }
+
+    pub fn supported_paths() -> &'static [CvPathDeclaration] {
+        MASK_COPY_PATHS
     }
 
     pub fn apply(&mut self, args: MaskCopyArgs<'_>) -> EidosResult<()> {
-        validate_mask_dst(args.src)?;
-        validate_mask_dst(args.dst)?;
-        validate_same_dimensions(args.src.as_frame(), args.dst.as_frame())?;
-        validate_no_alias_if_required(args.src.as_frame(), args.dst.as_frame())?;
-        validate_writable(args.dst.as_frame_mut())?;
-        copy_mask_rows(args.src, args.dst, args.roi)
+        let descriptor = args.src.as_frame().descriptor();
+        self.metrics.measure(
+            descriptor.fourcc,
+            args.dst.as_frame().descriptor().fourcc,
+            CvDimensions::from(&descriptor),
+            || {
+                validate_mask_dst(args.src)?;
+                validate_mask_dst(args.dst)?;
+                validate_same_dimensions(args.src.as_frame(), args.dst.as_frame())?;
+                validate_no_alias_if_required(args.src.as_frame(), args.dst.as_frame())?;
+                validate_writable(args.dst.as_frame_mut())?;
+                let roi = copy_mask_rows(args.src, args.dst, args.roi)?;
+                // Rows are copied with `copy_from_slice` (the platform memcpy).
+                let pixels = pixel_count(roi.width, roi.height);
+                Ok((
+                    (),
+                    mask_run(CvBackendKind::ScalarSpecialized, pixels, pixels),
+                ))
+            },
+        )
     }
 }
+
+impl Default for MaskCopy {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+eidos_core::impl_cv_instrumented_op!(MaskCopy, CvOperationId::MaskCopy);
+
+const MASK_COPY_PATHS: &[CvPathDeclaration] =
+    &CvPathDeclaration::native_for(CvOperationId::MaskCopy, crate::MASK_FORMATS, 1, 1);
 
 impl MaskFill {
     pub fn new() -> Self {
-        Self
+        Self {
+            metrics: eidos_core::CvMetricsState::new(CvOperationId::MaskFill),
+        }
+    }
+
+    pub fn supported_paths() -> &'static [CvPathDeclaration] {
+        MASK_FILL_PATHS
     }
 
     pub fn apply(&mut self, args: MaskFillArgs<'_>) -> EidosResult<()> {
-        validate_mask_dst(args.mask)?;
-        validate_writable(args.mask.as_frame_mut())?;
-        fill_mask_rows(args.mask, args.value, args.roi)
+        let descriptor = args.mask.as_frame().descriptor();
+        self.metrics.measure(
+            descriptor.fourcc,
+            descriptor.fourcc,
+            CvDimensions::from(&descriptor),
+            || {
+                validate_mask_dst(args.mask)?;
+                validate_writable(args.mask.as_frame_mut())?;
+                let (roi, backend) = fill_mask_rows(args.mask, args.value, args.roi)?;
+                Ok(((), mask_run(backend, 0, pixel_count(roi.width, roi.height))))
+            },
+        )
     }
 }
+
+impl Default for MaskFill {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+eidos_core::impl_cv_instrumented_op!(MaskFill, CvOperationId::MaskFill);
+
+const MASK_FILL_PATHS: &[CvPathDeclaration] =
+    &CvPathDeclaration::native_for(CvOperationId::MaskFill, crate::MASK_FORMATS, 0, 1);
 
 impl MaskSparseApply {
     pub fn new() -> Self {
-        Self
+        Self {
+            metrics: eidos_core::CvMetricsState::new(CvOperationId::MaskSparseApply),
+        }
+    }
+
+    pub fn supported_paths() -> &'static [CvPathDeclaration] {
+        MASK_SPARSE_APPLY_PATHS
     }
 
     pub fn apply(&mut self, args: MaskSparseApplyArgs<'_>) -> EidosResult<u32> {
-        validate_mask_dst(args.src)?;
-        validate_mask_dst(args.dst)?;
-        validate_same_dimensions(args.src.as_frame(), args.dst.as_frame())?;
-        validate_no_alias_if_required(args.src.as_frame(), args.dst.as_frame())?;
-        validate_writable(args.dst.as_frame_mut())?;
-        sparse_apply_mask_rows(args.src, args.dst, args.value)
+        let descriptor = args.src.as_frame().descriptor();
+        self.metrics.measure(
+            descriptor.fourcc,
+            args.dst.as_frame().descriptor().fourcc,
+            CvDimensions::from(&descriptor),
+            || {
+                validate_mask_dst(args.src)?;
+                validate_mask_dst(args.dst)?;
+                validate_same_dimensions(args.src.as_frame(), args.dst.as_frame())?;
+                validate_no_alias_if_required(args.src.as_frame(), args.dst.as_frame())?;
+                validate_writable(args.dst.as_frame_mut())?;
+                let (changed, backend) = sparse_apply_mask_rows(args.src, args.dst, args.value)?;
+                let pixels = pixel_count(descriptor.width, descriptor.height);
+                // Reads the source mask and the destination it blends into.
+                let run = mask_run(backend, pixels, pixels)
+                    .with_io_bytes(pixels.saturating_mul(2), pixels);
+                Ok((changed, run))
+            },
+        )
     }
 }
+
+impl Default for MaskSparseApply {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+eidos_core::impl_cv_instrumented_op!(MaskSparseApply, CvOperationId::MaskSparseApply);
+
+const MASK_SPARSE_APPLY_PATHS: &[CvPathDeclaration] =
+    &CvPathDeclaration::native_for(CvOperationId::MaskSparseApply, crate::MASK_FORMATS, 2, 1);

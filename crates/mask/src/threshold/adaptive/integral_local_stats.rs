@@ -5,7 +5,14 @@ impl SauvolaThreshold {
         Self {
             config,
             scratch: Scratch::new(),
+            metrics: eidos_core::CvMetricsState::new(CvOperationId::MaskSauvolaThreshold),
         }
+    }
+
+    pub fn supported_paths() -> &'static [CvPathDeclaration] {
+        const PATHS: &[CvPathDeclaration] =
+            &luma_to_mask_paths(CvOperationId::MaskSauvolaThreshold);
+        PATHS
     }
 
     pub fn config(&self) -> LocalThresholdConfig {
@@ -17,21 +24,29 @@ impl SauvolaThreshold {
     }
 
     pub fn apply(&mut self, args: ThresholdArgs<'_>) -> EidosResult<()> {
-        local_stats_threshold(
-            args,
-            self.config,
-            LocalThresholdMode::Sauvola,
-            &mut self.scratch,
-        )
+        let (src, dst_format) = (args.src, args.dst.as_frame().descriptor().fourcc);
+        let (config, scratch) = (self.config, &mut self.scratch);
+        measure_luma_threshold(&mut self.metrics, src, dst_format, full_region(src), || {
+            local_stats_threshold(args, config, LocalThresholdMode::Sauvola, scratch)
+        })
     }
 }
+
+eidos_core::impl_cv_instrumented_op!(SauvolaThreshold, CvOperationId::MaskSauvolaThreshold);
 
 impl NiblackThreshold {
     pub fn new(config: LocalThresholdConfig) -> Self {
         Self {
             config,
             scratch: Scratch::new(),
+            metrics: eidos_core::CvMetricsState::new(CvOperationId::MaskNiblackThreshold),
         }
+    }
+
+    pub fn supported_paths() -> &'static [CvPathDeclaration] {
+        const PATHS: &[CvPathDeclaration] =
+            &luma_to_mask_paths(CvOperationId::MaskNiblackThreshold);
+        PATHS
     }
 
     pub fn config(&self) -> LocalThresholdConfig {
@@ -43,14 +58,15 @@ impl NiblackThreshold {
     }
 
     pub fn apply(&mut self, args: ThresholdArgs<'_>) -> EidosResult<()> {
-        local_stats_threshold(
-            args,
-            self.config,
-            LocalThresholdMode::Niblack,
-            &mut self.scratch,
-        )
+        let (src, dst_format) = (args.src, args.dst.as_frame().descriptor().fourcc);
+        let (config, scratch) = (self.config, &mut self.scratch);
+        measure_luma_threshold(&mut self.metrics, src, dst_format, full_region(src), || {
+            local_stats_threshold(args, config, LocalThresholdMode::Niblack, scratch)
+        })
     }
 }
+
+eidos_core::impl_cv_instrumented_op!(NiblackThreshold, CvOperationId::MaskNiblackThreshold);
 
 impl IntegralSauvolaThreshold {
     pub fn new(config: LocalThresholdConfig) -> Self {
@@ -58,7 +74,14 @@ impl IntegralSauvolaThreshold {
             config,
             integral: Vec::new(),
             squared_integral: Vec::new(),
+            metrics: eidos_core::CvMetricsState::new(CvOperationId::MaskIntegralSauvolaThreshold),
         }
+    }
+
+    pub fn supported_paths() -> &'static [CvPathDeclaration] {
+        const PATHS: &[CvPathDeclaration] =
+            &luma_to_mask_paths(CvOperationId::MaskIntegralSauvolaThreshold);
+        PATHS
     }
 
     pub fn config(&self) -> LocalThresholdConfig {
@@ -70,13 +93,22 @@ impl IntegralSauvolaThreshold {
     }
 
     pub fn apply(&mut self, args: ThresholdArgs<'_>) -> EidosResult<()> {
-        integral_local_stats_threshold(
-            args,
-            self.config,
-            LocalThresholdMode::Sauvola,
-            &mut self.integral,
-            &mut self.squared_integral,
-        )
+        let (src, dst_format) = (args.src, args.dst.as_frame().descriptor().fourcc);
+        let Self {
+            config,
+            integral,
+            squared_integral,
+            metrics,
+        } = self;
+        measure_luma_threshold(metrics, src, dst_format, full_region(src), || {
+            integral_local_stats_threshold(
+                args,
+                *config,
+                LocalThresholdMode::Sauvola,
+                integral,
+                squared_integral,
+            )
+        })
     }
 
     pub fn apply_with_output<'a>(
@@ -86,6 +118,11 @@ impl IntegralSauvolaThreshold {
         apply_threshold_output(args, |src, dst| self.apply(ThresholdArgs { src, dst }))
     }
 }
+
+eidos_core::impl_cv_instrumented_op!(
+    IntegralSauvolaThreshold,
+    CvOperationId::MaskIntegralSauvolaThreshold
+);
 
 impl IntegralNiblackThreshold {
     pub fn new(config: LocalThresholdConfig) -> Self {
@@ -93,7 +130,14 @@ impl IntegralNiblackThreshold {
             config,
             integral: Vec::new(),
             squared_integral: Vec::new(),
+            metrics: eidos_core::CvMetricsState::new(CvOperationId::MaskIntegralNiblackThreshold),
         }
+    }
+
+    pub fn supported_paths() -> &'static [CvPathDeclaration] {
+        const PATHS: &[CvPathDeclaration] =
+            &luma_to_mask_paths(CvOperationId::MaskIntegralNiblackThreshold);
+        PATHS
     }
 
     pub fn config(&self) -> LocalThresholdConfig {
@@ -105,13 +149,22 @@ impl IntegralNiblackThreshold {
     }
 
     pub fn apply(&mut self, args: ThresholdArgs<'_>) -> EidosResult<()> {
-        integral_local_stats_threshold(
-            args,
-            self.config,
-            LocalThresholdMode::Niblack,
-            &mut self.integral,
-            &mut self.squared_integral,
-        )
+        let (src, dst_format) = (args.src, args.dst.as_frame().descriptor().fourcc);
+        let Self {
+            config,
+            integral,
+            squared_integral,
+            metrics,
+        } = self;
+        measure_luma_threshold(metrics, src, dst_format, full_region(src), || {
+            integral_local_stats_threshold(
+                args,
+                *config,
+                LocalThresholdMode::Niblack,
+                integral,
+                squared_integral,
+            )
+        })
     }
 
     pub fn apply_with_output<'a>(
@@ -121,6 +174,11 @@ impl IntegralNiblackThreshold {
         apply_threshold_output(args, |src, dst| self.apply(ThresholdArgs { src, dst }))
     }
 }
+
+eidos_core::impl_cv_instrumented_op!(
+    IntegralNiblackThreshold,
+    CvOperationId::MaskIntegralNiblackThreshold
+);
 
 fn integral_local_stats_diagnostics(
     integral: &Vec<u32>,

@@ -1,4 +1,7 @@
 use super::*;
+use crate::telemetry::{
+    LumaInput, find_luma_input, luma_input_bytes, luma_to_mask_paths, mask_bytes,
+};
 use crate::threshold::baseline::{threshold_luma_frame, threshold_luma_roi_rows};
 use crate::threshold::output::{allocate_mask_from_spec, mask_storage_bytes};
 impl ThresholdLuma {
@@ -51,7 +54,7 @@ impl ThresholdLuma {
         self.metrics.select_path(path);
         self.metrics
             .select_backend(threshold_luma_execution_backend(
-                kernel.input_format,
+                kernel.format,
                 self.config.level,
             ));
         let result = threshold_luma_frame(self.config.level, source_rows, args.dst.as_frame_mut());
@@ -62,8 +65,8 @@ impl ThresholdLuma {
             let pixels = u64::from(descriptor.width) * u64::from(descriptor.height);
             self.metrics.record_pixels(pixels, pixels);
             self.metrics.record_io_bytes(
-                threshold_luma_input_bytes(kernel, descriptor.width, descriptor.height),
-                threshold_luma_output_bytes(descriptor.width, descriptor.height),
+                luma_input_bytes(kernel.format, descriptor.width, descriptor.height),
+                mask_bytes(descriptor.width, descriptor.height),
             );
         }
         self.metrics.finish(timer);
@@ -103,7 +106,7 @@ impl ThresholdLuma {
         self.metrics.select_path(path);
         self.metrics
             .select_backend(threshold_luma_execution_backend(
-                kernel.input_format,
+                kernel.format,
                 self.config.level,
             ));
         let result =
@@ -114,8 +117,8 @@ impl ThresholdLuma {
             let pixels = u64::from(args.roi.width) * u64::from(args.roi.height);
             self.metrics.record_pixels(pixels, pixels);
             self.metrics.record_io_bytes(
-                threshold_luma_input_bytes(kernel, args.roi.width, args.roi.height),
-                threshold_luma_output_bytes(args.roi.width, args.roi.height),
+                luma_input_bytes(kernel.format, args.roi.width, args.roi.height),
+                mask_bytes(args.roi.width, args.roi.height),
             );
         }
         self.metrics.finish(timer);
@@ -171,62 +174,21 @@ impl ThresholdLuma {
 
 eidos_core::impl_cv_instrumented_op!(ThresholdLuma, CvOperationId::MaskThresholdLuma);
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct ThresholdLumaKernel {
-    input_format: FourCc,
-    path_kind: CvPathKind,
-    input_reads_per_pixel: u8,
-}
-
-macro_rules! threshold_luma_kernels {
-    ($(($input:expr, $path:expr, $reads:expr)),+ $(,)?) => {
-        const THRESHOLD_LUMA_KERNELS: &[ThresholdLumaKernel] = &[
-            $(
-                ThresholdLumaKernel {
-                    input_format: $input,
-                    path_kind: $path,
-                    input_reads_per_pixel: $reads,
-                },
-            )+
-        ];
-
-        const THRESHOLD_LUMA_PATHS: &[CvPathDeclaration] = &[
-            $(
-                threshold_path($input, FourCc::R8, $path, $reads),
-                threshold_path($input, FourCc::GREY, $path, $reads),
-            )+
-        ];
-    };
-}
-
-threshold_luma_kernels! {
-    (FourCc::R8, CvPathKind::Native, 1),
-    (FourCc::GREY, CvPathKind::Native, 1),
-    (FourCc::NV12, CvPathKind::Native, 1),
-    (FourCc::YUYV, CvPathKind::DerivedLuma, 2),
-    (FourCc::RG24, CvPathKind::DerivedLuma, 3),
-    (FourCc::RGB3, CvPathKind::DerivedLuma, 3),
-    (FourCc::BGR3, CvPathKind::DerivedLuma, 3),
-    (FourCc::BG24, CvPathKind::DerivedLuma, 3),
-    (FourCc::RGBA, CvPathKind::DerivedLuma, 4),
-    (FourCc::BGRA, CvPathKind::DerivedLuma, 4),
-}
+const THRESHOLD_LUMA_PATHS: &[CvPathDeclaration] =
+    &luma_to_mask_paths(CvOperationId::MaskThresholdLuma);
 
 fn threshold_luma_kernel(
     input_format: FourCc,
     output_format: FourCc,
-) -> EidosResult<&'static ThresholdLumaKernel> {
+) -> EidosResult<&'static LumaInput> {
     if !matches!(output_format, FourCc::R8 | FourCc::GREY) {
         return Err(EidosError::UnsupportedFormat {
             fourcc: output_format,
         });
     }
-    THRESHOLD_LUMA_KERNELS
-        .iter()
-        .find(|kernel| kernel.input_format == input_format)
-        .ok_or(EidosError::UnsupportedFormat {
-            fourcc: input_format,
-        })
+    find_luma_input(input_format).ok_or(EidosError::UnsupportedFormat {
+        fourcc: input_format,
+    })
 }
 
 fn threshold_luma_execution_backend(input_format: FourCc, level: u8) -> CvBackendKind {
@@ -358,37 +320,4 @@ fn threshold_luma_scalar_backend(input_format: FourCc) -> CvBackendKind {
         | FourCc::BGRA => CvBackendKind::ScalarSpecialized,
         _ => CvBackendKind::Scalar,
     }
-}
-
-fn threshold_luma_input_bytes(kernel: &ThresholdLumaKernel, width: u32, height: u32) -> u64 {
-    let format = match kernel.input_format {
-        FourCc::R8 | FourCc::GREY | FourCc::NV12 => FrameFormatClass::Luma8,
-        FourCc::YUYV => FrameFormatClass::Yuyv,
-        FourCc::RG24 | FourCc::RGB3 | FourCc::BG24 | FourCc::BGR3 => {
-            FrameFormatClass::PackedColor(PackedChannels::Rgb)
-        }
-        FourCc::RGBA | FourCc::BGRA => FrameFormatClass::PackedColor(PackedChannels::Rgba),
-        _ => return 0,
-    };
-    visible_frame_bytes(width, height, format).unwrap_or(0) as u64
-}
-
-fn threshold_luma_output_bytes(width: u32, height: u32) -> u64 {
-    visible_frame_bytes(width, height, FrameFormatClass::Luma8).unwrap_or(0) as u64
-}
-
-const fn threshold_path(
-    input_format: FourCc,
-    output_format: FourCc,
-    path_kind: CvPathKind,
-    input_reads_per_pixel: u8,
-) -> CvPathDeclaration {
-    CvPathDeclaration::new(
-        CvOperationId::MaskThresholdLuma,
-        path_kind,
-        input_format,
-        output_format,
-        input_reads_per_pixel,
-        1,
-    )
 }

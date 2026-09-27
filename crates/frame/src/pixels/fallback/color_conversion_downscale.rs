@@ -174,20 +174,30 @@ pub fn try_ycbcr_to_rgb_packed_row_accelerated(
 }
 
 pub fn downscale_2x2_u8_row(row0: &[u8], row1: &[u8], dst: &mut [u8]) {
+    downscale_2x2_u8_row_with_backend(row0, row1, dst);
+}
+
+/// [`downscale_2x2_u8_row`] that also returns the backend that ran.
+pub fn downscale_2x2_u8_row_with_backend(
+    row0: &[u8],
+    row1: &[u8],
+    dst: &mut [u8],
+) -> eidos_core::CvBackendKind {
     let len = dst.len().min(row0.len() / 2).min(row1.len() / 2);
     #[cfg(all(feature = "neon", target_arch = "aarch64"))]
     {
         if neon::downscale_2x2_u8_row(row0, row1, &mut dst[..len]) {
-            return;
+            return eidos_core::CvBackendKind::Neon;
         }
     }
     #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
     {
         if x86::downscale_2x2_u8_row(row0, row1, &mut dst[..len]) {
-            return;
+            return eidos_core::CvBackendKind::X86Ssse3;
         }
     }
     downscale_2x2_u8_row_scalar(row0, row1, &mut dst[..len]);
+    eidos_core::CvBackendKind::Scalar
 }
 
 pub fn mask_highlight_replace_packed_row(

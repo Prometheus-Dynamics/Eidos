@@ -83,23 +83,34 @@ pub fn threshold_packed_luma_row(
     src: &[u8],
     dst: &mut [u8],
 ) {
+    threshold_packed_luma_row_with_backend(channels, level, width, src, dst);
+}
+
+/// [`threshold_packed_luma_row`] that also returns the backend that ran.
+pub fn threshold_packed_luma_row_with_backend(
+    channels: PackedChannels,
+    level: u8,
+    width: usize,
+    src: &[u8],
+    dst: &mut [u8],
+) -> eidos_core::CvBackendKind {
     let len = width
         .min(dst.len())
         .min(src.len() / channels.bytes_per_pixel());
     if level == 0 {
         dst[..len].fill(255);
-        return;
+        return eidos_core::CvBackendKind::Scalar;
     }
     #[cfg(all(feature = "neon", target_arch = "aarch64"))]
     {
         if neon::threshold_packed_luma_row(channels, level, len, src, dst) {
-            return;
+            return eidos_core::CvBackendKind::Neon;
         }
     }
     #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
     {
-        if x86::threshold_packed_luma_row(channels, level, len, src, dst) {
-            return;
+        if let Some(backend) = x86::threshold_packed_luma_row(channels, level, len, src, dst) {
+            return backend;
         }
     }
     match channels {
@@ -112,24 +123,35 @@ pub fn threshold_packed_luma_row(
             threshold_packed_luma_row_layout::<4, 2, 1, 0>(level, len, src, dst)
         }
     }
+    eidos_core::CvBackendKind::ScalarSpecialized
 }
 
 pub fn threshold_luma_native_row(level: u8, src: &[u8], dst: &mut [u8]) {
+    threshold_luma_native_row_with_backend(level, src, dst);
+}
+
+/// [`threshold_luma_native_row`] that also returns the backend that ran.
+pub fn threshold_luma_native_row_with_backend(
+    level: u8,
+    src: &[u8],
+    dst: &mut [u8],
+) -> eidos_core::CvBackendKind {
     let len = src.len().min(dst.len());
     if level == 0 {
         dst[..len].fill(255);
-        return;
+        return eidos_core::CvBackendKind::Scalar;
     }
     #[cfg(all(feature = "neon", target_arch = "aarch64"))]
     {
         if neon::threshold_luma_native_row(level, &src[..len], &mut dst[..len]) {
-            return;
+            return eidos_core::CvBackendKind::Neon;
         }
     }
     #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
     {
-        if x86::threshold_luma_native_row(level, &src[..len], &mut dst[..len]) {
-            return;
+        if let Some(backend) = x86::threshold_luma_native_row(level, &src[..len], &mut dst[..len])
+        {
+            return backend;
         }
     }
     #[cfg(feature = "simd")]
@@ -137,6 +159,19 @@ pub fn threshold_luma_native_row(level: u8, src: &[u8], dst: &mut [u8]) {
     #[cfg(not(feature = "simd"))]
     let start = 0usize;
     threshold_luma_native_row_scalar(level, &src[start..len], &mut dst[start..len]);
+    portable_u8_backend(start)
+}
+
+/// The backend label for a row whose first `simd_prefix` bytes ran through
+/// the portable SIMD kernels: portable SIMD only where it is hardware
+/// accelerated and preferred on this target, otherwise scalar.
+fn portable_u8_backend(simd_prefix: usize) -> eidos_core::CvBackendKind {
+    #[cfg(feature = "simd")]
+    if simd_prefix != 0 && crate::row_kernels::simd::is_preferred_u8_backend() {
+        return eidos_core::CvBackendKind::PortableSimd;
+    }
+    let _ = simd_prefix;
+    eidos_core::CvBackendKind::Scalar
 }
 
 pub fn threshold_luma_strided_row(
@@ -146,27 +181,41 @@ pub fn threshold_luma_strided_row(
     src: &[u8],
     dst: &mut [u8],
 ) {
+    threshold_luma_strided_row_with_backend(level, stride, width, src, dst);
+}
+
+/// [`threshold_luma_strided_row`] that also returns the backend that ran.
+pub fn threshold_luma_strided_row_with_backend(
+    level: u8,
+    stride: usize,
+    width: usize,
+    src: &[u8],
+    dst: &mut [u8],
+) -> eidos_core::CvBackendKind {
     if stride == 0 {
-        return;
+        return eidos_core::CvBackendKind::Scalar;
     }
     let len = width.min(dst.len()).min(src.len() / stride);
     if level == 0 {
         dst[..len].fill(255);
-        return;
+        return eidos_core::CvBackendKind::Scalar;
     }
     #[cfg(all(feature = "neon", target_arch = "aarch64"))]
     {
         if neon::threshold_luma_strided_row(level, stride, len, src, &mut dst[..len]) {
-            return;
+            return eidos_core::CvBackendKind::Neon;
         }
     }
     #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
     {
-        if x86::threshold_luma_strided_row(level, stride, len, src, &mut dst[..len]) {
-            return;
+        if let Some(backend) =
+            x86::threshold_luma_strided_row(level, stride, len, src, &mut dst[..len])
+        {
+            return backend;
         }
     }
     threshold_luma_strided_row_scalar(level, stride, len, src, &mut dst[..len]);
+    eidos_core::CvBackendKind::ScalarSpecialized
 }
 
 pub fn range_mask_u8_row(

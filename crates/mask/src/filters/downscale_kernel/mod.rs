@@ -1,10 +1,11 @@
 use super::*;
 
+/// Downscales `src` into `dst` and returns the backend of the row kernel.
 pub(super) fn downscale_mask_rows(
     src: eidos_core::VisibleRows<'_>,
     dst: &mut eidos_core::VisibleRowsMut<'_>,
     factor: usize,
-) -> EidosResult<()> {
+) -> EidosResult<CvBackendKind> {
     if factor == 2 {
         return downscale_mask_rows_2x2(src, dst);
     }
@@ -34,14 +35,15 @@ pub(super) fn downscale_mask_rows(
             *dst_pixel = sum.checked_div(count).unwrap_or(0) as u8;
         }
     });
-    result
+    result.map(|()| CvBackendKind::Scalar)
 }
 
 fn downscale_mask_rows_2x2(
     src: eidos_core::VisibleRows<'_>,
     dst: &mut eidos_core::VisibleRowsMut<'_>,
-) -> EidosResult<()> {
+) -> EidosResult<CvBackendKind> {
     let mut result = Ok(());
+    let mut backend = CvBackendKind::Scalar;
     let src_width = src.row_bytes();
     let src_height = src.len();
     let dst_width = dst.row_bytes();
@@ -83,7 +85,7 @@ fn downscale_mask_rows_2x2(
         let row1 = row1.data();
         let dst = dst_row.data();
         if full_blocks {
-            eidos_frame::downscale_2x2_u8_row(row0, row1, dst);
+            backend = eidos_frame::downscale_2x2_u8_row_with_backend(row0, row1, dst);
             return;
         }
         for (dx, dst_pixel) in dst.iter_mut().enumerate().take(dst_width) {
@@ -103,5 +105,5 @@ fn downscale_mask_rows_2x2(
             *dst_pixel = (sum / count) as u8;
         }
     });
-    result
+    result.map(|()| backend)
 }

@@ -13,7 +13,7 @@ use crate::{
 };
 use eidos_core::{
     CvBackendKind, CvDimensions, CvInstrumentedOp, CvMetricsLevel, CvOperationId,
-    CvOperationMetrics, CvPathKind, CvPathPolicy,
+    CvOperationMetrics, CvPathDeclaration, CvPathKind, CvPathPolicy, CvRun,
 };
 use eidos_core::{EidosError, MaskFrame};
 use eidos_frame::{
@@ -35,3 +35,28 @@ mod hole_fill;
 mod majority;
 mod skeletonize;
 mod watershed;
+
+/// Times one in-place mask filter call whose kernel returns the backend it
+/// ran, recording a native full-frame read and write of the mask.
+fn measure_in_place_mask(
+    metrics: &mut eidos_core::CvMetricsState,
+    mask: &mut MaskFrame,
+    filter: impl FnOnce(&mut MaskFrame) -> EidosResult<CvBackendKind>,
+) -> EidosResult<()> {
+    let descriptor = mask.as_frame().descriptor();
+    metrics.measure(
+        descriptor.fourcc,
+        descriptor.fourcc,
+        CvDimensions::from(&descriptor),
+        || {
+            let backend = filter(mask)?;
+            let pixels = crate::telemetry::pixel_count(descriptor.width, descriptor.height);
+            Ok(((), crate::telemetry::mask_run(backend, pixels, pixels)))
+        },
+    )
+}
+
+/// Native paths of an in-place mask filter: each mask format in, same out.
+const fn in_place_mask_paths(operation_id: CvOperationId) -> [CvPathDeclaration; 2] {
+    CvPathDeclaration::native_for(operation_id, crate::MASK_FORMATS, 1, 1)
+}

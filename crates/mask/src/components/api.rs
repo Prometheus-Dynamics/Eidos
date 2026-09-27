@@ -25,7 +25,91 @@ impl ConnectedComponents {
             connectivity: Connectivity::Four,
             algorithm: ConnectedComponentsAlgorithm::RunLength,
             diagnostics: ConnectedComponentsDiagnostics::default(),
+            scan_backend: eidos_core::CvBackendKind::ScalarSpecialized,
+            metrics: eidos_core::CvMetricsState::new(
+                eidos_core::CvOperationId::MaskConnectedComponents,
+            ),
         }
+    }
+
+    pub fn supported_paths() -> &'static [eidos_core::CvPathDeclaration] {
+        CONNECTED_COMPONENTS_PATHS
+    }
+
+    /// Times one labeling call over a `region` of `mask` and records its
+    /// backend: the row run-scan's when a RunLength scan ran, otherwise the
+    /// scalar Block2x2, decision-tree or flood-fill kernel.
+    pub(in crate::components) fn measure_labeling(
+        &mut self,
+        mask: &eidos_core::MaskFrame,
+        region: Option<eidos_frame::FrameRoi>,
+        label: impl FnOnce(&mut Self) -> EidosResult<()>,
+    ) -> EidosResult<&Components> {
+        let descriptor = mask.as_frame().descriptor();
+        let roi_dimensions = region.map(|roi| eidos_core::CvDimensions {
+            width: roi.width,
+            height: roi.height,
+        });
+        let timer = self.metrics.begin(
+            descriptor.fourcc,
+            descriptor.fourcc,
+            eidos_core::CvDimensions::from(&descriptor),
+            roi_dimensions,
+        );
+        self.scan_backend = eidos_core::CvBackendKind::ScalarSpecialized;
+        let result = label(self);
+        if result.is_ok() {
+            let (width, height) = region.map_or((descriptor.width, descriptor.height), |roi| {
+                (roi.width, roi.height)
+            });
+            let pixels = crate::telemetry::pixel_count(width, height);
+            self.metrics
+                .record_run(crate::telemetry::mask_run(self.scan_backend, pixels, 0));
+        }
+        self.metrics.finish(timer);
+        result.map(|()| &self.components)
+    }
+
+    /// Labels a full mask with the configured algorithm, writing the label
+    /// image where the algorithm produces one.
+    fn label_mask(&mut self, mask: &eidos_core::MaskFrame) -> EidosResult<()> {
+        let (rows, width, height) = full_mask_rows(mask)?;
+        match self.algorithm {
+            ConnectedComponentsAlgorithm::RunLength => {
+                self.apply_run_length_rows(&rows, width, height, 0, 0)?
+            }
+            ConnectedComponentsAlgorithm::Block2x2RunLength => {
+                self.apply_block2x2_run_length_rows(&rows, width, height, 0, 0)?
+            }
+            ConnectedComponentsAlgorithm::BlockDecisionTree => {
+                self.apply_block_decision_tree_rows(&rows, width, height, 0, 0)?
+            }
+            ConnectedComponentsAlgorithm::FloodFill => {
+                self.apply_flood_fill_rows(&rows, width, height, 0, 0)?
+            }
+        };
+        Ok(())
+    }
+
+    /// Labels a full mask with the configured algorithm without a label image.
+    fn label_mask_without_label_image(&mut self, mask: &eidos_core::MaskFrame) -> EidosResult<()> {
+        let (rows, width, height) = full_mask_rows(mask)?;
+        match self.algorithm {
+            ConnectedComponentsAlgorithm::RunLength => {
+                self.apply_run_length_rows_without_label_image_online(&rows, width, height, 0, 0)?
+            }
+            ConnectedComponentsAlgorithm::Block2x2RunLength => self
+                .apply_block2x2_run_length_rows_with_label_policy(
+                    &rows, width, height, 0, 0, false,
+                )?,
+            ConnectedComponentsAlgorithm::BlockDecisionTree => {
+                self.apply_block_decision_tree_rows(&rows, width, height, 0, 0)?
+            }
+            ConnectedComponentsAlgorithm::FloodFill => {
+                self.apply_flood_fill_rows(&rows, width, height, 0, 0)?
+            }
+        };
+        Ok(())
     }
 
     pub fn with_connectivity(connectivity: Connectivity) -> Self {
@@ -225,42 +309,42 @@ impl ConnectedComponents {
     }
 
     pub fn apply(&mut self, args: ConnectedComponentsArgs<'_>) -> EidosResult<&Components> {
-        match self.algorithm {
-            ConnectedComponentsAlgorithm::RunLength => self.apply_run_length(args),
-            ConnectedComponentsAlgorithm::Block2x2RunLength => self.apply_block2x2_run_length(args),
-            ConnectedComponentsAlgorithm::BlockDecisionTree => self.apply_block_decision_tree(args),
-            ConnectedComponentsAlgorithm::FloodFill => self.apply_flood_fill(args),
-        }
+        self.measure_labeling(args.mask, None, |this| this.label_mask(args.mask))
     }
 
     pub fn apply_roi(&mut self, args: ConnectedComponentsRoiArgs<'_>) -> EidosResult<&Components> {
-        let (mask_rows, width, height, x_offset, y_offset) =
-            component_roi_rows(args.mask, args.roi)?;
-        match self.algorithm {
-            ConnectedComponentsAlgorithm::RunLength => {
-                self.apply_run_length_rows(&mask_rows, width, height, x_offset, y_offset)
-            }
-            ConnectedComponentsAlgorithm::Block2x2RunLength => {
-                self.apply_block2x2_run_length_rows(&mask_rows, width, height, x_offset, y_offset)
-            }
-            ConnectedComponentsAlgorithm::BlockDecisionTree => {
-                self.apply_block_decision_tree_rows(&mask_rows, width, height, x_offset, y_offset)
-            }
-            ConnectedComponentsAlgorithm::FloodFill => {
-                self.apply_flood_fill_rows(&mask_rows, width, height, x_offset, y_offset)
-            }
-        }
+        self.measure_labeling(args.mask, Some(args.roi), |this| {
+            let (mask_rows, width, height, x_offset, y_offset) =
+                component_roi_rows(args.mask, args.roi)?;
+            match this.algorithm {
+                ConnectedComponentsAlgorithm::RunLength => {
+                    this.apply_run_length_rows(&mask_rows, width, height, x_offset, y_offset)?
+                }
+                ConnectedComponentsAlgorithm::Block2x2RunLength => this
+                    .apply_block2x2_run_length_rows(
+                        &mask_rows, width, height, x_offset, y_offset,
+                    )?,
+                ConnectedComponentsAlgorithm::BlockDecisionTree => this
+                    .apply_block_decision_tree_rows(
+                        &mask_rows, width, height, x_offset, y_offset,
+                    )?,
+                ConnectedComponentsAlgorithm::FloodFill => {
+                    this.apply_flood_fill_rows(&mask_rows, width, height, x_offset, y_offset)?
+                }
+            };
+            Ok(())
+        })
     }
 
     pub fn apply_run_length(
         &mut self,
         args: ConnectedComponentsArgs<'_>,
     ) -> EidosResult<&Components> {
-        validate_mask_dst(args.mask)?;
-        let rows = args.mask.as_frame().visible_rows(0)?;
-        let width = rows.row_bytes();
-        let height = rows.len();
-        self.apply_run_length_rows(&rows, width, height, 0, 0)
+        self.measure_labeling(args.mask, None, |this| {
+            let (rows, width, height) = full_mask_rows(args.mask)?;
+            this.apply_run_length_rows(&rows, width, height, 0, 0)?;
+            Ok(())
+        })
     }
 
     pub fn apply_run_image(&mut self, runs: &RunImage) -> EidosResult<&Components> {
@@ -640,58 +724,44 @@ impl ConnectedComponents {
         &mut self,
         args: ConnectedComponentsArgs<'_>,
     ) -> EidosResult<&Components> {
-        validate_mask_dst(args.mask)?;
-        let rows = args.mask.as_frame().visible_rows(0)?;
-        let width = rows.row_bytes();
-        let height = rows.len();
-        self.apply_block2x2_run_length_rows(&rows, width, height, 0, 0)
+        self.measure_labeling(args.mask, None, |this| {
+            let (rows, width, height) = full_mask_rows(args.mask)?;
+            this.apply_block2x2_run_length_rows(&rows, width, height, 0, 0)?;
+            Ok(())
+        })
     }
 
     pub fn apply_block2x2_run_length_without_label_image(
         &mut self,
         args: ConnectedComponentsArgs<'_>,
     ) -> EidosResult<&Components> {
-        validate_mask_dst(args.mask)?;
-        let rows = args.mask.as_frame().visible_rows(0)?;
-        let width = rows.row_bytes();
-        let height = rows.len();
-        self.apply_block2x2_run_length_rows_with_label_policy(&rows, width, height, 0, 0, false)
+        self.measure_labeling(args.mask, None, |this| {
+            let (rows, width, height) = full_mask_rows(args.mask)?;
+            this.apply_block2x2_run_length_rows_with_label_policy(
+                &rows, width, height, 0, 0, false,
+            )?;
+            Ok(())
+        })
     }
 
     pub fn apply_block_decision_tree(
         &mut self,
         args: ConnectedComponentsArgs<'_>,
     ) -> EidosResult<&Components> {
-        validate_mask_dst(args.mask)?;
-        let rows = args.mask.as_frame().visible_rows(0)?;
-        let width = rows.row_bytes();
-        let height = rows.len();
-        self.apply_block_decision_tree_rows(&rows, width, height, 0, 0)
+        self.measure_labeling(args.mask, None, |this| {
+            let (rows, width, height) = full_mask_rows(args.mask)?;
+            this.apply_block_decision_tree_rows(&rows, width, height, 0, 0)?;
+            Ok(())
+        })
     }
 
     pub fn apply_without_label_image(
         &mut self,
         args: ConnectedComponentsArgs<'_>,
     ) -> EidosResult<&Components> {
-        validate_mask_dst(args.mask)?;
-        let rows = args.mask.as_frame().visible_rows(0)?;
-        let width = rows.row_bytes();
-        let height = rows.len();
-        match self.algorithm {
-            ConnectedComponentsAlgorithm::RunLength => {
-                self.apply_run_length_rows_without_label_image_online(&rows, width, height, 0, 0)
-            }
-            ConnectedComponentsAlgorithm::Block2x2RunLength => self
-                .apply_block2x2_run_length_rows_with_label_policy(
-                    &rows, width, height, 0, 0, false,
-                ),
-            ConnectedComponentsAlgorithm::BlockDecisionTree => {
-                self.apply_block_decision_tree_rows(&rows, width, height, 0, 0)
-            }
-            ConnectedComponentsAlgorithm::FloodFill => {
-                self.apply_flood_fill_rows(&rows, width, height, 0, 0)
-            }
-        }
+        self.measure_labeling(args.mask, None, |this| {
+            this.label_mask_without_label_image(args.mask)
+        })
     }
 
     pub fn apply_without_label_image_with_component_filter(
@@ -699,30 +769,25 @@ impl ConnectedComponents {
         args: ConnectedComponentsArgs<'_>,
         filter: ComponentFilterConfig,
     ) -> EidosResult<&Components> {
-        validate_mask_dst(args.mask)?;
-        let rows = args.mask.as_frame().visible_rows(0)?;
-        let width = rows.row_bytes();
-        let height = rows.len();
-        match self.algorithm {
-            ConnectedComponentsAlgorithm::RunLength => self
-                .apply_run_length_rows_without_label_image_online_with_filter(
+        self.measure_labeling(args.mask, None, |this| {
+            if this.algorithm == ConnectedComponentsAlgorithm::RunLength {
+                let (rows, width, height) = full_mask_rows(args.mask)?;
+                this.apply_run_length_rows_without_label_image_online_with_filter(
                     &rows,
                     width,
                     height,
                     0,
                     0,
                     Some(filter),
-                ),
-            ConnectedComponentsAlgorithm::Block2x2RunLength
-            | ConnectedComponentsAlgorithm::BlockDecisionTree
-            | ConnectedComponentsAlgorithm::FloodFill => {
-                self.apply_without_label_image(args)?;
-                self.components
-                    .items
-                    .retain(|component| component_matches_filter(*component, filter));
-                Ok(&self.components)
+                )?;
+                return Ok(());
             }
-        }
+            this.label_mask_without_label_image(args.mask)?;
+            this.components
+                .items
+                .retain(|component| component_matches_filter(*component, filter));
+            Ok(())
+        })
     }
 
     pub fn apply_run_length_banded_without_label_image(
@@ -979,3 +1044,16 @@ impl ConnectedComponents {
         }
     }
 }
+
+eidos_core::impl_cv_instrumented_op!(
+    ConnectedComponents,
+    eidos_core::CvOperationId::MaskConnectedComponents
+);
+
+const CONNECTED_COMPONENTS_PATHS: &[eidos_core::CvPathDeclaration] =
+    &eidos_core::CvPathDeclaration::native_for(
+        eidos_core::CvOperationId::MaskConnectedComponents,
+        crate::MASK_FORMATS,
+        1,
+        0,
+    );

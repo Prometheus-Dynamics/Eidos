@@ -9,7 +9,12 @@ impl AdaptiveMeanThreshold {
             luma_row_ring: Vec::new(),
             luma_row_tags: Vec::new(),
             diagnostics: AdaptiveMeanThresholdDiagnostics::default(),
+            metrics: eidos_core::CvMetricsState::new(CvOperationId::MaskAdaptiveMeanThreshold),
         }
+    }
+
+    pub fn supported_paths() -> &'static [CvPathDeclaration] {
+        ADAPTIVE_MEAN_THRESHOLD_PATHS
     }
 
     pub fn config(&self) -> AdaptiveThresholdConfig {
@@ -42,30 +47,7 @@ impl AdaptiveMeanThreshold {
     }
 
     pub fn apply(&mut self, args: ThresholdArgs<'_>) -> EidosResult<()> {
-        self.diagnostics = AdaptiveMeanThresholdDiagnostics::default();
-        let source = luma_source(args.src, LumaPolicy::PreferNative)?;
-        validate_same_dimensions(args.src, args.dst.as_frame())?;
-        validate_mask_dst(args.dst)?;
-        validate_no_alias_if_required(args.src, args.dst.as_frame())?;
-        validate_writable(args.dst.as_frame_mut())?;
-
-        let source_rows = source.rows()?;
-        let mut dst_rows = args.dst.as_frame_mut().visible_rows_mut(0)?;
-        if source_rows.len() != dst_rows.len() || source_rows.width() != dst_rows.row_bytes() {
-            return Err(EidosError::IncompatibleFrames {
-                reason: "adaptive threshold source luma shape and destination mask shape differ",
-            });
-        }
-        adaptive_mean_threshold_rows(
-            self.config,
-            ThresholdPolarity::Binary,
-            source_rows,
-            &mut dst_rows,
-            &mut self.scratch,
-            &mut self.luma_row_ring,
-            &mut self.luma_row_tags,
-            &mut self.diagnostics,
-        )
+        self.apply_with_polarity(args, ThresholdPolarity::Binary)
     }
 
     pub fn apply_roi(&mut self, args: RoiThresholdArgs<'_>) -> EidosResult<()> {
@@ -77,30 +59,42 @@ impl AdaptiveMeanThreshold {
         args: ThresholdArgs<'_>,
         polarity: ThresholdPolarity,
     ) -> EidosResult<()> {
-        self.diagnostics = AdaptiveMeanThresholdDiagnostics::default();
-        let source = luma_source(args.src, LumaPolicy::PreferNative)?;
-        validate_same_dimensions(args.src, args.dst.as_frame())?;
-        validate_mask_dst(args.dst)?;
-        validate_no_alias_if_required(args.src, args.dst.as_frame())?;
-        validate_writable(args.dst.as_frame_mut())?;
+        let dst_format = args.dst.as_frame().descriptor().fourcc;
+        let Self {
+            config,
+            scratch,
+            luma_row_ring,
+            luma_row_tags,
+            diagnostics,
+            metrics,
+            ..
+        } = self;
+        measure_luma_threshold(metrics, args.src, dst_format, full_region(args.src), || {
+            *diagnostics = AdaptiveMeanThresholdDiagnostics::default();
+            let source = luma_source(args.src, LumaPolicy::PreferNative)?;
+            validate_same_dimensions(args.src, args.dst.as_frame())?;
+            validate_mask_dst(args.dst)?;
+            validate_no_alias_if_required(args.src, args.dst.as_frame())?;
+            validate_writable(args.dst.as_frame_mut())?;
 
-        let source_rows = source.rows()?;
-        let mut dst_rows = args.dst.as_frame_mut().visible_rows_mut(0)?;
-        if source_rows.len() != dst_rows.len() || source_rows.width() != dst_rows.row_bytes() {
-            return Err(EidosError::IncompatibleFrames {
-                reason: "adaptive threshold source luma shape and destination mask shape differ",
-            });
-        }
-        adaptive_mean_threshold_rows(
-            self.config,
-            polarity,
-            source_rows,
-            &mut dst_rows,
-            &mut self.scratch,
-            &mut self.luma_row_ring,
-            &mut self.luma_row_tags,
-            &mut self.diagnostics,
-        )
+            let source_rows = source.rows()?;
+            let mut dst_rows = args.dst.as_frame_mut().visible_rows_mut(0)?;
+            if source_rows.len() != dst_rows.len() || source_rows.width() != dst_rows.row_bytes() {
+                return Err(EidosError::IncompatibleFrames {
+                    reason: "adaptive threshold source luma shape and destination mask shape differ",
+                });
+            }
+            adaptive_mean_threshold_rows(
+                *config,
+                polarity,
+                source_rows,
+                &mut dst_rows,
+                scratch,
+                luma_row_ring,
+                luma_row_tags,
+                diagnostics,
+            )
+        })
     }
 
     pub fn apply_runs_with_polarity(
@@ -284,22 +278,32 @@ impl AdaptiveMeanThreshold {
         args: RoiThresholdArgs<'_>,
         polarity: ThresholdPolarity,
     ) -> EidosResult<()> {
-        let roi = roi_view(args.src, args.roi)?;
-        let source_rows = roi.luma_rows(LumaPolicy::PreferNative)?;
-        validate_same_dimensions(args.src, args.dst.as_frame())?;
-        validate_mask_dst(args.dst)?;
-        validate_no_alias_if_required(args.src, args.dst.as_frame())?;
-        validate_writable(args.dst.as_frame_mut())?;
+        let dst_format = args.dst.as_frame().descriptor().fourcc;
+        let region = (args.roi.width, args.roi.height);
+        let Self {
+            config,
+            roi_column_sums,
+            metrics,
+            ..
+        } = self;
+        measure_luma_threshold(metrics, args.src, dst_format, region, || {
+            let roi = roi_view(args.src, args.roi)?;
+            let source_rows = roi.luma_rows(LumaPolicy::PreferNative)?;
+            validate_same_dimensions(args.src, args.dst.as_frame())?;
+            validate_mask_dst(args.dst)?;
+            validate_no_alias_if_required(args.src, args.dst.as_frame())?;
+            validate_writable(args.dst.as_frame_mut())?;
 
-        let mut dst_rows = args.dst.as_frame_mut().visible_rows_mut(0)?;
-        adaptive_mean_threshold_roi_rows(
-            self.config,
-            source_rows,
-            &mut dst_rows,
-            args.roi,
-            &mut self.roi_column_sums,
-            polarity,
-        )
+            let mut dst_rows = args.dst.as_frame_mut().visible_rows_mut(0)?;
+            adaptive_mean_threshold_roi_rows(
+                *config,
+                source_rows,
+                &mut dst_rows,
+                args.roi,
+                roi_column_sums,
+                polarity,
+            )
+        })
     }
 
     pub fn apply_row_range_with_polarity(
@@ -309,32 +313,46 @@ impl AdaptiveMeanThreshold {
         row_end: usize,
         polarity: ThresholdPolarity,
     ) -> EidosResult<()> {
-        self.diagnostics = AdaptiveMeanThresholdDiagnostics::default();
-        let source = luma_source(args.src, LumaPolicy::PreferNative)?;
-        validate_same_dimensions(args.src, args.dst.as_frame())?;
-        validate_mask_dst(args.dst)?;
-        validate_no_alias_if_required(args.src, args.dst.as_frame())?;
-        validate_writable(args.dst.as_frame_mut())?;
+        let dst_format = args.dst.as_frame().descriptor().fourcc;
+        let (width, height) = full_region(args.src);
+        let rows = (row_end.min(height as usize).saturating_sub(row_start)) as u32;
+        let Self {
+            config,
+            scratch,
+            luma_row_ring,
+            luma_row_tags,
+            diagnostics,
+            metrics,
+            ..
+        } = self;
+        measure_luma_threshold(metrics, args.src, dst_format, (width, rows), || {
+            *diagnostics = AdaptiveMeanThresholdDiagnostics::default();
+            let source = luma_source(args.src, LumaPolicy::PreferNative)?;
+            validate_same_dimensions(args.src, args.dst.as_frame())?;
+            validate_mask_dst(args.dst)?;
+            validate_no_alias_if_required(args.src, args.dst.as_frame())?;
+            validate_writable(args.dst.as_frame_mut())?;
 
-        let source_rows = source.rows()?;
-        let mut dst_rows = args.dst.as_frame_mut().visible_rows_mut(0)?;
-        if source_rows.len() != dst_rows.len() || source_rows.width() != dst_rows.row_bytes() {
-            return Err(EidosError::IncompatibleFrames {
-                reason: "adaptive threshold source luma shape and destination mask shape differ",
-            });
-        }
-        adaptive_mean_threshold_rows_range(
-            self.config,
-            polarity,
-            source_rows,
-            &mut dst_rows,
-            &mut self.scratch,
-            &mut self.luma_row_ring,
-            &mut self.luma_row_tags,
-            &mut self.diagnostics,
-            row_start,
-            row_end,
-        )
+            let source_rows = source.rows()?;
+            let mut dst_rows = args.dst.as_frame_mut().visible_rows_mut(0)?;
+            if source_rows.len() != dst_rows.len() || source_rows.width() != dst_rows.row_bytes() {
+                return Err(EidosError::IncompatibleFrames {
+                    reason: "adaptive threshold source luma shape and destination mask shape differ",
+                });
+            }
+            adaptive_mean_threshold_rows_range(
+                *config,
+                polarity,
+                source_rows,
+                &mut dst_rows,
+                scratch,
+                luma_row_ring,
+                luma_row_tags,
+                diagnostics,
+                row_start,
+                row_end,
+            )
+        })
     }
 
     pub fn apply_with_output<'a>(
@@ -344,6 +362,14 @@ impl AdaptiveMeanThreshold {
         apply_threshold_output(args, |src, dst| self.apply(ThresholdArgs { src, dst }))
     }
 }
+
+eidos_core::impl_cv_instrumented_op!(
+    AdaptiveMeanThreshold,
+    CvOperationId::MaskAdaptiveMeanThreshold
+);
+
+const ADAPTIVE_MEAN_THRESHOLD_PATHS: &[CvPathDeclaration] =
+    &luma_to_mask_paths(CvOperationId::MaskAdaptiveMeanThreshold);
 
 fn adaptive_mean_threshold_roi_rows(
     config: AdaptiveThresholdConfig,

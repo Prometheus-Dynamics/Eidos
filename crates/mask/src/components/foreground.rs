@@ -19,6 +19,20 @@ pub(in crate::components) fn next_foreground_run(
     next_foreground_run_scalar(row, x, width)
 }
 
+/// Backend of the run-scan [`next_foreground_run`] runs on this target.
+#[cfg(not(all(
+    feature = "x86",
+    any(target_arch = "x86", target_arch = "x86_64"),
+    not(all(feature = "neon", target_arch = "aarch64"))
+)))]
+pub(in crate::components) const fn next_foreground_run_backend() -> eidos_core::CvBackendKind {
+    if cfg!(all(feature = "neon", target_arch = "aarch64")) {
+        eidos_core::CvBackendKind::Neon
+    } else {
+        eidos_core::CvBackendKind::Scalar
+    }
+}
+
 #[cfg(not(all(
     feature = "x86",
     any(target_arch = "x86", target_arch = "x86_64"),

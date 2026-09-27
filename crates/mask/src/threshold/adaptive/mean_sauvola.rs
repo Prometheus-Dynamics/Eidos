@@ -7,7 +7,16 @@ impl MeanSauvolaCascadeThreshold {
             scratch: Scratch::new(),
             column_sums: Vec::new(),
             column_squared_sums: Vec::new(),
+            metrics: eidos_core::CvMetricsState::new(
+                CvOperationId::MaskMeanSauvolaCascadeThreshold,
+            ),
         }
+    }
+
+    pub fn supported_paths() -> &'static [CvPathDeclaration] {
+        const PATHS: &[CvPathDeclaration] =
+            &luma_to_mask_paths(CvOperationId::MaskMeanSauvolaCascadeThreshold);
+        PATHS
     }
 
     pub fn config(&self) -> MeanSauvolaCascadeThresholdConfig {
@@ -33,27 +42,37 @@ impl MeanSauvolaCascadeThreshold {
     }
 
     pub fn apply(&mut self, args: ThresholdArgs<'_>) -> EidosResult<()> {
-        let source = luma_source(args.src, LumaPolicy::PreferNative)?;
-        validate_same_dimensions(args.src, args.dst.as_frame())?;
-        validate_mask_dst(args.dst)?;
-        validate_no_alias_if_required(args.src, args.dst.as_frame())?;
-        validate_writable(args.dst.as_frame_mut())?;
+        let dst_format = args.dst.as_frame().descriptor().fourcc;
+        let Self {
+            config,
+            scratch,
+            column_sums,
+            column_squared_sums,
+            metrics,
+        } = self;
+        measure_luma_threshold(metrics, args.src, dst_format, full_region(args.src), || {
+            let source = luma_source(args.src, LumaPolicy::PreferNative)?;
+            validate_same_dimensions(args.src, args.dst.as_frame())?;
+            validate_mask_dst(args.dst)?;
+            validate_no_alias_if_required(args.src, args.dst.as_frame())?;
+            validate_writable(args.dst.as_frame_mut())?;
 
-        let source_rows = source.rows()?;
-        let mut dst_rows = args.dst.as_frame_mut().visible_rows_mut(0)?;
-        if source_rows.len() != dst_rows.len() || source_rows.width() != dst_rows.row_bytes() {
-            return Err(EidosError::IncompatibleFrames {
-                reason: "mean-Sauvola cascade source luma shape and destination mask shape differ",
-            });
-        }
-        mean_sauvola_cascade_threshold_rows(
-            self.config,
-            source_rows,
-            &mut dst_rows,
-            &mut self.scratch,
-            &mut self.column_sums,
-            &mut self.column_squared_sums,
-        )
+            let source_rows = source.rows()?;
+            let mut dst_rows = args.dst.as_frame_mut().visible_rows_mut(0)?;
+            if source_rows.len() != dst_rows.len() || source_rows.width() != dst_rows.row_bytes() {
+                return Err(EidosError::IncompatibleFrames {
+                    reason: "mean-Sauvola cascade source luma shape and destination mask shape differ",
+                });
+            }
+            mean_sauvola_cascade_threshold_rows(
+                *config,
+                source_rows,
+                &mut dst_rows,
+                scratch,
+                column_sums,
+                column_squared_sums,
+            )
+        })
     }
 
     pub fn apply_with_output<'a>(
@@ -63,6 +82,11 @@ impl MeanSauvolaCascadeThreshold {
         apply_threshold_output(args, |src, dst| self.apply(ThresholdArgs { src, dst }))
     }
 }
+
+eidos_core::impl_cv_instrumented_op!(
+    MeanSauvolaCascadeThreshold,
+    CvOperationId::MaskMeanSauvolaCascadeThreshold
+);
 
 fn mean_sauvola_cascade_threshold_rows(
     config: MeanSauvolaCascadeThresholdConfig,

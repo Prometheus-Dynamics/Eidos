@@ -82,6 +82,9 @@ pub struct ConnectedComponents {
     pub(crate) connectivity: Connectivity,
     pub(crate) algorithm: ConnectedComponentsAlgorithm,
     pub(crate) diagnostics: ConnectedComponentsDiagnostics,
+    /// Backend of the most recent RunLength row run-scan.
+    pub(crate) scan_backend: eidos_core::CvBackendKind,
+    pub(crate) metrics: eidos_core::CvMetricsState,
 }
 
 /// Reusable connected-component labeling workspace.

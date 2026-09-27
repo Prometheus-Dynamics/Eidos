@@ -243,72 +243,81 @@ unsafe fn gate_mask_by_threshold_row_sse2(
     x
 }
 
+/// Runs the x86 packed-luma threshold leaf, returning the backend it used, or
+/// `None` when no x86 leaf applies.
 pub(super) fn threshold_packed_luma_row(
     channels: PackedChannels,
     level: u8,
     width: usize,
     src: &[u8],
     dst: &mut [u8],
-) -> bool {
+) -> Option<eidos_core::CvBackendKind> {
+    use eidos_core::CvBackendKind::{X86Avx2, X86Ssse3};
     if !has_ssse3() {
-        return false;
+        return None;
     }
     match channels {
         PackedChannels::Rgb => {
             unsafe { threshold_packed_luma_row_bpp3_ssse3::<0, 1, 2>(level, width, src, dst) };
-            true
+            Some(X86Ssse3)
         }
         PackedChannels::Bgr => {
             unsafe { threshold_packed_luma_row_bpp3_ssse3::<2, 1, 0>(level, width, src, dst) };
-            true
+            Some(X86Ssse3)
         }
         PackedChannels::Rgba => {
             if has_avx2() {
                 unsafe { threshold_packed_luma_row_bpp4_avx2::<0, 1, 2>(level, width, src, dst) };
-                return true;
+                return Some(X86Avx2);
             }
             unsafe { threshold_packed_luma_row_bpp4_ssse3::<0, 1, 2>(level, width, src, dst) };
-            true
+            Some(X86Ssse3)
         }
         PackedChannels::Bgra => {
             if has_avx2() {
                 unsafe { threshold_packed_luma_row_bpp4_avx2::<2, 1, 0>(level, width, src, dst) };
-                return true;
+                return Some(X86Avx2);
             }
             unsafe { threshold_packed_luma_row_bpp4_ssse3::<2, 1, 0>(level, width, src, dst) };
-            true
+            Some(X86Ssse3)
         }
     }
 }
 
-pub(super) fn threshold_luma_native_row(level: u8, src: &[u8], dst: &mut [u8]) -> bool {
+/// Runs the x86 native-luma threshold leaf, returning the backend it used.
+pub(super) fn threshold_luma_native_row(
+    level: u8,
+    src: &[u8],
+    dst: &mut [u8],
+) -> Option<eidos_core::CvBackendKind> {
     if !has_sse2() {
-        return false;
+        return None;
     }
     if has_avx2() {
         unsafe { threshold_luma_native_row_avx2(level, src, dst) };
-        return true;
+        return Some(eidos_core::CvBackendKind::X86Avx2);
     }
     unsafe { threshold_luma_native_row_sse2(level, src, dst) };
-    true
+    Some(eidos_core::CvBackendKind::X86Sse2)
 }
 
+/// Runs the x86 stride-2 (YUYV) threshold leaf, returning the backend it used.
 pub(super) fn threshold_luma_strided_row(
     level: u8,
     stride: usize,
     width: usize,
     src: &[u8],
     dst: &mut [u8],
-) -> bool {
+) -> Option<eidos_core::CvBackendKind> {
     if stride != 2 || !has_sse2() {
-        return false;
+        return None;
     }
     if has_avx2() {
         unsafe { threshold_luma_strided2_row_avx2(level, width, src, dst) };
-        return true;
+        return Some(eidos_core::CvBackendKind::X86Avx2);
     }
     unsafe { threshold_luma_strided2_row_sse2(level, width, src, dst) };
-    true
+    Some(eidos_core::CvBackendKind::X86Sse2)
 }
 
 pub(super) fn abs_diff_u8_row(lhs: &[u8], rhs: &[u8], dst: &mut [u8]) -> usize {

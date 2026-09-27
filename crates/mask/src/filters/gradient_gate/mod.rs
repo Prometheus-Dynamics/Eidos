@@ -1,4 +1,5 @@
 use super::baseline::*;
+use crate::telemetry::{luma_input_bytes, luma_path_kind, luma_to_mask_paths, pixel_count};
 
 impl GradientGate {
     pub fn new(config: GradientGateConfig) -> Self {
@@ -11,7 +12,12 @@ impl GradientGate {
                 op: MorphologyOp::Gradient,
                 radius,
             }),
+            metrics: eidos_core::CvMetricsState::new(CvOperationId::MaskGradientGate),
         }
+    }
+
+    pub fn supported_paths() -> &'static [CvPathDeclaration] {
+        GRADIENT_GATE_PATHS
     }
 
     pub fn scratch_capacity_bytes(&self) -> usize {
@@ -21,29 +27,69 @@ impl GradientGate {
     }
 
     pub fn apply(&mut self, args: GradientGateArgs<'_>) -> EidosResult<()> {
-        if self.config.radius == 0 || self.config.min_gradient == 0 {
-            return Ok(());
-        }
-        validate_mask_dst(args.mask)?;
-        validate_same_dimensions(args.gray, args.mask.as_frame())?;
-        validate_writable(args.mask.as_frame_mut())?;
-        if self.config.radius == 1 {
-            return gate_mask_by_radius1_constant_gradient(args.mask, self.config.min_gradient);
-        }
-        let gray_mask = reusable_mask_like(args.mask, &mut self.gray_mask)?;
-        ThresholdLuma::new(ThresholdConfig { level: 0 }).apply(ThresholdArgs {
-            src: args.gray,
-            dst: gray_mask,
-        })?;
-        let gradient = reusable_mask_like(args.mask, &mut self.gradient)?;
-        self.morphology.apply(MorphologyArgs {
-            src: gray_mask,
-            dst: gradient,
-        })?;
-        gate_mask_by_gradient(args.mask, gradient, self.config.min_gradient)?;
-        Ok(())
+        let gray = args.gray.descriptor();
+        let mask_descriptor = args.mask.as_frame().descriptor();
+        let config = &self.config;
+        let (gray_mask_slot, gradient_slot, morphology) = (
+            &mut self.gray_mask,
+            &mut self.gradient,
+            &mut self.morphology,
+        );
+        self.metrics.measure(
+            gray.fourcc,
+            mask_descriptor.fourcc,
+            CvDimensions::from(&gray),
+            || {
+                let pixels = pixel_count(mask_descriptor.width, mask_descriptor.height);
+                if config.radius == 0 || config.min_gradient == 0 {
+                    return Ok(((), CvRun::new(CvPathKind::Native, CvBackendKind::Scalar)));
+                }
+                validate_mask_dst(args.mask)?;
+                validate_same_dimensions(args.gray, args.mask.as_frame())?;
+                validate_writable(args.mask.as_frame_mut())?;
+                if config.radius == 1 {
+                    // A radius-1 gradient of the constant luma mask is known
+                    // without reading `gray`: clear the interior of each row.
+                    gate_mask_by_radius1_constant_gradient(args.mask, config.min_gradient)?;
+                    let run = CvRun::new(CvPathKind::Native, CvBackendKind::ScalarSpecialized)
+                        .with_pixels(pixels, pixels)
+                        .with_io_bytes(pixels, pixels);
+                    return Ok(((), run));
+                }
+                let gray_mask = reusable_mask_like(args.mask, gray_mask_slot)?;
+                ThresholdLuma::new(ThresholdConfig { level: 0 }).apply(ThresholdArgs {
+                    src: args.gray,
+                    dst: gray_mask,
+                })?;
+                let gradient = reusable_mask_like(args.mask, gradient_slot)?;
+                morphology.apply(MorphologyArgs {
+                    src: gray_mask,
+                    dst: gradient,
+                })?;
+                let backend = gate_mask_by_gradient(args.mask, gradient, config.min_gradient)?;
+                // The gradient morphology may run on Rayon; report its executor.
+                let morphology_metrics = morphology.metrics();
+                let run = CvRun::new(luma_path_kind(gray.fourcc), backend)
+                    .with_parallelism(
+                        morphology_metrics.selected_parallelism,
+                        usize::from(morphology_metrics.worker_threads),
+                    )
+                    .with_pixels(pixels, pixels)
+                    .with_io_bytes(
+                        luma_input_bytes(gray.fourcc, gray.width, gray.height)
+                            .saturating_add(pixels),
+                        pixels,
+                    );
+                Ok(((), run))
+            },
+        )
     }
 }
+
+eidos_core::impl_cv_instrumented_op!(GradientGate, CvOperationId::MaskGradientGate);
+
+const GRADIENT_GATE_PATHS: &[CvPathDeclaration] =
+    &luma_to_mask_paths(CvOperationId::MaskGradientGate);
 
 fn reusable_mask_like<'a>(
     src: &MaskFrame,

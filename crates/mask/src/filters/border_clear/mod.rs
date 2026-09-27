@@ -6,7 +6,12 @@ impl BorderClear {
         Self {
             scratch: Scratch::new(),
             state: BorderClearState,
+            metrics: eidos_core::CvMetricsState::new(CvOperationId::MaskBorderClear),
         }
+    }
+
+    pub fn supported_paths() -> &'static [CvPathDeclaration] {
+        BORDER_CLEAR_PATHS
     }
 
     pub fn scratch_diagnostics(&self) -> ScratchDiagnostics {
@@ -21,9 +26,19 @@ impl BorderClear {
     }
 
     pub fn apply(&mut self, args: MaskInPlaceArgs<'_>) -> EidosResult<()> {
-        clear_border_components(args.mask, &mut self.scratch, &mut self.state)
+        let (scratch, state) = (&mut self.scratch, &mut self.state);
+        measure_in_place_mask(&mut self.metrics, args.mask, |mask| {
+            // Border flood with scalar SWAR span fills.
+            clear_border_components(mask, scratch, state)?;
+            Ok(CvBackendKind::ScalarSpecialized)
+        })
     }
 }
+
+eidos_core::impl_cv_instrumented_op!(BorderClear, CvOperationId::MaskBorderClear);
+
+const BORDER_CLEAR_PATHS: &[CvPathDeclaration] =
+    &in_place_mask_paths(CvOperationId::MaskBorderClear);
 
 impl Default for BorderClear {
     fn default() -> Self {
