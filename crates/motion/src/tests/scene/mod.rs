@@ -560,3 +560,61 @@ fn assert_scene_score_eq(
         "prev {prev_format:?} current {current_format:?}"
     );
 }
+
+#[test]
+fn scene_change_scorer_reports_the_kernel_each_mode_runs() {
+    use eidos_core::{CvBackendKind, CvInstrumentedOp, CvMetricsLevel, CvOperationId, CvPathKind};
+
+    let frame = |format: FixtureFormat, level: u8| {
+        FrameFixture::new(FixtureSize {
+            width: 24,
+            height: 3,
+        })
+        .format(format)
+        .pattern(FixturePattern::Solid(level))
+        .build()
+        .expect("frame")
+    };
+    let prev = frame(FixtureFormat::R8, 10);
+    let current = frame(FixtureFormat::R8, 30);
+    let packed = frame(FixtureFormat::Rgb3, 30);
+    let sum_only = SceneChangeConfig {
+        mode: SceneChangeMode::SumOnly,
+        ..SceneChangeConfig::default()
+    };
+
+    let mut scorer = SceneChangeScorer::new(sum_only).with_metrics_level(CvMetricsLevel::Summary);
+    let score = scorer.score(&prev, &current).expect("sum-only score");
+    assert_eq!(
+        score,
+        score_scene_change(&prev, &current, sum_only).expect("free score")
+    );
+    let metrics = scorer.metrics();
+    assert_eq!(metrics.operation_id, CvOperationId::MotionSceneChange);
+    assert_eq!(metrics.selected_path, CvPathKind::Native);
+    assert_eq!(
+        metrics.selected_backend,
+        eidos_frame::sum_abs_diff_luma_rows_backend(
+            eidos_frame::LumaSourceKind::Native,
+            eidos_frame::LumaSourceKind::Native
+        )
+    );
+    assert_ne!(metrics.selected_backend, CvBackendKind::Scalar);
+
+    // A mixed native/packed pair reads pixel by pixel on a derived path.
+    scorer.score(&prev, &packed).expect("mixed score");
+    assert_eq!(scorer.metrics().selected_path, CvPathKind::DerivedLuma);
+    assert_eq!(scorer.metrics().selected_backend, CvBackendKind::Scalar);
+
+    let mut reporter = SceneChangeScorer::new(SceneChangeConfig::default())
+        .with_metrics_level(CvMetricsLevel::Summary);
+    let report = reporter.report(&prev, &current).expect("report");
+    assert_eq!(
+        report,
+        report_scene_change(&prev, &current, SceneChangeConfig::default()).expect("free report")
+    );
+    assert_eq!(
+        reporter.metrics().selected_backend,
+        CvBackendKind::ScalarSpecialized
+    );
+}

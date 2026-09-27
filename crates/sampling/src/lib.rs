@@ -21,7 +21,9 @@ pub use color_sampling::*;
 mod border;
 pub use border::*;
 mod math;
+mod ops;
 pub(crate) use math::*;
+pub use ops::{LumaGridSampler, LumaPatchExtractor, LumaRemapper};
 
 #[cfg(test)]
 mod tests;

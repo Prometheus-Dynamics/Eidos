@@ -628,7 +628,7 @@ pub(crate) fn append_sampling_catalog_paths(rows: &mut Vec<SupportMatrixRow>) {
         rows.push(synthetic_row(
             "sampling",
             operation,
-            CvOperationId::SamplingGridSampler,
+            sampling_operation_id(operation),
             FourCc::R8,
             FourCc::R8,
             CvPathKind::Native,

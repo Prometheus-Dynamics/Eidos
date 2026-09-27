@@ -132,11 +132,9 @@ impl FrameDifference {
         self.metrics.select_path(path);
         let prev_rows = prev.rows()?;
         let current_rows = current.rows()?;
-        self.metrics.select_backend(frame_difference_backend(
-            prev_rows.kind(),
-            current_rows.kind(),
-            self.config.threshold,
-        ));
+        // `difference_roi_rows` reads each ROI pixel through `LumaRow::value`,
+        // so the ROI route is generic scalar whatever the source kinds are.
+        self.metrics.select_backend(CvBackendKind::Scalar);
         let mut dst_rows = args.dst.as_frame_mut().visible_rows_mut(0)?;
         let result = difference_roi_rows(
             self.config,

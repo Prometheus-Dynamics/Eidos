@@ -15,3 +15,4 @@ mod running_average;
 mod running_variance;
 
 pub use policies::background_model_boundaries;
+pub(crate) use running_average::background_path;

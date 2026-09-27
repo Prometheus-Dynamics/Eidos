@@ -329,6 +329,13 @@ pub struct MotionRegionWorkspace {
     pub(crate) root_to_component: Vec<usize>,
 }
 
+/// Extracts connected motion regions from a motion mask, reusing its
+/// workspace between calls.
+pub struct MotionRegionExtractor {
+    pub(crate) workspace: MotionRegionWorkspace,
+    pub(crate) metrics: CvMetricsState,
+}
+
 impl MotionRegionWorkspace {
     pub fn new() -> Self {
         Self::default()
@@ -427,6 +434,12 @@ pub struct SceneChangeReport {
     pub histogram: [usize; 16],
 }
 
+/// Scores the luma change between two frames and records which kernel ran.
+pub struct SceneChangeScorer {
+    pub(crate) config: SceneChangeConfig,
+    pub(crate) metrics: CvMetricsState,
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct MotionPoint {
     pub x: f32,
@@ -510,6 +523,12 @@ pub struct SparseLucasKanadePlan {
     pub steps: Vec<SparseLucasKanadeStep>,
 }
 
+/// Plans sparse Lucas-Kanade tracking for a frame pair.
+pub struct SparseLucasKanadePlanner {
+    pub(crate) config: SparseLucasKanadeConfig,
+    pub(crate) metrics: CvMetricsState,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct DenseBlockMatchingConfig {
     pub block_radius: u32,
@@ -545,6 +564,12 @@ pub struct DenseBlockMatchingPlan {
     pub grid_height: usize,
     pub config: DenseBlockMatchingConfig,
     pub steps: Vec<DenseBlockMatchingStep>,
+}
+
+/// Plans dense block matching for a frame pair.
+pub struct DenseBlockMatchingPlanner {
+    pub(crate) config: DenseBlockMatchingConfig,
+    pub(crate) metrics: CvMetricsState,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

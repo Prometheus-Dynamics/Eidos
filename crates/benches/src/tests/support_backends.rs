@@ -270,8 +270,8 @@ fn derived_luma_support_reports_expected_backend_labels() {
         width: 16,
         height: 16,
     };
-    let expected_sse2 = expected_backend(eidos_core::X86Feature::Sse2);
-    let expected_ssse3 = expected_backend(eidos_core::X86Feature::Ssse3);
+    let expected_scene_packed =
+        expected_backend_with_specialized_fallback(eidos_core::X86Feature::Ssse3);
     let expected_specialized_sse2 =
         expected_backend_with_specialized_fallback(eidos_core::X86Feature::Sse2);
     let expected_specialized_ssse3 = expected_backend_with_specialized_feature_fallback(
@@ -317,8 +317,18 @@ fn derived_luma_support_reports_expected_backend_labels() {
             FourCc::RGB3,
             "scalar-specialized",
         ),
-        ("motion", "scene_change", FourCc::R8, expected_sse2),
-        ("motion", "scene_change", FourCc::RGB3, expected_ssse3),
+        (
+            "motion",
+            "scene_change",
+            FourCc::R8,
+            expected_specialized_sse2,
+        ),
+        (
+            "motion",
+            "scene_change",
+            FourCc::RGB3,
+            expected_scene_packed,
+        ),
     ];
 
     for (crate_name, operation, input_format, expected_backend) in cases {
@@ -647,7 +657,7 @@ fn draw_motion_filter_sampling_support_reports_expected_backend_labels() {
             "sample_remap_linear",
             FourCc::R8,
             FourCc::R8,
-            expected_sse2,
+            expected_backend_with_specialized_fallback(eidos_core::X86Feature::Sse2),
         ),
     ];
 

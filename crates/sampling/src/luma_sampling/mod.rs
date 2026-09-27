@@ -1,4 +1,5 @@
 use super::*;
+use eidos_core::CvBackendKind;
 use eidos_frame::LumaSourceKind;
 
 #[cfg(all(feature = "neon", target_arch = "aarch64"))]
@@ -146,6 +147,19 @@ pub fn fill_luma_remap_nearest(
     map: &DenseRemapMap,
     dst: &mut [u8],
 ) -> EidosResult<()> {
+    fill_luma_remap_nearest_routed(border, src, source, map, dst).map(|_| ())
+}
+
+/// [`fill_luma_remap_nearest`], returning the widest kernel backend any row
+/// used: identity rows are row copies, the rest sample pixel by pixel.
+pub(crate) fn fill_luma_remap_nearest_routed(
+    border: BorderMode,
+    src: LumaRows<'_>,
+    source: SampleSize,
+    map: &DenseRemapMap,
+    dst: &mut [u8],
+) -> EidosResult<CvBackendKind> {
+    let mut backend = CvBackendKind::Scalar;
     if dst.len() != map.width.saturating_mul(map.height) {
         return Err(EidosError::InvalidFrameDescriptor {
             reason: "dense remap output length must match map dimensions",
@@ -163,6 +177,7 @@ pub fn fill_luma_remap_nearest(
         {
             let src_row = src.row(y)?;
             dst_row.copy_from_slice(&src_row.data()[..map.width]);
+            backend = widest_backend(backend, CvBackendKind::ScalarSpecialized);
             continue;
         }
         for (x, out) in dst_row.iter_mut().enumerate() {
@@ -182,7 +197,7 @@ pub fn fill_luma_remap_nearest(
             )?;
         }
     }
-    Ok(())
+    Ok(backend)
 }
 
 pub fn fill_luma_remap_bilinear(
@@ -192,6 +207,20 @@ pub fn fill_luma_remap_bilinear(
     map: &DenseRemapMap,
     dst: &mut [u8],
 ) -> EidosResult<()> {
+    fill_luma_remap_bilinear_routed(border, src, source, map, dst).map(|_| ())
+}
+
+/// [`fill_luma_remap_bilinear`], returning the widest kernel backend any row
+/// used: the x86/NEON half-pixel leaf, a clamp-specialized scalar row, or
+/// generic per-sample interpolation.
+pub(crate) fn fill_luma_remap_bilinear_routed(
+    border: BorderMode,
+    src: LumaRows<'_>,
+    source: SampleSize,
+    map: &DenseRemapMap,
+    dst: &mut [u8],
+) -> EidosResult<CvBackendKind> {
+    let mut backend = CvBackendKind::Scalar;
     if dst.len() != map.width.saturating_mul(map.height) {
         return Err(EidosError::InvalidFrameDescriptor {
             reason: "dense remap output length must match map dimensions",
@@ -203,8 +232,10 @@ pub fn fill_luma_remap_bilinear(
         let map_row = &map.points[row_start..row_end];
         let dst_row = &mut dst[row_start..row_end];
         if border == BorderMode::Clamp
-            && fill_luma_remap_bilinear_clamp_row(src, source, map_row, dst_row)?
+            && let Some(row_backend) =
+                fill_luma_remap_bilinear_clamp_row(src, source, map_row, dst_row)?
         {
+            backend = widest_backend(backend, row_backend);
             continue;
         }
         for (point, out) in map_row.iter().zip(dst_row.iter_mut()) {
@@ -212,20 +243,39 @@ pub fn fill_luma_remap_bilinear(
                 sample_luma_bilinear(border, src, source.width, source.height, point.x, point.y)?;
         }
     }
-    Ok(())
+    Ok(backend)
 }
 
+/// The more specialized of two kernel backends: vector over specialized
+/// scalar over generic scalar.
+fn widest_backend(current: CvBackendKind, row: CvBackendKind) -> CvBackendKind {
+    const fn rank(backend: CvBackendKind) -> u8 {
+        match backend {
+            CvBackendKind::Unknown | CvBackendKind::Scalar => 0,
+            CvBackendKind::ScalarSpecialized => 1,
+            _ => 2,
+        }
+    }
+    if rank(row) > rank(current) {
+        row
+    } else {
+        current
+    }
+}
+
+/// Fills one Clamp row through a native-luma route, returning the backend
+/// that wrote it, or `None` when the row needs generic sampling.
 fn fill_luma_remap_bilinear_clamp_row(
     src: LumaRows<'_>,
     source: SampleSize,
     map_row: &[RemapPoint],
     dst_row: &mut [u8],
-) -> EidosResult<bool> {
+) -> EidosResult<Option<CvBackendKind>> {
     if source.width == 0 || source.height == 0 {
-        return Ok(false);
+        return Ok(None);
     }
     let Some(first) = map_row.first() else {
-        return Ok(true);
+        return Ok(Some(CvBackendKind::ScalarSpecialized));
     };
     if !first.x.is_finite() || !first.y.is_finite() {
         return Err(EidosError::InvalidFrameDescriptor {
@@ -266,11 +316,15 @@ fn fill_luma_remap_bilinear_clamp_row(
                 {
                     let interior = dst_row.len().min(source.width - 1);
                     #[cfg(all(feature = "neon", target_arch = "aarch64"))]
-                    let written =
-                        neon::fill_linear_half_luma_row(data0, data1, &mut dst_row[..interior], 0);
+                    let (written, vector_backend) = (
+                        neon::fill_linear_half_luma_row(data0, data1, &mut dst_row[..interior], 0),
+                        CvBackendKind::Neon,
+                    );
                     #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
-                    let written =
-                        x86::fill_linear_half_luma_row(data0, data1, &mut dst_row[..interior], 0);
+                    let (written, vector_backend) = (
+                        x86::fill_linear_half_luma_row(data0, data1, &mut dst_row[..interior], 0),
+                        CvBackendKind::X86Sse2,
+                    );
                     fill_luma_remap_bilinear_clamp_scalar_row(
                         data0,
                         data1,
@@ -279,7 +333,11 @@ fn fill_luma_remap_bilinear_clamp_row(
                         &mut dst_row[written..],
                         first_y_floor,
                     )?;
-                    return Ok(true);
+                    return Ok(Some(if written > 0 {
+                        vector_backend
+                    } else {
+                        CvBackendKind::ScalarSpecialized
+                    }));
                 }
                 for (point, out) in map_row.iter().zip(dst_row.iter_mut()) {
                     if !point.x.is_finite() {
@@ -302,9 +360,9 @@ fn fill_luma_remap_bilinear_clamp_row(
                     let bottom = p01.mul_add(1.0 - fx, p11 * fx);
                     *out = top.mul_add(1.0 - fy, bottom * fy).round().clamp(0.0, 255.0) as u8;
                 }
-                return Ok(true);
+                return Ok(Some(CvBackendKind::ScalarSpecialized));
             }
-            _ => return Ok(false),
+            _ => return Ok(None),
         }
     }
 
@@ -350,10 +408,10 @@ fn fill_luma_remap_bilinear_clamp_row(
                 let bottom = p01.mul_add(1.0 - fx, p11 * fx);
                 *out = top.mul_add(1.0 - fy, bottom * fy).round().clamp(0.0, 255.0) as u8;
             }
-            _ => return Ok(false),
+            _ => return Ok(None),
         }
     }
-    Ok(true)
+    Ok(Some(CvBackendKind::ScalarSpecialized))
 }
 
 #[cfg(any(

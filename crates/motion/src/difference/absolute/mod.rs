@@ -1,6 +1,7 @@
 use super::*;
 use crate::difference::baseline::validate_heatmap_r8;
 use crate::difference::baseline::{write_abs_diff_roi_rows, write_abs_diff_rows};
+use crate::luma_pair::luma_pair_path;
 impl AbsoluteDifference {
     pub fn new(luma_policy: eidos_frame::LumaPolicy) -> Self {
         Self {
@@ -31,7 +32,7 @@ impl AbsoluteDifference {
         let current = luma_source(args.current, self.luma_policy)?;
         let prev_rows = prev.rows()?;
         let current_rows = current.rows()?;
-        let path = absolute_difference_path(prev_rows.kind(), current_rows.kind());
+        let path = luma_pair_path(prev_rows.kind(), current_rows.kind());
         if self.path_policy() == CvPathPolicy::RequireNative && !path.is_native() {
             self.metrics
                 .reject_path_by_policy(CvPathPolicy::RequireNative, path);
@@ -82,7 +83,7 @@ impl AbsoluteDifference {
         let current = luma_source(args.current, self.luma_policy)?;
         let prev_rows = prev.rows()?;
         let current_rows = current.rows()?;
-        let path = absolute_difference_path(prev_rows.kind(), current_rows.kind());
+        let path = luma_pair_path(prev_rows.kind(), current_rows.kind());
         if self.path_policy() == CvPathPolicy::RequireNative && !path.is_native() {
             self.metrics
                 .reject_path_by_policy(CvPathPolicy::RequireNative, path);
@@ -93,8 +94,9 @@ impl AbsoluteDifference {
             });
         }
         self.metrics.select_path(path);
-        self.metrics
-            .select_backend(CvBackendKind::ScalarSpecialized);
+        // `write_abs_diff_roi_rows` reads each ROI pixel through
+        // `LumaRow::value`: a generic scalar route for every source kind.
+        self.metrics.select_backend(CvBackendKind::Scalar);
         let mut dst_rows = args.dst.as_frame_mut().visible_rows_mut(0)?;
         let result = write_abs_diff_roi_rows(prev_rows, current_rows, &mut dst_rows, args.roi);
         if result.is_ok() {
@@ -114,20 +116,6 @@ impl AbsoluteDifference {
 }
 
 eidos_core::impl_cv_instrumented_op!(AbsoluteDifference, CvOperationId::MotionAbsoluteDifference);
-
-fn absolute_difference_path(prev: LumaSourceKind, current: LumaSourceKind) -> CvPathKind {
-    if matches!(
-        (prev, current),
-        (
-            LumaSourceKind::Native | LumaSourceKind::Nv12,
-            LumaSourceKind::Native | LumaSourceKind::Nv12
-        )
-    ) {
-        CvPathKind::Native
-    } else {
-        CvPathKind::DerivedLuma
-    }
-}
 
 fn absolute_difference_backend(prev: LumaSourceKind, current: LumaSourceKind) -> CvBackendKind {
     #[cfg(all(feature = "neon", target_arch = "aarch64"))]
@@ -181,7 +169,7 @@ fn absolute_difference_backend(prev: LumaSourceKind, current: LumaSourceKind) ->
         }
     }
     #[cfg(feature = "simd")]
-    if absolute_difference_path(prev, current).is_native()
+    if luma_pair_path(prev, current).is_native()
         && eidos_frame::row_kernels::simd::is_preferred_u8_backend()
     {
         return CvBackendKind::PortableSimd;

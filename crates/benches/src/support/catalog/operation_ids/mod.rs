@@ -131,8 +131,16 @@ pub(crate) fn motion_operation_id(operation: &str) -> CvOperationId {
         "sparse_lucas_kanade" => CvOperationId::MotionSparseLucasKanade,
         "dense_block_matching" => CvOperationId::MotionDenseBlockMatching,
         "extract_regions" => CvOperationId::MotionRegionTracks,
-        "scene_change" => CvOperationId::MotionFrameDifference,
+        "scene_change" => CvOperationId::MotionSceneChange,
         _ => CvOperationId::Unknown,
+    }
+}
+
+pub(crate) fn sampling_operation_id(operation: &str) -> CvOperationId {
+    match operation {
+        "extract_patch" => CvOperationId::SamplingPatchExtractor,
+        "sample_remap" | "sample_remap_linear" => CvOperationId::SamplingRemapper,
+        _ => CvOperationId::SamplingGridSampler,
     }
 }
 

@@ -708,3 +708,121 @@ pub(super) fn interpolation_tables_and_format_policy_are_explicit() {
         SamplingFormatSupport::HighBitDepthCoordinatesOnly
     );
 }
+
+#[test]
+pub(super) fn sampling_ops_match_free_functions_and_report_their_route() {
+    use eidos_core::{CvBackendKind, CvInstrumentedOp, CvMetricsLevel, CvOperationId, CvPathKind};
+
+    let frame = FrameFixture::new(FixtureSize {
+        width: 20,
+        height: 2,
+    })
+    .format(FixtureFormat::R8)
+    .pattern(FixturePattern::Checkerboard {
+        tile: 1,
+        low: 0,
+        high: 100,
+    })
+    .build()
+    .expect("frame");
+    let source = luma_source(&frame, LumaPolicy::PreferNative).expect("luma");
+    let rows = source.rows().expect("rows");
+    let size = SampleSize {
+        width: 20,
+        height: 2,
+    };
+    let half_pixel = (0..2)
+        .flat_map(|y| {
+            (0..20).map(move |x| RemapPoint {
+                x: x as f32 + 0.5,
+                y: y as f32 + 0.5,
+            })
+        })
+        .collect::<Vec<_>>();
+    let map = DenseRemapMap::new(20, 2, half_pixel).unwrap();
+    let mut expected = [0u8; 40];
+    fill_luma_remap_bilinear(BorderMode::Clamp, rows, size, &map, &mut expected).unwrap();
+    let mut remapper = LumaRemapper::new().with_metrics_level(CvMetricsLevel::Summary);
+    let mut actual = [0u8; 40];
+    remapper
+        .remap_bilinear(BorderMode::Clamp, source, &map, &mut actual)
+        .unwrap();
+    assert_eq!(actual, expected);
+    let metrics = remapper.metrics();
+    assert_eq!(metrics.operation_id, CvOperationId::SamplingRemapper);
+    assert_eq!(metrics.input_format, Some(eidos_core::FourCc::R8));
+    assert_eq!(metrics.output_format, Some(eidos_core::FourCc::R8));
+    assert_eq!(metrics.selected_path, CvPathKind::Native);
+    #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
+    let half_pixel_backend =
+        if eidos_core::detected_x86_features().supports(eidos_core::X86Feature::Sse2) {
+            CvBackendKind::X86Sse2
+        } else {
+            CvBackendKind::ScalarSpecialized
+        };
+    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    let half_pixel_backend = CvBackendKind::Neon;
+    #[cfg(not(any(
+        all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")),
+        all(feature = "neon", target_arch = "aarch64")
+    )))]
+    let half_pixel_backend = CvBackendKind::ScalarSpecialized;
+    assert_eq!(metrics.selected_backend, half_pixel_backend);
+
+    // Mirror borders never take a clamp-specialized row.
+    remapper
+        .remap_bilinear(BorderMode::Mirror, source, &map, &mut actual)
+        .unwrap();
+    assert_eq!(remapper.metrics().selected_backend, CvBackendKind::Scalar);
+
+    let grid = GridSampler {
+        origin: SamplePoint { x: 0.0, y: 0.0 },
+        step_x: 4.0,
+        step_y: 1.0,
+        cells_x: 5,
+        cells_y: 2,
+    };
+    let cell = SampleSize {
+        width: 4,
+        height: 1,
+    };
+    let mut expected_cells = [0u8; 10];
+    sample_cell_grid_luma_into(
+        CellSamplerMode::Mean,
+        BorderMode::Clamp,
+        rows,
+        size,
+        grid,
+        cell,
+        &mut expected_cells,
+    )
+    .unwrap();
+    let mut sampler = LumaGridSampler::new().with_metrics_level(CvMetricsLevel::Summary);
+    let mut cells = [0u8; 10];
+    sampler
+        .sample_cells(
+            CellSamplerMode::Mean,
+            BorderMode::Clamp,
+            source,
+            grid,
+            cell,
+            &mut cells,
+        )
+        .unwrap();
+    assert_eq!(cells, expected_cells);
+    assert_eq!(
+        sampler.metrics().selected_backend,
+        CvBackendKind::ScalarSpecialized
+    );
+    sampler
+        .sample_cells(
+            CellSamplerMode::Max,
+            BorderMode::Clamp,
+            source,
+            grid,
+            cell,
+            &mut cells,
+        )
+        .unwrap();
+    assert_eq!(sampler.metrics().selected_backend, CvBackendKind::Scalar);
+}

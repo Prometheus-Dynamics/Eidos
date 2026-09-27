@@ -96,13 +96,7 @@ pub fn sample_cell_grid_luma_into(
             reason: "cell-grid luma output length must match grid cell count",
         });
     }
-    if mode == CellSamplerMode::Mean
-        && border == BorderMode::Clamp
-        && matches!(
-            src.kind(),
-            eidos_frame::LumaSourceKind::Native | eidos_frame::LumaSourceKind::Nv12
-        )
-    {
+    if cell_grid_uses_mean_clamp_native(mode, border, src.kind()) {
         return sample_cell_grid_luma_mean_clamp_native(src, source, grid, cell, dst);
     }
     for y in 0..grid.cells_y {
@@ -209,6 +203,21 @@ pub fn fill_homography_luma_patch_into(
         InterpolationKernel::Bilinear,
         dst,
     )
+}
+
+/// Whether [`sample_cell_grid_luma_into`] takes its specialized
+/// native-plane Mean/Clamp route rather than per-sample border handling.
+pub(crate) fn cell_grid_uses_mean_clamp_native(
+    mode: CellSamplerMode,
+    border: BorderMode,
+    kind: eidos_frame::LumaSourceKind,
+) -> bool {
+    mode == CellSamplerMode::Mean
+        && border == BorderMode::Clamp
+        && matches!(
+            kind,
+            eidos_frame::LumaSourceKind::Native | eidos_frame::LumaSourceKind::Nv12
+        )
 }
 
 fn sample_cell_grid_luma_mean_clamp_native(

@@ -1,40 +1,20 @@
+use crate::luma_pair::{luma_pair_path, luma_pair_paths, luma_pair_rows};
 pub(crate) use crate::{
-    DenseBlockMatchingConfig, DenseBlockMatchingPlan, DenseBlockMatchingStep, EidosResult,
-    FlowMagnitudeOrientation, FlowVector, MotionPoint, PyramidalFlowBoundary,
-    SparseLucasKanadeArgs, SparseLucasKanadeConfig, SparseLucasKanadePlan, SparseLucasKanadeStep,
+    DenseBlockMatchingConfig, DenseBlockMatchingPlan, DenseBlockMatchingPlanner,
+    DenseBlockMatchingStep, EidosResult, FlowMagnitudeOrientation, FlowVector, MotionPoint,
+    PyramidalFlowBoundary, SparseLucasKanadeArgs, SparseLucasKanadeConfig, SparseLucasKanadePlan,
+    SparseLucasKanadePlanner, SparseLucasKanadeStep,
 };
 pub(crate) use eidos_core::EidosError;
-pub(crate) use eidos_frame::{luma_source, validate_same_dimensions};
+use eidos_core::{
+    CvBackendKind, CvDimensions, CvMetricsState, CvOperationId, CvPathKind, CvRun, FourCc,
+};
 
 pub fn plan_sparse_lucas_kanade(
     args: SparseLucasKanadeArgs<'_>,
     config: SparseLucasKanadeConfig,
 ) -> EidosResult<SparseLucasKanadePlan> {
-    validate_sparse_lucas_kanade_config(config)?;
-    validate_same_dimensions(args.prev, args.current)?;
-    let prev = luma_source(args.prev, config.luma_policy)?;
-    let current = luma_source(args.current, config.luma_policy)?;
-    let prev_rows = prev.rows()?;
-    let current_rows = current.rows()?;
-    if prev_rows.len() != current_rows.len() || prev_rows.width() != current_rows.width() {
-        return Err(EidosError::IncompatibleFrames {
-            reason: "sparse Lucas-Kanade luma source shapes differ",
-        });
-    }
-    validate_flow_points(args.points, prev_rows.width(), prev_rows.len())?;
-    Ok(SparseLucasKanadePlan {
-        width: prev_rows.width(),
-        height: prev_rows.len(),
-        point_count: args.points.len(),
-        config,
-        steps: vec![
-            SparseLucasKanadeStep::ValidateInputs,
-            SparseLucasKanadeStep::BuildImagePyramids,
-            SparseLucasKanadeStep::TrackCoarseToFine,
-            SparseLucasKanadeStep::RejectWeakOrDivergedTracks,
-            SparseLucasKanadeStep::EmitFlowVectors,
-        ],
-    })
+    SparseLucasKanadePlanner::new(config).plan(args)
 }
 
 pub fn plan_dense_block_matching(
@@ -42,32 +22,134 @@ pub fn plan_dense_block_matching(
     current: &eidos_core::FrameLease,
     config: DenseBlockMatchingConfig,
 ) -> EidosResult<DenseBlockMatchingPlan> {
-    validate_dense_block_matching_config(config)?;
-    validate_same_dimensions(prev, current)?;
-    let prev = luma_source(prev, config.luma_policy)?;
-    let current = luma_source(current, config.luma_policy)?;
-    let prev_rows = prev.rows()?;
-    let current_rows = current.rows()?;
-    if prev_rows.len() != current_rows.len() || prev_rows.width() != current_rows.width() {
-        return Err(EidosError::IncompatibleFrames {
-            reason: "dense block-matching luma source shapes differ",
-        });
-    }
-    let stride = config.stride as usize;
-    Ok(DenseBlockMatchingPlan {
-        width: prev_rows.width(),
-        height: prev_rows.len(),
-        grid_width: prev_rows.width().div_ceil(stride),
-        grid_height: prev_rows.len().div_ceil(stride),
-        config,
-        steps: vec![
-            DenseBlockMatchingStep::ValidateInputs,
-            DenseBlockMatchingStep::BuildSearchGrid,
-            DenseBlockMatchingStep::CompareCandidateBlocks,
-            DenseBlockMatchingStep::EmitDenseFlowField,
-        ],
-    })
+    DenseBlockMatchingPlanner::new(config).plan(prev, current)
 }
+
+impl SparseLucasKanadePlanner {
+    pub fn new(config: SparseLucasKanadeConfig) -> Self {
+        Self {
+            config,
+            metrics: CvMetricsState::new(CvOperationId::MotionSparseLucasKanade),
+        }
+    }
+
+    pub fn config(&self) -> SparseLucasKanadeConfig {
+        self.config
+    }
+
+    pub fn plan(&mut self, args: SparseLucasKanadeArgs<'_>) -> EidosResult<SparseLucasKanadePlan> {
+        let config = self.config;
+        measure_flow_plan(&mut self.metrics, args.prev, || {
+            validate_sparse_lucas_kanade_config(config)?;
+            let (prev_rows, current_rows) = luma_pair_rows(
+                args.prev,
+                args.current,
+                config.luma_policy,
+                "sparse Lucas-Kanade luma source shapes differ",
+            )?;
+            validate_flow_points(args.points, prev_rows.width(), prev_rows.len())?;
+            let plan = SparseLucasKanadePlan {
+                width: prev_rows.width(),
+                height: prev_rows.len(),
+                point_count: args.points.len(),
+                config,
+                steps: vec![
+                    SparseLucasKanadeStep::ValidateInputs,
+                    SparseLucasKanadeStep::BuildImagePyramids,
+                    SparseLucasKanadeStep::TrackCoarseToFine,
+                    SparseLucasKanadeStep::RejectWeakOrDivergedTracks,
+                    SparseLucasKanadeStep::EmitFlowVectors,
+                ],
+            };
+            Ok((plan, luma_pair_path(prev_rows.kind(), current_rows.kind())))
+        })
+    }
+}
+
+impl DenseBlockMatchingPlanner {
+    pub fn new(config: DenseBlockMatchingConfig) -> Self {
+        Self {
+            config,
+            metrics: CvMetricsState::new(CvOperationId::MotionDenseBlockMatching),
+        }
+    }
+
+    pub fn config(&self) -> DenseBlockMatchingConfig {
+        self.config
+    }
+
+    pub fn plan(
+        &mut self,
+        prev: &eidos_core::FrameLease,
+        current: &eidos_core::FrameLease,
+    ) -> EidosResult<DenseBlockMatchingPlan> {
+        let config = self.config;
+        measure_flow_plan(&mut self.metrics, prev, || {
+            validate_dense_block_matching_config(config)?;
+            let (prev_rows, current_rows) = luma_pair_rows(
+                prev,
+                current,
+                config.luma_policy,
+                "dense block-matching luma source shapes differ",
+            )?;
+            let stride = config.stride as usize;
+            let plan = DenseBlockMatchingPlan {
+                width: prev_rows.width(),
+                height: prev_rows.len(),
+                grid_width: prev_rows.width().div_ceil(stride),
+                grid_height: prev_rows.len().div_ceil(stride),
+                config,
+                steps: vec![
+                    DenseBlockMatchingStep::ValidateInputs,
+                    DenseBlockMatchingStep::BuildSearchGrid,
+                    DenseBlockMatchingStep::CompareCandidateBlocks,
+                    DenseBlockMatchingStep::EmitDenseFlowField,
+                ],
+            };
+            Ok((plan, luma_pair_path(prev_rows.kind(), current_rows.kind())))
+        })
+    }
+}
+
+/// Times one flow-planning call. Planning validates inputs and sizes the
+/// work but reads no pixels, so no kernel backend is reported.
+fn measure_flow_plan<T>(
+    metrics: &mut CvMetricsState,
+    prev: &eidos_core::FrameLease,
+    work: impl FnOnce() -> EidosResult<(T, CvPathKind)>,
+) -> EidosResult<T> {
+    let descriptor = prev.descriptor();
+    metrics.measure(
+        descriptor.fourcc,
+        FourCc::R8,
+        CvDimensions::from(&descriptor),
+        || {
+            let (plan, path) = work()?;
+            Ok((plan, CvRun::new(path, CvBackendKind::Unknown)))
+        },
+    )
+}
+
+eidos_core::impl_cv_instrumented_op!(
+    SparseLucasKanadePlanner,
+    CvOperationId::MotionSparseLucasKanade,
+    paths = SPARSE_LUCAS_KANADE_PATHS
+);
+
+eidos_core::impl_cv_instrumented_op!(
+    DenseBlockMatchingPlanner,
+    CvOperationId::MotionDenseBlockMatching,
+    paths = DENSE_BLOCK_MATCHING_PATHS
+);
+
+luma_pair_paths!(
+    SPARSE_LUCAS_KANADE_PATHS,
+    CvOperationId::MotionSparseLucasKanade
+);
+luma_pair_paths!(
+    DENSE_BLOCK_MATCHING_PATHS,
+    CvOperationId::MotionDenseBlockMatching
+);
 
 pub fn flow_magnitude_orientation(flow: FlowVector) -> FlowMagnitudeOrientation {
     let magnitude = (flow.dx * flow.dx + flow.dy * flow.dy).sqrt();

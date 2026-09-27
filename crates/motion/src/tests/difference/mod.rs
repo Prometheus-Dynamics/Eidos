@@ -560,7 +560,7 @@ fn absolute_roi_threshold_and_heatmap_trail_primitives_work() {
     assert_eq!(&plane.data()[5..9], &[0, 0, 30, 0]);
     assert_eq!(
         roi_absolute.metrics().selected_backend,
-        CvBackendKind::ScalarSpecialized
+        CvBackendKind::Scalar
     );
     assert_eq!(
         roi_absolute.metrics().selected_parallelism,
@@ -568,24 +568,31 @@ fn absolute_roi_threshold_and_heatmap_trail_primitives_work() {
     );
 
     let mut roi_mask = motion_mask(4, 2, 0);
-    FrameDifference::new(FrameDifferenceConfig {
+    let mut roi_difference = FrameDifference::new(FrameDifferenceConfig {
         threshold: 20,
         ..FrameDifferenceConfig::default()
     })
-    .apply_roi(FrameDifferenceRoiArgs {
-        prev: &prev,
-        current: &current,
-        dst: &mut roi_mask,
-        roi: eidos_frame::FrameRoi {
-            x: 2,
-            y: 0,
-            width: 2,
-            height: 2,
-        },
-    })
-    .expect("roi difference");
+    .with_metrics_level(CvMetricsLevel::Summary);
+    roi_difference
+        .apply_roi(FrameDifferenceRoiArgs {
+            prev: &prev,
+            current: &current,
+            dst: &mut roi_mask,
+            roi: eidos_frame::FrameRoi {
+                x: 2,
+                y: 0,
+                width: 2,
+                height: 2,
+            },
+        })
+        .expect("roi difference");
     let plane = roi_mask.as_frame().planes().pop().expect("roi plane");
     assert_eq!(&plane.data()[0..8], &[0, 0, 255, 0, 0, 0, 255, 0]);
+    // The ROI route reads pixel by pixel, never through a vector leaf.
+    assert_eq!(
+        roi_difference.metrics().selected_backend,
+        CvBackendKind::Scalar
+    );
 
     let mut hysteresis = motion_mask(4, 2, 0);
     let mut threshold = ThresholdDifference::new(ThresholdDifferenceConfig {

@@ -19,7 +19,8 @@ pub use access::{
 pub use stats::{
     LumaRowPairDeltaHistogramStats, LumaRowPairDeltaStats, build_luma_histogram_rows,
     ensure_luma_row_ring_row, luma_row_pair_delta_histogram_stats, luma_row_pair_delta_stats,
-    min_max_luma_rows, sum_abs_diff_luma_rows,
+    luma_row_pair_delta_stats_backend, min_max_luma_rows, sum_abs_diff_luma_rows,
+    sum_abs_diff_luma_rows_backend,
 };
 
 impl<'a> LumaSource<'a> {

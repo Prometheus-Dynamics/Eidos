@@ -77,6 +77,7 @@ pub(crate) fn run_motion_catalog_row(
     let start = Instant::now();
     let mut checksum = 0u64;
     let scratch_high_water_bytes = 0usize;
+    let operation_metrics;
 
     match row.operation {
         "absolute_difference" => {
@@ -189,43 +190,47 @@ pub(crate) fn run_motion_catalog_row(
             );
         }
         "sparse_lucas_kanade" => {
+            let mut op = SparseLucasKanadePlanner::new(SparseLucasKanadeConfig::default())
+                .with_metrics_level(CvMetricsLevel::Summary);
             for _ in 0..iterations {
-                let plan = plan_sparse_lucas_kanade(
-                    SparseLucasKanadeArgs {
-                        prev: &prev,
-                        current: &current,
-                        points: &points,
-                    },
-                    SparseLucasKanadeConfig::default(),
-                )?;
+                let plan = op.plan(SparseLucasKanadeArgs {
+                    prev: &prev,
+                    current: &current,
+                    points: &points,
+                })?;
                 checksum = checksum.saturating_add(plan.point_count as u64);
             }
+            operation_metrics = Some(op.metrics().clone());
         }
         "dense_block_matching" => {
+            let mut op = DenseBlockMatchingPlanner::new(DenseBlockMatchingConfig::default())
+                .with_metrics_level(CvMetricsLevel::Summary);
             for _ in 0..iterations {
-                let plan = plan_dense_block_matching(
-                    &prev,
-                    &current,
-                    DenseBlockMatchingConfig::default(),
-                )?;
+                let plan = op.plan(&prev, &current)?;
                 checksum = checksum.saturating_add(plan.grid_width as u64);
             }
+            operation_metrics = Some(op.metrics().clone());
         }
         "extract_regions" => {
+            let mut op = MotionRegionExtractor::new().with_metrics_level(CvMetricsLevel::Summary);
+            let mut regions = Components::default();
             for _ in 0..iterations {
-                let regions = motion_regions(&motion_input)?;
+                op.apply(&motion_input, &mut regions)?;
                 checksum = checksum.saturating_add(regions.items.len() as u64);
             }
+            operation_metrics = Some(op.metrics().clone());
         }
         "scene_change" => {
-            let config = SceneChangeConfig {
+            let mut op = SceneChangeScorer::new(SceneChangeConfig {
                 mode: SceneChangeMode::SumOnly,
                 ..SceneChangeConfig::default()
-            };
+            })
+            .with_metrics_level(CvMetricsLevel::Summary);
             for _ in 0..iterations {
-                let score = score_scene_change(&prev, &current, config)?;
+                let score = op.score(&prev, &current)?;
                 checksum = checksum.saturating_add(score.mean_abs_delta.to_bits() as u64);
             }
+            operation_metrics = Some(op.metrics().clone());
         }
         _ => {
             return Err(EidosError::OperationFailed {
@@ -238,8 +243,10 @@ pub(crate) fn run_motion_catalog_row(
         }
     }
 
-    finish_report_with_scratch(
+    finish_report_with_optional_metrics_and_memory(
         BenchReportContext::new(row, size, iterations, setup_elapsed_ns, start, checksum),
+        operation_metrics,
         scratch_high_water_bytes,
+        0,
     )
 }

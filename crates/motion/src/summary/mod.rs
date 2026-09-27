@@ -1,9 +1,12 @@
 use crate::{
-    EidosResult, MotionBounds, MotionEnergySummary, MotionRegionLifecycleConfig,
-    MotionRegionLifecycleReport, MotionRegionLifecycleWorkspace, MotionRegionTrack,
-    MotionRegionTracks, MotionRegionWorkspace,
+    EidosResult, MotionBounds, MotionEnergySummary, MotionRegionExtractor,
+    MotionRegionLifecycleConfig, MotionRegionLifecycleReport, MotionRegionLifecycleWorkspace,
+    MotionRegionTrack, MotionRegionTracks, MotionRegionWorkspace,
 };
-use eidos_core::{EidosError, MotionMask};
+use eidos_core::{
+    CvBackendKind, CvDimensions, CvMetricsState, CvOperationId, CvPathDeclaration, CvPathKind,
+    CvRun, EidosError, FourCc, MotionMask,
+};
 use eidos_mask::{Component, Components};
 
 use crate::types::MotionRun;
@@ -84,11 +87,62 @@ pub fn summarize_motion_energy(mask: &MotionMask) -> EidosResult<MotionEnergySum
 }
 
 pub fn motion_regions(mask: &MotionMask) -> EidosResult<Components> {
-    let mut workspace = MotionRegionWorkspace::new();
     let mut output = Components::default();
-    motion_regions_into(mask, &mut output, &mut workspace)?;
+    MotionRegionExtractor::new().apply(mask, &mut output)?;
     Ok(output)
 }
+
+impl MotionRegionExtractor {
+    pub fn new() -> Self {
+        Self {
+            workspace: MotionRegionWorkspace::new(),
+            metrics: CvMetricsState::new(CvOperationId::MotionRegionTracks),
+        }
+    }
+
+    pub fn workspace(&self) -> &MotionRegionWorkspace {
+        &self.workspace
+    }
+
+    /// Replaces `output` with the mask's 4-connected motion regions.
+    pub fn apply(&mut self, mask: &MotionMask, output: &mut Components) -> EidosResult<()> {
+        let descriptor = mask.as_frame().descriptor();
+        let workspace = &mut self.workspace;
+        self.metrics.measure(
+            descriptor.fourcc,
+            descriptor.fourcc,
+            CvDimensions::from(&descriptor),
+            || {
+                motion_regions_into(mask, output, workspace)?;
+                let pixels = u64::from(descriptor.width) * u64::from(descriptor.height);
+                // A generic scalar run scan plus union-find over the runs.
+                let run = CvRun::new(CvPathKind::Native, CvBackendKind::Scalar)
+                    .with_pixels(pixels, 0)
+                    .with_io_bytes(pixels, 0);
+                Ok(((), run))
+            },
+        )
+    }
+}
+
+impl Default for MotionRegionExtractor {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+eidos_core::impl_cv_instrumented_op!(
+    MotionRegionExtractor,
+    CvOperationId::MotionRegionTracks,
+    paths = MOTION_REGION_PATHS
+);
+
+const MOTION_REGION_PATHS: &[CvPathDeclaration] = &CvPathDeclaration::native_for(
+    CvOperationId::MotionRegionTracks,
+    [FourCc::R8, FourCc::GREY],
+    1,
+    0,
+);
 
 pub fn motion_regions_into(
     mask: &MotionMask,

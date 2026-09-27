@@ -113,6 +113,96 @@ pub fn sum_abs_diff_luma_rows(prev: LumaRow<'_>, current: LumaRow<'_>) -> EidosR
     }
 }
 
+/// Kernel backend [`sum_abs_diff_luma_rows`] runs for a row pair of these
+/// source kinds on this build and CPU.
+///
+/// Mirrors that function's dispatch: same-class native/NV12, YUYV, and
+/// same-layout packed pairs reach the x86 or NEON leaves when available and
+/// their specialized scalar leaves otherwise. Mixed packed layouts use a
+/// specialized scalar leaf; mixed source classes read pixel by pixel.
+pub fn sum_abs_diff_luma_rows_backend(
+    prev: LumaSourceKind,
+    current: LumaSourceKind,
+) -> eidos_core::CvBackendKind {
+    use eidos_core::CvBackendKind;
+    if !luma_row_pair_is_specialized(prev, current) {
+        return CvBackendKind::Scalar;
+    }
+    if let (LumaSourceKind::PackedColor(prev), LumaSourceKind::PackedColor(current)) =
+        (prev, current)
+        && prev != current
+    {
+        return CvBackendKind::ScalarSpecialized;
+    }
+    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    {
+        CvBackendKind::Neon
+    }
+    #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
+    {
+        use eidos_core::X86Feature;
+        let features = eidos_core::detected_x86_features();
+        match prev {
+            LumaSourceKind::Native | LumaSourceKind::Nv12
+                if features.supports(X86Feature::Sse2) =>
+            {
+                CvBackendKind::X86Sse2
+            }
+            LumaSourceKind::PackedColor(channels)
+                if channels.bytes_per_pixel() == 4
+                    && features.supports(X86Feature::Ssse3)
+                    && features.supports(X86Feature::Avx2) =>
+            {
+                CvBackendKind::X86Avx2
+            }
+            LumaSourceKind::Yuyv | LumaSourceKind::PackedColor(_)
+                if features.supports(X86Feature::Ssse3) =>
+            {
+                CvBackendKind::X86Ssse3
+            }
+            _ => CvBackendKind::ScalarSpecialized,
+        }
+    }
+    #[cfg(not(any(
+        all(feature = "neon", target_arch = "aarch64"),
+        all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))
+    )))]
+    {
+        CvBackendKind::ScalarSpecialized
+    }
+}
+
+/// Kernel backend [`luma_row_pair_delta_stats`] and
+/// [`luma_row_pair_delta_histogram_stats`] run for a row pair of these source
+/// kinds. Both are scalar: same-class pairs use specialized slice leaves and
+/// mixed classes read pixel by pixel.
+pub fn luma_row_pair_delta_stats_backend(
+    prev: LumaSourceKind,
+    current: LumaSourceKind,
+) -> eidos_core::CvBackendKind {
+    if luma_row_pair_is_specialized(prev, current) {
+        eidos_core::CvBackendKind::ScalarSpecialized
+    } else {
+        eidos_core::CvBackendKind::Scalar
+    }
+}
+
+/// Whether a row pair shares one source class, which is what the row-pair
+/// statistics kernels specialize on.
+fn luma_row_pair_is_specialized(prev: LumaSourceKind, current: LumaSourceKind) -> bool {
+    matches!(
+        (prev, current),
+        (
+            LumaSourceKind::Native | LumaSourceKind::Nv12,
+            LumaSourceKind::Native | LumaSourceKind::Nv12
+        ) | (LumaSourceKind::Yuyv, LumaSourceKind::Yuyv)
+            | (
+                LumaSourceKind::PackedColor(_),
+                LumaSourceKind::PackedColor(_)
+            )
+    )
+}
+
 pub fn luma_row_pair_delta_stats(
     prev: LumaRow<'_>,
     current: LumaRow<'_>,
