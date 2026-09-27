@@ -756,6 +756,7 @@ pub struct AdaptiveGaussianThreshold {
 pub struct BradleyRothThreshold {
     pub(crate) config: BradleyRothThresholdConfig,
     pub(crate) integral: Vec<u32>,
+    pub(crate) column_planes: Vec<u8>,
     pub(crate) metrics: CvMetricsState,
 }
 

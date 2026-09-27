@@ -66,9 +66,8 @@ fn histogram_threshold_rows(
         }
         GlobalThresholdLumaLocation::Destination => {
             // Packed and YUYV luma was materialized into the destination by
-            // the histogram pass; this pass is a plain scalar compare.
-            threshold_materialized_luma_rows(level, &mut dst_rows);
-            CvBackendKind::Scalar
+            // the histogram pass; the compare runs in place on it.
+            threshold_materialized_luma_rows(level, &mut dst_rows)
         }
     };
     Ok((level, backend))

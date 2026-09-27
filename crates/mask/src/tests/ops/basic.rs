@@ -776,9 +776,16 @@ fn reported_backend_for_grayscale_arithmetic(
 }
 
 #[test]
-fn grayscale_arithmetic_scalar_routes_do_not_report_simd_backends() {
+fn grayscale_arithmetic_routes_report_the_backend_that_wrote_them() {
     let scalar = eidos_core::CvBackendKind::ScalarSpecialized;
-    for (label, lhs, rhs, config) in [
+    // Native pairs run on the vector layer where it is the portable backend;
+    // x86 and NEON builds keep their hand-written rows.
+    let vector = if crate::luma_vector::portable_simd_selected() {
+        eidos_core::CvBackendKind::PortableSimd
+    } else {
+        scalar
+    };
+    for (label, lhs, rhs, config, expected) in [
         (
             "packed saturating add",
             FixtureFormat::Rgba,
@@ -787,6 +794,7 @@ fn grayscale_arithmetic_scalar_routes_do_not_report_simd_backends() {
                 op: GrayscaleArithmeticOp::SaturatingAdd,
                 threshold: None,
             },
+            scalar,
         ),
         (
             "mixed native and YUYV",
@@ -796,6 +804,7 @@ fn grayscale_arithmetic_scalar_routes_do_not_report_simd_backends() {
                 op: GrayscaleArithmeticOp::AbsDiff,
                 threshold: Some(10),
             },
+            scalar,
         ),
         (
             "raw packed absdiff with different channel layouts",
@@ -805,6 +814,7 @@ fn grayscale_arithmetic_scalar_routes_do_not_report_simd_backends() {
                 op: GrayscaleArithmeticOp::AbsDiff,
                 threshold: None,
             },
+            scalar,
         ),
         (
             "zero threshold fill",
@@ -814,11 +824,12 @@ fn grayscale_arithmetic_scalar_routes_do_not_report_simd_backends() {
                 op: GrayscaleArithmeticOp::AbsDiff,
                 threshold: Some(0),
             },
+            vector,
         ),
     ] {
         assert_eq!(
             reported_backend_for_grayscale_arithmetic(lhs, rhs, config),
-            scalar,
+            expected,
             "{label}"
         );
     }

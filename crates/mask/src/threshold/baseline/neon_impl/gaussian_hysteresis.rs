@@ -52,11 +52,6 @@ pub(crate) fn classify_hysteresis_strided2_row(
     unsafe { classify_hysteresis_strided2_row_neon(data, low, high, state, len) }
 }
 
-pub(crate) fn finalize_hysteresis_state_row(state: &mut [u8]) -> usize {
-    eidos_frame::backend_tally::note(Backend::Neon, state.len());
-    unsafe { finalize_hysteresis_state_row_neon(state) }
-}
-
 unsafe fn add_u8_to_u16_row_stride1_neon(
     data: &[u8],
     column_sums: &mut [u16],

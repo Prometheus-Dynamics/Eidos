@@ -412,6 +412,28 @@ pub(crate) fn adaptive_mean_threshold_rows_range(
     let row_end = row_end.min(height).max(row_start);
     let radius = config.radius;
     let full_range = row_start == 0 && row_end == height;
+    let rule = MeanRule {
+        offset: config.offset,
+        polarity,
+    };
+    // Radius 3 keeps its hand-written x86/NEON rows. `wide` widens 16-bit
+    // lanes to 32 bits lane by lane, so it only wins while a whole window
+    // sums in 16-bit lanes; the portable arrays measured slower than the
+    // scalar rows.
+    let vector_range = full_range
+        || (radius == 3 && !matches!(src.kind(), LumaSourceKind::PackedColor(_)));
+    let vector_backend = match crate::luma_vector::selected_backend() {
+        CvBackendKind::PortableSimd => box_sums_fit_i16(radius),
+        CvBackendKind::ScalarSpecialized => false,
+        _ => radius != 3,
+    };
+    if vector_range
+        && vector_backend
+        && box_threshold_supported(rule, radius)
+    {
+        let buffer = scratch.named_bytes("adaptive-mean-column-planes", window_threshold_buffer_len(src));
+        return box_threshold_rows(rule, radius, src, dst, row_start..row_end, buffer);
+    }
     if matches!(src.kind(), LumaSourceKind::Native | LumaSourceKind::Nv12) {
         if radius == 3 {
             return adaptive_mean_radius3_strided_rows_u16::<1>(

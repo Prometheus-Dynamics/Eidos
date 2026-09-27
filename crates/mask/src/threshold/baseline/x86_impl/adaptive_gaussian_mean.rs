@@ -710,24 +710,3 @@ unsafe fn classify_hysteresis_strided2_row_sse2(
     }
     x
 }
-
-pub(crate) fn finalize_hysteresis_state_row(state: &mut [u8]) -> usize {
-    if !eidos_core::detected_x86_features().supports(eidos_core::X86Feature::Sse2) {
-        return 0;
-    }
-    eidos_frame::backend_tally::note(Backend::X86Sse2, state.len());
-    unsafe { finalize_hysteresis_state_row_sse2(state) }
-}
-
-#[target_feature(enable = "sse2")]
-unsafe fn finalize_hysteresis_state_row_sse2(state: &mut [u8]) -> usize {
-    let strong = _mm_set1_epi8(2);
-    let mut x = 0usize;
-    while x + 16 <= state.len() {
-        let values = unsafe { _mm_loadu_si128(state.as_ptr().add(x) as *const __m128i) };
-        let out = _mm_cmpeq_epi8(values, strong);
-        unsafe { _mm_storeu_si128(state.as_mut_ptr().add(x) as *mut __m128i, out) };
-        x += 16;
-    }
-    x
-}

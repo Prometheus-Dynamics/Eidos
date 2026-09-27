@@ -1,4 +1,6 @@
 pub(crate) use super::*;
+use crate::luma_vector::{at_least, map_pair};
+use eidos_frame::vector::{Map2, U8x};
 pub(crate) fn grayscale_arithmetic_rows(
     config: GrayscaleArithmeticConfig,
     lhs: eidos_frame::LumaRows<'_>,
@@ -116,6 +118,10 @@ fn grayscale_arithmetic_tightly_packed(
         .ok_or(EidosError::InvalidFrameDescriptor {
             reason: "grayscale arithmetic contiguous destination is shorter than its visible span",
         })?;
+    if crate::luma_vector::portable_simd_selected() {
+        arithmetic_vector_row(config, lhs, rhs, dst);
+        return Ok(true);
+    }
     eidos_frame::grayscale_arithmetic_native_row(
         grayscale_arithmetic_mode(config.op),
         config.threshold,
@@ -124,6 +130,81 @@ fn grayscale_arithmetic_tightly_packed(
         dst,
     );
     Ok(true)
+}
+
+/// One grayscale arithmetic rule on vector lanes.
+trait ArithmeticLanes: Copy {
+    fn apply<V: U8x>(lhs: V, rhs: V) -> V;
+}
+
+macro_rules! arithmetic_lanes {
+    ($($name:ident => $method:ident),+ $(,)?) => {$(
+        #[derive(Clone, Copy)]
+        struct $name;
+        impl ArithmeticLanes for $name {
+            #[inline(always)]
+            fn apply<V: U8x>(lhs: V, rhs: V) -> V {
+                lhs.$method(rhs)
+            }
+        }
+    )+};
+}
+
+arithmetic_lanes! {
+    AbsDiffLanes => abs_diff,
+    SaturatingAddLanes => saturating_add,
+    SaturatingSubLanes => saturating_sub,
+    MinLanes => min,
+    MaxLanes => max,
+}
+
+/// `op(lhs, rhs)`, thresholded to `0`/`255` when `threshold` is set. The
+/// op and the threshold choice are type parameters, so each row loop is
+/// branch-free.
+#[derive(Clone, Copy)]
+struct ArithmeticMap<O, const THRESHOLD: bool>(u8, O);
+
+impl<O: ArithmeticLanes, const THRESHOLD: bool> Map2 for ArithmeticMap<O, THRESHOLD> {
+    #[inline(always)]
+    fn apply<V: U8x>(self, lhs: V, rhs: V) -> V {
+        let value = O::apply(lhs, rhs);
+        if THRESHOLD {
+            at_least(value, self.0)
+        } else {
+            value
+        }
+    }
+}
+
+/// Writes `config` over native luma rows on the vector layer.
+fn arithmetic_vector_row(
+    config: GrayscaleArithmeticConfig,
+    lhs: &[u8],
+    rhs: &[u8],
+    dst: &mut [u8],
+) {
+    fn run<O: ArithmeticLanes>(
+        op: O,
+        threshold: Option<u8>,
+        lhs: &[u8],
+        rhs: &[u8],
+        dst: &mut [u8],
+    ) {
+        match threshold {
+            Some(level) => map_pair(ArithmeticMap::<O, true>(level, op), lhs, rhs, dst),
+            None => map_pair(ArithmeticMap::<O, false>(0, op), lhs, rhs, dst),
+        };
+    }
+    let threshold = config.threshold;
+    match config.op {
+        GrayscaleArithmeticOp::AbsDiff => run(AbsDiffLanes, threshold, lhs, rhs, dst),
+        GrayscaleArithmeticOp::SaturatingAdd => run(SaturatingAddLanes, threshold, lhs, rhs, dst),
+        GrayscaleArithmeticOp::SaturatingSubtract => {
+            run(SaturatingSubLanes, threshold, lhs, rhs, dst)
+        }
+        GrayscaleArithmeticOp::Min => run(MinLanes, threshold, lhs, rhs, dst),
+        GrayscaleArithmeticOp::Max => run(MaxLanes, threshold, lhs, rhs, dst),
+    }
 }
 
 pub(crate) fn grayscale_arithmetic_fast_row(
@@ -143,6 +224,13 @@ pub(crate) fn grayscale_arithmetic_fast_row(
     ) {
         let lhs = lhs_row.data().get(..width)?;
         let rhs = rhs_row.data().get(..width)?;
+        // x86 and NEON keep their hand-written rows; the vector layer covers
+        // the portable backend. Packed and YUYV pairs stay on the scalar
+        // rows there: `wide` splits channels per pixel and measured slower.
+        if crate::luma_vector::portable_simd_selected() {
+            arithmetic_vector_row(config, lhs, rhs, dst);
+            return Some(());
+        }
         eidos_frame::grayscale_arithmetic_native_row(
             grayscale_arithmetic_mode(config.op),
             config.threshold,
@@ -213,5 +301,43 @@ pub(crate) fn grayscale_arithmetic_mode(
         }
         GrayscaleArithmeticOp::Min => eidos_frame::GrayscaleArithmeticMode::Min,
         GrayscaleArithmeticOp::Max => eidos_frame::GrayscaleArithmeticMode::Max,
+    }
+}
+
+#[cfg(test)]
+mod vector_tests {
+    use super::*;
+
+    /// The vector rule against the eidos-frame native row, for every op,
+    /// threshold and tail.
+    #[test]
+    fn vector_rows_match_the_frame_rows() {
+        let ops = [
+            GrayscaleArithmeticOp::AbsDiff,
+            GrayscaleArithmeticOp::SaturatingAdd,
+            GrayscaleArithmeticOp::SaturatingSubtract,
+            GrayscaleArithmeticOp::Min,
+            GrayscaleArithmeticOp::Max,
+        ];
+        for op in ops {
+            for threshold in [None, Some(0), Some(1), Some(32), Some(255)] {
+                let config = GrayscaleArithmeticConfig { op, threshold };
+                for width in (0..70).chain([257, 1000]) {
+                    let lhs: Vec<u8> = (0..width).map(|i| (i * 89 + 7) as u8).collect();
+                    let rhs: Vec<u8> = (0..width).map(|i| (i * 61 + 200) as u8).collect();
+                    let mut expected = vec![3u8; width];
+                    eidos_frame::grayscale_arithmetic_native_row(
+                        grayscale_arithmetic_mode(op),
+                        threshold,
+                        &lhs,
+                        &rhs,
+                        &mut expected,
+                    );
+                    let mut actual = vec![3u8; width];
+                    arithmetic_vector_row(config, &lhs, &rhs, &mut actual);
+                    assert_eq!(actual, expected, "{op:?} {threshold:?} width={width}");
+                }
+            }
+        }
     }
 }

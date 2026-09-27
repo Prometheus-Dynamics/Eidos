@@ -41,6 +41,7 @@ mod grid_component_gate;
 mod grid_neighborhood;
 mod grid_smooth;
 mod labeled_rowrun_range;
+mod luma_vector;
 mod mask_candidates;
 mod ops;
 mod row_threshold_runs;

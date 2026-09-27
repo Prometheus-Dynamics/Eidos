@@ -193,12 +193,6 @@ mod tests {
             }
             assert_eq!(actual, expected, "classify width {width}");
 
-            let written = finalize_hysteresis_state_row(&mut actual);
-            for value in expected.iter_mut().take(written) {
-                *value = if *value == 2 { 255 } else { 0 };
-            }
-            assert_eq!(actual, expected, "finalize width {width}");
-
             let yuyv = row(width, 2, 59);
             let mut actual = vec![0x7f; width];
             let mut expected = actual.clone();

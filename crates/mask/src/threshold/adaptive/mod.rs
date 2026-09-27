@@ -3,15 +3,17 @@ use crate::BitMaskImage;
 use crate::ThresholdPolarity;
 use crate::telemetry::luma_to_mask_paths;
 use crate::threshold::baseline::{
-    AdaptiveGaussianThresholdWork, LocalThresholdMode, adaptive_gaussian_threshold_rows,
-    adaptive_mean_threshold_bitmask, adaptive_mean_threshold_bitmask_range,
-    adaptive_mean_threshold_compact_runs, adaptive_mean_threshold_compact_runs_mask_range,
-    adaptive_mean_threshold_compact_runs_range, adaptive_mean_threshold_dark_bright_runs_range,
-    adaptive_mean_threshold_rows, adaptive_mean_threshold_rows_range, adaptive_mean_threshold_runs,
-    adaptive_mean_threshold_runs_range, add_strided_local_stats_radius3_row, local_stats_threshold,
-    local_stats_threshold_value, local_stats_threshold_value_const,
-    radius3_local_stats_edge_window, subtract_strided_local_stats_radius3_row,
-    threshold_polarity_value,
+    AdaptiveGaussianThresholdWork, BradleyRothRule, LocalThresholdMode,
+    adaptive_gaussian_threshold_rows, adaptive_mean_threshold_bitmask,
+    adaptive_mean_threshold_bitmask_range, adaptive_mean_threshold_compact_runs,
+    adaptive_mean_threshold_compact_runs_mask_range, adaptive_mean_threshold_compact_runs_range,
+    adaptive_mean_threshold_dark_bright_runs_range, adaptive_mean_threshold_rows,
+    adaptive_mean_threshold_rows_range, adaptive_mean_threshold_runs,
+    adaptive_mean_threshold_runs_range, add_strided_local_stats_radius3_row, box_threshold_rows,
+    box_threshold_supported, local_stats_threshold, local_stats_threshold_value,
+    local_stats_threshold_value_const, radius3_local_stats_edge_window,
+    subtract_strided_local_stats_radius3_row, threshold_polarity_value,
+    window_threshold_buffer_len,
 };
 use crate::threshold::output::apply_threshold_output;
 mod adaptive_mean;
@@ -133,6 +135,7 @@ impl BradleyRothThreshold {
         Self {
             config,
             integral: Vec::new(),
+            column_planes: Vec::new(),
             metrics: eidos_core::CvMetricsState::new(CvOperationId::MaskBradleyRothThreshold),
         }
     }
@@ -149,7 +152,8 @@ impl BradleyRothThreshold {
         let bytes = self
             .integral
             .capacity()
-            .saturating_mul(std::mem::size_of::<u32>());
+            .saturating_mul(std::mem::size_of::<u32>())
+            .saturating_add(self.column_planes.capacity());
         ScratchDiagnostics {
             live_bytes: bytes,
             capacity_bytes: bytes,
@@ -163,6 +167,7 @@ impl BradleyRothThreshold {
         let Self {
             config,
             integral,
+            column_planes,
             metrics,
         } = self;
         measure_luma_threshold(metrics, args.src, dst_format, full_region(args.src), || {
@@ -183,6 +188,21 @@ impl BradleyRothThreshold {
                 return Err(EidosError::IncompatibleFrames {
                     reason: "Bradley-Roth threshold source luma shape and destination mask shape differ",
                 });
+            }
+            let rule = BradleyRothRule {
+                keep_milli: i32::from(1000 - config.sensitivity_milli),
+            };
+            if bradley_roth_vector_route(rule, config.radius, source_rows) {
+                column_planes.resize(window_threshold_buffer_len(source_rows), 0);
+                let rows = 0..source_rows.len();
+                return box_threshold_rows(
+                    rule,
+                    config.radius,
+                    source_rows,
+                    &mut dst_rows,
+                    rows,
+                    column_planes,
+                );
             }
             bradley_roth_integral_threshold_rows(*config, source_rows, &mut dst_rows, integral)
         })
@@ -356,6 +376,21 @@ impl BoxLocalHighPassThreshold {
     ) -> EidosResult<MaskOutputResult<'a>> {
         apply_threshold_output(args, |src, dst| self.apply(ThresholdArgs { src, dst }))
     }
+}
+
+/// Whether Bradley-Roth runs on the vector box rows: a vector backend is
+/// selected, the window fits the column planes and 32-bit lanes, and the
+/// scalar route's saturating `u32` integral never saturates, so both
+/// routes sum the same window.
+fn bradley_roth_vector_route(
+    rule: BradleyRothRule,
+    radius: usize,
+    src: eidos_frame::LumaRows<'_>,
+) -> bool {
+    let integral_max = 2 * 255 * (src.width() as u64) * (src.len() as u64);
+    crate::luma_vector::vector_hardware_selected()
+        && box_threshold_supported(rule, radius)
+        && integral_max <= u64::from(u32::MAX)
 }
 
 fn bradley_roth_integral_threshold_rows(

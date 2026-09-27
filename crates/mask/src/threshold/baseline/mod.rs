@@ -11,6 +11,8 @@ mod hysteresis;
 pub(crate) use hysteresis::*;
 mod utils;
 pub(crate) use utils::*;
+mod window_vector;
+pub(crate) use window_vector::*;
 mod global_histogram;
 mod global_levels;
 pub(crate) use global_histogram::*;

@@ -279,13 +279,15 @@ fn materialize_yuyv_row<Counter: HistogramCounter>(
     }
 }
 
+/// Thresholds luma the histogram pass materialized into `rows`, in place,
+/// and returns the backend of the widest row.
 pub(crate) fn threshold_materialized_luma_rows(
     level: u8,
     rows: &mut eidos_core::VisibleRowsMut<'_>,
-) {
+) -> CvBackendKind {
+    let mut backend = CvBackendKind::Scalar;
     rows.for_each_row_mut(|_, mut row| {
-        for value in row.data() {
-            *value = 0u8.wrapping_sub((*value >= level) as u8);
-        }
+        backend = crate::luma_vector::map_in_place(crate::luma_vector::AtLeast(level), row.data());
     });
+    backend
 }

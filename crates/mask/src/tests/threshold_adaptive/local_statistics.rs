@@ -35,7 +35,9 @@ fn bradley_roth_threshold_uses_integral_local_mean_rule() {
     let plane = mask.as_frame().planes().pop().expect("mask plane");
     assert_eq!(&plane.data()[0..3], &[0, 255, 255]);
     assert_eq!(&plane.data()[3..4], &[0xA5]);
-    assert!(threshold.scratch_diagnostics().peak_capacity_bytes >= 8 * std::mem::size_of::<u32>());
+    // The retained buffer is the integral image, or the two column-sum byte
+    // planes on the vector route.
+    assert!(threshold.scratch_diagnostics().peak_capacity_bytes >= 2 * 3);
 }
 
 #[test]

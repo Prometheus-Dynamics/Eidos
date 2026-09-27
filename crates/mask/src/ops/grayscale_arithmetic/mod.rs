@@ -47,13 +47,13 @@ impl GrayscaleArithmetic {
             });
         }
         self.metrics.select_path(path);
-        self.metrics.select_backend(grayscale_arithmetic_backend(
-            self.config,
-            lhs_rows.kind(),
-            rhs_rows.kind(),
-        ));
-        let result =
-            grayscale_arithmetic_rows(self.config, lhs_rows, rhs_rows, args.dst.as_frame_mut());
+        // Vector-layer rows note their backend; the hand-written x86/NEON
+        // rows do not, and keep their per-path label.
+        let (result, backend) = eidos_frame::backend_tally::tally(
+            grayscale_arithmetic_backend(self.config, lhs_rows.kind(), rhs_rows.kind()),
+            || grayscale_arithmetic_rows(self.config, lhs_rows, rhs_rows, args.dst.as_frame_mut()),
+        );
+        self.metrics.select_backend(backend);
         if let Ok(execution) = &result {
             execution.record_into(&mut self.metrics);
             let pixels = u64::from(descriptor.width) * u64::from(descriptor.height);

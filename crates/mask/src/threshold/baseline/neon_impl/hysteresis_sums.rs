@@ -1,14 +1,3 @@
-unsafe fn finalize_hysteresis_state_row_neon(state: &mut [u8]) -> usize {
-    let strong = vdupq_n_u8(2);
-    let mut x = 0usize;
-    while x + 16 <= state.len() {
-        let values = vld1q_u8(state.as_ptr().add(x));
-        vst1q_u8(state.as_mut_ptr().add(x), vceqq_u8(values, strong));
-        x += 16;
-    }
-    x
-}
-
 #[inline(always)]
 unsafe fn add_u8x16_to_u16(values: uint8x16_t, column_sums: &mut [u16], x: usize) {
     let lo = vmovl_u8(vget_low_u8(values));
@@ -593,12 +582,6 @@ mod tests {
                 };
             }
             assert_eq!(actual, expected, "classify width {width}");
-
-            let written = finalize_hysteresis_state_row(&mut actual);
-            for value in expected.iter_mut().take(written) {
-                *value = if *value == 2 { 255 } else { 0 };
-            }
-            assert_eq!(actual, expected, "finalize width {width}");
 
             let yuyv = row(width, 2, 59);
             let mut actual = vec![0x7f; width];

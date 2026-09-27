@@ -174,22 +174,7 @@ fn hysteresis_threshold_rows_with_queue<Q: HysteresisQueue>(
     for y in 0..height {
         let row_start = y * stride;
         let row = &mut state[row_start..row_start + width];
-        #[cfg(all(feature = "neon", target_arch = "aarch64"))]
-        let start = super::neon::finalize_hysteresis_state_row(row);
-        #[cfg(all(
-            not(all(feature = "neon", target_arch = "aarch64")),
-            feature = "x86",
-            any(target_arch = "x86", target_arch = "x86_64")
-        ))]
-        let start = super::x86::finalize_hysteresis_state_row(row);
-        #[cfg(not(any(
-            all(feature = "neon", target_arch = "aarch64"),
-            all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))
-        )))]
-        let start = 0usize;
-        for value in &mut row[start..] {
-            *value = if *value == STRONG { 255 } else { 0 };
-        }
+        crate::luma_vector::map_in_place(crate::luma_vector::EqualTo(STRONG), row);
     }
     diagnostics.finalize_time_ns = finalize_start.elapsed().as_nanos();
     Ok(diagnostics)

@@ -112,7 +112,8 @@ fn threshold_luma_tightly_packed(
         .ok_or(EidosError::InvalidFrameDescriptor {
             reason: "threshold contiguous destination is shorter than its visible span",
         })?;
-    eidos_frame::threshold_luma_native_row(level, src, dst);
+    let backend = eidos_frame::threshold_luma_native_row_with_backend(level, src, dst);
+    eidos_frame::backend_tally::note(backend, visible_len);
     Ok(true)
 }
 
@@ -135,29 +136,26 @@ pub(crate) fn threshold_luma_fast_slice(
     let dst = dst_row.get_mut(..width)?;
     if level == 0 {
         dst.fill(255);
+        eidos_frame::backend_tally::note(CvBackendKind::Scalar, width);
         return Some(CvBackendKind::Scalar);
     }
-    match src_row.kind() {
+    let backend = match src_row.kind() {
         LumaSourceKind::Native | LumaSourceKind::Nv12 => {
             let src = src_row.data().get(..width)?;
-            Some(eidos_frame::threshold_luma_native_row_with_backend(
-                level, src, dst,
-            ))
+            eidos_frame::threshold_luma_native_row_with_backend(level, src, dst)
         }
         LumaSourceKind::Yuyv => {
             let src = src_row.data().get(..width.saturating_mul(2))?;
-            Some(eidos_frame::threshold_luma_strided_row_with_backend(
-                level, 2, width, src, dst,
-            ))
+            eidos_frame::threshold_luma_strided_row_with_backend(level, 2, width, src, dst)
         }
         LumaSourceKind::PackedColor(channels) => {
             let bpp = channels.bytes_per_pixel();
             let src = src_row.data().get(..width.saturating_mul(bpp))?;
-            Some(eidos_frame::threshold_packed_luma_row_with_backend(
-                channels, level, width, src, dst,
-            ))
+            eidos_frame::threshold_packed_luma_row_with_backend(channels, level, width, src, dst)
         }
-    }
+    };
+    eidos_frame::backend_tally::note(backend, width);
+    Some(backend)
 }
 
 #[inline]

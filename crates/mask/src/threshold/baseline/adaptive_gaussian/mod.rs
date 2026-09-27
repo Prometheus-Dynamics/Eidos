@@ -20,6 +20,25 @@ pub(crate) fn adaptive_gaussian_threshold_rows(
     let height = src.len();
     let width = src.width();
     let radius = config.radius;
+    let rule = MeanRule {
+        offset: config.offset,
+        polarity: crate::ThresholdPolarity::Binary,
+    };
+    // Native luma keeps its hand-written x86/NEON offset-5 rows. On `wide`,
+    // whose 16-to-32-bit widening goes lane by lane, only native luma beat
+    // the scalar rows; the portable arrays never did.
+    let native = matches!(src.kind(), LumaSourceKind::Native | LumaSourceKind::Nv12);
+    let vector = match crate::luma_vector::selected_backend() {
+        CvBackendKind::PortableSimd => native,
+        CvBackendKind::ScalarSpecialized => false,
+        _ => !(native && config.offset == 5),
+    };
+    if radius == 3 && vector && binomial3_threshold_supported(rule) {
+        // The luma ring doubles as the column planes and materialized luma.
+        work.luma_row_ring
+            .resize(window_threshold_buffer_len(src), 0);
+        return binomial3_threshold_rows(rule, src, dst, work.luma_row_ring);
+    }
     if radius == 3 {
         if matches!(src.kind(), LumaSourceKind::Native | LumaSourceKind::Nv12) {
             return adaptive_gaussian_radius3_strided_threshold_rows::<1>(

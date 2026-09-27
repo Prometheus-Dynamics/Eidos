@@ -1,0 +1,124 @@
+//! Mask output rows on the shared vector lanes.
+//!
+//! Kernels are written once over [`U8x`] and dispatched once per row; row
+//! tails run the same code on [`Lane1`]. Every helper notes the backend that
+//! wrote its output with [`note`], and the per-lane rules are the scalar
+//! rules, so every backend is byte-identical to the scalar rows.
+
+use eidos_core::CvBackendKind;
+use eidos_frame::backend_tally::note;
+use eidos_frame::vector::{Lane1, Map1, Map2, U8Kernel, U8x, dispatch, map2_row};
+
+/// Whether [`dispatch`] selects the portable `wide` backend on this machine.
+/// Operations whose x86/NEON rows are hand-written check this once per frame
+/// and use the vector kernels only where those rows do not exist.
+pub(crate) fn portable_simd_selected() -> bool {
+    selected_backend() == CvBackendKind::PortableSimd
+}
+
+/// The backend [`dispatch`] selects on this machine, for routes that pick
+/// the vector kernels per backend once per frame.
+pub(crate) fn selected_backend() -> CvBackendKind {
+    struct Probe;
+    impl U8Kernel for Probe {
+        type Output = ();
+        fn run<V: U8x>(self) {}
+    }
+    dispatch(Probe).1
+}
+
+/// Whether [`dispatch`] selects a hardware vector backend (x86, NEON or
+/// `wide`) rather than the portable arrays. Routes that only pay off with
+/// real vector registers check this once per frame.
+pub(crate) fn vector_hardware_selected() -> bool {
+    selected_backend() != CvBackendKind::ScalarSpecialized
+}
+
+/// `0xFF` lanes where `value >= level`, else `0`.
+#[inline(always)]
+pub(crate) fn at_least<V: U8x>(value: V, level: u8) -> V {
+    value.max(V::splat(level)).eq_mask(value)
+}
+
+/// `255` where the byte is `>= level`, else `0`.
+#[derive(Clone, Copy)]
+pub(crate) struct AtLeast(pub(crate) u8);
+
+impl Map1 for AtLeast {
+    #[inline(always)]
+    fn apply<V: U8x>(self, value: V) -> V {
+        at_least(value, self.0)
+    }
+}
+
+/// `255` where the byte equals the value, else `0`.
+#[derive(Clone, Copy)]
+pub(crate) struct EqualTo(pub(crate) u8);
+
+impl Map1 for EqualTo {
+    #[inline(always)]
+    fn apply<V: U8x>(self, value: V) -> V {
+        value.eq_mask(V::splat(self.0))
+    }
+}
+
+/// Rewrites `row` in place as `op(row)` and notes the backend.
+pub(crate) fn map_in_place<M: Map1>(op: M, row: &mut [u8]) -> CvBackendKind {
+    struct Row<'a, M> {
+        op: M,
+        row: &'a mut [u8],
+    }
+    impl<M: Map1> U8Kernel for Row<'_, M> {
+        type Output = ();
+        #[inline(always)]
+        fn run<V: U8x>(self) {
+            let full = self.row.len() / V::LANES * V::LANES;
+            let (body, tail) = self.row.split_at_mut(full);
+            for chunk in body.chunks_exact_mut(V::LANES) {
+                self.op.apply(V::load(chunk)).store(chunk);
+            }
+            for value in tail {
+                *value = self.op.apply(Lane1(*value)).0;
+            }
+        }
+    }
+    let pixels = row.len();
+    let ((), backend) = dispatch(Row { op, row });
+    note(backend, pixels);
+    backend
+}
+
+/// Writes `op(lhs, rhs)` over the common length and notes the backend.
+pub(crate) fn map_pair<M: Map2>(op: M, lhs: &[u8], rhs: &[u8], dst: &mut [u8]) -> CvBackendKind {
+    let backend = map2_row(op, lhs, rhs, dst);
+    note(backend, lhs.len().min(rhs.len()).min(dst.len()));
+    backend
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn in_place_rows_match_the_scalar_rule_for_every_tail_and_edge_value() {
+        for width in (0..70).chain([257, 1000]) {
+            let src: Vec<u8> = (0..width).map(|i| (i * 97 + 13 + width) as u8).collect();
+            for level in [0u8, 1, 2, 128, 254, 255] {
+                let mut at_least = src.clone();
+                map_in_place(AtLeast(level), &mut at_least);
+                let expected: Vec<u8> = src
+                    .iter()
+                    .map(|&v| if v >= level { 255 } else { 0 })
+                    .collect();
+                assert_eq!(at_least, expected, "at least width={width} level={level}");
+                let mut equal = src.clone();
+                map_in_place(EqualTo(level), &mut equal);
+                let expected: Vec<u8> = src
+                    .iter()
+                    .map(|&v| if v == level { 255 } else { 0 })
+                    .collect();
+                assert_eq!(equal, expected, "equal width={width} level={level}");
+            }
+        }
+    }
+}
