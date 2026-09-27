@@ -605,3 +605,134 @@ fn every_backend_matches_the_scalar_reference_for_f32_lanes() {
         }
     }
 }
+
+const TABLE: [u8; 16] = [
+    9, 200, 31, 0, 77, 255, 1, 128, 64, 3, 250, 17, 99, 42, 180, 5,
+];
+
+/// Results of the byte primitives, one row of bytes per operation, plus a
+/// per-register SAD list.
+struct BytePrimitiveJob {
+    lhs: Vec<u8>,
+    rhs: Vec<u8>,
+}
+
+impl U8Kernel for BytePrimitiveJob {
+    type Output = (Vec<u8>, Vec<u8>, Vec<u32>, usize);
+    fn run<V: U8x>(self) -> Self::Output {
+        let len = self.lhs.len();
+        let (mut looked_up, mut pairs) = (vec![0; len], vec![0; len]);
+        let mut sums = Vec::new();
+        for start in (0..len).step_by(V::LANES) {
+            let range = start..start + V::LANES;
+            let (a, b) = (
+                V::load(&self.lhs[range.clone()]),
+                V::load(&self.rhs[range.clone()]),
+            );
+            // Indices up to 31 exercise both the table and the zeroed range.
+            a.and(V::splat(31))
+                .lookup16(&TABLE)
+                .store(&mut looked_up[range]);
+            sums.push(a.sum_abs_diff(b));
+        }
+        for start in (0..len).step_by(2 * V::LANES) {
+            let range = start..start + 2 * V::LANES;
+            // Swap each pair through a split and merge.
+            let [even, odd] = V::load2(&self.lhs[range.clone()]);
+            V::store2([odd, even.not()], &mut pairs[range]);
+        }
+        (looked_up, pairs, sums, V::LANES)
+    }
+}
+
+#[test]
+fn every_backend_matches_the_scalar_reference_for_byte_primitives() {
+    let (lhs, rhs) = operands(128);
+    for (backend, (looked_up, pairs, sums, lanes)) in for_each_backend(|| BytePrimitiveJob {
+        lhs: lhs.clone(),
+        rhs: rhs.clone(),
+    }) {
+        let want_lookup: Vec<u8> = lhs
+            .iter()
+            .map(|&a| TABLE.get(usize::from(a & 31)).copied().unwrap_or(0))
+            .collect();
+        let want_pairs: Vec<u8> = lhs.chunks_exact(2).flat_map(|p| [p[1], !p[0]]).collect();
+        let want_sums: Vec<u32> = lhs
+            .chunks_exact(lanes)
+            .zip(rhs.chunks_exact(lanes))
+            .map(|(a, b)| {
+                a.iter()
+                    .zip(b)
+                    .map(|(&a, &b)| u32::from(a.abs_diff(b)))
+                    .sum()
+            })
+            .collect();
+        assert_eq!(looked_up, want_lookup, "backend {backend:?}, lookup16");
+        assert_eq!(pairs, want_pairs, "backend {backend:?}, load2/store2");
+        assert_eq!(sums, want_sums, "backend {backend:?}, sum_abs_diff");
+    }
+}
+
+/// The 16-bit multiply primitives over full-range lanes loaded from memory.
+struct MultiplyJob {
+    lhs: Vec<i16>,
+    rhs: Vec<i16>,
+}
+
+impl U8Kernel for MultiplyJob {
+    type Output = (Vec<i16>, Vec<i16>, Vec<i32>);
+    fn run<V: U8x>(self) -> Self::Output {
+        let lanes = <V::I16 as I16x>::LANES;
+        let len = self.lhs.len();
+        let (mut high, mut high_unsigned) = (vec![0; len], vec![0; len]);
+        let mut pairs = vec![0; len / 2];
+        for start in (0..len).step_by(lanes) {
+            let range = start..start + lanes;
+            let a = V::I16::load(&self.lhs[range.clone()]);
+            let b = V::I16::load(&self.rhs[range.clone()]);
+            a.mul_high(b).store(&mut high[range.clone()]);
+            a.mul_high_unsigned(b).store(&mut high_unsigned[range]);
+            a.mul_add_pairs(b).store(&mut pairs[start / 2..]);
+        }
+        (high, high_unsigned, pairs)
+    }
+}
+
+#[test]
+fn every_backend_matches_the_scalar_reference_for_16_bit_multiplies() {
+    let len = 128;
+    let spread = |i: usize, k: i32| (i as i32 * k).rem_euclid(65_536) as u16 as i16;
+    let mut lhs: Vec<i16> = (0..len).map(|i| spread(i, 12_345)).collect();
+    let mut rhs: Vec<i16> = (0..len).map(|i| spread(i + 7, -30_011)).collect();
+    // Extremes, including the one pair whose sum wraps.
+    lhs[..4].copy_from_slice(&[i16::MIN, i16::MIN, i16::MAX, -1]);
+    rhs[..4].copy_from_slice(&[i16::MIN, i16::MIN, i16::MIN, -1]);
+    let want_high: Vec<i16> = lhs
+        .iter()
+        .zip(&rhs)
+        .map(|(&a, &b)| ((i32::from(a) * i32::from(b)) >> 16) as i16)
+        .collect();
+    let want_unsigned: Vec<i16> = lhs
+        .iter()
+        .zip(&rhs)
+        .map(|(&a, &b)| ((u32::from(a as u16) * u32::from(b as u16)) >> 16) as i16)
+        .collect();
+    let want_pairs: Vec<i32> = lhs
+        .chunks_exact(2)
+        .zip(rhs.chunks_exact(2))
+        .map(|(a, b)| {
+            (i32::from(a[0]) * i32::from(b[0])).wrapping_add(i32::from(a[1]) * i32::from(b[1]))
+        })
+        .collect();
+    for (backend, (high, unsigned, pairs)) in for_each_backend(|| MultiplyJob {
+        lhs: lhs.clone(),
+        rhs: rhs.clone(),
+    }) {
+        assert_eq!(high, want_high, "backend {backend:?}, mul_high");
+        assert_eq!(
+            unsigned, want_unsigned,
+            "backend {backend:?}, mul_high_unsigned"
+        );
+        assert_eq!(pairs, want_pairs, "backend {backend:?}, mul_add_pairs");
+    }
+}

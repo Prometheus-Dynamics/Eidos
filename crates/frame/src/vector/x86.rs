@@ -85,6 +85,41 @@ impl U8x for Sse2U8 {
     fn narrow_mask(parts: [Sse2I16; 2]) -> Self {
         Self(unsafe { _mm_packs_epi16(parts[0].0, parts[1].0) })
     }
+    #[inline(always)]
+    fn load2(src: &[u8]) -> [Self; 2] {
+        assert!(src.len() >= 32);
+        unsafe {
+            let first = _mm_loadu_si128(src.as_ptr().cast());
+            let second = _mm_loadu_si128(src[16..].as_ptr().cast());
+            let low = _mm_set1_epi16(0x00FF);
+            [
+                Self(_mm_packus_epi16(
+                    _mm_and_si128(first, low),
+                    _mm_and_si128(second, low),
+                )),
+                Self(_mm_packus_epi16(
+                    _mm_srli_epi16::<8>(first),
+                    _mm_srli_epi16::<8>(second),
+                )),
+            ]
+        }
+    }
+    #[inline(always)]
+    fn store2(channels: [Self; 2], dst: &mut [u8]) {
+        assert!(dst.len() >= 32);
+        let [even, odd] = channels.map(|channel| channel.0);
+        unsafe {
+            _mm_storeu_si128(dst.as_mut_ptr().cast(), _mm_unpacklo_epi8(even, odd));
+            _mm_storeu_si128(dst[16..].as_mut_ptr().cast(), _mm_unpackhi_epi8(even, odd));
+        }
+    }
+    #[inline(always)]
+    fn sum_abs_diff(self, other: Self) -> u32 {
+        unsafe {
+            let sums = _mm_sad_epu8(self.0, other.0);
+            (_mm_cvtsi128_si32(sums) + _mm_extract_epi16::<4>(sums)) as u32
+        }
+    }
     /// SSE2 has no byte shuffle: reverse the 32-bit words, then the 16-bit
     /// halves inside each word, then the bytes inside each half.
     #[inline(always)]
@@ -245,6 +280,67 @@ impl U8x for Avx2U8 {
     fn narrow_mask(parts: [Avx2I16; 2]) -> Self {
         Self(unsafe { _mm256_packs_epi16(parts[0].0, parts[1].0) })
     }
+    /// `pshufb` zeroes lanes whose index has the high bit set and wraps the
+    /// rest; adding `0x70` with saturation maps indices of 16 and up there.
+    #[inline(always)]
+    fn lookup16(self, table: &[u8; 16]) -> Self {
+        unsafe {
+            let table = _mm256_broadcastsi128_si256(_mm_loadu_si128(table.as_ptr().cast()));
+            let index = _mm256_adds_epu8(self.0, _mm256_set1_epi8(0x70));
+            Self(_mm256_shuffle_epi8(table, index))
+        }
+    }
+    #[inline(always)]
+    fn sum_abs_diff(self, other: Self) -> u32 {
+        unsafe {
+            let sums = _mm256_sad_epu8(self.0, other.0);
+            let sums = _mm_add_epi64(
+                _mm256_castsi256_si128(sums),
+                _mm256_extracti128_si256::<1>(sums),
+            );
+            (_mm_cvtsi128_si32(sums) + _mm_extract_epi16::<4>(sums)) as u32
+        }
+    }
+    /// Packing works per 128-bit half, so the 64-bit quarters come out as
+    /// first-low, second-low, first-high, second-high and are reordered.
+    #[inline(always)]
+    fn load2(src: &[u8]) -> [Self; 2] {
+        assert!(src.len() >= 64);
+        unsafe {
+            let first = _mm256_loadu_si256(src.as_ptr().cast());
+            let second = _mm256_loadu_si256(src[32..].as_ptr().cast());
+            let low = _mm256_set1_epi16(0x00FF);
+            let even =
+                _mm256_packus_epi16(_mm256_and_si256(first, low), _mm256_and_si256(second, low));
+            let odd = _mm256_packus_epi16(
+                _mm256_srli_epi16::<8>(first),
+                _mm256_srli_epi16::<8>(second),
+            );
+            [
+                Self(_mm256_permute4x64_epi64::<0b11_01_10_00>(even)),
+                Self(_mm256_permute4x64_epi64::<0b11_01_10_00>(odd)),
+            ]
+        }
+    }
+    /// Unpacking also works per half: `low` holds pairs 0..8 and 16..24,
+    /// `high` pairs 8..16 and 24..32.
+    #[inline(always)]
+    fn store2(channels: [Self; 2], dst: &mut [u8]) {
+        assert!(dst.len() >= 64);
+        let [even, odd] = channels.map(|channel| channel.0);
+        unsafe {
+            let low = _mm256_unpacklo_epi8(even, odd);
+            let high = _mm256_unpackhi_epi8(even, odd);
+            _mm256_storeu_si256(
+                dst.as_mut_ptr().cast(),
+                _mm256_permute2x128_si256::<0x20>(low, high),
+            );
+            _mm256_storeu_si256(
+                dst[32..].as_mut_ptr().cast(),
+                _mm256_permute2x128_si256::<0x31>(low, high),
+            );
+        }
+    }
     /// Reverse the bytes inside each 128-bit half, then swap the halves.
     #[inline(always)]
     fn reverse(self) -> Self {
@@ -372,6 +468,19 @@ impl Sealed for Avx2I32 {}
 // `Sse2U8` / `Avx2U8`, which exist only inside the matching `run_*` entry.
 impl I16x for Sse2I16 {
     type I32 = Sse2I32;
+
+    #[inline(always)]
+    fn mul_high(self, other: Self) -> Self {
+        Self(unsafe { _mm_mulhi_epi16(self.0, other.0) })
+    }
+    #[inline(always)]
+    fn mul_high_unsigned(self, other: Self) -> Self {
+        Self(unsafe { _mm_mulhi_epu16(self.0, other.0) })
+    }
+    #[inline(always)]
+    fn mul_add_pairs(self, other: Self) -> Sse2I32 {
+        Sse2I32(unsafe { _mm_madd_epi16(self.0, other.0) })
+    }
     const LANES: usize = 8;
 
     #[inline(always)]
@@ -574,6 +683,19 @@ impl I32x for Sse2I32 {
 
 impl I16x for Avx2I16 {
     type I32 = Avx2I32;
+
+    #[inline(always)]
+    fn mul_high(self, other: Self) -> Self {
+        Self(unsafe { _mm256_mulhi_epi16(self.0, other.0) })
+    }
+    #[inline(always)]
+    fn mul_high_unsigned(self, other: Self) -> Self {
+        Self(unsafe { _mm256_mulhi_epu16(self.0, other.0) })
+    }
+    #[inline(always)]
+    fn mul_add_pairs(self, other: Self) -> Avx2I32 {
+        Avx2I32(unsafe { _mm256_madd_epi16(self.0, other.0) })
+    }
     const LANES: usize = 16;
 
     #[inline(always)]

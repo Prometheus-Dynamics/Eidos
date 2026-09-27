@@ -47,6 +47,25 @@ impl U8x for NeonU8 {
         }
     }
     #[inline(always)]
+    fn lookup16(self, table: &[u8; 16]) -> Self {
+        Self(unsafe { vqtbl1q_u8(vld1q_u8(table.as_ptr()), self.0) })
+    }
+    #[inline(always)]
+    fn sum_abs_diff(self, other: Self) -> u32 {
+        u32::from(unsafe { vaddlvq_u8(vabdq_u8(self.0, other.0)) })
+    }
+    #[inline(always)]
+    fn load2(src: &[u8]) -> [Self; 2] {
+        assert!(src.len() >= 32);
+        let planes = unsafe { vld2q_u8(src.as_ptr()) };
+        [Self(planes.0), Self(planes.1)]
+    }
+    #[inline(always)]
+    fn store2(channels: [Self; 2], dst: &mut [u8]) {
+        assert!(dst.len() >= 32);
+        unsafe { vst2q_u8(dst.as_mut_ptr(), uint8x16x2_t(channels[0].0, channels[1].0)) }
+    }
+    #[inline(always)]
     fn load3(src: &[u8]) -> [Self; 3] {
         assert!(src.len() >= 48);
         let planes = unsafe { vld3q_u8(src.as_ptr()) };
@@ -159,6 +178,42 @@ impl Sealed for NeonI32 {}
 // SAFETY (all methods below): NEON is part of the aarch64 baseline.
 impl I16x for NeonI16 {
     type I32 = NeonI32;
+
+    /// Full 32-bit products, then the odd (high) 16-bit halves.
+    #[inline(always)]
+    fn mul_high(self, other: Self) -> Self {
+        unsafe {
+            let low = vmull_s16(vget_low_s16(self.0), vget_low_s16(other.0));
+            let high = vmull_high_s16(self.0, other.0);
+            Self(vuzp2q_s16(
+                vreinterpretq_s16_s32(low),
+                vreinterpretq_s16_s32(high),
+            ))
+        }
+    }
+    #[inline(always)]
+    fn mul_high_unsigned(self, other: Self) -> Self {
+        unsafe {
+            let (lhs, rhs) = (
+                vreinterpretq_u16_s16(self.0),
+                vreinterpretq_u16_s16(other.0),
+            );
+            let low = vmull_u16(vget_low_u16(lhs), vget_low_u16(rhs));
+            let high = vmull_high_u16(lhs, rhs);
+            Self(vreinterpretq_s16_u16(vuzp2q_u16(
+                vreinterpretq_u16_u32(low),
+                vreinterpretq_u16_u32(high),
+            )))
+        }
+    }
+    #[inline(always)]
+    fn mul_add_pairs(self, other: Self) -> NeonI32 {
+        unsafe {
+            let low = vmull_s16(vget_low_s16(self.0), vget_low_s16(other.0));
+            let high = vmull_high_s16(self.0, other.0);
+            NeonI32(vpaddq_s32(low, high))
+        }
+    }
     const LANES: usize = 8;
 
     #[inline(always)]

@@ -1,7 +1,7 @@
 //! `wide` lane type for the `simd` feature: portable SIMD that lowers to the
 //! target's baseline vector unit.
 
-use wide::{CmpEq, CmpGe, CmpGt, f32x4, i16x8, i32x4, u8x16};
+use wide::{CmpEq, CmpGe, CmpGt, bytemuck::cast, f32x4, i8x16, i16x8, i32x4, u8x16, u16x8};
 
 use super::{F32x, I16x, I32x, U8x, sealed::Sealed};
 
@@ -32,6 +32,12 @@ impl U8x for WideU8 {
             };
             value as u8
         })))
+    }
+    #[inline(always)]
+    fn lookup16(self, table: &[u8; 16]) -> Self {
+        // `swizzle` zeroes out-of-range indices, as `lookup16` requires.
+        let index: i8x16 = cast(self.0);
+        Self(cast(u8x16::new(*table).swizzle(index)))
     }
     #[inline(always)]
     fn reverse(self) -> Self {
@@ -105,6 +111,20 @@ impl Sealed for WideI32 {}
 
 impl I16x for WideI16 {
     type I32 = WideI32;
+
+    #[inline(always)]
+    fn mul_high(self, other: Self) -> Self {
+        Self(i16x8::mul_keep_high(self.0, other.0))
+    }
+    #[inline(always)]
+    fn mul_high_unsigned(self, other: Self) -> Self {
+        let (lhs, rhs): (u16x8, u16x8) = (cast(self.0), cast(other.0));
+        Self(cast(lhs.mul_keep_high(rhs)))
+    }
+    #[inline(always)]
+    fn mul_add_pairs(self, other: Self) -> WideI32 {
+        WideI32(self.0.dot(other.0))
+    }
     const LANES: usize = 8;
 
     #[inline(always)]
@@ -287,9 +307,7 @@ impl Sealed for WideF32 {}
 
 /// A float mask's bits as 32-bit integer lanes.
 fn mask_bits(mask: f32x4) -> WideI32 {
-    WideI32(i32x4::new(
-        mask.to_array().map(|lane| lane.to_bits() as i32),
-    ))
+    WideI32(cast(mask))
 }
 
 impl F32x for WideF32 {
@@ -355,15 +373,8 @@ impl F32x for WideF32 {
     }
     #[inline(always)]
     fn select(mask: WideI32, if_set: Self, if_clear: Self) -> Self {
-        let bits = mask.0.to_array();
-        let (set, clear) = (if_set.0.to_array(), if_clear.0.to_array());
-        Self(f32x4::new(std::array::from_fn(|lane| {
-            if bits[lane] != 0 {
-                set[lane]
-            } else {
-                clear[lane]
-            }
-        })))
+        let mask: f32x4 = cast(mask.0);
+        Self(mask.blend(if_set.0, if_clear.0))
     }
     #[inline(always)]
     fn to_i32_trunc(self) -> WideI32 {

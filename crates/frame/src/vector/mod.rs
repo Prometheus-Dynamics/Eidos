@@ -105,49 +105,31 @@ pub trait U8x: Copy + sealed::Sealed {
         }
     }
 
+    /// Splits `2 * LANES` bytes of interleaved pairs into even and odd
+    /// lanes (`YUYV` luma and chroma, or interleaved `UV`).
+    fn load2(src: &[u8]) -> [Self; 2] {
+        split_channels(src)
+    }
+    /// Interleaves two registers into `2 * LANES` bytes; inverse of
+    /// [`U8x::load2`].
+    fn store2(channels: [Self; 2], dst: &mut [u8]) {
+        merge_channels(channels, dst);
+    }
     /// Splits `3 * LANES` packed bytes into three channel registers.
     fn load3(src: &[u8]) -> [Self; 3] {
-        let mut planes = [[0u8; 32]; 3];
-        for (pixel, chunk) in src[..3 * Self::LANES].chunks_exact(3).enumerate() {
-            for (plane, &value) in planes.iter_mut().zip(chunk) {
-                plane[pixel] = value;
-            }
-        }
-        planes.map(|plane| Self::load(&plane))
+        split_channels(src)
     }
     /// Interleaves three channel registers into `3 * LANES` packed bytes.
     fn store3(channels: [Self; 3], dst: &mut [u8]) {
-        let mut planes = [[0u8; 32]; 3];
-        for (plane, channel) in planes.iter_mut().zip(channels) {
-            channel.store(plane);
-        }
-        for (pixel, chunk) in dst[..3 * Self::LANES].chunks_exact_mut(3).enumerate() {
-            for (value, plane) in chunk.iter_mut().zip(&planes) {
-                *value = plane[pixel];
-            }
-        }
+        merge_channels(channels, dst);
     }
     /// Splits `4 * LANES` packed bytes into four channel registers.
     fn load4(src: &[u8]) -> [Self; 4] {
-        let mut planes = [[0u8; 32]; 4];
-        for (pixel, chunk) in src[..4 * Self::LANES].chunks_exact(4).enumerate() {
-            for (plane, &value) in planes.iter_mut().zip(chunk) {
-                plane[pixel] = value;
-            }
-        }
-        planes.map(|plane| Self::load(&plane))
+        split_channels(src)
     }
     /// Interleaves four channel registers into `4 * LANES` packed bytes.
     fn store4(channels: [Self; 4], dst: &mut [u8]) {
-        let mut planes = [[0u8; 32]; 4];
-        for (plane, channel) in planes.iter_mut().zip(channels) {
-            channel.store(plane);
-        }
-        for (pixel, chunk) in dst[..4 * Self::LANES].chunks_exact_mut(4).enumerate() {
-            for (value, plane) in chunk.iter_mut().zip(&planes) {
-                *value = plane[pixel];
-            }
-        }
+        merge_channels(channels, dst);
     }
 
     /// Loads the first `LANES` bytes of `src`, which must hold at least that
@@ -182,6 +164,60 @@ pub trait U8x: Copy + sealed::Sealed {
     fn select(mask: Self, if_set: Self, if_clear: Self) -> Self {
         mask.and(if_set).or(mask.not().and(if_clear))
     }
+    /// Replaces each lane `i` with `table[i]`; lanes of 16 or more become 0.
+    fn lookup16(self, table: &[u8; 16]) -> Self {
+        let mut lanes = [0u8; 32];
+        self.store(&mut lanes);
+        for lane in &mut lanes[..Self::LANES] {
+            *lane = table.get(usize::from(*lane)).copied().unwrap_or(0);
+        }
+        Self::load(&lanes)
+    }
+    /// Sum of `|self - other|` over all lanes.
+    fn sum_abs_diff(self, other: Self) -> u32 {
+        let mut lanes = [0u8; 32];
+        self.abs_diff(other).store(&mut lanes);
+        lanes[..Self::LANES]
+            .iter()
+            .map(|&lane| u32::from(lane))
+            .sum()
+    }
+}
+
+/// Portable channel split behind [`U8x::load2`], [`U8x::load3`] and
+/// [`U8x::load4`]: gathers each channel into a plane, then loads it.
+fn split_channels<V: U8x, const N: usize>(src: &[u8]) -> [V; N] {
+    let mut planes = [[0u8; 32]; N];
+    for (pixel, chunk) in src[..N * V::LANES].chunks_exact(N).enumerate() {
+        for (plane, &value) in planes.iter_mut().zip(chunk) {
+            plane[pixel] = value;
+        }
+    }
+    planes.map(|plane| V::load(&plane))
+}
+
+/// Inverse of [`split_channels`].
+fn merge_channels<V: U8x, const N: usize>(channels: [V; N], dst: &mut [u8]) {
+    let mut planes = [[0u8; 32]; N];
+    for (plane, channel) in planes.iter_mut().zip(channels) {
+        channel.store(plane);
+    }
+    for (pixel, chunk) in dst[..N * V::LANES].chunks_exact_mut(N).enumerate() {
+        for (value, plane) in chunk.iter_mut().zip(&planes) {
+            *value = plane[pixel];
+        }
+    }
+}
+
+/// Applies `op` to every lane pair of two 16-bit registers, through arrays.
+fn i16_lanewise<T: I16x>(a: T, b: T, op: impl Fn(i16, i16) -> i16) -> T {
+    let (mut lhs, mut rhs) = ([0i16; 16], [0i16; 16]);
+    a.store(&mut lhs);
+    b.store(&mut rhs);
+    for (lhs, rhs) in lhs.iter_mut().zip(rhs) {
+        *lhs = op(*lhs, rhs);
+    }
+    T::load(&lhs)
 }
 
 /// Signed 16-bit lanes, reached by [`U8x::widen`].
@@ -220,6 +256,29 @@ pub trait I16x: Copy + sealed::Sealed {
             .or(mask.xor(Self::all_ones()).and(if_clear))
     }
     fn all_ones() -> Self;
+    /// High 16 bits of each signed lane product.
+    fn mul_high(self, other: Self) -> Self {
+        i16_lanewise(self, other, |a, b| {
+            ((i32::from(a) * i32::from(b)) >> 16) as i16
+        })
+    }
+    /// High 16 bits of each lane product, reading the lanes as `u16`.
+    fn mul_high_unsigned(self, other: Self) -> Self {
+        i16_lanewise(self, other, |a, b| {
+            ((u32::from(a as u16) * u32::from(b as u16)) >> 16) as i16
+        })
+    }
+    /// Multiplies lanes to 32 bits and adds neighbours: output lane `i` is
+    /// `self[2i] * other[2i] + self[2i + 1] * other[2i + 1]`, wrapping.
+    fn mul_add_pairs(self, other: Self) -> Self::I32 {
+        let (mut lhs, mut rhs) = ([0i16; 16], [0i16; 16]);
+        self.store(&mut lhs);
+        other.store(&mut rhs);
+        let product = |lane: usize| i32::from(lhs[lane]) * i32::from(rhs[lane]);
+        let sums: [i32; 8] =
+            std::array::from_fn(|pair| product(2 * pair).wrapping_add(product(2 * pair + 1)));
+        Self::I32::load(&sums)
+    }
     /// Sign-extends into two 32-bit registers; [`I16x::narrow_sat`] inverts it.
     fn widen(self) -> [Self::I32; 2];
     /// Packs two 32-bit registers back, clamping to the `i16` range.
