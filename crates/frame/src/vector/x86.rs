@@ -13,7 +13,7 @@ use std::arch::x86_64::*;
 
 use eidos_core::{CvBackendKind, X86Feature, detected_x86_features};
 
-use super::{I16x, I32x, U8Kernel, U8x, sealed::Sealed};
+use super::{F32x, I16x, I32Of, I32x, U8Kernel, U8x, sealed::Sealed};
 
 pub(super) fn dispatch<K: U8Kernel>(kernel: K) -> Result<(K::Output, CvBackendKind), K> {
     let features = detected_x86_features();
@@ -186,6 +186,61 @@ impl U8x for Avx2U8 {
     fn narrow_sat(parts: [Avx2I16; 2]) -> Self {
         Self(unsafe { _mm256_packus_epi16(parts[0].0, parts[1].0) })
     }
+    // `widen` interleaves the two 128-bit halves: part 0 holds lanes 0..8
+    // and 16..24, part 1 lanes 8..16 and 24..32. Wide buffers are assembled
+    // the same way.
+    #[inline(always)]
+    fn load_i16_wide(src: &[i16]) -> [Avx2I16; 2] {
+        assert!(src.len() >= 32);
+        unsafe {
+            let at = |offset: usize| _mm_loadu_si128(src[offset..].as_ptr().cast());
+            [
+                Avx2I16(_mm256_set_m128i(at(16), at(0))),
+                Avx2I16(_mm256_set_m128i(at(24), at(8))),
+            ]
+        }
+    }
+    #[inline(always)]
+    fn store_i16_wide(parts: [Avx2I16; 2], dst: &mut [i16]) {
+        assert!(dst.len() >= 32);
+        unsafe {
+            let mut put = |offset: usize, value: __m128i| {
+                _mm_storeu_si128(dst[offset..].as_mut_ptr().cast(), value);
+            };
+            put(0, _mm256_castsi256_si128(parts[0].0));
+            put(16, _mm256_extracti128_si256::<1>(parts[0].0));
+            put(8, _mm256_castsi256_si128(parts[1].0));
+            put(24, _mm256_extracti128_si256::<1>(parts[1].0));
+        }
+    }
+    // Widening twice keeps that per-half interleave: quarter [i][j] holds
+    // lanes 8i + 4j .. +4 in its low half and the same plus 16 in its high.
+    #[inline(always)]
+    fn load_i32_wide(src: &[i32]) -> [[I32Of<Self>; 2]; 2] {
+        assert!(src.len() >= 32);
+        unsafe {
+            let at = |offset: usize| _mm_loadu_si128(src[offset..].as_ptr().cast());
+            let quarter = |low: usize| Avx2I32(_mm256_set_m128i(at(low + 16), at(low)));
+            [[quarter(0), quarter(4)], [quarter(8), quarter(12)]]
+        }
+    }
+    #[inline(always)]
+    fn store_i32_wide(quarters: [[I32Of<Self>; 2]; 2], dst: &mut [i32]) {
+        assert!(dst.len() >= 32);
+        unsafe {
+            for (index, register) in quarters.into_iter().flatten().enumerate() {
+                let low = index * 4;
+                _mm_storeu_si128(
+                    dst[low..].as_mut_ptr().cast(),
+                    _mm256_castsi256_si128(register.0),
+                );
+                _mm_storeu_si128(
+                    dst[low + 16..].as_mut_ptr().cast(),
+                    _mm256_extracti128_si256::<1>(register.0),
+                );
+            }
+        }
+    }
     #[inline(always)]
     fn narrow_mask(parts: [Avx2I16; 2]) -> Self {
         Self(unsafe { _mm256_packs_epi16(parts[0].0, parts[1].0) })
@@ -317,6 +372,18 @@ impl Sealed for Avx2I32 {}
 // `Sse2U8` / `Avx2U8`, which exist only inside the matching `run_*` entry.
 impl I16x for Sse2I16 {
     type I32 = Sse2I32;
+    const LANES: usize = 8;
+
+    #[inline(always)]
+    fn load(src: &[i16]) -> Self {
+        assert!(src.len() >= 8);
+        Self(unsafe { _mm_loadu_si128(src.as_ptr().cast()) })
+    }
+    #[inline(always)]
+    fn store(self, dst: &mut [i16]) {
+        assert!(dst.len() >= 8);
+        unsafe { _mm_storeu_si128(dst.as_mut_ptr().cast(), self.0) }
+    }
     #[inline(always)]
     fn eq_mask(self, other: Self) -> Self {
         Self(unsafe { _mm_cmpeq_epi16(self.0, other.0) })
@@ -400,6 +467,23 @@ impl I16x for Sse2I16 {
 }
 
 impl I32x for Sse2I32 {
+    type F32 = Sse2F32;
+    const LANES: usize = 4;
+
+    #[inline(always)]
+    fn load(src: &[i32]) -> Self {
+        assert!(src.len() >= 4);
+        Self(unsafe { _mm_loadu_si128(src.as_ptr().cast()) })
+    }
+    #[inline(always)]
+    fn store(self, dst: &mut [i32]) {
+        assert!(dst.len() >= 4);
+        unsafe { _mm_storeu_si128(dst.as_mut_ptr().cast(), self.0) }
+    }
+    #[inline(always)]
+    fn to_f32(self) -> Sse2F32 {
+        Sse2F32(unsafe { _mm_cvtepi32_ps(self.0) })
+    }
     #[inline(always)]
     fn eq_mask(self, other: Self) -> Self {
         Self(unsafe { _mm_cmpeq_epi32(self.0, other.0) })
@@ -490,6 +574,18 @@ impl I32x for Sse2I32 {
 
 impl I16x for Avx2I16 {
     type I32 = Avx2I32;
+    const LANES: usize = 16;
+
+    #[inline(always)]
+    fn load(src: &[i16]) -> Self {
+        assert!(src.len() >= 16);
+        Self(unsafe { _mm256_loadu_si256(src.as_ptr().cast()) })
+    }
+    #[inline(always)]
+    fn store(self, dst: &mut [i16]) {
+        assert!(dst.len() >= 16);
+        unsafe { _mm256_storeu_si256(dst.as_mut_ptr().cast(), self.0) }
+    }
     #[inline(always)]
     fn eq_mask(self, other: Self) -> Self {
         Self(unsafe { _mm256_cmpeq_epi16(self.0, other.0) })
@@ -573,6 +669,23 @@ impl I16x for Avx2I16 {
 }
 
 impl I32x for Avx2I32 {
+    type F32 = Avx2F32;
+    const LANES: usize = 8;
+
+    #[inline(always)]
+    fn load(src: &[i32]) -> Self {
+        assert!(src.len() >= 8);
+        Self(unsafe { _mm256_loadu_si256(src.as_ptr().cast()) })
+    }
+    #[inline(always)]
+    fn store(self, dst: &mut [i32]) {
+        assert!(dst.len() >= 8);
+        unsafe { _mm256_storeu_si256(dst.as_mut_ptr().cast(), self.0) }
+    }
+    #[inline(always)]
+    fn to_f32(self) -> Avx2F32 {
+        Avx2F32(unsafe { _mm256_cvtepi32_ps(self.0) })
+    }
     #[inline(always)]
     fn eq_mask(self, other: Self) -> Self {
         Self(unsafe { _mm256_cmpeq_epi32(self.0, other.0) })
@@ -757,5 +870,175 @@ fn interleave4_16(channels: [__m128i; 4], dst: &mut [u8]) {
                 _mm_shuffle_epi8(register, group),
             );
         }
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct Sse2F32(__m128);
+
+impl Sealed for Sse2F32 {}
+
+// SAFETY (all methods): reached only from `Sse2I32::to_f32`, inside the
+// matching `run_*` entry. Loads and stores check the slice length first.
+impl F32x for Sse2F32 {
+    type I32 = Sse2I32;
+    const LANES: usize = 4;
+
+    #[inline(always)]
+    fn splat(value: f32) -> Self {
+        Self(unsafe { _mm_set1_ps(value) })
+    }
+    #[inline(always)]
+    fn load(src: &[f32]) -> Self {
+        assert!(src.len() >= 4);
+        Self(unsafe { _mm_loadu_ps(src.as_ptr()) })
+    }
+    #[inline(always)]
+    fn store(self, dst: &mut [f32]) {
+        assert!(dst.len() >= 4);
+        unsafe { _mm_storeu_ps(dst.as_mut_ptr(), self.0) }
+    }
+    #[inline(always)]
+    fn add(self, other: Self) -> Self {
+        Self(unsafe { _mm_add_ps(self.0, other.0) })
+    }
+    #[inline(always)]
+    fn sub(self, other: Self) -> Self {
+        Self(unsafe { _mm_sub_ps(self.0, other.0) })
+    }
+    #[inline(always)]
+    fn mul(self, other: Self) -> Self {
+        Self(unsafe { _mm_mul_ps(self.0, other.0) })
+    }
+    #[inline(always)]
+    fn div(self, other: Self) -> Self {
+        Self(unsafe { _mm_div_ps(self.0, other.0) })
+    }
+    #[inline(always)]
+    fn sqrt(self) -> Self {
+        Self(unsafe { _mm_sqrt_ps(self.0) })
+    }
+    #[inline(always)]
+    fn min(self, other: Self) -> Self {
+        Self(unsafe { _mm_min_ps(self.0, other.0) })
+    }
+    #[inline(always)]
+    fn max(self, other: Self) -> Self {
+        Self(unsafe { _mm_max_ps(self.0, other.0) })
+    }
+    #[inline(always)]
+    fn abs(self) -> Self {
+        Self(unsafe { _mm_and_ps(self.0, _mm_castsi128_ps(_mm_set1_epi32(0x7FFF_FFFF))) })
+    }
+    #[inline(always)]
+    fn eq_mask(self, other: Self) -> Sse2I32 {
+        Sse2I32(unsafe { _mm_castps_si128(_mm_cmpeq_ps(self.0, other.0)) })
+    }
+    #[inline(always)]
+    fn gt_mask(self, other: Self) -> Sse2I32 {
+        Sse2I32(unsafe { _mm_castps_si128(_mm_cmpgt_ps(self.0, other.0)) })
+    }
+    #[inline(always)]
+    fn ge_mask(self, other: Self) -> Sse2I32 {
+        Sse2I32(unsafe { _mm_castps_si128(_mm_cmpge_ps(self.0, other.0)) })
+    }
+    #[inline(always)]
+    fn select(mask: Sse2I32, if_set: Self, if_clear: Self) -> Self {
+        unsafe {
+            let mask = _mm_castsi128_ps(mask.0);
+            Self(_mm_or_ps(
+                _mm_and_ps(mask, if_set.0),
+                _mm_andnot_ps(mask, if_clear.0),
+            ))
+        }
+    }
+    #[inline(always)]
+    fn to_i32_trunc(self) -> Sse2I32 {
+        Sse2I32(unsafe { _mm_cvttps_epi32(self.0) })
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct Avx2F32(__m256);
+
+impl Sealed for Avx2F32 {}
+
+// SAFETY (all methods): reached only from `Avx2I32::to_f32`, inside the
+// matching `run_*` entry. Loads and stores check the slice length first.
+impl F32x for Avx2F32 {
+    type I32 = Avx2I32;
+    const LANES: usize = 8;
+
+    #[inline(always)]
+    fn splat(value: f32) -> Self {
+        Self(unsafe { _mm256_set1_ps(value) })
+    }
+    #[inline(always)]
+    fn load(src: &[f32]) -> Self {
+        assert!(src.len() >= 8);
+        Self(unsafe { _mm256_loadu_ps(src.as_ptr()) })
+    }
+    #[inline(always)]
+    fn store(self, dst: &mut [f32]) {
+        assert!(dst.len() >= 8);
+        unsafe { _mm256_storeu_ps(dst.as_mut_ptr(), self.0) }
+    }
+    #[inline(always)]
+    fn add(self, other: Self) -> Self {
+        Self(unsafe { _mm256_add_ps(self.0, other.0) })
+    }
+    #[inline(always)]
+    fn sub(self, other: Self) -> Self {
+        Self(unsafe { _mm256_sub_ps(self.0, other.0) })
+    }
+    #[inline(always)]
+    fn mul(self, other: Self) -> Self {
+        Self(unsafe { _mm256_mul_ps(self.0, other.0) })
+    }
+    #[inline(always)]
+    fn div(self, other: Self) -> Self {
+        Self(unsafe { _mm256_div_ps(self.0, other.0) })
+    }
+    #[inline(always)]
+    fn sqrt(self) -> Self {
+        Self(unsafe { _mm256_sqrt_ps(self.0) })
+    }
+    #[inline(always)]
+    fn min(self, other: Self) -> Self {
+        Self(unsafe { _mm256_min_ps(self.0, other.0) })
+    }
+    #[inline(always)]
+    fn max(self, other: Self) -> Self {
+        Self(unsafe { _mm256_max_ps(self.0, other.0) })
+    }
+    #[inline(always)]
+    fn abs(self) -> Self {
+        Self(unsafe { _mm256_and_ps(self.0, _mm256_castsi256_ps(_mm256_set1_epi32(0x7FFF_FFFF))) })
+    }
+    #[inline(always)]
+    fn eq_mask(self, other: Self) -> Avx2I32 {
+        Avx2I32(unsafe { _mm256_castps_si256(_mm256_cmp_ps::<_CMP_EQ_OQ>(self.0, other.0)) })
+    }
+    #[inline(always)]
+    fn gt_mask(self, other: Self) -> Avx2I32 {
+        Avx2I32(unsafe { _mm256_castps_si256(_mm256_cmp_ps::<_CMP_GT_OQ>(self.0, other.0)) })
+    }
+    #[inline(always)]
+    fn ge_mask(self, other: Self) -> Avx2I32 {
+        Avx2I32(unsafe { _mm256_castps_si256(_mm256_cmp_ps::<_CMP_GE_OQ>(self.0, other.0)) })
+    }
+    #[inline(always)]
+    fn select(mask: Avx2I32, if_set: Self, if_clear: Self) -> Self {
+        unsafe {
+            let mask = _mm256_castsi256_ps(mask.0);
+            Self(_mm256_or_ps(
+                _mm256_and_ps(mask, if_set.0),
+                _mm256_andnot_ps(mask, if_clear.0),
+            ))
+        }
+    }
+    #[inline(always)]
+    fn to_i32_trunc(self) -> Avx2I32 {
+        Avx2I32(unsafe { _mm256_cvttps_epi32(self.0) })
     }
 }

@@ -4,7 +4,7 @@
 
 use std::arch::aarch64::*;
 
-use super::{I16x, I32x, U8Kernel, U8x, sealed::Sealed};
+use super::{F32x, I16x, I32x, U8Kernel, U8x, sealed::Sealed};
 
 pub(super) fn run<K: U8Kernel>(kernel: K) -> K::Output {
     kernel.run::<NeonU8>()
@@ -159,6 +159,18 @@ impl Sealed for NeonI32 {}
 // SAFETY (all methods below): NEON is part of the aarch64 baseline.
 impl I16x for NeonI16 {
     type I32 = NeonI32;
+    const LANES: usize = 8;
+
+    #[inline(always)]
+    fn load(src: &[i16]) -> Self {
+        assert!(src.len() >= 8);
+        Self(unsafe { vld1q_s16(src.as_ptr()) })
+    }
+    #[inline(always)]
+    fn store(self, dst: &mut [i16]) {
+        assert!(dst.len() >= 8);
+        unsafe { vst1q_s16(dst.as_mut_ptr(), self.0) }
+    }
     #[inline(always)]
     fn eq_mask(self, other: Self) -> Self {
         Self(unsafe { vreinterpretq_s16_u16(vceqq_s16(self.0, other.0)) })
@@ -236,6 +248,23 @@ impl I16x for NeonI16 {
 }
 
 impl I32x for NeonI32 {
+    type F32 = NeonF32;
+    const LANES: usize = 4;
+
+    #[inline(always)]
+    fn load(src: &[i32]) -> Self {
+        assert!(src.len() >= 4);
+        Self(unsafe { vld1q_s32(src.as_ptr()) })
+    }
+    #[inline(always)]
+    fn store(self, dst: &mut [i32]) {
+        assert!(dst.len() >= 4);
+        unsafe { vst1q_s32(dst.as_mut_ptr(), self.0) }
+    }
+    #[inline(always)]
+    fn to_f32(self) -> NeonF32 {
+        NeonF32(unsafe { vcvtq_f32_s32(self.0) })
+    }
     #[inline(always)]
     fn eq_mask(self, other: Self) -> Self {
         Self(unsafe { vreinterpretq_s32_u32(vceqq_s32(self.0, other.0)) })
@@ -295,5 +324,84 @@ impl I32x for NeonI32 {
     #[inline(always)]
     fn shl<const N: i32>(self) -> Self {
         Self(unsafe { vshlq_n_s32::<N>(self.0) })
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct NeonF32(float32x4_t);
+
+impl Sealed for NeonF32 {}
+
+// SAFETY (all methods): NEON is part of the aarch64 baseline. Loads and
+// stores check the slice length first.
+impl F32x for NeonF32 {
+    type I32 = NeonI32;
+    const LANES: usize = 4;
+
+    #[inline(always)]
+    fn splat(value: f32) -> Self {
+        Self(unsafe { vdupq_n_f32(value) })
+    }
+    #[inline(always)]
+    fn load(src: &[f32]) -> Self {
+        assert!(src.len() >= 4);
+        Self(unsafe { vld1q_f32(src.as_ptr()) })
+    }
+    #[inline(always)]
+    fn store(self, dst: &mut [f32]) {
+        assert!(dst.len() >= 4);
+        unsafe { vst1q_f32(dst.as_mut_ptr(), self.0) }
+    }
+    #[inline(always)]
+    fn add(self, other: Self) -> Self {
+        Self(unsafe { vaddq_f32(self.0, other.0) })
+    }
+    #[inline(always)]
+    fn sub(self, other: Self) -> Self {
+        Self(unsafe { vsubq_f32(self.0, other.0) })
+    }
+    #[inline(always)]
+    fn mul(self, other: Self) -> Self {
+        Self(unsafe { vmulq_f32(self.0, other.0) })
+    }
+    #[inline(always)]
+    fn div(self, other: Self) -> Self {
+        Self(unsafe { vdivq_f32(self.0, other.0) })
+    }
+    #[inline(always)]
+    fn sqrt(self) -> Self {
+        Self(unsafe { vsqrtq_f32(self.0) })
+    }
+    #[inline(always)]
+    fn min(self, other: Self) -> Self {
+        Self(unsafe { vminq_f32(self.0, other.0) })
+    }
+    #[inline(always)]
+    fn max(self, other: Self) -> Self {
+        Self(unsafe { vmaxq_f32(self.0, other.0) })
+    }
+    #[inline(always)]
+    fn abs(self) -> Self {
+        Self(unsafe { vabsq_f32(self.0) })
+    }
+    #[inline(always)]
+    fn eq_mask(self, other: Self) -> NeonI32 {
+        NeonI32(unsafe { vreinterpretq_s32_u32(vceqq_f32(self.0, other.0)) })
+    }
+    #[inline(always)]
+    fn gt_mask(self, other: Self) -> NeonI32 {
+        NeonI32(unsafe { vreinterpretq_s32_u32(vcgtq_f32(self.0, other.0)) })
+    }
+    #[inline(always)]
+    fn ge_mask(self, other: Self) -> NeonI32 {
+        NeonI32(unsafe { vreinterpretq_s32_u32(vcgeq_f32(self.0, other.0)) })
+    }
+    #[inline(always)]
+    fn select(mask: NeonI32, if_set: Self, if_clear: Self) -> Self {
+        Self(unsafe { vbslq_f32(vreinterpretq_u32_s32(mask.0), if_set.0, if_clear.0) })
+    }
+    #[inline(always)]
+    fn to_i32_trunc(self) -> NeonI32 {
+        NeonI32(unsafe { vcvtq_s32_f32(self.0) })
     }
 }

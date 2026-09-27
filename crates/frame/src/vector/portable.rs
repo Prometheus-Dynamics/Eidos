@@ -1,9 +1,9 @@
 //! `wide` lane type for the `simd` feature: portable SIMD that lowers to the
 //! target's baseline vector unit.
 
-use wide::{CmpEq, CmpGt, i16x8, i32x4, u8x16};
+use wide::{CmpEq, CmpGe, CmpGt, f32x4, i16x8, i32x4, u8x16};
 
-use super::{I16x, I32x, U8x, sealed::Sealed};
+use super::{F32x, I16x, I32x, U8x, sealed::Sealed};
 
 #[derive(Clone, Copy)]
 pub(super) struct WideU8(u8x16);
@@ -105,6 +105,17 @@ impl Sealed for WideI32 {}
 
 impl I16x for WideI16 {
     type I32 = WideI32;
+    const LANES: usize = 8;
+
+    #[inline(always)]
+    fn load(src: &[i16]) -> Self {
+        let lanes: [i16; 8] = src[..8].try_into().expect("8 values");
+        Self(i16x8::new(lanes))
+    }
+    #[inline(always)]
+    fn store(self, dst: &mut [i16]) {
+        dst[..8].copy_from_slice(self.0.as_array());
+    }
     #[inline(always)]
     fn eq_mask(self, other: Self) -> Self {
         Self(self.0.simd_eq(other.0))
@@ -191,6 +202,22 @@ impl I16x for WideI16 {
 }
 
 impl I32x for WideI32 {
+    type F32 = WideF32;
+    const LANES: usize = 4;
+
+    #[inline(always)]
+    fn load(src: &[i32]) -> Self {
+        let lanes: [i32; 4] = src[..4].try_into().expect("4 values");
+        Self(i32x4::new(lanes))
+    }
+    #[inline(always)]
+    fn store(self, dst: &mut [i32]) {
+        dst[..4].copy_from_slice(self.0.as_array());
+    }
+    #[inline(always)]
+    fn to_f32(self) -> WideF32 {
+        WideF32(f32x4::from_i32x4(self.0))
+    }
     #[inline(always)]
     fn eq_mask(self, other: Self) -> Self {
         Self(self.0.simd_eq(other.0))
@@ -250,5 +277,96 @@ impl I32x for WideI32 {
     #[inline(always)]
     fn shl<const N: i32>(self) -> Self {
         Self(self.0 << N)
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct WideF32(f32x4);
+
+impl Sealed for WideF32 {}
+
+/// A float mask's bits as 32-bit integer lanes.
+fn mask_bits(mask: f32x4) -> WideI32 {
+    WideI32(i32x4::new(
+        mask.to_array().map(|lane| lane.to_bits() as i32),
+    ))
+}
+
+impl F32x for WideF32 {
+    type I32 = WideI32;
+    const LANES: usize = 4;
+
+    #[inline(always)]
+    fn splat(value: f32) -> Self {
+        Self(f32x4::splat(value))
+    }
+    #[inline(always)]
+    fn load(src: &[f32]) -> Self {
+        let lanes: [f32; 4] = src[..4].try_into().expect("4 values");
+        Self(f32x4::new(lanes))
+    }
+    #[inline(always)]
+    fn store(self, dst: &mut [f32]) {
+        dst[..4].copy_from_slice(self.0.as_array());
+    }
+    #[inline(always)]
+    fn add(self, other: Self) -> Self {
+        Self(self.0 + other.0)
+    }
+    #[inline(always)]
+    fn sub(self, other: Self) -> Self {
+        Self(self.0 - other.0)
+    }
+    #[inline(always)]
+    fn mul(self, other: Self) -> Self {
+        Self(self.0 * other.0)
+    }
+    #[inline(always)]
+    fn div(self, other: Self) -> Self {
+        Self(self.0 / other.0)
+    }
+    #[inline(always)]
+    fn sqrt(self) -> Self {
+        Self(self.0.sqrt())
+    }
+    #[inline(always)]
+    fn min(self, other: Self) -> Self {
+        Self(self.0.fast_min(other.0))
+    }
+    #[inline(always)]
+    fn max(self, other: Self) -> Self {
+        Self(self.0.fast_max(other.0))
+    }
+    #[inline(always)]
+    fn abs(self) -> Self {
+        Self(self.0.abs())
+    }
+    #[inline(always)]
+    fn eq_mask(self, other: Self) -> WideI32 {
+        mask_bits(self.0.simd_eq(other.0))
+    }
+    #[inline(always)]
+    fn gt_mask(self, other: Self) -> WideI32 {
+        mask_bits(self.0.simd_gt(other.0))
+    }
+    #[inline(always)]
+    fn ge_mask(self, other: Self) -> WideI32 {
+        mask_bits(self.0.simd_ge(other.0))
+    }
+    #[inline(always)]
+    fn select(mask: WideI32, if_set: Self, if_clear: Self) -> Self {
+        let bits = mask.0.to_array();
+        let (set, clear) = (if_set.0.to_array(), if_clear.0.to_array());
+        Self(f32x4::new(std::array::from_fn(|lane| {
+            if bits[lane] != 0 {
+                set[lane]
+            } else {
+                clear[lane]
+            }
+        })))
+    }
+    #[inline(always)]
+    fn to_i32_trunc(self) -> WideI32 {
+        WideI32(self.0.fast_trunc_int())
     }
 }

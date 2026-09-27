@@ -419,3 +419,189 @@ fn every_backend_reverses_lanes() {
         assert_eq!(got, want, "backend {backend:?}");
     }
 }
+
+use crate::vector::{F32Of, F32x};
+
+/// Every widen-order buffer load and store agrees with widening a byte
+/// register: loads feed `narrow_sat` the lanes in their natural order, and
+/// stores write widened lanes back in order.
+struct WideOrderJob(Vec<u8>);
+
+impl U8Kernel for WideOrderJob {
+    type Output = (Vec<i16>, Vec<u8>, Vec<i32>, Vec<u8>);
+    fn run<V: U8x>(self) -> Self::Output {
+        let len = self.0.len();
+        let (mut i16_out, mut i16_back) = (vec![0i16; len], vec![0u8; len]);
+        let (mut i32_out, mut i32_back) = (vec![0i32; len], vec![0u8; len]);
+        let wide16: Vec<i16> = self.0.iter().map(|&b| i16::from(b)).collect();
+        let wide32: Vec<i32> = self.0.iter().map(|&b| i32::from(b)).collect();
+        for start in (0..len).step_by(V::LANES) {
+            let range = start..start + V::LANES;
+            let halves = V::load(&self.0[range.clone()]).widen();
+            V::store_i16_wide(halves, &mut i16_out[range.clone()]);
+            V::store_i32_wide(
+                halves.map(<V::I16 as I16x>::widen),
+                &mut i32_out[range.clone()],
+            );
+            V::narrow_sat(V::load_i16_wide(&wide16[range.clone()]))
+                .store(&mut i16_back[range.clone()]);
+            let quarters = V::load_i32_wide(&wide32[range.clone()]);
+            V::narrow_sat(quarters.map(<V::I16 as I16x>::narrow_sat)).store(&mut i32_back[range]);
+        }
+        (i16_out, i16_back, i32_out, i32_back)
+    }
+}
+
+#[test]
+fn every_backend_loads_and_stores_widened_lanes_in_order() {
+    let data: Vec<u8> = (0..96).map(|i| (i * 37 + 5) as u8).collect();
+    for (backend, (i16_out, i16_back, i32_out, i32_back)) in
+        for_each_backend(|| WideOrderJob(data.clone()))
+    {
+        let want16: Vec<i16> = data.iter().map(|&b| i16::from(b)).collect();
+        let want32: Vec<i32> = data.iter().map(|&b| i32::from(b)).collect();
+        assert_eq!(i16_out, want16, "backend {backend:?}, i16 store");
+        assert_eq!(i16_back, data, "backend {backend:?}, i16 load");
+        assert_eq!(i32_out, want32, "backend {backend:?}, i32 store");
+        assert_eq!(i32_back, data, "backend {backend:?}, i32 load");
+    }
+}
+
+const F32_OPS: usize = 14;
+
+/// Scalar reference for every `F32x` operation, as bit patterns so that
+/// comparisons are exact. Masks and truncation come back as integers.
+fn f32_reference(a: f32, b: f32) -> [u32; F32_OPS] {
+    let mask = |set: bool| if set { u32::MAX } else { 0 };
+    [
+        (a + b).to_bits(),
+        (a - b).to_bits(),
+        (a * b).to_bits(),
+        (a / b).to_bits(),
+        a.abs().sqrt().to_bits(),
+        a.min(b).to_bits(),
+        a.max(b).to_bits(),
+        a.abs().to_bits(),
+        mask(a == b),
+        mask(a > b),
+        mask(a >= b),
+        (if a > b { a } else { b * 0.5 }).to_bits(),
+        (a as i32) as u32,
+        (((a as i32) as f32) + 0.25).to_bits(),
+    ]
+}
+
+struct F32Job {
+    lhs: Vec<f32>,
+    rhs: Vec<f32>,
+}
+
+impl F32Job {
+    fn op<F: F32x>(op: usize, a: F, b: F) -> ([u32; 8], usize) {
+        let mut bits = [0u32; 8];
+        let lanes = F::LANES;
+        let mut floats = [0f32; 8];
+        let mut ints = [0i32; 8];
+        let float = |value: F, floats: &mut [f32; 8], bits: &mut [u32; 8]| {
+            value.store(floats);
+            for (bit, float) in bits.iter_mut().zip(floats.iter()) {
+                *bit = float.to_bits();
+            }
+        };
+        let int = |value: F::I32, ints: &mut [i32; 8], bits: &mut [u32; 8]| {
+            value.store(ints);
+            for (bit, int) in bits.iter_mut().zip(ints.iter()) {
+                *bit = *int as u32;
+            }
+        };
+        match op {
+            0 => float(a.add(b), &mut floats, &mut bits),
+            1 => float(a.sub(b), &mut floats, &mut bits),
+            2 => float(a.mul(b), &mut floats, &mut bits),
+            3 => float(a.div(b), &mut floats, &mut bits),
+            4 => float(a.abs().sqrt(), &mut floats, &mut bits),
+            5 => float(a.min(b), &mut floats, &mut bits),
+            6 => float(a.max(b), &mut floats, &mut bits),
+            7 => float(a.abs(), &mut floats, &mut bits),
+            8 => int(a.eq_mask(b), &mut ints, &mut bits),
+            9 => int(a.gt_mask(b), &mut ints, &mut bits),
+            10 => int(a.ge_mask(b), &mut ints, &mut bits),
+            11 => float(
+                F::select(a.gt_mask(b), a, b.mul(F::splat(0.5))),
+                &mut floats,
+                &mut bits,
+            ),
+            12 => int(a.to_i32_trunc(), &mut ints, &mut bits),
+            _ => float(
+                a.to_i32_trunc().to_f32().add(F::splat(0.25)),
+                &mut floats,
+                &mut bits,
+            ),
+        }
+        (bits, lanes)
+    }
+}
+
+impl U8Kernel for F32Job {
+    type Output = Vec<Vec<u32>>;
+    fn run<V: U8x>(self) -> Self::Output {
+        let lanes = F32Of::<V>::LANES;
+        (0..F32_OPS)
+            .map(|op| {
+                self.lhs
+                    .chunks_exact(lanes)
+                    .zip(self.rhs.chunks_exact(lanes))
+                    .flat_map(|(a, b)| {
+                        let (bits, lanes) =
+                            F32Job::op(op, F32Of::<V>::load(a), F32Of::<V>::load(b));
+                        bits.into_iter().take(lanes)
+                    })
+                    .collect()
+            })
+            .collect()
+    }
+}
+
+#[test]
+fn every_backend_matches_the_scalar_reference_for_f32_lanes() {
+    // Finite, non-NaN operands with no opposite-sign zero pairs (where `min`
+    // and `max` are unspecified); the divisor is never zero. Equal pairs
+    // exercise the equality masks.
+    let len = 96;
+    let lhs: Vec<f32> = (0..len)
+        .map(|i| match i % 6 {
+            0 => (i as f32) * 1.75 - 60.0,
+            1 => -(i as f32) / 3.0,
+            2 => 12.5,
+            3 => (i as f32).sqrt() * 1e3,
+            4 => -0.0,
+            _ => 1e-3 * i as f32,
+        })
+        .collect();
+    let rhs: Vec<f32> = (0..len)
+        .map(|i| match i % 6 {
+            0 => (i as f32) * -0.5 + 3.0,
+            1 => -(i as f32) / 3.0 - 1.0,
+            2 => 12.5,
+            3 => 7.0,
+            4 => -2.0,
+            _ => -1e-3 * i as f32 - 0.5,
+        })
+        .collect();
+    let expected: Vec<Vec<u32>> = (0..F32_OPS)
+        .map(|op| {
+            lhs.iter()
+                .zip(&rhs)
+                .map(|(&a, &b)| f32_reference(a, b)[op])
+                .collect()
+        })
+        .collect();
+    for (backend, results) in for_each_backend(|| F32Job {
+        lhs: lhs.clone(),
+        rhs: rhs.clone(),
+    }) {
+        for (op, (got, want)) in results.iter().zip(&expected).enumerate() {
+            assert_eq!(got, want, "backend {backend:?}, f32 op {op}");
+        }
+    }
+}

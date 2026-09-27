@@ -61,6 +61,50 @@ pub trait U8x: Copy + sealed::Sealed {
     /// Reverses the lane order: lane `i` moves to lane `LANES - 1 - i`.
     fn reverse(self) -> Self;
 
+    /// Loads `LANES` 16-bit values in the lane order [`U8x::widen`]
+    /// produces, so they line up lane by lane with a widened register.
+    fn load_i16_wide(src: &[i16]) -> [Self::I16; 2] {
+        if Self::LANES == 1 {
+            return [Self::I16::load(src), Self::I16::splat(0)];
+        }
+        let half = Self::LANES / 2;
+        [Self::I16::load(&src[..half]), Self::I16::load(&src[half..])]
+    }
+    /// Stores two 16-bit registers in widened lane order; inverse of
+    /// [`U8x::load_i16_wide`].
+    fn store_i16_wide(parts: [Self::I16; 2], dst: &mut [i16]) {
+        if Self::LANES == 1 {
+            parts[0].store(dst);
+            return;
+        }
+        let half = Self::LANES / 2;
+        parts[0].store(&mut dst[..half]);
+        parts[1].store(&mut dst[half..]);
+    }
+    /// Loads `LANES` 32-bit values in the lane order of `widen` applied
+    /// twice (`quarters[i][j]` is `self.widen()[i].widen()[j]`).
+    fn load_i32_wide(src: &[i32]) -> [[I32Of<Self>; 2]; 2] {
+        if Self::LANES == 1 {
+            let zero = <I32Of<Self> as I32x>::splat(0);
+            return [[<I32Of<Self> as I32x>::load(src), zero], [zero, zero]];
+        }
+        let quarter = Self::LANES / 4;
+        let load = |index: usize| <I32Of<Self> as I32x>::load(&src[index * quarter..]);
+        [[load(0), load(1)], [load(2), load(3)]]
+    }
+    /// Stores four 32-bit registers in doubly widened lane order; inverse
+    /// of [`U8x::load_i32_wide`].
+    fn store_i32_wide(quarters: [[I32Of<Self>; 2]; 2], dst: &mut [i32]) {
+        if Self::LANES == 1 {
+            quarters[0][0].store(dst);
+            return;
+        }
+        let quarter = Self::LANES / 4;
+        for (index, register) in quarters.into_iter().flatten().enumerate() {
+            register.store(&mut dst[index * quarter..]);
+        }
+    }
+
     /// Splits `3 * LANES` packed bytes into three channel registers.
     fn load3(src: &[u8]) -> [Self; 3] {
         let mut planes = [[0u8; 32]; 3];
@@ -145,6 +189,12 @@ pub trait U8x: Copy + sealed::Sealed {
 pub trait I16x: Copy + sealed::Sealed {
     /// Signed 32-bit lanes holding half of this register each.
     type I32: I32x;
+    const LANES: usize;
+
+    /// Loads the first `LANES` values of `src`, in register order.
+    fn load(src: &[i16]) -> Self;
+    /// Stores to the first `LANES` values of `dst`, in register order.
+    fn store(self, dst: &mut [i16]);
 
     fn splat(value: i16) -> Self;
     fn wrapping_add(self, other: Self) -> Self;
@@ -179,6 +229,16 @@ pub trait I16x: Copy + sealed::Sealed {
 /// Signed 32-bit lanes, reached by [`I16x::widen`].
 #[allow(clippy::return_self_not_must_use)]
 pub trait I32x: Copy + sealed::Sealed {
+    /// Single-precision lanes in the same positions.
+    type F32: F32x<I32 = Self>;
+    const LANES: usize;
+
+    /// Loads the first `LANES` values of `src`, in register order.
+    fn load(src: &[i32]) -> Self;
+    /// Stores to the first `LANES` values of `dst`, in register order.
+    fn store(self, dst: &mut [i32]);
+    /// Converts each lane to the nearest `f32`, exactly like `as f32`.
+    fn to_f32(self) -> Self::F32;
     fn splat(value: i32) -> Self;
     fn wrapping_add(self, other: Self) -> Self;
     fn wrapping_sub(self, other: Self) -> Self;
@@ -204,6 +264,48 @@ pub trait I32x: Copy + sealed::Sealed {
     /// Left shift by `N` (`0..=31`), discarding high bits.
     fn shl<const N: i32>(self) -> Self;
 }
+
+/// Single-precision lanes, reached by [`I32x::to_f32`].
+///
+/// Arithmetic is IEEE-754 binary32 on every backend and never fused, so a
+/// kernel matches scalar `f32` code operation for operation. `min`/`max`
+/// are specified only for inputs that are not NaN and not zeros of opposite
+/// sign; backends differ on those.
+#[allow(clippy::return_self_not_must_use)]
+pub trait F32x: Copy + sealed::Sealed {
+    /// The 32-bit integer lanes in the same positions (and mask type).
+    type I32: I32x<F32 = Self>;
+    const LANES: usize;
+
+    fn splat(value: f32) -> Self;
+    /// Loads the first `LANES` values of `src`, in register order.
+    fn load(src: &[f32]) -> Self;
+    /// Stores to the first `LANES` values of `dst`, in register order.
+    fn store(self, dst: &mut [f32]);
+    fn add(self, other: Self) -> Self;
+    fn sub(self, other: Self) -> Self;
+    fn mul(self, other: Self) -> Self;
+    fn div(self, other: Self) -> Self;
+    /// Correctly rounded square root, like `f32::sqrt`.
+    fn sqrt(self) -> Self;
+    fn min(self, other: Self) -> Self;
+    fn max(self, other: Self) -> Self;
+    fn abs(self) -> Self;
+    /// All-ones 32-bit lanes where `self == other`, zero elsewhere.
+    fn eq_mask(self, other: Self) -> Self::I32;
+    /// All-ones 32-bit lanes where `self > other`, zero elsewhere.
+    fn gt_mask(self, other: Self) -> Self::I32;
+    /// All-ones 32-bit lanes where `self >= other`, zero elsewhere.
+    fn ge_mask(self, other: Self) -> Self::I32;
+    /// Takes lanes of `if_set` where `mask` is all-ones, else of `if_clear`.
+    fn select(mask: Self::I32, if_set: Self, if_clear: Self) -> Self;
+    /// Truncates toward zero, like `as i32` for values inside the `i32`
+    /// range (out-of-range lanes are unspecified).
+    fn to_i32_trunc(self) -> Self::I32;
+}
+
+/// The single-precision lane type reached from `V` by widening twice.
+pub type F32Of<V> = <I32Of<V> as I32x>::F32;
 
 /// The signed 32-bit lane type reached from `V` by widening twice.
 pub type I32Of<V> = <<V as U8x>::I16 as I16x>::I32;

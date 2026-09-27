@@ -1,7 +1,7 @@
 //! Portable backends: a single lane for row tails, and 16-lane arrays that
 //! the compiler auto-vectorizes. Plain Rust, no intrinsics.
 
-use super::{I16x, I32x, U8x, sealed::Sealed};
+use super::{F32x, I16x, I32x, U8x, sealed::Sealed};
 
 /// One lane: the scalar tail of every row driver. Its wider companions keep
 /// the value in part 0; part 1 is padding that narrowing ignores.
@@ -14,6 +14,9 @@ pub struct I16Lane1(i16);
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct I32Lane1(i32);
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct F32Lane1(f32);
+
 /// Sixteen lanes held as a plain array.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct U8x16Array([u8; 16]);
@@ -24,12 +27,17 @@ pub struct I16x8Array([i16; 8]);
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct I32x4Array([i32; 4]);
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct F32x4Array([f32; 4]);
+
 impl Sealed for Lane1 {}
 impl Sealed for I16Lane1 {}
 impl Sealed for I32Lane1 {}
 impl Sealed for U8x16Array {}
 impl Sealed for I16x8Array {}
 impl Sealed for I32x4Array {}
+impl Sealed for F32Lane1 {}
+impl Sealed for F32x4Array {}
 
 fn mask(condition: bool) -> u8 {
     0u8.wrapping_sub(u8::from(condition))
@@ -175,6 +183,16 @@ macro_rules! impl_i16 {
     ($kind:ident, $ty:ident, $i32:ident) => {
         impl I16x for $ty {
             type I32 = $i32;
+            const LANES: usize = impl_i16!(@lanes $kind);
+
+            #[inline(always)]
+            fn load(src: &[i16]) -> Self {
+                impl_i16!(@load $kind, $ty, src)
+            }
+            #[inline(always)]
+            fn store(self, dst: &mut [i16]) {
+                impl_i16!(@store $kind, self, dst)
+            }
 
             #[inline(always)]
             fn splat(value: i16) -> Self {
@@ -244,6 +262,12 @@ macro_rules! impl_i16 {
     };
     (@splat one, $ty:ident, $v:expr) => { $ty($v) };
     (@splat array, $ty:ident, $v:expr) => { $ty([$v; 8]) };
+    (@lanes one) => { 1 };
+    (@lanes array) => { 8 };
+    (@load one, $ty:ident, $src:expr) => { $ty($src[0]) };
+    (@load array, $ty:ident, $src:expr) => { $ty($src[..8].try_into().expect("8 values")) };
+    (@store one, $self:expr, $dst:expr) => { $dst[0] = $self.0 };
+    (@store array, $self:expr, $dst:expr) => { $dst[..8].copy_from_slice(&$self.0) };
     (@widen one, $self:expr, $i32:ident) => { [$i32(i32::from($self.0)), $i32(0)] };
     (@widen array, $self:expr, $i32:ident) => {{
         let mut halves = [[0i32; 4]; 2];
@@ -266,8 +290,23 @@ macro_rules! impl_i16 {
 }
 
 macro_rules! impl_i32 {
-    ($kind:ident, $ty:ident) => {
+    ($kind:ident, $ty:ident, $f32:ident) => {
         impl I32x for $ty {
+            type F32 = $f32;
+            const LANES: usize = impl_i32!(@lanes $kind);
+
+            #[inline(always)]
+            fn load(src: &[i32]) -> Self {
+                impl_i32!(@load $kind, $ty, src)
+            }
+            #[inline(always)]
+            fn store(self, dst: &mut [i32]) {
+                impl_i32!(@store $kind, self, dst)
+            }
+            #[inline(always)]
+            fn to_f32(self) -> $f32 {
+                impl_i32!(@to_f32 $kind, self, $f32)
+            }
             #[inline(always)]
             fn splat(value: i32) -> Self {
                 impl_i32!(@splat $kind, $ty, value)
@@ -328,11 +367,127 @@ macro_rules! impl_i32 {
     };
     (@splat one, $ty:ident, $v:expr) => { $ty($v) };
     (@splat array, $ty:ident, $v:expr) => { $ty([$v; 4]) };
+    (@lanes one) => { 1 };
+    (@lanes array) => { 4 };
+    (@load one, $ty:ident, $src:expr) => { $ty($src[0]) };
+    (@load array, $ty:ident, $src:expr) => { $ty($src[..4].try_into().expect("4 values")) };
+    (@store one, $self:expr, $dst:expr) => { $dst[0] = $self.0 };
+    (@store array, $self:expr, $dst:expr) => { $dst[..4].copy_from_slice(&$self.0) };
+    (@to_f32 one, $self:expr, $f32:ident) => { $f32($self.0 as f32) };
+    (@to_f32 array, $self:expr, $f32:ident) => { $f32($self.0.map(|value| value as f32)) };
+}
+
+macro_rules! impl_f32 {
+    ($kind:ident, $ty:ident, $i32:ident) => {
+        impl F32x for $ty {
+            type I32 = $i32;
+            const LANES: usize = impl_f32!(@lanes $kind);
+
+            #[inline(always)]
+            fn splat(value: f32) -> Self {
+                impl_f32!(@splat $kind, $ty, value)
+            }
+            #[inline(always)]
+            fn load(src: &[f32]) -> Self {
+                impl_f32!(@load $kind, $ty, src)
+            }
+            #[inline(always)]
+            fn store(self, dst: &mut [f32]) {
+                impl_f32!(@store $kind, self, dst)
+            }
+            #[inline(always)]
+            fn add(self, other: Self) -> Self {
+                lanewise!($kind $ty, self, other, |a: f32, b: f32| a + b)
+            }
+            #[inline(always)]
+            fn sub(self, other: Self) -> Self {
+                lanewise!($kind $ty, self, other, |a: f32, b: f32| a - b)
+            }
+            #[inline(always)]
+            fn mul(self, other: Self) -> Self {
+                lanewise!($kind $ty, self, other, |a: f32, b: f32| a * b)
+            }
+            #[inline(always)]
+            fn div(self, other: Self) -> Self {
+                lanewise!($kind $ty, self, other, |a: f32, b: f32| a / b)
+            }
+            #[inline(always)]
+            fn sqrt(self) -> Self {
+                lanewise!(map $kind $ty, self, f32::sqrt)
+            }
+            #[inline(always)]
+            fn min(self, other: Self) -> Self {
+                lanewise!($kind $ty, self, other, f32::min)
+            }
+            #[inline(always)]
+            fn max(self, other: Self) -> Self {
+                lanewise!($kind $ty, self, other, f32::max)
+            }
+            #[inline(always)]
+            fn abs(self) -> Self {
+                lanewise!(map $kind $ty, self, f32::abs)
+            }
+            #[inline(always)]
+            fn eq_mask(self, other: Self) -> $i32 {
+                impl_f32!(@cmp $kind, self, other, $i32, |a: f32, b: f32| a == b)
+            }
+            #[inline(always)]
+            fn gt_mask(self, other: Self) -> $i32 {
+                impl_f32!(@cmp $kind, self, other, $i32, |a: f32, b: f32| a > b)
+            }
+            #[inline(always)]
+            fn ge_mask(self, other: Self) -> $i32 {
+                impl_f32!(@cmp $kind, self, other, $i32, |a: f32, b: f32| a >= b)
+            }
+            #[inline(always)]
+            fn select(mask: $i32, if_set: Self, if_clear: Self) -> Self {
+                impl_f32!(@select $kind, mask, if_set, if_clear, $ty)
+            }
+            #[inline(always)]
+            fn to_i32_trunc(self) -> $i32 {
+                impl_f32!(@trunc $kind, self, $i32)
+            }
+        }
+    };
+    (@lanes one) => { 1 };
+    (@lanes array) => { 4 };
+    (@splat one, $ty:ident, $v:expr) => { $ty($v) };
+    (@splat array, $ty:ident, $v:expr) => { $ty([$v; 4]) };
+    (@load one, $ty:ident, $src:expr) => { $ty($src[0]) };
+    (@load array, $ty:ident, $src:expr) => { $ty($src[..4].try_into().expect("4 values")) };
+    (@store one, $self:expr, $dst:expr) => { $dst[0] = $self.0 };
+    (@store array, $self:expr, $dst:expr) => { $dst[..4].copy_from_slice(&$self.0) };
+    (@cmp one, $a:expr, $b:expr, $i32:ident, $op:expr) => {
+        $i32(if ($op)($a.0, $b.0) { -1 } else { 0 })
+    };
+    (@cmp array, $a:expr, $b:expr, $i32:ident, $op:expr) => {{
+        let mut out = [0i32; 4];
+        for ((out, a), b) in out.iter_mut().zip($a.0).zip($b.0) {
+            *out = if ($op)(a, b) { -1 } else { 0 };
+        }
+        $i32(out)
+    }};
+    (@select one, $mask:expr, $set:expr, $clear:expr, $ty:ident) => {
+        $ty(if $mask.0 != 0 { $set.0 } else { $clear.0 })
+    };
+    (@select array, $mask:expr, $set:expr, $clear:expr, $ty:ident) => {{
+        let mut out = $clear.0;
+        for ((out, mask), set) in out.iter_mut().zip($mask.0).zip($set.0) {
+            if mask != 0 {
+                *out = set;
+            }
+        }
+        $ty(out)
+    }};
+    (@trunc one, $self:expr, $i32:ident) => { $i32($self.0 as i32) };
+    (@trunc array, $self:expr, $i32:ident) => { $i32($self.0.map(|value| value as i32)) };
 }
 
 impl_u8!(one, Lane1, 1, I16Lane1);
 impl_u8!(array, U8x16Array, 16, I16x8Array);
 impl_i16!(one, I16Lane1, I32Lane1);
 impl_i16!(array, I16x8Array, I32x4Array);
-impl_i32!(one, I32Lane1);
-impl_i32!(array, I32x4Array);
+impl_i32!(one, I32Lane1, F32Lane1);
+impl_i32!(array, I32x4Array, F32x4Array);
+impl_f32!(one, F32Lane1, I32Lane1);
+impl_f32!(array, F32x4Array, I32x4Array);
