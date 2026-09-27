@@ -475,8 +475,10 @@ fn catalog_runners_forward_observed_color_and_edge_execution_metrics() {
         ("filter", "edge_luma", FourCc::R8, FourCc::R8),
         ("filter", "sobel_edges", FourCc::R8, FourCc::R8),
         ("filter", "contrast_stretch", FourCc::R8, FourCc::R8),
+        ("color", "threshold_color", FourCc::RGBA, FourCc::R8),
     ];
-    let gap_rows = [("color", "threshold_color", FourCc::RGBA, FourCc::R8)];
+    // Camera solvers have no pixel kernel, so they stay uninstrumented.
+    let gap_rows = [("calibration", "estimate_pose", FourCc::R8, FourCc::R8)];
     let rows = support_matrix_rows()
         .into_iter()
         .filter(|row| {
