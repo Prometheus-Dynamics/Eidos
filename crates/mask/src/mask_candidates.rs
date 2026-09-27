@@ -4293,6 +4293,10 @@ mod tests {
         (luma, width, height, window, threshold_pct)
     }
 
+    #[cfg(any(
+        feature = "simd",
+        all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))
+    ))]
     fn run_threshold_runs(
         backend: RawMaskCandidateBackend,
     ) -> (RawMaskCandidateStats, Vec<RawMaskCandidateRun>) {
@@ -4310,6 +4314,7 @@ mod tests {
         (stats, scratch.runs().to_vec())
     }
 
+    #[cfg(feature = "rayon")]
     fn run_bradley_runs(
         kind: RawMaskCandidateKind,
         backend: RawMaskCandidateBackend,
@@ -4336,6 +4341,11 @@ mod tests {
         (luma, width, height)
     }
 
+    #[cfg(any(
+        feature = "simd",
+        all(feature = "neon", target_arch = "aarch64"),
+        all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))
+    ))]
     fn sparse_local_contrast_fixture() -> (Vec<u8>, usize, usize, u8, usize) {
         let width = 39usize;
         let height = 8usize;
@@ -4400,6 +4410,11 @@ mod tests {
         assert_eq!(mask, materialize_runs(width, height, runs_scratch.runs()));
     }
 
+    #[cfg(any(
+        feature = "simd",
+        feature = "rayon",
+        all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))
+    ))]
     fn assert_local_stats_backend_matches_scalar(
         kind: RawMaskCandidateKind,
         backend: RawMaskCandidateBackend,
@@ -4455,6 +4470,11 @@ mod tests {
         }
     }
 
+    #[cfg(any(
+        feature = "simd",
+        all(feature = "neon", target_arch = "aarch64"),
+        all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))
+    ))]
     fn assert_sparse_local_contrast_backend_matches_scalar(backend: RawMaskCandidateBackend) {
         let (luma, width, height, contrast, radius) = sparse_local_contrast_fixture();
 
@@ -4624,6 +4644,11 @@ mod tests {
         }
     }
 
+    #[cfg(any(
+        feature = "simd",
+        feature = "rayon",
+        all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))
+    ))]
     fn local_stats_test_kinds() -> [RawMaskCandidateKind; 4] {
         [
             RawMaskCandidateKind::LocalStatsNiblackMask {

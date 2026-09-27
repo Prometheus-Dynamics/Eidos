@@ -127,6 +127,33 @@ fn expected_backend_with_portable_simd_fallback(feature: eidos_core::X86Feature)
     "scalar-specialized"
 }
 
+/// A route that runs `feature` on x86, NEON on aarch64, the vector layer on
+/// the portable `wide` backend, and otherwise the scalar rows reporting
+/// `scalar_label`.
+fn expected_vector_route(
+    feature: eidos_core::X86Feature,
+    scalar_label: &'static str,
+) -> &'static str {
+    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    {
+        let _ = (feature, scalar_label);
+        return "neon";
+    }
+    #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
+    if eidos_core::detected_x86_features().supports(feature) {
+        return eidos_core::detected_x86_features().backend_label(feature);
+    }
+    #[cfg(feature = "simd")]
+    if eidos_frame::row_kernels::simd::is_hardware_accelerated() {
+        return "portable-simd";
+    }
+    #[allow(unreachable_code)]
+    {
+        let _ = feature;
+        scalar_label
+    }
+}
+
 fn expected_gaussian_backend() -> &'static str {
     #[cfg(all(feature = "neon", target_arch = "aarch64"))]
     {

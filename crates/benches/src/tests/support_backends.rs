@@ -55,7 +55,15 @@ fn color_packed_support_reports_expected_backend_labels() {
     };
     let expected_specialized_ssse3 =
         expected_backend_with_specialized_fallback(eidos_core::X86Feature::Ssse3);
-    let expected_sse41 = expected_backend_with_specialized_fallback(eidos_core::X86Feature::Sse41);
+    // YCbCr takes the vector kernel where channels split natively (AVX2,
+    // NEON); otherwise the scalar rows, whose SSE4.1 kernel covers RGBA pairs.
+    let expected_ycbcr = if expected_backend_with_specialized_fallback(eidos_core::X86Feature::Avx2)
+        == "scalar-specialized"
+    {
+        expected_backend_with_specialized_fallback(eidos_core::X86Feature::Sse41)
+    } else {
+        expected_backend_with_specialized_fallback(eidos_core::X86Feature::Avx2)
+    };
     let cases = [
         (
             "convert_to_luma",
@@ -75,8 +83,8 @@ fn color_packed_support_reports_expected_backend_labels() {
             FourCc::RGBA,
             expected_specialized_ssse3,
         ),
-        ("rgb_to_ycbcr", FourCc::RGBA, FourCc::RGBA, expected_sse41),
-        ("ycbcr_to_rgb", FourCc::RGBA, FourCc::RGBA, expected_sse41),
+        ("rgb_to_ycbcr", FourCc::RGBA, FourCc::RGBA, expected_ycbcr),
+        ("ycbcr_to_rgb", FourCc::RGBA, FourCc::RGBA, expected_ycbcr),
     ];
 
     for (operation, input_format, output_format, expected_backend) in cases {
@@ -199,23 +207,40 @@ fn adaptive_threshold_support_reports_expected_backend_labels() {
         width: 16,
         height: 16,
     };
-    let expected_luma =
-        expected_backend_with_fallback(eidos_core::X86Feature::Avx2, eidos_core::X86Feature::Sse2);
-    let expected_rgb =
-        expected_backend_with_fallback(eidos_core::X86Feature::Avx2, eidos_core::X86Feature::Ssse3);
-    let expected_ssse3 = expected_backend(eidos_core::X86Feature::Ssse3);
+    let x86 = cfg!(all(
+        feature = "x86",
+        any(target_arch = "x86", target_arch = "x86_64")
+    ));
+    // Native luma keeps its hand-written AVX2/SSE2 rows on x86; the portable
+    // build runs the vector layer.
+    let expected_luma = if x86 {
+        expected_backend_with_fallback(eidos_core::X86Feature::Avx2, eidos_core::X86Feature::Sse2)
+    } else {
+        expected_vector_route(eidos_core::X86Feature::Avx2, "scalar")
+    };
+    // Packed luma derivation keeps its AVX2/SSSE3 fallback on x86; the
+    // portable build runs the vector layer.
+    let expected_rgb = if x86 {
+        expected_backend_with_fallback(eidos_core::X86Feature::Avx2, eidos_core::X86Feature::Ssse3)
+    } else {
+        expected_vector_route(eidos_core::X86Feature::Avx2, "scalar")
+    };
+    // Native radius-3 rows run the hand-written AVX2/SSE2 kernels on x86 and
+    // the vector layer on wide; YUYV's stride-2 column sums are SSE2-only.
+    let expected_native_mean = expected_vector_route(eidos_core::X86Feature::Avx2, "scalar");
+    let expected_yuyv_mean = expected_vector_route(eidos_core::X86Feature::Sse2, "scalar");
     let cases = [
         (
             "threshold_adaptive_mean",
             FourCc::R8,
             FourCc::R8,
-            expected_luma,
+            expected_native_mean,
         ),
         (
             "threshold_adaptive_mean",
             FourCc::YUYV,
             FourCc::R8,
-            expected_luma,
+            expected_yuyv_mean,
         ),
         (
             "threshold_adaptive_mean",
@@ -233,7 +258,7 @@ fn adaptive_threshold_support_reports_expected_backend_labels() {
             "threshold_adaptive_gaussian",
             FourCc::RGB3,
             FourCc::R8,
-            expected_ssse3,
+            expected_backend(eidos_core::X86Feature::Avx2),
         ),
     ];
 
@@ -285,7 +310,7 @@ fn derived_luma_support_reports_expected_backend_labels() {
             "mask",
             "apply_luma_arithmetic",
             FourCc::R8,
-            expected_specialized_sse2,
+            expected_vector_route(eidos_core::X86Feature::Sse2, "scalar-specialized"),
         ),
         (
             "mask",
@@ -415,8 +440,10 @@ fn gaussian_family_support_reports_expected_backend_labels() {
         eidos_core::X86Feature::Avx2,
         eidos_core::X86Feature::Sse2,
     );
+    // The sharpen blend writes the output; it has SSE2/NEON kernels only, so
+    // portable builds report its specialized scalar fallback.
     let expected_blend_backend =
-        expected_backend_with_portable_simd_fallback(eidos_core::X86Feature::Sse2);
+        expected_backend_with_specialized_fallback(eidos_core::X86Feature::Sse2);
     let cases = [
         ("blur_gaussian", expected_gaussian_backend()),
         ("difference_of_gaussians", expected_dog_backend),
