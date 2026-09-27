@@ -14,9 +14,7 @@ mod channel_order;
 mod decoded_hsv_rows;
 mod encoded_hsv_rows;
 pub(crate) use channel_order::PackedChannelOrderPlan;
-use channel_order::{
-    PackedColorConversionPlan, PackedConversionMode, copy_packed_channel_order_row, rgba_offsets,
-};
+use channel_order::{PackedColorConversionPlan, PackedConversionMode, rgba_offsets};
 
 pub(crate) struct PackedAdjustmentPlan {
     config: ColorAdjustConfig,
@@ -103,13 +101,15 @@ pub(crate) fn validate_luma_dst(dst: &LumaFrame) -> EidosResult<()> {
     }
 }
 
+/// Converts one packed row between channel orders and returns the backend
+/// that wrote it.
 pub(crate) fn channel_swap_row(
     plan: PackedChannelOrderPlan,
     width: usize,
     src: &[u8],
     dst: &mut [u8],
-) {
-    copy_packed_channel_order_row(plan, width, src, dst);
+) -> eidos_core::CvBackendKind {
+    plan.apply_row(width, src, dst)
 }
 
 pub(crate) fn rgb_to_hsv_rows(

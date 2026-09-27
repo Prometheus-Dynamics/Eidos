@@ -1,5 +1,7 @@
 use super::*;
-use eidos_frame::swap_rgb_bgr_packed_row;
+use eidos_core::CvBackendKind;
+use eidos_frame::swap_rgb_bgr_packed_row_with_backend;
+use eidos_frame::vector::{Lane1, U8x};
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct PackedChannelOrderPlan {
@@ -36,29 +38,127 @@ impl PackedChannelOrderPlan {
         )
     }
 
+    /// Converts one row and returns the backend that wrote it.
     #[inline]
-    pub(crate) fn apply_row(self, width: usize, src: &[u8], dst: &mut [u8]) {
+    pub(crate) fn apply_row(self, width: usize, src: &[u8], dst: &mut [u8]) -> CvBackendKind {
         match self.kind {
-            PackedChannelOrderKind::Copy3 => copy_packed_row::<3>(width, src, dst),
-            PackedChannelOrderKind::Copy4 => copy_packed_row::<4>(width, src, dst),
-            PackedChannelOrderKind::Swap3 => swap_rgb_bgr_row_3(width, src, dst),
+            PackedChannelOrderKind::Copy3 => {
+                copy_packed_row::<3>(width, src, dst);
+                CvBackendKind::ScalarSpecialized
+            }
+            PackedChannelOrderKind::Copy4 => {
+                copy_packed_row::<4>(width, src, dst);
+                CvBackendKind::ScalarSpecialized
+            }
+            // A within-pixel four-byte swap needs no channel split; its
+            // single-shuffle SSSE3/NEON kernel is the fastest form.
             PackedChannelOrderKind::Swap4 => {
-                // Keep the established scalar/SSSE3/NEON dispatch for the
-                // four-byte shuffle.
-                swap_rgb_bgr_packed_row(PackedChannels::Rgba, width, src, dst);
+                swap_rgb_bgr_packed_row_with_backend(PackedChannels::Rgba, width, src, dst)
             }
-            PackedChannelOrderKind::AddAlpha => {
-                convert_3_to_4::<false>(width, src, dst);
+            kind => {
+                let (src_bpp, dst_bpp) = kind.bytes_per_pixel();
+                let pixels = width.min(src.len() / src_bpp).min(dst.len() / dst_bpp);
+                let (vectorized, backend) = eidos_frame::vector::dispatch(ReorderRow {
+                    kind,
+                    pixels,
+                    src,
+                    dst,
+                });
+                if vectorized {
+                    backend
+                } else {
+                    CvBackendKind::ScalarSpecialized
+                }
             }
-            PackedChannelOrderKind::SwapAddAlpha => {
-                convert_3_to_4::<true>(width, src, dst);
-            }
-            PackedChannelOrderKind::DropAlpha => {
-                convert_4_to_3::<false>(width, src, dst);
-            }
-            PackedChannelOrderKind::SwapDropAlpha => {
-                convert_4_to_3::<true>(width, src, dst);
-            }
+        }
+    }
+}
+
+/// One row of a channel reorder, run on whichever vector backend dispatch
+/// selects.
+struct ReorderRow<'a> {
+    kind: PackedChannelOrderKind,
+    pixels: usize,
+    src: &'a [u8],
+    dst: &'a mut [u8],
+}
+
+impl eidos_frame::vector::U8Kernel for ReorderRow<'_> {
+    /// Whether the row ran on the vector lanes rather than scalar word code.
+    type Output = bool;
+
+    #[inline(always)]
+    fn run<V: U8x>(self) -> bool {
+        if !V::FAST_CHANNEL_SPLIT {
+            scalar_reorder_row(self.kind, self.pixels, self.src, self.dst);
+            return false;
+        }
+        let (src_bpp, dst_bpp) = self.kind.bytes_per_pixel();
+        let full = self.pixels / V::LANES * V::LANES;
+        for start in (0..full).step_by(V::LANES) {
+            reorder_block::<V>(
+                self.kind,
+                &self.src[start * src_bpp..],
+                &mut self.dst[start * dst_bpp..],
+            );
+        }
+        for pixel in full..self.pixels {
+            reorder_block::<Lane1>(
+                self.kind,
+                &self.src[pixel * src_bpp..],
+                &mut self.dst[pixel * dst_bpp..],
+            );
+        }
+        true
+    }
+}
+
+/// Reorders a row with scalar word code, for backends without native
+/// channel shuffles.
+fn scalar_reorder_row(kind: PackedChannelOrderKind, pixels: usize, src: &[u8], dst: &mut [u8]) {
+    match kind {
+        PackedChannelOrderKind::Swap3 => swap_rgb_bgr_row_3(pixels, src, dst),
+        PackedChannelOrderKind::AddAlpha => convert_3_to_4::<false>(pixels, src, dst),
+        PackedChannelOrderKind::SwapAddAlpha => convert_3_to_4::<true>(pixels, src, dst),
+        PackedChannelOrderKind::DropAlpha => convert_4_to_3::<false>(pixels, src, dst),
+        PackedChannelOrderKind::SwapDropAlpha => convert_4_to_3::<true>(pixels, src, dst),
+        PackedChannelOrderKind::Copy3
+        | PackedChannelOrderKind::Copy4
+        | PackedChannelOrderKind::Swap4 => {
+            unreachable!("copies and four-byte swaps have their own kernels")
+        }
+    }
+}
+
+/// Reorders `V::LANES` pixels: split into channels, permute, merge.
+#[inline(always)]
+fn reorder_block<V: U8x>(kind: PackedChannelOrderKind, src: &[u8], dst: &mut [u8]) {
+    let opaque = V::splat(u8::MAX);
+    match kind {
+        PackedChannelOrderKind::Swap3 => {
+            let [r, g, b] = V::load3(src);
+            V::store3([b, g, r], dst);
+        }
+        PackedChannelOrderKind::AddAlpha => {
+            let [r, g, b] = V::load3(src);
+            V::store4([r, g, b, opaque], dst);
+        }
+        PackedChannelOrderKind::SwapAddAlpha => {
+            let [r, g, b] = V::load3(src);
+            V::store4([b, g, r, opaque], dst);
+        }
+        PackedChannelOrderKind::DropAlpha => {
+            let [r, g, b, _] = V::load4(src);
+            V::store3([r, g, b], dst);
+        }
+        PackedChannelOrderKind::SwapDropAlpha => {
+            let [r, g, b, _] = V::load4(src);
+            V::store3([b, g, r], dst);
+        }
+        PackedChannelOrderKind::Copy3
+        | PackedChannelOrderKind::Copy4
+        | PackedChannelOrderKind::Swap4 => {
+            unreachable!("copies and four-byte swaps have their own kernels")
         }
     }
 }
@@ -73,6 +173,18 @@ enum PackedChannelOrderKind {
     SwapAddAlpha,
     DropAlpha,
     SwapDropAlpha,
+}
+
+impl PackedChannelOrderKind {
+    /// Source and destination bytes per pixel.
+    const fn bytes_per_pixel(self) -> (usize, usize) {
+        match self {
+            Self::Copy3 | Self::Swap3 => (3, 3),
+            Self::Copy4 | Self::Swap4 => (4, 4),
+            Self::AddAlpha | Self::SwapAddAlpha => (3, 4),
+            Self::DropAlpha | Self::SwapDropAlpha => (4, 3),
+        }
+    }
 }
 
 #[inline]
@@ -276,15 +388,6 @@ fn add_opaque_alpha_pair(word: u64) -> u64 {
 #[inline(always)]
 fn swap_add_opaque_alpha_pair(word: u64) -> u64 {
     add_opaque_alpha_pair(swap_rgb24_pair(word))
-}
-
-pub(super) fn copy_packed_channel_order_row(
-    plan: PackedChannelOrderPlan,
-    width: usize,
-    src: &[u8],
-    dst: &mut [u8],
-) {
-    plan.apply_row(width, src, dst);
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

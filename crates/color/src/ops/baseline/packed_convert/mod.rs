@@ -32,7 +32,13 @@ pub(crate) fn channel_swap_frame(
     let plan = crate::rows::PackedChannelOrderPlan::new(src_channels, dst_channels);
     let dst_frame = dst.frame();
     let rows = if plan.is_copy() {
-        eidos_frame::row_execution::copy_visible_plane(src.frame(), dst_frame, 0)?
+        let rows = eidos_frame::row_execution::copy_visible_plane(src.frame(), dst_frame, 0)?;
+        let height = args.src.plane_shape(0)?.height;
+        eidos_frame::backend_tally::note(
+            eidos_core::CvBackendKind::ScalarSpecialized,
+            width.saturating_mul(height),
+        );
+        rows
     } else {
         validate_no_alias_if_required(src.frame(), dst_frame)?;
         let src_rows = src.frame().visible_rows(0)?;
@@ -40,7 +46,8 @@ pub(crate) fn channel_swap_frame(
             let src_row = src_rows.row(y).ok_or(EidosError::InvalidFrameDescriptor {
                 reason: "packed color conversion source row is outside frame data",
             })?;
-            crate::rows::channel_swap_row(plan, width, src_row.data(), dst_row);
+            let backend = crate::rows::channel_swap_row(plan, width, src_row.data(), dst_row);
+            eidos_frame::backend_tally::note(backend, width);
             Ok(())
         })?
     };

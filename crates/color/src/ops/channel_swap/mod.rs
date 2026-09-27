@@ -38,12 +38,12 @@ impl ChannelSwap {
             self.metrics.record_conversion(input.fourcc, output.fourcc);
         }
 
-        let result = channel_swap_frame(args);
+        let (result, backend) =
+            eidos_frame::backend_tally::tally(CvBackendKind::ScalarSpecialized, || {
+                channel_swap_frame(args)
+            });
         if let Ok(execution) = &result {
-            self.metrics.select_backend(channel_swap_backend(
-                execution.src_channels,
-                execution.dst_channels,
-            ));
+            self.metrics.select_backend(backend);
             record_row_parallelism(&mut self.metrics, execution.rows);
             let pixels = u64::from(input.width) * u64::from(input.height);
             self.metrics.record_pixels(pixels, pixels);
@@ -169,28 +169,6 @@ eidos_core::impl_cv_instrumented_op!(
     CvOperationId::ColorInPlaceChannelSwap,
     paths = &IN_PLACE_CHANNEL_SWAP_PATHS
 );
-
-fn channel_swap_backend(
-    src_channels: PackedChannels,
-    dst_channels: PackedChannels,
-) -> CvBackendKind {
-    let accelerated = matches!(
-        (src_channels, dst_channels),
-        (PackedChannels::Rgba, PackedChannels::Bgra) | (PackedChannels::Bgra, PackedChannels::Rgba)
-    );
-    if accelerated {
-        #[cfg(all(feature = "neon", target_arch = "aarch64"))]
-        if eidos_core::detected_neon_features().supports(eidos_core::NeonFeature::Neon) {
-            return CvBackendKind::Neon;
-        }
-        #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
-        if eidos_core::detected_x86_features().supports(eidos_core::X86Feature::Ssse3) {
-            return CvBackendKind::X86Ssse3;
-        }
-    }
-    let _ = accelerated;
-    CvBackendKind::ScalarSpecialized
-}
 
 fn packed_bytes_per_pixel(format: FourCc) -> Option<usize> {
     match FrameFormatClass::from_fourcc(format) {
