@@ -126,3 +126,183 @@ fn dispatch_reports_the_backend_that_ran() {
     }
     assert_eq!(AllOps(9).apply(Lane1(3), Lane1(10)), Lane1(7));
 }
+
+use crate::vector::{I16x, I32x};
+
+const TOWER_OPS: usize = 7;
+
+/// The 32-bit lane type reached from `V` by widening twice.
+type I32Of<V> = <<V as U8x>::I16 as I16x>::I32;
+
+fn tower_reference(a: u8, b: u8) -> [u8; TOWER_OPS] {
+    let (a, b) = (i32::from(a), i32::from(b));
+    let clamp = |v: i32| v.clamp(0, 255) as u8;
+    [
+        clamp(a + b),
+        clamp(a - b),
+        clamp((((a - 128) * (b - 128)) >> 7) + 128),
+        clamp(a.min(b) << 1),
+        clamp((19_595 * a + 38_470 * b + 32_768) >> 16),
+        clamp(((((a - 128) * (b - 128)).wrapping_mul(-7)) >> 8) + 128),
+        clamp((a - b).clamp(-40, 40) + 128),
+    ]
+}
+
+#[derive(Clone, Copy)]
+struct TowerOp(usize);
+
+impl Map2 for TowerOp {
+    fn apply<V: U8x>(self, a: V, b: V) -> V {
+        let [a0, a1] = a.widen();
+        let [b0, b1] = b.widen();
+        let each16 = |f: &dyn Fn(V::I16, V::I16) -> V::I16| V::narrow_sat([f(a0, b0), f(a1, b1)]);
+        let each32 = |f: &dyn Fn(I32Of<V>, I32Of<V>) -> I32Of<V>| {
+            let halves = [(a0, b0), (a1, b1)].map(|(x, y)| {
+                let [x0, x1] = x.widen();
+                let [y0, y1] = y.widen();
+                <V::I16 as I16x>::narrow_sat([f(x0, y0), f(x1, y1)])
+            });
+            V::narrow_sat(halves)
+        };
+        let bias16 = V::I16::splat(128);
+        match self.0 {
+            0 => each16(&|x, y| x.wrapping_add(y)),
+            1 => each16(&|x, y| x.wrapping_sub(y)),
+            2 => each16(&|x, y| {
+                x.wrapping_sub(bias16)
+                    .wrapping_mul(y.wrapping_sub(bias16))
+                    .shr::<7>()
+                    .wrapping_add(bias16)
+            }),
+            3 => each16(&|x, y| x.min(y).shl::<1>()),
+            4 => each32(&|x, y| {
+                x.wrapping_mul(I32Of::<V>::splat(19_595))
+                    .wrapping_add(y.wrapping_mul(I32Of::<V>::splat(38_470)))
+                    .wrapping_add(I32Of::<V>::splat(32_768))
+                    .shr::<16>()
+            }),
+            5 => each32(&|x, y| {
+                let bias = I32Of::<V>::splat(128);
+                x.wrapping_sub(bias)
+                    .wrapping_mul(y.wrapping_sub(bias))
+                    .wrapping_mul(I32Of::<V>::splat(-7))
+                    .shr::<8>()
+                    .wrapping_add(bias)
+            }),
+            _ => each32(&|x, y| {
+                x.wrapping_sub(y)
+                    .max(I32Of::<V>::splat(-40))
+                    .min(I32Of::<V>::splat(40))
+                    .wrapping_add(I32Of::<V>::splat(128))
+            }),
+        }
+    }
+}
+
+struct TowerJob {
+    lhs: Vec<u8>,
+    rhs: Vec<u8>,
+}
+
+impl U8Kernel for TowerJob {
+    type Output = Vec<Vec<u8>>;
+    fn run<V: U8x>(self) -> Self::Output {
+        (0..TOWER_OPS)
+            .map(|op| {
+                let mut dst = vec![0; self.lhs.len()];
+                map2_lanes::<V, TowerOp>(TowerOp(op), &self.lhs, &self.rhs, &mut dst);
+                dst
+            })
+            .collect()
+    }
+}
+
+#[test]
+fn every_backend_matches_the_scalar_reference_through_the_integer_tower() {
+    for len in [0, 1, 7, 16, 31, 33, 65_536] {
+        let (lhs, rhs) = operands(len);
+        let expected: Vec<Vec<u8>> = (0..TOWER_OPS)
+            .map(|op| {
+                lhs.iter()
+                    .zip(&rhs)
+                    .map(|(&a, &b)| tower_reference(a, b)[op])
+                    .collect()
+            })
+            .collect();
+        for (backend, results) in for_each_backend(|| TowerJob {
+            lhs: lhs.clone(),
+            rhs: rhs.clone(),
+        }) {
+            for (op, (got, want)) in results.iter().zip(&expected).enumerate() {
+                assert_eq!(got, want, "backend {backend:?}, tower op {op}, len {len}");
+            }
+        }
+    }
+}
+
+struct ChannelJob {
+    rgb: Vec<u8>,
+    rgba: Vec<u8>,
+}
+
+impl U8Kernel for ChannelJob {
+    type Output = (Vec<u8>, Vec<u8>, Vec<u8>, Vec<u8>);
+    fn run<V: U8x>(self) -> Self::Output {
+        // Rotate channels (r,g,b) -> (g,b,r) and (r,g,b,a) -> (a,b,g,r), and
+        // also collect the first channel plane to check the split itself.
+        let mut rgb_out = self.rgb.clone();
+        let mut rgba_out = self.rgba.clone();
+        let mut red_plane = Vec::new();
+        let mut alpha_plane = Vec::new();
+        for (src, dst) in self
+            .rgb
+            .chunks_exact(3 * V::LANES)
+            .zip(rgb_out.chunks_exact_mut(3 * V::LANES))
+        {
+            let [r, g, b] = V::load3(src);
+            let mut plane = vec![0; V::LANES];
+            r.store(&mut plane);
+            red_plane.extend(plane);
+            V::store3([g, b, r], dst);
+        }
+        for (src, dst) in self
+            .rgba
+            .chunks_exact(4 * V::LANES)
+            .zip(rgba_out.chunks_exact_mut(4 * V::LANES))
+        {
+            let [r, g, b, a] = V::load4(src);
+            let mut plane = vec![0; V::LANES];
+            a.store(&mut plane);
+            alpha_plane.extend(plane);
+            V::store4([a, b, g, r], dst);
+        }
+        (rgb_out, rgba_out, red_plane, alpha_plane)
+    }
+}
+
+#[test]
+fn every_backend_splits_and_merges_packed_channels() {
+    // 96 pixels: a whole number of registers for 16- and 32-lane backends.
+    let pixels = 96;
+    let rgb: Vec<u8> = (0..3 * pixels).map(|i| (i * 7 + 1) as u8).collect();
+    let rgba: Vec<u8> = (0..4 * pixels).map(|i| (i * 11 + 3) as u8).collect();
+    let rgb_want: Vec<u8> = rgb
+        .chunks_exact(3)
+        .flat_map(|p| [p[1], p[2], p[0]])
+        .collect();
+    let rgba_want: Vec<u8> = rgba
+        .chunks_exact(4)
+        .flat_map(|p| [p[3], p[2], p[1], p[0]])
+        .collect();
+    let red_want: Vec<u8> = rgb.chunks_exact(3).map(|p| p[0]).collect();
+    let alpha_want: Vec<u8> = rgba.chunks_exact(4).map(|p| p[3]).collect();
+    for (backend, (rgb_got, rgba_got, red_got, alpha_got)) in for_each_backend(|| ChannelJob {
+        rgb: rgb.clone(),
+        rgba: rgba.clone(),
+    }) {
+        assert_eq!(rgb_got, rgb_want, "backend {backend:?} rgb");
+        assert_eq!(rgba_got, rgba_want, "backend {backend:?} rgba");
+        assert_eq!(red_got, red_want, "backend {backend:?} red plane");
+        assert_eq!(alpha_got, alpha_want, "backend {backend:?} alpha plane");
+    }
+}

@@ -41,6 +41,60 @@ mod sealed {
 #[allow(clippy::return_self_not_must_use)]
 pub trait U8x: Copy + sealed::Sealed {
     const LANES: usize;
+    /// Signed 16-bit lanes holding half of this register each.
+    type I16: I16x;
+
+    /// Zero-extends the lanes into two 16-bit registers. The split is an
+    /// implementation detail; [`U8x::narrow_sat`] is its exact inverse, and
+    /// lane-wise arithmetic between registers widened the same way lines up.
+    fn widen(self) -> [Self::I16; 2];
+    /// Packs two 16-bit registers back, clamping each lane to `0..=255`.
+    fn narrow_sat(parts: [Self::I16; 2]) -> Self;
+
+    /// Splits `3 * LANES` packed bytes into three channel registers.
+    fn load3(src: &[u8]) -> [Self; 3] {
+        let mut planes = [[0u8; 32]; 3];
+        for (pixel, chunk) in src[..3 * Self::LANES].chunks_exact(3).enumerate() {
+            for (plane, &value) in planes.iter_mut().zip(chunk) {
+                plane[pixel] = value;
+            }
+        }
+        planes.map(|plane| Self::load(&plane))
+    }
+    /// Interleaves three channel registers into `3 * LANES` packed bytes.
+    fn store3(channels: [Self; 3], dst: &mut [u8]) {
+        let mut planes = [[0u8; 32]; 3];
+        for (plane, channel) in planes.iter_mut().zip(channels) {
+            channel.store(plane);
+        }
+        for (pixel, chunk) in dst[..3 * Self::LANES].chunks_exact_mut(3).enumerate() {
+            for (value, plane) in chunk.iter_mut().zip(&planes) {
+                *value = plane[pixel];
+            }
+        }
+    }
+    /// Splits `4 * LANES` packed bytes into four channel registers.
+    fn load4(src: &[u8]) -> [Self; 4] {
+        let mut planes = [[0u8; 32]; 4];
+        for (pixel, chunk) in src[..4 * Self::LANES].chunks_exact(4).enumerate() {
+            for (plane, &value) in planes.iter_mut().zip(chunk) {
+                plane[pixel] = value;
+            }
+        }
+        planes.map(|plane| Self::load(&plane))
+    }
+    /// Interleaves four channel registers into `4 * LANES` packed bytes.
+    fn store4(channels: [Self; 4], dst: &mut [u8]) {
+        let mut planes = [[0u8; 32]; 4];
+        for (plane, channel) in planes.iter_mut().zip(channels) {
+            channel.store(plane);
+        }
+        for (pixel, chunk) in dst[..4 * Self::LANES].chunks_exact_mut(4).enumerate() {
+            for (value, plane) in chunk.iter_mut().zip(&planes) {
+                *value = plane[pixel];
+            }
+        }
+    }
 
     /// Loads the first `LANES` bytes of `src`, which must hold at least that
     /// many.
@@ -74,6 +128,45 @@ pub trait U8x: Copy + sealed::Sealed {
     fn select(mask: Self, if_set: Self, if_clear: Self) -> Self {
         mask.and(if_set).or(mask.not().and(if_clear))
     }
+}
+
+/// Signed 16-bit lanes, reached by [`U8x::widen`].
+#[allow(clippy::return_self_not_must_use)]
+pub trait I16x: Copy + sealed::Sealed {
+    /// Signed 32-bit lanes holding half of this register each.
+    type I32: I32x;
+
+    fn splat(value: i16) -> Self;
+    fn wrapping_add(self, other: Self) -> Self;
+    fn wrapping_sub(self, other: Self) -> Self;
+    /// Low 16 bits of each lane product.
+    fn wrapping_mul(self, other: Self) -> Self;
+    fn min(self, other: Self) -> Self;
+    fn max(self, other: Self) -> Self;
+    /// Arithmetic right shift by `N` (`1..=15`).
+    fn shr<const N: i32>(self) -> Self;
+    /// Left shift by `N` (`0..=15`), discarding high bits.
+    fn shl<const N: i32>(self) -> Self;
+    /// Sign-extends into two 32-bit registers; [`I16x::narrow_sat`] inverts it.
+    fn widen(self) -> [Self::I32; 2];
+    /// Packs two 32-bit registers back, clamping to the `i16` range.
+    fn narrow_sat(parts: [Self::I32; 2]) -> Self;
+}
+
+/// Signed 32-bit lanes, reached by [`I16x::widen`].
+#[allow(clippy::return_self_not_must_use)]
+pub trait I32x: Copy + sealed::Sealed {
+    fn splat(value: i32) -> Self;
+    fn wrapping_add(self, other: Self) -> Self;
+    fn wrapping_sub(self, other: Self) -> Self;
+    /// Low 32 bits of each lane product.
+    fn wrapping_mul(self, other: Self) -> Self;
+    fn min(self, other: Self) -> Self;
+    fn max(self, other: Self) -> Self;
+    /// Arithmetic right shift by `N` (`1..=31`).
+    fn shr<const N: i32>(self) -> Self;
+    /// Left shift by `N` (`0..=31`), discarding high bits.
+    fn shl<const N: i32>(self) -> Self;
 }
 
 /// A kernel written once over every lane type.

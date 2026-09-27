@@ -4,7 +4,7 @@
 
 use std::arch::aarch64::*;
 
-use super::{U8Kernel, U8x, sealed::Sealed};
+use super::{I16x, I32x, U8Kernel, U8x, sealed::Sealed};
 
 pub(super) fn run<K: U8Kernel>(kernel: K) -> K::Output {
     kernel.run::<NeonU8>()
@@ -19,6 +19,58 @@ impl Sealed for NeonU8 {}
 // stores check the slice length first.
 impl U8x for NeonU8 {
     const LANES: usize = 16;
+    type I16 = NeonI16;
+
+    #[inline(always)]
+    fn widen(self) -> [NeonI16; 2] {
+        unsafe {
+            [
+                NeonI16(vreinterpretq_s16_u16(vmovl_u8(vget_low_u8(self.0)))),
+                NeonI16(vreinterpretq_s16_u16(vmovl_high_u8(self.0))),
+            ]
+        }
+    }
+    #[inline(always)]
+    fn narrow_sat(parts: [NeonI16; 2]) -> Self {
+        Self(unsafe { vqmovun_high_s16(vqmovun_s16(parts[0].0), parts[1].0) })
+    }
+    #[inline(always)]
+    fn load3(src: &[u8]) -> [Self; 3] {
+        assert!(src.len() >= 48);
+        let planes = unsafe { vld3q_u8(src.as_ptr()) };
+        [Self(planes.0), Self(planes.1), Self(planes.2)]
+    }
+    #[inline(always)]
+    fn store3(channels: [Self; 3], dst: &mut [u8]) {
+        assert!(dst.len() >= 48);
+        unsafe {
+            vst3q_u8(
+                dst.as_mut_ptr(),
+                uint8x16x3_t(channels[0].0, channels[1].0, channels[2].0),
+            );
+        }
+    }
+    #[inline(always)]
+    fn load4(src: &[u8]) -> [Self; 4] {
+        assert!(src.len() >= 64);
+        let planes = unsafe { vld4q_u8(src.as_ptr()) };
+        [
+            Self(planes.0),
+            Self(planes.1),
+            Self(planes.2),
+            Self(planes.3),
+        ]
+    }
+    #[inline(always)]
+    fn store4(channels: [Self; 4], dst: &mut [u8]) {
+        assert!(dst.len() >= 64);
+        unsafe {
+            vst4q_u8(
+                dst.as_mut_ptr(),
+                uint8x16x4_t(channels[0].0, channels[1].0, channels[2].0, channels[3].0),
+            );
+        }
+    }
 
     #[inline(always)]
     fn load(src: &[u8]) -> Self {
@@ -81,5 +133,99 @@ impl U8x for NeonU8 {
     #[inline(always)]
     fn select(mask: Self, if_set: Self, if_clear: Self) -> Self {
         Self(unsafe { vbslq_u8(mask.0, if_set.0, if_clear.0) })
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct NeonI16(int16x8_t);
+#[derive(Clone, Copy)]
+pub(super) struct NeonI32(int32x4_t);
+
+impl Sealed for NeonI16 {}
+impl Sealed for NeonI32 {}
+
+// SAFETY (all methods below): NEON is part of the aarch64 baseline.
+impl I16x for NeonI16 {
+    type I32 = NeonI32;
+
+    #[inline(always)]
+    fn splat(value: i16) -> Self {
+        Self(unsafe { vdupq_n_s16(value) })
+    }
+    #[inline(always)]
+    fn wrapping_add(self, other: Self) -> Self {
+        Self(unsafe { vaddq_s16(self.0, other.0) })
+    }
+    #[inline(always)]
+    fn wrapping_sub(self, other: Self) -> Self {
+        Self(unsafe { vsubq_s16(self.0, other.0) })
+    }
+    #[inline(always)]
+    fn wrapping_mul(self, other: Self) -> Self {
+        Self(unsafe { vmulq_s16(self.0, other.0) })
+    }
+    #[inline(always)]
+    fn min(self, other: Self) -> Self {
+        Self(unsafe { vminq_s16(self.0, other.0) })
+    }
+    #[inline(always)]
+    fn max(self, other: Self) -> Self {
+        Self(unsafe { vmaxq_s16(self.0, other.0) })
+    }
+    #[inline(always)]
+    fn shr<const N: i32>(self) -> Self {
+        Self(unsafe { vshrq_n_s16::<N>(self.0) })
+    }
+    #[inline(always)]
+    fn shl<const N: i32>(self) -> Self {
+        Self(unsafe { vshlq_n_s16::<N>(self.0) })
+    }
+    #[inline(always)]
+    fn widen(self) -> [NeonI32; 2] {
+        unsafe {
+            [
+                NeonI32(vmovl_s16(vget_low_s16(self.0))),
+                NeonI32(vmovl_high_s16(self.0)),
+            ]
+        }
+    }
+    #[inline(always)]
+    fn narrow_sat(parts: [NeonI32; 2]) -> Self {
+        Self(unsafe { vqmovn_high_s32(vqmovn_s32(parts[0].0), parts[1].0) })
+    }
+}
+
+impl I32x for NeonI32 {
+    #[inline(always)]
+    fn splat(value: i32) -> Self {
+        Self(unsafe { vdupq_n_s32(value) })
+    }
+    #[inline(always)]
+    fn wrapping_add(self, other: Self) -> Self {
+        Self(unsafe { vaddq_s32(self.0, other.0) })
+    }
+    #[inline(always)]
+    fn wrapping_sub(self, other: Self) -> Self {
+        Self(unsafe { vsubq_s32(self.0, other.0) })
+    }
+    #[inline(always)]
+    fn wrapping_mul(self, other: Self) -> Self {
+        Self(unsafe { vmulq_s32(self.0, other.0) })
+    }
+    #[inline(always)]
+    fn min(self, other: Self) -> Self {
+        Self(unsafe { vminq_s32(self.0, other.0) })
+    }
+    #[inline(always)]
+    fn max(self, other: Self) -> Self {
+        Self(unsafe { vmaxq_s32(self.0, other.0) })
+    }
+    #[inline(always)]
+    fn shr<const N: i32>(self) -> Self {
+        Self(unsafe { vshrq_n_s32::<N>(self.0) })
+    }
+    #[inline(always)]
+    fn shl<const N: i32>(self) -> Self {
+        Self(unsafe { vshlq_n_s32::<N>(self.0) })
     }
 }
