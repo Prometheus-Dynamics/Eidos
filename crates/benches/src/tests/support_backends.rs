@@ -288,6 +288,27 @@ fn adaptive_threshold_support_reports_expected_backend_labels() {
     }
 }
 
+/// The backend `eidos_frame::vector::dispatch` selects in this build.
+fn vector_backend() -> eidos_core::CvBackendKind {
+    struct Probe;
+    impl eidos_frame::vector::U8Kernel for Probe {
+        type Output = ();
+        fn run<V: eidos_frame::vector::U8x>(self) {}
+    }
+    eidos_frame::vector::dispatch(Probe).1
+}
+
+/// Support-report label of a backend `dispatch` can select.
+fn vector_backend_label(backend: eidos_core::CvBackendKind) -> &'static str {
+    match backend {
+        eidos_core::CvBackendKind::X86Sse2 => "x86-sse2",
+        eidos_core::CvBackendKind::X86Avx2 => "x86-avx2",
+        eidos_core::CvBackendKind::Neon => "neon",
+        eidos_core::CvBackendKind::PortableSimd => "portable-simd",
+        _ => "scalar-specialized",
+    }
+}
+
 #[test]
 fn derived_luma_support_reports_expected_backend_labels() {
     let rows = support_matrix_rows();
@@ -303,8 +324,30 @@ fn derived_luma_support_reports_expected_backend_labels() {
         eidos_core::X86Feature::Ssse3,
         eidos_core::X86Feature::Sse2,
     );
-    let expected_native_difference =
-        expected_backend_with_portable_simd_fallback(eidos_core::X86Feature::Sse2);
+    // Motion luma pairs run on the vector lanes, except where a faster
+    // `eidos_frame` row is kept: packed pairs without native channel splits,
+    // and native scene sums on x86/NEON (sum-of-absolute-differences rows).
+    let vector = vector_backend();
+    let vector_label = vector_backend_label(vector);
+    let splits_packed = eidos_frame::vector::fast_channel_split();
+    let motion_packed = if splits_packed {
+        vector_label
+    } else {
+        expected_specialized_ssse3
+    };
+    let scene_native = if matches!(
+        vector,
+        eidos_core::CvBackendKind::PortableSimd | eidos_core::CvBackendKind::ScalarSpecialized
+    ) {
+        vector_label
+    } else {
+        expected_specialized_sse2
+    };
+    let scene_packed = if splits_packed || vector == eidos_core::CvBackendKind::PortableSimd {
+        vector_label
+    } else {
+        expected_scene_packed
+    };
     let cases = [
         (
             "mask",
@@ -324,36 +367,11 @@ fn derived_luma_support_reports_expected_backend_labels() {
             FourCc::RGB3,
             expected_specialized_ssse3,
         ),
-        (
-            "motion",
-            "absolute_difference",
-            FourCc::R8,
-            expected_native_difference,
-        ),
-        (
-            "motion",
-            "absolute_difference",
-            FourCc::RGB3,
-            expected_specialized_ssse3,
-        ),
-        (
-            "motion",
-            "threshold_difference",
-            FourCc::RGB3,
-            "scalar-specialized",
-        ),
-        (
-            "motion",
-            "scene_change",
-            FourCc::R8,
-            expected_specialized_sse2,
-        ),
-        (
-            "motion",
-            "scene_change",
-            FourCc::RGB3,
-            expected_scene_packed,
-        ),
+        ("motion", "absolute_difference", FourCc::R8, vector_label),
+        ("motion", "absolute_difference", FourCc::RGB3, motion_packed),
+        ("motion", "threshold_difference", FourCc::RGB3, vector_label),
+        ("motion", "scene_change", FourCc::R8, scene_native),
+        ("motion", "scene_change", FourCc::RGB3, scene_packed),
     ];
 
     for (crate_name, operation, input_format, expected_backend) in cases {

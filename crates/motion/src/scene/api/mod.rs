@@ -7,7 +7,7 @@ pub(crate) use crate::{
 pub(crate) use eidos_core::FrameLease;
 use eidos_core::{CvBackendKind, CvDimensions, CvOperationId, CvRun, FourCc};
 pub(crate) use eidos_frame::LumaRows;
-use eidos_frame::{luma_row_pair_delta_stats_backend, sum_abs_diff_luma_rows_backend};
+use eidos_frame::luma_row_pair_delta_stats_backend;
 
 const SHAPE_MISMATCH: &str = "scene-change luma source shapes differ";
 
@@ -49,10 +49,7 @@ impl SceneChangeScorer {
         self.measure(prev, current, |prev_rows, current_rows| {
             let kinds = (prev_rows.kind(), current_rows.kind());
             match config.mode {
-                SceneChangeMode::SumOnly => Ok((
-                    sum_scene_rows(prev_rows, current_rows)?,
-                    sum_abs_diff_luma_rows_backend(kinds.0, kinds.1),
-                )),
+                SceneChangeMode::SumOnly => sum_scene_rows(prev_rows, current_rows),
                 SceneChangeMode::ScoreOnly => Ok((
                     score_scene_rows(prev_rows, current_rows, config)?,
                     luma_row_pair_delta_stats_backend(kinds.0, kinds.1),

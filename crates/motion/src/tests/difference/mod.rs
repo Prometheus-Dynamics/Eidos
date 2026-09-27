@@ -263,40 +263,24 @@ fn frame_difference_x86_metrics_match_the_kernel_selected_for_each_source_kind()
         op.metrics().selected_backend
     }
 
-    let features = eidos_core::detected_x86_features();
-    let native = if features.supports(eidos_core::X86Feature::Sse2) {
-        CvBackendKind::X86Sse2
-    } else {
-        CvBackendKind::ScalarSpecialized
-    };
-    let packed3 = if features.supports(eidos_core::X86Feature::Ssse3) {
-        CvBackendKind::X86Ssse3
-    } else {
-        CvBackendKind::ScalarSpecialized
-    };
-    let packed4 = if features.supports(eidos_core::X86Feature::Ssse3)
-        && features.supports(eidos_core::X86Feature::Avx2)
-    {
-        CvBackendKind::X86Avx2
-    } else {
-        packed3
-    };
-
+    // Native, packed and mixed native/packed pairs run on the vector lanes;
+    // YUYV pairs keep the SSE2 stride-2 row.
+    let vector = super::vector_backend();
     assert_eq!(
         selected_backend(FixtureFormat::R8, FixtureFormat::Nv12, 16),
-        native
+        vector
     );
     assert_eq!(
         selected_backend(FixtureFormat::Rgb3, FixtureFormat::Bgr3, 16),
-        packed3
+        vector
     );
     assert_eq!(
         selected_backend(FixtureFormat::Rgba, FixtureFormat::Bgra, 16),
-        packed4
+        vector
     );
     assert_eq!(
         selected_backend(FixtureFormat::Yuyv, FixtureFormat::Yuyv, 16),
-        native
+        CvBackendKind::X86Sse2
     );
     assert_eq!(
         selected_backend(FixtureFormat::Yuyv, FixtureFormat::Yuyv, u8::MAX),
@@ -304,7 +288,11 @@ fn frame_difference_x86_metrics_match_the_kernel_selected_for_each_source_kind()
     );
     assert_eq!(
         selected_backend(FixtureFormat::R8, FixtureFormat::Bgr3, 16),
-        CvBackendKind::ScalarSpecialized
+        vector
+    );
+    assert_eq!(
+        selected_backend(FixtureFormat::R8, FixtureFormat::Yuyv, 16),
+        CvBackendKind::Scalar
     );
 }
 
@@ -379,10 +367,7 @@ fn frame_difference_parallel_native_rows_match_oracle_and_preserve_padding() {
     assert_eq!(actual, expected);
     assert_eq!(op.metrics().selected_parallelism, CvParallelismKind::Rayon);
     assert_eq!(op.metrics().worker_threads, 2);
-    assert!(matches!(
-        op.metrics().selected_backend,
-        CvBackendKind::ScalarSpecialized | CvBackendKind::X86Sse2 | CvBackendKind::Neon
-    ));
+    assert_eq!(op.metrics().selected_backend, super::vector_backend());
 
     let mut heatmap = heatmap(512, 512, 5);
     let mut absolute = AbsoluteDifference::new(eidos_frame::LumaPolicy::PreferNative)
@@ -407,13 +392,7 @@ fn frame_difference_parallel_native_rows_match_oracle_and_preserve_padding() {
         CvParallelismKind::Rayon
     );
     assert_eq!(absolute.metrics().worker_threads, 2);
-    assert!(matches!(
-        absolute.metrics().selected_backend,
-        CvBackendKind::ScalarSpecialized
-            | CvBackendKind::PortableSimd
-            | CvBackendKind::X86Sse2
-            | CvBackendKind::Neon
-    ));
+    assert_eq!(absolute.metrics().selected_backend, super::vector_backend());
 }
 
 #[cfg(feature = "rayon")]
@@ -560,7 +539,7 @@ fn absolute_roi_threshold_and_heatmap_trail_primitives_work() {
     assert_eq!(&plane.data()[5..9], &[0, 0, 30, 0]);
     assert_eq!(
         roi_absolute.metrics().selected_backend,
-        CvBackendKind::Scalar
+        super::vector_backend()
     );
     assert_eq!(
         roi_absolute.metrics().selected_parallelism,
@@ -588,10 +567,10 @@ fn absolute_roi_threshold_and_heatmap_trail_primitives_work() {
         .expect("roi difference");
     let plane = roi_mask.as_frame().planes().pop().expect("roi plane");
     assert_eq!(&plane.data()[0..8], &[0, 0, 255, 0, 0, 0, 255, 0]);
-    // The ROI route reads pixel by pixel, never through a vector leaf.
+    // ROI rows run the same vector kernel as whole rows.
     assert_eq!(
         roi_difference.metrics().selected_backend,
-        CvBackendKind::Scalar
+        super::vector_backend()
     );
 
     let mut hysteresis = motion_mask(4, 2, 0);
@@ -618,6 +597,10 @@ fn absolute_roi_threshold_and_heatmap_trail_primitives_work() {
         .expect("hysteresis reuse");
     assert_eq!(threshold.scratch_capacity_bytes(), scratch_capacity);
     assert_eq!(threshold.metrics().selected_path, CvPathKind::Native);
+    assert_eq!(
+        threshold.metrics().selected_backend,
+        super::vector_backend()
+    );
     assert_eq!(
         threshold.metrics().selected_parallelism,
         CvParallelismKind::Serial
@@ -1022,4 +1005,142 @@ fn frame_difference_rejects_wrong_destination_format() {
             ..
         }
     ));
+}
+
+/// Whole-frame and ROI difference and absolute difference against a
+/// per-pixel luma oracle, for every source format pair class, width and
+/// mode, on tight and strided destinations.
+#[test]
+fn luma_pair_rows_and_rois_match_oracle_for_every_format_width_and_mode() {
+    use threshold_hysteresis::{luma_encoded_frame, visible_luma_plane};
+    let pairs = [
+        (FixtureFormat::R8, FixtureFormat::Nv12),
+        (FixtureFormat::Yuyv, FixtureFormat::Yuyv),
+        (FixtureFormat::Rgb3, FixtureFormat::Rgb3),
+        (FixtureFormat::Bgr3, FixtureFormat::Rgba),
+        (FixtureFormat::Bgra, FixtureFormat::Bgra),
+        (FixtureFormat::R8, FixtureFormat::Bgr3),
+        (FixtureFormat::Yuyv, FixtureFormat::R8),
+    ];
+    let height = 4;
+    for (prev_format, current_format) in pairs {
+        for width in (2..72).step_by(2).chain([130, 258]) {
+            let luma = |seed: usize| -> Vec<u8> {
+                (0..width * height)
+                    .map(|index| match (index * 5 + seed) % 7 {
+                        0 => 0,
+                        1 => 255,
+                        _ => (index * 53 + seed * 17) as u8,
+                    })
+                    .collect()
+            };
+            let (prev_luma, current_luma) = (luma(2), luma(9));
+            let prev = luma_encoded_frame(prev_format, width, height, 3, &prev_luma);
+            let current = luma_encoded_frame(current_format, width, height, 0, &current_luma);
+            let roi = eidos_frame::FrameRoi {
+                x: 1,
+                y: 1,
+                width: (width as u32).saturating_sub(2).max(1),
+                height: 2,
+            };
+            let in_roi = |index: usize| {
+                let (x, y) = (index % width, index / width);
+                (1..=2).contains(&y) && x >= 1 && x < 1 + roi.width as usize
+            };
+            for padding in [0, 5] {
+                let mut heat = heatmap(width as u32, height as u32, padding);
+                let mut absolute = AbsoluteDifference::new(eidos_frame::LumaPolicy::PreferNative);
+                absolute
+                    .apply(AbsoluteDifferenceArgs {
+                        prev: &prev,
+                        current: &current,
+                        dst: &mut heat,
+                    })
+                    .expect("absolute difference");
+                let expected: Vec<u8> = prev_luma
+                    .iter()
+                    .zip(&current_luma)
+                    .map(|(&prev, &current)| current.abs_diff(prev))
+                    .collect();
+                assert_eq!(
+                    visible_luma_plane(heat.as_frame(), width, height),
+                    expected,
+                    "abs {prev_format:?}->{current_format:?} width {width}"
+                );
+                absolute
+                    .apply_roi(AbsoluteDifferenceRoiArgs {
+                        prev: &prev,
+                        current: &current,
+                        dst: &mut heat,
+                        roi,
+                    })
+                    .expect("ROI absolute difference");
+                let roi_expected: Vec<u8> = expected
+                    .iter()
+                    .enumerate()
+                    .map(|(index, &value)| if in_roi(index) { value } else { 0 })
+                    .collect();
+                assert_eq!(
+                    visible_luma_plane(heat.as_frame(), width, height),
+                    roi_expected,
+                    "ROI abs {prev_format:?}->{current_format:?} width {width}"
+                );
+
+                for mode in [
+                    DifferenceMode::Absolute,
+                    DifferenceMode::CurrentBrighter,
+                    DifferenceMode::CurrentDarker,
+                ] {
+                    for threshold in [0, 40, 255] {
+                        let expected: Vec<u8> = prev_luma
+                            .iter()
+                            .zip(&current_luma)
+                            .map(|(&prev, &current)| {
+                                let delta = match mode {
+                                    DifferenceMode::Absolute => current.abs_diff(prev),
+                                    DifferenceMode::CurrentBrighter => current.saturating_sub(prev),
+                                    DifferenceMode::CurrentDarker => prev.saturating_sub(current),
+                                };
+                                if delta > threshold { 255 } else { 0 }
+                            })
+                            .collect();
+                        let mut mask = motion_mask(width as u32, height as u32, padding);
+                        let mut op = FrameDifference::new(FrameDifferenceConfig {
+                            threshold,
+                            mode,
+                            ..FrameDifferenceConfig::default()
+                        });
+                        op.apply(FrameDifferenceArgs {
+                            prev: &prev,
+                            current: &current,
+                            dst: &mut mask,
+                        })
+                        .expect("frame difference");
+                        assert_eq!(
+                            visible_luma_plane(mask.as_frame(), width, height),
+                            expected,
+                            "{mode:?}/{threshold} {prev_format:?}->{current_format:?} width {width}"
+                        );
+                        op.apply_roi(FrameDifferenceRoiArgs {
+                            prev: &prev,
+                            current: &current,
+                            dst: &mut mask,
+                            roi,
+                        })
+                        .expect("ROI frame difference");
+                        let roi_expected: Vec<u8> = expected
+                            .iter()
+                            .enumerate()
+                            .map(|(index, &value)| if in_roi(index) { value } else { 0 })
+                            .collect();
+                        assert_eq!(
+                            visible_luma_plane(mask.as_frame(), width, height),
+                            roi_expected,
+                            "ROI {mode:?}/{threshold} {prev_format:?}->{current_format:?} width {width}"
+                        );
+                    }
+                }
+            }
+        }
+    }
 }

@@ -1,7 +1,8 @@
 use super::*;
-use crate::difference::baseline::validate_heatmap_r8;
-use crate::difference::baseline::{write_abs_diff_roi_rows, write_abs_diff_rows};
+use crate::difference::baseline::{luma_pair_roi_rows, luma_pair_rows, validate_heatmap_r8};
+use crate::lanes::PairRow;
 use crate::luma_pair::luma_pair_path;
+use eidos_frame::backend_tally::tally;
 impl AbsoluteDifference {
     pub fn new(luma_policy: eidos_frame::LumaPolicy) -> Self {
         Self {
@@ -43,12 +44,17 @@ impl AbsoluteDifference {
             });
         }
         self.metrics.select_path(path);
-        self.metrics.select_backend(absolute_difference_backend(
-            prev_rows.kind(),
-            current_rows.kind(),
-        ));
-        let result = write_abs_diff_rows(prev_rows, current_rows, args.dst.as_frame_mut());
+        let (result, backend) = tally(CvBackendKind::ScalarSpecialized, || {
+            luma_pair_rows(
+                PairRow::AbsDiff,
+                prev_rows,
+                current_rows,
+                args.dst.as_frame_mut(),
+                "absolute difference source luma and destination heatmap shapes differ",
+            )
+        });
         if let Ok(execution) = &result {
+            self.metrics.select_backend(backend);
             execution.record_into(&mut self.metrics);
             record_absolute_difference_metrics(
                 &mut self.metrics,
@@ -94,12 +100,18 @@ impl AbsoluteDifference {
             });
         }
         self.metrics.select_path(path);
-        // `write_abs_diff_roi_rows` reads each ROI pixel through
-        // `LumaRow::value`: a generic scalar route for every source kind.
-        self.metrics.select_backend(CvBackendKind::Scalar);
         let mut dst_rows = args.dst.as_frame_mut().visible_rows_mut(0)?;
-        let result = write_abs_diff_roi_rows(prev_rows, current_rows, &mut dst_rows, args.roi);
+        let (result, backend) = tally(CvBackendKind::ScalarSpecialized, || {
+            luma_pair_roi_rows(
+                PairRow::AbsDiff,
+                prev_rows,
+                current_rows,
+                &mut dst_rows,
+                args.roi,
+            )
+        });
         if result.is_ok() {
+            self.metrics.select_backend(backend);
             self.metrics
                 .select_parallelism(eidos_core::CvParallelismKind::Serial, 1);
             record_absolute_difference_metrics(
@@ -116,67 +128,6 @@ impl AbsoluteDifference {
 }
 
 eidos_core::impl_cv_instrumented_op!(AbsoluteDifference, CvOperationId::MotionAbsoluteDifference);
-
-fn absolute_difference_backend(prev: LumaSourceKind, current: LumaSourceKind) -> CvBackendKind {
-    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
-    if matches!(
-        (prev, current),
-        (
-            LumaSourceKind::Native | LumaSourceKind::Nv12,
-            LumaSourceKind::Native | LumaSourceKind::Nv12
-        ) | (LumaSourceKind::Yuyv, LumaSourceKind::Yuyv)
-    ) && eidos_core::detected_neon_features().supports(eidos_core::NeonFeature::Neon)
-    {
-        return CvBackendKind::Neon;
-    }
-    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
-    if let (
-        LumaSourceKind::PackedColor(prev_channels),
-        LumaSourceKind::PackedColor(current_channels),
-    ) = (prev, current)
-        && prev_channels == current_channels
-        && eidos_core::detected_neon_features().supports(eidos_core::NeonFeature::Neon)
-    {
-        return CvBackendKind::Neon;
-    }
-    #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
-    {
-        let features = eidos_core::detected_x86_features();
-        match (prev, current) {
-            (
-                LumaSourceKind::Native | LumaSourceKind::Nv12,
-                LumaSourceKind::Native | LumaSourceKind::Nv12,
-            )
-            | (LumaSourceKind::Yuyv, LumaSourceKind::Yuyv)
-                if features.supports(eidos_core::X86Feature::Sse2) =>
-            {
-                return CvBackendKind::X86Sse2;
-            }
-            (
-                LumaSourceKind::PackedColor(prev_channels),
-                LumaSourceKind::PackedColor(current_channels),
-            ) if prev_channels == current_channels
-                && features.supports(eidos_core::X86Feature::Ssse3) =>
-            {
-                if prev_channels.bytes_per_pixel() == 4
-                    && features.supports(eidos_core::X86Feature::Avx2)
-                {
-                    return CvBackendKind::X86Avx2;
-                }
-                return CvBackendKind::X86Ssse3;
-            }
-            _ => {}
-        }
-    }
-    #[cfg(feature = "simd")]
-    if luma_pair_path(prev, current).is_native()
-        && eidos_frame::row_kernels::simd::is_preferred_u8_backend()
-    {
-        return CvBackendKind::PortableSimd;
-    }
-    let _ = (prev, current);
-    CvBackendKind::ScalarSpecialized
-}
 
 fn record_absolute_difference_metrics(
     metrics: &mut eidos_core::CvMetricsState,

@@ -1,56 +1,44 @@
 use super::*;
 
+/// YUYV pairs keep `eidos_frame`'s stride-2 row, and packed pairs its
+/// packed rows where the lanes split channels pixel by pixel; every other
+/// same-class encoded pair runs on the vector lanes.
 fn expected_encoded_absolute_difference_backend(
     prev: eidos_frame::LumaSourceKind,
     current: eidos_frame::LumaSourceKind,
 ) -> CvBackendKind {
-    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
-    if matches!(
+    if let (
+        eidos_frame::LumaSourceKind::PackedColor(prev_channels),
+        eidos_frame::LumaSourceKind::PackedColor(current_channels),
+    ) = (prev, current)
+        && !eidos_frame::vector::fast_channel_split()
+    {
+        #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
+        if prev_channels == current_channels
+            && eidos_core::detected_x86_features().supports(eidos_core::X86Feature::Ssse3)
+        {
+            return CvBackendKind::X86Ssse3;
+        }
+        let _ = (prev_channels, current_channels);
+        return CvBackendKind::ScalarSpecialized;
+    }
+    if !matches!(
         (prev, current),
         (
             eidos_frame::LumaSourceKind::Yuyv,
             eidos_frame::LumaSourceKind::Yuyv
         )
-    ) && eidos_core::detected_neon_features().supports(eidos_core::NeonFeature::Neon)
-    {
-        return CvBackendKind::Neon;
+    ) {
+        return super::super::vector_backend();
     }
     #[cfg(all(feature = "neon", target_arch = "aarch64"))]
-    if let (
-        eidos_frame::LumaSourceKind::PackedColor(prev_channels),
-        eidos_frame::LumaSourceKind::PackedColor(current_channels),
-    ) = (prev, current)
-        && prev_channels == current_channels
-        && eidos_core::detected_neon_features().supports(eidos_core::NeonFeature::Neon)
-    {
+    if eidos_core::detected_neon_features().supports(eidos_core::NeonFeature::Neon) {
         return CvBackendKind::Neon;
     }
     #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
-    {
-        let features = eidos_core::detected_x86_features();
-        match (prev, current) {
-            (eidos_frame::LumaSourceKind::Yuyv, eidos_frame::LumaSourceKind::Yuyv)
-                if features.supports(eidos_core::X86Feature::Sse2) =>
-            {
-                return CvBackendKind::X86Sse2;
-            }
-            (
-                eidos_frame::LumaSourceKind::PackedColor(prev_channels),
-                eidos_frame::LumaSourceKind::PackedColor(current_channels),
-            ) if prev_channels == current_channels
-                && features.supports(eidos_core::X86Feature::Ssse3) =>
-            {
-                if prev_channels.bytes_per_pixel() == 4
-                    && features.supports(eidos_core::X86Feature::Avx2)
-                {
-                    return CvBackendKind::X86Avx2;
-                }
-                return CvBackendKind::X86Ssse3;
-            }
-            _ => {}
-        }
+    if eidos_core::detected_x86_features().supports(eidos_core::X86Feature::Sse2) {
+        return CvBackendKind::X86Sse2;
     }
-    let _ = (prev, current);
     CvBackendKind::ScalarSpecialized
 }
 
@@ -290,14 +278,9 @@ fn absolute_difference_tight_native_planes_match_strided_routes_and_metrics() {
                     tight_op.metrics().selected_backend,
                     strided_op.metrics().selected_backend
                 );
-                #[cfg(all(feature = "simd", not(any(feature = "x86", feature = "neon"))))]
                 assert_eq!(
                     tight_op.metrics().selected_backend,
-                    if eidos_frame::row_kernels::simd::is_preferred_u8_backend() {
-                        CvBackendKind::PortableSimd
-                    } else {
-                        CvBackendKind::ScalarSpecialized
-                    }
+                    super::super::vector_backend()
                 );
                 assert_eq!(
                     tight_op.metrics().selected_parallelism,

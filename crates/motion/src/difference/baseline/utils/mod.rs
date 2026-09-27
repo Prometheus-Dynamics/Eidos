@@ -6,38 +6,25 @@ pub(crate) fn validate_heatmap_r8(heatmap: &eidos_core::HeatMapFrame) -> EidosRe
     }
 }
 
-pub(crate) fn difference_native_slices(
-    config: FrameDifferenceConfig,
-    prev: &[u8],
-    current: &[u8],
-    dst: &mut [u8],
-) {
-    let mode = match config.mode {
-        DifferenceMode::Absolute => LumaDifferenceMode::Absolute,
-        DifferenceMode::CurrentBrighter => LumaDifferenceMode::CurrentBrighter,
-        DifferenceMode::CurrentDarker => LumaDifferenceMode::CurrentDarker,
-    };
-    eidos_frame::difference_luma_native_mask_row(mode, config.threshold, prev, current, dst);
-}
-
+/// Writes the motion mask of a YUYV pair and returns the backend that ran.
 pub(crate) fn difference_yuyv_slices(
-    config: FrameDifferenceConfig,
+    mode: DifferenceMode,
+    threshold: u8,
     prev: &[u8],
     current: &[u8],
     dst: &mut [u8],
-) {
+) -> eidos_core::CvBackendKind {
     let source_len = dst
         .len()
         .checked_mul(2)
         .expect("YUYV difference source length overflowed");
     let prev = &prev[..source_len];
     let current = &current[..source_len];
-    if config.threshold == u8::MAX {
+    if threshold == u8::MAX {
         dst.fill(0);
-        return;
+        return eidos_core::CvBackendKind::ScalarSpecialized;
     }
-    let threshold = Some(config.threshold + 1);
-    let (mode, lhs, rhs) = match config.mode {
+    let (arithmetic, lhs, rhs) = match mode {
         DifferenceMode::Absolute => (eidos_frame::GrayscaleArithmeticMode::AbsDiff, current, prev),
         DifferenceMode::CurrentBrighter => (
             eidos_frame::GrayscaleArithmeticMode::SaturatingSubtract,
@@ -50,27 +37,25 @@ pub(crate) fn difference_yuyv_slices(
             current,
         ),
     };
-    eidos_frame::grayscale_arithmetic_strided_row(mode, threshold, 2, dst.len(), lhs, rhs, dst);
+    eidos_frame::grayscale_arithmetic_strided_row(
+        arithmetic,
+        Some(threshold + 1),
+        2,
+        dst.len(),
+        lhs,
+        rhs,
+        dst,
+    );
+    yuyv_arithmetic_backend()
 }
 
-pub(crate) fn difference_pixel(
-    config: FrameDifferenceConfig,
-    prev_row: LumaRow<'_>,
-    current_row: LumaRow<'_>,
-    x: usize,
-) -> EidosResult<u8> {
-    let prev_value = prev_row.value(x)?;
-    let current_value = current_row.value(x)?;
-    let changed = match config.mode {
-        DifferenceMode::Absolute => current_value.abs_diff(prev_value) > config.threshold,
-        DifferenceMode::CurrentBrighter => {
-            current_value.saturating_sub(prev_value) > config.threshold
-        }
-        DifferenceMode::CurrentDarker => {
-            prev_value.saturating_sub(current_value) > config.threshold
-        }
-    };
-    Ok(if changed { 255 } else { 0 })
+/// The luma change a [`DifferenceMode`] thresholds.
+pub(crate) fn mode_delta(mode: DifferenceMode, prev: u8, current: u8) -> u8 {
+    match mode {
+        DifferenceMode::Absolute => current.abs_diff(prev),
+        DifferenceMode::CurrentBrighter => current.saturating_sub(prev),
+        DifferenceMode::CurrentDarker => prev.saturating_sub(current),
+    }
 }
 
 pub(crate) fn cleanup_motion_rows(
@@ -146,16 +131,7 @@ mod tests {
                     DifferenceMode::CurrentDarker,
                 ] {
                     let mut dst = vec![0xC3; width + 5];
-                    difference_yuyv_slices(
-                        FrameDifferenceConfig {
-                            threshold,
-                            mode,
-                            ..FrameDifferenceConfig::default()
-                        },
-                        &prev,
-                        &current,
-                        &mut dst[..width],
-                    );
+                    difference_yuyv_slices(mode, threshold, &prev, &current, &mut dst[..width]);
 
                     for x in 0..width {
                         let prev_luma = prev[x * 2];

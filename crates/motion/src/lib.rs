@@ -6,6 +6,7 @@ mod background;
 mod difference;
 mod flow;
 mod highlight;
+mod lanes;
 mod luma_pair;
 mod scene;
 mod summary;

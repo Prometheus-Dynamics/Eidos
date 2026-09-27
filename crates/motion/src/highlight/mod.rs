@@ -3,13 +3,16 @@ use crate::{
     MotionDrawBlendAlignment, MotionHighlightBlendMode, MotionHighlighter,
 };
 use eidos_core::{
-    CvDimensions, CvOperationId, CvParallelismKind, CvPathDeclaration, CvPathKind, EidosError,
-    FourCc,
+    CvBackendKind, CvDimensions, CvOperationId, CvParallelismKind, CvPathDeclaration, CvPathKind,
+    EidosError, FourCc,
 };
+use eidos_frame::backend_tally::{note, tally};
 use eidos_frame::{
     FrameFormatClass, MaskHighlightPackedRowPlan, PackedChannels, validate_mask_dst,
     validate_no_alias_if_required, validate_same_dimensions, validate_writable,
 };
+
+mod lanes;
 
 const MOTION_HIGHLIGHTER_PATHS: &[CvPathDeclaration] = &[
     motion_highlighter_path(FourCc::RG24),
@@ -115,43 +118,53 @@ impl MotionHighlighter {
                 && mask_shape.stride == mask_shape.row_bytes
                 && frame_shape.stride == frame_shape.row_bytes;
         let color = self.config.color;
-        let plan = prepare_highlight_plan(
-            channels,
-            if use_contiguous_serial { pixels } else { width },
-            color,
-            blend,
-        );
-        self.metrics.select_backend(plan.backend());
-        let result: EidosResult<(CvParallelismKind, usize)> = if use_contiguous_serial {
-            let mask_plane = args
-                .mask
-                .as_frame()
-                .try_as_contiguous_visible_plane(0)?
-                .ok_or_else(|| EidosError::InvalidFrameLayout {
-                    reason: "tight motion highlight mask did not expose a contiguous plane"
-                        .to_owned(),
-                })?;
-            let frame_plane = args
-                .frame
-                .try_as_contiguous_visible_plane_mut(0)?
-                .ok_or_else(|| EidosError::InvalidFrameLayout {
-                    reason: "tight motion highlight frame did not expose a contiguous plane"
-                        .to_owned(),
-                })?;
-            plan.apply(mask_plane, frame_plane);
-            Ok((CvParallelismKind::Serial, 1))
-        } else {
-            let mask_rows = args.mask.as_frame().visible_rows(0)?;
-            eidos_frame::row_execution::for_each_visible_row_mut(args.frame, 0, |y, row| {
-                let mask_row = mask_rows.row(y).ok_or(EidosError::InvalidFrameDescriptor {
-                    reason: "motion highlight mask row is outside frame data",
-                })?;
-                plan.apply(mask_row.data(), row);
-                Ok(())
-            })
-            .map(|execution| (execution.parallelism(), execution.worker_threads()))
+        let row_width = if use_contiguous_serial { pixels } else { width };
+        let plan = (!highlight_on_lanes(channels, blend))
+            .then(|| prepare_highlight_plan(channels, row_width, color, blend));
+        // Per-row writer: the prepared `eidos_frame` plan, or the lane kernel.
+        let write_row = |mask: &[u8], row: &mut [u8]| match &plan {
+            Some(plan) => {
+                plan.apply(mask, row);
+                plan.backend()
+            }
+            None => lanes::highlight_row(channels, blend, color, row_width, mask, row),
         };
-        if let Ok(&(parallelism, worker_threads)) = result.as_ref() {
+        let result: EidosResult<(CvParallelismKind, usize, CvBackendKind)> =
+            if use_contiguous_serial {
+                let mask_plane = args
+                    .mask
+                    .as_frame()
+                    .try_as_contiguous_visible_plane(0)?
+                    .ok_or_else(|| EidosError::InvalidFrameLayout {
+                        reason: "tight motion highlight mask did not expose a contiguous plane"
+                            .to_owned(),
+                    })?;
+                let frame_plane = args
+                    .frame
+                    .try_as_contiguous_visible_plane_mut(0)?
+                    .ok_or_else(|| EidosError::InvalidFrameLayout {
+                        reason: "tight motion highlight frame did not expose a contiguous plane"
+                            .to_owned(),
+                    })?;
+                let backend = write_row(mask_plane, frame_plane);
+                Ok((CvParallelismKind::Serial, 1, backend))
+            } else {
+                let mask_rows = args.mask.as_frame().visible_rows(0)?;
+                let (execution, backend) = tally(CvBackendKind::ScalarSpecialized, || {
+                    eidos_frame::row_execution::for_each_visible_row_mut(args.frame, 0, |y, row| {
+                        let mask_row =
+                            mask_rows.row(y).ok_or(EidosError::InvalidFrameDescriptor {
+                                reason: "motion highlight mask row is outside frame data",
+                            })?;
+                        note(write_row(mask_row.data(), row), width);
+                        Ok(())
+                    })
+                });
+                execution
+                    .map(|execution| (execution.parallelism(), execution.worker_threads(), backend))
+            };
+        if let Ok(&(parallelism, worker_threads, backend)) = result.as_ref() {
+            self.metrics.select_backend(backend);
             self.metrics.select_parallelism(parallelism, worker_threads);
             let metric_pixels = u64::from(descriptor.width) * u64::from(descriptor.height);
             let metric_packed_bytes =
@@ -166,6 +179,18 @@ impl MotionHighlighter {
         self.metrics.finish(timer);
         result.map(|_| ())
     }
+}
+
+/// Whether the lane kernel runs instead of `eidos_frame`'s packed plans,
+/// chosen once per frame by measured speed. The lanes win only where they
+/// split three-byte pixels natively (AVX2, NEON) and the blend needs no
+/// widening: four-byte pixels keep the plans' in-place SSSE3/NEON shuffles,
+/// and without native splits the plans' word-at-a-time scalar rows are
+/// several times faster.
+fn highlight_on_lanes(channels: PackedChannels, blend: MotionHighlightBlendMode) -> bool {
+    channels.bytes_per_pixel() == 3
+        && blend != MotionHighlightBlendMode::SourceOver
+        && eidos_frame::vector::fast_channel_split()
 }
 
 eidos_core::impl_cv_instrumented_op!(MotionHighlighter, CvOperationId::MotionHighlighter);

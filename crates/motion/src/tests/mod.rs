@@ -27,3 +27,13 @@ fn heatmap(width: u32, height: u32, stride_padding: usize) -> HeatMapFrame {
             .expect("heatmap"),
     )
 }
+
+/// The backend `eidos_frame::vector::dispatch` selects in this build.
+fn vector_backend() -> eidos_core::CvBackendKind {
+    struct Probe;
+    impl eidos_frame::vector::U8Kernel for Probe {
+        type Output = ();
+        fn run<V: eidos_frame::vector::U8x>(self) {}
+    }
+    eidos_frame::vector::dispatch(Probe).1
+}

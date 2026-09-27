@@ -104,8 +104,6 @@ impl ThresholdDifference {
         }
         self.metrics.select_path(path);
         self.metrics
-            .select_backend(CvBackendKind::ScalarSpecialized);
-        self.metrics
             .select_parallelism(CvParallelismKind::Serial, 1);
         let result = threshold_hysteresis_rows(
             self.config,
@@ -115,7 +113,8 @@ impl ThresholdDifference {
             &mut self.state_ring,
             &mut self.state_tags,
         );
-        if result.is_ok() {
+        if let Ok(backend) = result {
+            self.metrics.select_backend(backend);
             let pixels = u64::from(descriptor.width) * u64::from(descriptor.height);
             self.metrics.record_pixels(pixels.saturating_mul(2), pixels);
             self.metrics.record_pair_input_bytes(
@@ -131,7 +130,7 @@ impl ThresholdDifference {
                 .record_scratch_high_water(self.scratch_capacity_bytes());
         }
         self.metrics.finish(timer);
-        result
+        result.map(|_| ())
     }
 }
 

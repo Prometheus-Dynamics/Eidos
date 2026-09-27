@@ -319,7 +319,11 @@ fn motion_highlighter_small_serial_routes_report_exact_metrics() {
             assert_eq!(op.metrics().selected_path, CvPathKind::Native);
             assert_eq!(
                 op.metrics().selected_backend,
-                CvBackendKind::ScalarSpecialized
+                if bpp == 3 {
+                    expected_packed3_highlight_backend(blend)
+                } else {
+                    CvBackendKind::ScalarSpecialized
+                }
             );
             assert_eq!(op.metrics().selected_parallelism, CvParallelismKind::Serial);
             assert_eq!(op.metrics().worker_threads, 1);
@@ -435,7 +439,7 @@ fn motion_highlighter_tight_plane_matches_strided_routes_and_exact_metrics() {
                 let expected_backend = if bpp == 4 {
                     expected_packed4_highlight_backend(kernel_width)
                 } else {
-                    CvBackendKind::ScalarSpecialized
+                    expected_packed3_highlight_backend(blend)
                 };
                 assert_eq!(op.metrics().selected_path, CvPathKind::Native);
                 assert_eq!(op.metrics().selected_backend, expected_backend);
@@ -726,6 +730,16 @@ fn assert_motion_highlight_bgra_backend(width: usize, blend: MotionHighlightBlen
         expected
     );
     assert_packed_padding(&frame, FixtureFormat::Bgra, width, HEIGHT, 5);
+}
+
+/// Three-byte pixels run on the vector lanes where they split channels
+/// natively, except the widening source-over blend.
+fn expected_packed3_highlight_backend(blend: MotionHighlightBlendMode) -> CvBackendKind {
+    if eidos_frame::vector::fast_channel_split() && blend != MotionHighlightBlendMode::SourceOver {
+        super::vector_backend()
+    } else {
+        CvBackendKind::ScalarSpecialized
+    }
 }
 
 fn expected_packed4_highlight_backend(width: usize) -> CvBackendKind {

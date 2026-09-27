@@ -1,4 +1,11 @@
 pub(crate) use super::*;
+use crate::lanes::{LumaSlice, hysteresis_mask_row, hysteresis_mask_row_pair, threshold_state_row};
+use eidos_core::CvBackendKind;
+
+// Hysteresis here is one 3x3 pass, not iterative propagation: a pixel is set
+// when it is at least weak and a strong state lies in its neighborhood. The
+// mask pass, which writes the output, therefore runs on the vector lanes for
+// every source format.
 
 #[derive(Clone, Copy)]
 pub(crate) struct ThresholdStateRows<'a> {
@@ -9,6 +16,8 @@ pub(crate) struct ThresholdStateRows<'a> {
     pub(crate) width: usize,
 }
 
+/// Writes the hysteresis mask and returns the backend that wrote it; a
+/// frame without rows reports `ScalarSpecialized`.
 pub(crate) fn threshold_hysteresis_rows(
     config: ThresholdDifferenceConfig,
     prev: LumaRows<'_>,
@@ -16,177 +25,95 @@ pub(crate) fn threshold_hysteresis_rows(
     dst: &mut eidos_core::FrameLease,
     state_ring: &mut Vec<u8>,
     state_tags: &mut Vec<usize>,
-) -> EidosResult<()> {
+) -> EidosResult<CvBackendKind> {
+    let rows = ThresholdStateRows {
+        low: config.low,
+        high: config.high,
+        prev,
+        current,
+        width: prev.width(),
+    };
     if let Some(dst) = dst.try_as_contiguous_visible_plane_mut(0)? {
-        return threshold_hysteresis_rows_contiguous(
-            config, prev, current, dst, state_ring, state_tags,
-        );
+        return threshold_hysteresis_rows_contiguous(rows, dst, state_ring, state_tags);
     }
     let mut dst = dst.visible_rows_mut(0)?;
-    threshold_hysteresis_rows_strided(config, prev, current, &mut dst, state_ring, state_tags)
+    threshold_hysteresis_rows_strided(rows, &mut dst, state_ring, state_tags)
 }
 
+/// Masks rows in pairs, which share three of their four state rows.
 fn threshold_hysteresis_rows_contiguous(
-    config: ThresholdDifferenceConfig,
-    prev: LumaRows<'_>,
-    current: LumaRows<'_>,
+    rows: ThresholdStateRows<'_>,
     dst: &mut [u8],
     state_ring: &mut Vec<u8>,
     state_tags: &mut Vec<usize>,
-) -> EidosResult<()> {
-    const WEAK: u8 = 1;
-    const STRONG: u8 = 2;
-
-    let width = prev.width();
-    let height = prev.len();
-    let rows = ThresholdStateRows {
-        low: config.low,
-        high: config.high,
-        prev,
-        current,
-        width,
-    };
+) -> EidosResult<CvBackendKind> {
+    let width = rows.width;
+    let height = rows.prev.len();
     state_ring.resize(width.saturating_mul(4), 0);
     state_tags.clear();
     state_tags.resize(4, usize::MAX);
-
-    let mut y = 0usize;
+    let mut backend = CvBackendKind::ScalarSpecialized;
+    let mut y = 0;
     while y + 1 < height {
-        let row_indices = [
-            y.saturating_sub(1),
-            y,
-            y + 1,
-            y.saturating_add(2).min(height - 1),
-        ];
+        let indices = [y.saturating_sub(1), y, y + 1, (y + 2).min(height - 1)];
         let mut slots = [0usize; 4];
-        for (slot, row) in slots.iter_mut().zip(row_indices) {
+        for (slot, row) in slots.iter_mut().zip(indices) {
             *slot = ensure_threshold_state_row(&rows, row, state_ring, state_tags)?;
         }
-        let prev_state = &state_ring[slots[0] * width..(slots[0] + 1) * width];
-        let current_state = &state_ring[slots[1] * width..(slots[1] + 1) * width];
-        let next_state = &state_ring[slots[2] * width..(slots[2] + 1) * width];
-        let after_next_state = &state_ring[slots[3] * width..(slots[3] + 1) * width];
-        let (through_current, after_current) = dst.split_at_mut((y + 1) * width);
-        let current_dst = &mut through_current[y * width..(y + 1) * width];
-        let next_dst = &mut after_current[..width];
-        eidos_frame::hysteresis_ternary_state_to_mask_row_pair(
-            prev_state,
-            current_state,
-            next_state,
-            after_next_state,
-            width,
-            current_dst,
-            next_dst,
-        );
+        let states = slots.map(|slot| &state_ring[slot * width..(slot + 1) * width]);
+        let (first, second) = dst[y * width..(y + 2) * width].split_at_mut(width);
+        backend = hysteresis_mask_row_pair(states, width, first, second);
         y += 2;
     }
-
     if y < height {
-        let y0 = y.saturating_sub(1);
-        let y1 = y.saturating_add(1).min(height - 1);
-        let prev_slot = ensure_threshold_state_row(&rows, y0, state_ring, state_tags)?;
-        let current_slot = if y == y0 {
-            prev_slot
-        } else {
-            ensure_threshold_state_row(&rows, y, state_ring, state_tags)?
-        };
-        let next_slot = if y1 == y {
-            current_slot
-        } else {
-            ensure_threshold_state_row(&rows, y1, state_ring, state_tags)?
-        };
-        let prev_state = &state_ring[prev_slot * width..(prev_slot + 1) * width];
-        let current_state = &state_ring[current_slot * width..(current_slot + 1) * width];
-        let next_state = &state_ring[next_slot * width..(next_slot + 1) * width];
-        eidos_frame::hysteresis_state_to_mask_row(
-            WEAK,
-            STRONG,
-            prev_state,
-            current_state,
-            next_state,
-            width,
-            &mut dst[y * width..(y + 1) * width],
-        );
+        let states = threshold_state_triplet(&rows, y, state_ring, state_tags)?;
+        backend = hysteresis_mask_row(states, width, &mut dst[y * width..(y + 1) * width]);
     }
-    Ok(())
+    Ok(backend)
 }
 
 fn threshold_hysteresis_rows_strided(
-    config: ThresholdDifferenceConfig,
-    prev: LumaRows<'_>,
-    current: LumaRows<'_>,
+    rows: ThresholdStateRows<'_>,
     dst: &mut eidos_core::VisibleRowsMut<'_>,
     state_ring: &mut Vec<u8>,
     state_tags: &mut Vec<usize>,
-) -> EidosResult<()> {
-    const WEAK: u8 = 1;
-    const STRONG: u8 = 2;
-
-    let width = prev.width();
-    let height = prev.len();
-    let rows = ThresholdStateRows {
-        low: config.low,
-        high: config.high,
-        prev,
-        current,
-        width,
-    };
-    state_ring.resize(width.saturating_mul(3), 0);
+) -> EidosResult<CvBackendKind> {
+    state_ring.resize(rows.width.saturating_mul(3), 0);
     state_tags.clear();
     state_tags.resize(3, usize::MAX);
-    let mut result = Ok(());
+    let mut result = Ok(CvBackendKind::ScalarSpecialized);
     dst.for_each_row_mut(|y, mut row| {
         if result.is_err() {
             return;
         }
-        let y0 = y.saturating_sub(1);
-        let y1 = y.saturating_add(1).min(height.saturating_sub(1));
-        let prev_slot = match ensure_threshold_state_row(&rows, y0, state_ring, state_tags) {
-            Ok(slot) => slot,
-            Err(err) => {
-                result = Err(err);
-                return;
-            }
-        };
-        let current_slot = if y == y0 {
-            prev_slot
-        } else {
-            match ensure_threshold_state_row(&rows, y, state_ring, state_tags) {
-                Ok(slot) => slot,
-                Err(err) => {
-                    result = Err(err);
-                    return;
-                }
-            }
-        };
-        let next_slot = if y1 == y {
-            current_slot
-        } else {
-            match ensure_threshold_state_row(&rows, y1, state_ring, state_tags) {
-                Ok(slot) => slot,
-                Err(err) => {
-                    result = Err(err);
-                    return;
-                }
-            }
-        };
-        let prev_state = &state_ring[prev_slot * width..(prev_slot + 1) * width];
-        let current_state = &state_ring[current_slot * width..(current_slot + 1) * width];
-        let next_state = &state_ring[next_slot * width..(next_slot + 1) * width];
-        eidos_frame::hysteresis_state_to_mask_row(
-            WEAK,
-            STRONG,
-            prev_state,
-            current_state,
-            next_state,
-            width,
-            row.data(),
-        );
+        result = threshold_state_triplet(&rows, y, state_ring, state_tags)
+            .map(|states| hysteresis_mask_row(states, rows.width, row.data()));
     });
     result
 }
 
-pub(crate) fn ensure_threshold_state_row(
+/// The state rows above, at and below `y`, clamped at the frame edges.
+fn threshold_state_triplet<'a>(
+    rows: &ThresholdStateRows<'_>,
+    y: usize,
+    state_ring: &'a mut [u8],
+    state_tags: &mut [usize],
+) -> EidosResult<[&'a [u8]; 3]> {
+    let width = rows.width;
+    let last = rows.prev.len() - 1;
+    let mut slots = [0usize; 3];
+    for (slot, row) in slots
+        .iter_mut()
+        .zip([y.saturating_sub(1), y, (y + 1).min(last)])
+    {
+        *slot = ensure_threshold_state_row(rows, row, state_ring, state_tags)?;
+    }
+    let state_ring: &'a [u8] = state_ring;
+    Ok(slots.map(|slot| &state_ring[slot * width..(slot + 1) * width]))
+}
+
+/// Fills the ring slot for state row `y` unless it already holds it.
+fn ensure_threshold_state_row(
     rows: &ThresholdStateRows<'_>,
     y: usize,
     state_ring: &mut [u8],
@@ -196,76 +123,63 @@ pub(crate) fn ensure_threshold_state_row(
     if state_tags[slot] == y {
         return Ok(slot);
     }
-    let prev_row = rows.prev.row(y)?;
-    let current_row = rows.current.row(y)?;
+    let state = &mut state_ring[slot * rows.width..(slot + 1) * rows.width];
     fill_threshold_state_row(
         rows.low,
         rows.high,
-        prev_row,
-        current_row,
-        &mut state_ring[slot * rows.width..(slot + 1) * rows.width],
+        rows.prev.row(y)?,
+        rows.current.row(y)?,
+        state,
     )?;
     state_tags[slot] = y;
     Ok(slot)
 }
 
-pub(crate) fn fill_threshold_state_row(
+/// State rows are an intermediate pass; the mask pass reports the backend.
+fn fill_threshold_state_row(
     low: u8,
     high: u8,
     prev_row: LumaRow<'_>,
     current_row: LumaRow<'_>,
     state: &mut [u8],
 ) -> EidosResult<()> {
+    let width = prev_row.width();
     match (prev_row.kind(), current_row.kind()) {
+        // The scalar native row auto-vectorizes and measured faster than
+        // the lane kernel on every backend; packed pairs derive luma on the
+        // lanes.
         (
             LumaSourceKind::Native | LumaSourceKind::Nv12,
             LumaSourceKind::Native | LumaSourceKind::Nv12,
         ) => {
-            let width = prev_row.width();
             let prev = &prev_row.data()[..width];
             let current = &current_row.data()[..width];
             eidos_frame::threshold_state_native_row(low, high, prev, current, state);
-            Ok(())
+            return Ok(());
         }
         (LumaSourceKind::Yuyv, LumaSourceKind::Yuyv) => {
-            let width = prev_row.width();
             let prev = &prev_row.data()[..width * 2];
             let current = &current_row.data()[..width * 2];
             eidos_frame::threshold_state_strided_row(low, high, 2, width, prev, current, state);
-            Ok(())
+            return Ok(());
         }
-        (
-            LumaSourceKind::PackedColor(prev_channels),
-            LumaSourceKind::PackedColor(current_channels),
-        ) => {
-            let width = prev_row.width();
-            let prev_bpp = prev_channels.bytes_per_pixel();
-            let current_bpp = current_channels.bytes_per_pixel();
-            let prev = &prev_row.data()[..width * prev_bpp];
-            let current = &current_row.data()[..width * current_bpp];
-            eidos_frame::threshold_state_packed_luma_pair_row(
-                low,
-                high,
-                prev_channels,
-                current_channels,
-                width,
-                prev,
-                current,
-                state,
-            );
-            Ok(())
-        }
-        _ => {
-            for (x, state) in state.iter_mut().enumerate().take(prev_row.width()) {
-                *state = threshold_state(
-                    current_row.value(x)?.abs_diff(prev_row.value(x)?),
-                    low,
-                    high,
-                );
-            }
-            Ok(())
-        }
+        _ => {}
     }
+    if let (Some(prev), Some(current)) = (
+        LumaSlice::of_row(prev_row)?,
+        LumaSlice::of_row(current_row)?,
+    ) {
+        threshold_state_row(low, high, prev, current, width, state);
+        return Ok(());
+    }
+    for (x, state) in state.iter_mut().enumerate().take(width) {
+        *state = threshold_state(
+            current_row.value(x)?.abs_diff(prev_row.value(x)?),
+            low,
+            high,
+        );
+    }
+    Ok(())
 }
 
 #[inline]

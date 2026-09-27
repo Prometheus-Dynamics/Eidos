@@ -592,19 +592,41 @@ fn scene_change_scorer_reports_the_kernel_each_mode_runs() {
     let metrics = scorer.metrics();
     assert_eq!(metrics.operation_id, CvOperationId::MotionSceneChange);
     assert_eq!(metrics.selected_path, CvPathKind::Native);
+    // Native sums run on the lanes except where x86 and NEON keep their
+    // sum-of-absolute-differences rows.
+    let vector = super::vector_backend();
+    let native_on_lanes = matches!(
+        vector,
+        CvBackendKind::PortableSimd | CvBackendKind::ScalarSpecialized
+    );
     assert_eq!(
         metrics.selected_backend,
-        eidos_frame::sum_abs_diff_luma_rows_backend(
-            eidos_frame::LumaSourceKind::Native,
-            eidos_frame::LumaSourceKind::Native
-        )
+        if native_on_lanes {
+            vector
+        } else {
+            eidos_frame::sum_abs_diff_luma_rows_backend(
+                eidos_frame::LumaSourceKind::Native,
+                eidos_frame::LumaSourceKind::Native,
+            )
+        }
     );
     assert_ne!(metrics.selected_backend, CvBackendKind::Scalar);
 
-    // A mixed native/packed pair reads pixel by pixel on a derived path.
-    scorer.score(&prev, &packed).expect("mixed score");
+    // A mixed native/packed pair runs on the lanes where they split packed
+    // channels well, else reads pixel by pixel.
+    let mixed = scorer.score(&prev, &packed).expect("mixed score");
     assert_eq!(scorer.metrics().selected_path, CvPathKind::DerivedLuma);
-    assert_eq!(scorer.metrics().selected_backend, CvBackendKind::Scalar);
+    let packed_on_lanes =
+        eidos_frame::vector::fast_channel_split() || vector == CvBackendKind::PortableSimd;
+    assert_eq!(
+        scorer.metrics().selected_backend,
+        if packed_on_lanes {
+            vector
+        } else {
+            CvBackendKind::Scalar
+        }
+    );
+    assert_eq!(mixed.mean_abs_delta, 20.0);
 
     let mut reporter = SceneChangeScorer::new(SceneChangeConfig::default())
         .with_metrics_level(CvMetricsLevel::Summary);

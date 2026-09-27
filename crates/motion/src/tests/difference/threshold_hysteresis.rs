@@ -157,7 +157,7 @@ fn threshold_hysteresis_tiny_clamped_frames_do_not_promote_a_second_weak_hop() {
     }
 }
 
-fn luma_encoded_frame(
+pub(super) fn luma_encoded_frame(
     format: FixtureFormat,
     width: usize,
     height: usize,
@@ -250,7 +250,7 @@ fn threshold_hysteresis_oracle(
     out
 }
 
-fn visible_luma_plane(frame: &FrameLease, width: usize, height: usize) -> Vec<u8> {
+pub(super) fn visible_luma_plane(frame: &FrameLease, width: usize, height: usize) -> Vec<u8> {
     let plane = frame.planes().pop().expect("luma plane");
     let mut out = Vec::with_capacity(width * height);
     for row in plane.data().chunks_exact(plane.stride()).take(height) {
@@ -265,4 +265,85 @@ fn snapshot_frame_planes(frame: &FrameLease) -> Vec<Vec<u8>> {
         .into_iter()
         .map(|plane| plane.data().to_vec())
         .collect()
+}
+
+#[test]
+fn threshold_hysteresis_vector_rows_match_oracle_for_every_width_format_pair_and_height() {
+    let formats = [
+        FixtureFormat::R8,
+        FixtureFormat::Nv12,
+        FixtureFormat::Yuyv,
+        FixtureFormat::Rgb3,
+        FixtureFormat::Bgr3,
+        FixtureFormat::Rgba,
+        FixtureFormat::Bgra,
+    ];
+    let pairs = formats.iter().map(|&format| (format, format)).chain([
+        (FixtureFormat::R8, FixtureFormat::Rgba),
+        (FixtureFormat::Rgb3, FixtureFormat::Bgra),
+        (FixtureFormat::Bgr3, FixtureFormat::Nv12),
+        (FixtureFormat::Yuyv, FixtureFormat::Rgb3),
+    ]);
+    for (prev_format, current_format) in pairs {
+        for width in (1..70).chain([129, 300]) {
+            for height in [1, 2, 3, 6] {
+                let formats = [prev_format, current_format];
+                if formats.contains(&FixtureFormat::Nv12) && (width % 2 == 1 || height % 2 == 1)
+                    || formats.contains(&FixtureFormat::Yuyv) && width % 2 == 1
+                {
+                    continue;
+                }
+                let luma = |seed: usize| -> Vec<u8> {
+                    (0..width * height)
+                        .map(|index| match (index * 7 + index / width * 5 + seed) % 9 {
+                            0 => 0,
+                            1 => 255,
+                            2 => 16,
+                            3 => 32,
+                            _ => (index * 37 + seed) as u8 % 48,
+                        })
+                        .collect()
+                };
+                let (previous_luma, current_luma) = (luma(1), luma(4));
+                let expected = threshold_hysteresis_oracle(
+                    &previous_luma,
+                    &current_luma,
+                    width,
+                    height,
+                    16,
+                    32,
+                );
+                let prev = luma_encoded_frame(prev_format, width, height, 0, &previous_luma);
+                let current = luma_encoded_frame(current_format, width, height, 3, &current_luma);
+                for padding in [0, 5] {
+                    let mut dst = MotionMask::from_frame_unchecked(
+                        FrameFixture::new(FixtureSize {
+                            width: width as u32,
+                            height: height as u32,
+                        })
+                        .format(FixtureFormat::R8)
+                        .stride_padding(padding)
+                        .build()
+                        .expect("threshold destination"),
+                    );
+                    let mut op = ThresholdDifference::new(ThresholdDifferenceConfig::default());
+                    op.apply(FrameDifferenceArgs {
+                        prev: &prev,
+                        current: &current,
+                        dst: &mut dst,
+                    })
+                    .expect("threshold hysteresis");
+                    assert_eq!(
+                        visible_luma_plane(dst.as_frame(), width, height),
+                        expected,
+                        "{prev_format:?}->{current_format:?} {width}x{height} padding {padding}"
+                    );
+                    assert_eq!(
+                        op.metrics().selected_backend,
+                        super::super::vector_backend()
+                    );
+                }
+            }
+        }
+    }
 }
