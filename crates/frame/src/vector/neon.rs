@@ -19,6 +19,7 @@ impl Sealed for NeonU8 {}
 // stores check the slice length first.
 impl U8x for NeonU8 {
     const LANES: usize = 16;
+    const FAST_CHANNEL_SPLIT: bool = true;
     type I16 = NeonI16;
 
     #[inline(always)]

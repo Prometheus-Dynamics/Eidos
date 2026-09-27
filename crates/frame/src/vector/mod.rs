@@ -41,6 +41,11 @@ mod sealed {
 #[allow(clippy::return_self_not_must_use)]
 pub trait U8x: Copy + sealed::Sealed {
     const LANES: usize;
+    /// Whether [`U8x::load3`]/[`U8x::store3`] and the four-channel forms use
+    /// native shuffles. Without them the portable split goes through
+    /// per-pixel copies, and pure byte permutations are faster as scalar
+    /// word code; kernels that only move bytes should check this.
+    const FAST_CHANNEL_SPLIT: bool = false;
     /// Signed 16-bit lanes holding half of this register each.
     type I16: I16x;
 
@@ -190,7 +195,7 @@ pub fn dispatch<K: U8Kernel>(kernel: K) -> (K::Output, CvBackendKind) {
         CvBackendKind::PortableSimd,
     );
     #[allow(unreachable_code)]
-    (kernel.run::<U8x16Array>(), CvBackendKind::Scalar)
+    (kernel.run::<U8x16Array>(), CvBackendKind::ScalarSpecialized)
 }
 
 /// A lane-wise operation on one register.
@@ -284,7 +289,7 @@ pub(crate) fn for_each_backend<K: U8Kernel>(
 ) -> Vec<(CvBackendKind, K::Output)> {
     // Backends compiled into this build push their own results below.
     #[allow(unused_mut)]
-    let mut results = vec![(CvBackendKind::Scalar, make().run::<U8x16Array>())];
+    let mut results = vec![(CvBackendKind::ScalarSpecialized, make().run::<U8x16Array>())];
     #[cfg(all(feature = "simd", not(all(feature = "neon", target_arch = "aarch64"))))]
     results.push((
         CvBackendKind::PortableSimd,

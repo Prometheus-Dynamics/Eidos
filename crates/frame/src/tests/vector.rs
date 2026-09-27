@@ -122,7 +122,7 @@ fn dispatch_reports_the_backend_that_ran() {
     } else if cfg!(feature = "simd") {
         assert_eq!(backend, CvBackendKind::PortableSimd);
     } else {
-        assert_eq!(backend, CvBackendKind::Scalar);
+        assert_eq!(backend, CvBackendKind::ScalarSpecialized);
     }
     assert_eq!(AllOps(9).apply(Lane1(3), Lane1(10)), Lane1(7));
 }

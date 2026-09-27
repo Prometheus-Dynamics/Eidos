@@ -148,6 +148,7 @@ impl Sealed for Avx2U8 {}
 // available. Loads and stores check the slice length first.
 impl U8x for Avx2U8 {
     const LANES: usize = 32;
+    const FAST_CHANNEL_SPLIT: bool = true;
     type I16 = Avx2I16;
 
     // Unpack and pack both work within each 128-bit half, so they are exact
@@ -166,6 +167,48 @@ impl U8x for Avx2U8 {
     #[inline(always)]
     fn narrow_sat(parts: [Avx2I16; 2]) -> Self {
         Self(unsafe { _mm256_packus_epi16(parts[0].0, parts[1].0) })
+    }
+    #[inline(always)]
+    fn load3(src: &[u8]) -> [Self; 3] {
+        assert!(src.len() >= 96);
+        let low = deinterleave3_16(&src[..48]);
+        let high = deinterleave3_16(&src[48..96]);
+        std::array::from_fn(|channel| {
+            Self(unsafe { _mm256_set_m128i(high[channel], low[channel]) })
+        })
+    }
+    #[inline(always)]
+    fn store3(channels: [Self; 3], dst: &mut [u8]) {
+        assert!(dst.len() >= 96);
+        let (low, high): ([__m128i; 3], [__m128i; 3]) = unsafe {
+            (
+                channels.map(|channel| _mm256_castsi256_si128(channel.0)),
+                channels.map(|channel| _mm256_extracti128_si256::<1>(channel.0)),
+            )
+        };
+        interleave3_16(low, &mut dst[..48]);
+        interleave3_16(high, &mut dst[48..96]);
+    }
+    #[inline(always)]
+    fn load4(src: &[u8]) -> [Self; 4] {
+        assert!(src.len() >= 128);
+        let low = deinterleave4_16(&src[..64]);
+        let high = deinterleave4_16(&src[64..128]);
+        std::array::from_fn(|channel| {
+            Self(unsafe { _mm256_set_m128i(high[channel], low[channel]) })
+        })
+    }
+    #[inline(always)]
+    fn store4(channels: [Self; 4], dst: &mut [u8]) {
+        assert!(dst.len() >= 128);
+        let (low, high): ([__m128i; 4], [__m128i; 4]) = unsafe {
+            (
+                channels.map(|channel| _mm256_castsi256_si128(channel.0)),
+                channels.map(|channel| _mm256_extracti128_si256::<1>(channel.0)),
+            )
+        };
+        interleave4_16(low, &mut dst[..64]);
+        interleave4_16(high, &mut dst[64..128]);
     }
 
     #[inline(always)]
@@ -426,5 +469,125 @@ impl I32x for Avx2I32 {
     #[inline(always)]
     fn shl<const N: i32>(self) -> Self {
         Self(unsafe { _mm256_slli_epi32::<N>(self.0) })
+    }
+}
+
+/// Byte shuffle masks that gather one channel of 16 packed three-byte pixels
+/// from the three 16-byte source registers. Index 0x80 zeroes a lane, so the
+/// three partial gathers combine with OR.
+const DEINTERLEAVE3: [[[i8; 16]; 3]; 3] = {
+    let mut masks = [[[-128i8; 16]; 3]; 3];
+    let mut channel = 0;
+    while channel < 3 {
+        let mut pixel = 0;
+        while pixel < 16 {
+            let byte = pixel * 3 + channel;
+            masks[channel][byte / 16][pixel] = (byte % 16) as i8;
+            pixel += 1;
+        }
+        channel += 1;
+    }
+    masks
+};
+
+/// The inverse of [`DEINTERLEAVE3`]: for each 16-byte destination register,
+/// which lane of each channel register lands in each byte.
+const INTERLEAVE3: [[[i8; 16]; 3]; 3] = {
+    let mut masks = [[[-128i8; 16]; 3]; 3];
+    let mut byte = 0;
+    while byte < 48 {
+        masks[byte / 16][byte % 3][byte % 16] = (byte / 3) as i8;
+        byte += 1;
+    }
+    masks
+};
+
+/// Groups each four-pixel register as `r0..r3 g0..g3 b0..b3 a0..a3`.
+const GROUP4: [i8; 16] = [0, 4, 8, 12, 1, 5, 9, 13, 2, 6, 10, 14, 3, 7, 11, 15];
+
+#[inline(always)]
+fn shuffle_mask(mask: &[i8; 16]) -> __m128i {
+    unsafe { _mm_loadu_si128(mask.as_ptr().cast()) }
+}
+
+// These helpers run only inside `run_avx2`, where SSSE3 (implied by AVX2) is
+// available for `_mm_shuffle_epi8`.
+#[inline(always)]
+fn deinterleave3_16(src: &[u8]) -> [__m128i; 3] {
+    unsafe {
+        let parts = [0, 16, 32].map(|offset| _mm_loadu_si128(src[offset..].as_ptr().cast()));
+        std::array::from_fn(|channel| {
+            let masks = &DEINTERLEAVE3[channel];
+            _mm_or_si128(
+                _mm_or_si128(
+                    _mm_shuffle_epi8(parts[0], shuffle_mask(&masks[0])),
+                    _mm_shuffle_epi8(parts[1], shuffle_mask(&masks[1])),
+                ),
+                _mm_shuffle_epi8(parts[2], shuffle_mask(&masks[2])),
+            )
+        })
+    }
+}
+
+#[inline(always)]
+fn interleave3_16(channels: [__m128i; 3], dst: &mut [u8]) {
+    unsafe {
+        for (part, masks) in INTERLEAVE3.iter().enumerate() {
+            let bytes = _mm_or_si128(
+                _mm_or_si128(
+                    _mm_shuffle_epi8(channels[0], shuffle_mask(&masks[0])),
+                    _mm_shuffle_epi8(channels[1], shuffle_mask(&masks[1])),
+                ),
+                _mm_shuffle_epi8(channels[2], shuffle_mask(&masks[2])),
+            );
+            _mm_storeu_si128(dst[part * 16..].as_mut_ptr().cast(), bytes);
+        }
+    }
+}
+
+#[inline(always)]
+fn deinterleave4_16(src: &[u8]) -> [__m128i; 4] {
+    unsafe {
+        let group = shuffle_mask(&GROUP4);
+        // Each register holds four pixels grouped by channel as 32-bit words.
+        let [p0, p1, p2, p3] = [0, 16, 32, 48]
+            .map(|offset| _mm_shuffle_epi8(_mm_loadu_si128(src[offset..].as_ptr().cast()), group));
+        // Transpose the 4x4 matrix of 32-bit words: word c of register p is
+        // channel c of pixels 4p..4p+3.
+        let t0 = _mm_unpacklo_epi32(p0, p1);
+        let t1 = _mm_unpackhi_epi32(p0, p1);
+        let t2 = _mm_unpacklo_epi32(p2, p3);
+        let t3 = _mm_unpackhi_epi32(p2, p3);
+        [
+            _mm_unpacklo_epi64(t0, t2),
+            _mm_unpackhi_epi64(t0, t2),
+            _mm_unpacklo_epi64(t1, t3),
+            _mm_unpackhi_epi64(t1, t3),
+        ]
+    }
+}
+
+#[inline(always)]
+fn interleave4_16(channels: [__m128i; 4], dst: &mut [u8]) {
+    unsafe {
+        // The inverse transpose, then undo the per-pixel grouping. GROUP4 is
+        // its own inverse (a 4x4 byte transpose).
+        let group = shuffle_mask(&GROUP4);
+        let t0 = _mm_unpacklo_epi32(channels[0], channels[1]);
+        let t1 = _mm_unpackhi_epi32(channels[0], channels[1]);
+        let t2 = _mm_unpacklo_epi32(channels[2], channels[3]);
+        let t3 = _mm_unpackhi_epi32(channels[2], channels[3]);
+        let pixels = [
+            _mm_unpacklo_epi64(t0, t2),
+            _mm_unpackhi_epi64(t0, t2),
+            _mm_unpacklo_epi64(t1, t3),
+            _mm_unpackhi_epi64(t1, t3),
+        ];
+        for (index, register) in pixels.into_iter().enumerate() {
+            _mm_storeu_si128(
+                dst[index * 16..].as_mut_ptr().cast(),
+                _mm_shuffle_epi8(register, group),
+            );
+        }
     }
 }

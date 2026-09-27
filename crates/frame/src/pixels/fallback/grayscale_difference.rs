@@ -1161,16 +1161,26 @@ fn grayscale_morphology_3x3_inner_row_static<const NEED_MIN: bool, const NEED_MA
 }
 
 pub fn swap_rgb_bgr_packed_row(channels: PackedChannels, width: usize, src: &[u8], dst: &mut [u8]) {
+    swap_rgb_bgr_packed_row_with_backend(channels, width, src, dst);
+}
+
+/// [`swap_rgb_bgr_packed_row`], returning the backend that wrote the row.
+pub fn swap_rgb_bgr_packed_row_with_backend(
+    channels: PackedChannels,
+    width: usize,
+    src: &[u8],
+    dst: &mut [u8],
+) -> eidos_core::CvBackendKind {
     #[cfg(all(feature = "neon", target_arch = "aarch64"))]
     {
         if neon::swap_rgb_bgr_packed_row(channels, width, src, dst) {
-            return;
+            return eidos_core::CvBackendKind::Neon;
         }
     }
     #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
     {
         if x86::swap_rgb_bgr_packed_row(channels, width, src, dst) {
-            return;
+            return eidos_core::CvBackendKind::X86Ssse3;
         }
     }
     match channels {
@@ -1181,6 +1191,7 @@ pub fn swap_rgb_bgr_packed_row(channels: PackedChannels, width: usize, src: &[u8
             swap_rgb_bgr_packed_row_layout::<4>(width, src, dst)
         }
     }
+    eidos_core::CvBackendKind::ScalarSpecialized
 }
 
 pub fn alpha_premultiply_packed_row(

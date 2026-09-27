@@ -17,3 +17,4 @@ geometry,warp_affine_identity_copy,neon,whole-row copy through the platform memc
 mask,copy,portable-simd,whole-row copy through the platform memcpy which is already vectorized
 mask,copy,x86,whole-row copy through the platform memcpy which is already vectorized
 mask,copy,neon,whole-row copy through the platform memcpy which is already vectorized
+color,channel_swap,portable-simd,pure byte permutation: wide has no native channel split on baseline targets and the scalar word kernel measured faster (2026-09-26)
