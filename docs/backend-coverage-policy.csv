@@ -3,3 +3,17 @@ aruco,*,*,composes pixel operations from other crates; its own loops decode quad
 detectors,*,*,composition of aruco and mask pipelines; pixel work is covered in the crates it calls
 calibration,*,*,camera and pose solvers over point sets; no pixel kernel
 temporal,*,*,observation smoothing and tracking over detections; no pixel kernel
+motion,dense_block_matching,*,planner only: validates and sizes the search and reads no pixels
+motion,sparse_lucas_kanade,*,planner only: validates and sizes the search and reads no pixels
+color,bayer_to_luma,portable-simd,whole-row copy through the platform memcpy which is already vectorized
+color,bayer_to_luma,x86,whole-row copy through the platform memcpy which is already vectorized
+color,bayer_to_luma,neon,whole-row copy through the platform memcpy which is already vectorized
+geometry,crop,portable-simd,whole-row copy through the platform memcpy which is already vectorized
+geometry,crop,x86,whole-row copy through the platform memcpy which is already vectorized
+geometry,crop,neon,whole-row copy through the platform memcpy which is already vectorized
+geometry,warp_affine_identity_copy,portable-simd,whole-row copy through the platform memcpy which is already vectorized
+geometry,warp_affine_identity_copy,x86,whole-row copy through the platform memcpy which is already vectorized
+geometry,warp_affine_identity_copy,neon,whole-row copy through the platform memcpy which is already vectorized
+mask,copy,portable-simd,whole-row copy through the platform memcpy which is already vectorized
+mask,copy,x86,whole-row copy through the platform memcpy which is already vectorized
+mask,copy,neon,whole-row copy through the platform memcpy which is already vectorized

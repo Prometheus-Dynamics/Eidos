@@ -363,37 +363,37 @@ color,bayer_demosaic_to_rgb,RGGB,RGBA,native,portable-simd,missing,
 color,bayer_demosaic_to_rgb,RGGB,RGBA,native,x86,missing,
 color,bayer_demosaic_to_rgb,RGGB,RGBA,native,neon,missing,
 color,bayer_demosaic_to_rgb,RGGB,RGBA,native,rayon,missing,
-color,bayer_to_luma,BGGR,GREY,native,portable-simd,missing,
-color,bayer_to_luma,BGGR,GREY,native,x86,missing,
-color,bayer_to_luma,BGGR,GREY,native,neon,missing,
+color,bayer_to_luma,BGGR,GREY,native,portable-simd,inapplicable,whole-row copy through the platform memcpy which is already vectorized
+color,bayer_to_luma,BGGR,GREY,native,x86,inapplicable,whole-row copy through the platform memcpy which is already vectorized
+color,bayer_to_luma,BGGR,GREY,native,neon,inapplicable,whole-row copy through the platform memcpy which is already vectorized
 color,bayer_to_luma,BGGR,GREY,native,rayon,missing,
-color,bayer_to_luma,BGGR,R8,native,portable-simd,missing,
-color,bayer_to_luma,BGGR,R8,native,x86,missing,
-color,bayer_to_luma,BGGR,R8,native,neon,missing,
+color,bayer_to_luma,BGGR,R8,native,portable-simd,inapplicable,whole-row copy through the platform memcpy which is already vectorized
+color,bayer_to_luma,BGGR,R8,native,x86,inapplicable,whole-row copy through the platform memcpy which is already vectorized
+color,bayer_to_luma,BGGR,R8,native,neon,inapplicable,whole-row copy through the platform memcpy which is already vectorized
 color,bayer_to_luma,BGGR,R8,native,rayon,missing,
-color,bayer_to_luma,GBRG,GREY,native,portable-simd,missing,
-color,bayer_to_luma,GBRG,GREY,native,x86,missing,
-color,bayer_to_luma,GBRG,GREY,native,neon,missing,
+color,bayer_to_luma,GBRG,GREY,native,portable-simd,inapplicable,whole-row copy through the platform memcpy which is already vectorized
+color,bayer_to_luma,GBRG,GREY,native,x86,inapplicable,whole-row copy through the platform memcpy which is already vectorized
+color,bayer_to_luma,GBRG,GREY,native,neon,inapplicable,whole-row copy through the platform memcpy which is already vectorized
 color,bayer_to_luma,GBRG,GREY,native,rayon,missing,
-color,bayer_to_luma,GBRG,R8,native,portable-simd,missing,
-color,bayer_to_luma,GBRG,R8,native,x86,missing,
-color,bayer_to_luma,GBRG,R8,native,neon,missing,
+color,bayer_to_luma,GBRG,R8,native,portable-simd,inapplicable,whole-row copy through the platform memcpy which is already vectorized
+color,bayer_to_luma,GBRG,R8,native,x86,inapplicable,whole-row copy through the platform memcpy which is already vectorized
+color,bayer_to_luma,GBRG,R8,native,neon,inapplicable,whole-row copy through the platform memcpy which is already vectorized
 color,bayer_to_luma,GBRG,R8,native,rayon,missing,
-color,bayer_to_luma,GRBG,GREY,native,portable-simd,missing,
-color,bayer_to_luma,GRBG,GREY,native,x86,missing,
-color,bayer_to_luma,GRBG,GREY,native,neon,missing,
+color,bayer_to_luma,GRBG,GREY,native,portable-simd,inapplicable,whole-row copy through the platform memcpy which is already vectorized
+color,bayer_to_luma,GRBG,GREY,native,x86,inapplicable,whole-row copy through the platform memcpy which is already vectorized
+color,bayer_to_luma,GRBG,GREY,native,neon,inapplicable,whole-row copy through the platform memcpy which is already vectorized
 color,bayer_to_luma,GRBG,GREY,native,rayon,missing,
-color,bayer_to_luma,GRBG,R8,native,portable-simd,missing,
-color,bayer_to_luma,GRBG,R8,native,x86,missing,
-color,bayer_to_luma,GRBG,R8,native,neon,missing,
+color,bayer_to_luma,GRBG,R8,native,portable-simd,inapplicable,whole-row copy through the platform memcpy which is already vectorized
+color,bayer_to_luma,GRBG,R8,native,x86,inapplicable,whole-row copy through the platform memcpy which is already vectorized
+color,bayer_to_luma,GRBG,R8,native,neon,inapplicable,whole-row copy through the platform memcpy which is already vectorized
 color,bayer_to_luma,GRBG,R8,native,rayon,missing,
-color,bayer_to_luma,RGGB,GREY,native,portable-simd,missing,
-color,bayer_to_luma,RGGB,GREY,native,x86,missing,
-color,bayer_to_luma,RGGB,GREY,native,neon,missing,
+color,bayer_to_luma,RGGB,GREY,native,portable-simd,inapplicable,whole-row copy through the platform memcpy which is already vectorized
+color,bayer_to_luma,RGGB,GREY,native,x86,inapplicable,whole-row copy through the platform memcpy which is already vectorized
+color,bayer_to_luma,RGGB,GREY,native,neon,inapplicable,whole-row copy through the platform memcpy which is already vectorized
 color,bayer_to_luma,RGGB,GREY,native,rayon,missing,
-color,bayer_to_luma,RGGB,R8,native,portable-simd,missing,
-color,bayer_to_luma,RGGB,R8,native,x86,missing,
-color,bayer_to_luma,RGGB,R8,native,neon,missing,
+color,bayer_to_luma,RGGB,R8,native,portable-simd,inapplicable,whole-row copy through the platform memcpy which is already vectorized
+color,bayer_to_luma,RGGB,R8,native,x86,inapplicable,whole-row copy through the platform memcpy which is already vectorized
+color,bayer_to_luma,RGGB,R8,native,neon,inapplicable,whole-row copy through the platform memcpy which is already vectorized
 color,bayer_to_luma,RGGB,R8,native,rayon,missing,
 color,channel_swap,BG24,BG24,native,portable-simd,missing,
 color,channel_swap,BG24,BG24,native,x86,missing,
@@ -3807,37 +3807,37 @@ filter,unsharp_mask,R8,R8,native,portable-simd,missing,
 filter,unsharp_mask,R8,R8,native,x86,covered,
 filter,unsharp_mask,R8,R8,native,neon,covered,
 filter,unsharp_mask,R8,R8,native,rayon,covered,
-geometry,crop,BG24,BG24,native,portable-simd,missing,
-geometry,crop,BG24,BG24,native,x86,missing,
-geometry,crop,BG24,BG24,native,neon,missing,
+geometry,crop,BG24,BG24,native,portable-simd,inapplicable,whole-row copy through the platform memcpy which is already vectorized
+geometry,crop,BG24,BG24,native,x86,inapplicable,whole-row copy through the platform memcpy which is already vectorized
+geometry,crop,BG24,BG24,native,neon,inapplicable,whole-row copy through the platform memcpy which is already vectorized
 geometry,crop,BG24,BG24,native,rayon,covered,
-geometry,crop,BGR3,BGR3,native,portable-simd,missing,
-geometry,crop,BGR3,BGR3,native,x86,missing,
-geometry,crop,BGR3,BGR3,native,neon,missing,
+geometry,crop,BGR3,BGR3,native,portable-simd,inapplicable,whole-row copy through the platform memcpy which is already vectorized
+geometry,crop,BGR3,BGR3,native,x86,inapplicable,whole-row copy through the platform memcpy which is already vectorized
+geometry,crop,BGR3,BGR3,native,neon,inapplicable,whole-row copy through the platform memcpy which is already vectorized
 geometry,crop,BGR3,BGR3,native,rayon,covered,
-geometry,crop,BGRA,BGRA,native,portable-simd,missing,
-geometry,crop,BGRA,BGRA,native,x86,missing,
-geometry,crop,BGRA,BGRA,native,neon,missing,
+geometry,crop,BGRA,BGRA,native,portable-simd,inapplicable,whole-row copy through the platform memcpy which is already vectorized
+geometry,crop,BGRA,BGRA,native,x86,inapplicable,whole-row copy through the platform memcpy which is already vectorized
+geometry,crop,BGRA,BGRA,native,neon,inapplicable,whole-row copy through the platform memcpy which is already vectorized
 geometry,crop,BGRA,BGRA,native,rayon,covered,
-geometry,crop,GREY,GREY,native,portable-simd,missing,
-geometry,crop,GREY,GREY,native,x86,missing,
-geometry,crop,GREY,GREY,native,neon,missing,
+geometry,crop,GREY,GREY,native,portable-simd,inapplicable,whole-row copy through the platform memcpy which is already vectorized
+geometry,crop,GREY,GREY,native,x86,inapplicable,whole-row copy through the platform memcpy which is already vectorized
+geometry,crop,GREY,GREY,native,neon,inapplicable,whole-row copy through the platform memcpy which is already vectorized
 geometry,crop,GREY,GREY,native,rayon,covered,
-geometry,crop,R8,R8,native,portable-simd,missing,
-geometry,crop,R8,R8,native,x86,missing,
-geometry,crop,R8,R8,native,neon,missing,
+geometry,crop,R8,R8,native,portable-simd,inapplicable,whole-row copy through the platform memcpy which is already vectorized
+geometry,crop,R8,R8,native,x86,inapplicable,whole-row copy through the platform memcpy which is already vectorized
+geometry,crop,R8,R8,native,neon,inapplicable,whole-row copy through the platform memcpy which is already vectorized
 geometry,crop,R8,R8,native,rayon,covered,
-geometry,crop,RG24,RG24,native,portable-simd,missing,
-geometry,crop,RG24,RG24,native,x86,missing,
-geometry,crop,RG24,RG24,native,neon,missing,
+geometry,crop,RG24,RG24,native,portable-simd,inapplicable,whole-row copy through the platform memcpy which is already vectorized
+geometry,crop,RG24,RG24,native,x86,inapplicable,whole-row copy through the platform memcpy which is already vectorized
+geometry,crop,RG24,RG24,native,neon,inapplicable,whole-row copy through the platform memcpy which is already vectorized
 geometry,crop,RG24,RG24,native,rayon,covered,
-geometry,crop,RGB3,RGB3,native,portable-simd,missing,
-geometry,crop,RGB3,RGB3,native,x86,missing,
-geometry,crop,RGB3,RGB3,native,neon,missing,
+geometry,crop,RGB3,RGB3,native,portable-simd,inapplicable,whole-row copy through the platform memcpy which is already vectorized
+geometry,crop,RGB3,RGB3,native,x86,inapplicable,whole-row copy through the platform memcpy which is already vectorized
+geometry,crop,RGB3,RGB3,native,neon,inapplicable,whole-row copy through the platform memcpy which is already vectorized
 geometry,crop,RGB3,RGB3,native,rayon,covered,
-geometry,crop,RGBA,RGBA,native,portable-simd,missing,
-geometry,crop,RGBA,RGBA,native,x86,missing,
-geometry,crop,RGBA,RGBA,native,neon,missing,
+geometry,crop,RGBA,RGBA,native,portable-simd,inapplicable,whole-row copy through the platform memcpy which is already vectorized
+geometry,crop,RGBA,RGBA,native,x86,inapplicable,whole-row copy through the platform memcpy which is already vectorized
+geometry,crop,RGBA,RGBA,native,neon,inapplicable,whole-row copy through the platform memcpy which is already vectorized
 geometry,crop,RGBA,RGBA,native,rayon,covered,
 geometry,flip,BG24,BG24,native,portable-simd,missing,
 geometry,flip,BG24,BG24,native,x86,missing,
@@ -4191,37 +4191,37 @@ geometry,rotate,RGBA,RGBA,native,portable-simd,missing,
 geometry,rotate,RGBA,RGBA,native,x86,missing,
 geometry,rotate,RGBA,RGBA,native,neon,missing,
 geometry,rotate,RGBA,RGBA,native,rayon,covered,
-geometry,warp_affine_identity_copy,BG24,BG24,native,portable-simd,missing,
-geometry,warp_affine_identity_copy,BG24,BG24,native,x86,missing,
-geometry,warp_affine_identity_copy,BG24,BG24,native,neon,missing,
+geometry,warp_affine_identity_copy,BG24,BG24,native,portable-simd,inapplicable,whole-row copy through the platform memcpy which is already vectorized
+geometry,warp_affine_identity_copy,BG24,BG24,native,x86,inapplicable,whole-row copy through the platform memcpy which is already vectorized
+geometry,warp_affine_identity_copy,BG24,BG24,native,neon,inapplicable,whole-row copy through the platform memcpy which is already vectorized
 geometry,warp_affine_identity_copy,BG24,BG24,native,rayon,covered,
-geometry,warp_affine_identity_copy,BGR3,BGR3,native,portable-simd,missing,
-geometry,warp_affine_identity_copy,BGR3,BGR3,native,x86,missing,
-geometry,warp_affine_identity_copy,BGR3,BGR3,native,neon,missing,
+geometry,warp_affine_identity_copy,BGR3,BGR3,native,portable-simd,inapplicable,whole-row copy through the platform memcpy which is already vectorized
+geometry,warp_affine_identity_copy,BGR3,BGR3,native,x86,inapplicable,whole-row copy through the platform memcpy which is already vectorized
+geometry,warp_affine_identity_copy,BGR3,BGR3,native,neon,inapplicable,whole-row copy through the platform memcpy which is already vectorized
 geometry,warp_affine_identity_copy,BGR3,BGR3,native,rayon,covered,
-geometry,warp_affine_identity_copy,BGRA,BGRA,native,portable-simd,missing,
-geometry,warp_affine_identity_copy,BGRA,BGRA,native,x86,missing,
-geometry,warp_affine_identity_copy,BGRA,BGRA,native,neon,missing,
+geometry,warp_affine_identity_copy,BGRA,BGRA,native,portable-simd,inapplicable,whole-row copy through the platform memcpy which is already vectorized
+geometry,warp_affine_identity_copy,BGRA,BGRA,native,x86,inapplicable,whole-row copy through the platform memcpy which is already vectorized
+geometry,warp_affine_identity_copy,BGRA,BGRA,native,neon,inapplicable,whole-row copy through the platform memcpy which is already vectorized
 geometry,warp_affine_identity_copy,BGRA,BGRA,native,rayon,covered,
-geometry,warp_affine_identity_copy,GREY,GREY,native,portable-simd,missing,
-geometry,warp_affine_identity_copy,GREY,GREY,native,x86,missing,
-geometry,warp_affine_identity_copy,GREY,GREY,native,neon,missing,
+geometry,warp_affine_identity_copy,GREY,GREY,native,portable-simd,inapplicable,whole-row copy through the platform memcpy which is already vectorized
+geometry,warp_affine_identity_copy,GREY,GREY,native,x86,inapplicable,whole-row copy through the platform memcpy which is already vectorized
+geometry,warp_affine_identity_copy,GREY,GREY,native,neon,inapplicable,whole-row copy through the platform memcpy which is already vectorized
 geometry,warp_affine_identity_copy,GREY,GREY,native,rayon,covered,
-geometry,warp_affine_identity_copy,R8,R8,native,portable-simd,missing,
-geometry,warp_affine_identity_copy,R8,R8,native,x86,missing,
-geometry,warp_affine_identity_copy,R8,R8,native,neon,missing,
+geometry,warp_affine_identity_copy,R8,R8,native,portable-simd,inapplicable,whole-row copy through the platform memcpy which is already vectorized
+geometry,warp_affine_identity_copy,R8,R8,native,x86,inapplicable,whole-row copy through the platform memcpy which is already vectorized
+geometry,warp_affine_identity_copy,R8,R8,native,neon,inapplicable,whole-row copy through the platform memcpy which is already vectorized
 geometry,warp_affine_identity_copy,R8,R8,native,rayon,covered,
-geometry,warp_affine_identity_copy,RG24,RG24,native,portable-simd,missing,
-geometry,warp_affine_identity_copy,RG24,RG24,native,x86,missing,
-geometry,warp_affine_identity_copy,RG24,RG24,native,neon,missing,
+geometry,warp_affine_identity_copy,RG24,RG24,native,portable-simd,inapplicable,whole-row copy through the platform memcpy which is already vectorized
+geometry,warp_affine_identity_copy,RG24,RG24,native,x86,inapplicable,whole-row copy through the platform memcpy which is already vectorized
+geometry,warp_affine_identity_copy,RG24,RG24,native,neon,inapplicable,whole-row copy through the platform memcpy which is already vectorized
 geometry,warp_affine_identity_copy,RG24,RG24,native,rayon,covered,
-geometry,warp_affine_identity_copy,RGB3,RGB3,native,portable-simd,missing,
-geometry,warp_affine_identity_copy,RGB3,RGB3,native,x86,missing,
-geometry,warp_affine_identity_copy,RGB3,RGB3,native,neon,missing,
+geometry,warp_affine_identity_copy,RGB3,RGB3,native,portable-simd,inapplicable,whole-row copy through the platform memcpy which is already vectorized
+geometry,warp_affine_identity_copy,RGB3,RGB3,native,x86,inapplicable,whole-row copy through the platform memcpy which is already vectorized
+geometry,warp_affine_identity_copy,RGB3,RGB3,native,neon,inapplicable,whole-row copy through the platform memcpy which is already vectorized
 geometry,warp_affine_identity_copy,RGB3,RGB3,native,rayon,covered,
-geometry,warp_affine_identity_copy,RGBA,RGBA,native,portable-simd,missing,
-geometry,warp_affine_identity_copy,RGBA,RGBA,native,x86,missing,
-geometry,warp_affine_identity_copy,RGBA,RGBA,native,neon,missing,
+geometry,warp_affine_identity_copy,RGBA,RGBA,native,portable-simd,inapplicable,whole-row copy through the platform memcpy which is already vectorized
+geometry,warp_affine_identity_copy,RGBA,RGBA,native,x86,inapplicable,whole-row copy through the platform memcpy which is already vectorized
+geometry,warp_affine_identity_copy,RGBA,RGBA,native,neon,inapplicable,whole-row copy through the platform memcpy which is already vectorized
 geometry,warp_affine_identity_copy,RGBA,RGBA,native,rayon,covered,
 geometry,warp_affine_linear,BG24,BG24,native,portable-simd,missing,
 geometry,warp_affine_linear,BG24,BG24,native,x86,missing,
@@ -4439,13 +4439,13 @@ mask,connected_components,R8,R8,native,portable-simd,missing,
 mask,connected_components,R8,R8,native,x86,covered,
 mask,connected_components,R8,R8,native,neon,covered,
 mask,connected_components,R8,R8,native,rayon,missing,
-mask,copy,GREY,GREY,native,portable-simd,missing,
-mask,copy,GREY,GREY,native,x86,missing,
-mask,copy,GREY,GREY,native,neon,missing,
+mask,copy,GREY,GREY,native,portable-simd,inapplicable,whole-row copy through the platform memcpy which is already vectorized
+mask,copy,GREY,GREY,native,x86,inapplicable,whole-row copy through the platform memcpy which is already vectorized
+mask,copy,GREY,GREY,native,neon,inapplicable,whole-row copy through the platform memcpy which is already vectorized
 mask,copy,GREY,GREY,native,rayon,missing,
-mask,copy,R8,R8,native,portable-simd,missing,
-mask,copy,R8,R8,native,x86,missing,
-mask,copy,R8,R8,native,neon,missing,
+mask,copy,R8,R8,native,portable-simd,inapplicable,whole-row copy through the platform memcpy which is already vectorized
+mask,copy,R8,R8,native,x86,inapplicable,whole-row copy through the platform memcpy which is already vectorized
+mask,copy,R8,R8,native,neon,inapplicable,whole-row copy through the platform memcpy which is already vectorized
 mask,copy,R8,R8,native,rayon,missing,
 mask,distance_transform,GREY,GREY,native,portable-simd,missing,
 mask,distance_transform,GREY,GREY,native,x86,missing,
@@ -5855,46 +5855,46 @@ motion,absolute_difference,YUYV,R8,derived-luma,portable-simd,missing,
 motion,absolute_difference,YUYV,R8,derived-luma,x86,covered,
 motion,absolute_difference,YUYV,R8,derived-luma,neon,covered,
 motion,absolute_difference,YUYV,R8,derived-luma,rayon,covered,
-motion,dense_block_matching,BG24,R8,derived-luma,portable-simd,missing,
-motion,dense_block_matching,BG24,R8,derived-luma,x86,missing,
-motion,dense_block_matching,BG24,R8,derived-luma,neon,missing,
-motion,dense_block_matching,BG24,R8,derived-luma,rayon,missing,
-motion,dense_block_matching,BGR3,R8,derived-luma,portable-simd,missing,
-motion,dense_block_matching,BGR3,R8,derived-luma,x86,missing,
-motion,dense_block_matching,BGR3,R8,derived-luma,neon,missing,
-motion,dense_block_matching,BGR3,R8,derived-luma,rayon,missing,
-motion,dense_block_matching,BGRA,R8,derived-luma,portable-simd,missing,
-motion,dense_block_matching,BGRA,R8,derived-luma,x86,missing,
-motion,dense_block_matching,BGRA,R8,derived-luma,neon,missing,
-motion,dense_block_matching,BGRA,R8,derived-luma,rayon,missing,
-motion,dense_block_matching,GREY,R8,native,portable-simd,missing,
-motion,dense_block_matching,GREY,R8,native,x86,missing,
-motion,dense_block_matching,GREY,R8,native,neon,missing,
-motion,dense_block_matching,GREY,R8,native,rayon,missing,
-motion,dense_block_matching,NV12,R8,native,portable-simd,missing,
-motion,dense_block_matching,NV12,R8,native,x86,missing,
-motion,dense_block_matching,NV12,R8,native,neon,missing,
-motion,dense_block_matching,NV12,R8,native,rayon,missing,
-motion,dense_block_matching,R8,R8,native,portable-simd,missing,
-motion,dense_block_matching,R8,R8,native,x86,missing,
-motion,dense_block_matching,R8,R8,native,neon,missing,
-motion,dense_block_matching,R8,R8,native,rayon,missing,
-motion,dense_block_matching,RG24,R8,derived-luma,portable-simd,missing,
-motion,dense_block_matching,RG24,R8,derived-luma,x86,missing,
-motion,dense_block_matching,RG24,R8,derived-luma,neon,missing,
-motion,dense_block_matching,RG24,R8,derived-luma,rayon,missing,
-motion,dense_block_matching,RGB3,R8,derived-luma,portable-simd,missing,
-motion,dense_block_matching,RGB3,R8,derived-luma,x86,missing,
-motion,dense_block_matching,RGB3,R8,derived-luma,neon,missing,
-motion,dense_block_matching,RGB3,R8,derived-luma,rayon,missing,
-motion,dense_block_matching,RGBA,R8,derived-luma,portable-simd,missing,
-motion,dense_block_matching,RGBA,R8,derived-luma,x86,missing,
-motion,dense_block_matching,RGBA,R8,derived-luma,neon,missing,
-motion,dense_block_matching,RGBA,R8,derived-luma,rayon,missing,
-motion,dense_block_matching,YUYV,R8,derived-luma,portable-simd,missing,
-motion,dense_block_matching,YUYV,R8,derived-luma,x86,missing,
-motion,dense_block_matching,YUYV,R8,derived-luma,neon,missing,
-motion,dense_block_matching,YUYV,R8,derived-luma,rayon,missing,
+motion,dense_block_matching,BG24,R8,derived-luma,portable-simd,inapplicable,planner only: validates and sizes the search and reads no pixels
+motion,dense_block_matching,BG24,R8,derived-luma,x86,inapplicable,planner only: validates and sizes the search and reads no pixels
+motion,dense_block_matching,BG24,R8,derived-luma,neon,inapplicable,planner only: validates and sizes the search and reads no pixels
+motion,dense_block_matching,BG24,R8,derived-luma,rayon,inapplicable,planner only: validates and sizes the search and reads no pixels
+motion,dense_block_matching,BGR3,R8,derived-luma,portable-simd,inapplicable,planner only: validates and sizes the search and reads no pixels
+motion,dense_block_matching,BGR3,R8,derived-luma,x86,inapplicable,planner only: validates and sizes the search and reads no pixels
+motion,dense_block_matching,BGR3,R8,derived-luma,neon,inapplicable,planner only: validates and sizes the search and reads no pixels
+motion,dense_block_matching,BGR3,R8,derived-luma,rayon,inapplicable,planner only: validates and sizes the search and reads no pixels
+motion,dense_block_matching,BGRA,R8,derived-luma,portable-simd,inapplicable,planner only: validates and sizes the search and reads no pixels
+motion,dense_block_matching,BGRA,R8,derived-luma,x86,inapplicable,planner only: validates and sizes the search and reads no pixels
+motion,dense_block_matching,BGRA,R8,derived-luma,neon,inapplicable,planner only: validates and sizes the search and reads no pixels
+motion,dense_block_matching,BGRA,R8,derived-luma,rayon,inapplicable,planner only: validates and sizes the search and reads no pixels
+motion,dense_block_matching,GREY,R8,native,portable-simd,inapplicable,planner only: validates and sizes the search and reads no pixels
+motion,dense_block_matching,GREY,R8,native,x86,inapplicable,planner only: validates and sizes the search and reads no pixels
+motion,dense_block_matching,GREY,R8,native,neon,inapplicable,planner only: validates and sizes the search and reads no pixels
+motion,dense_block_matching,GREY,R8,native,rayon,inapplicable,planner only: validates and sizes the search and reads no pixels
+motion,dense_block_matching,NV12,R8,native,portable-simd,inapplicable,planner only: validates and sizes the search and reads no pixels
+motion,dense_block_matching,NV12,R8,native,x86,inapplicable,planner only: validates and sizes the search and reads no pixels
+motion,dense_block_matching,NV12,R8,native,neon,inapplicable,planner only: validates and sizes the search and reads no pixels
+motion,dense_block_matching,NV12,R8,native,rayon,inapplicable,planner only: validates and sizes the search and reads no pixels
+motion,dense_block_matching,R8,R8,native,portable-simd,inapplicable,planner only: validates and sizes the search and reads no pixels
+motion,dense_block_matching,R8,R8,native,x86,inapplicable,planner only: validates and sizes the search and reads no pixels
+motion,dense_block_matching,R8,R8,native,neon,inapplicable,planner only: validates and sizes the search and reads no pixels
+motion,dense_block_matching,R8,R8,native,rayon,inapplicable,planner only: validates and sizes the search and reads no pixels
+motion,dense_block_matching,RG24,R8,derived-luma,portable-simd,inapplicable,planner only: validates and sizes the search and reads no pixels
+motion,dense_block_matching,RG24,R8,derived-luma,x86,inapplicable,planner only: validates and sizes the search and reads no pixels
+motion,dense_block_matching,RG24,R8,derived-luma,neon,inapplicable,planner only: validates and sizes the search and reads no pixels
+motion,dense_block_matching,RG24,R8,derived-luma,rayon,inapplicable,planner only: validates and sizes the search and reads no pixels
+motion,dense_block_matching,RGB3,R8,derived-luma,portable-simd,inapplicable,planner only: validates and sizes the search and reads no pixels
+motion,dense_block_matching,RGB3,R8,derived-luma,x86,inapplicable,planner only: validates and sizes the search and reads no pixels
+motion,dense_block_matching,RGB3,R8,derived-luma,neon,inapplicable,planner only: validates and sizes the search and reads no pixels
+motion,dense_block_matching,RGB3,R8,derived-luma,rayon,inapplicable,planner only: validates and sizes the search and reads no pixels
+motion,dense_block_matching,RGBA,R8,derived-luma,portable-simd,inapplicable,planner only: validates and sizes the search and reads no pixels
+motion,dense_block_matching,RGBA,R8,derived-luma,x86,inapplicable,planner only: validates and sizes the search and reads no pixels
+motion,dense_block_matching,RGBA,R8,derived-luma,neon,inapplicable,planner only: validates and sizes the search and reads no pixels
+motion,dense_block_matching,RGBA,R8,derived-luma,rayon,inapplicable,planner only: validates and sizes the search and reads no pixels
+motion,dense_block_matching,YUYV,R8,derived-luma,portable-simd,inapplicable,planner only: validates and sizes the search and reads no pixels
+motion,dense_block_matching,YUYV,R8,derived-luma,x86,inapplicable,planner only: validates and sizes the search and reads no pixels
+motion,dense_block_matching,YUYV,R8,derived-luma,neon,inapplicable,planner only: validates and sizes the search and reads no pixels
+motion,dense_block_matching,YUYV,R8,derived-luma,rayon,inapplicable,planner only: validates and sizes the search and reads no pixels
 motion,difference,BG24,GREY,derived-luma,portable-simd,missing,
 motion,difference,BG24,GREY,derived-luma,x86,covered,
 motion,difference,BG24,GREY,derived-luma,neon,covered,
@@ -6215,46 +6215,46 @@ motion,scene_change,YUYV,R8,derived-luma,portable-simd,missing,
 motion,scene_change,YUYV,R8,derived-luma,x86,covered,
 motion,scene_change,YUYV,R8,derived-luma,neon,covered,
 motion,scene_change,YUYV,R8,derived-luma,rayon,missing,
-motion,sparse_lucas_kanade,BG24,R8,derived-luma,portable-simd,missing,
-motion,sparse_lucas_kanade,BG24,R8,derived-luma,x86,missing,
-motion,sparse_lucas_kanade,BG24,R8,derived-luma,neon,missing,
-motion,sparse_lucas_kanade,BG24,R8,derived-luma,rayon,missing,
-motion,sparse_lucas_kanade,BGR3,R8,derived-luma,portable-simd,missing,
-motion,sparse_lucas_kanade,BGR3,R8,derived-luma,x86,missing,
-motion,sparse_lucas_kanade,BGR3,R8,derived-luma,neon,missing,
-motion,sparse_lucas_kanade,BGR3,R8,derived-luma,rayon,missing,
-motion,sparse_lucas_kanade,BGRA,R8,derived-luma,portable-simd,missing,
-motion,sparse_lucas_kanade,BGRA,R8,derived-luma,x86,missing,
-motion,sparse_lucas_kanade,BGRA,R8,derived-luma,neon,missing,
-motion,sparse_lucas_kanade,BGRA,R8,derived-luma,rayon,missing,
-motion,sparse_lucas_kanade,GREY,R8,native,portable-simd,missing,
-motion,sparse_lucas_kanade,GREY,R8,native,x86,missing,
-motion,sparse_lucas_kanade,GREY,R8,native,neon,missing,
-motion,sparse_lucas_kanade,GREY,R8,native,rayon,missing,
-motion,sparse_lucas_kanade,NV12,R8,native,portable-simd,missing,
-motion,sparse_lucas_kanade,NV12,R8,native,x86,missing,
-motion,sparse_lucas_kanade,NV12,R8,native,neon,missing,
-motion,sparse_lucas_kanade,NV12,R8,native,rayon,missing,
-motion,sparse_lucas_kanade,R8,R8,native,portable-simd,missing,
-motion,sparse_lucas_kanade,R8,R8,native,x86,missing,
-motion,sparse_lucas_kanade,R8,R8,native,neon,missing,
-motion,sparse_lucas_kanade,R8,R8,native,rayon,missing,
-motion,sparse_lucas_kanade,RG24,R8,derived-luma,portable-simd,missing,
-motion,sparse_lucas_kanade,RG24,R8,derived-luma,x86,missing,
-motion,sparse_lucas_kanade,RG24,R8,derived-luma,neon,missing,
-motion,sparse_lucas_kanade,RG24,R8,derived-luma,rayon,missing,
-motion,sparse_lucas_kanade,RGB3,R8,derived-luma,portable-simd,missing,
-motion,sparse_lucas_kanade,RGB3,R8,derived-luma,x86,missing,
-motion,sparse_lucas_kanade,RGB3,R8,derived-luma,neon,missing,
-motion,sparse_lucas_kanade,RGB3,R8,derived-luma,rayon,missing,
-motion,sparse_lucas_kanade,RGBA,R8,derived-luma,portable-simd,missing,
-motion,sparse_lucas_kanade,RGBA,R8,derived-luma,x86,missing,
-motion,sparse_lucas_kanade,RGBA,R8,derived-luma,neon,missing,
-motion,sparse_lucas_kanade,RGBA,R8,derived-luma,rayon,missing,
-motion,sparse_lucas_kanade,YUYV,R8,derived-luma,portable-simd,missing,
-motion,sparse_lucas_kanade,YUYV,R8,derived-luma,x86,missing,
-motion,sparse_lucas_kanade,YUYV,R8,derived-luma,neon,missing,
-motion,sparse_lucas_kanade,YUYV,R8,derived-luma,rayon,missing,
+motion,sparse_lucas_kanade,BG24,R8,derived-luma,portable-simd,inapplicable,planner only: validates and sizes the search and reads no pixels
+motion,sparse_lucas_kanade,BG24,R8,derived-luma,x86,inapplicable,planner only: validates and sizes the search and reads no pixels
+motion,sparse_lucas_kanade,BG24,R8,derived-luma,neon,inapplicable,planner only: validates and sizes the search and reads no pixels
+motion,sparse_lucas_kanade,BG24,R8,derived-luma,rayon,inapplicable,planner only: validates and sizes the search and reads no pixels
+motion,sparse_lucas_kanade,BGR3,R8,derived-luma,portable-simd,inapplicable,planner only: validates and sizes the search and reads no pixels
+motion,sparse_lucas_kanade,BGR3,R8,derived-luma,x86,inapplicable,planner only: validates and sizes the search and reads no pixels
+motion,sparse_lucas_kanade,BGR3,R8,derived-luma,neon,inapplicable,planner only: validates and sizes the search and reads no pixels
+motion,sparse_lucas_kanade,BGR3,R8,derived-luma,rayon,inapplicable,planner only: validates and sizes the search and reads no pixels
+motion,sparse_lucas_kanade,BGRA,R8,derived-luma,portable-simd,inapplicable,planner only: validates and sizes the search and reads no pixels
+motion,sparse_lucas_kanade,BGRA,R8,derived-luma,x86,inapplicable,planner only: validates and sizes the search and reads no pixels
+motion,sparse_lucas_kanade,BGRA,R8,derived-luma,neon,inapplicable,planner only: validates and sizes the search and reads no pixels
+motion,sparse_lucas_kanade,BGRA,R8,derived-luma,rayon,inapplicable,planner only: validates and sizes the search and reads no pixels
+motion,sparse_lucas_kanade,GREY,R8,native,portable-simd,inapplicable,planner only: validates and sizes the search and reads no pixels
+motion,sparse_lucas_kanade,GREY,R8,native,x86,inapplicable,planner only: validates and sizes the search and reads no pixels
+motion,sparse_lucas_kanade,GREY,R8,native,neon,inapplicable,planner only: validates and sizes the search and reads no pixels
+motion,sparse_lucas_kanade,GREY,R8,native,rayon,inapplicable,planner only: validates and sizes the search and reads no pixels
+motion,sparse_lucas_kanade,NV12,R8,native,portable-simd,inapplicable,planner only: validates and sizes the search and reads no pixels
+motion,sparse_lucas_kanade,NV12,R8,native,x86,inapplicable,planner only: validates and sizes the search and reads no pixels
+motion,sparse_lucas_kanade,NV12,R8,native,neon,inapplicable,planner only: validates and sizes the search and reads no pixels
+motion,sparse_lucas_kanade,NV12,R8,native,rayon,inapplicable,planner only: validates and sizes the search and reads no pixels
+motion,sparse_lucas_kanade,R8,R8,native,portable-simd,inapplicable,planner only: validates and sizes the search and reads no pixels
+motion,sparse_lucas_kanade,R8,R8,native,x86,inapplicable,planner only: validates and sizes the search and reads no pixels
+motion,sparse_lucas_kanade,R8,R8,native,neon,inapplicable,planner only: validates and sizes the search and reads no pixels
+motion,sparse_lucas_kanade,R8,R8,native,rayon,inapplicable,planner only: validates and sizes the search and reads no pixels
+motion,sparse_lucas_kanade,RG24,R8,derived-luma,portable-simd,inapplicable,planner only: validates and sizes the search and reads no pixels
+motion,sparse_lucas_kanade,RG24,R8,derived-luma,x86,inapplicable,planner only: validates and sizes the search and reads no pixels
+motion,sparse_lucas_kanade,RG24,R8,derived-luma,neon,inapplicable,planner only: validates and sizes the search and reads no pixels
+motion,sparse_lucas_kanade,RG24,R8,derived-luma,rayon,inapplicable,planner only: validates and sizes the search and reads no pixels
+motion,sparse_lucas_kanade,RGB3,R8,derived-luma,portable-simd,inapplicable,planner only: validates and sizes the search and reads no pixels
+motion,sparse_lucas_kanade,RGB3,R8,derived-luma,x86,inapplicable,planner only: validates and sizes the search and reads no pixels
+motion,sparse_lucas_kanade,RGB3,R8,derived-luma,neon,inapplicable,planner only: validates and sizes the search and reads no pixels
+motion,sparse_lucas_kanade,RGB3,R8,derived-luma,rayon,inapplicable,planner only: validates and sizes the search and reads no pixels
+motion,sparse_lucas_kanade,RGBA,R8,derived-luma,portable-simd,inapplicable,planner only: validates and sizes the search and reads no pixels
+motion,sparse_lucas_kanade,RGBA,R8,derived-luma,x86,inapplicable,planner only: validates and sizes the search and reads no pixels
+motion,sparse_lucas_kanade,RGBA,R8,derived-luma,neon,inapplicable,planner only: validates and sizes the search and reads no pixels
+motion,sparse_lucas_kanade,RGBA,R8,derived-luma,rayon,inapplicable,planner only: validates and sizes the search and reads no pixels
+motion,sparse_lucas_kanade,YUYV,R8,derived-luma,portable-simd,inapplicable,planner only: validates and sizes the search and reads no pixels
+motion,sparse_lucas_kanade,YUYV,R8,derived-luma,x86,inapplicable,planner only: validates and sizes the search and reads no pixels
+motion,sparse_lucas_kanade,YUYV,R8,derived-luma,neon,inapplicable,planner only: validates and sizes the search and reads no pixels
+motion,sparse_lucas_kanade,YUYV,R8,derived-luma,rayon,inapplicable,planner only: validates and sizes the search and reads no pixels
 motion,threshold_difference,BG24,GREY,derived-luma,portable-simd,missing,
 motion,threshold_difference,BG24,GREY,derived-luma,x86,missing,
 motion,threshold_difference,BG24,GREY,derived-luma,neon,missing,

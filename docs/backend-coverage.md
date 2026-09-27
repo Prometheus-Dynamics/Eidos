@@ -6,10 +6,10 @@ cell on one axis.
 
 | Axis | covered | missing | untelemetered | inapplicable |
 | --- | ---: | ---: | ---: | ---: |
-| portable-simd | 162 | 1385 | 0 | 54 |
-| x86 | 517 | 1030 | 0 | 54 |
-| neon | 527 | 1020 | 0 | 54 |
-| rayon | 502 | 1045 | 0 | 54 |
+| portable-simd | 162 | 1339 | 0 | 100 |
+| x86 | 517 | 984 | 0 | 100 |
+| neon | 527 | 974 | 0 | 100 |
+| rayon | 502 | 1025 | 0 | 74 |
 
 ## Operations not fully covered
 
@@ -21,7 +21,7 @@ cell on one axis.
 | color | apply_mask | 0/6 | 0/6 | 0/6 | 0/6 |
 | color | bayer_demosaic_bilinear_3x3_to_rgb | 0/24 | yes | yes | 0/24 |
 | color | bayer_demosaic_to_rgb | 0/24 | 0/24 | 0/24 | 0/24 |
-| color | bayer_to_luma | 0/8 | 0/8 | 0/8 | 0/8 |
+| color | bayer_to_luma | n/a | n/a | n/a | 0/8 |
 | color | channel_swap | 0/36 | 2/36 | 2/36 | yes |
 | color | convert_to_luma | 0/12 | yes | yes | yes |
 | color | histogram_color | 0/6 | 0/6 | 0/6 | yes |
@@ -97,7 +97,6 @@ cell on one axis.
 | filter | tile_mean_stddev_normalize | 0/2 | 0/2 | 0/2 | 0/2 |
 | filter | tile_percentile_contrast_stretch | 0/2 | 0/2 | 0/2 | 0/2 |
 | filter | unsharp_mask | 0/2 | yes | yes | yes |
-| geometry | crop | 0/8 | 0/8 | 0/8 | yes |
 | geometry | flip | 0/8 | 0/8 | 0/8 | yes |
 | geometry | remap | 0/8 | 0/8 | 0/8 | yes |
 | geometry | remap_general_nearest | 0/8 | 0/8 | 0/8 | yes |
@@ -109,7 +108,6 @@ cell on one axis.
 | geometry | resize_linear | 2/8 | 2/8 | 2/8 | 2/8 |
 | geometry | resize_nearest | 2/8 | 4/8 | yes | 2/8 |
 | geometry | rotate | 0/8 | 0/8 | 0/8 | yes |
-| geometry | warp_affine_identity_copy | 0/8 | 0/8 | 0/8 | yes |
 | geometry | warp_affine_linear | 0/8 | 4/8 | 4/8 | yes |
 | geometry | warp_affine_translation_nearest | 0/8 | 0/8 | 0/8 | yes |
 | mask | apply_luma_arithmetic | 0/20 | yes | yes | yes |
@@ -121,7 +119,7 @@ cell on one axis.
 | mask | component_stats_run_length | 0/2 | yes | yes | 0/2 |
 | mask | component_stats_run_length_release_workspace | 0/2 | yes | yes | 0/2 |
 | mask | connected_components | 0/2 | yes | yes | 0/2 |
-| mask | copy | 0/2 | 0/2 | 0/2 | 0/2 |
+| mask | copy | n/a | n/a | n/a | 0/2 |
 | mask | distance_transform | 0/2 | 0/2 | 0/2 | 0/2 |
 | mask | distance_transform_chessboard | 0/2 | 0/2 | 0/2 | 0/2 |
 | mask | distance_transform_cityblock | 0/2 | 0/2 | 0/2 | 0/2 |
@@ -159,14 +157,12 @@ cell on one axis.
 | mask | threshold_sauvola | 0/20 | 0/20 | 0/20 | 0/20 |
 | mask | threshold_triangle | 6/20 | 6/20 | 6/20 | 0/20 |
 | motion | absolute_difference | 6/20 | yes | yes | yes |
-| motion | dense_block_matching | 0/10 | 0/10 | 0/10 | 0/10 |
 | motion | difference | 0/20 | yes | yes | yes |
 | motion | extract_regions | 0/2 | 0/2 | 0/2 | 0/2 |
 | motion | highlight_motion | 0/6 | 2/6 | 2/6 | yes |
 | motion | running_average_background | 0/20 | 0/20 | 0/20 | yes |
 | motion | running_variance_background | 0/20 | 0/20 | 0/20 | yes |
 | motion | scene_change | 0/10 | yes | yes | 0/10 |
-| motion | sparse_lucas_kanade | 0/10 | 0/10 | 0/10 | 0/10 |
 | motion | threshold_difference | 0/20 | 0/20 | 0/20 | 0/20 |
 | sampling | extract_patch | 0/1 | 0/1 | 0/1 | 0/1 |
 | sampling | sample_cell_grid_direct | 0/1 | 0/1 | 0/1 | 0/1 |
