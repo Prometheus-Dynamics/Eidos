@@ -310,7 +310,25 @@ pub struct RawMaskCandidateScratch {
     sumsq_integral: Vec<u64>,
     row_min: Vec<u8>,
     row_max: Vec<u8>,
+    #[cfg_attr(
+        not(any(
+            feature = "simd",
+            feature = "rayon",
+            all(feature = "neon", target_arch = "aarch64"),
+            all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))
+        )),
+        allow(dead_code)
+    )]
     local_min: Vec<u8>,
+    #[cfg_attr(
+        not(any(
+            feature = "simd",
+            feature = "rayon",
+            all(feature = "neon", target_arch = "aarch64"),
+            all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))
+        )),
+        allow(dead_code)
+    )]
     local_max: Vec<u8>,
     row_active_prev: Vec<u8>,
     deque_min: Vec<usize>,
@@ -1563,6 +1581,7 @@ fn sparse_threshold_mask(
     finish_stats(out)
 }
 
+#[cfg(feature = "simd")]
 fn sparse_threshold_mask_chunked(
     luma: &[u8],
     width: usize,
@@ -1840,6 +1859,10 @@ unsafe fn sparse_threshold_runs_sse2(
     finish_stats(out)
 }
 
+#[cfg(any(
+    all(feature = "neon", target_arch = "aarch64"),
+    all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))
+))]
 fn count_run_starts(bits: u32, has_open_run: bool) -> u64 {
     count_run_starts_lanes(bits, 16, has_open_run)
 }
@@ -3262,6 +3285,7 @@ fn morph_contrast_mask(
 }
 
 #[allow(clippy::too_many_arguments)]
+#[cfg(feature = "simd")]
 fn morph_contrast_mask_materialized(
     luma: &[u8],
     width: usize,
@@ -3602,6 +3626,11 @@ fn emit_morph_contrast_rows_rayon(
 }
 
 #[allow(clippy::too_many_arguments)]
+#[cfg(any(
+    feature = "simd",
+    all(feature = "neon", target_arch = "aarch64"),
+    all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))
+))]
 fn separable_local_minmax(
     src: &[u8],
     width: usize,
@@ -3634,6 +3663,11 @@ fn separable_local_minmax(
 }
 
 #[allow(clippy::too_many_arguments)]
+#[cfg(any(
+    feature = "simd",
+    all(feature = "neon", target_arch = "aarch64"),
+    all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))
+))]
 fn sliding_col_minmax(
     row_min: &[u8],
     row_max: &[u8],
@@ -3689,6 +3723,10 @@ fn sliding_col_minmax(
 }
 
 #[allow(clippy::too_many_arguments)]
+#[cfg(any(
+    feature = "simd",
+    all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))
+))]
 fn emit_morph_contrast_rows(
     luma: &[u8],
     width: usize,
@@ -3721,6 +3759,12 @@ fn emit_morph_contrast_rows(
     out
 }
 
+#[cfg(any(
+    feature = "simd",
+    feature = "rayon",
+    all(feature = "neon", target_arch = "aarch64"),
+    all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))
+))]
 fn morph_contrast_active(
     value: u8,
     min: u8,
