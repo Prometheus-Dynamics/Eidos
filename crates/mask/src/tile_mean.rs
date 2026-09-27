@@ -101,7 +101,7 @@ pub fn threshold_tile_mean_to_mask_with_scratch(
     let tile_ranges = &mut scratch.tile_ranges[..tile_count];
     #[cfg(all(feature = "neon", target_arch = "aarch64"))]
     {
-        return tile_mean_neon::threshold_tile_mean_to_mask(
+        tile_mean_neon::threshold_tile_mean_to_mask(
             raw,
             width,
             height,
@@ -113,7 +113,7 @@ pub fn threshold_tile_mean_to_mask_with_scratch(
             tile_means,
             tile_backgrounds,
             tile_ranges,
-        );
+        )
     }
     #[cfg(not(all(feature = "neon", target_arch = "aarch64")))]
     {

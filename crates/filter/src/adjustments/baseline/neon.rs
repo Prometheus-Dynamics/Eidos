@@ -130,7 +130,7 @@ mod tests {
                 ));
 
                 for x in 0..width {
-                    let blurred = ((row0[x] + 2 * row1[x] + row2[x] + 8) >> 4) as u16;
+                    let blurred = (row0[x] + 2 * row1[x] + row2[x] + 8) >> 4;
                     expected[x] = super::super::gaussian_blend::blend_gaussian_linear_value(
                         u16::from(expected[x]),
                         blurred,

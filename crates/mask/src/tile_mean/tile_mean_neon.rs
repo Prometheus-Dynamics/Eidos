@@ -79,7 +79,7 @@ unsafe fn threshold_tile_mean_to_mask_neon(
                     min_acc = vminq_u8(min_acc, v);
                     max_acc = vmaxq_u8(max_acc, v);
                 }
-                sum = sum.saturating_add(u32::from(vaddlvq_u16(sum_acc)));
+                sum = sum.saturating_add(vaddlvq_u16(sum_acc));
                 tile_min = tile_min.min(vminvq_u8(min_acc));
                 tile_max = tile_max.max(vmaxvq_u8(max_acc));
                 x += 16;

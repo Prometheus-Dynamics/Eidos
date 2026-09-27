@@ -1280,13 +1280,13 @@ fn auto_parallel_work_is_sufficient(
 fn auto_min_visible_bytes_per_worker(hint: RowExecutionWorkHint) -> usize {
     #[cfg(target_arch = "aarch64")]
     {
-        return match hint {
+        match hint {
             RowExecutionWorkHint::BandwidthBound => AUTO_MIN_BANDWIDTH_BYTES_PER_WORKER,
             RowExecutionWorkHint::LightNative => AUTO_MIN_LIGHT_NATIVE_BYTES_PER_WORKER,
             RowExecutionWorkHint::Balanced | RowExecutionWorkHint::ComputeHeavy => {
                 AUTO_MIN_VISIBLE_BYTES_PER_WORKER
             }
-        };
+        }
     }
     #[cfg(not(target_arch = "aarch64"))]
     {

@@ -323,7 +323,7 @@ impl Default for TraceByteMaskRingSupportCleaner {
 fn count_nonzero_row(row: &[u8]) -> usize {
     #[cfg(all(feature = "neon", target_arch = "aarch64"))]
     {
-        return unsafe { count_nonzero_row_neon(row) };
+        unsafe { count_nonzero_row_neon(row) }
     }
 
     #[cfg(not(all(feature = "neon", target_arch = "aarch64")))]

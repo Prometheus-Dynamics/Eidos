@@ -143,7 +143,7 @@ unsafe fn non_max_suppression_interior_row_neon(
     let sector2 = vdupq_n_u8(2);
 
     let mut x = 1usize;
-    while x + 16 <= len - 1 {
+    while x + 16 < len {
         let value = vld1q_u8(curr.as_ptr().add(x));
         let ori = vld1q_u8(orientation.as_ptr().add(x));
         let sector = vandq_u8(vshrq_n_u8::<5>(vaddq_u8(ori, add_round)), sector_mask);
@@ -184,7 +184,7 @@ unsafe fn non_max_suppression_interior_row_neon(
 unsafe fn laplacian_clamp_row_neon(row0: &[u8], row1: &[u8], row2: &[u8], dst: &mut [u8]) -> usize {
     let len = dst.len();
     let mut x = 1usize;
-    while x + 8 <= len - 1 {
+    while x + 8 < len {
         let up = load_u8x8_as_i16(row0.as_ptr().add(x));
         let center = load_u8x8_as_i16(row1.as_ptr().add(x));
         let down = load_u8x8_as_i16(row2.as_ptr().add(x));

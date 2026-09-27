@@ -3675,7 +3675,7 @@ fn read_bitmask16_bits_prechecked(
     #[cfg(all(feature = "neon", target_arch = "aarch64"))]
     {
         let _ = scratch;
-        return unsafe { reader.read_bits_neon_aarch64(row, x0, cutoff) };
+        unsafe { reader.read_bits_neon_aarch64(row, x0, cutoff) }
     }
 
     #[cfg(not(all(feature = "neon", target_arch = "aarch64")))]
@@ -3729,7 +3729,7 @@ fn read_same_cutoff_bits_u64_prechecked(
                 read_same_cutoff_bits_u64_neon_aarch64_unrolled(gray, start, cutoff, count)
             };
         }
-        return unsafe { read_same_cutoff_bits_u64_neon_aarch64(gray, start, cutoff, count) };
+        unsafe { read_same_cutoff_bits_u64_neon_aarch64(gray, start, cutoff, count) }
     }
 
     #[cfg(not(all(feature = "neon", target_arch = "aarch64")))]
@@ -9219,7 +9219,6 @@ fn fill_cell16_stats_rolling_row(
             maxs[cx] = max_value;
             cx += 1;
         }
-        return;
     }
 
     #[cfg(not(all(feature = "neon", target_arch = "aarch64")))]
