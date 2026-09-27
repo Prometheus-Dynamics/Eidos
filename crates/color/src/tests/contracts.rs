@@ -110,6 +110,7 @@ fn fixture(format: FixtureFormat, width: u32) -> FrameLease {
 /// kernel on AVX2 or NEON for every layout, otherwise the scalar rows, whose
 /// SSE4.1 kernel only covers four-channel to four-channel pairs.
 fn expected_ycbcr_backend(four_channel_pair: bool) -> CvBackendKind {
+    let _ = four_channel_pair;
     #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
     {
         if std::is_x86_feature_detected!("avx2") {
@@ -128,10 +129,7 @@ fn expected_ycbcr_backend(four_channel_pair: bool) -> CvBackendKind {
         return CvBackendKind::Neon;
     }
     #[allow(unreachable_code)]
-    {
-        let _ = four_channel_pair;
-        CvBackendKind::ScalarSpecialized
-    }
+    CvBackendKind::ScalarSpecialized
 }
 
 #[test]
@@ -205,62 +203,48 @@ fn packed_colorspace_reports_the_route_that_ran() {
     assert_eq!(metrics.roi_dimensions.expect("roi").width, 3);
 }
 
-/// The standard-bilinear four-channel demosaic kernel, when this build and
-/// CPU run one (four-channel stores need no SSSE3 shuffle).
-fn expected_bayer_rgba_vector_backend() -> Option<CvBackendKind> {
-    #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
-    if std::is_x86_feature_detected!("sse2") {
-        return Some(CvBackendKind::X86Sse2);
-    }
-    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
-    return Some(CvBackendKind::Neon);
-    #[allow(unreachable_code)]
-    None
+/// The demosaic vector rows' backend: every backend but the portable
+/// arrays, which leave the scalar tables in charge.
+fn expected_bayer_vector_backend() -> CvBackendKind {
+    crate::rows::lane_backend()
 }
 
 #[test]
-fn bayer_demosaic_reports_vector_only_for_standard_bilinear() {
+fn bayer_demosaic_reports_the_vector_rows_for_both_algorithms() {
     let bayer = fixture(FixtureFormat::BayerRggb, 64);
     let mut dst = fixture(FixtureFormat::Rgba, 64);
+    for algorithm in [
+        BayerDemosaicAlgorithm::GreenSmoothedBilinear3x3,
+        BayerDemosaicAlgorithm::Bilinear3x3,
+    ] {
+        let mut demosaic = BayerDemosaicToRgb::new_with_algorithm(algorithm);
+        demosaic
+            .apply(ColorConvertArgs {
+                src: &bayer,
+                dst: &mut dst,
+            })
+            .expect("demosaic");
+        assert_eq!(demosaic.metrics().selected_path, CvPathKind::Native);
+        assert_eq!(
+            demosaic.metrics().selected_backend,
+            expected_bayer_vector_backend(),
+            "{algorithm:?}"
+        );
 
-    let mut smoothed = BayerDemosaicToRgb::new();
-    smoothed
-        .apply(ColorConvertArgs {
-            src: &bayer,
-            dst: &mut dst,
-        })
-        .expect("smoothed demosaic");
-    assert_eq!(smoothed.metrics().selected_path, CvPathKind::Native);
-    assert_eq!(
-        smoothed.metrics().selected_backend,
-        CvBackendKind::ScalarSpecialized
-    );
-
-    let mut bilinear = BayerDemosaicToRgb::new_with_algorithm(BayerDemosaicAlgorithm::Bilinear3x3);
-    bilinear
-        .apply(ColorConvertArgs {
-            src: &bayer,
-            dst: &mut dst,
-        })
-        .expect("bilinear demosaic");
-    assert_eq!(
-        bilinear.metrics().selected_backend,
-        expected_bayer_rgba_vector_backend().unwrap_or(CvBackendKind::ScalarSpecialized)
-    );
-
-    // A row too narrow for one 16-pixel chunk stays scalar.
-    let narrow = fixture(FixtureFormat::BayerRggb, 8);
-    let mut narrow_dst = fixture(FixtureFormat::Rgba, 8);
-    bilinear
-        .apply(ColorConvertArgs {
-            src: &narrow,
-            dst: &mut narrow_dst,
-        })
-        .expect("narrow demosaic");
-    assert_eq!(
-        bilinear.metrics().selected_backend,
-        CvBackendKind::ScalarSpecialized
-    );
+        // A row too narrow for one register stays scalar.
+        let narrow = fixture(FixtureFormat::BayerRggb, 8);
+        let mut narrow_dst = fixture(FixtureFormat::Rgba, 8);
+        demosaic
+            .apply(ColorConvertArgs {
+                src: &narrow,
+                dst: &mut narrow_dst,
+            })
+            .expect("narrow demosaic");
+        assert_eq!(
+            demosaic.metrics().selected_backend,
+            CvBackendKind::ScalarSpecialized
+        );
+    }
 }
 
 fn apply_rgb_to_hsv(src: &FrameLease, dst: &mut FrameLease) -> EidosResult<()> {

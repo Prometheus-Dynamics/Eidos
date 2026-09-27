@@ -514,9 +514,10 @@ fn color_pointwise_capabilities_and_metrics_report_real_routes() {
             frame: &mut adjusted,
         })
         .expect("premultiply");
+    // The vector rows run on every backend.
     assert_eq!(
         premultiply.metrics().selected_backend,
-        expected_bpp4_shuffle_backend()
+        crate::rows::lane_backend()
     );
     let mut unpremultiply = AlphaUnpremultiply::new().with_metrics_level(CvMetricsLevel::Summary);
     unpremultiply

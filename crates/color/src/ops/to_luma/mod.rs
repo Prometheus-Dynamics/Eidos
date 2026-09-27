@@ -58,22 +58,24 @@ impl ColorToLuma {
         self.metrics
             .record_coefficient_policy(luma_coefficient_id(coefficients));
         let width = args.src.plane_shape(0)?.width;
-        let selected_backend = color_to_luma_backend(descriptor.fourcc, coefficients, width);
-        self.metrics.select_backend(selected_backend);
-        let work_hint = if selected_backend == CvBackendKind::Neon {
+        let work_hint = if luma_backend_hint(coefficients) == CvBackendKind::Neon {
             eidos_frame::row_execution::RowExecutionWorkHint::LightNative
         } else {
             eidos_frame::row_execution::RowExecutionWorkHint::ComputeHeavy
         };
         let src_rows = args.src.visible_rows(0)?;
-        let result = luma_frame_with_coefficients(
-            channels,
-            width,
-            src_rows,
-            args.dst.as_frame_mut(),
-            coefficients,
-            work_hint,
-        );
+        let (result, backend) =
+            eidos_frame::backend_tally::tally(CvBackendKind::ScalarSpecialized, || {
+                luma_frame_with_coefficients(
+                    channels,
+                    width,
+                    src_rows,
+                    args.dst.as_frame_mut(),
+                    coefficients,
+                    work_hint,
+                )
+            });
+        self.metrics.select_backend(backend);
         if let Ok(execution) = &result {
             execution.record_into(&mut self.metrics);
         }
@@ -161,37 +163,14 @@ impl ColorToLuma {
     }
 }
 
-fn color_to_luma_backend(
-    input_format: FourCc,
-    coefficients: LumaCoefficients,
-    width: usize,
-) -> CvBackendKind {
-    if coefficients != LumaCoefficients::Rec601 || width < 8 {
-        return CvBackendKind::ScalarSpecialized;
+/// The backend the Rec.601 rows will run on, for the scheduling hint only;
+/// the reported backend is the one the rows note.
+fn luma_backend_hint(coefficients: LumaCoefficients) -> CvBackendKind {
+    if coefficients == LumaCoefficients::Rec601 && crate::rows::native_lanes() {
+        crate::rows::lane_backend()
+    } else {
+        CvBackendKind::ScalarSpecialized
     }
-    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
-    if width >= 16 && eidos_core::detected_neon_features().supports(eidos_core::NeonFeature::Neon) {
-        return CvBackendKind::Neon;
-    }
-    #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
-    {
-        let features = eidos_core::detected_x86_features();
-        if width >= 16
-            && matches!(input_format, FourCc::RGBA | FourCc::BGRA)
-            && features.supports(eidos_core::X86Feature::Avx2)
-        {
-            return CvBackendKind::X86Avx2;
-        }
-        if width >= 16 && features.supports(eidos_core::X86Feature::Ssse3) {
-            return CvBackendKind::X86Ssse3;
-        }
-    }
-    #[cfg(feature = "simd")]
-    if eidos_frame::row_kernels::simd::packed_luma_is_preferred() {
-        return CvBackendKind::PortableSimd;
-    }
-    let _ = input_format;
-    CvBackendKind::ScalarSpecialized
 }
 
 impl Default for ColorToLuma {

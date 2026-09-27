@@ -25,9 +25,13 @@ impl MaskApplicator {
             validate_same_dimensions(args.mask.as_frame(), args.frame)?;
             validate_mask_dst(args.mask)?;
             let width = args.frame.plane_shape(0)?.width;
+            let bpp = channels.bytes_per_pixel();
+            // The vector select needs native channel splits (AVX2, NEON);
+            // elsewhere the scalar word-wide select is faster.
+            let vector = eidos_frame::vector::fast_channel_split();
             let mask_rows = args.mask.as_frame().visible_rows(0)?;
             let mut frame_rows = args.frame.visible_rows_mut(0)?;
-            let mut result = Ok(());
+            let mut result = Ok(CvBackendKind::ScalarSpecialized);
             frame_rows.for_each_row_mut(|y, mut frame_row| {
                 if result.is_err() {
                     return;
@@ -38,17 +42,22 @@ impl MaskApplicator {
                     });
                     return;
                 };
-                result =
-                    mask_clear_rgb_packed_row(channels, width, mask_row.data(), frame_row.data())
-                        .map(|_| ());
+                let (mask, row) = (mask_row.data(), frame_row.data());
+                result = if !vector {
+                    mask_clear_rgb_packed_row(channels, width, mask, row)
+                        .map(|_| CvBackendKind::ScalarSpecialized)
+                } else if mask.len() < width || row.len() < width * bpp {
+                    Err(EidosError::InvalidFrameDescriptor {
+                        reason: "packed mask-clear row is shorter than visible width",
+                    })
+                } else {
+                    Ok(crate::rows::clear_unmasked_row(channels, width, mask, row))
+                };
             });
-            result?;
-            // The shared row kernel is a scalar word-wide select on the mask.
             // Each pixel reads its color and one mask byte.
-            let bpp = channels.bytes_per_pixel();
             Ok(color_run(
                 CvPathKind::Native,
-                CvBackendKind::ScalarSpecialized,
+                result?,
                 frame_pixels(&input),
                 bpp + 1,
                 bpp,

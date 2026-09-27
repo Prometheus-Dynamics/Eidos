@@ -8,6 +8,20 @@ pub(crate) fn luma_frame_with_coefficients(
     work_hint: eidos_frame::row_execution::RowExecutionWorkHint,
 ) -> EidosResult<eidos_frame::row_execution::RowExecutionReport> {
     let bpp = channels.bytes_per_pixel();
+    // Rec.601 runs the vector rows on native lanes (x86, NEON); the portable
+    // lanes lose to the scalar rows. On AVX2 the eidos-frame four-channel
+    // kernel, a multiply-add over whole pixels that the lane layer cannot
+    // express, measured faster than the channel split; it runs exactly when
+    // dispatch selects AVX2, so that is the backend it reports.
+    let lanes = crate::rows::lane_backend();
+    let native = crate::rows::native_lanes();
+    let frame_kernel = if native && bpp == 4 && lanes == CvBackendKind::X86Avx2 {
+        Some(CvBackendKind::X86Avx2)
+    } else if !native {
+        Some(CvBackendKind::ScalarSpecialized)
+    } else {
+        None
+    };
     eidos_frame::row_execution::for_each_visible_row_mut_with_hint(
         dst,
         0,
@@ -17,7 +31,13 @@ pub(crate) fn luma_frame_with_coefficients(
                 reason: "luma source row is outside frame data",
             })?;
             if coefficients == LumaCoefficients::Rec601 {
-                eidos_frame::packed_luma_row_rounded(channels, width, src_row.data(), dst_row);
+                let backend = if let Some(backend) = frame_kernel {
+                    eidos_frame::packed_luma_row_rounded(channels, width, src_row.data(), dst_row);
+                    backend
+                } else {
+                    crate::rows::rounded_luma_row(channels, width, src_row.data(), dst_row)
+                };
+                eidos_frame::backend_tally::note(backend, width);
                 return Ok(());
             }
             for (x, dst) in dst_row.iter_mut().enumerate().take(width) {
@@ -29,6 +49,7 @@ pub(crate) fn luma_frame_with_coefficients(
                 )?;
                 *dst = rgb8_to_luma(eidos_frame::read_rgb8(pixel, channels), coefficients);
             }
+            eidos_frame::backend_tally::note(CvBackendKind::ScalarSpecialized, width);
             Ok(())
         },
     )

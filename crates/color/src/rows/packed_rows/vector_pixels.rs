@@ -8,11 +8,11 @@
 
 use eidos_core::{CvBackendKind, EidosError, EidosResult};
 use eidos_frame::PackedChannels;
-use eidos_frame::vector::{I32Of, Lane1, U8Kernel, U8x, dispatch, map3_i32};
+use eidos_frame::vector::{I16x, I32Of, Lane1, U8Kernel, U8x, dispatch, map3_i32};
 
 /// Loads `V::LANES` pixels as `[r, g, b]` and the alpha register, if any.
 #[inline(always)]
-pub(super) fn load_rgb<V: U8x>(channels: PackedChannels, src: &[u8]) -> ([V; 3], Option<V>) {
+pub(crate) fn load_rgb<V: U8x>(channels: PackedChannels, src: &[u8]) -> ([V; 3], Option<V>) {
     match channels {
         PackedChannels::Rgb => (V::load3(src), None),
         PackedChannels::Bgr => {
@@ -32,7 +32,7 @@ pub(super) fn load_rgb<V: U8x>(channels: PackedChannels, src: &[u8]) -> ([V; 3],
 
 /// Stores `[r, g, b]` as `V::LANES` pixels, with `alpha` or opaque alpha.
 #[inline(always)]
-pub(super) fn store_rgb<V: U8x>(
+pub(crate) fn store_rgb<V: U8x>(
     channels: PackedChannels,
     dst: &mut [u8],
     [r, g, b]: [V; 3],
@@ -47,15 +47,113 @@ pub(super) fn store_rgb<V: U8x>(
     }
 }
 
+/// Loads `V::LANES` pixels in memory order, three or four registers.
+#[inline(always)]
+pub(crate) fn load_packed<V: U8x>(channels: PackedChannels, src: &[u8]) -> [V; 4] {
+    if channels.bytes_per_pixel() == 4 {
+        V::load4(src)
+    } else {
+        let [c0, c1, c2] = V::load3(src);
+        [c0, c1, c2, c2]
+    }
+}
+
+/// Stores registers from [`load_packed`] back in memory order.
+#[inline(always)]
+pub(crate) fn store_packed<V: U8x>(channels: PackedChannels, dst: &mut [u8], bytes: [V; 4]) {
+    if channels.bytes_per_pixel() == 4 {
+        V::store4(bytes, dst);
+    } else {
+        V::store3([bytes[0], bytes[1], bytes[2]], dst);
+    }
+}
+
+/// Work on one row in blocks of pixels, written once for every lane type.
+/// `block::<V>(pixel)` handles the `V::LANES` pixels starting at `pixel`.
+pub(crate) trait PixelBlocks {
+    fn block<V: U8x>(&mut self, pixel: usize);
+}
+
+/// Runs `blocks` over `width` pixels: full registers on the best available
+/// backend, then one-lane tails. Returns the backend that ran.
+pub(crate) fn run_pixel_blocks<B: PixelBlocks>(blocks: B, width: usize) -> CvBackendKind {
+    struct Row<B> {
+        blocks: B,
+        width: usize,
+    }
+    impl<B: PixelBlocks> U8Kernel for Row<B> {
+        type Output = ();
+        #[inline(always)]
+        fn run<V: U8x>(mut self) {
+            let full = self.width / V::LANES * V::LANES;
+            for start in (0..full).step_by(V::LANES) {
+                self.blocks.block::<V>(start);
+            }
+            for pixel in full..self.width {
+                self.blocks.block::<Lane1>(pixel);
+            }
+        }
+    }
+    dispatch(Row { blocks, width }).1
+}
+
+/// The backend [`dispatch`] selects in this build and on this CPU.
+pub(crate) fn lane_backend() -> CvBackendKind {
+    struct Probe;
+    impl U8Kernel for Probe {
+        type Output = ();
+        fn run<V: U8x>(self) {}
+    }
+    dispatch(Probe).1
+}
+
+/// Whether [`dispatch`] runs native intrinsics (x86, NEON) rather than the
+/// portable lanes, which lose to auto-vectorized scalar code on arithmetic
+/// rows. Checked once per frame.
+pub(crate) fn native_lanes() -> bool {
+    !matches!(
+        lane_backend(),
+        CvBackendKind::ScalarSpecialized | CvBackendKind::PortableSimd
+    )
+}
+
+/// Rec.601 luma `(77r + 150g + 29b + ROUND) >> 8` per lane. The sum stays
+/// below `2^16`, so wrapping 16-bit lanes hold it exactly as unsigned; the
+/// mask after the arithmetic shift drops the sign extension.
+#[inline(always)]
+pub(crate) fn rec601_luma<V: U8x, const ROUND: i16>([r, g, b]: [V; 3]) -> V {
+    let [r, g, b] = [r.widen(), g.widen(), b.widen()];
+    V::narrow_sat([
+        rec601_luma_i16::<V::I16, ROUND>(r[0], g[0], b[0]),
+        rec601_luma_i16::<V::I16, ROUND>(r[1], g[1], b[1]),
+    ])
+}
+
+#[inline(always)]
+fn rec601_luma_i16<I: I16x, const ROUND: i16>(r: I, g: I, b: I) -> I {
+    r.wrapping_mul(I::splat(77))
+        .wrapping_add(g.wrapping_mul(I::splat(150)))
+        .wrapping_add(b.wrapping_mul(I::splat(29)))
+        .wrapping_add(I::splat(ROUND))
+        .shr::<8>()
+        .and(I::splat(0xFF))
+}
+
+/// All-ones lanes where `min <= value <= max`; `min <= max` is required.
+#[inline(always)]
+pub(crate) fn in_range<V: U8x>(value: V, min: V, max: V) -> V {
+    value.max(min).min(max).eq_mask(value)
+}
+
 /// A per-pixel three-channel transform at 32-bit precision, written once
 /// for every lane type.
-pub(super) trait PixelMap: Copy {
+pub(crate) trait PixelMap: Copy {
     fn map<V: U8x>(self, rgb: [I32Of<V>; 3]) -> [I32Of<V>; 3];
 }
 
 /// Converts one row of `width` pixels with `map`, on the best available
 /// backend, and returns the backend that ran.
-pub(super) fn map_rgb_row<M: PixelMap>(
+pub(crate) fn map_rgb_row<M: PixelMap>(
     map: M,
     src_channels: PackedChannels,
     dst_channels: PackedChannels,
@@ -76,53 +174,41 @@ pub(super) fn map_rgb_row<M: PixelMap>(
         map: M,
         src_channels: PackedChannels,
         dst_channels: PackedChannels,
-        width: usize,
         src: &'a [u8],
         dst: &'a mut [u8],
     }
-    impl<M: PixelMap> U8Kernel for Row<'_, M> {
-        type Output = ();
+    impl<M: PixelMap> PixelBlocks for Row<'_, M> {
         #[inline(always)]
-        fn run<V: U8x>(self) {
-            let (src_bpp, dst_bpp) = (
-                self.src_channels.bytes_per_pixel(),
-                self.dst_channels.bytes_per_pixel(),
+        fn block<V: U8x>(&mut self, pixel: usize) {
+            let (rgb, alpha) = load_rgb::<V>(
+                self.src_channels,
+                &self.src[pixel * self.src_channels.bytes_per_pixel()..],
             );
-            let full = self.width / V::LANES * V::LANES;
-            for start in (0..full).step_by(V::LANES) {
-                map_block::<V, M>(
-                    self.map,
-                    self.src_channels,
-                    self.dst_channels,
-                    &self.src[start * src_bpp..],
-                    &mut self.dst[start * dst_bpp..],
-                );
-            }
-            for pixel in full..self.width {
-                map_block::<Lane1, M>(
-                    self.map,
-                    self.src_channels,
-                    self.dst_channels,
-                    &self.src[pixel * src_bpp..],
-                    &mut self.dst[pixel * dst_bpp..],
-                );
-            }
+            let map = self.map;
+            let converted = map3_i32(rgb, |channels| map.map::<V>(channels));
+            store_rgb(
+                self.dst_channels,
+                &mut self.dst[pixel * self.dst_channels.bytes_per_pixel()..],
+                converted,
+                alpha,
+            );
         }
     }
-    let ((), backend) = dispatch(Row {
-        map,
-        src_channels,
-        dst_channels,
+    Ok(run_pixel_blocks(
+        Row {
+            map,
+            src_channels,
+            dst_channels,
+            src,
+            dst,
+        },
         width,
-        src,
-        dst,
-    });
-    Ok(backend)
+    ))
 }
 
 /// [`map_rgb_row`] over every visible row, returning the backend that ran.
 /// A frame without rows reports `ScalarSpecialized`.
-pub(super) fn map_rgb_rows<M: PixelMap>(
+pub(crate) fn map_rgb_rows<M: PixelMap>(
     map: M,
     src_channels: PackedChannels,
     dst_channels: PackedChannels,
@@ -150,17 +236,4 @@ pub(super) fn map_rgb_rows<M: PixelMap>(
         };
     });
     result
-}
-
-#[inline(always)]
-fn map_block<V: U8x, M: PixelMap>(
-    map: M,
-    src_channels: PackedChannels,
-    dst_channels: PackedChannels,
-    src: &[u8],
-    dst: &mut [u8],
-) {
-    let (rgb, alpha) = load_rgb::<V>(src_channels, src);
-    let converted = map3_i32(rgb, |channels| map.map::<V>(channels));
-    store_rgb(dst_channels, dst, converted, alpha);
 }

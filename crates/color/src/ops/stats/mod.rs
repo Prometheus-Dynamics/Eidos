@@ -45,6 +45,8 @@ struct StatsAccumulator {
     sum_sq: [u64; 4],
     min: [u8; 4],
     max: [u8; 4],
+    /// The backend of the vector rows, when they ran.
+    backend: Option<CvBackendKind>,
 }
 
 impl StatsAccumulator {
@@ -55,35 +57,24 @@ impl StatsAccumulator {
             sum_sq: [0; 4],
             min: [u8::MAX; 4],
             max: [u8::MIN; 4],
+            backend: None,
         }
     }
 
-    #[inline(always)]
-    fn add_rgb(&mut self, r: u8, g: u8, b: u8) {
-        self.count = self.count.saturating_add(1);
-        self.add_channel(0, r);
-        self.add_channel(1, g);
-        self.add_channel(2, b);
-    }
-
-    #[inline(always)]
-    fn add_rgba(&mut self, r: u8, g: u8, b: u8, a: u8) {
-        self.add_rgb(r, g, b);
-        self.add_channel(3, a);
-    }
-
-    #[inline(always)]
-    fn add_channel(&mut self, channel: usize, value: u8) {
-        let value_u64 = u64::from(value);
-        self.sum[channel] = self.sum[channel].saturating_add(value_u64);
-        self.sum_sq[channel] =
-            self.sum_sq[channel].saturating_add(value_u64.saturating_mul(value_u64));
-        self.min[channel] = self.min[channel].min(value);
-        self.max[channel] = self.max[channel].max(value);
+    /// Adds one row's vector totals.
+    fn add_row(&mut self, pixels: usize, row: crate::rows::ChannelSums, channel_count: usize) {
+        self.count = self.count.saturating_add(pixels as u64);
+        for channel in 0..channel_count {
+            self.sum[channel] = self.sum[channel].saturating_add(row.sum[channel]);
+            self.sum_sq[channel] = self.sum_sq[channel].saturating_add(row.sum_sq[channel]);
+            self.min[channel] = self.min[channel].min(row.min[channel]);
+            self.max[channel] = self.max[channel].max(row.max[channel]);
+        }
     }
 
     fn merge(&mut self, right: Self, channel_count: usize) {
         self.count = self.count.saturating_add(right.count);
+        self.backend = self.backend.or(right.backend);
         for channel in 0..channel_count {
             self.sum[channel] = self.sum[channel].saturating_add(right.sum[channel]);
             self.sum_sq[channel] = self.sum_sq[channel].saturating_add(right.sum_sq[channel]);
@@ -168,11 +159,11 @@ impl ColorStats {
             None,
         );
         let result = calculate_full_stats(args);
-        if let Ok((stats, execution)) = &result {
-            record_full_stats_metrics(&mut self.metrics, stats, *execution);
+        if let Ok((stats, backend, execution)) = &result {
+            record_full_stats_metrics(&mut self.metrics, stats, *backend, *execution);
         }
         self.metrics.finish(timer);
-        result.map(|(stats, _)| stats)
+        result.map(|(stats, _, _)| stats)
     }
 
     pub fn calculate_roi(&mut self, args: ColorStatsRoiArgs<'_>) -> EidosResult<ColorStatsResult> {
@@ -305,9 +296,10 @@ eidos_core::impl_cv_instrumented_op!(
     paths = &COLOR_PERCENTILE_STATS_PATHS
 );
 
+/// Full-frame statistics and the backend of the vector rows that ran.
 fn calculate_full_stats(
     args: ColorStatsArgs<'_>,
-) -> EidosResult<(ColorStatsResult, RowExecutionReport)> {
+) -> EidosResult<(ColorStatsResult, CvBackendKind, RowExecutionReport)> {
     let src = validate_readable(args.src)?;
     let channels = packed_channels(src.format_class(), args.src.descriptor().fourcc)?;
     let width = args.src.plane_shape(0)?.width;
@@ -318,20 +310,10 @@ fn calculate_full_stats(
         0,
         StatsAccumulator::new,
         |accumulator, _, row| {
-            if let Some(alpha) = offsets.a {
-                for pixel in row.chunks_exact(bytes_per_pixel).take(width) {
-                    accumulator.add_rgba(
-                        pixel[offsets.r],
-                        pixel[offsets.g],
-                        pixel[offsets.b],
-                        pixel[alpha],
-                    );
-                }
-            } else {
-                for pixel in row.chunks_exact(bytes_per_pixel).take(width) {
-                    accumulator.add_rgb(pixel[offsets.r], pixel[offsets.g], pixel[offsets.b]);
-                }
-            }
+            let pixels = width.min(row.len() / bytes_per_pixel);
+            let (sums, backend) = crate::rows::channel_sums_row(channels, pixels, row);
+            accumulator.add_row(pixels, sums, offsets.channel_count);
+            accumulator.backend = Some(backend);
             Ok(())
         },
         |left, right| {
@@ -339,7 +321,14 @@ fn calculate_full_stats(
             Ok(())
         },
     )?;
-    Ok((accumulator.finish(offsets.channel_count), execution))
+    let backend = accumulator
+        .backend
+        .unwrap_or(CvBackendKind::ScalarSpecialized);
+    Ok((
+        accumulator.finish(offsets.channel_count),
+        backend,
+        execution,
+    ))
 }
 
 fn calculate_full_percentiles(
@@ -425,9 +414,10 @@ fn percentile_from_histogram(histogram: &[u32; 256], count: u64, percentile: u64
 fn record_full_stats_metrics(
     metrics: &mut eidos_core::CvMetricsState,
     stats: &ColorStatsResult,
+    backend: CvBackendKind,
     execution: RowExecutionReport,
 ) {
-    record_reduction_selection(metrics, execution);
+    record_reduction_selection(metrics, backend, execution);
     let pixels = stats.count;
     metrics.record_pixels(pixels, 0);
     metrics.record_io_bytes(
@@ -461,7 +451,8 @@ fn record_percentile_metrics(
     execution: RowExecutionReport,
     pixels: u64,
 ) {
-    record_reduction_selection(metrics, execution);
+    // Histogram scatter has no vector form on the lane layer.
+    record_reduction_selection(metrics, CvBackendKind::ScalarSpecialized, execution);
     metrics.record_pixels(pixels, 0);
     metrics.record_io_bytes(
         pixels.saturating_mul(percentiles.channel_count as u64),
@@ -476,10 +467,11 @@ fn record_percentile_metrics(
 
 fn record_reduction_selection(
     metrics: &mut eidos_core::CvMetricsState,
+    backend: CvBackendKind,
     execution: RowExecutionReport,
 ) {
     metrics.select_path(CvPathKind::Native);
-    metrics.select_backend(CvBackendKind::ScalarSpecialized);
+    metrics.select_backend(backend);
     record_row_parallelism(metrics, execution);
 }
 

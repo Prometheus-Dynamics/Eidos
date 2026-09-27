@@ -444,9 +444,10 @@ fn color_stats_reductions_report_native_scalar_metrics_and_paths() {
     assert_color_stats_eq(&result, &color_stats_oracle(&pixels, 4));
     assert_eq!(stats.metrics().operation_id, CvOperationId::ColorStats);
     assert_eq!(stats.metrics().selected_path, CvPathKind::Native);
+    // The vector rows run on every backend.
     assert_eq!(
         stats.metrics().selected_backend,
-        CvBackendKind::ScalarSpecialized
+        crate::rows::lane_backend()
     );
     assert_eq!(
         stats.metrics().selected_parallelism,

@@ -662,3 +662,98 @@ fn visible_plane_bytes(frame: &eidos_core::FrameLease, width: usize, height: usi
     }
     out
 }
+
+/// Every width through the vector registers and their scalar tails, both
+/// algorithms: interior green sites of the smoothed variant average the
+/// center with its four diagonals.
+#[test]
+fn bayer_demosaic_matches_oracle_at_every_width_for_both_algorithms() {
+    let patterns = [
+        FixtureFormat::BayerRggb,
+        FixtureFormat::BayerBggr,
+        FixtureFormat::BayerGbrg,
+        FixtureFormat::BayerGrbg,
+    ];
+    let layouts = [
+        FixtureFormat::Rgb3,
+        FixtureFormat::Bgr3,
+        FixtureFormat::Rgba,
+        FixtureFormat::Bgra,
+    ];
+    let height = 5usize;
+    // One-pixel-wide mosaics miss a color, which the oracle cannot average.
+    for width in (2..70).chain([257, 1000]) {
+        let source: Vec<u8> = (0..width * height)
+            .map(|i| match i % 7 {
+                0 => 0,
+                3 => 255,
+                _ => ((i * 97 + i / 5 * 31 + width) & 0xff) as u8,
+            })
+            .collect();
+        for pattern in patterns {
+            let mut bayer = FrameFixture::new(FixtureSize {
+                width: width as u32,
+                height: height as u32,
+            })
+            .format(pattern)
+            .stride_padding(3)
+            .pattern(FixturePattern::Zero)
+            .build()
+            .expect("bayer");
+            bayer
+                .visible_rows_mut(0)
+                .expect("rows")
+                .for_each_row_mut(|y, mut row| {
+                    row.data()[..width].copy_from_slice(&source[y * width..(y + 1) * width]);
+                });
+            for layout in layouts {
+                for algorithm in [
+                    BayerDemosaicAlgorithm::Bilinear3x3,
+                    BayerDemosaicAlgorithm::GreenSmoothedBilinear3x3,
+                ] {
+                    let mut rgb = FrameFixture::new(FixtureSize {
+                        width: width as u32,
+                        height: height as u32,
+                    })
+                    .format(layout)
+                    .stride_padding(5)
+                    .build()
+                    .expect("rgb");
+                    BayerDemosaicToRgb::new_with_algorithm(algorithm)
+                        .apply(ColorConvertArgs {
+                            src: &bayer,
+                            dst: &mut rgb,
+                        })
+                        .expect("demosaic");
+                    let mut expected =
+                        bayer_bilinear_oracle(&source, width, height, pattern, layout);
+                    let bpp = expected.len() / (width * height);
+                    if algorithm == BayerDemosaicAlgorithm::GreenSmoothedBilinear3x3 {
+                        for y in 1..height - 1 {
+                            for x in 1..width.saturating_sub(1) {
+                                if bayer_oracle_color(pattern, x, y) != BayerOracleColor::Green {
+                                    continue;
+                                }
+                                let at = |xx: usize, yy: usize| u16::from(source[yy * width + xx]);
+                                let sum = at(x, y)
+                                    + at(x - 1, y - 1)
+                                    + at(x + 1, y - 1)
+                                    + at(x - 1, y + 1)
+                                    + at(x + 1, y + 1);
+                                expected[(y * width + x) * bpp + 1] = ((sum + 2) / 5) as u8;
+                            }
+                        }
+                    }
+                    let rows = rgb.visible_rows(0).expect("rows");
+                    let actual: Vec<u8> = (0..height)
+                        .flat_map(|y| rows.row(y).expect("row").data()[..width * bpp].to_vec())
+                        .collect();
+                    assert!(
+                        actual == expected,
+                        "pattern {pattern:?} layout {layout:?} {algorithm:?} width {width}"
+                    );
+                }
+            }
+        }
+    }
+}

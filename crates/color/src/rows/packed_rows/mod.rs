@@ -13,10 +13,18 @@ use eidos_frame::{
 mod channel_order;
 mod decoded_hsv_rows;
 mod encoded_hsv_rows;
+mod pixel_vector;
+mod stats_vector;
 mod vector_pixels;
 mod ycbcr_vector;
 pub(crate) use channel_order::PackedChannelOrderPlan;
 use channel_order::{PackedColorConversionPlan, PackedConversionMode, rgba_offsets};
+pub(crate) use pixel_vector::{
+    alpha_premultiply_row, clear_unmasked_row, luma_range_mask_row, or_mask_into_row, or_masks_row,
+    rounded_luma_row, swap_red_blue_in_place_row,
+};
+pub(crate) use stats_vector::{ChannelSums, channel_sums_row};
+pub(crate) use vector_pixels::{lane_backend, native_lanes, store_rgb};
 
 pub(crate) struct PackedAdjustmentPlan {
     config: ColorAdjustConfig,

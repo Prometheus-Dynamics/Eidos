@@ -1,5 +1,5 @@
 use super::*;
-use crate::ops::baseline::{AlphaRowsExecution, alpha_rows};
+use crate::ops::baseline::alpha_rows;
 
 const ALPHA_PREMULTIPLY_PATHS: &[CvPathDeclaration] = &[
     alpha_path(CvOperationId::ColorAlphaPremultiply, FourCc::RGBA),
@@ -77,7 +77,7 @@ fn apply_alpha(
         } else {
             CvPathKind::Unsupported
         });
-        metrics.select_backend(alpha_backend(premultiply, execution));
+        metrics.select_backend(execution.backend);
         if let Some(rows) = execution.rows {
             record_row_parallelism(metrics, rows);
             let pixels = u64::from(descriptor.width) * u64::from(descriptor.height);
@@ -90,26 +90,6 @@ fn apply_alpha(
     }
     metrics.finish(timer);
     result.map(|_| ())
-}
-
-fn alpha_backend(premultiply: bool, execution: &AlphaRowsExecution) -> CvBackendKind {
-    if premultiply
-        && matches!(
-            execution.channels,
-            PackedChannels::Rgba | PackedChannels::Bgra
-        )
-    {
-        #[cfg(all(feature = "neon", target_arch = "aarch64"))]
-        if eidos_core::detected_neon_features().supports(eidos_core::NeonFeature::Neon) {
-            return CvBackendKind::Neon;
-        }
-        #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
-        if eidos_core::detected_x86_features().supports(eidos_core::X86Feature::Ssse3) {
-            return CvBackendKind::X86Ssse3;
-        }
-    }
-    let _ = premultiply;
-    CvBackendKind::ScalarSpecialized
 }
 
 const fn alpha_path(operation_id: CvOperationId, format: FourCc) -> CvPathDeclaration {

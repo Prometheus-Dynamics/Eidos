@@ -4,12 +4,9 @@ mod component_math;
 mod dispatch;
 mod fallback_pixels;
 mod fast_paths;
-#[cfg(all(feature = "neon", target_arch = "aarch64"))]
-mod neon;
 mod plan;
 mod row_writers;
-#[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
-mod x86;
+mod vector;
 
 pub(crate) use component_math::*;
 pub(crate) use dispatch::demosaic_bayer_to_packed;

@@ -168,12 +168,10 @@ fn mask_frame(
                     reason: "color mask source pixels and destination mask shape differ",
                 });
             }
-            // Every packed route is a scalar range test; the luma route only
-            // vectorizes its luma conversion.
-            mask_rows(config, channels, src_width, src_rows, &mut dst_rows)?;
+            let backend = mask_rows(config, channels, src_width, src_rows, &mut dst_rows)?;
             Ok(color_run(
                 CvPathKind::Native,
-                CvBackendKind::ScalarSpecialized,
+                backend,
                 pixels,
                 channels.bytes_per_pixel(),
                 1,

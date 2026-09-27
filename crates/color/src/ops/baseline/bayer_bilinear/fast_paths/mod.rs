@@ -1,67 +1,8 @@
-#[cfg(all(feature = "neon", target_arch = "aarch64"))]
-use super::neon;
-#[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
-use super::x86;
 use super::*;
-
-/// Runs the vector standard-bilinear row kernel for an RGGB/BGGR interior row
-/// from `x` and returns where the scalar loop resumes, plus the backend when
-/// any vector chunk ran. Builds without a vector backend resume at `x`.
-#[inline(always)]
-#[allow(unused_variables)]
-fn rggb_standard_row_vector<const BGR: bool, const BPP: usize>(
-    top: &[u8],
-    center: &[u8],
-    bottom: &[u8],
-    dst: &mut [u8],
-    width: usize,
-    x: usize,
-    even_row: bool,
-) -> (usize, Option<CvBackendKind>) {
-    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
-    return neon::demosaic_rggb_standard_row::<BGR, BPP>(
-        top, center, bottom, dst, width, x, even_row,
-    );
-    #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
-    return x86::demosaic_rggb_standard_row::<BGR, BPP>(
-        top, center, bottom, dst, width, x, even_row,
-    );
-    #[allow(unreachable_code)]
-    (x, None)
-}
-
-/// [`rggb_standard_row_vector`] for GBRG/GRBG interior rows.
-#[inline(always)]
-#[allow(unused_variables)]
-fn green_start_standard_row_vector<
-    const BGR: bool,
-    const BPP: usize,
-    const RED_FIRST_ON_EVEN: bool,
->(
-    top: &[u8],
-    center: &[u8],
-    bottom: &[u8],
-    dst: &mut [u8],
-    width: usize,
-    x: usize,
-    even_row: bool,
-) -> (usize, Option<CvBackendKind>) {
-    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
-    return neon::demosaic_green_start_standard_row::<BGR, BPP, RED_FIRST_ON_EVEN>(
-        top, center, bottom, dst, width, x, even_row,
-    );
-    #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
-    return x86::demosaic_green_start_standard_row::<BGR, BPP, RED_FIRST_ON_EVEN>(
-        top, center, bottom, dst, width, x, even_row,
-    );
-    #[allow(unreachable_code)]
-    (x, None)
-}
 
 /// Demosaics RGGB (or, with channels swapped, BGGR) rows and returns the
 /// backend of the interior kernel: the vector backend when any interior row
-/// ran vector chunks, otherwise the specialized scalar loop. The
-/// green-smoothed variant never takes the vector kernel.
+/// ran vector registers, otherwise the specialized scalar loop.
 #[inline(always)]
 pub(crate) fn demosaic_rggb_bilinear_fast<
     const BGR: bool,
@@ -75,6 +16,9 @@ pub(crate) fn demosaic_rggb_bilinear_fast<
 ) -> EidosResult<CvBackendKind> {
     let plan = BayerDemosaicPlan::new(BayerPattern::Rggb);
     let mut backend = CvBackendKind::ScalarSpecialized;
+    // The portable arrays lose to the scalar tables; every other backend
+    // runs the vector rows.
+    let vector = crate::rows::lane_backend() != CvBackendKind::ScalarSpecialized;
     let mut result = Ok(());
     dst_rows.for_each_row_mut(|y, mut dst_row| {
         if result.is_err() {
@@ -108,16 +52,17 @@ pub(crate) fn demosaic_rggb_bilinear_fast<
         write_bilinear_fast_components_at::<BGR, BPP>(dst, 0, first.r, first.g, first.b);
 
         let interior_end = width - 1;
+        // Even rows put red on even columns, odd rows blue on odd ones.
+        let even_row = y & 1 == 0;
         let mut x = 1usize;
-        if !GREEN_SMOOTHED {
-            let (next, vector_backend) = rggb_standard_row_vector::<BGR, BPP>(
-                top,
-                center,
-                bottom,
+        if vector {
+            let (next, vector_backend) = vector::demosaic_row::<BGR, BPP, GREEN_SMOOTHED>(
+                [top, center, bottom],
                 dst,
                 width,
                 x,
-                y & 1 == 0,
+                even_row,
+                even_row,
             );
             x = next;
             if let Some(vector_backend) = vector_backend {
@@ -220,6 +165,9 @@ pub(crate) fn demosaic_green_start_bilinear_fast<
 ) -> EidosResult<CvBackendKind> {
     let plan = BayerDemosaicPlan::new(pattern);
     let mut backend = CvBackendKind::ScalarSpecialized;
+    // The portable arrays lose to the scalar tables; every other backend
+    // runs the vector rows.
+    let vector = crate::rows::lane_backend() != CvBackendKind::ScalarSpecialized;
     let mut result = Ok(());
     dst_rows.for_each_row_mut(|y, mut dst_row| {
         if result.is_err() {
@@ -254,12 +202,18 @@ pub(crate) fn demosaic_green_start_bilinear_fast<
         let bottom = rows.rows[2].data;
         let even_row = y & 1 == 0;
         let interior_end = width - 1;
+        // Green starts every row, so the primary site is on odd columns of
+        // even rows and even columns of odd rows.
         let mut x = 1usize;
-        if !GREEN_SMOOTHED {
-            let (next, vector_backend) =
-                green_start_standard_row_vector::<BGR, BPP, RED_FIRST_ON_EVEN>(
-                    top, center, bottom, dst, width, x, even_row,
-                );
+        if vector {
+            let (next, vector_backend) = vector::demosaic_row::<BGR, BPP, GREEN_SMOOTHED>(
+                [top, center, bottom],
+                dst,
+                width,
+                x,
+                !even_row,
+                RED_FIRST_ON_EVEN == even_row,
+            );
             x = next;
             if let Some(vector_backend) = vector_backend {
                 backend = vector_backend;

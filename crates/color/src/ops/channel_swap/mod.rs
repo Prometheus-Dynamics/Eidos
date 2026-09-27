@@ -143,16 +143,31 @@ impl InPlaceChannelSwap {
             }
         };
         let bpp = channels.bytes_per_pixel();
+        let width = descriptor.width as usize;
+        // Byte swaps only pay off on the vector lanes where the backend
+        // splits channels natively (AVX2, NEON).
+        let vector = eidos_frame::vector::fast_channel_split();
         self.metrics.select_path(CvPathKind::Native);
-        self.metrics
-            .select_backend(CvBackendKind::ScalarSpecialized);
-        let result =
-            eidos_frame::row_execution::for_each_visible_row_mut(writable.frame(), 0, |_, row| {
-                for pixel in row.chunks_exact_mut(bpp) {
-                    pixel.swap(0, 2);
-                }
-                Ok(())
+        let (result, backend) =
+            eidos_frame::backend_tally::tally(CvBackendKind::ScalarSpecialized, || {
+                eidos_frame::row_execution::for_each_visible_row_mut(
+                    writable.frame(),
+                    0,
+                    |_, row| {
+                        let backend = if vector {
+                            crate::rows::swap_red_blue_in_place_row(channels, width, row)
+                        } else {
+                            for pixel in row.chunks_exact_mut(bpp) {
+                                pixel.swap(0, 2);
+                            }
+                            CvBackendKind::ScalarSpecialized
+                        };
+                        eidos_frame::backend_tally::note(backend, width);
+                        Ok(())
+                    },
+                )
             });
+        self.metrics.select_backend(backend);
         let pixels = u64::from(descriptor.width) * u64::from(descriptor.height);
         finish_color_row_operation(&mut self.metrics, timer, result, pixels, bpp, bpp)
     }
