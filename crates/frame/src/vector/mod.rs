@@ -174,6 +174,32 @@ pub trait I32x: Copy + sealed::Sealed {
     fn shl<const N: i32>(self) -> Self;
 }
 
+/// The signed 32-bit lane type reached from `V` by widening twice.
+pub type I32Of<V> = <<V as U8x>::I16 as I16x>::I32;
+
+/// Applies `f` lane by lane to three registers at 32-bit precision, then
+/// narrows the results back with saturation to `0..=255`.
+///
+/// Each register widens into four 32-bit quarters; `f` sees matching
+/// quarters of the three inputs together, so it is written as plain
+/// per-pixel arithmetic on `I32x` values.
+#[inline(always)]
+pub fn map3_i32<V: U8x>(channels: [V; 3], f: impl Fn([I32Of<V>; 3]) -> [I32Of<V>; 3]) -> [V; 3] {
+    let wide16 = channels.map(U8x::widen);
+    let halves: [[[I32Of<V>; 2]; 3]; 2] = std::array::from_fn(|half| {
+        let wide32 = [0, 1, 2].map(|channel| wide16[channel][half].widen());
+        let quarters =
+            [0, 1].map(|quarter| f([wide32[0][quarter], wide32[1][quarter], wide32[2][quarter]]));
+        std::array::from_fn(|channel| [quarters[0][channel], quarters[1][channel]])
+    });
+    std::array::from_fn(|channel| {
+        V::narrow_sat([
+            I16x::narrow_sat(halves[0][channel]),
+            I16x::narrow_sat(halves[1][channel]),
+        ])
+    })
+}
+
 /// A kernel written once over every lane type.
 pub trait U8Kernel {
     type Output;
@@ -196,6 +222,20 @@ pub fn dispatch<K: U8Kernel>(kernel: K) -> (K::Output, CvBackendKind) {
     );
     #[allow(unreachable_code)]
     (kernel.run::<U8x16Array>(), CvBackendKind::ScalarSpecialized)
+}
+
+/// Whether the backend [`dispatch`] would select splits packed channels with
+/// native shuffles ([`U8x::FAST_CHANNEL_SPLIT`]). Packed-pixel kernels check
+/// this once per frame to choose between the vector and scalar routes.
+pub fn fast_channel_split() -> bool {
+    struct Probe;
+    impl U8Kernel for Probe {
+        type Output = bool;
+        fn run<V: U8x>(self) -> bool {
+            V::FAST_CHANNEL_SPLIT
+        }
+    }
+    dispatch(Probe).0
 }
 
 /// A lane-wise operation on one register.

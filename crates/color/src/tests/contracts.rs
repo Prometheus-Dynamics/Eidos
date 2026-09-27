@@ -106,16 +106,29 @@ fn fixture(format: FixtureFormat, width: u32) -> FrameLease {
         .expect("fixture")
 }
 
-/// The RGBA/BGRA YCbCr hardware kernel, when this build and CPU run one.
-fn expected_ycbcr_vector_backend() -> Option<CvBackendKind> {
+/// The backend a YCbCr conversion runs on this build and CPU: the vector
+/// kernel on AVX2 or NEON for every layout, otherwise the scalar rows, whose
+/// SSE4.1 kernel only covers four-channel to four-channel pairs.
+fn expected_ycbcr_backend(four_channel_pair: bool) -> CvBackendKind {
     #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
-    if std::is_x86_feature_detected!("ssse3") && std::is_x86_feature_detected!("sse4.1") {
-        return Some(CvBackendKind::X86Sse41);
+    {
+        if std::is_x86_feature_detected!("avx2") {
+            return CvBackendKind::X86Avx2;
+        }
+        if four_channel_pair
+            && std::is_x86_feature_detected!("ssse3")
+            && std::is_x86_feature_detected!("sse4.1")
+        {
+            return CvBackendKind::X86Sse41;
+        }
     }
     #[cfg(all(feature = "neon", target_arch = "aarch64"))]
-    return Some(CvBackendKind::Neon);
+    return CvBackendKind::Neon;
     #[allow(unreachable_code)]
-    None
+    {
+        let _ = four_channel_pair;
+        CvBackendKind::ScalarSpecialized
+    }
 }
 
 #[test]
@@ -136,12 +149,9 @@ fn packed_colorspace_reports_the_route_that_ran() {
     assert_eq!(metrics.input_format, Some(FourCc::RGBA));
     assert_eq!(metrics.output_format, Some(FourCc::BGRA));
     assert_eq!(metrics.selected_path, CvPathKind::Converted);
-    assert_eq!(
-        metrics.selected_backend,
-        expected_ycbcr_vector_backend().unwrap_or(CvBackendKind::ScalarSpecialized)
-    );
+    assert_eq!(metrics.selected_backend, expected_ycbcr_backend(true));
 
-    // Three-channel layouts never take the hardware kernel.
+    // Three-channel layouts only take the vector kernel.
     let mut dst = fixture(FixtureFormat::Rgb3, 64);
     ycbcr
         .apply(ColorConvertArgs {
@@ -152,7 +162,7 @@ fn packed_colorspace_reports_the_route_that_ran() {
     assert_eq!(ycbcr.metrics().selected_path, CvPathKind::Native);
     assert_eq!(
         ycbcr.metrics().selected_backend,
-        CvBackendKind::ScalarSpecialized
+        expected_ycbcr_backend(false)
     );
 
     let mut to_rgb = YcbcrToRgbFrame::new();
@@ -170,7 +180,7 @@ fn packed_colorspace_reports_the_route_that_ran() {
     assert_eq!(to_rgb.metrics().selected_path, CvPathKind::Native);
     assert_eq!(
         to_rgb.metrics().selected_backend,
-        expected_ycbcr_vector_backend().unwrap_or(CvBackendKind::ScalarSpecialized)
+        expected_ycbcr_backend(true)
     );
 
     let mut lab = RgbToLabFrame::new();

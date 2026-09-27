@@ -131,8 +131,7 @@ use crate::vector::{I16x, I32x};
 
 const TOWER_OPS: usize = 7;
 
-/// The 32-bit lane type reached from `V` by widening twice.
-type I32Of<V> = <<V as U8x>::I16 as I16x>::I32;
+use crate::vector::I32Of;
 
 fn tower_reference(a: u8, b: u8) -> [u8; TOWER_OPS] {
     let (a, b) = (i32::from(a), i32::from(b));

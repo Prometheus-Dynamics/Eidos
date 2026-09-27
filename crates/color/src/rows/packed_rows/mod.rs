@@ -13,6 +13,8 @@ use eidos_frame::{
 mod channel_order;
 mod decoded_hsv_rows;
 mod encoded_hsv_rows;
+mod vector_pixels;
+mod ycbcr_vector;
 pub(crate) use channel_order::PackedChannelOrderPlan;
 use channel_order::{PackedColorConversionPlan, PackedConversionMode, rgba_offsets};
 
@@ -134,7 +136,29 @@ pub(crate) fn hsv_to_rgb_rows(
         .map(|()| CvBackendKind::ScalarSpecialized)
 }
 
+/// Uses the vector kernel where the backend splits channels natively
+/// (AVX2, NEON); elsewhere the scalar rows measured faster.
 pub(crate) fn rgb_to_ycbcr_rows(
+    src_channels: PackedChannels,
+    dst_channels: PackedChannels,
+    width: usize,
+    src: eidos_core::VisibleRows<'_>,
+    dst: &mut eidos_core::VisibleRowsMut<'_>,
+) -> EidosResult<CvBackendKind> {
+    if !eidos_frame::vector::fast_channel_split() {
+        return rgb_to_ycbcr_rows_scalar(src_channels, dst_channels, width, src, dst);
+    }
+    vector_pixels::map_rgb_rows(
+        ycbcr_vector::RgbToYcbcr,
+        src_channels,
+        dst_channels,
+        width,
+        src,
+        dst,
+    )
+}
+
+fn rgb_to_ycbcr_rows_scalar(
     src_channels: PackedChannels,
     dst_channels: PackedChannels,
     width: usize,
@@ -295,7 +319,29 @@ fn transform_centered_rgb_to_ycbcr_layout_rows<
     result
 }
 
+/// Uses the vector kernel where the backend splits channels natively
+/// (AVX2, NEON); elsewhere the scalar rows measured faster.
 pub(crate) fn ycbcr_to_rgb_rows(
+    src_channels: PackedChannels,
+    dst_channels: PackedChannels,
+    width: usize,
+    src: eidos_core::VisibleRows<'_>,
+    dst: &mut eidos_core::VisibleRowsMut<'_>,
+) -> EidosResult<CvBackendKind> {
+    if !eidos_frame::vector::fast_channel_split() {
+        return ycbcr_to_rgb_rows_scalar(src_channels, dst_channels, width, src, dst);
+    }
+    vector_pixels::map_rgb_rows(
+        ycbcr_vector::YcbcrToRgb,
+        src_channels,
+        dst_channels,
+        width,
+        src,
+        dst,
+    )
+}
+
+fn ycbcr_to_rgb_rows_scalar(
     src_channels: PackedChannels,
     dst_channels: PackedChannels,
     width: usize,
