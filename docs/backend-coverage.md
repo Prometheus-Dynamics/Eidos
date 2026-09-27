@@ -6,9 +6,9 @@ cell on one axis.
 
 | Axis | covered | missing | untelemetered | inapplicable |
 | --- | ---: | ---: | ---: | ---: |
-| portable-simd | 495 | 950 | 0 | 156 |
-| x86 | 841 | 640 | 0 | 120 |
-| neon | 851 | 630 | 0 | 120 |
+| portable-simd | 535 | 870 | 0 | 196 |
+| x86 | 901 | 540 | 0 | 160 |
+| neon | 911 | 530 | 0 | 160 |
 | rayon | 526 | 1001 | 0 | 74 |
 
 ## Operations not fully covered
@@ -41,22 +41,22 @@ cell on one axis.
 | contour | suzuki_abe_ccomp_border_following | 0/2 | 0/2 | 0/2 | 0/2 |
 | contour | suzuki_abe_ccomp_border_following_release_scratch | 0/2 | 0/2 | 0/2 | 0/2 |
 | contour | suzuki_abe_external_border_following | 0/2 | 0/2 | 0/2 | 0/2 |
-| draw | draw_component_labels | 0/6 | 0/6 | 0/6 | 0/6 |
+| draw | draw_component_labels | n/a | n/a | n/a | 0/6 |
 | draw | draw_contours | 0/6 | 2/6 | 2/6 | 0/6 |
-| draw | draw_detections | 0/6 | 0/6 | 0/6 | 0/6 |
-| draw | draw_flow_vectors | 0/6 | 0/6 | 0/6 | 0/6 |
-| draw | draw_heat_map | 0/6 | 0/6 | 0/6 | 0/6 |
-| draw | draw_label_map | 0/6 | 0/6 | 0/6 | 0/6 |
-| draw | draw_pose_axes | 0/6 | 2/6 | 2/6 | 0/6 |
+| draw | draw_detections | n/a | n/a | n/a | 0/6 |
+| draw | draw_flow_vectors | n/a | n/a | n/a | 0/6 |
+| draw | draw_heat_map | 0/6 | yes | yes | 0/6 |
+| draw | draw_label_map | 0/6 | yes | yes | 0/6 |
+| draw | draw_pose_axes | 4/6 | yes | yes | 0/6 |
 | draw | draw_primitives | 0/6 | 2/6 | 2/6 | 0/6 |
 | draw | overlay_frame | 0/6 | 2/6 | 2/6 | 0/6 |
-| draw | overlay_frame_additive | 0/6 | 2/6 | 2/6 | 0/6 |
-| draw | overlay_frame_replace | 0/6 | 0/6 | 0/6 | 0/6 |
+| draw | overlay_frame_additive | 4/6 | yes | yes | 0/6 |
+| draw | overlay_frame_replace | n/a | n/a | n/a | 0/6 |
 | draw | overlay_frame_source_over | 0/6 | 2/6 | 2/6 | 0/6 |
-| draw | overlay_mask | 0/6 | 2/6 | 2/6 | 0/6 |
-| draw | overlay_mask_additive | 0/6 | 0/6 | 0/6 | 0/6 |
-| draw | overlay_mask_replace | 0/6 | 2/6 | 2/6 | 0/6 |
-| draw | overlay_mask_source_over | 0/6 | 0/6 | 0/6 | 0/6 |
+| draw | overlay_mask | 0/6 | yes | yes | 0/6 |
+| draw | overlay_mask_additive | 0/6 | yes | yes | 0/6 |
+| draw | overlay_mask_replace | 0/6 | yes | yes | 0/6 |
+| draw | overlay_mask_source_over | 0/6 | yes | yes | 0/6 |
 | filter | apply_lut | 0/2 | 0/2 | 0/2 | yes |
 | filter | blur_box | yes | 14/20 | yes | 6/20 |
 | filter | blur_gaussian | yes | yes | yes | 6/20 |
@@ -90,19 +90,13 @@ cell on one axis.
 | filter | tile_mean_stddev_normalize | 0/2 | 0/2 | 0/2 | 0/2 |
 | filter | tile_percentile_contrast_stretch | 0/2 | 0/2 | 0/2 | 0/2 |
 | filter | unsharp_mask | 0/2 | yes | yes | yes |
-| geometry | flip | 0/8 | 0/8 | 0/8 | yes |
+| geometry | flip | 0/8 | 2/8 | 2/8 | yes |
 | geometry | remap | 0/8 | 0/8 | 0/8 | yes |
 | geometry | remap_general_nearest | 0/8 | 0/8 | 0/8 | yes |
-| geometry | remap_linear | 0/8 | 4/8 | 4/8 | yes |
-| geometry | remap_prepared_compact_fixed_point_linear | 0/8 | 4/8 | 4/8 | yes |
-| geometry | remap_prepared_fixed_point_linear | 0/8 | 4/8 | 4/8 | yes |
-| geometry | remap_prepared_translation_nearest | 0/8 | 0/8 | 0/8 | yes |
 | geometry | resize_area | 2/8 | 2/8 | 2/8 | 2/8 |
 | geometry | resize_linear | 2/8 | 2/8 | 2/8 | 2/8 |
 | geometry | resize_nearest | 2/8 | 4/8 | yes | 2/8 |
-| geometry | rotate | 0/8 | 0/8 | 0/8 | yes |
-| geometry | warp_affine_linear | 0/8 | 4/8 | 4/8 | yes |
-| geometry | warp_affine_translation_nearest | 0/8 | 0/8 | 0/8 | yes |
+| geometry | rotate | 0/8 | 2/8 | 2/8 | yes |
 | mask | apply_luma_arithmetic | 6/20 | yes | yes | yes |
 | mask | apply_sparse | 0/2 | yes | yes | 0/2 |
 | mask | clear_border | 0/2 | 0/2 | 0/2 | 0/2 |

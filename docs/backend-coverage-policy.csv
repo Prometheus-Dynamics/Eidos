@@ -30,3 +30,21 @@ color,measure_color_percentiles,neon,percentiles come from a data-dependent hist
 motion,extract_regions,portable-simd,output is run-length union-find labeling; inherently sequential
 motion,extract_regions,x86,output is run-length union-find labeling; inherently sequential
 motion,extract_regions,neon,output is run-length union-find labeling; inherently sequential
+geometry,warp_affine_translation_nearest,portable-simd,integer translation: whole-row copies through the platform memcpy plus a constant border fill
+geometry,remap_prepared_translation_nearest,portable-simd,integer translation: whole-row copies through the platform memcpy plus a constant border fill
+draw,overlay_frame_replace,portable-simd,same-layout row copy through the platform memcpy which is already vectorized
+draw,draw_detections,portable-simd,dominated by per-pixel line, point and glyph writes rather than row spans
+draw,draw_flow_vectors,portable-simd,dominated by per-pixel line, point and glyph writes rather than row spans
+draw,draw_component_labels,portable-simd,dominated by per-pixel line, point and glyph writes rather than row spans
+geometry,warp_affine_translation_nearest,x86,integer translation: whole-row copies through the platform memcpy plus a constant border fill
+geometry,remap_prepared_translation_nearest,x86,integer translation: whole-row copies through the platform memcpy plus a constant border fill
+draw,overlay_frame_replace,x86,same-layout row copy through the platform memcpy which is already vectorized
+draw,draw_detections,x86,dominated by per-pixel line, point and glyph writes rather than row spans
+draw,draw_flow_vectors,x86,dominated by per-pixel line, point and glyph writes rather than row spans
+draw,draw_component_labels,x86,dominated by per-pixel line, point and glyph writes rather than row spans
+geometry,warp_affine_translation_nearest,neon,integer translation: whole-row copies through the platform memcpy plus a constant border fill
+geometry,remap_prepared_translation_nearest,neon,integer translation: whole-row copies through the platform memcpy plus a constant border fill
+draw,overlay_frame_replace,neon,same-layout row copy through the platform memcpy which is already vectorized
+draw,draw_detections,neon,dominated by per-pixel line, point and glyph writes rather than row spans
+draw,draw_flow_vectors,neon,dominated by per-pixel line, point and glyph writes rather than row spans
+draw,draw_component_labels,neon,dominated by per-pixel line, point and glyph writes rather than row spans
