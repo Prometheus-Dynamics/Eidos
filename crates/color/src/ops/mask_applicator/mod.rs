@@ -30,38 +30,46 @@ impl MaskApplicator {
             // elsewhere the scalar word-wide select is faster.
             let vector = eidos_frame::vector::fast_channel_split();
             let mask_rows = args.mask.as_frame().visible_rows(0)?;
-            let mut frame_rows = args.frame.visible_rows_mut(0)?;
-            let mut result = Ok(CvBackendKind::ScalarSpecialized);
-            frame_rows.for_each_row_mut(|y, mut frame_row| {
-                if result.is_err() {
-                    return;
-                }
-                let Some(mask_row) = mask_rows.row(y) else {
-                    result = Err(EidosError::InvalidFrameDescriptor {
-                        reason: "apply-mask row is outside mask data",
-                    });
-                    return;
-                };
-                let (mask, row) = (mask_row.data(), frame_row.data());
-                result = if !vector {
-                    mask_clear_rgb_packed_row(channels, width, mask, row)
-                        .map(|_| CvBackendKind::ScalarSpecialized)
-                } else if mask.len() < width || row.len() < width * bpp {
-                    Err(EidosError::InvalidFrameDescriptor {
-                        reason: "packed mask-clear row is shorter than visible width",
+            let (rows, backend) =
+                eidos_frame::backend_tally::tally(CvBackendKind::ScalarSpecialized, || {
+                    let hint = crate::rows::packed_row_hint(vector);
+                    // Four-byte rows are a cheap word select: at 1080p Rayon
+                    // measured 0.65-1.07x of serial rows on 24 workers, no
+                    // consistent win, so they stay serial.
+                    let policy = if bpp == 4 {
+                        eidos_frame::row_execution::RowExecutionPolicy::Serial
+                    } else {
+                        eidos_frame::row_execution::RowExecutionPolicy::Auto
+                    };
+                    super::for_each_packed_row(args.frame, policy, hint, |y, row| {
+                        let mask = mask_rows
+                            .row(y)
+                            .ok_or(EidosError::InvalidFrameDescriptor {
+                                reason: "apply-mask row is outside mask data",
+                            })?
+                            .data();
+                        let backend = if !vector {
+                            mask_clear_rgb_packed_row(channels, width, mask, row)?;
+                            CvBackendKind::ScalarSpecialized
+                        } else if mask.len() < width || row.len() < width * bpp {
+                            return Err(EidosError::InvalidFrameDescriptor {
+                                reason: "packed mask-clear row is shorter than visible width",
+                            });
+                        } else {
+                            crate::rows::clear_unmasked_row(channels, width, mask, row)
+                        };
+                        eidos_frame::backend_tally::note(backend, width);
+                        Ok(())
                     })
-                } else {
-                    Ok(crate::rows::clear_unmasked_row(channels, width, mask, row))
-                };
-            });
+                });
             // Each pixel reads its color and one mask byte.
-            Ok(color_run(
+            Ok(rows?.on(color_run(
                 CvPathKind::Native,
-                result?,
+                backend,
                 frame_pixels(&input),
                 bpp + 1,
                 bpp,
-            ))
+            )))
         })
     }
 }

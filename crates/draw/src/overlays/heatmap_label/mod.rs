@@ -106,91 +106,82 @@ fn draw_heat_map(
         }
     };
     let width = args.frame.descriptor().width as usize;
-    let height = u64::from(args.frame.descriptor().height);
     let bpp = channels.bytes_per_pixel();
     let vector = if style.min_value == 0 && style.max_value == u8::MAX {
         vector_colorize(channels, config.blend, style.alpha, width)
     } else {
         None
     };
-    let mut backend = CvBackendKind::ScalarSpecialized;
     let heat_rows = heatmap.visible_rows(0)?;
-    let mut frame_rows = args.frame.visible_rows_mut(0)?;
-    let mut result = Ok(());
+    let heat_row = |y: usize| {
+        heat_rows
+            .row(y)
+            .map(|row| row.data())
+            .ok_or(EidosError::InvalidFrameDescriptor {
+                reason: "heatmap visualization row is outside heatmap data",
+            })
+    };
     // The vector rows run in a loop of their own, which leaves the scalar
     // rows' code as it was.
-    if let Some(colorize) = vector {
-        frame_rows.for_each_row_mut(|y, mut row| {
-            if result.is_err() {
-                return;
-            }
-            let Some(heat_row) = heat_rows.row(y) else {
-                result = Err(EidosError::InvalidFrameDescriptor {
-                    reason: "heatmap visualization row is outside heatmap data",
-                });
-                return;
-            };
-            if heat_row.data().len() < width {
-                result = Err(EidosError::InvalidFrameDescriptor {
-                    reason: "heatmap visualization pixel is outside heatmap data",
-                });
-                return;
-            }
-            if row.data().len() < width * bpp {
-                result = Err(EidosError::InvalidFrameDescriptor {
-                    reason: "heatmap visualization pixel is outside frame data",
-                });
-                return;
-            }
-            backend = heat_map_row(
-                style.color_map,
-                colorize,
-                width,
-                heat_row.data(),
-                row.data(),
-            );
-        });
-        result?;
-        let written = (width as u64).saturating_mul(height);
-        return Ok(colorize_run(backend, written, 1, bpp));
-    }
-    frame_rows.for_each_row_mut(|y, mut row| {
-        if result.is_err() {
-            return;
-        }
-        let Some(heat_row) = heat_rows.row(y) else {
-            result = Err(EidosError::InvalidFrameDescriptor {
-                reason: "heatmap visualization row is outside heatmap data",
-            });
-            return;
-        };
-        for x in 0..width {
-            let Some(value) = heat_row.data().get(x).copied() else {
-                result = Err(EidosError::InvalidFrameDescriptor {
-                    reason: "heatmap visualization pixel is outside heatmap data",
-                });
-                return;
-            };
-            let start = x * bpp;
-            let Some(pixel) = row.data().get_mut(start..start + bpp) else {
-                result = Err(EidosError::InvalidFrameDescriptor {
-                    reason: "heatmap visualization pixel is outside frame data",
-                });
-                return;
-            };
-            write_pixel(pixel, channels, heatmap_color(value, style), config.blend);
-        }
-    });
-    result?;
+    let (rows, summary) = if let Some(colorize) = vector {
+        eidos_frame::backend_tally::tally_summary(CvBackendKind::ScalarSpecialized, || {
+            crate::pixels::for_each_draw_row(
+                args.frame,
+                eidos_frame::row_execution::RowExecutionPolicy::Auto,
+                OVERLAY_ROWS,
+                |y, row| {
+                    let heat = heat_row(y)?;
+                    if heat.len() < width {
+                        return Err(EidosError::InvalidFrameDescriptor {
+                            reason: "heatmap visualization pixel is outside heatmap data",
+                        });
+                    }
+                    if row.len() < width * bpp {
+                        return Err(EidosError::InvalidFrameDescriptor {
+                            reason: "heatmap visualization pixel is outside frame data",
+                        });
+                    }
+                    let backend = heat_map_row(style.color_map, colorize, width, heat, row);
+                    eidos_frame::backend_tally::note(backend, width);
+                    Ok(())
+                },
+            )
+        })
+    } else {
+        eidos_frame::backend_tally::tally_summary(CvBackendKind::ScalarSpecialized, || {
+            crate::pixels::for_each_draw_row(
+                args.frame,
+                eidos_frame::row_execution::RowExecutionPolicy::Auto,
+                OVERLAY_ROWS,
+                |y, row| {
+                    let heat = heat_row(y)?;
+                    for x in 0..width {
+                        let Some(value) = heat.get(x).copied() else {
+                            return Err(EidosError::InvalidFrameDescriptor {
+                                reason: "heatmap visualization pixel is outside heatmap data",
+                            });
+                        };
+                        let start = x * bpp;
+                        let Some(pixel) = row.get_mut(start..start + bpp) else {
+                            return Err(EidosError::InvalidFrameDescriptor {
+                                reason: "heatmap visualization pixel is outside frame data",
+                            });
+                        };
+                        write_pixel(pixel, channels, heatmap_color(value, style), config.blend);
+                    }
+                    eidos_frame::backend_tally::note(CvBackendKind::ScalarSpecialized, width);
+                    Ok(())
+                },
+            )
+        })
+    };
     // Every heat-map pixel is colorized.
-    let written = (width as u64).saturating_mul(height);
-    Ok(colorize_run(
-        CvBackendKind::ScalarSpecialized,
-        written,
-        1,
-        bpp,
-    ))
+    Ok(rows?.on(colorize_run(summary, 1, bpp)))
 }
+
+/// Labels converted to little-endian bytes at a time for the vector rows,
+/// in a stack buffer.
+const LABEL_CHUNK: usize = 512;
 
 /// Colorizes a label map. Without a background color, label 0 is skipped
 /// and every other label hashes to its color on the vector layer; a
@@ -228,79 +219,85 @@ fn draw_label_map(
     } else {
         None
     };
-    let mut frame_rows = args.frame.visible_rows_mut(0)?;
-    let mut result = Ok(());
-    let mut written = 0u64;
-    // The vector rows run in a loop of their own, which leaves the scalar
-    // rows' code as it was.
-    if let Some(colorize) = vector {
-        let mut backend = CvBackendKind::ScalarSpecialized;
-        let mut label_bytes = vec![0u8; width * 4];
-        frame_rows.for_each_row_mut(|y, mut row| {
-            if result.is_err() {
-                return;
-            }
-            if row.data().len() < width * bpp {
-                result = Err(EidosError::InvalidFrameDescriptor {
-                    reason: "label map visualization pixel is outside frame data",
-                });
-                return;
-            }
-            let labels = &args.labels.labels[y * width..(y + 1) * width];
-            for (bytes, label) in label_bytes.chunks_exact_mut(4).zip(labels) {
-                bytes.copy_from_slice(&label.to_le_bytes());
-            }
-            backend = label_map_row(colorize, width, &label_bytes, row.data());
-            written += labels.iter().filter(|&&label| label != 0).count() as u64;
-        });
-        result?;
-        return Ok(colorize_run(
-            backend,
-            written,
-            std::mem::size_of::<u32>() as u64,
-            bpp,
-        ));
-    }
-    frame_rows.for_each_row_mut(|y, mut row| {
-        if result.is_err() {
-            return;
-        }
-        let label_row_start = y * width;
-        for x in 0..width {
-            let label = args.labels.labels[label_row_start + x];
-            let Some(color) = label_color(label, style) else {
-                continue;
-            };
-            let start = x * bpp;
-            let Some(pixel) = row.data().get_mut(start..start + bpp) else {
-                result = Err(EidosError::InvalidFrameDescriptor {
-                    reason: "label map visualization pixel is outside frame data",
-                });
-                return;
-            };
-            write_pixel(pixel, channels, color, config.blend);
-            written += 1;
-        }
-    });
-    result?;
-    Ok(colorize_run(
-        CvBackendKind::ScalarSpecialized,
-        written,
+    let labels = args.labels.labels;
+    // Each row notes the labels it colored, so the tally counts written
+    // pixels. The vector rows run in a loop of their own, which leaves the
+    // scalar rows' code as it was.
+    let (rows, summary) = if let Some(colorize) = vector {
+        eidos_frame::backend_tally::tally_summary(CvBackendKind::ScalarSpecialized, || {
+            crate::pixels::for_each_draw_row(
+                args.frame,
+                eidos_frame::row_execution::RowExecutionPolicy::Auto,
+                eidos_frame::row_execution::RowExecutionWorkHint::Balanced,
+                |y, row| {
+                    if row.len() < width * bpp {
+                        return Err(EidosError::InvalidFrameDescriptor {
+                            reason: "label map visualization pixel is outside frame data",
+                        });
+                    }
+                    let mut label_bytes = [0u8; LABEL_CHUNK * 4];
+                    let row_labels = &labels[y * width..(y + 1) * width];
+                    for (chunk, pixels) in row_labels
+                        .chunks(LABEL_CHUNK)
+                        .zip(row.chunks_mut(LABEL_CHUNK * bpp))
+                    {
+                        let bytes = &mut label_bytes[..chunk.len() * 4];
+                        for (bytes, label) in bytes.chunks_exact_mut(4).zip(chunk) {
+                            bytes.copy_from_slice(&label.to_le_bytes());
+                        }
+                        let backend = label_map_row(colorize, chunk.len(), bytes, pixels);
+                        let written = chunk.iter().filter(|&&label| label != 0).count();
+                        eidos_frame::backend_tally::note(backend, written);
+                    }
+                    Ok(())
+                },
+            )
+        })
+    } else {
+        eidos_frame::backend_tally::tally_summary(CvBackendKind::ScalarSpecialized, || {
+            crate::pixels::for_each_draw_row(
+                args.frame,
+                eidos_frame::row_execution::RowExecutionPolicy::Auto,
+                eidos_frame::row_execution::RowExecutionWorkHint::Balanced,
+                |y, row| {
+                    let label_row_start = y * width;
+                    let mut written = 0;
+                    for x in 0..width {
+                        let label = labels[label_row_start + x];
+                        let Some(color) = label_color(label, style) else {
+                            continue;
+                        };
+                        let start = x * bpp;
+                        let Some(pixel) = row.get_mut(start..start + bpp) else {
+                            return Err(EidosError::InvalidFrameDescriptor {
+                                reason: "label map visualization pixel is outside frame data",
+                            });
+                        };
+                        write_pixel(pixel, channels, color, config.blend);
+                        written += 1;
+                    }
+                    eidos_frame::backend_tally::note(CvBackendKind::ScalarSpecialized, written);
+                    Ok(())
+                },
+            )
+        })
+    };
+    Ok(rows?.on(colorize_run(
+        summary,
         std::mem::size_of::<u32>() as u64,
         bpp,
-    ))
+    )))
 }
 
-/// The record of a colorization that wrote `written` pixels on `backend`,
-/// reading `source_bytes_per_pixel` of source data for each. Every row of a
-/// frame takes the same route.
+/// The record of a colorization, whose tally counted the pixels it wrote,
+/// reading `source_bytes_per_pixel` of source data for each.
 fn colorize_run(
-    backend: CvBackendKind,
-    written: u64,
+    summary: eidos_frame::backend_tally::TallySummary,
     source_bytes_per_pixel: u64,
     bpp: usize,
 ) -> CvRun {
-    CvRun::new(CvPathKind::Native, backend)
+    let written = summary.pixels;
+    CvRun::new(CvPathKind::Native, summary.backend)
         .with_pixels(written, written)
         .with_io_bytes(
             written.saturating_mul(source_bytes_per_pixel),

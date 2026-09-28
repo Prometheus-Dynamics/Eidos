@@ -26,7 +26,7 @@ pub(crate) use pixel_vector::{
     yuyv_luma_range_mask_row,
 };
 pub(crate) use stats_vector::{ChannelSums, channel_sums_row};
-pub(crate) use vector_pixels::{lane_backend, native_lanes, store_rgb};
+pub(crate) use vector_pixels::{lane_backend, native_lanes, packed_row_hint, store_rgb};
 
 pub(crate) struct PackedAdjustmentPlan {
     config: ColorAdjustConfig,
@@ -228,6 +228,38 @@ fn rgb_to_ycbcr_rows_scalar(
     Ok(CvBackendKind::ScalarSpecialized)
 }
 
+/// [`rgb_to_ycbcr_rows`] for one row, the unit the Rayon executor runs. It
+/// takes the same routes; mixed layouts use the shared row helpers.
+pub(crate) fn rgb_to_ycbcr_row(
+    src_channels: PackedChannels,
+    dst_channels: PackedChannels,
+    width: usize,
+    src: &[u8],
+    dst: &mut [u8],
+) -> EidosResult<CvBackendKind> {
+    if eidos_frame::vector::fast_channel_split() {
+        return vector_pixels::map_rgb_row(
+            ycbcr_vector::RgbToYcbcr,
+            src_channels,
+            dst_channels,
+            width,
+            src,
+            dst,
+        );
+    }
+    if let Some(backend) =
+        try_rgb_to_ycbcr_packed_row_accelerated(src_channels, dst_channels, width, src, dst)
+    {
+        return Ok(backend);
+    }
+    if use_centered_rgb_to_ycbcr_route(src_channels, dst_channels) {
+        centered_rgb_to_ycbcr_row(src_channels, dst_channels, width, src, dst);
+    } else {
+        transform_packed_rgb_row(src_channels, dst_channels, width, src, dst, rgb_to_ycbcr);
+    }
+    Ok(CvBackendKind::ScalarSpecialized)
+}
+
 #[inline(never)]
 fn transform_legacy_rgb_to_ycbcr_rows(
     src_channels: PackedChannels,
@@ -266,68 +298,6 @@ fn transform_centered_rgb_to_ycbcr_rows(
     src: eidos_core::VisibleRows<'_>,
     dst: &mut eidos_core::VisibleRowsMut<'_>,
 ) -> EidosResult<()> {
-    match (src_channels, dst_channels) {
-        (PackedChannels::Rgb, PackedChannels::Rgb) => {
-            transform_centered_rgb_to_ycbcr_layout_rows::<3, 3, 0, 1, 2, 0, 1, 2, CENTERED_ALPHA_NONE>(
-                width, src, dst,
-            )
-        }
-        (PackedChannels::Rgb, PackedChannels::Rgba) => {
-            transform_centered_rgb_to_ycbcr_layout_rows::<
-                3,
-                4,
-                0,
-                1,
-                2,
-                0,
-                1,
-                2,
-                CENTERED_ALPHA_OPAQUE,
-            >(width, src, dst)
-        }
-        (PackedChannels::Bgr, PackedChannels::Bgra) => {
-            transform_centered_rgb_to_ycbcr_layout_rows::<
-                3,
-                4,
-                2,
-                1,
-                0,
-                2,
-                1,
-                0,
-                CENTERED_ALPHA_OPAQUE,
-            >(width, src, dst)
-        }
-        (PackedChannels::Rgba, PackedChannels::Rgba) => {
-            transform_centered_rgb_to_ycbcr_layout_rows::<4, 4, 0, 1, 2, 0, 1, 2, CENTERED_ALPHA_COPY>(
-                width, src, dst,
-            )
-        }
-        (PackedChannels::Bgra, PackedChannels::Bgra) => {
-            transform_centered_rgb_to_ycbcr_layout_rows::<4, 4, 2, 1, 0, 2, 1, 0, CENTERED_ALPHA_COPY>(
-                width, src, dst,
-            )
-        }
-        _ => unreachable!("non-selected route reached centered RGB-to-YCbCr rows"),
-    }
-}
-
-#[inline]
-fn transform_centered_rgb_to_ycbcr_layout_rows<
-    const SRC_BPP: usize,
-    const DST_BPP: usize,
-    const SRC_R: usize,
-    const SRC_G: usize,
-    const SRC_B: usize,
-    const DST_R: usize,
-    const DST_G: usize,
-    const DST_B: usize,
-    const ALPHA_POLICY: u8,
->(
-    width: usize,
-    src: eidos_core::VisibleRows<'_>,
-    dst: &mut eidos_core::VisibleRowsMut<'_>,
-) -> EidosResult<()> {
     let mut result = Ok(());
     dst.for_each_row_mut(|y, mut dst_row| {
         if result.is_err() {
@@ -339,29 +309,93 @@ fn transform_centered_rgb_to_ycbcr_layout_rows<
             });
             return;
         };
-        for (src_pixel, dst_pixel) in src_row
-            .data()
-            .chunks_exact(SRC_BPP)
-            .zip(dst_row.data().chunks_exact_mut(DST_BPP))
-            .take(width)
-        {
-            let converted = rgb_to_ycbcr_centered_postshift(Rgb8 {
-                r: src_pixel[SRC_R],
-                g: src_pixel[SRC_G],
-                b: src_pixel[SRC_B],
-            });
-            dst_pixel[DST_R] = converted.r;
-            dst_pixel[DST_G] = converted.g;
-            dst_pixel[DST_B] = converted.b;
-            match ALPHA_POLICY {
-                CENTERED_ALPHA_NONE => {}
-                CENTERED_ALPHA_OPAQUE => dst_pixel[3] = 255,
-                CENTERED_ALPHA_COPY => dst_pixel[3] = src_pixel[3],
-                _ => unreachable!("invalid centered RGB-to-YCbCr alpha policy"),
-            }
-        }
+        centered_rgb_to_ycbcr_row(
+            src_channels,
+            dst_channels,
+            width,
+            src_row.data(),
+            dst_row.data(),
+        );
     });
     result
+}
+
+/// One row of the centered route, for the layouts
+/// [`use_centered_rgb_to_ycbcr_route`] selects.
+#[inline(always)]
+fn centered_rgb_to_ycbcr_row(
+    src_channels: PackedChannels,
+    dst_channels: PackedChannels,
+    width: usize,
+    src: &[u8],
+    dst: &mut [u8],
+) {
+    match (src_channels, dst_channels) {
+        (PackedChannels::Rgb, PackedChannels::Rgb) => {
+            centered_rgb_to_ycbcr_layout_row::<3, 3, 0, 1, 2, 0, 1, 2, CENTERED_ALPHA_NONE>(
+                width, src, dst,
+            )
+        }
+        (PackedChannels::Rgb, PackedChannels::Rgba) => {
+            centered_rgb_to_ycbcr_layout_row::<3, 4, 0, 1, 2, 0, 1, 2, CENTERED_ALPHA_OPAQUE>(
+                width, src, dst,
+            )
+        }
+        (PackedChannels::Bgr, PackedChannels::Bgra) => {
+            centered_rgb_to_ycbcr_layout_row::<3, 4, 2, 1, 0, 2, 1, 0, CENTERED_ALPHA_OPAQUE>(
+                width, src, dst,
+            )
+        }
+        (PackedChannels::Rgba, PackedChannels::Rgba) => {
+            centered_rgb_to_ycbcr_layout_row::<4, 4, 0, 1, 2, 0, 1, 2, CENTERED_ALPHA_COPY>(
+                width, src, dst,
+            )
+        }
+        (PackedChannels::Bgra, PackedChannels::Bgra) => {
+            centered_rgb_to_ycbcr_layout_row::<4, 4, 2, 1, 0, 2, 1, 0, CENTERED_ALPHA_COPY>(
+                width, src, dst,
+            )
+        }
+        _ => unreachable!("non-selected route reached centered RGB-to-YCbCr rows"),
+    }
+}
+
+#[inline(always)]
+fn centered_rgb_to_ycbcr_layout_row<
+    const SRC_BPP: usize,
+    const DST_BPP: usize,
+    const SRC_R: usize,
+    const SRC_G: usize,
+    const SRC_B: usize,
+    const DST_R: usize,
+    const DST_G: usize,
+    const DST_B: usize,
+    const ALPHA_POLICY: u8,
+>(
+    width: usize,
+    src: &[u8],
+    dst: &mut [u8],
+) {
+    for (src_pixel, dst_pixel) in src
+        .chunks_exact(SRC_BPP)
+        .zip(dst.chunks_exact_mut(DST_BPP))
+        .take(width)
+    {
+        let converted = rgb_to_ycbcr_centered_postshift(Rgb8 {
+            r: src_pixel[SRC_R],
+            g: src_pixel[SRC_G],
+            b: src_pixel[SRC_B],
+        });
+        dst_pixel[DST_R] = converted.r;
+        dst_pixel[DST_G] = converted.g;
+        dst_pixel[DST_B] = converted.b;
+        match ALPHA_POLICY {
+            CENTERED_ALPHA_NONE => {}
+            CENTERED_ALPHA_OPAQUE => dst_pixel[3] = 255,
+            CENTERED_ALPHA_COPY => dst_pixel[3] = src_pixel[3],
+            _ => unreachable!("invalid centered RGB-to-YCbCr alpha policy"),
+        }
+    }
 }
 
 /// Uses the vector kernel where the backend splits channels natively
@@ -410,6 +444,40 @@ fn ycbcr_to_rgb_rows_scalar(
         transform_packed_rgb_bpp4_cross_layout_rows(src_channels, width, src, dst, ycbcr_to_rgb)?;
     } else {
         transform_packed_rgb_rows(src_channels, dst_channels, width, src, dst, ycbcr_to_rgb)?;
+    }
+    Ok(CvBackendKind::ScalarSpecialized)
+}
+
+/// [`ycbcr_to_rgb_rows`] for one row, the unit the Rayon executor runs.
+pub(crate) fn ycbcr_to_rgb_row(
+    src_channels: PackedChannels,
+    dst_channels: PackedChannels,
+    width: usize,
+    src: &[u8],
+    dst: &mut [u8],
+) -> EidosResult<CvBackendKind> {
+    if eidos_frame::vector::fast_channel_split() {
+        return vector_pixels::map_rgb_row(
+            ycbcr_vector::YcbcrToRgb,
+            src_channels,
+            dst_channels,
+            width,
+            src,
+            dst,
+        );
+    }
+    if let Some(backend) =
+        try_ycbcr_to_rgb_packed_row_accelerated(src_channels, dst_channels, width, src, dst)
+    {
+        return Ok(backend);
+    }
+    if matches!(
+        (src_channels, dst_channels),
+        (PackedChannels::Rgba, PackedChannels::Bgra) | (PackedChannels::Bgra, PackedChannels::Rgba)
+    ) {
+        packed_rgb_bpp4_cross_layout_row(src_channels, width, src, dst, ycbcr_to_rgb);
+    } else {
+        transform_packed_rgb_row(src_channels, dst_channels, width, src, dst, ycbcr_to_rgb);
     }
     Ok(CvBackendKind::ScalarSpecialized)
 }
@@ -466,36 +534,6 @@ fn transform_packed_rgb_bpp4_cross_layout_rows<F>(
     width: usize,
     src: eidos_core::VisibleRows<'_>,
     dst: &mut eidos_core::VisibleRowsMut<'_>,
-    convert: F,
-) -> EidosResult<()>
-where
-    F: FnMut(Rgb8) -> Rgb8,
-{
-    match src_channels {
-        PackedChannels::Rgba => {
-            transform_packed_rgb_bpp4_layout_rows::<0, 1, 2, 2, 1, 0, F>(width, src, dst, convert)
-        }
-        PackedChannels::Bgra => {
-            transform_packed_rgb_bpp4_layout_rows::<2, 1, 0, 0, 1, 2, F>(width, src, dst, convert)
-        }
-        PackedChannels::Rgb | PackedChannels::Bgr => {
-            unreachable!("non-bpp4 source reached bpp4 cross-layout conversion")
-        }
-    }
-}
-
-fn transform_packed_rgb_bpp4_layout_rows<
-    const SRC_R: usize,
-    const SRC_G: usize,
-    const SRC_B: usize,
-    const DST_R: usize,
-    const DST_G: usize,
-    const DST_B: usize,
-    F,
->(
-    width: usize,
-    src: eidos_core::VisibleRows<'_>,
-    dst: &mut eidos_core::VisibleRowsMut<'_>,
     mut convert: F,
 ) -> EidosResult<()>
 where
@@ -512,24 +550,70 @@ where
             });
             return;
         };
-        for (src_pixel, dst_pixel) in src_row
-            .data()
-            .chunks_exact(4)
-            .zip(dst_row.data().chunks_exact_mut(4))
-            .take(width)
-        {
-            let converted = convert(Rgb8 {
-                r: src_pixel[SRC_R],
-                g: src_pixel[SRC_G],
-                b: src_pixel[SRC_B],
-            });
-            dst_pixel[DST_R] = converted.r;
-            dst_pixel[DST_G] = converted.g;
-            dst_pixel[DST_B] = converted.b;
-            dst_pixel[3] = src_pixel[3];
-        }
+        packed_rgb_bpp4_cross_layout_row(
+            src_channels,
+            width,
+            src_row.data(),
+            dst_row.data(),
+            &mut convert,
+        );
     });
     result
+}
+
+/// One row between the four-byte layouts with red and blue swapped,
+/// copying alpha.
+#[inline(always)]
+fn packed_rgb_bpp4_cross_layout_row<F>(
+    src_channels: PackedChannels,
+    width: usize,
+    src: &[u8],
+    dst: &mut [u8],
+    convert: F,
+) where
+    F: FnMut(Rgb8) -> Rgb8,
+{
+    match src_channels {
+        PackedChannels::Rgba => {
+            packed_rgb_bpp4_layout_row::<0, 1, 2, 2, 1, 0, F>(width, src, dst, convert)
+        }
+        PackedChannels::Bgra => {
+            packed_rgb_bpp4_layout_row::<2, 1, 0, 0, 1, 2, F>(width, src, dst, convert)
+        }
+        PackedChannels::Rgb | PackedChannels::Bgr => {
+            unreachable!("non-bpp4 source reached bpp4 cross-layout conversion")
+        }
+    }
+}
+
+#[inline(always)]
+fn packed_rgb_bpp4_layout_row<
+    const SRC_R: usize,
+    const SRC_G: usize,
+    const SRC_B: usize,
+    const DST_R: usize,
+    const DST_G: usize,
+    const DST_B: usize,
+    F,
+>(
+    width: usize,
+    src: &[u8],
+    dst: &mut [u8],
+    mut convert: F,
+) where
+    F: FnMut(Rgb8) -> Rgb8,
+{
+    for (src_pixel, dst_pixel) in src.chunks_exact(4).zip(dst.chunks_exact_mut(4)).take(width) {
+        let converted = convert(Rgb8 {
+            r: src_pixel[SRC_R],
+            g: src_pixel[SRC_G],
+            b: src_pixel[SRC_B],
+        });
+        dst_pixel[DST_R] = converted.r;
+        dst_pixel[DST_G] = converted.g;
+        dst_pixel[DST_B] = converted.b;
+        dst_pixel[3] = src_pixel[3];
+    }
 }
 
 /// RGB to encoded Lab for one row. Scalar: each pixel is nine 256-entry

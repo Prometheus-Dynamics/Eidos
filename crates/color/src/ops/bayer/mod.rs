@@ -31,15 +31,17 @@ impl BayerToLuma {
             validate_host_readable_layout(args.src)?;
             validate_writable(args.dst.as_frame_mut())?;
             validate_luma_dst(args.dst)?;
-            match FrameFormatClass::from_fourcc(input.fourcc) {
-                FrameFormatClass::Bayer(_) => copy_single_plane_to_luma(args.src, args.dst)?,
-                _ => {
-                    return Err(EidosError::UnsupportedFormat {
-                        fourcc: input.fourcc,
-                    });
-                }
+            if !matches!(
+                FrameFormatClass::from_fourcc(input.fourcc),
+                FrameFormatClass::Bayer(_)
+            ) {
+                return Err(EidosError::UnsupportedFormat {
+                    fourcc: input.fourcc,
+                });
             }
-            // The raw mosaic bytes are the luma plane: a plain row copy.
+            // The raw mosaic bytes are the luma plane: a serial copy. On
+            // Rayon the 1080p copy measured 1.7-2.3x slower on 24 workers.
+            copy_single_plane_to_luma(args.src, args.dst)?;
             Ok(color_run(
                 CvPathKind::Native,
                 CvBackendKind::ScalarSpecialized,
@@ -103,15 +105,15 @@ impl BayerDemosaicToRgb {
                     });
                 }
             };
-            let backend =
+            let (backend, rows) =
                 demosaic_bayer_to_packed(args.src, args.dst, pattern, dst_channels, algorithm)?;
-            Ok(color_run(
+            Ok(rows.on(color_run(
                 CvPathKind::Native,
                 backend,
                 frame_pixels(&input),
                 1,
                 dst_channels.bytes_per_pixel(),
-            ))
+            )))
         })
     }
 }

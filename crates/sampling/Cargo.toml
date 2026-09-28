@@ -11,13 +11,14 @@ description = "Sampling policies and frame sample access primitives for Eidos."
 [dependencies]
 eidos-core.workspace = true
 eidos-frame.workspace = true
+rayon = { workspace = true, optional = true }
 
 [dev-dependencies]
 eidos-test-fixtures.workspace = true
 
 [features]
 default = []
-rayon = ["eidos-frame/rayon"]
+rayon = ["dep:rayon", "eidos-frame/rayon"]
 simd = ["eidos-frame/simd"]
 neon = ["eidos-frame/neon"]
 x86 = ["eidos-frame/x86"]

@@ -9,7 +9,7 @@ mod row_writers;
 mod vector;
 
 pub(crate) use component_math::*;
-pub(crate) use dispatch::demosaic_bayer_to_packed;
+pub(crate) use dispatch::{DemosaicRun, demosaic_bayer_to_packed, run_demosaic_rows};
 pub(crate) use fallback_pixels::*;
 pub(crate) use fast_paths::*;
 pub(crate) use plan::*;

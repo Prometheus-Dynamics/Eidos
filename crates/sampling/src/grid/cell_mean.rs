@@ -24,12 +24,15 @@ pub(super) fn column_sums_apply(source: SampleSize, grid: GridSampler, cell: Sam
 }
 
 /// Writes the cell means and returns the backend that computed them.
+/// `sums` is the column-sum row, grown to the source width and kept by the
+/// caller between calls.
 pub(super) fn sample_cell_grid_mean_clamp_columns(
     src: LumaRows<'_>,
     source: SampleSize,
     grid: GridSampler,
     cell: SampleSize,
     dst: &mut [u8],
+    sums: &mut Vec<i16>,
 ) -> EidosResult<CvBackendKind> {
     struct Job<'a, 'b> {
         src: LumaRows<'a>,
@@ -37,12 +40,12 @@ pub(super) fn sample_cell_grid_mean_clamp_columns(
         grid: GridSampler,
         cell: SampleSize,
         dst: &'b mut [u8],
-        sums: Vec<i16>,
+        sums: &'b mut [i16],
     }
     impl U8Kernel for Job<'_, '_> {
         type Output = EidosResult<()>;
         #[inline(always)]
-        fn run<V: U8x>(mut self) -> EidosResult<()> {
+        fn run<V: U8x>(self) -> EidosResult<()> {
             let width = self.source.width;
             let last_row = self.source.height.saturating_sub(1) as i32;
             let last_column = width.saturating_sub(1) as i32;
@@ -59,7 +62,7 @@ pub(super) fn sample_cell_grid_mean_clamp_columns(
                             reason: "native luma row is shorter than source width",
                         });
                     }
-                    add_row::<V>(&data[..width], &mut self.sums);
+                    add_row::<V>(&data[..width], self.sums);
                 }
                 for x in 0..self.grid.cells_x {
                     let ox = (self.grid.origin.x + x as f32 * self.grid.step_x).round() as i32;
@@ -74,13 +77,16 @@ pub(super) fn sample_cell_grid_mean_clamp_columns(
             Ok(())
         }
     }
+    if sums.len() < source.width {
+        sums.resize(source.width, 0);
+    }
     let (result, backend) = dispatch(Job {
         src,
         source,
         grid,
         cell,
         dst,
-        sums: vec![0; source.width],
+        sums: &mut sums[..source.width],
     });
     result.map(|()| backend)
 }
@@ -176,8 +182,15 @@ mod tests {
                     )
                     .expect("scalar cells");
                     let mut actual = vec![0xa5; cells_x * cells_y];
-                    sample_cell_grid_mean_clamp_columns(rows, source, grid, cell, &mut actual)
-                        .expect("lane cells");
+                    sample_cell_grid_mean_clamp_columns(
+                        rows,
+                        source,
+                        grid,
+                        cell,
+                        &mut actual,
+                        &mut Vec::new(),
+                    )
+                    .expect("lane cells");
                     assert_eq!(
                         actual, expected,
                         "width {width} height {height} grid {grid:?}"

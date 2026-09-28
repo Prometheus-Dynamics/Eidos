@@ -1,88 +1,89 @@
 use super::*;
-/// Demosaics `src` into packed `dst` and returns the backend of the interior
-/// kernel that ran.
+/// The backend that wrote most demosaiced pixels and the executor that ran
+/// the rows.
+pub(crate) type DemosaicRun = (CvBackendKind, eidos_frame::row_execution::ExecutionSummary);
+
+/// Runs `row` over every visible row of `dst` on the row executor. `row`
+/// writes one output row and returns the backend that wrote it.
+#[inline(always)]
+pub(crate) fn run_demosaic_rows<F>(
+    dst: &mut eidos_core::FrameLease,
+    width: usize,
+    row: F,
+) -> EidosResult<DemosaicRun>
+where
+    F: Fn(usize, &mut [u8]) -> EidosResult<CvBackendKind> + Sync,
+{
+    let (rows, backend) =
+        eidos_frame::backend_tally::tally(CvBackendKind::ScalarSpecialized, || {
+            eidos_frame::row_execution::for_each_visible_row_mut(dst, 0, |y, dst_row| {
+                let backend = row(y, dst_row)?;
+                eidos_frame::backend_tally::note(backend, width);
+                Ok(())
+            })
+        });
+    Ok((backend, rows?.into()))
+}
+
+/// Demosaics `src` into packed `dst` and returns the backend that wrote most
+/// pixels and the executor that ran.
 pub(crate) fn demosaic_bayer_to_packed(
     src: &eidos_core::FrameLease,
     dst: &mut eidos_core::FrameLease,
     pattern: BayerPattern,
     dst_channels: PackedChannels,
     algorithm: crate::BayerDemosaicAlgorithm,
-) -> EidosResult<CvBackendKind> {
+) -> EidosResult<DemosaicRun> {
     let width = src.descriptor().width as usize;
     let height = src.descriptor().height as usize;
     let src_rows = src.visible_rows(0)?;
-    let mut dst_rows = dst.visible_rows_mut(0)?;
     if pattern == BayerPattern::Rggb {
         match dst_channels {
             PackedChannels::Rgb => match algorithm {
                 crate::BayerDemosaicAlgorithm::Bilinear3x3 => {
                     return demosaic_rggb_bilinear_fast::<false, 3, false>(
-                        &src_rows,
-                        &mut dst_rows,
-                        width,
-                        height,
+                        &src_rows, dst, width, height,
                     );
                 }
                 crate::BayerDemosaicAlgorithm::GreenSmoothedBilinear3x3 => {
                     return demosaic_rggb_bilinear_fast::<false, 3, true>(
-                        &src_rows,
-                        &mut dst_rows,
-                        width,
-                        height,
+                        &src_rows, dst, width, height,
                     );
                 }
             },
             PackedChannels::Bgr => match algorithm {
                 crate::BayerDemosaicAlgorithm::Bilinear3x3 => {
                     return demosaic_rggb_bilinear_fast::<true, 3, false>(
-                        &src_rows,
-                        &mut dst_rows,
-                        width,
-                        height,
+                        &src_rows, dst, width, height,
                     );
                 }
                 crate::BayerDemosaicAlgorithm::GreenSmoothedBilinear3x3 => {
                     return demosaic_rggb_bilinear_fast::<true, 3, true>(
-                        &src_rows,
-                        &mut dst_rows,
-                        width,
-                        height,
+                        &src_rows, dst, width, height,
                     );
                 }
             },
             PackedChannels::Rgba => match algorithm {
                 crate::BayerDemosaicAlgorithm::Bilinear3x3 => {
                     return demosaic_rggb_bilinear_fast::<false, 4, false>(
-                        &src_rows,
-                        &mut dst_rows,
-                        width,
-                        height,
+                        &src_rows, dst, width, height,
                     );
                 }
                 crate::BayerDemosaicAlgorithm::GreenSmoothedBilinear3x3 => {
                     return demosaic_rggb_bilinear_fast::<false, 4, true>(
-                        &src_rows,
-                        &mut dst_rows,
-                        width,
-                        height,
+                        &src_rows, dst, width, height,
                     );
                 }
             },
             PackedChannels::Bgra => match algorithm {
                 crate::BayerDemosaicAlgorithm::Bilinear3x3 => {
                     return demosaic_rggb_bilinear_fast::<true, 4, false>(
-                        &src_rows,
-                        &mut dst_rows,
-                        width,
-                        height,
+                        &src_rows, dst, width, height,
                     );
                 }
                 crate::BayerDemosaicAlgorithm::GreenSmoothedBilinear3x3 => {
                     return demosaic_rggb_bilinear_fast::<true, 4, true>(
-                        &src_rows,
-                        &mut dst_rows,
-                        width,
-                        height,
+                        &src_rows, dst, width, height,
                     );
                 }
             },
@@ -93,72 +94,48 @@ pub(crate) fn demosaic_bayer_to_packed(
             PackedChannels::Rgb => match algorithm {
                 crate::BayerDemosaicAlgorithm::Bilinear3x3 => {
                     return demosaic_rggb_bilinear_fast::<true, 3, false>(
-                        &src_rows,
-                        &mut dst_rows,
-                        width,
-                        height,
+                        &src_rows, dst, width, height,
                     );
                 }
                 crate::BayerDemosaicAlgorithm::GreenSmoothedBilinear3x3 => {
                     return demosaic_rggb_bilinear_fast::<true, 3, true>(
-                        &src_rows,
-                        &mut dst_rows,
-                        width,
-                        height,
+                        &src_rows, dst, width, height,
                     );
                 }
             },
             PackedChannels::Bgr => match algorithm {
                 crate::BayerDemosaicAlgorithm::Bilinear3x3 => {
                     return demosaic_rggb_bilinear_fast::<false, 3, false>(
-                        &src_rows,
-                        &mut dst_rows,
-                        width,
-                        height,
+                        &src_rows, dst, width, height,
                     );
                 }
                 crate::BayerDemosaicAlgorithm::GreenSmoothedBilinear3x3 => {
                     return demosaic_rggb_bilinear_fast::<false, 3, true>(
-                        &src_rows,
-                        &mut dst_rows,
-                        width,
-                        height,
+                        &src_rows, dst, width, height,
                     );
                 }
             },
             PackedChannels::Rgba => match algorithm {
                 crate::BayerDemosaicAlgorithm::Bilinear3x3 => {
                     return demosaic_rggb_bilinear_fast::<true, 4, false>(
-                        &src_rows,
-                        &mut dst_rows,
-                        width,
-                        height,
+                        &src_rows, dst, width, height,
                     );
                 }
                 crate::BayerDemosaicAlgorithm::GreenSmoothedBilinear3x3 => {
                     return demosaic_rggb_bilinear_fast::<true, 4, true>(
-                        &src_rows,
-                        &mut dst_rows,
-                        width,
-                        height,
+                        &src_rows, dst, width, height,
                     );
                 }
             },
             PackedChannels::Bgra => match algorithm {
                 crate::BayerDemosaicAlgorithm::Bilinear3x3 => {
                     return demosaic_rggb_bilinear_fast::<false, 4, false>(
-                        &src_rows,
-                        &mut dst_rows,
-                        width,
-                        height,
+                        &src_rows, dst, width, height,
                     );
                 }
                 crate::BayerDemosaicAlgorithm::GreenSmoothedBilinear3x3 => {
                     return demosaic_rggb_bilinear_fast::<false, 4, true>(
-                        &src_rows,
-                        &mut dst_rows,
-                        width,
-                        height,
+                        &src_rows, dst, width, height,
                     );
                 }
             },
@@ -169,80 +146,48 @@ pub(crate) fn demosaic_bayer_to_packed(
             PackedChannels::Rgb => match algorithm {
                 crate::BayerDemosaicAlgorithm::Bilinear3x3 => {
                     return demosaic_green_start_bilinear_fast::<false, 3, false, false>(
-                        &src_rows,
-                        &mut dst_rows,
-                        width,
-                        height,
-                        pattern,
+                        &src_rows, dst, width, height, pattern,
                     );
                 }
                 crate::BayerDemosaicAlgorithm::GreenSmoothedBilinear3x3 => {
                     return demosaic_green_start_bilinear_fast::<false, 3, true, false>(
-                        &src_rows,
-                        &mut dst_rows,
-                        width,
-                        height,
-                        pattern,
+                        &src_rows, dst, width, height, pattern,
                     );
                 }
             },
             PackedChannels::Bgr => match algorithm {
                 crate::BayerDemosaicAlgorithm::Bilinear3x3 => {
                     return demosaic_green_start_bilinear_fast::<true, 3, false, false>(
-                        &src_rows,
-                        &mut dst_rows,
-                        width,
-                        height,
-                        pattern,
+                        &src_rows, dst, width, height, pattern,
                     );
                 }
                 crate::BayerDemosaicAlgorithm::GreenSmoothedBilinear3x3 => {
                     return demosaic_green_start_bilinear_fast::<true, 3, true, false>(
-                        &src_rows,
-                        &mut dst_rows,
-                        width,
-                        height,
-                        pattern,
+                        &src_rows, dst, width, height, pattern,
                     );
                 }
             },
             PackedChannels::Rgba => match algorithm {
                 crate::BayerDemosaicAlgorithm::Bilinear3x3 => {
                     return demosaic_green_start_bilinear_fast::<false, 4, false, false>(
-                        &src_rows,
-                        &mut dst_rows,
-                        width,
-                        height,
-                        pattern,
+                        &src_rows, dst, width, height, pattern,
                     );
                 }
                 crate::BayerDemosaicAlgorithm::GreenSmoothedBilinear3x3 => {
                     return demosaic_green_start_bilinear_fast::<false, 4, true, false>(
-                        &src_rows,
-                        &mut dst_rows,
-                        width,
-                        height,
-                        pattern,
+                        &src_rows, dst, width, height, pattern,
                     );
                 }
             },
             PackedChannels::Bgra => match algorithm {
                 crate::BayerDemosaicAlgorithm::Bilinear3x3 => {
                     return demosaic_green_start_bilinear_fast::<true, 4, false, false>(
-                        &src_rows,
-                        &mut dst_rows,
-                        width,
-                        height,
-                        pattern,
+                        &src_rows, dst, width, height, pattern,
                     );
                 }
                 crate::BayerDemosaicAlgorithm::GreenSmoothedBilinear3x3 => {
                     return demosaic_green_start_bilinear_fast::<true, 4, true, false>(
-                        &src_rows,
-                        &mut dst_rows,
-                        width,
-                        height,
-                        pattern,
+                        &src_rows, dst, width, height, pattern,
                     );
                 }
             },
@@ -253,106 +198,63 @@ pub(crate) fn demosaic_bayer_to_packed(
             PackedChannels::Rgb => match algorithm {
                 crate::BayerDemosaicAlgorithm::Bilinear3x3 => {
                     return demosaic_green_start_bilinear_fast::<false, 3, false, true>(
-                        &src_rows,
-                        &mut dst_rows,
-                        width,
-                        height,
-                        pattern,
+                        &src_rows, dst, width, height, pattern,
                     );
                 }
                 crate::BayerDemosaicAlgorithm::GreenSmoothedBilinear3x3 => {
                     return demosaic_green_start_bilinear_fast::<false, 3, true, true>(
-                        &src_rows,
-                        &mut dst_rows,
-                        width,
-                        height,
-                        pattern,
+                        &src_rows, dst, width, height, pattern,
                     );
                 }
             },
             PackedChannels::Bgr => match algorithm {
                 crate::BayerDemosaicAlgorithm::Bilinear3x3 => {
                     return demosaic_green_start_bilinear_fast::<true, 3, false, true>(
-                        &src_rows,
-                        &mut dst_rows,
-                        width,
-                        height,
-                        pattern,
+                        &src_rows, dst, width, height, pattern,
                     );
                 }
                 crate::BayerDemosaicAlgorithm::GreenSmoothedBilinear3x3 => {
                     return demosaic_green_start_bilinear_fast::<true, 3, true, true>(
-                        &src_rows,
-                        &mut dst_rows,
-                        width,
-                        height,
-                        pattern,
+                        &src_rows, dst, width, height, pattern,
                     );
                 }
             },
             PackedChannels::Rgba => match algorithm {
                 crate::BayerDemosaicAlgorithm::Bilinear3x3 => {
                     return demosaic_green_start_bilinear_fast::<false, 4, false, true>(
-                        &src_rows,
-                        &mut dst_rows,
-                        width,
-                        height,
-                        pattern,
+                        &src_rows, dst, width, height, pattern,
                     );
                 }
                 crate::BayerDemosaicAlgorithm::GreenSmoothedBilinear3x3 => {
                     return demosaic_green_start_bilinear_fast::<false, 4, true, true>(
-                        &src_rows,
-                        &mut dst_rows,
-                        width,
-                        height,
-                        pattern,
+                        &src_rows, dst, width, height, pattern,
                     );
                 }
             },
             PackedChannels::Bgra => match algorithm {
                 crate::BayerDemosaicAlgorithm::Bilinear3x3 => {
                     return demosaic_green_start_bilinear_fast::<true, 4, false, true>(
-                        &src_rows,
-                        &mut dst_rows,
-                        width,
-                        height,
-                        pattern,
+                        &src_rows, dst, width, height, pattern,
                     );
                 }
                 crate::BayerDemosaicAlgorithm::GreenSmoothedBilinear3x3 => {
                     return demosaic_green_start_bilinear_fast::<true, 4, true, true>(
-                        &src_rows,
-                        &mut dst_rows,
-                        width,
-                        height,
-                        pattern,
+                        &src_rows, dst, width, height, pattern,
                     );
                 }
             },
         }
     }
     let plan = BayerDemosaicPlan::new(pattern);
-    let mut result = Ok(());
-    dst_rows.for_each_row_mut(|y, mut dst_row| {
-        if result.is_err() {
-            return;
-        }
+    run_demosaic_rows(dst, width, |y, dst| {
         let border_row = y == 0 || y + 1 == height || width < 3;
-        let rows = match if border_row {
+        let rows = if border_row {
             demosaic_row_triplet(&src_rows, y, height)
         } else {
             demosaic_interior_row_triplet(&src_rows, y)
-        } {
-            Ok(rows) => rows,
-            Err(err) => {
-                result = Err(err);
-                return;
-            }
-        };
+        }?;
         match dst_channels {
             PackedChannels::Rgb => {
-                let dst = dst_row.data();
                 if border_row {
                     for (x, pixel) in dst.chunks_exact_mut(3).take(width).enumerate() {
                         let rgb = demosaic_pixel_from_rows(rows, plan, y, width, x);
@@ -376,7 +278,6 @@ pub(crate) fn demosaic_bayer_to_packed(
                 }
             }
             PackedChannels::Bgr => {
-                let dst = dst_row.data();
                 if border_row {
                     for (x, pixel) in dst.chunks_exact_mut(3).take(width).enumerate() {
                         let rgb = demosaic_pixel_from_rows(rows, plan, y, width, x);
@@ -400,7 +301,6 @@ pub(crate) fn demosaic_bayer_to_packed(
                 }
             }
             PackedChannels::Rgba => {
-                let dst = dst_row.data();
                 if border_row {
                     for x in 0..width {
                         let rgb = demosaic_pixel_from_rows(rows, plan, y, width, x);
@@ -422,7 +322,6 @@ pub(crate) fn demosaic_bayer_to_packed(
                 }
             }
             PackedChannels::Bgra => {
-                let dst = dst_row.data();
                 if border_row {
                     for (x, pixel) in dst.chunks_exact_mut(4).take(width).enumerate() {
                         let rgb = demosaic_pixel_from_rows(rows, plan, y, width, x);
@@ -447,6 +346,6 @@ pub(crate) fn demosaic_bayer_to_packed(
                 }
             }
         }
-    });
-    result.map(|()| CvBackendKind::ScalarSpecialized)
+        Ok(CvBackendKind::ScalarSpecialized)
+    })
 }

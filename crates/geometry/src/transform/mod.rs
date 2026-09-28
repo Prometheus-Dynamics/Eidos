@@ -639,14 +639,14 @@ fn transfer_visible_rows_serial(
     let src_data = src_planes
         .first()
         .and_then(|plane| plane.data().get(..src_span))
-        .ok_or(EidosError::InvalidFrameLayout {
+        .ok_or_else(|| EidosError::InvalidFrameLayout {
             reason: "reversed source plane is shorter than its visible span".to_owned(),
         })?;
     let mut dst_planes = dst.planes_mut();
     let dst_data = dst_planes
         .first_mut()
         .and_then(|plane| plane.data().get_mut(..dst_span))
-        .ok_or(EidosError::InvalidFrameLayout {
+        .ok_or_else(|| EidosError::InvalidFrameLayout {
             reason: "reversed destination plane is shorter than its visible span".to_owned(),
         })?;
 

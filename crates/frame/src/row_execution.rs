@@ -521,12 +521,11 @@ fn copy_visible_plane_window_validated_with_policy(
                 reason: "visible plane window source plane is missing",
             })?;
     let source_data = source_plane.data();
-    let source_span =
-        source_data
-            .get(source_start..source_end)
-            .ok_or(EidosError::InvalidFrameLayout {
-                reason: "visible plane window source backing is too small".to_owned(),
-            })?;
+    let source_span = source_data.get(source_start..source_end).ok_or_else(|| {
+        EidosError::InvalidFrameLayout {
+            reason: "visible plane window source backing is too small".to_owned(),
+        }
+    })?;
 
     if mode == RowExecutionMode::Rayon {
         return for_each_visible_row_mut_with_policy_and_hint(
@@ -551,12 +550,11 @@ fn copy_visible_plane_window_validated_with_policy(
                 reason: "visible plane window destination plane is missing",
             })?;
     let destination_data = destination_plane.data();
-    let destination_span =
-        destination_data
-            .get_mut(..destination_span_len)
-            .ok_or(EidosError::InvalidFrameLayout {
-                reason: "visible plane window destination backing is too small".to_owned(),
-            })?;
+    let destination_span = destination_data
+        .get_mut(..destination_span_len)
+        .ok_or_else(|| EidosError::InvalidFrameLayout {
+            reason: "visible plane window destination backing is too small".to_owned(),
+        })?;
     copy_window_rows_serial(
         source_span,
         destination_span,

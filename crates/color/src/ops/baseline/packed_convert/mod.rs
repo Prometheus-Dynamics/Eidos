@@ -81,8 +81,11 @@ pub(crate) type PackedColorRow = fn(
 
 #[derive(Clone, Copy)]
 pub(crate) enum PackedColorTransform {
-    Frame(PackedColorRows),
     Row(PackedColorRow),
+    /// Serial frame rows, and the row function the Rayon executor runs when
+    /// the automatic scheduler picks it. The frame loops stay the serial
+    /// route: through the row executor they measured slower on mixed layouts.
+    Split(PackedColorRows, PackedColorRow),
 }
 
 /// The call record for a packed conversion of `pixels` pixels.
@@ -150,40 +153,44 @@ fn run_packed_transform(
             backend,
         )
     };
-    match transform {
-        PackedColorTransform::Frame(convert) => {
+    let rows = src_rows.len();
+    let dst_bytes = width
+        .saturating_mul(dst_channels.bytes_per_pixel())
+        .saturating_mul(rows);
+    let hint = match transform {
+        PackedColorTransform::Split(..) => {
+            crate::rows::packed_row_hint(eidos_frame::vector::fast_channel_split())
+        }
+        PackedColorTransform::Row(_) => eidos_frame::row_execution::RowExecutionWorkHint::Balanced,
+    };
+    let convert = match transform {
+        PackedColorTransform::Split(convert, _)
+            if !eidos_frame::row_execution::auto_prefers_rayon_with_hint(rows, dst_bytes, hint) =>
+        {
             let mut dst_rows = args.dst.visible_rows_mut(0)?;
             let backend = convert(src_channels, dst_channels, width, src_rows, &mut dst_rows)?;
-            Ok(run(backend))
+            return Ok(run(backend));
         }
-        PackedColorTransform::Row(convert) => {
-            let (rows, backend) = eidos_frame::backend_tally::tally(
-                CvBackendKind::ScalarSpecialized,
-                || {
-                    eidos_frame::row_execution::for_each_visible_row_mut(
-                        args.dst,
-                        0,
-                        |y, dst_row| {
-                            let src_row =
-                                src_rows.row(y).ok_or(EidosError::InvalidFrameDescriptor {
-                                    reason: "packed color conversion source row is outside frame data",
-                                })?;
-                            let backend = convert(
-                                src_channels,
-                                dst_channels,
-                                width,
-                                src_row.data(),
-                                dst_row,
-                            )?;
-                            eidos_frame::backend_tally::note(backend, width);
-                            Ok(())
-                        },
-                    )
+        PackedColorTransform::Split(_, convert) | PackedColorTransform::Row(convert) => convert,
+    };
+    let (rows, backend) =
+        eidos_frame::backend_tally::tally(CvBackendKind::ScalarSpecialized, || {
+            eidos_frame::row_execution::for_each_visible_row_mut_with_hint(
+                args.dst,
+                0,
+                hint,
+                |y, dst_row| {
+                    let src_row = src_rows.row(y).ok_or(EidosError::InvalidFrameDescriptor {
+                        reason: "packed color conversion source row is outside frame data",
+                    })?;
+                    let backend =
+                        convert(src_channels, dst_channels, width, src_row.data(), dst_row)?;
+                    eidos_frame::backend_tally::note(backend, width);
+                    Ok(())
                 },
-            );
-            Ok(eidos_frame::row_execution::ExecutionSummary::from(rows?).on(run(backend)))
-        }
-    }
+            )
+        });
+    Ok(eidos_frame::row_execution::ExecutionSummary::from(rows?).on(run(backend)))
 }
 
 pub(crate) fn convert_packed_color(
@@ -212,8 +219,8 @@ pub(crate) fn convert_packed_color_prepared(
     let transform = match plan.algorithm {
         ColorConversionAlgorithm::RgbToHsv => PackedColorTransform::Row(rgb_to_hsv_row),
         ColorConversionAlgorithm::HsvToRgb => PackedColorTransform::Row(hsv_to_rgb_row),
-        ColorConversionAlgorithm::RgbToYcbcr => PackedColorTransform::Frame(rgb_to_ycbcr_rows),
-        ColorConversionAlgorithm::YcbcrToRgb => PackedColorTransform::Frame(ycbcr_to_rgb_rows),
+        ColorConversionAlgorithm::RgbToYcbcr => crate::ops::colorspace::RGB_TO_YCBCR,
+        ColorConversionAlgorithm::YcbcrToRgb => crate::ops::colorspace::YCBCR_TO_RGB,
         ColorConversionAlgorithm::RgbToLab => PackedColorTransform::Row(rgb_to_lab_row),
         ColorConversionAlgorithm::LabToRgb => PackedColorTransform::Row(lab_to_rgb_row),
     };

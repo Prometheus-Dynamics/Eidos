@@ -380,6 +380,7 @@ dependencies = [
  "eidos-mask",
  "eidos-motion",
  "eidos-test-fixtures",
+ "rayon",
 ]
 
 [[package]]
@@ -484,6 +485,7 @@ dependencies = [
  "eidos-core",
  "eidos-frame",
  "eidos-test-fixtures",
+ "rayon",
 ]
 
 [[package]]

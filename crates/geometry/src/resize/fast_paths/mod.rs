@@ -6,6 +6,24 @@ mod vector;
 #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
 mod x86;
 
+/// The row policy for a downscale whose work scales with `source_bytes`
+/// rather than its smaller output: Rayon when the automatic gate accepts the
+/// source, otherwise [`Auto`], which then weighs the output as before.
+///
+/// [`Auto`]: eidos_frame::row_execution::RowExecutionPolicy::Auto
+fn source_weighted_policy(
+    dst_height: usize,
+    source_bytes: usize,
+    hint: eidos_frame::row_execution::RowExecutionWorkHint,
+) -> eidos_frame::row_execution::RowExecutionPolicy {
+    use eidos_frame::row_execution::{RowExecutionPolicy, auto_prefers_rayon_with_hint};
+    if auto_prefers_rayon_with_hint(dst_height, source_bytes, hint) {
+        RowExecutionPolicy::Rayon
+    } else {
+        RowExecutionPolicy::Auto
+    }
+}
+
 pub(crate) fn resize_area_half_fast(
     src_rows: &eidos_core::VisibleRows<'_>,
     dst: &mut eidos_core::FrameLease,
@@ -1034,12 +1052,15 @@ pub(crate) fn resize_nearest_integer_downscale_fast(
         return None;
     }
 
+    let hint = eidos_frame::row_execution::RowExecutionWorkHint::BandwidthBound;
+    let policy = source_weighted_policy(dst_height, src_width * bpp * src_height, hint);
     let (result, backend) =
         eidos_frame::backend_tally::tally(CvBackendKind::ScalarSpecialized, || {
-            eidos_frame::row_execution::for_each_visible_row_mut_with_hint(
+            eidos_frame::row_execution::for_each_visible_row_mut_with_policy_and_hint(
                 dst,
                 0,
-                eidos_frame::row_execution::RowExecutionWorkHint::BandwidthBound,
+                policy,
+                hint,
                 |dy, dst_row| {
                     let src_row = src_rows.row(dy * factor_y).ok_or(
                         EidosError::InvalidFrameDescriptor {

@@ -15,11 +15,15 @@ use eidos_core::{
     CvBackendKind, CvDimensions, CvMetricsState, CvOperationId, CvPathDeclaration, CvPathKind,
     CvRun, EidosResult, FourCc,
 };
+use eidos_frame::row_execution::ExecutionSummary;
 use eidos_frame::{LumaRows, LumaSource, LumaSourceKind};
 
 /// Samples luma at grid cell centers, cell areas, or arbitrary points.
 pub struct LumaGridSampler {
     metrics: CvMetricsState,
+    /// Column sums of the vector cell-mean route; grows with the source
+    /// width only.
+    column_sums: Vec<i16>,
 }
 
 /// Copies a luma patch out of a source frame.
@@ -36,6 +40,7 @@ impl LumaGridSampler {
     pub fn new() -> Self {
         Self {
             metrics: CvMetricsState::new(CvOperationId::SamplingGridSampler),
+            column_sums: Vec::new(),
         }
     }
 
@@ -118,8 +123,18 @@ impl LumaGridSampler {
         cell: SampleSize,
         dst: &mut [u8],
     ) -> EidosResult<()> {
+        let column_sums = &mut self.column_sums;
         measure_luma_sampling(&mut self.metrics, src, |rows, size| {
-            let backend = sample_cell_grid_luma_routed(mode, border, rows, size, grid, cell, dst)?;
+            let backend = sample_cell_grid_luma_routed(
+                mode,
+                border,
+                rows,
+                size,
+                grid,
+                cell,
+                dst,
+                column_sums,
+            )?;
             Ok(sampled(
                 backend,
                 dst.len(),
@@ -168,8 +183,9 @@ impl LumaRemapper {
         dst: &mut [u8],
     ) -> EidosResult<()> {
         measure_luma_sampling(&mut self.metrics, src, |rows, size| {
-            let backend = fill_luma_remap_nearest_routed(border, rows, size, map, dst)?;
-            Ok(sampled(backend, dst.len(), 1))
+            let (backend, execution) =
+                fill_luma_remap_nearest_routed(border, rows, size, map, dst)?;
+            Ok(sampled(backend, dst.len(), 1).on(execution))
         })
     }
 
@@ -182,8 +198,9 @@ impl LumaRemapper {
         dst: &mut [u8],
     ) -> EidosResult<()> {
         measure_luma_sampling(&mut self.metrics, src, |rows, size| {
-            let backend = fill_luma_remap_bilinear_routed(border, rows, size, map, dst)?;
-            Ok(sampled(backend, dst.len(), 4))
+            let (backend, execution) =
+                fill_luma_remap_bilinear_routed(border, rows, size, map, dst)?;
+            Ok(sampled(backend, dst.len(), 4).on(execution))
         })
     }
 }
@@ -218,11 +235,18 @@ impl_sampling_op!(
     REMAPPER_PATHS
 );
 
-/// Samples written and the kernel that wrote them.
+/// Samples written, the kernel that wrote them and the executor that ran.
 struct Sampled {
     backend: CvBackendKind,
     outputs: u64,
     reads: u64,
+    execution: ExecutionSummary,
+}
+
+impl Sampled {
+    fn on(self, execution: ExecutionSummary) -> Self {
+        Self { execution, ..self }
+    }
 }
 
 fn sampled(backend: CvBackendKind, outputs: usize, reads_per_output: usize) -> Sampled {
@@ -231,6 +255,7 @@ fn sampled(backend: CvBackendKind, outputs: usize, reads_per_output: usize) -> S
         backend,
         outputs,
         reads: outputs.saturating_mul(reads_per_output as u64),
+        execution: ExecutionSummary::serial(),
     }
 }
 
@@ -264,7 +289,9 @@ fn measure_luma_sampling(
                 height: rows.len(),
             };
             let sampled = work(rows, size)?;
-            let run = CvRun::new(path, sampled.backend).with_pixels(sampled.reads, sampled.outputs);
+            let run = sampled
+                .execution
+                .on(CvRun::new(path, sampled.backend).with_pixels(sampled.reads, sampled.outputs));
             Ok(((), run))
         },
     )

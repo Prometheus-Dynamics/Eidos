@@ -18,6 +18,12 @@ pub(crate) use eidos_frame::{
     overlay_packed_row_with_backend, packed_color_source, validate_writable,
 };
 
+/// Overlay and colorization rows are light blends that memory bandwidth
+/// bounds: on the 4-core CM5, Rayon measured 1.0-1.3x slower than serial
+/// rows at 1080p, so on AArch64 they take the bandwidth-bound gate.
+pub(crate) const OVERLAY_ROWS: eidos_frame::row_execution::RowExecutionWorkHint =
+    eidos_frame::row_execution::RowExecutionWorkHint::BandwidthBound;
+
 impl MaskOverlay {
     pub fn new(color: Rgba8, config: DrawConfig) -> Self {
         Self {
@@ -88,81 +94,68 @@ fn overlay_mask(
     };
     let width = window.width as usize;
     let mask_rows = mask.as_frame().visible_rows(0)?;
-    let mut frame_rows = frame.visible_rows_mut(0)?;
-    let mut result = Ok(());
+    let mask_row = |y: usize| {
+        mask_rows
+            .row(y)
+            .map(|row| row.data())
+            .ok_or(EidosError::InvalidFrameDescriptor {
+                reason: "mask overlay row is outside mask data",
+            })
+    };
     // The vector rows run in a loop of their own; sharing the scalar rows'
     // loop cost those 10-20% through their inlined per-pixel kernels.
     let vector = vector_mask_blend(channels, color, blend, width)
         .map(|blend| PixelPattern::new(channels, color, blend));
-    let ((), summary) = if let Some(pattern) = vector {
+    let (rows, summary) = if let Some(pattern) = vector {
         eidos_frame::backend_tally::tally_summary(CvBackendKind::ScalarSpecialized, || {
-            frame_rows.for_each_row_mut(|y, mut row| {
-                if result.is_err() {
-                    return;
-                }
-                let Some(mask_row) = mask_rows.row(y) else {
-                    result = Err(EidosError::InvalidFrameDescriptor {
-                        reason: "mask overlay row is outside mask data",
-                    });
-                    return;
-                };
-                let backend = masked_pattern_row(pattern, width, mask_row.data(), row.data());
-                eidos_frame::backend_tally::note(backend, width);
-            });
+            crate::pixels::for_each_draw_row(
+                frame,
+                eidos_frame::row_execution::RowExecutionPolicy::Auto,
+                OVERLAY_ROWS,
+                |y, row| {
+                    let backend = masked_pattern_row(pattern, width, mask_row(y)?, row);
+                    eidos_frame::backend_tally::note(backend, width);
+                    Ok(())
+                },
+            )
         })
     } else {
         eidos_frame::backend_tally::tally_summary(CvBackendKind::ScalarSpecialized, || {
-            frame_rows.for_each_row_mut(|y, mut row| {
-                if result.is_err() {
-                    return;
-                }
-                let Some(mask_row) = mask_rows.row(y) else {
-                    result = Err(EidosError::InvalidFrameDescriptor {
-                        reason: "mask overlay row is outside mask data",
-                    });
-                    return;
-                };
-                let backend = match blend {
-                    BlendMode::Replace => mask_apply_rgba_replace_packed_row_with_backend(
-                        channels,
-                        width,
-                        mask_row.data(),
-                        row.data(),
-                        color,
-                    ),
-                    // eidos-frame has only scalar kernels for masked source-over and
-                    // additive blends.
-                    BlendMode::SourceOver => {
-                        mask_apply_rgba_source_over_packed_row(
-                            channels,
-                            width,
-                            mask_row.data(),
-                            row.data(),
-                            color,
-                        );
-                        CvBackendKind::ScalarSpecialized
-                    }
-                    BlendMode::Additive => {
-                        mask_apply_rgba_additive_packed_row(
-                            channels,
-                            width,
-                            mask_row.data(),
-                            row.data(),
-                            color,
-                        );
-                        CvBackendKind::ScalarSpecialized
-                    }
-                };
-                eidos_frame::backend_tally::note(backend, width);
-            });
+            crate::pixels::for_each_draw_row(
+                frame,
+                eidos_frame::row_execution::RowExecutionPolicy::Auto,
+                OVERLAY_ROWS,
+                |y, row| {
+                    let mask = mask_row(y)?;
+                    let backend = match blend {
+                        BlendMode::Replace => mask_apply_rgba_replace_packed_row_with_backend(
+                            channels, width, mask, row, color,
+                        ),
+                        // eidos-frame has only scalar kernels for masked source-over and
+                        // additive blends.
+                        BlendMode::SourceOver => {
+                            mask_apply_rgba_source_over_packed_row(
+                                channels, width, mask, row, color,
+                            );
+                            CvBackendKind::ScalarSpecialized
+                        }
+                        BlendMode::Additive => {
+                            mask_apply_rgba_additive_packed_row(channels, width, mask, row, color);
+                            CvBackendKind::ScalarSpecialized
+                        }
+                    };
+                    eidos_frame::backend_tally::note(backend, width);
+                    Ok(())
+                },
+            )
         })
     };
-    result?;
+    let rows = rows?;
     // Every covered pixel reads one mask byte and may write the frame pixel.
     let pixels = summary.pixels;
     let bpp = channels.bytes_per_pixel() as u64;
-    Ok(draw_run(summary, channels.bytes_per_pixel())
-        .with_io_bytes(pixels, pixels.saturating_mul(bpp)))
+    Ok(rows.on(draw_run(summary, channels.bytes_per_pixel())
+        .with_io_bytes(pixels, pixels.saturating_mul(bpp))))
 }
 
 /// The vector-layer blend for a mask overlay, or `None` where the eidos-frame
@@ -263,42 +256,44 @@ fn overlay_frame(
     let width = window.width as usize;
     let vector = vector_additive_rows(src_channels, dst_channels, blend, width);
     let src_visible_rows = src.visible_rows(0)?;
-    let mut dst_rows = dst.visible_rows_mut(0)?;
-    let mut result = Ok(());
-    let ((), summary) =
+    // A three-byte source has no alpha, so every blend is a row copy or a
+    // saturating add: at 1080p Rayon measured 0.7-1.2x of serial rows on 24
+    // workers, no consistent win, so those rows stay serial.
+    let policy = if src_channels.bytes_per_pixel() == 3 {
+        eidos_frame::row_execution::RowExecutionPolicy::Serial
+    } else {
+        eidos_frame::row_execution::RowExecutionPolicy::Auto
+    };
+    let (rows, summary) =
         eidos_frame::backend_tally::tally_summary(CvBackendKind::ScalarSpecialized, || {
-            dst_rows.for_each_row_mut(|y, mut dst_row| {
-                if result.is_err() {
-                    return;
-                }
-                let Some(src_visible_row) = src_visible_rows.row(y) else {
-                    result = Err(EidosError::InvalidFrameDescriptor {
-                        reason: "frame overlay source row is outside row data",
-                    });
-                    return;
-                };
-                match write_frame_overlay_row(
+            crate::pixels::for_each_draw_row(dst, policy, OVERLAY_ROWS, |y, dst_row| {
+                let src_row =
+                    src_visible_rows
+                        .row(y)
+                        .ok_or(EidosError::InvalidFrameDescriptor {
+                            reason: "frame overlay source row is outside row data",
+                        })?;
+                let backend = write_frame_overlay_row(
                     src_channels,
                     dst_channels,
                     width,
-                    src_visible_row.data(),
-                    dst_row.data(),
+                    src_row.data(),
+                    dst_row,
                     blend,
                     vector,
-                ) {
-                    Ok(backend) => eidos_frame::backend_tally::note(backend, width),
-                    Err(error) => result = Err(error),
-                }
-            });
+                )?;
+                eidos_frame::backend_tally::note(backend, width);
+                Ok(())
+            })
         });
-    result?;
+    let rows = rows?;
     let pixels = summary.pixels;
-    Ok(
+    Ok(rows.on(
         draw_run(summary, dst_channels.bytes_per_pixel()).with_io_bytes(
             pixels.saturating_mul(src_channels.bytes_per_pixel() as u64),
             pixels.saturating_mul(dst_channels.bytes_per_pixel() as u64),
         ),
-    )
+    ))
 }
 
 fn validate_window(

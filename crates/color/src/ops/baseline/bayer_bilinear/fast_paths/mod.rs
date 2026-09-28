@@ -1,8 +1,8 @@
 use super::*;
 
-/// Demosaics RGGB (or, with channels swapped, BGGR) rows and returns the
-/// backend of the interior kernel: the vector backend when any interior row
-/// ran vector registers, otherwise the specialized scalar loop.
+/// Demosaics RGGB (or, with channels swapped, BGGR) rows. Interior rows
+/// report the vector backend when they ran vector registers, otherwise the
+/// specialized scalar loop; border rows are scalar.
 #[inline(always)]
 pub(crate) fn demosaic_rggb_bilinear_fast<
     const BGR: bool,
@@ -10,40 +10,29 @@ pub(crate) fn demosaic_rggb_bilinear_fast<
     const GREEN_SMOOTHED: bool,
 >(
     src_rows: &eidos_core::VisibleRows<'_>,
-    dst_rows: &mut eidos_core::VisibleRowsMut<'_>,
+    dst: &mut eidos_core::FrameLease,
     width: usize,
     height: usize,
-) -> EidosResult<CvBackendKind> {
+) -> EidosResult<DemosaicRun> {
     let plan = BayerDemosaicPlan::new(BayerPattern::Rggb);
-    let mut backend = CvBackendKind::ScalarSpecialized;
     // The portable arrays lose to the scalar tables; every other backend
     // runs the vector rows.
     let vector = crate::rows::lane_backend() != CvBackendKind::ScalarSpecialized;
-    let mut result = Ok(());
-    dst_rows.for_each_row_mut(|y, mut dst_row| {
-        if result.is_err() {
-            return;
-        }
+    run_demosaic_rows(dst, width, |y, dst| {
         let border_row = y == 0 || y + 1 == height || width < 3;
-        let rows = match if border_row {
+        let rows = if border_row {
             demosaic_row_triplet(src_rows, y, height)
         } else {
             demosaic_interior_row_triplet(src_rows, y)
-        } {
-            Ok(rows) => rows,
-            Err(err) => {
-                result = Err(err);
-                return;
-            }
-        };
-        let dst = dst_row.data();
+        }?;
         if border_row {
             for (x, pixel) in dst.chunks_exact_mut(BPP).take(width).enumerate() {
                 let rgb = demosaic_pixel_from_rows(rows, plan, y, width, x);
                 write_bilinear_fast_pixel::<BGR, BPP>(pixel, rgb.r, rgb.g, rgb.b);
             }
-            return;
+            return Ok(CvBackendKind::ScalarSpecialized);
         }
+        let mut backend = CvBackendKind::ScalarSpecialized;
 
         let top = rows.rows[0].data;
         let center = rows.rows[1].data;
@@ -145,8 +134,8 @@ pub(crate) fn demosaic_rggb_bilinear_fast<
             last.g,
             last.b,
         );
-    });
-    result.map(|()| backend)
+        Ok(backend)
+    })
 }
 
 /// [`demosaic_rggb_bilinear_fast`] for the green-first GBRG/GRBG patterns.
@@ -158,41 +147,30 @@ pub(crate) fn demosaic_green_start_bilinear_fast<
     const RED_FIRST_ON_EVEN: bool,
 >(
     src_rows: &eidos_core::VisibleRows<'_>,
-    dst_rows: &mut eidos_core::VisibleRowsMut<'_>,
+    dst: &mut eidos_core::FrameLease,
     width: usize,
     height: usize,
     pattern: BayerPattern,
-) -> EidosResult<CvBackendKind> {
+) -> EidosResult<DemosaicRun> {
     let plan = BayerDemosaicPlan::new(pattern);
-    let mut backend = CvBackendKind::ScalarSpecialized;
     // The portable arrays lose to the scalar tables; every other backend
     // runs the vector rows.
     let vector = crate::rows::lane_backend() != CvBackendKind::ScalarSpecialized;
-    let mut result = Ok(());
-    dst_rows.for_each_row_mut(|y, mut dst_row| {
-        if result.is_err() {
-            return;
-        }
+    run_demosaic_rows(dst, width, |y, dst| {
         let border_row = y == 0 || y + 1 == height || width < 3;
-        let rows = match if border_row {
+        let rows = if border_row {
             demosaic_row_triplet(src_rows, y, height)
         } else {
             demosaic_interior_row_triplet(src_rows, y)
-        } {
-            Ok(rows) => rows,
-            Err(err) => {
-                result = Err(err);
-                return;
-            }
-        };
-        let dst = dst_row.data();
+        }?;
         if border_row {
             for (x, pixel) in dst.chunks_exact_mut(BPP).take(width).enumerate() {
                 let rgb = demosaic_pixel_from_rows(rows, plan, y, width, x);
                 write_bilinear_fast_pixel::<BGR, BPP>(pixel, rgb.r, rgb.g, rgb.b);
             }
-            return;
+            return Ok(CvBackendKind::ScalarSpecialized);
         }
+        let mut backend = CvBackendKind::ScalarSpecialized;
 
         let first = demosaic_pixel_from_rows(rows, plan, y, width, 0);
         write_bilinear_fast_components_at::<BGR, BPP>(dst, 0, first.r, first.g, first.b);
@@ -361,6 +339,6 @@ pub(crate) fn demosaic_green_start_bilinear_fast<
             last.g,
             last.b,
         );
-    });
-    result.map(|()| backend)
+        Ok(backend)
+    })
 }

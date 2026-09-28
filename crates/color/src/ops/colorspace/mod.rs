@@ -5,6 +5,11 @@ use crate::ops::baseline::{
 };
 use eidos_core::FrameLease;
 
+pub(crate) const RGB_TO_YCBCR: PackedColorTransform =
+    PackedColorTransform::Split(rgb_to_ycbcr_rows, rgb_to_ycbcr_row);
+pub(crate) const YCBCR_TO_RGB: PackedColorTransform =
+    PackedColorTransform::Split(ycbcr_to_rgb_rows, ycbcr_to_rgb_row);
+
 /// Declares a packed color-space operation's paths, constructor and
 /// telemetry.
 ///
@@ -186,7 +191,7 @@ impl RgbToYcbcrFrame {
     pub fn apply(&mut self, args: ColorConvertArgs<'_>) -> EidosResult<()> {
         let (input, output_format) = (args.src.descriptor(), args.dst.descriptor().fourcc);
         measure_color(&mut self.metrics, &input, output_format, None, || {
-            convert_packed_color(args, PackedColorTransform::Frame(rgb_to_ycbcr_rows))
+            convert_packed_color(args, RGB_TO_YCBCR)
         })
     }
 
@@ -237,7 +242,7 @@ impl YcbcrToRgbFrame {
     pub fn apply(&mut self, args: ColorConvertArgs<'_>) -> EidosResult<()> {
         let (input, output_format) = (args.src.descriptor(), args.dst.descriptor().fourcc);
         measure_color(&mut self.metrics, &input, output_format, None, || {
-            convert_packed_color(args, PackedColorTransform::Frame(ycbcr_to_rgb_rows))
+            convert_packed_color(args, YCBCR_TO_RGB)
         })
     }
 

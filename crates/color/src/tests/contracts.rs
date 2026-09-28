@@ -248,8 +248,20 @@ fn expected_bayer_vector_backend() -> CvBackendKind {
 
 #[test]
 fn bayer_demosaic_reports_the_vector_rows_for_both_algorithms() {
-    let bayer = fixture(FixtureFormat::BayerRggb, 64);
-    let mut dst = fixture(FixtureFormat::Rgba, 64);
+    // Border rows are scalar; eight rows leave the interior vector rows the
+    // majority of the output.
+    let tall = |format| {
+        FrameFixture::new(FixtureSize {
+            width: 64,
+            height: 8,
+        })
+        .format(format)
+        .pattern(FixturePattern::HorizontalGradient)
+        .build()
+        .expect("fixture")
+    };
+    let bayer = tall(FixtureFormat::BayerRggb);
+    let mut dst = tall(FixtureFormat::Rgba);
     for algorithm in [
         BayerDemosaicAlgorithm::GreenSmoothedBilinear3x3,
         BayerDemosaicAlgorithm::Bilinear3x3,

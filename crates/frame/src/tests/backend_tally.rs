@@ -1,4 +1,4 @@
-use crate::backend_tally::{capture, note, tally};
+use crate::backend_tally::{capture, note, tally, tally_summary};
 use eidos_core::CvBackendKind;
 
 #[test]
@@ -14,6 +14,19 @@ fn tally_reports_the_backend_that_wrote_most_output_pixels() {
         note(CvBackendKind::ScalarSpecialized, 96);
     });
     assert_eq!(backend, CvBackendKind::ScalarSpecialized);
+}
+
+#[test]
+fn reused_counts_start_empty() {
+    for _ in 0..3 {
+        let ((), summary) = tally_summary(CvBackendKind::Scalar, || {
+            note(CvBackendKind::PortableSimd, 7);
+            let ((), inner) = tally_summary(CvBackendKind::Scalar, || note(CvBackendKind::Neon, 2));
+            assert_eq!((inner.backend, inner.pixels), (CvBackendKind::Neon, 2));
+        });
+        assert_eq!(summary.backend, CvBackendKind::PortableSimd);
+        assert_eq!(summary.pixels, 9);
+    }
 }
 
 #[test]

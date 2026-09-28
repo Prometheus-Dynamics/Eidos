@@ -149,25 +149,16 @@ pub fn fill_luma_remap_nearest(
 }
 
 /// [`fill_luma_remap_nearest`], returning the widest kernel backend any row
-/// used: identity rows are row copies, the rest sample pixel by pixel.
+/// used, identity rows being row copies and the rest sampled pixel by pixel,
+/// and the executor that ran the rows.
 pub(crate) fn fill_luma_remap_nearest_routed(
     border: BorderMode,
     src: LumaRows<'_>,
     source: SampleSize,
     map: &DenseRemapMap,
     dst: &mut [u8],
-) -> EidosResult<CvBackendKind> {
-    let mut backend = CvBackendKind::Scalar;
-    if dst.len() != map.width.saturating_mul(map.height) {
-        return Err(EidosError::InvalidFrameDescriptor {
-            reason: "dense remap output length must match map dimensions",
-        });
-    }
-    for y in 0..map.height {
-        let row_start = y * map.width;
-        let row_end = row_start + map.width;
-        let map_row = &map.points[row_start..row_end];
-        let dst_row = &mut dst[row_start..row_end];
+) -> EidosResult<RemapRun> {
+    for_each_remap_row(map, dst, |y, map_row, dst_row| {
         if border == BorderMode::Clamp
             && y < source.height
             && map.width <= source.width
@@ -175,11 +166,9 @@ pub(crate) fn fill_luma_remap_nearest_routed(
         {
             let src_row = src.row(y)?;
             dst_row.copy_from_slice(&src_row.data()[..map.width]);
-            backend = widest_backend(backend, CvBackendKind::ScalarSpecialized);
-            continue;
+            return Ok(CvBackendKind::ScalarSpecialized);
         }
-        for (x, out) in dst_row.iter_mut().enumerate() {
-            let point = map_row[x];
+        for (point, out) in map_row.iter().zip(dst_row.iter_mut()) {
             if !point.x.is_finite() || !point.y.is_finite() {
                 return Err(EidosError::InvalidFrameDescriptor {
                     reason: "dense remap coordinates must be finite",
@@ -194,8 +183,8 @@ pub(crate) fn fill_luma_remap_nearest_routed(
                 point.y.round() as i32,
             )?;
         }
-    }
-    Ok(backend)
+        Ok(CvBackendKind::Scalar)
+    })
 }
 
 pub fn fill_luma_remap_bilinear(
@@ -209,39 +198,78 @@ pub fn fill_luma_remap_bilinear(
 }
 
 /// [`fill_luma_remap_bilinear`], returning the widest kernel backend any row
-/// used: the x86/NEON half-pixel leaf, a clamp-specialized scalar row, or
-/// generic per-sample interpolation.
+/// used, the x86/NEON half-pixel leaf, a clamp-specialized scalar row, or
+/// generic per-sample interpolation, and the executor that ran the rows.
 pub(crate) fn fill_luma_remap_bilinear_routed(
     border: BorderMode,
     src: LumaRows<'_>,
     source: SampleSize,
     map: &DenseRemapMap,
     dst: &mut [u8],
-) -> EidosResult<CvBackendKind> {
-    let mut backend = CvBackendKind::Scalar;
-    if dst.len() != map.width.saturating_mul(map.height) {
-        return Err(EidosError::InvalidFrameDescriptor {
-            reason: "dense remap output length must match map dimensions",
-        });
-    }
-    for y in 0..map.height {
-        let row_start = y * map.width;
-        let row_end = row_start + map.width;
-        let map_row = &map.points[row_start..row_end];
-        let dst_row = &mut dst[row_start..row_end];
+) -> EidosResult<RemapRun> {
+    for_each_remap_row(map, dst, |_, map_row, dst_row| {
         if border == BorderMode::Clamp
             && let Some(row_backend) =
                 fill_luma_remap_bilinear_clamp_row(src, source, map_row, dst_row)?
         {
-            backend = widest_backend(backend, row_backend);
-            continue;
+            return Ok(row_backend);
         }
         for (point, out) in map_row.iter().zip(dst_row.iter_mut()) {
             *out =
                 sample_luma_bilinear(border, src, source.width, source.height, point.x, point.y)?;
         }
+        Ok(CvBackendKind::Scalar)
+    })
+}
+
+/// The widest backend a dense remap's rows used and the executor that ran
+/// them.
+pub(crate) type RemapRun = (CvBackendKind, eidos_frame::row_execution::ExecutionSummary);
+
+/// Runs `row(y, map_row, dst_row)` over every row of `map` and `dst`, which
+/// returns the backend that wrote the row. Rows go to Rayon when the shared
+/// automatic scheduler accepts the output; each row is independent.
+fn for_each_remap_row<F>(map: &DenseRemapMap, dst: &mut [u8], row: F) -> EidosResult<RemapRun>
+where
+    F: Fn(usize, &[RemapPoint], &mut [u8]) -> EidosResult<CvBackendKind> + Sync,
+{
+    if dst.len() != map.width.saturating_mul(map.height) {
+        return Err(EidosError::InvalidFrameDescriptor {
+            reason: "dense remap output length must match map dimensions",
+        });
     }
-    Ok(backend)
+    let serial = eidos_frame::row_execution::ExecutionSummary::serial();
+    if map.width == 0 {
+        return Ok((CvBackendKind::Scalar, serial));
+    }
+    #[cfg(feature = "rayon")]
+    if eidos_frame::row_execution::auto_prefers_rayon(map.height, dst.len()) {
+        use rayon::prelude::*;
+        let workers = rayon::current_num_threads();
+        let backend = dst
+            .par_chunks_mut(map.width)
+            .zip(map.points.par_chunks(map.width))
+            .enumerate()
+            .with_min_len(map.height.div_ceil(workers.saturating_mul(4)).max(1))
+            .map(|(y, (dst_row, map_row))| row(y, map_row, dst_row))
+            .try_reduce(|| CvBackendKind::Scalar, |a, b| Ok(widest_backend(a, b)))?;
+        return Ok((
+            backend,
+            eidos_frame::row_execution::ExecutionSummary::from_parallelism(
+                eidos_core::CvParallelismKind::Rayon,
+                workers,
+            ),
+        ));
+    }
+    let mut backend = CvBackendKind::Scalar;
+    for (y, (dst_row, map_row)) in dst
+        .chunks_exact_mut(map.width)
+        .zip(map.points.chunks_exact(map.width))
+        .enumerate()
+    {
+        backend = widest_backend(backend, row(y, map_row, dst_row)?);
+    }
+    Ok((backend, serial))
 }
 
 /// The more specialized of two kernel backends: vector over specialized

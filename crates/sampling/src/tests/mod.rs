@@ -818,3 +818,76 @@ pub(super) fn sampling_ops_match_free_functions_and_report_their_route() {
         .unwrap();
     assert_eq!(sampler.metrics().selected_backend, CvBackendKind::Scalar);
 }
+
+/// Dense remaps run their independent rows on Rayon once the output clears
+/// the automatic gate; the rows write what the serial loop writes.
+#[cfg(feature = "rayon")]
+#[test]
+fn dense_remap_rayon_rows_match_serial_rows() {
+    use eidos_core::{CvInstrumentedOp, CvMetricsLevel, CvParallelismKind};
+    let (width, height) = (509usize, 300usize);
+    let frame = FrameFixture::new(FixtureSize {
+        width: width as u32,
+        height: height as u32,
+    })
+    .format(FixtureFormat::Rgb3)
+    .stride_padding(3)
+    .pattern(FixturePattern::DeterministicNoise {
+        seed: 23,
+        low: 0,
+        high: 255,
+    })
+    .build()
+    .expect("frame");
+    let source = luma_source(&frame, LumaPolicy::PreferNative).expect("luma");
+    // Identity rows, half-pixel rows and skewed rows that leave the frame.
+    let points = (0..height)
+        .flat_map(|y| {
+            (0..width).map(move |x| match y % 3 {
+                0 => RemapPoint {
+                    x: x as f32,
+                    y: y as f32,
+                },
+                1 => RemapPoint {
+                    x: x as f32 + 0.5,
+                    y: y as f32 + 0.5,
+                },
+                _ => RemapPoint {
+                    x: x as f32 * 1.1 - 7.3,
+                    y: y as f32 * 0.9 + x as f32 * 0.05,
+                },
+            })
+        })
+        .collect::<Vec<_>>();
+    let map = DenseRemapMap::new(width, height, points).unwrap();
+    for border in [
+        BorderMode::Clamp,
+        BorderMode::Constant(9),
+        BorderMode::Reflect101,
+    ] {
+        for linear in [false, true] {
+            let [(serial, serial_kind), (parallel, parallel_kind)] = [1, 2].map(|threads| {
+                rayon::ThreadPoolBuilder::new()
+                    .num_threads(threads)
+                    .build()
+                    .expect("pool")
+                    .install(|| {
+                        let mut remapper =
+                            LumaRemapper::new().with_metrics_level(CvMetricsLevel::Summary);
+                        let mut out = vec![0u8; width * height];
+                        if linear {
+                            remapper.remap_bilinear(border, source, &map, &mut out)
+                        } else {
+                            remapper.remap_nearest(border, source, &map, &mut out)
+                        }
+                        .expect("remap");
+                        (out, remapper.metrics().selected_parallelism)
+                    })
+            });
+            let what = format!("{border:?} linear={linear}");
+            assert_eq!(serial_kind, CvParallelismKind::Serial, "{what}");
+            assert_eq!(parallel_kind, CvParallelismKind::Rayon, "{what}");
+            assert!(serial == parallel, "{what} output differs");
+        }
+    }
+}

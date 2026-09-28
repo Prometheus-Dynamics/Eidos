@@ -92,12 +92,14 @@ pub fn sample_cell_grid_luma_into(
     cell: SampleSize,
     dst: &mut [u8],
 ) -> EidosResult<()> {
-    sample_cell_grid_luma_routed(mode, border, src, source, grid, cell, dst).map(|_| ())
+    sample_cell_grid_luma_routed(mode, border, src, source, grid, cell, dst, &mut Vec::new())
+        .map(|_| ())
 }
 
 /// [`sample_cell_grid_luma_into`], returning the kernel backend: the vector
 /// column sums or the specialized scalar loop for Clamp means over native
-/// luma, generic per-cell sampling otherwise.
+/// luma, generic per-cell sampling otherwise. `column_sums` is the vector
+/// route's scratch row, kept by the caller between calls.
 pub(crate) fn sample_cell_grid_luma_routed(
     mode: CellSamplerMode,
     border: BorderMode,
@@ -106,6 +108,7 @@ pub(crate) fn sample_cell_grid_luma_routed(
     grid: GridSampler,
     cell: SampleSize,
     dst: &mut [u8],
+    column_sums: &mut Vec<i16>,
 ) -> EidosResult<CvBackendKind> {
     validate_grid_sampler(grid)?;
     validate_patch_size(cell)?;
@@ -117,7 +120,14 @@ pub(crate) fn sample_cell_grid_luma_routed(
     }
     if cell_grid_uses_mean_clamp_native(mode, border, src.kind()) {
         if cell_mean::column_sums_apply(source, grid, cell) {
-            return cell_mean::sample_cell_grid_mean_clamp_columns(src, source, grid, cell, dst);
+            return cell_mean::sample_cell_grid_mean_clamp_columns(
+                src,
+                source,
+                grid,
+                cell,
+                dst,
+                column_sums,
+            );
         }
         sample_cell_grid_luma_mean_clamp_native(src, source, grid, cell, dst)?;
         return Ok(CvBackendKind::ScalarSpecialized);

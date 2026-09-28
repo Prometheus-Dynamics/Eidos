@@ -417,3 +417,75 @@ fn integer_translation_auto_route_matches_serial_and_reports_selected_executor()
 fn expected_linear_translation_backend() -> CvBackendKind {
     super::vector_routes::vector_backend()
 }
+
+/// Half-size area and linear downscales run on Rayon with the serial route's
+/// bytes. The nearest integer downscale weighs its source, so a single-byte
+/// source whose output alone is below the automatic gate still goes to
+/// Rayon.
+#[cfg(feature = "rayon")]
+#[test]
+fn downscales_gate_rayon_on_the_source_they_read() {
+    let src_size = FixtureSize {
+        width: 1016,
+        height: 600,
+    };
+    let cases = [
+        (Interpolation::Area, 2),
+        (Interpolation::Linear, 2),
+        (Interpolation::Nearest, 2),
+        (Interpolation::Nearest, 4),
+    ];
+    for format in [FixtureFormat::R8, FixtureFormat::Rgb3, FixtureFormat::Rgba] {
+        let src = FrameFixture::new(src_size)
+            .format(format)
+            .stride_padding(3)
+            .pattern(FixturePattern::DeterministicNoise {
+                seed: 41,
+                low: 0,
+                high: 255,
+            })
+            .build()
+            .expect("src");
+        for (interpolation, factor) in cases {
+            let [(serial, serial_kind), (parallel, parallel_kind)] = [1, 2].map(|threads| {
+                rayon::ThreadPoolBuilder::new()
+                    .num_threads(threads)
+                    .build()
+                    .expect("pool")
+                    .install(|| {
+                        let mut dst = FrameFixture::new(FixtureSize {
+                            width: src_size.width / factor,
+                            height: src_size.height / factor,
+                        })
+                        .format(format)
+                        .stride_padding(5)
+                        .build()
+                        .expect("dst");
+                        let mut resizer =
+                            NearestResizer::new().with_metrics_level(CvMetricsLevel::Summary);
+                        resizer
+                            .apply(ResizeArgs {
+                                src: &src,
+                                dst: &mut dst,
+                                interpolation,
+                            })
+                            .expect("resize");
+                        (
+                            dst.planes().pop().expect("plane").data().to_vec(),
+                            resizer.metrics().selected_parallelism,
+                        )
+                    })
+            });
+            let what = format!("{format:?} {interpolation:?} 1/{factor}");
+            assert_eq!(serial_kind, CvParallelismKind::Serial, "{what}");
+            // AArch64 keeps these bandwidth-bound rows serial at this size.
+            let expected = if cfg!(target_arch = "aarch64") {
+                CvParallelismKind::Serial
+            } else {
+                CvParallelismKind::Rayon
+            };
+            assert_eq!(parallel_kind, expected, "{what}");
+            assert!(serial == parallel, "{what} output differs");
+        }
+    }
+}

@@ -461,28 +461,48 @@ fn calculate_joint_histogram(
     let offsets = packed_channel_offsets(channels);
     let bin_count = bins_per_channel.saturating_mul(bins_per_channel);
     let pixels = shape.width.saturating_mul(shape.height);
-    let policy = joint_histogram_execution_policy(pixels, bin_count);
+    let accumulate = |histogram: &mut [u32], _: usize, row: &[u8]| {
+        if bins_per_channel == 256 {
+            for pixel in row.chunks_exact(bytes_per_pixel).take(shape.width) {
+                let index = usize::from(pixel[offsets.r]) * 256 + usize::from(pixel[offsets.g]);
+                histogram[index] = histogram[index].saturating_add(1);
+            }
+        } else {
+            for pixel in row.chunks_exact(bytes_per_pixel).take(shape.width) {
+                let first = usize::from(pixel[offsets.r]) * bins_per_channel / 256;
+                let second = usize::from(pixel[offsets.g]) * bins_per_channel / 256;
+                let index = first * bins_per_channel + second;
+                histogram[index] = histogram[index].saturating_add(1);
+            }
+        }
+        Ok(())
+    };
+    let visible_bytes = shape.row_bytes.saturating_mul(shape.height);
+    if !joint_histogram_prefers_rayon(pixels, bin_count, shape.height, visible_bytes) {
+        // One serial fold counts straight into the caller's bins.
+        bins_out.fill(0);
+        let bins = std::sync::Mutex::new(Some(bins_out));
+        let (_, execution) = eidos_frame::row_execution::fold_visible_rows_with_policy(
+            src.frame(),
+            0,
+            RowExecutionPolicy::Serial,
+            || {
+                bins.lock()
+                    .ok()
+                    .and_then(|mut bins| bins.take())
+                    .unwrap_or_default()
+            },
+            |histogram, y, row| accumulate(histogram, y, row),
+            |_, _| Ok(()),
+        )?;
+        return Ok((execution, bytes_per_pixel));
+    }
     let (histogram, execution) = eidos_frame::row_execution::fold_visible_rows_with_policy(
         src.frame(),
         0,
-        policy,
+        RowExecutionPolicy::Rayon,
         || vec![0u32; bin_count],
-        |histogram, _, row| {
-            if bins_per_channel == 256 {
-                for pixel in row.chunks_exact(bytes_per_pixel).take(shape.width) {
-                    let index = usize::from(pixel[offsets.r]) * 256 + usize::from(pixel[offsets.g]);
-                    histogram[index] = histogram[index].saturating_add(1);
-                }
-            } else {
-                for pixel in row.chunks_exact(bytes_per_pixel).take(shape.width) {
-                    let first = usize::from(pixel[offsets.r]) * bins_per_channel / 256;
-                    let second = usize::from(pixel[offsets.g]) * bins_per_channel / 256;
-                    let index = first * bins_per_channel + second;
-                    histogram[index] = histogram[index].saturating_add(1);
-                }
-            }
-            Ok(())
-        },
+        |histogram, y, row| accumulate(histogram, y, row),
         |left, right| {
             for (left_bin, right_bin) in left.iter_mut().zip(right) {
                 *left_bin = left_bin.saturating_add(right_bin);
@@ -494,14 +514,19 @@ fn calculate_joint_histogram(
     Ok((execution, bytes_per_pixel))
 }
 
-fn joint_histogram_execution_policy(pixels: usize, bin_count: usize) -> RowExecutionPolicy {
+/// Whether the joint histogram folds on Rayon: a parallel fold initializes
+/// and merges a full bin array per task, so it needs enough samples per bin,
+/// and then the shared automatic scheduler's gates.
+fn joint_histogram_prefers_rayon(
+    pixels: usize,
+    bin_count: usize,
+    rows: usize,
+    visible_bytes: usize,
+) -> bool {
     let parallel_break_even =
         bin_count.saturating_mul(JOINT_HISTOGRAM_MIN_SAMPLES_PER_BIN_FOR_PARALLEL);
-    if pixels >= parallel_break_even {
-        RowExecutionPolicy::Auto
-    } else {
-        RowExecutionPolicy::Serial
-    }
+    pixels >= parallel_break_even
+        && eidos_frame::row_execution::auto_prefers_rayon(rows, visible_bytes)
 }
 
 fn record_joint_histogram_metrics(

@@ -117,6 +117,19 @@ pub(crate) fn native_lanes() -> bool {
     )
 }
 
+/// The row-execution hint for packed pixel rows, `native` when they run
+/// native vector kernels. On AArch64 those rows are bandwidth-bound: on the
+/// 4-core CM5, Rayon measured 1.0-1.7x slower than serial rows at 1080p.
+/// Other rows keep the balanced gate.
+pub(crate) fn packed_row_hint(native: bool) -> eidos_frame::row_execution::RowExecutionWorkHint {
+    use eidos_frame::row_execution::RowExecutionWorkHint;
+    if native {
+        RowExecutionWorkHint::BandwidthBound
+    } else {
+        RowExecutionWorkHint::Balanced
+    }
+}
+
 /// Rec.601 luma `(77r + 150g + 29b + ROUND) >> 8` per lane. The sum stays
 /// below `2^16`, so wrapping 16-bit lanes hold it exactly as unsigned; the
 /// mask after the arithmetic shift drops the sign extension.

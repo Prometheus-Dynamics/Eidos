@@ -90,10 +90,19 @@ pub(crate) fn luma_roi(
     result
 }
 
+/// Copies a single-plane source into `dst` on the calling thread: one copy
+/// when both planes are tight, else row by row.
 pub(crate) fn copy_single_plane_to_luma(
     src: &eidos_core::FrameLease,
     dst: &mut eidos_core::LumaFrame,
 ) -> EidosResult<()> {
+    if let Some(src_data) = src.try_as_contiguous_visible_plane(0)?
+        && let Some(dst_data) = dst.as_frame_mut().try_as_contiguous_visible_plane_mut(0)?
+        && src_data.len() == dst_data.len()
+    {
+        dst_data.copy_from_slice(src_data);
+        return Ok(());
+    }
     let width = src.plane_shape(0)?.width;
     let src_rows = src.visible_rows(0)?;
     let mut dst_rows = dst.as_frame_mut().visible_rows_mut(0)?;

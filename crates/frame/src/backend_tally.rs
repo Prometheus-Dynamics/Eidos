@@ -45,6 +45,12 @@ impl Counts {
         }
     }
 
+    fn clear(&mut self) {
+        for count in &mut self.0 {
+            *count.get_mut() = 0;
+        }
+    }
+
     fn total(&self) -> u64 {
         self.0
             .iter()
@@ -66,26 +72,36 @@ impl Counts {
     }
 }
 
+/// Finished counts each thread keeps for reuse, enough for tallies nested
+/// this deep, so a tallied call does not allocate once warm.
+const SPARE_COUNTS: usize = 4;
+
 thread_local! {
     static CURRENT: RefCell<Option<Arc<Counts>>> = const { RefCell::new(None) };
-    /// The count of this thread's last finished tally, reused by the next
-    /// so a tallied call allocates nothing in steady state.
-    static SPARE: RefCell<Option<Arc<Counts>>> = const { RefCell::new(None) };
+    static SPARE: RefCell<[Option<Arc<Counts>>; SPARE_COUNTS]> =
+        const { RefCell::new([const { None }; SPARE_COUNTS]) };
 }
 
-/// A zeroed count: the spare one when no worker still holds it.
+/// A zeroed count: a spare one when this thread has it, else a new one.
 fn fresh_counts() -> Arc<Counts> {
-    let spare = SPARE.with(|spare| spare.borrow_mut().take());
-    match spare {
-        Some(mut counts) => match Arc::get_mut(&mut counts) {
-            Some(unique) => {
-                *unique = Counts::default();
-                counts
-            }
-            None => Arc::default(),
-        },
-        None => Arc::default(),
-    }
+    SPARE
+        .with(|spare| spare.borrow_mut().iter_mut().find_map(Option::take))
+        .unwrap_or_default()
+}
+
+/// Keeps `counts` for the next tally on this thread. A count that is still
+/// shared (a captured context outlived the call) or that finds no free slot
+/// is dropped.
+fn recycle(mut counts: Arc<Counts>) {
+    let Some(unique) = Arc::get_mut(&mut counts) else {
+        return;
+    };
+    unique.clear();
+    SPARE.with(|spare| {
+        if let Some(slot) = spare.borrow_mut().iter_mut().find(|slot| slot.is_none()) {
+            *slot = Some(counts);
+        }
+    });
 }
 
 /// What one tallied call wrote.
@@ -119,7 +135,7 @@ pub fn tally_summary<T>(fallback: CvBackendKind, work: impl FnOnce() -> T) -> (T
         backend: counts.majority().unwrap_or(fallback),
         pixels: counts.total(),
     };
-    SPARE.with(|spare| *spare.borrow_mut() = Some(counts));
+    recycle(counts);
     (value, summary)
 }
 

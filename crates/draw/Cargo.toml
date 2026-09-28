@@ -20,6 +20,7 @@ eidos-motion.workspace = true
 
 [dev-dependencies]
 eidos-test-fixtures.workspace = true
+rayon.workspace = true
 
 [features]
 default = []
