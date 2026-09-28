@@ -753,21 +753,15 @@ pub(super) fn sampling_ops_match_free_functions_and_report_their_route() {
     assert_eq!(metrics.input_format, Some(eidos_core::FourCc::R8));
     assert_eq!(metrics.output_format, Some(eidos_core::FourCc::R8));
     assert_eq!(metrics.selected_path, CvPathKind::Native);
-    #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
-    let half_pixel_backend =
-        if eidos_core::detected_x86_features().supports(eidos_core::X86Feature::Sse2) {
-            CvBackendKind::X86Sse2
-        } else {
-            CvBackendKind::ScalarSpecialized
-        };
-    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
-    let half_pixel_backend = CvBackendKind::Neon;
-    #[cfg(not(any(
-        all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")),
-        all(feature = "neon", target_arch = "aarch64")
-    )))]
-    let half_pixel_backend = CvBackendKind::ScalarSpecialized;
-    assert_eq!(metrics.selected_backend, half_pixel_backend);
+    // Half-pixel identity rows and covering cell means run the vector lanes
+    // on whatever backend dispatch selects.
+    struct Probe;
+    impl eidos_frame::vector::U8Kernel for Probe {
+        type Output = ();
+        fn run<V: eidos_frame::vector::U8x>(self) {}
+    }
+    let lanes_backend = eidos_frame::vector::dispatch(Probe).1;
+    assert_eq!(metrics.selected_backend, lanes_backend);
 
     // Mirror borders never take a clamp-specialized row.
     remapper
@@ -810,10 +804,8 @@ pub(super) fn sampling_ops_match_free_functions_and_report_their_route() {
         )
         .unwrap();
     assert_eq!(cells, expected_cells);
-    assert_eq!(
-        sampler.metrics().selected_backend,
-        CvBackendKind::ScalarSpecialized
-    );
+    // Cells covering the row sum columns on the vector lanes.
+    assert_eq!(sampler.metrics().selected_backend, lanes_backend);
     sampler
         .sample_cells(
             CellSamplerMode::Max,

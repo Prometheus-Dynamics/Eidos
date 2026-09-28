@@ -2,6 +2,7 @@ use super::*;
 
 #[cfg(all(feature = "neon", target_arch = "aarch64"))]
 mod neon;
+mod vector;
 #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
 mod x86;
 
@@ -24,43 +25,47 @@ pub(crate) fn resize_area_half_fast(
         return None;
     }
 
-    let backend = resize_area_half_backend(dst_width, bpp);
-    let result = eidos_frame::row_execution::for_each_visible_row_mut_with_hint(
-        dst,
-        0,
-        eidos_frame::row_execution::RowExecutionWorkHint::BandwidthBound,
-        |dy, dst_row| {
-            let row0 = src_rows
-                .row(dy * 2)
-                .ok_or(EidosError::InvalidFrameDescriptor {
-                    reason: "area resize source row is outside frame data",
-                })?;
-            let row1 = src_rows
-                .row(dy * 2 + 1)
-                .ok_or(EidosError::InvalidFrameDescriptor {
-                    reason: "area resize source row is outside frame data",
-                })?;
-            let src0 = row0.data();
-            let src1 = row1.data();
-            let src_row_bytes = src_width.saturating_mul(bpp);
-            let dst_row_bytes = dst_width.saturating_mul(bpp);
-            if src0.len() < src_row_bytes
-                || src1.len() < src_row_bytes
-                || dst_row.len() < dst_row_bytes
-            {
-                return Err(EidosError::InvalidFrameDescriptor {
-                    reason: "area resize row is shorter than visible width",
-                });
-            }
-            let _ = resize_area_half_row_u8(
-                &src0[..src_row_bytes],
-                &src1[..src_row_bytes],
-                &mut dst_row[..dst_row_bytes],
-                bpp,
-            );
-            Ok(())
-        },
-    );
+    let (result, backend) =
+        eidos_frame::backend_tally::tally(CvBackendKind::ScalarSpecialized, || {
+            eidos_frame::row_execution::for_each_visible_row_mut_with_hint(
+                dst,
+                0,
+                eidos_frame::row_execution::RowExecutionWorkHint::BandwidthBound,
+                |dy, dst_row| {
+                    let row0 = src_rows
+                        .row(dy * 2)
+                        .ok_or(EidosError::InvalidFrameDescriptor {
+                            reason: "area resize source row is outside frame data",
+                        })?;
+                    let row1 =
+                        src_rows
+                            .row(dy * 2 + 1)
+                            .ok_or(EidosError::InvalidFrameDescriptor {
+                                reason: "area resize source row is outside frame data",
+                            })?;
+                    let src0 = row0.data();
+                    let src1 = row1.data();
+                    let src_row_bytes = src_width.saturating_mul(bpp);
+                    let dst_row_bytes = dst_width.saturating_mul(bpp);
+                    if src0.len() < src_row_bytes
+                        || src1.len() < src_row_bytes
+                        || dst_row.len() < dst_row_bytes
+                    {
+                        return Err(EidosError::InvalidFrameDescriptor {
+                            reason: "area resize row is shorter than visible width",
+                        });
+                    }
+                    let backend = resize_area_half_row_u8(
+                        &src0[..src_row_bytes],
+                        &src1[..src_row_bytes],
+                        &mut dst_row[..dst_row_bytes],
+                        bpp,
+                    );
+                    eidos_frame::backend_tally::note(backend, dst_width);
+                    Ok(())
+                },
+            )
+        });
     Some((result, backend))
 }
 
@@ -1029,35 +1034,37 @@ pub(crate) fn resize_nearest_integer_downscale_fast(
         return None;
     }
 
-    let backend = resize_nearest_integer_backend(factor_x, bpp, dst_width);
-    let result = eidos_frame::row_execution::for_each_visible_row_mut_with_hint(
-        dst,
-        0,
-        eidos_frame::row_execution::RowExecutionWorkHint::BandwidthBound,
-        |dy, dst_row| {
-            let src_row =
-                src_rows
-                    .row(dy * factor_y)
-                    .ok_or(EidosError::InvalidFrameDescriptor {
-                        reason: "nearest integer downscale source row is outside frame data",
-                    })?;
-            let src = src_row.data();
-            let needed_src = src_width.saturating_mul(bpp);
-            let needed_dst = dst_width.saturating_mul(bpp);
-            if src.len() < needed_src || dst_row.len() < needed_dst {
-                return Err(EidosError::InvalidFrameDescriptor {
-                    reason: "nearest integer downscale row is shorter than visible width",
-                });
-            }
-            let _ = resize_nearest_integer_row(
-                &src[..needed_src],
-                &mut dst_row[..needed_dst],
-                factor_x,
-                bpp,
-            );
-            Ok(())
-        },
-    );
+    let (result, backend) =
+        eidos_frame::backend_tally::tally(CvBackendKind::ScalarSpecialized, || {
+            eidos_frame::row_execution::for_each_visible_row_mut_with_hint(
+                dst,
+                0,
+                eidos_frame::row_execution::RowExecutionWorkHint::BandwidthBound,
+                |dy, dst_row| {
+                    let src_row = src_rows.row(dy * factor_y).ok_or(
+                        EidosError::InvalidFrameDescriptor {
+                            reason: "nearest integer downscale source row is outside frame data",
+                        },
+                    )?;
+                    let src = src_row.data();
+                    let needed_src = src_width.saturating_mul(bpp);
+                    let needed_dst = dst_width.saturating_mul(bpp);
+                    if src.len() < needed_src || dst_row.len() < needed_dst {
+                        return Err(EidosError::InvalidFrameDescriptor {
+                            reason: "nearest integer downscale row is shorter than visible width",
+                        });
+                    }
+                    let backend = resize_nearest_integer_row(
+                        &src[..needed_src],
+                        &mut dst_row[..needed_dst],
+                        factor_x,
+                        bpp,
+                    );
+                    eidos_frame::backend_tally::note(backend, dst_width);
+                    Ok(())
+                },
+            )
+        });
     Some((result, backend))
 }
 
@@ -1123,49 +1130,6 @@ pub(crate) fn resize_nearest_integer_upscale_fast(
     Some((result, CvBackendKind::ScalarSpecialized))
 }
 
-#[allow(unreachable_code)]
-fn resize_area_half_backend(dst_width: usize, bpp: usize) -> CvBackendKind {
-    if bpp != 1 || dst_width < 16 {
-        return CvBackendKind::ScalarSpecialized;
-    }
-    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
-    {
-        return CvBackendKind::Neon;
-    }
-    #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
-    if eidos_core::detected_x86_features().supports(eidos_core::X86Feature::Sse2) {
-        return CvBackendKind::X86Sse2;
-    }
-    #[cfg(feature = "simd")]
-    if eidos_frame::row_kernels::simd::is_hardware_accelerated() {
-        return CvBackendKind::PortableSimd;
-    }
-    CvBackendKind::ScalarSpecialized
-}
-
-#[allow(unreachable_code)]
-fn resize_nearest_integer_backend(factor_x: usize, bpp: usize, dst_width: usize) -> CvBackendKind {
-    if factor_x != 2 {
-        return CvBackendKind::ScalarSpecialized;
-    }
-    let _ = (bpp, dst_width);
-    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
-    if matches!((bpp, dst_width), (1 | 3, 16..) | (4, 4..)) {
-        return CvBackendKind::Neon;
-    }
-    #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
-    if matches!((bpp, dst_width), (1, 16..) | (4, 2..))
-        && eidos_core::detected_x86_features().supports(eidos_core::X86Feature::Sse2)
-    {
-        return CvBackendKind::X86Sse2;
-    }
-    #[cfg(feature = "simd")]
-    if bpp == 1 && dst_width >= 16 && eidos_frame::row_kernels::simd::is_hardware_accelerated() {
-        return CvBackendKind::PortableSimd;
-    }
-    CvBackendKind::ScalarSpecialized
-}
-
 fn resize_nearest_half_row_u8(src: &[u8], dst: &mut [u8]) -> CvBackendKind {
     let (written, vector_backend) = vector_resize_nearest_half_row_u8(src, dst);
     if written == dst.len() {
@@ -1180,6 +1144,11 @@ fn resize_nearest_half_row_u8(src: &[u8], dst: &mut [u8]) -> CvBackendKind {
 }
 
 fn resize_area_half_row_u8(row0: &[u8], row1: &[u8], dst: &mut [u8], bpp: usize) -> CvBackendKind {
+    if bpp == 3
+        && let Some(backend) = vector::area_half_row_packed3([row0, row1], dst)
+    {
+        return backend;
+    }
     if bpp == 1 {
         let (written, vector_backend) = vector_resize_area_half_row_u8(row0, row1, dst);
         if written == dst.len() {
@@ -1225,9 +1194,16 @@ fn resize_nearest_half_row_packed4(src: &[u8], dst: &mut [u8]) -> CvBackendKind 
 }
 
 fn resize_nearest_half_row_rgb3(src: &[u8], dst: &mut [u8]) -> CvBackendKind {
+    // NEON keeps its own row, whose `vuzp1` picks even lanes in registers;
+    // the shared lanes pick them through a stack round trip.
     let (written_pixels, vector_backend) = vector_resize_nearest_half_row_rgb3(src, dst);
     if written_pixels * 3 == dst.len() {
         return vector_backend;
+    }
+    if written_pixels == 0
+        && let Some(backend) = vector::nearest_half_row_packed3(src, dst)
+    {
+        return backend;
     }
     resize_nearest_half_row_rgb3_scalar(&src[written_pixels * 6..], &mut dst[written_pixels * 3..]);
     if written_pixels == 0 {

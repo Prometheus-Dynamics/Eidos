@@ -1,30 +1,44 @@
 use super::*;
+use eidos_core::CvBackendKind;
+
+mod rows;
 
 impl ContourFinder {
+    /// Traces every 4-connected boundary component in raster order. The
+    /// boundary test of each row runs up front on the vector lanes, so the
+    /// scan visits only flagged pixels, eight flags per word; the traces
+    /// themselves are sequential. Returns the lanes' backend.
     pub(crate) fn trace_raster_boundary_scan(
         &mut self,
         mask_rows: &[&[u8]],
         width: usize,
         height: usize,
         pixels: usize,
-    ) {
+    ) -> CvBackendKind {
         self.boundary_marks.ensure_clear(pixels);
         self.queue.clear();
+        let mut backend = CvBackendKind::ScalarSpecialized;
+        let mut flags = vec![0u8; width.next_multiple_of(8)];
         for y in 0..height {
-            for x in 0..width {
-                let index = y * width + x;
-                if self.boundary_marks.is_set(index)
-                    || !is_boundary_at(mask_rows, width, height, x, y)
-                {
-                    continue;
-                }
-                let contour = self.trace_boundary_component(mask_rows, width, height, x, y);
-                if !contour.points.is_empty() {
-                    self.contours.items.push(contour);
-                    self.hierarchy.push(ContourHierarchyEntry::default());
+            backend = rows::boundary_flags(mask_rows, width, height, y, &mut flags);
+            for (word_index, word) in flags.chunks_exact(8).enumerate() {
+                let mut bits = u64::from_le_bytes(word.try_into().expect("eight flags"));
+                while bits != 0 {
+                    let x = word_index * 8 + bits.trailing_zeros() as usize / 8;
+                    bits &= !(0xFF << (bits.trailing_zeros() / 8 * 8));
+                    let index = y * width + x;
+                    if self.boundary_marks.is_set(index) {
+                        continue;
+                    }
+                    let contour = self.trace_boundary_component(mask_rows, width, height, x, y);
+                    if !contour.points.is_empty() {
+                        self.contours.items.push(contour);
+                        self.hierarchy.push(ContourHierarchyEntry::default());
+                    }
                 }
             }
         }
+        backend
     }
 
     pub(crate) fn trace_boundary_component(

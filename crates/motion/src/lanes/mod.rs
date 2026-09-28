@@ -25,7 +25,9 @@ pub(crate) fn selected_backend() -> CvBackendKind {
 }
 
 /// How a luma row is stored, for sources the vector loads can split.
-/// YUYV needs a two-way byte deinterleave the lanes do not provide.
+/// YUYV keeps `eidos_frame`'s strided rows: split with `U8x::load2`, the
+/// lanes measured 1.15x slower on AVX2 and 1.7x slower on `wide`, whose
+/// `load2` gathers pixel by pixel.
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum LumaLayout {
     Native,

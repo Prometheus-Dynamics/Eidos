@@ -1,5 +1,7 @@
 use super::*;
 
+mod lanes;
+
 impl FrameRotator {
     /// Allocates a destination for rotating `src` by `rotation`, with the
     /// source's format, color space and timestamp and the rotated size.
@@ -180,69 +182,71 @@ fn rotate_quarter_turn(
             reason: "quarter-turn destination plane is shorter than its visible span".to_owned(),
         })?;
 
-    let (used_rayon, worker_threads) = match (bytes_per_pixel, rotation) {
-        (1, Rotation::Rotate90) => rotate_quarter_turn_layout::<1, true>(
-            src_data,
-            src_shape.stride,
-            dst_data,
-            dst_shape.stride,
-            src_width,
-            src_height,
-        ),
-        (1, Rotation::Rotate270) => rotate_quarter_turn_layout::<1, false>(
-            src_data,
-            src_shape.stride,
-            dst_data,
-            dst_shape.stride,
-            src_width,
-            src_height,
-        ),
-        (3, Rotation::Rotate90) => rotate_quarter_turn_layout::<3, true>(
-            src_data,
-            src_shape.stride,
-            dst_data,
-            dst_shape.stride,
-            src_width,
-            src_height,
-        ),
-        (3, Rotation::Rotate270) => rotate_quarter_turn_layout::<3, false>(
-            src_data,
-            src_shape.stride,
-            dst_data,
-            dst_shape.stride,
-            src_width,
-            src_height,
-        ),
-        (4, Rotation::Rotate90) => rotate_quarter_turn_layout::<4, true>(
-            src_data,
-            src_shape.stride,
-            dst_data,
-            dst_shape.stride,
-            src_width,
-            src_height,
-        ),
-        (4, Rotation::Rotate270) => rotate_quarter_turn_layout::<4, false>(
-            src_data,
-            src_shape.stride,
-            dst_data,
-            dst_shape.stride,
-            src_width,
-            src_height,
-        ),
-        _ => unreachable!("quarter-turn dispatch only accepts supported direct layouts"),
-    };
+    let ((used_rayon, worker_threads), backend) =
+        eidos_frame::backend_tally::tally(CvBackendKind::ScalarSpecialized, || {
+            match (bytes_per_pixel, rotation) {
+                (1, Rotation::Rotate90) => rotate_quarter_turn_layout::<1, true>(
+                    src_data,
+                    src_shape.stride,
+                    dst_data,
+                    dst_shape.stride,
+                    src_width,
+                    src_height,
+                ),
+                (1, Rotation::Rotate270) => rotate_quarter_turn_layout::<1, false>(
+                    src_data,
+                    src_shape.stride,
+                    dst_data,
+                    dst_shape.stride,
+                    src_width,
+                    src_height,
+                ),
+                (3, Rotation::Rotate90) => rotate_quarter_turn_layout::<3, true>(
+                    src_data,
+                    src_shape.stride,
+                    dst_data,
+                    dst_shape.stride,
+                    src_width,
+                    src_height,
+                ),
+                (3, Rotation::Rotate270) => rotate_quarter_turn_layout::<3, false>(
+                    src_data,
+                    src_shape.stride,
+                    dst_data,
+                    dst_shape.stride,
+                    src_width,
+                    src_height,
+                ),
+                (4, Rotation::Rotate90) => rotate_quarter_turn_layout::<4, true>(
+                    src_data,
+                    src_shape.stride,
+                    dst_data,
+                    dst_shape.stride,
+                    src_width,
+                    src_height,
+                ),
+                (4, Rotation::Rotate270) => rotate_quarter_turn_layout::<4, false>(
+                    src_data,
+                    src_shape.stride,
+                    dst_data,
+                    dst_shape.stride,
+                    src_width,
+                    src_height,
+                ),
+                _ => unreachable!("quarter-turn dispatch only accepts supported direct layouts"),
+            }
+        });
 
     let pixels = (src_width as u64).saturating_mul(src_height as u64);
     #[cfg(feature = "rayon")]
     if used_rayon {
-        return Ok(TransformExecution::rayon(
-            pixels,
-            bytes_per_pixel,
-            worker_threads,
-        ));
+        return Ok(
+            TransformExecution::rayon(pixels, bytes_per_pixel, worker_threads)
+                .with_backend(backend),
+        );
     }
     let _ = (used_rayon, worker_threads);
-    Ok(TransformExecution::serial(pixels, bytes_per_pixel))
+    Ok(TransformExecution::serial(pixels, bytes_per_pixel).with_backend(backend))
 }
 
 fn visible_plane_span(
@@ -289,13 +293,16 @@ fn rotate_quarter_turn_layout<const BYTES_PER_PIXEL: usize, const CLOCKWISE: boo
     ) {
         use rayon::prelude::*;
 
+        let tally = eidos_frame::backend_tally::capture();
         dst.par_chunks_mut(band_bytes)
             .take(band_count)
             .enumerate()
             .for_each(|(band_index, band)| {
-                rotate_quarter_turn_dispatched_band::<BYTES_PER_PIXEL, CLOCKWISE>(
-                    src, src_stride, band, dst_stride, src_width, src_height, band_index,
-                );
+                tally.run(|| {
+                    rotate_quarter_turn_dispatched_band::<BYTES_PER_PIXEL, CLOCKWISE>(
+                        src, src_stride, band, dst_stride, src_width, src_height, band_index,
+                    );
+                });
             });
         return (true, rayon::current_num_threads());
     }
@@ -338,6 +345,21 @@ fn rotate_quarter_turn_dispatched_band<const BYTES_PER_PIXEL: usize, const CLOCK
     band_index: usize,
 ) {
     if BYTES_PER_PIXEL == 1 {
+        let dst_y_start = band_index * QUARTER_TURN_BAND_ROWS;
+        let band_rows = (src_width - dst_y_start).min(QUARTER_TURN_BAND_ROWS);
+        if let Some(backend) = lanes::rotate_luma_band::<CLOCKWISE>(
+            src,
+            src_stride,
+            dst_band,
+            dst_stride,
+            src_width,
+            src_height,
+            dst_y_start,
+            band_rows,
+        ) {
+            eidos_frame::backend_tally::note(backend, band_rows * src_height);
+            return;
+        }
         rotate_luma_quarter_turn_band::<CLOCKWISE>(
             src, src_stride, dst_band, dst_stride, src_width, src_height, band_index,
         );

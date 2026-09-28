@@ -764,9 +764,14 @@ fn half_area_and_linear_packed_aliases_match_oracle_and_preserve_storage() {
                         destination_padding,
                     );
                     assert_eq!(op.metrics().selected_path, CvPathKind::Native);
+                    // Three-byte rows run the vector lanes where channel
+                    // splits are native; the rest stay on word code.
+                    let lanes = bpp == 3 && eidos_frame::vector::fast_channel_split();
                     assert_eq!(
-                        op.metrics().selected_backend,
-                        CvBackendKind::ScalarSpecialized
+                        op.metrics().selected_backend != CvBackendKind::ScalarSpecialized,
+                        lanes,
+                        "backend {:?}",
+                        op.metrics().selected_backend
                     );
                     assert_eq!(op.metrics().selected_parallelism, CvParallelismKind::Serial);
                     assert_eq!(op.metrics().worker_threads, 1);
@@ -874,10 +879,12 @@ fn nearest_half_packed3_aliases_match_even_pixel_oracle_and_preserve_storage() {
                     "source format={format:?} width={dst_width} height={dst_height}"
                 );
                 assert_eq!(op.metrics().selected_path, CvPathKind::Native);
-                assert!(matches!(
-                    op.metrics().selected_backend,
-                    CvBackendKind::ScalarSpecialized | CvBackendKind::Neon
-                ));
+                assert_eq!(
+                    op.metrics().selected_backend != CvBackendKind::ScalarSpecialized,
+                    eidos_frame::vector::fast_channel_split(),
+                    "backend {:?}",
+                    op.metrics().selected_backend
+                );
                 assert_eq!(op.metrics().selected_parallelism, CvParallelismKind::Serial);
                 assert_eq!(op.metrics().worker_threads, 1);
             }
@@ -2165,7 +2172,7 @@ fn quarter_turn_later_bands_and_tiles_cover_all_direct_layouts() {
         (FixtureFormat::Bgra, 4),
     ];
     let widths = [47u32, 48, 49, 63, 64, 65, 95, 96, 97];
-    let heights = [23u32, 24, 25, 31, 32, 33];
+    let heights = [23u32, 24, 25, 31, 32, 33, 64, 70];
 
     for (format, bytes_per_pixel) in formats {
         for width in widths {
@@ -2356,9 +2363,13 @@ fn quarter_turn_scalar_metrics_cover_luma_packed3_and_packed4() {
                 CvOperationId::GeometryFrameRotator
             );
             assert_eq!(op.metrics().selected_path, CvPathKind::Native);
+            // Luma turns run lane tiles where `store2` zips natively.
+            let lanes = bytes_per_pixel == 1 && eidos_frame::vector::fast_channel_split();
             assert_eq!(
-                op.metrics().selected_backend,
-                CvBackendKind::ScalarSpecialized
+                op.metrics().selected_backend != CvBackendKind::ScalarSpecialized,
+                lanes,
+                "backend {:?}",
+                op.metrics().selected_backend
             );
             assert_eq!(op.metrics().selected_parallelism, CvParallelismKind::Serial);
             assert_eq!(op.metrics().worker_threads, 1);

@@ -2,10 +2,8 @@ use super::*;
 use eidos_core::CvBackendKind;
 use eidos_frame::LumaSourceKind;
 
-#[cfg(all(feature = "neon", target_arch = "aarch64"))]
-mod neon;
-#[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
-mod x86;
+mod vector;
+
 pub fn sample_luma(
     border: BorderMode,
     src: LumaRows<'_>,
@@ -306,35 +304,23 @@ fn fill_luma_remap_bilinear_clamp_row(
                         reason: "native luma row is shorter than source width",
                     });
                 }
-                #[cfg(any(
-                    all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")),
-                    all(feature = "neon", target_arch = "aarch64")
-                ))]
                 if first.y - first_y_floor == 0.5
                     && source.width >= 2
                     && half_pixel_identity_row(map_row)
                 {
                     let interior = dst_row.len().min(source.width - 1);
-                    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
-                    let (written, vector_backend) = (
-                        neon::fill_linear_half_luma_row(data0, data1, &mut dst_row[..interior], 0),
-                        CvBackendKind::Neon,
-                    );
-                    #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
-                    let (written, vector_backend) = (
-                        x86::fill_linear_half_luma_row(data0, data1, &mut dst_row[..interior], 0),
-                        CvBackendKind::X86Sse2,
-                    );
+                    let backend =
+                        vector::fill_linear_half_luma_row(data0, data1, &mut dst_row[..interior]);
                     fill_luma_remap_bilinear_clamp_scalar_row(
                         data0,
                         data1,
                         source.width,
-                        &map_row[written..],
-                        &mut dst_row[written..],
+                        &map_row[interior..],
+                        &mut dst_row[interior..],
                         first_y_floor,
                     )?;
-                    return Ok(Some(if written > 0 {
-                        vector_backend
+                    return Ok(Some(if interior > 0 {
+                        backend
                     } else {
                         CvBackendKind::ScalarSpecialized
                     }));
@@ -414,10 +400,6 @@ fn fill_luma_remap_bilinear_clamp_row(
     Ok(Some(CvBackendKind::ScalarSpecialized))
 }
 
-#[cfg(any(
-    all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")),
-    all(feature = "neon", target_arch = "aarch64")
-))]
 fn fill_luma_remap_bilinear_clamp_scalar_row(
     data0: &[u8],
     data1: &[u8],
@@ -450,10 +432,6 @@ fn fill_luma_remap_bilinear_clamp_scalar_row(
     Ok(())
 }
 
-#[cfg(any(
-    all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")),
-    all(feature = "neon", target_arch = "aarch64")
-))]
 fn half_pixel_identity_row(map_row: &[RemapPoint]) -> bool {
     map_row
         .iter()

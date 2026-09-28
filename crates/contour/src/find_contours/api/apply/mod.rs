@@ -448,7 +448,8 @@ impl ContourFinder {
         self.border_pixels_visited = 0;
         self.recycle_active_contour_points();
         if self.config.algorithm == ContourTraceAlgorithm::RasterBoundaryScan {
-            self.trace_raster_boundary_scan(mask_rows, width, height, pixels);
+            let backend = self.trace_raster_boundary_scan(mask_rows, width, height, pixels);
+            self.metrics.select_backend(backend);
             self.finish_contour_metrics(
                 timer,
                 path_kind,

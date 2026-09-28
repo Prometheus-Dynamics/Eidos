@@ -1,4 +1,8 @@
 use super::*;
+use eidos_core::CvBackendKind;
+
+mod cell_mean;
+
 pub fn sample_grid_cell_centers(grid: GridSampler) -> EidosResult<Vec<SamplePoint>> {
     validate_grid_sampler(grid)?;
     let mut points = Vec::with_capacity(grid.cells_x * grid.cells_y);
@@ -88,6 +92,21 @@ pub fn sample_cell_grid_luma_into(
     cell: SampleSize,
     dst: &mut [u8],
 ) -> EidosResult<()> {
+    sample_cell_grid_luma_routed(mode, border, src, source, grid, cell, dst).map(|_| ())
+}
+
+/// [`sample_cell_grid_luma_into`], returning the kernel backend: the vector
+/// column sums or the specialized scalar loop for Clamp means over native
+/// luma, generic per-cell sampling otherwise.
+pub(crate) fn sample_cell_grid_luma_routed(
+    mode: CellSamplerMode,
+    border: BorderMode,
+    src: LumaRows<'_>,
+    source: SampleSize,
+    grid: GridSampler,
+    cell: SampleSize,
+    dst: &mut [u8],
+) -> EidosResult<CvBackendKind> {
     validate_grid_sampler(grid)?;
     validate_patch_size(cell)?;
     let count = grid.cells_x * grid.cells_y;
@@ -97,7 +116,11 @@ pub fn sample_cell_grid_luma_into(
         });
     }
     if cell_grid_uses_mean_clamp_native(mode, border, src.kind()) {
-        return sample_cell_grid_luma_mean_clamp_native(src, source, grid, cell, dst);
+        if cell_mean::column_sums_apply(source, grid, cell) {
+            return cell_mean::sample_cell_grid_mean_clamp_columns(src, source, grid, cell, dst);
+        }
+        sample_cell_grid_luma_mean_clamp_native(src, source, grid, cell, dst)?;
+        return Ok(CvBackendKind::ScalarSpecialized);
     }
     for y in 0..grid.cells_y {
         let oy = grid.origin.y + y as f32 * grid.step_y;
@@ -116,7 +139,7 @@ pub fn sample_cell_grid_luma_into(
             )?;
         }
     }
-    Ok(())
+    Ok(CvBackendKind::Scalar)
 }
 
 pub fn sample_homography_grid_luma_centers_into(

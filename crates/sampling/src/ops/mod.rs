@@ -8,9 +8,8 @@
 use crate::luma_sampling::{fill_luma_remap_bilinear_routed, fill_luma_remap_nearest_routed};
 use crate::{
     BorderMode, CellSamplerMode, DenseRemapMap, GridSampler, InterpolationKernel, PatchOrigin,
-    SamplePoint, SampleSize, cell_grid_uses_mean_clamp_native, fill_luma_patch,
-    sample_cell_grid_luma_into, sample_grid_luma_centers_into,
-    sample_homography_grid_luma_centers_into, sample_luma_bilinear,
+    SamplePoint, SampleSize, fill_luma_patch, sample_cell_grid_luma_routed,
+    sample_grid_luma_centers_into, sample_homography_grid_luma_centers_into, sample_luma_bilinear,
 };
 use eidos_core::{
     CvBackendKind, CvDimensions, CvMetricsState, CvOperationId, CvPathDeclaration, CvPathKind,
@@ -120,12 +119,7 @@ impl LumaGridSampler {
         dst: &mut [u8],
     ) -> EidosResult<()> {
         measure_luma_sampling(&mut self.metrics, src, |rows, size| {
-            sample_cell_grid_luma_into(mode, border, rows, size, grid, cell, dst)?;
-            let backend = if cell_grid_uses_mean_clamp_native(mode, border, rows.kind()) {
-                CvBackendKind::ScalarSpecialized
-            } else {
-                CvBackendKind::Scalar
-            };
+            let backend = sample_cell_grid_luma_routed(mode, border, rows, size, grid, cell, dst)?;
             Ok(sampled(
                 backend,
                 dst.len(),
