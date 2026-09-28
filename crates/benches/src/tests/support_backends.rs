@@ -510,10 +510,20 @@ fn gaussian_family_support_reports_expected_backend_labels() {
         width: 16,
         height: 16,
     };
-    let expected_dog_backend = expected_backend_with_specialized_feature_fallback(
-        eidos_core::X86Feature::Avx2,
-        eidos_core::X86Feature::Sse2,
-    );
+    // x86 and NEON builds keep their hand-written Gaussian rows; a `wide`-only
+    // build runs the difference of Gaussians on the vector layer.
+    let expected_dog_backend = if cfg!(all(
+        feature = "simd",
+        not(feature = "x86"),
+        not(all(feature = "neon", target_arch = "aarch64"))
+    )) {
+        "portable-simd"
+    } else {
+        expected_backend_with_specialized_feature_fallback(
+            eidos_core::X86Feature::Avx2,
+            eidos_core::X86Feature::Sse2,
+        )
+    };
     // The sharpen blend writes the output; it has SSE2/NEON kernels only, so
     // portable builds report its specialized scalar fallback.
     let expected_blend_backend =
