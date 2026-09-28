@@ -33,15 +33,17 @@ pub(crate) fn alpha_rows(
         }
     };
     let width = frame.plane_shape(0)?.width;
+    // Unpremultiplying divides by each pixel's alpha, in `f32` lanes where
+    // channels split natively (AVX2, NEON); SSE2 and the portable lanes
+    // measured slower than the scalar table.
+    let vector_unpremultiply = eidos_frame::vector::fast_channel_split();
     let (rows, backend) =
         eidos_frame::backend_tally::tally(CvBackendKind::ScalarSpecialized, || {
             eidos_frame::row_execution::for_each_visible_row_mut(frame, 0, |_, row| {
-                // Unpremultiplying divides by each pixel's alpha. The lane
-                // layer has no division or table lookup, and a bitwise
-                // quotient search measured slower than the scalar table on
-                // every backend.
                 let backend = if premultiply {
                     crate::rows::alpha_premultiply_row(width, row)
+                } else if vector_unpremultiply {
+                    crate::rows::alpha_unpremultiply_row(width, row)
                 } else {
                     eidos_frame::alpha_unpremultiply_packed_row(channels, width, row);
                     CvBackendKind::ScalarSpecialized

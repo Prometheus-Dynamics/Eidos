@@ -64,6 +64,13 @@ fn color_packed_support_reports_expected_backend_labels() {
     } else {
         expected_specialized_ssse3
     };
+    // HSV, color adjustment and unpremultiplication run vector lanes where
+    // channels split natively (AVX2, NEON); Lab stays on scalar tables.
+    let expected_fast_split = if eidos_frame::vector::fast_channel_split() {
+        expected_dispatch_backend()
+    } else {
+        "scalar-specialized"
+    };
     let cases = [
         (
             "convert_to_luma",
@@ -85,6 +92,42 @@ fn color_packed_support_reports_expected_backend_labels() {
         ),
         ("rgb_to_ycbcr", FourCc::RGBA, FourCc::RGBA, expected_ycbcr),
         ("ycbcr_to_rgb", FourCc::RGBA, FourCc::RGBA, expected_ycbcr),
+        (
+            "rgb_to_hsv",
+            FourCc::RGB3,
+            FourCc::BGRA,
+            expected_fast_split,
+        ),
+        (
+            "hsv_to_rgb",
+            FourCc::RGBA,
+            FourCc::RGB3,
+            expected_fast_split,
+        ),
+        (
+            "adjust_color",
+            FourCc::RGBA,
+            FourCc::RGBA,
+            expected_fast_split,
+        ),
+        (
+            "alpha_unpremultiply",
+            FourCc::RGBA,
+            FourCc::RGBA,
+            expected_fast_split,
+        ),
+        (
+            "rgb_to_lab",
+            FourCc::RGBA,
+            FourCc::RGB3,
+            "scalar-specialized",
+        ),
+        (
+            "lab_to_rgb",
+            FourCc::RGB3,
+            FourCc::RGBA,
+            "scalar-specialized",
+        ),
     ];
 
     for (operation, input_format, output_format, expected_backend) in cases {

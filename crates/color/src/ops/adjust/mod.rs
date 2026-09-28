@@ -33,13 +33,18 @@ impl ColorAdjust {
         let bytes_per_pixel = channels.bytes_per_pixel();
         let plan = PackedAdjustmentPlan::new(self.config, channels, width);
         self.metrics.select_path(CvPathKind::Native);
-        self.metrics
-            .select_backend(CvBackendKind::ScalarSpecialized);
-        let result =
-            eidos_frame::row_execution::for_each_visible_row_mut(writable.frame(), 0, |_, row| {
-                plan.apply_row(row);
-                Ok(())
+        let (result, backend) =
+            eidos_frame::backend_tally::tally(CvBackendKind::ScalarSpecialized, || {
+                eidos_frame::row_execution::for_each_visible_row_mut(
+                    writable.frame(),
+                    0,
+                    |_, row| {
+                        eidos_frame::backend_tally::note(plan.apply_row(row), width);
+                        Ok(())
+                    },
+                )
             });
+        self.metrics.select_backend(backend);
         let pixels = u64::from(descriptor.width) * u64::from(descriptor.height);
         finish_color_row_operation(
             &mut self.metrics,

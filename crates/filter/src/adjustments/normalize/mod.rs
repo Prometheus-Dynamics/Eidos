@@ -40,10 +40,7 @@ impl MinMaxNormalize {
                 } else {
                     let mut table = [0u8; 256];
                     build_stretch_table(min_value, max_value, &mut table);
-                    (
-                        apply_luma_lut_in_place(args.frame, &table)?,
-                        CvBackendKind::ScalarSpecialized,
-                    )
+                    apply_luma_lut_in_place(args.frame, &table)?
                 };
                 let run = CvRun::new(CvPathKind::Native, backend)
                     .with_pixels(pixels, pixels)

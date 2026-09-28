@@ -17,21 +17,25 @@ pub(super) struct YcbcrToRgb;
 
 impl PixelMap for RgbToYcbcr {
     #[inline(always)]
-    fn map<V: U8x>(self, [r, g, b]: [I32Of<V>; 3]) -> [I32Of<V>; 3] {
-        let k = I32Of::<V>::splat;
-        let dot = |base: i32, cr: i32, cg: i32, cb: i32| {
-            k(base + 32_768)
-                .wrapping_add(r.wrapping_mul(k(cr)))
-                .wrapping_add(g.wrapping_mul(k(cg)))
-                .wrapping_add(b.wrapping_mul(k(cb)))
-                .shr::<16>()
-        };
+    fn map<V: U8x>(self, rgb: [I32Of<V>; 3]) -> [I32Of<V>; 3] {
         [
-            dot(0, 19_595, 38_470, 7_471),
-            dot(8_388_608, -11_059, -21_709, 32_768),
-            dot(8_388_608, 32_768, -27_439, -5_329),
+            dot::<V>(rgb, 0, [19_595, 38_470, 7_471]),
+            dot::<V>(rgb, 8_388_608, [-11_059, -21_709, 32_768]),
+            dot::<V>(rgb, 8_388_608, [32_768, -27_439, -5_329]),
         ]
     }
+}
+
+/// `(base + 32_768 + r * cr + g * cg + b * cb) >> 16`. A function rather
+/// than a closure so it always inlines into the `target_feature` entry.
+#[inline(always)]
+fn dot<V: U8x>([r, g, b]: [I32Of<V>; 3], base: i32, [cr, cg, cb]: [i32; 3]) -> I32Of<V> {
+    let k = I32Of::<V>::splat;
+    k(base + 32_768)
+        .wrapping_add(r.wrapping_mul(k(cr)))
+        .wrapping_add(g.wrapping_mul(k(cg)))
+        .wrapping_add(b.wrapping_mul(k(cb)))
+        .shr::<16>()
 }
 
 impl PixelMap for YcbcrToRgb {

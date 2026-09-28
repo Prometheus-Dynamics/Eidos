@@ -1,10 +1,12 @@
 //! Per-pixel color row kernels on the shared vector lanes: luma, luma range
-//! masks, channel swaps, mask clears, mask merges and alpha
-//! premultiplication. Each matches its scalar row byte for byte.
+//! masks, channel swaps, mask clears, mask merges, alpha premultiplication
+//! and unpremultiplication, and color byte tables. Each matches its scalar
+//! row byte for byte.
 
 use eidos_core::CvBackendKind;
 use eidos_frame::PackedChannels;
-use eidos_frame::vector::{I16x, Map2, U8x, map2_row};
+use eidos_frame::byte_table::ByteTable;
+use eidos_frame::vector::{F32x, I16x, I32Of, I32x, Map2, U8x, map2_row};
 
 use super::vector_pixels::{
     PixelBlocks, in_range, load_packed, load_rgb, rec601_luma, run_pixel_blocks, store_packed,
@@ -185,6 +187,145 @@ fn premultiply_i16<I: I16x>(channel: I, alpha: I) -> I {
         .wrapping_add(x.shr::<8>().and(low_byte))
         .shr::<8>()
         .and(low_byte)
+}
+
+/// Unpremultiplies color by alpha in a four-channel row, as the scalar
+/// table: `min((c * 255 + a / 2) / a, 255)`, and `c` where `a == 0`.
+///
+/// The numerator is below 2^24 and the divisor at most 255, so the `f32`
+/// quotient is correctly rounded and never reaches the next integer when
+/// the exact quotient is below it; truncation floors it exactly.
+pub(crate) fn alpha_unpremultiply_row(width: usize, row: &mut [u8]) -> CvBackendKind {
+    struct Row<'a>(&'a mut [u8]);
+    impl PixelBlocks for Row<'_> {
+        #[inline(always)]
+        fn block<V: U8x>(&mut self, pixel: usize) {
+            let pixels = &mut self.0[pixel * 4..];
+            let [c0, c1, c2, alpha] = V::load4(pixels);
+            let wide_alpha = alpha.widen();
+            V::store4(
+                [
+                    unpremultiply::<V>(c0, wide_alpha),
+                    unpremultiply::<V>(c1, wide_alpha),
+                    unpremultiply::<V>(c2, wide_alpha),
+                    alpha,
+                ],
+                pixels,
+            );
+        }
+    }
+    let width = width.min(row.len() / 4);
+    run_pixel_blocks(Row(row), width)
+}
+
+#[inline(always)]
+fn unpremultiply<V: U8x>(channel: V, alpha: [V::I16; 2]) -> V {
+    let channel = channel.widen();
+    V::narrow_sat([
+        unpremultiply_half::<V>(channel[0], alpha[0]),
+        unpremultiply_half::<V>(channel[1], alpha[1]),
+    ])
+}
+
+#[inline(always)]
+fn unpremultiply_half<V: U8x>(channel: V::I16, alpha: V::I16) -> V::I16 {
+    let (channel, alpha) = (channel.widen(), alpha.widen());
+    I16x::narrow_sat([
+        unpremultiply_quarter::<V>(channel[0], alpha[0]),
+        unpremultiply_quarter::<V>(channel[1], alpha[1]),
+    ])
+}
+
+#[inline(always)]
+fn unpremultiply_quarter<V: U8x>(channel: I32Of<V>, alpha: I32Of<V>) -> I32Of<V> {
+    let k = I32Of::<V>::splat;
+    let quotient = channel
+        .wrapping_mul(k(255))
+        .wrapping_add(alpha.shr::<1>())
+        .to_f32()
+        .div(alpha.max(k(1)).to_f32())
+        .to_i32_trunc()
+        .min(k(255));
+    I32x::select(alpha.eq_mask(k(0)), channel, quotient)
+}
+
+/// Maps every color byte of a packed row through `table` in place, keeping
+/// alpha, and returns the backend that ran.
+pub(crate) fn color_table_row(
+    channels: PackedChannels,
+    table: &ByteTable,
+    width: usize,
+    row: &mut [u8],
+) -> CvBackendKind {
+    struct Row<'a> {
+        alpha: bool,
+        table: &'a ByteTable,
+        row: &'a mut [u8],
+    }
+    impl PixelBlocks for Row<'_> {
+        #[inline(always)]
+        fn block<V: U8x>(&mut self, pixel: usize) {
+            if self.alpha {
+                let pixels = &mut self.row[pixel * 4..];
+                let [c0, c1, c2, alpha] = V::load4(pixels);
+                V::store4(
+                    [
+                        self.table.lookup(c0),
+                        self.table.lookup(c1),
+                        self.table.lookup(c2),
+                        alpha,
+                    ],
+                    pixels,
+                );
+            } else {
+                // Every byte of a three-channel row is a color byte.
+                let bytes = &mut self.row[pixel * 3..];
+                for part in bytes[..3 * V::LANES].chunks_exact_mut(V::LANES) {
+                    self.table.lookup(V::load(part)).store(part);
+                }
+            }
+        }
+    }
+    let width = width.min(row.len() / channels.bytes_per_pixel());
+    run_pixel_blocks(
+        Row {
+            alpha: channels.bytes_per_pixel() == 4,
+            table,
+            row,
+        },
+        width,
+    )
+}
+
+/// Writes 255 where the luma byte of a `YUYV` pixel (every other byte) lies
+/// in `min..=max`, else 0, and returns the backend that ran. An empty range
+/// selects nothing.
+pub(crate) fn yuyv_luma_range_mask_row(
+    min: u8,
+    max: u8,
+    width: usize,
+    src: &[u8],
+    dst: &mut [u8],
+) -> CvBackendKind {
+    struct Row<'a> {
+        min: u8,
+        max: u8,
+        src: &'a [u8],
+        dst: &'a mut [u8],
+    }
+    impl PixelBlocks for Row<'_> {
+        #[inline(always)]
+        fn block<V: U8x>(&mut self, pixel: usize) {
+            let [luma, _] = V::load2(&self.src[pixel * 2..]);
+            in_range(luma, V::splat(self.min), V::splat(self.max)).store(&mut self.dst[pixel..]);
+        }
+    }
+    let width = width.min(src.len() / 2).min(dst.len());
+    if min > max {
+        dst[..width].fill(0);
+        return CvBackendKind::ScalarSpecialized;
+    }
+    run_pixel_blocks(Row { min, max, src, dst }, width)
 }
 
 /// Pixels of a `bytes_per_pixel` row that fit both `width` and `len` bytes.
@@ -374,6 +515,56 @@ mod tests {
                 .map(|x| first[x] | second[x] | third[x])
                 .collect();
             assert_eq!(merged, expected, "width={width}");
+        }
+    }
+
+    #[test]
+    fn vector_unpremultiply_matches_the_scalar_table_for_every_color_and_alpha() {
+        let src: Vec<u8> = (0u32..1 << 16)
+            .flat_map(|v| [(v >> 8) as u8, v as u8, (v >> 3) as u8, (v >> 8) as u8])
+            .chain((0u32..1 << 16).flat_map(|v| [v as u8, (v >> 8) as u8, 255, v as u8]))
+            .chain(row_bytes(4 * 69, 3))
+            .collect();
+        let pixels = src.len() / 4;
+        for width in widths().chain([pixels]) {
+            let width = width.min(pixels);
+            let mut row = src.clone();
+            alpha_unpremultiply_row(width, &mut row);
+            let mut expected = src.clone();
+            eidos_frame::alpha_unpremultiply_packed_row(PackedChannels::Rgba, width, &mut expected);
+            assert!(row == expected, "width={width}");
+        }
+    }
+
+    #[test]
+    fn vector_color_table_rows_match_the_scalar_table_for_every_layout_and_tail() {
+        let lut: [u8; 256] = std::array::from_fn(|v| (v as u8).wrapping_mul(167) ^ 0x5A);
+        let table = ByteTable::new(&lut);
+        for channels in LAYOUTS {
+            let bpp = channels.bytes_per_pixel();
+            for width in widths().chain([256]) {
+                let original = row_bytes(width * bpp, width);
+                let mut row = original.clone();
+                color_table_row(channels, &table, width, &mut row);
+                let mut expected = original.clone();
+                super::super::adjust_row_with_lut(channels, width, &mut expected, &lut);
+                assert_eq!(row, expected, "{channels:?} width={width}");
+            }
+        }
+    }
+
+    #[test]
+    fn vector_yuyv_luma_mask_matches_the_strided_scalar_row_at_every_tail() {
+        for width in widths() {
+            let src = row_bytes(width * 2, width);
+            for (min, max) in [(64, 192), (0, 255), (0, 0), (255, 255), (100, 100), (9, 3)] {
+                let mut mask = vec![0xAA; width + 3];
+                yuyv_luma_range_mask_row(min, max, width, &src, &mut mask);
+                let mut expected = vec![0xAA; width + 3];
+                eidos_frame::range_mask_strided_u8_row(min, max, 2, width, &src, &mut expected)
+                    .expect("scalar row");
+                assert_eq!(mask, expected, "width={width} range={min}..={max}");
+            }
         }
     }
 }

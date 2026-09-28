@@ -178,7 +178,10 @@ fn stretch_and_min_max_normalize_match_oracle_for_every_range_and_width() {
                     expected,
                     "{low}..{high} width {width}"
                 );
-                let expected_backend = if vector_build && op.exact_affine.is_some() {
+                // Table rows run the vector lookup where channels split natively.
+                let expected_backend = if (vector_build && op.exact_affine.is_some())
+                    || (op.exact_affine.is_none() && eidos_frame::vector::fast_channel_split())
+                {
                     expected_lane_rows_backend(width, 0, width)
                 } else {
                     CvBackendKind::ScalarSpecialized
@@ -216,7 +219,9 @@ fn stretch_and_min_max_normalize_match_oracle_for_every_range_and_width() {
         })
         .exact_affine
         .is_some();
-        let expected_backend = if vector_build && has_affine {
+        let expected_backend = if (vector_build && has_affine)
+            || (!has_affine && eidos_frame::vector::fast_channel_split())
+        {
             expected_lane_rows_backend(width, 0, width)
         } else {
             CvBackendKind::ScalarSpecialized

@@ -52,13 +52,12 @@ impl EqualizeHistogram {
             )?;
             self.histogram = histogram;
             build_equalize_table(&self.histogram, &mut self.table);
-            let lut_execution = apply_luma_lut_in_place(args.frame, &self.table)?;
-            Ok((histogram_execution, lut_execution))
+            let (lut_execution, backend) = apply_luma_lut_in_place(args.frame, &self.table)?;
+            Ok((histogram_execution, lut_execution, backend))
         })();
-        if let Ok((histogram_execution, lut_execution)) = &result {
+        if let Ok((histogram_execution, lut_execution, backend)) = &result {
             self.metrics.select_path(CvPathKind::Native);
-            self.metrics
-                .select_backend(CvBackendKind::ScalarSpecialized);
+            self.metrics.select_backend(*backend);
             let used_rayon = histogram_execution.used_rayon() || lut_execution.used_rayon();
             self.metrics.select_parallelism(
                 if used_rayon {

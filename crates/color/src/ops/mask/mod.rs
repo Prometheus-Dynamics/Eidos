@@ -1,5 +1,6 @@
 use super::*;
 use crate::ops::baseline::{mask_packed_roi, validate_roi};
+use crate::rows::{LumaRangeSource, luma_range_source_row};
 use eidos_core::{FrameLease, MaskFrame};
 
 /// Packed YUV sources the color mask reads, with bytes read per pixel for the
@@ -168,14 +169,22 @@ fn mask_frame(
                     reason: "color mask source pixels and destination mask shape differ",
                 });
             }
+            let run = |backend| {
+                color_run(
+                    CvPathKind::Native,
+                    backend,
+                    pixels,
+                    channels.bytes_per_pixel(),
+                    1,
+                )
+            };
+            if let ColorMaskConfig::LumaRange { min, max } = *config {
+                let source = LumaRangeSource::Packed(channels, crate::rows::native_lanes());
+                let (rows, backend) = luma_range_frame(source, min, max, src_width, src_rows, dst)?;
+                return Ok(rows.on(run(backend)));
+            }
             let backend = mask_rows(config, channels, src_width, src_rows, &mut dst_rows)?;
-            Ok(color_run(
-                CvPathKind::Native,
-                backend,
-                pixels,
-                channels.bytes_per_pixel(),
-                1,
-            ))
+            Ok(run(backend))
         }
         FrameFormatClass::Yuyv => {
             let src_rows = src_frame.visible_rows(0)?;
@@ -186,7 +195,12 @@ fn mask_frame(
                     reason: "YUYV color mask source pixels and destination mask shape differ",
                 });
             }
-            // Both routes are scalar and read the whole Y/U/Y/V pair region.
+            // Both routes read the whole Y/U/Y/V pair region.
+            if let ColorMaskConfig::LumaRange { min, max } = *config {
+                let (rows, backend) =
+                    luma_range_frame(LumaRangeSource::Yuyv, min, max, src_width, src_rows, dst)?;
+                return Ok(rows.on(color_run(yuv_path, backend, pixels, 2, 1)));
+            }
             mask_yuyv_rows(config, src_width, src_rows, &mut dst_rows)?;
             Ok(color_run(
                 yuv_path,
@@ -206,20 +220,51 @@ fn mask_frame(
                     reason: "NV12 color mask source pixels and destination mask shape differ",
                 });
             }
-            let backend = mask_nv12_rows(config, src_width, y_rows, uv_rows, &mut dst_rows)?;
             // The luma route reads only the Y plane; conversion also reads
             // the half-resolution interleaved chroma plane.
-            let input_bytes = if yuv_path == CvPathKind::DerivedLuma {
-                pixels
-            } else {
-                pixels.saturating_add(pixels / 2)
-            };
+            if let ColorMaskConfig::LumaRange { min, max } = *config {
+                let (rows, backend) =
+                    luma_range_frame(LumaRangeSource::Nv12, min, max, src_width, y_rows, dst)?;
+                return Ok(rows.on(CvRun::new(yuv_path, backend)
+                    .with_pixels(pixels, pixels)
+                    .with_io_bytes(pixels, pixels)));
+            }
+            let backend = mask_nv12_rows(config, src_width, y_rows, uv_rows, &mut dst_rows)?;
             Ok(CvRun::new(yuv_path, backend)
                 .with_pixels(pixels, pixels)
-                .with_io_bytes(input_bytes, pixels))
+                .with_io_bytes(pixels.saturating_add(pixels / 2), pixels))
         }
         _ => Err(EidosError::UnsupportedFormat {
             fourcc: descriptor.fourcc,
         }),
     }
+}
+
+/// Writes a luma-range mask on the row executor and returns its executor and
+/// the backend that wrote most rows.
+fn luma_range_frame(
+    source: LumaRangeSource,
+    min: u8,
+    max: u8,
+    width: usize,
+    src_rows: eidos_core::VisibleRows<'_>,
+    dst: &mut MaskFrame,
+) -> EidosResult<(eidos_frame::row_execution::ExecutionSummary, CvBackendKind)> {
+    let (rows, backend) =
+        eidos_frame::backend_tally::tally(CvBackendKind::ScalarSpecialized, || {
+            eidos_frame::row_execution::for_each_visible_row_mut(
+                dst.as_frame_mut(),
+                0,
+                |y, dst_row| {
+                    let src_row = src_rows.row(y).ok_or(EidosError::InvalidFrameDescriptor {
+                        reason: "color mask source row is outside frame data",
+                    })?;
+                    let backend =
+                        luma_range_source_row(source, min, max, width, src_row.data(), dst_row)?;
+                    eidos_frame::backend_tally::note(backend, width);
+                    Ok(())
+                },
+            )
+        });
+    Ok((rows?.into(), backend))
 }

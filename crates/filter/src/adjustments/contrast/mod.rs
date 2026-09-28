@@ -46,10 +46,7 @@ impl ContrastStretch {
                     let range = config.high - config.low;
                     apply_luma_exact_stretch_affine_in_place(args.frame, config.low, range, affine)?
                 } else {
-                    (
-                        apply_luma_lut_in_place(args.frame, table)?,
-                        CvBackendKind::ScalarSpecialized,
-                    )
+                    apply_luma_lut_in_place(args.frame, table)?
                 };
                 let run = CvRun::new(CvPathKind::Native, backend);
                 let pixels = luma_frame_bytes(descriptor.width, descriptor.height);

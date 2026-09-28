@@ -5,6 +5,7 @@ use super::color_math::{
 };
 use crate::{ColorAdjustConfig, EidosResult, Rgb8};
 use eidos_core::{CvBackendKind, EidosError, LumaFrame};
+use eidos_frame::byte_table::ByteTable;
 use eidos_frame::{
     FrameFormatClass, PackedChannels, read_rgb8, try_rgb_to_ycbcr_packed_row_accelerated,
     try_ycbcr_to_rgb_packed_row_accelerated, write_rgb8,
@@ -13,6 +14,7 @@ use eidos_frame::{
 mod channel_order;
 mod decoded_hsv_rows;
 mod encoded_hsv_rows;
+mod hsv_vector;
 mod pixel_vector;
 mod stats_vector;
 mod vector_pixels;
@@ -20,8 +22,9 @@ mod ycbcr_vector;
 pub(crate) use channel_order::PackedChannelOrderPlan;
 use channel_order::{PackedColorConversionPlan, PackedConversionMode, rgba_offsets};
 pub(crate) use pixel_vector::{
-    alpha_premultiply_row, clear_unmasked_row, luma_range_mask_row, or_mask_into_row, or_masks_row,
-    rounded_luma_row, swap_red_blue_in_place_row,
+    alpha_premultiply_row, alpha_unpremultiply_row, clear_unmasked_row, luma_range_mask_row,
+    or_mask_into_row, or_masks_row, rounded_luma_row, swap_red_blue_in_place_row,
+    yuyv_luma_range_mask_row,
 };
 pub(crate) use stats_vector::{ChannelSums, channel_sums_row};
 pub(crate) use vector_pixels::{lane_backend, native_lanes, store_rgb};
@@ -31,29 +34,43 @@ pub(crate) struct PackedAdjustmentPlan {
     channels: PackedChannels,
     width: usize,
     lut: Option<[u8; 256]>,
+    /// The table on vector lanes, where 16-byte lookups are native byte
+    /// shuffles (AVX2, NEON); SSE2 and the portable lanes keep the scalar
+    /// table loop.
+    vector_table: Option<ByteTable>,
 }
 
 impl PackedAdjustmentPlan {
     pub(crate) fn new(config: ColorAdjustConfig, channels: PackedChannels, width: usize) -> Self {
         let lut =
             (config.saturation == 1.0 && config.hue_degrees == 0.0).then(|| adjustment_lut(config));
+        let vector_table = lut
+            .as_ref()
+            .filter(|_| eidos_frame::vector::fast_channel_split())
+            .map(ByteTable::new);
         Self {
             config,
             channels,
             width,
             lut,
+            vector_table,
         }
     }
 
-    pub(crate) fn apply_row(&self, row: &mut [u8]) {
+    /// Adjusts one row in place and returns the backend that wrote it.
+    pub(crate) fn apply_row(&self, row: &mut [u8]) -> CvBackendKind {
+        if let Some(table) = &self.vector_table {
+            return pixel_vector::color_table_row(self.channels, table, self.width, row);
+        }
         if let Some(lut) = &self.lut {
             adjust_row_with_lut(self.channels, self.width, row, lut);
-            return;
+            return CvBackendKind::ScalarSpecialized;
         }
         let bpp = self.channels.bytes_per_pixel();
         for pixel in row.chunks_exact_mut(bpp).take(self.width) {
             adjust_pixel(self.config, self.channels, pixel);
         }
+        CvBackendKind::ScalarSpecialized
     }
 }
 
@@ -122,26 +139,50 @@ pub(crate) fn channel_swap_row(
     plan.apply_row(width, src, dst)
 }
 
-pub(crate) fn rgb_to_hsv_rows(
+/// RGB to encoded HSV for one row. The vector kernel runs where channels
+/// split natively (AVX2, NEON); on SSE2 and the portable lanes the scalar
+/// tables measured faster.
+pub(crate) fn rgb_to_hsv_row(
     src_channels: PackedChannels,
     dst_channels: PackedChannels,
     width: usize,
-    src: eidos_core::VisibleRows<'_>,
-    dst: &mut eidos_core::VisibleRowsMut<'_>,
+    src: &[u8],
+    dst: &mut [u8],
 ) -> EidosResult<CvBackendKind> {
-    encoded_hsv_rows::transform(src_channels, dst_channels, width, src, dst)
-        .map(|()| CvBackendKind::ScalarSpecialized)
+    if eidos_frame::vector::fast_channel_split() {
+        return vector_pixels::map_rgb_row(
+            hsv_vector::RgbToHsv,
+            src_channels,
+            dst_channels,
+            width,
+            src,
+            dst,
+        );
+    }
+    encoded_hsv_rows::transform_row(src_channels, dst_channels, width, src, dst);
+    Ok(CvBackendKind::ScalarSpecialized)
 }
 
-pub(crate) fn hsv_to_rgb_rows(
+/// Encoded HSV to RGB for one row, routed as [`rgb_to_hsv_row`].
+pub(crate) fn hsv_to_rgb_row(
     src_channels: PackedChannels,
     dst_channels: PackedChannels,
     width: usize,
-    src: eidos_core::VisibleRows<'_>,
-    dst: &mut eidos_core::VisibleRowsMut<'_>,
+    src: &[u8],
+    dst: &mut [u8],
 ) -> EidosResult<CvBackendKind> {
-    decoded_hsv_rows::transform(src_channels, dst_channels, width, src, dst)
-        .map(|()| CvBackendKind::ScalarSpecialized)
+    if eidos_frame::vector::fast_channel_split() {
+        return vector_pixels::map_rgb_row(
+            hsv_vector::HsvToRgb,
+            src_channels,
+            dst_channels,
+            width,
+            src,
+            dst,
+        );
+    }
+    decoded_hsv_rows::transform_row(src_channels, dst_channels, width, src, dst);
+    Ok(CvBackendKind::ScalarSpecialized)
 }
 
 /// Uses the vector kernel where the backend splits channels natively
@@ -495,148 +536,140 @@ where
     result
 }
 
-pub(crate) fn rgb_to_lab_rows(
+/// RGB to encoded Lab for one row. Scalar: each pixel is nine 256-entry
+/// `i32` lookups, three into an 8,192-entry `i32` cube-root table and three
+/// encoding lookups, and the vector layer has no gather.
+pub(crate) fn rgb_to_lab_row(
     src_channels: PackedChannels,
     dst_channels: PackedChannels,
     width: usize,
-    src: eidos_core::VisibleRows<'_>,
-    dst: &mut eidos_core::VisibleRowsMut<'_>,
+    src: &[u8],
+    dst: &mut [u8],
 ) -> EidosResult<CvBackendKind> {
     let (lab_f, xyz, encode) = rgb_to_encoded_lab_fixed_tables();
+    let convert = |rgb| rgb_to_encoded_lab_fixed_with_tables(rgb, lab_f, xyz, encode);
     if src_channels == dst_channels {
-        transform_packed_rgb_rows_same_layout_indexed(src_channels, width, src, dst, |rgb| {
-            rgb_to_encoded_lab_fixed_with_tables(rgb, lab_f, xyz, encode)
-        })?;
+        transform_packed_rgb_row_same_layout_indexed(src_channels, width, src, dst, convert);
     } else {
-        transform_packed_rgb_rows(src_channels, dst_channels, width, src, dst, |rgb| {
-            rgb_to_encoded_lab_fixed_with_tables(rgb, lab_f, xyz, encode)
-        })?;
+        transform_packed_rgb_row(src_channels, dst_channels, width, src, dst, convert);
     }
     Ok(CvBackendKind::ScalarSpecialized)
 }
 
-pub(crate) fn lab_to_rgb_rows(
+/// Encoded Lab to RGB for one row. Scalar: each pixel is two lookups into
+/// 65,536-entry tables of three `u16` and three into an 8,192-entry `u8`
+/// sRGB table, and the vector layer has no gather.
+pub(crate) fn lab_to_rgb_row(
     src_channels: PackedChannels,
     dst_channels: PackedChannels,
     width: usize,
-    src: eidos_core::VisibleRows<'_>,
-    dst: &mut eidos_core::VisibleRowsMut<'_>,
+    src: &[u8],
+    dst: &mut [u8],
 ) -> EidosResult<CvBackendKind> {
     let lab = encoded_lab_tables();
     let srgb = linear_to_srgb_unit_table();
     if src_channels == dst_channels {
-        lab_to_rgb_rows_same_layout(src_channels, width, src, dst, lab, srgb)?;
+        lab_to_rgb_row_same_layout(src_channels, width, src, dst, lab, srgb);
     } else {
-        transform_packed_rgb_rows(src_channels, dst_channels, width, src, dst, |rgb| {
+        transform_packed_rgb_row(src_channels, dst_channels, width, src, dst, |rgb| {
             encoded_lab_to_rgb8_with_tables(rgb.r, rgb.g, rgb.b, lab, srgb)
-        })?;
+        });
     }
     Ok(CvBackendKind::ScalarSpecialized)
 }
 
-fn lab_to_rgb_rows_same_layout(
+fn lab_to_rgb_row_same_layout(
     channels: PackedChannels,
     width: usize,
-    src: eidos_core::VisibleRows<'_>,
-    dst: &mut eidos_core::VisibleRowsMut<'_>,
+    src: &[u8],
+    dst: &mut [u8],
     lab: &super::color_math::EncodedLabTables,
     srgb: &[u8; 8_192],
-) -> EidosResult<()> {
-    let mut result = Ok(());
-    dst.for_each_row_mut(|y, mut dst_row| {
-        if result.is_err() {
-            return;
-        }
-        let Some(src_row) = src.row(y) else {
-            result = Err(EidosError::InvalidFrameDescriptor {
-                reason: "packed color conversion source row is outside frame data",
-            });
-            return;
-        };
-        match channels {
-            PackedChannels::Rgb => {
-                let len = width * 3;
-                let src_data = &src_row.data()[..len];
-                let dst_data = &mut dst_row.data()[..len];
-                let mut index = 0;
-                while index < len {
-                    let converted = encoded_lab_to_rgb8_with_tables(
-                        src_data[index],
-                        src_data[index + 1],
-                        src_data[index + 2],
-                        lab,
-                        srgb,
-                    );
-                    dst_data[index] = converted.r;
-                    dst_data[index + 1] = converted.g;
-                    dst_data[index + 2] = converted.b;
-                    index += 3;
-                }
-            }
-            PackedChannels::Bgr => {
-                let len = width * 3;
-                let src_data = &src_row.data()[..len];
-                let dst_data = &mut dst_row.data()[..len];
-                let mut index = 0;
-                while index < len {
-                    let converted = encoded_lab_to_rgb8_with_tables(
-                        src_data[index + 2],
-                        src_data[index + 1],
-                        src_data[index],
-                        lab,
-                        srgb,
-                    );
-                    dst_data[index + 2] = converted.r;
-                    dst_data[index + 1] = converted.g;
-                    dst_data[index] = converted.b;
-                    index += 3;
-                }
-            }
-            PackedChannels::Rgba => {
-                let len = width * 4;
-                let src_data = &src_row.data()[..len];
-                let dst_data = &mut dst_row.data()[..len];
-                let mut index = 0;
-                while index < len {
-                    let converted = encoded_lab_to_rgb8_with_tables(
-                        src_data[index],
-                        src_data[index + 1],
-                        src_data[index + 2],
-                        lab,
-                        srgb,
-                    );
-                    dst_data[index] = converted.r;
-                    dst_data[index + 1] = converted.g;
-                    dst_data[index + 2] = converted.b;
-                    dst_data[index + 3] = src_data[index + 3];
-                    index += 4;
-                }
-            }
-            PackedChannels::Bgra => {
-                let len = width * 4;
-                let src_data = &src_row.data()[..len];
-                let dst_data = &mut dst_row.data()[..len];
-                let mut index = 0;
-                while index < len {
-                    let converted = encoded_lab_to_rgb8_with_tables(
-                        src_data[index + 2],
-                        src_data[index + 1],
-                        src_data[index],
-                        lab,
-                        srgb,
-                    );
-                    dst_data[index + 2] = converted.r;
-                    dst_data[index + 1] = converted.g;
-                    dst_data[index] = converted.b;
-                    dst_data[index + 3] = src_data[index + 3];
-                    index += 4;
-                }
+) {
+    match channels {
+        PackedChannels::Rgb => {
+            let len = width * 3;
+            let src_data = &src[..len];
+            let dst_data = &mut dst[..len];
+            let mut index = 0;
+            while index < len {
+                let converted = encoded_lab_to_rgb8_with_tables(
+                    src_data[index],
+                    src_data[index + 1],
+                    src_data[index + 2],
+                    lab,
+                    srgb,
+                );
+                dst_data[index] = converted.r;
+                dst_data[index + 1] = converted.g;
+                dst_data[index + 2] = converted.b;
+                index += 3;
             }
         }
-    });
-    result
+        PackedChannels::Bgr => {
+            let len = width * 3;
+            let src_data = &src[..len];
+            let dst_data = &mut dst[..len];
+            let mut index = 0;
+            while index < len {
+                let converted = encoded_lab_to_rgb8_with_tables(
+                    src_data[index + 2],
+                    src_data[index + 1],
+                    src_data[index],
+                    lab,
+                    srgb,
+                );
+                dst_data[index + 2] = converted.r;
+                dst_data[index + 1] = converted.g;
+                dst_data[index] = converted.b;
+                index += 3;
+            }
+        }
+        PackedChannels::Rgba => {
+            let len = width * 4;
+            let src_data = &src[..len];
+            let dst_data = &mut dst[..len];
+            let mut index = 0;
+            while index < len {
+                let converted = encoded_lab_to_rgb8_with_tables(
+                    src_data[index],
+                    src_data[index + 1],
+                    src_data[index + 2],
+                    lab,
+                    srgb,
+                );
+                dst_data[index] = converted.r;
+                dst_data[index + 1] = converted.g;
+                dst_data[index + 2] = converted.b;
+                dst_data[index + 3] = src_data[index + 3];
+                index += 4;
+            }
+        }
+        PackedChannels::Bgra => {
+            let len = width * 4;
+            let src_data = &src[..len];
+            let dst_data = &mut dst[..len];
+            let mut index = 0;
+            while index < len {
+                let converted = encoded_lab_to_rgb8_with_tables(
+                    src_data[index + 2],
+                    src_data[index + 1],
+                    src_data[index],
+                    lab,
+                    srgb,
+                );
+                dst_data[index + 2] = converted.r;
+                dst_data[index + 1] = converted.g;
+                dst_data[index] = converted.b;
+                dst_data[index + 3] = src_data[index + 3];
+                index += 4;
+            }
+        }
+    }
 }
 
+// The YCbCr scalar rows keep their frame loops: routed through the row
+// helpers below they measured slower on mixed layouts.
 fn transform_packed_rgb_rows<F>(
     src_channels: PackedChannels,
     dst_channels: PackedChannels,
@@ -886,101 +919,273 @@ where
     result
 }
 
-fn transform_packed_rgb_rows_same_layout_indexed<F>(
-    channels: PackedChannels,
+#[inline(always)]
+fn transform_packed_rgb_row<F>(
+    src_channels: PackedChannels,
+    dst_channels: PackedChannels,
     width: usize,
-    src: eidos_core::VisibleRows<'_>,
-    dst: &mut eidos_core::VisibleRowsMut<'_>,
+    src: &[u8],
+    dst: &mut [u8],
     mut convert: F,
-) -> EidosResult<()>
-where
+) where
     F: FnMut(Rgb8) -> Rgb8,
 {
-    let mut result = Ok(());
-    dst.for_each_row_mut(|y, mut dst_row| {
-        if result.is_err() {
-            return;
+    let plan = PackedColorConversionPlan::new(src_channels, dst_channels);
+    if plan.mode == PackedConversionMode::SameLayout {
+        return transform_packed_rgb_row_same_layout(src_channels, width, src, dst, convert);
+    }
+    if plan.mode == PackedConversionMode::AlphaChange {
+        return transform_packed_rgb_row_alpha_change(src_channels, width, src, dst, convert);
+    }
+    for (src_pixel, dst_pixel) in src
+        .chunks_exact(plan.src_bpp)
+        .zip(dst.chunks_exact_mut(plan.dst_bpp))
+        .take(width)
+    {
+        let converted = convert(Rgb8 {
+            r: src_pixel[plan.src_offsets.r],
+            g: src_pixel[plan.src_offsets.g],
+            b: src_pixel[plan.src_offsets.b],
+        });
+        dst_pixel[plan.dst_offsets.r] = converted.r;
+        dst_pixel[plan.dst_offsets.g] = converted.g;
+        dst_pixel[plan.dst_offsets.b] = converted.b;
+        if let Some(dst_a) = plan.dst_offsets.a {
+            dst_pixel[dst_a] = plan
+                .src_offsets
+                .a
+                .map(|src_a| src_pixel[src_a])
+                .unwrap_or(255);
         }
-        let Some(src_row) = src.row(y) else {
-            result = Err(EidosError::InvalidFrameDescriptor {
-                reason: "packed color conversion source row is outside frame data",
-            });
-            return;
-        };
-        match channels {
-            PackedChannels::Rgb => {
-                let len = width * 3;
-                let src_data = &src_row.data()[..len];
-                let dst_data = &mut dst_row.data()[..len];
-                let mut index = 0;
-                while index < len {
-                    let converted = convert(Rgb8 {
-                        r: src_data[index],
-                        g: src_data[index + 1],
-                        b: src_data[index + 2],
-                    });
-                    dst_data[index] = converted.r;
-                    dst_data[index + 1] = converted.g;
-                    dst_data[index + 2] = converted.b;
-                    index += 3;
-                }
-            }
-            PackedChannels::Bgr => {
-                let len = width * 3;
-                let src_data = &src_row.data()[..len];
-                let dst_data = &mut dst_row.data()[..len];
-                let mut index = 0;
-                while index < len {
-                    let converted = convert(Rgb8 {
-                        r: src_data[index + 2],
-                        g: src_data[index + 1],
-                        b: src_data[index],
-                    });
-                    dst_data[index + 2] = converted.r;
-                    dst_data[index + 1] = converted.g;
-                    dst_data[index] = converted.b;
-                    index += 3;
-                }
-            }
-            PackedChannels::Rgba => {
-                let len = width * 4;
-                let src_data = &src_row.data()[..len];
-                let dst_data = &mut dst_row.data()[..len];
-                let mut index = 0;
-                while index < len {
-                    let converted = convert(Rgb8 {
-                        r: src_data[index],
-                        g: src_data[index + 1],
-                        b: src_data[index + 2],
-                    });
-                    dst_data[index] = converted.r;
-                    dst_data[index + 1] = converted.g;
-                    dst_data[index + 2] = converted.b;
-                    dst_data[index + 3] = src_data[index + 3];
-                    index += 4;
-                }
-            }
-            PackedChannels::Bgra => {
-                let len = width * 4;
-                let src_data = &src_row.data()[..len];
-                let dst_data = &mut dst_row.data()[..len];
-                let mut index = 0;
-                while index < len {
-                    let converted = convert(Rgb8 {
-                        r: src_data[index + 2],
-                        g: src_data[index + 1],
-                        b: src_data[index],
-                    });
-                    dst_data[index + 2] = converted.r;
-                    dst_data[index + 1] = converted.g;
-                    dst_data[index] = converted.b;
-                    dst_data[index + 3] = src_data[index + 3];
-                    index += 4;
-                }
+    }
+}
+
+#[inline(always)]
+fn transform_packed_rgb_row_alpha_change<F>(
+    src_channels: PackedChannels,
+    width: usize,
+    src: &[u8],
+    dst: &mut [u8],
+    mut convert: F,
+) where
+    F: FnMut(Rgb8) -> Rgb8,
+{
+    match src_channels {
+        PackedChannels::Rgb => {
+            for (src_pixel, dst_pixel) in
+                src.chunks_exact(3).zip(dst.chunks_exact_mut(4)).take(width)
+            {
+                let converted = convert(Rgb8 {
+                    r: src_pixel[0],
+                    g: src_pixel[1],
+                    b: src_pixel[2],
+                });
+                dst_pixel[0] = converted.r;
+                dst_pixel[1] = converted.g;
+                dst_pixel[2] = converted.b;
+                dst_pixel[3] = 255;
             }
         }
-    });
-    result
+        PackedChannels::Rgba => {
+            for (src_pixel, dst_pixel) in
+                src.chunks_exact(4).zip(dst.chunks_exact_mut(3)).take(width)
+            {
+                let converted = convert(Rgb8 {
+                    r: src_pixel[0],
+                    g: src_pixel[1],
+                    b: src_pixel[2],
+                });
+                dst_pixel[0] = converted.r;
+                dst_pixel[1] = converted.g;
+                dst_pixel[2] = converted.b;
+            }
+        }
+        PackedChannels::Bgr => {
+            for (src_pixel, dst_pixel) in
+                src.chunks_exact(3).zip(dst.chunks_exact_mut(4)).take(width)
+            {
+                let converted = convert(Rgb8 {
+                    r: src_pixel[2],
+                    g: src_pixel[1],
+                    b: src_pixel[0],
+                });
+                dst_pixel[0] = converted.b;
+                dst_pixel[1] = converted.g;
+                dst_pixel[2] = converted.r;
+                dst_pixel[3] = 255;
+            }
+        }
+        PackedChannels::Bgra => {
+            for (src_pixel, dst_pixel) in
+                src.chunks_exact(4).zip(dst.chunks_exact_mut(3)).take(width)
+            {
+                let converted = convert(Rgb8 {
+                    r: src_pixel[2],
+                    g: src_pixel[1],
+                    b: src_pixel[0],
+                });
+                dst_pixel[0] = converted.b;
+                dst_pixel[1] = converted.g;
+                dst_pixel[2] = converted.r;
+            }
+        }
+    }
+}
+
+#[inline(always)]
+fn transform_packed_rgb_row_same_layout<F>(
+    channels: PackedChannels,
+    width: usize,
+    src: &[u8],
+    dst: &mut [u8],
+    mut convert: F,
+) where
+    F: FnMut(Rgb8) -> Rgb8,
+{
+    match channels {
+        PackedChannels::Rgb => {
+            for (src_pixel, dst_pixel) in
+                src.chunks_exact(3).zip(dst.chunks_exact_mut(3)).take(width)
+            {
+                let converted = convert(Rgb8 {
+                    r: src_pixel[0],
+                    g: src_pixel[1],
+                    b: src_pixel[2],
+                });
+                dst_pixel[0] = converted.r;
+                dst_pixel[1] = converted.g;
+                dst_pixel[2] = converted.b;
+            }
+        }
+        PackedChannels::Bgr => {
+            for (src_pixel, dst_pixel) in
+                src.chunks_exact(3).zip(dst.chunks_exact_mut(3)).take(width)
+            {
+                let converted = convert(Rgb8 {
+                    r: src_pixel[2],
+                    g: src_pixel[1],
+                    b: src_pixel[0],
+                });
+                dst_pixel[2] = converted.r;
+                dst_pixel[1] = converted.g;
+                dst_pixel[0] = converted.b;
+            }
+        }
+        PackedChannels::Rgba => {
+            for (src_pixel, dst_pixel) in
+                src.chunks_exact(4).zip(dst.chunks_exact_mut(4)).take(width)
+            {
+                let converted = convert(Rgb8 {
+                    r: src_pixel[0],
+                    g: src_pixel[1],
+                    b: src_pixel[2],
+                });
+                dst_pixel[0] = converted.r;
+                dst_pixel[1] = converted.g;
+                dst_pixel[2] = converted.b;
+                dst_pixel[3] = src_pixel[3];
+            }
+        }
+        PackedChannels::Bgra => {
+            for (src_pixel, dst_pixel) in
+                src.chunks_exact(4).zip(dst.chunks_exact_mut(4)).take(width)
+            {
+                let converted = convert(Rgb8 {
+                    r: src_pixel[2],
+                    g: src_pixel[1],
+                    b: src_pixel[0],
+                });
+                dst_pixel[2] = converted.r;
+                dst_pixel[1] = converted.g;
+                dst_pixel[0] = converted.b;
+                dst_pixel[3] = src_pixel[3];
+            }
+        }
+    }
+}
+
+#[inline(always)]
+fn transform_packed_rgb_row_same_layout_indexed<F>(
+    channels: PackedChannels,
+    width: usize,
+    src: &[u8],
+    dst: &mut [u8],
+    mut convert: F,
+) where
+    F: FnMut(Rgb8) -> Rgb8,
+{
+    match channels {
+        PackedChannels::Rgb => {
+            let len = width * 3;
+            let src_data = &src[..len];
+            let dst_data = &mut dst[..len];
+            let mut index = 0;
+            while index < len {
+                let converted = convert(Rgb8 {
+                    r: src_data[index],
+                    g: src_data[index + 1],
+                    b: src_data[index + 2],
+                });
+                dst_data[index] = converted.r;
+                dst_data[index + 1] = converted.g;
+                dst_data[index + 2] = converted.b;
+                index += 3;
+            }
+        }
+        PackedChannels::Bgr => {
+            let len = width * 3;
+            let src_data = &src[..len];
+            let dst_data = &mut dst[..len];
+            let mut index = 0;
+            while index < len {
+                let converted = convert(Rgb8 {
+                    r: src_data[index + 2],
+                    g: src_data[index + 1],
+                    b: src_data[index],
+                });
+                dst_data[index + 2] = converted.r;
+                dst_data[index + 1] = converted.g;
+                dst_data[index] = converted.b;
+                index += 3;
+            }
+        }
+        PackedChannels::Rgba => {
+            let len = width * 4;
+            let src_data = &src[..len];
+            let dst_data = &mut dst[..len];
+            let mut index = 0;
+            while index < len {
+                let converted = convert(Rgb8 {
+                    r: src_data[index],
+                    g: src_data[index + 1],
+                    b: src_data[index + 2],
+                });
+                dst_data[index] = converted.r;
+                dst_data[index + 1] = converted.g;
+                dst_data[index + 2] = converted.b;
+                dst_data[index + 3] = src_data[index + 3];
+                index += 4;
+            }
+        }
+        PackedChannels::Bgra => {
+            let len = width * 4;
+            let src_data = &src[..len];
+            let dst_data = &mut dst[..len];
+            let mut index = 0;
+            while index < len {
+                let converted = convert(Rgb8 {
+                    r: src_data[index + 2],
+                    g: src_data[index + 1],
+                    b: src_data[index],
+                });
+                dst_data[index + 2] = converted.r;
+                dst_data[index + 1] = converted.g;
+                dst_data[index] = converted.b;
+                dst_data[index + 3] = src_data[index + 3];
+                index += 4;
+            }
+        }
+    }
 }
 
 #[cfg(test)]

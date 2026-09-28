@@ -8,7 +8,7 @@
 
 use eidos_core::{CvBackendKind, EidosError, EidosResult};
 use eidos_frame::PackedChannels;
-use eidos_frame::vector::{I16x, I32Of, Lane1, U8Kernel, U8x, dispatch, map3_i32};
+use eidos_frame::vector::{F32x, I16x, I32Of, I32x, Lane1, U8Kernel, U8x, dispatch};
 
 /// Loads `V::LANES` pixels as `[r, g, b]` and the alpha register, if any.
 #[inline(always)]
@@ -139,6 +139,16 @@ fn rec601_luma_i16<I: I16x, const ROUND: i16>(r: I, g: I, b: I) -> I {
         .and(I::splat(0xFF))
 }
 
+/// `x.round()` for `0 <= x < 2^31`: truncation is exact there, and so is
+/// the fraction `x - trunc(x)`.
+#[inline(always)]
+pub(crate) fn round_non_negative<F: F32x>(x: F) -> F::I32 {
+    let whole = x.to_i32_trunc();
+    let half_up = x.sub(whole.to_f32()).ge_mask(F::splat(0.5));
+    // Masks are -1 where set.
+    whole.wrapping_sub(half_up)
+}
+
 /// All-ones lanes where `min <= value <= max`; `min <= max` is required.
 #[inline(always)]
 pub(crate) fn in_range<V: U8x>(value: V, min: V, max: V) -> V {
@@ -149,6 +159,38 @@ pub(crate) fn in_range<V: U8x>(value: V, min: V, max: V) -> V {
 /// for every lane type.
 pub(crate) trait PixelMap: Copy {
     fn map<V: U8x>(self, rgb: [I32Of<V>; 3]) -> [I32Of<V>; 3];
+}
+
+/// Applies `map` to matching 32-bit quarters of three registers, then
+/// narrows back with saturation to `0..=255`.
+///
+/// Written out instead of through `vector::map3_i32`: its closures and array
+/// adaptors are separate functions that LLVM does not always inline into the
+/// `target_feature` entry, and intrinsics outside it compile to calls.
+#[inline(always)]
+fn map_quarters<V: U8x, M: PixelMap>(map: M, [r, g, b]: [V; 3]) -> [V; 3] {
+    let ([r0, r1], [g0, g1], [b0, b1]) = (r.widen(), g.widen(), b.widen());
+    let [lo, hi] = [
+        map_half::<V, M>(map, r0, g0, b0),
+        map_half::<V, M>(map, r1, g1, b1),
+    ];
+    [
+        V::narrow_sat([lo[0], hi[0]]),
+        V::narrow_sat([lo[1], hi[1]]),
+        V::narrow_sat([lo[2], hi[2]]),
+    ]
+}
+
+#[inline(always)]
+fn map_half<V: U8x, M: PixelMap>(map: M, r: V::I16, g: V::I16, b: V::I16) -> [V::I16; 3] {
+    let ([r0, r1], [g0, g1], [b0, b1]) = (r.widen(), g.widen(), b.widen());
+    let lo = map.map::<V>([r0, g0, b0]);
+    let hi = map.map::<V>([r1, g1, b1]);
+    [
+        I16x::narrow_sat([lo[0], hi[0]]),
+        I16x::narrow_sat([lo[1], hi[1]]),
+        I16x::narrow_sat([lo[2], hi[2]]),
+    ]
 }
 
 /// Converts one row of `width` pixels with `map`, on the best available
@@ -184,8 +226,7 @@ pub(crate) fn map_rgb_row<M: PixelMap>(
                 self.src_channels,
                 &self.src[pixel * self.src_channels.bytes_per_pixel()..],
             );
-            let map = self.map;
-            let converted = map3_i32(rgb, |channels| map.map::<V>(channels));
+            let converted = map_quarters::<V, M>(self.map, rgb);
             store_rgb(
                 self.dst_channels,
                 &mut self.dst[pixel * self.dst_channels.bytes_per_pixel()..],

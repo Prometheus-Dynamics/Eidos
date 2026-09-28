@@ -58,7 +58,8 @@ pub(crate) fn channel_swap_frame(
     })
 }
 
-/// A packed color-space row transform that returns the backend it ran.
+/// A packed color-space transform over whole frames that returns the
+/// backend it ran.
 pub(crate) type PackedColorRows = fn(
     eidos_frame::PackedChannels,
     eidos_frame::PackedChannels,
@@ -66,6 +67,23 @@ pub(crate) type PackedColorRows = fn(
     eidos_core::VisibleRows<'_>,
     &mut eidos_core::VisibleRowsMut<'_>,
 ) -> EidosResult<CvBackendKind>;
+
+/// A packed color-space transform of one row of `width` pixels that returns
+/// the backend it ran. Row transforms run on the shared row executor, so
+/// large frames go to Rayon.
+pub(crate) type PackedColorRow = fn(
+    eidos_frame::PackedChannels,
+    eidos_frame::PackedChannels,
+    usize,
+    &[u8],
+    &mut [u8],
+) -> EidosResult<CvBackendKind>;
+
+#[derive(Clone, Copy)]
+pub(crate) enum PackedColorTransform {
+    Frame(PackedColorRows),
+    Row(PackedColorRow),
+}
 
 /// The call record for a packed conversion of `pixels` pixels.
 fn packed_color_run(
@@ -85,97 +103,127 @@ fn packed_color_run(
     )
 }
 
-pub(crate) fn convert_packed_color(
+/// The packed layouts of a conversion's source and destination.
+fn packed_channels(
+    src: &eidos_core::FrameLease,
+    dst: &mut eidos_core::FrameLease,
+) -> EidosResult<(PackedChannels, PackedChannels)> {
+    let src_class = validate_readable(src)?.format_class();
+    let dst_class = validate_writable(dst)?.format_class();
+    let src_channels = match src_class {
+        FrameFormatClass::PackedColor(channels) => channels,
+        _ => {
+            return Err(EidosError::UnsupportedFormat {
+                fourcc: src.descriptor().fourcc,
+            });
+        }
+    };
+    let dst_channels = match dst_class {
+        FrameFormatClass::PackedColor(channels) => channels,
+        _ => {
+            return Err(EidosError::UnsupportedFormat {
+                fourcc: dst.descriptor().fourcc,
+            });
+        }
+    };
+    Ok((src_channels, dst_channels))
+}
+
+/// Runs `transform` over validated frames and returns the call record.
+fn run_packed_transform(
+    transform: PackedColorTransform,
     args: ColorConvertArgs<'_>,
-    convert: PackedColorRows,
+    src_channels: PackedChannels,
+    dst_channels: PackedChannels,
+    width: usize,
 ) -> EidosResult<CvRun> {
     let input = args.src.descriptor();
     let output_format = args.dst.descriptor().fourcc;
+    let src_rows = args.src.visible_rows(0)?;
+    let run = |backend| {
+        packed_color_run(
+            input.fourcc,
+            output_format,
+            src_channels,
+            dst_channels,
+            frame_pixels(&input),
+            backend,
+        )
+    };
+    match transform {
+        PackedColorTransform::Frame(convert) => {
+            let mut dst_rows = args.dst.visible_rows_mut(0)?;
+            let backend = convert(src_channels, dst_channels, width, src_rows, &mut dst_rows)?;
+            Ok(run(backend))
+        }
+        PackedColorTransform::Row(convert) => {
+            let (rows, backend) = eidos_frame::backend_tally::tally(
+                CvBackendKind::ScalarSpecialized,
+                || {
+                    eidos_frame::row_execution::for_each_visible_row_mut(
+                        args.dst,
+                        0,
+                        |y, dst_row| {
+                            let src_row =
+                                src_rows.row(y).ok_or(EidosError::InvalidFrameDescriptor {
+                                    reason: "packed color conversion source row is outside frame data",
+                                })?;
+                            let backend = convert(
+                                src_channels,
+                                dst_channels,
+                                width,
+                                src_row.data(),
+                                dst_row,
+                            )?;
+                            eidos_frame::backend_tally::note(backend, width);
+                            Ok(())
+                        },
+                    )
+                },
+            );
+            Ok(eidos_frame::row_execution::ExecutionSummary::from(rows?).on(run(backend)))
+        }
+    }
+}
+
+pub(crate) fn convert_packed_color(
+    args: ColorConvertArgs<'_>,
+    transform: PackedColorTransform,
+) -> EidosResult<CvRun> {
     validate_same_dimensions(args.src, args.dst)?;
     validate_no_alias_if_required(args.src, args.dst)?;
-    let src = validate_readable(args.src)?;
-    let dst = validate_writable(args.dst)?;
-    let src_channels = match src.format_class() {
-        FrameFormatClass::PackedColor(channels) => channels,
-        _ => {
-            return Err(EidosError::UnsupportedFormat {
-                fourcc: args.src.descriptor().fourcc,
-            });
-        }
-    };
-    let dst_channels = match dst.format_class() {
-        FrameFormatClass::PackedColor(channels) => channels,
-        _ => {
-            return Err(EidosError::UnsupportedFormat {
-                fourcc: dst.frame().descriptor().fourcc,
-            });
-        }
-    };
+    let (src_channels, dst_channels) = packed_channels(args.src, args.dst)?;
     let width = args.src.plane_shape(0)?.width;
-    let src_rows = args.src.visible_rows(0)?;
-    let mut dst_rows = dst.frame().visible_rows_mut(0)?;
-    let backend = convert(src_channels, dst_channels, width, src_rows, &mut dst_rows)?;
-    Ok(packed_color_run(
-        input.fourcc,
-        output_format,
-        src_channels,
-        dst_channels,
-        frame_pixels(&input),
-        backend,
-    ))
+    run_packed_transform(transform, args, src_channels, dst_channels, width)
 }
 
 pub(crate) fn convert_packed_color_prepared(
     plan: PreparedColorConvertPlan,
     args: ColorConvertArgs<'_>,
 ) -> EidosResult<CvRun> {
-    let input = args.src.descriptor();
-    let output_format = args.dst.descriptor().fourcc;
     plan.validate_frames(args.src, args.dst)?;
     validate_no_alias_if_required(args.src, args.dst)?;
-    let src = validate_readable(args.src)?;
-    let dst = validate_writable(args.dst)?;
-    let src_channels = match src.format_class() {
-        FrameFormatClass::PackedColor(channels) => channels,
-        _ => {
-            return Err(EidosError::UnsupportedFormat {
-                fourcc: args.src.descriptor().fourcc,
-            });
-        }
-    };
-    let dst_channels = match dst.format_class() {
-        FrameFormatClass::PackedColor(channels) => channels,
-        _ => {
-            return Err(EidosError::UnsupportedFormat {
-                fourcc: dst.frame().descriptor().fourcc,
-            });
-        }
-    };
+    let (src_channels, dst_channels) = packed_channels(args.src, args.dst)?;
     if src_channels != plan.src_channels || dst_channels != plan.dst_channels {
         return Err(EidosError::IncompatibleFrames {
             reason: "prepared color conversion plan channel layout does not match frames",
         });
     }
-    let width = plan.width as usize;
-    let src_rows = args.src.visible_rows(0)?;
-    let mut dst_rows = dst.frame().visible_rows_mut(0)?;
-    let convert: PackedColorRows = match plan.algorithm {
-        ColorConversionAlgorithm::RgbToHsv => rgb_to_hsv_rows,
-        ColorConversionAlgorithm::HsvToRgb => hsv_to_rgb_rows,
-        ColorConversionAlgorithm::RgbToYcbcr => rgb_to_ycbcr_rows,
-        ColorConversionAlgorithm::YcbcrToRgb => ycbcr_to_rgb_rows,
-        ColorConversionAlgorithm::RgbToLab => rgb_to_lab_rows,
-        ColorConversionAlgorithm::LabToRgb => lab_to_rgb_rows,
+    let transform = match plan.algorithm {
+        ColorConversionAlgorithm::RgbToHsv => PackedColorTransform::Row(rgb_to_hsv_row),
+        ColorConversionAlgorithm::HsvToRgb => PackedColorTransform::Row(hsv_to_rgb_row),
+        ColorConversionAlgorithm::RgbToYcbcr => PackedColorTransform::Frame(rgb_to_ycbcr_rows),
+        ColorConversionAlgorithm::YcbcrToRgb => PackedColorTransform::Frame(ycbcr_to_rgb_rows),
+        ColorConversionAlgorithm::RgbToLab => PackedColorTransform::Row(rgb_to_lab_row),
+        ColorConversionAlgorithm::LabToRgb => PackedColorTransform::Row(lab_to_rgb_row),
     };
-    let backend = convert(src_channels, dst_channels, width, src_rows, &mut dst_rows)?;
-    Ok(packed_color_run(
-        input.fourcc,
-        output_format,
+    run_packed_transform(
+        transform,
+        args,
         src_channels,
         dst_channels,
-        frame_pixels(&input),
-        backend,
-    ))
+        plan.width as usize,
+    )
 }
 
 /// Converts `args.roi` pixel by pixel through generic RGBA reads and writes,

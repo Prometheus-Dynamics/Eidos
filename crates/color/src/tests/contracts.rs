@@ -184,6 +184,43 @@ fn packed_colorspace_reports_the_route_that_ran() {
         expected_ycbcr_backend(true)
     );
 
+    // HSV rows run on vector lanes where channels split natively; Lab rows
+    // are table lookups and stay scalar.
+    let mut hsv = RgbToHsvFrame::new();
+    let mut dst = fixture(FixtureFormat::Bgra, 64);
+    hsv.apply(ColorConvertArgs {
+        src: &rgb,
+        dst: &mut dst,
+    })
+    .expect("rgb hsv");
+    assert_eq!(
+        hsv.metrics().selected_backend,
+        crate::tests::helpers::expected_fast_split_backend()
+    );
+    let mut from_hsv = HsvToRgbFrame::new();
+    let mut back = fixture(FixtureFormat::Rgb3, 64);
+    from_hsv
+        .apply(ColorConvertArgs {
+            src: &dst,
+            dst: &mut back,
+        })
+        .expect("hsv rgb");
+    assert_eq!(
+        from_hsv.metrics().selected_backend,
+        crate::tests::helpers::expected_fast_split_backend()
+    );
+    let mut to_lab = RgbToLabFrame::new();
+    to_lab
+        .apply(ColorConvertArgs {
+            src: &rgb,
+            dst: &mut back,
+        })
+        .expect("rgb lab");
+    assert_eq!(
+        to_lab.metrics().selected_backend,
+        CvBackendKind::ScalarSpecialized
+    );
+
     let mut lab = RgbToLabFrame::new();
     let mut dst = fixture(FixtureFormat::Rgb3, 64);
     lab.apply_roi(ColorConvertRoiArgs {

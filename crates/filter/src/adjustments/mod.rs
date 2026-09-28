@@ -26,6 +26,7 @@ mod high_boost;
 mod integral_mean_stddev;
 mod log_intensity;
 mod lut;
+mod lut_vector;
 mod normalize;
 mod row_ring_mean_stddev;
 mod stretch_vector;
@@ -86,18 +87,32 @@ pub(crate) fn scalar_in_place_luma_run(
         .with_io_bytes(pixels * passes, pixels)
 }
 
+/// Maps every pixel through `table` in place, returning the executor report
+/// and the backend that wrote most rows. The vector lookup runs where the
+/// backend has native 16-byte table lookups (AVX2, NEON); SSE2 has no byte
+/// shuffle, and the portable lanes measured far slower than the scalar loop.
 pub(crate) fn apply_luma_lut_in_place(
     frame: &mut eidos_core::LumaFrame,
     table: &[u8; 256],
-) -> EidosResult<row_execution::RowExecutionReport> {
+) -> EidosResult<(row_execution::RowExecutionReport, CvBackendKind)> {
     validate_luma_dst(frame)?;
     validate_writable(frame.as_frame_mut())?;
-    row_execution::for_each_visible_row_mut(frame.as_frame_mut(), 0, |_, row| {
-        for value in row {
-            *value = table[*value as usize];
-        }
-        Ok(())
-    })
+    let vector = eidos_frame::vector::fast_channel_split();
+    let (report, backend) =
+        eidos_frame::backend_tally::tally(CvBackendKind::ScalarSpecialized, || {
+            row_execution::for_each_visible_row_mut(frame.as_frame_mut(), 0, |_, row| {
+                if vector {
+                    let (vector, backend) = lut_vector::lookup_row_in_place(row, table);
+                    crate::backend::note_vector_row(backend, row.len(), vector);
+                } else {
+                    for value in row {
+                        *value = table[*value as usize];
+                    }
+                }
+                Ok(())
+            })
+        });
+    Ok((report?, backend))
 }
 
 /// Whether the exact stretch runs on the vector layer: x86 and NEON builds.
@@ -154,9 +169,9 @@ pub(crate) fn run_luma_lut_operation(
         None,
     );
     let result = apply_luma_lut_in_place(frame, table);
-    if let Ok(execution) = &result {
+    if let Ok((execution, backend)) = &result {
         metrics.select_path(CvPathKind::Native);
-        metrics.select_backend(CvBackendKind::ScalarSpecialized);
+        metrics.select_backend(*backend);
         execution.record_into(metrics);
         let pixels = luma_frame_bytes(descriptor.width, descriptor.height);
         metrics.record_pixels(pixels, pixels);

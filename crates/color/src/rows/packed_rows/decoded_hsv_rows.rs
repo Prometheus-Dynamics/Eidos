@@ -1,6 +1,4 @@
 use super::super::color_math::{encoded_hsv_to_rgb, encoded_hsv_to_rgb_direct_hue};
-use crate::EidosResult;
-use eidos_core::EidosError;
 use eidos_frame::PackedChannels;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -11,20 +9,20 @@ enum DecodedHsvRoute {
     StaticTableHue,
 }
 
-pub(super) fn transform(
+pub(super) fn transform_row(
     src_channels: PackedChannels,
     dst_channels: PackedChannels,
     width: usize,
-    src: eidos_core::VisibleRows<'_>,
-    dst: &mut eidos_core::VisibleRowsMut<'_>,
-) -> EidosResult<()> {
+    src: &[u8],
+    dst: &mut [u8],
+) {
     match route(src_channels, dst_channels) {
         DecodedHsvRoute::DirectHue => {
-            super::transform_packed_rgb_rows(src_channels, dst_channels, width, src, dst, |hsv| {
+            super::transform_packed_rgb_row(src_channels, dst_channels, width, src, dst, |hsv| {
                 encoded_hsv_to_rgb_direct_hue(hsv.r, hsv.g, hsv.b)
             })
         }
-        DecodedHsvRoute::IndexedTableHue => super::transform_packed_rgb_rows_same_layout_indexed(
+        DecodedHsvRoute::IndexedTableHue => super::transform_packed_rgb_row_same_layout_indexed(
             src_channels,
             width,
             src,
@@ -55,9 +53,9 @@ fn transform_static_table_hue(
     src_channels: PackedChannels,
     dst_channels: PackedChannels,
     width: usize,
-    src: eidos_core::VisibleRows<'_>,
-    dst: &mut eidos_core::VisibleRowsMut<'_>,
-) -> EidosResult<()> {
+    src: &[u8],
+    dst: &mut [u8],
+) {
     match (src_channels, dst_channels) {
         (PackedChannels::Rgb, PackedChannels::Bgr) => {
             transform_layout::<3, 0, 1, 2, 0, false, 3, 2, 1, 0, 0, false>(width, src, dst)
@@ -102,37 +100,22 @@ fn transform_layout<
     const DST_HAS_ALPHA: bool,
 >(
     width: usize,
-    src: eidos_core::VisibleRows<'_>,
-    dst: &mut eidos_core::VisibleRowsMut<'_>,
-) -> EidosResult<()> {
-    let mut result = Ok(());
-    dst.for_each_row_mut(|y, mut dst_row| {
-        if result.is_err() {
-            return;
+    src: &[u8],
+    dst: &mut [u8],
+) {
+    for (src_pixel, dst_pixel) in src
+        .chunks_exact(SRC_BPP)
+        .zip(dst.chunks_exact_mut(DST_BPP))
+        .take(width)
+    {
+        let converted = encoded_hsv_to_rgb(src_pixel[SRC_R], src_pixel[SRC_G], src_pixel[SRC_B]);
+        dst_pixel[DST_R] = converted.r;
+        dst_pixel[DST_G] = converted.g;
+        dst_pixel[DST_B] = converted.b;
+        if DST_HAS_ALPHA {
+            dst_pixel[DST_A] = if SRC_HAS_ALPHA { src_pixel[SRC_A] } else { 255 };
         }
-        let Some(src_row) = src.row(y) else {
-            result = Err(EidosError::InvalidFrameDescriptor {
-                reason: "packed color conversion source row is outside frame data",
-            });
-            return;
-        };
-        for (src_pixel, dst_pixel) in src_row
-            .data()
-            .chunks_exact(SRC_BPP)
-            .zip(dst_row.data().chunks_exact_mut(DST_BPP))
-            .take(width)
-        {
-            let converted =
-                encoded_hsv_to_rgb(src_pixel[SRC_R], src_pixel[SRC_G], src_pixel[SRC_B]);
-            dst_pixel[DST_R] = converted.r;
-            dst_pixel[DST_G] = converted.g;
-            dst_pixel[DST_B] = converted.b;
-            if DST_HAS_ALPHA {
-                dst_pixel[DST_A] = if SRC_HAS_ALPHA { src_pixel[SRC_A] } else { 255 };
-            }
-        }
-    });
-    result
+    }
 }
 
 #[cfg(test)]

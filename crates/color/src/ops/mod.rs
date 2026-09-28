@@ -1,7 +1,7 @@
 use crate::rows::{
-    PackedAdjustmentPlan, color_matches, encoded_hsv_to_rgb, encoded_lab_to_rgb8, hsv_to_rgb_rows,
-    lab_to_rgb_rows, mask_nv12_rows, mask_rows, mask_yuyv_rows, rgb_to_encoded_hsv,
-    rgb_to_encoded_lab, rgb_to_hsv_rows, rgb_to_lab_rows, rgb_to_ycbcr_rows, rgb8_to_luma,
+    PackedAdjustmentPlan, color_matches, encoded_hsv_to_rgb, encoded_lab_to_rgb8, hsv_to_rgb_row,
+    lab_to_rgb_row, mask_nv12_rows, mask_rows, mask_yuyv_rows, rgb_to_encoded_hsv,
+    rgb_to_encoded_lab, rgb_to_hsv_row, rgb_to_lab_row, rgb_to_ycbcr_rows, rgb8_to_luma,
     validate_luma_dst, ycbcr_to_rgb_rows,
 };
 use crate::{

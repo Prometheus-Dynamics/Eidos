@@ -1,6 +1,7 @@
 use super::*;
 use crate::ops::baseline::{
-    convert_packed_color, convert_packed_color_prepared, convert_packed_color_roi,
+    PackedColorTransform, convert_packed_color, convert_packed_color_prepared,
+    convert_packed_color_roi,
 };
 use eidos_core::FrameLease;
 
@@ -87,7 +88,7 @@ impl RgbToHsvFrame {
     pub fn apply(&mut self, args: ColorConvertArgs<'_>) -> EidosResult<()> {
         let (input, output_format) = (args.src.descriptor(), args.dst.descriptor().fourcc);
         measure_color(&mut self.metrics, &input, output_format, None, || {
-            convert_packed_color(args, rgb_to_hsv_rows)
+            convert_packed_color(args, PackedColorTransform::Row(rgb_to_hsv_row))
         })
     }
 
@@ -138,7 +139,7 @@ impl HsvToRgbFrame {
     pub fn apply(&mut self, args: ColorConvertArgs<'_>) -> EidosResult<()> {
         let (input, output_format) = (args.src.descriptor(), args.dst.descriptor().fourcc);
         measure_color(&mut self.metrics, &input, output_format, None, || {
-            convert_packed_color(args, hsv_to_rgb_rows)
+            convert_packed_color(args, PackedColorTransform::Row(hsv_to_rgb_row))
         })
     }
 
@@ -185,7 +186,7 @@ impl RgbToYcbcrFrame {
     pub fn apply(&mut self, args: ColorConvertArgs<'_>) -> EidosResult<()> {
         let (input, output_format) = (args.src.descriptor(), args.dst.descriptor().fourcc);
         measure_color(&mut self.metrics, &input, output_format, None, || {
-            convert_packed_color(args, rgb_to_ycbcr_rows)
+            convert_packed_color(args, PackedColorTransform::Frame(rgb_to_ycbcr_rows))
         })
     }
 
@@ -236,7 +237,7 @@ impl YcbcrToRgbFrame {
     pub fn apply(&mut self, args: ColorConvertArgs<'_>) -> EidosResult<()> {
         let (input, output_format) = (args.src.descriptor(), args.dst.descriptor().fourcc);
         measure_color(&mut self.metrics, &input, output_format, None, || {
-            convert_packed_color(args, ycbcr_to_rgb_rows)
+            convert_packed_color(args, PackedColorTransform::Frame(ycbcr_to_rgb_rows))
         })
     }
 
@@ -287,7 +288,7 @@ impl RgbToLabFrame {
     pub fn apply(&mut self, args: ColorConvertArgs<'_>) -> EidosResult<()> {
         let (input, output_format) = (args.src.descriptor(), args.dst.descriptor().fourcc);
         measure_color(&mut self.metrics, &input, output_format, None, || {
-            convert_packed_color(args, rgb_to_lab_rows)
+            convert_packed_color(args, PackedColorTransform::Row(rgb_to_lab_row))
         })
     }
 
@@ -338,7 +339,7 @@ impl LabToRgbFrame {
     pub fn apply(&mut self, args: ColorConvertArgs<'_>) -> EidosResult<()> {
         let (input, output_format) = (args.src.descriptor(), args.dst.descriptor().fourcc);
         measure_color(&mut self.metrics, &input, output_format, None, || {
-            convert_packed_color(args, lab_to_rgb_rows)
+            convert_packed_color(args, PackedColorTransform::Row(lab_to_rgb_row))
         })
     }
 

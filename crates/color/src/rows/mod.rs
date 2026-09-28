@@ -7,13 +7,17 @@ pub use color_math::{
     hsv_to_rgb, lab_to_rgb8, rgb_to_hsl, rgb_to_hsv, rgb_to_ycbcr, rgb8_to_lab, rgb8_to_luma,
     ycbcr_to_rgb,
 };
-pub(crate) use mask_rows::{color_matches, mask_nv12_rows, mask_rows, mask_yuyv_rows};
+pub(crate) use mask_rows::{
+    LumaRangeSource, color_matches, luma_range_source_row, mask_nv12_rows, mask_rows,
+    mask_yuyv_rows,
+};
 pub(crate) use packed_rows::{
     ChannelSums, PackedAdjustmentPlan, PackedChannelOrderPlan, alpha_premultiply_row,
-    channel_sums_row, channel_swap_row, clear_unmasked_row, hsv_to_rgb_rows, lab_to_rgb_rows,
-    lane_backend, luma_range_mask_row, native_lanes, or_mask_into_row, or_masks_row,
-    rgb_to_hsv_rows, rgb_to_lab_rows, rgb_to_ycbcr_rows, rounded_luma_row, store_rgb,
-    swap_red_blue_in_place_row, validate_luma_dst, ycbcr_to_rgb_rows,
+    alpha_unpremultiply_row, channel_sums_row, channel_swap_row, clear_unmasked_row,
+    hsv_to_rgb_row, lab_to_rgb_row, lane_backend, luma_range_mask_row, native_lanes,
+    or_mask_into_row, or_masks_row, rgb_to_hsv_row, rgb_to_lab_row, rgb_to_ycbcr_rows,
+    rounded_luma_row, store_rgb, swap_red_blue_in_place_row, validate_luma_dst, ycbcr_to_rgb_rows,
+    yuyv_luma_range_mask_row,
 };
 pub(crate) fn rgb_to_encoded_lab(rgb: crate::Rgb8) -> crate::Rgb8 {
     let (lab_f, xyz, encode) = color_math::rgb_to_encoded_lab_fixed_tables();

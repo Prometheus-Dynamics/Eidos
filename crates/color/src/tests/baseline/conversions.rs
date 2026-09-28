@@ -511,3 +511,70 @@ fn packed_color_conversion_can_be_roi_limited() {
     assert_eq!(op.metrics().counters.input_bytes_read, 3);
     assert_eq!(op.metrics().counters.output_bytes_written, 3);
 }
+
+#[cfg(feature = "rayon")]
+#[test]
+fn packed_colorspace_rows_run_on_rayon_and_match_single_thread_output() {
+    let size = FixtureSize {
+        width: 512,
+        height: 512,
+    };
+    let src = FrameFixture::new(size)
+        .format(FixtureFormat::Bgra)
+        .stride_padding(7)
+        .pattern(FixturePattern::DeterministicNoise {
+            seed: 0xc010_2027,
+            low: 0,
+            high: 255,
+        })
+        .build()
+        .expect("src");
+    let dst_frame = || {
+        FrameFixture::new(size)
+            .format(FixtureFormat::Rgb3)
+            .stride_padding(5)
+            .build()
+            .expect("dst")
+    };
+    let pool = |threads| {
+        rayon::ThreadPoolBuilder::new()
+            .num_threads(threads)
+            .build()
+            .expect("pool")
+    };
+    type Convert = fn(&eidos_core::FrameLease, &mut eidos_core::FrameLease) -> CvParallelismKind;
+    let converts: [Convert; 4] = [
+        |src, dst| {
+            let mut op = RgbToHsvFrame::new();
+            op.apply(ColorConvertArgs { src, dst }).expect("hsv");
+            op.metrics().selected_parallelism
+        },
+        |src, dst| {
+            let mut op = HsvToRgbFrame::new();
+            op.apply(ColorConvertArgs { src, dst }).expect("from hsv");
+            op.metrics().selected_parallelism
+        },
+        |src, dst| {
+            let mut op = RgbToLabFrame::new();
+            op.apply(ColorConvertArgs { src, dst }).expect("lab");
+            op.metrics().selected_parallelism
+        },
+        |src, dst| {
+            let mut op = LabToRgbFrame::new();
+            op.apply(ColorConvertArgs { src, dst }).expect("from lab");
+            op.metrics().selected_parallelism
+        },
+    ];
+    for (index, convert) in converts.into_iter().enumerate() {
+        let mut single = dst_frame();
+        pool(1).install(|| convert(&src, &mut single));
+        let mut parallel = dst_frame();
+        let parallelism = pool(4).install(|| convert(&src, &mut parallel));
+        assert_eq!(parallelism, CvParallelismKind::Rayon, "op {index}");
+        assert!(
+            single.planes().pop().expect("plane").data()
+                == parallel.planes().pop().expect("plane").data(),
+            "op {index}"
+        );
+    }
+}
