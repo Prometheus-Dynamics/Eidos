@@ -75,7 +75,7 @@ impl ConvolveLuma {
         let decoded = self.derived_luma.decode_if(
             uses_i16_luma_ring(self.config, src_rows.kind()),
             src_rows,
-            eidos_frame::row_execution::RowExecutionWorkHint::LightNative,
+            CONVOLUTION_DERIVED_DECODE_HINT,
         )?;
         let src_rows = self.derived_luma.rows_or(src_rows)?;
         let uses_luma_ring = uses_i16_luma_ring(self.config, src_rows.kind());
@@ -85,7 +85,7 @@ impl ConvolveLuma {
             src_rows.width(),
             uses_luma_ring,
         );
-        let work_hint = convolution_work_hint(selected_backend);
+        let work_hint = CONVOLUTION_WORK_HINT;
         let dst_shape = args.dst.as_frame().plane_shape(0)?;
         if src_rows.len() != dst_shape.height || src_rows.width() != dst_shape.row_bytes {
             self.metrics.finish(timer);
@@ -213,7 +213,7 @@ impl ConvolveLumaF32 {
         let decoded = self.derived_luma.decode_if(
             uses_f32_luma_ring(evaluator, src_rows.kind()),
             src_rows,
-            eidos_frame::row_execution::RowExecutionWorkHint::LightNative,
+            CONVOLUTION_DERIVED_DECODE_HINT,
         )?;
         let src_rows = self.derived_luma.rows_or(src_rows)?;
         let yuyv_cross_sharpen = yuyv_f32_cross_sharpen(&self.plan.config, src_rows.kind());
@@ -223,7 +223,7 @@ impl ConvolveLumaF32 {
             src_rows.width(),
             yuyv_cross_sharpen,
         );
-        let work_hint = convolution_work_hint(selected_backend);
+        let work_hint = CONVOLUTION_WORK_HINT;
         let dst_shape = args.dst.as_frame().plane_shape(0)?;
         if src_rows.len() != dst_shape.height || src_rows.width() != dst_shape.row_bytes {
             self.metrics.finish(timer);
@@ -376,15 +376,17 @@ fn convolution_f32_backend(
     }
 }
 
-fn convolution_work_hint(
-    backend: CvBackendKind,
-) -> eidos_frame::row_execution::RowExecutionWorkHint {
-    if backend == CvBackendKind::Neon {
-        eidos_frame::row_execution::RowExecutionWorkHint::LightNative
-    } else {
-        eidos_frame::row_execution::RowExecutionWorkHint::ComputeHeavy
-    }
-}
+/// Work hint of the derived-luma decode ahead of the parallel convolution
+/// routes. On the CM5 at 1080p the decode plus Rayon rows ran at 0.47-0.75x
+/// of the serial ring for the packed and YUYV sharpen and emboss.
+pub(crate) const CONVOLUTION_DERIVED_DECODE_HINT: eidos_frame::row_execution::RowExecutionWorkHint =
+    eidos_frame::row_execution::RowExecutionWorkHint::LightNative;
+
+/// Work hint of the native convolution rows. The NEON rows are not gated:
+/// on the CM5 at 1080p the 3x3 cross sharpen ran 1.37x faster on Rayon than
+/// serial and the f32 emboss tied.
+pub(crate) const CONVOLUTION_WORK_HINT: eidos_frame::row_execution::RowExecutionWorkHint =
+    eidos_frame::row_execution::RowExecutionWorkHint::ComputeHeavy;
 
 fn cross_sharpen_backend(
     source: LumaSourceKind,

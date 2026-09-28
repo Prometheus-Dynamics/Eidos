@@ -148,3 +148,22 @@ pub(crate) fn luma_filter_kernel(
         input_reads_per_pixel,
     })
 }
+
+/// Work hint of the derived-luma decode ahead of the parallel 3x3 box and
+/// Gaussian routes. On the CM5 at 1080p the decode plus Rayon rows ran at
+/// 0.55-0.67x of the serial rings for packed and YUYV sources.
+pub(crate) const BLUR_3X3_DERIVED_DECODE_HINT: eidos_frame::row_execution::RowExecutionWorkHint =
+    eidos_frame::row_execution::RowExecutionWorkHint::LightNative;
+
+/// Work hint of the derived-luma decode ahead of the parallel median and
+/// local-filter routes of `radius`. On the CM5 at 1080p the packed 3x3
+/// median ran at 0.66x and the local median at 0.76x of the serial ring.
+pub(crate) const fn window_derived_decode_hint(
+    radius: u32,
+) -> eidos_frame::row_execution::RowExecutionWorkHint {
+    if radius == 1 {
+        eidos_frame::row_execution::RowExecutionWorkHint::LightNative
+    } else {
+        eidos_frame::row_execution::RowExecutionWorkHint::Balanced
+    }
+}

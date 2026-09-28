@@ -725,16 +725,24 @@ fn morphology_backend(accelerated_rect3x3: bool, width: usize, height: usize) ->
     CvBackendKind::ScalarSpecialized
 }
 
+/// Work hint of the materialized parallel radius-1 open: the vector rows are
+/// light work.
+pub(crate) fn parallel_open_work_hint(
+    backend: CvBackendKind,
+) -> eidos_frame::row_execution::RowExecutionWorkHint {
+    if matches!(backend, CvBackendKind::Neon | CvBackendKind::PortableSimd) {
+        eidos_frame::row_execution::RowExecutionWorkHint::LightNative
+    } else {
+        eidos_frame::row_execution::RowExecutionWorkHint::ComputeHeavy
+    }
+}
+
 fn should_materialize_parallel_open(src: &MaskFrame) -> bool {
     let descriptor = src.as_frame().descriptor();
     let width = descriptor.width as usize;
     let height = descriptor.height as usize;
     let backend = morphology_backend(true, width, height);
-    let work_hint = if matches!(backend, CvBackendKind::Neon | CvBackendKind::PortableSimd) {
-        eidos_frame::row_execution::RowExecutionWorkHint::LightNative
-    } else {
-        eidos_frame::row_execution::RowExecutionWorkHint::ComputeHeavy
-    };
+    let work_hint = parallel_open_work_hint(backend);
     eidos_frame::row_execution::auto_prefers_rayon_with_hint(
         height,
         width.saturating_mul(height),

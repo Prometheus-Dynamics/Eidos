@@ -1440,14 +1440,22 @@ fn expected_speckle_3x3_backend(width: usize, height: usize, threshold: u8) -> C
 #[test]
 fn packed_neighborhood_luma_caches_on_large_frames() {
     const WIDTH: usize = 258;
-    const HEIGHT: usize = 520;
     let pool = rayon::ThreadPoolBuilder::new()
         .num_threads(2)
         .build()
         .expect("parallel pool");
+    // Tall enough that the two-thread pool decodes packed luma into the
+    // op-owned plane on every target, including where the 3x3 decode is
+    // gated to larger frames.
+    let height = rayon_route_height(
+        &pool,
+        WIDTH,
+        520,
+        crate::blur::window_derived_decode_hint(1),
+    );
     let src = FrameFixture::new(FixtureSize {
         width: WIDTH as u32,
-        height: HEIGHT as u32,
+        height: height as u32,
     })
     .format(FixtureFormat::Bgr3)
     .stride_padding(7)
@@ -1459,7 +1467,7 @@ fn packed_neighborhood_luma_caches_on_large_frames() {
     .build()
     .expect("packed source");
 
-    let mut median_dst = luma_dst(WIDTH as u32, HEIGHT as u32, 11);
+    let mut median_dst = luma_dst(WIDTH as u32, height as u32, 11);
     let mut median = MedianBlur::new(BlurConfig {
         radius: 1,
         border: BorderMode::Clamp,
@@ -1473,7 +1481,7 @@ fn packed_neighborhood_luma_caches_on_large_frames() {
     })
     .expect("packed median");
 
-    let mut local_dst = luma_dst(WIDTH as u32, HEIGHT as u32, 11);
+    let mut local_dst = luma_dst(WIDTH as u32, height as u32, 11);
     let mut local = LocalFilter::new(LocalFilterConfig {
         radius: 1,
         mode: LocalFilterMode::Median,
@@ -1488,7 +1496,7 @@ fn packed_neighborhood_luma_caches_on_large_frames() {
     })
     .expect("packed local median");
 
-    let mut speckle_dst = luma_dst(WIDTH as u32, HEIGHT as u32, 11);
+    let mut speckle_dst = luma_dst(WIDTH as u32, height as u32, 11);
     let mut speckle = SpeckleDenoise::new(SpeckleDenoiseConfig {
         radius: 1,
         threshold: 9,
@@ -1503,6 +1511,20 @@ fn packed_neighborhood_luma_caches_on_large_frames() {
     })
     .expect("packed speckle");
 
+    let luma = materialized_luma_bytes(&src);
+    let median_expected = median_blur_oracle(&luma, WIDTH, height, 1);
+    assert_eq!(
+        visible_luma_bytes(median_dst.as_frame(), WIDTH, height),
+        median_expected
+    );
+    assert_eq!(
+        visible_luma_bytes(local_dst.as_frame(), WIDTH, height),
+        median_expected
+    );
+    assert_eq!(
+        visible_luma_bytes(speckle_dst.as_frame(), WIDTH, height),
+        speckle_3x3_clamp_oracle(&luma, WIDTH, height, 9)
+    );
     // The median and local median decode packed luma into their op-owned
     // plane and speckle into a worker-local ring, so all three run in
     // parallel like the native sources.
@@ -1518,10 +1540,6 @@ fn packed_neighborhood_luma_caches_on_large_frames() {
     );
     assert_eq!(speckle.metrics().worker_threads, 2);
     assert_eq!(
-        visible_luma_bytes(speckle_dst.as_frame(), WIDTH, HEIGHT),
-        speckle_3x3_clamp_oracle(&materialized_luma_bytes(&src), WIDTH, HEIGHT, 9)
-    );
-    assert_eq!(
         median.metrics().selected_backend,
         expected_median_3x3_backend()
     );
@@ -1531,11 +1549,11 @@ fn packed_neighborhood_luma_caches_on_large_frames() {
     );
     assert_eq!(
         speckle.metrics().selected_backend,
-        expected_speckle_3x3_backend(WIDTH, HEIGHT, 9)
+        expected_speckle_3x3_backend(WIDTH, height, 9)
     );
-    assert_luma_padding(median_dst.as_frame(), WIDTH, HEIGHT, 0xA5);
-    assert_luma_padding(local_dst.as_frame(), WIDTH, HEIGHT, 0xA5);
-    assert_luma_padding(speckle_dst.as_frame(), WIDTH, HEIGHT, 0xA5);
+    assert_luma_padding(median_dst.as_frame(), WIDTH, height, 0xA5);
+    assert_luma_padding(local_dst.as_frame(), WIDTH, height, 0xA5);
+    assert_luma_padding(speckle_dst.as_frame(), WIDTH, height, 0xA5);
 }
 
 #[test]

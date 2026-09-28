@@ -419,13 +419,24 @@ fn threshold_auto_parallelizes_large_strided_frames_and_reports_workers() {
         expected,
         "Rayon output must match the scalar oracle"
     );
-    if cfg!(target_arch = "aarch64") {
-        assert_eq!(op.metrics().selected_parallelism, CvParallelismKind::Serial);
-        assert_eq!(op.metrics().worker_threads, 1);
-    } else {
-        assert_eq!(op.metrics().selected_parallelism, CvParallelismKind::Rayon);
-        assert_eq!(op.metrics().worker_threads, 2);
-    }
+    let planned = pool.install(|| {
+        eidos_frame::row_execution::planned_parallelism(
+            eidos_frame::row_execution::RowExecutionPolicy::Auto,
+            crate::threshold::FIXED_THRESHOLD_WORK_HINT,
+            512,
+            512 * 512,
+        )
+        .expect("plan")
+    });
+    assert_eq!(op.metrics().selected_parallelism, planned);
+    assert_eq!(
+        op.metrics().worker_threads,
+        if planned == CvParallelismKind::Rayon {
+            2
+        } else {
+            1
+        }
+    );
     let plane = mask.as_frame().planes().pop().expect("mask plane");
     for storage_row in plane.data().chunks_exact(517) {
         assert_eq!(&storage_row[512..], &[0xa5; 5]);

@@ -772,6 +772,22 @@ fn trail_and_fade_parallel_rows_match_oracle_and_preserve_padding() {
         })
     })
     .expect("trail");
+
+    let mut fade = HeatMapFade::new(HeatMapFadeConfig { decay: 5 })
+        .with_metrics_level(CvMetricsLevel::Summary);
+    pool.install(|| {
+        fade.apply(HeatMapFadeArgs {
+            heatmap: &mut heatmap,
+        })
+    })
+    .expect("fade");
+    let plane = heatmap.as_frame().planes().pop().expect("heatmap plane");
+    let mut actual = Vec::with_capacity(expected.len());
+    for row in plane.data().chunks_exact(width + 9) {
+        actual.extend_from_slice(&row[..width]);
+        assert!(row[width..].iter().all(|value| *value == 0xa5));
+    }
+    assert_eq!(actual, expected);
     assert_eq!(
         trail.metrics().selected_parallelism,
         CvParallelismKind::Rayon
@@ -784,28 +800,11 @@ fn trail_and_fade_parallel_rows_match_oracle_and_preserve_padding() {
             | CvBackendKind::X86Sse2
             | CvBackendKind::Neon
     ));
-
-    let mut fade = HeatMapFade::new(HeatMapFadeConfig { decay: 5 })
-        .with_metrics_level(CvMetricsLevel::Summary);
-    pool.install(|| {
-        fade.apply(HeatMapFadeArgs {
-            heatmap: &mut heatmap,
-        })
-    })
-    .expect("fade");
     assert_eq!(
         fade.metrics().selected_parallelism,
         CvParallelismKind::Rayon
     );
     assert_eq!(fade.metrics().worker_threads, 2);
-
-    let plane = heatmap.as_frame().planes().pop().expect("heatmap plane");
-    let mut actual = Vec::with_capacity(expected.len());
-    for row in plane.data().chunks_exact(width + 9) {
-        actual.extend_from_slice(&row[..width]);
-        assert!(row[width..].iter().all(|value| *value == 0xa5));
-    }
-    assert_eq!(actual, expected);
 }
 
 #[test]

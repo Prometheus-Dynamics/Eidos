@@ -715,6 +715,10 @@ fn gaussian_parallel_bands_match_oracle_at_seams_tails_stride_and_formats() {
             })
             .expect("parallel Gaussian blur");
 
+        let serial_bytes = visible_luma_bytes(serial_dst.as_frame(), WIDTH, HEIGHT);
+        let parallel_bytes = visible_luma_bytes(parallel_dst.as_frame(), WIDTH, HEIGHT);
+        assert_eq!(serial_bytes, expected, "serial format {format:?}");
+        assert_eq!(parallel_bytes, expected, "parallel format {format:?}");
         assert_eq!(
             serial.metrics().selected_parallelism,
             CvParallelismKind::Serial
@@ -730,10 +734,6 @@ fn gaussian_parallel_bands_match_oracle_at_seams_tails_stride_and_formats() {
             expected_gaussian_3x3_backend()
         );
         assert_eq!(parallel.horizontal_sums_u16.len(), WIDTH * 3);
-        let serial_bytes = visible_luma_bytes(serial_dst.as_frame(), WIDTH, HEIGHT);
-        let parallel_bytes = visible_luma_bytes(parallel_dst.as_frame(), WIDTH, HEIGHT);
-        assert_eq!(serial_bytes, expected, "serial format {format:?}");
-        assert_eq!(parallel_bytes, expected, "parallel format {format:?}");
         let transient_band_bytes = WIDTH * 3 * std::mem::size_of::<u16>() * 2;
         assert_eq!(
             parallel.metrics().counters.scratch_high_water_bytes,

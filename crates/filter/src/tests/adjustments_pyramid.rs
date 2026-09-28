@@ -323,6 +323,11 @@ fn lookup_adjustments_match_between_one_and_two_thread_pools_with_padding() {
             .unwrap_or_else(|error| panic!("parallel {label} failed: {error}"));
 
         assert_eq!(
+            visible_luma_bytes(serial_frame.as_frame(), WIDTH, HEIGHT),
+            visible_luma_bytes(parallel_frame.as_frame(), WIDTH, HEIGHT),
+            "{label}"
+        );
+        assert_eq!(
             serial.metrics().selected_parallelism,
             CvParallelismKind::Serial,
             "{label}"
@@ -334,11 +339,6 @@ fn lookup_adjustments_match_between_one_and_two_thread_pools_with_padding() {
             "{label}"
         );
         assert_eq!(parallel.metrics().worker_threads, 2, "{label}");
-        assert_eq!(
-            visible_luma_bytes(serial_frame.as_frame(), WIDTH, HEIGHT),
-            visible_luma_bytes(parallel_frame.as_frame(), WIDTH, HEIGHT),
-            "{label}"
-        );
         assert_luma_padding(serial_frame.as_frame(), WIDTH, HEIGHT, 0xA5);
         assert_luma_padding(parallel_frame.as_frame(), WIDTH, HEIGHT, 0xA5);
     }

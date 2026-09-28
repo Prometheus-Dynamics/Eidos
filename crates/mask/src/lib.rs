@@ -1,5 +1,11 @@
 use eidos_core::EidosError;
 
+/// Work hint of the parallel mask copy, fill, sparse-apply and downscale
+/// rows: one byte in, one byte out. On the CM5 at 1080p Rayon ran these at
+/// 0.58-0.92x of the serial speed, so AArch64 keeps them serial there.
+pub(crate) const MASK_PIXEL_WORK_HINT: eidos_frame::row_execution::RowExecutionWorkHint =
+    eidos_frame::row_execution::RowExecutionWorkHint::BandwidthBound;
+
 /// Formats every binary-mask operation reads and writes.
 pub(crate) const MASK_FORMATS: [eidos_core::FourCc; 2] =
     [eidos_core::FourCc::R8, eidos_core::FourCc::GREY];

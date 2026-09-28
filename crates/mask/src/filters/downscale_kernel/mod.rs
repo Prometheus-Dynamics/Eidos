@@ -1,7 +1,5 @@
 use super::*;
-use eidos_frame::row_execution::{
-    self, RowExecutionPolicy, RowExecutionReport, RowExecutionWorkHint,
-};
+use eidos_frame::row_execution::{self, RowExecutionPolicy, RowExecutionReport};
 
 /// Downscales `src` into `dst` on the row executor and returns its report;
 /// the rows note their backend. The destination is `factor^2` times smaller
@@ -16,7 +14,7 @@ pub(super) fn downscale_mask_rows(
     let policy = if row_execution::auto_prefers_rayon_with_hint(
         src_height,
         src_width.saturating_mul(src_height),
-        RowExecutionWorkHint::BandwidthBound,
+        crate::MASK_PIXEL_WORK_HINT,
     ) {
         RowExecutionPolicy::Rayon
     } else {

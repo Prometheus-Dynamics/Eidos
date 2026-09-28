@@ -1,10 +1,43 @@
 //! The Rayon routes, including decoded derived-luma planes, write exactly
 //! what the serial routes write.
 //!
-//! A one-thread pool makes the automatic scheduler pick the serial route; a
-//! four-thread pool picks Rayon for these frame sizes.
+//! A one-thread pool makes the automatic scheduler pick the serial route. In
+//! a four-thread pool each op reports the executor the shared Auto policy
+//! plans for its work hint on this target: outputs are compared byte for
+//! byte first, then the reported route is checked against that plan.
 
 use super::*;
+use eidos_frame::LumaSourceKind;
+use eidos_frame::row_execution::{RowExecutionPolicy, RowExecutionWorkHint, planned_parallelism};
+
+type Hint = RowExecutionWorkHint;
+const BALANCED: Hint = RowExecutionWorkHint::Balanced;
+
+/// The executor Auto plans for `hint` work over a `width` x `height` luma
+/// frame in the current pool.
+fn planned(hint: Hint, width: u32, height: u32) -> CvParallelismKind {
+    let (width, height) = (width as usize, height as usize);
+    planned_parallelism(RowExecutionPolicy::Auto, hint, height, width * height).expect("plan")
+}
+
+/// The luma source kind a fixture format reads as.
+fn source_kind(format: FixtureFormat) -> LumaSourceKind {
+    let frame = noise(format, 4, 4);
+    eidos_frame::luma_source(&frame, eidos_frame::LumaPolicy::PreferNative)
+        .expect("luma source")
+        .kind()
+}
+
+fn derived(format: FixtureFormat) -> bool {
+    !matches!(
+        source_kind(format),
+        LumaSourceKind::Native | LumaSourceKind::Nv12
+    )
+}
+
+fn packed(format: FixtureFormat) -> bool {
+    matches!(source_kind(format), LumaSourceKind::PackedColor(_))
+}
 
 const FORMATS: [FixtureFormat; 6] = [
     FixtureFormat::R8,
@@ -40,12 +73,14 @@ fn noise_seeded(format: FixtureFormat, width: u32, height: u32, seed: u32) -> Fr
 }
 
 /// Runs `apply` on a fresh op in a one-thread and a four-thread pool, for
-/// every format and two sizes, and checks the outputs match and the second
-/// pool reported Rayon. The four-thread op first filters another frame, so
-/// its pooled task buffers come back holding stale rows.
+/// every format and two sizes, checks the outputs match, then checks each
+/// pool reported the executor Auto plans for `hint(format)`. The
+/// four-thread op first filters another frame, so its pooled task buffers
+/// come back holding stale rows.
 fn check<Op: CvInstrumentedOp>(
     name: &str,
     new: impl Fn() -> Op + Sync,
+    hint: impl Fn(FixtureFormat) -> Hint + Sync,
     apply: impl Fn(&mut Op, &FrameLease, usize) -> Vec<u8> + Sync,
 ) {
     for (width, height) in [(640, 480), (642, 410)] {
@@ -60,17 +95,18 @@ fn check<Op: CvInstrumentedOp>(
                         apply(&mut op, &other, padding);
                     }
                     let out = apply(&mut op, &src, padding);
-                    (out, op.metrics().selected_parallelism)
+                    let planned = planned(hint(format), width, height);
+                    (out, op.metrics().selected_parallelism, planned)
                 })
             };
-            let (serial, serial_kind) = run(1);
-            let (parallel, parallel_kind) = run(4);
-            assert_eq!(serial_kind, CvParallelismKind::Serial, "{name} {format:?}");
-            assert_eq!(parallel_kind, CvParallelismKind::Rayon, "{name} {format:?}");
+            let (serial, serial_kind, _) = run(1);
+            let (parallel, parallel_kind, planned) = run(4);
             assert!(
                 serial == parallel,
                 "{name} {format:?} {width}x{height}: Rayon output differs from serial"
             );
+            assert_eq!(serial_kind, CvParallelismKind::Serial, "{name} {format:?}");
+            assert_eq!(parallel_kind, planned, "{name} {format:?} {width}x{height}");
         }
     }
 }
@@ -106,17 +142,35 @@ fn rayon_blur_routes_match_serial() {
     check(
         "box",
         || BoxBlur::new(clamp(1)),
+        // The box vector route runs derived rows in parallel undecoded.
+        |format| {
+            if crate::blur::baseline::box_3x3_vector_route_applies(source_kind(format)) {
+                BALANCED
+            } else {
+                blur_3x3_hint(format)
+            }
+        },
         |op, src, pad| luma_out(|args| op.apply(args), src, pad),
     );
     check(
         "gaussian",
         || GaussianBlur::new(clamp(1)),
+        blur_3x3_hint,
         |op, src, pad| luma_out(|args| op.apply(args), src, pad),
     );
     for radius in [1, 2, 3] {
         check(
             "median",
             || MedianBlur::new(clamp(radius)),
+            // Radius 2 and the YUYV 3x3 run derived rows in parallel
+            // themselves; the rest decode derived luma first.
+            move |format| {
+                if radius == 2 || !derived(format) || (radius == 1 && !packed(format)) {
+                    BALANCED
+                } else {
+                    crate::blur::window_derived_decode_hint(radius)
+                }
+            },
             |op, src, pad| luma_out(|args| op.apply(args), src, pad),
         );
     }
@@ -129,6 +183,7 @@ fn rayon_blur_routes_match_serial() {
                 border: BorderMode::Clamp,
             })
         },
+        |_| BALANCED,
         |op, src, pad| luma_out(|args| op.apply(args), src, pad),
     );
     check(
@@ -142,6 +197,7 @@ fn rayon_blur_routes_match_serial() {
                 spatial_support: BilateralSpatialSupport::Square,
             })
         },
+        |_| BALANCED,
         |op, src, pad| luma_out(|args| op.apply(args), src, pad),
     );
     for (radius, mode) in [(1, LocalFilterMode::Median), (2, LocalFilterMode::Range)] {
@@ -153,6 +209,15 @@ fn rayon_blur_routes_match_serial() {
                     mode,
                     border: BorderMode::Clamp,
                 })
+            },
+            // The 5x5 extrema and YUYV 3x3 median run derived rows in
+            // parallel themselves; packed 3x3 medians decode first.
+            move |format| {
+                if radius == 1 && packed(format) {
+                    crate::blur::window_derived_decode_hint(radius)
+                } else {
+                    BALANCED
+                }
             },
             |op, src, pad| luma_out(|args| op.apply(args), src, pad),
         );
@@ -174,11 +239,26 @@ fn rayon_convolution_routes_match_serial() {
                 normalization: KernelNormalization::None,
             })
         },
+        |format| {
+            if derived(format) {
+                crate::convolution::CONVOLUTION_DERIVED_DECODE_HINT
+            } else {
+                crate::convolution::CONVOLUTION_WORK_HINT
+            }
+        },
         |op, src, pad| luma_out(|args| op.apply(args), src, pad),
     );
-    for (kernel, offset) in [
-        (vec![0.0, -1.0, 0.0, -1.0, 5.0, -1.0, 0.0, -1.0, 0.0], 0.0),
-        (vec![-2.0, -1.0, 0.0, -1.0, 1.0, 1.0, 0.0, 1.0, 2.0], 128.0),
+    for (kernel, offset, sharpen) in [
+        (
+            vec![0.0, -1.0, 0.0, -1.0, 5.0, -1.0, 0.0, -1.0, 0.0],
+            0.0,
+            true,
+        ),
+        (
+            vec![-2.0, -1.0, 0.0, -1.0, 1.0, 1.0, 0.0, 1.0, 2.0],
+            128.0,
+            false,
+        ),
     ] {
         let plan = F32KernelPlan::new(F32KernelConfig {
             kernel,
@@ -194,6 +274,17 @@ fn rayon_convolution_routes_match_serial() {
         check(
             "convolve f32",
             || ConvolveLumaF32::new(plan.clone()),
+            // Packed rows decode first; the YUYV cross sharpen runs its own
+            // clamped row triples; the rest use the native rows' hint.
+            move |format| {
+                if packed(format) {
+                    crate::convolution::CONVOLUTION_DERIVED_DECODE_HINT
+                } else if sharpen && derived(format) {
+                    BALANCED
+                } else {
+                    crate::convolution::CONVOLUTION_WORK_HINT
+                }
+            },
             |op, src, pad| luma_out(|args| op.apply(args), src, pad),
         );
     }
@@ -211,6 +302,22 @@ fn rayon_edge_routes_match_serial() {
         check(
             "edge",
             || EdgeLuma::new(config),
+            // Outside the vector route, packed rows and the YUYV
+            // Sobel-like gradients stream serial rings unless decoded; the
+            // YUYV Laplacian and Roberts rows run in parallel undecoded.
+            move |format| {
+                let serial_ring = packed(format)
+                    || (source_kind(format) == LumaSourceKind::Yuyv
+                        && matches!(
+                            config.kernel,
+                            EdgeKernel::Sobel | EdgeKernel::Prewitt | EdgeKernel::Scharr
+                        ));
+                if serial_ring && !crate::edges::edge_3x3_vector_route_applies(config) {
+                    crate::edges::EDGE_DERIVED_DECODE_HINT
+                } else {
+                    BALANCED
+                }
+            },
             |op, src, pad| edge_out(|args| op.apply(args), src, pad),
         );
     }
@@ -222,6 +329,7 @@ fn rayon_edge_routes_match_serial() {
                 border: BorderMode::Clamp,
             })
         },
+        |_| BALANCED,
         |op, src, pad| edge_out(|args| op.apply(args), src, pad),
     );
     check(
@@ -233,11 +341,13 @@ fn rayon_edge_routes_match_serial() {
                 border: BorderMode::Clamp,
             })
         },
+        |format| crate::edges::dog_work_hint(source_kind(format)),
         |op, src, pad| luma_out(|args| op.apply(args), src, pad),
     );
     check(
         "gradient",
         || GradientOutput::new(EdgeConfig::sobel()),
+        |_| BALANCED,
         |op, src, pad| {
             let descriptor = src.descriptor();
             let (width, height) = (descriptor.width, descriptor.height);
@@ -294,9 +404,9 @@ fn rayon_non_max_suppression_matches_serial() {
     };
     let (serial, serial_kind) = run(1);
     let (parallel, parallel_kind) = run(4);
+    assert!(serial == parallel);
     assert_eq!(serial_kind, CvParallelismKind::Serial);
     assert_eq!(parallel_kind, CvParallelismKind::Rayon);
-    assert!(serial == parallel);
 }
 
 #[test]
@@ -312,6 +422,7 @@ fn rayon_window_normalize_routes_match_serial() {
                     min_stddev: 4,
                 })
             },
+            |_| BALANCED,
             |op, src, pad| luma_out(|args| op.apply(args), src, pad),
         );
     }
@@ -347,9 +458,9 @@ fn rayon_window_normalize_routes_match_serial() {
         };
         let (serial, serial_kind) = run(1);
         let (parallel, parallel_kind) = run(4);
+        assert!(serial == parallel, "integral normalize radius {radius}");
         assert_eq!(serial_kind, CvParallelismKind::Serial);
         assert_eq!(parallel_kind, CvParallelismKind::Rayon);
-        assert!(serial == parallel, "integral normalize radius {radius}");
     }
 }
 
@@ -388,9 +499,9 @@ fn check_in_place<Op: CvInstrumentedOp>(
         };
         let (serial, serial_kind) = run(1);
         let (parallel, parallel_kind) = run(4);
+        assert!(serial == parallel, "{name} {width}x{height}");
         assert_eq!(serial_kind, CvParallelismKind::Serial, "{name}");
         assert_eq!(parallel_kind, CvParallelismKind::Rayon, "{name}");
-        assert!(serial == parallel, "{name} {width}x{height}");
     }
 }
 
@@ -477,6 +588,7 @@ fn rayon_pyramid_matches_serial() {
         check(
             "pyramid",
             || ImagePyramid::new(ImagePyramidConfig { levels: 5, border }),
+            |_| crate::pyramid::PYRAMID_WORK_HINT,
             |op, src, _| {
                 let output = op.apply(FrameToOwnedPyramidArgs { src }).expect("pyramid");
                 output
@@ -486,5 +598,14 @@ fn rayon_pyramid_matches_serial() {
                     .collect()
             },
         );
+    }
+}
+
+/// The 3x3 box and Gaussian: derived rows go parallel only once decoded.
+fn blur_3x3_hint(format: FixtureFormat) -> Hint {
+    if derived(format) {
+        crate::blur::BLUR_3X3_DERIVED_DECODE_HINT
+    } else {
+        BALANCED
     }
 }

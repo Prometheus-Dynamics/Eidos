@@ -227,6 +227,23 @@ pub fn auto_prefers_rayon_with_hint(
     )
 }
 
+/// The executor `policy` selects, in the active pool on this target, for a
+/// traversal of `rows` rows and `visible_bytes` bytes of `hint` work: the
+/// decision the traversals themselves make, for callers and tests that need
+/// the route without duplicating the thresholds.
+pub fn planned_parallelism(
+    policy: RowExecutionPolicy,
+    hint: RowExecutionWorkHint,
+    rows: usize,
+    visible_bytes: usize,
+) -> EidosResult<eidos_core::CvParallelismKind> {
+    let (mode, _) = selected_mode_with_hint(policy, rows, visible_bytes, hint)?;
+    Ok(match mode {
+        RowExecutionMode::Serial => eidos_core::CvParallelismKind::Serial,
+        RowExecutionMode::Rayon => eidos_core::CvParallelismKind::Rayon,
+    })
+}
+
 /// Applies a fallible closure to every visible mutable row in a frame plane.
 ///
 /// This is the default [`RowExecutionPolicy::Auto`] entry point. The closure

@@ -62,14 +62,9 @@ impl ParallelWindow {
         src: LumaRows<'_>,
         dst: &mut FrameLease,
     ) -> EidosResult<Option<ExecutionSummary>> {
-        // The binomial rows rebuild their planes per row and gain less than
-        // the decode pass costs on the CM5 (0.6x); derived sources keep the
-        // serial rings there.
-        let hint = if binomial {
-            RowExecutionWorkHint::LightNative
-        } else {
-            RowExecutionWorkHint::Balanced
-        };
+        // The CM5 measured the derived binomial rows 1.4-1.5x faster on Rayon
+        // with the decode pass than on the serial rings, so no gate.
+        let hint = RowExecutionWorkHint::Balanced;
         let derived = !matches!(src.kind(), LumaSourceKind::Native | LumaSourceKind::Nv12);
         if !Self::applies(src) || (derived && !DerivedLumaPlane::applies(src, hint)) {
             return Ok(None);

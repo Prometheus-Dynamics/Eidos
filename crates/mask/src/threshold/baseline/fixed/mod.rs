@@ -36,6 +36,10 @@ pub(crate) fn threshold_luma_rows(
     result.map(|()| backend)
 }
 
+/// Work hint of the fixed-level threshold rows: one compare per byte.
+pub(crate) const FIXED_THRESHOLD_WORK_HINT: eidos_frame::row_execution::RowExecutionWorkHint =
+    eidos_frame::row_execution::RowExecutionWorkHint::BandwidthBound;
+
 pub(crate) fn threshold_luma_frame(
     level: u8,
     src: eidos_frame::LumaRows<'_>,
@@ -45,7 +49,7 @@ pub(crate) fn threshold_luma_frame(
     if !eidos_frame::row_execution::auto_prefers_rayon_with_hint(
         src.len(),
         visible_bytes,
-        eidos_frame::row_execution::RowExecutionWorkHint::BandwidthBound,
+        FIXED_THRESHOLD_WORK_HINT,
     ) && threshold_luma_tightly_packed(level, src, dst)?
     {
         return Ok(eidos_frame::row_execution::ExecutionSummary::serial());
@@ -54,7 +58,7 @@ pub(crate) fn threshold_luma_frame(
     let rows = eidos_frame::row_execution::for_each_visible_row_mut_with_hint(
         dst,
         0,
-        eidos_frame::row_execution::RowExecutionWorkHint::BandwidthBound,
+        FIXED_THRESHOLD_WORK_HINT,
         |y, dst_row| {
             let src_row = src.row(y)?;
             if threshold_luma_fast_slice(level, src_row, dst_row).is_some() {

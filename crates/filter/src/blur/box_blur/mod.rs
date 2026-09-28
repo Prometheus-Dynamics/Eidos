@@ -68,8 +68,7 @@ impl BoxBlur {
         let decoded = self.derived_luma.decode_if(
             self.config.radius == 1 && self.config.border == BorderMode::Clamp,
             src_rows,
-            // Measured 0.4x on the CM5 with the extra decode pass.
-            eidos_frame::row_execution::RowExecutionWorkHint::LightNative,
+            crate::blur::BLUR_3X3_DERIVED_DECODE_HINT,
         )?;
         let src_rows = self.derived_luma.rows_or(src_rows)?;
         let dst_shape = args.dst.as_frame().plane_shape(0)?;

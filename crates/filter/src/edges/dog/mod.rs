@@ -110,13 +110,7 @@ impl DifferenceOfGaussians {
         let fast_1_2 = self.config.border == BorderMode::Clamp
             && self.config.small_radius == 1
             && self.config.large_radius == 2;
-        // Derived luma adds a decode pass, which the CM5 measured slower
-        // (0.7x) than the serial rings.
-        let hint = if matches!(rows.kind(), LumaSourceKind::Native | LumaSourceKind::Nv12) {
-            row_execution::RowExecutionWorkHint::Balanced
-        } else {
-            row_execution::RowExecutionWorkHint::LightNative
-        };
+        let hint = dog_work_hint(rows.kind());
         let scale_fast_path = fast_1_2
             && row_execution::auto_prefers_rayon_with_hint(
                 height,
@@ -987,4 +981,20 @@ fn materialize_luma(
         }
     }
     Ok(())
+}
+
+/// Work hint of the parallel radius-1/radius-2 DoG route on `source` rows;
+/// derived luma adds a decode pass, which on the CM5 at 1080p ran at
+/// 0.34-0.39x of the serial rings.
+pub(crate) const fn dog_work_hint(
+    source: LumaSourceKind,
+) -> eidos_frame::row_execution::RowExecutionWorkHint {
+    match source {
+        LumaSourceKind::Native | LumaSourceKind::Nv12 => {
+            eidos_frame::row_execution::RowExecutionWorkHint::Balanced
+        }
+        LumaSourceKind::Yuyv | LumaSourceKind::PackedColor(_) => {
+            eidos_frame::row_execution::RowExecutionWorkHint::LightNative
+        }
+    }
 }

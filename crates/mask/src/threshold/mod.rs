@@ -8,6 +8,8 @@ use crate::{
     NiblackThreshold, OtsuThresholdArgs, RoiThresholdArgs, RowRun, RunImage, SauvolaThreshold,
     ThresholdArgs, ThresholdConfig, ThresholdLuma, ThresholdOutputArgs, TriangleThreshold,
 };
+#[cfg(all(test, feature = "rayon"))]
+pub(crate) use baseline::FIXED_THRESHOLD_WORK_HINT;
 use eidos_core::{
     CvBackendKind, CvDimensions, CvInstrumentedOp, CvOperationId, CvPathDeclaration, CvPathPolicy,
     EidosError, FourCc, FrameLease, MaskFrame,

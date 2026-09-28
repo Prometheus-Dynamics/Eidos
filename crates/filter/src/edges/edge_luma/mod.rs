@@ -86,12 +86,9 @@ impl EdgeLuma {
         let parallel_derived = edge_3x3_vector_route_applies(self.config)
             || (self.config.kernel == EdgeKernel::Laplacian
                 && src_rows.kind() == LumaSourceKind::Yuyv);
-        // The 3x3 rows are light: measured 0.5x on the CM5 with the decode.
-        let decoded = self.derived_luma.decode_if(
-            !parallel_derived,
-            src_rows,
-            eidos_frame::row_execution::RowExecutionWorkHint::LightNative,
-        )?;
+        let decoded =
+            self.derived_luma
+                .decode_if(!parallel_derived, src_rows, EDGE_DERIVED_DECODE_HINT)?;
         let src_rows = self.derived_luma.rows_or(src_rows)?;
         let dst_shape = args.dst.as_frame().plane_shape(0)?;
         if src_rows.len() != dst_shape.height || src_rows.width() != dst_shape.row_bytes {
@@ -207,7 +204,7 @@ impl EdgeLuma {
 /// - Laplacian, every vector build: faster than the retained SSE2 native
 ///   kernel and the scalar derived-luma routes.
 /// - Sobel, Prewitt and Scharr where [`VECTOR_LAYER_GRADIENTS`] holds.
-fn edge_3x3_vector_route_applies(config: EdgeConfig) -> bool {
+pub(crate) fn edge_3x3_vector_route_applies(config: EdgeConfig) -> bool {
     config.border == BorderMode::Clamp
         && match config.kernel {
             EdgeKernel::Laplacian => cfg!(any(feature = "simd", feature = "x86", feature = "neon")),
@@ -366,3 +363,9 @@ impl CvInstrumentedOp for EdgeLuma {
         self.metrics.reset();
     }
 }
+
+/// Work hint of the derived-luma decode ahead of the parallel 3x3 edge rows:
+/// on the CM5 at 1080p the decode plus Rayon rows ran 0.45-0.73x of the
+/// serial ring for packed and YUYV Sobel and Roberts.
+pub(crate) const EDGE_DERIVED_DECODE_HINT: eidos_frame::row_execution::RowExecutionWorkHint =
+    eidos_frame::row_execution::RowExecutionWorkHint::LightNative;

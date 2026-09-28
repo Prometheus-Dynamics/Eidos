@@ -1,10 +1,13 @@
 //! The Rayon routes return exactly what the serial routes return.
 //!
-//! A one-thread pool makes the automatic scheduler pick the serial route; a
-//! four-thread pool picks Rayon for these frame sizes.
+//! A one-thread pool makes the automatic scheduler pick the serial route. In
+//! a four-thread pool each op reports the executor the shared Auto policy
+//! plans for its balanced rows on this target: outputs are compared first,
+//! then the reported route is checked against that plan.
 
 use super::*;
 use eidos_core::{CvInstrumentedOp, CvParallelismKind, FrameLease};
+use eidos_frame::row_execution::{RowExecutionPolicy, RowExecutionWorkHint, planned_parallelism};
 use eidos_test_fixtures::{FixtureFormat, FixturePattern};
 
 const FORMATS: [FixtureFormat; 6] = [
@@ -22,6 +25,19 @@ fn run_in<R: Send>(threads: usize, work: impl FnOnce() -> R + Send) -> R {
         .build()
         .expect("pool")
         .install(work)
+}
+
+/// The executor Auto plans for balanced rows over a `width` x `height` luma
+/// frame in the current pool.
+fn planned(width: u32, height: u32) -> CvParallelismKind {
+    let (width, height) = (width as usize, height as usize);
+    planned_parallelism(
+        RowExecutionPolicy::Auto,
+        RowExecutionWorkHint::Balanced,
+        height,
+        width * height,
+    )
+    .expect("plan")
 }
 
 fn noise(format: FixtureFormat, width: u32, height: u32, seed: u32) -> FrameLease {
@@ -58,14 +74,18 @@ fn rayon_threshold_difference_matches_serial() {
                         .expect("threshold difference");
                     }
                     let mask = dst.as_frame().to_visible_vec().expect("mask bytes");
-                    (mask, op.metrics().selected_parallelism)
+                    (
+                        mask,
+                        op.metrics().selected_parallelism,
+                        planned(width, height),
+                    )
                 })
             };
-            let (serial, serial_kind) = run(1);
-            let (parallel, parallel_kind) = run(4);
-            assert_eq!(serial_kind, CvParallelismKind::Serial);
-            assert_eq!(parallel_kind, CvParallelismKind::Rayon, "{format:?}");
+            let (serial, serial_kind, _) = run(1);
+            let (parallel, parallel_kind, planned) = run(4);
             assert!(serial == parallel, "{format:?} {width}x{height}");
+            assert_eq!(serial_kind, CvParallelismKind::Serial);
+            assert_eq!(parallel_kind, planned, "{format:?}");
         }
     }
 }
@@ -88,15 +108,20 @@ fn rayon_scene_change_matches_serial() {
                     });
                     let score = op.score(&prev, &current).expect("score");
                     let report = op.report(&prev, &current).expect("report");
-                    (score, report, op.metrics().selected_parallelism)
+                    (
+                        score,
+                        report,
+                        op.metrics().selected_parallelism,
+                        planned(640, 480),
+                    )
                 })
             };
-            let (serial_score, serial_report, serial_kind) = run(1);
-            let (score, report, kind) = run(4);
-            assert_eq!(serial_kind, CvParallelismKind::Serial);
-            assert_eq!(kind, CvParallelismKind::Rayon, "{format:?}");
+            let (serial_score, serial_report, serial_kind, _) = run(1);
+            let (score, report, kind, planned) = run(4);
             assert_eq!(serial_score, score, "{format:?} {mode:?}");
             assert_eq!(serial_report, report, "{format:?} {mode:?}");
+            assert_eq!(serial_kind, CvParallelismKind::Serial);
+            assert_eq!(kind, planned, "{format:?}");
         }
     }
 }

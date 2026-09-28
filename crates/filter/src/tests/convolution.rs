@@ -891,19 +891,21 @@ fn cross_sharpen_auto_route_is_backend_sensitive_and_exact() {
         auto.metrics().selected_backend,
         expected_cross_sharpen_backend(WIDTH)
     );
-    if cfg!(target_arch = "aarch64") && auto.metrics().selected_backend == CvBackendKind::Neon {
-        assert_eq!(
-            auto.metrics().selected_parallelism,
-            CvParallelismKind::Serial
-        );
-        assert_eq!(auto.metrics().worker_threads, 1);
-    } else {
-        assert_eq!(
-            auto.metrics().selected_parallelism,
-            CvParallelismKind::Rayon
-        );
-        assert_eq!(auto.metrics().worker_threads, 2);
-    }
+    let planned = planned_in(
+        &parallel_pool,
+        crate::convolution::CONVOLUTION_WORK_HINT,
+        WIDTH,
+        HEIGHT,
+    );
+    assert_eq!(auto.metrics().selected_parallelism, planned);
+    assert_eq!(
+        auto.metrics().worker_threads,
+        if planned == CvParallelismKind::Rayon {
+            2
+        } else {
+            1
+        }
+    );
 }
 
 #[test]

@@ -93,6 +93,10 @@ pub(crate) const fn vector_layer_gradients() -> bool {
     baseline::VECTOR_LAYER_GRADIENTS
 }
 mod edge_luma;
+#[cfg(all(test, feature = "rayon"))]
+pub(crate) use dog::dog_work_hint;
+#[cfg(all(test, feature = "rayon"))]
+pub(crate) use edge_luma::{EDGE_DERIVED_DECODE_HINT, edge_3x3_vector_route_applies};
 mod gradient_output;
 mod log;
 #[cfg(all(feature = "neon", target_arch = "aarch64"))]

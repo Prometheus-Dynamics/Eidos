@@ -834,3 +834,43 @@ fn forced_rayon_two_auxiliary_rows_update_disjoint_typed_models() {
         assert_eq!(&storage_row[WIDTH..], &[0xa5; STRIDE - WIDTH]);
     }
 }
+
+#[cfg(feature = "rayon")]
+#[test]
+fn planned_parallelism_is_the_executor_decision() {
+    use crate::row_execution::planned_parallelism;
+    use eidos_core::CvParallelismKind;
+    for threads in [1, 2, 4] {
+        let pool = rayon::ThreadPoolBuilder::new()
+            .num_threads(threads)
+            .build()
+            .expect("local Rayon pool");
+        pool.install(|| {
+            for hint in [
+                RowExecutionWorkHint::Balanced,
+                RowExecutionWorkHint::BandwidthBound,
+                RowExecutionWorkHint::LightNative,
+                RowExecutionWorkHint::ComputeHeavy,
+            ] {
+                for (rows, width) in [(4, 64), (480, 640), (1080, 1920), (2880, 2160)] {
+                    let bytes = rows * width;
+                    let auto = planned_parallelism(RowExecutionPolicy::Auto, hint, rows, bytes)
+                        .expect("auto plan");
+                    let expected = if auto_prefers_rayon_with_hint(rows, bytes, hint) {
+                        CvParallelismKind::Rayon
+                    } else {
+                        CvParallelismKind::Serial
+                    };
+                    assert_eq!(auto, expected, "{threads} threads {hint:?} {width}x{rows}");
+                    for (policy, kind) in [
+                        (RowExecutionPolicy::Serial, CvParallelismKind::Serial),
+                        (RowExecutionPolicy::Rayon, CvParallelismKind::Rayon),
+                    ] {
+                        let planned = planned_parallelism(policy, hint, rows, bytes).expect("plan");
+                        assert_eq!(planned, kind);
+                    }
+                }
+            }
+        });
+    }
+}

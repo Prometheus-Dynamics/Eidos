@@ -560,12 +560,6 @@ fn motion_highlighter_parallel_bgra_rows_match_oracle_and_preserve_padding() {
     })
     .expect("highlight");
 
-    assert_eq!(op.metrics().selected_parallelism, CvParallelismKind::Rayon);
-    assert_eq!(op.metrics().worker_threads, 2);
-    assert_eq!(
-        op.metrics().selected_backend,
-        expected_packed4_highlight_backend(width)
-    );
     let plane = frame.planes().pop().expect("frame plane");
     let stride = width * 4 + 11;
     let mut actual = Vec::with_capacity(expected.len());
@@ -574,6 +568,12 @@ fn motion_highlighter_parallel_bgra_rows_match_oracle_and_preserve_padding() {
         assert!(row[width * 4..].iter().all(|value| *value == 0xa5));
     }
     assert_eq!(actual, expected);
+    assert_eq!(op.metrics().selected_parallelism, CvParallelismKind::Rayon);
+    assert_eq!(op.metrics().worker_threads, 2);
+    assert_eq!(
+        op.metrics().selected_backend,
+        expected_packed4_highlight_backend(width)
+    );
 }
 
 #[cfg(feature = "rayon")]
@@ -619,8 +619,6 @@ fn motion_highlighter_auto_rayon_keeps_tight_planes_on_row_executor() {
     })
     .expect("tight rayon highlight");
 
-    assert_eq!(op.metrics().selected_parallelism, CvParallelismKind::Rayon);
-    assert_eq!(op.metrics().worker_threads, 2);
     let data = frame
         .try_as_contiguous_visible_plane(0)
         .expect("tight rayon frame layout")
@@ -633,6 +631,8 @@ fn motion_highlighter_auto_rayon_keeps_tight_planes_on_row_executor() {
         &data[row_boundary + 4 * 4..row_boundary + 5 * 4],
         &[29, 19, 9, 0]
     );
+    assert_eq!(op.metrics().selected_parallelism, CvParallelismKind::Rayon);
+    assert_eq!(op.metrics().worker_threads, 2);
 }
 
 #[cfg(any(

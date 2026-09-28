@@ -341,14 +341,7 @@ pub(crate) fn histogram_threshold_parallel(
     let width = rows.width();
     let height = rows.len();
     let pixels = width.saturating_mul(height);
-    // A histogram and a compare are light passes (0.9x on the CM5 at 1080p).
-    if pixels > u32::MAX as usize
-        || !row_execution::auto_prefers_rayon_with_hint(
-            height,
-            pixels,
-            RowExecutionWorkHint::LightNative,
-        )
-    {
+    if pixels > u32::MAX as usize || !row_execution::auto_prefers_rayon(height, pixels) {
         return Ok(None);
     }
     let mut executor;
@@ -405,7 +398,7 @@ pub(crate) fn histogram_threshold_parallel(
         let report = row_execution::for_each_visible_row_mut_with_hint(
             dst,
             0,
-            RowExecutionWorkHint::BandwidthBound,
+            RowExecutionWorkHint::Balanced,
             |_, row| {
                 let row = &mut row[..width];
                 let backend =

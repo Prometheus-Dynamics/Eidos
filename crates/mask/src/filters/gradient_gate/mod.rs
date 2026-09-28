@@ -1,6 +1,6 @@
 use super::baseline::*;
 use crate::telemetry::{luma_input_bytes, luma_path_kind, luma_to_mask_paths, pixel_count};
-use eidos_frame::row_execution::{self, ExecutionSummary, RowExecutionWorkHint};
+use eidos_frame::row_execution::{self, ExecutionSummary};
 
 impl GradientGate {
     pub fn new(config: GradientGateConfig) -> Self {
@@ -149,7 +149,9 @@ fn gate_mask_by_radius1_constant_gradient(
     let report = row_execution::for_each_visible_row_mut_with_hint(
         mask.as_frame_mut(),
         0,
-        RowExecutionWorkHint::BandwidthBound,
+        // Not gated like the other mask pixel passes: the CM5 ran this 1.2x
+        // faster on Rayon than serial at 1080p.
+        eidos_frame::row_execution::RowExecutionWorkHint::Balanced,
         |y, row| {
             if width >= 3 && y != 0 && y + 1 != height {
                 row[1..width - 1].fill(0);

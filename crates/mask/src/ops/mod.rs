@@ -24,5 +24,7 @@ mod grayscale_arithmetic;
 mod hit_or_miss;
 mod morphology;
 mod reconstruction;
+#[cfg(all(test, feature = "rayon"))]
+pub(crate) use morphology::parallel_open_work_hint;
 
 pub use basic::InvertMask;

@@ -412,12 +412,12 @@ fn gaussian_sharpen_composites_match_between_serial_and_rayon_with_padding() {
                 })
             })
             .expect("parallel unsharp");
-        assert_gaussian_sharpen_parallel_metrics(&serial, &parallel, WIDTH, HEIGHT);
         assert_eq!(
             visible_luma_bytes(serial_frame.as_frame(), WIDTH, HEIGHT),
             visible_luma_bytes(parallel_frame.as_frame(), WIDTH, HEIGHT),
             "unsharp format {format:?}"
         );
+        assert_gaussian_sharpen_parallel_metrics(&serial, &parallel, WIDTH, HEIGHT);
         assert_luma_padding(parallel_frame.as_frame(), WIDTH, HEIGHT, 0xA5);
 
         let mut serial_frame = fixture();
@@ -448,12 +448,12 @@ fn gaussian_sharpen_composites_match_between_serial_and_rayon_with_padding() {
                 })
             })
             .expect("parallel high boost");
-        assert_gaussian_sharpen_parallel_metrics(&serial, &parallel, WIDTH, HEIGHT);
         assert_eq!(
             visible_luma_bytes(serial_frame.as_frame(), WIDTH, HEIGHT),
             visible_luma_bytes(parallel_frame.as_frame(), WIDTH, HEIGHT),
             "high boost format {format:?}"
         );
+        assert_gaussian_sharpen_parallel_metrics(&serial, &parallel, WIDTH, HEIGHT);
         assert_luma_padding(parallel_frame.as_frame(), WIDTH, HEIGHT, 0xA5);
     }
 }

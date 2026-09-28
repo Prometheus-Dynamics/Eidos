@@ -1,6 +1,6 @@
 pub(crate) use super::*;
 use crate::luma_vector::nonzero;
-use eidos_frame::row_execution::{self, ExecutionSummary, RowExecutionWorkHint};
+use eidos_frame::row_execution::{self, ExecutionSummary};
 use eidos_frame::vector::{U8Kernel, U8x, dispatch};
 /// Copies the ROI (or the whole mask) on the row executor and returns the
 /// ROI copied and the executor.
@@ -26,7 +26,7 @@ pub(crate) fn copy_mask_rows(
     let report = row_execution::for_each_visible_row_mut_with_hint(
         dst.as_frame_mut(),
         0,
-        RowExecutionWorkHint::BandwidthBound,
+        crate::MASK_PIXEL_WORK_HINT,
         |y, dst_row| {
             if !rows.contains(&y) {
                 return Ok(());
@@ -62,7 +62,7 @@ pub(crate) fn fill_mask_rows(
     let report = row_execution::for_each_visible_row_mut_with_hint(
         mask.as_frame_mut(),
         0,
-        RowExecutionWorkHint::BandwidthBound,
+        crate::MASK_PIXEL_WORK_HINT,
         |y, row| {
             if rows.contains(&y) {
                 let backend = eidos_frame::fill_u8_row_with_backend(width, &mut row[x0..], value);
@@ -88,7 +88,7 @@ pub(crate) fn sparse_apply_mask_rows(
     let report = row_execution::for_each_visible_row_mut_with_hint(
         dst.as_frame_mut(),
         0,
-        RowExecutionWorkHint::BandwidthBound,
+        crate::MASK_PIXEL_WORK_HINT,
         |y, dst_row| {
             let src_row = src_rows.row(y).ok_or(EidosError::InvalidFrameDescriptor {
                 reason: "sparse apply source row is outside data",

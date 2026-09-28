@@ -178,12 +178,10 @@ impl ImagePyramid {
         let mut first_unbuilt_level = 1;
         let mut executor = ExecutionSummary::serial();
         let (width, height) = (src_rows.width(), src_rows.len());
-        // The fused serial levels stream the source once; on the CM5 the
-        // Rayon levels measured slower (0.6-0.8x), so this is light work.
         if row_execution::auto_prefers_rayon_with_hint(
             height,
             width.saturating_mul(height),
-            row_execution::RowExecutionWorkHint::LightNative,
+            PYRAMID_WORK_HINT,
         ) {
             // The fused first two levels stream serially; under Rayon every
             // level is built on the row executor instead.
@@ -577,3 +575,9 @@ fn pack_u8_from_u16_lanes(lanes: u64) -> u32 {
 
 #[cfg(test)]
 mod tests;
+
+/// Work hint of the parallel pyramid levels, which replace the fused serial
+/// first two levels. On the CM5 at 1080p they ran at 0.54-0.69x of the fused
+/// serial levels.
+pub(crate) const PYRAMID_WORK_HINT: eidos_frame::row_execution::RowExecutionWorkHint =
+    eidos_frame::row_execution::RowExecutionWorkHint::LightNative;

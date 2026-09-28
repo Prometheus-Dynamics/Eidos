@@ -117,10 +117,11 @@ fn gradient_output(
                 && config.border == BorderMode::Clamp
             {
                 // Under Rayon, derived luma is decoded once so the native
-                // rows run in parallel.
+                // rows run in parallel. Not gated: with the decode the CM5
+                // ran 1080p packed and YUYV gradients 2x faster than serial.
                 executor = derived_luma.decode(
                     src_rows,
-                    eidos_frame::row_execution::RowExecutionWorkHint::LightNative,
+                    eidos_frame::row_execution::RowExecutionWorkHint::Balanced,
                 )?;
                 let src_rows = derived_luma.rows_or(src_rows)?;
                 match gradient_output_direct_native_rows_parallel(

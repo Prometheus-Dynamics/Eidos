@@ -88,13 +88,7 @@ impl MedianBlur {
         let parallel_derived = self.config.border == BorderMode::Clamp
             && (self.config.radius == 2
                 || (self.config.radius == 1 && src_rows.kind() == LumaSourceKind::Yuyv));
-        // Radius 1 measured 0.7x on the CM5 with the extra decode pass;
-        // larger windows gain there.
-        let hint = if self.config.radius == 1 {
-            eidos_frame::row_execution::RowExecutionWorkHint::LightNative
-        } else {
-            eidos_frame::row_execution::RowExecutionWorkHint::Balanced
-        };
+        let hint = crate::blur::window_derived_decode_hint(self.config.radius);
         let decoded = self
             .derived_luma
             .decode_if(!parallel_derived, src_rows, hint)?;

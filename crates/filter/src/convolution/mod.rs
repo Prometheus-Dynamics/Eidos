@@ -7,6 +7,8 @@ use eidos_frame::{LumaSourceKind, row_execution};
 
 mod api;
 pub(crate) use api::*;
+#[cfg(all(test, feature = "rayon"))]
+pub(crate) use api::{CONVOLUTION_DERIVED_DECODE_HINT, CONVOLUTION_WORK_HINT};
 mod i16_rows;
 pub(crate) use i16_rows::*;
 mod f32_rows;

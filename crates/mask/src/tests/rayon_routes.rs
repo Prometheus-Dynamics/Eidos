@@ -1,11 +1,24 @@
 //! The Rayon threshold routes write exactly what the serial routes write.
 //!
-//! A one-thread pool makes the automatic scheduler pick the serial route; a
-//! four-thread pool picks Rayon for these frame sizes.
+//! A one-thread pool makes the automatic scheduler pick the serial route. In
+//! a four-thread pool each op reports the executor the shared Auto policy
+//! plans for its work hint on this target: outputs are compared byte for
+//! byte first, then the reported route is checked against that plan.
 
 use super::*;
 use eidos_core::{CvInstrumentedOp, CvParallelismKind, FrameLease, MaskFrame};
+use eidos_frame::row_execution::{RowExecutionPolicy, RowExecutionWorkHint, planned_parallelism};
 use eidos_test_fixtures::{FixtureFormat, FixturePattern, FixtureSize, FrameFixture};
+
+type Hint = RowExecutionWorkHint;
+const BALANCED: Hint = RowExecutionWorkHint::Balanced;
+
+/// The executor Auto plans for `hint` work over a `width` x `height` plane in
+/// the current pool.
+fn planned(hint: Hint, width: u32, height: u32) -> CvParallelismKind {
+    let (width, height) = (width as usize, height as usize);
+    planned_parallelism(RowExecutionPolicy::Auto, hint, height, width * height).expect("plan")
+}
 
 const FORMATS: [FixtureFormat; 6] = [
     FixtureFormat::R8,
@@ -39,8 +52,9 @@ fn mask_bytes(mask: &MaskFrame) -> Vec<u8> {
     mask.as_frame().to_visible_vec().expect("mask bytes")
 }
 
-/// Runs `apply` on a fresh op in a one-thread and a four-thread pool and
-/// checks both masks match and the second call reported Rayon.
+/// Runs `apply` on a fresh op in a one-thread and a four-thread pool, checks
+/// both masks match, then checks each pool reported the executor Auto plans
+/// for balanced rows (no threshold route is gated by work hint).
 fn check<Op: CvInstrumentedOp>(
     name: &str,
     new: impl Fn() -> Op + Sync,
@@ -58,17 +72,18 @@ fn check<Op: CvInstrumentedOp>(
                     // Twice, so reused task buffers are exercised too.
                     apply(&mut op, &src, &mut dst);
                     apply(&mut op, &src, &mut dst);
-                    (mask_bytes(&dst), op.metrics().selected_parallelism)
+                    let planned = planned(BALANCED, width, height);
+                    (mask_bytes(&dst), op.metrics().selected_parallelism, planned)
                 })
             };
-            let (serial, serial_kind) = run(1);
-            let (parallel, parallel_kind) = run(4);
-            assert_eq!(serial_kind, CvParallelismKind::Serial, "{name} {format:?}");
-            assert_eq!(parallel_kind, CvParallelismKind::Rayon, "{name} {format:?}");
+            let (serial, serial_kind, _) = run(1);
+            let (parallel, parallel_kind, planned) = run(4);
             assert!(
                 serial == parallel,
                 "{name} {format:?} {width}x{height}: Rayon mask differs from serial"
             );
+            assert_eq!(serial_kind, CvParallelismKind::Serial, "{name} {format:?}");
+            assert_eq!(parallel_kind, planned, "{name} {format:?} {width}x{height}");
         }
     }
 }
@@ -191,11 +206,13 @@ fn binary_mask(width: u32, height: u32, padding: usize, seed: u32) -> MaskFrame 
     mask
 }
 
-/// Runs `apply` twice on fresh masks in a one-thread and a four-thread pool
-/// and checks the outputs match and the second pool reported Rayon.
+/// Runs `apply` twice on fresh masks in a one-thread and a four-thread pool,
+/// checks the outputs match, then checks each pool reported the executor
+/// Auto plans for `hint`.
 fn check_mask_op<Op: CvInstrumentedOp>(
     name: &str,
     new: impl Fn() -> Op + Sync,
+    hint: Hint,
     apply: impl Fn(&mut Op, &MaskFrame, &mut MaskFrame) + Sync,
 ) {
     for (width, height) in [(640, 480), (643, 411)] {
@@ -207,14 +224,18 @@ fn check_mask_op<Op: CvInstrumentedOp>(
                 apply(&mut op, &src, &mut dst);
                 let mut dst = binary_mask(width, height, if threads == 1 { 0 } else { 3 }, 9);
                 apply(&mut op, &src, &mut dst);
-                (mask_bytes(&dst), op.metrics().selected_parallelism)
+                (
+                    mask_bytes(&dst),
+                    op.metrics().selected_parallelism,
+                    planned(hint, width, height),
+                )
             })
         };
-        let (serial, serial_kind) = run(1);
-        let (parallel, parallel_kind) = run(4);
-        assert_eq!(serial_kind, CvParallelismKind::Serial, "{name}");
-        assert_eq!(parallel_kind, CvParallelismKind::Rayon, "{name}");
+        let (serial, serial_kind, _) = run(1);
+        let (parallel, parallel_kind, planned) = run(4);
         assert!(serial == parallel, "{name} {width}x{height}");
+        assert_eq!(serial_kind, CvParallelismKind::Serial, "{name}");
+        assert_eq!(parallel_kind, planned, "{name} {width}x{height}");
     }
 }
 
@@ -231,28 +252,41 @@ fn rayon_mask_pixel_ops_match_serial() {
         height: 300,
     };
     for roi in [None, Some(roi)] {
-        check_mask_op("copy", MaskCopy::new, |op, src, dst| {
-            op.apply(MaskCopyArgs { src, dst, roi }).expect("copy")
-        });
-        check_mask_op("fill", MaskFill::new, |op, _, dst| {
-            op.apply(MaskFillArgs {
-                mask: dst,
-                value: 255,
-                roi,
-            })
-            .expect("fill")
-        });
+        check_mask_op(
+            "copy",
+            MaskCopy::new,
+            crate::MASK_PIXEL_WORK_HINT,
+            |op, src, dst| op.apply(MaskCopyArgs { src, dst, roi }).expect("copy"),
+        );
+        check_mask_op(
+            "fill",
+            MaskFill::new,
+            crate::MASK_PIXEL_WORK_HINT,
+            |op, _, dst| {
+                op.apply(MaskFillArgs {
+                    mask: dst,
+                    value: 255,
+                    roi,
+                })
+                .expect("fill")
+            },
+        );
     }
-    check_mask_op("sparse apply", MaskSparseApply::new, |op, src, dst| {
-        let changed = op
-            .apply(MaskSparseApplyArgs {
-                src,
-                dst,
-                value: 255,
-            })
-            .expect("sparse apply");
-        assert!(changed > 0);
-    });
+    check_mask_op(
+        "sparse apply",
+        MaskSparseApply::new,
+        crate::MASK_PIXEL_WORK_HINT,
+        |op, src, dst| {
+            let changed = op
+                .apply(MaskSparseApplyArgs {
+                    src,
+                    dst,
+                    value: 255,
+                })
+                .expect("sparse apply");
+            assert!(changed > 0);
+        },
+    );
     for (majority, threshold) in [(true, 5), (true, 0), (false, 2)] {
         let config = NeighborhoodConfig {
             radius: 1,
@@ -262,12 +296,14 @@ fn rayon_mask_pixel_ops_match_serial() {
             check_mask_op(
                 "majority",
                 || MajorityFilter::new(config),
+                BALANCED,
                 |op, _, dst| op.apply(MaskInPlaceArgs { mask: dst }).expect("majority"),
             );
         } else {
             check_mask_op(
                 "prune",
                 || SparsePruner::new(config),
+                BALANCED,
                 |op, _, dst| op.apply(MaskInPlaceArgs { mask: dst }).expect("prune"),
             );
         }
@@ -292,6 +328,7 @@ fn rayon_mask_pixel_ops_match_serial() {
     check_mask_op(
         "hit-or-miss",
         || HitOrMiss::new(kernel.clone()),
+        BALANCED,
         |op, src, dst| op.apply(HitOrMissArgs { src, dst }).expect("hit-or-miss"),
     );
     let gray = source(FixtureFormat::R8, 643, 411, 3);
@@ -304,6 +341,7 @@ fn rayon_mask_pixel_ops_match_serial() {
                 min_gradient: 8,
             })
         },
+        BALANCED,
         |op, _, dst| {
             let gray = if dst.as_frame().descriptor().width == 643 {
                 &gray
@@ -335,14 +373,22 @@ fn rayon_mask_downscale_matches_serial() {
                         dst: &mut dst,
                     })
                     .expect("downscale");
-                    (mask_bytes(&dst), op.metrics().selected_parallelism)
+                    // Rayon is planned from the source, which the rows read.
+                    (
+                        mask_bytes(&dst),
+                        op.metrics().selected_parallelism,
+                        planned(crate::MASK_PIXEL_WORK_HINT, width, height),
+                    )
                 })
             };
-            let (serial, serial_kind) = run(1);
-            let (parallel, parallel_kind) = run(4);
-            assert_eq!(serial_kind, CvParallelismKind::Serial);
-            assert_eq!(parallel_kind, CvParallelismKind::Rayon);
+            let (serial, serial_kind, _) = run(1);
+            let (parallel, parallel_kind, planned) = run(4);
             assert!(serial == parallel, "downscale {factor} {width}x{height}");
+            assert_eq!(serial_kind, CvParallelismKind::Serial);
+            assert_eq!(
+                parallel_kind, planned,
+                "downscale {factor} {width}x{height}"
+            );
         }
     }
 }
@@ -350,15 +396,21 @@ fn rayon_mask_downscale_matches_serial() {
 #[test]
 fn rayon_l2_distance_routes_match_serial() {
     for metric in [DistanceMetric::L2, DistanceMetric::SignedL2Bias128] {
-        check_mask_op("L2 distance", DistanceTransform::new, |op, src, dst| {
-            op.apply_metric(metric, DistanceTransformArgs { src, dst })
-                .expect("distance transform")
-        });
+        check_mask_op(
+            "L2 distance",
+            DistanceTransform::new,
+            BALANCED,
+            |op, src, dst| {
+                op.apply_metric(metric, DistanceTransformArgs { src, dst })
+                    .expect("distance transform")
+            },
+        );
     }
     for min_seed_distance in [1, 3, 9] {
         check_mask_op(
             "watershed prep",
             || WatershedPrep::new(WatershedPrepConfig::exact_l2(min_seed_distance)),
+            BALANCED,
             |op, src, dst| {
                 op.apply(DistanceTransformArgs { src, dst })
                     .expect("watershed prep")

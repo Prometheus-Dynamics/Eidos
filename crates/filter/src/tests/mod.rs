@@ -273,6 +273,44 @@ fn high_boost_oracle(
         .collect()
 }
 
+/// The executor Auto plans in `pool` for `hint` work over a `width` x
+/// `height` luma frame.
+#[cfg(feature = "rayon")]
+fn planned_in(
+    pool: &rayon::ThreadPool,
+    hint: eidos_frame::row_execution::RowExecutionWorkHint,
+    width: usize,
+    height: usize,
+) -> CvParallelismKind {
+    use eidos_frame::row_execution::{RowExecutionPolicy, planned_parallelism};
+    pool.install(|| {
+        planned_parallelism(RowExecutionPolicy::Auto, hint, height, width * height).expect("plan")
+    })
+}
+
+/// The smallest height, doubling from `height`, at which Auto plans `hint`
+/// work over `width`-pixel luma rows on Rayon in `pool`, so a test of a
+/// parallel route takes it on every target whatever the hint's threshold.
+#[cfg(feature = "rayon")]
+fn rayon_route_height(
+    pool: &rayon::ThreadPool,
+    width: usize,
+    mut height: usize,
+    hint: eidos_frame::row_execution::RowExecutionWorkHint,
+) -> usize {
+    use eidos_frame::row_execution::{RowExecutionPolicy, planned_parallelism};
+    pool.install(|| {
+        while planned_parallelism(RowExecutionPolicy::Auto, hint, height, width * height)
+            .expect("plan")
+            != CvParallelismKind::Rayon
+        {
+            assert!(height < 1 << 16, "no height selects Rayon for {hint:?}");
+            height *= 2;
+        }
+        height
+    })
+}
+
 fn median_blur_oracle(src: &[u8], width: usize, height: usize, radius: usize) -> Vec<u8> {
     let mut out = vec![0; width * height];
     let mut window = Vec::with_capacity((radius * 2 + 1) * (radius * 2 + 1));

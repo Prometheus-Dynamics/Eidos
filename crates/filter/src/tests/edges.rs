@@ -256,6 +256,11 @@ fn sobel_parallel_native_rows_match_serial_for_tail_stride_and_formats() {
             .expect("parallel Sobel");
 
         assert_eq!(
+            visible_luma_bytes(parallel_dst.as_frame(), WIDTH, HEIGHT),
+            visible_luma_bytes(serial_dst.as_frame(), WIDTH, HEIGHT),
+            "format {format:?}"
+        );
+        assert_eq!(
             serial.metrics().selected_parallelism,
             CvParallelismKind::Serial
         );
@@ -272,11 +277,6 @@ fn sobel_parallel_native_rows_match_serial_for_tail_stride_and_formats() {
         assert_eq!(
             parallel.metrics().selected_backend,
             expected_sobel_backend(WIDTH)
-        );
-        assert_eq!(
-            visible_luma_bytes(parallel_dst.as_frame(), WIDTH, HEIGHT),
-            visible_luma_bytes(serial_dst.as_frame(), WIDTH, HEIGHT),
-            "format {format:?}"
         );
         assert_luma_padding(parallel_dst.as_frame(), WIDTH, HEIGHT, 0xA5);
     }
@@ -593,7 +593,6 @@ fn yuyv_directional_materialization_route_is_narrowly_gated() {
 #[test]
 fn yuyv_directional_clamp_uses_ring_at_one_thread_and_full_plane_at_two() {
     const WIDTH: usize = 258;
-    const HEIGHT: usize = 520;
     let serial_pool = rayon::ThreadPoolBuilder::new()
         .num_threads(1)
         .build()
@@ -602,9 +601,17 @@ fn yuyv_directional_clamp_uses_ring_at_one_thread_and_full_plane_at_two() {
         .num_threads(2)
         .build()
         .expect("parallel pool");
+    // Tall enough that the two-thread pool decodes into the full plane on
+    // every target, including where the decode is gated to larger frames.
+    let height = rayon_route_height(
+        &parallel_pool,
+        WIDTH,
+        520,
+        crate::edges::EDGE_DERIVED_DECODE_HINT,
+    );
     let src = FrameFixture::new(FixtureSize {
         width: WIDTH as u32,
-        height: HEIGHT as u32,
+        height: height as u32,
     })
     .format(FixtureFormat::Yuyv)
     .stride_padding(7)
@@ -616,7 +623,7 @@ fn yuyv_directional_clamp_uses_ring_at_one_thread_and_full_plane_at_two() {
     .build()
     .expect("parallel YUYV gradient source");
     let luma = materialized_luma_bytes(&src);
-    let pixels = WIDTH * HEIGHT;
+    let pixels = WIDTH * height;
 
     for config in [
         EdgeConfig::sobel(),
@@ -628,13 +635,13 @@ fn yuyv_directional_clamp_uses_ring_at_one_thread_and_full_plane_at_two() {
             // `edge_vector_route_matches_oracle_across_widths_and_workers`.
             continue;
         }
-        let expected = edge_kernel_oracle(&luma, WIDTH, HEIGHT, config.kernel);
+        let expected = edge_kernel_oracle(&luma, WIDTH, height, config.kernel);
         for output_format in [FixtureFormat::R8, FixtureFormat::Grey] {
             let make_dst = || {
                 EdgeFrame::from_frame_unchecked(
                     FrameFixture::new(FixtureSize {
                         width: WIDTH as u32,
-                        height: HEIGHT as u32,
+                        height: height as u32,
                     })
                     .format(output_format)
                     .stride_padding(13)
@@ -684,23 +691,23 @@ fn yuyv_directional_clamp_uses_ring_at_one_thread_and_full_plane_at_two() {
 
             assert_eq!(serial.retained_capacity_bytes(), serial_retained);
             assert_eq!(parallel.retained_capacity_bytes(), parallel_retained);
-            assert!(serial.scratch_capacity_bytes() >= WIDTH * 3);
-            assert!(serial.scratch_capacity_bytes() < pixels);
-            assert!(parallel.scratch_capacity_bytes() >= pixels);
             assert_eq!(
-                visible_luma_bytes(serial_dst.as_frame(), WIDTH, HEIGHT),
+                visible_luma_bytes(serial_dst.as_frame(), WIDTH, height),
                 expected,
                 "serial kernel {:?}, output {output_format:?}",
                 config.kernel
             );
             assert_eq!(
-                visible_luma_bytes(parallel_dst.as_frame(), WIDTH, HEIGHT),
+                visible_luma_bytes(parallel_dst.as_frame(), WIDTH, height),
                 expected,
                 "parallel kernel {:?}, output {output_format:?}",
                 config.kernel
             );
-            assert_luma_padding(serial_dst.as_frame(), WIDTH, HEIGHT, 0xA5);
-            assert_luma_padding(parallel_dst.as_frame(), WIDTH, HEIGHT, 0xA5);
+            assert_luma_padding(serial_dst.as_frame(), WIDTH, height, 0xA5);
+            assert_luma_padding(parallel_dst.as_frame(), WIDTH, height, 0xA5);
+            assert!(serial.scratch_capacity_bytes() >= WIDTH * 3);
+            assert!(serial.scratch_capacity_bytes() < pixels);
+            assert!(parallel.scratch_capacity_bytes() >= pixels);
 
             assert_yuyv_gradient_metrics(
                 serial.metrics(),
@@ -708,6 +715,7 @@ fn yuyv_directional_clamp_uses_ring_at_one_thread_and_full_plane_at_two() {
                 1,
                 WIDTH * 3,
                 expected_yuyv_gradient_backend_retained(WIDTH),
+                pixels,
             );
             // Under Rayon the YUYV luma is decoded into the op-owned plane
             // and the native gradient rows write the output.
@@ -717,6 +725,7 @@ fn yuyv_directional_clamp_uses_ring_at_one_thread_and_full_plane_at_two() {
                 2,
                 pixels,
                 expected_sobel_backend(WIDTH),
+                pixels,
             );
         }
     }
@@ -729,8 +738,9 @@ fn assert_yuyv_gradient_metrics(
     workers: u16,
     minimum_scratch: usize,
     backend: CvBackendKind,
+    pixels: usize,
 ) {
-    let pixels = 258u64 * 520;
+    let pixels = pixels as u64;
     assert_eq!(metrics.selected_path, CvPathKind::DerivedLuma);
     assert_eq!(metrics.selected_backend, backend);
     assert_eq!(metrics.selected_parallelism, parallelism);
@@ -1491,16 +1501,25 @@ fn dog_and_log_match_between_serial_and_rayon_for_native_and_derived_luma() {
                 })
             })
             .expect("parallel DoG");
-        assert_gaussian_edge_parallel_metrics(
-            serial.metrics(),
-            parallel.metrics(),
-            expected_input_bytes,
-            expected_dog_output_backend(WIDTH),
-        );
         assert_eq!(
             visible_luma_bytes(serial_dst.as_frame(), WIDTH, HEIGHT),
             visible_luma_bytes(parallel_dst.as_frame(), WIDTH, HEIGHT),
             "DoG format {format:?}"
+        );
+        let kind = luma_source(&src, LumaPolicy::PreferNative)
+            .expect("luma source")
+            .kind();
+        assert_gaussian_edge_parallel_metrics(
+            serial.metrics(),
+            parallel.metrics(),
+            planned_in(
+                &parallel_pool,
+                crate::edges::dog_work_hint(kind),
+                WIDTH,
+                HEIGHT,
+            ),
+            expected_input_bytes,
+            expected_dog_output_backend(WIDTH),
         );
         assert_luma_padding(parallel_dst.as_frame(), WIDTH, HEIGHT, 0xA5);
 
@@ -1532,16 +1551,22 @@ fn dog_and_log_match_between_serial_and_rayon_for_native_and_derived_luma() {
                 })
             })
             .expect("parallel LoG");
-        assert_gaussian_edge_parallel_metrics(
-            serial.metrics(),
-            parallel.metrics(),
-            expected_input_bytes,
-            expected_log_output_backend(WIDTH),
-        );
         assert_eq!(
             visible_luma_bytes(serial_dst.as_frame(), WIDTH, HEIGHT),
             visible_luma_bytes(parallel_dst.as_frame(), WIDTH, HEIGHT),
             "LoG format {format:?}"
+        );
+        assert_gaussian_edge_parallel_metrics(
+            serial.metrics(),
+            parallel.metrics(),
+            planned_in(
+                &parallel_pool,
+                eidos_frame::row_execution::RowExecutionWorkHint::Balanced,
+                WIDTH,
+                HEIGHT,
+            ),
+            expected_input_bytes,
+            expected_log_output_backend(WIDTH),
         );
         assert_luma_padding(parallel_dst.as_frame(), WIDTH, HEIGHT, 0xA5);
     }
@@ -1551,20 +1576,23 @@ fn dog_and_log_match_between_serial_and_rayon_for_native_and_derived_luma() {
 fn assert_gaussian_edge_parallel_metrics(
     serial: &eidos_core::CvOperationMetrics,
     parallel: &eidos_core::CvOperationMetrics,
+    planned: CvParallelismKind,
     expected_input_bytes: u64,
     expected_backend: CvBackendKind,
 ) {
     let pixels = 258u64 * 520;
     assert_eq!(serial.selected_parallelism, CvParallelismKind::Serial);
     assert_eq!(serial.worker_threads, 1);
-    assert_eq!(parallel.selected_parallelism, CvParallelismKind::Rayon);
-    assert_eq!(parallel.worker_threads, 2);
-    assert_eq!(parallel.selected_backend, expected_backend);
+    assert_eq!(parallel.selected_parallelism, planned);
     assert_eq!(parallel.counters.input_pixels_read, pixels);
     assert_eq!(parallel.counters.output_pixels_written, pixels);
     assert_eq!(parallel.counters.input_bytes_read, expected_input_bytes);
     assert_eq!(parallel.counters.output_bytes_written, pixels);
-    assert!(parallel.counters.scratch_high_water_bytes >= 258 * 520);
+    if planned == CvParallelismKind::Rayon {
+        assert_eq!(parallel.worker_threads, 2);
+        assert_eq!(parallel.selected_backend, expected_backend);
+        assert!(parallel.counters.scratch_high_water_bytes >= 258 * 520);
+    }
 }
 
 #[cfg(all(feature = "rayon", feature = "neon", target_arch = "aarch64"))]

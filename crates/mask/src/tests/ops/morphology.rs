@@ -1285,19 +1285,29 @@ fn binary_morphology_parallel_routes_match_serial_and_preserve_padding_for_nativ
                 CvParallelismKind::Serial
             );
             assert_eq!(serial.metrics().worker_threads, 1);
-            let aarch64_accelerated_open = cfg!(target_arch = "aarch64")
-                && op == MorphologyOp::Open
+            // The accelerated radius-1 open materializes in parallel only
+            // where Auto plans its work hint on Rayon.
+            let serial_accelerated_open = op == MorphologyOp::Open
                 && radius == 1
                 && matches!(
                     parallel.metrics().selected_backend,
                     eidos_core::CvBackendKind::Neon | eidos_core::CvBackendKind::PortableSimd
-                );
+                )
+                && parallel_pool.install(|| {
+                    eidos_frame::row_execution::planned_parallelism(
+                        eidos_frame::row_execution::RowExecutionPolicy::Auto,
+                        crate::ops::parallel_open_work_hint(parallel.metrics().selected_backend),
+                        512,
+                        512 * 512,
+                    )
+                    .expect("plan")
+                }) == CvParallelismKind::Serial;
             // Radius 2 compound ops stay on the serial packed route; single
             // erode/dilate passes use the separable byte route, which runs
             // across Rayon workers.
             let packed_radius2 =
                 radius == 2 && !matches!(op, MorphologyOp::Erode | MorphologyOp::Dilate);
-            if packed_radius2 || aarch64_accelerated_open {
+            if packed_radius2 || serial_accelerated_open {
                 assert_eq!(
                     parallel.metrics().selected_parallelism,
                     CvParallelismKind::Serial

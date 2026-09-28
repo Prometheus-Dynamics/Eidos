@@ -965,6 +965,10 @@ fn box_blur_parallel_bands_match_oracle_at_seams_tails_stride_and_formats() {
             })
             .expect("parallel box blur");
 
+        let serial_bytes = visible_luma_bytes(serial_dst.as_frame(), WIDTH, HEIGHT);
+        let parallel_bytes = visible_luma_bytes(parallel_dst.as_frame(), WIDTH, HEIGHT);
+        assert_eq!(serial_bytes, expected, "serial format {format:?}");
+        assert_eq!(parallel_bytes, expected, "parallel format {format:?}");
         assert_eq!(
             serial.metrics().selected_parallelism,
             CvParallelismKind::Serial
@@ -986,10 +990,6 @@ fn box_blur_parallel_bands_match_oracle_at_seams_tails_stride_and_formats() {
         // Rayon bands keep their rings per worker; the retained serial
         // scratch stays empty.
         assert_eq!(parallel.horizontal_sums_u16.len(), 0);
-        let serial_bytes = visible_luma_bytes(serial_dst.as_frame(), WIDTH, HEIGHT);
-        let parallel_bytes = visible_luma_bytes(parallel_dst.as_frame(), WIDTH, HEIGHT);
-        assert_eq!(serial_bytes, expected, "serial format {format:?}");
-        assert_eq!(parallel_bytes, expected, "parallel format {format:?}");
         let retained_scratch_bytes = (parallel.vertical_sums.len()
             + parallel.horizontal_sums.len())
             * std::mem::size_of::<u32>()
