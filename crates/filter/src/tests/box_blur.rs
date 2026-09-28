@@ -1045,7 +1045,20 @@ fn box_blur_auto_fallback_keeps_serial_three_row_ring_below_gate() {
         CvParallelismKind::Serial
     );
     assert_eq!(blur.metrics().worker_threads, 1);
-    assert_eq!(blur.horizontal_sums_u16.len(), WIDTH * 3);
+    // The u16 ring backs the vector-feature route; builds without one take
+    // the scalar ring and leave it unallocated.
+    let vector_ring = cfg!(any(
+        feature = "simd",
+        all(
+            feature = "x86",
+            any(target_arch = "x86", target_arch = "x86_64")
+        ),
+        all(feature = "neon", target_arch = "aarch64")
+    ));
+    assert_eq!(
+        blur.horizontal_sums_u16.len(),
+        if vector_ring { WIDTH * 3 } else { 0 }
+    );
     assert_eq!(
         visible_luma_bytes(dst.as_frame(), WIDTH, HEIGHT),
         box_3x3_clamp_oracle(&source, WIDTH, HEIGHT)
