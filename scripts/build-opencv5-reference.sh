@@ -9,6 +9,7 @@ build_dir="$repo_root/target/opencv-$opencv_version-build"
 install_dir="$repo_root/target/opencv-$opencv_version-install"
 jobs="$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)"
 verify_only=0
+parallel_framework="openmp"
 
 usage() {
   cat <<'EOF'
@@ -21,6 +22,9 @@ benchmark under target/. It never installs into the host system.
   --build-dir PATH    CMake build tree (default: target/opencv-5.0.0-build)
   --install-dir PATH  Isolated prefix (default: target/opencv-5.0.0-install)
   --jobs N            Parallel build jobs (default: online CPU count)
+  --parallel-framework openmp|pthreads
+                      OpenCV parallel_for_ backend (default: openmp). pthreads
+                      is what a stock OpenCV build uses when OpenMP/TBB are off.
   --verify-only       Verify an existing checkout/install without rebuilding
   -h, --help          Show this help
 EOF
@@ -64,6 +68,11 @@ while (($# > 0)); do
       jobs="$2"
       shift 2
       ;;
+    --parallel-framework)
+      need_value "$@"
+      parallel_framework="$2"
+      shift 2
+      ;;
     --verify-only)
       verify_only=1
       shift
@@ -84,6 +93,15 @@ if ! [[ "$jobs" =~ ^[1-9][0-9]*$ ]]; then
   echo "error: --jobs must be a positive integer" >&2
   exit 2
 fi
+
+case "$parallel_framework" in
+  openmp) with_openmp=ON; parallel_label=OpenMP ;;
+  pthreads) with_openmp=OFF; parallel_label=pthreads ;;
+  *)
+    echo "error: --parallel-framework must be openmp or pthreads" >&2
+    exit 2
+    ;;
+esac
 
 if ((verify_only == 0)); then
   if [[ ! -d "$source_dir/.git" ]]; then
@@ -122,7 +140,7 @@ if ((verify_only == 0)); then
     -DWITH_IPP=ON \
     -DWITH_ITT=OFF \
     -DWITH_TBB=OFF \
-    -DWITH_OPENMP=ON \
+    -DWITH_OPENMP="$with_openmp" \
     -DWITH_OPENCL=OFF \
     -DWITH_FFMPEG=OFF \
     -DWITH_GSTREAMER=OFF \
@@ -178,7 +196,7 @@ pkg_config_path=$pkgconfig_dir
 pkg_config_name=opencv5
 build_type=Release
 build_list=core,imgproc,imgcodecs
-parallel_framework=OpenMP
+parallel_framework=$parallel_label
 with_ipp=true
 ipp_version=$ipp_version
 with_opencl=false

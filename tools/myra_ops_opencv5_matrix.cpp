@@ -17,7 +17,9 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <unordered_set>
+#include <utility>
 #include <vector>
 
 #include <opencv2/core.hpp>
@@ -175,6 +177,11 @@ struct Options {
     std::size_t warmup = 3;
     double min_sample_ms = 100.0;
     std::size_t max_batch = 1'048'576;
+    // 1 is the canonical single-thread comparison; 0 keeps OpenCV's default pool.
+    int threads = 1;
+    std::string build_info_out;
+    int expect_width = 0;
+    int expect_height = 0;
     std::unordered_set<std::string> categories;
     std::unordered_set<std::string> operations;
     std::unordered_set<std::string> formats;
@@ -525,12 +532,27 @@ double parse_positive_double(const std::string& raw, std::string_view flag) {
     return value;
 }
 
+std::pair<int, int> parse_size(const std::string& raw, std::string_view flag) {
+    const auto separator = raw.find('x');
+    if (separator == std::string::npos) {
+        fail("invalid value for " + std::string(flag) + ": expected WIDTHxHEIGHT");
+    }
+    const auto width = parse_unsigned<unsigned>(raw.substr(0, separator), flag);
+    const auto height = parse_unsigned<unsigned>(raw.substr(separator + 1), flag);
+    if (width == 0 || height == 0 || width > 1u << 16 || height > 1u << 16) {
+        fail("invalid value for " + std::string(flag));
+    }
+    return {static_cast<int>(width), static_cast<int>(height)};
+}
+
 void print_usage(const char* program) {
     std::cout << "Usage: " << program
               << " --input PATH --rgb-input PPM --luma-input PGM --csv-out PATH"
                  " --expected-cells CSV"
                  " [--samples N] [--warmup N] [--min-sample-ms MS] [--max-batch N]"
-                 " [--categories CSV] [--operations CSV] [--formats CSV]\n";
+                 " [--categories CSV] [--operations CSV] [--formats CSV]"
+                 " [--threads N (default 1; 0 = OpenCV default pool)]"
+                 " [--expect-size WxH] [--build-info-out PATH]\n";
 }
 
 Options parse_options(int argc, char** argv) {
@@ -564,6 +586,13 @@ Options parse_options(int argc, char** argv) {
             options.operations = parse_csv_set(require_value(argc, argv, index, arg));
         } else if (arg == "--formats") {
             options.formats = parse_csv_set(require_value(argc, argv, index, arg));
+        } else if (arg == "--threads") {
+            options.threads = parse_unsigned<int>(require_value(argc, argv, index, arg), arg);
+        } else if (arg == "--expect-size") {
+            std::tie(options.expect_width, options.expect_height) =
+                parse_size(require_value(argc, argv, index, arg), arg);
+        } else if (arg == "--build-info-out") {
+            options.build_info_out = require_value(argc, argv, index, arg);
         } else {
             fail("unknown argument: " + std::string(arg));
         }
@@ -3043,7 +3072,7 @@ void write_provenance(
     csv << "# runner=tools/myra_ops_opencv5_matrix.cpp\n";
     csv << "# opencv_version=" << CV_VERSION << "\n";
     csv << "# opencv_optimized=" << (cv::useOptimized() ? "true" : "false") << "\n";
-    csv << "# opencv_threads_requested=1\n";
+    csv << "# opencv_threads_requested=" << options.threads << "\n";
     csv << "# opencv_threads_effective=" << cv::getNumThreads() << "\n";
     csv << "# opencl=" << (cv::ocl::useOpenCL() ? "true" : "false") << "\n";
     csv << "# with_ipp=" << (cv::ipp::useIPP() ? "true" : "false") << "\n";
@@ -3107,14 +3136,26 @@ int run(const Options& options) {
         fail("runner requires OpenCV 5.0.0 exactly; found " + std::string(CV_VERSION));
     }
     cv::setUseOptimized(true);
-    cv::setNumThreads(1);
+    // setNumThreads(-1) restores OpenCV's default thread-pool size.
+    cv::setNumThreads(options.threads == 0 ? -1 : options.threads);
     cv::ocl::setUseOpenCL(false);
     cv::ipp::setUseIPP(true);
-    if (!cv::useOptimized() || cv::getNumThreads() != 1 || cv::ocl::useOpenCL()) {
-        fail("failed to establish optimized one-thread OpenCV with OpenCL disabled");
+    if (!cv::useOptimized() || cv::ocl::useOpenCL() ||
+        (options.threads != 0 && cv::getNumThreads() != options.threads)) {
+        fail("failed to establish optimized OpenCV with the requested threads and OpenCL disabled");
     }
+#if defined(__x86_64__) || defined(_M_X64)
+    // IPP ships with a stock x86_64 OpenCV; aarch64 has no IPP.
     if (!cv::ipp::useIPP()) {
         fail("OpenCV 5 reference must have Intel IPP enabled");
+    }
+#endif
+    if (!options.build_info_out.empty()) {
+        std::ofstream build_info(options.build_info_out);
+        build_info << cv::getBuildInformation();
+        if (!build_info) {
+            fail("failed to write " + options.build_info_out);
+        }
     }
     const auto expected_cell_keys = read_expected_cell_keys(options.expected_cells);
     if (expected_cell_keys.empty()) {
@@ -3129,6 +3170,12 @@ int run(const Options& options) {
     if (decoded_rgb.cols < 4 || decoded_rgb.rows < 4 || decoded_rgb.cols % 4 != 0 ||
         decoded_rgb.rows % 4 != 0) {
         fail("matrix input dimensions must be at least 4x4 and divisible by four");
+    }
+    if (options.expect_width != 0 &&
+        (decoded_rgb.cols != options.expect_width || decoded_rgb.rows != options.expect_height)) {
+        fail("input is " + std::to_string(decoded_rgb.cols) + "x" +
+             std::to_string(decoded_rgb.rows) + ", expected " +
+             std::to_string(options.expect_width) + "x" + std::to_string(options.expect_height));
     }
     cv::Mat rgb;
     cv::cvtColor(decoded_rgb, rgb, cv::COLOR_BGR2RGB);

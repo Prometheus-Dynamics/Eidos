@@ -17,9 +17,11 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use eidos_benches::{
     CompiledRouteProfile, HEAP_CSV_COLUMNS, HEAP_PROBE_DEFINITION, HeapCellStats,
-    MYRA_EXPECTED_MATRIX_CELL_COUNT, MYRA_OPERATION_VARIANTS, MyraMatrixCell,
-    RouteSidecarCollector, expected_myra_matrix_cells, heap_counter, heap_setup_checkpoint,
-    registered_myra_route_sidecar_declarations,
+    MATRIX_SIZE_MANIFEST_HEADER, MYRA_EXPECTED_MATRIX_CELL_COUNT, MYRA_OPERATION_VARIANTS,
+    MatrixInputSize, MatrixSizeRequest, MyraMatrixCell, RouteSidecarCollector, backend_probe_csv,
+    backend_probe_enabled, derive_matrix_input, enable_backend_probe, expected_myra_matrix_cells,
+    heap_counter, heap_setup_checkpoint, matrix_size_manifest_row, parse_matrix_size_requests,
+    probe_cell_backend, registered_myra_route_sidecar_declarations, resolve_matrix_sizes,
 };
 use eidos_color::{ApplyMaskArgs, MaskApplicator, MergeMasks, MergeMasksArgs};
 use eidos_color::{
@@ -591,6 +593,12 @@ struct Args {
     route_sidecar_out: Option<PathBuf>,
     canonical_rgb_out: Option<PathBuf>,
     canonical_luma_out: Option<PathBuf>,
+    backend_sidecar_out: Option<PathBuf>,
+    luma_input: Option<PathBuf>,
+    expect_size: Option<MatrixInputSize>,
+    derive_sizes: Option<Vec<MatrixSizeRequest>>,
+    derive_dir: Option<PathBuf>,
+    variants_out: Option<PathBuf>,
     samples: usize,
     warmup: u64,
     min_sample_time: Duration,
@@ -668,7 +676,16 @@ struct SampleRow {
 fn main() -> BenchResult<()> {
     validate_runner_manifest()?;
     let args = parse_args()?;
+    if let Some(path) = args.variants_out.as_deref() {
+        write_text_file(path, &operation_variants_csv())?;
+    }
+    if let (Some(sizes), Some(dir)) = (&args.derive_sizes, &args.derive_dir) {
+        return derive_size_inputs(&args.input, sizes, dir);
+    }
     validate_selected_filters(&args)?;
+    if args.backend_sidecar_out.is_some() {
+        enable_backend_probe();
+    }
     let expected_cells = selected_expected_cells(&args);
     if expected_cells.is_empty() {
         return Err(invalid_input("the selected filters match no registered Myra cells").into());
@@ -694,7 +711,12 @@ fn main() -> BenchResult<()> {
     let input_sha256 = sha256_hex(&input_bytes);
     let decoded = image::load_from_memory(&input_bytes)?;
     let rgb = decoded.to_rgb8();
-    let luma = decoded.to_luma8();
+    // A precomputed luma sidecar makes both runners read identical bytes on
+    // every platform; image-rs luma conversion is not bit-stable across targets.
+    let luma = match args.luma_input.as_deref() {
+        Some(path) => image::load_from_memory(&fs::read(path)?)?.to_luma8(),
+        None => decoded.to_luma8(),
+    };
     drop(decoded);
     let (width, height) = rgb.dimensions();
     if luma.dimensions() != (width, height) || width < 2 || height < 2 {
@@ -707,6 +729,13 @@ fn main() -> BenchResult<()> {
             "exact quarter resize matrix requires dimensions divisible by four",
         )
         .into());
+    }
+    if let Some(expected) = args.expect_size
+        && (expected.width, expected.height) != (width, height)
+    {
+        return Err(
+            invalid_input(format!("input is {width}x{height}, expected {expected}")).into(),
+        );
     }
     if let Some(path) = args.canonical_rgb_out.as_deref() {
         write_binary_pnm(path, b"P6", width, height, rgb.as_raw())?;
@@ -806,6 +835,9 @@ fn main() -> BenchResult<()> {
         route_sidecar_csv.as_deref(),
     ) {
         write_text_file(path, sidecar)?;
+    }
+    if let Some(path) = args.backend_sidecar_out.as_deref() {
+        write_text_file(path, &backend_probe_csv())?;
     }
 
     let mut output = String::new();
@@ -3166,6 +3198,15 @@ struct CellMetadata {
 }
 
 impl CellMetadata {
+    const fn cell(&self) -> [&'static str; 4] {
+        [
+            self.category,
+            self.operation,
+            self.input_format,
+            self.output_format,
+        ]
+    }
+
     const fn exact(
         category: &'static str,
         operation: &'static str,
@@ -3446,6 +3487,9 @@ where
         let _ = result?;
         attach_heap_stats(&mut rows[first_row..], HeapCellStats { setup_bytes, call });
     }
+    if backend_probe_enabled() {
+        probe_cell_backend(metadata.cell(), || action(BenchAction::Run))?;
+    }
     Ok(())
 }
 
@@ -3504,6 +3548,10 @@ where
         let (result, call) = counter.measure_call(|| action(InPlaceBenchAction::Run(0)));
         let _ = result?;
         attach_heap_stats(&mut rows[first_row..], HeapCellStats { setup_bytes, call });
+    }
+    if backend_probe_enabled() {
+        let _ = action(InPlaceBenchAction::ResetBatch(1))?;
+        probe_cell_backend(metadata.cell(), || action(InPlaceBenchAction::Run(0)))?;
     }
     Ok(())
 }
@@ -4352,6 +4400,14 @@ fn write_provenance(
     writeln!(output, "# input={}", args.input.display())?;
     writeln!(output, "# input_sha256={input_sha256}")?;
     writeln!(output, "# input_dimensions={width}x{height}")?;
+    writeln!(
+        output,
+        "# luma_input={}",
+        args.luma_input.as_deref().map_or_else(
+            || "converted_from_input".to_owned(),
+            |path| path.display().to_string()
+        )
+    )?;
     writeln!(output, "# samples={}", args.samples)?;
     writeln!(output, "# warmup_iterations={}", args.warmup)?;
     writeln!(
@@ -4466,6 +4522,16 @@ fn write_provenance(
     writeln!(output, "# route_telemetry_timed=false")?;
     writeln!(
         output,
+        "# backend_probe={}",
+        if args.backend_sidecar_out.is_some() {
+            "one untimed backend_tally call per cell after samples"
+        } else {
+            "not_requested"
+        }
+    )?;
+    writeln!(output, "# eidos_worker_threads={}", worker_threads())?;
+    writeln!(
+        output,
         "# heap_counter={}",
         if heap_counter().is_some() {
             "preloaded"
@@ -4486,6 +4552,12 @@ fn parse_args() -> BenchResult<Args> {
         route_sidecar_out: None,
         canonical_rgb_out: None,
         canonical_luma_out: None,
+        backend_sidecar_out: None,
+        luma_input: None,
+        expect_size: None,
+        derive_sizes: None,
+        derive_dir: None,
+        variants_out: None,
         samples: 20,
         warmup: 3,
         min_sample_time: Duration::from_millis(100),
@@ -4515,6 +4587,32 @@ fn parse_args() -> BenchResult<Args> {
             }
             "--canonical-luma-out" => {
                 args.canonical_luma_out = Some(PathBuf::from(value_after(&raw, &mut index, name)?));
+            }
+            "--backend-sidecar-out" => {
+                args.backend_sidecar_out =
+                    Some(PathBuf::from(value_after(&raw, &mut index, name)?));
+            }
+            "--luma-input" => {
+                args.luma_input = Some(PathBuf::from(value_after(&raw, &mut index, name)?));
+            }
+            "--expect-size" => {
+                args.expect_size = Some(
+                    value_after(&raw, &mut index, name)?
+                        .parse()
+                        .map_err(invalid_input)?,
+                );
+            }
+            "--derive-sizes" => {
+                args.derive_sizes = Some(
+                    parse_matrix_size_requests(value_after(&raw, &mut index, name)?)
+                        .map_err(invalid_input)?,
+                );
+            }
+            "--derive-dir" => {
+                args.derive_dir = Some(PathBuf::from(value_after(&raw, &mut index, name)?));
+            }
+            "--variants-out" => {
+                args.variants_out = Some(PathBuf::from(value_after(&raw, &mut index, name)?));
             }
             "--samples" => args.samples = parse_value(value_after(&raw, &mut index, name)?, name)?,
             "--warmup" => args.warmup = parse_value(value_after(&raw, &mut index, name)?, name)?,
@@ -4547,6 +4645,9 @@ fn parse_args() -> BenchResult<Args> {
     }
     if args.samples == 0 || args.max_batch == 0 {
         return Err(invalid_input("--samples and --max-batch must be > 0").into());
+    }
+    if args.derive_sizes.is_some() != args.derive_dir.is_some() {
+        return Err(invalid_input("--derive-sizes and --derive-dir go together").into());
     }
     if args.categories.as_ref().is_some_and(BTreeSet::is_empty)
         || args.operations.as_ref().is_some_and(BTreeSet::is_empty)
@@ -4592,6 +4693,13 @@ fn print_help() {
          --route-sidecar-out PATH Write strict post-sample route telemetry (registered cells only)\n\
          --canonical-rgb-out PATH Write canonical binary PPM sidecar\n\
          --canonical-luma-out PATH Write canonical binary PGM sidecar\n\
+         --backend-sidecar-out PATH Probe each cell once more in a backend tally and write the backends\n\
+         --luma-input PGM         Use this luma instead of converting the input (same bytes as OpenCV)\n\
+         --expect-size WxH        Fail unless the decoded input has exactly this size\n\
+         --derive-sizes CSV       canonical and/or WxH; with --derive-dir writes DIR/WxH.ppm,\n\
+                                  DIR/WxH.pgm and DIR/sizes.csv, then exits\n\
+         --derive-dir DIR         Output directory of --derive-sizes\n\
+         --variants-out PATH      Write the operation-variant to support-catalog map as CSV\n\
          --samples N              Samples per cell (default 20)\n\
          --warmup N               Untimed calls per cell (default 3)\n\
          --min-sample-ms MS       Calibrated window target (default 100)\n\
@@ -4623,6 +4731,71 @@ fn write_binary_pnm(
     writer.write_all(pixels)?;
     writer.flush()?;
     Ok(())
+}
+
+/// Writes the RGB PPM and luma PGM of every requested size, derived from
+/// `input`, plus the `sizes.csv` manifest.
+fn derive_size_inputs(
+    input: &std::path::Path,
+    requests: &[MatrixSizeRequest],
+    dir: &std::path::Path,
+) -> BenchResult<()> {
+    let canonical = image::load_from_memory(&fs::read(input)?)?.to_rgb8();
+    let (width, height) = canonical.dimensions();
+    let sizes = resolve_matrix_sizes(requests, width, height).map_err(invalid_input)?;
+    let mut manifest = format!("{MATRIX_SIZE_MANIFEST_HEADER}\n");
+    for (size, is_canonical) in sizes {
+        let (rgb, luma) = derive_matrix_input(&canonical, size);
+        let (width, height) = (size.width, size.height);
+        write_binary_pnm(
+            &dir.join(format!("{size}.ppm")),
+            b"P6",
+            width,
+            height,
+            rgb.as_raw(),
+        )?;
+        write_binary_pnm(
+            &dir.join(format!("{size}.pgm")),
+            b"P5",
+            width,
+            height,
+            luma.as_raw(),
+        )?;
+        manifest.push_str(&matrix_size_manifest_row(size, is_canonical));
+        manifest.push('\n');
+    }
+    write_text_file(&dir.join("sizes.csv"), &manifest)
+}
+
+/// The configured operation variants with their public and support-catalog
+/// identities, so reports can join matrix cells to the coverage ledger.
+fn operation_variants_csv() -> String {
+    let mut output = String::from(
+        "category,benchmark_operation,public_crate,public_operation,support_crate,support_operation\n",
+    );
+    for variant in MYRA_OPERATION_VARIANTS {
+        let _ = writeln!(
+            output,
+            "{},{},{},{},{},{}",
+            variant.category,
+            variant.benchmark_operation,
+            variant.public_target.crate_name,
+            variant.public_target.operation,
+            variant.support_label.crate_name,
+            variant.support_label.operation,
+        );
+    }
+    output
+}
+
+#[cfg(feature = "rayon")]
+fn worker_threads() -> usize {
+    rayon::current_num_threads()
+}
+
+#[cfg(not(feature = "rayon"))]
+fn worker_threads() -> usize {
+    1
 }
 
 fn write_text_file(path: &std::path::Path, contents: &str) -> BenchResult<()> {
@@ -4658,6 +4831,12 @@ mod tests {
             route_sidecar_out: None,
             canonical_rgb_out: None,
             canonical_luma_out: None,
+            backend_sidecar_out: None,
+            luma_input: None,
+            expect_size: None,
+            derive_sizes: None,
+            derive_dir: None,
+            variants_out: None,
             samples: 1,
             warmup: 0,
             min_sample_time: Duration::from_millis(1),

@@ -152,6 +152,29 @@ FRESH_OPENCV_INTENTS = (
     "full-matrix-seal",
 )
 CANONICAL_REUSE_INTENT = "canonical-reuse"
+EIDOS_SCALAR_IMPLEMENTATION = "eidos-scalar"
+OPENCV_IMPLEMENTATION = "opencv-5.0.0"
+# Mirrors IMPLEMENTATION in crates/benches/src/bin/myra_ops_matrix.rs.
+EIDOS_FEATURE_ORDER = ("x86", "simd", "neon", "rayon")
+
+
+def parse_eidos_features(raw: str) -> tuple[str, ...]:
+    """Canonical-order Eidos backend feature list from a comma-separated string."""
+    requested = {part.strip() for part in raw.split(",") if part.strip()}
+    unknown = sorted(requested - set(EIDOS_FEATURE_ORDER))
+    if unknown:
+        raise ValueError(f"unknown Eidos features: {unknown}; expected {EIDOS_FEATURE_ORDER}")
+    return tuple(feature for feature in EIDOS_FEATURE_ORDER if feature in requested)
+
+
+def eidos_implementation_label(features: tuple[str, ...]) -> str:
+    return "eidos-" + ("+".join(features) if features else "scalar")
+
+
+def eidos_profile_label(features: tuple[str, ...]) -> str:
+    if not features:
+        return "scalar_no_default_features"
+    return "no_default_features+" + "+".join(features)
 
 
 @dataclass(frozen=True)
@@ -280,6 +303,35 @@ def parse_args() -> argparse.Namespace:
         help="Run every selected cell once with batch=1; validates coverage but is not performance evidence",
     )
     parser.add_argument(
+        "--eidos-features",
+        default="",
+        help=(
+            "comma-separated Eidos backend features for the measured runner "
+            f"(any of {','.join(EIDOS_FEATURE_ORDER)}; default: none, the portable scalar build)"
+        ),
+    )
+    parser.add_argument(
+        "--sizes",
+        help=(
+            "multi-size mode: comma-separated input sizes, 'canonical' for the input's own "
+            "size or WIDTHxHEIGHT (e.g. canonical,640x480,1920x1080,3840x2160). Each size is "
+            "derived once (centered aspect crop plus triangle resample) and fed to both runners"
+        ),
+    )
+    parser.add_argument(
+        "--parallel-threads",
+        type=int,
+        help=(
+            "also run a clearly labelled parallel pass: OpenCV with its thread pool at N threads "
+            "and Eidos built with rayon at RAYON_NUM_THREADS=N (0 = CPUs in "
+            "--parallel-cpu-affinity, else all CPUs). Implies multi-size mode"
+        ),
+    )
+    parser.add_argument(
+        "--parallel-cpu-affinity",
+        help="taskset CPU list for the parallel pass (default: unpinned)",
+    )
+    parser.add_argument(
         "--heap",
         action="store_true",
         help=(
@@ -289,6 +341,25 @@ def parse_args() -> argparse.Namespace:
         ),
     )
     args = parser.parse_args()
+    try:
+        args.eidos_features = parse_eidos_features(args.eidos_features)
+    except ValueError as error:
+        parser.error(str(error))
+    if "rayon" in args.eidos_features:
+        parser.error("--eidos-features must not include rayon; use --parallel-threads")
+    args.eidos_implementation = eidos_implementation_label(args.eidos_features)
+    args.multi_pass = args.sizes is not None or args.parallel_threads is not None
+    if args.multi_pass:
+        if args.reuse_opencv_from is not None:
+            parser.error("--sizes/--parallel-threads need fresh OpenCV measurements")
+        if args.route_sidecar:
+            parser.error("--route-sidecar is single-size only")
+        if args.parallel_threads is not None and args.parallel_threads < 0:
+            parser.error("--parallel-threads must be >= 0")
+        if args.sizes is None:
+            args.sizes = "canonical"
+    elif args.parallel_cpu_affinity is not None:
+        parser.error("--parallel-cpu-affinity requires --parallel-threads")
     if args.smoke:
         args.samples = 1
         args.warmup = 0
@@ -990,7 +1061,9 @@ def cell_key(row: dict[str, str]) -> tuple[str, str, str, str]:
 
 
 def normalize_opencv_comparison_semantics(
-    eidos_rows: list[dict[str, str]], opencv_rows: list[dict[str, str]]
+    eidos_rows: list[dict[str, str]],
+    opencv_rows: list[dict[str, str]],
+    eidos_implementation: str = EIDOS_SCALAR_IMPLEMENTATION,
 ) -> int:
     """Use one comparison-semantic authority without changing measurements.
 
@@ -1009,13 +1082,13 @@ def normalize_opencv_comparison_semantics(
 
     normalized_cells = 0
     for key, implementations in grouped.items():
-        if set(implementations) != {"eidos-scalar", "opencv-5.0.0"}:
+        if set(implementations) != {eidos_implementation, OPENCV_IMPLEMENTATION}:
             raise SystemExit(
                 f"cannot normalize comparison semantics for {key}: "
                 f"{sorted(implementations)}"
             )
-        eidos = implementations["eidos-scalar"]
-        opencv = implementations["opencv-5.0.0"]
+        eidos = implementations[eidos_implementation]
+        opencv = implementations[OPENCV_IMPLEMENTATION]
         eidos_declarations = {
             (row["semantic_status"], row["semantic_note"]) for row in eidos
         }
@@ -1045,13 +1118,14 @@ def validate_exact_cell_sets(
     eidos_rows: list[dict[str, str]],
     opencv_rows: list[dict[str, str]],
     samples: int,
+    eidos_implementation: str = EIDOS_SCALAR_IMPLEMENTATION,
 ) -> None:
     validate_implementation_cell_set(
         expected,
         eidos_rows,
         samples,
-        "eidos-scalar",
-        context="eidos-scalar",
+        eidos_implementation,
+        context=eidos_implementation,
     )
     validate_implementation_cell_set(
         expected,
@@ -1063,7 +1137,10 @@ def validate_exact_cell_sets(
 
 
 def summarize_cells(
-    eidos_rows: list[dict[str, str]], opencv_rows: list[dict[str, str]], samples: int
+    eidos_rows: list[dict[str, str]],
+    opencv_rows: list[dict[str, str]],
+    samples: int,
+    eidos_implementation: str = EIDOS_SCALAR_IMPLEMENTATION,
 ) -> list[dict[str, object]]:
     grouped: dict[tuple[str, str, str, str], dict[str, list[dict[str, str]]]] = defaultdict(
         lambda: defaultdict(list)
@@ -1073,10 +1150,10 @@ def summarize_cells(
     summary: list[dict[str, object]] = []
     for key in sorted(grouped):
         implementations = grouped[key]
-        if set(implementations) != {"eidos-scalar", "opencv-5.0.0"}:
+        if set(implementations) != {eidos_implementation, OPENCV_IMPLEMENTATION}:
             raise SystemExit(f"missing implementation for cell {key}: {sorted(implementations)}")
-        eidos = implementations["eidos-scalar"]
-        opencv = implementations["opencv-5.0.0"]
+        eidos = implementations[eidos_implementation]
+        opencv = implementations[OPENCV_IMPLEMENTATION]
         if len(eidos) != samples or len(opencv) != samples:
             raise SystemExit(f"sample cardinality mismatch for {key}: {len(eidos)}/{len(opencv)}")
         eidos_statuses = {row["semantic_status"] for row in eidos}
@@ -1098,6 +1175,10 @@ def summarize_cells(
         opencv_checksums = {row["checksum"] for row in opencv}
         if len(eidos_checksums) != 1 or len(opencv_checksums) != 1:
             raise SystemExit(f"nondeterministic checksum for {key}")
+        input_sizes = {(row["input_width"], row["input_height"]) for row in [*eidos, *opencv]}
+        if len(input_sizes) != 1:
+            raise SystemExit(f"input dimensions differ within cell {key}: {sorted(input_sizes)}")
+        input_width, input_height = next(iter(input_sizes))
         eidos_ns = statistics.median(float(row["ns_per_iter"]) for row in eidos)
         opencv_ns = statistics.median(float(row["ns_per_iter"]) for row in opencv)
         # A batch=1 smoke sample can quantize to zero on coarse/virtualized
@@ -1134,6 +1215,8 @@ def summarize_cells(
                 "performance_winner": "eidos" if ratio > 1.0 else "opencv" if ratio < 1.0 else "tie",
                 "eidos_checksum": next(iter(eidos_checksums)),
                 "opencv_checksum": next(iter(opencv_checksums)),
+                "input_width": input_width,
+                "input_height": input_height,
             }
         )
     return summary
@@ -1459,6 +1542,10 @@ def overall_row(aggregates: list[dict[str, object]], weighting: str, scope: str)
     )
 
 
+def report_eidos_label(implementation: str) -> str:
+    return "Eidos " + implementation.removeprefix("eidos-")
+
+
 def write_report(
     path: pathlib.Path,
     cells: list[dict[str, object]],
@@ -1468,17 +1555,19 @@ def write_report(
     reuse_selection: str | None = None,
     reuse_source_cells: int | None = None,
     heap_section: list[str] | None = None,
+    eidos_profile: str = "scalar_no_default_features",
+    eidos_label: str = "Eidos scalar",
 ) -> None:
     unexpected = sum(cell["equivalence_status"] == "unexpected_checksum_mismatch" for cell in cells)
     lines = [
-        "# Eidos scalar vs OpenCV 5.0.0 operation × format matrix",
+        f"# {eidos_label} vs OpenCV 5.0.0 operation × format matrix",
         "",
         "> Smoke validation only; timings are not performance evidence."
         if smoke
         else "> Performance run. Exact-semantic and non-parity API-work aggregates are intentionally separate.",
         "",
         (
-            "> Eidos compile profile: `scalar_no_default_features`; "
+            f"> Eidos compile profile: `{eidos_profile}`; "
             f"Rust target CPU: `{rust_target_cpu}`."
         ),
         "",
@@ -1686,8 +1775,8 @@ def run_heap_pass(
     expected_cells = read_expected_cells(expected_cells_csv)
     results: dict[str, dict[tuple[str, str, str, str], dict[str, int]]] = {}
     for implementation, path, timing_rows in (
-        ("eidos-scalar", eidos_csv, eidos_rows),
-        ("opencv-5.0.0", opencv_csv, opencv_rows),
+        (args.eidos_implementation, eidos_csv, eidos_rows),
+        (OPENCV_IMPLEMENTATION, opencv_csv, opencv_rows),
     ):
         validate_runner_manifest(path, heap=True)
         rows = read_raw(path, heap=True)
@@ -1703,8 +1792,8 @@ def run_heap_pass(
             rows, implementation, timing_checksums, context=f"{implementation} heap pass"
         )
     return HeapPass(
-        eidos=results["eidos-scalar"],
-        opencv=results["opencv-5.0.0"],
+        eidos=results[args.eidos_implementation],
+        opencv=results[OPENCV_IMPLEMENTATION],
         warmup=warmup,
         shim=shim,
         build_command=build_command,
@@ -1717,6 +1806,11 @@ def main() -> int:
     args = parse_args()
     if not args.input.is_file():
         raise SystemExit(f"input does not exist: {args.input}")
+    if args.multi_pass:
+        sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+        import myra_matrix_multi
+
+        return myra_matrix_multi.run_host(args, sys.modules[__name__])
     rust_build_env = rust_build_environment(args)
     rust_runner_source = ROOT / "crates/benches/src/bin/myra_ops_matrix.rs"
     cell_manifest_source = ROOT / "crates/benches/src/support/myra_matrix.rs"
@@ -1804,6 +1898,7 @@ def main() -> int:
         "build",
         "--release",
         "--no-default-features",
+        *(["--features", ",".join(args.eidos_features)] if args.eidos_features else []),
         "-p",
         "eidos-benches",
         "--bin",
@@ -1943,7 +2038,7 @@ def main() -> int:
         opencv_metadata = reuse_evidence.opencv_metadata
 
     normalized_semantic_cells = normalize_opencv_comparison_semantics(
-        eidos_rows, opencv_rows
+        eidos_rows, opencv_rows, args.eidos_implementation
     )
     if reuse_evidence is None:
         opencv_metadata = dict(opencv_metadata)
@@ -1982,8 +2077,10 @@ def main() -> int:
                 f"runner motion-fixture provenance mismatch for {key}: "
                 f"eidos={eidos_metadata.get(key)!r}, opencv={opencv_metadata.get(key)!r}"
             )
-    validate_exact_cell_sets(expected_cells, eidos_rows, opencv_rows, args.samples)
-    cells = summarize_cells(eidos_rows, opencv_rows, args.samples)
+    validate_exact_cell_sets(
+        expected_cells, eidos_rows, opencv_rows, args.samples, args.eidos_implementation
+    )
+    cells = summarize_cells(eidos_rows, opencv_rows, args.samples, args.eidos_implementation)
     if not (args.categories or args.operations or args.formats):
         actual_categories = Counter(key[0] for key in expected_cells)
         if actual_categories != Counter(EXPECTED_FULL_CATEGORY_CELLS):
@@ -2038,6 +2135,8 @@ def main() -> int:
         reuse_selection,
         reuse_evidence.source_cell_count if reuse_evidence is not None else None,
         heap_report_lines(heap_rows, heap_pass.warmup) if heap_pass is not None else None,
+        eidos_profile_label(args.eidos_features),
+        report_eidos_label(args.eidos_implementation),
     )
 
     git_commit = run(["git", "rev-parse", "HEAD"], capture=True)
@@ -2075,7 +2174,7 @@ def main() -> int:
         f"in_place_batch_timing={IN_PLACE_BATCH_TIMING}",
         f"in_place_checksum={IN_PLACE_CHECKSUM}",
         f"cpu_affinity={args.cpu_affinity or 'unset'}",
-        "eidos_profile=scalar_no_default_features",
+        f"eidos_profile={eidos_profile_label(args.eidos_features)}",
         f"rust_target_cpu={args.rust_target_cpu}",
         f"rustflags={rust_build_env.get('RUSTFLAGS') or 'unset'}",
         "cargo_encoded_rustflags="
