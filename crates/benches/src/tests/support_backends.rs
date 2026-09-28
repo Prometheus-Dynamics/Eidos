@@ -761,7 +761,7 @@ fn draw_motion_filter_sampling_support_reports_expected_backend_labels() {
             "sample_remap_linear",
             FourCc::R8,
             FourCc::R8,
-            expected_backend_with_specialized_fallback(eidos_core::X86Feature::Sse2),
+            expected_dispatch_backend(),
         ),
     ];
 
