@@ -223,6 +223,10 @@ macro_rules! impl_i16 {
                 lanewise!(map $kind $ty, self, |a: i16| a >> N)
             }
             #[inline(always)]
+            fn shr_logical<const N: i32>(self) -> Self {
+                lanewise!(map $kind $ty, self, |a: i16| ((a as u16) >> N) as i16)
+            }
+            #[inline(always)]
             fn shl<const N: i32>(self) -> Self {
                 lanewise!(map $kind $ty, self, |a: i16| a.wrapping_shl(N as u32))
             }
@@ -447,8 +451,32 @@ macro_rules! impl_f32 {
             fn to_i32_trunc(self) -> $i32 {
                 impl_f32!(@trunc $kind, self, $i32)
             }
+            #[inline(always)]
+            fn mul_add(self, mul: Self, add: Self) -> Self {
+                impl_f32!(@mul_add $kind, self, mul, add, $ty)
+            }
+            #[inline(always)]
+            fn to_bits(self) -> $i32 {
+                impl_f32!(@to_bits $kind, self, $i32)
+            }
+            #[inline(always)]
+            fn from_bits(bits: $i32) -> Self {
+                impl_f32!(@from_bits $kind, bits, $ty)
+            }
         }
     };
+    (@mul_add one, $a:expr, $b:expr, $c:expr, $ty:ident) => { $ty($a.0.mul_add($b.0, $c.0)) };
+    (@mul_add array, $a:expr, $b:expr, $c:expr, $ty:ident) => {{
+        let mut out = $a.0;
+        for ((out, b), c) in out.iter_mut().zip($b.0).zip($c.0) {
+            *out = out.mul_add(b, c);
+        }
+        $ty(out)
+    }};
+    (@to_bits one, $self:expr, $i32:ident) => { $i32($self.0.to_bits() as i32) };
+    (@to_bits array, $self:expr, $i32:ident) => { $i32($self.0.map(|value| value.to_bits() as i32)) };
+    (@from_bits one, $bits:expr, $ty:ident) => { $ty(f32::from_bits($bits.0 as u32)) };
+    (@from_bits array, $bits:expr, $ty:ident) => { $ty($bits.0.map(|bits| f32::from_bits(bits as u32))) };
     (@lanes one) => { 1 };
     (@lanes array) => { 4 };
     (@splat one, $ty:ident, $v:expr) => { $ty($v) };

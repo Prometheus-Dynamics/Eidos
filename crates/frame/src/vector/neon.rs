@@ -4,7 +4,7 @@
 
 use std::arch::aarch64::*;
 
-use super::{F32x, I16x, I32x, U8Kernel, U8x, sealed::Sealed};
+use super::{F32x, I16x, I32x, U8Kernel, U8x, sealed::Sealed, unzip4};
 
 pub(super) fn run<K: U8Kernel>(kernel: K) -> K::Output {
     kernel.run::<NeonU8>()
@@ -82,6 +82,37 @@ impl U8x for NeonU8 {
         u32::from(unsafe { vaddlvq_u8(vabdq_u8(self.0, other.0)) })
     }
     #[inline(always)]
+    fn unzip(a: Self, b: Self) -> [Self; 2] {
+        unsafe { [Self(vuzp1q_u8(a.0, b.0)), Self(vuzp2q_u8(a.0, b.0))] }
+    }
+    #[inline(always)]
+    fn zip(a: Self, b: Self) -> [Self; 2] {
+        unsafe { [Self(vzip1q_u8(a.0, b.0)), Self(vzip2q_u8(a.0, b.0))] }
+    }
+    #[inline(always)]
+    fn pair_sums(self, next: Self) -> [NeonI16; 2] {
+        unsafe {
+            [
+                NeonI16(vreinterpretq_s16_u16(vpaddlq_u8(self.0))),
+                NeonI16(vreinterpretq_s16_u16(vpaddlq_u8(next.0))),
+            ]
+        }
+    }
+    #[inline(always)]
+    fn any(self) -> bool {
+        unsafe { vmaxvq_u8(self.0) != 0 }
+    }
+    /// Narrowing the lane mask by 4 bits leaves one nibble per lane in a
+    /// 64-bit word.
+    #[inline(always)]
+    fn first_set_lane(self) -> Option<usize> {
+        let nibbles = unsafe {
+            let set = vreinterpretq_u16_u8(vtstq_u8(self.0, self.0));
+            vget_lane_u64::<0>(vreinterpret_u64_u8(vshrn_n_u16::<4>(set)))
+        };
+        (nibbles != 0).then(|| nibbles.trailing_zeros() as usize / 4)
+    }
+    #[inline(always)]
     fn load2(src: &[u8]) -> [Self; 2] {
         assert!(src.len() >= 32);
         let planes = unsafe { vld2q_u8(src.as_ptr()) };
@@ -108,16 +139,10 @@ impl U8x for NeonU8 {
             );
         }
     }
+    /// Two `uzp` rounds measured faster than `ld4` on the Cortex-A76.
     #[inline(always)]
     fn load4(src: &[u8]) -> [Self; 4] {
-        assert!(src.len() >= 64);
-        let planes = unsafe { vld4q_u8(src.as_ptr()) };
-        [
-            Self(planes.0),
-            Self(planes.1),
-            Self(planes.2),
-            Self(planes.3),
-        ]
+        unzip4(src)
     }
     #[inline(always)]
     fn store4(channels: [Self; 4], dst: &mut [u8]) {
@@ -311,6 +336,10 @@ impl I16x for NeonI16 {
         Self(unsafe { vshrq_n_s16::<N>(self.0) })
     }
     #[inline(always)]
+    fn shr_logical<const N: i32>(self) -> Self {
+        Self(unsafe { vreinterpretq_s16_u16(vshrq_n_u16::<N>(vreinterpretq_u16_s16(self.0))) })
+    }
+    #[inline(always)]
     fn shl<const N: i32>(self) -> Self {
         Self(unsafe { vshlq_n_s16::<N>(self.0) })
     }
@@ -485,5 +514,22 @@ impl F32x for NeonF32 {
     #[inline(always)]
     fn to_i32_trunc(self) -> NeonI32 {
         NeonI32(unsafe { vcvtq_s32_f32(self.0) })
+    }
+    #[inline(always)]
+    fn mul_add(self, mul: Self, add: Self) -> Self {
+        Self(unsafe { vfmaq_f32(add.0, self.0, mul.0) })
+    }
+    #[inline(always)]
+    fn to_bits(self) -> NeonI32 {
+        NeonI32(unsafe { vreinterpretq_s32_f32(self.0) })
+    }
+    #[inline(always)]
+    fn from_bits(bits: NeonI32) -> Self {
+        Self(unsafe { vreinterpretq_f32_s32(bits.0) })
+    }
+    /// `fcvtas` rounds to nearest with ties away from zero.
+    #[inline(always)]
+    fn round_half_away(self) -> NeonI32 {
+        NeonI32(unsafe { vcvtaq_s32_f32(self.0) })
     }
 }

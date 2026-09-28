@@ -13,12 +13,19 @@ use std::arch::x86_64::*;
 
 use eidos_core::{CvBackendKind, X86Feature, detected_x86_features};
 
-use super::{F32x, I16x, I32Of, I32x, U8Kernel, U8x, sealed::Sealed};
+use super::{F32Of, F32x, I16x, I32Of, I32x, U8Kernel, U8x, sealed::Sealed, unzip4};
+
+/// The AVX2 backend also needs FMA for an exact [`F32x::mul_add`]. Every
+/// AVX2 processor has it (Haswell, Excavator, Zen and later); a machine
+/// that hides it, such as a restricted VM, runs the SSE2 backend instead.
+fn avx2_with_fma() -> bool {
+    detected_x86_features().supports(X86Feature::Avx2) && std::is_x86_feature_detected!("fma")
+}
 
 pub(super) fn dispatch<K: U8Kernel>(kernel: K) -> Result<(K::Output, CvBackendKind), K> {
     let features = detected_x86_features();
-    if features.supports(X86Feature::Avx2) {
-        // SAFETY: AVX2 was detected at runtime.
+    if avx2_with_fma() {
+        // SAFETY: AVX2 and FMA were detected at runtime.
         return Ok((unsafe { run_avx2(kernel) }, CvBackendKind::X86Avx2));
     }
     if features.supports(X86Feature::Sse2) {
@@ -39,14 +46,14 @@ pub(super) fn run_each<K: U8Kernel>(
         // SAFETY: SSE2 was detected at runtime.
         results.push((CvBackendKind::X86Sse2, unsafe { run_sse2(make()) }));
     }
-    if features.supports(X86Feature::Avx2) {
-        // SAFETY: AVX2 was detected at runtime.
+    if avx2_with_fma() {
+        // SAFETY: AVX2 and FMA were detected at runtime.
         results.push((CvBackendKind::X86Avx2, unsafe { run_avx2(make()) }));
     }
     results
 }
 
-#[target_feature(enable = "avx2")]
+#[target_feature(enable = "avx2,fma")]
 unsafe fn run_avx2<K: U8Kernel>(kernel: K) -> K::Output {
     kernel.run::<Avx2U8>()
 }
@@ -86,32 +93,70 @@ impl U8x for Sse2U8 {
         Self(unsafe { _mm_packs_epi16(parts[0].0, parts[1].0) })
     }
     #[inline(always)]
-    fn load2(src: &[u8]) -> [Self; 2] {
-        assert!(src.len() >= 32);
+    fn unzip(a: Self, b: Self) -> [Self; 2] {
+        let [even, odd] = sse2_unzip(a.0, b.0);
+        [Self(even), Self(odd)]
+    }
+    #[inline(always)]
+    fn zip(a: Self, b: Self) -> [Self; 2] {
         unsafe {
-            let first = _mm_loadu_si128(src.as_ptr().cast());
-            let second = _mm_loadu_si128(src[16..].as_ptr().cast());
+            [
+                Self(_mm_unpacklo_epi8(a.0, b.0)),
+                Self(_mm_unpackhi_epi8(a.0, b.0)),
+            ]
+        }
+    }
+    #[inline(always)]
+    fn pair_sums(self, next: Self) -> [Sse2I16; 2] {
+        unsafe {
             let low = _mm_set1_epi16(0x00FF);
             [
-                Self(_mm_packus_epi16(
-                    _mm_and_si128(first, low),
-                    _mm_and_si128(second, low),
+                Sse2I16(_mm_add_epi16(
+                    _mm_and_si128(self.0, low),
+                    _mm_srli_epi16::<8>(self.0),
                 )),
-                Self(_mm_packus_epi16(
-                    _mm_srli_epi16::<8>(first),
-                    _mm_srli_epi16::<8>(second),
+                Sse2I16(_mm_add_epi16(
+                    _mm_and_si128(next.0, low),
+                    _mm_srli_epi16::<8>(next.0),
                 )),
             ]
         }
     }
     #[inline(always)]
-    fn store2(channels: [Self; 2], dst: &mut [u8]) {
-        assert!(dst.len() >= 32);
-        let [even, odd] = channels.map(|channel| channel.0);
-        unsafe {
-            _mm_storeu_si128(dst.as_mut_ptr().cast(), _mm_unpacklo_epi8(even, odd));
-            _mm_storeu_si128(dst[16..].as_mut_ptr().cast(), _mm_unpackhi_epi8(even, odd));
+    fn load3(src: &[u8]) -> [Self; 3] {
+        let mut planes = [
+            Self::load(src).0,
+            Self::load(&src[16..]).0,
+            Self::load(&src[32..]).0,
+        ];
+        for _ in 0..4 {
+            planes = sse2_cascade3(planes);
         }
+        [Self(planes[0]), Self(planes[1]), Self(planes[2])]
+    }
+    #[inline(always)]
+    fn store3(channels: [Self; 3], dst: &mut [u8]) {
+        let mut bytes = [channels[0].0, channels[1].0, channels[2].0];
+        for _ in 0..4 {
+            bytes = sse2_uncascade3(bytes);
+        }
+        Self(bytes[0]).store(dst);
+        Self(bytes[1]).store(&mut dst[16..]);
+        Self(bytes[2]).store(&mut dst[32..]);
+    }
+    #[inline(always)]
+    fn load4(src: &[u8]) -> [Self; 4] {
+        unzip4(src)
+    }
+    #[inline(always)]
+    fn any(self) -> bool {
+        unsafe { _mm_movemask_epi8(_mm_cmpeq_epi8(self.0, _mm_setzero_si128())) != 0xFFFF }
+    }
+    #[inline(always)]
+    fn first_set_lane(self) -> Option<usize> {
+        let zero = unsafe { _mm_movemask_epi8(_mm_cmpeq_epi8(self.0, _mm_setzero_si128())) };
+        let set = !zero & 0xFFFF;
+        (set != 0).then(|| set.trailing_zeros() as usize)
     }
     #[inline(always)]
     fn sum_abs_diff(self, other: Self) -> u32 {
@@ -231,54 +276,67 @@ impl U8x for Avx2U8 {
     #[inline(always)]
     fn load_i16_wide(src: &[i16]) -> [Avx2I16; 2] {
         assert!(src.len() >= 32);
-        unsafe {
-            let at = |offset: usize| _mm_loadu_si128(src[offset..].as_ptr().cast());
-            [
-                Avx2I16(_mm256_set_m128i(at(16), at(0))),
-                Avx2I16(_mm256_set_m128i(at(24), at(8))),
-            ]
-        }
+        [
+            Avx2I16(load_split(&src[..8], &src[16..24])),
+            Avx2I16(load_split(&src[8..16], &src[24..32])),
+        ]
     }
     #[inline(always)]
     fn store_i16_wide(parts: [Avx2I16; 2], dst: &mut [i16]) {
         assert!(dst.len() >= 32);
-        unsafe {
-            let mut put = |offset: usize, value: __m128i| {
-                _mm_storeu_si128(dst[offset..].as_mut_ptr().cast(), value);
-            };
-            put(0, _mm256_castsi256_si128(parts[0].0));
-            put(16, _mm256_extracti128_si256::<1>(parts[0].0));
-            put(8, _mm256_castsi256_si128(parts[1].0));
-            put(24, _mm256_extracti128_si256::<1>(parts[1].0));
-        }
+        let (low, high) = dst.split_at_mut(16);
+        store_split(parts[0].0, &mut low[..8], &mut high[..8]);
+        store_split(parts[1].0, &mut low[8..], &mut high[8..]);
     }
     // Widening twice keeps that per-half interleave: quarter [i][j] holds
     // lanes 8i + 4j .. +4 in its low half and the same plus 16 in its high.
     #[inline(always)]
     fn load_i32_wide(src: &[i32]) -> [[I32Of<Self>; 2]; 2] {
         assert!(src.len() >= 32);
-        unsafe {
-            let at = |offset: usize| _mm_loadu_si128(src[offset..].as_ptr().cast());
-            let quarter = |low: usize| Avx2I32(_mm256_set_m128i(at(low + 16), at(low)));
-            [[quarter(0), quarter(4)], [quarter(8), quarter(12)]]
-        }
+        [
+            [
+                Avx2I32(load_split(&src[..4], &src[16..20])),
+                Avx2I32(load_split(&src[4..8], &src[20..24])),
+            ],
+            [
+                Avx2I32(load_split(&src[8..12], &src[24..28])),
+                Avx2I32(load_split(&src[12..16], &src[28..32])),
+            ],
+        ]
     }
     #[inline(always)]
     fn store_i32_wide(quarters: [[I32Of<Self>; 2]; 2], dst: &mut [i32]) {
         assert!(dst.len() >= 32);
-        unsafe {
-            for (index, register) in quarters.into_iter().flatten().enumerate() {
-                let low = index * 4;
-                _mm_storeu_si128(
-                    dst[low..].as_mut_ptr().cast(),
-                    _mm256_castsi256_si128(register.0),
-                );
-                _mm_storeu_si128(
-                    dst[low + 16..].as_mut_ptr().cast(),
-                    _mm256_extracti128_si256::<1>(register.0),
-                );
-            }
-        }
+        let [[q0, q1], [q2, q3]] = quarters;
+        let (low, high) = dst.split_at_mut(16);
+        store_split(q0.0, &mut low[..4], &mut high[..4]);
+        store_split(q1.0, &mut low[4..8], &mut high[4..8]);
+        store_split(q2.0, &mut low[8..12], &mut high[8..12]);
+        store_split(q3.0, &mut low[12..16], &mut high[12..16]);
+    }
+    #[inline(always)]
+    fn load_f32_wide(src: &[f32]) -> [[F32Of<Self>; 2]; 2] {
+        assert!(src.len() >= 32);
+        [
+            [
+                Avx2F32(cast_ps(load_split(&src[..4], &src[16..20]))),
+                Avx2F32(cast_ps(load_split(&src[4..8], &src[20..24]))),
+            ],
+            [
+                Avx2F32(cast_ps(load_split(&src[8..12], &src[24..28]))),
+                Avx2F32(cast_ps(load_split(&src[12..16], &src[28..32]))),
+            ],
+        ]
+    }
+    #[inline(always)]
+    fn store_f32_wide(quarters: [[F32Of<Self>; 2]; 2], dst: &mut [f32]) {
+        assert!(dst.len() >= 32);
+        let [[q0, q1], [q2, q3]] = quarters;
+        let (low, high) = dst.split_at_mut(16);
+        store_split(cast_si(q0.0), &mut low[..4], &mut high[..4]);
+        store_split(cast_si(q1.0), &mut low[4..8], &mut high[4..8]);
+        store_split(cast_si(q2.0), &mut low[8..12], &mut high[8..12]);
+        store_split(cast_si(q3.0), &mut low[12..16], &mut high[12..16]);
     }
     #[inline(always)]
     fn narrow_mask(parts: [Avx2I16; 2]) -> Self {
@@ -318,20 +376,13 @@ impl U8x for Avx2U8 {
         }
     }
     /// Packing works per 128-bit half, so the 64-bit quarters come out as
-    /// first-low, second-low, first-high, second-high and are reordered.
+    /// a-low, b-low, a-high, b-high and are reordered.
     #[inline(always)]
-    fn load2(src: &[u8]) -> [Self; 2] {
-        assert!(src.len() >= 64);
+    fn unzip(a: Self, b: Self) -> [Self; 2] {
         unsafe {
-            let first = _mm256_loadu_si256(src.as_ptr().cast());
-            let second = _mm256_loadu_si256(src[32..].as_ptr().cast());
             let low = _mm256_set1_epi16(0x00FF);
-            let even =
-                _mm256_packus_epi16(_mm256_and_si256(first, low), _mm256_and_si256(second, low));
-            let odd = _mm256_packus_epi16(
-                _mm256_srli_epi16::<8>(first),
-                _mm256_srli_epi16::<8>(second),
-            );
+            let even = _mm256_packus_epi16(_mm256_and_si256(a.0, low), _mm256_and_si256(b.0, low));
+            let odd = _mm256_packus_epi16(_mm256_srli_epi16::<8>(a.0), _mm256_srli_epi16::<8>(b.0));
             [
                 Self(_mm256_permute4x64_epi64::<0b11_01_10_00>(even)),
                 Self(_mm256_permute4x64_epi64::<0b11_01_10_00>(odd)),
@@ -341,21 +392,42 @@ impl U8x for Avx2U8 {
     /// Unpacking also works per half: `low` holds pairs 0..8 and 16..24,
     /// `high` pairs 8..16 and 24..32.
     #[inline(always)]
-    fn store2(channels: [Self; 2], dst: &mut [u8]) {
-        assert!(dst.len() >= 64);
-        let [even, odd] = channels.map(|channel| channel.0);
+    fn zip(a: Self, b: Self) -> [Self; 2] {
         unsafe {
-            let low = _mm256_unpacklo_epi8(even, odd);
-            let high = _mm256_unpackhi_epi8(even, odd);
-            _mm256_storeu_si256(
-                dst.as_mut_ptr().cast(),
-                _mm256_permute2x128_si256::<0x20>(low, high),
-            );
-            _mm256_storeu_si256(
-                dst[32..].as_mut_ptr().cast(),
-                _mm256_permute2x128_si256::<0x31>(low, high),
-            );
+            let low = _mm256_unpacklo_epi8(a.0, b.0);
+            let high = _mm256_unpackhi_epi8(a.0, b.0);
+            [
+                Self(_mm256_permute2x128_si256::<0x20>(low, high)),
+                Self(_mm256_permute2x128_si256::<0x31>(low, high)),
+            ]
         }
+    }
+    /// `pmaddubsw` with ones sums pairs within each 128-bit half; the widened
+    /// order wants the low halves of `self` and `next` in part 0.
+    #[inline(always)]
+    fn pair_sums(self, next: Self) -> [Avx2I16; 2] {
+        unsafe {
+            let ones = _mm256_set1_epi8(1);
+            let (a, b) = (
+                _mm256_maddubs_epi16(self.0, ones),
+                _mm256_maddubs_epi16(next.0, ones),
+            );
+            [
+                Avx2I16(_mm256_permute2x128_si256::<0x20>(a, b)),
+                Avx2I16(_mm256_permute2x128_si256::<0x31>(a, b)),
+            ]
+        }
+    }
+    #[inline(always)]
+    fn any(self) -> bool {
+        unsafe { _mm256_testz_si256(self.0, self.0) == 0 }
+    }
+    #[inline(always)]
+    fn first_set_lane(self) -> Option<usize> {
+        let zero =
+            unsafe { _mm256_movemask_epi8(_mm256_cmpeq_epi8(self.0, _mm256_setzero_si256())) };
+        let set = !(zero as u32);
+        (set != 0).then(|| set.trailing_zeros() as usize)
     }
     #[inline(always)]
     fn reverse_quads(self) -> Self {
@@ -380,19 +452,32 @@ impl U8x for Avx2U8 {
     #[inline(always)]
     fn load3(src: &[u8]) -> [Self; 3] {
         assert!(src.len() >= 96);
-        let low = deinterleave3_16(&src[..48]);
-        let high = deinterleave3_16(&src[48..96]);
-        std::array::from_fn(|channel| {
-            Self(unsafe { _mm256_set_m128i(high[channel], low[channel]) })
-        })
+        let [l0, l1, l2] = deinterleave3_16(&src[..48]);
+        let [h0, h1, h2] = deinterleave3_16(&src[48..96]);
+        unsafe {
+            [
+                Self(_mm256_set_m128i(h0, l0)),
+                Self(_mm256_set_m128i(h1, l1)),
+                Self(_mm256_set_m128i(h2, l2)),
+            ]
+        }
     }
     #[inline(always)]
     fn store3(channels: [Self; 3], dst: &mut [u8]) {
         assert!(dst.len() >= 96);
-        let (low, high): ([__m128i; 3], [__m128i; 3]) = unsafe {
+        let [c0, c1, c2] = channels;
+        let (low, high) = unsafe {
             (
-                channels.map(|channel| _mm256_castsi256_si128(channel.0)),
-                channels.map(|channel| _mm256_extracti128_si256::<1>(channel.0)),
+                [
+                    _mm256_castsi256_si128(c0.0),
+                    _mm256_castsi256_si128(c1.0),
+                    _mm256_castsi256_si128(c2.0),
+                ],
+                [
+                    _mm256_extracti128_si256::<1>(c0.0),
+                    _mm256_extracti128_si256::<1>(c1.0),
+                    _mm256_extracti128_si256::<1>(c2.0),
+                ],
             )
         };
         interleave3_16(low, &mut dst[..48]);
@@ -401,23 +486,16 @@ impl U8x for Avx2U8 {
     #[inline(always)]
     fn load4(src: &[u8]) -> [Self; 4] {
         assert!(src.len() >= 128);
-        let low = deinterleave4_16(&src[..64]);
-        let high = deinterleave4_16(&src[64..128]);
-        std::array::from_fn(|channel| {
-            Self(unsafe { _mm256_set_m128i(high[channel], low[channel]) })
-        })
-    }
-    #[inline(always)]
-    fn store4(channels: [Self; 4], dst: &mut [u8]) {
-        assert!(dst.len() >= 128);
-        let (low, high): ([__m128i; 4], [__m128i; 4]) = unsafe {
-            (
-                channels.map(|channel| _mm256_castsi256_si128(channel.0)),
-                channels.map(|channel| _mm256_extracti128_si256::<1>(channel.0)),
-            )
-        };
-        interleave4_16(low, &mut dst[..64]);
-        interleave4_16(high, &mut dst[64..128]);
+        let [l0, l1, l2, l3] = deinterleave4_16(&src[..64]);
+        let [h0, h1, h2, h3] = deinterleave4_16(&src[64..128]);
+        unsafe {
+            [
+                Self(_mm256_set_m128i(h0, l0)),
+                Self(_mm256_set_m128i(h1, l1)),
+                Self(_mm256_set_m128i(h2, l2)),
+                Self(_mm256_set_m128i(h3, l3)),
+            ]
+        }
     }
 
     #[inline(always)]
@@ -576,6 +654,10 @@ impl I16x for Sse2I16 {
     #[inline(always)]
     fn shr<const N: i32>(self) -> Self {
         Self(unsafe { _mm_srai_epi16::<N>(self.0) })
+    }
+    #[inline(always)]
+    fn shr_logical<const N: i32>(self) -> Self {
+        Self(unsafe { _mm_srli_epi16::<N>(self.0) })
     }
     #[inline(always)]
     fn shl<const N: i32>(self) -> Self {
@@ -793,6 +875,10 @@ impl I16x for Avx2I16 {
         Self(unsafe { _mm256_srai_epi16::<N>(self.0) })
     }
     #[inline(always)]
+    fn shr_logical<const N: i32>(self) -> Self {
+        Self(unsafe { _mm256_srli_epi16::<N>(self.0) })
+    }
+    #[inline(always)]
     fn shl<const N: i32>(self) -> Self {
         Self(unsafe { _mm256_slli_epi16::<N>(self.0) })
     }
@@ -895,6 +981,56 @@ impl I32x for Avx2I32 {
     fn shl<const N: i32>(self) -> Self {
         Self(unsafe { _mm256_slli_epi32::<N>(self.0) })
     }
+    #[inline(always)]
+    fn gather_u32(table: &[u32], idx: Self) -> Self {
+        check_indices(idx.0, table.len());
+        // SAFETY: every index is inside the table.
+        Self(unsafe { _mm256_i32gather_epi32::<4>(table.as_ptr().cast(), idx.0) })
+    }
+    /// Gathers the 32-bit word that starts at each entry, moved back to
+    /// stay inside the table, then shifts the entry down.
+    #[inline(always)]
+    fn gather_u16(table: &[u16], idx: Self) -> Self {
+        if table.len() < 2 {
+            return scalar_gather_u16(table, idx);
+        }
+        check_indices(idx.0, table.len());
+        unsafe {
+            let last_start = (table.len().min(1 << 31) - 2) as i32;
+            let start = _mm256_min_epu32(idx.0, _mm256_set1_epi32(last_start));
+            // SAFETY: `start + 1 < table.len()`, so both entries are inside.
+            let words = _mm256_i32gather_epi32::<2>(table.as_ptr().cast(), start);
+            let shift = _mm256_slli_epi32::<4>(_mm256_sub_epi32(idx.0, start));
+            Self(_mm256_and_si256(
+                _mm256_srlv_epi32(words, shift),
+                _mm256_set1_epi32(0xFFFF),
+            ))
+        }
+    }
+}
+
+/// Panics unless every lane of `idx` is in `0..len`. The comparison is
+/// unsigned, so negative lanes fail too.
+#[inline(always)]
+fn check_indices(idx: __m256i, len: usize) {
+    assert!(len > 0, "gather from an empty table");
+    let last = len.min(1 << 31) - 1;
+    let inside = unsafe {
+        let clamped = _mm256_min_epu32(idx, _mm256_set1_epi32(last as i32));
+        _mm256_movemask_epi8(_mm256_cmpeq_epi32(clamped, idx))
+    };
+    assert!(inside == -1, "gather index out of range");
+}
+
+/// The portable gather, for tables too short for a whole word.
+#[inline(always)]
+fn scalar_gather_u16(table: &[u16], idx: Avx2I32) -> Avx2I32 {
+    let mut lanes = [0i32; 8];
+    idx.store(&mut lanes);
+    for lane in &mut lanes {
+        *lane = i32::from(table[usize::try_from(*lane).unwrap_or(usize::MAX)]);
+    }
+    Avx2I32::load(&lanes)
 }
 
 /// Byte shuffle masks that gather one channel of 16 packed three-byte pixels
@@ -940,17 +1076,22 @@ fn shuffle_mask(mask: &[i8; 16]) -> __m128i {
 #[inline(always)]
 fn deinterleave3_16(src: &[u8]) -> [__m128i; 3] {
     unsafe {
-        let parts = [0, 16, 32].map(|offset| _mm_loadu_si128(src[offset..].as_ptr().cast()));
-        std::array::from_fn(|channel| {
-            let masks = &DEINTERLEAVE3[channel];
-            _mm_or_si128(
+        let parts = [
+            _mm_loadu_si128(src.as_ptr().cast()),
+            _mm_loadu_si128(src[16..].as_ptr().cast()),
+            _mm_loadu_si128(src[32..].as_ptr().cast()),
+        ];
+        let mut channels = [_mm_setzero_si128(); 3];
+        for (channel, masks) in channels.iter_mut().zip(&DEINTERLEAVE3) {
+            *channel = _mm_or_si128(
                 _mm_or_si128(
                     _mm_shuffle_epi8(parts[0], shuffle_mask(&masks[0])),
                     _mm_shuffle_epi8(parts[1], shuffle_mask(&masks[1])),
                 ),
                 _mm_shuffle_epi8(parts[2], shuffle_mask(&masks[2])),
-            )
-        })
+            );
+        }
+        channels
     }
 }
 
@@ -975,8 +1116,10 @@ fn deinterleave4_16(src: &[u8]) -> [__m128i; 4] {
     unsafe {
         let group = shuffle_mask(&GROUP4);
         // Each register holds four pixels grouped by channel as 32-bit words.
-        let [p0, p1, p2, p3] = [0, 16, 32, 48]
-            .map(|offset| _mm_shuffle_epi8(_mm_loadu_si128(src[offset..].as_ptr().cast()), group));
+        let p0 = _mm_shuffle_epi8(_mm_loadu_si128(src.as_ptr().cast()), group);
+        let p1 = _mm_shuffle_epi8(_mm_loadu_si128(src[16..].as_ptr().cast()), group);
+        let p2 = _mm_shuffle_epi8(_mm_loadu_si128(src[32..].as_ptr().cast()), group);
+        let p3 = _mm_shuffle_epi8(_mm_loadu_si128(src[48..].as_ptr().cast()), group);
         // Transpose the 4x4 matrix of 32-bit words: word c of register p is
         // channel c of pixels 4p..4p+3.
         let t0 = _mm_unpacklo_epi32(p0, p1);
@@ -992,28 +1135,79 @@ fn deinterleave4_16(src: &[u8]) -> [__m128i; 4] {
     }
 }
 
+/// Loads the two 128-bit halves of a register from separate slices.
 #[inline(always)]
-fn interleave4_16(channels: [__m128i; 4], dst: &mut [u8]) {
+fn load_split<T>(low: &[T], high: &[T]) -> __m256i {
+    assert!(size_of_val(low) >= 16 && size_of_val(high) >= 16);
     unsafe {
-        // The inverse transpose, then undo the per-pixel grouping. GROUP4 is
-        // its own inverse (a 4x4 byte transpose).
-        let group = shuffle_mask(&GROUP4);
-        let t0 = _mm_unpacklo_epi32(channels[0], channels[1]);
-        let t1 = _mm_unpackhi_epi32(channels[0], channels[1]);
-        let t2 = _mm_unpacklo_epi32(channels[2], channels[3]);
-        let t3 = _mm_unpackhi_epi32(channels[2], channels[3]);
-        let pixels = [
-            _mm_unpacklo_epi64(t0, t2),
-            _mm_unpackhi_epi64(t0, t2),
-            _mm_unpacklo_epi64(t1, t3),
-            _mm_unpackhi_epi64(t1, t3),
-        ];
-        for (index, register) in pixels.into_iter().enumerate() {
-            _mm_storeu_si128(
-                dst[index * 16..].as_mut_ptr().cast(),
-                _mm_shuffle_epi8(register, group),
-            );
-        }
+        _mm256_set_m128i(
+            _mm_loadu_si128(high.as_ptr().cast()),
+            _mm_loadu_si128(low.as_ptr().cast()),
+        )
+    }
+}
+
+/// Inverse of [`load_split`].
+#[inline(always)]
+fn store_split<T>(value: __m256i, low: &mut [T], high: &mut [T]) {
+    assert!(size_of_val(low) >= 16 && size_of_val(high) >= 16);
+    unsafe {
+        _mm_storeu_si128(low.as_mut_ptr().cast(), _mm256_castsi256_si128(value));
+        _mm_storeu_si128(
+            high.as_mut_ptr().cast(),
+            _mm256_extracti128_si256::<1>(value),
+        );
+    }
+}
+
+#[inline(always)]
+fn cast_ps(value: __m256i) -> __m256 {
+    unsafe { _mm256_castsi256_ps(value) }
+}
+
+#[inline(always)]
+fn cast_si(value: __m256) -> __m256i {
+    unsafe { _mm256_castps_si256(value) }
+}
+
+/// Even and odd bytes of `a` then `b`, by masking, shifting and packing.
+#[inline(always)]
+fn sse2_unzip(a: __m128i, b: __m128i) -> [__m128i; 2] {
+    unsafe {
+        let low = _mm_set1_epi16(0x00FF);
+        [
+            _mm_packus_epi16(_mm_and_si128(a, low), _mm_and_si128(b, low)),
+            _mm_packus_epi16(_mm_srli_epi16::<8>(a), _mm_srli_epi16::<8>(b)),
+        ]
+    }
+}
+
+/// One round of the unpack cascade for packed three-byte pixels, which SSE2
+/// runs without byte shuffles: each output interleaves a low half with a
+/// high half, and four rounds leave the three channel planes.
+#[inline(always)]
+fn sse2_cascade3([t0, t1, t2]: [__m128i; 3]) -> [__m128i; 3] {
+    unsafe {
+        [
+            _mm_unpacklo_epi8(t0, _mm_unpackhi_epi64(t1, t1)),
+            _mm_unpacklo_epi8(_mm_unpackhi_epi64(t0, t0), t2),
+            _mm_unpacklo_epi8(t1, _mm_unpackhi_epi64(t2, t2)),
+        ]
+    }
+}
+
+/// Inverse of [`sse2_cascade3`]: output 0 held the low half of `t0` in its
+/// even bytes and the high half of `t1` in its odd bytes, and so on.
+#[inline(always)]
+fn sse2_uncascade3([u0, u1, u2]: [__m128i; 3]) -> [__m128i; 3] {
+    let [t0, odd01] = sse2_unzip(u0, u1);
+    let [even2, odd2] = sse2_unzip(u2, u2);
+    unsafe {
+        [
+            t0,
+            _mm_unpacklo_epi64(even2, odd01),
+            _mm_unpackhi_epi64(odd01, odd2),
+        ]
     }
 }
 
@@ -1100,6 +1294,27 @@ impl F32x for Sse2F32 {
     fn to_i32_trunc(self) -> Sse2I32 {
         Sse2I32(unsafe { _mm_cvttps_epi32(self.0) })
     }
+    /// SSE2 has no fused multiply-add: each lane takes the exact scalar
+    /// `f32::mul_add`.
+    #[inline(always)]
+    fn mul_add(self, mul: Self, add: Self) -> Self {
+        let (mut lanes, mut muls, mut adds) = ([0f32; 4], [0f32; 4], [0f32; 4]);
+        self.store(&mut lanes);
+        mul.store(&mut muls);
+        add.store(&mut adds);
+        for ((lane, mul), add) in lanes.iter_mut().zip(muls).zip(adds) {
+            *lane = lane.mul_add(mul, add);
+        }
+        Self::load(&lanes)
+    }
+    #[inline(always)]
+    fn to_bits(self) -> Sse2I32 {
+        Sse2I32(unsafe { _mm_castps_si128(self.0) })
+    }
+    #[inline(always)]
+    fn from_bits(bits: Sse2I32) -> Self {
+        Self(unsafe { _mm_castsi128_ps(bits.0) })
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -1184,5 +1399,17 @@ impl F32x for Avx2F32 {
     #[inline(always)]
     fn to_i32_trunc(self) -> Avx2I32 {
         Avx2I32(unsafe { _mm256_cvttps_epi32(self.0) })
+    }
+    #[inline(always)]
+    fn mul_add(self, mul: Self, add: Self) -> Self {
+        Self(unsafe { _mm256_fmadd_ps(self.0, mul.0, add.0) })
+    }
+    #[inline(always)]
+    fn to_bits(self) -> Avx2I32 {
+        Avx2I32(cast_si(self.0))
+    }
+    #[inline(always)]
+    fn from_bits(bits: Avx2I32) -> Self {
+        Self(cast_ps(bits.0))
     }
 }

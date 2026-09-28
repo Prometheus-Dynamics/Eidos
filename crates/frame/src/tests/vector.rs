@@ -26,6 +26,7 @@ fn reference(a: u8, b: u8) -> [u8; OPS] {
 struct AllOps(usize);
 
 impl Map2 for AllOps {
+    #[inline(always)]
     fn apply<V: U8x>(self, a: V, b: V) -> V {
         match self.0 {
             0 => a.min(b),
@@ -50,14 +51,15 @@ struct Job {
 
 impl U8Kernel for Job {
     type Output = Vec<Vec<u8>>;
+    #[inline(always)]
     fn run<V: U8x>(self) -> Self::Output {
-        (0..OPS)
-            .map(|op| {
-                let mut dst = vec![0; self.lhs.len()];
-                map2_lanes::<V, AllOps>(AllOps(op), &self.lhs, &self.rhs, &mut dst);
-                dst
-            })
-            .collect()
+        let mut rows = Vec::new();
+        for op in 0..OPS {
+            let mut dst = vec![0; self.lhs.len()];
+            map2_lanes::<V, AllOps>(AllOps(op), &self.lhs, &self.rhs, &mut dst);
+            rows.push(dst);
+        }
+        rows
     }
 }
 
@@ -150,51 +152,67 @@ fn tower_reference(a: u8, b: u8) -> [u8; TOWER_OPS] {
 #[derive(Clone, Copy)]
 struct TowerOp(usize);
 
+// Test kernels follow the kernel rule too: plain inlined functions, never
+// closures around vector values, so the frame test binary passes
+// `scripts/check-inlined-intrinsics.sh`.
 impl Map2 for TowerOp {
+    #[inline(always)]
     fn apply<V: U8x>(self, a: V, b: V) -> V {
         let [a0, a1] = a.widen();
         let [b0, b1] = b.widen();
-        let each16 = |f: &dyn Fn(V::I16, V::I16) -> V::I16| V::narrow_sat([f(a0, b0), f(a1, b1)]);
-        let each32 = |f: &dyn Fn(I32Of<V>, I32Of<V>) -> I32Of<V>| {
-            let halves = [(a0, b0), (a1, b1)].map(|(x, y)| {
-                let [x0, x1] = x.widen();
-                let [y0, y1] = y.widen();
-                <V::I16 as I16x>::narrow_sat([f(x0, y0), f(x1, y1)])
-            });
-            V::narrow_sat(halves)
-        };
-        let bias16 = V::I16::splat(128);
-        match self.0 {
-            0 => each16(&|x, y| x.wrapping_add(y)),
-            1 => each16(&|x, y| x.wrapping_sub(y)),
-            2 => each16(&|x, y| {
-                x.wrapping_sub(bias16)
-                    .wrapping_mul(y.wrapping_sub(bias16))
-                    .shr::<7>()
-                    .wrapping_add(bias16)
-            }),
-            3 => each16(&|x, y| x.min(y).shl::<1>()),
-            4 => each32(&|x, y| {
-                x.wrapping_mul(I32Of::<V>::splat(19_595))
-                    .wrapping_add(y.wrapping_mul(I32Of::<V>::splat(38_470)))
-                    .wrapping_add(I32Of::<V>::splat(32_768))
-                    .shr::<16>()
-            }),
-            5 => each32(&|x, y| {
-                let bias = I32Of::<V>::splat(128);
-                x.wrapping_sub(bias)
-                    .wrapping_mul(y.wrapping_sub(bias))
-                    .wrapping_mul(I32Of::<V>::splat(-7))
-                    .shr::<8>()
-                    .wrapping_add(bias)
-            }),
-            _ => each32(&|x, y| {
-                x.wrapping_sub(y)
-                    .max(I32Of::<V>::splat(-40))
-                    .min(I32Of::<V>::splat(40))
-                    .wrapping_add(I32Of::<V>::splat(128))
-            }),
+        if self.0 < 4 {
+            V::narrow_sat([tower16::<V>(self.0, a0, b0), tower16::<V>(self.0, a1, b1)])
+        } else {
+            V::narrow_sat([
+                tower32_half::<V>(self.0, a0, b0),
+                tower32_half::<V>(self.0, a1, b1),
+            ])
         }
+    }
+}
+
+#[inline(always)]
+fn tower16<V: U8x>(op: usize, x: V::I16, y: V::I16) -> V::I16 {
+    let bias = V::I16::splat(128);
+    match op {
+        0 => x.wrapping_add(y),
+        1 => x.wrapping_sub(y),
+        2 => x
+            .wrapping_sub(bias)
+            .wrapping_mul(y.wrapping_sub(bias))
+            .shr::<7>()
+            .wrapping_add(bias),
+        _ => x.min(y).shl::<1>(),
+    }
+}
+
+#[inline(always)]
+fn tower32_half<V: U8x>(op: usize, x: V::I16, y: V::I16) -> V::I16 {
+    let [x0, x1] = x.widen();
+    let [y0, y1] = y.widen();
+    I16x::narrow_sat([tower32::<V>(op, x0, y0), tower32::<V>(op, x1, y1)])
+}
+
+#[inline(always)]
+fn tower32<V: U8x>(op: usize, x: I32Of<V>, y: I32Of<V>) -> I32Of<V> {
+    let bias = I32Of::<V>::splat(128);
+    match op {
+        4 => x
+            .wrapping_mul(I32Of::<V>::splat(19_595))
+            .wrapping_add(y.wrapping_mul(I32Of::<V>::splat(38_470)))
+            .wrapping_add(I32Of::<V>::splat(32_768))
+            .shr::<16>(),
+        5 => x
+            .wrapping_sub(bias)
+            .wrapping_mul(y.wrapping_sub(bias))
+            .wrapping_mul(I32Of::<V>::splat(-7))
+            .shr::<8>()
+            .wrapping_add(bias),
+        _ => x
+            .wrapping_sub(y)
+            .max(I32Of::<V>::splat(-40))
+            .min(I32Of::<V>::splat(40))
+            .wrapping_add(bias),
     }
 }
 
@@ -205,14 +223,15 @@ struct TowerJob {
 
 impl U8Kernel for TowerJob {
     type Output = Vec<Vec<u8>>;
+    #[inline(always)]
     fn run<V: U8x>(self) -> Self::Output {
-        (0..TOWER_OPS)
-            .map(|op| {
-                let mut dst = vec![0; self.lhs.len()];
-                map2_lanes::<V, TowerOp>(TowerOp(op), &self.lhs, &self.rhs, &mut dst);
-                dst
-            })
-            .collect()
+        let mut rows = Vec::new();
+        for op in 0..TOWER_OPS {
+            let mut dst = vec![0; self.lhs.len()];
+            map2_lanes::<V, TowerOp>(TowerOp(op), &self.lhs, &self.rhs, &mut dst);
+            rows.push(dst);
+        }
+        rows
     }
 }
 
@@ -246,6 +265,7 @@ struct ChannelJob {
 
 impl U8Kernel for ChannelJob {
     type Output = (Vec<u8>, Vec<u8>, Vec<u8>, Vec<u8>);
+    #[inline(always)]
     fn run<V: U8x>(self) -> Self::Output {
         // Rotate channels (r,g,b) -> (g,b,r) and (r,g,b,a) -> (a,b,g,r), and
         // also collect the first channel plane to check the split itself.
@@ -310,6 +330,7 @@ fn every_backend_splits_and_merges_packed_channels() {
 struct MaskOp(usize);
 
 impl Map2 for MaskOp {
+    #[inline(always)]
     fn apply<V: U8x>(self, a: V, b: V) -> V {
         let [a0, a1] = a.widen();
         let [b0, b1] = b.widen();
@@ -323,24 +344,26 @@ impl Map2 for MaskOp {
                 V::I16::select(a1.gt_mask(b1), a1, b1),
             ]),
             // 32-bit compare and select: the larger of a - 100 and b.
-            _ => {
-                let halves = [(a0, b0), (a1, b1)].map(|(x, y)| {
-                    let [x0, x1] = x.widen();
-                    let [y0, y1] = y.widen();
-                    let pick = |x: I32Of<V>, y: I32Of<V>| {
-                        let shifted = x.wrapping_sub(I32Of::<V>::splat(100));
-                        // The trailing and/or/xor are identities that exercise those ops.
-                        I32Of::<V>::select(shifted.gt_mask(y), shifted, y)
-                            .and(I32Of::<V>::all_ones())
-                            .or(I32Of::<V>::splat(0))
-                            .xor(I32Of::<V>::splat(0))
-                    };
-                    <V::I16 as I16x>::narrow_sat([pick(x0, y0), pick(x1, y1)])
-                });
-                V::narrow_sat(halves)
-            }
+            _ => V::narrow_sat([mask_pick_half::<V>(a0, b0), mask_pick_half::<V>(a1, b1)]),
         }
     }
+}
+
+#[inline(always)]
+fn mask_pick_half<V: U8x>(x: V::I16, y: V::I16) -> V::I16 {
+    let [x0, x1] = x.widen();
+    let [y0, y1] = y.widen();
+    I16x::narrow_sat([mask_pick::<V>(x0, y0), mask_pick::<V>(x1, y1)])
+}
+
+#[inline(always)]
+fn mask_pick<V: U8x>(x: I32Of<V>, y: I32Of<V>) -> I32Of<V> {
+    let shifted = x.wrapping_sub(I32Of::<V>::splat(100));
+    // The trailing and/or/xor are identities that exercise those ops.
+    I32Of::<V>::select(shifted.gt_mask(y), shifted, y)
+        .and(I32Of::<V>::all_ones())
+        .or(I32Of::<V>::splat(0))
+        .xor(I32Of::<V>::splat(0))
 }
 
 fn mask_reference(a: u8, b: u8) -> [u8; 4] {
@@ -360,14 +383,15 @@ struct MaskJob {
 
 impl U8Kernel for MaskJob {
     type Output = Vec<Vec<u8>>;
+    #[inline(always)]
     fn run<V: U8x>(self) -> Self::Output {
-        (0..4)
-            .map(|op| {
-                let mut dst = vec![0; self.lhs.len()];
-                map2_lanes::<V, MaskOp>(MaskOp(op), &self.lhs, &self.rhs, &mut dst);
-                dst
-            })
-            .collect()
+        let mut rows = Vec::new();
+        for op in 0..4 {
+            let mut dst = vec![0; self.lhs.len()];
+            map2_lanes::<V, MaskOp>(MaskOp(op), &self.lhs, &self.rhs, &mut dst);
+            rows.push(dst);
+        }
+        rows
     }
 }
 
@@ -395,6 +419,7 @@ struct ReverseJob(Vec<u8>);
 
 impl U8Kernel for ReverseJob {
     type Output = (usize, Vec<u8>);
+    #[inline(always)]
     fn run<V: U8x>(self) -> Self::Output {
         let mut out = self.0.clone();
         for (src, dst) in self
@@ -429,6 +454,7 @@ struct WideOrderJob(Vec<u8>);
 
 impl U8Kernel for WideOrderJob {
     type Output = (Vec<i16>, Vec<u8>, Vec<i32>, Vec<u8>);
+    #[inline(always)]
     fn run<V: U8x>(self) -> Self::Output {
         let len = self.0.len();
         let (mut i16_out, mut i16_back) = (vec![0i16; len], vec![0u8; len]);
@@ -440,13 +466,14 @@ impl U8Kernel for WideOrderJob {
             let halves = V::load(&self.0[range.clone()]).widen();
             V::store_i16_wide(halves, &mut i16_out[range.clone()]);
             V::store_i32_wide(
-                halves.map(<V::I16 as I16x>::widen),
+                [halves[0].widen(), halves[1].widen()],
                 &mut i32_out[range.clone()],
             );
             V::narrow_sat(V::load_i16_wide(&wide16[range.clone()]))
                 .store(&mut i16_back[range.clone()]);
-            let quarters = V::load_i32_wide(&wide32[range.clone()]);
-            V::narrow_sat(quarters.map(<V::I16 as I16x>::narrow_sat)).store(&mut i32_back[range]);
+            let [low, high] = V::load_i32_wide(&wide32[range.clone()]);
+            V::narrow_sat([I16x::narrow_sat(low), I16x::narrow_sat(high)])
+                .store(&mut i32_back[range]);
         }
         (i16_out, i16_back, i32_out, i32_back)
     }
@@ -467,7 +494,7 @@ fn every_backend_loads_and_stores_widened_lanes_in_order() {
     }
 }
 
-const F32_OPS: usize = 14;
+const F32_OPS: usize = 17;
 
 /// Scalar reference for every `F32x` operation, as bit patterns so that
 /// comparisons are exact. Masks and truncation come back as integers.
@@ -488,6 +515,9 @@ fn f32_reference(a: f32, b: f32) -> [u32; F32_OPS] {
         (if a > b { a } else { b * 0.5 }).to_bits(),
         (a as i32) as u32,
         (((a as i32) as f32) + 0.25).to_bits(),
+        a.mul_add(b, 0.1).to_bits(),
+        a.to_bits(),
+        b.to_bits() ^ a.to_bits(),
     ]
 }
 
@@ -496,69 +526,73 @@ struct F32Job {
     rhs: Vec<f32>,
 }
 
+#[inline(always)]
+fn float_bits<F: F32x>(value: F) -> [u32; 8] {
+    let mut floats = [0f32; 8];
+    value.store(&mut floats);
+    let mut bits = [0u32; 8];
+    for (bit, float) in bits.iter_mut().zip(floats) {
+        *bit = float.to_bits();
+    }
+    bits
+}
+
+#[inline(always)]
+fn int_bits<I: I32x>(value: I) -> [u32; 8] {
+    let mut ints = [0i32; 8];
+    value.store(&mut ints);
+    let mut bits = [0u32; 8];
+    for (bit, int) in bits.iter_mut().zip(ints) {
+        *bit = int as u32;
+    }
+    bits
+}
+
 impl F32Job {
+    #[inline(always)]
     fn op<F: F32x>(op: usize, a: F, b: F) -> ([u32; 8], usize) {
-        let mut bits = [0u32; 8];
-        let lanes = F::LANES;
-        let mut floats = [0f32; 8];
-        let mut ints = [0i32; 8];
-        let float = |value: F, floats: &mut [f32; 8], bits: &mut [u32; 8]| {
-            value.store(floats);
-            for (bit, float) in bits.iter_mut().zip(floats.iter()) {
-                *bit = float.to_bits();
-            }
+        let bits = match op {
+            0 => float_bits(a.add(b)),
+            1 => float_bits(a.sub(b)),
+            2 => float_bits(a.mul(b)),
+            3 => float_bits(a.div(b)),
+            4 => float_bits(a.abs().sqrt()),
+            5 => float_bits(a.min(b)),
+            6 => float_bits(a.max(b)),
+            7 => float_bits(a.abs()),
+            8 => int_bits(a.eq_mask(b)),
+            9 => int_bits(a.gt_mask(b)),
+            10 => int_bits(a.ge_mask(b)),
+            11 => float_bits(F::select(a.gt_mask(b), a, b.mul(F::splat(0.5)))),
+            12 => int_bits(a.to_i32_trunc()),
+            13 => float_bits(a.to_i32_trunc().to_f32().add(F::splat(0.25))),
+            14 => float_bits(a.mul_add(b, F::splat(0.1))),
+            15 => int_bits(a.to_bits()),
+            _ => float_bits(F::from_bits(b.to_bits().xor(a.to_bits()))),
         };
-        let int = |value: F::I32, ints: &mut [i32; 8], bits: &mut [u32; 8]| {
-            value.store(ints);
-            for (bit, int) in bits.iter_mut().zip(ints.iter()) {
-                *bit = *int as u32;
-            }
-        };
-        match op {
-            0 => float(a.add(b), &mut floats, &mut bits),
-            1 => float(a.sub(b), &mut floats, &mut bits),
-            2 => float(a.mul(b), &mut floats, &mut bits),
-            3 => float(a.div(b), &mut floats, &mut bits),
-            4 => float(a.abs().sqrt(), &mut floats, &mut bits),
-            5 => float(a.min(b), &mut floats, &mut bits),
-            6 => float(a.max(b), &mut floats, &mut bits),
-            7 => float(a.abs(), &mut floats, &mut bits),
-            8 => int(a.eq_mask(b), &mut ints, &mut bits),
-            9 => int(a.gt_mask(b), &mut ints, &mut bits),
-            10 => int(a.ge_mask(b), &mut ints, &mut bits),
-            11 => float(
-                F::select(a.gt_mask(b), a, b.mul(F::splat(0.5))),
-                &mut floats,
-                &mut bits,
-            ),
-            12 => int(a.to_i32_trunc(), &mut ints, &mut bits),
-            _ => float(
-                a.to_i32_trunc().to_f32().add(F::splat(0.25)),
-                &mut floats,
-                &mut bits,
-            ),
-        }
-        (bits, lanes)
+        (bits, F::LANES)
     }
 }
 
 impl U8Kernel for F32Job {
     type Output = Vec<Vec<u32>>;
+    #[inline(always)]
     fn run<V: U8x>(self) -> Self::Output {
         let lanes = F32Of::<V>::LANES;
-        (0..F32_OPS)
-            .map(|op| {
-                self.lhs
-                    .chunks_exact(lanes)
-                    .zip(self.rhs.chunks_exact(lanes))
-                    .flat_map(|(a, b)| {
-                        let (bits, lanes) =
-                            F32Job::op(op, F32Of::<V>::load(a), F32Of::<V>::load(b));
-                        bits.into_iter().take(lanes)
-                    })
-                    .collect()
-            })
-            .collect()
+        let mut results = Vec::new();
+        for op in 0..F32_OPS {
+            let mut row = Vec::new();
+            for (a, b) in self
+                .lhs
+                .chunks_exact(lanes)
+                .zip(self.rhs.chunks_exact(lanes))
+            {
+                let (bits, lanes) = F32Job::op(op, F32Of::<V>::load(a), F32Of::<V>::load(b));
+                row.extend_from_slice(&bits[..lanes]);
+            }
+            results.push(row);
+        }
+        results
     }
 }
 
@@ -619,6 +653,7 @@ struct BytePrimitiveJob {
 
 impl U8Kernel for BytePrimitiveJob {
     type Output = (Vec<u8>, Vec<u8>, Vec<u32>, usize);
+    #[inline(always)]
     fn run<V: U8x>(self) -> Self::Output {
         let len = self.lhs.len();
         let (mut looked_up, mut pairs) = (vec![0; len], vec![0; len]);
@@ -681,6 +716,7 @@ struct MultiplyJob {
 
 impl U8Kernel for MultiplyJob {
     type Output = (Vec<i16>, Vec<i16>, Vec<i32>);
+    #[inline(always)]
     fn run<V: U8x>(self) -> Self::Output {
         let lanes = <V::I16 as I16x>::LANES;
         let len = self.lhs.len();
@@ -741,6 +777,7 @@ struct ReverseQuadsJob(Vec<u8>);
 
 impl U8Kernel for ReverseQuadsJob {
     type Output = (usize, Vec<u8>);
+    #[inline(always)]
     fn run<V: U8x>(self) -> Self::Output {
         let mut out = self.0.clone();
         for (src, dst) in self
@@ -771,6 +808,7 @@ struct Lookup256Job([u8; 256]);
 
 impl U8Kernel for Lookup256Job {
     type Output = Vec<u8>;
+    #[inline(always)]
     fn run<V: U8x>(self) -> Vec<u8> {
         let values: Vec<u8> = (0..=255).collect();
         let mut out = vec![0; 256];
@@ -791,4 +829,467 @@ fn every_backend_looks_every_byte_up_in_a_256_entry_table() {
         assert_eq!(out, table, "backend {backend:?}");
     }
     assert_eq!(Lane1(200).lookup256(&table), Lane1(table[200]));
+}
+
+/// Pseudo-random bytes with the extremes mixed in.
+fn noise(len: usize, seed: u32) -> Vec<u8> {
+    let mut state = seed | 1;
+    (0..len)
+        .map(|i| {
+            state ^= state << 13;
+            state ^= state >> 17;
+            state ^= state << 5;
+            match i % 11 {
+                0 => 0,
+                1 => 255,
+                _ => state as u8,
+            }
+        })
+        .collect()
+}
+
+/// Results of `kernel` on every backend plus the one-lane tail type.
+fn each_backend_and_lane1<K: U8Kernel>(
+    mut make: impl FnMut() -> K,
+) -> Vec<(CvBackendKind, K::Output)> {
+    let mut results = for_each_backend(&mut make);
+    // The tail type reports as the scalar backend it serves.
+    results.push((CvBackendKind::ScalarSpecialized, make().run::<Lane1>()));
+    results
+}
+
+/// Splits and merges 2, 3 and 4 channels over a whole row of registers,
+/// and pairs registers with `unzip`, `zip` and `pair_sums`.
+struct PackedJob(Vec<u8>);
+
+/// Every output of [`PackedJob`]: per channel count, the planes and the
+/// packed row rebuilt with channels rotated; then unzip, zip, pair sums.
+type PackedOut = (
+    usize,
+    [Vec<u8>; 3],
+    [Vec<u8>; 3],
+    Vec<u8>,
+    Vec<u8>,
+    Vec<i16>,
+);
+
+#[inline(always)]
+fn packed_rows<V: U8x, const N: usize>(src: &[u8], planes: &mut Vec<u8>, rotated: &mut Vec<u8>) {
+    let lanes = V::LANES;
+    let mut plane = [0u8; 32];
+    let mut packed = [0u8; 128];
+    for src in src.chunks_exact(N * lanes) {
+        let channels: [V; N] = split_n::<V, N>(src);
+        for channel in channels {
+            channel.store(&mut plane);
+            planes.extend_from_slice(&plane[..lanes]);
+        }
+        merge_rotated::<V, N>(channels, &mut packed);
+        rotated.extend_from_slice(&packed[..N * lanes]);
+    }
+}
+
+#[inline(always)]
+fn split_n<V: U8x, const N: usize>(src: &[u8]) -> [V; N] {
+    let mut out = [V::splat(0); N];
+    match N {
+        2 => out[..2].copy_from_slice(&V::load2(src)),
+        3 => out[..3].copy_from_slice(&V::load3(src)),
+        _ => out[..4].copy_from_slice(&V::load4(src)),
+    }
+    out
+}
+
+/// Stores the channels rotated by one: channel `c` lands in slot `c + 1`.
+#[inline(always)]
+fn merge_rotated<V: U8x, const N: usize>(channels: [V; N], dst: &mut [u8]) {
+    let c: &[V] = &channels;
+    match N {
+        2 => V::store2([c[1], c[0]], dst),
+        3 => V::store3([c[2], c[0], c[1]], dst),
+        _ => V::store4([c[3], c[0], c[1], c[2]], dst),
+    }
+}
+
+impl U8Kernel for PackedJob {
+    type Output = PackedOut;
+    #[inline(always)]
+    fn run<V: U8x>(self) -> PackedOut {
+        let src = &self.0;
+        let (mut planes, mut rotated) = (
+            [Vec::new(), Vec::new(), Vec::new()],
+            [Vec::new(), Vec::new(), Vec::new()],
+        );
+        packed_rows::<V, 2>(src, &mut planes[0], &mut rotated[0]);
+        packed_rows::<V, 3>(src, &mut planes[1], &mut rotated[1]);
+        packed_rows::<V, 4>(src, &mut planes[2], &mut rotated[2]);
+        let (mut unzipped, mut zipped) = (Vec::new(), Vec::new());
+        let mut sums = vec![0i16; src.len() / 2];
+        let mut bytes = [0u8; 32];
+        for (index, pair) in src.chunks_exact(2 * V::LANES).enumerate() {
+            let (a, b) = (V::load(pair), V::load(&pair[V::LANES..]));
+            let [even, odd] = V::unzip(a, b);
+            let [low, high] = V::zip(a, b);
+            even.store(&mut bytes);
+            unzipped.extend_from_slice(&bytes[..V::LANES]);
+            odd.store(&mut bytes);
+            unzipped.extend_from_slice(&bytes[..V::LANES]);
+            low.store(&mut bytes);
+            zipped.extend_from_slice(&bytes[..V::LANES]);
+            high.store(&mut bytes);
+            zipped.extend_from_slice(&bytes[..V::LANES]);
+            V::store_i16_wide(a.pair_sums(b), &mut sums[index * V::LANES..]);
+        }
+        (V::LANES, planes, rotated, unzipped, zipped, sums)
+    }
+}
+
+/// The scalar reference for [`PackedJob`] with `lanes`-wide registers.
+fn packed_reference(src: &[u8], lanes: usize) -> PackedOut {
+    let mut planes = [Vec::new(), Vec::new(), Vec::new()];
+    let mut rotated = [Vec::new(), Vec::new(), Vec::new()];
+    for (slot, n) in [2usize, 3, 4].into_iter().enumerate() {
+        for chunk in src.chunks_exact(n * lanes) {
+            for channel in 0..n {
+                planes[slot].extend(chunk.iter().skip(channel).step_by(n));
+            }
+            for pixel in chunk.chunks_exact(n) {
+                rotated[slot].push(pixel[n - 1]);
+                rotated[slot].extend_from_slice(&pixel[..n - 1]);
+            }
+        }
+    }
+    let (mut unzipped, mut zipped) = (Vec::new(), Vec::new());
+    let mut sums = Vec::new();
+    for pair in src.chunks_exact(2 * lanes) {
+        unzipped.extend(pair.iter().step_by(2));
+        unzipped.extend(pair.iter().skip(1).step_by(2));
+        for lane in 0..lanes {
+            zipped.push(pair[lane]);
+            zipped.push(pair[lanes + lane]);
+        }
+        sums.extend(
+            pair.chunks_exact(2)
+                .map(|p| i16::from(p[0]) + i16::from(p[1])),
+        );
+    }
+    (lanes, planes, rotated, unzipped, zipped, sums)
+}
+
+#[test]
+fn every_backend_splits_merges_and_pairs_bytes_exactly() {
+    // 4 * 32 * 3 bytes: whole registers for every channel count and width.
+    let src = noise(384, 0x9E37);
+    for (backend, got) in each_backend_and_lane1(|| PackedJob(src.clone())) {
+        let want = packed_reference(&src, got.0);
+        assert_eq!(got.1, want.1, "backend {backend:?}, planes");
+        assert_eq!(got.2, want.2, "backend {backend:?}, rotated");
+        assert_eq!(got.3, want.3, "backend {backend:?}, unzip");
+        assert_eq!(got.4, want.4, "backend {backend:?}, zip");
+        assert_eq!(got.5, want.5, "backend {backend:?}, pair_sums");
+    }
+}
+
+struct ShiftJob(Vec<i16>);
+
+impl U8Kernel for ShiftJob {
+    type Output = (usize, Vec<i16>);
+    #[inline(always)]
+    fn run<V: U8x>(self) -> Self::Output {
+        let lanes = <V::I16 as I16x>::LANES;
+        let mut out = vec![0; 3 * self.0.len()];
+        for (index, src) in self.0.chunks_exact(lanes).enumerate() {
+            let value = V::I16::load(src);
+            let at = 3 * index * lanes;
+            value.shr_logical::<1>().store(&mut out[at..]);
+            value.shr_logical::<7>().store(&mut out[at + lanes..]);
+            value.shr_logical::<15>().store(&mut out[at + 2 * lanes..]);
+        }
+        (lanes, out)
+    }
+}
+
+#[test]
+fn every_backend_shifts_16_bit_lanes_logically() {
+    let values: Vec<i16> = (0..64)
+        .map(|i| match i % 8 {
+            0 => i16::MIN,
+            1 => -1,
+            2 => i16::MAX,
+            _ => (i as i16).wrapping_mul(-1_117),
+        })
+        .collect();
+    for (backend, (lanes, got)) in each_backend_and_lane1(|| ShiftJob(values.clone())) {
+        let mut want = Vec::new();
+        for chunk in values.chunks_exact(lanes) {
+            for shift in [1, 7, 15] {
+                want.extend(chunk.iter().map(|&v| ((v as u16) >> shift) as i16));
+            }
+        }
+        assert_eq!(got, want, "backend {backend:?}");
+    }
+}
+
+struct FirstSetJob;
+
+impl U8Kernel for FirstSetJob {
+    type Output = Vec<(bool, Option<usize>, usize)>;
+    #[inline(always)]
+    fn run<V: U8x>(self) -> Self::Output {
+        let mut out = vec![{
+            let zero = V::splat(0);
+            (zero.any(), zero.first_set_lane(), V::LANES)
+        }];
+        let mut bytes = [0u8; 32];
+        for lane in 0..V::LANES {
+            for value in [1u8, 0x80, 0xFF] {
+                bytes.fill(0);
+                bytes[lane] = value;
+                // A later lane set too must not hide the first.
+                bytes[V::LANES - 1] |= 0x10 * u8::from(lane + 1 < V::LANES);
+                let register = V::load(&bytes);
+                out.push((register.any(), register.first_set_lane(), lane));
+            }
+        }
+        out
+    }
+}
+
+#[test]
+fn every_backend_finds_the_first_non_zero_lane() {
+    for (backend, got) in each_backend_and_lane1(|| FirstSetJob) {
+        assert!(!got[0].0, "backend {backend:?}, any of zero");
+        assert_eq!(got[0].1, None, "backend {backend:?}, first of zero");
+        for &(any, first, lane) in &got[1..] {
+            assert!(any, "backend {backend:?}, lane {lane}");
+            assert_eq!(first, Some(lane), "backend {backend:?}");
+        }
+        assert_eq!(got.len(), 1 + 3 * got[0].2, "backend {backend:?}");
+    }
+}
+
+/// `to_f32` of doubly widened bytes stored with `store_f32_wide`, and
+/// floats loaded with `load_f32_wide` truncated and narrowed back.
+struct F32WideJob(Vec<u8>);
+
+impl U8Kernel for F32WideJob {
+    type Output = (Vec<f32>, Vec<u8>);
+    #[inline(always)]
+    fn run<V: U8x>(self) -> Self::Output {
+        let len = self.0.len();
+        let (mut floats, mut back) = (vec![0f32; len], vec![0u8; len]);
+        let source: Vec<f32> = self.0.iter().map(|&b| f32::from(b) + 0.75).collect();
+        for start in (0..len).step_by(V::LANES) {
+            let range = start..start + V::LANES;
+            let [low, high] = V::load(&self.0[range.clone()]).widen();
+            let ([q0, q1], [q2, q3]) = (low.widen(), high.widen());
+            V::store_f32_wide(
+                [[q0.to_f32(), q1.to_f32()], [q2.to_f32(), q3.to_f32()]],
+                &mut floats[range.clone()],
+            );
+            let [[f0, f1], [f2, f3]] = V::load_f32_wide(&source[range.clone()]);
+            V::narrow_sat([
+                I16x::narrow_sat([f0.to_i32_trunc(), f1.to_i32_trunc()]),
+                I16x::narrow_sat([f2.to_i32_trunc(), f3.to_i32_trunc()]),
+            ])
+            .store(&mut back[range]);
+        }
+        (floats, back)
+    }
+}
+
+#[test]
+fn every_backend_loads_and_stores_widened_floats_in_order() {
+    let data = noise(96, 0xF00D);
+    let want: Vec<f32> = data.iter().map(|&b| f32::from(b)).collect();
+    for (backend, (floats, back)) in each_backend_and_lane1(|| F32WideJob(data.clone())) {
+        assert_eq!(floats, want, "backend {backend:?}, store_f32_wide");
+        assert_eq!(back, data, "backend {backend:?}, load_f32_wide");
+    }
+}
+
+/// `mul_add` and `round_half_away` over float triples.
+struct FloatJob {
+    a: Vec<f32>,
+    b: Vec<f32>,
+    c: Vec<f32>,
+}
+
+impl U8Kernel for FloatJob {
+    type Output = (Vec<u32>, Vec<i32>);
+    #[inline(always)]
+    fn run<V: U8x>(self) -> Self::Output {
+        type F<V> = F32Of<V>;
+        let lanes = F::<V>::LANES;
+        let (mut fused, mut rounded) = (vec![0f32; self.a.len()], vec![0i32; self.a.len()]);
+        for start in (0..self.a.len()).step_by(lanes) {
+            let range = start..start + lanes;
+            let a = F::<V>::load(&self.a[range.clone()]);
+            let b = F::<V>::load(&self.b[range.clone()]);
+            let c = F::<V>::load(&self.c[range.clone()]);
+            a.mul_add(b, c).store(&mut fused[range.clone()]);
+            a.round_half_away().store(&mut rounded[range]);
+        }
+        (fused.into_iter().map(f32::to_bits).collect(), rounded)
+    }
+}
+
+#[test]
+fn every_backend_fuses_mul_add_and_rounds_half_away_exactly() {
+    let mut state = 0x1234_5678_u32;
+    let mut next = move || {
+        state ^= state << 13;
+        state ^= state >> 17;
+        state ^= state << 5;
+        state
+    };
+    let mut a = Vec::new();
+    // Ties, near-ties, both signs and zeros.
+    for k in -2000..2000 {
+        a.push(k as f32 / 4.0);
+    }
+    a.extend([
+        0.0,
+        -0.0,
+        0.499_999_97,
+        -0.499_999_97,
+        8_388_607.5,
+        -8_388_607.5,
+        8_388_608.0,
+        16_777_217.0,
+        1_073_741_824.0,
+        2_147_483_520.0,
+        -2_147_483_520.0,
+        -2_147_483_648.0,
+    ]);
+    // Random magnitudes up to 2^31.
+    while a.len() % 32 != 0 || a.len() < 8192 {
+        let magnitude = f32::from_bits(next() % 0x4F00_0000);
+        a.push(if next() % 2 == 0 {
+            magnitude
+        } else {
+            -magnitude
+        });
+    }
+    // `(1 + e)(1 - e) - 1` is exactly `-e^2` fused and 0 unfused.
+    let e = f32::EPSILON * 16.0;
+    let b: Vec<f32> = (0..a.len())
+        .map(|i| match i % 3 {
+            0 => 1.0 - e,
+            1 => f32::from_bits(0x3F80_0000 + next() % 0x0080_0000),
+            _ => -((next() % 1000) as f32) / 7.0,
+        })
+        .collect();
+    let c: Vec<f32> = (0..a.len())
+        .map(|i| {
+            if i % 3 == 0 {
+                -1.0
+            } else {
+                (next() % 5000) as f32 * 0.37
+            }
+        })
+        .collect();
+    a[0] = 1.0 + e;
+    let want_fused: Vec<u32> = (0..a.len())
+        .map(|i| a[i].mul_add(b[i], c[i]).to_bits())
+        .collect();
+    assert_ne!(want_fused[0], (a[0] * b[0] + c[0]).to_bits());
+    let want_rounded: Vec<i32> = a.iter().map(|&x| x.round() as i32).collect();
+    for (backend, (fused, rounded)) in each_backend_and_lane1(|| FloatJob {
+        a: a.clone(),
+        b: b.clone(),
+        c: c.clone(),
+    }) {
+        assert_eq!(fused, want_fused, "backend {backend:?}, mul_add");
+        assert_eq!(
+            rounded, want_rounded,
+            "backend {backend:?}, round_half_away"
+        );
+    }
+}
+
+/// Every gather, with indices spread over tables of many lengths.
+struct GatherJob {
+    idx: Vec<i32>,
+    len: usize,
+}
+
+impl U8Kernel for GatherJob {
+    type Output = (Vec<i32>, Vec<i32>, Vec<i32>);
+    #[inline(always)]
+    fn run<V: U8x>(self) -> Self::Output {
+        let (t32, t16, t8) = gather_tables(self.len);
+        let lanes = <I32Of<V> as I32x>::LANES;
+        let mut out = (
+            vec![0; self.idx.len()],
+            vec![0; self.idx.len()],
+            vec![0; self.idx.len()],
+        );
+        for start in (0..self.idx.len()).step_by(lanes) {
+            let range = start..start + lanes;
+            let idx = I32Of::<V>::load(&self.idx[range.clone()]);
+            I32Of::<V>::gather_u32(&t32, idx).store(&mut out.0[range.clone()]);
+            I32Of::<V>::gather_u16(&t16, idx).store(&mut out.1[range.clone()]);
+            I32Of::<V>::gather_u8(&t8, idx).store(&mut out.2[range]);
+        }
+        out
+    }
+}
+
+fn gather_tables(len: usize) -> (Vec<u32>, Vec<u16>, Vec<u8>) {
+    let t32 = (0..len as u32)
+        .map(|v| v.wrapping_mul(2_654_435_761) | 0x8000_0001)
+        .collect();
+    let t16 = (0..len as u32).map(|v| (v * 40_503 + 7) as u16).collect();
+    let t8 = (0..len as u32).map(|v| (v * 167 + 3) as u8).collect();
+    (t32, t16, t8)
+}
+
+#[test]
+fn every_backend_gathers_from_tables_of_every_length() {
+    for len in [1, 2, 3, 4, 5, 17, 300, 70_000] {
+        let mut idx: Vec<i32> = (0..64).map(|i| ((i * 7919) % len) as i32).collect();
+        idx[..3].copy_from_slice(&[0, len as i32 - 1, (len as i32 - 2).max(0)]);
+        let (t32, t16, t8) = gather_tables(len);
+        let want = (
+            idx.iter()
+                .map(|&i| t32[i as usize] as i32)
+                .collect::<Vec<_>>(),
+            idx.iter()
+                .map(|&i| i32::from(t16[i as usize]))
+                .collect::<Vec<_>>(),
+            idx.iter()
+                .map(|&i| i32::from(t8[i as usize]))
+                .collect::<Vec<_>>(),
+        );
+        for (backend, got) in each_backend_and_lane1(|| GatherJob {
+            idx: idx.clone(),
+            len,
+        }) {
+            assert_eq!(got, want, "backend {backend:?}, table length {len}");
+        }
+    }
+}
+
+#[test]
+fn gathers_reject_indices_outside_the_table() {
+    for bad in [-1, 300, i32::MIN] {
+        let mut idx = vec![5; 32];
+        idx[9] = bad;
+        let dispatched = std::panic::catch_unwind(|| {
+            dispatch(GatherJob {
+                idx: idx.clone(),
+                len: 300,
+            })
+        });
+        assert!(dispatched.is_err(), "dispatched gather accepted {bad}");
+        let tail = std::panic::catch_unwind(|| {
+            GatherJob {
+                idx: idx.clone(),
+                len: 300,
+            }
+            .run::<Lane1>()
+        });
+        assert!(tail.is_err(), "one-lane gather accepted {bad}");
+    }
 }

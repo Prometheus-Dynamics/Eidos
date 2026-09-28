@@ -5,14 +5,15 @@
 # inside the `#[target_feature]` entry that `vector::dispatch` provides. Kernel
 # code that wraps them in closures or array adaptors can leave them as real
 # calls, which silently costs up to 20x on AVX2. This builds the release test
-# binaries of every crate with vector kernels, keeping symbols, and lists any
+# binaries of every crate with vector kernels (and of eidos-frame, whose
+# tests drive every primitive on every backend), keeping symbols, and lists any
 # such intrinsic that survived as its own function.
 set -euo pipefail
 
 root_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$root_dir"
 
-crates=(eidos-color eidos-contour eidos-draw eidos-filter eidos-geometry eidos-mask eidos-motion eidos-sampling)
+crates=(eidos-frame eidos-color eidos-contour eidos-draw eidos-filter eidos-geometry eidos-mask eidos-motion eidos-sampling)
 package_args=()
 for crate in "${crates[@]}"; do
     package_args+=(-p "$crate")
