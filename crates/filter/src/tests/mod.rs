@@ -18,6 +18,8 @@ mod local_filters;
 mod median5_routes;
 mod normalize;
 mod sharpen;
+mod tile_maps;
+mod window_normalize;
 
 /// The backend `vector::dispatch` selects here and its register width.
 fn dispatched_vector_backend() -> (CvBackendKind, usize) {

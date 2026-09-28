@@ -1,10 +1,14 @@
 use super::*;
+use eidos_frame::window_stats::{
+    WindowStatsBuffers, integral_fits, integral_window_rows, window_fits,
+};
 
 impl SauvolaThreshold {
     pub fn new(config: LocalThresholdConfig) -> Self {
         Self {
             config,
             scratch: Scratch::new(),
+            window: WindowStatsBuffers::new(),
             metrics: eidos_core::CvMetricsState::new(CvOperationId::MaskSauvolaThreshold),
         }
     }
@@ -20,14 +24,14 @@ impl SauvolaThreshold {
     }
 
     pub fn scratch_diagnostics(&self) -> ScratchDiagnostics {
-        self.scratch.diagnostics()
+        with_window_bytes(self.scratch.diagnostics(), &self.window)
     }
 
     pub fn apply(&mut self, args: ThresholdArgs<'_>) -> EidosResult<()> {
         let (src, dst_format) = (args.src, args.dst.as_frame().descriptor().fourcc);
-        let (config, scratch) = (self.config, &mut self.scratch);
+        let (config, scratch, window) = (self.config, &mut self.scratch, &mut self.window);
         measure_luma_threshold(&mut self.metrics, src, dst_format, full_region(src), || {
-            local_stats_threshold(args, config, LocalThresholdMode::Sauvola, scratch)
+            local_stats_threshold(args, config, LocalThresholdMode::Sauvola, scratch, window)
         })
     }
 }
@@ -39,6 +43,7 @@ impl NiblackThreshold {
         Self {
             config,
             scratch: Scratch::new(),
+            window: WindowStatsBuffers::new(),
             metrics: eidos_core::CvMetricsState::new(CvOperationId::MaskNiblackThreshold),
         }
     }
@@ -54,14 +59,14 @@ impl NiblackThreshold {
     }
 
     pub fn scratch_diagnostics(&self) -> ScratchDiagnostics {
-        self.scratch.diagnostics()
+        with_window_bytes(self.scratch.diagnostics(), &self.window)
     }
 
     pub fn apply(&mut self, args: ThresholdArgs<'_>) -> EidosResult<()> {
         let (src, dst_format) = (args.src, args.dst.as_frame().descriptor().fourcc);
-        let (config, scratch) = (self.config, &mut self.scratch);
+        let (config, scratch, window) = (self.config, &mut self.scratch, &mut self.window);
         measure_luma_threshold(&mut self.metrics, src, dst_format, full_region(src), || {
-            local_stats_threshold(args, config, LocalThresholdMode::Niblack, scratch)
+            local_stats_threshold(args, config, LocalThresholdMode::Niblack, scratch, window)
         })
     }
 }
@@ -74,6 +79,7 @@ impl IntegralSauvolaThreshold {
             config,
             integral: Vec::new(),
             squared_integral: Vec::new(),
+            window: WindowStatsBuffers::new(),
             metrics: eidos_core::CvMetricsState::new(CvOperationId::MaskIntegralSauvolaThreshold),
         }
     }
@@ -89,7 +95,10 @@ impl IntegralSauvolaThreshold {
     }
 
     pub fn scratch_diagnostics(&self) -> ScratchDiagnostics {
-        integral_local_stats_diagnostics(&self.integral, &self.squared_integral)
+        with_window_bytes(
+            integral_local_stats_diagnostics(&self.integral, &self.squared_integral),
+            &self.window,
+        )
     }
 
     pub fn apply(&mut self, args: ThresholdArgs<'_>) -> EidosResult<()> {
@@ -98,6 +107,7 @@ impl IntegralSauvolaThreshold {
             config,
             integral,
             squared_integral,
+            window,
             metrics,
         } = self;
         measure_luma_threshold(metrics, src, dst_format, full_region(src), || {
@@ -107,6 +117,7 @@ impl IntegralSauvolaThreshold {
                 LocalThresholdMode::Sauvola,
                 integral,
                 squared_integral,
+                window,
             )
         })
     }
@@ -130,6 +141,7 @@ impl IntegralNiblackThreshold {
             config,
             integral: Vec::new(),
             squared_integral: Vec::new(),
+            window: WindowStatsBuffers::new(),
             metrics: eidos_core::CvMetricsState::new(CvOperationId::MaskIntegralNiblackThreshold),
         }
     }
@@ -145,7 +157,10 @@ impl IntegralNiblackThreshold {
     }
 
     pub fn scratch_diagnostics(&self) -> ScratchDiagnostics {
-        integral_local_stats_diagnostics(&self.integral, &self.squared_integral)
+        with_window_bytes(
+            integral_local_stats_diagnostics(&self.integral, &self.squared_integral),
+            &self.window,
+        )
     }
 
     pub fn apply(&mut self, args: ThresholdArgs<'_>) -> EidosResult<()> {
@@ -154,6 +169,7 @@ impl IntegralNiblackThreshold {
             config,
             integral,
             squared_integral,
+            window,
             metrics,
         } = self;
         measure_luma_threshold(metrics, src, dst_format, full_region(src), || {
@@ -163,6 +179,7 @@ impl IntegralNiblackThreshold {
                 LocalThresholdMode::Niblack,
                 integral,
                 squared_integral,
+                window,
             )
         })
     }
@@ -206,6 +223,7 @@ fn integral_local_stats_threshold(
     mode: LocalThresholdMode,
     integral: &mut Vec<u32>,
     squared_integral: &mut Vec<u64>,
+    window: &mut WindowStatsBuffers,
 ) -> EidosResult<()> {
     let source = luma_source(args.src, LumaPolicy::PreferNative)?;
     validate_same_dimensions(args.src, args.dst.as_frame())?;
@@ -220,6 +238,26 @@ fn integral_local_stats_threshold(
             reason: "integral local statistics threshold source luma shape and destination mask shape differ",
         });
     }
+    let (width, height) = (source_rows.width(), source_rows.len());
+    if window_fits(config.radius, width, height) && integral_fits(width, height) {
+        let k_milli = config.k_milli;
+        return match mode {
+            LocalThresholdMode::Sauvola => integral_window_rows(
+                LocalStatsRule::<true> { k_milli },
+                config.radius,
+                source_rows,
+                &mut dst_rows,
+                window,
+            ),
+            LocalThresholdMode::Niblack => integral_window_rows(
+                LocalStatsRule::<false> { k_milli },
+                config.radius,
+                source_rows,
+                &mut dst_rows,
+                window,
+            ),
+        };
+    }
     integral_local_stats_threshold_rows(
         config,
         mode,
@@ -230,7 +268,7 @@ fn integral_local_stats_threshold(
     )
 }
 
-fn integral_local_stats_threshold_rows(
+pub(super) fn integral_local_stats_threshold_rows(
     config: LocalThresholdConfig,
     mode: LocalThresholdMode,
     src: eidos_frame::LumaRows<'_>,

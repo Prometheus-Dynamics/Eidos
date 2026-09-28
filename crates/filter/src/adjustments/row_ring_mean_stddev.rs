@@ -1,7 +1,9 @@
+use super::window_normalize::NormalizeRule;
 use super::*;
 use crate::blur::{
     luma_filter_input_bytes, luma_filter_output_bytes, luma_filter_path, luma_source_path,
 };
+use eidos_frame::window_stats::{WindowStatsBuffers, box_window_rows, window_fits};
 
 impl RowRingMeanStddevNormalize {
     pub fn new(config: RowRingMeanStddevNormalizeConfig) -> Self {
@@ -9,6 +11,7 @@ impl RowRingMeanStddevNormalize {
             config,
             column_sums: Vec::new(),
             column_squared_sums: Vec::new(),
+            window: WindowStatsBuffers::new(),
             metrics: CvMetricsState::new(CvOperationId::FilterRowRingMeanStddevNormalize),
         }
     }
@@ -26,6 +29,7 @@ impl RowRingMeanStddevNormalize {
                     .capacity()
                     .saturating_mul(std::mem::size_of::<u64>()),
             )
+            .saturating_add(self.window.capacity_bytes())
     }
 
     pub fn retained_capacity_bytes(&self) -> usize {
@@ -38,6 +42,7 @@ impl RowRingMeanStddevNormalize {
             config,
             column_sums,
             column_squared_sums,
+            window,
             metrics,
         } = self;
         metrics.measure(
@@ -45,9 +50,11 @@ impl RowRingMeanStddevNormalize {
             args.dst.as_frame().descriptor().fourcc,
             CvDimensions::from(&descriptor),
             || {
-                let path = row_ring_normalize(*config, column_sums, column_squared_sums, args)?;
+                let (path, backend) = tallied(|| {
+                    row_ring_normalize(*config, column_sums, column_squared_sums, window, args)
+                })?;
                 let pixels = luma_frame_bytes(descriptor.width, descriptor.height);
-                let run = CvRun::new(path, CvBackendKind::ScalarSpecialized)
+                let run = CvRun::new(path, backend)
                     .with_pixels(pixels, pixels)
                     .with_io_bytes(
                         luma_filter_input_bytes(
@@ -68,6 +75,7 @@ fn row_ring_normalize(
     config: RowRingMeanStddevNormalizeConfig,
     column_sums: &mut Vec<u32>,
     column_squared_sums: &mut Vec<u64>,
+    window: &mut WindowStatsBuffers,
     args: FrameToFrameArgs<'_>,
 ) -> EidosResult<CvPathKind> {
     validate_same_dimensions(args.src, args.dst.as_frame())?;
@@ -96,15 +104,16 @@ fn row_ring_normalize(
         return Ok(path);
     }
 
+    let radius = config.radius;
+    let rule = NormalizeRule::new(config.target_mean, config.target_stddev, config.min_stddev);
+    if window_fits(radius, width, height) {
+        box_window_rows(rule, radius, src_rows, &mut dst_rows, window)?;
+        return Ok(path);
+    }
     column_sums.clear();
     column_squared_sums.clear();
     column_sums.resize(width, 0);
     column_squared_sums.resize(width, 0);
-
-    let radius = config.radius;
-    let target_mean = config.target_mean as f32;
-    let target_stddev = config.target_stddev as f32;
-    let min_stddev = config.min_stddev as f32;
 
     let mut result = Ok(());
     let mut summed_y_min = 0usize;
@@ -169,22 +178,18 @@ fn row_ring_normalize(
 
             let horizontal_count = summed_x_max.saturating_sub(summed_x_min).max(1);
             let count = horizontal_count.saturating_mul(vertical_count).max(1) as f32;
-            let mean = window_sum as f32 / count;
-            let variance = (window_squared_sum as f32 / count - mean * mean).max(0.0);
-            let stddev = variance.sqrt().max(min_stddev);
             let value = if let Some(data) = src_data {
-                data[x] as f32
+                data[x]
             } else {
                 match src_row.value(x) {
-                    Ok(value) => value as f32,
+                    Ok(value) => value,
                     Err(err) => {
                         result = Err(err);
                         return;
                     }
                 }
             };
-            let normalized = ((value - mean) * (target_stddev / stddev)) + target_mean;
-            dst_data[x] = normalized.round().clamp(0.0, 255.0) as u8;
+            dst_data[x] = rule.value(value, window_sum, window_squared_sum, count);
         }
     });
     result.map(|()| path)

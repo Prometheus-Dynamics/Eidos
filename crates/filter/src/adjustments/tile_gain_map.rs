@@ -1,3 +1,4 @@
+use super::tile_vector::{GainMilli, map_tiles_row};
 use super::*;
 
 impl TileMeanGainMapCorrection {
@@ -33,8 +34,8 @@ impl TileMeanGainMapCorrection {
             descriptor.fourcc,
             CvDimensions::from(&descriptor),
             || {
-                gain_map_correct(*config, gains_milli, args.frame)?;
-                Ok(((), scalar_in_place_luma_run(&descriptor, 2)))
+                let ((), backend) = tallied(|| gain_map_correct(*config, gains_milli, args.frame))?;
+                Ok(((), in_place_luma_run(&descriptor, 2, backend)))
             },
         )
     }
@@ -81,9 +82,12 @@ fn gain_map_correct(
             let mut sum = 0u64;
             for y in y0..y1 {
                 let row = gain_map_row(data, stride, y, "source")?;
-                for value in &row[x0..x1] {
-                    sum = sum.saturating_add(u64::from(*value));
-                }
+                // A `u64` sum of bytes cannot overflow, so the plain sum
+                // (which vectorizes) equals the saturating one.
+                sum += row[x0..x1]
+                    .iter()
+                    .map(|&value| u64::from(value))
+                    .sum::<u64>();
             }
             let count = (x1 - x0).saturating_mul(y1 - y0) as u64;
             if count == 0 {
@@ -98,23 +102,21 @@ fn gain_map_correct(
         }
     }
 
+    let mut maps = Vec::with_capacity(tiles_x);
     for tile_y in 0..tiles_y {
         let y0 = tile_y * tile_height;
         let y1 = y0.saturating_add(tile_height).min(height);
-        for tile_x in 0..tiles_x {
-            let x0 = tile_x * tile_width;
-            let x1 = x0.saturating_add(tile_width).min(width);
-            let gain = u32::from(gains_milli[tile_y * tiles_x + tile_x]);
-            if gain == 1000 {
-                continue;
-            }
-            for y in y0..y1 {
-                let row = gain_map_row_mut(data, stride, y, "destination")?;
-                for value in &mut row[x0..x1] {
-                    let scaled = (u32::from(*value).saturating_mul(gain) + 500) / 1000;
-                    *value = scaled.min(255) as u8;
-                }
-            }
+        let gains = &gains_milli[tile_y * tiles_x..(tile_y + 1) * tiles_x];
+        maps.clear();
+        // A unit gain leaves its tile unchanged.
+        maps.extend(
+            gains
+                .iter()
+                .map(|&gain| (gain != 1000).then_some(GainMilli { gain })),
+        );
+        for y in y0..y1 {
+            let row = gain_map_row_mut(data, stride, y, "destination")?;
+            map_tiles_row(&mut row[..width], tile_width, &maps);
         }
     }
 

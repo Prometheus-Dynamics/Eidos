@@ -770,6 +770,7 @@ pub struct MeanSauvolaCascadeThreshold {
     pub(crate) scratch: Scratch,
     pub(crate) column_sums: Vec<u32>,
     pub(crate) column_squared_sums: Vec<u64>,
+    pub(crate) window: eidos_frame::window_stats::WindowStatsBuffers,
     pub(crate) metrics: CvMetricsState,
 }
 
@@ -788,12 +789,14 @@ pub struct TriangleThreshold {
 pub struct SauvolaThreshold {
     pub(crate) config: LocalThresholdConfig,
     pub(crate) scratch: Scratch,
+    pub(crate) window: eidos_frame::window_stats::WindowStatsBuffers,
     pub(crate) metrics: CvMetricsState,
 }
 
 pub struct NiblackThreshold {
     pub(crate) config: LocalThresholdConfig,
     pub(crate) scratch: Scratch,
+    pub(crate) window: eidos_frame::window_stats::WindowStatsBuffers,
     pub(crate) metrics: CvMetricsState,
 }
 
@@ -801,6 +804,7 @@ pub struct IntegralSauvolaThreshold {
     pub(crate) config: LocalThresholdConfig,
     pub(crate) integral: Vec<u32>,
     pub(crate) squared_integral: Vec<u64>,
+    pub(crate) window: eidos_frame::window_stats::WindowStatsBuffers,
     pub(crate) metrics: CvMetricsState,
 }
 
@@ -808,6 +812,7 @@ pub struct IntegralNiblackThreshold {
     pub(crate) config: LocalThresholdConfig,
     pub(crate) integral: Vec<u32>,
     pub(crate) squared_integral: Vec<u64>,
+    pub(crate) window: eidos_frame::window_stats::WindowStatsBuffers,
     pub(crate) metrics: CvMetricsState,
 }
 

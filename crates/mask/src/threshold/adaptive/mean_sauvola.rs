@@ -1,4 +1,8 @@
 use super::*;
+use eidos_frame::vector::{I32Of, I32x, U8x};
+use eidos_frame::window_stats::{
+    WindowRule, WindowStatsBuffers, box_window_rows, dispatched_backend,
+};
 
 impl MeanSauvolaCascadeThreshold {
     pub fn new(config: MeanSauvolaCascadeThresholdConfig) -> Self {
@@ -7,6 +11,7 @@ impl MeanSauvolaCascadeThreshold {
             scratch: Scratch::new(),
             column_sums: Vec::new(),
             column_squared_sums: Vec::new(),
+            window: WindowStatsBuffers::new(),
             metrics: eidos_core::CvMetricsState::new(
                 CvOperationId::MaskMeanSauvolaCascadeThreshold,
             ),
@@ -24,7 +29,7 @@ impl MeanSauvolaCascadeThreshold {
     }
 
     pub fn scratch_diagnostics(&self) -> ScratchDiagnostics {
-        let mut diagnostics = self.scratch.diagnostics();
+        let mut diagnostics = with_window_bytes(self.scratch.diagnostics(), &self.window);
         let extra_bytes = self
             .column_sums
             .capacity()
@@ -48,6 +53,7 @@ impl MeanSauvolaCascadeThreshold {
             scratch,
             column_sums,
             column_squared_sums,
+            window,
             metrics,
         } = self;
         measure_luma_threshold(metrics, args.src, dst_format, full_region(args.src), || {
@@ -63,6 +69,16 @@ impl MeanSauvolaCascadeThreshold {
                 return Err(EidosError::IncompatibleFrames {
                     reason: "mean-Sauvola cascade source luma shape and destination mask shape differ",
                 });
+            }
+            // On the portable arrays the scalar rows, which skip the Sauvola
+            // arithmetic for confident pixels, measured about 15% faster for
+            // native and YUYV luma; packed color still gains from the window
+            // route's one luma conversion per row.
+            let scalar_rows = dispatched_backend() == CvBackendKind::ScalarSpecialized
+                && !matches!(source_rows.kind(), LumaSourceKind::PackedColor(_));
+            let rule = CascadeRule { config: *config };
+            if !scalar_rows && rule.fits(config.radius, source_rows.width(), source_rows.len()) {
+                return box_window_rows(rule, config.radius, source_rows, &mut dst_rows, window);
             }
             mean_sauvola_cascade_threshold_rows(
                 *config,
@@ -88,7 +104,7 @@ eidos_core::impl_cv_instrumented_op!(
     CvOperationId::MaskMeanSauvolaCascadeThreshold
 );
 
-fn mean_sauvola_cascade_threshold_rows(
+pub(super) fn mean_sauvola_cascade_threshold_rows(
     config: MeanSauvolaCascadeThresholdConfig,
     src: eidos_frame::LumaRows<'_>,
     dst: &mut eidos_core::VisibleRowsMut<'_>,
@@ -589,5 +605,55 @@ fn mean_sauvola_cascade_threshold_value(
             config.sauvola_k_milli,
             LocalThresholdMode::Sauvola,
         )
+    }
+}
+
+/// The mean-Sauvola cascade: pixels further than `confidence_margin` from
+/// the window mean (after `mean_offset`) take the mean comparison, the rest
+/// the Sauvola one. Integer parts run in `i32` lanes, which
+/// [`CascadeRule::fits`] guarantees are exact.
+#[derive(Clone, Copy)]
+pub(crate) struct CascadeRule {
+    pub(crate) config: MeanSauvolaCascadeThresholdConfig,
+}
+
+impl CascadeRule {
+    /// Whether `|value + mean_offset| * count + sum` and `confidence_margin *
+    /// count` stay inside `i32` for the frame's largest window.
+    pub(crate) fn fits(self, radius: usize, width: usize, height: usize) -> bool {
+        let side = radius.saturating_mul(2).saturating_add(1) as u64;
+        let count = side.min(width.max(1) as u64) * side.min(height.max(1) as u64);
+        let scale = 510 + u64::from(self.config.mean_offset.unsigned_abs());
+        scale.max(u64::from(self.config.confidence_margin)) * count <= i32::MAX as u64
+    }
+}
+
+impl WindowRule for CascadeRule {
+    #[inline(always)]
+    fn lanes<V: U8x>(
+        self,
+        value: I32Of<V>,
+        sum: I32Of<V>,
+        squares: I32Of<V>,
+        count: i32,
+    ) -> I32Of<V> {
+        let k = I32Of::<V>::splat;
+        let adjusted = value.wrapping_add(k(i32::from(self.config.mean_offset)));
+        let scaled = adjusted.wrapping_mul(k(count));
+        let delta = scaled.wrapping_sub(sum);
+        let margin = i32::from(self.config.confidence_margin) * count;
+        let confident = delta.gt_mask(k(margin)).or(k(-margin).gt_mask(delta));
+        let above_mean = sum.gt_mask(scaled).xor(I32Of::<V>::all_ones());
+        let sauvola = LocalStatsRule::<true> {
+            k_milli: self.config.sauvola_k_milli,
+        }
+        .lanes::<V>(value, sum, squares, count);
+        let on = I32Of::<V>::select(confident, above_mean.and(k(255)), sauvola);
+        // A negative adjusted value is always off.
+        on.and(k(0).gt_mask(adjusted).xor(I32Of::<V>::all_ones()))
+    }
+
+    fn scalar(self, value: u8, sum: u32, squares: u64, count: u32) -> u8 {
+        mean_sauvola_cascade_threshold_value(value, sum, squares, count, self.config)
     }
 }

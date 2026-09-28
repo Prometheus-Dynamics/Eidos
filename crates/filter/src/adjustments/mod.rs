@@ -33,7 +33,9 @@ mod stretch_vector;
 mod tile_gain_map;
 mod tile_mean_stddev;
 mod tile_percentile;
+mod tile_vector;
 mod unsharp;
+mod window_normalize;
 
 pub(crate) const fn in_place_luma_path(
     operation_id: CvOperationId,
@@ -75,21 +77,29 @@ pub(crate) fn luma_frame_bytes(width: u32, height: u32) -> u64 {
     u64::from(width) * u64::from(height)
 }
 
-/// A serial, scalar, in-place luma call that reads the frame `passes` times
-/// and writes it once.
-pub(crate) fn scalar_in_place_luma_run(
+/// A serial, in-place luma call whose output `backend` wrote, reading the
+/// frame `passes` times and writing it once.
+pub(crate) fn in_place_luma_run(
     descriptor: &eidos_core::FrameLeaseDescriptor,
     passes: u64,
+    backend: CvBackendKind,
 ) -> CvRun {
     let pixels = luma_frame_bytes(descriptor.width, descriptor.height);
-    CvRun::new(CvPathKind::Native, CvBackendKind::ScalarSpecialized)
+    CvRun::new(CvPathKind::Native, backend)
         .with_pixels(pixels, pixels)
         .with_io_bytes(pixels * passes, pixels)
 }
 
+/// Runs `op`, returning the backend that wrote most of its output pixels
+/// (`ScalarSpecialized` when no vector kernel noted any).
+pub(crate) fn tallied<T>(op: impl FnOnce() -> EidosResult<T>) -> EidosResult<(T, CvBackendKind)> {
+    let (result, backend) = eidos_frame::backend_tally::tally(CvBackendKind::ScalarSpecialized, op);
+    Ok((result?, backend))
+}
+
 /// Maps every pixel through `table` in place, returning the executor report
 /// and the backend that wrote most rows. The vector lookup runs where the
-/// backend has native 16-byte table lookups (AVX2, NEON); SSE2 has no byte
+/// backend has native table lookups (AVX2, NEON); SSE2 has no byte
 /// shuffle, and the portable lanes measured far slower than the scalar loop.
 pub(crate) fn apply_luma_lut_in_place(
     frame: &mut eidos_core::LumaFrame,
@@ -98,21 +108,19 @@ pub(crate) fn apply_luma_lut_in_place(
     validate_luma_dst(frame)?;
     validate_writable(frame.as_frame_mut())?;
     let vector = eidos_frame::vector::fast_channel_split();
-    let (report, backend) =
-        eidos_frame::backend_tally::tally(CvBackendKind::ScalarSpecialized, || {
-            row_execution::for_each_visible_row_mut(frame.as_frame_mut(), 0, |_, row| {
-                if vector {
-                    let (vector, backend) = lut_vector::lookup_row_in_place(row, table);
-                    crate::backend::note_vector_row(backend, row.len(), vector);
-                } else {
-                    for value in row {
-                        *value = table[*value as usize];
-                    }
+    tallied(|| {
+        row_execution::for_each_visible_row_mut(frame.as_frame_mut(), 0, |_, row| {
+            if vector {
+                let (full, backend) = lut_vector::lookup_row_in_place(row, table);
+                crate::backend::note_vector_row(backend, row.len(), full);
+            } else {
+                for value in row {
+                    *value = table[*value as usize];
                 }
-                Ok(())
-            })
-        });
-    Ok((report?, backend))
+            }
+            Ok(())
+        })
+    })
 }
 
 /// Whether the exact stretch runs on the vector layer: x86 and NEON builds.

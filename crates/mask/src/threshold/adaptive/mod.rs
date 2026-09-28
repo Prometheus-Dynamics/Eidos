@@ -3,7 +3,7 @@ use crate::BitMaskImage;
 use crate::ThresholdPolarity;
 use crate::telemetry::luma_to_mask_paths;
 use crate::threshold::baseline::{
-    AdaptiveGaussianThresholdWork, BradleyRothRule, LocalThresholdMode,
+    AdaptiveGaussianThresholdWork, BradleyRothRule, LocalStatsRule, LocalThresholdMode,
     adaptive_gaussian_threshold_rows, adaptive_mean_threshold_bitmask,
     adaptive_mean_threshold_bitmask_range, adaptive_mean_threshold_compact_runs,
     adaptive_mean_threshold_compact_runs_mask_range, adaptive_mean_threshold_compact_runs_range,
@@ -19,6 +19,8 @@ use crate::threshold::output::apply_threshold_output;
 mod adaptive_mean;
 mod integral_local_stats;
 mod mean_sauvola;
+#[cfg(test)]
+mod vector_tests;
 impl AdaptiveGaussianThreshold {
     pub fn new(config: AdaptiveThresholdConfig) -> Self {
         Self {
@@ -523,4 +525,16 @@ fn integral_window_sum(
         .saturating_add(integral[y0 * stride + x0])
         .saturating_sub(integral[y0 * stride + x1])
         .saturating_sub(integral[y1 * stride + x0])
+}
+
+/// `diagnostics` plus the retained window-statistics buffers.
+fn with_window_bytes(
+    mut diagnostics: ScratchDiagnostics,
+    window: &eidos_frame::window_stats::WindowStatsBuffers,
+) -> ScratchDiagnostics {
+    let bytes = window.capacity_bytes();
+    diagnostics.live_bytes = diagnostics.live_bytes.saturating_add(bytes);
+    diagnostics.capacity_bytes = diagnostics.capacity_bytes.saturating_add(bytes);
+    diagnostics.peak_capacity_bytes = diagnostics.peak_capacity_bytes.saturating_add(bytes);
+    diagnostics
 }

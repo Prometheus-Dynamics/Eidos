@@ -1,4 +1,6 @@
+use super::window_normalize::NormalizeRule;
 use super::*;
+use eidos_frame::window_stats::{IntegralRows, WindowStatsBuffers, integral_fits, window_fits};
 
 impl IntegralMeanStddevNormalize {
     pub fn new(config: IntegralMeanStddevNormalizeConfig) -> Self {
@@ -6,6 +8,7 @@ impl IntegralMeanStddevNormalize {
             config,
             integral: Vec::new(),
             squared_integral: Vec::new(),
+            window: WindowStatsBuffers::new(),
             metrics: CvMetricsState::new(CvOperationId::FilterIntegralMeanStddevNormalize),
         }
     }
@@ -23,6 +26,7 @@ impl IntegralMeanStddevNormalize {
                     .capacity()
                     .saturating_mul(std::mem::size_of::<u64>()),
             )
+            .saturating_add(self.window.capacity_bytes())
     }
 
     pub fn retained_capacity_bytes(&self) -> usize {
@@ -35,6 +39,7 @@ impl IntegralMeanStddevNormalize {
             config,
             integral,
             squared_integral,
+            window,
             metrics,
         } = self;
         metrics.measure(
@@ -42,8 +47,10 @@ impl IntegralMeanStddevNormalize {
             descriptor.fourcc,
             CvDimensions::from(&descriptor),
             || {
-                integral_normalize(*config, integral, squared_integral, args.frame)?;
-                Ok(((), scalar_in_place_luma_run(&descriptor, 2)))
+                let ((), backend) = tallied(|| {
+                    integral_normalize(*config, integral, squared_integral, window, args.frame)
+                })?;
+                Ok(((), in_place_luma_run(&descriptor, 2, backend)))
             },
         )
     }
@@ -53,6 +60,7 @@ fn integral_normalize(
     config: IntegralMeanStddevNormalizeConfig,
     integral: &mut Vec<u32>,
     squared_integral: &mut Vec<u64>,
+    window: &mut WindowStatsBuffers,
     frame: &mut eidos_core::LumaFrame,
 ) -> EidosResult<()> {
     validate_luma_dst(frame)?;
@@ -66,6 +74,10 @@ fn integral_normalize(
     let shape = frame.as_frame().plane_shape(0)?;
     let width = shape.width;
     let height = shape.height;
+    let rule = NormalizeRule::new(config.target_mean, config.target_stddev, config.min_stddev);
+    if window_fits(config.radius, width, height) && integral_fits(width, height) {
+        return integral_normalize_rows(rule, config.radius, window, frame, width, height);
+    }
     let integral_stride = width.saturating_add(1);
     let integral_len = integral_stride.saturating_mul(height.saturating_add(1));
     integral.clear();
@@ -99,9 +111,6 @@ fn integral_normalize(
     }
 
     let radius = config.radius;
-    let target_mean = config.target_mean as f32;
-    let target_stddev = config.target_stddev as f32;
-    let min_stddev = config.min_stddev as f32;
     for y in 0..height {
         let y0 = y.saturating_sub(radius);
         let y1 = y.saturating_add(radius).saturating_add(1).min(height);
@@ -112,12 +121,38 @@ fn integral_normalize(
             let sum = integral_sum(integral, integral_stride, x0, y0, x1, y1);
             let squared_sum = integral_sum_u64(squared_integral, integral_stride, x0, y0, x1, y1);
             let count = (x1 - x0).saturating_mul(y1 - y0).max(1) as f32;
-            let mean = sum as f32 / count;
-            let variance = (squared_sum as f32 / count - mean * mean).max(0.0);
-            let stddev = variance.sqrt().max(min_stddev);
-            let normalized = ((*pixel as f32 - mean) * (target_stddev / stddev)) + target_mean;
-            *pixel = normalized.round().clamp(0.0, 255.0) as u8;
+            *pixel = rule.value(*pixel, sum, squared_sum, count);
         }
+    }
+    Ok(())
+}
+
+/// The window route: a wrapping integral image, then every row normalized
+/// in place on the vector layer.
+fn integral_normalize_rows(
+    rule: NormalizeRule,
+    radius: usize,
+    window: &mut WindowStatsBuffers,
+    frame: &mut eidos_core::LumaFrame,
+    width: usize,
+    height: usize,
+) -> EidosResult<()> {
+    let (mut integral, values) = IntegralRows::new(window, width, height);
+    let mut planes = frame.as_frame_mut().planes_mut();
+    let Some(mut plane) = planes.pop() else {
+        return Err(EidosError::InvalidFrameDescriptor {
+            reason: "integral mean/stddev normalize frame has no luma plane",
+        });
+    };
+    let stride = plane.stride();
+    let data = plane.data();
+    for y in 0..height {
+        integral.push_row(y, integral_normalize_row(data, stride, y, "source")?);
+    }
+    for y in 0..height {
+        let row = &mut integral_normalize_row_mut(data, stride, y, "destination")?[..width];
+        values.copy_from_slice(row);
+        integral.window_row(rule, radius, y, values, row);
     }
     Ok(())
 }

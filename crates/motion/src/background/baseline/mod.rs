@@ -8,5 +8,5 @@ pub(crate) use crate::{
     RunningVarianceBackgroundConfig,
 };
 pub(crate) use eidos_core::EidosError;
-pub(crate) use eidos_frame::{LumaRows, LumaSourceKind, PackedChannels};
+pub(crate) use eidos_frame::{LumaRows, LumaSourceKind};
 pub(crate) use policies::*;

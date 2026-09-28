@@ -566,10 +566,9 @@ fn row_ring_mean_stddev_normalize_uses_local_windows_and_preserves_padding() {
     assert_eq!(&plane.data()[4..5], &[0xA5]);
     assert!(op.scratch_capacity_bytes() >= 4 * std::mem::size_of::<u32>());
     assert_eq!(op.retained_capacity_bytes(), op.scratch_capacity_bytes());
-    assert!(
-        op.scratch_capacity_bytes()
-            <= 4 * (std::mem::size_of::<u32>() + std::mem::size_of::<u64>())
-    );
+    // Native rows keep only per-column state: two column sums and two
+    // prefix rows of `i32`.
+    assert!(op.scratch_capacity_bytes() <= (4 * 4 + 2) * std::mem::size_of::<i32>());
 }
 
 #[test]

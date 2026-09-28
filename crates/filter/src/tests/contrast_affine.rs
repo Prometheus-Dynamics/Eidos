@@ -148,6 +148,9 @@ fn exact_affine_route_matches_between_serial_and_rayon_with_padding() {
 #[test]
 fn stretch_and_min_max_normalize_match_oracle_for_every_range_and_width() {
     let vector_build = crate::adjustments::STRETCH_ON_VECTOR_LAYER;
+    // Without the exact affine the table route runs on backends with native
+    // byte shuffles.
+    let vector_lut = eidos_frame::vector::fast_channel_split();
     for low in (0u8..=250).step_by(10) {
         for high in [low + 1, low.saturating_add(3), low.saturating_add(90), 255] {
             if high <= low || (low == 0 && high == 255) {
@@ -178,10 +181,12 @@ fn stretch_and_min_max_normalize_match_oracle_for_every_range_and_width() {
                     expected,
                     "{low}..{high} width {width}"
                 );
-                // Table rows run the vector lookup where channels split natively.
-                let expected_backend = if (vector_build && op.exact_affine.is_some())
-                    || (op.exact_affine.is_none() && eidos_frame::vector::fast_channel_split())
-                {
+                let vector_route = if op.exact_affine.is_some() {
+                    vector_build
+                } else {
+                    vector_lut
+                };
+                let expected_backend = if vector_route {
                     expected_lane_rows_backend(width, 0, width)
                 } else {
                     CvBackendKind::ScalarSpecialized
@@ -219,9 +224,8 @@ fn stretch_and_min_max_normalize_match_oracle_for_every_range_and_width() {
         })
         .exact_affine
         .is_some();
-        let expected_backend = if (vector_build && has_affine)
-            || (!has_affine && eidos_frame::vector::fast_channel_split())
-        {
+        let vector_route = (vector_build && has_affine) || vector_lut;
+        let expected_backend = if vector_route {
             expected_lane_rows_backend(width, 0, width)
         } else {
             CvBackendKind::ScalarSpecialized

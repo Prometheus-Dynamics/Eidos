@@ -25,6 +25,7 @@ mod sources;
 mod types;
 mod validation;
 pub mod vector;
+pub mod window_stats;
 
 pub use allocation::*;
 pub use output::*;

@@ -9,6 +9,7 @@ pub(crate) fn update_model_rows(
     let width = source_rows.width();
     let alpha = config.alpha;
     let threshold = f32::from(config.threshold);
+    let route = ModelRoute::select();
     eidos_frame::row_execution::for_each_visible_row_mut_with_aux(
         dst,
         0,
@@ -24,8 +25,9 @@ pub(crate) fn update_model_rows(
             if config.update_policy == BackgroundUpdatePolicy::AdaptAlways
                 && config.shadow_policy == BackgroundShadowPolicy::Disabled
             {
-                update_average_adapt_always_row(source_row, model_row, dst_data, alpha, threshold);
-                return Ok(());
+                return update_average_adapt_always_row(
+                    source_row, model_row, dst_data, alpha, threshold, route,
+                );
             }
             for (x, dst) in dst_data.iter_mut().enumerate() {
                 let current = f32::from(source_row.value(x)?);
@@ -56,6 +58,7 @@ pub(crate) fn update_variance_rows(
         absolute_threshold: f32::from(config.threshold),
         sigma_threshold: config.sigma_threshold,
     };
+    let route = ModelRoute::select();
     eidos_frame::row_execution::for_each_visible_row_mut_with_two_aux(
         dst,
         0,
@@ -73,14 +76,14 @@ pub(crate) fn update_variance_rows(
             if config.update_policy == BackgroundUpdatePolicy::AdaptAlways
                 && config.shadow_policy == BackgroundShadowPolicy::Disabled
             {
-                update_variance_adapt_always_row(
+                return update_variance_adapt_always_row(
                     source_row,
                     mean_row,
                     variance_row,
                     dst_data,
                     variance_update,
+                    route,
                 );
-                return Ok(());
             }
             for (x, dst) in dst_data.iter_mut().enumerate() {
                 let current = f32::from(source_row.value(x)?);

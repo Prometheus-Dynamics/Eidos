@@ -8,7 +8,7 @@ use eidos_core::{
     CvBackendKind, CvDimensions, CvInstrumentedOp, CvOperationId, CvPathDeclaration, CvPathKind,
     CvPathPolicy, FourCc,
 };
-use eidos_frame::row_execution;
+use eidos_frame::{backend_tally, row_execution};
 use std::mem::size_of;
 
 impl RunningVarianceBackground {
@@ -103,32 +103,29 @@ impl RunningVarianceBackground {
             });
         }
         let was_initialized = self.is_initialized();
-        let execution = if !was_initialized {
-            self.initialize(source_rows, args.dst.as_frame_mut())
-        } else if self.width != source_rows.width() || self.height != source_rows.len() {
-            Err(EidosError::IncompatibleFrames {
-                reason: "running-variance background model dimensions differ from source frame",
-            })
-        } else {
-            let result = update_variance_rows(
-                self.config,
-                source_rows,
-                &mut self.mean,
-                &mut self.variance,
-                args.dst.as_frame_mut(),
-            );
-            if result.is_ok() {
-                self.frames = self.frames.saturating_add(1);
+        let (execution, backend) = backend_tally::tally(CvBackendKind::ScalarSpecialized, || {
+            if !was_initialized {
+                self.initialize(source_rows, args.dst.as_frame_mut())
+            } else if self.width != source_rows.width() || self.height != source_rows.len() {
+                Err(EidosError::IncompatibleFrames {
+                    reason: "running-variance background model dimensions differ from source frame",
+                })
+            } else {
+                let result = update_variance_rows(
+                    self.config,
+                    source_rows,
+                    &mut self.mean,
+                    &mut self.variance,
+                    args.dst.as_frame_mut(),
+                );
+                if result.is_ok() {
+                    self.frames = self.frames.saturating_add(1);
+                }
+                result
             }
-            result
-        };
+        });
         if let Ok(report) = &execution {
-            self.metrics.select_backend(running_variance_backend(
-                self.config,
-                source.kind(),
-                source_rows.width(),
-                was_initialized,
-            ));
+            self.metrics.select_backend(backend);
             record_background_parallelism(&mut self.metrics, *report);
             let pixels = u64::from(descriptor.width) * u64::from(descriptor.height);
             self.metrics.record_pixels(pixels, pixels);
@@ -199,36 +196,6 @@ impl RunningVarianceBackground {
         Some(BackgroundConfidence {
             value: (1.0 - normalized / self.config.sigma_threshold.max(1.0)).clamp(0.0, 1.0),
         })
-    }
-}
-
-fn running_variance_backend(
-    config: RunningVarianceBackgroundConfig,
-    source_kind: LumaSourceKind,
-    width: usize,
-    updating_existing_model: bool,
-) -> CvBackendKind {
-    if !updating_existing_model
-        || width < 4
-        || config.update_policy != BackgroundUpdatePolicy::AdaptAlways
-        || config.shadow_policy != BackgroundShadowPolicy::Disabled
-        || !matches!(source_kind, LumaSourceKind::Native | LumaSourceKind::Nv12)
-    {
-        return CvBackendKind::ScalarSpecialized;
-    }
-    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
-    {
-        CvBackendKind::Neon
-    }
-    #[cfg(not(all(feature = "neon", target_arch = "aarch64")))]
-    {
-        #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
-        {
-            if eidos_core::detected_x86_features().supports(eidos_core::X86Feature::Sse2) {
-                return CvBackendKind::X86Sse2;
-            }
-        }
-        CvBackendKind::ScalarSpecialized
     }
 }
 

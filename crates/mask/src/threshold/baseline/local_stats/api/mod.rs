@@ -1,4 +1,5 @@
 pub(crate) use super::*;
+use eidos_frame::window_stats::{WindowStatsBuffers, box_window_rows, window_fits};
 #[derive(Clone, Copy)]
 pub(crate) enum LocalThresholdMode {
     Sauvola,
@@ -10,6 +11,7 @@ pub(crate) fn local_stats_threshold(
     config: LocalThresholdConfig,
     mode: LocalThresholdMode,
     scratch: &mut Scratch,
+    window: &mut WindowStatsBuffers,
 ) -> EidosResult<()> {
     let source = luma_source(args.src, LumaPolicy::PreferNative)?;
     validate_same_dimensions(args.src, args.dst.as_frame())?;
@@ -23,6 +25,25 @@ pub(crate) fn local_stats_threshold(
         return Err(EidosError::IncompatibleFrames {
             reason: "local threshold source luma shape and destination mask shape differ",
         });
+    }
+    if window_fits(config.radius, source_rows.width(), source_rows.len()) {
+        let k_milli = config.k_milli;
+        return match mode {
+            LocalThresholdMode::Sauvola => box_window_rows(
+                LocalStatsRule::<true> { k_milli },
+                config.radius,
+                source_rows,
+                &mut dst_rows,
+                window,
+            ),
+            LocalThresholdMode::Niblack => box_window_rows(
+                LocalStatsRule::<false> { k_milli },
+                config.radius,
+                source_rows,
+                &mut dst_rows,
+                window,
+            ),
+        };
     }
     local_stats_threshold_rows(config, mode, source_rows, &mut dst_rows, scratch)
 }
@@ -38,27 +59,12 @@ pub(crate) fn local_stats_threshold_rows(
     let width = src.width();
     let radius = config.radius;
     if matches!(src.kind(), LumaSourceKind::Native | LumaSourceKind::Nv12) {
-        if radius == 3 {
-            return local_stats_threshold_radius3_strided_rows::<1>(
-                config, mode, src, dst, scratch,
-            );
-        }
         return local_stats_threshold_strided_rows::<1>(config, mode, src, dst, scratch);
     }
     if src.kind() == LumaSourceKind::Yuyv {
-        if radius == 3 {
-            return local_stats_threshold_radius3_strided_rows::<2>(
-                config, mode, src, dst, scratch,
-            );
-        }
         return local_stats_threshold_strided_rows::<2>(config, mode, src, dst, scratch);
     }
     if let LumaSourceKind::PackedColor(channels) = src.kind() {
-        if radius == 3 {
-            return local_stats_threshold_radius3_packed_rows(
-                config, mode, src, dst, scratch, channels,
-            );
-        }
         return local_stats_threshold_packed_rows(config, mode, src, dst, scratch, channels);
     }
     let pixels = width.saturating_mul(height);

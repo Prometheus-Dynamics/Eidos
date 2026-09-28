@@ -245,6 +245,7 @@ pub struct IntegralMeanStddevNormalize {
     pub(crate) config: IntegralMeanStddevNormalizeConfig,
     pub(crate) integral: Vec<u32>,
     pub(crate) squared_integral: Vec<u64>,
+    pub(crate) window: eidos_frame::window_stats::WindowStatsBuffers,
     pub(crate) metrics: CvMetricsState,
 }
 
@@ -260,6 +261,7 @@ pub struct RowRingMeanStddevNormalize {
     pub(crate) config: RowRingMeanStddevNormalizeConfig,
     pub(crate) column_sums: Vec<u32>,
     pub(crate) column_squared_sums: Vec<u64>,
+    pub(crate) window: eidos_frame::window_stats::WindowStatsBuffers,
     pub(crate) metrics: CvMetricsState,
 }
 

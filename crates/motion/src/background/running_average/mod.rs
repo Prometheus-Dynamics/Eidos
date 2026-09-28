@@ -4,7 +4,7 @@ use eidos_core::{
     CvBackendKind, CvDimensions, CvInstrumentedOp, CvOperationId, CvPathDeclaration, CvPathKind,
     CvPathPolicy, FourCc,
 };
-use eidos_frame::{LumaSourceKind, row_execution};
+use eidos_frame::{LumaSourceKind, backend_tally, row_execution};
 use std::mem::size_of;
 
 impl RunningAverageBackground {
@@ -96,27 +96,28 @@ impl RunningAverageBackground {
                 reason: "running-average background source luma and destination mask shapes differ",
             });
         }
-        let execution = if !self.is_initialized() {
-            self.initialize(source_rows, args.dst.as_frame_mut())
-        } else if self.width != source_rows.width() || self.height != source_rows.len() {
-            Err(EidosError::IncompatibleFrames {
-                reason: "running-average background model dimensions differ from source frame",
-            })
-        } else {
-            let result = update_model_rows(
-                self.config,
-                source_rows,
-                &mut self.model,
-                args.dst.as_frame_mut(),
-            );
-            if result.is_ok() {
-                self.frames = self.frames.saturating_add(1);
+        let (execution, backend) = backend_tally::tally(CvBackendKind::ScalarSpecialized, || {
+            if !self.is_initialized() {
+                self.initialize(source_rows, args.dst.as_frame_mut())
+            } else if self.width != source_rows.width() || self.height != source_rows.len() {
+                Err(EidosError::IncompatibleFrames {
+                    reason: "running-average background model dimensions differ from source frame",
+                })
+            } else {
+                let result = update_model_rows(
+                    self.config,
+                    source_rows,
+                    &mut self.model,
+                    args.dst.as_frame_mut(),
+                );
+                if result.is_ok() {
+                    self.frames = self.frames.saturating_add(1);
+                }
+                result
             }
-            result
-        };
+        });
         if let Ok(report) = &execution {
-            self.metrics
-                .select_backend(CvBackendKind::ScalarSpecialized);
+            self.metrics.select_backend(backend);
             record_background_parallelism(&mut self.metrics, *report);
             let pixels = u64::from(descriptor.width) * u64::from(descriptor.height);
             self.metrics.record_pixels(pixels, pixels);

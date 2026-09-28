@@ -489,7 +489,7 @@ fn running_background_models_match_one_and_two_thread_pools_across_luma_sources(
             .with_metrics_level(CvMetricsLevel::Summary);
         let mut serial_average_dst = motion_mask(WIDTH as u32, HEIGHT as u32, DST_PADDING);
         let mut parallel_average_dst = motion_mask(WIDTH as u32, HEIGHT as u32, DST_PADDING);
-        for frame in &frames {
+        for (step, frame) in frames.iter().enumerate() {
             serial_pool
                 .install(|| {
                     serial_average.apply(RunningAverageBackgroundArgs {
@@ -527,7 +527,7 @@ fn running_background_models_match_one_and_two_thread_pools_across_luma_sources(
             assert_eq!(parallel_average.metrics().worker_threads, 2);
             assert_eq!(
                 parallel_average.metrics().selected_backend,
-                CvBackendKind::ScalarSpecialized
+                expected_background_backend(format, step > 0 && !exercises_conditional_update)
             );
             assert_mask_padding(&serial_average_dst, WIDTH, HEIGHT, DST_PADDING);
             assert_mask_padding(&parallel_average_dst, WIDTH, HEIGHT, DST_PADDING);
@@ -593,10 +593,7 @@ fn running_background_models_match_one_and_two_thread_pools_across_luma_sources(
             assert_eq!(parallel_variance.metrics().worker_threads, 2);
             assert_eq!(
                 parallel_variance.metrics().selected_backend,
-                expected_running_variance_backend(
-                    format,
-                    step > 0 && !exercises_conditional_update
-                )
+                expected_background_backend(format, step > 0 && !exercises_conditional_update)
             );
             assert_mask_padding(&serial_variance_dst, WIDTH, HEIGHT, DST_PADDING);
             assert_mask_padding(&parallel_variance_dst, WIDTH, HEIGHT, DST_PADDING);
@@ -606,32 +603,22 @@ fn running_background_models_match_one_and_two_thread_pools_across_luma_sources(
     }
 }
 
+/// The backend an always-adapt model update of `format` reports: the one
+/// `dispatch` selects, except for native and YUYV luma on `wide` and every layout on
+/// the portable arrays, which keep the scalar loops (both report
+/// `ScalarSpecialized`). The first frame and the conditional policies stay
+/// scalar.
 #[cfg(feature = "rayon")]
-fn expected_running_variance_backend(
-    format: FixtureFormat,
-    native_simd_route: bool,
-) -> CvBackendKind {
-    if !native_simd_route
-        || !matches!(
-            format,
-            FixtureFormat::R8 | FixtureFormat::Grey | FixtureFormat::Nv12
-        )
-    {
-        return CvBackendKind::ScalarSpecialized;
-    }
-    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
-    {
-        CvBackendKind::Neon
-    }
-    #[cfg(not(all(feature = "neon", target_arch = "aarch64")))]
-    {
-        #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
-        {
-            if eidos_core::detected_x86_features().supports(eidos_core::X86Feature::Sse2) {
-                return CvBackendKind::X86Sse2;
-            }
-        }
+fn expected_background_backend(format: FixtureFormat, adapt_always_update: bool) -> CvBackendKind {
+    let backend = eidos_frame::window_stats::dispatched_backend();
+    let native = matches!(
+        format,
+        FixtureFormat::R8 | FixtureFormat::Grey | FixtureFormat::Nv12 | FixtureFormat::Yuyv
+    );
+    if !adapt_always_update || (native && backend == CvBackendKind::PortableSimd) {
         CvBackendKind::ScalarSpecialized
+    } else {
+        backend
     }
 }
 

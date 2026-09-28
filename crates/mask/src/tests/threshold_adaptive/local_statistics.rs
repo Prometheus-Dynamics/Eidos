@@ -149,11 +149,10 @@ fn sauvola_radius_three_matches_local_statistics_oracle() {
         LocalStatisticsOracleMode::Sauvola,
     );
     let diagnostics = threshold.scratch_diagnostics();
-    assert_eq!(diagnostics.named_regions, 2);
-    assert!(
-        diagnostics.peak_capacity_bytes
-            <= 7 * (std::mem::size_of::<u16>() + std::mem::size_of::<u32>())
-    );
+    // Native rows keep only per-column state: two column sums and two prefix
+    // rows of `i32`.
+    assert_eq!(diagnostics.named_regions, 0);
+    assert!(diagnostics.peak_capacity_bytes <= (4 * 7 + 2) * std::mem::size_of::<i32>());
     let plane = mask.as_frame().planes().pop().expect("mask plane");
     for y in 0..7 {
         let row = &plane.data()[y * 9..y * 9 + 7];

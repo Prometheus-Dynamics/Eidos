@@ -1,3 +1,4 @@
+use super::tile_vector::{StretchRange, map_tiles_row};
 use super::*;
 
 impl TilePercentileContrastStretch {
@@ -33,8 +34,8 @@ impl TilePercentileContrastStretch {
             descriptor.fourcc,
             CvDimensions::from(&descriptor),
             || {
-                percentile_stretch(*config, histogram, args.frame)?;
-                Ok(((), scalar_in_place_luma_run(&descriptor, 2)))
+                let ((), backend) = tallied(|| percentile_stretch(*config, histogram, args.frame))?;
+                Ok(((), in_place_luma_run(&descriptor, 2, backend)))
             },
         )
     }
@@ -71,9 +72,12 @@ fn percentile_stretch(
     let stride = plane.stride();
     let data = plane.data();
 
+    // Each band of tiles gathers its histograms, then maps its rows.
+    let mut maps = Vec::with_capacity(tiles_x);
     for tile_y in 0..tiles_y {
         let y0 = tile_y * tile_height;
         let y1 = y0.saturating_add(tile_height).min(height);
+        maps.clear();
         for tile_x in 0..tiles_x {
             let x0 = tile_x * tile_width;
             let x1 = x0.saturating_add(tile_width).min(width);
@@ -91,27 +95,24 @@ fn percentile_stretch(
             }
             let total = (x1 - x0).saturating_mul(y1 - y0) as u32;
             if total == 0 {
+                maps.push(None);
                 continue;
             }
             let low = percentile_from_histogram(histogram, total, config.low_percentile_milli);
             let high = percentile_from_histogram(histogram, total, config.high_percentile_milli);
-            if low >= high {
-                continue;
-            }
-            let low_i = low as i32;
-            let range = (high as i32 - low_i).max(1);
-            for y in y0..y1 {
-                let row_start = y.saturating_mul(stride);
-                let row = data
-                    .get_mut(row_start..row_start.saturating_add(stride))
-                    .ok_or(EidosError::InvalidFrameDescriptor {
-                        reason: "tile percentile contrast destination row is outside frame data",
-                    })?;
-                for value in &mut row[x0..x1] {
-                    let scaled = ((*value as i32 - low_i) * 255 + range / 2) / range;
-                    *value = scaled.clamp(0, 255) as u8;
-                }
-            }
+            maps.push((low < high).then_some(StretchRange {
+                low,
+                range: high - low,
+            }));
+        }
+        for y in y0..y1 {
+            let row_start = y.saturating_mul(stride);
+            let row = data
+                .get_mut(row_start..row_start.saturating_add(stride))
+                .ok_or(EidosError::InvalidFrameDescriptor {
+                    reason: "tile percentile contrast destination row is outside frame data",
+                })?;
+            map_tiles_row(&mut row[..width], tile_width, &maps);
         }
     }
     Ok(())
