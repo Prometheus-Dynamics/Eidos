@@ -178,11 +178,8 @@ fn mask_frame(
                     1,
                 )
             };
-            if let ColorMaskConfig::LumaRange { min, max } = *config {
-                let source = LumaRangeSource::Packed(channels, crate::rows::native_lanes());
-                let (rows, backend) = luma_range_frame(source, min, max, src_width, src_rows, dst)?;
-                return Ok(rows.on(run(backend)));
-            }
+            // Packed luma ranges stay on the serial rows: through the row
+            // executor, three-byte rows measured 1.2x slower on the CM5.
             let backend = mask_rows(config, channels, src_width, src_rows, &mut dst_rows)?;
             Ok(run(backend))
         }

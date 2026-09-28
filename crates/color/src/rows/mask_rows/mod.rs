@@ -6,8 +6,8 @@ use eidos_frame::{
     range_mask_u8_row_with_backend, read_rgba8, rgb8_luma, yuv_to_rgb8,
 };
 
-/// Writes the packed color mask for any range but a luma range (see
-/// [`luma_range_source_row`]) and returns the backend of its per-pixel test.
+/// Writes the packed color mask and returns the backend of its per-pixel
+/// test: the vector rows for a luma range, scalar range tests otherwise.
 pub(crate) fn mask_rows(
     config: &ColorMaskConfig,
     channels: PackedChannels,
@@ -15,6 +15,9 @@ pub(crate) fn mask_rows(
     src: eidos_core::VisibleRows<'_>,
     dst: &mut eidos_core::VisibleRowsMut<'_>,
 ) -> EidosResult<CvBackendKind> {
+    if let ColorMaskConfig::LumaRange { min, max } = config {
+        return mask_luma_range_rows(*min, *max, channels, width, src, dst);
+    }
     if let ColorMaskConfig::AlphaRange { min, max } = config {
         return mask_alpha_range_rows(*min, *max, channels, width, src, dst)
             .map(|()| CvBackendKind::ScalarSpecialized);
@@ -176,10 +179,6 @@ fn mask_alpha_range_rows(
 /// Where a luma-range mask reads its luma.
 #[derive(Clone, Copy)]
 pub(crate) enum LumaRangeSource {
-    /// Packed RGB, with whether the vector rows run: on native lanes (x86,
-    /// NEON); the portable lanes lose to the scalar luma rows plus a byte
-    /// range test.
-    Packed(PackedChannels, bool),
     /// Every other byte of a `YUYV` row.
     Yuyv,
     /// An `NV12` luma plane row.
@@ -197,23 +196,6 @@ pub(crate) fn luma_range_source_row(
     dst: &mut [u8],
 ) -> EidosResult<CvBackendKind> {
     match source {
-        LumaRangeSource::Packed(channels, native) => {
-            let pixels = width
-                .min(src.len() / channels.bytes_per_pixel())
-                .min(dst.len());
-            let dst = &mut dst[..pixels];
-            if native {
-                return Ok(crate::rows::luma_range_mask_row(
-                    channels, min, max, pixels, src, dst,
-                ));
-            }
-            // The shared row kernel writes the same truncating Rec.601 luma
-            // as `rgb8_luma`; the range test then runs as one branch-free
-            // byte loop.
-            eidos_frame::packed_luma_row(channels, pixels, src, dst);
-            luma_range_mask_in_place(min, max, dst);
-            Ok(CvBackendKind::ScalarSpecialized)
-        }
         LumaRangeSource::Yuyv => {
             let pixels = width.min(dst.len());
             if src.len() >= 2 * pixels {
@@ -230,6 +212,58 @@ pub(crate) fn luma_range_source_row(
             range_mask_u8_row_with_backend(min, max, width, src, dst).map(|(_, backend)| backend)
         }
     }
+}
+
+/// Runs the vector rows on native lanes (x86, NEON); the portable lanes lose
+/// to the scalar luma rows plus a byte range test.
+fn mask_luma_range_rows(
+    min: u8,
+    max: u8,
+    channels: PackedChannels,
+    width: usize,
+    src: eidos_core::VisibleRows<'_>,
+    dst: &mut eidos_core::VisibleRowsMut<'_>,
+) -> EidosResult<CvBackendKind> {
+    let native = crate::rows::native_lanes();
+    let (result, backend) =
+        eidos_frame::backend_tally::tally(CvBackendKind::ScalarSpecialized, || {
+            let mut result = Ok(());
+            dst.for_each_row_mut(|y, mut dst_row| {
+                if result.is_err() {
+                    return;
+                }
+                let Some(src_row) = src.row(y) else {
+                    result = Err(EidosError::InvalidFrameDescriptor {
+                        reason: "color mask source row is outside frame data",
+                    });
+                    return;
+                };
+                let pixels = width
+                    .min(src_row.data().len() / channels.bytes_per_pixel())
+                    .min(dst_row.data().len());
+                let dst = &mut dst_row.data()[..pixels];
+                let backend = if native {
+                    crate::rows::luma_range_mask_row(
+                        channels,
+                        min,
+                        max,
+                        pixels,
+                        src_row.data(),
+                        dst,
+                    )
+                } else {
+                    // The shared row kernel writes the same truncating Rec.601
+                    // luma as `rgb8_luma`; the range test then runs as one
+                    // branch-free byte loop.
+                    eidos_frame::packed_luma_row(channels, pixels, src_row.data(), dst);
+                    luma_range_mask_in_place(min, max, dst);
+                    CvBackendKind::ScalarSpecialized
+                };
+                eidos_frame::backend_tally::note(backend, pixels);
+            });
+            result
+        });
+    result.map(|()| backend)
 }
 
 /// Replaces each luma byte with 255 when it lies in `min..=max`, else 0.
