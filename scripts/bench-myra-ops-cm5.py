@@ -59,6 +59,17 @@ RAW_FIELDS = (
     "output_height",
     "checksum",
 )
+# Memory columns appended by the runners at csv_schema_version=3. They are
+# only populated in bench-myra-opencv5-matrix.py's separate --heap pass, never
+# in timing samples, so this script requires them empty and drops them.
+HEAP_FIELDS = (
+    "heap_allocs",
+    "heap_alloc_bytes",
+    "heap_peak_extra_bytes",
+    "heap_retained_bytes",
+    "heap_setup_bytes",
+)
+RUNNER_FIELDS = (*RAW_FIELDS, *HEAP_FIELDS)
 ROUTE_SIDECAR_FIELDS = (
     "schema_version",
     "compiled_profile",
@@ -1395,15 +1406,21 @@ def read_raw_csv(
             else:
                 data_lines.append(line)
     reader = csv.DictReader(data_lines)
-    if tuple(reader.fieldnames or ()) != RAW_FIELDS:
+    if tuple(reader.fieldnames or ()) != RUNNER_FIELDS:
         raise RuntimeError(f"unexpected CSV schema in {path}: {reader.fieldnames}")
     rows = list(reader)
+    for row in rows:
+        populated = [field for field in HEAP_FIELDS if row.get(field) != ""]
+        if populated:
+            raise RuntimeError(f"timing CSV {path} carries heap measurements: {populated}")
+    rows = [{field: row.get(field) for field in RAW_FIELDS} for row in rows]
     if not rows:
         raise RuntimeError(f"benchmark CSV contains no rows: {path}")
 
     expected_metadata = {
         "format": "eidos-myra-opencv5-matrix-v2",
-        "csv_schema_version": "2",
+        "csv_schema_version": "3",
+        "heap_counter": "absent",
         "reference_kind_vocabulary": REFERENCE_KIND_VOCABULARY,
         "implementation": profile.expected_implementation,
         "runner": "crates/benches/src/bin/myra_ops_matrix.rs",

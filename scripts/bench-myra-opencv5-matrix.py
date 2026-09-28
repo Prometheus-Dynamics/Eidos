@@ -71,6 +71,46 @@ RAW_FIELDS = [
     "output_height",
     "checksum",
 ]
+# Per-cell memory columns appended by both runners (csv_schema_version=3). They
+# are empty unless the runner was started with the tools/heap_counter shim in
+# LD_PRELOAD, which only the separate --heap pass does.
+HEAP_FIELDS = [
+    "heap_allocs",
+    "heap_alloc_bytes",
+    "heap_peak_extra_bytes",
+    "heap_retained_bytes",
+    "heap_setup_bytes",
+]
+HARNESS_FIELDS = [*RAW_FIELDS, *HEAP_FIELDS]
+CSV_SCHEMA_VERSION = "3"
+HEAP_PROBE_DEFINITION = (
+    "one untimed call after the timed samples;"
+    "heap_allocs and heap_alloc_bytes count allocation calls and requested bytes during it;"
+    "heap_peak_extra_bytes=peak live minus live before it;"
+    "heap_retained_bytes=live after minus live before it;"
+    "heap_setup_bytes=live after warmup minus the low-water live since the previous cell "
+    "or source checkpoint;"
+    "live bytes use malloc_usable_size"
+)
+HEAP_SHIM_DIR = ROOT / "tools/heap_counter"
+HEAP_PASS_SAMPLES = 1
+HEAP_PASS_MIN_SAMPLE_MS = 0.001
+HEAP_PASS_MAX_BATCH = 1
+HEAP_AGGREGATE_FIELDS = [
+    "heap_eidos_fewer_allocs",
+    "heap_opencv_fewer_allocs",
+    "heap_equal_allocs",
+    "heap_eidos_lower_peak",
+    "heap_opencv_lower_peak",
+    "heap_equal_peak",
+    "heap_zero_peak_both",
+    "heap_zero_peak_eidos_only",
+    "heap_zero_peak_opencv_only",
+    "heap_peak_ratio_cells",
+    "heap_opencv_over_eidos_peak_geomean",
+    "heap_eidos_allocs_per_call_total",
+    "heap_opencv_allocs_per_call_total",
+]
 EXPECTED_CELL_FIELDS = [
     "category",
     "benchmark_operation",
@@ -238,6 +278,15 @@ def parse_args() -> argparse.Namespace:
         "--smoke",
         action="store_true",
         help="Run every selected cell once with batch=1; validates coverage but is not performance evidence",
+    )
+    parser.add_argument(
+        "--heap",
+        action="store_true",
+        help=(
+            "after the timing pass, build tools/heap_counter and run both runners again "
+            "in a separate heap-only pass (LD_PRELOAD, one sample, batch=1) to record "
+            "per-operation heap allocations; timing samples never run under the shim"
+        ),
     )
     args = parser.parse_args()
     if args.smoke:
@@ -443,12 +492,27 @@ def pinned(command: list[str], cpu_affinity: str | None) -> list[str]:
     return ["taskset", "-c", cpu_affinity, *command]
 
 
-def read_raw(path: pathlib.Path) -> list[dict[str, str]]:
+def is_integer_text(value: str, *, signed: bool = False) -> bool:
+    digits = value[1:] if signed and value.startswith("-") else value
+    return digits.isdecimal()
+
+
+def read_raw(path: pathlib.Path, *, heap: bool = False) -> list[dict[str, str]]:
+    """Reads one runner CSV. Memory columns must be integers in a heap pass
+    and empty otherwise, so a timing pass can never carry shim measurements."""
     lines = [line for line in path.read_text().splitlines() if line and not line.startswith("#")]
     reader = csv.DictReader(lines)
-    if reader.fieldnames != RAW_FIELDS:
+    if reader.fieldnames != HARNESS_FIELDS:
         raise SystemExit(f"unexpected schema in {path}: {reader.fieldnames}")
     rows = list(reader)
+    for row in rows:
+        for field in HEAP_FIELDS:
+            value = row[field]
+            if heap:
+                if not is_integer_text(value, signed=field == "heap_retained_bytes"):
+                    raise SystemExit(f"invalid {field} in heap pass {path}: {value!r}")
+            elif value != "":
+                raise SystemExit(f"timing CSV {path} carries heap measurement {field}={value!r}")
     invalid_reference_kinds = sorted(
         {row["reference_kind"] for row in rows} - REFERENCE_KINDS
     )
@@ -494,11 +558,13 @@ def read_metadata(path: pathlib.Path) -> dict[str, str]:
     return metadata
 
 
-def validate_runner_manifest(path: pathlib.Path) -> dict[str, str]:
+def validate_runner_manifest(path: pathlib.Path, *, heap: bool = False) -> dict[str, str]:
     metadata = read_metadata(path)
     expected = {
         "format": "eidos-myra-opencv5-matrix-v2",
-        "csv_schema_version": "2",
+        "csv_schema_version": CSV_SCHEMA_VERSION,
+        "heap_counter": "preloaded" if heap else "absent",
+        "heap_probe": HEAP_PROBE_DEFINITION,
         "reference_kind_vocabulary": REFERENCE_KIND_VOCABULARY,
         "full_matrix_named_operation_variants": str(
             EXPECTED_FULL_NAMED_OPERATION_VARIANTS
@@ -641,7 +707,7 @@ def load_reuse_evidence(
         provenance,
         {
             "format": "eidos-myra-opencv5-matrix-provenance-v2",
-            "csv_schema_version": "2",
+            "csv_schema_version": CSV_SCHEMA_VERSION,
             "reference_kind_vocabulary": REFERENCE_KIND_VOCABULARY,
             "smoke": str(args.smoke).lower(),
             "input_sha256": sha256(args.input),
@@ -896,14 +962,25 @@ def write_runner_samples(
     with path.open("w", newline="") as target:
         for key, value in metadata.items():
             target.write(f"# {key}={value}\n")
-        writer = csv.DictWriter(target, fieldnames=RAW_FIELDS)
+        writer = csv.DictWriter(target, fieldnames=HARNESS_FIELDS)
         writer.writeheader()
         writer.writerows(rows)
 
 
-def write_csv(path: pathlib.Path, fieldnames: list[str], rows: list[dict[str, object]]) -> None:
+def write_csv(
+    path: pathlib.Path,
+    fieldnames: list[str],
+    rows: list[dict[str, object]],
+    *,
+    ignore_extra: bool = False,
+) -> None:
     with path.open("w", newline="") as target:
-        writer = csv.DictWriter(target, fieldnames=fieldnames)
+        writer = csv.DictWriter(
+            target,
+            fieldnames=fieldnames,
+            restval="",
+            extrasaction="ignore" if ignore_extra else "raise",
+        )
         writer.writeheader()
         writer.writerows(rows)
 
@@ -1060,6 +1137,165 @@ def summarize_cells(
             }
         )
     return summary
+
+
+def heap_cells_by_key(
+    rows: list[dict[str, str]],
+    implementation: str,
+    timing_checksums: dict[tuple[str, str, str, str], str],
+    *,
+    context: str,
+) -> dict[tuple[str, str, str, str], dict[str, int]]:
+    """One heap row per cell; its checksum must equal the timing pass's, so the
+    heap pass provably ran the same operation on the same input."""
+    result: dict[tuple[str, str, str, str], dict[str, int]] = {}
+    for row in rows:
+        key = cell_key(row)
+        if row["implementation"] != implementation or key in result:
+            raise SystemExit(f"{context} has an unexpected or duplicate row for {key}")
+        if timing_checksums.get(key) != row["checksum"]:
+            raise SystemExit(
+                f"{context} checksum differs from the timing pass for {key}: "
+                f"{row['checksum']} != {timing_checksums.get(key)}"
+            )
+        result[key] = {field: int(row[field], 10) for field in HEAP_FIELDS}
+    if set(result) != set(timing_checksums):
+        raise SystemExit(f"{context} cell set differs from the timing pass")
+    return result
+
+
+def compare_lower(eidos: int, opencv: int) -> str:
+    return "eidos" if eidos < opencv else "opencv" if opencv < eidos else "tie"
+
+
+def attach_heap_columns(
+    cells: list[dict[str, object]],
+    eidos_heap: dict[tuple[str, str, str, str], dict[str, int]],
+    opencv_heap: dict[tuple[str, str, str, str], dict[str, int]],
+) -> None:
+    for cell in cells:
+        key = (
+            str(cell["category"]),
+            str(cell["operation"]),
+            str(cell["input_format"]),
+            str(cell["output_format"]),
+        )
+        eidos = eidos_heap[key]
+        opencv = opencv_heap[key]
+        for prefix, values in (("eidos", eidos), ("opencv", opencv)):
+            for field in HEAP_FIELDS:
+                cell[f"{prefix}_{field}"] = values[field]
+        eidos_peak = eidos["heap_peak_extra_bytes"]
+        opencv_peak = opencv["heap_peak_extra_bytes"]
+        cell["heap_fewer_allocs"] = compare_lower(eidos["heap_allocs"], opencv["heap_allocs"])
+        cell["heap_lower_peak_extra"] = compare_lower(eidos_peak, opencv_peak)
+        cell["heap_opencv_over_eidos_peak_extra"] = (
+            f"{opencv_peak / eidos_peak:.6f}" if eidos_peak > 0 and opencv_peak > 0 else "n/a"
+        )
+
+
+def heap_group_summary(members: list[dict[str, object]]) -> dict[str, object]:
+    """Zero-peak cells are counted, never divided: a geomean needs both sides
+    to have allocated during the probe call."""
+    eidos_allocs = [int(cell["eidos_heap_allocs"]) for cell in members]  # type: ignore[arg-type]
+    opencv_allocs = [int(cell["opencv_heap_allocs"]) for cell in members]  # type: ignore[arg-type]
+    eidos_peaks = [int(cell["eidos_heap_peak_extra_bytes"]) for cell in members]  # type: ignore[arg-type]
+    opencv_peaks = [int(cell["opencv_heap_peak_extra_bytes"]) for cell in members]  # type: ignore[arg-type]
+    ratios = [
+        opencv_peak / eidos_peak
+        for eidos_peak, opencv_peak in zip(eidos_peaks, opencv_peaks)
+        if eidos_peak > 0 and opencv_peak > 0
+    ]
+    return {
+        "heap_eidos_fewer_allocs": sum(e < o for e, o in zip(eidos_allocs, opencv_allocs)),
+        "heap_opencv_fewer_allocs": sum(o < e for e, o in zip(eidos_allocs, opencv_allocs)),
+        "heap_equal_allocs": sum(e == o for e, o in zip(eidos_allocs, opencv_allocs)),
+        "heap_eidos_lower_peak": sum(e < o for e, o in zip(eidos_peaks, opencv_peaks)),
+        "heap_opencv_lower_peak": sum(o < e for e, o in zip(eidos_peaks, opencv_peaks)),
+        "heap_equal_peak": sum(e == o for e, o in zip(eidos_peaks, opencv_peaks)),
+        "heap_zero_peak_both": sum(e == 0 and o == 0 for e, o in zip(eidos_peaks, opencv_peaks)),
+        "heap_zero_peak_eidos_only": sum(
+            e == 0 and o > 0 for e, o in zip(eidos_peaks, opencv_peaks)
+        ),
+        "heap_zero_peak_opencv_only": sum(
+            o == 0 and e > 0 for e, o in zip(eidos_peaks, opencv_peaks)
+        ),
+        "heap_peak_ratio_cells": len(ratios),
+        "heap_opencv_over_eidos_peak_geomean": f"{geomean(ratios):.6f}" if ratios else "n/a",
+        "heap_eidos_allocs_per_call_total": sum(eidos_allocs),
+        "heap_opencv_allocs_per_call_total": sum(opencv_allocs),
+    }
+
+
+def heap_aggregate(cells: list[dict[str, object]]) -> list[dict[str, object]]:
+    """Memory section of aggregate_summary.csv: overall and per category over
+    every declared-FourCC cell (memory has no semantic-parity partition)."""
+    groups: dict[str, list[dict[str, object]]] = defaultdict(list)
+    for cell in cells:
+        groups[str(cell["category"])].append(cell)
+    output: list[dict[str, object]] = []
+    for group_type, category, members in [
+        ("overall", "ALL", list(cells)),
+        *[("category", name, groups[name]) for name in sorted(groups)],
+    ]:
+        output.append(
+            {
+                "weighting": "declared_fourcc",
+                "scope": "heap_memory",
+                "group_type": group_type,
+                "category": category,
+                "input_format": "ALL",
+                "cells": len(members),
+                **heap_group_summary(members),
+            }
+        )
+    return output
+
+
+def heap_report_lines(heap_rows: list[dict[str, object]], heap_warmup: int) -> list[str]:
+    lines = [
+        "## Heap memory (separate untimed pass)",
+        "",
+        (
+            "Measured by a second run of both runners under the same `tools/heap_counter` "
+            f"LD_PRELOAD shim ({HEAP_PASS_SAMPLES} sample, batch={HEAP_PASS_MAX_BATCH}, "
+            f"warmup={heap_warmup}); timings above come from the shim-free pass. Per cell, "
+            "one extra untimed call is bracketed by counter snapshots: allocations and "
+            "requested bytes during it, and its peak live heap above the live heap before it. "
+            "Peak ratios are `OpenCV / Eidos` (above 1.0 means Eidos peaks lower) over cells "
+            "where both sides allocate; zero-allocation cells are counted separately."
+        ),
+        "",
+        "| Group | Cells | Eidos fewer allocs | OpenCV fewer allocs | Equal allocs | "
+        "Eidos lower peak | OpenCV lower peak | Equal peak | Zero peak (both / Eidos only / OpenCV only) | "
+        "OpenCV/Eidos peak geomean (cells) | Eidos allocs/call total | OpenCV allocs/call total |",
+        "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
+    ]
+    for row in heap_rows:
+        label = "overall" if row["group_type"] == "overall" else str(row["category"])
+        geomean_value = str(row["heap_opencv_over_eidos_peak_geomean"])
+        geomean_display = geomean_value if geomean_value == "n/a" else f"{geomean_value}×"
+        lines.append(
+            f"| {label} | {row['cells']} | {row['heap_eidos_fewer_allocs']} | "
+            f"{row['heap_opencv_fewer_allocs']} | {row['heap_equal_allocs']} | "
+            f"{row['heap_eidos_lower_peak']} | {row['heap_opencv_lower_peak']} | "
+            f"{row['heap_equal_peak']} | {row['heap_zero_peak_both']} / "
+            f"{row['heap_zero_peak_eidos_only']} / {row['heap_zero_peak_opencv_only']} | "
+            f"{geomean_display} ({row['heap_peak_ratio_cells']}) | "
+            f"{row['heap_eidos_allocs_per_call_total']} | "
+            f"{row['heap_opencv_allocs_per_call_total']} |"
+        )
+    lines += [
+        "",
+        (
+            "Per-cell values (`*_heap_allocs`, `*_heap_alloc_bytes`, `*_heap_peak_extra_bytes`, "
+            "`*_heap_retained_bytes`, `*_heap_setup_bytes`) are in `cell_summary.csv`. "
+            "`heap_setup_bytes` is informational: it includes destination and scratch "
+            "buffers each runner allocates before warmup, which differ by runner design."
+        ),
+        "",
+    ]
+    return lines
 
 
 def physical_format(name: str) -> str:
@@ -1231,6 +1467,7 @@ def write_report(
     rust_target_cpu: str,
     reuse_selection: str | None = None,
     reuse_source_cells: int | None = None,
+    heap_section: list[str] | None = None,
 ) -> None:
     unexpected = sum(cell["equivalence_status"] == "unexpected_checksum_mismatch" for cell in cells)
     lines = [
@@ -1324,6 +1561,8 @@ def write_report(
                 f"| {scope} | {row['category']} | {row['cells']} | {row['eidos_wins']} | "
                 f"{row['opencv_wins']} | {row['opencv_over_eidos_geomean']}× |"
             )
+    if heap_section is not None:
+        lines += ["", *heap_section[:-1]]
     lines += [
         "",
         (
@@ -1340,6 +1579,138 @@ def write_report(
         "",
     ]
     path.write_text("\n".join(lines))
+
+
+@dataclass(frozen=True)
+class HeapPass:
+    eidos: dict[tuple[str, str, str, str], dict[str, int]]
+    opencv: dict[tuple[str, str, str, str], dict[str, int]]
+    warmup: int
+    shim: pathlib.Path
+    build_command: list[str]
+    eidos_command: list[str]
+    opencv_command: list[str]
+
+    def provenance_lines(self) -> list[str]:
+        return [
+            "heap_pass=true",
+            "heap_pass_mode=separate_untimed_pass_after_timing",
+            f"heap_pass_samples={HEAP_PASS_SAMPLES}",
+            f"heap_pass_warmup={self.warmup}",
+            f"heap_pass_min_sample_ms={HEAP_PASS_MIN_SAMPLE_MS}",
+            f"heap_pass_max_batch={HEAP_PASS_MAX_BATCH}",
+            f"heap_probe={HEAP_PROBE_DEFINITION}",
+            f"heap_counter_source_sha256={sha256(HEAP_SHIM_DIR / 'heap_counter.c')}",
+            f"heap_counter_header_sha256={sha256(HEAP_SHIM_DIR / 'heap_counter.h')}",
+            f"heap_counter_binary_sha256={sha256(self.shim)}",
+            f"build_heap_counter={shlex.join(self.build_command)}",
+            f"heap_run_eidos={shlex.join(self.eidos_command)}",
+            f"heap_run_opencv={shlex.join(self.opencv_command)}",
+        ]
+
+
+def run_heap_pass(
+    args: argparse.Namespace,
+    output: pathlib.Path,
+    *,
+    rust_binary: pathlib.Path,
+    cpp_binary: pathlib.Path,
+    canonical_rgb: pathlib.Path,
+    canonical_luma: pathlib.Path,
+    expected_cells_csv: pathlib.Path,
+    filters: list[str],
+    measurement_env: dict[str, str],
+    eidos_rows: list[dict[str, str]],
+    opencv_rows: list[dict[str, str]],
+) -> HeapPass:
+    """Runs both runners once more under the heap-counter shim.
+
+    This is a separate process per runner after the timing pass, so the shim's
+    per-allocation atomics can never touch a timed sample. One sample with
+    batch=1 keeps it cheap; warmup is at least one call so lazily allocated
+    operation state lands in heap_setup_bytes rather than in the probe call.
+    """
+    build_dir = output / "heap_counter"
+    build_command = ["bash", str(HEAP_SHIM_DIR / "build.sh"), "--test", str(build_dir)]
+    run(build_command)
+    shim = output / "bin/libheap_counter.so"
+    shutil.copy2(build_dir / "libheap_counter.so", shim)
+    warmup = max(1, args.warmup)
+    common = [
+        "--samples",
+        str(HEAP_PASS_SAMPLES),
+        "--warmup",
+        str(warmup),
+        "--min-sample-ms",
+        str(HEAP_PASS_MIN_SAMPLE_MS),
+        "--max-batch",
+        str(HEAP_PASS_MAX_BATCH),
+    ]
+    eidos_csv = output / "eidos_heap_samples.csv"
+    opencv_csv = output / "opencv_heap_samples.csv"
+    heap_expected_cells = build_dir / "expected_cells.csv"
+    eidos_command = [
+        str(rust_binary),
+        "--input",
+        str(args.input),
+        "--csv-out",
+        str(eidos_csv),
+        "--expected-cells-out",
+        str(heap_expected_cells),
+        *common,
+        *filters,
+    ]
+    opencv_command = [
+        str(cpp_binary),
+        "--input",
+        str(args.input),
+        "--rgb-input",
+        str(canonical_rgb),
+        "--luma-input",
+        str(canonical_luma),
+        "--csv-out",
+        str(opencv_csv),
+        "--expected-cells",
+        str(expected_cells_csv),
+        *common,
+        *filters,
+    ]
+    heap_env = measurement_env.copy()
+    heap_env["LD_PRELOAD"] = str(shim)
+    pinned_eidos = pinned(eidos_command, args.cpu_affinity)
+    pinned_opencv = pinned(opencv_command, args.cpu_affinity)
+    run(pinned_eidos, env=heap_env)
+    if sha256(heap_expected_cells) != sha256(expected_cells_csv):
+        raise SystemExit("heap pass selected a different expected-cell manifest")
+    run(pinned_opencv, env=heap_env)
+    expected_cells = read_expected_cells(expected_cells_csv)
+    results: dict[str, dict[tuple[str, str, str, str], dict[str, int]]] = {}
+    for implementation, path, timing_rows in (
+        ("eidos-scalar", eidos_csv, eidos_rows),
+        ("opencv-5.0.0", opencv_csv, opencv_rows),
+    ):
+        validate_runner_manifest(path, heap=True)
+        rows = read_raw(path, heap=True)
+        validate_implementation_cell_set(
+            expected_cells,
+            rows,
+            HEAP_PASS_SAMPLES,
+            implementation,
+            context=f"{implementation} heap pass",
+        )
+        timing_checksums = {cell_key(row): row["checksum"] for row in timing_rows}
+        results[implementation] = heap_cells_by_key(
+            rows, implementation, timing_checksums, context=f"{implementation} heap pass"
+        )
+    return HeapPass(
+        eidos=results["eidos-scalar"],
+        opencv=results["opencv-5.0.0"],
+        warmup=warmup,
+        shim=shim,
+        build_command=build_command,
+        eidos_command=pinned_eidos,
+        opencv_command=pinned_opencv,
+    )
 
 
 def main() -> int:
@@ -1631,13 +2002,33 @@ def main() -> int:
     if unexpected:
         raise SystemExit(f"unexpected checksum mismatches: {len(unexpected)} (see raw CSVs)")
 
+    heap_pass: HeapPass | None = None
+    if args.heap:
+        heap_pass = run_heap_pass(
+            args,
+            output,
+            rust_binary=rust_binary,
+            cpp_binary=cpp_binary,
+            canonical_rgb=canonical_rgb,
+            canonical_luma=canonical_luma,
+            expected_cells_csv=expected_cells_csv,
+            filters=filters,
+            measurement_env=measurement_env,
+            eidos_rows=eidos_rows,
+            opencv_rows=opencv_rows,
+        )
+        attach_heap_columns(cells, heap_pass.eidos, heap_pass.opencv)
+
     combined = output / "combined_samples.csv"
-    write_csv(combined, RAW_FIELDS, [*eidos_rows, *opencv_rows])
+    write_csv(combined, RAW_FIELDS, [*eidos_rows, *opencv_rows], ignore_extra=True)
     cell_fields = list(cells[0]) if cells else []
     write_csv(output / "cell_summary.csv", cell_fields, cells)
     aggregates = aggregate(cells)
     aggregate_fields = list(aggregates[0]) if aggregates else []
-    write_csv(output / "aggregate_summary.csv", aggregate_fields, aggregates)
+    heap_rows = heap_aggregate(cells) if heap_pass is not None else []
+    if heap_rows:
+        aggregate_fields += [field for field in HEAP_AGGREGATE_FIELDS if field not in aggregate_fields]
+    write_csv(output / "aggregate_summary.csv", aggregate_fields, [*aggregates, *heap_rows])
     write_report(
         output / "benchmark_report.md",
         cells,
@@ -1646,6 +2037,7 @@ def main() -> int:
         args.rust_target_cpu,
         reuse_selection,
         reuse_evidence.source_cell_count if reuse_evidence is not None else None,
+        heap_report_lines(heap_rows, heap_pass.warmup) if heap_pass is not None else None,
     )
 
     git_commit = run(["git", "rev-parse", "HEAD"], capture=True)
@@ -1669,7 +2061,7 @@ def main() -> int:
     )
     provenance_lines = [
         "format=eidos-myra-opencv5-matrix-provenance-v2",
-        "csv_schema_version=2",
+        f"csv_schema_version={CSV_SCHEMA_VERSION}",
         f"reference_kind_vocabulary={REFERENCE_KIND_VOCABULARY}",
         f"smoke={str(args.smoke).lower()}",
         f"input={args.input}",
@@ -1742,6 +2134,8 @@ def main() -> int:
         f"run_eidos={shlex.join(pinned(rust_command, args.cpu_affinity))}",
         f"run_opencv={run_opencv_provenance}",
     ]
+    if heap_pass is not None:
+        provenance_lines += heap_pass.provenance_lines()
     if reuse_evidence is not None:
         provenance_lines += [
             f"opencv_reuse_source={reuse_evidence.root}",
@@ -1787,6 +2181,12 @@ def main() -> int:
     ]
     if args.route_sidecar:
         artifact_names.append("route_sidecar.csv")
+    if heap_pass is not None:
+        artifact_names += [
+            "eidos_heap_samples.csv",
+            "opencv_heap_samples.csv",
+            "bin/libheap_counter.so",
+        ]
     if reuse_evidence is not None:
         artifact_names += [
             "reuse/source-opencv_samples.csv",

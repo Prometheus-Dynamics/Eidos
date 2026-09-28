@@ -10,6 +10,8 @@ mod reporting;
 pub use reporting::*;
 mod myra_matrix;
 pub use myra_matrix::*;
+mod heap_counter;
+pub use heap_counter::*;
 mod catalog;
 pub(crate) use catalog::*;
 mod runners;

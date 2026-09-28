@@ -735,6 +735,21 @@ new Eidos candidate is a reason to rerun OpenCV.
 Diagnostic ratios formed from reused OpenCV samples do not replace the
 required Eidos candidate/control comparison.
 
+Heap memory is measured by an opt-in `--heap` pass. Both runners look up the
+`tools/heap_counter` LD_PRELOAD shim with `dlsym(RTLD_DEFAULT, ...)`; without
+it the five memory columns (`heap_allocs`, `heap_alloc_bytes`,
+`heap_peak_extra_bytes`, `heap_retained_bytes`, `heap_setup_bytes`,
+`csv_schema_version=3`) stay empty and no probe runs. With `--heap`, after the
+timing pass the orchestrator builds and self-tests the shim, then runs both
+runners again under it (one sample, batch=1), so the shim never touches a timed
+sample. Each cell gets one extra untimed call bracketed by counter snapshots;
+`cell_summary.csv`, `aggregate_summary.csv` (`scope=heap_memory`) and the
+report gain the memory comparison. In reuse mode the heap pass executes the
+verified reused OpenCV binary once, for memory only. Adding the probe changed
+the OpenCV runner source, so evidence recorded before schema 3 (including the
+v2 pin above) no longer satisfies the reuse compatibility key; one fresh
+`compatibility-key-change` OpenCV run re-establishes a canonical reference.
+
 Comparison semantic status and notes now have one authority: the Rust runner's
 selected Eidos/OpenCV contract. The orchestrator still requires OpenCV's
 independent `reference_kind` to agree, then normalizes only the duplicated

@@ -77,6 +77,17 @@ RAW_FIELDS = (
     "output_height",
     "checksum",
 )
+# Memory columns appended by the runners at csv_schema_version=3. They are
+# only populated in bench-myra-opencv5-matrix.py's separate --heap pass, never
+# in timing samples, so this script requires them empty and drops them.
+HEAP_FIELDS = (
+    "heap_allocs",
+    "heap_alloc_bytes",
+    "heap_peak_extra_bytes",
+    "heap_retained_bytes",
+    "heap_setup_bytes",
+)
+RUNNER_FIELDS = (*RAW_FIELDS, *HEAP_FIELDS)
 EXPECTED_CELL_FIELDS = (
     "category",
     "benchmark_operation",
@@ -358,6 +369,15 @@ def read_csv(path: pathlib.Path, fields: tuple[str, ...]) -> list[dict[str, str]
         return list(reader)
 
 
+def read_runner_samples(path: pathlib.Path) -> list[dict[str, str]]:
+    rows = read_csv(path, RUNNER_FIELDS)
+    for row in rows:
+        populated = [field for field in HEAP_FIELDS if row[field] != ""]
+        if populated:
+            raise RuntimeError(f"timing CSV {path} carries heap measurements: {populated}")
+    return [{field: row[field] for field in RAW_FIELDS} for row in rows]
+
+
 def read_metadata(path: pathlib.Path) -> dict[str, str]:
     metadata: dict[str, str] = {}
     for line_number, line in enumerate(path.read_text().splitlines(), 1):
@@ -461,7 +481,8 @@ def validate_runner_metadata(
     metadata = read_metadata(path)
     required = {
         "format": "eidos-myra-opencv5-matrix-v2",
-        "csv_schema_version": "2",
+        "csv_schema_version": "3",
+        "heap_counter": "absent",
         "implementation": f"eidos-{profile}",
         "runner": "crates/benches/src/bin/myra_ops_matrix.rs",
         "full_matrix_named_operation_variants": str(
@@ -753,7 +774,7 @@ def main() -> int:
     expected_rows, expected = read_expected_cells(scalar_expected_path)
     full_matrix = not (args.categories or args.operations or args.formats)
     validate_expected_manifest(expected_rows, expected, full_matrix=full_matrix)
-    scalar_rows = read_csv(scalar_dir / "eidos_samples.csv", RAW_FIELDS)
+    scalar_rows = read_runner_samples(scalar_dir / "eidos_samples.csv")
     validate_profile_rows(
         scalar_dir / "eidos_samples.csv",
         scalar_rows,
@@ -791,7 +812,7 @@ def main() -> int:
         expected_path = profile_dir / "expected_cells.csv"
         if expected_path.read_bytes() != scalar_expected_path.read_bytes():
             raise RuntimeError(f"profile {profile} emitted a different cell manifest")
-        rows = read_csv(profile_dir / "eidos_samples.csv", RAW_FIELDS)
+        rows = read_runner_samples(profile_dir / "eidos_samples.csv")
         validate_profile_rows(
             profile_dir / "eidos_samples.csv",
             rows,
@@ -816,7 +837,7 @@ def main() -> int:
                 )
             )
 
-    opencv_rows = read_csv(scalar_dir / "opencv_samples.csv", RAW_FIELDS)
+    opencv_rows = read_runner_samples(scalar_dir / "opencv_samples.csv")
     grouped_opencv = defaultdict(list)
     for row in opencv_rows:
         grouped_opencv[raw_cell_key(row)].append(row)

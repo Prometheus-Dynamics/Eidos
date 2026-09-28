@@ -206,7 +206,9 @@ class ReuseEvidenceTests(unittest.TestCase):
     def _runner_metadata(self) -> dict[str, str]:
         return {
             "format": "eidos-myra-opencv5-matrix-v2",
-            "csv_schema_version": "2",
+            "csv_schema_version": matrix.CSV_SCHEMA_VERSION,
+            "heap_counter": "absent",
+            "heap_probe": matrix.HEAP_PROBE_DEFINITION,
             "reference_kind_vocabulary": matrix.REFERENCE_KIND_VOCABULARY,
             "implementation": "opencv-5.0.0",
             "runner": "tools/myra_ops_opencv5_matrix.cpp",
@@ -276,6 +278,7 @@ class ReuseEvidenceTests(unittest.TestCase):
                         "output_width": "2",
                         "output_height": "2",
                         "checksum": str(1000 + cell_index),
+                        **{field: "" for field in matrix.HEAP_FIELDS},
                     }
                 )
         return rows
@@ -296,7 +299,7 @@ class ReuseEvidenceTests(unittest.TestCase):
         with samples_path.open("w", newline="") as target:
             for key, value in metadata.items():
                 target.write(f"# {key}={value}\n")
-            writer = csv.DictWriter(target, fieldnames=matrix.RAW_FIELDS)
+            writer = csv.DictWriter(target, fieldnames=matrix.HARNESS_FIELDS)
             writer.writeheader()
             writer.writerows(self._rows())
 
@@ -304,7 +307,7 @@ class ReuseEvidenceTests(unittest.TestCase):
         expected_hash = matrix.sha256(expected_path)
         provenance = {
             "format": "eidos-myra-opencv5-matrix-provenance-v2",
-            "csv_schema_version": "2",
+            "csv_schema_version": matrix.CSV_SCHEMA_VERSION,
             "reference_kind_vocabulary": matrix.REFERENCE_KIND_VOCABULARY,
             "smoke": "false",
             "input_sha256": matrix.sha256(self.input),
@@ -558,6 +561,138 @@ class ComparisonSemanticsTests(unittest.TestCase):
 
         with self.assertRaisesRegex(SystemExit, "reference-kind declaration mismatch"):
             matrix.normalize_opencv_comparison_semantics(eidos, opencv)
+
+
+class HeapPassTests(unittest.TestCase):
+    KEY = ("luma", "box_blur_3x3", "R8", "R8")
+
+    def _write_runner_csv(
+        self, path: pathlib.Path, heap_values: dict[str, str], checksum: str = "7"
+    ) -> None:
+        row = {
+            "implementation": "eidos-scalar",
+            "category": self.KEY[0],
+            "operation": self.KEY[1],
+            "input_format": self.KEY[2],
+            "output_format": self.KEY[3],
+            "reference_kind": "opencv_primitive",
+            "semantic_status": "exact_candidate",
+            "semantic_note": "fixture",
+            "sample": "0",
+            "batch": "1",
+            "elapsed_ns": "10",
+            "ns_per_iter": "10.0",
+            "mpix_per_s": "1.0",
+            "input_width": "2",
+            "input_height": "2",
+            "output_width": "2",
+            "output_height": "2",
+            "checksum": checksum,
+            **heap_values,
+        }
+        with path.open("w", newline="") as target:
+            target.write("# heap_counter=fixture\n")
+            writer = csv.DictWriter(target, fieldnames=matrix.HARNESS_FIELDS)
+            writer.writeheader()
+            writer.writerow(row)
+
+    def test_timing_csv_must_not_carry_heap_values(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            path = pathlib.Path(directory) / "samples.csv"
+            self._write_runner_csv(path, {field: "" for field in matrix.HEAP_FIELDS})
+            rows = matrix.read_raw(path)
+            self.assertEqual("", rows[0]["heap_allocs"])
+            with self.assertRaisesRegex(SystemExit, "invalid heap_allocs in heap pass"):
+                matrix.read_raw(path, heap=True)
+            self._write_runner_csv(path, {field: "1" for field in matrix.HEAP_FIELDS})
+            with self.assertRaisesRegex(SystemExit, "carries heap measurement"):
+                matrix.read_raw(path)
+            rows = matrix.read_raw(path, heap=True)
+            self.assertEqual("1", rows[0]["heap_setup_bytes"])
+
+    def test_heap_rows_must_match_timing_checksums(self) -> None:
+        row = {
+            "implementation": "eidos-scalar",
+            "category": self.KEY[0],
+            "operation": self.KEY[1],
+            "input_format": self.KEY[2],
+            "output_format": self.KEY[3],
+            "checksum": "7",
+            "heap_allocs": "3",
+            "heap_alloc_bytes": "96",
+            "heap_peak_extra_bytes": "64",
+            "heap_retained_bytes": "-16",
+            "heap_setup_bytes": "4096",
+        }
+        heap = matrix.heap_cells_by_key(
+            [row], "eidos-scalar", {self.KEY: "7"}, context="fixture"
+        )
+        self.assertEqual(-16, heap[self.KEY]["heap_retained_bytes"])
+        with self.assertRaisesRegex(SystemExit, "checksum differs"):
+            matrix.heap_cells_by_key([row], "eidos-scalar", {self.KEY: "8"}, context="fixture")
+
+    def _cell(self, category: str, eidos: tuple[int, int], opencv: tuple[int, int]) -> dict[str, object]:
+        cell: dict[str, object] = {
+            "category": category,
+            "operation": f"op_{category}_{eidos}_{opencv}",
+            "input_format": "R8",
+            "output_format": "R8",
+        }
+        key = (category, str(cell["operation"]), "R8", "R8")
+        values = {
+            "eidos": {"heap_allocs": eidos[0], "heap_peak_extra_bytes": eidos[1]},
+            "opencv": {"heap_allocs": opencv[0], "heap_peak_extra_bytes": opencv[1]},
+        }
+        heap = {
+            prefix: {
+                key: {
+                    "heap_allocs": value["heap_allocs"],
+                    "heap_alloc_bytes": value["heap_peak_extra_bytes"],
+                    "heap_peak_extra_bytes": value["heap_peak_extra_bytes"],
+                    "heap_retained_bytes": 0,
+                    "heap_setup_bytes": 0,
+                }
+            }
+            for prefix, value in values.items()
+        }
+        matrix.attach_heap_columns([cell], heap["eidos"], heap["opencv"])
+        return cell
+
+    def test_zero_peak_cells_are_counted_not_divided(self) -> None:
+        cells = [
+            self._cell("luma", (0, 0), (0, 0)),
+            self._cell("luma", (0, 0), (2, 400)),
+            self._cell("filter", (1, 100), (4, 400)),
+            self._cell("filter", (2, 200), (1, 50)),
+        ]
+        self.assertEqual("n/a", cells[0]["heap_opencv_over_eidos_peak_extra"])
+        self.assertEqual("eidos", cells[1]["heap_lower_peak_extra"])
+        self.assertEqual("4.000000", cells[2]["heap_opencv_over_eidos_peak_extra"])
+        rows = matrix.heap_aggregate(cells)
+        overall = rows[0]
+        self.assertEqual(("overall", 4), (overall["group_type"], overall["cells"]))
+        self.assertEqual(2, overall["heap_eidos_fewer_allocs"])
+        self.assertEqual(1, overall["heap_opencv_fewer_allocs"])
+        self.assertEqual(1, overall["heap_equal_allocs"])
+        self.assertEqual(1, overall["heap_zero_peak_both"])
+        self.assertEqual(1, overall["heap_zero_peak_eidos_only"])
+        self.assertEqual(0, overall["heap_zero_peak_opencv_only"])
+        self.assertEqual(2, overall["heap_peak_ratio_cells"])
+        self.assertEqual("1.000000", overall["heap_opencv_over_eidos_peak_geomean"])
+        self.assertEqual(3, overall["heap_eidos_allocs_per_call_total"])
+        self.assertEqual(7, overall["heap_opencv_allocs_per_call_total"])
+        by_category = {row["category"]: row for row in rows[1:]}
+        self.assertEqual("n/a", by_category["luma"]["heap_opencv_over_eidos_peak_geomean"])
+        lines = matrix.heap_report_lines(rows, 3)
+        self.assertTrue(lines[0].startswith("## Heap memory"))
+        self.assertTrue(any(line.startswith("| overall | 4 |") for line in lines))
+
+    def test_heap_flag_is_off_by_default(self) -> None:
+        argv = [str(SCRIPT), "--fresh-opencv-intent", "method-correction"]
+        with mock.patch.object(sys, "argv", argv):
+            self.assertFalse(matrix.parse_args().heap)
+        with mock.patch.object(sys, "argv", [*argv, "--heap"]):
+            self.assertTrue(matrix.parse_args().heap)
 
 
 if __name__ == "__main__":

@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
+#include <dlfcn.h>
 #include <filesystem>
 #include <fstream>
 #include <functional>
@@ -41,6 +42,128 @@ constexpr const char* kReferenceKindVocabulary =
     "opencv_primitive|opencv_primitive_pipeline|opencv_conversion_plus_primitive|opencv_conversion_plus_pipeline|no_direct_equivalent";
 std::size_t gExecutedCells = 0;
 std::set<std::string> gExecutedCellKeys;
+
+// Optional heap measurement through the tools/heap_counter LD_PRELOAD shim.
+// Mirrors crates/benches/src/support/heap_counter.rs: the shim is looked up
+// with dlsym(RTLD_DEFAULT, ...) and never linked; without it every probe is
+// skipped and the memory columns stay empty.
+constexpr std::uint64_t kHeapCounterAbiVersion = 1;
+constexpr const char* kHeapCsvColumns =
+    "heap_allocs,heap_alloc_bytes,heap_peak_extra_bytes,heap_retained_bytes,heap_setup_bytes";
+constexpr const char* kHeapProbeDefinition =
+    "one untimed call after the timed samples;"
+    "heap_allocs and heap_alloc_bytes count allocation calls and requested bytes during it;"
+    "heap_peak_extra_bytes=peak live minus live before it;"
+    "heap_retained_bytes=live after minus live before it;"
+    "heap_setup_bytes=live after warmup minus the low-water live since the previous cell or source checkpoint;"
+    "live bytes use malloc_usable_size";
+
+struct HeapCounterStats {
+    std::uint64_t abi_version = 0;
+    std::uint64_t allocs = 0;
+    std::uint64_t alloc_bytes = 0;
+    std::uint64_t frees = 0;
+    std::uint64_t live_bytes = 0;
+    std::uint64_t peak_live_bytes = 0;
+    std::uint64_t low_live_bytes = 0;
+};
+
+struct HeapCellStats {
+    std::uint64_t allocs = 0;
+    std::uint64_t alloc_bytes = 0;
+    std::uint64_t peak_extra_bytes = 0;
+    std::int64_t retained_bytes = 0;
+    std::uint64_t setup_bytes = 0;
+};
+
+class HeapCounter {
+public:
+    using SnapshotFn = void (*)(HeapCounterStats*);
+    using ResetPeakFn = void (*)();
+
+    static const HeapCounter& instance() {
+        static const HeapCounter counter;
+        return counter;
+    }
+
+    bool available() const { return snapshot_ != nullptr && reset_peak_ != nullptr; }
+
+    HeapCounterStats snapshot() const {
+        HeapCounterStats stats;
+        snapshot_(&stats);
+        return stats;
+    }
+
+    void reset_peak() const { reset_peak_(); }
+
+    std::uint64_t setup_bytes() const {
+        const HeapCounterStats stats = snapshot();
+        return stats.live_bytes > stats.low_live_bytes ? stats.live_bytes - stats.low_live_bytes
+                                                       : 0;
+    }
+
+    // Runs `call` once between two snapshots, then starts the next setup window.
+    template <typename Call>
+    HeapCellStats measure_call(std::uint64_t setup_bytes, Call&& call) const {
+        reset_peak();
+        const HeapCounterStats before = snapshot();
+        call();
+        const HeapCounterStats after = snapshot();
+        reset_peak();
+        HeapCellStats stats;
+        stats.allocs = after.allocs - before.allocs;
+        stats.alloc_bytes = after.alloc_bytes - before.alloc_bytes;
+        stats.peak_extra_bytes = after.peak_live_bytes > before.live_bytes
+                                     ? after.peak_live_bytes - before.live_bytes
+                                     : 0;
+        stats.retained_bytes = static_cast<std::int64_t>(after.live_bytes) -
+                               static_cast<std::int64_t>(before.live_bytes);
+        stats.setup_bytes = setup_bytes;
+        return stats;
+    }
+
+private:
+    HeapCounter() {
+        auto snapshot = reinterpret_cast<SnapshotFn>(dlsym(RTLD_DEFAULT, "heap_counter_snapshot"));
+        auto reset_peak =
+            reinterpret_cast<ResetPeakFn>(dlsym(RTLD_DEFAULT, "heap_counter_reset_peak"));
+        if (snapshot == nullptr || reset_peak == nullptr) {
+            return;
+        }
+        HeapCounterStats probe;
+        snapshot(&probe);
+        if (probe.abi_version == kHeapCounterAbiVersion) {
+            snapshot_ = snapshot;
+            reset_peak_ = reset_peak;
+        }
+    }
+
+    SnapshotFn snapshot_ = nullptr;
+    ResetPeakFn reset_peak_ = nullptr;
+};
+
+// Starts a new setup window so shared fixtures stay out of the next cell's
+// heap_setup_bytes. No-op without the shim.
+void heap_setup_checkpoint() {
+    const HeapCounter& heap = HeapCounter::instance();
+    if (heap.available()) {
+        heap.reset_peak();
+    }
+}
+
+void write_heap_fields(std::ostream& csv, const HeapCellStats* stats) {
+    if (stats == nullptr) {
+        csv << ",,,,";
+        return;
+    }
+    csv << stats->allocs << ',' << stats->alloc_bytes << ',' << stats->peak_extra_bytes << ','
+        << stats->retained_bytes << ',' << stats->setup_bytes;
+}
+
+struct SampleResult {
+    std::int64_t duration = 0;
+    std::uint64_t checksum = 0;
+};
 
 struct Options {
     std::string input;
@@ -604,25 +727,42 @@ std::size_t calibrate(
     }
 }
 
-void benchmark_cell(
-    const Options& options,
+// Registers the cell and returns the registry bytes it retained, so the
+// harness's own bookkeeping never counts as the operation's setup.
+std::uint64_t register_cell_heap_neutral(const CellMetadata& metadata) {
+    const HeapCounter& heap = HeapCounter::instance();
+    if (!heap.available()) {
+        register_cell(metadata);
+        return 0;
+    }
+    const std::uint64_t before = heap.snapshot().live_bytes;
+    register_cell(metadata);
+    const std::uint64_t after = heap.snapshot().live_bytes;
+    return after > before ? after - before : 0;
+}
+
+std::uint64_t heap_setup_after_warmup(std::uint64_t registry_bytes) {
+    const HeapCounter& heap = HeapCounter::instance();
+    if (!heap.available()) {
+        return 0;
+    }
+    const std::uint64_t setup = heap.setup_bytes();
+    return setup > registry_bytes ? setup - registry_bytes : 0;
+}
+
+// Rows are written after the heap probe so every sample row can carry the
+// cell's memory columns; timed batches and checksums are unchanged.
+void write_sample_rows(
     std::ostream& csv,
     const CellMetadata& metadata,
     int input_width,
     int input_height,
-    cv::Mat& output,
-    const std::function<void()>& apply,
-    const std::function<std::uint64_t()>& checksum = {}) {
-    register_cell(metadata);
-    for (std::size_t i = 0; i < options.warmup; ++i) {
-        apply();
-    }
-    const std::size_t batch = calibrate(options, apply);
-    std::cerr << "benchmarking opencv5/" << metadata.category << '/' << metadata.operation << '/'
-              << metadata.input_format << '/' << metadata.output_format << " batch=" << batch
-              << '\n';
-    for (std::size_t sample = 0; sample < options.samples; ++sample) {
-        const std::int64_t duration = run_batch(batch, apply);
+    const cv::Mat& output,
+    std::size_t batch,
+    const std::vector<SampleResult>& samples,
+    const HeapCellStats* heap_stats) {
+    for (std::size_t sample = 0; sample < samples.size(); ++sample) {
+        const std::int64_t duration = samples[sample].duration;
         const double ns_per_iter = static_cast<double>(duration) / static_cast<double>(batch);
         const double output_pixels = static_cast<double>(output.cols) * output.rows;
         const double mpix_per_s = output_pixels * 1'000.0 / ns_per_iter;
@@ -634,8 +774,43 @@ void benchmark_cell(
             << sample << ',' << batch << ',' << duration << ','
             << std::fixed << std::setprecision(3) << ns_per_iter << ',' << std::setprecision(6)
             << mpix_per_s << ',' << input_width << ',' << input_height << ',' << output.cols << ','
-            << output.rows << ',' << (checksum ? checksum() : fnv1a(output)) << '\n';
+            << output.rows << ',' << samples[sample].checksum << ',';
+        write_heap_fields(csv, heap_stats);
+        csv << '\n';
     }
+}
+
+void benchmark_cell(
+    const Options& options,
+    std::ostream& csv,
+    const CellMetadata& metadata,
+    int input_width,
+    int input_height,
+    cv::Mat& output,
+    const std::function<void()>& apply,
+    const std::function<std::uint64_t()>& checksum = {}) {
+    const HeapCounter& heap = HeapCounter::instance();
+    const std::uint64_t registry_bytes = register_cell_heap_neutral(metadata);
+    for (std::size_t i = 0; i < options.warmup; ++i) {
+        apply();
+    }
+    const std::uint64_t setup_bytes = heap_setup_after_warmup(registry_bytes);
+    const std::size_t batch = calibrate(options, apply);
+    std::cerr << "benchmarking opencv5/" << metadata.category << '/' << metadata.operation << '/'
+              << metadata.input_format << '/' << metadata.output_format << " batch=" << batch
+              << '\n';
+    std::vector<SampleResult> samples;
+    samples.reserve(options.samples);
+    for (std::size_t sample = 0; sample < options.samples; ++sample) {
+        const std::int64_t duration = run_batch(batch, apply);
+        samples.push_back({duration, checksum ? checksum() : fnv1a(output)});
+    }
+    HeapCellStats heap_stats;
+    if (heap.available()) {
+        heap_stats = heap.measure_call(setup_bytes, apply);
+    }
+    write_sample_rows(csv, metadata, input_width, input_height, output, batch, samples,
+                      heap.available() ? &heap_stats : nullptr);
 }
 
 std::vector<cv::Mat> make_reset_bank(const cv::Mat& source) {
@@ -706,33 +881,32 @@ void benchmark_in_place_cell(
     cv::Mat& output,
     const std::function<void(std::size_t)>& reset,
     const std::function<void(std::size_t)>& apply) {
-    register_cell(metadata);
+    const HeapCounter& heap = HeapCounter::instance();
+    const std::uint64_t registry_bytes = register_cell_heap_neutral(metadata);
     for (std::size_t i = 0; i < options.warmup; ++i) {
         reset(1);
         apply(0);
     }
+    const std::uint64_t setup_bytes = heap_setup_after_warmup(registry_bytes);
     const std::size_t batch = calibrate_in_place(options, reset, apply);
     std::cerr << "benchmarking opencv5/" << metadata.category << '/' << metadata.operation << '/'
               << metadata.input_format << '/' << metadata.output_format << " batch=" << batch
               << " reset-bank=" << kInPlaceResetBankCapacity << '\n';
+    std::vector<SampleResult> samples;
+    samples.reserve(options.samples);
     for (std::size_t sample = 0; sample < options.samples; ++sample) {
         const std::int64_t duration = run_in_place_batch(batch, reset, apply);
-        const double ns_per_iter = static_cast<double>(duration) / static_cast<double>(batch);
-        const double output_pixels = static_cast<double>(output.cols) * output.rows;
-        const double mpix_per_s = output_pixels * 1'000.0 / ns_per_iter;
         reset(1);
         apply(0);
-        const std::uint64_t checksum = fnv1a(output);
-        csv << "opencv-5.0.0,"
-            << csv_escape(metadata.category) << ',' << csv_escape(metadata.operation) << ','
-            << csv_escape(metadata.input_format) << ',' << csv_escape(metadata.output_format) << ','
-            << csv_escape(reference_kind(metadata)) << ','
-            << csv_escape(metadata.semantic_status) << ',' << csv_escape(metadata.semantic_note) << ','
-            << sample << ',' << batch << ',' << duration << ','
-            << std::fixed << std::setprecision(3) << ns_per_iter << ',' << std::setprecision(6)
-            << mpix_per_s << ',' << input_width << ',' << input_height << ',' << output.cols << ','
-            << output.rows << ',' << checksum << '\n';
+        samples.push_back({duration, fnv1a(output)});
     }
+    HeapCellStats heap_stats;
+    if (heap.available()) {
+        reset(1);
+        heap_stats = heap.measure_call(setup_bytes, [&]() { apply(0); });
+    }
+    write_sample_rows(csv, metadata, input_width, input_height, output, batch, samples,
+                      heap.available() ? &heap_stats : nullptr);
 }
 
 cv::Mat packed_source(const FormatSpec& format, const cv::Mat& rgb, const cv::Mat& luma) {
@@ -767,6 +941,9 @@ cv::Mat packed_source(const FormatSpec& format, const cv::Mat& rgb, const cv::Ma
             break;
         }
     }
+    // A source is shared by the cells that follow; keep it out of the next
+    // cell's heap_setup_bytes (the Rust runner's source_frame mirrors this).
+    heap_setup_checkpoint();
     return output;
 }
 
@@ -2860,7 +3037,7 @@ void write_provenance(
     const cv::Mat& luma,
     const cv::Mat& motion_mask) {
     csv << "# format=eidos-myra-opencv5-matrix-v2\n";
-    csv << "# csv_schema_version=2\n";
+    csv << "# csv_schema_version=3\n";
     csv << "# reference_kind_vocabulary=" << kReferenceKindVocabulary << "\n";
     csv << "# implementation=opencv-5.0.0\n";
     csv << "# runner=tools/myra_ops_opencv5_matrix.cpp\n";
@@ -2918,6 +3095,9 @@ void write_provenance(
     csv << "# motion_highlighter_alpha=preserved\n";
     csv << "# full_matrix_named_operation_variants=" << kFullMatrixNamedOperationVariants << "\n";
     csv << "# full_matrix_cell_count=" << kFullMatrixCellCount << "\n";
+    csv << "# heap_counter=" << (HeapCounter::instance().available() ? "preloaded" : "absent")
+        << "\n";
+    csv << "# heap_probe=" << kHeapProbeDefinition << "\n";
 }
 
 int run(const Options& options) {
@@ -2971,7 +3151,10 @@ int run(const Options& options) {
     write_provenance(csv, options, rgb, luma, motion_mask);
     csv << "implementation,category,operation,input_format,output_format,reference_kind,semantic_status,semantic_note,"
            "sample,batch,elapsed_ns,ns_per_iter,mpix_per_s,input_width,input_height,output_width,"
-           "output_height,checksum\n";
+           "output_height,checksum,"
+        << kHeapCsvColumns << "\n";
+    // Fixtures above are shared by every cell; start the first setup window.
+    heap_setup_checkpoint();
     run_luma_matrix(options, csv, rgb, luma);
     run_filter_matrix(options, csv, rgb, luma);
     run_luma_arithmetic_matrix(

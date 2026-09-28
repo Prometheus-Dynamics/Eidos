@@ -16,8 +16,10 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use eidos_benches::{
-    CompiledRouteProfile, MYRA_EXPECTED_MATRIX_CELL_COUNT, MYRA_OPERATION_VARIANTS, MyraMatrixCell,
-    RouteSidecarCollector, expected_myra_matrix_cells, registered_myra_route_sidecar_declarations,
+    CompiledRouteProfile, HEAP_CSV_COLUMNS, HEAP_PROBE_DEFINITION, HeapCellStats,
+    MYRA_EXPECTED_MATRIX_CELL_COUNT, MYRA_OPERATION_VARIANTS, MyraMatrixCell,
+    RouteSidecarCollector, expected_myra_matrix_cells, heap_counter, heap_setup_checkpoint,
+    registered_myra_route_sidecar_declarations,
 };
 use eidos_color::{ApplyMaskArgs, MaskApplicator, MergeMasks, MergeMasksArgs};
 use eidos_color::{
@@ -660,6 +662,7 @@ struct SampleRow {
     mpix_per_s: f64,
     dimensions: Dimensions,
     checksum: u64,
+    heap: Option<HeapCellStats>,
 }
 
 fn main() -> BenchResult<()> {
@@ -722,6 +725,8 @@ fn main() -> BenchResult<()> {
     let motion_mask_checksum = checksum_bytes(motion_mask.as_raw());
 
     let mut rows = Vec::new();
+    // Fixtures above are shared by every cell; start the first setup window.
+    heap_setup_checkpoint();
     if wants_category(&args, "luma") {
         run_luma_matrix(&args, &rgb, &luma, &mut rows, route_sidecar.as_mut())?;
     }
@@ -3394,9 +3399,12 @@ where
     Run: FnMut(BenchAction) -> BenchResult<u64>,
 {
     let reference_kind = reference_kind(&metadata)?;
+    let heap = heap_counter();
     for _ in 0..args.warmup {
         let _ = action(BenchAction::Run)?;
     }
+    let setup_bytes = heap.map(|counter| counter.setup_bytes());
+    let first_row = rows.len();
     let batch = calibrate_batch(args, &mut action)?;
     eprintln!(
         "benchmarking {IMPLEMENTATION}/{}/{}/{}/{} batch={batch}",
@@ -3430,7 +3438,13 @@ where
             mpix_per_s,
             dimensions,
             checksum: action(BenchAction::Checksum)?,
+            heap: None,
         });
+    }
+    if let (Some(counter), Some(setup_bytes)) = (heap, setup_bytes) {
+        let (result, call) = counter.measure_call(|| action(BenchAction::Run));
+        let _ = result?;
+        attach_heap_stats(&mut rows[first_row..], HeapCellStats { setup_bytes, call });
     }
     Ok(())
 }
@@ -3446,10 +3460,13 @@ where
     Run: FnMut(InPlaceBenchAction) -> BenchResult<u64>,
 {
     let reference_kind = reference_kind(&metadata)?;
+    let heap = heap_counter();
     for _ in 0..args.warmup {
         let _ = action(InPlaceBenchAction::ResetBatch(1))?;
         let _ = action(InPlaceBenchAction::Run(0))?;
     }
+    let setup_bytes = heap.map(|counter| counter.setup_bytes());
+    let first_row = rows.len();
     let batch = calibrate_in_place_batch(args, &mut action)?;
     eprintln!(
         "benchmarking {IMPLEMENTATION}/{}/{}/{}/{} batch={batch} reset-bank={IN_PLACE_RESET_BANK_CAPACITY}",
@@ -3479,9 +3496,24 @@ where
             mpix_per_s,
             dimensions,
             checksum: action(InPlaceBenchAction::Checksum)?,
+            heap: None,
         });
     }
+    if let (Some(counter), Some(setup_bytes)) = (heap, setup_bytes) {
+        let _ = action(InPlaceBenchAction::ResetBatch(1))?;
+        let (result, call) = counter.measure_call(|| action(InPlaceBenchAction::Run(0)));
+        let _ = result?;
+        attach_heap_stats(&mut rows[first_row..], HeapCellStats { setup_bytes, call });
+    }
     Ok(())
+}
+
+/// Copies one cell's heap result onto each of its sample rows. The probe call
+/// ran after every timed sample, so the timed rows are unaffected by it.
+fn attach_heap_stats(rows: &mut [SampleRow], stats: HeapCellStats) {
+    for row in rows {
+        row.heap = Some(stats);
+    }
 }
 
 fn run_in_place_batch<Run>(batch: u64, action: &mut Run) -> BenchResult<u128>
@@ -3604,6 +3636,9 @@ fn source_frame(spec: FormatSpec, rgb: &RgbImage, luma: &GrayImage) -> BenchResu
         }
         _ => return Err(invalid_input(format!("unsupported matrix source {}", spec.name)).into()),
     }
+    // A source frame is shared by the cells that follow; keep it out of the
+    // next cell's heap_setup_bytes (the OpenCV runner mirrors this).
+    heap_setup_checkpoint();
     Ok(frame)
 }
 
@@ -4258,12 +4293,12 @@ fn csv_field(value: &str) -> String {
 fn write_csv(output: &mut String, rows: &[SampleRow]) -> std::fmt::Result {
     writeln!(
         output,
-        "implementation,category,operation,input_format,output_format,reference_kind,semantic_status,semantic_note,sample,batch,elapsed_ns,ns_per_iter,mpix_per_s,input_width,input_height,output_width,output_height,checksum"
+        "implementation,category,operation,input_format,output_format,reference_kind,semantic_status,semantic_note,sample,batch,elapsed_ns,ns_per_iter,mpix_per_s,input_width,input_height,output_width,output_height,checksum,{HEAP_CSV_COLUMNS}"
     )?;
     for row in rows {
         writeln!(
             output,
-            "{},{},{},{},{},{},{},{},{},{},{},{:.3},{:.6},{},{},{},{},{}",
+            "{},{},{},{},{},{},{},{},{},{},{},{:.3},{:.6},{},{},{},{},{},{}",
             csv_field(row.implementation),
             csv_field(row.category),
             csv_field(row.operation),
@@ -4282,6 +4317,7 @@ fn write_csv(output: &mut String, rows: &[SampleRow]) -> std::fmt::Result {
             row.dimensions.output_width,
             row.dimensions.output_height,
             row.checksum,
+            HeapCellStats::csv_fields(row.heap.as_ref()),
         )?;
     }
     Ok(())
@@ -4305,7 +4341,7 @@ fn write_provenance(
         .unwrap_or_default()
         .as_secs();
     writeln!(output, "# format=eidos-myra-opencv5-matrix-v2")?;
-    writeln!(output, "# csv_schema_version=2")?;
+    writeln!(output, "# csv_schema_version=3")?;
     writeln!(
         output,
         "# reference_kind_vocabulary={REFERENCE_KIND_VOCABULARY}"
@@ -4428,6 +4464,16 @@ fn write_provenance(
         "# route_telemetry_capture=one post-samples metrics snapshot per selected cell"
     )?;
     writeln!(output, "# route_telemetry_timed=false")?;
+    writeln!(
+        output,
+        "# heap_counter={}",
+        if heap_counter().is_some() {
+            "preloaded"
+        } else {
+            "absent"
+        }
+    )?;
+    writeln!(output, "# heap_probe={HEAP_PROBE_DEFINITION}")?;
     writeln!(output, "# result_rows={row_count}")?;
     Ok(())
 }
@@ -4915,5 +4961,51 @@ mod tests {
     fn four_level_pyramid_reports_the_final_repeated_half_size() {
         assert_eq!(pyramid_final_dimensions(64, 40), (8, 5));
         assert_eq!(pyramid_final_dimensions(7, 5), (1, 1));
+    }
+
+    fn csv_row(heap: Option<HeapCellStats>) -> SampleRow {
+        SampleRow {
+            implementation: IMPLEMENTATION,
+            category: "luma",
+            operation: "box_blur_3x3",
+            input_format: "R8",
+            output_format: "R8",
+            reference_kind: "opencv_primitive",
+            semantic_status: "exact_candidate",
+            semantic_note: "fixture",
+            sample: 0,
+            batch: 1,
+            elapsed_ns: 10,
+            ns_per_iter: 10.0,
+            mpix_per_s: 1.0,
+            dimensions: Dimensions::full(2, 2),
+            checksum: 7,
+            heap,
+        }
+    }
+
+    #[test]
+    fn csv_memory_columns_are_empty_without_the_shim_and_filled_with_it() {
+        let stats = HeapCellStats {
+            setup_bytes: 4096,
+            call: eidos_benches::HeapCallStats {
+                allocs: 2,
+                alloc_bytes: 48,
+                peak_extra_bytes: 48,
+                retained_bytes: 0,
+            },
+        };
+        let mut output = String::new();
+        write_csv(&mut output, &[csv_row(None), csv_row(Some(stats))]).expect("csv");
+        let lines = output.lines().collect::<Vec<_>>();
+        assert!(lines[0].ends_with(&format!(",checksum,{HEAP_CSV_COLUMNS}")));
+        let columns = lines[0].split(',').count();
+        assert!(lines[1].ends_with(",7,,,,,"), "{}", lines[1]);
+        assert!(lines[2].ends_with(",7,2,48,48,0,4096"), "{}", lines[2]);
+        assert!(
+            lines[1..]
+                .iter()
+                .all(|line| line.split(',').count() == columns)
+        );
     }
 }
