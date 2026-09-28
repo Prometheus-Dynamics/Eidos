@@ -111,14 +111,23 @@ def build_ledger(
         for axis in AXES:
             reason = policy_reason(policy, cell, axis)
             rows = observations[axis].get(cell, [])
-            if reason is not None:
+            # Observed coverage always wins: a policy row must never hide an
+            # axis that actually ran. Such rows are stale and reported.
+            if any(
+                row["metrics_status"] == "reported" and axis_selected(axis, row) for row in rows
+            ):
+                if reason is not None:
+                    print(
+                        f"warning: stale policy row, {axis} covers {'/'.join(cell)}",
+                        file=sys.stderr,
+                    )
+                status, reason = "covered", None
+            elif reason is not None:
                 status = "inapplicable"
             elif not rows:
                 status, reason = "missing", "cell not run in this profile"
             elif not any(row["metrics_status"] == "reported" for row in rows):
                 status = "untelemetered"
-            elif any(axis_selected(axis, row) for row in rows):
-                status = "covered"
             else:
                 status = "missing"
             ledger.append(

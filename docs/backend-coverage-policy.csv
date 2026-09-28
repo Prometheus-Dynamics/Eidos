@@ -48,3 +48,91 @@ draw,overlay_frame_replace,neon,same-layout row copy through the platform memcpy
 draw,draw_detections,neon,dominated by per-pixel line, point and glyph writes rather than row spans
 draw,draw_flow_vectors,neon,dominated by per-pixel line, point and glyph writes rather than row spans
 draw,draw_component_labels,neon,dominated by per-pixel line, point and glyph writes rather than row spans
+mask,flood_fill_seeded,portable-simd,seeded scanline flood fill; visit order follows connectivity found at runtime
+mask,flood_fill_seeded,x86,seeded scanline flood fill; visit order follows connectivity found at runtime
+mask,flood_fill_seeded,neon,seeded scanline flood fill; visit order follows connectivity found at runtime
+mask,flood_fill_seeded,rayon,seeded scanline flood fill; visit order follows connectivity found at runtime
+mask,flood_fill_luma_tolerance,portable-simd,seeded scanline flood fill; visit order follows connectivity found at runtime
+mask,flood_fill_luma_tolerance,x86,seeded scanline flood fill; visit order follows connectivity found at runtime
+mask,flood_fill_luma_tolerance,neon,seeded scanline flood fill; visit order follows connectivity found at runtime
+mask,flood_fill_luma_tolerance,rayon,seeded scanline flood fill; visit order follows connectivity found at runtime
+mask,clear_border,portable-simd,in-place scanline flood from the border; visit order follows connectivity
+mask,clear_border,x86,in-place scanline flood from the border; visit order follows connectivity
+mask,clear_border,neon,in-place scanline flood from the border; visit order follows connectivity
+mask,clear_border,rayon,in-place scanline flood from the border; visit order follows connectivity
+mask,reconstruct_morphology,portable-simd,geodesic reconstruction by queue propagation from the marker until stable
+mask,reconstruct_morphology,x86,geodesic reconstruction by queue propagation from the marker until stable
+mask,reconstruct_morphology,neon,geodesic reconstruction by queue propagation from the marker until stable
+mask,reconstruct_morphology,rayon,geodesic reconstruction by queue propagation from the marker until stable
+mask,connected_components,portable-simd,union-find run labeling with label merges across rows
+mask,connected_components,x86,union-find run labeling with label merges across rows
+mask,connected_components,neon,union-find run labeling with label merges across rows
+mask,connected_components,rayon,union-find run labeling with label merges across rows
+mask,component_stats_run_length,portable-simd,union-find run labeling with label merges across rows
+mask,component_stats_run_length,x86,union-find run labeling with label merges across rows
+mask,component_stats_run_length,neon,union-find run labeling with label merges across rows
+mask,component_stats_run_length,rayon,union-find run labeling with label merges across rows
+mask,component_stats_run_length_release_workspace,portable-simd,union-find run labeling with label merges across rows
+mask,component_stats_run_length_release_workspace,x86,union-find run labeling with label merges across rows
+mask,component_stats_run_length_release_workspace,neon,union-find run labeling with label merges across rows
+mask,component_stats_run_length_release_workspace,rayon,union-find run labeling with label merges across rows
+mask,component_stats_block2x2_run_length,portable-simd,union-find run labeling with label merges across rows
+mask,component_stats_block2x2_run_length,x86,union-find run labeling with label merges across rows
+mask,component_stats_block2x2_run_length,neon,union-find run labeling with label merges across rows
+mask,component_stats_block2x2_run_length,rayon,union-find run labeling with label merges across rows
+mask,component_stats_quad_like_candidates,portable-simd,union-find run labeling with label merges across rows
+mask,component_stats_quad_like_candidates,x86,union-find run labeling with label merges across rows
+mask,component_stats_quad_like_candidates,neon,union-find run labeling with label merges across rows
+mask,component_stats_quad_like_candidates,rayon,union-find run labeling with label merges across rows
+mask,remove_small_holes,portable-simd,component labeling plus per-component area
+mask,remove_small_holes,x86,component labeling plus per-component area
+mask,remove_small_holes,neon,component labeling plus per-component area
+mask,remove_small_holes,rayon,component labeling plus per-component area
+mask,remove_small_noise,portable-simd,component labeling plus per-component area
+mask,remove_small_noise,x86,component labeling plus per-component area
+mask,remove_small_noise,neon,component labeling plus per-component area
+mask,remove_small_noise,rayon,component labeling plus per-component area
+mask,distance_transform,portable-simd,forward and backward chamfer raster scans with a row-to-row dependency
+mask,distance_transform,x86,forward and backward chamfer raster scans with a row-to-row dependency
+mask,distance_transform,neon,forward and backward chamfer raster scans with a row-to-row dependency
+mask,distance_transform,rayon,forward and backward chamfer raster scans with a row-to-row dependency
+mask,distance_transform_cityblock,portable-simd,forward and backward chamfer raster scans with a row-to-row dependency
+mask,distance_transform_cityblock,x86,forward and backward chamfer raster scans with a row-to-row dependency
+mask,distance_transform_cityblock,neon,forward and backward chamfer raster scans with a row-to-row dependency
+mask,distance_transform_cityblock,rayon,forward and backward chamfer raster scans with a row-to-row dependency
+mask,distance_transform_chessboard,portable-simd,forward and backward chamfer raster scans with a row-to-row dependency
+mask,distance_transform_chessboard,x86,forward and backward chamfer raster scans with a row-to-row dependency
+mask,distance_transform_chessboard,neon,forward and backward chamfer raster scans with a row-to-row dependency
+mask,distance_transform_chessboard,rayon,forward and backward chamfer raster scans with a row-to-row dependency
+mask,distance_transform_l2,portable-simd,Felzenszwalb lower-envelope scans with a data-dependent stack per line
+mask,distance_transform_l2,x86,Felzenszwalb lower-envelope scans with a data-dependent stack per line
+mask,distance_transform_l2,neon,Felzenszwalb lower-envelope scans with a data-dependent stack per line
+mask,distance_transform_signed_l2_bias128,portable-simd,Felzenszwalb lower-envelope scans with a data-dependent stack per line
+mask,distance_transform_signed_l2_bias128,x86,Felzenszwalb lower-envelope scans with a data-dependent stack per line
+mask,distance_transform_signed_l2_bias128,neon,Felzenszwalb lower-envelope scans with a data-dependent stack per line
+mask,prepare_watershed,portable-simd,Felzenszwalb lower-envelope scans with a data-dependent stack per line
+mask,prepare_watershed,x86,Felzenszwalb lower-envelope scans with a data-dependent stack per line
+mask,prepare_watershed,neon,Felzenszwalb lower-envelope scans with a data-dependent stack per line
+mask,fill_holes,rayon,queue flood fill from the border
+mask,threshold_hysteresis,rayon,queue flood fill from strong seeds
+mask,fill,portable-simd,row fill through the platform memset which is already vectorized
+contour,connected_component_boundaries,rayon,border following and run linking over a shared visited or label map
+contour,connected_component_external_boundaries,rayon,border following and run linking over a shared visited or label map
+contour,link_runs_ccomp_boundaries,rayon,border following and run linking over a shared visited or label map
+contour,link_runs_external_boundaries,rayon,border following and run linking over a shared visited or label map
+contour,raster_boundary_scan,rayon,border following and run linking over a shared visited or label map
+contour,suzuki_abe_ccomp_border_following,rayon,border following and run linking over a shared visited or label map
+contour,suzuki_abe_ccomp_border_following_release_scratch,rayon,border following and run linking over a shared visited or label map
+contour,suzuki_abe_external_border_following,rayon,border following and run linking over a shared visited or label map
+motion,extract_regions,rayon,run-length union-find region labeling
+draw,draw_primitives,rayon,rasterizes a few lines points or glyphs; no independent rows to split
+draw,draw_contours,rayon,rasterizes a few lines points or glyphs; no independent rows to split
+draw,draw_detections,rayon,rasterizes a few lines points or glyphs; no independent rows to split
+draw,draw_component_labels,rayon,rasterizes a few lines points or glyphs; no independent rows to split
+draw,draw_pose_axes,rayon,rasterizes a few lines points or glyphs; no independent rows to split
+draw,draw_flow_vectors,rayon,rasterizes a few lines points or glyphs; no independent rows to split
+sampling,sample_grid,rayon,about a thousand point samples or one small patch; too little output to split
+sampling,sample_grid_direct,rayon,about a thousand point samples or one small patch; too little output to split
+sampling,sample_homography_grid_direct,rayon,about a thousand point samples or one small patch; too little output to split
+sampling,sample_cell_grid_direct,rayon,about a thousand point samples or one small patch; too little output to split
+sampling,extract_patch,rayon,about a thousand point samples or one small patch; too little output to split

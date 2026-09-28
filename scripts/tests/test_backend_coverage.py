@@ -80,6 +80,23 @@ class BackendCoverageLedgerTests(unittest.TestCase):
         self.assertEqual((rayon["status"], rayon["reason"]), ("inapplicable", "tiny"))
         self.assertEqual(statuses(ledger)["x86"], "missing")
 
+    def test_observed_coverage_wins_over_a_stale_policy_row(self) -> None:
+        policy = [{"crate": "mask", "operation": "threshold", "axis": "*", "reason": "sequential"}]
+        ledger = coverage.build_ledger(
+            observations(
+                portable_simd=[observation("portable-simd", reported=False)],
+                x86=[observation("x86-avx2")],
+                neon=[observation()],
+                rayon=[observation()],
+            ),
+            policy,
+        )
+        result = statuses(ledger)
+        # A covered axis is never hidden; unreported or uncovered axes keep the policy.
+        self.assertEqual(result["x86"], "covered")
+        self.assertEqual(result["portable-simd"], "inapplicable")
+        self.assertEqual(result["neon"], "inapplicable")
+
     def test_missing_axis_observations_are_rejected(self) -> None:
         with self.assertRaises(ValueError):
             coverage.build_ledger({"x86": {}}, [])
