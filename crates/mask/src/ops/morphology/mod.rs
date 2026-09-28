@@ -21,6 +21,7 @@ impl Morphology {
             row_ring: Vec::new(),
             kernel_offsets: Vec::new(),
             kernel_offsets_source: None,
+            separable_rows: eidos_frame::worker_scratch::WorkerScratchPool::new(),
         }
     }
 
@@ -257,6 +258,7 @@ impl Morphology {
                     args.dst,
                     radius,
                     matches!(op, MorphologyOp::Dilate),
+                    &self.separable_rows,
                 );
             }
             return self.apply_packed_rect_op(args, op, radius);

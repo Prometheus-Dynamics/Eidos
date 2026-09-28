@@ -55,10 +55,11 @@ impl HitOrMiss {
                     eidos_frame::backend_tally::tally(CvBackendKind::ScalarSpecialized, || {
                         hit_or_miss_rows(args.src, args.dst, kernel, offsets)
                     });
-                result?;
+                let executor = eidos_frame::row_execution::ExecutionSummary::from(result?);
                 let pixels = u64::from(descriptor.width) * u64::from(descriptor.height);
                 let reads = pixels.saturating_mul(offsets.len() as u64);
-                let run = CvRun::new(CvPathKind::Native, backend)
+                let run = executor
+                    .on(CvRun::new(CvPathKind::Native, backend))
                     .with_pixels(pixels, pixels)
                     .with_io_bytes(reads, pixels);
                 Ok(((), run))

@@ -1,6 +1,4 @@
 pub(crate) use super::*;
-#[cfg(feature = "rayon")]
-use rayon::prelude::*;
 
 pub(crate) fn gradient_yuyv_luma_ring_clamp_rows(
     src: LumaRows<'_>,
@@ -64,82 +62,6 @@ pub(crate) fn gradient_yuyv_luma_ring_clamp_rows(
         write_gradient_magnitude_luma_row(a, b, c, width, kernel, output);
     });
     result
-}
-
-pub(crate) fn materialize_yuyv_luma_plane_parallel(
-    src: LumaRows<'_>,
-    luma: &mut Vec<u8>,
-) -> EidosResult<()> {
-    if !matches!(src.kind(), LumaSourceKind::Yuyv) {
-        return Err(EidosError::InvalidFrameDescriptor {
-            reason: "parallel YUYV luma materialization requires YUYV rows",
-        });
-    }
-    let width = src.width();
-    let height = src.len();
-    let required = width
-        .checked_mul(height)
-        .ok_or(EidosError::InvalidFrameDescriptor {
-            reason: "parallel YUYV luma plane byte count overflowed",
-        })?;
-    if required == 0 {
-        luma.clear();
-        return Ok(());
-    }
-
-    #[cfg(feature = "rayon")]
-    {
-        luma.resize(required, 0);
-        luma.par_chunks_mut(width)
-            .take(height)
-            .enumerate()
-            .try_for_each(|(y, output)| src.row(y)?.copy_luma_to(output).map(|_| ()))
-    }
-    #[cfg(not(feature = "rayon"))]
-    {
-        let _ = (src, luma);
-        Err(EidosError::OperationFailed {
-            context: "eidos-filter::edge_luma".to_owned(),
-            reason: "parallel YUYV luma materialization requires the rayon feature".to_owned(),
-        })
-    }
-}
-
-pub(crate) fn gradient_materialized_luma_clamp_row(
-    luma: &[u8],
-    width: usize,
-    height: usize,
-    y: usize,
-    kernel: SobelLikeKernel,
-    dst: &mut [u8],
-) -> EidosResult<()> {
-    let required = width
-        .checked_mul(height)
-        .ok_or(EidosError::InvalidFrameDescriptor {
-            reason: "materialized gradient luma plane byte count overflowed",
-        })?;
-    if luma.len() < required {
-        return Err(EidosError::InvalidFrameDescriptor {
-            reason: "materialized gradient luma plane is shorter than width times height",
-        });
-    }
-    if y >= height {
-        return Err(EidosError::InvalidFrameDescriptor {
-            reason: "materialized gradient row is outside the luma plane",
-        });
-    }
-    let dst = dst
-        .get_mut(..width)
-        .ok_or(EidosError::InvalidFrameDescriptor {
-            reason: "materialized gradient destination row is shorter than visible width",
-        })?;
-    let y0 = y.saturating_sub(1);
-    let y2 = y.saturating_add(1).min(height - 1);
-    let a = &luma[y0 * width..(y0 + 1) * width];
-    let b = &luma[y * width..(y + 1) * width];
-    let c = &luma[y2 * width..(y2 + 1) * width];
-    write_gradient_magnitude_luma_row(a, b, c, width, kernel, dst);
-    Ok(())
 }
 
 pub(crate) fn laplacian_packed_luma_ring_clamp_rows(

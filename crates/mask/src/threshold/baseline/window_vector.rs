@@ -266,6 +266,58 @@ pub(crate) fn binomial3_threshold_rows<R: WindowRule>(
     })
 }
 
+/// [`box_threshold_rows`] (`binomial` false) or [`binomial3_threshold_rows`]
+/// (`binomial` true, `radius` ignored) on the row executor for native luma
+/// rows; callers decode derived luma first. Each task slides its own planes
+/// down its band from the window of its first row, so every row sees the
+/// serial route's exact sums. Task planes come from `pool` and return to it.
+pub(crate) fn window_threshold_parallel<R: WindowRule + Sync>(
+    rule: R,
+    radius: usize,
+    binomial: bool,
+    src: LumaRows<'_>,
+    dst: &mut eidos_core::FrameLease,
+    pool: &eidos_frame::worker_scratch::WorkerScratchPool<Vec<u8>>,
+) -> EidosResult<eidos_frame::row_execution::RowExecutionReport> {
+    let (width, height) = (src.width(), src.len());
+    if !matches!(src.kind(), LumaSourceKind::Native | LumaSourceKind::Nv12) {
+        return Err(EidosError::InvalidFrameDescriptor {
+            reason: "parallel window threshold requires native luma rows",
+        });
+    }
+    eidos_frame::row_execution::for_each_visible_row_mut_with_state(
+        dst,
+        0,
+        || (pool.take(), None::<std::ops::Range<usize>>),
+        |(planes, summed), y, dst_row| {
+            let first = y.saturating_sub(radius);
+            // A task's first row, or a row behind its window, starts over.
+            if summed.as_ref().is_none_or(|summed| summed.start > first) {
+                planes.clear();
+                planes.resize(width * 2, 0);
+                *summed = Some(first..first);
+            }
+            let summed = summed.as_mut().expect("summed rows set above");
+            let (lo, hi) = planes.split_at_mut(width);
+            let mut window = WindowRows {
+                span: LumaSpan { src, luma: None },
+                lo,
+                hi,
+                height,
+            };
+            let dst = dst_row
+                .get_mut(..width)
+                .ok_or(EidosError::InvalidFrameDescriptor {
+                    reason: "window threshold destination row is shorter than its width",
+                })?;
+            if binomial {
+                window.binomial3_row(rule, y, dst)
+            } else {
+                window.box_row(rule, radius, summed, y, dst)
+            }
+        },
+    )
+}
 const BINOMIAL3: [u32; 7] = [1, 6, 15, 20, 15, 6, 1];
 
 /// Adds `add` to and subtracts `sub` from the column-sum planes.

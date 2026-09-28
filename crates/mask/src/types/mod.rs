@@ -287,6 +287,7 @@ pub struct Morphology {
     pub(crate) row_ring: Vec<u8>,
     pub(crate) kernel_offsets: Vec<(isize, isize)>,
     pub(crate) kernel_offsets_source: Option<MorphologyKernel>,
+    pub(crate) separable_rows: eidos_frame::worker_scratch::WorkerScratchPool<Vec<u8>>,
 }
 
 /// Fixed 3x3 grayscale morphology operation.
@@ -568,6 +569,7 @@ pub struct DistanceTransform {
     pub(crate) scratch: Scratch,
     pub(crate) signed_inverted: Option<MaskFrame>,
     pub(crate) signed_inside: Option<MaskFrame>,
+    pub(crate) l2: crate::filters::baseline::L2Columns,
     pub(crate) metrics: CvMetricsState,
 }
 
@@ -598,6 +600,7 @@ pub struct MajorityFilter {
     pub(crate) config: NeighborhoodConfig,
     pub(crate) integral: Vec<u32>,
     pub(crate) output: Vec<u8>,
+    pub(crate) copy: eidos_frame::derived_luma::DerivedLumaPlane,
     pub(crate) metrics: CvMetricsState,
 }
 
@@ -605,6 +608,7 @@ pub struct SparsePruner {
     pub(crate) config: NeighborhoodConfig,
     pub(crate) integral: Vec<u32>,
     pub(crate) output: Vec<u8>,
+    pub(crate) copy: eidos_frame::derived_luma::DerivedLumaPlane,
     pub(crate) metrics: CvMetricsState,
 }
 
@@ -731,6 +735,7 @@ pub struct AdaptiveMeanThreshold {
     pub(crate) luma_row_ring: Vec<u8>,
     pub(crate) luma_row_tags: Vec<usize>,
     pub(crate) diagnostics: AdaptiveMeanThresholdDiagnostics,
+    pub(crate) parallel: crate::threshold::ParallelWindow,
     pub(crate) metrics: CvMetricsState,
 }
 
@@ -750,6 +755,7 @@ pub struct AdaptiveGaussianThreshold {
     pub(crate) radius3_packed_column_sums: Vec<u16>,
     pub(crate) luma_row_ring: Vec<u8>,
     pub(crate) luma_row_tags: Vec<usize>,
+    pub(crate) parallel: crate::threshold::ParallelWindow,
     pub(crate) metrics: CvMetricsState,
 }
 
@@ -757,6 +763,7 @@ pub struct BradleyRothThreshold {
     pub(crate) config: BradleyRothThresholdConfig,
     pub(crate) integral: Vec<u32>,
     pub(crate) column_planes: Vec<u8>,
+    pub(crate) parallel: crate::threshold::ParallelWindow,
     pub(crate) metrics: CvMetricsState,
 }
 
@@ -771,6 +778,7 @@ pub struct MeanSauvolaCascadeThreshold {
     pub(crate) column_sums: Vec<u32>,
     pub(crate) column_squared_sums: Vec<u64>,
     pub(crate) window: eidos_frame::window_stats::WindowStatsBuffers,
+    pub(crate) parallel: crate::threshold::ParallelWindow,
     pub(crate) metrics: CvMetricsState,
 }
 
@@ -790,6 +798,7 @@ pub struct SauvolaThreshold {
     pub(crate) config: LocalThresholdConfig,
     pub(crate) scratch: Scratch,
     pub(crate) window: eidos_frame::window_stats::WindowStatsBuffers,
+    pub(crate) parallel: crate::threshold::ParallelWindow,
     pub(crate) metrics: CvMetricsState,
 }
 
@@ -797,6 +806,7 @@ pub struct NiblackThreshold {
     pub(crate) config: LocalThresholdConfig,
     pub(crate) scratch: Scratch,
     pub(crate) window: eidos_frame::window_stats::WindowStatsBuffers,
+    pub(crate) parallel: crate::threshold::ParallelWindow,
     pub(crate) metrics: CvMetricsState,
 }
 
@@ -805,6 +815,7 @@ pub struct IntegralSauvolaThreshold {
     pub(crate) integral: Vec<u32>,
     pub(crate) squared_integral: Vec<u64>,
     pub(crate) window: eidos_frame::window_stats::WindowStatsBuffers,
+    pub(crate) parallel: crate::threshold::ParallelWindow,
     pub(crate) metrics: CvMetricsState,
 }
 
@@ -813,6 +824,7 @@ pub struct IntegralNiblackThreshold {
     pub(crate) integral: Vec<u32>,
     pub(crate) squared_integral: Vec<u64>,
     pub(crate) window: eidos_frame::window_stats::WindowStatsBuffers,
+    pub(crate) parallel: crate::threshold::ParallelWindow,
     pub(crate) metrics: CvMetricsState,
 }
 

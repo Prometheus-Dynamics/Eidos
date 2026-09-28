@@ -1,108 +1,106 @@
 pub(crate) use super::*;
 use crate::luma_vector::nonzero;
+use eidos_frame::row_execution::{self, ExecutionSummary, RowExecutionWorkHint};
 use eidos_frame::vector::{U8Kernel, U8x, dispatch};
-/// Copies the ROI (or the whole mask) and returns the ROI copied.
+/// Copies the ROI (or the whole mask) on the row executor and returns the
+/// ROI copied and the executor.
 pub(crate) fn copy_mask_rows(
     src: &MaskFrame,
     dst: &mut MaskFrame,
     roi: Option<eidos_frame::FrameRoi>,
-) -> EidosResult<eidos_frame::FrameRoi> {
+) -> EidosResult<(eidos_frame::FrameRoi, ExecutionSummary)> {
     let src_rows = src.as_frame().visible_rows(0)?;
-    let mut dst_rows = dst.as_frame_mut().visible_rows_mut(0)?;
     let bounds = eidos_frame::FrameRoi {
         x: 0,
         y: 0,
         width: src_rows.row_bytes() as u32,
         height: src_rows.len() as u32,
     };
-    let roi = roi.unwrap_or(bounds);
+    let Some(roi) = roi.filter(|&roi| roi != bounds) else {
+        let report = row_execution::copy_visible_plane(src.as_frame(), dst.as_frame_mut(), 0)?;
+        return Ok((bounds, report.into()));
+    };
     validate_roi(bounds, roi)?;
-    let mut result = Ok(());
-    dst_rows.for_each_row_mut(|y, mut dst_row| {
-        if result.is_err() || y < roi.y as usize || y >= (roi.y + roi.height) as usize {
-            return;
-        }
-        let Some(src_row) = src_rows.row(y) else {
-            result = Err(EidosError::InvalidFrameDescriptor {
+    let (x0, width) = (roi.x as usize, roi.width as usize);
+    let rows = roi.y as usize..(roi.y + roi.height) as usize;
+    let report = row_execution::for_each_visible_row_mut_with_hint(
+        dst.as_frame_mut(),
+        0,
+        RowExecutionWorkHint::BandwidthBound,
+        |y, dst_row| {
+            if !rows.contains(&y) {
+                return Ok(());
+            }
+            let src_row = src_rows.row(y).ok_or(EidosError::InvalidFrameDescriptor {
                 reason: "mask copy source row is outside data",
-            });
-            return;
-        };
-        let x0 = roi.x as usize;
-        let width = roi.width as usize;
-        if let Err(err) =
-            eidos_frame::copy_u8_row(width, &src_row.data()[x0..], &mut dst_row.data()[x0..])
-        {
-            result = Err(err);
-        }
-    });
-    result.map(|()| roi)
+            })?;
+            eidos_frame::copy_u8_row(width, &src_row.data()[x0..], &mut dst_row[x0..]).map(|_| ())
+        },
+    )?;
+    Ok((roi, report.into()))
 }
 
-/// Fills the ROI (or the whole mask) and returns the ROI filled and the
-/// backend the row fill ran.
+/// Fills the ROI (or the whole mask) on the row executor and returns the ROI
+/// filled and the executor; the row fills note their backend.
 pub(crate) fn fill_mask_rows(
     mask: &mut MaskFrame,
     value: u8,
     roi: Option<eidos_frame::FrameRoi>,
-) -> EidosResult<(eidos_frame::FrameRoi, CvBackendKind)> {
-    let mut rows = mask.as_frame_mut().visible_rows_mut(0)?;
+) -> EidosResult<(eidos_frame::FrameRoi, ExecutionSummary)> {
+    let shape = mask.as_frame().plane_shape(0)?;
     let bounds = eidos_frame::FrameRoi {
         x: 0,
         y: 0,
-        width: rows.row_bytes() as u32,
-        height: rows.len() as u32,
+        width: shape.row_bytes as u32,
+        height: shape.height as u32,
     };
     let roi = roi.unwrap_or(bounds);
     validate_roi(bounds, roi)?;
     let value = if value == 0 { 0 } else { 255 };
-    let mut backend = CvBackendKind::Scalar;
-    rows.for_each_row_mut(|y, mut row| {
-        if y >= roi.y as usize && y < (roi.y + roi.height) as usize {
-            let x0 = roi.x as usize;
-            backend = eidos_frame::fill_u8_row_with_backend(
-                roi.width as usize,
-                &mut row.data()[x0..],
-                value,
-            );
-        }
-    });
-    Ok((roi, backend))
+    let (x0, width) = (roi.x as usize, roi.width as usize);
+    let rows = roi.y as usize..(roi.y + roi.height) as usize;
+    let report = row_execution::for_each_visible_row_mut_with_hint(
+        mask.as_frame_mut(),
+        0,
+        RowExecutionWorkHint::BandwidthBound,
+        |y, row| {
+            if rows.contains(&y) {
+                let backend = eidos_frame::fill_u8_row_with_backend(width, &mut row[x0..], value);
+                eidos_frame::backend_tally::note(backend, width);
+            }
+            Ok(())
+        },
+    )?;
+    Ok((roi, report.into()))
 }
 
-/// Writes `value` where `src` is set and returns the number of pixels written
-/// and the backend the row kernel ran.
+/// Writes `value` where `src` is set on the row executor and returns the
+/// number of pixels written and the executor; the rows note their backend.
 pub(crate) fn sparse_apply_mask_rows(
     src: &MaskFrame,
     dst: &mut MaskFrame,
     value: u8,
-) -> EidosResult<(u32, CvBackendKind)> {
+) -> EidosResult<(u32, ExecutionSummary)> {
     let src_rows = src.as_frame().visible_rows(0)?;
     let width = src_rows.row_bytes();
-    let mut dst_rows = dst.as_frame_mut().visible_rows_mut(0)?;
     let value = if value == 0 { 0 } else { 255 };
-    let mut changed = 0u32;
-    let mut backend = CvBackendKind::Scalar;
-    let mut result = Ok(());
-    dst_rows.for_each_row_mut(|y, mut dst_row| {
-        if result.is_err() {
-            return;
-        }
-        let Some(src_row) = src_rows.row(y) else {
-            result = Err(EidosError::InvalidFrameDescriptor {
+    let changed = std::sync::atomic::AtomicU64::new(0);
+    let report = row_execution::for_each_visible_row_mut_with_hint(
+        dst.as_frame_mut(),
+        0,
+        RowExecutionWorkHint::BandwidthBound,
+        |y, dst_row| {
+            let src_row = src_rows.row(y).ok_or(EidosError::InvalidFrameDescriptor {
                 reason: "sparse apply source row is outside data",
-            });
-            return;
-        };
-        let (row_changed, row_backend) = sparse_apply_row(
-            &src_row.data()[..width],
-            &mut dst_row.data()[..width],
-            value,
-        );
-        changed = changed.saturating_add(row_changed);
-        backend = row_backend;
-    });
-    result.map(|()| (changed, backend))
+            })?;
+            let (row_changed, _) =
+                sparse_apply_row(&src_row.data()[..width], &mut dst_row[..width], value);
+            changed.fetch_add(u64::from(row_changed), std::sync::atomic::Ordering::Relaxed);
+            Ok(())
+        },
+    )?;
+    let changed = changed.into_inner().min(u64::from(u32::MAX)) as u32;
+    Ok((changed, report.into()))
 }
 
 /// Writes `value` where `src` is nonzero and returns how many bytes it wrote

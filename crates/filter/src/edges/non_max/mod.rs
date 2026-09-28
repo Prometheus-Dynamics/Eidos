@@ -31,7 +31,7 @@ impl NonMaxSuppression {
                 validate_no_alias_if_required(args.magnitude.as_frame(), args.dst.as_frame())?;
                 validate_no_alias_if_required(args.orientation.as_frame(), args.dst.as_frame())?;
                 validate_writable(args.dst.as_frame_mut())?;
-                let (backend, execution) =
+                let (backend, report) =
                     if cfg!(any(feature = "simd", feature = "x86", feature = "neon")) {
                         let (report, backend) = non_max_suppression_rows_vector(
                             args.magnitude,
@@ -39,25 +39,21 @@ impl NonMaxSuppression {
                             args.dst,
                             config.threshold,
                         )?;
-                        (backend, Some(report))
+                        (backend, report)
                     } else {
                         (
+                            CvBackendKind::ScalarSpecialized,
                             non_max_suppression_rows(
                                 args.magnitude,
                                 args.orientation,
                                 args.dst,
                                 config,
                             )?,
-                            None,
                         )
                     };
                 let pixels = u64::from(descriptor.width) * u64::from(descriptor.height);
                 // Magnitude and orientation planes are both read once.
-                let executor = execution.map_or(
-                    row_execution::ExecutionSummary::serial(),
-                    row_execution::ExecutionSummary::from_rows,
-                );
-                let run = executor
+                let run = row_execution::ExecutionSummary::from_rows(report)
                     .on(CvRun::new(CvPathKind::Native, backend))
                     .with_pixels(pixels, pixels)
                     .with_io_bytes(pixels * 2, pixels);

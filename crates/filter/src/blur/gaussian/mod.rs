@@ -14,6 +14,8 @@ impl GaussianBlur {
             luma_ring: Vec::new(),
             luma_tags: Vec::new(),
             kernel: Vec::new(),
+            derived_luma: eidos_frame::derived_luma::DerivedLumaPlane::new(),
+            band_pool: eidos_frame::worker_scratch::WorkerScratchPool::new(),
             metrics: CvMetricsState::new(CvOperationId::FilterGaussianBlur),
         }
     }
@@ -48,6 +50,7 @@ impl GaussianBlur {
                     .capacity()
                     .saturating_mul(std::mem::size_of::<usize>()),
             )
+            .saturating_add(self.derived_luma.capacity_bytes())
     }
 
     pub fn retained_capacity_bytes(&self) -> usize {
@@ -88,6 +91,15 @@ impl GaussianBlur {
         let luma_start = Instant::now();
         let src = luma_source(args.src, LumaPolicy::PreferNative)?;
         let src_rows = src.rows()?;
+        // Under Rayon, derived luma is decoded once so the native 3x3 route
+        // runs in parallel; the other routes stream their own luma rings.
+        let decoded = self.derived_luma.decode_if(
+            self.config.radius == 1 && self.config.border == BorderMode::Clamp,
+            src_rows,
+            // Measured 0.4x on the CM5 with the extra decode pass.
+            eidos_frame::row_execution::RowExecutionWorkHint::LightNative,
+        )?;
+        let src_rows = self.derived_luma.rows_or(src_rows)?;
         self.metrics
             .record_stage_timing(1, luma_start.elapsed().as_nanos());
         let dst_shape = args.dst.as_frame().plane_shape(0)?;
@@ -103,6 +115,7 @@ impl GaussianBlur {
                 args.dst.as_frame_mut(),
                 &mut self.horizontal_sums_u16,
                 &mut stage_timings,
+                &self.band_pool,
             )
         } else {
             Ok(None)
@@ -140,14 +153,11 @@ impl GaussianBlur {
         self.metrics
             .record_stage_timing(3, stage_timings.vertical_output_ns);
         if result.is_ok() {
-            self.metrics.select_parallelism(
-                if execution.is_some_and(|execution| execution.report.used_rayon()) {
-                    CvParallelismKind::Rayon
-                } else {
-                    CvParallelismKind::Serial
-                },
-                execution.map_or(1, |execution| execution.report.worker_threads()),
-            );
+            let mut executor = decoded;
+            if let Some(execution) = execution {
+                executor.merge(execution.report);
+            }
+            executor.record_into(&mut self.metrics);
             let pixels = u64::from(descriptor.width) * u64::from(descriptor.height);
             self.metrics.record_pixels(pixels, pixels);
             self.metrics.record_io_bytes(

@@ -40,6 +40,83 @@ pub(crate) fn threshold_hysteresis_rows(
     threshold_hysteresis_rows_strided(rows, &mut dst, state_ring, state_tags)
 }
 
+/// A row-executor task's four-slot state ring, reused across calls.
+#[derive(Default)]
+pub(crate) struct StateRing {
+    rows: Vec<u8>,
+    tags: Vec<usize>,
+}
+
+impl StateRing {
+    pub(crate) fn capacity_bytes(&self) -> usize {
+        self.rows.capacity() + self.tags.capacity() * std::mem::size_of::<usize>()
+    }
+}
+
+/// [`threshold_hysteresis_rows`] on the row executor: row pairs go to tasks
+/// whose rings start empty, so every row reads the serial route's states.
+/// `None` when the automatic scheduler would stay serial.
+pub(crate) fn threshold_hysteresis_rows_parallel(
+    config: ThresholdDifferenceConfig,
+    prev: LumaRows<'_>,
+    current: LumaRows<'_>,
+    dst: &mut eidos_core::FrameLease,
+    pool: &eidos_frame::worker_scratch::WorkerScratchPool<StateRing>,
+) -> EidosResult<
+    Option<(
+        eidos_frame::row_execution::RowExecutionReport,
+        CvBackendKind,
+    )>,
+> {
+    let width = prev.width();
+    let height = prev.len();
+    if !eidos_frame::row_execution::auto_prefers_rayon(height, width.saturating_mul(height)) {
+        return Ok(None);
+    }
+    let rows = ThresholdStateRows {
+        low: config.low,
+        high: config.high,
+        prev,
+        current,
+        width,
+    };
+    let (report, backend) =
+        eidos_frame::backend_tally::tally(CvBackendKind::ScalarSpecialized, || {
+            eidos_frame::row_execution::for_each_visible_row_pair_mut_with_state(
+                dst,
+                0,
+                || (pool.take(), true),
+                |(ring, fresh), y, first, second| {
+                    let StateRing { rows: ring, tags } = &mut **ring;
+                    if std::mem::take(fresh) {
+                        ring.resize(width.saturating_mul(4), 0);
+                        tags.clear();
+                        tags.resize(4, usize::MAX);
+                    }
+                    let first = &mut first[..width];
+                    let backend = match second {
+                        Some(second) => {
+                            let indices = [y.saturating_sub(1), y, y + 1, (y + 2).min(height - 1)];
+                            let mut slots = [0usize; 4];
+                            for (slot, row) in slots.iter_mut().zip(indices) {
+                                *slot = ensure_threshold_state_row(&rows, row, ring, tags)?;
+                            }
+                            let states = slots.map(|slot| &ring[slot * width..(slot + 1) * width]);
+                            hysteresis_mask_row_pair(states, width, first, &mut second[..width])
+                        }
+                        None => {
+                            let states = threshold_state_triplet(&rows, y, ring, tags)?;
+                            hysteresis_mask_row(states, width, first)
+                        }
+                    };
+                    let written = if y + 1 < height { 2 * width } else { width };
+                    eidos_frame::backend_tally::note(backend, written);
+                    Ok(())
+                },
+            )
+        });
+    Ok(Some((report?, backend)))
+}
 /// Masks rows in pairs, which share three of their four state rows.
 fn threshold_hysteresis_rows_contiguous(
     rows: ThresholdStateRows<'_>,

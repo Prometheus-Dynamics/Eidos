@@ -142,3 +142,17 @@ pub(crate) fn median_adjacent_rows_5x5(
     );
     Ok(())
 }
+
+impl crate::scratch_pool::Reusable for Median5x5PairScratch {
+    type Shape = (usize, LumaSourceKind);
+
+    fn build((width, source): (usize, LumaSourceKind)) -> Self {
+        Self::new(width, source)
+    }
+
+    fn reset(&mut self, (width, source): (usize, LumaSourceKind)) -> bool {
+        self.tags = [usize::MAX; PAIR_SOURCE_ROWS];
+        crate::scratch_pool::fits(&self.ranks, rank_bytes(width))
+            && crate::scratch_pool::fits(&self.rows, cached_row_bytes(width, source))
+    }
+}

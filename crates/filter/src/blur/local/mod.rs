@@ -1,6 +1,6 @@
 use super::*;
 use crate::blur::baseline::{
-    DerivedLuma3x3Scratch, Local5x5RowScratch, local_filter_5x5_min_max_range_row_pair,
+    Local5x5RowScratch, local_filter_5x5_min_max_range_row_pair,
     local_filter_5x5_native_extrema_row_pair, local_filter_independent_row, local_filter_rows,
     median_3x3_backend, median_blur_cached_derived_3x3_row,
 };
@@ -19,6 +19,9 @@ impl LocalFilter {
             config,
             window: Vec::new(),
             row_tags: Vec::new(),
+            derived_luma: eidos_frame::derived_luma::DerivedLumaPlane::new(),
+            local_pool: eidos_frame::worker_scratch::WorkerScratchPool::new(),
+            derived_pool: eidos_frame::worker_scratch::WorkerScratchPool::new(),
             metrics: CvMetricsState::new(CvOperationId::FilterLocal),
         }
     }
@@ -64,6 +67,29 @@ impl LocalFilter {
         let luma_start = Instant::now();
         let src = luma_source(args.src, LumaPolicy::PreferNative)?;
         let src_rows = src.rows()?;
+        // Under Rayon, derived luma the filter would stream serially is
+        // decoded once so the native route runs in parallel; the 5x5 extrema
+        // and YUYV 3x3 median routes already run derived rows in parallel.
+        let parallel_derived = self.config.border == BorderMode::Clamp
+            && ((self.config.radius == 2
+                && matches!(
+                    self.config.mode,
+                    LocalFilterMode::Min | LocalFilterMode::Max | LocalFilterMode::Range
+                ))
+                || (self.config.radius == 1
+                    && self.config.mode == LocalFilterMode::Median
+                    && src_rows.kind() == LumaSourceKind::Yuyv));
+        // Radius 1 measured 0.7x on the CM5 with the extra decode pass;
+        // larger windows gain there.
+        let hint = if self.config.radius == 1 {
+            eidos_frame::row_execution::RowExecutionWorkHint::LightNative
+        } else {
+            eidos_frame::row_execution::RowExecutionWorkHint::Balanced
+        };
+        let decoded = self
+            .derived_luma
+            .decode_if(!parallel_derived, src_rows, hint)?;
+        let src_rows = self.derived_luma.rows_or(src_rows)?;
         self.metrics
             .record_stage_timing(1, luma_start.elapsed().as_nanos());
         let dst_shape = args.dst.as_frame().plane_shape(0)?;
@@ -115,7 +141,12 @@ impl LocalFilter {
                             row_execution::for_each_visible_row_pair_mut_with_state(
                                 args.dst.as_frame_mut(),
                                 0,
-                                || Local5x5RowScratch::new(width, LocalFilterMode::Min, source),
+                                || {
+                                    crate::scratch_pool::pooled(
+                                        &self.local_pool,
+                                        (width, LocalFilterMode::Min, source),
+                                    )
+                                },
                                 |scratch, y, first_dst, second_dst| {
                                     local_filter_5x5_native_extrema_row_pair::<false>(
                                         src_rows, y, first_dst, second_dst, scratch,
@@ -127,7 +158,12 @@ impl LocalFilter {
                             row_execution::for_each_visible_row_pair_mut_with_state(
                                 args.dst.as_frame_mut(),
                                 0,
-                                || Local5x5RowScratch::new(width, LocalFilterMode::Max, source),
+                                || {
+                                    crate::scratch_pool::pooled(
+                                        &self.local_pool,
+                                        (width, LocalFilterMode::Max, source),
+                                    )
+                                },
                                 |scratch, y, first_dst, second_dst| {
                                     local_filter_5x5_native_extrema_row_pair::<true>(
                                         src_rows, y, first_dst, second_dst, scratch,
@@ -138,7 +174,7 @@ impl LocalFilter {
                         _ => row_execution::for_each_visible_row_pair_mut_with_state(
                             args.dst.as_frame_mut(),
                             0,
-                            || Local5x5RowScratch::new(width, mode, source),
+                            || crate::scratch_pool::pooled(&self.local_pool, (width, mode, source)),
                             |scratch, y, first_dst, second_dst| {
                                 local_filter_5x5_min_max_range_row_pair(
                                     mode, src_rows, y, first_dst, second_dst, scratch,
@@ -170,7 +206,7 @@ impl LocalFilter {
             match row_execution::for_each_visible_row_mut_with_state(
                 args.dst.as_frame_mut(),
                 0,
-                || DerivedLuma3x3Scratch::new(width),
+                || crate::scratch_pool::pooled(&self.derived_pool, width),
                 |scratch, y, dst| median_blur_cached_derived_3x3_row(src_rows, y, dst, scratch),
             ) {
                 Ok(report) => (Ok(()), Some(report), width.saturating_mul(3)),
@@ -191,14 +227,11 @@ impl LocalFilter {
                 .select_backend(tallied_backend.unwrap_or_else(|| {
                     local_filter_backend(self.config, src_rows.kind(), src_rows.width())
                 }));
-            self.metrics.select_parallelism(
-                if execution.is_some_and(|report| report.used_rayon()) {
-                    CvParallelismKind::Rayon
-                } else {
-                    CvParallelismKind::Serial
-                },
-                execution.map_or(1, |report| report.worker_threads()),
-            );
+            let mut executor = decoded;
+            if let Some(report) = execution {
+                executor.merge(report);
+            }
+            executor.record_into(&mut self.metrics);
             let pixels = u64::from(descriptor.width) * u64::from(descriptor.height);
             self.metrics.record_pixels(pixels, pixels);
             self.metrics.record_io_bytes(
@@ -209,7 +242,8 @@ impl LocalFilter {
                 .saturating_mul(execution.map_or(1, |report| report.worker_threads()));
             self.metrics.record_scratch_high_water(
                 self.scratch_capacity_pixels()
-                    .saturating_add(transient_scratch),
+                    .saturating_add(transient_scratch)
+                    .saturating_add(self.derived_luma.capacity_bytes()),
             );
         }
         self.metrics.finish(timer);

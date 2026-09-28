@@ -32,20 +32,23 @@ impl MaskDownscale {
                 validate_no_alias_if_required(args.src.as_frame(), args.dst.as_frame())?;
                 validate_writable(args.dst.as_frame_mut())?;
                 let src_rows = args.src.as_frame().visible_rows(0)?;
-                let mut dst_rows = args.dst.as_frame_mut().visible_rows_mut(0)?;
+                let dst_shape = args.dst.as_frame().plane_shape(0)?;
                 let expected_w = (src_rows.row_bytes() / factor).max(1);
                 let expected_h = (src_rows.len() / factor).max(1);
-                if dst_rows.row_bytes() != expected_w || dst_rows.len() != expected_h {
+                if dst_shape.row_bytes != expected_w || dst_shape.height != expected_h {
                     return Err(EidosError::IncompatibleFrames {
                         reason: "downscale destination dimensions do not match source/factor",
                     });
                 }
-                let backend = downscale_mask_rows(src_rows, &mut dst_rows, factor)?;
-                let run = mask_run(
+                let (report, backend) =
+                    eidos_frame::backend_tally::tally(CvBackendKind::Scalar, || {
+                        downscale_mask_rows(src_rows, args.dst.as_frame_mut(), factor)
+                    });
+                let run = eidos_frame::row_execution::ExecutionSummary::from(report?).on(mask_run(
                     backend,
                     pixel_count(descriptor.width, descriptor.height),
                     pixel_count(dst_descriptor.width, dst_descriptor.height),
-                );
+                ));
                 Ok(((), run))
             },
         )

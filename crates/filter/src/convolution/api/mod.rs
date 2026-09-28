@@ -19,6 +19,7 @@ impl ConvolveLuma {
             config,
             luma_ring: Vec::new(),
             luma_tags: Vec::new(),
+            derived_luma: eidos_frame::derived_luma::DerivedLumaPlane::new(),
             metrics: CvMetricsState::new(CvOperationId::FilterConvolveLuma),
         }
     }
@@ -31,6 +32,7 @@ impl ConvolveLuma {
         self.luma_ring
             .capacity()
             .saturating_add(self.luma_tags.capacity() * std::mem::size_of::<usize>())
+            .saturating_add(self.derived_luma.capacity_bytes())
     }
 
     pub fn retained_capacity_bytes(&self) -> usize {
@@ -68,6 +70,14 @@ impl ConvolveLuma {
 
         let src = luma_source(args.src, LumaPolicy::PreferNative)?;
         let src_rows = src.rows()?;
+        // Under Rayon, derived luma the serial ring route would read is
+        // decoded once so the native route runs in parallel.
+        let decoded = self.derived_luma.decode_if(
+            uses_i16_luma_ring(self.config, src_rows.kind()),
+            src_rows,
+            eidos_frame::row_execution::RowExecutionWorkHint::LightNative,
+        )?;
+        let src_rows = self.derived_luma.rows_or(src_rows)?;
         let uses_luma_ring = uses_i16_luma_ring(self.config, src_rows.kind());
         let selected_backend = convolution_i16_backend(
             self.config,
@@ -115,6 +125,7 @@ impl ConvolveLuma {
                 descriptor.width,
                 descriptor.height,
                 selected_backend,
+                decoded,
                 execution,
                 scratch_bytes,
             );
@@ -145,6 +156,8 @@ impl ConvolveLumaF32 {
             plan,
             luma_ring: Vec::new(),
             luma_tags: Vec::new(),
+            derived_luma: eidos_frame::derived_luma::DerivedLumaPlane::new(),
+            rings: eidos_frame::worker_scratch::WorkerScratchPool::new(),
             metrics: CvMetricsState::new(CvOperationId::FilterConvolveLumaF32),
         }
     }
@@ -157,6 +170,7 @@ impl ConvolveLumaF32 {
         self.luma_ring
             .capacity()
             .saturating_add(self.luma_tags.capacity() * std::mem::size_of::<usize>())
+            .saturating_add(self.derived_luma.capacity_bytes())
     }
 
     pub fn retained_capacity_bytes(&self) -> usize {
@@ -194,6 +208,14 @@ impl ConvolveLumaF32 {
         let src = luma_source(args.src, LumaPolicy::PreferNative)?;
         let src_rows = src.rows()?;
         let evaluator = self.plan.evaluator();
+        // Under Rayon, derived luma the serial ring route would read is
+        // decoded once so the native route runs in parallel.
+        let decoded = self.derived_luma.decode_if(
+            uses_f32_luma_ring(evaluator, src_rows.kind()),
+            src_rows,
+            eidos_frame::row_execution::RowExecutionWorkHint::LightNative,
+        )?;
+        let src_rows = self.derived_luma.rows_or(src_rows)?;
         let yuyv_cross_sharpen = yuyv_f32_cross_sharpen(&self.plan.config, src_rows.kind());
         let selected_backend = convolution_f32_backend(
             &self.plan.config,
@@ -219,6 +241,7 @@ impl ConvolveLumaF32 {
             match for_each_clamped_row_triple(
                 src_rows,
                 args.dst.as_frame_mut(),
+                &self.rings,
                 |[a, b, c], dst| write_cross_sharpen_luma_row(a, b, c, dst, offset),
             ) {
                 Ok(report) => {
@@ -259,6 +282,7 @@ impl ConvolveLumaF32 {
                 descriptor.width,
                 descriptor.height,
                 selected_backend,
+                decoded,
                 execution,
                 scratch_bytes,
             );
@@ -295,18 +319,16 @@ fn record_convolution_metrics(
     width: u32,
     height: u32,
     backend: CvBackendKind,
+    decoded: row_execution::ExecutionSummary,
     execution: Option<row_execution::RowExecutionReport>,
     scratch_bytes: usize,
 ) {
     metrics.select_backend(backend);
-    metrics.select_parallelism(
-        if execution.is_some_and(|report| report.used_rayon()) {
-            CvParallelismKind::Rayon
-        } else {
-            CvParallelismKind::Serial
-        },
-        execution.map_or(1, |report| report.worker_threads()),
-    );
+    let mut executor = decoded;
+    if let Some(report) = execution {
+        executor.merge(report);
+    }
+    executor.record_into(metrics);
     let pixels = u64::from(width) * u64::from(height);
     metrics.record_pixels(pixels, pixels);
     metrics.record_io_bytes(

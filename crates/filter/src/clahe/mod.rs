@@ -4,7 +4,9 @@ use eidos_core::{
     CvDimensions, CvInstrumentedOp, CvMetricsState, CvOperationId, CvPathDeclaration, CvPathKind,
     CvPathPolicy, EidosError, FourCc,
 };
+use eidos_frame::row_execution::{self, ExecutionSummary};
 use eidos_frame::validate_writable;
+use eidos_frame::worker_scratch::WorkerScratchPool;
 mod kernel;
 
 use kernel::*;
@@ -59,6 +61,7 @@ impl Clahe {
             histogram: [0; 256],
             table: [0; 256],
             touched_bins: Vec::with_capacity(256),
+            parallel: WorkerScratchPool::new(),
             metrics: CvMetricsState::new(CvOperationId::FilterClahe),
         }
     }
@@ -75,6 +78,9 @@ impl Clahe {
         std::mem::size_of_val(&self.histogram)
             + std::mem::size_of_val(&self.table)
             + self.touched_bins.capacity() * std::mem::size_of::<u8>()
+            + self.parallel.retained_bytes(|scratch| {
+                std::mem::size_of::<ClaheScratch>() + scratch.touched_bins.capacity()
+            })
     }
 
     pub fn retained_capacity_bytes(&self) -> usize {
@@ -109,81 +115,75 @@ impl Clahe {
         self.metrics.select_path(CvPathKind::Native);
         let tile_width = self.config.tile_width.max(1) as usize;
         let tile_height = self.config.tile_height.max(1) as usize;
-        let tiles_x = width.div_ceil(tile_width);
         let tiles_y = height.div_ceil(tile_height);
-        let mut planes = args.frame.as_frame_mut().planes_mut();
-        let Some(mut plane) = planes.pop() else {
-            return Err(EidosError::InvalidFrameDescriptor {
-                reason: "CLAHE frame has no luma plane",
-            });
-        };
-        let stride = plane.stride();
-        let data = plane.data();
         let collect_stage_timings = self.metrics.level().records_detailed();
         let mut stage_timings = ClaheStageTimings::default();
 
-        for tile_y in 0..tiles_y {
-            for tile_x in 0..tiles_x {
-                let x0 = tile_x * tile_width;
+        let executor = if row_execution::auto_prefers_rayon(height, width.saturating_mul(height)) {
+            // Tile bands are independent: each task equalizes whole bands.
+            let clip_limit = self.config.clip_limit;
+            let pool = &self.parallel;
+            let report = row_execution::for_each_visible_band_mut_with_state(
+                args.frame.as_frame_mut(),
+                0,
+                tile_height,
+                || (pool.take(), true),
+                |(scratch, fresh), _, mut band| {
+                    let ClaheScratch {
+                        histogram,
+                        table,
+                        touched_bins,
+                    } = &mut **scratch;
+                    if std::mem::take(fresh) {
+                        histogram.fill(0);
+                    }
+                    let (stride, rows) = (band.stride(), band.len());
+                    clahe_band(
+                        clip_limit,
+                        band.data_mut(),
+                        stride,
+                        ClaheBand {
+                            width,
+                            tile_width,
+                            y0: 0,
+                            y1: rows,
+                        },
+                        (histogram, table, touched_bins),
+                        &mut ClaheStageTimings::default(),
+                        false,
+                    )
+                },
+            )?;
+            ExecutionSummary::from(report)
+        } else {
+            let mut planes = args.frame.as_frame_mut().planes_mut();
+            let Some(mut plane) = planes.pop() else {
+                return Err(EidosError::InvalidFrameDescriptor {
+                    reason: "CLAHE frame has no luma plane",
+                });
+            };
+            let stride = plane.stride();
+            let data = plane.data();
+            for tile_y in 0..tiles_y {
                 let y0 = tile_y * tile_height;
-                let x1 = x0.saturating_add(tile_width).min(width);
-                let y1 = y0.saturating_add(tile_height).min(height);
-                let tile = ClaheTile::new(x0, y0, x1, y1);
-                let tile_total = tile.area_pixels_u32();
-                let stage = collect_stage_timings.then(Instant::now);
-                if tile.is_8x8() {
-                    build_tile_histogram_8x8(
-                        &data[..],
-                        stride,
-                        tile,
-                        &mut self.histogram,
-                        &mut self.touched_bins,
-                    )?;
-                } else {
-                    build_tile_histogram(
-                        &data[..],
-                        stride,
-                        tile,
-                        &mut self.histogram,
-                        &mut self.touched_bins,
-                    )?;
-                }
-                if let Some(stage) = stage {
-                    stage_timings.histogram_ns = stage_timings
-                        .histogram_ns
-                        .saturating_add(stage.elapsed().as_nanos());
-                }
-                let table_changes_touched_values = build_touched_equalize_table(
-                    &self.histogram,
-                    &mut self.touched_bins,
-                    tile_total,
+                clahe_band(
                     self.config.clip_limit,
-                    &mut self.table,
+                    data,
+                    stride,
+                    ClaheBand {
+                        width,
+                        tile_width,
+                        y0,
+                        y1: y0.saturating_add(tile_height).min(height),
+                    },
+                    (&mut self.histogram, &mut self.table, &mut self.touched_bins),
                     &mut stage_timings,
                     collect_stage_timings,
-                );
-                let stage = collect_stage_timings.then(Instant::now);
-                if table_changes_touched_values {
-                    if tile.is_8x8() {
-                        apply_tile_table_8x8(data, stride, tile, &self.table)?;
-                    } else {
-                        apply_tile_table(data, stride, tile, &self.table)?;
-                    }
-                }
-                if let Some(stage) = stage {
-                    stage_timings.output_ns = stage_timings
-                        .output_ns
-                        .saturating_add(stage.elapsed().as_nanos());
-                }
-                let stage = collect_stage_timings.then(Instant::now);
-                clear_touched_histogram(&mut self.histogram, &self.touched_bins);
-                if let Some(stage) = stage {
-                    stage_timings.clear_ns = stage_timings
-                        .clear_ns
-                        .saturating_add(stage.elapsed().as_nanos());
-                }
+                )?;
             }
-        }
+            ExecutionSummary::serial()
+        };
+        executor.record_into(&mut self.metrics);
         let pixels = u64::from(descriptor.width) * u64::from(descriptor.height);
         self.metrics.record_pixels(pixels, pixels);
         self.metrics.record_io_bytes(pixels, pixels);
@@ -208,6 +208,7 @@ impl Clahe64 {
             histogram: [0; 64],
             table: [0; 64],
             touched_bins: Vec::with_capacity(64),
+            parallel: WorkerScratchPool::new(),
             metrics: CvMetricsState::new(CvOperationId::FilterClahe64),
         }
     }
@@ -220,6 +221,9 @@ impl Clahe64 {
         std::mem::size_of_val(&self.histogram)
             + std::mem::size_of_val(&self.table)
             + self.touched_bins.capacity() * std::mem::size_of::<u8>()
+            + self.parallel.retained_bytes(|scratch| {
+                std::mem::size_of::<Clahe64Scratch>() + scratch.touched_bins.capacity()
+            })
     }
 
     pub fn retained_capacity_bytes(&self) -> usize {
@@ -254,57 +258,68 @@ impl Clahe64 {
         self.metrics.select_path(CvPathKind::Native);
         let tile_width = self.config.tile_width.max(1) as usize;
         let tile_height = self.config.tile_height.max(1) as usize;
-        let tiles_x = width.div_ceil(tile_width);
         let tiles_y = height.div_ceil(tile_height);
-        let mut planes = args.frame.as_frame_mut().planes_mut();
-        let Some(mut plane) = planes.pop() else {
-            return Err(EidosError::InvalidFrameDescriptor {
-                reason: "CLAHE 64-bin frame has no luma plane",
-            });
-        };
-        let stride = plane.stride();
-        let data = plane.data();
-
-        for tile_y in 0..tiles_y {
-            for tile_x in 0..tiles_x {
-                let x0 = tile_x * tile_width;
+        let executor = if row_execution::auto_prefers_rayon(height, width.saturating_mul(height)) {
+            // Tile bands are independent: each task equalizes whole bands.
+            let clip_limit = self.config.clip_limit;
+            let pool = &self.parallel;
+            let report = row_execution::for_each_visible_band_mut_with_state(
+                args.frame.as_frame_mut(),
+                0,
+                tile_height,
+                || (pool.take(), true),
+                |(scratch, fresh), _, mut band| {
+                    let Clahe64Scratch {
+                        histogram,
+                        table,
+                        touched_bins,
+                    } = &mut **scratch;
+                    if std::mem::take(fresh) {
+                        histogram.fill(0);
+                    }
+                    let (stride, rows) = (band.stride(), band.len());
+                    clahe_64_band(
+                        clip_limit,
+                        band.data_mut(),
+                        stride,
+                        ClaheBand {
+                            width,
+                            tile_width,
+                            y0: 0,
+                            y1: rows,
+                        },
+                        (histogram, table, touched_bins),
+                    )
+                },
+            )?;
+            ExecutionSummary::from(report)
+        } else {
+            let mut planes = args.frame.as_frame_mut().planes_mut();
+            let Some(mut plane) = planes.pop() else {
+                return Err(EidosError::InvalidFrameDescriptor {
+                    reason: "CLAHE 64-bin frame has no luma plane",
+                });
+            };
+            let stride = plane.stride();
+            let data = plane.data();
+            for tile_y in 0..tiles_y {
                 let y0 = tile_y * tile_height;
-                let x1 = x0.saturating_add(tile_width).min(width);
-                let y1 = y0.saturating_add(tile_height).min(height);
-                let tile = ClaheTile::new(x0, y0, x1, y1);
-                let tile_total = tile.area_pixels_u32();
-                if tile.is_8x8() {
-                    build_tile_histogram_64_8x8(
-                        &data[..],
-                        stride,
-                        tile,
-                        &mut self.histogram,
-                        &mut self.touched_bins,
-                    )?;
-                } else {
-                    build_tile_histogram_64(
-                        &data[..],
-                        stride,
-                        tile,
-                        &mut self.histogram,
-                        &mut self.touched_bins,
-                    )?;
-                }
-                let table_changes_touched_values = build_touched_equalize_table_64(
-                    &self.histogram,
-                    &mut self.touched_bins,
-                    tile_total,
+                clahe_64_band(
                     self.config.clip_limit,
-                    &mut self.table,
-                );
-                if table_changes_touched_values && tile.is_8x8() {
-                    apply_tile_table_64_8x8(data, stride, tile, &self.table)?;
-                } else if table_changes_touched_values {
-                    apply_tile_table_64(data, stride, tile, &self.table)?;
-                }
-                clear_touched_histogram_64(&mut self.histogram, &self.touched_bins);
+                    data,
+                    stride,
+                    ClaheBand {
+                        width,
+                        tile_width,
+                        y0,
+                        y1: y0.saturating_add(tile_height).min(height),
+                    },
+                    (&mut self.histogram, &mut self.table, &mut self.touched_bins),
+                )?;
             }
-        }
+            ExecutionSummary::serial()
+        };
+        executor.record_into(&mut self.metrics);
         let pixels = u64::from(descriptor.width) * u64::from(descriptor.height);
         self.metrics.record_pixels(pixels, pixels);
         self.metrics.record_io_bytes(pixels, pixels);
@@ -313,6 +328,153 @@ impl Clahe64 {
         self.metrics.finish(timer);
         Ok(())
     }
+}
+
+/// The rows `y0..y1` of one tile band and its tile grid.
+#[derive(Clone, Copy)]
+struct ClaheBand {
+    width: usize,
+    tile_width: usize,
+    y0: usize,
+    y1: usize,
+}
+
+/// One worker's 256-bin CLAHE scratch, pooled by the op.
+pub(crate) struct ClaheScratch {
+    histogram: [u32; 256],
+    table: [u8; 256],
+    touched_bins: Vec<u8>,
+}
+
+impl Default for ClaheScratch {
+    fn default() -> Self {
+        Self {
+            histogram: [0; 256],
+            table: [0; 256],
+            touched_bins: Vec::with_capacity(256),
+        }
+    }
+}
+
+/// Equalizes every tile of one band of `data` (rows `stride` apart); the
+/// histogram is left cleared.
+fn clahe_band(
+    clip_limit: u32,
+    data: &mut [u8],
+    stride: usize,
+    band: ClaheBand,
+    scratch: (&mut [u32; 256], &mut [u8; 256], &mut Vec<u8>),
+    stage_timings: &mut ClaheStageTimings,
+    collect: bool,
+) -> EidosResult<()> {
+    let ClaheBand {
+        width,
+        tile_width,
+        y0,
+        y1,
+    } = band;
+    let (histogram, table, touched_bins) = scratch;
+    for tile_x in 0..width.div_ceil(tile_width) {
+        let x0 = tile_x * tile_width;
+        let x1 = x0.saturating_add(tile_width).min(width);
+        let tile = ClaheTile::new(x0, y0, x1, y1);
+        let tile_total = tile.area_pixels_u32();
+        let stage = collect.then(Instant::now);
+        if tile.is_8x8() {
+            build_tile_histogram_8x8(&data[..], stride, tile, histogram, touched_bins)?;
+        } else {
+            build_tile_histogram(&data[..], stride, tile, histogram, touched_bins)?;
+        }
+        if let Some(stage) = stage {
+            stage_timings.histogram_ns = stage_timings
+                .histogram_ns
+                .saturating_add(stage.elapsed().as_nanos());
+        }
+        let table_changes_touched_values = build_touched_equalize_table(
+            histogram,
+            touched_bins,
+            tile_total,
+            clip_limit,
+            table,
+            stage_timings,
+            collect,
+        );
+        let stage = collect.then(Instant::now);
+        if table_changes_touched_values {
+            if tile.is_8x8() {
+                apply_tile_table_8x8(data, stride, tile, table)?;
+            } else {
+                apply_tile_table(data, stride, tile, table)?;
+            }
+        }
+        if let Some(stage) = stage {
+            stage_timings.output_ns = stage_timings
+                .output_ns
+                .saturating_add(stage.elapsed().as_nanos());
+        }
+        let stage = collect.then(Instant::now);
+        clear_touched_histogram(histogram, touched_bins);
+        if let Some(stage) = stage {
+            stage_timings.clear_ns = stage_timings
+                .clear_ns
+                .saturating_add(stage.elapsed().as_nanos());
+        }
+    }
+    Ok(())
+}
+
+/// One worker's 64-bin CLAHE scratch, pooled by the op.
+pub(crate) struct Clahe64Scratch {
+    histogram: [u32; 64],
+    table: [u8; 64],
+    touched_bins: Vec<u8>,
+}
+
+impl Default for Clahe64Scratch {
+    fn default() -> Self {
+        Self {
+            histogram: [0; 64],
+            table: [0; 64],
+            touched_bins: Vec::with_capacity(64),
+        }
+    }
+}
+
+/// [`clahe_band`] for the 64-bin variant.
+fn clahe_64_band(
+    clip_limit: u32,
+    data: &mut [u8],
+    stride: usize,
+    band: ClaheBand,
+    scratch: (&mut [u32; 64], &mut [u8; 64], &mut Vec<u8>),
+) -> EidosResult<()> {
+    let ClaheBand {
+        width,
+        tile_width,
+        y0,
+        y1,
+    } = band;
+    let (histogram, table, touched_bins) = scratch;
+    for tile_x in 0..width.div_ceil(tile_width) {
+        let x0 = tile_x * tile_width;
+        let x1 = x0.saturating_add(tile_width).min(width);
+        let tile = ClaheTile::new(x0, y0, x1, y1);
+        let tile_total = tile.area_pixels_u32();
+        if tile.is_8x8() {
+            build_tile_histogram_64_8x8(&data[..], stride, tile, histogram, touched_bins)?;
+        } else {
+            build_tile_histogram_64(&data[..], stride, tile, histogram, touched_bins)?;
+        }
+        let table_changes_touched_values =
+            build_touched_equalize_table_64(histogram, touched_bins, tile_total, clip_limit, table);
+        if table_changes_touched_values && tile.is_8x8() {
+            apply_tile_table_64_8x8(data, stride, tile, table)?;
+        } else if table_changes_touched_values {
+            apply_tile_table_64(data, stride, tile, table)?;
+        }
+        clear_touched_histogram_64(histogram, touched_bins);
+    }
+    Ok(())
 }
 
 eidos_core::impl_cv_instrumented_op!(Clahe, CvOperationId::FilterClahe);

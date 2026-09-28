@@ -2202,6 +2202,33 @@ fn speckle_contiguous_u8_row_pair_3x3_planned(
     }
 }
 
+impl crate::scratch_pool::Reusable for DerivedLuma3x3Scratch {
+    type Shape = usize;
+
+    fn build(width: usize) -> Self {
+        Self::new(width)
+    }
+
+    fn reset(&mut self, width: usize) -> bool {
+        self.tags = [usize::MAX; 3];
+        crate::scratch_pool::fits(&self.rows, width.saturating_mul(3))
+    }
+}
+
+impl crate::scratch_pool::Reusable for Speckle3x3PairScratch {
+    type Shape = (usize, LumaSourceKind);
+
+    fn build((width, source): (usize, LumaSourceKind)) -> Self {
+        Self::new(width, source)
+    }
+
+    fn reset(&mut self, (width, source): (usize, LumaSourceKind)) -> bool {
+        let cached_rows = usize::from(source_needs_luma_cache(source)).saturating_mul(4);
+        self.tags = [usize::MAX; 4];
+        crate::scratch_pool::fits(&self.rows, width.saturating_mul(cached_rows))
+    }
+}
+
 #[cfg(test)]
 mod speckle_row_pair_tests {
     use super::{speckle_contiguous_u8_row_pair_3x3, speckle_contiguous_u8_rows_3x3};

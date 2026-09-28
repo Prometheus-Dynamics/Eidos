@@ -1,5 +1,6 @@
 use super::baseline::*;
 use crate::telemetry::{mask_run, pixel_count};
+use eidos_frame::row_execution::ExecutionSummary;
 
 impl DistanceTransform {
     pub fn new() -> Self {
@@ -7,6 +8,7 @@ impl DistanceTransform {
             scratch: Scratch::new(),
             signed_inverted: None,
             signed_inside: None,
+            l2: L2Columns::default(),
             metrics: eidos_core::CvMetricsState::new(CvOperationId::MaskDistanceTransform),
         }
     }
@@ -16,7 +18,12 @@ impl DistanceTransform {
     }
 
     pub fn scratch_diagnostics(&self) -> ScratchDiagnostics {
-        self.scratch.diagnostics()
+        let mut diagnostics = self.scratch.diagnostics();
+        let bytes = self.l2.capacity_bytes();
+        diagnostics.live_bytes = diagnostics.live_bytes.saturating_add(bytes);
+        diagnostics.capacity_bytes = diagnostics.capacity_bytes.saturating_add(bytes);
+        diagnostics.peak_capacity_bytes = diagnostics.peak_capacity_bytes.saturating_add(bytes);
+        diagnostics
     }
 
     pub fn retained_temp_capacity_bytes(&self) -> usize {
@@ -34,28 +41,33 @@ impl DistanceTransform {
         args: DistanceTransformArgs<'_>,
     ) -> EidosResult<()> {
         let descriptor = args.src.as_frame().descriptor();
-        let (scratch, signed_inverted, signed_inside) = (
+        let (scratch, signed_inverted, signed_inside, l2) = (
             &mut self.scratch,
             &mut self.signed_inverted,
             &mut self.signed_inside,
+            &mut self.l2,
         );
         self.metrics.measure(
             descriptor.fourcc,
             args.dst.as_frame().descriptor().fourcc,
             CvDimensions::from(&descriptor),
             || {
-                match metric {
-                    DistanceMetric::L1 => distance_transform_l1(args.src, args.dst, scratch)?,
+                let executor = match metric {
+                    DistanceMetric::L1 => {
+                        distance_transform_l1(args.src, args.dst, scratch)?;
+                        ExecutionSummary::serial()
+                    }
                     DistanceMetric::Chessboard => {
-                        distance_transform_chessboard(args.src, args.dst, scratch)?
+                        distance_transform_chessboard(args.src, args.dst, scratch)?;
+                        ExecutionSummary::serial()
                     }
-                    DistanceMetric::L2 => distance_transform_l2(args.src, args.dst, scratch)?,
+                    DistanceMetric::L2 => distance_transform_l2(args.src, args.dst, scratch, l2)?,
                     DistanceMetric::SignedL2Bias128 => {
-                        signed_l2_bias128(args, scratch, signed_inverted, signed_inside)?
+                        signed_l2_bias128(args, scratch, signed_inverted, signed_inside, l2)?
                     }
-                }
+                };
                 let pixels = pixel_count(descriptor.width, descriptor.height);
-                Ok(((), distance_run(pixels)))
+                Ok(((), executor.on(distance_run(pixels))))
             },
         )
     }
@@ -90,7 +102,8 @@ fn signed_l2_bias128(
     scratch: &mut Scratch,
     signed_inverted: &mut Option<MaskFrame>,
     signed_inside: &mut Option<MaskFrame>,
-) -> EidosResult<()> {
+    l2: &mut L2Columns,
+) -> EidosResult<ExecutionSummary> {
     validate_mask_dst(args.src)?;
     validate_mask_dst(args.dst)?;
     validate_same_dimensions(args.src.as_frame(), args.dst.as_frame())?;
@@ -108,11 +121,12 @@ fn signed_l2_bias128(
     let inside = signed_inside
         .as_mut()
         .expect("signed distance inside buffer");
-    distance_transform_l2(args.src, inside, scratch)?;
+    let mut executor = distance_transform_l2(args.src, inside, scratch, l2)?;
 
-    distance_transform_l2(inverted, args.dst, scratch)?;
+    executor.merge(distance_transform_l2(inverted, args.dst, scratch, l2)?);
 
-    encode_signed_l2_bias128_with_outside_in_dst(args.src, inside, args.dst)
+    encode_signed_l2_bias128_with_outside_in_dst(args.src, inside, args.dst)?;
+    Ok(executor)
 }
 
 impl Default for DistanceTransform {

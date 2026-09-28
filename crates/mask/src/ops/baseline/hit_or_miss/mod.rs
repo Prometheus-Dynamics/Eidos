@@ -2,61 +2,41 @@ pub(crate) use super::*;
 use crate::luma_vector::{block_starts, nonzero};
 use crate::types::HitOrMissOffset;
 use eidos_frame::vector::{Lane1, U8Kernel, U8x, dispatch};
+/// Writes every output row on the row executor and returns its report.
 pub(crate) fn hit_or_miss_rows(
     src: &MaskFrame,
     dst: &mut MaskFrame,
     kernel: &HitOrMissKernel,
     offsets: &[HitOrMissOffset],
-) -> EidosResult<()> {
+) -> EidosResult<eidos_frame::row_execution::RowExecutionReport> {
     validate_hit_or_miss_kernel(kernel)?;
     let rows = src.as_frame().visible_rows(0)?;
     let width = rows.row_bytes();
     let height = rows.len();
     if kernel.width == 3 && kernel.height == 3 && kernel.anchor_x == 1 && kernel.anchor_y == 1 {
-        let mut dst_rows = dst.as_frame_mut().visible_rows_mut(0)?;
-        return hit_or_miss_3x3_rows(rows, &mut dst_rows, kernel);
+        return hit_or_miss_3x3_rows(rows, dst, kernel);
     }
     let x_start = kernel.anchor_x.min(width);
     let x_end = width.saturating_sub(kernel.width - kernel.anchor_x - 1);
     let y_start = kernel.anchor_y.min(height);
     let y_end = height.saturating_sub(kernel.height - kernel.anchor_y - 1);
-    let mut dst_rows = dst.as_frame_mut().visible_rows_mut(0)?;
-    let mut result = Ok(());
-    dst_rows.for_each_row_mut(|y, mut dst_row| {
-        if result.is_err() {
-            return;
-        }
-        let dst = dst_row.data();
+    eidos_frame::row_execution::for_each_visible_row_mut(dst.as_frame_mut(), 0, |y, dst| {
         for (x, dst) in dst.iter_mut().enumerate().take(width) {
-            if x >= x_start && x < x_end && y >= y_start && y < y_end {
-                match hit_or_miss_offset_value(rows, x, y, offsets) {
-                    Ok(value) => {
-                        *dst = value;
-                        continue;
-                    }
-                    Err(err) => {
-                        result = Err(err);
-                        return;
-                    }
-                }
-            }
-            match hit_or_miss_value(rows, width, height, x, y, kernel) {
-                Ok(value) => *dst = value,
-                Err(err) => {
-                    result = Err(err);
-                    return;
-                }
-            }
+            *dst = if x >= x_start && x < x_end && y >= y_start && y < y_end {
+                hit_or_miss_offset_value(rows, x, y, offsets)?
+            } else {
+                hit_or_miss_value(rows, width, height, x, y, kernel)?
+            };
         }
-    });
-    result
+        Ok(())
+    })
 }
 
 pub(crate) fn hit_or_miss_3x3_rows(
     rows: eidos_core::VisibleRows<'_>,
-    dst_rows: &mut eidos_core::VisibleRowsMut<'_>,
+    dst: &mut MaskFrame,
     kernel: &HitOrMissKernel,
-) -> EidosResult<()> {
+) -> EidosResult<eidos_frame::row_execution::RowExecutionReport> {
     let width = rows.row_bytes();
     let height = rows.len();
     let values: [HitOrMissValue; 9] =
@@ -67,62 +47,27 @@ pub(crate) fn hit_or_miss_3x3_rows(
             })?;
     let rules = hit_or_miss_3x3_byte_rules(values);
     let native = crate::luma_vector::native_lanes();
-    let mut result = Ok(());
-    dst_rows.for_each_row_mut(|y, mut dst_row| {
-        if result.is_err() {
-            return;
-        }
-        let dst = dst_row.data();
+    eidos_frame::row_execution::for_each_visible_row_mut(dst.as_frame_mut(), 0, |y, dst| {
         if y == 0 || y + 1 == height || width < 3 {
             for (x, dst) in dst.iter_mut().enumerate().take(width) {
-                match hit_or_miss_value(rows, width, height, x, y, kernel) {
-                    Ok(value) => *dst = value,
-                    Err(err) => {
-                        result = Err(err);
-                        return;
-                    }
-                }
+                *dst = hit_or_miss_value(rows, width, height, x, y, kernel)?;
             }
-            return;
+            return Ok(());
         }
-        let Some(prev) = rows.row(y - 1) else {
-            result = Err(EidosError::InvalidFrameDescriptor {
-                reason: "hit-or-miss row is outside mask data",
-            });
-            return;
+        let row = |yy: usize| {
+            rows.row(yy)
+                .map(|row| &row.data()[..width])
+                .ok_or(EidosError::InvalidFrameDescriptor {
+                    reason: "hit-or-miss row is outside mask data",
+                })
         };
-        let Some(curr) = rows.row(y) else {
-            result = Err(EidosError::InvalidFrameDescriptor {
-                reason: "hit-or-miss row is outside mask data",
-            });
-            return;
-        };
-        let Some(next) = rows.row(y + 1) else {
-            result = Err(EidosError::InvalidFrameDescriptor {
-                reason: "hit-or-miss row is outside mask data",
-            });
-            return;
-        };
-        let prev = prev.data();
-        let curr = curr.data();
-        let next = next.data();
-        for &x in &[0, width - 1] {
-            match hit_or_miss_value(rows, width, height, x, y, kernel) {
-                Ok(value) => dst[x] = value,
-                Err(err) => {
-                    result = Err(err);
-                    return;
-                }
-            }
+        let (prev, curr, next) = (row(y - 1)?, row(y)?, row(y + 1)?);
+        for x in [0, width - 1] {
+            dst[x] = hit_or_miss_value(rows, width, height, x, y, kernel)?;
         }
-        hit_or_miss_3x3_interior_row(
-            [&prev[..width], &curr[..width], &next[..width]],
-            &mut dst[1..width - 1],
-            rules,
-            native,
-        );
-    });
-    result
+        hit_or_miss_3x3_interior_row([prev, curr, next], &mut dst[1..width - 1], rules, native);
+        Ok(())
+    })
 }
 
 /// Per-cell `(must_be_on, must_be_off)` byte masks, row-major.

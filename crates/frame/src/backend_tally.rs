@@ -68,6 +68,24 @@ impl Counts {
 
 thread_local! {
     static CURRENT: RefCell<Option<Arc<Counts>>> = const { RefCell::new(None) };
+    /// The count of this thread's last finished tally, reused by the next
+    /// so a tallied call allocates nothing in steady state.
+    static SPARE: RefCell<Option<Arc<Counts>>> = const { RefCell::new(None) };
+}
+
+/// A zeroed count: the spare one when no worker still holds it.
+fn fresh_counts() -> Arc<Counts> {
+    let spare = SPARE.with(|spare| spare.borrow_mut().take());
+    match spare {
+        Some(mut counts) => match Arc::get_mut(&mut counts) {
+            Some(unique) => {
+                *unique = Counts::default();
+                counts
+            }
+            None => Arc::default(),
+        },
+        None => Arc::default(),
+    }
 }
 
 /// What one tallied call wrote.
@@ -90,7 +108,7 @@ pub fn tally<T>(fallback: CvBackendKind, work: impl FnOnce() -> T) -> (T, CvBack
 
 /// [`tally`], also returning how many output pixels were noted.
 pub fn tally_summary<T>(fallback: CvBackendKind, work: impl FnOnce() -> T) -> (T, TallySummary) {
-    let counts = Arc::new(Counts::default());
+    let counts = fresh_counts();
     let outer = CURRENT.with(|current| current.replace(Some(Arc::clone(&counts))));
     let value = work();
     CURRENT.with(|current| *current.borrow_mut() = outer.clone());
@@ -101,6 +119,7 @@ pub fn tally_summary<T>(fallback: CvBackendKind, work: impl FnOnce() -> T) -> (T
         backend: counts.majority().unwrap_or(fallback),
         pixels: counts.total(),
     };
+    SPARE.with(|spare| *spare.borrow_mut() = Some(counts));
     (value, summary)
 }
 

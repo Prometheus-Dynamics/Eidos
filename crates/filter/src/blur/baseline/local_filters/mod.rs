@@ -1180,3 +1180,56 @@ pub(crate) fn local_filter_value(mode: LocalFilterMode, window: &mut [u8]) -> u8
         }
     }
 }
+
+impl AlignedRowRing {
+    /// Whether the ring was built for `width`, `rows` and `enabled`; its
+    /// rows are guarded by the scratch's tags and its aligned offset stays
+    /// valid in the same allocation.
+    fn reset(&mut self, width: usize, rows: usize, enabled: bool) -> bool {
+        self.width == width
+            && crate::scratch_pool::fits(
+                &self.storage,
+                Self::required_capacity_bytes(width, rows, enabled),
+            )
+    }
+}
+
+impl crate::scratch_pool::Reusable for Local5x5RowScratch {
+    type Shape = (usize, LocalFilterMode, LumaSourceKind);
+
+    fn build((width, mode, source): Self::Shape) -> Self {
+        Self::new(width, mode, source)
+    }
+
+    fn reset(&mut self, (width, mode, source): Self::Shape) -> bool {
+        let row_elements = width.saturating_mul(LOCAL_5X5_RING_ROWS);
+        let needs_min = matches!(mode, LocalFilterMode::Min | LocalFilterMode::Range);
+        let needs_max = matches!(mode, LocalFilterMode::Max | LocalFilterMode::Range);
+        let derived = usize::from(matches!(
+            source,
+            LumaSourceKind::Yuyv | LumaSourceKind::PackedColor(_)
+        ));
+        self.next_pair_y = None;
+        self.prepared_last_y = 0;
+        #[cfg(test)]
+        {
+            self.horizontal_rows_populated = 0;
+        }
+        self.horizontal_min
+            .reset(width, LOCAL_5X5_RING_ROWS, needs_min)
+            && self
+                .horizontal_max
+                .reset(width, LOCAL_5X5_RING_ROWS, needs_max)
+            && crate::scratch_pool::refill(
+                &mut self.horizontal_tags,
+                LOCAL_5X5_RING_ROWS,
+                usize::MAX,
+            )
+            && crate::scratch_pool::fits(&self.luma_ring, row_elements * derived)
+            && crate::scratch_pool::refill(
+                &mut self.luma_tags,
+                LOCAL_5X5_RING_ROWS * derived,
+                usize::MAX,
+            )
+    }
+}

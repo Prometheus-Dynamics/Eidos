@@ -75,6 +75,7 @@ pub(crate) fn shifted_views(row: &[u8], count: usize) -> [&[u8]; 3] {
 
 /// Worker-local decoded luma rows keyed by source row, so kernels that read
 /// contiguous luma can run on derived-luma sources (YUYV, packed color).
+/// Operations pool them across calls (see [`crate::scratch_pool`]).
 pub(crate) struct LumaRing<const SLOTS: usize> {
     rows: Vec<u8>,
     tags: [usize; SLOTS],
@@ -123,6 +124,19 @@ impl<const SLOTS: usize> LumaRing<SLOTS> {
     }
 }
 
+impl<const SLOTS: usize> crate::scratch_pool::Reusable for LumaRing<SLOTS> {
+    type Shape = usize;
+
+    fn build(width: usize) -> Self {
+        Self::new(width)
+    }
+
+    fn reset(&mut self, width: usize) -> bool {
+        self.tags = [usize::MAX; SLOTS];
+        self.width == width && crate::scratch_pool::fits(&self.rows, Self::bytes(width))
+    }
+}
+
 /// Runs `row_fn(rows, dst)` for every output row `y`, where `rows` are the
 /// clamped source luma rows `y - 1`, `y` and `y + 1`, each exactly `width`
 /// long, and `dst` is the output row cut to `width`. Native rows are
@@ -130,6 +144,7 @@ impl<const SLOTS: usize> LumaRing<SLOTS> {
 pub(crate) fn for_each_clamped_row_triple<F>(
     src: eidos_frame::LumaRows<'_>,
     dst: &mut eidos_core::FrameLease,
+    rings: &eidos_frame::worker_scratch::WorkerScratchPool<LumaRing<3>>,
     row_fn: F,
 ) -> crate::EidosResult<eidos_frame::row_execution::RowExecutionReport>
 where
@@ -141,7 +156,7 @@ where
     eidos_frame::row_execution::for_each_visible_row_mut_with_state(
         dst,
         0,
-        || LumaRing::<3>::new(if derived { width } else { 0 }),
+        || crate::scratch_pool::pooled(rings, if derived { width } else { 0 }),
         |ring, y, dst| {
             let ys = [y.saturating_sub(1), y, (y + 1).min(last)];
             let native;

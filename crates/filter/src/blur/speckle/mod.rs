@@ -30,6 +30,7 @@ impl SpeckleDenoise {
         Self {
             config,
             window: Vec::new(),
+            pair_pool: eidos_frame::worker_scratch::WorkerScratchPool::new(),
             metrics: CvMetricsState::new(CvOperationId::FilterSpeckleDenoise),
         }
     }
@@ -110,7 +111,7 @@ impl SpeckleDenoise {
             match row_execution::for_each_visible_row_pair_mut_with_state(
                 args.dst.as_frame_mut(),
                 0,
-                || Speckle3x3PairScratch::new(width, source),
+                || crate::scratch_pool::pooled(&self.pair_pool, (width, source)),
                 |scratch, y, first_dst, second_dst| {
                     speckle_adjacent_rows_3x3(
                         self.config,

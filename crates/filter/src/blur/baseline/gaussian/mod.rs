@@ -1055,6 +1055,7 @@ pub(crate) fn try_gaussian_blur_rows_3x3_parallel(
     dst: &mut eidos_core::FrameLease,
     horizontal_sums: &mut Vec<u16>,
     timings: &mut GaussianStageTimings,
+    pool: &eidos_frame::worker_scratch::WorkerScratchPool<Gaussian3x3BandState>,
 ) -> EidosResult<Option<ParallelBlurExecution>> {
     #[cfg(feature = "rayon")]
     {
@@ -1079,7 +1080,7 @@ pub(crate) fn try_gaussian_blur_rows_3x3_parallel(
         let report = eidos_frame::row_execution::for_each_visible_row_mut_with_state(
             dst,
             0,
-            || Gaussian3x3BandState::new(scratch_len),
+            || crate::scratch_pool::pooled(pool, scratch_len),
             |state, y, dst_row| {
                 state.write_output_row(
                     src,
@@ -1111,13 +1112,13 @@ pub(crate) fn try_gaussian_blur_rows_3x3_parallel(
 
     #[cfg(not(feature = "rayon"))]
     {
-        let _ = (src, dst, horizontal_sums, timings);
+        let _ = (src, dst, horizontal_sums, timings, pool);
         Ok(None)
     }
 }
 
-#[cfg(feature = "rayon")]
-struct Gaussian3x3BandState {
+#[cfg_attr(not(feature = "rayon"), allow(dead_code))]
+pub(crate) struct Gaussian3x3BandState {
     horizontal_sums: Vec<u16>,
     horizontal_tags: [usize; 3],
 }
@@ -1539,4 +1540,18 @@ pub(crate) fn gaussian_horizontal_row_for_y(
         .ok_or(EidosError::InvalidFrameDescriptor {
             reason: "Gaussian blur scratch row is outside buffer",
         })
+}
+
+#[cfg(feature = "rayon")]
+impl crate::scratch_pool::Reusable for Gaussian3x3BandState {
+    type Shape = usize;
+
+    fn build(scratch_len: usize) -> Self {
+        Self::new(scratch_len)
+    }
+
+    fn reset(&mut self, scratch_len: usize) -> bool {
+        self.horizontal_tags = [usize::MAX; 3];
+        crate::scratch_pool::fits(&self.horizontal_sums, scratch_len)
+    }
 }

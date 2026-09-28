@@ -63,14 +63,6 @@ impl BilateralDerived3x3Scratch {
             luma_tags: vec![usize::MAX; 3],
         }
     }
-
-    pub(crate) fn capacity_bytes(&self) -> usize {
-        self.luma_ring.capacity().saturating_add(
-            self.luma_tags
-                .capacity()
-                .saturating_mul(std::mem::size_of::<usize>()),
-        )
-    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -91,6 +83,7 @@ pub(crate) fn try_bilateral_rows_parallel(
     range_weights: &mut Vec<f32>,
     fixed_weights: &mut Vec<u32>,
     timings: &mut BilateralStageTimings,
+    derived_pool: &eidos_frame::worker_scratch::WorkerScratchPool<BilateralDerived3x3Scratch>,
 ) -> EidosResult<Option<BilateralParallelExecution>> {
     let width = src.width();
     let height = src.len();
@@ -122,7 +115,7 @@ pub(crate) fn try_bilateral_rows_parallel(
                 let report = eidos_frame::row_execution::for_each_visible_row_mut_with_state(
                     dst,
                     0,
-                    || BilateralDerived3x3Scratch::new(width),
+                    || crate::scratch_pool::pooled(derived_pool, width),
                     |scratch, y, dst_row| {
                         bilateral_3x3_clamp_cached_independent_row(
                             config,
@@ -134,7 +127,9 @@ pub(crate) fn try_bilateral_rows_parallel(
                         )
                     },
                 )?;
-                let transient = BilateralDerived3x3Scratch::new(width).capacity_bytes();
+                let transient = width
+                    .saturating_mul(3)
+                    .saturating_add(3 * std::mem::size_of::<usize>());
                 (report, transient)
             }
         }
@@ -995,4 +990,17 @@ pub(crate) fn accumulate_bilateral_sample(
 pub(crate) fn bilateral_weight_index(position: usize, diff: usize) -> usize {
     const POSITION_TO_WEIGHT_CLASS: [usize; 9] = [0, 1, 0, 1, 2, 1, 0, 1, 0];
     POSITION_TO_WEIGHT_CLASS[position] * 256 + diff
+}
+
+impl crate::scratch_pool::Reusable for BilateralDerived3x3Scratch {
+    type Shape = usize;
+
+    fn build(width: usize) -> Self {
+        Self::new(width)
+    }
+
+    fn reset(&mut self, width: usize) -> bool {
+        crate::scratch_pool::refill(&mut self.luma_tags, 3, usize::MAX)
+            && crate::scratch_pool::fits(&self.luma_ring, width.saturating_mul(3))
+    }
 }

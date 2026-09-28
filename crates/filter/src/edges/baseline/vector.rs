@@ -35,11 +35,12 @@ pub(crate) fn edge_3x3_clamp_rows_vector(
     kernel: EdgeKernel,
     src: LumaRows<'_>,
     dst: &mut eidos_core::FrameLease,
+    rings: &eidos_frame::worker_scratch::WorkerScratchPool<crate::lanes::LumaRing<3>>,
 ) -> EidosResult<(row_execution::RowExecutionReport, CvBackendKind)> {
     let width = src.width();
     let (report, backend) =
         eidos_frame::backend_tally::tally(CvBackendKind::ScalarSpecialized, || {
-            for_each_clamped_row_triple(src, dst, |rows, dst| {
+            for_each_clamped_row_triple(src, dst, rings, |rows, dst| {
                 let (vector, backend) = match kernel {
                     EdgeKernel::Sobel => edge_3x3_clamp_row::<SOBEL>(rows, width, dst),
                     EdgeKernel::Prewitt => edge_3x3_clamp_row::<PREWITT>(rows, width, dst),

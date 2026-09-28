@@ -3,7 +3,10 @@ use super::*;
 use crate::blur::{
     luma_filter_input_bytes, luma_filter_output_bytes, luma_filter_path, luma_source_path,
 };
-use eidos_frame::window_stats::{WindowStatsBuffers, box_window_rows, window_fits};
+use eidos_frame::row_execution::ExecutionSummary;
+use eidos_frame::window_stats::{
+    ParallelWindowStats, WindowStatsBuffers, box_window_rows, window_fits,
+};
 
 impl RowRingMeanStddevNormalize {
     pub fn new(config: RowRingMeanStddevNormalizeConfig) -> Self {
@@ -12,6 +15,7 @@ impl RowRingMeanStddevNormalize {
             column_sums: Vec::new(),
             column_squared_sums: Vec::new(),
             window: WindowStatsBuffers::new(),
+            parallel: ParallelWindowStats::new(),
             metrics: CvMetricsState::new(CvOperationId::FilterRowRingMeanStddevNormalize),
         }
     }
@@ -30,6 +34,7 @@ impl RowRingMeanStddevNormalize {
                     .saturating_mul(std::mem::size_of::<u64>()),
             )
             .saturating_add(self.window.capacity_bytes())
+            .saturating_add(self.parallel.capacity_bytes())
     }
 
     pub fn retained_capacity_bytes(&self) -> usize {
@@ -43,6 +48,7 @@ impl RowRingMeanStddevNormalize {
             column_sums,
             column_squared_sums,
             window,
+            parallel,
             metrics,
         } = self;
         metrics.measure(
@@ -50,11 +56,19 @@ impl RowRingMeanStddevNormalize {
             args.dst.as_frame().descriptor().fourcc,
             CvDimensions::from(&descriptor),
             || {
-                let (path, backend) = tallied(|| {
-                    row_ring_normalize(*config, column_sums, column_squared_sums, window, args)
+                let ((path, executor), backend) = tallied(|| {
+                    row_ring_normalize(
+                        *config,
+                        column_sums,
+                        column_squared_sums,
+                        window,
+                        parallel,
+                        args,
+                    )
                 })?;
                 let pixels = luma_frame_bytes(descriptor.width, descriptor.height);
-                let run = CvRun::new(path, backend)
+                let run = executor
+                    .on(CvRun::new(path, backend))
                     .with_pixels(pixels, pixels)
                     .with_io_bytes(
                         luma_filter_input_bytes(
@@ -70,14 +84,16 @@ impl RowRingMeanStddevNormalize {
     }
 }
 
-/// Normalizes `args.src` into `args.dst` and returns the luma path it read.
+/// Normalizes `args.src` into `args.dst` and returns the luma path it read
+/// and the executor.
 fn row_ring_normalize(
     config: RowRingMeanStddevNormalizeConfig,
     column_sums: &mut Vec<u32>,
     column_squared_sums: &mut Vec<u64>,
     window: &mut WindowStatsBuffers,
+    parallel: &mut ParallelWindowStats,
     args: FrameToFrameArgs<'_>,
-) -> EidosResult<CvPathKind> {
+) -> EidosResult<(CvPathKind, ExecutionSummary)> {
     validate_same_dimensions(args.src, args.dst.as_frame())?;
     validate_luma_dst(args.dst)?;
     validate_no_alias_if_required(args.src, args.dst.as_frame())?;
@@ -91,6 +107,10 @@ fn row_ring_normalize(
     let src = luma_source(args.src, LumaPolicy::PreferNative)?;
     let src_rows = src.rows()?;
     let path = luma_source_path(src_rows.kind());
+    let rule = NormalizeRule::new(config.target_mean, config.target_stddev, config.min_stddev);
+    if let Some(executor) = parallel.run(rule, config.radius, src_rows, args.dst.as_frame_mut())? {
+        return Ok((path, executor));
+    }
     let mut dst_rows = args.dst.as_frame_mut().visible_rows_mut(0)?;
     if src_rows.len() != dst_rows.len() || src_rows.width() != dst_rows.row_bytes() {
         return Err(EidosError::IncompatibleFrames {
@@ -101,14 +121,13 @@ fn row_ring_normalize(
     let width = src_rows.width();
     let height = src_rows.len();
     if width == 0 || height == 0 {
-        return Ok(path);
+        return Ok((path, ExecutionSummary::serial()));
     }
 
     let radius = config.radius;
-    let rule = NormalizeRule::new(config.target_mean, config.target_stddev, config.min_stddev);
     if window_fits(radius, width, height) {
         box_window_rows(rule, radius, src_rows, &mut dst_rows, window)?;
-        return Ok(path);
+        return Ok((path, ExecutionSummary::serial()));
     }
     column_sums.clear();
     column_squared_sums.clear();
@@ -192,7 +211,7 @@ fn row_ring_normalize(
             dst_data[x] = rule.value(value, window_sum, window_squared_sum, count);
         }
     });
-    result.map(|()| path)
+    result.map(|()| (path, ExecutionSummary::serial()))
 }
 
 crate::blur::luma_filter_paths!(

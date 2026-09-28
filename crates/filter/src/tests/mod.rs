@@ -22,6 +22,8 @@ mod guided_routes;
 mod local_filters;
 mod median5_routes;
 mod normalize;
+#[cfg(feature = "rayon")]
+mod rayon_routes;
 mod sharpen;
 mod tile_maps;
 mod window_normalize;

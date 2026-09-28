@@ -1,6 +1,9 @@
 use super::window_normalize::NormalizeRule;
 use super::*;
-use eidos_frame::window_stats::{IntegralRows, WindowStatsBuffers, integral_fits, window_fits};
+use eidos_frame::row_execution::ExecutionSummary;
+use eidos_frame::window_stats::{
+    IntegralRows, ParallelWindowStats, WindowStatsBuffers, integral_fits, window_fits,
+};
 
 impl IntegralMeanStddevNormalize {
     pub fn new(config: IntegralMeanStddevNormalizeConfig) -> Self {
@@ -9,6 +12,7 @@ impl IntegralMeanStddevNormalize {
             integral: Vec::new(),
             squared_integral: Vec::new(),
             window: WindowStatsBuffers::new(),
+            parallel: ParallelWindowStats::new(),
             metrics: CvMetricsState::new(CvOperationId::FilterIntegralMeanStddevNormalize),
         }
     }
@@ -27,6 +31,7 @@ impl IntegralMeanStddevNormalize {
                     .saturating_mul(std::mem::size_of::<u64>()),
             )
             .saturating_add(self.window.capacity_bytes())
+            .saturating_add(self.parallel.capacity_bytes())
     }
 
     pub fn retained_capacity_bytes(&self) -> usize {
@@ -40,6 +45,7 @@ impl IntegralMeanStddevNormalize {
             integral,
             squared_integral,
             window,
+            parallel,
             metrics,
         } = self;
         metrics.measure(
@@ -47,10 +53,17 @@ impl IntegralMeanStddevNormalize {
             descriptor.fourcc,
             CvDimensions::from(&descriptor),
             || {
-                let ((), backend) = tallied(|| {
-                    integral_normalize(*config, integral, squared_integral, window, args.frame)
+                let (executor, backend) = tallied(|| {
+                    integral_normalize(
+                        *config,
+                        integral,
+                        squared_integral,
+                        window,
+                        parallel,
+                        args.frame,
+                    )
                 })?;
-                Ok(((), in_place_luma_run(&descriptor, 2, backend)))
+                Ok(((), executor.on(in_place_luma_run(&descriptor, 2, backend))))
             },
         )
     }
@@ -61,8 +74,9 @@ fn integral_normalize(
     integral: &mut Vec<u32>,
     squared_integral: &mut Vec<u64>,
     window: &mut WindowStatsBuffers,
+    parallel: &mut ParallelWindowStats,
     frame: &mut eidos_core::LumaFrame,
-) -> EidosResult<()> {
+) -> EidosResult<ExecutionSummary> {
     validate_luma_dst(frame)?;
     validate_writable(frame.as_frame_mut())?;
     if config.target_stddev == 0 || config.min_stddev == 0 {
@@ -76,7 +90,13 @@ fn integral_normalize(
     let height = shape.height;
     let rule = NormalizeRule::new(config.target_mean, config.target_stddev, config.min_stddev);
     if window_fits(config.radius, width, height) && integral_fits(width, height) {
-        return integral_normalize_rows(rule, config.radius, window, frame, width, height);
+        // Under Rayon the rows run from a copy of the frame over sliding box
+        // sums, which equal the wrapping integral sums while both fit.
+        if let Some(executor) = parallel.run_in_place(rule, config.radius, frame.as_frame_mut())? {
+            return Ok(executor);
+        }
+        return integral_normalize_rows(rule, config.radius, window, frame, width, height)
+            .map(|()| ExecutionSummary::serial());
     }
     let integral_stride = width.saturating_add(1);
     let integral_len = integral_stride.saturating_mul(height.saturating_add(1));
@@ -124,7 +144,7 @@ fn integral_normalize(
             *pixel = rule.value(*pixel, sum, squared_sum, count);
         }
     }
-    Ok(())
+    Ok(ExecutionSummary::serial())
 }
 
 /// The window route: a wrapping integral image, then every row normalized

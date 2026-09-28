@@ -1,8 +1,7 @@
 use super::*;
 use crate::edges::baseline::{
     SobelLikeKernel, VECTOR_LAYER_GRADIENTS, edge_3x3_clamp_rows_vector, edge_luma_row,
-    gradient_materialized_luma_clamp_row, gradient_yuyv_luma_ring_clamp_rows,
-    laplacian_packed_luma_ring_clamp_rows, materialize_yuyv_luma_plane_parallel,
+    gradient_yuyv_luma_ring_clamp_rows, laplacian_packed_luma_ring_clamp_rows,
     prewitt_packed_luma_ring_clamp_rows, roberts_packed_luma_ring_clamp_rows,
     scharr_packed_luma_ring_clamp_rows, sobel_packed_luma_ring_clamp_rows,
 };
@@ -22,6 +21,8 @@ impl EdgeLuma {
         Self {
             config,
             luma_scratch: Vec::new(),
+            derived_luma: eidos_frame::derived_luma::DerivedLumaPlane::new(),
+            rings: eidos_frame::worker_scratch::WorkerScratchPool::new(),
             metrics: CvMetricsState::new(operation_id),
         }
     }
@@ -31,7 +32,7 @@ impl EdgeLuma {
     }
 
     pub fn scratch_capacity_bytes(&self) -> usize {
-        self.luma_scratch.capacity()
+        self.luma_scratch.capacity() + self.derived_luma.capacity_bytes()
     }
 
     pub fn retained_capacity_bytes(&self) -> usize {
@@ -78,6 +79,20 @@ impl EdgeLuma {
 
         let src = luma_source(args.src, LumaPolicy::PreferNative)?;
         let src_rows = src.rows()?;
+        // Under Rayon, derived luma is decoded once so the native route runs
+        // in parallel. The vector route already runs derived rows in parallel,
+        // and so does the strided YUYV Laplacian row, which measured 0.79x
+        // with the extra decode pass (1920x1080, 12 threads).
+        let parallel_derived = edge_3x3_vector_route_applies(self.config)
+            || (self.config.kernel == EdgeKernel::Laplacian
+                && src_rows.kind() == LumaSourceKind::Yuyv);
+        // The 3x3 rows are light: measured 0.5x on the CM5 with the decode.
+        let decoded = self.derived_luma.decode_if(
+            !parallel_derived,
+            src_rows,
+            eidos_frame::row_execution::RowExecutionWorkHint::LightNative,
+        )?;
+        let src_rows = self.derived_luma.rows_or(src_rows)?;
         let dst_shape = args.dst.as_frame().plane_shape(0)?;
         if src_rows.len() != dst_shape.height || src_rows.width() != dst_shape.row_bytes {
             return Err(EidosError::IncompatibleFrames {
@@ -92,19 +107,13 @@ impl EdgeLuma {
             && self.config.border == BorderMode::Clamp
             && matches!(src_rows.kind(), LumaSourceKind::PackedColor(_));
         let yuyv_gradient = yuyv_gradient_kernel(self.config, src_rows.kind());
-        let yuyv_gradient_rayon = if yuyv_gradient.is_some() {
-            let visible_bytes = src_rows.width().checked_mul(src_rows.len()).ok_or(
-                EidosError::InvalidFrameDescriptor {
-                    reason: "YUYV gradient visible byte count overflowed",
-                },
-            )?;
-            row_execution::auto_prefers_rayon(src_rows.len(), visible_bytes)
-        } else {
-            false
-        };
         let (result, execution) = if vector_route {
-            match edge_3x3_clamp_rows_vector(self.config.kernel, src_rows, args.dst.as_frame_mut())
-            {
+            match edge_3x3_clamp_rows_vector(
+                self.config.kernel,
+                src_rows,
+                args.dst.as_frame_mut(),
+                &self.rings,
+            ) {
                 Ok((report, backend)) => {
                     tallied_backend = Some(backend);
                     transient_scratch = crate::lanes::clamped_triple_ring_bytes(src_rows)
@@ -144,39 +153,16 @@ impl EdgeLuma {
             };
             (result, None)
         } else if let Some(gradient) = yuyv_gradient {
-            if yuyv_gradient_rayon {
-                match materialize_yuyv_luma_plane_parallel(src_rows, &mut self.luma_scratch) {
-                    Ok(()) => {
-                        let width = src_rows.width();
-                        let height = src_rows.len();
-                        let luma = self.luma_scratch.as_slice();
-                        match row_execution::for_each_visible_row_mut(
-                            args.dst.as_frame_mut(),
-                            0,
-                            |y, dst| {
-                                gradient_materialized_luma_clamp_row(
-                                    luma, width, height, y, gradient, dst,
-                                )
-                            },
-                        ) {
-                            Ok(report) => (Ok(()), Some(report)),
-                            Err(err) => (Err(err), None),
-                        }
-                    }
-                    Err(err) => (Err(err), None),
-                }
-            } else {
-                let mut dst_rows = args.dst.as_frame_mut().visible_rows_mut(0)?;
-                (
-                    gradient_yuyv_luma_ring_clamp_rows(
-                        src_rows,
-                        &mut dst_rows,
-                        &mut self.luma_scratch,
-                        gradient,
-                    ),
-                    None,
-                )
-            }
+            let mut dst_rows = args.dst.as_frame_mut().visible_rows_mut(0)?;
+            (
+                gradient_yuyv_luma_ring_clamp_rows(
+                    src_rows,
+                    &mut dst_rows,
+                    &mut self.luma_scratch,
+                    gradient,
+                ),
+                None,
+            )
         } else {
             match row_execution::for_each_visible_row_mut(args.dst.as_frame_mut(), 0, |y, dst| {
                 edge_luma_row(self.config, src_rows, y, dst)
@@ -196,14 +182,11 @@ impl EdgeLuma {
                         yuyv_gradient.is_some(),
                     )
                 }));
-            self.metrics.select_parallelism(
-                if execution.is_some_and(|report| report.used_rayon()) {
-                    CvParallelismKind::Rayon
-                } else {
-                    CvParallelismKind::Serial
-                },
-                execution.map_or(1, |report| report.worker_threads()),
-            );
+            let mut executor = decoded;
+            if let Some(report) = execution {
+                executor.merge(report);
+            }
+            executor.record_into(&mut self.metrics);
             let pixels = u64::from(descriptor.width) * u64::from(descriptor.height);
             self.metrics.record_pixels(pixels, pixels);
             self.metrics.record_io_bytes(

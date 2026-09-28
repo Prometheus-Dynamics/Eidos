@@ -1,6 +1,7 @@
 pub(crate) use super::*;
 use crate::luma_vector::{block_starts, nonzero};
 pub(crate) use crate::types::BorderClearState;
+use eidos_frame::row_execution::ExecutionSummary;
 use eidos_frame::vector::{Lane1, U8Kernel, U8x, dispatch};
 
 pub(crate) fn neighborhood_mask(
@@ -9,19 +10,24 @@ pub(crate) fn neighborhood_mask(
     majority: bool,
     integral: &mut Vec<u32>,
     output: &mut Vec<u8>,
-) -> EidosResult<()> {
+    copy: &mut eidos_frame::derived_luma::DerivedLumaPlane,
+) -> EidosResult<ExecutionSummary> {
     validate_mask_dst(mask)?;
     validate_writable(mask.as_frame_mut())?;
     let radius = config.radius as usize;
     if radius == 0 {
-        return Ok(());
+        return Ok(ExecutionSummary::serial());
     }
     let shape = mask.as_frame().plane_shape(0)?;
     let width = shape.width;
     let height = shape.height;
     if radius == 1 {
         integral.clear();
-        return neighborhood_mask_radius1_in_place(mask, width, height, config, majority, output);
+        if let Some(executor) = neighborhood_mask_radius1_parallel(mask, config, majority, copy)? {
+            return Ok(executor);
+        }
+        return neighborhood_mask_radius1_in_place(mask, width, height, config, majority, output)
+            .map(|()| ExecutionSummary::serial());
     }
     let rows = mask.as_frame().visible_rows(0)?;
     build_integral(rows, width, height, integral)?;
@@ -53,7 +59,53 @@ pub(crate) fn neighborhood_mask(
     rows.for_each_row_mut(|y, mut row| {
         row.data()[..width].copy_from_slice(&output[y * width..(y + 1) * width]);
     });
-    Ok(())
+    Ok(ExecutionSummary::serial())
+}
+
+/// The radius-1 filter on the row executor, or `None` when the scheduler
+/// would stay serial: the mask is first copied into `copy`, which every
+/// output row then reads, so rows no longer wait on their neighbors.
+fn neighborhood_mask_radius1_parallel(
+    mask: &mut MaskFrame,
+    config: NeighborhoodConfig,
+    majority: bool,
+    copy: &mut eidos_frame::derived_luma::DerivedLumaPlane,
+) -> EidosResult<Option<ExecutionSummary>> {
+    let src =
+        eidos_frame::luma_source(mask.as_frame(), eidos_frame::LumaPolicy::PreferNative)?.rows()?;
+    let (width, height) = (src.width(), src.len());
+    if width == 0
+        || !eidos_frame::row_execution::auto_prefers_rayon(height, width.saturating_mul(height))
+    {
+        return Ok(None);
+    }
+    let mut executor = copy.copy(src)?;
+    let Some(rows) = copy.rows()? else {
+        return Ok(None);
+    };
+    let row = |y: usize| -> EidosResult<&[u8]> { Ok(&rows.row(y)?.data()[..width]) };
+    executor.merge(eidos_frame::row_execution::for_each_visible_row_mut(
+        mask.as_frame_mut(),
+        0,
+        |y, out| {
+            let prev = if y > 0 { Some(row(y - 1)?) } else { None };
+            let next = if y + 1 < height {
+                Some(row(y + 1)?)
+            } else {
+                None
+            };
+            write_neighborhood_radius1_row(
+                prev,
+                row(y)?,
+                next,
+                &mut out[..width],
+                majority,
+                config,
+            );
+            Ok(())
+        },
+    )?);
+    Ok(Some(executor))
 }
 
 fn neighborhood_mask_radius1_in_place(

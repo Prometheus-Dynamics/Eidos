@@ -1,11 +1,14 @@
+use super::tile_parallel::{Histogram, TileBands, TileGrid};
 use super::tile_vector::{StretchRange, map_tiles_row};
 use super::*;
+use eidos_frame::row_execution::ExecutionSummary;
 
 impl TilePercentileContrastStretch {
     pub fn new(config: TilePercentileContrastConfig) -> Self {
         Self {
             config,
             histogram: [0; 256],
+            bands: TileBands::default(),
             metrics: CvMetricsState::new(CvOperationId::FilterTilePercentileContrastStretch),
         }
     }
@@ -15,7 +18,7 @@ impl TilePercentileContrastStretch {
     }
 
     pub fn scratch_capacity_bytes(&self) -> usize {
-        std::mem::size_of_val(&self.histogram)
+        std::mem::size_of_val(&self.histogram) + self.bands.capacity_bytes()
     }
 
     pub fn retained_capacity_bytes(&self) -> usize {
@@ -27,6 +30,7 @@ impl TilePercentileContrastStretch {
         let Self {
             config,
             histogram,
+            bands,
             metrics,
         } = self;
         metrics.measure(
@@ -34,8 +38,9 @@ impl TilePercentileContrastStretch {
             descriptor.fourcc,
             CvDimensions::from(&descriptor),
             || {
-                let ((), backend) = tallied(|| percentile_stretch(*config, histogram, args.frame))?;
-                Ok(((), in_place_luma_run(&descriptor, 2, backend)))
+                let (executor, backend) =
+                    tallied(|| percentile_stretch(*config, histogram, bands, args.frame))?;
+                Ok(((), executor.on(in_place_luma_run(&descriptor, 2, backend))))
             },
         )
     }
@@ -44,8 +49,9 @@ impl TilePercentileContrastStretch {
 fn percentile_stretch(
     config: TilePercentileContrastConfig,
     histogram: &mut [u32; 256],
+    bands: &mut TileBands<Histogram, StretchRange>,
     frame: &mut eidos_core::LumaFrame,
-) -> EidosResult<()> {
+) -> EidosResult<ExecutionSummary> {
     validate_luma_dst(frame)?;
     validate_writable(frame.as_frame_mut())?;
     if config.low_percentile_milli >= config.high_percentile_milli
@@ -63,6 +69,23 @@ fn percentile_stretch(
     let tile_height = config.tile_height.max(1) as usize;
     let tiles_x = width.div_ceil(tile_width);
     let tiles_y = height.div_ceil(tile_height);
+    let grid = TileGrid {
+        width,
+        height,
+        tile_width,
+        tile_height,
+    };
+    if TileBands::<Histogram, StretchRange>::applies(grid) {
+        let mut executor = bands.gather(frame.as_frame_mut(), grid)?;
+        bands.set_maps(grid, |tile_x, tile_y, tile| {
+            let total = grid.count(tile_x, tile_y) as u32;
+            (total != 0)
+                .then(|| stretch_range(config, &tile.0, total))
+                .flatten()
+        });
+        executor.merge(bands.map_rows(frame.as_frame_mut(), grid, |_, _| {})?);
+        return Ok(executor);
+    }
     let mut planes = frame.as_frame_mut().planes_mut();
     let Some(mut plane) = planes.pop() else {
         return Err(EidosError::InvalidFrameDescriptor {
@@ -94,16 +117,11 @@ fn percentile_stretch(
                 }
             }
             let total = (x1 - x0).saturating_mul(y1 - y0) as u32;
-            if total == 0 {
-                maps.push(None);
-                continue;
-            }
-            let low = percentile_from_histogram(histogram, total, config.low_percentile_milli);
-            let high = percentile_from_histogram(histogram, total, config.high_percentile_milli);
-            maps.push((low < high).then_some(StretchRange {
-                low,
-                range: high - low,
-            }));
+            maps.push(
+                (total != 0)
+                    .then(|| stretch_range(config, histogram, total))
+                    .flatten(),
+            );
         }
         for y in y0..y1 {
             let row_start = y.saturating_mul(stride);
@@ -115,7 +133,22 @@ fn percentile_stretch(
             map_tiles_row(&mut row[..width], tile_width, &maps);
         }
     }
-    Ok(())
+    Ok(ExecutionSummary::serial())
+}
+
+/// The stretch of a tile of `total` pixels with `histogram`; `None` when
+/// its percentiles meet.
+fn stretch_range(
+    config: TilePercentileContrastConfig,
+    histogram: &[u32; 256],
+    total: u32,
+) -> Option<StretchRange> {
+    let low = percentile_from_histogram(histogram, total, config.low_percentile_milli);
+    let high = percentile_from_histogram(histogram, total, config.high_percentile_milli);
+    (low < high).then_some(StretchRange {
+        low,
+        range: high - low,
+    })
 }
 
 eidos_core::impl_cv_instrumented_op!(

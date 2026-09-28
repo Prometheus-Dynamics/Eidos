@@ -23,7 +23,7 @@ use eidos_frame::{
 };
 use eidos_scratch::{Scratch, ScratchDiagnostics};
 
-mod baseline;
+pub(crate) mod baseline;
 mod border_clear;
 mod cleanup;
 mod distance_transform;
@@ -43,15 +43,35 @@ fn measure_in_place_mask(
     mask: &mut MaskFrame,
     filter: impl FnOnce(&mut MaskFrame) -> EidosResult<CvBackendKind>,
 ) -> EidosResult<()> {
+    measure_in_place_mask_executor(metrics, mask, |mask| {
+        Ok((
+            filter(mask)?,
+            eidos_frame::row_execution::ExecutionSummary::serial(),
+        ))
+    })
+}
+
+/// [`measure_in_place_mask`] for a filter that reports its executor.
+fn measure_in_place_mask_executor(
+    metrics: &mut eidos_core::CvMetricsState,
+    mask: &mut MaskFrame,
+    filter: impl FnOnce(
+        &mut MaskFrame,
+    )
+        -> EidosResult<(CvBackendKind, eidos_frame::row_execution::ExecutionSummary)>,
+) -> EidosResult<()> {
     let descriptor = mask.as_frame().descriptor();
     metrics.measure(
         descriptor.fourcc,
         descriptor.fourcc,
         CvDimensions::from(&descriptor),
         || {
-            let backend = filter(mask)?;
+            let (backend, executor) = filter(mask)?;
             let pixels = crate::telemetry::pixel_count(descriptor.width, descriptor.height);
-            Ok(((), crate::telemetry::mask_run(backend, pixels, pixels)))
+            Ok((
+                (),
+                executor.on(crate::telemetry::mask_run(backend, pixels, pixels)),
+            ))
         },
     )
 }

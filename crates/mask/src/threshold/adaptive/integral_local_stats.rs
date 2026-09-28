@@ -9,6 +9,7 @@ impl SauvolaThreshold {
             config,
             scratch: Scratch::new(),
             window: WindowStatsBuffers::new(),
+            parallel: ParallelWindow::new(),
             metrics: eidos_core::CvMetricsState::new(CvOperationId::MaskSauvolaThreshold),
         }
     }
@@ -24,15 +25,32 @@ impl SauvolaThreshold {
     }
 
     pub fn scratch_diagnostics(&self) -> ScratchDiagnostics {
+        self.parallel.add_to(self.serial_scratch_diagnostics())
+    }
+
+    fn serial_scratch_diagnostics(&self) -> ScratchDiagnostics {
         with_window_bytes(self.scratch.diagnostics(), &self.window)
     }
 
     pub fn apply(&mut self, args: ThresholdArgs<'_>) -> EidosResult<()> {
         let (src, dst_format) = (args.src, args.dst.as_frame().descriptor().fourcc);
         let (config, scratch, window) = (self.config, &mut self.scratch, &mut self.window);
-        measure_luma_threshold(&mut self.metrics, src, dst_format, full_region(src), || {
-            local_stats_threshold(args, config, LocalThresholdMode::Sauvola, scratch, window)
-        })
+        let parallel = &mut self.parallel;
+        measure_luma_threshold_executor(
+            &mut self.metrics,
+            src,
+            dst_format,
+            full_region(src),
+            || {
+                let mut args = args;
+                let mode = LocalThresholdMode::Sauvola;
+                if let Some(executor) = local_stats_parallel(&mut args, config, mode, parallel)? {
+                    return Ok(executor);
+                }
+                local_stats_threshold(args, config, mode, scratch, window)
+                    .map(|()| ExecutionSummary::serial())
+            },
+        )
     }
 }
 
@@ -44,6 +62,7 @@ impl NiblackThreshold {
             config,
             scratch: Scratch::new(),
             window: WindowStatsBuffers::new(),
+            parallel: ParallelWindow::new(),
             metrics: eidos_core::CvMetricsState::new(CvOperationId::MaskNiblackThreshold),
         }
     }
@@ -59,15 +78,32 @@ impl NiblackThreshold {
     }
 
     pub fn scratch_diagnostics(&self) -> ScratchDiagnostics {
+        self.parallel.add_to(self.serial_scratch_diagnostics())
+    }
+
+    fn serial_scratch_diagnostics(&self) -> ScratchDiagnostics {
         with_window_bytes(self.scratch.diagnostics(), &self.window)
     }
 
     pub fn apply(&mut self, args: ThresholdArgs<'_>) -> EidosResult<()> {
         let (src, dst_format) = (args.src, args.dst.as_frame().descriptor().fourcc);
         let (config, scratch, window) = (self.config, &mut self.scratch, &mut self.window);
-        measure_luma_threshold(&mut self.metrics, src, dst_format, full_region(src), || {
-            local_stats_threshold(args, config, LocalThresholdMode::Niblack, scratch, window)
-        })
+        let parallel = &mut self.parallel;
+        measure_luma_threshold_executor(
+            &mut self.metrics,
+            src,
+            dst_format,
+            full_region(src),
+            || {
+                let mut args = args;
+                let mode = LocalThresholdMode::Niblack;
+                if let Some(executor) = local_stats_parallel(&mut args, config, mode, parallel)? {
+                    return Ok(executor);
+                }
+                local_stats_threshold(args, config, mode, scratch, window)
+                    .map(|()| ExecutionSummary::serial())
+            },
+        )
     }
 }
 
@@ -80,6 +116,7 @@ impl IntegralSauvolaThreshold {
             integral: Vec::new(),
             squared_integral: Vec::new(),
             window: WindowStatsBuffers::new(),
+            parallel: ParallelWindow::new(),
             metrics: eidos_core::CvMetricsState::new(CvOperationId::MaskIntegralSauvolaThreshold),
         }
     }
@@ -95,6 +132,10 @@ impl IntegralSauvolaThreshold {
     }
 
     pub fn scratch_diagnostics(&self) -> ScratchDiagnostics {
+        self.parallel.add_to(self.serial_scratch_diagnostics())
+    }
+
+    fn serial_scratch_diagnostics(&self) -> ScratchDiagnostics {
         with_window_bytes(
             integral_local_stats_diagnostics(&self.integral, &self.squared_integral),
             &self.window,
@@ -108,17 +149,20 @@ impl IntegralSauvolaThreshold {
             integral,
             squared_integral,
             window,
+            parallel,
             metrics,
         } = self;
-        measure_luma_threshold(metrics, src, dst_format, full_region(src), || {
-            integral_local_stats_threshold(
-                args,
-                *config,
-                LocalThresholdMode::Sauvola,
-                integral,
-                squared_integral,
-                window,
-            )
+        measure_luma_threshold_executor(metrics, src, dst_format, full_region(src), || {
+            let mut args = args;
+            let mode = LocalThresholdMode::Sauvola;
+            let (width, height) = (src.descriptor().width, src.descriptor().height);
+            if integral_fits(width as usize, height as usize)
+                && let Some(executor) = local_stats_parallel(&mut args, *config, mode, parallel)?
+            {
+                return Ok(executor);
+            }
+            integral_local_stats_threshold(args, *config, mode, integral, squared_integral, window)
+                .map(|()| ExecutionSummary::serial())
         })
     }
 
@@ -142,6 +186,7 @@ impl IntegralNiblackThreshold {
             integral: Vec::new(),
             squared_integral: Vec::new(),
             window: WindowStatsBuffers::new(),
+            parallel: ParallelWindow::new(),
             metrics: eidos_core::CvMetricsState::new(CvOperationId::MaskIntegralNiblackThreshold),
         }
     }
@@ -157,6 +202,10 @@ impl IntegralNiblackThreshold {
     }
 
     pub fn scratch_diagnostics(&self) -> ScratchDiagnostics {
+        self.parallel.add_to(self.serial_scratch_diagnostics())
+    }
+
+    fn serial_scratch_diagnostics(&self) -> ScratchDiagnostics {
         with_window_bytes(
             integral_local_stats_diagnostics(&self.integral, &self.squared_integral),
             &self.window,
@@ -170,17 +219,20 @@ impl IntegralNiblackThreshold {
             integral,
             squared_integral,
             window,
+            parallel,
             metrics,
         } = self;
-        measure_luma_threshold(metrics, src, dst_format, full_region(src), || {
-            integral_local_stats_threshold(
-                args,
-                *config,
-                LocalThresholdMode::Niblack,
-                integral,
-                squared_integral,
-                window,
-            )
+        measure_luma_threshold_executor(metrics, src, dst_format, full_region(src), || {
+            let mut args = args;
+            let mode = LocalThresholdMode::Niblack;
+            let (width, height) = (src.descriptor().width, src.descriptor().height);
+            if integral_fits(width as usize, height as usize)
+                && let Some(executor) = local_stats_parallel(&mut args, *config, mode, parallel)?
+            {
+                return Ok(executor);
+            }
+            integral_local_stats_threshold(args, *config, mode, integral, squared_integral, window)
+                .map(|()| ExecutionSummary::serial())
         })
     }
 
@@ -491,4 +543,28 @@ fn integral_window_sum_u64(
         .saturating_add(integral[y0 * stride + x0])
         .saturating_sub(integral[y0 * stride + x1])
         .saturating_sub(integral[y1 * stride + x0])
+}
+
+/// The Rayon route of the Sauvola and Niblack thresholds. The integral
+/// variants share it: while `window_fits` and `integral_fits` hold, their
+/// wrapping integral window sums equal the sliding box sums, so the output
+/// is the same.
+fn local_stats_parallel(
+    args: &mut ThresholdArgs<'_>,
+    config: LocalThresholdConfig,
+    mode: LocalThresholdMode,
+    parallel: &mut ParallelWindow,
+) -> EidosResult<Option<ExecutionSummary>> {
+    let k_milli = config.k_milli;
+    try_parallel(args, |rows, dst| match mode {
+        LocalThresholdMode::Sauvola => {
+            parallel.stats(LocalStatsRule::<true> { k_milli }, config.radius, rows, dst)
+        }
+        LocalThresholdMode::Niblack => parallel.stats(
+            LocalStatsRule::<false> { k_milli },
+            config.radius,
+            rows,
+            dst,
+        ),
+    })
 }

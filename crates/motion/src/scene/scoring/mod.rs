@@ -1,46 +1,84 @@
 use super::*;
 use crate::lanes::{LumaLayout, LumaSlice, selected_backend, sum_abs_diff_row};
 use eidos_core::CvBackendKind;
-use eidos_frame::LumaSourceKind;
+use eidos_frame::row_execution::{ExecutionSummary, fold_visible_rows};
+use eidos_frame::{LumaRowPairDeltaHistogramStats, LumaSourceKind};
+
+/// Folds every row pair of `prev` and `current` on the row executor, which
+/// splits the rows of `prev_frame` (whose first plane `prev` reads). Every
+/// statistic here is an integer sum, count or maximum, so the fold order
+/// never changes the result.
+fn fold_row_pairs<State: Send>(
+    prev_frame: &FrameLease,
+    prev: LumaRows<'_>,
+    current: LumaRows<'_>,
+    init: impl Fn() -> State + Sync,
+    fold: impl Fn(&mut State, eidos_frame::LumaRow<'_>, eidos_frame::LumaRow<'_>) -> EidosResult<()>
+    + Sync,
+    reduce: impl Fn(&mut State, State) + Sync,
+) -> EidosResult<(State, ExecutionSummary)> {
+    let (state, report) = fold_visible_rows(
+        prev_frame,
+        0,
+        init,
+        |state, y, _| fold(state, prev.row(y)?, current.row(y)?),
+        |state, other| {
+            reduce(state, other);
+            Ok(())
+        },
+    )?;
+    Ok((state, report.into()))
+}
 
 /// Sums the absolute luma deltas and returns the score with the backend
 /// that summed them; a frame without rows reports `ScalarSpecialized`.
 pub(crate) fn sum_scene_rows(
+    prev_frame: &FrameLease,
     prev: LumaRows<'_>,
     current: LumaRows<'_>,
-) -> EidosResult<(SceneChangeScore, CvBackendKind)> {
+) -> EidosResult<(SceneChangeScore, CvBackendKind, ExecutionSummary)> {
     let width = prev.width();
     let height = prev.len();
     let total_pixels = width.saturating_mul(height);
-    let mut delta_sum = 0u64;
-    let mut backend = CvBackendKind::ScalarSpecialized;
     let (prev_kind, current_kind) = (prev.kind(), current.kind());
-    if lanes_sum_faster(prev_kind, current_kind)
+    let lanes = lanes_sum_faster(prev_kind, current_kind)
         && LumaLayout::of(prev_kind).is_some()
-        && LumaLayout::of(current_kind).is_some()
-    {
-        for y in 0..height {
-            let (prev_row, current_row) = (prev.row(y)?, current.row(y)?);
-            if let (Some(prev), Some(current)) = (
-                LumaSlice::of_row(prev_row)?,
-                LumaSlice::of_row(current_row)?,
-            ) {
-                let (row_sum, row_backend) = sum_abs_diff_row(prev, current, width);
-                delta_sum = delta_sum.saturating_add(row_sum);
-                backend = row_backend;
+        && LumaLayout::of(current_kind).is_some();
+    let ((delta_sum, lane_backend), executor) = fold_row_pairs(
+        prev_frame,
+        prev,
+        current,
+        || (0u64, None),
+        |(sum, backend), prev_row, current_row| {
+            if lanes {
+                if let (Some(prev), Some(current)) = (
+                    LumaSlice::of_row(prev_row)?,
+                    LumaSlice::of_row(current_row)?,
+                ) {
+                    let (row_sum, row_backend) = sum_abs_diff_row(prev, current, width);
+                    *sum = sum.saturating_add(row_sum);
+                    *backend = Some(row_backend);
+                }
+            } else {
+                let row_sum = eidos_frame::sum_abs_diff_luma_rows(prev_row, current_row)?;
+                *sum = sum.saturating_add(row_sum);
             }
-        }
-    } else {
+            Ok(())
+        },
+        |(sum, backend), (other_sum, other_backend)| {
+            *sum = sum.saturating_add(other_sum);
+            *backend = backend.or(other_backend);
+        },
+    )?;
+    let backend = if lanes {
+        lane_backend.unwrap_or(CvBackendKind::ScalarSpecialized)
+    } else if height > 0 {
         // `eidos_frame`'s rows do not report their backend; its own mirror
         // of their dispatch is the only source.
-        for y in 0..height {
-            let row_sum = eidos_frame::sum_abs_diff_luma_rows(prev.row(y)?, current.row(y)?)?;
-            delta_sum = delta_sum.saturating_add(row_sum);
-        }
-        if height > 0 {
-            backend = eidos_frame::sum_abs_diff_luma_rows_backend(prev_kind, current_kind);
-        }
-    }
+        eidos_frame::sum_abs_diff_luma_rows_backend(prev_kind, current_kind)
+    } else {
+        CvBackendKind::ScalarSpecialized
+    };
 
     let mean_abs_delta = if total_pixels == 0 {
         0.0
@@ -58,7 +96,7 @@ pub(crate) fn sum_scene_rows(
         max_delta: 0,
         high_delta_pixels: 0,
     };
-    Ok((score, backend))
+    Ok((score, backend, executor))
 }
 
 /// Whether the lane sum beats `eidos_frame`'s rows for this pair, as
@@ -81,105 +119,96 @@ fn lanes_sum_faster(prev: LumaSourceKind, current: LumaSourceKind) -> bool {
 }
 
 pub(crate) fn score_scene_rows(
+    prev_frame: &FrameLease,
     prev: LumaRows<'_>,
     current: LumaRows<'_>,
     config: SceneChangeConfig,
-) -> EidosResult<SceneChangeScore> {
-    let width = prev.width();
-    let height = prev.len();
-    let total_pixels = width.saturating_mul(height);
-    let mut changed_pixels = 0usize;
-    let mut delta_sum = 0u64;
-    let mut max_delta = 0u8;
-    let mut high_delta_pixels = 0usize;
-
-    for y in 0..height {
-        let prev_row = prev.row(y)?;
-        let current_row = current.row(y)?;
-        let row_stats =
-            eidos_frame::luma_row_pair_delta_stats(prev_row, current_row, config.threshold)?;
-        changed_pixels += row_stats.changed_pixels;
-        high_delta_pixels += row_stats.high_delta_pixels;
-        delta_sum = delta_sum.saturating_add(row_stats.delta_sum);
-        max_delta = max_delta.max(row_stats.max_delta);
-    }
-
-    let changed_fraction = if total_pixels == 0 {
-        0.0
-    } else {
-        changed_pixels as f32 / total_pixels as f32
-    };
-    let mean_abs_delta = if total_pixels == 0 {
-        0.0
-    } else {
-        delta_sum as f32 / total_pixels as f32
-    };
-    Ok(SceneChangeScore {
-        width,
-        height,
-        total_pixels,
-        changed_pixels,
-        changed_fraction,
-        mean_abs_delta,
-        normalized_score: mean_abs_delta / 255.0,
-        max_delta,
-        high_delta_pixels,
-    })
+) -> EidosResult<(SceneChangeScore, ExecutionSummary)> {
+    let (stats, executor) = fold_row_pairs(
+        prev_frame,
+        prev,
+        current,
+        LumaRowPairDeltaHistogramStats::default,
+        |stats, prev_row, current_row| {
+            let row =
+                eidos_frame::luma_row_pair_delta_stats(prev_row, current_row, config.threshold)?;
+            add_stats(
+                stats,
+                LumaRowPairDeltaHistogramStats {
+                    stats: row,
+                    histogram: [0; 16],
+                },
+            );
+            Ok(())
+        },
+        add_stats,
+    )?;
+    Ok((scene_score(prev, stats), executor))
 }
 
 pub(crate) fn report_scene_rows(
+    prev_frame: &FrameLease,
     prev: LumaRows<'_>,
     current: LumaRows<'_>,
     config: SceneChangeConfig,
-) -> EidosResult<SceneChangeReport> {
+) -> EidosResult<(SceneChangeReport, ExecutionSummary)> {
+    let (stats, executor) = fold_row_pairs(
+        prev_frame,
+        prev,
+        current,
+        LumaRowPairDeltaHistogramStats::default,
+        |stats, prev_row, current_row| {
+            let row = eidos_frame::luma_row_pair_delta_histogram_stats(
+                prev_row,
+                current_row,
+                config.threshold,
+            )?;
+            add_stats(stats, row);
+            Ok(())
+        },
+        add_stats,
+    )?;
+    let report = SceneChangeReport {
+        score: scene_score(prev, stats),
+        histogram: stats.histogram,
+    };
+    Ok((report, executor))
+}
+
+fn add_stats(total: &mut LumaRowPairDeltaHistogramStats, other: LumaRowPairDeltaHistogramStats) {
+    total.stats.changed_pixels += other.stats.changed_pixels;
+    total.stats.high_delta_pixels += other.stats.high_delta_pixels;
+    total.stats.delta_sum = total.stats.delta_sum.saturating_add(other.stats.delta_sum);
+    total.stats.max_delta = total.stats.max_delta.max(other.stats.max_delta);
+    for (dst, src) in total.histogram.iter_mut().zip(other.histogram) {
+        *dst += src;
+    }
+}
+
+fn scene_score(prev: LumaRows<'_>, stats: LumaRowPairDeltaHistogramStats) -> SceneChangeScore {
     let width = prev.width();
     let height = prev.len();
     let total_pixels = width.saturating_mul(height);
-    let mut changed_pixels = 0usize;
-    let mut delta_sum = 0u64;
-    let mut max_delta = 0u8;
-    let mut high_delta_pixels = 0usize;
-    let mut histogram = [0usize; 16];
-
-    for y in 0..height {
-        let prev_row = prev.row(y)?;
-        let current_row = current.row(y)?;
-        let row_stats = eidos_frame::luma_row_pair_delta_histogram_stats(
-            prev_row,
-            current_row,
-            config.threshold,
-        )?;
-        changed_pixels += row_stats.stats.changed_pixels;
-        high_delta_pixels += row_stats.stats.high_delta_pixels;
-        delta_sum = delta_sum.saturating_add(row_stats.stats.delta_sum);
-        max_delta = max_delta.max(row_stats.stats.max_delta);
-        for (dst, src) in histogram.iter_mut().zip(row_stats.histogram) {
-            *dst += src;
-        }
-    }
-
+    let stats = stats.stats;
     let changed_fraction = if total_pixels == 0 {
         0.0
     } else {
-        changed_pixels as f32 / total_pixels as f32
+        stats.changed_pixels as f32 / total_pixels as f32
     };
     let mean_abs_delta = if total_pixels == 0 {
         0.0
     } else {
-        delta_sum as f32 / total_pixels as f32
+        stats.delta_sum as f32 / total_pixels as f32
     };
-    Ok(SceneChangeReport {
-        score: SceneChangeScore {
-            width,
-            height,
-            total_pixels,
-            changed_pixels,
-            changed_fraction,
-            mean_abs_delta,
-            normalized_score: mean_abs_delta / 255.0,
-            max_delta,
-            high_delta_pixels,
-        },
-        histogram,
-    })
+    SceneChangeScore {
+        width,
+        height,
+        total_pixels,
+        changed_pixels: stats.changed_pixels,
+        changed_fraction,
+        mean_abs_delta,
+        normalized_score: mean_abs_delta / 255.0,
+        max_delta: stats.max_delta,
+        high_delta_pixels: stats.high_delta_pixels,
+    }
 }

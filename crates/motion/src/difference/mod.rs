@@ -6,8 +6,8 @@ use crate::{
     MotionTrailConfig, ThresholdDifference, ThresholdDifferenceConfig,
 };
 use eidos_core::{
-    CvBackendKind, CvDimensions, CvInstrumentedOp, CvOperationId, CvParallelismKind,
-    CvPathDeclaration, CvPathKind, CvPathPolicy, EidosError, FourCc,
+    CvBackendKind, CvDimensions, CvInstrumentedOp, CvOperationId, CvPathDeclaration, CvPathKind,
+    CvPathPolicy, EidosError, FourCc,
 };
 use eidos_frame::{
     FrameFormatClass, LumaSourceKind, PackedChannels, luma_source, validate_no_alias_if_required,
@@ -16,6 +16,7 @@ use eidos_frame::{
 
 mod absolute;
 mod baseline;
+pub(crate) use baseline::StateRing;
 mod frame_difference;
 mod heatmap;
 mod threshold;

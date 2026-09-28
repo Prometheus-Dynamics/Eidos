@@ -6,6 +6,7 @@ use eidos_core::{
     CvBackendKind, CvDimensions, CvMetricsState, CvOperationId, CvPathDeclaration, CvPathKind,
     EidosError, FourCc, FrameLease,
 };
+use eidos_frame::row_execution::{self, ExecutionSummary};
 use eidos_frame::{LumaPolicy, LumaSourceKind, luma_source};
 use eidos_sampling::sample_luma;
 
@@ -140,8 +141,9 @@ impl ImagePyramid {
             eidos_frame::backend_tally::tally(CvBackendKind::ScalarSpecialized, || {
                 self.apply_into_impl(args, output)
             });
-        if result.is_ok() {
+        if let Ok(executor) = result {
             self.metrics.select_backend(backend);
+            executor.record_into(&mut self.metrics);
             let (input_pixels, output_pixels) = pyramid_io_pixels(output);
             self.metrics.record_pixels(input_pixels, output_pixels);
             self.metrics.record_io_bytes(input_pixels, output_pixels);
@@ -150,14 +152,15 @@ impl ImagePyramid {
                 .record_retained_buffer_high_water(output.retained_capacity_bytes());
         }
         self.metrics.finish(timer);
-        result
+        result.map(|_| ())
     }
 
+    /// Builds the levels and returns the executor that built them.
     fn apply_into_impl(
         &mut self,
         args: FrameToOwnedPyramidArgs<'_>,
         output: &mut ImagePyramidOutput,
-    ) -> EidosResult<()> {
+    ) -> EidosResult<ExecutionSummary> {
         if self.config.levels == 0 {
             return Err(EidosError::InvalidFrameDescriptor {
                 reason: "image pyramid must request at least one level",
@@ -173,7 +176,19 @@ impl ImagePyramid {
             args.src.meta().timestamp,
         )?;
         let mut first_unbuilt_level = 1;
-        if self.config.levels > 1 && src_rows.width() >= 2 && src_rows.len() >= 2 {
+        let mut executor = ExecutionSummary::serial();
+        let (width, height) = (src_rows.width(), src_rows.len());
+        // The fused serial levels stream the source once; on the CM5 the
+        // Rayon levels measured slower (0.6-0.8x), so this is light work.
+        if row_execution::auto_prefers_rayon_with_hint(
+            height,
+            width.saturating_mul(height),
+            row_execution::RowExecutionWorkHint::LightNative,
+        ) {
+            // The fused first two levels stream serially; under Rayon every
+            // level is built on the row executor instead.
+            executor.merge(copy_luma_to_frame(src_rows, &mut output.levels[0])?);
+        } else if self.config.levels > 1 && src_rows.width() >= 2 && src_rows.len() >= 2 {
             let width = src_rows.width() / 2;
             let height = src_rows.len() / 2;
             ensure_luma_level(
@@ -195,7 +210,7 @@ impl ImagePyramid {
                 first_unbuilt_level = 2;
                 if width == 1 && height == 1 {
                     output.levels.truncate(2);
-                    return Ok(());
+                    return Ok(executor);
                 }
             } else {
                 copy_luma_to_frame(src_rows, &mut output.levels[0])?;
@@ -218,7 +233,11 @@ impl ImagePyramid {
             let (previous_levels, current_and_after) = output.levels.split_at_mut(level);
             let prev = &previous_levels[level - 1];
             let next = &mut current_and_after[0];
-            downsample_luma_level(prev.as_frame(), next, self.config.border)?;
+            executor.merge(downsample_luma_level(
+                prev.as_frame(),
+                next,
+                self.config.border,
+            )?);
             if width == 1 && height == 1 {
                 output.levels.truncate(level + 1);
                 break;
@@ -227,7 +246,7 @@ impl ImagePyramid {
         if output.levels.len() > self.config.levels {
             output.levels.truncate(self.config.levels);
         }
-        Ok(())
+        Ok(executor)
     }
 }
 
@@ -321,7 +340,7 @@ pub fn downsample_luma_2x_area(src: &FrameLease, dst: &mut LumaFrame) -> EidosRe
         src.descriptor().height as usize,
         dst,
     )?;
-    downsample_luma_level(src, dst, crate::BorderMode::Clamp)
+    downsample_luma_level(src, dst, crate::BorderMode::Clamp).map(|_| ())
 }
 
 fn validate_downsample_2x_destination(
@@ -369,137 +388,87 @@ fn allocate_luma_frame(width: u32, height: u32, timestamp: u64) -> EidosResult<L
     Ok(LumaFrame::from_frame_unchecked(frame))
 }
 
-fn copy_luma_to_frame(src: eidos_frame::LumaRows<'_>, dst: &mut LumaFrame) -> EidosResult<()> {
+fn copy_luma_to_frame(
+    src: eidos_frame::LumaRows<'_>,
+    dst: &mut LumaFrame,
+) -> EidosResult<row_execution::RowExecutionReport> {
     let width = src.width();
-    let mut rows = dst.as_frame_mut().visible_rows_mut(0)?;
-    let mut result = Ok(());
-    rows.for_each_row_mut(|y, mut row| {
-        if result.is_err() {
-            return;
-        }
-        let src_row = match src.row(y) {
-            Ok(row) => row,
-            Err(err) => {
-                result = Err(err);
-                return;
-            }
-        };
-        let dst = &mut row.data()[..width];
+    row_execution::for_each_visible_row_mut(dst.as_frame_mut(), 0, |y, row| {
+        let src_row = src.row(y)?;
+        let dst = &mut row[..width];
         match src_row.kind() {
             LumaSourceKind::Native | LumaSourceKind::Nv12 => {
-                if src_row.data().len() < width {
-                    result = Err(EidosError::InvalidFrameDescriptor {
-                        reason: "native luma row is shorter than pyramid level width",
-                    });
-                    return;
-                }
-                dst.copy_from_slice(&src_row.data()[..width]);
+                let src =
+                    src_row
+                        .data()
+                        .get(..width)
+                        .ok_or(EidosError::InvalidFrameDescriptor {
+                            reason: "native luma row is shorter than pyramid level width",
+                        })?;
+                dst.copy_from_slice(src);
             }
             LumaSourceKind::Yuyv => {
                 if src_row.data().len() < width.saturating_mul(2) {
-                    result = Err(EidosError::InvalidFrameDescriptor {
+                    return Err(EidosError::InvalidFrameDescriptor {
                         reason: "YUYV row is shorter than pyramid level width",
                     });
-                    return;
                 }
                 copy_yuyv_luma_row(src_row.data(), dst);
             }
             LumaSourceKind::PackedColor(_) => {
-                if let Err(err) = src_row.copy_luma_to(dst) {
-                    result = Err(err);
-                }
+                src_row.copy_luma_to(dst)?;
             }
         }
-    });
-    result
+        Ok(())
+    })
 }
 
 fn downsample_luma_level(
     src: &FrameLease,
     dst: &mut LumaFrame,
     border: crate::BorderMode,
-) -> EidosResult<()> {
+) -> EidosResult<row_execution::RowExecutionReport> {
     let source = luma_source(src, LumaPolicy::PreferNative)?;
     let src_rows = source.rows()?;
     let src_width = src_rows.width();
     let src_height = src_rows.len();
-    let mut dst_rows = dst.as_frame_mut().visible_rows_mut(0)?;
-    let dst_width = dst_rows.row_bytes();
-    if border == crate::BorderMode::Clamp
+    let dst_width = dst.as_frame().plane_shape(0)?.row_bytes;
+    let clamp_native = border == crate::BorderMode::Clamp
         && matches!(
             src_rows.kind(),
             LumaSourceKind::Native | LumaSourceKind::Nv12
-        )
-    {
-        return downsample_luma_level_clamp_native(src_rows, &mut dst_rows, dst_width);
-    }
-    let mut result = Ok(());
-    dst_rows.for_each_row_mut(|y, mut row| {
-        if result.is_err() {
-            return;
+        );
+    row_execution::for_each_visible_row_mut(dst.as_frame_mut(), 0, |y, row| {
+        let row = &mut row[..dst_width];
+        if clamp_native {
+            let sy = y * 2;
+            let top = src_rows.row(sy)?.data();
+            let bottom = src_rows
+                .row((sy + 1).min(src_height.saturating_sub(1)))?
+                .data();
+            if top.len() < src_width || bottom.len() < src_width {
+                return Err(EidosError::InvalidFrameDescriptor {
+                    reason: "native luma row is shorter than pyramid level width",
+                });
+            }
+            downsample_2x2_row(top, bottom, src_width, row);
+            return Ok(());
         }
-        for x in 0..dst_width {
+        for (x, out) in row.iter_mut().enumerate() {
             let sx = (x * 2) as i32;
             let sy = (y * 2) as i32;
             let mut sum = 0u32;
             for dy in 0..2 {
                 for dx in 0..2 {
-                    match sample_luma(border, src_rows, src_width, src_height, sx + dx, sy + dy) {
-                        Ok(value) => sum += value as u32,
-                        Err(err) => {
-                            result = Err(err);
-                            return;
-                        }
-                    }
+                    sum += sample_luma(border, src_rows, src_width, src_height, sx + dx, sy + dy)?
+                        as u32;
                 }
             }
-            row.data()[x] = ((sum + 2) / 4).min(255) as u8;
+            *out = ((sum + 2) / 4).min(255) as u8;
         }
         eidos_frame::backend_tally::note(CvBackendKind::ScalarSpecialized, dst_width);
-    });
-    result
-}
-
-fn downsample_luma_level_clamp_native(
-    src_rows: eidos_frame::LumaRows<'_>,
-    dst_rows: &mut eidos_core::VisibleRowsMut<'_>,
-    dst_width: usize,
-) -> EidosResult<()> {
-    let src_width = src_rows.width();
-    let src_height = src_rows.len();
-    let mut result = Ok(());
-    dst_rows.for_each_row_mut(|y, mut row| {
-        if result.is_err() {
-            return;
-        }
-        let sy = y * 2;
-        let sy1 = (sy + 1).min(src_height.saturating_sub(1));
-        let top = match src_rows.row(sy) {
-            Ok(row) => row,
-            Err(err) => {
-                result = Err(err);
-                return;
-            }
-        };
-        let bottom = match src_rows.row(sy1) {
-            Ok(row) => row,
-            Err(err) => {
-                result = Err(err);
-                return;
-            }
-        };
-        let top_data = top.data();
-        let bottom_data = bottom.data();
-        if top_data.len() < src_width || bottom_data.len() < src_width {
-            result = Err(EidosError::InvalidFrameDescriptor {
-                reason: "native luma row is shorter than pyramid level width",
-            });
-            return;
-        }
-        let dst = &mut row.data()[..dst_width];
-        downsample_2x2_row(top_data, bottom_data, src_width, dst);
-    });
-    result
+        Ok(())
+    })
 }
 
 /// Extracts the Y bytes from one packed YUYV row.

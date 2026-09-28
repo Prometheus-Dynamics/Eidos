@@ -12,6 +12,7 @@ impl BilateralFilter {
             fixed_weights: Vec::new(),
             luma_ring: Vec::new(),
             luma_tags: Vec::new(),
+            derived_pool: eidos_frame::worker_scratch::WorkerScratchPool::new(),
             metrics: CvMetricsState::new(CvOperationId::FilterBilateral),
         }
     }
@@ -97,6 +98,7 @@ impl BilateralFilter {
                     &mut self.range_weights,
                     &mut self.fixed_weights,
                     &mut stage_timings,
+                    &self.derived_pool,
                 );
                 match parallel {
                     Ok(Some(execution)) => (

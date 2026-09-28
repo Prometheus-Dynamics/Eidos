@@ -1503,13 +1503,14 @@ fn packed_neighborhood_luma_caches_on_large_frames() {
     })
     .expect("packed speckle");
 
+    // The median and local median decode packed luma into their op-owned
+    // plane and speckle into a worker-local ring, so all three run in
+    // parallel like the native sources.
     for metrics in [median.metrics(), local.metrics()] {
         assert_eq!(metrics.selected_path, CvPathKind::DerivedLuma);
-        assert_eq!(metrics.selected_parallelism, CvParallelismKind::Serial);
-        assert_eq!(metrics.worker_threads, 1);
+        assert_eq!(metrics.selected_parallelism, CvParallelismKind::Rayon);
+        assert_eq!(metrics.worker_threads, 2);
     }
-    // Speckle decodes packed luma into a worker-local ring, so it runs in
-    // parallel like the native sources.
     assert_eq!(speckle.metrics().selected_path, CvPathKind::DerivedLuma);
     assert_eq!(
         speckle.metrics().selected_parallelism,

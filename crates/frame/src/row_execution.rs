@@ -1063,6 +1063,127 @@ where
     })
 }
 
+/// Applies a fallible closure to consecutive bands of `band_rows` visible
+/// rows with lazily initialized worker-local state.
+///
+/// The closure receives the band's first row index and a [`BandRowsMut`]
+/// over its rows (the last band may be shorter). Bands never share rows, so
+/// tile algorithms whose statistics and writes stay inside a band of rows
+/// run their bands independently. Scheduling is decided as for rows.
+pub fn for_each_visible_band_mut_with_state<State, Init, F>(
+    frame: &mut FrameLease,
+    plane_index: usize,
+    band_rows: usize,
+    init: Init,
+    band_fn: F,
+) -> EidosResult<RowExecutionReport>
+where
+    State: Send,
+    Init: Fn() -> State + Sync,
+    F: Fn(&mut State, usize, BandRowsMut<'_>) -> EidosResult<()> + Sync,
+{
+    let shape = frame.plane_shape(plane_index)?;
+    {
+        let rows = frame.visible_rows_mut(plane_index)?;
+        debug_assert_eq!(rows.len(), shape.height);
+    }
+    if band_rows == 0 {
+        return Err(EidosError::InvalidFrameDescriptor {
+            reason: "band row execution requires a non-zero band height",
+        });
+    }
+    let visible_bytes = shape.row_bytes.saturating_mul(shape.height);
+    let (mode, worker_threads) =
+        selected_mode(RowExecutionPolicy::Auto, shape.height, visible_bytes)?;
+    let required_len = required_plane_span(shape.height, shape.row_bytes, shape.stride)?;
+    let mut planes = frame.planes_mut();
+    let plane = planes
+        .get_mut(plane_index)
+        .ok_or(EidosError::InvalidFrameDescriptor {
+            reason: "band row execution plane is missing",
+        })?;
+    let actual_len = plane.data().len();
+    let data = plane
+        .data()
+        .get_mut(..required_len)
+        .ok_or_else(|| EidosError::InvalidFrameLayout {
+            reason: format!(
+                "band row execution plane is too small: expected {required_len} bytes, got {actual_len}"
+            ),
+        })?;
+    let band_span = band_rows.saturating_mul(shape.stride);
+    let band = |start: usize, data| BandRowsMut {
+        data,
+        rows: band_rows.min(shape.height - start),
+        row_bytes: shape.row_bytes,
+        stride: shape.stride,
+    };
+    if shape.height > 0 && shape.row_bytes > 0 {
+        match mode {
+            RowExecutionMode::Serial => {
+                let mut state = init();
+                for (index, data) in data.chunks_mut(band_span).enumerate() {
+                    let start = index * band_rows;
+                    band_fn(&mut state, start, band(start, data))?;
+                }
+            }
+            RowExecutionMode::Rayon => {
+                #[cfg(feature = "rayon")]
+                {
+                    use rayon::prelude::*;
+                    // Output notes made on workers count toward the caller's tally.
+                    let tally = crate::backend_tally::capture();
+                    data.par_chunks_mut(band_span)
+                        .enumerate()
+                        .try_for_each_init(&init, |state, (index, data)| {
+                            let start = index * band_rows;
+                            tally.run(|| band_fn(state, start, band(start, data)))
+                        })?;
+                }
+                #[cfg(not(feature = "rayon"))]
+                unreachable!("Rayon mode is rejected by selected_mode without the feature");
+            }
+        }
+    }
+    Ok(RowExecutionReport {
+        mode,
+        worker_threads,
+        rows: shape.height,
+        visible_bytes,
+    })
+}
+
+/// The mutable visible rows of one band of [`for_each_visible_band_mut_with_state`].
+pub struct BandRowsMut<'a> {
+    data: &'a mut [u8],
+    rows: usize,
+    row_bytes: usize,
+    stride: usize,
+}
+
+impl BandRowsMut<'_> {
+    pub fn len(&self) -> usize {
+        self.rows
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.rows == 0
+    }
+
+    /// The band's storage from its first row; row `i` starts at `i *
+    /// stride` and its visible bytes are `row_bytes` long.
+    pub fn data_mut(&mut self) -> &mut [u8] {
+        self.data
+    }
+
+    pub fn stride(&self) -> usize {
+        self.stride
+    }
+
+    pub fn row_bytes(&self) -> usize {
+        self.row_bytes
+    }
+}
 /// Folds visible immutable rows and returns the accumulator plus executor report.
 ///
 /// Under Rayon, `init` creates task-local accumulators and `reduce` merges

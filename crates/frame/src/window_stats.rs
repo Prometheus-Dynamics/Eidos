@@ -19,6 +19,7 @@ use eidos_core::{CvBackendKind, EidosResult, VisibleRowsMut};
 
 use crate::backend_tally::note;
 use crate::vector::{F32Of, F32x, I16x, I32Of, I32x, Lane1, U8Kernel, U8x, dispatch};
+use crate::worker_scratch::WorkerScratchPool;
 use crate::{LumaRows, LumaSourceKind};
 
 /// Whether every clipped window of a `width x height` frame keeps its sum of
@@ -559,6 +560,175 @@ pub fn integral_window_rows<R: WindowRule>(
     result
 }
 
+/// [`box_window_rows`] on the row executor for native luma rows (callers
+/// decode derived luma first, e.g. with [`crate::derived_luma`]). Each task
+/// slides its own column sums down its band, starting from the window of its
+/// first row; the sums are exact integers, so the output equals the serial
+/// route's. Task buffers come from `pool` and return to it.
+pub fn box_window_rows_parallel<R: WindowRule + Sync>(
+    rule: R,
+    radius: usize,
+    src: LumaRows<'_>,
+    dst: &mut crate::FrameLease,
+    pool: &WorkerScratchPool<Vec<i32>>,
+) -> EidosResult<crate::row_execution::RowExecutionReport> {
+    let (width, height) = (src.width(), src.len());
+    if !matches!(src.kind(), LumaSourceKind::Native | LumaSourceKind::Nv12) {
+        return Err(eidos_core::EidosError::InvalidFrameDescriptor {
+            reason: "parallel window statistics require native luma rows",
+        });
+    }
+    let row = |y: usize| {
+        src.row(y)?
+            .data()
+            .get(..width)
+            .ok_or(eidos_core::EidosError::InvalidFrameDescriptor {
+                reason: "window statistics luma row is shorter than its width",
+            })
+    };
+    crate::row_execution::for_each_visible_row_mut_with_state(
+        dst,
+        0,
+        || (pool.take(), None::<std::ops::Range<usize>>),
+        |(words, summed), y, dst_row| {
+            let window = y.saturating_sub(radius)..(y + radius + 1).min(height);
+            // A task's first row, or a row behind its window, starts over.
+            if summed
+                .as_ref()
+                .is_none_or(|summed| summed.start > window.start)
+            {
+                words.clear();
+                words.resize(4 * width + 2, 0);
+                *summed = Some(window.start..window.start);
+            }
+            let summed = summed.as_mut().expect("summed rows set above");
+            let (columns, prefix) = words.split_at_mut(2 * width);
+            let (sums, squares) = columns.split_at_mut(width);
+            let (sum_prefix, square_prefix) = prefix.split_at_mut(width + 1);
+            while summed.end < window.end {
+                let sub = if summed.start < window.start {
+                    summed.start += 1;
+                    Some(row(summed.start - 1)?)
+                } else {
+                    None
+                };
+                update_columns(sums, squares, Some(row(summed.end)?), sub);
+                summed.end += 1;
+            }
+            while summed.start < window.start {
+                update_columns(sums, squares, None, Some(row(summed.start)?));
+                summed.start += 1;
+            }
+            prefix_rows(sums, squares, sum_prefix, square_prefix);
+            let dst =
+                dst_row
+                    .get_mut(..width)
+                    .ok_or(eidos_core::EidosError::InvalidFrameDescriptor {
+                        reason: "window statistics destination row is shorter than its width",
+                    })?;
+            let window_rows = WindowRow {
+                values: row(y)?,
+                sums: Band {
+                    upper: sum_prefix,
+                    lower: None,
+                },
+                squares: Band {
+                    upper: square_prefix,
+                    lower: None,
+                },
+                radius,
+                rows: window.len() as u32,
+            };
+            window_row(rule, window_rows, dst);
+            Ok(())
+        },
+    )
+}
+/// Op-owned state of [`box_window_rows_parallel`]: the decoded plane of a
+/// derived-luma source and the task buffers, both reused across calls.
+#[derive(Default)]
+pub struct ParallelWindowStats {
+    luma: crate::derived_luma::DerivedLumaPlane,
+    words: WorkerScratchPool<Vec<i32>>,
+}
+
+impl ParallelWindowStats {
+    pub const fn new() -> Self {
+        Self {
+            luma: crate::derived_luma::DerivedLumaPlane::new(),
+            words: WorkerScratchPool::new(),
+        }
+    }
+
+    pub fn capacity_bytes(&self) -> usize {
+        self.luma.capacity_bytes()
+            + self
+                .words
+                .retained_bytes(|words| words.capacity() * std::mem::size_of::<i32>())
+    }
+
+    /// Runs `rule` over `src` into `dst` on the row executor, decoding
+    /// derived luma first; `None` when the automatic scheduler would stay
+    /// serial, the sums do not fit or the shapes differ, leaving the call to
+    /// the serial route.
+    pub fn run<R: WindowRule + Sync>(
+        &mut self,
+        rule: R,
+        radius: usize,
+        src: LumaRows<'_>,
+        dst: &mut crate::FrameLease,
+    ) -> EidosResult<Option<crate::row_execution::ExecutionSummary>> {
+        let (width, height) = (src.width(), src.len());
+        let shape = dst.plane_shape(0)?;
+        if shape.height != height
+            || shape.row_bytes != width
+            || !window_fits(radius, width, height)
+            || !crate::row_execution::auto_prefers_rayon(height, width.saturating_mul(height))
+        {
+            return Ok(None);
+        }
+        let mut executor = self
+            .luma
+            .decode(src, crate::row_execution::RowExecutionWorkHint::Balanced)?;
+        let rows = self.luma.rows_or(src)?;
+        executor.merge(box_window_rows_parallel(
+            rule,
+            radius,
+            rows,
+            dst,
+            &self.words,
+        )?);
+        Ok(Some(executor))
+    }
+    /// [`Self::run`] for an in-place luma frame: its rows are first copied
+    /// into the op-owned plane, which the windows then read.
+    pub fn run_in_place<R: WindowRule + Sync>(
+        &mut self,
+        rule: R,
+        radius: usize,
+        frame: &mut crate::FrameLease,
+    ) -> EidosResult<Option<crate::row_execution::ExecutionSummary>> {
+        let src = crate::luma_source(frame, crate::LumaPolicy::PreferNative)?.rows()?;
+        let (width, height) = (src.width(), src.len());
+        if !window_fits(radius, width, height)
+            || !crate::row_execution::auto_prefers_rayon(height, width.saturating_mul(height))
+        {
+            return Ok(None);
+        }
+        let mut executor = self.luma.copy(src)?;
+        let Some(rows) = self.luma.rows()? else {
+            return Ok(None);
+        };
+        executor.merge(box_window_rows_parallel(
+            rule,
+            radius,
+            rows,
+            frame,
+            &self.words,
+        )?);
+        Ok(Some(executor))
+    }
+}
 #[cfg(test)]
 mod tests {
     use super::*;

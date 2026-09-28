@@ -29,24 +29,29 @@ impl WatershedPrep {
 
     pub fn apply(&mut self, args: DistanceTransformArgs<'_>) -> EidosResult<()> {
         let descriptor = args.src.as_frame().descriptor();
-        let (config, scratch) = (self.config, &mut self.distance.scratch);
+        let (config, scratch, l2) = (
+            self.config,
+            &mut self.distance.scratch,
+            &mut self.distance.l2,
+        );
         self.metrics.measure(
             descriptor.fourcc,
             args.dst.as_frame().descriptor().fourcc,
             CvDimensions::from(&descriptor),
             || {
-                match config.algorithm {
+                let executor = match config.algorithm {
                     crate::WatershedPrepAlgorithm::ExactL2FelzenszwalbHuttenlocherThreshold => {
                         l2_distance_threshold_seeds(
                             args.src,
                             args.dst,
                             config.min_seed_distance,
                             scratch,
+                            l2,
                         )?
                     }
-                }
+                };
                 let pixels = pixel_count(descriptor.width, descriptor.height);
-                Ok(((), distance_run(pixels)))
+                Ok(((), executor.on(distance_run(pixels))))
             },
         )
     }

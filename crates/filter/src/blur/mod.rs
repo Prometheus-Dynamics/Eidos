@@ -59,9 +59,6 @@ macro_rules! luma_filter_paths {
 }
 pub(crate) use luma_filter_paths;
 
-#[cfg(not(test))]
-mod baseline;
-#[cfg(test)]
 pub(crate) mod baseline;
 mod bilateral;
 mod bilateral_backend;

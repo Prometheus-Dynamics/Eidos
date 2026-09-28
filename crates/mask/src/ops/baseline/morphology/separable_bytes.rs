@@ -13,17 +13,21 @@ use crate::luma_vector::{block_starts, nonzero};
 use eidos_frame::vector::{Lane1, U8Kernel, U8x, dispatch};
 
 /// Worker-local vertical reduction row.
-pub(crate) struct SeparableMorphologyRow {
-    vertical: Vec<u8>,
-}
-
 pub(crate) fn morphology_rect_separable_bytes(
     src: &MaskFrame,
     dst: &mut MaskFrame,
     radius: usize,
     dilate: bool,
+    rows: &eidos_frame::worker_scratch::WorkerScratchPool<Vec<u8>>,
 ) -> EidosResult<eidos_frame::row_execution::ExecutionSummary> {
-    separable_rows(src, dst, radius, dilate, crate::luma_vector::native_lanes())
+    separable_rows(
+        src,
+        dst,
+        radius,
+        dilate,
+        crate::luma_vector::native_lanes(),
+        rows,
+    )
 }
 
 /// [`morphology_rect_separable_bytes`] on the vector rows (`native`) or the
@@ -34,6 +38,7 @@ fn separable_rows(
     radius: usize,
     dilate: bool,
     native: bool,
+    rows: &eidos_frame::worker_scratch::WorkerScratchPool<Vec<u8>>,
 ) -> EidosResult<eidos_frame::row_execution::ExecutionSummary> {
     let src_rows = src.as_frame().visible_rows(0)?;
     let width = src_rows.row_bytes();
@@ -49,11 +54,12 @@ fn separable_rows(
     let row_report = eidos_frame::row_execution::for_each_visible_row_mut_with_state(
         dst.as_frame_mut(),
         0,
-        || SeparableMorphologyRow {
-            vertical: vec![0; width],
-        },
-        |state, y, dst_row| {
-            let vertical = &mut state.vertical[..width];
+        // Every row overwrites the whole vertical reduction, so pooled rows
+        // need no reset.
+        || rows.take(),
+        |vertical, y, dst_row| {
+            vertical.resize(width, 0);
+            let vertical = &mut vertical[..width];
             if !native {
                 scalar::vertical_reduce(src_rows, y, height, radius, dilate, vertical)?;
                 scalar::horizontal_reduce(vertical, radius, dilate, &mut dst_row[..width]);
@@ -392,7 +398,7 @@ mod vector_tests {
                     let mut dst = mask(width, height, 1);
                     let routes = [(false, false), (false, true), (true, false), (true, true)];
                     for (dilate, native) in routes {
-                        separable_rows(&src, &mut dst, radius, dilate, native)
+                        separable_rows(&src, &mut dst, radius, dilate, native, &Default::default())
                             .expect("separable morphology");
                         let rows = src.as_frame().visible_rows(0).expect("src rows");
                         let out = dst.as_frame().visible_rows(0).expect("dst rows");

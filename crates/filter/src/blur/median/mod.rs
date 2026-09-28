@@ -1,7 +1,7 @@
 use super::*;
 use crate::blur::baseline::{
-    DerivedLuma3x3Scratch, median_3x3_backend, median_blur_cached_derived_3x3_row,
-    median_blur_independent_row, median_blur_rows,
+    median_3x3_backend, median_blur_cached_derived_3x3_row, median_blur_independent_row,
+    median_blur_rows,
 };
 use eidos_frame::row_execution;
 use std::time::Instant;
@@ -19,6 +19,10 @@ impl MedianBlur {
             window: Vec::new(),
             luma_ring: Vec::new(),
             luma_tags: Vec::new(),
+            derived_luma: eidos_frame::derived_luma::DerivedLumaPlane::new(),
+            #[cfg(any(feature = "rayon", feature = "simd", feature = "x86", feature = "neon"))]
+            pair_pool: eidos_frame::worker_scratch::WorkerScratchPool::new(),
+            derived_pool: eidos_frame::worker_scratch::WorkerScratchPool::new(),
             metrics: CvMetricsState::new(CvOperationId::FilterMedianBlur),
         }
     }
@@ -34,11 +38,13 @@ impl MedianBlur {
     }
 
     pub fn scratch_capacity_bytes(&self) -> usize {
-        self.scratch_capacity_pixels().saturating_add(
-            self.luma_tags
-                .capacity()
-                .saturating_mul(std::mem::size_of::<usize>()),
-        )
+        self.scratch_capacity_pixels()
+            .saturating_add(
+                self.luma_tags
+                    .capacity()
+                    .saturating_mul(std::mem::size_of::<usize>()),
+            )
+            .saturating_add(self.derived_luma.capacity_bytes())
     }
 
     pub fn retained_capacity_bytes(&self) -> usize {
@@ -76,6 +82,23 @@ impl MedianBlur {
         let luma_start = Instant::now();
         let src = luma_source(args.src, LumaPolicy::PreferNative)?;
         let src_rows = src.rows()?;
+        // Under Rayon, derived luma the median would stream serially through
+        // a ring is decoded once so the native route runs in parallel; the
+        // 5x5 pair and YUYV 3x3 routes already run derived rows in parallel.
+        let parallel_derived = self.config.border == BorderMode::Clamp
+            && (self.config.radius == 2
+                || (self.config.radius == 1 && src_rows.kind() == LumaSourceKind::Yuyv));
+        // Radius 1 measured 0.7x on the CM5 with the extra decode pass;
+        // larger windows gain there.
+        let hint = if self.config.radius == 1 {
+            eidos_frame::row_execution::RowExecutionWorkHint::LightNative
+        } else {
+            eidos_frame::row_execution::RowExecutionWorkHint::Balanced
+        };
+        let decoded = self
+            .derived_luma
+            .decode_if(!parallel_derived, src_rows, hint)?;
+        let src_rows = self.derived_luma.rows_or(src_rows)?;
         self.metrics
             .record_stage_timing(1, luma_start.elapsed().as_nanos());
         let dst_shape = args.dst.as_frame().plane_shape(0)?;
@@ -159,7 +182,7 @@ impl MedianBlur {
                     match row_execution::for_each_visible_row_pair_mut_with_state(
                         args.dst.as_frame_mut(),
                         0,
-                        || crate::blur::baseline::Median5x5PairScratch::new(width, source),
+                        || crate::scratch_pool::pooled(&self.pair_pool, (width, source)),
                         |scratch, y, first_dst, second_dst| {
                             crate::blur::baseline::median_adjacent_rows_5x5(
                                 src_rows,
@@ -213,7 +236,7 @@ impl MedianBlur {
             match row_execution::for_each_visible_row_mut_with_state(
                 args.dst.as_frame_mut(),
                 0,
-                || DerivedLuma3x3Scratch::new(width),
+                || crate::scratch_pool::pooled(&self.derived_pool, width),
                 |scratch, y, dst| median_blur_cached_derived_3x3_row(src_rows, y, dst, scratch),
             ) {
                 Ok(report) => (Ok(()), Some(report), scratch_bytes),
@@ -238,14 +261,11 @@ impl MedianBlur {
             #[cfg(not(any(feature = "simd", feature = "x86", feature = "neon")))]
             let backend = median_blur_backend(self.config, src_rows.kind(), src_rows.width());
             self.metrics.select_backend(backend);
-            self.metrics.select_parallelism(
-                if execution.is_some_and(|report| report.used_rayon()) {
-                    CvParallelismKind::Rayon
-                } else {
-                    CvParallelismKind::Serial
-                },
-                execution.map_or(1, |report| report.worker_threads()),
-            );
+            let mut executor = decoded;
+            if let Some(report) = execution {
+                executor.merge(report);
+            }
+            executor.record_into(&mut self.metrics);
             let pixels = u64::from(descriptor.width) * u64::from(descriptor.height);
             self.metrics.record_pixels(pixels, pixels);
             self.metrics.record_io_bytes(

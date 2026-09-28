@@ -12,6 +12,7 @@ impl MeanSauvolaCascadeThreshold {
             column_sums: Vec::new(),
             column_squared_sums: Vec::new(),
             window: WindowStatsBuffers::new(),
+            parallel: ParallelWindow::new(),
             metrics: eidos_core::CvMetricsState::new(
                 CvOperationId::MaskMeanSauvolaCascadeThreshold,
             ),
@@ -29,6 +30,10 @@ impl MeanSauvolaCascadeThreshold {
     }
 
     pub fn scratch_diagnostics(&self) -> ScratchDiagnostics {
+        self.parallel.add_to(self.serial_scratch_diagnostics())
+    }
+
+    fn serial_scratch_diagnostics(&self) -> ScratchDiagnostics {
         let mut diagnostics = with_window_bytes(self.scratch.diagnostics(), &self.window);
         let extra_bytes = self
             .column_sums
@@ -54,41 +59,69 @@ impl MeanSauvolaCascadeThreshold {
             column_sums,
             column_squared_sums,
             window,
+            parallel,
             metrics,
         } = self;
-        measure_luma_threshold(metrics, args.src, dst_format, full_region(args.src), || {
-            let source = luma_source(args.src, LumaPolicy::PreferNative)?;
-            validate_same_dimensions(args.src, args.dst.as_frame())?;
-            validate_mask_dst(args.dst)?;
-            validate_no_alias_if_required(args.src, args.dst.as_frame())?;
-            validate_writable(args.dst.as_frame_mut())?;
+        measure_luma_threshold_executor(
+            metrics,
+            args.src,
+            dst_format,
+            full_region(args.src),
+            || {
+                let mut args = args;
+                let rule = CascadeRule { config: *config };
+                if let Some(executor) = try_parallel(&mut args, |rows, dst| {
+                    if rule.fits(config.radius, rows.width(), rows.len()) {
+                        parallel.stats(rule, config.radius, rows, dst)
+                    } else {
+                        Ok(None)
+                    }
+                })? {
+                    return Ok(executor);
+                }
+                let source = luma_source(args.src, LumaPolicy::PreferNative)?;
+                validate_same_dimensions(args.src, args.dst.as_frame())?;
+                validate_mask_dst(args.dst)?;
+                validate_no_alias_if_required(args.src, args.dst.as_frame())?;
+                validate_writable(args.dst.as_frame_mut())?;
 
-            let source_rows = source.rows()?;
-            let mut dst_rows = args.dst.as_frame_mut().visible_rows_mut(0)?;
-            if source_rows.len() != dst_rows.len() || source_rows.width() != dst_rows.row_bytes() {
-                return Err(EidosError::IncompatibleFrames {
-                    reason: "mean-Sauvola cascade source luma shape and destination mask shape differ",
-                });
-            }
-            // On the portable arrays the scalar rows, which skip the Sauvola
-            // arithmetic for confident pixels, measured about 15% faster for
-            // native and YUYV luma; packed color still gains from the window
-            // route's one luma conversion per row.
-            let scalar_rows = dispatched_backend() == CvBackendKind::ScalarSpecialized
-                && !matches!(source_rows.kind(), LumaSourceKind::PackedColor(_));
-            let rule = CascadeRule { config: *config };
-            if !scalar_rows && rule.fits(config.radius, source_rows.width(), source_rows.len()) {
-                return box_window_rows(rule, config.radius, source_rows, &mut dst_rows, window);
-            }
-            mean_sauvola_cascade_threshold_rows(
-                *config,
-                source_rows,
-                &mut dst_rows,
-                scratch,
-                column_sums,
-                column_squared_sums,
-            )
-        })
+                let source_rows = source.rows()?;
+                let mut dst_rows = args.dst.as_frame_mut().visible_rows_mut(0)?;
+                if source_rows.len() != dst_rows.len()
+                    || source_rows.width() != dst_rows.row_bytes()
+                {
+                    return Err(EidosError::IncompatibleFrames {
+                        reason: "mean-Sauvola cascade source luma shape and destination mask shape differ",
+                    });
+                }
+                // On the portable arrays the scalar rows, which skip the Sauvola
+                // arithmetic for confident pixels, measured about 15% faster for
+                // native and YUYV luma; packed color still gains from the window
+                // route's one luma conversion per row.
+                let scalar_rows = dispatched_backend() == CvBackendKind::ScalarSpecialized
+                    && !matches!(source_rows.kind(), LumaSourceKind::PackedColor(_));
+                if !scalar_rows && rule.fits(config.radius, source_rows.width(), source_rows.len())
+                {
+                    return box_window_rows(
+                        rule,
+                        config.radius,
+                        source_rows,
+                        &mut dst_rows,
+                        window,
+                    )
+                    .map(|()| ExecutionSummary::serial());
+                }
+                mean_sauvola_cascade_threshold_rows(
+                    *config,
+                    source_rows,
+                    &mut dst_rows,
+                    scratch,
+                    column_sums,
+                    column_squared_sums,
+                )
+                .map(|()| ExecutionSummary::serial())
+            },
+        )
     }
 
     pub fn apply_with_output<'a>(

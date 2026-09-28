@@ -110,9 +110,19 @@ impl DifferenceOfGaussians {
         let fast_1_2 = self.config.border == BorderMode::Clamp
             && self.config.small_radius == 1
             && self.config.large_radius == 2;
+        // Derived luma adds a decode pass, which the CM5 measured slower
+        // (0.7x) than the serial rings.
+        let hint = if matches!(rows.kind(), LumaSourceKind::Native | LumaSourceKind::Nv12) {
+            row_execution::RowExecutionWorkHint::Balanced
+        } else {
+            row_execution::RowExecutionWorkHint::LightNative
+        };
         let scale_fast_path = fast_1_2
-            && !matches!(rows.kind(), LumaSourceKind::PackedColor(_))
-            && row_execution::auto_prefers_rayon(height, width.saturating_mul(height));
+            && row_execution::auto_prefers_rayon_with_hint(
+                height,
+                width.saturating_mul(height),
+                hint,
+            );
         #[cfg(not(feature = "rayon"))]
         let _ = scale_fast_path;
         #[cfg(feature = "rayon")]
@@ -498,7 +508,9 @@ fn dog_1_2_clamp_parallel(
     small_horizontal.resize(scratch_len, 0);
     large_horizontal.resize(scratch_len, 0);
 
-    if matches!(rows.kind(), LumaSourceKind::Yuyv) {
+    // Derived luma is decoded once into the op-owned plane.
+    let derived = !matches!(rows.kind(), LumaSourceKind::Native | LumaSourceKind::Nv12);
+    if derived {
         luma.resize(scratch_len, 0);
         luma.par_chunks_mut(width)
             .take(height)
@@ -513,7 +525,7 @@ fn dog_1_2_clamp_parallel(
         .zip(large_horizontal.par_chunks_mut(width))
         .enumerate()
         .try_for_each(|(y, (small, large))| {
-            let source = if matches!(rows.kind(), LumaSourceKind::Yuyv) {
+            let source = if derived {
                 &materialized[y * width..(y + 1) * width]
             } else {
                 let row = rows.row(y)?;

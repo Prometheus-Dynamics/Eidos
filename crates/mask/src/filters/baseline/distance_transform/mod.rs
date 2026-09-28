@@ -1,4 +1,8 @@
 pub(crate) use super::*;
+use eidos_core::FrameLease;
+use eidos_frame::row_execution::{self, ExecutionSummary};
+use eidos_frame::worker_scratch::WorkerScratchPool;
+use std::sync::atomic::{AtomicBool, Ordering};
 mod helpers;
 pub(crate) use helpers::*;
 
@@ -109,7 +113,8 @@ pub(crate) fn distance_transform_l2(
     src: &MaskFrame,
     dst: &mut MaskFrame,
     scratch: &mut Scratch,
-) -> EidosResult<()> {
+    columns: &mut L2Columns,
+) -> EidosResult<ExecutionSummary> {
     const OUTPUT_CAP: u16 = 255 * 255;
 
     validate_mask_dst(src)?;
@@ -122,7 +127,10 @@ pub(crate) fn distance_transform_l2(
     let width = rows.row_bytes();
     let height = rows.len();
     if fill_constant_distance_output_if_trivial(rows, dst, width)? {
-        return Ok(());
+        return Ok(ExecutionSummary::serial());
+    }
+    if let Some(executor) = distance_transform_l2_parallel(src, dst, columns)? {
+        return Ok(executor);
     }
     let work_len = width.max(height);
     let mut has_background = false;
@@ -146,7 +154,7 @@ pub(crate) fn distance_transform_l2(
     }
 
     if !has_background {
-        return Ok(());
+        return Ok(ExecutionSummary::serial());
     }
 
     for x in 0..width {
@@ -163,7 +171,7 @@ pub(crate) fn distance_transform_l2(
             OUTPUT_CAP,
         );
     }
-    Ok(())
+    Ok(ExecutionSummary::serial())
 }
 
 // The first EDT dimension sees only binary costs, so nearest-seed distance is
@@ -391,7 +399,8 @@ pub(crate) fn l2_distance_threshold_seeds(
     dst: &mut MaskFrame,
     min_seed_distance: u8,
     scratch: &mut Scratch,
-) -> EidosResult<()> {
+    columns: &mut L2Columns,
+) -> EidosResult<ExecutionSummary> {
     const INF: u32 = 1_000_000_000;
 
     validate_mask_dst(src)?;
@@ -404,7 +413,12 @@ pub(crate) fn l2_distance_threshold_seeds(
     let width = rows.row_bytes();
     let height = rows.len();
     if fill_constant_l2_seed_output_if_trivial(rows, dst, width, min_seed_distance)? {
-        return Ok(());
+        return Ok(ExecutionSummary::serial());
+    }
+    if let Some(executor) =
+        l2_distance_threshold_seeds_parallel(src, dst, min_seed_distance, columns)?
+    {
+        return Ok(executor);
     }
     let work_len = width.max(height);
     let mut has_background = false;
@@ -472,7 +486,7 @@ pub(crate) fn l2_distance_threshold_seeds(
         for y in 0..height {
             dst_data[y * dst_stride..y * dst_stride + width].fill(255);
         }
-        return Ok(());
+        return Ok(ExecutionSummary::serial());
     }
 
     for x in 0..width {
@@ -490,7 +504,7 @@ pub(crate) fn l2_distance_threshold_seeds(
         );
     }
 
-    Ok(())
+    Ok(ExecutionSummary::serial())
 }
 
 pub(crate) fn squared_distance_transform_1d_capped_u16(
@@ -708,4 +722,234 @@ pub(crate) fn squared_distance_transform_strided_u8_to_threshold_mask(
         data[index] = if distance >= cutoff_u32 { 255 } else { 0 };
         index += stride;
     }
+}
+
+/// Op-owned buffers of the Rayon L2 passes: the transposed plane the column
+/// pass runs on, and pooled per-task envelope buffers.
+#[derive(Default)]
+pub(crate) struct L2Columns {
+    transposed: Option<FrameLease>,
+    work: WorkerScratchPool<ColumnBuffers>,
+}
+
+/// One task's lower-envelope buffers for columns of `height` rows.
+#[derive(Default)]
+pub(crate) struct ColumnBuffers {
+    envelope: Vec<usize>,
+    starts: Vec<i64>,
+    costs: Vec<u32>,
+}
+
+impl ColumnBuffers {
+    /// The buffers sized for `height`, as the serial pass slices them. The
+    /// passes write every entry they read, so stale contents never leak.
+    fn work(&mut self, height: usize) -> SquaredDistanceColumnWork<'_> {
+        self.envelope.resize(height, 0);
+        self.starts.resize(height.saturating_add(1), 0);
+        self.costs.resize(height, 0);
+        SquaredDistanceColumnWork {
+            envelope: &mut self.envelope,
+            starts: &mut self.starts,
+            costs: &mut self.costs,
+        }
+    }
+}
+
+impl L2Columns {
+    pub(crate) fn capacity_bytes(&self) -> usize {
+        let plane = self.transposed.as_ref().map_or(0, |frame| {
+            frame.planes().iter().map(|plane| plane.data().len()).sum()
+        });
+        plane
+            + self.work.retained_bytes(|buffers| {
+                buffers.envelope.capacity() * std::mem::size_of::<usize>()
+                    + buffers.starts.capacity() * std::mem::size_of::<i64>()
+                    + buffers.costs.capacity() * std::mem::size_of::<u32>()
+            })
+    }
+
+    /// Whether the automatic scheduler runs a `width x height` mask on Rayon.
+    pub(crate) fn applies(width: usize, height: usize) -> bool {
+        row_execution::auto_prefers_rayon(height, width.saturating_mul(height))
+    }
+
+    /// Runs `column` over every column of `mask` on the row executor: the
+    /// columns are gathered into the rows of the op-owned transposed plane,
+    /// transformed there (a contiguous column, stride 1), and scattered
+    /// back. Each column's transform only reads its own column, so the
+    /// result is the serial column pass's.
+    pub(crate) fn run(
+        &mut self,
+        mask: &mut MaskFrame,
+        column: impl Fn(&mut [u8], SquaredDistanceColumnWork<'_>) + Sync,
+    ) -> EidosResult<ExecutionSummary> {
+        let shape = mask.as_frame().plane_shape(0)?;
+        let (width, height, stride) = (shape.row_bytes, shape.height, shape.stride);
+        let fits = self.transposed.as_ref().is_some_and(|frame| {
+            let descriptor = frame.descriptor();
+            descriptor.width as usize == height && descriptor.height as usize == width
+        });
+        if !fits {
+            self.transposed = None;
+            self.transposed = Some(eidos_frame::allocate(
+                eidos_core::FourCc::R8,
+                dimension(height)?,
+                dimension(width)?,
+            )?);
+        }
+        let transposed = self
+            .transposed
+            .as_mut()
+            .ok_or(EidosError::InvalidFrameDescriptor {
+                reason: "L2 transposed plane is missing",
+            })?;
+        let pool = &self.work;
+        let mut executor = {
+            let planes = mask.as_frame().planes();
+            let data = planes
+                .first()
+                .ok_or(EidosError::InvalidFrameDescriptor {
+                    reason: "distance transform mask has no plane",
+                })?
+                .data();
+            ExecutionSummary::from(row_execution::for_each_visible_row_mut_with_state(
+                transposed,
+                0,
+                || pool.take(),
+                |buffers, x, column_row| {
+                    let column_row = &mut column_row[..height];
+                    for (y, value) in column_row.iter_mut().enumerate() {
+                        *value = data[y * stride + x];
+                    }
+                    column(column_row, buffers.work(height));
+                    Ok(())
+                },
+            )?)
+        };
+        let transposed_shape = transposed.plane_shape(0)?;
+        let planes = transposed.planes();
+        let columns = planes
+            .first()
+            .ok_or(EidosError::InvalidFrameDescriptor {
+                reason: "L2 transposed plane is missing",
+            })?
+            .data();
+        let columns_stride = transposed_shape.stride;
+        executor.merge(row_execution::for_each_visible_row_mut(
+            mask.as_frame_mut(),
+            0,
+            |y, row| {
+                for (x, value) in row[..width].iter_mut().enumerate() {
+                    *value = columns[x * columns_stride + y];
+                }
+                Ok(())
+            },
+        )?);
+        Ok(executor)
+    }
+}
+
+fn dimension(value: usize) -> EidosResult<u32> {
+    u32::try_from(value).map_err(|_| EidosError::InvalidFrameDescriptor {
+        reason: "L2 transposed plane dimension exceeds u32",
+    })
+}
+
+/// [`distance_transform_l2`] on the row executor, or `None` when the
+/// scheduler would stay serial.
+pub(crate) fn distance_transform_l2_parallel(
+    src: &MaskFrame,
+    dst: &mut MaskFrame,
+    columns: &mut L2Columns,
+) -> EidosResult<Option<ExecutionSummary>> {
+    const OUTPUT_CAP: u16 = 255 * 255;
+    let rows = src.as_frame().visible_rows(0)?;
+    let (width, height) = (rows.row_bytes(), rows.len());
+    if !L2Columns::applies(width, height) {
+        return Ok(None);
+    }
+    let has_background = AtomicBool::new(false);
+    let mut executor = ExecutionSummary::from(row_execution::for_each_visible_row_mut(
+        dst.as_frame_mut(),
+        0,
+        |y, row| {
+            let src_row = rows.row(y).ok_or(EidosError::InvalidFrameDescriptor {
+                reason: "distance transform source row is outside mask data",
+            })?;
+            if horizontal_binary_distance_row_u8(src_row.data(), width, &mut row[..width]) {
+                has_background.store(true, Ordering::Relaxed);
+            }
+            Ok(())
+        },
+    )?);
+    if has_background.into_inner() {
+        executor.merge(columns.run(dst, |column, work| {
+            squared_distance_transform_strided_u8_to_u8(column, 1, 0, height, work, OUTPUT_CAP);
+        })?);
+    }
+    Ok(Some(executor))
+}
+
+/// The capped-u8 route of [`l2_distance_threshold_seeds`] on the row
+/// executor, or `None` when the scheduler would stay serial or the cutoff
+/// needs the u16 rows.
+pub(crate) fn l2_distance_threshold_seeds_parallel(
+    src: &MaskFrame,
+    dst: &mut MaskFrame,
+    min_seed_distance: u8,
+    columns: &mut L2Columns,
+) -> EidosResult<Option<ExecutionSummary>> {
+    let rows = src.as_frame().visible_rows(0)?;
+    let (width, height) = (rows.row_bytes(), rows.len());
+    let min_distance = min_seed_distance as u32;
+    let squared_cutoff = min_distance
+        .saturating_mul(min_distance)
+        .saturating_sub(min_distance)
+        .saturating_add(1)
+        .min(u16::MAX as u32) as u16;
+    if squared_cutoff > u8::MAX as u16 || !L2Columns::applies(width, height) {
+        return Ok(None);
+    }
+    let capped_cutoff = squared_cutoff as u8;
+    let has_background = AtomicBool::new(false);
+    let mut executor = ExecutionSummary::from(row_execution::for_each_visible_row_mut(
+        dst.as_frame_mut(),
+        0,
+        |y, row| {
+            let src_row = rows.row(y).ok_or(EidosError::InvalidFrameDescriptor {
+                reason: "distance transform source row is outside mask data",
+            })?;
+            if horizontal_binary_squared_distance_row_capped_u8(
+                src_row.data(),
+                width,
+                &mut row[..width],
+                capped_cutoff,
+            ) {
+                has_background.store(true, Ordering::Relaxed);
+            }
+            Ok(())
+        },
+    )?);
+    if !has_background.into_inner() || min_seed_distance == 0 {
+        executor.merge(row_execution::for_each_visible_row_mut(
+            dst.as_frame_mut(),
+            0,
+            |_, row| {
+                row[..width].fill(255);
+                Ok(())
+            },
+        )?);
+        return Ok(Some(executor));
+    }
+    executor.merge(columns.run(dst, |column, work| {
+        squared_distance_transform_strided_u8_to_threshold_mask(
+            column,
+            1,
+            0,
+            height,
+            work,
+            squared_cutoff,
+        );
+    })?);
+    Ok(Some(executor))
 }

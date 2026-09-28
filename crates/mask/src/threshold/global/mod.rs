@@ -1,10 +1,11 @@
 use super::*;
 use crate::telemetry::{luma_to_mask_paths, luma_to_mask_run};
 use crate::threshold::baseline::{
-    GlobalThresholdLumaLocation, build_global_threshold_histogram, otsu_level, threshold_luma_rows,
-    threshold_materialized_luma_rows, triangle_level,
+    GlobalThresholdLumaLocation, build_global_threshold_histogram, histogram_threshold_parallel,
+    otsu_level, threshold_luma_rows, threshold_materialized_luma_rows, triangle_level,
 };
 use crate::threshold::output::allocate_mask_from_spec;
+use eidos_frame::row_execution::ExecutionSummary;
 
 /// Builds the histogram, picks the level and thresholds the frame, recording
 /// the backend of the threshold pass.
@@ -22,18 +23,18 @@ fn apply_histogram_threshold(
         args.dst.as_frame().descriptor().fourcc,
         CvDimensions::from(&descriptor),
         || {
-            let (level, backend) = histogram_threshold_rows(
+            let (level, backend, executor) = histogram_threshold_rows(
                 histogram,
                 args,
                 level_for_histogram,
                 incompatible_shape_reason,
             )?;
-            let run = luma_to_mask_run(
+            let run = executor.on(luma_to_mask_run(
                 descriptor.fourcc,
                 descriptor.width,
                 descriptor.height,
                 backend,
-            );
+            ));
             Ok((level, run))
         },
     )
@@ -44,7 +45,7 @@ fn histogram_threshold_rows(
     args: OtsuThresholdArgs<'_>,
     level_for_histogram: fn(&[u32; 256]) -> u8,
     incompatible_shape_reason: &'static str,
-) -> EidosResult<(u8, CvBackendKind)> {
+) -> EidosResult<(u8, CvBackendKind, ExecutionSummary)> {
     let source = luma_source(args.src, LumaPolicy::PreferNative)?;
     validate_same_dimensions(args.src, args.dst.as_frame())?;
     validate_mask_dst(args.dst)?;
@@ -52,12 +53,25 @@ fn histogram_threshold_rows(
     validate_writable(args.dst.as_frame_mut())?;
 
     let source_rows = source.rows()?;
-    let mut dst_rows = args.dst.as_frame_mut().visible_rows_mut(0)?;
-    if source_rows.len() != dst_rows.len() || source_rows.width() != dst_rows.row_bytes() {
+    let dst_shape = args.dst.as_frame().plane_shape(0)?;
+    if source_rows.len() != dst_shape.height || source_rows.width() != dst_shape.row_bytes {
         return Err(EidosError::IncompatibleFrames {
             reason: incompatible_shape_reason,
         });
     }
+    let (parallel, backend) = eidos_frame::backend_tally::tally(CvBackendKind::Scalar, || {
+        histogram_threshold_parallel(
+            args.src,
+            source_rows,
+            args.dst.as_frame_mut(),
+            histogram,
+            level_for_histogram,
+        )
+    });
+    if let Some((level, executor)) = parallel? {
+        return Ok((level, backend, executor));
+    }
+    let mut dst_rows = args.dst.as_frame_mut().visible_rows_mut(0)?;
     let luma_location = build_global_threshold_histogram(source_rows, &mut dst_rows, histogram)?;
     let level = level_for_histogram(histogram);
     let backend = match luma_location {
@@ -70,7 +84,7 @@ fn histogram_threshold_rows(
             threshold_materialized_luma_rows(level, &mut dst_rows)
         }
     };
-    Ok((level, backend))
+    Ok((level, backend, ExecutionSummary::serial()))
 }
 
 pub struct OtsuThreshold {

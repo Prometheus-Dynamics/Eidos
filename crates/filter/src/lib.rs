@@ -13,6 +13,7 @@ mod convolution;
 mod edges;
 mod lanes;
 mod pyramid;
+mod scratch_pool;
 mod types;
 mod validation;
 

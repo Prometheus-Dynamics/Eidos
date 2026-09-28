@@ -3,17 +3,17 @@ use crate::BitMaskImage;
 use crate::ThresholdPolarity;
 use crate::telemetry::luma_to_mask_paths;
 use crate::threshold::baseline::{
-    AdaptiveGaussianThresholdWork, BradleyRothRule, LocalStatsRule, LocalThresholdMode,
+    AdaptiveGaussianThresholdWork, BradleyRothRule, LocalStatsRule, LocalThresholdMode, MeanRule,
     adaptive_gaussian_threshold_rows, adaptive_mean_threshold_bitmask,
     adaptive_mean_threshold_bitmask_range, adaptive_mean_threshold_compact_runs,
     adaptive_mean_threshold_compact_runs_mask_range, adaptive_mean_threshold_compact_runs_range,
     adaptive_mean_threshold_dark_bright_runs_range, adaptive_mean_threshold_rows,
     adaptive_mean_threshold_rows_range, adaptive_mean_threshold_runs,
-    adaptive_mean_threshold_runs_range, add_strided_local_stats_radius3_row, box_threshold_rows,
-    box_threshold_supported, local_stats_threshold, local_stats_threshold_value,
-    local_stats_threshold_value_const, radius3_local_stats_edge_window,
-    subtract_strided_local_stats_radius3_row, threshold_polarity_value,
-    window_threshold_buffer_len,
+    adaptive_mean_threshold_runs_range, add_strided_local_stats_radius3_row,
+    binomial3_threshold_supported, box_threshold_rows, box_threshold_supported,
+    local_stats_threshold, local_stats_threshold_value, local_stats_threshold_value_const,
+    radius3_local_stats_edge_window, subtract_strided_local_stats_radius3_row,
+    threshold_polarity_value, window_threshold_buffer_len,
 };
 use crate::threshold::output::apply_threshold_output;
 mod adaptive_mean;
@@ -31,6 +31,7 @@ impl AdaptiveGaussianThreshold {
             radius3_packed_column_sums: Vec::new(),
             luma_row_ring: Vec::new(),
             luma_row_tags: Vec::new(),
+            parallel: ParallelWindow::new(),
             metrics: eidos_core::CvMetricsState::new(CvOperationId::MaskAdaptiveGaussianThreshold),
         }
     }
@@ -44,6 +45,10 @@ impl AdaptiveGaussianThreshold {
     }
 
     pub fn scratch_diagnostics(&self) -> ScratchDiagnostics {
+        self.parallel.add_to(self.serial_scratch_diagnostics())
+    }
+
+    fn serial_scratch_diagnostics(&self) -> ScratchDiagnostics {
         let mut diagnostics = self.scratch.diagnostics();
         let column_bytes = self
             .column_sums
@@ -84,36 +89,59 @@ impl AdaptiveGaussianThreshold {
             radius3_packed_column_sums,
             luma_row_ring,
             luma_row_tags,
+            parallel,
             metrics,
         } = self;
-        measure_luma_threshold(metrics, args.src, dst_format, full_region(args.src), || {
-            let source = luma_source(args.src, LumaPolicy::PreferNative)?;
-            validate_same_dimensions(args.src, args.dst.as_frame())?;
-            validate_mask_dst(args.dst)?;
-            validate_no_alias_if_required(args.src, args.dst.as_frame())?;
-            validate_writable(args.dst.as_frame_mut())?;
+        measure_luma_threshold_executor(
+            metrics,
+            args.src,
+            dst_format,
+            full_region(args.src),
+            || {
+                let mut args = args;
+                let rule = MeanRule {
+                    offset: config.offset,
+                    polarity: ThresholdPolarity::Binary,
+                };
+                if config.radius == 3
+                    && binomial3_threshold_supported(rule)
+                    && let Some(executor) = try_parallel(&mut args, |rows, dst| {
+                        parallel.threshold(rule, 3, true, rows, dst)
+                    })?
+                {
+                    return Ok(executor);
+                }
+                let source = luma_source(args.src, LumaPolicy::PreferNative)?;
+                validate_same_dimensions(args.src, args.dst.as_frame())?;
+                validate_mask_dst(args.dst)?;
+                validate_no_alias_if_required(args.src, args.dst.as_frame())?;
+                validate_writable(args.dst.as_frame_mut())?;
 
-            let source_rows = source.rows()?;
-            let mut dst_rows = args.dst.as_frame_mut().visible_rows_mut(0)?;
-            if source_rows.len() != dst_rows.len() || source_rows.width() != dst_rows.row_bytes() {
-                return Err(EidosError::IncompatibleFrames {
-                    reason: "adaptive Gaussian threshold source luma shape and destination mask shape differ",
-                });
-            }
-            adaptive_gaussian_threshold_rows(
-                *config,
-                source_rows,
-                &mut dst_rows,
-                AdaptiveGaussianThresholdWork {
-                    scratch,
-                    column_sums,
-                    radius3_column_sums,
-                    radius3_packed_column_sums,
-                    luma_row_ring,
-                    luma_row_tags,
-                },
-            )
-        })
+                let source_rows = source.rows()?;
+                let mut dst_rows = args.dst.as_frame_mut().visible_rows_mut(0)?;
+                if source_rows.len() != dst_rows.len()
+                    || source_rows.width() != dst_rows.row_bytes()
+                {
+                    return Err(EidosError::IncompatibleFrames {
+                        reason: "adaptive Gaussian threshold source luma shape and destination mask shape differ",
+                    });
+                }
+                adaptive_gaussian_threshold_rows(
+                    *config,
+                    source_rows,
+                    &mut dst_rows,
+                    AdaptiveGaussianThresholdWork {
+                        scratch,
+                        column_sums,
+                        radius3_column_sums,
+                        radius3_packed_column_sums,
+                        luma_row_ring,
+                        luma_row_tags,
+                    },
+                )
+                .map(|()| ExecutionSummary::serial())
+            },
+        )
     }
 
     pub fn apply_with_output<'a>(
@@ -138,6 +166,7 @@ impl BradleyRothThreshold {
             config,
             integral: Vec::new(),
             column_planes: Vec::new(),
+            parallel: ParallelWindow::new(),
             metrics: eidos_core::CvMetricsState::new(CvOperationId::MaskBradleyRothThreshold),
         }
     }
@@ -151,6 +180,10 @@ impl BradleyRothThreshold {
     }
 
     pub fn scratch_diagnostics(&self) -> ScratchDiagnostics {
+        self.parallel.add_to(self.serial_scratch_diagnostics())
+    }
+
+    fn serial_scratch_diagnostics(&self) -> ScratchDiagnostics {
         let bytes = self
             .integral
             .capacity()
@@ -170,44 +203,63 @@ impl BradleyRothThreshold {
             config,
             integral,
             column_planes,
+            parallel,
             metrics,
         } = self;
-        measure_luma_threshold(metrics, args.src, dst_format, full_region(args.src), || {
-            if config.sensitivity_milli > 1000 {
-                return Err(EidosError::InvalidFrameDescriptor {
-                    reason: "Bradley-Roth threshold sensitivity must be <= 1000 milli-units",
-                });
-            }
-            let source = luma_source(args.src, LumaPolicy::PreferNative)?;
-            validate_same_dimensions(args.src, args.dst.as_frame())?;
-            validate_mask_dst(args.dst)?;
-            validate_no_alias_if_required(args.src, args.dst.as_frame())?;
-            validate_writable(args.dst.as_frame_mut())?;
+        measure_luma_threshold_executor(
+            metrics,
+            args.src,
+            dst_format,
+            full_region(args.src),
+            || {
+                if config.sensitivity_milli > 1000 {
+                    return Err(EidosError::InvalidFrameDescriptor {
+                        reason: "Bradley-Roth threshold sensitivity must be <= 1000 milli-units",
+                    });
+                }
+                let mut args = args;
+                let rule = BradleyRothRule {
+                    keep_milli: i32::from(1000 - config.sensitivity_milli),
+                };
+                if box_threshold_supported(rule, config.radius)
+                    && let Some(executor) = try_parallel(&mut args, |rows, dst| {
+                        parallel.threshold(rule, config.radius, false, rows, dst)
+                    })?
+                {
+                    return Ok(executor);
+                }
+                let source = luma_source(args.src, LumaPolicy::PreferNative)?;
+                validate_same_dimensions(args.src, args.dst.as_frame())?;
+                validate_mask_dst(args.dst)?;
+                validate_no_alias_if_required(args.src, args.dst.as_frame())?;
+                validate_writable(args.dst.as_frame_mut())?;
 
-            let source_rows = source.rows()?;
-            let mut dst_rows = args.dst.as_frame_mut().visible_rows_mut(0)?;
-            if source_rows.len() != dst_rows.len() || source_rows.width() != dst_rows.row_bytes() {
-                return Err(EidosError::IncompatibleFrames {
-                    reason: "Bradley-Roth threshold source luma shape and destination mask shape differ",
-                });
-            }
-            let rule = BradleyRothRule {
-                keep_milli: i32::from(1000 - config.sensitivity_milli),
-            };
-            if bradley_roth_vector_route(rule, config.radius, source_rows) {
-                column_planes.resize(window_threshold_buffer_len(source_rows), 0);
-                let rows = 0..source_rows.len();
-                return box_threshold_rows(
-                    rule,
-                    config.radius,
-                    source_rows,
-                    &mut dst_rows,
-                    rows,
-                    column_planes,
-                );
-            }
-            bradley_roth_integral_threshold_rows(*config, source_rows, &mut dst_rows, integral)
-        })
+                let source_rows = source.rows()?;
+                let mut dst_rows = args.dst.as_frame_mut().visible_rows_mut(0)?;
+                if source_rows.len() != dst_rows.len()
+                    || source_rows.width() != dst_rows.row_bytes()
+                {
+                    return Err(EidosError::IncompatibleFrames {
+                        reason: "Bradley-Roth threshold source luma shape and destination mask shape differ",
+                    });
+                }
+                if bradley_roth_vector_route(rule, config.radius, source_rows) {
+                    column_planes.resize(window_threshold_buffer_len(source_rows), 0);
+                    let rows = 0..source_rows.len();
+                    return box_threshold_rows(
+                        rule,
+                        config.radius,
+                        source_rows,
+                        &mut dst_rows,
+                        rows,
+                        column_planes,
+                    )
+                    .map(|()| ExecutionSummary::serial());
+                }
+                bradley_roth_integral_threshold_rows(*config, source_rows, &mut dst_rows, integral)
+                    .map(|()| ExecutionSummary::serial())
+            },
+        )
     }
 
     pub fn apply_with_output<'a>(

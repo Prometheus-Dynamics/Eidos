@@ -1,11 +1,14 @@
+use super::tile_parallel::{Sum, TileBands, TileGrid};
 use super::tile_vector::{GainMilli, map_tiles_row};
 use super::*;
+use eidos_frame::row_execution::ExecutionSummary;
 
 impl TileMeanGainMapCorrection {
     pub fn new(config: TileMeanGainMapConfig) -> Self {
         Self {
             config,
             gains_milli: Vec::new(),
+            bands: TileBands::default(),
             metrics: CvMetricsState::new(CvOperationId::FilterTileMeanGainMapCorrection),
         }
     }
@@ -15,7 +18,7 @@ impl TileMeanGainMapCorrection {
     }
 
     pub fn scratch_capacity_bytes(&self) -> usize {
-        self.gains_milli.capacity() * std::mem::size_of::<u16>()
+        self.gains_milli.capacity() * std::mem::size_of::<u16>() + self.bands.capacity_bytes()
     }
 
     pub fn retained_capacity_bytes(&self) -> usize {
@@ -27,6 +30,7 @@ impl TileMeanGainMapCorrection {
         let Self {
             config,
             gains_milli,
+            bands,
             metrics,
         } = self;
         metrics.measure(
@@ -34,8 +38,9 @@ impl TileMeanGainMapCorrection {
             descriptor.fourcc,
             CvDimensions::from(&descriptor),
             || {
-                let ((), backend) = tallied(|| gain_map_correct(*config, gains_milli, args.frame))?;
-                Ok(((), in_place_luma_run(&descriptor, 2, backend)))
+                let (executor, backend) =
+                    tallied(|| gain_map_correct(*config, gains_milli, bands, args.frame))?;
+                Ok(((), executor.on(in_place_luma_run(&descriptor, 2, backend))))
             },
         )
     }
@@ -44,8 +49,9 @@ impl TileMeanGainMapCorrection {
 fn gain_map_correct(
     config: TileMeanGainMapConfig,
     gains_milli: &mut Vec<u16>,
+    bands: &mut TileBands<Sum, GainMilli>,
     frame: &mut eidos_core::LumaFrame,
-) -> EidosResult<()> {
+) -> EidosResult<ExecutionSummary> {
     validate_luma_dst(frame)?;
     validate_writable(frame.as_frame_mut())?;
     if config.min_mean == 0 || config.max_gain_milli == 0 {
@@ -63,6 +69,26 @@ fn gain_map_correct(
     let tiles_y = height.div_ceil(tile_height);
     let tile_count = tiles_x.saturating_mul(tiles_y);
     gains_milli.resize(tile_count, 1000);
+    let grid = TileGrid {
+        width,
+        height,
+        tile_width,
+        tile_height,
+    };
+    if TileBands::<Sum, GainMilli>::applies(grid) {
+        let mut executor = bands.gather(frame.as_frame_mut(), grid)?;
+        bands.set_maps(grid, |tile_x, tile_y, tile| {
+            let count = grid.count(tile_x, tile_y) as u64;
+            let gain = &mut gains_milli[tile_y * tiles_x + tile_x];
+            if count != 0 {
+                *gain = tile_gain_milli(config, tile.0, count);
+            }
+            // A unit gain leaves its tile unchanged.
+            (*gain != 1000).then_some(GainMilli { gain: *gain })
+        });
+        executor.merge(bands.map_rows(frame.as_frame_mut(), grid, |_, _| {})?);
+        return Ok(executor);
+    }
 
     let mut planes = frame.as_frame_mut().planes_mut();
     let Some(mut plane) = planes.pop() else {
@@ -93,12 +119,7 @@ fn gain_map_correct(
             if count == 0 {
                 continue;
             }
-            let mean = ((sum + count / 2) / count).max(u64::from(config.min_mean));
-            let raw_gain = u64::from(config.target_mean).saturating_mul(1000) / mean;
-            let gain = raw_gain
-                .min(u64::from(config.max_gain_milli))
-                .min(u64::from(u16::MAX)) as u16;
-            gains_milli[tile_y * tiles_x + tile_x] = gain;
+            gains_milli[tile_y * tiles_x + tile_x] = tile_gain_milli(config, sum, count);
         }
     }
 
@@ -120,7 +141,16 @@ fn gain_map_correct(
         }
     }
 
-    Ok(())
+    Ok(ExecutionSummary::serial())
+}
+
+/// The gain of a tile of `count` pixels summing to `sum`, in milli-units.
+fn tile_gain_milli(config: TileMeanGainMapConfig, sum: u64, count: u64) -> u16 {
+    let mean = ((sum + count / 2) / count).max(u64::from(config.min_mean));
+    let raw_gain = u64::from(config.target_mean).saturating_mul(1000) / mean;
+    raw_gain
+        .min(u64::from(config.max_gain_milli))
+        .min(u64::from(u16::MAX)) as u16
 }
 
 eidos_core::impl_cv_instrumented_op!(

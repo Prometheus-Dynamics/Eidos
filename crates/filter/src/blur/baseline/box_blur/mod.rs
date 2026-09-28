@@ -997,6 +997,7 @@ fn rounded_divide_by_49(sum: u16) -> u8 {
 pub(crate) fn try_blur_rows_3x3_clamp_parallel(
     src: LumaRows<'_>,
     dst: &mut eidos_core::FrameLease,
+    pool: &eidos_frame::worker_scratch::WorkerScratchPool<Box3x3BandState>,
 ) -> EidosResult<Option<(ParallelBlurExecution, CvBackendKind)>> {
     #[cfg(feature = "rayon")]
     {
@@ -1018,7 +1019,7 @@ pub(crate) fn try_blur_rows_3x3_clamp_parallel(
                 eidos_frame::row_execution::for_each_visible_row_mut_with_state(
                     dst,
                     0,
-                    || Box3x3BandState::new(scratch_len),
+                    || crate::scratch_pool::pooled(pool, scratch_len),
                     |state, y, dst_row| {
                         let row_backend = state.write_output_row(src, width, height, y, dst_row)?;
                         eidos_frame::backend_tally::note(row_backend, width);
@@ -1042,13 +1043,13 @@ pub(crate) fn try_blur_rows_3x3_clamp_parallel(
 
     #[cfg(not(feature = "rayon"))]
     {
-        let _ = (src, dst);
+        let _ = (src, dst, pool);
         Ok(None)
     }
 }
 
-#[cfg(feature = "rayon")]
-struct Box3x3BandState {
+#[cfg_attr(not(feature = "rayon"), allow(dead_code))]
+pub(crate) struct Box3x3BandState {
     horizontal_sums: Vec<u16>,
     horizontal_tags: [usize; 3],
 }
@@ -1683,6 +1684,20 @@ pub(crate) fn horizontal_ring_slot(y: i32, radius: i32, ring_rows: usize) -> Eid
         });
     }
     Ok((y + radius).rem_euclid(ring_rows as i32) as usize)
+}
+
+#[cfg(feature = "rayon")]
+impl crate::scratch_pool::Reusable for Box3x3BandState {
+    type Shape = usize;
+
+    fn build(scratch_len: usize) -> Self {
+        Self::new(scratch_len)
+    }
+
+    fn reset(&mut self, scratch_len: usize) -> bool {
+        self.horizontal_tags = [usize::MAX; 3];
+        crate::scratch_pool::fits(&self.horizontal_sums, scratch_len)
+    }
 }
 
 #[cfg(test)]

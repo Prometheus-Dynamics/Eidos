@@ -1,5 +1,8 @@
 use super::*;
-use crate::difference::baseline::threshold_hysteresis_rows;
+use crate::difference::baseline::{
+    StateRing, threshold_hysteresis_rows, threshold_hysteresis_rows_parallel,
+};
+use eidos_frame::row_execution::ExecutionSummary;
 
 macro_rules! threshold_difference_paths {
     ($(($input:expr, $path:expr, $reads:expr)),+ $(,)?) => {
@@ -48,6 +51,7 @@ impl ThresholdDifference {
             config,
             state_ring: Vec::new(),
             state_tags: Vec::new(),
+            state_pool: eidos_frame::worker_scratch::WorkerScratchPool::new(),
             metrics: eidos_core::CvMetricsState::new(CvOperationId::MotionThresholdDifference),
         }
     }
@@ -61,11 +65,14 @@ impl ThresholdDifference {
     }
 
     pub fn scratch_capacity_bytes(&self) -> usize {
-        self.state_ring.capacity().saturating_add(
-            self.state_tags
-                .capacity()
-                .saturating_mul(std::mem::size_of::<usize>()),
-        )
+        self.state_ring
+            .capacity()
+            .saturating_add(
+                self.state_tags
+                    .capacity()
+                    .saturating_mul(std::mem::size_of::<usize>()),
+            )
+            .saturating_add(self.state_pool.retained_bytes(StateRing::capacity_bytes))
     }
 
     pub fn apply(&mut self, args: FrameDifferenceArgs<'_>) -> EidosResult<()> {
@@ -103,18 +110,30 @@ impl ThresholdDifference {
             });
         }
         self.metrics.select_path(path);
-        self.metrics
-            .select_parallelism(CvParallelismKind::Serial, 1);
-        let result = threshold_hysteresis_rows(
+        let (result, executor) = match threshold_hysteresis_rows_parallel(
             self.config,
             prev_rows,
             current_rows,
             args.dst.as_frame_mut(),
-            &mut self.state_ring,
-            &mut self.state_tags,
-        );
+            &self.state_pool,
+        ) {
+            Ok(Some((report, backend))) => (Ok(backend), ExecutionSummary::from(report)),
+            Ok(None) => (
+                threshold_hysteresis_rows(
+                    self.config,
+                    prev_rows,
+                    current_rows,
+                    args.dst.as_frame_mut(),
+                    &mut self.state_ring,
+                    &mut self.state_tags,
+                ),
+                ExecutionSummary::serial(),
+            ),
+            Err(err) => (Err(err), ExecutionSummary::serial()),
+        };
         if let Ok(backend) = result {
             self.metrics.select_backend(backend);
+            executor.record_into(&mut self.metrics);
             let pixels = u64::from(descriptor.width) * u64::from(descriptor.height);
             self.metrics.record_pixels(pixels.saturating_mul(2), pixels);
             self.metrics.record_pair_input_bytes(

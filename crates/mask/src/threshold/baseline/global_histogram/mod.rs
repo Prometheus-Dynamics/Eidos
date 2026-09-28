@@ -18,6 +18,7 @@ trait HistogramCounter: Copy {
 
     fn increment(&mut self);
     fn as_u64(self) -> u64;
+    fn from_u64(value: u64) -> Self;
 }
 
 impl HistogramCounter for u32 {
@@ -32,6 +33,10 @@ impl HistogramCounter for u32 {
     fn as_u64(self) -> u64 {
         u64::from(self)
     }
+
+    fn from_u64(value: u64) -> Self {
+        value.min(u64::from(u32::MAX)) as u32
+    }
 }
 
 impl HistogramCounter for u64 {
@@ -45,6 +50,10 @@ impl HistogramCounter for u64 {
     #[inline(always)]
     fn as_u64(self) -> u64 {
         self
+    }
+
+    fn from_u64(value: u64) -> Self {
+        value
     }
 }
 
@@ -80,6 +89,14 @@ impl<Counter: HistogramCounter> SplitHistogram<Counter> {
         }
         for (lane, &value) in chunks.remainder().iter().enumerate() {
             self.lanes[lane][usize::from(value)].increment();
+        }
+    }
+
+    fn merge(&mut self, other: &Self) {
+        for (lane, other) in self.lanes.iter_mut().zip(&other.lanes) {
+            for (count, other) in lane.iter_mut().zip(other) {
+                *count = Counter::from_u64(count.as_u64() + other.as_u64());
+            }
         }
     }
 
@@ -290,4 +307,114 @@ pub(crate) fn threshold_materialized_luma_rows(
         backend = crate::luma_vector::map_in_place(crate::luma_vector::AtLeast(level), row.data());
     });
     backend
+}
+
+/// A worker's histogram shard; it merges into `sink` when its task ends.
+struct HistogramShard<'a> {
+    split: SplitHistogram<u32>,
+    sink: &'a std::sync::Mutex<SplitHistogram<u32>>,
+}
+
+impl Drop for HistogramShard<'_> {
+    fn drop(&mut self) {
+        let mut sink = self
+            .sink
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        sink.merge(&self.split);
+    }
+}
+
+/// Builds the histogram and thresholds the frame on the row executor, or
+/// returns `None` when the automatic scheduler would stay serial. Native
+/// histograms fold source rows; derived luma is materialized into the
+/// destination by the histogram pass and thresholded there in place, as the
+/// serial route does. Counts are integers, so shard order never matters.
+pub(crate) fn histogram_threshold_parallel(
+    src: &eidos_core::FrameLease,
+    rows: eidos_frame::LumaRows<'_>,
+    dst: &mut eidos_core::FrameLease,
+    histogram: &mut [u32; 256],
+    level_for_histogram: fn(&[u32; 256]) -> u8,
+) -> EidosResult<Option<(u8, eidos_frame::row_execution::ExecutionSummary)>> {
+    use eidos_frame::row_execution::{self, ExecutionSummary, RowExecutionWorkHint};
+    let width = rows.width();
+    let height = rows.len();
+    let pixels = width.saturating_mul(height);
+    // A histogram and a compare are light passes (0.9x on the CM5 at 1080p).
+    if pixels > u32::MAX as usize
+        || !row_execution::auto_prefers_rayon_with_hint(
+            height,
+            pixels,
+            RowExecutionWorkHint::LightNative,
+        )
+    {
+        return Ok(None);
+    }
+    let mut executor;
+    let level;
+    if matches!(rows.kind(), LumaSourceKind::Native | LumaSourceKind::Nv12) {
+        let (split, report) = row_execution::fold_visible_rows(
+            src,
+            0,
+            SplitHistogram::<u32>::new,
+            |split, _, row| {
+                split.add_native(row.get(..width).ok_or(EidosError::InvalidFrameDescriptor {
+                    reason: "native global-threshold histogram row is shorter than visible width",
+                })?);
+                Ok(())
+            },
+            |split, other| {
+                split.merge(&other);
+                Ok(())
+            },
+        )?;
+        split.finish(histogram);
+        executor = ExecutionSummary::from(report);
+        level = level_for_histogram(histogram);
+        executor.merge(threshold_luma_frame(level, rows, dst)?);
+    } else {
+        let sink = std::sync::Mutex::new(SplitHistogram::<u32>::new());
+        let report = row_execution::for_each_visible_row_mut_with_state(
+            dst,
+            0,
+            || HistogramShard {
+                split: SplitHistogram::new(),
+                sink: &sink,
+            },
+            |shard, y, dst_row| {
+                let dst = dst_row
+                    .get_mut(..width)
+                    .ok_or(EidosError::InvalidFrameDescriptor {
+                        reason: "global threshold destination row is shorter than visible width",
+                    })?;
+                if rows.row(y)?.copy_luma_to(dst)? != width {
+                    return Err(EidosError::InvalidFrameDescriptor {
+                        reason: "global-threshold luma materialization was shorter than visible width",
+                    });
+                }
+                shard.split.add_native(dst);
+                Ok(())
+            },
+        )?;
+        sink.into_inner()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .finish(histogram);
+        executor = ExecutionSummary::from(report);
+        level = level_for_histogram(histogram);
+        let report = row_execution::for_each_visible_row_mut_with_hint(
+            dst,
+            0,
+            RowExecutionWorkHint::BandwidthBound,
+            |_, row| {
+                let row = &mut row[..width];
+                let backend =
+                    crate::luma_vector::map_in_place(crate::luma_vector::AtLeast(level), row);
+                eidos_frame::backend_tally::note(backend, width);
+                Ok(())
+            },
+        )?;
+        executor.merge(report);
+    }
+    Ok(Some((level, executor)))
 }

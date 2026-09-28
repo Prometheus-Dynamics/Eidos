@@ -32,8 +32,11 @@ mod row_ring_mean_stddev;
 mod stretch_vector;
 mod tile_gain_map;
 mod tile_mean_stddev;
+mod tile_parallel;
 mod tile_percentile;
 mod tile_vector;
+pub(crate) use tile_parallel::{Histogram, Sum, SumSquares, TileBands};
+pub(crate) use tile_vector::{AffineF32, AffineQ16, GainMilli, StretchRange};
 mod unsharp;
 mod window_normalize;
 

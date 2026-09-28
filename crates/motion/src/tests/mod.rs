@@ -6,6 +6,8 @@ mod background;
 mod difference;
 mod flow;
 mod highlight;
+#[cfg(feature = "rayon")]
+mod rayon_routes;
 mod scene;
 mod summary;
 

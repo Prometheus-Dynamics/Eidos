@@ -6,6 +6,7 @@ impl MajorityFilter {
             config,
             integral: Vec::new(),
             output: Vec::new(),
+            copy: eidos_frame::derived_luma::DerivedLumaPlane::new(),
             metrics: eidos_core::CvMetricsState::new(CvOperationId::MaskMajorityFilter),
         }
     }
@@ -16,8 +17,9 @@ impl MajorityFilter {
 
     pub fn apply(&mut self, args: MaskInPlaceArgs<'_>) -> EidosResult<()> {
         let (config, integral, output) = (self.config, &mut self.integral, &mut self.output);
-        measure_in_place_mask(&mut self.metrics, args.mask, |mask| {
-            neighborhood_run(mask, config, true, integral, output)
+        let copy = &mut self.copy;
+        measure_in_place_mask_executor(&mut self.metrics, args.mask, |mask| {
+            neighborhood_run(mask, config, true, integral, output, copy)
         })
     }
 
@@ -26,6 +28,7 @@ impl MajorityFilter {
             .capacity()
             .saturating_mul(std::mem::size_of::<u32>())
             .saturating_add(self.output.capacity())
+            .saturating_add(self.copy.capacity_bytes())
     }
 }
 
@@ -37,6 +40,7 @@ impl SparsePruner {
             config,
             integral: Vec::new(),
             output: Vec::new(),
+            copy: eidos_frame::derived_luma::DerivedLumaPlane::new(),
             metrics: eidos_core::CvMetricsState::new(CvOperationId::MaskSparsePruner),
         }
     }
@@ -47,8 +51,9 @@ impl SparsePruner {
 
     pub fn apply(&mut self, args: MaskInPlaceArgs<'_>) -> EidosResult<()> {
         let (config, integral, output) = (self.config, &mut self.integral, &mut self.output);
-        measure_in_place_mask(&mut self.metrics, args.mask, |mask| {
-            neighborhood_run(mask, config, false, integral, output)
+        let copy = &mut self.copy;
+        measure_in_place_mask_executor(&mut self.metrics, args.mask, |mask| {
+            neighborhood_run(mask, config, false, integral, output, copy)
         })
     }
 
@@ -57,6 +62,7 @@ impl SparsePruner {
             .capacity()
             .saturating_mul(std::mem::size_of::<u32>())
             .saturating_add(self.output.capacity())
+            .saturating_add(self.copy.capacity_bytes())
     }
 }
 
@@ -76,9 +82,10 @@ fn neighborhood_run(
     majority: bool,
     integral: &mut Vec<u32>,
     output: &mut Vec<u8>,
-) -> EidosResult<CvBackendKind> {
+    copy: &mut eidos_frame::derived_luma::DerivedLumaPlane,
+) -> EidosResult<(CvBackendKind, eidos_frame::row_execution::ExecutionSummary)> {
     let (result, backend) = eidos_frame::backend_tally::tally(CvBackendKind::Scalar, || {
-        neighborhood_mask(mask, config, majority, integral, output)
+        neighborhood_mask(mask, config, majority, integral, output, copy)
     });
-    result.map(|()| backend)
+    result.map(|executor| (backend, executor))
 }

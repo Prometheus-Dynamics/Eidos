@@ -89,6 +89,8 @@ pub struct ThresholdDifference {
     pub(crate) config: ThresholdDifferenceConfig,
     pub(crate) state_ring: Vec<u8>,
     pub(crate) state_tags: Vec<usize>,
+    pub(crate) state_pool:
+        eidos_frame::worker_scratch::WorkerScratchPool<crate::difference::StateRing>,
     pub(crate) metrics: CvMetricsState,
 }
 

@@ -9,6 +9,7 @@ impl AdaptiveMeanThreshold {
             luma_row_ring: Vec::new(),
             luma_row_tags: Vec::new(),
             diagnostics: AdaptiveMeanThresholdDiagnostics::default(),
+            parallel: ParallelWindow::new(),
             metrics: eidos_core::CvMetricsState::new(CvOperationId::MaskAdaptiveMeanThreshold),
         }
     }
@@ -22,6 +23,10 @@ impl AdaptiveMeanThreshold {
     }
 
     pub fn scratch_diagnostics(&self) -> ScratchDiagnostics {
+        self.parallel.add_to(self.serial_scratch_diagnostics())
+    }
+
+    fn serial_scratch_diagnostics(&self) -> ScratchDiagnostics {
         let mut diagnostics = self.scratch.diagnostics();
         let column_bytes = self
             .roi_column_sums
@@ -66,35 +71,57 @@ impl AdaptiveMeanThreshold {
             luma_row_ring,
             luma_row_tags,
             diagnostics,
+            parallel,
             metrics,
             ..
         } = self;
-        measure_luma_threshold(metrics, args.src, dst_format, full_region(args.src), || {
-            *diagnostics = AdaptiveMeanThresholdDiagnostics::default();
-            let source = luma_source(args.src, LumaPolicy::PreferNative)?;
-            validate_same_dimensions(args.src, args.dst.as_frame())?;
-            validate_mask_dst(args.dst)?;
-            validate_no_alias_if_required(args.src, args.dst.as_frame())?;
-            validate_writable(args.dst.as_frame_mut())?;
+        measure_luma_threshold_executor(
+            metrics,
+            args.src,
+            dst_format,
+            full_region(args.src),
+            || {
+                *diagnostics = AdaptiveMeanThresholdDiagnostics::default();
+                let mut args = args;
+                let rule = MeanRule {
+                    offset: config.offset,
+                    polarity,
+                };
+                if box_threshold_supported(rule, config.radius)
+                    && let Some(executor) = try_parallel(&mut args, |rows, dst| {
+                        parallel.threshold(rule, config.radius, false, rows, dst)
+                    })?
+                {
+                    return Ok(executor);
+                }
+                let source = luma_source(args.src, LumaPolicy::PreferNative)?;
+                validate_same_dimensions(args.src, args.dst.as_frame())?;
+                validate_mask_dst(args.dst)?;
+                validate_no_alias_if_required(args.src, args.dst.as_frame())?;
+                validate_writable(args.dst.as_frame_mut())?;
 
-            let source_rows = source.rows()?;
-            let mut dst_rows = args.dst.as_frame_mut().visible_rows_mut(0)?;
-            if source_rows.len() != dst_rows.len() || source_rows.width() != dst_rows.row_bytes() {
-                return Err(EidosError::IncompatibleFrames {
-                    reason: "adaptive threshold source luma shape and destination mask shape differ",
-                });
-            }
-            adaptive_mean_threshold_rows(
-                *config,
-                polarity,
-                source_rows,
-                &mut dst_rows,
-                scratch,
-                luma_row_ring,
-                luma_row_tags,
-                diagnostics,
-            )
-        })
+                let source_rows = source.rows()?;
+                let mut dst_rows = args.dst.as_frame_mut().visible_rows_mut(0)?;
+                if source_rows.len() != dst_rows.len()
+                    || source_rows.width() != dst_rows.row_bytes()
+                {
+                    return Err(EidosError::IncompatibleFrames {
+                        reason: "adaptive threshold source luma shape and destination mask shape differ",
+                    });
+                }
+                adaptive_mean_threshold_rows(
+                    *config,
+                    polarity,
+                    source_rows,
+                    &mut dst_rows,
+                    scratch,
+                    luma_row_ring,
+                    luma_row_tags,
+                    diagnostics,
+                )
+                .map(|()| ExecutionSummary::serial())
+            },
+        )
     }
 
     pub fn apply_runs_with_polarity(

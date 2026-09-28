@@ -103,12 +103,12 @@ impl MaskCopy {
                 validate_same_dimensions(args.src.as_frame(), args.dst.as_frame())?;
                 validate_no_alias_if_required(args.src.as_frame(), args.dst.as_frame())?;
                 validate_writable(args.dst.as_frame_mut())?;
-                let roi = copy_mask_rows(args.src, args.dst, args.roi)?;
+                let (roi, executor) = copy_mask_rows(args.src, args.dst, args.roi)?;
                 // Rows are copied with `copy_from_slice` (the platform memcpy).
                 let pixels = pixel_count(roi.width, roi.height);
                 Ok((
                     (),
-                    mask_run(CvBackendKind::ScalarSpecialized, pixels, pixels),
+                    executor.on(mask_run(CvBackendKind::ScalarSpecialized, pixels, pixels)),
                 ))
             },
         )
@@ -146,8 +146,15 @@ impl MaskFill {
             || {
                 validate_mask_dst(args.mask)?;
                 validate_writable(args.mask.as_frame_mut())?;
-                let (roi, backend) = fill_mask_rows(args.mask, args.value, args.roi)?;
-                Ok(((), mask_run(backend, 0, pixel_count(roi.width, roi.height))))
+                let (result, backend) =
+                    eidos_frame::backend_tally::tally(CvBackendKind::Scalar, || {
+                        fill_mask_rows(args.mask, args.value, args.roi)
+                    });
+                let (roi, executor) = result?;
+                Ok((
+                    (),
+                    executor.on(mask_run(backend, 0, pixel_count(roi.width, roi.height))),
+                ))
             },
         )
     }
@@ -187,10 +194,15 @@ impl MaskSparseApply {
                 validate_same_dimensions(args.src.as_frame(), args.dst.as_frame())?;
                 validate_no_alias_if_required(args.src.as_frame(), args.dst.as_frame())?;
                 validate_writable(args.dst.as_frame_mut())?;
-                let (changed, backend) = sparse_apply_mask_rows(args.src, args.dst, args.value)?;
+                let (result, backend) =
+                    eidos_frame::backend_tally::tally(CvBackendKind::Scalar, || {
+                        sparse_apply_mask_rows(args.src, args.dst, args.value)
+                    });
+                let (changed, executor) = result?;
                 let pixels = pixel_count(descriptor.width, descriptor.height);
                 // Reads the source mask and the destination it blends into.
-                let run = mask_run(backend, pixels, pixels)
+                let run = executor
+                    .on(mask_run(backend, pixels, pixels))
                     .with_io_bytes(pixels.saturating_mul(2), pixels);
                 Ok((changed, run))
             },

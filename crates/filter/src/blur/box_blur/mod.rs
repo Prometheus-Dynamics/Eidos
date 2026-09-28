@@ -14,6 +14,8 @@ impl BoxBlur {
             horizontal_tags: Vec::new(),
             luma_ring: Vec::new(),
             luma_tags: Vec::new(),
+            derived_luma: eidos_frame::derived_luma::DerivedLumaPlane::new(),
+            band_pool: eidos_frame::worker_scratch::WorkerScratchPool::new(),
             metrics: eidos_core::CvMetricsState::new(CvOperationId::FilterBoxBlur),
         }
     }
@@ -61,6 +63,15 @@ impl BoxBlur {
         self.metrics.select_path(path);
         let src = luma_source(args.src, LumaPolicy::PreferNative)?;
         let src_rows = src.rows()?;
+        // Under Rayon, derived luma is decoded once so the native 3x3 route
+        // runs in parallel; the other routes stream their own luma rings.
+        let decoded = self.derived_luma.decode_if(
+            self.config.radius == 1 && self.config.border == BorderMode::Clamp,
+            src_rows,
+            // Measured 0.4x on the CM5 with the extra decode pass.
+            eidos_frame::row_execution::RowExecutionWorkHint::LightNative,
+        )?;
+        let src_rows = self.derived_luma.rows_or(src_rows)?;
         let dst_shape = args.dst.as_frame().plane_shape(0)?;
         if src_rows.len() != dst_shape.height || src_rows.width() != dst_shape.row_bytes {
             return Err(EidosError::IncompatibleFrames {
@@ -82,7 +93,7 @@ impl BoxBlur {
                 },
             )
         } else if clamp_3x3 {
-            try_blur_rows_3x3_clamp_parallel(src_rows, args.dst.as_frame_mut())
+            try_blur_rows_3x3_clamp_parallel(src_rows, args.dst.as_frame_mut(), &self.band_pool)
         } else {
             Ok(None)
         };
@@ -108,14 +119,11 @@ impl BoxBlur {
         };
         if let Ok(backend) = result {
             self.metrics.select_backend(backend);
-            self.metrics.select_parallelism(
-                if execution.is_some_and(|execution| execution.report.used_rayon()) {
-                    CvParallelismKind::Rayon
-                } else {
-                    CvParallelismKind::Serial
-                },
-                execution.map_or(1, |execution| execution.report.worker_threads()),
-            );
+            let mut executor = decoded;
+            if let Some(execution) = execution {
+                executor.merge(execution.report);
+            }
+            executor.record_into(&mut self.metrics);
             let pixels = u64::from(descriptor.width) * u64::from(descriptor.height);
             let scratch_bytes = (self.vertical_sums.len() + self.horizontal_sums.len())
                 * size_of::<u32>()
@@ -123,6 +131,7 @@ impl BoxBlur {
                 + self.horizontal_tags.len() * size_of::<usize>()
                 + self.luma_ring.len()
                 + self.luma_tags.len() * size_of::<usize>()
+                + self.derived_luma.capacity_bytes()
                 + execution.map_or(0, |execution| execution.transient_scratch_bytes);
             self.metrics.record_pixels(pixels, pixels);
             self.metrics.record_io_bytes(

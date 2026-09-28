@@ -119,11 +119,11 @@ impl Scratch {
 
     pub fn named_bytes_and_stack_buffer(
         &mut self,
-        name: impl Into<String>,
+        name: impl AsRef<str> + Into<String>,
         len: usize,
     ) -> (&mut [u8], &mut Vec<usize>) {
         let base_capacity = self.capacity_bytes();
-        let region = self.named.entry(name.into()).or_default();
+        let region = named_entry(&mut self.named, name);
         let old_region_capacity = region.capacity();
         region.resize(len, 0);
         let new_region_capacity = region.capacity();
@@ -139,11 +139,11 @@ impl Scratch {
 
     pub fn named_bytes_and_u32_stack_buffer(
         &mut self,
-        name: impl Into<String>,
+        name: impl AsRef<str> + Into<String>,
         len: usize,
     ) -> (&mut [u8], &mut Vec<u32>) {
         let base_capacity = self.capacity_bytes();
-        let region = self.named.entry(name.into()).or_default();
+        let region = named_entry(&mut self.named, name);
         let old_region_capacity = region.capacity();
         region.resize(len, 0);
         let new_region_capacity = region.capacity();
@@ -159,11 +159,11 @@ impl Scratch {
 
     pub fn named_bytes_and_u16_stack_buffer(
         &mut self,
-        name: impl Into<String>,
+        name: impl AsRef<str> + Into<String>,
         len: usize,
     ) -> (&mut [u8], &mut Vec<u16>) {
         let base_capacity = self.capacity_bytes();
-        let region = self.named.entry(name.into()).or_default();
+        let region = named_entry(&mut self.named, name);
         let old_region_capacity = region.capacity();
         region.resize(len, 0);
         let new_region_capacity = region.capacity();
@@ -177,9 +177,9 @@ impl Scratch {
         (region, &mut self.stack_u16)
     }
 
-    pub fn named_bytes(&mut self, name: impl Into<String>, len: usize) -> &mut [u8] {
+    pub fn named_bytes(&mut self, name: impl AsRef<str> + Into<String>, len: usize) -> &mut [u8] {
         let base_capacity = self.capacity_bytes();
-        let region = self.named.entry(name.into()).or_default();
+        let region = named_entry(&mut self.named, name);
         let old_region_capacity = region.capacity();
         region.resize(len, 0);
         let new_region_capacity = region.capacity();
@@ -194,13 +194,16 @@ impl Scratch {
 
     pub fn try_named_bytes(
         &mut self,
-        name: impl Into<String>,
+        name: impl AsRef<str> + Into<String>,
         len: usize,
         max_capacity_bytes: Option<usize>,
     ) -> Result<&mut [u8], ScratchRequestError> {
         let base_capacity = self.capacity_bytes();
-        let name = name.into();
-        let old_region_capacity = self.named.get(&name).map(Vec::capacity).unwrap_or(0);
+        let old_region_capacity = self
+            .named
+            .get(name.as_ref())
+            .map(Vec::capacity)
+            .unwrap_or(0);
         let requested_capacity = old_region_capacity.max(len);
         let requested_total = base_capacity - old_region_capacity + requested_capacity;
         if let Some(max_capacity_bytes) = max_capacity_bytes
@@ -211,7 +214,7 @@ impl Scratch {
                 max_capacity_bytes,
             });
         }
-        let region = self.named.entry(name).or_default();
+        let region = named_entry(&mut self.named, name);
         if len > region.capacity() {
             region
                 .try_reserve_exact(len - region.capacity())
@@ -232,7 +235,7 @@ impl Scratch {
 
     pub fn named_bitset_frame(
         &mut self,
-        name: impl Into<String>,
+        name: impl AsRef<str> + Into<String>,
         width: usize,
         height: usize,
     ) -> BitsetFrameMut<'_> {
@@ -240,9 +243,9 @@ impl Scratch {
         BitsetFrameMut::new(width, height, self.named_bytes(name, len))
     }
 
-    pub fn named_u32s(&mut self, name: impl Into<String>, len: usize) -> &mut [u32] {
+    pub fn named_u32s(&mut self, name: impl AsRef<str> + Into<String>, len: usize) -> &mut [u32] {
         let base_capacity = self.capacity_bytes();
-        let region = self.named_u32.entry(name.into()).or_default();
+        let region = named_entry(&mut self.named_u32, name);
         let old_region_capacity = region.capacity();
         region.resize(len, 0);
         let new_region_capacity = region.capacity();
@@ -258,13 +261,16 @@ impl Scratch {
 
     pub fn try_named_u32s(
         &mut self,
-        name: impl Into<String>,
+        name: impl AsRef<str> + Into<String>,
         len: usize,
         max_capacity_bytes: Option<usize>,
     ) -> Result<&mut [u32], ScratchRequestError> {
         let base_capacity = self.capacity_bytes();
-        let name = name.into();
-        let old_region_capacity = self.named_u32.get(&name).map(Vec::capacity).unwrap_or(0);
+        let old_region_capacity = self
+            .named_u32
+            .get(name.as_ref())
+            .map(Vec::capacity)
+            .unwrap_or(0);
         let old_bytes = old_region_capacity * std::mem::size_of::<u32>();
         let requested_capacity = old_region_capacity.max(len);
         let requested_bytes = requested_capacity * std::mem::size_of::<u32>();
@@ -277,7 +283,7 @@ impl Scratch {
                 max_capacity_bytes,
             });
         }
-        let region = self.named_u32.entry(name).or_default();
+        let region = named_entry(&mut self.named_u32, name);
         if len > region.capacity() {
             region
                 .try_reserve_exact(len - region.capacity())
@@ -294,19 +300,27 @@ impl Scratch {
         Ok(region)
     }
 
-    pub fn named_u32_histogram(&mut self, name: impl Into<String>, bins: usize) -> &mut [u32] {
+    pub fn named_u32_histogram(
+        &mut self,
+        name: impl AsRef<str> + Into<String>,
+        bins: usize,
+    ) -> &mut [u32] {
         let histogram = self.named_u32s(format!("{}-histogram-u32", name.into()), bins);
         histogram.fill(0);
         histogram
     }
 
-    pub fn named_u32_map(&mut self, name: impl Into<String>, len: usize) -> &mut [u32] {
+    pub fn named_u32_map(
+        &mut self,
+        name: impl AsRef<str> + Into<String>,
+        len: usize,
+    ) -> &mut [u32] {
         self.named_u32s(format!("{}-map-u32", name.into()), len)
     }
 
     pub fn named_label_buffer(
         &mut self,
-        name: impl Into<String>,
+        name: impl AsRef<str> + Into<String>,
         len: usize,
         max_label: u32,
     ) -> LabelBufferMut<'_> {
@@ -318,9 +332,9 @@ impl Scratch {
         }
     }
 
-    pub fn named_u16s(&mut self, name: impl Into<String>, len: usize) -> &mut [u16] {
+    pub fn named_u16s(&mut self, name: impl AsRef<str> + Into<String>, len: usize) -> &mut [u16] {
         let base_capacity = self.capacity_bytes();
-        let region = self.named_u16.entry(name.into()).or_default();
+        let region = named_entry(&mut self.named_u16, name);
         let old_region_capacity = region.capacity();
         region.resize(len, 0);
         let new_region_capacity = region.capacity();
@@ -334,9 +348,9 @@ impl Scratch {
         region
     }
 
-    pub fn named_u64s(&mut self, name: impl Into<String>, len: usize) -> &mut [u64] {
+    pub fn named_u64s(&mut self, name: impl AsRef<str> + Into<String>, len: usize) -> &mut [u64] {
         let base_capacity = self.capacity_bytes();
-        let region = self.named_u64.entry(name.into()).or_default();
+        let region = named_entry(&mut self.named_u64, name);
         let old_region_capacity = region.capacity();
         region.resize(len, 0);
         let new_region_capacity = region.capacity();
@@ -357,26 +371,17 @@ impl Scratch {
     ) -> (&mut [u8], &mut [u32], &mut [u64]) {
         let before = self.capacity_bytes();
 
-        let values = self
-            .named
-            .entry("local-threshold-values".to_owned())
-            .or_default();
+        let values = named_entry(&mut self.named, "local-threshold-values");
         let old_values_capacity = values.capacity();
         values.resize(pixels, 0);
         let new_values_capacity = values.capacity();
 
-        let sums = self
-            .named_u32
-            .entry("local-threshold-column-sums".to_owned())
-            .or_default();
+        let sums = named_entry(&mut self.named_u32, "local-threshold-column-sums");
         let old_sums_capacity = sums.capacity();
         sums.resize(columns, 0);
         let new_sums_capacity = sums.capacity();
 
-        let squared_sums = self
-            .named_u64
-            .entry("local-threshold-column-squared-sums".to_owned())
-            .or_default();
+        let squared_sums = named_entry(&mut self.named_u64, "local-threshold-column-squared-sums");
         let old_squared_sums_capacity = squared_sums.capacity();
         squared_sums.resize(columns, 0);
         let new_squared_sums_capacity = squared_sums.capacity();
@@ -398,18 +403,15 @@ impl Scratch {
     pub fn local_threshold_radius3_buffers(&mut self, columns: usize) -> (&mut [u16], &mut [u32]) {
         let before = self.capacity_bytes();
 
-        let sums = self
-            .named_u16
-            .entry("local-threshold-radius3-column-sums".to_owned())
-            .or_default();
+        let sums = named_entry(&mut self.named_u16, "local-threshold-radius3-column-sums");
         let old_sums_capacity = sums.capacity();
         sums.resize(columns, 0);
         let new_sums_capacity = sums.capacity();
 
-        let squared_sums = self
-            .named_u32
-            .entry("local-threshold-radius3-column-squared-sums".to_owned())
-            .or_default();
+        let squared_sums = named_entry(
+            &mut self.named_u32,
+            "local-threshold-radius3-column-squared-sums",
+        );
         let old_squared_sums_capacity = squared_sums.capacity();
         squared_sums.resize(columns, 0);
         let new_squared_sums_capacity = squared_sums.capacity();
@@ -433,33 +435,29 @@ impl Scratch {
     ) -> (&mut [u16], &mut [u32], &mut [u8], &mut [usize]) {
         let before = self.capacity_bytes();
 
-        let sums = self
-            .named_u16
-            .entry("local-threshold-radius3-column-sums".to_owned())
-            .or_default();
+        let sums = named_entry(&mut self.named_u16, "local-threshold-radius3-column-sums");
         let old_sums_capacity = sums.capacity();
         sums.resize(columns, 0);
         let new_sums_capacity = sums.capacity();
 
-        let squared_sums = self
-            .named_u32
-            .entry("local-threshold-radius3-column-squared-sums".to_owned())
-            .or_default();
+        let squared_sums = named_entry(
+            &mut self.named_u32,
+            "local-threshold-radius3-column-squared-sums",
+        );
         let old_squared_sums_capacity = squared_sums.capacity();
         squared_sums.resize(columns, 0);
         let new_squared_sums_capacity = squared_sums.capacity();
 
-        let ring_name = "local-threshold-radius3-luma";
-        let ring_bytes_name = format!("{ring_name}-row-ring-u8");
-        let ring_tags_name = format!("{ring_name}-row-tags-usize");
-
-        let luma_ring = self.named.entry(ring_bytes_name).or_default();
+        let luma_ring = named_entry(&mut self.named, "local-threshold-radius3-luma-row-ring-u8");
         let old_luma_capacity = luma_ring.capacity();
         reserve_exact_if_needed(luma_ring, columns.saturating_mul(ring_rows));
         luma_ring.resize(columns.saturating_mul(ring_rows), 0);
         let new_luma_capacity = luma_ring.capacity();
 
-        let luma_tags = self.named_usize.entry(ring_tags_name).or_default();
+        let luma_tags = named_entry(
+            &mut self.named_usize,
+            "local-threshold-radius3-luma-row-tags-usize",
+        );
         let old_tags_capacity = luma_tags.capacity();
         reserve_exact_if_needed(luma_tags, ring_rows);
         luma_tags.resize(ring_rows, usize::MAX);
@@ -482,9 +480,13 @@ impl Scratch {
         (sums, squared_sums, luma_ring, luma_tags)
     }
 
-    pub fn named_usizes(&mut self, name: impl Into<String>, len: usize) -> &mut [usize] {
+    pub fn named_usizes(
+        &mut self,
+        name: impl AsRef<str> + Into<String>,
+        len: usize,
+    ) -> &mut [usize] {
         let base_capacity = self.capacity_bytes();
-        let region = self.named_usize.entry(name.into()).or_default();
+        let region = named_entry(&mut self.named_usize, name);
         let old_region_capacity = region.capacity();
         region.resize(len, 0);
         let new_region_capacity = region.capacity();
@@ -500,7 +502,7 @@ impl Scratch {
 
     pub fn named_u8_row_ring_with_tags(
         &mut self,
-        name: impl Into<String>,
+        name: impl AsRef<str> + Into<String>,
         spec: RowRingSpec,
     ) -> (&mut [u8], &mut [usize]) {
         let before = self.capacity_bytes();
@@ -532,9 +534,9 @@ impl Scratch {
         (rows, tags)
     }
 
-    pub fn named_i32s(&mut self, name: impl Into<String>, len: usize) -> &mut [i32] {
+    pub fn named_i32s(&mut self, name: impl AsRef<str> + Into<String>, len: usize) -> &mut [i32] {
         let base_capacity = self.capacity_bytes();
-        let region = self.named_i32.entry(name.into()).or_default();
+        let region = named_entry(&mut self.named_i32, name);
         let old_region_capacity = region.capacity();
         region.resize(len, 0);
         let new_region_capacity = region.capacity();
@@ -548,9 +550,9 @@ impl Scratch {
         region
     }
 
-    pub fn named_i64s(&mut self, name: impl Into<String>, len: usize) -> &mut [i64] {
+    pub fn named_i64s(&mut self, name: impl AsRef<str> + Into<String>, len: usize) -> &mut [i64] {
         let base_capacity = self.capacity_bytes();
-        let region = self.named_i64.entry(name.into()).or_default();
+        let region = named_entry(&mut self.named_i64, name);
         let old_region_capacity = region.capacity();
         region.resize(len, 0);
         let new_region_capacity = region.capacity();
@@ -564,9 +566,9 @@ impl Scratch {
         region
     }
 
-    pub fn named_f32s(&mut self, name: impl Into<String>, len: usize) -> &mut [f32] {
+    pub fn named_f32s(&mut self, name: impl AsRef<str> + Into<String>, len: usize) -> &mut [f32] {
         let base_capacity = self.capacity_bytes();
-        let region = self.named_f32.entry(name.into()).or_default();
+        let region = named_entry(&mut self.named_f32, name);
         let old_region_capacity = region.capacity();
         region.resize(len, 0.0);
         let new_region_capacity = region.capacity();
@@ -580,24 +582,30 @@ impl Scratch {
         region
     }
 
-    pub fn named_row_runs(&mut self, name: impl Into<String>) -> &mut Vec<RowRun> {
-        let region = self.named_row_runs.entry(name.into()).or_default();
+    pub fn named_row_runs(&mut self, name: impl AsRef<str> + Into<String>) -> &mut Vec<RowRun> {
+        let region = named_entry(&mut self.named_row_runs, name);
         region.clear();
         region
     }
 
-    pub fn named_u32_deque(&mut self, name: impl Into<String>) -> CompactIndexDequeMut<'_> {
-        let region = self.named_u32_deques.entry(name.into()).or_default();
+    pub fn named_u32_deque(
+        &mut self,
+        name: impl AsRef<str> + Into<String>,
+    ) -> CompactIndexDequeMut<'_> {
+        let region = named_entry(&mut self.named_u32_deques, name);
         CompactIndexDequeMut::new(region)
     }
 
-    pub fn active_frontier_u32(&mut self, name: impl Into<String>) -> ActiveFrontierMut<'_> {
+    pub fn active_frontier_u32(
+        &mut self,
+        name: impl AsRef<str> + Into<String>,
+    ) -> ActiveFrontierMut<'_> {
         ActiveFrontierMut::new(self.named_u32_deque(name))
     }
 
     pub fn named_generation_marks(
         &mut self,
-        name: impl Into<String>,
+        name: impl AsRef<str> + Into<String>,
         len: usize,
     ) -> GenerationMarksMut<'_> {
         let before = self.capacity_bytes();
@@ -677,7 +685,7 @@ impl Scratch {
     pub fn request<T>(
         &self,
         owner: impl Into<String>,
-        name: impl Into<String>,
+        name: impl AsRef<str> + Into<String>,
         elements: usize,
     ) -> Result<ScratchRequest, crate::ScratchRequestError> {
         ScratchRequest::new::<T>(owner, name, elements)
@@ -700,4 +708,16 @@ fn reserve_exact_if_needed<T>(buffer: &mut Vec<T>, len: usize) {
     if len > buffer.capacity() {
         buffer.reserve_exact(len - buffer.capacity());
     }
+}
+
+/// The region named `name`, created empty on first use. Existing regions are
+/// found by `&str`, so steady-state calls allocate no key.
+fn named_entry<T: Default>(
+    map: &mut std::collections::HashMap<String, T>,
+    name: impl AsRef<str> + Into<String>,
+) -> &mut T {
+    if map.contains_key(name.as_ref()) {
+        return map.get_mut(name.as_ref()).expect("region is present");
+    }
+    map.entry(name.into()).or_default()
 }

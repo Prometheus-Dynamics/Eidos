@@ -12,6 +12,7 @@ impl LaplacianOfGaussian {
             blurred: Vec::new(),
             gaussian_sums: Vec::new(),
             gaussian_vertical_sums: Vec::new(),
+            derived_luma: eidos_frame::derived_luma::DerivedLumaPlane::new(),
             metrics: CvMetricsState::new(CvOperationId::FilterLaplacianOfGaussian),
         }
     }
@@ -37,6 +38,7 @@ impl LaplacianOfGaussian {
                     .capacity()
                     .saturating_mul(std::mem::size_of::<u32>()),
             )
+            .saturating_add(self.derived_luma.capacity_bytes())
     }
 
     pub fn retained_capacity_bytes(&self) -> usize {
@@ -74,11 +76,19 @@ impl LaplacianOfGaussian {
         let luma_start = Instant::now();
         let src = luma_source(args.src, LumaPolicy::PreferNative)?;
         let rows = src.rows()?;
+        let fast_radius1 = self.config.radius == 1 && self.config.border == BorderMode::Clamp;
+        // Under Rayon, packed luma is decoded once so the parallel radius-1
+        // route, which reads YUYV itself, runs on it.
+        let decoded = self.derived_luma.decode_if(
+            fast_radius1 && matches!(rows.kind(), LumaSourceKind::PackedColor(_)),
+            rows,
+            eidos_frame::row_execution::RowExecutionWorkHint::Balanced,
+        )?;
+        let rows = self.derived_luma.rows_or(rows)?;
         self.metrics
             .record_stage_timing(1, luma_start.elapsed().as_nanos());
         let width = rows.width();
         let height = rows.len();
-        let fast_radius1 = self.config.radius == 1 && self.config.border == BorderMode::Clamp;
         let scale_fast_path = fast_radius1
             && !matches!(rows.kind(), LumaSourceKind::PackedColor(_))
             && row_execution::auto_prefers_rayon(height, width.saturating_mul(height));
@@ -102,6 +112,7 @@ impl LaplacianOfGaussian {
                     descriptor.width,
                     descriptor.height,
                     backend,
+                    decoded,
                     None,
                 );
             }
@@ -160,6 +171,7 @@ impl LaplacianOfGaussian {
             descriptor.width,
             descriptor.height,
             backend,
+            decoded,
             Some(execution),
         );
         self.metrics.finish(timer);
@@ -172,17 +184,15 @@ impl LaplacianOfGaussian {
         width: u32,
         height: u32,
         backend: CvBackendKind,
+        decoded: row_execution::ExecutionSummary,
         execution: Option<row_execution::RowExecutionReport>,
     ) {
         self.metrics.select_backend(backend);
-        self.metrics.select_parallelism(
-            if execution.is_some_and(|report| report.used_rayon()) {
-                CvParallelismKind::Rayon
-            } else {
-                CvParallelismKind::Serial
-            },
-            execution.map_or(1, |report| report.worker_threads()),
-        );
+        let mut executor = decoded;
+        if let Some(report) = execution {
+            executor.merge(report);
+        }
+        executor.record_into(&mut self.metrics);
         let pixels = u64::from(width) * u64::from(height);
         self.metrics.record_pixels(pixels, pixels);
         self.metrics.record_io_bytes(

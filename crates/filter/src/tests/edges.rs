@@ -702,8 +702,22 @@ fn yuyv_directional_clamp_uses_ring_at_one_thread_and_full_plane_at_two() {
             assert_luma_padding(serial_dst.as_frame(), WIDTH, HEIGHT, 0xA5);
             assert_luma_padding(parallel_dst.as_frame(), WIDTH, HEIGHT, 0xA5);
 
-            assert_yuyv_gradient_metrics(serial.metrics(), CvParallelismKind::Serial, 1, WIDTH * 3);
-            assert_yuyv_gradient_metrics(parallel.metrics(), CvParallelismKind::Rayon, 2, pixels);
+            assert_yuyv_gradient_metrics(
+                serial.metrics(),
+                CvParallelismKind::Serial,
+                1,
+                WIDTH * 3,
+                expected_yuyv_gradient_backend_retained(WIDTH),
+            );
+            // Under Rayon the YUYV luma is decoded into the op-owned plane
+            // and the native gradient rows write the output.
+            assert_yuyv_gradient_metrics(
+                parallel.metrics(),
+                CvParallelismKind::Rayon,
+                2,
+                pixels,
+                expected_sobel_backend(WIDTH),
+            );
         }
     }
 }
@@ -714,13 +728,11 @@ fn assert_yuyv_gradient_metrics(
     parallelism: CvParallelismKind,
     workers: u16,
     minimum_scratch: usize,
+    backend: CvBackendKind,
 ) {
     let pixels = 258u64 * 520;
     assert_eq!(metrics.selected_path, CvPathKind::DerivedLuma);
-    assert_eq!(
-        metrics.selected_backend,
-        expected_yuyv_gradient_backend_retained(258)
-    );
+    assert_eq!(metrics.selected_backend, backend);
     assert_eq!(metrics.selected_parallelism, parallelism);
     assert_eq!(metrics.worker_threads, workers);
     assert_eq!(metrics.counters.input_pixels_read, pixels);

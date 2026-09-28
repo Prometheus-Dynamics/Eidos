@@ -119,6 +119,75 @@ pub(crate) fn gradient_output_direct_native_rows(
     Ok(backend)
 }
 
+/// Rayon variant of [`gradient_output_direct_native_rows`]: magnitude rows run
+/// on the row executor with the tight orientation plane as their row-aligned
+/// auxiliary rows. `None` when the source is not native, the scheduler would
+/// stay serial, or the orientation plane is strided.
+pub(crate) fn gradient_output_direct_native_rows_parallel(
+    src: LumaRows<'_>,
+    plan: GradientKernelPlan,
+    magnitude: &mut crate::EdgeFrame,
+    orientation: &mut crate::LumaFrame,
+) -> EidosResult<
+    Option<(
+        eidos_frame::row_execution::RowExecutionReport,
+        CvBackendKind,
+    )>,
+> {
+    let width = src.width();
+    let height = src.len();
+    if width == 0
+        || !matches!(src.kind(), LumaSourceKind::Native | LumaSourceKind::Nv12)
+        || !eidos_frame::row_execution::auto_prefers_rayon(height, width.saturating_mul(height))
+    {
+        return Ok(None);
+    }
+    let Some(orientation) = orientation
+        .as_frame_mut()
+        .try_as_contiguous_visible_plane_mut(0)?
+    else {
+        return Ok(None);
+    };
+    if orientation.len() != width.saturating_mul(height) {
+        return Ok(None);
+    }
+    let (report, backend) =
+        eidos_frame::backend_tally::tally(CvBackendKind::ScalarSpecialized, || {
+            eidos_frame::row_execution::for_each_visible_row_mut_with_aux(
+                magnitude.as_frame_mut(),
+                0,
+                orientation,
+                width,
+                |y, magnitude_row, orientation_row| {
+                    let rows = clamp_triplet(src, y, height)?;
+                    let [a, b, c] = [rows[0].data(), rows[1].data(), rows[2].data()];
+                    if !rows_have_strided_width([a, b, c], width, 1) {
+                        return Err(EidosError::InvalidFrameDescriptor {
+                            reason: "gradient source row is shorter than visible width",
+                        });
+                    }
+                    let magnitude_row = magnitude_row.get_mut(..width).ok_or(
+                        EidosError::InvalidFrameDescriptor {
+                            reason: "gradient magnitude row is shorter than visible width",
+                        },
+                    )?;
+                    let backend = write_gradient_output_direct_row(
+                        a,
+                        b,
+                        c,
+                        width,
+                        plan,
+                        magnitude_row,
+                        orientation_row,
+                    );
+                    eidos_frame::backend_tally::note(backend, width);
+                    Ok(())
+                },
+            )
+        });
+    Ok(Some((report?, backend)))
+}
+
 pub(crate) fn visible_output_row_mut(
     data: &mut [u8],
     stride: usize,

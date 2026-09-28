@@ -178,6 +178,8 @@ pub struct ConvolveLumaF32 {
     pub(crate) plan: F32KernelPlan,
     pub(crate) luma_ring: Vec<u8>,
     pub(crate) luma_tags: Vec<usize>,
+    pub(crate) derived_luma: eidos_frame::derived_luma::DerivedLumaPlane,
+    pub(crate) rings: eidos_frame::worker_scratch::WorkerScratchPool<crate::lanes::LumaRing<3>>,
     pub(crate) metrics: CvMetricsState,
 }
 
@@ -211,6 +213,10 @@ pub struct TilePercentileContrastConfig {
 pub struct TilePercentileContrastStretch {
     pub(crate) config: TilePercentileContrastConfig,
     pub(crate) histogram: [u32; 256],
+    pub(crate) bands: crate::adjustments::TileBands<
+        crate::adjustments::Histogram,
+        crate::adjustments::StretchRange,
+    >,
     pub(crate) metrics: CvMetricsState,
 }
 
@@ -225,11 +231,19 @@ pub struct TileMeanStddevNormalizeConfig {
 
 pub struct TileMeanStddevNormalize {
     pub(crate) config: TileMeanStddevNormalizeConfig,
+    pub(crate) bands: crate::adjustments::TileBands<
+        crate::adjustments::SumSquares,
+        crate::adjustments::AffineF32,
+    >,
     pub(crate) metrics: CvMetricsState,
 }
 
 pub struct TileMeanStddevFixedPointNormalize {
     pub(crate) config: TileMeanStddevNormalizeConfig,
+    pub(crate) bands: crate::adjustments::TileBands<
+        crate::adjustments::SumSquares,
+        crate::adjustments::AffineQ16,
+    >,
     pub(crate) metrics: CvMetricsState,
 }
 
@@ -246,6 +260,7 @@ pub struct IntegralMeanStddevNormalize {
     pub(crate) integral: Vec<u32>,
     pub(crate) squared_integral: Vec<u64>,
     pub(crate) window: eidos_frame::window_stats::WindowStatsBuffers,
+    pub(crate) parallel: eidos_frame::window_stats::ParallelWindowStats,
     pub(crate) metrics: CvMetricsState,
 }
 
@@ -262,6 +277,7 @@ pub struct RowRingMeanStddevNormalize {
     pub(crate) column_sums: Vec<u32>,
     pub(crate) column_squared_sums: Vec<u64>,
     pub(crate) window: eidos_frame::window_stats::WindowStatsBuffers,
+    pub(crate) parallel: eidos_frame::window_stats::ParallelWindowStats,
     pub(crate) metrics: CvMetricsState,
 }
 
@@ -277,6 +293,8 @@ pub struct TileMeanGainMapConfig {
 pub struct TileMeanGainMapCorrection {
     pub(crate) config: TileMeanGainMapConfig,
     pub(crate) gains_milli: Vec<u16>,
+    pub(crate) bands:
+        crate::adjustments::TileBands<crate::adjustments::Sum, crate::adjustments::GainMilli>,
     pub(crate) metrics: CvMetricsState,
 }
 
@@ -316,6 +334,9 @@ pub struct BilateralFilter {
     pub(crate) fixed_weights: Vec<u32>,
     pub(crate) luma_ring: Vec<u8>,
     pub(crate) luma_tags: Vec<usize>,
+    pub(crate) derived_pool: eidos_frame::worker_scratch::WorkerScratchPool<
+        crate::blur::baseline::BilateralDerived3x3Scratch,
+    >,
     pub(crate) metrics: CvMetricsState,
 }
 
@@ -359,6 +380,12 @@ pub struct LocalFilter {
     pub(crate) config: LocalFilterConfig,
     pub(crate) window: Vec<u8>,
     pub(crate) row_tags: Vec<usize>,
+    pub(crate) derived_luma: eidos_frame::derived_luma::DerivedLumaPlane,
+    pub(crate) local_pool:
+        eidos_frame::worker_scratch::WorkerScratchPool<crate::blur::baseline::Local5x5RowScratch>,
+    pub(crate) derived_pool: eidos_frame::worker_scratch::WorkerScratchPool<
+        crate::blur::baseline::DerivedLuma3x3Scratch,
+    >,
     pub(crate) metrics: CvMetricsState,
 }
 
@@ -372,6 +399,9 @@ pub struct SpeckleDenoiseConfig {
 pub struct SpeckleDenoise {
     pub(crate) config: SpeckleDenoiseConfig,
     pub(crate) window: Vec<u8>,
+    pub(crate) pair_pool: eidos_frame::worker_scratch::WorkerScratchPool<
+        crate::blur::baseline::Speckle3x3PairScratch,
+    >,
     pub(crate) metrics: CvMetricsState,
 }
 
@@ -409,6 +439,7 @@ pub struct LaplacianOfGaussian {
     pub(crate) blurred: Vec<u8>,
     pub(crate) gaussian_sums: Vec<u32>,
     pub(crate) gaussian_vertical_sums: Vec<u32>,
+    pub(crate) derived_luma: eidos_frame::derived_luma::DerivedLumaPlane,
     pub(crate) metrics: CvMetricsState,
 }
 
@@ -539,6 +570,9 @@ pub struct BoxBlur {
     pub(crate) horizontal_tags: Vec<usize>,
     pub(crate) luma_ring: Vec<u8>,
     pub(crate) luma_tags: Vec<usize>,
+    pub(crate) derived_luma: eidos_frame::derived_luma::DerivedLumaPlane,
+    pub(crate) band_pool:
+        eidos_frame::worker_scratch::WorkerScratchPool<crate::blur::baseline::Box3x3BandState>,
     pub(crate) metrics: CvMetricsState,
 }
 
@@ -551,6 +585,9 @@ pub struct GaussianBlur {
     pub(crate) luma_ring: Vec<u8>,
     pub(crate) luma_tags: Vec<usize>,
     pub(crate) kernel: Vec<u32>,
+    pub(crate) derived_luma: eidos_frame::derived_luma::DerivedLumaPlane,
+    pub(crate) band_pool:
+        eidos_frame::worker_scratch::WorkerScratchPool<crate::blur::baseline::Gaussian3x3BandState>,
     pub(crate) metrics: CvMetricsState,
 }
 
@@ -573,6 +610,13 @@ pub struct MedianBlur {
     pub(crate) window: Vec<u8>,
     pub(crate) luma_ring: Vec<u8>,
     pub(crate) luma_tags: Vec<usize>,
+    pub(crate) derived_luma: eidos_frame::derived_luma::DerivedLumaPlane,
+    #[cfg(any(feature = "rayon", feature = "simd", feature = "x86", feature = "neon"))]
+    pub(crate) pair_pool:
+        eidos_frame::worker_scratch::WorkerScratchPool<crate::blur::baseline::Median5x5PairScratch>,
+    pub(crate) derived_pool: eidos_frame::worker_scratch::WorkerScratchPool<
+        crate::blur::baseline::DerivedLuma3x3Scratch,
+    >,
     pub(crate) metrics: CvMetricsState,
 }
 
@@ -580,12 +624,15 @@ pub struct ConvolveLuma {
     pub(crate) config: ConvolutionConfig,
     pub(crate) luma_ring: Vec<u8>,
     pub(crate) luma_tags: Vec<usize>,
+    pub(crate) derived_luma: eidos_frame::derived_luma::DerivedLumaPlane,
     pub(crate) metrics: CvMetricsState,
 }
 
 pub struct EdgeLuma {
     pub(crate) config: EdgeConfig,
     pub(crate) luma_scratch: Vec<u8>,
+    pub(crate) derived_luma: eidos_frame::derived_luma::DerivedLumaPlane,
+    pub(crate) rings: eidos_frame::worker_scratch::WorkerScratchPool<crate::lanes::LumaRing<3>>,
     pub(crate) metrics: CvMetricsState,
 }
 
@@ -593,6 +640,7 @@ pub struct GradientOutput {
     pub(crate) config: EdgeConfig,
     pub(crate) orientation_values: Vec<u8>,
     pub(crate) luma_scratch: Vec<u8>,
+    pub(crate) derived_luma: eidos_frame::derived_luma::DerivedLumaPlane,
     pub(crate) metrics: CvMetricsState,
 }
 
@@ -653,6 +701,7 @@ pub struct Clahe {
     pub(crate) histogram: [u32; 256],
     pub(crate) table: [u8; 256],
     pub(crate) touched_bins: Vec<u8>,
+    pub(crate) parallel: eidos_frame::worker_scratch::WorkerScratchPool<crate::clahe::ClaheScratch>,
     pub(crate) metrics: CvMetricsState,
 }
 
@@ -661,5 +710,7 @@ pub struct Clahe64 {
     pub(crate) histogram: [u32; 64],
     pub(crate) table: [u8; 64],
     pub(crate) touched_bins: Vec<u8>,
+    pub(crate) parallel:
+        eidos_frame::worker_scratch::WorkerScratchPool<crate::clahe::Clahe64Scratch>,
     pub(crate) metrics: CvMetricsState,
 }

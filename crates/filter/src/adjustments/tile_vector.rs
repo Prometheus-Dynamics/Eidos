@@ -13,7 +13,7 @@ use eidos_frame::vector::{F32Of, F32x, I32Of, I32x, Lane1, U8Kernel, U8x, dispat
 use eidos_frame::window_stats::{narrow_quarters, wide_quarters};
 
 /// One tile's pixel map.
-pub(super) trait TileMap: Copy {
+pub(crate) trait TileMap: Copy {
     fn apply<V: U8x>(self, value: V) -> V;
 }
 
@@ -71,7 +71,7 @@ pub(super) fn map_tiles_row<M: TileMap>(row: &mut [u8], tile_width: usize, maps:
 
 /// `((value - mean) * scale + target_mean).round().clamp(0, 255)` in `f32`.
 #[derive(Clone, Copy)]
-pub(super) struct AffineF32 {
+pub(crate) struct AffineF32 {
     pub(super) mean: f32,
     pub(super) scale: f32,
     pub(super) target_mean: f32,
@@ -108,7 +108,7 @@ impl TileMap for AffineF32 {
 /// `((value * scale_q16 + offset_q16 + 2^15) >> 16).clamp(0, 255)`, in
 /// `i32` lanes when [`AffineQ16::new`] shows no step can overflow.
 #[derive(Clone, Copy)]
-pub(super) struct AffineQ16 {
+pub(crate) struct AffineQ16 {
     scale: i32,
     offset: i32,
 }
@@ -151,7 +151,7 @@ fn divide_trunc<F: F32x>(numerator: F::I32, divisor: F) -> F::I32 {
 
 /// `min((value * gain + 500) / 1000, 255)`, the gain in milli-units.
 #[derive(Clone, Copy)]
-pub(super) struct GainMilli {
+pub(crate) struct GainMilli {
     pub(super) gain: u16,
 }
 
@@ -174,7 +174,7 @@ impl TileMap for GainMilli {
 /// `(((value - low) * 255 + range / 2) / range).clamp(0, 255)`, with
 /// `range` in `1..=255` and division truncating toward zero.
 #[derive(Clone, Copy)]
-pub(super) struct StretchRange {
+pub(crate) struct StretchRange {
     pub(super) low: u8,
     pub(super) range: u8,
 }

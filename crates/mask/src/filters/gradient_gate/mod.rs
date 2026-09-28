@@ -1,5 +1,6 @@
 use super::baseline::*;
 use crate::telemetry::{luma_input_bytes, luma_path_kind, luma_to_mask_paths, pixel_count};
+use eidos_frame::row_execution::{self, ExecutionSummary, RowExecutionWorkHint};
 
 impl GradientGate {
     pub fn new(config: GradientGateConfig) -> Self {
@@ -50,8 +51,13 @@ impl GradientGate {
                 if config.radius == 1 {
                     // A radius-1 gradient of the constant luma mask is known
                     // without reading `gray`: clear the interior of each row.
-                    gate_mask_by_radius1_constant_gradient(args.mask, config.min_gradient)?;
-                    let run = CvRun::new(CvPathKind::Native, CvBackendKind::ScalarSpecialized)
+                    let executor =
+                        gate_mask_by_radius1_constant_gradient(args.mask, config.min_gradient)?;
+                    let run = executor
+                        .on(CvRun::new(
+                            CvPathKind::Native,
+                            CvBackendKind::ScalarSpecialized,
+                        ))
                         .with_pixels(pixels, pixels)
                         .with_io_bytes(pixels, pixels);
                     return Ok(((), run));
@@ -134,18 +140,22 @@ fn retained_mask_capacity_bytes(mask: Option<&MaskFrame>) -> usize {
 fn gate_mask_by_radius1_constant_gradient(
     mask: &mut MaskFrame,
     min_gradient: u8,
-) -> EidosResult<()> {
+) -> EidosResult<ExecutionSummary> {
     if min_gradient == 0 {
-        return Ok(());
+        return Ok(ExecutionSummary::serial());
     }
-    let width = mask.as_frame().plane_shape(0)?.width;
-    let mut mask_rows = mask.as_frame_mut().visible_rows_mut(0)?;
-    let height = mask_rows.len();
-    mask_rows.for_each_row_mut(|y, mut row| {
-        if width < 3 || y == 0 || y + 1 == height {
-            return;
-        }
-        row.data()[1..width - 1].fill(0);
-    });
-    Ok(())
+    let shape = mask.as_frame().plane_shape(0)?;
+    let (width, height) = (shape.width, shape.height);
+    let report = row_execution::for_each_visible_row_mut_with_hint(
+        mask.as_frame_mut(),
+        0,
+        RowExecutionWorkHint::BandwidthBound,
+        |y, row| {
+            if width >= 3 && y != 0 && y + 1 != height {
+                row[1..width - 1].fill(0);
+            }
+            Ok(())
+        },
+    )?;
+    Ok(report.into())
 }
