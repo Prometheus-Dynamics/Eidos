@@ -34,13 +34,16 @@ impl MaskCombine {
         validate_writable(args.dst.as_frame_mut())?;
 
         self.metrics.select_path(CvPathKind::Native);
-        self.metrics.select_backend(mask_combine_backend());
-        let result = combine_frames(
-            self.op,
-            args.lhs.as_frame(),
-            args.rhs.as_frame(),
-            args.dst.as_frame_mut(),
-        );
+        let (result, backend) =
+            eidos_frame::backend_tally::tally(CvBackendKind::ScalarSpecialized, || {
+                combine_frames(
+                    self.op,
+                    args.lhs.as_frame(),
+                    args.rhs.as_frame(),
+                    args.dst.as_frame_mut(),
+                )
+            });
+        self.metrics.select_backend(backend);
         if let Ok(execution) = &result {
             execution.record_into(&mut self.metrics);
             let pixels = u64::from(descriptor.width) * u64::from(descriptor.height);
@@ -54,18 +57,6 @@ impl MaskCombine {
 }
 
 eidos_core::impl_cv_instrumented_op!(MaskCombine, CvOperationId::MaskCombine);
-
-fn mask_combine_backend() -> CvBackendKind {
-    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
-    if eidos_core::detected_neon_features().supports(eidos_core::NeonFeature::Neon) {
-        return CvBackendKind::Neon;
-    }
-    #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
-    if eidos_core::detected_x86_features().supports(eidos_core::X86Feature::Sse2) {
-        return CvBackendKind::X86Sse2;
-    }
-    CvBackendKind::ScalarSpecialized
-}
 
 const MASK_COMBINE_PATHS: &[CvPathDeclaration] = &[
     mask_combine_path(FourCc::R8, FourCc::R8),

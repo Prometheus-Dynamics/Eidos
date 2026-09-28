@@ -34,10 +34,49 @@ pub(crate) fn vector_hardware_selected() -> bool {
     selected_backend() != CvBackendKind::ScalarSpecialized
 }
 
+/// Whether [`dispatch`] runs native intrinsics (x86 or NEON) rather than
+/// `wide` or the portable arrays. Neighborhood kernels made of unaligned
+/// loads lose to the compiler-vectorized scalar rows on those, so their
+/// routes check this once per frame.
+pub(crate) fn native_lanes() -> bool {
+    !matches!(
+        selected_backend(),
+        CvBackendKind::ScalarSpecialized | CvBackendKind::PortableSimd
+    )
+}
+
+/// The backend a route that takes the vector rows only with
+/// [`native_lanes`] reports: the selected lanes, else the scalar rows.
+#[cfg(test)]
+pub(crate) fn native_or_scalar_backend() -> CvBackendKind {
+    if native_lanes() {
+        selected_backend()
+    } else {
+        CvBackendKind::ScalarSpecialized
+    }
+}
+
 /// `0xFF` lanes where `value >= level`, else `0`.
 #[inline(always)]
 pub(crate) fn at_least<V: U8x>(value: V, level: u8) -> V {
     value.max(V::splat(level)).eq_mask(value)
+}
+
+/// `0xFF` lanes where `value != 0`, else `0`: the canonical mask byte.
+#[inline(always)]
+pub(crate) fn nonzero<V: U8x>(value: V) -> V {
+    value.eq_mask(V::splat(0)).not()
+}
+
+/// Bitwise NOT of every byte.
+#[derive(Clone, Copy)]
+pub(crate) struct Not;
+
+impl Map1 for Not {
+    #[inline(always)]
+    fn apply<V: U8x>(self, value: V) -> V {
+        value.not()
+    }
 }
 
 /// `255` where the byte is `>= level`, else `0`.
@@ -60,6 +99,23 @@ impl Map1 for EqualTo {
     fn apply<V: U8x>(self, value: V) -> V {
         value.eq_mask(V::splat(self.0))
     }
+}
+
+/// Register starts covering `0..len` with `lanes`-wide blocks, plus the
+/// columns left for one-lane code. When a row holds at least one register
+/// its tail is one more block ending at `len`, overlapping the previous
+/// one, so only kernels whose output is a function of unchanged inputs (or
+/// idempotent in place) may use it; shorter rows run lane by lane.
+#[inline(always)]
+pub(crate) fn block_starts(
+    len: usize,
+    lanes: usize,
+) -> (impl Iterator<Item = usize>, std::ops::Range<usize>) {
+    if len < lanes {
+        return ((0..0).step_by(lanes).chain(None), 0..len);
+    }
+    let last = len - lanes;
+    ((0..last).step_by(lanes).chain(Some(last)), len..len)
 }
 
 /// Rewrites `row` in place as `op(row)` and notes the backend.

@@ -139,6 +139,9 @@ pub(crate) fn threshold_luma_fast_slice(
         eidos_frame::backend_tally::note(CvBackendKind::Scalar, width);
         return Some(CvBackendKind::Scalar);
     }
+    // YUYV and packed rows stay on the eidos-frame rows on the portable
+    // backend: `wide` splits channels pixel by pixel, and the vector layer
+    // measured 1.3-4.7x slower than the scalar rows there (640x480).
     let backend = match src_row.kind() {
         LumaSourceKind::Native | LumaSourceKind::Nv12 => {
             let src = src_row.data().get(..width)?;

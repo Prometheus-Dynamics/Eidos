@@ -84,13 +84,18 @@ impl Skeletonize {
             None,
         );
         self.metrics.select_path(CvPathKind::Native);
-        self.metrics
-            .select_backend(CvBackendKind::ScalarSpecialized);
-
-        let result = match self.config.algorithm {
-            SkeletonizeAlgorithm::IterativeMorphology => self.apply_iterative_morphology(args),
-            SkeletonizeAlgorithm::ZhangSuenThinning => self.apply_zhang_suen(args),
-        };
+        // The iterative skeleton's accumulation rows run on the vector
+        // layer; Zhang-Suen thinning is scalar.
+        let (result, backend) =
+            eidos_frame::backend_tally::tally(CvBackendKind::ScalarSpecialized, || {
+                match self.config.algorithm {
+                    SkeletonizeAlgorithm::IterativeMorphology => {
+                        self.apply_iterative_morphology(args)
+                    }
+                    SkeletonizeAlgorithm::ZhangSuenThinning => self.apply_zhang_suen(args),
+                }
+            });
+        self.metrics.select_backend(backend);
         if let Ok(stats) = result {
             let pixels = u64::from(descriptor.width).saturating_mul(u64::from(descriptor.height));
             self.metrics.record_pixels(pixels, pixels);

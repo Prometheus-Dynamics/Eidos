@@ -226,7 +226,8 @@ pub(crate) fn grayscale_arithmetic_fast_row(
         let rhs = rhs_row.data().get(..width)?;
         // x86 and NEON keep their hand-written rows; the vector layer covers
         // the portable backend. Packed and YUYV pairs stay on the scalar
-        // rows there: `wide` splits channels per pixel and measured slower.
+        // rows there: `wide` splits channels per pixel, and the vector pair
+        // rows measured 2-9x slower (640x480).
         if crate::luma_vector::portable_simd_selected() {
             arithmetic_vector_row(config, lhs, rhs, dst);
             return Some(());

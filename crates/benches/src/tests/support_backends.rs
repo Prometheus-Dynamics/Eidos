@@ -450,17 +450,30 @@ fn mask_native_support_reports_expected_backend_labels() {
         width: 32,
         height: 16,
     };
-    let expected_sse2 = expected_backend(eidos_core::X86Feature::Sse2);
     let expected_ssse3 = expected_backend(eidos_core::X86Feature::Ssse3);
-    let expected_specialized_sse2 =
-        expected_backend_with_specialized_fallback(eidos_core::X86Feature::Sse2);
     let expected_morphology =
         expected_backend_with_portable_simd_fallback(eidos_core::X86Feature::Sse2);
+    // Invert and combine take the vector rows with native x86/NEON lanes
+    // and keep the scalar rows otherwise; sparse apply always runs them.
+    let vector = vector_backend();
+    let native_vector = if matches!(
+        vector,
+        eidos_core::CvBackendKind::PortableSimd | eidos_core::CvBackendKind::ScalarSpecialized
+    ) {
+        "scalar-specialized"
+    } else {
+        vector_backend_label(vector)
+    };
     let cases = [
-        ("invert", FourCc::R8, FourCc::R8, expected_specialized_sse2),
-        ("combine", FourCc::R8, FourCc::R8, expected_specialized_sse2),
+        ("invert", FourCc::R8, FourCc::R8, native_vector),
+        ("combine", FourCc::R8, FourCc::R8, native_vector),
         ("morphology", FourCc::R8, FourCc::R8, expected_morphology),
-        ("apply_sparse", FourCc::R8, FourCc::R8, expected_sse2),
+        (
+            "apply_sparse",
+            FourCc::R8,
+            FourCc::R8,
+            vector_backend_label(vector),
+        ),
         ("downscale", FourCc::R8, FourCc::R8, expected_ssse3),
     ];
 

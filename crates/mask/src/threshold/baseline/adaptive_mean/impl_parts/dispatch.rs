@@ -418,8 +418,9 @@ pub(crate) fn adaptive_mean_threshold_rows_range(
     };
     // Radius 3 keeps its hand-written x86/NEON rows. `wide` widens 16-bit
     // lanes to 32 bits lane by lane, so it only wins while a whole window
-    // sums in 16-bit lanes; the portable arrays measured slower than the
-    // scalar rows.
+    // sums in 16-bit lanes (radius 8 measured 1.15x slower on native luma
+    // and 1.07-1.11x on packed color at 2160x2880); the portable arrays
+    // measured slower than the scalar rows.
     let vector_range = full_range
         || (radius == 3 && !matches!(src.kind(), LumaSourceKind::PackedColor(_)));
     let vector_backend = match crate::luma_vector::selected_backend() {

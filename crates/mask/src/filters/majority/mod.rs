@@ -17,8 +17,7 @@ impl MajorityFilter {
     pub fn apply(&mut self, args: MaskInPlaceArgs<'_>) -> EidosResult<()> {
         let (config, integral, output) = (self.config, &mut self.integral, &mut self.output);
         measure_in_place_mask(&mut self.metrics, args.mask, |mask| {
-            neighborhood_mask(mask, config, true, integral, output)?;
-            Ok(neighborhood_backend(config))
+            neighborhood_run(mask, config, true, integral, output)
         })
     }
 
@@ -49,8 +48,7 @@ impl SparsePruner {
     pub fn apply(&mut self, args: MaskInPlaceArgs<'_>) -> EidosResult<()> {
         let (config, integral, output) = (self.config, &mut self.integral, &mut self.output);
         measure_in_place_mask(&mut self.metrics, args.mask, |mask| {
-            neighborhood_mask(mask, config, false, integral, output)?;
-            Ok(neighborhood_backend(config))
+            neighborhood_run(mask, config, false, integral, output)
         })
     }
 
@@ -69,12 +67,18 @@ const MAJORITY_FILTER_PATHS: &[CvPathDeclaration] =
 const SPARSE_PRUNER_PATHS: &[CvPathDeclaration] =
     &CvPathDeclaration::native_for(CvOperationId::MaskSparsePruner, crate::MASK_FORMATS, 9, 1);
 
-/// Both neighborhood kernels are scalar: a dedicated two-row ring at
-/// radius 1 and a generic integral-image pass above it.
-fn neighborhood_backend(config: NeighborhoodConfig) -> CvBackendKind {
-    if config.radius == 1 {
-        CvBackendKind::ScalarSpecialized
-    } else {
-        CvBackendKind::Scalar
-    }
+/// Runs the neighborhood kernel and returns the backend that wrote the
+/// mask: radius 1 runs its interior columns on the vector layer; larger
+/// radii use a scalar integral-image pass.
+fn neighborhood_run(
+    mask: &mut MaskFrame,
+    config: NeighborhoodConfig,
+    majority: bool,
+    integral: &mut Vec<u32>,
+    output: &mut Vec<u8>,
+) -> EidosResult<CvBackendKind> {
+    let (result, backend) = eidos_frame::backend_tally::tally(CvBackendKind::Scalar, || {
+        neighborhood_mask(mask, config, majority, integral, output)
+    });
+    result.map(|()| backend)
 }

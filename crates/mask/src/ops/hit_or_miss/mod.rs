@@ -49,10 +49,16 @@ impl HitOrMiss {
                 validate_same_dimensions(args.src.as_frame(), args.dst.as_frame())?;
                 validate_no_alias_if_required(args.src.as_frame(), args.dst.as_frame())?;
                 validate_writable(args.dst.as_frame_mut())?;
-                hit_or_miss_rows(args.src, args.dst, kernel, offsets)?;
+                // Centered 3x3 interiors run on the vector layer; other
+                // kernels and the one-pixel border stay scalar.
+                let (result, backend) =
+                    eidos_frame::backend_tally::tally(CvBackendKind::ScalarSpecialized, || {
+                        hit_or_miss_rows(args.src, args.dst, kernel, offsets)
+                    });
+                result?;
                 let pixels = u64::from(descriptor.width) * u64::from(descriptor.height);
                 let reads = pixels.saturating_mul(offsets.len() as u64);
-                let run = CvRun::new(CvPathKind::Native, CvBackendKind::ScalarSpecialized)
+                let run = CvRun::new(CvPathKind::Native, backend)
                     .with_pixels(pixels, pixels)
                     .with_io_bytes(reads, pixels);
                 Ok(((), run))

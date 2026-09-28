@@ -1,4 +1,6 @@
 pub(crate) use super::*;
+use crate::luma_vector::{block_starts, nonzero};
+use eidos_frame::vector::{Lane1, U8Kernel, U8x, dispatch};
 mod thinning;
 pub(crate) use thinning::*;
 
@@ -354,22 +356,64 @@ pub(crate) fn skeleton_accumulate_eroded_minus_dilated_full(
                 dst[x] = 255;
             }
         }
-        for x in 1..width - 1 {
-            let opened = prev[x - 1] != 0
-                || prev[x] != 0
-                || prev[x + 1] != 0
-                || curr[x - 1] != 0
-                || curr[x] != 0
-                || curr[x + 1] != 0
-                || next[x - 1] != 0
-                || next[x] != 0
-                || next[x + 1] != 0;
-            if eroded[x] != 0 && !opened {
-                dst[x] = 255;
-            }
-        }
+        accumulate_eroded_minus_dilated_interior([prev, curr, next], eroded, dst, 1..width - 1);
     });
     result
+}
+
+/// Sets `dst[x] = 255` for `x` in `columns` where `eroded[x]` is on and the
+/// 3x3 window of `rows` around `x` is all background, and notes the
+/// backend. `columns` must stay one column inside every row.
+fn accumulate_eroded_minus_dilated_interior(
+    rows: [&[u8]; 3],
+    eroded: &[u8],
+    dst: &mut [u8],
+    columns: std::ops::Range<usize>,
+) {
+    struct Row<'a> {
+        /// Window rows starting one column left of the first output.
+        rows: [&'a [u8]; 3],
+        eroded: &'a [u8],
+        dst: &'a mut [u8],
+    }
+    impl Row<'_> {
+        #[inline(always)]
+        fn block<V: U8x>(&mut self, x: usize) {
+            let mut opened = V::splat(0);
+            for row in self.rows {
+                for dx in 0..3 {
+                    opened = opened.or(V::load(&row[x + dx..]));
+                }
+            }
+            let set = nonzero(V::load(&self.eroded[x..])).and(opened.eq_mask(V::splat(0)));
+            // OR is idempotent, so overlapping blocks are exact.
+            V::load(&self.dst[x..]).or(set).store(&mut self.dst[x..]);
+        }
+    }
+    impl U8Kernel for Row<'_> {
+        type Output = ();
+        #[inline(always)]
+        fn run<V: U8x>(mut self) {
+            let (blocks, tail) = block_starts(self.dst.len(), V::LANES);
+            for x in blocks {
+                self.block::<V>(x);
+            }
+            for x in tail {
+                self.block::<Lane1>(x);
+            }
+        }
+    }
+    if columns.is_empty() {
+        return;
+    }
+    let (start, end) = (columns.start, columns.end);
+    let pixels = end - start;
+    let ((), backend) = dispatch(Row {
+        rows: rows.map(|row| &row[start - 1..end + 1]),
+        eroded: &eroded[start..end],
+        dst: &mut dst[start..end],
+    });
+    eidos_frame::backend_tally::note(backend, pixels);
 }
 
 pub(crate) fn skeleton_accumulate_eroded_minus_dilated_generic(
@@ -498,20 +542,12 @@ pub(crate) fn skeleton_accumulate_eroded_minus_dilated_bounded(
         let interior_start = min_x.max(1);
         let interior_end = max_x.min(width.saturating_sub(2));
         if interior_start <= interior_end {
-            for x in interior_start..=interior_end {
-                let opened = prev[x - 1] != 0
-                    || prev[x] != 0
-                    || prev[x + 1] != 0
-                    || curr[x - 1] != 0
-                    || curr[x] != 0
-                    || curr[x + 1] != 0
-                    || next[x - 1] != 0
-                    || next[x] != 0
-                    || next[x + 1] != 0;
-                if eroded[x] != 0 && !opened {
-                    dst[x] = 255;
-                }
-            }
+            accumulate_eroded_minus_dilated_interior(
+                [prev, curr, next],
+                eroded,
+                dst,
+                interior_start..interior_end + 1,
+            );
         }
 
         if max_x + 1 == width && width > 1 {

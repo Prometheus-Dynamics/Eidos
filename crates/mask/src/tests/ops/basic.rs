@@ -411,16 +411,9 @@ fn mask_combine_oracle(mode: MaskCombineOp, lhs: &[u8], rhs: &[u8]) -> Vec<u8> {
         .collect()
 }
 
+/// Combine rows run on the vector layer with native lanes, else scalar.
 fn expected_mask_combine_backend() -> eidos_core::CvBackendKind {
-    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
-    if eidos_core::detected_neon_features().supports(eidos_core::NeonFeature::Neon) {
-        return eidos_core::CvBackendKind::Neon;
-    }
-    #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
-    if eidos_core::detected_x86_features().supports(eidos_core::X86Feature::Sse2) {
-        return eidos_core::CvBackendKind::X86Sse2;
-    }
-    eidos_core::CvBackendKind::ScalarSpecialized
+    crate::luma_vector::native_or_scalar_backend()
 }
 
 #[test]
@@ -1052,7 +1045,10 @@ fn grayscale_arithmetic_parallel_native_rows_match_oracle_and_preserve_padding()
     assert_eq!(op.metrics().worker_threads, 2);
     assert!(matches!(
         op.metrics().selected_backend,
-        CvBackendKind::ScalarSpecialized | CvBackendKind::X86Sse2 | CvBackendKind::Neon
+        CvBackendKind::ScalarSpecialized
+            | CvBackendKind::X86Sse2
+            | CvBackendKind::Neon
+            | CvBackendKind::PortableSimd
     ));
 }
 

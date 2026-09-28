@@ -1,5 +1,7 @@
 pub(crate) use super::*;
+use crate::luma_vector::{block_starts, nonzero};
 pub(crate) use crate::types::BorderClearState;
+use eidos_frame::vector::{Lane1, U8Kernel, U8x, dispatch};
 
 pub(crate) fn neighborhood_mask(
     mask: &mut MaskFrame,
@@ -122,12 +124,31 @@ fn write_neighborhood_radius1_row(
         return;
     }
     let threshold = config.threshold.max(1);
-    for x in 0..width {
-        let sum = if x > 0 && x + 1 < width {
-            neighborhood_radius1_interior_sum(prev, current, next, x)
+    let interior = width.saturating_sub(2);
+    if interior > 0 {
+        // Interior columns: every window is a full three columns wide.
+        let area = neighborhood_radius1_area(prev.is_some(), next.is_some(), 1, width);
+        let level = if !majority {
+            threshold
+        } else if config.threshold == 0 {
+            (area / 2 + 1) as u32
         } else {
-            neighborhood_radius1_edge_sum(prev, current, next, x)
+            config.threshold
         };
+        let row = NeighborhoodRow {
+            rows: [prev, Some(current), next],
+            out: &mut out[1..width - 1],
+            level: level.min(255) as u8,
+        };
+        let backend = if majority {
+            dispatch(Neighborhood::<true>(row)).1
+        } else {
+            dispatch(Neighborhood::<false>(row)).1
+        };
+        eidos_frame::backend_tally::note(backend, interior);
+    }
+    for x in [0, width - 1] {
+        let sum = neighborhood_radius1_edge_sum(prev, current, next, x);
         out[x] = if majority {
             let threshold = if config.threshold == 0 {
                 (neighborhood_radius1_area(prev.is_some(), next.is_some(), x, width) / 2 + 1) as u32
@@ -143,21 +164,53 @@ fn write_neighborhood_radius1_row(
     }
 }
 
-#[inline]
-fn neighborhood_radius1_interior_sum(
-    prev: Option<&[u8]>,
-    current: &[u8],
-    next: Option<&[u8]>,
-    x: usize,
-) -> u32 {
-    row_triplet_sum(current, x)
-        + prev.map(|row| row_triplet_sum(row, x)).unwrap_or(0)
-        + next.map(|row| row_triplet_sum(row, x)).unwrap_or(0)
+/// Interior columns `1..width - 1` of one radius-1 neighborhood row: `out[i]`
+/// belongs to column `i + 1`, whose window starts at column `i` of each
+/// present row. Missing rows (frame edges) contribute nothing.
+struct NeighborhoodRow<'a> {
+    rows: [Option<&'a [u8]>; 3],
+    out: &'a mut [u8],
+    /// Majority: the minimum count; pruning: the largest count that clears.
+    level: u8,
 }
 
-#[inline]
-fn row_triplet_sum(row: &[u8], x: usize) -> u32 {
-    u32::from(row[x - 1] != 0) + u32::from(row[x] != 0) + u32::from(row[x + 1] != 0)
+/// [`NeighborhoodRow`] as a majority vote (`MAJORITY`) or a sparse prune.
+struct Neighborhood<'a, const MAJORITY: bool>(NeighborhoodRow<'a>);
+
+impl<const MAJORITY: bool> Neighborhood<'_, MAJORITY> {
+    #[inline(always)]
+    fn block<V: U8x>(&mut self, i: usize) {
+        let one = V::splat(1);
+        let mut count = V::splat(0);
+        for row in self.0.rows.into_iter().flatten() {
+            for dx in 0..3 {
+                count = count.saturating_add(nonzero(V::load(&row[i + dx..])).and(one));
+            }
+        }
+        let level = V::splat(self.0.level);
+        let value = if MAJORITY {
+            crate::luma_vector::at_least(count, self.0.level)
+        } else {
+            let current = V::load(&self.0.rows[1].expect("current row")[i + 1..]);
+            let clear = nonzero(current).and(count.gt_mask(level).not());
+            current.and(clear.not())
+        };
+        value.store(&mut self.0.out[i..]);
+    }
+}
+
+impl<const MAJORITY: bool> U8Kernel for Neighborhood<'_, MAJORITY> {
+    type Output = ();
+    #[inline(always)]
+    fn run<V: U8x>(mut self) {
+        let (blocks, tail) = block_starts(self.0.out.len(), V::LANES);
+        for i in blocks {
+            self.block::<V>(i);
+        }
+        for i in tail {
+            self.block::<Lane1>(i);
+        }
+    }
 }
 
 fn neighborhood_radius1_edge_sum(
@@ -305,4 +358,77 @@ pub(crate) fn clear_border_components(
         .chain((0..height).flat_map(|y| [(0, y), (last_x, y)]));
     span_fill_in_place(plane.data(), stride, width, height, queue, border, true, 0);
     Ok(())
+}
+
+#[cfg(test)]
+mod vector_tests {
+    use super::*;
+
+    /// The radius-1 rule pixel by pixel over the clipped window.
+    fn reference(rows: [Option<&[u8]>; 3], majority: bool, config: NeighborhoodConfig) -> Vec<u8> {
+        let current = rows[1].expect("current");
+        let width = current.len();
+        (0..width)
+            .map(|x| {
+                let (x0, x1) = (x.saturating_sub(1), (x + 1).min(width - 1));
+                let present = rows.iter().flatten().count();
+                let sum: u32 = rows
+                    .iter()
+                    .flatten()
+                    .map(|row| row[x0..=x1].iter().filter(|&&v| v != 0).count() as u32)
+                    .sum();
+                if majority {
+                    let area = (x1 - x0 + 1) * present;
+                    let level = if config.threshold == 0 {
+                        (area / 2 + 1) as u32
+                    } else {
+                        config.threshold
+                    };
+                    if sum >= level { 255 } else { 0 }
+                } else if current[x] != 0 && sum <= config.threshold.max(1) {
+                    0
+                } else {
+                    current[x]
+                }
+            })
+            .collect()
+    }
+
+    #[test]
+    fn radius1_rows_match_the_window_rule_for_every_edge_threshold_and_tail() {
+        for width in (1..72).chain([259]) {
+            let row = |seed: usize| -> Vec<u8> {
+                (0..width)
+                    .map(|x| [0u8, 255, 1, 0, 128, 255][(x * 7 + seed + x / 4) % 6])
+                    .collect()
+            };
+            let (prev, current, next) = (row(1), row(2), row(3));
+            for (has_prev, has_next) in [(true, true), (false, true), (true, false), (false, false)]
+            {
+                let rows = [
+                    has_prev.then_some(&prev[..]),
+                    Some(&current[..]),
+                    has_next.then_some(&next[..]),
+                ];
+                for threshold in [0u32, 1, 2, 4, 5, 9, 10, 300] {
+                    let config = NeighborhoodConfig {
+                        radius: 1,
+                        threshold,
+                    };
+                    for majority in [false, true] {
+                        let mut out = vec![7u8; width];
+                        write_neighborhood_radius1_row(
+                            rows[0], &current, rows[2], &mut out, majority, config,
+                        );
+                        assert_eq!(
+                            out,
+                            reference(rows, majority, config),
+                            "width={width} prev={has_prev} next={has_next} \
+                             threshold={threshold} majority={majority}"
+                        );
+                    }
+                }
+            }
+        }
+    }
 }

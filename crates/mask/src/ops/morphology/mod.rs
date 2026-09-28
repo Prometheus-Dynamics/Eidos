@@ -62,16 +62,17 @@ impl Morphology {
         validate_morphology_args(args.src, args.dst)?;
         self.refresh_kernel_offsets(&config.kernel)?;
         self.metrics.select_path(CvPathKind::Native);
-        self.metrics.select_backend(morphology_backend(
+        let fallback = morphology_backend(
             matches!(config.kernel, MorphologyKernel::Rect { radius: 1 }),
             descriptor.width as usize,
             descriptor.height as usize,
-        ));
-
-        let result = match config.kernel {
-            MorphologyKernel::Rect { radius } => self.apply_rect_op(args, config.op, radius),
-            _ => self.apply_configurable_kernel(args, config.op),
-        };
+        );
+        let (result, backend) =
+            eidos_frame::backend_tally::tally(fallback, || match config.kernel {
+                MorphologyKernel::Rect { radius } => self.apply_rect_op(args, config.op, radius),
+                _ => self.apply_configurable_kernel(args, config.op),
+            });
+        self.metrics.select_backend(backend);
         if let Ok(report) = result.as_ref() {
             self.record_success(descriptor.width, descriptor.height, *report);
         }
@@ -221,13 +222,17 @@ impl Morphology {
         );
         validate_morphology_args(args.src, args.dst)?;
         self.metrics.select_path(CvPathKind::Native);
-        self.metrics.select_backend(morphology_backend(
+        // Routes that note their rows report what ran; the rest keep the
+        // route label.
+        let fallback = morphology_backend(
             self.config.radius == 1,
             descriptor.width as usize,
             descriptor.height as usize,
-        ));
-
-        let result = self.apply_rect_op(args, self.config.op, self.config.radius);
+        );
+        let (op, radius) = (self.config.op, self.config.radius);
+        let (result, backend) =
+            eidos_frame::backend_tally::tally(fallback, || self.apply_rect_op(args, op, radius));
+        self.metrics.select_backend(backend);
         if let Ok(report) = result.as_ref() {
             self.record_success(descriptor.width, descriptor.height, *report);
         }
@@ -243,8 +248,8 @@ impl Morphology {
     ) -> EidosResult<eidos_frame::row_execution::ExecutionSummary> {
         if should_use_packed_rect(args.src, radius) {
             // Single rect erode/dilate passes replace the scalar packed route
-            // with a separable byte min/max that the compiler vectorizes,
-            // avoiding the bit pack/unpack cost. Profiles with explicit
+            // with a separable byte min/max on the vector layer, avoiding
+            // the bit pack/unpack cost. Profiles with explicit radius-1
             // vector routes keep them.
             if matches!(op, MorphologyOp::Erode | MorphologyOp::Dilate) {
                 return morphology_rect_separable_bytes(
@@ -739,8 +744,9 @@ fn should_use_packed_rect(src: &MaskFrame, radius: usize) -> bool {
     const MIN_PACKED_WIDTH: usize = 64;
     const MIN_PACKED_PIXELS: usize = 16 * 1024;
 
-    // Radius 2 has no vector backend, so enabling an optimized feature must
-    // not disable its faster packed scalar implementation. Keep the existing
+    // Radius 2 takes this route in every profile: erode and dilate run the
+    // separable byte rows on the vector layer, the other ops stay packed.
+    // Keep the existing
     // radius-1 policy until its packed and accelerated routes are compared
     // independently for each feature profile.
     let supported_in_profile = radius == 2

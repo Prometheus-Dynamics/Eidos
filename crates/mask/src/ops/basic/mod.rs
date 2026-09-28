@@ -27,15 +27,26 @@ impl InvertMask {
         validate_mask_dst(args.mask)?;
         validate_writable(args.mask.as_frame_mut())?;
         self.metrics.select_path(CvPathKind::Native);
-        self.metrics.select_backend(mask_pointwise_backend());
-        let result = eidos_frame::row_execution::for_each_visible_row_mut(
-            args.mask.as_frame_mut(),
-            0,
-            |_, row| {
-                eidos_frame::invert_mask_row(row);
-                Ok(())
-            },
-        );
+        // Native x86/NEON lanes run the vector rows; on `wide` they measured
+        // 1.1-1.16x slower than the eidos-frame word rows (2160x2880). Only
+        // the vector rows note their backend; the word rows are the fallback.
+        let native = crate::luma_vector::native_lanes();
+        let (result, backend) =
+            eidos_frame::backend_tally::tally(CvBackendKind::ScalarSpecialized, || {
+                eidos_frame::row_execution::for_each_visible_row_mut(
+                    args.mask.as_frame_mut(),
+                    0,
+                    |_, row| {
+                        if native {
+                            crate::luma_vector::map_in_place(crate::luma_vector::Not, row);
+                        } else {
+                            eidos_frame::invert_mask_row(row);
+                        }
+                        Ok(())
+                    },
+                )
+            });
+        self.metrics.select_backend(backend);
         if let Ok(execution) = &result {
             execution.record_into(&mut self.metrics);
             let pixels = u64::from(descriptor.width) * u64::from(descriptor.height);
@@ -54,18 +65,6 @@ impl Default for InvertMask {
 }
 
 eidos_core::impl_cv_instrumented_op!(InvertMask, CvOperationId::MaskInvert);
-
-fn mask_pointwise_backend() -> CvBackendKind {
-    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
-    if eidos_core::detected_neon_features().supports(eidos_core::NeonFeature::Neon) {
-        return CvBackendKind::Neon;
-    }
-    #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
-    if eidos_core::detected_x86_features().supports(eidos_core::X86Feature::Sse2) {
-        return CvBackendKind::X86Sse2;
-    }
-    CvBackendKind::ScalarSpecialized
-}
 
 const INVERT_MASK_PATHS: &[CvPathDeclaration] =
     &[invert_mask_path(FourCc::R8), invert_mask_path(FourCc::GREY)];

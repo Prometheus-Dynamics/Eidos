@@ -491,10 +491,14 @@ fn assert_packed_rect_morphology(radius: usize) {
                     assert_eq!(morphology.packed_src.height(), HEIGHT as u32);
                     assert!(morphology.scratch_capacity_bytes() >= WIDTH * HEIGHT / 8 * 2);
                 }
-                assert_eq!(
-                    morphology.metrics().selected_backend,
+                // Separable byte rows run on the vector layer; packed ops
+                // are scalar.
+                let expected_backend = if matches!(op, MorphologyOp::Erode | MorphologyOp::Dilate) {
+                    crate::luma_vector::native_or_scalar_backend()
+                } else {
                     eidos_core::CvBackendKind::ScalarSpecialized
-                );
+                };
+                assert_eq!(morphology.metrics().selected_backend, expected_backend);
                 assert_eq!(
                     morphology.metrics().selected_parallelism,
                     CvParallelismKind::Serial
@@ -1307,7 +1311,17 @@ fn binary_morphology_parallel_routes_match_serial_and_preserve_padding_for_nativ
                 assert_eq!(parallel.metrics().worker_threads, 4);
             }
 
-            if radius == 1 {
+            // With native lanes, top-hat and black-hat write their output with
+            // the vector combine rows, as do radius-2 separable erode and dilate.
+            let vector_output = (radius == 1
+                && matches!(op, MorphologyOp::TopHat | MorphologyOp::BlackHat))
+                || (radius == 2 && matches!(op, MorphologyOp::Erode | MorphologyOp::Dilate));
+            if vector_output && crate::luma_vector::native_lanes() {
+                assert_eq!(
+                    parallel.metrics().selected_backend,
+                    crate::luma_vector::selected_backend()
+                );
+            } else if radius == 1 {
                 assert_binary_3x3_backend(parallel.metrics().selected_backend);
             } else {
                 assert_eq!(
