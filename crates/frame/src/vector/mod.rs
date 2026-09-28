@@ -188,6 +188,15 @@ pub trait U8x: Copy + sealed::Sealed {
         }
         Self::load(&lanes)
     }
+    /// Replaces each lane `i` with `table[i]`.
+    fn lookup256(self, table: &[u8; 256]) -> Self {
+        let mut lanes = [0u8; 32];
+        self.store(&mut lanes);
+        for lane in &mut lanes[..Self::LANES] {
+            *lane = table[usize::from(*lane)];
+        }
+        Self::load(&lanes)
+    }
     /// Sum of `|self - other|` over all lanes.
     fn sum_abs_diff(self, other: Self) -> u32 {
         let mut lanes = [0u8; 32];
@@ -384,27 +393,40 @@ pub type F32Of<V> = <I32Of<V> as I32x>::F32;
 /// The signed 32-bit lane type reached from `V` by widening twice.
 pub type I32Of<V> = <<V as U8x>::I16 as I16x>::I32;
 
-/// Applies `f` lane by lane to three registers at 32-bit precision, then
+/// A per-pixel transform of three channels at 32-bit precision, written
+/// once for every lane type; [`map3_i32`] applies it to whole registers.
+pub trait Map3I32: Copy {
+    fn map<V: U8x>(self, channels: [I32Of<V>; 3]) -> [I32Of<V>; 3];
+}
+
+/// Applies `map` to matching 32-bit quarters of three registers, then
 /// narrows the results back with saturation to `0..=255`.
 ///
-/// Each register widens into four 32-bit quarters; `f` sees matching
-/// quarters of the three inputs together, so it is written as plain
-/// per-pixel arithmetic on `I32x` values.
+/// The transform is a trait impl, not a closure: closures and array adaptors
+/// are separate functions that LLVM does not always inline into the
+/// `target_feature` entry, and intrinsics outside it compile to calls.
 #[inline(always)]
-pub fn map3_i32<V: U8x>(channels: [V; 3], f: impl Fn([I32Of<V>; 3]) -> [I32Of<V>; 3]) -> [V; 3] {
-    let wide16 = channels.map(U8x::widen);
-    let halves: [[[I32Of<V>; 2]; 3]; 2] = std::array::from_fn(|half| {
-        let wide32 = [0, 1, 2].map(|channel| wide16[channel][half].widen());
-        let quarters =
-            [0, 1].map(|quarter| f([wide32[0][quarter], wide32[1][quarter], wide32[2][quarter]]));
-        std::array::from_fn(|channel| [quarters[0][channel], quarters[1][channel]])
-    });
-    std::array::from_fn(|channel| {
-        V::narrow_sat([
-            I16x::narrow_sat(halves[0][channel]),
-            I16x::narrow_sat(halves[1][channel]),
-        ])
-    })
+pub fn map3_i32<V: U8x, M: Map3I32>(map: M, [a, b, c]: [V; 3]) -> [V; 3] {
+    let ([a0, a1], [b0, b1], [c0, c1]) = (a.widen(), b.widen(), c.widen());
+    let low = map3_half::<V, M>(map, a0, b0, c0);
+    let high = map3_half::<V, M>(map, a1, b1, c1);
+    [
+        V::narrow_sat([low[0], high[0]]),
+        V::narrow_sat([low[1], high[1]]),
+        V::narrow_sat([low[2], high[2]]),
+    ]
+}
+
+#[inline(always)]
+fn map3_half<V: U8x, M: Map3I32>(map: M, a: V::I16, b: V::I16, c: V::I16) -> [V::I16; 3] {
+    let ([a0, a1], [b0, b1], [c0, c1]) = (a.widen(), b.widen(), c.widen());
+    let low = map.map::<V>([a0, b0, c0]);
+    let high = map.map::<V>([a1, b1, c1]);
+    [
+        I16x::narrow_sat([low[0], high[0]]),
+        I16x::narrow_sat([low[1], high[1]]),
+        I16x::narrow_sat([low[2], high[2]]),
+    ]
 }
 
 /// A kernel written once over every lane type.

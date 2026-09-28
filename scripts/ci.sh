@@ -25,5 +25,8 @@ else
     echo "==> Skipping AArch64 clippy ($aarch64_target not installed)"
 fi
 
+echo "==> Checking that vector kernels inline their x86 intrinsics"
+./scripts/check-inlined-intrinsics.sh
+
 echo "==> Running tests"
 cargo test --workspace

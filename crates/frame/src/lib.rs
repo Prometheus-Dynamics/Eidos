@@ -15,7 +15,6 @@ pub type EidosResult<T> = Result<T, EidosError>;
 
 mod allocation;
 pub mod backend_tally;
-pub mod byte_table;
 mod output;
 mod pixels;
 #[doc(hidden)]

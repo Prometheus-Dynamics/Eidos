@@ -5,7 +5,6 @@ use super::color_math::{
 };
 use crate::{ColorAdjustConfig, EidosResult, Rgb8};
 use eidos_core::{CvBackendKind, EidosError, LumaFrame};
-use eidos_frame::byte_table::ByteTable;
 use eidos_frame::{
     FrameFormatClass, PackedChannels, read_rgb8, try_rgb_to_ycbcr_packed_row_accelerated,
     try_ycbcr_to_rgb_packed_row_accelerated, write_rgb8,
@@ -34,20 +33,17 @@ pub(crate) struct PackedAdjustmentPlan {
     channels: PackedChannels,
     width: usize,
     lut: Option<[u8; 256]>,
-    /// The table on vector lanes, where 16-byte lookups are native byte
-    /// shuffles (AVX2, NEON); SSE2 and the portable lanes keep the scalar
-    /// table loop.
-    vector_table: Option<ByteTable>,
+    /// Whether `lut` runs on vector lanes: where table lookups are native
+    /// byte shuffles (AVX2, NEON); SSE2 and the portable lanes keep the
+    /// scalar table loop.
+    vector_table: bool,
 }
 
 impl PackedAdjustmentPlan {
     pub(crate) fn new(config: ColorAdjustConfig, channels: PackedChannels, width: usize) -> Self {
         let lut =
             (config.saturation == 1.0 && config.hue_degrees == 0.0).then(|| adjustment_lut(config));
-        let vector_table = lut
-            .as_ref()
-            .filter(|_| eidos_frame::vector::fast_channel_split())
-            .map(ByteTable::new);
+        let vector_table = lut.is_some() && eidos_frame::vector::fast_channel_split();
         Self {
             config,
             channels,
@@ -59,10 +55,10 @@ impl PackedAdjustmentPlan {
 
     /// Adjusts one row in place and returns the backend that wrote it.
     pub(crate) fn apply_row(&self, row: &mut [u8]) -> CvBackendKind {
-        if let Some(table) = &self.vector_table {
-            return pixel_vector::color_table_row(self.channels, table, self.width, row);
-        }
         if let Some(lut) = &self.lut {
+            if self.vector_table {
+                return pixel_vector::color_table_row(self.channels, lut, self.width, row);
+            }
             adjust_row_with_lut(self.channels, self.width, row, lut);
             return CvBackendKind::ScalarSpecialized;
         }

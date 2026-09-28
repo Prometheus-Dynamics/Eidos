@@ -1,31 +1,26 @@
-//! 256-entry byte tables over luma rows on the vector layer, through
-//! [`ByteTable`].
+//! 256-entry byte tables over luma rows on the vector layer.
 
 use crate::lanes::{LaneStep, load_at, run_lanes};
 use eidos_core::CvBackendKind;
-use eidos_frame::byte_table::ByteTable;
 use eidos_frame::vector::{U8Kernel, U8x, dispatch};
 
 /// Replaces every byte of `row` with `table[byte]` and returns the columns
 /// full registers wrote and the backend that ran.
 pub(super) fn lookup_row_in_place(row: &mut [u8], table: &[u8; 256]) -> (usize, CvBackendKind) {
-    dispatch(Lookup {
-        row,
-        table: ByteTable::new(table),
-    })
+    dispatch(Lookup { row, table })
 }
 
 struct Lookup<'a> {
     row: &'a mut [u8],
-    table: ByteTable,
+    table: &'a [u8; 256],
 }
 
 impl LaneStep for Lookup<'_> {
     #[inline(always)]
     fn step<V: U8x>(&mut self, x: usize) {
         let value = load_at::<V>(self.row, x);
-        self.table
-            .lookup(value)
+        value
+            .lookup256(self.table)
             .store(&mut self.row[x..x + V::LANES]);
     }
 }

@@ -5,7 +5,6 @@
 
 use eidos_core::CvBackendKind;
 use eidos_frame::PackedChannels;
-use eidos_frame::byte_table::ByteTable;
 use eidos_frame::vector::{F32x, I16x, I32Of, I32x, Map2, U8x, map2_row};
 
 use super::vector_pixels::{
@@ -253,13 +252,13 @@ fn unpremultiply_quarter<V: U8x>(channel: I32Of<V>, alpha: I32Of<V>) -> I32Of<V>
 /// alpha, and returns the backend that ran.
 pub(crate) fn color_table_row(
     channels: PackedChannels,
-    table: &ByteTable,
+    table: &[u8; 256],
     width: usize,
     row: &mut [u8],
 ) -> CvBackendKind {
     struct Row<'a> {
         alpha: bool,
-        table: &'a ByteTable,
+        table: &'a [u8; 256],
         row: &'a mut [u8],
     }
     impl PixelBlocks for Row<'_> {
@@ -270,9 +269,9 @@ pub(crate) fn color_table_row(
                 let [c0, c1, c2, alpha] = V::load4(pixels);
                 V::store4(
                     [
-                        self.table.lookup(c0),
-                        self.table.lookup(c1),
-                        self.table.lookup(c2),
+                        c0.lookup256(self.table),
+                        c1.lookup256(self.table),
+                        c2.lookup256(self.table),
                         alpha,
                     ],
                     pixels,
@@ -281,7 +280,7 @@ pub(crate) fn color_table_row(
                 // Every byte of a three-channel row is a color byte.
                 let bytes = &mut self.row[pixel * 3..];
                 for part in bytes[..3 * V::LANES].chunks_exact_mut(V::LANES) {
-                    self.table.lookup(V::load(part)).store(part);
+                    V::load(part).lookup256(self.table).store(part);
                 }
             }
         }
@@ -539,13 +538,12 @@ mod tests {
     #[test]
     fn vector_color_table_rows_match_the_scalar_table_for_every_layout_and_tail() {
         let lut: [u8; 256] = std::array::from_fn(|v| (v as u8).wrapping_mul(167) ^ 0x5A);
-        let table = ByteTable::new(&lut);
         for channels in LAYOUTS {
             let bpp = channels.bytes_per_pixel();
             for width in widths().chain([256]) {
                 let original = row_bytes(width * bpp, width);
                 let mut row = original.clone();
-                color_table_row(channels, &table, width, &mut row);
+                color_table_row(channels, &lut, width, &mut row);
                 let mut expected = original.clone();
                 super::super::adjust_row_with_lut(channels, width, &mut expected, &lut);
                 assert_eq!(row, expected, "{channels:?} width={width}");

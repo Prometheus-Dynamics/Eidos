@@ -5,9 +5,7 @@
 //! [`ycbcr_to_rgb`](super::ycbcr_to_rgb), lane by lane, so every backend is
 //! byte-identical to the scalar rows.
 
-use eidos_frame::vector::{I32Of, I32x, U8x};
-
-use super::vector_pixels::PixelMap;
+use eidos_frame::vector::{I32Of, I32x, Map3I32, U8x};
 
 #[derive(Clone, Copy)]
 pub(super) struct RgbToYcbcr;
@@ -15,7 +13,7 @@ pub(super) struct RgbToYcbcr;
 #[derive(Clone, Copy)]
 pub(super) struct YcbcrToRgb;
 
-impl PixelMap for RgbToYcbcr {
+impl Map3I32 for RgbToYcbcr {
     #[inline(always)]
     fn map<V: U8x>(self, rgb: [I32Of<V>; 3]) -> [I32Of<V>; 3] {
         [
@@ -38,7 +36,7 @@ fn dot<V: U8x>([r, g, b]: [I32Of<V>; 3], base: i32, [cr, cg, cb]: [i32; 3]) -> I
         .shr::<16>()
 }
 
-impl PixelMap for YcbcrToRgb {
+impl Map3I32 for YcbcrToRgb {
     #[inline(always)]
     fn map<V: U8x>(self, [y, cb, cr]: [I32Of<V>; 3]) -> [I32Of<V>; 3] {
         let k = I32Of::<V>::splat;

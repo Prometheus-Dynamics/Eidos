@@ -294,6 +294,18 @@ impl U8x for Avx2U8 {
             Self(_mm256_shuffle_epi8(table, index))
         }
     }
+    /// Sixteen `lookup16` over the table's 16-byte slices: XOR with `16 * k`
+    /// brings exactly the lanes whose high nibble is `k` below 16, and the
+    /// shuffle zeroes the rest, so OR-ing the slices yields `table[lane]`.
+    #[inline(always)]
+    fn lookup256(self, table: &[u8; 256]) -> Self {
+        let (slices, _) = table.as_chunks::<16>();
+        let mut out = self.lookup16(&slices[0]);
+        for (k, slice) in slices.iter().enumerate().skip(1) {
+            out = out.or(self.xor(Self::splat(16 * k as u8)).lookup16(slice));
+        }
+        out
+    }
     #[inline(always)]
     fn sum_abs_diff(self, other: Self) -> u32 {
         unsafe {

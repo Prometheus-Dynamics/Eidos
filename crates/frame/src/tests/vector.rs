@@ -766,3 +766,29 @@ fn every_backend_reverses_four_byte_groups() {
     }
     assert_eq!(Lane1(9).reverse_quads(), Lane1(9));
 }
+
+struct Lookup256Job([u8; 256]);
+
+impl U8Kernel for Lookup256Job {
+    type Output = Vec<u8>;
+    fn run<V: U8x>(self) -> Vec<u8> {
+        let values: Vec<u8> = (0..=255).collect();
+        let mut out = vec![0; 256];
+        for (src, dst) in values
+            .chunks_exact(V::LANES)
+            .zip(out.chunks_exact_mut(V::LANES))
+        {
+            V::load(src).lookup256(&self.0).store(dst);
+        }
+        out
+    }
+}
+
+#[test]
+fn every_backend_looks_every_byte_up_in_a_256_entry_table() {
+    let table: [u8; 256] = std::array::from_fn(|v| (v as u8).wrapping_mul(167) ^ 0x5A);
+    for (backend, out) in for_each_backend(|| Lookup256Job(table)) {
+        assert_eq!(out, table, "backend {backend:?}");
+    }
+    assert_eq!(Lane1(200).lookup256(&table), Lane1(table[200]));
+}

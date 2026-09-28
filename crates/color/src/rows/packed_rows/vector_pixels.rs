@@ -8,7 +8,7 @@
 
 use eidos_core::{CvBackendKind, EidosError, EidosResult};
 use eidos_frame::PackedChannels;
-use eidos_frame::vector::{F32x, I16x, I32Of, I32x, Lane1, U8Kernel, U8x, dispatch};
+use eidos_frame::vector::{F32x, I16x, I32x, Lane1, Map3I32, U8Kernel, U8x, dispatch, map3_i32};
 
 /// Loads `V::LANES` pixels as `[r, g, b]` and the alpha register, if any.
 #[inline(always)]
@@ -155,47 +155,9 @@ pub(crate) fn in_range<V: U8x>(value: V, min: V, max: V) -> V {
     value.max(min).min(max).eq_mask(value)
 }
 
-/// A per-pixel three-channel transform at 32-bit precision, written once
-/// for every lane type.
-pub(crate) trait PixelMap: Copy {
-    fn map<V: U8x>(self, rgb: [I32Of<V>; 3]) -> [I32Of<V>; 3];
-}
-
-/// Applies `map` to matching 32-bit quarters of three registers, then
-/// narrows back with saturation to `0..=255`.
-///
-/// Written out instead of through `vector::map3_i32`: its closures and array
-/// adaptors are separate functions that LLVM does not always inline into the
-/// `target_feature` entry, and intrinsics outside it compile to calls.
-#[inline(always)]
-fn map_quarters<V: U8x, M: PixelMap>(map: M, [r, g, b]: [V; 3]) -> [V; 3] {
-    let ([r0, r1], [g0, g1], [b0, b1]) = (r.widen(), g.widen(), b.widen());
-    let [lo, hi] = [
-        map_half::<V, M>(map, r0, g0, b0),
-        map_half::<V, M>(map, r1, g1, b1),
-    ];
-    [
-        V::narrow_sat([lo[0], hi[0]]),
-        V::narrow_sat([lo[1], hi[1]]),
-        V::narrow_sat([lo[2], hi[2]]),
-    ]
-}
-
-#[inline(always)]
-fn map_half<V: U8x, M: PixelMap>(map: M, r: V::I16, g: V::I16, b: V::I16) -> [V::I16; 3] {
-    let ([r0, r1], [g0, g1], [b0, b1]) = (r.widen(), g.widen(), b.widen());
-    let lo = map.map::<V>([r0, g0, b0]);
-    let hi = map.map::<V>([r1, g1, b1]);
-    [
-        I16x::narrow_sat([lo[0], hi[0]]),
-        I16x::narrow_sat([lo[1], hi[1]]),
-        I16x::narrow_sat([lo[2], hi[2]]),
-    ]
-}
-
 /// Converts one row of `width` pixels with `map`, on the best available
 /// backend, and returns the backend that ran.
-pub(crate) fn map_rgb_row<M: PixelMap>(
+pub(crate) fn map_rgb_row<M: Map3I32>(
     map: M,
     src_channels: PackedChannels,
     dst_channels: PackedChannels,
@@ -219,14 +181,14 @@ pub(crate) fn map_rgb_row<M: PixelMap>(
         src: &'a [u8],
         dst: &'a mut [u8],
     }
-    impl<M: PixelMap> PixelBlocks for Row<'_, M> {
+    impl<M: Map3I32> PixelBlocks for Row<'_, M> {
         #[inline(always)]
         fn block<V: U8x>(&mut self, pixel: usize) {
             let (rgb, alpha) = load_rgb::<V>(
                 self.src_channels,
                 &self.src[pixel * self.src_channels.bytes_per_pixel()..],
             );
-            let converted = map_quarters::<V, M>(self.map, rgb);
+            let converted = map3_i32::<V, M>(self.map, rgb);
             store_rgb(
                 self.dst_channels,
                 &mut self.dst[pixel * self.dst_channels.bytes_per_pixel()..],
@@ -249,7 +211,7 @@ pub(crate) fn map_rgb_row<M: PixelMap>(
 
 /// [`map_rgb_row`] over every visible row, returning the backend that ran.
 /// A frame without rows reports `ScalarSpecialized`.
-pub(crate) fn map_rgb_rows<M: PixelMap>(
+pub(crate) fn map_rgb_rows<M: Map3I32>(
     map: M,
     src_channels: PackedChannels,
     dst_channels: PackedChannels,

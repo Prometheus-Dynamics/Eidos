@@ -1381,12 +1381,15 @@ fn speckle_yuyv_odd_height_runs_vector_tail_under_rayon() {
     );
 }
 
-#[cfg(all(feature = "neon", target_arch = "aarch64"))]
+#[cfg(all(feature = "rayon", all(feature = "neon", target_arch = "aarch64")))]
 fn expected_median_3x3_backend() -> CvBackendKind {
     CvBackendKind::Neon
 }
 
-#[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
+#[cfg(all(
+    feature = "rayon",
+    all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))
+))]
 fn expected_median_3x3_backend() -> CvBackendKind {
     if eidos_core::detected_x86_features().supports(eidos_core::X86Feature::Sse2) {
         CvBackendKind::X86Sse2
@@ -1397,11 +1400,15 @@ fn expected_median_3x3_backend() -> CvBackendKind {
 
 #[cfg(all(
     feature = "rayon",
-    not(any(
-        all(feature = "neon", target_arch = "aarch64"),
-        all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))
-    ))
+    all(
+        feature = "rayon",
+        not(any(
+            all(feature = "neon", target_arch = "aarch64"),
+            all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))
+        ))
+    )
 ))]
+
 fn expected_median_3x3_backend() -> CvBackendKind {
     #[cfg(feature = "simd")]
     if eidos_frame::row_kernels::simd::is_preferred_u8_backend() {

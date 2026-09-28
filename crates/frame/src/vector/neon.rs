@@ -57,6 +57,26 @@ impl U8x for NeonU8 {
     fn lookup16(self, table: &[u8; 16]) -> Self {
         Self(unsafe { vqtbl1q_u8(vld1q_u8(table.as_ptr()), self.0) })
     }
+    /// Four 64-byte `tbl` lookups; each zeroes lanes outside its quarter,
+    /// and stepping the index down by 64 wraps lower lanes out of range.
+    #[inline(always)]
+    fn lookup256(self, table: &[u8; 256]) -> Self {
+        unsafe {
+            let step = vdupq_n_u8(64);
+            let index1 = vsubq_u8(self.0, step);
+            let index2 = vsubq_u8(index1, step);
+            let index3 = vsubq_u8(index2, step);
+            let low = vorrq_u8(
+                vqtbl4q_u8(vld1q_u8_x4(table.as_ptr()), self.0),
+                vqtbl4q_u8(vld1q_u8_x4(table[64..].as_ptr()), index1),
+            );
+            let high = vorrq_u8(
+                vqtbl4q_u8(vld1q_u8_x4(table[128..].as_ptr()), index2),
+                vqtbl4q_u8(vld1q_u8_x4(table[192..].as_ptr()), index3),
+            );
+            Self(vorrq_u8(low, high))
+        }
+    }
     #[inline(always)]
     fn sum_abs_diff(self, other: Self) -> u32 {
         u32::from(unsafe { vaddlvq_u8(vabdq_u8(self.0, other.0)) })

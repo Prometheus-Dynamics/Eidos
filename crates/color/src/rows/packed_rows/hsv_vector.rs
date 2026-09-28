@@ -6,9 +6,9 @@
 //! [`encoded_hsv_to_rgb`](super::super::color_math::encoded_hsv_to_rgb).
 //! Both are checked against the scalar rows for every 24-bit input.
 
-use eidos_frame::vector::{F32Of, F32x, I32Of, I32x, U8x};
+use eidos_frame::vector::{F32Of, F32x, I32Of, I32x, Map3I32, U8x};
 
-use super::vector_pixels::{PixelMap, round_non_negative};
+use super::vector_pixels::round_non_negative;
 
 #[derive(Clone, Copy)]
 pub(super) struct RgbToHsv;
@@ -16,7 +16,7 @@ pub(super) struct RgbToHsv;
 #[derive(Clone, Copy)]
 pub(super) struct HsvToRgb;
 
-impl PixelMap for RgbToHsv {
+impl Map3I32 for RgbToHsv {
     #[inline(always)]
     fn map<V: U8x>(self, [r, g, b]: [I32Of<V>; 3]) -> [I32Of<V>; 3] {
         let k = I32Of::<V>::splat;
@@ -47,7 +47,7 @@ impl PixelMap for RgbToHsv {
     }
 }
 
-impl PixelMap for HsvToRgb {
+impl Map3I32 for HsvToRgb {
     #[inline(always)]
     fn map<V: U8x>(self, [h, s, v]: [I32Of<V>; 3]) -> [I32Of<V>; 3] {
         let k = I32Of::<V>::splat;

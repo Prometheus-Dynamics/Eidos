@@ -50,6 +50,9 @@ jobs:
       - name: Run clippy
         run: cargo clippy --workspace --all-targets --all-features -- -D warnings
 
+      - name: Check vector kernels inline their x86 intrinsics
+        run: ./scripts/check-inlined-intrinsics.sh
+
       - name: Build docs
         run: cargo doc --workspace --no-deps
 
