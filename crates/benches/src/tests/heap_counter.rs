@@ -119,10 +119,14 @@ fn preloaded_shim_is_read_by_the_rust_harness() {
         .and_then(Path::parent)
         .expect("target profile directory")
         .join("heap_counter-test");
-    let build = Command::new("bash")
-        .arg(repo_root().join("tools/heap_counter/build.sh"))
-        .arg(&out_dir)
-        .output();
+    // Cross-compiled test binaries (the CM5 runs them over ssh) have no
+    // source tree to build the shim from.
+    let script = repo_root().join("tools/heap_counter/build.sh");
+    if !script.is_file() {
+        eprintln!("skipping: {} is not on this host", script.display());
+        return;
+    }
+    let build = Command::new("bash").arg(&script).arg(&out_dir).output();
     let Ok(build) = build else {
         eprintln!("skipping: bash is unavailable to build the heap counter shim");
         return;
