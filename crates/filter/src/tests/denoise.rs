@@ -2113,13 +2113,10 @@ fn bilateral_parallel_rows_match_serial_across_supported_luma_sources() {
         );
         assert_eq!(serial.metrics().selected_path, expected_path);
         assert_eq!(parallel.metrics().selected_path, expected_path);
-        assert_eq!(
-            serial.metrics().selected_backend,
-            CvBackendKind::ScalarSpecialized
-        );
+        // Both executors run the same rows, so they report the same backend.
         assert_eq!(
             parallel.metrics().selected_backend,
-            CvBackendKind::ScalarSpecialized
+            serial.metrics().selected_backend
         );
         assert_eq!(
             serial.metrics().selected_parallelism,
@@ -2319,14 +2316,10 @@ fn fast_guided_parallel_rows_match_serial_for_native_formats_and_subsampling() {
             );
             assert_eq!(serial.metrics().selected_path, CvPathKind::Native);
             assert_eq!(parallel.metrics().selected_path, CvPathKind::Native);
-            assert_eq!(
-                serial.metrics().selected_backend,
-                CvBackendKind::ScalarSpecialized
-            );
-            assert_eq!(
-                parallel.metrics().selected_backend,
-                CvBackendKind::ScalarSpecialized
-            );
+            // The output pass runs full registers over every row.
+            let expected_backend = expected_lane_rows_backend(WIDTH, 0, WIDTH);
+            assert_eq!(serial.metrics().selected_backend, expected_backend);
+            assert_eq!(parallel.metrics().selected_backend, expected_backend);
             assert_eq!(
                 serial.metrics().selected_parallelism,
                 CvParallelismKind::Serial

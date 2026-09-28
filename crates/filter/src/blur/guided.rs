@@ -1,4 +1,5 @@
 use super::*;
+use crate::blur::guided_output::{guided_output_pixel, guided_output_row};
 use eidos_frame::row_execution;
 #[cfg(feature = "rayon")]
 use rayon::prelude::*;
@@ -130,17 +131,20 @@ impl FastGuidedFilter {
         }
 
         let row_start = Instant::now();
-        let result = fast_guided_rows(
-            self.config,
-            src_rows,
-            args.dst.as_frame_mut(),
-            &mut self.integral,
-            &mut self.squared_integral,
-            &mut self.coeff_a,
-            &mut self.coeff_b,
-            &mut self.f32_integral,
-            &mut self.low_luma,
-        );
+        let (result, backend) =
+            eidos_frame::backend_tally::tally(CvBackendKind::ScalarSpecialized, || {
+                fast_guided_rows(
+                    self.config,
+                    src_rows,
+                    args.dst.as_frame_mut(),
+                    &mut self.integral,
+                    &mut self.squared_integral,
+                    &mut self.coeff_a,
+                    &mut self.coeff_b,
+                    &mut self.f32_integral,
+                    &mut self.low_luma,
+                )
+            });
         let (result, execution) = match result {
             Ok(report) => (Ok(()), Some(report)),
             Err(err) => (Err(err), None),
@@ -148,8 +152,7 @@ impl FastGuidedFilter {
         self.metrics
             .record_stage_timing(2, row_start.elapsed().as_nanos());
         if result.is_ok() {
-            self.metrics
-                .select_backend(CvBackendKind::ScalarSpecialized);
+            self.metrics.select_backend(backend);
             self.metrics.select_parallelism(
                 if execution.is_some_and(|report| report.used_rayon()) {
                     CvParallelismKind::Rayon
@@ -268,12 +271,13 @@ fn fast_guided_rows(
     );
     row_execution::for_each_visible_row_mut(dst, 0, |y, dst_data| {
         let src_row = src.row(y)?;
-        let src_data = src_row.data();
-        for x in 0..width {
-            let index = y * width + x;
-            let q = coeff_a[index] * src_data[x] as f32 + coeff_b[index];
-            dst_data[x] = q.round().clamp(0.0, 255.0) as u8;
-        }
+        let row = y * width..(y + 1) * width;
+        guided_output_row_noted(
+            output_row_source(src_row.data(), width)?,
+            &coeff_a[row.clone()],
+            &coeff_b[row],
+            output_row_destination(dst_data, width)?,
+        );
         Ok(())
     })
 }
@@ -369,18 +373,58 @@ fn fast_guided_rows_subsampled(
         coeff_b,
         use_rayon,
     );
-    row_execution::for_each_visible_row_mut(dst, 0, |y, dst_data| {
-        let src_row = src.row(y)?;
-        let src_data = src_row.data();
-        let low_y = (y / subsampling).min(low_height - 1);
-        for x in 0..width {
-            let low_x = (x / subsampling).min(low_width - 1);
-            let low_index = low_y * low_width + low_x;
-            let q = coeff_a[low_index] * src_data[x] as f32 + coeff_b[low_index];
-            dst_data[x] = q.round().clamp(0.0, 255.0) as u8;
-        }
-        Ok(())
+    // Each output row expands its low-resolution coefficient rows to full
+    // width once, then runs the full-resolution output pass.
+    row_execution::for_each_visible_row_mut_with_state(
+        dst,
+        0,
+        || (vec![0.0f32; width], vec![0.0f32; width]),
+        |(a_row, b_row), y, dst_data| {
+            let src_row = src.row(y)?;
+            let low_row = (y / subsampling).min(low_height - 1) * low_width;
+            let low_a = &coeff_a[low_row..low_row + low_width];
+            let low_b = &coeff_b[low_row..low_row + low_width];
+            for (x, (a, b)) in a_row.iter_mut().zip(b_row.iter_mut()).enumerate() {
+                let low_x = (x / subsampling).min(low_width - 1);
+                *a = low_a[low_x];
+                *b = low_b[low_x];
+            }
+            guided_output_row_noted(
+                output_row_source(src_row.data(), width)?,
+                a_row,
+                b_row,
+                output_row_destination(dst_data, width)?,
+            );
+            Ok(())
+        },
+    )
+}
+
+/// Writes one output row and notes the backend of its pixels. The default
+/// build keeps the scalar pass: the portable arrays measured level with it.
+fn guided_output_row_noted(src: &[u8], a: &[f32], b: &[f32], dst: &mut [u8]) {
+    if cfg!(any(feature = "simd", feature = "x86", feature = "neon")) {
+        let (vector, backend) = guided_output_row(src, a, b, dst);
+        crate::backend::note_vector_row(backend, dst.len(), vector);
+        return;
+    }
+    for (((dst, &src), &a), &b) in dst.iter_mut().zip(src).zip(a).zip(b) {
+        *dst = guided_output_pixel(src, a, b);
+    }
+    eidos_frame::backend_tally::note(CvBackendKind::ScalarSpecialized, dst.len());
+}
+
+fn output_row_source(row: &[u8], width: usize) -> EidosResult<&[u8]> {
+    row.get(..width).ok_or(EidosError::InvalidFrameDescriptor {
+        reason: "guided-filter source row is shorter than visible width",
     })
+}
+
+fn output_row_destination(row: &mut [u8], width: usize) -> EidosResult<&mut [u8]> {
+    row.get_mut(..width)
+        .ok_or(EidosError::InvalidFrameDescriptor {
+            reason: "guided-filter destination row is shorter than visible width",
+        })
 }
 
 fn downsample_luma_nearest(

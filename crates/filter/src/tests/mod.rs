@@ -6,14 +6,19 @@ use eidos_core::{
 use eidos_frame::{LumaPolicy, luma_source};
 use eidos_test_fixtures::{FixtureFormat, FixturePattern, FixtureSize, FrameFixture};
 mod adjustments_pyramid;
+mod bilateral_routes;
 mod box_blur;
 mod clahe;
 mod contrast_affine;
 mod convolution;
+mod convolve_f32_yuyv;
 mod denoise;
 mod dog_nms;
+mod dog_vector;
 mod edges;
 mod gaussian;
+mod gradient_output;
+mod guided_routes;
 mod local_filters;
 mod median5_routes;
 mod normalize;
@@ -23,14 +28,7 @@ mod window_normalize;
 
 /// The backend `vector::dispatch` selects here and its register width.
 fn dispatched_vector_backend() -> (CvBackendKind, usize) {
-    struct Probe;
-    impl eidos_frame::vector::U8Kernel for Probe {
-        type Output = usize;
-        fn run<V: eidos_frame::vector::U8x>(self) -> usize {
-            V::LANES
-        }
-    }
-    let (lanes, backend) = eidos_frame::vector::dispatch(Probe);
+    let (lanes, backend) = crate::lanes::dispatched_lanes();
     (backend, lanes)
 }
 

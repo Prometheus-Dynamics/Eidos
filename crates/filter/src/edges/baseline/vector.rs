@@ -1,7 +1,6 @@
 //! 3x3 clamp-border Sobel, Prewitt, Scharr and Laplacian on the vector layer.
 //!
-//! `EdgeLuma` picks per kernel and build whether this route runs; Prewitt is
-//! kept here for completeness of the kernel set and its tests.
+//! `EdgeLuma` picks per kernel and build whether this route runs.
 //!
 //! Each output register loads its nine taps from the luma rows and works in
 //! 16-bit lanes: a gradient's `|gx| + |gy|` is at most `8160` (Scharr), so
@@ -10,8 +9,20 @@
 //! taps and run as scalar code.
 
 use super::*;
-use crate::lanes::{LaneStep, run_lanes};
+use crate::lanes::{LaneStep, for_each_clamped_row_triple, run_lanes, shifted_views};
 use eidos_frame::vector::{I16x, U8Kernel, U8x, dispatch};
+
+/// Whether Sobel, Prewitt and Scharr run on this vector layer: `wide`-only
+/// builds, where it is level with or faster than the scalar-backed routes.
+/// The x86 and NEON builds keep their hand-written gradient kernels.
+pub(crate) const VECTOR_LAYER_GRADIENTS: bool = cfg!(feature = "simd")
+    && !cfg!(any(
+        all(
+            feature = "x86",
+            any(target_arch = "x86", target_arch = "x86_64")
+        ),
+        all(feature = "neon", target_arch = "aarch64")
+    ));
 
 const SOBEL: u8 = 0;
 const PREWITT: u8 = 1;
@@ -26,88 +37,57 @@ pub(crate) fn edge_3x3_clamp_rows_vector(
     dst: &mut eidos_core::FrameLease,
 ) -> EidosResult<(row_execution::RowExecutionReport, CvBackendKind)> {
     let width = src.width();
-    let last = src.len().saturating_sub(1);
-    let ring_bytes = edge_3x3_ring_bytes(src);
-    let derived = matches!(
-        src.kind(),
-        LumaSourceKind::Yuyv | LumaSourceKind::PackedColor(_)
-    );
     let (report, backend) =
         eidos_frame::backend_tally::tally(CvBackendKind::ScalarSpecialized, || {
-            row_execution::for_each_visible_row_mut_with_state(
-                dst,
-                0,
-                || EdgeLumaRing {
-                    rows: vec![0; ring_bytes],
-                    tags: [usize::MAX; 3],
-                },
-                |ring, y, dst| {
-                    let ys = [y.saturating_sub(1), y, (y + 1).min(last)];
-                    let native;
-                    let rows: [&[u8]; 3] = if derived {
-                        for yy in ys {
-                            ring.ensure(src, width, yy)?;
-                        }
-                        ys.map(|yy| &ring.rows[yy % 3 * width..][..width])
-                    } else {
-                        native = [src.row(ys[0])?, src.row(ys[1])?, src.row(ys[2])?];
-                        native.each_ref().map(|row| row.data())
-                    };
-                    if rows.iter().any(|row| row.len() < width) || dst.len() < width {
-                        return Err(EidosError::InvalidFrameDescriptor {
-                            reason: "edge source or destination row is shorter than visible width",
-                        });
-                    }
-                    match kernel {
-                        EdgeKernel::Sobel => edge_3x3_clamp_row::<SOBEL>(rows, width, dst),
-                        EdgeKernel::Prewitt => edge_3x3_clamp_row::<PREWITT>(rows, width, dst),
-                        EdgeKernel::Scharr => edge_3x3_clamp_row::<SCHARR>(rows, width, dst),
-                        EdgeKernel::Laplacian => edge_3x3_clamp_row::<LAPLACIAN>(rows, width, dst),
-                        EdgeKernel::Roberts => unreachable!("Roberts is a 2x2 kernel"),
-                    }
-                    Ok(())
-                },
-            )
+            for_each_clamped_row_triple(src, dst, |rows, dst| {
+                let (vector, backend) = match kernel {
+                    EdgeKernel::Sobel => edge_3x3_clamp_row::<SOBEL>(rows, width, dst),
+                    EdgeKernel::Prewitt => edge_3x3_clamp_row::<PREWITT>(rows, width, dst),
+                    EdgeKernel::Scharr => edge_3x3_clamp_row::<SCHARR>(rows, width, dst),
+                    EdgeKernel::Laplacian => edge_3x3_clamp_row::<LAPLACIAN>(rows, width, dst),
+                    EdgeKernel::Roberts => unreachable!("Roberts is a 2x2 kernel"),
+                };
+                crate::backend::note_vector_row(backend, width, vector);
+            })
         });
     Ok((report?, backend))
 }
 
-/// Bytes of one worker's decoded-luma ring for `src`.
-pub(crate) fn edge_3x3_ring_bytes(src: LumaRows<'_>) -> usize {
-    if matches!(
-        src.kind(),
-        LumaSourceKind::Yuyv | LumaSourceKind::PackedColor(_)
-    ) {
-        src.width().saturating_mul(3)
-    } else {
-        0
-    }
-}
-
-/// Worker-local decoded luma rows, keyed by source row.
-struct EdgeLumaRing {
-    rows: Vec<u8>,
-    tags: [usize; 3],
-}
-
-impl EdgeLumaRing {
-    fn ensure(&mut self, src: LumaRows<'_>, width: usize, y: usize) -> EidosResult<()> {
-        let slot = y % 3;
-        if self.tags[slot] != y {
-            src.row(y)?
-                .copy_luma_to(&mut self.rows[slot * width..][..width])?;
-            self.tags[slot] = y;
-        }
-        Ok(())
-    }
-}
-
 /// One 3x3 clamp Laplacian row from `rows[..][..width]`, noting its backend.
 pub(crate) fn laplacian_clamp_row_vector(rows: [&[u8]; 3], width: usize, dst: &mut [u8]) {
-    edge_3x3_clamp_row::<LAPLACIAN>(rows.map(|row| &row[..width]), width, dst);
+    let (vector, backend) =
+        edge_3x3_clamp_row::<LAPLACIAN>(rows.map(|row| &row[..width]), width, dst);
+    crate::backend::note_vector_row(backend, width, vector);
 }
 
-fn edge_3x3_clamp_row<const KIND: u8>(rows: [&[u8]; 3], width: usize, dst: &mut [u8]) {
+/// One 3x3 clamp gradient magnitude row from `rows[..][..width]`, returning
+/// the backend that wrote most of its pixels.
+pub(crate) fn gradient_clamp_row_vector(
+    kernel: SobelLikeKernel,
+    rows: [&[u8]; 3],
+    width: usize,
+    dst: &mut [u8],
+) -> CvBackendKind {
+    let rows = rows.map(|row| &row[..width]);
+    let (vector, backend) = match kernel {
+        SobelLikeKernel::Sobel => edge_3x3_clamp_row::<SOBEL>(rows, width, dst),
+        SobelLikeKernel::Prewitt => edge_3x3_clamp_row::<PREWITT>(rows, width, dst),
+        SobelLikeKernel::Scharr => edge_3x3_clamp_row::<SCHARR>(rows, width, dst),
+    };
+    if 2 * vector > width {
+        backend
+    } else {
+        CvBackendKind::ScalarSpecialized
+    }
+}
+
+/// Writes one row and returns how many columns full registers wrote, and
+/// on which backend.
+fn edge_3x3_clamp_row<const KIND: u8>(
+    rows: [&[u8]; 3],
+    width: usize,
+    dst: &mut [u8],
+) -> (usize, CvBackendKind) {
     let count = width.saturating_sub(2);
     let start = 1.min(width);
     // Exact-length shifted views let the lane loads drop their bounds checks.
@@ -123,11 +103,7 @@ fn edge_3x3_clamp_row<const KIND: u8>(rows: [&[u8]; 3], width: usize, dst: &mut 
     for x in [0, width.saturating_sub(1)].into_iter().take(width) {
         dst[x] = edge_3x3_clamp_pixel::<KIND>(rows, width, x);
     }
-    crate::backend::note_vector_row(backend, width, vector);
-}
-
-fn shifted_views(row: &[u8], count: usize) -> [&[u8]; 3] {
-    [0, 1, 2].map(|dx| &row[dx.min(row.len())..][..count])
+    (vector, backend)
 }
 
 fn edge_3x3_clamp_pixel<const KIND: u8>(rows: [&[u8]; 3], width: usize, x: usize) -> u8 {
@@ -248,13 +224,11 @@ fn weigh<I: I16x, const KIND: u8>(d: [I; 3]) -> I {
     }
 }
 
-/// `sum / 3` for `sum <= 1530`: `21 sum / 64` is at most eight short and stays
-/// below `2^15`, and the remainder `r < 27` divides exactly by `11 / 32`.
+/// `sum / 3` for `sum <= 1530`: `sum * 21846 / 2^16` overshoots `sum / 3` by
+/// at most `1530 * 2 / (3 * 2^16) < 1 / 3`, so the floor is exact.
 #[inline(always)]
 fn divide_by_3<I: I16x>(sum: I) -> I {
-    let q = sum.wrapping_mul(I::splat(21)).shr::<6>();
-    let r = sum.wrapping_sub(q.wrapping_mul(I::splat(3)));
-    q.wrapping_add(r.wrapping_mul(I::splat(11)).shr::<5>())
+    sum.mul_high(I::splat(21846))
 }
 
 #[cfg(test)]

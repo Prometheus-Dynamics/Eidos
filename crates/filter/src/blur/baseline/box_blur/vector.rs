@@ -12,7 +12,7 @@
 //! keep their rings for the same reason.
 
 use super::*;
-use crate::lanes::{LaneStep, run_lanes};
+use crate::lanes::{LaneStep, run_lanes, shifted_views};
 use eidos_frame::vector::{I16x, U8Kernel, U8x, dispatch};
 
 /// Output rows `y` and `y + 1` read clamped source rows `y - 1..=y + 2`.
@@ -125,15 +125,6 @@ fn box_3x3_clamp_row_pair(
         first[x] = box_3x3_clamp_pixel([rows[0], rows[1], rows[2]], width, x);
     }
     crate::backend::note_vector_row(backend, width * rows_written, vector * rows_written);
-}
-
-fn shifted_views(row: &[u8], count: usize) -> [&[u8]; 3] {
-    let start = |dx: usize| dx.min(row.len());
-    [
-        &row[start(0)..][..count],
-        &row[start(1)..][..count],
-        &row[start(2)..][..count],
-    ]
 }
 
 /// One output pixel with clamped taps.

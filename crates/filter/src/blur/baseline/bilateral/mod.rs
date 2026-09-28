@@ -1,6 +1,9 @@
 pub(crate) use super::*;
 use crate::blur::bilateral_backend::ScalarBilateral3x3;
+
+mod vector;
 use std::time::Instant;
+use vector::{Bilateral3x3Weights, bilateral_3x3_interior_row_vector};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct BilateralStageTimings {
@@ -259,7 +262,8 @@ fn bilateral_3x3_clamp_independent_row(
         .ok_or(EidosError::InvalidFrameDescriptor {
             reason: "bilateral source row is shorter than visible width",
         })?;
-    bilateral_3x3_fixed_output_row(config, a, b, c, fixed_weights, dst_row)
+    let weights = bilateral_3x3_weights(config, fixed_weights);
+    bilateral_3x3_fixed_output_row(config, [a, b, c], weights, fixed_weights, dst_row)
 }
 
 fn bilateral_3x3_clamp_cached_independent_row(
@@ -296,14 +300,14 @@ fn bilateral_3x3_clamp_cached_independent_row(
     let a = &scratch.luma_ring[slot0 * width..(slot0 + 1) * width];
     let b = &scratch.luma_ring[slot1 * width..(slot1 + 1) * width];
     let c = &scratch.luma_ring[slot2 * width..(slot2 + 1) * width];
-    bilateral_3x3_fixed_output_row(config, a, b, c, fixed_weights, dst_row)
+    let weights = bilateral_3x3_weights(config, fixed_weights);
+    bilateral_3x3_fixed_output_row(config, [a, b, c], weights, fixed_weights, dst_row)
 }
 
 fn bilateral_3x3_fixed_output_row(
     config: BilateralConfig,
-    a: &[u8],
-    b: &[u8],
-    c: &[u8],
+    [a, b, c]: [&[u8]; 3],
+    weights: Bilateral3x3Weights<'_>,
     fixed_weights: &[u32],
     dst_row: &mut [u8],
 ) -> EidosResult<()> {
@@ -316,41 +320,95 @@ fn bilateral_3x3_fixed_output_row(
     if width == 0 {
         return Ok(());
     }
-    if config.spatial_support == BilateralSpatialSupport::Disc {
-        let common_weights = common_bilateral_disc_fixed_weights(config);
-        let (side_weights, center_weight) = if let Some(common_weights) = common_weights {
-            (&common_weights[0..256], common_weights[256])
-        } else {
-            (&fixed_weights[0..256], fixed_weights[256])
+    for x in [0, width - 1] {
+        dst[x] = match weights.corner {
+            None => {
+                bilateral_3x3_fixed_disc_clamp_edge(a, b, c, x, width, weights.side, weights.center)
+            }
+            Some(_) => bilateral_3x3_fixed_clamp_edge(config, a, b, c, x, width, fixed_weights),
         };
-        dst[0] =
-            bilateral_3x3_fixed_disc_clamp_edge(a, b, c, 0, width, side_weights, center_weight);
-        ScalarBilateral3x3::disc_interior_row(a, b, c, dst, side_weights, center_weight);
-        if width > 1 {
-            let x = width - 1;
-            dst[x] =
-                bilateral_3x3_fixed_disc_clamp_edge(a, b, c, x, width, side_weights, center_weight);
+    }
+    bilateral_3x3_interior_row([a, b, c], dst, weights);
+    Ok(())
+}
+
+/// The fixed-point weight tables of a radius-1 clamp configuration, from
+/// the shared common-disc table or the prepared `fixed_weights`.
+fn bilateral_3x3_weights(
+    config: BilateralConfig,
+    fixed_weights: &[u32],
+) -> Bilateral3x3Weights<'_> {
+    let table = |start: usize| -> &[u32; 256] {
+        fixed_weights[start..start + 256]
+            .try_into()
+            .expect("256-entry bilateral weight table")
+    };
+    if config.spatial_support == BilateralSpatialSupport::Disc {
+        match common_bilateral_disc_fixed_weights(config) {
+            Some(common) => Bilateral3x3Weights {
+                corner: None,
+                side: common[..256]
+                    .try_into()
+                    .expect("256-entry bilateral weight table"),
+                center: common[256],
+            },
+            None => Bilateral3x3Weights {
+                corner: None,
+                side: table(0),
+                center: fixed_weights[256],
+            },
         }
     } else {
-        dst[0] = bilateral_3x3_fixed_clamp_edge(config, a, b, c, 0, width, fixed_weights);
-        let corner_weights = &fixed_weights[0..256];
-        let side_weights = &fixed_weights[256..512];
-        let center_weight = fixed_weights[2 * 256];
-        ScalarBilateral3x3::square_interior_row(
+        Bilateral3x3Weights {
+            corner: Some(table(0)),
+            side: table(256),
+            center: fixed_weights[2 * 256],
+        }
+    }
+}
+
+/// Whether the fixed-point interior runs on the vector layer. 32-lane AVX2
+/// measured twice as fast as the scalar rows and 16-lane `wide` 10% slower:
+/// the per-lane weight gather dominates narrow registers, so x86 without
+/// AVX2 and `wide` keep the scalar rows. NEON (16 lanes, but a slower scalar
+/// divide) takes the vector route pending a CM5 measurement.
+fn bilateral_vector_route() -> bool {
+    use std::sync::OnceLock;
+    static ROUTE: OnceLock<bool> = OnceLock::new();
+    *ROUTE.get_or_init(|| {
+        cfg!(all(feature = "neon", target_arch = "aarch64"))
+            || (cfg!(all(
+                feature = "x86",
+                any(target_arch = "x86", target_arch = "x86_64")
+            )) && crate::lanes::dispatched_lanes().0 >= 32)
+    })
+}
+
+/// Writes columns `1..width - 1` of one row and notes the backend of each
+/// pixel (the two clamped border columns are scalar).
+fn bilateral_3x3_interior_row(rows: [&[u8]; 3], dst: &mut [u8], weights: Bilateral3x3Weights<'_>) {
+    let width = dst.len();
+    if bilateral_vector_route() {
+        let (vector, backend) = bilateral_3x3_interior_row_vector(rows, dst, weights);
+        crate::backend::note_vector_row(backend, width, vector);
+        return;
+    }
+    let [a, b, c] = rows;
+    match weights.corner {
+        None => {
+            ScalarBilateral3x3::disc_interior_row(a, b, c, dst, weights.side, weights.center);
+        }
+        Some(corner) => ScalarBilateral3x3::square_interior_row(
             a,
             b,
             c,
             dst,
-            corner_weights,
-            side_weights,
-            center_weight,
-        );
-        if width > 1 {
-            let x = width - 1;
-            dst[x] = bilateral_3x3_fixed_clamp_edge(config, a, b, c, x, width, fixed_weights);
-        }
+            corner,
+            weights.side,
+            weights.center,
+        ),
     }
-    Ok(())
+    eidos_frame::backend_tally::note(CvBackendKind::ScalarSpecialized, width);
 }
 
 pub(crate) fn bilateral_rows(
@@ -582,6 +640,8 @@ pub(crate) fn bilateral_rows_3x3_clamp_cached_luma(
         prepare_bilateral_fixed_weights(config, fixed_weights);
     }
     timings.add_weight_prep(stage);
+    let fixed_weights: &[u32] = fixed_weights;
+    let weights = bilateral_3x3_weights(config, fixed_weights);
 
     let mut result = Ok(());
     dst.for_each_row_mut(|y, mut dst_row| {
@@ -617,56 +677,16 @@ pub(crate) fn bilateral_rows_3x3_clamp_cached_luma(
         let a = &luma_ring[slot0 * width..(slot0 + 1) * width];
         let b = &luma_ring[slot1 * width..(slot1 + 1) * width];
         let c = &luma_ring[slot2 * width..(slot2 + 1) * width];
-        let Some(dst_data) = dst_row.data().get_mut(..width) else {
-            result = Err(EidosError::InvalidFrameDescriptor {
-                reason: "bilateral destination row is shorter than visible width",
-            });
-            return;
-        };
-        if width == 0 {
-            return;
-        }
         let stage = timings.start();
-        if config.spatial_support == BilateralSpatialSupport::Disc {
-            let (side_weights, center_weight) = if let Some(common_weights) = common_disc_weights {
-                (&common_weights[0..256], common_weights[256])
-            } else {
-                (&fixed_weights[0..256], fixed_weights[256])
-            };
-            dst_data[0] =
-                bilateral_3x3_fixed_disc_clamp_edge(a, b, c, 0, width, side_weights, center_weight);
-            ScalarBilateral3x3::disc_interior_row(a, b, c, dst_data, side_weights, center_weight);
-            if width > 1 {
-                let x = width - 1;
-                dst_data[x] = bilateral_3x3_fixed_disc_clamp_edge(
-                    a,
-                    b,
-                    c,
-                    x,
-                    width,
-                    side_weights,
-                    center_weight,
-                );
-            }
-        } else {
-            dst_data[0] = bilateral_3x3_fixed_clamp_edge(config, a, b, c, 0, width, fixed_weights);
-            let corner_weights = &fixed_weights[0..256];
-            let side_weights = &fixed_weights[256..512];
-            let center_weight = fixed_weights[2 * 256];
-            ScalarBilateral3x3::square_interior_row(
-                a,
-                b,
-                c,
-                dst_data,
-                corner_weights,
-                side_weights,
-                center_weight,
-            );
-            if width > 1 {
-                let x = width - 1;
-                dst_data[x] =
-                    bilateral_3x3_fixed_clamp_edge(config, a, b, c, x, width, fixed_weights);
-            }
+        if let Err(err) = bilateral_3x3_fixed_output_row(
+            config,
+            [a, b, c],
+            weights,
+            fixed_weights,
+            dst_row.data(),
+        ) {
+            result = Err(err);
+            return;
         }
         timings.add_accumulation(stage);
     });
@@ -690,6 +710,8 @@ pub(crate) fn bilateral_rows_3x3_clamp_native(
         prepare_bilateral_fixed_weights(config, fixed_weights);
     }
     timings.add_weight_prep(stage);
+    let fixed_weights: &[u32] = fixed_weights;
+    let weights = bilateral_3x3_weights(config, fixed_weights);
     let mut result = Ok(());
     dst.for_each_row_mut(|y, mut dst_row| {
         if result.is_err() {
@@ -736,56 +758,16 @@ pub(crate) fn bilateral_rows_3x3_clamp_native(
             });
             return;
         };
-        let Some(dst_data) = dst_row.data().get_mut(..width) else {
-            result = Err(EidosError::InvalidFrameDescriptor {
-                reason: "bilateral destination row is shorter than visible width",
-            });
-            return;
-        };
-        if width == 0 {
-            return;
-        }
         let stage = timings.start();
-        if config.spatial_support == BilateralSpatialSupport::Disc {
-            let (side_weights, center_weight) = if let Some(common_weights) = common_disc_weights {
-                (&common_weights[0..256], common_weights[256])
-            } else {
-                (&fixed_weights[0..256], fixed_weights[256])
-            };
-            dst_data[0] =
-                bilateral_3x3_fixed_disc_clamp_edge(a, b, c, 0, width, side_weights, center_weight);
-            ScalarBilateral3x3::disc_interior_row(a, b, c, dst_data, side_weights, center_weight);
-            if width > 1 {
-                let x = width - 1;
-                dst_data[x] = bilateral_3x3_fixed_disc_clamp_edge(
-                    a,
-                    b,
-                    c,
-                    x,
-                    width,
-                    side_weights,
-                    center_weight,
-                );
-            }
-        } else {
-            dst_data[0] = bilateral_3x3_fixed_clamp_edge(config, a, b, c, 0, width, fixed_weights);
-            let corner_weights = &fixed_weights[0..256];
-            let side_weights = &fixed_weights[256..512];
-            let center_weight = fixed_weights[2 * 256];
-            ScalarBilateral3x3::square_interior_row(
-                a,
-                b,
-                c,
-                dst_data,
-                corner_weights,
-                side_weights,
-                center_weight,
-            );
-            if width > 1 {
-                let x = width - 1;
-                dst_data[x] =
-                    bilateral_3x3_fixed_clamp_edge(config, a, b, c, x, width, fixed_weights);
-            }
+        if let Err(err) = bilateral_3x3_fixed_output_row(
+            config,
+            [a, b, c],
+            weights,
+            fixed_weights,
+            dst_row.data(),
+        ) {
+            result = Err(err);
+            return;
         }
         timings.add_accumulation(stage);
     });

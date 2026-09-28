@@ -1,4 +1,5 @@
 pub(crate) use super::*;
+use crate::lanes::{clamped_triple_ring_bytes, for_each_clamped_row_triple};
 pub(crate) use crate::{
     ConvolutionConfig, ConvolveLuma, ConvolveLumaF32, EidosResult, F32KernelConfig, F32KernelPlan,
     FrameToFrameArgs, KernelNormalization,
@@ -193,8 +194,13 @@ impl ConvolveLumaF32 {
         let src = luma_source(args.src, LumaPolicy::PreferNative)?;
         let src_rows = src.rows()?;
         let evaluator = self.plan.evaluator();
-        let selected_backend =
-            convolution_f32_backend(&self.plan.config, src_rows.kind(), src_rows.width());
+        let yuyv_cross_sharpen = yuyv_f32_cross_sharpen(&self.plan.config, src_rows.kind());
+        let selected_backend = convolution_f32_backend(
+            &self.plan.config,
+            src_rows.kind(),
+            src_rows.width(),
+            yuyv_cross_sharpen,
+        );
         let work_hint = convolution_work_hint(selected_backend);
         let dst_shape = args.dst.as_frame().plane_shape(0)?;
         if src_rows.len() != dst_shape.height || src_rows.width() != dst_shape.row_bytes {
@@ -205,7 +211,24 @@ impl ConvolveLumaF32 {
         }
 
         let uses_luma_ring = uses_f32_luma_ring(evaluator, src_rows.kind());
-        let (result, execution) = if uses_luma_ring {
+        let mut transient_scratch = 0;
+        let (result, execution) = if yuyv_cross_sharpen {
+            // YUYV luma is decoded once per row into a worker-local ring, so
+            // the contiguous-luma cross-sharpen kernels write every row.
+            let offset = self.plan.config.offset as i32;
+            match for_each_clamped_row_triple(
+                src_rows,
+                args.dst.as_frame_mut(),
+                |[a, b, c], dst| write_cross_sharpen_luma_row(a, b, c, dst, offset),
+            ) {
+                Ok(report) => {
+                    transient_scratch =
+                        clamped_triple_ring_bytes(src_rows).saturating_mul(report.worker_threads());
+                    (Ok(()), Some(report))
+                }
+                Err(err) => (Err(err), None),
+            }
+        } else if uses_luma_ring {
             let mut dst_rows = args.dst.as_frame_mut().visible_rows_mut(0)?;
             (
                 convolve_f32_rows(
@@ -229,7 +252,7 @@ impl ConvolveLumaF32 {
             }
         };
         if result.is_ok() {
-            let scratch_bytes = self.scratch_capacity_bytes();
+            let scratch_bytes = self.scratch_capacity_bytes() + transient_scratch;
             record_convolution_metrics(
                 &mut self.metrics,
                 descriptor.fourcc,
@@ -306,13 +329,26 @@ fn convolution_i16_backend(
     }
 }
 
+/// Whether a YUYV source runs the f32 cross sharpen through a decoded-luma
+/// ring: a clamp 3x3 cross sharpen, whose row kernel reads contiguous luma.
+fn yuyv_f32_cross_sharpen(config: &F32KernelConfig, source: LumaSourceKind) -> bool {
+    source == LumaSourceKind::Yuyv
+        && config.border == crate::BorderMode::Clamp
+        && config.width == 3
+        && config.height == 3
+        && config.anchor_x == 1
+        && config.anchor_y == 1
+        && is_f32_cross_sharpen(config)
+}
+
 fn convolution_f32_backend(
     config: &F32KernelConfig,
     source: LumaSourceKind,
     width: usize,
+    luma_ring_active: bool,
 ) -> CvBackendKind {
     if config.border == crate::BorderMode::Clamp && is_f32_cross_sharpen(config) {
-        cross_sharpen_backend(source, width, config.offset as i32, false)
+        cross_sharpen_backend(source, width, config.offset as i32, luma_ring_active)
     } else {
         CvBackendKind::ScalarSpecialized
     }

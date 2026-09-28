@@ -25,35 +25,16 @@ pub(crate) fn blur_rows(
             all(feature = "neon", target_arch = "aarch64")
         ))) {
             if let Some(dst) = dst_frame.try_as_contiguous_visible_plane_mut(0)? {
-                return blur_rows_3x3_clamp_scalar_contiguous(
-                    src,
-                    dst,
-                    vertical_sums,
-                    horizontal_sums_u16,
-                    luma_ring,
-                    luma_tags,
-                )
-                .map(|()| SCALAR);
+                return blur_rows_3x3_clamp_scalar_contiguous(src, dst, luma_ring, luma_tags)
+                    .map(|()| SCALAR);
             }
             let mut dst = dst_frame.visible_rows_mut(0)?;
-            return blur_rows_3x3_clamp_scalar(
-                src,
-                &mut dst,
-                vertical_sums,
-                horizontal_sums_u16,
-                luma_ring,
-                luma_tags,
-            )
-            .map(|()| SCALAR);
+            return blur_rows_3x3_clamp_scalar(src, &mut dst, luma_ring, luma_tags)
+                .map(|()| SCALAR);
         }
         let mut dst = dst_frame.visible_rows_mut(0)?;
         if matches!(src.kind(), LumaSourceKind::Native | LumaSourceKind::Nv12) {
-            return blur_rows_3x3_clamp_native_u16(
-                src,
-                &mut dst,
-                vertical_sums,
-                horizontal_sums_u16,
-            );
+            return blur_rows_3x3_clamp_native_u16(src, &mut dst, horizontal_sums_u16);
         }
         return blur_rows_3x3_clamp(src, &mut dst, vertical_sums, horizontal_sums).map(|()| SCALAR);
     }
@@ -161,15 +142,11 @@ pub(crate) fn blur_rows(
 fn blur_rows_3x3_clamp_scalar_contiguous(
     src: LumaRows<'_>,
     dst: &mut [u8],
-    vertical_sums: &mut Vec<u32>,
-    horizontal_sums: &mut Vec<u16>,
     luma_ring: &mut Vec<u8>,
     luma_tags: &mut Vec<usize>,
 ) -> EidosResult<()> {
     let width = src.width();
     let height = src.len();
-    vertical_sums.resize(width, 0);
-    horizontal_sums.resize(width.saturating_mul(3), 0);
     match src.kind() {
         LumaSourceKind::Native | LumaSourceKind::Nv12 => {
             luma_ring.clear();
@@ -313,15 +290,11 @@ fn box_blur_rows_3x3_clamp_scalar_derived_contiguous(
 fn blur_rows_3x3_clamp_scalar(
     src: LumaRows<'_>,
     dst: &mut eidos_core::VisibleRowsMut<'_>,
-    vertical_sums: &mut Vec<u32>,
-    horizontal_sums: &mut Vec<u16>,
     luma_ring: &mut Vec<u8>,
     luma_tags: &mut Vec<usize>,
 ) -> EidosResult<()> {
     let width = src.width();
     let height = src.len();
-    vertical_sums.resize(width, 0);
-    horizontal_sums.resize(width.saturating_mul(3), 0);
     match src.kind() {
         LumaSourceKind::Native | LumaSourceKind::Nv12 => {
             luma_ring.resize(width, 0);
@@ -1024,8 +997,6 @@ fn rounded_divide_by_49(sum: u16) -> u8 {
 pub(crate) fn try_blur_rows_3x3_clamp_parallel(
     src: LumaRows<'_>,
     dst: &mut eidos_core::FrameLease,
-    vertical_sums: &mut Vec<u32>,
-    horizontal_sums: &mut Vec<u16>,
 ) -> EidosResult<Option<(ParallelBlurExecution, CvBackendKind)>> {
     #[cfg(feature = "rayon")]
     {
@@ -1042,10 +1013,6 @@ pub(crate) fn try_blur_rows_3x3_clamp_parallel(
             .ok_or(EidosError::InvalidFrameDescriptor {
                 reason: "parallel box blur band-ring scratch size overflowed",
             })?;
-        vertical_sums.resize(width, 0);
-        vertical_sums.fill(0);
-        horizontal_sums.resize(scratch_len, 0);
-
         let (report, backend) =
             eidos_frame::backend_tally::tally(CvBackendKind::ScalarSpecialized, || {
                 eidos_frame::row_execution::for_each_visible_row_mut_with_state(
@@ -1075,7 +1042,7 @@ pub(crate) fn try_blur_rows_3x3_clamp_parallel(
 
     #[cfg(not(feature = "rayon"))]
     {
-        let _ = (src, dst, vertical_sums, horizontal_sums);
+        let _ = (src, dst);
         Ok(None)
     }
 }
@@ -1193,7 +1160,6 @@ fn horizontal_box_sums_3_native_u16(
 pub(crate) fn blur_rows_3x3_clamp_native_u16(
     src: LumaRows<'_>,
     dst: &mut eidos_core::VisibleRowsMut<'_>,
-    vertical_sums: &mut Vec<u32>,
     horizontal_sums: &mut Vec<u16>,
 ) -> EidosResult<CvBackendKind> {
     let width = src.width();
@@ -1202,8 +1168,6 @@ pub(crate) fn blur_rows_3x3_clamp_native_u16(
     if width == 0 || height == 0 {
         return Ok(backend);
     }
-    vertical_sums.resize(width, 0);
-    vertical_sums.fill(0);
     horizontal_sums.resize(width.saturating_mul(3), 0);
 
     for logical_y in -1..=1 {

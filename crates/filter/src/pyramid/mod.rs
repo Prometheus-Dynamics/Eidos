@@ -3,13 +3,14 @@ use crate::{
     LumaFrame,
 };
 use eidos_core::{
-    CvDimensions, CvMetricsState, CvOperationId, CvPathDeclaration, CvPathKind, EidosError, FourCc,
-    FrameLease,
+    CvBackendKind, CvDimensions, CvMetricsState, CvOperationId, CvPathDeclaration, CvPathKind,
+    EidosError, FourCc, FrameLease,
 };
 use eidos_frame::{LumaPolicy, LumaSourceKind, luma_source};
 use eidos_sampling::sample_luma;
 
 mod fusion;
+mod vector;
 
 const IMAGE_PYRAMID_PATHS: &[CvPathDeclaration] = &[
     CvPathDeclaration::new(
@@ -133,8 +134,14 @@ impl ImagePyramid {
             _ => CvPathKind::DerivedLuma,
         };
         self.metrics.select_path(path);
-        let result = self.apply_into_impl(args, output);
+        // Reduced levels note their backend; level zero is the source luma
+        // materialized and does not count (see `crate::backend`).
+        let (result, backend) =
+            eidos_frame::backend_tally::tally(CvBackendKind::ScalarSpecialized, || {
+                self.apply_into_impl(args, output)
+            });
         if result.is_ok() {
+            self.metrics.select_backend(backend);
             let (input_pixels, output_pixels) = pyramid_io_pixels(output);
             self.metrics.record_pixels(input_pixels, output_pixels);
             self.metrics.record_io_bytes(input_pixels, output_pixels);
@@ -448,6 +455,7 @@ fn downsample_luma_level(
             }
             row.data()[x] = ((sum + 2) / 4).min(255) as u8;
         }
+        eidos_frame::backend_tally::note(CvBackendKind::ScalarSpecialized, dst_width);
     });
     result
 }
@@ -489,7 +497,7 @@ fn downsample_luma_level_clamp_native(
             return;
         }
         let dst = &mut row.data()[..dst_width];
-        downsample_2x2_native_row(top_data, bottom_data, src_width, dst);
+        downsample_2x2_row(top_data, bottom_data, src_width, dst);
     });
     result
 }
@@ -521,6 +529,19 @@ fn copy_yuyv_luma_row(src: &[u8], dst: &mut [u8]) {
     while x < pixels {
         dst[x] = src[x * 2];
         x += 1;
+    }
+}
+
+/// One exact 2x2 area-reduction row of contiguous luma, on the vector layer
+/// where [`vector::VECTOR_REDUCTION`] holds; notes the backend of its pixels.
+fn downsample_2x2_row(top: &[u8], bottom: &[u8], src_width: usize, dst: &mut [u8]) {
+    let width = dst.len();
+    if vector::VECTOR_REDUCTION && 2 * width <= src_width {
+        let (columns, backend) = vector::downsample_pairs_row(top, bottom, dst);
+        crate::backend::note_vector_row(backend, width, columns);
+    } else {
+        downsample_2x2_native_row(top, bottom, src_width, dst);
+        eidos_frame::backend_tally::note(CvBackendKind::ScalarSpecialized, width);
     }
 }
 

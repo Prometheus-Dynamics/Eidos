@@ -1,6 +1,6 @@
 use super::*;
 use crate::edges::baseline::{
-    SobelLikeKernel, edge_3x3_clamp_rows_vector, edge_3x3_ring_bytes, edge_luma_row,
+    SobelLikeKernel, VECTOR_LAYER_GRADIENTS, edge_3x3_clamp_rows_vector, edge_luma_row,
     gradient_materialized_luma_clamp_row, gradient_yuyv_luma_ring_clamp_rows,
     laplacian_packed_luma_ring_clamp_rows, materialize_yuyv_luma_plane_parallel,
     prewitt_packed_luma_ring_clamp_rows, roberts_packed_luma_ring_clamp_rows,
@@ -107,8 +107,8 @@ impl EdgeLuma {
             {
                 Ok((report, backend)) => {
                     tallied_backend = Some(backend);
-                    transient_scratch =
-                        edge_3x3_ring_bytes(src_rows).saturating_mul(report.worker_threads());
+                    transient_scratch = crate::lanes::clamped_triple_ring_bytes(src_rows)
+                        .saturating_mul(report.worker_threads());
                     (Ok(()), Some(report))
                 }
                 Err(err) => (Err(err), None),
@@ -223,23 +223,13 @@ impl EdgeLuma {
 ///
 /// - Laplacian, every vector build: faster than the retained SSE2 native
 ///   kernel and the scalar derived-luma routes.
-/// - Sobel and Scharr on `wide` only: level with its scalar-backed routes.
-///   The x86 and NEON builds keep their hand-written gradient kernels.
-/// - Prewitt never: its exact 16-bit division by three is slower than every
-///   retained route.
+/// - Sobel, Prewitt and Scharr where [`VECTOR_LAYER_GRADIENTS`] holds.
 fn edge_3x3_vector_route_applies(config: EdgeConfig) -> bool {
-    const HAND_GRADIENTS: bool = cfg!(any(
-        all(
-            feature = "x86",
-            any(target_arch = "x86", target_arch = "x86_64")
-        ),
-        all(feature = "neon", target_arch = "aarch64")
-    ));
     config.border == BorderMode::Clamp
         && match config.kernel {
             EdgeKernel::Laplacian => cfg!(any(feature = "simd", feature = "x86", feature = "neon")),
-            EdgeKernel::Sobel | EdgeKernel::Scharr => cfg!(feature = "simd") && !HAND_GRADIENTS,
-            EdgeKernel::Prewitt | EdgeKernel::Roberts => false,
+            EdgeKernel::Sobel | EdgeKernel::Prewitt | EdgeKernel::Scharr => VECTOR_LAYER_GRADIENTS,
+            EdgeKernel::Roberts => false,
         }
 }
 

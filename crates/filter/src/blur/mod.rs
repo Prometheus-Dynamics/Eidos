@@ -68,6 +68,7 @@ mod bilateral_backend;
 mod box_blur;
 mod gaussian;
 mod guided;
+mod guided_output;
 mod local;
 mod median;
 mod recursive_gaussian;

@@ -793,18 +793,11 @@ pub(crate) fn ensure_packed_luma_ring_row(
     }
     let row = src.row(y)?;
     let out = &mut luma_ring[slot * width..(slot + 1) * width];
-    let LumaSourceKind::PackedColor(channels) = row.kind() else {
+    if row.copy_luma_to(out)? != width {
         return Err(EidosError::InvalidFrameDescriptor {
-            reason: "packed luma ring requires packed color rows",
-        });
-    };
-    let bpp = channels.bytes_per_pixel();
-    if row.data().len() < width.saturating_mul(bpp) {
-        return Err(EidosError::InvalidFrameDescriptor {
-            reason: "packed color row is shorter than visible width",
+            reason: "luma ring row is shorter than visible width",
         });
     }
-    eidos_frame::packed_luma_row(channels, width, row.data(), out);
     tags[slot] = y;
     Ok(slot)
 }

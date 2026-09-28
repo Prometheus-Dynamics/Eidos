@@ -44,29 +44,19 @@ pub(crate) fn gradient_output_rows_clamp_direct(
     let orientation_data = orientation_plane.data();
 
     match src.kind() {
-        LumaSourceKind::Native | LumaSourceKind::Nv12 => gradient_output_direct_strided_rows(
+        LumaSourceKind::Native | LumaSourceKind::Nv12 => gradient_output_direct_native_rows(
             src,
             width,
             height,
-            1,
             plan,
             magnitude_data,
             magnitude_stride,
             orientation_data,
             orientation_stride,
         ),
-        LumaSourceKind::Yuyv => gradient_output_direct_strided_rows(
-            src,
-            width,
-            height,
-            2,
-            plan,
-            magnitude_data,
-            magnitude_stride,
-            orientation_data,
-            orientation_stride,
-        ),
-        LumaSourceKind::PackedColor(_) => {
+        // Derived luma is decoded once per row into a three-row ring, so the
+        // magnitude runs on the contiguous-luma vector kernels.
+        LumaSourceKind::Yuyv | LumaSourceKind::PackedColor(_) => {
             luma_ring.resize(width.saturating_mul(3), 0);
             let mut tags = [usize::MAX; 3];
             let mut backend = CvBackendKind::ScalarSpecialized;
@@ -89,7 +79,6 @@ pub(crate) fn gradient_output_rows_clamp_direct(
                     b,
                     c,
                     width,
-                    1,
                     plan,
                     magnitude_row,
                     orientation_row,
@@ -100,11 +89,10 @@ pub(crate) fn gradient_output_rows_clamp_direct(
     }
 }
 
-pub(crate) fn gradient_output_direct_strided_rows(
+pub(crate) fn gradient_output_direct_native_rows(
     src: LumaRows<'_>,
     width: usize,
     height: usize,
-    stride: usize,
     plan: GradientKernelPlan,
     magnitude_data: &mut [u8],
     magnitude_stride: usize,
@@ -117,7 +105,7 @@ pub(crate) fn gradient_output_direct_strided_rows(
         let a = rows[0].data();
         let b = rows[1].data();
         let c = rows[2].data();
-        if !rows_have_strided_width([a, b, c], width, stride) {
+        if !rows_have_strided_width([a, b, c], width, 1) {
             return Err(EidosError::InvalidFrameDescriptor {
                 reason: "gradient source row is shorter than visible width",
             });
@@ -125,16 +113,8 @@ pub(crate) fn gradient_output_direct_strided_rows(
         let magnitude_row = visible_output_row_mut(magnitude_data, magnitude_stride, width, y)?;
         let orientation_row =
             visible_output_row_mut(orientation_data, orientation_stride, width, y)?;
-        backend = write_gradient_output_direct_row(
-            a,
-            b,
-            c,
-            width,
-            stride,
-            plan,
-            magnitude_row,
-            orientation_row,
-        );
+        backend =
+            write_gradient_output_direct_row(a, b, c, width, plan, magnitude_row, orientation_row);
     }
     Ok(backend)
 }
@@ -166,7 +146,6 @@ pub(crate) fn write_gradient_output_direct_row(
     b: &[u8],
     c: &[u8],
     width: usize,
-    stride: usize,
     plan: GradientKernelPlan,
     magnitude: &mut [u8],
     orientation: &mut [u8],
@@ -180,54 +159,20 @@ pub(crate) fn write_gradient_output_direct_row(
         GradientClampKind::Scharr => SobelLikeKernel::Scharr,
         GradientClampKind::Generic => unreachable!("generic gradient output uses row dispatch"),
     };
-    if stride == 1 {
+    // Magnitude is the primary output, so its kernel sets the label; the
+    // orientation row is secondary scalar output (see `crate::backend`).
+    let backend = if VECTOR_LAYER_GRADIENTS {
+        gradient_clamp_row_vector(kernel, [a, b, c], width, magnitude)
+    } else {
         let mode = match kernel {
             SobelLikeKernel::Sobel => Gradient3x3MagnitudeMode::Sobel,
             SobelLikeKernel::Prewitt => Gradient3x3MagnitudeMode::Prewitt,
             SobelLikeKernel::Scharr => Gradient3x3MagnitudeMode::Scharr,
         };
-        // Magnitude is the primary output, so its kernel sets the label; the
-        // orientation row is secondary scalar output (see `crate::backend`).
-        let backend = gradient_3x3_magnitude_u8_clamp_row(mode, a, b, c, width, magnitude);
-        write_gradient_orientation_direct_row(a, b, c, width, kernel, orientation);
-        return backend;
-    }
-    write_gradient_output_direct_pixel(
-        a,
-        b,
-        c,
-        (0, 0, width.min(2) - 1),
-        stride,
-        kernel,
-        &mut magnitude[0],
-        &mut orientation[0],
-    );
-    for x in 1..width.saturating_sub(1) {
-        write_gradient_output_direct_pixel(
-            a,
-            b,
-            c,
-            (x - 1, x, x + 1),
-            stride,
-            kernel,
-            &mut magnitude[x],
-            &mut orientation[x],
-        );
-    }
-    if width > 1 {
-        let x = width - 1;
-        write_gradient_output_direct_pixel(
-            a,
-            b,
-            c,
-            (x - 1, x, x),
-            stride,
-            kernel,
-            &mut magnitude[x],
-            &mut orientation[x],
-        );
-    }
-    CvBackendKind::ScalarSpecialized
+        gradient_3x3_magnitude_u8_clamp_row(mode, a, b, c, width, magnitude)
+    };
+    write_gradient_orientation_direct_row(a, b, c, width, kernel, orientation);
+    backend
 }
 
 pub(crate) fn write_gradient_orientation_direct_row(
@@ -271,36 +216,6 @@ pub(crate) fn gradient_orientation_direct_pixel(
         SobelLikeKernel::Scharr => scharr_components_strided(a, b, c, left, center, right, 1),
     };
     gradient_orientation(gx, gy)
-}
-
-#[inline(always)]
-pub(crate) fn write_gradient_output_direct_pixel(
-    a: &[u8],
-    b: &[u8],
-    c: &[u8],
-    xs: (usize, usize, usize),
-    stride: usize,
-    kernel: SobelLikeKernel,
-    magnitude: &mut u8,
-    orientation: &mut u8,
-) {
-    let (left, center, right) = xs;
-    let (gx, gy, divisor) = match kernel {
-        SobelLikeKernel::Sobel => {
-            let (gx, gy) = sobel_components_strided(a, b, c, left, center, right, stride);
-            (gx, gy, SOBEL_PLAN.divisor)
-        }
-        SobelLikeKernel::Prewitt => {
-            let (gx, gy) = prewitt_components_strided(a, b, c, left, center, right, stride);
-            (gx, gy, PREWITT_PLAN.divisor)
-        }
-        SobelLikeKernel::Scharr => {
-            let (gx, gy) = scharr_components_strided(a, b, c, left, center, right, stride);
-            (gx, gy, SCHARR_PLAN.divisor)
-        }
-    };
-    *magnitude = gradient_magnitude(gx, gy, divisor);
-    *orientation = gradient_orientation(gx, gy);
 }
 
 #[derive(Clone, Copy)]

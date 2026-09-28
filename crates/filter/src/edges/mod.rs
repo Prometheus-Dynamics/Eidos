@@ -65,6 +65,33 @@ macro_rules! edge_filter_paths {
 
 mod baseline;
 mod dog;
+
+/// DoG horizontal sums: `i16` where the vertical pass runs on the vector
+/// layer, whose 16-bit rows are signed, and `u16` elsewhere, for the
+/// hand-written x86 and NEON kernels and the auto-vectorized scalar pass.
+/// Every sum is at most `16 * 255`, so both types hold it exactly.
+#[cfg(all(
+    feature = "simd",
+    not(any(
+        all(feature = "neon", target_arch = "aarch64"),
+        all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))
+    ))
+))]
+pub(crate) type DogSum = i16;
+#[cfg(not(all(
+    feature = "simd",
+    not(any(
+        all(feature = "neon", target_arch = "aarch64"),
+        all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))
+    ))
+)))]
+pub(crate) type DogSum = u16;
+
+/// Whether Sobel, Prewitt and Scharr run on the vector layer in this build.
+#[cfg(test)]
+pub(crate) const fn vector_layer_gradients() -> bool {
+    baseline::VECTOR_LAYER_GRADIENTS
+}
 mod edge_luma;
 mod gradient_output;
 mod log;

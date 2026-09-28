@@ -82,12 +82,7 @@ impl BoxBlur {
                 },
             )
         } else if clamp_3x3 {
-            try_blur_rows_3x3_clamp_parallel(
-                src_rows,
-                args.dst.as_frame_mut(),
-                &mut self.vertical_sums,
-                &mut self.horizontal_sums_u16,
-            )
+            try_blur_rows_3x3_clamp_parallel(src_rows, args.dst.as_frame_mut())
         } else {
             Ok(None)
         };

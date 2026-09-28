@@ -983,7 +983,9 @@ fn box_blur_parallel_bands_match_oracle_at_seams_tails_stride_and_formats() {
             parallel.metrics().selected_backend,
             expected_parallel_box_backend()
         );
-        assert_eq!(parallel.horizontal_sums_u16.len(), WIDTH * 3);
+        // Rayon bands keep their rings per worker; the retained serial
+        // scratch stays empty.
+        assert_eq!(parallel.horizontal_sums_u16.len(), 0);
         let serial_bytes = visible_luma_bytes(serial_dst.as_frame(), WIDTH, HEIGHT);
         let parallel_bytes = visible_luma_bytes(parallel_dst.as_frame(), WIDTH, HEIGHT);
         assert_eq!(serial_bytes, expected, "serial format {format:?}");

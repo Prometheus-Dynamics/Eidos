@@ -284,17 +284,12 @@ fn sobel_parallel_native_rows_match_serial_for_tail_stride_and_formats() {
 
 /// Mirrors `EdgeLuma`'s choice of the vector-layer 3x3 route.
 fn edge_vector_route(kernel: EdgeKernel) -> bool {
-    let hand_gradients = cfg!(any(
-        all(
-            feature = "x86",
-            any(target_arch = "x86", target_arch = "x86_64")
-        ),
-        all(feature = "neon", target_arch = "aarch64")
-    ));
     match kernel {
         EdgeKernel::Laplacian => cfg!(any(feature = "simd", feature = "x86", feature = "neon")),
-        EdgeKernel::Sobel | EdgeKernel::Scharr => cfg!(feature = "simd") && !hand_gradients,
-        EdgeKernel::Prewitt | EdgeKernel::Roberts => false,
+        EdgeKernel::Sobel | EdgeKernel::Prewitt | EdgeKernel::Scharr => {
+            crate::edges::vector_layer_gradients()
+        }
+        EdgeKernel::Roberts => false,
     }
 }
 

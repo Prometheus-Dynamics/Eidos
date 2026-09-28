@@ -3,6 +3,24 @@ use crate::edges::baseline::{gaussian_to_buffer, gaussian_to_buffer_luma_clamp};
 #[cfg(feature = "rayon")]
 use rayon::prelude::*;
 use std::time::Instant;
+
+#[cfg(all(
+    feature = "simd",
+    not(any(
+        all(feature = "neon", target_arch = "aarch64"),
+        all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))
+    ))
+))]
+mod vector;
+#[cfg(all(
+    feature = "simd",
+    not(any(
+        all(feature = "neon", target_arch = "aarch64"),
+        all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))
+    ))
+))]
+use vector::horizontal_interior;
+
 impl DifferenceOfGaussians {
     pub fn new(config: DifferenceOfGaussiansConfig) -> Self {
         Self {
@@ -36,8 +54,8 @@ impl DifferenceOfGaussians {
             + self.large.capacity()
             + self.gaussian_sums.capacity() * std::mem::size_of::<u32>()
             + self.gaussian_vertical_sums.capacity() * std::mem::size_of::<u32>()
-            + self.small_horizontal_ring.capacity() * std::mem::size_of::<u16>()
-            + self.large_horizontal_ring.capacity() * std::mem::size_of::<u16>()
+            + self.small_horizontal_ring.capacity() * std::mem::size_of::<DogSum>()
+            + self.large_horizontal_ring.capacity() * std::mem::size_of::<DogSum>()
             + self.small_ring_tags.capacity() * std::mem::size_of::<usize>()
             + self.large_ring_tags.capacity() * std::mem::size_of::<usize>()
             + self.packed_luma_ring.capacity()
@@ -100,13 +118,17 @@ impl DifferenceOfGaussians {
         #[cfg(feature = "rayon")]
         if fast_1_2 && scale_fast_path {
             let rows_start = Instant::now();
-            let execution = dog_1_2_clamp_parallel(
-                rows,
-                args.dst.as_frame_mut(),
-                &mut self.small_horizontal_ring,
-                &mut self.large_horizontal_ring,
-                &mut self.luma,
-            )?;
+            let (execution, backend) =
+                eidos_frame::backend_tally::tally(dog_ring_backend(width), || {
+                    dog_1_2_clamp_parallel(
+                        rows,
+                        args.dst.as_frame_mut(),
+                        &mut self.small_horizontal_ring,
+                        &mut self.large_horizontal_ring,
+                        &mut self.luma,
+                    )
+                });
+            let execution = execution?;
             self.small_ring_tags.clear();
             self.large_ring_tags.clear();
             self.packed_luma_ring.clear();
@@ -117,7 +139,7 @@ impl DifferenceOfGaussians {
                 kernel,
                 descriptor.width,
                 descriptor.height,
-                dog_ring_backend(width),
+                backend,
                 Some(execution),
             );
             self.metrics.finish(timer);
@@ -126,16 +148,19 @@ impl DifferenceOfGaussians {
         if fast_1_2 {
             let mut dst_rows = args.dst.as_frame_mut().visible_rows_mut(0)?;
             let rows_start = Instant::now();
-            let result = dog_1_2_clamp_ring(
-                rows,
-                &mut dst_rows,
-                &mut self.small_horizontal_ring,
-                &mut self.large_horizontal_ring,
-                &mut self.small_ring_tags,
-                &mut self.large_ring_tags,
-                &mut self.packed_luma_ring,
-                &mut self.packed_luma_tags,
-            );
+            let (result, backend) =
+                eidos_frame::backend_tally::tally(dog_ring_backend(width), || {
+                    dog_1_2_clamp_ring(
+                        rows,
+                        &mut dst_rows,
+                        &mut self.small_horizontal_ring,
+                        &mut self.large_horizontal_ring,
+                        &mut self.small_ring_tags,
+                        &mut self.large_ring_tags,
+                        &mut self.packed_luma_ring,
+                        &mut self.packed_luma_tags,
+                    )
+                });
             self.metrics
                 .record_stage_timing(2, rows_start.elapsed().as_nanos());
             if result.is_ok() {
@@ -143,7 +168,7 @@ impl DifferenceOfGaussians {
                     kernel,
                     descriptor.width,
                     descriptor.height,
-                    dog_ring_backend(width),
+                    backend,
                     None,
                 );
             }
@@ -317,6 +342,8 @@ fn dog_kernel(
         })
 }
 
+/// Label of the hand-written x86 and NEON ring kernels, which do not note
+/// their rows; vector-layer builds note theirs and fall back to this.
 fn dog_ring_backend(width: usize) -> CvBackendKind {
     #[cfg(not(any(
         all(feature = "neon", target_arch = "aarch64"),
@@ -383,8 +410,8 @@ fn dog_absdiff_vector_backend() -> CvBackendKind {
 fn dog_1_2_clamp_ring(
     rows: LumaRows<'_>,
     dst: &mut eidos_core::VisibleRowsMut<'_>,
-    small_ring: &mut Vec<u16>,
-    large_ring: &mut Vec<u16>,
+    small_ring: &mut Vec<DogSum>,
+    large_ring: &mut Vec<DogSum>,
     small_tags: &mut Vec<usize>,
     large_tags: &mut Vec<usize>,
     packed_luma_ring: &mut Vec<u8>,
@@ -457,8 +484,8 @@ fn dog_1_2_clamp_ring(
 fn dog_1_2_clamp_parallel(
     rows: LumaRows<'_>,
     dst: &mut eidos_core::FrameLease,
-    small_horizontal: &mut Vec<u16>,
-    large_horizontal: &mut Vec<u16>,
+    small_horizontal: &mut Vec<DogSum>,
+    large_horizontal: &mut Vec<DogSum>,
     luma: &mut Vec<u8>,
 ) -> EidosResult<row_execution::RowExecutionReport> {
     let width = rows.width();
@@ -528,8 +555,8 @@ fn dog_combine_1_2_clamp_row(
     y: usize,
     height: usize,
     width: usize,
-    small_ring: &[u16],
-    large_ring: &[u16],
+    small_ring: &[DogSum],
+    large_ring: &[DogSum],
     dst: &mut [u8],
 ) {
     let sy0 = y.saturating_sub(1);
@@ -555,44 +582,64 @@ fn dog_combine_1_2_clamp_row(
 
 #[allow(clippy::too_many_arguments)]
 fn dog_combine_1_2_full_row(
-    s0: &[u16],
-    s1: &[u16],
-    s2: &[u16],
-    l0: &[u16],
-    l1: &[u16],
-    l2: &[u16],
-    l3: &[u16],
-    l4: &[u16],
+    s0: &[DogSum],
+    s1: &[DogSum],
+    s2: &[DogSum],
+    l0: &[DogSum],
+    l1: &[DogSum],
+    l2: &[DogSum],
+    l3: &[DogSum],
+    l4: &[DogSum],
     dst: &mut [u8],
 ) {
     #[cfg(all(feature = "neon", target_arch = "aarch64"))]
-    let mut x = super::neon::dog_combine_1_2_clamp_row(s0, s1, s2, l0, l1, l2, l3, l4, dst);
+    let x = super::neon::dog_combine_1_2_clamp_row(s0, s1, s2, l0, l1, l2, l3, l4, dst);
     #[cfg(all(
         not(all(feature = "neon", target_arch = "aarch64")),
         feature = "x86",
         any(target_arch = "x86", target_arch = "x86_64")
     ))]
-    let mut x = super::x86::dog_combine_1_2_clamp_row(s0, s1, s2, l0, l1, l2, l3, l4, dst);
+    let x = super::x86::dog_combine_1_2_clamp_row(s0, s1, s2, l0, l1, l2, l3, l4, dst);
+    #[cfg(all(
+        feature = "simd",
+        not(any(
+            all(feature = "neon", target_arch = "aarch64"),
+            all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))
+        ))
+    ))]
+    let x = vector::combine_row([s0, s1, s2], [l0, l1, l2, l3, l4], dst);
+    // Both passes on the portable-array backend measured over 2x slower than
+    // these scalar loops, which LLVM auto-vectorizes in `u16` lanes.
     #[cfg(not(any(
+        feature = "simd",
         all(feature = "neon", target_arch = "aarch64"),
         all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))
     )))]
-    let mut x = 0usize;
-    while x < dst.len() {
-        let small = (s0[x] + 2 * s1[x] + s2[x] + 8) >> 4;
-        let large = (l0[x] + 4 * l1[x] + 6 * l2[x] + 4 * l3[x] + l4[x] + 128) >> 8;
-        dst[x] = small.abs_diff(large) as u8;
-        x += 1;
+    let x = 0;
+    for x in x..dst.len() {
+        dst[x] = dog_combine_pixel([s0[x], s1[x], s2[x]], [l0[x], l1[x], l2[x], l3[x], l4[x]]);
     }
+}
+
+/// `|small - large|` of one pixel's vertical passes. The sums are
+/// non-negative, and the large one needs the full `u16` range.
+#[inline(always)]
+#[allow(clippy::unnecessary_cast)] // `DogSum` is `u16` in most builds.
+fn dog_combine_pixel(s: [DogSum; 3], l: [DogSum; 5]) -> u8 {
+    let [s0, s1, s2] = s.map(|sum| sum as u16);
+    let [l0, l1, l2, l3, l4] = l.map(|sum| sum as u16);
+    let small = (s0 + 2 * s1 + s2 + 8) >> 4;
+    let large = (l0 + 4 * l1 + 6 * l2 + 4 * l3 + l4 + 128) >> 8;
+    small.abs_diff(large) as u8
 }
 
 fn ensure_horizontal_rows_1_2(
     rows: LumaRows<'_>,
     width: usize,
     y: usize,
-    small_ring: &mut [u16],
+    small_ring: &mut [DogSum],
     small_tags: &mut [usize],
-    large_ring: &mut [u16],
+    large_ring: &mut [DogSum],
     large_tags: &mut [usize],
     packed_luma_ring: &mut [u8],
     packed_luma_tags: &mut [usize],
@@ -639,7 +686,7 @@ fn ensure_horizontal_row(
     width: usize,
     y: usize,
     radius: usize,
-    ring: &mut [u16],
+    ring: &mut [DogSum],
     tags: &mut [usize],
     packed_luma_ring: &mut [u8],
     packed_luma_tags: &mut [usize],
@@ -708,7 +755,7 @@ fn ensure_yuyv_luma_row<'a>(
     out
 }
 
-fn horizontal_row_u8(row: &[u8], width: usize, radius: usize, out: &mut [u16]) {
+fn horizontal_row_u8(row: &[u8], width: usize, radius: usize, out: &mut [DogSum]) {
     match radius {
         1 => horizontal_row_u8_radius1(row, width, out),
         2 => horizontal_row_u8_radius2(row, width, out),
@@ -719,8 +766,8 @@ fn horizontal_row_u8(row: &[u8], width: usize, radius: usize, out: &mut [u16]) {
 fn horizontal_rows_u8_radius1_radius2(
     row: &[u8],
     width: usize,
-    radius1: &mut [u16],
-    radius2: &mut [u16],
+    radius1: &mut [DogSum],
+    radius2: &mut [DogSum],
 ) {
     #[cfg(all(feature = "neon", target_arch = "aarch64"))]
     {
@@ -756,64 +803,58 @@ fn horizontal_rows_u8_radius1_radius2(
         return;
     }
     if width == 1 {
-        let value = u16::from(row[0]);
+        let value = DogSum::from(row[0]);
         radius1[0] = 4 * value;
         radius2[0] = 16 * value;
         return;
     }
     if width == 2 {
-        let left = u16::from(row[0]);
-        let right = u16::from(row[1]);
+        let left = DogSum::from(row[0]);
+        let right = DogSum::from(row[1]);
         radius1[0] = 3 * left + right;
         radius1[1] = left + 3 * right;
         radius2[0] = 11 * left + 5 * right;
         radius2[1] = 5 * left + 11 * right;
         return;
     }
-    radius1[0] = 3 * u16::from(row[0]) + u16::from(row[1]);
-    radius2[0] = 11 * u16::from(row[0]) + 4 * u16::from(row[1]) + u16::from(row[2]);
-    radius1[1] = u16::from(row[0]) + 2 * u16::from(row[1]) + u16::from(row[2]);
-    radius2[1] = 5 * u16::from(row[0])
-        + 6 * u16::from(row[1])
-        + 4 * u16::from(row[2])
-        + u16::from(row[3.min(width - 1)]);
-    for x in 2..width - 2 {
-        radius1[x] = u16::from(row[x - 1]) + 2 * u16::from(row[x]) + u16::from(row[x + 1]);
-        radius2[x] = u16::from(row[x - 2])
-            + 4 * u16::from(row[x - 1])
-            + 6 * u16::from(row[x])
-            + 4 * u16::from(row[x + 1])
-            + u16::from(row[x + 2]);
-    }
+    radius1[0] = 3 * DogSum::from(row[0]) + DogSum::from(row[1]);
+    radius2[0] = 11 * DogSum::from(row[0]) + 4 * DogSum::from(row[1]) + DogSum::from(row[2]);
+    radius1[1] = DogSum::from(row[0]) + 2 * DogSum::from(row[1]) + DogSum::from(row[2]);
+    radius2[1] = 5 * DogSum::from(row[0])
+        + 6 * DogSum::from(row[1])
+        + 4 * DogSum::from(row[2])
+        + DogSum::from(row[3.min(width - 1)]);
+    horizontal_interior(row, width, Some(radius1), radius2);
     let penultimate = width - 2;
-    radius1[penultimate] = u16::from(row[penultimate - 1])
-        + 2 * u16::from(row[penultimate])
-        + u16::from(row[penultimate + 1]);
-    radius2[penultimate] = u16::from(row[width.saturating_sub(4)])
-        + 4 * u16::from(row[width - 3])
-        + 6 * u16::from(row[width - 2])
-        + 5 * u16::from(row[width - 1]);
-    radius1[width - 1] = u16::from(row[width - 2]) + 3 * u16::from(row[width - 1]);
-    radius2[width - 1] =
-        u16::from(row[width - 3]) + 4 * u16::from(row[width - 2]) + 11 * u16::from(row[width - 1]);
+    radius1[penultimate] = DogSum::from(row[penultimate - 1])
+        + 2 * DogSum::from(row[penultimate])
+        + DogSum::from(row[penultimate + 1]);
+    radius2[penultimate] = DogSum::from(row[width.saturating_sub(4)])
+        + 4 * DogSum::from(row[width - 3])
+        + 6 * DogSum::from(row[width - 2])
+        + 5 * DogSum::from(row[width - 1]);
+    radius1[width - 1] = DogSum::from(row[width - 2]) + 3 * DogSum::from(row[width - 1]);
+    radius2[width - 1] = DogSum::from(row[width - 3])
+        + 4 * DogSum::from(row[width - 2])
+        + 11 * DogSum::from(row[width - 1]);
 }
 
-fn horizontal_row_u8_radius1(row: &[u8], width: usize, out: &mut [u16]) {
+fn horizontal_row_u8_radius1(row: &[u8], width: usize, out: &mut [DogSum]) {
     if width == 0 {
         return;
     }
     if width == 1 {
-        out[0] = 4 * u16::from(row[0]);
+        out[0] = 4 * DogSum::from(row[0]);
         return;
     }
-    out[0] = 3 * u16::from(row[0]) + u16::from(row[1]);
+    out[0] = 3 * DogSum::from(row[0]) + DogSum::from(row[1]);
     for x in 1..width - 1 {
-        out[x] = u16::from(row[x - 1]) + 2 * u16::from(row[x]) + u16::from(row[x + 1]);
+        out[x] = DogSum::from(row[x - 1]) + 2 * DogSum::from(row[x]) + DogSum::from(row[x + 1]);
     }
-    out[width - 1] = u16::from(row[width - 2]) + 3 * u16::from(row[width - 1]);
+    out[width - 1] = DogSum::from(row[width - 2]) + 3 * DogSum::from(row[width - 1]);
 }
 
-fn horizontal_row_u8_radius2(row: &[u8], width: usize, out: &mut [u16]) {
+fn horizontal_row_u8_radius2(row: &[u8], width: usize, out: &mut [DogSum]) {
     #[cfg(all(feature = "neon", target_arch = "aarch64"))]
     {
         let row_len = width.min(row.len());
@@ -838,32 +879,67 @@ fn horizontal_row_u8_radius2(row: &[u8], width: usize, out: &mut [u16]) {
         return;
     }
     if width == 1 {
-        out[0] = 16 * u16::from(row[0]);
+        out[0] = 16 * DogSum::from(row[0]);
         return;
     }
     if width == 2 {
-        out[0] = 11 * u16::from(row[0]) + 5 * u16::from(row[1]);
-        out[1] = 5 * u16::from(row[0]) + 11 * u16::from(row[1]);
+        out[0] = 11 * DogSum::from(row[0]) + 5 * DogSum::from(row[1]);
+        out[1] = 5 * DogSum::from(row[0]) + 11 * DogSum::from(row[1]);
         return;
     }
-    out[0] = 11 * u16::from(row[0]) + 4 * u16::from(row[1]) + u16::from(row[2]);
-    out[1] = 5 * u16::from(row[0])
-        + 6 * u16::from(row[1])
-        + 4 * u16::from(row[2])
-        + u16::from(row[3.min(width - 1)]);
-    for x in 2..width - 2 {
-        out[x] = u16::from(row[x - 2])
-            + 4 * u16::from(row[x - 1])
-            + 6 * u16::from(row[x])
-            + 4 * u16::from(row[x + 1])
-            + u16::from(row[x + 2]);
+    out[0] = 11 * DogSum::from(row[0]) + 4 * DogSum::from(row[1]) + DogSum::from(row[2]);
+    out[1] = 5 * DogSum::from(row[0])
+        + 6 * DogSum::from(row[1])
+        + 4 * DogSum::from(row[2])
+        + DogSum::from(row[3.min(width - 1)]);
+    horizontal_interior(row, width, None, out);
+    out[width - 2] = DogSum::from(row[width.saturating_sub(4)])
+        + 4 * DogSum::from(row[width - 3])
+        + 6 * DogSum::from(row[width - 2])
+        + 5 * DogSum::from(row[width - 1]);
+    out[width - 1] = DogSum::from(row[width - 3])
+        + 4 * DogSum::from(row[width - 2])
+        + 11 * DogSum::from(row[width - 1]);
+}
+
+/// Columns `2..width - 2` of the radius-1 (when given) and radius-2
+/// horizontal sums, whose taps need no clamping.
+#[cfg(not(all(
+    feature = "simd",
+    not(any(
+        all(feature = "neon", target_arch = "aarch64"),
+        all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))
+    ))
+)))]
+fn horizontal_interior(
+    row: &[u8],
+    width: usize,
+    radius1: Option<&mut [DogSum]>,
+    radius2: &mut [DogSum],
+) {
+    let interior = 2..width.saturating_sub(2);
+    let radius2_at = |x: usize| {
+        DogSum::from(row[x - 2])
+            + 4 * DogSum::from(row[x - 1])
+            + 6 * DogSum::from(row[x])
+            + 4 * DogSum::from(row[x + 1])
+            + DogSum::from(row[x + 2])
+    };
+    // One branch-free loop per case, as LLVM vectorizes them.
+    match radius1 {
+        Some(radius1) => {
+            for x in interior {
+                radius1[x] =
+                    DogSum::from(row[x - 1]) + 2 * DogSum::from(row[x]) + DogSum::from(row[x + 1]);
+                radius2[x] = radius2_at(x);
+            }
+        }
+        None => {
+            for x in interior {
+                radius2[x] = radius2_at(x);
+            }
+        }
     }
-    out[width - 2] = u16::from(row[width.saturating_sub(4)])
-        + 4 * u16::from(row[width - 3])
-        + 6 * u16::from(row[width - 2])
-        + 5 * u16::from(row[width - 1]);
-    out[width - 1] =
-        u16::from(row[width - 3]) + 4 * u16::from(row[width - 2]) + 11 * u16::from(row[width - 1]);
 }
 
 fn materialize_luma(

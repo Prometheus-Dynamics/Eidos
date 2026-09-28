@@ -46,3 +46,139 @@ pub(crate) fn round_to_u8<F: F32x>(value: F) -> F::I32 {
     // The mask is -1 where the fraction rounds up.
     whole.wrapping_sub(fraction.ge_mask(F::splat(0.5)))
 }
+
+/// The register width and backend [`eidos_frame::vector::dispatch`] selects
+/// in this build and on this machine, for once-per-frame route choices.
+pub(crate) fn dispatched_lanes() -> (usize, eidos_core::CvBackendKind) {
+    struct Probe;
+    impl eidos_frame::vector::U8Kernel for Probe {
+        type Output = usize;
+        fn run<V: U8x>(self) -> usize {
+            V::LANES
+        }
+    }
+    eidos_frame::vector::dispatch(Probe)
+}
+
+/// `row` shifted by zero, one and two columns, each exactly `count` long:
+/// the three horizontal taps of a 3x3 kernel's interior columns. Exact
+/// lengths let lane loads drop their bounds checks.
+#[inline]
+pub(crate) fn shifted_views(row: &[u8], count: usize) -> [&[u8]; 3] {
+    let start = |dx: usize| dx.min(row.len());
+    [
+        &row[start(0)..][..count],
+        &row[start(1)..][..count],
+        &row[start(2)..][..count],
+    ]
+}
+
+/// Worker-local decoded luma rows keyed by source row, so kernels that read
+/// contiguous luma can run on derived-luma sources (YUYV, packed color).
+pub(crate) struct LumaRing<const SLOTS: usize> {
+    rows: Vec<u8>,
+    tags: [usize; SLOTS],
+    width: usize,
+}
+
+impl<const SLOTS: usize> LumaRing<SLOTS> {
+    /// A ring of rows `width` long; a zero width allocates nothing.
+    pub(crate) fn new(width: usize) -> Self {
+        Self {
+            rows: vec![0; Self::bytes(width)],
+            tags: [usize::MAX; SLOTS],
+            width,
+        }
+    }
+
+    /// Bytes one ring of rows `width` long holds.
+    pub(crate) fn bytes(width: usize) -> usize {
+        width.saturating_mul(SLOTS)
+    }
+
+    /// Decodes source row `y` into its slot unless it is already there.
+    pub(crate) fn ensure(
+        &mut self,
+        src: eidos_frame::LumaRows<'_>,
+        y: usize,
+    ) -> crate::EidosResult<()> {
+        let slot = y % SLOTS;
+        if self.tags[slot] != y {
+            let out = &mut self.rows[slot * self.width..][..self.width];
+            if src.row(y)?.copy_luma_to(out)? != self.width {
+                return Err(eidos_core::EidosError::InvalidFrameDescriptor {
+                    reason: "luma ring row is shorter than visible width",
+                });
+            }
+            self.tags[slot] = y;
+        }
+        Ok(())
+    }
+
+    /// Decoded row `y`; [`LumaRing::ensure`] must have run for it.
+    pub(crate) fn row(&self, y: usize) -> &[u8] {
+        let slot = y % SLOTS;
+        debug_assert_eq!(self.tags[slot], y);
+        &self.rows[slot * self.width..][..self.width]
+    }
+}
+
+/// Runs `row_fn(rows, dst)` for every output row `y`, where `rows` are the
+/// clamped source luma rows `y - 1`, `y` and `y + 1`, each exactly `width`
+/// long, and `dst` is the output row cut to `width`. Native rows are
+/// borrowed; derived rows are decoded once into a worker-local [`LumaRing`].
+pub(crate) fn for_each_clamped_row_triple<F>(
+    src: eidos_frame::LumaRows<'_>,
+    dst: &mut eidos_core::FrameLease,
+    row_fn: F,
+) -> crate::EidosResult<eidos_frame::row_execution::RowExecutionReport>
+where
+    F: Fn([&[u8]; 3], &mut [u8]) + Sync,
+{
+    let width = src.width();
+    let last = src.len().saturating_sub(1);
+    let derived = clamped_triple_ring_bytes(src) != 0;
+    eidos_frame::row_execution::for_each_visible_row_mut_with_state(
+        dst,
+        0,
+        || LumaRing::<3>::new(if derived { width } else { 0 }),
+        |ring, y, dst| {
+            let ys = [y.saturating_sub(1), y, (y + 1).min(last)];
+            let native;
+            let rows: [&[u8]; 3] = if derived {
+                for yy in ys {
+                    ring.ensure(src, yy)?;
+                }
+                ys.map(|yy| ring.row(yy))
+            } else {
+                native = [src.row(ys[0])?, src.row(ys[1])?, src.row(ys[2])?];
+                let [a, b, c] = native.each_ref().map(|row| row.data().get(..width));
+                match (a, b, c) {
+                    (Some(a), Some(b), Some(c)) => [a, b, c],
+                    _ => {
+                        return Err(eidos_core::EidosError::InvalidFrameDescriptor {
+                            reason: "luma source row is shorter than visible width",
+                        });
+                    }
+                }
+            };
+            let dst =
+                dst.get_mut(..width)
+                    .ok_or(eidos_core::EidosError::InvalidFrameDescriptor {
+                        reason: "destination row is shorter than visible width",
+                    })?;
+            row_fn(rows, dst);
+            Ok(())
+        },
+    )
+}
+
+/// Bytes of one worker's [`for_each_clamped_row_triple`] ring for `src`.
+pub(crate) fn clamped_triple_ring_bytes(src: eidos_frame::LumaRows<'_>) -> usize {
+    match src.kind() {
+        eidos_frame::LumaSourceKind::Yuyv | eidos_frame::LumaSourceKind::PackedColor(_) => {
+            LumaRing::<3>::bytes(src.width())
+        }
+        eidos_frame::LumaSourceKind::Native | eidos_frame::LumaSourceKind::Nv12 => 0,
+    }
+}

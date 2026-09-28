@@ -1,5 +1,7 @@
-use super::{copy_yuyv_luma_row, downsample_2x2_native_row, pack_u8_from_u16_lanes};
+use super::vector::{VECTOR_REDUCTION, yuyv_luma_and_downsample_rows};
+use super::{copy_yuyv_luma_row, downsample_2x2_row, pack_u8_from_u16_lanes};
 use crate::{EidosResult, LumaFrame};
+use eidos_core::CvBackendKind;
 use eidos_core::EidosError;
 use eidos_frame::{LumaRow, LumaRows, LumaSourceKind};
 
@@ -116,7 +118,14 @@ fn fuse_native_pair(
         .ok_or(EidosError::InvalidFrameDescriptor {
             reason: "native luma row is shorter than pyramid level width",
         })?;
-    copy_and_downsample_native_pair(top, bottom, top_dst, bottom_dst, reduced_dst);
+    if VECTOR_REDUCTION {
+        top_dst.copy_from_slice(top);
+        bottom_dst.copy_from_slice(bottom);
+        downsample_2x2_row(top, bottom, width, reduced_dst);
+    } else {
+        copy_and_downsample_native_pair(top, bottom, top_dst, bottom_dst, reduced_dst);
+        eidos_frame::backend_tally::note(CvBackendKind::ScalarSpecialized, reduced_dst.len());
+    }
     Ok(())
 }
 
@@ -193,7 +202,14 @@ fn fuse_yuyv_pair(
         .ok_or(EidosError::InvalidFrameDescriptor {
             reason: "YUYV row is shorter than pyramid level width",
         })?;
-    copy_and_downsample_yuyv_pair(top, bottom, top_dst, bottom_dst, reduced_dst);
+    if VECTOR_REDUCTION {
+        let (columns, backend) =
+            yuyv_luma_and_downsample_rows(top, bottom, top_dst, bottom_dst, reduced_dst);
+        crate::backend::note_vector_row(backend, reduced_dst.len(), columns);
+    } else {
+        copy_and_downsample_yuyv_pair(top, bottom, top_dst, bottom_dst, reduced_dst);
+        eidos_frame::backend_tally::note(CvBackendKind::ScalarSpecialized, reduced_dst.len());
+    }
     Ok(())
 }
 
@@ -265,7 +281,7 @@ fn fuse_packed_pair(
 ) -> EidosResult<()> {
     copy_luma_row(top, top_dst)?;
     copy_luma_row(bottom, bottom_dst)?;
-    downsample_2x2_native_row(top_dst, bottom_dst, top_dst.len(), reduced_dst);
+    downsample_2x2_row(top_dst, bottom_dst, top_dst.len(), reduced_dst);
     Ok(())
 }
 

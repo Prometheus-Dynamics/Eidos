@@ -85,41 +85,49 @@ impl BilateralFilter {
             });
         }
         let mut stage_timings = BilateralStageTimings::new(self.metrics_level().records_detailed());
-        let parallel = try_bilateral_rows_parallel(
-            self.config,
-            src_rows,
-            args.dst.as_frame_mut(),
-            &mut self.spatial_weights,
-            &mut self.range_weights,
-            &mut self.fixed_weights,
-            &mut stage_timings,
-        );
-        let (result, execution, transient_scratch_per_worker) = match parallel {
-            Ok(Some(execution)) => (
-                Ok(()),
-                Some(execution.report),
-                execution.transient_scratch_per_worker,
-            ),
-            Ok(None) => {
-                let mut dst_rows = args.dst.as_frame_mut().visible_rows_mut(0)?;
-                (
-                    bilateral_rows(
-                        self.config,
-                        src_rows,
-                        &mut dst_rows,
-                        &mut self.spatial_weights,
-                        &mut self.range_weights,
-                        &mut self.fixed_weights,
-                        &mut self.luma_ring,
-                        &mut self.luma_tags,
-                        &mut stage_timings,
+        // Radius-1 clamp rows note the backend of every pixel they write;
+        // the general float route notes nothing and keeps its label.
+        let ((result, execution, transient_scratch_per_worker), backend) =
+            eidos_frame::backend_tally::tally(bilateral_backend(self.config), || {
+                let parallel = try_bilateral_rows_parallel(
+                    self.config,
+                    src_rows,
+                    args.dst.as_frame_mut(),
+                    &mut self.spatial_weights,
+                    &mut self.range_weights,
+                    &mut self.fixed_weights,
+                    &mut stage_timings,
+                );
+                match parallel {
+                    Ok(Some(execution)) => (
+                        Ok(()),
+                        Some(execution.report),
+                        execution.transient_scratch_per_worker,
                     ),
-                    None,
-                    0,
-                )
-            }
-            Err(err) => (Err(err), None, 0),
-        };
+                    Ok(None) => {
+                        let result = args
+                            .dst
+                            .as_frame_mut()
+                            .visible_rows_mut(0)
+                            .map_err(EidosError::from)
+                            .and_then(|mut dst_rows| {
+                                bilateral_rows(
+                                    self.config,
+                                    src_rows,
+                                    &mut dst_rows,
+                                    &mut self.spatial_weights,
+                                    &mut self.range_weights,
+                                    &mut self.fixed_weights,
+                                    &mut self.luma_ring,
+                                    &mut self.luma_tags,
+                                    &mut stage_timings,
+                                )
+                            });
+                        (result, None, 0)
+                    }
+                    Err(err) => (Err(err), None, 0),
+                }
+            });
         self.metrics
             .record_stage_timing(2, stage_timings.weight_prep_ns);
         self.metrics
@@ -127,7 +135,7 @@ impl BilateralFilter {
         self.metrics
             .record_stage_timing(4, stage_timings.accumulation_ns);
         if result.is_ok() {
-            self.metrics.select_backend(bilateral_backend(self.config));
+            self.metrics.select_backend(backend);
             self.metrics.select_parallelism(
                 if execution.is_some_and(|report| report.used_rayon()) {
                     CvParallelismKind::Rayon
@@ -154,6 +162,7 @@ impl BilateralFilter {
     }
 }
 
+/// Label when no row noted its backend: the general float route.
 fn bilateral_backend(config: BilateralConfig) -> CvBackendKind {
     if config.radius == 1 && config.border == BorderMode::Clamp {
         CvBackendKind::ScalarSpecialized
