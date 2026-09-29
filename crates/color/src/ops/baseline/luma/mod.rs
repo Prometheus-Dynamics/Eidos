@@ -18,7 +18,18 @@ pub(crate) fn luma_frame_with_coefficients(
     let frame_kernel = if native && bpp == 4 && lanes == CvBackendKind::X86Avx2 {
         Some(CvBackendKind::X86Avx2)
     } else if !native {
-        Some(CvBackendKind::ScalarSpecialized)
+        // Without native lanes eidos-frame's rounded row runs its portable
+        // `wide` prefix where that is preferred (on AArch64, where NEON is the
+        // baseline); report what writes the pixels.
+        #[cfg(feature = "simd")]
+        let portable = eidos_frame::row_kernels::simd::packed_luma_is_preferred();
+        #[cfg(not(feature = "simd"))]
+        let portable = false;
+        Some(if portable {
+            CvBackendKind::PortableSimd
+        } else {
+            CvBackendKind::ScalarSpecialized
+        })
     } else {
         None
     };
