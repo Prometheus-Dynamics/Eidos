@@ -415,17 +415,19 @@ fn radius2_morphology_matches_nonzero_oracles_at_word_tails_for_native_formats()
 }
 
 #[test]
-fn packed_radius2_morphology_matches_all_op_oracles_formats_and_route_metrics() {
-    assert_packed_rect_morphology(2);
+fn radius2_rect_morphology_matches_all_op_oracles_formats_and_route_metrics() {
+    assert_rect_morphology_routes(2);
 }
 
-#[cfg(not(any(feature = "rayon", feature = "simd", feature = "neon", feature = "x86")))]
 #[test]
-fn packed_radius1_morphology_matches_all_op_oracles_formats_and_route_metrics() {
-    assert_packed_rect_morphology(1);
+fn radius1_rect_morphology_matches_all_op_oracles_formats_and_route_metrics() {
+    assert_rect_morphology_routes(1);
 }
 
-fn assert_packed_rect_morphology(radius: usize) {
+/// Every op against the oracle, with the route each profile takes: the
+/// bit-packed rows for compound ops and radius-2 gradients on the portable
+/// arrays, the fused byte rows (noting the selected backend) otherwise.
+fn assert_rect_morphology_routes(radius: usize) {
     const OPS: [MorphologyOp; 7] = [
         MorphologyOp::Erode,
         MorphologyOp::Dilate,
@@ -471,7 +473,7 @@ fn assert_packed_rect_morphology(radius: usize) {
                         src: &src,
                         dst: &mut dst,
                     })
-                    .expect("packed scalar morphology");
+                    .expect("rect morphology");
 
                 assert_eq!(
                     visible_mask_bytes(&dst, WIDTH, HEIGHT),
@@ -482,23 +484,29 @@ fn assert_packed_rect_morphology(radius: usize) {
                 assert_mask_padding(&dst, WIDTH, HEIGHT, 5);
                 assert!(morphology.temp_a.is_none());
                 assert!(morphology.temp_b.is_none());
-                if matches!(op, MorphologyOp::Erode | MorphologyOp::Dilate) {
-                    // Single rect passes use the separable byte route.
-                    assert_eq!(morphology.packed_src.width(), 0);
-                    assert_eq!(morphology.scratch_capacity_bytes(), 0);
-                } else {
+                let selected = crate::luma_vector::selected_backend();
+                let packed = selected == eidos_core::CvBackendKind::ScalarSpecialized
+                    && match op {
+                        MorphologyOp::Erode | MorphologyOp::Dilate => false,
+                        MorphologyOp::Gradient => radius == 2,
+                        _ => true,
+                    };
+                if packed {
                     assert_eq!(morphology.packed_src.width(), WIDTH as u32);
                     assert_eq!(morphology.packed_src.height(), HEIGHT as u32);
                     assert!(morphology.scratch_capacity_bytes() >= WIDTH * HEIGHT / 8 * 2);
-                }
-                // Separable byte rows run on the vector layer; packed ops
-                // are scalar.
-                let expected_backend = if matches!(op, MorphologyOp::Erode | MorphologyOp::Dilate) {
-                    crate::luma_vector::native_or_scalar_backend()
                 } else {
-                    eidos_core::CvBackendKind::ScalarSpecialized
-                };
-                assert_eq!(morphology.metrics().selected_backend, expected_backend);
+                    // The fused rows keep only row scratch.
+                    assert_eq!(morphology.packed_src.width(), 0);
+                    let capacity = morphology.scratch_capacity_bytes();
+                    assert!(
+                        (4 * WIDTH..WIDTH * HEIGHT).contains(&capacity),
+                        "{capacity}"
+                    );
+                }
+                // The fused rows note the selected backend; packed rows are
+                // scalar.
+                assert_eq!(morphology.metrics().selected_backend, selected);
                 assert_eq!(
                     morphology.metrics().selected_parallelism,
                     CvParallelismKind::Serial
@@ -510,7 +518,7 @@ fn assert_packed_rect_morphology(radius: usize) {
 }
 
 #[test]
-fn packed_radius2_route_obeys_geometry_thresholds_in_all_feature_profiles() {
+fn packed_radius2_route_obeys_geometry_thresholds_on_the_portable_arrays() {
     let cases = [
         (63usize, 261usize, 2usize, false),
         (64, 255, 2, false),
@@ -548,14 +556,18 @@ fn packed_radius2_route_obeys_geometry_thresholds_in_all_feature_profiles() {
             })
             .expect("geometry-gated morphology");
 
+        // Other backends take the fused rows at every size.
+        let expect_packed = expect_packed
+            && crate::luma_vector::selected_backend()
+                == eidos_core::CvBackendKind::ScalarSpecialized;
         assert_eq!(
             morphology.packed_src.width() != 0,
             expect_packed,
             "width={width} height={height} radius={radius}"
         );
-        assert_eq!(
+        // Neither route materializes a temporary mask.
+        assert!(
             morphology.temp_a.is_none(),
-            expect_packed,
             "width={width} height={height} radius={radius}"
         );
         if expect_packed {
@@ -575,7 +587,7 @@ fn packed_radius2_route_obeys_geometry_thresholds_in_all_feature_profiles() {
 }
 
 #[test]
-fn configurable_rect_radius2_uses_the_packed_scalar_route() {
+fn configurable_rect_radius2_gradient_takes_the_profile_rect_route() {
     const WIDTH: usize = 129;
     const HEIGHT: usize = 129;
     let size = FixtureSize {
@@ -613,19 +625,19 @@ fn configurable_rect_radius2_uses_the_packed_scalar_route() {
             },
             &config,
         )
-        .expect("configurable packed radius-2 morphology");
+        .expect("configurable radius-2 morphology");
 
     assert_eq!(
         visible_mask_bytes(&dst, WIDTH, HEIGHT),
         morphology_rect_oracle(&source, WIDTH, HEIGHT, MorphologyOp::Gradient, 2)
     );
-    assert_eq!(morphology.packed_src.width(), WIDTH as u32);
+    // Packed rows on the portable arrays, the fused rows elsewhere.
+    let selected = crate::luma_vector::selected_backend();
+    let packed = selected == eidos_core::CvBackendKind::ScalarSpecialized;
+    assert_eq!(morphology.packed_src.width() != 0, packed);
     assert!(morphology.temp_a.is_none());
     assert!(morphology.temp_b.is_none());
-    assert_eq!(
-        morphology.metrics().selected_backend,
-        eidos_core::CvBackendKind::ScalarSpecialized
-    );
+    assert_eq!(morphology.metrics().selected_backend, selected);
     assert_eq!(
         morphology.metrics().selected_parallelism,
         CvParallelismKind::Serial
@@ -752,9 +764,10 @@ fn compound_morphology_reuses_temp_masks_between_frames() {
         ],
     );
     let mut dst = mask_frame(7, 5, 2, &[0; 35]);
+    // Radii past the fused rows run full passes through temporary masks.
     let mut morphology = Morphology::new(MorphologyConfig {
         op: MorphologyOp::BlackHat,
-        radius: 1,
+        radius: 4,
     });
 
     morphology
@@ -802,7 +815,7 @@ fn compound_morphology_reuses_temp_masks_between_frames() {
 }
 
 #[test]
-fn morphology_declares_native_mask_formats_and_reports_scalar_serial_route() {
+fn morphology_declares_native_mask_formats_and_reports_its_serial_route() {
     let paths = Morphology::supported_paths();
     assert_eq!(paths.len(), 4);
     for input in [eidos_core::FourCc::R8, eidos_core::FourCc::GREY] {
@@ -850,9 +863,10 @@ fn morphology_declares_native_mask_formats_and_reports_scalar_serial_route() {
         .expect("morphology");
 
     assert_eq!(morphology.metrics().selected_path, CvPathKind::Native);
+    // The fused rows note the backend they ran on.
     assert_eq!(
         morphology.metrics().selected_backend,
-        eidos_core::CvBackendKind::ScalarSpecialized
+        crate::luma_vector::selected_backend()
     );
     assert_eq!(
         morphology.metrics().selected_parallelism,
@@ -906,7 +920,7 @@ fn grayscale_morphology_3x3_preserves_extrema_and_border_contract() {
         );
         assert_eq!(
             morphology.metrics().selected_backend,
-            eidos_core::CvBackendKind::ScalarSpecialized
+            crate::luma_vector::selected_backend()
         );
         assert_eq!(
             morphology.metrics().selected_parallelism,
@@ -1233,6 +1247,8 @@ fn binary_morphology_parallel_routes_match_serial_and_preserve_padding_for_nativ
         (MorphologyOp::TopHat, 1),
         (MorphologyOp::BlackHat, 1),
         (MorphologyOp::Erode, 2),
+        (MorphologyOp::Open, 2),
+        (MorphologyOp::Gradient, 2),
         (MorphologyOp::Dilate, 3),
         (MorphologyOp::Erode, 4),
     ];
@@ -1285,29 +1301,17 @@ fn binary_morphology_parallel_routes_match_serial_and_preserve_padding_for_nativ
                 CvParallelismKind::Serial
             );
             assert_eq!(serial.metrics().worker_threads, 1);
-            // The accelerated radius-1 open materializes in parallel only
-            // where Auto plans its work hint on Rayon.
-            let serial_accelerated_open = op == MorphologyOp::Open
-                && radius == 1
-                && matches!(
-                    parallel.metrics().selected_backend,
-                    eidos_core::CvBackendKind::Neon | eidos_core::CvBackendKind::PortableSimd
-                )
-                && parallel_pool.install(|| {
-                    eidos_frame::row_execution::planned_parallelism(
-                        eidos_frame::row_execution::RowExecutionPolicy::Auto,
-                        crate::ops::parallel_open_work_hint(parallel.metrics().selected_backend),
-                        512,
-                        512 * 512,
-                    )
-                    .expect("plan")
-                }) == CvParallelismKind::Serial;
-            // Radius 2 compound ops stay on the serial packed route; single
-            // erode/dilate passes use the separable byte route, which runs
-            // across Rayon workers.
-            let packed_radius2 =
-                radius == 2 && !matches!(op, MorphologyOp::Erode | MorphologyOp::Dilate);
-            if packed_radius2 || serial_accelerated_open {
+            // Compound ops and radius-2 gradients on the portable arrays stay
+            // on the serial packed route; the fused rows run their bands
+            // across Rayon workers and note the selected backend.
+            let selected = crate::luma_vector::selected_backend();
+            let packed = selected == eidos_core::CvBackendKind::ScalarSpecialized
+                && match op {
+                    MorphologyOp::Erode | MorphologyOp::Dilate => false,
+                    MorphologyOp::Gradient => radius == 2,
+                    _ => radius <= 2,
+                };
+            if packed {
                 assert_eq!(
                     parallel.metrics().selected_parallelism,
                     CvParallelismKind::Serial
@@ -1320,25 +1324,12 @@ fn binary_morphology_parallel_routes_match_serial_and_preserve_padding_for_nativ
                 );
                 assert_eq!(parallel.metrics().worker_threads, 4);
             }
-
-            // With native lanes, top-hat and black-hat write their output with
-            // the vector combine rows, as do radius-2 separable erode and dilate.
-            let vector_output = (radius == 1
-                && matches!(op, MorphologyOp::TopHat | MorphologyOp::BlackHat))
-                || (radius == 2 && matches!(op, MorphologyOp::Erode | MorphologyOp::Dilate));
-            if vector_output && crate::luma_vector::native_lanes() {
-                assert_eq!(
-                    parallel.metrics().selected_backend,
-                    crate::luma_vector::selected_backend()
-                );
-            } else if radius == 1 {
-                assert_binary_3x3_backend(parallel.metrics().selected_backend);
+            let expected_backend = if radius <= 3 && !packed {
+                selected
             } else {
-                assert_eq!(
-                    parallel.metrics().selected_backend,
-                    eidos_core::CvBackendKind::ScalarSpecialized
-                );
-            }
+                eidos_core::CvBackendKind::ScalarSpecialized
+            };
+            assert_eq!(parallel.metrics().selected_backend, expected_backend);
         }
     }
 }
@@ -1472,7 +1463,7 @@ fn configurable_kernel_and_grayscale_morphology_use_rayon_without_touching_paddi
         assert_padding_bytes(&grayscale_parallel, 640, 448, 15);
         assert_eq!(
             parallel.metrics().selected_backend,
-            eidos_core::CvBackendKind::ScalarSpecialized
+            crate::luma_vector::selected_backend()
         );
         assert_eq!(
             parallel.metrics().selected_parallelism,
@@ -1535,30 +1526,4 @@ fn grayscale_morphology_oracle(
         }
     }
     out
-}
-
-#[cfg(feature = "rayon")]
-fn assert_binary_3x3_backend(backend: eidos_core::CvBackendKind) {
-    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
-    if eidos_core::detected_neon_features().supports(eidos_core::NeonFeature::Neon) {
-        assert_eq!(backend, eidos_core::CvBackendKind::Neon);
-        return;
-    }
-    #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
-    if eidos_core::detected_x86_features().supports(eidos_core::X86Feature::Sse2) {
-        assert_eq!(backend, eidos_core::CvBackendKind::X86Sse2);
-        return;
-    }
-    #[cfg(all(
-        feature = "simd",
-        not(any(
-            all(feature = "neon", target_arch = "aarch64"),
-            all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))
-        ))
-    ))]
-    if eidos_frame::row_kernels::simd::is_preferred_u8_backend() {
-        assert_eq!(backend, eidos_core::CvBackendKind::PortableSimd);
-        return;
-    }
-    assert_eq!(backend, eidos_core::CvBackendKind::ScalarSpecialized);
 }

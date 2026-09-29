@@ -253,28 +253,9 @@ fn gradient_gate_reuses_work_masks_between_frames() {
         .expect("gradient plane")
         .data()
         .as_ptr();
-    let eroded_ptr = gate
-        .morphology
-        .temp_a
-        .as_ref()
-        .expect("eroded")
-        .as_frame()
-        .planes()
-        .pop()
-        .expect("eroded plane")
-        .data()
-        .as_ptr();
-    let dilated_ptr = gate
-        .morphology
-        .temp_b
-        .as_ref()
-        .expect("dilated")
-        .as_frame()
-        .planes()
-        .pop()
-        .expect("dilated plane")
-        .data()
-        .as_ptr();
+    // The radius-2 gradient runs the fused rows, with no temporary masks.
+    assert!(gate.morphology.temp_a.is_none());
+    assert!(gate.morphology.temp_b.is_none());
     assert!(gate.scratch_capacity_bytes() >= 64);
 
     let mut next_mask = mask_frame(4, 4, 0, &[255; 16]);
@@ -307,32 +288,6 @@ fn gradient_gate_reuses_work_masks_between_frames() {
             .data()
             .as_ptr(),
         gradient_ptr
-    );
-    assert_eq!(
-        gate.morphology
-            .temp_a
-            .as_ref()
-            .expect("eroded")
-            .as_frame()
-            .planes()
-            .pop()
-            .expect("eroded plane")
-            .data()
-            .as_ptr(),
-        eroded_ptr
-    );
-    assert_eq!(
-        gate.morphology
-            .temp_b
-            .as_ref()
-            .expect("dilated")
-            .as_frame()
-            .planes()
-            .pop()
-            .expect("dilated plane")
-            .data()
-            .as_ptr(),
-        dilated_ptr
     );
 }
 
@@ -914,6 +869,9 @@ fn hit_or_miss_3x3_matches_brute_force_with_background_outside_on_random_masks()
         [Foreground; 9],
         [
             Background, Background, Background, Any, Foreground, Any, Any, Any, Any,
+        ],
+        [
+            Any, Any, Any, Any, Foreground, Any, Background, Foreground, Background,
         ],
         [Any; 9],
     ];

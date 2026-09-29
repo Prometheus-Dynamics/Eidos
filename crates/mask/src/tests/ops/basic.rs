@@ -782,7 +782,7 @@ fn grayscale_arithmetic_routes_report_the_backend_that_wrote_them() {
     let packed = if crate::derived_luma_vector::arithmetic_route(
         eidos_frame::LumaSourceKind::PackedColor(eidos_frame::PackedChannels::Rgba),
     ) {
-        eidos_core::CvBackendKind::PortableSimd
+        crate::luma_vector::selected_backend()
     } else {
         scalar
     };
@@ -860,6 +860,15 @@ fn grayscale_arithmetic_x86_metrics_match_dispatched_kernel_tiers() {
     } else {
         scalar
     };
+    // Same-layout derived pairs run the vector rows on AVX2.
+    let avx2 = crate::luma_vector::selected_backend() == eidos_core::CvBackendKind::X86Avx2;
+    let same_layout = |rows| {
+        if avx2 {
+            eidos_core::CvBackendKind::X86Avx2
+        } else {
+            rows
+        }
+    };
 
     for (label, lhs, rhs, config, expected) in [
         (
@@ -880,7 +889,7 @@ fn grayscale_arithmetic_x86_metrics_match_dispatched_kernel_tiers() {
                 op: GrayscaleArithmeticOp::SaturatingSubtract,
                 threshold: Some(20),
             },
-            native,
+            same_layout(native),
         ),
         (
             "raw RGB absdiff",
@@ -890,7 +899,7 @@ fn grayscale_arithmetic_x86_metrics_match_dispatched_kernel_tiers() {
                 op: GrayscaleArithmeticOp::AbsDiff,
                 threshold: None,
             },
-            packed3,
+            same_layout(packed3),
         ),
         (
             "thresholded mixed-size packed absdiff",
@@ -910,7 +919,7 @@ fn grayscale_arithmetic_x86_metrics_match_dispatched_kernel_tiers() {
                 op: GrayscaleArithmeticOp::AbsDiff,
                 threshold: None,
             },
-            packed4,
+            same_layout(packed4),
         ),
         (
             "thresholded RGBA/BGRA absdiff",

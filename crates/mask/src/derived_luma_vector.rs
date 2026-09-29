@@ -100,16 +100,27 @@ pub(crate) fn threshold_route(kind: LumaSourceKind) -> bool {
 }
 
 /// Whether grayscale arithmetic of two `kind` rows runs on these kernels
-/// this frame; only on `wide`. On an x86-64 host packed color measured
-/// 0.45-0.59x and YUYV 0.33-0.35x of the eidos-frame rows; on the CM5 YUYV
-/// measured 0.85-0.91x and packed color 1.01-3.3x.
+/// this frame: on AVX2 and on `wide`. At 1920x1080 on an x86-64 host the
+/// AVX2 rows took 0.13-0.23x the time of the eidos-frame rows for packed
+/// color (0.6-0.9x against the SSSE3/AVX2 absolute-difference rows) and
+/// 0.5-0.75x for YUYV; the portable arrays took 1.2-1.9x, so they keep the
+/// eidos-frame rows. On the CM5, `wide` YUYV measured 0.85-0.91x and
+/// packed color 1.01-3.3x; NEON keeps its hand-written rows.
 pub(crate) fn arithmetic_route(kind: LumaSourceKind) -> bool {
-    crate::luma_vector::portable_simd_selected()
-        && match kind {
-            LumaSourceKind::Native | LumaSourceKind::Nv12 => false,
-            LumaSourceKind::Yuyv => true,
-            LumaSourceKind::PackedColor(_) => !cfg!(target_arch = "aarch64"),
+    let backend = crate::luma_vector::selected_backend();
+    match kind {
+        LumaSourceKind::Native | LumaSourceKind::Nv12 => false,
+        LumaSourceKind::Yuyv => {
+            matches!(
+                backend,
+                CvBackendKind::X86Avx2 | CvBackendKind::PortableSimd
+            )
         }
+        LumaSourceKind::PackedColor(_) => {
+            backend == CvBackendKind::X86Avx2
+                || (backend == CvBackendKind::PortableSimd && !cfg!(target_arch = "aarch64"))
+        }
+    }
 }
 
 /// Bytes per pixel of a derived layout.

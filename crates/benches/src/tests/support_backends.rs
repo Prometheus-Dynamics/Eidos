@@ -413,16 +413,17 @@ fn derived_luma_support_reports_expected_backend_labels() {
     } else {
         expected_scene_packed
     };
-    // `wide` runs same-layout derived pairs on the vector layer where it
-    // measured faster: YUYV everywhere, packed color on x86-64.
+    // AVX2 and `wide` run same-layout derived pairs on the vector layer
+    // where it measured faster: YUYV everywhere, packed color on x86-64.
     let wide = vector == eidos_core::CvBackendKind::PortableSimd;
-    let arithmetic_yuyv = if wide {
-        "portable-simd"
+    let avx2 = vector == eidos_core::CvBackendKind::X86Avx2;
+    let arithmetic_yuyv = if wide || avx2 {
+        vector_backend_label(vector)
     } else {
         expected_specialized_sse2
     };
-    let arithmetic_packed = if wide && !cfg!(target_arch = "aarch64") {
-        "portable-simd"
+    let arithmetic_packed = if avx2 || (wide && !cfg!(target_arch = "aarch64")) {
+        vector_backend_label(vector)
     } else {
         expected_specialized_ssse3
     };
@@ -486,11 +487,11 @@ fn mask_native_support_reports_expected_backend_labels() {
         height: 16,
     };
     let expected_ssse3 = expected_backend(eidos_core::X86Feature::Ssse3);
-    let expected_morphology =
-        expected_backend_with_portable_simd_fallback(eidos_core::X86Feature::Sse2);
+    let vector = vector_backend();
+    // The fused rect rows note the backend they ran on.
+    let expected_morphology = vector_backend_label(vector);
     // Invert and combine take the vector rows with native x86/NEON lanes
     // and keep the scalar rows otherwise; sparse apply always runs them.
-    let vector = vector_backend();
     let native_vector = if matches!(
         vector,
         eidos_core::CvBackendKind::PortableSimd | eidos_core::CvBackendKind::ScalarSpecialized

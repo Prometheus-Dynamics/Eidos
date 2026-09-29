@@ -108,6 +108,44 @@ impl Map1 for EqualTo {
     }
 }
 
+/// Runs `$body` for register starts `$x` covering `0..$len`, the last one
+/// ending at `$len` (overlapping its predecessor), or `$tail` per column
+/// when the span is shorter than a register. The loop bound keeps every
+/// `x..x + LANES` slice of a `$len`-long span provably in bounds, so the
+/// loads and stores carry no checks. With `offset`, the starts after the
+/// first fall where `x + offset` is a multiple of `lanes`: a span that
+/// begins `offset` bytes into an aligned row then stores aligned registers.
+/// Overlapping blocks recompute outputs, so `$body` must be a function of
+/// unchanged inputs.
+macro_rules! blocks {
+    ($len:expr, $lanes:expr, |$x:ident| $body:expr, |$t:ident| $tail:expr) => {
+        $crate::luma_vector::blocks!($len, $lanes, 0, |$x| $body, |$t| $tail)
+    };
+    ($len:expr, $lanes:expr, $offset:expr, |$x:ident| $body:expr, |$t:ident| $tail:expr) => {{
+        let (len, lanes, offset): (usize, usize, usize) = ($len, $lanes, $offset);
+        if len >= lanes {
+            let last = len - lanes;
+            if last > 0 {
+                let $x = 0;
+                $body;
+            }
+            // The first start after 0 where `x + offset` is aligned.
+            let mut $x = lanes - offset % lanes;
+            while $x < last {
+                $body;
+                $x += lanes;
+            }
+            let $x = last;
+            $body;
+        } else {
+            for $t in 0..len {
+                $tail;
+            }
+        }
+    }};
+}
+pub(crate) use blocks;
+
 /// Register starts covering `0..len` with `lanes`-wide blocks, plus the
 /// columns left for one-lane code. When a row holds at least one register
 /// its tail is one more block ending at `len`, overlapping the previous

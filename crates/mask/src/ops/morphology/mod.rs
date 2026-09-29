@@ -1,11 +1,10 @@
 use super::*;
 use crate::BitMaskImage;
 use crate::ops::baseline::{
-    PackedRectMode, allocate_temp_like, grayscale_morphology_rect3x3, kernel_offsets_into,
-    morphology_gradient_rect3x3, morphology_kernel_single, morphology_open_rect3x3_streaming,
-    morphology_rect_packed_gradient, morphology_rect_packed_pass, morphology_rect_separable_bytes,
-    morphology_rect_separable_single, morphology_rect_van_herk_gil_werman_single,
-    morphology_single, subtract_packed_masks,
+    MAX_FUSED_RADIUS, PackedRectMode, RectScratch, allocate_temp_like,
+    grayscale_morphology_rect3x3, kernel_offsets_into, morphology_kernel_single,
+    morphology_rect_fused, morphology_rect_packed_gradient, morphology_rect_packed_pass,
+    morphology_rect_van_herk_gil_werman_single, morphology_single, subtract_packed_masks,
 };
 
 impl Morphology {
@@ -41,6 +40,10 @@ impl Morphology {
             .saturating_add(self.packed_b.retained_bytes())
             .saturating_add(self.row_ring.capacity())
             .saturating_add(
+                self.separable_rows
+                    .retained_bytes(RectScratch::capacity_bytes),
+            )
+            .saturating_add(
                 self.kernel_offsets
                     .capacity()
                     .saturating_mul(std::mem::size_of::<(isize, isize)>()),
@@ -63,13 +66,10 @@ impl Morphology {
         validate_morphology_args(args.src, args.dst)?;
         self.refresh_kernel_offsets(&config.kernel)?;
         self.metrics.select_path(CvPathKind::Native);
-        let fallback = morphology_backend(
-            matches!(config.kernel, MorphologyKernel::Rect { radius: 1 }),
-            descriptor.width as usize,
-            descriptor.height as usize,
-        );
+        // The fused rows note their backend; the packed and per-pixel
+        // routes are scalar.
         let (result, backend) = crate::telemetry::tally_route(
-            fallback,
+            CvBackendKind::ScalarSpecialized,
             crate::telemetry::pixel_count(descriptor.width, descriptor.height),
             || match config.kernel {
                 MorphologyKernel::Rect { radius } => self.apply_rect_op(args, config.op, radius),
@@ -226,16 +226,11 @@ impl Morphology {
         );
         validate_morphology_args(args.src, args.dst)?;
         self.metrics.select_path(CvPathKind::Native);
-        // Routes that note their rows report what ran; the rest keep the
-        // route label.
-        let fallback = morphology_backend(
-            self.config.radius == 1,
-            descriptor.width as usize,
-            descriptor.height as usize,
-        );
+        // The fused rows note their backend; the packed and per-pixel
+        // routes are scalar.
         let (op, radius) = (self.config.op, self.config.radius);
         let (result, backend) = crate::telemetry::tally_route(
-            fallback,
+            CvBackendKind::ScalarSpecialized,
             crate::telemetry::pixel_count(descriptor.width, descriptor.height),
             || self.apply_rect_op(args, op, radius),
         );
@@ -253,188 +248,93 @@ impl Morphology {
         op: MorphologyOp,
         radius: usize,
     ) -> EidosResult<eidos_frame::row_execution::ExecutionSummary> {
-        if should_use_packed_rect(args.src, radius) {
-            // Single rect erode/dilate passes replace the scalar packed route
-            // with a separable byte min/max on the vector layer, avoiding
-            // the bit pack/unpack cost. Profiles with explicit radius-1
-            // vector routes keep them.
-            if matches!(op, MorphologyOp::Erode | MorphologyOp::Dilate) {
-                return morphology_rect_separable_bytes(
-                    args.src,
-                    args.dst,
-                    radius,
-                    matches!(op, MorphologyOp::Dilate),
-                    &self.separable_rows,
-                );
-            }
+        if should_use_packed_rect(args.src, radius, op) {
             return self.apply_packed_rect_op(args, op, radius);
         }
+        if (1..=MAX_FUSED_RADIUS).contains(&radius) {
+            return morphology_rect_fused(args.src, args.dst, radius, op, &self.separable_rows);
+        }
 
+        // Radius 0 and radii past the fused rows run one full pass per stage.
         let mut report = eidos_frame::row_execution::ExecutionSummary::default();
-        match op {
+        let (first_dilate, second_dilate) = match op {
             MorphologyOp::Erode | MorphologyOp::Dilate => {
-                let dilate = matches!(op, MorphologyOp::Dilate);
-                if radius > 1 {
-                    let tmp = reusable_temp_like(&mut self.temp_a, args.src)?;
-                    report.merge(morphology_rect_pass(
-                        args.src,
-                        tmp,
-                        args.dst,
-                        radius,
-                        dilate,
-                        &mut self.row_ring,
-                    )?);
-                } else {
-                    report.merge(morphology_single(args.src, args.dst, radius, dilate)?);
-                }
-            }
-            MorphologyOp::Open => {
-                if radius == 1 && !should_materialize_parallel_open(args.src) {
-                    report.merge(morphology_open_rect3x3_streaming(
-                        args.src,
-                        args.dst,
-                        &mut self.row_ring,
-                    )?);
-                } else {
-                    let eroded = reusable_temp_like(&mut self.temp_a, args.src)?;
-                    let scratch = reusable_temp_like(&mut self.temp_b, args.src)?;
-                    report.merge(morphology_rect_pass(
-                        args.src,
-                        scratch,
-                        eroded,
-                        radius,
-                        false,
-                        &mut self.row_ring,
-                    )?);
-                    report.merge(morphology_rect_pass(
-                        eroded,
-                        scratch,
-                        args.dst,
-                        radius,
-                        true,
-                        &mut self.row_ring,
-                    )?);
-                }
-            }
-            MorphologyOp::Close => {
-                if radius > 1 {
-                    let dilated = reusable_temp_like(&mut self.temp_a, args.src)?;
-                    let scratch = reusable_temp_like(&mut self.temp_b, args.src)?;
-                    report.merge(morphology_rect_pass(
-                        args.src,
-                        scratch,
-                        dilated,
-                        radius,
-                        true,
-                        &mut self.row_ring,
-                    )?);
-                    report.merge(morphology_rect_pass(
-                        dilated,
-                        scratch,
-                        args.dst,
-                        radius,
-                        false,
-                        &mut self.row_ring,
-                    )?);
-                } else {
-                    let tmp = reusable_temp_like(&mut self.temp_a, args.src)?;
-                    report.merge(morphology_single(args.src, tmp, radius, true)?);
-                    report.merge(morphology_single(tmp, args.dst, radius, false)?);
-                }
+                let tmp = reusable_temp_like(&mut self.temp_a, args.src)?;
+                report.merge(morphology_rect_pass(
+                    args.src,
+                    tmp,
+                    args.dst,
+                    radius,
+                    op == MorphologyOp::Dilate,
+                    &mut self.row_ring,
+                )?);
+                return Ok(report);
             }
             MorphologyOp::Gradient => {
-                if radius == 1 {
-                    report.merge(morphology_gradient_rect3x3(args.src, args.dst)?);
-                } else {
-                    let eroded = reusable_temp_like(&mut self.temp_a, args.src)?;
-                    let dilated = reusable_temp_like(&mut self.temp_b, args.src)?;
-                    report.merge(morphology_rect_pass(
-                        args.src,
-                        args.dst,
-                        eroded,
-                        radius,
-                        false,
-                        &mut self.row_ring,
-                    )?);
-                    report.merge(morphology_rect_pass(
-                        args.src,
-                        args.dst,
-                        dilated,
-                        radius,
-                        true,
-                        &mut self.row_ring,
-                    )?);
-                    report.merge(combine_masks(
-                        MaskCombineOp::Subtract,
-                        dilated,
-                        eroded,
-                        args.dst,
-                    )?);
-                }
-            }
-            MorphologyOp::TopHat => {
                 let eroded = reusable_temp_like(&mut self.temp_a, args.src)?;
-                let opened = reusable_temp_like(&mut self.temp_b, args.src)?;
-                if radius > 1 {
-                    report.merge(morphology_rect_pass(
-                        args.src,
-                        args.dst,
-                        eroded,
-                        radius,
-                        false,
-                        &mut self.row_ring,
-                    )?);
-                    report.merge(morphology_rect_pass(
-                        eroded,
-                        args.dst,
-                        opened,
-                        radius,
-                        true,
-                        &mut self.row_ring,
-                    )?);
-                } else {
-                    report.merge(morphology_single(args.src, eroded, radius, false)?);
-                    report.merge(morphology_single(eroded, opened, radius, true)?);
-                }
-                report.merge(combine_masks(
-                    MaskCombineOp::Subtract,
-                    args.src,
-                    opened,
-                    args.dst,
-                )?);
-            }
-            MorphologyOp::BlackHat => {
-                let dilated = reusable_temp_like(&mut self.temp_a, args.src)?;
-                let closed = reusable_temp_like(&mut self.temp_b, args.src)?;
-                if radius > 1 {
-                    report.merge(morphology_rect_pass(
-                        args.src,
-                        args.dst,
-                        dilated,
-                        radius,
-                        true,
-                        &mut self.row_ring,
-                    )?);
-                    report.merge(morphology_rect_pass(
-                        dilated,
-                        args.dst,
-                        closed,
-                        radius,
-                        false,
-                        &mut self.row_ring,
-                    )?);
-                } else {
-                    report.merge(morphology_single(args.src, dilated, radius, true)?);
-                    report.merge(morphology_single(dilated, closed, radius, false)?);
-                }
-                report.merge(combine_masks(
-                    MaskCombineOp::Subtract,
-                    closed,
+                let dilated = reusable_temp_like(&mut self.temp_b, args.src)?;
+                report.merge(morphology_rect_pass(
                     args.src,
                     args.dst,
+                    eroded,
+                    radius,
+                    false,
+                    &mut self.row_ring,
                 )?);
+                report.merge(morphology_rect_pass(
+                    args.src,
+                    args.dst,
+                    dilated,
+                    radius,
+                    true,
+                    &mut self.row_ring,
+                )?);
+                report.merge(combine_masks(
+                    MaskCombineOp::Subtract,
+                    dilated,
+                    eroded,
+                    args.dst,
+                )?);
+                return Ok(report);
             }
+            MorphologyOp::Open | MorphologyOp::TopHat => (false, true),
+            MorphologyOp::Close | MorphologyOp::BlackHat => (true, false),
+        };
+        let first = reusable_temp_like(&mut self.temp_a, args.src)?;
+        report.merge(morphology_rect_pass(
+            args.src,
+            args.dst,
+            first,
+            radius,
+            first_dilate,
+            &mut self.row_ring,
+        )?);
+        let second = reusable_temp_like(&mut self.temp_b, args.src)?;
+        if matches!(op, MorphologyOp::Open | MorphologyOp::Close) {
+            report.merge(morphology_rect_pass(
+                first,
+                second,
+                args.dst,
+                radius,
+                second_dilate,
+                &mut self.row_ring,
+            )?);
+            return Ok(report);
         }
+        report.merge(morphology_rect_pass(
+            first,
+            args.dst,
+            second,
+            radius,
+            second_dilate,
+            &mut self.row_ring,
+        )?);
+        let (lhs, rhs) = if op == MorphologyOp::TopHat {
+            (args.src, &*second)
+        } else {
+            (&*second, args.src)
+        };
+        report.merge(combine_masks(MaskCombineOp::Subtract, lhs, rhs, args.dst)?);
         Ok(report)
     }
 
@@ -577,10 +477,9 @@ fn morphology_rect_pass(
     dilate: bool,
     row_scratch: &mut Vec<u8>,
 ) -> EidosResult<eidos_frame::row_execution::ExecutionSummary> {
-    if radius >= 4 {
+    // Radii 1..=MAX_FUSED_RADIUS take the fused rows before reaching here.
+    if radius > MAX_FUSED_RADIUS {
         morphology_rect_van_herk_gil_werman_single(src, scratch, dst, radius, dilate, row_scratch)
-    } else if radius > 1 {
-        morphology_rect_separable_single(src, scratch, dst, radius, dilate)
     } else {
         morphology_single(src, dst, radius, dilate)
     }
@@ -593,8 +492,7 @@ impl GrayscaleMorphology3x3 {
         Self {
             config,
             metrics: eidos_core::CvMetricsState::new(CvOperationId::MaskMorphology),
-            horizontal_min: Vec::new(),
-            horizontal_max: Vec::new(),
+            rows: crate::ops::baseline::RectScratchPool::new(),
         }
     }
 
@@ -612,9 +510,7 @@ impl GrayscaleMorphology3x3 {
     /// min and max rings. Once an operation has warmed at a given width,
     /// repeated calls at that width do not allocate.
     pub fn scratch_capacity_bytes(&self) -> usize {
-        self.horizontal_min
-            .capacity()
-            .saturating_add(self.horizontal_max.capacity())
+        self.rows.retained_bytes(RectScratch::capacity_bytes)
     }
 
     pub fn apply(&mut self, args: GrayscaleMorphology3x3Args<'_>) -> EidosResult<()> {
@@ -632,15 +528,7 @@ impl GrayscaleMorphology3x3 {
         let (result, backend) = crate::telemetry::tally_route(
             CvBackendKind::ScalarSpecialized,
             crate::telemetry::pixel_count(descriptor.width, descriptor.height),
-            || {
-                grayscale_morphology_rect3x3(
-                    args.src,
-                    args.dst,
-                    self.config.op,
-                    &mut self.horizontal_min,
-                    &mut self.horizontal_max,
-                )
-            },
+            || grayscale_morphology_rect3x3(args.src, args.dst, self.config.op, &self.rows),
         );
         self.metrics.select_backend(backend);
         if let Ok(report) = result.as_ref() {
@@ -711,77 +599,27 @@ fn combine_masks(
     Ok(report)
 }
 
-fn morphology_backend(accelerated_rect3x3: bool, width: usize, height: usize) -> CvBackendKind {
-    if !accelerated_rect3x3 || width < 18 || height < 3 {
-        return CvBackendKind::ScalarSpecialized;
-    }
-    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
-    if eidos_core::detected_neon_features().supports(eidos_core::NeonFeature::Neon) {
-        return CvBackendKind::Neon;
-    }
-    #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
-    if eidos_core::detected_x86_features().supports(eidos_core::X86Feature::Sse2) {
-        return CvBackendKind::X86Sse2;
-    }
-    #[cfg(all(
-        feature = "simd",
-        not(any(
-            all(feature = "neon", target_arch = "aarch64"),
-            all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))
-        ))
-    ))]
-    if eidos_frame::row_kernels::simd::is_preferred_u8_backend() {
-        return CvBackendKind::PortableSimd;
-    }
-    CvBackendKind::ScalarSpecialized
-}
-
-/// Work hint of the materialized parallel radius-1 open: the vector rows are
-/// light work.
-pub(crate) fn parallel_open_work_hint(
-    backend: CvBackendKind,
-) -> eidos_frame::row_execution::RowExecutionWorkHint {
-    if matches!(backend, CvBackendKind::Neon | CvBackendKind::PortableSimd) {
-        eidos_frame::row_execution::RowExecutionWorkHint::LightNative
-    } else {
-        eidos_frame::row_execution::RowExecutionWorkHint::ComputeHeavy
-    }
-}
-
-fn should_materialize_parallel_open(src: &MaskFrame) -> bool {
-    let descriptor = src.as_frame().descriptor();
-    let width = descriptor.width as usize;
-    let height = descriptor.height as usize;
-    let backend = morphology_backend(true, width, height);
-    let work_hint = parallel_open_work_hint(backend);
-    eidos_frame::row_execution::auto_prefers_rayon_with_hint(
-        height,
-        width.saturating_mul(height),
-        work_hint,
-    )
-}
-
-fn should_use_packed_rect(src: &MaskFrame, radius: usize) -> bool {
+/// Whether a rect op keeps the bit-packed rows: compound ops (open, close,
+/// top-hat, black-hat) of radius 1 and 2 and radius-2 gradients on the
+/// portable arrays, where the fused byte rows took 1.05-1.09x (radius 1)
+/// and 1.15-1.25x (radius 2) the time of the packed rows at 1920x1080.
+/// Erode, dilate and the radius-1 gradient ran faster fused, as does every
+/// op on the other backends.
+fn should_use_packed_rect(src: &MaskFrame, radius: usize, op: MorphologyOp) -> bool {
     const MIN_PACKED_WIDTH: usize = 64;
     const MIN_PACKED_PIXELS: usize = 16 * 1024;
 
-    // Radius 2 takes this route in every profile: erode and dilate run the
-    // separable byte rows on the vector layer, the other ops stay packed.
-    // Keep the existing
-    // radius-1 policy until its packed and accelerated routes are compared
-    // independently for each feature profile.
-    let supported_in_profile = radius == 2
-        || (radius == 1
-            && !cfg!(any(
-                feature = "rayon",
-                feature = "simd",
-                feature = "neon",
-                feature = "x86"
-            )));
-    if !supported_in_profile {
+    let packed_op = match op {
+        MorphologyOp::Erode | MorphologyOp::Dilate => false,
+        MorphologyOp::Gradient => radius == 2,
+        _ => true,
+    };
+    if !(1..=2).contains(&radius)
+        || !packed_op
+        || crate::luma_vector::selected_backend() != CvBackendKind::ScalarSpecialized
+    {
         return false;
     }
-
     let descriptor = src.as_frame().descriptor();
     let width = descriptor.width as usize;
     let height = descriptor.height as usize;

@@ -229,7 +229,9 @@ fn morphology_benchmark_row_reports_row_ring_scratch() {
         width: 16,
         height: 8,
     };
-    let row_scratch_budget = size.width as usize * 4;
+    // Eight rows (four guarded vertical rows and a four-row ring), each
+    // padded to 64-byte alignment with up to 128 guard bytes.
+    let row_scratch_budget = 8 * ((size.width as usize).next_multiple_of(64) + 128);
     let row = rows
         .iter()
         .find(|row| {

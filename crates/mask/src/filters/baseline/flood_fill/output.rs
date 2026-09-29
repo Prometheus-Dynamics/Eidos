@@ -101,6 +101,11 @@ pub(crate) fn span_fill_marks(
             for (start, end) in ranges {
                 let mut x = start;
                 while x < end {
+                    // Skip whole words with no fillable pixel.
+                    if x + 8 <= end && fillable_high_bits(src, dst, x, target_on) == 0 {
+                        x += 8;
+                        continue;
+                    }
                     if dst[x] != 0 || !matches(src, x) {
                         x += 1;
                         continue;
@@ -231,7 +236,13 @@ fn fillable_high_bits(src: &[u8], dst: &[u8], x: usize, target_on: bool) -> u64 
 /// and returns its half-open extent.
 #[inline]
 fn mark_run_around(src: &[u8], dst: &mut [u8], x: usize, target_on: bool) -> (usize, usize) {
+    const HIGH: u64 = 0x8080_8080_8080_8080;
     let mut start = x;
+    // Whole fillable words first, as in `mark_matching_forward`.
+    while start >= 8 && fillable_high_bits(src, dst, start - 8, target_on) == HIGH {
+        start -= 8;
+        dst[start..start + 8].fill(255);
+    }
     while start > 0 && dst[start - 1] == 0 && (src[start - 1] != 0) == target_on {
         start -= 1;
         dst[start] = 255;

@@ -1,5 +1,5 @@
 pub(crate) use super::*;
-use crate::luma_vector::{block_starts, nonzero};
+use crate::luma_vector::{blocks, nonzero};
 use crate::types::HitOrMissOffset;
 use eidos_frame::vector::{Lane1, U8Kernel, U8x, dispatch};
 /// Writes every output row on the row executor and returns its report.
@@ -46,9 +46,8 @@ pub(crate) fn hit_or_miss_3x3_rows(
                 reason: "invalid hit-or-miss 3x3 kernel",
             })?;
     let rules = hit_or_miss_3x3_byte_rules(values);
-    let native = crate::luma_vector::native_lanes();
     eidos_frame::row_execution::for_each_visible_row_mut(dst.as_frame_mut(), 0, |y, dst| {
-        if y == 0 || y + 1 == height || width < 3 {
+        if width < 3 {
             for (x, dst) in dst.iter_mut().enumerate().take(width) {
                 *dst = hit_or_miss_value(rows, width, height, x, y, kernel)?;
             }
@@ -61,13 +60,46 @@ pub(crate) fn hit_or_miss_3x3_rows(
                     reason: "hit-or-miss row is outside mask data",
                 })
         };
-        let (prev, curr, next) = (row(y - 1)?, row(y)?, row(y + 1)?);
+        let curr = row(y)?;
+        let prev = if y > 0 { Some(row(y - 1)?) } else { None };
+        let next = if y + 1 < height {
+            Some(row(y + 1)?)
+        } else {
+            None
+        };
         for x in [0, width - 1] {
             dst[x] = hit_or_miss_value(rows, width, height, x, y, kernel)?;
         }
-        hit_or_miss_3x3_interior_row([prev, curr, next], &mut dst[1..width - 1], rules, native);
+        let dst = &mut dst[1..width - 1];
+        match in_frame_rules(prev, curr, next, rules) {
+            Some((rows, rules)) => hit_or_miss_3x3_interior_row(rows, dst, rules),
+            None => dst.fill(0),
+        }
         Ok(())
     })
+}
+
+/// Rows and rules for a row whose window may leave the frame vertically.
+/// Samples outside the frame are off: a foreground cell there rejects the
+/// whole row (`None`), a background or don't-care cell there always
+/// passes, so it becomes don't-care over the current row.
+fn in_frame_rules<'a>(
+    prev: Option<&'a [u8]>,
+    curr: &'a [u8],
+    next: Option<&'a [u8]>,
+    mut rules: HitOrMiss3x3ByteRules,
+) -> Option<([&'a [u8]; 3], HitOrMiss3x3ByteRules)> {
+    for (dy, row) in [(0, prev), (2, next)] {
+        if row.is_none() {
+            for rule in &mut rules[3 * dy..3 * dy + 3] {
+                if rule.0 != 0 {
+                    return None;
+                }
+                *rule = (0, 0);
+            }
+        }
+    }
+    Some(([prev.unwrap_or(curr), curr, next.unwrap_or(curr)], rules))
 }
 
 /// Per-cell `(must_be_on, must_be_off)` byte masks, row-major.
@@ -81,103 +113,78 @@ fn hit_or_miss_3x3_byte_rules(values: [HitOrMissValue; 9]) -> HitOrMiss3x3ByteRu
     })
 }
 
-/// Writes outputs for columns `1..width - 1` of an interior row: the vector
-/// rows, which note their backend, with native x86/NEON lanes (`native`), else
-/// the scalar rows, which `wide` and the portable arrays measured 1.4x and
-/// 3.2x slower than (2160x2880).
-fn hit_or_miss_3x3_interior_row(
-    rows: [&[u8]; 3],
-    dst: &mut [u8],
-    rules: HitOrMiss3x3ByteRules,
-    native: bool,
-) {
-    if native {
-        hit_or_miss_3x3_interior_vector_row(rows, dst, rules);
-    } else {
-        hit_or_miss_3x3_interior_scalar_row(rows, dst, rules);
-    }
-}
-
-/// Each sample becomes a 0x00/0xFF byte; a cell rejects the pixel when it must
-/// be on and is off, or must be off and is on. The loop is branch-free over
-/// nine overlapping equal-length slices so the compiler can vectorize it.
-#[inline(never)]
-fn hit_or_miss_3x3_interior_scalar_row(
-    rows: [&[u8]; 3],
-    dst: &mut [u8],
-    rules: HitOrMiss3x3ByteRules,
-) {
-    let n = dst.len();
-    let taps: [&[u8]; 9] = [
-        &rows[0][..n],
-        &rows[0][1..n + 1],
-        &rows[0][2..n + 2],
-        &rows[1][..n],
-        &rows[1][1..n + 1],
-        &rows[1][2..n + 2],
-        &rows[2][..n],
-        &rows[2][1..n + 1],
-        &rows[2][2..n + 2],
-    ];
-    for (x, out) in dst.iter_mut().enumerate() {
-        let mut keep = 0xFFu8;
-        for (tap, (on, off)) in taps.iter().zip(rules) {
-            let sample = 0u8.wrapping_sub((tap[x] != 0) as u8);
-            keep &= !((on & !sample) | (off & sample));
-        }
-        *out = keep;
-    }
-}
-
-/// The same rule on the vector layer. Tap `(dx, dy)` of output `x` reads
-/// `rows[dy][x + dx]`, so every tap is one unaligned register load.
-fn hit_or_miss_3x3_interior_vector_row(
-    rows: [&[u8]; 3],
-    dst: &mut [u8],
-    rules: HitOrMiss3x3ByteRules,
-) {
+/// Writes outputs for columns `1..width - 1` of a row on the vector layer,
+/// noting the backend. Every foreground cell must be nonzero, so their
+/// minimum is nonzero; every background cell must be zero, so their maximum
+/// is zero; don't-care cells are never read. Tap `(dx, dy)` of output `x`
+/// reads `rows[dy][x + dx]`, one unaligned load, and stores land aligned in
+/// the row (`dst` starts at column 1). On `wide` and the portable arrays
+/// this measured 0.75-0.8x the time of the per-tap scalar rows it replaced
+/// (1920x1080).
+fn hit_or_miss_3x3_interior_row(rows: [&[u8]; 3], dst: &mut [u8], rules: HitOrMiss3x3ByteRules) {
     struct Row<'a> {
-        rows: [&'a [u8]; 3],
+        on: &'a [&'a [u8]],
+        off: &'a [&'a [u8]],
         dst: &'a mut [u8],
-        rules: HitOrMiss3x3ByteRules,
-    }
-    impl Row<'_> {
-        #[inline(always)]
-        fn block<V: U8x>(&mut self, x: usize, rules: &[(V, V); 9]) {
-            let mut keep = V::splat(0xFF);
-            for (tap, (on, off)) in rules.iter().enumerate() {
-                let sample = nonzero(V::load(&self.rows[tap / 3][x + tap % 3..]));
-                keep = keep.and(on.and(sample.not()).or(off.and(sample)).not());
-            }
-            keep.store(&mut self.dst[x..]);
-        }
     }
     #[inline(always)]
-    fn splat_rules<V: U8x>(rules: &HitOrMiss3x3ByteRules) -> [(V, V); 9] {
-        let mut lanes = [(V::splat(0), V::splat(0)); 9];
-        for (lane, &(on, off)) in lanes.iter_mut().zip(rules) {
-            *lane = (V::splat(on), V::splat(off));
+    fn reduce<V: U8x, const MAX: bool>(taps: &[&[u8]], x: usize) -> V {
+        let mut value = V::load(&taps[0][x..]);
+        for tap in &taps[1..] {
+            let sample = V::load(&tap[x..]);
+            value = if MAX {
+                value.max(sample)
+            } else {
+                value.min(sample)
+            };
         }
-        lanes
+        value
+    }
+    #[inline(always)]
+    fn keep<V: U8x>(on: &[&[u8]], off: &[&[u8]], x: usize) -> V {
+        let mut keep = V::splat(0xFF);
+        if !on.is_empty() {
+            keep = nonzero(reduce::<V, false>(on, x));
+        }
+        if !off.is_empty() {
+            keep = keep.and(reduce::<V, true>(off, x).eq_mask(V::splat(0)));
+        }
+        keep
     }
     impl U8Kernel for Row<'_> {
         type Output = ();
         #[inline(always)]
-        fn run<V: U8x>(mut self) {
-            let (blocks, tail) = block_starts(self.dst.len(), V::LANES);
-            let wide = splat_rules::<V>(&self.rules);
-            let one = splat_rules::<Lane1>(&self.rules);
-            for x in blocks {
-                self.block::<V>(x, &wide);
-            }
-            for x in tail {
-                self.block::<Lane1>(x, &one);
-            }
+        fn run<V: U8x>(self) {
+            let Row { on, off, dst } = self;
+            blocks!(
+                dst.len(),
+                V::LANES,
+                1,
+                |x| keep::<V>(on, off, x).store(&mut dst[x..]),
+                |x| dst[x] = keep::<Lane1>(on, off, x).0
+            );
         }
     }
-    let pixels = dst.len();
-    let ((), backend) = dispatch(Row { rows, dst, rules });
-    eidos_frame::backend_tally::note(backend, pixels);
+    let n = dst.len();
+    let (mut on, mut off) = ([&[][..]; 9], [&[][..]; 9]);
+    let (mut on_count, mut off_count) = (0, 0);
+    for (tap, &(must_on, must_off)) in rules.iter().enumerate() {
+        let (dy, dx) = (tap / 3, tap % 3);
+        let view = &rows[dy][dx..dx + n];
+        if must_on != 0 {
+            on[on_count] = view;
+            on_count += 1;
+        } else if must_off != 0 {
+            off[off_count] = view;
+            off_count += 1;
+        }
+    }
+    let ((), backend) = dispatch(Row {
+        on: &on[..on_count],
+        off: &off[..off_count],
+        dst,
+    });
+    eidos_frame::backend_tally::note(backend, n);
 }
 
 pub(crate) fn hit_or_miss_offsets(kernel: &HitOrMissKernel) -> Vec<HitOrMissOffset> {
@@ -288,9 +295,22 @@ mod vector_tests {
             HitOrMissValue::Background,
             HitOrMissValue::Any,
         ];
-        for seed in 0..40usize {
-            let kernel: [HitOrMissValue; 9] =
-                std::array::from_fn(|cell| values[(seed * 7 + cell * (seed % 5 + 1)) % 3]);
+        use HitOrMissValue::{Any, Background, Foreground};
+        // Uniform kernels (no foreground or no background cell) and the
+        // vertical-line kernel, then mixed ones.
+        let fixed = [
+            [Any; 9],
+            [Foreground; 9],
+            [Background; 9],
+            [
+                Any, Foreground, Any, Background, Foreground, Background, Any, Foreground, Any,
+            ],
+        ];
+        for seed in 0..44usize {
+            let kernel: [HitOrMissValue; 9] = match fixed.get(seed) {
+                Some(&kernel) => kernel,
+                None => std::array::from_fn(|cell| values[(seed * 7 + cell * (seed % 5 + 1)) % 3]),
+            };
             let rules = hit_or_miss_3x3_byte_rules(kernel);
             for width in (3..72).chain([259, 1002]) {
                 let rows: Vec<Vec<u8>> = (0..3)
@@ -313,19 +333,9 @@ mod vector_tests {
                         if keep { 255 } else { 0 }
                     })
                     .collect();
-                for native in [false, true] {
-                    let mut actual = vec![7u8; width - 2];
-                    hit_or_miss_3x3_interior_row(
-                        [&rows[0], &rows[1], &rows[2]],
-                        &mut actual,
-                        rules,
-                        native,
-                    );
-                    assert_eq!(
-                        actual, expected,
-                        "seed={seed} width={width} native={native}"
-                    );
-                }
+                let mut actual = vec![7u8; width - 2];
+                hit_or_miss_3x3_interior_row([&rows[0], &rows[1], &rows[2]], &mut actual, rules);
+                assert_eq!(actual, expected, "seed={seed} width={width}");
             }
         }
     }

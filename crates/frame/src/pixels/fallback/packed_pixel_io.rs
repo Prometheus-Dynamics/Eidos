@@ -652,13 +652,6 @@ pub enum BinaryMorphology3x3Mode {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum GrayscaleMorphology3x3Mode {
-    Max,
-    Min,
-    Gradient,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum GrayscaleArithmeticMode {
     AbsDiff,
     SaturatingAdd,

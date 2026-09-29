@@ -287,7 +287,7 @@ pub struct Morphology {
     pub(crate) row_ring: Vec<u8>,
     pub(crate) kernel_offsets: Vec<(isize, isize)>,
     pub(crate) kernel_offsets_source: Option<MorphologyKernel>,
-    pub(crate) separable_rows: eidos_frame::worker_scratch::WorkerScratchPool<Vec<u8>>,
+    pub(crate) separable_rows: crate::ops::RectScratchPool,
 }
 
 /// Fixed 3x3 grayscale morphology operation.
@@ -314,8 +314,7 @@ pub struct GrayscaleMorphology3x3Args<'a> {
 pub struct GrayscaleMorphology3x3 {
     pub(crate) config: GrayscaleMorphology3x3Config,
     pub(crate) metrics: CvMetricsState,
-    pub(crate) horizontal_min: Vec<u8>,
-    pub(crate) horizontal_max: Vec<u8>,
+    pub(crate) rows: crate::ops::RectScratchPool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
