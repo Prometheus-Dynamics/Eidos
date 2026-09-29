@@ -101,6 +101,9 @@ pub(crate) struct Local5x5RowScratch {
     luma_tags: Vec<usize>,
     next_pair_y: Option<usize>,
     prepared_last_y: usize,
+    /// Whether horizontal taps shift in from two loads (see
+    /// [`extrema::shift_taps_route`]).
+    shift_taps: bool,
     #[cfg(test)]
     horizontal_rows_populated: usize,
 }
@@ -122,6 +125,7 @@ impl Local5x5RowScratch {
             luma_tags: vec![usize::MAX; LOCAL_5X5_RING_ROWS.saturating_mul(usize::from(derived))],
             next_pair_y: None,
             prepared_last_y: 0,
+            shift_taps: extrema::shift_taps_route(),
             #[cfg(test)]
             horizontal_rows_populated: 0,
         }
@@ -414,12 +418,13 @@ fn populate_local_5x5_native_extrema_horizontal_row<const FIND_MAX: bool>(
             reason: "native luma row is shorter than visible width",
         });
     }
+    let shift = scratch.shift_taps;
     if FIND_MAX {
         let max = scratch.horizontal_max.row_mut(slot);
-        horizontal_5x5_extrema_row::<MAX>(row.data(), width, &mut [], max)?;
+        horizontal_5x5_extrema_row::<MAX>(row.data(), width, &mut [], max, shift)?;
     } else {
         let min = scratch.horizontal_min.row_mut(slot);
-        horizontal_5x5_extrema_row::<MIN>(row.data(), width, min, &mut [])?;
+        horizontal_5x5_extrema_row::<MIN>(row.data(), width, min, &mut [], shift)?;
     }
     scratch.horizontal_tags[slot] = y;
     #[cfg(test)]
@@ -451,6 +456,7 @@ fn populate_local_5x5_scratch_horizontal_row(
     slot: usize,
     scratch: &mut Local5x5RowScratch,
 ) -> EidosResult<()> {
+    let shift = scratch.shift_taps;
     let source = match src.kind() {
         LumaSourceKind::Native | LumaSourceKind::Nv12 => {
             let row = src.row(y)?;
@@ -479,15 +485,15 @@ fn populate_local_5x5_scratch_horizontal_row(
         (true, true) => {
             let min = scratch.horizontal_min.row_mut(slot);
             let max = scratch.horizontal_max.row_mut(slot);
-            horizontal_5x5_extrema_row::<RANGE>(source, width, min, max)?;
+            horizontal_5x5_extrema_row::<RANGE>(source, width, min, max, shift)?;
         }
         (true, false) => {
             let min = scratch.horizontal_min.row_mut(slot);
-            horizontal_5x5_extrema_row::<MIN>(source, width, min, &mut [])?;
+            horizontal_5x5_extrema_row::<MIN>(source, width, min, &mut [], shift)?;
         }
         (false, true) => {
             let max = scratch.horizontal_max.row_mut(slot);
-            horizontal_5x5_extrema_row::<MAX>(source, width, &mut [], max)?;
+            horizontal_5x5_extrema_row::<MAX>(source, width, &mut [], max, shift)?;
         }
         (false, false) => unreachable!(),
     }

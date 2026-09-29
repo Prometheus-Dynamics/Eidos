@@ -3,9 +3,12 @@
 //! The horizontal pass writes 5-tap row extrema into the worker ring; the
 //! vertical pass combines five ring rows (six for an output-row pair, which
 //! share the middle four) and writes the output, so it sets the backend.
+//! Both passes finish a row with one overlapping register rather than
+//! single lanes, which made them 1.15x faster on AVX2 (up to 31 scalar
+//! columns a row) and 1.02-1.1x on `wide`.
 
 use super::*;
-use crate::lanes::{LaneStep, load_at, run_lanes};
+use crate::lanes::{LaneStep, load_at, run_lanes_overlapping};
 use eidos_frame::vector::{U8Kernel, U8x, dispatch};
 
 /// Kernel modes: which extrema a pass computes.
@@ -13,14 +16,24 @@ pub(super) const MIN: u8 = 0;
 pub(super) const MAX: u8 = 1;
 pub(super) const RANGE: u8 = 2;
 
+/// Whether the horizontal pass loads two registers and shifts the other
+/// taps in with `U8x::concat_shift`, checked once per worker scratch: on
+/// AVX2, where it measured 1.15x faster than five unaligned tap loads
+/// (1080p 5x5 min, max and range). It measured 0.8x on `wide` and tied on
+/// SSE2 in isolation; NEON is not yet measured.
+pub(super) fn shift_taps_route() -> bool {
+    crate::lanes::dispatched_lanes().1 == eidos_core::CvBackendKind::X86Avx2
+}
+
 /// Writes the 5-tap horizontal min (`MODE` `MIN` or `RANGE`) and max (`MAX`
 /// or `RANGE`) of `data[..width]`, clamping at both ends. Unused outputs may
-/// be empty.
+/// be empty. `shift` takes [`shift_taps_route`].
 pub(super) fn horizontal_5x5_extrema_row<const MODE: u8>(
     data: &[u8],
     width: usize,
     min: &mut [u8],
     max: &mut [u8],
+    shift: bool,
 ) -> EidosResult<()> {
     if data.len() < width
         || (MODE != MAX && min.len() < width)
@@ -36,20 +49,36 @@ pub(super) fn horizontal_5x5_extrema_row<const MODE: u8>(
         // no bounds checks.
         let count = interior_end - 2;
         let taps: [&[u8]; 5] = std::array::from_fn(|tap| &data[tap..tap + count]);
-        dispatch(Horizontal::<MODE> {
-            taps,
-            min: if MODE == MAX {
-                &mut []
-            } else {
-                &mut min[2..interior_end]
-            },
-            max: if MODE == MIN {
-                &mut []
-            } else {
-                &mut max[2..interior_end]
-            },
-            count,
-        });
+        let row = &data[..width];
+        let min = if MODE == MAX {
+            &mut []
+        } else {
+            &mut min[2..interior_end]
+        };
+        let max = if MODE == MIN {
+            &mut []
+        } else {
+            &mut max[2..interior_end]
+        };
+        // Separate kernels: the shifts alone in a kernel slowed the loads
+        // on the portable arrays 9x.
+        if shift {
+            dispatch(Horizontal::<MODE, true> {
+                row,
+                taps,
+                min,
+                max,
+                count,
+            });
+        } else {
+            dispatch(Horizontal::<MODE, false> {
+                row,
+                taps,
+                min,
+                max,
+                count,
+            });
+        }
     }
     let left_end = width.min(2);
     for x in (0..left_end).chain(interior_end.max(left_end)..width) {
@@ -64,24 +93,41 @@ pub(super) fn horizontal_5x5_extrema_row<const MODE: u8>(
     Ok(())
 }
 
-struct Horizontal<'a, const MODE: u8> {
+struct Horizontal<'a, const MODE: u8, const SHIFT: bool> {
+    /// The source row; `taps[k]` is it shifted by `k` columns.
+    row: &'a [u8],
     taps: [&'a [u8]; 5],
     min: &'a mut [u8],
     max: &'a mut [u8],
     count: usize,
 }
 
-impl<const MODE: u8> LaneStep for Horizontal<'_, MODE> {
+impl<const MODE: u8, const SHIFT: bool> LaneStep for Horizontal<'_, MODE, SHIFT> {
     #[inline(always)]
     fn step<V: U8x>(&mut self, x: usize) {
         let lanes = x..x + V::LANES;
-        let taps = [
-            load_at::<V>(self.taps[0], x),
-            load_at::<V>(self.taps[1], x),
-            load_at::<V>(self.taps[2], x),
-            load_at::<V>(self.taps[3], x),
-            load_at::<V>(self.taps[4], x),
-        ];
+        let taps = if SHIFT && V::LANES >= 4 && x + 2 * V::LANES <= self.row.len() {
+            // Two loads, the other taps shifted in.
+            let (row, next) = (
+                load_at::<V>(self.row, x),
+                load_at::<V>(self.row, x + V::LANES),
+            );
+            [
+                row,
+                V::concat_shift::<1>(row, next),
+                V::concat_shift::<2>(row, next),
+                V::concat_shift::<3>(row, next),
+                V::concat_shift::<4>(row, next),
+            ]
+        } else {
+            [
+                load_at::<V>(self.taps[0], x),
+                load_at::<V>(self.taps[1], x),
+                load_at::<V>(self.taps[2], x),
+                load_at::<V>(self.taps[3], x),
+                load_at::<V>(self.taps[4], x),
+            ]
+        };
         if MODE != MAX {
             fold5(taps, V::min).store(&mut self.min[lanes.clone()]);
         }
@@ -91,13 +137,13 @@ impl<const MODE: u8> LaneStep for Horizontal<'_, MODE> {
     }
 }
 
-impl<const MODE: u8> U8Kernel for Horizontal<'_, MODE> {
+impl<const MODE: u8, const SHIFT: bool> U8Kernel for Horizontal<'_, MODE, SHIFT> {
     type Output = ();
 
     #[inline(always)]
     fn run<V: U8x>(mut self) {
         let count = self.count;
-        run_lanes::<V, _>(&mut self, 0, count);
+        run_lanes_overlapping::<V, _>(&mut self, 0, count);
     }
 }
 
@@ -201,6 +247,6 @@ impl<const MODE: u8, const PAIR: bool> U8Kernel for Vertical<'_, MODE, PAIR> {
     #[inline(always)]
     fn run<V: U8x>(mut self) -> usize {
         let width = self.width;
-        run_lanes::<V, _>(&mut self, 0, width)
+        run_lanes_overlapping::<V, _>(&mut self, 0, width)
     }
 }

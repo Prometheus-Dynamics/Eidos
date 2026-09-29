@@ -1293,3 +1293,190 @@ fn gathers_reject_indices_outside_the_table() {
         assert!(tail.is_err(), "one-lane gather accepted {bad}");
     }
 }
+
+/// `reverse_triples` over whole blocks of `3 * LANES` bytes.
+struct ReverseTriplesJob(Vec<u8>);
+
+impl U8Kernel for ReverseTriplesJob {
+    type Output = (usize, Vec<u8>);
+    #[inline(always)]
+    fn run<V: U8x>(self) -> Self::Output {
+        let lanes = V::LANES;
+        let mut out = vec![0; self.0.len()];
+        for (src, dst) in self
+            .0
+            .chunks_exact(3 * lanes)
+            .zip(out.chunks_exact_mut(3 * lanes))
+        {
+            let block = [
+                V::load(src),
+                V::load(&src[lanes..]),
+                V::load(&src[2 * lanes..]),
+            ];
+            let [r0, r1, r2] = V::reverse_triples(block);
+            r0.store(dst);
+            r1.store(&mut dst[lanes..]);
+            r2.store(&mut dst[2 * lanes..]);
+        }
+        (lanes, out)
+    }
+}
+
+#[test]
+fn every_backend_reverses_three_byte_pixels() {
+    let data = noise(96 * 5, 31);
+    for (backend, (lanes, got)) in each_backend_and_lane1(|| ReverseTriplesJob(data.clone())) {
+        let want: Vec<u8> = data
+            .chunks_exact(3 * lanes)
+            .flat_map(|block| block.chunks_exact(3).rev().flatten().copied())
+            .collect();
+        assert_eq!(got, want, "backend {backend:?}, {lanes} lanes");
+    }
+}
+
+/// `zip_quads` and `unzip_quads` over consecutive register pairs, and the
+/// round trip through both.
+struct QuadsJob(Vec<u8>);
+
+impl U8Kernel for QuadsJob {
+    type Output = (usize, Vec<u8>, Vec<u8>, Vec<u8>);
+    #[inline(always)]
+    fn run<V: U8x>(self) -> Self::Output {
+        let lanes = V::LANES;
+        let mut zipped = vec![0; self.0.len()];
+        let mut unzipped = vec![0; self.0.len()];
+        let mut round_trip = vec![0; self.0.len()];
+        for (((src, zip), unzip), back) in self
+            .0
+            .chunks_exact(2 * lanes)
+            .zip(zipped.chunks_exact_mut(2 * lanes))
+            .zip(unzipped.chunks_exact_mut(2 * lanes))
+            .zip(round_trip.chunks_exact_mut(2 * lanes))
+        {
+            let (a, b) = (V::load(src), V::load(&src[lanes..]));
+            let [low, high] = V::zip_quads(a, b);
+            low.store(zip);
+            high.store(&mut zip[lanes..]);
+            let [even, odd] = V::unzip_quads(a, b);
+            even.store(unzip);
+            odd.store(&mut unzip[lanes..]);
+            let [a, b] = V::unzip_quads(low, high);
+            a.store(back);
+            b.store(&mut back[lanes..]);
+        }
+        (lanes, zipped, unzipped, round_trip)
+    }
+}
+
+#[test]
+fn every_backend_zips_and_unzips_four_byte_groups() {
+    let data = noise(64 * 6, 17);
+    for (backend, (lanes, zipped, unzipped, round_trip)) in
+        each_backend_and_lane1(|| QuadsJob(data.clone()))
+    {
+        let (mut want_zip, mut want_unzip) = (Vec::new(), Vec::new());
+        for pair in data.chunks_exact(2 * lanes) {
+            if lanes < 4 {
+                want_zip.extend_from_slice(pair);
+                want_unzip.extend_from_slice(pair);
+                continue;
+            }
+            let (a, b) = pair.split_at(lanes);
+            for (a, b) in a.chunks_exact(4).zip(b.chunks_exact(4)) {
+                want_zip.extend_from_slice(a);
+                want_zip.extend_from_slice(b);
+            }
+            let groups: Vec<&[u8]> = pair.chunks_exact(4).collect();
+            want_unzip.extend(groups.iter().step_by(2).flat_map(|group| group.iter()));
+            want_unzip.extend(
+                groups
+                    .iter()
+                    .skip(1)
+                    .step_by(2)
+                    .flat_map(|group| group.iter()),
+            );
+        }
+        assert_eq!(zipped, want_zip, "backend {backend:?}, zip_quads");
+        assert_eq!(unzipped, want_unzip, "backend {backend:?}, unzip_quads");
+        assert_eq!(round_trip, data, "backend {backend:?}, round trip");
+    }
+}
+
+/// `concat_shift::<K>` and `concat_shift_back::<K>` of consecutive
+/// registers, for every listed `K` the register holds; the list crosses
+/// both 128-bit halves of AVX2.
+struct ConcatShiftJob(Vec<u8>);
+
+const SHIFTS: [usize; 18] = [
+    0, 1, 2, 3, 4, 5, 7, 8, 9, 12, 15, 16, 17, 20, 24, 29, 31, 32,
+];
+
+/// Per `K`: `(K, forward, back)` over each register pair.
+type Shifted = Vec<(usize, Vec<u8>, Vec<u8>)>;
+
+#[inline(always)]
+fn concat_shifts<V: U8x, const K: usize>(src: &[u8], out: &mut Shifted) {
+    let lanes = V::LANES;
+    if K > lanes {
+        return;
+    }
+    let registers = src.len() / (2 * lanes);
+    let (mut forward, mut back) = (vec![0; registers * lanes], vec![0; registers * lanes]);
+    for ((pair, forward), back) in src
+        .chunks_exact(2 * lanes)
+        .zip(forward.chunks_exact_mut(lanes))
+        .zip(back.chunks_exact_mut(lanes))
+    {
+        let (a, b) = (V::load(pair), V::load(&pair[lanes..]));
+        V::concat_shift::<K>(a, b).store(forward);
+        V::concat_shift_back::<K>(a, b).store(back);
+    }
+    out.push((K, forward, back));
+}
+
+impl U8Kernel for ConcatShiftJob {
+    type Output = (usize, Shifted);
+    #[inline(always)]
+    fn run<V: U8x>(self) -> Self::Output {
+        let mut out = Vec::new();
+        macro_rules! each {
+            ($($k:literal)*) => { $(concat_shifts::<V, $k>(&self.0, &mut out);)* };
+        }
+        each!(0 1 2 3 4 5 7 8 9 12 15 16 17 20 24 29 31 32);
+        (V::LANES, out)
+    }
+}
+
+#[test]
+fn every_backend_shifts_register_pairs_by_whole_lanes() {
+    let data = noise(64 * 4, 5);
+    for (backend, (lanes, shifts)) in each_backend_and_lane1(|| ConcatShiftJob(data.clone())) {
+        let ks: Vec<usize> = SHIFTS.into_iter().filter(|&k| k <= lanes).collect();
+        assert_eq!(
+            shifts.iter().map(|shift| shift.0).collect::<Vec<_>>(),
+            ks,
+            "backend {backend:?}"
+        );
+        for (k, forward, back) in shifts {
+            let pairs = data.chunks_exact(2 * lanes);
+            let want: Vec<u8> = pairs
+                .clone()
+                .flat_map(|pair| pair[k..k + lanes].to_vec())
+                .collect();
+            let want_back: Vec<u8> = pairs
+                .flat_map(|pair| pair[lanes - k..2 * lanes - k].to_vec())
+                .collect();
+            assert_eq!(forward, want, "backend {backend:?}, concat_shift::<{k}>");
+            assert_eq!(
+                back, want_back,
+                "backend {backend:?}, concat_shift_back::<{k}>"
+            );
+        }
+    }
+}
+
+#[test]
+#[should_panic(expected = "concat shift past the register")]
+fn concat_shift_rejects_shifts_past_the_register() {
+    let _ = Lane1::concat_shift::<2>(Lane1(1), Lane1(2));
+}

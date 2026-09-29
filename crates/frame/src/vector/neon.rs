@@ -53,6 +53,47 @@ impl U8x for NeonU8 {
             Self(vextq_u8::<8>(halves, halves))
         }
     }
+    /// One three-register `tbl` per output register.
+    #[inline(always)]
+    fn reverse_triples([r0, r1, r2]: [Self; 3]) -> [Self; 3] {
+        unsafe {
+            let table = uint8x16x3_t(r0.0, r1.0, r2.0);
+            [
+                Self(vqtbl3q_u8(table, vld1q_u8(REVERSE_TRIPLES[0].as_ptr()))),
+                Self(vqtbl3q_u8(table, vld1q_u8(REVERSE_TRIPLES[1].as_ptr()))),
+                Self(vqtbl3q_u8(table, vld1q_u8(REVERSE_TRIPLES[2].as_ptr()))),
+            ]
+        }
+    }
+    #[inline(always)]
+    fn zip_quads(a: Self, b: Self) -> [Self; 2] {
+        unsafe {
+            let (a, b) = (vreinterpretq_u32_u8(a.0), vreinterpretq_u32_u8(b.0));
+            [
+                Self(vreinterpretq_u8_u32(vzip1q_u32(a, b))),
+                Self(vreinterpretq_u8_u32(vzip2q_u32(a, b))),
+            ]
+        }
+    }
+    #[inline(always)]
+    fn unzip_quads(a: Self, b: Self) -> [Self; 2] {
+        unsafe {
+            let (a, b) = (vreinterpretq_u32_u8(a.0), vreinterpretq_u32_u8(b.0));
+            [
+                Self(vreinterpretq_u8_u32(vuzp1q_u32(a, b))),
+                Self(vreinterpretq_u8_u32(vuzp2q_u32(a, b))),
+            ]
+        }
+    }
+    #[inline(always)]
+    fn concat_shift<const K: usize>(a: Self, b: Self) -> Self {
+        Self(neon_concat_shift(a.0, b.0, K))
+    }
+    #[inline(always)]
+    fn concat_shift_back<const K: usize>(a: Self, b: Self) -> Self {
+        assert!(K <= 16, "concat shift past the register");
+        Self(neon_concat_shift(a.0, b.0, 16 - K))
+    }
     #[inline(always)]
     fn lookup16(self, table: &[u8; 16]) -> Self {
         Self(unsafe { vqtbl1q_u8(vld1q_u8(table.as_ptr()), self.0) })
@@ -218,6 +259,34 @@ impl U8x for NeonU8 {
         Self(unsafe { vbslq_u8(mask.0, if_set.0, if_clear.0) })
     }
 }
+
+/// [`U8x::concat_shift`] by `k` bytes: `ext`. `k` is a constant after
+/// inlining, so the match folds to one arm.
+#[inline(always)]
+fn neon_concat_shift(a: uint8x16_t, b: uint8x16_t, k: usize) -> uint8x16_t {
+    macro_rules! arms {
+        ($($k:literal)*) => {
+            match k {
+                $($k => unsafe { vextq_u8::<$k>(a, b) },)*
+                16 => b,
+                _ => panic!("concat shift past the register"),
+            }
+        };
+    }
+    arms!(0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15)
+}
+
+/// `tbl` indices of [`U8x::reverse_triples`]: output byte `j` of the
+/// 48-byte block takes source byte `3 * (15 - j / 3) + j % 3`.
+const REVERSE_TRIPLES: [[u8; 16]; 3] = {
+    let mut indices = [[0u8; 16]; 3];
+    let mut out = 0;
+    while out < 48 {
+        indices[out / 16][out % 16] = (3 * (15 - out / 3) + out % 3) as u8;
+        out += 1;
+    }
+    indices
+};
 
 #[derive(Clone, Copy)]
 pub(super) struct NeonI16(int16x8_t);

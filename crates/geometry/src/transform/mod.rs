@@ -196,9 +196,10 @@ const WIDE_LUMA_REVERSE: bool = false;
 /// layer. Luma: where lane reversal is a native shuffle (AVX2, NEON), and on
 /// `wide` per [`WIDE_LUMA_REVERSE`]; the array reversals measured 2-3x
 /// slower than `u128::swap_bytes`. Three-byte pixels: on AVX2, where
-/// channel reversal through `load3`/`store3` measured 1.1-1.15x faster than
-/// the 24-byte word code (Myra horizontal flip, flip-both and rotate-180
-/// cells); on `wide` it measured 3x slower, and NEON is not yet measured.
+/// `U8x::reverse_triples` (six `pshufb`) measured 2.1-2.5x faster than the
+/// 24-byte word code (Myra horizontal flip, flip-both and rotate-180
+/// cells); `wide` reverses them through `load3`/`store3`, which measured 3x
+/// slower, and NEON (three `tbl`) is not yet measured.
 ///
 /// Four-byte pixels stay on the scalar word code: reversed per channel
 /// through `load4` they measured 1.2-2.5x slower even on AVX2, and reversed
@@ -224,26 +225,34 @@ const WIDE_ROTATE: bool = true;
 /// arrays keep the word code. Three-byte pixels: on AVX2, where the byte
 /// tiles measured 1.5-1.6x faster than the 4x4 word tiles (Myra rotate-90
 /// and rotate-270 cells); on `wide` they measured 0.95x, and NEON is not
-/// yet measured. Four-byte pixels keep the word tiles: transposed as bytes
-/// they move four times the luma work and measured 0.8x on AVX2 and 0.5x on
-/// `wide`, and the layer has no 32-bit zip to transpose whole pixels.
+/// yet measured. Four-byte pixels: on AVX2, where 8x8 tiles transposed by
+/// `U8x::zip_quads` measured 1.15-1.25x faster than the 4x4 word tiles
+/// (1080p RGBA turns); the 4x4 lane tiles measured 0.9x on SSE2 and 0.5x on
+/// `wide` and the arrays, and NEON is not yet measured.
 pub(crate) fn rotate_lanes(bytes_per_pixel: usize) -> bool {
     match bytes_per_pixel {
         1 => crate::helpers::Lanes::selected().take(WIDE_ROTATE),
-        3 => crate::helpers::dispatched_backend() == CvBackendKind::X86Avx2,
+        3 | 4 => crate::helpers::dispatched_backend() == CvBackendKind::X86Avx2,
         _ => false,
     }
 }
 
 /// Reverses the `BPP`-byte pixels of one register block: luma lane by lane,
-/// three-byte pixels channel by channel through `load3`/`store3`.
+/// three-byte pixels whole through `reverse_triples`.
 #[inline(always)]
 fn reverse_block_vector<V: U8x, const BPP: usize>(src: &[u8], dst: &mut [u8]) {
     if BPP == 1 {
         V::load(src).reverse().store(dst);
     } else {
-        let [first, second, third] = V::load3(src);
-        V::store3([first.reverse(), second.reverse(), third.reverse()], dst);
+        let lanes = V::LANES;
+        let [first, second, third] = V::reverse_triples([
+            V::load(src),
+            V::load(&src[lanes..]),
+            V::load(&src[2 * lanes..]),
+        ]);
+        first.store(dst);
+        second.store(&mut dst[lanes..]);
+        third.store(&mut dst[2 * lanes..]);
     }
 }
 

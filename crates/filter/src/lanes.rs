@@ -24,6 +24,31 @@ pub(crate) fn run_lanes<V: U8x, K: LaneStep>(kernel: &mut K, start: usize, end: 
     vector
 }
 
+/// [`run_lanes`] for kernels whose output columns depend only on inputs
+/// they never write: a tail shorter than a register reruns the register
+/// that ends at `end`, rewriting some columns with the same values, instead
+/// of stepping single lanes (up to 31 on AVX2). Returns the columns full
+/// registers covered.
+#[inline(always)]
+pub(crate) fn run_lanes_overlapping<V: U8x, K: LaneStep>(
+    kernel: &mut K,
+    start: usize,
+    end: usize,
+) -> usize {
+    if end.saturating_sub(start) < V::LANES {
+        return run_lanes::<V, K>(kernel, start, end);
+    }
+    let mut x = start;
+    while x + V::LANES <= end {
+        kernel.step::<V>(x);
+        x += V::LANES;
+    }
+    if x < end {
+        kernel.step::<V>(end - V::LANES);
+    }
+    end - start
+}
+
 /// Loads the register at column `x` of `row`. Kernels call helpers like
 /// this rather than closures: closures do not inherit the dispatch entry's
 /// target features, so vector code inside them would not inline.

@@ -169,6 +169,34 @@ impl U8x for Sse2U8 {
     fn reverse_quads(self) -> Self {
         Self(unsafe { _mm_shuffle_epi32::<0b00_01_10_11>(self.0) })
     }
+    #[inline(always)]
+    fn zip_quads(a: Self, b: Self) -> [Self; 2] {
+        unsafe {
+            [
+                Self(_mm_unpacklo_epi32(a.0, b.0)),
+                Self(_mm_unpackhi_epi32(a.0, b.0)),
+            ]
+        }
+    }
+    #[inline(always)]
+    fn unzip_quads(a: Self, b: Self) -> [Self; 2] {
+        unsafe {
+            let (a, b) = (_mm_castsi128_ps(a.0), _mm_castsi128_ps(b.0));
+            [
+                Self(_mm_castps_si128(_mm_shuffle_ps::<0b10_00_10_00>(a, b))),
+                Self(_mm_castps_si128(_mm_shuffle_ps::<0b11_01_11_01>(a, b))),
+            ]
+        }
+    }
+    #[inline(always)]
+    fn concat_shift<const K: usize>(a: Self, b: Self) -> Self {
+        Self(sse2_concat_shift(a.0, b.0, K))
+    }
+    #[inline(always)]
+    fn concat_shift_back<const K: usize>(a: Self, b: Self) -> Self {
+        assert!(K <= 16, "concat shift past the register");
+        Self(sse2_concat_shift(a.0, b.0, 16 - K))
+    }
     /// SSE2 has no byte shuffle: reverse the 32-bit words, then the 16-bit
     /// halves inside each word, then the bytes inside each half.
     #[inline(always)]
@@ -434,6 +462,68 @@ impl U8x for Avx2U8 {
         Self(unsafe {
             _mm256_permutevar8x32_epi32(self.0, _mm256_setr_epi32(7, 6, 5, 4, 3, 2, 1, 0))
         })
+    }
+    /// In-half `pshufb` gathers: each output 128-bit half draws from two
+    /// or three source halves, which five half permutes line up.
+    #[inline(always)]
+    fn reverse_triples([r0, r1, r2]: [Self; 3]) -> [Self; 3] {
+        unsafe {
+            let (r0, r1, r2) = (r0.0, r1.0, r2.0);
+            // Halves named by their 16-byte chunk of the 96-byte block.
+            let chunks_45 = r2;
+            let chunks_54 = _mm256_permute2x128_si256::<0x01>(r2, r2);
+            let chunks_31 = _mm256_permute2x128_si256::<0x31>(r1, r0);
+            let chunks_42 = _mm256_permute2x128_si256::<0x20>(r2, r1);
+            let chunks_10 = _mm256_permute2x128_si256::<0x01>(r0, r0);
+            let chunks_21 = _mm256_permute2x128_si256::<0x30>(r1, r0);
+            [
+                Self(_mm256_or_si256(
+                    gather_halves(chunks_45, chunks_54, &REVERSE_TRIPLES[0]),
+                    _mm256_shuffle_epi8(r1, mask256(&REVERSE_TRIPLES[0][2])),
+                )),
+                Self(gather_halves(chunks_31, chunks_42, &REVERSE_TRIPLES[1])),
+                Self(_mm256_or_si256(
+                    gather_halves(chunks_10, chunks_21, &REVERSE_TRIPLES[2]),
+                    _mm256_shuffle_epi8(r0, mask256(&REVERSE_TRIPLES[2][2])),
+                )),
+            ]
+        }
+    }
+    /// Unpacking works per 128-bit half, so the halves are reordered as in
+    /// [`U8x::zip`].
+    #[inline(always)]
+    fn zip_quads(a: Self, b: Self) -> [Self; 2] {
+        unsafe {
+            let low = _mm256_unpacklo_epi32(a.0, b.0);
+            let high = _mm256_unpackhi_epi32(a.0, b.0);
+            [
+                Self(_mm256_permute2x128_si256::<0x20>(low, high)),
+                Self(_mm256_permute2x128_si256::<0x31>(low, high)),
+            ]
+        }
+    }
+    /// `shufps` picks even and odd groups per half (`a` then `b`), and a
+    /// 64-bit permute puts the halves' `a` groups first.
+    #[inline(always)]
+    fn unzip_quads(a: Self, b: Self) -> [Self; 2] {
+        unsafe {
+            let (a, b) = (_mm256_castsi256_ps(a.0), _mm256_castsi256_ps(b.0));
+            let even = _mm256_castps_si256(_mm256_shuffle_ps::<0b10_00_10_00>(a, b));
+            let odd = _mm256_castps_si256(_mm256_shuffle_ps::<0b11_01_11_01>(a, b));
+            [
+                Self(_mm256_permute4x64_epi64::<0b11_01_10_00>(even)),
+                Self(_mm256_permute4x64_epi64::<0b11_01_10_00>(odd)),
+            ]
+        }
+    }
+    #[inline(always)]
+    fn concat_shift<const K: usize>(a: Self, b: Self) -> Self {
+        Self(avx2_concat_shift(a.0, b.0, K))
+    }
+    #[inline(always)]
+    fn concat_shift_back<const K: usize>(a: Self, b: Self) -> Self {
+        assert!(K <= 32, "concat shift past the register");
+        Self(avx2_concat_shift(a.0, b.0, 32 - K))
     }
     /// Reverse the bytes inside each 128-bit half, then swap the halves.
     #[inline(always)]
@@ -1032,6 +1122,102 @@ fn scalar_gather_u16(table: &[u16], idx: Avx2I32) -> Avx2I32 {
     }
     Avx2I32::load(&lanes)
 }
+
+/// [`U8x::concat_shift`] by `k` bytes on SSE2, which has no `palignr`:
+/// `a` shifted down, OR `b` shifted up. `k` is a constant after inlining,
+/// so the match folds to one arm.
+#[inline(always)]
+fn sse2_concat_shift(a: __m128i, b: __m128i, k: usize) -> __m128i {
+    macro_rules! arms {
+        ($($k:literal)*) => {
+            match k {
+                0 => a,
+                $($k => unsafe {
+                    _mm_or_si128(_mm_srli_si128::<$k>(a), _mm_slli_si128::<{ 16 - $k }>(b))
+                },)*
+                16 => b,
+                _ => panic!("concat shift past the register"),
+            }
+        };
+    }
+    arms!(1 2 3 4 5 6 7 8 9 10 11 12 13 14 15)
+}
+
+/// [`U8x::concat_shift`] by `k` bytes on AVX2. `palignr` shifts within
+/// each 128-bit half, so it runs on `a`'s halves against the register of
+/// `a`'s high and `b`'s low half, which carries the bytes that cross.
+#[inline(always)]
+fn avx2_concat_shift(a: __m256i, b: __m256i, k: usize) -> __m256i {
+    macro_rules! arms {
+        ($($low:literal)*; $($high:literal)*) => {
+            match k {
+                0 => a,
+                16 => unsafe { _mm256_permute2x128_si256::<0x21>(a, b) },
+                32 => b,
+                $($low => unsafe {
+                    _mm256_alignr_epi8::<$low>(_mm256_permute2x128_si256::<0x21>(a, b), a)
+                },)*
+                $($high => unsafe {
+                    _mm256_alignr_epi8::<{ $high - 16 }>(b, _mm256_permute2x128_si256::<0x21>(a, b))
+                },)*
+                _ => panic!("concat shift past the register"),
+            }
+        };
+    }
+    arms!(1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31)
+}
+
+#[inline(always)]
+fn mask256(mask: &[i8; 32]) -> __m256i {
+    unsafe { _mm256_loadu_si256(mask.as_ptr().cast()) }
+}
+
+/// `pshufb` of `first` and of `second` under the first two masks, ORed:
+/// the masks zero the lanes other operands supply.
+#[inline(always)]
+fn gather_halves(first: __m256i, second: __m256i, masks: &[[i8; 32]; 3]) -> __m256i {
+    unsafe {
+        _mm256_or_si256(
+            _mm256_shuffle_epi8(first, mask256(&masks[0])),
+            _mm256_shuffle_epi8(second, mask256(&masks[1])),
+        )
+    }
+}
+
+/// Shuffle masks of [`U8x::reverse_triples`] on AVX2, per output register
+/// and operand. Output byte `j` of the 96-byte block takes source byte
+/// `3 * (31 - j / 3) + j % 3`; `SOURCE_CHUNKS` names the 16-byte source
+/// chunk in each operand half (`NONE`: no operand), and index 0x80 zeroes
+/// the bytes other operands supply. Output chunks 1 and 4 span three
+/// source chunks, so the outer registers take a third operand: source
+/// register 1 (chunks 2 and 3) and 0 (chunks 0 and 1).
+const REVERSE_TRIPLES: [[[i8; 32]; 3]; 3] = {
+    const NONE: usize = usize::MAX;
+    const SOURCE_CHUNKS: [[[usize; 2]; 3]; 3] = [
+        [[4, 5], [5, 4], [NONE, 3]],
+        [[3, 1], [4, 2], [NONE, NONE]],
+        [[1, 0], [2, 1], [0, NONE]],
+    ];
+    let mut masks = [[[-128i8; 32]; 3]; 3];
+    let mut register = 0;
+    while register < 3 {
+        let mut operand = 0;
+        while operand < 3 {
+            let mut lane = 0;
+            while lane < 32 {
+                let out = 32 * register + lane;
+                let source = 3 * (31 - out / 3) + out % 3;
+                if source / 16 == SOURCE_CHUNKS[register][operand][lane / 16] {
+                    masks[register][operand][lane] = (source % 16) as i8;
+                }
+                lane += 1;
+            }
+            operand += 1;
+        }
+        register += 1;
+    }
+    masks
+};
 
 /// Byte shuffle masks that gather one channel of 16 packed three-byte pixels
 /// from the three 16-byte source registers. Index 0x80 zeroes a lane, so the

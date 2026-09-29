@@ -1,5 +1,6 @@
-//! Micro-benchmarks for the vector layer's channel moves, pair sums and
-//! gathers against the portable forms they replace, on every backend:
+//! Micro-benchmarks for the vector layer's channel moves, pair sums,
+//! gathers and shuffles against the portable forms they replace, on every
+//! backend:
 //!
 //! `cargo test --release -p eidos-frame --features <f> --lib vector_bench -- --ignored --nocapture`
 
@@ -7,8 +8,8 @@ use std::hint::black_box;
 use std::time::Instant;
 
 use crate::vector::{
-    I16x, I32Of, I32x, U8Kernel, U8x, for_each_backend, merge_channels, split_channels, unzip4,
-    zip4,
+    I16x, I32Of, I32x, U8Kernel, U8x, concat_shift_lanes, for_each_backend, merge_channels,
+    split_channels, unzip4, zip_quads_portable, zip4,
 };
 
 /// One 1080p row.
@@ -524,6 +525,191 @@ impl U8Kernel for Bench {
 #[allow(clippy::print_stdout)]
 fn vector_bench() {
     for (backend, results) in for_each_backend(Bench::new) {
+        for (name, ns) in results {
+            println!("{backend:?}\t{name}\t{ns:.0} ns/row");
+        }
+    }
+}
+
+/// Reverses a row of three-byte pixels with `reverse_triples`.
+#[inline(always)]
+fn reverse3_triples<V: U8x>(src: &[u8], dst: &mut [u8]) {
+    let lanes = V::LANES;
+    for (src, dst) in src
+        .chunks_exact(3 * lanes)
+        .zip(dst.rchunks_exact_mut(3 * lanes))
+    {
+        let block = [
+            V::load(src),
+            V::load(&src[lanes..]),
+            V::load(&src[2 * lanes..]),
+        ];
+        let [r0, r1, r2] = V::reverse_triples(block);
+        r0.store(dst);
+        r1.store(&mut dst[lanes..]);
+        r2.store(&mut dst[2 * lanes..]);
+    }
+}
+
+/// The emulation `reverse_triples` replaces (and its portable default):
+/// split the channels, reverse each, merge.
+#[inline(always)]
+fn reverse3_channels<V: U8x>(src: &[u8], dst: &mut [u8]) {
+    for (src, dst) in src
+        .chunks_exact(3 * V::LANES)
+        .zip(dst.rchunks_exact_mut(3 * V::LANES))
+    {
+        let [a, b, c] = V::load3(src);
+        V::store3([a.reverse(), b.reverse(), c.reverse()], dst);
+    }
+}
+
+/// Transposes square tiles of `LANES / 4` four-byte pixels in place,
+/// through `zip_quads` (`NATIVE`) or its portable default.
+#[inline(always)]
+fn transpose_quads<V: U8x, const NATIVE: bool>(src: &[u8], dst: &mut [u8]) {
+    let side = V::LANES / 4;
+    let tile = side * V::LANES;
+    for (src, dst) in src.chunks_exact(tile).zip(dst.chunks_exact_mut(tile)) {
+        let mut rows = [V::splat(0); 8];
+        for (index, row) in rows[..side].iter_mut().enumerate() {
+            *row = V::load(&src[index * V::LANES..]);
+        }
+        for _ in 0..side.trailing_zeros() {
+            let mut zipped = [V::splat(0); 8];
+            for index in 0..side / 2 {
+                let [low, high] = if NATIVE {
+                    V::zip_quads(rows[index], rows[index + side / 2])
+                } else {
+                    zip_quads_portable(rows[index], rows[index + side / 2])
+                };
+                zipped[2 * index] = low;
+                zipped[2 * index + 1] = high;
+            }
+            rows = zipped;
+        }
+        for (index, row) in rows[..side].iter().enumerate() {
+            row.store(&mut dst[index * V::LANES..]);
+        }
+    }
+}
+
+/// The 5-tap max of a guarded row, from five shifted loads: the form
+/// `concat_shift` replaces.
+#[inline(always)]
+fn max5_loads<V: U8x>(src: &[u8], dst: &mut [u8]) {
+    let lanes = V::LANES;
+    let mut x = lanes;
+    while x + 2 * lanes <= src.len() {
+        let taps = [
+            V::load(&src[x - 2..]),
+            V::load(&src[x - 1..]),
+            V::load(&src[x..]),
+            V::load(&src[x + 1..]),
+            V::load(&src[x + 2..]),
+        ];
+        taps[0]
+            .max(taps[1])
+            .max(taps[2].max(taps[3]))
+            .max(taps[4])
+            .store(&mut dst[x..]);
+        x += lanes;
+    }
+}
+
+/// [`max5_loads`] from aligned registers, their neighbours shifted in
+/// through `concat_shift` (`NATIVE`) or its portable default.
+#[inline(always)]
+fn max5_shifts<V: U8x, const NATIVE: bool>(src: &[u8], dst: &mut [u8]) {
+    let lanes = V::LANES;
+    let mut x = lanes;
+    let (mut prev, mut cur) = (V::load(src), V::load(&src[lanes..]));
+    while x + 2 * lanes <= src.len() {
+        let next = V::load(&src[x + lanes..]);
+        let taps = if NATIVE {
+            [
+                V::concat_shift_back::<2>(prev, cur),
+                V::concat_shift_back::<1>(prev, cur),
+                cur,
+                V::concat_shift::<1>(cur, next),
+                V::concat_shift::<2>(cur, next),
+            ]
+        } else {
+            [
+                concat_shift_lanes(prev, cur, lanes - 2),
+                concat_shift_lanes(prev, cur, lanes - 1),
+                cur,
+                concat_shift_lanes(cur, next, 1),
+                concat_shift_lanes(cur, next, 2),
+            ]
+        };
+        taps[0]
+            .max(taps[1])
+            .max(taps[2].max(taps[3]))
+            .max(taps[4])
+            .store(&mut dst[x..]);
+        (prev, cur) = (cur, next);
+        x += lanes;
+    }
+}
+
+/// Timings of the shuffles added for rotations, flips and sliding windows,
+/// against the forms they replace.
+struct ShuffleBench {
+    packed: Vec<u8>,
+    out: Vec<u8>,
+}
+
+impl U8Kernel for ShuffleBench {
+    type Output = Vec<(&'static str, f64)>;
+    #[inline(always)]
+    fn run<V: U8x>(mut self) -> Self::Output {
+        let (packed, out) = (&self.packed, &mut self.out);
+        let rgb = &packed[..3 * PIXELS];
+        let rgba = &packed[..4 * PIXELS];
+        let luma = &packed[..PIXELS];
+        vec![
+            (
+                "reverse RGB row reverse_triples",
+                time!(reverse3_triples::<V>(black_box(rgb), black_box(out))),
+            ),
+            (
+                "reverse RGB row load3+reverse+store3",
+                time!(reverse3_channels::<V>(black_box(rgb), black_box(out))),
+            ),
+            (
+                "transpose RGBA tiles zip_quads",
+                time!(transpose_quads::<V, true>(black_box(rgba), black_box(out))),
+            ),
+            (
+                "transpose RGBA tiles portable zip_quads",
+                time!(transpose_quads::<V, false>(black_box(rgba), black_box(out))),
+            ),
+            (
+                "max5 luma row shifted loads",
+                time!(max5_loads::<V>(black_box(luma), black_box(out))),
+            ),
+            (
+                "max5 luma row concat_shift",
+                time!(max5_shifts::<V, true>(black_box(luma), black_box(out))),
+            ),
+            (
+                "max5 luma row portable concat_shift",
+                time!(max5_shifts::<V, false>(black_box(luma), black_box(out))),
+            ),
+        ]
+    }
+}
+
+#[test]
+#[ignore = "micro-benchmark; run with --ignored --nocapture in release"]
+#[allow(clippy::print_stdout)]
+fn shuffle_bench() {
+    let make = || ShuffleBench {
+        packed: (0..4 * PIXELS).map(|i| (i * 7 + 3) as u8).collect(),
+        out: vec![0; 4 * PIXELS],
+    };
+    for (backend, results) in for_each_backend(make) {
         for (name, ns) in results {
             println!("{backend:?}\t{name}\t{ns:.0} ns/row");
         }

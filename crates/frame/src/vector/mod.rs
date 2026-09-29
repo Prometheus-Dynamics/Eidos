@@ -35,12 +35,22 @@
 //! | `F32x::round_half_away` | portable | portable | `fcvtas` | portable |
 //! | `I32x::gather_u32` / `gather_u16` | `vpgatherdd` | portable | portable | portable |
 //! | `I32x::gather_u8` | portable | portable | portable | portable |
+//! | `reverse_triples` | `pshufb` + half permutes | portable | `tbl` (three registers) | portable |
+//! | `zip_quads` / `unzip_quads` | `punpck*dq` / `shufps`, + permute | `punpck*dq` / `shufps` | `zip` / `uzp` `.4s` | portable |
+//! | `concat_shift` | `palignr` + half permute | byte shifts + `por` | `ext` | portable |
 //!
 //! The portable `store4` merge compiles to unpacks that matched or beat
 //! both two rounds of `zip` and AVX2 `pshufb`, except under `wide` on
 //! aarch64; there the `store3` uncascade also loses to the portable merge.
 //! AVX2 byte gathers lost to the scalar-index loop on remap-like reads, and
-//! the 32-bit gather only ties it on Zen 3.
+//! the 32-bit gather only ties it on Zen 3. An eight-byte `vpgatherdq`
+//! tap read beat the per-lane loop 1.6-1.9x in isolation but made the AVX2
+//! bilinear warps 1.1x slower, so the layer has no such gather. `wide`
+//! keeps the portable shuffles: a
+//! 32-bit cast `zip_quads` measured no faster, and the buffered
+//! `concat_shift` already matches shifted loads there. The portable
+//! `reverse_triples` is `load3` / `reverse` / `store3`, 2.4-3.3x faster than
+//! reordering bytes through a buffer on `wide` and the arrays.
 
 use eidos_core::CvBackendKind;
 
@@ -100,6 +110,54 @@ pub trait U8x: Copy + sealed::Sealed {
             out[4 * group..4 * group + 4].copy_from_slice(chunk);
         }
         Self::load(&out)
+    }
+    /// Reverses the order of the `LANES` three-byte pixels packed in the
+    /// `3 * LANES` bytes of `block`, keeping the bytes inside each pixel:
+    /// output pixel `i` is input pixel `LANES - 1 - i`.
+    #[inline(always)]
+    fn reverse_triples(block: [Self; 3]) -> [Self; 3] {
+        reverse_triples_portable(block)
+    }
+    /// Interleaves the 4-byte groups of `a` and `b` (`a0 b0 a1 b1 ...`, each
+    /// a whole 32-bit group) and returns the `2 * LANES` bytes as `[first
+    /// LANES, last LANES]`: [`U8x::zip`] on 32-bit elements. Registers of
+    /// fewer than four lanes have no whole group and return `[a, b]`.
+    #[inline(always)]
+    fn zip_quads(a: Self, b: Self) -> [Self; 2] {
+        zip_quads_portable(a, b)
+    }
+    /// Splits the 4-byte groups of `a` followed by `b` into those at even
+    /// and at odd group positions: `[even, odd]`, [`U8x::unzip`] on 32-bit
+    /// elements and the inverse of [`U8x::zip_quads`]. Registers of fewer
+    /// than four lanes return `[a, b]`.
+    #[inline(always)]
+    fn unzip_quads(a: Self, b: Self) -> [Self; 2] {
+        unzip_quads_portable(a, b)
+    }
+    /// Lanes `K..K + LANES` of the `2 * LANES` lanes of `a` followed by
+    /// `b`: `a` shifted down by `K` lanes with the low lanes of `b` shifted
+    /// in. `K` ranges over `0..=LANES` (`0` is `a`, `LANES` is `b`). The
+    /// shift spans the whole register on every backend, including across
+    /// the 128-bit halves of AVX2. For the neighbours of a register `b`
+    /// at `x`, `concat_shift::<K>(b, next)` holds the lanes at `x + K` and
+    /// [`U8x::concat_shift_back`] those at `x - K`.
+    ///
+    /// # Panics
+    /// If `K > LANES`.
+    #[inline(always)]
+    fn concat_shift<const K: usize>(a: Self, b: Self) -> Self {
+        concat_shift_lanes(a, b, K)
+    }
+    /// Lanes `LANES - K..2 * LANES - K` of `a` followed by `b`:
+    /// `concat_shift::<{LANES - K}>`, spelled from the other end because a
+    /// const generic cannot depend on `LANES`. For `prev` at `x - LANES`
+    /// and `b` at `x`, it holds the lanes at `x - K`.
+    ///
+    /// # Panics
+    /// If `K > LANES`.
+    #[inline(always)]
+    fn concat_shift_back<const K: usize>(a: Self, b: Self) -> Self {
+        concat_shift_lanes(a, b, Self::LANES.wrapping_sub(K))
     }
 
     /// Loads `LANES` 16-bit values in the lane order [`U8x::widen`]
@@ -344,6 +402,69 @@ pub trait U8x: Copy + sealed::Sealed {
             .map(|&lane| u32::from(lane))
             .sum()
     }
+}
+
+/// Portable [`U8x::reverse_triples`]: splits the channels, reverses each
+/// and merges them back, which beat reordering the bytes through buffers
+/// 2.4-3.3x on the portable arrays and `wide`.
+#[inline(always)]
+pub(crate) fn reverse_triples_portable<V: U8x>(block: [V; 3]) -> [V; 3] {
+    let lanes = V::LANES;
+    let mut bytes = [0u8; 96];
+    for (register, chunk) in block.iter().zip(bytes.chunks_exact_mut(lanes)) {
+        register.store(chunk);
+    }
+    let [a, b, c] = V::load3(&bytes);
+    V::store3([a.reverse(), b.reverse(), c.reverse()], &mut bytes);
+    [
+        V::load(&bytes),
+        V::load(&bytes[lanes..]),
+        V::load(&bytes[2 * lanes..]),
+    ]
+}
+
+/// Portable [`U8x::zip_quads`], through byte buffers.
+#[inline(always)]
+pub(crate) fn zip_quads_portable<V: U8x>(a: V, b: V) -> [V; 2] {
+    if V::LANES < 4 {
+        return [a, b];
+    }
+    let (mut lhs, mut rhs) = ([0u8; 32], [0u8; 32]);
+    a.store(&mut lhs);
+    b.store(&mut rhs);
+    let mut bytes = [0u8; 64];
+    for group in 0..V::LANES / 4 {
+        bytes[8 * group..8 * group + 4].copy_from_slice(&lhs[4 * group..4 * group + 4]);
+        bytes[8 * group + 4..8 * group + 8].copy_from_slice(&rhs[4 * group..4 * group + 4]);
+    }
+    [V::load(&bytes), V::load(&bytes[V::LANES..])]
+}
+
+/// Portable [`U8x::unzip_quads`], through byte buffers.
+#[inline(always)]
+pub(crate) fn unzip_quads_portable<V: U8x>(a: V, b: V) -> [V; 2] {
+    if V::LANES < 4 {
+        return [a, b];
+    }
+    let mut bytes = [0u8; 64];
+    a.store(&mut bytes);
+    b.store(&mut bytes[V::LANES..]);
+    let (mut even, mut odd) = ([0u8; 32], [0u8; 32]);
+    for group in 0..V::LANES / 4 {
+        even[4 * group..4 * group + 4].copy_from_slice(&bytes[8 * group..8 * group + 4]);
+        odd[4 * group..4 * group + 4].copy_from_slice(&bytes[8 * group + 4..8 * group + 8]);
+    }
+    [V::load(&even), V::load(&odd)]
+}
+
+/// Portable [`U8x::concat_shift`] by `k` lanes, through a byte buffer.
+#[inline(always)]
+pub(crate) fn concat_shift_lanes<V: U8x>(a: V, b: V, k: usize) -> V {
+    assert!(k <= V::LANES, "concat shift past the register");
+    let mut bytes = [0u8; 64];
+    a.store(&mut bytes);
+    b.store(&mut bytes[V::LANES..]);
+    V::load(&bytes[k..])
 }
 
 /// Portable channel split behind [`U8x::load3`] and [`U8x::load4`]:

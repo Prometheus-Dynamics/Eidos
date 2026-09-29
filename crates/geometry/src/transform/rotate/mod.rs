@@ -343,7 +343,7 @@ fn rotate_quarter_turn_dispatched_band<const BYTES_PER_PIXEL: usize, const CLOCK
     src_height: usize,
     band_index: usize,
 ) {
-    if matches!(BYTES_PER_PIXEL, 1 | 3) {
+    if matches!(BYTES_PER_PIXEL, 1 | 3 | 4) {
         let dst_y_start = band_index * QUARTER_TURN_BAND_ROWS;
         let band_rows = (src_width - dst_y_start).min(QUARTER_TURN_BAND_ROWS);
         if let Some(backend) = lanes::rotate_band::<BYTES_PER_PIXEL, CLOCKWISE>(
