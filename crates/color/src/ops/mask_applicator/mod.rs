@@ -47,26 +47,32 @@ impl MaskApplicator {
                     } else {
                         eidos_frame::row_execution::RowExecutionPolicy::Auto
                     };
-                    super::for_each_packed_row(args.frame, policy, hint, |y, row| {
-                        let mask = mask_rows
-                            .row(y)
-                            .ok_or(EidosError::InvalidFrameDescriptor {
-                                reason: "apply-mask row is outside mask data",
-                            })?
-                            .data();
-                        let backend = if !vector {
-                            mask_clear_rgb_packed_row(channels, width, mask, row)?;
-                            CvBackendKind::ScalarSpecialized
-                        } else if mask.len() < width || row.len() < width * bpp {
-                            return Err(EidosError::InvalidFrameDescriptor {
-                                reason: "packed mask-clear row is shorter than visible width",
-                            });
-                        } else {
-                            crate::rows::clear_unmasked_row(channels, width, mask, row)
-                        };
-                        eidos_frame::backend_tally::note(backend, width);
-                        Ok(())
-                    })
+                    eidos_frame::row_execution::for_each_visible_row_mut_rayon_or_loop(
+                        args.frame,
+                        0,
+                        policy,
+                        hint,
+                        |y, row| {
+                            let mask = mask_rows
+                                .row(y)
+                                .ok_or(EidosError::InvalidFrameDescriptor {
+                                    reason: "apply-mask row is outside mask data",
+                                })?
+                                .data();
+                            let backend = if !vector {
+                                mask_clear_rgb_packed_row(channels, width, mask, row)?;
+                                CvBackendKind::ScalarSpecialized
+                            } else if mask.len() < width || row.len() < width * bpp {
+                                return Err(EidosError::InvalidFrameDescriptor {
+                                    reason: "packed mask-clear row is shorter than visible width",
+                                });
+                            } else {
+                                crate::rows::clear_unmasked_row(channels, width, mask, row)
+                            };
+                            eidos_frame::backend_tally::note(backend, width);
+                            Ok(())
+                        },
+                    )
                 });
             // Each pixel reads its color and one mask byte.
             Ok(rows?.on(color_run(

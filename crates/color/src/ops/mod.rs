@@ -205,53 +205,6 @@ fn measure_color(
     )
 }
 
-/// Runs `row(y, visible_row)` over every row of plane 0 and returns the
-/// executor that ran. Under an automatic policy the rows go to the shared
-/// executor only when it picks Rayon for `hint`; otherwise they keep a frame
-/// loop here: through the executor's serial loop, apply-mask rows measured
-/// 1.1-1.2x slower.
-#[inline(always)]
-fn for_each_packed_row<F>(
-    frame: &mut eidos_core::FrameLease,
-    policy: eidos_frame::row_execution::RowExecutionPolicy,
-    hint: eidos_frame::row_execution::RowExecutionWorkHint,
-    row: F,
-) -> EidosResult<eidos_frame::row_execution::ExecutionSummary>
-where
-    F: Fn(usize, &mut [u8]) -> EidosResult<()> + Sync,
-{
-    use eidos_frame::row_execution::{
-        ExecutionSummary, RowExecutionPolicy, auto_prefers_rayon_with_hint,
-        for_each_visible_row_mut_with_policy_and_hint,
-    };
-    let shape = frame.plane_shape(0)?;
-    if policy == RowExecutionPolicy::Auto
-        && auto_prefers_rayon_with_hint(
-            shape.height,
-            shape.row_bytes.saturating_mul(shape.height),
-            hint,
-        )
-    {
-        return for_each_visible_row_mut_with_policy_and_hint(
-            frame,
-            0,
-            RowExecutionPolicy::Rayon,
-            hint,
-            row,
-        )
-        .map(ExecutionSummary::from);
-    }
-    let mut result = Ok(());
-    frame
-        .visible_rows_mut(0)?
-        .for_each_row_mut(|y, mut visible| {
-            if result.is_ok() {
-                result = row(y, visible.data());
-            }
-        });
-    result.map(|()| ExecutionSummary::serial())
-}
-
 fn packed_conversion_path(input_format: FourCc, output_format: FourCc) -> CvPathKind {
     if input_format == output_format {
         CvPathKind::Native
