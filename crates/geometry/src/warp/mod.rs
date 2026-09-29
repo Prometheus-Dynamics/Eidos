@@ -35,6 +35,10 @@ mod api;
 pub(crate) use api::*;
 mod fast_paths;
 pub(crate) use fast_paths::*;
+mod lane_points;
+pub(crate) use lane_points::{
+    AffineRowPoints, NearestLanePoints, PerspectiveRowPoints, SpanPoints,
+};
 mod linear_clamp;
 pub(crate) use linear_clamp::*;
 mod nearest_clamp;

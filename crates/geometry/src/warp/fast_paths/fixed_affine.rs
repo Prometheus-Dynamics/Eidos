@@ -196,12 +196,17 @@ fn execute_fixed_affine_linear_rows_bpp<const BPP: usize>(
                 .ok_or(EidosError::InvalidFrameDescriptor {
                     reason: "fixed-point affine warp destination row is shorter than visible width",
                 })?;
-                let backend = source.write_row::<BPP, true>(dst_pixels, || {
-                    let point = fixed_affine_point(x_fixed, y_fixed);
-                    x_fixed = x_fixed.saturating_add(fixed.m00);
-                    y_fixed = y_fixed.saturating_add(fixed.m10);
-                    point
-                })?;
+                let lanes = AffineRowPoints::new(dst_pixels.len() / BPP, x_fixed, y_fixed, fixed)
+                    .and_then(|points| source.write_generated_row::<BPP, _>(points, dst_pixels));
+                let backend = match lanes {
+                    Some(backend) => backend,
+                    None => source.write_row::<BPP, true>(dst_pixels, || {
+                        let point = fixed_affine_point(x_fixed, y_fixed);
+                        x_fixed = x_fixed.saturating_add(fixed.m00);
+                        y_fixed = y_fixed.saturating_add(fixed.m10);
+                        point
+                    })?,
+                };
                 eidos_frame::backend_tally::note(backend, dst_pixels.len() / BPP);
                 Ok(())
             })
@@ -255,41 +260,54 @@ fn execute_fixed_affine_nearest_rows_bpp<const BPP: usize>(
         .ok_or(EidosError::InvalidFrameDescriptor {
             reason: "fixed-point affine warp destination byte offset overflowed",
         })?;
-    let rows = eidos_frame::row_execution::for_each_visible_row_mut(dst, 0, |dy, dst_row| {
-        if dy < y_start || dy >= y_end {
-            return Ok(());
-        }
-        let x_start_fixed = x_start as i64;
-        let dy_fixed = dy as i64;
-        let mut x_fixed = fixed
-            .m00
-            .saturating_mul(x_start_fixed)
-            .saturating_add(fixed.m01.saturating_mul(dy_fixed))
-            .saturating_add(fixed.m02);
-        let mut y_fixed = fixed
-            .m10
-            .saturating_mul(x_start_fixed)
-            .saturating_add(fixed.m11.saturating_mul(dy_fixed))
-            .saturating_add(fixed.m12);
-        let dst_pixels =
+    let (rows, backend) =
+        eidos_frame::backend_tally::tally(CvBackendKind::ScalarSpecialized, || {
+            eidos_frame::row_execution::for_each_visible_row_mut(dst, 0, |dy, dst_row| {
+                if dy < y_start || dy >= y_end {
+                    return Ok(());
+                }
+                let x_start_fixed = x_start as i64;
+                let dy_fixed = dy as i64;
+                let mut x_fixed = fixed
+                    .m00
+                    .saturating_mul(x_start_fixed)
+                    .saturating_add(fixed.m01.saturating_mul(dy_fixed))
+                    .saturating_add(fixed.m02);
+                let mut y_fixed = fixed
+                    .m10
+                    .saturating_mul(x_start_fixed)
+                    .saturating_add(fixed.m11.saturating_mul(dy_fixed))
+                    .saturating_add(fixed.m12);
+                let dst_pixels =
             dst_row
                 .get_mut(byte_start..byte_end)
                 .ok_or(EidosError::InvalidFrameDescriptor {
                     reason: "fixed-point affine warp destination row is shorter than visible width",
                 })?;
-        let mut sampler = source.row_sampler::<BPP>();
-        for dst_pixel in dst_pixels.chunks_exact_mut(BPP) {
-            sampler.write_integer(
-                fixed_round_to_i32(x_fixed),
-                fixed_round_to_i32(y_fixed),
-                dst_pixel,
-            );
-            x_fixed = x_fixed.saturating_add(fixed.m00);
-            y_fixed = y_fixed.saturating_add(fixed.m10);
-        }
-        Ok(())
-    })?;
-    Ok(WarpRowExecution::scalar(rows))
+                let pixels = dst_pixels.len() / BPP;
+                if let Some(backend) = AffineRowPoints::nearest(pixels, x_fixed, y_fixed, fixed)
+                    .and_then(|points| source.write_lane_row::<BPP, _>(points, dst_pixels))
+                {
+                    eidos_frame::backend_tally::note(backend, pixels);
+                    return Ok(());
+                }
+                let mut sampler = source.row_sampler::<BPP>();
+                for dst_pixel in dst_pixels.chunks_exact_mut(BPP) {
+                    sampler.write_integer(
+                        fixed_round_to_i32(x_fixed),
+                        fixed_round_to_i32(y_fixed),
+                        dst_pixel,
+                    );
+                    x_fixed = x_fixed.saturating_add(fixed.m00);
+                    y_fixed = y_fixed.saturating_add(fixed.m10);
+                }
+                Ok(())
+            })
+        });
+    Ok(WarpRowExecution {
+        rows: rows?,
+        backend,
+    })
 }
 
 fn validate_affine_window(dst: &eidos_core::FrameLease, window: RectI) -> EidosResult<RectI> {

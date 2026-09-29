@@ -147,6 +147,102 @@ pub(super) fn fill_linear_clamp_row(
     .1
 }
 
+/// The bilinear Clamp samples at points `(xs[i], ys[i])` of a tight
+/// `width` x `height` luma `plane`, and the backend that wrote them. Every
+/// coordinate must be below [`LANE_COORDINATE_LIMIT`] in magnitude, the
+/// plane non-empty, no larger than `i32::MAX` bytes and no wider or taller
+/// than 2^23.
+///
+/// The same `f32` operations as [`crate::sample_luma_bilinear`], in the same
+/// order; only the four taps are gathered lane by lane.
+pub(super) fn sample_bilinear_clamp_points(
+    plane: &[u8],
+    [width, height]: [usize; 2],
+    [xs, ys]: [&[f32]; 2],
+    dst: &mut [u8],
+) -> CvBackendKind {
+    struct Points<'a> {
+        plane: &'a [u8],
+        width: i32,
+        last: [i32; 2],
+        coordinates: [&'a [f32]; 2],
+        dst: &'a mut [u8],
+    }
+    impl U8Kernel for Points<'_> {
+        type Output = ();
+        #[inline(always)]
+        fn run<V: U8x>(self) {
+            let len = self.dst.len().min(self.coordinates[0].len());
+            let full = len / V::LANES * V::LANES;
+            for x in (0..full).step_by(V::LANES) {
+                points_block::<V>(&self, x).store(&mut self.dst[x..]);
+            }
+            for x in full..len {
+                self.dst[x] = points_block::<Lane1>(&self, x).0;
+            }
+        }
+    }
+    /// The samples of points `x..x + LANES`.
+    #[inline(always)]
+    fn points_block<V: U8x>(points: &Points<'_>, x: usize) -> V {
+        let [[x0, x1], [x2, x3]] = V::load_f32_wide(&points.coordinates[0][x..]);
+        let [[y0, y1], [y2, y3]] = V::load_f32_wide(&points.coordinates[1][x..]);
+        V::narrow_sat([
+            I16x::narrow_sat([
+                point_samples::<V>(points, x0, y0),
+                point_samples::<V>(points, x1, y1),
+            ]),
+            I16x::narrow_sat([
+                point_samples::<V>(points, x2, y2),
+                point_samples::<V>(points, x3, y3),
+            ]),
+        ])
+    }
+    /// The floor of each lane and its fraction; masks are -1.
+    #[inline(always)]
+    fn floor<V: U8x>(value: F32Of<V>) -> (I32Of<V>, F32Of<V>) {
+        let truncated = value.to_i32_trunc();
+        let floor = truncated.wrapping_add(truncated.to_f32().gt_mask(value));
+        (floor, value.sub(floor.to_f32()))
+    }
+    /// One quarter of samples, as `i32`; the narrows clamp to `0..=255`.
+    #[inline(always)]
+    fn point_samples<V: U8x>(points: &Points<'_>, x: F32Of<V>, y: F32Of<V>) -> I32Of<V> {
+        type F<V> = F32Of<V>;
+        type I<V> = I32Of<V>;
+        let ((floor_x, fx), (floor_y, fy)) = (floor::<V>(x), floor::<V>(y));
+        let (zero, one) = (I::<V>::splat(0), I::<V>::splat(1));
+        let [last_x, last_y] = [I::<V>::splat(points.last[0]), I::<V>::splat(points.last[1])];
+        let x0 = floor_x.max(zero).min(last_x);
+        let x1 = floor_x.wrapping_add(one).max(zero).min(last_x);
+        let width = I::<V>::splat(points.width);
+        let row0 = floor_y.max(zero).min(last_y).wrapping_mul(width);
+        let row1 = floor_y
+            .wrapping_add(one)
+            .max(zero)
+            .min(last_y)
+            .wrapping_mul(width);
+        let plane = points.plane;
+        let p00 = I::<V>::gather_u8(plane, row0.wrapping_add(x0)).to_f32();
+        let p10 = I::<V>::gather_u8(plane, row0.wrapping_add(x1)).to_f32();
+        let p01 = I::<V>::gather_u8(plane, row1.wrapping_add(x0)).to_f32();
+        let p11 = I::<V>::gather_u8(plane, row1.wrapping_add(x1)).to_f32();
+        let one = F::<V>::splat(1.0);
+        let inverse_x = one.sub(fx);
+        let top = p00.mul_add(inverse_x, p10.mul(fx));
+        let bottom = p01.mul_add(inverse_x, p11.mul(fx));
+        top.mul_add(one.sub(fy), bottom.mul(fy)).round_half_away()
+    }
+    dispatch(Points {
+        plane,
+        width: width as i32,
+        last: [width as i32 - 1, height as i32 - 1],
+        coordinates: [xs, ys],
+        dst,
+    })
+    .1
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::fill_luma_remap_bilinear_clamp_scalar_row;

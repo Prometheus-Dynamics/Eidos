@@ -12,6 +12,13 @@ pub(crate) struct ValidatedNearestClampSource<'a> {
     stride: usize,
     width: usize,
     height: usize,
+    /// Whether rows of float coordinates (perspective quotients and dense
+    /// maps) take the vector lanes: everywhere but the portable arrays,
+    /// where the perspective lanes measured 0.92-1.0x of the scalar sampler
+    /// (Myra keystone cells, x86-64). Keystone rows measured 4.9-5.3x
+    /// faster on AVX2 and 2.7-3x on `wide`, dense checker remaps 1.25-1.33x
+    /// and 1.02-1.06x. Affine rows take the lanes on every backend.
+    float_lanes: bool,
 }
 
 impl<'a> ValidatedNearestClampSource<'a> {
@@ -63,6 +70,7 @@ impl<'a> ValidatedNearestClampSource<'a> {
             stride,
             width,
             height,
+            float_lanes: nearest_float_lanes(),
         })
     }
 
@@ -86,8 +94,11 @@ impl<'a> ValidatedNearestClampSource<'a> {
 
 impl ValidatedNearestClampSource<'_> {
     /// Writes one destination row from a dense map row in two passes per
-    /// 256-point chunk: branch-free index math the compiler vectorizes, then
-    /// a gather. Results match [`NearestClampRowSampler::write_point`]
+    /// 256-point chunk: index math, then a gather, and returns the backend
+    /// that wrote most of it. Where [`Self::float_lanes`] holds, the map is
+    /// split into coordinate spans and the index math runs on the vector
+    /// lanes; otherwise it is branch-free scalar code the compiler
+    /// vectorizes. Results match [`NearestClampRowSampler::write_point`]
     /// exactly: rounding is half away from zero, Clamp is applied in the
     /// float domain (rounding is monotonic, so this commutes), and a
     /// non-finite coordinate returns the same error after writing every
@@ -98,7 +109,7 @@ impl ValidatedNearestClampSource<'_> {
         points: &[T],
         point: impl Fn(&T) -> PointF,
         dst: &mut [u8],
-    ) -> EidosResult<()> {
+    ) -> EidosResult<CvBackendKind> {
         const CHUNK: usize = 256;
         let exact = self.width <= 1 << 23
             && self.height <= 1 << 23
@@ -108,14 +119,34 @@ impl ValidatedNearestClampSource<'_> {
             for (map_point, dst_pixel) in points.iter().zip(dst.chunks_exact_mut(BPP)) {
                 sampler.write_point(point(map_point), dst_pixel)?;
             }
-            return Ok(());
+            return Ok(CvBackendKind::ScalarSpecialized);
         }
         let x_max = (self.width - 1) as f32;
         let y_max = (self.height - 1) as f32;
         // `new` proved the last row's extent fits `data`, which fits `u32`.
         let stride = self.stride as u32;
         let mut offsets = [0u32; CHUNK];
+        let (mut xs, mut ys) = ([0f32; CHUNK], [0f32; CHUNK]);
+        let (mut lane_pixels, mut lane_backend) = (0, CvBackendKind::ScalarSpecialized);
         for (chunk, dst_chunk) in points.chunks(CHUNK).zip(dst.chunks_mut(CHUNK * BPP)) {
+            if self.float_lanes {
+                let mut finite = true;
+                for ((x, y), map_point) in xs.iter_mut().zip(&mut ys).zip(chunk) {
+                    let PointF { x: map_x, y: map_y } = point(map_point);
+                    finite &= map_x.is_finite() & map_y.is_finite();
+                    (*x, *y) = (map_x, map_y);
+                }
+                let span = SpanPoints {
+                    xs: &xs[..chunk.len()],
+                    ys: &ys[..chunk.len()],
+                };
+                // A non-finite chunk takes the scalar pass, which reports it.
+                if finite && let Some(backend) = self.write_lane_row::<BPP, _>(span, dst_chunk) {
+                    lane_pixels += chunk.len();
+                    lane_backend = backend;
+                    continue;
+                }
+            }
             let mut finite = true;
             for (offset, map_point) in offsets.iter_mut().zip(chunk) {
                 let PointF { x, y } = point(map_point);
@@ -146,7 +177,117 @@ impl ValidatedNearestClampSource<'_> {
                 dst_pixel.copy_from_slice(source);
             }
         }
-        Ok(())
+        Ok(if 2 * lane_pixels > points.len() {
+            lane_backend
+        } else {
+            CvBackendKind::ScalarSpecialized
+        })
+    }
+}
+
+/// Whether nearest rows of float coordinates take the vector lanes, per
+/// [`ValidatedNearestClampSource::float_lanes`].
+pub(crate) fn nearest_float_lanes() -> bool {
+    crate::helpers::dispatched_backend() != CvBackendKind::ScalarSpecialized
+}
+
+impl ValidatedNearestClampSource<'_> {
+    /// Writes a row of nearest samples at `points` and returns the backend,
+    /// or `None` without writing where the plane is too large for 32-bit
+    /// offsets or exact float coordinates, or float rows stay scalar on
+    /// this backend. The source offsets of each 256-point chunk are
+    /// computed on the vector lanes, then the pixels are copied one at a
+    /// time. Affine rows measured 3-5.5x faster than the scalar sampler on
+    /// AVX2, 2.5-3.3x on `wide` and 2.5-3x on the portable arrays (Myra
+    /// shear cells).
+    pub(crate) fn write_lane_row<const BPP: usize, P: NearestLanePoints>(
+        self,
+        points: P,
+        dst: &mut [u8],
+    ) -> Option<CvBackendKind> {
+        use eidos_frame::vector::{I32Of, I32x, Lane1, U8Kernel, U8x, dispatch};
+        const CHUNK: usize = 256;
+        if self.data.len() > i32::MAX as usize
+            || self.width > 1 << 23
+            || self.height > 1 << 23
+            || (P::FLOAT && !self.float_lanes)
+        {
+            return None;
+        }
+        struct Job<'a, P, const BPP: usize> {
+            source: ValidatedNearestClampSource<'a>,
+            points: P,
+            dst: &'a mut [u8],
+        }
+        impl<P: NearestLanePoints, const BPP: usize> U8Kernel for Job<'_, P, BPP> {
+            type Output = ();
+            #[inline(always)]
+            fn run<V: U8x>(self) {
+                let len = self.points.len().min(self.dst.len() / BPP);
+                let mut offsets = [0i32; CHUNK];
+                for start in (0..len).step_by(CHUNK) {
+                    let count = CHUNK.min(len - start);
+                    let full = count / V::LANES * V::LANES;
+                    for index in (0..full).step_by(V::LANES) {
+                        V::store_i32_wide(self.offsets::<V>(start + index), &mut offsets[index..]);
+                    }
+                    for index in full..count {
+                        Lane1::store_i32_wide(
+                            self.offsets::<Lane1>(start + index),
+                            &mut offsets[index..],
+                        );
+                    }
+                    let dst = &mut self.dst[start * BPP..(start + count) * BPP];
+                    for (pixel, &offset) in dst.chunks_exact_mut(BPP).zip(&offsets) {
+                        self.source.copy_pixel::<BPP>(offset as usize, pixel);
+                    }
+                }
+            }
+        }
+        impl<P: NearestLanePoints, const BPP: usize> Job<'_, P, BPP> {
+            /// The source byte offsets of points `index..index + LANES`.
+            #[inline(always)]
+            fn offsets<V: U8x>(&self, index: usize) -> [[I32Of<V>; 2]; 2] {
+                type I<V> = I32Of<V>;
+                let [[[x0, x1], [x2, x3]], [[y0, y1], [y2, y3]]] = self.points.pixels::<V>(
+                    index,
+                    self.source.width as i32 - 1,
+                    self.source.height as i32 - 1,
+                );
+                let (stride, bpp) = (
+                    I::<V>::splat(self.source.stride as i32),
+                    I::<V>::splat(BPP as i32),
+                );
+                [
+                    [
+                        y0.wrapping_mul(stride).wrapping_add(x0.wrapping_mul(bpp)),
+                        y1.wrapping_mul(stride).wrapping_add(x1.wrapping_mul(bpp)),
+                    ],
+                    [
+                        y2.wrapping_mul(stride).wrapping_add(x2.wrapping_mul(bpp)),
+                        y3.wrapping_mul(stride).wrapping_add(x3.wrapping_mul(bpp)),
+                    ],
+                ]
+            }
+        }
+        let ((), backend) = dispatch(Job::<P, BPP> {
+            source: self,
+            points,
+            dst,
+        });
+        Some(backend)
+    }
+
+    /// Copies the pixel at byte `offset` of a clamped source pixel.
+    #[inline(always)]
+    #[allow(unsafe_code)]
+    fn copy_pixel<const BPP: usize>(self, offset: usize, dst: &mut [u8]) {
+        debug_assert!(offset + BPP <= self.data.len());
+        // SAFETY: offsets come from columns below `width` and rows below
+        // `height`, and `new` proved `(height - 1) * stride + width * BPP`
+        // fits `data`.
+        let source = unsafe { self.data.get_unchecked(offset..offset + BPP) };
+        dst.copy_from_slice(source);
     }
 }
 
@@ -544,5 +685,165 @@ mod tests {
                 _ => check!(4),
             }
         }
+    }
+
+    #[test]
+    fn generated_lane_rows_match_the_point_sampler_for_every_bpp_and_tail() {
+        for padding in [0, 3] {
+            generated_rows_match::<1>(eidos_test_fixtures::FixtureFormat::Grey, padding);
+            generated_rows_match::<3>(eidos_test_fixtures::FixtureFormat::Rgb3, padding);
+            generated_rows_match::<4>(eidos_test_fixtures::FixtureFormat::Rgba, padding);
+        }
+    }
+
+    fn generated_rows_match<const BPP: usize>(
+        format: eidos_test_fixtures::FixtureFormat,
+        padding: usize,
+    ) {
+        use crate::warp::{
+            AffineRowPoints, FixedAffine2d, FixedPerspective3d, PerspectiveRowPoints,
+            fixed_perspective_point, fixed_round_to_i32,
+        };
+        use eidos_test_fixtures::FixturePattern;
+        let (width, height) = (23usize, 13usize);
+        let frame = FrameFixture::new(FixtureSize {
+            width: width as u32,
+            height: height as u32,
+        })
+        .format(format)
+        .stride_padding(padding)
+        .pattern(FixturePattern::DeterministicNoise {
+            seed: 0x6e65_6172,
+            low: 0,
+            high: 255,
+        })
+        .build()
+        .expect("frame");
+        // Every backend runs the perspective lanes here, including the one
+        // that keeps them off in production.
+        let source = ValidatedNearestClampSource {
+            float_lanes: true,
+            ..ValidatedNearestClampSource::new::<BPP>(&frame, width, height).expect("source")
+        };
+        let counts = || (0..70).chain([255, 256, 257, 600]);
+        // Steps that land on exact half units, reversed steps, rows starting
+        // far outside the frame, and values next to the `i32` limit.
+        let affine = [
+            (1 << 15, 13_107, -9 << 16, -3_276, 65_536, 40_000),
+            (-47_000, 0, 30 << 16, 7_000, 70_000, -(2 << 16)),
+            (1 << 16, 0, (1 << 15) - 1, 0, 0, 5 << 16),
+            (3_333, -65_536, 2_000_000, 91_000, 1_234, -700_000),
+            (0, 0, i32::MAX as i64 - (1 << 15), 0, 0, i32::MIN as i64),
+        ];
+        let mut affine_rows = 0;
+        for (m00, m01, m02, m10, m11, m12) in affine {
+            let fixed = FixedAffine2d {
+                m00,
+                m01,
+                m02,
+                m10,
+                m11,
+                m12,
+            };
+            for dy in [0i64, 6, 19] {
+                for count in counts() {
+                    let (x, y) = (m01 * dy + m02, m11 * dy + m12);
+                    let Some(points) = AffineRowPoints::nearest(count, x, y, fixed) else {
+                        continue;
+                    };
+                    affine_rows += 1;
+                    let mut expected = vec![0u8; count * BPP];
+                    let mut sampler = source.row_sampler::<BPP>();
+                    for (k, pixel) in expected.chunks_exact_mut(BPP).enumerate() {
+                        let k = k as i64;
+                        sampler.write_integer(
+                            fixed_round_to_i32(x + k * m00),
+                            fixed_round_to_i32(y + k * m10),
+                            pixel,
+                        );
+                    }
+                    let mut actual = vec![0xa5; count * BPP];
+                    source
+                        .write_lane_row::<BPP, _>(points, &mut actual)
+                        .expect("lanes");
+                    assert_eq!(actual, expected, "BPP={BPP} affine count={count} dy={dy}");
+                }
+            }
+        }
+        assert!(affine_rows > 4 * 3 * 70, "{affine_rows} affine rows");
+        // The bias would overflow `i32` here.
+        let edge = FixedAffine2d {
+            m00: 0,
+            m01: 0,
+            m02: 0,
+            m10: 0,
+            m11: 0,
+            m12: 0,
+        };
+        assert!(AffineRowPoints::nearest(1, i32::MAX as i64, 0, edge).is_none());
+        let perspective = [
+            [
+                [70_000, 9_000, -30_000],
+                [1_000, 66_000, 20_000],
+                [300, 900, 65_536],
+            ],
+            [[65_536, 0, 0], [0, 65_536, 0], [-4_000, 0, 65_536 * 40]],
+            [
+                [-65_536, 2_000, 1 << 20],
+                [-500, -65_536, 3 << 19],
+                [-10, -20, -65_536],
+            ],
+            [[1 << 15, 0, 1 << 15], [0, 1 << 15, 0], [0, 0, 1 << 16]],
+        ];
+        let mut perspective_rows = 0;
+        for m in perspective {
+            let fixed = FixedPerspective3d {
+                m00: m[0][0],
+                m01: m[0][1],
+                m02: m[0][2],
+                m10: m[1][0],
+                m11: m[1][1],
+                m12: m[1][2],
+                m20: m[2][0],
+                m21: m[2][1],
+                m22: m[2][2],
+            };
+            for dy in [0i64, 5, 13] {
+                for count in counts() {
+                    let (x, y, w) = (
+                        m[0][1] * dy + m[0][2],
+                        m[1][1] * dy + m[1][2],
+                        m[2][1] * dy + m[2][2],
+                    );
+                    let Some(points) = PerspectiveRowPoints::new(count, x, y, w, fixed) else {
+                        continue;
+                    };
+                    perspective_rows += 1;
+                    let mut expected = vec![0u8; count * BPP];
+                    let mut sampler = source.row_sampler::<BPP>();
+                    for (k, pixel) in expected.chunks_exact_mut(BPP).enumerate() {
+                        let k = k as i64;
+                        let point = fixed_perspective_point(
+                            x + k * m[0][0],
+                            y + k * m[1][0],
+                            w + k * m[2][0],
+                        );
+                        sampler.write_point(point, pixel).expect("finite point");
+                    }
+                    let mut actual = vec![0xa5; count * BPP];
+                    source
+                        .write_lane_row::<BPP, _>(points, &mut actual)
+                        .expect("lanes");
+                    assert_eq!(
+                        actual, expected,
+                        "BPP={BPP} perspective count={count} dy={dy}"
+                    );
+                }
+            }
+        }
+        assert!(
+            perspective_rows > 4 * 3 * 70,
+            "{perspective_rows} perspective rows"
+        );
     }
 }

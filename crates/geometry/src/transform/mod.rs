@@ -192,17 +192,25 @@ fn reverse_luma_row(src: &[u8], dst: &mut [u8]) {
 /// `u128::swap_bytes` on x86-64, no gain on the CM5.
 const WIDE_LUMA_REVERSE: bool = false;
 
-/// Whether luma reverses on the vector layer: where lane reversal is a
-/// native shuffle (AVX2, NEON), and on `wide` per [`WIDE_LUMA_REVERSE`].
-/// The array reversals measured 2-3x slower than `u128::swap_bytes`.
+/// Whether rows of `bytes_per_pixel`-byte pixels reverse on the vector
+/// layer. Luma: where lane reversal is a native shuffle (AVX2, NEON), and on
+/// `wide` per [`WIDE_LUMA_REVERSE`]; the array reversals measured 2-3x
+/// slower than `u128::swap_bytes`. Three-byte pixels: on AVX2, where
+/// channel reversal through `load3`/`store3` measured 1.1-1.15x faster than
+/// the 24-byte word code (Myra horizontal flip, flip-both and rotate-180
+/// cells); on `wide` it measured 3x slower, and NEON is not yet measured.
 ///
-/// Packed pixels stay on the scalar word code: reversed per channel through
-/// `load3`/`load4` they measured 1.2-2.5x slower even on AVX2. Four-byte
-/// pixels reversed whole with `U8x::reverse_quads` (one `vpermd`) were still
-/// 1.1-1.4x slower on AVX2 (Myra flip and rotate-180 cells) than the
-/// existing word copies, which horizontal flips also run in row tiles.
-pub(crate) fn vector_luma_reverse() -> bool {
-    crate::helpers::Lanes::selected().take(WIDE_LUMA_REVERSE)
+/// Four-byte pixels stay on the scalar word code: reversed per channel
+/// through `load4` they measured 1.2-2.5x slower even on AVX2, and reversed
+/// whole with `U8x::reverse_quads` (one `vpermd`) still 1.1-1.4x slower on
+/// AVX2 (Myra flip and rotate-180 cells) than the existing word copies,
+/// which horizontal flips also run in row tiles.
+pub(crate) fn vector_reverse(bytes_per_pixel: usize) -> bool {
+    match bytes_per_pixel {
+        1 => crate::helpers::Lanes::selected().take(WIDE_LUMA_REVERSE),
+        3 => crate::helpers::dispatched_backend() == CvBackendKind::X86Avx2,
+        _ => false,
+    }
 }
 
 /// Whether `wide` rotates luma through lane tiles, whose native zips made
@@ -210,40 +218,62 @@ pub(crate) fn vector_luma_reverse() -> bool {
 /// 1.1-1.3x on the CM5.
 const WIDE_ROTATE: bool = true;
 
-/// Whether luma quarter turns run on lane tiles, checked once per frame:
-/// where channel moves are native (AVX2, NEON), and on `wide` per
-/// [`WIDE_ROTATE`]. SSE2 and the portable arrays keep the word code.
-pub(crate) fn luma_rotate_lanes() -> bool {
-    crate::helpers::Lanes::selected().take(WIDE_ROTATE)
-}
-
-/// Reverses a luma row reading `src` forward, like [`reverse_luma_row`].
-#[inline(always)]
-fn reverse_luma_row_vector<V: U8x>(src: &[u8], dst: &mut [u8]) {
-    let source_blocks = src.chunks_exact(V::LANES);
-    let source_tail = source_blocks.remainder();
-    let mut destination_blocks = dst.rchunks_exact_mut(V::LANES);
-    for (source, destination) in source_blocks.zip(destination_blocks.by_ref()) {
-        V::load(source).reverse().store(destination);
+/// Whether quarter turns of `bytes_per_pixel`-byte pixels run on lane
+/// tiles, checked once per frame. Luma: where channel moves are native
+/// (AVX2, NEON), and on `wide` per [`WIDE_ROTATE`]; SSE2 and the portable
+/// arrays keep the word code. Three-byte pixels: on AVX2, where the byte
+/// tiles measured 1.5-1.6x faster than the 4x4 word tiles (Myra rotate-90
+/// and rotate-270 cells); on `wide` they measured 0.95x, and NEON is not
+/// yet measured. Four-byte pixels keep the word tiles: transposed as bytes
+/// they move four times the luma work and measured 0.8x on AVX2 and 0.5x on
+/// `wide`, and the layer has no 32-bit zip to transpose whole pixels.
+pub(crate) fn rotate_lanes(bytes_per_pixel: usize) -> bool {
+    match bytes_per_pixel {
+        1 => crate::helpers::Lanes::selected().take(WIDE_ROTATE),
+        3 => crate::helpers::dispatched_backend() == CvBackendKind::X86Avx2,
+        _ => false,
     }
-    reverse_fixed_pixels::<1>(source_tail, destination_blocks.into_remainder());
 }
 
-/// Reverses a luma span writing `dst` forward, like [`reverse_luma_span`].
+/// Reverses the `BPP`-byte pixels of one register block: luma lane by lane,
+/// three-byte pixels channel by channel through `load3`/`store3`.
 #[inline(always)]
-fn reverse_luma_span_vector<V: U8x>(src: &[u8], dst: &mut [u8]) {
-    let source_blocks = src.rchunks_exact(V::LANES);
-    let source_tail = source_blocks.remainder();
-    let mut destination_blocks = dst.chunks_exact_mut(V::LANES);
-    for (source, destination) in source_blocks.zip(destination_blocks.by_ref()) {
-        V::load(source).reverse().store(destination);
+fn reverse_block_vector<V: U8x, const BPP: usize>(src: &[u8], dst: &mut [u8]) {
+    if BPP == 1 {
+        V::load(src).reverse().store(dst);
+    } else {
+        let [first, second, third] = V::load3(src);
+        V::store3([first.reverse(), second.reverse(), third.reverse()], dst);
     }
-    reverse_fixed_pixels::<1>(source_tail, destination_blocks.into_remainder());
 }
 
-/// A luma plane reversal on the dispatched backend, the vector form of
-/// [`reverse_plane_data_serial`] for one-byte pixels.
-struct LumaPlane<'a> {
+/// Reverses a row reading `src` forward, like [`reverse_luma_row`].
+#[inline(always)]
+fn reverse_row_vector<V: U8x, const BPP: usize>(src: &[u8], dst: &mut [u8]) {
+    let source_blocks = src.chunks_exact(BPP * V::LANES);
+    let source_tail = source_blocks.remainder();
+    let mut destination_blocks = dst.rchunks_exact_mut(BPP * V::LANES);
+    for (source, destination) in source_blocks.zip(destination_blocks.by_ref()) {
+        reverse_block_vector::<V, BPP>(source, destination);
+    }
+    reverse_fixed_pixels::<BPP>(source_tail, destination_blocks.into_remainder());
+}
+
+/// Reverses a span writing `dst` forward, like [`reverse_luma_span`].
+#[inline(always)]
+fn reverse_span_vector<V: U8x, const BPP: usize>(src: &[u8], dst: &mut [u8]) {
+    let source_blocks = src.rchunks_exact(BPP * V::LANES);
+    let source_tail = source_blocks.remainder();
+    let mut destination_blocks = dst.chunks_exact_mut(BPP * V::LANES);
+    for (source, destination) in source_blocks.zip(destination_blocks.by_ref()) {
+        reverse_block_vector::<V, BPP>(source, destination);
+    }
+    reverse_fixed_pixels::<BPP>(source_tail, destination_blocks.into_remainder());
+}
+
+/// A plane reversal on the dispatched backend, the vector form of
+/// [`reverse_plane_data_serial`] for one- and three-byte pixels.
+struct ReversePlane<'a, const BPP: usize> {
     src: &'a [u8],
     src_stride: usize,
     dst: &'a mut [u8],
@@ -253,7 +283,7 @@ struct LumaPlane<'a> {
     reverse_rows: bool,
 }
 
-impl U8Kernel for LumaPlane<'_> {
+impl<const BPP: usize> U8Kernel for ReversePlane<'_, BPP> {
     type Output = ();
 
     #[inline(always)]
@@ -268,7 +298,7 @@ impl U8Kernel for LumaPlane<'_> {
             reverse_rows,
         } = self;
         if reverse_rows && src_stride == row_bytes && dst_stride == row_bytes {
-            reverse_luma_span_vector::<V>(src, dst);
+            reverse_span_vector::<V, BPP>(src, dst);
             return;
         }
         for destination_y in 0..height {
@@ -279,7 +309,7 @@ impl U8Kernel for LumaPlane<'_> {
             };
             let source_start = source_y * src_stride;
             let destination_start = destination_y * dst_stride;
-            reverse_luma_row_vector::<V>(
+            reverse_row_vector::<V, BPP>(
                 &src[source_start..source_start + row_bytes],
                 &mut dst[destination_start..destination_start + row_bytes],
             );
@@ -290,27 +320,30 @@ impl U8Kernel for LumaPlane<'_> {
 /// Reverses the pixels of one row and returns the backend that wrote it, for
 /// the row-parallel flip and rotate paths.
 fn reverse_row(src: &[u8], dst: &mut [u8], bytes_per_pixel: usize) -> CvBackendKind {
-    struct LumaRow<'a> {
+    struct Row<'a, const BPP: usize> {
         src: &'a [u8],
         dst: &'a mut [u8],
     }
-    impl U8Kernel for LumaRow<'_> {
+    impl<const BPP: usize> U8Kernel for Row<'_, BPP> {
         type Output = ();
 
         #[inline(always)]
         fn run<V: U8x>(self) {
-            reverse_luma_row_vector::<V>(self.src, self.dst);
+            reverse_row_vector::<V, BPP>(self.src, self.dst);
         }
     }
-    if bytes_per_pixel == 1 {
-        if vector_luma_reverse() {
-            return eidos_frame::vector::dispatch(LumaRow { src, dst }).1;
+    match bytes_per_pixel {
+        1 if vector_reverse(1) => eidos_frame::vector::dispatch(Row::<1> { src, dst }).1,
+        3 if vector_reverse(3) => eidos_frame::vector::dispatch(Row::<3> { src, dst }).1,
+        1 => {
+            reverse_luma_row(src, dst);
+            CvBackendKind::ScalarSpecialized
         }
-        reverse_luma_row(src, dst);
-    } else {
-        reverse_packed_row(src, dst, bytes_per_pixel);
+        _ => {
+            reverse_packed_row(src, dst, bytes_per_pixel);
+            CvBackendKind::ScalarSpecialized
+        }
     }
-    CvBackendKind::ScalarSpecialized
 }
 
 /// Reverses one packed RGB/RGBA row without changing channel order inside a
@@ -682,8 +715,20 @@ fn transfer_visible_rows_serial(
     }
 
     match bytes_per_pixel {
-        1 if vector_luma_reverse() => {
-            let ((), backend) = eidos_frame::vector::dispatch(LumaPlane {
+        1 if vector_reverse(1) => {
+            let ((), backend) = eidos_frame::vector::dispatch(ReversePlane::<1> {
+                src: src_data,
+                src_stride: src_shape.stride,
+                dst: dst_data,
+                dst_stride: dst_shape.stride,
+                row_bytes,
+                height,
+                reverse_rows,
+            });
+            return Ok(backend);
+        }
+        3 if vector_reverse(3) => {
+            let ((), backend) = eidos_frame::vector::dispatch(ReversePlane::<3> {
                 src: src_data,
                 src_stride: src_shape.stride,
                 dst: dst_data,

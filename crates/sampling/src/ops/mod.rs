@@ -5,11 +5,13 @@
 //! which do not carry the source [`FourCc`], so they remain the kernels and
 //! these types add telemetry around them from a [`LumaSource`].
 
-use crate::luma_sampling::{fill_luma_remap_bilinear_routed, fill_luma_remap_nearest_routed};
+use crate::grid::{sample_grid_luma_centers_routed, sample_homography_grid_luma_centers_routed};
+use crate::luma_sampling::{
+    fill_luma_remap_bilinear_routed, fill_luma_remap_nearest_routed, sample_bilinear_clamp_luma,
+};
 use crate::{
     BorderMode, CellSamplerMode, DenseRemapMap, GridSampler, InterpolationKernel, PatchOrigin,
-    SamplePoint, SampleSize, fill_luma_patch, sample_cell_grid_luma_routed,
-    sample_grid_luma_centers_into, sample_homography_grid_luma_centers_into, sample_luma_bilinear,
+    SamplePoint, SampleSize, fill_luma_patch, sample_cell_grid_luma_routed, sample_luma_bilinear,
 };
 use eidos_core::{
     CvBackendKind, CvDimensions, CvMetricsState, CvOperationId, CvPathDeclaration, CvPathKind,
@@ -58,6 +60,13 @@ impl LumaGridSampler {
                     reason: "point luma output length must match point count",
                 });
             }
+            if border == BorderMode::Clamp {
+                let mut points = points.iter();
+                let backend = sample_bilinear_clamp_luma(rows, size, dst, || {
+                    Ok(*points.next().expect("one point per output"))
+                })?;
+                return Ok(sampled(backend, dst.len(), 4));
+            }
             for (point, out) in points.iter().zip(dst.iter_mut()) {
                 *out =
                     sample_luma_bilinear(border, rows, size.width, size.height, point.x, point.y)?;
@@ -76,9 +85,10 @@ impl LumaGridSampler {
         dst: &mut [u8],
     ) -> EidosResult<()> {
         measure_luma_sampling(&mut self.metrics, src, |rows, size| {
-            sample_grid_luma_centers_into(border, rows, size, grid, interpolation, dst)?;
+            let backend =
+                sample_grid_luma_centers_routed(border, rows, size, grid, interpolation, dst)?;
             Ok(sampled(
-                CvBackendKind::Scalar,
+                backend,
                 dst.len(),
                 interpolation_reads(interpolation),
             ))
@@ -96,7 +106,7 @@ impl LumaGridSampler {
         dst: &mut [u8],
     ) -> EidosResult<()> {
         measure_luma_sampling(&mut self.metrics, src, |rows, size| {
-            sample_homography_grid_luma_centers_into(
+            let backend = sample_homography_grid_luma_centers_routed(
                 border,
                 rows,
                 size,
@@ -106,7 +116,7 @@ impl LumaGridSampler {
                 dst,
             )?;
             Ok(sampled(
-                CvBackendKind::Scalar,
+                backend,
                 dst.len(),
                 interpolation_reads(interpolation),
             ))

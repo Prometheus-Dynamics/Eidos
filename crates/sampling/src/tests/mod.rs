@@ -891,3 +891,284 @@ fn dense_remap_rayon_rows_match_serial_rows() {
         }
     }
 }
+
+/// The backend the vector lanes dispatch to in this build.
+fn luma_sampling_lanes_backend() -> eidos_core::CvBackendKind {
+    struct Probe;
+    impl eidos_frame::vector::U8Kernel for Probe {
+        type Output = ();
+        fn run<V: eidos_frame::vector::U8x>(self) {}
+    }
+    eidos_frame::vector::dispatch(Probe).1
+}
+
+/// A deterministic R8 frame with the given stride padding.
+fn noise_luma_frame(width: u32, height: u32, padding: usize) -> eidos_core::FrameLease {
+    FrameFixture::new(FixtureSize { width, height })
+        .format(FixtureFormat::R8)
+        .stride_padding(padding)
+        .pattern(FixturePattern::DeterministicNoise {
+            seed: 0x5a3c_1e77,
+            low: 0,
+            high: 255,
+        })
+        .build()
+        .expect("frame")
+}
+
+#[test]
+fn clamp_bilinear_point_spans_match_the_point_sampler_at_every_tail() {
+    let fractions = [0.0f32, 0.25, 0.5, 0.75, 0.1, 0.999_999, 0.37];
+    for (width, height) in [(1u32, 1u32), (2, 3), (7, 9), (33, 2), (70, 5)] {
+        // Padding 0 is one tight plane (the lanes); padding 5 is not.
+        for padding in [0usize, 5] {
+            let frame = noise_luma_frame(width, height, padding);
+            let rows = luma_source(&frame, LumaPolicy::PreferNative)
+                .expect("luma")
+                .rows()
+                .expect("rows");
+            let size = SampleSize {
+                width: width as usize,
+                height: height as usize,
+            };
+            let points: Vec<SamplePoint> = (0..600)
+                .map(|index| match index % 97 {
+                    0 => SamplePoint {
+                        x: 8_388_607.0,
+                        y: -8_388_607.5,
+                    },
+                    1 => SamplePoint {
+                        x: -8_388_607.5,
+                        y: 8_388_607.0,
+                    },
+                    _ => SamplePoint {
+                        x: (index % (width as usize + 6)) as f32 - 3.0 + fractions[index % 7],
+                        y: ((index / 7) % (height as usize + 4)) as f32 - 2.0
+                            + fractions[(index / 3) % 7],
+                    },
+                })
+                .collect();
+            let expected: Vec<u8> = points
+                .iter()
+                .map(|point| {
+                    sample_luma_bilinear(
+                        BorderMode::Clamp,
+                        rows,
+                        size.width,
+                        size.height,
+                        point.x,
+                        point.y,
+                    )
+                    .expect("finite point")
+                })
+                .collect();
+            for count in (0..70).chain([255, 256, 257, 600]) {
+                let mut actual = vec![0xa5; count];
+                let mut next = points.iter();
+                let backend = sample_bilinear_clamp_luma(rows, size, &mut actual, || {
+                    Ok(*next.next().expect("point"))
+                })
+                .expect("samples");
+                assert_eq!(
+                    actual,
+                    expected[..count],
+                    "{width}x{height} pad {padding} count {count}"
+                );
+                if padding != 0 && count > 0 {
+                    assert_eq!(backend, eidos_core::CvBackendKind::Scalar);
+                }
+            }
+            // A coordinate at the lane limit samples its span point by point.
+            let far = [SamplePoint {
+                x: 8_388_608.0,
+                y: 0.25,
+            }; 3];
+            let mut actual = [0u8; 3];
+            let mut next = far.iter();
+            sample_bilinear_clamp_luma(rows, size, &mut actual, || {
+                Ok(*next.next().expect("point"))
+            })
+            .expect("far points");
+            let far_expected = sample_luma_bilinear(
+                BorderMode::Clamp,
+                rows,
+                size.width,
+                size.height,
+                8_388_608.0,
+                0.25,
+            )
+            .expect("far point");
+            assert_eq!(actual, [far_expected; 3]);
+            // Non-finite points and failing producers keep the scalar
+            // contract: earlier samples are written, then the error returns.
+            let mut actual = [0xa5u8; 300];
+            let mut index = 0usize;
+            let result = sample_bilinear_clamp_luma(rows, size, &mut actual, || {
+                index += 1;
+                Ok(if index == 290 {
+                    SamplePoint {
+                        x: f32::NAN,
+                        y: 0.0,
+                    }
+                } else {
+                    points[index]
+                })
+            });
+            assert!(result.is_err());
+            assert_eq!(actual[..256], expected[1..257]);
+            assert_eq!(actual[256..289], expected[257..290]);
+            let mut actual = [0xa5u8; 10];
+            let mut index = 0usize;
+            let result = sample_bilinear_clamp_luma(rows, size, &mut actual, || {
+                index += 1;
+                if index == 7 {
+                    return Err(EidosError::InvalidFrameDescriptor { reason: "stop" });
+                }
+                Ok(points[index])
+            });
+            assert!(result.is_err());
+            assert_eq!(actual[..6], expected[1..7]);
+            assert_eq!(actual[6..], [0xa5; 4]);
+        }
+    }
+}
+
+#[test]
+fn clamp_bilinear_grids_match_per_point_samples_and_report_the_lanes() {
+    use eidos_core::{CvBackendKind, CvInstrumentedOp, CvMetricsLevel};
+    let frame = noise_luma_frame(37, 23, 0);
+    let source = luma_source(&frame, LumaPolicy::PreferNative).expect("luma");
+    let rows = source.rows().expect("rows");
+    let size = SampleSize {
+        width: 37,
+        height: 23,
+    };
+    let grid = GridSampler {
+        origin: SamplePoint { x: -2.3, y: 1.7 },
+        step_x: 1.37,
+        step_y: 0.61,
+        cells_x: 33,
+        cells_y: 41,
+    };
+    let mut expected = vec![0u8; grid.cells_x * grid.cells_y];
+    for y in 0..grid.cells_y {
+        for x in 0..grid.cells_x {
+            expected[y * grid.cells_x + x] = sample_luma_bilinear(
+                BorderMode::Clamp,
+                rows,
+                size.width,
+                size.height,
+                grid.origin.x + (x as f32 + 0.5) * grid.step_x,
+                grid.origin.y + (y as f32 + 0.5) * grid.step_y,
+            )
+            .expect("point");
+        }
+    }
+    let mut sampler = LumaGridSampler::new().with_metrics_level(CvMetricsLevel::Summary);
+    let mut actual = vec![0u8; expected.len()];
+    sampler
+        .sample_centers(
+            BorderMode::Clamp,
+            source,
+            grid,
+            InterpolationKernel::Bilinear,
+            &mut actual,
+        )
+        .expect("grid");
+    assert_eq!(actual, expected);
+    let lanes = luma_sampling_lanes_backend();
+    assert_eq!(sampler.metrics().selected_backend, lanes);
+
+    let points = sample_grid_cell_centers(grid).expect("points");
+    sampler
+        .sample_points_bilinear(BorderMode::Clamp, source, &points, &mut actual)
+        .expect("points");
+    assert_eq!(actual, expected);
+    assert_eq!(sampler.metrics().selected_backend, lanes);
+
+    // The homography grid samples the stepper's points on the lanes; the
+    // same pixels behind a padded stride take the per-point route.
+    let homography = [[1.0, 0.02, 0.25], [0.01, 1.0, 0.5], [0.0002, 0.0001, 1.0]];
+    let padded = noise_luma_frame(37, 23, 5);
+    let padded_source = luma_source(&padded, LumaPolicy::PreferNative).expect("padded luma");
+    let mut scalar = vec![0u8; expected.len()];
+    sampler
+        .sample_homography_centers(
+            BorderMode::Clamp,
+            padded_source,
+            homography,
+            grid,
+            InterpolationKernel::Bilinear,
+            &mut scalar,
+        )
+        .expect("padded homography");
+    assert_eq!(sampler.metrics().selected_backend, CvBackendKind::Scalar);
+    sampler
+        .sample_homography_centers(
+            BorderMode::Clamp,
+            source,
+            homography,
+            grid,
+            InterpolationKernel::Bilinear,
+            &mut actual,
+        )
+        .expect("clamp homography");
+    assert_eq!(actual, scalar);
+    assert_eq!(sampler.metrics().selected_backend, lanes);
+    // Mirror borders keep the scalar route.
+    sampler
+        .sample_homography_centers(
+            BorderMode::Mirror,
+            source,
+            homography,
+            grid,
+            InterpolationKernel::Bilinear,
+            &mut actual,
+        )
+        .expect("mirror homography");
+    assert_eq!(sampler.metrics().selected_backend, CvBackendKind::Scalar);
+}
+
+/// Clamp bilinear grid samples on the lanes (a tight plane) against the
+/// per-point route (the same pixels behind a padded stride), at the
+/// support-matrix grid of 32x32 points over 320x240; the minimum of each is
+/// printed. `cargo test --release -- --ignored --nocapture`.
+#[test]
+#[ignore = "timing"]
+#[allow(clippy::print_stdout, reason = "the timing report")]
+fn time_clamp_bilinear_grid_lanes_against_the_point_route() {
+    let grid = GridSampler {
+        origin: SamplePoint { x: 0.0, y: 0.0 },
+        step_x: 10.0,
+        step_y: 7.5,
+        cells_x: 32,
+        cells_y: 32,
+    };
+    let size = SampleSize {
+        width: 320,
+        height: 240,
+    };
+    let frames = [noise_luma_frame(320, 240, 0), noise_luma_frame(320, 240, 5)];
+    let mut dst = vec![0u8; 32 * 32];
+    let mut best = [u128::MAX; 2];
+    for _ in 0..2000 {
+        for (route, best) in best.iter_mut().enumerate() {
+            let rows = luma_source(&frames[route], LumaPolicy::PreferNative)
+                .expect("luma")
+                .rows()
+                .expect("rows");
+            let start = std::time::Instant::now();
+            sample_grid_luma_centers_into(
+                BorderMode::Clamp,
+                rows,
+                size,
+                grid,
+                InterpolationKernel::Bilinear,
+                &mut dst,
+            )
+            .expect("grid");
+            *best = (*best).min(start.elapsed().as_nanos());
+        }
+    }
+    println!("grid ns: lanes {} points {}", best[0], best[1]);
+}

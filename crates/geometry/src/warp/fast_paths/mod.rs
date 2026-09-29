@@ -5,8 +5,8 @@ use eidos_frame::{fill_packed4_pattern_row, fill_u8_row};
 mod neon;
 #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
 mod x86;
-const AFFINE_FIXED_SHIFT: i32 = 16;
-const AFFINE_FIXED_SCALE: f32 = (1u32 << AFFINE_FIXED_SHIFT) as f32;
+pub(crate) const AFFINE_FIXED_SHIFT: i32 = 16;
+pub(crate) const AFFINE_FIXED_SCALE: f32 = (1u32 << AFFINE_FIXED_SHIFT) as f32;
 
 mod axis_aligned;
 mod fixed_affine;

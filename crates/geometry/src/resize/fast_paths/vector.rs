@@ -184,6 +184,140 @@ pub(super) fn nearest_half_row_packed3(src: &[u8], dst: &mut [u8]) -> CvBackendK
     run_row(NearestPacked3 { src, dst }, pixels)
 }
 
+/// The channels of `LANES` pixels from pixel `x` of a `BPP`-byte row;
+/// channels past `BPP` are zero.
+#[inline(always)]
+fn channels<V: U8x, const BPP: usize>(row: &[u8], x: usize) -> [V; 4] {
+    let src = &row[BPP * x..];
+    let zero = V::splat(0);
+    match BPP {
+        1 => [V::load(src), zero, zero, zero],
+        3 => {
+            let [first, second, third] = V::load3(src);
+            [first, second, third, zero]
+        }
+        _ => V::load4(src),
+    }
+}
+
+/// Stores the first `BPP` channels as packed pixels.
+#[inline(always)]
+fn store_channels<V: U8x, const BPP: usize>(channels: [V; 4], dst: &mut [u8]) {
+    match BPP {
+        1 => channels[0].store(dst),
+        3 => V::store3([channels[0], channels[1], channels[2]], dst),
+        _ => V::store4(channels, dst),
+    }
+}
+
+/// `[3 * left + right, left + 3 * right]` of widened lanes.
+#[inline(always)]
+fn quarter_sums<T: I16x>(left: T, right: T) -> [T; 2] {
+    let (left3, right3) = (
+        left.shl::<1>().wrapping_add(left),
+        right.shl::<1>().wrapping_add(right),
+    );
+    [left3.wrapping_add(right), left.wrapping_add(right3)]
+}
+
+/// The OpenCV 2x vertical step: `(((near * 3) >> 2) + (far >> 2) + 2) >> 2`
+/// of horizontal quarter sums, the near row weighted three.
+#[inline(always)]
+fn vertical<T: I16x>(near: T, far: T) -> T {
+    near.shl::<1>()
+        .wrapping_add(near)
+        .shr::<2>()
+        .wrapping_add(far.shr::<2>())
+        .wrapping_add(T::splat(2))
+        .shr::<2>()
+}
+
+/// One channel of a linear-double row pair: `[upper, lower]` output pairs
+/// of every interval, interleaved in pixel order as `[low, high]` halves.
+#[inline(always)]
+fn double_channel<W: U8x>(top: [W; 2], bottom: [W; 2]) -> [[W; 2]; 2] {
+    let ([tl0, tl1], [tr0, tr1]) = (top[0].widen(), top[1].widen());
+    let ([bl0, bl1], [br0, br1]) = (bottom[0].widen(), bottom[1].widen());
+    let ([tf0, ts0], [tf1, ts1]) = (quarter_sums(tl0, tr0), quarter_sums(tl1, tr1));
+    let ([bf0, bs0], [bf1, bs1]) = (quarter_sums(bl0, br0), quarter_sums(bl1, br1));
+    let upper_first = W::narrow_sat([vertical(tf0, bf0), vertical(tf1, bf1)]);
+    let upper_second = W::narrow_sat([vertical(ts0, bs0), vertical(ts1, bs1)]);
+    let lower_first = W::narrow_sat([vertical(bf0, tf0), vertical(bf1, tf1)]);
+    let lower_second = W::narrow_sat([vertical(bs0, ts0), vertical(bs1, ts1)]);
+    [
+        W::zip(upper_first, upper_second),
+        W::zip(lower_first, lower_second),
+    ]
+}
+
+/// The interior of a linear-double row pair: source interval `x` (pixels
+/// `x` and `x + 1`) writes output pixels `2x + 1` and `2x + 2` of the upper
+/// and lower rows.
+struct LinearDoublePair<'a, const BPP: usize> {
+    rows: [&'a [u8]; 2],
+    upper: &'a mut [u8],
+    lower: &'a mut [u8],
+}
+
+impl<const BPP: usize> Block for LinearDoublePair<'_, BPP> {
+    #[inline(always)]
+    fn run<W: U8x>(&mut self, x: usize) {
+        let (top_left, top_right) = (
+            channels::<W, BPP>(self.rows[0], x),
+            channels::<W, BPP>(self.rows[0], x + 1),
+        );
+        let (bottom_left, bottom_right) = (
+            channels::<W, BPP>(self.rows[1], x),
+            channels::<W, BPP>(self.rows[1], x + 1),
+        );
+        let zero = W::splat(0);
+        let (mut upper, mut lower) = ([[zero; 4]; 2], [[zero; 4]; 2]);
+        for channel in 0..BPP {
+            let [[upper_low, upper_high], [lower_low, lower_high]] = double_channel::<W>(
+                [top_left[channel], top_right[channel]],
+                [bottom_left[channel], bottom_right[channel]],
+            );
+            upper[0][channel] = upper_low;
+            upper[1][channel] = upper_high;
+            lower[0][channel] = lower_low;
+            lower[1][channel] = lower_high;
+        }
+        let (low, high) = (BPP * (2 * x + 1), BPP * (2 * x + 1 + W::LANES));
+        store_channels::<W, BPP>(upper[0], &mut self.upper[low..]);
+        store_channels::<W, BPP>(upper[1], &mut self.upper[high..]);
+        store_channels::<W, BPP>(lower[0], &mut self.lower[low..]);
+        store_channels::<W, BPP>(lower[1], &mut self.lower[high..]);
+    }
+}
+
+/// Writes output pixels `1..2 * width - 1` of the linear-double rows between
+/// the `BPP`-byte source `rows`, `width` pixels each, and returns the
+/// backend.
+pub(super) fn linear_double_pair<const BPP: usize>(
+    rows: [&[u8]; 2],
+    upper: &mut [u8],
+    lower: &mut [u8],
+) -> CvBackendKind {
+    let intervals = (rows[0].len() / BPP).saturating_sub(1);
+    run_row(LinearDoublePair::<BPP> { rows, upper, lower }, intervals)
+}
+
+/// Whether serial linear-double row pairs of `bytes_per_pixel`-byte pixels
+/// run on the lanes, checked once per frame: on AVX2, where they measured
+/// 1.7x (luma), 4.1x (three-byte) and 2.2x (four-byte) faster than the
+/// word rows, and for packed pixels on `wide` on x86-64 (2x and 1.45x; luma
+/// ties). NEON, SSE2 and `wide` on aarch64 keep the word rows until
+/// measured; the portable arrays keep them.
+pub(crate) fn linear_double_lanes(bytes_per_pixel: usize) -> bool {
+    match crate::helpers::dispatched_backend() {
+        CvBackendKind::X86Avx2 => true,
+        CvBackendKind::PortableSimd => {
+            bytes_per_pixel != 1 && cfg!(any(target_arch = "x86", target_arch = "x86_64"))
+        }
+        _ => false,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -230,6 +364,51 @@ mod tests {
         area_half_row_luma([&row0, &row1], &mut dst);
         area_half_row_packed3([&row0, &row1], &mut dst);
         assert!(dst.iter().all(|&value| value == 255));
+    }
+
+    /// The OpenCV 2x vertical step on horizontal quarter sums.
+    fn vertical(near: u32, far: u32) -> u8 {
+        ((((near * 3) >> 2) + (far >> 2) + 2) >> 2) as u8
+    }
+
+    fn assert_linear_double_pairs<const BPP: usize>() {
+        for width in widths() {
+            let (row0, row1) = (pattern(BPP * width, 4), pattern(BPP * width, 9));
+            let (mut upper, mut lower) = (vec![0xa5; 2 * BPP * width], vec![0x5a; 2 * BPP * width]);
+            linear_double_pair::<BPP>([&row0, &row1], &mut upper, &mut lower);
+            for x in 0..width.saturating_sub(1) {
+                for channel in 0..BPP {
+                    let at = |row: &[u8], pixel: usize| u32::from(row[BPP * pixel + channel]);
+                    let (top_left, top_right) = (at(&row0, x), at(&row0, x + 1));
+                    let (bottom_left, bottom_right) = (at(&row1, x), at(&row1, x + 1));
+                    let top = [3 * top_left + top_right, top_left + 3 * top_right];
+                    let bottom = [
+                        3 * bottom_left + bottom_right,
+                        bottom_left + 3 * bottom_right,
+                    ];
+                    for half in 0..2 {
+                        let index = BPP * (2 * x + 1 + half) + channel;
+                        let context = format!("BPP {BPP} width {width} byte {index}");
+                        assert_eq!(upper[index], vertical(top[half], bottom[half]), "{context}");
+                        assert_eq!(lower[index], vertical(bottom[half], top[half]), "{context}");
+                    }
+                }
+            }
+            // The first and last output pixels are the caller's.
+            let interior = BPP..(2 * width).saturating_sub(1).max(1) * BPP;
+            for (index, (&upper, &lower)) in upper.iter().zip(&lower).enumerate() {
+                if !interior.contains(&index) {
+                    assert_eq!((upper, lower), (0xa5, 0x5a), "BPP {BPP} width {width}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn linear_double_pairs_match_the_opencv_quarter_weights() {
+        assert_linear_double_pairs::<1>();
+        assert_linear_double_pairs::<3>();
+        assert_linear_double_pairs::<4>();
     }
 
     #[test]

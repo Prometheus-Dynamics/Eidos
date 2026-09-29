@@ -120,11 +120,10 @@ impl NearestResizer {
                 dst_height,
                 output_bytes,
                 eidos_frame::row_execution::RowExecutionWorkHint::ComputeHeavy,
-            ) && let Some(result) = resize_linear_double_paired_serial_fast(
+            ) && let Some((result, backend)) = resize_linear_double_paired_serial_fast(
                 &src_rows, args.dst, src_width, src_height, dst_width, dst_height, bpp,
             ) {
-                self.metrics
-                    .select_backend(CvBackendKind::ScalarSpecialized);
+                self.metrics.select_backend(backend);
                 return self.finish_serial_resize_metrics(timer, result, metrics_input);
             }
             if let Some(result) = resize_linear_double_fast(

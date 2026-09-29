@@ -295,7 +295,7 @@ fn resize_nearest_and_linear_write_expected_pixels() {
 }
 
 #[test]
-fn linear_double_packed_aliases_preserve_source_padding_and_scalar_serial_route() {
+fn linear_double_packed_aliases_preserve_source_padding_and_serial_route() {
     let formats = [
         (FixtureFormat::Rgb3, 3usize),
         (FixtureFormat::Rgb3FourCc, 3),
@@ -382,9 +382,16 @@ fn linear_double_packed_aliases_preserve_source_padding_and_scalar_serial_route(
                     "source format={format:?} width={width} height={height}"
                 );
                 assert_eq!(op.metrics().selected_path, CvPathKind::Native);
+                // Row pairs between source rows run on the lanes where
+                // they win.
+                let lanes = height > 1 && crate::resize::linear_double_lanes(bytes_per_pixel);
                 assert_eq!(
                     op.metrics().selected_backend,
-                    CvBackendKind::ScalarSpecialized
+                    if lanes {
+                        super::vector_routes::vector_backend()
+                    } else {
+                        CvBackendKind::ScalarSpecialized
+                    }
                 );
                 assert_eq!(op.metrics().selected_parallelism, CvParallelismKind::Serial);
                 assert_eq!(op.metrics().worker_threads, 1);
@@ -542,13 +549,25 @@ fn linear_double_large_r8_rayon_matches_exact_serial_oracle_and_preserves_storag
         "exact-2x resize must not mutate source pixels or padding"
     );
 
-    for (op, parallelism, workers) in [
-        (&serial_op, CvParallelismKind::Serial, 1u16),
-        (&rayon_op, CvParallelismKind::Rayon, 2u16),
+    // Serial row pairs run on the lanes where they win; parallel single
+    // rows stay on the word code.
+    let serial_backend = if crate::resize::linear_double_lanes(1) {
+        super::vector_routes::vector_backend()
+    } else {
+        CvBackendKind::ScalarSpecialized
+    };
+    for (op, parallelism, workers, backend) in [
+        (&serial_op, CvParallelismKind::Serial, 1u16, serial_backend),
+        (
+            &rayon_op,
+            CvParallelismKind::Rayon,
+            2u16,
+            CvBackendKind::ScalarSpecialized,
+        ),
     ] {
         let metrics = op.metrics();
         assert_eq!(metrics.selected_path, CvPathKind::Native);
-        assert_eq!(metrics.selected_backend, CvBackendKind::ScalarSpecialized);
+        assert_eq!(metrics.selected_backend, backend);
         assert_eq!(metrics.selected_parallelism, parallelism);
         assert_eq!(metrics.worker_threads, workers);
         assert_eq!(metrics.input_format, Some(FourCc::R8));
@@ -2371,7 +2390,7 @@ fn quarter_turn_scalar_metrics_cover_luma_packed3_and_packed4() {
             );
             assert_eq!(op.metrics().selected_path, CvPathKind::Native);
             // Luma turns run lane tiles where `store2` zips natively.
-            let lanes = bytes_per_pixel == 1 && crate::transform::luma_rotate_lanes();
+            let lanes = crate::transform::rotate_lanes(bytes_per_pixel);
             assert_eq!(
                 op.metrics().selected_backend != CvBackendKind::ScalarSpecialized,
                 lanes,
@@ -2523,7 +2542,11 @@ fn quarter_turn_parallel_packed_layouts_match_oracles_padding_and_metrics() {
             assert_eq!(op.metrics().selected_path, CvPathKind::Native);
             assert_eq!(
                 op.metrics().selected_backend,
-                CvBackendKind::ScalarSpecialized
+                if crate::transform::rotate_lanes(bytes_per_pixel) {
+                    super::vector_routes::vector_backend()
+                } else {
+                    CvBackendKind::ScalarSpecialized
+                }
             );
             if cfg!(target_arch = "aarch64") {
                 assert_eq!(op.metrics().selected_parallelism, CvParallelismKind::Serial);

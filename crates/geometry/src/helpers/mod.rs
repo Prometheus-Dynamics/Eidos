@@ -75,15 +75,10 @@ pub(crate) enum Lanes {
 
 impl Lanes {
     pub(crate) fn selected() -> Self {
-        use eidos_frame::vector::{U8Kernel, U8x, dispatch};
-        struct Probe;
-        impl U8Kernel for Probe {
-            type Output = bool;
-            fn run<V: U8x>(self) -> bool {
-                V::FAST_CHANNEL_SPLIT
-            }
-        }
-        match dispatch(Probe) {
+        match (
+            eidos_frame::vector::fast_channel_split(),
+            dispatched_backend(),
+        ) {
             (true, _) => Self::Native,
             (false, eidos_core::CvBackendKind::PortableSimd) => Self::Wide,
             (false, _) => Self::Other,
@@ -99,6 +94,17 @@ impl Lanes {
             Self::Other => false,
         }
     }
+}
+
+/// The backend [`eidos_frame::vector::dispatch`] selects, for routes chosen
+/// once per frame.
+pub(crate) fn dispatched_backend() -> eidos_core::CvBackendKind {
+    struct Probe;
+    impl eidos_frame::vector::U8Kernel for Probe {
+        type Output = ();
+        fn run<V: eidos_frame::vector::U8x>(self) {}
+    }
+    eidos_frame::vector::dispatch(Probe).1
 }
 
 /// Runs one operation call in a backend tally. Row kernels note the pixels

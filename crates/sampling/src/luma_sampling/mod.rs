@@ -30,6 +30,88 @@ pub fn sample_luma(
     src.row(y)?.value(x)
 }
 
+/// Points per lane span: enough to amortize dispatch, small enough for the
+/// stack.
+const POINT_SPAN: usize = 256;
+
+/// Writes the Clamp bilinear sample of `src` at each point `next` yields
+/// into `dst`, exactly as [`sample_luma_bilinear`], and returns the backend
+/// that wrote most of them. A tight native luma plane samples spans of
+/// points on the vector lanes; other sources, and spans holding a
+/// non-finite or huge coordinate, sample point by point, which reports the
+/// non-finite ones. An error from `next` is returned after every earlier
+/// sample is written.
+pub(crate) fn sample_bilinear_clamp_luma(
+    src: LumaRows<'_>,
+    source: SampleSize,
+    dst: &mut [u8],
+    mut next: impl FnMut() -> EidosResult<SamplePoint>,
+) -> EidosResult<CvBackendKind> {
+    let plane = src.contiguous_data().filter(|plane| {
+        matches!(src.kind(), LumaSourceKind::Native | LumaSourceKind::Nv12)
+            && source.width == src.width()
+            && source.height == src.len()
+            && source.width > 0
+            && source.height > 0
+            && source.width <= 1 << 23
+            && source.height <= 1 << 23
+            && plane.len() <= i32::MAX as usize
+    });
+    let (mut xs, mut ys) = ([0f32; POINT_SPAN], [0f32; POINT_SPAN]);
+    let (mut lane_samples, mut lane_backend) = (0, CvBackendKind::ScalarSpecialized);
+    for span in dst.chunks_mut(POINT_SPAN) {
+        let mut count = 0;
+        let mut failure = None;
+        for (x, y) in xs[..span.len()].iter_mut().zip(&mut ys[..span.len()]) {
+            match next() {
+                Ok(point) => (*x, *y) = (point.x, point.y),
+                Err(error) => {
+                    failure = Some(error);
+                    break;
+                }
+            }
+            count += 1;
+        }
+        let (xs, ys, span) = (&xs[..count], &ys[..count], &mut span[..count]);
+        let inside = |values: &[f32]| {
+            values.iter().fold(true, |inside, value| {
+                inside & (value.abs() < vector::LANE_COORDINATE_LIMIT)
+            })
+        };
+        match plane {
+            Some(plane) if inside(xs) && inside(ys) => {
+                lane_backend = vector::sample_bilinear_clamp_points(
+                    plane,
+                    [source.width, source.height],
+                    [xs, ys],
+                    span,
+                );
+                lane_samples += count;
+            }
+            _ => {
+                for ((&x, &y), out) in xs.iter().zip(ys).zip(span.iter_mut()) {
+                    *out = sample_luma_bilinear(
+                        BorderMode::Clamp,
+                        src,
+                        source.width,
+                        source.height,
+                        x,
+                        y,
+                    )?;
+                }
+            }
+        }
+        if let Some(error) = failure {
+            return Err(error);
+        }
+    }
+    Ok(if 2 * lane_samples > dst.len() {
+        lane_backend
+    } else {
+        CvBackendKind::Scalar
+    })
+}
+
 pub fn sample_luma_roi(
     border: BorderMode,
     src: LumaRows<'_>,

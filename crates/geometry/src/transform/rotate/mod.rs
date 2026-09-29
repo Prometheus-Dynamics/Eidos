@@ -343,10 +343,10 @@ fn rotate_quarter_turn_dispatched_band<const BYTES_PER_PIXEL: usize, const CLOCK
     src_height: usize,
     band_index: usize,
 ) {
-    if BYTES_PER_PIXEL == 1 {
+    if matches!(BYTES_PER_PIXEL, 1 | 3) {
         let dst_y_start = band_index * QUARTER_TURN_BAND_ROWS;
         let band_rows = (src_width - dst_y_start).min(QUARTER_TURN_BAND_ROWS);
-        if let Some(backend) = lanes::rotate_luma_band::<CLOCKWISE>(
+        if let Some(backend) = lanes::rotate_band::<BYTES_PER_PIXEL, CLOCKWISE>(
             src,
             src_stride,
             dst_band,
@@ -359,6 +359,8 @@ fn rotate_quarter_turn_dispatched_band<const BYTES_PER_PIXEL: usize, const CLOCK
             eidos_frame::backend_tally::note(backend, band_rows * src_height);
             return;
         }
+    }
+    if BYTES_PER_PIXEL == 1 {
         rotate_luma_quarter_turn_band::<CLOCKWISE>(
             src, src_stride, dst_band, dst_stride, src_width, src_height, band_index,
         );
@@ -774,15 +776,23 @@ fn rotate_four_byte_quarter_turn_band<const CLOCKWISE: bool>(
         );
         let source = src.as_ptr();
         let destination = dst_band.as_mut_ptr();
-        for local_y_start in (0..full_band_rows).step_by(TILE_PIXELS) {
-            let destination_y = dst_y_start + local_y_start;
-            let source_x_start = if CLOCKWISE {
-                destination_y
+        // Source rows outer: each block of four source rows is read once
+        // for every tile of the band, while its lines are still in L1.
+        for source_y_start in (0..full_source_rows).step_by(TILE_PIXELS) {
+            let destination_x = if CLOCKWISE {
+                src_height - source_y_start - TILE_PIXELS
             } else {
-                src_width - destination_y - TILE_PIXELS
+                source_y_start
             };
-            let source_x_byte = source_x_start * BYTES_PER_PIXEL;
-            for source_y_start in (0..full_source_rows).step_by(TILE_PIXELS) {
+            let destination_start = destination_x * BYTES_PER_PIXEL;
+            for local_y_start in (0..full_band_rows).step_by(TILE_PIXELS) {
+                let destination_y = dst_y_start + local_y_start;
+                let source_x_start = if CLOCKWISE {
+                    destination_y
+                } else {
+                    src_width - destination_y - TILE_PIXELS
+                };
+                let source_x_byte = source_x_start * BYTES_PER_PIXEL;
                 let mut source_rows = [0u128; TILE_PIXELS];
                 for (row_offset, source_word) in source_rows.iter_mut().enumerate() {
                     let source_row_offset = if CLOCKWISE {
@@ -796,13 +806,6 @@ fn rotate_four_byte_quarter_turn_band<const CLOCKWISE: bool>(
                     *source_word =
                         u128::from_le(unsafe { source.add(start).cast::<u128>().read_unaligned() });
                 }
-
-                let destination_x = if CLOCKWISE {
-                    src_height - source_y_start - TILE_PIXELS
-                } else {
-                    source_y_start
-                };
-                let destination_start = destination_x * BYTES_PER_PIXEL;
                 let transposed = transpose_four_byte_4x4(source_rows);
                 for local_y in 0..TILE_PIXELS {
                     let output = if CLOCKWISE {

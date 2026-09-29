@@ -3,7 +3,7 @@ use super::*;
 #[cfg(all(feature = "neon", target_arch = "aarch64"))]
 mod neon;
 mod vector;
-pub(crate) use vector::{HalfRow, half_lanes};
+pub(crate) use vector::{HalfRow, half_lanes, linear_double_lanes};
 #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
 mod x86;
 
@@ -194,7 +194,7 @@ pub(crate) fn resize_linear_double_paired_serial_fast(
     dst_width: usize,
     dst_height: usize,
     bpp: usize,
-) -> Option<EidosResult<()>> {
+) -> Option<(EidosResult<()>, CvBackendKind)> {
     if !matches!(bpp, 1 | 3 | 4)
         || dst_width != src_width.saturating_mul(2)
         || dst_height != src_height.saturating_mul(2)
@@ -202,7 +202,8 @@ pub(crate) fn resize_linear_double_paired_serial_fast(
         return None;
     }
 
-    Some((|| {
+    let mut backend = CvBackendKind::ScalarSpecialized;
+    let result = (|| {
         let destination_bytes = dst_width.saturating_mul(bpp);
         let shape = dst.plane_shape(0)?;
         if shape.height != dst_height
@@ -298,7 +299,7 @@ pub(crate) fn resize_linear_double_paired_serial_fast(
                     reason: "linear-double lower destination row is outside frame data",
                 },
             )?;
-            resize_linear_double_row_pair_dispatch(
+            backend = resize_linear_double_row_pair_dispatch(
                 &row0.data()[..source_bytes],
                 &row1.data()[..source_bytes],
                 upper,
@@ -327,7 +328,8 @@ pub(crate) fn resize_linear_double_paired_serial_fast(
         let last_source = &last_source.data()[..source_bytes];
         resize_linear_double_row_dispatch(last_source, last_source, last_destination, 3, 1, bpp);
         Ok(())
-    })())
+    })();
+    Some((result, backend))
 }
 
 #[inline]
@@ -354,7 +356,7 @@ fn resize_linear_double_row_pair_dispatch(
     upper: &mut [u8],
     lower: &mut [u8],
     bpp: usize,
-) {
+) -> CvBackendKind {
     match bpp {
         1 => resize_linear_double_row_pair::<1>(row0, row1, upper, lower),
         3 => resize_linear_double_row_pair::<3>(row0, row1, upper, lower),
@@ -392,19 +394,39 @@ fn resize_linear_double_row_impl<const BPP: usize, const TOP_THREE: bool>(
     }
 }
 
+/// Writes one linear-double row pair and returns the backend: the lanes
+/// write the interior where [`linear_double_lanes`] holds, and the first
+/// and last output pixels, which only interpolate vertically, stay scalar.
 #[inline]
 fn resize_linear_double_row_pair<const BPP: usize>(
     row0: &[u8],
     row1: &[u8],
     upper: &mut [u8],
     lower: &mut [u8],
-) {
+) -> CvBackendKind {
+    if linear_double_lanes(BPP) && !row0.is_empty() {
+        let backend = vector::linear_double_pair::<BPP>([row0, row1], upper, lower);
+        let (last, destination_last) = (row0.len() - BPP, upper.len() - BPP);
+        for channel in 0..BPP {
+            for (source, destination) in [
+                (channel, channel),
+                (last + channel, destination_last + channel),
+            ] {
+                let top = u32::from(row0[source]) * 4;
+                let bottom = u32::from(row1[source]) * 4;
+                upper[destination] = opencv_linear_2x_vertical::<true>(top, bottom);
+                lower[destination] = opencv_linear_2x_vertical::<false>(top, bottom);
+            }
+        }
+        return backend;
+    }
     match BPP {
         1 => resize_linear_double_row_pair_luma(row0, row1, upper, lower),
         3 => resize_linear_double_row_pair_packed3(row0, row1, upper, lower),
         4 => resize_linear_double_row_pair_packed4(row0, row1, upper, lower),
         _ => unreachable!("linear-double row pair has a validated pixel width"),
     }
+    CvBackendKind::ScalarSpecialized
 }
 
 fn resize_linear_double_row_pair_luma(

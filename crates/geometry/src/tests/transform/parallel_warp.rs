@@ -65,12 +65,12 @@ fn warp_and_remap_facades_report_native_scalar_execution_and_supported_paths() {
         })
         .expect("perspective warp");
     assert_eq!(warper.metrics().selected_path, CvPathKind::Native);
-    // Bilinear rows sample on the vector lanes only on AVX2.
-    let vector = super::vector_routes::vector_backend();
+    // This transform is not exact in 16.16 fixed point, so its rows are
+    // general closures, which sample on the lanes only where every row does.
     assert_eq!(
         warper.metrics().selected_backend,
-        if vector == CvBackendKind::X86Avx2 {
-            vector
+        if crate::warp::linear_lanes().all {
+            super::vector_routes::vector_backend()
         } else {
             CvBackendKind::ScalarSpecialized
         }
@@ -106,9 +106,14 @@ fn warp_and_remap_facades_report_native_scalar_execution_and_supported_paths() {
         .expect("remap");
     assert_eq!(remapper.operation_id(), CvOperationId::GeometryRemapper);
     assert_eq!(remapper.metrics().selected_path, CvPathKind::Native);
+    // Dense nearest maps round on the lanes where float rows do.
     assert_eq!(
         remapper.metrics().selected_backend,
-        CvBackendKind::ScalarSpecialized
+        if crate::warp::nearest_float_lanes() {
+            super::vector_routes::vector_backend()
+        } else {
+            CvBackendKind::ScalarSpecialized
+        }
     );
     assert_eq!(
         remapper.metrics().selected_parallelism,
@@ -331,7 +336,11 @@ fn parallel_fast_luma_warp_and_packed_nearest_clamp_remap_match_serial_and_prese
     assert_eq!(rayon_remapper.metrics().worker_threads, 2);
     assert_eq!(
         rayon_remapper.metrics().selected_backend,
-        CvBackendKind::ScalarSpecialized
+        if crate::warp::nearest_float_lanes() {
+            super::vector_routes::vector_backend()
+        } else {
+            CvBackendKind::ScalarSpecialized
+        }
     );
 }
 

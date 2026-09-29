@@ -39,6 +39,20 @@ pub fn sample_grid_luma_centers_into(
     interpolation: InterpolationKernel,
     dst: &mut [u8],
 ) -> EidosResult<()> {
+    sample_grid_luma_centers_routed(border, src, source, grid, interpolation, dst).map(|_| ())
+}
+
+/// [`sample_grid_luma_centers_into`], returning the backend that wrote the
+/// samples: Clamp bilinear grids sample on the vector lanes where
+/// [`sample_bilinear_clamp_luma`] can.
+pub(crate) fn sample_grid_luma_centers_routed(
+    border: BorderMode,
+    src: LumaRows<'_>,
+    source: SampleSize,
+    grid: GridSampler,
+    interpolation: InterpolationKernel,
+    dst: &mut [u8],
+) -> EidosResult<CvBackendKind> {
     validate_grid_sampler(grid)?;
     let count = grid.cells_x * grid.cells_y;
     if dst.len() != count {
@@ -62,7 +76,21 @@ pub fn sample_grid_luma_centers_into(
                     )?;
                 }
             }
-            Ok(())
+            Ok(CvBackendKind::Scalar)
+        }
+        InterpolationKernel::Bilinear if border == BorderMode::Clamp => {
+            let (mut x, mut y) = (0, 0);
+            sample_bilinear_clamp_luma(src, source, dst, || {
+                let point = SamplePoint {
+                    x: grid.origin.x + (x as f32 + 0.5) * grid.step_x,
+                    y: grid.origin.y + (y as f32 + 0.5) * grid.step_y,
+                };
+                x += 1;
+                if x == grid.cells_x {
+                    (x, y) = (0, y + 1);
+                }
+                Ok(point)
+            })
         }
         InterpolationKernel::Bilinear => {
             for y in 0..grid.cells_y {
@@ -73,7 +101,7 @@ pub fn sample_grid_luma_centers_into(
                         sample_luma_bilinear(border, src, source.width, source.height, cx, cy)?;
                 }
             }
-            Ok(())
+            Ok(CvBackendKind::Scalar)
         }
         InterpolationKernel::Bicubic { .. } | InterpolationKernel::Lanczos { .. } => {
             Err(EidosError::IncompatibleFrames {
@@ -161,6 +189,31 @@ pub fn sample_homography_grid_luma_centers_into(
     interpolation: InterpolationKernel,
     dst: &mut [u8],
 ) -> EidosResult<()> {
+    sample_homography_grid_luma_centers_routed(
+        border,
+        src,
+        source,
+        dst_to_src,
+        grid,
+        interpolation,
+        dst,
+    )
+    .map(|_| ())
+}
+
+/// [`sample_homography_grid_luma_centers_into`], returning the backend that
+/// wrote the samples: Clamp bilinear grids sample on the vector lanes where
+/// [`sample_bilinear_clamp_luma`] can. The points themselves come from the
+/// exact fixed-point stepper, whose `f64` quotients have no lane form.
+pub(crate) fn sample_homography_grid_luma_centers_routed(
+    border: BorderMode,
+    src: LumaRows<'_>,
+    source: SampleSize,
+    dst_to_src: [[f32; 3]; 3],
+    grid: GridSampler,
+    interpolation: InterpolationKernel,
+    dst: &mut [u8],
+) -> EidosResult<CvBackendKind> {
     validate_grid_sampler(grid)?;
     let count = grid.cells_x * grid.cells_y;
     if dst.len() != count {
@@ -185,7 +238,18 @@ pub fn sample_homography_grid_luma_centers_into(
                     )?;
                 }
             }
-            Ok(())
+            Ok(CvBackendKind::Scalar)
+        }
+        InterpolationKernel::Bilinear if border == BorderMode::Clamp => {
+            let (mut row, mut x, mut y) = (stepper.row(0), 0, 0);
+            sample_bilinear_clamp_luma(src, source, dst, || {
+                if x == grid.cells_x {
+                    y += 1;
+                    (row, x) = (stepper.row(y), 0);
+                }
+                x += 1;
+                row.next_point()
+            })
         }
         InterpolationKernel::Bilinear => {
             for y in 0..grid.cells_y {
@@ -202,7 +266,7 @@ pub fn sample_homography_grid_luma_centers_into(
                     )?;
                 }
             }
-            Ok(())
+            Ok(CvBackendKind::Scalar)
         }
         InterpolationKernel::Bicubic { .. } | InterpolationKernel::Lanczos { .. } => {
             Err(EidosError::IncompatibleFrames {

@@ -1,10 +1,14 @@
-//! Luma quarter turns through lane-square tiles on the shared vector lanes.
+//! Quarter turns through lane-square tiles on the shared vector lanes.
 //!
-//! A tile of `LANES` source rows is transposed by `log2(LANES)` perfect
-//! shuffles: interleaving rows `i` and `i + LANES / 2` with [`U8x::zip`]
-//! moves one bit of the row index into the column index per round. With
-//! native zips (AVX2, NEON) this measured 1.1-1.15x faster than the 8x8
-//! word transposes on AVX2; `luma_rotate_lanes` says where it runs.
+//! A tile holds `LANES` source rows of `LANES` pixels, read as `BPP` blocks
+//! of `LANES` bytes per row. Each block is transposed as bytes by
+//! `log2(LANES)` perfect shuffles: interleaving rows `i` and `i + LANES / 2`
+//! with [`U8x::zip`] moves one bit of the row index into the column index
+//! per round. Register `j` of a transposed block then holds byte `j` of the
+//! block in every source row, so the three registers of one RGB24 source
+//! pixel merge into its destination row with `store3`. With native zips
+//! (AVX2, NEON) the luma turns measured 1.1-1.15x faster than the 8x8 word
+//! transposes on AVX2; `rotate_lanes` says where each layout runs.
 
 use eidos_core::CvBackendKind;
 use eidos_frame::vector::{U8Kernel, U8x, dispatch};
@@ -12,12 +16,12 @@ use eidos_frame::vector::{U8Kernel, U8x, dispatch};
 /// The widest register, in lanes; tiles are at most this square.
 const MAX_LANES: usize = 32;
 
-/// Rotates the luma band of destination rows `dst_y_start..` through lane
-/// tiles and returns the backend, or `None` without writing where the word
-/// code is faster. Rows and columns past the last whole tile are gathered
-/// pixel by pixel.
+/// Rotates the band of destination rows `dst_y_start..` of luma (`BPP` 1)
+/// or RGB24 (`BPP` 3) pixels through lane tiles and returns the backend, or
+/// `None` without writing where the word code is faster. Rows and columns
+/// past the last whole tile are gathered pixel by pixel.
 #[allow(clippy::too_many_arguments)]
-pub(super) fn rotate_luma_band<const CLOCKWISE: bool>(
+pub(super) fn rotate_band<const BPP: usize, const CLOCKWISE: bool>(
     src: &[u8],
     src_stride: usize,
     dst_band: &mut [u8],
@@ -27,7 +31,7 @@ pub(super) fn rotate_luma_band<const CLOCKWISE: bool>(
     dst_y_start: usize,
     band_rows: usize,
 ) -> Option<CvBackendKind> {
-    struct Band<'a, const CLOCKWISE: bool> {
+    struct Band<'a, const BPP: usize, const CLOCKWISE: bool> {
         src: &'a [u8],
         src_stride: usize,
         dst: &'a mut [u8],
@@ -37,7 +41,7 @@ pub(super) fn rotate_luma_band<const CLOCKWISE: bool>(
         dst_y_start: usize,
         band_rows: usize,
     }
-    impl<const CLOCKWISE: bool> U8Kernel for Band<'_, CLOCKWISE> {
+    impl<const BPP: usize, const CLOCKWISE: bool> U8Kernel for Band<'_, BPP, CLOCKWISE> {
         type Output = bool;
         #[inline(always)]
         fn run<V: U8x>(mut self) -> bool {
@@ -56,7 +60,7 @@ pub(super) fn rotate_luma_band<const CLOCKWISE: bool>(
             true
         }
     }
-    impl<const CLOCKWISE: bool> Band<'_, CLOCKWISE> {
+    impl<const BPP: usize, const CLOCKWISE: bool> Band<'_, BPP, CLOCKWISE> {
         /// The source column shown in destination row `dst_y`.
         #[inline(always)]
         fn source_x(&self, dst_y: usize) -> usize {
@@ -89,35 +93,44 @@ pub(super) fn rotate_luma_band<const CLOCKWISE: bool>(
             } else {
                 self.src_width - dst_y - lanes
             };
-            let mut rows = [V::splat(0); MAX_LANES];
-            for (index, row) in rows[..lanes].iter_mut().enumerate() {
-                // Clockwise turns reverse the source rows, so each
-                // transposed row lands in ascending destination columns.
-                let offset = if CLOCKWISE { lanes - 1 - index } else { index };
-                *row = V::load(&self.src[(source_y + offset) * self.src_stride + source_x..]);
-            }
-            for _ in 0..lanes.trailing_zeros() {
-                let mut zipped = [V::splat(0); MAX_LANES];
-                for index in 0..lanes / 2 {
-                    let [low, high] = V::zip(rows[index], rows[index + lanes / 2]);
-                    zipped[2 * index] = low;
-                    zipped[2 * index + 1] = high;
+            // `blocks[b][j]` holds byte `b * LANES + j` of the tile's pixels
+            // in every source row.
+            let mut blocks = [[V::splat(0); MAX_LANES]; BPP];
+            for (block, transposed) in blocks.iter_mut().enumerate() {
+                let column = source_x * BPP + block * lanes;
+                for (index, row) in transposed[..lanes].iter_mut().enumerate() {
+                    // Clockwise turns reverse the source rows, so each
+                    // transposed row lands in ascending destination columns.
+                    let offset = if CLOCKWISE { lanes - 1 - index } else { index };
+                    *row = V::load(&self.src[(source_y + offset) * self.src_stride + column..]);
                 }
-                rows = zipped;
+                transpose::<V>(transposed);
             }
-            // Row `j` now holds source column `source_x + j`.
             let dst_x = if CLOCKWISE {
                 self.src_height - source_y - lanes
             } else {
                 source_y
             };
-            for (index, row) in rows[..lanes].iter().enumerate() {
+            for pixel in 0..lanes {
                 let local = if CLOCKWISE {
-                    local_y + index
+                    local_y + pixel
                 } else {
-                    local_y + lanes - 1 - index
+                    local_y + lanes - 1 - pixel
                 };
-                row.store(&mut self.dst[local * self.dst_stride + dst_x..]);
+                let dst = &mut self.dst[local * self.dst_stride + dst_x * BPP..];
+                let first = BPP * pixel;
+                if BPP == 1 {
+                    byte(&blocks, first).store(dst);
+                } else {
+                    V::store3(
+                        [
+                            byte(&blocks, first),
+                            byte(&blocks, first + 1),
+                            byte(&blocks, first + 2),
+                        ],
+                        dst,
+                    );
+                }
             }
         }
 
@@ -132,18 +145,38 @@ pub(super) fn rotate_luma_band<const CLOCKWISE: bool>(
                 } else {
                     tile_columns..self.src_height
                 };
-                let source_x = self.source_x(self.dst_y_start + local_y);
+                let source_x = self.source_x(self.dst_y_start + local_y) * BPP;
                 for dst_x in columns {
-                    self.dst[local_y * self.dst_stride + dst_x] =
-                        self.src[self.source_y(dst_x) * self.src_stride + source_x];
+                    let source = self.source_y(dst_x) * self.src_stride + source_x;
+                    let dst = local_y * self.dst_stride + dst_x * BPP;
+                    self.dst[dst..dst + BPP].copy_from_slice(&self.src[source..source + BPP]);
                 }
             }
         }
     }
-    if !super::super::luma_rotate_lanes() {
+    /// Tile byte `index` of every source row, from the transposed blocks.
+    #[inline(always)]
+    fn byte<V: U8x, const BPP: usize>(blocks: &[[V; MAX_LANES]; BPP], index: usize) -> V {
+        blocks[index / V::LANES][index % V::LANES]
+    }
+    /// Transposes `LANES` rows of `LANES` bytes in place.
+    #[inline(always)]
+    fn transpose<V: U8x>(rows: &mut [V; MAX_LANES]) {
+        let lanes = V::LANES;
+        for _ in 0..lanes.trailing_zeros() {
+            let mut zipped = [V::splat(0); MAX_LANES];
+            for index in 0..lanes / 2 {
+                let [low, high] = V::zip(rows[index], rows[index + lanes / 2]);
+                zipped[2 * index] = low;
+                zipped[2 * index + 1] = high;
+            }
+            *rows = zipped;
+        }
+    }
+    if !super::super::rotate_lanes(BPP) {
         return None;
     }
-    let (ran, backend) = dispatch(Band::<CLOCKWISE> {
+    let (ran, backend) = dispatch(Band::<BPP, CLOCKWISE> {
         src,
         src_stride,
         dst: dst_band,

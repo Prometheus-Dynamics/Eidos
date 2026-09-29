@@ -284,27 +284,34 @@ where
             reason: "warp destination pixel byte offset overflowed",
         })?;
     let point_count = x_end - x_start;
-    let rows = eidos_frame::row_execution::for_each_visible_row_mut(dst, 0, |dy, dst_row| {
-        if dy < y_start || dy >= y_end {
-            return Ok(());
-        }
-        let local_y = map_y + (dy - y_start);
-        let point_start = local_y * map_width + map_x;
-        let point_end = point_start + point_count;
-        let points = map
-            .get(point_start..point_end)
-            .ok_or(EidosError::InvalidFrameDescriptor {
-                reason: "dense remap map row is outside map data",
-            })?;
-        let dst_pixels =
-            dst_row
-                .get_mut(byte_start..byte_end)
-                .ok_or(EidosError::InvalidFrameDescriptor {
-                    reason: "warp destination pixel is outside row data",
-                })?;
-        source.write_dense_row::<BPP, T>(points, point, dst_pixels)
-    })?;
-    Ok(WarpRowExecution::scalar(rows))
+    let (rows, backend) =
+        eidos_frame::backend_tally::tally(CvBackendKind::ScalarSpecialized, || {
+            eidos_frame::row_execution::for_each_visible_row_mut(dst, 0, |dy, dst_row| {
+                if dy < y_start || dy >= y_end {
+                    return Ok(());
+                }
+                let local_y = map_y + (dy - y_start);
+                let point_start = local_y * map_width + map_x;
+                let point_end = point_start + point_count;
+                let points =
+                    map.get(point_start..point_end)
+                        .ok_or(EidosError::InvalidFrameDescriptor {
+                            reason: "dense remap map row is outside map data",
+                        })?;
+                let dst_pixels = dst_row.get_mut(byte_start..byte_end).ok_or(
+                    EidosError::InvalidFrameDescriptor {
+                        reason: "warp destination pixel is outside row data",
+                    },
+                )?;
+                let backend = source.write_dense_row::<BPP, T>(points, point, dst_pixels)?;
+                eidos_frame::backend_tally::note(backend, point_count);
+                Ok(())
+            })
+        });
+    Ok(WarpRowExecution {
+        rows: rows?,
+        backend,
+    })
 }
 
 pub(crate) fn execute_remap_rows<F>(
