@@ -95,15 +95,18 @@ impl LaplacianOfGaussian {
         if fast_radius1 && !scale_fast_path {
             let mut dst_rows = args.dst.as_frame_mut().visible_rows_mut(0)?;
             let rows_start = Instant::now();
-            let (result, backend) =
-                eidos_frame::backend_tally::tally(CvBackendKind::ScalarSpecialized, || {
+            let (result, backend) = crate::backend::tally_route(
+                CvBackendKind::ScalarSpecialized,
+                u64::from(descriptor.width) * u64::from(descriptor.height),
+                || {
                     log_radius1_clamp_rows(
                         rows,
                         &mut dst_rows,
                         &mut self.blurred,
                         &mut self.gaussian_sums,
                     )
-                });
+                },
+            );
             self.metrics
                 .record_stage_timing(2, rows_start.elapsed().as_nanos());
             if result.is_ok() {
@@ -151,8 +154,10 @@ impl LaplacianOfGaussian {
             .record_stage_timing(2, blur_start.elapsed().as_nanos());
         let laplacian_start = Instant::now();
         let blurred = self.blurred.as_slice();
-        let (execution, backend) =
-            eidos_frame::backend_tally::tally(CvBackendKind::ScalarSpecialized, || {
+        let (execution, backend) = crate::backend::tally_route(
+            CvBackendKind::ScalarSpecialized,
+            u64::from(descriptor.width) * u64::from(descriptor.height),
+            || {
                 row_execution::for_each_visible_row_mut(args.dst.as_frame_mut(), 0, |y, row| {
                     let y0 = y.saturating_sub(1);
                     let y2 = (y + 1).min(height.saturating_sub(1));
@@ -162,7 +167,8 @@ impl LaplacianOfGaussian {
                     laplacian_luma_buffer_row(top, center, bottom, row);
                     Ok(())
                 })
-            });
+            },
+        );
         let execution = execution?;
         self.metrics
             .record_stage_timing(3, laplacian_start.elapsed().as_nanos());

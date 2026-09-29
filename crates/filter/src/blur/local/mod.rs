@@ -128,55 +128,56 @@ impl LocalFilter {
             let mode = self.config.mode;
             let source = src_rows.kind();
             let scratch_bytes = Local5x5RowScratch::required_capacity_bytes(width, mode, source);
-            let (execution, backend) =
-                eidos_frame::backend_tally::tally(CvBackendKind::ScalarSpecialized, || {
-                    match (source, mode) {
-                        (LumaSourceKind::Native | LumaSourceKind::Nv12, LocalFilterMode::Min) => {
-                            row_execution::for_each_visible_row_pair_mut_with_state(
-                                args.dst.as_frame_mut(),
-                                0,
-                                || {
-                                    crate::scratch_pool::pooled(
-                                        &self.local_pool,
-                                        (width, LocalFilterMode::Min, source),
-                                    )
-                                },
-                                |scratch, y, first_dst, second_dst| {
-                                    local_filter_5x5_native_extrema_row_pair::<false>(
-                                        src_rows, y, first_dst, second_dst, scratch,
-                                    )
-                                },
-                            )
-                        }
-                        (LumaSourceKind::Native | LumaSourceKind::Nv12, LocalFilterMode::Max) => {
-                            row_execution::for_each_visible_row_pair_mut_with_state(
-                                args.dst.as_frame_mut(),
-                                0,
-                                || {
-                                    crate::scratch_pool::pooled(
-                                        &self.local_pool,
-                                        (width, LocalFilterMode::Max, source),
-                                    )
-                                },
-                                |scratch, y, first_dst, second_dst| {
-                                    local_filter_5x5_native_extrema_row_pair::<true>(
-                                        src_rows, y, first_dst, second_dst, scratch,
-                                    )
-                                },
-                            )
-                        }
-                        _ => row_execution::for_each_visible_row_pair_mut_with_state(
+            let (execution, backend) = crate::backend::tally_route(
+                CvBackendKind::ScalarSpecialized,
+                u64::from(descriptor.width) * u64::from(descriptor.height),
+                || match (source, mode) {
+                    (LumaSourceKind::Native | LumaSourceKind::Nv12, LocalFilterMode::Min) => {
+                        row_execution::for_each_visible_row_pair_mut_with_state(
                             args.dst.as_frame_mut(),
                             0,
-                            || crate::scratch_pool::pooled(&self.local_pool, (width, mode, source)),
-                            |scratch, y, first_dst, second_dst| {
-                                local_filter_5x5_min_max_range_row_pair(
-                                    mode, src_rows, y, first_dst, second_dst, scratch,
+                            || {
+                                crate::scratch_pool::pooled(
+                                    &self.local_pool,
+                                    (width, LocalFilterMode::Min, source),
                                 )
                             },
-                        ),
+                            |scratch, y, first_dst, second_dst| {
+                                local_filter_5x5_native_extrema_row_pair::<false>(
+                                    src_rows, y, first_dst, second_dst, scratch,
+                                )
+                            },
+                        )
                     }
-                });
+                    (LumaSourceKind::Native | LumaSourceKind::Nv12, LocalFilterMode::Max) => {
+                        row_execution::for_each_visible_row_pair_mut_with_state(
+                            args.dst.as_frame_mut(),
+                            0,
+                            || {
+                                crate::scratch_pool::pooled(
+                                    &self.local_pool,
+                                    (width, LocalFilterMode::Max, source),
+                                )
+                            },
+                            |scratch, y, first_dst, second_dst| {
+                                local_filter_5x5_native_extrema_row_pair::<true>(
+                                    src_rows, y, first_dst, second_dst, scratch,
+                                )
+                            },
+                        )
+                    }
+                    _ => row_execution::for_each_visible_row_pair_mut_with_state(
+                        args.dst.as_frame_mut(),
+                        0,
+                        || crate::scratch_pool::pooled(&self.local_pool, (width, mode, source)),
+                        |scratch, y, first_dst, second_dst| {
+                            local_filter_5x5_min_max_range_row_pair(
+                                mode, src_rows, y, first_dst, second_dst, scratch,
+                            )
+                        },
+                    ),
+                },
+            );
             tallied_backend = Some(backend);
             match execution {
                 Ok(report) => (Ok(()), Some(report), scratch_bytes),
@@ -217,10 +218,15 @@ impl LocalFilter {
         if result.is_ok() {
             self.metrics
                 .record_stage_timing(2, row_start.elapsed().as_nanos());
-            self.metrics
-                .select_backend(tallied_backend.unwrap_or_else(|| {
-                    local_filter_backend(self.config, src_rows.kind(), src_rows.width())
-                }));
+            let backend = tallied_backend.unwrap_or_else(|| {
+                let backend = local_filter_backend(self.config, src_rows.kind(), src_rows.width());
+                crate::backend::note_route_pixels(
+                    backend,
+                    u64::from(descriptor.width) * u64::from(descriptor.height),
+                );
+                backend
+            });
+            self.metrics.select_backend(backend);
             let mut executor = decoded;
             if let Some(report) = execution {
                 executor.merge(report);

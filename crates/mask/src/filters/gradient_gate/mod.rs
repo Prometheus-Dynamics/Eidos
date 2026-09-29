@@ -36,7 +36,7 @@ impl GradientGate {
             &mut self.gradient,
             &mut self.morphology,
         );
-        self.metrics.measure(
+        self.metrics.measure_noted(
             gray.fourcc,
             mask_descriptor.fourcc,
             CvDimensions::from(&gray),

@@ -254,6 +254,11 @@ impl MedianBlur {
             );
             #[cfg(not(any(feature = "simd", feature = "x86", feature = "neon")))]
             let backend = median_blur_backend(self.config, src_rows.kind(), src_rows.width());
+            // The median rows do not note; the route label covers every pixel.
+            crate::backend::note_route_pixels(
+                backend,
+                u64::from(descriptor.width) * u64::from(descriptor.height),
+            );
             self.metrics.select_backend(backend);
             let mut executor = decoded;
             if let Some(report) = execution {

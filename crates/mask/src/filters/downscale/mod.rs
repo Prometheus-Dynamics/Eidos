@@ -22,7 +22,7 @@ impl MaskDownscale {
         let descriptor = args.src.as_frame().descriptor();
         let dst_descriptor = args.dst.as_frame().descriptor();
         let factor = self.config.factor.max(1) as usize;
-        self.metrics.measure(
+        self.metrics.measure_noted(
             descriptor.fourcc,
             dst_descriptor.fourcc,
             CvDimensions::from(&descriptor),

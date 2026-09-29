@@ -108,8 +108,9 @@ fn overlay_mask(
         .map(|blend| PixelPattern::new(channels, color, blend));
     let (rows, summary) = if let Some(pattern) = vector {
         eidos_frame::backend_tally::tally_summary(CvBackendKind::ScalarSpecialized, || {
-            crate::pixels::for_each_draw_row(
+            eidos_frame::row_execution::for_each_visible_row_mut_rayon_or_loop(
                 frame,
+                0,
                 eidos_frame::row_execution::RowExecutionPolicy::Auto,
                 OVERLAY_ROWS,
                 |y, row| {
@@ -121,8 +122,9 @@ fn overlay_mask(
         })
     } else {
         eidos_frame::backend_tally::tally_summary(CvBackendKind::ScalarSpecialized, || {
-            crate::pixels::for_each_draw_row(
+            eidos_frame::row_execution::for_each_visible_row_mut_rayon_or_loop(
                 frame,
+                0,
                 eidos_frame::row_execution::RowExecutionPolicy::Auto,
                 OVERLAY_ROWS,
                 |y, row| {
@@ -180,7 +182,9 @@ fn vector_mask_blend(
         BlendMode::SourceOver => ColorBlend::SourceOver,
         BlendMode::Additive => ColorBlend::Additive,
     };
-    (width >= MIN_VECTOR_SPAN && eidos_frame::vector::fast_channel_split()).then_some(blend)
+    // On `wide` the masked blends measured 0.38-0.58x of the scalar writes
+    // on the CM5 and 0.15-0.47x on an x86-64 host.
+    (width >= MIN_VECTOR_SPAN && crate::pixels::packed_vector_route(true)).then_some(blend)
 }
 
 impl FrameOverlay {
@@ -266,25 +270,31 @@ fn overlay_frame(
     };
     let (rows, summary) =
         eidos_frame::backend_tally::tally_summary(CvBackendKind::ScalarSpecialized, || {
-            crate::pixels::for_each_draw_row(dst, policy, OVERLAY_ROWS, |y, dst_row| {
-                let src_row =
-                    src_visible_rows
-                        .row(y)
-                        .ok_or(EidosError::InvalidFrameDescriptor {
-                            reason: "frame overlay source row is outside row data",
-                        })?;
-                let backend = write_frame_overlay_row(
-                    src_channels,
-                    dst_channels,
-                    width,
-                    src_row.data(),
-                    dst_row,
-                    blend,
-                    vector,
-                )?;
-                eidos_frame::backend_tally::note(backend, width);
-                Ok(())
-            })
+            eidos_frame::row_execution::for_each_visible_row_mut_rayon_or_loop(
+                dst,
+                0,
+                policy,
+                OVERLAY_ROWS,
+                |y, dst_row| {
+                    let src_row =
+                        src_visible_rows
+                            .row(y)
+                            .ok_or(EidosError::InvalidFrameDescriptor {
+                                reason: "frame overlay source row is outside row data",
+                            })?;
+                    let backend = write_frame_overlay_row(
+                        src_channels,
+                        dst_channels,
+                        width,
+                        src_row.data(),
+                        dst_row,
+                        blend,
+                        vector,
+                    )?;
+                    eidos_frame::backend_tally::note(backend, width);
+                    Ok(())
+                },
+            )
         });
     let rows = rows?;
     let pixels = summary.pixels;

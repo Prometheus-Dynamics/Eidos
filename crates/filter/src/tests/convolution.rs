@@ -1064,10 +1064,15 @@ fn convolution_native_and_yuyv_rows_match_serial_with_stride_padding() {
             CvParallelismKind::Rayon
         );
         assert_eq!(parallel_f32.metrics().worker_threads, 2);
-        assert_eq!(
-            parallel_f32.metrics().selected_backend,
+        // Native luma runs the generic f32 interior on the vector layer.
+        let expected = if format == FixtureFormat::Yuyv
+            || !crate::convolution::f32_vector::f32_vector_route(f32_plan().config())
+        {
             CvBackendKind::ScalarSpecialized
-        );
+        } else {
+            crate::lanes::dispatched_lanes().1
+        };
+        assert_eq!(parallel_f32.metrics().selected_backend, expected);
         assert_eq!(parallel_f32.scratch_capacity_bytes(), 0);
         assert_luma_padding(serial_f32_dst.as_frame(), WIDTH, HEIGHT, 0xA5);
         assert_luma_padding(parallel_f32_dst.as_frame(), WIDTH, HEIGHT, 0xA5);
@@ -1164,4 +1169,133 @@ fn integral_f32_emboss_is_exact_across_serial_and_rayon_rows() {
         assert_luma_padding(serial_dst.as_frame(), WIDTH, HEIGHT, 0xA5);
         assert_luma_padding(parallel_dst.as_frame(), WIDTH, HEIGHT, 0xA5);
     }
+}
+
+/// Generic clamp f32 kernels (the vector interior route where it applies,
+/// scalar borders) against the frozen row-major f32 oracle at every tail.
+#[test]
+fn generic_f32_clamp_kernels_match_the_oracle_for_every_tail() {
+    // (width, height, anchor x, anchor y, weights, scale, offset)
+    type Case = (usize, usize, usize, usize, Vec<f32>, f32, f32);
+    let kernels: [Case; 3] = [
+        (
+            3,
+            3,
+            1,
+            1,
+            vec![0.1, 0.2, 0.1, 0.2, 0.4, 0.2, 0.1, 0.2, 0.1],
+            1.0,
+            0.0,
+        ),
+        (
+            4,
+            2,
+            2,
+            0,
+            vec![0.25, -0.5, 1.5, 0.75, 1.0, 0.5, -0.25, 0.125],
+            0.375,
+            2.5,
+        ),
+        (5, 1, 0, 0, vec![-1.5, 2.25, 0.5, 0.3, -0.7], 1.3, 127.5),
+    ];
+    for (kw, kh, ax, ay, kernel, scale, offset) in kernels {
+        let plan = F32KernelPlan::new(F32KernelConfig {
+            kernel: kernel.clone(),
+            width: kw,
+            height: kh,
+            anchor_x: ax,
+            anchor_y: ay,
+            scale,
+            offset,
+            border: BorderMode::Clamp,
+        })
+        .expect("generic f32 plan");
+        for width in (1..70).chain([257]) {
+            let height = 4;
+            let pixels: Vec<u8> = (0..width * height)
+                .map(|index| match index % 13 {
+                    0 => 0,
+                    1 => 255,
+                    _ => ((index * 37 + width) & 0xff) as u8,
+                })
+                .collect();
+            let src = luma_src(width as u32, height as u32, 3, &pixels);
+            let mut expected = vec![0u8; width * height];
+            for y in 0..height {
+                for x in 0..width {
+                    let mut sum = 0.0f32;
+                    for ky in 0..kh {
+                        for kx in 0..kw {
+                            sum += f32::from(oracle_sample(
+                                &pixels,
+                                width,
+                                height,
+                                BorderMode::Clamp,
+                                x as i32 + kx as i32 - ax as i32,
+                                y as i32 + ky as i32 - ay as i32,
+                            )) * kernel[ky * kw + kx];
+                        }
+                    }
+                    expected[y * width + x] =
+                        sum.mul_add(scale, offset).round().clamp(0.0, 255.0) as u8;
+                }
+            }
+            let mut dst = luma_dst(width as u32, height as u32, 7);
+            let mut op = ConvolveLumaF32::new(plan.clone());
+            op.apply(FrameToFrameArgs {
+                src: &src,
+                dst: &mut dst,
+            })
+            .expect("generic f32 convolution");
+            assert_eq!(
+                visible_luma_bytes(dst.as_frame(), width, height),
+                expected,
+                "{kw}x{kh} width {width}"
+            );
+            assert_luma_padding(dst.as_frame(), width, height, 0xA5);
+        }
+    }
+}
+
+/// Times a generic 3x3 f32 kernel at 1920x1080; run with `--ignored`.
+#[test]
+#[ignore]
+#[allow(clippy::print_stdout)] // manual timing output
+fn time_generic_f32_convolution() {
+    let (width, height) = (1920usize, 1080usize);
+    let pixels: Vec<u8> = (0..width * height)
+        .map(|i| (i * 37 + i / 7) as u8)
+        .collect();
+    let src = luma_src(width as u32, height as u32, 0, &pixels);
+    let mut dst = luma_dst(width as u32, height as u32, 0);
+    let plan = F32KernelPlan::new(F32KernelConfig {
+        kernel: vec![0.1, 0.2, 0.1, 0.2, 0.4, 0.2, 0.1, 0.2, 0.1],
+        width: 3,
+        height: 3,
+        anchor_x: 1,
+        anchor_y: 1,
+        scale: 1.0,
+        offset: 0.0,
+        border: BorderMode::Clamp,
+    })
+    .expect("plan");
+    let mut op = ConvolveLumaF32::new(plan);
+    let mut samples = Vec::new();
+    for _ in 0..15 {
+        let start = std::time::Instant::now();
+        for _ in 0..5 {
+            op.apply(FrameToFrameArgs {
+                src: &src,
+                dst: &mut dst,
+            })
+            .expect("convolution");
+        }
+        samples.push(start.elapsed().as_nanos() / 5);
+    }
+    samples.sort_unstable();
+    println!(
+        "generic f32 3x3 median ns {} backend {:?}",
+        samples[samples.len() / 2],
+        op.metrics().selected_backend
+    );
 }

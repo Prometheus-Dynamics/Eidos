@@ -131,8 +131,10 @@ impl FastGuidedFilter {
         }
 
         let row_start = Instant::now();
-        let (result, backend) =
-            eidos_frame::backend_tally::tally(CvBackendKind::ScalarSpecialized, || {
+        let (result, backend) = crate::backend::tally_route(
+            CvBackendKind::ScalarSpecialized,
+            u64::from(descriptor.width) * u64::from(descriptor.height),
+            || {
                 fast_guided_rows(
                     self.config,
                     src_rows,
@@ -144,7 +146,8 @@ impl FastGuidedFilter {
                     &mut self.f32_integral,
                     &mut self.low_luma,
                 )
-            });
+            },
+        );
         let (result, execution) = match result {
             Ok(report) => (Ok(()), Some(report)),
             Err(err) => (Err(err), None),
@@ -401,7 +404,8 @@ fn fast_guided_rows_subsampled(
 }
 
 /// Writes one output row and notes the backend of its pixels. The default
-/// build keeps the scalar pass: the portable arrays measured level with it.
+/// build keeps the scalar pass: the portable arrays measured level with it
+/// (1.00-1.02x at 1080p, re-measured with the half-away rounding primitive).
 fn guided_output_row_noted(src: &[u8], a: &[f32], b: &[f32], dst: &mut [u8]) {
     if cfg!(any(feature = "simd", feature = "x86", feature = "neon")) {
         let (vector, backend) = guided_output_row(src, a, b, dst);

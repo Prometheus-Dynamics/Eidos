@@ -1,25 +1,23 @@
 //! Exact 2x2 area reduction on the vector layer.
 //!
-//! `load2` splits each source row into its even and odd columns, so one
-//! register of outputs sums four widened registers:
+//! [`U8x::pair_sums`] adds each source row's column pairs in 16-bit lanes,
+//! so one register of outputs is `(top pairs + bottom pairs + 2) >> 2`:
 //! `(top[2x] + top[2x + 1] + bottom[2x] + bottom[2x + 1] + 2) >> 2`. YUYV
-//! rows are split the same way into luma and chroma first, and the fused
-//! first level stores the luma rows it reduces.
+//! rows are split into luma and chroma first, and the fused first level
+//! stores the luma rows it reduces.
 
 use eidos_core::CvBackendKind;
 use eidos_frame::vector::{I16x, Lane1, U8Kernel, U8x, dispatch};
 
-/// Whether this build reduces on the vector layer: x86 measured 2.2x (native)
-/// to 3.5x (YUYV) faster than the scalar word routes. The `wide` backend
-/// splits pairs through per-lane copies and measured 2x to 4.5x slower, and
-/// the portable arrays do the same, so both keep the word routes.
-pub(super) const VECTOR_REDUCTION: bool = cfg!(any(
-    all(
-        feature = "x86",
-        any(target_arch = "x86", target_arch = "x86_64")
-    ),
-    all(feature = "neon", target_arch = "aarch64")
-));
+/// Whether this frame reduces on the vector layer. x86 measured 2.2x
+/// (native) to 3.5x (YUYV) faster than the scalar word routes, and pair sums
+/// another 0.83-0.93x on AVX2 (NEON tied its `load2` form). With pair sums
+/// `wide` measured 0.25-0.48x (native, YUYV) of the word routes on an x86-64
+/// host and 0.71-0.79x on the CM5. The portable arrays measured 0.76-0.86x
+/// on native luma but 1.65x on YUYV, so the default build keeps the words.
+pub(super) fn vector_reduction() -> bool {
+    crate::lanes::vector_route(true, false)
+}
 
 /// Reduces `dst.len()` output pixels from the column pairs of `top` and
 /// `bottom`, which hold at least `2 * dst.len()` bytes each. Returns the
@@ -67,30 +65,21 @@ impl U8Kernel for DownsamplePairs<'_> {
 
 #[inline(always)]
 fn reduce_step<V: U8x>(top: &[u8], bottom: &[u8], dst: &mut [u8], x: usize) {
-    let pairs = 2 * x..2 * (x + V::LANES);
-    let [top_even, top_odd] = V::load2(&top[pairs.clone()]);
-    let [bottom_even, bottom_odd] = V::load2(&bottom[pairs]);
-    let [a, b, c, d] = [
-        top_even.widen(),
-        top_odd.widen(),
-        bottom_even.widen(),
-        bottom_odd.widen(),
-    ];
-    V::narrow_sat([
-        average4(a[0], b[0], c[0], d[0]),
-        average4(a[1], b[1], c[1], d[1]),
-    ])
-    .store(&mut dst[x..x + V::LANES]);
+    let lanes = V::LANES;
+    let top = V::load(&top[2 * x..]).pair_sums(V::load(&top[2 * x + lanes..2 * (x + lanes)]));
+    let bottom =
+        V::load(&bottom[2 * x..]).pair_sums(V::load(&bottom[2 * x + lanes..2 * (x + lanes)]));
+    V::narrow_sat(average4::<V>(top, bottom)).store(&mut dst[x..x + lanes]);
 }
 
-/// `(a + b + c + d + 2) >> 2` per lane.
+/// `(top + bottom + 2) >> 2` per 16-bit lane of two pair-sum registers.
 #[inline(always)]
-fn average4<I: I16x>(a: I, b: I, c: I, d: I) -> I {
-    a.wrapping_add(b)
-        .wrapping_add(c)
-        .wrapping_add(d)
-        .wrapping_add(I::splat(2))
-        .shr::<2>()
+fn average4<V: U8x>(top: [V::I16; 2], bottom: [V::I16; 2]) -> [V::I16; 2] {
+    let two = V::I16::splat(2);
+    [
+        top[0].wrapping_add(bottom[0]).wrapping_add(two).shr::<2>(),
+        top[1].wrapping_add(bottom[1]).wrapping_add(two).shr::<2>(),
+    ]
 }
 
 /// Extracts the luma of two YUYV rows into `top_dst` and `bottom_dst` and
@@ -161,8 +150,8 @@ impl U8Kernel for YuyvReduce<'_> {
 }
 
 /// Output pixels `x..x + LANES` read luma pixels `2x..2x + 2 * LANES`, which
-/// are YUYV bytes `4x..4x + 4 * LANES`. The luma is split from the chroma
-/// and stored, then read back split into even and odd columns.
+/// are YUYV bytes `4x..4x + 4 * LANES`. The luma is split from the chroma,
+/// stored, and its column pairs summed in registers.
 #[inline(always)]
 fn yuyv_step<V: U8x>(
     src: [&[u8]; 2],
@@ -184,5 +173,9 @@ fn yuyv_step<V: U8x>(
     top_high.store(&mut top_dst[2 * x + lanes..2 * x + 2 * lanes]);
     bottom_low.store(&mut bottom_dst[2 * x..2 * x + lanes]);
     bottom_high.store(&mut bottom_dst[2 * x + lanes..2 * x + 2 * lanes]);
-    reduce_step::<V>(top_dst, bottom_dst, reduced, x);
+    V::narrow_sat(average4::<V>(
+        top_low.pair_sums(top_high),
+        bottom_low.pair_sums(bottom_high),
+    ))
+    .store(&mut reduced[x..x + lanes]);
 }

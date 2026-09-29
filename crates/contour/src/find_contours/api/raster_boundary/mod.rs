@@ -20,7 +20,11 @@ impl ContourFinder {
         let mut backend = CvBackendKind::ScalarSpecialized;
         let mut flags = vec![0u8; width.next_multiple_of(8)];
         for y in 0..height {
-            backend = rows::boundary_flags(mask_rows, width, height, y, &mut flags);
+            let any;
+            (any, backend) = rows::boundary_flags(mask_rows, width, height, y, &mut flags);
+            if !any {
+                continue;
+            }
             for (word_index, word) in flags.chunks_exact(8).enumerate() {
                 let mut bits = u64::from_le_bytes(word.try_into().expect("eight flags"));
                 while bits != 0 {

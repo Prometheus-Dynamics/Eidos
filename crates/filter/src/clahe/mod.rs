@@ -185,6 +185,8 @@ impl Clahe {
         };
         executor.record_into(&mut self.metrics);
         let pixels = u64::from(descriptor.width) * u64::from(descriptor.height);
+        // Every route maps tiles with scalar code.
+        crate::backend::note_route_pixels(eidos_core::CvBackendKind::ScalarSpecialized, pixels);
         self.metrics.record_pixels(pixels, pixels);
         self.metrics.record_io_bytes(pixels, pixels);
         self.metrics
@@ -321,6 +323,8 @@ impl Clahe64 {
         };
         executor.record_into(&mut self.metrics);
         let pixels = u64::from(descriptor.width) * u64::from(descriptor.height);
+        // Every route maps tiles with scalar code.
+        crate::backend::note_route_pixels(eidos_core::CvBackendKind::ScalarSpecialized, pixels);
         self.metrics.record_pixels(pixels, pixels);
         self.metrics.record_io_bytes(pixels, pixels);
         self.metrics

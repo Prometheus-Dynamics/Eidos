@@ -40,6 +40,7 @@ mod count_grid_roi_refine;
 mod count_grid_roi_score;
 mod count_grid_roi_shape_prune;
 mod count_grid_shape_gate;
+mod derived_luma_vector;
 mod fast_cell_grid;
 mod fast_cell_grid_packed_runs;
 mod filters;

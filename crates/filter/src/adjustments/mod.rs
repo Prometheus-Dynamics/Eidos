@@ -19,6 +19,7 @@ use eidos_frame::{
 };
 
 mod baseline;
+pub(crate) mod blend_vector;
 mod contrast;
 mod equalize;
 mod gamma;
@@ -102,21 +103,25 @@ pub(crate) fn tallied<T>(op: impl FnOnce() -> EidosResult<T>) -> EidosResult<(T,
 
 /// Maps every pixel through `table` in place, returning the executor report
 /// and the backend that wrote most rows. The vector lookup runs where the
-/// backend has native table lookups (AVX2, NEON); SSE2 has no byte
-/// shuffle, and the portable lanes measured far slower than the scalar loop.
+/// backend has native table lookups (AVX2, NEON); SSE2 has no byte shuffle,
+/// and `wide` measured 1.16-1.22x of the scalar loop on an x86-64 host.
 pub(crate) fn apply_luma_lut_in_place(
     frame: &mut eidos_core::LumaFrame,
     table: &[u8; 256],
 ) -> EidosResult<(row_execution::RowExecutionReport, CvBackendKind)> {
     validate_luma_dst(frame)?;
     validate_writable(frame.as_frame_mut())?;
-    let vector = eidos_frame::vector::fast_channel_split();
+    let vector = matches!(
+        crate::lanes::dispatched_lanes().1,
+        CvBackendKind::X86Avx2 | CvBackendKind::Neon
+    );
     tallied(|| {
         row_execution::for_each_visible_row_mut(frame.as_frame_mut(), 0, |_, row| {
             if vector {
                 let (full, backend) = lut_vector::lookup_row_in_place(row, table);
                 crate::backend::note_vector_row(backend, row.len(), full);
             } else {
+                eidos_frame::backend_tally::note(CvBackendKind::ScalarSpecialized, row.len());
                 for value in row {
                     *value = table[*value as usize];
                 }
@@ -155,6 +160,7 @@ pub(crate) fn apply_luma_exact_stretch_affine_in_place(
                         stretch_vector::stretch_row_in_place(row, low, range, affine);
                     crate::backend::note_vector_row(backend, row.len(), vector);
                 } else {
+                    eidos_frame::backend_tally::note(CvBackendKind::ScalarSpecialized, row.len());
                     for value in row {
                         *value =
                             baseline::exact_u8_stretch_affine_value(*value, low, range, affine);

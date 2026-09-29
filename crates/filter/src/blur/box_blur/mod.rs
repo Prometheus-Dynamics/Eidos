@@ -79,29 +79,30 @@ impl BoxBlur {
         }
 
         let clamp_3x3 = self.config.radius == 1 && self.config.border == BorderMode::Clamp;
-        let parallel = if clamp_3x3 && box_3x3_vector_route_applies(src_rows.kind()) {
-            box_blur_rows_3x3_clamp_vector(src_rows, args.dst.as_frame_mut()).map(
-                |(report, backend)| {
-                    Some((
-                        ParallelBlurExecution {
-                            report,
-                            transient_scratch_bytes: 0,
-                        },
-                        backend,
-                    ))
-                },
-            )
-        } else if clamp_3x3 {
-            try_blur_rows_3x3_clamp_parallel(src_rows, args.dst.as_frame_mut(), &self.band_pool)
-        } else {
-            Ok(None)
-        };
-        // The reported backend is the one the vertical pass (which writes the
-        // output pixels) ran; see `crate::backend` for the labeling rule.
-        let (result, execution) = match parallel {
-            Ok(Some((execution, backend))) => (Ok(backend), Some(execution)),
-            Ok(None) => (
-                blur_rows(
+        let pixels = u64::from(descriptor.width) * u64::from(descriptor.height);
+        let routed = crate::backend::noted_route(pixels, || {
+            let parallel = if clamp_3x3 && box_3x3_vector_route_applies(src_rows.kind()) {
+                box_blur_rows_3x3_clamp_vector(src_rows, args.dst.as_frame_mut()).map(
+                    |(report, backend)| {
+                        Some((
+                            ParallelBlurExecution {
+                                report,
+                                transient_scratch_bytes: 0,
+                            },
+                            backend,
+                        ))
+                    },
+                )
+            } else if clamp_3x3 {
+                try_blur_rows_3x3_clamp_parallel(src_rows, args.dst.as_frame_mut(), &self.band_pool)
+            } else {
+                Ok(None)
+            };
+            // The reported backend is the one the vertical pass (which writes the
+            // output pixels) ran; see `crate::backend` for the labeling rule.
+            match parallel {
+                Ok(Some((execution, backend))) => Ok((Some(execution), backend)),
+                Ok(None) => blur_rows(
                     self.config,
                     src_rows,
                     args.dst.as_frame_mut(),
@@ -111,9 +112,13 @@ impl BoxBlur {
                     &mut self.horizontal_tags,
                     &mut self.luma_ring,
                     &mut self.luma_tags,
-                ),
-                None,
-            ),
+                )
+                .map(|backend| (None, backend)),
+                Err(err) => Err(err),
+            }
+        });
+        let (result, execution) = match routed {
+            Ok((execution, backend)) => (Ok(backend), execution),
             Err(err) => (Err(err), None),
         };
         if let Ok(backend) = result {

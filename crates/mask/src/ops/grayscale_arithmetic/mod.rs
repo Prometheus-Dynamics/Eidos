@@ -49,8 +49,9 @@ impl GrayscaleArithmetic {
         self.metrics.select_path(path);
         // Vector-layer rows note their backend; the hand-written x86/NEON
         // rows do not, and keep their per-path label.
-        let (result, backend) = eidos_frame::backend_tally::tally(
+        let (result, backend) = crate::telemetry::tally_route(
             grayscale_arithmetic_backend(self.config, lhs_rows.kind(), rhs_rows.kind()),
+            crate::telemetry::pixel_count(descriptor.width, descriptor.height),
             || grayscale_arithmetic_rows(self.config, lhs_rows, rhs_rows, args.dst.as_frame_mut()),
         );
         self.metrics.select_backend(backend);

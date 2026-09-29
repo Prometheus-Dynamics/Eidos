@@ -1,3 +1,4 @@
+use crate::telemetry::MeasureNoted as _;
 use crate::{
     AdaptiveGaussianThreshold, AdaptiveMeanThreshold, AdaptiveMeanThresholdDiagnostics,
     AdaptiveThresholdConfig, BinaryRun, BoxLocalHighPassThreshold, BoxLocalHighPassThresholdConfig,
@@ -58,7 +59,7 @@ fn measure_luma_threshold_executor(
     threshold: impl FnOnce() -> EidosResult<ExecutionSummary>,
 ) -> EidosResult<()> {
     let descriptor = src.descriptor();
-    metrics.measure(
+    metrics.measure_noted(
         descriptor.fourcc,
         dst_format,
         CvDimensions::from(&descriptor),

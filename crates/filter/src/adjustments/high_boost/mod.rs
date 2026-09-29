@@ -13,6 +13,7 @@ impl HighBoostSharpen {
             blurred: Vec::new(),
             kernel: Vec::new(),
             horizontal_sums: Vec::new(),
+            source_rows: Vec::new(),
             blend_table: Vec::new(),
             blend_table_boost: None,
             metrics: CvMetricsState::new(CvOperationId::FilterHighBoostSharpen),
@@ -32,6 +33,7 @@ impl HighBoostSharpen {
             .capacity()
             .saturating_add(self.kernel.capacity() * std::mem::size_of::<u32>())
             .saturating_add(self.horizontal_sums.capacity() * std::mem::size_of::<u16>())
+            .saturating_add(self.source_rows.capacity())
             .saturating_add(self.blend_table.capacity())
     }
 
@@ -61,6 +63,24 @@ impl HighBoostSharpen {
             && let Some(mode) = GaussianBlendLinearMode::high_boost(boost)
         {
             let blend_start = Instant::now();
+            if crate::adjustments::blend_vector::vector_blend() {
+                let (execution, backend) =
+                    crate::adjustments::blend_vector::blend_gaussian_3x3_clamp_vector_in_place(
+                        args.frame,
+                        &mut self.source_rows,
+                        mode,
+                    )?;
+                self.metrics
+                    .record_stage_timing(3, blend_start.elapsed().as_nanos());
+                self.record_successful_metrics(
+                    descriptor.width,
+                    descriptor.height,
+                    backend,
+                    execution,
+                );
+                self.metrics.finish(timer);
+                return Ok(());
+            }
             let execution = try_blend_gaussian_3x3_clamp_parallel_in_place(
                 args.frame,
                 &mut self.horizontal_sums,
@@ -146,6 +166,7 @@ impl HighBoostSharpen {
         let blend_table = self.blend_table.as_slice();
         let execution =
             row_execution::for_each_visible_row_mut(args.frame.as_frame_mut(), 0, |y, row| {
+                eidos_frame::backend_tally::note(CvBackendKind::ScalarSpecialized, width);
                 for x in 0..width {
                     let original = row[x] as usize;
                     let blurred = blurred[y * width + x] as usize;

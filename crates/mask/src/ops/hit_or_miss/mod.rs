@@ -1,5 +1,6 @@
 use super::*;
 use crate::ops::baseline::{hit_or_miss_offsets, hit_or_miss_rows};
+use crate::telemetry::MeasureNoted as _;
 impl HitOrMissKernel {
     pub fn new(
         width: usize,
@@ -39,7 +40,7 @@ impl HitOrMiss {
     pub fn apply(&mut self, args: HitOrMissArgs<'_>) -> EidosResult<()> {
         let descriptor = args.src.as_frame().descriptor();
         let (kernel, offsets) = (&self.kernel, &self.offsets);
-        self.metrics.measure(
+        self.metrics.measure_noted(
             descriptor.fourcc,
             args.dst.as_frame().descriptor().fourcc,
             CvDimensions::from(&descriptor),

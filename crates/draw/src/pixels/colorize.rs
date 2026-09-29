@@ -2,7 +2,7 @@
 //! computed in registers, then blended like a constant color.
 //!
 //! Both split packed pixels into channel registers, so callers take these
-//! routes only where [`eidos_frame::vector::fast_channel_split`] holds.
+//! routes only where [`super::vector::packed_vector_route`] holds.
 
 use super::vector::{Blend, ColorBlend, ColorOp, Fill, weighted};
 use crate::HeatMapColorMap;

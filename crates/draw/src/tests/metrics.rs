@@ -172,7 +172,7 @@ fn heat_map_reports_the_colorization_backend() {
     assert_eq!(metrics.operation_id, CvOperationId::DrawHeatMap);
     // The default style colorizes on the vector layer where channels split
     // natively.
-    let expected = if eidos_frame::vector::fast_channel_split() {
+    let expected = if crate::pixels::packed_vector_route(true) {
         crate::pixels::dispatched_backend()
     } else {
         CvBackendKind::ScalarSpecialized

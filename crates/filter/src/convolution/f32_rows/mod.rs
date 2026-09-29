@@ -59,16 +59,44 @@ pub(crate) fn convolve_f32_row(
         return Ok(());
     }
 
+    let clamped_y = |ky: usize| {
+        if ky <= config.anchor_y {
+            y.saturating_sub(config.anchor_y - ky)
+        } else {
+            y.saturating_add(ky - config.anchor_y)
+                .min(height.saturating_sub(1))
+        }
+    };
+    let mut interior = 0..0;
+    if evaluator.vector() && matches!(src.kind(), LumaSourceKind::Native | LumaSourceKind::Nv12) {
+        let mut rows: [&[u8]; super::f32_vector::MAX_VECTOR_ROWS] =
+            [&[]; super::f32_vector::MAX_VECTOR_ROWS];
+        let mut sources = [None; super::f32_vector::MAX_VECTOR_ROWS];
+        for (ky, source) in sources.iter_mut().enumerate().take(config.height) {
+            *source = Some(src.row(clamped_y(ky))?);
+        }
+        for (row, source) in rows.iter_mut().zip(&sources).take(config.height) {
+            *row = source
+                .as_ref()
+                .and_then(|source| source.data().get(..width))
+                .ok_or(EidosError::InvalidFrameDescriptor {
+                    reason: "luma source row is shorter than visible width",
+                })?;
+        }
+        interior = super::f32_vector::convolve_f32_interior(
+            config,
+            &rows[..config.height],
+            &mut dst[..width],
+        );
+        eidos_frame::backend_tally::note(CvBackendKind::ScalarSpecialized, width - interior.len());
+    }
     for (x, output) in dst.iter_mut().enumerate().take(width) {
+        if interior.contains(&x) {
+            continue;
+        }
         let mut sum = 0.0f32;
         for ky in 0..config.height {
-            let yy = if ky <= config.anchor_y {
-                y.saturating_sub(config.anchor_y - ky)
-            } else {
-                y.saturating_add(ky - config.anchor_y)
-                    .min(height.saturating_sub(1))
-            };
-            let row = src.row(yy)?;
+            let row = src.row(clamped_y(ky))?;
             for kx in 0..config.width {
                 let xx = clamp_kernel_x(x, kx, config.anchor_x, width);
                 sum += f32::from(fast_luma(row, xx)) * config.kernel[ky * config.width + kx];
@@ -153,6 +181,16 @@ fn write_f32_3x3_luma_slices_row(
         return;
     }
     dst[0] = convolve_f32_3x3_luma_slices_edge(a, b, c, 0, width, evaluator);
+    if evaluator.vector() {
+        let interior =
+            super::f32_vector::convolve_f32_interior(evaluator.config(), &[a, b, c], dst);
+        eidos_frame::backend_tally::note(CvBackendKind::ScalarSpecialized, width - interior.len());
+        if width > 1 {
+            dst[width - 1] =
+                convolve_f32_3x3_luma_slices_edge(a, b, c, width - 1, width, evaluator);
+        }
+        return;
+    }
     for (x, output) in dst
         .iter_mut()
         .enumerate()

@@ -1,6 +1,6 @@
 //! Row drivers for filter kernels written once over [`U8x`].
 
-use eidos_frame::vector::{F32x, I32x, Lane1, U8x};
+use eidos_frame::vector::{F32x, Lane1, U8x};
 
 /// One step of a row kernel at column `x`, written once for every lane type.
 pub(crate) trait LaneStep {
@@ -33,18 +33,14 @@ pub(crate) fn load_at<V: U8x>(row: &[u8], x: usize) -> V {
 }
 
 /// `value.round().clamp(0.0, 255.0) as u8` in 32-bit lanes, exactly.
-///
-/// Rounding is monotonic, so clamping first changes nothing. On `0..=255`
-/// the truncation `t` is exact and so is `value - t`, which is at least
-/// `0.5` exactly when rounding half away from zero goes up. `value` must
+/// Rounding is monotonic, so clamping first changes nothing. `value` must
 /// not be NaN.
 #[inline(always)]
 pub(crate) fn round_to_u8<F: F32x>(value: F) -> F::I32 {
-    let clamped = value.max(F::splat(0.0)).min(F::splat(255.0));
-    let whole = clamped.to_i32_trunc();
-    let fraction = clamped.sub(whole.to_f32());
-    // The mask is -1 where the fraction rounds up.
-    whole.wrapping_sub(fraction.ge_mask(F::splat(0.5)))
+    value
+        .max(F::splat(0.0))
+        .min(F::splat(255.0))
+        .round_half_away()
 }
 
 /// The register width and backend [`eidos_frame::vector::dispatch`] selects
@@ -58,6 +54,18 @@ pub(crate) fn dispatched_lanes() -> (usize, eidos_core::CvBackendKind) {
         }
     }
     eidos_frame::vector::dispatch(Probe)
+}
+
+/// Whether a route takes its vector kernel on the backend
+/// [`eidos_frame::vector::dispatch`] selects: always with x86 and NEON
+/// lanes, and on `wide` or the portable arrays only where the caller says
+/// those measured faster than its scalar rows. Checked once per frame.
+pub(crate) fn vector_route(wide: bool, arrays: bool) -> bool {
+    match dispatched_lanes().1 {
+        eidos_core::CvBackendKind::PortableSimd => wide,
+        eidos_core::CvBackendKind::ScalarSpecialized => arrays,
+        _ => true,
+    }
 }
 
 /// `row` shifted by zero, one and two columns, each exactly `count` long:

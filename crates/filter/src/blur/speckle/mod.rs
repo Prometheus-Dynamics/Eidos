@@ -146,13 +146,17 @@ impl SpeckleDenoise {
         if result.is_ok() {
             self.metrics
                 .record_stage_timing(2, row_start.elapsed().as_nanos());
+            // The speckle rows do not note; the route label covers every pixel.
             #[cfg(any(feature = "simd", feature = "x86", feature = "neon"))]
-            self.metrics.select_backend(
-                backend_plan.map_or(CvBackendKind::ScalarSpecialized, speckle_backend_kind),
-            );
+            let backend =
+                backend_plan.map_or(CvBackendKind::ScalarSpecialized, speckle_backend_kind);
             #[cfg(not(any(feature = "simd", feature = "x86", feature = "neon")))]
-            self.metrics
-                .select_backend(CvBackendKind::ScalarSpecialized);
+            let backend = CvBackendKind::ScalarSpecialized;
+            crate::backend::note_route_pixels(
+                backend,
+                u64::from(descriptor.width) * u64::from(descriptor.height),
+            );
+            self.metrics.select_backend(backend);
             self.metrics.select_parallelism(
                 if execution.is_some_and(|report| report.used_rayon()) {
                     CvParallelismKind::Rayon

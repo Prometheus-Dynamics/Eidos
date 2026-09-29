@@ -500,10 +500,10 @@ fn copy_yuyv_luma_row(src: &[u8], dst: &mut [u8]) {
 }
 
 /// One exact 2x2 area-reduction row of contiguous luma, on the vector layer
-/// where [`vector::VECTOR_REDUCTION`] holds; notes the backend of its pixels.
+/// where [`vector::vector_reduction`] holds; notes the backend of its pixels.
 fn downsample_2x2_row(top: &[u8], bottom: &[u8], src_width: usize, dst: &mut [u8]) {
     let width = dst.len();
-    if vector::VECTOR_REDUCTION && 2 * width <= src_width {
+    if vector::vector_reduction() && 2 * width <= src_width {
         let (columns, backend) = vector::downsample_pairs_row(top, bottom, dst);
         crate::backend::note_vector_row(backend, width, columns);
     } else {

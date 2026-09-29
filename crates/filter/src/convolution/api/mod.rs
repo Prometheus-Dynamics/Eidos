@@ -79,12 +79,6 @@ impl ConvolveLuma {
         )?;
         let src_rows = self.derived_luma.rows_or(src_rows)?;
         let uses_luma_ring = uses_i16_luma_ring(self.config, src_rows.kind());
-        let selected_backend = convolution_i16_backend(
-            self.config,
-            src_rows.kind(),
-            src_rows.width(),
-            uses_luma_ring,
-        );
         let work_hint = CONVOLUTION_WORK_HINT;
         let dst_shape = args.dst.as_frame().plane_shape(0)?;
         if src_rows.len() != dst_shape.height || src_rows.width() != dst_shape.row_bytes {
@@ -94,29 +88,37 @@ impl ConvolveLuma {
             });
         }
 
-        let (result, execution) = if uses_luma_ring {
-            let mut dst_rows = args.dst.as_frame_mut().visible_rows_mut(0)?;
-            (
-                convolve_rows(
-                    self.config,
-                    src_rows,
-                    &mut dst_rows,
-                    &mut self.luma_ring,
-                    &mut self.luma_tags,
-                ),
-                None,
-            )
-        } else {
-            match row_execution::for_each_visible_row_mut_with_hint(
-                args.dst.as_frame_mut(),
-                0,
-                work_hint,
-                |y, dst| convolve_i16_row(self.config, src_rows, y, dst),
-            ) {
-                Ok(report) => (Ok(()), Some(report)),
-                Err(err) => (Err(err), None),
-            }
-        };
+        let ((result, execution), selected_backend) = crate::backend::tally_route(
+            CvBackendKind::ScalarSpecialized,
+            u64::from(descriptor.width) * u64::from(descriptor.height),
+            || {
+                if uses_luma_ring {
+                    let mut dst_rows = match args.dst.as_frame_mut().visible_rows_mut(0) {
+                        Ok(rows) => rows,
+                        Err(err) => return (Err(EidosError::from(err)), None),
+                    };
+                    return (
+                        convolve_rows(
+                            self.config,
+                            src_rows,
+                            &mut dst_rows,
+                            &mut self.luma_ring,
+                            &mut self.luma_tags,
+                        ),
+                        None,
+                    );
+                }
+                match row_execution::for_each_visible_row_mut_with_hint(
+                    args.dst.as_frame_mut(),
+                    0,
+                    work_hint,
+                    |y, dst| convolve_i16_row(self.config, src_rows, y, dst),
+                ) {
+                    Ok(report) => (Ok(()), Some(report)),
+                    Err(err) => (Err(err), None),
+                }
+            },
+        );
         if result.is_ok() {
             let scratch_bytes = self.scratch_capacity_bytes();
             record_convolution_metrics(
@@ -217,12 +219,6 @@ impl ConvolveLumaF32 {
         )?;
         let src_rows = self.derived_luma.rows_or(src_rows)?;
         let yuyv_cross_sharpen = yuyv_f32_cross_sharpen(&self.plan.config, src_rows.kind());
-        let selected_backend = convolution_f32_backend(
-            &self.plan.config,
-            src_rows.kind(),
-            src_rows.width(),
-            yuyv_cross_sharpen,
-        );
         let work_hint = CONVOLUTION_WORK_HINT;
         let dst_shape = args.dst.as_frame().plane_shape(0)?;
         if src_rows.len() != dst_shape.height || src_rows.width() != dst_shape.row_bytes {
@@ -234,46 +230,55 @@ impl ConvolveLumaF32 {
 
         let uses_luma_ring = uses_f32_luma_ring(evaluator, src_rows.kind());
         let mut transient_scratch = 0;
-        let (result, execution) = if yuyv_cross_sharpen {
-            // YUYV luma is decoded once per row into a worker-local ring, so
-            // the contiguous-luma cross-sharpen kernels write every row.
-            let offset = self.plan.config.offset as i32;
-            match for_each_clamped_row_triple(
-                src_rows,
-                args.dst.as_frame_mut(),
-                &self.rings,
-                |[a, b, c], dst| write_cross_sharpen_luma_row(a, b, c, dst, offset),
-            ) {
-                Ok(report) => {
-                    transient_scratch =
-                        clamped_triple_ring_bytes(src_rows).saturating_mul(report.worker_threads());
-                    (Ok(()), Some(report))
+        let ((result, execution), selected_backend) = crate::backend::tally_route(
+            CvBackendKind::ScalarSpecialized,
+            u64::from(descriptor.width) * u64::from(descriptor.height),
+            || {
+                if yuyv_cross_sharpen {
+                    // YUYV luma is decoded once per row into a worker-local ring, so
+                    // the contiguous-luma cross-sharpen kernels write every row.
+                    let offset = self.plan.config.offset as i32;
+                    match for_each_clamped_row_triple(
+                        src_rows,
+                        args.dst.as_frame_mut(),
+                        &self.rings,
+                        |[a, b, c], dst| write_cross_sharpen_luma_row(a, b, c, dst, offset),
+                    ) {
+                        Ok(report) => {
+                            transient_scratch = clamped_triple_ring_bytes(src_rows)
+                                .saturating_mul(report.worker_threads());
+                            (Ok(()), Some(report))
+                        }
+                        Err(err) => (Err(err), None),
+                    }
+                } else if uses_luma_ring {
+                    let mut dst_rows = match args.dst.as_frame_mut().visible_rows_mut(0) {
+                        Ok(rows) => rows,
+                        Err(err) => return (Err(EidosError::from(err)), None),
+                    };
+                    (
+                        convolve_f32_rows(
+                            evaluator,
+                            src_rows,
+                            &mut dst_rows,
+                            &mut self.luma_ring,
+                            &mut self.luma_tags,
+                        ),
+                        None,
+                    )
+                } else {
+                    match row_execution::for_each_visible_row_mut_with_hint(
+                        args.dst.as_frame_mut(),
+                        0,
+                        work_hint,
+                        |y, dst| convolve_f32_row(evaluator, src_rows, y, dst),
+                    ) {
+                        Ok(report) => (Ok(()), Some(report)),
+                        Err(err) => (Err(err), None),
+                    }
                 }
-                Err(err) => (Err(err), None),
-            }
-        } else if uses_luma_ring {
-            let mut dst_rows = args.dst.as_frame_mut().visible_rows_mut(0)?;
-            (
-                convolve_f32_rows(
-                    evaluator,
-                    src_rows,
-                    &mut dst_rows,
-                    &mut self.luma_ring,
-                    &mut self.luma_tags,
-                ),
-                None,
-            )
-        } else {
-            match row_execution::for_each_visible_row_mut_with_hint(
-                args.dst.as_frame_mut(),
-                0,
-                work_hint,
-                |y, dst| convolve_f32_row(evaluator, src_rows, y, dst),
-            ) {
-                Ok(report) => (Ok(()), Some(report)),
-                Err(err) => (Err(err), None),
-            }
-        };
+            },
+        );
         if result.is_ok() {
             let scratch_bytes = self.scratch_capacity_bytes() + transient_scratch;
             record_convolution_metrics(
@@ -338,19 +343,6 @@ fn record_convolution_metrics(
     metrics.record_scratch_high_water(scratch_bytes);
 }
 
-fn convolution_i16_backend(
-    config: ConvolutionConfig,
-    source: LumaSourceKind,
-    width: usize,
-    luma_ring_active: bool,
-) -> CvBackendKind {
-    if config.border == crate::BorderMode::Clamp && is_i16_cross_sharpen(config) {
-        cross_sharpen_backend(source, width, config.offset, luma_ring_active)
-    } else {
-        CvBackendKind::ScalarSpecialized
-    }
-}
-
 /// Whether a YUYV source runs the f32 cross sharpen through a decoded-luma
 /// ring: a clamp 3x3 cross sharpen, whose row kernel reads contiguous luma.
 fn yuyv_f32_cross_sharpen(config: &F32KernelConfig, source: LumaSourceKind) -> bool {
@@ -361,19 +353,6 @@ fn yuyv_f32_cross_sharpen(config: &F32KernelConfig, source: LumaSourceKind) -> b
         && config.anchor_x == 1
         && config.anchor_y == 1
         && is_f32_cross_sharpen(config)
-}
-
-fn convolution_f32_backend(
-    config: &F32KernelConfig,
-    source: LumaSourceKind,
-    width: usize,
-    luma_ring_active: bool,
-) -> CvBackendKind {
-    if config.border == crate::BorderMode::Clamp && is_f32_cross_sharpen(config) {
-        cross_sharpen_backend(source, width, config.offset as i32, luma_ring_active)
-    } else {
-        CvBackendKind::ScalarSpecialized
-    }
 }
 
 /// Work hint of the derived-luma decode ahead of the parallel convolution
@@ -387,41 +366,6 @@ pub(crate) const CONVOLUTION_DERIVED_DECODE_HINT: eidos_frame::row_execution::Ro
 /// serial and the f32 emboss tied.
 pub(crate) const CONVOLUTION_WORK_HINT: eidos_frame::row_execution::RowExecutionWorkHint =
     eidos_frame::row_execution::RowExecutionWorkHint::ComputeHeavy;
-
-fn cross_sharpen_backend(
-    source: LumaSourceKind,
-    _width: usize,
-    offset: i32,
-    luma_ring_active: bool,
-) -> CvBackendKind {
-    let supported_source = matches!(
-        source,
-        LumaSourceKind::Native | LumaSourceKind::Nv12 | LumaSourceKind::PackedColor(_)
-    ) || (source == LumaSourceKind::Yuyv && luma_ring_active);
-    if !supported_source || !(-31_747..=31_492).contains(&offset) {
-        return CvBackendKind::ScalarSpecialized;
-    }
-    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
-    if _width >= 10 && eidos_core::detected_neon_features().supports(eidos_core::NeonFeature::Neon)
-    {
-        return CvBackendKind::Neon;
-    }
-    #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
-    if _width >= 10 && eidos_core::detected_x86_features().supports(eidos_core::X86Feature::Sse2) {
-        return CvBackendKind::X86Sse2;
-    }
-    #[cfg(all(
-        feature = "simd",
-        not(any(
-            all(feature = "neon", target_arch = "aarch64"),
-            all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))
-        ))
-    ))]
-    if _width >= 18 && eidos_frame::row_kernels::simd::is_preferred_u8_backend() {
-        return CvBackendKind::PortableSimd;
-    }
-    CvBackendKind::ScalarSpecialized
-}
 
 eidos_core::impl_cv_instrumented_op!(ConvolveLuma, CvOperationId::FilterConvolveLuma);
 eidos_core::impl_cv_instrumented_op!(ConvolveLumaF32, CvOperationId::FilterConvolveLumaF32);

@@ -778,6 +778,14 @@ fn grayscale_arithmetic_routes_report_the_backend_that_wrote_them() {
     } else {
         scalar
     };
+    // Same-layout derived pairs take the vector rows where their route says.
+    let packed = if crate::derived_luma_vector::arithmetic_route(
+        eidos_frame::LumaSourceKind::PackedColor(eidos_frame::PackedChannels::Rgba),
+    ) {
+        eidos_core::CvBackendKind::PortableSimd
+    } else {
+        scalar
+    };
     for (label, lhs, rhs, config, expected) in [
         (
             "packed saturating add",
@@ -787,7 +795,7 @@ fn grayscale_arithmetic_routes_report_the_backend_that_wrote_them() {
                 op: GrayscaleArithmeticOp::SaturatingAdd,
                 threshold: None,
             },
-            scalar,
+            packed,
         ),
         (
             "mixed native and YUYV",

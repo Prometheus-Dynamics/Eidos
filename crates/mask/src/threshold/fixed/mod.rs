@@ -52,9 +52,11 @@ impl ThresholdLuma {
             });
         }
         self.metrics.select_path(path);
-        let (result, backend) = eidos_frame::backend_tally::tally(CvBackendKind::Scalar, || {
-            threshold_luma_frame(self.config.level, source_rows, args.dst.as_frame_mut())
-        });
+        let (result, backend) = crate::telemetry::tally_route(
+            CvBackendKind::Scalar,
+            crate::telemetry::pixel_count(descriptor.width, descriptor.height),
+            || threshold_luma_frame(self.config.level, source_rows, args.dst.as_frame_mut()),
+        );
         self.metrics.select_backend(backend);
         if let Ok(execution) = &result {
             execution.record_into(&mut self.metrics);
@@ -102,9 +104,11 @@ impl ThresholdLuma {
         }
         let mut dst_rows = args.dst.as_frame_mut().visible_rows_mut(0)?;
         self.metrics.select_path(path);
-        let (result, backend) = eidos_frame::backend_tally::tally(CvBackendKind::Scalar, || {
-            threshold_luma_roi_rows(self.config.level, source_rows, &mut dst_rows, args.roi)
-        });
+        let (result, backend) = crate::telemetry::tally_route(
+            CvBackendKind::Scalar,
+            crate::telemetry::pixel_count(descriptor.width, descriptor.height),
+            || threshold_luma_roi_rows(self.config.level, source_rows, &mut dst_rows, args.roi),
+        );
         self.metrics.select_backend(backend);
         if result.is_ok() {
             self.metrics

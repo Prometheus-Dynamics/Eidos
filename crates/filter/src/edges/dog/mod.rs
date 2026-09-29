@@ -122,8 +122,10 @@ impl DifferenceOfGaussians {
         #[cfg(feature = "rayon")]
         if fast_1_2 && scale_fast_path {
             let rows_start = Instant::now();
-            let (execution, backend) =
-                eidos_frame::backend_tally::tally(dog_ring_backend(width), || {
+            let (execution, backend) = crate::backend::tally_route(
+                dog_ring_backend(width),
+                u64::from(descriptor.width) * u64::from(descriptor.height),
+                || {
                     dog_1_2_clamp_parallel(
                         rows,
                         args.dst.as_frame_mut(),
@@ -131,7 +133,8 @@ impl DifferenceOfGaussians {
                         &mut self.large_horizontal_ring,
                         &mut self.luma,
                     )
-                });
+                },
+            );
             let execution = execution?;
             self.small_ring_tags.clear();
             self.large_ring_tags.clear();
@@ -152,8 +155,10 @@ impl DifferenceOfGaussians {
         if fast_1_2 {
             let mut dst_rows = args.dst.as_frame_mut().visible_rows_mut(0)?;
             let rows_start = Instant::now();
-            let (result, backend) =
-                eidos_frame::backend_tally::tally(dog_ring_backend(width), || {
+            let (result, backend) = crate::backend::tally_route(
+                dog_ring_backend(width),
+                u64::from(descriptor.width) * u64::from(descriptor.height),
+                || {
                     dog_1_2_clamp_ring(
                         rows,
                         &mut dst_rows,
@@ -164,7 +169,8 @@ impl DifferenceOfGaussians {
                         &mut self.packed_luma_ring,
                         &mut self.packed_luma_tags,
                     )
-                });
+                },
+            );
             self.metrics
                 .record_stage_timing(2, rows_start.elapsed().as_nanos());
             if result.is_ok() {

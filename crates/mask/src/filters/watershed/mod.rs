@@ -34,7 +34,7 @@ impl WatershedPrep {
             &mut self.distance.scratch,
             &mut self.distance.l2,
         );
-        self.metrics.measure(
+        self.metrics.measure_noted(
             descriptor.fourcc,
             args.dst.as_frame().descriptor().fourcc,
             CvDimensions::from(&descriptor),

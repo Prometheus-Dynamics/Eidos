@@ -33,10 +33,12 @@ pub(crate) fn grayscale_arithmetic_rows(
     }
 
     let width = lhs.width();
+    let derived =
+        lhs.kind() == rhs.kind() && crate::derived_luma_vector::arithmetic_route(lhs.kind());
     let rows = eidos_frame::row_execution::for_each_visible_row_mut(dst, 0, |y, dst_row| {
         let lhs_row = lhs.row(y)?;
         let rhs_row = rhs.row(y)?;
-        if grayscale_arithmetic_fast_row(config, lhs_row, rhs_row, dst_row).is_some() {
+        if grayscale_arithmetic_fast_row(config, lhs_row, rhs_row, dst_row, derived).is_some() {
             return Ok(());
         }
         for x in 0..width {
@@ -207,11 +209,62 @@ fn arithmetic_vector_row(
     }
 }
 
+impl<O: ArithmeticLanes, const THRESHOLD: bool> crate::derived_luma_vector::LumaPairRule
+    for ArithmeticMap<O, THRESHOLD>
+{
+    #[inline(always)]
+    fn apply<V: U8x>(self, lhs: V, rhs: V) -> V {
+        Map2::apply(self, lhs, rhs)
+    }
+}
+
+/// Writes `config` over two derived luma rows of layout `kind` on the
+/// vector layer, returning the backend (`None` for native luma).
+fn arithmetic_derived_row(
+    config: GrayscaleArithmeticConfig,
+    kind: LumaSourceKind,
+    lhs: &[u8],
+    rhs: &[u8],
+    dst: &mut [u8],
+) -> Option<CvBackendKind> {
+    fn run<O: ArithmeticLanes>(
+        op: O,
+        threshold: Option<u8>,
+        kind: LumaSourceKind,
+        lhs: &[u8],
+        rhs: &[u8],
+        dst: &mut [u8],
+    ) -> Option<CvBackendKind> {
+        use crate::derived_luma_vector::pair_row;
+        match threshold {
+            Some(level) => pair_row(kind, ArithmeticMap::<O, true>(level, op), lhs, rhs, dst),
+            None => pair_row(kind, ArithmeticMap::<O, false>(0, op), lhs, rhs, dst),
+        }
+    }
+    let threshold = config.threshold;
+    match config.op {
+        GrayscaleArithmeticOp::AbsDiff => run(AbsDiffLanes, threshold, kind, lhs, rhs, dst),
+        GrayscaleArithmeticOp::SaturatingAdd => {
+            run(SaturatingAddLanes, threshold, kind, lhs, rhs, dst)
+        }
+        GrayscaleArithmeticOp::SaturatingSubtract => {
+            run(SaturatingSubLanes, threshold, kind, lhs, rhs, dst)
+        }
+        GrayscaleArithmeticOp::Min => run(MinLanes, threshold, kind, lhs, rhs, dst),
+        GrayscaleArithmeticOp::Max => run(MaxLanes, threshold, kind, lhs, rhs, dst),
+    }
+}
+
+/// Writes one row through the eidos-frame row kernels, or the vector rows
+/// where `derived` ([`crate::derived_luma_vector::arithmetic_route`] of a
+/// same-layout pair) holds; `None` when the row needs the per-sample
+/// fallback.
 pub(crate) fn grayscale_arithmetic_fast_row(
     config: GrayscaleArithmeticConfig,
     lhs_row: eidos_frame::LumaRow<'_>,
     rhs_row: eidos_frame::LumaRow<'_>,
     dst_row: &mut [u8],
+    derived: bool,
 ) -> Option<()> {
     let width = lhs_row.width();
     let dst = dst_row.get_mut(..width)?;
@@ -239,6 +292,15 @@ pub(crate) fn grayscale_arithmetic_fast_row(
             rhs,
             dst,
         );
+        return Some(());
+    }
+    let kind = lhs_row.kind();
+    if derived {
+        let bytes = width.saturating_mul(crate::derived_luma_vector::derived_bytes(kind));
+        let lhs = lhs_row.data().get(..bytes)?;
+        let rhs = rhs_row.data().get(..bytes)?;
+        let backend = arithmetic_derived_row(config, kind, lhs, rhs, dst)?;
+        eidos_frame::backend_tally::note(backend, width);
         return Some(());
     }
     if matches!(

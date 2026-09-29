@@ -485,40 +485,24 @@ fn assert_gaussian_sharpen_parallel_metrics<T: CvInstrumentedOp>(
     assert_eq!(parallel.metrics().counters.output_pixels_written, pixels);
     assert_eq!(parallel.metrics().counters.input_bytes_read, pixels);
     assert_eq!(parallel.metrics().counters.output_bytes_written, pixels);
-    assert!(parallel.metrics().counters.scratch_high_water_bytes >= width * height * 2);
+    // The vector blend copies the source bytes; the scalar blend keeps u16
+    // horizontal sums.
+    let per_pixel = if crate::adjustments::blend_vector::vector_blend() {
+        1
+    } else {
+        2
+    };
+    assert!(parallel.metrics().counters.scratch_high_water_bytes >= width * height * per_pixel);
 }
 
-#[cfg(all(feature = "rayon", feature = "neon", target_arch = "aarch64"))]
+/// The blend writes every output pixel: on the vector layer where its route
+/// applies (interior registers, scalar borders), else the scalar rows.
+#[cfg(feature = "rayon")]
 fn expected_gaussian_sharpen_backend(width: usize) -> CvBackendKind {
-    if width >= 8 {
-        CvBackendKind::Neon
+    let (lanes, backend) = crate::lanes::dispatched_lanes();
+    if crate::adjustments::blend_vector::vector_blend() && (width - 2) / lanes * lanes > width / 2 {
+        backend
     } else {
         CvBackendKind::ScalarSpecialized
     }
-}
-
-#[cfg(all(
-    feature = "rayon",
-    feature = "x86",
-    any(target_arch = "x86", target_arch = "x86_64")
-))]
-fn expected_gaussian_sharpen_backend(width: usize) -> CvBackendKind {
-    if width >= 8 && eidos_core::detected_x86_features().supports(eidos_core::X86Feature::Sse2) {
-        CvBackendKind::X86Sse2
-    } else {
-        CvBackendKind::ScalarSpecialized
-    }
-}
-
-#[cfg(all(
-    feature = "rayon",
-    not(any(
-        all(feature = "neon", target_arch = "aarch64"),
-        all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))
-    ))
-))]
-fn expected_gaussian_sharpen_backend(_width: usize) -> CvBackendKind {
-    // Only the auxiliary horizontal pass has a portable-SIMD kernel; the blend
-    // that writes the output is scalar.
-    CvBackendKind::ScalarSpecialized
 }

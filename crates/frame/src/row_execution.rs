@@ -1934,3 +1934,48 @@ where
             Ok(left)
         })
 }
+
+/// Runs `row(y, visible_row)` over every row of plane `plane_index` and
+/// returns the executor that ran. Under [`RowExecutionPolicy::Auto`] the rows
+/// go to the shared executor only when it picks Rayon for `hint`; every
+/// other case runs them in a plain frame loop. For light rows that the
+/// executor's serial loop slows down (frame overlays and apply-mask rows
+/// measured 1.1-1.2x slower through it).
+#[inline(always)]
+pub fn for_each_visible_row_mut_rayon_or_loop<F>(
+    frame: &mut FrameLease,
+    plane_index: usize,
+    policy: RowExecutionPolicy,
+    hint: RowExecutionWorkHint,
+    row: F,
+) -> EidosResult<ExecutionSummary>
+where
+    F: Fn(usize, &mut [u8]) -> EidosResult<()> + Sync,
+{
+    let shape = frame.plane_shape(plane_index)?;
+    if policy == RowExecutionPolicy::Auto
+        && auto_prefers_rayon_with_hint(
+            shape.height,
+            shape.row_bytes.saturating_mul(shape.height),
+            hint,
+        )
+    {
+        return for_each_visible_row_mut_with_policy_and_hint(
+            frame,
+            plane_index,
+            RowExecutionPolicy::Rayon,
+            hint,
+            row,
+        )
+        .map(ExecutionSummary::from);
+    }
+    let mut result = Ok(());
+    frame
+        .visible_rows_mut(plane_index)?
+        .for_each_row_mut(|y, mut visible| {
+            if result.is_ok() {
+                result = row(y, visible.data());
+            }
+        });
+    result.map(|()| ExecutionSummary::serial())
+}

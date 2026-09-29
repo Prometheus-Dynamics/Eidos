@@ -133,3 +133,63 @@ pub(crate) fn mask_run(
         .with_pixels(input_pixels, output_pixels)
         .with_io_bytes(input_pixels, output_pixels)
 }
+
+/// [`eidos_frame::backend_tally::tally`] for a whole operation call: the
+/// backend that wrote most output pixels, where the rows noted theirs. A
+/// route whose rows note nothing wrote its `pixels` output pixels itself
+/// with the `route` backend, and that is noted, so every route reports.
+pub(crate) fn tally_route<T>(
+    route: eidos_core::CvBackendKind,
+    pixels: u64,
+    work: impl FnOnce() -> T,
+) -> (T, eidos_core::CvBackendKind) {
+    let (value, summary) = eidos_frame::backend_tally::tally_summary(route, work);
+    if summary.pixels == 0 {
+        eidos_frame::backend_tally::note(route, usize::try_from(pixels).unwrap_or(usize::MAX));
+    }
+    (value, summary.backend)
+}
+
+/// Runs one measured call and labels its [`CvRun`](eidos_core::CvRun) with
+/// the backend that wrote most output pixels ([`tally_route`], with the
+/// run's own backend and output pixels for routes that note nothing).
+pub(crate) fn noted_run<T>(
+    work: impl FnOnce() -> crate::EidosResult<(T, eidos_core::CvRun)>,
+) -> crate::EidosResult<(T, eidos_core::CvRun)> {
+    let (result, summary) =
+        eidos_frame::backend_tally::tally_summary(eidos_core::CvBackendKind::Unknown, work);
+    let (value, mut run) = result?;
+    if summary.pixels == 0 {
+        eidos_frame::backend_tally::note(
+            run.backend,
+            usize::try_from(run.output_pixels).unwrap_or(usize::MAX),
+        );
+    } else {
+        run.backend = summary.backend;
+    }
+    Ok((value, run))
+}
+
+/// [`eidos_core::CvMetricsState::measure`] whose run is labelled by
+/// [`noted_run`].
+pub(crate) trait MeasureNoted {
+    fn measure_noted<T>(
+        &mut self,
+        input_format: FourCc,
+        output_format: FourCc,
+        dimensions: eidos_core::CvDimensions,
+        work: impl FnOnce() -> crate::EidosResult<(T, eidos_core::CvRun)>,
+    ) -> crate::EidosResult<T>;
+}
+
+impl MeasureNoted for eidos_core::CvMetricsState {
+    fn measure_noted<T>(
+        &mut self,
+        input_format: FourCc,
+        output_format: FourCc,
+        dimensions: eidos_core::CvDimensions,
+        work: impl FnOnce() -> crate::EidosResult<(T, eidos_core::CvRun)>,
+    ) -> crate::EidosResult<T> {
+        self.measure(input_format, output_format, dimensions, || noted_run(work))
+    }
+}

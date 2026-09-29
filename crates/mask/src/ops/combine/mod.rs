@@ -34,15 +34,18 @@ impl MaskCombine {
         validate_writable(args.dst.as_frame_mut())?;
 
         self.metrics.select_path(CvPathKind::Native);
-        let (result, backend) =
-            eidos_frame::backend_tally::tally(CvBackendKind::ScalarSpecialized, || {
+        let (result, backend) = crate::telemetry::tally_route(
+            CvBackendKind::ScalarSpecialized,
+            crate::telemetry::pixel_count(descriptor.width, descriptor.height),
+            || {
                 combine_frames(
                     self.op,
                     args.lhs.as_frame(),
                     args.rhs.as_frame(),
                     args.dst.as_frame_mut(),
                 )
-            });
+            },
+        );
         self.metrics.select_backend(backend);
         if let Ok(execution) = &result {
             execution.record_into(&mut self.metrics);

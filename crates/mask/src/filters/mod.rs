@@ -1,3 +1,4 @@
+use crate::telemetry::MeasureNoted as _;
 use crate::types::ZhangSuenRowRange;
 use crate::{
     AreaCleanupConfig, BorderClear, ConnectedComponents, ConnectedComponentsArgs,
@@ -61,7 +62,7 @@ fn measure_in_place_mask_executor(
         -> EidosResult<(CvBackendKind, eidos_frame::row_execution::ExecutionSummary)>,
 ) -> EidosResult<()> {
     let descriptor = mask.as_frame().descriptor();
-    metrics.measure(
+    metrics.measure_noted(
         descriptor.fourcc,
         descriptor.fourcc,
         CvDimensions::from(&descriptor),

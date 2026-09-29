@@ -1,4 +1,4 @@
-use super::vector::{VECTOR_REDUCTION, yuyv_luma_and_downsample_rows};
+use super::vector::{vector_reduction, yuyv_luma_and_downsample_rows};
 use super::{copy_yuyv_luma_row, downsample_2x2_row, pack_u8_from_u16_lanes};
 use crate::{EidosResult, LumaFrame};
 use eidos_core::CvBackendKind;
@@ -118,7 +118,7 @@ fn fuse_native_pair(
         .ok_or(EidosError::InvalidFrameDescriptor {
             reason: "native luma row is shorter than pyramid level width",
         })?;
-    if VECTOR_REDUCTION {
+    if vector_reduction() {
         top_dst.copy_from_slice(top);
         bottom_dst.copy_from_slice(bottom);
         downsample_2x2_row(top, bottom, width, reduced_dst);
@@ -202,7 +202,7 @@ fn fuse_yuyv_pair(
         .ok_or(EidosError::InvalidFrameDescriptor {
             reason: "YUYV row is shorter than pyramid level width",
         })?;
-    if VECTOR_REDUCTION {
+    if vector_reduction() {
         let (columns, backend) =
             yuyv_luma_and_downsample_rows(top, bottom, top_dst, bottom_dst, reduced_dst);
         crate::backend::note_vector_row(backend, reduced_dst.len(), columns);

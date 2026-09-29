@@ -110,6 +110,7 @@ impl IntegralF32Kernel3x3 {
 pub(crate) struct F32KernelEvaluator<'a> {
     config: &'a F32KernelConfig,
     integral_3x3: Option<IntegralF32Kernel3x3>,
+    vector: bool,
 }
 
 impl<'a> F32KernelEvaluator<'a> {
@@ -117,7 +118,14 @@ impl<'a> F32KernelEvaluator<'a> {
         Self {
             config,
             integral_3x3: IntegralF32Kernel3x3::classify(config),
+            vector: super::f32_vector::f32_vector_route(config),
         }
+    }
+
+    /// Whether interior columns of native luma run on the vector layer.
+    #[inline(always)]
+    pub(crate) fn vector(self) -> bool {
+        self.vector
     }
 
     #[inline(always)]

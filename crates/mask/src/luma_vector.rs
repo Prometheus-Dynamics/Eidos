@@ -45,6 +45,13 @@ pub(crate) fn native_lanes() -> bool {
     )
 }
 
+/// Whether a route takes its vector rows this frame: always with native
+/// x86/NEON lanes, and on `wide` only where the caller's rule (`wide`) says
+/// it measured faster than the scalar rows.
+pub(crate) fn native_or_wide(wide: bool) -> bool {
+    native_lanes() || (wide && portable_simd_selected())
+}
+
 /// The backend a route that takes the vector rows only with
 /// [`native_lanes`] reports: the selected lanes, else the scalar rows.
 #[cfg(test)]

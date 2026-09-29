@@ -567,6 +567,30 @@ pub(crate) fn cross_sharpen_luma_slices(
         .clamp(0, 255) as u8
 }
 
+/// The backend of the cross-sharpen interior rows this build compiles.
+fn cross_sharpen_rows_backend() -> CvBackendKind {
+    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    return CvBackendKind::Neon;
+    #[cfg(all(
+        not(all(feature = "neon", target_arch = "aarch64")),
+        feature = "x86",
+        any(target_arch = "x86", target_arch = "x86_64")
+    ))]
+    return CvBackendKind::X86Sse2;
+    #[cfg(all(
+        feature = "simd",
+        not(any(
+            all(feature = "neon", target_arch = "aarch64"),
+            all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))
+        ))
+    ))]
+    return crate::backend::portable_simd_backend();
+    #[allow(unreachable_code)]
+    CvBackendKind::ScalarSpecialized
+}
+
+/// Writes one clamp-border cross-sharpen row and notes the backend of its
+/// interior columns (the hand-written rows) and of its scalar columns.
 #[inline]
 pub(crate) fn write_cross_sharpen_luma_row(
     a: &[u8],
@@ -604,6 +628,7 @@ pub(crate) fn write_cross_sharpen_luma_row(
         feature = "simd"
     )))]
     let mut x = write_cross_sharpen_scalar_blocks(a, b, c, dst, end, offset);
+    crate::backend::note_vector_row(cross_sharpen_rows_backend(), width, x.saturating_sub(1));
     while x < end {
         dst[x] = cross_sharpen_luma_slices(a, b, c, x - 1, x, x + 1, offset);
         x += 1;

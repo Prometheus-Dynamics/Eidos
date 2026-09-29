@@ -68,11 +68,14 @@ impl Morphology {
             descriptor.width as usize,
             descriptor.height as usize,
         );
-        let (result, backend) =
-            eidos_frame::backend_tally::tally(fallback, || match config.kernel {
+        let (result, backend) = crate::telemetry::tally_route(
+            fallback,
+            crate::telemetry::pixel_count(descriptor.width, descriptor.height),
+            || match config.kernel {
                 MorphologyKernel::Rect { radius } => self.apply_rect_op(args, config.op, radius),
                 _ => self.apply_configurable_kernel(args, config.op),
-            });
+            },
+        );
         self.metrics.select_backend(backend);
         if let Ok(report) = result.as_ref() {
             self.record_success(descriptor.width, descriptor.height, *report);
@@ -231,8 +234,11 @@ impl Morphology {
             descriptor.height as usize,
         );
         let (op, radius) = (self.config.op, self.config.radius);
-        let (result, backend) =
-            eidos_frame::backend_tally::tally(fallback, || self.apply_rect_op(args, op, radius));
+        let (result, backend) = crate::telemetry::tally_route(
+            fallback,
+            crate::telemetry::pixel_count(descriptor.width, descriptor.height),
+            || self.apply_rect_op(args, op, radius),
+        );
         self.metrics.select_backend(backend);
         if let Ok(report) = result.as_ref() {
             self.record_success(descriptor.width, descriptor.height, *report);
@@ -623,15 +629,20 @@ impl GrayscaleMorphology3x3 {
         validate_grayscale_morphology_args(args.src, args.dst)?;
         self.metrics.select_path(CvPathKind::Native);
         // The shared grayscale min/max/gradient row kernel is scalar today.
-        self.metrics
-            .select_backend(CvBackendKind::ScalarSpecialized);
-        let result = grayscale_morphology_rect3x3(
-            args.src,
-            args.dst,
-            self.config.op,
-            &mut self.horizontal_min,
-            &mut self.horizontal_max,
+        let (result, backend) = crate::telemetry::tally_route(
+            CvBackendKind::ScalarSpecialized,
+            crate::telemetry::pixel_count(descriptor.width, descriptor.height),
+            || {
+                grayscale_morphology_rect3x3(
+                    args.src,
+                    args.dst,
+                    self.config.op,
+                    &mut self.horizontal_min,
+                    &mut self.horizontal_max,
+                )
+            },
         );
+        self.metrics.select_backend(backend);
         if let Ok(report) = result.as_ref() {
             report.record_into(&mut self.metrics);
             let pixels = u64::from(descriptor.width).saturating_mul(u64::from(descriptor.height));

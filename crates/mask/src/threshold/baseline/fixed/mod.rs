@@ -7,6 +7,7 @@ pub(crate) fn threshold_luma_rows(
 ) -> EidosResult<CvBackendKind> {
     let mut result = Ok(());
     let mut backend = CvBackendKind::Scalar;
+    let derived = crate::derived_luma_vector::threshold_route(src.kind());
     dst.for_each_row_mut(|y, mut dst_row| {
         if result.is_err() {
             return;
@@ -17,7 +18,9 @@ pub(crate) fn threshold_luma_rows(
             });
             return;
         };
-        if let Some(row_backend) = threshold_luma_fast_row(level, src_row, &mut dst_row) {
+        if let Some(row_backend) =
+            threshold_luma_fast_slice(level, src_row, dst_row.data(), derived)
+        {
             backend = row_backend;
             return;
         }
@@ -55,13 +58,14 @@ pub(crate) fn threshold_luma_frame(
         return Ok(eidos_frame::row_execution::ExecutionSummary::serial());
     }
 
+    let derived = crate::derived_luma_vector::threshold_route(src.kind());
     let rows = eidos_frame::row_execution::for_each_visible_row_mut_with_hint(
         dst,
         0,
         FIXED_THRESHOLD_WORK_HINT,
         |y, dst_row| {
             let src_row = src.row(y)?;
-            if threshold_luma_fast_slice(level, src_row, dst_row).is_some() {
+            if threshold_luma_fast_slice(level, src_row, dst_row, derived).is_some() {
                 return Ok(());
             }
             for (x, dst) in dst_row.iter_mut().enumerate().take(src.width()) {
@@ -121,20 +125,15 @@ fn threshold_luma_tightly_packed(
     Ok(true)
 }
 
-pub(crate) fn threshold_luma_fast_row(
-    level: u8,
-    src_row: eidos_frame::LumaRow<'_>,
-    dst_row: &mut eidos_core::VisibleRowMut<'_>,
-) -> Option<CvBackendKind> {
-    threshold_luma_fast_slice(level, src_row, dst_row.data())
-}
-
-/// Thresholds one row through the eidos-frame row kernels and returns the
-/// backend they ran, or `None` when the row needs the per-sample fallback.
+/// Thresholds one row through the eidos-frame row kernels, or the derived
+/// luma vector rows where `derived` ([`crate::derived_luma_vector::threshold_route`]
+/// of the frame) holds, and returns the backend that ran, or `None` when
+/// the row needs the per-sample fallback.
 pub(crate) fn threshold_luma_fast_slice(
     level: u8,
     src_row: eidos_frame::LumaRow<'_>,
     dst_row: &mut [u8],
+    derived: bool,
 ) -> Option<CvBackendKind> {
     let width = src_row.width();
     let dst = dst_row.get_mut(..width)?;
@@ -143,9 +142,15 @@ pub(crate) fn threshold_luma_fast_slice(
         eidos_frame::backend_tally::note(CvBackendKind::Scalar, width);
         return Some(CvBackendKind::Scalar);
     }
-    // YUYV and packed rows stay on the eidos-frame rows on the portable
-    // backend: `wide` splits channels pixel by pixel, and the vector layer
-    // measured 1.3-4.7x slower than the scalar rows there (640x480).
+    let kind = src_row.kind();
+    if derived {
+        let src = src_row
+            .data()
+            .get(..width.saturating_mul(crate::derived_luma_vector::derived_bytes(kind)))?;
+        let backend = crate::derived_luma_vector::threshold_row(kind, level, src, dst)?;
+        eidos_frame::backend_tally::note(backend, width);
+        return Some(backend);
+    }
     let backend = match src_row.kind() {
         LumaSourceKind::Native | LumaSourceKind::Nv12 => {
             let src = src_row.data().get(..width)?;
@@ -185,6 +190,7 @@ pub(crate) fn threshold_luma_roi_rows(
     roi: eidos_frame::FrameRoi,
 ) -> EidosResult<()> {
     let mut result = Ok(());
+    let derived = crate::derived_luma_vector::threshold_route(src.kind());
     dst.for_each_row_mut(|y, mut dst_row| {
         if result.is_err() || y < roi.y as usize || y >= (roi.y + roi.height) as usize {
             return;
@@ -198,7 +204,7 @@ pub(crate) fn threshold_luma_roi_rows(
         let dst_data = dst_row.data();
         let x0 = roi.x as usize;
         if let Ok(row) = src_row.as_luma_row()
-            && threshold_luma_fast_slice(level, row, &mut dst_data[x0..]).is_some()
+            && threshold_luma_fast_slice(level, row, &mut dst_data[x0..], derived).is_some()
         {
             return;
         }

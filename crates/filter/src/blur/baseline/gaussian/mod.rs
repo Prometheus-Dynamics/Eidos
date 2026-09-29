@@ -1217,17 +1217,19 @@ fn gaussian_3tap_vertical_row(
     dst: &mut [u8],
     width: usize,
 ) {
+    let note = |backend| eidos_frame::backend_tally::note(backend, width);
     #[cfg(all(feature = "neon", target_arch = "aarch64"))]
     if super::neon::gaussian_3tap_vertical_row_u16(row0, row1, row2, dst, width) {
-        return;
+        return note(CvBackendKind::Neon);
     }
     #[cfg(all(
         not(all(feature = "neon", target_arch = "aarch64")),
         feature = "x86",
         any(target_arch = "x86", target_arch = "x86_64")
     ))]
-    if super::x86::gaussian_3tap_vertical_row_u16(row0, row1, row2, dst, width) {
-        return;
+    if let Some(backend) = super::x86::gaussian_3tap_vertical_row_u16(row0, row1, row2, dst, width)
+    {
+        return note(backend);
     }
     #[cfg(feature = "simd")]
     {
@@ -1237,11 +1239,15 @@ fn gaussian_3tap_vertical_row(
             &row2[..width],
             &mut dst[..width],
         );
+        note(crate::backend::portable_simd_backend());
     }
     #[cfg(not(feature = "simd"))]
-    for (x, dst) in dst.iter_mut().enumerate().take(width) {
-        let sum = row0[x] + 2 * row1[x] + row2[x];
-        *dst = ((sum + 8) >> 4) as u8;
+    {
+        for (x, dst) in dst.iter_mut().enumerate().take(width) {
+            let sum = row0[x] + 2 * row1[x] + row2[x];
+            *dst = ((sum + 8) >> 4) as u8;
+        }
+        note(CvBackendKind::ScalarSpecialized);
     }
 }
 

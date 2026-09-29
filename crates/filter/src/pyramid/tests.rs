@@ -384,7 +384,7 @@ fn every_level_matches_area_oracle_and_reports_reducing_backend() {
             }
             if width >= 257 {
                 let (_, backend) = crate::lanes::dispatched_lanes();
-                let expected = if super::vector::VECTOR_REDUCTION {
+                let expected = if super::vector::vector_reduction() {
                     backend
                 } else {
                     CvBackendKind::ScalarSpecialized

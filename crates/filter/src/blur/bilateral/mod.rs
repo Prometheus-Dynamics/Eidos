@@ -87,49 +87,54 @@ impl BilateralFilter {
         }
         let mut stage_timings = BilateralStageTimings::new(self.metrics_level().records_detailed());
         // Radius-1 clamp rows note the backend of every pixel they write;
-        // the general float route notes nothing and keeps its label.
+        // the general float route writes every pixel with its label, which is
+        // noted for it.
         let ((result, execution, transient_scratch_per_worker), backend) =
-            eidos_frame::backend_tally::tally(bilateral_backend(self.config), || {
-                let parallel = try_bilateral_rows_parallel(
-                    self.config,
-                    src_rows,
-                    args.dst.as_frame_mut(),
-                    &mut self.spatial_weights,
-                    &mut self.range_weights,
-                    &mut self.fixed_weights,
-                    &mut stage_timings,
-                    &self.derived_pool,
-                );
-                match parallel {
-                    Ok(Some(execution)) => (
-                        Ok(()),
-                        Some(execution.report),
-                        execution.transient_scratch_per_worker,
-                    ),
-                    Ok(None) => {
-                        let result = args
-                            .dst
-                            .as_frame_mut()
-                            .visible_rows_mut(0)
-                            .map_err(EidosError::from)
-                            .and_then(|mut dst_rows| {
-                                bilateral_rows(
-                                    self.config,
-                                    src_rows,
-                                    &mut dst_rows,
-                                    &mut self.spatial_weights,
-                                    &mut self.range_weights,
-                                    &mut self.fixed_weights,
-                                    &mut self.luma_ring,
-                                    &mut self.luma_tags,
-                                    &mut stage_timings,
-                                )
-                            });
-                        (result, None, 0)
+            crate::backend::tally_route(
+                bilateral_backend(self.config),
+                u64::from(descriptor.width) * u64::from(descriptor.height),
+                || {
+                    let parallel = try_bilateral_rows_parallel(
+                        self.config,
+                        src_rows,
+                        args.dst.as_frame_mut(),
+                        &mut self.spatial_weights,
+                        &mut self.range_weights,
+                        &mut self.fixed_weights,
+                        &mut stage_timings,
+                        &self.derived_pool,
+                    );
+                    match parallel {
+                        Ok(Some(execution)) => (
+                            Ok(()),
+                            Some(execution.report),
+                            execution.transient_scratch_per_worker,
+                        ),
+                        Ok(None) => {
+                            let result = args
+                                .dst
+                                .as_frame_mut()
+                                .visible_rows_mut(0)
+                                .map_err(EidosError::from)
+                                .and_then(|mut dst_rows| {
+                                    bilateral_rows(
+                                        self.config,
+                                        src_rows,
+                                        &mut dst_rows,
+                                        &mut self.spatial_weights,
+                                        &mut self.range_weights,
+                                        &mut self.fixed_weights,
+                                        &mut self.luma_ring,
+                                        &mut self.luma_tags,
+                                        &mut stage_timings,
+                                    )
+                                });
+                            (result, None, 0)
+                        }
+                        Err(err) => (Err(err), None, 0),
                     }
-                    Err(err) => (Err(err), None, 0),
-                }
-            });
+                },
+            );
         self.metrics
             .record_stage_timing(2, stage_timings.weight_prep_ns);
         self.metrics

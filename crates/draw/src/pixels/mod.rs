@@ -13,8 +13,8 @@ mod colorize;
 mod vector;
 pub(crate) use colorize::{Colorize, heat_map_row, label_map_row};
 pub(crate) use vector::{
-    ColorBlend, PixelPattern, dispatched_backend, masked_pattern_row, pattern_span,
-    saturating_add_row,
+    ColorBlend, PixelPattern, dispatched_backend, masked_pattern_row, packed_vector_route,
+    pattern_span, saturating_add_row,
 };
 
 /// The record of a draw call that wrote `summary.pixels` pixels in place at
@@ -28,53 +28,6 @@ pub(crate) fn draw_run(summary: TallySummary, bytes_per_pixel: usize) -> CvRun {
     CvRun::new(CvPathKind::Native, summary.backend)
         .with_pixels(summary.pixels, summary.pixels)
         .with_io_bytes(0, summary.pixels.saturating_mul(bytes_per_pixel as u64))
-}
-
-/// Runs `row(y, visible_row)` over every row of plane 0 and returns the
-/// executor that ran. Under an automatic policy the rows go to the shared
-/// executor only when it picks Rayon for `hint`; otherwise they run in a
-/// frame loop here: through the executor's serial loop, frame-overlay rows
-/// measured 1.1-1.2x slower.
-#[inline(always)]
-pub(crate) fn for_each_draw_row<F>(
-    frame: &mut FrameLease,
-    policy: eidos_frame::row_execution::RowExecutionPolicy,
-    hint: eidos_frame::row_execution::RowExecutionWorkHint,
-    row: F,
-) -> EidosResult<eidos_frame::row_execution::ExecutionSummary>
-where
-    F: Fn(usize, &mut [u8]) -> EidosResult<()> + Sync,
-{
-    use eidos_frame::row_execution::{
-        ExecutionSummary, RowExecutionPolicy, auto_prefers_rayon_with_hint,
-        for_each_visible_row_mut_with_policy_and_hint,
-    };
-    let shape = frame.plane_shape(0)?;
-    if policy == RowExecutionPolicy::Auto
-        && auto_prefers_rayon_with_hint(
-            shape.height,
-            shape.row_bytes.saturating_mul(shape.height),
-            hint,
-        )
-    {
-        return for_each_visible_row_mut_with_policy_and_hint(
-            frame,
-            0,
-            RowExecutionPolicy::Rayon,
-            hint,
-            row,
-        )
-        .map(ExecutionSummary::from);
-    }
-    let mut result = Ok(());
-    frame
-        .visible_rows_mut(0)?
-        .for_each_row_mut(|y, mut visible| {
-            if result.is_ok() {
-                result = row(y, visible.data());
-            }
-        });
-    result.map(|()| ExecutionSummary::serial())
 }
 
 /// Destination rows of one draw call. Writes are noted in the enclosing

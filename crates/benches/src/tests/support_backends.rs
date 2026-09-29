@@ -217,6 +217,14 @@ fn threshold_support_reports_expected_backend_labels() {
         all(feature = "neon", target_arch = "aarch64")
     )))]
     let expected_yuyv = "scalar-specialized";
+    // `wide` thresholds derived luma on the vector layer where it measured
+    // faster: packed color on x86-64, YUYV on AArch64.
+    let wide = vector_backend() == eidos_core::CvBackendKind::PortableSimd;
+    let (expected_ssse3, expected_yuyv) = match (wide, cfg!(target_arch = "aarch64")) {
+        (true, false) => ("portable-simd", expected_yuyv),
+        (true, true) => (expected_ssse3, "portable-simd"),
+        _ => (expected_ssse3, expected_yuyv),
+    };
     let cases = [
         (FourCc::R8, FourCc::R8, expected_luma),
         (FourCc::RGB3, FourCc::R8, expected_ssse3),
@@ -400,6 +408,19 @@ fn derived_luma_support_reports_expected_backend_labels() {
     } else {
         expected_scene_packed
     };
+    // `wide` runs same-layout derived pairs on the vector layer where it
+    // measured faster: YUYV everywhere, packed color on x86-64.
+    let wide = vector == eidos_core::CvBackendKind::PortableSimd;
+    let arithmetic_yuyv = if wide {
+        "portable-simd"
+    } else {
+        expected_specialized_sse2
+    };
+    let arithmetic_packed = if wide && !cfg!(target_arch = "aarch64") {
+        "portable-simd"
+    } else {
+        expected_specialized_ssse3
+    };
     let cases = [
         (
             "mask",
@@ -411,13 +432,13 @@ fn derived_luma_support_reports_expected_backend_labels() {
             "mask",
             "apply_luma_arithmetic",
             FourCc::YUYV,
-            expected_specialized_sse2,
+            arithmetic_yuyv,
         ),
         (
             "mask",
             "apply_luma_arithmetic",
             FourCc::RGB3,
-            expected_specialized_ssse3,
+            arithmetic_packed,
         ),
         ("motion", "absolute_difference", FourCc::R8, vector_label),
         ("motion", "absolute_difference", FourCc::RGB3, motion_packed),
@@ -473,8 +494,21 @@ fn mask_native_support_reports_expected_backend_labels() {
     } else {
         vector_backend_label(vector)
     };
+    // On x86-64 `wide` also inverts and downscales on the vector layer.
+    let wide_x86 =
+        vector == eidos_core::CvBackendKind::PortableSimd && !cfg!(target_arch = "aarch64");
+    let invert = if wide_x86 {
+        "portable-simd"
+    } else {
+        native_vector
+    };
+    let downscale = if wide_x86 {
+        "portable-simd"
+    } else {
+        expected_ssse3
+    };
     let cases = [
-        ("invert", FourCc::R8, FourCc::R8, native_vector),
+        ("invert", FourCc::R8, FourCc::R8, invert),
         ("combine", FourCc::R8, FourCc::R8, native_vector),
         ("morphology", FourCc::R8, FourCc::R8, expected_morphology),
         (
@@ -483,7 +517,7 @@ fn mask_native_support_reports_expected_backend_labels() {
             FourCc::R8,
             vector_backend_label(vector),
         ),
-        ("downscale", FourCc::R8, FourCc::R8, expected_ssse3),
+        ("downscale", FourCc::R8, FourCc::R8, downscale),
     ];
 
     for (operation, input_format, output_format, expected_backend) in cases {
@@ -533,10 +567,10 @@ fn gaussian_family_support_reports_expected_backend_labels() {
             eidos_core::X86Feature::Sse2,
         )
     };
-    // The sharpen blend writes the output; it has SSE2/NEON kernels only, so
-    // portable builds report its specialized scalar fallback.
-    let expected_blend_backend =
-        expected_backend_with_specialized_fallback(eidos_core::X86Feature::Sse2);
+    // The sharpen blend writes the output. Its vector rows fill whole
+    // registers of the 14 interior columns only, none at this width, so
+    // every build reports the scalar columns.
+    let expected_blend_backend = "scalar-specialized";
     let cases = [
         ("blur_gaussian", expected_gaussian_backend()),
         ("difference_of_gaussians", expected_dog_backend),

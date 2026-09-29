@@ -78,7 +78,9 @@ fn vector_colorize(
         BlendMode::SourceOver => ColorBlend::SourceOver,
         BlendMode::Additive => ColorBlend::Additive,
     };
-    (width >= MIN_VECTOR_SPAN && eidos_frame::vector::fast_channel_split())
+    // On `wide` heat maps measured 0.07-0.11x and label maps 0.33-0.36x of
+    // the scalar writes on the CM5 (heat maps 0.04x on an x86-64 host).
+    (width >= MIN_VECTOR_SPAN && crate::pixels::packed_vector_route(true))
         .then(|| Colorize::new(channels, blend, alpha))
 }
 
@@ -125,8 +127,9 @@ fn draw_heat_map(
     // rows' code as it was.
     let (rows, summary) = if let Some(colorize) = vector {
         eidos_frame::backend_tally::tally_summary(CvBackendKind::ScalarSpecialized, || {
-            crate::pixels::for_each_draw_row(
+            eidos_frame::row_execution::for_each_visible_row_mut_rayon_or_loop(
                 args.frame,
+                0,
                 eidos_frame::row_execution::RowExecutionPolicy::Auto,
                 OVERLAY_ROWS,
                 |y, row| {
@@ -149,8 +152,9 @@ fn draw_heat_map(
         })
     } else {
         eidos_frame::backend_tally::tally_summary(CvBackendKind::ScalarSpecialized, || {
-            crate::pixels::for_each_draw_row(
+            eidos_frame::row_execution::for_each_visible_row_mut_rayon_or_loop(
                 args.frame,
+                0,
                 eidos_frame::row_execution::RowExecutionPolicy::Auto,
                 OVERLAY_ROWS,
                 |y, row| {
@@ -225,8 +229,9 @@ fn draw_label_map(
     // scalar rows' code as it was.
     let (rows, summary) = if let Some(colorize) = vector {
         eidos_frame::backend_tally::tally_summary(CvBackendKind::ScalarSpecialized, || {
-            crate::pixels::for_each_draw_row(
+            eidos_frame::row_execution::for_each_visible_row_mut_rayon_or_loop(
                 args.frame,
+                0,
                 eidos_frame::row_execution::RowExecutionPolicy::Auto,
                 eidos_frame::row_execution::RowExecutionWorkHint::Balanced,
                 |y, row| {
@@ -255,8 +260,9 @@ fn draw_label_map(
         })
     } else {
         eidos_frame::backend_tally::tally_summary(CvBackendKind::ScalarSpecialized, || {
-            crate::pixels::for_each_draw_row(
+            eidos_frame::row_execution::for_each_visible_row_mut_rayon_or_loop(
                 args.frame,
+                0,
                 eidos_frame::row_execution::RowExecutionPolicy::Auto,
                 eidos_frame::row_execution::RowExecutionWorkHint::Balanced,
                 |y, row| {

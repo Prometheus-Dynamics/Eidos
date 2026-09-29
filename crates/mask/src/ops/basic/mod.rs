@@ -1,5 +1,6 @@
 use super::*;
 use crate::ops::baseline::{copy_mask_rows, fill_mask_rows, sparse_apply_mask_rows};
+use crate::telemetry::MeasureNoted as _;
 use crate::telemetry::{mask_run, pixel_count};
 pub struct InvertMask {
     metrics: eidos_core::CvMetricsState,
@@ -30,9 +31,13 @@ impl InvertMask {
         // Native x86/NEON lanes run the vector rows; on `wide` they measured
         // 1.1-1.16x slower than the eidos-frame word rows (2160x2880). Only
         // the vector rows note their backend; the word rows are the fallback.
-        let native = crate::luma_vector::native_lanes();
-        let (result, backend) =
-            eidos_frame::backend_tally::tally(CvBackendKind::ScalarSpecialized, || {
+        // `wide` inverts on the vector layer on x86-64 hosts (0.79-0.88x of
+        // the word rows); on the CM5 it tied (0.96-0.97x) and keeps them.
+        let native = crate::luma_vector::native_or_wide(!cfg!(target_arch = "aarch64"));
+        let (result, backend) = crate::telemetry::tally_route(
+            CvBackendKind::ScalarSpecialized,
+            crate::telemetry::pixel_count(descriptor.width, descriptor.height),
+            || {
                 eidos_frame::row_execution::for_each_visible_row_mut(
                     args.mask.as_frame_mut(),
                     0,
@@ -45,7 +50,8 @@ impl InvertMask {
                         Ok(())
                     },
                 )
-            });
+            },
+        );
         self.metrics.select_backend(backend);
         if let Ok(execution) = &result {
             execution.record_into(&mut self.metrics);
@@ -93,7 +99,7 @@ impl MaskCopy {
 
     pub fn apply(&mut self, args: MaskCopyArgs<'_>) -> EidosResult<()> {
         let descriptor = args.src.as_frame().descriptor();
-        self.metrics.measure(
+        self.metrics.measure_noted(
             descriptor.fourcc,
             args.dst.as_frame().descriptor().fourcc,
             CvDimensions::from(&descriptor),
@@ -139,7 +145,7 @@ impl MaskFill {
 
     pub fn apply(&mut self, args: MaskFillArgs<'_>) -> EidosResult<()> {
         let descriptor = args.mask.as_frame().descriptor();
-        self.metrics.measure(
+        self.metrics.measure_noted(
             descriptor.fourcc,
             descriptor.fourcc,
             CvDimensions::from(&descriptor),
@@ -184,7 +190,7 @@ impl MaskSparseApply {
 
     pub fn apply(&mut self, args: MaskSparseApplyArgs<'_>) -> EidosResult<u32> {
         let descriptor = args.src.as_frame().descriptor();
-        self.metrics.measure(
+        self.metrics.measure_noted(
             descriptor.fourcc,
             args.dst.as_frame().descriptor().fourcc,
             CvDimensions::from(&descriptor),

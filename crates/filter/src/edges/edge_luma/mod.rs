@@ -170,15 +170,22 @@ impl EdgeLuma {
         };
 
         if result.is_ok() {
-            self.metrics
-                .select_backend(tallied_backend.unwrap_or_else(|| {
-                    edge_luma_backend(
-                        self.config,
-                        src_rows.kind(),
-                        src_rows.width(),
-                        yuyv_gradient.is_some(),
-                    )
-                }));
+            // Routes without a tally write every pixel with their static
+            // label, which is noted for them.
+            let backend = tallied_backend.unwrap_or_else(|| {
+                let backend = edge_luma_backend(
+                    self.config,
+                    src_rows.kind(),
+                    src_rows.width(),
+                    yuyv_gradient.is_some(),
+                );
+                crate::backend::note_route_pixels(
+                    backend,
+                    u64::from(descriptor.width) * u64::from(descriptor.height),
+                );
+                backend
+            });
+            self.metrics.select_backend(backend);
             let mut executor = decoded;
             if let Some(report) = execution {
                 executor.merge(report);

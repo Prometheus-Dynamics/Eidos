@@ -1,5 +1,6 @@
 use super::*;
 use crate::ops::baseline::reconstruct_mask_rows;
+use crate::telemetry::MeasureNoted as _;
 use crate::telemetry::{mask_run, pixel_count};
 impl MorphologicalReconstruction {
     pub fn new(connectivity: crate::Connectivity) -> Self {
@@ -33,7 +34,7 @@ impl MorphologicalReconstruction {
         let descriptor = args.marker.as_frame().descriptor();
         let (connectivity, current, queue) =
             (self.connectivity, &mut self.current, &mut self.queue);
-        self.metrics.measure(
+        self.metrics.measure_noted(
             descriptor.fourcc,
             args.dst.as_frame().descriptor().fourcc,
             CvDimensions::from(&descriptor),

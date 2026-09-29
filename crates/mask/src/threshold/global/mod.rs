@@ -18,7 +18,7 @@ fn apply_histogram_threshold(
     incompatible_shape_reason: &'static str,
 ) -> EidosResult<u8> {
     let descriptor = args.src.descriptor();
-    metrics.measure(
+    metrics.measure_noted(
         descriptor.fourcc,
         args.dst.as_frame().descriptor().fourcc,
         CvDimensions::from(&descriptor),

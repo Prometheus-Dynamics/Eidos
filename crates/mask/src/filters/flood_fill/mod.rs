@@ -30,7 +30,7 @@ impl SeededFloodFill {
     pub fn apply(&mut self, args: SeededFloodFillArgs<'_>) -> EidosResult<u32> {
         let descriptor = args.mask.as_frame().descriptor();
         let (fill, scratch) = (self.config.fill, &mut self.scratch);
-        let stats = self.metrics.measure(
+        let stats = self.metrics.measure_noted(
             descriptor.fourcc,
             descriptor.fourcc,
             CvDimensions::from(&descriptor),
@@ -49,7 +49,7 @@ impl SeededFloodFill {
     pub fn apply_roi(&mut self, args: SeededFloodFillRoiArgs<'_>) -> EidosResult<u32> {
         let descriptor = args.mask.as_frame().descriptor();
         let (fill, scratch) = (self.config.fill, &mut self.scratch);
-        let stats = self.metrics.measure(
+        let stats = self.metrics.measure_noted(
             descriptor.fourcc,
             descriptor.fourcc,
             CvDimensions::from(&descriptor),
@@ -79,7 +79,7 @@ impl SeededFloodFill {
     ) -> EidosResult<u32> {
         let descriptor = args.src.as_frame().descriptor();
         let scratch = &mut self.scratch;
-        let stats = self.metrics.measure(
+        let stats = self.metrics.measure_noted(
             descriptor.fourcc,
             args.dst.as_frame().descriptor().fourcc,
             CvDimensions::from(&descriptor),
@@ -143,7 +143,7 @@ impl ToleranceLumaFloodFill {
     pub fn apply(&mut self, args: LumaFloodFillArgs<'_>) -> EidosResult<u32> {
         let descriptor = args.src.descriptor();
         let (config, scratch) = (self.config, &mut self.scratch);
-        let stats = self.metrics.measure(
+        let stats = self.metrics.measure_noted(
             descriptor.fourcc,
             args.dst.as_frame().descriptor().fourcc,
             CvDimensions::from(&descriptor),

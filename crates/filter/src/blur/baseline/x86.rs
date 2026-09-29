@@ -54,13 +54,14 @@ pub(crate) fn horizontal_3tap_yuyv_row(data: &[u8], width: usize, out: &mut [u16
     true
 }
 
+/// The backend that wrote the row, or `None` without SSE2.
 pub(crate) fn gaussian_3tap_vertical_row_u16(
     row0: &[u16],
     row1: &[u16],
     row2: &[u16],
     dst: &mut [u8],
     width: usize,
-) -> bool {
+) -> Option<eidos_core::CvBackendKind> {
     if eidos_core::detected_x86_features().supports(eidos_core::X86Feature::Avx2) {
         let len = width
             .min(row0.len())
@@ -70,10 +71,10 @@ pub(crate) fn gaussian_3tap_vertical_row_u16(
         unsafe {
             gaussian_3tap_vertical_row_u16_avx2(&row0[..len], &row1[..len], &row2[..len], dst)
         };
-        return true;
+        return Some(eidos_core::CvBackendKind::X86Avx2);
     }
     if !eidos_core::detected_x86_features().supports(eidos_core::X86Feature::Sse2) {
-        return false;
+        return None;
     }
     let len = width
         .min(row0.len())
@@ -81,7 +82,7 @@ pub(crate) fn gaussian_3tap_vertical_row_u16(
         .min(row2.len())
         .min(dst.len());
     unsafe { gaussian_3tap_vertical_row_u16_sse2(&row0[..len], &row1[..len], &row2[..len], dst) };
-    true
+    Some(eidos_core::CvBackendKind::X86Sse2)
 }
 
 #[target_feature(enable = "avx2")]
@@ -416,13 +417,9 @@ mod tests {
             let row1: Vec<u16> = (0..width).map(|x| ((x * 5 + 11) & 0xff) as u16).collect();
             let row2: Vec<u16> = (0..width).map(|x| ((x * 13 + 17) & 0xff) as u16).collect();
             let mut actual = vec![0; width];
-            assert!(gaussian_3tap_vertical_row_u16(
-                &row0,
-                &row1,
-                &row2,
-                &mut actual,
-                width
-            ));
+            assert!(
+                gaussian_3tap_vertical_row_u16(&row0, &row1, &row2, &mut actual, width).is_some()
+            );
             let expected: Vec<u8> = (0..width)
                 .map(|x| ((row0[x] + 2 * row1[x] + row2[x] + 8) >> 4) as u8)
                 .collect();

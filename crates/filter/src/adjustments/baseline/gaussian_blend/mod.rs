@@ -172,6 +172,7 @@ pub(crate) fn blend_gaussian_3x3_clamp_in_place(
             .ok_or(EidosError::InvalidFrameDescriptor {
                 reason: "luma row is outside plane data",
             })?;
+        eidos_frame::backend_tally::note(CvBackendKind::ScalarSpecialized, width);
         let mut x = 0usize;
         while x + 4 <= width {
             blend_gaussian_3x3_pixel(row, row0, row1, row2, blend_table, x);
@@ -240,6 +241,7 @@ pub(crate) fn blend_gaussian_3x3_clamp_linear_in_place(
                 reason: "luma row is outside plane data",
             })?;
         backend = blend_gaussian_3x3_linear_row(row, row0, row1, row2, mode);
+        eidos_frame::backend_tally::note(backend, width);
     }
     Ok(backend)
 }
@@ -277,8 +279,8 @@ impl GaussianBlendLinearMode {
     }
 }
 
-/// Blends one row and returns the backend that ran. The SSE2 and NEON
-/// kernels are eight lanes wide; narrower rows run only their scalar tails.
+/// Blends one row on the scalar rows, the route of builds whose lanes do
+/// not take [`crate::adjustments::blend_vector`], and returns its backend.
 pub(crate) fn blend_gaussian_3x3_linear_row(
     row: &mut [u8],
     row0: &[u16],
@@ -287,45 +289,6 @@ pub(crate) fn blend_gaussian_3x3_linear_row(
     mode: GaussianBlendLinearMode,
 ) -> CvBackendKind {
     let len = row.len().min(row0.len()).min(row1.len()).min(row2.len());
-    #[cfg(any(
-        all(feature = "neon", target_arch = "aarch64"),
-        all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))
-    ))]
-    let vector = |backend| {
-        if len >= 8 {
-            backend
-        } else {
-            CvBackendKind::ScalarSpecialized
-        }
-    };
-    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
-    {
-        if super::neon::blend_gaussian_3x3_linear_row(
-            &mut row[..len],
-            &row0[..len],
-            &row1[..len],
-            &row2[..len],
-            mode,
-        ) {
-            return vector(CvBackendKind::Neon);
-        }
-    }
-    #[cfg(all(
-        not(all(feature = "neon", target_arch = "aarch64")),
-        feature = "x86",
-        any(target_arch = "x86", target_arch = "x86_64")
-    ))]
-    {
-        if super::x86::blend_gaussian_3x3_linear_row(
-            &mut row[..len],
-            &row0[..len],
-            &row1[..len],
-            &row2[..len],
-            mode,
-        ) {
-            return vector(CvBackendKind::X86Sse2);
-        }
-    }
     match mode {
         GaussianBlendLinearMode::UnsharpAmount050 | GaussianBlendLinearMode::HighBoost15 => {
             blend_gaussian_3x3_linear_row_with(
@@ -398,13 +361,6 @@ pub(crate) fn blend_gaussian_3x3_table_row(
     }
 }
 
-#[cfg_attr(
-    not(any(
-        all(feature = "neon", target_arch = "aarch64"),
-        all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))
-    )),
-    allow(dead_code)
-)]
 #[inline(always)]
 pub(crate) fn blend_gaussian_linear_value(
     original: u16,

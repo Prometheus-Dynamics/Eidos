@@ -17,6 +17,7 @@ mod samples;
 pub(crate) use samples::*;
 mod detect;
 pub(crate) use detect::*;
+pub(crate) mod f32_vector;
 mod utils;
 pub(crate) use utils::*;
 

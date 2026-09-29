@@ -2,9 +2,9 @@
 //!
 //! A constant color over a span is a byte pattern with the pixel's period,
 //! so spans run on raw bytes on every backend. Per-pixel inputs (a mask, a
-//! source alpha) need the pixels split into channel registers, which only
-//! pays off where the split is a native shuffle
-//! ([`eidos_frame::vector::fast_channel_split`]).
+//! source alpha) need the pixels split into channel registers, which pays
+//! off with the AVX2/NEON shuffles and the `wide` splits
+//! ([`packed_vector_route`]).
 
 use crate::Rgba8;
 use eidos_core::CvBackendKind;
@@ -20,6 +20,18 @@ pub(crate) fn dispatched_backend() -> CvBackendKind {
         fn run<V: U8x>(self) {}
     }
     dispatch(Probe).1
+}
+
+/// Whether per-pixel packed blends (mask overlays, heat and label maps) run
+/// on the vector layer this frame: with the AVX2 and NEON channel shuffles,
+/// and on `wide` where the caller's rule (`wide`) says its split measured
+/// faster. SSE2 and the portable arrays keep the scalar pixel writes.
+pub(crate) fn packed_vector_route(wide: bool) -> bool {
+    match dispatched_backend() {
+        CvBackendKind::X86Avx2 | CvBackendKind::Neon => true,
+        CvBackendKind::PortableSimd => wide,
+        _ => false,
+    }
 }
 
 /// Lanes of the widest register.
@@ -248,8 +260,7 @@ fn pattern_span_lanes<V: U8x, O: ColorOp, const BPP: usize>(
 /// Applies `pattern` to the pixels of `row` whose `mask` byte is nonzero,
 /// over the first `width` pixels, and returns the backend that ran.
 ///
-/// Callers take this route only where [`eidos_frame::vector::fast_channel_split`]
-/// holds; elsewhere the split runs through per-pixel copies.
+/// Callers take this route only where [`packed_vector_route`] holds.
 #[inline(never)]
 pub(crate) fn masked_pattern_row(
     pattern: PixelPattern,
