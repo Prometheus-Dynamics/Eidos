@@ -279,15 +279,12 @@ impl ValidatedNearestClampSource<'_> {
     }
 
     /// Copies the pixel at byte `offset` of a clamped source pixel.
+    /// Offsets come from clamped columns and rows, and `new` proved the
+    /// clamped extent fits `data`, so the checked slice never fails; it keeps
+    /// a coordinate bug a panic rather than an out-of-bounds read.
     #[inline(always)]
-    #[allow(unsafe_code)]
     fn copy_pixel<const BPP: usize>(self, offset: usize, dst: &mut [u8]) {
-        debug_assert!(offset + BPP <= self.data.len());
-        // SAFETY: offsets come from columns below `width` and rows below
-        // `height`, and `new` proved `(height - 1) * stride + width * BPP`
-        // fits `data`.
-        let source = unsafe { self.data.get_unchecked(offset..offset + BPP) };
-        dst.copy_from_slice(source);
+        dst.copy_from_slice(&self.data[offset..offset + BPP]);
     }
 }
 
