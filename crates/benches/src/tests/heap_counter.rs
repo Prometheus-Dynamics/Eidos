@@ -139,6 +139,17 @@ fn preloaded_shim_is_read_by_the_rust_harness() {
         }
         panic!("heap counter shim build failed: {stderr}");
     }
+    // The build script targets the host. Under an emulator (e.g. aarch64
+    // tests run through qemu-user on an x86 host) the shim cannot be
+    // preloaded into this process.
+    let shim = out_dir.join("libheap_counter.so");
+    if !shim_matches_this_target(&shim) {
+        eprintln!(
+            "skipping: {} was built for another architecture",
+            shim.display()
+        );
+        return;
+    }
     let child = Command::new(&exe)
         .args([
             "--exact",
@@ -157,4 +168,21 @@ fn preloaded_shim_is_read_by_the_rust_harness() {
         String::from_utf8_lossy(&child.stderr)
     );
     assert!(stdout.contains("1 passed"), "child did not run: {stdout}");
+}
+
+/// Whether the ELF shared object at `path` targets this test binary's
+/// architecture, read from the ELF header's `e_machine` field.
+#[cfg(target_os = "linux")]
+fn shim_matches_this_target(path: &Path) -> bool {
+    let expected: u16 = if cfg!(target_arch = "x86_64") {
+        62
+    } else if cfg!(target_arch = "aarch64") {
+        183
+    } else {
+        return true;
+    };
+    std::fs::read(path)
+        .ok()
+        .and_then(|bytes| bytes.get(18..20).map(|m| u16::from_le_bytes([m[0], m[1]])))
+        .is_some_and(|machine| machine == expected)
 }

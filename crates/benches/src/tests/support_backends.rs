@@ -65,8 +65,17 @@ fn color_packed_support_reports_expected_backend_labels() {
     };
     // Three-channel luma runs the vector layer on AVX2/NEON and the SSSE3
     // row kernel on older x86.
+    // Without native lanes the rounded frame row runs its portable `wide`
+    // prefix where that is preferred (AArch64, where NEON is the baseline).
+    #[cfg(feature = "simd")]
+    let wide_luma = vector_backend() == eidos_core::CvBackendKind::PortableSimd
+        && eidos_frame::row_kernels::simd::packed_luma_is_preferred();
+    #[cfg(not(feature = "simd"))]
+    let wide_luma = false;
     let expected_rgb_luma = if expected_backend(eidos_core::X86Feature::Avx2) == "x86-avx2" {
         "x86-avx2"
+    } else if wide_luma {
+        "portable-simd"
     } else {
         expected_specialized_ssse3
     };
