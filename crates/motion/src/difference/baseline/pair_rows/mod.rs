@@ -18,10 +18,24 @@ pub(crate) fn yuyv_arithmetic_backend() -> CvBackendKind {
     CvBackendKind::ScalarSpecialized
 }
 
-/// Packed pairs where the vector lanes split channels pixel by pixel (SSE2,
-/// `wide`, portable arrays): `eidos_frame`'s packed luma rows measured
-/// faster there. Returns the backend those rows run, which they do not
-/// report: SSSE3 shuffles where available, scalar otherwise.
+/// Whether `wide` derives packed luma pairs on the lanes, per pair op: on
+/// x86-64 the lanes measured 1.7-2.3x (absolute difference) and 1.3-1.5x
+/// (threshold) faster than `eidos_frame`'s rows, on the CM5 0.2-0.8x.
+const WIDE_PACKED_ABS_DIFF: bool = cfg!(target_arch = "x86_64");
+const WIDE_PACKED_EXCEEDS: bool = cfg!(target_arch = "x86_64");
+
+/// Whether packed luma pairs of `op` run on the lanes, once per frame.
+pub(crate) fn packed_pairs_on_lanes(op: PairRow) -> bool {
+    crate::lanes::packed_lanes(match op {
+        PairRow::AbsDiff => WIDE_PACKED_ABS_DIFF,
+        PairRow::Exceeds(..) => WIDE_PACKED_EXCEEDS,
+    })
+}
+
+/// Packed pairs off the lanes ([`crate::lanes::packed_lanes`]): SSE2, the
+/// portable arrays and `wide` where it loses, where `eidos_frame`'s packed
+/// luma rows measured faster. Returns the backend those rows run, which
+/// they do not report: SSSE3 shuffles where available, scalar otherwise.
 fn packed_pair_scalar_rows(
     op: PairRow,
     prev_channels: PackedChannels,
@@ -88,7 +102,7 @@ pub(crate) fn luma_pair_span(
         LumaSourceKind::PackedColor(prev_channels),
         LumaSourceKind::PackedColor(current_channels),
     ) = (prev_kind, current_kind)
-        && !eidos_frame::vector::fast_channel_split()
+        && !packed_pairs_on_lanes(op)
     {
         let too_short = || EidosError::InvalidFrameDescriptor {
             reason: "motion packed luma row is shorter than its width",

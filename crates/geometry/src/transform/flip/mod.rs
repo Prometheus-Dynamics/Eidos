@@ -9,8 +9,7 @@ impl FrameFlipper {
             CvDimensions::from(&descriptor),
             None,
         );
-        let result = flip_frame(args);
-        finish_transform_metrics(&mut self.metrics, timer, result)
+        finish_transform_metrics(&mut self.metrics, timer, || flip_frame(args))
     }
 }
 

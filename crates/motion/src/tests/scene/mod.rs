@@ -612,12 +612,11 @@ fn scene_change_scorer_reports_the_kernel_each_mode_runs() {
     );
     assert_ne!(metrics.selected_backend, CvBackendKind::Scalar);
 
-    // A mixed native/packed pair runs on the lanes where they split packed
-    // channels well, else reads pixel by pixel.
+    // A mixed native/packed pair runs on the lanes where its route takes
+    // them, else reads pixel by pixel.
     let mixed = scorer.score(&prev, &packed).expect("mixed score");
     assert_eq!(scorer.metrics().selected_path, CvPathKind::DerivedLuma);
-    let packed_on_lanes =
-        eidos_frame::vector::fast_channel_split() || vector == CvBackendKind::PortableSimd;
+    let packed_on_lanes = crate::lanes::packed_lanes(true);
     assert_eq!(
         scorer.metrics().selected_backend,
         if packed_on_lanes {

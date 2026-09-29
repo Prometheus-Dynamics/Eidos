@@ -1,12 +1,10 @@
 //! Luma quarter turns through lane-square tiles on the shared vector lanes.
 //!
 //! A tile of `LANES` source rows is transposed by `log2(LANES)` perfect
-//! shuffles: interleaving rows `i` and `i + LANES / 2` with
-//! [`U8x::store2`] and reloading moves one bit of the row index into the
-//! column index per round. Where `store2` is a native zip (AVX2, NEON) this
-//! measured 1.1-1.15x faster than the 8x8 word transposes on AVX2; through
-//! the `wide` and portable merges it was 1.6x slower, so those backends keep
-//! the word code.
+//! shuffles: interleaving rows `i` and `i + LANES / 2` with [`U8x::zip`]
+//! moves one bit of the row index into the column index per round. With
+//! native zips (AVX2, NEON) this measured 1.1-1.15x faster than the 8x8
+//! word transposes on AVX2; `luma_rotate_lanes` says where it runs.
 
 use eidos_core::CvBackendKind;
 use eidos_frame::vector::{U8Kernel, U8x, dispatch};
@@ -43,7 +41,7 @@ pub(super) fn rotate_luma_band<const CLOCKWISE: bool>(
         type Output = bool;
         #[inline(always)]
         fn run<V: U8x>(mut self) -> bool {
-            if !V::FAST_CHANNEL_SPLIT || V::LANES > MAX_LANES {
+            if V::LANES > MAX_LANES {
                 return false;
             }
             let lanes = V::LANES;
@@ -98,17 +96,14 @@ pub(super) fn rotate_luma_band<const CLOCKWISE: bool>(
                 let offset = if CLOCKWISE { lanes - 1 - index } else { index };
                 *row = V::load(&self.src[(source_y + offset) * self.src_stride + source_x..]);
             }
-            let mut zipped = [0u8; MAX_LANES * MAX_LANES];
             for _ in 0..lanes.trailing_zeros() {
+                let mut zipped = [V::splat(0); MAX_LANES];
                 for index in 0..lanes / 2 {
-                    V::store2(
-                        [rows[index], rows[index + lanes / 2]],
-                        &mut zipped[2 * index * lanes..],
-                    );
+                    let [low, high] = V::zip(rows[index], rows[index + lanes / 2]);
+                    zipped[2 * index] = low;
+                    zipped[2 * index + 1] = high;
                 }
-                for (index, row) in rows[..lanes].iter_mut().enumerate() {
-                    *row = V::load(&zipped[index * lanes..]);
-                }
+                rows = zipped;
             }
             // Row `j` now holds source column `source_x + j`.
             let dst_x = if CLOCKWISE {
@@ -144,6 +139,9 @@ pub(super) fn rotate_luma_band<const CLOCKWISE: bool>(
                 }
             }
         }
+    }
+    if !super::super::luma_rotate_lanes() {
+        return None;
     }
     let (ran, backend) = dispatch(Band::<CLOCKWISE> {
         src,

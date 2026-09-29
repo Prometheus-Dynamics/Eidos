@@ -504,7 +504,7 @@ fn color_pointwise_capabilities_and_metrics_report_real_routes() {
         .expect("adjust");
     assert_eq!(
         adjust.metrics().selected_backend,
-        super::super::helpers::expected_fast_split_backend()
+        super::super::helpers::expected_packed_lanes_backend(false)
     );
     assert_eq!(adjust.metrics().selected_path, CvPathKind::Native);
 
@@ -527,7 +527,7 @@ fn color_pointwise_capabilities_and_metrics_report_real_routes() {
         .expect("unpremultiply");
     assert_eq!(
         unpremultiply.metrics().selected_backend,
-        super::super::helpers::expected_fast_split_backend()
+        super::super::helpers::expected_packed_lanes_backend(false)
     );
 }
 

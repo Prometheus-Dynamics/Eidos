@@ -40,10 +40,11 @@ pub(super) fn mask(width: u32, height: u32, stride_padding: usize) -> MaskFrame 
         .expect("mask")
 }
 
-/// The backend of kernels that run on vector lanes only where channels
-/// split natively (AVX2, NEON): the dispatched backend there, else scalar.
-pub(super) fn expected_fast_split_backend() -> eidos_core::CvBackendKind {
-    if eidos_frame::vector::fast_channel_split() {
+/// The backend of kernels that run on vector lanes where channels split
+/// natively (AVX2, NEON) and on `wide` when `wide` says so: the dispatched
+/// backend there, else scalar.
+pub(super) fn expected_packed_lanes_backend(wide: bool) -> eidos_core::CvBackendKind {
+    if crate::rows::packed_lanes(wide) {
         crate::rows::lane_backend()
     } else {
         eidos_core::CvBackendKind::ScalarSpecialized

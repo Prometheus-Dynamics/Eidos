@@ -8,7 +8,7 @@
 
 use eidos_core::{CvBackendKind, EidosError, EidosResult};
 use eidos_frame::PackedChannels;
-use eidos_frame::vector::{F32x, I16x, I32x, Lane1, Map3I32, U8Kernel, U8x, dispatch, map3_i32};
+use eidos_frame::vector::{I16x, Lane1, Map3I32, U8Kernel, U8x, dispatch, map3_i32};
 
 /// Loads `V::LANES` pixels as `[r, g, b]` and the alpha register, if any.
 #[inline(always)]
@@ -117,6 +117,22 @@ pub(crate) fn native_lanes() -> bool {
     )
 }
 
+/// Whether a packed-pixel kernel runs on the vector lanes, checked once per
+/// frame. Backends that split channels natively (AVX2, NEON) always take
+/// them and SSE2 and the portable arrays never do; `wide` takes them where
+/// the operation measured faster there, which the caller passes as `wide`.
+pub(crate) fn packed_lanes(wide: bool) -> bool {
+    struct Probe;
+    impl U8Kernel for Probe {
+        type Output = bool;
+        fn run<V: U8x>(self) -> bool {
+            V::FAST_CHANNEL_SPLIT
+        }
+    }
+    let (native, backend) = dispatch(Probe);
+    native || (wide && backend == CvBackendKind::PortableSimd)
+}
+
 /// The row-execution hint for packed pixel rows, `native` when they run
 /// native vector kernels. On AArch64 those rows are bandwidth-bound: on the
 /// 4-core CM5, Rayon measured 1.0-1.7x slower than serial rows at 1080p.
@@ -150,16 +166,6 @@ fn rec601_luma_i16<I: I16x, const ROUND: i16>(r: I, g: I, b: I) -> I {
         .wrapping_add(I::splat(ROUND))
         .shr::<8>()
         .and(I::splat(0xFF))
-}
-
-/// `x.round()` for `0 <= x < 2^31`: truncation is exact there, and so is
-/// the fraction `x - trunc(x)`.
-#[inline(always)]
-pub(crate) fn round_non_negative<F: F32x>(x: F) -> F::I32 {
-    let whole = x.to_i32_trunc();
-    let half_up = x.sub(whole.to_f32()).ge_mask(F::splat(0.5));
-    // Masks are -1 where set.
-    whole.wrapping_sub(half_up)
 }
 
 /// All-ones lanes where `min <= value <= max`; `min <= max` is required.

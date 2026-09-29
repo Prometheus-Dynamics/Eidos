@@ -65,9 +65,15 @@ fn warp_and_remap_facades_report_native_scalar_execution_and_supported_paths() {
         })
         .expect("perspective warp");
     assert_eq!(warper.metrics().selected_path, CvPathKind::Native);
+    // Bilinear rows sample on the vector lanes only on AVX2.
+    let vector = super::vector_routes::vector_backend();
     assert_eq!(
         warper.metrics().selected_backend,
-        CvBackendKind::ScalarSpecialized
+        if vector == CvBackendKind::X86Avx2 {
+            vector
+        } else {
+            CvBackendKind::ScalarSpecialized
+        }
     );
     assert_eq!(
         warper.metrics().selected_parallelism,

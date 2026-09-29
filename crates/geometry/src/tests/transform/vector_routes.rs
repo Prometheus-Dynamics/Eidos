@@ -37,7 +37,7 @@ fn patterned_frame(format: FixtureFormat, width: u32, height: u32, padding: usiz
 
 /// The backend flip and rotate-180 report for `bpp`-byte pixels.
 pub(super) fn expected_reverse_backend(bpp: usize) -> CvBackendKind {
-    if eidos_frame::vector::fast_channel_split() && bpp == 1 {
+    if bpp == 1 && crate::transform::vector_luma_reverse() {
         vector_backend()
     } else {
         CvBackendKind::ScalarSpecialized

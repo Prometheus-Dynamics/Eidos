@@ -353,6 +353,20 @@ fn fill_luma_remap_bilinear_clamp_row(
                         CvBackendKind::ScalarSpecialized
                     }));
                 }
+                // Non-finite or huge coordinates keep the scalar row, which
+                // reports the non-finite ones.
+                if map_row
+                    .iter()
+                    .all(|point| point.x.abs() < vector::LANE_COORDINATE_LIMIT)
+                {
+                    return Ok(Some(vector::fill_linear_clamp_row(
+                        [data0, data1],
+                        source.width,
+                        map_row,
+                        first_y_floor,
+                        dst_row,
+                    )));
+                }
                 for (point, out) in map_row.iter().zip(dst_row.iter_mut()) {
                     if !point.x.is_finite() {
                         return Err(EidosError::InvalidFrameDescriptor {

@@ -7,6 +7,12 @@ pub(crate) use eidos_core::{
 };
 pub(crate) use eidos_frame::{validate_no_alias_if_required, validate_readable, validate_writable};
 
+/// The visible pixels of `frame`.
+fn frame_pixels(frame: &eidos_core::FrameLease) -> usize {
+    let descriptor = frame.descriptor();
+    (descriptor.width as usize).saturating_mul(descriptor.height as usize)
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct ResizeMetricsInput {
     src_width: usize,
@@ -30,6 +36,41 @@ impl NearestResizer {
     }
 
     pub fn apply(&mut self, args: ResizeArgs<'_>) -> EidosResult<()> {
+        let pixels = frame_pixels(args.dst);
+        let (result, noted) =
+            eidos_frame::backend_tally::tally_summary(CvBackendKind::Unknown, || self.resize(args));
+        self.note_unless_noted(&result, noted, pixels);
+        result
+    }
+
+    pub fn apply_roi(&mut self, args: ResizeRoiArgs<'_>) -> EidosResult<()> {
+        let pixels = frame_pixels(args.dst);
+        let (result, noted) =
+            eidos_frame::backend_tally::tally_summary(CvBackendKind::Unknown, || {
+                self.resize_roi(args)
+            });
+        self.note_unless_noted(&result, noted, pixels);
+        result
+    }
+
+    /// Notes the backend the call reported when no row kernel noted its
+    /// output: that route then wrote all of it.
+    fn note_unless_noted(
+        &self,
+        result: &EidosResult<()>,
+        noted: eidos_frame::backend_tally::TallySummary,
+        pixels: usize,
+    ) {
+        if result.is_ok() {
+            crate::helpers::note_unless_noted(
+                noted,
+                self.metrics.metrics().selected_backend,
+                pixels,
+            );
+        }
+    }
+
+    fn resize(&mut self, args: ResizeArgs<'_>) -> EidosResult<()> {
         let src_descriptor = args.src.descriptor();
         let dst_descriptor = args.dst.descriptor();
         let timer = self.metrics.begin(
@@ -164,7 +205,7 @@ impl NearestResizer {
         }
     }
 
-    pub fn apply_roi(&mut self, args: ResizeRoiArgs<'_>) -> EidosResult<()> {
+    fn resize_roi(&mut self, args: ResizeRoiArgs<'_>) -> EidosResult<()> {
         let src_descriptor = args.src.descriptor();
         let dst_descriptor = args.dst.descriptor();
         let timer = self.metrics.begin(

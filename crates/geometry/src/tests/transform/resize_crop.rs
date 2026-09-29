@@ -764,9 +764,10 @@ fn half_area_and_linear_packed_aliases_match_oracle_and_preserve_storage() {
                         destination_padding,
                     );
                     assert_eq!(op.metrics().selected_path, CvPathKind::Native);
-                    // Three-byte rows run the vector lanes where channel
-                    // splits are native; the rest stay on word code.
-                    let lanes = bpp == 3 && eidos_frame::vector::fast_channel_split();
+                    // Three-byte rows run the vector lanes where their route
+                    // takes them; the rest stay on word code.
+                    let lanes =
+                        bpp == 3 && crate::resize::half_lanes(crate::resize::HalfRow::AreaPacked3);
                     assert_eq!(
                         op.metrics().selected_backend != CvBackendKind::ScalarSpecialized,
                         lanes,
@@ -881,7 +882,7 @@ fn nearest_half_packed3_aliases_match_even_pixel_oracle_and_preserve_storage() {
                 assert_eq!(op.metrics().selected_path, CvPathKind::Native);
                 assert_eq!(
                     op.metrics().selected_backend != CvBackendKind::ScalarSpecialized,
-                    eidos_frame::vector::fast_channel_split(),
+                    crate::resize::half_lanes(crate::resize::HalfRow::NearestPacked3),
                     "backend {:?}",
                     op.metrics().selected_backend
                 );
@@ -938,6 +939,7 @@ fn half_area_resize_reports_specialized_backend() {
             CvBackendKind::ScalarSpecialized
                 | CvBackendKind::PortableSimd
                 | CvBackendKind::X86Sse2
+                | CvBackendKind::X86Avx2
                 | CvBackendKind::Neon
         ),
         "unexpected backend: {backend:?}"
@@ -945,7 +947,12 @@ fn half_area_resize_reports_specialized_backend() {
 }
 
 #[cfg(feature = "simd")]
-fn expected_half_resize_backend(dst_width: usize) -> CvBackendKind {
+fn expected_half_resize_backend(interpolation: Interpolation, dst_width: usize) -> CvBackendKind {
+    if interpolation == Interpolation::Area
+        && crate::resize::half_lanes(crate::resize::HalfRow::AreaLuma)
+    {
+        return super::vector_routes::vector_backend();
+    }
     if dst_width < eidos_frame::row_kernels::simd::U8_LANES {
         return CvBackendKind::ScalarSpecialized;
     }
@@ -1022,7 +1029,7 @@ fn half_resize_simd_prefixes_and_scalar_tails_match_full_frame_oracles() {
             assert_padding_bytes(&dst, dst_width, dst_height, 7);
             assert_eq!(
                 op.metrics().selected_backend,
-                expected_half_resize_backend(dst_width),
+                expected_half_resize_backend(interpolation, dst_width),
                 "{interpolation:?} width={dst_width}"
             );
         }
@@ -1098,11 +1105,11 @@ fn half_resize_simd_rayon_matches_serial_on_large_padded_frames() {
         assert_padding_bytes(&parallel_dst, 1025, 513, 9);
         assert_eq!(
             serial_op.metrics().selected_backend,
-            expected_half_resize_backend(1025)
+            expected_half_resize_backend(interpolation, 1025)
         );
         assert_eq!(
             parallel_op.metrics().selected_backend,
-            expected_half_resize_backend(1025)
+            expected_half_resize_backend(interpolation, 1025)
         );
         assert_eq!(
             serial_op.metrics().selected_parallelism,
@@ -2364,7 +2371,7 @@ fn quarter_turn_scalar_metrics_cover_luma_packed3_and_packed4() {
             );
             assert_eq!(op.metrics().selected_path, CvPathKind::Native);
             // Luma turns run lane tiles where `store2` zips natively.
-            let lanes = bytes_per_pixel == 1 && eidos_frame::vector::fast_channel_split();
+            let lanes = bytes_per_pixel == 1 && crate::transform::luma_rotate_lanes();
             assert_eq!(
                 op.metrics().selected_backend != CvBackendKind::ScalarSpecialized,
                 lanes,

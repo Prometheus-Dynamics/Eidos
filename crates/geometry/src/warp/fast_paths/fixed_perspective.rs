@@ -137,42 +137,51 @@ fn execute_fixed_perspective_linear_rows_bpp<const BPP: usize>(
         .ok_or(EidosError::InvalidFrameDescriptor {
             reason: "fixed-point perspective warp destination byte offset overflowed",
         })?;
-    let rows = eidos_frame::row_execution::for_each_visible_row_mut(dst, 0, |dy, dst_row| {
-        if dy < y_start || dy >= y_end {
-            return Ok(());
-        }
-        let x_start_fixed = x_start as i64;
-        let dy_fixed = dy as i64;
-        let mut x_num = fixed
-            .m00
-            .saturating_mul(x_start_fixed)
-            .saturating_add(fixed.m01.saturating_mul(dy_fixed))
-            .saturating_add(fixed.m02);
-        let mut y_num = fixed
-            .m10
-            .saturating_mul(x_start_fixed)
-            .saturating_add(fixed.m11.saturating_mul(dy_fixed))
-            .saturating_add(fixed.m12);
-        let mut w_den = fixed
-            .m20
-            .saturating_mul(x_start_fixed)
-            .saturating_add(fixed.m21.saturating_mul(dy_fixed))
-            .saturating_add(fixed.m22);
-        let dst_pixels = dst_row.get_mut(byte_start..byte_end).ok_or(
-            EidosError::InvalidFrameDescriptor {
-                reason: "fixed-point perspective warp destination row is shorter than visible width",
-            },
-        )?;
-        let mut sampler = source.row_sampler::<BPP>();
-        for dst_pixel in dst_pixels.chunks_exact_mut(BPP) {
-            sampler.write_point_float(fixed_perspective_point(x_num, y_num, w_den), dst_pixel)?;
-            x_num = x_num.saturating_add(fixed.m00);
-            y_num = y_num.saturating_add(fixed.m10);
-            w_den = w_den.saturating_add(fixed.m20);
-        }
-        Ok(())
-    })?;
-    Ok(WarpRowExecution::scalar(rows))
+    let (rows, backend) = eidos_frame::backend_tally::tally(
+        CvBackendKind::ScalarSpecialized,
+        || {
+            eidos_frame::row_execution::for_each_visible_row_mut(dst, 0, |dy, dst_row| {
+                if dy < y_start || dy >= y_end {
+                    return Ok(());
+                }
+                let x_start_fixed = x_start as i64;
+                let dy_fixed = dy as i64;
+                let mut x_num = fixed
+                    .m00
+                    .saturating_mul(x_start_fixed)
+                    .saturating_add(fixed.m01.saturating_mul(dy_fixed))
+                    .saturating_add(fixed.m02);
+                let mut y_num = fixed
+                    .m10
+                    .saturating_mul(x_start_fixed)
+                    .saturating_add(fixed.m11.saturating_mul(dy_fixed))
+                    .saturating_add(fixed.m12);
+                let mut w_den = fixed
+                    .m20
+                    .saturating_mul(x_start_fixed)
+                    .saturating_add(fixed.m21.saturating_mul(dy_fixed))
+                    .saturating_add(fixed.m22);
+                let dst_pixels = dst_row.get_mut(byte_start..byte_end).ok_or(
+                EidosError::InvalidFrameDescriptor {
+                    reason: "fixed-point perspective warp destination row is shorter than visible width",
+                },
+            )?;
+                let backend = source.write_row::<BPP, false>(dst_pixels, || {
+                    let point = fixed_perspective_point(x_num, y_num, w_den);
+                    x_num = x_num.saturating_add(fixed.m00);
+                    y_num = y_num.saturating_add(fixed.m10);
+                    w_den = w_den.saturating_add(fixed.m20);
+                    point
+                })?;
+                eidos_frame::backend_tally::note(backend, dst_pixels.len() / BPP);
+                Ok(())
+            })
+        },
+    );
+    Ok(WarpRowExecution {
+        rows: rows?,
+        backend,
+    })
 }
 
 fn execute_fixed_perspective_nearest_rows(

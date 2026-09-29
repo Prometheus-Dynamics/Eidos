@@ -732,10 +732,9 @@ fn assert_motion_highlight_bgra_backend(width: usize, blend: MotionHighlightBlen
     assert_packed_padding(&frame, FixtureFormat::Bgra, width, HEIGHT, 5);
 }
 
-/// Three-byte pixels run on the vector lanes where they split channels
-/// natively, except the widening source-over blend.
+/// Three-byte pixels run on the vector lanes where their route takes them.
 fn expected_packed3_highlight_backend(blend: MotionHighlightBlendMode) -> CvBackendKind {
-    if eidos_frame::vector::fast_channel_split() && blend != MotionHighlightBlendMode::SourceOver {
+    if crate::highlight::highlight_on_lanes(eidos_frame::PackedChannels::Rgb, blend) {
         super::vector_backend()
     } else {
         CvBackendKind::ScalarSpecialized

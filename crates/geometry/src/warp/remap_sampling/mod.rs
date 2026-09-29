@@ -594,10 +594,12 @@ where
                 .ok_or(EidosError::InvalidFrameDescriptor {
                     reason: "warp destination pixel is outside row data",
                 })?;
-        let mut sampler = source.row_sampler::<BPP>();
-        for (offset, dst_pixel) in dst_pixels.chunks_exact_mut(BPP).enumerate() {
-            sampler.write_point(map(x_start + offset, dy), dst_pixel)?;
-        }
+        let mut x = x_start;
+        let row_backend = source.write_row::<BPP, true>(dst_pixels, || {
+            x += 1;
+            map(x - 1, dy)
+        })?;
+        update_warp_backend(&backend, row_backend);
         Ok(())
     })?;
     Ok(WarpRowExecution {

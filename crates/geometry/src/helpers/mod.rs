@@ -60,3 +60,70 @@ pub(crate) fn copy_pixel(
     dst_pixel.copy_from_slice(src_pixel);
     Ok(())
 }
+
+/// The vector backend [`eidos_frame::vector::dispatch`] selects, grouped as
+/// row routes choose between lanes and scalar rows, once per frame.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Lanes {
+    /// Native channel moves and byte shuffles (AVX2, NEON).
+    Native,
+    /// The portable `wide` backend.
+    Wide,
+    /// SSE2 and the portable arrays.
+    Other,
+}
+
+impl Lanes {
+    pub(crate) fn selected() -> Self {
+        use eidos_frame::vector::{U8Kernel, U8x, dispatch};
+        struct Probe;
+        impl U8Kernel for Probe {
+            type Output = bool;
+            fn run<V: U8x>(self) -> bool {
+                V::FAST_CHANNEL_SPLIT
+            }
+        }
+        match dispatch(Probe) {
+            (true, _) => Self::Native,
+            (false, eidos_core::CvBackendKind::PortableSimd) => Self::Wide,
+            (false, _) => Self::Other,
+        }
+    }
+
+    /// Whether a route that wins with native moves runs on the lanes, given
+    /// the operation's measured `wide` verdict.
+    pub(crate) fn take(self, wide: bool) -> bool {
+        match self {
+            Self::Native => true,
+            Self::Wide => wide,
+            Self::Other => false,
+        }
+    }
+}
+
+/// Runs one operation call in a backend tally. Row kernels note the pixels
+/// they write; when none did, the whole output came from the route the call
+/// reports, so `written` gives that backend and the output pixels to note.
+pub(crate) fn tally_output<T>(
+    work: impl FnOnce() -> EidosResult<T>,
+    written: impl FnOnce(&T) -> (eidos_core::CvBackendKind, usize),
+) -> EidosResult<T> {
+    let (result, noted) =
+        eidos_frame::backend_tally::tally_summary(eidos_core::CvBackendKind::Unknown, work);
+    if let Ok(value) = &result {
+        let (backend, pixels) = written(value);
+        note_unless_noted(noted, backend, pixels);
+    }
+    result
+}
+
+/// Notes `backend` for `pixels` when a call's tally `noted` no pixels.
+pub(crate) fn note_unless_noted(
+    noted: eidos_frame::backend_tally::TallySummary,
+    backend: eidos_core::CvBackendKind,
+    pixels: usize,
+) {
+    if noted.pixels == 0 {
+        eidos_frame::backend_tally::note(backend, pixels);
+    }
+}

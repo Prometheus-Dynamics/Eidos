@@ -26,7 +26,9 @@ pub(crate) use pixel_vector::{
     yuyv_luma_range_mask_row,
 };
 pub(crate) use stats_vector::{ChannelSums, channel_sums_row};
-pub(crate) use vector_pixels::{lane_backend, native_lanes, packed_row_hint, store_rgb};
+pub(crate) use vector_pixels::{
+    lane_backend, native_lanes, packed_lanes, packed_row_hint, store_rgb,
+};
 
 pub(crate) struct PackedAdjustmentPlan {
     config: ColorAdjustConfig,
@@ -34,16 +36,20 @@ pub(crate) struct PackedAdjustmentPlan {
     width: usize,
     lut: Option<[u8; 256]>,
     /// Whether `lut` runs on vector lanes: where table lookups are native
-    /// byte shuffles (AVX2, NEON); SSE2 and the portable lanes keep the
-    /// scalar table loop.
+    /// byte shuffles (AVX2, NEON), and on `wide` per [`WIDE_COLOR_TABLE`];
+    /// SSE2 and the portable arrays keep the scalar table loop.
     vector_table: bool,
 }
+
+/// `wide` has no native `lookup256`: the lane table gathers byte by byte
+/// and measured 0.83x of the scalar table on x86-64, 0.86x on the CM5.
+const WIDE_COLOR_TABLE: bool = false;
 
 impl PackedAdjustmentPlan {
     pub(crate) fn new(config: ColorAdjustConfig, channels: PackedChannels, width: usize) -> Self {
         let lut =
             (config.saturation == 1.0 && config.hue_degrees == 0.0).then(|| adjustment_lut(config));
-        let vector_table = lut.is_some() && eidos_frame::vector::fast_channel_split();
+        let vector_table = lut.is_some() && packed_lanes(WIDE_COLOR_TABLE);
         Self {
             config,
             channels,
@@ -135,9 +141,45 @@ pub(crate) fn channel_swap_row(
     plan.apply_row(width, src, dst)
 }
 
+// The `wide` verdicts below ([`packed_lanes`]) come from Myra colorspace
+// cells, lanes against the scalar rows, on x86-64 and on the CM5.
+
+/// RGB to HSV lanes lost on `wide` for every layout pair: 0.63x on x86-64,
+/// 0.69x on the CM5.
+pub(crate) const WIDE_RGB_TO_HSV: bool = false;
+
+/// Whether the pair's red and blue bytes change places.
+fn swaps_red_blue(src: PackedChannels, dst: PackedChannels) -> bool {
+    let red_first = |channels| matches!(channels, PackedChannels::Rgb | PackedChannels::Rgba);
+    red_first(src) != red_first(dst)
+}
+
+/// HSV to RGB on `wide`: the lanes win for four-byte same-layout pairs
+/// (1.7x on x86-64, 1.3x on the CM5) and on x86-64 wherever red and blue
+/// swap (1.4-1.7x); elsewhere the scalar rows are 1.1-1.25x faster.
+pub(crate) fn wide_hsv_to_rgb(src: PackedChannels, dst: PackedChannels) -> bool {
+    (src == dst && src.bytes_per_pixel() == 4)
+        || (cfg!(target_arch = "x86_64") && swaps_red_blue(src, dst))
+}
+
+/// RGB to YCbCr on `wide`: the lanes win for every pair on x86-64 (1.9x
+/// geomean) but on the CM5 only where red and blue swap (1.2-1.6x); its
+/// same-order scalar rows are 1.6-2.5x faster.
+pub(crate) fn wide_rgb_to_ycbcr(src: PackedChannels, dst: PackedChannels) -> bool {
+    cfg!(target_arch = "x86_64") || swaps_red_blue(src, dst)
+}
+
+/// YCbCr to RGB on `wide`: as [`wide_rgb_to_ycbcr`] (2.3x on x86-64), but
+/// on the CM5 the four-byte swaps keep their scalar cross-layout rows,
+/// which beat the lanes 1.6x there.
+pub(crate) fn wide_ycbcr_to_rgb(src: PackedChannels, dst: PackedChannels) -> bool {
+    cfg!(target_arch = "x86_64")
+        || (swaps_red_blue(src, dst) && src.bytes_per_pixel() + dst.bytes_per_pixel() < 8)
+}
+
 /// RGB to encoded HSV for one row. The vector kernel runs where channels
-/// split natively (AVX2, NEON); on SSE2 and the portable lanes the scalar
-/// tables measured faster.
+/// split natively (AVX2, NEON) and on `wide` per [`WIDE_RGB_TO_HSV`]; on
+/// SSE2 and the portable arrays the scalar tables measured faster.
 pub(crate) fn rgb_to_hsv_row(
     src_channels: PackedChannels,
     dst_channels: PackedChannels,
@@ -145,7 +187,7 @@ pub(crate) fn rgb_to_hsv_row(
     src: &[u8],
     dst: &mut [u8],
 ) -> EidosResult<CvBackendKind> {
-    if eidos_frame::vector::fast_channel_split() {
+    if packed_lanes(WIDE_RGB_TO_HSV) {
         return vector_pixels::map_rgb_row(
             hsv_vector::RgbToHsv,
             src_channels,
@@ -159,7 +201,8 @@ pub(crate) fn rgb_to_hsv_row(
     Ok(CvBackendKind::ScalarSpecialized)
 }
 
-/// Encoded HSV to RGB for one row, routed as [`rgb_to_hsv_row`].
+/// Encoded HSV to RGB for one row, routed as [`rgb_to_hsv_row`] with
+/// [`wide_hsv_to_rgb`].
 pub(crate) fn hsv_to_rgb_row(
     src_channels: PackedChannels,
     dst_channels: PackedChannels,
@@ -167,7 +210,7 @@ pub(crate) fn hsv_to_rgb_row(
     src: &[u8],
     dst: &mut [u8],
 ) -> EidosResult<CvBackendKind> {
-    if eidos_frame::vector::fast_channel_split() {
+    if packed_lanes(wide_hsv_to_rgb(src_channels, dst_channels)) {
         return vector_pixels::map_rgb_row(
             hsv_vector::HsvToRgb,
             src_channels,
@@ -182,7 +225,8 @@ pub(crate) fn hsv_to_rgb_row(
 }
 
 /// Uses the vector kernel where the backend splits channels natively
-/// (AVX2, NEON); elsewhere the scalar rows measured faster.
+/// (AVX2, NEON) and on `wide` per [`wide_rgb_to_ycbcr`]; elsewhere the
+/// scalar rows measured faster.
 pub(crate) fn rgb_to_ycbcr_rows(
     src_channels: PackedChannels,
     dst_channels: PackedChannels,
@@ -190,7 +234,7 @@ pub(crate) fn rgb_to_ycbcr_rows(
     src: eidos_core::VisibleRows<'_>,
     dst: &mut eidos_core::VisibleRowsMut<'_>,
 ) -> EidosResult<CvBackendKind> {
-    if !eidos_frame::vector::fast_channel_split() {
+    if !packed_lanes(wide_rgb_to_ycbcr(src_channels, dst_channels)) {
         return rgb_to_ycbcr_rows_scalar(src_channels, dst_channels, width, src, dst);
     }
     vector_pixels::map_rgb_rows(
@@ -237,7 +281,7 @@ pub(crate) fn rgb_to_ycbcr_row(
     src: &[u8],
     dst: &mut [u8],
 ) -> EidosResult<CvBackendKind> {
-    if eidos_frame::vector::fast_channel_split() {
+    if packed_lanes(wide_rgb_to_ycbcr(src_channels, dst_channels)) {
         return vector_pixels::map_rgb_row(
             ycbcr_vector::RgbToYcbcr,
             src_channels,
@@ -398,8 +442,7 @@ fn centered_rgb_to_ycbcr_layout_row<
     }
 }
 
-/// Uses the vector kernel where the backend splits channels natively
-/// (AVX2, NEON); elsewhere the scalar rows measured faster.
+/// Routed as [`rgb_to_ycbcr_rows`], with [`wide_rgb_to_ycbcr`].
 pub(crate) fn ycbcr_to_rgb_rows(
     src_channels: PackedChannels,
     dst_channels: PackedChannels,
@@ -407,7 +450,7 @@ pub(crate) fn ycbcr_to_rgb_rows(
     src: eidos_core::VisibleRows<'_>,
     dst: &mut eidos_core::VisibleRowsMut<'_>,
 ) -> EidosResult<CvBackendKind> {
-    if !eidos_frame::vector::fast_channel_split() {
+    if !packed_lanes(wide_ycbcr_to_rgb(src_channels, dst_channels)) {
         return ycbcr_to_rgb_rows_scalar(src_channels, dst_channels, width, src, dst);
     }
     vector_pixels::map_rgb_rows(
@@ -456,7 +499,7 @@ pub(crate) fn ycbcr_to_rgb_row(
     src: &[u8],
     dst: &mut [u8],
 ) -> EidosResult<CvBackendKind> {
-    if eidos_frame::vector::fast_channel_split() {
+    if packed_lanes(wide_ycbcr_to_rgb(src_channels, dst_channels)) {
         return vector_pixels::map_rgb_row(
             ycbcr_vector::YcbcrToRgb,
             src_channels,

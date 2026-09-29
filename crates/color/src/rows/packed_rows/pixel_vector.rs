@@ -535,6 +535,39 @@ mod tests {
         }
     }
 
+    /// Lanes against the scalar table on 1080p rows, interleaved; the
+    /// minimum of each is printed. `cargo test --release -- --ignored`.
+    #[test]
+    #[ignore = "timing"]
+    #[allow(clippy::print_stdout, reason = "the timing report")]
+    fn time_unpremultiply_lanes_against_the_scalar_table() {
+        let width = 1920;
+        let src = row_bytes(4 * width, 7);
+        let mut row = src.clone();
+        let mut best = [u128::MAX; 2];
+        for _ in 0..200 {
+            for (route, best) in best.iter_mut().enumerate() {
+                let start = std::time::Instant::now();
+                for _ in 0..16 {
+                    row.copy_from_slice(&src);
+                    let row = std::hint::black_box(&mut row);
+                    if route == 0 {
+                        eidos_frame::alpha_unpremultiply_packed_row(
+                            PackedChannels::Rgba,
+                            width,
+                            row,
+                        );
+                    } else {
+                        alpha_unpremultiply_row(width, row);
+                    }
+                    std::hint::black_box(&row[..]);
+                }
+                *best = (*best).min(start.elapsed().as_nanos() / 16);
+            }
+        }
+        println!("unpremultiply ns/row: scalar {} lanes {}", best[0], best[1]);
+    }
+
     #[test]
     fn vector_color_table_rows_match_the_scalar_table_for_every_layout_and_tail() {
         let lut: [u8; 256] = std::array::from_fn(|v| (v as u8).wrapping_mul(167) ^ 0x5A);

@@ -3,6 +3,7 @@ use eidos_core::{
     CvBackendKind, CvInstrumentedOp, CvOperationId, CvPathDeclaration, CvPathKind, FourCc,
     FrameLease, cv_path_declaration,
 };
+use eidos_frame::PackedChannels;
 use eidos_test_fixtures::{FixtureFormat, FixturePattern, FixtureSize, FrameFixture};
 
 type ApplyColorspace = fn(&FrameLease, &mut FrameLease) -> EidosResult<()>;
@@ -107,15 +108,15 @@ fn fixture(format: FixtureFormat, width: u32) -> FrameLease {
 }
 
 /// The backend a YCbCr conversion runs on this build and CPU: the vector
-/// kernel on AVX2 or NEON for every layout, otherwise the scalar rows, whose
+/// kernel where its route takes the lanes, otherwise the scalar rows, whose
 /// SSE4.1 kernel only covers four-channel to four-channel pairs.
-fn expected_ycbcr_backend(four_channel_pair: bool) -> CvBackendKind {
-    let _ = four_channel_pair;
+fn expected_ycbcr_backend(wide: bool, src: PackedChannels, dst: PackedChannels) -> CvBackendKind {
+    if crate::rows::packed_lanes(wide) {
+        return crate::rows::lane_backend();
+    }
+    let four_channel_pair = src.bytes_per_pixel() == 4 && dst.bytes_per_pixel() == 4;
     #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
     {
-        if std::is_x86_feature_detected!("avx2") {
-            return CvBackendKind::X86Avx2;
-        }
         if four_channel_pair
             && std::is_x86_feature_detected!("ssse3")
             && std::is_x86_feature_detected!("sse4.1")
@@ -123,12 +124,7 @@ fn expected_ycbcr_backend(four_channel_pair: bool) -> CvBackendKind {
             return CvBackendKind::X86Sse41;
         }
     }
-    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
-    {
-        let _ = four_channel_pair;
-        return CvBackendKind::Neon;
-    }
-    #[allow(unreachable_code)]
+    let _ = four_channel_pair;
     CvBackendKind::ScalarSpecialized
 }
 
@@ -150,7 +146,14 @@ fn packed_colorspace_reports_the_route_that_ran() {
     assert_eq!(metrics.input_format, Some(FourCc::RGBA));
     assert_eq!(metrics.output_format, Some(FourCc::BGRA));
     assert_eq!(metrics.selected_path, CvPathKind::Converted);
-    assert_eq!(metrics.selected_backend, expected_ycbcr_backend(true));
+    assert_eq!(
+        metrics.selected_backend,
+        expected_ycbcr_backend(
+            crate::rows::wide_rgb_to_ycbcr(PackedChannels::Rgba, PackedChannels::Bgra),
+            PackedChannels::Rgba,
+            PackedChannels::Bgra,
+        )
+    );
 
     // Three-channel layouts only take the vector kernel.
     let mut dst = fixture(FixtureFormat::Rgb3, 64);
@@ -163,7 +166,11 @@ fn packed_colorspace_reports_the_route_that_ran() {
     assert_eq!(ycbcr.metrics().selected_path, CvPathKind::Native);
     assert_eq!(
         ycbcr.metrics().selected_backend,
-        expected_ycbcr_backend(false)
+        expected_ycbcr_backend(
+            crate::rows::wide_rgb_to_ycbcr(PackedChannels::Rgb, PackedChannels::Rgb),
+            PackedChannels::Rgb,
+            PackedChannels::Rgb,
+        )
     );
 
     let mut to_rgb = YcbcrToRgbFrame::new();
@@ -181,7 +188,11 @@ fn packed_colorspace_reports_the_route_that_ran() {
     assert_eq!(to_rgb.metrics().selected_path, CvPathKind::Native);
     assert_eq!(
         to_rgb.metrics().selected_backend,
-        expected_ycbcr_backend(true)
+        expected_ycbcr_backend(
+            crate::rows::wide_ycbcr_to_rgb(PackedChannels::Rgba, PackedChannels::Rgba),
+            PackedChannels::Rgba,
+            PackedChannels::Rgba,
+        )
     );
 
     // HSV rows run on vector lanes where channels split natively; Lab rows
@@ -195,7 +206,7 @@ fn packed_colorspace_reports_the_route_that_ran() {
     .expect("rgb hsv");
     assert_eq!(
         hsv.metrics().selected_backend,
-        crate::tests::helpers::expected_fast_split_backend()
+        crate::tests::helpers::expected_packed_lanes_backend(crate::rows::WIDE_RGB_TO_HSV)
     );
     let mut from_hsv = HsvToRgbFrame::new();
     let mut back = fixture(FixtureFormat::Rgb3, 64);
@@ -207,7 +218,10 @@ fn packed_colorspace_reports_the_route_that_ran() {
         .expect("hsv rgb");
     assert_eq!(
         from_hsv.metrics().selected_backend,
-        crate::tests::helpers::expected_fast_split_backend()
+        crate::tests::helpers::expected_packed_lanes_backend(crate::rows::wide_hsv_to_rgb(
+            PackedChannels::Bgra,
+            PackedChannels::Rgb
+        ))
     );
     let mut to_lab = RgbToLabFrame::new();
     to_lab

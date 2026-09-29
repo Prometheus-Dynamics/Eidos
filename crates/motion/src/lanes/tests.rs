@@ -1,8 +1,9 @@
 use super::selected_backend as vector_backend;
 use super::*;
 
-const LAYOUTS: [LumaLayout; 5] = [
+const LAYOUTS: [LumaLayout; 6] = [
     LumaLayout::Native,
+    LumaLayout::Yuyv,
     LumaLayout::Packed(PackedChannels::Rgb),
     LumaLayout::Packed(PackedChannels::Bgr),
     LumaLayout::Packed(PackedChannels::Rgba),
@@ -27,6 +28,7 @@ fn row(layout: LumaLayout, width: usize, seed: usize) -> Vec<u8> {
 fn scalar_luma(layout: LumaLayout, data: &[u8], x: usize) -> u8 {
     match layout {
         LumaLayout::Native => data[x],
+        LumaLayout::Yuyv => data[2 * x],
         LumaLayout::Packed(channels) => {
             let pixel = &data[x * channels.bytes_per_pixel()..];
             let (r, g, b) = eidos_frame::packed_rgb_offsets(channels);

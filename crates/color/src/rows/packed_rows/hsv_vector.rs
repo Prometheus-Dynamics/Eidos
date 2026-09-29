@@ -2,13 +2,11 @@
 //!
 //! `RgbToHsv` recomputes the scalar tables' entries in lanes: the same `f32`
 //! operations in the same order (IEEE-exact on every backend), then an exact
-//! round half away from zero. `HsvToRgb` is the integer direct-hue form of
+//! round half away from zero (non-negative here). `HsvToRgb` is the integer direct-hue form of
 //! [`encoded_hsv_to_rgb`](super::super::color_math::encoded_hsv_to_rgb).
 //! Both are checked against the scalar rows for every 24-bit input.
 
 use eidos_frame::vector::{F32Of, F32x, I32Of, I32x, Map3I32, U8x};
-
-use super::vector_pixels::round_non_negative;
 
 #[derive(Clone, Copy)]
 pub(super) struct RgbToHsv;
@@ -38,11 +36,18 @@ impl Map3I32 for RgbToHsv {
             .div(delta.max(k(1)).to_f32())
             .add(offset.to_f32());
         let ratio = F32x::select(f(0.0).gt_mask(ratio), ratio.add(f(6.0)), ratio);
-        let hue = round_non_negative(ratio.mul(f(60.0)).div(f(360.0)).mul(f(255.0)));
+        let hue = ratio
+            .mul(f(60.0))
+            .div(f(360.0))
+            .mul(f(255.0))
+            .round_half_away();
         let hue = I32x::select(delta.eq_mask(k(0)), k(0), hue);
         // round((delta / max) * 255); a zero max has a zero delta.
-        let saturation =
-            round_non_negative(delta.to_f32().div(max.max(k(1)).to_f32()).mul(f(255.0)));
+        let saturation = delta
+            .to_f32()
+            .div(max.max(k(1)).to_f32())
+            .mul(f(255.0))
+            .round_half_away();
         [hue, saturation, max]
     }
 }

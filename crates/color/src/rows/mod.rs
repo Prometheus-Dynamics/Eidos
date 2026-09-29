@@ -15,9 +15,13 @@ pub(crate) use packed_rows::{
     ChannelSums, PackedAdjustmentPlan, PackedChannelOrderPlan, alpha_premultiply_row,
     alpha_unpremultiply_row, channel_sums_row, channel_swap_row, clear_unmasked_row,
     hsv_to_rgb_row, lab_to_rgb_row, lane_backend, luma_range_mask_row, native_lanes,
-    or_mask_into_row, or_masks_row, packed_row_hint, rgb_to_hsv_row, rgb_to_lab_row,
+    or_mask_into_row, or_masks_row, packed_lanes, packed_row_hint, rgb_to_hsv_row, rgb_to_lab_row,
     rgb_to_ycbcr_row, rgb_to_ycbcr_rows, rounded_luma_row, store_rgb, swap_red_blue_in_place_row,
     validate_luma_dst, ycbcr_to_rgb_row, ycbcr_to_rgb_rows, yuyv_luma_range_mask_row,
+};
+#[cfg(test)]
+pub(crate) use packed_rows::{
+    WIDE_RGB_TO_HSV, wide_hsv_to_rgb, wide_rgb_to_ycbcr, wide_ycbcr_to_rgb,
 };
 pub(crate) fn rgb_to_encoded_lab(rgb: crate::Rgb8) -> crate::Rgb8 {
     let (lab_f, xyz, encode) = color_math::rgb_to_encoded_lab_fixed_tables();

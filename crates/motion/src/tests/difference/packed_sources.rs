@@ -1,8 +1,8 @@
 use super::*;
 
-/// YUYV pairs keep `eidos_frame`'s stride-2 row, and packed pairs its
-/// packed rows where the lanes split channels pixel by pixel; every other
-/// same-class encoded pair runs on the vector lanes.
+/// Packed pairs keep `eidos_frame`'s packed rows and YUYV pairs its
+/// stride-2 row where their routes skip the lanes; every other same-class
+/// encoded pair runs on the vector lanes.
 fn expected_encoded_absolute_difference_backend(
     prev: eidos_frame::LumaSourceKind,
     current: eidos_frame::LumaSourceKind,
@@ -11,7 +11,7 @@ fn expected_encoded_absolute_difference_backend(
         eidos_frame::LumaSourceKind::PackedColor(prev_channels),
         eidos_frame::LumaSourceKind::PackedColor(current_channels),
     ) = (prev, current)
-        && !eidos_frame::vector::fast_channel_split()
+        && !crate::difference::packed_pairs_on_lanes(crate::lanes::PairRow::AbsDiff)
     {
         #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
         if prev_channels == current_channels
@@ -28,7 +28,8 @@ fn expected_encoded_absolute_difference_backend(
             eidos_frame::LumaSourceKind::Yuyv,
             eidos_frame::LumaSourceKind::Yuyv
         )
-    ) {
+    ) || crate::lanes::LumaLayout::of(prev).is_some()
+    {
         return super::super::vector_backend();
     }
     #[cfg(all(feature = "neon", target_arch = "aarch64"))]

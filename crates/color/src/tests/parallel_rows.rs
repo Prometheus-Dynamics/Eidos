@@ -102,7 +102,7 @@ fn ycbcr_rayon_rows_match_serial_rows_for_every_layout_pair() {
                     .expect("rgb to ycbcr");
                     (plane(&dst), op.metrics().selected_parallelism)
                 }),
-                two_worker_executor(eidos_frame::vector::fast_channel_split()),
+                two_worker_executor(crate::rows::packed_lanes(false)),
                 &format!("rgb_to_ycbcr {what}"),
             );
             assert_parallel_matches(
@@ -120,7 +120,7 @@ fn ycbcr_rayon_rows_match_serial_rows_for_every_layout_pair() {
                     .expect("ycbcr to rgb");
                     (plane(&dst), op.metrics().selected_parallelism)
                 }),
-                two_worker_executor(eidos_frame::vector::fast_channel_split()),
+                two_worker_executor(crate::rows::packed_lanes(false)),
                 &format!("ycbcr_to_rgb {what}"),
             );
         }
@@ -198,7 +198,7 @@ fn mask_rayon_rows_match_serial_rows() {
             if matches!(format, FixtureFormat::Rgba | FixtureFormat::Bgra) {
                 CvParallelismKind::Serial
             } else {
-                two_worker_executor(eidos_frame::vector::fast_channel_split())
+                two_worker_executor(crate::rows::packed_lanes(false))
             },
             &format!("apply mask {format:?}"),
         );

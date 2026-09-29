@@ -15,8 +15,7 @@ impl FrameCropper {
         self.metrics.select_path(CvPathKind::Native);
         self.metrics
             .select_backend(eidos_core::CvBackendKind::ScalarSpecialized);
-        let result = crop_frame(args);
-        finish_transform_metrics(&mut self.metrics, timer, result)
+        finish_transform_metrics(&mut self.metrics, timer, || crop_frame(args))
     }
 }
 

@@ -22,8 +22,7 @@ impl FrameRotator {
             CvDimensions::from(&descriptor),
             None,
         );
-        let result = rotate_frame(args);
-        finish_transform_metrics(&mut self.metrics, timer, result)
+        finish_transform_metrics(&mut self.metrics, timer, || rotate_frame(args))
     }
 }
 

@@ -147,6 +147,7 @@ impl MotionHighlighter {
                             .to_owned(),
                     })?;
                 let backend = write_row(mask_plane, frame_plane);
+                note(backend, pixels);
                 Ok((CvParallelismKind::Serial, 1, backend))
             } else {
                 let mask_rows = args.mask.as_frame().visible_rows(0)?;
@@ -181,16 +182,26 @@ impl MotionHighlighter {
     }
 }
 
+/// Whether `wide` runs the three-byte highlight lanes: additive blends
+/// measured 1.15x faster on x86-64 and 0.9x on the CM5; replace blends
+/// lose on both (0.77x, 0.89x).
+fn wide_highlight(blend: MotionHighlightBlendMode) -> bool {
+    blend == MotionHighlightBlendMode::Additive && cfg!(target_arch = "x86_64")
+}
+
 /// Whether the lane kernel runs instead of `eidos_frame`'s packed plans,
 /// chosen once per frame by measured speed. The lanes win only where they
-/// split three-byte pixels natively (AVX2, NEON) and the blend needs no
-/// widening: four-byte pixels keep the plans' in-place SSSE3/NEON shuffles,
-/// and without native splits the plans' word-at-a-time scalar rows are
-/// several times faster.
-fn highlight_on_lanes(channels: PackedChannels, blend: MotionHighlightBlendMode) -> bool {
+/// split three-byte pixels natively (AVX2, NEON), or on `wide` per
+/// [`wide_highlight`], and the blend needs no widening: four-byte pixels
+/// keep the plans' in-place SSSE3/NEON shuffles, and elsewhere the plans'
+/// word-at-a-time scalar rows are several times faster.
+pub(crate) fn highlight_on_lanes(
+    channels: PackedChannels,
+    blend: MotionHighlightBlendMode,
+) -> bool {
     channels.bytes_per_pixel() == 3
         && blend != MotionHighlightBlendMode::SourceOver
-        && eidos_frame::vector::fast_channel_split()
+        && crate::lanes::packed_lanes(wide_highlight(blend))
 }
 
 eidos_core::impl_cv_instrumented_op!(MotionHighlighter, CvOperationId::MotionHighlighter);

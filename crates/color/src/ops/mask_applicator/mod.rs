@@ -1,5 +1,9 @@
 use super::*;
 
+/// Whether `wide` clears unmasked pixels on the lanes: no consistent win
+/// (0.87-1.38x on x86-64 across runs, 0.95x on the CM5).
+const WIDE_CLEAR_UNMASKED: bool = false;
+
 static MASK_APPLICATOR_PATHS: [CvPathDeclaration; 6] =
     packed_native_paths(CvOperationId::ColorMaskApplicator);
 
@@ -26,13 +30,15 @@ impl MaskApplicator {
             validate_mask_dst(args.mask)?;
             let width = args.frame.plane_shape(0)?.width;
             let bpp = channels.bytes_per_pixel();
-            // The vector select needs native channel splits (AVX2, NEON);
-            // elsewhere the scalar word-wide select is faster.
-            let vector = eidos_frame::vector::fast_channel_split();
+            // The vector select needs native channel splits (AVX2, NEON), or
+            // `wide` per `WIDE_CLEAR_UNMASKED`; elsewhere the scalar
+            // word-wide select is faster.
+            let vector = crate::rows::packed_lanes(WIDE_CLEAR_UNMASKED);
             let mask_rows = args.mask.as_frame().visible_rows(0)?;
             let (rows, backend) =
                 eidos_frame::backend_tally::tally(CvBackendKind::ScalarSpecialized, || {
-                    let hint = crate::rows::packed_row_hint(vector);
+                    // Only native splits make the rows bandwidth-bound.
+                    let hint = crate::rows::packed_row_hint(crate::rows::packed_lanes(false));
                     // Four-byte rows are a cheap word select: at 1080p Rayon
                     // measured 0.65-1.07x of serial rows on 24 workers, no
                     // consistent win, so they stay serial.

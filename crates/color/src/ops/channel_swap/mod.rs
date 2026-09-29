@@ -1,6 +1,10 @@
 use super::*;
 use crate::ops::baseline::{channel_swap_frame, convert_packed_color_roi};
 
+/// Whether `wide` swaps red and blue in place on the lanes: 1.4x on
+/// x86-64, no gain on the CM5 (1.0x).
+const WIDE_SWAP_IN_PLACE: bool = cfg!(target_arch = "x86_64");
+
 const CHANNEL_SWAP_PATHS: [CvPathDeclaration; 36] =
     packed_conversion_paths(CvOperationId::ColorChannelSwap);
 const IN_PLACE_CHANNEL_SWAP_PATHS: [CvPathDeclaration; 6] =
@@ -145,8 +149,9 @@ impl InPlaceChannelSwap {
         let bpp = channels.bytes_per_pixel();
         let width = descriptor.width as usize;
         // Byte swaps only pay off on the vector lanes where the backend
-        // splits channels natively (AVX2, NEON).
-        let vector = eidos_frame::vector::fast_channel_split();
+        // splits channels natively (AVX2, NEON), and on `wide` per
+        // `WIDE_SWAP_IN_PLACE`.
+        let vector = crate::rows::packed_lanes(WIDE_SWAP_IN_PLACE);
         self.metrics.select_path(CvPathKind::Native);
         let (result, backend) =
             eidos_frame::backend_tally::tally(CvBackendKind::ScalarSpecialized, || {

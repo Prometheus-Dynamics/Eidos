@@ -17,6 +17,8 @@ use eidos_frame::{
 mod absolute;
 mod baseline;
 pub(crate) use baseline::StateRing;
+#[cfg(test)]
+pub(crate) use baseline::packed_pairs_on_lanes;
 mod frame_difference;
 mod heatmap;
 mod threshold;

@@ -157,9 +157,11 @@ fn run_packed_transform(
     let dst_bytes = width
         .saturating_mul(dst_channels.bytes_per_pixel())
         .saturating_mul(rows);
+    // Only native channel splits make the rows bandwidth-bound; the `wide`
+    // lanes keep the balanced gate.
     let hint = match transform {
         PackedColorTransform::Split(..) => {
-            crate::rows::packed_row_hint(eidos_frame::vector::fast_channel_split())
+            crate::rows::packed_row_hint(crate::rows::packed_lanes(false))
         }
         PackedColorTransform::Row(_) => eidos_frame::row_execution::RowExecutionWorkHint::Balanced,
     };
@@ -169,6 +171,7 @@ fn run_packed_transform(
         {
             let mut dst_rows = args.dst.visible_rows_mut(0)?;
             let backend = convert(src_channels, dst_channels, width, src_rows, &mut dst_rows)?;
+            eidos_frame::backend_tally::note(backend, width.saturating_mul(rows));
             return Ok(run(backend));
         }
         PackedColorTransform::Split(_, convert) | PackedColorTransform::Row(convert) => convert,

@@ -58,8 +58,11 @@ struct WarpOperationExecution {
 fn finish_warp_metrics(
     metrics: &mut CvMetricsState,
     timer: eidos_core::CvTimer,
-    result: EidosResult<WarpOperationExecution>,
+    work: impl FnOnce() -> EidosResult<WarpOperationExecution>,
 ) -> EidosResult<()> {
+    let result = crate::helpers::tally_output(work, |execution| {
+        (execution.kernel.backend, execution.output_pixels)
+    });
     if let Ok(execution) = &result {
         metrics.select_path(CvPathKind::Native);
         metrics.select_backend(execution.kernel.backend);
@@ -124,7 +127,7 @@ impl Remapper {
             CvDimensions::from(&src_descriptor),
             None,
         );
-        finish_warp_metrics(&mut self.metrics, timer, remap_apply(args))
+        finish_warp_metrics(&mut self.metrics, timer, || remap_apply(args))
     }
 
     pub fn apply_window(&mut self, args: RemapWindowArgs<'_>) -> EidosResult<()> {
@@ -139,7 +142,7 @@ impl Remapper {
                 height: args.dst_window.height,
             }),
         );
-        finish_warp_metrics(&mut self.metrics, timer, remap_apply_window(args))
+        finish_warp_metrics(&mut self.metrics, timer, || remap_apply_window(args))
     }
 
     pub fn apply_fixed_point(&mut self, args: FixedPointRemapArgs<'_>) -> EidosResult<()> {
@@ -151,7 +154,7 @@ impl Remapper {
             CvDimensions::from(&src_descriptor),
             None,
         );
-        finish_warp_metrics(&mut self.metrics, timer, remap_apply_fixed_point(args))
+        finish_warp_metrics(&mut self.metrics, timer, || remap_apply_fixed_point(args))
     }
 
     pub fn apply_fixed_point_window(
@@ -169,11 +172,9 @@ impl Remapper {
                 height: args.dst_window.height,
             }),
         );
-        finish_warp_metrics(
-            &mut self.metrics,
-            timer,
-            remap_apply_fixed_point_window(args),
-        )
+        finish_warp_metrics(&mut self.metrics, timer, || {
+            remap_apply_fixed_point_window(args)
+        })
     }
 
     pub fn apply_prepared(&mut self, args: PreparedRemapArgs<'_>) -> EidosResult<()> {
@@ -185,7 +186,7 @@ impl Remapper {
             CvDimensions::from(&src_descriptor),
             None,
         );
-        finish_warp_metrics(&mut self.metrics, timer, remap_apply_prepared(args))
+        finish_warp_metrics(&mut self.metrics, timer, || remap_apply_prepared(args))
     }
 
     pub fn apply_prepared_window(&mut self, args: PreparedRemapWindowArgs<'_>) -> EidosResult<()> {
@@ -200,7 +201,9 @@ impl Remapper {
                 height: args.dst_window.height,
             }),
         );
-        finish_warp_metrics(&mut self.metrics, timer, remap_apply_prepared_window(args))
+        finish_warp_metrics(&mut self.metrics, timer, || {
+            remap_apply_prepared_window(args)
+        })
     }
 }
 
@@ -709,7 +712,7 @@ impl FrameWarper {
             CvDimensions::from(&src_descriptor),
             None,
         );
-        finish_warp_metrics(&mut self.metrics, timer, warp_affine_apply(args))
+        finish_warp_metrics(&mut self.metrics, timer, || warp_affine_apply(args))
     }
 
     pub fn warp_affine_window(&mut self, args: WarpAffineWindowArgs<'_>) -> EidosResult<()> {
@@ -724,7 +727,7 @@ impl FrameWarper {
                 height: args.dst_window.height,
             }),
         );
-        finish_warp_metrics(&mut self.metrics, timer, warp_affine_window_apply(args))
+        finish_warp_metrics(&mut self.metrics, timer, || warp_affine_window_apply(args))
     }
 
     pub fn warp_perspective(&mut self, args: WarpPerspectiveArgs<'_>) -> EidosResult<()> {
@@ -736,7 +739,7 @@ impl FrameWarper {
             CvDimensions::from(&src_descriptor),
             None,
         );
-        finish_warp_metrics(&mut self.metrics, timer, warp_perspective_apply(args))
+        finish_warp_metrics(&mut self.metrics, timer, || warp_perspective_apply(args))
     }
 
     pub fn warp_perspective_window(
@@ -754,11 +757,9 @@ impl FrameWarper {
                 height: args.dst_window.height,
             }),
         );
-        finish_warp_metrics(
-            &mut self.metrics,
-            timer,
-            warp_perspective_window_apply(args),
-        )
+        finish_warp_metrics(&mut self.metrics, timer, || {
+            warp_perspective_window_apply(args)
+        })
     }
 }
 

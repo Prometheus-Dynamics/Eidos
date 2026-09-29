@@ -103,28 +103,39 @@ impl RunningVarianceBackground {
             });
         }
         let was_initialized = self.is_initialized();
-        let (execution, backend) = backend_tally::tally(CvBackendKind::ScalarSpecialized, || {
-            if !was_initialized {
-                self.initialize(source_rows, args.dst.as_frame_mut())
-            } else if self.width != source_rows.width() || self.height != source_rows.len() {
-                Err(EidosError::IncompatibleFrames {
-                    reason: "running-variance background model dimensions differ from source frame",
-                })
-            } else {
-                let result = update_variance_rows(
-                    self.config,
-                    source_rows,
-                    &mut self.mean,
-                    &mut self.variance,
-                    args.dst.as_frame_mut(),
-                );
-                if result.is_ok() {
-                    self.frames = self.frames.saturating_add(1);
+        let (execution, noted) = backend_tally::tally_summary(
+            CvBackendKind::ScalarSpecialized,
+            || {
+                if !was_initialized {
+                    self.initialize(source_rows, args.dst.as_frame_mut())
+                } else if self.width != source_rows.width() || self.height != source_rows.len() {
+                    Err(EidosError::IncompatibleFrames {
+                        reason: "running-variance background model dimensions differ from source frame",
+                    })
+                } else {
+                    let result = update_variance_rows(
+                        self.config,
+                        source_rows,
+                        &mut self.mean,
+                        &mut self.variance,
+                        args.dst.as_frame_mut(),
+                    );
+                    if result.is_ok() {
+                        self.frames = self.frames.saturating_add(1);
+                    }
+                    result
                 }
-                result
-            }
-        });
+            },
+        );
         if let Ok(report) = &execution {
+            let backend = noted.backend;
+            if noted.pixels == 0 {
+                // Scalar rows and model initialization do not note.
+                backend_tally::note(
+                    backend,
+                    (descriptor.width as usize).saturating_mul(descriptor.height as usize),
+                );
+            }
             self.metrics.select_backend(backend);
             record_background_parallelism(&mut self.metrics, *report);
             let pixels = u64::from(descriptor.width) * u64::from(descriptor.height);

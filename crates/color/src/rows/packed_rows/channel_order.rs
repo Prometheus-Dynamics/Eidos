@@ -58,17 +58,17 @@ impl PackedChannelOrderPlan {
             kind => {
                 let (src_bpp, dst_bpp) = kind.bytes_per_pixel();
                 let pixels = width.min(src.len() / src_bpp).min(dst.len() / dst_bpp);
-                let (vectorized, backend) = eidos_frame::vector::dispatch(ReorderRow {
+                if !super::packed_lanes(WIDE_REORDER) {
+                    scalar_reorder_row(kind, pixels, src, dst);
+                    return CvBackendKind::ScalarSpecialized;
+                }
+                eidos_frame::vector::dispatch(ReorderRow {
                     kind,
                     pixels,
                     src,
                     dst,
-                });
-                if vectorized {
-                    backend
-                } else {
-                    CvBackendKind::ScalarSpecialized
-                }
+                })
+                .1
             }
         }
     }
@@ -84,15 +84,10 @@ struct ReorderRow<'a> {
 }
 
 impl eidos_frame::vector::U8Kernel for ReorderRow<'_> {
-    /// Whether the row ran on the vector lanes rather than scalar word code.
-    type Output = bool;
+    type Output = ();
 
     #[inline(always)]
-    fn run<V: U8x>(self) -> bool {
-        if !V::FAST_CHANNEL_SPLIT {
-            scalar_reorder_row(self.kind, self.pixels, self.src, self.dst);
-            return false;
-        }
+    fn run<V: U8x>(self) {
         let (src_bpp, dst_bpp) = self.kind.bytes_per_pixel();
         let full = self.pixels / V::LANES * V::LANES;
         for start in (0..full).step_by(V::LANES) {
@@ -109,12 +104,10 @@ impl eidos_frame::vector::U8Kernel for ReorderRow<'_> {
                 &mut self.dst[pixel * dst_bpp..],
             );
         }
-        true
     }
 }
 
-/// Reorders a row with scalar word code, for backends without native
-/// channel shuffles.
+/// Reorders a row with scalar word code, where the lanes lose.
 fn scalar_reorder_row(kind: PackedChannelOrderKind, pixels: usize, src: &[u8], dst: &mut [u8]) {
     match kind {
         PackedChannelOrderKind::Swap3 => swap_rgb_bgr_row_3(pixels, src, dst),
@@ -174,6 +167,12 @@ enum PackedChannelOrderKind {
     DropAlpha,
     SwapDropAlpha,
 }
+
+/// `wide` keeps the word rows for every reorder: on 1080p rows the lanes
+/// measured 0.8x (three-byte swaps), 0.9-1.0x (adding alpha) and 0.7x
+/// (dropping alpha) of them on x86-64, and 0.86x, 0.77-0.93x and 0.4-0.7x
+/// on the CM5.
+const WIDE_REORDER: bool = false;
 
 impl PackedChannelOrderKind {
     /// Source and destination bytes per pixel.
@@ -480,6 +479,43 @@ pub(crate) fn rgba_offsets(channels: PackedChannels) -> RgbaOffsets {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Lanes against the scalar word rows on 1080p rows for each reorder,
+    /// interleaved; minimums are printed. `-- --ignored --nocapture`.
+    #[test]
+    #[ignore = "timing"]
+    #[allow(clippy::print_stdout, reason = "the timing report")]
+    fn time_reorder_lanes_against_the_word_rows() {
+        use PackedChannelOrderKind::*;
+        let pixels = 1920;
+        let src: Vec<u8> = (0..pixels * 4).map(|i| (i * 7 + 3) as u8).collect();
+        let mut dst = vec![0u8; pixels * 4];
+        for kind in [Swap3, AddAlpha, SwapAddAlpha, DropAlpha, SwapDropAlpha] {
+            let mut best = [u128::MAX; 2];
+            for _ in 0..300 {
+                for (route, best) in best.iter_mut().enumerate() {
+                    let start = std::time::Instant::now();
+                    for _ in 0..16 {
+                        let (src, dst) =
+                            (std::hint::black_box(&src), std::hint::black_box(&mut dst));
+                        if route == 0 {
+                            scalar_reorder_row(kind, pixels, src, dst);
+                        } else {
+                            eidos_frame::vector::dispatch(ReorderRow {
+                                kind,
+                                pixels,
+                                src,
+                                dst,
+                            });
+                        }
+                        std::hint::black_box(&dst[..]);
+                    }
+                    *best = (*best).min(start.elapsed().as_nanos() / 16);
+                }
+            }
+            println!("{kind:?} ns/row: word {} lanes {}", best[0], best[1]);
+        }
+    }
 
     #[test]
     fn channel_order_plan_specializes_every_physical_layout_pair() {

@@ -102,8 +102,8 @@ pub(crate) fn sum_scene_rows(
 /// Whether the lane sum beats `eidos_frame`'s rows for this pair, as
 /// measured per backend. Native rows keep the x86 and NEON sum-of-absolute-
 /// differences instructions, which the lanes lack; packed rows keep the
-/// scalar rows where the lanes split channels pixel by pixel, except on
-/// `wide`, whose arithmetic still wins there.
+/// scalar rows on SSE2 and the portable arrays, and take the lanes on
+/// `wide`.
 fn lanes_sum_faster(prev: LumaSourceKind, current: LumaSourceKind) -> bool {
     let backend = selected_backend();
     match (prev, current) {
@@ -114,7 +114,7 @@ fn lanes_sum_faster(prev: LumaSourceKind, current: LumaSourceKind) -> bool {
             backend,
             CvBackendKind::PortableSimd | CvBackendKind::ScalarSpecialized
         ),
-        _ => eidos_frame::vector::fast_channel_split() || backend == CvBackendKind::PortableSimd,
+        _ => crate::lanes::packed_lanes(true),
     }
 }
 

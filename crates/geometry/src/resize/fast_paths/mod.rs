@@ -3,6 +3,7 @@ use super::*;
 #[cfg(all(feature = "neon", target_arch = "aarch64"))]
 mod neon;
 mod vector;
+pub(crate) use vector::{HalfRow, half_lanes};
 #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
 mod x86;
 
@@ -1165,10 +1166,11 @@ fn resize_nearest_half_row_u8(src: &[u8], dst: &mut [u8]) -> CvBackendKind {
 }
 
 fn resize_area_half_row_u8(row0: &[u8], row1: &[u8], dst: &mut [u8], bpp: usize) -> CvBackendKind {
-    if bpp == 3
-        && let Some(backend) = vector::area_half_row_packed3([row0, row1], dst)
-    {
-        return backend;
+    if bpp == 3 && half_lanes(HalfRow::AreaPacked3) {
+        return vector::area_half_row_packed3([row0, row1], dst);
+    }
+    if bpp == 1 && half_lanes(HalfRow::AreaLuma) {
+        return vector::area_half_row_luma([row0, row1], dst);
     }
     if bpp == 1 {
         let (written, vector_backend) = vector_resize_area_half_row_u8(row0, row1, dst);
@@ -1221,10 +1223,8 @@ fn resize_nearest_half_row_rgb3(src: &[u8], dst: &mut [u8]) -> CvBackendKind {
     if written_pixels * 3 == dst.len() {
         return vector_backend;
     }
-    if written_pixels == 0
-        && let Some(backend) = vector::nearest_half_row_packed3(src, dst)
-    {
-        return backend;
+    if written_pixels == 0 && half_lanes(HalfRow::NearestPacked3) {
+        return vector::nearest_half_row_packed3(src, dst);
     }
     resize_nearest_half_row_rgb3_scalar(&src[written_pixels * 6..], &mut dst[written_pixels * 3..]);
     if written_pixels == 0 {

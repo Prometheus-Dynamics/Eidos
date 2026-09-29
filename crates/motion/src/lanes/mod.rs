@@ -24,14 +24,37 @@ pub(crate) fn selected_backend() -> CvBackendKind {
     dispatch(Probe).1
 }
 
+/// Whether a kernel that splits packed pixels runs on the lanes, checked
+/// once per frame. Backends that split channels natively (AVX2, NEON)
+/// always take them and SSE2 and the portable arrays never do; `wide` takes
+/// them where the operation measured faster there, which the caller passes
+/// as `wide`.
+pub(crate) fn packed_lanes(wide: bool) -> bool {
+    struct Probe;
+    impl U8Kernel for Probe {
+        type Output = bool;
+        fn run<V: U8x>(self) -> bool {
+            V::FAST_CHANNEL_SPLIT
+        }
+    }
+    let (native, backend) = dispatch(Probe);
+    native || (wide && backend == CvBackendKind::PortableSimd)
+}
+
+/// Whether YUYV luma is split on the lanes with `U8x::load2` on `wide`,
+/// whose native unzip made pair rows 2.2-2.8x faster than `eidos_frame`'s
+/// strided rows on x86-64 and 1.2-1.9x on the CM5. Every other backend
+/// keeps the strided rows: the lanes measured 1.15x slower on AVX2.
+const WIDE_YUYV: bool = true;
+
 /// How a luma row is stored, for sources the vector loads can split.
-/// YUYV keeps `eidos_frame`'s strided rows: split with `U8x::load2`, the
-/// lanes measured 1.15x slower on AVX2 and 1.7x slower on `wide`, whose
-/// `load2` gathers pixel by pixel.
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum LumaLayout {
     Native,
     Packed(PackedChannels),
+    /// Luma at the even bytes of YUYV pairs, only where [`WIDE_YUYV`] puts
+    /// it on the lanes.
+    Yuyv,
 }
 
 impl LumaLayout {
@@ -39,7 +62,9 @@ impl LumaLayout {
         match kind {
             LumaSourceKind::Native | LumaSourceKind::Nv12 => Some(Self::Native),
             LumaSourceKind::PackedColor(channels) => Some(Self::Packed(channels)),
-            LumaSourceKind::Yuyv => None,
+            LumaSourceKind::Yuyv => (WIDE_YUYV
+                && selected_backend() == CvBackendKind::PortableSimd)
+                .then_some(Self::Yuyv),
         }
     }
 
@@ -47,6 +72,7 @@ impl LumaLayout {
         match self {
             Self::Native => 1,
             Self::Packed(channels) => channels.bytes_per_pixel(),
+            Self::Yuyv => 2,
         }
     }
 }
@@ -86,6 +112,17 @@ impl<const BPP: usize, const R: usize, const B: usize> LumaLoad for PackedLoad<B
     }
 }
 
+/// YUYV pairs: luma is the even byte of each pixel.
+#[derive(Clone, Copy)]
+struct YuyvLoad;
+
+impl LumaLoad for YuyvLoad {
+    #[inline(always)]
+    fn load<W: U8x>(self, row: &[u8], x: usize) -> W {
+        W::load2(&row[2 * x..])[0]
+    }
+}
+
 type RgbLoad = PackedLoad<3, 0, 2>;
 type BgrLoad = PackedLoad<3, 2, 0>;
 type RgbaLoad = PackedLoad<4, 0, 2>;
@@ -101,6 +138,7 @@ impl LumaLoad for LumaLayout {
             Self::Packed(PackedChannels::Bgr) => BgrLoad {}.load(row, x),
             Self::Packed(PackedChannels::Rgba) => RgbaLoad {}.load(row, x),
             Self::Packed(PackedChannels::Bgra) => BgraLoad {}.load(row, x),
+            Self::Yuyv => YuyvLoad.load(row, x),
         }
     }
 }
@@ -258,6 +296,7 @@ fn dispatch_pair<K: PairKernel>(
         (Packed(PackedChannels::Bgra), Packed(PackedChannels::Bgra)) => {
             run!(BgraLoad {}, BgraLoad {})
         }
+        (LumaLayout::Yuyv, LumaLayout::Yuyv) => run!(YuyvLoad, YuyvLoad),
         (prev_layout, current_layout) => run!(prev_layout, current_layout),
     }
 }

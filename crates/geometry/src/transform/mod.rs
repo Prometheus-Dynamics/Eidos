@@ -66,8 +66,11 @@ impl TransformExecution {
 fn finish_transform_metrics(
     metrics: &mut CvMetricsState,
     timer: eidos_core::CvTimer,
-    result: EidosResult<TransformExecution>,
+    work: impl FnOnce() -> EidosResult<TransformExecution>,
 ) -> EidosResult<()> {
+    let result = crate::helpers::tally_output(work, |execution| {
+        (execution.backend, execution.pixels as usize)
+    });
     if let Ok(execution) = &result {
         metrics.select_path(CvPathKind::Native);
         metrics.select_backend(execution.backend);
@@ -185,17 +188,33 @@ fn reverse_luma_row(src: &[u8], dst: &mut [u8]) {
     }
 }
 
-/// Whether luma reverses on the vector layer: only where lane reversal is a
-/// native shuffle (AVX2, NEON). The `wide` and array reversals measured 2-3x
-/// slower than `u128::swap_bytes`.
+/// Whether `wide` reverses luma on the lanes: 0.6-0.85x of
+/// `u128::swap_bytes` on x86-64, no gain on the CM5.
+const WIDE_LUMA_REVERSE: bool = false;
+
+/// Whether luma reverses on the vector layer: where lane reversal is a
+/// native shuffle (AVX2, NEON), and on `wide` per [`WIDE_LUMA_REVERSE`].
+/// The array reversals measured 2-3x slower than `u128::swap_bytes`.
 ///
 /// Packed pixels stay on the scalar word code: reversed per channel through
 /// `load3`/`load4` they measured 1.2-2.5x slower even on AVX2. Four-byte
 /// pixels reversed whole with `U8x::reverse_quads` (one `vpermd`) were still
 /// 1.1-1.4x slower on AVX2 (Myra flip and rotate-180 cells) than the
 /// existing word copies, which horizontal flips also run in row tiles.
-fn vector_luma_reverse() -> bool {
-    eidos_frame::vector::fast_channel_split()
+pub(crate) fn vector_luma_reverse() -> bool {
+    crate::helpers::Lanes::selected().take(WIDE_LUMA_REVERSE)
+}
+
+/// Whether `wide` rotates luma through lane tiles, whose native zips made
+/// quarter turns 1.35-1.4x faster than the word transposes on x86-64 and
+/// 1.1-1.3x on the CM5.
+const WIDE_ROTATE: bool = true;
+
+/// Whether luma quarter turns run on lane tiles, checked once per frame:
+/// where channel moves are native (AVX2, NEON), and on `wide` per
+/// [`WIDE_ROTATE`]. SSE2 and the portable arrays keep the word code.
+pub(crate) fn luma_rotate_lanes() -> bool {
+    crate::helpers::Lanes::selected().take(WIDE_ROTATE)
 }
 
 /// Reverses a luma row reading `src` forward, like [`reverse_luma_row`].

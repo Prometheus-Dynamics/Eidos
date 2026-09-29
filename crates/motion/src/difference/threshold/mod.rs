@@ -126,7 +126,14 @@ impl ThresholdDifference {
                     args.dst.as_frame_mut(),
                     &mut self.state_ring,
                     &mut self.state_tags,
-                ),
+                )
+                // The serial rows do not note what they write.
+                .inspect(|&backend| {
+                    eidos_frame::backend_tally::note(
+                        backend,
+                        (descriptor.width as usize).saturating_mul(descriptor.height as usize),
+                    );
+                }),
                 ExecutionSummary::serial(),
             ),
             Err(err) => (Err(err), ExecutionSummary::serial()),

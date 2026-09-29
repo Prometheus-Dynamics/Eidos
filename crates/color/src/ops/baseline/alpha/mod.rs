@@ -1,5 +1,9 @@
 pub(crate) use super::*;
 
+/// Whether `wide` unpremultiplies on the lanes: 0.6x of the scalar table on
+/// x86-64 rows.
+const WIDE_UNPREMULTIPLY: bool = false;
+
 pub(crate) struct AlphaRowsExecution {
     pub(crate) rows: Option<eidos_frame::row_execution::RowExecutionReport>,
     pub(crate) channels: PackedChannels,
@@ -34,9 +38,10 @@ pub(crate) fn alpha_rows(
     };
     let width = frame.plane_shape(0)?.width;
     // Unpremultiplying divides by each pixel's alpha, in `f32` lanes where
-    // channels split natively (AVX2, NEON); SSE2 and the portable lanes
-    // measured slower than the scalar table.
-    let vector_unpremultiply = eidos_frame::vector::fast_channel_split();
+    // channels split natively (AVX2, NEON) and on `wide` per
+    // `WIDE_UNPREMULTIPLY`; SSE2 and the portable arrays measured slower
+    // than the scalar table.
+    let vector_unpremultiply = crate::rows::packed_lanes(WIDE_UNPREMULTIPLY);
     let (rows, backend) =
         eidos_frame::backend_tally::tally(CvBackendKind::ScalarSpecialized, || {
             eidos_frame::row_execution::for_each_visible_row_mut(frame, 0, |_, row| {

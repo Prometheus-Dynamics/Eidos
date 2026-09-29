@@ -62,6 +62,12 @@ impl HeatMapFade {
         if let Ok(execution) = &result {
             execution.record_into(&mut self.metrics);
             let pixels = u64::from(descriptor.width) * u64::from(descriptor.height);
+            // `eidos_frame`'s rows do not note; the selected backend wrote
+            // every pixel.
+            eidos_frame::backend_tally::note(
+                self.metrics.metrics().selected_backend,
+                pixels as usize,
+            );
             self.metrics.record_pixels(pixels, pixels);
             self.metrics.record_io_bytes(pixels, pixels);
         }
