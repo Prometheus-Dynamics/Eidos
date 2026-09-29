@@ -89,8 +89,6 @@ mask,remove_small_holes,x86,component labeling plus per-component area
 mask,remove_small_holes,neon,component labeling plus per-component area
 mask,remove_small_holes,rayon,component labeling plus per-component area
 mask,remove_small_noise,portable-simd,component labeling plus per-component area
-mask,remove_small_noise,x86,component labeling plus per-component area
-mask,remove_small_noise,neon,component labeling plus per-component area
 mask,remove_small_noise,rayon,component labeling plus per-component area
 mask,distance_transform,portable-simd,forward and backward chamfer raster scans with a row-to-row dependency
 mask,distance_transform,x86,forward and backward chamfer raster scans with a row-to-row dependency
