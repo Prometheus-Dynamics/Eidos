@@ -186,6 +186,15 @@ def summary_markdown(ledger: list[dict[str, str]]) -> str:
     return "\n".join(lines) + "\n"
 
 
+def aarch64_runner(runner: str | None) -> str | None:
+    """A runner script path resolved from the repo, or a bare command such as
+    `qemu-aarch64-static` found on PATH."""
+    if not runner:
+        return None
+    path = pathlib.Path(runner)
+    return str(path.resolve()) if path.exists() else runner
+
+
 def run_profile(axis: str, out_dir: pathlib.Path, runner: str | None, remote: str | None) -> None:
     profile = PROFILES[axis]
     command = [
@@ -194,22 +203,25 @@ def run_profile(axis: str, out_dir: pathlib.Path, runner: str | None, remote: st
     ]
     env = dict(os.environ)
     # A remote profile runs on the board in the runner's working directory, so
-    # it writes a relative report directory there and this copies it back.
+    # it writes a relative report directory there and this copies it back. A
+    # local runner (an emulator such as qemu-aarch64-static, without
+    # --aarch64-remote) shares this filesystem and writes the report in place.
     report_dir = str(out_dir)
     if profile["target"]:
-        if not runner or not remote:
-            raise SystemExit(f"axis {axis} needs --aarch64-runner and --aarch64-remote")
+        if not runner:
+            raise SystemExit(f"axis {axis} needs --aarch64-runner (and --aarch64-remote for a board)")
         target_env = profile["target"].upper().replace("-", "_")
         env.setdefault(f"CARGO_TARGET_{target_env}_LINKER", "rust-lld")
         env[f"CARGO_TARGET_{target_env}_RUNNER"] = runner
         command += ["--target", profile["target"]]
-        report_dir = f"coverage-{axis}"
+        if remote:
+            report_dir = f"coverage-{axis}"
     command += [
         "--", "--metrics-dir", report_dir, "--iterations", "1", "--sizes", profile["size"],
     ]
     print(f"[{axis}] {' '.join(command)}", file=sys.stderr)
     subprocess.run(command, cwd=ROOT, env=env, check=True)
-    if profile["target"]:
+    if profile["target"] and remote:
         host, _, remote_dir = remote.partition(":")
         out_dir.mkdir(parents=True, exist_ok=True)
         fetch = subprocess.Popen(
@@ -246,7 +258,7 @@ def main() -> int:
         obs_dirs = {}
         for axis in AXES:
             out_dir = args.work_dir.resolve() / axis
-            run_profile(axis, out_dir, str(pathlib.Path(args.aarch64_runner).resolve()) if args.aarch64_runner else None, args.aarch64_remote)
+            run_profile(axis, out_dir, aarch64_runner(args.aarch64_runner), args.aarch64_remote)
             obs_dirs[axis] = out_dir
     else:
         obs_dirs = {}
