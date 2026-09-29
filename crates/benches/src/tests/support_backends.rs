@@ -50,7 +50,13 @@ fn color_packed_support_reports_expected_backend_labels() {
         expected_backend_with_specialized_fallback(eidos_core::X86Feature::Ssse3);
     // YCbCr takes the vector kernel where channels split natively (AVX2,
     // NEON); otherwise the scalar rows, whose SSE4.1 kernel covers RGBA pairs.
-    let expected_ycbcr = if expected_backend_with_specialized_fallback(eidos_core::X86Feature::Avx2)
+    // On `wide` alone, x86-64 runs YCbCr on the lanes for every layout pair;
+    // AArch64 does so only where red and blue swap, which these cells don't.
+    let expected_ycbcr = if vector_backend() == eidos_core::CvBackendKind::PortableSimd
+        && cfg!(target_arch = "x86_64")
+    {
+        "portable-simd"
+    } else if expected_backend_with_specialized_fallback(eidos_core::X86Feature::Avx2)
         == "scalar-specialized"
     {
         expected_backend_with_specialized_fallback(eidos_core::X86Feature::Sse41)
@@ -373,7 +379,10 @@ fn derived_luma_support_reports_expected_backend_labels() {
     let vector = vector_backend();
     let vector_label = vector_backend_label(vector);
     let splits_packed = eidos_frame::vector::fast_channel_split();
-    let motion_packed = if splits_packed {
+    // `wide` also runs packed pairs on the lanes, on x86-64 only.
+    let motion_packed = if splits_packed
+        || (vector == eidos_core::CvBackendKind::PortableSimd && cfg!(target_arch = "x86_64"))
+    {
         vector_label
     } else {
         expected_specialized_ssse3
