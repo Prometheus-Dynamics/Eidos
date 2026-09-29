@@ -10,6 +10,7 @@ use eidos_frame::{
     try_ycbcr_to_rgb_packed_row_accelerated, write_rgb8,
 };
 
+mod adjust_vector;
 mod channel_order;
 mod decoded_hsv_rows;
 mod encoded_hsv_rows;
@@ -35,10 +36,25 @@ pub(crate) struct PackedAdjustmentPlan {
     channels: PackedChannels,
     width: usize,
     lut: Option<[u8; 256]>,
+    /// `lut` as lane arithmetic, where it is affine and the lanes win.
+    affine: Option<adjust_vector::AffineBytes>,
     /// Whether `lut` runs on vector lanes: where table lookups are native
     /// byte shuffles (AVX2, NEON), and on `wide` per [`WIDE_COLOR_TABLE`];
     /// SSE2 and the portable arrays keep the scalar table loop.
     vector_table: bool,
+}
+
+/// Whether the affine adjustment rows run for `channels` on this backend:
+/// on every native backend (1.3-1.4x the lane tables on AVX2), and on
+/// `wide` for three-byte rows only (1.2x the scalar table on x86-64; four-
+/// byte rows measured 0.94x, its alpha select being portable). The portable
+/// arrays keep the scalar table.
+fn affine_lanes(channels: PackedChannels) -> bool {
+    match lane_backend() {
+        CvBackendKind::ScalarSpecialized => false,
+        CvBackendKind::PortableSimd => channels.bytes_per_pixel() == 3,
+        _ => true,
+    }
 }
 
 /// `wide` has no native `lookup256`: the lane table gathers byte by byte
@@ -50,11 +66,16 @@ impl PackedAdjustmentPlan {
         let lut =
             (config.saturation == 1.0 && config.hue_degrees == 0.0).then(|| adjustment_lut(config));
         let vector_table = lut.is_some() && packed_lanes(WIDE_COLOR_TABLE);
+        let affine = lut
+            .as_ref()
+            .filter(|_| affine_lanes(channels))
+            .and_then(|lut| adjust_vector::AffineBytes::fit(lut, config.contrast));
         Self {
             config,
             channels,
             width,
             lut,
+            affine,
             vector_table,
         }
     }
@@ -62,6 +83,22 @@ impl PackedAdjustmentPlan {
     /// Adjusts one row in place and returns the backend that wrote it.
     pub(crate) fn apply_row(&self, row: &mut [u8]) -> CvBackendKind {
         if let Some(lut) = &self.lut {
+            if let Some(form) = self.affine {
+                let alpha = self.channels.bytes_per_pixel() == 4;
+                let bytes = (self.width * self.channels.bytes_per_pixel()).min(row.len());
+                let row = &mut row[..bytes];
+                let (done, backend) = adjust_vector::affine_bytes_row(form, alpha, row);
+                for (index, byte) in row.iter_mut().enumerate().skip(done) {
+                    if !(alpha && index % 4 == 3) {
+                        *byte = lut[usize::from(*byte)];
+                    }
+                }
+                return if 2 * done > bytes {
+                    backend
+                } else {
+                    CvBackendKind::ScalarSpecialized
+                };
+            }
             if self.vector_table {
                 return pixel_vector::color_table_row(self.channels, lut, self.width, row);
             }

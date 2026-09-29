@@ -439,6 +439,7 @@ pub struct LaplacianOfGaussian {
     pub(crate) blurred: Vec<u8>,
     pub(crate) gaussian_sums: Vec<u32>,
     pub(crate) gaussian_vertical_sums: Vec<u32>,
+    pub(crate) radius1: crate::edges::LogRadius1Scratch,
     pub(crate) derived_luma: eidos_frame::derived_luma::DerivedLumaPlane,
     pub(crate) metrics: CvMetricsState,
 }

@@ -48,7 +48,7 @@ impl ChannelSwap {
             });
         if let Ok(execution) = &result {
             self.metrics.select_backend(backend);
-            record_row_parallelism(&mut self.metrics, execution.rows);
+            execution.rows.record_into(&mut self.metrics);
             let pixels = u64::from(input.width) * u64::from(input.height);
             self.metrics.record_pixels(pixels, pixels);
             self.metrics.record_io_bytes(

@@ -105,6 +105,11 @@ impl<const SLOTS: usize> LumaRing<SLOTS> {
         width.saturating_mul(SLOTS)
     }
 
+    /// Bytes the ring holds.
+    pub(crate) fn capacity_bytes(&self) -> usize {
+        self.rows.capacity()
+    }
+
     /// Decodes source row `y` into its slot unless it is already there.
     pub(crate) fn ensure(
         &mut self,

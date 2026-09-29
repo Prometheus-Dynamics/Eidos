@@ -502,9 +502,11 @@ fn color_pointwise_capabilities_and_metrics_report_real_routes() {
             frame: &mut adjusted,
         })
         .expect("adjust");
+    // Two pixels fill no register of the affine lanes, and the other
+    // backends map this table with scalar loops.
     assert_eq!(
         adjust.metrics().selected_backend,
-        super::super::helpers::expected_packed_lanes_backend(false)
+        CvBackendKind::ScalarSpecialized
     );
     assert_eq!(adjust.metrics().selected_path, CvPathKind::Native);
 

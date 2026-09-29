@@ -1,7 +1,7 @@
 pub(crate) use super::*;
 
 pub(crate) struct PackedColorRowExecution {
-    pub(crate) rows: eidos_frame::row_execution::RowExecutionReport,
+    pub(crate) rows: eidos_frame::row_execution::ExecutionSummary,
     pub(crate) src_channels: PackedChannels,
     pub(crate) dst_channels: PackedChannels,
 }
@@ -38,9 +38,27 @@ pub(crate) fn channel_swap_frame(
             eidos_core::CvBackendKind::ScalarSpecialized,
             width.saturating_mul(height),
         );
-        rows
+        rows.into()
     } else {
         validate_no_alias_if_required(src.frame(), dst_frame)?;
+        let height = args.src.plane_shape(0)?.height;
+        // Tight frames the scheduler keeps serial convert as one row,
+        // sparing the per-row setup.
+        if !eidos_frame::row_execution::auto_prefers_rayon(
+            height,
+            dst_frame.plane_shape(0)?.row_bytes * height,
+        ) && let Some(src_plane) = src.frame().try_as_contiguous_visible_plane(0)?
+            && let Some(dst_plane) = dst_frame.try_as_contiguous_visible_plane_mut(0)?
+        {
+            let pixels = width.saturating_mul(height);
+            let backend = crate::rows::channel_swap_row(plan, pixels, src_plane, dst_plane);
+            eidos_frame::backend_tally::note(backend, pixels);
+            return Ok(PackedColorRowExecution {
+                rows: eidos_frame::row_execution::ExecutionSummary::serial(),
+                src_channels,
+                dst_channels,
+            });
+        }
         let src_rows = src.frame().visible_rows(0)?;
         eidos_frame::row_execution::for_each_visible_row_mut(dst_frame, 0, |y, dst_row| {
             let src_row = src_rows.row(y).ok_or(EidosError::InvalidFrameDescriptor {
@@ -50,6 +68,7 @@ pub(crate) fn channel_swap_frame(
             eidos_frame::backend_tally::note(backend, width);
             Ok(())
         })?
+        .into()
     };
     Ok(PackedColorRowExecution {
         rows,

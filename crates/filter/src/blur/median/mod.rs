@@ -202,9 +202,40 @@ impl MedianBlur {
             Option<row_execution::RowExecutionReport>,
             usize,
         )> = None;
+        // A tight serial native 3x3 frame runs every row in one vector
+        // dispatch, sparing the per-row setup.
+        let contiguous_vector_3x3 = if self.config.radius == 1
+            && self.config.border == BorderMode::Clamp
+            && matches!(
+                src_rows.kind(),
+                LumaSourceKind::Native | LumaSourceKind::Nv12
+            )
+            && src_rows.width() >= 2
+            && crate::blur::baseline::median_3x3_vector_route()
+            && !row_execution::auto_prefers_rayon(
+                src_rows.len(),
+                src_rows.width().saturating_mul(src_rows.len()),
+            ) {
+            match (
+                src_rows.contiguous_data(),
+                args.dst
+                    .as_frame_mut()
+                    .try_as_contiguous_visible_plane_mut(0)?,
+            ) {
+                (Some(src), Some(dst)) => {
+                    crate::blur::baseline::median_3x3_frame_vector(src, dst, src_rows.width());
+                    Some(Ok(()))
+                }
+                _ => None,
+            }
+        } else {
+            None
+        };
         let (result, execution, transient_scratch_per_worker) = if let Some(result) =
-            contiguous_scalar_5x5
+            contiguous_vector_3x3
         {
+            (result, None, 0)
+        } else if let Some(result) = contiguous_scalar_5x5 {
             (result, None, 0)
         } else if let Some(paired) = paired_5x5 {
             paired

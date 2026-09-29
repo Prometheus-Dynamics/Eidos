@@ -93,6 +93,30 @@ pub(crate) const fn vector_layer_gradients() -> bool {
     baseline::VECTOR_LAYER_GRADIENTS
 }
 mod edge_luma;
+
+/// Scratch the serial radius-1 LoG route keeps across calls.
+#[derive(Default)]
+pub(crate) struct LogRadius1Scratch {
+    /// Three blurred rows, slot `y % 3`.
+    blurred: Vec<u8>,
+    /// One row of vertical sums.
+    sums: Vec<i16>,
+    /// Decoded luma of derived sources.
+    luma: Option<crate::lanes::LumaRing<3>>,
+}
+
+impl LogRadius1Scratch {
+    pub(crate) fn capacity_bytes(&self) -> usize {
+        self.blurred
+            .capacity()
+            .saturating_add(self.sums.capacity().saturating_mul(2))
+            .saturating_add(
+                self.luma
+                    .as_ref()
+                    .map_or(0, crate::lanes::LumaRing::capacity_bytes),
+            )
+    }
+}
 #[cfg(all(test, feature = "rayon"))]
 pub(crate) use dog::dog_work_hint;
 #[cfg(all(test, feature = "rayon"))]

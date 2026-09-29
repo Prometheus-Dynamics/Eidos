@@ -70,12 +70,27 @@ fn color_packed_support_reports_expected_backend_labels() {
     } else {
         expected_specialized_ssse3
     };
-    // HSV, color adjustment and unpremultiplication run vector lanes where
+    // HSV and unpremultiplication run vector lanes where
     // channels split natively (AVX2, NEON); Lab stays on scalar tables.
     let expected_fast_split = if eidos_frame::vector::fast_channel_split() {
         expected_dispatch_backend()
     } else {
         "scalar-specialized"
+    };
+    // The affine adjustment lanes run four-byte rows on every native
+    // backend; `wide` and the portable arrays keep the scalar table there.
+    let expected_adjust = match vector_backend() {
+        eidos_core::CvBackendKind::PortableSimd | eidos_core::CvBackendKind::ScalarSpecialized => {
+            "scalar-specialized"
+        }
+        _ => expected_dispatch_backend(),
+    };
+    // Reorders run as byte shuffles on AVX2; elsewhere the four-byte swap
+    // keeps its SSSE3/NEON kernel.
+    let expected_swap4 = if expected_dispatch_backend() == "x86-avx2" {
+        "x86-avx2"
+    } else {
+        expected_specialized_ssse3
     };
     let cases = [
         (
@@ -84,12 +99,7 @@ fn color_packed_support_reports_expected_backend_labels() {
             FourCc::R8,
             expected_rgb_luma,
         ),
-        (
-            "channel_swap",
-            FourCc::RGBA,
-            FourCc::BGRA,
-            expected_specialized_ssse3,
-        ),
+        ("channel_swap", FourCc::RGBA, FourCc::BGRA, expected_swap4),
         (
             "alpha_premultiply",
             FourCc::RGBA,
@@ -110,12 +120,7 @@ fn color_packed_support_reports_expected_backend_labels() {
             FourCc::RGB3,
             expected_fast_split,
         ),
-        (
-            "adjust_color",
-            FourCc::RGBA,
-            FourCc::RGBA,
-            expected_fast_split,
-        ),
+        ("adjust_color", FourCc::RGBA, FourCc::RGBA, expected_adjust),
         (
             "alpha_unpremultiply",
             FourCc::RGBA,
@@ -736,8 +741,8 @@ fn draw_motion_filter_sampling_support_reports_expected_backend_labels() {
     };
     let expected_specialized_ssse3 =
         expected_backend_with_specialized_fallback(eidos_core::X86Feature::Ssse3);
-    let expected_median =
-        expected_backend_with_portable_simd_fallback(eidos_core::X86Feature::Sse2);
+    // The 3x3 median rows run on every vector backend.
+    let expected_median = expected_dispatch_backend();
     let expected_edge_native = expected_edge_native_backend();
     let expected_edge_packed = expected_edge_packed_backend();
     let cases = [

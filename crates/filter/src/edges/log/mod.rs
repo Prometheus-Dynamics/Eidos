@@ -12,6 +12,7 @@ impl LaplacianOfGaussian {
             blurred: Vec::new(),
             gaussian_sums: Vec::new(),
             gaussian_vertical_sums: Vec::new(),
+            radius1: crate::edges::LogRadius1Scratch::default(),
             derived_luma: eidos_frame::derived_luma::DerivedLumaPlane::new(),
             metrics: CvMetricsState::new(CvOperationId::FilterLaplacianOfGaussian),
         }
@@ -38,6 +39,7 @@ impl LaplacianOfGaussian {
                     .capacity()
                     .saturating_mul(std::mem::size_of::<u32>()),
             )
+            .saturating_add(self.radius1.capacity_bytes())
             .saturating_add(self.derived_luma.capacity_bytes())
     }
 
@@ -98,14 +100,7 @@ impl LaplacianOfGaussian {
             let (result, backend) = crate::backend::tally_route(
                 CvBackendKind::ScalarSpecialized,
                 u64::from(descriptor.width) * u64::from(descriptor.height),
-                || {
-                    log_radius1_clamp_rows(
-                        rows,
-                        &mut dst_rows,
-                        &mut self.blurred,
-                        &mut self.gaussian_sums,
-                    )
-                },
+                || log_radius1_clamp_rows(rows, &mut dst_rows, &mut self.radius1),
             );
             self.metrics
                 .record_stage_timing(2, rows_start.elapsed().as_nanos());

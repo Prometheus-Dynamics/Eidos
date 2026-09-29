@@ -1381,40 +1381,11 @@ fn speckle_yuyv_odd_height_runs_vector_tail_under_rayon() {
     );
 }
 
-#[cfg(all(feature = "rayon", all(feature = "neon", target_arch = "aarch64")))]
+/// The 3x3 median rows run on the dispatched vector backend, except the
+/// portable arrays, which report scalar code either way.
+#[cfg(feature = "rayon")]
 fn expected_median_3x3_backend() -> CvBackendKind {
-    CvBackendKind::Neon
-}
-
-#[cfg(all(
-    feature = "rayon",
-    all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))
-))]
-fn expected_median_3x3_backend() -> CvBackendKind {
-    if eidos_core::detected_x86_features().supports(eidos_core::X86Feature::Sse2) {
-        CvBackendKind::X86Sse2
-    } else {
-        CvBackendKind::ScalarSpecialized
-    }
-}
-
-#[cfg(all(
-    feature = "rayon",
-    all(
-        feature = "rayon",
-        not(any(
-            all(feature = "neon", target_arch = "aarch64"),
-            all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))
-        ))
-    )
-))]
-
-fn expected_median_3x3_backend() -> CvBackendKind {
-    #[cfg(feature = "simd")]
-    if eidos_frame::row_kernels::simd::is_preferred_u8_backend() {
-        return CvBackendKind::PortableSimd;
-    }
-    CvBackendKind::ScalarSpecialized
+    crate::lanes::dispatched_lanes().1
 }
 
 fn expected_speckle_3x3_backend(width: usize, height: usize, threshold: u8) -> CvBackendKind {

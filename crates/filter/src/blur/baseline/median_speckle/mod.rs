@@ -1,5 +1,7 @@
 pub(crate) use super::*;
 
+mod median3_vector;
+pub(crate) use median3_vector::{median_3x3_frame_vector, median_3x3_vector_route};
 #[cfg(any(feature = "rayon", feature = "simd", feature = "x86", feature = "neon"))]
 mod median5_pairs;
 #[cfg(any(feature = "rayon", feature = "simd", feature = "x86", feature = "neon"))]
@@ -51,44 +53,22 @@ fn source_needs_luma_cache(source: LumaSourceKind) -> bool {
     )
 }
 
-#[cfg(all(feature = "neon", target_arch = "aarch64"))]
+/// The backend that writes most pixels of a `width`-wide
+/// [`median_3x3_filter_row`].
 pub(crate) fn median_3x3_backend(width: usize) -> CvBackendKind {
-    if width >= 18 {
-        CvBackendKind::Neon
-    } else {
-        CvBackendKind::ScalarSpecialized
-    }
-}
-
-#[cfg(all(
-    not(all(feature = "neon", target_arch = "aarch64")),
-    feature = "x86",
-    any(target_arch = "x86", target_arch = "x86_64")
-))]
-pub(crate) fn median_3x3_backend(width: usize) -> CvBackendKind {
-    if width >= 18 && eidos_core::detected_x86_features().supports(eidos_core::X86Feature::Sse2) {
-        CvBackendKind::X86Sse2
-    } else {
-        CvBackendKind::ScalarSpecialized
-    }
-}
-
-#[cfg(not(any(
-    all(feature = "neon", target_arch = "aarch64"),
-    all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))
-)))]
-pub(crate) fn median_3x3_backend(_width: usize) -> CvBackendKind {
-    #[cfg(feature = "simd")]
-    if _width >= 18 && eidos_frame::row_kernels::simd::is_preferred_u8_backend() {
-        return CvBackendKind::PortableSimd;
+    if median_3x3_vector_route() {
+        let (lanes, backend) = crate::lanes::dispatched_lanes();
+        if 2 * median3_vector::median_3x3_vector_columns(width, lanes) > width {
+            return backend;
+        }
     }
     CvBackendKind::ScalarSpecialized
 }
 
 /// Exact 3x3 median row used by filter facades.
 ///
-/// Architecture backends continue to use the shared frame primitive.  The
-/// scalar build uses a column-sorted selection network: each vertical triple
+/// Vector backends run the two-pass kernel in `median3_vector`. The portable
+/// arrays use the same column-sorted selection network: each vertical triple
 /// is sorted once, then the median of the three adjacent sorted columns is
 /// selected with the exact max-of-lows / median-of-middles / min-of-highs
 /// identity.  This removes six compare-exchanges per pixel from the generic
@@ -100,30 +80,18 @@ pub(crate) fn median_3x3_filter_row(
     width: usize,
     dst: &mut [u8],
 ) {
-    #[cfg(any(
-        feature = "simd",
-        all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")),
-        all(feature = "neon", target_arch = "aarch64")
-    ))]
-    {
-        eidos_frame::median_3x3_u8_clamp_row(row0, row1, row2, width, dst);
+    if median_3x3_vector_route() {
+        let len = width
+            .min(row0.len())
+            .min(row1.len())
+            .min(row2.len())
+            .min(dst.len());
+        median3_vector::median_3x3_row_vector([row0, row1, row2], len, dst);
+        return;
     }
-
-    #[cfg(not(any(
-        feature = "simd",
-        all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")),
-        all(feature = "neon", target_arch = "aarch64")
-    )))]
-    {
-        median_3x3_scalar_column_network(row0, row1, row2, width, dst);
-    }
+    median_3x3_scalar_column_network(row0, row1, row2, width, dst);
 }
 
-#[cfg(not(any(
-    feature = "simd",
-    all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")),
-    all(feature = "neon", target_arch = "aarch64")
-)))]
 #[derive(Clone, Copy)]
 struct SortedColumn {
     low: u8,
@@ -131,11 +99,6 @@ struct SortedColumn {
     high: u8,
 }
 
-#[cfg(not(any(
-    feature = "simd",
-    all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")),
-    all(feature = "neon", target_arch = "aarch64")
-)))]
 #[inline(always)]
 fn sort_column(a: u8, b: u8, c: u8) -> SortedColumn {
     let low_pair = a.min(b);
@@ -147,11 +110,6 @@ fn sort_column(a: u8, b: u8, c: u8) -> SortedColumn {
     }
 }
 
-#[cfg(not(any(
-    feature = "simd",
-    all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")),
-    all(feature = "neon", target_arch = "aarch64")
-)))]
 #[inline(always)]
 fn median_of_three(a: u8, b: u8, c: u8) -> u8 {
     let low_pair = a.min(b);
@@ -159,11 +117,6 @@ fn median_of_three(a: u8, b: u8, c: u8) -> u8 {
     low_pair.max(high_pair.min(c))
 }
 
-#[cfg(not(any(
-    feature = "simd",
-    all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")),
-    all(feature = "neon", target_arch = "aarch64")
-)))]
 #[inline(always)]
 fn median_of_sorted_columns(left: SortedColumn, center: SortedColumn, right: SortedColumn) -> u8 {
     let max_low = left.low.max(center.low).max(right.low);
@@ -172,11 +125,6 @@ fn median_of_sorted_columns(left: SortedColumn, center: SortedColumn, right: Sor
     median_of_three(max_low, middle_middle, min_high)
 }
 
-#[cfg(not(any(
-    feature = "simd",
-    all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")),
-    all(feature = "neon", target_arch = "aarch64")
-)))]
 fn median_3x3_scalar_column_network(
     row0: &[u8],
     row1: &[u8],
@@ -246,11 +194,6 @@ fn median_3x3_scalar_column_network(
     }
 }
 
-#[cfg(not(any(
-    feature = "simd",
-    all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")),
-    all(feature = "neon", target_arch = "aarch64")
-)))]
 #[inline(always)]
 fn median_3x3_scalar_pixel(
     row0: &[u8],

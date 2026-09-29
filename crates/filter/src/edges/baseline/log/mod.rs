@@ -1,61 +1,213 @@
-pub(crate) use super::*;
+//! The serial radius-1 clamp LoG: streams the source once, keeping three
+//! blurred rows in a ring. Each blurred row is a vertical `[1, 2, 1]` pass
+//! over three luma rows into `i16` sums, then a horizontal `[1, 2, 1]` pass
+//! over those sums, both on the vector layer; the Laplacian row then reads
+//! three blurred rows. Derived luma (YUYV, packed color) is decoded once
+//! per row into a three-row [`LumaRing`].
+
+use super::*;
+use crate::lanes::{LaneStep, LumaRing, run_lanes};
+use eidos_frame::vector::{I16x, U8Kernel, U8x, dispatch};
 
 pub(crate) fn log_radius1_clamp_rows(
     src: LumaRows<'_>,
     dst: &mut eidos_core::VisibleRowsMut<'_>,
-    blurred_ring: &mut Vec<u8>,
-    horizontal_ring: &mut Vec<u32>,
+    scratch: &mut LogRadius1Scratch,
 ) -> EidosResult<()> {
     let width = src.width();
     let height = src.len();
     if width == 0 || height == 0 {
         return Ok(());
     }
-    blurred_ring.resize(width.saturating_mul(3), 0);
-    horizontal_ring.resize(width.saturating_mul(3), 0);
-    ensure_log_horizontal_radius1(src, width, height, 0, horizontal_ring)?;
-    ensure_log_horizontal_radius1(src, width, height, 1, horizontal_ring)?;
-    fill_log_blurred_radius1(horizontal_ring, blurred_ring, width, height, 0)?;
-
+    let last = height - 1;
+    scratch.blurred.resize(width.saturating_mul(3), 0);
+    scratch.sums.resize(width, 0);
+    let derived = matches!(
+        src.kind(),
+        LumaSourceKind::Yuyv | LumaSourceKind::PackedColor(_)
+    );
+    if derived {
+        let reusable = scratch
+            .luma
+            .as_mut()
+            .is_some_and(|ring| crate::scratch_pool::Reusable::reset(ring, width));
+        if !reusable {
+            scratch.luma = Some(LumaRing::new(width));
+        }
+    }
+    let mut luma = if derived { scratch.luma.as_mut() } else { None };
+    let (blurred, sums) = (&mut scratch.blurred, &mut scratch.sums);
+    blur_ring_row(src, luma.as_deref_mut(), blurred, sums, 0)?;
+    if height > 1 {
+        blur_ring_row(src, luma.as_deref_mut(), blurred, sums, 1)?;
+    }
     let mut result = Ok(());
     dst.for_each_row_mut(|y, mut dst_row| {
         if result.is_err() {
             return;
         }
-        let bottom_y = y.saturating_add(1).min(height.saturating_sub(1));
-        if let Err(err) =
-            ensure_log_horizontal_radius1(src, width, height, bottom_y + 1, horizontal_ring)
-                .and_then(|()| {
-                    fill_log_blurred_radius1(horizontal_ring, blurred_ring, width, height, bottom_y)
-                })
+        // Blurred row `y + 1` takes the slot row `y - 2` held.
+        if y >= 1
+            && y < last
+            && let Err(err) = blur_ring_row(src, luma.as_deref_mut(), blurred, sums, y + 1)
         {
             result = Err(err);
             return;
         }
-        let top = match log_ring_row(blurred_ring, width, y.saturating_sub(1)) {
-            Ok(row) => row,
-            Err(err) => {
-                result = Err(err);
-                return;
-            }
-        };
-        let center = match log_ring_row(blurred_ring, width, y) {
-            Ok(row) => row,
-            Err(err) => {
-                result = Err(err);
-                return;
-            }
-        };
-        let bottom = match log_ring_row(blurred_ring, width, bottom_y) {
-            Ok(row) => row,
-            Err(err) => {
-                result = Err(err);
-                return;
-            }
-        };
-        laplacian_luma_buffer_row(top, center, bottom, dst_row.data());
+        let ring: &[u8] = blurred;
+        let row = |yy: usize| &ring[yy % 3 * width..][..width];
+        laplacian_luma_buffer_row(
+            row(y.saturating_sub(1)),
+            row(y),
+            row((y + 1).min(last)),
+            dst_row.data(),
+        );
     });
     result
+}
+
+/// Blurs source row `y` into its slot of the `blurred` ring, decoding
+/// derived luma into `luma` first.
+fn blur_ring_row(
+    src: LumaRows<'_>,
+    luma: Option<&mut LumaRing<3>>,
+    blurred: &mut [u8],
+    sums: &mut [i16],
+    y: usize,
+) -> EidosResult<()> {
+    let width = src.width();
+    let last = src.len() - 1;
+    let ys = [y.saturating_sub(1), y, (y + 1).min(last)];
+    let native;
+    let rows: [&[u8]; 3] = match luma {
+        Some(ring) => {
+            for yy in ys {
+                ring.ensure(src, yy)?;
+            }
+            let ring = &*ring;
+            ys.map(|yy| ring.row(yy))
+        }
+        None => {
+            native = [src.row(ys[0])?, src.row(ys[1])?, src.row(ys[2])?];
+            let [a, b, c] = native.each_ref().map(|row| row.data().get(..width));
+            match (a, b, c) {
+                (Some(a), Some(b), Some(c)) => [a, b, c],
+                _ => {
+                    return Err(EidosError::InvalidFrameDescriptor {
+                        reason: "luma source row is shorter than visible width",
+                    });
+                }
+            }
+        }
+    };
+    blur_radius1_row(rows, sums, &mut blurred[y % 3 * width..][..width]);
+    Ok(())
+}
+
+/// One blurred row from three luma rows: `(v[x-1] + 2v[x] + v[x+1] + 8) >> 4`
+/// over the vertical sums `v = top + 2 * middle + bottom`, columns clamped.
+/// Sums reach `4080 + 8`, so `i16` lanes hold them.
+pub(crate) fn blur_radius1_row(rows: [&[u8]; 3], sums: &mut [i16], out: &mut [u8]) {
+    let width = out.len();
+    let sums = &mut sums[..width];
+    dispatch(VerticalSums {
+        rows: rows.map(|row| &row[..width]),
+        sums: &mut *sums,
+    });
+    let count = width.saturating_sub(2);
+    let start = 1.min(width);
+    let sums = &*sums;
+    dispatch(HorizontalBlur {
+        taps: [
+            &sums[..count],
+            &sums[start.min(sums.len())..][..count],
+            &sums[(2).min(sums.len())..][..count],
+        ],
+        out: &mut out[start..start + count],
+    });
+    for x in [0, width.saturating_sub(1)].into_iter().take(width) {
+        let left = i32::from(sums[x.saturating_sub(1)]);
+        let right = i32::from(sums[(x + 1).min(width - 1)]);
+        out[x] = ((left + 2 * i32::from(sums[x]) + right + 8) >> 4) as u8;
+    }
+}
+
+struct VerticalSums<'a> {
+    rows: [&'a [u8]; 3],
+    sums: &'a mut [i16],
+}
+
+impl LaneStep for VerticalSums<'_> {
+    #[inline(always)]
+    fn step<V: U8x>(&mut self, x: usize) {
+        let lanes = x..x + V::LANES;
+        let [top, middle, bottom] = self.rows;
+        let t = V::load(&top[lanes.clone()]).widen();
+        let m = V::load(&middle[lanes.clone()]).widen();
+        let b = V::load(&bottom[lanes.clone()]).widen();
+        V::store_i16_wide(
+            [
+                t[0].wrapping_add(b[0]).wrapping_add(m[0].shl::<1>()),
+                t[1].wrapping_add(b[1]).wrapping_add(m[1].shl::<1>()),
+            ],
+            &mut self.sums[lanes],
+        );
+    }
+}
+
+impl U8Kernel for VerticalSums<'_> {
+    type Output = ();
+
+    #[inline(always)]
+    fn run<V: U8x>(mut self) {
+        let width = self.sums.len();
+        for row in self.rows {
+            assert_eq!(row.len(), width);
+        }
+        run_lanes::<V, _>(&mut self, 0, width);
+    }
+}
+
+struct HorizontalBlur<'a> {
+    /// The sums shifted by zero, one and two columns.
+    taps: [&'a [i16]; 3],
+    out: &'a mut [u8],
+}
+
+impl LaneStep for HorizontalBlur<'_> {
+    #[inline(always)]
+    fn step<V: U8x>(&mut self, x: usize) {
+        let lanes = x..x + V::LANES;
+        let [left, center, right] = self.taps;
+        let l = V::load_i16_wide(&left[lanes.clone()]);
+        let c = V::load_i16_wide(&center[lanes.clone()]);
+        let r = V::load_i16_wide(&right[lanes.clone()]);
+        let rounding = <V::I16 as I16x>::splat(8);
+        V::narrow_sat([
+            l[0].wrapping_add(r[0])
+                .wrapping_add(c[0].shl::<1>())
+                .wrapping_add(rounding)
+                .shr::<4>(),
+            l[1].wrapping_add(r[1])
+                .wrapping_add(c[1].shl::<1>())
+                .wrapping_add(rounding)
+                .shr::<4>(),
+        ])
+        .store(&mut self.out[lanes]);
+    }
+}
+
+impl U8Kernel for HorizontalBlur<'_> {
+    type Output = ();
+
+    #[inline(always)]
+    fn run<V: U8x>(mut self) {
+        let count = self.out.len();
+        for tap in self.taps {
+            assert_eq!(tap.len(), count);
+        }
+        run_lanes::<V, _>(&mut self, 0, count);
+    }
 }
 
 /// Writes one Laplacian output row from three blurred rows; vector builds
@@ -77,155 +229,4 @@ pub(crate) fn laplacian_luma_buffer_row(top: &[u8], center: &[u8], bottom: &[u8]
         let x = width - 1;
         dst[x] = laplacian_luma_slices(top, center, bottom, x - 1, x, x);
     }
-}
-
-pub(crate) fn ensure_log_horizontal_radius1(
-    src: LumaRows<'_>,
-    width: usize,
-    height: usize,
-    y: usize,
-    horizontal_ring: &mut [u32],
-) -> EidosResult<()> {
-    let clamped_y = y.min(height.saturating_sub(1));
-    fill_log_horizontal_radius1(
-        src,
-        width,
-        clamped_y,
-        log_ring_row_mut(horizontal_ring, width, clamped_y)?,
-    );
-    Ok(())
-}
-
-pub(crate) fn fill_log_horizontal_radius1(
-    src: LumaRows<'_>,
-    width: usize,
-    y: usize,
-    out: &mut [u32],
-) {
-    let Ok(row) = src.row(y) else {
-        return;
-    };
-    match row.kind() {
-        LumaSourceKind::Native | LumaSourceKind::Nv12 => {
-            fill_log_horizontal_radius1_strided(row.data(), width, 1, out);
-        }
-        LumaSourceKind::Yuyv => {
-            fill_log_horizontal_radius1_strided(row.data(), width, 2, out);
-        }
-        LumaSourceKind::PackedColor(channels) => {
-            let stride = channels.bytes_per_pixel();
-            match channels {
-                PackedChannels::Rgb | PackedChannels::Rgba => {
-                    fill_log_horizontal_radius1_packed_rgb(row.data(), width, stride, out);
-                }
-                PackedChannels::Bgr | PackedChannels::Bgra => {
-                    fill_log_horizontal_radius1_packed_bgr(row.data(), width, stride, out);
-                }
-            }
-        }
-    }
-}
-
-pub(crate) fn fill_log_horizontal_radius1_strided(
-    data: &[u8],
-    width: usize,
-    stride: usize,
-    out: &mut [u32],
-) {
-    for (x, sum) in out.iter_mut().enumerate().take(width) {
-        let left = x.saturating_sub(1);
-        let right = x.saturating_add(1).min(width.saturating_sub(1));
-        *sum = u32::from(data[left * stride])
-            + 2 * u32::from(data[x * stride])
-            + u32::from(data[right * stride]);
-    }
-}
-
-pub(crate) fn fill_log_horizontal_radius1_packed_rgb(
-    data: &[u8],
-    width: usize,
-    stride: usize,
-    out: &mut [u32],
-) {
-    for (x, sum) in out.iter_mut().enumerate().take(width) {
-        let left = x.saturating_sub(1) * stride;
-        let center = x * stride;
-        let right = x.saturating_add(1).min(width.saturating_sub(1)) * stride;
-        *sum = u32::from(rgb_luma(data[left], data[left + 1], data[left + 2]))
-            + 2 * u32::from(rgb_luma(data[center], data[center + 1], data[center + 2]))
-            + u32::from(rgb_luma(data[right], data[right + 1], data[right + 2]));
-    }
-}
-
-pub(crate) fn fill_log_horizontal_radius1_packed_bgr(
-    data: &[u8],
-    width: usize,
-    stride: usize,
-    out: &mut [u32],
-) {
-    for (x, sum) in out.iter_mut().enumerate().take(width) {
-        let left = x.saturating_sub(1) * stride;
-        let center = x * stride;
-        let right = x.saturating_add(1).min(width.saturating_sub(1)) * stride;
-        *sum = u32::from(rgb_luma(data[left + 2], data[left + 1], data[left]))
-            + 2 * u32::from(rgb_luma(data[center + 2], data[center + 1], data[center]))
-            + u32::from(rgb_luma(data[right + 2], data[right + 1], data[right]));
-    }
-}
-
-pub(crate) fn fill_log_blurred_radius1(
-    horizontal_ring: &[u32],
-    blurred_ring: &mut [u8],
-    width: usize,
-    height: usize,
-    y: usize,
-) -> EidosResult<()> {
-    let top = log_ring_row(horizontal_ring, width, y.saturating_sub(1))?;
-    let center = log_ring_row(horizontal_ring, width, y)?;
-    let bottom = log_ring_row(
-        horizontal_ring,
-        width,
-        y.saturating_add(1).min(height.saturating_sub(1)),
-    )?;
-    let out = log_ring_row_mut(blurred_ring, width, y)?;
-    for x in 0..width {
-        out[x] = ((top[x] + 2 * center[x] + bottom[x] + 8) / 16).min(255) as u8;
-    }
-    Ok(())
-}
-
-pub(crate) fn log_ring_row<T>(ring: &[T], width: usize, y: usize) -> EidosResult<&[T]> {
-    let slot = y % 3;
-    let start = slot
-        .checked_mul(width)
-        .ok_or(EidosError::InvalidFrameDescriptor {
-            reason: "LoG ring row offset overflowed",
-        })?;
-    let end = start
-        .checked_add(width)
-        .ok_or(EidosError::InvalidFrameDescriptor {
-            reason: "LoG ring row end overflowed",
-        })?;
-    ring.get(start..end)
-        .ok_or(EidosError::InvalidFrameDescriptor {
-            reason: "LoG ring row is outside scratch buffer",
-        })
-}
-
-pub(crate) fn log_ring_row_mut<T>(ring: &mut [T], width: usize, y: usize) -> EidosResult<&mut [T]> {
-    let slot = y % 3;
-    let start = slot
-        .checked_mul(width)
-        .ok_or(EidosError::InvalidFrameDescriptor {
-            reason: "LoG ring row offset overflowed",
-        })?;
-    let end = start
-        .checked_add(width)
-        .ok_or(EidosError::InvalidFrameDescriptor {
-            reason: "LoG ring row end overflowed",
-        })?;
-    ring.get_mut(start..end)
-        .ok_or(EidosError::InvalidFrameDescriptor {
-            reason: "LoG ring row is outside scratch buffer",
-        })
 }

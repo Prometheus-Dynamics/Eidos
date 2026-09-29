@@ -1762,3 +1762,81 @@ fn edge_vector_route_matches_oracle_across_widths_and_workers() {
         }
     }
 }
+
+/// The serial radius-1 clamp LoG against a blur-then-Laplacian oracle over
+/// every format family, the register tails and edge values.
+#[test]
+fn log_radius1_rows_match_oracle_across_formats_and_widths() {
+    let formats = [
+        FixtureFormat::R8,
+        FixtureFormat::Nv12,
+        FixtureFormat::Yuyv,
+        FixtureFormat::Rgb3,
+        FixtureFormat::Bgr3,
+        FixtureFormat::Rgba,
+        FixtureFormat::Bgra,
+    ];
+    let sizes =
+        (0..=70u32)
+            .map(|width| (width, 1 + width % 5))
+            .chain([(130, 5), (1036, 3), (1920, 2)]);
+    for (width, height) in sizes {
+        for (format_index, format) in formats.into_iter().enumerate() {
+            if (format == FixtureFormat::Nv12 && (width % 2 == 1 || height % 2 == 1))
+                || (format == FixtureFormat::Yuyv && width % 2 == 1)
+                || width == 0
+            {
+                continue;
+            }
+            for pattern in [
+                FixturePattern::DeterministicNoise {
+                    seed: 0x1060_0000 ^ width << 3 ^ height ^ format_index as u32,
+                    low: 0,
+                    high: 255,
+                },
+                FixturePattern::Solid(255),
+                FixturePattern::Zero,
+            ] {
+                let src = FrameFixture::new(FixtureSize { width, height })
+                    .format(format)
+                    .stride_padding(3)
+                    .pattern(pattern)
+                    .build()
+                    .expect("LoG source");
+                let (w, h) = (width as usize, height as usize);
+                let luma = materialized_luma_bytes(&src);
+                let mut blurred = vec![0u8; w * h];
+                for y in 0..h {
+                    for x in 0..w {
+                        let mut sum = 8u32;
+                        for (dy, wy) in [(-1isize, 1u32), (0, 2), (1, 1)] {
+                            for (dx, wx) in [(-1isize, 1u32), (0, 2), (1, 1)] {
+                                let yy = (y as isize + dy).clamp(0, h as isize - 1) as usize;
+                                let xx = (x as isize + dx).clamp(0, w as isize - 1) as usize;
+                                sum += wy * wx * u32::from(luma[yy * w + xx]);
+                            }
+                        }
+                        blurred[y * w + x] = (sum / 16).min(255) as u8;
+                    }
+                }
+                let expected = edge_kernel_oracle(&blurred, w, h, EdgeKernel::Laplacian);
+                let mut dst = edge_dst(width, height, 5);
+                LaplacianOfGaussian::new(LaplacianOfGaussianConfig {
+                    radius: 1,
+                    border: BorderMode::Clamp,
+                })
+                .apply(EdgeArgs {
+                    src: &src,
+                    dst: &mut dst,
+                })
+                .expect("LoG");
+                assert_eq!(
+                    visible_luma_bytes(dst.as_frame(), w, h),
+                    expected,
+                    "{format:?} {width}x{height} {pattern:?}"
+                );
+                assert_luma_padding(dst.as_frame(), w, h, 0xA5);
+            }
+        }
+    }
+}

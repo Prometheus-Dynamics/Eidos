@@ -29,6 +29,23 @@ impl MergeMasks {
                 validate_mask_dst(mask)?;
                 validate_same_dimensions(mask.as_frame(), args.dst.as_frame())?;
             }
+            // The portable arrays lose to the auto-vectorized scalar loops;
+            // every other backend runs the vector rows.
+            let vector = crate::rows::lane_backend() != CvBackendKind::ScalarSpecialized;
+            // The merge stays serial in a frame loop of its own: at 1080p the
+            // two-mask OR measured 2x slower on 24 Rayon workers and
+            // 1.04-1.10x slower on the CM5.
+            let pixels = frame_pixels(&output);
+            let run = |backend| {
+                CvRun::new(CvPathKind::Native, backend)
+                    .with_pixels(pixels, pixels)
+                    .with_io_bytes(pixels.saturating_mul(args.masks.len() as u64), pixels)
+            };
+            // Tight planes merge as one row, sparing the per-row setup.
+            if let Some(backend) = merge_tight_planes(args.masks, args.dst, vector)? {
+                eidos_frame::backend_tally::note(backend, pixels as usize);
+                return Ok(run(backend));
+            }
             let dst_width = args.dst.as_frame().plane_shape(0)?.width;
             // Up to `INLINE_MASKS` sources keep their row views on the stack.
             let (mut inline_rows, heap_rows);
@@ -50,12 +67,6 @@ impl MergeMasks {
                     &heap_rows
                 }
             };
-            // The portable arrays lose to the auto-vectorized scalar loops;
-            // every other backend runs the vector rows.
-            let vector = crate::rows::lane_backend() != CvBackendKind::ScalarSpecialized;
-            // The merge stays serial in a frame loop of its own: at 1080p the
-            // two-mask OR measured 2x slower on 24 Rayon workers and
-            // 1.04-1.10x slower on the CM5.
             let mut dst_rows = args.dst.as_frame_mut().visible_rows_mut(0)?;
             let (result, backend) =
                 eidos_frame::backend_tally::tally(CvBackendKind::ScalarSpecialized, || {
@@ -73,10 +84,7 @@ impl MergeMasks {
                     result
                 });
             result?;
-            let pixels = frame_pixels(&output);
-            Ok(CvRun::new(CvPathKind::Native, backend)
-                .with_pixels(pixels, pixels)
-                .with_io_bytes(pixels.saturating_mul(mask_rows.len() as u64), pixels))
+            Ok(run(backend))
         })
     }
 }
@@ -84,9 +92,31 @@ impl MergeMasks {
 /// Source masks whose row views stay on the stack.
 const INLINE_MASKS: usize = 8;
 
+/// Merges whole planes when every source and the destination are tight,
+/// returning the backend, or `None` to merge row by row.
+fn merge_tight_planes(
+    masks: &[&eidos_core::MaskFrame],
+    dst: &mut eidos_core::MaskFrame,
+    vector: bool,
+) -> EidosResult<Option<CvBackendKind>> {
+    if masks.len() > INLINE_MASKS {
+        return Ok(None);
+    }
+    let mut planes: [&[u8]; INLINE_MASKS] = [&[]; INLINE_MASKS];
+    for (plane, mask) in planes.iter_mut().zip(masks) {
+        match mask.as_frame().try_as_contiguous_visible_plane(0)? {
+            Some(data) => *plane = data,
+            None => return Ok(None),
+        }
+    }
+    let Some(dst) = dst.as_frame_mut().try_as_contiguous_visible_plane_mut(0)? else {
+        return Ok(None);
+    };
+    Ok(Some(merge_slices(&planes[..masks.len()], vector, dst)))
+}
+
 /// ORs row `y` of every source into `dst` and returns the backend that
-/// wrote it. One pass writes the first pair; any further masks are ORed in
-/// place.
+/// wrote it.
 fn merge_mask_row(
     mask_rows: &[eidos_core::VisibleRows<'_>],
     y: usize,
@@ -94,37 +124,76 @@ fn merge_mask_row(
     dst: &mut [u8],
 ) -> EidosResult<CvBackendKind> {
     let width = dst.len();
-    let source = |index: usize| {
-        mask_rows[index]
-            .row(y)
-            .map(|row| &row.data()[..width])
-            .ok_or(EidosError::InvalidFrameDescriptor {
-                reason: "merge-mask row is outside mask data",
-            })
-    };
-    match mask_rows.len() {
-        0 => dst.fill(0),
-        1 => dst.copy_from_slice(source(0)?),
-        count if vector => {
-            let backend = crate::rows::or_masks_row(source(0)?, source(1)?, dst);
-            for index in 2..count {
-                crate::rows::or_mask_into_row(source(index)?, dst);
-            }
-            return Ok(backend);
+    let mut sources: [&[u8]; INLINE_MASKS] = [&[]; INLINE_MASKS];
+    if mask_rows.len() <= INLINE_MASKS {
+        for (source, rows) in sources.iter_mut().zip(mask_rows) {
+            *source = source_row(rows, y, width)?;
         }
-        count => {
-            let (first, second) = (source(0)?, source(1)?);
-            for ((value, &a), &b) in dst.iter_mut().zip(first).zip(second) {
+        return Ok(merge_slices(&sources[..mask_rows.len()], vector, dst));
+    }
+    // More sources than fit on the stack: the first pair, then the rest in
+    // place.
+    let backend = merge_slices(
+        &[
+            source_row(&mask_rows[0], y, width)?,
+            source_row(&mask_rows[1], y, width)?,
+        ],
+        vector,
+        dst,
+    );
+    for rows in &mask_rows[2..] {
+        merge_into(source_row(rows, y, width)?, vector, dst);
+    }
+    Ok(backend)
+}
+
+fn source_row<'a>(
+    rows: &eidos_core::VisibleRows<'a>,
+    y: usize,
+    width: usize,
+) -> EidosResult<&'a [u8]> {
+    rows.row(y)
+        .map(|row| &row.data()[..width])
+        .ok_or(EidosError::InvalidFrameDescriptor {
+            reason: "merge-mask row is outside mask data",
+        })
+}
+
+/// ORs every source into `dst`, all as long as `dst`, and returns the
+/// backend that wrote it. One pass writes the first pair; any further
+/// masks are ORed in place.
+fn merge_slices(sources: &[&[u8]], vector: bool, dst: &mut [u8]) -> CvBackendKind {
+    match sources {
+        [] => dst.fill(0),
+        [only] => dst.copy_from_slice(only),
+        [first, second, rest @ ..] if vector => {
+            let backend = crate::rows::or_masks_row(first, second, dst);
+            for source in rest {
+                crate::rows::or_mask_into_row(source, dst);
+            }
+            return backend;
+        }
+        [first, second, rest @ ..] => {
+            for ((value, &a), &b) in dst.iter_mut().zip(*first).zip(*second) {
                 *value = a | b;
             }
-            for index in 2..count {
-                for (value, &mask) in dst.iter_mut().zip(source(index)?) {
-                    *value |= mask;
-                }
+            for source in rest {
+                merge_into(source, false, dst);
             }
         }
     }
-    Ok(CvBackendKind::ScalarSpecialized)
+    CvBackendKind::ScalarSpecialized
+}
+
+/// ORs `source` into `dst`.
+fn merge_into(source: &[u8], vector: bool, dst: &mut [u8]) {
+    if vector {
+        crate::rows::or_mask_into_row(source, dst);
+    } else {
+        for (value, &mask) in dst.iter_mut().zip(source) {
+            *value |= mask;
+        }
+    }
 }
 
 impl Default for MergeMasks {

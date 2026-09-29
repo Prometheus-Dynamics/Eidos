@@ -50,8 +50,33 @@ impl PackedChannelOrderPlan {
                 copy_packed_row::<4>(width, src, dst);
                 CvBackendKind::ScalarSpecialized
             }
+            kind if shuffle_lanes() => {
+                let (src_bpp, dst_bpp) = kind.bytes_per_pixel();
+                let pixels = width.min(src.len() / src_bpp).min(dst.len() / dst_bpp);
+                let (src_row, dst_row) = (&src[..pixels * src_bpp], &mut dst[..pixels * dst_bpp]);
+                let (done, backend) = match kind.chunk_bytes() {
+                    (15, 15) => shuffle::<15, 15>(kind, src_row, dst_row),
+                    (16, 16) => shuffle::<16, 16>(kind, src_row, dst_row),
+                    (12, 16) => shuffle::<12, 16>(kind, src_row, dst_row),
+                    _ => shuffle::<16, 12>(kind, src_row, dst_row),
+                };
+                let (src, dst) = (&src[done * src_bpp..], &mut dst[done * dst_bpp..]);
+                let tail = match kind {
+                    PackedChannelOrderKind::Swap4 => swap_rgb_bgr_packed_row_with_backend(
+                        PackedChannels::Rgba,
+                        pixels - done,
+                        src,
+                        dst,
+                    ),
+                    kind => {
+                        scalar_reorder_row(kind, pixels - done, src, dst);
+                        CvBackendKind::ScalarSpecialized
+                    }
+                };
+                if 2 * done > pixels { backend } else { tail }
+            }
             // A within-pixel four-byte swap needs no channel split; its
-            // single-shuffle SSSE3/NEON kernel is the fastest form.
+            // single-shuffle SSSE3/NEON kernel is the fastest form there.
             PackedChannelOrderKind::Swap4 => {
                 swap_rgb_bgr_packed_row_with_backend(PackedChannels::Rgba, width, src, dst)
             }
@@ -105,6 +130,144 @@ impl eidos_frame::vector::U8Kernel for ReorderRow<'_> {
             );
         }
     }
+}
+
+/// Whether reorders run as byte shuffles ([`ShuffleRow`]): on AVX2, where
+/// `lookup16` is one `pshufb` and they measured 2-3x faster than the
+/// channel split and merge on 1080p rows. NEON keeps its native `ld3`/`st3`
+/// and `ld4` split, and SSE2 and `wide` have no single-instruction shuffle.
+fn shuffle_lanes() -> bool {
+    super::lane_backend() == CvBackendKind::X86Avx2
+}
+
+/// A reorder as byte shuffles: every 16-byte source chunk is a `lookup16`
+/// table, and a constant index register per chunk picks each output byte.
+/// Each register holds `V::LANES / 16` chunks' output, so on AVX2 two chunks
+/// fill one 32-byte store. Returns the pixels written; the caller finishes
+/// the rest.
+struct ShuffleRow<'a, const SRC: usize, const DST: usize> {
+    /// `SRC` and `DST` are its [`PackedChannelOrderKind::chunk_bytes`].
+    kind: PackedChannelOrderKind,
+    /// Exactly the row's pixels.
+    src: &'a [u8],
+    dst: &'a mut [u8],
+}
+
+fn shuffle<const SRC: usize, const DST: usize>(
+    kind: PackedChannelOrderKind,
+    src: &[u8],
+    dst: &mut [u8],
+) -> (usize, CvBackendKind) {
+    debug_assert_eq!(kind.chunk_bytes(), (SRC, DST));
+    eidos_frame::vector::dispatch(ShuffleRow::<SRC, DST> { kind, src, dst })
+}
+
+/// Index 128 and up selects zero in [`U8x::lookup16`].
+const ZERO: u8 = 0x80;
+
+impl PackedChannelOrderKind {
+    /// Source bytes one shuffle chunk consumes and destination bytes it
+    /// writes: whole pixels, reading at most 16 bytes.
+    const fn chunk_bytes(self) -> (usize, usize) {
+        match self {
+            Self::Swap3 => (15, 15),
+            Self::Swap4 => (16, 16),
+            Self::AddAlpha | Self::SwapAddAlpha => (12, 16),
+            Self::DropAlpha | Self::SwapDropAlpha => (16, 12),
+            Self::Copy3 | Self::Copy4 => unreachable!(),
+        }
+    }
+
+    /// The chunk byte that destination byte `j` of a chunk copies, or
+    /// `None` for an opaque alpha byte.
+    const fn chunk_source(self, j: usize) -> Option<usize> {
+        let swap = [2, 1, 0, 3];
+        match self {
+            Self::Swap3 => Some(j / 3 * 3 + swap[j % 3]),
+            Self::Swap4 => Some(j / 4 * 4 + swap[j % 4]),
+            Self::AddAlpha | Self::SwapAddAlpha if j % 4 == 3 => None,
+            Self::AddAlpha => Some(j / 4 * 3 + j % 4),
+            Self::SwapAddAlpha => Some(j / 4 * 3 + swap[j % 4]),
+            Self::DropAlpha => Some(j / 3 * 4 + j % 3),
+            Self::SwapDropAlpha => Some(j / 3 * 4 + swap[j % 3]),
+            Self::Copy3 | Self::Copy4 => unreachable!(),
+        }
+    }
+}
+
+impl<const SRC: usize, const DST: usize> eidos_frame::vector::U8Kernel
+    for ShuffleRow<'_, SRC, DST>
+{
+    type Output = usize;
+
+    #[inline(always)]
+    fn run<V: U8x>(self) -> usize {
+        let chunks = V::LANES / 16;
+        if chunks == 0 {
+            return 0;
+        }
+        let (_, dst_bpp) = self.kind.bytes_per_pixel();
+        // Lane `i` of chunk `c`'s index register selects destination byte
+        // `i` from chunk `c`, or zero where another chunk (or alpha) owns it.
+        let mut index = [[ZERO; 32]; 2];
+        let mut alpha = [0u8; 32];
+        for (c, lanes) in index.iter_mut().enumerate().take(chunks) {
+            for j in 0..DST {
+                match self.kind.chunk_source(j) {
+                    Some(source) => lanes[c * DST + j] = source as u8,
+                    None => alpha[c * DST + j] = u8::MAX,
+                }
+            }
+        }
+        let index = [V::load(&index[0]), V::load(&index[1])];
+        let alpha = V::load(&alpha);
+        // One register reads `chunks` chunks, the last one 16 bytes, and
+        // stores a full register; four run per bounds check.
+        let (src_advance, dst_advance) = (chunks * SRC, chunks * DST);
+        let (src_group, dst_group) = (
+            GROUP * src_advance - SRC + 16,
+            (GROUP - 1) * dst_advance + V::LANES,
+        );
+        let (mut s, mut d) = (0, 0);
+        while s + src_group <= self.src.len() && d + dst_group <= self.dst.len() {
+            let src = &self.src[s..s + src_group];
+            let dst = &mut self.dst[d..d + dst_group];
+            for g in 0..GROUP {
+                shuffle_register::<V, SRC>(
+                    &src[g * src_advance..],
+                    &mut dst[g * dst_advance..],
+                    index,
+                    alpha,
+                );
+            }
+            (s, d) = (s + GROUP * src_advance, d + GROUP * dst_advance);
+        }
+        while s + src_advance - SRC + 16 <= self.src.len() && d + V::LANES <= self.dst.len() {
+            shuffle_register::<V, SRC>(&self.src[s..], &mut self.dst[d..], index, alpha);
+            (s, d) = (s + src_advance, d + dst_advance);
+        }
+        d / dst_bpp
+    }
+}
+
+/// Registers per bounds check in [`ShuffleRow`].
+const GROUP: usize = 4;
+
+/// One output register of [`ShuffleRow`] from `V::LANES / 16` chunks
+/// `SRC` bytes apart.
+#[inline(always)]
+fn shuffle_register<V: U8x, const SRC: usize>(src: &[u8], dst: &mut [u8], index: [V; 2], alpha: V) {
+    let first: &[u8; 16] = src[..16].try_into().expect("16-byte chunk");
+    let mut out = index[0].lookup16(first);
+    if V::LANES >= 32 {
+        let second: &[u8; 16] = src[SRC..][..16].try_into().expect("16-byte chunk");
+        out = out.or(index[1].lookup16(second));
+    }
+    // Only adding alpha reads 12-byte chunks.
+    if SRC == 12 {
+        out = out.or(alpha);
+    }
+    out.store(dst);
 }
 
 /// Reorders a row with scalar word code, where the lanes lose.
@@ -589,7 +752,7 @@ mod tests {
         for src_channels in CHANNELS {
             for dst_channels in CHANNELS {
                 let plan = PackedChannelOrderPlan::new(src_channels, dst_channels);
-                for pixels in 0..=35usize {
+                for pixels in (0..=70usize).chain([127, 128, 129, 1920]) {
                     // One pass makes the requested width the limiting factor;
                     // another makes both slices end in partial pixels. This
                     // exercises every remainder of the two-pixel word kernels.
