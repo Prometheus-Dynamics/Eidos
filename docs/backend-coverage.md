@@ -6,16 +6,16 @@ cell on one axis.
 
 | Axis | covered | missing | untelemetered | inapplicable |
 | --- | ---: | ---: | ---: | ---: |
-| portable-simd | 950 | 401 | 0 | 250 |
-| x86 | 1194 | 205 | 0 | 202 |
-| neon | 1200 | 199 | 0 | 202 |
+| portable-simd | 975 | 376 | 0 | 250 |
+| x86 | 1213 | 186 | 0 | 202 |
+| neon | 1211 | 188 | 0 | 202 |
 | rayon | 1350 | 50 | 0 | 201 |
 
 ## Operations not fully covered
 
 | Crate | Operation | portable-simd | x86 | neon | rayon |
 | --- | --- | --- | --- | --- | --- |
-| color | adjust_color | 0/6 | yes | yes | yes |
+| color | adjust_color | 4/6 | yes | yes | yes |
 | color | alpha_unpremultiply | 0/2 | yes | yes | yes |
 | color | apply_mask | 0/6 | yes | yes | 4/6 |
 | color | bayer_to_luma | n/a | n/a | n/a | 0/8 |
@@ -54,19 +54,15 @@ cell on one axis.
 | filter | gamma_correction | 0/2 | yes | yes | yes |
 | filter | log_intensity_correction | 0/2 | yes | yes | yes |
 | filter | min_max_normalize | 0/2 | yes | yes | yes |
-| geometry | flip | 0/8 | 2/8 | 2/8 | yes |
+| geometry | flip | 0/8 | 6/8 | 2/8 | yes |
 | geometry | remap | 0/8 | 0/8 | 0/8 | yes |
-| geometry | remap_general_nearest | 0/8 | 0/8 | 0/8 | yes |
 | geometry | resize_area | 2/8 | 6/8 | 6/8 | 2/8 |
 | geometry | resize_linear | 2/8 | 6/8 | 6/8 | 2/8 |
 | geometry | resize_nearest | 2/8 | yes | yes | yes |
-| geometry | rotate | 0/8 | 2/8 | 2/8 | yes |
+| geometry | rotate | 0/8 | 6/8 | 2/8 | yes |
 | mask | combine | 0/4 | yes | yes | yes |
 | mask | fill_holes | 0/2 | 0/2 | 0/2 | n/a |
 | mask | gate_by_gradient | 0/2 | 0/2 | 0/2 | yes |
-| mask | hit_or_miss | 0/2 | yes | yes | yes |
-| mask | morphology_dilate_rect_radius2 | 0/4 | yes | yes | yes |
-| mask | morphology_erode_rect_radius2 | 0/4 | yes | yes | yes |
 | mask | skeletonize | yes | yes | yes | 0/2 |
 | mask | skeletonize_zhang_suen | 0/2 | 0/2 | 0/2 | 0/2 |
 | mask | threshold | 18/20 | yes | yes | yes |
@@ -76,7 +72,4 @@ cell on one axis.
 | motion | running_average_background | 0/20 | 0/20 | 0/20 | yes |
 | motion | running_variance_background | 0/20 | 0/20 | 0/20 | yes |
 | sampling | extract_patch | 0/1 | 0/1 | 0/1 | n/a |
-| sampling | sample_grid | 0/1 | 0/1 | 0/1 | n/a |
-| sampling | sample_grid_direct | 0/1 | 0/1 | 0/1 | n/a |
-| sampling | sample_homography_grid_direct | 0/1 | 0/1 | 0/1 | n/a |
 | sampling | sample_remap | 0/1 | 0/1 | 0/1 | yes |

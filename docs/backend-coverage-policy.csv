@@ -65,8 +65,6 @@ mask,reconstruct_morphology,x86,geodesic reconstruction by queue propagation fro
 mask,reconstruct_morphology,neon,geodesic reconstruction by queue propagation from the marker until stable
 mask,reconstruct_morphology,rayon,geodesic reconstruction by queue propagation from the marker until stable
 mask,connected_components,portable-simd,union-find run labeling with label merges across rows
-mask,connected_components,x86,union-find run labeling with label merges across rows
-mask,connected_components,neon,union-find run labeling with label merges across rows
 mask,connected_components,rayon,union-find run labeling with label merges across rows
 mask,component_stats_run_length,portable-simd,union-find run labeling with label merges across rows
 mask,component_stats_run_length,x86,union-find run labeling with label merges across rows
