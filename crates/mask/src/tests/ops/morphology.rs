@@ -1301,11 +1301,15 @@ fn binary_morphology_parallel_routes_match_serial_and_preserve_padding_for_nativ
                 CvParallelismKind::Serial
             );
             assert_eq!(serial.metrics().worker_threads, 1);
-            // Compound ops and radius-2 gradients on the portable arrays stay
-            // on the serial packed route; the fused rows run their bands
-            // across Rayon workers and note the selected backend.
+            // Compound ops and radius-2 gradients on the portable arrays take
+            // the serial packed rows unless the executor would run the frame
+            // on Rayon; the fused rows run their bands across Rayon workers
+            // and note the selected backend.
             let selected = crate::luma_vector::selected_backend();
+            let rayon_frame = parallel_pool
+                .install(|| eidos_frame::row_execution::auto_prefers_rayon(512, 512 * 512));
             let packed = selected == eidos_core::CvBackendKind::ScalarSpecialized
+                && !rayon_frame
                 && match op {
                     MorphologyOp::Erode | MorphologyOp::Dilate => false,
                     MorphologyOp::Gradient => radius == 2,

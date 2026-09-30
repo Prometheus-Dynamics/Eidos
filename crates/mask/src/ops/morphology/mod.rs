@@ -623,7 +623,11 @@ fn should_use_packed_rect(src: &MaskFrame, radius: usize, op: MorphologyOp) -> b
     let descriptor = src.as_frame().descriptor();
     let width = descriptor.width as usize;
     let height = descriptor.height as usize;
-    width >= MIN_PACKED_WIDTH && width.saturating_mul(height) >= MIN_PACKED_PIXELS
+    // The packed rows are serial; where the executor would run the frame on
+    // Rayon, the fused rows' parallel bands win instead.
+    width >= MIN_PACKED_WIDTH
+        && width.saturating_mul(height) >= MIN_PACKED_PIXELS
+        && !eidos_frame::row_execution::auto_prefers_rayon(height, width.saturating_mul(height))
 }
 
 fn reusable_temp_like<'a>(
