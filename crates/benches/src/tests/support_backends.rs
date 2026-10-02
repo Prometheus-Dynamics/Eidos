@@ -67,9 +67,12 @@ fn color_packed_support_reports_expected_backend_labels() {
     // row kernel on older x86.
     // Without native lanes the rounded frame row runs its portable `wide`
     // prefix where that is preferred (AArch64, where NEON is the baseline).
+    // On `wide`, luma runs the lanes on x86-64 and the rounded frame row's
+    // portable prefix where that is preferred (AArch64).
     #[cfg(feature = "simd")]
     let wide_luma = vector_backend() == eidos_core::CvBackendKind::PortableSimd
-        && eidos_frame::row_kernels::simd::packed_luma_is_preferred();
+        && (cfg!(target_arch = "x86_64")
+            || eidos_frame::row_kernels::simd::packed_luma_is_preferred());
     #[cfg(not(feature = "simd"))]
     let wide_luma = false;
     let expected_rgb_luma = if expected_backend(eidos_core::X86Feature::Avx2) == "x86-avx2" {
@@ -136,11 +139,17 @@ fn color_packed_support_reports_expected_backend_labels() {
             FourCc::RGBA,
             expected_fast_split,
         ),
+        // Lab runs its lanes on AVX2 only; lab_to_rgb only where red and
+        // blue swap, which RGB3 -> RGBA does not.
         (
             "rgb_to_lab",
             FourCc::RGBA,
             FourCc::RGB3,
-            "scalar-specialized",
+            if vector_backend() == eidos_core::CvBackendKind::X86Avx2 {
+                "x86-avx2"
+            } else {
+                "scalar-specialized"
+            },
         ),
         (
             "lab_to_rgb",
@@ -800,7 +809,15 @@ fn draw_motion_filter_sampling_support_reports_expected_backend_labels() {
             "running_variance_background",
             FourCc::R8,
             FourCc::R8,
-            "scalar-specialized",
+            // Native rows run the lanes on every native backend, and on
+            // `wide` on x86-64; the portable arrays keep the scalar rows.
+            match vector_backend() {
+                eidos_core::CvBackendKind::ScalarSpecialized => "scalar-specialized",
+                eidos_core::CvBackendKind::PortableSimd if !cfg!(target_arch = "x86_64") => {
+                    "scalar-specialized"
+                }
+                backend => vector_backend_label(backend),
+            },
         ),
         (
             "filter",
