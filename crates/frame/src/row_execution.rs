@@ -305,6 +305,24 @@ where
     )
 }
 
+/// Copies `src` into `dst`. A single `memcpy` of a very large plane crosses
+/// glibc's non-temporal threshold, whose streaming stores measured 2-3x
+/// slower than cached copies on a Ryzen 9 5900X (a 33 MB plane: 4.7-8.0 ms
+/// as one call, 2.5 ms in 1 MiB chunks). Below the threshold one call is
+/// fastest, so only planes past it are split.
+#[inline]
+fn copy_in_chunks(dst: &mut [u8], src: &[u8]) {
+    const SINGLE_CALL_LIMIT: usize = 24 << 20;
+    const CHUNK: usize = 1 << 20;
+    if src.len() <= SINGLE_CALL_LIMIT {
+        dst.copy_from_slice(src);
+        return;
+    }
+    for (dst, src) in dst.chunks_mut(CHUNK).zip(src.chunks(CHUNK)) {
+        dst.copy_from_slice(src);
+    }
+}
+
 /// Copies one visible plane while preserving stride padding.
 ///
 /// Tight serial planes use one contiguous copy. Strided planes and calls for
@@ -335,7 +353,7 @@ pub fn copy_visible_plane(
         && let Some(src_data) = src.try_as_contiguous_visible_plane(plane_index)?
         && let Some(dst_data) = dst.try_as_contiguous_visible_plane_mut(plane_index)?
     {
-        dst_data.copy_from_slice(src_data);
+        copy_in_chunks(dst_data, src_data);
         return Ok(RowExecutionReport {
             mode,
             worker_threads,
