@@ -238,8 +238,21 @@ impl ValidatedNearestClampSource<'_> {
                         );
                     }
                     let dst = &mut self.dst[start * BPP..(start + count) * BPP];
-                    for (pixel, &offset) in dst.chunks_exact_mut(BPP).zip(&offsets) {
-                        self.source.copy_pixel::<BPP>(offset as usize, pixel);
+                    let chunk = &offsets[..count];
+                    // One bounds proof per chunk instead of a check per pixel:
+                    // a coordinate bug panics here before any read.
+                    let (mut lowest, mut highest) = (0i32, 0i32);
+                    for &offset in chunk {
+                        lowest = lowest.min(offset);
+                        highest = highest.max(offset);
+                    }
+                    assert!(
+                        lowest >= 0 && highest as usize + BPP <= self.source.data.len(),
+                        "nearest lane offset outside the source plane"
+                    );
+                    for (pixel, &offset) in dst.chunks_exact_mut(BPP).zip(chunk) {
+                        self.source
+                            .copy_pixel_in_bounds::<BPP>(offset as usize, pixel);
                     }
                 }
             }
@@ -278,13 +291,17 @@ impl ValidatedNearestClampSource<'_> {
         Some(backend)
     }
 
-    /// Copies the pixel at byte `offset` of a clamped source pixel.
-    /// Offsets come from clamped columns and rows, and `new` proved the
-    /// clamped extent fits `data`, so the checked slice never fails; it keeps
-    /// a coordinate bug a panic rather than an out-of-bounds read.
+    /// Copies the source pixel at byte `offset`. The caller must have checked
+    /// `offset + BPP <= data.len()`; `write_lane_row` asserts that once per
+    /// chunk of offsets.
     #[inline(always)]
-    fn copy_pixel<const BPP: usize>(self, offset: usize, dst: &mut [u8]) {
-        dst.copy_from_slice(&self.data[offset..offset + BPP]);
+    #[allow(unsafe_code)]
+    fn copy_pixel_in_bounds<const BPP: usize>(self, offset: usize, dst: &mut [u8]) {
+        debug_assert!(offset + BPP <= self.data.len());
+        // SAFETY: the caller asserted `offset + BPP <= data.len()` for every
+        // offset in the chunk before copying.
+        let source = unsafe { self.data.get_unchecked(offset..offset + BPP) };
+        dst.copy_from_slice(source);
     }
 }
 
