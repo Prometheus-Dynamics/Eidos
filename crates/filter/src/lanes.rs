@@ -194,7 +194,7 @@ where
     eidos_frame::row_execution::for_each_visible_row_mut_with_state(
         dst,
         0,
-        || crate::scratch_pool::pooled(rings, if derived { width } else { 0 }),
+        crate::scratch_pool::task_scratch(rings, if derived { width } else { 0 }),
         |ring, y, dst| {
             let ys = [y.saturating_sub(1), y, (y + 1).min(last)];
             let native;

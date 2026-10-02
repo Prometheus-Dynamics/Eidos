@@ -288,7 +288,12 @@ pub(crate) fn window_threshold_parallel<R: WindowRule + Sync>(
     eidos_frame::row_execution::for_each_visible_row_mut_with_state(
         dst,
         0,
-        || (pool.take(), None::<std::ops::Range<usize>>),
+        || {
+            (
+                pool.take_for_task(|| Vec::with_capacity(width * 2), |_| true),
+                None::<std::ops::Range<usize>>,
+            )
+        },
         |(planes, summed), y, dst_row| {
             let first = y.saturating_sub(radius);
             // A task's first row, or a row behind its window, starts over.
@@ -437,6 +442,10 @@ fn add_i32<V: U8x>(sums: &mut [[I32Of<V>; 2]; 2], part: [V::I16; 2]) {
 trait Taps: Copy {
     fn radius(self) -> usize;
     fn weight(self, tap: usize) -> u32;
+    /// Whether every tap weighs one, so clipped edge windows slide.
+    fn uniform(self) -> bool {
+        false
+    }
     /// Window sums of `V::LANES` pixels whose windows start at column `x`.
     fn sums<V: U8x>(self, lo: &[u8], hi: &[u8], x: usize) -> [[I32Of<V>; 2]; 2];
 }
@@ -453,6 +462,10 @@ impl Taps for BoxTaps {
 
     fn weight(self, _: usize) -> u32 {
         1
+    }
+
+    fn uniform(self) -> bool {
+        true
     }
 
     #[inline(always)]
@@ -557,15 +570,42 @@ fn threshold_row<R: WindowRule, T: Taps>(
     } else {
         (width, width)
     };
-    for x in (0..left).chain(right..width) {
-        let (x0, x1) = (x.saturating_sub(radius), (x + radius + 1).min(width));
-        let (mut sum, mut weight) = (0, 0);
-        for xx in x0..x1 {
-            let w = taps.weight(xx + radius - x);
-            sum += w * column_sum(lo, hi, xx);
-            weight += w;
+    if taps.uniform() && width > radius * 2 {
+        // Clipped box windows slide: each left-edge window gains its right
+        // column and each right-edge window loses its left one.
+        let mut sum: u32 = (0..radius.min(width))
+            .map(|xx| column_sum(lo, hi, xx))
+            .sum();
+        for x in 0..left {
+            if x + radius < width {
+                sum += column_sum(lo, hi, x + radius);
+            }
+            let count = (x + radius + 1).min(width) as u32;
+            dst[x] = rule.scalar(values[x], sum, (count * vertical).max(1));
         }
-        dst[x] = rule.scalar(values[x], sum, (weight * vertical).max(1));
+        if right < width {
+            let first = right.saturating_sub(radius);
+            let mut sum: u32 = (first..width).map(|xx| column_sum(lo, hi, xx)).sum();
+            for x in right..width {
+                let x0 = x.saturating_sub(radius);
+                if x0 > first && x > right {
+                    sum -= column_sum(lo, hi, x0 - 1);
+                }
+                let count = (width - x0) as u32;
+                dst[x] = rule.scalar(values[x], sum, (count * vertical).max(1));
+            }
+        }
+    } else {
+        for x in (0..left).chain(right..width) {
+            let (x0, x1) = (x.saturating_sub(radius), (x + radius + 1).min(width));
+            let (mut sum, mut weight) = (0, 0);
+            for xx in x0..x1 {
+                let w = taps.weight(xx + radius - x);
+                sum += w * column_sum(lo, hi, xx);
+                weight += w;
+            }
+            dst[x] = rule.scalar(values[x], sum, (weight * vertical).max(1));
+        }
     }
     note(CvBackendKind::Scalar, width - (right - left));
     if right == left {
@@ -611,12 +651,15 @@ fn threshold_row<R: WindowRule, T: Taps>(
         type Output = ();
         #[inline(always)]
         fn run<V: U8x>(mut self) {
+            // Each output reads only the planes and values, so a short tail
+            // reruns the register that ends the row instead of single lanes,
+            // whose windows cost a full tap sum each.
             let width = self.dst.len();
-            let full = width / V::LANES * V::LANES;
-            for x in (0..full).step_by(V::LANES) {
+            let (blocks, tail) = crate::luma_vector::block_starts(width, V::LANES);
+            for x in blocks {
                 self.block::<V>(x);
             }
-            for x in full..width {
+            for x in tail {
                 self.block::<Lane1>(x);
             }
         }

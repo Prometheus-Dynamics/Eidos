@@ -136,12 +136,10 @@ impl LocalFilter {
                         row_execution::for_each_visible_row_pair_mut_with_state(
                             args.dst.as_frame_mut(),
                             0,
-                            || {
-                                crate::scratch_pool::pooled(
-                                    &self.local_pool,
-                                    (width, LocalFilterMode::Min, source),
-                                )
-                            },
+                            crate::scratch_pool::task_scratch(
+                                &self.local_pool,
+                                (width, LocalFilterMode::Min, source),
+                            ),
                             |scratch, y, first_dst, second_dst| {
                                 local_filter_5x5_native_extrema_row_pair::<false>(
                                     src_rows, y, first_dst, second_dst, scratch,
@@ -153,12 +151,10 @@ impl LocalFilter {
                         row_execution::for_each_visible_row_pair_mut_with_state(
                             args.dst.as_frame_mut(),
                             0,
-                            || {
-                                crate::scratch_pool::pooled(
-                                    &self.local_pool,
-                                    (width, LocalFilterMode::Max, source),
-                                )
-                            },
+                            crate::scratch_pool::task_scratch(
+                                &self.local_pool,
+                                (width, LocalFilterMode::Max, source),
+                            ),
                             |scratch, y, first_dst, second_dst| {
                                 local_filter_5x5_native_extrema_row_pair::<true>(
                                     src_rows, y, first_dst, second_dst, scratch,
@@ -169,7 +165,7 @@ impl LocalFilter {
                     _ => row_execution::for_each_visible_row_pair_mut_with_state(
                         args.dst.as_frame_mut(),
                         0,
-                        || crate::scratch_pool::pooled(&self.local_pool, (width, mode, source)),
+                        crate::scratch_pool::task_scratch(&self.local_pool, (width, mode, source)),
                         |scratch, y, first_dst, second_dst| {
                             local_filter_5x5_min_max_range_row_pair(
                                 mode, src_rows, y, first_dst, second_dst, scratch,
@@ -201,7 +197,7 @@ impl LocalFilter {
             match row_execution::for_each_visible_row_mut_with_state(
                 args.dst.as_frame_mut(),
                 0,
-                || crate::scratch_pool::pooled(&self.derived_pool, width),
+                crate::scratch_pool::task_scratch(&self.derived_pool, width),
                 |scratch, y, dst| median_blur_cached_derived_3x3_row(src_rows, y, dst, scratch),
             ) {
                 Ok(report) => (Ok(()), Some(report), width.saturating_mul(3)),

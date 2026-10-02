@@ -13,11 +13,34 @@ use eidos_frame::row_execution::{RowExecutionPolicy, RowExecutionWorkHint, plann
 type Hint = RowExecutionWorkHint;
 const BALANCED: Hint = RowExecutionWorkHint::Balanced;
 
-/// The executor Auto plans for `hint` work over a `width` x `height` luma
-/// frame in the current pool.
-fn planned(hint: Hint, width: u32, height: u32) -> CvParallelismKind {
-    let (width, height) = (width as usize, height as usize);
-    planned_parallelism(RowExecutionPolicy::Auto, hint, height, width * height).expect("plan")
+/// The policy an op schedules with: Auto for a work hint, or the light
+/// byte-kernel policy of [`eidos_frame::row_execution::light_kernel_policy`].
+#[derive(Clone, Copy)]
+enum Plan {
+    Auto(Hint),
+    Light(Hint),
+}
+
+impl From<Hint> for Plan {
+    fn from(hint: Hint) -> Self {
+        Self::Auto(hint)
+    }
+}
+
+impl Plan {
+    /// The executor the plan selects for a `width` x `height` luma frame in
+    /// the current pool.
+    fn planned(self, width: u32, height: u32) -> CvParallelismKind {
+        let (width, height) = (width as usize, height as usize);
+        let (policy, hint) = match self {
+            Self::Auto(hint) => (RowExecutionPolicy::Auto, hint),
+            Self::Light(hint) => (
+                eidos_frame::row_execution::light_kernel_policy(width * height),
+                hint,
+            ),
+        };
+        planned_parallelism(policy, hint, height, width * height).expect("plan")
+    }
 }
 
 /// The luma source kind a fixture format reads as.
@@ -77,10 +100,10 @@ fn noise_seeded(format: FixtureFormat, width: u32, height: u32, seed: u32) -> Fr
 /// pool reported the executor Auto plans for `hint(format)`. The
 /// four-thread op first filters another frame, so its pooled task buffers
 /// come back holding stale rows.
-fn check<Op: CvInstrumentedOp>(
+fn check<Op: CvInstrumentedOp, P: Into<Plan>>(
     name: &str,
     new: impl Fn() -> Op + Sync,
-    hint: impl Fn(FixtureFormat) -> Hint + Sync,
+    hint: impl Fn(FixtureFormat) -> P + Sync,
     apply: impl Fn(&mut Op, &FrameLease, usize) -> Vec<u8> + Sync,
 ) {
     for (width, height) in [(640, 480), (642, 410)] {
@@ -95,7 +118,7 @@ fn check<Op: CvInstrumentedOp>(
                         apply(&mut op, &other, padding);
                     }
                     let out = apply(&mut op, &src, padding);
-                    let planned = planned(hint(format), width, height);
+                    let planned = hint(format).into().planned(width, height);
                     (out, op.metrics().selected_parallelism, planned)
                 })
             };
@@ -158,6 +181,20 @@ fn rayon_blur_routes_match_serial() {
         blur_3x3_hint,
         |op, src, pad| luma_out(|args| op.apply(args), src, pad),
     );
+    for radius in [2, 3] {
+        check(
+            "box ring",
+            || BoxBlur::new(clamp(radius)),
+            blur_3x3_hint,
+            |op, src, pad| luma_out(|args| op.apply(args), src, pad),
+        );
+        check(
+            "gaussian ring",
+            || GaussianBlur::new(clamp(radius)),
+            blur_3x3_hint,
+            |op, src, pad| luma_out(|args| op.apply(args), src, pad),
+        );
+    }
     for radius in [1, 2, 3] {
         check(
             "median",
@@ -588,7 +625,7 @@ fn rayon_pyramid_matches_serial() {
         check(
             "pyramid",
             || ImagePyramid::new(ImagePyramidConfig { levels: 5, border }),
-            |_| crate::pyramid::PYRAMID_WORK_HINT,
+            |_| Plan::Light(crate::pyramid::PYRAMID_WORK_HINT),
             |op, src, _| {
                 let output = op.apply(FrameToOwnedPyramidArgs { src }).expect("pyramid");
                 output
@@ -601,7 +638,7 @@ fn rayon_pyramid_matches_serial() {
     }
 }
 
-/// The 3x3 box and Gaussian: derived rows go parallel only once decoded.
+/// The clamp box and Gaussian: derived rows go parallel only once decoded.
 fn blur_3x3_hint(format: FixtureFormat) -> Hint {
     if derived(format) {
         crate::blur::BLUR_3X3_DERIVED_DECODE_HINT

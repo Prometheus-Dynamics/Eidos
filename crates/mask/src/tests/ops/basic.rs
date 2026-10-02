@@ -54,7 +54,7 @@ fn combines_masks_without_touching_padding() {
 fn combine_and_invert_parallel_rows_match_oracle_and_preserve_padding() {
     let size = FixtureSize {
         width: 512,
-        height: 512,
+        height: 1024,
     };
     let lhs = FrameFixture::new(size)
         .stride_padding(7)
@@ -74,8 +74,8 @@ fn combine_and_invert_parallel_rows_match_oracle_and_preserve_padding() {
         })
         .build_mask()
         .expect("rhs");
-    let lhs_values = visible_mask_bytes(&lhs, 512, 512);
-    let rhs_values = visible_mask_bytes(&rhs, 512, 512);
+    let lhs_values = visible_mask_bytes(&lhs, 512, 1024);
+    let rhs_values = visible_mask_bytes(&rhs, 512, 1024);
     let expected = lhs_values
         .iter()
         .zip(&rhs_values)
@@ -103,8 +103,8 @@ fn combine_and_invert_parallel_rows_match_oracle_and_preserve_padding() {
     })
     .expect("combine and invert");
 
-    assert_eq!(visible_mask_bytes(&dst, 512, 512), expected);
-    assert_padding_bytes(dst.as_frame(), 512, 512, 5);
+    assert_eq!(visible_mask_bytes(&dst, 512, 1024), expected);
+    assert_padding_bytes(dst.as_frame(), 512, 1024, 5);
     assert_eq!(
         combine.metrics().selected_parallelism,
         CvParallelismKind::Rayon
@@ -332,12 +332,12 @@ fn mask_combine_rejects_either_tight_source_aliasing_destination() {
 fn mask_combine_large_tight_plane_keeps_auto_rayon_route() {
     let size = FixtureSize {
         width: 512,
-        height: 512,
+        height: 1024,
     };
     let lhs = patterned_mask_frame(size, FixtureFormat::R8, 0, 1);
     let rhs = patterned_mask_frame(size, FixtureFormat::Grey, 0, 4);
-    let lhs_values = visible_mask_bytes(&lhs, 512, 512);
-    let rhs_values = visible_mask_bytes(&rhs, 512, 512);
+    let lhs_values = visible_mask_bytes(&lhs, 512, 1024);
+    let rhs_values = visible_mask_bytes(&rhs, 512, 1024);
     let frame = FrameFixture::new(size)
         .format(FixtureFormat::Grey)
         .build()
@@ -360,7 +360,7 @@ fn mask_combine_large_tight_plane_keeps_auto_rayon_route() {
     .expect("parallel tight mask combine");
 
     assert_eq!(
-        visible_mask_bytes(&dst, 512, 512),
+        visible_mask_bytes(&dst, 512, 1024),
         mask_combine_oracle(MaskCombineOp::Subtract, &lhs_values, &rhs_values)
     );
     assert_eq!(op.metrics().selected_parallelism, CvParallelismKind::Rayon);
@@ -771,12 +771,12 @@ fn reported_backend_for_grayscale_arithmetic(
 #[test]
 fn grayscale_arithmetic_routes_report_the_backend_that_wrote_them() {
     let scalar = eidos_core::CvBackendKind::ScalarSpecialized;
-    // Native pairs run on the vector layer where it is the portable backend;
-    // x86 and NEON builds keep their hand-written rows.
-    let vector = if crate::luma_vector::portable_simd_selected() {
-        eidos_core::CvBackendKind::PortableSimd
-    } else {
-        scalar
+    // Native pairs run on the vector layer on `wide` and AVX2; SSE2 and
+    // NEON keep their hand-written rows.
+    let vector = match crate::luma_vector::selected_backend() {
+        backend
+        @ (eidos_core::CvBackendKind::PortableSimd | eidos_core::CvBackendKind::X86Avx2) => backend,
+        _ => scalar,
     };
     // Same-layout derived pairs take the vector rows where their route says.
     let packed = if crate::derived_luma_vector::arithmetic_route(
@@ -879,7 +879,7 @@ fn grayscale_arithmetic_x86_metrics_match_dispatched_kernel_tiers() {
                 op: GrayscaleArithmeticOp::Max,
                 threshold: None,
             },
-            native,
+            same_layout(native),
         ),
         (
             "YUYV",
@@ -999,7 +999,7 @@ fn grayscale_arithmetic_neon_metrics_cover_accelerated_routes() {
 fn grayscale_arithmetic_parallel_native_rows_match_oracle_and_preserve_padding() {
     let size = FixtureSize {
         width: 512,
-        height: 512,
+        height: 1024,
     };
     let lhs = FrameFixture::new(size)
         .stride_padding(7)
@@ -1021,8 +1021,8 @@ fn grayscale_arithmetic_parallel_native_rows_match_oracle_and_preserve_padding()
         .expect("rhs");
     let lhs_rows = lhs.visible_rows(0).expect("lhs rows");
     let rhs_rows = rhs.visible_rows(0).expect("rhs rows");
-    let mut expected = Vec::with_capacity(512 * 512);
-    for y in 0..512 {
+    let mut expected = Vec::with_capacity(512 * 1024);
+    for y in 0..1024 {
         expected.extend(
             lhs_rows
                 .row(y)
@@ -1056,14 +1056,15 @@ fn grayscale_arithmetic_parallel_native_rows_match_oracle_and_preserve_padding()
     })
     .expect("grayscale arithmetic");
 
-    assert_eq!(visible_mask_bytes(&dst, 512, 512), expected);
-    assert_padding_bytes(dst.as_frame(), 512, 512, 5);
+    assert_eq!(visible_mask_bytes(&dst, 512, 1024), expected);
+    assert_padding_bytes(dst.as_frame(), 512, 1024, 5);
     assert_eq!(op.metrics().selected_parallelism, CvParallelismKind::Rayon);
     assert_eq!(op.metrics().worker_threads, 2);
     assert!(matches!(
         op.metrics().selected_backend,
         CvBackendKind::ScalarSpecialized
             | CvBackendKind::X86Sse2
+            | CvBackendKind::X86Avx2
             | CvBackendKind::Neon
             | CvBackendKind::PortableSimd
     ));
@@ -1577,7 +1578,7 @@ fn grayscale_arithmetic_rejects_tight_source_destination_alias_before_dispatch()
 fn grayscale_arithmetic_large_tight_native_plane_keeps_auto_rayon_route() {
     let size = FixtureSize {
         width: 512,
-        height: 512,
+        height: 1024,
     };
     let lhs = FrameFixture::new(size)
         .pattern(FixturePattern::DeterministicNoise {
@@ -1623,7 +1624,7 @@ fn grayscale_arithmetic_large_tight_native_plane_keeps_auto_rayon_route() {
     .expect("parallel grayscale arithmetic");
 
     assert_eq!(
-        visible_mask_bytes(&dst, 512, 512),
+        visible_mask_bytes(&dst, 512, 1024),
         grayscale_arithmetic_oracle(
             GrayscaleArithmeticOp::Max,
             Some(173),

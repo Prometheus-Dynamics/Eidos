@@ -379,7 +379,7 @@ fn threshold_metrics_report_portable_simd_when_it_is_the_preferred_backend() {
 fn threshold_auto_parallelizes_large_strided_frames_and_reports_workers() {
     let size = FixtureSize {
         width: 512,
-        height: 512,
+        height: 1024,
     };
     let frame = FrameFixture::new(size)
         .format(FixtureFormat::R8)
@@ -391,7 +391,7 @@ fn threshold_auto_parallelizes_large_strided_frames_and_reports_workers() {
         })
         .build()
         .expect("frame");
-    let expected = visible_frame_bytes(&frame, 512, 512)
+    let expected = visible_frame_bytes(&frame, 512, 1024)
         .into_iter()
         .map(|value| if value >= 128 { 255 } else { 0 })
         .collect::<Vec<_>>();
@@ -415,7 +415,7 @@ fn threshold_auto_parallelizes_large_strided_frames_and_reports_workers() {
     .expect("threshold");
 
     assert_eq!(
-        visible_mask_bytes(&mask, 512, 512),
+        visible_mask_bytes(&mask, 512, 1024),
         expected,
         "Rayon output must match the scalar oracle"
     );
@@ -423,8 +423,8 @@ fn threshold_auto_parallelizes_large_strided_frames_and_reports_workers() {
         eidos_frame::row_execution::planned_parallelism(
             eidos_frame::row_execution::RowExecutionPolicy::Auto,
             crate::threshold::FIXED_THRESHOLD_WORK_HINT,
-            512,
-            512 * 512,
+            1024,
+            512 * 1024,
         )
         .expect("plan")
     });

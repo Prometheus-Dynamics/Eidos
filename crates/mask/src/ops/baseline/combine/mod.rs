@@ -7,25 +7,59 @@ pub(crate) fn combine_frames(
     rhs: &eidos_core::FrameLease,
     dst: &mut eidos_core::FrameLease,
 ) -> EidosResult<eidos_frame::row_execution::ExecutionSummary> {
-    // The facade has already established mask-compatible one-byte formats and
-    // equal logical dimensions. Deriving the span from that validated
-    // descriptor avoids repeating three full plane-layout walks on the tight
-    // route; the accessors below still validate every backing and exact span.
     let descriptor = lhs.descriptor();
     let row_bytes = descriptor.width as usize;
     let height = descriptor.height as usize;
-    let visible_len = row_bytes
-        .checked_mul(height)
-        .ok_or(EidosError::InvalidFrameDescriptor {
-            reason: "mask combine contiguous visible byte count overflowed",
-        })?;
-    if !eidos_frame::row_execution::auto_prefers_rayon(height, visible_len)
-        && combine_tightly_packed(op, lhs, rhs, dst, visible_len)?
+    let lhs_rows = lhs.visible_rows(0)?;
+    let rhs_rows = rhs.visible_rows(0)?;
+    if lhs_rows.len() != height
+        || rhs_rows.len() != height
+        || lhs_rows.row_bytes() != row_bytes
+        || rhs_rows.row_bytes() != row_bytes
     {
-        return Ok(eidos_frame::row_execution::ExecutionSummary::serial());
+        return Err(EidosError::IncompatibleFrames {
+            reason: "mask combine inputs and destination shapes differ",
+        });
     }
-
-    let rows = combine_rows_fallback(op, lhs, rhs, dst, height, row_bytes)?;
+    let tight = lhs
+        .try_as_contiguous_visible_plane(0)?
+        .zip(rhs.try_as_contiguous_visible_plane(0)?);
+    let native = crate::luma_vector::native_lanes();
+    let rows = eidos_frame::row_execution::for_each_visible_band_mut_with_policy_and_hint(
+        dst,
+        0,
+        eidos_frame::row_execution::light_kernel_policy(row_bytes * height),
+        eidos_frame::row_execution::RowExecutionWorkHint::Balanced,
+        |start, mut band| {
+            let (count, stride) = (band.len(), band.stride());
+            let data = band.data_mut();
+            // Tight planes combine a whole band in one kernel call.
+            if stride == row_bytes
+                && let Some((lhs, rhs)) = tight
+            {
+                let span = start * row_bytes..(start + count) * row_bytes;
+                let (Some(lhs), Some(rhs)) = (lhs.get(span.clone()), rhs.get(span)) else {
+                    return Err(EidosError::InvalidFrameDescriptor {
+                        reason: "mask combine contiguous input is shorter than its visible span",
+                    });
+                };
+                combine_row(op, lhs, rhs, &mut data[..count * row_bytes], native);
+                return Ok(());
+            }
+            for row in 0..count {
+                let y = start + row;
+                let lhs_row = lhs_rows.row(y).ok_or(EidosError::InvalidFrameDescriptor {
+                    reason: "left mask row is outside frame data",
+                })?;
+                let rhs_row = rhs_rows.row(y).ok_or(EidosError::InvalidFrameDescriptor {
+                    reason: "right mask row is outside frame data",
+                })?;
+                let dst_row = &mut data[row * stride..row * stride + row_bytes];
+                combine_row(op, lhs_row.data(), rhs_row.data(), dst_row, native);
+            }
+            Ok(())
+        },
+    )?;
     Ok(eidos_frame::row_execution::ExecutionSummary::from(rows))
 }
 
@@ -89,80 +123,6 @@ fn combine_row(op: MaskCombineOp, lhs: &[u8], rhs: &[u8], dst: &mut [u8], native
         MaskCombineOp::Subtract => map_pair(CombineMap(SubtractLanes), lhs, rhs, dst),
         MaskCombineOp::Replace => map_pair(CombineMap(ReplaceLanes), lhs, rhs, dst),
     };
-}
-
-#[inline(never)]
-fn combine_rows_fallback(
-    op: MaskCombineOp,
-    lhs: &eidos_core::FrameLease,
-    rhs: &eidos_core::FrameLease,
-    dst: &mut eidos_core::FrameLease,
-    height: usize,
-    row_bytes: usize,
-) -> EidosResult<eidos_frame::row_execution::RowExecutionReport> {
-    let lhs_rows = lhs.visible_rows(0)?;
-    let rhs_rows = rhs.visible_rows(0)?;
-    if lhs_rows.len() != height
-        || rhs_rows.len() != height
-        || lhs_rows.row_bytes() != row_bytes
-        || rhs_rows.row_bytes() != row_bytes
-    {
-        return Err(EidosError::IncompatibleFrames {
-            reason: "mask combine inputs and destination shapes differ",
-        });
-    }
-    let native = crate::luma_vector::native_lanes();
-    eidos_frame::row_execution::for_each_visible_row_mut(dst, 0, |y, dst_row| {
-        let lhs_row = lhs_rows.row(y).ok_or(EidosError::InvalidFrameDescriptor {
-            reason: "left mask row is outside frame data",
-        })?;
-        let rhs_row = rhs_rows.row(y).ok_or(EidosError::InvalidFrameDescriptor {
-            reason: "right mask row is outside frame data",
-        })?;
-        combine_row(op, lhs_row.data(), rhs_row.data(), dst_row, native);
-        Ok(())
-    })
-}
-
-/// Combines three tight mask planes in one kernel call.
-///
-/// The caller has already applied the shared automatic scheduling gate. This
-/// helper only removes per-row dispatch for serial work; strided planes and
-/// frames large enough for Rayon return to the normal row executor.
-#[inline(never)]
-fn combine_tightly_packed(
-    op: MaskCombineOp,
-    lhs: &eidos_core::FrameLease,
-    rhs: &eidos_core::FrameLease,
-    dst: &mut eidos_core::FrameLease,
-    visible_len: usize,
-) -> EidosResult<bool> {
-    let (Some(lhs), Some(rhs)) = (
-        lhs.try_as_contiguous_visible_plane(0)?,
-        rhs.try_as_contiguous_visible_plane(0)?,
-    ) else {
-        return Ok(false);
-    };
-    let Some(dst) = dst.try_as_contiguous_visible_plane_mut(0)? else {
-        return Ok(false);
-    };
-    let lhs = lhs
-        .get(..visible_len)
-        .ok_or(EidosError::InvalidFrameDescriptor {
-            reason: "mask combine contiguous lhs is shorter than its visible span",
-        })?;
-    let rhs = rhs
-        .get(..visible_len)
-        .ok_or(EidosError::InvalidFrameDescriptor {
-            reason: "mask combine contiguous rhs is shorter than its visible span",
-        })?;
-    let dst = dst
-        .get_mut(..visible_len)
-        .ok_or(EidosError::InvalidFrameDescriptor {
-            reason: "mask combine contiguous destination is shorter than its visible span",
-        })?;
-    combine_row(op, lhs, rhs, dst, crate::luma_vector::native_lanes());
-    Ok(true)
 }
 
 #[cfg(test)]

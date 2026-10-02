@@ -23,17 +23,34 @@ const AUTO_MIN_BANDWIDTH_BYTES_PER_WORKER: usize = 4 * 1024 * 1024;
 const AUTO_MIN_LIGHT_NATIVE_BYTES_PER_WORKER: usize = 2 * 1024 * 1024;
 
 /// Bandwidth-bound work below this many visible bytes in total runs
-/// serially everywhere: Rayon's fixed per-call cost then outweighs the
-/// split. On a 4-worker Ryzen 9 5900X pool, banded copies tied or lost up
-/// to 1 MB (0.64x for 480p copies, 0.9-1.0x for VGA RGB24 and 720p luma
-/// flips) and won from 1.2 MB (1.1-1.4x).
+/// serially: Rayon's fixed per-call cost then outweighs the split. It is
+/// the light-kernel gate: on a 4-worker Ryzen 9 5900X pool, banded copies
+/// lost at 480p (0.64x) and won from 900 KB on a loaded host: 1.2x for
+/// 720p luma flips, 1.3x for 720p mask copies, 1.4-1.5x for VGA RGB24
+/// flips and 1.6x for 720p mask downscales (a quieter pass saw ties).
 #[cfg(feature = "rayon")]
-const AUTO_MIN_BANDWIDTH_TOTAL_BYTES: usize = 1024 * 1024;
+const AUTO_MIN_BANDWIDTH_TOTAL_BYTES: usize = LIGHT_KERNEL_MIN_BYTES;
 
 #[cfg(feature = "rayon")]
 const AUTO_MIN_ROWS_PER_WORKER: usize = 2;
-#[cfg(feature = "rayon")]
 const RAYON_TASKS_PER_WORKER: usize = 4;
+
+/// Visible bytes below which [`light_kernel_policy`] keeps a whole-frame
+/// byte kernel (a compare, combine, copy or invert per byte, run once per
+/// band) on the calling thread. Handing a call to Rayon costs about 7-10 us
+/// on a Ryzen 9 5900X however many workers take it: at 640x480 (300 KiB)
+/// such kernels ran 1.3-2.0x slower on four Rayon workers than serially, at
+/// 1280x720 (900 KiB) 1.2-1.6x faster.
+const LIGHT_KERNEL_MIN_BYTES: usize = 512 * 1024;
+
+/// The shared total-byte gate for light kernels: [`auto_policy_with_min_bytes`]
+/// at [`LIGHT_KERNEL_MIN_BYTES`]. Operations whose rows measured a
+/// different break-even pass their own total. On AArch64 the Auto policy's
+/// per-worker gates still apply above it.
+#[must_use]
+pub fn light_kernel_policy(visible_bytes: usize) -> RowExecutionPolicy {
+    auto_policy_with_min_bytes(visible_bytes, LIGHT_KERNEL_MIN_BYTES)
+}
 
 /// Requested scheduling policy for a mutable row traversal.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -370,6 +387,16 @@ pub fn copy_visible_plane(
     dst: &mut FrameLease,
     plane_index: usize,
 ) -> EidosResult<RowExecutionReport> {
+    copy_visible_plane_with_policy(src, dst, plane_index, RowExecutionPolicy::Auto)
+}
+
+/// Policy-selectable variant of [`copy_visible_plane`].
+pub fn copy_visible_plane_with_policy(
+    src: &FrameLease,
+    dst: &mut FrameLease,
+    plane_index: usize,
+    policy: RowExecutionPolicy,
+) -> EidosResult<RowExecutionReport> {
     crate::validate_no_alias_if_required(src, dst)?;
     let src_shape = src.plane_shape(plane_index)?;
     let dst_shape = dst.plane_shape(plane_index)?;
@@ -381,7 +408,7 @@ pub fn copy_visible_plane(
 
     let visible_bytes = src_shape.row_bytes.saturating_mul(src_shape.height);
     let (mode, worker_threads) = selected_mode_with_hint(
-        RowExecutionPolicy::Auto,
+        policy,
         src_shape.height,
         visible_bytes,
         RowExecutionWorkHint::BandwidthBound,
@@ -399,17 +426,37 @@ pub fn copy_visible_plane(
         });
     }
 
+    // Tight planes copy each Rayon band in one call.
     let src_rows = src.visible_rows(plane_index)?;
-    for_each_visible_row_mut_with_policy_and_hint(
+    let src_tight = src.try_as_contiguous_visible_plane(plane_index)?;
+    let row_bytes = src_shape.row_bytes;
+    for_each_visible_band_mut_with_policy_and_hint(
         dst,
         plane_index,
-        RowExecutionPolicy::Auto,
+        policy,
         RowExecutionWorkHint::BandwidthBound,
-        |y, dst_row| {
-            let src_row = src_rows.row(y).ok_or(EidosError::InvalidFrameDescriptor {
-                reason: "visible plane copy source row is outside frame data",
-            })?;
-            dst_row.copy_from_slice(src_row.data());
+        |start, mut band| {
+            let (count, stride) = (band.len(), band.stride());
+            let data = band.data_mut();
+            if stride == row_bytes
+                && let Some(src) = src_tight
+            {
+                let span = start * row_bytes..(start + count) * row_bytes;
+                let src = src.get(span).ok_or(EidosError::InvalidFrameDescriptor {
+                    reason: "visible plane copy source is shorter than its visible span",
+                })?;
+                copy_in_chunks(&mut data[..count * row_bytes], src);
+                return Ok(());
+            }
+            for row in 0..count {
+                let src_row =
+                    src_rows
+                        .row(start + row)
+                        .ok_or(EidosError::InvalidFrameDescriptor {
+                            reason: "visible plane copy source row is outside frame data",
+                        })?;
+                data[row * stride..row * stride + row_bytes].copy_from_slice(src_row.data());
+            }
             Ok(())
         },
     )
@@ -1152,19 +1199,98 @@ where
     Init: Fn() -> State + Sync,
     F: Fn(&mut State, usize, BandRowsMut<'_>) -> EidosResult<()> + Sync,
 {
-    let shape = frame.plane_shape(plane_index)?;
-    {
-        let rows = frame.visible_rows_mut(plane_index)?;
-        debug_assert_eq!(rows.len(), shape.height);
-    }
     if band_rows == 0 {
         return Err(EidosError::InvalidFrameDescriptor {
             reason: "band row execution requires a non-zero band height",
         });
     }
+    run_visible_bands(
+        frame,
+        plane_index,
+        RowExecutionPolicy::Auto,
+        RowExecutionWorkHint::Balanced,
+        |_, _, _| band_rows,
+        init,
+        band_fn,
+    )
+}
+
+/// Applies a fallible closure to the visible rows of a plane in as few
+/// bands as the executor needs: the whole plane in one band when `policy`
+/// selects serial execution for `hint` work, and the bands of
+/// [`for_each_tight_band_mut`] when it selects Rayon. Light kernels over
+/// tightly packed planes then run once per band, without a call per row;
+/// unlike [`for_each_tight_band_mut`], padded planes work too.
+pub fn for_each_visible_band_mut_with_policy_and_hint<F>(
+    frame: &mut FrameLease,
+    plane_index: usize,
+    policy: RowExecutionPolicy,
+    hint: RowExecutionWorkHint,
+    band_fn: F,
+) -> EidosResult<RowExecutionReport>
+where
+    F: Fn(usize, BandRowsMut<'_>) -> EidosResult<()> + Sync,
+{
+    run_visible_bands(
+        frame,
+        plane_index,
+        policy,
+        hint,
+        |rows, visible_bytes, workers| match workers {
+            Some(workers) => rayon_band_rows(rows, visible_bytes, workers),
+            None => rows,
+        },
+        || (),
+        |(), start, band| band_fn(start, band),
+    )
+}
+
+/// Rows per band of a Rayon traversal over `rows` rows and `visible_bytes`
+/// bytes on `workers` workers: bands of about 64 KiB, 4 to 16 per worker.
+/// More bands rebalance work around workers that other processes preempt
+/// (1.3x for HSV rows at 720p on a loaded host); fewer keep light rows'
+/// per-band cost down.
+fn rayon_band_rows(rows: usize, visible_bytes: usize, workers: usize) -> usize {
+    let bands = (visible_bytes / (64 * 1024))
+        .clamp(
+            workers.saturating_mul(RAYON_TASKS_PER_WORKER),
+            workers.saturating_mul(16),
+        )
+        .clamp(1, rows.max(1));
+    rows.div_ceil(bands).max(1)
+}
+
+/// The band traversal behind [`for_each_visible_band_mut_with_state`] and
+/// [`for_each_visible_band_mut_with_policy_and_hint`]: `band_rows(rows,
+/// visible_bytes, workers)` sizes the bands, `workers` being the Rayon pool
+/// size or `None` for a serial traversal.
+fn run_visible_bands<State, Init, F>(
+    frame: &mut FrameLease,
+    plane_index: usize,
+    policy: RowExecutionPolicy,
+    hint: RowExecutionWorkHint,
+    band_rows: impl Fn(usize, usize, Option<usize>) -> usize,
+    init: Init,
+    band_fn: F,
+) -> EidosResult<RowExecutionReport>
+where
+    State: Send,
+    Init: Fn() -> State + Sync,
+    F: Fn(&mut State, usize, BandRowsMut<'_>) -> EidosResult<()> + Sync,
+{
+    let shape = frame.plane_shape(plane_index)?;
+    {
+        let rows = frame.visible_rows_mut(plane_index)?;
+        debug_assert_eq!(rows.len(), shape.height);
+    }
     let visible_bytes = shape.row_bytes.saturating_mul(shape.height);
     let (mode, worker_threads) =
-        selected_mode(RowExecutionPolicy::Auto, shape.height, visible_bytes)?;
+        selected_mode_with_hint(policy, shape.height, visible_bytes, hint)?;
+    let band_rows = match mode {
+        RowExecutionMode::Rayon => band_rows(shape.height, visible_bytes, Some(worker_threads)),
+        RowExecutionMode::Serial => band_rows(shape.height, visible_bytes, None),
+    }
+    .max(1);
     let required_len = required_plane_span(shape.height, shape.row_bytes, shape.stride)?;
     let mut planes = frame.planes_mut();
     let plane = planes
@@ -1995,25 +2121,33 @@ where
     let target_tasks = rayon::current_num_threads()
         .saturating_mul(RAYON_TASKS_PER_WORKER)
         .max(1);
-    let minimum_band_rows = rows.div_ceil(target_tasks).max(1);
-    data.par_chunks(stride)
-        .take(rows)
+    // Each band folds its rows into one state in place and the bands then
+    // reduce pairwise: a per-row `try_fold` would move the state for every
+    // row, and `try_reduce` would build and merge an identity per band,
+    // which for kilobyte histograms cost more than the counting at 640x480.
+    let band_rows = rows.div_ceil(target_tasks).max(1);
+    let band_span = band_rows.saturating_mul(stride);
+    data.par_chunks(band_span)
         .enumerate()
-        .with_min_len(minimum_band_rows)
-        .try_fold(init, |mut state, (y, storage_row)| {
-            let visible =
-                storage_row
-                    .get(..row_bytes)
-                    .ok_or(EidosError::InvalidFrameDescriptor {
-                        reason: "immutable Rayon row fold encountered a short row",
-                    })?;
-            fold(&mut state, y, visible)?;
+        .map(|(index, band)| -> EidosResult<State> {
+            let mut state = init();
+            let start = index * band_rows;
+            for (offset, storage_row) in band.chunks(stride).enumerate() {
+                let visible =
+                    storage_row
+                        .get(..row_bytes)
+                        .ok_or(EidosError::InvalidFrameDescriptor {
+                            reason: "immutable Rayon row fold encountered a short row",
+                        })?;
+                fold(&mut state, start + offset, visible)?;
+            }
             Ok(state)
         })
-        .try_reduce(init, |mut left, right| {
+        .try_reduce_with(|mut left, right| {
             reduce(&mut left, right)?;
             Ok(left)
         })
+        .unwrap_or_else(|| Ok(init()))
 }
 
 /// Runs `row(y, visible_row)` over every row of plane `plane_index` and
@@ -2105,17 +2239,7 @@ where
                 use rayon::prelude::*;
                 // Output notes made on workers count toward the caller's tally.
                 let tally = crate::backend_tally::capture();
-                // Bands of about 64 KiB, 4 to 16 per worker: more bands
-                // rebalance work around workers that other processes
-                // preempt (1.3x for HSV rows at 720p on a loaded host),
-                // fewer keep light rows' per-band cost down.
-                let bands = (visible_bytes / (64 * 1024))
-                    .clamp(
-                        worker_threads.saturating_mul(RAYON_TASKS_PER_WORKER),
-                        worker_threads.saturating_mul(16),
-                    )
-                    .clamp(1, rows);
-                let band_rows = rows.div_ceil(bands);
+                let band_rows = rayon_band_rows(rows, visible_bytes, worker_threads);
                 data.par_chunks_mut(band_rows * row_len)
                     .enumerate()
                     .try_for_each_init(

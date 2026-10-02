@@ -87,7 +87,14 @@ impl AdaptiveMeanThreshold {
                     offset: config.offset,
                     polarity,
                 };
-                if box_threshold_supported(rule, config.radius)
+                // The serial radius-3 rows of x86 and NEON stream one window
+                // down the frame faster than four Rayon workers ran the
+                // per-row window route (79 against 143 us at 640x480, 382
+                // against 594 us at 1080p on a Ryzen 9 5900X), so they stay
+                // serial.
+                let serial_rows = config.radius == 3 && crate::luma_vector::native_lanes();
+                if !serial_rows
+                    && box_threshold_supported(rule, config.radius)
                     && let Some(executor) = try_parallel(&mut args, |rows, dst| {
                         parallel.threshold(rule, config.radius, false, rows, dst)
                     })?

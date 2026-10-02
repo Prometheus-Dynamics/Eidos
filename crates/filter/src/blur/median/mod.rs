@@ -176,7 +176,7 @@ impl MedianBlur {
                     match row_execution::for_each_visible_row_pair_mut_with_state(
                         args.dst.as_frame_mut(),
                         0,
-                        || crate::scratch_pool::pooled(&self.pair_pool, (width, source)),
+                        crate::scratch_pool::task_scratch(&self.pair_pool, (width, source)),
                         |scratch, y, first_dst, second_dst| {
                             crate::blur::baseline::median_adjacent_rows_5x5(
                                 src_rows,
@@ -261,7 +261,7 @@ impl MedianBlur {
             match row_execution::for_each_visible_row_mut_with_state(
                 args.dst.as_frame_mut(),
                 0,
-                || crate::scratch_pool::pooled(&self.derived_pool, width),
+                crate::scratch_pool::task_scratch(&self.derived_pool, width),
                 |scratch, y, dst| median_blur_cached_derived_3x3_row(src_rows, y, dst, scratch),
             ) {
                 Ok(report) => (Ok(()), Some(report), scratch_bytes),

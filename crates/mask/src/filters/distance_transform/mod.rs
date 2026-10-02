@@ -61,9 +61,9 @@ impl DistanceTransform {
                         distance_transform_chessboard(args.src, args.dst, scratch)?;
                         ExecutionSummary::serial()
                     }
-                    DistanceMetric::L2 => distance_transform_l2(args.src, args.dst, scratch, l2)?,
+                    DistanceMetric::L2 => distance_transform_l2(args.src, args.dst, l2)?,
                     DistanceMetric::SignedL2Bias128 => {
-                        signed_l2_bias128(args, scratch, signed_inverted, signed_inside, l2)?
+                        signed_l2_bias128(args, signed_inverted, signed_inside, l2)?
                     }
                 };
                 let pixels = pixel_count(descriptor.width, descriptor.height);
@@ -99,7 +99,6 @@ pub(super) fn distance_run(pixels: u64) -> CvRun {
 
 fn signed_l2_bias128(
     args: DistanceTransformArgs<'_>,
-    scratch: &mut Scratch,
     signed_inverted: &mut Option<MaskFrame>,
     signed_inside: &mut Option<MaskFrame>,
     l2: &mut L2Columns,
@@ -121,9 +120,9 @@ fn signed_l2_bias128(
     let inside = signed_inside
         .as_mut()
         .expect("signed distance inside buffer");
-    let mut executor = distance_transform_l2(args.src, inside, scratch, l2)?;
+    let mut executor = distance_transform_l2(args.src, inside, l2)?;
 
-    executor.merge(distance_transform_l2(inverted, args.dst, scratch, l2)?);
+    executor.merge(distance_transform_l2(inverted, args.dst, l2)?);
 
     encode_signed_l2_bias128_with_outside_in_dst(args.src, inside, args.dst)?;
     Ok(executor)

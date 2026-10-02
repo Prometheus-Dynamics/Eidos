@@ -332,11 +332,11 @@ fn work_hints_preserve_the_historical_auto_gate_off_aarch64() {
         ] {
             assert!(auto_prefers_rayon_with_hint(512, 512 * 512, hint));
         }
-        // Bandwidth-bound work also needs about a megabyte in total.
+        // Bandwidth-bound work also needs the light-kernel total (512 KiB).
         let bandwidth = RowExecutionWorkHint::BandwidthBound;
         assert!(!auto_prefers_rayon_with_hint(512, 512 * 512, bandwidth));
-        assert!(!auto_prefers_rayon_with_hint(1023, 1023 * 1024, bandwidth));
-        assert!(auto_prefers_rayon_with_hint(1024, 1024 * 1024, bandwidth));
+        assert!(!auto_prefers_rayon_with_hint(511, 511 * 1024, bandwidth));
+        assert!(auto_prefers_rayon_with_hint(512, 512 * 1024, bandwidth));
     });
 }
 

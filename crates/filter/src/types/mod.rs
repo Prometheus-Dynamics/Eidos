@@ -195,6 +195,15 @@ pub(crate) struct ExactU8StretchAffine {
     pub(crate) bias: u16,
 }
 
+/// `(delta * 255 + range / 2) / range` for every `delta` in `0..=range`
+/// as `((delta * 255 + range / 2) * multiplier >> 16) >> shift`, `shift`
+/// in `1..=8`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct ExactU8StretchReciprocal {
+    pub(crate) multiplier: u16,
+    pub(crate) shift: u8,
+}
+
 pub struct ContrastStretch {
     pub(crate) config: ContrastStretchConfig,
     pub(crate) table: [u8; 256],
@@ -440,6 +449,7 @@ pub struct LaplacianOfGaussian {
     pub(crate) gaussian_sums: Vec<u32>,
     pub(crate) gaussian_vertical_sums: Vec<u32>,
     pub(crate) radius1: crate::edges::LogRadius1Scratch,
+    pub(crate) bands: eidos_frame::worker_scratch::WorkerScratchPool<crate::edges::LogBand>,
     pub(crate) derived_luma: eidos_frame::derived_luma::DerivedLumaPlane,
     pub(crate) metrics: CvMetricsState,
 }
@@ -575,6 +585,9 @@ pub struct BoxBlur {
     pub(crate) derived_luma: eidos_frame::derived_luma::DerivedLumaPlane,
     pub(crate) band_pool:
         eidos_frame::worker_scratch::WorkerScratchPool<crate::blur::baseline::Box3x3BandState>,
+    pub(crate) ring_pools: crate::blur::baseline::RingPools,
+    pub(crate) luma_rings:
+        eidos_frame::worker_scratch::WorkerScratchPool<crate::blur::baseline::BoxLumaRing>,
     pub(crate) metrics: CvMetricsState,
 }
 
@@ -591,6 +604,7 @@ pub struct GaussianBlur {
     pub(crate) derived_luma: eidos_frame::derived_luma::DerivedLumaPlane,
     pub(crate) band_pool:
         eidos_frame::worker_scratch::WorkerScratchPool<crate::blur::baseline::Gaussian3x3BandState>,
+    pub(crate) ring_pools: crate::blur::baseline::RingPools,
     pub(crate) metrics: CvMetricsState,
 }
 

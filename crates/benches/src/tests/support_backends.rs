@@ -448,12 +448,18 @@ fn derived_luma_support_reports_expected_backend_labels() {
     } else {
         expected_specialized_ssse3
     };
+    // Native pairs take the vector rows on AVX2 as well as `wide`.
+    let arithmetic_native = if avx2 {
+        vector_backend_label(vector)
+    } else {
+        expected_vector_route(eidos_core::X86Feature::Sse2, "scalar-specialized")
+    };
     let cases = [
         (
             "mask",
             "apply_luma_arithmetic",
             FourCc::R8,
-            expected_vector_route(eidos_core::X86Feature::Sse2, "scalar-specialized"),
+            arithmetic_native,
         ),
         (
             "mask",

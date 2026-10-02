@@ -38,14 +38,30 @@ impl InvertMask {
             CvBackendKind::ScalarSpecialized,
             crate::telemetry::pixel_count(descriptor.width, descriptor.height),
             || {
-                eidos_frame::row_execution::for_each_visible_row_mut(
+                eidos_frame::row_execution::for_each_visible_band_mut_with_policy_and_hint(
                     args.mask.as_frame_mut(),
                     0,
-                    |_, row| {
-                        if native {
-                            crate::luma_vector::map_in_place(crate::luma_vector::Not, row);
+                    eidos_frame::row_execution::light_kernel_policy(pixel_count(
+                        descriptor.width,
+                        descriptor.height,
+                    ) as usize),
+                    eidos_frame::row_execution::RowExecutionWorkHint::Balanced,
+                    |_, mut band| {
+                        let (count, stride, width) = (band.len(), band.stride(), band.row_bytes());
+                        let data = band.data_mut();
+                        // Tight rows invert as one span.
+                        let (rows, span) = if stride == width {
+                            (1, count * width)
                         } else {
-                            eidos_frame::invert_mask_row(row);
+                            (count, width)
+                        };
+                        for row in 0..rows {
+                            let row = &mut data[row * stride..row * stride + span];
+                            if native {
+                                crate::luma_vector::map_in_place(crate::luma_vector::Not, row);
+                            } else {
+                                eidos_frame::invert_mask_row(row);
+                            }
                         }
                         Ok(())
                     },

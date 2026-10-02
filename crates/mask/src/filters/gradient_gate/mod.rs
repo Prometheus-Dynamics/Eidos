@@ -154,7 +154,10 @@ fn gate_mask_by_radius1_constant_gradient(
         eidos_frame::row_execution::RowExecutionWorkHint::Balanced,
         |y, row| {
             if width >= 3 && y != 0 && y + 1 != height {
-                row[1..width - 1].fill(0);
+                // The row fills of the mask fill op, which note their
+                // backend (x86 and NEON stores; elsewhere the memset).
+                let backend = eidos_frame::fill_u8_row_with_backend(width - 2, &mut row[1..], 0);
+                eidos_frame::backend_tally::note(backend, width - 2);
             }
             Ok(())
         },

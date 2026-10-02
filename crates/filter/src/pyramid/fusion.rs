@@ -5,7 +5,8 @@ use eidos_core::CvBackendKind;
 use eidos_core::EidosError;
 use eidos_frame::{LumaRow, LumaRows, LumaSourceKind};
 
-/// Builds levels zero and one together when both destinations are tight.
+/// Builds levels zero and one together when both destinations are tight,
+/// on Rayon bands of row pairs when `parallel`.
 ///
 /// The public pyramid remains modular: this only fuses the two private row
 /// traversals so level zero is not written to memory and then read back cold.
@@ -14,6 +15,7 @@ pub(super) fn try_build_first_two_levels(
     src: &LumaRows<'_>,
     level_zero: &mut LumaFrame,
     level_one: &mut LumaFrame,
+    parallel: bool,
 ) -> EidosResult<bool> {
     let width = src.width();
     let height = src.len();
@@ -54,15 +56,27 @@ pub(super) fn try_build_first_two_levels(
     }
 
     match src.kind() {
-        LumaSourceKind::Native | LumaSourceKind::Nv12 => {
-            fuse_row_pairs(src, level_zero_data, level_one_data, fuse_native_pair)?
-        }
-        LumaSourceKind::Yuyv => {
-            fuse_row_pairs(src, level_zero_data, level_one_data, fuse_yuyv_pair)?
-        }
-        LumaSourceKind::PackedColor(_) => {
-            fuse_row_pairs(src, level_zero_data, level_one_data, fuse_packed_pair)?
-        }
+        LumaSourceKind::Native | LumaSourceKind::Nv12 => fuse_row_pairs(
+            src,
+            level_zero_data,
+            level_one_data,
+            parallel,
+            fuse_native_pair,
+        )?,
+        LumaSourceKind::Yuyv => fuse_row_pairs(
+            src,
+            level_zero_data,
+            level_one_data,
+            parallel,
+            fuse_yuyv_pair,
+        )?,
+        LumaSourceKind::PackedColor(_) => fuse_row_pairs(
+            src,
+            level_zero_data,
+            level_one_data,
+            parallel,
+            fuse_packed_pair,
+        )?,
     }
 
     if !height.is_multiple_of(2) {
@@ -73,29 +87,61 @@ pub(super) fn try_build_first_two_levels(
     Ok(true)
 }
 
+/// Runs `kernel` over every source row pair: the two level-zero rows and
+/// the level-one row it writes. With `parallel`, contiguous bands of pairs
+/// run on Rayon (each band's rows are disjoint in both levels); the rows
+/// note their backends into the caller's tally either way.
 fn fuse_row_pairs<F>(
     src: &LumaRows<'_>,
     level_zero: &mut [u8],
     level_one: &mut [u8],
-    mut kernel: F,
+    parallel: bool,
+    kernel: F,
 ) -> EidosResult<()>
 where
-    F: FnMut(LumaRow<'_>, LumaRow<'_>, &mut [u8], &mut [u8], &mut [u8]) -> EidosResult<()>,
+    F: Fn(LumaRow<'_>, LumaRow<'_>, &mut [u8], &mut [u8], &mut [u8]) -> EidosResult<()> + Sync,
 {
     let width = src.width();
     let reduced_width = width / 2;
-    for y in 0..src.len() / 2 {
-        let source_y = y * 2;
-        let top = src.row(source_y)?;
-        let bottom = src.row(source_y + 1)?;
-        let pair_start = source_y * width;
-        let pair = &mut level_zero[pair_start..pair_start + width * 2];
-        let (top_dst, bottom_dst) = pair.split_at_mut(width);
-        let reduced_start = y * reduced_width;
-        let reduced_dst = &mut level_one[reduced_start..reduced_start + reduced_width];
-        kernel(top, bottom, top_dst, bottom_dst, reduced_dst)?;
+    let pairs = src.len() / 2;
+    let zero = &mut level_zero[..pairs * 2 * width];
+    let one = &mut level_one[..pairs * reduced_width];
+    let band = |first_pair: usize, zero: &mut [u8], one: &mut [u8]| -> EidosResult<()> {
+        for (offset, (pair, reduced_dst)) in zero
+            .chunks_mut(2 * width)
+            .zip(one.chunks_mut(reduced_width))
+            .enumerate()
+        {
+            let source_y = (first_pair + offset) * 2;
+            let (top_dst, bottom_dst) = pair.split_at_mut(width);
+            kernel(
+                src.row(source_y)?,
+                src.row(source_y + 1)?,
+                top_dst,
+                bottom_dst,
+                reduced_dst,
+            )?;
+        }
+        Ok(())
+    };
+    #[cfg(feature = "rayon")]
+    if parallel && pairs > 1 {
+        use rayon::prelude::*;
+        let band_pairs = pairs
+            .div_ceil(rayon::current_num_threads().saturating_mul(4).max(1))
+            .max(1);
+        let tally = eidos_frame::backend_tally::capture();
+        return zero
+            .par_chunks_mut(band_pairs * 2 * width)
+            .zip(one.par_chunks_mut(band_pairs * reduced_width))
+            .enumerate()
+            .try_for_each_init(
+                || tally.enter(),
+                |_tally, (index, (zero, one))| band(index * band_pairs, zero, one),
+            );
     }
-    Ok(())
+    let _ = parallel;
+    band(0, zero, one)
 }
 
 fn fuse_native_pair(

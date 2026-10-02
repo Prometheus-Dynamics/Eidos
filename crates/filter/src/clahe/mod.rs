@@ -127,7 +127,7 @@ impl Clahe {
                 args.frame.as_frame_mut(),
                 0,
                 tile_height,
-                || (pool.take(), true),
+                || (pool.take_for_task(Default::default, |_| true), true),
                 |(scratch, fresh), _, mut band| {
                     let ClaheScratch {
                         histogram,
@@ -269,7 +269,7 @@ impl Clahe64 {
                 args.frame.as_frame_mut(),
                 0,
                 tile_height,
-                || (pool.take(), true),
+                || (pool.take_for_task(Default::default, |_| true), true),
                 |(scratch, fresh), _, mut band| {
                     let Clahe64Scratch {
                         histogram,

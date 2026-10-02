@@ -17,7 +17,13 @@ pub(crate) fn copy_mask_rows(
         height: src_rows.len() as u32,
     };
     let Some(roi) = roi.filter(|&roi| roi != bounds) else {
-        let report = row_execution::copy_visible_plane(src.as_frame(), dst.as_frame_mut(), 0)?;
+        let policy = row_execution::light_kernel_policy(src_rows.row_bytes() * src_rows.len());
+        let report = row_execution::copy_visible_plane_with_policy(
+            src.as_frame(),
+            dst.as_frame_mut(),
+            0,
+            policy,
+        )?;
         return Ok((bounds, report.into()));
     };
     validate_roi(bounds, roi)?;

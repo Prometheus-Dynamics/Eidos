@@ -392,3 +392,46 @@ fn iterative_skeletonize_reuses_work_masks_between_frames() {
 
     assert_eq!(skeletonize.scratch_capacity_bytes(), first_capacity);
 }
+
+/// Random blobs wide enough for full registers, padded or not, match the
+/// oracle on the vector delete masks too.
+#[test]
+fn zhang_suen_matches_oracle_on_wide_random_blobs() {
+    let mut state = 0x2545_f491u32;
+    for (width, height, padding) in [(97usize, 83usize, 0usize), (300, 41, 3), (33, 70, 1)] {
+        for density in [3u32, 5, 7] {
+            let source: Vec<u8> = (0..width * height)
+                .map(|i| {
+                    state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                    let (x, y) = (i % width, i / width);
+                    // Thick bands with noise, so thinning runs many rounds.
+                    let band = (x / 9 + y / 7) % 3 != 0;
+                    if band && (state >> 28) < density + 8 {
+                        255
+                    } else {
+                        0
+                    }
+                })
+                .collect();
+            let src = mask_frame(width as u32, height as u32, padding, &source);
+            let mut dst = mask_frame(
+                width as u32,
+                height as u32,
+                padding,
+                &vec![0; width * height],
+            );
+            let mut skeletonize = Skeletonize::with_config(SkeletonizeConfig::zhang_suen());
+            skeletonize
+                .apply(MorphologyArgs {
+                    src: &src,
+                    dst: &mut dst,
+                })
+                .expect("Zhang-Suen skeletonize");
+            assert_eq!(
+                visible_mask_bytes(&dst, width, height),
+                zhang_suen_oracle(&source, width, height),
+                "{width}x{height} padding {padding} density {density}"
+            );
+        }
+    }
+}

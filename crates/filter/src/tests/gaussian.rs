@@ -491,7 +491,10 @@ fn gaussian_radius_two_reuses_scratch_across_source_layouts() {
                 "{format:?} -> {output_format:?} at {width}x{height}"
             );
             assert_luma_padding(dst.as_frame(), width, height, 0xA5);
-            assert_eq!(blur.horizontal_sums_u16.len(), width * horizontal_rows);
+            assert_eq!(
+                blur.horizontal_sums_u16.len() + blur.horizontal_sums_i16.len(),
+                width * horizontal_rows
+            );
             assert_eq!(blur.horizontal_tags.len(), horizontal_rows);
             assert_eq!(blur.luma_ring.len(), width * luma_rows);
             assert_eq!(blur.luma_tags.len(), luma_rows.min(5));

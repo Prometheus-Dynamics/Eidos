@@ -115,7 +115,7 @@ pub(crate) fn try_bilateral_rows_parallel(
                 let report = eidos_frame::row_execution::for_each_visible_row_mut_with_state(
                     dst,
                     0,
-                    || crate::scratch_pool::pooled(derived_pool, width),
+                    crate::scratch_pool::task_scratch(derived_pool, width),
                     |scratch, y, dst_row| {
                         bilateral_3x3_clamp_cached_independent_row(
                             config,

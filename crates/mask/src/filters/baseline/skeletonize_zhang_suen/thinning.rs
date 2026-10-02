@@ -12,6 +12,13 @@ pub(crate) struct ZhangSuenScanWork<'a> {
     pub(crate) scan_b: &'a mut Vec<ZhangSuenRowRange>,
     pub(crate) active_a: &'a mut Vec<u32>,
     pub(crate) active_b: &'a mut Vec<u32>,
+    pub(crate) scan_c: &'a mut Vec<ZhangSuenRowRange>,
+    pub(crate) active_c: &'a mut Vec<u32>,
+    /// One row of the vector rows' delete masks.
+    pub(crate) deletes: &'a mut Vec<u8>,
+    /// The Rayon route's full-frame delete masks and per-row deletions.
+    pub(crate) plane: &'a mut Vec<u8>,
+    pub(crate) row_marks: &'a mut Vec<[u32; 3]>,
 }
 
 pub(crate) fn zhang_suen_thinning(
@@ -128,18 +135,23 @@ pub(crate) fn zhang_suen_thinning_contiguous(
 
     let stats = zhang_suen_thin_current(current, marks, width, height, active, scans);
 
-    for value in &mut current[..width.saturating_mul(height)] {
-        *value = if *value != 0 { 255 } else { 0 };
-    }
+    // The output pass writes every pixel and notes its backend.
+    crate::luma_vector::map_in_place(
+        crate::luma_vector::AtLeast(1),
+        &mut current[..width.saturating_mul(height)],
+    );
     Ok(stats)
 }
 
 fn write_zhang_suen_output(dst: &mut MaskFrame, current: &[u8], width: usize) -> EidosResult<()> {
     let mut dst_rows = dst.as_frame_mut().visible_rows_mut(0)?;
     dst_rows.for_each_row_mut(|y, mut row| {
-        for x in 0..width {
-            row.data()[x] = if current[y * width + x] != 0 { 255 } else { 0 };
-        }
+        let backend = eidos_frame::vector::map1_row(
+            crate::luma_vector::AtLeast(1),
+            &current[y * width..(y + 1) * width],
+            &mut row.data()[..width],
+        );
+        eidos_frame::backend_tally::note(backend, width);
     });
     Ok(())
 }
@@ -153,38 +165,51 @@ pub(crate) fn zhang_suen_thin_current(
     scans: &mut ZhangSuenScanWork<'_>,
 ) -> SkeletonizeStats {
     let mut stats = SkeletonizeStats::default();
+    let deletes = &mut *scans.deletes;
+    let (plane, row_marks) = (&mut *scans.plane, &mut *scans.row_marks);
+    // Whole-frame subiterations run on Rayon where the scheduler would; the
+    // serial rows keep their mark lists, which skip the delete plane.
+    let parallel = cfg!(feature = "rayon")
+        && eidos_frame::row_execution::auto_prefers_rayon(height, width.saturating_mul(height));
+    #[cfg(not(feature = "rayon"))]
+    let _ = (&plane, &row_marks);
+    let mut subiteration = |current: &mut [u8],
+                            rows: &ZhangSuenScanRows<'_>,
+                            second: bool,
+                            changed: &mut ZhangSuenScanRows<'_>| {
+        #[cfg(feature = "rayon")]
+        if parallel {
+            return zhang_suen_subiteration_rows_parallel(
+                current, plane, row_marks, width, rows, second, changed,
+            );
+        }
+        zhang_suen_subiteration_rows(current, marks, deletes, width, rows, second, changed)
+    };
     if width >= 3 && height >= 3 && !active.is_empty() {
         let mut first_rows =
             ZhangSuenScanRows::new(&mut *scans.scan_a, &mut *scans.active_a, height);
         let mut second_rows =
             ZhangSuenScanRows::new(&mut *scans.scan_b, &mut *scans.active_b, height);
+        // Rows the second subiteration rescans for its own previous
+        // deletions: a pixel's test changes only when a neighbour changed
+        // since that subiteration last ran, so each subiteration scans the
+        // neighbourhoods of both subiterations' latest deletions (all
+        // foreground rows the first time).
+        let mut second_pending =
+            ZhangSuenScanRows::new(&mut *scans.scan_c, &mut *scans.active_c, height);
         first_rows.set_from_bounds(active.expanded(width, height));
+        second_pending.set_from_bounds(active.expanded(width, height));
         loop {
             let skipped_before = height.saturating_sub(first_rows.active_len()) as u64;
             stats.active_pixels = stats.active_pixels.saturating_add(first_rows.area() as u64);
-            let first_changed = zhang_suen_subiteration_rows(
-                current,
-                marks,
-                width,
-                &first_rows,
-                false,
-                &mut second_rows,
-            );
-            if first_changed.is_none() {
-                second_rows.copy_from(&first_rows);
-            }
+            let first_changed = subiteration(current, &first_rows, false, &mut second_rows);
+            second_rows.merge_from(&second_pending);
             let skipped_between = height.saturating_sub(second_rows.active_len()) as u64;
             stats.active_pixels = stats
                 .active_pixels
                 .saturating_add(second_rows.area() as u64);
-            let second_changed = zhang_suen_subiteration_rows(
-                current,
-                marks,
-                width,
-                &second_rows,
-                true,
-                &mut first_rows,
-            );
+            let second_changed = subiteration(current, &second_rows, true, &mut first_rows);
+            second_pending.copy_from(&first_rows);
             stats.iterations = stats.iterations.saturating_add(1);
             stats.skipped_rows = stats
                 .skipped_rows
@@ -202,11 +227,13 @@ pub(crate) fn zhang_suen_thin_current(
             if first_changed.is_none() && second_changed.is_none() {
                 break;
             }
-            if second_changed.is_some() {
-                first_rows.merge_from(&second_rows);
-            } else if first_changed.is_some() {
-                first_rows.copy_from(&second_rows);
-            }
+            first_rows.merge_from(&second_rows);
+        }
+        if parallel {
+            stats.executor = eidos_frame::row_execution::ExecutionSummary::from_parallelism(
+                eidos_core::CvParallelismKind::Rayon,
+                eidos_frame::row_execution::rayon_worker_threads(),
+            );
         }
     }
     stats
@@ -359,6 +386,7 @@ pub(crate) struct ZhangSuenChanged {
 pub(crate) fn zhang_suen_subiteration_rows(
     current: &mut [u8],
     marks: &mut impl ZhangSuenMarkBuffer,
+    deletes: &mut Vec<u8>,
     width: usize,
     rows: &ZhangSuenScanRows<'_>,
     second: bool,
@@ -369,6 +397,9 @@ pub(crate) fn zhang_suen_subiteration_rows(
     if rows.active_rows.is_empty() {
         return None;
     }
+    // The vector delete masks run on hardware lanes; the portable arrays
+    // keep the per-pixel rows.
+    let vector = crate::luma_vector::vector_hardware_selected();
     let height = rows.ranges.len();
     for y in rows.active_rows.iter().copied().map(|row| row as usize) {
         let range = rows.ranges[y];
@@ -387,6 +418,36 @@ pub(crate) fn zhang_suen_subiteration_rows(
         };
         let x_start = range.min_x() + first_foreground;
         let x_end = range.min_x() + last_foreground;
+        if vector {
+            // The span's neighbours, one column either side, in the rows
+            // above, at and below.
+            let span = x_end + 1 - x_start;
+            deletes.resize(span, 0);
+            let neighbours = |row: usize| &current[row + x_start - 1..row + x_end + 2];
+            let (up, mid, down) = (
+                neighbours(row_start - width),
+                neighbours(row_start),
+                neighbours(row_start + width),
+            );
+            let deletes = &mut deletes[..span];
+            if second {
+                dispatch(Deletes::<true> {
+                    up,
+                    mid,
+                    down,
+                    deletes,
+                });
+            } else {
+                dispatch(Deletes::<false> {
+                    up,
+                    mid,
+                    down,
+                    deletes,
+                });
+            }
+            push_deletes(deletes, row_start + x_start, marks);
+            continue;
+        }
         for x in x_start..=x_end {
             let index = row_start + x;
             if current[index] == 0 {
@@ -432,6 +493,215 @@ pub(crate) fn zhang_suen_subiteration_rows(
         changed_rows.include_expanded_pixel(index % width, index / width, width, height);
     }
     marks.clear();
+    (changed_pixels != 0).then_some(ZhangSuenChanged { changed_pixels })
+}
+
+/// Marks the pixels of one row span a Zhang-Suen subiteration deletes:
+/// `0xFF` in `deletes[i]` for pixel `i + 1` of `mid` when it is set, has
+/// two to six set neighbours, exactly one `0 -> 1` transition around them,
+/// and the subiteration's (`SECOND`) pair of neighbour triples each holds a
+/// clear pixel; else `0`. `up`, `mid` and `down` hold the `0`/`1` pixels of
+/// the rows above, at and below, from one column left of the span, so each
+/// is `deletes.len() + 2` long. The scalar rule is
+/// `zhang_suen_subiteration_rows`' per-pixel test.
+struct Deletes<'a, const SECOND: bool> {
+    up: &'a [u8],
+    mid: &'a [u8],
+    down: &'a [u8],
+    deletes: &'a mut [u8],
+}
+
+impl<const SECOND: bool> Deletes<'_, SECOND> {
+    #[inline(always)]
+    fn block<V: U8x>(&mut self, x: usize) {
+        let p9 = V::load(&self.up[x..]);
+        let p2 = V::load(&self.up[x + 1..]);
+        let p3 = V::load(&self.up[x + 2..]);
+        let p8 = V::load(&self.mid[x..]);
+        let p1 = V::load(&self.mid[x + 1..]);
+        let p4 = V::load(&self.mid[x + 2..]);
+        let p7 = V::load(&self.down[x..]);
+        let p6 = V::load(&self.down[x + 1..]);
+        let p5 = V::load(&self.down[x + 2..]);
+        let one = V::splat(1);
+        let neighbours = p2
+            .saturating_add(p3)
+            .saturating_add(p4)
+            .saturating_add(p5)
+            .saturating_add(p6)
+            .saturating_add(p7)
+            .saturating_add(p8)
+            .saturating_add(p9);
+        let in_range = neighbours.gt_mask(one).and(V::splat(7).gt_mask(neighbours));
+        let transitions = rise(p2, p3)
+            .saturating_add(rise(p3, p4))
+            .saturating_add(rise(p4, p5))
+            .saturating_add(rise(p5, p6))
+            .saturating_add(rise(p6, p7))
+            .saturating_add(rise(p7, p8))
+            .saturating_add(rise(p8, p9))
+            .saturating_add(rise(p9, p2));
+        let triples = if SECOND {
+            p2.and(p4).and(p8).or(p2.and(p6).and(p8))
+        } else {
+            p2.and(p4).and(p6).or(p4.and(p6).and(p8))
+        };
+        p1.eq_mask(one)
+            .and(in_range)
+            .and(transitions.eq_mask(one))
+            .and(triples.eq_mask(V::splat(0)))
+            .store(&mut self.deletes[x..]);
+    }
+}
+
+/// `1` where `from` is `0` and `to` is `1`, for `0`/`1` lanes.
+#[inline(always)]
+fn rise<V: U8x>(from: V, to: V) -> V {
+    to.and(from.xor(V::splat(1)))
+}
+
+impl<const SECOND: bool> U8Kernel for Deletes<'_, SECOND> {
+    type Output = ();
+
+    #[inline(always)]
+    fn run<V: U8x>(mut self) {
+        let (blocks, tail) = block_starts(self.deletes.len(), V::LANES);
+        for x in blocks {
+            self.block::<V>(x);
+        }
+        for x in tail {
+            self.block::<Lane1>(x);
+        }
+    }
+}
+
+/// Pushes the index `base + i` of every set byte `i` of `deletes`, skipping
+/// clear eight-byte words.
+fn push_deletes(deletes: &[u8], base: usize, marks: &mut impl ZhangSuenMarkBuffer) {
+    let mut words = deletes.chunks_exact(8);
+    let mut offset = 0;
+    for word in &mut words {
+        if u64::from_ne_bytes(word.try_into().expect("eight bytes")) != 0 {
+            for (i, &value) in word.iter().enumerate() {
+                if value != 0 {
+                    marks.push_mark(base + offset + i);
+                }
+            }
+        }
+        offset += 8;
+    }
+    for (i, &value) in words.remainder().iter().enumerate() {
+        if value != 0 {
+            marks.push_mark(base + offset + i);
+        }
+    }
+}
+
+/// One subiteration of [`zhang_suen_subiteration_rows`] on Rayon: every
+/// active row marks its deletions into its row of `plane` from the
+/// unchanged `current` (rows are independent, as the serial pass's marks
+/// are), then every row clears its marked pixels. Each row records the
+/// first, last and count of its deletions in `row_marks`, from which the
+/// changed rows are tracked serially, so the result is the serial pass's.
+#[cfg(feature = "rayon")]
+pub(crate) fn zhang_suen_subiteration_rows_parallel(
+    current: &mut [u8],
+    plane: &mut Vec<u8>,
+    row_marks: &mut Vec<[u32; 3]>,
+    width: usize,
+    rows: &ZhangSuenScanRows<'_>,
+    second: bool,
+    changed_rows: &mut ZhangSuenScanRows<'_>,
+) -> Option<ZhangSuenChanged> {
+    use rayon::prelude::*;
+    changed_rows.clear();
+    if rows.active_rows.is_empty() {
+        return None;
+    }
+    let height = rows.ranges.len();
+    plane.resize(width * height, 0);
+    row_marks.clear();
+    row_marks.resize(height, [0; 3]);
+    let ranges = &rows.ranges[..height];
+    let band = height
+        .div_ceil(rayon::current_num_threads().saturating_mul(4))
+        .max(1);
+    {
+        let current = &*current;
+        plane[..width * height]
+            .par_chunks_mut(width)
+            .zip(row_marks.par_iter_mut())
+            .enumerate()
+            .with_min_len(band)
+            .for_each(|(y, (deletes, marks))| {
+                let range = ranges[y];
+                if range.is_empty() || range.min_x() > range.max_x() {
+                    return;
+                }
+                let row_start = y * width;
+                let scan = &current[row_start + range.min_x()..=row_start + range.max_x()];
+                let (Some(first), Some(last)) = (
+                    eidos_frame::first_nonzero_u8(scan),
+                    eidos_frame::last_nonzero_u8(scan),
+                ) else {
+                    return;
+                };
+                let (x_start, x_end) = (range.min_x() + first, range.min_x() + last);
+                let neighbours = |row: usize| &current[row + x_start - 1..row + x_end + 2];
+                let (up, mid, down) = (
+                    neighbours(row_start - width),
+                    neighbours(row_start),
+                    neighbours(row_start + width),
+                );
+                let span = &mut deletes[x_start..=x_end];
+                if second {
+                    dispatch(Deletes::<true> {
+                        up,
+                        mid,
+                        down,
+                        deletes: span,
+                    });
+                } else {
+                    dispatch(Deletes::<false> {
+                        up,
+                        mid,
+                        down,
+                        deletes: span,
+                    });
+                }
+                let count = span.iter().filter(|&&mark| mark != 0).count();
+                if count != 0 {
+                    let first = eidos_frame::first_nonzero_u8(span).unwrap_or(0);
+                    let last = eidos_frame::last_nonzero_u8(span).unwrap_or(0);
+                    *marks = [
+                        (x_start + first) as u32,
+                        (x_start + last) as u32,
+                        count as u32,
+                    ];
+                }
+            });
+    }
+    current[..width * height]
+        .par_chunks_mut(width)
+        .zip(plane[..width * height].par_chunks(width))
+        .zip(row_marks.par_iter())
+        .with_min_len(band)
+        .for_each(|((row, deletes), &[first, last, count])| {
+            if count != 0 {
+                let (first, last) = (first as usize, last as usize);
+                for (value, &mark) in row[first..=last].iter_mut().zip(&deletes[first..=last]) {
+                    *value &= !mark;
+                }
+            }
+        });
+    let mut changed_pixels = 0usize;
+    for (y, &[first, last, count]) in row_marks.iter().enumerate() {
+        if count != 0 {
+            changed_pixels += count as usize;
+            changed_rows.include_expanded_pixel(first as usize, y, width, height);
+            changed_rows.include_expanded_pixel(last as usize, y, width, height);
+        }
+    }
     (changed_pixels != 0).then_some(ZhangSuenChanged { changed_pixels })
 }
 

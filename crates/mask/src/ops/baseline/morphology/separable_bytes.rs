@@ -229,7 +229,19 @@ fn rect_rows<A: Finish, B: Finish, const TWO: bool>(
         dst,
         0,
         band_rows,
-        || scratch.take(),
+        || {
+            scratch.take_for_task(
+                || {
+                    let mut fresh = RectScratch::default();
+                    aligned(&mut fresh.vertical, 4 * span);
+                    if TWO {
+                        aligned(&mut fresh.ring, slots * pitch);
+                    }
+                    fresh
+                },
+                |_| true,
+            )
+        },
         |scratch, start, mut band| {
             let RectScratch { vertical, ring } = &mut **scratch;
             // Four guarded rows, zeroed here; the guards are never written.

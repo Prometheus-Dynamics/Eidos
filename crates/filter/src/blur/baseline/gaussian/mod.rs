@@ -1,5 +1,5 @@
 pub(crate) use super::*;
-mod binomial7;
+mod binomial;
 #[cfg(feature = "rayon")]
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
@@ -115,7 +115,21 @@ pub(crate) fn gaussian_blur_rows(
         vertical_sums.resize(src.width(), 0);
         horizontal_sums.clear();
         let mut dst = dst_frame.visible_rows_mut(0)?;
-        return gaussian_blur_rows_5x5_separable_clamp_u16(
+        if binomial::vector_route() {
+            horizontal_sums_u16.clear();
+            return separable_clamp_ring_rows::<_, 5>(
+                src,
+                &mut dst,
+                horizontal_sums_i16,
+                horizontal_tags,
+                luma_ring,
+                luma_tags,
+                timings,
+                (binomial::horizontal_row5, binomial::vertical_row5),
+            );
+        }
+        horizontal_sums_i16.clear();
+        return separable_clamp_ring_rows::<_, 5>(
             src,
             &mut dst,
             horizontal_sums_u16,
@@ -123,6 +137,10 @@ pub(crate) fn gaussian_blur_rows(
             luma_ring,
             luma_tags,
             timings,
+            (
+                horizontal_gaussian_5tap_clamp_row,
+                gaussian_5tap_vertical_row,
+            ),
         );
     }
     // Exact radius-three binomial blur with a seven-row retained ring. The
@@ -134,7 +152,7 @@ pub(crate) fn gaussian_blur_rows(
         vertical_sums.resize(src.width(), 0);
         horizontal_sums.clear();
         let mut dst = dst_frame.visible_rows_mut(0)?;
-        if binomial7::binomial7_vector_route() {
+        if binomial::vector_route() {
             horizontal_sums_u16.clear();
             return separable_clamp_ring_rows::<_, 7>(
                 src,
@@ -144,7 +162,7 @@ pub(crate) fn gaussian_blur_rows(
                 luma_ring,
                 luma_tags,
                 timings,
-                (binomial7::horizontal_row, binomial7::vertical_row),
+                (binomial::horizontal_row7, binomial::vertical_row7),
             );
         }
         horizontal_sums_i16.clear();
@@ -239,129 +257,6 @@ pub(crate) fn gaussian_blur_rows(
     result
 }
 
-/// Exact radius-two binomial Gaussian blur with a five-row retained ring.
-///
-/// The generic Gaussian path stores one `u32` horizontal image and repeatedly
-/// samples format-aware luma.  For the common 5x5 clamp case the coefficients
-/// sum to sixteen, so horizontal values fit in `u16`.  Keeping five such rows
-/// makes the pass streaming and converts packed/YUYV source rows exactly once.
-#[allow(clippy::too_many_arguments)]
-fn gaussian_blur_rows_5x5_separable_clamp_u16(
-    src: LumaRows<'_>,
-    dst: &mut eidos_core::VisibleRowsMut<'_>,
-    horizontal_sums: &mut Vec<u16>,
-    horizontal_tags: &mut Vec<usize>,
-    luma_ring: &mut Vec<u8>,
-    luma_tags: &mut Vec<usize>,
-    timings: &mut GaussianStageTimings,
-) -> EidosResult<()> {
-    const RING_ROWS: usize = 5;
-    let width = src.width();
-    let height = src.len();
-    if width == 0 || height == 0 {
-        return Ok(());
-    }
-
-    horizontal_sums.resize(width.saturating_mul(RING_ROWS), 0);
-    horizontal_tags.clear();
-    horizontal_tags.resize(RING_ROWS, usize::MAX);
-    if matches!(
-        src.kind(),
-        LumaSourceKind::Yuyv | LumaSourceKind::PackedColor(_)
-    ) {
-        luma_ring.resize(width.saturating_mul(RING_ROWS), 0);
-        luma_tags.clear();
-        luma_tags.resize(RING_ROWS, usize::MAX);
-    } else {
-        luma_ring.clear();
-        luma_tags.clear();
-    }
-
-    let mut result = Ok(());
-    dst.for_each_row_mut(|y, mut dst_row| {
-        if result.is_err() {
-            return;
-        }
-        let source_rows = [
-            y.saturating_sub(2),
-            y.saturating_sub(1),
-            y,
-            y.saturating_add(1).min(height - 1),
-            y.saturating_add(2).min(height - 1),
-        ];
-        let horizontal_stage = timings.start();
-        for source_y in source_rows {
-            if let Err(err) = ensure_gaussian_5tap_horizontal_row(
-                src,
-                width,
-                source_y,
-                horizontal_sums,
-                horizontal_tags,
-                luma_ring,
-                luma_tags,
-            ) {
-                result = Err(err);
-                return;
-            }
-        }
-        timings.add_horizontal(horizontal_stage);
-        let rows = source_rows.map(|source_y| {
-            let slot = source_y % RING_ROWS;
-            &horizontal_sums[slot * width..(slot + 1) * width]
-        });
-        let vertical_stage = timings.start();
-        gaussian_5tap_vertical_row(rows, &mut dst_row.data()[..width]);
-        timings.add_vertical_output(vertical_stage);
-    });
-    result
-}
-
-#[allow(clippy::too_many_arguments)]
-fn ensure_gaussian_5tap_horizontal_row(
-    src: LumaRows<'_>,
-    width: usize,
-    y: usize,
-    horizontal_sums: &mut [u16],
-    horizontal_tags: &mut [usize],
-    luma_ring: &mut [u8],
-    luma_tags: &mut [usize],
-) -> EidosResult<()> {
-    const RING_ROWS: usize = 5;
-    let slot = y % RING_ROWS;
-    if horizontal_tags.get(slot).copied() == Some(y) {
-        return Ok(());
-    }
-    let start = slot
-        .checked_mul(width)
-        .ok_or(EidosError::InvalidFrameDescriptor {
-            reason: "Gaussian 5x5 horizontal scratch offset overflowed",
-        })?;
-    let end = start
-        .checked_add(width)
-        .ok_or(EidosError::InvalidFrameDescriptor {
-            reason: "Gaussian 5x5 horizontal scratch end overflowed",
-        })?;
-    let out = horizontal_sums
-        .get_mut(start..end)
-        .ok_or(EidosError::InvalidFrameDescriptor {
-            reason: "Gaussian 5x5 horizontal scratch row is outside buffer",
-        })?;
-
-    match src.kind() {
-        LumaSourceKind::Native | LumaSourceKind::Nv12 => {
-            let row = src.row(y)?;
-            horizontal_gaussian_5tap_clamp_row(row.data(), width, out)?;
-        }
-        LumaSourceKind::Yuyv | LumaSourceKind::PackedColor(_) => {
-            ensure_derived_luma_ring_row(src, width, y, luma_ring, luma_tags)?;
-            let luma = derived_luma_ring_row(luma_ring, width, y, RING_ROWS);
-            horizontal_gaussian_5tap_clamp_row(luma, width, out)?;
-        }
-    }
-    horizontal_tags[slot] = y;
-    Ok(())
-}
-
 fn horizontal_gaussian_5tap_clamp_row(
     data: &[u8],
     width: usize,
@@ -435,7 +330,7 @@ fn gaussian_5tap_vertical_row(rows: [&[u16]; 5], dst: &mut [u8]) {
 /// `N` retained rows of horizontal sums: each source row is converted to
 /// luma and summed once, and each output row reads the `N` clamped rows.
 /// `rows` are the horizontal and vertical row kernels, such as the scalar
-/// `u16` rows or the vector `i16` rows of [`binomial7`].
+/// `u16` rows or the vector `i16` rows of [`binomial`].
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 pub(crate) fn separable_clamp_ring_rows<T: Copy + Default, const N: usize>(
     src: LumaRows<'_>,
@@ -544,6 +439,176 @@ fn ensure_ring_horizontal_row<T, const N: usize>(
     }
     horizontal_tags[slot] = y;
     Ok(())
+}
+
+/// The Rayon route of [`separable_clamp_ring_rows`] for native luma rows:
+/// every row-executor task keeps its own `N`-row ring from `pool` and fills
+/// its halo on entry, so the output is the serial route's. `None` when the
+/// rows are derived or the scheduler would stay serial.
+#[allow(clippy::type_complexity)]
+pub(crate) fn separable_clamp_ring_rows_parallel<T: Copy + Default + Send, const N: usize>(
+    src: LumaRows<'_>,
+    dst: &mut eidos_core::FrameLease,
+    pool: &eidos_frame::worker_scratch::WorkerScratchPool<RingBand<T>>,
+    rows: (
+        fn(&[u8], usize, &mut [T]) -> EidosResult<()>,
+        fn([&[T]; N], &mut [u8]),
+    ),
+) -> EidosResult<Option<ParallelBlurExecution>> {
+    #[cfg(feature = "rayon")]
+    {
+        let width = src.width();
+        let height = src.len();
+        if !matches!(src.kind(), LumaSourceKind::Native | LumaSourceKind::Nv12)
+            || !rayon_blur_work_is_sufficient(width, height)
+        {
+            return Ok(None);
+        }
+        let shape = (width, N);
+        let (horizontal, vertical) = rows;
+        let report = eidos_frame::row_execution::for_each_visible_row_mut_with_state(
+            dst,
+            0,
+            crate::scratch_pool::task_scratch(pool, shape),
+            |band, y, dst_row| {
+                let mut source_rows = [0usize; N];
+                for (tap, source_y) in source_rows.iter_mut().enumerate() {
+                    *source_y = (y + tap).saturating_sub(N / 2).min(height - 1);
+                }
+                for source_y in source_rows {
+                    let slot = source_y % N;
+                    if band.tags[slot] != source_y {
+                        let out = &mut band.sums[slot * width..(slot + 1) * width];
+                        horizontal(src.row(source_y)?.data(), width, out)?;
+                        band.tags[slot] = source_y;
+                    }
+                }
+                let sums = &band.sums;
+                vertical(
+                    source_rows.map(|source_y| {
+                        let slot = source_y % N;
+                        &sums[slot * width..(slot + 1) * width]
+                    }),
+                    &mut dst_row[..width],
+                );
+                Ok(())
+            },
+        )?;
+        Ok(Some(ParallelBlurExecution {
+            report,
+            transient_scratch_bytes: width
+                .saturating_mul(N)
+                .saturating_mul(std::mem::size_of::<T>())
+                .saturating_mul(report.worker_threads()),
+        }))
+    }
+    #[cfg(not(feature = "rayon"))]
+    {
+        let _ = (src, dst, pool, rows);
+        Ok(None)
+    }
+}
+
+/// One task's ring of [`separable_clamp_ring_rows_parallel`]: `N` rows of
+/// horizontal sums and the source row each slot holds.
+#[derive(Default)]
+pub(crate) struct RingBand<T> {
+    sums: Vec<T>,
+    tags: Vec<usize>,
+}
+
+impl<T> RingBand<T> {
+    /// Bytes the ring holds.
+    pub(crate) fn capacity_bytes(&self) -> usize {
+        self.sums
+            .capacity()
+            .saturating_mul(std::mem::size_of::<T>())
+            + self
+                .tags
+                .capacity()
+                .saturating_mul(std::mem::size_of::<usize>())
+    }
+}
+
+impl<T: Copy + Default> crate::scratch_pool::Reusable for RingBand<T> {
+    /// Row width and taps.
+    type Shape = (usize, usize);
+
+    fn build((width, taps): Self::Shape) -> Self {
+        Self {
+            sums: vec![T::default(); width.saturating_mul(taps)],
+            tags: vec![usize::MAX; taps],
+        }
+    }
+
+    fn reset(&mut self, (width, taps): Self::Shape) -> bool {
+        crate::scratch_pool::refill(&mut self.tags, taps, usize::MAX)
+            && crate::scratch_pool::fits(&self.sums, width.saturating_mul(taps))
+    }
+}
+
+/// Op-owned task rings of [`separable_clamp_ring_rows_parallel`], one pool
+/// per horizontal-sum type.
+#[derive(Default)]
+pub(crate) struct RingPools {
+    pub(crate) i16: eidos_frame::worker_scratch::WorkerScratchPool<RingBand<i16>>,
+    pub(crate) u16: eidos_frame::worker_scratch::WorkerScratchPool<RingBand<u16>>,
+}
+
+impl RingPools {
+    /// Bytes the retained task rings hold.
+    pub(crate) fn capacity_bytes(&self) -> usize {
+        self.i16.retained_bytes(RingBand::capacity_bytes)
+            + self.u16.retained_bytes(RingBand::capacity_bytes)
+    }
+}
+
+/// The Rayon route of a 5x5 or 7x7 clamp binomial blur on the same row
+/// kernels as the serial ring, or `None` for other configurations, derived
+/// rows, or work the scheduler keeps serial.
+pub(crate) fn try_gaussian_ring_parallel(
+    config: BlurConfig,
+    src: LumaRows<'_>,
+    dst: &mut eidos_core::FrameLease,
+    pools: &RingPools,
+) -> EidosResult<Option<ParallelBlurExecution>> {
+    if config.border != BorderMode::Clamp {
+        return Ok(None);
+    }
+    let vector = binomial::vector_route();
+    match config.radius {
+        2 if vector => separable_clamp_ring_rows_parallel::<_, 5>(
+            src,
+            dst,
+            &pools.i16,
+            (binomial::horizontal_row5, binomial::vertical_row5),
+        ),
+        2 => separable_clamp_ring_rows_parallel::<_, 5>(
+            src,
+            dst,
+            &pools.u16,
+            (
+                horizontal_gaussian_5tap_clamp_row,
+                gaussian_5tap_vertical_row,
+            ),
+        ),
+        3 if vector => separable_clamp_ring_rows_parallel::<_, 7>(
+            src,
+            dst,
+            &pools.i16,
+            (binomial::horizontal_row7, binomial::vertical_row7),
+        ),
+        3 => separable_clamp_ring_rows_parallel::<_, 7>(
+            src,
+            dst,
+            &pools.u16,
+            (
+                horizontal_gaussian_7tap_clamp_row,
+                gaussian_7tap_vertical_row,
+            ),
+        ),
+        _ => Ok(None),
+    }
 }
 
 fn horizontal_gaussian_7tap_clamp_row(
@@ -1092,7 +1157,7 @@ pub(crate) fn try_gaussian_blur_rows_3x3_parallel(
         let report = eidos_frame::row_execution::for_each_visible_row_mut_with_state(
             dst,
             0,
-            || crate::scratch_pool::pooled(pool, scratch_len),
+            crate::scratch_pool::task_scratch(pool, scratch_len),
             |state, y, dst_row| {
                 state.write_output_row(
                     src,

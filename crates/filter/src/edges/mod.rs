@@ -117,6 +117,43 @@ impl LogRadius1Scratch {
             )
     }
 }
+
+/// One task's blurred rows of `log_radius1_clamp_rows_parallel`.
+#[derive(Default)]
+pub(crate) struct LogBand {
+    /// Three blurred rows, slot `y % 3`, and the row each slot holds.
+    blurred: Vec<u8>,
+    tags: [usize; 3],
+    /// One row of vertical sums.
+    sums: Vec<i16>,
+}
+
+impl LogBand {
+    /// Bytes the rows hold.
+    pub(crate) fn capacity_bytes(&self) -> usize {
+        self.blurred.capacity() + self.sums.capacity() * std::mem::size_of::<i16>()
+    }
+}
+
+impl crate::scratch_pool::Reusable for LogBand {
+    /// Row width.
+    type Shape = usize;
+
+    fn build(width: usize) -> Self {
+        Self {
+            blurred: vec![0; width.saturating_mul(3)],
+            tags: [usize::MAX; 3],
+            sums: vec![0; width],
+        }
+    }
+
+    fn reset(&mut self, width: usize) -> bool {
+        self.tags = [usize::MAX; 3];
+        crate::scratch_pool::fits(&self.blurred, width.saturating_mul(3))
+            && crate::scratch_pool::fits(&self.sums, width)
+    }
+}
+
 #[cfg(all(test, feature = "rayon"))]
 pub(crate) use dog::dog_work_hint;
 #[cfg(all(test, feature = "rayon"))]

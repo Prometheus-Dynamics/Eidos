@@ -19,7 +19,8 @@ impl HoleFill {
     pub fn apply(&mut self, args: MaskInPlaceArgs<'_>) -> EidosResult<()> {
         let scratch = &mut self.scratch;
         measure_in_place_mask(&mut self.metrics, args.mask, |mask| {
-            // Border flood with scalar SWAR span fills.
+            // Border flood with scalar SWAR span fills; the output pass runs
+            // on the vector layer and notes its backend.
             fill_mask_holes(mask, scratch)?;
             Ok(CvBackendKind::ScalarSpecialized)
         })

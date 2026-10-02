@@ -173,3 +173,22 @@ geometry,rotate,portable-simd,measured slower on wide (Ryzen 9 5900X): RGB24 lan
 geometry,resize_area,portable-simd,measured slower on wide (Ryzen 9 5900X): RGBA area rows 0.78x of the word rows (unzip_quads is a buffer shuffle on wide); luma and RGB24 rows run on wide
 geometry,resize_linear,portable-simd,half-size linear is the area mean (same rows as resize_area): RGBA rows measured 0.78x on wide; luma and RGB24 rows and the packed linear-double pairs run on wide
 geometry,resize_nearest,portable-simd,measured slower on wide (Ryzen 9 5900X): RGB24 half rows 0.62x (0.87x on the CM5) and RGBA half rows 0.46-0.56x of the word copies; luma rows run on wide
+mask,gate_by_gradient,portable-simd,the radius-1 gate clears row interiors through the platform memset which is already vectorized (as mask fill)
+filter,apply_lut,portable-simd,measured slower on wide (Ryzen 9 5900X): the 256-entry lookup ran 0.82-0.86x of the scalar table loop (wide has no byte shuffle wider than 16 entries); AVX2 and NEON run it
+filter,gamma_correction,portable-simd,a 256-entry table lookup: measured 0.82-0.86x of the scalar table loop on wide (Ryzen 9 5900X); AVX2 and NEON run it
+filter,log_intensity_correction,portable-simd,a 256-entry table lookup: measured 0.82-0.86x of the scalar table loop on wide (Ryzen 9 5900X); AVX2 and NEON run it
+filter,equalize_histogram,portable-simd,the output pass is a 256-entry table lookup: measured 0.82-0.86x of the scalar table loop on wide (Ryzen 9 5900X); AVX2 and NEON run it
+filter,contrast_stretch,portable-simd,measured slower on wide (Ryzen 9 5900X): the exact affine stretch ran about 0.8x of the auto-vectorized scalar loop
+filter,min_max_normalize,portable-simd,measured slower on wide (Ryzen 9 5900X): the exact stretch ran about 0.8x of the auto-vectorized scalar loop (the min/max scan runs on wide)
+mask,combine,portable-simd,measured slower on wide (Ryzen 9 5900X): the combine rows ran 0.83-0.91x of the eidos-frame word rows (2160x2880)
+filter,filter_bilateral,portable-simd,measured slower on wide (Ryzen 9 5900X): the 3x3 interior ran 0.9x of the scalar rows; the per-lane u32 weight gather dominates 16-lane registers
+mask,threshold_adaptive_gaussian,portable-simd,derived-luma rows measured slower on wide (Ryzen 9 5900X): 0.80-0.86x of the scalar rows (640x480-1080p; 16-to-32-bit widening goes lane by lane); native luma runs on wide
+mask,threshold_adaptive_mean_radius8,portable-simd,measured slower on wide (Ryzen 9 5900X): the radius-8 window ran 0.87x of the scalar rows on native luma and 0.90-0.93x on packed color (2160x2880; window sums leave 16-bit lanes)
+mask,threshold,portable-simd,YUYV rows measured slower on wide on x86-64 (Ryzen 9 5900X): 0.67-0.75x of the scalar strided rows (640x480-1080p); other layouts run on wide and aarch64 wide runs YUYV
+filter,blur_box,x86,x86-only builds: the native 3x3 output is the auto-vectorized u16 rows; vector-layer byte windows and i16 rings measured 0.70-0.74x of them on AVX2 (Myra 1080p 3x3 cells); 5x5 and 7x7 and derived luma run on x86
+filter,clahe,x86,per-tile equalization tables dominate (each 8x8 tile builds its own table): gathering tile rows for U8x::lookup256 measured 0.99-1.06x of the scalar tile map on AVX2 (640x480-1080p)
+filter,clahe,neon,per-tile equalization tables dominate (each 8x8 tile builds its own table); the lookup256 tile map tied the scalar map on AVX2 (0.99-1.06x) so it was not ported
+filter,clahe,portable-simd,per-tile equalization tables dominate (each 8x8 tile builds its own table); the lookup256 tile map tied the scalar map on AVX2 (0.99-1.06x) and wide's lookup256 is portable
+filter,clahe_64bin,x86,per-tile equalization tables dominate (each 8x8 tile builds its own table): gathering tile rows for U8x::lookup256 measured 0.94-0.97x of the scalar tile map on AVX2 (640x480-1080p)
+filter,clahe_64bin,neon,per-tile equalization tables dominate (each 8x8 tile builds its own table); the lookup256 tile map measured 0.94-0.97x of the scalar map on AVX2 so it was not ported
+filter,clahe_64bin,portable-simd,per-tile equalization tables dominate (each 8x8 tile builds its own table); the lookup256 tile map measured 0.94-0.97x of the scalar map on AVX2 and wide's lookup256 is portable

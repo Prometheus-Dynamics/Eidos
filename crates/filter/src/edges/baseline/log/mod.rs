@@ -66,6 +66,45 @@ pub(crate) fn log_radius1_clamp_rows(
     result
 }
 
+/// The Rayon route of [`log_radius1_clamp_rows`] for native luma: every
+/// row-executor task keeps its own three blurred rows from `pool` and blurs
+/// its one-row halo on entry, so the output is the serial route's. `None`
+/// for derived rows or work the scheduler keeps serial.
+pub(crate) fn log_radius1_clamp_rows_parallel(
+    src: LumaRows<'_>,
+    dst: &mut eidos_core::FrameLease,
+    pool: &eidos_frame::worker_scratch::WorkerScratchPool<LogBand>,
+) -> EidosResult<Option<eidos_frame::row_execution::RowExecutionReport>> {
+    let (width, height) = (src.width(), src.len());
+    if width == 0
+        || !matches!(src.kind(), LumaSourceKind::Native | LumaSourceKind::Nv12)
+        || !eidos_frame::row_execution::auto_prefers_rayon(height, width.saturating_mul(height))
+    {
+        return Ok(None);
+    }
+    let last = height - 1;
+    let report = eidos_frame::row_execution::for_each_visible_row_mut_with_state(
+        dst,
+        0,
+        crate::scratch_pool::task_scratch(pool, width),
+        |band, y, dst_row| {
+            let band = &mut **band;
+            let ys = [y.saturating_sub(1), y, (y + 1).min(last)];
+            for yy in ys {
+                if band.tags[yy % 3] != yy {
+                    blur_ring_row(src, None, &mut band.blurred, &mut band.sums, yy)?;
+                    band.tags[yy % 3] = yy;
+                }
+            }
+            let ring = &band.blurred;
+            let row = |yy: usize| &ring[yy % 3 * width..][..width];
+            laplacian_luma_buffer_row(row(ys[0]), row(ys[1]), row(ys[2]), &mut dst_row[..width]);
+            Ok(())
+        },
+    )?;
+    Ok(Some(report))
+}
+
 /// Blurs source row `y` into its slot of the `blurred` ring, decoding
 /// derived luma into `luma` first.
 fn blur_ring_row(

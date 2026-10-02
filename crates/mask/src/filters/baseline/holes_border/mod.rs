@@ -331,12 +331,47 @@ pub(crate) fn fill_mask_holes(mask: &mut MaskFrame, scratch: &mut Scratch) -> Ei
     let mut rows_mut = mask.as_frame_mut().visible_rows_mut(0)?;
     rows_mut.for_each_row_mut(|y, mut row| {
         let reached = &visited[y * width..(y + 1) * width];
-        for (value, &reached) in row.data()[..width].iter_mut().zip(reached) {
-            // Unreached background is a hole; everything else is kept.
-            *value |= !reached & 0u8.wrapping_sub((*value == 0) as u8);
-        }
+        let ((), backend) = dispatch(FillUnreached {
+            row: &mut row.data()[..width],
+            reached,
+        });
+        eidos_frame::backend_tally::note(backend, width);
     });
     Ok(())
+}
+
+/// Sets the unreached background of `row` (a hole: `0` where `reached` is
+/// `0`) to `255` and keeps every other byte. Rewriting a byte twice gives
+/// the same result, so the row's last block may overlap the one before.
+struct FillUnreached<'a> {
+    row: &'a mut [u8],
+    reached: &'a [u8],
+}
+
+impl FillUnreached<'_> {
+    #[inline(always)]
+    fn block<V: U8x>(&mut self, x: usize) {
+        let value = V::load(&self.row[x..]);
+        let hole = value
+            .eq_mask(V::splat(0))
+            .and(V::load(&self.reached[x..]).not());
+        value.or(hole).store(&mut self.row[x..]);
+    }
+}
+
+impl U8Kernel for FillUnreached<'_> {
+    type Output = ();
+
+    #[inline(always)]
+    fn run<V: U8x>(mut self) {
+        let (blocks, tail) = block_starts(self.row.len(), V::LANES);
+        for x in blocks {
+            self.block::<V>(x);
+        }
+        for x in tail {
+            self.block::<Lane1>(x);
+        }
+    }
 }
 
 pub(crate) fn mask_has_border_background(

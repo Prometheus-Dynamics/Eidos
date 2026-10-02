@@ -1520,6 +1520,8 @@ fn dog_and_log_match_between_serial_and_rayon_for_native_and_derived_luma() {
             ),
             expected_input_bytes,
             expected_dog_output_backend(WIDTH),
+            // Full intermediate planes.
+            258 * 520,
         );
         assert_luma_padding(parallel_dst.as_frame(), WIDTH, HEIGHT, 0xA5);
 
@@ -1567,6 +1569,8 @@ fn dog_and_log_match_between_serial_and_rayon_for_native_and_derived_luma() {
             ),
             expected_input_bytes,
             expected_log_output_backend(WIDTH),
+            // Per-worker rings of three blurred rows.
+            258 * 3,
         );
         assert_luma_padding(parallel_dst.as_frame(), WIDTH, HEIGHT, 0xA5);
     }
@@ -1579,6 +1583,7 @@ fn assert_gaussian_edge_parallel_metrics(
     planned: CvParallelismKind,
     expected_input_bytes: u64,
     expected_backend: CvBackendKind,
+    min_scratch_bytes: usize,
 ) {
     let pixels = 258u64 * 520;
     assert_eq!(serial.selected_parallelism, CvParallelismKind::Serial);
@@ -1591,7 +1596,7 @@ fn assert_gaussian_edge_parallel_metrics(
     if planned == CvParallelismKind::Rayon {
         assert_eq!(parallel.worker_threads, 2);
         assert_eq!(parallel.selected_backend, expected_backend);
-        assert!(parallel.counters.scratch_high_water_bytes >= 258 * 520);
+        assert!(parallel.counters.scratch_high_water_bytes >= min_scratch_bytes);
     }
 }
 

@@ -1,4 +1,4 @@
-use crate::ExactU8StretchAffine;
+use crate::{ExactU8StretchAffine, ExactU8StretchReciprocal};
 
 pub(crate) fn build_stretch_table(low: u8, high: u8, table: &mut [u8; 256]) {
     let low = low as i32;
@@ -39,6 +39,30 @@ pub(crate) fn derive_exact_u8_stretch_affine(range: u8) -> Option<ExactU8Stretch
         }
     }
     None
+}
+
+/// The reciprocal form of the stretch over `range` when one is exact for
+/// every delta: the multiplier rounds `2^(16 + shift)` up, for the smallest
+/// shift that keeps it within 16 bits and matches the integer quotient.
+pub(crate) fn derive_exact_u8_stretch_reciprocal(range: u8) -> Option<ExactU8StretchReciprocal> {
+    if range == 0 {
+        return None;
+    }
+    let range = u32::from(range);
+    let half = range / 2;
+    // Shifts start at one: NEON has no zero-bit vector shift.
+    (1..=8u8).find_map(|shift| {
+        let multiplier = (1u32 << (16 + u32::from(shift))).div_ceil(range);
+        let exact = multiplier <= u32::from(u16::MAX)
+            && (0..=range).all(|delta| {
+                let numerator = delta * 255 + half;
+                ((numerator * multiplier) >> 16) >> shift == numerator / range
+            });
+        exact.then_some(ExactU8StretchReciprocal {
+            multiplier: multiplier as u16,
+            shift,
+        })
+    })
 }
 
 #[inline(always)]

@@ -1,8 +1,7 @@
 use super::*;
-#[cfg(feature = "rayon")]
-use crate::edges::baseline::gaussian_radius1_clamp_to_buffer_parallel;
 use crate::edges::baseline::{
     gaussian_to_buffer, laplacian_luma_buffer_row, log_radius1_clamp_rows,
+    log_radius1_clamp_rows_parallel,
 };
 use std::time::Instant;
 impl LaplacianOfGaussian {
@@ -13,6 +12,7 @@ impl LaplacianOfGaussian {
             gaussian_sums: Vec::new(),
             gaussian_vertical_sums: Vec::new(),
             radius1: crate::edges::LogRadius1Scratch::default(),
+            bands: eidos_frame::worker_scratch::WorkerScratchPool::new(),
             derived_luma: eidos_frame::derived_luma::DerivedLumaPlane::new(),
             metrics: CvMetricsState::new(CvOperationId::FilterLaplacianOfGaussian),
         }
@@ -40,6 +40,10 @@ impl LaplacianOfGaussian {
                     .saturating_mul(std::mem::size_of::<u32>()),
             )
             .saturating_add(self.radius1.capacity_bytes())
+            .saturating_add(
+                self.bands
+                    .retained_bytes(crate::edges::LogBand::capacity_bytes),
+            )
             .saturating_add(self.derived_luma.capacity_bytes())
     }
 
@@ -79,10 +83,10 @@ impl LaplacianOfGaussian {
         let src = luma_source(args.src, LumaPolicy::PreferNative)?;
         let rows = src.rows()?;
         let fast_radius1 = self.config.radius == 1 && self.config.border == BorderMode::Clamp;
-        // Under Rayon, packed luma is decoded once so the parallel radius-1
-        // route, which reads YUYV itself, runs on it.
+        // Under Rayon, derived luma is decoded once so the parallel radius-1
+        // route runs on native rows.
         let decoded = self.derived_luma.decode_if(
-            fast_radius1 && matches!(rows.kind(), LumaSourceKind::PackedColor(_)),
+            fast_radius1,
             rows,
             eidos_frame::row_execution::RowExecutionWorkHint::Balanced,
         )?;
@@ -91,60 +95,50 @@ impl LaplacianOfGaussian {
             .record_stage_timing(1, luma_start.elapsed().as_nanos());
         let width = rows.width();
         let height = rows.len();
-        let scale_fast_path = fast_radius1
-            && !matches!(rows.kind(), LumaSourceKind::PackedColor(_))
-            && row_execution::auto_prefers_rayon(height, width.saturating_mul(height));
-        if fast_radius1 && !scale_fast_path {
-            let mut dst_rows = args.dst.as_frame_mut().visible_rows_mut(0)?;
+        if fast_radius1 {
             let rows_start = Instant::now();
+            let pixels = u64::from(descriptor.width) * u64::from(descriptor.height);
             let (result, backend) = crate::backend::tally_route(
                 CvBackendKind::ScalarSpecialized,
-                u64::from(descriptor.width) * u64::from(descriptor.height),
-                || log_radius1_clamp_rows(rows, &mut dst_rows, &mut self.radius1),
+                pixels,
+                || -> EidosResult<_> {
+                    if let Some(report) =
+                        log_radius1_clamp_rows_parallel(rows, args.dst.as_frame_mut(), &self.bands)?
+                    {
+                        return Ok(Some(report));
+                    }
+                    let mut dst_rows = args.dst.as_frame_mut().visible_rows_mut(0)?;
+                    log_radius1_clamp_rows(rows, &mut dst_rows, &mut self.radius1)?;
+                    Ok(None)
+                },
             );
             self.metrics
                 .record_stage_timing(2, rows_start.elapsed().as_nanos());
-            if result.is_ok() {
+            if let Ok(execution) = result {
                 self.record_successful_metrics(
                     kernel,
                     descriptor.width,
                     descriptor.height,
                     backend,
                     decoded,
-                    None,
+                    execution,
                 );
             }
             self.metrics.finish(timer);
-            return result;
+            return result.map(|_| ());
         }
         self.blurred.resize(width.saturating_mul(height), 0);
         let blur_start = Instant::now();
-        #[cfg(feature = "rayon")]
-        let used_parallel_radius1 = scale_fast_path;
-        #[cfg(not(feature = "rayon"))]
-        let used_parallel_radius1 = false;
-        if used_parallel_radius1 {
-            #[cfg(feature = "rayon")]
-            gaussian_radius1_clamp_to_buffer_parallel(
-                rows,
-                width,
-                height,
-                &mut self.blurred,
-                &mut self.gaussian_sums,
-                &mut self.gaussian_vertical_sums,
-            )?;
-        } else {
-            gaussian_to_buffer(
-                self.config.radius,
-                self.config.border,
-                rows,
-                width,
-                height,
-                &mut self.blurred,
-                &mut self.gaussian_sums,
-                &mut self.gaussian_vertical_sums,
-            )?;
-        }
+        gaussian_to_buffer(
+            self.config.radius,
+            self.config.border,
+            rows,
+            width,
+            height,
+            &mut self.blurred,
+            &mut self.gaussian_sums,
+            &mut self.gaussian_vertical_sums,
+        )?;
         self.metrics
             .record_stage_timing(2, blur_start.elapsed().as_nanos());
         let laplacian_start = Instant::now();

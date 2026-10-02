@@ -178,15 +178,19 @@ impl ImagePyramid {
         let mut first_unbuilt_level = 1;
         let mut executor = ExecutionSummary::serial();
         let (width, height) = (src_rows.width(), src_rows.len());
-        if row_execution::auto_prefers_rayon_with_hint(
-            height,
-            width.saturating_mul(height),
-            PYRAMID_WORK_HINT,
-        ) {
-            // The fused first two levels stream serially; under Rayon every
-            // level is built on the row executor instead.
-            executor.merge(copy_luma_to_frame(src_rows, &mut output.levels[0])?);
-        } else if self.config.levels > 1 && src_rows.width() >= 2 && src_rows.len() >= 2 {
+        // The fused first two levels copy and halve each row pair once: a
+        // light kernel, so Rayon bands of pairs take frames past the light
+        // kernel size (at 640x480 and 1280x720 four workers ran the levels
+        // 1.3-1.9x slower than one).
+        let visible_bytes = width.saturating_mul(height);
+        let parallel = row_execution::light_kernel_policy(visible_bytes)
+            == row_execution::RowExecutionPolicy::Auto
+            && row_execution::auto_prefers_rayon_with_hint(
+                height,
+                visible_bytes,
+                PYRAMID_WORK_HINT,
+            );
+        if self.config.levels > 1 && src_rows.width() >= 2 && src_rows.len() >= 2 {
             let width = src_rows.width() / 2;
             let height = src_rows.len() / 2;
             ensure_luma_level(
@@ -202,9 +206,16 @@ impl ImagePyramid {
                     &src_rows,
                     &mut level_zero[0],
                     &mut level_one_and_after[0],
+                    parallel,
                 )?
             };
             if fused {
+                if parallel {
+                    executor.merge(ExecutionSummary::from_parallelism(
+                        eidos_core::CvParallelismKind::Rayon,
+                        rayon_workers(),
+                    ));
+                }
                 first_unbuilt_level = 2;
                 if width == 1 && height == 1 {
                     output.levels.truncate(2);
@@ -576,8 +587,19 @@ fn pack_u8_from_u16_lanes(lanes: u64) -> u32 {
 #[cfg(test)]
 mod tests;
 
-/// Work hint of the parallel pyramid levels, which replace the fused serial
-/// first two levels. On the CM5 at 1080p they ran at 0.54-0.69x of the fused
-/// serial levels.
+/// Workers of the active Rayon pool (one without Rayon).
+fn rayon_workers() -> usize {
+    #[cfg(feature = "rayon")]
+    {
+        rayon::current_num_threads()
+    }
+    #[cfg(not(feature = "rayon"))]
+    {
+        1
+    }
+}
+
+/// Work hint of the parallel pyramid levels. On the CM5 at 1080p the old
+/// per-level Rayon rows ran at 0.54-0.69x of the fused serial levels.
 pub(crate) const PYRAMID_WORK_HINT: eidos_frame::row_execution::RowExecutionWorkHint =
     eidos_frame::row_execution::RowExecutionWorkHint::LightNative;

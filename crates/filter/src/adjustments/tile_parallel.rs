@@ -99,7 +99,7 @@ impl<A: TileAccumulator, M: TileMap + Sync> TileBands<A, M> {
             0,
             || BandShard {
                 band: None,
-                local: pool.take(),
+                local: pool.take_for_task(|| Vec::with_capacity(tiles_x), |_| true),
                 sink: &sink,
                 tiles_x,
             },

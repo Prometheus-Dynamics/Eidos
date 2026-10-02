@@ -11,6 +11,11 @@ impl Skeletonize {
             eroded: None,
             next: None,
             zhang_suen_current: Vec::new(),
+            zhang_suen_deletes: Vec::new(),
+            zhang_suen_plane: Vec::new(),
+            zhang_suen_row_marks: Vec::new(),
+            zhang_suen_scan_c: Vec::new(),
+            zhang_suen_active_c: Vec::new(),
             zhang_suen_marks_u16: Vec::new(),
             zhang_suen_marks_u32: Vec::new(),
             zhang_suen_scan_a: Vec::new(),
@@ -72,6 +77,23 @@ impl Skeletonize {
                     .capacity()
                     .saturating_mul(std::mem::size_of::<u32>()),
             )
+            .saturating_add(
+                self.zhang_suen_scan_c
+                    .capacity()
+                    .saturating_mul(std::mem::size_of::<ZhangSuenRowRange>()),
+            )
+            .saturating_add(
+                self.zhang_suen_active_c
+                    .capacity()
+                    .saturating_mul(std::mem::size_of::<u32>()),
+            )
+            .saturating_add(self.zhang_suen_deletes.capacity())
+            .saturating_add(self.zhang_suen_plane.capacity())
+            .saturating_add(
+                self.zhang_suen_row_marks
+                    .capacity()
+                    .saturating_mul(std::mem::size_of::<[u32; 3]>()),
+            )
     }
 
     pub fn apply(&mut self, args: MorphologyArgs<'_>) -> EidosResult<()> {
@@ -84,8 +106,8 @@ impl Skeletonize {
             None,
         );
         self.metrics.select_path(CvPathKind::Native);
-        // The iterative skeleton's accumulation rows run on the vector
-        // layer; Zhang-Suen thinning is scalar.
+        // The iterative skeleton's accumulation rows and the Zhang-Suen
+        // delete masks and output pass run on the vector layer.
         let (result, backend) = crate::telemetry::tally_route(
             CvBackendKind::ScalarSpecialized,
             crate::telemetry::pixel_count(descriptor.width, descriptor.height),
@@ -96,6 +118,7 @@ impl Skeletonize {
         );
         self.metrics.select_backend(backend);
         if let Ok(stats) = result {
+            stats.executor.record_into(&mut self.metrics);
             let pixels = u64::from(descriptor.width).saturating_mul(u64::from(descriptor.height));
             self.metrics.record_pixels(pixels, pixels);
             self.metrics.record_io_bytes(
@@ -175,16 +198,33 @@ impl Skeletonize {
             if iteration < bounded_erosion_start {
                 stats.active_pixels = stats.active_pixels.saturating_add(frame_pixels as u64);
                 current_bounds =
-                    skeleton_erode_rect3x3_full_has_any(eroded, next)?.then_some(bounds);
-                skeleton_accumulate_eroded_minus_dilated_full(args.dst, eroded, next)?;
+                    skeleton_erode_rect3x3_full_has_any(eroded, next, &mut stats.executor)?
+                        .then_some(bounds);
+                skeleton_accumulate_eroded_minus_dilated_full(
+                    args.dst,
+                    eroded,
+                    next,
+                    &mut stats.executor,
+                )?;
             } else {
                 stats.active_pixels = stats.active_pixels.saturating_add(bounds.area() as u64);
                 stats.skipped_rows = stats
                     .skipped_rows
                     .saturating_add(height.saturating_sub(bounds.height() as u64));
-                current_bounds =
-                    skeleton_erode_rect3x3_bounded(eroded, next, bounds, next_dirty_bounds)?;
-                skeleton_accumulate_eroded_minus_dilated_bounded(args.dst, eroded, next, bounds)?;
+                current_bounds = skeleton_erode_rect3x3_bounded(
+                    eroded,
+                    next,
+                    bounds,
+                    next_dirty_bounds,
+                    &mut stats.executor,
+                )?;
+                skeleton_accumulate_eroded_minus_dilated_bounded(
+                    args.dst,
+                    eroded,
+                    next,
+                    bounds,
+                    &mut stats.executor,
+                )?;
             }
             std::mem::swap(&mut self.eroded, &mut self.next);
             next_dirty_bounds = Some(bounds);
@@ -212,6 +252,11 @@ impl Skeletonize {
                     scan_b: &mut self.zhang_suen_scan_b,
                     active_a: &mut self.zhang_suen_active_a,
                     active_b: &mut self.zhang_suen_active_b,
+                    scan_c: &mut self.zhang_suen_scan_c,
+                    active_c: &mut self.zhang_suen_active_c,
+                    deletes: &mut self.zhang_suen_deletes,
+                    plane: &mut self.zhang_suen_plane,
+                    row_marks: &mut self.zhang_suen_row_marks,
                 },
             },
         )

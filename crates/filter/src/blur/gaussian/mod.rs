@@ -1,6 +1,7 @@
 use super::*;
 use crate::blur::baseline::{
     GaussianStageTimings, gaussian_blur_rows, try_gaussian_blur_rows_3x3_parallel,
+    try_gaussian_ring_parallel,
 };
 use std::time::Instant;
 impl GaussianBlur {
@@ -17,6 +18,7 @@ impl GaussianBlur {
             kernel: Vec::new(),
             derived_luma: eidos_frame::derived_luma::DerivedLumaPlane::new(),
             band_pool: eidos_frame::worker_scratch::WorkerScratchPool::new(),
+            ring_pools: crate::blur::baseline::RingPools::default(),
             metrics: CvMetricsState::new(CvOperationId::FilterGaussianBlur),
         }
     }
@@ -53,6 +55,7 @@ impl GaussianBlur {
                     .saturating_mul(std::mem::size_of::<usize>()),
             )
             .saturating_add(self.derived_luma.capacity_bytes())
+            .saturating_add(self.ring_pools.capacity_bytes())
     }
 
     pub fn retained_capacity_bytes(&self) -> usize {
@@ -91,10 +94,11 @@ impl GaussianBlur {
         let luma_start = Instant::now();
         let src = luma_source(args.src, LumaPolicy::PreferNative)?;
         let src_rows = src.rows()?;
-        // Under Rayon, derived luma is decoded once so the native 3x3 route
-        // runs in parallel; the other routes stream their own luma rings.
+        // Under Rayon, derived luma is decoded once so the native 3x3, 5x5
+        // and 7x7 routes run in parallel; the other routes stream their own
+        // luma rings.
         let decoded = self.derived_luma.decode_if(
-            self.config.radius == 1 && self.config.border == BorderMode::Clamp,
+            (1..=3).contains(&self.config.radius) && self.config.border == BorderMode::Clamp,
             src_rows,
             crate::blur::BLUR_3X3_DERIVED_DECODE_HINT,
         )?;
@@ -119,14 +123,18 @@ impl GaussianBlur {
                     &self.band_pool,
                 )
             } else {
-                Ok(None)
+                try_gaussian_ring_parallel(
+                    self.config,
+                    src_rows,
+                    args.dst.as_frame_mut(),
+                    &self.ring_pools,
+                )
             };
             let (result, execution) = match parallel {
                 Ok(Some(execution)) => {
                     self.horizontal_tags.clear();
                     self.luma_tags.clear();
                     self.kernel.clear();
-                    self.kernel.extend_from_slice(&[1, 2, 1]);
                     self.vertical_sums.clear();
                     self.horizontal_sums.clear();
                     (Ok(()), Some(execution))

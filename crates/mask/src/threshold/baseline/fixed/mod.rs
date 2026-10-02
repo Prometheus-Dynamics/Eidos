@@ -39,90 +39,60 @@ pub(crate) fn threshold_luma_rows(
     result.map(|()| backend)
 }
 
-/// Work hint of the fixed-level threshold rows: one compare per byte.
+/// Work hint of the fixed-level threshold rows: one compare per byte, or a
+/// luma decode and a compare. Light native work rather than a copy: past
+/// the light-kernel gate, 720p rows ran 1.4x (native) and 3x (RGB24) faster
+/// on four Rayon workers than serially, where copies tie (Ryzen 9 5900X);
+/// AArch64 keeps its light-native per-worker gate.
 pub(crate) const FIXED_THRESHOLD_WORK_HINT: eidos_frame::row_execution::RowExecutionWorkHint =
-    eidos_frame::row_execution::RowExecutionWorkHint::BandwidthBound;
+    eidos_frame::row_execution::RowExecutionWorkHint::LightNative;
 
 pub(crate) fn threshold_luma_frame(
     level: u8,
     src: eidos_frame::LumaRows<'_>,
     dst: &mut eidos_core::FrameLease,
 ) -> EidosResult<eidos_frame::row_execution::ExecutionSummary> {
-    let visible_bytes = src.width().saturating_mul(src.len());
-    if !eidos_frame::row_execution::auto_prefers_rayon_with_hint(
-        src.len(),
-        visible_bytes,
-        FIXED_THRESHOLD_WORK_HINT,
-    ) && threshold_luma_tightly_packed(level, src, dst)?
-    {
-        return Ok(eidos_frame::row_execution::ExecutionSummary::serial());
-    }
-
     let derived = crate::derived_luma_vector::threshold_route(src.kind());
-    let rows = eidos_frame::row_execution::for_each_visible_row_mut_with_hint(
+    let width = src.width();
+    let kind = src.kind();
+    let bytes_per_pixel = crate::derived_luma_vector::derived_bytes(kind);
+    let tight = src.contiguous_source_data();
+    let rows = eidos_frame::row_execution::for_each_visible_band_mut_with_policy_and_hint(
         dst,
         0,
+        eidos_frame::row_execution::light_kernel_policy(width * src.len()),
         FIXED_THRESHOLD_WORK_HINT,
-        |y, dst_row| {
-            let src_row = src.row(y)?;
-            if threshold_luma_fast_slice(level, src_row, dst_row, derived).is_some() {
-                return Ok(());
+        |start, mut band| {
+            let (count, stride) = (band.len(), band.stride());
+            let data = band.data_mut();
+            // Tight source and mask rows form one span the row kernels take
+            // in a single call.
+            if stride == width
+                && let Some(tight) = tight
+            {
+                let pixels = count * width;
+                let begin = start * width * bytes_per_pixel;
+                if let Some(span) = tight.get(begin..begin + pixels * bytes_per_pixel)
+                    && threshold_luma_span(level, kind, pixels, span, &mut data[..pixels], derived)
+                        .is_some()
+                {
+                    return Ok(());
+                }
             }
-            for (x, dst) in dst_row.iter_mut().enumerate().take(src.width()) {
-                *dst = threshold_value(src_row.value(x)?, level);
+            for row in 0..count {
+                let src_row = src.row(start + row)?;
+                let dst_row = &mut data[row * stride..row * stride + width];
+                if threshold_luma_fast_slice(level, src_row, dst_row, derived).is_some() {
+                    continue;
+                }
+                for (x, dst) in dst_row.iter_mut().enumerate() {
+                    *dst = threshold_value(src_row.value(x)?, level);
+                }
             }
             Ok(())
         },
     )?;
     Ok(eidos_frame::row_execution::ExecutionSummary::from(rows))
-}
-
-/// Processes one contiguous native luma span when automatic scheduling has
-/// already selected serial execution. Calling the established row kernel once
-/// across the full plane removes per-row dispatch while retaining its exact
-/// scalar, portable SIMD, x86, or NEON implementation and tail semantics.
-fn threshold_luma_tightly_packed(
-    level: u8,
-    src: eidos_frame::LumaRows<'_>,
-    dst: &mut eidos_core::FrameLease,
-) -> EidosResult<bool> {
-    if !matches!(src.kind(), LumaSourceKind::Native | LumaSourceKind::Nv12) {
-        return Ok(false);
-    }
-    let Some(src_data) = src.contiguous_data() else {
-        return Ok(false);
-    };
-    let width = src.width();
-    let height = src.len();
-    let visible_len = width
-        .checked_mul(height)
-        .ok_or(EidosError::InvalidFrameDescriptor {
-            reason: "threshold contiguous visible byte count overflowed",
-        })?;
-    let shape = dst.plane_shape(0)?;
-    if shape.height != height || shape.row_bytes != width || shape.stride != width {
-        return Ok(false);
-    }
-    let src = src_data
-        .get(..visible_len)
-        .ok_or(EidosError::InvalidFrameDescriptor {
-            reason: "threshold contiguous source is shorter than its visible span",
-        })?;
-    let mut planes = dst.planes_mut();
-    let plane = planes
-        .get_mut(0)
-        .ok_or(EidosError::InvalidFrameDescriptor {
-            reason: "threshold destination has no writable plane",
-        })?;
-    let dst = plane
-        .data()
-        .get_mut(..visible_len)
-        .ok_or(EidosError::InvalidFrameDescriptor {
-            reason: "threshold contiguous destination is shorter than its visible span",
-        })?;
-    let backend = eidos_frame::threshold_luma_native_row_with_backend(level, src, dst);
-    eidos_frame::backend_tally::note(backend, visible_len);
-    Ok(true)
 }
 
 /// Thresholds one row through the eidos-frame row kernels, or the derived
@@ -136,37 +106,55 @@ pub(crate) fn threshold_luma_fast_slice(
     derived: bool,
 ) -> Option<CvBackendKind> {
     let width = src_row.width();
-    let dst = dst_row.get_mut(..width)?;
+    threshold_luma_span(
+        level,
+        src_row.kind(),
+        width,
+        src_row.data(),
+        dst_row.get_mut(..width)?,
+        derived,
+    )
+}
+
+/// [`threshold_luma_fast_slice`] over `pixels` pixels of `kind` luma stored
+/// in `src`, one row or several tight rows.
+fn threshold_luma_span(
+    level: u8,
+    kind: LumaSourceKind,
+    pixels: usize,
+    src: &[u8],
+    dst: &mut [u8],
+    derived: bool,
+) -> Option<CvBackendKind> {
+    let dst = dst.get_mut(..pixels)?;
     if level == 0 {
         dst.fill(255);
-        eidos_frame::backend_tally::note(CvBackendKind::Scalar, width);
+        eidos_frame::backend_tally::note(CvBackendKind::Scalar, pixels);
         return Some(CvBackendKind::Scalar);
     }
-    let kind = src_row.kind();
     if derived {
-        let src = src_row
-            .data()
-            .get(..width.saturating_mul(crate::derived_luma_vector::derived_bytes(kind)))?;
+        let src =
+            src.get(..pixels.saturating_mul(crate::derived_luma_vector::derived_bytes(kind)))?;
         let backend = crate::derived_luma_vector::threshold_row(kind, level, src, dst)?;
-        eidos_frame::backend_tally::note(backend, width);
+        eidos_frame::backend_tally::note(backend, pixels);
         return Some(backend);
     }
-    let backend = match src_row.kind() {
+    let backend = match kind {
         LumaSourceKind::Native | LumaSourceKind::Nv12 => {
-            let src = src_row.data().get(..width)?;
+            let src = src.get(..pixels)?;
             eidos_frame::threshold_luma_native_row_with_backend(level, src, dst)
         }
         LumaSourceKind::Yuyv => {
-            let src = src_row.data().get(..width.saturating_mul(2))?;
-            eidos_frame::threshold_luma_strided_row_with_backend(level, 2, width, src, dst)
+            let src = src.get(..pixels.saturating_mul(2))?;
+            eidos_frame::threshold_luma_strided_row_with_backend(level, 2, pixels, src, dst)
         }
         LumaSourceKind::PackedColor(channels) => {
             let bpp = channels.bytes_per_pixel();
-            let src = src_row.data().get(..width.saturating_mul(bpp))?;
-            eidos_frame::threshold_packed_luma_row_with_backend(channels, level, width, src, dst)
+            let src = src.get(..pixels.saturating_mul(bpp))?;
+            eidos_frame::threshold_packed_luma_row_with_backend(channels, level, pixels, src, dst)
         }
     };
-    eidos_frame::backend_tally::note(backend, width);
+    eidos_frame::backend_tally::note(backend, pixels);
     Some(backend)
 }
 

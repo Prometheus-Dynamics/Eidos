@@ -17,121 +17,69 @@ pub(crate) fn grayscale_arithmetic_rows(
             reason: "grayscale arithmetic source luma and destination mask shapes differ",
         });
     }
-    if matches!(
-        (lhs.kind(), rhs.kind()),
-        (
-            LumaSourceKind::Native | LumaSourceKind::Nv12,
-            LumaSourceKind::Native | LumaSourceKind::Nv12
-        )
-    ) {
-        let visible_bytes = lhs.width().saturating_mul(lhs.len());
-        if !eidos_frame::row_execution::auto_prefers_rayon(lhs.len(), visible_bytes)
-            && grayscale_arithmetic_tightly_packed(config, lhs, rhs, dst)?
-        {
-            return Ok(eidos_frame::row_execution::ExecutionSummary::serial());
-        }
-    }
-
     let width = lhs.width();
-    let derived =
-        lhs.kind() == rhs.kind() && crate::derived_luma_vector::arithmetic_route(lhs.kind());
-    let rows = eidos_frame::row_execution::for_each_visible_row_mut(dst, 0, |y, dst_row| {
-        let lhs_row = lhs.row(y)?;
-        let rhs_row = rhs.row(y)?;
-        if grayscale_arithmetic_fast_row(config, lhs_row, rhs_row, dst_row, derived).is_some() {
-            return Ok(());
-        }
-        for x in 0..width {
-            let lhs_value = lhs_row.value(x)?;
-            let rhs_value = rhs_row.value(x)?;
-            let value = grayscale_arithmetic_value(config.op, lhs_value, rhs_value);
-            dst_row[x] = match config.threshold {
-                Some(threshold) => {
-                    if value >= threshold {
-                        255
-                    } else {
-                        0
-                    }
-                }
-                None => value,
-            };
-        }
-        Ok(())
-    })?;
-    Ok(eidos_frame::row_execution::ExecutionSummary::from(rows))
-}
-
-/// Processes two contiguous native luma spans as one serial kernel call.
-///
-/// Automatic scheduling is checked before this helper is entered. Keeping the
-/// packed-plane route serial avoids bypassing Rayon on large frames while
-/// removing per-row dispatch for the small and medium native cases where the
-/// shared scheduler would run on the calling thread.
-#[inline(never)]
-fn grayscale_arithmetic_tightly_packed(
-    config: GrayscaleArithmeticConfig,
-    lhs: eidos_frame::LumaRows<'_>,
-    rhs: eidos_frame::LumaRows<'_>,
-    dst: &mut eidos_core::FrameLease,
-) -> EidosResult<bool> {
-    if !matches!(
-        (lhs.kind(), rhs.kind()),
-        (
-            LumaSourceKind::Native | LumaSourceKind::Nv12,
-            LumaSourceKind::Native | LumaSourceKind::Nv12
-        )
-    ) || !matches!(dst.descriptor().fourcc, FourCc::R8 | FourCc::GREY)
-    {
-        return Ok(false);
-    }
-    let (Some(lhs_data), Some(rhs_data)) = (lhs.contiguous_data(), rhs.contiguous_data()) else {
-        return Ok(false);
-    };
-    let width = lhs.width();
-    let height = lhs.len();
-    let visible_len = width
-        .checked_mul(height)
-        .ok_or(EidosError::InvalidFrameDescriptor {
-            reason: "grayscale arithmetic contiguous visible byte count overflowed",
-        })?;
-    let shape = dst.plane_shape(0)?;
-    if shape.height != height || shape.row_bytes != width || shape.stride != width {
-        return Ok(false);
-    }
-    let lhs = lhs_data
-        .get(..visible_len)
-        .ok_or(EidosError::InvalidFrameDescriptor {
-            reason: "grayscale arithmetic contiguous lhs is shorter than its visible span",
-        })?;
-    let rhs = rhs_data
-        .get(..visible_len)
-        .ok_or(EidosError::InvalidFrameDescriptor {
-            reason: "grayscale arithmetic contiguous rhs is shorter than its visible span",
-        })?;
-    let mut planes = dst.planes_mut();
-    let plane = planes
-        .get_mut(0)
-        .ok_or(EidosError::InvalidFrameDescriptor {
-            reason: "grayscale arithmetic destination has no writable plane",
-        })?;
-    let dst = plane
-        .data()
-        .get_mut(..visible_len)
-        .ok_or(EidosError::InvalidFrameDescriptor {
-            reason: "grayscale arithmetic contiguous destination is shorter than its visible span",
-        })?;
-    if crate::luma_vector::portable_simd_selected() {
-        arithmetic_vector_row(config, lhs, rhs, dst);
-        return Ok(true);
-    }
-    eidos_frame::grayscale_arithmetic_native_row(
-        grayscale_arithmetic_mode(config.op),
-        config.threshold,
-        lhs,
-        rhs,
-        dst,
+    let route = ArithmeticRoute::new(lhs.kind(), rhs.kind());
+    let (lhs_bpp, rhs_bpp) = (
+        crate::derived_luma_vector::derived_bytes(lhs.kind()),
+        crate::derived_luma_vector::derived_bytes(rhs.kind()),
     );
-    Ok(true)
+    let tight = lhs
+        .contiguous_source_data()
+        .zip(rhs.contiguous_source_data());
+    let rows = eidos_frame::row_execution::for_each_visible_band_mut_with_policy_and_hint(
+        dst,
+        0,
+        eidos_frame::row_execution::light_kernel_policy(width * lhs.len()),
+        eidos_frame::row_execution::RowExecutionWorkHint::Balanced,
+        |start, mut band| {
+            let (count, stride) = (band.len(), band.stride());
+            let data = band.data_mut();
+            // Tight sources and mask rows form one span per band.
+            if stride == width
+                && let Some((lhs_data, rhs_data)) = tight
+            {
+                let pixels = count * width;
+                let lhs_span =
+                    lhs_data.get(start * width * lhs_bpp..(start + count) * width * lhs_bpp);
+                let rhs_span =
+                    rhs_data.get(start * width * rhs_bpp..(start + count) * width * rhs_bpp);
+                if let (Some(lhs_span), Some(rhs_span)) = (lhs_span, rhs_span)
+                    && route
+                        .span(config, pixels, lhs_span, rhs_span, &mut data[..pixels])
+                        .is_some()
+                {
+                    return Ok(());
+                }
+            }
+            for row in 0..count {
+                let y = start + row;
+                let (lhs_row, rhs_row) = (lhs.row(y)?, rhs.row(y)?);
+                let dst_row = &mut data[row * stride..row * stride + width];
+                if route
+                    .span(config, width, lhs_row.data(), rhs_row.data(), dst_row)
+                    .is_some()
+                {
+                    continue;
+                }
+                for (x, dst) in dst_row.iter_mut().enumerate() {
+                    let value =
+                        grayscale_arithmetic_value(config.op, lhs_row.value(x)?, rhs_row.value(x)?);
+                    *dst = match config.threshold {
+                        Some(threshold) => {
+                            if value >= threshold {
+                                255
+                            } else {
+                                0
+                            }
+                        }
+                        None => value,
+                    };
+                }
+            }
+            Ok(())
+        },
+    )?;
+    Ok(eidos_frame::row_execution::ExecutionSummary::from(rows))
 }
 
 /// One grayscale arithmetic rule on vector lanes.
@@ -255,91 +203,107 @@ fn arithmetic_derived_row(
     }
 }
 
-/// Writes one row through the eidos-frame row kernels, or the vector rows
-/// where `derived` ([`crate::derived_luma_vector::arithmetic_route`] of a
-/// same-layout pair) holds; `None` when the row needs the per-sample
-/// fallback.
-pub(crate) fn grayscale_arithmetic_fast_row(
-    config: GrayscaleArithmeticConfig,
-    lhs_row: eidos_frame::LumaRow<'_>,
-    rhs_row: eidos_frame::LumaRow<'_>,
-    dst_row: &mut [u8],
+/// The row kernels a grayscale arithmetic frame takes, chosen once per
+/// frame from its two luma layouts.
+#[derive(Clone, Copy)]
+struct ArithmeticRoute {
+    lhs: LumaSourceKind,
+    rhs: LumaSourceKind,
+    /// Same-layout derived pairs on the vector rows
+    /// ([`crate::derived_luma_vector::arithmetic_route`]).
     derived: bool,
-) -> Option<()> {
-    let width = lhs_row.width();
-    let dst = dst_row.get_mut(..width)?;
-    if matches!(
-        (lhs_row.kind(), rhs_row.kind()),
-        (
-            LumaSourceKind::Native | LumaSourceKind::Nv12,
-            LumaSourceKind::Native | LumaSourceKind::Nv12
-        )
-    ) {
-        let lhs = lhs_row.data().get(..width)?;
-        let rhs = rhs_row.data().get(..width)?;
-        // x86 and NEON keep their hand-written rows; the vector layer covers
-        // the portable backend. Packed and YUYV pairs stay on the scalar
-        // rows there: `wide` splits channels per pixel, and the vector pair
-        // rows measured 2-9x slower (640x480).
-        if crate::luma_vector::portable_simd_selected() {
-            arithmetic_vector_row(config, lhs, rhs, dst);
-            return Some(());
+    /// Native pairs on the vector rows: on `wide`, where no hand-written
+    /// rows exist, and on AVX2, where they tied the SSE2 rows on the
+    /// memory-bound saturating and min/max ops and ran 1.04-1.1x faster on
+    /// absolute differences (Myra cells, 640x480-1080p). SSE2 and NEON keep
+    /// their hand-written rows.
+    vector_native: bool,
+}
+
+impl ArithmeticRoute {
+    fn new(lhs: LumaSourceKind, rhs: LumaSourceKind) -> Self {
+        Self {
+            lhs,
+            rhs,
+            derived: lhs == rhs && crate::derived_luma_vector::arithmetic_route(lhs),
+            vector_native: matches!(
+                crate::luma_vector::selected_backend(),
+                CvBackendKind::PortableSimd | CvBackendKind::X86Avx2
+            ),
         }
-        eidos_frame::grayscale_arithmetic_native_row(
-            grayscale_arithmetic_mode(config.op),
-            config.threshold,
-            lhs,
-            rhs,
-            dst,
-        );
-        return Some(());
     }
-    let kind = lhs_row.kind();
-    if derived {
-        let bytes = width.saturating_mul(crate::derived_luma_vector::derived_bytes(kind));
-        let lhs = lhs_row.data().get(..bytes)?;
-        let rhs = rhs_row.data().get(..bytes)?;
-        let backend = arithmetic_derived_row(config, kind, lhs, rhs, dst)?;
-        eidos_frame::backend_tally::note(backend, width);
-        return Some(());
+
+    /// Writes `pixels` outputs of `config` from the stored luma `lhs` and
+    /// `rhs` (one row, or several tight rows) through the row kernels;
+    /// `None` when the pair needs the per-sample fallback.
+    fn span(
+        self,
+        config: GrayscaleArithmeticConfig,
+        pixels: usize,
+        lhs: &[u8],
+        rhs: &[u8],
+        dst: &mut [u8],
+    ) -> Option<()> {
+        let dst = dst.get_mut(..pixels)?;
+        let mode = grayscale_arithmetic_mode(config.op);
+        match (self.lhs, self.rhs) {
+            (
+                LumaSourceKind::Native | LumaSourceKind::Nv12,
+                LumaSourceKind::Native | LumaSourceKind::Nv12,
+            ) => {
+                let (lhs, rhs) = (lhs.get(..pixels)?, rhs.get(..pixels)?);
+                if self.vector_native {
+                    arithmetic_vector_row(config, lhs, rhs, dst);
+                } else {
+                    eidos_frame::grayscale_arithmetic_native_row(
+                        mode,
+                        config.threshold,
+                        lhs,
+                        rhs,
+                        dst,
+                    );
+                }
+            }
+            (kind, _) if self.derived => {
+                let bytes = pixels.saturating_mul(crate::derived_luma_vector::derived_bytes(kind));
+                let (lhs, rhs) = (lhs.get(..bytes)?, rhs.get(..bytes)?);
+                let backend = arithmetic_derived_row(config, kind, lhs, rhs, dst)?;
+                eidos_frame::backend_tally::note(backend, pixels);
+            }
+            (LumaSourceKind::Yuyv, LumaSourceKind::Yuyv) => {
+                let bytes = pixels.saturating_mul(2);
+                let (lhs, rhs) = (lhs.get(..bytes)?, rhs.get(..bytes)?);
+                eidos_frame::grayscale_arithmetic_strided_row(
+                    mode,
+                    config.threshold,
+                    2,
+                    pixels,
+                    lhs,
+                    rhs,
+                    dst,
+                );
+            }
+            (
+                LumaSourceKind::PackedColor(lhs_channels),
+                LumaSourceKind::PackedColor(rhs_channels),
+            ) => {
+                let lhs = lhs.get(..pixels.saturating_mul(lhs_channels.bytes_per_pixel()))?;
+                let rhs = rhs.get(..pixels.saturating_mul(rhs_channels.bytes_per_pixel()))?;
+                eidos_frame::grayscale_arithmetic_packed_luma_pair_row(
+                    mode,
+                    config.threshold,
+                    lhs_channels,
+                    rhs_channels,
+                    pixels,
+                    lhs,
+                    rhs,
+                    dst,
+                );
+            }
+            _ => return None,
+        }
+        Some(())
     }
-    if matches!(
-        (lhs_row.kind(), rhs_row.kind()),
-        (LumaSourceKind::Yuyv, LumaSourceKind::Yuyv)
-    ) {
-        let lhs = lhs_row.data().get(..width.saturating_mul(2))?;
-        let rhs = rhs_row.data().get(..width.saturating_mul(2))?;
-        eidos_frame::grayscale_arithmetic_strided_row(
-            grayscale_arithmetic_mode(config.op),
-            config.threshold,
-            2,
-            width,
-            lhs,
-            rhs,
-            dst,
-        );
-        return Some(());
-    }
-    if let (LumaSourceKind::PackedColor(lhs_channels), LumaSourceKind::PackedColor(rhs_channels)) =
-        (lhs_row.kind(), rhs_row.kind())
-    {
-        let lhs_bpp = lhs_channels.bytes_per_pixel();
-        let rhs_bpp = rhs_channels.bytes_per_pixel();
-        let lhs = lhs_row.data().get(..width.saturating_mul(lhs_bpp))?;
-        let rhs = rhs_row.data().get(..width.saturating_mul(rhs_bpp))?;
-        eidos_frame::grayscale_arithmetic_packed_luma_pair_row(
-            grayscale_arithmetic_mode(config.op),
-            config.threshold,
-            lhs_channels,
-            rhs_channels,
-            width,
-            lhs,
-            rhs,
-            dst,
-        );
-        return Some(());
-    }
-    None
 }
 
 pub(crate) fn grayscale_arithmetic_value(op: GrayscaleArithmeticOp, lhs: u8, rhs: u8) -> u8 {

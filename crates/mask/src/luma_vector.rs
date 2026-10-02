@@ -27,6 +27,19 @@ pub(crate) fn selected_backend() -> CvBackendKind {
     dispatch(Probe).1
 }
 
+/// The register width, in lanes, of the backend [`dispatch`] selects on
+/// this machine.
+pub(crate) fn lanes() -> usize {
+    struct Probe;
+    impl U8Kernel for Probe {
+        type Output = usize;
+        fn run<V: U8x>(self) -> usize {
+            V::LANES
+        }
+    }
+    dispatch(Probe).0
+}
+
 /// Whether [`dispatch`] selects a hardware vector backend (x86, NEON or
 /// `wide`) rather than the portable arrays. Routes that only pay off with
 /// real vector registers check this once per frame.

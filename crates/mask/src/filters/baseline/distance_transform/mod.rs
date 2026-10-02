@@ -1,6 +1,7 @@
 pub(crate) use super::*;
 use eidos_core::FrameLease;
 use eidos_frame::row_execution::{self, ExecutionSummary};
+use eidos_frame::vector::{TileRows, U8Kernel, U8x, dispatch};
 use eidos_frame::worker_scratch::WorkerScratchPool;
 use std::sync::atomic::{AtomicBool, Ordering};
 mod helpers;
@@ -112,7 +113,6 @@ pub(crate) fn distance_transform_chessboard_contiguous_u8(
 pub(crate) fn distance_transform_l2(
     src: &MaskFrame,
     dst: &mut MaskFrame,
-    scratch: &mut Scratch,
     columns: &mut L2Columns,
 ) -> EidosResult<ExecutionSummary> {
     const OUTPUT_CAP: u16 = 255 * 255;
@@ -132,10 +132,10 @@ pub(crate) fn distance_transform_l2(
     if let Some(executor) = distance_transform_l2_parallel(src, dst, columns)? {
         return Ok(executor);
     }
-    let work_len = width.max(height);
     let mut has_background = false;
-    let (_row_output, row_input, envelope, starts) =
-        scratch.l2_row_work_buffers("distance-transform-l2-capped", work_len);
+    // The column buffers come from the op-owned pool the Rayon route uses,
+    // so steady-state serial calls allocate nothing either.
+    let mut buffers = columns.work.take();
     let mut dst_planes = dst.as_frame_mut().planes_mut();
     let Some(mut dst_plane) = dst_planes.pop() else {
         return Err(EidosError::InvalidFrameDescriptor {
@@ -163,11 +163,7 @@ pub(crate) fn distance_transform_l2(
             dst_stride,
             x,
             height,
-            SquaredDistanceColumnWork {
-                envelope: &mut envelope[..height],
-                starts: &mut starts[..height.saturating_add(1)],
-                costs: &mut row_input[..height],
-            },
+            buffers.work(height),
             OUTPUT_CAP,
         );
     }
@@ -804,6 +800,10 @@ impl L2Columns {
                 reason: "L2 transposed plane is missing",
             })?;
         let pool = &self.work;
+        // Bands of one register width of rows let each task move whole
+        // register tiles: the gather and scatter run as `U8x::transpose_tile`
+        // (per-byte strided copies only at the frame's ragged edges).
+        let lanes = crate::luma_vector::lanes();
         let mut executor = {
             let planes = mask.as_frame().planes();
             let data = planes
@@ -812,16 +812,36 @@ impl L2Columns {
                     reason: "distance transform mask has no plane",
                 })?
                 .data();
-            ExecutionSummary::from(row_execution::for_each_visible_row_mut_with_state(
+            ExecutionSummary::from(row_execution::for_each_visible_band_mut_with_state(
                 transposed,
                 0,
-                || pool.take(),
-                |buffers, x, column_row| {
-                    let column_row = &mut column_row[..height];
-                    for (y, value) in column_row.iter_mut().enumerate() {
-                        *value = data[y * stride + x];
+                lanes,
+                || {
+                    pool.take_for_task(
+                        || {
+                            let mut buffers = ColumnBuffers::default();
+                            buffers.work(height);
+                            buffers
+                        },
+                        |_| true,
+                    )
+                },
+                |buffers, x0, mut band| {
+                    let (count, band_stride) = (band.len(), band.stride());
+                    let band_data = band.data_mut();
+                    dispatch(Transpose {
+                        src: data,
+                        src_first: x0,
+                        src_stride: stride,
+                        src_rows: height,
+                        dst: band_data,
+                        dst_stride: band_stride,
+                        dst_rows: count,
+                    });
+                    for row in 0..count {
+                        let column_row = &mut band_data[row * band_stride..][..height];
+                        column(column_row, buffers.work(height));
                     }
-                    column(column_row, buffers.work(height));
                     Ok(())
                 },
             )?)
@@ -835,17 +855,75 @@ impl L2Columns {
             })?
             .data();
         let columns_stride = transposed_shape.stride;
-        executor.merge(row_execution::for_each_visible_row_mut(
+        executor.merge(row_execution::for_each_visible_band_mut_with_state(
             mask.as_frame_mut(),
             0,
-            |y, row| {
-                for (x, value) in row[..width].iter_mut().enumerate() {
-                    *value = columns[x * columns_stride + y];
-                }
+            lanes,
+            || (),
+            |(), y0, mut band| {
+                let (count, band_stride) = (band.len(), band.stride());
+                dispatch(Transpose {
+                    src: columns,
+                    src_first: y0,
+                    src_stride: columns_stride,
+                    src_rows: width,
+                    dst: band.data_mut(),
+                    dst_stride: band_stride,
+                    dst_rows: count,
+                });
                 Ok(())
             },
         )?);
         Ok(executor)
+    }
+}
+
+/// Writes columns `src_first..src_first + dst_rows` of the `src_rows` rows
+/// of `src` as the rows of `dst`: byte `y` of `dst` row `j` is byte
+/// `src_first + j` of `src` row `y`. Whole register tiles move with
+/// [`U8x::transpose_tile`]; a band narrower than a register and the rows
+/// past the last whole tile copy byte by byte.
+struct Transpose<'a> {
+    src: &'a [u8],
+    src_first: usize,
+    src_stride: usize,
+    src_rows: usize,
+    dst: &'a mut [u8],
+    dst_stride: usize,
+    dst_rows: usize,
+}
+
+impl U8Kernel for Transpose<'_> {
+    type Output = ();
+
+    #[inline(always)]
+    fn run<V: U8x>(self) {
+        let lanes = V::LANES;
+        let tiled = if self.dst_rows == lanes {
+            self.src_rows / lanes * lanes
+        } else {
+            0
+        };
+        for y0 in (0..tiled).step_by(lanes) {
+            V::transpose_tile(
+                self.src,
+                TileRows {
+                    first: y0 * self.src_stride + self.src_first,
+                    step: self.src_stride as isize,
+                },
+                self.dst,
+                TileRows {
+                    first: y0,
+                    step: self.dst_stride as isize,
+                },
+            );
+        }
+        for j in 0..self.dst_rows {
+            for y in tiled..self.src_rows {
+                self.dst[j * self.dst_stride + y] =
+                    self.src[y * self.src_stride + self.src_first + j];
+            }
+        }
     }
 }
 

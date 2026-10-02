@@ -2,8 +2,10 @@ pub(crate) use super::*;
 
 mod vector;
 use vector::box_ring_rows;
-pub(crate) use vector::box_ring_vector_route;
-pub(crate) use vector::{box_3x3_vector_route_applies, box_blur_rows_3x3_clamp_vector};
+pub(crate) use vector::{
+    BoxLumaRing, box_3x3_vector_route_applies, box_blur_rows_3x3_clamp_vector,
+};
+pub(crate) use vector::{box_ring_vector_route, try_box_ring_parallel};
 
 pub(crate) fn blur_rows(
     config: BlurConfig,
@@ -46,10 +48,10 @@ pub(crate) fn blur_rows(
         vertical_sums.resize(src.width(), 0);
         horizontal_sums.clear();
         // The ring rows note the backend of the pixels they write.
-        if box_ring_vector_route() {
+        if box_ring_vector_route::<5>() {
             horizontal_sums_u16.clear();
             let mut dst = dst_frame.visible_rows_mut(0)?;
-            return box_ring_rows(
+            return box_ring_rows::<5>(
                 src,
                 &mut dst,
                 horizontal_sums_i16,
@@ -84,14 +86,30 @@ pub(crate) fn blur_rows(
     if config.radius == 3 && config.border == BorderMode::Clamp {
         horizontal_sums.clear();
         let mut dst = dst_frame.visible_rows_mut(0)?;
-        return blur_rows_7x7_clamp(
+        if box_ring_vector_route::<7>() {
+            vertical_sums.clear();
+            horizontal_sums_u16.clear();
+            return box_ring_rows::<7>(
+                src,
+                &mut dst,
+                horizontal_sums_i16,
+                horizontal_tags,
+                luma_ring,
+                luma_tags,
+            )
+            .map(|()| SCALAR);
+        }
+        vertical_sums.clear();
+        horizontal_sums_i16.clear();
+        return separable_clamp_ring_rows::<u16, 7>(
             src,
             &mut dst,
-            vertical_sums,
             horizontal_sums_u16,
             horizontal_tags,
             luma_ring,
             luma_tags,
+            &mut GaussianStageTimings::new(false),
+            (horizontal_box_7tap_clamp_row, box_7tap_output_row),
         )
         .map(|()| SCALAR);
     }
@@ -794,125 +812,6 @@ fn rounded_divide_by_25(sum: u16) -> u8 {
     (product_high >> 2) as u8
 }
 
-/// Exact scalar 7x7 clamp box blur with seven retained horizontal rows.
-///
-/// The fixed seven-tap rows are expressed as aligned zip chains so LLVM can
-/// vectorize a scalar-feature build. This is faster on large rows than a
-/// dependency-chained rolling sum while still retaining only seven `u16`
-/// rows and never materializing a full intermediate image.
-#[allow(clippy::too_many_arguments)]
-fn blur_rows_7x7_clamp(
-    src: LumaRows<'_>,
-    dst: &mut eidos_core::VisibleRowsMut<'_>,
-    vertical_sums: &mut Vec<u32>,
-    horizontal_sums: &mut Vec<u16>,
-    horizontal_tags: &mut Vec<usize>,
-    luma_ring: &mut Vec<u8>,
-    luma_tags: &mut Vec<usize>,
-) -> EidosResult<()> {
-    const RING_ROWS: usize = 7;
-    let width = src.width();
-    let height = src.len();
-    if width == 0 || height == 0 {
-        return Ok(());
-    }
-
-    vertical_sums.resize(width, 0);
-    horizontal_sums.resize(width.saturating_mul(RING_ROWS), 0);
-    horizontal_tags.clear();
-    horizontal_tags.resize(RING_ROWS, usize::MAX);
-    if matches!(
-        src.kind(),
-        LumaSourceKind::Yuyv | LumaSourceKind::PackedColor(_)
-    ) {
-        luma_ring.resize(width.saturating_mul(RING_ROWS), 0);
-        luma_tags.clear();
-        luma_tags.resize(RING_ROWS, usize::MAX);
-    } else {
-        luma_ring.clear();
-        luma_tags.clear();
-    }
-
-    let mut result = Ok(());
-    dst.for_each_row_mut(|y, mut dst_row| {
-        if result.is_err() {
-            return;
-        }
-        let source_rows = [
-            y.saturating_sub(3),
-            y.saturating_sub(2),
-            y.saturating_sub(1),
-            y,
-            y.saturating_add(1).min(height - 1),
-            y.saturating_add(2).min(height - 1),
-            y.saturating_add(3).min(height - 1),
-        ];
-        for source_y in source_rows {
-            if let Err(err) = ensure_box_7tap_horizontal_row(
-                src,
-                width,
-                source_y,
-                horizontal_sums,
-                horizontal_tags,
-                luma_ring,
-                luma_tags,
-            ) {
-                result = Err(err);
-                return;
-            }
-        }
-        let rows = source_rows.map(|source_y| box_7tap_ring_row(horizontal_sums, width, source_y));
-        box_7tap_output_row(rows, &mut dst_row.data()[..width]);
-    });
-    result
-}
-
-#[allow(clippy::too_many_arguments)]
-fn ensure_box_7tap_horizontal_row(
-    src: LumaRows<'_>,
-    width: usize,
-    y: usize,
-    horizontal_sums: &mut [u16],
-    horizontal_tags: &mut [usize],
-    luma_ring: &mut [u8],
-    luma_tags: &mut [usize],
-) -> EidosResult<()> {
-    const RING_ROWS: usize = 7;
-    let slot = y % RING_ROWS;
-    if horizontal_tags.get(slot).copied() == Some(y) {
-        return Ok(());
-    }
-    let start = slot
-        .checked_mul(width)
-        .ok_or(EidosError::InvalidFrameDescriptor {
-            reason: "box 7x7 horizontal scratch offset overflowed",
-        })?;
-    let end = start
-        .checked_add(width)
-        .ok_or(EidosError::InvalidFrameDescriptor {
-            reason: "box 7x7 horizontal scratch end overflowed",
-        })?;
-    let out = horizontal_sums
-        .get_mut(start..end)
-        .ok_or(EidosError::InvalidFrameDescriptor {
-            reason: "box 7x7 horizontal scratch row is outside buffer",
-        })?;
-
-    match src.kind() {
-        LumaSourceKind::Native | LumaSourceKind::Nv12 => {
-            let row = src.row(y)?;
-            horizontal_box_7tap_clamp_row(row.data(), width, out)?;
-        }
-        LumaSourceKind::Yuyv | LumaSourceKind::PackedColor(_) => {
-            ensure_derived_luma_ring_row(src, width, y, luma_ring, luma_tags)?;
-            let luma = derived_luma_ring_row(luma_ring, width, y, RING_ROWS);
-            horizontal_box_7tap_clamp_row(luma, width, out)?;
-        }
-    }
-    horizontal_tags[slot] = y;
-    Ok(())
-}
-
 fn horizontal_box_7tap_clamp_row(data: &[u8], width: usize, out: &mut [u16]) -> EidosResult<()> {
     if data.len() < width || out.len() < width {
         return Err(EidosError::InvalidFrameDescriptor {
@@ -966,12 +865,6 @@ fn horizontal_box_7tap_clamp_row(data: &[u8], width: usize, out: &mut [u16]) -> 
         out[x] = summed(data, width, x);
     }
     Ok(())
-}
-
-#[inline]
-fn box_7tap_ring_row(horizontal_sums: &[u16], width: usize, y: usize) -> &[u16] {
-    let slot = y % 7;
-    &horizontal_sums[slot * width..(slot + 1) * width]
 }
 
 fn box_7tap_output_row(rows: [&[u16]; 7], dst: &mut [u8]) {
@@ -1037,7 +930,7 @@ pub(crate) fn try_blur_rows_3x3_clamp_parallel(
                 eidos_frame::row_execution::for_each_visible_row_mut_with_state(
                     dst,
                     0,
-                    || crate::scratch_pool::pooled(pool, scratch_len),
+                    crate::scratch_pool::task_scratch(pool, scratch_len),
                     |state, y, dst_row| {
                         let row_backend = state.write_output_row(src, width, height, y, dst_row)?;
                         eidos_frame::backend_tally::note(row_backend, width);

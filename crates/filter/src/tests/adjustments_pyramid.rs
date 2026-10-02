@@ -204,7 +204,7 @@ fn lookup_adjustments_declare_and_report_native_scalar_paths() {
         CvOperationId::FilterEqualizeHistogram,
         16,
         8,
-        std::mem::size_of::<[u32; 256]>(),
+        std::mem::size_of::<[[u32; 256]; 8]>(),
         equalize.retained_capacity_bytes(),
     );
     assert_eq!(equalize.histogram().iter().copied().sum::<u32>(), 8);

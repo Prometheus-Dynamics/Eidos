@@ -1,7 +1,7 @@
 use super::*;
 use crate::blur::baseline::{
     ParallelBlurExecution, blur_rows, box_3x3_vector_route_applies, box_blur_rows_3x3_clamp_vector,
-    try_blur_rows_3x3_clamp_parallel,
+    try_blur_rows_3x3_clamp_parallel, try_box_ring_parallel,
 };
 use std::mem::size_of;
 impl BoxBlur {
@@ -17,6 +17,8 @@ impl BoxBlur {
             luma_tags: Vec::new(),
             derived_luma: eidos_frame::derived_luma::DerivedLumaPlane::new(),
             band_pool: eidos_frame::worker_scratch::WorkerScratchPool::new(),
+            ring_pools: crate::blur::baseline::RingPools::default(),
+            luma_rings: eidos_frame::worker_scratch::WorkerScratchPool::new(),
             metrics: eidos_core::CvMetricsState::new(CvOperationId::FilterBoxBlur),
         }
     }
@@ -70,10 +72,11 @@ impl BoxBlur {
         self.metrics.select_path(path);
         let src = luma_source(args.src, LumaPolicy::PreferNative)?;
         let src_rows = src.rows()?;
-        // Under Rayon, derived luma is decoded once so the native 3x3 route
-        // runs in parallel; the other routes stream their own luma rings.
+        // Under Rayon, derived luma is decoded once so the native 3x3, 5x5
+        // and 7x7 routes run in parallel; the other routes stream their own
+        // luma rings.
         let decoded = self.derived_luma.decode_if(
-            self.config.radius == 1 && self.config.border == BorderMode::Clamp,
+            (1..=3).contains(&self.config.radius) && self.config.border == BorderMode::Clamp,
             src_rows,
             crate::blur::BLUR_3X3_DERIVED_DECODE_HINT,
         )?;
@@ -89,8 +92,8 @@ impl BoxBlur {
         let pixels = u64::from(descriptor.width) * u64::from(descriptor.height);
         let routed = crate::backend::noted_route(pixels, || {
             let parallel = if clamp_3x3 && box_3x3_vector_route_applies(src_rows.kind()) {
-                box_blur_rows_3x3_clamp_vector(src_rows, args.dst.as_frame_mut()).map(
-                    |(report, backend)| {
+                box_blur_rows_3x3_clamp_vector(src_rows, args.dst.as_frame_mut(), &self.luma_rings)
+                    .map(|(report, backend)| {
                         Some((
                             ParallelBlurExecution {
                                 report,
@@ -98,10 +101,19 @@ impl BoxBlur {
                             },
                             backend,
                         ))
-                    },
-                )
+                    })
             } else if clamp_3x3 {
                 try_blur_rows_3x3_clamp_parallel(src_rows, args.dst.as_frame_mut(), &self.band_pool)
+            } else if self.config.border == BorderMode::Clamp {
+                try_box_ring_parallel(
+                    self.config.radius,
+                    src_rows,
+                    args.dst.as_frame_mut(),
+                    &self.ring_pools,
+                )
+                .map(|execution| {
+                    execution.map(|execution| (execution, CvBackendKind::ScalarSpecialized))
+                })
             } else {
                 Ok(None)
             };
@@ -145,6 +157,10 @@ impl BoxBlur {
                 + self.luma_ring.len()
                 + self.luma_tags.len() * size_of::<usize>()
                 + self.derived_luma.capacity_bytes()
+                + self.ring_pools.capacity_bytes()
+                + self
+                    .luma_rings
+                    .retained_bytes(crate::blur::baseline::BoxLumaRing::capacity_bytes)
                 + execution.map_or(0, |execution| execution.transient_scratch_bytes);
             self.metrics.record_pixels(pixels, pixels);
             self.metrics.record_io_bytes(

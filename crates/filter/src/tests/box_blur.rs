@@ -519,7 +519,7 @@ fn radius_two_contiguous_row_pairs_match_oracle_across_layout_transitions() {
                 );
                 // The lane rows keep five `i16` rows; the scalar row pairs
                 // keep six `u16` rows.
-                let (rows, sums) = if crate::blur::baseline::box_ring_vector_route() {
+                let (rows, sums) = if crate::blur::baseline::box_ring_vector_route::<5>() {
                     (5, blur.horizontal_sums_i16.len())
                 } else {
                     (6, blur.horizontal_sums_u16.len())

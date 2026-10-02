@@ -22,12 +22,17 @@ pub(crate) trait Reusable: Sized {
     fn reset(&mut self, shape: Self::Shape) -> bool;
 }
 
-/// Scratch for `shape` from `pool`, returned to it when dropped.
-pub(crate) fn pooled<T: Reusable>(
-    pool: &WorkerScratchPool<T>,
+/// The task-state `init` of a row traversal that may run on Rayon: scratch
+/// for `shape` from `pool`, which on Rayon first holds scratch for every
+/// worker so no task allocates (see [`WorkerScratchPool::take_for_task`]).
+pub(crate) fn task_scratch<'a, T: Reusable + Send>(
+    pool: &'a WorkerScratchPool<T>,
     shape: T::Shape,
-) -> PooledScratch<'_, T> {
-    pool.take_with(|| T::build(shape), |scratch| scratch.reset(shape))
+) -> impl Fn() -> PooledScratch<'a, T> + Sync + 'a
+where
+    T::Shape: Sync,
+{
+    move || pool.take_for_task(|| T::build(shape), |scratch| scratch.reset(shape))
 }
 
 /// Resets `buffer` to `len` copies of `value` when it already has that

@@ -60,6 +60,21 @@ fn check<Op: CvInstrumentedOp>(
     new: impl Fn() -> Op + Sync,
     apply: impl Fn(&mut Op, &FrameLease, &mut MaskFrame) + Sync,
 ) {
+    check_with(
+        name,
+        new,
+        |width, height| planned(BALANCED, width, height),
+        apply,
+    );
+}
+
+/// [`check`] for an op whose four-thread route is `plan(width, height)`.
+fn check_with<Op: CvInstrumentedOp>(
+    name: &str,
+    new: impl Fn() -> Op + Sync,
+    plan: impl Fn(u32, u32) -> CvParallelismKind + Sync,
+    apply: impl Fn(&mut Op, &FrameLease, &mut MaskFrame) + Sync,
+) {
     for (width, height) in [(640, 480), (642, 410)] {
         for (seed, format) in FORMATS.into_iter().enumerate() {
             let src = source(format, width, height, seed as u32 + 1);
@@ -72,7 +87,7 @@ fn check<Op: CvInstrumentedOp>(
                     // Twice, so reused task buffers are exercised too.
                     apply(&mut op, &src, &mut dst);
                     apply(&mut op, &src, &mut dst);
-                    let planned = planned(BALANCED, width, height);
+                    let planned = plan(width, height);
                     (mask_bytes(&dst), op.metrics().selected_parallelism, planned)
                 })
             };
@@ -92,19 +107,35 @@ fn check<Op: CvInstrumentedOp>(
 fn rayon_window_thresholds_match_serial() {
     for (radius, offset) in [(1, 0), (3, 5), (8, -7)] {
         let config = AdaptiveThresholdConfig { radius, offset };
-        check(
+        // The radius-3 hand-written x86/NEON rows stay serial.
+        let serial = radius == 3 && crate::luma_vector::native_lanes();
+        check_with(
             "adaptive mean",
             || AdaptiveMeanThreshold::new(config),
+            |width, height| {
+                if serial {
+                    CvParallelismKind::Serial
+                } else {
+                    planned(BALANCED, width, height)
+                }
+            },
             |op, src, dst| op.apply(ThresholdArgs { src, dst }).expect("apply"),
         );
     }
-    check(
+    check_with(
         "adaptive mean inverted",
         || {
             AdaptiveMeanThreshold::new(AdaptiveThresholdConfig {
                 radius: 3,
                 offset: 5,
             })
+        },
+        |width, height| {
+            if crate::luma_vector::native_lanes() {
+                CvParallelismKind::Serial
+            } else {
+                planned(BALANCED, width, height)
+            }
         },
         |op, src, dst| {
             op.apply_with_polarity(ThresholdArgs { src, dst }, ThresholdPolarity::BinaryInv)
@@ -206,15 +237,48 @@ fn binary_mask(width: u32, height: u32, padding: usize, seed: u32) -> MaskFrame 
     mask
 }
 
+/// The executor an op plans: the Auto policy for a work hint, or the light
+/// byte-kernel policy of whole-frame copies.
+#[derive(Clone, Copy)]
+enum Plan {
+    Auto(Hint),
+    Light,
+}
+
+impl From<Hint> for Plan {
+    fn from(hint: Hint) -> Self {
+        Self::Auto(hint)
+    }
+}
+
+impl Plan {
+    fn planned(self, width: u32, height: u32) -> CvParallelismKind {
+        match self {
+            Self::Auto(hint) => planned(hint, width, height),
+            Self::Light => {
+                let (width, height) = (width as usize, height as usize);
+                planned_parallelism(
+                    eidos_frame::row_execution::light_kernel_policy(width * height),
+                    crate::MASK_PIXEL_WORK_HINT,
+                    height,
+                    width * height,
+                )
+                .expect("plan")
+            }
+        }
+    }
+}
+
 /// Runs `apply` twice on fresh masks in a one-thread and a four-thread pool,
 /// checks the outputs match, then checks each pool reported the executor
-/// Auto plans for `hint`.
+/// `plan` selects.
 fn check_mask_op<Op: CvInstrumentedOp>(
     name: &str,
     new: impl Fn() -> Op + Sync,
-    hint: Hint,
+    plan: impl Into<Plan>,
     apply: impl Fn(&mut Op, &MaskFrame, &mut MaskFrame) + Sync,
 ) {
+    let plan = plan.into();
     for (width, height) in [(640, 480), (643, 411)] {
         let src = binary_mask(width, height, 0, 7);
         let run = |threads: usize| {
@@ -227,7 +291,7 @@ fn check_mask_op<Op: CvInstrumentedOp>(
                 (
                     mask_bytes(&dst),
                     op.metrics().selected_parallelism,
-                    planned(hint, width, height),
+                    plan.planned(width, height),
                 )
             })
         };
@@ -255,7 +319,11 @@ fn rayon_mask_pixel_ops_match_serial() {
         check_mask_op(
             "copy",
             MaskCopy::new,
-            crate::MASK_PIXEL_WORK_HINT,
+            if roi.is_none() {
+                Plan::Light
+            } else {
+                Plan::Auto(crate::MASK_PIXEL_WORK_HINT)
+            },
             |op, src, dst| op.apply(MaskCopyArgs { src, dst, roi }).expect("copy"),
         );
         check_mask_op(
@@ -352,6 +420,21 @@ fn rayon_mask_pixel_ops_match_serial() {
                 .expect("gradient gate")
         },
     );
+}
+
+#[test]
+fn rayon_skeletonize_matches_serial() {
+    for config in [
+        SkeletonizeConfig::zhang_suen(),
+        SkeletonizeConfig::iterative_morphology(),
+    ] {
+        check_mask_op(
+            "skeletonize",
+            || Skeletonize::with_config(config),
+            BALANCED,
+            |op, src, dst| op.apply(MorphologyArgs { src, dst }).expect("skeletonize"),
+        );
+    }
 }
 
 #[test]
