@@ -139,8 +139,7 @@ fn color_packed_support_reports_expected_backend_labels() {
             FourCc::RGBA,
             expected_fast_split,
         ),
-        // Lab runs its lanes on AVX2 only; lab_to_rgb only where red and
-        // blue swap, which RGB3 -> RGBA does not.
+        // Lab runs its lanes on AVX2 only, for every layout pair.
         (
             "rgb_to_lab",
             FourCc::RGBA,
@@ -155,7 +154,11 @@ fn color_packed_support_reports_expected_backend_labels() {
             "lab_to_rgb",
             FourCc::RGB3,
             FourCc::RGBA,
-            "scalar-specialized",
+            if vector_backend() == eidos_core::CvBackendKind::X86Avx2 {
+                "x86-avx2"
+            } else {
+                "scalar-specialized"
+            },
         ),
     ];
 
@@ -802,7 +805,12 @@ fn draw_motion_filter_sampling_support_reports_expected_backend_labels() {
             "highlight_motion",
             FourCc::RGBA,
             FourCc::RGBA,
-            expected_specialized_ssse3,
+            // Four-byte replace blends run the lane kernel on AVX2.
+            if vector_backend() == eidos_core::CvBackendKind::X86Avx2 {
+                "x86-avx2"
+            } else {
+                expected_specialized_ssse3
+            },
         ),
         (
             "motion",
