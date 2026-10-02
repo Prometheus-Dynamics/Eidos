@@ -21,6 +21,9 @@ pub(crate) trait LanePoints: Copy {
     /// `[xs, ys]` of points `index..index + V::LANES`. Each is finite, or
     /// the row source says what else it may hold.
     fn load<V: U8x>(&self, index: usize) -> PointQuarters<V>;
+    /// `[xs, ys]` of points `index..index + F32Of::<V>::LANES`, in register
+    /// order, as [`LanePoints::load`] forms them.
+    fn quarter<V: U8x>(&self, index: usize) -> [F32Of<V>; 2];
 }
 
 /// Points held as separate x and y spans.
@@ -41,6 +44,14 @@ impl LanePoints for SpanPoints<'_> {
         [
             V::load_f32_wide(&self.xs[index..]),
             V::load_f32_wide(&self.ys[index..]),
+        ]
+    }
+
+    #[inline(always)]
+    fn quarter<V: U8x>(&self, index: usize) -> [F32Of<V>; 2] {
+        [
+            F32Of::<V>::load(&self.xs[index..]),
+            F32Of::<V>::load(&self.ys[index..]),
         ]
     }
 }
@@ -87,6 +98,17 @@ impl FixedAxis {
             [base.wrapping_add(l0), base.wrapping_add(l1)],
             [base.wrapping_add(l2), base.wrapping_add(l3)],
         ]
+    }
+
+    /// The fixed-point values of points `index..index + I32Of::<V>::LANES`,
+    /// in register order.
+    #[inline(always)]
+    fn quarter<V: U8x>(&self, index: usize) -> I32Of<V> {
+        I32Of::<V>::splat(
+            self.start
+                .wrapping_add(self.step.wrapping_mul(index as i32)),
+        )
+        .wrapping_add(I32Of::<V>::load(&self.lanes))
     }
 }
 
@@ -139,6 +161,15 @@ impl LanePoints for AffineRowPoints {
                 [y0.to_f32().mul(scale), y1.to_f32().mul(scale)],
                 [y2.to_f32().mul(scale), y3.to_f32().mul(scale)],
             ],
+        ]
+    }
+
+    #[inline(always)]
+    fn quarter<V: U8x>(&self, index: usize) -> [F32Of<V>; 2] {
+        let scale = F32Of::<V>::splat(1.0 / super::AFFINE_FIXED_SCALE);
+        [
+            self.x.quarter::<V>(index).to_f32().mul(scale),
+            self.y.quarter::<V>(index).to_f32().mul(scale),
         ]
     }
 }
@@ -213,18 +244,31 @@ impl LanePoints for PerspectiveRowPoints {
         let [xs, ys] = self.quotients::<V>(index);
         [clamp_quarters::<V>(xs), clamp_quarters::<V>(ys)]
     }
+
+    #[inline(always)]
+    fn quarter<V: U8x>(&self, index: usize) -> [F32Of<V>; 2] {
+        let w = self.w.quarter::<V>(index).to_f32();
+        [
+            clamp_coordinate::<V>(self.x.quarter::<V>(index).to_f32().div(w)),
+            clamp_coordinate::<V>(self.y.quarter::<V>(index).to_f32().div(w)),
+        ]
+    }
 }
 
 #[inline(always)]
 fn clamp_quarters<V: U8x>([[a, b], [c, d]]: [[F32Of<V>; 2]; 2]) -> [[F32Of<V>; 2]; 2] {
-    let (low, high) = (
-        F32Of::<V>::splat(-LANE_COORDINATE_LIMIT),
-        F32Of::<V>::splat(LANE_COORDINATE_LIMIT),
-    );
     [
-        [a.max(low).min(high), b.max(low).min(high)],
-        [c.max(low).min(high), d.max(low).min(high)],
+        [clamp_coordinate::<V>(a), clamp_coordinate::<V>(b)],
+        [clamp_coordinate::<V>(c), clamp_coordinate::<V>(d)],
     ]
+}
+
+/// A finite coordinate clamped to `±2^23`.
+#[inline(always)]
+fn clamp_coordinate<V: U8x>(value: F32Of<V>) -> F32Of<V> {
+    value
+        .max(F32Of::<V>::splat(-LANE_COORDINATE_LIMIT))
+        .min(F32Of::<V>::splat(LANE_COORDINATE_LIMIT))
 }
 
 /// Nearest-neighbour source pixels of a row, as the vector lanes compute

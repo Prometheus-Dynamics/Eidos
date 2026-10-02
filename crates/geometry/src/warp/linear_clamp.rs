@@ -501,6 +501,10 @@ impl ValidatedLinearClampSource<'_> {
     /// and clamp, lane for lane (its quantized-weight shortcut returns the
     /// same bytes). Only the taps are gathered one lane at a time, each
     /// lane reading its left and right taps of a source row as one word.
+    /// Four-byte pixels finish each quarter of a register of points on its
+    /// own, one 32-bit lane per pixel and channel, and store the quarter's
+    /// pixels as words: 1.05-1.15x faster on AVX2 than narrowing all four
+    /// quarters for `store4`, whose channel registers spill.
     fn write_lanes<const BPP: usize, P: LanePoints>(
         self,
         points: P,
@@ -538,6 +542,17 @@ impl ValidatedLinearClampSource<'_> {
             #[inline(always)]
             fn run<V: U8x>(mut self) {
                 let len = self.points.len().min(self.dst.len() / BPP);
+                if BPP == 4 {
+                    let quarter = I32Of::<V>::LANES;
+                    let full = len / quarter * quarter;
+                    for x in (0..full).step_by(quarter) {
+                        self.pixels::<V>(x);
+                    }
+                    for x in full..len {
+                        self.pixels::<Lane1>(x);
+                    }
+                    return;
+                }
                 let full = len / V::LANES * V::LANES;
                 for x in (0..full).step_by(V::LANES) {
                     self.block::<V>(x);
@@ -568,14 +583,8 @@ impl ValidatedLinearClampSource<'_> {
                 for (channel, out) in channels[..BPP].iter_mut().enumerate() {
                     let mut quarters = [I32Of::<V>::splat(0); 4];
                     for (quarter, value) in quarters.iter_mut().enumerate() {
-                        let [p00, p10, p01, p11] = words[quarter];
-                        *value = interpolate::<V>(
-                            [
-                                word_channel::<V>(p00, channel),
-                                word_channel::<V>(p10, channel),
-                                word_channel::<V>(p01, channel),
-                                word_channel::<V>(p11, channel),
-                            ],
+                        *value = interpolate::<V, false>(
+                            channel_taps::<V>(words[quarter], channel),
                             taps[quarter].wx,
                             taps[quarter].wy,
                         );
@@ -591,6 +600,27 @@ impl ValidatedLinearClampSource<'_> {
                     3 => V::store3([channels[0], channels[1], channels[2]], dst),
                     _ => V::store4(channels, dst),
                 }
+            }
+
+            /// Writes the four-byte samples of points `x..x + LANES / 4`
+            /// (one for [`Lane1`]), one register of 32-bit lanes per
+            /// channel. Each channel is clamped to `0..=255`, so the four
+            /// shift into one little-endian word per pixel.
+            #[inline(always)]
+            fn pixels<V: U8x>(&mut self, x: usize) {
+                let [xs, ys] = self.points.quarter::<V>(x);
+                let taps = self.taps::<V>(xs, ys);
+                let words = self.words::<V>(taps);
+                let [c0, c1, c2, c3] = [
+                    interpolate::<V, true>(channel_taps::<V>(words, 0), taps.wx, taps.wy),
+                    interpolate::<V, true>(channel_taps::<V>(words, 1), taps.wx, taps.wy),
+                    interpolate::<V, true>(channel_taps::<V>(words, 2), taps.wx, taps.wy),
+                    interpolate::<V, true>(channel_taps::<V>(words, 3), taps.wx, taps.wy),
+                ];
+                c0.or(c1.shl::<8>())
+                    .or(c2.shl::<16>())
+                    .or(c3.shl::<24>())
+                    .store_bytes(&mut self.dst[x * BPP..]);
             }
 
             /// Floors, weights and clamped tap offsets, as the scalar
@@ -640,9 +670,10 @@ impl ValidatedLinearClampSource<'_> {
         }
         /// The bilinear contract on one channel of a quarter of samples:
         /// taps `[p00, p10, p01, p11]` in `0..=255`, result as `i32`. The
-        /// clamp to `0..=255` is left to the saturating narrows.
+        /// clamp to `0..=255` is left to the saturating narrows, or made
+        /// here with `CLAMP`.
         #[inline(always)]
-        fn interpolate<V: U8x>(
+        fn interpolate<V: U8x, const CLAMP: bool>(
             [p00, p10, p01, p11]: [I32Of<V>; 4],
             wx: F32Of<V>,
             wy: F32Of<V>,
@@ -651,12 +682,27 @@ impl ValidatedLinearClampSource<'_> {
             let inverse_x = one.sub(wx);
             let top = p00.to_f32().mul_add(inverse_x, p10.to_f32().mul(wx));
             let bottom = p01.to_f32().mul_add(inverse_x, p11.to_f32().mul(wx));
-            let value = top.mul_add(one.sub(wy), bottom.mul(wy));
+            let mut value = top.mul_add(one.sub(wy), bottom.mul(wy));
+            if CLAMP {
+                // Rounding is monotonic and keeps 255, so clamping first
+                // gives the scalar round-then-clamp.
+                value = value.min(F32Of::<V>::splat(255.0));
+            }
             // Taps and weights are non-negative, so `value` is too, and
             // rounding half away from zero only ever steps up: truncate and
             // add one where the exact fraction reaches a half.
             let whole = value.to_i32_trunc();
             whole.wrapping_sub(value.sub(whole.to_f32()).ge_mask(F32Of::<V>::splat(0.5)))
+        }
+        /// Byte `channel` of the four tap words, zero-extended.
+        #[inline(always)]
+        fn channel_taps<V: U8x>(words: [I32Of<V>; 4], channel: usize) -> [I32Of<V>; 4] {
+            [
+                word_channel::<V>(words[0], channel),
+                word_channel::<V>(words[1], channel),
+                word_channel::<V>(words[2], channel),
+                word_channel::<V>(words[3], channel),
+            ]
         }
         /// Byte `channel` of each word, zero-extended.
         #[inline(always)]
@@ -669,37 +715,64 @@ impl ValidatedLinearClampSource<'_> {
                 _ => word.shr::<24>().and(byte),
             }
         }
+        /// For each lane, the little-endian word at its byte offset. A read
+        /// that would pass the plane's end moves back to end there and
+        /// shifts its bytes down; the bytes it then lacks lie past the
+        /// plane, in a right tap that Clamp replaces with the left one.
+        #[inline(always)]
+        #[allow(unsafe_code)]
+        fn gather_word<V: U8x>(data: &[u8], offsets: I32Of<V>) -> I32Of<V> {
+            let mut words = [0i32; 8];
+            offsets.store(&mut words);
+            // `write_lanes` keeps the plane below 2^31 bytes, so offsets
+            // compare as `u32`, which vectorizes where `usize` does not.
+            let last_start = (data.len() - 4) as u32;
+            for word in &mut words[..I32Of::<V>::LANES] {
+                let offset = *word as u32;
+                let start = offset.min(last_start);
+                // SAFETY: `write_lanes` requires at least eight bytes, and
+                // `start + 4 <= data.len()`.
+                *word = (u32::from_le(unsafe {
+                    data.as_ptr()
+                        .add(start as usize)
+                        .cast::<u32>()
+                        .read_unaligned()
+                }) >> (8 * (offset - start))) as i32;
+            }
+            I32Of::<V>::load(&words)
+        }
         /// For each lane, the little-endian words at its byte offset and one
-        /// pixel on, from one 8-byte read. A read that would pass the
-        /// plane's end moves back to end there and shifts its bytes down;
-        /// the bytes it then lacks lie past the plane, in a right tap that
-        /// Clamp replaces with the left one.
-        /// Luma keeps both taps in one word, its right tap shifted down in
-        /// the register: one store per lane instead of two.
+        /// pixel on, read as [`gather_word`] reads one. Luma keeps both
+        /// taps in one 32-bit read, its right tap shifted down in the
+        /// register, whose plain loads assemble into registers with fewer
+        /// shuffles than 8-byte ones (1.2x faster luma rows on AVX2); wider
+        /// pixels take both taps from one 8-byte read, which beat two
+        /// 32-bit reads on four-byte rows.
         #[inline(always)]
         #[allow(unsafe_code)]
         fn gather_pair<V: U8x, const BPP: usize>(data: &[u8], offsets: I32Of<V>) -> [I32Of<V>; 2] {
+            if BPP == 1 {
+                let word = gather_word::<V>(data, offsets);
+                return [word, word.shr::<8>()];
+            }
             let (mut left, mut right) = ([0i32; 8], [0i32; 8]);
             offsets.store(&mut left);
-            let last_start = data.len() - 8;
+            let last_start = (data.len() - 8) as u32;
             for lane in 0..I32Of::<V>::LANES {
-                let offset = left[lane] as usize;
+                let offset = left[lane] as u32;
                 let start = offset.min(last_start);
                 // SAFETY: `write_lanes` requires at least eight bytes, and
                 // `start + 8 <= data.len()`.
                 let word = u64::from_le(unsafe {
-                    data.as_ptr().add(start).cast::<u64>().read_unaligned()
+                    data.as_ptr()
+                        .add(start as usize)
+                        .cast::<u64>()
+                        .read_unaligned()
                 }) >> (8 * (offset - start));
                 left[lane] = word as i32;
-                if BPP != 1 {
-                    right[lane] = (word >> (8 * BPP)) as i32;
-                }
+                right[lane] = (word >> (8 * BPP)) as i32;
             }
-            let left = I32Of::<V>::load(&left);
-            if BPP == 1 {
-                return [left, left.shr::<8>()];
-            }
-            [left, I32Of::<V>::load(&right)]
+            [I32Of::<V>::load(&left), I32Of::<V>::load(&right)]
         }
         let (_, backend) = dispatch(Job::<P, BPP> {
             data: self.data,
@@ -1040,6 +1113,109 @@ mod tests {
                 })
                 .is_err()
         );
+    }
+
+    /// Prints 1080p lane timings of shear, keystone and map rows; run with
+    /// `--release -- --ignored --nocapture`.
+    #[test]
+    #[ignore = "timing; run with --ignored --nocapture in release"]
+    #[allow(clippy::print_stdout)]
+    fn time_lane_rows() {
+        use crate::warp::{
+            AffineRowPoints, FixedAffine2d, FixedPerspective3d, PerspectiveRowPoints,
+        };
+        use std::time::Instant;
+        let (width, height) = (1920usize, 1080usize);
+        fn best(mut run: impl FnMut()) -> f64 {
+            let mut best = f64::MAX;
+            for _ in 0..7 {
+                let start = Instant::now();
+                run();
+                best = best.min(start.elapsed().as_secs_f64() * 1e6);
+            }
+            best
+        }
+        fn time<const BPP: usize>(format: FixtureFormat, width: usize, height: usize) {
+            let frame = noise_frame(format, width, height, 0);
+            let source =
+                ValidatedLinearClampSource::new::<BPP>(&frame, width, height).expect("source");
+            let mut dst = vec![0u8; width * BPP];
+            // The Myra shear and keystone in 16.16.
+            let shear = FixedAffine2d {
+                m00: 65_536,
+                m01: 2_048,
+                m02: 475_136,
+                m10: -1_024,
+                m11: 65_536,
+                m12: -311_296,
+            };
+            let affine = best(|| {
+                for y in 0..height as i64 {
+                    let points = AffineRowPoints::new(
+                        width,
+                        shear.m01 * y + shear.m02,
+                        shear.m11 * y + shear.m12,
+                        shear,
+                    )
+                    .expect("row");
+                    source
+                        .write_lanes::<BPP, _>(points, &mut dst)
+                        .expect("lanes");
+                }
+            });
+            let keystone = FixedPerspective3d {
+                m00: 65_536,
+                m01: 2_048,
+                m02: 475_136,
+                m10: -1_024,
+                m11: 65_536,
+                m12: -311_296,
+                m20: 8,
+                m21: -4,
+                m22: 65_536,
+            };
+            let perspective = best(|| {
+                for y in 0..height as i64 {
+                    let points = PerspectiveRowPoints::new(
+                        width,
+                        keystone.m01 * y + keystone.m02,
+                        keystone.m11 * y + keystone.m12,
+                        keystone.m21 * y + keystone.m22,
+                        keystone,
+                    )
+                    .expect("row");
+                    source
+                        .write_lanes::<BPP, _>(points, &mut dst)
+                        .expect("lanes");
+                }
+            });
+            let xs: Vec<f32> = (0..width).map(|x| x as f32 * 0.97 + 3.3).collect();
+            let rows: Vec<Vec<f32>> = (0..height)
+                .map(|y| {
+                    (0..width)
+                        .map(|x| y as f32 * 1.01 + (x % 7) as f32 * 0.3)
+                        .collect()
+                })
+                .collect();
+            let map = best(|| {
+                for ys in &rows {
+                    for (xs, (ys, dst)) in xs
+                        .chunks(256)
+                        .zip(ys.chunks(256).zip(dst.chunks_mut(256 * BPP)))
+                    {
+                        source
+                            .write_lanes::<BPP, _>(SpanPoints { xs, ys }, dst)
+                            .expect("lanes");
+                    }
+                }
+            });
+            println!(
+                "BPP {BPP}: affine {affine:.0} us, perspective {perspective:.0} us, map {map:.0} us"
+            );
+        }
+        time::<1>(FixtureFormat::Grey, width, height);
+        time::<3>(FixtureFormat::Rgb3, width, height);
+        time::<4>(FixtureFormat::Rgba, width, height);
     }
 
     #[test]

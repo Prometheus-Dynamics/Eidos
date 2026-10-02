@@ -225,11 +225,13 @@ const WIDE_ROTATE: bool = true;
 /// (AVX2, NEON), and on `wide` per [`WIDE_ROTATE`]; SSE2 and the portable
 /// arrays keep the word code. Three-byte pixels: on AVX2, where the byte
 /// tiles measured 1.5-1.6x faster than the 4x4 word tiles (Myra rotate-90
-/// and rotate-270 cells); on `wide` they measured 0.95x, and NEON is not
-/// yet measured. Four-byte pixels: on AVX2, where 8x8 tiles transposed by
-/// `U8x::zip_quads` measured 1.15-1.25x faster than the 4x4 word tiles
-/// (1080p RGBA turns); the 4x4 lane tiles measured 0.9x on SSE2 and 0.5x on
-/// `wide` and the arrays, and NEON is not yet measured.
+/// and rotate-270 cells), and the native `U8x::transpose` another
+/// 1.1-1.3x; on `wide` they measured 0.95x, and NEON is not yet measured.
+/// Four-byte pixels: on AVX2, where 8x8 tiles transposed by `zip_quads`
+/// measured 1.15-1.25x faster than the 4x4 word tiles (1080p RGBA turns)
+/// and `U8x::transpose_quads` another 1.03-1.1x; the 4x4 lane tiles
+/// measured 0.9x on SSE2 and 0.5x on `wide` and the arrays, and NEON is not
+/// yet measured.
 pub(crate) fn rotate_lanes(bytes_per_pixel: usize) -> bool {
     match bytes_per_pixel {
         1 => crate::helpers::Lanes::selected().take(WIDE_ROTATE),

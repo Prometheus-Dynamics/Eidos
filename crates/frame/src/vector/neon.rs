@@ -442,6 +442,16 @@ impl I32x for NeonI32 {
         unsafe { vst1q_s32(dst.as_mut_ptr(), self.0) }
     }
     #[inline(always)]
+    fn load_bytes(src: &[u8]) -> Self {
+        assert!(src.len() >= 16);
+        Self(unsafe { vreinterpretq_s32_u8(vld1q_u8(src.as_ptr())) })
+    }
+    #[inline(always)]
+    fn store_bytes(self, dst: &mut [u8]) {
+        assert!(dst.len() >= 16);
+        unsafe { vst1q_u8(dst.as_mut_ptr(), vreinterpretq_u8_s32(self.0)) }
+    }
+    #[inline(always)]
     fn to_f32(self) -> NeonF32 {
         NeonF32(unsafe { vcvtq_f32_s32(self.0) })
     }

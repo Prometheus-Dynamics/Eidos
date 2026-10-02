@@ -38,6 +38,10 @@
 //! | `reverse_triples` | `pshufb` + half permutes | portable | `tbl` (three registers) | portable |
 //! | `zip_quads` / `unzip_quads` | `punpck*dq` / `shufps`, + permute | `punpck*dq` / `shufps` | `zip` / `uzp` `.4s` | portable |
 //! | `concat_shift` | `palignr` + half permute | byte shifts + `por` | `ext` | portable |
+//! | `transpose` | half permutes + in-half unpacks | `zip` rounds | `zip` rounds | `zip` rounds |
+//! | `transpose_tile` | half-row loads + in-half unpacks | `transpose` | `transpose` | `transpose` |
+//! | `transpose_quads` | `punpck*dq` / `punpck*qdq` + half permutes | `zip_quads` rounds | `zip_quads` rounds | `zip_quads` rounds |
+//! | `I32x::load_bytes` / `store_bytes` | unaligned load / store | unaligned load / store | `ld1` / `st1` | portable |
 //!
 //! The portable `store4` merge compiles to unpacks that matched or beat
 //! both two rounds of `zip` and AVX2 `pshufb`, except under `wide` on
@@ -51,6 +55,15 @@
 //! `concat_shift` already matches shifted loads there. The portable
 //! `reverse_triples` is `load3` / `reverse` / `store3`, 2.4-3.3x faster than
 //! reordering bytes through a buffer on `wide` and the arrays.
+//!
+//! The rounds of `zip` behind the portable transposes are already native
+//! unpacks on SSE2, NEON and `wide`. On AVX2 each `zip` pays two half
+//! permutes; the native `transpose` keeps one permute round (1.6x faster
+//! than `zip` rounds on Zen 3), `transpose_quads` needs 24 shuffles per
+//! 8x8 tile instead of 48 (2.3x), and `transpose_tile` loads 16-byte row
+//! halves straight into the paired registers, so it needs no permutes and
+//! never holds more than 16 registers (1.8x faster than `transpose`, whose
+//! 32 registers spill).
 
 use eidos_core::CvBackendKind;
 
@@ -67,6 +80,44 @@ pub(crate) use array::U8x16Array;
 
 mod sealed {
     pub trait Sealed {}
+}
+
+/// The widest register on any backend, in lanes.
+pub const MAX_LANES: usize = 32;
+
+/// Where the rows of a tile lie in a buffer: row `i` starts at byte
+/// `first + i * step`. A negative `step` walks the rows bottom-up.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TileRows {
+    pub first: usize,
+    pub step: isize,
+}
+
+impl TileRows {
+    /// Proves that `count` rows of `width` bytes lie inside a buffer of
+    /// `len` bytes: the rows are an arithmetic progression, so checking
+    /// the first and the last bounds them all.
+    ///
+    /// # Panics
+    /// If a row leaves the buffer or an offset overflows.
+    #[inline(always)]
+    pub(crate) fn check(self, count: usize, width: usize, len: usize) {
+        let inside = |offset: usize| offset.checked_add(width).is_some_and(|end| end <= len);
+        let last = isize::try_from(count.saturating_sub(1))
+            .ok()
+            .and_then(|rows| rows.checked_mul(self.step))
+            .and_then(|span| self.first.checked_add_signed(span));
+        assert!(
+            count == 0 || (inside(self.first) && last.is_some_and(inside)),
+            "tile rows leave the buffer"
+        );
+    }
+    /// The start of row `index`, for an index [`TileRows::check`] covered.
+    #[inline(always)]
+    pub(crate) fn offset(self, index: usize) -> usize {
+        self.first
+            .wrapping_add_signed((index as isize).wrapping_mul(self.step))
+    }
 }
 
 /// A register of unsigned 8-bit lanes.
@@ -133,6 +184,48 @@ pub trait U8x: Copy + sealed::Sealed {
     #[inline(always)]
     fn unzip_quads(a: Self, b: Self) -> [Self; 2] {
         unzip_quads_portable(a, b)
+    }
+    /// Transposes the `LANES` x `LANES` byte matrix held in
+    /// `rows[..LANES]`: afterwards lane `j` of `rows[i]` is what lane `i`
+    /// of `rows[j]` was. Rows from `LANES` on are left as they are, so one
+    /// [`MAX_LANES`]-row tile serves every backend; a one-lane register is
+    /// its own transpose.
+    #[inline(always)]
+    fn transpose(rows: &mut [Self; MAX_LANES]) {
+        transpose_zips(rows);
+    }
+    /// Transposes the `LANES / 4` x `LANES / 4` matrix of 4-byte groups
+    /// held in `rows[..LANES / 4]`: afterwards group `j` of `rows[i]` is
+    /// what group `i` of `rows[j]` was, its bytes in order. Rows from
+    /// `LANES / 4` on are left as they are; registers of fewer than four
+    /// lanes have no whole group and are unchanged.
+    #[inline(always)]
+    fn transpose_quads(rows: &mut [Self; MAX_LANES / 4]) {
+        transpose_quads_zips(rows);
+    }
+    /// [`U8x::transpose`] from memory to memory: loads the `LANES` rows of
+    /// `LANES` bytes that `src_rows` places in `src`, and stores row `j` of
+    /// the transpose (byte `i` of it is byte `j` of source row `i`) where
+    /// `dst_rows` places row `j` in `dst`. Native forms may load and store
+    /// in any order and width; the tile never needs to sit in registers
+    /// whole, which a register array of [`MAX_LANES`] rows does not allow
+    /// on AVX2.
+    ///
+    /// # Panics
+    /// If a row leaves its buffer.
+    #[inline(always)]
+    fn transpose_tile(src: &[u8], src_rows: TileRows, dst: &mut [u8], dst_rows: TileRows) {
+        let lanes = Self::LANES;
+        src_rows.check(lanes, lanes, src.len());
+        dst_rows.check(lanes, lanes, dst.len());
+        let mut rows = [Self::splat(0); MAX_LANES];
+        for (index, row) in rows[..lanes].iter_mut().enumerate() {
+            *row = Self::load(&src[src_rows.offset(index)..]);
+        }
+        Self::transpose(&mut rows);
+        for (index, row) in rows[..lanes].iter().enumerate() {
+            row.store(&mut dst[dst_rows.offset(index)..]);
+        }
     }
     /// Lanes `K..K + LANES` of the `2 * LANES` lanes of `a` followed by
     /// `b`: `a` shifted down by `K` lanes with the low lanes of `b` shifted
@@ -457,6 +550,37 @@ pub(crate) fn unzip_quads_portable<V: U8x>(a: V, b: V) -> [V; 2] {
     [V::load(&even), V::load(&odd)]
 }
 
+/// Portable [`U8x::transpose`]: `log2(LANES)` perfect shuffles. Zipping
+/// rows `i` and `i + LANES / 2` into rows `2i` and `2i + 1` moves one bit
+/// of the row index into the column index per round.
+#[inline(always)]
+pub(crate) fn transpose_zips<V: U8x>(rows: &mut [V; MAX_LANES]) {
+    let lanes = V::LANES;
+    for _ in 0..lanes.trailing_zeros() {
+        let mut zipped = *rows;
+        for index in 0..lanes / 2 {
+            [zipped[2 * index], zipped[2 * index + 1]] =
+                V::zip(rows[index], rows[index + lanes / 2]);
+        }
+        *rows = zipped;
+    }
+}
+
+/// Portable [`U8x::transpose_quads`]: [`transpose_zips`] on 4-byte groups
+/// through [`U8x::zip_quads`].
+#[inline(always)]
+pub(crate) fn transpose_quads_zips<V: U8x>(rows: &mut [V; MAX_LANES / 4]) {
+    let side = V::LANES / 4;
+    for _ in 0..side.trailing_zeros() {
+        let mut zipped = *rows;
+        for index in 0..side / 2 {
+            [zipped[2 * index], zipped[2 * index + 1]] =
+                V::zip_quads(rows[index], rows[index + side / 2]);
+        }
+        *rows = zipped;
+    }
+}
+
 /// Portable [`U8x::concat_shift`] by `k` lanes, through a byte buffer.
 #[inline(always)]
 pub(crate) fn concat_shift_lanes<V: U8x>(a: V, b: V, k: usize) -> V {
@@ -638,6 +762,32 @@ pub trait I32x: Copy + sealed::Sealed {
     fn load(src: &[i32]) -> Self;
     /// Stores to the first `LANES` values of `dst`, in register order.
     fn store(self, dst: &mut [i32]);
+    /// Loads lane `k` from the little-endian bytes `src[4k..4k + 4]`: the
+    /// bit cast of `4 * LANES` packed bytes, such as four-byte pixels.
+    #[inline(always)]
+    fn load_bytes(src: &[u8]) -> Self {
+        let mut lanes = [0i32; 8];
+        for (lane, bytes) in lanes[..Self::LANES]
+            .iter_mut()
+            .zip(src[..4 * Self::LANES].chunks_exact(4))
+        {
+            *lane = i32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]);
+        }
+        Self::load(&lanes)
+    }
+    /// Stores lane `k` as the little-endian bytes `dst[4k..4k + 4]`; the
+    /// inverse of [`I32x::load_bytes`].
+    #[inline(always)]
+    fn store_bytes(self, dst: &mut [u8]) {
+        let mut lanes = [0i32; 8];
+        self.store(&mut lanes);
+        for (lane, bytes) in lanes[..Self::LANES]
+            .iter()
+            .zip(dst[..4 * Self::LANES].chunks_exact_mut(4))
+        {
+            bytes.copy_from_slice(&lane.to_le_bytes());
+        }
+    }
     /// Converts each lane to the nearest `f32`, exactly like `as f32`.
     fn to_f32(self) -> Self::F32;
     fn splat(value: i32) -> Self;

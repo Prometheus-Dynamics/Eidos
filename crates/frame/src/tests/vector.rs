@@ -1,4 +1,6 @@
-use crate::vector::{Lane1, Map2, U8Kernel, U8x, dispatch, for_each_backend, map2_lanes};
+use crate::vector::{
+    Lane1, MAX_LANES, Map2, TileRows, U8Kernel, U8x, dispatch, for_each_backend, map2_lanes,
+};
 use eidos_core::CvBackendKind;
 
 /// Every lane operation, applied to one pair of registers and folded into
@@ -1399,6 +1401,199 @@ fn every_backend_zips_and_unzips_four_byte_groups() {
         assert_eq!(zipped, want_zip, "backend {backend:?}, zip_quads");
         assert_eq!(unzipped, want_unzip, "backend {backend:?}, unzip_quads");
         assert_eq!(round_trip, data, "backend {backend:?}, round trip");
+    }
+}
+
+/// `transpose` and `transpose_quads` of whole tiles, and of tiles whose
+/// spare rows (past `LANES` or `LANES / 4`) must come back untouched.
+struct TransposeJob(Vec<u8>);
+
+impl U8Kernel for TransposeJob {
+    type Output = (usize, Vec<u8>, Vec<u8>);
+    #[inline(always)]
+    fn run<V: U8x>(self) -> Self::Output {
+        let lanes = V::LANES;
+        let mut bytes = vec![0; self.0.len()];
+        let mut quads = vec![0; self.0.len()];
+        let tile = MAX_LANES * lanes;
+        for ((src, bytes), quads) in self
+            .0
+            .chunks_exact(tile)
+            .zip(bytes.chunks_exact_mut(tile))
+            .zip(quads.chunks_exact_mut(tile))
+        {
+            let mut rows = [V::splat(0); MAX_LANES];
+            for (row, src) in rows.iter_mut().zip(src.chunks_exact(lanes)) {
+                *row = V::load(src);
+            }
+            let mut quad_rows = [V::splat(0); MAX_LANES / 4];
+            quad_rows.copy_from_slice(&rows[..MAX_LANES / 4]);
+            V::transpose(&mut rows);
+            V::transpose_quads(&mut quad_rows);
+            for (row, dst) in rows.iter().zip(bytes.chunks_exact_mut(lanes)) {
+                row.store(dst);
+            }
+            for (row, dst) in quad_rows.iter().zip(quads.chunks_exact_mut(lanes)) {
+                row.store(dst);
+            }
+        }
+        (lanes, bytes, quads)
+    }
+}
+
+#[test]
+fn every_backend_transposes_byte_and_quad_tiles() {
+    let data = noise(MAX_LANES * MAX_LANES * 3, 23);
+    for (backend, (lanes, bytes, quads)) in each_backend_and_lane1(|| TransposeJob(data.clone())) {
+        let tile = MAX_LANES * lanes;
+        let side = lanes / 4;
+        let (mut want_bytes, mut want_quads) = (Vec::new(), Vec::new());
+        for src in data.chunks_exact(tile) {
+            let at = |row: usize, lane: usize| src[row * lanes + lane];
+            for row in 0..MAX_LANES {
+                for lane in 0..lanes {
+                    want_bytes.push(if row < lanes {
+                        at(lane, row)
+                    } else {
+                        at(row, lane)
+                    });
+                }
+            }
+            for row in 0..MAX_LANES / 4 {
+                for lane in 0..lanes {
+                    want_quads.push(if row < side {
+                        at(lane / 4, 4 * row + lane % 4)
+                    } else {
+                        at(row, lane)
+                    });
+                }
+            }
+            want_quads.resize(want_bytes.len(), 0);
+        }
+        assert_eq!(
+            bytes, want_bytes,
+            "backend {backend:?}, {lanes} lanes, transpose"
+        );
+        assert_eq!(
+            quads, want_quads,
+            "backend {backend:?}, {lanes} lanes, transpose_quads"
+        );
+    }
+}
+
+/// `transpose_tile` between padded buffers, rows walked down and up.
+struct TransposeTileJob(Vec<u8>);
+
+/// Bytes between tile rows in [`TransposeTileJob`] buffers.
+const TILE_STRIDE: usize = MAX_LANES + 7;
+
+/// The four pairings of tile rows walked down and up, for `lanes` rows.
+fn tile_layouts(lanes: usize) -> [(TileRows, TileRows); 4] {
+    let down = TileRows {
+        first: 3,
+        step: TILE_STRIDE as isize,
+    };
+    let up = TileRows {
+        first: (lanes - 1) * TILE_STRIDE + 5,
+        step: -(TILE_STRIDE as isize),
+    };
+    [(down, down), (up, down), (down, up), (up, up)]
+}
+
+impl U8Kernel for TransposeTileJob {
+    type Output = (usize, Vec<Vec<u8>>);
+    #[inline(always)]
+    fn run<V: U8x>(self) -> Self::Output {
+        let mut outputs = Vec::new();
+        for (src_rows, dst_rows) in tile_layouts(V::LANES) {
+            let mut dst = vec![0xa5; self.0.len()];
+            V::transpose_tile(&self.0, src_rows, &mut dst, dst_rows);
+            outputs.push(dst);
+        }
+        (V::LANES, outputs)
+    }
+}
+
+#[test]
+fn every_backend_transposes_tiles_between_buffers() {
+    let data = noise(MAX_LANES * TILE_STRIDE + 8, 29);
+    let at = |rows: TileRows, row: usize| rows.first.wrapping_add_signed(row as isize * rows.step);
+    for (backend, (lanes, outputs)) in each_backend_and_lane1(|| TransposeTileJob(data.clone())) {
+        for ((src_rows, dst_rows), got) in tile_layouts(lanes).into_iter().zip(&outputs) {
+            let mut want = vec![0xa5; data.len()];
+            for row in 0..lanes {
+                for lane in 0..lanes {
+                    want[at(dst_rows, row) + lane] = data[at(src_rows, lane) + row];
+                }
+            }
+            assert_eq!(got, &want, "backend {backend:?}, {lanes} lanes");
+        }
+    }
+}
+
+#[test]
+#[should_panic(expected = "tile rows leave the buffer")]
+fn tile_rows_past_the_buffer_panic() {
+    struct Past;
+    impl U8Kernel for Past {
+        type Output = ();
+        fn run<V: U8x>(self) {
+            let src = vec![0; V::LANES * V::LANES];
+            let mut dst = vec![0; V::LANES * V::LANES];
+            let rows = TileRows {
+                first: 1,
+                step: V::LANES as isize,
+            };
+            let fits = TileRows {
+                first: 0,
+                step: V::LANES as isize,
+            };
+            V::transpose_tile(&src, rows, &mut dst, fits);
+        }
+    }
+    dispatch(Past);
+}
+
+/// `I32x::load_bytes` and `store_bytes` over a row of packed words.
+struct WordBytesJob(Vec<u8>);
+
+impl U8Kernel for WordBytesJob {
+    type Output = (usize, Vec<i32>, Vec<u8>);
+    #[inline(always)]
+    fn run<V: U8x>(self) -> Self::Output {
+        let lanes = I32Of::<V>::LANES;
+        let mut words = vec![0; self.0.len() / 4];
+        let mut bytes = vec![0xa5; self.0.len()];
+        for ((src, words), bytes) in self
+            .0
+            .chunks_exact(4 * lanes)
+            .zip(words.chunks_exact_mut(lanes))
+            .zip(bytes.chunks_exact_mut(4 * lanes))
+        {
+            let loaded = I32Of::<V>::load_bytes(src);
+            loaded.store(words);
+            loaded.store_bytes(bytes);
+        }
+        (lanes, words, bytes)
+    }
+}
+
+#[test]
+fn every_backend_casts_words_to_and_from_bytes() {
+    let data = noise(4 * 8 * 9, 31);
+    let want: Vec<i32> = data
+        .chunks_exact(4)
+        .map(|bytes| i32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]))
+        .collect();
+    for (backend, (lanes, words, bytes)) in each_backend_and_lane1(|| WordBytesJob(data.clone())) {
+        assert_eq!(
+            words, want,
+            "backend {backend:?}, {lanes} lanes, load_bytes"
+        );
+        assert_eq!(
+            bytes, data,
+            "backend {backend:?}, {lanes} lanes, store_bytes"
+        );
     }
 }
 

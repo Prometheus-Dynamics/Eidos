@@ -8,8 +8,8 @@ use std::hint::black_box;
 use std::time::Instant;
 
 use crate::vector::{
-    I16x, I32Of, I32x, U8Kernel, U8x, concat_shift_lanes, for_each_backend, merge_channels,
-    split_channels, unzip4, zip_quads_portable, zip4,
+    I16x, I32Of, I32x, MAX_LANES, TileRows, U8Kernel, U8x, concat_shift_lanes, for_each_backend,
+    merge_channels, split_channels, transpose_quads_zips, transpose_zips, unzip4, zip4,
 };
 
 /// One 1080p row.
@@ -564,32 +564,95 @@ fn reverse3_channels<V: U8x>(src: &[u8], dst: &mut [u8]) {
     }
 }
 
-/// Transposes square tiles of `LANES / 4` four-byte pixels in place,
-/// through `zip_quads` (`NATIVE`) or its portable default.
+/// Transposes square tiles of `LANES / 4` four-byte pixels through
+/// `transpose_quads` (`NATIVE`) or the `zip_quads` rounds it replaced.
 #[inline(always)]
-fn transpose_quads<V: U8x, const NATIVE: bool>(src: &[u8], dst: &mut [u8]) {
+fn transpose_quad_tiles<V: U8x, const NATIVE: bool>(src: &[u8], dst: &mut [u8]) {
     let side = V::LANES / 4;
     let tile = side * V::LANES;
     for (src, dst) in src.chunks_exact(tile).zip(dst.chunks_exact_mut(tile)) {
-        let mut rows = [V::splat(0); 8];
+        let mut rows = [V::splat(0); MAX_LANES / 4];
         for (index, row) in rows[..side].iter_mut().enumerate() {
             *row = V::load(&src[index * V::LANES..]);
         }
-        for _ in 0..side.trailing_zeros() {
-            let mut zipped = [V::splat(0); 8];
-            for index in 0..side / 2 {
-                let [low, high] = if NATIVE {
-                    V::zip_quads(rows[index], rows[index + side / 2])
-                } else {
-                    zip_quads_portable(rows[index], rows[index + side / 2])
-                };
-                zipped[2 * index] = low;
-                zipped[2 * index + 1] = high;
-            }
-            rows = zipped;
+        if NATIVE {
+            V::transpose_quads(&mut rows);
+        } else {
+            transpose_quads_zips(&mut rows);
         }
         for (index, row) in rows[..side].iter().enumerate() {
             row.store(&mut dst[index * V::LANES..]);
+        }
+    }
+}
+
+/// Transposes square byte tiles of `LANES` rows through `transpose`
+/// (`NATIVE`) or the `zip` rounds it replaced.
+#[inline(always)]
+fn transpose_byte_tiles<V: U8x, const NATIVE: bool>(src: &[u8], dst: &mut [u8]) {
+    let lanes = V::LANES;
+    let tile = lanes * lanes;
+    for (src, dst) in src.chunks_exact(tile).zip(dst.chunks_exact_mut(tile)) {
+        let mut rows = [V::splat(0); MAX_LANES];
+        for (index, row) in rows[..lanes].iter_mut().enumerate() {
+            *row = V::load(&src[index * lanes..]);
+        }
+        if NATIVE {
+            V::transpose(&mut rows);
+        } else {
+            transpose_zips(&mut rows);
+        }
+        for (index, row) in rows[..lanes].iter().enumerate() {
+            row.store(&mut dst[index * lanes..]);
+        }
+    }
+}
+
+/// Transposes square byte tiles of `LANES` rows from memory to memory
+/// through `transpose_tile`.
+#[inline(always)]
+fn transpose_byte_tiles_memory<V: U8x>(src: &[u8], dst: &mut [u8]) {
+    let lanes = V::LANES;
+    let tile = lanes * lanes;
+    let rows = TileRows {
+        first: 0,
+        step: lanes as isize,
+    };
+    for (src, dst) in src.chunks_exact(tile).zip(dst.chunks_exact_mut(tile)) {
+        V::transpose_tile(src, rows, dst, rows);
+    }
+}
+
+/// Packs the channel bytes of a row of four-byte pixels into words and
+/// back, through `I32x::load_bytes` / `store_bytes` (`NATIVE`) or the
+/// `i32` buffers they replace.
+#[inline(always)]
+fn word_bytes<V: U8x, const NATIVE: bool>(src: &[u8], dst: &mut [u8]) {
+    let lanes = I32Of::<V>::LANES;
+    for (src, dst) in src
+        .chunks_exact(4 * lanes)
+        .zip(dst.chunks_exact_mut(4 * lanes))
+    {
+        let words = if NATIVE {
+            I32Of::<V>::load_bytes(src)
+        } else {
+            let mut words = [0i32; 8];
+            for (word, bytes) in words.iter_mut().zip(src.chunks_exact(4)) {
+                *word = i32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]);
+            }
+            I32Of::<V>::load(&words)
+        };
+        let swapped = words
+            .shl::<8>()
+            .or(words.shr::<24>().and(I32Of::<V>::splat(0xff)));
+        if NATIVE {
+            swapped.store_bytes(dst);
+        } else {
+            let mut words = [0i32; 8];
+            swapped.store(&mut words);
+            for (word, bytes) in words.iter().zip(dst.chunks_exact_mut(4)) {
+                bytes.copy_from_slice(&word.to_le_bytes());
+            }
         }
     }
 }
@@ -678,12 +741,47 @@ impl U8Kernel for ShuffleBench {
                 time!(reverse3_channels::<V>(black_box(rgb), black_box(out))),
             ),
             (
-                "transpose RGBA tiles zip_quads",
-                time!(transpose_quads::<V, true>(black_box(rgba), black_box(out))),
+                "transpose RGBA tiles transpose_quads",
+                time!(transpose_quad_tiles::<V, true>(
+                    black_box(rgba),
+                    black_box(out)
+                )),
             ),
             (
-                "transpose RGBA tiles portable zip_quads",
-                time!(transpose_quads::<V, false>(black_box(rgba), black_box(out))),
+                "transpose RGBA tiles zip_quads rounds",
+                time!(transpose_quad_tiles::<V, false>(
+                    black_box(rgba),
+                    black_box(out)
+                )),
+            ),
+            (
+                "transpose luma tiles transpose",
+                time!(transpose_byte_tiles::<V, true>(
+                    black_box(rgba),
+                    black_box(out)
+                )),
+            ),
+            (
+                "transpose luma tiles transpose_tile",
+                time!(transpose_byte_tiles_memory::<V>(
+                    black_box(rgba),
+                    black_box(out)
+                )),
+            ),
+            (
+                "transpose luma tiles zip rounds",
+                time!(transpose_byte_tiles::<V, false>(
+                    black_box(rgba),
+                    black_box(out)
+                )),
+            ),
+            (
+                "rotate RGBA channels load_bytes/store_bytes",
+                time!(word_bytes::<V, true>(black_box(rgba), black_box(out))),
+            ),
+            (
+                "rotate RGBA channels through i32 buffers",
+                time!(word_bytes::<V, false>(black_box(rgba), black_box(out))),
             ),
             (
                 "max5 luma row shifted loads",
