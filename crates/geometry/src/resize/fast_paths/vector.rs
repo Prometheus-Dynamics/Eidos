@@ -46,9 +46,10 @@ pub(crate) fn half_lanes(row: HalfRow) -> bool {
 const LUMA_AREA_NATIVE: bool = !cfg!(target_arch = "aarch64");
 /// On `wide` the pair-sum area rows measured 1.2-1.3x (one-byte) and
 /// 1.17-1.2x (three-byte) faster than the row kernel and word rows on the
-/// CM5, and no different on x86-64 (0.93-1.08x).
+/// CM5, and no different on x86-64 (0.93-1.08x), where three-byte rows
+/// take them too.
 const LUMA_AREA_WIDE: bool = cfg!(target_arch = "aarch64");
-const PACKED3_AREA_WIDE: bool = cfg!(target_arch = "aarch64");
+const PACKED3_AREA_WIDE: bool = true;
 /// Four-byte area rows split pixels with `unzip_quads`: 1.66-1.73x faster
 /// than the word rows on AVX2 (Myra 1080p area and linear halves), 0.78x
 /// on `wide`, whose split is a buffer shuffle.
@@ -374,6 +375,74 @@ impl<const BPP: usize> Block for LinearDoublePair<'_, BPP> {
         store_channels::<W, BPP>(lower[0], &mut self.lower[low..]);
         store_channels::<W, BPP>(lower[1], &mut self.lower[high..]);
     }
+}
+
+/// One channel of a single linear-double row: the upper row of an interval
+/// (`TOP_NEAR`, the top row weighted three) or the lower one, as `[low,
+/// high]` halves in pixel order.
+#[inline(always)]
+fn double_channel_row<W: U8x, const TOP_NEAR: bool>(top: [W; 2], bottom: [W; 2]) -> [W; 2] {
+    let ([tl0, tl1], [tr0, tr1]) = (top[0].widen(), top[1].widen());
+    let ([bl0, bl1], [br0, br1]) = (bottom[0].widen(), bottom[1].widen());
+    let ([tf0, ts0], [tf1, ts1]) = (quarter_sums(tl0, tr0), quarter_sums(tl1, tr1));
+    let ([bf0, bs0], [bf1, bs1]) = (quarter_sums(bl0, br0), quarter_sums(bl1, br1));
+    let (first, second) = if TOP_NEAR {
+        (
+            W::narrow_sat([vertical(tf0, bf0), vertical(tf1, bf1)]),
+            W::narrow_sat([vertical(ts0, bs0), vertical(ts1, bs1)]),
+        )
+    } else {
+        (
+            W::narrow_sat([vertical(bf0, tf0), vertical(bf1, tf1)]),
+            W::narrow_sat([vertical(bs0, ts0), vertical(bs1, ts1)]),
+        )
+    };
+    W::zip(first, second)
+}
+
+/// The interior of one linear-double row, as [`LinearDoublePair`] writes
+/// its upper (`TOP_NEAR`) or lower row.
+struct LinearDoubleRow<'a, const BPP: usize, const TOP_NEAR: bool> {
+    rows: [&'a [u8]; 2],
+    dst: &'a mut [u8],
+}
+
+impl<const BPP: usize, const TOP_NEAR: bool> Block for LinearDoubleRow<'_, BPP, TOP_NEAR> {
+    #[inline(always)]
+    fn run<W: U8x>(&mut self, x: usize) {
+        let (top_left, top_right) = (
+            channels::<W, BPP>(self.rows[0], x),
+            channels::<W, BPP>(self.rows[0], x + 1),
+        );
+        let (bottom_left, bottom_right) = (
+            channels::<W, BPP>(self.rows[1], x),
+            channels::<W, BPP>(self.rows[1], x + 1),
+        );
+        let zero = W::splat(0);
+        let mut out = [[zero; 4]; 2];
+        for channel in 0..BPP {
+            let [low, high] = double_channel_row::<W, TOP_NEAR>(
+                [top_left[channel], top_right[channel]],
+                [bottom_left[channel], bottom_right[channel]],
+            );
+            out[0][channel] = low;
+            out[1][channel] = high;
+        }
+        let (low, high) = (BPP * (2 * x + 1), BPP * (2 * x + 1 + W::LANES));
+        store_channels::<W, BPP>(out[0], &mut self.dst[low..]);
+        store_channels::<W, BPP>(out[1], &mut self.dst[high..]);
+    }
+}
+
+/// Writes output pixels `1..2 * width - 1` of one linear-double row between
+/// the `BPP`-byte source `rows`, the upper row of their interval where
+/// `TOP_NEAR`, and returns the backend.
+pub(super) fn linear_double_row<const BPP: usize, const TOP_NEAR: bool>(
+    rows: [&[u8]; 2],
+    dst: &mut [u8],
+) -> CvBackendKind {
+    let intervals = (rows[0].len() / BPP).saturating_sub(1);
+    run_row(LinearDoubleRow::<BPP, TOP_NEAR> { rows, dst }, intervals)
 }
 
 /// Writes output pixels `1..2 * width - 1` of the linear-double rows between

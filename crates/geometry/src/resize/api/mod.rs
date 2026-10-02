@@ -104,7 +104,10 @@ impl NearestResizer {
         self.metrics.select_path(kernel.path_kind);
         let src_rows = args.src.visible_rows(0)?;
 
-        if args.interpolation == Interpolation::Linear {
+        if matches!(
+            args.interpolation,
+            Interpolation::Linear | Interpolation::LinearFixedPoint
+        ) {
             // A half-size half-pixel bilinear sample is exactly the rounded
             // average of each 2x2 source block, so reuse the faster shared
             // kernel instead of constructing general coordinate maps.
@@ -114,17 +117,6 @@ impl NearestResizer {
                 let (result, backend) = result;
                 self.metrics.select_backend(backend);
                 return self.finish_resize_metrics(timer, result, metrics_input);
-            }
-            let output_bytes = dst_width.saturating_mul(dst_height).saturating_mul(bpp);
-            if !eidos_frame::row_execution::auto_prefers_rayon_with_hint(
-                dst_height,
-                output_bytes,
-                eidos_frame::row_execution::RowExecutionWorkHint::ComputeHeavy,
-            ) && let Some((result, backend)) = resize_linear_double_paired_serial_fast(
-                &src_rows, args.dst, src_width, src_height, dst_width, dst_height, bpp,
-            ) {
-                self.metrics.select_backend(backend);
-                return self.finish_serial_resize_metrics(timer, result, metrics_input);
             }
             if let Some(result) = resize_linear_double_fast(
                 &src_rows, args.dst, src_width, src_height, dst_width, dst_height, bpp,
@@ -188,8 +180,10 @@ impl NearestResizer {
             }
             self.metrics
                 .select_backend(CvBackendKind::ScalarSpecialized);
-            let result =
-                eidos_frame::row_execution::for_each_visible_row_mut(args.dst, 0, |dy, dst_row| {
+            let result = crate::helpers::for_each_work_row(
+                args.dst,
+                crate::helpers::RowWork::Kernel,
+                |dy, dst_row| {
                     let sy = dy.saturating_mul(src_height) / dst_height;
                     let src_row = src_rows.row(sy).ok_or(EidosError::InvalidFrameDescriptor {
                         reason: "resize source row is outside frame data",
@@ -199,7 +193,8 @@ impl NearestResizer {
                         copy_pixel(src_row.data(), dst_row, sx, dx, bpp, "resize")?;
                     }
                     Ok(())
-                });
+                },
+            );
             self.finish_resize_metrics(timer, result, metrics_input)
         }
     }
@@ -257,7 +252,7 @@ impl NearestResizer {
             Interpolation::Nearest => {
                 resize_roi_nearest(src_rows, args.dst, args.src_roi, dst_width, dst_height, bpp)
             }
-            Interpolation::Linear => {
+            Interpolation::Linear | Interpolation::LinearFixedPoint => {
                 resize_roi_linear(src_rows, args.dst, args.src_roi, dst_width, dst_height, bpp)
             }
             Interpolation::Area | Interpolation::Cubic | Interpolation::Lanczos3 => {
@@ -272,7 +267,7 @@ impl NearestResizer {
     fn finish_resize_metrics(
         &mut self,
         timer: eidos_core::CvTimer,
-        result: EidosResult<eidos_frame::row_execution::RowExecutionReport>,
+        result: EidosResult<eidos_frame::row_execution::ExecutionSummary>,
         input: ResizeMetricsInput,
     ) -> EidosResult<()> {
         if let Ok(execution) = &result {
@@ -288,28 +283,6 @@ impl NearestResizer {
         }
         self.metrics.finish(timer);
         result.map(|_| ())
-    }
-
-    fn finish_serial_resize_metrics(
-        &mut self,
-        timer: eidos_core::CvTimer,
-        result: EidosResult<()>,
-        input: ResizeMetricsInput,
-    ) -> EidosResult<()> {
-        if result.is_ok() {
-            self.metrics
-                .select_parallelism(eidos_core::CvParallelismKind::Serial, 1);
-            let input_pixels = input.src_width.saturating_mul(input.src_height);
-            let output_pixels = input.dst_width.saturating_mul(input.dst_height);
-            self.metrics
-                .record_pixels(input_pixels as u64, output_pixels as u64);
-            self.metrics.record_io_bytes(
-                input_pixels.saturating_mul(input.bytes_per_pixel) as u64,
-                output_pixels.saturating_mul(input.bytes_per_pixel) as u64,
-            );
-        }
-        self.metrics.finish(timer);
-        result
     }
 }
 

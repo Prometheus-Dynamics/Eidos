@@ -96,6 +96,190 @@ impl Lanes {
     }
 }
 
+/// What a geometry row traversal mostly does, which sets where Rayon pays.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum RowWork {
+    /// Row copies and pixel moves, bound by memory bandwidth.
+    Copy,
+    /// Light arithmetic over every source byte (area means), close to
+    /// bandwidth-bound.
+    Light,
+    /// Per-pixel arithmetic, coordinate math and gathers.
+    Kernel,
+}
+
+/// Whether a traversal of `rows` rows over `bytes` bytes of `work` runs on
+/// Rayon: where the shared automatic gate takes it for the work's hint,
+/// and, for copies, from [`COPY_RAYON_MIN_BYTES`] on.
+pub(crate) fn rayon_pays(rows: usize, bytes: usize, work: RowWork) -> bool {
+    use eidos_frame::row_execution::{RowExecutionWorkHint, auto_prefers_rayon_with_hint};
+    let hint = match work {
+        RowWork::Copy | RowWork::Light => RowExecutionWorkHint::BandwidthBound,
+        RowWork::Kernel => RowExecutionWorkHint::ComputeHeavy,
+    };
+    auto_prefers_rayon_with_hint(rows, bytes, hint)
+        && (work != RowWork::Copy || bytes >= COPY_RAYON_MIN_BYTES)
+}
+
+/// Below this many bytes, copies run serially. On banded rows four workers
+/// first beat one core from about 1 MB (Ryzen 9 5900X: VGA RGB24 and 720p
+/// luma flips and 180-degree turns, 0.9 MB, tied or lost; 640x480 RGBA,
+/// 1.2 MB, won 1.1-1.3x).
+pub(crate) const COPY_RAYON_MIN_BYTES: usize = 1 << 20;
+
+/// The rows of one band of [`for_each_band`]: row `i` starts at byte `i *
+/// stride` of `data` and holds `row_bytes` visible bytes.
+pub(crate) struct Band<'a> {
+    pub(crate) data: &'a mut [u8],
+    pub(crate) rows: usize,
+    pub(crate) stride: usize,
+    pub(crate) row_bytes: usize,
+}
+
+impl Band<'_> {
+    /// The visible bytes of row `index`.
+    pub(crate) fn row(&mut self, index: usize) -> &mut [u8] {
+        let start = index * self.stride;
+        &mut self.data[start..start + self.row_bytes]
+    }
+}
+
+/// Applies `band_fn` to consecutive bands of `band_rows` visible rows of
+/// `frame`'s first plane (the last band may be shorter), passing each
+/// band's first row: on Rayon where `parallel`, otherwise as one band on
+/// the calling thread. Unlike the shared row executor, whose automatic gate
+/// weighs the destination, the caller decides, so downscales can weigh the
+/// source they read. A band enters the caller's backend tally once, where
+/// the shared executor enters it per row through a shared reference count,
+/// which measured about 150 ns a row on four contending workers.
+pub(crate) fn for_each_band<F>(
+    frame: &mut eidos_core::FrameLease,
+    parallel: bool,
+    band_rows: usize,
+    band_fn: F,
+) -> EidosResult<eidos_frame::row_execution::ExecutionSummary>
+where
+    F: Fn(usize, Band<'_>) -> EidosResult<()> + Sync,
+{
+    use eidos_frame::row_execution::ExecutionSummary;
+    let band_rows = band_rows.max(1);
+    let shape = frame.plane_shape(0)?;
+    // Validates the writable layout and materializes owned storage before
+    // the plane span is borrowed.
+    let _ = frame.visible_rows_mut(0)?;
+    let span = if shape.height == 0 || shape.row_bytes == 0 {
+        0
+    } else {
+        (shape.height - 1)
+            .checked_mul(shape.stride)
+            .and_then(|prefix| prefix.checked_add(shape.row_bytes))
+            .ok_or(EidosError::InvalidFrameDescriptor {
+                reason: "banded row traversal plane span overflowed",
+            })?
+    };
+    let mut planes = frame.planes_mut();
+    let data = planes
+        .first_mut()
+        .and_then(|plane| plane.data().get_mut(..span))
+        .ok_or(EidosError::InvalidFrameDescriptor {
+            reason: "banded row traversal plane is shorter than its visible span",
+        })?;
+    if span == 0 {
+        return Ok(ExecutionSummary::serial());
+    }
+    #[cfg(feature = "rayon")]
+    if parallel {
+        use rayon::prelude::*;
+        let band = |start: usize, data| Band {
+            data,
+            rows: band_rows.min(shape.height - start),
+            stride: shape.stride,
+            row_bytes: shape.row_bytes,
+        };
+        // Output notes made on workers count toward the caller's tally.
+        let tally = eidos_frame::backend_tally::capture();
+        data.par_chunks_mut(band_rows * shape.stride)
+            .enumerate()
+            .try_for_each(|(index, data)| {
+                let start = index * band_rows;
+                // A band counts its rows in a tally of its own, which rolls
+                // into the caller's once, rather than every row note
+                // contending for the shared count.
+                tally.run(|| {
+                    eidos_frame::backend_tally::tally_summary(
+                        eidos_core::CvBackendKind::Unknown,
+                        || band_fn(start, band(start, data)),
+                    )
+                    .0
+                })
+            })?;
+        return Ok(ExecutionSummary::from_parallelism(
+            eidos_core::CvParallelismKind::Rayon,
+            rayon::current_num_threads(),
+        ));
+    }
+    let _ = (parallel, band_rows);
+    band_fn(
+        0,
+        Band {
+            data,
+            rows: shape.height,
+            stride: shape.stride,
+            row_bytes: shape.row_bytes,
+        },
+    )?;
+    Ok(ExecutionSummary::serial())
+}
+
+/// Applies `row_fn` to every visible row of `frame`'s first plane, on
+/// Rayon bands of [`rayon_band_rows`] where `parallel`, see
+/// [`for_each_band`].
+pub(crate) fn for_each_row<F>(
+    frame: &mut eidos_core::FrameLease,
+    parallel: bool,
+    row_fn: F,
+) -> EidosResult<eidos_frame::row_execution::ExecutionSummary>
+where
+    F: Fn(usize, &mut [u8]) -> EidosResult<()> + Sync,
+{
+    let band_rows = rayon_band_rows(frame.descriptor().height as usize, 1);
+    for_each_band(frame, parallel, band_rows, |start, mut band| {
+        for local in 0..band.rows {
+            row_fn(start + local, band.row(local))?;
+        }
+        Ok(())
+    })
+}
+
+/// [`for_each_row`] on Rayon where [`rayon_pays`] takes `work` over the
+/// frame's visible first plane.
+pub(crate) fn for_each_work_row<F>(
+    frame: &mut eidos_core::FrameLease,
+    work: RowWork,
+    row_fn: F,
+) -> EidosResult<eidos_frame::row_execution::ExecutionSummary>
+where
+    F: Fn(usize, &mut [u8]) -> EidosResult<()> + Sync,
+{
+    let shape = frame.plane_shape(0)?;
+    let parallel = rayon_pays(
+        shape.height,
+        shape.row_bytes.saturating_mul(shape.height),
+        work,
+    );
+    for_each_row(frame, parallel, row_fn)
+}
+
+/// Rows per band of a Rayon traversal: about four bands per worker, as the
+/// shared row executor splits rows, rounded up to a multiple of `multiple`.
+pub(crate) fn rayon_band_rows(rows: usize, multiple: usize) -> usize {
+    #[cfg(feature = "rayon")]
+    let workers = rayon::current_num_threads().max(1);
+    #[cfg(not(feature = "rayon"))]
+    let workers = 1;
+    rows.div_ceil(workers * 4).max(1).next_multiple_of(multiple)
+}
+
 /// The backend [`eidos_frame::vector::dispatch`] selects, for routes chosen
 /// once per frame.
 pub(crate) fn dispatched_backend() -> eidos_core::CvBackendKind {

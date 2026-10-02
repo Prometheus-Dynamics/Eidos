@@ -185,12 +185,18 @@ pub(super) fn rotate_band<const BPP: usize, const CLOCKWISE: bool>(
     ran.then_some(backend)
 }
 
+/// Destination rows per slab of a four-byte band: a slab's 64-byte
+/// destination lines (16 KiB) and the source rows of two tiles stay in L1
+/// while consecutive tiles fill each line.
+const QUAD_SLAB_ROWS: usize = 256;
+
 /// Rotates a band of four-byte pixels through square tiles of `LANES / 4`
 /// pixels: one register per source row of a tile, transposed as 32-bit
 /// groups by `log2(LANES / 4)` rounds of [`U8x::zip_quads`], so register
 /// `j` holds the tile's source column `j` and stores whole as part of a
-/// destination row. Like the word tiles it replaces, it walks source rows
-/// outermost, so each source line is used up while it is in L1.
+/// destination row. Within each slab of [`QUAD_SLAB_ROWS`] destination
+/// rows it walks source rows outermost, so each source line is used up
+/// while it is in L1.
 fn rotate_quad_band<const CLOCKWISE: bool>(
     src: &[u8],
     src_stride: usize,
@@ -222,37 +228,39 @@ fn rotate_quad_band<const CLOCKWISE: bool>(
             let [dst_y_start, band_rows] = self.band;
             let tile_rows = band_rows / side * side;
             let tile_columns = covered_columns(src_height, side);
-            for source_y in tile_starts(src_height, side) {
-                // The destination column of the tile's first pixel.
-                let dst_x = if CLOCKWISE {
-                    src_height - source_y - side
-                } else {
-                    source_y
-                };
-                for local_y in (0..tile_rows).step_by(side) {
-                    let dst_y = dst_y_start + local_y;
-                    let source_x = if CLOCKWISE {
-                        dst_y
+            for slab in (0..tile_rows).step_by(QUAD_SLAB_ROWS) {
+                for source_y in tile_starts(src_height, side) {
+                    // The destination column of the tile's first pixel.
+                    let dst_x = if CLOCKWISE {
+                        src_height - source_y - side
                     } else {
-                        src_width - dst_y - side
+                        source_y
                     };
-                    let mut rows = [V::splat(0); MAX_SIDE];
-                    for (index, row) in rows[..side].iter_mut().enumerate() {
-                        // Clockwise turns reverse the source rows, so each
-                        // transposed row lands in ascending columns.
-                        let offset = if CLOCKWISE { side - 1 - index } else { index };
-                        *row = V::load(
-                            &self.src[(source_y + offset) * self.src_stride + source_x * BPP..],
-                        );
-                    }
-                    V::transpose_quads(&mut rows);
-                    for (pixel, row) in rows[..side].iter().enumerate() {
-                        let local = if CLOCKWISE {
-                            local_y + pixel
+                    for local_y in (slab..tile_rows.min(slab + QUAD_SLAB_ROWS)).step_by(side) {
+                        let dst_y = dst_y_start + local_y;
+                        let source_x = if CLOCKWISE {
+                            dst_y
                         } else {
-                            local_y + side - 1 - pixel
+                            src_width - dst_y - side
                         };
-                        row.store(&mut self.dst[local * self.dst_stride + dst_x * BPP..]);
+                        let mut rows = [V::splat(0); MAX_SIDE];
+                        for (index, row) in rows[..side].iter_mut().enumerate() {
+                            // Clockwise turns reverse the source rows, so each
+                            // transposed row lands in ascending columns.
+                            let offset = if CLOCKWISE { side - 1 - index } else { index };
+                            *row = V::load(
+                                &self.src[(source_y + offset) * self.src_stride + source_x * BPP..],
+                            );
+                        }
+                        V::transpose_quads(&mut rows);
+                        for (pixel, row) in rows[..side].iter().enumerate() {
+                            let local = if CLOCKWISE {
+                                local_y + pixel
+                            } else {
+                                local_y + side - 1 - pixel
+                            };
+                            row.store(&mut self.dst[local * self.dst_stride + dst_x * BPP..]);
+                        }
                     }
                 }
             }

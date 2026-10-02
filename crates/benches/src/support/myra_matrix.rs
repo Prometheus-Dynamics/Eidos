@@ -221,7 +221,7 @@ impl MyraFormatDomain {
 
 /// Formal full-matrix cardinality. Tests derive this independently from the
 /// manifest and reject duplicate cell identities.
-pub const MYRA_EXPECTED_MATRIX_CELL_COUNT: usize = 1_458;
+pub const MYRA_EXPECTED_MATRIX_CELL_COUNT: usize = 1_482;
 
 /// How literally a configured benchmark variant binds to its support-catalog
 /// operation label.
@@ -477,6 +477,12 @@ pub const MYRA_OPERATION_VARIANTS: &[MyraOperationVariant] = &[
     myra_variant!("geometry", "flip_vertical", "geometry", "flip"),
     myra_variant!(
         "geometry",
+        "remap_checker_offset_linear_fixed_replicate",
+        "geometry",
+        "remap_linear"
+    ),
+    myra_variant!(
+        "geometry",
         "remap_checker_offset_linear_replicate",
         "geometry",
         "remap_linear"
@@ -534,6 +540,12 @@ pub const MYRA_OPERATION_VARIANTS: &[MyraOperationVariant] = &[
     myra_variant!("geometry", "rotate_90", "geometry", "rotate"),
     myra_variant!(
         "geometry",
+        "warp_affine_shear_linear_fixed_replicate",
+        "geometry",
+        "warp_affine_linear"
+    ),
+    myra_variant!(
+        "geometry",
         "warp_affine_shear_linear_replicate",
         "geometry",
         "warp_affine_linear"
@@ -555,6 +567,12 @@ pub const MYRA_OPERATION_VARIANTS: &[MyraOperationVariant] = &[
         "warp_affine_translate_nearest_replicate",
         "geometry",
         "warp_affine_translation_nearest"
+    ),
+    myra_family_representative!(
+        "geometry",
+        "warp_perspective_keystone_linear_fixed_replicate",
+        "geometry",
+        "warp_affine_linear"
     ),
     myra_family_representative!(
         "geometry",
@@ -1181,7 +1199,7 @@ pub fn myra_operation_variants_csv() -> String {
     out
 }
 
-/// Expands all 127 configured variants into the exact deterministic format-cell
+/// Expands all 130 configured variants into the exact deterministic format-cell
 /// sequence expected from an unfiltered Myra runner invocation.
 pub fn expected_myra_matrix_cells() -> Vec<MyraMatrixCell> {
     let mut cells = Vec::with_capacity(MYRA_EXPECTED_MATRIX_CELL_COUNT);

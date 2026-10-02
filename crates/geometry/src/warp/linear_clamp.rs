@@ -1,4 +1,5 @@
 use super::lane_points::{LANE_COORDINATE_LIMIT, LanePoints, SpanPoints};
+use super::linear_lanes::{LaneSource, LinearMath};
 use super::*;
 
 /// Prevalidated first-plane source for bilinear Clamp sampling.
@@ -95,6 +96,38 @@ pub(crate) struct LinearClampRowSampler<'a, const BPP: usize> {
 }
 
 impl<const BPP: usize> LinearClampRowSampler<'_, BPP> {
+    /// The source plane's data and stride.
+    #[inline(always)]
+    pub(super) fn plane(&self) -> (&[u8], usize) {
+        (self.source.data, self.source.stride)
+    }
+
+    /// `[x0, x1, y0, y1]`: pixel `(x, y)` and the one after it on each
+    /// axis, clamped into the plane.
+    #[inline(always)]
+    pub(super) fn clamped_taps(&self, x: i32, y: i32) -> [usize; 4] {
+        [
+            clamp_linear_coordinate(x, self.source.width),
+            clamp_linear_coordinate(x.saturating_add(1), self.source.width),
+            clamp_linear_coordinate(y, self.source.height),
+            clamp_linear_coordinate(y.saturating_add(1), self.source.height),
+        ]
+    }
+
+    /// Writes one sample of `math`.
+    #[inline(always)]
+    fn write_point_math<const TRY_Q8: bool>(
+        &mut self,
+        math: LinearMath,
+        point: PointF,
+        dst: &mut [u8],
+    ) -> EidosResult<()> {
+        match math {
+            LinearMath::Float => self.write_point::<TRY_Q8>(point, dst),
+            LinearMath::FixedPoint => self.write_point_fixed(point, dst),
+        }
+    }
+
     /// Writes one bilinearly interpolated pixel.
     ///
     /// The floating-point expression deliberately mirrors `sample_linear`:
@@ -396,6 +429,19 @@ pub(crate) struct LinearLanes {
     /// not on perspective ones. NEON and SSE2 keep the scalar sampler until
     /// measured.
     pub(crate) perspective: bool,
+    /// Fixed-point rows: on every vector backend; their integer steps have
+    /// no `mul_add` to emulate.
+    pub(crate) fixed: bool,
+}
+
+impl LinearLanes {
+    /// Whether rows of `math` from `P` take the lanes.
+    fn take<P: LanePoints>(self, math: LinearMath) -> bool {
+        match math {
+            LinearMath::Float => self.all || (P::PERSPECTIVE && self.perspective),
+            LinearMath::FixedPoint => self.fixed,
+        }
+    }
 }
 
 pub(crate) fn linear_lanes() -> LinearLanes {
@@ -408,25 +454,28 @@ pub(crate) fn linear_lanes() -> LinearLanes {
     LinearLanes {
         all,
         perspective: all || (portable && cfg!(any(target_arch = "x86", target_arch = "x86_64"))),
+        fixed: backend != CvBackendKind::ScalarSpecialized,
     }
 }
 
 impl ValidatedLinearClampSource<'_> {
-    /// Writes a row of bilinear samples at the points `next` yields, one per
-    /// `BPP`-byte pixel of `dst`, and returns the backend that wrote most of
-    /// them. Where [`linear_lanes`] takes every row, spans of points run on
-    /// the lanes; a span they refuse (a non-finite or huge point) takes the
-    /// scalar sampler, which reports the non-finite ones. `TRY_Q8` is passed
-    /// to [`LinearClampRowSampler::write_point`] for scalar pixels.
+    /// Writes a row of bilinear samples of `math` at the points `next`
+    /// yields, one per `BPP`-byte pixel of `dst`, and returns the backend
+    /// that wrote most of them. Where [`linear_lanes`] takes the row, spans
+    /// of points run on the lanes; a span they refuse (a non-finite or huge
+    /// point) takes the scalar sampler, which reports the non-finite ones.
+    /// `TRY_Q8` is passed to [`LinearClampRowSampler::write_point`] for
+    /// scalar float pixels.
     pub(crate) fn write_row<const BPP: usize, const TRY_Q8: bool>(
         self,
+        math: LinearMath,
         dst: &mut [u8],
         mut next: impl RowPoints,
     ) -> EidosResult<CvBackendKind> {
-        if !self.lanes.all {
+        if !self.lanes.take::<SpanPoints<'_>>(math) {
             let mut sampler = self.row_sampler::<BPP>();
             for pixel in dst.chunks_exact_mut(BPP) {
-                sampler.write_point::<TRY_Q8>(next.next_point(), pixel)?;
+                sampler.write_point_math::<TRY_Q8>(math, next.next_point(), pixel)?;
             }
             return Ok(CvBackendKind::ScalarSpecialized);
         }
@@ -439,7 +488,7 @@ impl ValidatedLinearClampSource<'_> {
                 xs: &xs[..count],
                 ys: &ys[..count],
             };
-            if let Some(backend) = self.write_span_on_lanes::<BPP>(points, span) {
+            if let Some(backend) = self.write_span_on_lanes::<BPP>(math, points, span) {
                 lane_pixels += count;
                 lane_backend = backend;
                 continue;
@@ -451,7 +500,7 @@ impl ValidatedLinearClampSource<'_> {
                 .zip(points.ys)
                 .zip(span.chunks_exact_mut(BPP))
             {
-                sampler.write_point::<TRY_Q8>(PointF { x, y }, pixel)?;
+                sampler.write_point_math::<TRY_Q8>(math, PointF { x, y }, pixel)?;
             }
         }
         Ok(if 2 * lane_pixels > dst.len() / BPP {
@@ -467,6 +516,7 @@ impl ValidatedLinearClampSource<'_> {
     /// large for 32-bit gather indices.
     fn write_span_on_lanes<const BPP: usize>(
         self,
+        math: LinearMath,
         points: SpanPoints<'_>,
         dst: &mut [u8],
     ) -> Option<CvBackendKind> {
@@ -478,7 +528,7 @@ impl ValidatedLinearClampSource<'_> {
         if !inside(points.xs) || !inside(points.ys) {
             return None;
         }
-        self.write_lanes::<BPP, _>(points, dst)
+        self.write_lanes::<BPP, _>(math, points, dst)
     }
 
     /// Writes a row of bilinear samples at generated `points` on the vector
@@ -487,302 +537,31 @@ impl ValidatedLinearClampSource<'_> {
     /// 32-bit gather indices.
     pub(crate) fn write_generated_row<const BPP: usize, P: LanePoints>(
         self,
+        math: LinearMath,
         points: P,
         dst: &mut [u8],
     ) -> Option<CvBackendKind> {
-        if !(self.lanes.all || (P::PERSPECTIVE && self.lanes.perspective)) {
+        if !self.lanes.take::<P>(math) {
             return None;
         }
-        self.write_lanes::<BPP, P>(points, dst)
+        self.write_lanes::<BPP, P>(math, points, dst)
     }
 
-    /// Each output byte is the result of [`LinearClampRowSampler::write_point`]
-    /// for that point: the float contract's fused `mul_add` stages, `round`
-    /// and clamp, lane for lane (its quantized-weight shortcut returns the
-    /// same bytes). Only the taps are gathered one lane at a time, each
-    /// lane reading its left and right taps of a source row as one word.
-    /// Four-byte pixels finish each quarter of a register of points on its
-    /// own, one 32-bit lane per pixel and channel, and store the quarter's
-    /// pixels as words: 1.05-1.15x faster on AVX2 than narrowing all four
-    /// quarters for `store4`, whose channel registers spill.
+    /// Writes the samples of `math` at `points` on the vector lanes; see
+    /// [`super::linear_lanes::write`].
     fn write_lanes<const BPP: usize, P: LanePoints>(
         self,
+        math: LinearMath,
         points: P,
         dst: &mut [u8],
     ) -> Option<CvBackendKind> {
-        use eidos_frame::vector::{F32Of, F32x, I16x, I32Of, I32x, Lane1, U8Kernel, U8x, dispatch};
-        if self.data.len() > i32::MAX as usize
-            || self.data.len() < 8
-            || self.width > LANE_COORDINATE_LIMIT as usize
-            || self.height > LANE_COORDINATE_LIMIT as usize
-        {
-            return None;
-        }
-        struct Job<'a, P, const BPP: usize> {
-            data: &'a [u8],
-            stride: i32,
-            last_x: i32,
-            last_y: i32,
-            points: P,
-            dst: &'a mut [u8],
-        }
-        /// The taps and weights of one quarter of points.
-        #[derive(Clone, Copy)]
-        struct Taps<I, F> {
-            /// The offsets of the left taps in the two source rows.
-            rows: [I; 2],
-            /// All-ones where the right taps are the left ones (Clamp at
-            /// the left or right edge).
-            same_x: I,
-            wx: F,
-            wy: F,
-        }
-        impl<P: LanePoints, const BPP: usize> U8Kernel for Job<'_, P, BPP> {
-            type Output = ();
-            #[inline(always)]
-            fn run<V: U8x>(mut self) {
-                let len = self.points.len().min(self.dst.len() / BPP);
-                if BPP == 4 {
-                    let quarter = I32Of::<V>::LANES;
-                    let full = len / quarter * quarter;
-                    for x in (0..full).step_by(quarter) {
-                        self.pixels::<V>(x);
-                    }
-                    for x in full..len {
-                        self.pixels::<Lane1>(x);
-                    }
-                    return;
-                }
-                let full = len / V::LANES * V::LANES;
-                for x in (0..full).step_by(V::LANES) {
-                    self.block::<V>(x);
-                }
-                for x in full..len {
-                    self.block::<Lane1>(x);
-                }
-            }
-        }
-        impl<P: LanePoints, const BPP: usize> Job<'_, P, BPP> {
-            /// Writes the samples of points `x..x + LANES`.
-            #[inline(always)]
-            fn block<V: U8x>(&mut self, x: usize) {
-                let [[[x0, x1], [x2, x3]], [[y0, y1], [y2, y3]]] = self.points.load::<V>(x);
-                let taps = [
-                    self.taps::<V>(x0, y0),
-                    self.taps::<V>(x1, y1),
-                    self.taps::<V>(x2, y2),
-                    self.taps::<V>(x3, y3),
-                ];
-                let words = [
-                    self.words::<V>(taps[0]),
-                    self.words::<V>(taps[1]),
-                    self.words::<V>(taps[2]),
-                    self.words::<V>(taps[3]),
-                ];
-                let mut channels = [V::splat(0); 4];
-                for (channel, out) in channels[..BPP].iter_mut().enumerate() {
-                    let mut quarters = [I32Of::<V>::splat(0); 4];
-                    for (quarter, value) in quarters.iter_mut().enumerate() {
-                        *value = interpolate::<V, false>(
-                            channel_taps::<V>(words[quarter], channel),
-                            taps[quarter].wx,
-                            taps[quarter].wy,
-                        );
-                    }
-                    *out = V::narrow_sat([
-                        I16x::narrow_sat([quarters[0], quarters[1]]),
-                        I16x::narrow_sat([quarters[2], quarters[3]]),
-                    ]);
-                }
-                let dst = &mut self.dst[x * BPP..];
-                match BPP {
-                    1 => channels[0].store(dst),
-                    3 => V::store3([channels[0], channels[1], channels[2]], dst),
-                    _ => V::store4(channels, dst),
-                }
-            }
-
-            /// Writes the four-byte samples of points `x..x + LANES / 4`
-            /// (one for [`Lane1`]), one register of 32-bit lanes per
-            /// channel. Each channel is clamped to `0..=255`, so the four
-            /// shift into one little-endian word per pixel.
-            #[inline(always)]
-            fn pixels<V: U8x>(&mut self, x: usize) {
-                let [xs, ys] = self.points.quarter::<V>(x);
-                let taps = self.taps::<V>(xs, ys);
-                let words = self.words::<V>(taps);
-                let [c0, c1, c2, c3] = [
-                    interpolate::<V, true>(channel_taps::<V>(words, 0), taps.wx, taps.wy),
-                    interpolate::<V, true>(channel_taps::<V>(words, 1), taps.wx, taps.wy),
-                    interpolate::<V, true>(channel_taps::<V>(words, 2), taps.wx, taps.wy),
-                    interpolate::<V, true>(channel_taps::<V>(words, 3), taps.wx, taps.wy),
-                ];
-                c0.or(c1.shl::<8>())
-                    .or(c2.shl::<16>())
-                    .or(c3.shl::<24>())
-                    .store_bytes(&mut self.dst[x * BPP..]);
-            }
-
-            /// Floors, weights and clamped tap offsets, as the scalar
-            /// sampler forms them.
-            #[inline(always)]
-            fn taps<V: U8x>(&self, x: F32Of<V>, y: F32Of<V>) -> Taps<I32Of<V>, F32Of<V>> {
-                type I<V> = I32Of<V>;
-                let one = I::<V>::splat(1);
-                let zero = I::<V>::splat(0);
-                // `floor`: truncation, one lower where it rounded up; masks
-                // are -1.
-                let floor_x = x.to_i32_trunc();
-                let floor_x = floor_x.wrapping_add(floor_x.to_f32().gt_mask(x));
-                let floor_y = y.to_i32_trunc();
-                let floor_y = floor_y.wrapping_add(floor_y.to_f32().gt_mask(y));
-                let (last_x, last_y) = (I::<V>::splat(self.last_x), I::<V>::splat(self.last_y));
-                let x0 = floor_x.max(zero).min(last_x);
-                let x1 = floor_x.wrapping_add(one).max(zero).min(last_x);
-                let y0 = floor_y.max(zero).min(last_y);
-                let y1 = floor_y.wrapping_add(one).max(zero).min(last_y);
-                let stride = I::<V>::splat(self.stride);
-                let column = x0.wrapping_mul(I::<V>::splat(BPP as i32));
-                Taps {
-                    rows: [
-                        y0.wrapping_mul(stride).wrapping_add(column),
-                        y1.wrapping_mul(stride).wrapping_add(column),
-                    ],
-                    same_x: x1.eq_mask(x0),
-                    wx: x.sub(floor_x.to_f32()),
-                    wy: y.sub(floor_y.to_f32()),
-                }
-            }
-
-            /// The little-endian words at the four taps `[p00, p10, p01,
-            /// p11]` of a quarter; each tap's bytes start the word.
-            #[inline(always)]
-            fn words<V: U8x>(&self, taps: Taps<I32Of<V>, F32Of<V>>) -> [I32Of<V>; 4] {
-                let [p00, p10] = gather_pair::<V, BPP>(self.data, taps.rows[0]);
-                let [p01, p11] = gather_pair::<V, BPP>(self.data, taps.rows[1]);
-                [
-                    p00,
-                    I32Of::<V>::select(taps.same_x, p00, p10),
-                    p01,
-                    I32Of::<V>::select(taps.same_x, p01, p11),
-                ]
-            }
-        }
-        /// The bilinear contract on one channel of a quarter of samples:
-        /// taps `[p00, p10, p01, p11]` in `0..=255`, result as `i32`. The
-        /// clamp to `0..=255` is left to the saturating narrows, or made
-        /// here with `CLAMP`.
-        #[inline(always)]
-        fn interpolate<V: U8x, const CLAMP: bool>(
-            [p00, p10, p01, p11]: [I32Of<V>; 4],
-            wx: F32Of<V>,
-            wy: F32Of<V>,
-        ) -> I32Of<V> {
-            let one = F32Of::<V>::splat(1.0);
-            let inverse_x = one.sub(wx);
-            let top = p00.to_f32().mul_add(inverse_x, p10.to_f32().mul(wx));
-            let bottom = p01.to_f32().mul_add(inverse_x, p11.to_f32().mul(wx));
-            let mut value = top.mul_add(one.sub(wy), bottom.mul(wy));
-            if CLAMP {
-                // Rounding is monotonic and keeps 255, so clamping first
-                // gives the scalar round-then-clamp.
-                value = value.min(F32Of::<V>::splat(255.0));
-            }
-            // Taps and weights are non-negative, so `value` is too, and
-            // rounding half away from zero only ever steps up: truncate and
-            // add one where the exact fraction reaches a half.
-            let whole = value.to_i32_trunc();
-            whole.wrapping_sub(value.sub(whole.to_f32()).ge_mask(F32Of::<V>::splat(0.5)))
-        }
-        /// Byte `channel` of the four tap words, zero-extended.
-        #[inline(always)]
-        fn channel_taps<V: U8x>(words: [I32Of<V>; 4], channel: usize) -> [I32Of<V>; 4] {
-            [
-                word_channel::<V>(words[0], channel),
-                word_channel::<V>(words[1], channel),
-                word_channel::<V>(words[2], channel),
-                word_channel::<V>(words[3], channel),
-            ]
-        }
-        /// Byte `channel` of each word, zero-extended.
-        #[inline(always)]
-        fn word_channel<V: U8x>(word: I32Of<V>, channel: usize) -> I32Of<V> {
-            let byte = I32Of::<V>::splat(0xff);
-            match channel {
-                0 => word.and(byte),
-                1 => word.shr::<8>().and(byte),
-                2 => word.shr::<16>().and(byte),
-                _ => word.shr::<24>().and(byte),
-            }
-        }
-        /// For each lane, the little-endian word at its byte offset. A read
-        /// that would pass the plane's end moves back to end there and
-        /// shifts its bytes down; the bytes it then lacks lie past the
-        /// plane, in a right tap that Clamp replaces with the left one.
-        #[inline(always)]
-        #[allow(unsafe_code)]
-        fn gather_word<V: U8x>(data: &[u8], offsets: I32Of<V>) -> I32Of<V> {
-            let mut words = [0i32; 8];
-            offsets.store(&mut words);
-            // `write_lanes` keeps the plane below 2^31 bytes, so offsets
-            // compare as `u32`, which vectorizes where `usize` does not.
-            let last_start = (data.len() - 4) as u32;
-            for word in &mut words[..I32Of::<V>::LANES] {
-                let offset = *word as u32;
-                let start = offset.min(last_start);
-                // SAFETY: `write_lanes` requires at least eight bytes, and
-                // `start + 4 <= data.len()`.
-                *word = (u32::from_le(unsafe {
-                    data.as_ptr()
-                        .add(start as usize)
-                        .cast::<u32>()
-                        .read_unaligned()
-                }) >> (8 * (offset - start))) as i32;
-            }
-            I32Of::<V>::load(&words)
-        }
-        /// For each lane, the little-endian words at its byte offset and one
-        /// pixel on, read as [`gather_word`] reads one. Luma keeps both
-        /// taps in one 32-bit read, its right tap shifted down in the
-        /// register, whose plain loads assemble into registers with fewer
-        /// shuffles than 8-byte ones (1.2x faster luma rows on AVX2); wider
-        /// pixels take both taps from one 8-byte read, which beat two
-        /// 32-bit reads on four-byte rows.
-        #[inline(always)]
-        #[allow(unsafe_code)]
-        fn gather_pair<V: U8x, const BPP: usize>(data: &[u8], offsets: I32Of<V>) -> [I32Of<V>; 2] {
-            if BPP == 1 {
-                let word = gather_word::<V>(data, offsets);
-                return [word, word.shr::<8>()];
-            }
-            let (mut left, mut right) = ([0i32; 8], [0i32; 8]);
-            offsets.store(&mut left);
-            let last_start = (data.len() - 8) as u32;
-            for lane in 0..I32Of::<V>::LANES {
-                let offset = left[lane] as u32;
-                let start = offset.min(last_start);
-                // SAFETY: `write_lanes` requires at least eight bytes, and
-                // `start + 8 <= data.len()`.
-                let word = u64::from_le(unsafe {
-                    data.as_ptr()
-                        .add(start as usize)
-                        .cast::<u64>()
-                        .read_unaligned()
-                }) >> (8 * (offset - start));
-                left[lane] = word as i32;
-                right[lane] = (word >> (8 * BPP)) as i32;
-            }
-            [I32Of::<V>::load(&left), I32Of::<V>::load(&right)]
-        }
-        let (_, backend) = dispatch(Job::<P, BPP> {
+        let source = LaneSource {
             data: self.data,
-            stride: self.stride as i32,
-            last_x: self.width as i32 - 1,
-            last_y: self.height as i32 - 1,
-            points,
-            dst,
-        });
-        Some(backend)
+            stride: self.stride,
+            width: self.width,
+            height: self.height,
+        };
+        super::linear_lanes::write::<BPP, P>(source, math, points, dst)
     }
 }
 
@@ -806,8 +585,8 @@ fn invalid_linear_clamp_coordinate<T>() -> EidosResult<T> {
 #[cfg(test)]
 mod tests {
     use super::{
-        SpanPoints, ValidatedLinearClampSource, interpolate_q8_raw_pair, interpolate_q8_scalar,
-        linear_q8_weight,
+        LinearMath, SpanPoints, ValidatedLinearClampSource, interpolate_q8_raw_pair,
+        interpolate_q8_scalar, linear_q8_weight,
     };
     use crate::warp::sample_linear;
     use eidos_core::FrameLease;
@@ -1009,10 +788,12 @@ mod tests {
 
     #[test]
     fn lane_samples_match_the_row_sampler_for_every_layout_and_tail() {
-        for padding in [0, 5] {
-            lane_samples_match::<1>(FixtureFormat::Grey, padding);
-            lane_samples_match::<3>(FixtureFormat::Rgb3, padding);
-            lane_samples_match::<4>(FixtureFormat::Rgba, padding);
+        for math in [LinearMath::Float, LinearMath::FixedPoint] {
+            for padding in [0, 5] {
+                lane_samples_match::<1>(FixtureFormat::Grey, padding, math);
+                lane_samples_match::<3>(FixtureFormat::Rgb3, padding, math);
+                lane_samples_match::<4>(FixtureFormat::Rgba, padding, math);
+            }
         }
     }
 
@@ -1037,9 +818,10 @@ mod tests {
         .expect("frame")
     }
 
-    /// Samples `points` with the scalar row sampler.
+    /// Samples `points` with the scalar row sampler of `math`.
     fn scalar_row<const BPP: usize>(
         source: ValidatedLinearClampSource<'_>,
+        math: LinearMath,
         points: impl Iterator<Item = crate::PointF>,
         count: usize,
     ) -> Vec<u8> {
@@ -1047,21 +829,38 @@ mod tests {
         let mut sampler = source.row_sampler::<BPP>();
         for (point, pixel) in points.zip(expected.chunks_exact_mut(BPP)) {
             sampler
-                .write_point::<true>(point, pixel)
+                .write_point_math::<true>(math, point, pixel)
                 .expect("row sampler");
         }
         expected
     }
 
-    fn lane_samples_match<const BPP: usize>(format: FixtureFormat, padding: usize) {
+    fn lane_samples_match<const BPP: usize>(
+        format: FixtureFormat,
+        padding: usize,
+        math: LinearMath,
+    ) {
         let (width, height) = (37usize, 9usize);
         let frame = noise_frame(format, width, height, padding);
         let source = ValidatedLinearClampSource::new::<BPP>(&frame, width, height).expect("source");
-        // Fractions of every quarter and arbitrary ones, over and past each
-        // edge, plus the largest magnitudes the lanes take.
+        // Fractions of every quarter, 1/32-step ties (odd multiples of
+        // 1/64) and arbitrary ones, over and past each edge, plus the
+        // largest magnitudes the lanes take.
         let points: Vec<crate::PointF> = (0..1200)
             .map(|index| {
-                let fraction = [0.0f32, 0.25, 0.5, 0.75, 0.1, 0.999_999, 0.37][index % 7];
+                let fraction = [
+                    0.0f32,
+                    0.25,
+                    0.5,
+                    0.75,
+                    0.1,
+                    0.999_999,
+                    0.37,
+                    1.0 / 64.0,
+                    3.0 / 64.0,
+                    63.0 / 64.0,
+                    -1.0 / 64.0,
+                ][index % 11];
                 crate::PointF {
                     x: (index % 47) as f32 - 4.0 + fraction,
                     y: ((index / 7) % 15) as f32 - 3.0 + [0.0f32, 0.5, 0.3, 0.8][index % 4],
@@ -1081,33 +880,37 @@ mod tests {
         let xs: Vec<f32> = points.iter().map(|point| point.x).collect();
         let ys: Vec<f32> = points.iter().map(|point| point.y).collect();
         for count in (0..70).chain([255, 256, 257, points.len()]) {
-            let expected = scalar_row::<BPP>(source, points[..count].iter().copied(), count);
+            let expected = scalar_row::<BPP>(source, math, points[..count].iter().copied(), count);
             let mut actual = vec![0xa5; count * BPP];
             let span = SpanPoints {
                 xs: &xs[..count],
                 ys: &ys[..count],
             };
             source
-                .write_span_on_lanes::<BPP>(span, &mut actual)
+                .write_span_on_lanes::<BPP>(math, span, &mut actual)
                 .expect("finite points");
-            assert_eq!(actual, expected, "BPP={BPP} count={count}");
+            assert_eq!(actual, expected, "BPP={BPP} count={count} {math:?}");
             // The row driver agrees whichever route it takes.
             let mut row = vec![0x5a; count * BPP];
             let mut next = points[..count].iter().copied();
             source
-                .write_row::<BPP, true>(&mut row, || next.next().expect("point"))
+                .write_row::<BPP, true>(math, &mut row, || next.next().expect("point"))
                 .expect("row");
-            assert_eq!(row, expected, "BPP={BPP} count={count}");
+            assert_eq!(row, expected, "BPP={BPP} count={count} {math:?}");
         }
         let mut dst = [0u8; 4];
         let span = SpanPoints {
             xs: &[f32::NAN],
             ys: &[0.0],
         };
-        assert!(source.write_span_on_lanes::<BPP>(span, &mut dst).is_none());
         assert!(
             source
-                .write_row::<BPP, true>(&mut dst[..BPP], || crate::PointF {
+                .write_span_on_lanes::<BPP>(math, span, &mut dst)
+                .is_none()
+        );
+        assert!(
+            source
+                .write_row::<BPP, true>(math, &mut dst[..BPP], || crate::PointF {
                     x: f32::NAN,
                     y: 0.0
                 })
@@ -1135,7 +938,12 @@ mod tests {
             }
             best
         }
-        fn time<const BPP: usize>(format: FixtureFormat, width: usize, height: usize) {
+        fn time<const BPP: usize>(
+            format: FixtureFormat,
+            width: usize,
+            height: usize,
+            math: LinearMath,
+        ) {
             let frame = noise_frame(format, width, height, 0);
             let source =
                 ValidatedLinearClampSource::new::<BPP>(&frame, width, height).expect("source");
@@ -1159,7 +967,7 @@ mod tests {
                     )
                     .expect("row");
                     source
-                        .write_lanes::<BPP, _>(points, &mut dst)
+                        .write_lanes::<BPP, _>(math, points, &mut dst)
                         .expect("lanes");
                 }
             });
@@ -1185,7 +993,7 @@ mod tests {
                     )
                     .expect("row");
                     source
-                        .write_lanes::<BPP, _>(points, &mut dst)
+                        .write_lanes::<BPP, _>(math, points, &mut dst)
                         .expect("lanes");
                 }
             });
@@ -1204,30 +1012,38 @@ mod tests {
                         .zip(ys.chunks(256).zip(dst.chunks_mut(256 * BPP)))
                     {
                         source
-                            .write_lanes::<BPP, _>(SpanPoints { xs, ys }, dst)
+                            .write_lanes::<BPP, _>(math, SpanPoints { xs, ys }, dst)
                             .expect("lanes");
                     }
                 }
             });
             println!(
-                "BPP {BPP}: affine {affine:.0} us, perspective {perspective:.0} us, map {map:.0} us"
+                "{math:?} BPP {BPP}: affine {affine:.0} us, perspective {perspective:.0} us, map {map:.0} us"
             );
         }
-        time::<1>(FixtureFormat::Grey, width, height);
-        time::<3>(FixtureFormat::Rgb3, width, height);
-        time::<4>(FixtureFormat::Rgba, width, height);
+        for math in [LinearMath::Float, LinearMath::FixedPoint] {
+            time::<1>(FixtureFormat::Grey, width, height, math);
+            time::<3>(FixtureFormat::Rgb3, width, height, math);
+            time::<4>(FixtureFormat::Rgba, width, height, math);
+        }
     }
 
     #[test]
     fn generated_affine_and_perspective_rows_match_the_row_sampler() {
-        for padding in [0, 3] {
-            generated_rows_match::<1>(FixtureFormat::Grey, padding);
-            generated_rows_match::<3>(FixtureFormat::Rgb3, padding);
-            generated_rows_match::<4>(FixtureFormat::Rgba, padding);
+        for math in [LinearMath::Float, LinearMath::FixedPoint] {
+            for padding in [0, 3] {
+                generated_rows_match::<1>(FixtureFormat::Grey, padding, math);
+                generated_rows_match::<3>(FixtureFormat::Rgb3, padding, math);
+                generated_rows_match::<4>(FixtureFormat::Rgba, padding, math);
+            }
         }
     }
 
-    fn generated_rows_match<const BPP: usize>(format: FixtureFormat, padding: usize) {
+    fn generated_rows_match<const BPP: usize>(
+        format: FixtureFormat,
+        padding: usize,
+        math: LinearMath,
+    ) {
         use crate::warp::{
             AffineRowPoints, FixedAffine2d, FixedPerspective3d, PerspectiveRowPoints,
             fixed_affine_point, fixed_perspective_point,
@@ -1259,12 +1075,13 @@ mod tests {
                     let points = AffineRowPoints::new(count, x, y, fixed).expect("i32 row");
                     let expected = scalar_row::<BPP>(
                         source,
+                        math,
                         (0..count as i64).map(|k| fixed_affine_point(x + k * m00, y + k * m10)),
                         count,
                     );
                     let mut actual = vec![0xa5; count * BPP];
                     source
-                        .write_lanes::<BPP, _>(points, &mut actual)
+                        .write_lanes::<BPP, _>(math, points, &mut actual)
                         .expect("lanes");
                     assert_eq!(actual, expected, "BPP={BPP} affine count={count} dy={dy}");
                 }
@@ -1311,6 +1128,7 @@ mod tests {
                     perspective_rows += 1;
                     let expected = scalar_row::<BPP>(
                         source,
+                        math,
                         (0..count as i64).map(|k| {
                             fixed_perspective_point(
                                 x + k * m[0][0],
@@ -1322,7 +1140,7 @@ mod tests {
                     );
                     let mut actual = vec![0xa5; count * BPP];
                     source
-                        .write_lanes::<BPP, _>(points, &mut actual)
+                        .write_lanes::<BPP, _>(math, points, &mut actual)
                         .expect("lanes");
                     assert_eq!(
                         actual, expected,

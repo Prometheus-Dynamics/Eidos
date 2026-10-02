@@ -46,7 +46,33 @@ fn crop_frame(args: CropArgs<'_>) -> EidosResult<TransformExecution> {
             .ok_or(EidosError::InvalidFrameDescriptor {
                 reason: "crop source byte offset overflowed",
             })?;
-    let rows = copy.copy_window(0, source_x_bytes, rect.y as usize)?;
+    let row_bytes = dst_width.saturating_mul(bpp);
+    let rows = if crate::helpers::rayon_pays(
+        dst_height,
+        row_bytes.saturating_mul(dst_height),
+        crate::helpers::RowWork::Copy,
+    ) {
+        let src_rows = args.src.visible_rows(0)?;
+        let source_y = rect.y as usize;
+        crate::helpers::for_each_row(args.dst, true, |y, dst_row| {
+            let src_row = src_rows
+                .row(source_y + y)
+                .and_then(|row| row.data().get(source_x_bytes..source_x_bytes + row_bytes))
+                .ok_or(EidosError::InvalidFrameDescriptor {
+                    reason: "crop source row is outside frame data",
+                })?;
+            dst_row.copy_from_slice(src_row);
+            Ok(())
+        })?
+    } else {
+        copy.copy_window_with_policy(
+            0,
+            source_x_bytes,
+            rect.y as usize,
+            eidos_frame::row_execution::RowExecutionPolicy::Serial,
+        )?
+        .into()
+    };
     Ok(TransformExecution::from_row_report(
         rows,
         (dst_width as u64).saturating_mul(dst_height as u64),

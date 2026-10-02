@@ -440,9 +440,11 @@ fn expected_linear_translation_backend() -> CvBackendKind {
 #[cfg(feature = "rayon")]
 #[test]
 fn downscales_gate_rayon_on_the_source_they_read() {
+    // Over a megabyte of luma: nearest downscales are copies, which run on
+    // Rayon only from there.
     let src_size = FixtureSize {
         width: 1016,
-        height: 600,
+        height: 1100,
     };
     let cases = [
         (Interpolation::Area, 2),

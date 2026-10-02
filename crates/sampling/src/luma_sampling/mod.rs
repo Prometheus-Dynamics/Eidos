@@ -161,7 +161,27 @@ pub fn fill_luma_patch(
             reason: "borrowed patch buffer length must match patch dimensions",
         });
     }
+    let native = matches!(src.kind(), LumaSourceKind::Native | LumaSourceKind::Nv12);
     for yy in 0..patch.height {
+        // A row inside the source is a slice of a native luma row: copy it
+        // whole, whatever the border mode.
+        let y = i64::from(origin.y) + yy as i64;
+        let (left, right) = (
+            i64::from(origin.x),
+            i64::from(origin.x) + patch.width as i64,
+        );
+        if native
+            && (0..source.height as i64).contains(&y)
+            && left >= 0
+            && right <= source.width as i64
+            && let Some(row) = src
+                .row(y as usize)?
+                .data()
+                .get(left as usize..right as usize)
+        {
+            dst[yy * patch.width..(yy + 1) * patch.width].copy_from_slice(row);
+            continue;
+        }
         for xx in 0..patch.width {
             dst[yy * patch.width + xx] = sample_luma(
                 border,
@@ -246,8 +266,8 @@ pub(crate) fn fill_luma_remap_nearest_routed(
             && map.width <= source.width
             && dense_remap_row_is_identity(map_row, y)
         {
-            let src_row = src.row(y)?;
-            dst_row.copy_from_slice(&src_row.data()[..map.width]);
+            // The luma of packed and YUYV rows is derived, not stored.
+            src.row(y)?.copy_luma_to(dst_row)?;
             return Ok(CvBackendKind::ScalarSpecialized);
         }
         for (point, out) in map_row.iter().zip(dst_row.iter_mut()) {

@@ -382,9 +382,8 @@ fn linear_double_packed_aliases_preserve_source_padding_and_serial_route() {
                     "source format={format:?} width={width} height={height}"
                 );
                 assert_eq!(op.metrics().selected_path, CvPathKind::Native);
-                // Row pairs between source rows run on the lanes where
-                // they win.
-                let lanes = height > 1 && crate::resize::linear_double_lanes(bytes_per_pixel);
+                // Rows, paired or alone, run on the lanes where they win.
+                let lanes = crate::resize::linear_double_lanes(bytes_per_pixel);
                 assert_eq!(
                     op.metrics().selected_backend,
                     if lanes {
@@ -549,21 +548,15 @@ fn linear_double_large_r8_rayon_matches_exact_serial_oracle_and_preserves_storag
         "exact-2x resize must not mutate source pixels or padding"
     );
 
-    // Serial row pairs run on the lanes where they win; parallel single
-    // rows stay on the word code.
-    let serial_backend = if crate::resize::linear_double_lanes(1) {
+    // Row pairs, serial or on Rayon bands, run on the lanes where they win.
+    let backend = if crate::resize::linear_double_lanes(1) {
         super::vector_routes::vector_backend()
     } else {
         CvBackendKind::ScalarSpecialized
     };
     for (op, parallelism, workers, backend) in [
-        (&serial_op, CvParallelismKind::Serial, 1u16, serial_backend),
-        (
-            &rayon_op,
-            CvParallelismKind::Rayon,
-            2u16,
-            CvBackendKind::ScalarSpecialized,
-        ),
+        (&serial_op, CvParallelismKind::Serial, 1u16, backend),
+        (&rayon_op, CvParallelismKind::Rayon, 2u16, backend),
     ] {
         let metrics = op.metrics();
         assert_eq!(metrics.selected_path, CvPathKind::Native);
@@ -1874,9 +1867,10 @@ fn flip_and_rotate_reject_read_only_chroma_layouts_without_writing_or_claiming_a
 #[cfg(feature = "rayon")]
 #[test]
 fn flip_parallel_rows_match_full_frame_oracle_and_preserve_padding() {
+    // Over a megabyte: flips are copies, which run on Rayon only from there.
     let size = FixtureSize {
-        width: 512,
-        height: 512,
+        width: 1024,
+        height: 1040,
     };
     let src = FrameFixture::new(size)
         .stride_padding(7)
@@ -1887,8 +1881,8 @@ fn flip_parallel_rows_match_full_frame_oracle_and_preserve_padding() {
         })
         .build()
         .expect("src");
-    let source = visible_luma_bytes(&src, 512, 512);
-    let expected = flip_luma_oracle(&source, 512, 512, FlipAxis::Both);
+    let source = visible_luma_bytes(&src, 1024, 1040);
+    let expected = flip_luma_oracle(&source, 1024, 1040, FlipAxis::Both);
     let mut dst = FrameFixture::new(size)
         .stride_padding(5)
         .build()
@@ -1908,8 +1902,8 @@ fn flip_parallel_rows_match_full_frame_oracle_and_preserve_padding() {
     })
     .expect("flip");
 
-    assert_eq!(visible_luma_bytes(&dst, 512, 512), expected);
-    assert_padding_bytes(&dst, 512, 512, 5);
+    assert_eq!(visible_luma_bytes(&dst, 1024, 1040), expected);
+    assert_padding_bytes(&dst, 1024, 1040, 5);
     if cfg!(target_arch = "aarch64") {
         assert_eq!(op.metrics().selected_parallelism, CvParallelismKind::Serial);
         assert_eq!(op.metrics().worker_threads, 1);

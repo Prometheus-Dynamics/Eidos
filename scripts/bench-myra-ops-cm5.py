@@ -36,8 +36,8 @@ TARGET_CPU = "cortex-a76"
 RUSTFLAGS = f"-C target-cpu={TARGET_CPU}"
 DEFAULT_HOST = "root@172.31.250.1"
 DEFAULT_REMOTE_ROOT = "/tmp/eidos-myra-ops-cm5"
-FULL_MATRIX_NAMED_OPERATION_VARIANTS = 127
-FULL_MATRIX_CELL_COUNT = 1_458
+FULL_MATRIX_NAMED_OPERATION_VARIANTS = 130
+FULL_MATRIX_CELL_COUNT = 1_482
 IN_PLACE_RESET_BANK_CAPACITY = 4
 RAW_FIELDS = (
     "implementation",
@@ -192,6 +192,9 @@ GEOMETRY_OPERATIONS = (
     "warp_perspective_keystone_linear_replicate",
     "remap_checker_offset_nearest_replicate",
     "remap_checker_offset_linear_replicate",
+    "warp_affine_shear_linear_fixed_replicate",
+    "warp_perspective_keystone_linear_fixed_replicate",
+    "remap_checker_offset_linear_fixed_replicate",
 )
 MORPHOLOGY_OPERATIONS = (
     "morphology_erode_binary_3x3",
@@ -540,7 +543,7 @@ def parse_args(repo_root: Path) -> argparse.Namespace:
     timestamp = dt.datetime.now(dt.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     parser = argparse.ArgumentParser(
         description=(
-            "Cross-build eight exact AArch64 profiles of the 127-variant/1458-cell "
+            "Cross-build eight exact AArch64 profiles of the 130-variant/1482-cell "
             "Myra operation matrix, publish them atomically to a CM5, run the "
             "calibrated suite, and archive all evidence."
         )
@@ -958,8 +961,8 @@ def remote_runner_source() -> str:
           echo "rayon_threads=$rayon_threads"
           echo "operations=${operations:-all}"
           echo "route_sidecar=$route_sidecar"
-          echo "full_matrix_named_operation_variants=127"
-          echo "full_matrix_cell_count=1458"
+          echo "full_matrix_named_operation_variants=130"
+          echo "full_matrix_cell_count=1482"
           echo "profile_order=scalar,rayon,simd,simd+rayon,neon,neon+rayon,simd+neon,simd+neon+rayon"
         } > "$run_dir/run_parameters.txt"
 
@@ -2174,7 +2177,7 @@ def validate_operations(raw: str) -> None:
     unknown = sorted(set(operations) - set(EXPECTED_OPERATIONS))
     if unknown:
         raise ValueError(
-            f"--operations contains IDs outside the 127-variant matrix: {unknown}"
+            f"--operations contains IDs outside the 130-variant matrix: {unknown}"
         )
 
 

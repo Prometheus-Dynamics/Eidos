@@ -1,5 +1,4 @@
 pub(crate) use super::*;
-use std::sync::atomic::{AtomicU8, Ordering};
 
 pub(crate) fn validate_warp_frames(
     src: &eidos_core::FrameLease,
@@ -361,32 +360,36 @@ where
     let point_count = x_end - x_start;
     let (rows, backend) =
         eidos_frame::backend_tally::tally(CvBackendKind::ScalarSpecialized, || {
-            eidos_frame::row_execution::for_each_visible_row_mut(dst, 0, |dy, dst_row| {
-                if dy < y_start || dy >= y_end {
-                    return Ok(());
-                }
-                let local_y = map_y + (dy - y_start);
-                let point_start = local_y * map_width + map_x;
-                let point_end = point_start + point_count;
-                let points =
-                    map.get(point_start..point_end)
-                        .ok_or(EidosError::InvalidFrameDescriptor {
+            crate::helpers::for_each_work_row(
+                dst,
+                crate::helpers::RowWork::Kernel,
+                |dy, dst_row| {
+                    if dy < y_start || dy >= y_end {
+                        return Ok(());
+                    }
+                    let local_y = map_y + (dy - y_start);
+                    let point_start = local_y * map_width + map_x;
+                    let point_end = point_start + point_count;
+                    let points = map.get(point_start..point_end).ok_or(
+                        EidosError::InvalidFrameDescriptor {
                             reason: "dense remap map row is outside map data",
-                        })?;
-                let dst_pixels = dst_row.get_mut(byte_start..byte_end).ok_or(
-                    EidosError::InvalidFrameDescriptor {
-                        reason: "warp destination pixel is outside row data",
-                    },
-                )?;
-                let backend = source.write_dense_row::<BPP, T>(
-                    points,
-                    point,
-                    coordinates(points),
-                    dst_pixels,
-                )?;
-                eidos_frame::backend_tally::note(backend, point_count);
-                Ok(())
-            })
+                        },
+                    )?;
+                    let dst_pixels = dst_row.get_mut(byte_start..byte_end).ok_or(
+                        EidosError::InvalidFrameDescriptor {
+                            reason: "warp destination pixel is outside row data",
+                        },
+                    )?;
+                    let backend = source.write_dense_row::<BPP, T>(
+                        points,
+                        point,
+                        coordinates(points),
+                        dst_pixels,
+                    )?;
+                    eidos_frame::backend_tally::note(backend, point_count);
+                    Ok(())
+                },
+            )
         });
     Ok(WarpRowExecution {
         rows: rows?,
@@ -417,7 +420,28 @@ where
             &map,
         ),
         Interpolation::Linear => execute_linear_remap_rows(
-            src, src_rows, src_width, src_height, dst, dst_width, bpp, border, &map,
+            src,
+            src_rows,
+            src_width,
+            src_height,
+            dst,
+            dst_width,
+            bpp,
+            border,
+            &map,
+            LinearMath::Float,
+        ),
+        Interpolation::LinearFixedPoint => execute_linear_remap_rows(
+            src,
+            src_rows,
+            src_width,
+            src_height,
+            dst,
+            dst_width,
+            bpp,
+            border,
+            &map,
+            LinearMath::FixedPoint,
         ),
         Interpolation::Area | Interpolation::Cubic | Interpolation::Lanczos3 => {
             Err(EidosError::IncompatibleFrames {
@@ -438,9 +462,11 @@ pub(crate) fn execute_remap_dense_rows(
 ) -> EidosResult<WarpRowExecution> {
     let dst_width = dst.descriptor().width as usize;
     let at = |x: usize, y: usize| map[y * dst_width + x];
-    if interpolation != Interpolation::Linear || border != BorderMode::Clamp {
-        return execute_remap_rows(src, dst, interpolation, border, at);
-    }
+    let math = match interpolation {
+        Interpolation::Linear if border == BorderMode::Clamp => LinearMath::Float,
+        Interpolation::LinearFixedPoint if border == BorderMode::Clamp => LinearMath::FixedPoint,
+        _ => return execute_remap_rows(src, dst, interpolation, border, at),
+    };
     let bpp = first_plane_bytes_per_pixel(validate_readable(src)?.format_class())?;
     let (src_width, src_height) = (
         src.descriptor().width as usize,
@@ -460,8 +486,9 @@ pub(crate) fn execute_remap_dense_rows(
         dst_height,
         bpp,
         &at,
-        true,
+        math == LinearMath::Float,
         Some((map, dst_width)),
+        math,
     )
 }
 
@@ -477,6 +504,7 @@ fn execute_linear_remap_rows<F>(
     bpp: usize,
     border: BorderMode,
     map: &F,
+    math: LinearMath,
 ) -> EidosResult<WarpRowExecution>
 where
     F: Fn(usize, usize) -> PointF + Sync,
@@ -484,24 +512,38 @@ where
     if border == BorderMode::Clamp {
         let dst_height = dst.descriptor().height as usize;
         return execute_linear_clamp_remap_rows(
-            src, src_rows, src_width, src_height, dst, 0, dst_width, 0, dst_height, bpp, map, true,
+            src,
+            src_rows,
+            src_width,
+            src_height,
+            dst,
+            0,
+            dst_width,
+            0,
+            dst_height,
+            bpp,
+            map,
+            math == LinearMath::Float,
             None,
+            math,
         );
     }
-    let rows = eidos_frame::row_execution::for_each_visible_row_mut(dst, 0, |dy, dst_row| {
-        for dx in 0..dst_width {
-            let point = map(dx, dy);
-            let sample = sample_linear(src_rows, src_width, src_height, bpp, border, point)?;
-            let dst_start = dx * bpp;
-            let Some(dst_pixel) = dst_row.get_mut(dst_start..dst_start + bpp) else {
-                return Err(EidosError::InvalidFrameDescriptor {
-                    reason: "warp destination pixel is outside row data",
-                });
-            };
-            dst_pixel.copy_from_slice(&sample[..bpp]);
-        }
-        Ok(())
-    })?;
+    let rows =
+        crate::helpers::for_each_work_row(dst, crate::helpers::RowWork::Kernel, |dy, dst_row| {
+            for dx in 0..dst_width {
+                let point = map(dx, dy);
+                let sample =
+                    sample_linear_math(src_rows, src_width, src_height, bpp, border, point, math)?;
+                let dst_start = dx * bpp;
+                let Some(dst_pixel) = dst_row.get_mut(dst_start..dst_start + bpp) else {
+                    return Err(EidosError::InvalidFrameDescriptor {
+                        reason: "warp destination pixel is outside row data",
+                    });
+                };
+                dst_pixel.copy_from_slice(&sample[..bpp]);
+            }
+            Ok(())
+        })?;
     Ok(WarpRowExecution::scalar(rows))
 }
 
@@ -537,7 +579,28 @@ where
             &map,
         ),
         Interpolation::Linear => execute_linear_remap_rows_window(
-            src, src_rows, src_width, src_height, dst, window, bpp, border, &map,
+            src,
+            src_rows,
+            src_width,
+            src_height,
+            dst,
+            window,
+            bpp,
+            border,
+            &map,
+            LinearMath::Float,
+        ),
+        Interpolation::LinearFixedPoint => execute_linear_remap_rows_window(
+            src,
+            src_rows,
+            src_width,
+            src_height,
+            dst,
+            window,
+            bpp,
+            border,
+            &map,
+            LinearMath::FixedPoint,
         ),
         Interpolation::Area | Interpolation::Cubic | Interpolation::Lanczos3 => {
             Err(EidosError::IncompatibleFrames {
@@ -559,6 +622,7 @@ fn execute_linear_remap_rows_window<F>(
     bpp: usize,
     border: BorderMode,
     map: &F,
+    math: LinearMath,
 ) -> EidosResult<WarpRowExecution>
 where
     F: Fn(usize, usize) -> PointF + Sync,
@@ -578,25 +642,28 @@ where
             map,
             false,
             None,
+            math,
         );
     }
-    let rows = eidos_frame::row_execution::for_each_visible_row_mut(dst, 0, |dy, dst_row| {
-        if dy < window.y as usize || dy >= window.bottom() as usize {
-            return Ok(());
-        }
-        for dx in window.x as usize..window.right() as usize {
-            let point = map(dx, dy);
-            let sample = sample_linear(src_rows, src_width, src_height, bpp, border, point)?;
-            let dst_start = dx * bpp;
-            let Some(dst_pixel) = dst_row.get_mut(dst_start..dst_start + bpp) else {
-                return Err(EidosError::InvalidFrameDescriptor {
-                    reason: "warp destination pixel is outside row data",
-                });
-            };
-            dst_pixel.copy_from_slice(&sample[..bpp]);
-        }
-        Ok(())
-    })?;
+    let rows =
+        crate::helpers::for_each_work_row(dst, crate::helpers::RowWork::Kernel, |dy, dst_row| {
+            if dy < window.y as usize || dy >= window.bottom() as usize {
+                return Ok(());
+            }
+            for dx in window.x as usize..window.right() as usize {
+                let point = map(dx, dy);
+                let sample =
+                    sample_linear_math(src_rows, src_width, src_height, bpp, border, point, math)?;
+                let dst_start = dx * bpp;
+                let Some(dst_pixel) = dst_row.get_mut(dst_start..dst_start + bpp) else {
+                    return Err(EidosError::InvalidFrameDescriptor {
+                        reason: "warp destination pixel is outside row data",
+                    });
+                };
+                dst_pixel.copy_from_slice(&sample[..bpp]);
+            }
+            Ok(())
+        })?;
     Ok(WarpRowExecution::scalar(rows))
 }
 
@@ -615,6 +682,7 @@ fn execute_linear_clamp_remap_rows<F>(
     map: &F,
     try_translation: bool,
     dense: Option<(&[PointF], usize)>,
+    math: LinearMath,
 ) -> EidosResult<WarpRowExecution>
 where
     F: Fn(usize, usize) -> PointF + Sync,
@@ -633,6 +701,7 @@ where
             map,
             try_translation,
             dense,
+            math,
         ),
         3 => execute_linear_clamp_remap_rows_bpp::<3, F>(
             src,
@@ -647,6 +716,7 @@ where
             map,
             try_translation,
             dense,
+            math,
         ),
         4 => execute_linear_clamp_remap_rows_bpp::<4, F>(
             src,
@@ -661,6 +731,7 @@ where
             map,
             try_translation,
             dense,
+            math,
         ),
         _ => Err(EidosError::InvalidFrameDescriptor {
             reason: "linear Clamp sampling supports luma, RGB/BGR, and RGBA/BGRA rows",
@@ -682,6 +753,7 @@ fn execute_linear_clamp_remap_rows_bpp<const BPP: usize, F>(
     map: &F,
     try_translation: bool,
     dense: Option<(&[PointF], usize)>,
+    math: LinearMath,
 ) -> EidosResult<WarpRowExecution>
 where
     F: Fn(usize, usize) -> PointF + Sync,
@@ -697,56 +769,62 @@ where
         .ok_or(EidosError::InvalidFrameDescriptor {
             reason: "warp destination pixel byte offset overflowed",
         })?;
-    let backend = AtomicU8::new(CvBackendKind::ScalarSpecialized as u8);
-    let rows = eidos_frame::row_execution::for_each_visible_row_mut(dst, 0, |dy, dst_row| {
-        if dy < y_start || dy >= y_end {
-            return Ok(());
-        }
-        if try_translation {
-            let selected = match BPP {
-                1 => try_fill_linear_luma_translation_remap_row(
-                    src_rows, src_width, src_height, x_end, dy, dst_row, map,
-                )?,
-                3 => try_fill_linear_packed3_translation_remap_row(
-                    src_rows, src_width, src_height, x_end, dy, dst_row, map,
-                )?,
-                4 => try_fill_linear_packed4_translation_remap_row(
-                    src_rows, src_width, src_height, x_end, dy, dst_row, map,
-                )?,
-                _ => unreachable!("BPP is validated before row execution"),
-            };
-            if let Some(row_backend) = selected {
-                update_warp_backend(&backend, row_backend);
-                return Ok(());
-            }
-        }
-        let dst_pixels =
-            dst_row
-                .get_mut(byte_start..byte_end)
-                .ok_or(EidosError::InvalidFrameDescriptor {
-                    reason: "warp destination pixel is outside row data",
-                })?;
-        let row_backend = if let Some((points, map_width)) = dense {
-            let start = (dy - y_start) * map_width;
-            let row = points.get(start..start + (x_end - x_start)).ok_or(
-                EidosError::InvalidFrameDescriptor {
-                    reason: "dense remap map row is outside map data",
+    let pixels = x_end - x_start;
+    let (rows, backend) =
+        eidos_frame::backend_tally::tally(CvBackendKind::ScalarSpecialized, || {
+            crate::helpers::for_each_work_row(
+                dst,
+                crate::helpers::RowWork::Kernel,
+                |dy, dst_row| {
+                    if dy < y_start || dy >= y_end {
+                        return Ok(());
+                    }
+                    if try_translation {
+                        let selected = match BPP {
+                            1 => try_fill_linear_luma_translation_remap_row(
+                                src_rows, src_width, src_height, x_end, dy, dst_row, map,
+                            )?,
+                            3 => try_fill_linear_packed3_translation_remap_row(
+                                src_rows, src_width, src_height, x_end, dy, dst_row, map,
+                            )?,
+                            4 => try_fill_linear_packed4_translation_remap_row(
+                                src_rows, src_width, src_height, x_end, dy, dst_row, map,
+                            )?,
+                            _ => unreachable!("BPP is validated before row execution"),
+                        };
+                        if let Some(row_backend) = selected {
+                            eidos_frame::backend_tally::note(row_backend, pixels);
+                            return Ok(());
+                        }
+                    }
+                    let dst_pixels = dst_row.get_mut(byte_start..byte_end).ok_or(
+                        EidosError::InvalidFrameDescriptor {
+                            reason: "warp destination pixel is outside row data",
+                        },
+                    )?;
+                    let row_backend = if let Some((points, map_width)) = dense {
+                        let start = (dy - y_start) * map_width;
+                        let row = points.get(start..start + (x_end - x_start)).ok_or(
+                            EidosError::InvalidFrameDescriptor {
+                                reason: "dense remap map row is outside map data",
+                            },
+                        )?;
+                        source.write_row::<BPP, true>(math, dst_pixels, MapRowPoints(row.iter()))?
+                    } else {
+                        let mut x = x_start;
+                        source.write_row::<BPP, true>(math, dst_pixels, || {
+                            x += 1;
+                            map(x - 1, dy)
+                        })?
+                    };
+                    eidos_frame::backend_tally::note(row_backend, pixels);
+                    Ok(())
                 },
-            )?;
-            source.write_row::<BPP, true>(dst_pixels, MapRowPoints(row.iter()))?
-        } else {
-            let mut x = x_start;
-            source.write_row::<BPP, true>(dst_pixels, || {
-                x += 1;
-                map(x - 1, dy)
-            })?
-        };
-        update_warp_backend(&backend, row_backend);
-        Ok(())
-    })?;
+            )
+        });
     Ok(WarpRowExecution {
-        rows,
-        backend: warp_backend_from_u8(backend.load(Ordering::Relaxed)),
+        rows: rows?,
+        backend,
     })
 }
 
@@ -774,23 +852,24 @@ where
             src, src_width, src_height, dst, x_start, x_end, y_start, y_end, bpp, map,
         );
     }
-    let rows = eidos_frame::row_execution::for_each_visible_row_mut(dst, 0, |dy, dst_row| {
-        if dy < y_start || dy >= y_end {
-            return Ok(());
-        }
-        for dx in x_start..x_end {
-            let point = map(dx, dy);
-            let sample = sample_nearest(src_rows, src_width, src_height, bpp, border, point)?;
-            let dst_start = dx * bpp;
-            let Some(dst_pixel) = dst_row.get_mut(dst_start..dst_start + bpp) else {
-                return Err(EidosError::InvalidFrameDescriptor {
-                    reason: "warp destination pixel is outside row data",
-                });
-            };
-            dst_pixel.copy_from_slice(&sample[..bpp]);
-        }
-        Ok(())
-    })?;
+    let rows =
+        crate::helpers::for_each_work_row(dst, crate::helpers::RowWork::Kernel, |dy, dst_row| {
+            if dy < y_start || dy >= y_end {
+                return Ok(());
+            }
+            for dx in x_start..x_end {
+                let point = map(dx, dy);
+                let sample = sample_nearest(src_rows, src_width, src_height, bpp, border, point)?;
+                let dst_start = dx * bpp;
+                let Some(dst_pixel) = dst_row.get_mut(dst_start..dst_start + bpp) else {
+                    return Err(EidosError::InvalidFrameDescriptor {
+                        reason: "warp destination pixel is outside row data",
+                    });
+                };
+                dst_pixel.copy_from_slice(&sample[..bpp]);
+            }
+            Ok(())
+        })?;
     Ok(WarpRowExecution::scalar(rows))
 }
 
@@ -852,22 +931,22 @@ where
         .ok_or(EidosError::InvalidFrameDescriptor {
             reason: "warp destination pixel byte offset overflowed",
         })?;
-    let rows = eidos_frame::row_execution::for_each_visible_row_mut(dst, 0, |dy, dst_row| {
-        if dy < y_start || dy >= y_end {
-            return Ok(());
-        }
-        let dst_pixels =
-            dst_row
-                .get_mut(byte_start..byte_end)
-                .ok_or(EidosError::InvalidFrameDescriptor {
+    let rows =
+        crate::helpers::for_each_work_row(dst, crate::helpers::RowWork::Kernel, |dy, dst_row| {
+            if dy < y_start || dy >= y_end {
+                return Ok(());
+            }
+            let dst_pixels = dst_row.get_mut(byte_start..byte_end).ok_or(
+                EidosError::InvalidFrameDescriptor {
                     reason: "warp destination pixel is outside row data",
-                })?;
-        let mut sampler = source.row_sampler::<BPP>();
-        for (offset, dst_pixel) in dst_pixels.chunks_exact_mut(BPP).enumerate() {
-            sampler.write_point(map(x_start + offset, dy), dst_pixel)?;
-        }
-        Ok(())
-    })?;
+                },
+            )?;
+            let mut sampler = source.row_sampler::<BPP>();
+            for (offset, dst_pixel) in dst_pixels.chunks_exact_mut(BPP).enumerate() {
+                sampler.write_point(map(x_start + offset, dy), dst_pixel)?;
+            }
+            Ok(())
+        })?;
     Ok(WarpRowExecution::scalar(rows))
 }
 
@@ -1083,10 +1162,6 @@ where
     )))
 }
 
-fn update_warp_backend(backend: &AtomicU8, selected: CvBackendKind) {
-    backend.fetch_max(selected as u8, Ordering::Relaxed);
-}
-
 #[inline(always)]
 fn clamp_i32_to_index(value: i32, len: usize) -> usize {
     if value <= 0 {
@@ -1154,6 +1229,23 @@ pub(crate) fn sample_linear(
         out[channel] = top.mul_add(1.0 - wy, bottom * wy).round().clamp(0.0, 255.0) as u8;
     }
     Ok(out)
+}
+
+/// [`sample_linear`] or [`sample_linear_fixed`], per `math`.
+#[allow(clippy::too_many_arguments)]
+fn sample_linear_math(
+    rows: eidos_core::VisibleRows<'_>,
+    width: usize,
+    height: usize,
+    bpp: usize,
+    border: BorderMode,
+    point: PointF,
+    math: LinearMath,
+) -> EidosResult<[u8; 4]> {
+    match math {
+        LinearMath::Float => sample_linear(rows, width, height, bpp, border, point),
+        LinearMath::FixedPoint => sample_linear_fixed(rows, width, height, bpp, border, point),
+    }
 }
 
 pub(crate) fn sample_integer(

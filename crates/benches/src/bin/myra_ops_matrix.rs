@@ -176,6 +176,9 @@ const GEOMETRY_OPERATIONS: &[&str] = &[
     "warp_perspective_keystone_linear_replicate",
     "remap_checker_offset_nearest_replicate",
     "remap_checker_offset_linear_replicate",
+    "warp_affine_shear_linear_fixed_replicate",
+    "warp_perspective_keystone_linear_fixed_replicate",
+    "remap_checker_offset_linear_fixed_replicate",
 ];
 
 const LUMA_ARITHMETIC_OPERATIONS: &[(GrayscaleArithmeticOp, &str)] = &[
@@ -1924,6 +1927,15 @@ fn run_geometry_cell(
             format.name,
             "Linear interpolation weighting and rounding may differ from OpenCV",
         ),
+        "warp_affine_shear_linear_fixed_replicate"
+        | "warp_perspective_keystone_linear_fixed_replicate"
+        | "remap_checker_offset_linear_fixed_replicate" => CellMetadata::algorithm_variant(
+            "geometry",
+            operation,
+            format.name,
+            format.name,
+            "Eidos fixed-point bilinear (1/32-pixel coordinates, 15-bit weights); OpenCV 5 interpolates INTER_LINEAR in float",
+        ),
         _ => CellMetadata::exact("geometry", operation, format.name, format.name),
     };
     match operation {
@@ -1989,7 +2001,8 @@ fn run_geometry_cell(
         "warp_affine_translate_nearest_replicate"
         | "warp_affine_translate_linear_replicate"
         | "warp_affine_shear_nearest_replicate"
-        | "warp_affine_shear_linear_replicate" => {
+        | "warp_affine_shear_linear_replicate"
+        | "warp_affine_shear_linear_fixed_replicate" => {
             let mut op = FrameWarper::new();
             let mut dst = eidos_frame::allocate(format.fourcc, width, height)?;
             let dst_to_src = if operation.starts_with("warp_affine_translate_") {
@@ -1997,11 +2010,7 @@ fn run_geometry_cell(
             } else {
                 AFFINE_SHEAR
             };
-            let interpolation = if operation.contains("_nearest_") {
-                Interpolation::Nearest
-            } else {
-                Interpolation::Linear
-            };
+            let interpolation = warp_interpolation(operation);
             measure_frame_geometry(args, metadata, dimensions, &mut dst, rows, |dst| {
                 op.warp_affine(WarpAffineArgs {
                     src,
@@ -2013,14 +2022,11 @@ fn run_geometry_cell(
             })
         }
         "warp_perspective_keystone_nearest_replicate"
-        | "warp_perspective_keystone_linear_replicate" => {
+        | "warp_perspective_keystone_linear_replicate"
+        | "warp_perspective_keystone_linear_fixed_replicate" => {
             let mut op = FrameWarper::new();
             let mut dst = eidos_frame::allocate(format.fourcc, width, height)?;
-            let interpolation = if operation.contains("_nearest_") {
-                Interpolation::Nearest
-            } else {
-                Interpolation::Linear
-            };
+            let interpolation = warp_interpolation(operation);
             measure_frame_geometry(args, metadata, dimensions, &mut dst, rows, |dst| {
                 op.warp_perspective(WarpPerspectiveArgs {
                     src,
@@ -2031,15 +2037,13 @@ fn run_geometry_cell(
                 })
             })
         }
-        "remap_checker_offset_nearest_replicate" | "remap_checker_offset_linear_replicate" => {
+        "remap_checker_offset_nearest_replicate"
+        | "remap_checker_offset_linear_replicate"
+        | "remap_checker_offset_linear_fixed_replicate" => {
             let map = dense_remap.ok_or_else(|| invalid_input("dense remap was not prepared"))?;
             let mut op = Remapper::new();
             let mut dst = eidos_frame::allocate(format.fourcc, width, height)?;
-            let interpolation = if operation.contains("_nearest_") {
-                Interpolation::Nearest
-            } else {
-                Interpolation::Linear
-            };
+            let interpolation = warp_interpolation(operation);
             measure_frame_geometry(args, metadata, dimensions, &mut dst, rows, |dst| {
                 op.apply(RemapArgs {
                     src,
@@ -2051,6 +2055,18 @@ fn run_geometry_cell(
             })
         }
         _ => Err(invalid_input(format!("unknown geometry operation {operation}")).into()),
+    }
+}
+
+/// The interpolation a warp or remap cell names: `_nearest_`,
+/// `_linear_fixed_` (the opt-in fixed-point bilinear) or `_linear_`.
+fn warp_interpolation(operation: &str) -> Interpolation {
+    if operation.contains("_nearest_") {
+        Interpolation::Nearest
+    } else if operation.contains("_linear_fixed_") {
+        Interpolation::LinearFixedPoint
+    } else {
+        Interpolation::Linear
     }
 }
 
@@ -4850,7 +4866,7 @@ mod tests {
     #[test]
     fn runner_and_filters_are_locked_to_the_myra_manifest() {
         validate_runner_manifest().expect("runner declarations match manifest");
-        assert_eq!(runner_declared_variant_count(), 127);
+        assert_eq!(runner_declared_variant_count(), 130);
 
         let mut args = test_args();
         args.operations = Some(BTreeSet::from(["not_a_real_operation".to_owned()]));
@@ -5038,10 +5054,18 @@ mod tests {
     /// Mask downscale and small-noise removal, each R8 and GREY.
     const FOURTH_EXPANSION_VARIANTS: usize = 2;
     const FOURTH_EXPANSION_CELLS: usize = 4;
-    const LATER_EXPANSION_VARIANTS: usize =
-        MASK_TOPOLOGY_EXPANSION_VARIANTS + THIRD_EXPANSION_VARIANTS + FOURTH_EXPANSION_VARIANTS;
-    const LATER_EXPANSION_CELLS: usize =
-        MASK_TOPOLOGY_EXPANSION_CELLS + THIRD_EXPANSION_CELLS + FOURTH_EXPANSION_CELLS;
+    /// Fixed-point bilinear shear, keystone and checker remap, each in the
+    /// eight direct formats.
+    const FIFTH_EXPANSION_VARIANTS: usize = 3;
+    const FIFTH_EXPANSION_CELLS: usize = 3 * 8;
+    const LATER_EXPANSION_VARIANTS: usize = MASK_TOPOLOGY_EXPANSION_VARIANTS
+        + THIRD_EXPANSION_VARIANTS
+        + FOURTH_EXPANSION_VARIANTS
+        + FIFTH_EXPANSION_VARIANTS;
+    const LATER_EXPANSION_CELLS: usize = MASK_TOPOLOGY_EXPANSION_CELLS
+        + THIRD_EXPANSION_CELLS
+        + FOURTH_EXPANSION_CELLS
+        + FIFTH_EXPANSION_CELLS;
 
     #[test]
     fn mask_topology_expansion_adds_exactly_nine_variants_and_18_cells() {
@@ -5056,11 +5080,15 @@ mod tests {
         assert_eq!(
             FULL_MATRIX_NAMED_OPERATION_VARIANTS
                 - THIRD_EXPANSION_VARIANTS
-                - FOURTH_EXPANSION_VARIANTS,
+                - FOURTH_EXPANSION_VARIANTS
+                - FIFTH_EXPANSION_VARIANTS,
             122
         );
         assert_eq!(
-            FULL_MATRIX_CELL_COUNT - THIRD_EXPANSION_CELLS - FOURTH_EXPANSION_CELLS,
+            FULL_MATRIX_CELL_COUNT
+                - THIRD_EXPANSION_CELLS
+                - FOURTH_EXPANSION_CELLS
+                - FIFTH_EXPANSION_CELLS,
             1_426
         );
     }
@@ -5068,15 +5096,42 @@ mod tests {
     #[test]
     fn third_expansion_adds_exactly_three_variants_and_28_cells() {
         assert_eq!(
-            FULL_MATRIX_NAMED_OPERATION_VARIANTS - FOURTH_EXPANSION_VARIANTS,
+            FULL_MATRIX_NAMED_OPERATION_VARIANTS
+                - FOURTH_EXPANSION_VARIANTS
+                - FIFTH_EXPANSION_VARIANTS,
             125
         );
-        assert_eq!(FULL_MATRIX_CELL_COUNT - FOURTH_EXPANSION_CELLS, 1_454);
+        assert_eq!(
+            FULL_MATRIX_CELL_COUNT - FOURTH_EXPANSION_CELLS - FIFTH_EXPANSION_CELLS,
+            1_454
+        );
         assert_eq!(
             LUMA_INPUT_FORMATS.len() * LUMA_OUTPUT_FORMATS.len()
                 + LUMA_OUTPUT_FORMATS.len()
                 + PACKED_FORMATS.len(),
             THIRD_EXPANSION_CELLS
+        );
+    }
+
+    #[test]
+    fn fixed_point_bilinear_expansion_adds_exactly_three_variants_and_24_cells() {
+        let fixed: Vec<_> = GEOMETRY_OPERATIONS
+            .iter()
+            .filter(|operation| operation.contains("_linear_fixed_"))
+            .collect();
+        assert_eq!(fixed.len(), FIFTH_EXPANSION_VARIANTS);
+        assert_eq!(fixed.len() * DIRECT_FORMATS.len(), FIFTH_EXPANSION_CELLS);
+        assert_eq!(FULL_MATRIX_NAMED_OPERATION_VARIANTS, 130);
+        assert_eq!(FULL_MATRIX_CELL_COUNT, 1_482);
+        for operation in fixed {
+            assert_eq!(
+                warp_interpolation(operation),
+                Interpolation::LinearFixedPoint
+            );
+        }
+        assert_eq!(
+            warp_interpolation("warp_affine_shear_linear_replicate"),
+            Interpolation::Linear
         );
     }
 

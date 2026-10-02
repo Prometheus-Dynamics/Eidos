@@ -1,31 +1,16 @@
 use eidos_core::CvBackendKind;
-use eidos_frame::row_execution::RowExecutionReport;
+use eidos_frame::row_execution::ExecutionSummary;
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct WarpRowExecution {
-    pub(crate) rows: RowExecutionReport,
+    pub(crate) rows: ExecutionSummary,
     pub(crate) backend: CvBackendKind,
 }
 
-/// The backend stored in an atomic row-backend accumulator.
-pub(crate) fn warp_backend_from_u8(value: u8) -> CvBackendKind {
-    [
-        CvBackendKind::X86Sse2,
-        CvBackendKind::X86Ssse3,
-        CvBackendKind::X86Sse41,
-        CvBackendKind::X86Avx2,
-        CvBackendKind::Neon,
-        CvBackendKind::PortableSimd,
-    ]
-    .into_iter()
-    .find(|&kind| kind as u8 == value)
-    .unwrap_or(CvBackendKind::ScalarSpecialized)
-}
-
 impl WarpRowExecution {
-    pub(crate) const fn scalar(rows: RowExecutionReport) -> Self {
+    pub(crate) fn scalar(rows: impl Into<ExecutionSummary>) -> Self {
         Self {
-            rows,
+            rows: rows.into(),
             backend: CvBackendKind::ScalarSpecialized,
         }
     }
@@ -41,6 +26,10 @@ pub(crate) use lane_points::{
 };
 mod linear_clamp;
 pub(crate) use linear_clamp::*;
+mod linear_fixed;
+pub(crate) use linear_fixed::*;
+mod linear_lanes;
+pub(crate) use linear_lanes::{LinearMath, linear_math};
 mod nearest_clamp;
 pub(crate) use nearest_clamp::*;
 mod remap_sampling;

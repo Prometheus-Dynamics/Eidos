@@ -35,8 +35,8 @@ constexpr std::uint64_t kFnvOffset = 14695981039346656037ULL;
 constexpr std::uint64_t kFnvPrime = 1099511628211ULL;
 constexpr double kTranslateX = 7.0;
 constexpr double kTranslateY = -5.0;
-constexpr std::size_t kFullMatrixNamedOperationVariants = 127;
-constexpr std::size_t kFullMatrixCellCount = 1'458;
+constexpr std::size_t kFullMatrixNamedOperationVariants = 130;
+constexpr std::size_t kFullMatrixCellCount = 1'482;
 constexpr std::size_t kInPlaceResetBankCapacity = 4;
 constexpr std::size_t kPyramidLevels = 4;
 constexpr std::uint8_t kMotionMaskThreshold = 8;
@@ -269,6 +269,9 @@ constexpr const char* kGeometryOperations[] = {
     "warp_perspective_keystone_linear_replicate",
     "remap_checker_offset_nearest_replicate",
     "remap_checker_offset_linear_replicate",
+    "warp_affine_shear_linear_fixed_replicate",
+    "warp_perspective_keystone_linear_fixed_replicate",
+    "remap_checker_offset_linear_fixed_replicate",
 };
 constexpr const char* kLumaArithmeticOperations[] = {
     "grayscale_absdiff_shifted_replicate_1px",
@@ -2088,6 +2091,12 @@ void run_geometry_cell(
         metadata.semantic_status = "algorithm_semantics_may_differ";
         metadata.semantic_note =
             "Linear interpolation weighting and rounding may differ from OpenCV";
+    } else if (name == "warp_affine_shear_linear_fixed_replicate" ||
+               name == "warp_perspective_keystone_linear_fixed_replicate" ||
+               name == "remap_checker_offset_linear_fixed_replicate") {
+        metadata.semantic_status = "algorithm_semantics_may_differ";
+        metadata.semantic_note =
+            "Eidos fixed-point bilinear (1/32-pixel coordinates, 15-bit weights); OpenCV 5 interpolates INTER_LINEAR in float";
     }
     auto apply = [&]() {
         const std::string_view name(operation);
@@ -2128,21 +2137,24 @@ void run_geometry_cell(
         } else if (name == "warp_affine_shear_nearest_replicate") {
             cv::warpAffine(source, output, affine_shear, output.size(),
                            cv::INTER_NEAREST | cv::WARP_INVERSE_MAP, cv::BORDER_REPLICATE);
-        } else if (name == "warp_affine_shear_linear_replicate") {
+        } else if (name == "warp_affine_shear_linear_replicate" ||
+                   name == "warp_affine_shear_linear_fixed_replicate") {
             cv::warpAffine(source, output, affine_shear, output.size(),
                            cv::INTER_LINEAR | cv::WARP_INVERSE_MAP, cv::BORDER_REPLICATE);
         } else if (name == "warp_perspective_keystone_nearest_replicate") {
             cv::warpPerspective(source, output, perspective_keystone, output.size(),
                                 cv::INTER_NEAREST | cv::WARP_INVERSE_MAP,
                                 cv::BORDER_REPLICATE);
-        } else if (name == "warp_perspective_keystone_linear_replicate") {
+        } else if (name == "warp_perspective_keystone_linear_replicate" ||
+                   name == "warp_perspective_keystone_linear_fixed_replicate") {
             cv::warpPerspective(source, output, perspective_keystone, output.size(),
                                 cv::INTER_LINEAR | cv::WARP_INVERSE_MAP,
                                 cv::BORDER_REPLICATE);
         } else if (name == "remap_checker_offset_nearest_replicate") {
             cv::remap(source, output, dense_map_x, dense_map_y,
                       cv::INTER_NEAREST, cv::BORDER_REPLICATE);
-        } else if (name == "remap_checker_offset_linear_replicate") {
+        } else if (name == "remap_checker_offset_linear_replicate" ||
+                   name == "remap_checker_offset_linear_fixed_replicate") {
             cv::remap(source, output, dense_map_x, dense_map_y,
                       cv::INTER_LINEAR, cv::BORDER_REPLICATE);
         } else {

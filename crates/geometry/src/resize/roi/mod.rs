@@ -7,10 +7,10 @@ pub(crate) fn resize_roi_nearest(
     dst_width: usize,
     dst_height: usize,
     bpp: usize,
-) -> EidosResult<eidos_frame::row_execution::RowExecutionReport> {
+) -> EidosResult<eidos_frame::row_execution::ExecutionSummary> {
     let roi_w = roi.width as usize;
     let roi_h = roi.height as usize;
-    eidos_frame::row_execution::for_each_visible_row_mut(dst, 0, |dy, dst_row| {
+    crate::helpers::for_each_work_row(dst, crate::helpers::RowWork::Kernel, |dy, dst_row| {
         let sy = roi.y as usize + dy.saturating_mul(roi_h) / dst_height;
         let src_row = src_rows.row(sy).ok_or(EidosError::InvalidFrameDescriptor {
             reason: "ROI resize source row is outside frame data",
@@ -30,10 +30,10 @@ pub(crate) fn resize_roi_linear(
     dst_width: usize,
     dst_height: usize,
     bpp: usize,
-) -> EidosResult<eidos_frame::row_execution::RowExecutionReport> {
+) -> EidosResult<eidos_frame::row_execution::ExecutionSummary> {
     let roi_w = roi.width as usize;
     let roi_h = roi.height as usize;
-    eidos_frame::row_execution::for_each_visible_row_mut(dst, 0, |dy, dst_row| {
+    crate::helpers::for_each_work_row(dst, crate::helpers::RowWork::Kernel, |dy, dst_row| {
         let fy = ((dy as f32 + 0.5) * roi_h as f32 / dst_height as f32 - 0.5)
             .clamp(0.0, (roi_h - 1) as f32);
         let y0 = roi.y as usize + fy.floor() as usize;
@@ -71,8 +71,8 @@ pub(crate) fn resize_linear(
     x_indices: &[ResizeLinearIndex],
     y_indices: &[ResizeLinearIndex],
     bpp: usize,
-) -> EidosResult<eidos_frame::row_execution::RowExecutionReport> {
-    eidos_frame::row_execution::for_each_visible_row_mut(dst, 0, |dy, dst_row| {
+) -> EidosResult<eidos_frame::row_execution::ExecutionSummary> {
+    crate::helpers::for_each_work_row(dst, crate::helpers::RowWork::Kernel, |dy, dst_row| {
         let y = y_indices[dy];
         let row0 = src_rows
             .row(y.first_index())
@@ -232,7 +232,7 @@ pub(crate) fn resize_area_downscale(
     dst_height: usize,
     dst_width: usize,
     bpp: usize,
-) -> EidosResult<eidos_frame::row_execution::RowExecutionReport> {
+) -> EidosResult<eidos_frame::row_execution::ExecutionSummary> {
     if !src_width.is_multiple_of(dst_width) || !src_height.is_multiple_of(dst_height) {
         return Err(EidosError::IncompatibleFrames {
             reason: "area resize requires integer downscale ratios",
@@ -241,7 +241,7 @@ pub(crate) fn resize_area_downscale(
     let scale_x = src_width / dst_width;
     let scale_y = src_height / dst_height;
     let area = (scale_x * scale_y) as u32;
-    eidos_frame::row_execution::for_each_visible_row_mut(dst, 0, |dy, dst_row| {
+    crate::helpers::for_each_work_row(dst, crate::helpers::RowWork::Kernel, |dy, dst_row| {
         for dx in 0..dst_width {
             let mut sums = [0u32; 4];
             for oy in 0..scale_y {

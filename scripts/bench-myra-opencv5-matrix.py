@@ -31,7 +31,7 @@ EXPECTED_FULL_CATEGORY_CELLS = {
     "color_to_luma": 12,
     "colorspace": 216,
     "filter": 144,
-    "geometry": 176,
+    "geometry": 200,
     "luma": 480,
     "luma_adjust": 16,
     "luma_arithmetic": 100,
@@ -45,7 +45,7 @@ EXPECTED_FULL_CATEGORY_CELLS = {
     "sharpen": 4,
 }
 EXPECTED_FULL_CELLS = sum(EXPECTED_FULL_CATEGORY_CELLS.values())
-EXPECTED_FULL_NAMED_OPERATION_VARIANTS = 127
+EXPECTED_FULL_NAMED_OPERATION_VARIANTS = 130
 IN_PLACE_RESET_BANK_CAPACITY = 4
 IN_PLACE_BATCH_TIMING = (
     "logical batch split into reset-bank chunks; reset copies excluded and timed chunk durations summed"

@@ -7,24 +7,6 @@ pub(crate) use vector::{HalfRow, half_lanes, linear_double_lanes};
 #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
 mod x86;
 
-/// The row policy for a downscale whose work scales with `source_bytes`
-/// rather than its smaller output: Rayon when the automatic gate accepts the
-/// source, otherwise [`Auto`], which then weighs the output as before.
-///
-/// [`Auto`]: eidos_frame::row_execution::RowExecutionPolicy::Auto
-fn source_weighted_policy(
-    dst_height: usize,
-    source_bytes: usize,
-    hint: eidos_frame::row_execution::RowExecutionWorkHint,
-) -> eidos_frame::row_execution::RowExecutionPolicy {
-    use eidos_frame::row_execution::{RowExecutionPolicy, auto_prefers_rayon_with_hint};
-    if auto_prefers_rayon_with_hint(dst_height, source_bytes, hint) {
-        RowExecutionPolicy::Rayon
-    } else {
-        RowExecutionPolicy::Auto
-    }
-}
-
 pub(crate) fn resize_area_half_fast(
     src_rows: &eidos_core::VisibleRows<'_>,
     dst: &mut eidos_core::FrameLease,
@@ -34,7 +16,7 @@ pub(crate) fn resize_area_half_fast(
     dst_height: usize,
     bpp: usize,
 ) -> Option<(
-    EidosResult<eidos_frame::row_execution::RowExecutionReport>,
+    EidosResult<eidos_frame::row_execution::ExecutionSummary>,
     CvBackendKind,
 )> {
     if !matches!(bpp, 1 | 3 | 4)
@@ -44,56 +26,61 @@ pub(crate) fn resize_area_half_fast(
         return None;
     }
 
+    // The work scales with the source, which the rows read whole.
+    let parallel = crate::helpers::rayon_pays(
+        dst_height,
+        src_width.saturating_mul(src_height).saturating_mul(bpp),
+        crate::helpers::RowWork::Light,
+    );
     let (result, backend) =
         eidos_frame::backend_tally::tally(CvBackendKind::ScalarSpecialized, || {
-            eidos_frame::row_execution::for_each_visible_row_mut_with_hint(
-                dst,
-                0,
-                eidos_frame::row_execution::RowExecutionWorkHint::BandwidthBound,
-                |dy, dst_row| {
-                    let row0 = src_rows
-                        .row(dy * 2)
-                        .ok_or(EidosError::InvalidFrameDescriptor {
-                            reason: "area resize source row is outside frame data",
-                        })?;
-                    let row1 =
-                        src_rows
-                            .row(dy * 2 + 1)
-                            .ok_or(EidosError::InvalidFrameDescriptor {
-                                reason: "area resize source row is outside frame data",
-                            })?;
-                    let src0 = row0.data();
-                    let src1 = row1.data();
-                    let src_row_bytes = src_width.saturating_mul(bpp);
-                    let dst_row_bytes = dst_width.saturating_mul(bpp);
-                    if src0.len() < src_row_bytes
-                        || src1.len() < src_row_bytes
-                        || dst_row.len() < dst_row_bytes
-                    {
-                        return Err(EidosError::InvalidFrameDescriptor {
-                            reason: "area resize row is shorter than visible width",
-                        });
-                    }
-                    let backend = resize_area_half_row_u8(
-                        &src0[..src_row_bytes],
-                        &src1[..src_row_bytes],
-                        &mut dst_row[..dst_row_bytes],
-                        bpp,
-                    );
-                    eidos_frame::backend_tally::note(backend, dst_width);
-                    Ok(())
-                },
-            )
+            crate::helpers::for_each_row(dst, parallel, |dy, dst_row| {
+                let row0 = src_rows
+                    .row(dy * 2)
+                    .ok_or(EidosError::InvalidFrameDescriptor {
+                        reason: "area resize source row is outside frame data",
+                    })?;
+                let row1 = src_rows
+                    .row(dy * 2 + 1)
+                    .ok_or(EidosError::InvalidFrameDescriptor {
+                        reason: "area resize source row is outside frame data",
+                    })?;
+                let src0 = row0.data();
+                let src1 = row1.data();
+                let src_row_bytes = src_width.saturating_mul(bpp);
+                let dst_row_bytes = dst_width.saturating_mul(bpp);
+                if src0.len() < src_row_bytes
+                    || src1.len() < src_row_bytes
+                    || dst_row.len() < dst_row_bytes
+                {
+                    return Err(EidosError::InvalidFrameDescriptor {
+                        reason: "area resize row is shorter than visible width",
+                    });
+                }
+                let backend = resize_area_half_row_u8(
+                    &src0[..src_row_bytes],
+                    &src1[..src_row_bytes],
+                    &mut dst_row[..dst_row_bytes],
+                    bpp,
+                );
+                eidos_frame::backend_tally::note(backend, dst_width);
+                Ok(())
+            })
         });
     Some((result, backend))
 }
 
-/// Exact half-pixel bilinear enlargement for a 2x scale in both dimensions.
+/// Exact half-pixel bilinear enlargement for a 2x scale in both dimensions,
+/// on Rayon bands of output rows.
 ///
 /// For this ratio every interior coefficient is either 1/4 or 3/4. Walking
 /// adjacent source pixels directly avoids coordinate maps, indirect gathers,
 /// and general fixed-point multiplies. The two truncation stages intentionally
-/// match OpenCV `INTER_LINEAR`'s 11-bit u8 implementation.
+/// match OpenCV `INTER_LINEAR`'s 11-bit u8 implementation. Both output rows
+/// of a source interval share one horizontal pass; serially the plane is
+/// one band, and Rayon bands hold an even number of rows, so only the rows
+/// at band edges are written alone. Rayon rows written one at a time, as
+/// before, ran 2-4x slower on four workers than the serial pairs.
 pub(crate) fn resize_linear_double_fast(
     src_rows: &eidos_core::VisibleRows<'_>,
     dst: &mut eidos_core::FrameLease,
@@ -103,7 +90,7 @@ pub(crate) fn resize_linear_double_fast(
     dst_height: usize,
     bpp: usize,
 ) -> Option<(
-    EidosResult<eidos_frame::row_execution::RowExecutionReport>,
+    EidosResult<eidos_frame::row_execution::ExecutionSummary>,
     CvBackendKind,
 )> {
     if !matches!(bpp, 1 | 3 | 4)
@@ -112,240 +99,167 @@ pub(crate) fn resize_linear_double_fast(
     {
         return None;
     }
-
-    let result = eidos_frame::row_execution::for_each_visible_row_mut_with_hint(
-        dst,
-        0,
-        eidos_frame::row_execution::RowExecutionWorkHint::ComputeHeavy,
-        |dy, dst_row| {
-            let (y0, y1, top_multiplier, bottom_multiplier) = if dy == 0 {
-                (0, 0, 1, 3)
-            } else if dy + 1 == dst_height {
-                (src_height - 1, src_height - 1, 3, 1)
-            } else {
-                let y0 = (dy - 1) / 2;
-                if dy & 1 == 1 {
-                    (y0, y0 + 1, 3, 1)
-                } else {
-                    (y0, y0 + 1, 1, 3)
-                }
-            };
-            let row0 = src_rows.row(y0).ok_or(EidosError::InvalidFrameDescriptor {
-                reason: "linear-double source row is outside frame data",
-            })?;
-            let row1 = src_rows.row(y1).ok_or(EidosError::InvalidFrameDescriptor {
-                reason: "linear-double source row is outside frame data",
-            })?;
-            let source_bytes = src_width.saturating_mul(bpp);
-            let destination_bytes = dst_width.saturating_mul(bpp);
-            if row0.data().len() < source_bytes
-                || row1.data().len() < source_bytes
-                || dst_row.len() < destination_bytes
-            {
-                return Err(EidosError::InvalidFrameDescriptor {
-                    reason: "linear-double row is shorter than the visible width",
-                });
-            }
-            let row0 = &row0.data()[..source_bytes];
-            let row1 = &row1.data()[..source_bytes];
-            let dst_row = &mut dst_row[..destination_bytes];
-            match bpp {
-                1 => resize_linear_double_row::<1>(
-                    row0,
-                    row1,
-                    dst_row,
-                    top_multiplier,
-                    bottom_multiplier,
-                ),
-                3 => resize_linear_double_row::<3>(
-                    row0,
-                    row1,
-                    dst_row,
-                    top_multiplier,
-                    bottom_multiplier,
-                ),
-                4 => resize_linear_double_row::<4>(
-                    row0,
-                    row1,
-                    dst_row,
-                    top_multiplier,
-                    bottom_multiplier,
-                ),
-                _ => unreachable!("validated linear-double bytes per pixel"),
-            }
-            Ok(())
-        },
+    let shape = LinearDoubleShape {
+        src_height,
+        dst_height,
+        source_bytes: src_width.saturating_mul(bpp),
+        destination_bytes: dst_width.saturating_mul(bpp),
+        bpp,
+    };
+    let parallel = crate::helpers::rayon_pays(
+        dst_height,
+        dst_height.saturating_mul(shape.destination_bytes),
+        crate::helpers::RowWork::Kernel,
     );
-    Some((result, CvBackendKind::ScalarSpecialized))
-}
-
-/// Serial companion to [`resize_linear_double_fast`] that emits both output
-/// rows belonging to one source-row interval in a single pass.
-///
-/// The general row executor deliberately presents one mutable row at a time so
-/// it can safely split work for Rayon. When execution is known to be serial,
-/// pairing the rows avoids repeating the horizontal interpolation for the
-/// upper and lower quarter-pixel samples. Stride padding remains untouched.
-pub(crate) fn resize_linear_double_paired_serial_fast(
-    src_rows: &eidos_core::VisibleRows<'_>,
-    dst: &mut eidos_core::FrameLease,
-    src_width: usize,
-    src_height: usize,
-    dst_width: usize,
-    dst_height: usize,
-    bpp: usize,
-) -> Option<(EidosResult<()>, CvBackendKind)> {
-    if !matches!(bpp, 1 | 3 | 4)
-        || dst_width != src_width.saturating_mul(2)
-        || dst_height != src_height.saturating_mul(2)
-    {
-        return None;
-    }
-
-    let mut backend = CvBackendKind::ScalarSpecialized;
-    let result = (|| {
-        let destination_bytes = dst_width.saturating_mul(bpp);
-        let shape = dst.plane_shape(0)?;
-        if shape.height != dst_height
-            || shape.row_bytes < destination_bytes
-            || shape.stride < destination_bytes
-        {
-            return Err(EidosError::InvalidFrameDescriptor {
-                reason: "linear-double destination layout is incompatible with its dimensions",
-            });
-        }
-
-        // Materialize owned storage and run Styx's complete writable-layout
-        // validation before borrowing the raw plane span below.
-        {
-            let rows = dst.visible_rows_mut(0)?;
-            if rows.len() != dst_height || rows.row_bytes() < destination_bytes {
-                return Err(EidosError::InvalidFrameDescriptor {
-                    reason: "linear-double destination rows are shorter than the visible width",
-                });
-            }
-        }
-
-        let required_span = (dst_height - 1)
-            .checked_mul(shape.stride)
-            .and_then(|prefix| prefix.checked_add(destination_bytes))
-            .ok_or(EidosError::InvalidFrameDescriptor {
-                reason: "linear-double destination plane span overflowed",
-            })?;
-        let mut planes = dst.planes_mut();
-        let plane = planes
-            .get_mut(0)
-            .ok_or(EidosError::InvalidFrameDescriptor {
-                reason: "linear-double destination plane is missing",
-            })?;
-        let actual_len = plane.data().len();
-        let data = plane
-            .data()
-            .get_mut(..required_span)
-            .ok_or_else(|| EidosError::InvalidFrameLayout {
-                reason: format!(
-                    "linear-double destination plane is too small: expected {required_span} bytes, got {actual_len}"
-                ),
-            })?;
-
-        let first_source = src_rows.row(0).ok_or(EidosError::InvalidFrameDescriptor {
-            reason: "linear-double first source row is outside frame data",
-        })?;
-        let source_bytes = src_width.saturating_mul(bpp);
-        if first_source.data().len() < source_bytes {
-            return Err(EidosError::InvalidFrameDescriptor {
-                reason: "linear-double source row is shorter than the visible width",
-            });
-        }
-        let first_source = &first_source.data()[..source_bytes];
-        resize_linear_double_row_dispatch(
-            first_source,
-            first_source,
-            &mut data[..destination_bytes],
-            1,
-            3,
-            bpp,
-        );
-
-        for source_y in 0..src_height.saturating_sub(1) {
-            let row0 = src_rows
-                .row(source_y)
-                .ok_or(EidosError::InvalidFrameDescriptor {
-                    reason: "linear-double source row is outside frame data",
-                })?;
-            let row1 = src_rows
-                .row(source_y + 1)
-                .ok_or(EidosError::InvalidFrameDescriptor {
-                    reason: "linear-double source row is outside frame data",
-                })?;
-            if row0.data().len() < source_bytes || row1.data().len() < source_bytes {
-                return Err(EidosError::InvalidFrameDescriptor {
-                    reason: "linear-double source row is shorter than the visible width",
-                });
-            }
-
-            let upper_y = source_y * 2 + 1;
-            let lower_y = upper_y + 1;
-            let upper_start = upper_y * shape.stride;
-            let lower_start = lower_y * shape.stride;
-            let (before_lower, lower_and_after) = data.split_at_mut(lower_start);
-            let upper = before_lower
-                .get_mut(upper_start..upper_start + destination_bytes)
-                .ok_or(EidosError::InvalidFrameDescriptor {
-                    reason: "linear-double upper destination row is outside frame data",
-                })?;
-            let lower = lower_and_after.get_mut(..destination_bytes).ok_or(
-                EidosError::InvalidFrameDescriptor {
-                    reason: "linear-double lower destination row is outside frame data",
-                },
-            )?;
-            backend = resize_linear_double_row_pair_dispatch(
-                &row0.data()[..source_bytes],
-                &row1.data()[..source_bytes],
-                upper,
-                lower,
-                bpp,
-            );
-        }
-
-        let last_source =
-            src_rows
-                .row(src_height - 1)
-                .ok_or(EidosError::InvalidFrameDescriptor {
-                    reason: "linear-double last source row is outside frame data",
-                })?;
-        if last_source.data().len() < source_bytes {
-            return Err(EidosError::InvalidFrameDescriptor {
-                reason: "linear-double source row is shorter than the visible width",
-            });
-        }
-        let last_start = (dst_height - 1) * shape.stride;
-        let last_destination = data
-            .get_mut(last_start..last_start + destination_bytes)
-            .ok_or(EidosError::InvalidFrameDescriptor {
-                reason: "linear-double last destination row is outside frame data",
-            })?;
-        let last_source = &last_source.data()[..source_bytes];
-        resize_linear_double_row_dispatch(last_source, last_source, last_destination, 3, 1, bpp);
-        Ok(())
-    })();
+    let band_rows = if parallel {
+        crate::helpers::rayon_band_rows(dst_height, 2)
+    } else {
+        dst_height
+    };
+    let (result, backend) =
+        eidos_frame::backend_tally::tally(CvBackendKind::ScalarSpecialized, || {
+            crate::helpers::for_each_band(dst, parallel, band_rows, |start, band| {
+                linear_double_band(src_rows, band.data, band.stride, start, band.rows, shape)
+            })
+        });
     Some((result, backend))
 }
 
-#[inline]
-fn resize_linear_double_row_dispatch(
+/// The geometry of a linear-double resize.
+#[derive(Clone, Copy)]
+struct LinearDoubleShape {
+    src_height: usize,
+    dst_height: usize,
+    source_bytes: usize,
+    destination_bytes: usize,
+    bpp: usize,
+}
+
+/// Writes output rows `start..start + rows` of a linear-double resize into
+/// `data`, whose row `i` starts at `i * stride`, and notes their backend.
+/// Both rows of an interval inside the range share one pass; the first and
+/// last output rows, and rows whose partner lies outside the range, are
+/// written alone.
+fn linear_double_band(
+    src_rows: &eidos_core::VisibleRows<'_>,
+    data: &mut [u8],
+    stride: usize,
+    start: usize,
+    rows: usize,
+    shape: LinearDoubleShape,
+) -> EidosResult<()> {
+    let source = |y: usize| {
+        src_rows
+            .row(y)
+            .and_then(|row| row.data().get(..shape.source_bytes))
+            .ok_or(EidosError::InvalidFrameDescriptor {
+                reason: "linear-double source row is outside frame data",
+            })
+    };
+    let pixels = shape.destination_bytes / shape.bpp;
+    let mut local = 0;
+    while local < rows {
+        let y = start + local;
+        let row_start = local * stride;
+        let destination = row_start..row_start + shape.destination_bytes;
+        if y == 0 || y + 1 == shape.dst_height {
+            // The outer rows only interpolate horizontally.
+            let row = source(if y == 0 { 0 } else { shape.src_height - 1 })?;
+            let dst = data.get_mut(destination).ok_or(LINEAR_DOUBLE_SHORT_ROW)?;
+            let backend = resize_linear_double_single(row, row, dst, y != 0, shape.bpp);
+            eidos_frame::backend_tally::note(backend, pixels);
+            local += 1;
+            continue;
+        }
+        // Row `2i + 1` is the upper and `2i + 2` the lower row of interval `i`.
+        let interval = (y - 1) / 2;
+        let (top, bottom) = (source(interval)?, source(interval + 1)?);
+        if y % 2 == 1 && local + 1 < rows && y + 2 < shape.dst_height {
+            let (before_lower, lower_and_after) = data.split_at_mut(row_start + stride);
+            let upper = before_lower
+                .get_mut(destination)
+                .ok_or(LINEAR_DOUBLE_SHORT_ROW)?;
+            let lower = lower_and_after
+                .get_mut(..shape.destination_bytes)
+                .ok_or(LINEAR_DOUBLE_SHORT_ROW)?;
+            let backend =
+                resize_linear_double_row_pair_dispatch(top, bottom, upper, lower, shape.bpp);
+            eidos_frame::backend_tally::note(backend, 2 * pixels);
+            local += 2;
+        } else {
+            let dst = data.get_mut(destination).ok_or(LINEAR_DOUBLE_SHORT_ROW)?;
+            let backend = resize_linear_double_single(top, bottom, dst, y % 2 == 1, shape.bpp);
+            eidos_frame::backend_tally::note(backend, pixels);
+            local += 1;
+        }
+    }
+    Ok(())
+}
+
+const LINEAR_DOUBLE_SHORT_ROW: EidosError = EidosError::InvalidFrameDescriptor {
+    reason: "linear-double destination row is outside frame data",
+};
+
+/// Writes one linear-double row alone: the upper row of an interval
+/// (`top_near`, the top row weighted three) or the lower one, and returns
+/// the backend. The lanes write the interior where [`linear_double_lanes`]
+/// holds; the first and last output pixels only interpolate vertically.
+fn resize_linear_double_single(
+    row0: &[u8],
+    row1: &[u8],
+    dst: &mut [u8],
+    top_near: bool,
+    bpp: usize,
+) -> CvBackendKind {
+    match (bpp, top_near) {
+        (1, true) => resize_linear_double_single_bpp::<1, true>(row0, row1, dst),
+        (1, false) => resize_linear_double_single_bpp::<1, false>(row0, row1, dst),
+        (3, true) => resize_linear_double_single_bpp::<3, true>(row0, row1, dst),
+        (3, false) => resize_linear_double_single_bpp::<3, false>(row0, row1, dst),
+        (4, true) => resize_linear_double_single_bpp::<4, true>(row0, row1, dst),
+        (4, false) => resize_linear_double_single_bpp::<4, false>(row0, row1, dst),
+        _ => unreachable!("validated linear-double bytes per pixel"),
+    }
+}
+
+fn resize_linear_double_single_bpp<const BPP: usize, const TOP_NEAR: bool>(
+    row0: &[u8],
+    row1: &[u8],
+    dst: &mut [u8],
+) -> CvBackendKind {
+    if linear_double_lanes(BPP) && !row0.is_empty() {
+        let backend = vector::linear_double_row::<BPP, TOP_NEAR>([row0, row1], dst);
+        let (last, destination_last) = (row0.len() - BPP, dst.len() - BPP);
+        for channel in 0..BPP {
+            for (source, destination) in [
+                (channel, channel),
+                (last + channel, destination_last + channel),
+            ] {
+                let top = u32::from(row0[source]) * 4;
+                let bottom = u32::from(row1[source]) * 4;
+                dst[destination] = opencv_linear_2x_vertical::<TOP_NEAR>(top, bottom);
+            }
+        }
+        return backend;
+    }
+    resize_linear_double_row_impl::<BPP, TOP_NEAR>(row0, row1, dst);
+    CvBackendKind::ScalarSpecialized
+}
+
+/// One linear-double row of the scalar word code by its vertical
+/// multipliers, for the tests' expected rows.
+#[cfg(test)]
+fn resize_linear_double_row<const BPP: usize>(
     row0: &[u8],
     row1: &[u8],
     dst: &mut [u8],
     top_multiplier: u32,
     bottom_multiplier: u32,
-    bpp: usize,
 ) {
-    match bpp {
-        1 => resize_linear_double_row::<1>(row0, row1, dst, top_multiplier, bottom_multiplier),
-        3 => resize_linear_double_row::<3>(row0, row1, dst, top_multiplier, bottom_multiplier),
-        4 => resize_linear_double_row::<4>(row0, row1, dst, top_multiplier, bottom_multiplier),
-        _ => unreachable!("validated linear-double bytes per pixel"),
+    match (top_multiplier, bottom_multiplier) {
+        (3, 1) => resize_linear_double_row_impl::<BPP, true>(row0, row1, dst),
+        (1, 3) => resize_linear_double_row_impl::<BPP, false>(row0, row1, dst),
+        _ => unreachable!("linear-double vertical multipliers are one and three"),
     }
 }
 
@@ -362,21 +276,6 @@ fn resize_linear_double_row_pair_dispatch(
         3 => resize_linear_double_row_pair::<3>(row0, row1, upper, lower),
         4 => resize_linear_double_row_pair::<4>(row0, row1, upper, lower),
         _ => unreachable!("validated linear-double bytes per pixel"),
-    }
-}
-
-#[inline]
-fn resize_linear_double_row<const BPP: usize>(
-    row0: &[u8],
-    row1: &[u8],
-    dst: &mut [u8],
-    top_multiplier: u32,
-    bottom_multiplier: u32,
-) {
-    match (top_multiplier, bottom_multiplier) {
-        (3, 1) => resize_linear_double_row_impl::<BPP, true>(row0, row1, dst),
-        (1, 3) => resize_linear_double_row_impl::<BPP, false>(row0, row1, dst),
-        _ => unreachable!("linear-double vertical multipliers are one and three"),
     }
 }
 
@@ -953,7 +852,7 @@ pub(crate) fn resize_area_quarter_fast(
     dst_height: usize,
     bpp: usize,
 ) -> Option<(
-    EidosResult<eidos_frame::row_execution::RowExecutionReport>,
+    EidosResult<eidos_frame::row_execution::ExecutionSummary>,
     CvBackendKind,
 )> {
     if !matches!(bpp, 1 | 3 | 4)
@@ -963,58 +862,58 @@ pub(crate) fn resize_area_quarter_fast(
         return None;
     }
 
-    let result = eidos_frame::row_execution::for_each_visible_row_mut_with_hint(
-        dst,
-        0,
-        eidos_frame::row_execution::RowExecutionWorkHint::ComputeHeavy,
-        |dy, dst_row| {
-            let row0 = src_rows
-                .row(dy * 4)
-                .ok_or(EidosError::InvalidFrameDescriptor {
-                    reason: "area resize source row is outside frame data",
-                })?;
-            let row1 = src_rows
-                .row(dy * 4 + 1)
-                .ok_or(EidosError::InvalidFrameDescriptor {
-                    reason: "area resize source row is outside frame data",
-                })?;
-            let row2 = src_rows
-                .row(dy * 4 + 2)
-                .ok_or(EidosError::InvalidFrameDescriptor {
-                    reason: "area resize source row is outside frame data",
-                })?;
-            let row3 = src_rows
-                .row(dy * 4 + 3)
-                .ok_or(EidosError::InvalidFrameDescriptor {
-                    reason: "area resize source row is outside frame data",
-                })?;
-            let src_row_bytes = src_width.saturating_mul(bpp);
-            let dst_row_bytes = dst_width.saturating_mul(bpp);
-            if row0.data().len() < src_row_bytes
-                || row1.data().len() < src_row_bytes
-                || row2.data().len() < src_row_bytes
-                || row3.data().len() < src_row_bytes
-                || dst_row.len() < dst_row_bytes
-            {
-                return Err(EidosError::InvalidFrameDescriptor {
-                    reason: "area resize row is shorter than visible width",
-                });
-            }
-            let rows = [
-                &row0.data()[..src_row_bytes],
-                &row1.data()[..src_row_bytes],
-                &row2.data()[..src_row_bytes],
-                &row3.data()[..src_row_bytes],
-            ];
-            match bpp {
-                1 => resize_area_quarter_row::<1>(rows, &mut dst_row[..dst_row_bytes]),
-                3 => resize_area_quarter_row::<3>(rows, &mut dst_row[..dst_row_bytes]),
-                4 => resize_area_quarter_row::<4>(rows, &mut dst_row[..dst_row_bytes]),
-                _ => unreachable!("validated quarter-area bytes per pixel"),
-            }
-            Ok(())
-        },
+    let parallel = crate::helpers::rayon_pays(
+        dst_height,
+        src_width.saturating_mul(src_height).saturating_mul(bpp),
+        crate::helpers::RowWork::Light,
     );
+    let result = crate::helpers::for_each_row(dst, parallel, |dy, dst_row| {
+        let row0 = src_rows
+            .row(dy * 4)
+            .ok_or(EidosError::InvalidFrameDescriptor {
+                reason: "area resize source row is outside frame data",
+            })?;
+        let row1 = src_rows
+            .row(dy * 4 + 1)
+            .ok_or(EidosError::InvalidFrameDescriptor {
+                reason: "area resize source row is outside frame data",
+            })?;
+        let row2 = src_rows
+            .row(dy * 4 + 2)
+            .ok_or(EidosError::InvalidFrameDescriptor {
+                reason: "area resize source row is outside frame data",
+            })?;
+        let row3 = src_rows
+            .row(dy * 4 + 3)
+            .ok_or(EidosError::InvalidFrameDescriptor {
+                reason: "area resize source row is outside frame data",
+            })?;
+        let src_row_bytes = src_width.saturating_mul(bpp);
+        let dst_row_bytes = dst_width.saturating_mul(bpp);
+        if row0.data().len() < src_row_bytes
+            || row1.data().len() < src_row_bytes
+            || row2.data().len() < src_row_bytes
+            || row3.data().len() < src_row_bytes
+            || dst_row.len() < dst_row_bytes
+        {
+            return Err(EidosError::InvalidFrameDescriptor {
+                reason: "area resize row is shorter than visible width",
+            });
+        }
+        let rows = [
+            &row0.data()[..src_row_bytes],
+            &row1.data()[..src_row_bytes],
+            &row2.data()[..src_row_bytes],
+            &row3.data()[..src_row_bytes],
+        ];
+        match bpp {
+            1 => resize_area_quarter_row::<1>(rows, &mut dst_row[..dst_row_bytes]),
+            3 => resize_area_quarter_row::<3>(rows, &mut dst_row[..dst_row_bytes]),
+            4 => resize_area_quarter_row::<4>(rows, &mut dst_row[..dst_row_bytes]),
+            _ => unreachable!("validated quarter-area bytes per pixel"),
+        }
+        Ok(())
+    });
     Some((result, CvBackendKind::ScalarSpecialized))
 }
 
@@ -1059,7 +958,7 @@ pub(crate) fn resize_nearest_integer_downscale_fast(
     dst_height: usize,
     bpp: usize,
 ) -> Option<(
-    EidosResult<eidos_frame::row_execution::RowExecutionReport>,
+    EidosResult<eidos_frame::row_execution::ExecutionSummary>,
     CvBackendKind,
 )> {
     if !matches!(bpp, 1 | 3 | 4) || dst_width == 0 || dst_height == 0 {
@@ -1075,39 +974,38 @@ pub(crate) fn resize_nearest_integer_downscale_fast(
         return None;
     }
 
-    let hint = eidos_frame::row_execution::RowExecutionWorkHint::BandwidthBound;
-    let policy = source_weighted_policy(dst_height, src_width * bpp * src_height, hint);
+    // The rows read whole source lines, so the source weighs the copy.
+    let parallel = crate::helpers::rayon_pays(
+        dst_height,
+        src_width.saturating_mul(src_height).saturating_mul(bpp),
+        crate::helpers::RowWork::Copy,
+    );
     let (result, backend) =
         eidos_frame::backend_tally::tally(CvBackendKind::ScalarSpecialized, || {
-            eidos_frame::row_execution::for_each_visible_row_mut_with_policy_and_hint(
-                dst,
-                0,
-                policy,
-                hint,
-                |dy, dst_row| {
-                    let src_row = src_rows.row(dy * factor_y).ok_or(
-                        EidosError::InvalidFrameDescriptor {
+            crate::helpers::for_each_row(dst, parallel, |dy, dst_row| {
+                let src_row =
+                    src_rows
+                        .row(dy * factor_y)
+                        .ok_or(EidosError::InvalidFrameDescriptor {
                             reason: "nearest integer downscale source row is outside frame data",
-                        },
-                    )?;
-                    let src = src_row.data();
-                    let needed_src = src_width.saturating_mul(bpp);
-                    let needed_dst = dst_width.saturating_mul(bpp);
-                    if src.len() < needed_src || dst_row.len() < needed_dst {
-                        return Err(EidosError::InvalidFrameDescriptor {
-                            reason: "nearest integer downscale row is shorter than visible width",
-                        });
-                    }
-                    let backend = resize_nearest_integer_row(
-                        &src[..needed_src],
-                        &mut dst_row[..needed_dst],
-                        factor_x,
-                        bpp,
-                    );
-                    eidos_frame::backend_tally::note(backend, dst_width);
-                    Ok(())
-                },
-            )
+                        })?;
+                let src = src_row.data();
+                let needed_src = src_width.saturating_mul(bpp);
+                let needed_dst = dst_width.saturating_mul(bpp);
+                if src.len() < needed_src || dst_row.len() < needed_dst {
+                    return Err(EidosError::InvalidFrameDescriptor {
+                        reason: "nearest integer downscale row is shorter than visible width",
+                    });
+                }
+                let backend = resize_nearest_integer_row(
+                    &src[..needed_src],
+                    &mut dst_row[..needed_dst],
+                    factor_x,
+                    bpp,
+                );
+                eidos_frame::backend_tally::note(backend, dst_width);
+                Ok(())
+            })
         });
     Some((result, backend))
 }
@@ -1128,7 +1026,7 @@ pub(crate) fn resize_nearest_integer_upscale_fast(
     dst_height: usize,
     bpp: usize,
 ) -> Option<(
-    EidosResult<eidos_frame::row_execution::RowExecutionReport>,
+    EidosResult<eidos_frame::row_execution::ExecutionSummary>,
     CvBackendKind,
 )> {
     if !matches!(bpp, 1 | 3 | 4) || src_width == 0 || src_height == 0 {
@@ -1144,11 +1042,8 @@ pub(crate) fn resize_nearest_integer_upscale_fast(
         return None;
     }
 
-    let result = eidos_frame::row_execution::for_each_visible_row_mut_with_hint(
-        dst,
-        0,
-        eidos_frame::row_execution::RowExecutionWorkHint::BandwidthBound,
-        |dy, dst_row| {
+    let result =
+        crate::helpers::for_each_work_row(dst, crate::helpers::RowWork::Copy, |dy, dst_row| {
             let src_row =
                 src_rows
                     .row(dy / factor_y)
@@ -1169,8 +1064,7 @@ pub(crate) fn resize_nearest_integer_upscale_fast(
                 bpp,
             );
             Ok(())
-        },
-    );
+        });
     Some((result, CvBackendKind::ScalarSpecialized))
 }
 
@@ -1377,6 +1271,7 @@ fn resize_nearest_integer_row(
     }
     match bpp {
         1 => resize_nearest_integer_row_u8_scalar(src, dst, factor_x),
+        3 if factor_x == 4 => resize_nearest_quarter_row_packed3_scalar(src, dst),
         3 => resize_nearest_integer_row_packed3_scalar(src, dst, factor_x),
         4 if factor_x == 4 => resize_nearest_quarter_row_packed4_scalar(src, dst),
         4 => resize_nearest_integer_row_packed4_scalar(src, dst, factor_x),
@@ -1404,6 +1299,16 @@ fn resize_nearest_integer_row_packed4_scalar(src: &[u8], dst: &mut [u8], factor_
     for (dx, out) in dst.chunks_exact_mut(4).enumerate() {
         let start = dx * factor_x * 4;
         out.copy_from_slice(&src[start..start + 4]);
+    }
+}
+
+/// Keeps the first pixel of every four three-byte pixels; fixed-size chunks
+/// leave no bounds check per pixel, which the dynamic-factor row pays.
+fn resize_nearest_quarter_row_packed3_scalar(src: &[u8], dst: &mut [u8]) {
+    let (sources, _) = src.as_chunks::<12>();
+    let (destinations, _) = dst.as_chunks_mut::<3>();
+    for (source, destination) in sources.iter().zip(destinations) {
+        *destination = [source[0], source[1], source[2]];
     }
 }
 

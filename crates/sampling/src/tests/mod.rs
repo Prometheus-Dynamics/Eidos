@@ -819,6 +819,82 @@ pub(super) fn sampling_ops_match_free_functions_and_report_their_route() {
     assert_eq!(sampler.metrics().selected_backend, CvBackendKind::Scalar);
 }
 
+/// Identity remap rows and in-frame patch rows are copied whole; they hold
+/// the luma `sample_luma` reads, also where packed sources derive it.
+#[test]
+fn copied_remap_and_patch_rows_match_per_sample_luma() {
+    let (width, height) = (37usize, 9usize);
+    for format in [FixtureFormat::R8, FixtureFormat::Rgb3, FixtureFormat::Rgba] {
+        let frame = FrameFixture::new(FixtureSize {
+            width: width as u32,
+            height: height as u32,
+        })
+        .format(format)
+        .stride_padding(3)
+        .pattern(FixturePattern::DeterministicNoise {
+            seed: 29,
+            low: 0,
+            high: 255,
+        })
+        .build()
+        .expect("frame");
+        let source = luma_source(&frame, LumaPolicy::PreferNative).expect("luma");
+        let rows = source.rows().expect("rows");
+        let size = SampleSize { width, height };
+        let expected = |border: BorderMode, x: i32, y: i32| {
+            sample_luma(border, rows, width, height, x, y).expect("sample")
+        };
+        let points = (0..height)
+            .flat_map(|y| {
+                (0..width).map(move |x| RemapPoint {
+                    x: x as f32,
+                    y: y as f32,
+                })
+            })
+            .collect::<Vec<_>>();
+        let map = DenseRemapMap::new(width, height, points).unwrap();
+        let mut out = vec![0u8; width * height];
+        fill_luma_remap_nearest(BorderMode::Clamp, rows, size, &map, &mut out).unwrap();
+        for (index, &value) in out.iter().enumerate() {
+            let (x, y) = ((index % width) as i32, (index / width) as i32);
+            assert_eq!(
+                value,
+                expected(BorderMode::Clamp, x, y),
+                "{format:?} ({x}, {y})"
+            );
+        }
+        // Patches inside, across each edge and outside the frame.
+        let patch = SampleSize {
+            width: 11,
+            height: 4,
+        };
+        for (origin_x, origin_y) in [(0, 0), (26, 5), (-3, 2), (30, -2), (5, 7), (-20, -9)] {
+            for border in [BorderMode::Clamp, BorderMode::Constant(7)] {
+                let mut out = vec![0u8; patch.width * patch.height];
+                fill_luma_patch(
+                    border,
+                    rows,
+                    size,
+                    PatchOrigin {
+                        x: origin_x,
+                        y: origin_y,
+                    },
+                    patch,
+                    &mut out,
+                )
+                .unwrap();
+                for (index, &value) in out.iter().enumerate() {
+                    let (x, y) = (
+                        origin_x + (index % patch.width) as i32,
+                        origin_y + (index / patch.width) as i32,
+                    );
+                    assert_eq!(value, expected(border, x, y), "{format:?} ({x}, {y})");
+                }
+            }
+        }
+    }
+}
+
 /// Dense remaps run their independent rows on Rayon once the output clears
 /// the automatic gate; the rows write what the serial loop writes.
 #[cfg(feature = "rayon")]

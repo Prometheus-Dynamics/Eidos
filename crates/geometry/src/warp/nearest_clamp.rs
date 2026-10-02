@@ -135,6 +135,11 @@ impl ValidatedNearestClampSource<'_> {
             (lane_pixels, lane_backend) = (written, backend);
         }
         let total = points.len();
+        if lane_pixels == total {
+            // Nothing is left for the chunk arrays below, which are not free
+            // to zero on every row.
+            return Ok(lane_backend);
+        }
         // The rest starts at the first chunk holding a non-finite point.
         let (points, dst) = (&points[lane_pixels..], &mut dst[lane_pixels * BPP..]);
         let x_max = (self.width - 1) as f32;

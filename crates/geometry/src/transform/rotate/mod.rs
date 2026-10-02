@@ -56,11 +56,7 @@ fn rotate_frame(args: RotateArgs<'_>) -> EidosResult<TransformExecution> {
         );
     }
     let visible_bytes = src_width.saturating_mul(src_height).saturating_mul(bpp);
-    if !eidos_frame::row_execution::auto_prefers_rayon_with_hint(
-        src_height,
-        visible_bytes,
-        eidos_frame::row_execution::RowExecutionWorkHint::BandwidthBound,
-    ) {
+    if !crate::helpers::rayon_pays(src_height, visible_bytes, crate::helpers::RowWork::Copy) {
         let backend = transfer_visible_rows_serial(
             args.src, args.dst, src_width, src_height, bpp, true, true,
         )?;
@@ -73,41 +69,34 @@ fn rotate_frame(args: RotateArgs<'_>) -> EidosResult<TransformExecution> {
     let src_rows = args.src.visible_rows(0)?;
     let (rows, backend) =
         eidos_frame::backend_tally::tally(CvBackendKind::ScalarSpecialized, || {
-            eidos_frame::row_execution::for_each_visible_row_mut_with_hint(
-                args.dst,
-                0,
-                eidos_frame::row_execution::RowExecutionWorkHint::BandwidthBound,
-                |dy, dst_row| {
-                    if matches!(args.rotation, Rotation::Rotate180) {
-                        let sy = src_height - 1 - dy;
-                        let src_row =
-                            src_rows.row(sy).ok_or(EidosError::InvalidFrameDescriptor {
-                                reason: "rotate source row is outside frame data",
-                            })?;
-                        let row_len = src_width.saturating_mul(bpp);
-                        if let (Some(src), Some(dst)) =
-                            (src_row.data().get(..row_len), dst_row.get_mut(..row_len))
-                        {
-                            let backend = reverse_row(src, dst, bpp);
-                            eidos_frame::backend_tally::note(backend, src_width);
-                            return Ok(());
-                        }
+            crate::helpers::for_each_row(args.dst, true, |dy, dst_row| {
+                if matches!(args.rotation, Rotation::Rotate180) {
+                    let sy = src_height - 1 - dy;
+                    let src_row = src_rows.row(sy).ok_or(EidosError::InvalidFrameDescriptor {
+                        reason: "rotate source row is outside frame data",
+                    })?;
+                    let row_len = src_width.saturating_mul(bpp);
+                    if let (Some(src), Some(dst)) =
+                        (src_row.data().get(..row_len), dst_row.get_mut(..row_len))
+                    {
+                        let backend = reverse_row(src, dst, bpp);
+                        eidos_frame::backend_tally::note(backend, src_width);
+                        return Ok(());
                     }
-                    for dx in 0..dst_width {
-                        let (sx, sy) = match args.rotation {
-                            Rotation::Rotate90 => (dy, src_height - 1 - dx),
-                            Rotation::Rotate180 => (src_width - 1 - dx, src_height - 1 - dy),
-                            Rotation::Rotate270 => (src_width - 1 - dy, dx),
-                        };
-                        let src_row =
-                            src_rows.row(sy).ok_or(EidosError::InvalidFrameDescriptor {
-                                reason: "rotate source row is outside frame data",
-                            })?;
-                        copy_pixel(src_row.data(), dst_row, sx, dx, bpp, "rotate")?;
-                    }
-                    Ok(())
-                },
-            )
+                }
+                for dx in 0..dst_width {
+                    let (sx, sy) = match args.rotation {
+                        Rotation::Rotate90 => (dy, src_height - 1 - dx),
+                        Rotation::Rotate180 => (src_width - 1 - dx, src_height - 1 - dy),
+                        Rotation::Rotate270 => (src_width - 1 - dy, dx),
+                    };
+                    let src_row = src_rows.row(sy).ok_or(EidosError::InvalidFrameDescriptor {
+                        reason: "rotate source row is outside frame data",
+                    })?;
+                    copy_pixel(src_row.data(), dst_row, sx, dx, bpp, "rotate")?;
+                }
+                Ok(())
+            })
         });
     Ok(TransformExecution::from_row_report(
         rows?,
@@ -293,6 +282,45 @@ fn rotate_quarter_turn_layout<const BYTES_PER_PIXEL: usize, const CLOCKWISE: boo
         use rayon::prelude::*;
 
         let tally = eidos_frame::backend_tally::capture();
+        // Four-byte lane tiles sweep a worker's share of destination rows
+        // as wide bands, as the serial turn sweeps the whole frame.
+        if BYTES_PER_PIXEL == 4 && super::rotate_lanes(4) {
+            let band_rows = crate::helpers::rayon_band_rows(src_width, QUARTER_TURN_BAND_ROWS);
+            dst.par_chunks_mut(band_rows.saturating_mul(dst_stride))
+                .enumerate()
+                .for_each(|(band_index, band)| {
+                    let dst_y_start = band_index * band_rows;
+                    let rows = band_rows.min(src_width - dst_y_start);
+                    tally.run(|| {
+                        if let Some(backend) = lanes::rotate_band::<BYTES_PER_PIXEL, CLOCKWISE>(
+                            src,
+                            src_stride,
+                            band,
+                            dst_stride,
+                            src_width,
+                            src_height,
+                            dst_y_start,
+                            rows,
+                        ) {
+                            eidos_frame::backend_tally::note(backend, rows * src_height);
+                            return;
+                        }
+                        let first = dst_y_start / QUARTER_TURN_BAND_ROWS;
+                        for (index, band) in band.chunks_mut(band_bytes).enumerate() {
+                            rotate_quarter_turn_dispatched_band::<BYTES_PER_PIXEL, CLOCKWISE>(
+                                src,
+                                src_stride,
+                                band,
+                                dst_stride,
+                                src_width,
+                                src_height,
+                                first + index,
+                            );
+                        }
+                    });
+                });
+            return (true, rayon::current_num_threads());
+        }
         dst.par_chunks_mut(band_bytes)
             .take(band_count)
             .enumerate()

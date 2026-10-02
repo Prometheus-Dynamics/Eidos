@@ -23,10 +23,11 @@ struct TransformExecution {
 
 impl TransformExecution {
     fn from_row_report(
-        rows: eidos_frame::row_execution::RowExecutionReport,
+        rows: impl Into<eidos_frame::row_execution::ExecutionSummary>,
         pixels: u64,
         bytes_per_pixel: usize,
     ) -> Self {
+        let rows = rows.into();
         Self {
             backend: CvBackendKind::ScalarSpecialized,
             parallelism: rows.parallelism(),
@@ -204,13 +205,16 @@ const WIDE_LUMA_REVERSE: bool = false;
 /// Four-byte pixels: on AVX2, reversed whole with `U8x::reverse_quads`
 /// (one `vpermd` per register), which measured 1.0-1.07x faster than the
 /// word copies, row tiles and all (Myra 1080p flip and rotate-180 cells);
-/// on `wide` it measured 0.93-1.03x, so the word code stays there, and
-/// NEON is not yet measured. Reversed per channel through `load4` they
-/// measured 1.2-2.5x slower.
+/// on `wide` it measured 0.93-1.03x, no consistent difference, so `wide`
+/// takes it too. Reversed per channel through `load4` they measured
+/// 1.2-2.5x slower. NEON runs the same three- and four-byte kernels (`tbl`
+/// and `rev64` + `ext` reversals), not yet timed on hardware.
 pub(crate) fn vector_reverse(bytes_per_pixel: usize) -> bool {
+    let lanes = crate::helpers::Lanes::selected();
     match bytes_per_pixel {
-        1 => crate::helpers::Lanes::selected().take(WIDE_LUMA_REVERSE),
-        3 | 4 => crate::helpers::dispatched_backend() == CvBackendKind::X86Avx2,
+        1 => lanes.take(WIDE_LUMA_REVERSE),
+        3 => lanes == crate::helpers::Lanes::Native,
+        4 => lanes.take(true),
         _ => false,
     }
 }
@@ -230,12 +234,12 @@ const WIDE_ROTATE: bool = true;
 /// Four-byte pixels: on AVX2, where 8x8 tiles transposed by `zip_quads`
 /// measured 1.15-1.25x faster than the 4x4 word tiles (1080p RGBA turns)
 /// and `U8x::transpose_quads` another 1.03-1.1x; the 4x4 lane tiles
-/// measured 0.9x on SSE2 and 0.5x on `wide` and the arrays, and NEON is not
-/// yet measured.
+/// measured 0.9x on SSE2 and 0.5x on `wide` and the arrays. NEON runs the
+/// same tiles (`zip` rounds, `st3`), not yet timed on hardware.
 pub(crate) fn rotate_lanes(bytes_per_pixel: usize) -> bool {
     match bytes_per_pixel {
         1 => crate::helpers::Lanes::selected().take(WIDE_ROTATE),
-        3 | 4 => crate::helpers::dispatched_backend() == CvBackendKind::X86Avx2,
+        3 | 4 => crate::helpers::Lanes::selected() == crate::helpers::Lanes::Native,
         _ => false,
     }
 }

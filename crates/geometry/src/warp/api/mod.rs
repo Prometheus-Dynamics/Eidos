@@ -799,17 +799,22 @@ fn warp_affine_apply(args: WarpAffineArgs<'_>) -> EidosResult<WarpOperationExecu
                 args.border,
             )?
         }
-    } else if args.interpolation == Interpolation::Linear && args.border == BorderMode::Clamp {
-        if let Some((tx, ty)) = affine_translation(args.dst_to_src) {
+    } else if let Some(math) = linear_math(args.interpolation)
+        && args.border == BorderMode::Clamp
+    {
+        if math == LinearMath::Float
+            && let Some((tx, ty)) = affine_translation(args.dst_to_src)
+        {
             execute_translate_linear_clamp_first_plane(args.src, args.dst, bpp, tx, ty)?
         } else if let Some(execution) =
-            execute_affine_linear_fixed_point_clamp_luma(args.src, args.dst, args.dst_to_src)?
+            execute_affine_linear_fixed_point_clamp_luma(args.src, args.dst, args.dst_to_src, math)?
         {
             execution
         } else if let Some(execution) = execute_affine_linear_fixed_point_clamp_packed_first_plane(
             args.src,
             args.dst,
             args.dst_to_src,
+            math,
         )? {
             execution
         } else {
@@ -880,12 +885,15 @@ fn warp_affine_window_apply(args: WarpAffineWindowArgs<'_>) -> EidosResult<WarpO
                     args.border,
                 )?
             }
-        } else if args.interpolation == Interpolation::Linear && args.border == BorderMode::Clamp {
+        } else if let Some(math) = linear_math(args.interpolation)
+            && args.border == BorderMode::Clamp
+        {
             if let Some(execution) = execute_affine_linear_fixed_point_clamp_luma_window(
                 args.src,
                 args.dst,
                 window,
                 args.dst_to_src,
+                math,
             )? {
                 execution
             } else if let Some(execution) =
@@ -894,6 +902,7 @@ fn warp_affine_window_apply(args: WarpAffineWindowArgs<'_>) -> EidosResult<WarpO
                     args.dst,
                     window,
                     args.dst_to_src,
+                    math,
                 )?
             {
                 execution
@@ -944,15 +953,51 @@ fn execute_affine_general_window(
 fn warp_perspective_apply(args: WarpPerspectiveArgs<'_>) -> EidosResult<WarpOperationExecution> {
     validate_warp_frames(args.src, args.dst)?;
     let bpp = first_plane_bytes_per_pixel(validate_readable(args.src)?.format_class())?;
-    let execution = if args.interpolation == Interpolation::Nearest
-        && args.border == BorderMode::Clamp
-    {
-        if let Some(execution) = execute_perspective_nearest_fixed_point_clamp_first_plane(
-            args.src,
-            args.dst,
-            args.dst_to_src,
-        )? {
-            execution
+    let execution =
+        if args.interpolation == Interpolation::Nearest && args.border == BorderMode::Clamp {
+            if let Some(execution) = execute_perspective_nearest_fixed_point_clamp_first_plane(
+                args.src,
+                args.dst,
+                args.dst_to_src,
+            )? {
+                execution
+            } else {
+                execute_perspective_general(
+                    args.src,
+                    args.dst,
+                    args.dst_to_src,
+                    args.interpolation,
+                    args.border,
+                )?
+            }
+        } else if let Some(math) = linear_math(args.interpolation)
+            && args.border == BorderMode::Clamp
+        {
+            if let Some(execution) = execute_perspective_linear_fixed_point_clamp_luma(
+                args.src,
+                args.dst,
+                args.dst_to_src,
+                math,
+            )? {
+                execution
+            } else if let Some(execution) =
+                execute_perspective_linear_fixed_point_clamp_packed_first_plane(
+                    args.src,
+                    args.dst,
+                    args.dst_to_src,
+                    math,
+                )?
+            {
+                execution
+            } else {
+                execute_perspective_general(
+                    args.src,
+                    args.dst,
+                    args.dst_to_src,
+                    args.interpolation,
+                    args.border,
+                )?
+            }
         } else {
             execute_perspective_general(
                 args.src,
@@ -961,38 +1006,7 @@ fn warp_perspective_apply(args: WarpPerspectiveArgs<'_>) -> EidosResult<WarpOper
                 args.interpolation,
                 args.border,
             )?
-        }
-    } else if args.interpolation == Interpolation::Linear && args.border == BorderMode::Clamp {
-        if let Some(execution) =
-            execute_perspective_linear_fixed_point_clamp_luma(args.src, args.dst, args.dst_to_src)?
-        {
-            execution
-        } else if let Some(execution) =
-            execute_perspective_linear_fixed_point_clamp_packed_first_plane(
-                args.src,
-                args.dst,
-                args.dst_to_src,
-            )?
-        {
-            execution
-        } else {
-            execute_perspective_general(
-                args.src,
-                args.dst,
-                args.dst_to_src,
-                args.interpolation,
-                args.border,
-            )?
-        }
-    } else {
-        execute_perspective_general(
-            args.src,
-            args.dst,
-            args.dst_to_src,
-            args.interpolation,
-            args.border,
-        )?
-    };
+        };
     Ok(decorate_execution(
         execution,
         args.src,
@@ -1051,12 +1065,15 @@ fn warp_perspective_window_apply(
                 args.border,
             )?
         }
-    } else if args.interpolation == Interpolation::Linear && args.border == BorderMode::Clamp {
+    } else if let Some(math) = linear_math(args.interpolation)
+        && args.border == BorderMode::Clamp
+    {
         if let Some(execution) = execute_perspective_linear_fixed_point_clamp_luma_window(
             args.src,
             args.dst,
             window,
             args.dst_to_src,
+            math,
         )? {
             execution
         } else if let Some(execution) =
@@ -1065,6 +1082,7 @@ fn warp_perspective_window_apply(
                 args.dst,
                 window,
                 args.dst_to_src,
+                math,
             )?
         {
             execution
