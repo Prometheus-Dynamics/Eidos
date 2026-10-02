@@ -6,70 +6,12 @@ cell on one axis.
 
 | Axis | covered | missing | untelemetered | inapplicable |
 | --- | ---: | ---: | ---: | ---: |
-| portable-simd | 975 | 376 | 0 | 250 |
-| x86 | 1213 | 186 | 0 | 202 |
-| neon | 1211 | 188 | 0 | 202 |
-| rayon | 1350 | 50 | 0 | 201 |
+| portable-simd | 1059 | 0 | 0 | 542 |
+| x86 | 1343 | 0 | 0 | 258 |
+| neon | 1273 | 0 | 0 | 328 |
+| rayon | 1392 | 0 | 0 | 209 |
 
 ## Operations not fully covered
 
 | Crate | Operation | portable-simd | x86 | neon | rayon |
 | --- | --- | --- | --- | --- | --- |
-| color | adjust_color | 4/6 | yes | yes | yes |
-| color | alpha_unpremultiply | 0/2 | yes | yes | yes |
-| color | apply_mask | 0/6 | yes | yes | 4/6 |
-| color | bayer_to_luma | n/a | n/a | n/a | 0/8 |
-| color | channel_swap | n/a | 26/36 | 26/36 | yes |
-| color | convert_to_luma | 0/12 | yes | yes | yes |
-| color | hsv_to_rgb | 20/36 | yes | yes | yes |
-| color | joint_histogram | n/a | n/a | n/a | 0/6 |
-| color | lab_to_rgb | 0/36 | 0/36 | 0/36 | yes |
-| color | merge_masks | yes | yes | yes | 0/2 |
-| color | rgb_to_hsv | 0/36 | yes | yes | yes |
-| color | rgb_to_lab | 0/36 | 0/36 | 0/36 | yes |
-| color | threshold_color | 4/16 | yes | yes | yes |
-| contour | connected_component_boundaries | 0/2 | 0/2 | 0/2 | n/a |
-| contour | connected_component_external_boundaries | 0/2 | 0/2 | 0/2 | n/a |
-| contour | link_runs_ccomp_boundaries | 0/2 | 0/2 | 0/2 | n/a |
-| contour | link_runs_external_boundaries | 0/2 | 0/2 | 0/2 | n/a |
-| contour | suzuki_abe_ccomp_border_following | 0/2 | 0/2 | 0/2 | n/a |
-| contour | suzuki_abe_ccomp_border_following_release_scratch | 0/2 | 0/2 | 0/2 | n/a |
-| contour | suzuki_abe_external_border_following | 0/2 | 0/2 | 0/2 | n/a |
-| draw | draw_contours | 0/6 | 2/6 | 2/6 | n/a |
-| draw | draw_pose_axes | 4/6 | yes | yes | n/a |
-| draw | draw_primitives | 0/6 | 2/6 | 2/6 | n/a |
-| draw | overlay_frame | 0/6 | 2/6 | 2/6 | 2/6 |
-| draw | overlay_frame_additive | 4/6 | yes | yes | 2/6 |
-| draw | overlay_frame_replace | n/a | n/a | n/a | 2/6 |
-| draw | overlay_frame_source_over | 0/6 | 2/6 | 2/6 | 2/6 |
-| draw | overlay_mask | 4/6 | yes | yes | yes |
-| draw | overlay_mask_replace | 4/6 | yes | yes | yes |
-| filter | apply_lut | 0/2 | yes | yes | yes |
-| filter | blur_box | yes | 14/20 | yes | yes |
-| filter | clahe | 0/2 | 0/2 | 0/2 | yes |
-| filter | clahe_64bin | 0/2 | 0/2 | 0/2 | yes |
-| filter | contrast_stretch | 0/2 | yes | yes | yes |
-| filter | equalize_histogram | 0/2 | yes | yes | yes |
-| filter | filter_bilateral | 0/20 | yes | yes | yes |
-| filter | gamma_correction | 0/2 | yes | yes | yes |
-| filter | log_intensity_correction | 0/2 | yes | yes | yes |
-| filter | min_max_normalize | 0/2 | yes | yes | yes |
-| geometry | flip | 0/8 | 6/8 | 2/8 | yes |
-| geometry | remap | 0/8 | 0/8 | 0/8 | yes |
-| geometry | resize_area | 2/8 | 6/8 | 6/8 | 2/8 |
-| geometry | resize_linear | 2/8 | 6/8 | 6/8 | 2/8 |
-| geometry | resize_nearest | 2/8 | yes | yes | yes |
-| geometry | rotate | 0/8 | 6/8 | 2/8 | yes |
-| mask | combine | 0/4 | yes | yes | yes |
-| mask | fill_holes | 0/2 | 0/2 | 0/2 | n/a |
-| mask | gate_by_gradient | 0/2 | 0/2 | 0/2 | yes |
-| mask | skeletonize | yes | yes | yes | 0/2 |
-| mask | skeletonize_zhang_suen | 0/2 | 0/2 | 0/2 | 0/2 |
-| mask | threshold | 18/20 | yes | yes | yes |
-| mask | threshold_adaptive_gaussian | 6/20 | yes | yes | yes |
-| mask | threshold_adaptive_mean_radius8 | 0/20 | yes | yes | yes |
-| motion | highlight_motion | 0/6 | yes | yes | yes |
-| motion | running_average_background | 0/20 | 0/20 | 0/20 | yes |
-| motion | running_variance_background | 0/20 | 0/20 | 0/20 | yes |
-| sampling | extract_patch | 0/1 | 0/1 | 0/1 | n/a |
-| sampling | sample_remap | 0/1 | 0/1 | 0/1 | yes |

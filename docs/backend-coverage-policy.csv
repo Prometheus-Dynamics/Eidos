@@ -67,20 +67,14 @@ mask,reconstruct_morphology,rayon,geodesic reconstruction by queue propagation f
 mask,connected_components,portable-simd,union-find run labeling with label merges across rows
 mask,connected_components,rayon,union-find run labeling with label merges across rows
 mask,component_stats_run_length,portable-simd,union-find run labeling with label merges across rows
-mask,component_stats_run_length,x86,union-find run labeling with label merges across rows
-mask,component_stats_run_length,neon,union-find run labeling with label merges across rows
 mask,component_stats_run_length,rayon,union-find run labeling with label merges across rows
 mask,component_stats_run_length_release_workspace,portable-simd,union-find run labeling with label merges across rows
-mask,component_stats_run_length_release_workspace,x86,union-find run labeling with label merges across rows
-mask,component_stats_run_length_release_workspace,neon,union-find run labeling with label merges across rows
 mask,component_stats_run_length_release_workspace,rayon,union-find run labeling with label merges across rows
 mask,component_stats_block2x2_run_length,portable-simd,union-find run labeling with label merges across rows
 mask,component_stats_block2x2_run_length,x86,union-find run labeling with label merges across rows
 mask,component_stats_block2x2_run_length,neon,union-find run labeling with label merges across rows
 mask,component_stats_block2x2_run_length,rayon,union-find run labeling with label merges across rows
 mask,component_stats_quad_like_candidates,portable-simd,union-find run labeling with label merges across rows
-mask,component_stats_quad_like_candidates,x86,union-find run labeling with label merges across rows
-mask,component_stats_quad_like_candidates,neon,union-find run labeling with label merges across rows
 mask,component_stats_quad_like_candidates,rayon,union-find run labeling with label merges across rows
 mask,remove_small_holes,portable-simd,component labeling plus per-component area
 mask,remove_small_holes,x86,component labeling plus per-component area
@@ -208,3 +202,9 @@ color,rgb_to_lab,neon,table-driven lanes need a per-lane gather NEON lacks; kept
 color,lab_to_rgb,neon,table-driven lanes need a per-lane gather NEON lacks; kept scalar until timed on CM5 hardware
 motion,highlight_motion,portable-simd,wide replace and source-over highlights measured 0.5-0.96x of the packed plans on x86-64; additive runs on wide (2026-10-02)
 color,apply_mask,portable-simd,wide clear of unmasked pixels showed no consistent win: 0.87-1.38x on x86-64 across runs and 0.95x on the CM5
+color,adjust_color,portable-simd,four-byte rows need a lane lookup256 that wide lacks; its byte gather measured 0.83x of the scalar table on x86-64 and 0.86x on the CM5
+color,alpha_unpremultiply,portable-simd,four-byte unpremultiply on wide lanes measured 0.6x of the scalar table on x86-64
+draw,overlay_mask,portable-simd,four-byte masked blends on wide measured 0.15-0.47x of the scalar writes on x86-64 and 0.38-0.58x on the CM5
+draw,overlay_mask_replace,portable-simd,four-byte masked replace needs a per-pixel channel split; on wide it measured 1.3-2x slower than the scalar writes
+draw,overlay_frame_additive,portable-simd,four-byte additive overlays read per-pixel alpha; through load4 on wide they measured 15-20% slower than the scalar rows
+draw,draw_pose_axes,portable-simd,three 1-px arrows on four-byte pixels; dominated by per-pixel line writes rather than row spans
