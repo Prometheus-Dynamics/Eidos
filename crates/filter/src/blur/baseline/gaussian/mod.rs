@@ -1,4 +1,5 @@
 pub(crate) use super::*;
+mod binomial7;
 #[cfg(feature = "rayon")]
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
@@ -54,6 +55,7 @@ pub(crate) fn gaussian_blur_rows(
     vertical_sums: &mut Vec<u32>,
     horizontal_sums: &mut Vec<u32>,
     horizontal_sums_u16: &mut Vec<u16>,
+    horizontal_sums_i16: &mut Vec<i16>,
     horizontal_tags: &mut Vec<usize>,
     luma_ring: &mut Vec<u8>,
     luma_tags: &mut Vec<usize>,
@@ -123,13 +125,30 @@ pub(crate) fn gaussian_blur_rows(
             timings,
         );
     }
+    // Exact radius-three binomial blur with a seven-row retained ring. The
+    // fixed kernel sums to 64, so a horizontal result is at most 16,320 and
+    // fits 16 bits; the vertical result is an exact rounded shift by 12.
     if config.radius == 3 && config.border == BorderMode::Clamp {
         kernel.clear();
         kernel.extend_from_slice(&[1, 6, 15, 20, 15, 6, 1]);
         vertical_sums.resize(src.width(), 0);
         horizontal_sums.clear();
         let mut dst = dst_frame.visible_rows_mut(0)?;
-        return gaussian_blur_rows_7x7_separable_clamp_u16(
+        if binomial7::binomial7_vector_route() {
+            horizontal_sums_u16.clear();
+            return separable_clamp_ring_rows::<_, 7>(
+                src,
+                &mut dst,
+                horizontal_sums_i16,
+                horizontal_tags,
+                luma_ring,
+                luma_tags,
+                timings,
+                (binomial7::horizontal_row, binomial7::vertical_row),
+            );
+        }
+        horizontal_sums_i16.clear();
+        return separable_clamp_ring_rows::<_, 7>(
             src,
             &mut dst,
             horizontal_sums_u16,
@@ -137,6 +156,10 @@ pub(crate) fn gaussian_blur_rows(
             luma_ring,
             luma_tags,
             timings,
+            (
+                horizontal_gaussian_7tap_clamp_row,
+                gaussian_7tap_vertical_row,
+            ),
         );
     }
     let radius = config.radius as i32;
@@ -408,62 +431,59 @@ fn gaussian_5tap_vertical_row(rows: [&[u16]; 5], dst: &mut [u8]) {
     }
 }
 
-/// Exact radius-three binomial Gaussian blur with a seven-row retained ring.
-///
-/// The fixed kernel sums to 64, so a horizontal result is at most 16,320 and
-/// remains representable as `u16`. The vertical result fits in `u32` and the
-/// final division by 4,096 is an exact rounded shift. This avoids the generic
-/// path's per-sample border dispatch while retaining the same format-agnostic
-/// facade and one-row-at-a-time derived-luma conversion.
-#[allow(clippy::too_many_arguments)]
-fn gaussian_blur_rows_7x7_separable_clamp_u16(
+/// Runs a separable clamp-border filter of `N` taps (radius `N / 2`) over
+/// `N` retained rows of horizontal sums: each source row is converted to
+/// luma and summed once, and each output row reads the `N` clamped rows.
+/// `rows` are the horizontal and vertical row kernels, such as the scalar
+/// `u16` rows or the vector `i16` rows of [`binomial7`].
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
+pub(crate) fn separable_clamp_ring_rows<T: Copy + Default, const N: usize>(
     src: LumaRows<'_>,
     dst: &mut eidos_core::VisibleRowsMut<'_>,
-    horizontal_sums: &mut Vec<u16>,
+    horizontal_sums: &mut Vec<T>,
     horizontal_tags: &mut Vec<usize>,
     luma_ring: &mut Vec<u8>,
     luma_tags: &mut Vec<usize>,
     timings: &mut GaussianStageTimings,
+    rows: (
+        fn(&[u8], usize, &mut [T]) -> EidosResult<()>,
+        fn([&[T]; N], &mut [u8]),
+    ),
 ) -> EidosResult<()> {
-    const RING_ROWS: usize = 7;
     let width = src.width();
     let height = src.len();
     if width == 0 || height == 0 {
         return Ok(());
     }
 
-    horizontal_sums.resize(width.saturating_mul(RING_ROWS), 0);
+    horizontal_sums.resize(width.saturating_mul(N), T::default());
     horizontal_tags.clear();
-    horizontal_tags.resize(RING_ROWS, usize::MAX);
+    horizontal_tags.resize(N, usize::MAX);
     if matches!(
         src.kind(),
         LumaSourceKind::Yuyv | LumaSourceKind::PackedColor(_)
     ) {
-        luma_ring.resize(width.saturating_mul(RING_ROWS), 0);
+        luma_ring.resize(width.saturating_mul(N), 0);
         luma_tags.clear();
-        luma_tags.resize(RING_ROWS, usize::MAX);
+        luma_tags.resize(N, usize::MAX);
     } else {
         luma_ring.clear();
         luma_tags.clear();
     }
 
+    let (horizontal, vertical) = rows;
     let mut result = Ok(());
     dst.for_each_row_mut(|y, mut dst_row| {
         if result.is_err() {
             return;
         }
-        let source_rows = [
-            y.saturating_sub(3),
-            y.saturating_sub(2),
-            y.saturating_sub(1),
-            y,
-            y.saturating_add(1).min(height - 1),
-            y.saturating_add(2).min(height - 1),
-            y.saturating_add(3).min(height - 1),
-        ];
+        let mut source_rows = [0usize; N];
+        for (tap, source_y) in source_rows.iter_mut().enumerate() {
+            *source_y = (y + tap).saturating_sub(N / 2).min(height - 1);
+        }
         let horizontal_stage = timings.start();
         for source_y in source_rows {
-            if let Err(err) = ensure_gaussian_7tap_horizontal_row(
+            if let Err(err) = ensure_ring_horizontal_row::<T, N>(
                 src,
                 width,
                 source_y,
@@ -471,6 +491,7 @@ fn gaussian_blur_rows_7x7_separable_clamp_u16(
                 horizontal_tags,
                 luma_ring,
                 luma_tags,
+                horizontal,
             ) {
                 result = Err(err);
                 return;
@@ -478,56 +499,47 @@ fn gaussian_blur_rows_7x7_separable_clamp_u16(
         }
         timings.add_horizontal(horizontal_stage);
         let rows = source_rows.map(|source_y| {
-            let slot = source_y % RING_ROWS;
+            let slot = source_y % N;
             &horizontal_sums[slot * width..(slot + 1) * width]
         });
         let vertical_stage = timings.start();
-        gaussian_7tap_vertical_row(rows, &mut dst_row.data()[..width]);
+        vertical(rows, &mut dst_row.data()[..width]);
         timings.add_vertical_output(vertical_stage);
     });
     result
 }
 
 #[allow(clippy::too_many_arguments)]
-fn ensure_gaussian_7tap_horizontal_row(
+fn ensure_ring_horizontal_row<T, const N: usize>(
     src: LumaRows<'_>,
     width: usize,
     y: usize,
-    horizontal_sums: &mut [u16],
+    horizontal_sums: &mut [T],
     horizontal_tags: &mut [usize],
     luma_ring: &mut [u8],
     luma_tags: &mut [usize],
+    horizontal: fn(&[u8], usize, &mut [T]) -> EidosResult<()>,
 ) -> EidosResult<()> {
-    const RING_ROWS: usize = 7;
-    let slot = y % RING_ROWS;
+    let slot = y % N;
     if horizontal_tags.get(slot).copied() == Some(y) {
         return Ok(());
     }
-    let start = slot
+    let out = slot
         .checked_mul(width)
+        .and_then(|start| horizontal_sums.get_mut(start..start.checked_add(width)?))
         .ok_or(EidosError::InvalidFrameDescriptor {
-            reason: "Gaussian 7x7 horizontal scratch offset overflowed",
-        })?;
-    let end = start
-        .checked_add(width)
-        .ok_or(EidosError::InvalidFrameDescriptor {
-            reason: "Gaussian 7x7 horizontal scratch end overflowed",
-        })?;
-    let out = horizontal_sums
-        .get_mut(start..end)
-        .ok_or(EidosError::InvalidFrameDescriptor {
-            reason: "Gaussian 7x7 horizontal scratch row is outside buffer",
+            reason: "separable blur horizontal scratch row is outside buffer",
         })?;
 
     match src.kind() {
         LumaSourceKind::Native | LumaSourceKind::Nv12 => {
             let row = src.row(y)?;
-            horizontal_gaussian_7tap_clamp_row(row.data(), width, out)?;
+            horizontal(row.data(), width, out)?;
         }
         LumaSourceKind::Yuyv | LumaSourceKind::PackedColor(_) => {
             ensure_derived_luma_ring_row(src, width, y, luma_ring, luma_tags)?;
-            let luma = derived_luma_ring_row(luma_ring, width, y, RING_ROWS);
-            horizontal_gaussian_7tap_clamp_row(luma, width, out)?;
+            let luma = derived_luma_ring_row(luma_ring, width, y, N);
+            horizontal(luma, width, out)?;
         }
     }
     horizontal_tags[slot] = y;

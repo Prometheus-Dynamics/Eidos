@@ -238,12 +238,12 @@ fn remap_apply(args: RemapArgs<'_>) -> EidosResult<WarpOperationExecution> {
     } else if args.interpolation == Interpolation::Nearest && args.border == BorderMode::Clamp {
         execute_nearest_clamp_dense_rows(args.src, args.dst, args.map)?
     } else {
-        execute_remap_rows(
+        execute_remap_dense_rows(
             args.src,
             args.dst,
             args.interpolation,
             args.border,
-            |x, y| args.map[y * dst_width + x],
+            args.map,
         )?
     };
     Ok(decorate_execution(execution, args.src, expected, bpp))
@@ -412,12 +412,12 @@ fn remap_apply_prepared(args: PreparedRemapArgs<'_>) -> EidosResult<WarpOperatio
             if args.interpolation == Interpolation::Nearest && args.border == BorderMode::Clamp {
                 execute_nearest_clamp_dense_rows(args.src, args.dst, points)?
             } else {
-                execute_remap_rows(
+                execute_remap_dense_rows(
                     args.src,
                     args.dst,
                     args.interpolation,
                     args.border,
-                    |x, y| points[y * dst_width + x],
+                    points,
                 )?
             }
         }

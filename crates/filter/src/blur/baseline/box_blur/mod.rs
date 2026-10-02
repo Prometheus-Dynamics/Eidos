@@ -1,6 +1,8 @@
 pub(crate) use super::*;
 
 mod vector;
+use vector::box_ring_rows;
+pub(crate) use vector::box_ring_vector_route;
 pub(crate) use vector::{box_3x3_vector_route_applies, box_blur_rows_3x3_clamp_vector};
 
 pub(crate) fn blur_rows(
@@ -10,11 +12,13 @@ pub(crate) fn blur_rows(
     vertical_sums: &mut Vec<u32>,
     horizontal_sums: &mut Vec<u32>,
     horizontal_sums_u16: &mut Vec<u16>,
+    horizontal_sums_i16: &mut Vec<i16>,
     horizontal_tags: &mut Vec<usize>,
     luma_ring: &mut Vec<u8>,
     luma_tags: &mut Vec<usize>,
 ) -> EidosResult<CvBackendKind> {
     const SCALAR: CvBackendKind = CvBackendKind::ScalarSpecialized;
+
     if config.radius == 1 && config.border == BorderMode::Clamp {
         if cfg!(not(any(
             feature = "simd",
@@ -41,6 +45,20 @@ pub(crate) fn blur_rows(
     if config.radius == 2 && config.border == BorderMode::Clamp {
         vertical_sums.resize(src.width(), 0);
         horizontal_sums.clear();
+        // The ring rows note the backend of the pixels they write.
+        if box_ring_vector_route() {
+            horizontal_sums_u16.clear();
+            let mut dst = dst_frame.visible_rows_mut(0)?;
+            return box_ring_rows(
+                src,
+                &mut dst,
+                horizontal_sums_i16,
+                horizontal_tags,
+                luma_ring,
+                luma_tags,
+            )
+            .map(|()| SCALAR);
+        }
         if let Some(dst) = dst_frame.try_as_contiguous_visible_plane_mut(0)? {
             return blur_rows_5x5_clamp_contiguous(
                 src,

@@ -23,7 +23,8 @@ const MAX_LANES: usize = 32;
 /// Rotates the band of destination rows `dst_y_start..` of luma (`BPP` 1),
 /// RGB24 (`BPP` 3) or four-byte (`BPP` 4) pixels through lane tiles and
 /// returns the backend, or `None` without writing where the word code is
-/// faster. Rows and columns past the last whole tile are gathered pixel by
+/// faster. Source rows past the last whole tile take one more tile that
+/// overlaps it; band rows past the last whole tile are gathered pixel by
 /// pixel.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn rotate_band<const BPP: usize, const CLOCKWISE: bool>(
@@ -55,9 +56,13 @@ pub(super) fn rotate_band<const BPP: usize, const CLOCKWISE: bool>(
             }
             let lanes = V::LANES;
             let tile_rows = self.band_rows / lanes * lanes;
-            let tile_columns = self.src_height / lanes * lanes;
+            let tile_columns = covered_columns(self.src_height, lanes);
+            let (whole, overlap) = tile_layout(self.src_height, lanes);
             for local_y in (0..tile_rows).step_by(lanes) {
-                for source_y in (0..tile_columns).step_by(lanes) {
+                for source_y in (0..whole).step_by(lanes) {
+                    self.tile::<V>(local_y, source_y);
+                }
+                if let Some(source_y) = overlap {
                     self.tile::<V>(local_y, source_y);
                 }
             }
@@ -208,8 +213,8 @@ fn rotate_quad_band<const CLOCKWISE: bool>(
             let [src_width, src_height] = self.src_size;
             let [dst_y_start, band_rows] = self.band;
             let tile_rows = band_rows / side * side;
-            let tile_columns = src_height / side * side;
-            for source_y in (0..tile_columns).step_by(side) {
+            let tile_columns = covered_columns(src_height, side);
+            for source_y in tile_starts(src_height, side) {
                 // The destination column of the tile's first pixel.
                 let dst_x = if CLOCKWISE {
                     src_height - source_y - side
@@ -278,6 +283,30 @@ fn rotate_quad_band<const CLOCKWISE: bool>(
         band: [dst_y_start, band_rows],
     });
     ran.then_some(backend)
+}
+
+/// The first source rows of the tiles of a band: whole tiles, then one
+/// more ending at the last source row where rows remain, overlapping the
+/// previous tile (it rewrites the same bytes) instead of gathering them.
+#[inline(always)]
+fn tile_starts(src_height: usize, side: usize) -> impl Iterator<Item = usize> {
+    let (whole, overlap) = tile_layout(src_height, side);
+    (0..whole).step_by(side).chain(overlap)
+}
+
+/// The source rows the whole tiles span, and the first source row of the
+/// overlapping last tile, if rows remain.
+#[inline(always)]
+fn tile_layout(src_height: usize, side: usize) -> (usize, Option<usize>) {
+    let whole = src_height / side * side;
+    let overlap = (whole != src_height && whole != 0).then(|| src_height - side);
+    (whole, overlap)
+}
+
+/// The source rows [`tile_starts`] covers in the tiled band rows.
+#[inline(always)]
+fn covered_columns(src_height: usize, side: usize) -> usize {
+    if src_height < side { 0 } else { src_height }
 }
 
 /// Gathers band rows `tile_rows..` whole, and the destination columns of

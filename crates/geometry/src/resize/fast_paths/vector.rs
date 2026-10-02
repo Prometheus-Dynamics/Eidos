@@ -14,14 +14,16 @@ use eidos_frame::vector::{I16x, Lane1, U8Kernel, U8x, dispatch};
 pub(crate) enum HalfRow {
     AreaLuma,
     AreaPacked3,
+    AreaPacked4,
     NearestPacked3,
+    /// One-byte nearest rows of a quarter-size downscale.
+    NearestQuarterLuma,
 }
 
-/// Whether `row` runs on the lanes, checked once per frame. Three-byte rows
+/// Whether `row` runs on the lanes, checked once per frame. Packed rows
 /// take them where channels split natively (AVX2, NEON) and on `wide` per
 /// the verdicts below; SSE2 and the portable arrays keep the word and SSE2
-/// rows. Four-byte rows always do: their lanes measured 1.1-1.5x slower on
-/// AVX2.
+/// rows. Four-byte nearest rows keep their SSE2 and NEON rows.
 pub(crate) fn half_lanes(row: HalfRow) -> bool {
     use crate::helpers::Lanes;
     let lanes = Lanes::selected();
@@ -32,7 +34,9 @@ pub(crate) fn half_lanes(row: HalfRow) -> bool {
             Lanes::Other => false,
         },
         HalfRow::AreaPacked3 => lanes.take(PACKED3_AREA_WIDE),
+        HalfRow::AreaPacked4 => lanes.take(PACKED4_AREA_WIDE),
         HalfRow::NearestPacked3 => lanes.take(PACKED3_NEAREST_WIDE),
+        HalfRow::NearestQuarterLuma => lanes.take(LUMA_NEAREST_QUARTER_WIDE),
     }
 }
 
@@ -45,6 +49,14 @@ const LUMA_AREA_NATIVE: bool = !cfg!(target_arch = "aarch64");
 /// CM5, and no different on x86-64 (0.93-1.08x).
 const LUMA_AREA_WIDE: bool = cfg!(target_arch = "aarch64");
 const PACKED3_AREA_WIDE: bool = cfg!(target_arch = "aarch64");
+/// Four-byte area rows split pixels with `unzip_quads`: 1.66-1.73x faster
+/// than the word rows on AVX2 (Myra 1080p area and linear halves), 0.78x
+/// on `wide`, whose split is a buffer shuffle.
+const PACKED4_AREA_WIDE: bool = false;
+/// One-byte quarter-size nearest rows keep every fourth byte with two
+/// rounds of `U8x::unzip`: 3.85x faster than the byte loop on AVX2 and
+/// 2.5x on `wide` (Myra 1080p quarter cells).
+const LUMA_NEAREST_QUARTER_WIDE: bool = true;
 /// Three-byte nearest rows lose on `wide`: 0.62x on x86-64, 0.87x on the
 /// CM5.
 const PACKED3_NEAREST_WIDE: bool = false;
@@ -131,6 +143,50 @@ impl Block for AreaPacked3<'_> {
     }
 }
 
+/// Four-byte area-half row: `unzip_quads` splits each source register
+/// pair into its even and odd pixels, whose widened sums pair up like
+/// [`AreaLuma`]'s.
+struct AreaPacked4<'a> {
+    rows: [&'a [u8]; 2],
+    dst: &'a mut [u8],
+}
+
+impl AreaPacked4<'_> {
+    /// The widened sums of the source pixel pairs of output register `k`.
+    #[inline(always)]
+    fn pair_sums<W: U8x>(row: &[u8], x: usize, k: usize) -> [W::I16; 2] {
+        let src = &row[8 * x + 2 * k * W::LANES..];
+        let [even, odd] = W::unzip_quads(W::load(src), W::load(&src[W::LANES..]));
+        let ([even0, even1], [odd0, odd1]) = (even.widen(), odd.widen());
+        [even0.wrapping_add(odd0), even1.wrapping_add(odd1)]
+    }
+}
+
+impl Block for AreaPacked4<'_> {
+    #[inline(always)]
+    fn run<W: U8x>(&mut self, x: usize) {
+        if W::LANES < 4 {
+            // A single lane holds no whole pixel: one channel at a time.
+            for channel in 0..4 {
+                let at = 8 * x + channel;
+                let sum = [self.rows[0], self.rows[1]]
+                    .iter()
+                    .map(|row| u16::from(row[at]) + u16::from(row[at + 4]))
+                    .sum::<u16>();
+                self.dst[4 * x + channel] = ((sum + 2) >> 2) as u8;
+            }
+            return;
+        }
+        for k in 0..4 {
+            mean_of_pairs::<W>(
+                Self::pair_sums::<W>(self.rows[0], x, k),
+                Self::pair_sums::<W>(self.rows[1], x, k),
+            )
+            .store(&mut self.dst[4 * x + k * W::LANES..]);
+        }
+    }
+}
+
 /// Three-byte nearest-half row: output pixel `x` is source pixel `2x`.
 struct NearestPacked3<'a> {
     src: &'a [u8],
@@ -146,6 +202,23 @@ impl Block for NearestPacked3<'_> {
             even[channel] = W::unzip(low[channel], high[channel])[0];
         }
         W::store3(even, &mut self.dst[3 * x..]);
+    }
+}
+
+/// One-byte quarter-size nearest row: output byte `x` is source byte `4x`.
+struct NearestQuarterLuma<'a> {
+    src: &'a [u8],
+    dst: &'a mut [u8],
+}
+
+impl Block for NearestQuarterLuma<'_> {
+    #[inline(always)]
+    fn run<W: U8x>(&mut self, x: usize) {
+        let src = &self.src[4 * x..];
+        let lanes = W::LANES;
+        let low = W::unzip(W::load(src), W::load(&src[lanes..]))[0];
+        let high = W::unzip(W::load(&src[2 * lanes..]), W::load(&src[3 * lanes..]))[0];
+        W::unzip(low, high)[0].store(&mut self.dst[x..]);
     }
 }
 
@@ -165,10 +238,23 @@ fn run_row<B: Block>(block: B, pixels: usize) -> CvBackendKind {
     dispatch(Job { block, pixels }).1
 }
 
+/// Writes every fourth byte of `src` into `dst`.
+pub(super) fn nearest_quarter_row_luma(src: &[u8], dst: &mut [u8]) -> CvBackendKind {
+    let pixels = dst.len();
+    run_row(NearestQuarterLuma { src, dst }, pixels)
+}
+
 /// Writes the 2x2 area means of the one-byte `rows` into `dst`.
 pub(super) fn area_half_row_luma(rows: [&[u8]; 2], dst: &mut [u8]) -> CvBackendKind {
     let pixels = dst.len();
     run_row(AreaLuma { rows, dst }, pixels)
+}
+
+/// Writes the 2x2 area means of `rows` into `dst`, whose four-byte pixels
+/// each read two pixels of both rows.
+pub(super) fn area_half_row_packed4(rows: [&[u8]; 2], dst: &mut [u8]) -> CvBackendKind {
+    let pixels = dst.len() / 4;
+    run_row(AreaPacked4 { rows, dst }, pixels)
 }
 
 /// Writes the 2x2 area means of `rows` into `dst`, whose three-byte pixels
@@ -359,10 +445,12 @@ mod tests {
     fn area_half_rows_match_rounded_block_means() {
         assert_area_means(1, area_half_row_luma);
         assert_area_means(3, area_half_row_packed3);
+        assert_area_means(4, area_half_row_packed4);
         let (row0, row1) = ([255u8; 192], [255u8; 192]);
         let mut dst = [0u8; 96];
         area_half_row_luma([&row0, &row1], &mut dst);
         area_half_row_packed3([&row0, &row1], &mut dst);
+        area_half_row_packed4([&row0, &row1], &mut dst);
         assert!(dst.iter().all(|&value| value == 255));
     }
 
@@ -424,6 +512,17 @@ mod tests {
                     "width {width} pixel {x}"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn nearest_quarter_rows_match_every_fourth_byte() {
+        for width in widths() {
+            let src = pattern(4 * width, 2);
+            let mut dst = vec![0xa5; width];
+            nearest_quarter_row_luma(&src, &mut dst);
+            let expected: Vec<u8> = src.iter().step_by(4).copied().collect();
+            assert_eq!(dst, expected, "width {width}");
         }
     }
 }

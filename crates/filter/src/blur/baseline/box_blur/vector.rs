@@ -6,10 +6,11 @@
 //! multiplies ([`divide_by_9_rounded`]). The first and last columns clamp
 //! their taps and run as scalar code.
 //!
-//! Native luma keeps the retained `u16` horizontal-sum ring: its vertical
-//! pass reads `u16` rows, which the vector layer cannot load, and summing the
-//! window directly from bytes measured slower than that ring. Radius 2 and 3
-//! keep their rings for the same reason.
+//! Native luma keeps the retained `u16` horizontal-sum ring of the x86 word
+//! rows: summing the window directly from bytes, and an `i16` ring with
+//! both passes on the lanes, measured 0.70-0.74x of it on AVX2 (Myra 1080p
+//! 3x3 cells). The 5x5 box keeps a ring of `i16` rows, with both of its
+//! passes on the lanes ([`box_ring_rows`]).
 
 use super::*;
 use crate::lanes::{LaneStep, run_lanes, shifted_views};
@@ -207,10 +208,190 @@ fn divide_by_9_rounded<I: I16x>(sum: I) -> I {
     q.wrapping_add(r.wrapping_mul(I::splat(57)).shr::<9>())
 }
 
+/// Whether 5x5 clamp boxes take [`box_ring_rows`]: on AVX2, where they
+/// measured 1.06-1.13x faster than the auto-vectorized `u16` rows on native
+/// luma (equal on derived luma). On 16-byte `wide` lanes they measured
+/// 0.8x, so SSE2 and NEON keep the `u16` rows too.
+pub(crate) fn box_ring_vector_route() -> bool {
+    crate::lanes::dispatched_lanes().1 == CvBackendKind::X86Avx2
+}
+
+/// The 5x5 box's taps per axis.
+const TAPS: usize = 5;
+
+/// Runs the 5x5 clamp box through five retained `i16` rows of horizontal
+/// sums with both passes on the lanes.
+pub(crate) fn box_ring_rows(
+    src: LumaRows<'_>,
+    dst: &mut eidos_core::VisibleRowsMut<'_>,
+    horizontal_sums: &mut Vec<i16>,
+    horizontal_tags: &mut Vec<usize>,
+    luma_ring: &mut Vec<u8>,
+    luma_tags: &mut Vec<usize>,
+) -> EidosResult<()> {
+    separable_clamp_ring_rows::<i16, TAPS>(
+        src,
+        dst,
+        horizontal_sums,
+        horizontal_tags,
+        luma_ring,
+        luma_tags,
+        &mut GaussianStageTimings::new(false),
+        (box_horizontal_row, box_vertical_row),
+    )
+}
+
+/// The clamped five-wide horizontal sums of `data[..width]`.
+fn box_horizontal_row(data: &[u8], width: usize, out: &mut [i16]) -> EidosResult<()> {
+    if data.len() < width || out.len() < width {
+        return Err(EidosError::InvalidFrameDescriptor {
+            reason: "box source or scratch row is shorter than visible width",
+        });
+    }
+    let radius = TAPS / 2;
+    let interior_end = width.saturating_sub(radius).max(radius);
+    if interior_end > radius {
+        dispatch(BoxHorizontal {
+            data: &data[..width],
+            out: &mut out[..width],
+            end: interior_end,
+        });
+    }
+    let edges = (0..radius.min(width)).chain(interior_end.min(width)..width);
+    for x in edges {
+        let mut sum = 0i16;
+        for tap in 0..TAPS {
+            sum += i16::from(data[(x + tap).saturating_sub(radius).min(width - 1)]);
+        }
+        out[x] = sum;
+    }
+    Ok(())
+}
+
+struct BoxHorizontal<'a> {
+    data: &'a [u8],
+    out: &'a mut [i16],
+    end: usize,
+}
+
+impl LaneStep for BoxHorizontal<'_> {
+    #[inline(always)]
+    fn step<V: U8x>(&mut self, x: usize) {
+        let mut sum = V::load(&self.data[x - TAPS / 2..]).widen();
+        for tap in 1..TAPS {
+            sum = add2(sum, V::load(&self.data[x - TAPS / 2 + tap..]).widen());
+        }
+        V::store_i16_wide(sum, &mut self.out[x..]);
+    }
+}
+
+impl U8Kernel for BoxHorizontal<'_> {
+    type Output = usize;
+
+    #[inline(always)]
+    fn run<V: U8x>(mut self) -> usize {
+        let end = self.end;
+        crate::lanes::run_lanes_overlapping::<V, _>(&mut self, TAPS / 2, end)
+    }
+}
+
+/// The rounded mean of five rows of horizontal sums, noting the backend.
+fn box_vertical_row(rows: [&[i16]; TAPS], dst: &mut [u8]) {
+    let width = dst.len();
+    let (vector, backend) = dispatch(BoxVertical {
+        rows: rows.map(|row| &row[..width]),
+        dst,
+    });
+    crate::backend::note_vector_row(backend, width, vector);
+}
+
+struct BoxVertical<'a> {
+    rows: [&'a [i16]; TAPS],
+    dst: &'a mut [u8],
+}
+
+impl LaneStep for BoxVertical<'_> {
+    #[inline(always)]
+    fn step<V: U8x>(&mut self, x: usize) {
+        let mut sum = V::load_i16_wide(&self.rows[0][x..]);
+        for row in &self.rows[1..] {
+            sum = add2(sum, V::load_i16_wide(&row[x..]));
+        }
+        V::narrow_sat([divide_by_25_rounded(sum[0]), divide_by_25_rounded(sum[1])])
+            .store(&mut self.dst[x..]);
+    }
+}
+
+impl U8Kernel for BoxVertical<'_> {
+    type Output = usize;
+
+    #[inline(always)]
+    fn run<V: U8x>(mut self) -> usize {
+        let width = self.dst.len();
+        crate::lanes::run_lanes_overlapping::<V, _>(&mut self, 0, width)
+    }
+}
+
+/// `(sum + 12) / 25` for every 5x5 sum of bytes, as `rounded_divide_by_25`
+/// forms it: a high-half multiply and a two-bit shift.
+#[inline(always)]
+fn divide_by_25_rounded<I: I16x>(sum: I) -> I {
+    sum.wrapping_add(I::splat(12))
+        .mul_high_unsigned(I::splat(10_486))
+        .shr_logical::<2>()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use eidos_frame::vector::Lane1;
+
+    #[test]
+    fn divide_by_25_rounded_is_exact_for_every_5x5_sum() {
+        for sum in 0..=25 * 255 {
+            let mean = divide_by_25_rounded::<<Lane1 as U8x>::I16>(I16x::splat(sum as i16));
+            assert_eq!(
+                u32::from(Lane1::narrow_sat([mean, mean]).0),
+                (sum + 12) / 25
+            );
+        }
+    }
+
+    #[test]
+    fn ring_rows_match_the_scalar_rows_at_every_width_and_extreme() {
+        let mut state = 0x51ed_270bu32;
+        for width in (0..80).chain([255, 256, 257, 1920]) {
+            for fill in [None, Some(0u8), Some(255)] {
+                let rows: Vec<Vec<u8>> = (0..TAPS)
+                    .map(|_| {
+                        (0..width)
+                            .map(|_| {
+                                state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                                fill.unwrap_or((state >> 24) as u8)
+                            })
+                            .collect()
+                    })
+                    .collect();
+                let mut wide = vec![vec![-1i16; width]; TAPS];
+                let mut narrow = vec![vec![0u16; width]; TAPS];
+                for ((row, wide), narrow) in rows.iter().zip(&mut wide).zip(&mut narrow) {
+                    box_horizontal_row(row, width, wide).expect("vector row");
+                    super::super::horizontal_box_5tap_clamp_row(row, width, narrow)
+                        .expect("scalar row");
+                    let expected: Vec<i16> = narrow.iter().map(|&value| value as i16).collect();
+                    assert_eq!(*wide, expected, "width {width} fill {fill:?}");
+                }
+                let mut actual = vec![0xa5u8; width];
+                box_vertical_row(std::array::from_fn(|k| wide[k].as_slice()), &mut actual);
+                let mut expected = vec![0u8; width];
+                super::super::box_5tap_vertical_row(
+                    std::array::from_fn(|k| narrow[k].as_slice()),
+                    &mut expected,
+                );
+                assert_eq!(actual, expected, "width {width} fill {fill:?}");
+            }
+        }
+    }
 
     #[test]
     fn divide_by_9_rounded_is_exact_for_every_box_sum() {

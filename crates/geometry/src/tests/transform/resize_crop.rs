@@ -783,10 +783,13 @@ fn half_area_and_linear_packed_aliases_match_oracle_and_preserve_storage() {
                         destination_padding,
                     );
                     assert_eq!(op.metrics().selected_path, CvPathKind::Native);
-                    // Three-byte rows run the vector lanes where their route
+                    // Packed rows run the vector lanes where their route
                     // takes them; the rest stay on word code.
-                    let lanes =
-                        bpp == 3 && crate::resize::half_lanes(crate::resize::HalfRow::AreaPacked3);
+                    let lanes = match bpp {
+                        3 => crate::resize::half_lanes(crate::resize::HalfRow::AreaPacked3),
+                        4 => crate::resize::half_lanes(crate::resize::HalfRow::AreaPacked4),
+                        _ => false,
+                    };
                     assert_eq!(
                         op.metrics().selected_backend != CvBackendKind::ScalarSpecialized,
                         lanes,

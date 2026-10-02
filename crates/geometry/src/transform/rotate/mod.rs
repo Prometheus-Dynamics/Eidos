@@ -307,6 +307,19 @@ fn rotate_quarter_turn_layout<const BYTES_PER_PIXEL: usize, const CLOCKWISE: boo
     }
 
     let _ = visible_bytes;
+    // Serial four-byte lane tiles sweep each block of source rows across the
+    // whole frame as one band: each source line is read once, in order, and
+    // a destination line fills over two consecutive blocks. That measured
+    // 1.12-1.2x faster than 32-row bands (1080p RGBA turns on AVX2); luma
+    // tied and RGB24 measured 0.9x, so those keep their bands.
+    if BYTES_PER_PIXEL == 4
+        && let Some(backend) = lanes::rotate_band::<BYTES_PER_PIXEL, CLOCKWISE>(
+            src, src_stride, dst, dst_stride, src_width, src_height, 0, src_width,
+        )
+    {
+        eidos_frame::backend_tally::note(backend, src_width * src_height);
+        return (false, 1);
+    }
     if CLOCKWISE || BYTES_PER_PIXEL == 4 {
         for (band_index, band) in dst.chunks_mut(band_bytes).take(band_count).enumerate() {
             rotate_quarter_turn_dispatched_band::<BYTES_PER_PIXEL, CLOCKWISE>(

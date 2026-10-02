@@ -17,7 +17,9 @@ pub(crate) struct ValidatedNearestClampSource<'a> {
     /// where the perspective lanes measured 0.92-1.0x of the scalar sampler
     /// (Myra keystone cells, x86-64). Keystone rows measured 4.9-5.3x
     /// faster on AVX2 and 2.7-3x on `wide`, dense checker remaps 1.25-1.33x
-    /// and 1.02-1.06x. Affine rows take the lanes on every backend.
+    /// and 1.02-1.06x; reading maps of float points interleaved made those
+    /// another 1.14-1.36x faster on AVX2 and 1.15-1.17x on `wide` (the
+    /// arrays measured 0.4x). Affine rows take the lanes on every backend.
     float_lanes: bool,
 }
 
@@ -103,11 +105,15 @@ impl ValidatedNearestClampSource<'_> {
     /// float domain (rounding is monotonic, so this commutes), and a
     /// non-finite coordinate returns the same error after writing every
     /// earlier pixel.
+    ///
+    /// `coordinates`, where given, are the map row's points as interleaved
+    /// `x, y` floats, which [`Self::write_interleaved_row`] reads directly.
     #[allow(unsafe_code)]
     pub(crate) fn write_dense_row<const BPP: usize, T>(
         self,
         points: &[T],
         point: impl Fn(&T) -> PointF,
+        coordinates: Option<&[f32]>,
         dst: &mut [u8],
     ) -> EidosResult<CvBackendKind> {
         const CHUNK: usize = 256;
@@ -121,13 +127,22 @@ impl ValidatedNearestClampSource<'_> {
             }
             return Ok(CvBackendKind::ScalarSpecialized);
         }
+        let (mut lane_pixels, mut lane_backend) = (0, CvBackendKind::ScalarSpecialized);
+        if let Some(coordinates) = coordinates
+            && self.float_lanes
+            && let Some((written, backend)) = self.write_interleaved_row::<BPP>(coordinates, dst)
+        {
+            (lane_pixels, lane_backend) = (written, backend);
+        }
+        let total = points.len();
+        // The rest starts at the first chunk holding a non-finite point.
+        let (points, dst) = (&points[lane_pixels..], &mut dst[lane_pixels * BPP..]);
         let x_max = (self.width - 1) as f32;
         let y_max = (self.height - 1) as f32;
         // `new` proved the last row's extent fits `data`, which fits `u32`.
         let stride = self.stride as u32;
         let mut offsets = [0u32; CHUNK];
         let (mut xs, mut ys) = ([0f32; CHUNK], [0f32; CHUNK]);
-        let (mut lane_pixels, mut lane_backend) = (0, CvBackendKind::ScalarSpecialized);
         for (chunk, dst_chunk) in points.chunks(CHUNK).zip(dst.chunks_mut(CHUNK * BPP)) {
             if self.float_lanes {
                 let mut finite = true;
@@ -177,7 +192,7 @@ impl ValidatedNearestClampSource<'_> {
                 dst_pixel.copy_from_slice(source);
             }
         }
-        Ok(if 2 * lane_pixels > points.len() {
+        Ok(if 2 * lane_pixels > total {
             lane_backend
         } else {
             CvBackendKind::ScalarSpecialized
@@ -237,23 +252,10 @@ impl ValidatedNearestClampSource<'_> {
                             &mut offsets[index..],
                         );
                     }
-                    let dst = &mut self.dst[start * BPP..(start + count) * BPP];
-                    let chunk = &offsets[..count];
-                    // One bounds proof per chunk instead of a check per pixel:
-                    // a coordinate bug panics here before any read.
-                    let (mut lowest, mut highest) = (0i32, 0i32);
-                    for &offset in chunk {
-                        lowest = lowest.min(offset);
-                        highest = highest.max(offset);
-                    }
-                    assert!(
-                        lowest >= 0 && highest as usize + BPP <= self.source.data.len(),
-                        "nearest lane offset outside the source plane"
+                    self.source.copy_offsets::<BPP>(
+                        &offsets[..count],
+                        &mut self.dst[start * BPP..(start + count) * BPP],
                     );
-                    for (pixel, &offset) in dst.chunks_exact_mut(BPP).zip(chunk) {
-                        self.source
-                            .copy_pixel_in_bounds::<BPP>(offset as usize, pixel);
-                    }
                 }
             }
         }
@@ -291,8 +293,144 @@ impl ValidatedNearestClampSource<'_> {
         Some(backend)
     }
 
+    /// Copies the source pixels at byte `offsets` to `dst`, with one bounds
+    /// proof for the whole chunk instead of a check per pixel: a coordinate
+    /// bug panics here before any read.
+    #[inline(always)]
+    fn copy_offsets<const BPP: usize>(self, offsets: &[i32], dst: &mut [u8]) {
+        let (mut lowest, mut highest) = (0i32, 0i32);
+        for &offset in offsets {
+            lowest = lowest.min(offset);
+            highest = highest.max(offset);
+        }
+        assert!(
+            lowest >= 0 && highest as usize + BPP <= self.data.len(),
+            "nearest lane offset outside the source plane"
+        );
+        for (pixel, &offset) in dst.chunks_exact_mut(BPP).zip(offsets) {
+            self.copy_pixel_in_bounds::<BPP>(offset as usize, pixel);
+        }
+    }
+
+    /// Writes a row of nearest samples at the interleaved `x, y` map
+    /// floats `coordinates`, one per `BPP`-byte pixel of `dst`, and returns
+    /// how many it wrote and the backend, or `None` without writing where
+    /// the plane is too large for 16-bit pixel indices and strides. It
+    /// stops before the first 256-point chunk holding a non-finite
+    /// coordinate.
+    ///
+    /// Reading the map as it lies skips the split into coordinate spans:
+    /// each register of interleaved floats is checked, clamped and rounded
+    /// like [`SpanPoints`], narrowed to 16-bit `x, y` pairs and turned into
+    /// byte offsets with one multiply-add of the pairs by `(BPP, stride)`.
+    pub(crate) fn write_interleaved_row<const BPP: usize>(
+        self,
+        coordinates: &[f32],
+        dst: &mut [u8],
+    ) -> Option<(usize, CvBackendKind)> {
+        use super::lane_points::round_clamped;
+        use eidos_frame::vector::{F32Of, F32x, I16x, I32Of, I32x, U8Kernel, U8x, dispatch};
+        const CHUNK: usize = 256;
+        if self.data.len() > i32::MAX as usize
+            || self.width > i16::MAX as usize
+            || self.height > i16::MAX as usize
+            || self.stride > i16::MAX as usize
+        {
+            return None;
+        }
+        struct Job<'a, const BPP: usize> {
+            source: ValidatedNearestClampSource<'a>,
+            coordinates: &'a [f32],
+            dst: &'a mut [u8],
+        }
+        impl<const BPP: usize> U8Kernel for Job<'_, BPP> {
+            type Output = usize;
+            #[inline(always)]
+            fn run<V: U8x>(self) -> usize {
+                let len = (self.coordinates.len() / 2).min(self.dst.len() / BPP);
+                // A register of floats holds `LANES / 2` points.
+                let block = V::LANES / 2;
+                if block < 2 {
+                    return 0;
+                }
+                let source = self.source;
+                let (x_max, y_max) = ((source.width - 1) as f32, (source.height - 1) as f32);
+                let mut pattern = [0f32; 32];
+                let mut weights = [0i16; 32];
+                for (limit, weight) in pattern.chunks_exact_mut(2).zip(weights.chunks_exact_mut(2))
+                {
+                    limit.copy_from_slice(&[x_max, y_max]);
+                    weight.copy_from_slice(&[BPP as i16, source.stride as i16]);
+                }
+                let limits = V::load_f32_wide(&pattern);
+                let weights = <V::I16 as I16x>::load(&weights);
+                let zero = F32Of::<V>::splat(0.0);
+                // Rounded `x, y` pairs, then byte offsets, of a chunk.
+                let mut pairs = [0i16; 2 * CHUNK];
+                let mut offsets = [0i32; CHUNK];
+                for start in (0..len).step_by(CHUNK) {
+                    let count = CHUNK.min(len - start);
+                    let full = count / block * block;
+                    // All-ones lanes while every coordinate is finite.
+                    let mut finite = I32Of::<V>::all_ones();
+                    for index in (0..full).step_by(block) {
+                        let floats = V::load_f32_wide(&self.coordinates[2 * (start + index)..]);
+                        let mut parts = [<V::I16 as I16x>::splat(0); 2];
+                        for (part, (floats, limits)) in
+                            parts.iter_mut().zip(floats.iter().zip(&limits))
+                        {
+                            let mut rounded = [I32Of::<V>::splat(0); 2];
+                            for ((value, &coordinate), &limit) in
+                                rounded.iter_mut().zip(floats).zip(limits)
+                            {
+                                // `c - c` is zero exactly when `c` is finite.
+                                finite = finite.and(coordinate.sub(coordinate).eq_mask(zero));
+                                *value = round_clamped::<V>(coordinate, limit);
+                            }
+                            *part = <V::I16 as I16x>::narrow_sat(rounded);
+                        }
+                        V::store_i16_wide(parts, &mut pairs[2 * index..]);
+                    }
+                    // Pairs are now in point order: one multiply-add of each
+                    // by `(BPP, stride)` gives the offsets.
+                    let pair_lanes = <V::I16 as I16x>::LANES;
+                    for index in (0..2 * full).step_by(pair_lanes) {
+                        <V::I16 as I16x>::load(&pairs[index..])
+                            .mul_add_pairs(weights)
+                            .store(&mut offsets[index / 2..]);
+                    }
+                    let mut lanes = [0i32; 8];
+                    finite.store(&mut lanes);
+                    let mut all_finite = lanes[..I32Of::<V>::LANES].iter().all(|&lane| lane == -1);
+                    for (index, offset) in offsets[full..count].iter_mut().enumerate() {
+                        let at = 2 * (start + full + index);
+                        let (x, y) = (self.coordinates[at], self.coordinates[at + 1]);
+                        all_finite &= x.is_finite() & y.is_finite();
+                        let sx = round_half_up_nonnegative(x.max(0.0).min(x_max));
+                        let sy = round_half_up_nonnegative(y.max(0.0).min(y_max));
+                        *offset = (sy * source.stride as u32 + sx * BPP as u32) as i32;
+                    }
+                    if !all_finite {
+                        return start;
+                    }
+                    source.copy_offsets::<BPP>(
+                        &offsets[..count],
+                        &mut self.dst[start * BPP..(start + count) * BPP],
+                    );
+                }
+                len
+            }
+        }
+        let (written, backend) = dispatch(Job::<BPP> {
+            source: self,
+            coordinates,
+            dst,
+        });
+        Some((written, backend))
+    }
+
     /// Copies the source pixel at byte `offset`. The caller must have checked
-    /// `offset + BPP <= data.len()`; `write_lane_row` asserts that once per
+    /// `offset + BPP <= data.len()`; `copy_offsets` asserts that once per
     /// chunk of offsets.
     #[inline(always)]
     #[allow(unsafe_code)]
@@ -688,15 +826,86 @@ mod tests {
                     }
                     let mut actual = vec![0u8; points.len() * $bpp];
                     source
-                        .write_dense_row::<$bpp, PointF>(&points, |point| *point, &mut actual)
+                        .write_dense_row::<$bpp, PointF>(&points, |point| *point, None, &mut actual)
                         .expect("dense row");
                     assert_eq!(actual, expected, "bpp {}", $bpp);
+                    // The interleaved route, on every backend, at every tail.
+                    let interleaved = ValidatedNearestClampSource {
+                        float_lanes: true,
+                        ..source
+                    };
+                    for count in (0..70).chain([255, 256, 257, 300]) {
+                        let mut actual = vec![0xa5; count * $bpp];
+                        interleaved
+                            .write_dense_row::<$bpp, PointF>(
+                                &points[..count],
+                                |point| *point,
+                                Some(PointF::interleaved(&points[..count])),
+                                &mut actual,
+                            )
+                            .expect("interleaved row");
+                        assert_eq!(
+                            actual,
+                            expected[..count * $bpp],
+                            "bpp {} count {count}",
+                            $bpp
+                        );
+                    }
                 }};
             }
             match bpp {
                 1 => check!(1),
                 3 => check!(3),
                 _ => check!(4),
+            }
+        }
+    }
+
+    #[test]
+    fn interleaved_rows_report_non_finite_points_after_writing_earlier_pixels() {
+        use crate::PointF;
+        let frame = FrameFixture::new(FixtureSize {
+            width: 9,
+            height: 5,
+        })
+        .build()
+        .expect("frame");
+        let source = ValidatedNearestClampSource {
+            float_lanes: true,
+            ..ValidatedNearestClampSource::new::<1>(&frame, 9, 5).expect("source")
+        };
+        for bad in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            for at in [0usize, 5, 255, 256, 290, 299] {
+                let mut points: Vec<PointF> = (0..300)
+                    .map(|index| PointF {
+                        x: (index % 11) as f32 - 1.25,
+                        y: (index % 7) as f32 * 0.75,
+                    })
+                    .collect();
+                if at % 2 == 0 {
+                    points[at].x = bad;
+                } else {
+                    points[at].y = bad;
+                }
+                let mut expected = vec![0u8; 300];
+                let mut sampler = source.row_sampler::<1>();
+                for (point, pixel) in points.iter().zip(expected.chunks_exact_mut(1)) {
+                    if sampler.write_point(*point, pixel).is_err() {
+                        break;
+                    }
+                }
+                let mut actual = vec![0u8; 300];
+                assert!(
+                    source
+                        .write_dense_row::<1, PointF>(
+                            &points,
+                            |point| *point,
+                            Some(PointF::interleaved(&points)),
+                            &mut actual,
+                        )
+                        .is_err()
+                );
+                assert_eq!(actual[..at], expected[..at], "bad={bad} at={at}");
             }
         }
     }

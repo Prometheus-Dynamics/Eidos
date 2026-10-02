@@ -6,10 +6,28 @@ pub struct PointI {
     pub y: i32,
 }
 
+/// `repr(C)`, so a slice of points is also a slice of interleaved `x, y`
+/// floats.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[repr(C)]
 pub struct PointF {
     pub x: f32,
     pub y: f32,
+}
+
+impl PointF {
+    /// The coordinates of `points` as interleaved `x, y` floats.
+    #[allow(unsafe_code)]
+    pub(crate) fn interleaved(points: &[Self]) -> &[f32] {
+        const {
+            assert!(size_of::<Self>() == size_of::<[f32; 2]>());
+            assert!(align_of::<Self>() == align_of::<f32>());
+        }
+        // SAFETY: `PointF` is `repr(C)` with two `f32` fields and, as
+        // asserted above, no padding, so `points` spans exactly
+        // `2 * points.len()` initialized, aligned floats.
+        unsafe { std::slice::from_raw_parts(points.as_ptr().cast::<f32>(), 2 * points.len()) }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

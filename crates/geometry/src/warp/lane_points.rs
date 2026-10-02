@@ -337,7 +337,7 @@ impl NearestLanePoints for PerspectiveRowPoints {
 /// first commutes with the monotonic rounding; on the non-negative clamped
 /// values truncation and the fraction are exact.
 #[inline(always)]
-fn round_clamped<V: U8x>(value: F32Of<V>, last: F32Of<V>) -> I32Of<V> {
+pub(crate) fn round_clamped<V: U8x>(value: F32Of<V>, last: F32Of<V>) -> I32Of<V> {
     let clamped = value.max(F32Of::<V>::splat(0.0)).min(last);
     let whole = clamped.to_i32_trunc();
     // Masks are -1 where set.

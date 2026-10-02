@@ -22,7 +22,17 @@ pub(crate) fn execute_nearest_clamp_dense_rows(
     dst: &mut eidos_core::FrameLease,
     map: &[PointF],
 ) -> EidosResult<WarpRowExecution> {
-    execute_nearest_clamp_dense_full(src, dst, map, |point| *point)
+    execute_nearest_clamp_dense_full(src, dst, map, |point| *point, point_coordinates)
+}
+
+/// The interleaved coordinates of a map row of float points.
+fn point_coordinates(points: &[PointF]) -> Option<&[f32]> {
+    Some(PointF::interleaved(points))
+}
+
+/// Map rows of fixed-point points have no float coordinates to read.
+fn no_coordinates<T>(_: &[T]) -> Option<&[f32]> {
+    None
 }
 
 pub(crate) fn execute_nearest_clamp_dense_fixed_rows(
@@ -32,10 +42,16 @@ pub(crate) fn execute_nearest_clamp_dense_fixed_rows(
     scale_bits: u8,
 ) -> EidosResult<WarpRowExecution> {
     let scale = (1u32 << scale_bits) as f32;
-    execute_nearest_clamp_dense_full(src, dst, map, move |point| PointF {
-        x: point.0 as f32 / scale,
-        y: point.1 as f32 / scale,
-    })
+    execute_nearest_clamp_dense_full(
+        src,
+        dst,
+        map,
+        move |point| PointF {
+            x: point.0 as f32 / scale,
+            y: point.1 as f32 / scale,
+        },
+        no_coordinates,
+    )
 }
 
 pub(crate) fn execute_nearest_clamp_dense_compact_rows(
@@ -45,10 +61,16 @@ pub(crate) fn execute_nearest_clamp_dense_compact_rows(
     scale_bits: u8,
 ) -> EidosResult<WarpRowExecution> {
     let scale = (1u32 << scale_bits) as f32;
-    execute_nearest_clamp_dense_full(src, dst, map, move |point| PointF {
-        x: point.0 as f32 / scale,
-        y: point.1 as f32 / scale,
-    })
+    execute_nearest_clamp_dense_full(
+        src,
+        dst,
+        map,
+        move |point| PointF {
+            x: point.0 as f32 / scale,
+            y: point.1 as f32 / scale,
+        },
+        no_coordinates,
+    )
 }
 
 fn execute_nearest_clamp_dense_full<T, F>(
@@ -56,6 +78,7 @@ fn execute_nearest_clamp_dense_full<T, F>(
     dst: &mut eidos_core::FrameLease,
     map: &[T],
     point: F,
+    coordinates: fn(&[T]) -> Option<&[f32]>,
 ) -> EidosResult<WarpRowExecution>
 where
     T: Sync,
@@ -74,7 +97,18 @@ where
         });
     }
     execute_nearest_clamp_dense_rows_layout(
-        src, dst, 0, dst_width, 0, dst_height, map, dst_width, 0, 0, point,
+        src,
+        dst,
+        0,
+        dst_width,
+        0,
+        dst_height,
+        map,
+        dst_width,
+        0,
+        0,
+        point,
+        coordinates,
     )
 }
 
@@ -105,6 +139,7 @@ pub(crate) fn execute_nearest_clamp_dense_rows_validated_window(
         map_origin_x,
         map_origin_y,
         |point| *point,
+        point_coordinates,
     )
 }
 
@@ -135,6 +170,7 @@ pub(crate) fn execute_nearest_clamp_dense_fixed_rows_validated_window(
             x: point.0 as f32 / scale,
             y: point.1 as f32 / scale,
         },
+        no_coordinates,
     )
 }
 
@@ -165,6 +201,7 @@ pub(crate) fn execute_nearest_clamp_dense_compact_rows_validated_window(
             x: point.0 as f32 / scale,
             y: point.1 as f32 / scale,
         },
+        no_coordinates,
     )
 }
 
@@ -181,6 +218,7 @@ fn execute_nearest_clamp_dense_rows_layout<T, F>(
     map_origin_x: usize,
     map_origin_y: usize,
     point: F,
+    coordinates: fn(&[T]) -> Option<&[f32]>,
 ) -> EidosResult<WarpRowExecution>
 where
     T: Sync,
@@ -235,16 +273,52 @@ where
 
     match bpp {
         1 => execute_nearest_clamp_dense_rows_bpp::<1, _, _>(
-            src, src_width, src_height, dst, x_start, x_end, y_start, y_end, map, map_width, map_x,
-            map_y, point,
+            src,
+            src_width,
+            src_height,
+            dst,
+            x_start,
+            x_end,
+            y_start,
+            y_end,
+            map,
+            map_width,
+            map_x,
+            map_y,
+            point,
+            coordinates,
         ),
         3 => execute_nearest_clamp_dense_rows_bpp::<3, _, _>(
-            src, src_width, src_height, dst, x_start, x_end, y_start, y_end, map, map_width, map_x,
-            map_y, point,
+            src,
+            src_width,
+            src_height,
+            dst,
+            x_start,
+            x_end,
+            y_start,
+            y_end,
+            map,
+            map_width,
+            map_x,
+            map_y,
+            point,
+            coordinates,
         ),
         4 => execute_nearest_clamp_dense_rows_bpp::<4, _, _>(
-            src, src_width, src_height, dst, x_start, x_end, y_start, y_end, map, map_width, map_x,
-            map_y, point,
+            src,
+            src_width,
+            src_height,
+            dst,
+            x_start,
+            x_end,
+            y_start,
+            y_end,
+            map,
+            map_width,
+            map_x,
+            map_y,
+            point,
+            coordinates,
         ),
         _ => Err(EidosError::InvalidFrameDescriptor {
             reason: "nearest Clamp sampling supports luma, RGB/BGR, and RGBA/BGRA rows",
@@ -267,6 +341,7 @@ fn execute_nearest_clamp_dense_rows_bpp<const BPP: usize, T, F>(
     map_x: usize,
     map_y: usize,
     point: F,
+    coordinates: fn(&[T]) -> Option<&[f32]>,
 ) -> EidosResult<WarpRowExecution>
 where
     T: Sync,
@@ -303,7 +378,12 @@ where
                         reason: "warp destination pixel is outside row data",
                     },
                 )?;
-                let backend = source.write_dense_row::<BPP, T>(points, point, dst_pixels)?;
+                let backend = source.write_dense_row::<BPP, T>(
+                    points,
+                    point,
+                    coordinates(points),
+                    dst_pixels,
+                )?;
                 eidos_frame::backend_tally::note(backend, point_count);
                 Ok(())
             })
@@ -347,6 +427,44 @@ where
     }
 }
 
+/// [`execute_remap_rows`] over a dense full-frame map, whose rows bilinear
+/// Clamp sampling reads directly instead of point by point.
+pub(crate) fn execute_remap_dense_rows(
+    src: &eidos_core::FrameLease,
+    dst: &mut eidos_core::FrameLease,
+    interpolation: Interpolation,
+    border: BorderMode,
+    map: &[PointF],
+) -> EidosResult<WarpRowExecution> {
+    let dst_width = dst.descriptor().width as usize;
+    let at = |x: usize, y: usize| map[y * dst_width + x];
+    if interpolation != Interpolation::Linear || border != BorderMode::Clamp {
+        return execute_remap_rows(src, dst, interpolation, border, at);
+    }
+    let bpp = first_plane_bytes_per_pixel(validate_readable(src)?.format_class())?;
+    let (src_width, src_height) = (
+        src.descriptor().width as usize,
+        src.descriptor().height as usize,
+    );
+    let dst_height = dst.descriptor().height as usize;
+    let src_rows = src.visible_rows(0)?;
+    execute_linear_clamp_remap_rows(
+        src,
+        src_rows,
+        src_width,
+        src_height,
+        dst,
+        0,
+        dst_width,
+        0,
+        dst_height,
+        bpp,
+        &at,
+        true,
+        Some((map, dst_width)),
+    )
+}
+
 #[inline(never)]
 #[allow(clippy::too_many_arguments)]
 fn execute_linear_remap_rows<F>(
@@ -367,6 +485,7 @@ where
         let dst_height = dst.descriptor().height as usize;
         return execute_linear_clamp_remap_rows(
             src, src_rows, src_width, src_height, dst, 0, dst_width, 0, dst_height, bpp, map, true,
+            None,
         );
     }
     let rows = eidos_frame::row_execution::for_each_visible_row_mut(dst, 0, |dy, dst_row| {
@@ -458,6 +577,7 @@ where
             bpp,
             map,
             false,
+            None,
         );
     }
     let rows = eidos_frame::row_execution::for_each_visible_row_mut(dst, 0, |dy, dst_row| {
@@ -494,6 +614,7 @@ fn execute_linear_clamp_remap_rows<F>(
     bpp: usize,
     map: &F,
     try_translation: bool,
+    dense: Option<(&[PointF], usize)>,
 ) -> EidosResult<WarpRowExecution>
 where
     F: Fn(usize, usize) -> PointF + Sync,
@@ -511,6 +632,7 @@ where
             y_end,
             map,
             try_translation,
+            dense,
         ),
         3 => execute_linear_clamp_remap_rows_bpp::<3, F>(
             src,
@@ -524,6 +646,7 @@ where
             y_end,
             map,
             try_translation,
+            dense,
         ),
         4 => execute_linear_clamp_remap_rows_bpp::<4, F>(
             src,
@@ -537,6 +660,7 @@ where
             y_end,
             map,
             try_translation,
+            dense,
         ),
         _ => Err(EidosError::InvalidFrameDescriptor {
             reason: "linear Clamp sampling supports luma, RGB/BGR, and RGBA/BGRA rows",
@@ -557,6 +681,7 @@ fn execute_linear_clamp_remap_rows_bpp<const BPP: usize, F>(
     y_end: usize,
     map: &F,
     try_translation: bool,
+    dense: Option<(&[PointF], usize)>,
 ) -> EidosResult<WarpRowExecution>
 where
     F: Fn(usize, usize) -> PointF + Sync,
@@ -601,11 +726,21 @@ where
                 .ok_or(EidosError::InvalidFrameDescriptor {
                     reason: "warp destination pixel is outside row data",
                 })?;
-        let mut x = x_start;
-        let row_backend = source.write_row::<BPP, true>(dst_pixels, || {
-            x += 1;
-            map(x - 1, dy)
-        })?;
+        let row_backend = if let Some((points, map_width)) = dense {
+            let start = (dy - y_start) * map_width;
+            let row = points.get(start..start + (x_end - x_start)).ok_or(
+                EidosError::InvalidFrameDescriptor {
+                    reason: "dense remap map row is outside map data",
+                },
+            )?;
+            source.write_row::<BPP, true>(dst_pixels, MapRowPoints(row.iter()))?
+        } else {
+            let mut x = x_start;
+            source.write_row::<BPP, true>(dst_pixels, || {
+                x += 1;
+                map(x - 1, dy)
+            })?
+        };
         update_warp_backend(&backend, row_backend);
         Ok(())
     })?;

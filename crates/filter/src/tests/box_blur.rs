@@ -517,8 +517,15 @@ fn radius_two_contiguous_row_pairs_match_oracle_across_layout_transitions() {
                     expected,
                     "{format:?} -> {output_format:?} at {width}x{height}"
                 );
-                assert_eq!(blur.horizontal_sums_u16.len(), width as usize * 6);
-                assert_eq!(blur.horizontal_tags.len(), 6);
+                // The lane rows keep five `i16` rows; the scalar row pairs
+                // keep six `u16` rows.
+                let (rows, sums) = if crate::blur::baseline::box_ring_vector_route() {
+                    (5, blur.horizontal_sums_i16.len())
+                } else {
+                    (6, blur.horizontal_sums_u16.len())
+                };
+                assert_eq!(sums, width as usize * rows);
+                assert_eq!(blur.horizontal_tags.len(), rows);
                 if matches!(
                     format,
                     FixtureFormat::Nv12 | FixtureFormat::R8 | FixtureFormat::Grey
@@ -526,8 +533,8 @@ fn radius_two_contiguous_row_pairs_match_oracle_across_layout_transitions() {
                     assert!(blur.luma_ring.is_empty());
                     assert!(blur.luma_tags.is_empty());
                 } else {
-                    assert_eq!(blur.luma_ring.len(), width as usize * 6);
-                    assert_eq!(blur.luma_tags.len(), 6);
+                    assert_eq!(blur.luma_ring.len(), width as usize * rows);
+                    assert_eq!(blur.luma_tags.len(), rows);
                 }
             }
         }

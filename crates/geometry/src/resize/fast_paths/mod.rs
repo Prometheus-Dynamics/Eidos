@@ -1191,6 +1191,9 @@ fn resize_area_half_row_u8(row0: &[u8], row1: &[u8], dst: &mut [u8], bpp: usize)
     if bpp == 3 && half_lanes(HalfRow::AreaPacked3) {
         return vector::area_half_row_packed3([row0, row1], dst);
     }
+    if bpp == 4 && half_lanes(HalfRow::AreaPacked4) {
+        return vector::area_half_row_packed4([row0, row1], dst);
+    }
     if bpp == 1 && half_lanes(HalfRow::AreaLuma) {
         return vector::area_half_row_luma([row0, row1], dst);
     }
@@ -1368,6 +1371,9 @@ fn resize_nearest_integer_row(
             4 => resize_nearest_half_row_packed4(src, dst),
             _ => CvBackendKind::ScalarSpecialized,
         };
+    }
+    if bpp == 1 && factor_x == 4 && half_lanes(HalfRow::NearestQuarterLuma) {
+        return vector::nearest_quarter_row_luma(src, dst);
     }
     match bpp {
         1 => resize_nearest_integer_row_u8_scalar(src, dst, factor_x),

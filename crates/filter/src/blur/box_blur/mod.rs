@@ -11,6 +11,7 @@ impl BoxBlur {
             vertical_sums: Vec::new(),
             horizontal_sums: Vec::new(),
             horizontal_sums_u16: Vec::new(),
+            horizontal_sums_i16: Vec::new(),
             horizontal_tags: Vec::new(),
             luma_ring: Vec::new(),
             luma_tags: Vec::new(),
@@ -28,7 +29,13 @@ impl BoxBlur {
         self.vertical_sums
             .len()
             .min(self.horizontal_sums.len())
-            .max(self.vertical_sums.len().min(self.horizontal_sums_u16.len()))
+            .max(
+                self.vertical_sums.len().min(
+                    self.horizontal_sums_u16
+                        .len()
+                        .max(self.horizontal_sums_i16.len()),
+                ),
+            )
     }
 
     pub fn supported_paths() -> &'static [CvPathDeclaration] {
@@ -109,6 +116,7 @@ impl BoxBlur {
                     &mut self.vertical_sums,
                     &mut self.horizontal_sums,
                     &mut self.horizontal_sums_u16,
+                    &mut self.horizontal_sums_i16,
                     &mut self.horizontal_tags,
                     &mut self.luma_ring,
                     &mut self.luma_tags,
@@ -131,7 +139,8 @@ impl BoxBlur {
             let pixels = u64::from(descriptor.width) * u64::from(descriptor.height);
             let scratch_bytes = (self.vertical_sums.len() + self.horizontal_sums.len())
                 * size_of::<u32>()
-                + self.horizontal_sums_u16.len() * size_of::<u16>()
+                + (self.horizontal_sums_u16.len() + self.horizontal_sums_i16.len())
+                    * size_of::<u16>()
                 + self.horizontal_tags.len() * size_of::<usize>()
                 + self.luma_ring.len()
                 + self.luma_tags.len() * size_of::<usize>()

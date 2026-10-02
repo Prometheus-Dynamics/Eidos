@@ -201,15 +201,16 @@ const WIDE_LUMA_REVERSE: bool = false;
 /// cells); `wide` reverses them through `load3`/`store3`, which measured 3x
 /// slower, and NEON (three `tbl`) is not yet measured.
 ///
-/// Four-byte pixels stay on the scalar word code: reversed per channel
-/// through `load4` they measured 1.2-2.5x slower even on AVX2, and reversed
-/// whole with `U8x::reverse_quads` (one `vpermd`) still 1.1-1.4x slower on
-/// AVX2 (Myra flip and rotate-180 cells) than the existing word copies,
-/// which horizontal flips also run in row tiles.
+/// Four-byte pixels: on AVX2, reversed whole with `U8x::reverse_quads`
+/// (one `vpermd` per register), which measured 1.0-1.07x faster than the
+/// word copies, row tiles and all (Myra 1080p flip and rotate-180 cells);
+/// on `wide` it measured 0.93-1.03x, so the word code stays there, and
+/// NEON is not yet measured. Reversed per channel through `load4` they
+/// measured 1.2-2.5x slower.
 pub(crate) fn vector_reverse(bytes_per_pixel: usize) -> bool {
     match bytes_per_pixel {
         1 => crate::helpers::Lanes::selected().take(WIDE_LUMA_REVERSE),
-        3 => crate::helpers::dispatched_backend() == CvBackendKind::X86Avx2,
+        3 | 4 => crate::helpers::dispatched_backend() == CvBackendKind::X86Avx2,
         _ => false,
     }
 }
@@ -238,11 +239,19 @@ pub(crate) fn rotate_lanes(bytes_per_pixel: usize) -> bool {
 }
 
 /// Reverses the `BPP`-byte pixels of one register block: luma lane by lane,
-/// three-byte pixels whole through `reverse_triples`.
+/// three-byte pixels whole through `reverse_triples`, four-byte pixels
+/// through `reverse_quads` over a block of four registers.
 #[inline(always)]
 fn reverse_block_vector<V: U8x, const BPP: usize>(src: &[u8], dst: &mut [u8]) {
     if BPP == 1 {
         V::load(src).reverse().store(dst);
+    } else if BPP == 4 {
+        let lanes = V::LANES;
+        for register in 0..4 {
+            V::load(&src[(3 - register) * lanes..])
+                .reverse_quads()
+                .store(&mut dst[register * lanes..]);
+        }
     } else {
         let lanes = V::LANES;
         let [first, second, third] = V::reverse_triples([
@@ -281,7 +290,7 @@ fn reverse_span_vector<V: U8x, const BPP: usize>(src: &[u8], dst: &mut [u8]) {
 }
 
 /// A plane reversal on the dispatched backend, the vector form of
-/// [`reverse_plane_data_serial`] for one- and three-byte pixels.
+/// [`reverse_plane_data_serial`].
 struct ReversePlane<'a, const BPP: usize> {
     src: &'a [u8],
     src_stride: usize,
@@ -344,6 +353,7 @@ fn reverse_row(src: &[u8], dst: &mut [u8], bytes_per_pixel: usize) -> CvBackendK
     match bytes_per_pixel {
         1 if vector_reverse(1) => eidos_frame::vector::dispatch(Row::<1> { src, dst }).1,
         3 if vector_reverse(3) => eidos_frame::vector::dispatch(Row::<3> { src, dst }).1,
+        4 if vector_reverse(4) => eidos_frame::vector::dispatch(Row::<4> { src, dst }).1,
         1 => {
             reverse_luma_row(src, dst);
             CvBackendKind::ScalarSpecialized
@@ -738,6 +748,18 @@ fn transfer_visible_rows_serial(
         }
         3 if vector_reverse(3) => {
             let ((), backend) = eidos_frame::vector::dispatch(ReversePlane::<3> {
+                src: src_data,
+                src_stride: src_shape.stride,
+                dst: dst_data,
+                dst_stride: dst_shape.stride,
+                row_bytes,
+                height,
+                reverse_rows,
+            });
+            return Ok(backend);
+        }
+        4 if vector_reverse(4) => {
+            let ((), backend) = eidos_frame::vector::dispatch(ReversePlane::<4> {
                 src: src_data,
                 src_stride: src_shape.stride,
                 dst: dst_data,
