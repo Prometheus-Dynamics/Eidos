@@ -155,3 +155,10 @@ contour,suzuki_abe_external_border_following,x86,border following and run linkin
 contour,suzuki_abe_external_border_following,neon,border following and run linking over a shared visited or label map; each step depends on the previous one
 color,channel_swap,x86,same byte layout (identical FourCC or BG24/BGR3 and RG24/RGB3 aliases) is a plain plane copy; no per-pixel work
 color,channel_swap,neon,same byte layout (identical FourCC or BG24/BGR3 and RG24/RGB3 aliases) is a plain plane copy; no per-pixel work
+geometry,remap,portable-simd,identity point maps are detected and copied row by row (memcpy); no per-pixel work
+geometry,remap,x86,identity point maps are detected and copied row by row (memcpy); no per-pixel work
+geometry,remap,neon,identity point maps are detected and copied row by row (memcpy); no per-pixel work
+draw,overlay_frame,x86,three-byte same-layout overlays have no alpha; each row is a plain copy
+draw,overlay_frame,neon,three-byte same-layout overlays have no alpha; each row is a plain copy
+draw,overlay_frame_source_over,x86,three-byte same-layout overlays have no alpha; each row is a plain copy
+draw,overlay_frame_source_over,neon,three-byte same-layout overlays have no alpha; each row is a plain copy
