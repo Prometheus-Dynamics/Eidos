@@ -166,7 +166,7 @@ impl ColorToLuma {
 /// The backend the Rec.601 rows will run on, for the scheduling hint only;
 /// the reported backend is the one the rows note.
 fn luma_backend_hint(coefficients: LumaCoefficients) -> CvBackendKind {
-    if coefficients == LumaCoefficients::Rec601 && crate::rows::native_lanes() {
+    if coefficients == LumaCoefficients::Rec601 && crate::rows::luma_lanes() {
         crate::rows::lane_backend()
     } else {
         CvBackendKind::ScalarSpecialized

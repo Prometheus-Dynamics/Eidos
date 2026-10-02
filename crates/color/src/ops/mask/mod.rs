@@ -182,7 +182,7 @@ fn mask_frame(
             // Packed luma ranges run on the row executor only when it picks
             // Rayon. Serially they stay on the frame rows: through the
             // executor, three-byte rows measured 1.2x slower on the CM5.
-            let native = crate::rows::native_lanes();
+            let native = crate::rows::luma_lanes();
             let hint = crate::rows::packed_row_hint(native);
             if let ColorMaskConfig::LumaRange { min, max } = *config
                 && eidos_frame::row_execution::auto_prefers_rayon_with_hint(

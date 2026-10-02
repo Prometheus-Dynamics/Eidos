@@ -1,5 +1,7 @@
 use crate::{LabF32, LumaCoefficients, Rgb8};
 use std::sync::OnceLock;
+#[cfg(test)]
+mod lab_lane_tests;
 
 pub fn rgb_to_hsv(r: u8, g: u8, b: u8) -> (f32, f32, f32) {
     let r = r as f32 / 255.0;
@@ -527,19 +529,30 @@ pub(super) fn rgb_to_xyz_tables() -> &'static RgbToXyzTables {
             z_b: [0.0; 256],
         };
         for (value, &linear) in srgb.iter().enumerate().take(256) {
-            tables.x_r[value] = 0.412_456_4 * linear / 0.950_47;
-            tables.x_g[value] = 0.357_576_1 * linear / 0.950_47;
-            tables.x_b[value] = 0.180_437_5 * linear / 0.950_47;
-            tables.y_r[value] = 0.212_672_9 * linear;
-            tables.y_g[value] = 0.715_152_2 * linear;
-            tables.y_b[value] = 0.072_175 * linear;
-            tables.z_r[value] = 0.019_333_9 * linear / 1.088_83;
-            tables.z_g[value] = 0.119_192 * linear / 1.088_83;
-            tables.z_b[value] = 0.950_304_1 * linear / 1.088_83;
+            let [[x_r, x_g, x_b], [y_r, y_g, y_b], [z_r, z_g, z_b]] = LINEAR_RGB_TO_XYZ;
+            let [x_white, y_white, z_white] = XYZ_WHITE;
+            tables.x_r[value] = x_r * linear / x_white;
+            tables.x_g[value] = x_g * linear / x_white;
+            tables.x_b[value] = x_b * linear / x_white;
+            tables.y_r[value] = y_r * linear / y_white;
+            tables.y_g[value] = y_g * linear / y_white;
+            tables.y_b[value] = y_b * linear / y_white;
+            tables.z_r[value] = z_r * linear / z_white;
+            tables.z_g[value] = z_g * linear / z_white;
+            tables.z_b[value] = z_b * linear / z_white;
         }
         tables
     })
 }
+
+/// Linear sRGB to XYZ, rows `x`, `y`, `z` and columns `r`, `g`, `b`.
+const LINEAR_RGB_TO_XYZ: [[f32; 3]; 3] = [
+    [0.412_456_4, 0.357_576_1, 0.180_437_5],
+    [0.212_672_9, 0.715_152_2, 0.072_175],
+    [0.019_333_9, 0.119_192, 0.950_304_1],
+];
+/// The D65 white point the XYZ tables normalize by (`y` divides exactly).
+const XYZ_WHITE: [f32; 3] = [0.950_47, 1.0, 1.088_83];
 
 pub(super) struct RgbToXyzUnitIndexTables {
     x_r: [i32; 256],
@@ -745,6 +758,51 @@ pub(super) fn lab_f_fixed_table() -> &'static [i32; UNIT_LOOKUP_LEN] {
         }
         table
     })
+}
+
+/// The fixed-point Lab tables reshaped for lanes.
+pub(super) struct LabLaneTables {
+    /// [`srgb_to_linear_table`] as bit patterns.
+    pub(super) linear: [u32; 256],
+    /// `round(linear * scale[i][c])` is exactly the scalar unit-index
+    /// contribution of channel `c` to `x`, `y` or `z` for all 256 values
+    /// (`fused_xyz_scales_reproduce_the_unit_index_tables`).
+    pub(super) scale: [[f32; 3]; 3],
+    /// [`lab_f_fixed_table`], whose entries are in `0..=LAB_F_FIXED_SCALE`.
+    pub(super) lab_f: Box<[u32; UNIT_LOOKUP_LEN]>,
+}
+
+pub(super) fn lab_lane_tables() -> &'static LabLaneTables {
+    static TABLES: OnceLock<LabLaneTables> = OnceLock::new();
+    TABLES.get_or_init(|| {
+        let mut tables = LabLaneTables {
+            linear: [0; 256],
+            scale: [[0.0; 3]; 3],
+            lab_f: Box::new([0; UNIT_LOOKUP_LEN]),
+        };
+        for (bits, linear) in tables.linear.iter_mut().zip(srgb_to_linear_table()) {
+            *bits = linear.to_bits();
+        }
+        for (scale, (row, white)) in tables
+            .scale
+            .iter_mut()
+            .zip(LINEAR_RGB_TO_XYZ.iter().zip(XYZ_WHITE))
+        {
+            for (scale, coefficient) in scale.iter_mut().zip(row) {
+                *scale = coefficient / white * UNIT_LOOKUP_MAX_INDEX;
+            }
+        }
+        for (lane, &value) in tables.lab_f.iter_mut().zip(lab_f_fixed_table().iter()) {
+            *lane = u32::try_from(value).expect("cube roots are non-negative");
+        }
+        tables
+    })
+}
+
+/// Constants of the encoded Lab tables, for kernels that recompute them.
+pub(super) mod lab_constants {
+    pub(in crate::rows) const UNIT_LOOKUP_MAX: i32 = super::UNIT_LOOKUP_LEN as i32 - 1;
+    pub(in crate::rows) const UNIT_LOOKUP_MAX_INDEX: f32 = super::UNIT_LOOKUP_MAX_INDEX;
 }
 
 pub(super) fn linear_to_srgb_unit_table() -> &'static [u8; UNIT_LOOKUP_LEN] {

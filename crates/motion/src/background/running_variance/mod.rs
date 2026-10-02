@@ -130,7 +130,7 @@ impl RunningVarianceBackground {
         if let Ok(report) = &execution {
             let backend = noted.backend;
             if noted.pixels == 0 {
-                // Scalar rows and model initialization do not note.
+                // Scalar rows do not note.
                 backend_tally::note(
                     backend,
                     (descriptor.width as usize).saturating_mul(descriptor.height as usize),
@@ -168,6 +168,7 @@ impl RunningVarianceBackground {
         self.variance.resize(len, 0.0);
         let width = self.width;
         let initial_variance = self.config.initial_variance;
+        let route = ModelRoute::select();
         let report = row_execution::for_each_visible_row_mut_with_two_aux(
             dst,
             0,
@@ -176,23 +177,18 @@ impl RunningVarianceBackground {
             &mut self.variance,
             width,
             |y, dst_row, mean_row, variance_row| {
-                let source_row = source_rows.row(y)?;
                 let dst_row = dst_row.get_mut(..width).ok_or(
                     EidosError::InvalidFrameDescriptor {
                         reason: "running-variance destination row is shorter than visible width",
                     },
                 )?;
-                for (x, ((mean, variance), dst)) in mean_row
-                    .iter_mut()
-                    .zip(variance_row.iter_mut())
-                    .zip(dst_row.iter_mut())
-                    .enumerate()
-                {
-                    *mean = f32::from(source_row.value(x)?);
-                    *variance = initial_variance;
-                    *dst = 0;
-                }
-                Ok(())
+                seed_model_row(
+                    source_rows.row(y)?,
+                    mean_row,
+                    Some((variance_row, initial_variance)),
+                    dst_row,
+                    route,
+                )
             },
         )?;
         self.frames = 1;

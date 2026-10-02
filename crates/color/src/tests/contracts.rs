@@ -206,7 +206,10 @@ fn packed_colorspace_reports_the_route_that_ran() {
     .expect("rgb hsv");
     assert_eq!(
         hsv.metrics().selected_backend,
-        crate::tests::helpers::expected_packed_lanes_backend(crate::rows::WIDE_RGB_TO_HSV)
+        crate::tests::helpers::expected_packed_lanes_backend(crate::rows::wide_rgb_to_hsv(
+            PackedChannels::Rgb,
+            PackedChannels::Bgra
+        ))
     );
     let mut from_hsv = HsvToRgbFrame::new();
     let mut back = fixture(FixtureFormat::Rgb3, 64);
@@ -232,7 +235,11 @@ fn packed_colorspace_reports_the_route_that_ran() {
         .expect("rgb lab");
     assert_eq!(
         to_lab.metrics().selected_backend,
-        CvBackendKind::ScalarSpecialized
+        if crate::rows::lab_lanes() {
+            crate::rows::lane_backend()
+        } else {
+            CvBackendKind::ScalarSpecialized
+        }
     );
 
     let mut lab = RgbToLabFrame::new();

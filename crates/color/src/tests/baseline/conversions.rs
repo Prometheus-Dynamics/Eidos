@@ -96,7 +96,10 @@ fn color_to_luma_reports_the_backend_that_really_writes_pixels() {
     })
     .expect("portable luma");
 
-    let expected_backend = if eidos_frame::row_kernels::simd::packed_luma_is_preferred() {
+    // `wide` runs the lane rows on x86-64, else eidos-frame's preferred row.
+    let expected_backend = if cfg!(target_arch = "x86_64")
+        || eidos_frame::row_kernels::simd::packed_luma_is_preferred()
+    {
         eidos_core::CvBackendKind::PortableSimd
     } else {
         eidos_core::CvBackendKind::ScalarSpecialized

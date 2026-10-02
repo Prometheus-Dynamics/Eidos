@@ -15,6 +15,7 @@ mod channel_order;
 mod decoded_hsv_rows;
 mod encoded_hsv_rows;
 mod hsv_vector;
+mod lab_vector;
 mod pixel_vector;
 mod stats_vector;
 mod vector_pixels;
@@ -28,7 +29,7 @@ pub(crate) use pixel_vector::{
 };
 pub(crate) use stats_vector::{ChannelSums, channel_sums_row};
 pub(crate) use vector_pixels::{
-    lane_backend, native_lanes, packed_lanes, packed_row_hint, store_rgb,
+    lane_backend, luma_lanes, packed_lanes, packed_row_hint, store_rgb,
 };
 
 pub(crate) struct PackedAdjustmentPlan {
@@ -181,9 +182,12 @@ pub(crate) fn channel_swap_row(
 // The `wide` verdicts below ([`packed_lanes`]) come from Myra colorspace
 // cells, lanes against the scalar rows, on x86-64 and on the CM5.
 
-/// RGB to HSV lanes lost on `wide` for every layout pair: 0.63x on x86-64,
-/// 0.69x on the CM5.
-pub(crate) const WIDE_RGB_TO_HSV: bool = false;
+/// RGB to HSV on `wide`: the lanes win only between four-byte layouts on
+/// x86-64 (1.08-1.10x); every pair with a three-byte side lost there
+/// (0.83-0.98x), and every pair on the CM5 (0.69x).
+pub(crate) fn wide_rgb_to_hsv(src: PackedChannels, dst: PackedChannels) -> bool {
+    cfg!(target_arch = "x86_64") && src.bytes_per_pixel() == 4 && dst.bytes_per_pixel() == 4
+}
 
 /// Whether the pair's red and blue bytes change places.
 fn swaps_red_blue(src: PackedChannels, dst: PackedChannels) -> bool {
@@ -215,7 +219,7 @@ pub(crate) fn wide_ycbcr_to_rgb(src: PackedChannels, dst: PackedChannels) -> boo
 }
 
 /// RGB to encoded HSV for one row. The vector kernel runs where channels
-/// split natively (AVX2, NEON) and on `wide` per [`WIDE_RGB_TO_HSV`]; on
+/// split natively (AVX2, NEON) and on `wide` per [`wide_rgb_to_hsv`]; on
 /// SSE2 and the portable arrays the scalar tables measured faster.
 pub(crate) fn rgb_to_hsv_row(
     src_channels: PackedChannels,
@@ -224,7 +228,7 @@ pub(crate) fn rgb_to_hsv_row(
     src: &[u8],
     dst: &mut [u8],
 ) -> EidosResult<CvBackendKind> {
-    if packed_lanes(WIDE_RGB_TO_HSV) {
+    if packed_lanes(wide_rgb_to_hsv(src_channels, dst_channels)) {
         return vector_pixels::map_rgb_row(
             hsv_vector::RgbToHsv,
             src_channels,
@@ -696,9 +700,24 @@ fn packed_rgb_bpp4_layout_row<
     }
 }
 
-/// RGB to encoded Lab for one row. Scalar: each pixel is nine 256-entry
-/// `i32` lookups, three into an 8,192-entry `i32` cube-root table and three
-/// encoding lookups, and the vector layer has no gather.
+/// Whether the Lab kernels run on lanes: on AVX2 only, whose native
+/// 32-bit gather feeds them. Elsewhere the gathers are per-lane loops and
+/// the lanes lost to the scalar tables (Myra cells against the scalar rows,
+/// x86-64): 0.22x on the portable arrays, 0.69x on `wide`. NEON has no
+/// gather either and keeps the scalar tables untimed.
+pub(crate) fn lab_lanes() -> bool {
+    lane_backend() == CvBackendKind::X86Avx2
+}
+
+/// Lab to RGB takes the lanes ([`lab_lanes`]) only where red and blue swap
+/// (1.16-1.32x the scalar cross-layout rows): the same-order scalar rows read
+/// their 786 KB tables from cache on real images and measured 0.87-1.03x
+/// against the lanes there.
+fn lab_to_rgb_lanes(src: PackedChannels, dst: PackedChannels) -> bool {
+    lab_lanes() && swaps_red_blue(src, dst)
+}
+
+/// RGB to encoded Lab for one row.
 pub(crate) fn rgb_to_lab_row(
     src_channels: PackedChannels,
     dst_channels: PackedChannels,
@@ -706,6 +725,16 @@ pub(crate) fn rgb_to_lab_row(
     src: &[u8],
     dst: &mut [u8],
 ) -> EidosResult<CvBackendKind> {
+    if lab_lanes() {
+        return vector_pixels::map_rgb_row(
+            lab_vector::RgbToLab::new(),
+            src_channels,
+            dst_channels,
+            width,
+            src,
+            dst,
+        );
+    }
     let (lab_f, xyz, encode) = rgb_to_encoded_lab_fixed_tables();
     let convert = |rgb| rgb_to_encoded_lab_fixed_with_tables(rgb, lab_f, xyz, encode);
     if src_channels == dst_channels {
@@ -716,9 +745,7 @@ pub(crate) fn rgb_to_lab_row(
     Ok(CvBackendKind::ScalarSpecialized)
 }
 
-/// Encoded Lab to RGB for one row. Scalar: each pixel is two lookups into
-/// 65,536-entry tables of three `u16` and three into an 8,192-entry `u8`
-/// sRGB table, and the vector layer has no gather.
+/// Encoded Lab to RGB for one row.
 pub(crate) fn lab_to_rgb_row(
     src_channels: PackedChannels,
     dst_channels: PackedChannels,
@@ -726,6 +753,16 @@ pub(crate) fn lab_to_rgb_row(
     src: &[u8],
     dst: &mut [u8],
 ) -> EidosResult<CvBackendKind> {
+    if lab_to_rgb_lanes(src_channels, dst_channels) {
+        return vector_pixels::map_rgb_row(
+            lab_vector::LabToRgb::new(),
+            src_channels,
+            dst_channels,
+            width,
+            src,
+            dst,
+        );
+    }
     let lab = encoded_lab_tables();
     let srgb = linear_to_srgb_unit_table();
     if src_channels == dst_channels {

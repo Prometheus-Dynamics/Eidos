@@ -122,7 +122,7 @@ impl RunningAverageBackground {
         if let Ok(report) = &execution {
             let backend = noted.backend;
             if noted.pixels == 0 {
-                // Scalar rows and model initialization do not note.
+                // Scalar rows do not note.
                 backend_tally::note(
                     backend,
                     (descriptor.width as usize).saturating_mul(descriptor.height as usize),
@@ -156,26 +156,20 @@ impl RunningAverageBackground {
         self.model
             .resize(self.width.saturating_mul(self.height), 0.0);
         let width = self.width;
+        let route = ModelRoute::select();
         let report = row_execution::for_each_visible_row_mut_with_aux(
             dst,
             0,
             &mut self.model,
             width,
             |y, dst_row, model_row| {
-                let source_row = source_rows.row(y)?;
                 let dst_row =
                     dst_row
                         .get_mut(..width)
                         .ok_or(EidosError::InvalidFrameDescriptor {
                             reason: "running-average destination row is shorter than visible width",
                         })?;
-                for (x, (background, dst)) in
-                    model_row.iter_mut().zip(dst_row.iter_mut()).enumerate()
-                {
-                    *background = f32::from(source_row.value(x)?);
-                    *dst = 0;
-                }
-                Ok(())
+                seed_model_row(source_rows.row(y)?, model_row, None, dst_row, route)
             },
         )?;
         self.frames = 1;

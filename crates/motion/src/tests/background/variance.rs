@@ -526,3 +526,49 @@ fn running_variance_background_rejects_invalid_config_and_shape_changes() {
         .expect_err("shape change should fail");
     assert!(matches!(err, EidosError::IncompatibleFrames { .. }));
 }
+
+/// The first frame seeds the models on the same route as the updates, so
+/// even a single call reports the backend that wrote its pixels.
+#[test]
+fn background_models_report_the_seeding_backend_on_the_first_frame() {
+    let lanes = super::super::vector_backend();
+    for format in [FixtureFormat::R8, FixtureFormat::Yuyv, FixtureFormat::Rgb3] {
+        let native = !matches!(format, FixtureFormat::Rgb3);
+        let expected = match lanes {
+            eidos_core::CvBackendKind::PortableSimd if native && !cfg!(target_arch = "x86_64") => {
+                eidos_core::CvBackendKind::ScalarSpecialized
+            }
+            lanes => lanes,
+        };
+        let frame = FrameFixture::new(FixtureSize {
+            width: 70,
+            height: 3,
+        })
+        .format(format)
+        .pattern(FixturePattern::HorizontalGradient)
+        .build()
+        .expect("frame");
+        let mut dst = motion_mask(70, 3, 0);
+        let mut average = RunningAverageBackground::new(RunningAverageBackgroundConfig::default())
+            .with_metrics_level(CvMetricsLevel::Summary);
+        average
+            .apply(RunningAverageBackgroundArgs {
+                frame: &frame,
+                dst: &mut dst,
+            })
+            .expect("seed average");
+        assert_eq!(average.metrics().selected_backend, expected, "{format:?}");
+        let mut variance =
+            RunningVarianceBackground::new(RunningVarianceBackgroundConfig::default())
+                .with_metrics_level(CvMetricsLevel::Summary);
+        variance
+            .apply(RunningVarianceBackgroundArgs {
+                frame: &frame,
+                dst: &mut dst,
+            })
+            .expect("seed variance");
+        assert_eq!(variance.metrics().selected_backend, expected, "{format:?}");
+        let plane = dst.as_frame().planes().pop().expect("dst plane");
+        assert!(plane.data().iter().all(|&value| value == 0));
+    }
+}

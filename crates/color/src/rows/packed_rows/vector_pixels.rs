@@ -110,11 +110,21 @@ pub(crate) fn lane_backend() -> CvBackendKind {
 /// Whether [`dispatch`] runs native intrinsics (x86, NEON) rather than the
 /// portable lanes, which lose to auto-vectorized scalar code on arithmetic
 /// rows. Checked once per frame.
-pub(crate) fn native_lanes() -> bool {
+fn native_lanes() -> bool {
     !matches!(
         lane_backend(),
         CvBackendKind::ScalarSpecialized | CvBackendKind::PortableSimd
     )
+}
+
+/// Whether the Rec.601 luma rows (luma and luma-range masks) run on the
+/// vector lanes: on native lanes (x86, NEON), and on `wide` on x86-64,
+/// where the lanes measured 1.6-1.8x (luma) and 1.05-1.9x (ranges) faster
+/// than the scalar and `eidos_frame` rows. The CM5 is untimed, so `wide`
+/// there keeps those rows.
+pub(crate) fn luma_lanes() -> bool {
+    native_lanes()
+        || (cfg!(target_arch = "x86_64") && lane_backend() == CvBackendKind::PortableSimd)
 }
 
 /// Whether a packed-pixel kernel runs on the vector lanes, checked once per

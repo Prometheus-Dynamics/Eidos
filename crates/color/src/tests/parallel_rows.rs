@@ -216,7 +216,7 @@ fn mask_rayon_rows_match_serial_rows() {
                     .expect("luma range mask");
                     (plane(dst.as_frame()), op.metrics().selected_parallelism)
                 }),
-                two_worker_executor(crate::rows::native_lanes()),
+                two_worker_executor(crate::rows::luma_lanes()),
                 &format!("luma range {min}..={max} {format:?}"),
             );
         }

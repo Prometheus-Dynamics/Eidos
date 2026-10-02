@@ -259,7 +259,7 @@ fn mask_luma_range_rows(
     src: eidos_core::VisibleRows<'_>,
     dst: &mut eidos_core::VisibleRowsMut<'_>,
 ) -> EidosResult<CvBackendKind> {
-    let native = crate::rows::native_lanes();
+    let native = crate::rows::luma_lanes();
     let (result, backend) =
         eidos_frame::backend_tally::tally(CvBackendKind::ScalarSpecialized, || {
             let mut result = Ok(());

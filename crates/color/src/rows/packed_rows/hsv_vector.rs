@@ -1,8 +1,9 @@
 //! Encoded HSV <-> RGB on the shared vector lanes.
 //!
 //! `RgbToHsv` recomputes the scalar tables' entries in lanes: the same `f32`
-//! operations in the same order (IEEE-exact on every backend), then an exact
-//! round half away from zero (non-negative here). `HsvToRgb` is the integer direct-hue form of
+//! operations in the same order (IEEE-exact on every backend), then rounds
+//! the non-negative results by adding `0.5` and truncating, which agrees
+//! with the tables' `round` on every input. `HsvToRgb` is the integer direct-hue form of
 //! [`encoded_hsv_to_rgb`](super::super::color_math::encoded_hsv_to_rgb).
 //! Both are checked against the scalar rows for every 24-bit input.
 
@@ -40,14 +41,16 @@ impl Map3I32 for RgbToHsv {
             .mul(f(60.0))
             .div(f(360.0))
             .mul(f(255.0))
-            .round_half_away();
+            .add(f(0.5))
+            .to_i32_trunc();
         let hue = I32x::select(delta.eq_mask(k(0)), k(0), hue);
         // round((delta / max) * 255); a zero max has a zero delta.
         let saturation = delta
             .to_f32()
             .div(max.max(k(1)).to_f32())
             .mul(f(255.0))
-            .round_half_away();
+            .add(f(0.5))
+            .to_i32_trunc();
         [hue, saturation, max]
     }
 }

@@ -527,7 +527,7 @@ fn running_background_models_match_one_and_two_thread_pools_across_luma_sources(
             assert_eq!(parallel_average.metrics().worker_threads, 2);
             assert_eq!(
                 parallel_average.metrics().selected_backend,
-                expected_background_backend(format, step > 0 && !exercises_conditional_update)
+                expected_background_backend(format, step == 0 || !exercises_conditional_update)
             );
             assert_mask_padding(&serial_average_dst, WIDTH, HEIGHT, DST_PADDING);
             assert_mask_padding(&parallel_average_dst, WIDTH, HEIGHT, DST_PADDING);
@@ -593,7 +593,7 @@ fn running_background_models_match_one_and_two_thread_pools_across_luma_sources(
             assert_eq!(parallel_variance.metrics().worker_threads, 2);
             assert_eq!(
                 parallel_variance.metrics().selected_backend,
-                expected_background_backend(format, step > 0 && !exercises_conditional_update)
+                expected_background_backend(format, step == 0 || !exercises_conditional_update)
             );
             assert_mask_padding(&serial_variance_dst, WIDTH, HEIGHT, DST_PADDING);
             assert_mask_padding(&parallel_variance_dst, WIDTH, HEIGHT, DST_PADDING);
@@ -603,19 +603,20 @@ fn running_background_models_match_one_and_two_thread_pools_across_luma_sources(
     }
 }
 
-/// The backend an always-adapt model update of `format` reports: the one
-/// `dispatch` selects, except for native and YUYV luma on `wide` and every layout on
-/// the portable arrays, which keep the scalar loops (both report
-/// `ScalarSpecialized`). The first frame and the conditional policies stay
-/// scalar.
+/// The backend a model row of `format` reports when it takes the model route
+/// (`model_route`: the seeding first frame and always-adapt updates): the
+/// one `dispatch` selects, except for native and YUYV luma on `wide` off
+/// x86-64, which keep the scalar loops (as do the portable arrays, which
+/// report `ScalarSpecialized` either way). Conditional policies stay scalar.
 #[cfg(feature = "rayon")]
-fn expected_background_backend(format: FixtureFormat, adapt_always_update: bool) -> CvBackendKind {
+fn expected_background_backend(format: FixtureFormat, model_route: bool) -> CvBackendKind {
     let backend = eidos_frame::window_stats::dispatched_backend();
     let native = matches!(
         format,
         FixtureFormat::R8 | FixtureFormat::Grey | FixtureFormat::Nv12 | FixtureFormat::Yuyv
     );
-    if !adapt_always_update || (native && backend == CvBackendKind::PortableSimd) {
+    let wide_native = native && backend == CvBackendKind::PortableSimd;
+    if !model_route || (wide_native && !cfg!(target_arch = "x86_64")) {
         CvBackendKind::ScalarSpecialized
     } else {
         backend

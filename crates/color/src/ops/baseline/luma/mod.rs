@@ -8,17 +8,16 @@ pub(crate) fn luma_frame_with_coefficients(
     work_hint: eidos_frame::row_execution::RowExecutionWorkHint,
 ) -> EidosResult<eidos_frame::row_execution::RowExecutionReport> {
     let bpp = channels.bytes_per_pixel();
-    // Rec.601 runs the vector rows on native lanes (x86, NEON); the portable
-    // lanes lose to the scalar rows. On AVX2 the eidos-frame four-channel
+    // Rec.601 runs the vector rows per `luma_lanes`. On AVX2 the eidos-frame four-channel
     // kernel, a multiply-add over whole pixels that the lane layer cannot
     // express, measured faster than the channel split; it runs exactly when
     // dispatch selects AVX2, so that is the backend it reports.
     let lanes = crate::rows::lane_backend();
-    let native = crate::rows::native_lanes();
-    let frame_kernel = if native && bpp == 4 && lanes == CvBackendKind::X86Avx2 {
+    let on_lanes = crate::rows::luma_lanes();
+    let frame_kernel = if on_lanes && bpp == 4 && lanes == CvBackendKind::X86Avx2 {
         Some(CvBackendKind::X86Avx2)
-    } else if !native {
-        // Without native lanes eidos-frame's rounded row runs its portable
+    } else if !on_lanes {
+        // Off the lanes eidos-frame's rounded row runs its portable
         // `wide` prefix where that is preferred (on AArch64, where NEON is the
         // baseline); report what writes the pixels.
         #[cfg(feature = "simd")]

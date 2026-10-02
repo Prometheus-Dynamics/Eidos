@@ -15,10 +15,12 @@ pub(crate) struct VarianceUpdateParams {
 ///
 /// Measured against the plain per-pixel loops, which LLVM vectorizes
 /// itself: on the portable arrays the `f32` lanes with their widening and
-/// narrowing passes lose on every layout (up to 35% for YUYV), and on
-/// `wide` they lose 5-20% on native and YUYV rows but win on packed color.
-/// Scalar rows read native and YUYV luma in place and copy packed luma
-/// into the destination once, then loop.
+/// narrowing passes lose on every layout (up to 35% for YUYV). On `wide`
+/// they win on packed color, and on x86-64 also on native and YUYV rows
+/// (0.98-1.27x, Myra 1080p-class cells); the CM5 is untimed there since the
+/// kernels read the model in widened lane order, so it keeps those rows.
+/// Both routes read native and YUYV luma in place and copy packed luma into
+/// the destination once.
 #[derive(Clone, Copy)]
 pub(crate) struct ModelRoute {
     /// Native, NV12 and YUYV rows.
@@ -35,7 +37,7 @@ impl ModelRoute {
                 derived: false,
             },
             eidos_core::CvBackendKind::PortableSimd => Self {
-                native: false,
+                native: cfg!(target_arch = "x86_64"),
                 derived: true,
             },
             _ => Self {
@@ -57,25 +59,66 @@ impl ModelRoute {
     }
 }
 
-/// The luma of `source_row`: native rows in place, others copied into `dst`.
+/// The luma of `source_row`: native and YUYV rows in place, packed color
+/// copied into `dst`.
 fn row_luma<'a>(
     source_row: eidos_frame::LumaRow<'a>,
     dst: &mut [u8],
 ) -> EidosResult<vector::RowLuma<'a>> {
-    if !matches!(
-        source_row.kind(),
-        LumaSourceKind::Native | LumaSourceKind::Nv12
-    ) {
-        source_row.copy_luma_to(dst)?;
-        return Ok(vector::RowLuma::InDestination);
-    }
+    let (bytes, wrap): (usize, fn(&'a [u8]) -> vector::RowLuma<'a>) = match source_row.kind() {
+        LumaSourceKind::Native | LumaSourceKind::Nv12 => (dst.len(), vector::RowLuma::Source),
+        LumaSourceKind::Yuyv => (2 * dst.len(), vector::RowLuma::Yuyv),
+        LumaSourceKind::PackedColor(_) => {
+            source_row.copy_luma_to(dst)?;
+            return Ok(vector::RowLuma::InDestination);
+        }
+    };
     source_row
         .data()
-        .get(..dst.len())
-        .map(vector::RowLuma::Source)
+        .get(..bytes)
+        .map(wrap)
         .ok_or(EidosError::InvalidFrameDescriptor {
             reason: "background source row is shorter than visible width",
         })
+}
+
+/// Seeds one model row from the source luma: `mean` takes the luma,
+/// `variance` (when given) its initial value, and `dst` is cleared.
+pub(crate) fn seed_model_row(
+    source_row: eidos_frame::LumaRow<'_>,
+    mean: &mut [f32],
+    variance: Option<(&mut [f32], f32)>,
+    dst: &mut [u8],
+    route: ModelRoute,
+) -> EidosResult<()> {
+    let vector = route.vector(source_row);
+    let luma = row_luma(source_row, dst)?;
+    if vector {
+        vector::seed_row(luma, mean, variance, dst);
+        return Ok(());
+    }
+    match luma {
+        vector::RowLuma::Source(src) => {
+            for (mean, &value) in mean.iter_mut().zip(src) {
+                *mean = f32::from(value);
+            }
+        }
+        vector::RowLuma::Yuyv(src) => {
+            for (mean, pixel) in mean.iter_mut().zip(src.chunks_exact(2)) {
+                *mean = f32::from(pixel[0]);
+            }
+        }
+        vector::RowLuma::InDestination => {
+            for (mean, &value) in mean.iter_mut().zip(dst.iter()) {
+                *mean = f32::from(value);
+            }
+        }
+    }
+    if let Some((variance, initial)) = variance {
+        variance.fill(initial);
+    }
+    dst.fill(0);
+    Ok(())
 }
 
 /// Updates one row of a running-average model with the always-adapt,
@@ -89,17 +132,6 @@ pub(crate) fn update_average_adapt_always_row(
     route: ModelRoute,
 ) -> EidosResult<()> {
     let vector = route.vector(source_row);
-    if !vector && source_row.kind() == LumaSourceKind::Yuyv {
-        // Reading luma in place beats copying it out first.
-        for ((background, dst), pixel) in model
-            .iter_mut()
-            .zip(dst.iter_mut())
-            .zip(source_row.data().chunks_exact(2))
-        {
-            update_average_pixel(f32::from(pixel[0]), background, dst, alpha, threshold);
-        }
-        return Ok(());
-    }
     let luma = row_luma(source_row, dst)?;
     if vector {
         vector::update_average_row(luma, model, dst, alpha, threshold);
@@ -109,6 +141,15 @@ pub(crate) fn update_average_adapt_always_row(
         vector::RowLuma::Source(src) => {
             for ((background, dst), &value) in model.iter_mut().zip(dst.iter_mut()).zip(src) {
                 update_average_pixel(f32::from(value), background, dst, alpha, threshold);
+            }
+        }
+        vector::RowLuma::Yuyv(src) => {
+            for ((background, dst), pixel) in model
+                .iter_mut()
+                .zip(dst.iter_mut())
+                .zip(src.chunks_exact(2))
+            {
+                update_average_pixel(f32::from(pixel[0]), background, dst, alpha, threshold);
             }
         }
         vector::RowLuma::InDestination => {
@@ -144,23 +185,20 @@ pub(crate) fn update_variance_adapt_always_row(
     route: ModelRoute,
 ) -> EidosResult<()> {
     let vector = route.vector(source_row);
-    let models = mean.iter_mut().zip(variance.iter_mut());
-    if !vector && source_row.kind() == LumaSourceKind::Yuyv {
-        // Reading luma in place beats copying it out first.
-        for (((mean, variance), dst), pixel) in models
-            .zip(dst.iter_mut())
-            .zip(source_row.data().chunks_exact(2))
-        {
-            update_variance_pixel(f32::from(pixel[0]), mean, variance, dst, params);
-        }
-        return Ok(());
-    }
     let luma = row_luma(source_row, dst)?;
     if vector {
         vector::update_variance_row(luma, mean, variance, dst, params);
         return Ok(());
     }
+    let models = mean.iter_mut().zip(variance.iter_mut());
     match luma {
+        vector::RowLuma::Yuyv(src) => {
+            for (((mean, variance), dst), pixel) in
+                models.zip(dst.iter_mut()).zip(src.chunks_exact(2))
+            {
+                update_variance_pixel(f32::from(pixel[0]), mean, variance, dst, params);
+            }
+        }
         vector::RowLuma::Source(src) => {
             for (((mean, variance), dst), &value) in models.zip(dst.iter_mut()).zip(src) {
                 update_variance_pixel(f32::from(value), mean, variance, dst, params);
