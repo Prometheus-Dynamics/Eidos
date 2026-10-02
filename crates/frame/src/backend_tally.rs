@@ -157,12 +157,53 @@ pub fn note(backend: CvBackendKind, pixels: usize) {
 #[derive(Clone, Default)]
 pub struct TallyContext(Option<Arc<Counts>>);
 
+/// A captured tally made active by [`TallyContext::enter`].
+pub struct TallyTask<'a> {
+    captured: Option<&'a Arc<Counts>>,
+    local: Option<Arc<Counts>>,
+    outer: Option<Arc<Counts>>,
+}
+
+impl Drop for TallyTask<'_> {
+    fn drop(&mut self) {
+        let (Some(captured), Some(local)) = (self.captured, self.local.take()) else {
+            return;
+        };
+        CURRENT.with(|current| *current.borrow_mut() = self.outer.take());
+        captured.add_all(&local);
+        recycle(local);
+    }
+}
+
 /// Captures the active tally so work run on other threads is counted.
 pub fn capture() -> TallyContext {
     TallyContext(CURRENT.with(|current| current.borrow().clone()))
 }
 
 impl TallyContext {
+    /// Makes the captured tally active on this thread until the returned
+    /// guard drops, for a Rayon task that runs many items: notes go to a
+    /// count of the task's own, which adds into the captured count once,
+    /// when the guard drops. Running each item through [`TallyContext::run`]
+    /// instead clones the shared count's reference and adds to it per item,
+    /// which contended at about 150 ns an item on four workers.
+    pub fn enter(&self) -> TallyTask<'_> {
+        let Some(captured) = &self.0 else {
+            return TallyTask {
+                captured: None,
+                local: None,
+                outer: None,
+            };
+        };
+        let local = fresh_counts();
+        let outer = CURRENT.with(|current| current.replace(Some(Arc::clone(&local))));
+        TallyTask {
+            captured: Some(captured),
+            local: Some(local),
+            outer,
+        }
+    }
+
     /// Runs `work` on this thread with the captured tally active.
     pub fn run<T>(&self, work: impl FnOnce() -> T) -> T {
         if self.0.is_none() {

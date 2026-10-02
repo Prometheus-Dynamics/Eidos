@@ -162,3 +162,14 @@ draw,overlay_frame,x86,three-byte same-layout overlays have no alpha; each row i
 draw,overlay_frame,neon,three-byte same-layout overlays have no alpha; each row is a plain copy
 draw,overlay_frame_source_over,x86,three-byte same-layout overlays have no alpha; each row is a plain copy
 draw,overlay_frame_source_over,neon,three-byte same-layout overlays have no alpha; each row is a plain copy
+sampling,extract_patch,portable-simd,rectangular patch: rows inside the frame are copied whole through memcpy; only rows past an edge read border pixels one at a time
+sampling,extract_patch,x86,rectangular patch: rows inside the frame are copied whole through memcpy; only rows past an edge read border pixels one at a time
+sampling,extract_patch,neon,rectangular patch: rows inside the frame are copied whole through memcpy; only rows past an edge read border pixels one at a time
+sampling,sample_remap,portable-simd,identity point maps are detected and copied row by row (memcpy); no per-pixel work
+sampling,sample_remap,x86,identity point maps are detected and copied row by row (memcpy); no per-pixel work
+sampling,sample_remap,neon,identity point maps are detected and copied row by row (memcpy); no per-pixel work
+geometry,flip,portable-simd,measured slower on wide (Ryzen 9 5900X): luma reversal 0.6-0.85x of u128::swap_bytes and RGB24 reversal 0.33x of the word code; RGBA reverses on wide
+geometry,rotate,portable-simd,measured slower on wide (Ryzen 9 5900X): RGB24 lane tiles 0.95x and RGBA lane tiles 0.5x of the word tiles; luma turns run on wide
+geometry,resize_area,portable-simd,measured slower on wide (Ryzen 9 5900X): RGBA area rows 0.78x of the word rows (unzip_quads is a buffer shuffle on wide); luma and RGB24 rows run on wide
+geometry,resize_linear,portable-simd,half-size linear is the area mean (same rows as resize_area): RGBA rows measured 0.78x on wide; luma and RGB24 rows and the packed linear-double pairs run on wide
+geometry,resize_nearest,portable-simd,measured slower on wide (Ryzen 9 5900X): RGB24 half rows 0.62x (0.87x on the CM5) and RGBA half rows 0.46-0.56x of the word copies; luma rows run on wide

@@ -109,23 +109,21 @@ pub(crate) enum RowWork {
 }
 
 /// Whether a traversal of `rows` rows over `bytes` bytes of `work` runs on
-/// Rayon: where the shared automatic gate takes it for the work's hint,
-/// and, for copies, from [`COPY_RAYON_MIN_BYTES`] on.
+/// Rayon, by the shared automatic gate for the work's hint. Copies are
+/// bandwidth-bound, which the gate keeps serial below a total of about
+/// 1 MB. Light rows pay sooner on x86-64 (640x480 luma area halves and
+/// clamped translations: 1.1-1.7x on four workers) and keep the
+/// bandwidth gate on AArch64, whose memory system one core saturates.
 pub(crate) fn rayon_pays(rows: usize, bytes: usize, work: RowWork) -> bool {
     use eidos_frame::row_execution::{RowExecutionWorkHint, auto_prefers_rayon_with_hint};
     let hint = match work {
-        RowWork::Copy | RowWork::Light => RowExecutionWorkHint::BandwidthBound,
+        RowWork::Copy => RowExecutionWorkHint::BandwidthBound,
+        RowWork::Light if cfg!(target_arch = "aarch64") => RowExecutionWorkHint::BandwidthBound,
+        RowWork::Light => RowExecutionWorkHint::Balanced,
         RowWork::Kernel => RowExecutionWorkHint::ComputeHeavy,
     };
     auto_prefers_rayon_with_hint(rows, bytes, hint)
-        && (work != RowWork::Copy || bytes >= COPY_RAYON_MIN_BYTES)
 }
-
-/// Below this many bytes, copies run serially. On banded rows four workers
-/// first beat one core from about 1 MB (Ryzen 9 5900X: VGA RGB24 and 720p
-/// luma flips and 180-degree turns, 0.9 MB, tied or lost; 640x480 RGBA,
-/// 1.2 MB, won 1.1-1.3x).
-pub(crate) const COPY_RAYON_MIN_BYTES: usize = 1 << 20;
 
 /// The rows of one band of [`for_each_band`]: row `i` starts at byte `i *
 /// stride` of `data` and holds `row_bytes` visible bytes.
@@ -149,9 +147,7 @@ impl Band<'_> {
 /// band's first row: on Rayon where `parallel`, otherwise as one band on
 /// the calling thread. Unlike the shared row executor, whose automatic gate
 /// weighs the destination, the caller decides, so downscales can weigh the
-/// source they read. A band enters the caller's backend tally once, where
-/// the shared executor enters it per row through a shared reference count,
-/// which measured about 150 ns a row on four contending workers.
+/// source they read, and bands are few and whole.
 pub(crate) fn for_each_band<F>(
     frame: &mut eidos_core::FrameLease,
     parallel: bool,
@@ -196,23 +192,18 @@ where
             stride: shape.stride,
             row_bytes: shape.row_bytes,
         };
-        // Output notes made on workers count toward the caller's tally.
+        // Output notes made on workers count toward the caller's tally,
+        // once per task.
         let tally = eidos_frame::backend_tally::capture();
         data.par_chunks_mut(band_rows * shape.stride)
             .enumerate()
-            .try_for_each(|(index, data)| {
-                let start = index * band_rows;
-                // A band counts its rows in a tally of its own, which rolls
-                // into the caller's once, rather than every row note
-                // contending for the shared count.
-                tally.run(|| {
-                    eidos_frame::backend_tally::tally_summary(
-                        eidos_core::CvBackendKind::Unknown,
-                        || band_fn(start, band(start, data)),
-                    )
-                    .0
-                })
-            })?;
+            .try_for_each_init(
+                || tally.enter(),
+                |_, (index, data)| {
+                    let start = index * band_rows;
+                    band_fn(start, band(start, data))
+                },
+            )?;
         return Ok(ExecutionSummary::from_parallelism(
             eidos_core::CvParallelismKind::Rayon,
             rayon::current_num_threads(),
@@ -270,14 +261,22 @@ where
     for_each_row(frame, parallel, row_fn)
 }
 
-/// Rows per band of a Rayon traversal: about four bands per worker, as the
-/// shared row executor splits rows, rounded up to a multiple of `multiple`.
+/// Bands per Rayon worker. Geometry rows cost the same, so few bands
+/// balance; two per worker measured up to 1.2x faster than four on small
+/// frames (640x480 flips, area halves, nearest warps), while one per worker
+/// lost up to 0.8x on loaded cores.
+const BANDS_PER_WORKER: usize = 2;
+
+/// Rows per band of a Rayon traversal: [`BANDS_PER_WORKER`] bands per
+/// worker, rounded up to a multiple of `multiple`.
 pub(crate) fn rayon_band_rows(rows: usize, multiple: usize) -> usize {
     #[cfg(feature = "rayon")]
     let workers = rayon::current_num_threads().max(1);
     #[cfg(not(feature = "rayon"))]
     let workers = 1;
-    rows.div_ceil(workers * 4).max(1).next_multiple_of(multiple)
+    rows.div_ceil(workers * BANDS_PER_WORKER)
+        .max(1)
+        .next_multiple_of(multiple)
 }
 
 /// The backend [`eidos_frame::vector::dispatch`] selects, for routes chosen

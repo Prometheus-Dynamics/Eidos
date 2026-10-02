@@ -171,6 +171,14 @@ impl U8x for WideU8 {
     }
 
     #[inline(always)]
+    fn to_i32_bits(self) -> WideI32 {
+        WideI32(cast(self.0))
+    }
+    #[inline(always)]
+    fn from_i32_bits(bits: WideI32) -> Self {
+        Self(cast(bits.0))
+    }
+    #[inline(always)]
     fn load(src: &[u8]) -> Self {
         let lanes: [u8; 16] = src[..16].try_into().expect("16-byte chunk");
         Self(u8x16::new(lanes))

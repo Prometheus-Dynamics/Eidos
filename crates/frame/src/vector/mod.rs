@@ -416,6 +416,34 @@ pub trait U8x: Copy + sealed::Sealed {
         merge_channels(channels, dst);
     }
 
+    /// The register's bits as 32-bit lanes: lane `k` holds the
+    /// little-endian bytes `4k..4k + 4`, as [`I32x::load_bytes`] reads
+    /// them. A one-lane register zero-extends its byte. Native backends
+    /// reinterpret the register in place.
+    #[inline(always)]
+    fn to_i32_bits(self) -> I32Of<Self> {
+        let mut bytes = [0u8; 32];
+        self.store(&mut bytes);
+        if Self::LANES < 4 {
+            return I32Of::<Self>::load(&[i32::from(bytes[0]); 8]);
+        }
+        I32Of::<Self>::load_bytes(&bytes)
+    }
+    /// The inverse of [`U8x::to_i32_bits`]: the lanes' little-endian bytes in
+    /// order. A one-lane register keeps the low byte of its lane.
+    #[inline(always)]
+    fn from_i32_bits(bits: I32Of<Self>) -> Self {
+        let mut bytes = [0u8; 32];
+        if Self::LANES < 4 {
+            let mut lanes = [0i32; 8];
+            bits.store(&mut lanes);
+            bytes[0] = lanes[0] as u8;
+        } else {
+            bits.store_bytes(&mut bytes);
+        }
+        Self::load(&bytes)
+    }
+
     /// Whether any lane is non-zero.
     #[inline(always)]
     fn any(self) -> bool {
@@ -816,6 +844,33 @@ pub trait I32x: Copy + sealed::Sealed {
     /// Left shift by `N` (`0..=31`), discarding high bits.
     fn shl<const N: i32>(self) -> Self;
 
+    /// Two little-endian words per lane through one 8-byte window of
+    /// `data`: lane `i` reads the window `w` at `start = min(offsets[i],
+    /// data.len() - 8)` (offsets read as `u32`), shifted down by the
+    /// `offsets[i] - start` bytes it moved back, and returns `[w as u32,
+    /// (w >> (8 * STEP)) as u32]` as bit patterns. A window that fits gives
+    /// the words at `offsets[i]` and `offsets[i] + STEP`; one that would pass
+    /// the end reads zeros for the bytes past it. Every read stays inside
+    /// `data`, whatever the offsets, so callers that clamp taps need no
+    /// bounds proof. This is the tap pair of a two-tap horizontal gather
+    /// (`STEP` the pixel size) assembled straight into registers.
+    ///
+    /// # Panics
+    /// If `data` holds fewer than 8 or more than `2^32 + 7` bytes, or
+    /// `STEP > 4`.
+    #[inline(always)]
+    fn gather_pairs<const STEP: u32>(data: &[u8], offsets: Self) -> [Self; 2] {
+        let last = window_last(data.len(), STEP);
+        let (mut left, mut right) = ([0i32; 8], [0i32; 8]);
+        offsets.store(&mut left);
+        for lane in 0..Self::LANES {
+            let (word, _) = read_window(data, left[lane] as u32, last);
+            left[lane] = word as i32;
+            right[lane] = (word >> (8 * STEP)) as i32;
+        }
+        [Self::load(&left), Self::load(&right)]
+    }
+
     /// `table[idx[i]]` in every lane `i`, as its bit pattern.
     ///
     /// # Panics
@@ -855,6 +910,31 @@ pub trait I32x: Copy + sealed::Sealed {
         }
         Self::load(&lanes)
     }
+}
+
+/// The last start of an 8-byte window in `len` bytes, as [`I32x::gather_pairs`]
+/// checks it.
+#[inline(always)]
+pub(crate) fn window_last(len: usize, step: u32) -> u32 {
+    assert!(step <= 4, "gather_pairs step past four bytes");
+    assert!(len >= 8, "gather_pairs needs at least eight bytes");
+    u32::try_from(len - 8).expect("gather_pairs data past 2^32 + 7 bytes")
+}
+
+/// The [`I32x::gather_pairs`] window of one lane: the 8 bytes at
+/// `min(offset, last)` shifted down by the bytes it moved back, and that
+/// start.
+#[inline(always)]
+pub(crate) fn read_window(data: &[u8], offset: u32, last: u32) -> (u64, u32) {
+    let start = offset.min(last);
+    let bytes: [u8; 8] = data[start as usize..start as usize + 8]
+        .try_into()
+        .expect("eight-byte window");
+    let back = (offset - start).min(8) * 8;
+    (
+        u64::from_le_bytes(bytes).checked_shr(back).unwrap_or(0),
+        start,
+    )
 }
 
 /// A gather index as `usize`; negative indices are out of range.

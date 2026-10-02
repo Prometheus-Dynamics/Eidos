@@ -76,11 +76,10 @@ pub(crate) fn execute_translate_nearest_clamp_first_plane(
         return Ok(WarpRowExecution::scalar(rows));
     }
     let src_rows = src.visible_rows(0)?;
-    let rows = eidos_frame::row_execution::for_each_visible_row_mut_with_hint(
-        dst,
-        0,
-        eidos_frame::row_execution::RowExecutionWorkHint::BandwidthBound,
-        |dy, dst_row| {
+    // Each row also clamps its ends, so this pays on Rayon below the copy
+    // floor (640x480 luma: 1.7x on four workers).
+    let rows =
+        crate::helpers::for_each_work_row(dst, crate::helpers::RowWork::Light, |dy, dst_row| {
             let sy = clamp_shifted_index(dy, ty, src_height);
             let src_row = src_rows.row(sy).ok_or(EidosError::InvalidFrameDescriptor {
                 reason: "warp translation source row is outside frame data",
@@ -102,8 +101,7 @@ pub(crate) fn execute_translate_nearest_clamp_first_plane(
                     })?;
             copy_translated_clamp_row(src_data, dst_data, src_width, dst_width, bpp, tx);
             Ok(())
-        },
-    )?;
+        })?;
     Ok(WarpRowExecution::scalar(rows))
 }
 

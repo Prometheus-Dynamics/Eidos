@@ -213,6 +213,14 @@ impl U8x for Sse2U8 {
     }
 
     #[inline(always)]
+    fn to_i32_bits(self) -> Sse2I32 {
+        Sse2I32(self.0)
+    }
+    #[inline(always)]
+    fn from_i32_bits(bits: Sse2I32) -> Self {
+        Self(bits.0)
+    }
+    #[inline(always)]
     fn load(src: &[u8]) -> Self {
         assert!(src.len() >= 16);
         Self(unsafe { _mm_loadu_si128(src.as_ptr().cast()) })
@@ -681,6 +689,14 @@ impl U8x for Avx2U8 {
     }
 
     #[inline(always)]
+    fn to_i32_bits(self) -> Avx2I32 {
+        Avx2I32(self.0)
+    }
+    #[inline(always)]
+    fn from_i32_bits(bits: Avx2I32) -> Self {
+        Self(bits.0)
+    }
+    #[inline(always)]
     fn load(src: &[u8]) -> Self {
         assert!(src.len() >= 32);
         Self(unsafe { _mm256_loadu_si256(src.as_ptr().cast()) })
@@ -864,6 +880,37 @@ impl I16x for Sse2I16 {
 impl I32x for Sse2I32 {
     type F32 = Sse2F32;
     const LANES: usize = 4;
+
+    /// Four `movq` windows paired by `punpcklqdq`, split into even and odd
+    /// words by `shufps`. SSE2 has no per-lane 64-bit shift, so a window
+    /// that moved back (only at a plane's end) takes the portable reads.
+    #[inline(always)]
+    fn gather_pairs<const STEP: u32>(data: &[u8], offsets: Self) -> [Self; 2] {
+        let last = super::window_last(data.len(), STEP);
+        let mut starts = [0u32; 4];
+        unsafe { _mm_storeu_si128(starts.as_mut_ptr().cast(), offsets.0) };
+        if starts.iter().any(|&offset| offset > last) {
+            let (mut left, mut right) = ([0i32; 4], [0i32; 4]);
+            for ((left, right), &offset) in left.iter_mut().zip(&mut right).zip(&starts) {
+                let (word, _) = super::read_window(data, offset, last);
+                *left = word as i32;
+                *right = (word >> (8 * STEP)) as i32;
+            }
+            return [Self::load(&left), Self::load(&right)];
+        }
+        unsafe {
+            // SAFETY: every offset is at most `data.len() - 8`.
+            let low = window_pair(data, starts[0], starts[1]);
+            let high = window_pair(data, starts[2], starts[3]);
+            let right = if STEP == 4 {
+                sse2_words::<0b11_01_11_01>(low, high)
+            } else {
+                let count = _mm_cvtsi32_si128(8 * STEP as i32);
+                sse2_words::<0b10_00_10_00>(_mm_srl_epi64(low, count), _mm_srl_epi64(high, count))
+            };
+            [Self(sse2_words::<0b10_00_10_00>(low, high)), Self(right)]
+        }
+    }
 
     #[inline(always)]
     fn load(src: &[i32]) -> Self {
@@ -1183,6 +1230,46 @@ impl I32x for Avx2I32 {
     fn shl<const N: i32>(self) -> Self {
         Self(unsafe { _mm256_slli_epi32::<N>(self.0) })
     }
+    /// Eight `movq` windows paired by `punpcklqdq` into two registers of
+    /// four, shifted by `vpsrlvq` only where a window moved back, then split
+    /// into even and odd words by `shufps` and a 64-bit permute.
+    #[inline(always)]
+    fn gather_pairs<const STEP: u32>(data: &[u8], offsets: Self) -> [Self; 2] {
+        let last = super::window_last(data.len(), STEP);
+        unsafe {
+            let start = _mm256_min_epu32(offsets.0, _mm256_set1_epi32(last as i32));
+            let mut starts = [0u32; 8];
+            _mm256_storeu_si256(starts.as_mut_ptr().cast(), start);
+            // SAFETY: every start is at most `data.len() - 8`.
+            let mut low = _mm256_set_m128i(
+                window_pair(data, starts[2], starts[3]),
+                window_pair(data, starts[0], starts[1]),
+            );
+            let mut high = _mm256_set_m128i(
+                window_pair(data, starts[6], starts[7]),
+                window_pair(data, starts[4], starts[5]),
+            );
+            let back = _mm256_sub_epi32(offsets.0, start);
+            if _mm256_testz_si256(back, back) == 0 {
+                let bits = _mm256_slli_epi32::<3>(_mm256_min_epu32(back, _mm256_set1_epi32(8)));
+                low = _mm256_srlv_epi64(low, _mm256_cvtepu32_epi64(_mm256_castsi256_si128(bits)));
+                high = _mm256_srlv_epi64(
+                    high,
+                    _mm256_cvtepu32_epi64(_mm256_extracti128_si256::<1>(bits)),
+                );
+            }
+            let right = if STEP == 4 {
+                avx2_words::<0b11_01_11_01>(low, high)
+            } else {
+                let count = _mm_cvtsi32_si128(8 * STEP as i32);
+                avx2_words::<0b10_00_10_00>(
+                    _mm256_srl_epi64(low, count),
+                    _mm256_srl_epi64(high, count),
+                )
+            };
+            [Self(avx2_words::<0b10_00_10_00>(low, high)), Self(right)]
+        }
+    }
     #[inline(always)]
     fn gather_u32(table: &[u32], idx: Self) -> Self {
         check_indices(idx.0, table.len());
@@ -1208,6 +1295,42 @@ impl I32x for Avx2I32 {
                 _mm256_set1_epi32(0xFFFF),
             ))
         }
+    }
+}
+
+/// The 8-byte windows at `first` and `second` of `data`, in one register.
+/// The caller proves both windows lie inside `data`.
+#[inline(always)]
+unsafe fn window_pair(data: &[u8], first: u32, second: u32) -> __m128i {
+    debug_assert!(first as usize + 8 <= data.len() && second as usize + 8 <= data.len());
+    // SAFETY: the caller proves both windows lie inside `data`.
+    unsafe {
+        _mm_unpacklo_epi64(
+            _mm_loadl_epi64(data.as_ptr().add(first as usize).cast()),
+            _mm_loadl_epi64(data.as_ptr().add(second as usize).cast()),
+        )
+    }
+}
+
+/// The 32-bit words `shufps` selects with `SELECT` from `low` then `high`.
+#[inline(always)]
+fn sse2_words<const SELECT: i32>(low: __m128i, high: __m128i) -> __m128i {
+    unsafe {
+        _mm_castps_si128(_mm_shuffle_ps::<SELECT>(
+            _mm_castsi128_ps(low),
+            _mm_castsi128_ps(high),
+        ))
+    }
+}
+
+/// The 32-bit words `shufps` selects with `SELECT` from each 128-bit half of
+/// `low` then `high`, put in lane order by a 64-bit permute: the even
+/// (`0b10_00_10_00`) or odd (`0b11_01_11_01`) words of eight windows.
+#[inline(always)]
+fn avx2_words<const SELECT: i32>(low: __m256i, high: __m256i) -> __m256i {
+    unsafe {
+        let words = _mm256_shuffle_ps::<SELECT>(cast_ps(low), cast_ps(high));
+        _mm256_permute4x64_epi64::<0b11_01_10_00>(cast_si(words))
     }
 }
 

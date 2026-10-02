@@ -736,8 +736,18 @@ fn gather_word<W: U8x>(data: &[u8], offsets: I32Of<W>) -> I32Of<W> {
 #[allow(unsafe_code)]
 fn gather_pair<W: U8x, const BPP: usize>(data: &[u8], offsets: I32Of<W>) -> [I32Of<W>; 2] {
     if BPP == 1 {
+        // One 32-bit read per lane: `gather_pairs` measured 0.9x here
+        // (luma Linear on AVX2).
         let word = gather_word::<W>(data, offsets);
         return [word, word.shr::<8>()];
+    }
+    if BPP == 3 {
+        // Assembled in registers: 1.13-1.24x faster RGB24 rows on AVX2
+        // than lane stores read back (Myra 640 and 1080p shear, keystone
+        // and remap cells). Four-byte rows keep the stores, which their
+        // pipelined loops hide; there the register assembly measured
+        // 0.85-0.95x.
+        return I32Of::<W>::gather_pairs::<3>(data, offsets);
     }
     let (mut left, mut right) = ([0i32; 8], [0i32; 8]);
     read_words::<W, BPP>(data, offsets, &mut left, &mut right);

@@ -22,6 +22,14 @@ const AUTO_MIN_BANDWIDTH_BYTES_PER_WORKER: usize = 4 * 1024 * 1024;
 #[cfg(all(feature = "rayon", target_arch = "aarch64"))]
 const AUTO_MIN_LIGHT_NATIVE_BYTES_PER_WORKER: usize = 2 * 1024 * 1024;
 
+/// Bandwidth-bound work below this many visible bytes in total runs
+/// serially everywhere: Rayon's fixed per-call cost then outweighs the
+/// split. On a 4-worker Ryzen 9 5900X pool, banded copies tied or lost up
+/// to 1 MB (0.64x for 480p copies, 0.9-1.0x for VGA RGB24 and 720p luma
+/// flips) and won from 1.2 MB (1.1-1.4x).
+#[cfg(feature = "rayon")]
+const AUTO_MIN_BANDWIDTH_TOTAL_BYTES: usize = 1024 * 1024;
+
 #[cfg(feature = "rayon")]
 const AUTO_MIN_ROWS_PER_WORKER: usize = 2;
 #[cfg(feature = "rayon")]
@@ -1193,14 +1201,18 @@ where
                 #[cfg(feature = "rayon")]
                 {
                     use rayon::prelude::*;
-                    // Output notes made on workers count toward the caller's tally.
+                    // Output notes made on workers count toward the caller's tally, once
+                    // per Rayon task.
                     let tally = crate::backend_tally::capture();
                     data.par_chunks_mut(band_span)
                         .enumerate()
-                        .try_for_each_init(&init, |state, (index, data)| {
-                            let start = index * band_rows;
-                            tally.run(|| band_fn(state, start, band(start, data)))
-                        })?;
+                        .try_for_each_init(
+                            || (tally.enter(), init()),
+                            |(_, state), (index, data)| {
+                                let start = index * band_rows;
+                                band_fn(state, start, band(start, data))
+                            },
+                        )?;
                 }
                 #[cfg(not(feature = "rayon"))]
                 unreachable!("Rayon mode is rejected by selected_mode without the feature");
@@ -1457,6 +1469,8 @@ fn auto_parallel_work_is_sufficient(
     workers > 1
         && rows >= workers.saturating_mul(AUTO_MIN_ROWS_PER_WORKER)
         && visible_bytes >= workers.saturating_mul(minimum_bytes_per_worker)
+        && (hint != RowExecutionWorkHint::BandwidthBound
+            || visible_bytes >= AUTO_MIN_BANDWIDTH_TOTAL_BYTES)
 }
 
 #[cfg(feature = "rayon")]
@@ -1725,7 +1739,8 @@ where
 {
     use rayon::prelude::*;
 
-    // Output notes made on workers count toward the caller's tally.
+    // Output notes made on workers count toward the caller's tally, once
+    // per Rayon task.
     let tally = crate::backend_tally::capture();
 
     if rows == 0 || row_bytes == 0 {
@@ -1737,15 +1752,18 @@ where
         .take(rows)
         .enumerate()
         .with_min_len(minimum_band_rows)
-        .try_for_each(|(y, storage_row)| {
-            let visible =
-                storage_row
-                    .get_mut(..row_bytes)
-                    .ok_or(EidosError::InvalidFrameDescriptor {
-                        reason: "mutable Rayon row execution encountered a short row",
-                    })?;
-            tally.run(|| row_fn(y, visible))
-        })
+        .try_for_each_init(
+            || tally.enter(),
+            |_, (y, storage_row)| {
+                let visible =
+                    storage_row
+                        .get_mut(..row_bytes)
+                        .ok_or(EidosError::InvalidFrameDescriptor {
+                            reason: "mutable Rayon row execution encountered a short row",
+                        })?;
+                row_fn(y, visible)
+            },
+        )
 }
 
 #[cfg(feature = "rayon")]
@@ -1765,7 +1783,8 @@ where
 {
     use rayon::prelude::*;
 
-    // Output notes made on workers count toward the caller's tally.
+    // Output notes made on workers count toward the caller's tally, once
+    // per Rayon task.
     let tally = crate::backend_tally::capture();
 
     if rows == 0 || row_bytes == 0 {
@@ -1777,15 +1796,18 @@ where
         .take(rows)
         .enumerate()
         .with_min_len(minimum_band_rows)
-        .try_for_each_init(init, |state, (y, storage_row)| -> EidosResult<()> {
-            let visible =
-                storage_row
-                    .get_mut(..row_bytes)
-                    .ok_or(EidosError::InvalidFrameDescriptor {
-                        reason: "stateful mutable Rayon row execution encountered a short row",
-                    })?;
-            tally.run(|| row_fn(state, y, visible))
-        })
+        .try_for_each_init(
+            || (tally.enter(), init()),
+            |(_, state), (y, storage_row)| -> EidosResult<()> {
+                let visible =
+                    storage_row
+                        .get_mut(..row_bytes)
+                        .ok_or(EidosError::InvalidFrameDescriptor {
+                            reason: "stateful mutable Rayon row execution encountered a short row",
+                        })?;
+                row_fn(state, y, visible)
+            },
+        )
 }
 
 #[cfg(feature = "rayon")]
@@ -1806,7 +1828,8 @@ where
 {
     use rayon::prelude::*;
 
-    // Output notes made on workers count toward the caller's tally.
+    // Output notes made on workers count toward the caller's tally, once
+    // per Rayon task.
     let tally = crate::backend_tally::capture();
 
     if rows == 0 || row_bytes == 0 {
@@ -1824,30 +1847,33 @@ where
         .take(pairs)
         .enumerate()
         .with_min_len(minimum_band_pairs)
-        .try_for_each_init(init, |state, (pair_index, storage_pair)| {
-            let y = pair_index.saturating_mul(2);
-            if y + 1 < rows {
-                let (first_storage, second_storage) = storage_pair.split_at_mut(stride);
-                let first = first_storage.get_mut(..row_bytes).ok_or(
+        .try_for_each_init(
+            || (tally.enter(), init()),
+            |(_, state), (pair_index, storage_pair)| {
+                let y = pair_index.saturating_mul(2);
+                if y + 1 < rows {
+                    let (first_storage, second_storage) = storage_pair.split_at_mut(stride);
+                    let first = first_storage.get_mut(..row_bytes).ok_or(
                     EidosError::InvalidFrameDescriptor {
                         reason: "paired mutable Rayon row execution encountered a short first row",
                     },
                 )?;
-                let second = second_storage.get_mut(..row_bytes).ok_or(
+                    let second = second_storage.get_mut(..row_bytes).ok_or(
                     EidosError::InvalidFrameDescriptor {
                         reason: "paired mutable Rayon row execution encountered a short second row",
                     },
                 )?;
-                row_pair_fn(state, y, first, Some(second))
-            } else {
-                let first = storage_pair.get_mut(..row_bytes).ok_or(
+                    row_pair_fn(state, y, first, Some(second))
+                } else {
+                    let first = storage_pair.get_mut(..row_bytes).ok_or(
                     EidosError::InvalidFrameDescriptor {
                         reason: "paired mutable Rayon row execution encountered a short final row",
                     },
                 )?;
-                tally.run(|| row_pair_fn(state, y, first, None))
-            }
-        })
+                    row_pair_fn(state, y, first, None)
+                }
+            },
+        )
 }
 
 #[cfg(feature = "rayon")]
@@ -1868,7 +1894,8 @@ where
 {
     use rayon::prelude::*;
 
-    // Output notes made on workers count toward the caller's tally.
+    // Output notes made on workers count toward the caller's tally, once
+    // per Rayon task.
     let tally = crate::backend_tally::capture();
 
     if rows == 0 || row_bytes == 0 {
@@ -1881,14 +1908,17 @@ where
         .zip(auxiliary.par_chunks_mut(auxiliary_row_elements))
         .enumerate()
         .with_min_len(minimum_band_rows)
-        .try_for_each(|(y, (storage_row, auxiliary_row))| {
-            let visible = storage_row.get_mut(..row_bytes).ok_or(
-                EidosError::InvalidFrameDescriptor {
-                    reason: "auxiliary mutable Rayon row execution encountered a short frame row",
-                },
-            )?;
-            tally.run(|| row_fn(y, visible, auxiliary_row))
-        })
+        .try_for_each_init(
+            || tally.enter(),
+            |_, (y, (storage_row, auxiliary_row))| {
+                let visible = storage_row.get_mut(..row_bytes).ok_or(
+                    EidosError::InvalidFrameDescriptor {
+                        reason: "auxiliary mutable Rayon row execution encountered a short frame row",
+                    },
+                )?;
+                row_fn(y, visible, auxiliary_row)
+            },
+        )
 }
 
 #[cfg(feature = "rayon")]
@@ -1912,7 +1942,8 @@ where
 {
     use rayon::prelude::*;
 
-    // Output notes made on workers count toward the caller's tally.
+    // Output notes made on workers count toward the caller's tally, once
+    // per Rayon task.
     let tally = crate::backend_tally::capture();
 
     if rows == 0 || row_bytes == 0 {
@@ -1926,15 +1957,18 @@ where
         .zip(second_auxiliary.par_chunks_mut(second_row_elements))
         .enumerate()
         .with_min_len(minimum_band_rows)
-        .try_for_each(|(y, ((storage_row, first_row), second_row))| {
-            let visible =
-                storage_row
-                    .get_mut(..row_bytes)
-                    .ok_or(EidosError::InvalidFrameDescriptor {
-                        reason: "two-auxiliary mutable Rayon row execution encountered a short frame row",
-                    })?;
-            tally.run(|| row_fn(y, visible, first_row, second_row))
-        })
+        .try_for_each_init(
+            || tally.enter(),
+            |_, (y, ((storage_row, first_row), second_row))| {
+                let visible =
+                    storage_row
+                        .get_mut(..row_bytes)
+                        .ok_or(EidosError::InvalidFrameDescriptor {
+                            reason: "two-auxiliary mutable Rayon row execution encountered a short frame row",
+                        })?;
+                row_fn(y, visible, first_row, second_row)
+            },
+        )
 }
 
 #[cfg(feature = "rayon")]
@@ -2084,11 +2118,14 @@ where
                 let band_rows = rows.div_ceil(bands);
                 data.par_chunks_mut(band_rows * row_len)
                     .enumerate()
-                    .try_for_each(|(index, chunk)| {
-                        let start = index * band_rows;
-                        let end = start + chunk.len() / row_len;
-                        tally.run(|| band(start..end, chunk))
-                    })?;
+                    .try_for_each_init(
+                        || tally.enter(),
+                        |_, (index, chunk)| {
+                            let start = index * band_rows;
+                            let end = start + chunk.len() / row_len;
+                            band(start..end, chunk)
+                        },
+                    )?;
                 Ok(ExecutionSummary {
                     used_rayon: true,
                     worker_threads,

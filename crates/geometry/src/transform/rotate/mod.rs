@@ -274,11 +274,9 @@ fn rotate_quarter_turn_layout<const BYTES_PER_PIXEL: usize, const CLOCKWISE: boo
         .saturating_mul(BYTES_PER_PIXEL);
 
     #[cfg(feature = "rayon")]
-    if eidos_frame::row_execution::auto_prefers_rayon_with_hint(
-        src_width,
-        visible_bytes,
-        eidos_frame::row_execution::RowExecutionWorkHint::BandwidthBound,
-    ) {
+    // Tile transposes, not plain copies: they pay on Rayon well below the
+    // bandwidth-bound gate (VGA RGB24 turns 2.6x on four workers).
+    if crate::helpers::rayon_pays(src_width, visible_bytes, crate::helpers::RowWork::Light) {
         use rayon::prelude::*;
 
         let tally = eidos_frame::backend_tally::capture();

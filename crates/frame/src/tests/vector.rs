@@ -1273,6 +1273,147 @@ fn every_backend_gathers_from_tables_of_every_length() {
     }
 }
 
+/// `gather_pairs` of every step over one data buffer.
+struct PairJob {
+    data: Vec<u8>,
+    offsets: Vec<i32>,
+}
+
+impl U8Kernel for PairJob {
+    type Output = Vec<[i32; 8]>;
+    #[inline(always)]
+    fn run<V: U8x>(self) -> Self::Output {
+        let lanes = <I32Of<V> as I32x>::LANES;
+        let mut out = vec![[0; 8]; self.offsets.len()];
+        for start in (0..self.offsets.len()).step_by(lanes) {
+            let offsets = I32Of::<V>::load(&self.offsets[start..]);
+            let pairs = [
+                I32Of::<V>::gather_pairs::<1>(&self.data, offsets),
+                I32Of::<V>::gather_pairs::<2>(&self.data, offsets),
+                I32Of::<V>::gather_pairs::<3>(&self.data, offsets),
+                I32Of::<V>::gather_pairs::<4>(&self.data, offsets),
+            ];
+            for (step, [left, right]) in pairs.into_iter().enumerate() {
+                let (mut l, mut r) = ([0i32; 8], [0i32; 8]);
+                left.store(&mut l);
+                right.store(&mut r);
+                for lane in 0..lanes {
+                    out[start + lane][2 * step] = l[lane];
+                    out[start + lane][2 * step + 1] = r[lane];
+                }
+            }
+        }
+        out
+    }
+}
+
+/// The words `gather_pairs` promises, read byte by byte.
+fn expected_pair(data: &[u8], offset: i32, step: u32) -> [i32; 2] {
+    let last = data.len() - 8;
+    let offset = offset as u32 as usize;
+    let start = offset.min(last);
+    let back = (offset - start).min(8);
+    let byte = |at: usize| {
+        // The window's bytes after moving back; zeros past its end.
+        let index = at + back;
+        if index < 8 { data[start + index] } else { 0 }
+    };
+    let word = |first: usize| {
+        i32::from_le_bytes([
+            byte(first),
+            byte(first + 1),
+            byte(first + 2),
+            byte(first + 3),
+        ])
+    };
+    [word(0), word(step as usize)]
+}
+
+#[test]
+fn every_backend_gathers_tap_pairs_inside_the_data() {
+    for len in [8usize, 9, 15, 64, 1000] {
+        let data: Vec<u8> = (0..len).map(|i| (i * 97 + 13) as u8).collect();
+        // Every in-window offset, every offset of the last windows, ones
+        // past the end, and wild ones (negative, huge).
+        let mut offsets: Vec<i32> = (0..len as i32 + 12).collect();
+        offsets.extend([-1, -8, i32::MIN, i32::MAX, 1 << 30]);
+        while !offsets.len().is_multiple_of(8) {
+            offsets.push(0);
+        }
+        let want: Vec<[i32; 8]> = offsets
+            .iter()
+            .map(|&offset| {
+                let mut row = [0; 8];
+                for step in 1..=4u32 {
+                    let [l, r] = expected_pair(&data, offset, step);
+                    row[2 * (step as usize - 1)] = l;
+                    row[2 * (step as usize - 1) + 1] = r;
+                }
+                row
+            })
+            .collect();
+        for (backend, got) in each_backend_and_lane1(|| PairJob {
+            data: data.clone(),
+            offsets: offsets.clone(),
+        }) {
+            assert_eq!(got, want, "backend {backend:?}, data length {len}");
+        }
+    }
+}
+
+/// `to_i32_bits` and `from_i32_bits` of one register of bytes.
+struct BitsJob(Vec<u8>);
+
+impl U8Kernel for BitsJob {
+    type Output = (Vec<i32>, Vec<u8>);
+    #[inline(always)]
+    fn run<V: U8x>(self) -> Self::Output {
+        let bits = V::load(&self.0).to_i32_bits();
+        let mut lanes = [0i32; 8];
+        bits.store(&mut lanes);
+        let mut bytes = [0u8; 32];
+        V::from_i32_bits(bits.wrapping_add(I32Of::<V>::splat(0x0101_0101))).store(&mut bytes);
+        (
+            lanes[..<I32Of<V> as I32x>::LANES].to_vec(),
+            bytes[..V::LANES].to_vec(),
+        )
+    }
+}
+
+#[test]
+fn every_backend_casts_bytes_to_32_bit_lanes_and_back() {
+    let data: Vec<u8> = (0..32u32).map(|i| (i * 53 + 250) as u8).collect();
+    for (backend, (lanes, bytes)) in each_backend_and_lane1(|| BitsJob(data.clone())) {
+        if lanes.len() == 1 && bytes.len() == 1 {
+            // One lane: the byte zero-extends, and the low byte comes back.
+            assert_eq!(lanes, [i32::from(data[0])], "backend {backend:?}");
+            assert_eq!(bytes, [data[0].wrapping_add(1)], "backend {backend:?}");
+            continue;
+        }
+        let want: Vec<i32> = data[..4 * lanes.len()]
+            .chunks_exact(4)
+            .map(|b| i32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+            .collect();
+        assert_eq!(lanes, want, "backend {backend:?}");
+        let back: Vec<u8> = want
+            .iter()
+            .flat_map(|lane| lane.wrapping_add(0x0101_0101).to_le_bytes())
+            .collect();
+        assert_eq!(bytes, back, "backend {backend:?}");
+    }
+}
+
+#[test]
+fn gather_pairs_rejects_data_without_a_window() {
+    let dispatched = std::panic::catch_unwind(|| {
+        dispatch(PairJob {
+            data: vec![1; 7],
+            offsets: vec![0; 8],
+        })
+    });
+    assert!(dispatched.is_err());
+}
+
 #[test]
 fn gathers_reject_indices_outside_the_table() {
     for bad in [-1, 300, i32::MIN] {

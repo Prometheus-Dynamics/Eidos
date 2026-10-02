@@ -46,9 +46,8 @@ pub(crate) fn half_lanes(row: HalfRow) -> bool {
 const LUMA_AREA_NATIVE: bool = !cfg!(target_arch = "aarch64");
 /// On `wide` the pair-sum area rows measured 1.2-1.3x (one-byte) and
 /// 1.17-1.2x (three-byte) faster than the row kernel and word rows on the
-/// CM5, and no different on x86-64 (0.93-1.08x), where three-byte rows
-/// take them too.
-const LUMA_AREA_WIDE: bool = cfg!(target_arch = "aarch64");
+/// CM5, and no different on x86-64 (0.93-1.08x), where they run too.
+const LUMA_AREA_WIDE: bool = true;
 const PACKED3_AREA_WIDE: bool = true;
 /// Four-byte area rows split pixels with `unzip_quads`: 1.66-1.73x faster
 /// than the word rows on AVX2 (Myra 1080p area and linear halves), 0.78x

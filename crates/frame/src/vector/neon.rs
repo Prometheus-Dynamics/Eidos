@@ -197,6 +197,14 @@ impl U8x for NeonU8 {
     }
 
     #[inline(always)]
+    fn to_i32_bits(self) -> NeonI32 {
+        NeonI32(unsafe { vreinterpretq_s32_u8(self.0) })
+    }
+    #[inline(always)]
+    fn from_i32_bits(bits: NeonI32) -> Self {
+        Self(unsafe { vreinterpretq_u8_s32(bits.0) })
+    }
+    #[inline(always)]
     fn load(src: &[u8]) -> Self {
         assert!(src.len() >= 16);
         Self(unsafe { vld1q_u8(src.as_ptr()) })
@@ -430,6 +438,44 @@ impl I16x for NeonI16 {
 impl I32x for NeonI32 {
     type F32 = NeonF32;
     const LANES: usize = 4;
+
+    /// Four `ld1` windows combined into two registers, shifted down by
+    /// `ushl` where a window moved back, then split into even and odd
+    /// words by `uzp1` / `uzp2`.
+    #[inline(always)]
+    fn gather_pairs<const STEP: u32>(data: &[u8], offsets: Self) -> [Self; 2] {
+        let last = super::window_last(data.len(), STEP);
+        unsafe {
+            let offsets = vreinterpretq_u32_s32(offsets.0);
+            let start = vminq_u32(offsets, vdupq_n_u32(last));
+            let mut starts = [0u32; 4];
+            vst1q_u32(starts.as_mut_ptr(), start);
+            // SAFETY: every start is at most `data.len() - 8`.
+            let window =
+                |start: u32| vreinterpret_u64_u8(vld1_u8(data.as_ptr().add(start as usize)));
+            let mut low = vcombine_u64(window(starts[0]), window(starts[1]));
+            let mut high = vcombine_u64(window(starts[2]), window(starts[3]));
+            // Bytes moved back, at most eight, as negative bit shifts.
+            let back = vminq_u32(vsubq_u32(offsets, start), vdupq_n_u32(8));
+            let bits = vnegq_s32(vreinterpretq_s32_u32(vshlq_n_u32::<3>(back)));
+            low = vshlq_u64(low, vmovl_s32(vget_low_s32(bits)));
+            high = vshlq_u64(high, vmovl_s32(vget_high_s32(bits)));
+            let step = vdupq_n_s64(-8 * STEP as i64);
+            let (low32, high32) = (vreinterpretq_u32_u64(low), vreinterpretq_u32_u64(high));
+            let right = if STEP == 4 {
+                vuzp2q_u32(low32, high32)
+            } else {
+                vuzp1q_u32(
+                    vreinterpretq_u32_u64(vshlq_u64(low, step)),
+                    vreinterpretq_u32_u64(vshlq_u64(high, step)),
+                )
+            };
+            [
+                Self(vreinterpretq_s32_u32(vuzp1q_u32(low32, high32))),
+                Self(vreinterpretq_s32_u32(right)),
+            ]
+        }
+    }
 
     #[inline(always)]
     fn load(src: &[i32]) -> Self {
