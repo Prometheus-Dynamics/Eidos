@@ -153,3 +153,5 @@ contour,suzuki_abe_ccomp_border_following_release_scratch,neon,border following 
 contour,suzuki_abe_external_border_following,portable-simd,border following and run linking over a shared visited or label map; each step depends on the previous one
 contour,suzuki_abe_external_border_following,x86,border following and run linking over a shared visited or label map; each step depends on the previous one
 contour,suzuki_abe_external_border_following,neon,border following and run linking over a shared visited or label map; each step depends on the previous one
+color,channel_swap,x86,same byte layout (identical FourCC or BG24/BGR3 and RG24/RGB3 aliases) is a plain plane copy; no per-pixel work
+color,channel_swap,neon,same byte layout (identical FourCC or BG24/BGR3 and RG24/RGB3 aliases) is a plain plane copy; no per-pixel work
