@@ -132,3 +132,24 @@ sampling,sample_grid_direct,rayon,about a thousand point samples or one small pa
 sampling,sample_homography_grid_direct,rayon,about a thousand point samples or one small patch; too little output to split
 sampling,sample_cell_grid_direct,rayon,about a thousand point samples or one small patch; too little output to split
 sampling,extract_patch,rayon,about a thousand point samples or one small patch; too little output to split
+contour,connected_component_boundaries,portable-simd,border following and run linking over a shared visited or label map; each step depends on the previous one
+contour,connected_component_boundaries,x86,border following and run linking over a shared visited or label map; each step depends on the previous one
+contour,connected_component_boundaries,neon,border following and run linking over a shared visited or label map; each step depends on the previous one
+contour,connected_component_external_boundaries,portable-simd,border following and run linking over a shared visited or label map; each step depends on the previous one
+contour,connected_component_external_boundaries,x86,border following and run linking over a shared visited or label map; each step depends on the previous one
+contour,connected_component_external_boundaries,neon,border following and run linking over a shared visited or label map; each step depends on the previous one
+contour,link_runs_ccomp_boundaries,portable-simd,border following and run linking over a shared visited or label map; each step depends on the previous one
+contour,link_runs_ccomp_boundaries,x86,border following and run linking over a shared visited or label map; each step depends on the previous one
+contour,link_runs_ccomp_boundaries,neon,border following and run linking over a shared visited or label map; each step depends on the previous one
+contour,link_runs_external_boundaries,portable-simd,border following and run linking over a shared visited or label map; each step depends on the previous one
+contour,link_runs_external_boundaries,x86,border following and run linking over a shared visited or label map; each step depends on the previous one
+contour,link_runs_external_boundaries,neon,border following and run linking over a shared visited or label map; each step depends on the previous one
+contour,suzuki_abe_ccomp_border_following,portable-simd,border following and run linking over a shared visited or label map; each step depends on the previous one
+contour,suzuki_abe_ccomp_border_following,x86,border following and run linking over a shared visited or label map; each step depends on the previous one
+contour,suzuki_abe_ccomp_border_following,neon,border following and run linking over a shared visited or label map; each step depends on the previous one
+contour,suzuki_abe_ccomp_border_following_release_scratch,portable-simd,border following and run linking over a shared visited or label map; each step depends on the previous one
+contour,suzuki_abe_ccomp_border_following_release_scratch,x86,border following and run linking over a shared visited or label map; each step depends on the previous one
+contour,suzuki_abe_ccomp_border_following_release_scratch,neon,border following and run linking over a shared visited or label map; each step depends on the previous one
+contour,suzuki_abe_external_border_following,portable-simd,border following and run linking over a shared visited or label map; each step depends on the previous one
+contour,suzuki_abe_external_border_following,x86,border following and run linking over a shared visited or label map; each step depends on the previous one
+contour,suzuki_abe_external_border_following,neon,border following and run linking over a shared visited or label map; each step depends on the previous one
