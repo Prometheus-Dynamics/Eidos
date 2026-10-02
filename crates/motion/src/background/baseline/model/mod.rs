@@ -1,5 +1,22 @@
 pub(crate) use super::*;
 
+/// The executor policy for a model update over `source_rows`. Luma-plane
+/// sources are light rows: Rayon's per-call cost outweighs them at 640x480
+/// (0.9x serial) and wins 1.5x from 720p. Derived luma keeps the shared gate.
+fn light_model_policy(
+    source_rows: &LumaRows<'_>,
+) -> eidos_frame::row_execution::RowExecutionPolicy {
+    match source_rows.kind() {
+        LumaSourceKind::Native | LumaSourceKind::Nv12 => {
+            eidos_frame::row_execution::auto_policy_with_min_bytes(
+                source_rows.width().saturating_mul(source_rows.len()),
+                512 * 1024,
+            )
+        }
+        _ => eidos_frame::row_execution::RowExecutionPolicy::Auto,
+    }
+}
+
 pub(crate) fn update_model_rows(
     config: RunningAverageBackgroundConfig,
     source_rows: LumaRows<'_>,
@@ -10,9 +27,10 @@ pub(crate) fn update_model_rows(
     let alpha = config.alpha;
     let threshold = f32::from(config.threshold);
     let route = ModelRoute::select();
-    eidos_frame::row_execution::for_each_visible_row_mut_with_aux(
+    eidos_frame::row_execution::for_each_visible_row_mut_with_policy_and_aux(
         dst,
         0,
+        light_model_policy(&source_rows),
         model,
         width,
         |y, dst_data, model_row| {
@@ -59,9 +77,10 @@ pub(crate) fn update_variance_rows(
         sigma_threshold: config.sigma_threshold,
     };
     let route = ModelRoute::select();
-    eidos_frame::row_execution::for_each_visible_row_mut_with_two_aux(
+    eidos_frame::row_execution::for_each_visible_row_mut_with_policy_and_two_aux(
         dst,
         0,
+        light_model_policy(&source_rows),
         mean,
         width,
         variance,

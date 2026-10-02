@@ -2,11 +2,11 @@ pub(crate) use super::*;
 pub(crate) fn luma_frame_with_coefficients(
     channels: PackedChannels,
     width: usize,
-    src: eidos_core::VisibleRows<'_>,
+    src: &eidos_core::FrameLease,
     dst: &mut eidos_core::FrameLease,
     coefficients: LumaCoefficients,
     work_hint: eidos_frame::row_execution::RowExecutionWorkHint,
-) -> EidosResult<eidos_frame::row_execution::RowExecutionReport> {
+) -> EidosResult<eidos_frame::row_execution::ExecutionSummary> {
     let bpp = channels.bytes_per_pixel();
     // Rec.601 runs the vector rows per `luma_lanes`. On AVX2 the eidos-frame four-channel
     // kernel, a multiply-add over whole pixels that the lane layer cannot
@@ -32,6 +32,48 @@ pub(crate) fn luma_frame_with_coefficients(
     } else {
         None
     };
+    // Converts `pixels` pixels: a row, or a band of whole rows.
+    let convert = |pixels: usize, src: &[u8], dst: &mut [u8]| -> EidosResult<()> {
+        if coefficients == LumaCoefficients::Rec601 {
+            let backend = if let Some(backend) = frame_kernel {
+                eidos_frame::packed_luma_row_rounded(channels, pixels, src, dst);
+                backend
+            } else {
+                crate::rows::rounded_luma_row(channels, pixels, src, dst)
+            };
+            eidos_frame::backend_tally::note(backend, pixels);
+            return Ok(());
+        }
+        for (x, dst) in dst.iter_mut().enumerate().take(pixels) {
+            let start = x * bpp;
+            let pixel = src
+                .get(start..start + bpp)
+                .ok_or(EidosError::InvalidFrameDescriptor {
+                    reason: "packed color pixel is outside row data",
+                })?;
+            *dst = rgb8_to_luma(eidos_frame::read_rgb8(pixel, channels), coefficients);
+        }
+        eidos_frame::backend_tally::note(CvBackendKind::ScalarSpecialized, pixels);
+        Ok(())
+    };
+    // Tight frames convert as whole-row bands, sparing the per-row setup.
+    if let Some(src_plane) = src.try_as_contiguous_visible_plane(0)?
+        && let Some(dst_plane) = dst.try_as_contiguous_visible_plane_mut(0)?
+    {
+        let src_row_bytes = width * bpp;
+        return eidos_frame::row_execution::for_each_tight_band_mut(
+            dst_plane,
+            src.plane_shape(0)?.height,
+            width,
+            eidos_frame::row_execution::RowExecutionPolicy::Auto,
+            work_hint,
+            |band, dst| {
+                let src = &src_plane[band.start * src_row_bytes..band.end * src_row_bytes];
+                convert(band.len() * width, src, dst)
+            },
+        );
+    }
+    let src = src.visible_rows(0)?;
     eidos_frame::row_execution::for_each_visible_row_mut_with_hint(
         dst,
         0,
@@ -40,29 +82,10 @@ pub(crate) fn luma_frame_with_coefficients(
             let src_row = src.row(y).ok_or(EidosError::InvalidFrameDescriptor {
                 reason: "luma source row is outside frame data",
             })?;
-            if coefficients == LumaCoefficients::Rec601 {
-                let backend = if let Some(backend) = frame_kernel {
-                    eidos_frame::packed_luma_row_rounded(channels, width, src_row.data(), dst_row);
-                    backend
-                } else {
-                    crate::rows::rounded_luma_row(channels, width, src_row.data(), dst_row)
-                };
-                eidos_frame::backend_tally::note(backend, width);
-                return Ok(());
-            }
-            for (x, dst) in dst_row.iter_mut().enumerate().take(width) {
-                let start = x * bpp;
-                let pixel = src_row.data().get(start..start + bpp).ok_or(
-                    EidosError::InvalidFrameDescriptor {
-                        reason: "packed color pixel is outside row data",
-                    },
-                )?;
-                *dst = rgb8_to_luma(eidos_frame::read_rgb8(pixel, channels), coefficients);
-            }
-            eidos_frame::backend_tally::note(CvBackendKind::ScalarSpecialized, width);
-            Ok(())
+            convert(width, src_row.data(), dst_row)
         },
     )
+    .map(eidos_frame::row_execution::ExecutionSummary::from)
 }
 
 pub(crate) fn luma_roi(
@@ -100,18 +123,33 @@ pub(crate) fn luma_roi(
     result
 }
 
-/// Copies a single-plane source into `dst` on the calling thread: one copy
-/// when both planes are tight, else row by row.
+/// Copies a single-plane source into `dst`: tight planes as whole-row
+/// bands, else row by row on the calling thread.
 pub(crate) fn copy_single_plane_to_luma(
     src: &eidos_core::FrameLease,
     dst: &mut eidos_core::LumaFrame,
-) -> EidosResult<()> {
+) -> EidosResult<eidos_frame::row_execution::ExecutionSummary> {
     if let Some(src_data) = src.try_as_contiguous_visible_plane(0)?
         && let Some(dst_data) = dst.as_frame_mut().try_as_contiguous_visible_plane_mut(0)?
         && src_data.len() == dst_data.len()
     {
-        dst_data.copy_from_slice(src_data);
-        return Ok(());
+        // A copy is the lightest row: Rayon's per-call cost outweighs it
+        // below about 3 MiB (packed 720p copies tied, 1080p ones ran 1.4x
+        // faster on 4 workers).
+        let shape = src.plane_shape(0)?;
+        return eidos_frame::row_execution::for_each_tight_band_mut(
+            dst_data,
+            shape.height,
+            shape.row_bytes,
+            eidos_frame::row_execution::auto_policy_with_min_bytes(src_data.len(), 3 * 1024 * 1024),
+            eidos_frame::row_execution::RowExecutionWorkHint::BandwidthBound,
+            |band, dst| {
+                dst.copy_from_slice(
+                    &src_data[band.start * shape.row_bytes..band.end * shape.row_bytes],
+                );
+                Ok(())
+            },
+        );
     }
     let width = src.plane_shape(0)?.width;
     let src_rows = src.visible_rows(0)?;
@@ -129,5 +167,5 @@ pub(crate) fn copy_single_plane_to_luma(
         };
         result = eidos_frame::copy_u8_row(width, src_row.data(), dst_row.data()).map(|_| ());
     });
-    result
+    result.map(|()| eidos_frame::row_execution::ExecutionSummary::serial())
 }

@@ -322,7 +322,7 @@ fn motion_highlighter_small_serial_routes_report_exact_metrics() {
                 if bpp == 3 {
                     expected_packed3_highlight_backend(blend)
                 } else {
-                    CvBackendKind::ScalarSpecialized
+                    expected_packed4_highlight_backend(WIDTH, blend)
                 }
             );
             assert_eq!(op.metrics().selected_parallelism, CvParallelismKind::Serial);
@@ -437,7 +437,7 @@ fn motion_highlighter_tight_plane_matches_strided_routes_and_exact_metrics() {
                     WIDTH
                 };
                 let expected_backend = if bpp == 4 {
-                    expected_packed4_highlight_backend(kernel_width)
+                    expected_packed4_highlight_backend(kernel_width, blend)
                 } else {
                     expected_packed3_highlight_backend(blend)
                 };
@@ -572,7 +572,7 @@ fn motion_highlighter_parallel_bgra_rows_match_oracle_and_preserve_padding() {
     assert_eq!(op.metrics().worker_threads, 2);
     assert_eq!(
         op.metrics().selected_backend,
-        expected_packed4_highlight_backend(width)
+        expected_packed4_highlight_backend(width, MotionHighlightBlendMode::Replace)
     );
 }
 
@@ -721,7 +721,7 @@ fn assert_motion_highlight_bgra_backend(width: usize, blend: MotionHighlightBlen
 
     assert_eq!(
         op.metrics().selected_backend,
-        expected_packed4_highlight_backend(width),
+        expected_packed4_highlight_backend(width, blend),
         "width={width}, blend={blend:?}"
     );
     assert_eq!(op.metrics().selected_parallelism, CvParallelismKind::Serial);
@@ -741,7 +741,15 @@ fn expected_packed3_highlight_backend(blend: MotionHighlightBlendMode) -> CvBack
     }
 }
 
-fn expected_packed4_highlight_backend(width: usize) -> CvBackendKind {
+/// Four-byte pixels run on the vector lanes where their route takes them,
+/// else on `eidos_frame`'s plans, whose vector kernels need a whole register.
+fn expected_packed4_highlight_backend(
+    width: usize,
+    blend: MotionHighlightBlendMode,
+) -> CvBackendKind {
+    if crate::highlight::highlight_on_lanes(eidos_frame::PackedChannels::Bgra, blend) {
+        return super::vector_backend();
+    }
     #[cfg(not(any(
         all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")),
         all(feature = "neon", target_arch = "aarch64")

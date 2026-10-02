@@ -456,8 +456,9 @@ fn absolute_difference_tight_encoded_planes_match_strided_routes_and_metrics() {
 #[cfg(feature = "rayon")]
 #[test]
 fn absolute_difference_large_tight_native_planes_keep_auto_rayon() {
+    // Large enough for the light luma-pair gate on two workers.
     let width = 512usize;
-    let height = 512usize;
+    let height = 2048usize;
     let size = FixtureSize {
         width: width as u32,
         height: height as u32,

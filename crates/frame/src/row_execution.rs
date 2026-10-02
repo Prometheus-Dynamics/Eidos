@@ -214,6 +214,35 @@ pub fn auto_prefers_rayon(rows: usize, visible_bytes: usize) -> bool {
     auto_prefers_rayon_with_hint(rows, visible_bytes, RowExecutionWorkHint::Balanced)
 }
 
+/// Threads in the active Rayon pool: the most tasks a Rayon traversal runs
+/// at once. One without the `rayon` feature.
+#[must_use]
+pub fn rayon_worker_threads() -> usize {
+    #[cfg(feature = "rayon")]
+    {
+        rayon::current_num_threads().max(1)
+    }
+    #[cfg(not(feature = "rayon"))]
+    {
+        1
+    }
+}
+
+/// [`RowExecutionPolicy::Auto`], or `Serial` below `min_bytes` visible
+/// bytes: a per-operation gate for light rows, whose serial pass beats
+/// Rayon's fixed per-call cost (7-12 us for a 4-worker pool entered from
+/// outside it on a loaded x86-64 host) well past the shared gate. The cost
+/// is per call, not per worker, so the gate is a total. `Auto` still
+/// applies its own gates.
+#[must_use]
+pub fn auto_policy_with_min_bytes(visible_bytes: usize, min_bytes: usize) -> RowExecutionPolicy {
+    if visible_bytes < min_bytes {
+        RowExecutionPolicy::Serial
+    } else {
+        RowExecutionPolicy::Auto
+    }
+}
+
 /// Hint-aware variant of [`auto_prefers_rayon`].
 #[must_use]
 pub fn auto_prefers_rayon_with_hint(
@@ -1996,4 +2025,80 @@ where
             }
         });
     result.map(|()| ExecutionSummary::serial())
+}
+
+/// Runs `band(rows, values)` over a tight plane: `data` holds `rows` rows
+/// of `row_len` values back to back, bytes for frame planes. Serial execution passes the whole
+/// plane as one band; Rayon splits it into whole-row bands, a few per
+/// worker. Kernels that run on contiguous spans skip the per-row setup and
+/// tally scope of [`for_each_visible_row_mut`], which made light Rayon rows
+/// no faster than serial ones at 720p.
+pub fn for_each_tight_band_mut<T, F>(
+    data: &mut [T],
+    rows: usize,
+    row_len: usize,
+    policy: RowExecutionPolicy,
+    hint: RowExecutionWorkHint,
+    band: F,
+) -> EidosResult<ExecutionSummary>
+where
+    T: Send,
+    F: Fn(std::ops::Range<usize>, &mut [T]) -> EidosResult<()> + Sync,
+{
+    let len = rows
+        .checked_mul(row_len)
+        .ok_or(EidosError::InvalidFrameDescriptor {
+            reason: "tight band execution byte count overflowed",
+        })?;
+    let data = data
+        .get_mut(..len)
+        .ok_or(EidosError::InvalidFrameDescriptor {
+            reason: "tight band execution plane is shorter than its rows",
+        })?;
+    let visible_bytes = len.saturating_mul(std::mem::size_of::<T>());
+    let (mode, worker_threads) = selected_mode_with_hint(policy, rows, visible_bytes, hint)?;
+    if len == 0 {
+        return Ok(ExecutionSummary::serial());
+    }
+    match mode {
+        RowExecutionMode::Serial => {
+            band(0..rows, data)?;
+            Ok(ExecutionSummary::serial())
+        }
+        RowExecutionMode::Rayon => {
+            #[cfg(feature = "rayon")]
+            {
+                use rayon::prelude::*;
+                // Output notes made on workers count toward the caller's tally.
+                let tally = crate::backend_tally::capture();
+                // Bands of about 64 KiB, 4 to 16 per worker: more bands
+                // rebalance work around workers that other processes
+                // preempt (1.3x for HSV rows at 720p on a loaded host),
+                // fewer keep light rows' per-band cost down.
+                let bands = (visible_bytes / (64 * 1024))
+                    .clamp(
+                        worker_threads.saturating_mul(RAYON_TASKS_PER_WORKER),
+                        worker_threads.saturating_mul(16),
+                    )
+                    .clamp(1, rows);
+                let band_rows = rows.div_ceil(bands);
+                data.par_chunks_mut(band_rows * row_len)
+                    .enumerate()
+                    .try_for_each(|(index, chunk)| {
+                        let start = index * band_rows;
+                        let end = start + chunk.len() / row_len;
+                        tally.run(|| band(start..end, chunk))
+                    })?;
+                Ok(ExecutionSummary {
+                    used_rayon: true,
+                    worker_threads,
+                })
+            }
+            #[cfg(not(feature = "rayon"))]
+            {
+                let _ = worker_threads;
+                unreachable!("Rayon mode is rejected by selected_mode without the feature");
+            }
+        }
+    }
 }

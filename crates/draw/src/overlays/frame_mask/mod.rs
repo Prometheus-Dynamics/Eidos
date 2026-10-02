@@ -259,17 +259,57 @@ fn overlay_frame(
     };
     let width = window.width as usize;
     let vector = vector_additive_rows(src_channels, dst_channels, blend, width);
-    let src_visible_rows = src.visible_rows(0)?;
-    // A three-byte source has no alpha, so every blend is a row copy or a
-    // saturating add: at 1080p Rayon measured 0.7-1.2x of serial rows on 24
-    // workers, no consistent win, so those rows stay serial.
-    let policy = if src_channels.bytes_per_pixel() == 3 {
-        eidos_frame::row_execution::RowExecutionPolicy::Serial
-    } else {
-        eidos_frame::row_execution::RowExecutionPolicy::Auto
+    let height = window.height as usize;
+    let (src_bpp, dst_bpp) = (
+        src_channels.bytes_per_pixel(),
+        dst_channels.bytes_per_pixel(),
+    );
+    // Overlays `pixels` pixels: a row, or a band of whole rows.
+    let overlay = |pixels: usize, src: &[u8], dst: &mut [u8]| {
+        let backend =
+            write_frame_overlay_row(src_channels, dst_channels, pixels, src, dst, blend, vector)?;
+        eidos_frame::backend_tally::note(backend, pixels);
+        Ok(())
     };
+    let tight_src = src.try_as_contiguous_visible_plane(0)?;
     let (rows, summary) =
         eidos_frame::backend_tally::tally_summary(CvBackendKind::ScalarSpecialized, || {
+            // Tight planes overlay as whole-row bands, sparing the per-row
+            // setup. A three-byte source has no alpha, so every blend is a
+            // row copy or a saturating add: light rows that Rayon's per-call
+            // cost outweighs below 2 MiB.
+            if let Some(src_plane) = tight_src
+                && let Some(dst_plane) = dst.try_as_contiguous_visible_plane_mut(0)?
+            {
+                let policy = if src_bpp == 3 {
+                    eidos_frame::row_execution::auto_policy_with_min_bytes(
+                        dst_plane.len(),
+                        1920 * 1024,
+                    )
+                } else {
+                    eidos_frame::row_execution::RowExecutionPolicy::Auto
+                };
+                return eidos_frame::row_execution::for_each_tight_band_mut(
+                    dst_plane,
+                    height,
+                    width * dst_bpp,
+                    policy,
+                    OVERLAY_ROWS,
+                    |band, dst| {
+                        let src =
+                            &src_plane[band.start * width * src_bpp..band.end * width * src_bpp];
+                        overlay(band.len() * width, src, dst)
+                    },
+                );
+            }
+            // Strided three-byte rows stay serial: through the per-row
+            // executor they measured 0.7-1.2x of serial rows at 1080p.
+            let policy = if src_bpp == 3 {
+                eidos_frame::row_execution::RowExecutionPolicy::Serial
+            } else {
+                eidos_frame::row_execution::RowExecutionPolicy::Auto
+            };
+            let src_visible_rows = src.visible_rows(0)?;
             eidos_frame::row_execution::for_each_visible_row_mut_rayon_or_loop(
                 dst,
                 0,
@@ -282,17 +322,7 @@ fn overlay_frame(
                             .ok_or(EidosError::InvalidFrameDescriptor {
                                 reason: "frame overlay source row is outside row data",
                             })?;
-                    let backend = write_frame_overlay_row(
-                        src_channels,
-                        dst_channels,
-                        width,
-                        src_row.data(),
-                        dst_row,
-                        blend,
-                        vector,
-                    )?;
-                    eidos_frame::backend_tally::note(backend, width);
-                    Ok(())
+                    overlay(width, src_row.data(), dst_row)
                 },
             )
         });

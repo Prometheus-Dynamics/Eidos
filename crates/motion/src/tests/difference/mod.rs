@@ -398,9 +398,10 @@ fn frame_difference_parallel_native_rows_match_oracle_and_preserve_padding() {
 #[cfg(feature = "rayon")]
 #[test]
 fn frame_difference_large_tight_planes_keep_rayon_selection_for_every_mode() {
+    // Large enough for the light luma-pair gate on two workers.
     let size = FixtureSize {
         width: 512,
-        height: 512,
+        height: 2048,
     };
     let prev = FrameFixture::new(size)
         .pattern(FixturePattern::DeterministicNoise {
@@ -448,7 +449,7 @@ fn frame_difference_large_tight_planes_keep_rayon_selection_for_every_mode() {
                 0u8.wrapping_sub((delta > 31) as u8)
             })
             .collect();
-        let mut dst = motion_mask(512, 512, 0);
+        let mut dst = motion_mask(512, 2048, 0);
         let mut op = FrameDifference::new(FrameDifferenceConfig {
             threshold: 31,
             mode,

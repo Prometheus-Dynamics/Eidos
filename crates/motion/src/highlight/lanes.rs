@@ -8,7 +8,7 @@
 use crate::{HighlightColor, MotionHighlightBlendMode};
 use eidos_core::CvBackendKind;
 use eidos_frame::PackedChannels;
-use eidos_frame::vector::{I16x, Lane1, U8Kernel, U8x, dispatch};
+use eidos_frame::vector::{I16x, Lane1, MAX_LANES, U8Kernel, U8x, dispatch};
 
 /// A per-channel blend of a pixel value with the highlight color.
 trait Blend: Copy {
@@ -51,47 +51,43 @@ impl Blend for Additive {
     }
 }
 
-/// Highlights `width` pixels of one packed row, where `BPP` is the pixel
-/// size and `R`, `B` the red and blue byte offsets.
-struct Row<'a, M, const BPP: usize, const R: usize, const B: usize> {
+/// Highlights `width` pixels of one packed row of `BPP`-byte pixels.
+///
+/// Every blend is per byte, so the pixels need no channel split: the mask
+/// spreads to each pixel's color bytes (never alpha), and the row's bytes
+/// blend with the color pattern in memory order.
+struct Row<'a, M, const BPP: usize> {
     blend: M,
-    color: HighlightColor,
+    /// The color bytes of `MAX_LANES` pixels in memory order, alpha zero.
+    pattern: [u8; 4 * MAX_LANES],
     width: usize,
     mask: &'a [u8],
     row: &'a mut [u8],
 }
 
-impl<M: Blend, const BPP: usize, const R: usize, const B: usize> Row<'_, M, BPP, R, B> {
+impl<M: Blend, const BPP: usize> Row<'_, M, BPP> {
     /// Blends `W::LANES` pixels from pixel `x`.
     #[inline(always)]
     fn block<W: U8x>(&mut self, x: usize) {
         let active = W::load(&self.mask[x..]).eq_mask(W::splat(0)).not();
-        let color = [self.color.r, self.color.g, self.color.b];
         let row = &mut self.row[x * BPP..];
-        let offsets = [R, 1, B];
+        let mut spread = [0u8; 4 * MAX_LANES];
         if BPP == 3 {
-            let mut channels = W::load3(row);
-            for (offset, color) in offsets.into_iter().zip(color) {
-                let value = channels[offset];
-                channels[offset] =
-                    W::select(active, self.blend.apply(value, W::splat(color)), value);
-            }
-            W::store3(channels, row);
+            W::store3([active; 3], &mut spread);
         } else {
-            let mut channels = W::load4(row);
-            for (offset, color) in offsets.into_iter().zip(color) {
-                let value = channels[offset];
-                channels[offset] =
-                    W::select(active, self.blend.apply(value, W::splat(color)), value);
-            }
-            W::store4(channels, row);
+            W::store4([active, active, active, W::splat(0)], &mut spread);
+        }
+        for k in 0..BPP {
+            let lanes = &mut row[k * W::LANES..];
+            let value = W::load(lanes);
+            let color = W::load(&self.pattern[k * W::LANES..]);
+            let mask = W::load(&spread[k * W::LANES..]);
+            W::select(mask, self.blend.apply(value, color), value).store(lanes);
         }
     }
 }
 
-impl<M: Blend, const BPP: usize, const R: usize, const B: usize> U8Kernel
-    for Row<'_, M, BPP, R, B>
-{
+impl<M: Blend, const BPP: usize> U8Kernel for Row<'_, M, BPP> {
     type Output = ();
     #[inline(always)]
     fn run<V: U8x>(mut self) {
@@ -119,19 +115,29 @@ pub(crate) fn highlight_row(
     mask: &[u8],
     row: &mut [u8],
 ) -> CvBackendKind {
+    let bpp = channels.bytes_per_pixel();
+    let (red, blue) = match channels {
+        PackedChannels::Rgb | PackedChannels::Rgba => (0, 2),
+        PackedChannels::Bgr | PackedChannels::Bgra => (2, 0),
+    };
+    let mut pattern = [0u8; 4 * MAX_LANES];
+    for pixel in pattern.chunks_exact_mut(bpp) {
+        pixel[red] = color.r;
+        pixel[1] = color.g;
+        pixel[blue] = color.b;
+    }
     macro_rules! run {
         ($blend:expr) => {
-            match channels {
-                PackedChannels::Rgb => run!($blend, 3, 0, 2),
-                PackedChannels::Bgr => run!($blend, 3, 2, 0),
-                PackedChannels::Rgba => run!($blend, 4, 0, 2),
-                PackedChannels::Bgra => run!($blend, 4, 2, 0),
+            if bpp == 3 {
+                run!($blend, 3)
+            } else {
+                run!($blend, 4)
             }
         };
-        ($blend:expr, $bpp:literal, $r:literal, $b:literal) => {
-            dispatch(Row::<_, $bpp, $r, $b> {
+        ($blend:expr, $bpp:literal) => {
+            dispatch(Row::<_, $bpp> {
                 blend: $blend,
-                color,
+                pattern,
                 width,
                 mask: &mask[..width],
                 row: &mut row[..width * $bpp],

@@ -52,6 +52,9 @@ fn div255<I: I16x>(x: I) -> I {
 /// register. `opaque` is all-ones where the output is forced to 255 (the
 /// alpha byte of blended four-channel pixels).
 pub(crate) trait ColorOp: Copy {
+    /// Whether applying twice equals applying once, so a span's tail can be
+    /// one register block overlapping the blocks before it.
+    const IDEMPOTENT: bool = false;
     fn apply<V: U8x>(self, dst: V, color: V, opaque: V) -> V;
 }
 
@@ -60,6 +63,7 @@ pub(crate) trait ColorOp: Copy {
 pub(crate) struct Fill;
 
 impl ColorOp for Fill {
+    const IDEMPOTENT: bool = true;
     #[inline(always)]
     fn apply<V: U8x>(self, _dst: V, color: V, _opaque: V) -> V {
         color
@@ -223,6 +227,7 @@ fn pattern_span_lanes<V: U8x, O: ColorOp, const BPP: usize>(
 ) {
     let block = BPP * V::LANES;
     let has_block = row.len() >= block;
+    let has_tail = !row.len().is_multiple_of(block);
     let mut blocks = row.chunks_exact_mut(block);
     // Spans shorter than one block skip building the pattern registers. Four
     // bytes divide every register, so four-byte pixels need one register;
@@ -247,6 +252,15 @@ fn pattern_span_lanes<V: U8x, O: ColorOp, const BPP: usize>(
             for (k, lanes) in block.chunks_exact_mut(V::LANES).enumerate() {
                 op.apply(V::load(lanes), color_regs[k], opaque).store(lanes);
             }
+        }
+        // A whole-pixel tail of an idempotent op is one last block ending
+        // at the span's end: it starts on a pixel, so the pattern lines up.
+        if O::IDEMPOTENT && has_tail {
+            let start = row.len() - block;
+            for (k, lanes) in row[start..].chunks_exact_mut(V::LANES).enumerate() {
+                op.apply(V::load(lanes), color_regs[k], opaque).store(lanes);
+            }
+            return;
         }
     }
     for pixel in blocks.into_remainder().as_chunks_mut::<BPP>().0 {

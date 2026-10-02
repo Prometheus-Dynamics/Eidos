@@ -318,6 +318,8 @@ pub struct JointHistogramView<'a> {
 
 pub struct JointHistogram {
     pub(crate) metrics: CvMetricsState,
+    /// One bin array per worker for parallel counts, kept across calls.
+    pub(crate) partials: Vec<u32>,
 }
 
 pub struct ColorStatsArgs<'a> {
@@ -379,6 +381,7 @@ impl Default for JointHistogram {
     fn default() -> Self {
         Self {
             metrics: CvMetricsState::new(eidos_core::CvOperationId::ColorJointHistogram),
+            partials: Vec::new(),
         }
     }
 }

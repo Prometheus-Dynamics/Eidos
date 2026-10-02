@@ -3,23 +3,18 @@ use crate::ops::baseline::{histogram_roi, validate_roi};
 use crate::types::{ColorHistogramView, JointHistogramView};
 use eidos_frame::{
     packed_channel_offsets,
-    row_execution::{RowExecutionPolicy, RowExecutionReport},
+    row_execution::{ExecutionSummary, RowExecutionPolicy, RowExecutionReport},
 };
 
 const COLOR_HISTOGRAM_PATHS: [CvPathDeclaration; 6] =
     packed_native_paths(CvOperationId::ColorHistogram);
 const JOINT_HISTOGRAM_PATHS: [CvPathDeclaration; 6] = joint_histogram_paths();
 
-/// A parallel fold initializes and later merges one full bin array per task.
-/// Requiring this many samples per bin keeps those O(bin_count) costs from
-/// dominating sparse joint histograms. The shared executor's row/byte gates
-/// remain the final authority after this operation-specific gate passes.
-const JOINT_HISTOGRAM_MIN_SAMPLES_PER_BIN_FOR_PARALLEL: usize = 32;
-
-/// The immutable row executor currently caps fold leaves at four per worker.
-/// This bound lets metrics conservatively cover all simultaneously live bin
-/// arrays, rather than reporting only one accumulator per worker.
-const ROW_FOLD_TASKS_PER_WORKER_UPPER_BOUND: usize = 4;
+/// The parallel count clears and merges one full bin array per band.
+/// Requiring this many samples per bin in every band keeps those
+/// O(bin_count) costs from dominating sparse joint histograms. The shared
+/// executor's row/byte gates remain the final authority.
+const JOINT_HISTOGRAM_MIN_SAMPLES_PER_BAND_BIN: usize = 4;
 
 const fn joint_histogram_paths() -> [CvPathDeclaration; 6] {
     let mut paths = [CvPathDeclaration::new(
@@ -263,7 +258,7 @@ impl JointHistogram {
             None,
         );
         let mut bins = vec![0u32; Self::BIN_COUNT];
-        let result = calculate_joint_histogram(args, 256, &mut bins);
+        let result = calculate_joint_histogram(args, 256, &mut bins, &mut self.partials);
         if let Ok((execution, bytes_per_pixel)) = &result {
             self.metrics
                 .record_allocated_output(joint_histogram_bytes(Self::BIN_COUNT));
@@ -307,7 +302,8 @@ impl JointHistogram {
             }
         };
         let mut bins = vec![0u32; expected_len];
-        let result = calculate_joint_histogram(args, bins_per_channel, &mut bins);
+        let result =
+            calculate_joint_histogram(args, bins_per_channel, &mut bins, &mut self.partials);
         if let Ok((execution, bytes_per_pixel)) = &result {
             self.metrics
                 .record_allocated_output(joint_histogram_bytes(expected_len));
@@ -347,7 +343,7 @@ impl JointHistogram {
                 reason: "joint histogram requires 256x256 bins".to_owned(),
             });
         }
-        let result = calculate_joint_histogram(args, 256, bins);
+        let result = calculate_joint_histogram(args, 256, bins, &mut self.partials);
         if let Ok((execution, bytes_per_pixel)) = &result {
             self.metrics.record_borrowed_output();
             record_joint_histogram_metrics(
@@ -397,7 +393,7 @@ impl JointHistogram {
                 reason: "joint histogram bin storage does not match requested bin count".to_owned(),
             });
         }
-        let result = calculate_joint_histogram(args, bins_per_channel, bins);
+        let result = calculate_joint_histogram(args, bins_per_channel, bins, &mut self.partials);
         if let Ok((execution, bytes_per_pixel)) = &result {
             self.metrics.record_borrowed_output();
             record_joint_histogram_metrics(
@@ -442,11 +438,14 @@ fn checked_joint_histogram_bin_count(
         })
 }
 
+/// Counts into `bins_out`; a parallel count keeps one bin array per worker
+/// in `partials`, which the operation retains across calls.
 fn calculate_joint_histogram(
     args: JointHistogramArgs<'_>,
     bins_per_channel: usize,
     bins_out: &mut [u32],
-) -> EidosResult<(RowExecutionReport, usize)> {
+    partials: &mut Vec<u32>,
+) -> EidosResult<(ExecutionSummary, usize)> {
     let src = validate_readable(args.src)?;
     let channels = match src.format_class() {
         FrameFormatClass::PackedColor(channels) => channels,
@@ -478,7 +477,8 @@ fn calculate_joint_histogram(
         Ok(())
     };
     let visible_bytes = shape.row_bytes.saturating_mul(shape.height);
-    if !joint_histogram_prefers_rayon(pixels, bin_count, shape.height, visible_bytes) {
+    let bands = joint_histogram_parallel_bands(pixels, bin_count, shape.height, visible_bytes);
+    if bands < 2 {
         // One serial fold counts straight into the caller's bins.
         bins_out.fill(0);
         let bins = std::sync::Mutex::new(Some(bins_out));
@@ -495,50 +495,70 @@ fn calculate_joint_histogram(
             |histogram, y, row| accumulate(histogram, y, row),
             |_, _| Ok(()),
         )?;
-        return Ok((execution, bytes_per_pixel));
+        return Ok((execution.into(), bytes_per_pixel));
     }
-    let (histogram, execution) = eidos_frame::row_execution::fold_visible_rows_with_policy(
-        src.frame(),
-        0,
+    // Each band of rows counts into its own bin array, then the arrays
+    // merge into the caller's bins.
+    partials.resize(bands.saturating_mul(bin_count), 0);
+    let src_rows = args.src.visible_rows(0)?;
+    let height = shape.height;
+    let execution = eidos_frame::row_execution::for_each_tight_band_mut(
+        partials,
+        bands,
+        bin_count,
         RowExecutionPolicy::Rayon,
-        || vec![0u32; bin_count],
-        |histogram, y, row| accumulate(histogram, y, row),
-        |left, right| {
-            for (left_bin, right_bin) in left.iter_mut().zip(right) {
-                *left_bin = left_bin.saturating_add(right_bin);
+        eidos_frame::row_execution::RowExecutionWorkHint::Balanced,
+        |parts, histograms| {
+            for (part, histogram) in parts.zip(histograms.chunks_exact_mut(bin_count)) {
+                histogram.fill(0);
+                for y in part * height / bands..(part + 1) * height / bands {
+                    let row = src_rows.row(y).ok_or(EidosError::InvalidFrameDescriptor {
+                        reason: "joint histogram source row is outside frame data",
+                    })?;
+                    accumulate(histogram, y, row.data())?;
+                }
             }
             Ok(())
         },
     )?;
-    bins_out.copy_from_slice(&histogram);
+    bins_out.fill(0);
+    for histogram in partials[..bands * bin_count].chunks_exact(bin_count) {
+        for (bin, &count) in bins_out.iter_mut().zip(histogram) {
+            *bin = bin.saturating_add(count);
+        }
+    }
     Ok((execution, bytes_per_pixel))
 }
 
-/// Whether the joint histogram folds on Rayon: a parallel fold initializes
-/// and merges a full bin array per task, so it needs enough samples per bin,
-/// and then the shared automatic scheduler's gates.
-fn joint_histogram_prefers_rayon(
+/// The bands a Rayon count splits the rows into, at most one per worker,
+/// each with enough samples per bin to pay for clearing and merging its
+/// bin array; fewer than two keep the count serial, as do the shared
+/// automatic scheduler's gates.
+fn joint_histogram_parallel_bands(
     pixels: usize,
     bin_count: usize,
     rows: usize,
     visible_bytes: usize,
-) -> bool {
-    let parallel_break_even =
-        bin_count.saturating_mul(JOINT_HISTOGRAM_MIN_SAMPLES_PER_BIN_FOR_PARALLEL);
-    pixels >= parallel_break_even
-        && eidos_frame::row_execution::auto_prefers_rayon(rows, visible_bytes)
+) -> usize {
+    if !eidos_frame::row_execution::auto_prefers_rayon(rows, visible_bytes) {
+        return 1;
+    }
+    let per_band = bin_count.saturating_mul(JOINT_HISTOGRAM_MIN_SAMPLES_PER_BAND_BIN);
+    (pixels / per_band.max(1))
+        .min(eidos_frame::row_execution::rayon_worker_threads())
+        .min(rows)
 }
 
 fn record_joint_histogram_metrics(
     metrics: &mut eidos_core::CvMetricsState,
     descriptor: eidos_core::FrameLeaseDescriptor,
     bin_count: usize,
-    execution: RowExecutionReport,
+    execution: ExecutionSummary,
     bytes_per_pixel: usize,
 ) {
     metrics.select_path(CvPathKind::Native);
     metrics.select_backend(CvBackendKind::ScalarSpecialized);
-    record_row_parallelism(metrics, execution);
+    execution.record_into(metrics);
     let pixels = u64::from(descriptor.width).saturating_mul(u64::from(descriptor.height));
     metrics.record_pixels(pixels, 0);
     metrics.record_io_bytes(
@@ -553,16 +573,9 @@ fn joint_histogram_bytes(bin_count: usize) -> usize {
     bin_count.saturating_mul(std::mem::size_of::<u32>())
 }
 
-fn joint_histogram_scratch_bytes(bin_count: usize, execution: RowExecutionReport) -> usize {
+fn joint_histogram_scratch_bytes(bin_count: usize, execution: ExecutionSummary) -> usize {
     let live_accumulators = if execution.used_rayon() {
-        execution
-            .rows()
-            .min(
-                execution
-                    .worker_threads()
-                    .saturating_mul(ROW_FOLD_TASKS_PER_WORKER_UPPER_BOUND),
-            )
-            .max(1)
+        execution.worker_threads()
     } else {
         1
     };

@@ -153,24 +153,45 @@ impl InPlaceChannelSwap {
         // `WIDE_SWAP_IN_PLACE`.
         let vector = crate::rows::packed_lanes(WIDE_SWAP_IN_PLACE);
         self.metrics.select_path(CvPathKind::Native);
+        // Swaps `pixels` pixels in place: a row, or a band of whole rows.
+        let swap = |pixels: usize, row: &mut [u8]| {
+            let backend = if vector {
+                crate::rows::swap_red_blue_in_place_row(channels, pixels, row)
+            } else {
+                for pixel in row.chunks_exact_mut(bpp).take(pixels) {
+                    pixel.swap(0, 2);
+                }
+                CvBackendKind::ScalarSpecialized
+            };
+            eidos_frame::backend_tally::note(backend, pixels);
+            Ok(())
+        };
+        let height = descriptor.height as usize;
+        let frame = writable.frame();
         let (result, backend) =
             eidos_frame::backend_tally::tally(CvBackendKind::ScalarSpecialized, || {
-                eidos_frame::row_execution::for_each_visible_row_mut(
-                    writable.frame(),
-                    0,
-                    |_, row| {
-                        let backend = if vector {
-                            crate::rows::swap_red_blue_in_place_row(channels, width, row)
-                        } else {
-                            for pixel in row.chunks_exact_mut(bpp) {
-                                pixel.swap(0, 2);
-                            }
-                            CvBackendKind::ScalarSpecialized
-                        };
-                        eidos_frame::backend_tally::note(backend, width);
-                        Ok(())
-                    },
-                )
+                // Tight planes swap as whole-row bands, sparing the per-row
+                // setup. Rayon's per-call cost outweighs the light swap at
+                // 640x480 (0.9x serial); from 720p it is 1.2-1.5x faster.
+                match frame.try_as_contiguous_visible_plane_mut(0)? {
+                    Some(plane) => eidos_frame::row_execution::for_each_tight_band_mut(
+                        plane,
+                        height,
+                        width * bpp,
+                        eidos_frame::row_execution::auto_policy_with_min_bytes(
+                            width * height * bpp,
+                            1920 * 1024,
+                        ),
+                        eidos_frame::row_execution::RowExecutionWorkHint::Balanced,
+                        |band, rows| swap(band.len() * width, rows),
+                    ),
+                    None => {
+                        eidos_frame::row_execution::for_each_visible_row_mut(frame, 0, |_, row| {
+                            swap(width, row)
+                        })
+                        .map(eidos_frame::row_execution::ExecutionSummary::from)
+                    }
+                }
             });
         self.metrics.select_backend(backend);
         let pixels = u64::from(descriptor.width) * u64::from(descriptor.height);

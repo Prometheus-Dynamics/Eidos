@@ -51,14 +51,30 @@ impl HeatMapFade {
 
         let width = descriptor.width as usize;
         let decay = self.config.decay;
-        let result = eidos_frame::row_execution::for_each_visible_row_mut(
-            args.heatmap.as_frame_mut(),
-            0,
-            |_, row| {
+        let height = descriptor.height as usize;
+        let frame = args.heatmap.as_frame_mut();
+        // Tight planes fade as whole-row bands, sparing the per-row setup.
+        // The in-place fade is the lightest row there is: Rayon's per-call
+        // cost loses to it through 720p (0.4x serial at 640x480, 0.8x at
+        // 720p) and wins from 1080p (1.1x).
+        let result = match frame.try_as_contiguous_visible_plane_mut(0)? {
+            Some(plane) => eidos_frame::row_execution::for_each_tight_band_mut(
+                plane,
+                height,
+                width,
+                eidos_frame::row_execution::auto_policy_with_min_bytes(width * height, 1920 * 1024),
+                eidos_frame::row_execution::RowExecutionWorkHint::Balanced,
+                |_, band| {
+                    eidos_frame::saturating_sub_constant_u8_row(band.len(), band, decay);
+                    Ok(())
+                },
+            ),
+            None => eidos_frame::row_execution::for_each_visible_row_mut(frame, 0, |_, row| {
                 eidos_frame::saturating_sub_constant_u8_row(width, row, decay);
                 Ok(())
-            },
-        );
+            })
+            .map(eidos_frame::row_execution::ExecutionSummary::from),
+        };
         if let Ok(execution) = &result {
             execution.record_into(&mut self.metrics);
             let pixels = u64::from(descriptor.width) * u64::from(descriptor.height);

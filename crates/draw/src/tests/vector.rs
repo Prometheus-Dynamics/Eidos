@@ -207,7 +207,7 @@ fn time_span_and_mask_kernels() {
     };
     for channels in [PackedChannels::Rgb, PackedChannels::Rgba] {
         let bpp = channels.bytes_per_pixel();
-        for width in [12usize, 40, 640] {
+        for width in [12usize, 32, 40, 48, 63, 64, 96, 640] {
             let samples = 200_000 / width.max(1) * 10;
             let mask = mask_bytes(width, 1);
             let mut row = row_bytes(width * bpp, 0);

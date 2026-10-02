@@ -63,13 +63,12 @@ impl ColorToLuma {
         } else {
             eidos_frame::row_execution::RowExecutionWorkHint::ComputeHeavy
         };
-        let src_rows = args.src.visible_rows(0)?;
         let (result, backend) =
             eidos_frame::backend_tally::tally(CvBackendKind::ScalarSpecialized, || {
                 luma_frame_with_coefficients(
                     channels,
                     width,
-                    src_rows,
+                    args.src,
                     args.dst.as_frame_mut(),
                     coefficients,
                     work_hint,

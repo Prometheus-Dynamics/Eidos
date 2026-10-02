@@ -32,20 +32,21 @@ impl MergeMasks {
             // The portable arrays lose to the auto-vectorized scalar loops;
             // every other backend runs the vector rows.
             let vector = crate::rows::lane_backend() != CvBackendKind::ScalarSpecialized;
-            // The merge stays serial in a frame loop of its own: at 1080p the
-            // two-mask OR measured 2x slower on 24 Rayon workers and
-            // 1.04-1.10x slower on the CM5.
             let pixels = frame_pixels(&output);
             let run = |backend| {
                 CvRun::new(CvPathKind::Native, backend)
                     .with_pixels(pixels, pixels)
                     .with_io_bytes(pixels.saturating_mul(args.masks.len() as u64), pixels)
             };
-            // Tight planes merge as one row, sparing the per-row setup.
-            if let Some(backend) = merge_tight_planes(args.masks, args.dst, vector)? {
-                eidos_frame::backend_tally::note(backend, pixels as usize);
-                return Ok(run(backend));
+            // Tight planes merge as whole-row bands, sparing the per-row setup.
+            let (tight, backend) =
+                eidos_frame::backend_tally::tally(CvBackendKind::ScalarSpecialized, || {
+                    merge_tight_planes(args.masks, args.dst, vector)
+                });
+            if let Some(execution) = tight? {
+                return Ok(execution.on(run(backend)));
             }
+            // Strided planes stay serial in a frame loop of their own.
             let dst_width = args.dst.as_frame().plane_shape(0)?.width;
             // Up to `INLINE_MASKS` sources keep their row views on the stack.
             let (mut inline_rows, heap_rows);
@@ -93,12 +94,13 @@ impl MergeMasks {
 const INLINE_MASKS: usize = 8;
 
 /// Merges whole planes when every source and the destination are tight,
-/// returning the backend, or `None` to merge row by row.
+/// as whole-row bands on the executor the scheduler picks, returning the
+/// executor, or `None` to merge row by row.
 fn merge_tight_planes(
     masks: &[&eidos_core::MaskFrame],
     dst: &mut eidos_core::MaskFrame,
     vector: bool,
-) -> EidosResult<Option<CvBackendKind>> {
+) -> EidosResult<Option<eidos_frame::row_execution::ExecutionSummary>> {
     if masks.len() > INLINE_MASKS {
         return Ok(None);
     }
@@ -109,10 +111,34 @@ fn merge_tight_planes(
             None => return Ok(None),
         }
     }
+    let shape = dst.as_frame().plane_shape(0)?;
     let Some(dst) = dst.as_frame_mut().try_as_contiguous_visible_plane_mut(0)? else {
         return Ok(None);
     };
-    Ok(Some(merge_slices(&planes[..masks.len()], vector, dst)))
+    let planes = &planes[..masks.len()];
+    // Rayon's per-call cost loses to the two-mask OR at 640x480 (0.6x
+    // serial) and ties at 720p; from 1080p it is 1.5-3x faster.
+    let policy = eidos_frame::row_execution::auto_policy_with_min_bytes(dst.len(), 1024 * 1024);
+    eidos_frame::row_execution::for_each_tight_band_mut(
+        dst,
+        shape.height,
+        shape.row_bytes,
+        policy,
+        // Bandwidth-bound: on AArch64 this keeps the serial merge, which
+        // beat per-row Rayon 1.04-1.10x on the CM5.
+        eidos_frame::row_execution::RowExecutionWorkHint::BandwidthBound,
+        |band, dst| {
+            let bytes = band.start * shape.row_bytes..band.end * shape.row_bytes;
+            let mut sources: [&[u8]; INLINE_MASKS] = [&[]; INLINE_MASKS];
+            for (source, plane) in sources.iter_mut().zip(planes) {
+                *source = &plane[bytes.clone()];
+            }
+            let backend = merge_slices(&sources[..planes.len()], vector, dst);
+            eidos_frame::backend_tally::note(backend, dst.len());
+            Ok(())
+        },
+    )
+    .map(Some)
 }
 
 /// ORs row `y` of every source into `dst` and returns the backend that

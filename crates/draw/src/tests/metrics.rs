@@ -70,10 +70,14 @@ fn filled_rect_reports_the_span_fill_backend() {
         draw_backend(FixtureFormat::Rgba, DrawConfig::default()),
         packed4_fill_backend()
     );
-    // Three-byte fills and blended spans this wide run on the vector layer.
+    // Three-byte fills run on the vector layer from its fill threshold.
     assert_eq!(
         draw_backend(FixtureFormat::Rgb3, DrawConfig::default()),
-        crate::pixels::dispatched_backend()
+        if 64 >= crate::pixels::min_vector_fill3() {
+            crate::pixels::dispatched_backend()
+        } else {
+            CvBackendKind::ScalarSpecialized
+        }
     );
     assert_eq!(
         draw_backend(FixtureFormat::R8, DrawConfig::default()),

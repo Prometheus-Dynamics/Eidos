@@ -80,6 +80,12 @@ pub(crate) fn threshold_hysteresis_rows_parallel(
         current,
         width,
     };
+    pool.reserve(eidos_frame::row_execution::rayon_worker_threads(), || {
+        StateRing {
+            rows: vec![0; width.saturating_mul(4)],
+            tags: vec![usize::MAX; 4],
+        }
+    });
     let (report, backend) =
         eidos_frame::backend_tally::tally(CvBackendKind::ScalarSpecialized, || {
             eidos_frame::row_execution::for_each_visible_row_pair_mut_with_state(

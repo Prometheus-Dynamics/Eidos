@@ -1,58 +1,127 @@
 //! Encoded HSV <-> RGB on the shared vector lanes.
 //!
-//! `RgbToHsv` recomputes the scalar tables' entries in lanes: the same `f32`
-//! operations in the same order (IEEE-exact on every backend), then rounds
-//! the non-negative results by adding `0.5` and truncating, which agrees
-//! with the tables' `round` on every input. `HsvToRgb` is the integer direct-hue form of
+//! [`rgb_to_hsv_row`] recomputes the scalar tables' entries in lanes: the
+//! byte work (value, chroma, sector) on whole byte registers, then the same
+//! `f32` operations as the tables in the same order (IEEE-exact on every
+//! backend), rounding the non-negative results by adding `0.5` and
+//! truncating, which agrees with the tables' `round` on every input.
+//! `HsvToRgb` is the integer direct-hue form of
 //! [`encoded_hsv_to_rgb`](super::super::color_math::encoded_hsv_to_rgb).
 //! Both are checked against the scalar rows for every 24-bit input.
 
-use eidos_frame::vector::{F32Of, F32x, I32Of, I32x, Map3I32, U8x};
-
-#[derive(Clone, Copy)]
-pub(super) struct RgbToHsv;
+use super::vector_pixels::{PixelBlocks, load_rgb, run_pixel_blocks, store_rgb};
+use eidos_core::{CvBackendKind, EidosError, EidosResult};
+use eidos_frame::PackedChannels;
+use eidos_frame::vector::{F32Of, F32x, I16x, I32Of, I32x, Map3I32, U8x};
 
 #[derive(Clone, Copy)]
 pub(super) struct HsvToRgb;
 
-impl Map3I32 for RgbToHsv {
-    #[inline(always)]
-    fn map<V: U8x>(self, [r, g, b]: [I32Of<V>; 3]) -> [I32Of<V>; 3] {
-        let k = I32Of::<V>::splat;
-        let f = F32Of::<V>::splat;
-        let max = r.max(g).max(b);
-        let delta = max.wrapping_sub(r.min(g).min(b));
-        // Sector order and differences as the scalar branches: red, green, blue.
-        let red = max.eq_mask(r);
-        let green = max.eq_mask(g);
-        let diff = I32x::select(
-            red,
-            g.wrapping_sub(b),
-            I32x::select(green, b.wrapping_sub(r), r.wrapping_sub(g)),
-        );
-        let offset = I32x::select(red, k(0), I32x::select(green, k(2), k(4)));
-        // Table entry: round(((60 * (diff / delta + offset).rem_euclid(6)) / 360) * 255).
-        let ratio = diff
-            .to_f32()
-            .div(delta.max(k(1)).to_f32())
-            .add(offset.to_f32());
-        let ratio = F32x::select(f(0.0).gt_mask(ratio), ratio.add(f(6.0)), ratio);
-        let hue = ratio
-            .mul(f(60.0))
-            .div(f(360.0))
-            .mul(f(255.0))
-            .add(f(0.5))
-            .to_i32_trunc();
-        let hue = I32x::select(delta.eq_mask(k(0)), k(0), hue);
-        // round((delta / max) * 255); a zero max has a zero delta.
-        let saturation = delta
-            .to_f32()
-            .div(max.max(k(1)).to_f32())
-            .mul(f(255.0))
-            .add(f(0.5))
-            .to_i32_trunc();
-        [hue, saturation, max]
+/// Converts one row of `width` pixels from RGB to encoded HSV on the best
+/// available backend and returns the backend that ran.
+pub(super) fn rgb_to_hsv_row(
+    src_channels: PackedChannels,
+    dst_channels: PackedChannels,
+    width: usize,
+    src: &[u8],
+    dst: &mut [u8],
+) -> EidosResult<CvBackendKind> {
+    if src.len() < width * src_channels.bytes_per_pixel()
+        || dst.len() < width * dst_channels.bytes_per_pixel()
+    {
+        return Err(EidosError::InvalidFrameDescriptor {
+            reason: "packed color row is shorter than its width",
+        });
     }
+    Ok(run_pixel_blocks(
+        RgbToHsvRow {
+            src_channels,
+            dst_channels,
+            src,
+            dst,
+        },
+        width,
+    ))
+}
+
+struct RgbToHsvRow<'a> {
+    src_channels: PackedChannels,
+    dst_channels: PackedChannels,
+    src: &'a [u8],
+    dst: &'a mut [u8],
+}
+
+impl PixelBlocks for RgbToHsvRow<'_> {
+    #[inline(always)]
+    fn block<V: U8x>(&mut self, pixel: usize) {
+        let ([r, g, b], alpha) = load_rgb::<V>(
+            self.src_channels,
+            &self.src[pixel * self.src_channels.bytes_per_pixel()..],
+        );
+        let max = r.max(g).max(b);
+        let delta = max.saturating_sub(r.min(g).min(b));
+        // Sector order and differences as the scalar branches: red
+        // `g - b`, green `b - r`, blue `r - g`, with hue offsets 0, 2, 4.
+        let (red, green) = (max.eq_mask(r), max.eq_mask(g));
+        let plus = V::select(red, g, V::select(green, b, r));
+        let minus = V::select(red, b, V::select(green, r, g));
+        let offset = V::select(red, V::splat(0), V::select(green, V::splat(2), V::splat(4)));
+        let (plus, minus) = (plus.widen(), minus.widen());
+        let (delta16, max16, offset) = (delta.widen(), max.widen(), offset.widen());
+        let mut hue = [V::I16::splat(0); 2];
+        let mut saturation = [V::I16::splat(0); 2];
+        for half in 0..2 {
+            let diff = plus[half].wrapping_sub(minus[half]).widen();
+            let (delta, max, offset) = (
+                delta16[half].widen(),
+                max16[half].widen(),
+                offset[half].widen(),
+            );
+            let low = hsv_quarter::<V>(diff[0], delta[0], max[0], offset[0]);
+            let high = hsv_quarter::<V>(diff[1], delta[1], max[1], offset[1]);
+            hue[half] = I16x::narrow_sat([low[0], high[0]]);
+            saturation[half] = I16x::narrow_sat([low[1], high[1]]);
+        }
+        store_rgb(
+            self.dst_channels,
+            &mut self.dst[pixel * self.dst_channels.bytes_per_pixel()..],
+            [V::narrow_sat(hue), V::narrow_sat(saturation), max],
+            alpha,
+        );
+    }
+}
+
+/// Hue and saturation table entries for one quarter register.
+#[inline(always)]
+fn hsv_quarter<V: U8x>(
+    diff: I32Of<V>,
+    delta: I32Of<V>,
+    max: I32Of<V>,
+    offset: I32Of<V>,
+) -> [I32Of<V>; 2] {
+    let k = I32Of::<V>::splat;
+    let f = F32Of::<V>::splat;
+    // Table entry: round(((60 * (diff / delta + offset).rem_euclid(6)) / 360) * 255).
+    let ratio = diff
+        .to_f32()
+        .div(delta.max(k(1)).to_f32())
+        .add(offset.to_f32());
+    let ratio = F32x::select(f(0.0).gt_mask(ratio), ratio.add(f(6.0)), ratio);
+    let hue = ratio
+        .mul(f(60.0))
+        .div(f(360.0))
+        .mul(f(255.0))
+        .add(f(0.5))
+        .to_i32_trunc();
+    let hue = I32x::select(delta.eq_mask(k(0)), k(0), hue);
+    // round((delta / max) * 255); a zero max has a zero delta.
+    let saturation = delta
+        .to_f32()
+        .div(max.max(k(1)).to_f32())
+        .mul(f(255.0))
+        .add(f(0.5))
+        .to_i32_trunc();
+    [hue, saturation]
 }
 
 impl Map3I32 for HsvToRgb {
@@ -141,8 +210,7 @@ mod tests {
         let width = 1 << 24;
         let tables = rgb_to_encoded_hsv_tables();
         let mut dst = vec![0u8; src.len()];
-        map_rgb_row(
-            RgbToHsv,
+        rgb_to_hsv_row(
             PackedChannels::Rgb,
             PackedChannels::Rgb,
             width,

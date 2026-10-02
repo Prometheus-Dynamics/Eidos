@@ -222,27 +222,44 @@ pub(crate) fn luma_pair_rows(
         });
     }
     let width = prev.width();
-    let visible_len = width
-        .checked_mul(prev.len())
-        .ok_or(EidosError::InvalidFrameDescriptor {
-            reason: "motion difference visible byte count overflowed",
-        })?;
-    if !eidos_frame::row_execution::auto_prefers_rayon(prev.len(), visible_len)
-        && let (Some(prev_data), Some(current_data)) =
-            (prev.contiguous_source_data(), current.contiguous_source_data())
-        && let Some(dst_data) = dst.try_as_contiguous_visible_plane_mut(0)?
-        && luma_pair_span(
-            op,
-            (prev.kind(), prev_data),
-            (current.kind(), current_data),
-            0,
-            visible_len,
-            dst_data.get_mut(..visible_len).ok_or(EidosError::InvalidFrameDescriptor {
-                reason: "motion difference contiguous destination is shorter than its visible span",
-            })?,
-        )?
+    // Tight planes run as whole-row bands, sparing the per-row setup.
+    if let (Some(prev_data), Some(current_data)) = (
+        prev.contiguous_source_data(),
+        current.contiguous_source_data(),
+    ) && let Some(dst_data) = dst.try_as_contiguous_visible_plane_mut(0)?
     {
-        return Ok(eidos_frame::row_execution::ExecutionSummary::serial());
+        // Pairs of luma planes are light rows: Rayon's per-call cost loses
+        // to them at 640x480 (0.5x serial) and ties at 720p. Derived luma
+        // pairs keep the shared gate (1.5x faster at 640x480).
+        let light = |kind| matches!(kind, LumaSourceKind::Native | LumaSourceKind::Nv12);
+        let policy = if light(prev.kind()) && light(current.kind()) {
+            eidos_frame::row_execution::auto_policy_with_min_bytes(dst_data.len(), 1024 * 1024)
+        } else {
+            eidos_frame::row_execution::RowExecutionPolicy::Auto
+        };
+        return eidos_frame::row_execution::for_each_tight_band_mut(
+            dst_data,
+            prev.len(),
+            width,
+            policy,
+            eidos_frame::row_execution::RowExecutionWorkHint::Balanced,
+            |band, dst| {
+                if luma_pair_span(
+                    op,
+                    (prev.kind(), prev_data),
+                    (current.kind(), current_data),
+                    band.start * width,
+                    band.len() * width,
+                    dst,
+                )? {
+                    return Ok(());
+                }
+                for (y, dst_row) in band.zip(dst.chunks_exact_mut(width)) {
+                    luma_pair_row(op, prev.row(y)?, current.row(y)?, 0..width, dst_row)?;
+                }
+                Ok(())
+            },
+        );
     }
     let rows = eidos_frame::row_execution::for_each_visible_row_mut(dst, 0, |y, dst_row| {
         let dst_row = dst_row

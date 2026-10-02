@@ -52,10 +52,34 @@ impl MotionTrail {
         let width = mask_rows.row_bytes();
         let active_increment = self.config.active_increment;
         let inactive_decay = self.config.inactive_decay;
-        let result = eidos_frame::row_execution::for_each_visible_row_mut(
-            args.heatmap.as_frame_mut(),
-            0,
-            |y, heat_row| {
+        let height = mask_rows.len();
+        let tight_mask = args.mask.as_frame().try_as_contiguous_visible_plane(0)?;
+        let heatmap = args.heatmap.as_frame_mut();
+        // Tight planes run as whole-row bands, sparing the per-row setup.
+        // Rayon's per-call cost outweighs the light rows at 640x480 (0.7x
+        // serial); from 720p it is 1.2-1.8x faster.
+        let result = if let Some(mask_plane) = tight_mask
+            && let Some(heat_plane) = heatmap.try_as_contiguous_visible_plane_mut(0)?
+        {
+            eidos_frame::row_execution::for_each_tight_band_mut(
+                heat_plane,
+                height,
+                width,
+                eidos_frame::row_execution::auto_policy_with_min_bytes(width * height, 512 * 1024),
+                eidos_frame::row_execution::RowExecutionWorkHint::Balanced,
+                |band, heat| {
+                    eidos_frame::masked_saturating_add_else_sub_u8_row(
+                        heat.len(),
+                        &mask_plane[band.start * width..band.end * width],
+                        heat,
+                        active_increment,
+                        inactive_decay,
+                    );
+                    Ok(())
+                },
+            )
+        } else {
+            eidos_frame::row_execution::for_each_visible_row_mut(heatmap, 0, |y, heat_row| {
                 let mask_row = mask_rows.row(y).ok_or(EidosError::InvalidFrameDescriptor {
                     reason: "motion trail mask row is outside data",
                 })?;
@@ -67,8 +91,9 @@ impl MotionTrail {
                     inactive_decay,
                 );
                 Ok(())
-            },
-        );
+            })
+            .map(eidos_frame::row_execution::ExecutionSummary::from)
+        };
         if let Ok(execution) = &result {
             execution.record_into(&mut self.metrics);
             let pixels = u64::from(mask_descriptor.width) * u64::from(mask_descriptor.height);

@@ -39,16 +39,15 @@ impl BayerToLuma {
                     fourcc: input.fourcc,
                 });
             }
-            // The raw mosaic bytes are the luma plane: a serial copy. On
-            // Rayon the 1080p copy measured 1.7-2.3x slower on 24 workers.
-            copy_single_plane_to_luma(args.src, args.dst)?;
-            Ok(color_run(
+            // The raw mosaic bytes are the luma plane: a copy.
+            let execution = copy_single_plane_to_luma(args.src, args.dst)?;
+            Ok(execution.on(color_run(
                 CvPathKind::Native,
                 CvBackendKind::ScalarSpecialized,
                 frame_pixels(&input),
                 1,
                 1,
-            ))
+            )))
         })
     }
 }

@@ -229,14 +229,7 @@ pub(crate) fn rgb_to_hsv_row(
     dst: &mut [u8],
 ) -> EidosResult<CvBackendKind> {
     if packed_lanes(wide_rgb_to_hsv(src_channels, dst_channels)) {
-        return vector_pixels::map_rgb_row(
-            hsv_vector::RgbToHsv,
-            src_channels,
-            dst_channels,
-            width,
-            src,
-            dst,
-        );
+        return hsv_vector::rgb_to_hsv_row(src_channels, dst_channels, width, src, dst);
     }
     encoded_hsv_rows::transform_row(src_channels, dst_channels, width, src, dst);
     Ok(CvBackendKind::ScalarSpecialized)
@@ -709,14 +702,6 @@ pub(crate) fn lab_lanes() -> bool {
     lane_backend() == CvBackendKind::X86Avx2
 }
 
-/// Lab to RGB takes the lanes ([`lab_lanes`]) only where red and blue swap
-/// (1.16-1.32x the scalar cross-layout rows): the same-order scalar rows read
-/// their 786 KB tables from cache on real images and measured 0.87-1.03x
-/// against the lanes there.
-fn lab_to_rgb_lanes(src: PackedChannels, dst: PackedChannels) -> bool {
-    lab_lanes() && swaps_red_blue(src, dst)
-}
-
 /// RGB to encoded Lab for one row.
 pub(crate) fn rgb_to_lab_row(
     src_channels: PackedChannels,
@@ -753,7 +738,10 @@ pub(crate) fn lab_to_rgb_row(
     src: &[u8],
     dst: &mut [u8],
 ) -> EidosResult<CvBackendKind> {
-    if lab_to_rgb_lanes(src_channels, dst_channels) {
+    // Since the rows run as whole-row bands the lanes beat the scalar
+    // tables for every pair: 1.16-1.32x where red and blue swap, 1.04-1.2x
+    // for same-order pairs from 640x480 to 1080p, a tie at 4K.
+    if lab_lanes() {
         return vector_pixels::map_rgb_row(
             lab_vector::LabToRgb::new(),
             src_channels,

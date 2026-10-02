@@ -42,19 +42,33 @@ pub(crate) fn channel_swap_frame(
     } else {
         validate_no_alias_if_required(src.frame(), dst_frame)?;
         let height = args.src.plane_shape(0)?.height;
-        // Tight frames the scheduler keeps serial convert as one row,
-        // sparing the per-row setup.
-        if !eidos_frame::row_execution::auto_prefers_rayon(
-            height,
-            dst_frame.plane_shape(0)?.row_bytes * height,
-        ) && let Some(src_plane) = src.frame().try_as_contiguous_visible_plane(0)?
+        // Tight frames convert as whole-row bands, sparing the per-row setup.
+        if let Some(src_plane) = src.frame().try_as_contiguous_visible_plane(0)?
             && let Some(dst_plane) = dst_frame.try_as_contiguous_visible_plane_mut(0)?
         {
-            let pixels = width.saturating_mul(height);
-            let backend = crate::rows::channel_swap_row(plan, pixels, src_plane, dst_plane);
-            eidos_frame::backend_tally::note(backend, pixels);
+            let src_row_bytes = width * src_channels.bytes_per_pixel();
+            // Byte shuffles are light rows: Rayon's per-call cost ties with
+            // them at 640x480 and wins 1.5x from 720p.
+            let policy = eidos_frame::row_execution::auto_policy_with_min_bytes(
+                dst_plane.len(),
+                1920 * 1024,
+            );
+            let rows = eidos_frame::row_execution::for_each_tight_band_mut(
+                dst_plane,
+                height,
+                width * dst_channels.bytes_per_pixel(),
+                policy,
+                eidos_frame::row_execution::RowExecutionWorkHint::Balanced,
+                |band, dst| {
+                    let pixels = width * band.len();
+                    let src = &src_plane[band.start * src_row_bytes..band.end * src_row_bytes];
+                    let backend = crate::rows::channel_swap_row(plan, pixels, src, dst);
+                    eidos_frame::backend_tally::note(backend, pixels);
+                    Ok(())
+                },
+            )?;
             return Ok(PackedColorRowExecution {
-                rows: eidos_frame::row_execution::ExecutionSummary::serial(),
+                rows,
                 src_channels,
                 dst_channels,
             });
@@ -195,6 +209,30 @@ fn run_packed_transform(
         }
         PackedColorTransform::Split(_, convert) | PackedColorTransform::Row(convert) => convert,
     };
+    // Tight frames convert as whole-row bands, sparing the per-row setup.
+    if let Some(src_plane) = args.src.try_as_contiguous_visible_plane(0)?
+        && let Some(dst_plane) = args.dst.try_as_contiguous_visible_plane_mut(0)?
+    {
+        let src_row_bytes = width * src_channels.bytes_per_pixel();
+        let (execution, backend) =
+            eidos_frame::backend_tally::tally(CvBackendKind::ScalarSpecialized, || {
+                eidos_frame::row_execution::for_each_tight_band_mut(
+                    dst_plane,
+                    rows,
+                    width * dst_channels.bytes_per_pixel(),
+                    eidos_frame::row_execution::RowExecutionPolicy::Auto,
+                    hint,
+                    |band, dst| {
+                        let pixels = width * band.len();
+                        let src = &src_plane[band.start * src_row_bytes..band.end * src_row_bytes];
+                        let backend = convert(src_channels, dst_channels, pixels, src, dst)?;
+                        eidos_frame::backend_tally::note(backend, pixels);
+                        Ok(())
+                    },
+                )
+            });
+        return Ok(execution?.on(run(backend)));
+    }
     let (rows, backend) =
         eidos_frame::backend_tally::tally(CvBackendKind::ScalarSpecialized, || {
             eidos_frame::row_execution::for_each_visible_row_mut_with_hint(

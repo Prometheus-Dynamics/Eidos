@@ -163,8 +163,17 @@ pub(crate) fn measure_draw<T>(
 /// Spans and rows narrower than this stay on the scalar kernels: dispatch
 /// and pattern setup cost more than the vector blend saves.
 pub(crate) const MIN_VECTOR_SPAN: usize = 32;
-/// Three-byte fills are plain byte copies; the vector fill wins from here.
-const MIN_VECTOR_FILL3: usize = 64;
+/// The span from which three-byte fills, plain byte copies, run the vector
+/// fill, its tail one overlapping block. AVX2 wins from 48 pixels (1.5x at
+/// 48 and 63, a tie at 40, 0.8x at 32); `wide` on x86-64 only from 96
+/// (0.8x at 48, a tie at 64, 1.2x at 96). NEON keeps the untimed 64.
+pub(crate) fn min_vector_fill3() -> usize {
+    match dispatched_backend() {
+        CvBackendKind::X86Avx2 => 48,
+        CvBackendKind::Neon => 64,
+        _ => 96,
+    }
+}
 
 /// Writes one span and returns the backend that wrote it.
 ///
@@ -195,7 +204,7 @@ pub(crate) fn write_span(
         BlendMode::Additive => ColorBlend::Additive,
     };
     match blend {
-        ColorBlend::Replace if bpp == 4 || width < MIN_VECTOR_FILL3 => {
+        ColorBlend::Replace if bpp == 4 || width < min_vector_fill3() => {
             fill_rgba8_row_with_backend(channels, width, span, color)
         }
         ColorBlend::SourceOver if width < MIN_VECTOR_SPAN => {

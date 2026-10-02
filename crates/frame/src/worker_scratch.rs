@@ -64,6 +64,17 @@ impl<T> WorkerScratchPool<T> {
         }
     }
 
+    /// Retains at least `count` free values, building the missing ones with
+    /// `make`. Called before a traversal while no value is out, it covers
+    /// every task that can run at once, so tasks never build one mid-call
+    /// whichever peak concurrency the scheduler reaches.
+    pub fn reserve(&self, count: usize, mut make: impl FnMut() -> T) {
+        let mut free = self.lock();
+        while free.len() < count {
+            free.push(make());
+        }
+    }
+
     /// Sums `bytes` over the retained values.
     pub fn retained_bytes(&self, bytes: impl Fn(&T) -> usize) -> usize {
         self.lock().iter().map(bytes).sum()

@@ -429,7 +429,8 @@ fn running_average_background_rejects_invalid_alpha_and_shape_changes() {
 #[test]
 fn running_background_models_match_one_and_two_thread_pools_across_luma_sources() {
     const WIDTH: usize = 258;
-    const HEIGHT: usize = 520;
+    // Tall enough for the light model gate on two workers.
+    const HEIGHT: usize = 2080;
     const DST_PADDING: usize = 13;
     let serial_pool = rayon::ThreadPoolBuilder::new()
         .num_threads(1)

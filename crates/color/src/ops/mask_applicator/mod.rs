@@ -34,19 +34,61 @@ impl MaskApplicator {
             // `wide` per `WIDE_CLEAR_UNMASKED`; elsewhere the scalar
             // word-wide select is faster.
             let vector = crate::rows::packed_lanes(WIDE_CLEAR_UNMASKED);
-            let mask_rows = args.mask.as_frame().visible_rows(0)?;
+            // Clears `pixels` pixels: a row, or a band of whole rows.
+            let clear = |pixels: usize, mask: &[u8], row: &mut [u8]| {
+                let backend = if !vector {
+                    mask_clear_rgb_packed_row(channels, pixels, mask, row)?;
+                    CvBackendKind::ScalarSpecialized
+                } else if mask.len() < pixels || row.len() < pixels * bpp {
+                    return Err(EidosError::InvalidFrameDescriptor {
+                        reason: "packed mask-clear row is shorter than visible width",
+                    });
+                } else {
+                    crate::rows::clear_unmasked_row(channels, pixels, mask, row)
+                };
+                eidos_frame::backend_tally::note(backend, pixels);
+                Ok(())
+            };
+            // Only native splits make the rows bandwidth-bound.
+            let hint = crate::rows::packed_row_hint(crate::rows::packed_lanes(false));
+            let height = args.frame.plane_shape(0)?.height;
+            let tight_mask = args.mask.as_frame().try_as_contiguous_visible_plane(0)?;
             let (rows, backend) =
                 eidos_frame::backend_tally::tally(CvBackendKind::ScalarSpecialized, || {
-                    // Only native splits make the rows bandwidth-bound.
-                    let hint = crate::rows::packed_row_hint(crate::rows::packed_lanes(false));
-                    // Four-byte rows are a cheap word select: at 1080p Rayon
-                    // measured 0.65-1.07x of serial rows on 24 workers, no
-                    // consistent win, so they stay serial.
+                    // Tight planes clear as whole-row bands, sparing the
+                    // per-row setup. Four-byte rows are a cheap word select
+                    // that Rayon's per-call cost outweighs below 2 MiB.
+                    if let Some(mask_plane) = tight_mask
+                        && let Some(plane) = args.frame.try_as_contiguous_visible_plane_mut(0)?
+                    {
+                        let policy = if bpp == 4 {
+                            eidos_frame::row_execution::auto_policy_with_min_bytes(
+                                plane.len(),
+                                1920 * 1024,
+                            )
+                        } else {
+                            eidos_frame::row_execution::RowExecutionPolicy::Auto
+                        };
+                        return eidos_frame::row_execution::for_each_tight_band_mut(
+                            plane,
+                            height,
+                            width * bpp,
+                            policy,
+                            hint,
+                            |band, rows| {
+                                let mask = &mask_plane[band.start * width..band.end * width];
+                                clear(band.len() * width, mask, rows)
+                            },
+                        );
+                    }
+                    // Strided four-byte rows stay serial: through the per-row
+                    // executor they measured 0.65-1.07x of serial rows.
                     let policy = if bpp == 4 {
                         eidos_frame::row_execution::RowExecutionPolicy::Serial
                     } else {
                         eidos_frame::row_execution::RowExecutionPolicy::Auto
                     };
+                    let mask_rows = args.mask.as_frame().visible_rows(0)?;
                     eidos_frame::row_execution::for_each_visible_row_mut_rayon_or_loop(
                         args.frame,
                         0,
@@ -59,18 +101,7 @@ impl MaskApplicator {
                                     reason: "apply-mask row is outside mask data",
                                 })?
                                 .data();
-                            let backend = if !vector {
-                                mask_clear_rgb_packed_row(channels, width, mask, row)?;
-                                CvBackendKind::ScalarSpecialized
-                            } else if mask.len() < width || row.len() < width * bpp {
-                                return Err(EidosError::InvalidFrameDescriptor {
-                                    reason: "packed mask-clear row is shorter than visible width",
-                                });
-                            } else {
-                                crate::rows::clear_unmasked_row(channels, width, mask, row)
-                            };
-                            eidos_frame::backend_tally::note(backend, width);
-                            Ok(())
+                            clear(width, mask, row)
                         },
                     )
                 });

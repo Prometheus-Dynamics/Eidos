@@ -223,13 +223,13 @@ fn record_row_parallelism(
 fn finish_color_row_operation(
     metrics: &mut eidos_core::CvMetricsState,
     timer: eidos_core::CvTimer,
-    result: EidosResult<eidos_frame::row_execution::RowExecutionReport>,
+    result: EidosResult<impl Into<eidos_frame::row_execution::ExecutionSummary> + Copy>,
     pixels: u64,
     input_bytes_per_pixel: usize,
     output_bytes_per_pixel: usize,
 ) -> EidosResult<()> {
     if let Ok(execution) = &result {
-        record_row_parallelism(metrics, *execution);
+        (*execution).into().record_into(metrics);
         metrics.record_pixels(pixels, pixels);
         metrics.record_io_bytes(
             pixels.saturating_mul(input_bytes_per_pixel as u64),

@@ -11,7 +11,8 @@ use eidos_test_fixtures::{FixtureFormat, FixturePattern, FixtureSize, FrameFixtu
 
 // Odd widths leave vector tails; every frame is above the two-worker gate.
 const WIDTH: u32 = 509;
-const HEIGHT: u32 = 300;
+// Tall enough that luma masks pass the light-row gates on two workers.
+const HEIGHT: u32 = 1100;
 const PADDING: usize = 7;
 
 const PACKED: [FixtureFormat; 6] = [

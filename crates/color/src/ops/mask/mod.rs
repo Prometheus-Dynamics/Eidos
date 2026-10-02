@@ -182,9 +182,15 @@ fn mask_frame(
             // Packed luma ranges run on the row executor only when it picks
             // Rayon. Serially they stay on the frame rows: through the
             // executor, three-byte rows measured 1.2x slower on the CM5.
+            // Rayon's per-call cost outweighs them at 640x480 (0.85-0.95x
+            // serial); from 720p it is 1.3-1.8x faster.
             let native = crate::rows::luma_lanes();
             let hint = crate::rows::packed_row_hint(native);
             if let ColorMaskConfig::LumaRange { min, max } = *config
+                && eidos_frame::row_execution::auto_policy_with_min_bytes(
+                    dst_rows.visible_len(),
+                    512 * 1024,
+                ) == eidos_frame::row_execution::RowExecutionPolicy::Auto
                 && eidos_frame::row_execution::auto_prefers_rayon_with_hint(
                     dst_rows.len(),
                     dst_rows.visible_len(),

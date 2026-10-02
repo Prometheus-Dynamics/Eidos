@@ -101,69 +101,69 @@ impl MotionHighlighter {
         self.metrics.select_path(CvPathKind::Native);
         let width = descriptor.width as usize;
         let height = descriptor.height as usize;
-        let pixels = width
+        width
             .checked_mul(height)
+            .and_then(|pixels| pixels.checked_mul(channels.bytes_per_pixel()))
             .ok_or(EidosError::InvalidFrameDescriptor {
-                reason: "motion highlight pixel count overflowed",
-            })?;
-        let packed_bytes = pixels.checked_mul(channels.bytes_per_pixel()).ok_or(
-            EidosError::InvalidFrameDescriptor {
                 reason: "motion highlight visible byte count overflowed",
-            },
-        )?;
-        let mask_shape = args.mask.as_frame().plane_shape(0)?;
-        let frame_shape = args.frame.plane_shape(0)?;
-        let use_contiguous_serial =
-            !eidos_frame::row_execution::auto_prefers_rayon(height, packed_bytes)
-                && mask_shape.stride == mask_shape.row_bytes
-                && frame_shape.stride == frame_shape.row_bytes;
+            })?;
         let color = self.config.color;
-        let row_width = if use_contiguous_serial { pixels } else { width };
-        let plan = (!highlight_on_lanes(channels, blend))
-            .then(|| prepare_highlight_plan(channels, row_width, color, blend));
+        let on_lanes = highlight_on_lanes(channels, blend);
+        let plan = (!on_lanes).then(|| prepare_highlight_plan(channels, width, color, blend));
         // Per-row writer: the prepared `eidos_frame` plan, or the lane kernel.
         let write_row = |mask: &[u8], row: &mut [u8]| match &plan {
             Some(plan) => {
                 plan.apply(mask, row);
                 plan.backend()
             }
-            None => lanes::highlight_row(channels, blend, color, row_width, mask, row),
+            None => lanes::highlight_row(channels, blend, color, width, mask, row),
         };
-        let result: EidosResult<(CvParallelismKind, usize, CvBackendKind)> =
-            if use_contiguous_serial {
-                let mask_plane = args
-                    .mask
-                    .as_frame()
-                    .try_as_contiguous_visible_plane(0)?
-                    .ok_or_else(|| EidosError::InvalidFrameLayout {
-                        reason: "tight motion highlight mask did not expose a contiguous plane"
-                            .to_owned(),
-                    })?;
-                let frame_plane = args
-                    .frame
-                    .try_as_contiguous_visible_plane_mut(0)?
-                    .ok_or_else(|| EidosError::InvalidFrameLayout {
-                        reason: "tight motion highlight frame did not expose a contiguous plane"
-                            .to_owned(),
-                    })?;
-                let backend = write_row(mask_plane, frame_plane);
-                note(backend, pixels);
-                Ok((CvParallelismKind::Serial, 1, backend))
-            } else {
-                let mask_rows = args.mask.as_frame().visible_rows(0)?;
-                let (execution, backend) = tally(CvBackendKind::ScalarSpecialized, || {
-                    eidos_frame::row_execution::for_each_visible_row_mut(args.frame, 0, |y, row| {
-                        let mask_row =
-                            mask_rows.row(y).ok_or(EidosError::InvalidFrameDescriptor {
-                                reason: "motion highlight mask row is outside frame data",
-                            })?;
-                        note(write_row(mask_row.data(), row), width);
+        // Tight planes run as whole-row bands, sparing the per-row setup;
+        // a band's plan covers its pixels.
+        let tight_mask = args.mask.as_frame().try_as_contiguous_visible_plane(0)?;
+        let result: EidosResult<(CvParallelismKind, usize, CvBackendKind)> = if let Some(mask_plane) =
+            tight_mask
+            && let Some(frame_plane) = args.frame.try_as_contiguous_visible_plane_mut(0)?
+        {
+            let bpp = channels.bytes_per_pixel();
+            let (execution, backend) = tally(CvBackendKind::ScalarSpecialized, || {
+                eidos_frame::row_execution::for_each_tight_band_mut(
+                    frame_plane,
+                    height,
+                    width * bpp,
+                    eidos_frame::row_execution::RowExecutionPolicy::Auto,
+                    eidos_frame::row_execution::RowExecutionWorkHint::Balanced,
+                    |band, row| {
+                        let pixels = band.len() * width;
+                        let mask = &mask_plane[band.start * width..band.end * width];
+                        let backend = if on_lanes {
+                            lanes::highlight_row(channels, blend, color, pixels, mask, row)
+                        } else {
+                            let plan = prepare_highlight_plan(channels, pixels, color, blend);
+                            plan.apply(mask, row);
+                            plan.backend()
+                        };
+                        note(backend, pixels);
                         Ok(())
-                    })
-                });
-                execution
-                    .map(|execution| (execution.parallelism(), execution.worker_threads(), backend))
-            };
+                    },
+                )
+            });
+            execution
+                .map(|execution| (execution.parallelism(), execution.worker_threads(), backend))
+        } else {
+            let mask_rows = args.mask.as_frame().visible_rows(0)?;
+            let (execution, backend) = tally(CvBackendKind::ScalarSpecialized, || {
+                eidos_frame::row_execution::for_each_visible_row_mut(args.frame, 0, |y, row| {
+                    let mask_row = mask_rows.row(y).ok_or(EidosError::InvalidFrameDescriptor {
+                        reason: "motion highlight mask row is outside frame data",
+                    })?;
+                    note(write_row(mask_row.data(), row), width);
+                    Ok(())
+                })
+            });
+            execution
+                .map(|execution| (execution.parallelism(), execution.worker_threads(), backend))
+        };
         if let Ok(&(parallelism, worker_threads, backend)) = result.as_ref() {
             self.metrics.select_backend(backend);
             self.metrics.select_parallelism(parallelism, worker_threads);
@@ -183,25 +183,37 @@ impl MotionHighlighter {
 }
 
 /// Whether `wide` runs the three-byte highlight lanes: additive blends
-/// measured 1.15x faster on x86-64 and 0.9x on the CM5; replace blends
-/// lose on both (0.77x, 0.89x).
+/// measured 1.15x faster on x86-64 and 0.9x on the CM5; replace and
+/// source-over blends lose on x86-64 (0.5-0.95x, 0.82x).
 fn wide_highlight(blend: MotionHighlightBlendMode) -> bool {
     blend == MotionHighlightBlendMode::Additive && cfg!(target_arch = "x86_64")
 }
 
 /// Whether the lane kernel runs instead of `eidos_frame`'s packed plans,
-/// chosen once per frame by measured speed. The lanes win only where they
-/// split three-byte pixels natively (AVX2, NEON), or on `wide` per
-/// [`wide_highlight`], and the blend needs no widening: four-byte pixels
-/// keep the plans' in-place SSSE3/NEON shuffles, and elsewhere the plans'
-/// word-at-a-time scalar rows are several times faster.
+/// chosen once per frame by measured speed. It blends rows byte by byte
+/// against a spread mask. On three-byte rows it beats the plans where the
+/// backend splits channels natively, for replace and additive blends (AVX2
+/// 1.2-2.5x) and on AVX2 for source-over too (1.3x); `wide` runs per
+/// [`wide_highlight`]. On four-byte rows it beats the plans' in-place
+/// SSSE3 shuffles on AVX2 for replace and additive blends (1.0-1.7x), not
+/// for source-over (0.9x), and on `wide` for additive ones (1.8-2.6x on
+/// x86-64). NEON keeps its plans where they were not timed against it.
 pub(crate) fn highlight_on_lanes(
     channels: PackedChannels,
     blend: MotionHighlightBlendMode,
 ) -> bool {
-    channels.bytes_per_pixel() == 3
-        && blend != MotionHighlightBlendMode::SourceOver
-        && crate::lanes::packed_lanes(wide_highlight(blend))
+    use MotionHighlightBlendMode::{Additive, Replace, SourceOver};
+    let avx2 = crate::lanes::selected_backend() == CvBackendKind::X86Avx2;
+    match (channels.bytes_per_pixel(), blend) {
+        (3, SourceOver) => avx2,
+        (3, _) => crate::lanes::packed_lanes(wide_highlight(blend)),
+        (_, SourceOver) => false,
+        (_, Replace) => avx2,
+        (_, Additive) => {
+            avx2 || (wide_highlight(blend)
+                && crate::lanes::selected_backend() == CvBackendKind::PortableSimd)
+        }
+    }
 }
 
 eidos_core::impl_cv_instrumented_op!(MotionHighlighter, CvOperationId::MotionHighlighter);
