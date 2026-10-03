@@ -57,7 +57,7 @@ OpenCV-time / Eidos-time geomean (was = 2026-09-29):
 
 ## Optional cleanups
 
-- [ ] Remove unused public `sparse_apply_mask_row(_with_backend)` in eidos-frame.
+- [x] Remove unused public `sparse_apply_mask_row(_with_backend)` in eidos-frame.
 - [ ] Audit superseded hand-written eidos-frame kernels.
 - [ ] Narrow op-level policy rows that the ledger flags as partly stale (178 warnings).
 - [ ] Check `I16x::mul_high_unsigned` lowering on AVX2 (measured 1.8x slower than signed+fix).

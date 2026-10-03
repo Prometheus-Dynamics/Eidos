@@ -567,10 +567,6 @@ pub(crate) mod test_neon {
         super::neon::fill_u8_row(width, row, value)
     }
 
-    pub(crate) fn sparse_apply_mask_row(src: &[u8], dst: &mut [u8], value: u8) -> Option<u32> {
-        super::neon::sparse_apply_mask_row(src, dst, value)
-    }
-
     pub(crate) fn threshold_luma_strided_row(
         level: u8,
         stride: usize,
@@ -1327,17 +1323,6 @@ fn additive_overlay_row(
             dst[dst_offset + dst_a] = 255;
         }
     }
-}
-
-fn sparse_apply_mask_row_scalar(src: &[u8], dst: &mut [u8], value: u8) -> u32 {
-    let mut changed = 0u32;
-    for (src, dst) in src.iter().copied().zip(dst.iter_mut()) {
-        if src != 0 {
-            *dst = value;
-            changed = changed.saturating_add(1);
-        }
-    }
-    changed
 }
 
 #[inline]

@@ -40,10 +40,6 @@ pub(super) fn fill_u8_row(width: usize, row: &mut [u8], value: u8) -> usize {
     unsafe { fill_u8_row_neon(width, row, value) }
 }
 
-pub(super) fn sparse_apply_mask_row(src: &[u8], dst: &mut [u8], value: u8) -> Option<u32> {
-    Some(unsafe { sparse_apply_mask_row_neon(src, dst, value) })
-}
-
 pub(super) fn threshold_luma_native_row(level: u8, src: &[u8], dst: &mut [u8]) -> bool {
     unsafe { threshold_luma_native_row_neon(level, src, dst) };
     true

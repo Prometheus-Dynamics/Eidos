@@ -296,31 +296,6 @@ unsafe fn fill_u8_row_neon(width: usize, row: &mut [u8], value: u8) -> usize {
     x
 }
 
-unsafe fn sparse_apply_mask_row_neon(src: &[u8], dst: &mut [u8], value: u8) -> u32 {
-    let len = src.len().min(dst.len());
-    let simd_len = len & !15;
-    let zero = vdupq_n_u8(0);
-    let fill = vdupq_n_u8(value);
-    let mut changed = 0u32;
-    let mut x = 0usize;
-    while x < simd_len {
-        let mask_src = unsafe { load_u8x16(src, x) };
-        let old_dst = unsafe { load_u8x16(dst, x) };
-        let write_mask = vcgtq_u8(mask_src, zero);
-        changed = changed.saturating_add(vaddvq_u8(vshrq_n_u8(write_mask, 7)) as u32);
-        unsafe { store_u8x16(dst, x, vbslq_u8(write_mask, fill, old_dst)) };
-        x += 16;
-    }
-    while x < len {
-        if src[x] != 0 {
-            dst[x] = value;
-            changed = changed.saturating_add(1);
-        }
-        x += 1;
-    }
-    changed
-}
-
 unsafe fn threshold_luma_native_row_neon(level: u8, src: &[u8], dst: &mut [u8]) {
     let len = src.len().min(dst.len());
     let simd_len = len & !15;

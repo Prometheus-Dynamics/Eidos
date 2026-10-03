@@ -74,31 +74,6 @@ fn neon_fill_and_luma_stride_rows_match_scalar_oracles_for_tail_widths() {
             &src,
             &mut unsupported
         ));
-
-        let mask: Vec<u8> = (0..width + 9)
-            .map(|index| if index % 5 == 0 { 0 } else { 255 })
-            .collect();
-        let mut sparse_dst: Vec<u8> = (0..width + 9)
-            .map(|index| ((index * 13 + 5) & 0xff) as u8)
-            .collect();
-        let mut expected = sparse_dst.clone();
-        let mut expected_changed = 0u32;
-        for x in 0..width {
-            if mask[x] != 0 {
-                expected[x] = 0x7C;
-                expected_changed += 1;
-            }
-        }
-        assert_eq!(
-            crate::pixels::test_neon::sparse_apply_mask_row(
-                &mask[..width],
-                &mut sparse_dst[..width],
-                0x7C,
-            ),
-            Some(expected_changed),
-            "sparse apply count width {width}"
-        );
-        assert_eq!(sparse_dst, expected, "sparse apply width {width}");
     }
 }
 

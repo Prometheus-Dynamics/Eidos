@@ -203,35 +203,6 @@ pub fn copy_packed_row(
     Ok(width)
 }
 
-pub fn sparse_apply_mask_row(src: &[u8], dst: &mut [u8], value: u8) -> u32 {
-    sparse_apply_mask_row_with_backend(src, dst, value).0
-}
-
-/// [`sparse_apply_mask_row`] that also returns the backend that ran.
-pub fn sparse_apply_mask_row_with_backend(
-    src: &[u8],
-    dst: &mut [u8],
-    value: u8,
-) -> (u32, eidos_core::CvBackendKind) {
-    let len = src.len().min(dst.len());
-    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
-    {
-        if let Some(changed) = neon::sparse_apply_mask_row(&src[..len], &mut dst[..len], value) {
-            return (changed, eidos_core::CvBackendKind::Neon);
-        }
-    }
-    #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
-    {
-        if let Some(changed) = x86::sparse_apply_mask_row(&src[..len], &mut dst[..len], value) {
-            return (changed, eidos_core::CvBackendKind::X86Sse2);
-        }
-    }
-    (
-        sparse_apply_mask_row_scalar(&src[..len], &mut dst[..len], value),
-        eidos_core::CvBackendKind::Scalar,
-    )
-}
-
 pub fn saturating_sub_constant_u8_row(width: usize, row: &mut [u8], value: u8) {
     let len = width.min(row.len());
     if value == 0 {
