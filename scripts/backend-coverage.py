@@ -11,6 +11,15 @@ checked on four axes. `portable-simd`, `x86` and `neon` are vector backends;
 - untelemetered: the cell ran without reporting operation telemetry;
 - inapplicable: the policy file excludes the cell, with a reason.
 
+Policy rows (`docs/backend-coverage-policy.csv`) are
+`crate,operation,input_format,output_format,path,axis,reason`. Every column
+but `reason` is an fnmatch pattern (`*A` is the four-byte RGBA/BGRA formats,
+`*3` and `*24` the three-byte ones); an empty `input_format`, `output_format`
+or `path` (or a file without those columns) means any value, and `axis` may
+be `*`. The first matching row decides a cell. Observed coverage always wins,
+so a row that matches a covered cell is stale and the ledger warns: scope it
+to the formats and paths that are actually inapplicable.
+
 `ledger` merges observation directories into `docs/backend-coverage.csv` and
 a Markdown summary. `run` builds and runs the profiles first: the x86 ones
 locally, and `neon` on an aarch64 board through a cargo runner. It then
@@ -39,6 +48,8 @@ DEFAULT_POLICY = ROOT / "docs/backend-coverage-policy.csv"
 
 AXES = ("portable-simd", "x86", "neon", "rayon")
 CELL_FIELDS = ("crate", "operation", "input_format", "output_format", "path")
+# Policy columns that may be left out or empty to match any value.
+POLICY_SCOPE_FIELDS = ("input_format", "output_format", "path")
 
 # Feature profile that proves each axis, and the frame size it runs at.
 # Rayon only engages once a frame is large enough for the automatic
@@ -70,6 +81,8 @@ def read_policy(path: pathlib.Path) -> list[dict[str, str]]:
     with path.open(newline="") as handle:
         rows = [row for row in csv.DictReader(handle) if not row["crate"].startswith("#")]
     for row in rows:
+        for field in POLICY_SCOPE_FIELDS:
+            row[field] = (row.get(field) or "").strip() or "*"
         if row["axis"] not in (*AXES, "*"):
             raise ValueError(f"policy axis {row['axis']!r} is not one of {AXES} or '*'")
         if not row["reason"].strip():
@@ -78,12 +91,10 @@ def read_policy(path: pathlib.Path) -> list[dict[str, str]]:
 
 
 def policy_reason(policy: list[dict[str, str]], cell: tuple[str, ...], axis: str) -> str | None:
-    crate, operation = cell[0], cell[1]
     for row in policy:
-        if (
-            fnmatch.fnmatchcase(crate, row["crate"])
-            and fnmatch.fnmatchcase(operation, row["operation"])
-            and row["axis"] in (axis, "*")
+        if row["axis"] in (axis, "*") and all(
+            fnmatch.fnmatchcase(value, row.get(field) or "*")
+            for field, value in zip(CELL_FIELDS, cell)
         ):
             return row["reason"].strip()
     return None

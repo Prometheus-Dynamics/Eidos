@@ -3,6 +3,7 @@ from __future__ import annotations
 import importlib.util
 import pathlib
 import sys
+import tempfile
 import unittest
 
 
@@ -96,6 +97,42 @@ class BackendCoverageLedgerTests(unittest.TestCase):
         self.assertEqual(result["x86"], "covered")
         self.assertEqual(result["portable-simd"], "inapplicable")
         self.assertEqual(result["neon"], "inapplicable")
+
+    def test_policy_scope_columns_narrow_a_row_to_formats_and_paths(self) -> None:
+        packed = ("color", "threshold", "RGBA", "R8", "derived-luma")
+        by_axis = {axis: {CELL: [observation()], packed: [observation()]} for axis in coverage.AXES}
+        policy = [
+            {
+                "crate": "*", "operation": "threshold", "input_format": "*A", "output_format": "",
+                "path": "derived-*", "axis": "x86", "reason": "packed",
+            },
+        ]
+        ledger = coverage.build_ledger(by_axis, policy)
+        x86 = {
+            (row["crate"], row["input_format"]): (row["status"], row["reason"])
+            for row in ledger
+            if row["axis"] == "x86"
+        }
+        self.assertEqual(x86[("color", "RGBA")], ("inapplicable", "packed"))
+        self.assertEqual(x86[("mask", "R8")][0], "missing")
+
+    def test_read_policy_treats_missing_or_empty_scope_columns_as_any(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            legacy = pathlib.Path(directory) / "legacy.csv"
+            legacy.write_text("crate,operation,axis,reason\nmask,threshold,rayon,tiny\n")
+            scoped = pathlib.Path(directory) / "scoped.csv"
+            scoped.write_text(
+                "crate,operation,input_format,output_format,path,axis,reason\n"
+                "mask,threshold,R8,,*,rayon,tiny\n"
+                "mask,threshold,GREY,,,x86,other\n"
+            )
+            for path in (legacy, scoped):
+                policy = coverage.read_policy(path)
+                self.assertEqual(coverage.policy_reason(policy, CELL, "rayon"), "tiny")
+                self.assertIsNone(coverage.policy_reason(policy, CELL, "x86"))
+                self.assertEqual(
+                    {policy[0][field] for field in coverage.POLICY_SCOPE_FIELDS} - {"R8"}, {"*"}
+                )
 
     def test_missing_axis_observations_are_rejected(self) -> None:
         with self.assertRaises(ValueError):
