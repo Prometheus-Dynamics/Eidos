@@ -137,7 +137,11 @@ impl<const SHIFT: i32> LaneStep for Shifted<'_, SHIFT> {
 /// `mulhi(delta * 255 + half, multiplier) >> SHIFT`, unsigned. The
 /// numerator is at most `65_152`, so it wraps in 16-bit lanes. The signed
 /// high multiply plus its correction ran 1.8x faster than
-/// `I16x::mul_high_unsigned` here on AVX2 (Zen 3).
+/// `I16x::mul_high_unsigned` here on AVX2 (Zen 3). That primitive is one
+/// `vpmulhuw`, but LLVM folds the final shift into its generic form,
+/// `(zext * zext) >> (16 + SHIFT)`, and with this runtime multiplier lowers
+/// the result as a widened 32-bit multiply: two `vpmovzxwd`, two `vpmulhuw`,
+/// `vpackusdw` and `vpermq` per 16 lanes, mostly on the shuffle ports.
 #[inline(always)]
 fn reciprocal_quotient<I: I16x, const SHIFT: i32>(delta: I, half: i16, multiplier: i16) -> I {
     let numerator = delta
