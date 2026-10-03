@@ -27,13 +27,16 @@ Status as of 2026-10-02 (commit `dede412ec`, branch `image-ops-parity-checkpoint
     skeletonize runs on Rayon.
 - CI replica (fmt, clippy, all feature combos, qemu NEON matrix) green on `f58831b66`.
 
-## In progress
+## Final host benchmark (done 2026-10-02)
 
-- [ ] Final full host benchmark vs OpenCV 5 (all sizes, single + 4-thread, heap):
-      `/run/media/sozo/25dc9f42-24e2-41ff-893a-14479e852b8d/eidos-bench-runs/host-20261002-final/`
-      (detached `run.sh`, ~5–6 h; avoid load on CPUs 8–11).
-- [ ] Build the bundle, run the report `prep.py` against the 2026-09-29 bundle, republish
-      the report artifact (https://claude.ai/artifact/Um3jLnAezNx7RPgvFDsfPn).
+Run: `/run/media/sozo/25dc9f42-24e2-41ff-893a-14479e852b8d/eidos-bench-runs/host-20261002-final/`
+(1,482 cells x 5 sizes x single/4-thread, heap counted). Report:
+https://claude.ai/artifact/Um3jLnAezNx7RPgvFDsfPn
+
+OpenCV-time / Eidos-time geomean (was = 2026-09-29):
+- single-thread 1080p: 2.10 (was 1.91), Eidos faster in 1,403 / 1,482 cells
+- 4-thread 1080p: 3.00 (was 2.40), 1,395 / 1,482
+- 640x480 4-thread is the weakest: 2.45, OpenCV faster in 200 cells (Rayon hand-off cost)
 
 ## Still behind OpenCV (measured, explained)
 
