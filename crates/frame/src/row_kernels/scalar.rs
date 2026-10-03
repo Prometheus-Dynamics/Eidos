@@ -92,65 +92,6 @@ pub fn absdiff_packed_luma_pair(
     );
 }
 
-#[allow(clippy::too_many_arguments)]
-pub fn threshold_state_packed_luma_pair(
-    low: u8,
-    high: u8,
-    prev_channels: PackedChannels,
-    current_channels: PackedChannels,
-    width: usize,
-    prev: &[u8],
-    current: &[u8],
-    state: &mut [u8],
-) {
-    crate::pixels::threshold_state_packed_luma_pair_row(
-        low,
-        high,
-        prev_channels,
-        current_channels,
-        width,
-        prev,
-        current,
-        state,
-    );
-}
-
-pub fn mask_highlight_replace_packed(
-    channels: PackedChannels,
-    width: usize,
-    mask: &[u8],
-    row: &mut [u8],
-    r: u8,
-    g: u8,
-    b: u8,
-) -> bool {
-    crate::pixels::mask_highlight_replace_packed_row(channels, width, mask, row, r, g, b)
-}
-
-pub fn mask_highlight_average_packed(
-    channels: PackedChannels,
-    width: usize,
-    mask: &[u8],
-    row: &mut [u8],
-    r: u8,
-    g: u8,
-    b: u8,
-) -> bool {
-    crate::pixels::mask_highlight_average_packed_row(channels, width, mask, row, r, g, b)
-}
-
-pub fn mask_highlight_additive_packed(
-    channels: PackedChannels,
-    width: usize,
-    mask: &[u8],
-    row: &mut [u8],
-    r: u8,
-    g: u8,
-    b: u8,
-) -> bool {
-    crate::pixels::mask_highlight_additive_packed_row(channels, width, mask, row, r, g, b)
-}
-
 pub fn mask_apply_rgba_replace_packed(
     channels: PackedChannels,
     width: usize,

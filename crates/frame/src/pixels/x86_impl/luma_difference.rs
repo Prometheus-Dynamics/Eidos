@@ -158,22 +158,6 @@ unsafe fn binary_u8_row_sse2<const MODE: u8>(lhs: &[u8], rhs: &[u8], dst: &mut [
 }
 
 #[target_feature(enable = "sse2")]
-unsafe fn clamp_u8_row_sse2(low: u8, high: u8, src: &[u8], dst: &mut [u8]) -> usize {
-    let len = src.len().min(dst.len());
-    let simd_len = len & !15;
-    let low_v = _mm_set1_epi8(low as i8);
-    let high_v = _mm_set1_epi8(high as i8);
-    let mut x = 0usize;
-    while x < simd_len {
-        let src_v = unsafe { _mm_loadu_si128(src.as_ptr().add(x) as *const __m128i) };
-        let out = _mm_min_epu8(_mm_max_epu8(src_v, low_v), high_v);
-        unsafe { _mm_storeu_si128(dst.as_mut_ptr().add(x) as *mut __m128i, out) };
-        x += 16;
-    }
-    x
-}
-
-#[target_feature(enable = "sse2")]
 unsafe fn range_mask_u8_row_sse2(
     min_value: u8,
     max_value: u8,
@@ -197,38 +181,6 @@ unsafe fn range_mask_u8_row_sse2(
         };
         let upper = _mm_andnot_si128(_mm_cmpgt_epi8(value, max_threshold), ones);
         let mask = _mm_and_si128(lower, upper);
-        unsafe { _mm_storeu_si128(dst.as_mut_ptr().add(x) as *mut __m128i, mask) };
-        x += 16;
-    }
-    x
-}
-
-#[target_feature(enable = "sse2")]
-unsafe fn equal_mask_u8_row_sse2(value: u8, src: &[u8], dst: &mut [u8]) -> usize {
-    let len = src.len().min(dst.len());
-    let simd_len = len & !15;
-    let target = _mm_set1_epi8(value as i8);
-    let mut x = 0usize;
-    while x < simd_len {
-        let values = unsafe { _mm_loadu_si128(src.as_ptr().add(x) as *const __m128i) };
-        let mask = _mm_cmpeq_epi8(values, target);
-        unsafe { _mm_storeu_si128(dst.as_mut_ptr().add(x) as *mut __m128i, mask) };
-        x += 16;
-    }
-    x
-}
-
-#[target_feature(enable = "sse2")]
-unsafe fn greater_than_mask_u8_row_sse2(threshold: u8, src: &[u8], dst: &mut [u8]) -> usize {
-    let len = src.len().min(dst.len());
-    let simd_len = len & !15;
-    let sign = _mm_set1_epi8(i8::MIN);
-    let threshold = _mm_xor_si128(_mm_set1_epi8(threshold as i8), sign);
-    let mut x = 0usize;
-    while x < simd_len {
-        let value = unsafe { _mm_loadu_si128(src.as_ptr().add(x) as *const __m128i) };
-        let value = _mm_xor_si128(value, sign);
-        let mask = _mm_cmpgt_epi8(value, threshold);
         unsafe { _mm_storeu_si128(dst.as_mut_ptr().add(x) as *mut __m128i, mask) };
         x += 16;
     }
@@ -303,45 +255,6 @@ unsafe fn luma_strided2_row_sse2(width: usize, src: &[u8], dst: &mut [u8]) {
     }
     while x < len {
         dst[x] = src[x * 2];
-        x += 1;
-    }
-}
-
-#[target_feature(enable = "sse2")]
-unsafe fn difference_luma_native_mask_row_sse2(
-    mode: LumaDifferenceMode,
-    threshold: u8,
-    prev: &[u8],
-    current: &[u8],
-    dst: &mut [u8],
-) {
-    let len = prev.len().min(current.len()).min(dst.len());
-    let simd_len = len & !15;
-    let sign = _mm_set1_epi8(i8::MIN);
-    let threshold_vector = _mm_xor_si128(_mm_set1_epi8(threshold as i8), sign);
-    let mut x = 0usize;
-    while x < simd_len {
-        let prev = unsafe { _mm_loadu_si128(prev.as_ptr().add(x) as *const __m128i) };
-        let current = unsafe { _mm_loadu_si128(current.as_ptr().add(x) as *const __m128i) };
-        let delta = match mode {
-            LumaDifferenceMode::Absolute => {
-                _mm_or_si128(_mm_subs_epu8(current, prev), _mm_subs_epu8(prev, current))
-            }
-            LumaDifferenceMode::CurrentBrighter => _mm_subs_epu8(current, prev),
-            LumaDifferenceMode::CurrentDarker => _mm_subs_epu8(prev, current),
-        };
-        let delta = _mm_xor_si128(delta, sign);
-        let mask = _mm_cmpgt_epi8(delta, threshold_vector);
-        unsafe { _mm_storeu_si128(dst.as_mut_ptr().add(x) as *mut __m128i, mask) };
-        x += 16;
-    }
-    while x < len {
-        let delta = match mode {
-            LumaDifferenceMode::Absolute => current[x].abs_diff(prev[x]),
-            LumaDifferenceMode::CurrentBrighter => current[x].saturating_sub(prev[x]),
-            LumaDifferenceMode::CurrentDarker => prev[x].saturating_sub(current[x]),
-        };
-        dst[x] = 0u8.wrapping_sub((delta > threshold) as u8);
         x += 1;
     }
 }

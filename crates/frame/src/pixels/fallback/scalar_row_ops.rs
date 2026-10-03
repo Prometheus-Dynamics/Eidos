@@ -489,26 +489,6 @@ pub(crate) mod test_x86 {
         super::x86::abs_diff_u8_row(lhs, rhs, dst)
     }
 
-    pub(crate) fn saturating_add_u8_row(lhs: &[u8], rhs: &[u8], dst: &mut [u8]) -> usize {
-        super::x86::saturating_add_u8_row(lhs, rhs, dst)
-    }
-
-    pub(crate) fn saturating_sub_u8_row(lhs: &[u8], rhs: &[u8], dst: &mut [u8]) -> usize {
-        super::x86::saturating_sub_u8_row(lhs, rhs, dst)
-    }
-
-    pub(crate) fn min_u8_row(lhs: &[u8], rhs: &[u8], dst: &mut [u8]) -> usize {
-        super::x86::min_u8_row(lhs, rhs, dst)
-    }
-
-    pub(crate) fn max_u8_row(lhs: &[u8], rhs: &[u8], dst: &mut [u8]) -> usize {
-        super::x86::max_u8_row(lhs, rhs, dst)
-    }
-
-    pub(crate) fn clamp_u8_row(low: u8, high: u8, src: &[u8], dst: &mut [u8]) -> usize {
-        super::x86::clamp_u8_row(low, high, src, dst)
-    }
-
     pub(crate) fn range_mask_u8_row(
         min_value: u8,
         max_value: u8,
@@ -518,13 +498,6 @@ pub(crate) mod test_x86 {
         super::x86::range_mask_u8_row(min_value, max_value, src, dst)
     }
 
-    pub(crate) fn equal_mask_u8_row(value: u8, src: &[u8], dst: &mut [u8]) -> usize {
-        super::x86::equal_mask_u8_row(value, src, dst)
-    }
-
-    pub(crate) fn greater_than_mask_u8_row(threshold: u8, src: &[u8], dst: &mut [u8]) -> usize {
-        super::x86::greater_than_mask_u8_row(threshold, src, dst)
-    }
 }
 
 #[cfg(all(test, feature = "neon", target_arch = "aarch64"))]
@@ -649,50 +622,6 @@ pub(crate) mod test_neon {
         super::neon::swap_rgb_bgr_packed_row(channels, width, src, dst)
     }
 
-    pub(crate) fn alpha_premultiply_packed_row(
-        channels: PackedChannels,
-        width: usize,
-        row: &mut [u8],
-    ) -> bool {
-        super::neon::alpha_premultiply_packed_row(channels, width, row)
-    }
-
-    pub(crate) fn mask_highlight_replace_packed_row(
-        channels: PackedChannels,
-        width: usize,
-        mask: &[u8],
-        row: &mut [u8],
-        r: u8,
-        g: u8,
-        b: u8,
-    ) -> bool {
-        super::neon::mask_highlight_replace_packed_row(channels, width, mask, row, r, g, b)
-    }
-
-    pub(crate) fn mask_highlight_average_packed_row(
-        channels: PackedChannels,
-        width: usize,
-        mask: &[u8],
-        row: &mut [u8],
-        r: u8,
-        g: u8,
-        b: u8,
-    ) -> bool {
-        super::neon::mask_highlight_average_packed_row(channels, width, mask, row, r, g, b)
-    }
-
-    pub(crate) fn mask_highlight_additive_packed_row(
-        channels: PackedChannels,
-        width: usize,
-        mask: &[u8],
-        row: &mut [u8],
-        r: u8,
-        g: u8,
-        b: u8,
-    ) -> bool {
-        super::neon::mask_highlight_additive_packed_row(channels, width, mask, row, r, g, b)
-    }
-
     pub(crate) fn mask_apply_rgba_replace_packed_row(
         channels: PackedChannels,
         width: usize,
@@ -760,16 +689,6 @@ pub(crate) mod test_neon {
         dst: &mut [u8],
     ) -> bool {
         super::neon::binary_morphology_3x3_inner_row(mode, prev, curr, next, dst)
-    }
-
-    pub(crate) fn difference_luma_native_mask_row(
-        mode: LumaDifferenceMode,
-        threshold: u8,
-        prev: &[u8],
-        current: &[u8],
-        dst: &mut [u8],
-    ) -> bool {
-        super::neon::difference_luma_native_mask_row(mode, threshold, prev, current, dst)
     }
 
     pub(crate) fn grayscale_arithmetic_native_row(
@@ -844,26 +763,6 @@ pub(crate) mod test_neon {
         super::neon::abs_diff_u8_row(lhs, rhs, dst)
     }
 
-    pub(crate) fn saturating_add_u8_row(lhs: &[u8], rhs: &[u8], dst: &mut [u8]) -> usize {
-        super::neon::saturating_add_u8_row(lhs, rhs, dst)
-    }
-
-    pub(crate) fn saturating_sub_u8_row(lhs: &[u8], rhs: &[u8], dst: &mut [u8]) -> usize {
-        super::neon::saturating_sub_u8_row(lhs, rhs, dst)
-    }
-
-    pub(crate) fn min_u8_row(lhs: &[u8], rhs: &[u8], dst: &mut [u8]) -> usize {
-        super::neon::min_u8_row(lhs, rhs, dst)
-    }
-
-    pub(crate) fn max_u8_row(lhs: &[u8], rhs: &[u8], dst: &mut [u8]) -> usize {
-        super::neon::max_u8_row(lhs, rhs, dst)
-    }
-
-    pub(crate) fn clamp_u8_row(low: u8, high: u8, src: &[u8], dst: &mut [u8]) -> usize {
-        super::neon::clamp_u8_row(low, high, src, dst)
-    }
-
     pub(crate) fn range_mask_u8_row(
         min_value: u8,
         max_value: u8,
@@ -871,14 +770,6 @@ pub(crate) mod test_neon {
         dst: &mut [u8],
     ) -> usize {
         super::neon::range_mask_u8_row(min_value, max_value, src, dst)
-    }
-
-    pub(crate) fn equal_mask_u8_row(value: u8, src: &[u8], dst: &mut [u8]) -> usize {
-        super::neon::equal_mask_u8_row(value, src, dst)
-    }
-
-    pub(crate) fn greater_than_mask_u8_row(threshold: u8, src: &[u8], dst: &mut [u8]) -> usize {
-        super::neon::greater_than_mask_u8_row(threshold, src, dst)
     }
 
     pub(crate) fn first_nonzero_u8(values: &[u8]) -> Option<usize> {

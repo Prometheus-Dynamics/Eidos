@@ -1,13 +1,13 @@
 use crate::row_kernels::simd::{
     GRADIENT_LANES, PortableSimdAcceleration, U8_LANES, absdiff_u8, acceleration,
-    binary_morphology_3x3_u8_inner_row, clamp_u8, cross_sharpen_3x3_u8_clamp_interior,
-    downscale_area_half_u8_prefix, downscale_nearest_half_u8_prefix, equal_mask,
-    gradient_3x3_magnitude_u8_clamp_interior, gradient_is_preferred, greater_than_mask,
-    horizontal_binomial_3tap_u16, horizontal_box_3tap_u16, is_hardware_accelerated,
-    is_preferred_u8_backend, masked_saturating_add_else_sub_u8_prefix, max_u8,
-    median_3x3_u8_clamp_interior, min_u8, packed_luma_is_preferred, packed_luma_row_rounded,
-    range_mask, saturating_add_u8, saturating_sub_constant_u8_prefix, saturating_sub_u8,
-    threshold_luma, vertical_binomial_3tap_u16_to_u8, vertical_box_3tap_u16_to_u8,
+    binary_morphology_3x3_u8_inner_row, cross_sharpen_3x3_u8_clamp_interior,
+    downscale_area_half_u8_prefix, downscale_nearest_half_u8_prefix,
+    gradient_3x3_magnitude_u8_clamp_interior, gradient_is_preferred, horizontal_binomial_3tap_u16,
+    horizontal_box_3tap_u16, is_hardware_accelerated, is_preferred_u8_backend,
+    masked_saturating_add_else_sub_u8_prefix, max_u8, median_3x3_u8_clamp_interior, min_u8,
+    packed_luma_is_preferred, packed_luma_row_rounded, range_mask,
+    saturating_sub_constant_u8_prefix, threshold_luma, vertical_binomial_3tap_u16_to_u8,
+    vertical_box_3tap_u16_to_u8,
 };
 use crate::{
     BinaryMorphology3x3Mode, Gradient3x3MagnitudeMode, PackedChannels, packed_rgb_offsets,
@@ -121,7 +121,7 @@ fn portable_simd_capability_is_truthful_and_arch_backends_keep_priority() {
 }
 
 #[test]
-fn portable_threshold_and_comparison_masks_match_scalar_for_edges_and_tails() {
+fn portable_threshold_and_range_masks_match_scalar_for_edges_and_tails() {
     for width in WIDTHS {
         let src = pattern(width, 3);
 
@@ -156,37 +156,6 @@ fn portable_threshold_and_comparison_masks_match_scalar_for_edges_and_tails() {
                 "range width={width} min={min_value} max={max_value}"
             );
             assert_guard(&dst, width);
-        }
-
-        for value in [0, 1, 127, 128, 254, 255] {
-            let mut equal_dst = vec![GUARD; width + 9];
-            assert_eq!(equal_mask(value, &src, &mut equal_dst[..width]), width);
-            let expected_equal: Vec<_> = src
-                .iter()
-                .map(|src| 0u8.wrapping_sub((*src == value) as u8))
-                .collect();
-            assert_eq!(
-                &equal_dst[..width],
-                expected_equal,
-                "equal width={width} value={value}"
-            );
-            assert_guard(&equal_dst, width);
-
-            let mut greater_dst = vec![GUARD; width + 9];
-            assert_eq!(
-                greater_than_mask(value, &src, &mut greater_dst[..width]),
-                width
-            );
-            let expected_greater: Vec<_> = src
-                .iter()
-                .map(|src| 0u8.wrapping_sub((*src > value) as u8))
-                .collect();
-            assert_eq!(
-                &greater_dst[..width],
-                expected_greater,
-                "greater width={width} value={value}"
-            );
-            assert_guard(&greater_dst, width);
         }
     }
 }
@@ -266,15 +235,13 @@ fn portable_half_downscale_prefixes_match_scalar_for_tail_widths() {
 }
 
 #[test]
-fn portable_binary_and_clamp_rows_match_scalar_for_edges_and_tails() {
+fn portable_binary_rows_match_scalar_for_edges_and_tails() {
     for width in WIDTHS {
         let lhs = pattern(width, 7);
         let rhs = pattern(width, 11);
 
-        let cases: [(&str, BinaryKernel, BinaryOracle); 5] = [
+        let cases: [(&str, BinaryKernel, BinaryOracle); 3] = [
             ("absdiff", absdiff_u8, u8::abs_diff),
-            ("saturating-add", saturating_add_u8, u8::saturating_add),
-            ("saturating-sub", saturating_sub_u8, u8::saturating_sub),
             ("min", min_u8, u8::min),
             ("max", max_u8, u8::max),
         ];
@@ -288,26 +255,6 @@ fn portable_binary_and_clamp_rows_match_scalar_for_edges_and_tails() {
                 .map(|(lhs, rhs)| oracle(lhs, rhs))
                 .collect();
             assert_eq!(&dst[..width], expected, "{name} width={width}");
-            assert_guard(&dst, width);
-        }
-
-        for (low, high) in [(0, 255), (20, 211), (128, 128), (240, 17)] {
-            let mut dst = vec![GUARD; width + 9];
-            assert_eq!(clamp_u8(low, high, &lhs, &mut dst[..width]), width);
-            let (normalized_low, normalized_high) = if low <= high {
-                (low, high)
-            } else {
-                (high, low)
-            };
-            let expected: Vec<_> = lhs
-                .iter()
-                .map(|value| (*value).clamp(normalized_low, normalized_high))
-                .collect();
-            assert_eq!(
-                &dst[..width],
-                expected,
-                "clamp width={width} low={low} high={high}"
-            );
             assert_guard(&dst, width);
         }
     }
@@ -660,7 +607,7 @@ fn portable_vertical_three_tap_rows_match_exact_division_oracles() {
 }
 
 #[test]
-fn public_mask_and_absdiff_dispatches_cover_non_vector_tail_widths() {
+fn public_range_mask_and_absdiff_dispatches_cover_non_vector_tail_widths() {
     let width = U8_LANES * 3 + 7;
     let lhs = pattern(width, 23);
     let rhs = pattern(width, 29);
@@ -677,26 +624,6 @@ fn public_mask_and_absdiff_dispatches_cover_non_vector_tail_widths() {
         );
     }
     assert_guard(&range, width);
-
-    let mut equal = vec![GUARD; width + 5];
-    assert_eq!(
-        crate::equal_mask_u8_row(127, width, &lhs, &mut equal).expect("equality mask"),
-        width
-    );
-    for x in 0..width {
-        assert_eq!(equal[x], 0u8.wrapping_sub((lhs[x] == 127) as u8));
-    }
-    assert_guard(&equal, width);
-
-    let mut greater = vec![GUARD; width + 5];
-    assert_eq!(
-        crate::greater_than_mask_u8_row(127, width, &lhs, &mut greater).expect("greater-than mask"),
-        width
-    );
-    for x in 0..width {
-        assert_eq!(greater[x], 0u8.wrapping_sub((lhs[x] > 127) as u8));
-    }
-    assert_guard(&greater, width);
 
     let mut diff = vec![GUARD; width + 5];
     assert_eq!(

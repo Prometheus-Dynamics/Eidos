@@ -297,48 +297,6 @@ fn neon_binary_morphology_row_matches_scalar_oracles_for_tail_widths() {
 
 #[cfg(all(feature = "neon", target_arch = "aarch64"))]
 #[test]
-fn neon_difference_luma_native_mask_row_matches_scalar_oracles_for_tail_widths() {
-    for width in [0usize, 1, 2, 7, 15, 16, 17, 31, 32, 33, 47, 63, 64, 65] {
-        let prev: Vec<u8> = (0..width + 9)
-            .map(|index| ((index * 31 + 13) & 0xff) as u8)
-            .collect();
-        let current: Vec<u8> = (0..width + 9)
-            .map(|index| ((index * 47 + 29) & 0xff) as u8)
-            .collect();
-        for mode in [
-            LumaDifferenceMode::Absolute,
-            LumaDifferenceMode::CurrentBrighter,
-            LumaDifferenceMode::CurrentDarker,
-        ] {
-            for threshold in [0u8, 17, 128, 255] {
-                let mut dst = vec![0xA5; width + 5];
-                assert!(crate::pixels::test_neon::difference_luma_native_mask_row(
-                    mode,
-                    threshold,
-                    &prev[..width],
-                    &current[..width],
-                    &mut dst[..width],
-                ));
-                let mut expected = vec![0xA5; width + 5];
-                for x in 0..width {
-                    let delta = match mode {
-                        LumaDifferenceMode::Absolute => current[x].abs_diff(prev[x]),
-                        LumaDifferenceMode::CurrentBrighter => current[x].saturating_sub(prev[x]),
-                        LumaDifferenceMode::CurrentDarker => prev[x].saturating_sub(current[x]),
-                    };
-                    expected[x] = 0u8.wrapping_sub((delta > threshold) as u8);
-                }
-                assert_eq!(
-                    dst, expected,
-                    "width {width}, mode {mode:?}, threshold {threshold}"
-                );
-            }
-        }
-    }
-}
-
-#[cfg(all(feature = "neon", target_arch = "aarch64"))]
-#[test]
 fn neon_horizontal_3tap_luma_rows_match_scalar_oracles_for_tail_widths() {
     for width in [1usize, 2, 3, 7, 15, 16, 17, 31, 32, 33, 45, 63, 64, 65] {
         let data: Vec<u8> = (0..width)
@@ -529,7 +487,7 @@ fn neon_grayscale_arithmetic_strided_row_matches_scalar_oracles_for_tail_widths(
 
 #[cfg(all(feature = "neon", target_arch = "aarch64"))]
 #[test]
-fn neon_byte_math_prefixes_match_scalar_oracles_for_tail_widths() {
+fn neon_absdiff_prefix_matches_scalar_oracle_for_tail_widths() {
     fn assert_binary_neon(
         name: &str,
         neon: fn(&[u8], &[u8], &mut [u8]) -> usize,
@@ -565,36 +523,15 @@ fn neon_byte_math_prefixes_match_scalar_oracles_for_tail_widths() {
         crate::pixels::test_neon::abs_diff_u8_row,
         u8::abs_diff,
     );
-    assert_binary_neon(
-        "saturating_add",
-        crate::pixels::test_neon::saturating_add_u8_row,
-        u8::saturating_add,
-    );
-    assert_binary_neon(
-        "saturating_sub",
-        crate::pixels::test_neon::saturating_sub_u8_row,
-        u8::saturating_sub,
-    );
-    assert_binary_neon("min", crate::pixels::test_neon::min_u8_row, u8::min);
-    assert_binary_neon("max", crate::pixels::test_neon::max_u8_row, u8::max);
 }
 
 #[cfg(all(feature = "neon", target_arch = "aarch64"))]
 #[test]
-fn neon_unary_and_compare_prefixes_match_scalar_oracles_for_tail_widths() {
+fn neon_range_mask_prefix_matches_scalar_oracle_for_tail_widths() {
     for width in [0usize, 1, 2, 7, 15, 16, 17, 31, 32, 33, 47] {
         let src: Vec<u8> = (0..width + 9)
             .map(|index| ((index * 29 + 11) & 0xff) as u8)
             .collect();
-
-        let mut clamp_dst = vec![0xA5; width + 5];
-        let start =
-            crate::pixels::test_neon::clamp_u8_row(40, 180, &src[..width], &mut clamp_dst[..width]);
-        assert_eq!(start, width & !15, "clamp width {width}");
-        for x in 0..start {
-            assert_eq!(clamp_dst[x], src[x].clamp(40, 180), "clamp x {x}");
-        }
-        assert!(clamp_dst[start..].iter().all(|value| *value == 0xA5));
 
         let mut range_dst = vec![0xA6; width + 5];
         let start = crate::pixels::test_neon::range_mask_u8_row(
@@ -612,38 +549,6 @@ fn neon_unary_and_compare_prefixes_match_scalar_oracles_for_tail_widths() {
             );
         }
         assert!(range_dst[start..].iter().all(|value| *value == 0xA6));
-
-        let mut equal_dst = vec![0xA7; width + 5];
-        let start = crate::pixels::test_neon::equal_mask_u8_row(
-            127,
-            &src[..width],
-            &mut equal_dst[..width],
-        );
-        assert_eq!(start, width & !15, "equal width {width}");
-        for x in 0..start {
-            assert_eq!(
-                equal_dst[x],
-                if src[x] == 127 { 255 } else { 0 },
-                "equal x {x}"
-            );
-        }
-        assert!(equal_dst[start..].iter().all(|value| *value == 0xA7));
-
-        let mut greater_dst = vec![0xA8; width + 5];
-        let start = crate::pixels::test_neon::greater_than_mask_u8_row(
-            127,
-            &src[..width],
-            &mut greater_dst[..width],
-        );
-        assert_eq!(start, width & !15, "greater width {width}");
-        for x in 0..start {
-            assert_eq!(
-                greater_dst[x],
-                if src[x] > 127 { 255 } else { 0 },
-                "greater x {x}"
-            );
-        }
-        assert!(greater_dst[start..].iter().all(|value| *value == 0xA8));
     }
 }
 

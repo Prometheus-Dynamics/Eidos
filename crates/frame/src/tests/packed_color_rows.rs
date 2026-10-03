@@ -42,25 +42,6 @@ fn swap_rgb_bgr_packed_row_matches_scalar_oracle_for_tail_widths() {
 }
 
 #[test]
-fn alpha_premultiply_packed_row_matches_scalar_oracle_for_tail_widths() {
-    for channels in [PackedChannels::Rgba, PackedChannels::Bgra] {
-        let width = 13;
-        let mut row: Vec<u8> = (0..width * 4)
-            .map(|index| ((index * 17 + 23) & 0xff) as u8)
-            .collect();
-        let mut expected = row.clone();
-        for pixel in expected.chunks_exact_mut(4) {
-            let alpha = u16::from(pixel[3]);
-            pixel[0] = ((u16::from(pixel[0]) * alpha + 127) / 255) as u8;
-            pixel[1] = ((u16::from(pixel[1]) * alpha + 127) / 255) as u8;
-            pixel[2] = ((u16::from(pixel[2]) * alpha + 127) / 255) as u8;
-        }
-        assert!(alpha_premultiply_packed_row(channels, width, &mut row));
-        assert_eq!(row, expected, "channels {channels:?}");
-    }
-}
-
-#[test]
 fn alpha_unpremultiply_packed_row_matches_scalar_oracle_for_tail_widths() {
     for channels in [PackedChannels::Rgba, PackedChannels::Bgra] {
         let width = 13;
@@ -379,54 +360,17 @@ fn accelerated_ycbcr_row_attempts_report_neon_kernel_selection() {
 
 #[cfg(all(feature = "neon", target_arch = "aarch64"))]
 #[test]
-fn neon_packed4_rows_cover_channel_orders_unaligned_and_in_place_oracles() {
+fn neon_packed4_mask_apply_rows_cover_channel_orders_and_unaligned_oracles() {
     for channels in [PackedChannels::Rgba, PackedChannels::Bgra] {
         let bpp = channels.bytes_per_pixel();
-        let (r_index, g_index, b_index) = packed_rgb_offsets(channels);
         for width in [0usize, 1, 2, 3, 7, 15, 16, 17, 31, 32, 33, 65] {
             let mask: Vec<u8> = (0..width)
                 .map(|x| if x % 2 == 0 || x % 5 == 1 { 255 } else { 0 })
                 .collect();
-            let mut row_storage: Vec<u8> = (0..width * bpp + 3)
+            let row_storage: Vec<u8> = (0..width * bpp + 3)
                 .map(|index| ((index * 29 + width * 7 + bpp) & 0xff) as u8)
                 .collect();
-            let mut expected = row_storage[1..1 + width * bpp].to_vec();
-            let row = &mut row_storage[1..1 + width * bpp];
-
-            assert!(crate::pixels::test_neon::alpha_premultiply_packed_row(
-                channels, width, row
-            ));
-            for pixel in expected.chunks_exact_mut(bpp) {
-                let alpha = u16::from(pixel[3]);
-                pixel[0] = ((u16::from(pixel[0]) * alpha + 127) / 255) as u8;
-                pixel[1] = ((u16::from(pixel[1]) * alpha + 127) / 255) as u8;
-                pixel[2] = ((u16::from(pixel[2]) * alpha + 127) / 255) as u8;
-            }
-            assert_eq!(row, expected, "premultiply {channels:?} width {width}");
-
-            let mut replace = row.to_vec();
-            let mut expected_replace = replace.clone();
-            assert!(crate::pixels::test_neon::mask_highlight_replace_packed_row(
-                channels,
-                width,
-                &mask,
-                &mut replace,
-                11,
-                97,
-                203,
-            ));
-            for (x, &mask) in mask.iter().enumerate() {
-                if mask != 0 {
-                    let offset = x * bpp;
-                    expected_replace[offset + r_index] = 11;
-                    expected_replace[offset + g_index] = 97;
-                    expected_replace[offset + b_index] = 203;
-                }
-            }
-            assert_eq!(
-                replace, expected_replace,
-                "replace {channels:?} width {width}"
-            );
+            let row = &row_storage[1..1 + width * bpp];
 
             let mut apply = row.to_vec();
             let mut expected_apply = apply.clone();

@@ -222,42 +222,7 @@ fn row_prefix_helpers_validate_visible_width_and_packed_bytes() {
 }
 
 #[test]
-fn row_kernel_scalar_facade_exposes_blend_and_mask_writes() {
-    let mask = [0, 255, 255];
-    let mut row = [10, 20, 30, 40, 50, 60, 70, 80, 90];
-    assert!(crate::row_kernels::scalar::mask_highlight_replace_packed(
-        PackedChannels::Rgb,
-        3,
-        &mask,
-        &mut row,
-        1,
-        2,
-        3
-    ));
-    assert_eq!(row, [10, 20, 30, 1, 2, 3, 1, 2, 3]);
-
-    assert!(crate::row_kernels::scalar::mask_highlight_average_packed(
-        PackedChannels::Rgb,
-        3,
-        &mask,
-        &mut row,
-        9,
-        8,
-        7
-    ));
-    assert_eq!(row, [10, 20, 30, 5, 5, 5, 5, 5, 5]);
-
-    assert!(crate::row_kernels::scalar::mask_highlight_additive_packed(
-        PackedChannels::Rgb,
-        3,
-        &mask,
-        &mut row,
-        250,
-        8,
-        7
-    ));
-    assert_eq!(row, [10, 20, 30, 255, 13, 12, 255, 13, 12]);
-
+fn row_kernel_scalar_facade_exposes_blend_writes() {
     let src = [200, 0, 0, 128, 0, 200, 0, 255];
     let mut dst = [0, 100, 0, 255, 0, 0, 100, 255];
     assert!(crate::row_kernels::scalar::source_over_packed4(
@@ -420,92 +385,6 @@ fn masked_trail_row_uniform_and_mixed_words_match_exhaustive_byte_oracles() {
 }
 
 #[test]
-fn mask_highlight_blend_packed_rows_match_scalar_oracles_for_tail_widths() {
-    for channels in [
-        PackedChannels::Rgb,
-        PackedChannels::Bgr,
-        PackedChannels::Rgba,
-        PackedChannels::Bgra,
-    ] {
-        for width in [0usize, 1, 2, 3, 4, 5, 15, 16, 17, 31, 32, 33] {
-            let bpp = channels.bytes_per_pixel();
-            let mut average: Vec<u8> = (0..width * bpp)
-                .map(|index| ((index * 23 + 5) & 0xff) as u8)
-                .collect();
-            let mut additive = average.clone();
-            let mut expected_average = average.clone();
-            let mut expected_additive = additive.clone();
-            let mask: Vec<u8> = (0..width)
-                .map(|x| if x % 3 == 1 || x % 5 == 0 { 255 } else { 0 })
-                .collect();
-            let color = Rgba8 {
-                r: 29,
-                g: 71,
-                b: 193,
-                a: 255,
-            };
-
-            mask_highlight_average_packed_row(
-                channels,
-                width,
-                &mask,
-                &mut average,
-                color.r,
-                color.g,
-                color.b,
-            );
-            mask_highlight_additive_packed_row(
-                channels,
-                width,
-                &mask,
-                &mut additive,
-                color.r,
-                color.g,
-                color.b,
-            );
-
-            for (x, &mask) in mask.iter().enumerate() {
-                if mask == 0 {
-                    continue;
-                }
-                let offset = x * bpp;
-                let current = read_rgba8(&expected_average[offset..offset + bpp], channels);
-                write_rgba8(
-                    &mut expected_average[offset..offset + bpp],
-                    channels,
-                    Rgba8 {
-                        r: ((u16::from(current.r) + u16::from(color.r)) / 2) as u8,
-                        g: ((u16::from(current.g) + u16::from(color.g)) / 2) as u8,
-                        b: ((u16::from(current.b) + u16::from(color.b)) / 2) as u8,
-                        a: current.a,
-                    },
-                );
-                let current = read_rgba8(&expected_additive[offset..offset + bpp], channels);
-                write_rgba8(
-                    &mut expected_additive[offset..offset + bpp],
-                    channels,
-                    Rgba8 {
-                        r: current.r.saturating_add(color.r),
-                        g: current.g.saturating_add(color.g),
-                        b: current.b.saturating_add(color.b),
-                        a: current.a,
-                    },
-                );
-            }
-
-            assert_eq!(
-                average, expected_average,
-                "{channels:?} average width {width}"
-            );
-            assert_eq!(
-                additive, expected_additive,
-                "{channels:?} additive width {width}"
-            );
-        }
-    }
-}
-
-#[test]
 fn row_kernel_scalar_facade_exposes_packed_pair_motion_rows() {
     let prev = [10, 20, 30, 100, 110, 120];
     let current = [30, 20, 10, 120, 110, 100, 255, 30];
@@ -534,28 +413,5 @@ fn row_kernel_scalar_facade_exposes_packed_pair_motion_rows() {
             &current,
         ),
         u64::from(expected[0]) + u64::from(expected[1])
-    );
-    let mut state = [0; 2];
-    crate::row_kernels::scalar::threshold_state_packed_luma_pair(
-        3,
-        4,
-        PackedChannels::Rgb,
-        PackedChannels::Bgra,
-        2,
-        &prev,
-        &current,
-        &mut state,
-    );
-    assert_eq!(
-        state,
-        expected.map(|delta| {
-            if delta >= 4 {
-                2
-            } else if delta >= 3 {
-                1
-            } else {
-                0
-            }
-        })
     );
 }

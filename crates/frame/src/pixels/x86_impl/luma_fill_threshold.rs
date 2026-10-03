@@ -287,41 +287,6 @@ pub(super) fn abs_diff_u8_row(lhs: &[u8], rhs: &[u8], dst: &mut [u8]) -> usize {
     unsafe { binary_u8_row_sse2::<0>(lhs, rhs, dst) }
 }
 
-pub(super) fn saturating_add_u8_row(lhs: &[u8], rhs: &[u8], dst: &mut [u8]) -> usize {
-    if !has_sse2() {
-        return 0;
-    }
-    unsafe { binary_u8_row_sse2::<1>(lhs, rhs, dst) }
-}
-
-pub(super) fn saturating_sub_u8_row(lhs: &[u8], rhs: &[u8], dst: &mut [u8]) -> usize {
-    if !has_sse2() {
-        return 0;
-    }
-    unsafe { binary_u8_row_sse2::<2>(lhs, rhs, dst) }
-}
-
-pub(super) fn min_u8_row(lhs: &[u8], rhs: &[u8], dst: &mut [u8]) -> usize {
-    if !has_sse2() {
-        return 0;
-    }
-    unsafe { binary_u8_row_sse2::<3>(lhs, rhs, dst) }
-}
-
-pub(super) fn max_u8_row(lhs: &[u8], rhs: &[u8], dst: &mut [u8]) -> usize {
-    if !has_sse2() {
-        return 0;
-    }
-    unsafe { binary_u8_row_sse2::<4>(lhs, rhs, dst) }
-}
-
-pub(super) fn clamp_u8_row(low: u8, high: u8, src: &[u8], dst: &mut [u8]) -> usize {
-    if !has_sse2() {
-        return 0;
-    }
-    unsafe { clamp_u8_row_sse2(low, high, src, dst) }
-}
-
 pub(super) fn range_mask_u8_row(min_value: u8, max_value: u8, src: &[u8], dst: &mut [u8]) -> usize {
     if !has_sse2() {
         return 0;
@@ -329,39 +294,11 @@ pub(super) fn range_mask_u8_row(min_value: u8, max_value: u8, src: &[u8], dst: &
     unsafe { range_mask_u8_row_sse2(min_value, max_value, src, dst) }
 }
 
-pub(super) fn equal_mask_u8_row(value: u8, src: &[u8], dst: &mut [u8]) -> usize {
-    if !has_sse2() {
-        return 0;
-    }
-    unsafe { equal_mask_u8_row_sse2(value, src, dst) }
-}
-
-pub(super) fn greater_than_mask_u8_row(threshold: u8, src: &[u8], dst: &mut [u8]) -> usize {
-    if !has_sse2() {
-        return 0;
-    }
-    unsafe { greater_than_mask_u8_row_sse2(threshold, src, dst) }
-}
-
 pub(super) fn luma_strided_row(stride: usize, width: usize, src: &[u8], dst: &mut [u8]) -> bool {
     if stride != 2 || !has_sse2() {
         return false;
     }
     unsafe { luma_strided2_row_sse2(width, src, dst) };
-    true
-}
-
-pub(super) fn difference_luma_native_mask_row(
-    mode: LumaDifferenceMode,
-    threshold: u8,
-    prev: &[u8],
-    current: &[u8],
-    dst: &mut [u8],
-) -> bool {
-    if !has_sse2() {
-        return false;
-    }
-    unsafe { difference_luma_native_mask_row_sse2(mode, threshold, prev, current, dst) };
     true
 }
 
@@ -683,23 +620,6 @@ pub(super) fn swap_rgb_bgr_packed_row(
     match channels {
         PackedChannels::Rgba | PackedChannels::Bgra => {
             unsafe { swap_rgb_bgr_bpp4_ssse3(width, src, dst) };
-            true
-        }
-        PackedChannels::Rgb | PackedChannels::Bgr => false,
-    }
-}
-
-pub(super) fn alpha_premultiply_packed_row(
-    channels: PackedChannels,
-    width: usize,
-    row: &mut [u8],
-) -> bool {
-    if !has_ssse3() {
-        return false;
-    }
-    match channels {
-        PackedChannels::Rgba | PackedChannels::Bgra => {
-            unsafe { alpha_premultiply_bpp4_ssse3(width, row) };
             true
         }
         PackedChannels::Rgb | PackedChannels::Bgr => false,

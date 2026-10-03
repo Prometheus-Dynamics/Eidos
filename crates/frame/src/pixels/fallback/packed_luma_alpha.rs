@@ -124,17 +124,6 @@ pub fn packed_luma_difference_mask_row(
 }
 
 #[inline]
-fn alpha_premultiply_packed_row_scalar(width: usize, row: &mut [u8]) {
-    let len = width.min(row.len() / 4);
-    for pixel in row.chunks_exact_mut(4).take(len) {
-        let alpha = u16::from(pixel[3]);
-        pixel[0] = ((u16::from(pixel[0]) * alpha + 127) / 255) as u8;
-        pixel[1] = ((u16::from(pixel[1]) * alpha + 127) / 255) as u8;
-        pixel[2] = ((u16::from(pixel[2]) * alpha + 127) / 255) as u8;
-    }
-}
-
-#[inline]
 fn alpha_unpremultiply_packed_row_scalar(width: usize, row: &mut [u8], table: &[u8; 256 * 256]) {
     let len = width.min(row.len() / 4);
     for pixel in row.chunks_exact_mut(4).take(len) {
@@ -915,32 +904,6 @@ fn mask_highlight_additive_packed_row_scalar_planned<
     );
 }
 
-#[inline]
-fn mask_highlight_replace_packed_row_scalar<
-    const BPP: usize,
-    const R: usize,
-    const G: usize,
-    const B: usize,
->(
-    width: usize,
-    mask: &[u8],
-    row: &mut [u8],
-    r: u8,
-    g: u8,
-    b: u8,
-) {
-    let color_words = highlight_packed_color_words::<BPP, R, G, B>(r, g, b);
-    mask_highlight_replace_packed_row_scalar_prepared::<BPP, R, G, B>(
-        width,
-        mask,
-        row,
-        &color_words,
-        r,
-        g,
-        b,
-    );
-}
-
 #[inline(always)]
 fn mask_highlight_replace_packed_row_scalar_prepared<
     const BPP: usize,
@@ -979,32 +942,6 @@ fn mask_highlight_replace_packed_row_scalar_prepared<
     });
 }
 
-#[inline]
-fn mask_highlight_average_packed_row_scalar<
-    const BPP: usize,
-    const R: usize,
-    const G: usize,
-    const B: usize,
->(
-    width: usize,
-    mask: &[u8],
-    row: &mut [u8],
-    r: u8,
-    g: u8,
-    b: u8,
-) {
-    let color_words = highlight_packed_color_words::<BPP, R, G, B>(r, g, b);
-    mask_highlight_average_packed_row_scalar_prepared::<BPP, R, G, B>(
-        width,
-        mask,
-        row,
-        &color_words,
-        r,
-        g,
-        b,
-    );
-}
-
 #[inline(always)]
 fn mask_highlight_average_packed_row_scalar_prepared<
     const BPP: usize,
@@ -1036,32 +973,6 @@ fn mask_highlight_average_packed_row_scalar_prepared<
         pixel[G] = ((u16::from(pixel[G]) + u16::from(g)) / 2) as u8;
         pixel[B] = ((u16::from(pixel[B]) + u16::from(b)) / 2) as u8;
     });
-}
-
-#[inline]
-fn mask_highlight_additive_packed_row_scalar<
-    const BPP: usize,
-    const R: usize,
-    const G: usize,
-    const B: usize,
->(
-    width: usize,
-    mask: &[u8],
-    row: &mut [u8],
-    r: u8,
-    g: u8,
-    b: u8,
-) {
-    let color_words = highlight_packed_color_words::<BPP, R, G, B>(r, g, b);
-    mask_highlight_additive_packed_row_scalar_prepared::<BPP, R, G, B>(
-        width,
-        mask,
-        row,
-        &color_words,
-        r,
-        g,
-        b,
-    );
 }
 
 #[inline(always)]

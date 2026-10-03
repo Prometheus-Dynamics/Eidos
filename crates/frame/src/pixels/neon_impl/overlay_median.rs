@@ -388,39 +388,6 @@ unsafe fn sum_abs_diff_luma_strided2_row_neon(width: usize, prev: &[u8], current
     sum
 }
 
-unsafe fn difference_luma_native_mask_row_neon(
-    mode: LumaDifferenceMode,
-    threshold: u8,
-    prev: &[u8],
-    current: &[u8],
-    dst: &mut [u8],
-) {
-    let len = prev.len().min(current.len()).min(dst.len());
-    let simd_len = len & !15;
-    let threshold_v = vdupq_n_u8(threshold);
-    let mut x = 0usize;
-    while x < simd_len {
-        let prev_v = unsafe { load_u8x16(prev, x) };
-        let current_v = unsafe { load_u8x16(current, x) };
-        let delta = match mode {
-            LumaDifferenceMode::Absolute => vabdq_u8(current_v, prev_v),
-            LumaDifferenceMode::CurrentBrighter => vqsubq_u8(current_v, prev_v),
-            LumaDifferenceMode::CurrentDarker => vqsubq_u8(prev_v, current_v),
-        };
-        unsafe { store_u8x16(dst, x, vcgtq_u8(delta, threshold_v)) };
-        x += 16;
-    }
-    while x < len {
-        let delta = match mode {
-            LumaDifferenceMode::Absolute => current[x].abs_diff(prev[x]),
-            LumaDifferenceMode::CurrentBrighter => current[x].saturating_sub(prev[x]),
-            LumaDifferenceMode::CurrentDarker => prev[x].saturating_sub(current[x]),
-        };
-        dst[x] = 0u8.wrapping_sub((delta > threshold) as u8);
-        x += 1;
-    }
-}
-
 unsafe fn grayscale_arithmetic_native_row_neon(
     mode: GrayscaleArithmeticMode,
     threshold: Option<u8>,
@@ -576,20 +543,6 @@ unsafe fn binary_u8_row_neon<const MODE: u8>(lhs: &[u8], rhs: &[u8], dst: &mut [
     x
 }
 
-unsafe fn clamp_u8_row_neon(low: u8, high: u8, src: &[u8], dst: &mut [u8]) -> usize {
-    let len = src.len().min(dst.len());
-    let simd_len = len & !15;
-    let low_v = vdupq_n_u8(low);
-    let high_v = vdupq_n_u8(high);
-    let mut x = 0usize;
-    while x < simd_len {
-        let src_v = unsafe { load_u8x16(src, x) };
-        unsafe { store_u8x16(dst, x, vminq_u8(vmaxq_u8(src_v, low_v), high_v)) };
-        x += 16;
-    }
-    x
-}
-
 unsafe fn range_mask_u8_row_neon(
     min_value: u8,
     max_value: u8,
@@ -605,32 +558,6 @@ unsafe fn range_mask_u8_row_neon(
         let value = unsafe { load_u8x16(src, x) };
         let mask = vandq_u8(vcgeq_u8(value, min_v), vcleq_u8(value, max_v));
         unsafe { store_u8x16(dst, x, mask) };
-        x += 16;
-    }
-    x
-}
-
-unsafe fn equal_mask_u8_row_neon(value: u8, src: &[u8], dst: &mut [u8]) -> usize {
-    let len = src.len().min(dst.len());
-    let simd_len = len & !15;
-    let target = vdupq_n_u8(value);
-    let mut x = 0usize;
-    while x < simd_len {
-        let values = unsafe { load_u8x16(src, x) };
-        unsafe { store_u8x16(dst, x, vceqq_u8(values, target)) };
-        x += 16;
-    }
-    x
-}
-
-unsafe fn greater_than_mask_u8_row_neon(threshold: u8, src: &[u8], dst: &mut [u8]) -> usize {
-    let len = src.len().min(dst.len());
-    let simd_len = len & !15;
-    let threshold = vdupq_n_u8(threshold);
-    let mut x = 0usize;
-    while x < simd_len {
-        let value = unsafe { load_u8x16(src, x) };
-        unsafe { store_u8x16(dst, x, vcgtq_u8(value, threshold)) };
         x += 16;
     }
     x

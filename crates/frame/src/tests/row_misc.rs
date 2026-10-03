@@ -329,40 +329,7 @@ fn sliding_window_sum_rows_match_truncated_edge_oracle_for_tail_widths() {
 }
 
 #[test]
-fn mask_highlight_replace_packed_row_matches_scalar_oracle_for_tail_widths() {
-    for channels in [
-        PackedChannels::Rgb,
-        PackedChannels::Bgr,
-        PackedChannels::Rgba,
-        PackedChannels::Bgra,
-    ] {
-        let bpp = channels.bytes_per_pixel();
-        let width = 17;
-        let mut row: Vec<u8> = (0..width * bpp)
-            .map(|index| ((index * 23 + 5) & 0xff) as u8)
-            .collect();
-        let mask: Vec<u8> = (0..width)
-            .map(|index| if index % 3 == 0 { 255 } else { 0 })
-            .collect();
-        let mut expected = row.clone();
-        let (r_index, g_index, b_index) = packed_rgb_offsets(channels);
-        for (x, mask) in mask.iter().copied().enumerate() {
-            if mask != 0 {
-                let offset = x * bpp;
-                expected[offset + r_index] = 11;
-                expected[offset + g_index] = 97;
-                expected[offset + b_index] = 203;
-            }
-        }
-        assert!(mask_highlight_replace_packed_row(
-            channels, width, &mask, &mut row, 11, 97, 203
-        ));
-        assert_eq!(row, expected, "channels {channels:?}");
-    }
-}
-
-#[test]
-fn mask_highlight_rows_match_nonbinary_oracles_at_mask_word_and_pixel_tails() {
+fn mask_highlight_plans_match_nonbinary_oracles_at_mask_word_and_pixel_tails() {
     const MASK_VALUES: &[u8] = &[0, 1, 2, 17, 127, 128, 254, 255];
     const COLORS: &[(u8, u8, u8)] = &[(255, 0, 0), (0, 255, 254), (11, 97, 203)];
 
@@ -390,7 +357,6 @@ fn mask_highlight_rows_match_nonbinary_oracles_at_mask_word_and_pixel_tails() {
 
                 for &(r, g, b) in COLORS {
                     for mode in 0..3usize {
-                        let mut row = source.clone();
                         let mut expected = source.clone();
                         for x in 0..width {
                             if mask[x] == 0 {
@@ -432,24 +398,6 @@ fn mask_highlight_rows_match_nonbinary_oracles_at_mask_word_and_pixel_tails() {
                             }
                         }
 
-                        let supported = match mode {
-                            0 => mask_highlight_replace_packed_row(
-                                channels, width, &mask, &mut row, r, g, b,
-                            ),
-                            1 => mask_highlight_average_packed_row(
-                                channels, width, &mask, &mut row, r, g, b,
-                            ),
-                            2 => mask_highlight_additive_packed_row(
-                                channels, width, &mask, &mut row, r, g, b,
-                            ),
-                            _ => unreachable!(),
-                        };
-                        assert!(supported);
-                        assert_eq!(
-                            row, expected,
-                            "channels={channels:?}, width={width}, mask={mask_pattern}, mode={mode}, color=({r},{g},{b})"
-                        );
-
                         let plan = match mode {
                             0 => MaskHighlightPackedRowPlan::replace(channels, width, r, g, b),
                             1 => MaskHighlightPackedRowPlan::average(channels, width, r, g, b),
@@ -460,7 +408,7 @@ fn mask_highlight_rows_match_nonbinary_oracles_at_mask_word_and_pixel_tails() {
                         plan.apply(&mask, &mut planned);
                         assert_eq!(
                             planned, expected,
-                            "prepared channels={channels:?}, width={width}, mask={mask_pattern}, mode={mode}, color=({r},{g},{b})"
+                            "channels={channels:?}, width={width}, mask={mask_pattern}, mode={mode}, color=({r},{g},{b})"
                         );
                     }
                 }

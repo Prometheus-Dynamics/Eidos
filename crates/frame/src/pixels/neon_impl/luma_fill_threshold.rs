@@ -174,86 +174,6 @@ pub(super) fn swap_rgb_bgr_packed_row(
     }
 }
 
-pub(super) fn alpha_premultiply_packed_row(
-    channels: PackedChannels,
-    width: usize,
-    row: &mut [u8],
-) -> bool {
-    match channels {
-        PackedChannels::Rgba | PackedChannels::Bgra => {
-            unsafe { alpha_premultiply_bpp4_neon(width, row) };
-            true
-        }
-        PackedChannels::Rgb | PackedChannels::Bgr => false,
-    }
-}
-
-pub(super) fn mask_highlight_replace_packed_row(
-    channels: PackedChannels,
-    width: usize,
-    mask: &[u8],
-    row: &mut [u8],
-    r: u8,
-    g: u8,
-    b: u8,
-) -> bool {
-    match channels {
-        PackedChannels::Rgba => {
-            unsafe { mask_highlight_replace_bpp4_neon::<0, 1, 2>(width, mask, row, r, g, b) };
-            true
-        }
-        PackedChannels::Bgra => {
-            unsafe { mask_highlight_replace_bpp4_neon::<2, 1, 0>(width, mask, row, r, g, b) };
-            true
-        }
-        PackedChannels::Rgb | PackedChannels::Bgr => false,
-    }
-}
-
-pub(super) fn mask_highlight_average_packed_row(
-    channels: PackedChannels,
-    width: usize,
-    mask: &[u8],
-    row: &mut [u8],
-    r: u8,
-    g: u8,
-    b: u8,
-) -> bool {
-    match channels {
-        PackedChannels::Rgba => {
-            unsafe { mask_highlight_average_bpp4_neon::<0, 1, 2>(width, mask, row, r, g, b) };
-            true
-        }
-        PackedChannels::Bgra => {
-            unsafe { mask_highlight_average_bpp4_neon::<2, 1, 0>(width, mask, row, r, g, b) };
-            true
-        }
-        PackedChannels::Rgb | PackedChannels::Bgr => false,
-    }
-}
-
-pub(super) fn mask_highlight_additive_packed_row(
-    channels: PackedChannels,
-    width: usize,
-    mask: &[u8],
-    row: &mut [u8],
-    r: u8,
-    g: u8,
-    b: u8,
-) -> bool {
-    match channels {
-        PackedChannels::Rgba => {
-            unsafe { mask_highlight_additive_bpp4_neon::<0, 1, 2>(width, mask, row, r, g, b) };
-            true
-        }
-        PackedChannels::Bgra => {
-            unsafe { mask_highlight_additive_bpp4_neon::<2, 1, 0>(width, mask, row, r, g, b) };
-            true
-        }
-        PackedChannels::Rgb | PackedChannels::Bgr => false,
-    }
-}
-
 pub(super) fn mask_apply_rgba_replace_packed_row(
     channels: PackedChannels,
     width: usize,
@@ -437,17 +357,6 @@ pub(super) fn packed_luma_difference_mask_row(
     true
 }
 
-pub(super) fn difference_luma_native_mask_row(
-    mode: LumaDifferenceMode,
-    threshold: u8,
-    prev: &[u8],
-    current: &[u8],
-    dst: &mut [u8],
-) -> bool {
-    unsafe { difference_luma_native_mask_row_neon(mode, threshold, prev, current, dst) };
-    true
-}
-
 pub(super) fn grayscale_arithmetic_native_row(
     mode: GrayscaleArithmeticMode,
     threshold: Option<u8>,
@@ -492,36 +401,8 @@ pub(super) fn abs_diff_u8_row(lhs: &[u8], rhs: &[u8], dst: &mut [u8]) -> usize {
     unsafe { binary_u8_row_neon::<0>(lhs, rhs, dst) }
 }
 
-pub(super) fn saturating_add_u8_row(lhs: &[u8], rhs: &[u8], dst: &mut [u8]) -> usize {
-    unsafe { binary_u8_row_neon::<1>(lhs, rhs, dst) }
-}
-
-pub(super) fn saturating_sub_u8_row(lhs: &[u8], rhs: &[u8], dst: &mut [u8]) -> usize {
-    unsafe { binary_u8_row_neon::<2>(lhs, rhs, dst) }
-}
-
-pub(super) fn min_u8_row(lhs: &[u8], rhs: &[u8], dst: &mut [u8]) -> usize {
-    unsafe { binary_u8_row_neon::<3>(lhs, rhs, dst) }
-}
-
-pub(super) fn max_u8_row(lhs: &[u8], rhs: &[u8], dst: &mut [u8]) -> usize {
-    unsafe { binary_u8_row_neon::<4>(lhs, rhs, dst) }
-}
-
-pub(super) fn clamp_u8_row(low: u8, high: u8, src: &[u8], dst: &mut [u8]) -> usize {
-    unsafe { clamp_u8_row_neon(low, high, src, dst) }
-}
-
 pub(super) fn range_mask_u8_row(min_value: u8, max_value: u8, src: &[u8], dst: &mut [u8]) -> usize {
     unsafe { range_mask_u8_row_neon(min_value, max_value, src, dst) }
-}
-
-pub(super) fn equal_mask_u8_row(value: u8, src: &[u8], dst: &mut [u8]) -> usize {
-    unsafe { equal_mask_u8_row_neon(value, src, dst) }
-}
-
-pub(super) fn greater_than_mask_u8_row(threshold: u8, src: &[u8], dst: &mut [u8]) -> usize {
-    unsafe { greater_than_mask_u8_row_neon(threshold, src, dst) }
 }
 
 pub(super) fn combine_binary_mask_row(

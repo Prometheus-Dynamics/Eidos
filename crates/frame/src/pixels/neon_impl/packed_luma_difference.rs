@@ -320,35 +320,6 @@ unsafe fn swap_rgb_bgr_bpp4_neon(width: usize, src: &[u8], dst: &mut [u8]) {
     }
 }
 
-unsafe fn alpha_premultiply_bpp4_neon(width: usize, row: &mut [u8]) {
-    let len = width.min(row.len() / 4);
-    let simd_len = len & !15;
-    let mut x = 0usize;
-    while x < simd_len {
-        let pixels = load_packed4(row, x);
-        let alpha = pixels.3;
-        store_packed4(
-            row,
-            x,
-            uint8x16x4_t(
-                alpha_mul_u8(pixels.0, alpha),
-                alpha_mul_u8(pixels.1, alpha),
-                alpha_mul_u8(pixels.2, alpha),
-                alpha,
-            ),
-        );
-        x += 16;
-    }
-    while x < len {
-        let offset = x * 4;
-        let alpha = u16::from(row[offset + 3]);
-        row[offset] = ((u16::from(row[offset]) * alpha + 127) / 255) as u8;
-        row[offset + 1] = ((u16::from(row[offset + 1]) * alpha + 127) / 255) as u8;
-        row[offset + 2] = ((u16::from(row[offset + 2]) * alpha + 127) / 255) as u8;
-        x += 1;
-    }
-}
-
 #[inline(always)]
 unsafe fn replace_channel<const INDEX: usize>(
     pixels: uint8x16x4_t,

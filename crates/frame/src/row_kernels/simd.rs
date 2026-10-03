@@ -370,40 +370,6 @@ pub fn range_mask(min_value: u8, max_value: u8, src: &[u8], dst: &mut [u8]) -> u
     len
 }
 
-/// Writes `255` where `src == value`, otherwise `0`.
-pub fn equal_mask(value: u8, src: &[u8], dst: &mut [u8]) -> usize {
-    let len = src.len().min(dst.len());
-    let prefix = vector_prefix(len);
-    let value_vector = u8x16::splat(value);
-    for (src, dst) in src[..prefix]
-        .chunks_exact(U8_LANES)
-        .zip(dst[..prefix].chunks_exact_mut(U8_LANES))
-    {
-        store(load(src).simd_eq(value_vector), dst);
-    }
-    for (src, dst) in src[prefix..len].iter().zip(&mut dst[prefix..len]) {
-        *dst = 0u8.wrapping_sub((*src == value) as u8);
-    }
-    len
-}
-
-/// Writes `255` where `src > threshold`, otherwise `0`.
-pub fn greater_than_mask(threshold: u8, src: &[u8], dst: &mut [u8]) -> usize {
-    let len = src.len().min(dst.len());
-    let prefix = vector_prefix(len);
-    let threshold_vector = u8x16::splat(threshold);
-    for (src, dst) in src[..prefix]
-        .chunks_exact(U8_LANES)
-        .zip(dst[..prefix].chunks_exact_mut(U8_LANES))
-    {
-        store(load(src).simd_gt(threshold_vector), dst);
-    }
-    for (src, dst) in src[prefix..len].iter().zip(&mut dst[prefix..len]) {
-        *dst = 0u8.wrapping_sub((*src > threshold) as u8);
-    }
-    len
-}
-
 /// Computes the absolute difference of two `u8` rows.
 pub fn absdiff_u8(lhs: &[u8], rhs: &[u8], dst: &mut [u8]) -> usize {
     binary_u8(
@@ -415,16 +381,6 @@ pub fn absdiff_u8(lhs: &[u8], rhs: &[u8], dst: &mut [u8]) -> usize {
     )
 }
 
-/// Computes a saturating add of two `u8` rows.
-pub fn saturating_add_u8(lhs: &[u8], rhs: &[u8], dst: &mut [u8]) -> usize {
-    binary_u8(lhs, rhs, dst, u8x16::saturating_add, u8::saturating_add)
-}
-
-/// Computes a saturating subtraction of two `u8` rows.
-pub fn saturating_sub_u8(lhs: &[u8], rhs: &[u8], dst: &mut [u8]) -> usize {
-    binary_u8(lhs, rhs, dst, u8x16::saturating_sub, u8::saturating_sub)
-}
-
 /// Computes the lane-wise minimum of two `u8` rows.
 pub fn min_u8(lhs: &[u8], rhs: &[u8], dst: &mut [u8]) -> usize {
     binary_u8(lhs, rhs, dst, u8x16::min, u8::min)
@@ -433,29 +389,6 @@ pub fn min_u8(lhs: &[u8], rhs: &[u8], dst: &mut [u8]) -> usize {
 /// Computes the lane-wise maximum of two `u8` rows.
 pub fn max_u8(lhs: &[u8], rhs: &[u8], dst: &mut [u8]) -> usize {
     binary_u8(lhs, rhs, dst, u8x16::max, u8::max)
-}
-
-/// Clamps a `u8` row to the inclusive range. Reversed bounds are normalized.
-pub fn clamp_u8(low: u8, high: u8, src: &[u8], dst: &mut [u8]) -> usize {
-    let len = src.len().min(dst.len());
-    let prefix = vector_prefix(len);
-    let (low, high) = if low <= high {
-        (low, high)
-    } else {
-        (high, low)
-    };
-    let low_vector = u8x16::splat(low);
-    let high_vector = u8x16::splat(high);
-    for (src, dst) in src[..prefix]
-        .chunks_exact(U8_LANES)
-        .zip(dst[..prefix].chunks_exact_mut(U8_LANES))
-    {
-        store(load(src).max(low_vector).min(high_vector), dst);
-    }
-    for (src, dst) in src[prefix..len].iter().zip(&mut dst[prefix..len]) {
-        *dst = (*src).clamp(low, high);
-    }
-    len
 }
 
 /// Saturating-subtracts a constant from the vector prefix of an in-place row.

@@ -98,20 +98,6 @@ fn gradient_3x3_oracle(
     ((gx.unsigned_abs() + gy.unsigned_abs()) / divisor).min(255) as u8
 }
 
-fn hysteresis_mask_oracle(prev: &[u8], current: &[u8], next: &[u8], width: usize, x: usize) -> u8 {
-    if current[x] == 2 {
-        return 255;
-    }
-    if current[x] != 1 {
-        return 0;
-    }
-    let x0 = x.saturating_sub(1);
-    let x1 = x.saturating_add(1).min(width.saturating_sub(1));
-    let keep =
-        prev[x0..=x1].contains(&2) || current[x0..=x1].contains(&2) || next[x0..=x1].contains(&2);
-    0u8.wrapping_sub(keep as u8)
-}
-
 fn threshold_state_oracle(delta: u8, low: u8, high: u8) -> u8 {
     if delta >= high {
         2
