@@ -351,7 +351,7 @@ version = "1.0.0"
 dependencies = [
  "serde",
  "serde_json",
- "styx",
+ "styx-core-rs",
  "thiserror",
 ]
 
@@ -420,7 +420,7 @@ dependencies = [
  "eidos-core",
  "rayon",
  "smallvec",
- "styx",
+ "styx-core-rs",
  "wide",
 ]
 
@@ -508,7 +508,7 @@ dependencies = [
  "eidos-frame",
  "eidos-geometry",
  "smallvec",
- "styx",
+ "styx-core-rs",
 ]
 
 [[package]]

@@ -11,7 +11,7 @@ use eidos_frame::{FrameFormatClass, FrameRoi, visible_row_bytes};
 use eidos_geometry::{LineSegment, PointF, PointI, Quad, RectI};
 use smallvec::smallvec;
 use std::sync::Arc;
-use styx::core::buffer::ExternalBacking;
+use styx_core::buffer::ExternalBacking;
 
 use crate::patterns::{fill_first_plane, pattern_value};
 

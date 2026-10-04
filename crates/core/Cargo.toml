@@ -10,7 +10,7 @@ description = "Shared core types for the Eidos workspace."
 
 [dependencies]
 serde = { workspace = true, optional = true }
-styx.workspace = true
+styx-core.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]

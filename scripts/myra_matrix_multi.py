@@ -843,7 +843,10 @@ def git_output(*args: str) -> str:
 
 def styx_revision() -> str:
     lock = (ROOT / "Cargo.lock").read_text()
-    match = re.search(r'name = "styx"\nversion = "([^"]+)"\nsource = "([^"]+)"', lock)
+    # The frame types come from styx-core-rs; older locks only name `styx`.
+    match = re.search(r'name = "styx-core-rs"\nversion = "([^"]+)"\nsource = "([^"]+)"', lock) or re.search(
+        r'name = "styx"\nversion = "([^"]+)"\nsource = "([^"]+)"', lock
+    )
     return f"{match.group(1)} {match.group(2)}" if match else "unknown"
 
 

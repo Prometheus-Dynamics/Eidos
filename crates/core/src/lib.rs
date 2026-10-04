@@ -5,7 +5,7 @@
 //! not own image-processing algorithms, detector orchestration, codec loading,
 //! or facade policy.
 
-pub use styx::core::{
+pub use styx_core::{
     buffer::{
         BufferPool, ExternalBacking, FrameAllocation, FrameLease, FrameLeaseDescriptor, FrameMeta,
         FrameMutability, FramePlaneDescriptor, FramePlaneShape, FrameResidency,

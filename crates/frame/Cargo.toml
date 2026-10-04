@@ -12,7 +12,7 @@ description = "FrameLease validation and access helpers for Eidos."
 eidos-core.workspace = true
 rayon = { workspace = true, optional = true }
 smallvec.workspace = true
-styx.workspace = true
+styx-core.workspace = true
 wide = { workspace = true, optional = true }
 
 [features]
