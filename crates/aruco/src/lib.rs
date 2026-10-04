@@ -52,6 +52,7 @@ mod live_detector_impl;
 mod live_fastedge_runtime;
 mod mask_cached_grids;
 mod mask_prep;
+mod parallel;
 mod pose;
 mod predecode_pregate;
 mod predecode_variants;

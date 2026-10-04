@@ -1,7 +1,6 @@
 use crate::ArucoQuads;
 use crate::runtime_env::{CompactTraceParallelConfig, compact_trace_parallel_config};
 use eidos_mask::{BinaryRun, CompactRunImage};
-use rayon::prelude::*;
 
 use crate::live_fastedge_runtime::ParallelRoiTraceWorker;
 use crate::roi_frontend_env::{Frame, RoiBox, Scratch};
@@ -335,23 +334,21 @@ pub(crate) fn trace_roi_quads_compact_parallel_two(
             Vec::new()
         };
         let next_roi = std::sync::atomic::AtomicUsize::new(0);
-        workers[..active_workers]
-            .par_iter_mut()
-            .try_for_each(|worker| {
-                process_compact_trace_dynamic_assignments(
-                    worker,
-                    &next_roi,
-                    roi_order.as_slice(),
-                    frame_width,
-                    frame_height,
-                    runs,
-                    rois,
-                    min_mask_pixels,
-                    crop_foreground,
-                    trace_i16,
-                )
-            })
-            .map_err(std::io::Error::other)?;
+        crate::parallel::try_for_each_mut(&mut workers[..active_workers], |worker| {
+            process_compact_trace_dynamic_assignments(
+                worker,
+                &next_roi,
+                roi_order.as_slice(),
+                frame_width,
+                frame_height,
+                runs,
+                rois,
+                min_mask_pixels,
+                crop_foreground,
+                trace_i16,
+            )
+        })
+        .map_err(std::io::Error::other)?;
     } else {
         for worker in workers.iter_mut().take(active_workers) {
             worker.assignment_indices.clear();
@@ -378,7 +375,7 @@ pub(crate) fn trace_roi_quads_compact_parallel_two(
         }
         if active_workers == 2 {
             let (left, right) = workers[..2].split_at_mut(1);
-            let (left_result, right_result) = rayon::join(
+            let (left_result, right_result) = crate::parallel::join(
                 || {
                     process_compact_trace_assignments(
                         &mut left[0],
@@ -407,21 +404,19 @@ pub(crate) fn trace_roi_quads_compact_parallel_two(
             left_result.map_err(std::io::Error::other)?;
             right_result.map_err(std::io::Error::other)?;
         } else {
-            workers[..active_workers]
-                .par_iter_mut()
-                .try_for_each(|worker| {
-                    process_compact_trace_assignments(
-                        worker,
-                        frame_width,
-                        frame_height,
-                        runs,
-                        rois,
-                        min_mask_pixels,
-                        crop_foreground,
-                        trace_i16,
-                    )
-                })
-                .map_err(std::io::Error::other)?;
+            crate::parallel::try_for_each_mut(&mut workers[..active_workers], |worker| {
+                process_compact_trace_assignments(
+                    worker,
+                    frame_width,
+                    frame_height,
+                    runs,
+                    rois,
+                    min_mask_pixels,
+                    crop_foreground,
+                    trace_i16,
+                )
+            })
+            .map_err(std::io::Error::other)?;
         }
     }
 

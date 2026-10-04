@@ -1201,7 +1201,7 @@ pub(crate) fn trace_current_labeled_fused_runs_component_hull_dp_quads(
     if parallel_hull {
         let mid = hull_roots.len() / 2;
         let (left_roots, right_roots) = hull_roots.split_at(mid);
-        let (mut left, mut right) = rayon::join(
+        let (mut left, mut right) = crate::parallel::join(
             || {
                 collect_current_hull_dp_quads_for_roots(
                     scratch,

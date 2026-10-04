@@ -2782,30 +2782,6 @@ fn full_packed_word_split_y(height: usize) -> Option<usize> {
     )
 }
 
-#[cfg(test)]
-mod packed_word_split_tests {
-    use super::*;
-
-    #[test]
-    fn full_packed_word_split_is_valid_at_small_frame_boundaries() {
-        for height in 0..=96 {
-            let split = full_packed_word_split_y(height);
-            if height < 2 {
-                assert_eq!(split, None, "height {height}");
-            } else {
-                let split = split.expect("height supports two non-empty ranges");
-                assert!(
-                    split > 0 && split < height,
-                    "height {height}, split {split}"
-                );
-                if height >= MASK_TILE {
-                    assert_eq!(split % (MASK_TILE / 2), 0, "height {height}");
-                }
-            }
-        }
-    }
-}
-
 #[cfg(all(test, feature = "rayon"))]
 fn prepare_band_local_grids(
     frame: &Frame,
@@ -2932,124 +2908,6 @@ fn band_local_build_args<'a>(
         shifted_mins: &grids.shifted_mins,
         cell_mins: &grids.cell_mins,
         cell_maxs: &grids.cell_maxs,
-    }
-}
-
-#[cfg(all(test, feature = "rayon"))]
-mod band_local_prep_tests {
-    use super::*;
-    use std::sync::Arc;
-
-    fn prepare_full_grids(frame: &Frame) -> BandLocalGridWorkspace {
-        let mut grids = BandLocalGridWorkspace::default();
-        let cells =
-            eidos_mask::ImageCellGridStatsBuilder::new(eidos_mask::ImageCellGridStatsBuildConfig {
-                cell_size: 16,
-            })
-            .build(
-                eidos_mask::ImageCellGridStatsBuildArgs {
-                    src: frame.gray.as_ref(),
-                    width: frame.width,
-                    height: frame.height,
-                    sums: &mut grids.cell_sums,
-                    mins: &mut grids.cell_mins,
-                    maxs: &mut grids.cell_maxs,
-                },
-                &mut grids.cell_stats,
-            )
-            .unwrap();
-        for (shift, means, backgrounds, ranges, mins, scratch) in [
-            (
-                0,
-                &mut grids.regular_means,
-                &mut grids.regular_backgrounds,
-                &mut grids.regular_ranges,
-                &mut grids.regular_mins,
-                &mut grids.regular_grid,
-            ),
-            (
-                MASK_TILE / 2,
-                &mut grids.shifted_means,
-                &mut grids.shifted_backgrounds,
-                &mut grids.shifted_ranges,
-                &mut grids.shifted_mins,
-                &mut grids.shifted_grid,
-            ),
-        ] {
-            eidos_mask::CellStatsTileGridBuilder::new(eidos_mask::CellStatsTileGridBuildConfig {
-                tile_size: MASK_TILE,
-                cell_size: 16,
-                x_shift: shift,
-                y_shift: shift,
-                smooth_radius: 1,
-            })
-            .build(
-                eidos_mask::CellStatsTileGridBuildArgs {
-                    cell_sums: &grids.cell_sums,
-                    cell_mins: &grids.cell_mins,
-                    cell_maxs: &grids.cell_maxs,
-                    cell_cols: cells.cols,
-                    width: frame.width,
-                    height: frame.height,
-                    means,
-                    backgrounds,
-                    ranges,
-                    mins,
-                },
-                scratch,
-            )
-            .unwrap();
-        }
-        grids
-    }
-
-    fn assert_band_mask_matches_full(frame: &Frame, y_start: usize, y_end: usize) {
-        let full = prepare_full_grids(frame);
-        let mut local = BandLocalGridWorkspace::default();
-        prepare_band_local_grids(frame, y_start, y_end, &mut local).unwrap();
-        let config = labeled_rowrun_range_config(MASK_TILE, 6, 11, false, false)
-            .packed_word_build_config(frame.width);
-        let builder = eidos_mask::ThresholdActiveCellPackedWordMaskBuilder::new(config);
-        let mut expected = eidos_mask::BitMaskImage::default();
-        let mut actual = eidos_mask::BitMaskImage::default();
-        let mut expected_scratch = eidos_mask::ThresholdActiveCellPackedWordMaskScratch::default();
-        let mut actual_scratch = eidos_mask::ThresholdActiveCellPackedWordMaskScratch::default();
-        builder
-            .build_local_band_for_ccl(
-                band_local_build_args(frame, y_start, y_end, &full),
-                &mut expected,
-                &mut expected_scratch,
-            )
-            .unwrap();
-        builder
-            .build_local_band_for_ccl(
-                band_local_build_args(frame, y_start, y_end, &local),
-                &mut actual,
-                &mut actual_scratch,
-            )
-            .unwrap();
-        assert_eq!(actual, expected, "band {y_start}..{y_end}");
-    }
-
-    #[test]
-    fn band_local_halo_matches_full_grid_packed_masks() {
-        for (width, height, split) in [(63, 95, 48), (65, 97, 48), (129, 161, 80)] {
-            let gray: Arc<[u8]> = (0..width * height)
-                .map(|index| {
-                    let x = index % width;
-                    let y = index / width;
-                    ((x * 37 + y * 19 + x * y * 3) & 0xff) as u8
-                })
-                .collect::<Vec<_>>()
-                .into();
-            let frame = Frame {
-                width,
-                height,
-                gray,
-            };
-            assert_band_mask_matches_full(&frame, 0, split);
-            assert_band_mask_matches_full(&frame, split, height);
-        }
     }
 }
 
@@ -4092,4 +3950,146 @@ fn probe_full_packed_word_frontend(
             .extend_from_slice(components.items.as_slice());
     }
     std::hint::black_box(checksum);
+}
+
+#[cfg(test)]
+mod packed_word_split_tests {
+    use super::*;
+
+    #[test]
+    fn full_packed_word_split_is_valid_at_small_frame_boundaries() {
+        for height in 0..=96 {
+            let split = full_packed_word_split_y(height);
+            if height < 2 {
+                assert_eq!(split, None, "height {height}");
+            } else {
+                let split = split.expect("height supports two non-empty ranges");
+                assert!(
+                    split > 0 && split < height,
+                    "height {height}, split {split}"
+                );
+                if height >= MASK_TILE {
+                    assert_eq!(split % (MASK_TILE / 2), 0, "height {height}");
+                }
+            }
+        }
+    }
+}
+
+#[cfg(all(test, feature = "rayon"))]
+mod band_local_prep_tests {
+    use super::*;
+    use std::sync::Arc;
+
+    fn prepare_full_grids(frame: &Frame) -> BandLocalGridWorkspace {
+        let mut grids = BandLocalGridWorkspace::default();
+        let cells =
+            eidos_mask::ImageCellGridStatsBuilder::new(eidos_mask::ImageCellGridStatsBuildConfig {
+                cell_size: 16,
+            })
+            .build(
+                eidos_mask::ImageCellGridStatsBuildArgs {
+                    src: frame.gray.as_ref(),
+                    width: frame.width,
+                    height: frame.height,
+                    sums: &mut grids.cell_sums,
+                    mins: &mut grids.cell_mins,
+                    maxs: &mut grids.cell_maxs,
+                },
+                &mut grids.cell_stats,
+            )
+            .unwrap();
+        for (shift, means, backgrounds, ranges, mins, scratch) in [
+            (
+                0,
+                &mut grids.regular_means,
+                &mut grids.regular_backgrounds,
+                &mut grids.regular_ranges,
+                &mut grids.regular_mins,
+                &mut grids.regular_grid,
+            ),
+            (
+                MASK_TILE / 2,
+                &mut grids.shifted_means,
+                &mut grids.shifted_backgrounds,
+                &mut grids.shifted_ranges,
+                &mut grids.shifted_mins,
+                &mut grids.shifted_grid,
+            ),
+        ] {
+            eidos_mask::CellStatsTileGridBuilder::new(eidos_mask::CellStatsTileGridBuildConfig {
+                tile_size: MASK_TILE,
+                cell_size: 16,
+                x_shift: shift,
+                y_shift: shift,
+                smooth_radius: 1,
+            })
+            .build(
+                eidos_mask::CellStatsTileGridBuildArgs {
+                    cell_sums: &grids.cell_sums,
+                    cell_mins: &grids.cell_mins,
+                    cell_maxs: &grids.cell_maxs,
+                    cell_cols: cells.cols,
+                    width: frame.width,
+                    height: frame.height,
+                    means,
+                    backgrounds,
+                    ranges,
+                    mins,
+                },
+                scratch,
+            )
+            .unwrap();
+        }
+        grids
+    }
+
+    fn assert_band_mask_matches_full(frame: &Frame, y_start: usize, y_end: usize) {
+        let full = prepare_full_grids(frame);
+        let mut local = BandLocalGridWorkspace::default();
+        prepare_band_local_grids(frame, y_start, y_end, &mut local).unwrap();
+        let config = labeled_rowrun_range_config(MASK_TILE, 6, 11, false, false)
+            .packed_word_build_config(frame.width);
+        let builder = eidos_mask::ThresholdActiveCellPackedWordMaskBuilder::new(config);
+        let mut expected = eidos_mask::BitMaskImage::default();
+        let mut actual = eidos_mask::BitMaskImage::default();
+        let mut expected_scratch = eidos_mask::ThresholdActiveCellPackedWordMaskScratch::default();
+        let mut actual_scratch = eidos_mask::ThresholdActiveCellPackedWordMaskScratch::default();
+        builder
+            .build_local_band_for_ccl(
+                band_local_build_args(frame, y_start, y_end, &full),
+                &mut expected,
+                &mut expected_scratch,
+            )
+            .unwrap();
+        builder
+            .build_local_band_for_ccl(
+                band_local_build_args(frame, y_start, y_end, &local),
+                &mut actual,
+                &mut actual_scratch,
+            )
+            .unwrap();
+        assert_eq!(actual, expected, "band {y_start}..{y_end}");
+    }
+
+    #[test]
+    fn band_local_halo_matches_full_grid_packed_masks() {
+        for (width, height, split) in [(63, 95, 48), (65, 97, 48), (129, 161, 80)] {
+            let gray: Arc<[u8]> = (0..width * height)
+                .map(|index| {
+                    let x = index % width;
+                    let y = index / width;
+                    ((x * 37 + y * 19 + x * y * 3) & 0xff) as u8
+                })
+                .collect::<Vec<_>>()
+                .into();
+            let frame = Frame {
+                width,
+                height,
+                gray,
+            };
+            assert_band_mask_matches_full(&frame, 0, split);
+            assert_band_mask_matches_full(&frame, split, height);
+        }
+    }
 }

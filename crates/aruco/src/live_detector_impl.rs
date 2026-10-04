@@ -5418,7 +5418,7 @@ impl LiveFastedgeDetector {
                     let component_finder = &mut self.component_finder;
                     let aux_quads = &mut self.variant_source_quads;
 
-                    let (trace_result, aux_result) = rayon::join(
+                    let (trace_result, aux_result) = crate::parallel::join(
                         || -> Result<std::time::Duration, String> {
                             let trace_compact_quads_start = Instant::now();
                             if live_config.disable_compact_trace {
