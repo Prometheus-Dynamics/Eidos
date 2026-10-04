@@ -156,6 +156,51 @@ fn rejects_gpu_only_frames_as_not_host_readable() {
     ));
 }
 
+fn dmabuf_luma(backing: Arc<dyn ExternalBacking>) -> FrameLease {
+    let format = MediaFormat::new(
+        FourCc::R8,
+        Resolution::new(4, 2).expect("resolution"),
+        ColorSpace::Unknown,
+    );
+    FrameLease::from_external(
+        FrameMeta::new(format, 0),
+        smallvec![PlaneLayout {
+            offset: 0,
+            len: 12,
+            stride: 6,
+        }],
+        backing,
+    )
+}
+
+#[test]
+fn reads_cpu_mapped_dmabuf_frames_in_place() {
+    let bytes: Vec<u8> = (0..12).collect();
+    let frame = dmabuf_luma(Arc::new(MappedDmabufBacking(bytes)));
+    assert_eq!(frame.residency(), FrameResidency::Dmabuf);
+    let readable = validate_readable(&frame).expect("mapped dma-buf is readable");
+    assert_eq!(readable.format_class(), FrameFormatClass::Luma8);
+    let rows = frame.visible_rows(0).expect("rows");
+    assert_eq!(rows.row(1).expect("row 1").data(), &[6, 7, 8, 9]);
+}
+
+#[test]
+fn rejects_unmapped_dmabuf_frames_as_not_host_readable() {
+    let frame = dmabuf_luma(Arc::new(UnmappedDmabufBacking));
+    assert!(matches!(
+        validate_readable(&frame),
+        Err(EidosError::FrameNotReadable {
+            residency: FrameResidency::Dmabuf
+        })
+    ));
+}
+
+#[test]
+fn rejects_mapped_dmabuf_frames_as_outputs() {
+    let mut frame = dmabuf_luma(Arc::new(MappedDmabufBacking(vec![0; 12])));
+    assert!(validate_writable(&mut frame).is_err());
+}
+
 #[test]
 fn rejects_compressed_frames_as_not_host_readable() {
     let frame = frame(FourCc::MJPG, 2, 2, 0);

@@ -37,6 +37,33 @@ impl ExternalBacking for GpuOnlyBacking {
     }
 }
 
+/// A dma-buf the CPU has mapped, as Styx maps ISP output: its planes read like
+/// heap memory.
+struct MappedDmabufBacking(Vec<u8>);
+
+impl ExternalBacking for MappedDmabufBacking {
+    fn plane_data(&self, index: usize) -> Option<&[u8]> {
+        (index == 0).then_some(self.0.as_slice())
+    }
+
+    fn residency(&self) -> FrameResidency {
+        FrameResidency::Dmabuf
+    }
+}
+
+/// A dma-buf the CPU has not mapped: no plane bytes.
+struct UnmappedDmabufBacking;
+
+impl ExternalBacking for UnmappedDmabufBacking {
+    fn plane_data(&self, _index: usize) -> Option<&[u8]> {
+        None
+    }
+
+    fn residency(&self) -> FrameResidency {
+        FrameResidency::Dmabuf
+    }
+}
+
 fn frame(fourcc: FourCc, width: u32, height: u32, stride: usize) -> FrameLease {
     frame_with_mutability(fourcc, width, height, stride, FrameMutability::Mutable)
 }

@@ -39,11 +39,34 @@ pub fn validate_readable_with_context<'a>(
 }
 
 pub fn validate_host_readable_layout(frame: &FrameLease) -> EidosResult<()> {
-    match frame.residency() {
-        FrameResidency::HostOwned | FrameResidency::HostExternal => {}
-        residency => return Err(EidosError::FrameNotReadable { residency }),
+    if !cpu_readable(frame) {
+        return Err(EidosError::FrameNotReadable {
+            residency: frame.residency(),
+        });
     }
     validate_frame_layout(frame)
+}
+
+/// Whether the CPU can read the frame's planes in place. Residency says where
+/// the memory lives, not whether it is mapped: a dma-buf that Styx maps
+/// CPU-cached (ISP output, a `FrameClient` frame) reads like heap memory, so it
+/// counts once Styx reports it readable or its backing yields every plane's
+/// bytes. GPU textures and compressed packets have no plane bytes to read.
+fn cpu_readable(frame: &FrameLease) -> bool {
+    match frame.residency() {
+        FrameResidency::HostOwned | FrameResidency::HostExternal => true,
+        FrameResidency::Dmabuf => {
+            let layouts = frame.layout_slice();
+            frame.can_read_planes()
+                || (!layouts.is_empty()
+                    && frame
+                        .planes()
+                        .iter()
+                        .zip(layouts)
+                        .all(|(plane, layout)| plane.data().len() == layout.len))
+        }
+        FrameResidency::GpuTexture | FrameResidency::CompressedPacket => false,
+    }
 }
 
 pub fn validate_writable(frame: &mut FrameLease) -> EidosResult<WritableFrame<'_>> {
