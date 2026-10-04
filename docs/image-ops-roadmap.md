@@ -119,6 +119,43 @@ Blocked on layer primitives the agents reported:
    - A route is done only when it is byte-identical to scalar and never
      slower than scalar.
 
+## 1b. ArUco staged pipeline stages (2026-10-03)
+
+The staged ArUco path (`ArucoMaskPrep` and `CandidateQuadFinder` on a
+half-size plane, rescaled quads, then decode on the full frame) gained
+public, caller-scratch stages and a safer default. Each stage reads a
+one-byte luma `FrameLease` (R8, GREY, NV12 luma) in place, tight or strided,
+and makes no heap allocation per call once its output has grown.
+
+- **Decode default (changed).** `QuadDetectionDecoder::new` and
+  `ArucoDetectorConfig::default` use `QuadDecodePolicy::ADAPTIVE`: 3x3-mean
+  cells thresholded per quad with Otsu over the whole grid (border
+  included), then marker validation. The old default stays available as
+  `QuadDecodePolicy::POINT_128` (`new_with_policy`, or the new
+  `ArucoDetectorConfig::decode` field); `new_with_config` is unchanged and
+  adds validation only through `with_validation`. `Mean3x3Otsu` was fixed:
+  it split the payload alone and read the Otsu level as bright.
+  `Mean3x3BestHamming` without validation is documented as unsafe for small
+  dictionaries.
+- **`MarkerValidator`** (also built into the decoder): OpenCV-equivalent
+  gates (convexity, perimeter rate, corner spacing, frame margin,
+  error-correction rate, border error rate) plus a class-mean contrast and a
+  payload check at the grid's own midpoint. Rejections carry a
+  `MarkerRejectReason`.
+- **`CornerRefiner`**: two-pass edge-fit sub-pixel corners into
+  `RefinedCorners` (f32, parallel to the detections);
+  `TagPoseEstimator::apply_refined_into` takes them.
+- **`rayon` is optional in `eidos-aruco`**; without the feature it is not
+  linked, and fork-join sites run serially.
+
+Evidence: `aruco_replay_staged` on two 20-frame replay sets of markers
+composited over real OV9782 backgrounds (4x4_50, 36h11) keeps 55/60 and
+58/60 with 0 false positives (`Mean3x3BestHamming` alone: 68 on 4x4_50);
+refined corners are 0.55 px median from truth on 36h11 and 0.20 px from
+OpenCV `cornerSubPix`. Open: CM5 timing of decode, validation and
+refinement (host: about 0.03-0.04 ms decode, 0.01 ms separate validation,
+0.09-0.15 ms refinement for three markers).
+
 ## 1. Remaining work at a glance
 
 ### Scope headline

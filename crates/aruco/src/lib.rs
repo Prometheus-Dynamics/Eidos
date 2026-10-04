@@ -1,3 +1,26 @@
+//! ArUco and AprilTag dictionaries, marker decode, validation, sub-pixel
+//! corners and pose.
+//!
+//! The staged pipeline is a chain of `apply_into` stages with caller-held
+//! outputs:
+//!
+//! 1. [`ArucoMaskPrep`] thresholds a luma plane (often a half-size one);
+//! 2. [`CandidateQuadFinder`] finds candidate quads in the mask (rescale them
+//!    with [`scale_coord_between_levels`] when the mask is smaller than the
+//!    decode frame);
+//! 3. [`QuadDetectionDecoder`] samples each quad's bit grid and decodes it.
+//!    The default, [`QuadDecodePolicy::ADAPTIVE`], thresholds each quad with
+//!    Otsu over its whole grid and validates every decode with
+//!    [`MarkerValidationConfig::DEFAULT`];
+//! 4. [`MarkerValidator`] runs the same validation as its own stage, for
+//!    decoders with validation off;
+//! 5. [`CornerRefiner`] fits sub-pixel corners into [`RefinedCorners`];
+//! 6. [`TagPoseEstimator`] estimates poses from integer or refined corners.
+//!
+//! Decode, validation and refinement read one-byte luma planes (R8, GREY,
+//! NV12 luma) in place, tight or strided. The `rayon` feature is optional;
+//! without it the crate does not link rayon.
+
 pub use eidos_calibration::{
     CameraCalibration, CameraIntrinsics, DistortionCoefficients, LensModel,
 };
