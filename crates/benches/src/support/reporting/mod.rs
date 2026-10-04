@@ -477,7 +477,7 @@ fn detected_x86_backend(backend: X86Feature) -> &'static str {
     #[cfg(all(feature = "neon", target_arch = "aarch64"))]
     {
         let _ = backend;
-        return eidos_core::detected_neon_features().backend_label(NeonFeature::Neon);
+        eidos_core::detected_neon_features().backend_label(NeonFeature::Neon)
     }
 
     #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
@@ -500,7 +500,7 @@ fn detected_x86_backend_with_fallback(primary: X86Feature, fallback: X86Feature)
     #[cfg(all(feature = "neon", target_arch = "aarch64"))]
     {
         let _ = (primary, fallback);
-        return eidos_core::detected_neon_features().backend_label(NeonFeature::Neon);
+        eidos_core::detected_neon_features().backend_label(NeonFeature::Neon)
     }
 
     #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]

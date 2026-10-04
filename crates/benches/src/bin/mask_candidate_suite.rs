@@ -1093,6 +1093,11 @@ fn default_candidates() -> Vec<Candidate> {
     out
 }
 
+#[cfg(any(
+    feature = "simd",
+    all(feature = "neon", target_arch = "aarch64"),
+    all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))
+))]
 fn push_non_scalar_candidate_set(out: &mut Vec<Candidate>, backend: RawMaskCandidateBackend) {
     for (family, kind, visual_kind) in [
         (
@@ -1244,6 +1249,11 @@ fn push_non_scalar_candidate_set(out: &mut Vec<Candidate>, backend: RawMaskCandi
     push_morphology_candidates(out, backend);
 }
 
+#[cfg(any(
+    feature = "simd",
+    all(feature = "neon", target_arch = "aarch64"),
+    all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))
+))]
 fn push_morphology_candidates(out: &mut Vec<Candidate>, backend: RawMaskCandidateBackend) {
     for kind in [
         RawMaskCandidateKind::MorphContrastMask {

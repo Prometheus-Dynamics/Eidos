@@ -30,7 +30,7 @@ fn expected_backend(feature: eidos_core::X86Feature) -> &'static str {
     #[cfg(all(feature = "neon", target_arch = "aarch64"))]
     {
         let _ = feature;
-        return eidos_core::detected_neon_features().backend_label(eidos_core::NeonFeature::Neon);
+        eidos_core::detected_neon_features().backend_label(eidos_core::NeonFeature::Neon)
     }
 
     #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
@@ -55,7 +55,7 @@ fn expected_backend_with_fallback(
     #[cfg(all(feature = "neon", target_arch = "aarch64"))]
     {
         let _ = (primary, fallback);
-        return eidos_core::detected_neon_features().backend_label(eidos_core::NeonFeature::Neon);
+        eidos_core::detected_neon_features().backend_label(eidos_core::NeonFeature::Neon)
     }
 
     #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
@@ -130,18 +130,18 @@ fn expected_vector_route(
     #[cfg(all(feature = "neon", target_arch = "aarch64"))]
     {
         let _ = (feature, scalar_label);
-        return "neon";
+        "neon"
     }
-    #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
-    if eidos_core::detected_x86_features().supports(feature) {
-        return eidos_core::detected_x86_features().backend_label(feature);
-    }
-    #[cfg(feature = "simd")]
-    if eidos_frame::row_kernels::simd::is_hardware_accelerated() {
-        return "portable-simd";
-    }
-    #[allow(unreachable_code)]
+    #[cfg(not(all(feature = "neon", target_arch = "aarch64")))]
     {
+        #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
+        if eidos_core::detected_x86_features().supports(feature) {
+            return eidos_core::detected_x86_features().backend_label(feature);
+        }
+        #[cfg(feature = "simd")]
+        if eidos_frame::row_kernels::simd::is_hardware_accelerated() {
+            return "portable-simd";
+        }
         let _ = feature;
         scalar_label
     }
