@@ -57,9 +57,8 @@ OpenCV-time / Eidos-time geomean (was = 2026-09-29):
 
 ## Styx follow-up
 
-- [ ] Once Styx `dev` is pushed with `1964e9c` (`CpuAccess`, `FrameLease::cpu_access()`), run
-      `cargo update -p styx-core-rs`. Then reduce `cpu_readable` in `crates/frame/src/validation/mod.rs`
-      to `frame.can_read_planes()`, dropping the `plane_data` probe fallback.
+- [x] Bumped `styx-core-rs` to Styx `dev` `50e9e8a` (`CpuAccess`); `cpu_readable` now keys on
+      `frame.can_read_planes()` alone.
 - [ ] Consider honouring `CpuAccess::Uncached` (readable but slow): copy once before multi-pass ops.
 
 ## Optional cleanups

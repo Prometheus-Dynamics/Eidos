@@ -7,8 +7,8 @@
 
 pub use styx_core::{
     buffer::{
-        BufferPool, ExternalBacking, FrameAllocation, FrameLease, FrameLeaseDescriptor, FrameMeta,
-        FrameMutability, FramePlaneDescriptor, FramePlaneShape, FrameResidency,
+        BufferPool, CpuAccess, ExternalBacking, FrameAllocation, FrameLease, FrameLeaseDescriptor,
+        FrameMeta, FrameMutability, FramePlaneDescriptor, FramePlaneShape, FrameResidency,
         FrameValidationError, Plane, PlaneLayout, PlaneMut, VisibleRow, VisibleRowMut, VisibleRows,
         VisibleRowsMut, plane_layout_from_dims, plane_layout_with_stride,
     },

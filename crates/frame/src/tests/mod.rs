@@ -4,7 +4,7 @@ use eidos_core::{
 };
 use smallvec::smallvec;
 use std::sync::Arc;
-use styx_core::buffer::ExternalBacking;
+use styx_core::buffer::{CpuAccess, ExternalBacking};
 mod allocation;
 mod backend_tally;
 mod frame_formats;
@@ -48,6 +48,10 @@ impl ExternalBacking for MappedDmabufBacking {
 
     fn residency(&self) -> FrameResidency {
         FrameResidency::Dmabuf
+    }
+
+    fn cpu_access(&self) -> CpuAccess {
+        CpuAccess::Cached
     }
 }
 
