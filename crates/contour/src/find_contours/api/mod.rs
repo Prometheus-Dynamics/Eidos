@@ -1,5 +1,5 @@
 pub(crate) use super::*;
-pub(crate) use crate::types::LabelPlane;
+pub(crate) use crate::types::{LabelPlane, RowSliceBuffer};
 pub(crate) use crate::{
     Contour, ContourApproximationMode, ContourConnectivity, ContourFinder, ContourFinderArgs,
     ContourFinderConfig, ContourFinderMetricsOutput, ContourFinderOutput, ContourFinderRoiArgs,
@@ -10,7 +10,6 @@ pub(crate) use eidos_core::{
     CvDimensions, CvOperationId, CvPathDeclaration, CvPathKind, EidosError, FourCc,
 };
 pub(crate) use eidos_frame::validate_mask_dst;
-pub(crate) use smallvec::SmallVec;
 pub(crate) use std::mem::size_of;
 pub(crate) use std::time::Instant;
 

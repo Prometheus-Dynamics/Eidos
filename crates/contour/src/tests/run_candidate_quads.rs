@@ -1,0 +1,199 @@
+use super::*;
+use crate::run_outer_contours::{
+    RunComponentGate, RunOuterContourScratch, trace_run_outer_contours,
+};
+use eidos_core::MaskFrame;
+use eidos_mask::CompactRunImage;
+use eidos_test_fixtures::{FixtureSize, FrameFixture};
+
+/// Small deterministic generator so the cases are reproducible.
+struct Lcg(u64);
+
+impl Lcg {
+    fn next(&mut self) -> u32 {
+        self.0 = self
+            .0
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        (self.0 >> 33) as u32
+    }
+
+    fn below(&mut self, bound: u32) -> u32 {
+        self.next() % bound.max(1)
+    }
+}
+
+/// Random rectangles, rings and speckle, so the masks have nested
+/// components, holes, diagonal joins and frame-touching blobs.
+fn random_mask_bytes(rng: &mut Lcg, width: usize, height: usize) -> Vec<u8> {
+    let mut data = vec![0u8; width * height];
+    let shapes = 1 + rng.below(8);
+    for _ in 0..shapes {
+        let x0 = rng.below(width as u32) as usize;
+        let y0 = rng.below(height as u32) as usize;
+        let x1 = (x0 + 1 + rng.below(width as u32) as usize).min(width);
+        let y1 = (y0 + 1 + rng.below(height as u32) as usize).min(height);
+        let ring = rng.below(3) == 0;
+        let value = if rng.below(5) == 0 { 0 } else { 255 };
+        for y in y0..y1 {
+            for x in x0..x1 {
+                let edge = x == x0 || y == y0 || x + 1 == x1 || y + 1 == y1;
+                if !ring || edge {
+                    data[y * width + x] = value;
+                }
+            }
+        }
+    }
+    let density = rng.below(60);
+    for value in &mut data {
+        if rng.below(100) < density / 2 {
+            *value = if rng.below(2) == 0 {
+                0
+            } else {
+                1 + rng.below(255) as u8
+            };
+        }
+    }
+    data
+}
+
+fn mask_from_bytes(data: &[u8], width: usize, height: usize, padding: usize) -> MaskFrame {
+    let mut mask = FrameFixture::new(FixtureSize {
+        width: width as u32,
+        height: height as u32,
+    })
+    .stride_padding(padding)
+    .build_mask()
+    .expect("mask");
+    mask.as_frame_mut()
+        .visible_rows_mut(0)
+        .expect("rows")
+        .for_each_row_mut(|y, mut row| {
+            row.data()[..width].copy_from_slice(&data[y * width..(y + 1) * width]);
+        });
+    mask
+}
+
+fn mask_contours(mask: &MaskFrame, approximation: ContourApproximationMode) -> Vec<Vec<PointI>> {
+    let mut finder = ContourFinder::new(ContourFinderConfig {
+        external_only: true,
+        algorithm: ContourTraceAlgorithm::SuzukiAbeCcompBorderFollowing,
+        approximation,
+        ..ContourFinderConfig::default()
+    });
+    finder
+        .apply(ContourFinderArgs { mask })
+        .expect("contours")
+        .items
+        .iter()
+        .map(|contour| contour.points.clone())
+        .collect()
+}
+
+fn run_contours(
+    runs: &CompactRunImage,
+    gate: RunComponentGate,
+    chain_approx_simple: bool,
+    scratch: &mut RunOuterContourScratch,
+) -> Vec<Vec<PointI>> {
+    let mut contours = Vec::new();
+    trace_run_outer_contours(runs, gate, chain_approx_simple, scratch, |contour, _| {
+        contours.push(contour.points.clone());
+    });
+    contours
+}
+
+#[test]
+fn run_outer_contours_match_mask_suzuki_external_contours() {
+    let mut rng = Lcg(0x5eed_1234);
+    let mut scratch = RunOuterContourScratch::default();
+    let mut runs = CompactRunImage::default();
+    let no_gate = RunComponentGate {
+        min_width: 0,
+        min_height: 0,
+    };
+    for case in 0..1500 {
+        let width = 1 + rng.below(40) as usize;
+        let height = 1 + rng.below(30) as usize;
+        let data = random_mask_bytes(&mut rng, width, height);
+        let mask = mask_from_bytes(&data, width, height, case % 3);
+        runs.rebuild_from_mask(&mask).expect("runs");
+        for (approximation, simple) in [
+            (ContourApproximationMode::ChainApproxSimple, true),
+            (ContourApproximationMode::None, false),
+        ] {
+            let expected = mask_contours(&mask, approximation);
+            let actual = run_contours(&runs, no_gate, simple, &mut scratch);
+            assert_eq!(
+                actual, expected,
+                "case {case} {width}x{height} simple={simple} mask={data:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn run_candidate_quads_match_mask_candidate_quads() {
+    let mut rng = Lcg(0xa5a5_0042);
+    let mut runs = CompactRunImage::default();
+    let config = ContourCandidateQuadFinderConfig::default();
+    let mut mask_finder = ContourCandidateQuadFinder::new(config);
+    let mut run_finder = ContourCandidateQuadFinder::new(config);
+    let mut quads = Vec::new();
+    for case in 0..800 {
+        let width = 4 + rng.below(90) as usize;
+        let height = 4 + rng.below(70) as usize;
+        let data = random_mask_bytes(&mut rng, width, height);
+        let mask = mask_from_bytes(&data, width, height, case % 2);
+        runs.rebuild_from_mask(&mask).expect("runs");
+        let (expected, _) = mask_finder
+            .apply(ContourCandidateQuadFinderArgs { mask: &mask })
+            .expect("mask quads");
+        quads.clear();
+        let report = run_finder
+            .apply_runs_quads_into(&runs, &mut quads)
+            .expect("run quads");
+        assert_eq!(quads, expected.items, "case {case} {width}x{height}");
+        assert_eq!(report.accepted_count, quads.len());
+        assert!(report.traced_component_count <= report.component_count);
+        assert!(report.contour_count >= report.traced_component_count);
+    }
+}
+
+#[test]
+fn run_candidate_quads_reject_unsupported_contour_setups() {
+    let runs = CompactRunImage::new(4, 4);
+    let mut quads = Vec::new();
+    let mut holes = ContourCandidateQuadFinder::new_with_external_only(
+        ContourCandidateQuadFinderConfig::default(),
+        false,
+    );
+    assert!(holes.apply_runs_quads_into(&runs, &mut quads).is_err());
+    let mut raster = ContourCandidateQuadFinder::new(ContourCandidateQuadFinderConfig {
+        contour_algorithm: ContourTraceAlgorithm::RasterBoundaryScan,
+        ..ContourCandidateQuadFinderConfig::default()
+    });
+    assert!(raster.apply_runs_quads_into(&runs, &mut quads).is_err());
+}
+
+#[test]
+fn run_candidate_quads_handle_empty_and_full_frames() {
+    let mut finder = ContourCandidateQuadFinder::new(ContourCandidateQuadFinderConfig::default());
+    let mut mask_finder =
+        ContourCandidateQuadFinder::new(ContourCandidateQuadFinderConfig::default());
+    let mut runs = CompactRunImage::default();
+    let mut quads = Vec::new();
+    for (width, height, value) in [(9, 7, 0u8), (9, 7, 255), (1, 1, 255), (5, 1, 255)] {
+        let data = vec![value; width * height];
+        let mask = mask_from_bytes(&data, width, height, 1);
+        runs.rebuild_from_mask(&mask).expect("runs");
+        let (expected, _) = mask_finder
+            .apply(ContourCandidateQuadFinderArgs { mask: &mask })
+            .expect("mask quads");
+        quads.clear();
+        finder
+            .apply_runs_quads_into(&runs, &mut quads)
+            .expect("run quads");
+        assert_eq!(quads, expected.items, "{width}x{height} value {value}");
+    }
+}

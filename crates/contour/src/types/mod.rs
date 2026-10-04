@@ -109,6 +109,36 @@ pub struct ContourFinder {
     pub(crate) hierarchy: Vec<ContourHierarchyEntry>,
     pub(crate) contour_measurements: ContourMeasurements,
     pub(crate) metrics: CvMetricsState,
+    pub(crate) row_slices: RowSliceBuffer,
+    pub(crate) cropped_row_slices: RowSliceBuffer,
+}
+
+/// Reusable storage for the per-call lists of mask row slices, so frames
+/// taller than any inline capacity are traced without a heap allocation per
+/// call.
+#[derive(Default)]
+pub(crate) struct RowSliceBuffer {
+    storage: Vec<&'static [u8]>,
+}
+
+impl RowSliceBuffer {
+    /// An empty row list that reuses this buffer's allocation.
+    pub(crate) fn take<'a>(&mut self) -> Vec<&'a [u8]> {
+        recycle_row_slices(std::mem::take(&mut self.storage))
+    }
+
+    /// Hands a row list's allocation back for the next call.
+    pub(crate) fn restore(&mut self, rows: Vec<&[u8]>) {
+        self.storage = recycle_row_slices(rows);
+    }
+}
+
+/// Empties `rows` and re-types it for another borrow lifetime. Both element
+/// types have the same layout, so the standard library collects in place and
+/// keeps the allocation; no slice survives the conversion.
+fn recycle_row_slices<'b>(mut rows: Vec<&[u8]>) -> Vec<&'b [u8]> {
+    rows.clear();
+    rows.into_iter().map(|_| -> &'b [u8] { &[] }).collect()
 }
 
 /// Reusable contour tracing workspace.
@@ -5989,6 +6019,8 @@ pub struct DouglasPeuckerQuadScratch {
     pub(crate) input: Vec<PointI>,
     pub(crate) output: Vec<PointI>,
     pub(crate) work: Vec<PointI>,
+    pub(crate) hull: ConvexHullScratch,
+    pub(crate) hull_points: Vec<PointI>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]

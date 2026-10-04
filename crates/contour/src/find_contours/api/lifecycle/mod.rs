@@ -52,6 +52,8 @@ impl ContourFinder {
             hierarchy: Vec::new(),
             contour_measurements: ContourMeasurements::default(),
             metrics: eidos_core::CvMetricsState::new(CvOperationId::ContourFinder),
+            row_slices: RowSliceBuffer::default(),
+            cropped_row_slices: RowSliceBuffer::default(),
         }
     }
 

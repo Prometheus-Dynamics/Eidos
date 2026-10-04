@@ -2,13 +2,25 @@ use super::*;
 
 impl ContourFinder {
     pub fn apply(&mut self, args: ContourFinderArgs<'_>) -> EidosResult<&Contours> {
-        Ok(self.apply_with_metrics(args)?.contours)
+        self.apply_mask(args)?;
+        Ok(&self.contours)
     }
 
     pub fn apply_with_metrics(
         &mut self,
         args: ContourFinderArgs<'_>,
     ) -> EidosResult<ContourFinderMetricsOutput<'_>> {
+        self.apply_mask(args)?;
+        Ok(ContourFinderMetricsOutput {
+            contours: &self.contours,
+            measurements: &self.contour_measurements,
+            metrics: self.metrics.metrics().clone(),
+        })
+    }
+
+    /// Traces `args.mask` into the finder's contours and measurements,
+    /// leaving the metrics in place instead of cloning them out.
+    pub(crate) fn apply_mask(&mut self, args: ContourFinderArgs<'_>) -> EidosResult<()> {
         let descriptor = args.mask.as_frame().descriptor();
         let dimensions = CvDimensions::from(&descriptor);
         let timer = self
@@ -19,19 +31,7 @@ impl ContourFinder {
         let rows = args.mask.as_frame().visible_rows(0)?;
         let width = rows.row_bytes();
         let height = rows.len();
-        let mut mask_rows = SmallVec::<[&[u8]; 256]>::new();
-        for y in 0..height {
-            let row = rows.row(y).ok_or(EidosError::InvalidFrameDescriptor {
-                reason: "contour row is outside frame data",
-            })?;
-            mask_rows.push(row.data());
-        }
-        self.apply_rows(timer, kernel.path_kind, &mask_rows, width, height)?;
-        Ok(ContourFinderMetricsOutput {
-            contours: &self.contours,
-            measurements: &self.contour_measurements,
-            metrics: self.metrics.metrics().clone(),
-        })
+        self.apply_mask_rows(timer, kernel.path_kind, &rows, width, height)
     }
 
     pub fn apply_roi(&mut self, args: ContourFinderRoiArgs<'_>) -> EidosResult<&Contours> {
@@ -96,7 +96,7 @@ impl ContourFinder {
         };
         let timer = self.metrics.begin(FourCc::R8, FourCc::R8, dimensions, None);
         let kernel = contour_finder_kernel(FourCc::R8)?;
-        let mut mask_rows = SmallVec::<[&[u8]; 256]>::new();
+        let mut mask_rows = self.row_slices.take();
         for y in 0..height {
             let row_start = y * stride;
             mask_rows.push(&rows_data[row_start..row_start + width]);
@@ -107,6 +107,7 @@ impl ContourFinder {
             y: previous_offset.y.saturating_add(roi_offset.y),
         };
         let result = self.apply_rows(timer, kernel.path_kind, &mask_rows, width, height);
+        self.row_slices.restore(mask_rows);
         self.config.roi_offset = previous_offset;
         result?;
         Ok((&self.contours, &self.contour_measurements))
@@ -172,7 +173,7 @@ impl ContourFinder {
             return Ok((&self.contours, &self.contour_measurements));
         }
 
-        let mut mask_rows = SmallVec::<[&[u8]; 256]>::new();
+        let mut mask_rows = self.row_slices.take();
         for y in 0..height {
             let row_start = y * stride;
             mask_rows.push(&rows_data[row_start..row_start + width]);
@@ -185,12 +186,14 @@ impl ContourFinder {
                 self.apply_suzuki_ccomp_rows_no_metrics(&mask_rows, width, height)
             }
             _ => {
+                self.row_slices.restore(mask_rows);
                 self.config.roi_offset = previous_offset;
                 return self.apply_contiguous_rows_with_offset(
                     rows_data, stride, width, height, roi_offset,
                 );
             }
         };
+        self.row_slices.restore(mask_rows);
         self.config.roi_offset = previous_offset;
         result?;
         Ok((&self.contours, &self.contour_measurements))
@@ -401,7 +404,7 @@ impl ContourFinder {
         let x1 = roi_right as usize;
         let y0 = roi.y as usize;
         let y1 = roi_bottom as usize;
-        let mut mask_rows = SmallVec::<[&[u8]; 256]>::new();
+        let mut mask_rows = self.row_slices.take();
         for y in y0..y1 {
             let row = rows.row(y).ok_or(EidosError::InvalidFrameDescriptor {
                 reason: "contour ROI row is outside frame data",
@@ -420,9 +423,35 @@ impl ContourFinder {
             y: previous_offset.y.saturating_add(roi.y as i32),
         };
         let result = self.apply_rows(timer, kernel.path_kind, &mask_rows, width, height);
+        self.row_slices.restore(mask_rows);
         self.config.roi_offset = previous_offset;
         result?;
         Ok(())
+    }
+
+    /// Runs [`ContourFinder::apply_rows`] over the visible rows of a mask,
+    /// with the row list kept in reusable storage.
+    fn apply_mask_rows(
+        &mut self,
+        timer: eidos_core::CvTimer,
+        path_kind: eidos_core::CvPathKind,
+        rows: &eidos_core::VisibleRows<'_>,
+        width: usize,
+        height: usize,
+    ) -> EidosResult<()> {
+        let mut mask_rows = self.row_slices.take();
+        for y in 0..height {
+            let Some(row) = rows.row(y) else {
+                self.row_slices.restore(mask_rows);
+                return Err(EidosError::InvalidFrameDescriptor {
+                    reason: "contour row is outside frame data",
+                });
+            };
+            mask_rows.push(row.data());
+        }
+        let result = self.apply_rows(timer, path_kind, &mask_rows, width, height);
+        self.row_slices.restore(mask_rows);
+        result
     }
 
     fn apply_rows(

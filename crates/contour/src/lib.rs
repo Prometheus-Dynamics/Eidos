@@ -12,6 +12,7 @@ mod find_contours;
 mod indexed_candidate_merge;
 mod quad_mode;
 mod roi_mask;
+mod run_outer_contours;
 mod types;
 
 pub use analysis::{
@@ -30,7 +31,7 @@ pub use candidate_quads::{
     CompactRunRoiQuadTraceScratch, CompactRunRoiQuadTracer, ContourCandidateQuadFinder,
     ContourCandidateQuadFinderArgs, ContourCandidateQuadFinderCompactRunBandsRoiArgs,
     ContourCandidateQuadFinderConfig, ContourCandidateQuadFinderReport,
-    ContourCandidateQuadFinderRoiArgs, ContourCandidateQuadTiming,
+    ContourCandidateQuadFinderRoiArgs, ContourCandidateQuadRunsReport, ContourCandidateQuadTiming,
 };
 pub use component_boundary_roots::{
     BoundaryExtremaSlotQuadBatchAppendArgs, BoundaryExtremaSlotQuadBatchAppendCleanArgs,

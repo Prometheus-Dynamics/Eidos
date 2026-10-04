@@ -141,12 +141,7 @@ impl ContourFinder {
                 let run_start = x;
                 let left = suzuki_low_u8(self.suzuki_labels_u8[row_base + run_start - 1]);
                 if self.suzuki_labels_u8[row_base + run_start] == 1 && left == 0 {
-                    if nbd == SUZUKI_U8_MAX_LABEL as i32 {
-                        self.contours.items.clear();
-                        self.hierarchy.clear();
-                        return true;
-                    }
-                    nbd += 1;
+                    nbd = next_external_only_u8_label(nbd);
                     self.trace_suzuki_abe_ccomp_border_u8(
                         padded_width,
                         run_start,
@@ -170,12 +165,7 @@ impl ContourFinder {
                 let end_raw = self.suzuki_labels_u8[row_base + run_end];
                 let end_value = suzuki_low_u8(end_raw);
                 if end_value >= 1 && right == 0 && (end_raw & SUZUKI_U8_RIGHT_FLAG) == 0 {
-                    if nbd == SUZUKI_U8_MAX_LABEL as i32 {
-                        self.contours.items.clear();
-                        self.hierarchy.clear();
-                        return true;
-                    }
-                    nbd += 1;
+                    nbd = next_external_only_u8_label(nbd);
                     self.trace_suzuki_abe_ccomp_border_u8(
                         padded_width,
                         run_end,
@@ -268,12 +258,7 @@ impl ContourFinder {
         if self.suzuki_labels_u8[row_base + 1] == 1
             && suzuki_low_u8(self.suzuki_labels_u8[row_base]) == 0
         {
-            if *nbd == SUZUKI_U8_MAX_LABEL as i32 {
-                self.contours.items.clear();
-                self.hierarchy.clear();
-                return true;
-            }
-            *nbd += 1;
+            *nbd = next_external_only_u8_label(*nbd);
             self.trace_suzuki_abe_ccomp_external_border_u8(
                 padded_width,
                 1,
@@ -290,12 +275,7 @@ impl ContourFinder {
         let end_raw = self.suzuki_labels_u8[row_base + run_end];
         let end_value = suzuki_low_u8(end_raw);
         if end_value >= 1 && right == 0 && (end_raw & SUZUKI_U8_RIGHT_FLAG) == 0 {
-            if *nbd == SUZUKI_U8_MAX_LABEL as i32 {
-                self.contours.items.clear();
-                self.hierarchy.clear();
-                return true;
-            }
-            *nbd += 1;
+            *nbd = next_external_only_u8_label(*nbd);
             self.trace_suzuki_abe_ccomp_external_border_u8(
                 padded_width,
                 run_end,
@@ -499,4 +479,14 @@ impl ContourFinder {
             self.suzuki_border_is_hole[nbd_index] = is_hole;
         }
     }
+}
+
+/// The next border label of an external-only u8 trace. Only outer borders
+/// are kept and no hierarchy is built, so the labels only have to tell
+/// "visited" (anything above 1) from unvisited foreground; once they reach
+/// the u8 limit they are reused instead of restarting the frame with wider
+/// labels. Traced points and the contours kept are unchanged.
+#[inline]
+fn next_external_only_u8_label(nbd: i32) -> i32 {
+    (nbd + 1).min(SUZUKI_U8_MAX_LABEL as i32)
 }

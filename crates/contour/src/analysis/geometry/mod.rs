@@ -7,7 +7,7 @@ mod moments;
 
 pub use moments::*;
 
-#[derive(Default)]
+#[derive(Debug, Default)]
 pub struct ConvexHullScratch {
     sorted: Vec<PointI>,
     upper: Vec<PointI>,
@@ -303,7 +303,7 @@ impl ContourQuadExtractor {
                 continue;
             }
             let candidate = if contour.points.len() == 4 {
-                quad_candidate(contour)
+                quad_candidate_with_scratch(contour, &mut self.approximation_scratch)
             } else if let Some(config) = self.config.douglas_peucker {
                 approximate_quad_douglas_peucker_with_rejection(
                     contour,
@@ -312,7 +312,7 @@ impl ContourQuadExtractor {
                 )
                 .candidate
             } else {
-                quad_candidate(contour)
+                quad_candidate_with_scratch(contour, &mut self.approximation_scratch)
             };
             if let Some(candidate) = candidate {
                 self.candidates.items.push(candidate);
@@ -341,32 +341,41 @@ impl ContourQuadExtractor {
             .iter()
             .zip(measurements.items.iter().copied())
         {
-            if contour.points.len() < self.config.min_points {
-                continue;
-            }
-            if measurement.bounds.width < self.config.min_width
-                || measurement.bounds.height < self.config.min_height
-            {
-                continue;
-            }
-            let candidate = if contour.points.len() == 4 {
-                quad_candidate(contour)
-            } else if let Some(config) = self.config.douglas_peucker {
-                approximate_quad_douglas_peucker_with_rejection(
-                    contour,
-                    config,
-                    &mut self.approximation_scratch,
-                )
-                .candidate
-            } else {
-                quad_candidate(contour)
-            };
-            if let Some(candidate) = candidate {
+            if let Some(candidate) = self.candidate_no_report(contour, measurement) {
                 visit(candidate);
                 accepted = accepted.saturating_add(1);
             }
         }
         Ok(accepted)
+    }
+
+    /// The quad candidate of one contour, with the same size gates and
+    /// approximation as [`ContourQuadExtractor::for_each_with_measurements_no_report`].
+    pub(crate) fn candidate_no_report(
+        &mut self,
+        contour: &Contour,
+        measurement: ContourMeasurement,
+    ) -> Option<QuadCandidate> {
+        if contour.points.len() < self.config.min_points {
+            return None;
+        }
+        if measurement.bounds.width < self.config.min_width
+            || measurement.bounds.height < self.config.min_height
+        {
+            return None;
+        }
+        if contour.points.len() == 4 {
+            quad_candidate_with_scratch(contour, &mut self.approximation_scratch)
+        } else if let Some(config) = self.config.douglas_peucker {
+            approximate_quad_douglas_peucker_with_rejection(
+                contour,
+                config,
+                &mut self.approximation_scratch,
+            )
+            .candidate
+        } else {
+            quad_candidate_with_scratch(contour, &mut self.approximation_scratch)
+        }
     }
 
     fn apply_with_measurement_iter(
@@ -407,7 +416,7 @@ impl ContourQuadExtractor {
                 continue;
             }
             let candidate = if contour.points.len() == 4 {
-                quad_candidate(contour)
+                quad_candidate_with_scratch(contour, &mut self.approximation_scratch)
             } else if let Some(config) = self.config.douglas_peucker {
                 let extraction = approximate_quad_douglas_peucker_with_rejection(
                     contour,
@@ -419,7 +428,8 @@ impl ContourQuadExtractor {
                 }
                 extraction.candidate
             } else {
-                let candidate = quad_candidate(contour);
+                let candidate =
+                    quad_candidate_with_scratch(contour, &mut self.approximation_scratch);
                 if candidate.is_none() {
                     record_quad_rejection(
                         &mut self.last_report,
@@ -717,6 +727,15 @@ pub fn enclosing_circle(contour: &Contour) -> Option<EnclosingCircle> {
 pub fn quad_candidate(contour: &Contour) -> Option<QuadCandidate> {
     let hull = convex_hull(contour);
     quad_candidate_from_hull_points(&hull.points)
+}
+
+/// [`quad_candidate`] with the hull built in reusable scratch.
+fn quad_candidate_with_scratch(
+    contour: &Contour,
+    scratch: &mut DouglasPeuckerQuadScratch,
+) -> Option<QuadCandidate> {
+    convex_hull_into(contour, &mut scratch.hull, &mut scratch.hull_points);
+    quad_candidate_from_hull_points(&scratch.hull_points)
 }
 
 fn quad_candidate_from_hull_points(points: &[PointI]) -> Option<QuadCandidate> {

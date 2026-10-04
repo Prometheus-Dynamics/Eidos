@@ -87,7 +87,7 @@ impl ContourFinder {
         if bounds.left != 0 || bounds.top != 0 || bounds.right != width || bounds.bottom != height {
             let cropped_width = bounds.right - bounds.left;
             let cropped_height = bounds.bottom - bounds.top;
-            let mut cropped_rows = SmallVec::<[&[u8]; 256]>::new();
+            let mut cropped_rows = self.cropped_row_slices.take();
             for row in mask_rows.iter().take(bounds.bottom).skip(bounds.top) {
                 cropped_rows.push(&row[bounds.left..bounds.right]);
             }
@@ -102,6 +102,7 @@ impl ContourFinder {
                 cropped_height,
                 cropped_width * cropped_height,
             );
+            self.cropped_row_slices.restore(cropped_rows);
             self.config.roi_offset = previous_offset;
             return;
         }
@@ -366,16 +367,17 @@ impl ContourFinder {
         self.suzuki_labels_u8 = Vec::new();
         self.suzuki_u8_row_states = Vec::new();
 
-        let mut mask_rows = SmallVec::<[&[u8]; 256]>::new();
+        let mut mask_rows = self.cropped_row_slices.take();
         for y in 0..height {
             let row_start = y * stride;
             mask_rows.push(&rows_data[row_start..row_start + width]);
         }
-        if !self.trace_suzuki_abe_ccomp_borders_i16(&mask_rows, width, height, pixels) {
+        if self.trace_suzuki_abe_ccomp_borders_i16(&mask_rows, width, height, pixels) {
+            self.suzuki_labels_i16 = Vec::new();
+            self.trace_suzuki_abe_ccomp_borders_roi(&mask_rows, width, height, pixels);
+        } else {
             self.record_suzuki_ccomp_label_storage(16);
-            return;
         }
-        self.suzuki_labels_i16 = Vec::new();
-        self.trace_suzuki_abe_ccomp_borders_roi(&mask_rows, width, height, pixels);
+        self.cropped_row_slices.restore(mask_rows);
     }
 }

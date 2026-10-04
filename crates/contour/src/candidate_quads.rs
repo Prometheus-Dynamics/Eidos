@@ -1,10 +1,13 @@
+use crate::run_outer_contours::{
+    RunComponentGate, RunOuterContourScratch, trace_run_outer_contours,
+};
 use crate::{
     ContourApproximationMode, ContourFinder, ContourFinderArgs, ContourFinderConfig,
     ContourFinderRoiArgs, ContourOutputFilterConfig, ContourQuadExtractionConfig,
     ContourQuadExtractor, ContourTraceAlgorithm, Contours, DouglasPeuckerConfig,
     DouglasPeuckerEpsilonPolicy, EidosResult, PointI, QuadCandidate, QuadCandidates,
 };
-use eidos_core::{CvInstrumentedOp, CvMetricsLevel, CvOperationMetrics, MaskFrame};
+use eidos_core::{CvInstrumentedOp, CvMetricsLevel, CvOperationMetrics, EidosError, MaskFrame};
 use eidos_frame::FrameRoi;
 use eidos_geometry::HalfOpenBoxU;
 use eidos_mask::{
@@ -43,6 +46,30 @@ pub struct ContourCandidateQuadFinder {
     contours: ContourFinder,
     extractor: ContourQuadExtractor,
     last_report: ContourCandidateQuadFinderReport,
+    run_trace: RunTraceSetup,
+    run_scratch: RunOuterContourScratch,
+}
+
+/// What the run-based path needs from the finder configuration.
+#[derive(Clone, Copy, Debug)]
+struct RunTraceSetup {
+    supported: bool,
+    chain_approx_simple: bool,
+    gate: RunComponentGate,
+}
+
+/// Counts from [`ContourCandidateQuadFinder::apply_runs_quads_into`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ContourCandidateQuadRunsReport {
+    /// 8-connected foreground components in the runs.
+    pub component_count: usize,
+    /// Components whose bounding box passed the size gate and were traced.
+    pub traced_component_count: usize,
+    /// Contours traced from those components: one outer border each, plus
+    /// the hole borders the byte-mask path also emits.
+    pub contour_count: usize,
+    /// Quad candidates appended.
+    pub accepted_count: usize,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -162,6 +189,19 @@ impl ContourCandidateQuadFinder {
         config: ContourCandidateQuadFinderConfig,
         external_only: bool,
     ) -> Self {
+        let approximation = contour_approximation_for_candidate_source(
+            config.contour_algorithm,
+            config.preserve_contour_points,
+        );
+        let run_trace = RunTraceSetup {
+            supported: external_only
+                && config.contour_algorithm == ContourTraceAlgorithm::SuzukiAbeCcompBorderFollowing,
+            chain_approx_simple: approximation == ContourApproximationMode::ChainApproxSimple,
+            gate: RunComponentGate {
+                min_width: config.min_width,
+                min_height: config.min_height,
+            },
+        };
         Self {
             contours: ContourFinder::new(ContourFinderConfig {
                 external_only,
@@ -193,7 +233,60 @@ impl ContourCandidateQuadFinder {
                 ),
             }),
             last_report: ContourCandidateQuadFinderReport::default(),
+            run_trace,
+            run_scratch: RunOuterContourScratch::default(),
         }
+    }
+
+    /// Appends the quad candidates of the foreground in `runs` to `dst`.
+    ///
+    /// Returns the same candidates, in the same order, as
+    /// [`ContourCandidateQuadFinder::apply`] on a byte mask whose nonzero
+    /// pixels are exactly `runs`, without a mask or label map: runs are
+    /// joined into 8-connected components by union-find, components whose
+    /// bounding box is narrower than `min_width` or shorter than
+    /// `min_height` are dropped before tracing (the extractor would reject
+    /// their contours anyway), and the survivors are traced on a one-bit
+    /// plane with the Suzuki-Abe scan of the mask path, including the hole
+    /// borders that path emits.
+    ///
+    /// Needs the default `SuzukiAbeCcompBorderFollowing` algorithm with
+    /// `external_only`. Scratch is kept in the finder, so steady state makes
+    /// no heap allocations.
+    pub fn apply_runs_quads_into(
+        &mut self,
+        runs: &CompactRunImage,
+        dst: &mut Vec<QuadCandidate>,
+    ) -> EidosResult<ContourCandidateQuadRunsReport> {
+        if !self.run_trace.supported {
+            return Err(EidosError::InvalidFrameDescriptor {
+                reason: "run-based candidate quads need external-only suzuki-ccomp contours",
+            });
+        }
+        let start_len = dst.len();
+        let extractor = &mut self.extractor;
+        let trace = trace_run_outer_contours(
+            runs,
+            self.run_trace.gate,
+            self.run_trace.chain_approx_simple,
+            &mut self.run_scratch,
+            |contour, measurement| {
+                if let Some(candidate) = extractor.candidate_no_report(contour, measurement) {
+                    dst.push(candidate);
+                }
+            },
+        );
+        Ok(ContourCandidateQuadRunsReport {
+            component_count: trace.components,
+            traced_component_count: trace.kept_components,
+            contour_count: trace.contours,
+            accepted_count: dst.len().saturating_sub(start_len),
+        })
+    }
+
+    /// Heap bytes held by the run-based path's scratch.
+    pub fn runs_scratch_capacity_bytes(&self) -> usize {
+        self.run_scratch.capacity_bytes()
     }
 
     pub fn apply(
@@ -201,16 +294,15 @@ impl ContourCandidateQuadFinder {
         args: ContourCandidateQuadFinderArgs<'_>,
     ) -> EidosResult<(&QuadCandidates, ContourCandidateQuadFinderReport)> {
         let contour_start = std::time::Instant::now();
-        let contour_output = self
-            .contours
-            .apply_with_metrics(ContourFinderArgs { mask: args.mask })?;
+        self.contours
+            .apply_mask(ContourFinderArgs { mask: args.mask })?;
         let contour_elapsed = contour_start.elapsed();
-        let contour_stage_timings = contour_stage_timings(&contour_output.metrics);
+        let contour_stage_timings = contour_stage_timings(self.contours.metrics.metrics());
         apply_candidate_contours(
             &mut self.extractor,
             &mut self.last_report,
-            contour_output.contours,
-            contour_output.measurements,
+            &self.contours.contours,
+            &self.contours.contour_measurements,
             contour_elapsed,
             contour_stage_timings,
         )
@@ -221,17 +313,18 @@ impl ContourCandidateQuadFinder {
         args: ContourCandidateQuadFinderRoiArgs<'_>,
     ) -> EidosResult<(&QuadCandidates, ContourCandidateQuadFinderReport)> {
         let contour_start = std::time::Instant::now();
-        let contour_output = self.contours.apply_roi_with_metrics(ContourFinderRoiArgs {
-            mask: args.mask,
-            roi: args.roi,
-        })?;
+        self.contours
+            .apply_roi_with_measurements(ContourFinderRoiArgs {
+                mask: args.mask,
+                roi: args.roi,
+            })?;
         let contour_elapsed = contour_start.elapsed();
-        let contour_stage_timings = contour_stage_timings(&contour_output.metrics);
+        let contour_stage_timings = contour_stage_timings(self.contours.metrics.metrics());
         apply_candidate_contours(
             &mut self.extractor,
             &mut self.last_report,
-            contour_output.contours,
-            contour_output.measurements,
+            &self.contours.contours,
+            &self.contours.contour_measurements,
             contour_elapsed,
             contour_stage_timings,
         )
@@ -460,16 +553,18 @@ impl ContourCandidateQuadFinder {
         dst: &mut Vec<QuadCandidate>,
     ) -> EidosResult<(usize, ContourCandidateQuadFinderReport)> {
         let contour_start = std::time::Instant::now();
-        let contour_output = self.contours.apply_roi_with_metrics(ContourFinderRoiArgs {
-            mask: args.mask,
-            roi: args.roi,
-        })?;
+        self.contours
+            .apply_roi_with_measurements(ContourFinderRoiArgs {
+                mask: args.mask,
+                roi: args.roi,
+            })?;
         let contour_elapsed = contour_start.elapsed();
-        let contour_stage_timings = contour_stage_timings(&contour_output.metrics);
+        let contour_stage_timings = contour_stage_timings(self.contours.metrics.metrics());
         let filter_start = std::time::Instant::now();
-        let (candidates, extraction_report) = self
-            .extractor
-            .apply_with_measurements(contour_output.contours, contour_output.measurements)?;
+        let (candidates, extraction_report) = self.extractor.apply_with_measurements(
+            &self.contours.contours,
+            &self.contours.contour_measurements,
+        )?;
         let start_len = dst.len();
         dst.extend(candidates.items.iter().copied());
         let filter_elapsed = filter_start.elapsed();

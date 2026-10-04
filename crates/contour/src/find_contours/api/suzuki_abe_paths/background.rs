@@ -77,16 +77,19 @@ pub(crate) fn advance_zero_u8_row(row: &[u8], mut x: usize, end_exclusive: usize
 
 #[inline(always)]
 pub(crate) fn copy_mask_row_to_suzuki_u8_labels(src: &[u8], dst: &mut [u8], width: usize) -> usize {
-    const LOW_BITS: u64 = 0x0101_0101_0101_0101;
+    const LOW_SEVEN_BITS: u64 = 0x7f7f_7f7f_7f7f_7f7f;
     const HIGH_BITS: u64 = 0x8080_8080_8080_8080;
 
     let mut count = 0usize;
     let mut x = 0usize;
     while x + 8 <= width {
         let chunk = u64::from_ne_bytes(src[x..x + 8].try_into().expect("8-byte mask row chunk"));
-        let zero_bytes = chunk.wrapping_sub(LOW_BITS) & !chunk & HIGH_BITS;
-        let zero_labels = (zero_bytes >> 7) & LOW_BITS;
-        let labels = zero_labels ^ LOW_BITS;
+        // Exact per-byte nonzero test: the low seven bits of a byte carry into
+        // its high bit only when one of them is set, and no carry crosses a
+        // byte. (The `x - 0x01.. & !x` zero test flags a 0x01 byte above a
+        // zero byte as zero too, which dropped such pixels.)
+        let nonzero_bytes = (((chunk & LOW_SEVEN_BITS) + LOW_SEVEN_BITS) | chunk) & HIGH_BITS;
+        let labels = nonzero_bytes >> 7;
         dst[x..x + 8].copy_from_slice(&labels.to_ne_bytes());
         count += labels.count_ones() as usize;
         x += 8;
