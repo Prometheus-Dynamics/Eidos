@@ -1,0 +1,380 @@
+//! Marker validation: geometric, error-correction and photometric gates on
+//! decoded markers, as a public stage and as the decoder's built-in check.
+//!
+//! The gates follow OpenCV's ArUco detector, whose defaults they mirror:
+//!
+//! | Gate | OpenCV parameter (default) | Here |
+//! |---|---|---|
+//! | Convex quad | `isContourConvex` | `require_convex` |
+//! | Perimeter | `minMarkerPerimeterRate` (0.03) | `min_perimeter_permille` (30) |
+//! | Corner spacing | `minCornerDistanceRate` (0.05) | `min_corner_distance_permille` (50) |
+//! | Frame margin | `minDistanceToBorder` (3) | `min_distance_to_border` (3) |
+//! | Corrections | `errorCorrectionRate` (0.6) | `error_correction_percent` (60) |
+//! | Dark border | `maxErroneousBitsInBorderRate` (0.35) | `max_border_error_percent` (35) |
+//! | Cell contrast | `minOtsuStdDev` (5.0) | `min_contrast` (20, between class means) |
+//!
+//! and add one check of their own: at the midpoint between the means of the
+//! cells the decoded code expects bright and dark, the payload must still
+//! read as the code within the allowed corrections, so a threshold sweep
+//! cannot cherry-pick a reading of background texture.
+
+use super::decode_quad::grid::{
+    GridSource, MAX_GRID_CELLS, is_border_cell, key_bit_for_index, sample_full_grid_mean3x3,
+};
+use crate::dictionary::packed_marker_bytes;
+use crate::{ArucoDetection2d, ArucoDetections, ArucoDictionary, ArucoQuad, EidosResult};
+use eidos_core::FrameLease;
+
+/// Thresholds of the marker validation gates; see the module table for the
+/// OpenCV parameter each one mirrors. Rates are integers (per mille or
+/// percent) so the config stays `Eq` and `Hash`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct MarkerValidationConfig {
+    /// Reject quads that are not strictly convex.
+    pub require_convex: bool,
+    /// Smallest quad perimeter, in per mille of the frame's larger
+    /// dimension; 0 turns the gate off.
+    pub min_perimeter_permille: u16,
+    /// Smallest distance between neighbouring corners, in per mille of the
+    /// perimeter; 0 turns the gate off.
+    pub min_corner_distance_permille: u16,
+    /// Smallest distance of every corner from the frame edge, in pixels.
+    pub min_distance_to_border: u16,
+    /// Corrected bits allowed, in percent of the dictionary's
+    /// `max_correction_bits`, rounded down: 60 % allows no correction on
+    /// 4x4_50 (1 bit), the weakest code space, and 3 of 6 bits on 6x6_50.
+    pub error_correction_percent: u8,
+    /// Largest share of border cells, in percent, that may read bright.
+    pub max_border_error_percent: u8,
+    /// Smallest luma difference between the mean of the cells the code
+    /// expects bright and the mean of those it expects dark (border
+    /// included).
+    pub min_contrast: u8,
+}
+
+impl MarkerValidationConfig {
+    /// OpenCV-equivalent defaults (see the module table).
+    pub const DEFAULT: Self = Self {
+        require_convex: true,
+        min_perimeter_permille: 30,
+        min_corner_distance_permille: 50,
+        min_distance_to_border: 3,
+        error_correction_percent: 60,
+        max_border_error_percent: 35,
+        min_contrast: 20,
+    };
+}
+
+impl Default for MarkerValidationConfig {
+    fn default() -> Self {
+        Self::DEFAULT
+    }
+}
+
+/// Why a decoded marker failed validation, in gate order.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum MarkerRejectReason {
+    NotConvex,
+    PerimeterTooSmall,
+    CornersTooClose,
+    TooCloseToFrameBorder,
+    /// More corrected bits than `error_correction_percent` allows.
+    TooManyCorrections,
+    /// The id or rotation is not in the dictionary.
+    UnknownMarker,
+    LowContrast,
+    BorderNotDark,
+    /// At its own class midpoint the payload disagrees with the code in
+    /// more cells than corrections allow.
+    PayloadMismatch,
+}
+
+/// A detection that failed validation.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RejectedMarker {
+    /// Index of the detection in the validator's input.
+    pub index: usize,
+    pub detection: ArucoDetection2d,
+    pub reason: MarkerRejectReason,
+}
+
+/// Output of [`MarkerValidator`]: the detections that passed, in input
+/// order, and the ones that did not with their reasons.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ValidatedDetections {
+    pub kept: ArucoDetections,
+    pub rejected: Vec<RejectedMarker>,
+}
+
+pub struct MarkerValidateArgs<'a> {
+    /// The frame the detections were decoded on (any luma source; one-byte
+    /// luma planes are read in place).
+    pub frame: &'a FrameLease,
+    pub detections: &'a ArucoDetections,
+}
+
+/// Validation as a separate stage, for detections from any decoder. It
+/// samples each detection's full bit grid (border ring and payload) as 3x3
+/// means, exactly as `QuadDetectionDecoder` does when its own validation is
+/// on; chain it after a decoder whose validation is off. No heap allocation
+/// once the outputs have grown.
+pub struct MarkerValidator {
+    dictionary: &'static ArucoDictionary,
+    config: MarkerValidationConfig,
+    border_bits: u8,
+}
+
+impl MarkerValidator {
+    /// Validator for markers of `dictionary` with a one-cell border.
+    pub fn new(dictionary: &'static ArucoDictionary, config: MarkerValidationConfig) -> Self {
+        Self {
+            dictionary,
+            config,
+            border_bits: 1,
+        }
+    }
+
+    pub fn config(&self) -> MarkerValidationConfig {
+        self.config
+    }
+
+    pub fn apply_into(
+        &mut self,
+        args: MarkerValidateArgs<'_>,
+        out: &mut ValidatedDetections,
+    ) -> EidosResult<()> {
+        out.kept.items.clear();
+        out.rejected.clear();
+        out.kept.items.reserve(args.detections.items.len());
+        out.rejected.reserve(args.detections.items.len());
+        let descriptor = args.frame.descriptor();
+        let frame_size = (descriptor.width, descriptor.height);
+        let source = GridSource::from_frame(args.frame)?;
+        let mut grid = [0u8; MAX_GRID_CELLS];
+        for (index, detection) in args.detections.items.iter().enumerate() {
+            let verdict = validate_marker(
+                self.dictionary,
+                self.config,
+                self.border_bits,
+                source,
+                frame_size,
+                detection,
+                &mut grid,
+                0,
+            )?;
+            match verdict {
+                Ok(()) => out.kept.items.push(*detection),
+                Err(reason) => out.rejected.push(RejectedMarker {
+                    index,
+                    detection: *detection,
+                    reason,
+                }),
+            }
+        }
+        Ok(())
+    }
+}
+
+/// All gates for one detection; the outer `Result` carries sampling errors.
+/// When `presampled` equals the grid's cell count, `grid` already holds the
+/// detection's samples and is not sampled again.
+pub(crate) fn validate_marker(
+    dictionary: &ArucoDictionary,
+    config: MarkerValidationConfig,
+    border_bits: u8,
+    source: GridSource<'_>,
+    frame_size: (u32, u32),
+    detection: &ArucoDetection2d,
+    grid: &mut [u8; MAX_GRID_CELLS],
+    presampled: usize,
+) -> EidosResult<Result<(), MarkerRejectReason>> {
+    if let Err(reason) = check_geometry(&detection.quad, frame_size, config) {
+        return Ok(Err(reason));
+    }
+    let allowed = allowed_correction_bits(dictionary, config);
+    if detection.hamming_distance > allowed {
+        return Ok(Err(MarkerRejectReason::TooManyCorrections));
+    }
+    let Some(expected_key) = expected_marker_key(dictionary, detection.id, detection.rotation)
+    else {
+        return Ok(Err(MarkerRejectReason::UnknownMarker));
+    };
+    let marker_size = usize::from(dictionary.marker_size);
+    let border_bits = usize::from(border_bits);
+    let sample_size = marker_size + 2 * border_bits;
+    let count = if presampled == sample_size * sample_size {
+        presampled
+    } else {
+        sample_full_grid_mean3x3(source, &detection.quad, sample_size, grid)?
+    };
+    Ok(check_grid(
+        &grid[..count],
+        sample_size,
+        border_bits,
+        marker_size,
+        expected_key,
+        allowed,
+        config,
+    ))
+}
+
+/// Corrected bits `config` allows for `dictionary`.
+pub(crate) fn allowed_correction_bits(
+    dictionary: &ArucoDictionary,
+    config: MarkerValidationConfig,
+) -> u8 {
+    (u16::from(dictionary.max_correction_bits) * u16::from(config.error_correction_percent) / 100)
+        as u8
+}
+
+/// Packed key of marker `id` at `rotation`, in the layout the decoder's
+/// lookup uses.
+pub(crate) fn expected_marker_key(
+    dictionary: &ArucoDictionary,
+    id: u32,
+    rotation: u8,
+) -> Option<u64> {
+    let mut remaining = id as usize;
+    let mut marker = None;
+    for chunk in dictionary.marker_chunks {
+        if remaining < chunk.len() {
+            marker = chunk.get(remaining).filter(|marker| marker.id == id);
+            break;
+        }
+        remaining -= chunk.len();
+    }
+    let marker = match marker {
+        Some(marker) => marker,
+        None => dictionary.marker_iter().find(|marker| marker.id == id)?,
+    };
+    let bytes = marker.rotations.get(usize::from(rotation))?;
+    let byte_count = packed_marker_bytes(dictionary.marker_size);
+    let mut key = 0u64;
+    for byte in bytes.iter().take(byte_count) {
+        key = (key << 8) | u64::from(*byte);
+    }
+    Some(key)
+}
+
+/// Convexity, perimeter, corner spacing and frame margin of `quad`.
+pub(crate) fn check_geometry(
+    quad: &ArucoQuad,
+    (width, height): (u32, u32),
+    config: MarkerValidationConfig,
+) -> Result<(), MarkerRejectReason> {
+    let corners = quad.corners;
+    if config.require_convex {
+        let mut sign = 0i64;
+        for i in 0..4 {
+            let (a, b, c) = (corners[i], corners[(i + 1) % 4], corners[(i + 2) % 4]);
+            let cross = i64::from(b.x - a.x) * i64::from(c.y - b.y)
+                - i64::from(b.y - a.y) * i64::from(c.x - b.x);
+            if cross == 0 || (sign != 0 && cross.signum() != sign) {
+                return Err(MarkerRejectReason::NotConvex);
+            }
+            sign = cross.signum();
+        }
+    }
+    let mut perimeter = 0.0f64;
+    let mut min_side_sq = i64::MAX;
+    for i in 0..4 {
+        let (a, b) = (corners[i], corners[(i + 1) % 4]);
+        let (dx, dy) = (i64::from(b.x - a.x), i64::from(b.y - a.y));
+        let side_sq = dx * dx + dy * dy;
+        min_side_sq = min_side_sq.min(side_sq);
+        perimeter += (side_sq as f64).sqrt();
+    }
+    let longest = f64::from(width.max(height));
+    if perimeter * 1000.0 < f64::from(config.min_perimeter_permille) * longest {
+        return Err(MarkerRejectReason::PerimeterTooSmall);
+    }
+    let min_distance = perimeter * f64::from(config.min_corner_distance_permille) / 1000.0;
+    if (min_side_sq as f64) < min_distance * min_distance {
+        return Err(MarkerRejectReason::CornersTooClose);
+    }
+    let margin = i64::from(config.min_distance_to_border);
+    let (max_x, max_y) = (
+        i64::from(width) - 1 - margin,
+        i64::from(height) - 1 - margin,
+    );
+    if corners.iter().any(|corner| {
+        let (x, y) = (i64::from(corner.x), i64::from(corner.y));
+        x < margin || y < margin || x > max_x || y > max_y
+    }) {
+        return Err(MarkerRejectReason::TooCloseToFrameBorder);
+    }
+    Ok(())
+}
+
+/// Photometric gates on a full sampled grid (border ring plus payload, 3x3
+/// means, row-major). The cells `expected_key` expects bright must beat the
+/// cells it expects dark (border included) by `min_contrast` on average; at
+/// the midpoint of the two class means at most `max_border_error_percent`
+/// of the border may read bright and at most `allowed_bits` payload cells
+/// may disagree with the code.
+pub(crate) fn check_grid(
+    values: &[u8],
+    sample_size: usize,
+    border_bits: usize,
+    marker_size: usize,
+    expected_key: u64,
+    allowed_bits: u8,
+    config: MarkerValidationConfig,
+) -> Result<(), MarkerRejectReason> {
+    let byte_count = packed_marker_bytes(marker_size as u8);
+    let expects_bright = |gx: usize, gy: usize| {
+        !is_border_cell(gx, gy, sample_size, border_bits) && {
+            let index = (gy - border_bits) * marker_size + (gx - border_bits);
+            expected_key & key_bit_for_index(index, byte_count) != 0
+        }
+    };
+    let (mut bright_sum, mut bright_count) = (0u64, 0u64);
+    let (mut dark_sum, mut dark_count) = (0u64, 0u64);
+    for gy in 0..sample_size {
+        for gx in 0..sample_size {
+            let value = u64::from(values[gy * sample_size + gx]);
+            if expects_bright(gx, gy) {
+                bright_sum += value;
+                bright_count += 1;
+            } else {
+                dark_sum += value;
+                dark_count += 1;
+            }
+        }
+    }
+    if bright_count == 0 || dark_count == 0 {
+        return Err(MarkerRejectReason::LowContrast);
+    }
+    // Class means scaled by both counts, to stay in integers.
+    let bright_scaled = bright_sum * dark_count;
+    let dark_scaled = dark_sum * bright_count;
+    let min_delta = u64::from(config.min_contrast) * bright_count * dark_count;
+    if bright_scaled < dark_scaled + min_delta {
+        return Err(MarkerRejectReason::LowContrast);
+    }
+    // A cell reads bright at or above the class midpoint:
+    // 2 * value * bright_count * dark_count >= bright_scaled + dark_scaled.
+    let midpoint2 = bright_scaled + dark_scaled;
+    let scale2 = 2 * bright_count * dark_count;
+    let mut border_cells = 0u32;
+    let mut border_errors = 0u32;
+    let mut payload_errors = 0u32;
+    for gy in 0..sample_size {
+        for gx in 0..sample_size {
+            let reads_bright = u64::from(values[gy * sample_size + gx]) * scale2 >= midpoint2;
+            if is_border_cell(gx, gy, sample_size, border_bits) {
+                border_cells += 1;
+                border_errors += u32::from(reads_bright);
+            } else if reads_bright != expects_bright(gx, gy) {
+                payload_errors += 1;
+            }
+        }
+    }
+    if border_errors * 100 > u32::from(config.max_border_error_percent) * border_cells {
+        return Err(MarkerRejectReason::BorderNotDark);
+    }
+    if payload_errors > u32::from(allowed_bits) {
+        return Err(MarkerRejectReason::PayloadMismatch);
+    }
+    Ok(())
+}

@@ -7,6 +7,7 @@ mod decode_policy;
 mod dedup;
 mod final_geometry_cleanup;
 mod grid_evidence;
+mod marker_validation;
 mod predecode_pregate;
 mod primitives;
 

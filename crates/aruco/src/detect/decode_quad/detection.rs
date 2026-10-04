@@ -1,13 +1,14 @@
 use super::grid::{
     GridSource, MAX_GRID_CELLS, key_bit_for_index, otsu_dark_level, payload_key_above,
-    sample_full_grid_mean3x3, verify_decoded_grid,
+    sample_full_grid_mean3x3,
 };
 use super::*;
+use crate::decode::validate::validate_marker;
 
 impl QuadDetectionDecoder {
     /// Decoder with the default per-quad adaptive policy,
     /// [`QuadDecodePolicy::default`]: 3x3-mean cells thresholded per quad
-    /// with Otsu over the whole grid, then [`DecodeVerificationConfig`].
+    /// with Otsu over the whole grid, then [`MarkerValidationConfig`].
     ///
     /// This default changed: it used to sample one pixel per cell against a
     /// global threshold of 128. Use [`Self::new_with_policy`] with
@@ -34,11 +35,11 @@ impl QuadDetectionDecoder {
                 },
             },
         )
-        .with_verification(policy.verification)
+        .with_validation(policy.validation)
     }
 
-    /// Decoder with an explicit sampler configuration and no verification;
-    /// add it with [`Self::with_verification`].
+    /// Decoder with an explicit sampler configuration and no validation;
+    /// add it with [`Self::with_validation`].
     pub fn new_with_config(
         dictionary: &'static ArucoDictionary,
         config: QuadDetectionDecoderConfig,
@@ -50,29 +51,29 @@ impl QuadDetectionDecoder {
         Self {
             decoder: QuadDecoder::new(dictionary).max_correction_bits(config.max_correction_bits),
             sampler: BitGridSampler::new(config.sampler),
-            verification: None,
+            validation: None,
             detections: ArucoDetections::default(),
             last_report: DecodeQuadsReport::default(),
         }
     }
 
     /// Checks every decode against its sampled grid (see
-    /// [`DecodeVerificationConfig`]); `None` turns the check off. With
-    /// verification on, decode always runs on the calling thread.
-    pub fn with_verification(mut self, verification: Option<DecodeVerificationConfig>) -> Self {
-        self.verification = verification;
+    /// [`MarkerValidationConfig`]); `None` turns the check off. With
+    /// validation on, decode always runs on the calling thread.
+    pub fn with_validation(mut self, validation: Option<MarkerValidationConfig>) -> Self {
+        self.validation = validation;
         self
     }
 
-    pub fn verification(&self) -> Option<DecodeVerificationConfig> {
-        self.verification
+    pub fn validation(&self) -> Option<MarkerValidationConfig> {
+        self.validation
     }
 
     pub fn apply(&mut self, args: DecodeQuadsArgs<'_>) -> EidosResult<&ArucoDetections> {
         self.last_report = decode_quads_into(
             &self.decoder,
             &mut self.sampler,
-            self.verification,
+            self.validation,
             args,
             &mut self.detections,
         )?;
@@ -87,7 +88,7 @@ impl QuadDetectionDecoder {
         self.last_report = decode_quads_into(
             &self.decoder,
             &mut self.sampler,
-            self.verification,
+            self.validation,
             args,
             detections,
         )?;
@@ -102,7 +103,7 @@ impl QuadDetectionDecoder {
 fn decode_quads_into(
     decoder: &QuadDecoder,
     sampler: &mut BitGridSampler,
-    verification: Option<DecodeVerificationConfig>,
+    validation: Option<MarkerValidationConfig>,
     args: DecodeQuadsArgs<'_>,
     detections: &mut ArucoDetections,
 ) -> EidosResult<DecodeQuadsReport> {
@@ -132,7 +133,7 @@ fn decode_quads_into(
     } else {
         None
     };
-    let grid_source = if grid_sample_mode || verification.is_some() {
+    let grid_source = if grid_sample_mode || validation.is_some() {
         Some(GridSource::from_frame(args.frame)?)
     } else {
         None
@@ -145,7 +146,7 @@ fn decode_quads_into(
     #[cfg(feature = "rayon")]
     {
         if adaptive_sample_mode
-            && verification.is_none()
+            && validation.is_none()
             && parallel_adaptive_contiguous_supported(sampler.config.sample_mode)
             && args.quads.items.len() >= parallel_min_quads
             && let Some(rows) = adaptive_rows.as_ref()
@@ -260,27 +261,26 @@ fn decode_quads_into(
                 continue;
             }
         };
-        if let (Some(config), Some(source)) = (verification, grid_source) {
-            if grid_count == 0 {
-                grid_count = sample_full_grid_mean3x3(source, quad, sample_size, &mut grid)?;
-            }
-            let verified = decoder
-                .expected_key(decoded.id, decoded.rotation)
-                .is_some_and(|expected_key| {
-                    verify_decoded_grid(
-                        &grid[..grid_count],
-                        sample_size,
-                        border_bits,
-                        marker_size,
-                        expected_key,
-                        decoder.max_correction_bits,
-                        config,
-                    )
-                });
-            if !verified {
+        if let (Some(config), Some(source)) = (validation, grid_source) {
+            let candidate = ArucoDetection2d {
+                id: decoded.id,
+                rotation: decoded.rotation,
+                hamming_distance: decoded.hamming_distance,
+                quad: *quad,
+            };
+            let verdict = validate_marker(
+                decoder.dictionary,
+                config,
+                sampler.config.border_bits,
+                source,
+                (descriptor.width, descriptor.height),
+                &candidate,
+                &mut grid,
+                grid_count,
+            )?;
+            if verdict.is_err() {
                 report.rejected_count = report.rejected_count.saturating_add(1);
-                report.verification_reject_count =
-                    report.verification_reject_count.saturating_add(1);
+                report.validation_reject_count = report.validation_reject_count.saturating_add(1);
                 continue;
             }
         }

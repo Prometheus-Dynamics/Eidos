@@ -74,9 +74,10 @@ pub use candidate_quads::{
 pub use decode::{
     BitGrid, BitGridSampleMode, BitGridSampler, BitGridSamplerArgs, BitGridSamplerConfig,
     CornerRefineArgs, CornerRefineQuadsArgs, CornerRefineReport, CornerRefiner,
-    CornerRefinerConfig, DecodeQuadsArgs, DecodeQuadsReport, DecodeReject,
-    DecodeVerificationConfig, DecodedMarker, QuadDecodePolicy, QuadDecoder, QuadDetectionDecoder,
-    QuadDetectionDecoderConfig, decode_packed_bytes, parse_bit_grid_sample_mode,
+    CornerRefinerConfig, DecodeQuadsArgs, DecodeQuadsReport, DecodeReject, DecodedMarker,
+    MarkerRejectReason, MarkerValidateArgs, MarkerValidationConfig, MarkerValidator,
+    QuadDecodePolicy, QuadDecoder, QuadDetectionDecoder, QuadDetectionDecoderConfig,
+    RejectedMarker, ValidatedDetections, decode_packed_bytes, parse_bit_grid_sample_mode,
 };
 pub use detection_dedup::{
     DetectionDedupMeta, LatticeExtrapolatedQuadConfig, QuadDedupConfig,

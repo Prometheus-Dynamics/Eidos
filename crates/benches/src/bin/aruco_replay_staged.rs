@@ -15,10 +15,13 @@
 //! ```text
 //! aruco_replay_staged [--dict auto|4x4_50|36h11] [--runs N] [--warmup N]
 //!     [--sampler default|point|mean3x3|otsu|best-hamming|...] [--threshold T]
-//!     [--verify|--no-verify] [--refine] [--reference SET:JSON]
+//!     [--verify|--no-verify] [--validate-stage] [--refine] [--reference SET:JSON]
 //!     [--stride-pad BYTES] [--jsonl OUT] SET_DIR...
 //! ```
 //!
+//! `--verify` turns the decoder's built-in marker validation on, `--no-verify`
+//! off. `--validate-stage` turns it off and runs `MarkerValidator` as its own
+//! stage after decode instead, reporting the rejection reasons.
 //! `--refine` adds the `CornerRefiner` stage on the full frame and reports
 //! the refined corner error. `--reference SET:JSON` compares corners with a
 //! reference detector's for the set whose directory name is `SET`, for
@@ -39,9 +42,9 @@ use std::{
 
 use eidos_aruco::{
     ArucoDetections, ArucoDictionaryKind, ArucoQuads, BitGridSampleMode, BitGridSamplerConfig,
-    CornerRefineArgs, CornerRefiner, DecodeQuadsArgs, DecodeVerificationConfig,
-    QuadDetectionDecoder, QuadDetectionDecoderConfig, RefinedCorners, dictionary,
-    parse_bit_grid_sample_mode, scale_coord_between_levels,
+    CornerRefineArgs, CornerRefiner, DecodeQuadsArgs, MarkerValidateArgs, MarkerValidationConfig,
+    MarkerValidator, QuadDetectionDecoder, QuadDetectionDecoderConfig, RefinedCorners,
+    ValidatedDetections, dictionary, parse_bit_grid_sample_mode, scale_coord_between_levels,
 };
 use eidos_benches::{HeapCallStats, heap_counter};
 use eidos_core::{
@@ -78,6 +81,7 @@ struct Args {
     /// `Some(true)` adds the default decode verification, `Some(false)`
     /// removes it, `None` keeps the sampler choice's own setting.
     verify: Option<bool>,
+    validate_stage: bool,
     refine: bool,
     references: Vec<(String, PathBuf)>,
     jsonl: Option<PathBuf>,
@@ -107,6 +111,7 @@ struct Timings {
     mask: Vec<f64>,
     quads: Vec<f64>,
     decode: Vec<f64>,
+    validate: Vec<f64>,
     refine: Vec<f64>,
     total: Vec<f64>,
 }
@@ -123,6 +128,8 @@ struct Accuracy {
     refined_vs_reference: Vec<f64>,
     reference_vs_truth: Vec<f64>,
     unrefined: usize,
+    /// Rejections of the separate validation stage, by reason.
+    rejections: Vec<(String, usize)>,
     /// Counts of (decoded rotation, cyclic shift that aligns the corners
     /// with truth), to check the corner order convention.
     rotation_shift: [[usize; 4]; 4],
@@ -145,6 +152,7 @@ fn parse_args() -> BoxResult<Args> {
         threshold: 128,
         stride_pad: 0,
         verify: None,
+        validate_stage: false,
         refine: false,
         references: Vec::new(),
         jsonl: None,
@@ -176,6 +184,7 @@ fn parse_args() -> BoxResult<Args> {
             "--stride-pad" => args.stride_pad = value("--stride-pad")?.parse()?,
             "--verify" => args.verify = Some(true),
             "--no-verify" => args.verify = Some(false),
+            "--validate-stage" => args.validate_stage = true,
             "--refine" => args.refine = true,
             "--reference" => {
                 let spec = value("--reference")?;
@@ -187,7 +196,7 @@ fn parse_args() -> BoxResult<Args> {
                 println!(
                     "aruco_replay_staged [--dict auto|4x4_50|36h11] [--runs N] [--warmup N] \
                      [--sampler default|MODE] [--threshold T] [--verify|--no-verify] \
-                     [--refine] [--reference SET:JSON] [--stride-pad BYTES] \
+                     [--validate-stage] [--refine] [--reference SET:JSON] [--stride-pad BYTES] \
                      [--jsonl OUT] SET_DIR..."
                 );
                 std::process::exit(0);
@@ -270,10 +279,15 @@ fn run_set(args: &Args, set: &Path) -> BoxResult<()> {
         ),
     };
     decoder = match args.verify {
-        Some(true) => decoder.with_verification(Some(DecodeVerificationConfig::default())),
-        Some(false) => decoder.with_verification(None),
+        Some(true) => decoder.with_validation(Some(MarkerValidationConfig::default())),
+        Some(false) => decoder.with_validation(None),
         None => decoder,
     };
+    if args.validate_stage {
+        decoder = decoder.with_validation(None);
+    }
+    let mut validator = MarkerValidator::new(dict, MarkerValidationConfig::default());
+    let mut validated = ValidatedDetections::default();
     let mask_format = MediaFormat::new(
         FourCc::R8,
         Resolution::new(half_w as u32, half_h as u32).ok_or("invalid half resolution")?,
@@ -313,6 +327,17 @@ fn run_set(args: &Args, set: &Path) -> BoxResult<()> {
                 &mut detections,
             )?;
             let t3 = Instant::now();
+            if args.validate_stage {
+                validator.apply_into(
+                    MarkerValidateArgs {
+                        frame: &frame.full,
+                        detections: &detections,
+                    },
+                    &mut validated,
+                )?;
+                std::mem::swap(&mut detections, &mut validated.kept);
+            }
+            let t3v = Instant::now();
             if args.refine {
                 refiner.apply_into(
                     CornerRefineArgs {
@@ -327,13 +352,29 @@ fn run_set(args: &Args, set: &Path) -> BoxResult<()> {
                 timings.mask.push(ms(t1 - t0));
                 timings.quads.push(ms(t2 - t1));
                 timings.decode.push(ms(t3 - t2));
+                if args.validate_stage {
+                    timings.validate.push(ms(t3v - t3));
+                }
                 if args.refine {
-                    timings.refine.push(ms(t4 - t3));
+                    timings.refine.push(ms(t4 - t3v));
                 }
                 timings.total.push(ms(t4 - t0));
             }
             if run == 0 {
                 quad_count += scaled.items.len();
+                if args.validate_stage {
+                    for rejected in &validated.rejected {
+                        let reason = format!("{:?}", rejected.reason);
+                        match accuracy
+                            .rejections
+                            .iter_mut()
+                            .find(|(name, _)| *name == reason)
+                        {
+                            Some((_, count)) => *count += 1,
+                            None => accuracy.rejections.push((reason, 1)),
+                        }
+                    }
+                }
                 let refined = args.refine.then_some(&refined);
                 score_frame(frame, &detections, refined, &mut accuracy);
                 if let Some(out) = jsonl.as_mut() {
@@ -350,7 +391,7 @@ fn run_set(args: &Args, set: &Path) -> BoxResult<()> {
     println!(
         "== {} ({kind:?}) sampler {sampler_name} verify {} stride_pad {} ==",
         set.display(),
-        decoder.verification().is_some(),
+        decoder.validation().is_some(),
         args.stride_pad
     );
     println!(
@@ -386,6 +427,10 @@ fn run_set(args: &Args, set: &Path) -> BoxResult<()> {
     print_times("mask_prep", &mut timings.mask);
     print_times("quads", &mut timings.quads);
     print_times("decode", &mut timings.decode);
+    if args.validate_stage {
+        println!("validation_rejections {:?}", accuracy.rejections);
+    }
+    print_times("validate", &mut timings.validate);
     print_times("refine", &mut timings.refine);
     print_times("total", &mut timings.total);
 

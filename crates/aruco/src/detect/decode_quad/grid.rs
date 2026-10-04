@@ -1,5 +1,5 @@
 //! Full-grid sampling (border ring plus payload) for the per-quad adaptive
-//! decode and for decode verification.
+//! decode and for marker validation.
 
 use super::*;
 use crate::decode::luma_plane::StridedLuma;
@@ -198,74 +198,4 @@ pub(crate) fn key_bit_for_index(index: usize, byte_count: usize) -> u64 {
     }
     let bit_in_byte = 7 - (index & 7);
     1u64 << ((byte_count - 1 - byte_index) * 8 + bit_in_byte)
-}
-
-/// Checks a decoded marker against the sampled full grid. The cells the
-/// decoded code expects bright must be brighter, on average, than the cells
-/// it expects dark (the border ring and the code's dark payload cells) by at
-/// least `min_contrast`. At the midpoint of those two means, at most
-/// `max_border_error_percent` % of the border cells may read bright, and at most
-/// `max_payload_errors` payload cells may disagree with the code: the decode
-/// has to hold at the grid's own threshold, not only at the one a sweep
-/// picked.
-pub(crate) fn verify_decoded_grid(
-    values: &[u8],
-    sample_size: usize,
-    border_bits: usize,
-    marker_size: usize,
-    expected_key: u64,
-    max_payload_errors: u8,
-    config: DecodeVerificationConfig,
-) -> bool {
-    let byte_count = packed_marker_bytes(marker_size as u8);
-    let expects_bright = |gx: usize, gy: usize| {
-        !is_border_cell(gx, gy, sample_size, border_bits) && {
-            let index = (gy - border_bits) * marker_size + (gx - border_bits);
-            expected_key & key_bit_for_index(index, byte_count) != 0
-        }
-    };
-    let (mut bright_sum, mut bright_count) = (0u64, 0u64);
-    let (mut dark_sum, mut dark_count) = (0u64, 0u64);
-    for gy in 0..sample_size {
-        for gx in 0..sample_size {
-            let value = u64::from(values[gy * sample_size + gx]);
-            if expects_bright(gx, gy) {
-                bright_sum += value;
-                bright_count += 1;
-            } else {
-                dark_sum += value;
-                dark_count += 1;
-            }
-        }
-    }
-    if bright_count == 0 || dark_count == 0 {
-        return false;
-    }
-    // Class means scaled by both counts, to stay in integers.
-    let bright_scaled = bright_sum * dark_count;
-    let dark_scaled = dark_sum * bright_count;
-    let min_delta = u64::from(config.min_contrast) * bright_count * dark_count;
-    if bright_scaled < dark_scaled + min_delta {
-        return false;
-    }
-    // A cell reads bright at or above the class midpoint:
-    // 2 * value * bright_count * dark_count >= bright_scaled + dark_scaled.
-    let midpoint2 = bright_scaled + dark_scaled;
-    let scale2 = 2 * bright_count * dark_count;
-    let mut border_cells = 0u32;
-    let mut border_errors = 0u32;
-    let mut payload_errors = 0u32;
-    for gy in 0..sample_size {
-        for gx in 0..sample_size {
-            let reads_bright = u64::from(values[gy * sample_size + gx]) * scale2 >= midpoint2;
-            if is_border_cell(gx, gy, sample_size, border_bits) {
-                border_cells += 1;
-                border_errors += u32::from(reads_bright);
-            } else if reads_bright != expects_bright(gx, gy) {
-                payload_errors += 1;
-            }
-        }
-    }
-    payload_errors <= u32::from(max_payload_errors)
-        && border_errors * 100 <= u32::from(config.max_border_error_percent) * border_cells
 }

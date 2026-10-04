@@ -45,7 +45,7 @@ unsafe impl GlobalAlloc for ThreadCountingAllocator {
 #[global_allocator]
 static ALLOCATOR: ThreadCountingAllocator = ThreadCountingAllocator;
 
-fn thread_allocations() -> usize {
+pub(super) fn thread_allocations() -> usize {
     THREAD_ALLOCATIONS.with(Cell::get)
 }
 

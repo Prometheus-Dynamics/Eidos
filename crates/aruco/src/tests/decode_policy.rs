@@ -1,7 +1,7 @@
 use crate::{
     ArucoDictionary, ArucoDictionaryKind, ArucoQuad, ArucoQuads, BitGrid, BitGridSampleMode,
     BitGridSampler, BitGridSamplerArgs, BitGridSamplerConfig, DecodeQuadsArgs,
-    DecodeVerificationConfig, PointI, QuadDecodePolicy, QuadDetectionDecoder,
+    MarkerValidationConfig, PointI, QuadDecodePolicy, QuadDetectionDecoder,
     QuadDetectionDecoderConfig, dictionary,
 };
 use eidos_core::FrameLease;
@@ -134,11 +134,11 @@ fn default_decoder_is_the_adaptive_policy() {
         BitGridSampleMode::Mean3x3Otsu
     );
     assert_eq!(
-        QuadDetectionDecoder::new(dict, 1).verification(),
-        Some(DecodeVerificationConfig::DEFAULT)
+        QuadDetectionDecoder::new(dict, 1).validation(),
+        Some(MarkerValidationConfig::DEFAULT)
     );
     assert_eq!(
-        config_decoder(dict, BitGridSampleMode::Point).verification(),
+        config_decoder(dict, BitGridSampleMode::Point).validation(),
         None
     );
 }
@@ -170,7 +170,7 @@ fn default_decoder_reads_tight_and_strided_frames_alike() {
             assert_eq!(detections.items.len(), 1, "{kind:?} pad {stride_padding}");
             assert_eq!(detections.items[0].id, id);
             assert_eq!(detections.items[0].rotation, rotation);
-            assert_eq!(decoder.last_report().verification_reject_count, 0);
+            assert_eq!(decoder.last_report().validation_reject_count, 0);
         }
     }
 }
@@ -216,10 +216,10 @@ fn verification_rejects_a_code_without_a_dark_border() {
     assert_eq!(decode(&mut unverified, &frame, quad), vec![3]);
 
     let mut verified = config_decoder(dict, BitGridSampleMode::Mean3x3BestHamming)
-        .with_verification(Some(DecodeVerificationConfig::DEFAULT));
+        .with_validation(Some(MarkerValidationConfig::DEFAULT));
     assert!(decode(&mut verified, &frame, quad).is_empty());
     let report = verified.last_report();
-    assert_eq!(report.verification_reject_count, 1);
+    assert_eq!(report.validation_reject_count, 1);
     assert_eq!(report.rejected_count, 1);
 }
 
@@ -237,7 +237,7 @@ fn verification_rejects_low_contrast_and_keeps_moderate_contrast() {
         };
         let frame = fixture.build(&grid);
         let mut decoder = config_decoder(dict, BitGridSampleMode::Mean3x3BestHamming)
-            .with_verification(Some(DecodeVerificationConfig::DEFAULT));
+            .with_validation(Some(MarkerValidationConfig::DEFAULT));
         let ids = decode(&mut decoder, &frame, fixture.quad(&grid));
         assert_eq!(ids == vec![17], expected, "dark {dark} bright {bright}");
     }
@@ -252,7 +252,7 @@ fn point_128_policy_matches_the_old_default_config() {
     let quad = fixture.quad(&grid);
     let mut policy = QuadDetectionDecoder::new_with_policy(dict, 1, QuadDecodePolicy::POINT_128);
     let mut config = config_decoder(dict, BitGridSampleMode::Point);
-    assert_eq!(policy.verification(), None);
+    assert_eq!(policy.validation(), None);
     assert_eq!(
         decode(&mut policy, &frame, quad),
         decode(&mut config, &frame, quad)
