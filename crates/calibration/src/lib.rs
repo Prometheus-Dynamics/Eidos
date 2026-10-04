@@ -3,6 +3,7 @@ use eidos_core::EidosError;
 pub type EidosResult<T> = Result<T, EidosError>;
 
 mod camera;
+pub mod catalog;
 mod homography;
 mod pose;
 mod residuals;
@@ -23,12 +24,13 @@ pub use homography::{
     rodrigues_to_matrix,
 };
 pub use pose::{
-    estimate_planar_pnp, estimate_planar_pnp_ransac, pnp_method_decisions, pose_quality_report,
-    quaternion_from_rotation_matrix, refine_planar_pnp, rotation_matrix_from_quaternion,
-    se3_compose, se3_identity, se3_inverse,
+    device_pose_from_quaternion, estimate_planar_pnp, estimate_planar_pnp_ransac,
+    pnp_method_decisions, pose_quality_report, quaternion_from_rotation_matrix, refine_planar_pnp,
+    rotation_matrix_from_quaternion, se3_compose, se3_identity, se3_inverse,
 };
 pub use residuals::{
-    reprojection_error, reprojection_residuals, residual_solver_diagnostics, robust_loss_weight,
+    reprojection_error, reprojection_residuals, reprojection_residuals_into,
+    residual_solver_diagnostics, robust_loss_weight,
 };
 pub use stereo::{
     camera_to_camera_extrinsics, default_stereo_camera_model, disparity_to_depth, epipolar_line,

@@ -137,7 +137,24 @@ impl ComponentLabelDrawer {
         component_labels_into(components, self.style, labels);
     }
 
+    /// Draws each component's bounding box and returns the label texts to
+    /// draw next to them.
     pub fn apply(&mut self, args: ComponentLabelDrawArgs<'_>) -> EidosResult<Vec<LabelText>> {
+        let style = self.style;
+        self.draw_bounds(args, |components| component_labels(components, style))
+    }
+
+    /// [`Self::apply`] without the label texts: draws the bounding boxes
+    /// only, and allocates nothing.
+    pub fn apply_bounds(&mut self, args: ComponentLabelDrawArgs<'_>) -> EidosResult<()> {
+        self.draw_bounds(args, |_| ())
+    }
+
+    fn draw_bounds<R>(
+        &mut self,
+        args: ComponentLabelDrawArgs<'_>,
+        finish: impl FnOnce(&Components) -> R,
+    ) -> EidosResult<R> {
         let (style, config) = (self.style, self.config);
         measure_draw(&mut self.metrics, args.frame, |target| {
             match target {
@@ -168,7 +185,7 @@ impl ComponentLabelDrawer {
                     }
                 }
             }
-            Ok(component_labels(args.components, style))
+            Ok(finish(args.components))
         })
     }
 }

@@ -1,29 +1,51 @@
 use crate::{PointF, PointI};
 use std::collections::HashMap;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, eidos_core::ParamEnum)]
 pub enum ArucoDictionaryKind {
+    #[param(name = "aruco_4x4_50")]
     Aruco4x4_50,
+    #[param(name = "aruco_4x4_100")]
     Aruco4x4_100,
+    #[param(name = "aruco_4x4_250")]
     Aruco4x4_250,
+    #[param(name = "aruco_4x4_1000")]
     Aruco4x4_1000,
+    #[param(name = "aruco_5x5_50")]
     Aruco5x5_50,
+    #[param(name = "aruco_5x5_100")]
     Aruco5x5_100,
+    #[param(name = "aruco_5x5_250")]
     Aruco5x5_250,
+    #[param(name = "aruco_5x5_1000")]
     Aruco5x5_1000,
+    #[param(name = "aruco_6x6_50")]
     Aruco6x6_50,
+    #[param(name = "aruco_6x6_100")]
     Aruco6x6_100,
+    #[param(name = "aruco_6x6_250")]
     Aruco6x6_250,
+    #[param(name = "aruco_6x6_1000")]
     Aruco6x6_1000,
+    #[param(name = "aruco_7x7_50")]
     Aruco7x7_50,
+    #[param(name = "aruco_7x7_100")]
     Aruco7x7_100,
+    #[param(name = "aruco_7x7_250")]
     Aruco7x7_250,
+    #[param(name = "aruco_7x7_1000")]
     Aruco7x7_1000,
+    #[param(name = "aruco_original")]
     ArucoOriginal,
+    #[param(name = "aruco_mip_36h12")]
     ArucoMip36h12,
+    #[param(name = "apriltag_16h5")]
     AprilTag16h5,
+    #[param(name = "apriltag_25h9")]
     AprilTag25h9,
+    #[param(name = "apriltag_36h10")]
     AprilTag36h10,
+    #[param(name = "apriltag_36h11")]
     AprilTag36h11,
 }
 #[derive(Clone, Copy, Debug, PartialEq)]

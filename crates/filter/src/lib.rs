@@ -7,6 +7,7 @@ pub type EidosResult<T> = Result<T, EidosError>;
 mod adjustments;
 mod backend;
 mod blur;
+pub mod catalog;
 mod clahe;
 mod contracts;
 mod convolution;

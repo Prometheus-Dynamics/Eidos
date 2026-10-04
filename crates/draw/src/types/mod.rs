@@ -321,11 +321,14 @@ pub enum ClipMode {
     Clip,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, eidos_core::ParamEnum)]
 pub enum BlendMode {
     #[default]
+    /// The colour replaces the pixel.
     Replace,
+    /// The colour blends over the pixel by its alpha.
     SourceOver,
+    /// The colour is added to the pixel, saturating.
     Additive,
 }
 
@@ -556,9 +559,10 @@ impl Default for FlowVectorStyle {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, eidos_core::ParamEnum)]
 pub enum HeatMapColorMap {
     #[default]
+    /// Cold blue to hot red.
     BlueRed,
     Grayscale,
 }

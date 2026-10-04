@@ -1,9 +1,11 @@
 use super::*;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, eidos_core::ParamEnum)]
 pub enum Rotation {
+    /// A quarter turn clockwise.
     Rotate90,
     Rotate180,
+    /// Three quarter turns clockwise.
     Rotate270,
 }
 
@@ -18,10 +20,13 @@ impl Rotation {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, eidos_core::ParamEnum)]
 pub enum FlipAxis {
+    /// Left-right.
     Horizontal,
+    /// Top-bottom.
     Vertical,
+    /// Both (a half turn).
     Both,
 }
 

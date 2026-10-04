@@ -26,25 +26,31 @@ const MAX_SIDE_SAMPLES: usize = 64;
 const MIN_SIDE_LENGTH: f32 = 8.0;
 
 /// Tuning of [`CornerRefiner`].
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, eidos_core::OpParams)]
 pub struct CornerRefinerConfig {
     /// First-pass search radius as a fraction of the side length. Polygon
     /// approximation can cut a corner by several percent of the side; 6 %
     /// stays well under one cell of a 4x4 or 36h11 marker, so inner bit
     /// edges are out of reach.
+    #[param(default = 0.06, range(0.0, 0.5))]
     pub search_rate: f32,
     /// Bounds of the first-pass radius in pixels; the lower bound covers the
     /// error of quads found on a 2x or 4x downscaled plane. `max_radius` is
     /// capped at 15.75.
+    #[param(default = 3.0, range(0.5, 15.75))]
     pub min_radius: f32,
+    #[param(default = 12.0, range(0.5, 15.75))]
     pub max_radius: f32,
     /// Radius of the second, polishing pass; `0.0` skips it.
+    #[param(default = 1.5, range(0.0, 15.75))]
     pub polish_radius: f32,
     /// Weakest accepted step, as the central luma difference across one
     /// pixel (two profile steps).
+    #[param(default = 4.0, range(0.0, 255.0))]
     pub min_step: f32,
     /// Edge points per side are `side / 2`, clamped to `4..=max_side_samples`
     /// (at most 64).
+    #[param(default = 32, range(4, 64))]
     pub max_side_samples: usize,
 }
 

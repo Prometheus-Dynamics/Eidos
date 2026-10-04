@@ -32,25 +32,36 @@ pub use runs::{BinaryRun, CompactRunImage, RowRun, RunImage};
 /// local-stat algorithm variant.
 pub type LocalStatsWorkspace = Scratch;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, eidos_core::ParamEnum)]
 pub enum MorphologyOp {
     Erode,
     Dilate,
+    /// Erode then dilate: removes small foreground specks.
     Open,
+    /// Dilate then erode: fills small holes.
     Close,
+    /// Dilation minus erosion: the outline.
     Gradient,
+    /// Mask minus its opening.
     TopHat,
+    /// Closing minus the mask.
     BlackHat,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, eidos_core::OpParams)]
 pub struct ThresholdConfig {
+    /// Smallest foreground luma.
+    #[param(default = 128)]
     pub level: u8,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, eidos_core::OpParams)]
 pub struct AdaptiveThresholdConfig {
+    /// Window radius in pixels; the window is `2 * radius + 1` wide.
+    #[param(default = 3, range(1, 63))]
     pub radius: usize,
+    /// Subtracted from the local mean.
+    #[param(default = 7, range(-255, 255))]
     pub offset: i16,
 }
 
@@ -70,16 +81,22 @@ impl AdaptiveThresholdConfig {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, eidos_core::ParamEnum)]
 pub enum ThresholdPolarity {
     #[default]
+    /// Foreground where the test holds.
     Binary,
+    /// Foreground where it does not.
     BinaryInv,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, eidos_core::OpParams)]
 pub struct BradleyRothThresholdConfig {
+    /// Window radius in pixels.
+    #[param(default = 7, range(1, 255))]
     pub radius: usize,
+    /// Foreground when brighter than the local mean less this fraction, in thousandths.
+    #[param(default = 150, range(0, 1000))]
     pub sensitivity_milli: u16,
 }
 
@@ -89,11 +106,19 @@ pub struct BoxLocalHighPassThresholdConfig {
     pub dark_contrast: i16,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, eidos_core::OpParams)]
 pub struct MeanSauvolaCascadeThresholdConfig {
+    /// Window radius in pixels.
+    #[param(default = 7, range(1, 255))]
     pub radius: usize,
+    /// Added to each pixel before it is compared with the local mean.
+    #[param(default = 7, range(-255, 255))]
     pub mean_offset: i16,
+    /// Sauvola `k` of the second stage, in thousandths.
+    #[param(default = 340, range(-2000, 2000))]
     pub sauvola_k_milli: i16,
+    /// Pixels within this luma margin of the local mean go to the Sauvola stage; the others are decided by the mean.
+    #[param(default = 8)]
     pub confidence_margin: u8,
 }
 
@@ -140,9 +165,13 @@ pub struct RoiThresholdArgs<'a> {
     pub roi: FrameRoi,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, eidos_core::OpParams)]
 pub struct LocalThresholdConfig {
+    /// Window radius in pixels.
+    #[param(default = 7, range(1, 255))]
     pub radius: usize,
+    /// `k`, in thousandths.
+    #[param(default = 340, range(-2000, 2000))]
     pub k_milli: i16,
 }
 
@@ -164,8 +193,9 @@ pub struct MaskSparseApplyArgs<'a> {
     pub value: u8,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, eidos_core::ParamEnum)]
 pub enum GrayscaleArithmeticOp {
+    /// `|lhs - rhs|`.
     AbsDiff,
     SaturatingAdd,
     SaturatingSubtract,
@@ -190,9 +220,13 @@ pub struct GrayscaleArithmetic {
     pub(crate) metrics: eidos_core::CvMetricsState,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, eidos_core::OpParams)]
 pub struct HysteresisThresholdConfig {
+    /// Weak foreground: at least this, connected to strong foreground.
+    #[param(default = 64)]
     pub low: u8,
+    /// Strong foreground.
+    #[param(default = 128)]
     pub high: u8,
 }
 
@@ -208,12 +242,14 @@ pub struct HysteresisThresholdDiagnostics {
     pub finalize_time_ns: u128,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, eidos_core::ParamEnum)]
 pub enum MaskCombineOp {
     And,
     Or,
     Xor,
+    /// `lhs` and not `rhs`.
     Subtract,
+    /// `rhs`.
     Replace,
 }
 
@@ -228,9 +264,13 @@ pub struct MaskCombine {
     pub(crate) metrics: eidos_core::CvMetricsState,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, eidos_core::OpParams)]
 pub struct MorphologyConfig {
+    /// Operation.
+    #[param(default = MorphologyOp::Open, name = "operation")]
     pub op: MorphologyOp,
+    /// Structuring element radius; the square is `2 * radius + 1` wide.
+    #[param(default = 1, range(0, 63))]
     pub radius: usize,
 }
 
@@ -297,15 +337,20 @@ pub struct Morphology {
 ///
 /// Unlike [`Morphology`], this operation preserves grayscale extrema instead
 /// of treating every non-zero sample as binary foreground.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, eidos_core::ParamEnum)]
 pub enum GrayscaleMorphology3x3Op {
+    /// Window minimum.
     Erode,
+    /// Window maximum.
     Dilate,
+    /// Window maximum minus minimum.
     Gradient,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, eidos_core::OpParams)]
 pub struct GrayscaleMorphology3x3Config {
+    /// Operation over the 3x3 window.
+    #[param(default = GrayscaleMorphology3x3Op::Dilate, name = "operation")]
     pub op: GrayscaleMorphology3x3Op,
 }
 
@@ -320,8 +365,9 @@ pub struct GrayscaleMorphology3x3 {
     pub(crate) rows: crate::ops::RectScratchPool,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, eidos_core::ParamEnum)]
 pub enum HitOrMissValue {
+    /// Either.
     Any,
     Foreground,
     Background,
@@ -367,8 +413,10 @@ pub struct MorphologicalReconstruction {
     pub(crate) metrics: eidos_core::CvMetricsState,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, eidos_core::OpParams)]
 pub struct MaskDownscaleConfig {
+    /// Downscale factor; a destination pixel is foreground when any source pixel of its block is.
+    #[param(default = 2, range(1, 64))]
     pub factor: u32,
 }
 
@@ -382,14 +430,20 @@ pub struct MaskDownscale {
     pub(crate) metrics: CvMetricsState,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, eidos_core::OpParams)]
 pub struct NeighborhoodConfig {
+    /// Window radius; the window is `2 * radius + 1` wide.
+    #[param(default = 1, range(0, 31))]
     pub radius: u32,
+    /// Neighbour count of the decision; 0 picks the op default (majority: half the window plus one).
+    #[param(default = 0, range(0, 16129))]
     pub threshold: u32,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, eidos_core::OpParams)]
 pub struct AreaCleanupConfig {
+    /// Largest area affected, in pixels.
+    #[param(default = 16, range(0, 100000000))]
     pub max_area: u32,
 }
 
@@ -424,8 +478,10 @@ pub struct LumaFloodFillArgs<'a> {
     pub seed_y: u32,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, eidos_core::OpParams)]
 pub struct SeededFloodFillConfig {
+    /// Value written into the filled region.
+    #[param(default = 255)]
     pub fill: u8,
 }
 
@@ -475,11 +531,15 @@ pub struct DistanceTransformArgs<'a> {
     pub dst: &'a mut MaskFrame,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, eidos_core::ParamEnum)]
 pub enum DistanceMetric {
+    /// City-block distance.
     L1,
     Chessboard,
+    /// Euclidean distance.
     L2,
+    /// Signed Euclidean distance around 128: inside above, outside below.
+    #[param(name = "signed_l2_bias128")]
     SignedL2Bias128,
 }
 
@@ -503,9 +563,13 @@ pub enum DistanceLabelPolicy {
     NotProduced,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, eidos_core::OpParams)]
 pub struct WatershedPrepConfig {
+    /// Smallest distance to the background of a seed pixel.
+    #[param(default = 2)]
     pub min_seed_distance: u8,
+    /// Distance transform.
+    #[param(default = WatershedPrepAlgorithm::ExactL2FelzenszwalbHuttenlocherThreshold)]
     pub algorithm: WatershedPrepAlgorithm,
 }
 
@@ -518,8 +582,10 @@ impl WatershedPrepConfig {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, eidos_core::ParamEnum)]
 pub enum WatershedPrepAlgorithm {
+    /// Exact Euclidean distance (Felzenszwalb-Huttenlocher), thresholded.
+    #[param(name = "exact_l2")]
     ExactL2FelzenszwalbHuttenlocherThreshold,
 }
 
@@ -672,8 +738,10 @@ impl ZhangSuenRowRange {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, eidos_core::OpParams)]
 pub struct SkeletonizeConfig {
+    /// Thinning algorithm.
+    #[param(default = SkeletonizeAlgorithm::IterativeMorphology)]
     pub algorithm: SkeletonizeAlgorithm,
 }
 
@@ -697,9 +765,12 @@ impl Default for SkeletonizeConfig {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, eidos_core::ParamEnum)]
 pub enum SkeletonizeAlgorithm {
+    /// Repeated erosion and opening.
     IterativeMorphology,
+    /// Zhang-Suen thinning.
+    #[param(name = "zhang_suen")]
     ZhangSuenThinning,
 }
 
@@ -712,8 +783,13 @@ impl SkeletonizeAlgorithm {
     }
 }
 
+#[derive(eidos_core::OpParams)]
 pub struct GradientGateConfig {
+    /// Gradient window radius; 0 turns the gate off.
+    #[param(default = 1, range(0, 15))]
     pub radius: usize,
+    /// Weakest luma gradient that keeps a foreground pixel; 0 turns the gate off.
+    #[param(default = 16)]
     pub min_gradient: u8,
 }
 

@@ -30,7 +30,12 @@ impl FixedIntrinsicsSolver {
                 provided: object_points.len(),
             });
         }
-        self.residual_scratch = reprojection_residuals(object_points, image_points, calibration);
+        reprojection_residuals_into(
+            object_points,
+            image_points,
+            calibration,
+            &mut self.residual_scratch,
+        );
         Ok(&self.residual_scratch)
     }
 }
@@ -63,7 +68,20 @@ pub fn reprojection_residuals(
     image_points: &[PixelCoordinate],
     calibration: CameraCalibration,
 ) -> ReprojectionResiduals {
-    let mut residuals = Vec::new();
+    let mut residuals = ReprojectionResiduals::default();
+    reprojection_residuals_into(object_points, image_points, calibration, &mut residuals);
+    residuals
+}
+
+/// [`reprojection_residuals`] into caller-held `out`, without allocating
+/// once its residual list has grown to the point count.
+pub fn reprojection_residuals_into(
+    object_points: &[Point3],
+    image_points: &[PixelCoordinate],
+    calibration: CameraCalibration,
+    out: &mut ReprojectionResiduals,
+) {
+    out.residuals.clear();
     let mut sum = 0.0;
     for (object, image) in object_points.iter().zip(image_points.iter()) {
         let Some(projected) = project_camera_point(*object, calibration) else {
@@ -72,16 +90,15 @@ pub fn reprojection_residuals(
         let du = projected.u - image.u;
         let dv = projected.v - image.v;
         if du.is_finite() && dv.is_finite() {
-            residuals.push((du, dv));
+            out.residuals.push((du, dv));
             sum += du * du + dv * dv;
         }
     }
-    let rms = if residuals.is_empty() {
+    out.rms = if out.residuals.is_empty() {
         0.0
     } else {
-        (sum / residuals.len() as f64).sqrt()
+        (sum / out.residuals.len() as f64).sqrt()
     };
-    ReprojectionResiduals { residuals, rms }
 }
 
 pub fn robust_loss_weight(error: f64, loss: RobustLoss) -> f64 {

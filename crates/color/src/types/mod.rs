@@ -59,11 +59,19 @@ pub struct ColorAdjustArgs<'a> {
     pub frame: &'a mut FrameLease,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, eidos_core::OpParams)]
 pub struct ColorAdjustConfig {
+    /// Added to every channel after the contrast, in luma steps.
+    #[param(default = 0.0, range(-255.0, 255.0))]
     pub brightness: f32,
+    /// Gain around mid-grey (128).
+    #[param(default = 1.0, range(0.0, 10.0))]
     pub contrast: f32,
+    /// Saturation gain.
+    #[param(default = 1.0, range(0.0, 10.0))]
     pub saturation: f32,
+    /// Hue rotation in degrees.
+    #[param(default = 0.0, range(-360.0, 360.0))]
     pub hue_degrees: f32,
 }
 
@@ -94,10 +102,13 @@ pub struct ColorToLumaRoiArgs<'a> {
     pub roi: FrameRoi,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, eidos_core::ParamEnum)]
 pub enum LumaCoefficients {
+    /// BT.601 weights.
     Rec601,
+    /// BT.709 weights.
     Rec709,
+    /// The mean of the channels.
     Average,
 }
 
@@ -116,7 +127,7 @@ pub struct ColorConvertRoiArgs<'a> {
     pub roi: FrameRoi,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, eidos_core::ParamEnum)]
 pub enum ColorConversionAlgorithm {
     RgbToHsv,
     HsvToRgb,
@@ -222,13 +233,15 @@ pub struct BayerDemosaicToRgb {
     pub(crate) metrics: CvMetricsState,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, eidos_core::ParamEnum)]
 pub enum BayerDemosaicAlgorithm {
     /// Standard 3x3 bilinear Bayer demosaic: measured color is copied at each
     /// site and missing colors are interpolated from axial/diagonal neighbors.
+    #[param(name = "bilinear")]
     Bilinear3x3,
     /// Compatibility mode used by the original implementation. Green samples
     /// at green sites are smoothed with diagonal green neighbors.
+    #[param(name = "green_smoothed_bilinear")]
     GreenSmoothedBilinear3x3,
 }
 

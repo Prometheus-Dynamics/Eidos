@@ -406,6 +406,15 @@ pub fn quaternion_from_rotation_matrix(matrix: RotationMatrix3) -> Quaternion {
     normalize_quaternion(Quaternion { w, x, y, z })
 }
 
+/// The pose with `translation` and the rotation of `rotation`, as
+/// [`DevicePose`] keeps it (roll, pitch and yaw).
+pub fn device_pose_from_quaternion(translation: Translation3, rotation: Quaternion) -> DevicePose {
+    DevicePose {
+        translation,
+        rotation: euler_from_rotation_matrix(rotation_matrix_from_quaternion(rotation)),
+    }
+}
+
 pub fn rotation_matrix_from_quaternion(q: Quaternion) -> RotationMatrix3 {
     let q = normalize_quaternion(q);
     let xx = q.x * q.x;

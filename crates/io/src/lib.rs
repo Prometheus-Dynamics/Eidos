@@ -14,6 +14,7 @@ use eidos_core::{
 use eidos_frame::{FrameFormatClass, LumaPolicy, roi_view, visible_row_bytes};
 use smallvec::SmallVec;
 
+pub mod catalog;
 mod types;
 pub use types::*;
 mod reports;

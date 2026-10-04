@@ -36,6 +36,7 @@ pub(crate) const DRAW_FORMATS: [eidos_core::FourCc; 8] = [
 ];
 
 mod adapters;
+pub mod catalog;
 mod overlays;
 mod pixels;
 #[path = "primitives/mod.rs"]

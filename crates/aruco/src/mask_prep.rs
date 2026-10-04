@@ -5,9 +5,12 @@ use eidos_mask::{
     CompactRunImage, ThresholdArgs, ThresholdPolarity,
 };
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, eidos_core::OpParams)]
 pub struct ArucoMaskPrepConfig {
+    #[param(flatten)]
     pub adaptive: AdaptiveThresholdConfig,
+    /// Mark pixels darker than the local mean (marker borders) as foreground.
+    #[param(default = true)]
     pub invert: bool,
 }
 

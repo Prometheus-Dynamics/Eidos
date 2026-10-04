@@ -3,6 +3,7 @@ use eidos_core::EidosError;
 pub type EidosResult<T> = Result<T, EidosError>;
 
 mod background;
+pub mod catalog;
 mod difference;
 mod flow;
 mod highlight;

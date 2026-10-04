@@ -26,6 +26,7 @@ mod byte_roi_coverage_prune;
 mod byte_roi_refine;
 mod byte_run_components;
 mod byte_span_fill;
+pub mod catalog;
 mod compact_run_roi;
 mod component_gate_mode;
 mod component_shape;

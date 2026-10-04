@@ -5,6 +5,7 @@ pub type EidosResult<T> = Result<T, EidosError>;
 
 mod analysis;
 mod candidate_quads;
+pub mod catalog;
 mod component_boundary_roots;
 mod component_relabel_hull;
 mod component_trace_roi;

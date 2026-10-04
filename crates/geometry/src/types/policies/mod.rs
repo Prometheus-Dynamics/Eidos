@@ -1,6 +1,6 @@
 use super::*;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, eidos_core::ParamEnum)]
 pub enum Interpolation {
     Nearest,
     /// Bilinear interpolation. Resize operations use half-pixel coordinates,
@@ -19,6 +19,7 @@ pub enum Interpolation {
     /// as [`Interpolation::Linear`], whose resize kernels already use
     /// OpenCV's fixed-point resize arithmetic.
     LinearFixedPoint,
+    /// Box average; integer downscale ratios.
     Area,
     Cubic,
     Lanczos3,

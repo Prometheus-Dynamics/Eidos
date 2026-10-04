@@ -3,6 +3,7 @@ use eidos_frame::{
     FrameFormatClass, FrameRoi, LumaRows, PackedColorRows, read_pixel_value, read_rgb8, read_rgba8,
 };
 
+pub mod catalog;
 mod types;
 pub use types::*;
 mod coefficients;

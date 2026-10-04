@@ -1,19 +1,25 @@
 use crate::{BorderMode, EdgeFrame, LumaFrame};
 use eidos_core::{CvMetricsState, FourCc, FrameLease};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, eidos_core::OpParams)]
 pub struct BlurConfig {
+    /// Kernel radius in pixels; the kernel is `2 * radius + 1` wide.
+    #[param(default = 2, range(1, 63))]
     pub radius: u32,
+    /// Pixels outside the frame.
+    #[param(default = BorderMode::Reflect101)]
     pub border: BorderMode,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, eidos_core::ParamEnum)]
 pub enum KernelNormalization {
+    /// Divide by `divisor` as given.
     None,
+    /// Divide by the sum of the kernel weights.
     Sum,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, eidos_core::ParamEnum)]
 pub enum EdgeKernel {
     Sobel,
     Laplacian,
@@ -33,9 +39,13 @@ pub struct ConvolutionConfig {
     pub normalization: KernelNormalization,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, eidos_core::OpParams)]
 pub struct EdgeConfig {
+    /// Edge operator.
+    #[param(default = EdgeKernel::Sobel, name = "operator")]
     pub kernel: EdgeKernel,
+    /// Pixels outside the frame.
+    #[param(default = BorderMode::Reflect101)]
     pub border: BorderMode,
 }
 
@@ -76,17 +86,20 @@ impl EdgeConfig {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, eidos_core::OpParams)]
 pub struct ClaheConfig {
     /// Width of each CLAHE tile in pixels.
     ///
     /// This is not an OpenCV-style tile grid count. Use
     /// [`ClaheConfig::from_grid`] when translating a grid such as `8x8` into
     /// pixel tile dimensions for a known frame size.
+    #[param(default = 64, range(8, 4096))]
     pub tile_width: u32,
     /// Height of each CLAHE tile in pixels.
+    #[param(default = 64, range(8, 4096))]
     pub tile_height: u32,
     /// Per-bin clip limit. `0` disables clipping.
+    #[param(default = 40, range(0, 65535))]
     pub clip_limit: u32,
 }
 
@@ -183,9 +196,13 @@ pub struct ConvolveLumaF32 {
     pub(crate) metrics: CvMetricsState,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, eidos_core::OpParams)]
 pub struct ContrastStretchConfig {
+    /// Luma mapped to 0; below `high`.
+    #[param(default = 16)]
     pub low: u8,
+    /// Luma mapped to 255.
+    #[param(default = 235)]
     pub high: u8,
 }
 
@@ -211,11 +228,19 @@ pub struct ContrastStretch {
     pub(crate) metrics: CvMetricsState,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, eidos_core::OpParams)]
 pub struct TilePercentileContrastConfig {
+    /// Tile width in pixels.
+    #[param(default = 64, range(1, 4096))]
     pub tile_width: u32,
+    /// Tile height in pixels.
+    #[param(default = 64, range(1, 4096))]
     pub tile_height: u32,
+    /// Percentile mapped to 0, in thousandths.
+    #[param(default = 10, range(0, 1000))]
     pub low_percentile_milli: u16,
+    /// Percentile mapped to 255, in thousandths.
+    #[param(default = 990, range(0, 1000))]
     pub high_percentile_milli: u16,
 }
 
@@ -229,12 +254,22 @@ pub struct TilePercentileContrastStretch {
     pub(crate) metrics: CvMetricsState,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, eidos_core::OpParams)]
 pub struct TileMeanStddevNormalizeConfig {
+    /// Tile width in pixels.
+    #[param(default = 64, range(1, 4096))]
     pub tile_width: u32,
+    /// Tile height in pixels.
+    #[param(default = 64, range(1, 4096))]
     pub tile_height: u32,
+    /// Mean each tile is mapped to.
+    #[param(default = 128)]
     pub target_mean: u8,
+    /// Standard deviation each tile is mapped to.
+    #[param(default = 48)]
     pub target_stddev: u8,
+    /// Smallest tile standard deviation that is stretched.
+    #[param(default = 4)]
     pub min_stddev: u8,
 }
 
@@ -256,11 +291,19 @@ pub struct TileMeanStddevFixedPointNormalize {
     pub(crate) metrics: CvMetricsState,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, eidos_core::OpParams)]
 pub struct IntegralMeanStddevNormalizeConfig {
+    /// Window radius in pixels.
+    #[param(default = 15, range(1, 255))]
     pub radius: usize,
+    /// Mean each window is mapped to.
+    #[param(default = 128)]
     pub target_mean: u8,
+    /// Standard deviation each window is mapped to.
+    #[param(default = 48)]
     pub target_stddev: u8,
+    /// Smallest window standard deviation that is stretched.
+    #[param(default = 4)]
     pub min_stddev: u8,
 }
 
@@ -273,11 +316,19 @@ pub struct IntegralMeanStddevNormalize {
     pub(crate) metrics: CvMetricsState,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, eidos_core::OpParams)]
 pub struct RowRingMeanStddevNormalizeConfig {
+    /// Window radius in pixels.
+    #[param(default = 15, range(1, 255))]
     pub radius: usize,
+    /// Mean each window is mapped to.
+    #[param(default = 128)]
     pub target_mean: u8,
+    /// Standard deviation each window is mapped to.
+    #[param(default = 48)]
     pub target_stddev: u8,
+    /// Smallest window standard deviation that is stretched.
+    #[param(default = 4)]
     pub min_stddev: u8,
 }
 
@@ -290,12 +341,22 @@ pub struct RowRingMeanStddevNormalize {
     pub(crate) metrics: CvMetricsState,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, eidos_core::OpParams)]
 pub struct TileMeanGainMapConfig {
+    /// Tile width in pixels.
+    #[param(default = 64, range(1, 4096))]
     pub tile_width: u32,
+    /// Tile height in pixels.
+    #[param(default = 64, range(1, 4096))]
     pub tile_height: u32,
+    /// Mean each tile is brought to.
+    #[param(default = 128)]
     pub target_mean: u8,
+    /// Darkest tile mean a gain is computed from, which bounds the gain.
+    #[param(default = 8, range(1, 255))]
     pub min_mean: u8,
+    /// Largest gain, in thousandths.
+    #[param(default = 4000, range(1, 65535))]
     pub max_gain_milli: u16,
 }
 
@@ -318,16 +379,26 @@ pub struct ApplyLut {
     pub(crate) metrics: CvMetricsState,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, eidos_core::OpParams)]
 pub struct BilateralConfig {
+    /// Window radius in pixels.
+    #[param(default = 2, range(1, 15))]
     pub radius: u32,
+    /// Spatial Gaussian sigma, in pixels.
+    #[param(default = 3.0, range(0.01, 100.0))]
     pub spatial_sigma: f32,
+    /// Range (luma difference) Gaussian sigma.
+    #[param(default = 25.0, range(0.01, 255.0))]
     pub range_sigma: f32,
+    /// Pixels outside the frame.
+    #[param(default = BorderMode::Reflect101)]
     pub border: BorderMode,
+    /// Window shape.
+    #[param(default = BilateralSpatialSupport::Disc)]
     pub spatial_support: BilateralSpatialSupport,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, eidos_core::ParamEnum)]
 pub enum BilateralSpatialSupport {
     /// Square support samples every pixel in the `(2r + 1) x (2r + 1)` window.
     Square,
@@ -349,11 +420,19 @@ pub struct BilateralFilter {
     pub(crate) metrics: CvMetricsState,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, eidos_core::OpParams)]
 pub struct FastGuidedFilterConfig {
+    /// Window radius in pixels, at full resolution.
+    #[param(default = 4, range(1, 63))]
     pub radius: u32,
+    /// Regularization: larger smooths more across edges.
+    #[param(default = 100.0, range(0.0, 65025.0))]
     pub epsilon: f32,
+    /// Downscale factor of the coefficient pass.
+    #[param(default = 2, range(1, 16))]
     pub subsampling: u32,
+    /// Pixels outside the frame; the filter supports `Clamp` only.
+    #[param(skip = BorderMode::Clamp)]
     pub border: BorderMode,
 }
 
@@ -401,10 +480,16 @@ pub struct LocalFilter {
     pub(crate) metrics: CvMetricsState,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, eidos_core::OpParams)]
 pub struct SpeckleDenoiseConfig {
+    /// Window radius in pixels.
+    #[param(default = 1, range(1, 7))]
     pub radius: u32,
+    /// Smallest difference from the local median that counts as speckle.
+    #[param(default = 24)]
     pub threshold: u8,
+    /// Pixels outside the frame.
+    #[param(default = BorderMode::Reflect101)]
     pub border: BorderMode,
 }
 
@@ -417,10 +502,16 @@ pub struct SpeckleDenoise {
     pub(crate) metrics: CvMetricsState,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, eidos_core::OpParams)]
 pub struct DifferenceOfGaussiansConfig {
+    /// Radius of the narrow Gaussian; at most `large_radius`.
+    #[param(default = 1, range(1, 31))]
     pub small_radius: u32,
+    /// Radius of the wide Gaussian.
+    #[param(default = 3, range(1, 31))]
     pub large_radius: u32,
+    /// Pixels outside the frame.
+    #[param(default = BorderMode::Reflect101)]
     pub border: BorderMode,
 }
 
@@ -442,9 +533,13 @@ pub struct DifferenceOfGaussians {
     pub(crate) metrics: CvMetricsState,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, eidos_core::OpParams)]
 pub struct LaplacianOfGaussianConfig {
+    /// Gaussian radius in pixels.
+    #[param(default = 2, range(1, 31))]
     pub radius: u32,
+    /// Pixels outside the frame.
+    #[param(default = BorderMode::Reflect101)]
     pub border: BorderMode,
 }
 
@@ -461,8 +556,10 @@ pub struct LaplacianOfGaussian {
     pub(crate) metrics: CvMetricsState,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, eidos_core::OpParams)]
 pub struct NonMaxSuppressionConfig {
+    /// Weakest magnitude kept.
+    #[param(default = 32)]
     pub threshold: u8,
 }
 
@@ -536,9 +633,13 @@ pub enum HistogramEqualizationHandoff {
     MaskedHistogramAndColorStatsInColor,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, eidos_core::OpParams)]
 pub struct ImagePyramidConfig {
+    /// Levels, including the full-size one.
+    #[param(default = 3, range(1, 16))]
     pub levels: usize,
+    /// Pixels outside the frame.
+    #[param(default = BorderMode::Reflect101)]
     pub border: BorderMode,
 }
 
@@ -558,25 +659,37 @@ pub struct ImagePyramidOutput {
 /// pyramid across frames without reallocating level buffers.
 pub type PyramidWorkspace = ImagePyramidOutput;
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, eidos_core::OpParams)]
 /// Unsharp-mask parameters.
 ///
 /// Weighted output values are rounded to nearest with ties to even, then
 /// saturated to the accepted luma range.
 pub struct UnsharpMaskConfig {
+    /// Blur radius in pixels.
+    #[param(default = 2, range(1, 31))]
     pub radius: u32,
+    /// Strength: output is `input + amount * (input - blurred)`.
+    #[param(default = 1.0, range(0.0, 10.0))]
     pub amount: f32,
+    /// Pixels outside the frame.
+    #[param(default = BorderMode::Reflect101)]
     pub border: BorderMode,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, eidos_core::OpParams)]
 /// High-boost sharpening parameters.
 ///
 /// Weighted output values are rounded to nearest with ties to even, then
 /// saturated to the accepted luma range.
 pub struct HighBoostConfig {
+    /// Blur radius in pixels.
+    #[param(default = 2, range(1, 31))]
     pub radius: u32,
+    /// Boost factor, at least 1: output is `boost * input - blurred`.
+    #[param(default = 1.5, range(1.0, 10.0))]
     pub boost: f32,
+    /// Pixels outside the frame.
+    #[param(default = BorderMode::Reflect101)]
     pub border: BorderMode,
 }
 
@@ -615,9 +728,13 @@ pub struct GaussianBlur {
     pub(crate) metrics: CvMetricsState,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, eidos_core::OpParams)]
 pub struct RecursiveGaussianConfig {
+    /// Gaussian sigma in pixels.
+    #[param(default = 2.0, range(0.1, 200.0))]
     pub sigma: f32,
+    /// Pixels outside the frame.
+    #[param(default = BorderMode::Clamp)]
     pub border: BorderMode,
 }
 
@@ -672,8 +789,10 @@ pub struct SobelEdges {
     pub(crate) edge: EdgeLuma,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, eidos_core::OpParams)]
 pub struct GammaConfig {
+    /// Output is `255 * (input / 255) ^ gamma`.
+    #[param(default = 1.0, range(0.01, 10.0))]
     pub gamma: f32,
 }
 
@@ -683,8 +802,10 @@ pub struct GammaCorrection {
     pub(crate) metrics: CvMetricsState,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, eidos_core::OpParams)]
 pub struct LogIntensityConfig {
+    /// Output is `255 * ln(1 + gain * input / 255) / ln(1 + gain)`.
+    #[param(default = 1.0, range(0.001, 1000.0))]
     pub gain: f32,
 }
 

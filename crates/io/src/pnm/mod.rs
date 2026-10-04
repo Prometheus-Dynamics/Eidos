@@ -340,11 +340,11 @@ pub(super) fn trim_fourcc(fourcc: FourCc) -> String {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct PnmHeader {
-    width: u32,
-    height: u32,
+    pub(crate) width: u32,
+    pub(crate) height: u32,
 }
 
-pub(super) fn parse_pnm<'a>(
+pub(crate) fn parse_pnm<'a>(
     bytes: &'a [u8],
     expected_magic: &[u8],
     channels: usize,

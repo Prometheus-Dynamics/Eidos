@@ -388,29 +388,34 @@ impl ContourOutputFilterConfig {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default, eidos_core::ParamEnum)]
 pub enum ContourConnectivity {
     #[default]
+    /// Edge neighbours.
     Four,
+    /// Edge and corner neighbours.
     Eight,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default, eidos_core::ParamEnum)]
 pub enum ContourTraceAlgorithm {
     /// Flood-fill connected foreground components, collect boundary pixels,
     /// and optionally run a background-component pass for hole hierarchy.
     #[default]
+    #[param(name = "component_boundary")]
     ConnectedComponentBoundary,
     /// Suzuki-Abe-style Moore-neighbor border following for external contours.
     /// This path follows foreground borders directly instead of labeling full
     /// components. It does not build hole hierarchy; use
     /// `ConnectedComponentBoundary` when hole contours are required.
+    #[param(name = "suzuki_abe_external")]
     SuzukiAbeExternalBorderFollowing,
     /// Suzuki-Abe border following with CCOMP-style outer/hole hierarchy.
     ///
     /// This follows the same border-number raster scan family used by
     /// OpenCV's `findContours` implementation rather than flood-filling
     /// foreground/background components.
+    #[param(name = "suzuki_abe_ccomp")]
     SuzukiAbeCcompBorderFollowing,
     /// Scan and group boundary pixels directly. This is not Suzuki-Abe border
     /// following; it is an external boundary-pixel grouping path for lower
@@ -421,15 +426,18 @@ pub enum ContourTraceAlgorithm {
     ///
     /// This is a low-memory external-contour mode. It does not build hole
     /// hierarchy and is not a Suzuki-Abe border follower.
+    #[param(name = "link_runs_external")]
     LinkRunsExternalBoundary,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, eidos_core::ParamEnum)]
 pub enum ContourApproximationMode {
     #[default]
+    /// Every boundary pixel.
     None,
     /// OpenCV-style CHAIN_APPROX_SIMPLE: store only segment endpoints for
     /// horizontal, vertical, and diagonal runs while preserving the contour.
+    #[param(name = "chain_approx_simple")]
     ChainApproxSimple,
 }
 
@@ -473,14 +481,18 @@ pub struct ContourFilter {
     pub(crate) config: ContourFilterConfig,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, eidos_core::ParamEnum)]
 pub enum LargestContourMetric {
     PointCount,
+    /// Bounding-box area.
     BoundsArea,
+    /// Polygon area.
     Area,
     Perimeter,
     Circularity,
+    /// Area over convex-hull area.
     Solidity,
+    /// Area over bounding-box area.
     Extent,
     AspectRatio,
 }
@@ -489,7 +501,7 @@ pub struct LargestContour {
     pub(crate) metric: LargestContourMetric,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default, eidos_core::ParamEnum)]
 pub enum ContourSortOrder {
     Ascending,
     #[default]
@@ -607,10 +619,16 @@ pub enum PolygonShape {
     Polygon,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, eidos_core::OpParams)]
 pub struct SimplifyConfig {
+    /// Largest distance of a dropped point from the simplified polygon, in pixels.
+    #[param(default = 1.0, range(0.0, 1000.0))]
     pub epsilon: f32,
+    /// Treat each contour as a closed polygon.
+    #[param(default = true)]
     pub closed: bool,
+    /// Simplification.
+    #[param(default = SimplifyMode::DouglasPeucker)]
     pub mode: SimplifyMode,
 }
 
@@ -6023,10 +6041,12 @@ pub struct DouglasPeuckerQuadScratch {
     pub(crate) hull_points: Vec<PointI>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default, eidos_core::ParamEnum)]
 pub enum SimplifyMode {
+    /// Keep every point.
     None,
     #[default]
+    /// Douglas-Peucker.
     DouglasPeucker,
 }
 

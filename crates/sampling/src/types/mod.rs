@@ -1,3 +1,4 @@
+use eidos_core::catalog::{ParamEnum, ParamField, ParamKind, ParamValue, ParamVariant};
 use eidos_core::{EidosError, EidosResult, FourCc, PixelValue};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -9,6 +10,63 @@ pub enum BorderMode {
     Constant(u8),
     Transparent,
     Skip,
+}
+
+/// As an operation parameter (`eidos_core::catalog`), a border mode is one
+/// of the four extension rules every filter supports; `Constant`,
+/// `Transparent` and `Skip` are not parameter values.
+const BORDER_PARAM_VARIANTS: &[ParamVariant] = &[
+    ParamVariant {
+        name: "clamp",
+        summary: "Repeat the edge pixel (`aaa|abcd|ddd`).",
+    },
+    ParamVariant {
+        name: "mirror",
+        summary: "Mirror including the edge pixel (`cba|abcd|dcb`).",
+    },
+    ParamVariant {
+        name: "repeat",
+        summary: "Wrap around (`bcd|abcd|abc`).",
+    },
+    ParamVariant {
+        name: "reflect101",
+        summary: "Mirror without the edge pixel (`dcb|abcd|cba`), OpenCV's default.",
+    },
+];
+
+impl BorderMode {
+    /// Index of this mode among the parameter values; the modes that are not
+    /// parameter values map to `clamp`'s.
+    pub const fn param_index(self) -> u16 {
+        match self {
+            Self::Mirror => 1,
+            Self::Repeat => 2,
+            Self::Reflect101 => 3,
+            Self::Clamp | Self::Constant(_) | Self::Transparent | Self::Skip => 0,
+        }
+    }
+}
+
+impl ParamEnum for BorderMode {
+    const VARIANTS: &'static [ParamVariant] = BORDER_PARAM_VARIANTS;
+
+    fn from_index(index: u16) -> Option<Self> {
+        match index {
+            0 => Some(Self::Clamp),
+            1 => Some(Self::Mirror),
+            2 => Some(Self::Repeat),
+            3 => Some(Self::Reflect101),
+            _ => None,
+        }
+    }
+}
+
+impl ParamField for BorderMode {
+    const KIND: ParamKind = ParamKind::Enum(BORDER_PARAM_VARIANTS);
+
+    fn from_param(value: ParamValue) -> Option<Self> {
+        eidos_core::catalog::params::enum_from_param(value)
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]

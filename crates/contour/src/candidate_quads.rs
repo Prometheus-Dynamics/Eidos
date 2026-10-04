@@ -17,14 +17,27 @@ use eidos_mask::{
 };
 use std::time::Duration;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, eidos_core::OpParams)]
 pub struct ContourCandidateQuadFinderConfig {
+    /// Smallest bounding-box width of a candidate.
+    #[param(default = 4, range(1, 4096))]
     pub min_width: u32,
+    /// Smallest bounding-box height of a candidate.
+    #[param(default = 4, range(1, 4096))]
     pub min_height: u32,
+    /// Fewest contour points of a candidate.
+    #[param(default = 4, range(4, 100000))]
     pub min_points: usize,
+    /// Contour tracing.
+    #[param(default = ContourTraceAlgorithm::SuzukiAbeCcompBorderFollowing)]
     pub contour_algorithm: ContourTraceAlgorithm,
+    /// Douglas-Peucker tolerance as a fraction of the contour perimeter, in thousandths.
+    #[param(default = 50, range(1, 500), name = "dp_fraction_x1000")]
     pub douglas_peucker_fraction_x1000: u32,
+    /// Smallest Douglas-Peucker tolerance, in hundredths of a pixel.
+    #[param(default = 100, range(0, 10000), name = "dp_min_x100")]
     pub douglas_peucker_min_x100: u32,
+    #[param(skip = false)]
     pub preserve_contour_points: bool,
 }
 

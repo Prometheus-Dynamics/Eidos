@@ -10,9 +10,11 @@ pub struct ConnectedComponentsRoiArgs<'a> {
     pub roi: FrameRoi,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, eidos_core::ParamEnum)]
 pub enum Connectivity {
+    /// Edge neighbours.
     Four,
+    /// Edge and corner neighbours.
     Eight,
 }
 

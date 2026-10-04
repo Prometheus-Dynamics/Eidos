@@ -53,6 +53,7 @@ pub fn corner_trace_current_label() -> String {
 
 mod aruco3;
 mod candidate_quads;
+pub mod catalog;
 mod collapsed_quad_repair;
 mod compact_run_materialize;
 mod current_boundary_extrema;

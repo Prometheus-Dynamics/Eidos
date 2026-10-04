@@ -3,6 +3,7 @@ pub use eidos_core::PixelValue;
 
 pub type EidosResult<T> = Result<T, EidosError>;
 
+pub mod catalog;
 mod helpers;
 mod pixel;
 mod resize;

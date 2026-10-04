@@ -85,24 +85,33 @@ pub struct BitGridSamplerConfig {
 ///
 /// [`QuadDetectionDecoder::new`] uses [`QuadDecodePolicy::default`]:
 /// [`Self::Mean3x3Otsu`] with [`MarkerValidationConfig::default`].
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, eidos_core::ParamEnum)]
 pub enum BitGridSampleMode {
     /// One pixel per cell against the fixed `threshold`. The decoder default
     /// before the per-quad adaptive default; select it explicitly (for
     /// example [`QuadDecodePolicy::POINT_128`]) to keep that behaviour.
     Point,
+    /// Mean of a five-pixel cross per cell against the fixed `threshold`.
+    #[param(name = "cross5_mean")]
     Cross5Mean,
     /// 3x3 mean per cell against the fixed `threshold`.
+    #[param(name = "mean3x3")]
     Mean3x3,
     /// 3x3 mean per cell, thresholded per quad with Otsu's method over the
     /// whole sampled grid (border ring and payload), so the dark border
     /// always populates the dark class. A cell is bright when it is above
     /// the Otsu dark level.
+    #[param(name = "mean3x3_otsu")]
     Mean3x3Otsu,
+    #[param(name = "mean3x3_border_adaptive")]
     Mean3x3BorderAdaptive,
+    #[param(name = "mean3x3_border_sweep3")]
     Mean3x3BorderSweep3,
+    #[param(name = "mean3x3_minmax")]
     Mean3x3MinMax,
+    #[param(name = "mean3x3_threshold_sweep5")]
     Mean3x3ThresholdSweep5,
+    #[param(name = "mean3x3_threshold_sweep7")]
     Mean3x3ThresholdSweep7,
     /// 3x3 mean per cell; tries every threshold between adjacent sampled
     /// values and keeps the decode with the lowest Hamming distance.
@@ -114,9 +123,11 @@ pub enum BitGridSampleMode {
     /// false positives (none on 36h11). Pair it with
     /// [`QuadDetectionDecoder::with_validation`] (or downstream gates, as
     /// the live detector does) whenever the dictionary is small.
+    #[param(name = "mean3x3_best_hamming")]
     Mean3x3BestHamming,
     /// [`Self::Mean3x3BestHamming`] with perspective-correct cell centres;
     /// the same caveat applies.
+    #[param(name = "mean3x3_best_hamming_perspective")]
     Mean3x3BestHammingPerspective,
 }
 

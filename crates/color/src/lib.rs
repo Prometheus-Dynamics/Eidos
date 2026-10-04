@@ -3,6 +3,7 @@ pub use eidos_core::Rgb8;
 
 pub type EidosResult<T> = Result<T, EidosError>;
 
+pub mod catalog;
 mod ops;
 mod rows;
 mod types;

@@ -20,10 +20,13 @@ impl Default for FrameDifferenceConfig {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, eidos_core::ParamEnum)]
 pub enum DifferenceMode {
+    /// Any change larger than the threshold.
     Absolute,
+    /// The pixel got brighter.
     CurrentBrighter,
+    /// The pixel got darker.
     CurrentDarker,
 }
 
@@ -68,10 +71,15 @@ pub struct AbsoluteDifference {
     pub(crate) metrics: CvMetricsState,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, eidos_core::OpParams)]
 pub struct ThresholdDifferenceConfig {
+    /// Change that extends motion.
+    #[param(default = 16)]
     pub low: u8,
+    /// Change that starts motion.
+    #[param(default = 32)]
     pub high: u8,
+    #[param(skip = LumaPolicy::PreferNative)]
     pub luma_policy: LumaPolicy,
 }
 
@@ -99,9 +107,13 @@ pub struct MotionTrailArgs<'a> {
     pub heatmap: &'a mut HeatMapFrame,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, eidos_core::OpParams)]
 pub struct MotionTrailConfig {
+    /// Added to the heat of a moving pixel.
+    #[param(default = 32)]
     pub active_increment: u8,
+    /// Subtracted from the heat of a still pixel.
+    #[param(default = 4)]
     pub inactive_decay: u8,
 }
 
@@ -123,8 +135,10 @@ pub struct HeatMapFadeArgs<'a> {
     pub heatmap: &'a mut HeatMapFrame,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, eidos_core::OpParams)]
 pub struct HeatMapFadeConfig {
+    /// Subtracted from every heat value.
+    #[param(default = 8)]
     pub decay: u8,
 }
 
@@ -173,7 +187,7 @@ pub struct MotionHighlighter {
     pub(crate) metrics: CvMetricsState,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, eidos_core::ParamEnum)]
 pub enum MotionHighlightBlendMode {
     #[default]
     Replace,
@@ -188,12 +202,21 @@ pub struct MotionDrawBlendAlignment {
     pub additive: MotionHighlightBlendMode,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, eidos_core::OpParams)]
 pub struct RunningAverageBackgroundConfig {
+    /// Learning rate of the background mean.
+    #[param(default = 0.05, range(0.0, 1.0))]
     pub alpha: f32,
+    /// Foreground where the difference from the background exceeds this.
+    #[param(default = 0)]
     pub threshold: u8,
+    #[param(skip = LumaPolicy::PreferNative)]
     pub luma_policy: LumaPolicy,
+    /// Which pixels update the model.
+    #[param(default = BackgroundUpdatePolicy::AdaptAlways)]
     pub update_policy: BackgroundUpdatePolicy,
+    /// Shadow handling.
+    #[param(default = BackgroundShadowPolicy::Disabled)]
     pub shadow_policy: BackgroundShadowPolicy,
 }
 
@@ -209,18 +232,22 @@ impl Default for RunningAverageBackgroundConfig {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, eidos_core::ParamEnum)]
 pub enum BackgroundUpdatePolicy {
     #[default]
+    /// Every pixel updates the model.
     AdaptAlways,
+    /// The model stays as it is.
     Freeze,
+    /// Only background pixels update the model.
     AdaptUnchangedOnly,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, eidos_core::ParamEnum)]
 pub enum BackgroundShadowPolicy {
     #[default]
     Disabled,
+    /// Slightly darker pixels count as shadow, not foreground.
     ConservativeDarker,
 }
 
@@ -243,15 +270,30 @@ pub struct RunningAverageBackground {
     pub(crate) metrics: CvMetricsState,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, eidos_core::OpParams)]
 pub struct RunningVarianceBackgroundConfig {
+    /// Learning rate of the background mean.
+    #[param(default = 0.05, range(0.0, 1.0))]
     pub alpha: f32,
+    /// Learning rate of the background variance.
+    #[param(default = 0.05, range(0.0, 1.0))]
     pub variance_alpha: f32,
+    /// Foreground where the difference from the background exceeds this and `sigma_threshold` deviations.
+    #[param(default = 0)]
     pub threshold: u8,
+    /// Foreground beyond this many standard deviations.
+    #[param(default = 3.0, range(0.0, 100.0))]
     pub sigma_threshold: f32,
+    /// Variance of a new model.
+    #[param(default = 16.0, range(0.0, 65025.0))]
     pub initial_variance: f32,
+    #[param(skip = LumaPolicy::PreferNative)]
     pub luma_policy: LumaPolicy,
+    /// Which pixels update the model.
+    #[param(default = BackgroundUpdatePolicy::AdaptAlways)]
     pub update_policy: BackgroundUpdatePolicy,
+    /// Shadow handling.
+    #[param(default = BackgroundShadowPolicy::Disabled)]
     pub shadow_policy: BackgroundShadowPolicy,
 }
 
@@ -390,14 +432,19 @@ impl MotionRegionLifecycleWorkspace {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, eidos_core::OpParams)]
 pub struct SceneChangeConfig {
+    /// Smallest luma change of a changed pixel.
+    #[param(default = 32)]
     pub threshold: u8,
+    #[param(skip = LumaPolicy::PreferNative)]
     pub luma_policy: LumaPolicy,
+    /// How much of the score to compute.
+    #[param(default = SceneChangeMode::FullReport)]
     pub mode: SceneChangeMode,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, eidos_core::ParamEnum)]
 pub enum SceneChangeMode {
     /// Only compute the absolute luma delta sum and derived mean/normalized
     /// score. This is the closest mode to OpenCV's `absdiff + sum` primitive.
