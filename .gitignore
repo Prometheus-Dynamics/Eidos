@@ -1,4 +1,7 @@
 /target
+# Local source overrides (`[patch]` to sibling Styx/Daedalus checkouts); see
+# "Embedding Eidos" in README.md.
+/.cargo/config.toml
 **/*.rs.bk
 __pycache__/
 *.pyc

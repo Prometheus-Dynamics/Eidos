@@ -7,6 +7,8 @@ members = [
     "crates/color",
     "crates/contour",
     "crates/core",
+    "crates/daedalus",
+    "crates/daedalus-plugin",
     "crates/detectors",
     "crates/draw",
     "crates/filter",
@@ -42,6 +44,7 @@ eidos-calibration = { path = "crates/calibration", version = "1.0.0" }
 eidos-color = { path = "crates/color", version = "1.0.0" }
 eidos-contour = { path = "crates/contour", version = "1.0.0" }
 eidos-core = { path = "crates/core", version = "1.0.0" }
+eidos-daedalus = { path = "crates/daedalus", version = "1.0.0" }
 eidos-detectors = { path = "crates/detectors", version = "1.0.0" }
 eidos-draw = { path = "crates/draw", version = "1.0.0" }
 eidos-filter = { path = "crates/filter", version = "1.0.0" }
@@ -57,6 +60,11 @@ eidos-temporal = { path = "crates/temporal", version = "1.0.0" }
 eidos-test-fixtures = { path = "crates/test-fixtures", version = "1.0.0" }
 eidos-fastedge-env = { path = "tools/fastedge-env", version = "1.0.0" }
 csv = "1.4"
+# The Daedalus graph runtime, for the optional integration in `eidos-daedalus`
+# only; no op crate depends on it. Pinned to the exact `rev` Styx pins:
+# Cargo treats `branch` and `rev` as different sources, and two `daedalus`
+# crates would mean two incompatible type registries.
+daedalus = { package = "daedalus-rs", version = "2.0.0", git = "https://github.com/Prometheus-Dynamics/Daedalus.git", rev = "0a9820188583e44f19760148e37ebdcac395f3d8", default-features = false }
 font8x8 = "0.3.1"
 image = { version = "0.25.10", default-features = false }
 minifb = "0.28.0"

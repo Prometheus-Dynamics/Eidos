@@ -128,6 +128,10 @@ pub use eidos_core::{
     EdgeFrame, EidosError, EidosId, FourCc, FrameLease, HeatMapFrame, LumaFrame, MaskFrame,
     MotionMask, OverlayFrame, RasterRole,
 };
+/// Eidos operations as Daedalus graph nodes (feature `daedalus`): see the
+/// `eidos-daedalus` crate and `docs/daedalus.md`.
+#[cfg(feature = "daedalus")]
+pub use eidos_daedalus as daedalus;
 pub use eidos_detectors as detectors;
 pub use eidos_draw as draw;
 pub use eidos_filter as filter;

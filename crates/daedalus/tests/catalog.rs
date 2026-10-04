@@ -1,0 +1,235 @@
+//! The node catalog a host or editor sees: node ids, port type keys, config
+//! ports with defaults and ranges, the detector groups, and inspection of
+//! every hand-off type.
+
+mod common;
+
+use std::sync::Arc;
+
+use daedalus::data::model::Value;
+use daedalus::registry::capability::NodeDecl;
+use daedalus::registry::ids::NodeId;
+use daedalus::runtime::PayloadInspection;
+use daedalus::runtime::handles::PortHandle;
+use daedalus::runtime::plugins::PluginRegistry;
+use eidos_aruco::ArucoDictionaryKind;
+use eidos_core::FrameLease;
+use eidos_daedalus::aruco::{
+    APRILTAG_DETECTOR_GROUP_ID, ARUCO_DETECTOR_GROUP_ID, detector_group_ports, ids,
+};
+use eidos_daedalus::types;
+
+fn decl(registry: &PluginRegistry, id: &str) -> NodeDecl {
+    registry
+        .combined_transport_capabilities()
+        .expect("capabilities")
+        .nodes()
+        .get(&NodeId::new(id))
+        .unwrap_or_else(|| panic!("node {id} is registered"))
+        .clone()
+}
+
+/// A port's default, decoded from the declaration's JSON.
+fn const_value(port: &daedalus::registry::capability::PortDecl) -> Option<Value> {
+    serde_json::from_str(port.const_value_json.as_deref()?).ok()
+}
+
+/// A node metadata entry, decoded from the declaration's JSON.
+fn meta(decl: &NodeDecl, key: &str) -> Option<Value> {
+    serde_json::from_str(decl.metadata_json.get(key)?).ok()
+}
+
+fn port_key<'a>(ports: &'a [daedalus::registry::capability::PortDecl], name: &str) -> &'a str {
+    ports
+        .iter()
+        .find(|port| port.name == name)
+        .unwrap_or_else(|| panic!("port {name}"))
+        .type_key
+        .as_str()
+}
+
+#[test]
+fn stage_nodes_carry_typed_ports_and_config_ranges() {
+    let registry = common::registry();
+    let stages = [
+        (ids::MASK_PREP, "frame", "mask", types::MASK_TYPE_KEY),
+        (ids::MASK_PREP_RUNS, "frame", "runs", types::RUNS_TYPE_KEY),
+        (ids::QUADS, "mask", "quads", types::QUADS_TYPE_KEY),
+        (ids::QUADS_FROM_RUNS, "runs", "quads", types::QUADS_TYPE_KEY),
+        (
+            ids::DECODE,
+            "quads",
+            "detections",
+            types::DETECTIONS_TYPE_KEY,
+        ),
+        (
+            ids::VALIDATE,
+            "detections",
+            "rejected",
+            types::REJECTED_MARKERS_TYPE_KEY,
+        ),
+        (
+            ids::REFINE,
+            "detections",
+            "refined_corners",
+            types::REFINED_CORNERS_TYPE_KEY,
+        ),
+        (
+            ids::POSE,
+            "refined_corners",
+            "poses",
+            types::TAG_POSES_TYPE_KEY,
+        ),
+    ];
+    for (id, input, output, output_key) in stages {
+        let decl = decl(&registry, id);
+        assert!(
+            port_key(&decl.inputs, input).starts_with(['e', 's']),
+            "{id}"
+        );
+        assert_eq!(port_key(&decl.outputs, output), output_key, "{id}");
+    }
+    let mask = decl(&registry, ids::MASK_PREP);
+    assert_eq!(port_key(&mask.inputs, "frame"), "styx:framelease");
+    let radius = mask
+        .inputs
+        .iter()
+        .find(|port| port.name == "radius")
+        .expect("radius port");
+    assert_eq!(const_value(radius), Some(Value::Int(3)));
+    assert_eq!(meta(&mask, "inputs.radius.min"), Some(Value::Int(1)));
+    assert_eq!(meta(&mask, "inputs.radius.max"), Some(Value::Int(15)));
+    assert!(meta(&mask, "inputs.radius.description").is_some());
+
+    let decode = decl(&registry, ids::DECODE);
+    let dictionary = decode
+        .inputs
+        .iter()
+        .find(|port| port.name == "dictionary")
+        .expect("dictionary port");
+    assert!(matches!(
+        dictionary.schema,
+        Some(daedalus::data::model::TypeExpr::Enum(ref variants))
+            if variants.iter().any(|variant| variant.name == "apriltag_36h11")
+    ));
+}
+
+#[test]
+fn detector_groups_expose_every_stage_parameter() {
+    let registry = common::registry();
+    let ports = detector_group_ports();
+    for (id, dictionary) in [
+        (ARUCO_DETECTOR_GROUP_ID, "aruco_4x4_50"),
+        (APRILTAG_DETECTOR_GROUP_ID, "apriltag_36h11"),
+    ] {
+        let group = decl(&registry, id);
+        assert_eq!(port_key(&group.inputs, "frame"), "styx:framelease");
+        for (name, _) in &ports.config {
+            assert!(
+                group.inputs.iter().any(|port| port.name == *name),
+                "{id} exposes {name}"
+            );
+        }
+        for name in ports.outputs {
+            assert!(group.outputs.iter().any(|port| port.name == name), "{id}");
+        }
+        let default = group
+            .inputs
+            .iter()
+            .find(|port| port.name == "dictionary")
+            .and_then(const_value);
+        assert_eq!(default, Some(Value::String(dictionary.into())), "{id}");
+        assert_eq!(
+            meta(&group, "inputs.min_contrast.max"),
+            Some(Value::Int(255))
+        );
+    }
+    let (_, feeds) = ports
+        .config
+        .iter()
+        .find(|(name, _)| name == "dictionary")
+        .expect("dictionary");
+    assert_eq!(feeds, &["decode", "validate"]);
+    assert!(!ports.config.iter().any(|(name, _)| name == "validate"));
+}
+
+fn field<'a>(value: &'a Value, name: &str) -> &'a Value {
+    value
+        .field(name)
+        .unwrap_or_else(|| panic!("field {name} in {value:?}"))
+}
+
+#[test]
+fn every_hand_off_type_is_inspectable() {
+    let registry = common::registry();
+    let frame: Arc<FrameLease> = Arc::new(common::with_half_level(common::marker_scene(
+        ArucoDictionaryKind::Aruco4x4_50,
+        &[3, 10],
+        320,
+        200,
+        0,
+        1,
+    )));
+    let port = PortHandle::new;
+    let graph = registry
+        .graph_builder()
+        .expect("builder")
+        .input_typed::<FrameLease>("frame")
+        .try_node_id(ids::MASK_PREP, "mask_prep")
+        .and_then(|builder| builder.try_node_id(ids::MASK_PREP_RUNS, "runs"))
+        .and_then(|builder| builder.try_node_id(ids::QUADS, "quads"))
+        .and_then(|builder| builder.try_node_id(ids::DECODE, "decode"))
+        .and_then(|builder| builder.try_connect("frame", &port("mask_prep", "frame")))
+        .and_then(|builder| builder.try_connect("frame", &port("runs", "frame")))
+        .and_then(|builder| builder.try_connect("frame", &port("decode", "frame")))
+        .and_then(|builder| builder.try_connect(&port("mask_prep", "mask"), &port("quads", "mask")))
+        .and_then(|builder| builder.try_connect(&port("quads", "quads"), &port("decode", "quads")))
+        .and_then(|builder| builder.try_connect(&port("mask_prep", "mask"), "mask"))
+        .and_then(|builder| builder.try_connect(&port("runs", "runs"), "runs"))
+        .and_then(|builder| builder.try_connect(&port("quads", "quads"), "quads"))
+        .and_then(|builder| builder.try_connect(&port("decode", "detections"), "detections"))
+        .expect("graph")
+        .build();
+    let mut host = common::compile(&registry, graph);
+    host.push_payload(
+        "frame",
+        styx_core::daedalus::shared_frame_payload(Arc::clone(&frame)),
+    );
+    host.tick().expect("tick");
+    let mut seen = Vec::new();
+    for (port, inspection) in host.inspect_outputs() {
+        let PayloadInspection::Value { value, summary } = inspection else {
+            panic!("{port:?} is not inspectable");
+        };
+        match port.as_str() {
+            "mask" => {
+                assert_eq!(summary.type_key.as_str(), types::MASK_TYPE_KEY);
+                assert_eq!(field(&value, "level"), &Value::Int(1));
+                assert_eq!(field(&value, "width"), &Value::Int(160));
+                assert_eq!(field(&value, "frame_width"), &Value::Int(320));
+                assert!(
+                    matches!(field(&value, "foreground_pixels"), Value::Int(count) if *count > 0)
+                );
+            }
+            "runs" => {
+                assert!(matches!(field(&value, "run_count"), Value::Int(count) if *count > 0));
+            }
+            "quads" => {
+                assert!(matches!(field(&value, "quads"), Value::List(quads) if !quads.is_empty()));
+            }
+            "detections" => {
+                let Value::List(detections) = field(&value, "detections") else {
+                    panic!("detections list");
+                };
+                assert_eq!(detections.len(), 2);
+                assert!(
+                    matches!(field(&detections[0], "corners"), Value::List(corners) if corners.len() == 4)
+                );
+            }
+            other => panic!("unexpected output {other}"),
+        }
+        seen.push(port.as_str().to_owned());
+    }
+    seen.sort();
+    assert_eq!(seen, ["detections", "mask", "quads", "runs"]);
+}

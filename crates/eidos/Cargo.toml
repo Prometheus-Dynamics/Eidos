@@ -25,9 +25,14 @@ eidos-motion.workspace = true
 eidos-sampling.workspace = true
 eidos-temporal.workspace = true
 serde = { workspace = true, optional = true }
+eidos-daedalus = { workspace = true, optional = true }
 
 [features]
 default = []
+# Eidos operations as Daedalus graph nodes (`eidos::daedalus`): the ArUco and
+# AprilTag stages, the detector node groups and graph templates. Pulls in
+# Daedalus and turns on `styx-core-rs/daedalus`.
+daedalus = ["dep:eidos-daedalus"]
 ccl-root-hit-diagnostics = [
     "ccl-run-counters",
     "eidos-aruco/ccl-root-hit-diagnostics",

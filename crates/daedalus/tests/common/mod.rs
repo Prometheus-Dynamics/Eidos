@@ -1,0 +1,303 @@
+//! Frames, a graph runner and the stage chain called directly, shared by
+//! the graph tests.
+#![allow(dead_code)]
+
+use std::path::Path;
+use std::sync::Arc;
+
+use daedalus::engine::{Engine, EngineConfig, HostGraph};
+use daedalus::planner::Graph;
+use daedalus::runtime::handler_registry::HandlerRegistry;
+use daedalus::runtime::plugins::PluginRegistry;
+use eidos_aruco::{
+    ArucoDetections, ArucoDictionaryKind, ArucoMaskPrep, ArucoMaskPrepArgs, ArucoQuads, BitGrid,
+    CandidateQuadFinder, CandidateQuadFinderArgs, CompactRunImage, CornerRefineArgs, CornerRefiner,
+    DecodeQuadsArgs, MarkerValidateArgs, MarkerValidator, QuadDetectionDecoder, RefinedCorners,
+    RejectedMarker, ValidatedDetections, dictionary,
+};
+use eidos_core::{FrameLease, MaskFrame};
+use eidos_daedalus::aruco::{
+    DecodeConfig, MaskPrepConfig, QuadConfig, RefineConfig, ValidateConfig, rescale_quads_to_frame,
+};
+use eidos_daedalus::templates::{MaskRoute, ports};
+use eidos_daedalus::types::{Detections, PyramidPlacement, RefinedCorners as RefinedOutput};
+use eidos_test_fixtures::{FixturePattern, FixtureSize, FrameFixture};
+use styx_core::daedalus::shared_frame_payload;
+
+/// A registry with Styx frames and the Eidos plugin.
+pub fn registry() -> PluginRegistry {
+    let mut registry = PluginRegistry::new();
+    eidos_daedalus::install(&mut registry).expect("install plugins");
+    registry
+}
+
+pub fn compile(registry: &PluginRegistry, graph: Graph) -> HostGraph<HandlerRegistry> {
+    Engine::new(EngineConfig::default())
+        .expect("engine")
+        .compile_registry(registry, graph)
+        .expect("compile graph")
+}
+
+/// What one frame produced.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Output {
+    pub detections: ArucoDetections,
+    pub rejected: Vec<RejectedMarker>,
+    pub refined: RefinedCorners,
+}
+
+/// Pushes `frame`, ticks once and takes the outputs.
+pub fn run_graph(host: &mut HostGraph<HandlerRegistry>, frame: &Arc<FrameLease>) -> Output {
+    host.push_payload(ports::FRAME, shared_frame_payload(Arc::clone(frame)));
+    host.tick().expect("tick");
+    let mut output = Output::default();
+    if let Some(payload) = host.take_payload(ports::DETECTIONS) {
+        output.detections = payload
+            .get_ref::<Detections>()
+            .expect("detections payload")
+            .detections
+            .clone();
+    }
+    if let Some(payload) = host.take_payload(ports::REJECTED) {
+        output.rejected = payload
+            .get_ref::<eidos_daedalus::types::RejectedMarkers>()
+            .expect("rejected payload")
+            .items
+            .clone();
+    }
+    if let Some(payload) = host.take_payload(ports::REFINED_CORNERS) {
+        output.refined = payload
+            .get_ref::<RefinedOutput>()
+            .expect("refined payload")
+            .corners
+            .clone();
+    }
+    output
+}
+
+/// The ArUco stages called directly, in the order the detector graph runs
+/// them: mask prep and quads on `level`, quads rescaled, decode with its
+/// validation off, the validation stage, refinement.
+pub struct DirectChain {
+    prep: ArucoMaskPrep,
+    finder: CandidateQuadFinder,
+    decoder: QuadDetectionDecoder,
+    validator: MarkerValidator,
+    refiner: CornerRefiner,
+    mask: Option<MaskFrame>,
+    runs: CompactRunImage,
+    quads: ArucoQuads,
+    decoded: ArucoDetections,
+    validated: ValidatedDetections,
+    refined: RefinedCorners,
+}
+
+impl DirectChain {
+    pub fn new(kind: ArucoDictionaryKind) -> Self {
+        let dict = dictionary(kind);
+        let decode = DecodeConfig {
+            validate: false,
+            ..DecodeConfig::default()
+        };
+        Self {
+            prep: ArucoMaskPrep::new(MaskPrepConfig::default().stage_config()),
+            finder: CandidateQuadFinder::new(QuadConfig::default().stage_config()),
+            decoder: QuadDetectionDecoder::new_with_policy(
+                dict,
+                dict.max_correction_bits,
+                decode.policy(),
+            ),
+            validator: MarkerValidator::new(dict, ValidateConfig::default().gates()),
+            refiner: CornerRefiner::new(RefineConfig::default().stage_config()),
+            mask: None,
+            runs: CompactRunImage::default(),
+            quads: ArucoQuads::default(),
+            decoded: ArucoDetections::default(),
+            validated: ValidatedDetections::default(),
+            refined: RefinedCorners::default(),
+        }
+    }
+
+    /// Runs the chain on `frame`, thresholding `plane` (a pyramid level of
+    /// it, or the frame itself).
+    pub fn run(&mut self, frame: &FrameLease, plane: &FrameLease, route: MaskRoute) -> Output {
+        let (frame_width, frame_height) = size(frame);
+        let (width, height) = size(plane);
+        let placement = PyramidPlacement {
+            level: 0,
+            width,
+            height,
+            frame_width,
+            frame_height,
+        };
+        match route {
+            MaskRoute::Mask => {
+                let needs_mask = self
+                    .mask
+                    .as_ref()
+                    .is_none_or(|mask| size(mask.as_frame()) != (width, height));
+                if needs_mask {
+                    self.mask = Some(eidos_frame::allocate_mask(width, height).expect("mask"));
+                }
+                let mask = self.mask.as_mut().expect("mask");
+                self.prep
+                    .apply(ArucoMaskPrepArgs {
+                        src: plane,
+                        dst: mask,
+                    })
+                    .expect("mask prep");
+                let (found, _) = self
+                    .finder
+                    .apply(CandidateQuadFinderArgs { mask })
+                    .expect("quads");
+                self.quads.items.clone_from(&found.items);
+            }
+            MaskRoute::Runs => {
+                self.prep
+                    .apply_runs_into(plane, &mut self.runs)
+                    .expect("runs prep");
+                self.finder
+                    .apply_runs_into(&self.runs, &mut self.quads)
+                    .expect("run quads");
+            }
+        }
+        rescale_quads_to_frame(&mut self.quads, &placement);
+        self.decoder
+            .apply_into(
+                DecodeQuadsArgs {
+                    frame,
+                    quads: &self.quads,
+                },
+                &mut self.decoded,
+            )
+            .expect("decode");
+        self.validator
+            .apply_into(
+                MarkerValidateArgs {
+                    frame,
+                    detections: &self.decoded,
+                },
+                &mut self.validated,
+            )
+            .expect("validate");
+        self.refiner
+            .apply_into(
+                CornerRefineArgs {
+                    frame,
+                    detections: &self.validated.kept,
+                },
+                &mut self.refined,
+            )
+            .expect("refine");
+        Output {
+            detections: self.validated.kept.clone(),
+            rejected: self.validated.rejected.clone(),
+            refined: self.refined.clone(),
+        }
+    }
+}
+
+pub fn size(frame: &FrameLease) -> (u32, u32) {
+    let resolution = frame.meta().format.resolution;
+    (resolution.width.get(), resolution.height.get())
+}
+
+/// A textured frame with a row of markers of `kind`, shifted by `shift`
+/// pixels so frames differ, and dark blobs so the background has
+/// components to trace.
+pub fn marker_scene(
+    kind: ArucoDictionaryKind,
+    ids: &[u32],
+    width: u32,
+    height: u32,
+    shift: usize,
+    timestamp: u64,
+) -> FrameLease {
+    let dict = dictionary(kind);
+    let cells = usize::from(dict.marker_size) + 2;
+    let mut frame = FrameFixture::new(FixtureSize { width, height })
+        .pattern(FixturePattern::Solid(180))
+        .build()
+        .expect("frame");
+    let cell = (width as usize / (ids.len() * (cells + 3))).clamp(4, 12);
+    let markers: Vec<(BitGrid, usize, usize)> = ids
+        .iter()
+        .enumerate()
+        .map(|(index, id)| {
+            let grid = BitGrid::from_marker(dict, *id, 0).expect("marker grid");
+            let x = cell * 2 + shift + index * cell * (cells + 3);
+            (grid, x, cell * 3 + shift / 2)
+        })
+        .collect();
+    let mut state = 0x9e37_79b9_7f4a_7c15u64 ^ timestamp;
+    frame
+        .visible_rows_mut(0)
+        .expect("rows")
+        .for_each_row_mut(|y, mut row| {
+            for (x, value) in row.data()[..width as usize].iter_mut().enumerate() {
+                state = state
+                    .wrapping_mul(6_364_136_223_846_793_005)
+                    .wrapping_add(1_442_695_040_888_963_407);
+                let noise = (state >> 59) as u8;
+                let blob = (x / 9 + y / 7) % 5 == 0 && (x % 9) < 4 && (y % 7) < 3;
+                *value = if blob { 40 + noise } else { 170 + noise };
+                for (grid, left, top) in &markers {
+                    if x < *left || y < *top {
+                        continue;
+                    }
+                    let (cx, cy) = ((x - left) / cell, (y - top) / cell);
+                    if cx >= cells || cy >= cells {
+                        continue;
+                    }
+                    let border = cx == 0 || cy == 0 || cx == cells - 1 || cy == cells - 1;
+                    let white = !border && grid.bit(cx - 1, cy - 1);
+                    *value = if white { 240 } else { 15 };
+                }
+            }
+        });
+    frame_with_timestamp(frame, timestamp)
+}
+
+fn frame_with_timestamp(frame: FrameLease, timestamp: u64) -> FrameLease {
+    let mut frame = frame;
+    frame.meta_mut().timestamp = timestamp;
+    frame
+}
+
+/// `frame` with its half-size box-filter companion attached.
+pub fn with_half_level(frame: FrameLease) -> FrameLease {
+    frame.with_box_pyramid(1, 1).expect("pyramid")
+}
+
+/// A committed real camera fixture (`testing/aruco16h5_webcam_cases`), a
+/// binary 8-bit PGM.
+///
+/// Read here rather than with `eidos-io`: that crate turns on
+/// `eidos-core/serde`, which would make this test build's Eidos types
+/// differ from the plugin library's in `dylib_load`.
+pub fn webcam_case(name: &str, timestamp: u64) -> FrameLease {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../testing/aruco16h5_webcam_cases")
+        .join(format!("{name}.pgm"));
+    let bytes = std::fs::read(&path).expect("webcam fixture");
+    let mut fields = Vec::new();
+    let mut at = 0;
+    while fields.len() < 4 {
+        while bytes[at].is_ascii_whitespace() {
+            at += 1;
+        }
+        let start = at;
+        while !bytes[at].is_ascii_whitespace() {
+            at += 1;
+        }
+        fields.push(std::str::from_utf8(&bytes[start..at]).expect("header"));
+    }
+    assert_eq!(fields[0], "P5", "binary PGM");
+    let width: u32 = fields[1].parse().expect("width");
+    let height: u32 = fields[2].parse().expect("height");
+    let pixels = &bytes[at + 1..at + 1 + (width * height) as usize];
+    let mut frame =
+        eidos_frame::from_bytes(eidos_core::FourCc::R8, width, height, pixels).expect("frame");
+    frame.meta_mut().timestamp = timestamp;
+    frame
+}

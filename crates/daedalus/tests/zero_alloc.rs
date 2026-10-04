@@ -1,0 +1,365 @@
+//! A running detector graph makes no heap allocation in Eidos code per
+//! frame.
+//!
+//! Daedalus itself allocates a fixed amount per tick (payload handles,
+//! node-state bookkeeping, host-bridge queues). To separate that from the
+//! nodes' work, the same template is compiled twice: once with the Eidos
+//! nodes, once with "shadow" nodes that have the same ids, ports, config
+//! types and state shape but do no work and return a prebuilt output. A
+//! counting allocator tallies each graph's allocations per frame on the
+//! test thread (the serial executor runs every node there); in steady
+//! state the two counts must be equal, frame after frame.
+#![allow(unsafe_code)]
+
+mod common;
+
+use std::alloc::{GlobalAlloc, Layout, System};
+use std::cell::Cell;
+use std::sync::Arc;
+
+use daedalus::engine::{Engine, EngineConfig, HostGraph, RuntimeMode};
+use daedalus::macros::{node, plugin};
+use daedalus::runtime::NodeError;
+use daedalus::runtime::handler_registry::HandlerRegistry;
+use daedalus::runtime::plugins::PluginRegistry;
+use eidos_aruco::ArucoDictionaryKind;
+use eidos_core::FrameLease;
+use eidos_daedalus::aruco::{
+    DecodeConfig, Dictionary, MaskPrepConfig, PoseConfig, QuadConfig, RefineConfig, Sampler,
+    ValidateConfig,
+};
+use eidos_daedalus::templates::{DetectorTemplate, MaskRoute, detector_graph, ports};
+use eidos_daedalus::types::{
+    Detections, Mask, Quads, RefinedCorners, RejectedMarkers, Runs, TagPoses,
+};
+use styx_core::daedalus::{StyxFramesPlugin, shared_frame_payload};
+
+struct CountingAllocator;
+
+thread_local! {
+    static COUNTING: Cell<bool> = const { Cell::new(false) };
+    static ALLOCATIONS: Cell<u64> = const { Cell::new(0) };
+}
+
+fn note_allocation() {
+    // `try_with` because the allocator also runs while thread-locals are
+    // being torn down.
+    let _ = COUNTING.try_with(|counting| {
+        if counting.get() {
+            let _ = ALLOCATIONS.try_with(|count| count.set(count.get() + 1));
+        }
+    });
+}
+
+// SAFETY: every method forwards to `System` with the caller's arguments
+// unchanged, so `System`'s guarantees carry over; the bookkeeping only
+// touches const-initialised thread-locals, which never allocate.
+unsafe impl GlobalAlloc for CountingAllocator {
+    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+        note_allocation();
+        // SAFETY: forwarded unchanged; the caller upholds `alloc`'s contract.
+        unsafe { System.alloc(layout) }
+    }
+
+    unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
+        note_allocation();
+        // SAFETY: forwarded unchanged; the caller upholds `alloc_zeroed`'s
+        // contract.
+        unsafe { System.alloc_zeroed(layout) }
+    }
+
+    unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
+        note_allocation();
+        // SAFETY: forwarded unchanged; the caller upholds `realloc`'s
+        // contract for `ptr`, which `System` allocated.
+        unsafe { System.realloc(ptr, layout, new_size) }
+    }
+
+    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
+        // SAFETY: forwarded unchanged; `ptr` came from `System` with
+        // `layout`.
+        unsafe { System.dealloc(ptr, layout) }
+    }
+}
+
+#[global_allocator]
+static GLOBAL: CountingAllocator = CountingAllocator;
+
+/// Heap allocation calls made by `call` on this thread.
+fn allocations_during(call: impl FnOnce()) -> u64 {
+    ALLOCATIONS.with(|count| count.set(0));
+    COUNTING.with(|counting| counting.set(true));
+    call();
+    COUNTING.with(|counting| counting.set(false));
+    ALLOCATIONS.with(Cell::get)
+}
+
+// Shadow nodes: the Eidos node signatures, no work.
+
+/// A prebuilt output, shared like the Eidos nodes share theirs.
+struct Prebuilt<T>(Option<Arc<T>>);
+
+impl<T> Default for Prebuilt<T> {
+    fn default() -> Self {
+        Self(None)
+    }
+}
+
+impl<T> Prebuilt<T> {
+    fn get(&mut self, make: impl FnOnce() -> T) -> Arc<T> {
+        Arc::clone(self.0.get_or_insert_with(|| Arc::new(make())))
+    }
+}
+
+type SlotMask = Prebuilt<Mask>;
+type SlotRuns = Prebuilt<Runs>;
+type SlotQuads = Prebuilt<Quads>;
+type SlotDetections = Prebuilt<Detections>;
+type SlotRefinedCorners = Prebuilt<RefinedCorners>;
+type SlotTagPoses = Prebuilt<TagPoses>;
+
+fn empty_mask() -> Mask {
+    Mask {
+        mask: eidos_frame::allocate_mask(1, 1).expect("mask"),
+        placement: Default::default(),
+    }
+}
+
+#[node(id = "aruco.mask_prep", inputs("frame", config = MaskPrepConfig), outputs("mask"), state(SlotMask))]
+fn shadow_mask_prep(
+    _frame: &FrameLease,
+    _config: MaskPrepConfig,
+    state: &mut SlotMask,
+) -> Result<Arc<Mask>, NodeError> {
+    Ok(state.get(empty_mask))
+}
+
+#[node(id = "aruco.mask_prep_runs", inputs("frame", config = MaskPrepConfig), outputs("runs"), state(SlotRuns))]
+fn shadow_mask_prep_runs(
+    _frame: &FrameLease,
+    _config: MaskPrepConfig,
+    state: &mut SlotRuns,
+) -> Result<Arc<Runs>, NodeError> {
+    Ok(state.get(Runs::default))
+}
+
+#[node(id = "aruco.quads", inputs("mask", config = QuadConfig), outputs("quads"), state(SlotQuads))]
+fn shadow_quads(
+    mask: &Mask,
+    _config: QuadConfig,
+    state: &mut SlotQuads,
+) -> Result<Arc<Quads>, NodeError> {
+    let placement = mask.placement;
+    Ok(state.get(|| Quads {
+        frame_width: placement.frame_width,
+        frame_height: placement.frame_height,
+        ..Quads::default()
+    }))
+}
+
+#[node(id = "aruco.quads_from_runs", inputs("runs", config = QuadConfig), outputs("quads"), state(SlotQuads))]
+fn shadow_quads_from_runs(
+    runs: &Runs,
+    _config: QuadConfig,
+    state: &mut SlotQuads,
+) -> Result<Arc<Quads>, NodeError> {
+    let placement = runs.placement;
+    Ok(state.get(|| Quads {
+        frame_width: placement.frame_width,
+        frame_height: placement.frame_height,
+        ..Quads::default()
+    }))
+}
+
+#[node(id = "aruco.decode", inputs("frame", "quads", config = DecodeConfig), outputs("detections"), state(SlotDetections))]
+fn shadow_decode(
+    _frame: &FrameLease,
+    _quads: &Quads,
+    _config: DecodeConfig,
+    state: &mut SlotDetections,
+) -> Result<Arc<Detections>, NodeError> {
+    Ok(state.get(Detections::default))
+}
+
+#[derive(Default)]
+struct ShadowValidateState {
+    kept: Prebuilt<Detections>,
+    rejected: Prebuilt<RejectedMarkers>,
+}
+
+#[node(
+    id = "aruco.validate",
+    inputs("frame", "detections", config = ValidateConfig),
+    outputs("detections", "rejected"),
+    state(ShadowValidateState)
+)]
+fn shadow_validate(
+    _frame: &FrameLease,
+    _detections: &Detections,
+    _config: ValidateConfig,
+    state: &mut ShadowValidateState,
+) -> Result<(Arc<Detections>, Arc<RejectedMarkers>), NodeError> {
+    Ok((
+        state.kept.get(Detections::default),
+        state.rejected.get(RejectedMarkers::default),
+    ))
+}
+
+#[node(id = "aruco.refine", inputs("frame", "detections", config = RefineConfig), outputs("refined_corners"), state(SlotRefinedCorners))]
+fn shadow_refine(
+    _frame: &FrameLease,
+    _detections: &Detections,
+    _config: RefineConfig,
+    state: &mut SlotRefinedCorners,
+) -> Result<Arc<RefinedCorners>, NodeError> {
+    Ok(state.get(RefinedCorners::default))
+}
+
+#[node(id = "aruco.pose", inputs("detections", "refined_corners", config = PoseConfig), outputs("poses"), state(SlotTagPoses))]
+fn shadow_pose(
+    _detections: &Detections,
+    _refined_corners: &RefinedCorners,
+    _config: PoseConfig,
+    state: &mut SlotTagPoses,
+) -> Result<Arc<TagPoses>, NodeError> {
+    Ok(state.get(TagPoses::default))
+}
+
+#[plugin(
+    id = "eidos",
+    types(Mask, Runs, Dictionary, Sampler),
+    values(Quads, Detections, RejectedMarkers, RefinedCorners, TagPoses),
+    nodes(
+        shadow_mask_prep,
+        shadow_mask_prep_runs,
+        shadow_quads,
+        shadow_quads_from_runs,
+        shadow_decode,
+        shadow_validate,
+        shadow_refine,
+        shadow_pose
+    )
+)]
+struct ShadowPlugin;
+
+fn compile_serial(
+    registry: &PluginRegistry,
+    template: &DetectorTemplate,
+) -> HostGraph<HandlerRegistry> {
+    Engine::new(EngineConfig::default().with_runtime_mode(RuntimeMode::Serial))
+        .expect("engine")
+        .compile_registry(registry, detector_graph(registry, template).expect("graph"))
+        .expect("compile graph")
+}
+
+/// One frame through `host`: push, tick, take and drop every output.
+fn round_trip(host: &mut HostGraph<HandlerRegistry>, frame: &Arc<FrameLease>) -> usize {
+    host.push_payload(ports::FRAME, shared_frame_payload(Arc::clone(frame)));
+    host.tick().expect("tick");
+    let mut detections = 0;
+    for port in [
+        ports::DETECTIONS,
+        ports::REJECTED,
+        ports::REFINED_CORNERS,
+        ports::POSES,
+    ] {
+        if let Some(payload) = host.take_payload(port)
+            && let Some(found) = payload.get_ref::<Detections>()
+        {
+            detections = found.detections.items.len();
+        }
+    }
+    detections
+}
+
+/// Allocations per frame over `frames`, after two warm-up passes: a node
+/// alternates between pooled outputs while the graph still holds the last
+/// one, and each pooled output grows to the largest frame it has seen.
+fn allocations_per_frame(
+    host: &mut HostGraph<HandlerRegistry>,
+    frames: &[Arc<FrameLease>],
+) -> (Vec<u64>, usize) {
+    for frame in frames.iter().chain(frames) {
+        round_trip(host, frame);
+    }
+    let mut detections = 0;
+    let counts = frames
+        .iter()
+        .chain(frames)
+        .map(|frame| allocations_during(|| detections += round_trip(host, frame)))
+        .collect();
+    (counts, detections)
+}
+
+#[test]
+fn detector_graph_allocates_nothing_in_eidos_nodes_per_frame() {
+    let kind = ArucoDictionaryKind::Aruco4x4_50;
+    let frames: Vec<Arc<FrameLease>> = (0..4)
+        .map(|index| {
+            Arc::new(common::with_half_level(common::marker_scene(
+                kind,
+                &[3, 10, 17, 24],
+                640,
+                400,
+                index * 5,
+                index as u64 + 1,
+            )))
+        })
+        .collect();
+    // Also a frame with no companion: mask prep downscales it itself.
+    let mut frames_without_level = frames.clone();
+    frames_without_level.push(Arc::new(common::marker_scene(
+        kind,
+        &[3, 10, 17, 24],
+        640,
+        400,
+        3,
+        9,
+    )));
+
+    let mut eidos = PluginRegistry::new();
+    eidos_daedalus::install(&mut eidos).expect("install eidos");
+    let mut shadow = PluginRegistry::new();
+    shadow
+        .install(&StyxFramesPlugin::new())
+        .expect("install frames");
+    shadow
+        .install(&ShadowPlugin::new())
+        .expect("install shadow");
+
+    let pose = PoseConfig {
+        fx: 600.0,
+        fy: 600.0,
+        cx: 320.0,
+        cy: 200.0,
+        ..PoseConfig::default()
+    };
+    let templates = [
+        DetectorTemplate::default(),
+        DetectorTemplate {
+            route: MaskRoute::Mask,
+            pose: Some(pose),
+            ..DetectorTemplate::default()
+        },
+        DetectorTemplate {
+            validate_stage: false,
+            ..DetectorTemplate::default()
+        },
+    ];
+    for template in &templates {
+        for frames in [&frames, &frames_without_level] {
+            let (counts, detections) =
+                allocations_per_frame(&mut compile_serial(&eidos, template), frames);
+            let (baseline, _) =
+                allocations_per_frame(&mut compile_serial(&shadow, template), frames);
+            assert!(
+                detections >= 4 * frames.len(),
+                "{template:?}: the frames should decode markers, got {detections}"
+            );
+            assert_eq!(
+                counts, baseline,
+                "{template:?}: allocations per frame, Eidos nodes vs shadow nodes"
+            );
+        }
+    }
+}

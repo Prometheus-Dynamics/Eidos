@@ -1,0 +1,55 @@
+//! The ArUco/AprilTag stages as nodes, one per stage, and the detector
+//! node group.
+//!
+//! | Node id | Inputs | Outputs |
+//! | --- | --- | --- |
+//! | `eidos:aruco.mask_prep` | `frame` | `mask` (`eidos:mask`) |
+//! | `eidos:aruco.mask_prep_runs` | `frame` | `runs` (`eidos:runs`) |
+//! | `eidos:aruco.quads` | `mask` | `quads` (`eidos:quads`) |
+//! | `eidos:aruco.quads_from_runs` | `runs` | `quads` |
+//! | `eidos:aruco.decode` | `frame`, `quads` | `detections` (`eidos:detections`) |
+//! | `eidos:aruco.validate` | `frame`, `detections` | `detections`, `rejected` (`eidos:rejected_markers`) |
+//! | `eidos:aruco.refine` | `frame`, `detections` | `refined_corners` (`eidos:refined_corners`) |
+//! | `eidos:aruco.pose` | `detections`, `refined_corners` (optional) | `poses` (`eidos:tag_poses`) |
+//!
+//! `frame` is a Styx `FrameLease` (`styx:framelease`). Mask prep runs on the
+//! frame's half-size pyramid companion by default and the quad nodes
+//! rescale their quads to the full frame, where decode, validation and
+//! refinement read the pixels.
+
+mod decode;
+mod group;
+mod mask;
+mod params;
+mod quads;
+
+pub use decode::{
+    DecodeConfig, DecodeNode, DecodeNodeHandle, DecodeState, PoseConfig, PoseNode, PoseNodeHandle,
+    PoseState, RefineConfig, RefineNode, RefineNodeHandle, RefineState, ValidateConfig,
+    ValidateNode, ValidateNodeHandle, ValidateState,
+};
+pub use group::{
+    APRILTAG_DETECTOR_GROUP_ID, ARUCO_DETECTOR_GROUP_ID, DetectorGroupPorts, detector_group_ports,
+    register_detector_groups,
+};
+pub use mask::{
+    MaskPrepConfig, MaskPrepNode, MaskPrepNodeHandle, MaskPrepRunsNode, MaskPrepRunsNodeHandle,
+    MaskPrepRunsState, MaskPrepState,
+};
+pub use params::{Dictionary, Sampler};
+pub use quads::{
+    QuadConfig, QuadsFromRunsNode, QuadsFromRunsNodeHandle, QuadsFromRunsState, QuadsNode,
+    QuadsNodeHandle, QuadsState, rescale_quads_to_frame,
+};
+
+/// Full node ids of the ArUco stage nodes.
+pub mod ids {
+    pub const MASK_PREP: &str = "eidos:aruco.mask_prep";
+    pub const MASK_PREP_RUNS: &str = "eidos:aruco.mask_prep_runs";
+    pub const QUADS: &str = "eidos:aruco.quads";
+    pub const QUADS_FROM_RUNS: &str = "eidos:aruco.quads_from_runs";
+    pub const DECODE: &str = "eidos:aruco.decode";
+    pub const VALIDATE: &str = "eidos:aruco.validate";
+    pub const REFINE: &str = "eidos:aruco.refine";
+    pub const POSE: &str = "eidos:aruco.pose";
+}
