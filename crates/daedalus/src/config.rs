@@ -222,11 +222,13 @@ macro_rules! node_config {
 
         impl $crate::__private::NodeConfig for $name {
             fn ports() -> Vec<$crate::__private::PortDecl> {
+                #[allow(unused_variables)]
                 let defaults = <Self as Default>::default();
                 vec![$($crate::__private::port_decl::<$ty>(stringify!($field), defaults.$field)),*]
             }
 
             fn metadata() -> ::std::collections::BTreeMap<String, $crate::__private::Value> {
+                #[allow(unused_mut)]
                 let mut meta = ::std::collections::BTreeMap::new();
                 $(
                     let range: Option<($crate::__private::Value, $crate::__private::Value)> =
@@ -247,7 +249,9 @@ macro_rules! node_config {
             fn from_io(
                 io: &$crate::__private::NodeIo,
             ) -> Result<Self, $crate::__private::NodeError> {
+                #[allow(unused_variables)]
                 let defaults = <Self as Default>::default();
+                let _ = io;
                 Ok(Self {
                     $(
                         $field: $crate::__private::read_port::<$ty>(io, stringify!($field))

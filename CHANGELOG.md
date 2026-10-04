@@ -4,6 +4,14 @@ All notable changes to this workspace should be documented in this file.
 
 The format is based on Keep a Changelog and Eidos follows Semantic Versioning.
 
+## [Unreleased]
+
+- Added the optional `daedalus` feature of the `eidos` facade
+  (`eidos-daedalus`, plus the `eidos-daedalus-plugin` cdylib): the ArUco and
+  AprilTag stages, the detector node groups and 43 filter, colour, geometry,
+  mask and motion ops as Daedalus nodes, with typed config ports, stable
+  hand-off type keys and graph templates (see `docs/daedalus.md`).
+
 ## [1.0.0] - 2026-04-19
 
 - Established the Eidos workspace baseline.

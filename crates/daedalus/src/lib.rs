@@ -11,6 +11,8 @@
 //! - [`aruco`]: one node per ArUco/AprilTag stage (mask prep, candidate
 //!   quads, decode, validation, sub-pixel corners, pose) and the detector
 //!   groups `eidos:detectors.aruco` and `eidos:detectors.apriltag`.
+//! - [`ops`]: filter, colour, geometry, mask and motion ops as nodes
+//!   (`eidos:filter.*`, `eidos:color.*`, ...), declared table-style.
 //! - [`types`]: the hand-off types and their type keys (`eidos:mask`,
 //!   `eidos:runs`, `eidos:quads`, `eidos:detections`, ...).
 //! - [`templates`]: ready-made graphs and graph documents.
@@ -23,6 +25,7 @@
 
 pub mod aruco;
 mod config;
+pub mod ops;
 mod support;
 pub mod templates;
 pub mod types;
@@ -62,11 +65,21 @@ fn install_inspection(registry: &mut PluginRegistry) -> PluginResult<()> {
     Ok(())
 }
 
-/// The nodes and types; [`EidosPlugin`] adds the node groups on top.
+/// The ArUco stage nodes and the hand-off types; [`EidosPlugin`] adds the
+/// op nodes and the node groups.
 #[plugin(
     id = "eidos",
     install = install_inspection,
-    types(Mask, Runs, Dictionary, Sampler),
+    types(
+        Mask,
+        Runs,
+        Dictionary,
+        Sampler,
+        ops::Border,
+        ops::EdgeOperator,
+        ops::MorphologyOperation,
+        ops::SkeletonAlgorithm
+    ),
     values(Quads, Detections, RejectedMarkers, RefinedCorners, TagPoses),
     nodes(
         mask_prep,
@@ -88,8 +101,14 @@ pub struct EidosNodes;
 /// type; install that first, or use [`install`].
 #[derive(Clone, Debug, Default)]
 pub struct EidosPlugin {
-    /// Typed handles of the stage nodes, for building graphs in code.
+    /// Typed handles of the ArUco stage nodes, for building graphs in code.
     pub nodes: EidosNodes,
+    /// Typed handles of the op nodes.
+    pub filter: ops::FilterNodes,
+    pub color: ops::ColorNodes,
+    pub geometry: ops::GeometryNodes,
+    pub mask: ops::MaskNodes,
+    pub motion: ops::MotionNodes,
 }
 
 impl EidosPlugin {
@@ -109,6 +128,11 @@ impl Plugin for EidosPlugin {
 
     fn install(&self, ctx: &mut PluginInstallContext<'_>) -> PluginResult<()> {
         self.nodes.install(ctx)?;
+        self.filter.install(ctx)?;
+        self.color.install(ctx)?;
+        self.geometry.install(ctx)?;
+        self.mask.install(ctx)?;
+        self.motion.install(ctx)?;
         aruco::register_detector_groups(ctx)
     }
 }

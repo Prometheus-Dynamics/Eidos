@@ -12,9 +12,11 @@ use std::process::{Command, Stdio};
 use std::sync::Arc;
 
 use daedalus::PluginLibrary;
+use daedalus::data::model::Value;
+use daedalus::runtime::PayloadInspection;
 use daedalus::runtime::plugins::PluginRegistry;
 use eidos_aruco::ArucoDictionaryKind;
-use eidos_daedalus::templates::{DetectorTemplate, detector_graph};
+use eidos_daedalus::templates::{DetectorTemplate, detector_graph, ports};
 use styx_core::daedalus::StyxFramesPlugin;
 
 const PACKAGE: &str = "eidos-daedalus-plugin";
@@ -30,11 +32,11 @@ fn workspace_root() -> PathBuf {
 /// Builds the plugin with the cargo (so the rustc) running this test, in
 /// the same profile, and returns the library's path.
 ///
-/// Types crossing the boundary (`FrameLease`, the Eidos hand-off types)
-/// must be the same Rust types on both sides, and a crate's types change
-/// with the features of everything it depends on, Daedalus included. This
-/// test host enables Daedalus's `engine`, so the library is built with it
-/// too.
+/// The frame type crosses the boundary, so `FrameLease` must be the same
+/// Rust type on both sides, and a crate's types change with the features of
+/// everything it depends on, Daedalus included (`install_into` checks it).
+/// This test host enables Daedalus's `engine`, so the library is built with
+/// it too.
 fn build_plugin() -> PathBuf {
     let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".to_owned());
     let mut command = Command::new(cargo);
@@ -121,16 +123,35 @@ fn cdylib_plugin_installs_and_runs_like_the_static_plugin() {
         0,
         1,
     )));
+    // Outputs are compared as inspected values: the library's hand-off
+    // types are its own Rust types, which a host reads through the
+    // serializers the library registers (only the frame type is shared).
     let template = DetectorTemplate::default();
-    let mut from_static = common::compile(
-        &static_registry,
-        detector_graph(&static_registry, &template).expect("graph"),
-    );
-    let mut from_library = common::compile(
-        &dynamic_registry,
-        detector_graph(&dynamic_registry, &template).expect("graph"),
-    );
-    let expected = common::run_graph(&mut from_static, &frame);
-    assert!(!expected.detections.items.is_empty());
-    assert_eq!(common::run_graph(&mut from_library, &frame), expected);
+    let mut outputs = Vec::new();
+    for registry in [&static_registry, &dynamic_registry] {
+        let mut host = common::compile(
+            registry,
+            detector_graph(registry, &template).expect("graph"),
+        );
+        host.push_payload(
+            ports::FRAME,
+            styx_core::daedalus::shared_frame_payload(Arc::clone(&frame)),
+        );
+        host.tick().expect("tick");
+        let inspected: Vec<_> = host
+            .inspect_outputs()
+            .into_iter()
+            .map(|(port, inspection)| match inspection {
+                PayloadInspection::Value { value, .. } => (port.as_str().to_owned(), value),
+                PayloadInspection::Opaque(summary) => panic!("{port:?}: {summary:?}"),
+            })
+            .collect();
+        outputs.push(inspected);
+    }
+    let detections = outputs[0]
+        .iter()
+        .find(|(port, _)| port == ports::DETECTIONS)
+        .and_then(|(_, value)| value.field("detections"));
+    assert!(matches!(detections, Some(Value::List(items)) if items.len() == 3));
+    assert_eq!(outputs[1], outputs[0]);
 }

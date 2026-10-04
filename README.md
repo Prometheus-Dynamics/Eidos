@@ -52,9 +52,77 @@ cargo doc --workspace --no-deps
   one `FrameLease` type. A mismatch gives two distinct `FrameLease` types, and
   apps that pass frames through type-erased graphs only see that at runtime.
 
+- **Daedalus nodes (optional).** The `daedalus` feature of the `eidos` facade
+  adds `eidos::daedalus` (the `eidos-daedalus` crate): Eidos operations as
+  [Daedalus](https://github.com/Prometheus-Dynamics/Daedalus) graph nodes. It
+  turns on `styx-core-rs`'s own `daedalus` feature, which registers the frame
+  type; without the feature nothing in Eidos depends on Daedalus.
+
+  ```toml
+  eidos = { version = "1", features = ["daedalus"] }
+  daedalus = { package = "daedalus-rs", version = "2", features = ["engine", "plugins"] }
+  ```
+
+  - **Plugin.** `eidos::daedalus::install(&mut registry)` installs Styx's
+    `StyxFramesPlugin` (unless present) and `EidosPlugin` (plugin id
+    `eidos`). The `eidos-daedalus-plugin` crate exports the same plugin as a
+    `cdylib` for `daedalus::PluginLibrary`; build it in the host's workspace,
+    lockfile and toolchain, with the host's Daedalus features.
+  - **Nodes.** One node per ArUco/AprilTag stage: `eidos:aruco.mask_prep`,
+    `.mask_prep_runs`, `.quads`, `.quads_from_runs`, `.decode`, `.validate`,
+    `.refine`, `.pose`; the detector node groups `eidos:detectors.aruco` and
+    `eidos:detectors.apriltag`; and filter, colour, geometry, mask and motion
+    ops (`eidos:filter.*`, `eidos:color.*`, `eidos:geometry.*`,
+    `eidos:mask.*`, `eidos:motion.*`). Parameters are config ports with
+    defaults and ranges. Frames come in as Styx `FrameLease`s
+    (`styx:framelease`); mask prep uses the frame's half-size pyramid
+    companion when it has one.
+  - **Type keys** (a stable contract): `eidos:mask`, `eidos:runs`,
+    `eidos:quads`, `eidos:detections`, `eidos:rejected_markers`,
+    `eidos:refined_corners`, `eidos:tag_poses`.
+  - **Templates.** `eidos::daedalus::templates` builds the detector graph
+    (`detector_graph`, `detector_document`) and the one-node group graph
+    (`detector_group_graph`, `detector_group_document`) as Daedalus graphs or
+    `GraphDocument`s.
+
+  See [docs/daedalus.md](docs/daedalus.md) for the node catalog, parameters
+  and templates.
+
+- **One Daedalus for Styx and Eidos.** `daedalus-rs` is a git dependency
+  pinned to the exact `rev` Styx pins
+  (`0a9820188583e44f19760148e37ebdcac395f3d8`). Cargo treats `branch` and
+  `rev` as different sources, and two `daedalus` crates mean two
+  incompatible type registries. An app must pin Daedalus to that same rev, or
+  patch Styx, Eidos and Daedalus all to one checkout.
+
+- **Developing against local checkouts.** To build against sibling Styx and
+  Daedalus checkouts (for example unpushed changes), override the git sources
+  locally; never commit it. Put this in `.cargo/config.toml` (ignored by git)
+  or pass each entry with `--config`:
+
+  ```toml
+  [patch."https://github.com/Prometheus-Dynamics/Styx.git"]
+  styx = { path = "../Styx/crates/styx" }
+  styx-capture = { path = "../Styx/crates/capture" }
+  styx-codec = { path = "../Styx/crates/codec" }
+  styx-core-rs = { path = "../Styx/crates/core" }
+  styx-v4l2 = { path = "../Styx/crates/v4l2" }
+
+  [patch."https://github.com/Prometheus-Dynamics/Daedalus.git"]
+  daedalus-rs = { path = "../Daedalus/crates/daedalus" }
+  ```
+
+  Paths are relative to the directory holding `.cargo`. Patch every Styx
+  crate the lockfile has, so all of them come from one checkout; the local
+  Styx's own Daedalus dependency then resolves to the patched Daedalus too.
+  While the override is active Cargo rewrites those `Cargo.lock` entries to
+  path sources; restore the committed lock (`git checkout Cargo.lock`) before
+  committing, and Cargo goes back to the pinned git revisions.
+
 ## Documentation Index
 
 - [Image operations competitive parity work board](docs/image-ops-roadmap.md): authoritative OpenCV 5/image-rs scope, remaining counts, execution order, and benchmark evidence
+- [docs/daedalus.md](docs/daedalus.md): Eidos as Daedalus graph nodes (optional `daedalus` feature): node catalog, type keys, parameters, templates
 - [docs/README.md](docs/README.md): repository documentation index
 - [docs/development.md](docs/development.md): repo layout, commands, and validation conventions
 - [docs/testing.md](docs/testing.md): default and extended validation surfaces
