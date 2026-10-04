@@ -50,7 +50,8 @@ impl TileGrid {
 }
 
 /// Op-owned buffers of the Rayon tile routes: the gathered tiles (row-major
-/// by band), the task band buffers and the per-tile maps.
+/// by band), the task band buffers and the per-tile maps (which the serial
+/// routes borrow a band at a time).
 pub(crate) struct TileBands<A, M> {
     tiles: Vec<A>,
     pool: WorkerScratchPool<Vec<A>>,
@@ -75,6 +76,14 @@ impl<A: TileAccumulator, M: TileMap + Sync> TileBands<A, M> {
                 .pool
                 .retained_bytes(|tiles| tiles.capacity() * accumulator)
             + self.maps.capacity() * std::mem::size_of::<Option<M>>()
+    }
+
+    /// The emptied map storage, lent to the serial path for one band of
+    /// `tiles_x` maps at a time so it allocates nothing once warm.
+    pub(super) fn serial_maps(&mut self, tiles_x: usize) -> &mut Vec<Option<M>> {
+        self.maps.clear();
+        self.maps.reserve_exact(tiles_x);
+        &mut self.maps
     }
 
     /// Whether the automatic scheduler runs a `grid`-sized frame on Rayon.

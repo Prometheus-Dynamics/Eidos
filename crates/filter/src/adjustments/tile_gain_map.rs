@@ -123,7 +123,7 @@ fn gain_map_correct(
         }
     }
 
-    let mut maps = Vec::with_capacity(tiles_x);
+    let maps = bands.serial_maps(tiles_x);
     for tile_y in 0..tiles_y {
         let y0 = tile_y * tile_height;
         let y1 = y0.saturating_add(tile_height).min(height);
@@ -137,7 +137,7 @@ fn gain_map_correct(
         );
         for y in y0..y1 {
             let row = gain_map_row_mut(data, stride, y, "destination")?;
-            map_tiles_row(&mut row[..width], tile_width, &maps);
+            map_tiles_row(&mut row[..width], tile_width, maps);
         }
     }
 

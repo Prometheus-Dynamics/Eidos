@@ -305,7 +305,7 @@ impl Scratch {
         name: impl AsRef<str> + Into<String>,
         bins: usize,
     ) -> &mut [u32] {
-        let histogram = self.named_u32s(format!("{}-histogram-u32", name.into()), bins);
+        let histogram = self.named_u32s(JoinedName::new(name.as_ref(), "-histogram-u32"), bins);
         histogram.fill(0);
         histogram
     }
@@ -315,7 +315,7 @@ impl Scratch {
         name: impl AsRef<str> + Into<String>,
         len: usize,
     ) -> &mut [u32] {
-        self.named_u32s(format!("{}-map-u32", name.into()), len)
+        self.named_u32s(JoinedName::new(name.as_ref(), "-map-u32"), len)
     }
 
     pub fn named_label_buffer(
@@ -324,11 +324,11 @@ impl Scratch {
         len: usize,
         max_label: u32,
     ) -> LabelBufferMut<'_> {
-        let name = name.into();
+        let name = name.as_ref();
         if u16::try_from(max_label).is_ok() {
-            LabelBufferMut::U16(self.named_u16s(format!("{name}-labels-u16"), len))
+            LabelBufferMut::U16(self.named_u16s(JoinedName::new(name, "-labels-u16"), len))
         } else {
-            LabelBufferMut::U32(self.named_u32s(format!("{name}-labels-u32"), len))
+            LabelBufferMut::U32(self.named_u32s(JoinedName::new(name, "-labels-u32"), len))
         }
     }
 
@@ -506,18 +506,16 @@ impl Scratch {
         spec: RowRingSpec,
     ) -> (&mut [u8], &mut [usize]) {
         let before = self.capacity_bytes();
-        let name = name.into();
-        let rows_name = format!("{name}-row-ring-u8");
-        let tags_name = format!("{name}-row-tags-usize");
+        let name = name.as_ref();
         let row_len = spec.rows.saturating_mul(spec.width);
 
-        let rows = self.named.entry(rows_name).or_default();
+        let rows = named_entry_joined(&mut self.named, name, "-row-ring-u8");
         let old_rows_capacity = rows.capacity();
         reserve_exact_if_needed(rows, row_len);
         rows.resize(row_len, 0);
         let new_rows_capacity = rows.capacity();
 
-        let tags = self.named_usize.entry(tags_name).or_default();
+        let tags = named_entry_joined(&mut self.named_usize, name, "-row-tags-usize");
         let old_tags_capacity = tags.capacity();
         reserve_exact_if_needed(tags, spec.rows);
         tags.resize(spec.rows, usize::MAX);
@@ -609,11 +607,9 @@ impl Scratch {
         len: usize,
     ) -> GenerationMarksMut<'_> {
         let before = self.capacity_bytes();
-        let name = name.into();
-        let marks_name = format!("{name}-generation-marks-u32");
-        let generation_name = format!("{name}-generation");
+        let name = name.as_ref();
 
-        let marks = self.named_u32.entry(marks_name).or_default();
+        let marks = named_entry_joined(&mut self.named_u32, name, "-generation-marks-u32");
         let old_capacity = marks.capacity();
         reserve_exact_if_needed(marks, len);
         marks.resize(len, 0);
@@ -626,7 +622,7 @@ impl Scratch {
             );
         }
 
-        let generation = self.named_generations.entry(generation_name).or_insert(0);
+        let generation = named_entry_joined(&mut self.named_generations, name, "-generation");
         *generation = generation.wrapping_add(1);
         if *generation == 0 {
             marks.fill(0);
@@ -720,4 +716,56 @@ fn named_entry<T: Default>(
         return map.get_mut(name.as_ref()).expect("region is present");
     }
     map.entry(name.into()).or_default()
+}
+
+/// [`named_entry`] for the name `{prefix}{suffix}`.
+fn named_entry_joined<'a, T: Default>(
+    map: &'a mut std::collections::HashMap<String, T>,
+    prefix: &str,
+    suffix: &str,
+) -> &'a mut T {
+    named_entry(map, JoinedName::new(prefix, suffix))
+}
+
+/// A region name `{prefix}{suffix}` joined on the stack, so that finding an
+/// existing region by it allocates nothing; names past the buffer go to
+/// the heap.
+struct JoinedName {
+    buffer: [u8; 128],
+    len: usize,
+    long: Option<String>,
+}
+
+impl JoinedName {
+    fn new(prefix: &str, suffix: &str) -> Self {
+        let mut name = Self {
+            buffer: [0; 128],
+            len: prefix.len() + suffix.len(),
+            long: None,
+        };
+        if name.len > name.buffer.len() {
+            name.long = Some(format!("{prefix}{suffix}"));
+        } else {
+            name.buffer[..prefix.len()].copy_from_slice(prefix.as_bytes());
+            name.buffer[prefix.len()..name.len].copy_from_slice(suffix.as_bytes());
+        }
+        name
+    }
+}
+
+impl AsRef<str> for JoinedName {
+    fn as_ref(&self) -> &str {
+        match &self.long {
+            Some(long) => long,
+            None => {
+                std::str::from_utf8(&self.buffer[..self.len]).expect("two joined strs are UTF-8")
+            }
+        }
+    }
+}
+
+impl From<JoinedName> for String {
+    fn from(name: JoinedName) -> Self {
+        name.as_ref().to_owned()
+    }
 }

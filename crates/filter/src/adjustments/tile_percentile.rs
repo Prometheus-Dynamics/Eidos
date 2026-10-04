@@ -96,7 +96,7 @@ fn percentile_stretch(
     let data = plane.data();
 
     // Each band of tiles gathers its histograms, then maps its rows.
-    let mut maps = Vec::with_capacity(tiles_x);
+    let maps = bands.serial_maps(tiles_x);
     for tile_y in 0..tiles_y {
         let y0 = tile_y * tile_height;
         let y1 = y0.saturating_add(tile_height).min(height);
@@ -130,7 +130,7 @@ fn percentile_stretch(
                 .ok_or(EidosError::InvalidFrameDescriptor {
                     reason: "tile percentile contrast destination row is outside frame data",
                 })?;
-            map_tiles_row(&mut row[..width], tile_width, &maps);
+            map_tiles_row(&mut row[..width], tile_width, maps);
         }
     }
     Ok(ExecutionSummary::serial())

@@ -36,6 +36,7 @@ impl DifferenceOfGaussians {
             large_ring_tags: Vec::new(),
             packed_luma_ring: Vec::new(),
             packed_luma_tags: Vec::new(),
+            kernel: Vec::new(),
             metrics: CvMetricsState::new(CvOperationId::FilterDifferenceOfGaussians),
         }
     }
@@ -202,6 +203,7 @@ impl DifferenceOfGaussians {
                 &mut self.small,
                 &mut self.gaussian_sums,
                 &mut self.gaussian_vertical_sums,
+                &mut self.kernel,
             );
             self.metrics
                 .record_stage_timing(3, small_start.elapsed().as_nanos());
@@ -214,6 +216,7 @@ impl DifferenceOfGaussians {
                 &mut self.large,
                 &mut self.gaussian_sums,
                 &mut self.gaussian_vertical_sums,
+                &mut self.kernel,
             );
             self.metrics
                 .record_stage_timing(4, large_start.elapsed().as_nanos());
@@ -228,6 +231,7 @@ impl DifferenceOfGaussians {
                 &mut self.small,
                 &mut self.gaussian_sums,
                 &mut self.gaussian_vertical_sums,
+                &mut self.kernel,
             )?;
             self.metrics
                 .record_stage_timing(3, small_start.elapsed().as_nanos());
@@ -241,6 +245,7 @@ impl DifferenceOfGaussians {
                 &mut self.large,
                 &mut self.gaussian_sums,
                 &mut self.gaussian_vertical_sums,
+                &mut self.kernel,
             )?;
             self.metrics
                 .record_stage_timing(4, large_start.elapsed().as_nanos());

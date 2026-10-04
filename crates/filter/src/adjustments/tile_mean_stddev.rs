@@ -81,7 +81,7 @@ fn tile_normalize_f32(
     let data = plane.data();
 
     // Each band of tiles gathers its statistics, then maps its rows.
-    let mut maps = Vec::with_capacity(tiles_x);
+    let maps = bands.serial_maps(tiles_x);
     for tile_y in 0..tiles_y {
         let y0 = tile_y * tile_height;
         let y1 = y0.saturating_add(tile_height).min(height);
@@ -104,7 +104,7 @@ fn tile_normalize_f32(
         }
         for y in y0..y1 {
             let row = tile_row_mut(data, stride, y, "destination")?;
-            map_tiles_row(&mut row[..width], tile_width, &maps);
+            map_tiles_row(&mut row[..width], tile_width, maps);
         }
     }
     Ok(ExecutionSummary::serial())
@@ -237,7 +237,7 @@ fn tile_normalize_fixed_point(
 
     // Each band of tiles gathers its statistics, then maps its rows; tiles
     // whose fixed-point products could overflow `i32` stay scalar.
-    let mut maps = Vec::with_capacity(tiles_x);
+    let maps = bands.serial_maps(tiles_x);
     let mut wide_tiles = Vec::new();
     for tile_y in 0..tiles_y {
         let y0 = tile_y * tile_height;
@@ -271,7 +271,7 @@ fn tile_normalize_fixed_point(
         }
         for y in y0..y1 {
             let row = tile_row_mut(data, stride, y, "destination")?;
-            map_tiles_row(&mut row[..width], tile_width, &maps);
+            map_tiles_row(&mut row[..width], tile_width, maps);
             for (columns, scale_q16, offset_q16) in &wide_tiles {
                 for value in &mut row[columns.clone()] {
                     *value = apply_fixed_point_normalize(*value, *scale_q16, *offset_q16);

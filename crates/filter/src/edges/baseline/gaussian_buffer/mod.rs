@@ -13,8 +13,10 @@ pub(crate) fn gaussian_to_buffer(
     dst: &mut [u8],
     horizontal_sums: &mut Vec<u32>,
     vertical_sums: &mut Vec<u32>,
+    kernel: &mut Vec<u32>,
 ) -> EidosResult<()> {
-    let kernel = gaussian_integer_kernel(radius as usize);
+    crate::blur::baseline::prepare_gaussian_integer_kernel(radius as usize, kernel);
+    let kernel: &[u32] = kernel;
     let radius = radius as i32;
     let kernel_sum = kernel.iter().copied().sum::<u32>().max(1);
     let area = kernel_sum.saturating_mul(kernel_sum).max(1);
@@ -30,7 +32,7 @@ pub(crate) fn gaussian_to_buffer(
             .enumerate()
             .try_for_each(|(y, out)| {
                 gaussian_horizontal_sum_row(
-                    border, rows, width, height, y as i32, radius, &kernel, out,
+                    border, rows, width, height, y as i32, radius, kernel, out,
                 )
             })?;
         let horizontal_sums = horizontal_sums.as_slice();
@@ -45,7 +47,7 @@ pub(crate) fn gaussian_to_buffer(
                     height,
                     y,
                     radius,
-                    &kernel,
+                    kernel,
                     kernel_sum,
                     area,
                     out,
@@ -62,7 +64,7 @@ pub(crate) fn gaussian_to_buffer(
             height,
             y as i32,
             radius,
-            &kernel,
+            kernel,
             &mut horizontal_sums[y * width..(y + 1) * width],
         )?;
     }
@@ -110,8 +112,10 @@ pub(crate) fn gaussian_to_buffer_luma_clamp(
     dst: &mut [u8],
     horizontal_sums: &mut Vec<u32>,
     vertical_sums: &mut Vec<u32>,
+    kernel: &mut Vec<u32>,
 ) {
-    let kernel = gaussian_integer_kernel(radius as usize);
+    crate::blur::baseline::prepare_gaussian_integer_kernel(radius as usize, kernel);
+    let kernel: &[u32] = kernel;
     let radius = radius as usize;
     let kernel_sum = kernel.iter().copied().sum::<u32>().max(1);
     let area = kernel_sum.saturating_mul(kernel_sum).max(1);
@@ -311,20 +315,4 @@ pub(crate) fn gaussian_horizontal_row_for_y(
         .ok_or(EidosError::InvalidFrameDescriptor {
             reason: "Gaussian blur scratch row is outside buffer",
         })
-}
-
-pub(crate) fn gaussian_integer_kernel(radius: usize) -> Vec<u32> {
-    if radius == 0 {
-        return vec![1];
-    }
-    let order = radius.saturating_mul(2);
-    let mut weights = Vec::with_capacity(order.saturating_add(1));
-    let mut value = 1u32;
-    weights.push(value);
-    for k in 1..=order {
-        let numerator = order.saturating_sub(k).saturating_add(1) as u32;
-        value = value.saturating_mul(numerator) / k as u32;
-        weights.push(value.max(1));
-    }
-    weights
 }

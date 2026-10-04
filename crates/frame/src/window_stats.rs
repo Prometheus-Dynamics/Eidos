@@ -284,6 +284,8 @@ pub fn prefix_rows(
 pub struct WindowStatsBuffers {
     words: Vec<i32>,
     luma: Vec<u8>,
+    /// Which row each ring slot holds.
+    tags: Vec<usize>,
 }
 
 impl WindowStatsBuffers {
@@ -291,6 +293,7 @@ impl WindowStatsBuffers {
         Self {
             words: Vec::new(),
             luma: Vec::new(),
+            tags: Vec::new(),
         }
     }
 
@@ -299,16 +302,43 @@ impl WindowStatsBuffers {
             .capacity()
             .saturating_mul(std::mem::size_of::<i32>())
             .saturating_add(self.luma.capacity())
+            .saturating_add(
+                self.tags
+                    .capacity()
+                    .saturating_mul(std::mem::size_of::<usize>()),
+            )
     }
 
     /// Zeroed `i32` words and at least `luma` bytes.
     fn split(&mut self, words: usize, luma: usize) -> (&mut [i32], &mut [u8]) {
-        self.words.clear();
-        self.words.resize(words, 0);
-        if self.luma.len() < luma {
-            self.luma.resize(luma, 0);
+        Self::split_parts(&mut self.words, &mut self.luma, words, luma)
+    }
+
+    fn split_parts<'a>(
+        word_buffer: &'a mut Vec<i32>,
+        luma_buffer: &'a mut Vec<u8>,
+        words: usize,
+        luma: usize,
+    ) -> (&'a mut [i32], &'a mut [u8]) {
+        word_buffer.clear();
+        word_buffer.resize(words, 0);
+        if luma_buffer.len() < luma {
+            luma_buffer.resize(luma, 0);
         }
-        (&mut self.words, &mut self.luma)
+        (word_buffer, luma_buffer)
+    }
+
+    /// [`Self::split`] and `slots` ring tags, all marked empty.
+    fn split_ring(
+        &mut self,
+        words: usize,
+        luma: usize,
+        slots: usize,
+    ) -> (&mut [i32], &mut [u8], &mut [usize]) {
+        self.tags.clear();
+        self.tags.resize(slots, usize::MAX);
+        let (words, luma) = Self::split_parts(&mut self.words, &mut self.luma, words, luma);
+        (words, luma, &mut self.tags)
     }
 }
 
@@ -317,7 +347,7 @@ impl WindowStatsBuffers {
 struct LumaRing<'a> {
     src: LumaRows<'a>,
     ring: &'a mut [u8],
-    tags: Vec<usize>,
+    tags: &'a mut [usize],
 }
 
 impl LumaRing<'_> {
@@ -377,15 +407,12 @@ pub fn box_window_rows<R: WindowRule>(
     let slots = (radius * 2 + 2).min(height);
     let native = matches!(src.kind(), LumaSourceKind::Native | LumaSourceKind::Nv12);
     let ring_len = if native { 0 } else { slots * width };
-    let (words, ring) = buffers.split(4 * width + 2, ring_len);
+    let tag_slots = if native { 0 } else { slots };
+    let (words, ring, tags) = buffers.split_ring(4 * width + 2, ring_len, tag_slots);
     let (columns, prefix) = words.split_at_mut(2 * width);
     let (sums, squares) = columns.split_at_mut(width);
     let (sum_prefix, square_prefix) = prefix.split_at_mut(width + 1);
-    let mut luma = LumaRing {
-        src,
-        ring,
-        tags: vec![usize::MAX; slots],
-    };
+    let mut luma = LumaRing { src, ring, tags };
     let mut summed = 0..0;
     let mut result = Ok(());
     dst.for_each_row_mut(|y, mut dst_row| {
@@ -532,10 +559,11 @@ pub fn integral_window_rows<R: WindowRule>(
         return Ok(());
     }
     let (mut integral, spare) = IntegralRows::new(buffers, width, height);
+    let mut tag = [usize::MAX];
     let mut luma = LumaRing {
         src,
         ring: spare,
-        tags: vec![usize::MAX; 1],
+        tags: &mut tag,
     };
     for y in 0..height {
         luma.load(y)?;

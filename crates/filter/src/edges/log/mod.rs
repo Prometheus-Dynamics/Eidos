@@ -14,6 +14,7 @@ impl LaplacianOfGaussian {
             radius1: crate::edges::LogRadius1Scratch::default(),
             bands: eidos_frame::worker_scratch::WorkerScratchPool::new(),
             derived_luma: eidos_frame::derived_luma::DerivedLumaPlane::new(),
+            kernel: Vec::new(),
             metrics: CvMetricsState::new(CvOperationId::FilterLaplacianOfGaussian),
         }
     }
@@ -138,6 +139,7 @@ impl LaplacianOfGaussian {
             &mut self.blurred,
             &mut self.gaussian_sums,
             &mut self.gaussian_vertical_sums,
+            &mut self.kernel,
         )?;
         self.metrics
             .record_stage_timing(2, blur_start.elapsed().as_nanos());

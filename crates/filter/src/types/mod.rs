@@ -365,6 +365,9 @@ pub struct FastGuidedFilter {
     pub(crate) coeff_a: Vec<f32>,
     pub(crate) coeff_b: Vec<f32>,
     pub(crate) f32_integral: Vec<f32>,
+    /// Full-width coefficient rows of the subsampled output pass, one pair
+    /// per row task.
+    pub(crate) expanded_rows: eidos_frame::worker_scratch::WorkerScratchPool<(Vec<f32>, Vec<f32>)>,
     pub(crate) metrics: CvMetricsState,
 }
 
@@ -434,6 +437,8 @@ pub struct DifferenceOfGaussians {
     pub(crate) large_ring_tags: Vec<usize>,
     pub(crate) packed_luma_ring: Vec<u8>,
     pub(crate) packed_luma_tags: Vec<usize>,
+    /// Gaussian weights, rebuilt in place per blur.
+    pub(crate) kernel: Vec<u32>,
     pub(crate) metrics: CvMetricsState,
 }
 
@@ -451,6 +456,8 @@ pub struct LaplacianOfGaussian {
     pub(crate) radius1: crate::edges::LogRadius1Scratch,
     pub(crate) bands: eidos_frame::worker_scratch::WorkerScratchPool<crate::edges::LogBand>,
     pub(crate) derived_luma: eidos_frame::derived_luma::DerivedLumaPlane,
+    /// Gaussian weights, rebuilt in place per blur.
+    pub(crate) kernel: Vec<u32>,
     pub(crate) metrics: CvMetricsState,
 }
 

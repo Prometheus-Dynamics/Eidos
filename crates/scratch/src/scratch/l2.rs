@@ -1,3 +1,4 @@
+use super::named_entry_joined;
 use crate::Scratch;
 
 pub(crate) type L2DistanceWorkBuffers<'a> = (
@@ -13,43 +14,37 @@ pub(crate) type L2RowWorkBuffers<'a> =
 impl Scratch {
     pub fn l2_distance_work_buffers(
         &mut self,
-        prefix: impl Into<String>,
+        prefix: impl AsRef<str>,
         pixels: usize,
         work_len: usize,
     ) -> L2DistanceWorkBuffers<'_> {
         let before = self.capacity_bytes();
-        let prefix = prefix.into();
-        let u8_name = format!("{prefix}-horizontal-u8");
-        let u16_name = format!("{prefix}-row-output-u16");
-        let u32_name = format!("{prefix}-input-u32");
-        let usize_name = format!("{prefix}-envelope-usize");
-        let i64_name = format!("{prefix}-starts-i64");
-
-        let horizontal = self.named.entry(u8_name).or_default();
+        let prefix = prefix.as_ref();
+        let horizontal = named_entry_joined(&mut self.named, prefix, "-horizontal-u8");
         let old_u8_capacity = horizontal.capacity();
         reserve_exact_if_needed(horizontal, pixels);
         horizontal.resize(pixels, 0);
         let new_u8_capacity = horizontal.capacity();
 
-        let row_output = self.named_u16.entry(u16_name).or_default();
+        let row_output = named_entry_joined(&mut self.named_u16, prefix, "-row-output-u16");
         let old_u16_capacity = row_output.capacity();
         reserve_exact_if_needed(row_output, work_len);
         row_output.resize(work_len, 0);
         let new_u16_capacity = row_output.capacity();
 
-        let row_input = self.named_u32.entry(u32_name).or_default();
+        let row_input = named_entry_joined(&mut self.named_u32, prefix, "-input-u32");
         let old_u32_capacity = row_input.capacity();
         reserve_exact_if_needed(row_input, work_len);
         row_input.resize(work_len, 0);
         let new_u32_capacity = row_input.capacity();
 
-        let envelope = self.named_usize.entry(usize_name).or_default();
+        let envelope = named_entry_joined(&mut self.named_usize, prefix, "-envelope-usize");
         let old_usize_capacity = envelope.capacity();
         reserve_exact_if_needed(envelope, work_len);
         envelope.resize(work_len, 0);
         let new_usize_capacity = envelope.capacity();
 
-        let starts = self.named_i64.entry(i64_name).or_default();
+        let starts = named_entry_joined(&mut self.named_i64, prefix, "-starts-i64");
         let old_i64_capacity = starts.capacity();
         reserve_exact_if_needed(starts, work_len.saturating_add(1));
         starts.resize(work_len.saturating_add(1), 0);
@@ -76,35 +71,30 @@ impl Scratch {
 
     pub fn l2_row_work_buffers(
         &mut self,
-        prefix: impl Into<String>,
+        prefix: impl AsRef<str>,
         work_len: usize,
     ) -> L2RowWorkBuffers<'_> {
         let before = self.capacity_bytes();
-        let prefix = prefix.into();
-        let u16_name = format!("{prefix}-row-output-u16");
-        let u32_name = format!("{prefix}-input-u32");
-        let usize_name = format!("{prefix}-envelope-usize");
-        let i64_name = format!("{prefix}-starts-i64");
-
-        let row_output = self.named_u16.entry(u16_name).or_default();
+        let prefix = prefix.as_ref();
+        let row_output = named_entry_joined(&mut self.named_u16, prefix, "-row-output-u16");
         let old_u16_capacity = row_output.capacity();
         reserve_exact_if_needed(row_output, work_len);
         row_output.resize(work_len, 0);
         let new_u16_capacity = row_output.capacity();
 
-        let row_input = self.named_u32.entry(u32_name).or_default();
+        let row_input = named_entry_joined(&mut self.named_u32, prefix, "-input-u32");
         let old_u32_capacity = row_input.capacity();
         reserve_exact_if_needed(row_input, work_len);
         row_input.resize(work_len, 0);
         let new_u32_capacity = row_input.capacity();
 
-        let envelope = self.named_usize.entry(usize_name).or_default();
+        let envelope = named_entry_joined(&mut self.named_usize, prefix, "-envelope-usize");
         let old_usize_capacity = envelope.capacity();
         reserve_exact_if_needed(envelope, work_len);
         envelope.resize(work_len, 0);
         let new_usize_capacity = envelope.capacity();
 
-        let starts = self.named_i64.entry(i64_name).or_default();
+        let starts = named_entry_joined(&mut self.named_i64, prefix, "-starts-i64");
         let old_i64_capacity = starts.capacity();
         reserve_exact_if_needed(starts, work_len.saturating_add(1));
         starts.resize(work_len.saturating_add(1), 0);
@@ -129,43 +119,37 @@ impl Scratch {
 
     pub fn l2_threshold_work_buffers(
         &mut self,
-        prefix: impl Into<String>,
+        prefix: impl AsRef<str>,
         pixels: usize,
         work_len: usize,
     ) -> L2DistanceWorkBuffers<'_> {
         let before = self.capacity_bytes();
-        let prefix = prefix.into();
-        let u8_name = format!("{prefix}-horizontal-u8");
-        let u16_name = format!("{prefix}-row-output-u16");
-        let u32_name = format!("{prefix}-input-u32");
-        let usize_name = format!("{prefix}-envelope-usize");
-        let i64_name = format!("{prefix}-starts-i64");
-
-        let horizontal = self.named.entry(u8_name).or_default();
+        let prefix = prefix.as_ref();
+        let horizontal = named_entry_joined(&mut self.named, prefix, "-horizontal-u8");
         let old_u8_capacity = horizontal.capacity();
         reserve_exact_if_needed(horizontal, pixels);
         horizontal.resize(pixels, 0);
         let new_u8_capacity = horizontal.capacity();
 
-        let row_output = self.named_u16.entry(u16_name).or_default();
+        let row_output = named_entry_joined(&mut self.named_u16, prefix, "-row-output-u16");
         let old_u16_capacity = row_output.capacity();
         reserve_exact_if_needed(row_output, work_len);
         row_output.resize(work_len, 0);
         let new_u16_capacity = row_output.capacity();
 
-        let row_input = self.named_u32.entry(u32_name).or_default();
+        let row_input = named_entry_joined(&mut self.named_u32, prefix, "-input-u32");
         let old_u32_capacity = row_input.capacity();
         reserve_exact_if_needed(row_input, work_len);
         row_input.resize(work_len, 0);
         let new_u32_capacity = row_input.capacity();
 
-        let envelope = self.named_usize.entry(usize_name).or_default();
+        let envelope = named_entry_joined(&mut self.named_usize, prefix, "-envelope-usize");
         let old_usize_capacity = envelope.capacity();
         reserve_exact_if_needed(envelope, work_len);
         envelope.resize(work_len, 0);
         let new_usize_capacity = envelope.capacity();
 
-        let starts = self.named_i64.entry(i64_name).or_default();
+        let starts = named_entry_joined(&mut self.named_i64, prefix, "-starts-i64");
         let old_i64_capacity = starts.capacity();
         reserve_exact_if_needed(starts, work_len.saturating_add(1));
         starts.resize(work_len.saturating_add(1), 0);

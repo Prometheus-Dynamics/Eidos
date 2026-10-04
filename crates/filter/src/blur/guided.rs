@@ -34,6 +34,7 @@ impl FastGuidedFilter {
             coeff_a: Vec::new(),
             coeff_b: Vec::new(),
             f32_integral: Vec::new(),
+            expanded_rows: eidos_frame::worker_scratch::WorkerScratchPool::new(),
             metrics: CvMetricsState::new(CvOperationId::FilterFastGuided),
         }
     }
@@ -145,6 +146,7 @@ impl FastGuidedFilter {
                     &mut self.coeff_b,
                     &mut self.f32_integral,
                     &mut self.low_luma,
+                    &self.expanded_rows,
                 )
             },
         );
@@ -191,6 +193,7 @@ fn fast_guided_rows(
     coeff_b: &mut Vec<f32>,
     f32_integral: &mut Vec<f32>,
     low_luma: &mut Vec<u8>,
+    expanded_rows: &ExpandedRows,
 ) -> EidosResult<row_execution::RowExecutionReport> {
     if !matches!(config.border, BorderMode::Clamp) {
         return Err(EidosError::OperationFailed {
@@ -212,6 +215,7 @@ fn fast_guided_rows(
             coeff_b,
             f32_integral,
             low_luma,
+            expanded_rows,
             width,
             height,
             subsampling,
@@ -285,6 +289,8 @@ fn fast_guided_rows(
     })
 }
 
+type ExpandedRows = eidos_frame::worker_scratch::WorkerScratchPool<(Vec<f32>, Vec<f32>)>;
+
 #[allow(clippy::too_many_arguments)]
 fn fast_guided_rows_subsampled(
     config: FastGuidedFilterConfig,
@@ -296,6 +302,7 @@ fn fast_guided_rows_subsampled(
     coeff_b: &mut Vec<f32>,
     f32_integral: &mut Vec<f32>,
     low_luma: &mut Vec<u8>,
+    expanded_rows: &ExpandedRows,
     width: usize,
     height: usize,
     subsampling: usize,
@@ -381,8 +388,18 @@ fn fast_guided_rows_subsampled(
     row_execution::for_each_visible_row_mut_with_state(
         dst,
         0,
-        || (vec![0.0f32; width], vec![0.0f32; width]),
-        |(a_row, b_row), y, dst_data| {
+        || {
+            expanded_rows.take_for_task(
+                || (vec![0.0f32; width], vec![0.0f32; width]),
+                |(a_row, b_row)| {
+                    a_row.resize(width, 0.0);
+                    b_row.resize(width, 0.0);
+                    true
+                },
+            )
+        },
+        |rows, y, dst_data| {
+            let (a_row, b_row) = &mut **rows;
             let src_row = src.row(y)?;
             let low_row = (y / subsampling).min(low_height - 1) * low_width;
             let low_a = &coeff_a[low_row..low_row + low_width];
