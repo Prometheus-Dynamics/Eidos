@@ -308,6 +308,7 @@ dependencies = [
  "eidos-test-fixtures",
  "image",
  "rayon",
+ "serde_json",
  "sha2",
  "styx",
 ]

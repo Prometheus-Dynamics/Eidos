@@ -47,6 +47,10 @@ name = "detector_manager"
 path = "src/bin/detector_manager.rs"
 
 [[bin]]
+name = "helios_replay_staged"
+path = "src/bin/helios_replay_staged.rs"
+
+[[bin]]
 name = "eidos_contour_dump"
 path = "src/bin/eidos_contour_dump.rs"
 
@@ -178,6 +182,7 @@ eidos-test-fixtures.workspace = true
 csv.workspace = true
 image = { workspace = true, features = ["jpeg", "png", "pnm"] }
 rayon = { workspace = true, optional = true }
+serde_json.workspace = true
 sha2.workspace = true
 styx = { workspace = true, features = ["v4l2", "preview-window", "codec-jpeg-decoder"], optional = true }
 

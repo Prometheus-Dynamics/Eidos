@@ -1,0 +1,603 @@
+//! HeliOS replay harness for the staged ArUco pipeline.
+//!
+//! Port of HeliOS's `reference/staged.rs`: `ArucoMaskPrep` and
+//! `CandidateQuadFinder` run on a 2x box-downsized plane (what the device ISP
+//! provides), the quads are rescaled with `scale_coord_between_levels`, and
+//! `QuadDetectionDecoder::apply_into` decodes them on the full frame. Scratch
+//! and outputs are reused across frames and everything runs on one thread.
+//!
+//! Each replay set is a directory of PGM frames plus a `truth.json` mapping
+//! each frame to the marker ids that were composited into it (`placed`) and,
+//! for some sets, their corners (`corners`, pixel centres at integer
+//! coordinates). The report gives recall, false positives, per-stage p50/p95
+//! and corner error against truth.
+//!
+//! ```text
+//! helios_replay_staged [--dict auto|4x4_50|36h11] [--runs N] [--warmup N]
+//!     [--sampler default|point|mean3x3|otsu|best-hamming|...] [--threshold T]
+//!     [--stride-pad BYTES] [--jsonl OUT] SET_DIR...
+//! ```
+//!
+//! Pin it to one core (`taskset -c 4`) for timing. When the
+//! `tools/heap_counter` shim is preloaded, one steady-state call of every stage
+//! is measured for heap activity after the timed runs.
+
+use std::{
+    collections::HashMap,
+    fs,
+    io::Write,
+    path::{Path, PathBuf},
+    time::Instant,
+};
+
+use eidos_aruco::{
+    ArucoDetections, ArucoDictionaryKind, ArucoQuads, BitGridSampleMode, BitGridSamplerConfig,
+    DecodeQuadsArgs, QuadDetectionDecoder, QuadDetectionDecoderConfig, dictionary,
+    parse_bit_grid_sample_mode, scale_coord_between_levels,
+};
+use eidos_benches::{HeapCallStats, heap_counter};
+use eidos_core::{
+    BufferPool, ColorSpace, FourCc, FrameLease, FrameMeta, MaskFrame, MediaFormat, Resolution,
+    plane_layout_with_stride,
+};
+use eidos_detectors::aruco::{
+    ArucoMaskPrep, ArucoMaskPrepArgs, ArucoMaskPrepConfig, CandidateQuadFinder,
+    CandidateQuadFinderArgs, CandidateQuadFinderConfig,
+};
+
+type BoxResult<T> = Result<T, Box<dyn std::error::Error>>;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum DictChoice {
+    Auto,
+    Fixed(ArucoDictionaryKind),
+}
+
+#[derive(Clone, Copy, Debug)]
+enum SamplerChoice {
+    /// `QuadDetectionDecoder::new` defaults.
+    Default,
+    Mode(BitGridSampleMode),
+}
+
+struct Args {
+    dict: DictChoice,
+    runs: usize,
+    warmup: usize,
+    sampler: SamplerChoice,
+    threshold: u8,
+    stride_pad: usize,
+    jsonl: Option<PathBuf>,
+    sets: Vec<PathBuf>,
+}
+
+struct GrayImage {
+    width: usize,
+    height: usize,
+    data: Vec<u8>,
+}
+
+struct Frame {
+    name: String,
+    full: FrameLease,
+    half: FrameLease,
+    width: usize,
+    height: usize,
+    truth: TruthEntry,
+}
+
+#[derive(Default)]
+struct Timings {
+    mask: Vec<f64>,
+    quads: Vec<f64>,
+    decode: Vec<f64>,
+    total: Vec<f64>,
+}
+
+#[derive(Default)]
+struct Accuracy {
+    placed: usize,
+    found: usize,
+    duplicates: usize,
+    false_positives: usize,
+    corner_errors: Vec<f64>,
+}
+
+fn main() -> BoxResult<()> {
+    let args = parse_args()?;
+    for set in &args.sets {
+        run_set(&args, set)?;
+    }
+    Ok(())
+}
+
+fn parse_args() -> BoxResult<Args> {
+    let mut args = Args {
+        dict: DictChoice::Auto,
+        runs: 20,
+        warmup: 2,
+        sampler: SamplerChoice::Default,
+        threshold: 128,
+        stride_pad: 0,
+        jsonl: None,
+        sets: Vec::new(),
+    };
+    let mut iter = std::env::args().skip(1);
+    while let Some(arg) = iter.next() {
+        let mut value = |name: &str| iter.next().ok_or(format!("{name} needs a value"));
+        match arg.as_str() {
+            "--dict" => {
+                args.dict = match value("--dict")?.as_str() {
+                    "auto" => DictChoice::Auto,
+                    "4x4_50" => DictChoice::Fixed(ArucoDictionaryKind::Aruco4x4_50),
+                    "36h11" => DictChoice::Fixed(ArucoDictionaryKind::AprilTag36h11),
+                    other => return Err(format!("unknown dictionary {other}").into()),
+                }
+            }
+            "--runs" => args.runs = value("--runs")?.parse()?,
+            "--warmup" => args.warmup = value("--warmup")?.parse()?,
+            "--sampler" => {
+                let name = value("--sampler")?;
+                args.sampler = if name == "default" {
+                    SamplerChoice::Default
+                } else {
+                    SamplerChoice::Mode(parse_bit_grid_sample_mode(&name)?)
+                };
+            }
+            "--threshold" => args.threshold = value("--threshold")?.parse()?,
+            "--stride-pad" => args.stride_pad = value("--stride-pad")?.parse()?,
+            "--jsonl" => args.jsonl = Some(PathBuf::from(value("--jsonl")?)),
+            "--help" | "-h" => {
+                println!(
+                    "helios_replay_staged [--dict auto|4x4_50|36h11] [--runs N] [--warmup N] \
+                     [--sampler default|MODE] [--threshold T] [--stride-pad BYTES] \
+                     [--jsonl OUT] SET_DIR..."
+                );
+                std::process::exit(0);
+            }
+            other if other.starts_with("--") => return Err(format!("unknown flag {other}").into()),
+            other => args.sets.push(PathBuf::from(other)),
+        }
+    }
+    if args.sets.is_empty() {
+        return Err("give at least one replay set directory".into());
+    }
+    if args.runs == 0 {
+        return Err("--runs must be at least 1".into());
+    }
+    Ok(args)
+}
+
+fn run_set(args: &Args, set: &Path) -> BoxResult<()> {
+    let truth = load_truth(&set.join("truth.json"))?;
+    let kind = match args.dict {
+        DictChoice::Fixed(kind) => kind,
+        DictChoice::Auto => {
+            let max_id = truth
+                .values()
+                .flat_map(|t| t.placed.iter().copied())
+                .max()
+                .unwrap_or(0);
+            if max_id >= 50 {
+                ArucoDictionaryKind::AprilTag36h11
+            } else {
+                ArucoDictionaryKind::Aruco4x4_50
+            }
+        }
+    };
+    let mut names: Vec<&String> = truth.keys().collect();
+    names.sort();
+    let mut frames = Vec::with_capacity(names.len());
+    for name in names {
+        let image = read_pgm(&set.join(name))?;
+        let half = downscale2(&image);
+        frames.push(Frame {
+            name: name.clone(),
+            full: luma_frame(&image, args.stride_pad)?,
+            half: luma_frame(&half, args.stride_pad)?,
+            width: image.width,
+            height: image.height,
+            truth: truth[name].clone(),
+        });
+    }
+    let Some(first) = frames.first() else {
+        return Err(format!("{} has no frames", set.display()).into());
+    };
+    let (half_w, half_h) = (first.width / 2, first.height / 2);
+
+    let dict = dictionary(kind);
+    let mut mask_prep = ArucoMaskPrep::new(ArucoMaskPrepConfig::default());
+    let mut quad_finder = CandidateQuadFinder::new(CandidateQuadFinderConfig::default());
+    let mut decoder = match args.sampler {
+        SamplerChoice::Default => QuadDetectionDecoder::new(dict, dict.max_correction_bits),
+        SamplerChoice::Mode(sample_mode) => QuadDetectionDecoder::new_with_config(
+            dict,
+            QuadDetectionDecoderConfig {
+                max_correction_bits: dict.max_correction_bits,
+                sampler: BitGridSamplerConfig {
+                    marker_size: dict.marker_size,
+                    threshold: args.threshold,
+                    border_bits: 1,
+                    sample_mode,
+                },
+            },
+        ),
+    };
+    let mask_format = MediaFormat::new(
+        FourCc::R8,
+        Resolution::new(half_w as u32, half_h as u32).ok_or("invalid half resolution")?,
+        ColorSpace::Unknown,
+    );
+    let mut mask =
+        MaskFrame::from_frame_unchecked(FrameLease::allocate_host_owned(mask_format, 0)?);
+    let mut scaled = ArucoQuads::default();
+    let mut detections = ArucoDetections::default();
+
+    let mut timings = Timings::default();
+    let mut accuracy = Accuracy::default();
+    let mut quad_count = 0usize;
+    let mut jsonl = match &args.jsonl {
+        Some(path) => Some(fs::File::create(path)?),
+        None => None,
+    };
+    for run in 0..args.warmup + args.runs {
+        let timed = run >= args.warmup;
+        for frame in &frames {
+            let t0 = Instant::now();
+            mask_prep.apply(ArucoMaskPrepArgs {
+                src: &frame.half,
+                dst: &mut mask,
+            })?;
+            let t1 = Instant::now();
+            let (low, _) = quad_finder.apply(CandidateQuadFinderArgs { mask: &mask })?;
+            rescale_quads(low, &mut scaled, frame.width, frame.height, half_w, half_h);
+            let t2 = Instant::now();
+            decoder.apply_into(
+                DecodeQuadsArgs {
+                    frame: &frame.full,
+                    quads: &scaled,
+                },
+                &mut detections,
+            )?;
+            let t3 = Instant::now();
+            if timed {
+                timings.mask.push(ms(t1 - t0));
+                timings.quads.push(ms(t2 - t1));
+                timings.decode.push(ms(t3 - t2));
+                timings.total.push(ms(t3 - t0));
+            }
+            if run == 0 {
+                quad_count += scaled.items.len();
+                score_frame(frame, &detections, &mut accuracy);
+                if let Some(out) = jsonl.as_mut() {
+                    write_jsonl(out, frame, &detections)?;
+                }
+            }
+        }
+    }
+
+    let sampler_name = match args.sampler {
+        SamplerChoice::Default => "default".to_owned(),
+        SamplerChoice::Mode(mode) => format!("{mode:?}"),
+    };
+    println!(
+        "== {} ({kind:?}) sampler {sampler_name} stride_pad {} ==",
+        set.display(),
+        args.stride_pad
+    );
+    println!(
+        "{} frames x {} runs, {:.1} candidate quads/frame",
+        frames.len(),
+        args.runs,
+        quad_count as f64 / frames.len() as f64
+    );
+    println!(
+        "recall {}/{}  false_positives {}  duplicates {}",
+        accuracy.found, accuracy.placed, accuracy.false_positives, accuracy.duplicates
+    );
+    print_errors("corner_err_vs_truth", &mut accuracy.corner_errors);
+    print_times("mask_prep", &mut timings.mask);
+    print_times("quads", &mut timings.quads);
+    print_times("decode", &mut timings.decode);
+    print_times("total", &mut timings.total);
+
+    if let Some(counter) = heap_counter() {
+        let frame = &frames[0];
+        let (_, mask_heap) = counter.measure_call(|| {
+            mask_prep.apply(ArucoMaskPrepArgs {
+                src: &frame.half,
+                dst: &mut mask,
+            })
+        });
+        let (_, quads_heap) = counter.measure_call(|| {
+            quad_finder
+                .apply(CandidateQuadFinderArgs { mask: &mask })
+                .map(|(low, _)| {
+                    rescale_quads(low, &mut scaled, frame.width, frame.height, half_w, half_h)
+                })
+        });
+        let (_, decode_heap) = counter.measure_call(|| {
+            decoder.apply_into(
+                DecodeQuadsArgs {
+                    frame: &frame.full,
+                    quads: &scaled,
+                },
+                &mut detections,
+            )
+        });
+        print_heap("mask_prep", mask_heap);
+        print_heap("quads", quads_heap);
+        print_heap("decode", decode_heap);
+    }
+    let status = fs::read_to_string("/proc/self/status").unwrap_or_default();
+    println!(
+        "threads {}",
+        status
+            .lines()
+            .find_map(|line| line.strip_prefix("Threads:"))
+            .unwrap_or("?")
+            .trim()
+    );
+    Ok(())
+}
+
+fn rescale_quads(
+    low: &ArucoQuads,
+    scaled: &mut ArucoQuads,
+    width: usize,
+    height: usize,
+    half_w: usize,
+    half_h: usize,
+) {
+    scaled.items.clear();
+    for quad in &low.items {
+        let mut quad = *quad;
+        for corner in &mut quad.corners {
+            corner.x = scale_coord_between_levels(corner.x, width, half_w);
+            corner.y = scale_coord_between_levels(corner.y, height, half_h);
+        }
+        scaled.items.push(quad);
+    }
+}
+
+fn score_frame(frame: &Frame, detections: &ArucoDetections, accuracy: &mut Accuracy) {
+    accuracy.placed += frame.truth.placed.len();
+    let mut seen = Vec::with_capacity(detections.items.len());
+    for detection in &detections.items {
+        if !frame.truth.placed.contains(&detection.id) {
+            accuracy.false_positives += 1;
+            continue;
+        }
+        if seen.contains(&detection.id) {
+            accuracy.duplicates += 1;
+            continue;
+        }
+        seen.push(detection.id);
+        accuracy.found += 1;
+        if let Some(truth) = frame.truth.corners.get(&detection.id) {
+            let corners = detection
+                .quad
+                .corners
+                .map(|corner| [corner.x as f32, corner.y as f32]);
+            push_corner_errors(&corners, truth, &mut accuracy.corner_errors);
+        }
+    }
+}
+
+/// Per-corner distances after the cyclic shift that best aligns `corners`
+/// with `truth` (the decoder reports corners in candidate order and the
+/// rotation separately).
+fn push_corner_errors(corners: &[[f32; 2]; 4], truth: &[[f32; 2]; 4], out: &mut Vec<f64>) {
+    let distance = |a: [f32; 2], b: [f32; 2]| f64::from((a[0] - b[0]).hypot(a[1] - b[1]));
+    let mut best = (f64::INFINITY, 0usize);
+    for shift in 0..4 {
+        let sum: f64 = (0..4)
+            .map(|i| distance(corners[(i + shift) % 4], truth[i]))
+            .sum();
+        if sum < best.0 {
+            best = (sum, shift);
+        }
+    }
+    for i in 0..4 {
+        out.push(distance(corners[(i + best.1) % 4], truth[i]));
+    }
+}
+
+fn write_jsonl(out: &mut fs::File, frame: &Frame, detections: &ArucoDetections) -> BoxResult<()> {
+    let markers: Vec<String> = detections
+        .items
+        .iter()
+        .map(|d| {
+            let corners: Vec<String> = d
+                .quad
+                .corners
+                .iter()
+                .map(|c| format!("[{},{}]", c.x, c.y))
+                .collect();
+            format!("[{},{}]", d.id, corners.join(","))
+        })
+        .collect();
+    writeln!(
+        out,
+        "{{\"file\":\"{}\",\"markers\":[{}]}}",
+        frame.name,
+        markers.join(",")
+    )?;
+    Ok(())
+}
+
+fn ms(duration: std::time::Duration) -> f64 {
+    duration.as_secs_f64() * 1e3
+}
+
+fn percentile(sorted: &[f64], q: f64) -> f64 {
+    sorted[((sorted.len() - 1) as f64 * q).round() as usize]
+}
+
+fn print_times(name: &str, values: &mut [f64]) {
+    if values.is_empty() {
+        return;
+    }
+    values.sort_by(f64::total_cmp);
+    println!(
+        "{name:<10} p50 {:.3} p95 {:.3} max {:.3} ms",
+        percentile(values, 0.5),
+        percentile(values, 0.95),
+        values[values.len() - 1]
+    );
+}
+
+fn print_errors(name: &str, values: &mut [f64]) {
+    if values.is_empty() {
+        println!("{name} n/a (no truth corners)");
+        return;
+    }
+    values.sort_by(f64::total_cmp);
+    let mean = values.iter().sum::<f64>() / values.len() as f64;
+    println!(
+        "{name} median {:.3} p90 {:.3} mean {:.3} px (n={})",
+        percentile(values, 0.5),
+        percentile(values, 0.9),
+        mean,
+        values.len()
+    );
+}
+
+fn print_heap(name: &str, stats: HeapCallStats) {
+    println!(
+        "heap {name:<10} allocs {} bytes {} peak_extra {} retained {}",
+        stats.allocs, stats.alloc_bytes, stats.peak_extra_bytes, stats.retained_bytes
+    );
+}
+
+fn read_pgm(path: &Path) -> BoxResult<GrayImage> {
+    let bytes = fs::read(path)?;
+    let mut fields = Vec::with_capacity(4);
+    let mut i = 0usize;
+    while fields.len() < 4 {
+        while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+            i += 1;
+        }
+        if i < bytes.len() && bytes[i] == b'#' {
+            while i < bytes.len() && bytes[i] != b'\n' {
+                i += 1;
+            }
+            continue;
+        }
+        let start = i;
+        while i < bytes.len() && !bytes[i].is_ascii_whitespace() {
+            i += 1;
+        }
+        if start == i {
+            return Err(format!("{} has a truncated PGM header", path.display()).into());
+        }
+        fields.push(String::from_utf8_lossy(&bytes[start..i]).into_owned());
+    }
+    if fields[0] != "P5" || fields[3] != "255" {
+        return Err(format!("{} is not an 8-bit binary PGM", path.display()).into());
+    }
+    let width: usize = fields[1].parse()?;
+    let height: usize = fields[2].parse()?;
+    let start = i + 1;
+    let data = bytes
+        .get(start..start + width * height)
+        .ok_or_else(|| format!("{} is shorter than its header says", path.display()))?
+        .to_vec();
+    Ok(GrayImage {
+        width,
+        height,
+        data,
+    })
+}
+
+/// 2x2 box average with rounding, as HeliOS's `GrayImage::downscale2`.
+fn downscale2(image: &GrayImage) -> GrayImage {
+    let (width, height) = (image.width / 2, image.height / 2);
+    let mut data = vec![0u8; width * height];
+    for y in 0..height {
+        let top = &image.data[2 * y * image.width..];
+        let bottom = &image.data[(2 * y + 1) * image.width..];
+        for x in 0..width {
+            let sum = u16::from(top[2 * x])
+                + u16::from(top[2 * x + 1])
+                + u16::from(bottom[2 * x])
+                + u16::from(bottom[2 * x + 1]);
+            data[y * width + x] = ((sum + 2) >> 2) as u8;
+        }
+    }
+    GrayImage {
+        width,
+        height,
+        data,
+    }
+}
+
+/// R8 frame holding `image`, with `stride_pad` bytes of padding per row.
+fn luma_frame(image: &GrayImage, stride_pad: usize) -> BoxResult<FrameLease> {
+    let resolution =
+        Resolution::new(image.width as u32, image.height as u32).ok_or("invalid resolution")?;
+    let format = MediaFormat::new(FourCc::R8, resolution, ColorSpace::Unknown);
+    let stride = image.width + stride_pad;
+    let layout = plane_layout_with_stride(resolution.width, resolution.height, stride);
+    let pool = BufferPool::with_limits(1, layout.len.max(1), 1);
+    let mut frame =
+        FrameLease::single_plane(FrameMeta::new(format, 0), pool.lease(), layout.len, stride);
+    {
+        let mut planes = frame.planes_mut();
+        let plane = planes.first_mut().ok_or("frame has no plane")?;
+        let data = plane.data();
+        for (y, row) in image.data.chunks_exact(image.width).enumerate() {
+            data[y * stride..y * stride + image.width].copy_from_slice(row);
+        }
+    }
+    Ok(frame)
+}
+
+#[derive(Clone)]
+struct TruthEntry {
+    placed: Vec<u32>,
+    corners: HashMap<u32, [[f32; 2]; 4]>,
+}
+
+/// Parses `truth.json`, keyed by frame file name.
+fn load_truth(path: &Path) -> BoxResult<HashMap<String, TruthEntry>> {
+    let value: serde_json::Value = serde_json::from_str(&fs::read_to_string(path)?)?;
+    let object = value.as_object().ok_or("truth.json is not an object")?;
+    let mut out = HashMap::with_capacity(object.len());
+    for (key, entry) in object {
+        let name = Path::new(key)
+            .file_name()
+            .and_then(|name| name.to_str())
+            .ok_or("truth key has no file name")?
+            .to_owned();
+        let placed = entry["placed"]
+            .as_array()
+            .ok_or("truth entry has no placed ids")?
+            .iter()
+            .map(|id| {
+                id.as_u64()
+                    .map(|id| id as u32)
+                    .ok_or("placed id is not an integer")
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        let mut corners = HashMap::new();
+        if let Some(map) = entry.get("corners").and_then(|c| c.as_object()) {
+            for (id, points) in map {
+                let mut quad = [[0.0f32; 2]; 4];
+                let points = points.as_array().ok_or("truth corners are not an array")?;
+                if points.len() != 4 {
+                    return Err("truth corners need four points".into());
+                }
+                for (dst, point) in quad.iter_mut().zip(points) {
+                    for (axis, value) in dst.iter_mut().zip(point.as_array().into_iter().flatten())
+                    {
+                        *axis = value.as_f64().ok_or("truth coordinate is not a number")? as f32;
+                    }
+                }
+                corners.insert(id.parse()?, quad);
+            }
+        }
+        out.insert(name, TruthEntry { placed, corners });
+    }
+    Ok(out)
+}
