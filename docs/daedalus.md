@@ -53,7 +53,10 @@ too. `install_into` checks the frame type and refuses a library whose
 the library's own Rust types: a host that does not link Eidos itself reads
 them through the inspection serializers the library registers.
 `crates/daedalus/tests/dylib_load.rs` builds, loads and runs it
-(`cargo test -p eidos-daedalus --features dylib --test dylib_load`).
+(`cargo test -p eidos-daedalus --features dylib --test dylib_load -- --ignored`;
+it is ignored by default because a workspace-wide build unifies other
+members' features into the host's `styx-core-rs` dependencies, and the
+separately built library then rightly fails the frame-type check).
 
 ## ArUco and AprilTag stages
 

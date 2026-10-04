@@ -106,6 +106,7 @@ cargo doc --workspace --no-deps
   styx-capture = { path = "../Styx/crates/capture" }
   styx-codec = { path = "../Styx/crates/codec" }
   styx-core-rs = { path = "../Styx/crates/core" }
+  styx-kernel = { path = "../Styx/crates/kernel" }
   styx-v4l2 = { path = "../Styx/crates/v4l2" }
 
   [patch."https://github.com/Prometheus-Dynamics/Daedalus.git"]
@@ -116,8 +117,11 @@ cargo doc --workspace --no-deps
   crate the lockfile has, so all of them come from one checkout; the local
   Styx's own Daedalus dependency then resolves to the patched Daedalus too.
   While the override is active Cargo rewrites those `Cargo.lock` entries to
-  path sources; restore the committed lock (`git checkout Cargo.lock`) before
-  committing, and Cargo goes back to the pinned git revisions.
+  path sources (same packages and versions, no `source` line). Restore the
+  committed lock (`git checkout Cargo.lock`) before committing: it pins
+  Styx's `dev` branch and Daedalus's rev to exact commits. Dropping the
+  override without restoring the lock makes Cargo re-resolve those entries
+  from git, which takes the Styx branch's current head.
 
 ## Documentation Index
 

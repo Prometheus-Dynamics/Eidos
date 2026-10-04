@@ -84,7 +84,14 @@ fn eidos_nodes(registry: &PluginRegistry) -> BTreeSet<String> {
         .collect()
 }
 
+/// Ignored by default: the library is built in a cargo invocation of its
+/// own, so it shares this host's `FrameLease` only when this test binary is
+/// built for this package alone. In a workspace-wide build, other members'
+/// features unify into `styx-core-rs`'s dependencies and `install_into`
+/// rightly refuses the library. Run it with
+/// `cargo test -p eidos-daedalus --features dylib --test dylib_load -- --ignored`.
 #[test]
+#[ignore = "builds the plugin library separately; run with -p eidos-daedalus --features dylib -- --ignored"]
 fn cdylib_plugin_installs_and_runs_like_the_static_plugin() {
     let path = build_plugin();
     // SAFETY: the library is this workspace's own plugin, built just now

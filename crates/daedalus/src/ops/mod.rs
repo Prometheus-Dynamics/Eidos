@@ -55,7 +55,10 @@ pub use motion::*;
 /// }
 /// ```
 ///
-/// `src` is the input frame (or mask) and `dst` the output raster.
+/// `src` is the input frame (or mask) and `dst` the output raster; the
+/// config binding (`config` above) is in scope in `apply` too. The id and
+/// summary are taken as `tt`: Daedalus's `#[node]` needs plain literals,
+/// and a `literal` fragment would reach it wrapped in an invisible group.
 macro_rules! op_nodes {
     (
         plugin $plugin:ident;
