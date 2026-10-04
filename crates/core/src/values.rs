@@ -308,6 +308,8 @@ pub enum EidosError {
     InvalidFrameDescriptor { reason: &'static str },
     #[error("invalid frame layout: {reason}")]
     InvalidFrameLayout { reason: String },
+    #[error("operation port: {reason}")]
+    InvalidOperationPort { reason: &'static str },
     #[error("operation {context} failed: {reason}")]
     OperationFailed { context: String, reason: String },
     #[error(

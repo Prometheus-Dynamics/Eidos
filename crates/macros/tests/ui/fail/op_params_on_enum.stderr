@@ -1,0 +1,7 @@
+error: `OpParams` derives on a struct; use `ParamEnum` for an enum
+ --> tests/ui/fail/op_params_on_enum.rs:1:10
+  |
+1 | #[derive(eidos_core::OpParams)]
+  |          ^^^^^^^^^^^^^^^^^^^^
+  |
+  = note: this error originates in the derive macro `eidos_core::OpParams` (in Nightly builds, run with -Z macro-backtrace for more info)

@@ -1,357 +1,583 @@
-use proc_macro::{Delimiter, Group, Literal, TokenStream, TokenTree};
+//! Derives for the Eidos operation catalog (`eidos_core::catalog`).
+//!
+//! - `#[derive(OpParams)]` on an op's config struct: the parameter schema
+//!   (`OpParams::PARAMS`) from its fields, their doc comments and their
+//!   `#[param(...)]` attributes, and `OpParams::from_params`.
+//! - `#[derive(ParamEnum)]` on a config enum of unit variants: its variant
+//!   names and summaries, and conversions from a variant index.
+//!
+//! `eidos_core::catalog` re-exports both, and documents the attributes. The
+//! expansion names `::eidos_core`, so it works in any crate depending on
+//! `eidos-core`. Written against `proc_macro` alone, without `syn`.
+
+use proc_macro::{Delimiter, Group, Literal, Span, TokenStream, TokenTree};
 use std::str::FromStr;
 
-#[proc_macro]
-pub fn eidos_operation_metadata(input: TokenStream) -> TokenStream {
-    match OperationMetadata::parse(input) {
-        Ok(metadata) => metadata.expand(),
+#[proc_macro_derive(OpParams, attributes(param, params))]
+pub fn derive_op_params(input: TokenStream) -> TokenStream {
+    match parse_item(input).and_then(|item| expand_params(&item)) {
+        Ok(expanded) => expanded,
         Err(message) => compile_error(&message),
     }
 }
 
-#[derive(Default)]
-struct OperationMetadata {
-    ty: String,
+#[proc_macro_derive(ParamEnum, attributes(param))]
+pub fn derive_param_enum(input: TokenStream) -> TokenStream {
+    match parse_item(input).and_then(|item| expand_enum(&item)) {
+        Ok(expanded) => expanded,
+        Err(message) => compile_error(&message),
+    }
+}
+
+/// A struct or enum: its name, its own attributes and its members (fields
+/// or variants).
+struct Item {
+    is_enum: bool,
     name: String,
-    lifecycle: String,
-    output: String,
-    scratch: String,
-    formats: Vec<String>,
-    owner: String,
-    category: String,
-    optimizations: Vec<String>,
-    constructor: Option<String>,
-    default_config: bool,
-    builder: bool,
+    attrs: Vec<Attr>,
+    members: Vec<Member>,
 }
 
-impl OperationMetadata {
-    fn parse(input: TokenStream) -> Result<Self, String> {
-        let mut tokens = input.into_iter().peekable();
-        let ty = match tokens.next() {
-            Some(TokenTree::Ident(ident)) => ident.to_string(),
-            _ => return Err("expected operation type name as first argument".to_string()),
-        };
-        consume_comma(&mut tokens)?;
-
-        let mut metadata = Self {
-            ty,
-            ..Self::default()
-        };
-        while let Some(token) = tokens.next() {
-            let key = match token {
-                TokenTree::Ident(ident) => ident.to_string(),
-                _ => return Err("expected metadata key".to_string()),
-            };
-            consume_equals(&mut tokens)?;
-            match key.as_str() {
-                "name" => metadata.name = parse_string_value(&mut tokens)?,
-                "lifecycle" => metadata.lifecycle = parse_string_value(&mut tokens)?,
-                "output" => metadata.output = parse_string_value(&mut tokens)?,
-                "scratch" => metadata.scratch = parse_string_value(&mut tokens)?,
-                "formats" => metadata.formats = parse_string_list(&mut tokens)?,
-                "owner" => metadata.owner = parse_string_value(&mut tokens)?,
-                "category" => metadata.category = parse_string_value(&mut tokens)?,
-                "optimizations" => metadata.optimizations = parse_string_list(&mut tokens)?,
-                "constructor" => metadata.constructor = Some(parse_string_value(&mut tokens)?),
-                "default_config" => metadata.default_config = parse_bool_value(&mut tokens)?,
-                "builder" => metadata.builder = parse_bool_value(&mut tokens)?,
-                _ => return Err(format!("unsupported metadata key `{key}`")),
-            }
-            consume_optional_comma(&mut tokens);
-        }
-        for (field, value) in [
-            ("name", &metadata.name),
-            ("lifecycle", &metadata.lifecycle),
-            ("output", &metadata.output),
-            ("scratch", &metadata.scratch),
-        ] {
-            if value.is_empty() {
-                return Err(format!("missing required metadata field `{field}`"));
-            }
-        }
-        if metadata.formats.is_empty() {
-            return Err("metadata field `formats` must contain at least one format".to_string());
-        }
-        validate_lifecycle(&metadata.lifecycle)?;
-        validate_formats(&metadata.formats)?;
-        if !metadata.owner.is_empty() {
-            validate_owner(&metadata.owner)?;
-        }
-        if !metadata.category.is_empty() {
-            validate_category(&metadata.category)?;
-        }
-        validate_optimizations(&metadata.optimizations)?;
-        if let Some(constructor) = &metadata.constructor
-            && constructor != "config"
-        {
-            return Err("only constructor = \"config\" is supported".to_string());
-        }
-        if metadata.default_config && metadata.constructor.as_deref() != Some("config") {
-            return Err("default_config requires constructor = \"config\"".to_string());
-        }
-        if metadata.builder && metadata.constructor.as_deref() != Some("config") {
-            return Err("builder requires constructor = \"config\"".to_string());
-        }
-        Ok(metadata)
-    }
-
-    fn expand(&self) -> TokenStream {
-        let formats = self
-            .formats
-            .iter()
-            .map(|format| format!("\"{format}\""))
-            .collect::<Vec<_>>()
-            .join(", ");
-        let optimizations = self
-            .optimizations
-            .iter()
-            .map(|optimization| format!("\"{optimization}\""))
-            .collect::<Vec<_>>()
-            .join(", ");
-        let owner = self.owner.as_str();
-        let category = self.category.as_str();
-        let constructor = if self.constructor.as_deref() == Some("config") {
-            "pub fn new(config: Config) -> Self { Self { config } }"
-        } else {
-            ""
-        };
-        let default_config = if self.default_config {
-            "impl Default for {ty} {
-                fn default() -> Self {
-                    Self::new(Config::default())
-                }
-            }"
-            .replace("{ty}", &self.ty)
-        } else {
-            String::new()
-        };
-        let builder_ty = format!("{}Builder", self.ty);
-        let builder = if self.builder {
-            "pub struct {builder_ty} {
-                config: Option<Config>,
-            }
-
-            impl {builder_ty} {
-                pub fn new() -> Self {
-                    Self { config: None }
-                }
-
-                pub fn config(mut self, config: Config) -> Self {
-                    self.config = Some(config);
-                    self
-                }
-
-                pub fn build(self) -> {ty} {
-                    {ty}::new(self.config.unwrap_or_default())
-                }
-            }
-
-            impl Default for {builder_ty} {
-                fn default() -> Self {
-                    Self::new()
-                }
-            }"
-            .replace("{builder_ty}", &builder_ty)
-            .replace("{ty}", &self.ty)
-        } else {
-            String::new()
-        };
-        let expanded = format!(
-            "impl {ty} {{
-                pub const EIDOS_OPERATION_NAME: &'static str = \"{name}\";
-                pub const EIDOS_OPERATION_LIFECYCLE: &'static str = \"{lifecycle}\";
-                pub const EIDOS_OPERATION_OUTPUT: &'static str = \"{output}\";
-                pub const EIDOS_OPERATION_SCRATCH: &'static str = \"{scratch}\";
-                pub const EIDOS_OPERATION_OWNER: &'static str = \"{owner}\";
-                pub const EIDOS_OPERATION_CATEGORY: &'static str = \"{category}\";
-                pub const EIDOS_OPERATION_FORMATS: &'static [&'static str] = &[{formats}];
-                pub const EIDOS_METHOD_FORMAT_SUPPORT: &'static [&'static str] = Self::EIDOS_OPERATION_FORMATS;
-                pub const EIDOS_OPERATION_OPTIMIZATIONS: &'static [&'static str] = &[{optimizations}];
-                pub const EIDOS_OPERATION_TRACE_LABEL: &'static str = \"{name}\";
-                {constructor}
-                pub fn supports_format(format: &str) -> bool {{
-                    Self::EIDOS_OPERATION_FORMATS.iter().any(|candidate| *candidate == format)
-                }}
-                pub fn operation_inventory_markdown() -> String {{
-                    format!(
-                        \"| {{}} | {{}} | {{}} | {{}} | {{}} | {{}} |\\n\",
-                        Self::EIDOS_OPERATION_OWNER,
-                        Self::EIDOS_OPERATION_CATEGORY,
-                        Self::EIDOS_OPERATION_NAME,
-                        Self::EIDOS_OPERATION_LIFECYCLE,
-                        Self::EIDOS_OPERATION_OUTPUT,
-                        Self::EIDOS_OPERATION_FORMATS.join(\", \"),
-                    )
-                }}
-                pub fn format_support_markdown() -> String {{
-                    let mut out = String::from(\"| Format | Supported |\\n| --- | --- |\\n\");
-                    for format in Self::EIDOS_OPERATION_FORMATS {{
-                        out.push_str(&format!(\"| {{}} | yes |\\n\", format));
-                    }}
-                    out
-                }}
-                pub fn metadata_docs_match() -> bool {{
-                    let inventory = Self::operation_inventory_markdown();
-                    let formats = Self::format_support_markdown();
-                    inventory.contains(Self::EIDOS_OPERATION_NAME)
-                        && inventory.contains(Self::EIDOS_OPERATION_OUTPUT)
-                        && Self::EIDOS_OPERATION_FORMATS.iter().all(|format| formats.contains(*format))
-                }}
-            }}",
-            ty = self.ty,
-            name = self.name,
-            lifecycle = self.lifecycle,
-            output = self.output,
-            scratch = self.scratch,
-            owner = owner,
-            category = category,
-            formats = formats,
-            optimizations = optimizations,
-            constructor = constructor,
-        );
-        let expanded = format!("{expanded}\n{default_config}\n{builder}");
-        TokenStream::from_str(&expanded)
-            .unwrap_or_else(|_| compile_error("failed to expand Eidos operation metadata"))
-    }
+/// A field or variant.
+struct Member {
+    name: String,
+    /// The field type's tokens (empty for a variant).
+    ty: Vec<TokenTree>,
+    attrs: Vec<Attr>,
+    /// A variant with fields.
+    has_fields: bool,
 }
 
-fn consume_comma<I>(tokens: &mut std::iter::Peekable<I>) -> Result<(), String>
-where
-    I: Iterator<Item = TokenTree>,
-{
-    match tokens.next() {
-        Some(TokenTree::Punct(punct)) if punct.as_char() == ',' => Ok(()),
-        _ => Err("expected comma".to_string()),
-    }
+/// An outer attribute: its name and argument tokens (`doc = "..."` keeps
+/// the string, `param(...)` its group contents).
+enum Attr {
+    Doc(String),
+    Param(Vec<TokenTree>),
+    Params(Vec<TokenTree>),
+    Other,
 }
 
-fn consume_optional_comma<I>(tokens: &mut std::iter::Peekable<I>)
-where
-    I: Iterator<Item = TokenTree>,
-{
-    if matches!(tokens.peek(), Some(TokenTree::Punct(punct)) if punct.as_char() == ',') {
-        tokens.next();
-    }
-}
-
-fn consume_equals<I>(tokens: &mut std::iter::Peekable<I>) -> Result<(), String>
-where
-    I: Iterator<Item = TokenTree>,
-{
-    match tokens.next() {
-        Some(TokenTree::Punct(punct)) if punct.as_char() == '=' => Ok(()),
-        _ => Err("expected equals sign".to_string()),
-    }
-}
-
-fn parse_string_value<I>(tokens: &mut std::iter::Peekable<I>) -> Result<String, String>
-where
-    I: Iterator<Item = TokenTree>,
-{
-    match tokens.next() {
-        Some(TokenTree::Literal(literal)) => literal_to_string(literal),
-        _ => Err("expected string literal".to_string()),
-    }
-}
-
-fn parse_string_list<I>(tokens: &mut std::iter::Peekable<I>) -> Result<Vec<String>, String>
-where
-    I: Iterator<Item = TokenTree>,
-{
-    let group = match tokens.next() {
-        Some(TokenTree::Group(group)) if group.delimiter() == Delimiter::Bracket => group,
-        _ => return Err("expected bracketed string literal list".to_string()),
+fn parse_item(input: TokenStream) -> Result<Item, String> {
+    let tokens: Vec<TokenTree> = input.into_iter().collect();
+    let mut index = 0;
+    let attrs = parse_attrs(&tokens, &mut index)?;
+    skip_visibility(&tokens, &mut index);
+    let is_enum = match tokens.get(index) {
+        Some(TokenTree::Ident(ident)) if ident.to_string() == "struct" => false,
+        Some(TokenTree::Ident(ident)) if ident.to_string() == "enum" => true,
+        _ => return Err("expected a struct or an enum".into()),
     };
-    parse_group_strings(group)
+    index += 1;
+    let name = match tokens.get(index) {
+        Some(TokenTree::Ident(ident)) => ident.to_string(),
+        _ => return Err("expected a type name".into()),
+    };
+    index += 1;
+    if matches!(tokens.get(index), Some(TokenTree::Punct(punct)) if punct.as_char() == '<') {
+        return Err("generic types are not supported".into());
+    }
+    let body = match tokens.get(index) {
+        Some(TokenTree::Group(group)) if group.delimiter() == Delimiter::Brace => group,
+        _ => return Err("expected named fields or variants in braces".into()),
+    };
+    let members = split_top_level(body.stream())
+        .into_iter()
+        .filter(|member| !member.is_empty())
+        .map(|member| parse_member(&member, is_enum))
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(Item {
+        is_enum,
+        name,
+        attrs,
+        members,
+    })
 }
 
-fn parse_bool_value<I>(tokens: &mut std::iter::Peekable<I>) -> Result<bool, String>
-where
-    I: Iterator<Item = TokenTree>,
-{
-    match tokens.next() {
-        Some(TokenTree::Ident(ident)) if ident.to_string() == "true" => Ok(true),
-        Some(TokenTree::Ident(ident)) if ident.to_string() == "false" => Ok(false),
-        _ => Err("expected boolean literal".to_string()),
+fn parse_member(tokens: &[TokenTree], is_enum: bool) -> Result<Member, String> {
+    let mut index = 0;
+    let attrs = parse_attrs(tokens, &mut index)?;
+    skip_visibility(tokens, &mut index);
+    let name = match tokens.get(index) {
+        Some(TokenTree::Ident(ident)) => ident.to_string(),
+        _ => return Err("expected a field or variant name".into()),
+    };
+    index += 1;
+    if is_enum {
+        let has_fields = matches!(tokens.get(index), Some(TokenTree::Group(_)));
+        return Ok(Member {
+            name,
+            ty: Vec::new(),
+            attrs,
+            has_fields,
+        });
+    }
+    match tokens.get(index) {
+        Some(TokenTree::Punct(punct)) if punct.as_char() == ':' => index += 1,
+        _ => return Err(format!("expected `:` after field `{name}`")),
+    }
+    Ok(Member {
+        name,
+        ty: tokens[index..].to_vec(),
+        attrs,
+        has_fields: false,
+    })
+}
+
+fn parse_attrs(tokens: &[TokenTree], index: &mut usize) -> Result<Vec<Attr>, String> {
+    let mut attrs = Vec::new();
+    while let Some(TokenTree::Punct(punct)) = tokens.get(*index) {
+        if punct.as_char() != '#' {
+            break;
+        }
+        let Some(TokenTree::Group(group)) = tokens.get(*index + 1) else {
+            return Err("expected an attribute after `#`".into());
+        };
+        *index += 2;
+        let inner: Vec<TokenTree> = group.stream().into_iter().collect();
+        let attr = match inner.first() {
+            Some(TokenTree::Ident(ident)) if ident.to_string() == "doc" => match inner.get(2) {
+                Some(TokenTree::Literal(literal)) => Attr::Doc(unquote(literal)?),
+                _ => Attr::Other,
+            },
+            Some(TokenTree::Ident(ident)) if ident.to_string() == "param" => {
+                Attr::Param(group_contents(inner.get(1))?)
+            }
+            Some(TokenTree::Ident(ident)) if ident.to_string() == "params" => {
+                Attr::Params(group_contents(inner.get(1))?)
+            }
+            _ => Attr::Other,
+        };
+        attrs.push(attr);
+    }
+    Ok(attrs)
+}
+
+fn group_contents(token: Option<&TokenTree>) -> Result<Vec<TokenTree>, String> {
+    match token {
+        Some(TokenTree::Group(group)) if group.delimiter() == Delimiter::Parenthesis => {
+            Ok(group.stream().into_iter().collect())
+        }
+        _ => Err("expected `param(...)`".into()),
     }
 }
 
-fn parse_group_strings(group: Group) -> Result<Vec<String>, String> {
-    let mut values = Vec::new();
-    let mut tokens = group.stream().into_iter().peekable();
-    while tokens.peek().is_some() {
-        values.push(parse_string_value(&mut tokens)?);
-        consume_optional_comma(&mut tokens);
-    }
-    Ok(values)
-}
-
-fn literal_to_string(literal: Literal) -> Result<String, String> {
-    let text = literal.to_string();
-    text.strip_prefix('"')
-        .and_then(|value| value.strip_suffix('"'))
-        .map(str::to_string)
-        .ok_or_else(|| "expected string literal".to_string())
-}
-
-fn validate_lifecycle(lifecycle: &str) -> Result<(), String> {
-    match lifecycle {
-        "dst_required" | "in_place" | "query" => Ok(()),
-        _ => Err(format!("unsupported lifecycle metadata `{lifecycle}`")),
-    }
-}
-
-fn validate_formats(formats: &[String]) -> Result<(), String> {
-    for format in formats {
-        match format.as_str() {
-            "R8" | "GREY" | "RGB" | "BGR" | "BGR3" | "RGBA" | "BGRA" | "NV12" | "YUYV" => {}
-            _ => return Err(format!("unsupported format metadata `{format}`")),
+fn skip_visibility(tokens: &[TokenTree], index: &mut usize) {
+    if matches!(tokens.get(*index), Some(TokenTree::Ident(ident)) if ident.to_string() == "pub") {
+        *index += 1;
+        if matches!(tokens.get(*index), Some(TokenTree::Group(group)) if group.delimiter() == Delimiter::Parenthesis)
+        {
+            *index += 1;
         }
     }
-    Ok(())
 }
 
-fn validate_owner(owner: &str) -> Result<(), String> {
-    match owner {
-        "eidos-core" | "eidos-frame" | "eidos-scratch" | "eidos-mask" | "eidos-filter"
-        | "eidos-sampling" | "eidos-geometry" | "eidos-color" | "eidos-contour" | "eidos-draw"
-        | "eidos-motion" | "eidos-calibration" | "eidos-temporal" | "eidos-aruco"
-        | "eidos-detectors" | "eidos-io" => Ok(()),
-        _ => Err(format!("unsupported owner metadata `{owner}`")),
+/// Splits `stream` at commas outside angle brackets.
+fn split_top_level(stream: TokenStream) -> Vec<Vec<TokenTree>> {
+    let mut parts = vec![Vec::new()];
+    let mut depth = 0i32;
+    for token in stream {
+        if let TokenTree::Punct(punct) = &token {
+            match punct.as_char() {
+                '<' => depth += 1,
+                '>' => depth -= 1,
+                ',' if depth == 0 => {
+                    parts.push(Vec::new());
+                    continue;
+                }
+                _ => {}
+            }
+        }
+        if let Some(part) = parts.last_mut() {
+            part.push(token);
+        }
+    }
+    parts
+}
+
+/// The text of a string literal (plain or raw), with the common escapes
+/// resolved.
+fn unquote(literal: &Literal) -> Result<String, String> {
+    let text = literal.to_string();
+    if let Some(raw) = text.strip_prefix('r') {
+        let hashes = raw.len() - raw.trim_start_matches('#').len();
+        let inner = &raw[hashes..raw.len() - hashes];
+        return inner
+            .strip_prefix('"')
+            .and_then(|inner| inner.strip_suffix('"'))
+            .map(str::to_owned)
+            .ok_or_else(|| "expected a string literal".into());
+    }
+    let inner = text
+        .strip_prefix('"')
+        .and_then(|inner| inner.strip_suffix('"'))
+        .ok_or("expected a string literal")?;
+    let mut out = String::with_capacity(inner.len());
+    let mut chars = inner.chars();
+    while let Some(c) = chars.next() {
+        if c != '\\' {
+            out.push(c);
+            continue;
+        }
+        match chars.next() {
+            Some('n') => out.push('\n'),
+            Some('t') => out.push('\t'),
+            Some('\\') => out.push('\\'),
+            Some('"') => out.push('"'),
+            Some('\'') => out.push('\''),
+            Some('0') => out.push('\0'),
+            Some(other) => {
+                out.push('\\');
+                out.push(other);
+            }
+            None => out.push('\\'),
+        }
+    }
+    Ok(out)
+}
+
+/// The doc comment of a member as one line: paragraphs joined, whitespace
+/// collapsed.
+fn summary(attrs: &[Attr]) -> String {
+    let text: Vec<&str> = attrs
+        .iter()
+        .filter_map(|attr| match attr {
+            Attr::Doc(text) => Some(text.as_str()),
+            _ => None,
+        })
+        .collect();
+    text.join(" ")
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// `#[param(...)]` arguments of a member.
+#[derive(Default)]
+struct ParamArgs {
+    default: Option<Vec<TokenTree>>,
+    skip: Option<Vec<TokenTree>>,
+    range: Option<(Vec<TokenTree>, Vec<TokenTree>)>,
+    name: Option<String>,
+    flatten: bool,
+}
+
+fn param_args(attrs: &[Attr], member: &str) -> Result<ParamArgs, String> {
+    let mut args = ParamArgs::default();
+    for attr in attrs {
+        let Attr::Param(tokens) = attr else { continue };
+        for part in split_top_level(tokens.iter().cloned().collect()) {
+            if part.is_empty() {
+                continue;
+            }
+            let key = match part.first() {
+                Some(TokenTree::Ident(ident)) => ident.to_string(),
+                _ => return Err(format!("`{member}`: expected a `param` argument name")),
+            };
+            if key == "flatten" && part.len() == 1 {
+                args.flatten = true;
+                continue;
+            }
+            let value = || -> Result<Vec<TokenTree>, String> {
+                match part.get(1) {
+                    Some(TokenTree::Punct(punct)) if punct.as_char() == '=' && part.len() > 2 => {
+                        Ok(part[2..].to_vec())
+                    }
+                    _ => Err(format!("`{member}`: expected `{key} = ...`")),
+                }
+            };
+            match key.as_str() {
+                "default" => args.default = Some(value()?),
+                "skip" => args.skip = Some(value()?),
+                "name" => match value()?.as_slice() {
+                    [TokenTree::Literal(literal)] => args.name = Some(unquote(literal)?),
+                    _ => return Err(format!("`{member}`: `name` takes a string literal")),
+                },
+                "range" => {
+                    let bounds = match part.get(1) {
+                        Some(TokenTree::Group(group))
+                            if group.delimiter() == Delimiter::Parenthesis =>
+                        {
+                            split_top_level(group.stream())
+                        }
+                        _ => return Err(format!("`{member}`: expected `range(min, max)`")),
+                    };
+                    match <[Vec<TokenTree>; 2]>::try_from(bounds) {
+                        Ok([min, max]) if !min.is_empty() && !max.is_empty() => {
+                            args.range = Some((min, max));
+                        }
+                        _ => return Err(format!("`{member}`: expected `range(min, max)`")),
+                    }
+                }
+                other => return Err(format!("`{member}`: unknown `param` argument `{other}`")),
+            }
+        }
+    }
+    Ok(args)
+}
+
+/// How a field type maps to a parameter kind.
+enum FieldClass {
+    Bool,
+    Int,
+    Float,
+    /// Any other type: a `ParamEnum`.
+    Enum,
+}
+
+fn field_class(ty: &[TokenTree]) -> FieldClass {
+    match ty {
+        [TokenTree::Ident(ident)] => match ident.to_string().as_str() {
+            "bool" => FieldClass::Bool,
+            "u8" | "u16" | "u32" | "u64" | "usize" | "i8" | "i16" | "i32" | "i64" => {
+                FieldClass::Int
+            }
+            "f32" | "f64" => FieldClass::Float,
+            _ => FieldClass::Enum,
+        },
+        _ => FieldClass::Enum,
     }
 }
 
-fn validate_category(category: &str) -> Result<(), String> {
-    match category {
-        "frame" | "sampling" | "threshold" | "morphology" | "components" | "filter"
-        | "geometry" | "color" | "contour" | "draw" | "motion" | "calibration" | "temporal"
-        | "aruco" | "detector" | "io" => Ok(()),
-        _ => Err(format!("unsupported category metadata `{category}`")),
-    }
+fn tokens_to_string(tokens: &[TokenTree]) -> String {
+    tokens.iter().cloned().collect::<TokenStream>().to_string()
 }
 
-fn validate_optimizations(optimizations: &[String]) -> Result<(), String> {
-    for optimization in optimizations {
-        match optimization.as_str() {
-            "algorithmic" | "format-native" | "allocation-free" | "scratch/precompute"
-            | "ROI/tiling" | "cache traversal" | "branch/dispatch" | "parallel CPU"
-            | "portable SIMD" | "architecture SIMD" | "benchmark proof" => {}
-            _ => {
+fn string_literal(text: &str) -> String {
+    Literal::string(text).to_string()
+}
+
+fn snake_case(name: &str) -> String {
+    let mut out = String::with_capacity(name.len() + 4);
+    let chars: Vec<char> = name.chars().collect();
+    for (index, c) in chars.iter().enumerate() {
+        if c.is_ascii_uppercase() {
+            let after_lower = index > 0 && chars[index - 1].is_ascii_lowercase();
+            let before_lower = chars
+                .get(index + 1)
+                .is_some_and(|next| next.is_ascii_lowercase());
+            let after_upper = index > 0 && chars[index - 1].is_ascii_uppercase();
+            if index > 0 && (after_lower || (after_upper && before_lower)) {
+                out.push('_');
+            }
+            out.push(c.to_ascii_lowercase());
+        } else {
+            out.push(*c);
+        }
+    }
+    out
+}
+
+const CATALOG: &str = "::eidos_core::catalog";
+
+fn expand_params(item: &Item) -> Result<TokenStream, String> {
+    if item.is_enum {
+        return Err("`OpParams` derives on a struct; use `ParamEnum` for an enum".into());
+    }
+    let mut derive_default = false;
+    for attr in &item.attrs {
+        if let Attr::Params(tokens) = attr {
+            match tokens.as_slice() {
+                [TokenTree::Ident(ident)] if ident.to_string() == "default" => {
+                    derive_default = true;
+                }
+                _ => return Err("expected `#[params(default)]`".into()),
+            }
+        }
+    }
+    // The parameter list is built in a const block: one statement per
+    // parameter, or a loop copying a flattened field's parameters. `index`
+    // is the const expression of the next parameter's position.
+    let mut pushes = Vec::new();
+    let mut fields = Vec::new();
+    let mut index = String::from("0");
+    for member in &item.members {
+        let args = param_args(&member.attrs, &member.name)?;
+        let ty = tokens_to_string(&member.ty);
+        if let Some(skip) = &args.skip {
+            fields.push(format!("{}: {},", member.name, tokens_to_string(skip)));
+            continue;
+        }
+        if args.flatten {
+            if args.default.is_some() || args.range.is_some() || args.name.is_some() {
                 return Err(format!(
-                    "unsupported optimization metadata `{optimization}`"
+                    "field `{}`: `flatten` takes no other `param` argument",
+                    member.name
                 ));
             }
+            let nested = format!("<{ty} as {CATALOG}::OpParams>::PARAMS");
+            pushes.push(format!(
+                "{{
+                    let nested = {nested};
+                    let mut i = 0;
+                    while i < nested.len() {{
+                        out[at] = nested[i];
+                        at += 1;
+                        i += 1;
+                    }}
+                }}"
+            ));
+            fields.push(format!(
+                "{}: <{ty} as {CATALOG}::OpParams>::from_params(values.get({index}..).unwrap_or(&[])),",
+                member.name
+            ));
+            index = format!("{index} + {nested}.len()");
+            continue;
         }
+        let Some(default) = &args.default else {
+            return Err(format!(
+                "field `{}` needs `#[param(default = ...)]` (or `skip` or `flatten`)",
+                member.name
+            ));
+        };
+        let default = tokens_to_string(default);
+        let class = field_class(&member.ty);
+        let default_value = match class {
+            FieldClass::Bool => format!("{CATALOG}::ParamValue::Bool({default})"),
+            FieldClass::Int => format!("{CATALOG}::ParamValue::Int(({default}) as i64)"),
+            FieldClass::Float => format!("{CATALOG}::ParamValue::Float(({default}) as f64)"),
+            FieldClass::Enum => format!("{CATALOG}::ParamValue::Enum(({default}).param_index())"),
+        };
+        let kind = match (&class, &args.range) {
+            (FieldClass::Int, Some((min, max))) => format!(
+                "{CATALOG}::ParamKind::Int {{ min: ({}) as i64, max: ({}) as i64 }}",
+                tokens_to_string(min),
+                tokens_to_string(max)
+            ),
+            (FieldClass::Float, Some((min, max))) => format!(
+                "{CATALOG}::ParamKind::Float {{ min: ({}) as f64, max: ({}) as f64 }}",
+                tokens_to_string(min),
+                tokens_to_string(max)
+            ),
+            (_, Some(_)) => {
+                return Err(format!(
+                    "field `{}`: `range` needs a number type",
+                    member.name
+                ));
+            }
+            (_, None) => format!("<{ty} as {CATALOG}::ParamField>::KIND"),
+        };
+        let name = args.name.clone().unwrap_or_else(|| member.name.clone());
+        pushes.push(format!(
+            "out[at] = {CATALOG}::ParamSpec {{ name: {}, summary: {}, kind: {kind}, default: {default_value} }};
+            at += 1;",
+            string_literal(&name),
+            string_literal(&summary(&member.attrs)),
+        ));
+        fields.push(format!(
+            "{}: {CATALOG}::params::param_field::<{ty}>(values, {index}, &<Self as {CATALOG}::OpParams>::PARAMS[{index}]),",
+            member.name
+        ));
+        index = format!("{index} + 1");
     }
-    Ok(())
+    let name = &item.name;
+    let default_impl = if derive_default {
+        format!(
+            "impl ::core::default::Default for {name} {{
+                fn default() -> Self {{
+                    <Self as {CATALOG}::OpParams>::from_params(&[])
+                }}
+            }}"
+        )
+    } else {
+        String::new()
+    };
+    let expanded = format!(
+        "impl {CATALOG}::OpParams for {name} {{
+            const PARAMS: &'static [{CATALOG}::ParamSpec] = &{{
+                let mut out = [{CATALOG}::params::PLACEHOLDER; {index}];
+                #[allow(unused_mut, unused_variables)]
+                let mut at = 0usize;
+                {pushes}
+                out
+            }};
+
+            #[allow(unused_variables)]
+            fn from_params(values: &[{CATALOG}::ParamValue]) -> Self {{
+                Self {{ {fields} }}
+            }}
+        }}
+        {default_impl}",
+        pushes = pushes.join("\n"),
+        fields = fields.join("\n"),
+    );
+    parse(&expanded)
+}
+
+fn expand_enum(item: &Item) -> Result<TokenStream, String> {
+    if !item.is_enum {
+        return Err("`ParamEnum` derives on an enum of unit variants".into());
+    }
+    if item.members.is_empty() {
+        return Err("`ParamEnum` needs at least one variant".into());
+    }
+    if item.members.len() > usize::from(u16::MAX) {
+        return Err("too many variants".into());
+    }
+    let mut variants = Vec::new();
+    let mut to_index = Vec::new();
+    let mut from_index = Vec::new();
+    for (index, member) in item.members.iter().enumerate() {
+        if member.has_fields {
+            return Err(format!("variant `{}` has fields", member.name));
+        }
+        let args = param_args(&member.attrs, &member.name)?;
+        if args.default.is_some() || args.range.is_some() || args.skip.is_some() || args.flatten {
+            return Err(format!("variant `{}`: only `name` applies", member.name));
+        }
+        let name = args.name.unwrap_or_else(|| snake_case(&member.name));
+        variants.push(format!(
+            "{CATALOG}::ParamVariant {{ name: {}, summary: {} }},",
+            string_literal(&name),
+            string_literal(&summary(&member.attrs)),
+        ));
+        to_index.push(format!("Self::{} => {index},", member.name));
+        from_index.push(format!("{index} => Some(Self::{}),", member.name));
+    }
+    let name = &item.name;
+    let expanded = format!(
+        "impl {name} {{
+            /// Index of this variant in its parameter's variant list.
+            pub const fn param_index(self) -> u16 {{
+                match self {{ {to_index} }}
+            }}
+        }}
+
+        impl {CATALOG}::ParamEnum for {name} {{
+            const VARIANTS: &'static [{CATALOG}::ParamVariant] = &[{variants}];
+
+            fn from_index(index: u16) -> ::core::option::Option<Self> {{
+                match index {{
+                    {from_index}
+                    _ => ::core::option::Option::None,
+                }}
+            }}
+        }}
+
+        impl {CATALOG}::ParamField for {name} {{
+            const KIND: {CATALOG}::ParamKind =
+                {CATALOG}::ParamKind::Enum(<Self as {CATALOG}::ParamEnum>::VARIANTS);
+
+            fn from_param(value: {CATALOG}::ParamValue) -> ::core::option::Option<Self> {{
+                {CATALOG}::params::enum_from_param(value)
+            }}
+        }}",
+        to_index = to_index.join("\n"),
+        variants = variants.join("\n"),
+        from_index = from_index.join("\n"),
+    );
+    parse(&expanded)
+}
+
+fn parse(source: &str) -> Result<TokenStream, String> {
+    TokenStream::from_str(source).map_err(|error| format!("expansion failed to parse: {error}"))
 }
 
 fn compile_error(message: &str) -> TokenStream {
-    TokenStream::from_str(&format!("compile_error!(\"{}\");", escape(message)))
-        .expect("compile_error expansion")
-}
-
-fn escape(message: &str) -> String {
-    message.replace('\\', "\\\\").replace('"', "\\\"")
+    let mut error = TokenStream::from_str("::core::compile_error!").expect("compile_error path");
+    let message: TokenStream = TokenTree::Literal(Literal::string(message)).into();
+    let mut group = Group::new(Delimiter::Parenthesis, message);
+    group.set_span(Span::call_site());
+    error.extend([TokenTree::Group(group)]);
+    error.extend(TokenStream::from_str(";"));
+    error
 }

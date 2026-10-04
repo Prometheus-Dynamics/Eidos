@@ -1,0 +1,7 @@
+error: `radius`: unknown `param` argument `step`
+ --> tests/ui/fail/unknown_argument.rs:1:10
+  |
+1 | #[derive(eidos_core::OpParams)]
+  |          ^^^^^^^^^^^^^^^^^^^^
+  |
+  = note: this error originates in the derive macro `eidos_core::OpParams` (in Nightly builds, run with -Z macro-backtrace for more info)

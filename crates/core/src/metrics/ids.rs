@@ -83,10 +83,44 @@ impl<'de> Deserialize<'de> for CvPathPolicy {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-#[repr(u16)]
-pub enum CvOperationId {
-    #[default]
+/// Declares [`CvOperationId`] from one list: the enum, [`CvOperationId::ALL`]
+/// and the serde mapping to the numeric ids.
+macro_rules! operation_ids {
+    ($($id:ident = $value:literal,)*) => {
+        #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+        #[repr(u16)]
+        pub enum CvOperationId {
+            #[default]
+            $($id = $value,)*
+        }
+
+        impl CvOperationId {
+            /// Every id, `Unknown` first.
+            pub const ALL: &'static [CvOperationId] = &[$(Self::$id),*];
+        }
+
+        #[cfg(feature = "serde")]
+        impl Serialize for CvOperationId {
+            fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+                serializer.serialize_u16(*self as u16)
+            }
+        }
+
+        #[cfg(feature = "serde")]
+        impl<'de> Deserialize<'de> for CvOperationId {
+            fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+                match u16::deserialize(deserializer)? {
+                    $($value => Ok(Self::$id),)*
+                    value => Err(serde::de::Error::custom(format!(
+                        "unknown CvOperationId id {value}"
+                    ))),
+                }
+            }
+        }
+    };
+}
+
+operation_ids! {
     Unknown = 0,
     MaskThresholdLuma = 1_000,
     MaskInvert = 1_001,
@@ -215,6 +249,8 @@ pub enum CvOperationId {
     ArucoBitGridSampler = 9_001,
     ArucoQuadDetectionDecoder = 9_002,
     ArucoTagPoseEstimator = 9_003,
+    ArucoMarkerValidator = 9_004,
+    ArucoCornerRefiner = 9_005,
     DetectorArucoMaskPrep = 10_000,
     DetectorCandidateQuadFinder = 10_001,
     DetectorAruco = 10_002,
@@ -238,170 +274,20 @@ pub enum CvOperationId {
     IoRawFrameDecode = 13_002,
 }
 
-#[cfg(feature = "serde")]
-impl Serialize for CvOperationId {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.serialize_u16(*self as u16)
-    }
-}
-
-#[cfg(feature = "serde")]
-impl<'de> Deserialize<'de> for CvOperationId {
-    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        match u16::deserialize(deserializer)? {
-            0 => Ok(Self::Unknown),
-            1_000 => Ok(Self::MaskThresholdLuma),
-            1_001 => Ok(Self::MaskInvert),
-            1_002 => Ok(Self::MaskOtsuThreshold),
-            1_003 => Ok(Self::MaskAdaptiveMeanThreshold),
-            1_004 => Ok(Self::MaskAdaptiveGaussianThreshold),
-            1_005 => Ok(Self::MaskHysteresisThreshold),
-            1_006 => Ok(Self::MaskTriangleThreshold),
-            1_007 => Ok(Self::MaskSauvolaThreshold),
-            1_008 => Ok(Self::MaskNiblackThreshold),
-            1_009 => Ok(Self::MaskGrayscaleArithmetic),
-            1_010 => Ok(Self::MaskCombine),
-            1_011 => Ok(Self::MaskMorphology),
-            1_012 => Ok(Self::MaskHitOrMiss),
-            1_013 => Ok(Self::MaskMorphologicalReconstruction),
-            1_014 => Ok(Self::MaskConnectedComponents),
-            1_015 => Ok(Self::MaskDownscale),
-            1_016 => Ok(Self::MaskHoleFill),
-            1_017 => Ok(Self::MaskBorderClear),
-            1_018 => Ok(Self::MaskSeededFloodFill),
-            1_019 => Ok(Self::MaskToleranceLumaFloodFill),
-            1_020 => Ok(Self::MaskDistanceTransform),
-            1_021 => Ok(Self::MaskRemoveSmallNoise),
-            1_022 => Ok(Self::MaskRemoveSmallHoles),
-            1_023 => Ok(Self::MaskWatershedPrep),
-            1_024 => Ok(Self::MaskMajorityFilter),
-            1_025 => Ok(Self::MaskSparsePruner),
-            1_026 => Ok(Self::MaskSkeletonize),
-            1_027 => Ok(Self::MaskGradientGate),
-            1_028 => Ok(Self::MaskCopy),
-            1_029 => Ok(Self::MaskFill),
-            1_030 => Ok(Self::MaskSparseApply),
-            1_031 => Ok(Self::MaskBradleyRothThreshold),
-            1_032 => Ok(Self::MaskIntegralSauvolaThreshold),
-            1_033 => Ok(Self::MaskIntegralNiblackThreshold),
-            1_034 => Ok(Self::MaskMeanSauvolaCascadeThreshold),
-            2_000 => Ok(Self::FilterBoxBlur),
-            2_001 => Ok(Self::FilterGaussianBlur),
-            2_002 => Ok(Self::FilterMedianBlur),
-            2_003 => Ok(Self::FilterConvolveLuma),
-            2_004 => Ok(Self::FilterEdgeLuma),
-            2_005 => Ok(Self::FilterSobelEdges),
-            2_006 => Ok(Self::FilterGradientOutput),
-            2_007 => Ok(Self::FilterConvolveLumaF32),
-            2_008 => Ok(Self::FilterContrastStretch),
-            2_009 => Ok(Self::FilterMinMaxNormalize),
-            2_010 => Ok(Self::FilterApplyLut),
-            2_011 => Ok(Self::FilterBilateral),
-            2_012 => Ok(Self::FilterLocal),
-            2_013 => Ok(Self::FilterSpeckleDenoise),
-            2_014 => Ok(Self::FilterDifferenceOfGaussians),
-            2_015 => Ok(Self::FilterLaplacianOfGaussian),
-            2_016 => Ok(Self::FilterNonMaxSuppression),
-            2_017 => Ok(Self::FilterImagePyramid),
-            2_018 => Ok(Self::FilterGammaCorrection),
-            2_019 => Ok(Self::FilterEqualizeHistogram),
-            2_020 => Ok(Self::FilterUnsharpMask),
-            2_021 => Ok(Self::FilterHighBoostSharpen),
-            2_022 => Ok(Self::FilterClahe),
-            2_023 => Ok(Self::FilterLogIntensityCorrection),
-            2_024 => Ok(Self::FilterTilePercentileContrastStretch),
-            2_025 => Ok(Self::FilterTileMeanStddevNormalize),
-            2_026 => Ok(Self::FilterClahe64),
-            2_027 => Ok(Self::FilterTileMeanGainMapCorrection),
-            2_028 => Ok(Self::FilterIntegralMeanStddevNormalize),
-            2_029 => Ok(Self::FilterRowRingMeanStddevNormalize),
-            2_030 => Ok(Self::FilterTileMeanStddevFixedPointNormalize),
-            2_031 => Ok(Self::FilterFastGuided),
-            3_000 => Ok(Self::ColorToLuma),
-            3_001 => Ok(Self::ColorMask),
-            3_002 => Ok(Self::ColorAdjust),
-            3_003 => Ok(Self::ColorConvert),
-            3_004 => Ok(Self::ColorBayerToLuma),
-            3_005 => Ok(Self::ColorBayerDemosaicToRgb),
-            3_006 => Ok(Self::ColorChannelSwap),
-            3_007 => Ok(Self::ColorInPlaceChannelSwap),
-            3_008 => Ok(Self::ColorAlphaPremultiply),
-            3_009 => Ok(Self::ColorAlphaUnpremultiply),
-            3_010 => Ok(Self::ColorRgbToHsv),
-            3_011 => Ok(Self::ColorHsvToRgb),
-            3_012 => Ok(Self::ColorRgbToYcbcr),
-            3_013 => Ok(Self::ColorYcbcrToRgb),
-            3_014 => Ok(Self::ColorRgbToLab),
-            3_015 => Ok(Self::ColorLabToRgb),
-            3_016 => Ok(Self::ColorHistogram),
-            3_017 => Ok(Self::ColorJointHistogram),
-            3_018 => Ok(Self::ColorStats),
-            3_019 => Ok(Self::ColorPercentileStats),
-            3_020 => Ok(Self::ColorMaskApplicator),
-            3_021 => Ok(Self::ColorMergeMasks),
-            4_000 => Ok(Self::MotionFrameDifference),
-            4_001 => Ok(Self::MotionAbsoluteDifference),
-            4_002 => Ok(Self::MotionThresholdDifference),
-            4_003 => Ok(Self::MotionTrail),
-            4_004 => Ok(Self::MotionHeatMapFade),
-            4_005 => Ok(Self::MotionHighlighter),
-            4_006 => Ok(Self::MotionRunningAverageBackground),
-            4_007 => Ok(Self::MotionRunningVarianceBackground),
-            4_008 => Ok(Self::MotionSparseLucasKanade),
-            4_009 => Ok(Self::MotionDenseBlockMatching),
-            4_010 => Ok(Self::MotionRegionTracks),
-            4_011 => Ok(Self::MotionSceneChange),
-            5_000 => Ok(Self::GeometryNearestResize),
-            5_001 => Ok(Self::GeometryFrameRotator),
-            5_002 => Ok(Self::GeometryFrameFlipper),
-            5_003 => Ok(Self::GeometryFrameCropper),
-            5_004 => Ok(Self::GeometryRemapper),
-            5_005 => Ok(Self::GeometryFrameWarper),
-            6_000 => Ok(Self::ContourConnectedComponents),
-            6_001 => Ok(Self::ContourFinder),
-            6_002 => Ok(Self::ContourMeasurer),
-            6_003 => Ok(Self::ContourFilter),
-            6_004 => Ok(Self::ContourLargest),
-            6_005 => Ok(Self::ContourRanker),
-            6_006 => Ok(Self::ContourAnalysis),
-            6_007 => Ok(Self::ContourConvexHull),
-            6_008 => Ok(Self::ContourConvexityDefects),
-            6_009 => Ok(Self::ContourEnclosingCircle),
-            6_010 => Ok(Self::ContourSimplifier),
-            6_011 => Ok(Self::ContourQuadExtraction),
-            7_000 => Ok(Self::SamplingGridSampler),
-            7_001 => Ok(Self::SamplingPatchExtractor),
-            7_002 => Ok(Self::SamplingRemapper),
-            8_000 => Ok(Self::CalibrationFixedIntrinsicsSolver),
-            9_000 => Ok(Self::ArucoQuadDecoder),
-            9_001 => Ok(Self::ArucoBitGridSampler),
-            9_002 => Ok(Self::ArucoQuadDetectionDecoder),
-            9_003 => Ok(Self::ArucoTagPoseEstimator),
-            10_000 => Ok(Self::DetectorArucoMaskPrep),
-            10_001 => Ok(Self::DetectorCandidateQuadFinder),
-            10_002 => Ok(Self::DetectorAruco),
-            11_000 => Ok(Self::DrawPrimitives),
-            11_001 => Ok(Self::DrawMaskOverlayReplace),
-            11_002 => Ok(Self::DrawMaskOverlaySourceOver),
-            11_003 => Ok(Self::DrawMaskOverlayAdditive),
-            11_004 => Ok(Self::DrawContours),
-            11_005 => Ok(Self::DrawDetections),
-            11_006 => Ok(Self::DrawComponentLabels),
-            11_007 => Ok(Self::DrawPoseAxes),
-            11_008 => Ok(Self::DrawFlowVectors),
-            11_009 => Ok(Self::DrawHeatMap),
-            11_010 => Ok(Self::DrawLabelMap),
-            11_011 => Ok(Self::DrawFrameOverlayReplace),
-            11_012 => Ok(Self::DrawFrameOverlaySourceOver),
-            11_013 => Ok(Self::DrawFrameOverlayAdditive),
-            12_000 => Ok(Self::FrameLumaAccess),
-            13_000 => Ok(Self::IoPgmDecode),
-            13_001 => Ok(Self::IoPpmDecode),
-            13_002 => Ok(Self::IoRawFrameDecode),
-            value => Err(serde::de::Error::custom(format!(
-                "unknown CvOperationId id {value}"
-            ))),
-        }
+impl CvOperationId {
+    /// Whether the id names an operation an op crate's catalog
+    /// (`eidos_core::catalog`) lists. The others are `Unknown`, the shared
+    /// luma read path (`FrameLumaAccess`, telemetry of an access, not an
+    /// operation), and the optical-flow planners, which plan a flow
+    /// computation but compute no flow to hand on.
+    pub const fn is_catalog_operation(self) -> bool {
+        !matches!(
+            self,
+            Self::Unknown
+                | Self::FrameLumaAccess
+                | Self::MotionSparseLucasKanade
+                | Self::MotionDenseBlockMatching
+        )
     }
 }
 

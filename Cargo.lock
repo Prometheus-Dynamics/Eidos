@@ -500,6 +500,7 @@ dependencies = [
 name = "eidos-core"
 version = "1.0.0"
 dependencies = [
+ "eidos-macros",
  "serde",
  "serde_json",
  "styx-core-rs",
@@ -632,6 +633,7 @@ dependencies = [
 name = "eidos-macros"
 version = "1.0.0"
 dependencies = [
+ "eidos-core",
  "trybuild",
 ]
 

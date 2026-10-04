@@ -9,6 +9,7 @@ rust-version.workspace = true
 description = "Shared core types for the Eidos workspace."
 
 [dependencies]
+eidos-macros.workspace = true
 serde = { workspace = true, optional = true }
 styx-core.workspace = true
 thiserror.workspace = true

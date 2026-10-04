@@ -19,10 +19,18 @@ pub use styx_core::{
     },
 };
 
+extern crate alloc;
+// The catalog derives name `::eidos_core`, also when used in this crate.
+extern crate self as eidos_core;
+
+pub mod catalog;
 mod features;
 mod metrics;
 mod values;
 
+/// The catalog derives (`eidos_core::catalog::params`), also at the root so
+/// `#[derive(eidos_core::OpParams)]` reads naturally.
+pub use eidos_macros::{OpParams, ParamEnum};
 pub use features::*;
 pub use metrics::*;
 pub use values::*;

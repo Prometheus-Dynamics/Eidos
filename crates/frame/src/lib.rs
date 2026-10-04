@@ -15,6 +15,7 @@ pub type EidosResult<T> = Result<T, EidosError>;
 
 mod allocation;
 pub mod backend_tally;
+pub mod catalog;
 pub mod derived_luma;
 mod output;
 mod pixels;
