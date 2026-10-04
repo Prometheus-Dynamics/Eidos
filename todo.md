@@ -55,6 +55,13 @@ OpenCV-time / Eidos-time geomean (was = 2026-09-29):
       NEON 3-byte fill threshold, highlight spread kernel, `gather_pairs`, fixed-point
       bilinear lanes, flip/rotate tiles, 5x5 binomial rows, band executor gates on aarch64).
 
+## Styx follow-up
+
+- [ ] Once Styx `dev` is pushed with `1964e9c` (`CpuAccess`, `FrameLease::cpu_access()`), run
+      `cargo update -p styx-core-rs`. Then reduce `cpu_readable` in `crates/frame/src/validation/mod.rs`
+      to `frame.can_read_planes()`, dropping the `plane_data` probe fallback.
+- [ ] Consider honouring `CpuAccess::Uncached` (readable but slow): copy once before multi-pass ops.
+
 ## Optional cleanups
 
 - [x] Remove unused public `sparse_apply_mask_row(_with_backend)` in eidos-frame.
