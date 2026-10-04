@@ -2,6 +2,10 @@
 //! the graph tests.
 #![allow(dead_code)]
 
+#[allow(unsafe_code)]
+pub mod alloc;
+pub mod samples;
+
 use std::path::Path;
 use std::sync::Arc;
 

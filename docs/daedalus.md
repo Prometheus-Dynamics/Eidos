@@ -171,82 +171,247 @@ validation off, `validate` and `refine`. The planner expands a group into its
 stage nodes, so per-stage telemetry and the zero-copy hand-offs stay.
 `detector_group_ports()` lists the ports.
 
-## Op nodes
+## Catalog nodes
 
-The broader op set, declared table-style (`op_nodes!` in
-`crates/daedalus/src/ops`) over the typed op APIs: one row per node gives
-its id, config ports, how to build the op from its config and how to apply
-it, and the row's shape gives the ports and output. Frames out are R8
-`FrameLease`s (or the source's format for geometry), masks out are
-`eidos:mask`, so ops chain with each other and feed the ArUco nodes (a mask
-op can replace `aruco.mask_prep` in front of `aruco.quads`). Inputs are any
-luma source (R8, GREY, NV12, YUYV, packed RGB) unless noted.
+Every other operation is a node generated from the op crates' catalogs. Each
+op crate lists its operations next to them (`eidos_filter::catalog::
+operations()` and so on, built on `eidos_core::catalog`, which knows nothing
+of Daedalus): a stable name, a summary, typed ports, parameters derived from
+the op's own config struct (`#[derive(OpParams)]`), its format paths, and a
+constructor behind one `apply`. `eidos_daedalus::catalog` turns every
+descriptor into a node `eidos:<name>`, so a new op becomes a node as soon as
+its crate lists it, with no code in `eidos-daedalus`.
 
-| Node id | In | Out | Config ports (default) |
+A generated node has:
+
+- its data inputs, then one config port per parameter with the default as a
+  constant (enum parameters take a variant name, matched case-insensitively);
+  the node metadata holds each parameter's description and numeric range
+  (`inputs.<port>.description`, `.min`, `.max`), the op's `summary`, and its
+  `eidos.operation` name and `eidos.operation_id`;
+- its outputs, pooled in node state and rewritten in place once the graph
+  drops them, so a running node allocates nothing in Eidos code per frame.
+
+The node keeps the op in its state and rebuilds it only when a parameter
+payload changes. Stateful ops (frame differences, background models, motion
+trails) keep their history there; their first frame gives an empty output.
+
+Ports carry one Eidos value per kind (`eidos_core::catalog::IoKind`), under
+the type keys in [Hand-off types](#hand-off-types); `catalog::type_key`,
+`catalog::payload` and `catalog::value` map a kind to its key and an Eidos
+value to and from its payload for host code. Frames out are R8 unless the op
+keeps the source format (geometry, colour). Masks out are `eidos:mask`, so a
+mask op can replace `aruco.mask_prep` in front of `aruco.quads`.
+
+The table below is the generated set, checked against the catalogs by
+`crates/daedalus/tests/catalog_nodes.rs`. That test also checks that every
+Eidos operation has a descriptor, that each node in a graph produces exactly
+what its op called directly does, and that a warm node allocates the same per
+frame as a do-nothing node with its declaration (`tests/catalog_ops.rs`
+checks the ops themselves allocate nothing once warm). The ArUco stages and
+the detector are in the catalogs too, with hand-written nodes (above). The
+planner-only operations (`FrameLumaAccess`, the sparse Lucas-Kanade and
+dense block-matching motion planners) are not nodes.
+
+<!-- catalog:start -->
+
+#### filter
+
+| Node | Inputs | Outputs | Parameters |
 | --- | --- | --- | --- |
-| `eidos:filter.gaussian_blur` | `frame` | `frame` | `radius` (2, 1..=31), `border` |
-| `eidos:filter.box_blur` | `frame` | `frame` | `radius` (2, 1..=63), `border` |
-| `eidos:filter.median_blur` | `frame` | `frame` | `radius` (1, 1..=15), `border` |
-| `eidos:filter.bilateral` | `frame` | `frame` | `radius` (2), `spatial_sigma` (3), `range_sigma` (25), `disc` (true), `border` |
-| `eidos:filter.recursive_gaussian` | `frame` | `frame` | `sigma` (2) |
-| `eidos:filter.speckle_denoise` | `frame` | `frame` | `radius` (1, 1..=7), `threshold` (24), `border` |
-| `eidos:filter.difference_of_gaussians` | `frame` | `frame` | `small_radius` (1), `large_radius` (3), `border` |
-| `eidos:filter.gamma` | `frame` | `frame` | `gamma` (1) |
-| `eidos:filter.equalize_histogram` | `frame` | `frame` | |
-| `eidos:filter.contrast_stretch` | `frame` | `frame` | `low` (16), `high` (235) |
-| `eidos:filter.min_max_normalize` | `frame` | `frame` | |
-| `eidos:filter.clahe` | `frame` | `frame` | `tile_width`, `tile_height` (64 px), `clip_limit` (40) |
-| `eidos:filter.unsharp_mask` | `frame` | `frame` | `radius` (2), `amount` (1), `border` |
-| `eidos:filter.high_boost` | `frame` | `frame` | `radius` (2), `boost` (1.5), `border` |
-| `eidos:filter.sobel` | `frame` | `frame` | |
-| `eidos:filter.edges` | `frame` | `frame` | `operator` (`sobel`, `laplacian`, `scharr`, `prewitt`, `roberts`), `border` |
-| `eidos:filter.laplacian_of_gaussian` | `frame` | `frame` | `radius` (2), `border` |
-| `eidos:color.to_luma` | `frame` | `frame` | `weights` (`rec601`, `rec709`, `average`; packed RGB only) |
-| `eidos:color.rgb_to_hsv` | `frame` (packed RGB) | `frame` | |
-| `eidos:color.rgb_to_ycbcr` | `frame` (packed RGB) | `frame` | |
-| `eidos:geometry.resize` | `frame` | `frame` | `width` (640), `height` (480), `interpolation` (`nearest`, `linear`, `area`) |
-| `eidos:geometry.rotate` | `frame` | `frame` | `rotation` (`rotate90`, `rotate180`, `rotate270`) |
-| `eidos:geometry.flip` | `frame` | `frame` | `axis` (`horizontal`, `vertical`, `both`) |
-| `eidos:geometry.crop` | `frame` | `frame` | `x`, `y` (0), `width` (320), `height` (240), clipped to the frame |
-| `eidos:mask.threshold` | `frame` | `mask` | `level` (128) |
-| `eidos:mask.adaptive_mean_threshold` | `frame` | `mask` | `radius` (3), `offset` (7), `invert` (false) |
-| `eidos:mask.adaptive_gaussian_threshold` | `frame` | `mask` | `radius` (3), `offset` (7) |
-| `eidos:mask.bradley_roth_threshold` | `frame` | `mask` | `radius` (7), `sensitivity_milli` (150) |
-| `eidos:mask.sauvola_threshold` | `frame` | `mask` | `radius` (7), `k_milli` (340) |
-| `eidos:mask.niblack_threshold` | `frame` | `mask` | `radius` (7), `k_milli` (-200) |
-| `eidos:mask.hysteresis_threshold` | `frame` | `mask` | `low` (64), `high` (128) |
-| `eidos:mask.otsu_threshold` | `frame` | `mask` | |
-| `eidos:mask.triangle_threshold` | `frame` | `mask` | |
-| `eidos:mask.morphology` | `mask` | `mask` | `operation` (`erode`, `dilate`, `open`, `close`, `gradient`, `top_hat`, `black_hat`), `radius` (1) |
-| `eidos:mask.skeletonize` | `mask` | `mask` | `algorithm` (`iterative_morphology`, `zhang_suen`) |
-| `eidos:mask.invert` | `mask` | `mask` | |
-| `eidos:mask.border_clear` | `mask` | `mask` | |
-| `eidos:mask.hole_fill` | `mask` | `mask` | |
-| `eidos:mask.majority` | `mask` | `mask` | `radius` (1), `threshold` (0: half the window plus one) |
-| `eidos:mask.remove_small_noise` | `mask` | `mask` | `max_area` (16) |
-| `eidos:mask.remove_small_holes` | `mask` | `mask` | `max_area` (16) |
-| `eidos:motion.frame_difference` | `frame` | `mask` | `threshold` (16), `mode` (`absolute`, `current_brighter`, `current_darker`), `min_neighbors` (0) |
-| `eidos:motion.threshold_difference` | `frame` | `mask` | `low` (16), `high` (32) |
+| `eidos:filter.gaussian_blur` | `frame`: frame | `frame`: frame | `radius` (2, 1..=31), `border` (`reflect101` of clamp/mirror/repeat/reflect101) |
+| `eidos:filter.box_blur` | `frame`: frame | `frame`: frame | `radius` (2, 1..=63), `border` (`reflect101` of clamp/mirror/repeat/reflect101) |
+| `eidos:filter.median_blur` | `frame`: frame | `frame`: frame | `radius` (1, 1..=15), `border` (`reflect101` of clamp/mirror/repeat/reflect101) |
+| `eidos:filter.bilateral` | `frame`: frame | `frame`: frame | `radius` (2, 1..=15), `spatial_sigma` (3, 0.01..=100), `range_sigma` (25, 0.01..=255), `border` (`reflect101` of clamp/mirror/repeat/reflect101), `spatial_support` (`disc` of square/disc) |
+| `eidos:filter.recursive_gaussian` | `frame`: frame | `frame`: frame | `sigma` (2, 0.1..=200), `border` (`clamp` of clamp/mirror/repeat/reflect101) |
+| `eidos:filter.fast_guided` | `frame`: frame | `frame`: frame | `radius` (4, 1..=63), `epsilon` (100, 0..=65025), `subsampling` (2, 1..=16) |
+| `eidos:filter.local` | `frame`: frame | `frame`: frame | `radius` (1, 1..=15), `statistic` (`median` of min/max/median/mean/range/rank), `rank` (0, 0..=255), `border` (`reflect101` of clamp/mirror/repeat/reflect101) |
+| `eidos:filter.speckle_denoise` | `frame`: frame | `frame`: frame | `radius` (1, 1..=7), `threshold` (24, 0..=255), `border` (`reflect101` of clamp/mirror/repeat/reflect101) |
+| `eidos:filter.difference_of_gaussians` | `frame`: frame | `frame`: frame | `small_radius` (1, 1..=31), `large_radius` (3, 1..=31), `border` (`reflect101` of clamp/mirror/repeat/reflect101) |
+| `eidos:filter.convolve` | `frame`: frame | `frame`: frame | `kernel` (`gaussian` of identity/box/gaussian/sharpen/laplacian/emboss), `offset` (0, -255..=255), `border` (`reflect101` of clamp/mirror/repeat/reflect101) |
+| `eidos:filter.convolve_f32` | `frame`: frame, `kernel`: kernel | `frame`: frame |  |
+| `eidos:filter.gamma` | `frame`: frame | `frame`: frame | `gamma` (1, 0.01..=10) |
+| `eidos:filter.log_intensity` | `frame`: frame | `frame`: frame | `gain` (1, 0.001..=1000) |
+| `eidos:filter.apply_lut` | `frame`: frame, `lut`: lut | `frame`: frame |  |
+| `eidos:filter.equalize_histogram` | `frame`: frame | `frame`: frame |  |
+| `eidos:filter.contrast_stretch` | `frame`: frame | `frame`: frame | `low` (16, 0..=255), `high` (235, 0..=255) |
+| `eidos:filter.min_max_normalize` | `frame`: frame | `frame`: frame |  |
+| `eidos:filter.tile_percentile_stretch` | `frame`: frame | `frame`: frame | `tile_width` (64, 1..=4096), `tile_height` (64, 1..=4096), `low_percentile_milli` (10, 0..=1000), `high_percentile_milli` (990, 0..=1000) |
+| `eidos:filter.tile_mean_stddev_normalize` | `frame`: frame | `frame`: frame | `tile_width` (64, 1..=4096), `tile_height` (64, 1..=4096), `target_mean` (128, 0..=255), `target_stddev` (48, 0..=255), `min_stddev` (4, 0..=255) |
+| `eidos:filter.tile_mean_stddev_normalize_fixed` | `frame`: frame | `frame`: frame | `tile_width` (64, 1..=4096), `tile_height` (64, 1..=4096), `target_mean` (128, 0..=255), `target_stddev` (48, 0..=255), `min_stddev` (4, 0..=255) |
+| `eidos:filter.integral_mean_stddev_normalize` | `frame`: frame | `frame`: frame | `radius` (15, 1..=255), `target_mean` (128, 0..=255), `target_stddev` (48, 0..=255), `min_stddev` (4, 0..=255) |
+| `eidos:filter.row_ring_mean_stddev_normalize` | `frame`: frame | `frame`: frame | `radius` (15, 1..=255), `target_mean` (128, 0..=255), `target_stddev` (48, 0..=255), `min_stddev` (4, 0..=255) |
+| `eidos:filter.tile_gain_map` | `frame`: frame | `frame`: frame | `tile_width` (64, 1..=4096), `tile_height` (64, 1..=4096), `target_mean` (128, 0..=255), `min_mean` (8, 1..=255), `max_gain_milli` (4000, 1..=65535) |
+| `eidos:filter.clahe` | `frame`: frame | `frame`: frame | `tile_width` (64, 8..=4096), `tile_height` (64, 8..=4096), `clip_limit` (40, 0..=65535) |
+| `eidos:filter.clahe64` | `frame`: frame | `frame`: frame | `tile_width` (64, 8..=4096), `tile_height` (64, 8..=4096), `clip_limit` (40, 0..=65535) |
+| `eidos:filter.unsharp_mask` | `frame`: frame | `frame`: frame | `radius` (2, 1..=31), `amount` (1, 0..=10), `border` (`reflect101` of clamp/mirror/repeat/reflect101) |
+| `eidos:filter.high_boost` | `frame`: frame | `frame`: frame | `radius` (2, 1..=31), `boost` (1.5, 1..=10), `border` (`reflect101` of clamp/mirror/repeat/reflect101) |
+| `eidos:filter.sobel` | `frame`: frame | `frame`: frame |  |
+| `eidos:filter.edges` | `frame`: frame | `frame`: frame | `operator` (`sobel` of sobel/laplacian/scharr/prewitt/roberts), `border` (`reflect101` of clamp/mirror/repeat/reflect101) |
+| `eidos:filter.gradient` | `frame`: frame | `magnitude`: frame, `orientation`: frame | `operator` (`sobel` of sobel/laplacian/scharr/prewitt/roberts), `border` (`reflect101` of clamp/mirror/repeat/reflect101) |
+| `eidos:filter.non_max_suppression` | `magnitude`: frame, `orientation`: frame | `frame`: frame | `threshold` (32, 0..=255) |
+| `eidos:filter.laplacian_of_gaussian` | `frame`: frame | `frame`: frame | `radius` (2, 1..=31), `border` (`reflect101` of clamp/mirror/repeat/reflect101) |
+| `eidos:filter.pyramid` | `frame`: frame | `pyramid`: pyramid | `levels` (3, 1..=16), `border` (`reflect101` of clamp/mirror/repeat/reflect101) |
 
-`border` is `clamp`, `mirror`, `repeat` or `reflect101` (the default). Every
-numeric port has a range in the node metadata. The motion nodes keep the
-previous frame's luma in their state and difference against it; the first
-frame (or the first after a size change) gives an empty mask.
+#### mask
 
-Op nodes keep their op and pooled outputs in node state like the ArUco
-nodes. `crates/daedalus/tests/ops.rs` runs every op node in a graph, checks
-a blur and a threshold-plus-morphology chain against the ops called
-directly, feeds an op mask into `aruco.quads`, and counts allocations per
-warm call: zero for every node except four whose op allocates inside its
-own `apply` (Difference of Gaussians twice per call, Laplacian of Gaussian,
-Sauvola and Niblack once), which is op-crate work.
+| Node | Inputs | Outputs | Parameters |
+| --- | --- | --- | --- |
+| `eidos:mask.threshold` | `frame`: frame | `mask`: mask | `level` (128, 0..=255) |
+| `eidos:mask.adaptive_mean_threshold` | `frame`: frame | `mask`: mask | `radius` (3, 1..=63), `offset` (7, -255..=255), `invert` (false) |
+| `eidos:mask.adaptive_gaussian_threshold` | `frame`: frame | `mask`: mask | `radius` (3, 1..=63), `offset` (7, -255..=255) |
+| `eidos:mask.bradley_roth_threshold` | `frame`: frame | `mask`: mask | `radius` (7, 1..=255), `sensitivity_milli` (150, 0..=1000) |
+| `eidos:mask.sauvola_threshold` | `frame`: frame | `mask`: mask | `radius` (7, 1..=255), `k_milli` (340, -2000..=2000) |
+| `eidos:mask.niblack_threshold` | `frame`: frame | `mask`: mask | `radius` (7, 1..=255), `k_milli` (-200, -2000..=2000) |
+| `eidos:mask.integral_sauvola_threshold` | `frame`: frame | `mask`: mask | `radius` (7, 1..=255), `k_milli` (340, -2000..=2000) |
+| `eidos:mask.integral_niblack_threshold` | `frame`: frame | `mask`: mask | `radius` (7, 1..=255), `k_milli` (-200, -2000..=2000) |
+| `eidos:mask.mean_sauvola_cascade_threshold` | `frame`: frame | `mask`: mask | `radius` (7, 1..=255), `mean_offset` (7, -255..=255), `sauvola_k_milli` (340, -2000..=2000), `confidence_margin` (8, 0..=255) |
+| `eidos:mask.hysteresis_threshold` | `frame`: frame | `mask`: mask | `low` (64, 0..=255), `high` (128, 0..=255) |
+| `eidos:mask.otsu_threshold` | `frame`: frame | `mask`: mask |  |
+| `eidos:mask.triangle_threshold` | `frame`: frame | `mask`: mask |  |
+| `eidos:mask.grayscale_arithmetic` | `lhs`: frame, `rhs`: frame | `mask`: mask | `op` (`abs_diff` of abs_diff/saturating_add/saturating_subtract/min/max), `binarize` (true), `threshold` (16, 0..=255) |
+| `eidos:mask.combine` | `lhs`: mask, `rhs`: mask | `mask`: mask | `operation` (`and` of and/or/xor/subtract/replace) |
+| `eidos:mask.morphology` | `mask`: mask | `mask`: mask | `operation` (`open` of erode/dilate/open/close/gradient/top_hat/black_hat), `radius` (1, 0..=63) |
+| `eidos:mask.grayscale_morphology` | `frame`: frame | `frame`: frame | `operation` (`dilate` of erode/dilate/gradient) |
+| `eidos:mask.hit_or_miss` | `mask`: mask | `mask`: mask | `k00` (`any` of any/foreground/background), `k01` (`any` of any/foreground/background), `k02` (`any` of any/foreground/background), `k10` (`any` of any/foreground/background), `k11` (`foreground` of any/foreground/background), `k12` (`any` of any/foreground/background), `k20` (`any` of any/foreground/background), `k21` (`any` of any/foreground/background), `k22` (`any` of any/foreground/background) |
+| `eidos:mask.reconstruct` | `marker`: mask, `mask`: mask | `mask`: mask | `connectivity` (`eight` of four/eight) |
+| `eidos:mask.connected_components` | `mask`: mask | `components`: components, `labels`: labels | `connectivity` (`eight` of four/eight) |
+| `eidos:mask.downscale` | `mask`: mask | `mask`: mask | `factor` (2, 1..=64) |
+| `eidos:mask.invert` | `mask`: mask | `mask`: mask |  |
+| `eidos:mask.border_clear` | `mask`: mask | `mask`: mask |  |
+| `eidos:mask.hole_fill` | `mask`: mask | `mask`: mask |  |
+| `eidos:mask.majority` | `mask`: mask | `mask`: mask | `radius` (1, 0..=31), `threshold` (0, 0..=16129) |
+| `eidos:mask.sparse_prune` | `mask`: mask | `mask`: mask | `radius` (1, 0..=31), `threshold` (0, 0..=16129) |
+| `eidos:mask.remove_small_noise` | `mask`: mask | `mask`: mask | `max_area` (16, 0..=100000000) |
+| `eidos:mask.remove_small_holes` | `mask`: mask | `mask`: mask | `max_area` (16, 0..=100000000) |
+| `eidos:mask.skeletonize` | `mask`: mask | `mask`: mask | `algorithm` (`iterative_morphology` of iterative_morphology/zhang_suen) |
+| `eidos:mask.distance_transform` | `mask`: mask | `mask`: mask | `metric` (`l2` of l1/chessboard/l2/signed_l2_bias128) |
+| `eidos:mask.watershed_prep` | `mask`: mask | `mask`: mask | `min_seed_distance` (2, 0..=255), `algorithm` (`exact_l2` of exact_l2) |
+| `eidos:mask.seeded_flood_fill` | `mask`: mask | `mask`: mask | `seed_x` (0, 0..=4294967295), `seed_y` (0, 0..=4294967295), `fill` (255, 0..=255) |
+| `eidos:mask.luma_flood_fill` | `frame`: frame | `mask`: mask | `seed_x` (0, 0..=4294967295), `seed_y` (0, 0..=4294967295), `tolerance` (8, 0..=255), `output` (`mask` of mask/copy/fill), `fill_value` (255, 0..=255) |
+| `eidos:mask.gradient_gate` | `mask`: mask, `frame`: frame | `mask`: mask | `radius` (1, 0..=15), `min_gradient` (16, 0..=255) |
+| `eidos:mask.copy` | `mask`: mask | `mask`: mask |  |
+| `eidos:mask.fill` | `mask`: mask | `mask`: mask | `value` (255, 0..=255) |
+| `eidos:mask.sparse_apply` | `mask`: mask, `selection`: mask | `mask`: mask | `value` (255, 0..=255) |
 
-**Not yet exposed:** contour extraction and connected components (they
-need list-typed hand-offs such as `eidos:contours`), the remaining colour
-conversions (Bayer, Lab, HSV/YCbCr back to RGB, channel swaps), warps and
-remaps (they need matrix or map inputs), image pyramids, flood fills, the
-motion trail and heat-map ops, background models, and drawing. Each is a
-row in an existing table or a new shape plus rows.
+#### color
+
+| Node | Inputs | Outputs | Parameters |
+| --- | --- | --- | --- |
+| `eidos:color.to_luma` | `frame`: frame | `frame`: frame | `weights` (`rec601` of rec601/rec709/average) |
+| `eidos:color.rgb_to_hsv` | `frame`: frame | `frame`: frame |  |
+| `eidos:color.hsv_to_rgb` | `frame`: frame | `frame`: frame |  |
+| `eidos:color.rgb_to_ycbcr` | `frame`: frame | `frame`: frame |  |
+| `eidos:color.ycbcr_to_rgb` | `frame`: frame | `frame`: frame |  |
+| `eidos:color.rgb_to_lab` | `frame`: frame | `frame`: frame |  |
+| `eidos:color.lab_to_rgb` | `frame`: frame | `frame`: frame |  |
+| `eidos:color.convert` | `frame`: frame | `frame`: frame | `algorithm` (`rgb_to_hsv` of rgb_to_hsv/hsv_to_rgb/rgb_to_ycbcr/ycbcr_to_rgb/rgb_to_lab/lab_to_rgb) |
+| `eidos:color.channel_swap` | `frame`: frame | `frame`: frame | `format` (`bgr3` of rgb3/bgr3/rg24/bg24/rgba/bgra) |
+| `eidos:color.swap_red_blue` | `frame`: frame | `frame`: frame |  |
+| `eidos:color.bayer_to_luma` | `frame`: frame | `frame`: frame |  |
+| `eidos:color.bayer_demosaic` | `frame`: frame | `frame`: frame | `format` (`rgb3` of rgb3/bgr3/rg24/bg24/rgba/bgra), `algorithm` (`bilinear` of bilinear/green_smoothed_bilinear) |
+| `eidos:color.adjust` | `frame`: frame | `frame`: frame | `brightness` (0, -255..=255), `contrast` (1, 0..=10), `saturation` (1, 0..=10), `hue_degrees` (0, -360..=360) |
+| `eidos:color.alpha_premultiply` | `frame`: frame | `frame`: frame |  |
+| `eidos:color.alpha_unpremultiply` | `frame`: frame | `frame`: frame |  |
+| `eidos:color.mask` | `frame`: frame | `mask`: mask | `mode` (`hsv` of rgb/hsv/hsl/luma/alpha), `min_r` (0, 0..=255), `min_g` (0, 0..=255), `min_b` (0, 0..=255), `max_r` (255, 0..=255), `max_g` (255, 0..=255), `max_b` (255, 0..=255), `min_h` (0, 0..=360), `max_h` (360, 0..=360), `min_s` (0, 0..=1), `max_s` (1, 0..=1), `min_v` (0, 0..=1), `max_v` (1, 0..=1), `min_level` (0, 0..=255), `max_level` (255, 0..=255) |
+| `eidos:color.mask_apply` | `frame`: frame, `mask`: mask | `frame`: frame |  |
+| `eidos:color.merge_masks` | `a`: mask, `b`: mask, `c`: mask (optional), `d`: mask (optional) | `mask`: mask |  |
+| `eidos:color.histogram` | `frame`: frame | `histogram`: histogram |  |
+| `eidos:color.joint_histogram` | `frame`: frame | `histogram`: joint_histogram | `bins_per_channel` (256, 1..=256) |
+| `eidos:color.stats` | `frame`: frame, `mask`: mask (optional) | `stats`: color_stats |  |
+| `eidos:color.percentiles` | `frame`: frame | `percentiles`: color_percentiles |  |
+
+#### geometry
+
+| Node | Inputs | Outputs | Parameters |
+| --- | --- | --- | --- |
+| `eidos:geometry.resize` | `frame`: frame | `frame`: frame | `width` (640, 1..=16384), `height` (480, 1..=16384), `interpolation` (`linear` of nearest/linear/linear_fixed_point/area/cubic/lanczos3) |
+| `eidos:geometry.rotate` | `frame`: frame | `frame`: frame | `rotation` (`rotate90` of rotate90/rotate180/rotate270) |
+| `eidos:geometry.flip` | `frame`: frame | `frame`: frame | `axis` (`horizontal` of horizontal/vertical/both) |
+| `eidos:geometry.crop` | `frame`: frame | `frame`: frame | `x` (0, -16384..=16384), `y` (0, -16384..=16384), `width` (320, 1..=16384), `height` (240, 1..=16384) |
+| `eidos:geometry.remap` | `frame`: frame, `grid`: remap_grid | `frame`: frame | `interpolation` (`linear` of nearest/linear/linear_fixed_point/area/cubic/lanczos3), `border` (`clamp` of clamp/mirror/repeat/reflect101) |
+| `eidos:geometry.warp` | `frame`: frame, `transform`: transform | `frame`: frame | `width` (640, 1..=16384), `height` (480, 1..=16384), `interpolation` (`linear` of nearest/linear/linear_fixed_point/area/cubic/lanczos3), `border` (`clamp` of clamp/mirror/repeat/reflect101) |
+
+#### motion
+
+| Node | Inputs | Outputs | Parameters |
+| --- | --- | --- | --- |
+| `eidos:motion.frame_difference` | `frame`: frame | `mask`: mask | `threshold` (16, 0..=255), `mode` (`absolute` of absolute/current_brighter/current_darker), `min_neighbors` (0, 0..=8) |
+| `eidos:motion.threshold_difference` | `frame`: frame | `mask`: mask | `low` (16, 0..=255), `high` (32, 0..=255) |
+| `eidos:motion.absolute_difference` | `frame`: frame | `frame`: frame |  |
+| `eidos:motion.scene_change` | `frame`: frame | `score`: scene_change | `threshold` (32, 0..=255), `mode` (`full_report` of sum_only/score_only/full_report) |
+| `eidos:motion.running_average_background` | `frame`: frame | `mask`: mask | `alpha` (0.05, 0..=1), `threshold` (0, 0..=255), `update_policy` (`adapt_always` of adapt_always/freeze/adapt_unchanged_only), `shadow_policy` (`disabled` of disabled/conservative_darker) |
+| `eidos:motion.running_variance_background` | `frame`: frame | `mask`: mask | `alpha` (0.05, 0..=1), `variance_alpha` (0.05, 0..=1), `threshold` (0, 0..=255), `sigma_threshold` (3, 0..=100), `initial_variance` (16, 0..=65025), `update_policy` (`adapt_always` of adapt_always/freeze/adapt_unchanged_only), `shadow_policy` (`disabled` of disabled/conservative_darker) |
+| `eidos:motion.trail` | `mask`: mask | `frame`: frame | `active_increment` (32, 0..=255), `inactive_decay` (4, 0..=255) |
+| `eidos:motion.heat_map_fade` | `frame`: frame | `frame`: frame | `decay` (8, 0..=255) |
+| `eidos:motion.highlight` | `frame`: frame, `mask`: mask | `frame`: frame | `red` (255, 0..=255), `green` (0, 0..=255), `blue` (0, 0..=255), `blend` (`replace` of replace/source_over/additive) |
+| `eidos:motion.regions` | `mask`: mask | `components`: components |  |
+
+#### contour
+
+| Node | Inputs | Outputs | Parameters |
+| --- | --- | --- | --- |
+| `eidos:contour.find` | `mask`: mask | `contours`: contours | `external_only` (false), `connectivity` (`eight` of four/eight), `algorithm` (`component_boundary` of component_boundary/suzuki_abe_external/suzuki_abe_ccomp/raster_boundary_scan/link_runs_external), `approximation` (`none` of none/chain_approx_simple) |
+| `eidos:contour.component_boundaries` | `mask`: mask | `contours`: contours |  |
+| `eidos:contour.measure` | `contours`: contours | `measurements`: contour_measurements |  |
+| `eidos:contour.analyze` | `contours`: contours | `analyses`: contour_analyses |  |
+| `eidos:contour.filter` | `contours`: contours | `contours`: contours | `min_points` (0, 0..=9223372036854775807), `max_points` (0, 0..=9223372036854775807), `min_width` (0, 0..=4294967295), `min_height` (0, 0..=4294967295), `min_area` (0, 0..=1000000000000), `max_area` (0, 0..=1000000000000), `min_perimeter` (0, 0..=1000000000), `max_perimeter` (0, 0..=1000000000), `min_vertices` (0, 0..=9223372036854775807), `max_vertices` (0, 0..=9223372036854775807) |
+| `eidos:contour.largest` | `contours`: contours | `contours`: contours | `metric` (`area` of point_count/bounds_area/area/perimeter/circularity/solidity/extent/aspect_ratio) |
+| `eidos:contour.rank` | `contours`: contours | `contours`: contours | `metric` (`area` of point_count/bounds_area/area/perimeter/circularity/solidity/extent/aspect_ratio), `order` (`descending` of ascending/descending), `limit` (0, 0..=9223372036854775807) |
+| `eidos:contour.simplify` | `contours`: contours | `contours`: contours | `epsilon` (1, 0..=1000), `closed` (true), `mode` (`douglas_peucker` of none/douglas_peucker) |
+| `eidos:contour.convex_hull` | `contours`: contours | `contours`: contours |  |
+| `eidos:contour.convexity_defects` | `contours`: contours | `defects`: contour_defects |  |
+| `eidos:contour.enclosing_circle` | `contours`: contours | `circles`: circles |  |
+| `eidos:contour.quads` | `contours`: contours | `quads`: quad_candidates | `min_width` (1, 1..=16384), `min_height` (1, 1..=16384), `min_points` (4, 4..=1000000) |
+
+#### sampling
+
+| Node | Inputs | Outputs | Parameters |
+| --- | --- | --- | --- |
+| `eidos:sampling.grid` | `frame`: frame | `frame`: frame | `origin_x` (0.5, -340282346638528860000000000000000000000..=340282346638528860000000000000000000000), `origin_y` (0.5, -340282346638528860000000000000000000000..=340282346638528860000000000000000000000), `step_x` (1, -340282346638528860000000000000000000000..=340282346638528860000000000000000000000), `step_y` (1, -340282346638528860000000000000000000000..=340282346638528860000000000000000000000), `cells_x` (16, 1..=16384), `cells_y` (16, 1..=16384), `interpolation` (`bilinear` of nearest/bilinear), `border` (`clamp` of clamp/mirror/repeat/reflect101) |
+| `eidos:sampling.patch` | `frame`: frame | `frame`: frame | `x` (0, -16384..=16384), `y` (0, -16384..=16384), `width` (32, 1..=16384), `height` (32, 1..=16384), `border` (`clamp` of clamp/mirror/repeat/reflect101) |
+| `eidos:sampling.remap` | `frame`: frame, `grid`: remap_grid | `frame`: frame | `interpolation` (`bilinear` of nearest/bilinear), `border` (`clamp` of clamp/mirror/repeat/reflect101) |
+
+#### draw
+
+| Node | Inputs | Outputs | Parameters |
+| --- | --- | --- | --- |
+| `eidos:draw.primitives` | `frame`: frame, `primitives`: draw_primitives | `frame`: frame | `blend` (`replace` of replace/source_over/additive) |
+| `eidos:draw.contours` | `frame`: frame, `contours`: contours | `frame`: frame | `red` (0, 0..=255), `green` (255, 0..=255), `blue` (0, 0..=255), `alpha` (255, 0..=255), `blend` (`replace` of replace/source_over/additive) |
+| `eidos:draw.detections` | `frame`: frame, `detections`: detections | `frame`: frame | `red` (0, 0..=255), `green` (255, 0..=255), `blue` (0, 0..=255), `alpha` (255, 0..=255), `blend` (`replace` of replace/source_over/additive) |
+| `eidos:draw.component_bounds` | `frame`: frame, `components`: components | `frame`: frame | `red` (0, 0..=255), `green` (255, 0..=255), `blue` (0, 0..=255), `alpha` (255, 0..=255), `blend` (`replace` of replace/source_over/additive) |
+| `eidos:draw.pose_axes` | `frame`: frame, `poses`: tag_poses | `frame`: frame | `axis_length` (0.05, 0.000001..=1000), `head_len` (4, 0..=64), `fx` (1, 0.000001..=1000000), `fy` (1, 0.000001..=1000000), `cx` (0, -179769313486231570000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000..=179769313486231570000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000), `cy` (0, -179769313486231570000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000..=179769313486231570000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000) |
+| `eidos:draw.flow_vectors` | `frame`: frame, `flow`: flow | `frame`: frame | `draw_rejected` (false), `scale` (1, 0..=1000), `head_len` (3, 0..=64) |
+| `eidos:draw.heat_map` | `frame`: frame, `heat_map`: frame | `frame`: frame | `color_map` (`blue_red` of blue_red/grayscale), `min_value` (0, 0..=255), `max_value` (255, 0..=255), `alpha` (255, 0..=255) |
+| `eidos:draw.label_map` | `frame`: frame, `labels`: labels | `frame`: frame | `alpha` (255, 0..=255), `fill_background` (false), `background_red` (0, 0..=255), `background_green` (0, 0..=255), `background_blue` (0, 0..=255) |
+| `eidos:draw.mask_overlay.replace` | `frame`: frame, `mask`: mask | `frame`: frame | `red` (255, 0..=255), `green` (0, 0..=255), `blue` (0, 0..=255), `alpha` (128, 0..=255) |
+| `eidos:draw.mask_overlay.source_over` | `frame`: frame, `mask`: mask | `frame`: frame | `red` (255, 0..=255), `green` (0, 0..=255), `blue` (0, 0..=255), `alpha` (128, 0..=255) |
+| `eidos:draw.mask_overlay.additive` | `frame`: frame, `mask`: mask | `frame`: frame | `red` (255, 0..=255), `green` (0, 0..=255), `blue` (0, 0..=255), `alpha` (128, 0..=255) |
+| `eidos:draw.frame_overlay.replace` | `frame`: frame, `overlay`: frame | `frame`: frame |  |
+| `eidos:draw.frame_overlay.source_over` | `frame`: frame, `overlay`: frame | `frame`: frame |  |
+| `eidos:draw.frame_overlay.additive` | `frame`: frame, `overlay`: frame | `frame`: frame |  |
+
+#### calibration
+
+| Node | Inputs | Outputs | Parameters |
+| --- | --- | --- | --- |
+| `eidos:calibration.reprojection_residuals` | `correspondences`: correspondences | `residuals`: residuals | `fx` (1, 0.000001..=1000000), `fy` (1, 0.000001..=1000000), `cx` (0, -179769313486231570000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000..=179769313486231570000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000), `cy` (0, -179769313486231570000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000..=179769313486231570000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000), `k1` (0, -179769313486231570000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000..=179769313486231570000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000), `k2` (0, -179769313486231570000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000..=179769313486231570000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000), `k3` (0, -179769313486231570000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000..=179769313486231570000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000), `p1` (0, -179769313486231570000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000..=179769313486231570000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000), `p2` (0, -179769313486231570000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000..=179769313486231570000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000) |
+
+#### io
+
+| Node | Inputs | Outputs | Parameters |
+| --- | --- | --- | --- |
+| `eidos:io.decode_pgm` | `bytes`: bytes | `frame`: frame |  |
+| `eidos:io.decode_ppm` | `bytes`: bytes | `frame`: frame |  |
+| `eidos:io.raw_frame` | `bytes`: bytes | `frame`: frame | `format` (`r8` of r8/grey/yuyv/rgb3/bgr3/rgba/bgra), `width` (640, 1..=16384), `height` (480, 1..=16384), `stride` (0, 0..=1048576) |
+
+#### aruco
+
+| Node | Inputs | Outputs | Parameters |
+| --- | --- | --- | --- |
+| `eidos:aruco.sample_bit_grids` | `frame`: frame, `quads`: quads | `bit_grids`: bit_grids | `dictionary` (`aruco_4x4_50` of aruco_4x4_50/aruco_4x4_100/aruco_4x4_250/aruco_4x4_1000/aruco_5x5_50/aruco_5x5_100/aruco_5x5_250/aruco_5x5_1000/aruco_6x6_50/aruco_6x6_100/aruco_6x6_250/aruco_6x6_1000/aruco_7x7_50/aruco_7x7_100/aruco_7x7_250/aruco_7x7_1000/aruco_original/aruco_mip_36h12/apriltag_16h5/apriltag_25h9/apriltag_36h10/apriltag_36h11), `sampler` (`mean3x3_otsu` of point/cross5_mean/mean3x3/mean3x3_otsu/mean3x3_border_adaptive/mean3x3_border_sweep3/mean3x3_minmax/mean3x3_threshold_sweep5/mean3x3_threshold_sweep7/mean3x3_best_hamming/mean3x3_best_hamming_perspective), `threshold` (128, 0..=255) |
+| `eidos:aruco.decode_bit_grids` | `bit_grids`: bit_grids, `quads`: quads | `detections`: detections | `dictionary` (`aruco_4x4_50` of aruco_4x4_50/aruco_4x4_100/aruco_4x4_250/aruco_4x4_1000/aruco_5x5_50/aruco_5x5_100/aruco_5x5_250/aruco_5x5_1000/aruco_6x6_50/aruco_6x6_100/aruco_6x6_250/aruco_6x6_1000/aruco_7x7_50/aruco_7x7_100/aruco_7x7_250/aruco_7x7_1000/aruco_original/aruco_mip_36h12/apriltag_16h5/apriltag_25h9/apriltag_36h10/apriltag_36h11), `max_correction_bits` (-1, -1..=64) |
+<!-- catalog:end -->
 
 ## Hand-off types
 
@@ -264,10 +429,23 @@ converting.
 | `eidos:refined_corners` | `types::RefinedCorners` | structured | `RefinedCorners`, parallel to the detections |
 | `eidos:tag_poses` | `types::TagPoses` | structured | Id, translation and rotation quaternion per tag |
 | `eidos:aruco_dictionary`, `eidos:aruco_sampler` | `aruco::Dictionary`, `aruco::Sampler` | enum | ArUco config enums |
-| `eidos:border`, `eidos:edge_operator`, `eidos:morphology_op`, `eidos:skeleton_algorithm`, `eidos:luma_weights`, `eidos:resize_interpolation`, `eidos:rotation`, `eidos:flip_axis`, `eidos:motion_difference` | `ops::*` | enum | Op config enums |
+| `eidos:bytes` | `types::Bytes` | opaque, inspected | Encoded bytes (PGM, PPM, raw pixels) |
+| `eidos:lut` | `types::LookupTable` | opaque, inspected | A 256-entry byte lookup table |
+| `eidos:draw_primitives` | `types::DrawPrimitives` | opaque, inspected | Rectangles, lines, circles and text to draw |
+| `eidos:contours`, `eidos:contour_measurements`, `eidos:contour_analyses`, `eidos:contour_defects`, `eidos:circles`, `eidos:quad_candidates` | `eidos_contour` values | opaque, inspected | Contours and what is measured on them |
+| `eidos:components`, `eidos:labels` | `eidos_mask::Components`, `LabelImage` | opaque, inspected | Connected components and their label image |
+| `eidos:pyramid`, `eidos:kernel` | `eidos_filter::ImagePyramidOutput`, `F32KernelConfig` | opaque, inspected | Pyramid levels; a float convolution kernel |
+| `eidos:transform`, `eidos:remap_grid` | `eidos_geometry::PerspectiveTransform`, `eidos_sampling::DenseRemapMap` | opaque, inspected | A 3x3 warp matrix; a source point per output pixel |
+| `eidos:histogram`, `eidos:joint_histogram`, `eidos:color_stats`, `eidos:color_percentiles` | `eidos_color` results | opaque, inspected | Colour statistics |
+| `eidos:flow`, `eidos:scene_change` | `eidos_motion::catalog::FlowObservations`, `SceneChangeScore` | opaque, inspected | Sparse flow vectors; a frame-change score |
+| `eidos:bit_grids` | `eidos_aruco::catalog::PackedBitGrids` | opaque, inspected | Sampled marker bit grids |
+| `eidos:correspondences`, `eidos:residuals` | `eidos_calibration` values | opaque, inspected | 3D-2D point pairs; reprojection residuals |
 
-Op nodes hand frames on as Styx frames (`styx:framelease`) and masks as
-`eidos:mask`.
+Catalog nodes hand frames on as Styx frames (`styx:framelease`) and masks as
+`eidos:mask`; their enum parameters are inline enum ports, not named types.
+The Eidos values (`eidos:contours` and the others without a wrapper) are
+registered as foreign types under their keys, each with an inspection
+serializer that summarizes it.
 
 Structured types describe their fields in their `TypeExpr`, and host
 inspection (`HostGraph::inspect_payload`, `inspect_outputs`) shows them field

@@ -71,15 +71,18 @@ cargo doc --workspace --no-deps
   - **Nodes.** One node per ArUco/AprilTag stage: `eidos:aruco.mask_prep`,
     `.mask_prep_runs`, `.quads`, `.quads_from_runs`, `.decode`, `.validate`,
     `.refine`, `.pose`; the detector node groups `eidos:detectors.aruco` and
-    `eidos:detectors.apriltag`; and filter, colour, geometry, mask and motion
-    ops (`eidos:filter.*`, `eidos:color.*`, `eidos:geometry.*`,
-    `eidos:mask.*`, `eidos:motion.*`). Parameters are config ports with
-    defaults and ranges. Frames come in as Styx `FrameLease`s
+    `eidos:detectors.apriltag`; and a node for every other operation
+    (`eidos:filter.*`, `eidos:mask.*`, `eidos:color.*`, `eidos:contour.*`,
+    `eidos:draw.*`, ...), generated from the op crates' catalogs
+    (`eidos_core::catalog`), so a new op is a node without Daedalus code.
+    Parameters are config ports with defaults and ranges, derived from the
+    ops' config structs. Frames come in as Styx `FrameLease`s
     (`styx:framelease`); mask prep uses the frame's half-size pyramid
     companion when it has one.
   - **Type keys** (a stable contract): `eidos:mask`, `eidos:runs`,
     `eidos:quads`, `eidos:detections`, `eidos:rejected_markers`,
-    `eidos:refined_corners`, `eidos:tag_poses`.
+    `eidos:refined_corners`, `eidos:tag_poses`, and one per catalog port
+    kind (`eidos:contours`, `eidos:components`, `eidos:histogram`, ...).
   - **Templates.** `eidos::daedalus::templates` builds the detector graph
     (`detector_graph`, `detector_document`) and the one-node group graph
     (`detector_group_graph`, `detector_group_document`) as Daedalus graphs or

@@ -6,19 +6,24 @@ license.workspace = true
 repository.workspace = true
 homepage.workspace = true
 rust-version.workspace = true
-description = "Eidos operations as Daedalus graph nodes: ArUco/AprilTag stages, detector group, templates."
+description = "Every Eidos operation as a Daedalus graph node, from the op catalogs; ArUco/AprilTag stages, detector groups, templates."
 
 [dependencies]
 daedalus = { workspace = true, features = ["plugins"] }
 eidos-aruco.workspace = true
+eidos-calibration.workspace = true
 eidos-color.workspace = true
 eidos-contour.workspace = true
 eidos-core.workspace = true
+eidos-detectors.workspace = true
+eidos-draw.workspace = true
 eidos-filter.workspace = true
 eidos-frame.workspace = true
 eidos-geometry.workspace = true
+eidos-io.workspace = true
 eidos-mask.workspace = true
 eidos-motion.workspace = true
+eidos-sampling.workspace = true
 serde.workspace = true
 styx-core = { workspace = true, features = ["daedalus"] }
 thiserror.workspace = true
@@ -40,41 +45,53 @@ rayon = [
     "eidos-aruco/rayon",
     "eidos-color/rayon",
     "eidos-contour/rayon",
+    "eidos-detectors/rayon",
+    "eidos-draw/rayon",
     "eidos-filter/rayon",
     "eidos-frame/rayon",
     "eidos-geometry/rayon",
     "eidos-mask/rayon",
     "eidos-motion/rayon",
+    "eidos-sampling/rayon",
 ]
 simd = [
     "eidos-aruco/simd",
     "eidos-color/simd",
     "eidos-contour/simd",
+    "eidos-detectors/simd",
+    "eidos-draw/simd",
     "eidos-filter/simd",
     "eidos-frame/simd",
     "eidos-geometry/simd",
     "eidos-mask/simd",
     "eidos-motion/simd",
+    "eidos-sampling/simd",
 ]
 neon = [
     "eidos-aruco/neon",
     "eidos-color/neon",
     "eidos-contour/neon",
+    "eidos-detectors/neon",
+    "eidos-draw/neon",
     "eidos-filter/neon",
     "eidos-frame/neon",
     "eidos-geometry/neon",
     "eidos-mask/neon",
     "eidos-motion/neon",
+    "eidos-sampling/neon",
 ]
 x86 = [
     "eidos-aruco/x86",
     "eidos-color/x86",
     "eidos-contour/x86",
+    "eidos-detectors/x86",
+    "eidos-draw/x86",
     "eidos-filter/x86",
     "eidos-frame/x86",
     "eidos-geometry/x86",
     "eidos-mask/x86",
     "eidos-motion/x86",
+    "eidos-sampling/x86",
 ]
 
 # The workspace lints, with `unsafe_code` denied rather than forbidden so the

@@ -13,11 +13,16 @@
 //! | `eidos:rejected_markers` | [`RejectedMarkers`] | structured |
 //! | `eidos:refined_corners` | [`RefinedCorners`] | structured |
 //! | `eidos:tag_poses` | [`TagPoses`] | structured |
+//! | `eidos:bytes` | [`Bytes`] | opaque; inspected as its length |
+//! | `eidos:lut` | [`LookupTable`] | opaque; inspected as its table |
+//! | `eidos:draw_primitives` | [`DrawPrimitives`] | opaque; inspected as its count |
 //!
 //! Structured types describe their fields in their `TypeExpr`, and their
 //! `ToValue` matches it; host inspection (`HostGraph::inspect_payload`)
-//! shows them field by field. The two pixel-sized types are opaque and get
-//! a value serializer that reports what they hold, never the pixels.
+//! shows them field by field. The opaque types get a value serializer that
+//! reports what they hold, never the pixels. The catalog nodes' other kinds
+//! are Eidos values registered under their own keys
+//! ([`crate::catalog::type_key`]).
 
 use std::borrow::Cow;
 
@@ -35,6 +40,9 @@ pub const DETECTIONS_TYPE_KEY: &str = "eidos:detections";
 pub const REJECTED_MARKERS_TYPE_KEY: &str = "eidos:rejected_markers";
 pub const REFINED_CORNERS_TYPE_KEY: &str = "eidos:refined_corners";
 pub const TAG_POSES_TYPE_KEY: &str = "eidos:tag_poses";
+pub const BYTES_TYPE_KEY: &str = "eidos:bytes";
+pub const LUT_TYPE_KEY: &str = "eidos:lut";
+pub const DRAW_PRIMITIVES_TYPE_KEY: &str = "eidos:draw_primitives";
 
 /// Where a mask or run image sits in its frame's pyramid.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -114,6 +122,38 @@ pub struct RefinedCorners {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct TagPoses {
     pub poses: eidos_aruco::TagPoses,
+}
+
+/// An encoded file's bytes (`eidos:bytes`), for the decoders.
+#[type_key(BYTES_TYPE_KEY)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Bytes {
+    pub bytes: Vec<u8>,
+}
+
+/// A 256-entry lookup table (`eidos:lut`).
+#[type_key(LUT_TYPE_KEY)]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LookupTable {
+    pub table: [u8; 256],
+}
+
+impl Default for LookupTable {
+    /// The identity table.
+    fn default() -> Self {
+        let mut table = [0u8; 256];
+        for (index, value) in table.iter_mut().enumerate() {
+            *value = index as u8;
+        }
+        Self { table }
+    }
+}
+
+/// Shapes to draw (`eidos:draw_primitives`).
+#[type_key(DRAW_PRIMITIVES_TYPE_KEY)]
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct DrawPrimitives {
+    pub primitives: Vec<eidos_draw::DrawPrimitive>,
 }
 
 fn field(name: &str, value: Value) -> StructFieldValue {

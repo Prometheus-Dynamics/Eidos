@@ -8,29 +8,29 @@
 //! - [`EidosPlugin`] (`"eidos"`) registers every node, the hand-off types
 //!   and their inspection serializers, and the detector node groups.
 //!   [`install`] installs it together with Styx's frame plugin.
-//! - [`aruco`]: one node per ArUco/AprilTag stage (mask prep, candidate
-//!   quads, decode, validation, sub-pixel corners, pose) and the detector
-//!   groups `eidos:detectors.aruco` and `eidos:detectors.apriltag`.
-//! - [`ops`]: filter, colour, geometry, mask and motion ops as nodes
-//!   (`eidos:filter.*`, `eidos:color.*`, ...), declared table-style.
+//! - [`catalog`]: a node for every operation of the op crates' catalogs
+//!   (`eidos:filter.*`, `eidos:mask.*`, `eidos:contour.*`, ...), generated
+//!   from their descriptors: an op added to a catalog is a node without code
+//!   here.
+//! - [`aruco`]: hand-written nodes for the ArUco/AprilTag stages (mask prep,
+//!   candidate quads, decode, validation, sub-pixel corners, pose), which add
+//!   pyramid levels and full-frame coordinates, and the detector groups
+//!   `eidos:detectors.aruco` and `eidos:detectors.apriltag`.
 //! - [`types`]: the hand-off types and their type keys (`eidos:mask`,
 //!   `eidos:runs`, `eidos:quads`, `eidos:detections`, ...).
 //! - [`templates`]: ready-made graphs and graph documents.
 //!
 //! Frames are Styx `FrameLease`s (`styx:framelease`), registered by
 //! `styx_core::daedalus::StyxFramesPlugin`; nodes read them in place. Every
-//! node keeps its stage object, scratch and outputs in its node state, so
-//! a running graph makes no heap allocation in Eidos code per frame. See
+//! node keeps its op or stage object, scratch and outputs in its node state,
+//! so a running graph makes no heap allocation in Eidos code per frame. See
 //! `docs/daedalus.md` for the node catalog and parameters.
 
 pub mod aruco;
-mod config;
-pub mod ops;
+pub mod catalog;
 mod support;
 pub mod templates;
 pub mod types;
-
-pub use config::ConfigValue;
 
 use daedalus::plugin;
 use daedalus::registry::capability::PluginManifest;
@@ -43,45 +43,30 @@ use aruco::{
     QuadsNode, QuadsNodeHandle, RefineNode, RefineNodeHandle, Sampler, ValidateNode,
     ValidateNodeHandle,
 };
-use types::{Detections, Mask, Quads, RefinedCorners, RejectedMarkers, Runs, TagPoses};
+use types::{
+    Bytes, Detections, DrawPrimitives, LookupTable, Mask, Quads, RefinedCorners, RejectedMarkers,
+    Runs, TagPoses,
+};
 
 /// Id of [`EidosPlugin`]; every node id starts with `eidos:`.
 pub const PLUGIN_ID: &str = "eidos";
 
-/// Support for the crate's macros.
-#[doc(hidden)]
-pub mod __private {
-    pub use crate::config::{clamp_field, enum_type_expr, port_decl, port_metadata, read_port};
-    pub use daedalus::data::daedalus_type::DaedalusTypeExpr;
-    pub use daedalus::data::model::{TypeExpr, Value};
-    pub use daedalus::data::typing::TypeRegistry;
-    pub use daedalus::registry::capability::PortDecl;
-    pub use daedalus::runtime::config::{ConfigError, NodeConfig, Sanitized};
-    pub use daedalus::runtime::{NodeError, NodeIo};
-}
-
 fn install_inspection(registry: &mut PluginRegistry) -> PluginResult<()> {
     registry.register_value_serializer::<Mask, _>(types::mask_inspection);
     registry.register_value_serializer::<Runs, _>(types::runs_inspection);
+    registry.register_value_serializer::<Bytes, _>(catalog::bytes_inspection);
+    registry.register_value_serializer::<LookupTable, _>(catalog::lut_inspection);
+    registry.register_value_serializer::<DrawPrimitives, _>(catalog::draw_primitives_inspection);
     Ok(())
 }
 
 /// The ArUco stage nodes and the hand-off types; [`EidosPlugin`] adds the
-/// op nodes and the node groups.
+/// catalog nodes and the node groups.
 #[plugin(
     id = "eidos",
     deps("styx.frames"),
     install = install_inspection,
-    types(
-        Mask,
-        Runs,
-        Dictionary,
-        Sampler,
-        ops::Border,
-        ops::EdgeOperator,
-        ops::MorphologyOperation,
-        ops::SkeletonAlgorithm
-    ),
+    types(Mask, Runs, Bytes, LookupTable, DrawPrimitives, Dictionary, Sampler),
     values(Quads, Detections, RejectedMarkers, RefinedCorners, TagPoses),
     nodes(
         mask_prep,
@@ -105,12 +90,6 @@ pub struct EidosNodes;
 pub struct EidosPlugin {
     /// Typed handles of the ArUco stage nodes, for building graphs in code.
     pub nodes: EidosNodes,
-    /// Typed handles of the op nodes.
-    pub filter: ops::FilterNodes,
-    pub color: ops::ColorNodes,
-    pub geometry: ops::GeometryNodes,
-    pub mask: ops::MaskNodes,
-    pub motion: ops::MotionNodes,
 }
 
 impl EidosPlugin {
@@ -130,11 +109,7 @@ impl Plugin for EidosPlugin {
 
     fn install(&self, ctx: &mut PluginInstallContext<'_>) -> PluginResult<()> {
         self.nodes.install(ctx)?;
-        self.filter.install(ctx)?;
-        self.color.install(ctx)?;
-        self.geometry.install(ctx)?;
-        self.mask.install(ctx)?;
-        self.motion.install(ctx)?;
+        catalog::install(ctx)?;
         aruco::register_detector_groups(ctx)
     }
 }
