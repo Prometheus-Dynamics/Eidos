@@ -6,16 +6,20 @@ mod common;
 
 use std::sync::Arc;
 
-use daedalus::data::model::Value;
+use daedalus::data::model::{TypeExpr, Value};
+use daedalus::data::to_value::ToValue;
+use daedalus::data::typing::TypeRegistry;
 use daedalus::registry::capability::NodeDecl;
 use daedalus::registry::ids::NodeId;
 use daedalus::runtime::PayloadInspection;
+use daedalus::runtime::config::NodeConfig;
 use daedalus::runtime::handles::PortHandle;
 use daedalus::runtime::plugins::PluginRegistry;
 use eidos_aruco::ArucoDictionaryKind;
 use eidos_core::FrameLease;
 use eidos_daedalus::aruco::{
-    APRILTAG_DETECTOR_GROUP_ID, ARUCO_DETECTOR_GROUP_ID, detector_group_ports, ids,
+    APRILTAG_DETECTOR_GROUP_ID, ARUCO_DETECTOR_GROUP_ID, DecodeConfig, MaskPrepConfig, PoseConfig,
+    QuadConfig, RefineConfig, ValidateConfig, detector_group_ports, ids,
 };
 use eidos_daedalus::types;
 
@@ -107,9 +111,17 @@ fn stage_nodes_carry_typed_ports_and_config_ranges() {
         .iter()
         .find(|port| port.name == "dictionary")
         .expect("dictionary port");
-    assert!(matches!(
+    // Enum ports name their type; the registry holds the variants.
+    assert_eq!(
         dictionary.schema,
-        Some(daedalus::data::model::TypeExpr::Enum(ref variants))
+        Some(TypeExpr::Opaque("eidos:aruco_dictionary".into()))
+    );
+    assert!(matches!(
+        registry
+            .named_type_registry
+            .lookup("eidos:aruco_dictionary")
+            .map(|named| named.expr),
+        Some(TypeExpr::Enum(ref variants))
             if variants.iter().any(|variant| variant.name == "apriltag_36h11")
     ));
 }
@@ -175,6 +187,7 @@ fn every_hand_off_type_is_inspectable() {
         .graph_builder()
         .expect("builder")
         .input_typed::<FrameLease>("frame")
+        .expect("frame input")
         .try_node_id(ids::MASK_PREP, "mask_prep")
         .and_then(|builder| builder.try_node_id(ids::MASK_PREP_RUNS, "runs"))
         .and_then(|builder| builder.try_node_id(ids::QUADS, "quads"))
@@ -232,4 +245,40 @@ fn every_hand_off_type_is_inspectable() {
     }
     seen.sort();
     assert_eq!(seen, ["detections", "mask", "quads", "runs"]);
+}
+
+/// Whether a port default and a config field hold the same value: enum
+/// variants by name, floats at the field's `f32` precision.
+fn same_default(port: &Value, field: &Value) -> bool {
+    match (port, field) {
+        (Value::String(name), Value::Enum(variant)) => *name == variant.name,
+        (Value::Float(port), Value::Float(field)) => (*port as f32) == (*field as f32),
+        (Value::Int(port), Value::Float(field)) => (*port as f64) == *field,
+        _ => port == field,
+    }
+}
+
+fn check_defaults<C: NodeConfig + ToValue + Default>(name: &str) {
+    let fields = C::default().to_value();
+    let ports = C::ports(&TypeRegistry::new());
+    assert_eq!(ports.len(), C::port_names().len(), "{name}");
+    for port in &ports {
+        let default = const_value(port).unwrap_or_else(|| panic!("{name}.{} default", port.name));
+        let field = field(&fields, &port.name);
+        assert!(
+            same_default(&default, field),
+            "{name}.{}: port default {default:?}, Default {field:?}",
+            port.name
+        );
+    }
+}
+
+#[test]
+fn config_defaults_match_their_port_defaults() {
+    check_defaults::<MaskPrepConfig>("MaskPrepConfig");
+    check_defaults::<QuadConfig>("QuadConfig");
+    check_defaults::<DecodeConfig>("DecodeConfig");
+    check_defaults::<ValidateConfig>("ValidateConfig");
+    check_defaults::<RefineConfig>("RefineConfig");
+    check_defaults::<PoseConfig>("PoseConfig");
 }

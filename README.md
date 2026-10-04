@@ -89,11 +89,12 @@ cargo doc --workspace --no-deps
   and templates.
 
 - **One Daedalus for Styx and Eidos.** `daedalus-rs` is a git dependency
-  pinned to the exact `rev` Styx pins
-  (`0a9820188583e44f19760148e37ebdcac395f3d8`). Cargo treats `branch` and
-  `rev` as different sources, and two `daedalus` crates mean two
-  incompatible type registries. An app must pin Daedalus to that same rev, or
-  patch Styx, Eidos and Daedalus all to one checkout.
+  with the same spec Styx uses: `branch = "dev"` of
+  `https://github.com/Prometheus-Dynamics/Daedalus.git`. Cargo treats
+  `branch` and `rev` as different sources, and two `daedalus` crates mean two
+  incompatible type registries. An app must depend on Daedalus with that same
+  spec, or patch Styx, Eidos and Daedalus all to one checkout. `Cargo.lock`
+  records the commit each build used.
 
 - **Developing against local checkouts.** To build against sibling Styx and
   Daedalus checkouts (for example unpushed changes), override the git sources

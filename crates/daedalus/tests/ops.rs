@@ -164,6 +164,7 @@ fn op_graph(
         .graph_builder()
         .expect("builder")
         .input_typed::<FrameLease>("frame")
+        .expect("frame input")
         .try_node_id(id, "op")
         .expect("op node");
     builder = if input == "mask" {
@@ -327,6 +328,7 @@ fn op_masks_feed_the_aruco_quad_search() {
         .graph_builder()
         .expect("builder")
         .input_typed::<FrameLease>("frame")
+        .expect("frame input")
         .try_node_id("eidos:mask.adaptive_mean_threshold", "threshold")
         .and_then(|builder| builder.try_node_id("eidos:aruco.quads", "quads"))
         .and_then(|builder| builder.try_node_id("eidos:aruco.decode", "decode"))

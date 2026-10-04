@@ -11,13 +11,13 @@
 //! `detections`, `rejected`, `refined_corners` and, with a pose stage,
 //! `poses`.
 
+use daedalus::data::to_value::ToValue;
 use daedalus::planner::{Graph, GraphDocument};
 use daedalus::runtime::graph_builder::{GraphBuildError, GraphBuilder};
 use daedalus::runtime::handles::PortHandle;
 use daedalus::runtime::plugins::{PluginError, PluginRegistry};
 use eidos_core::FrameLease;
 
-use crate::ConfigValue;
 use crate::aruco::{
     APRILTAG_DETECTOR_GROUP_ID, ARUCO_DETECTOR_GROUP_ID, Dictionary, PoseConfig, ids,
 };
@@ -71,8 +71,8 @@ pub struct DetectorTemplate {
     /// Add the `aruco.refine` stage and the `refined_corners` output.
     pub refine: bool,
     /// Add the `aruco.pose` stage, with these parameters, and the `poses`
-    /// output. Pose reads refined corners, so it adds the refine node even
-    /// when `refine` is false (without the `refined_corners` output).
+    /// output. Pose reads the refined corners with `refine`, and the
+    /// decoded integer corners without it.
     pub pose: Option<PoseConfig>,
 }
 
@@ -106,7 +106,7 @@ fn port(alias: &str, port: &str) -> PortHandle {
     PortHandle::new(alias, port)
 }
 
-fn set(builder: GraphBuilder, alias: &str, name: &str, value: impl ConfigValue) -> GraphBuilder {
+fn set(builder: GraphBuilder, alias: &str, name: &str, value: impl ToValue) -> GraphBuilder {
     builder.const_input(&port(alias, name), Some(value.to_value()))
 }
 
@@ -121,7 +121,7 @@ pub fn detector_graph(
     };
     let mut builder = registry
         .graph_builder()?
-        .input_typed::<FrameLease>(ports::FRAME)
+        .input_typed::<FrameLease>(ports::FRAME)?
         .try_node_id(prep_id, "mask_prep")?
         .try_node_id(quads_id, "quads")?
         .try_node_id(ids::DECODE, "decode")?
@@ -149,26 +149,26 @@ pub fn detector_graph(
         detections = port("validate", "detections");
     }
     builder = builder.try_connect(&detections, ports::DETECTIONS)?;
-    // Pose reads the refined corners, so a pose stage brings refinement.
-    if template.refine || template.pose.is_some() {
+    if template.refine {
         builder = builder
             .try_node_id(ids::REFINE, "refine")?
             .try_connect(ports::FRAME, &port("refine", "frame"))?
-            .try_connect(&detections, &port("refine", "detections"))?;
-    }
-    if template.refine {
-        builder =
-            builder.try_connect(&port("refine", "refined_corners"), ports::REFINED_CORNERS)?;
+            .try_connect(&detections, &port("refine", "detections"))?
+            .try_connect(&port("refine", "refined_corners"), ports::REFINED_CORNERS)?;
     }
     if let Some(pose) = &template.pose {
         builder = builder
             .try_node_id(ids::POSE, "pose")?
             .try_connect(&detections, &port("pose", "detections"))?
-            .try_connect(
+            .try_connect(&port("pose", "poses"), ports::POSES)?;
+        // `refined_corners` is optional: unconnected, pose reads the
+        // decoded corners.
+        if template.refine {
+            builder = builder.try_connect(
                 &port("refine", "refined_corners"),
                 &port("pose", "refined_corners"),
-            )?
-            .try_connect(&port("pose", "poses"), ports::POSES)?;
+            )?;
+        }
         builder = set_pose(builder, pose);
     }
     Ok(builder.build())
@@ -207,7 +207,7 @@ pub fn detector_group_graph(
     };
     let builder = registry
         .graph_builder()?
-        .input_typed::<FrameLease>(ports::FRAME)
+        .input_typed::<FrameLease>(ports::FRAME)?
         .try_node_id(group, "detector")?
         .try_connect(ports::FRAME, &port("detector", "frame"))?
         .try_connect(&port("detector", "detections"), ports::DETECTIONS)?

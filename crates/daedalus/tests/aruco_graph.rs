@@ -9,7 +9,7 @@ use std::sync::Arc;
 use common::{
     DirectChain, compile, marker_scene, registry, run_graph, webcam_case, with_half_level,
 };
-use eidos_aruco::{ArucoDictionaryKind, RefinedPoseArgs, TagPoseEstimator};
+use eidos_aruco::{ArucoDictionaryKind, PoseArgs, RefinedPoseArgs, TagPoseEstimator};
 use eidos_core::FrameLease;
 use eidos_daedalus::aruco::{Dictionary, PoseConfig};
 use eidos_daedalus::templates::{
@@ -206,6 +206,60 @@ fn pose_template_matches_the_pose_stage() {
             .expect("pose");
         let actual = run_graph(&mut host, &frame);
         assert_eq!(actual, expected);
+        let poses = host
+            .take_payload(ports::POSES)
+            .expect("poses output")
+            .get_ref::<TagPoses>()
+            .expect("poses payload")
+            .poses
+            .clone();
+        assert!(!poses.items.is_empty());
+        assert_eq!(poses, expected_poses);
+    }
+}
+
+#[test]
+fn pose_without_refinement_reads_the_decoded_corners() {
+    let kind = ArucoDictionaryKind::Aruco4x4_50;
+    let pose = PoseConfig {
+        fx: 600.0,
+        fy: 600.0,
+        cx: 320.0,
+        cy: 200.0,
+        ..PoseConfig::default()
+    };
+    let template = DetectorTemplate {
+        refine: false,
+        pose: Some(pose),
+        ..DetectorTemplate::default()
+    };
+    let registry = registry();
+    let graph = detector_graph(&registry, &template).expect("graph");
+    assert!(
+        !graph
+            .nodes
+            .iter()
+            .any(|node| node.id.0 == eidos_daedalus::aruco::ids::REFINE),
+        "pose alone adds no refine node"
+    );
+    let mut host = compile(&registry, graph);
+    let mut direct = DirectChain::new(kind);
+    let mut estimator = TagPoseEstimator::new(pose.tag_size_m as f32);
+    for frame in synthetic_frames(kind, &[3, 10, 17]) {
+        let expected = direct.run(
+            &frame,
+            frame.pyramid_level(1).expect("half"),
+            MaskRoute::Runs,
+        );
+        let expected_poses = estimator
+            .apply(PoseArgs {
+                detections: &expected.detections,
+                calibration: &pose.calibration(),
+            })
+            .expect("pose")
+            .clone();
+        let actual = run_graph(&mut host, &frame);
+        assert_eq!(actual.detections, expected.detections);
         let poses = host
             .take_payload(ports::POSES)
             .expect("poses output")

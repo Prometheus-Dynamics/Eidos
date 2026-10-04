@@ -20,7 +20,7 @@ itself.
 
 | Item | What it is |
 | --- | --- |
-| `EidosPlugin` (`"eidos"`) | Every node below, the hand-off types with their inspection serializers, and the detector node groups. Node ids are `eidos:<name>`. |
+| `EidosPlugin` (`"eidos"`) | Every node below, the hand-off types with their inspection serializers, and the detector node groups. Node ids are `eidos:<name>`. Declares its dependency on `styx.frames`. |
 | `install(&mut registry)` | Installs `StyxFramesPlugin` (unless the registry already has it) and `EidosPlugin`. |
 | `eidos-daedalus-plugin` | The same plugin as a `cdylib` (`export_plugin!`), for hosts that load plugins with `daedalus::PluginLibrary`. |
 
@@ -42,8 +42,11 @@ let detections = graph.take_payload(ports::DETECTIONS);
 
 **Native plugin library.** `cargo build -p eidos-daedalus-plugin --release`
 builds `libeidos_daedalus_plugin.so`. A host installs `StyxFramesPlugin`, then
-loads the library and calls `install_into`. Daedalus passes Rust types across
-that boundary, so the library and the host must come from one workspace,
+loads the library and calls `install_into`, which refuses to install before
+`styx.frames` is there (the schema lists it under `dependencies`; the library
+links Styx's frame plugin for its own schema extraction). Daedalus passes
+Rust types across that boundary, so the library and the host must come from
+one workspace,
 lockfile and toolchain, and every crate whose types cross it must be built
 with the same features on both sides: `FrameLease` changes with the features
 of `styx-core-rs` *and* of everything it depends on, Daedalus included. A host
@@ -72,7 +75,7 @@ the same pipeline: every node and template takes them through `dictionary`.
 | `eidos:aruco.decode` | `frame`, `quads` | `detections` | `QuadDetectionDecoder` with a `QuadDecodePolicy` |
 | `eidos:aruco.validate` | `frame`, `detections` | `detections`, `rejected` | `MarkerValidator` |
 | `eidos:aruco.refine` | `frame`, `detections` | `refined_corners` | `CornerRefiner` |
-| `eidos:aruco.pose` | `detections`, `refined_corners` | `poses` | `TagPoseEstimator::apply_refined_into` |
+| `eidos:aruco.pose` | `detections`, `refined_corners` (optional) | `poses` | `TagPoseEstimator::apply_refined_into`, or `apply` on the decoded corners when `refined_corners` is unconnected |
 
 **Pyramid levels.** The mask nodes threshold the frame's pyramid companion at
 `pyramid_level` (default 1, the half-size level a Styx producer or ISP
@@ -94,7 +97,11 @@ graph allocates nothing in Eidos code per frame;
 
 Config ports, each with a typed schema, a default and, for numbers, a range
 in the node metadata (`inputs.<port>.min`, `.max`, `.description`).
-Out-of-range values are clamped.
+Out-of-range values are clamped. The configs derive Daedalus's
+`NodeConfig`, so a node decodes them only when a constant or an incoming
+value changes. Enum ports (`dictionary`, `sampler`) name their registered
+enum type (`eidos:aruco_dictionary`, `eidos:aruco_sampler`, whose schemas list
+the variants) and take a variant by name, case-insensitive, or by index.
 
 `aruco.mask_prep`, `aruco.mask_prep_runs` (`MaskPrepConfig`):
 
@@ -281,7 +288,9 @@ pixels.
 
 Host ports (`templates::ports`): input `frame` (declared as `FrameLease`);
 outputs `detections`, `rejected` (with a validation stage),
-`refined_corners` (with refinement) and `poses` (with pose).
+`refined_corners` (with refinement) and `poses` (with pose). A pose stage
+reads the refined corners when the template refines, and the decoded corners
+otherwise.
 
 `crates/daedalus/tests/aruco_graph.rs` feeds the templates and groups frames
 and checks they produce exactly what the stages produce when called

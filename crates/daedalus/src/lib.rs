@@ -54,6 +54,7 @@ pub mod __private {
     pub use crate::config::{clamp_field, enum_type_expr, port_decl, port_metadata, read_port};
     pub use daedalus::data::daedalus_type::DaedalusTypeExpr;
     pub use daedalus::data::model::{TypeExpr, Value};
+    pub use daedalus::data::typing::TypeRegistry;
     pub use daedalus::registry::capability::PortDecl;
     pub use daedalus::runtime::config::{ConfigError, NodeConfig, Sanitized};
     pub use daedalus::runtime::{NodeError, NodeIo};
@@ -69,6 +70,7 @@ fn install_inspection(registry: &mut PluginRegistry) -> PluginResult<()> {
 /// op nodes and the node groups.
 #[plugin(
     id = "eidos",
+    deps("styx.frames"),
     install = install_inspection,
     types(
         Mask,

@@ -5,32 +5,64 @@ use std::sync::Arc;
 
 use daedalus::macros::node;
 use daedalus::runtime::NodeError;
+use daedalus::{DaedalusToValue, NodeConfig};
 use eidos_aruco::{ArucoMaskPrep, ArucoMaskPrepArgs, ArucoMaskPrepConfig};
 use eidos_core::{BufferPool, EidosError, FrameLease};
 use eidos_mask::AdaptiveThresholdConfig;
 use styx_core::buffer::box_downscale_luma_in;
 
-use crate::config::node_config;
 use crate::support::{CachedStage, OutputPool, frame_size, node_error};
 use crate::types::{Mask, PyramidPlacement, Runs};
 
 /// Row alignment of the levels the node downscales itself.
 const LEVEL_STRIDE_ALIGNMENT: usize = 64;
 
-node_config! {
-    /// Adaptive-mean threshold of the ArUco mask stage (`ArucoMaskPrep`)
-    /// and the pyramid level it runs on.
-    pub struct MaskPrepConfig {
-        /// Window radius in pixels; the mean window is `2 * radius + 1` wide.
-        radius: usize = 3, range(1, 15);
-        /// Subtracted from the local mean before comparing.
-        offset: i16 = 7, range(-255, 255);
-        /// Mark pixels darker than the local mean (marker borders) as foreground.
-        invert: bool = true;
-        /// Pyramid level to threshold: 0 is the full frame, 1 the half-size level, 2 the quarter-size one.
-        pyramid_level: u8 = 1, range(0, 3);
-        /// When the frame carries no companion at `pyramid_level`: true box-downscales the frame in the node, false thresholds the full frame.
-        downscale_missing: bool = true;
+/// Adaptive-mean threshold of the ArUco mask stage (`ArucoMaskPrep`)
+/// and the pyramid level it runs on.
+#[derive(Clone, Copy, Debug, PartialEq, NodeConfig, DaedalusToValue)]
+pub struct MaskPrepConfig {
+    #[port(
+        default = 3,
+        min = 1,
+        max = 15,
+        description = "Window radius in pixels; the mean window is `2 * radius + 1` wide."
+    )]
+    pub radius: usize,
+    #[port(
+        default = 7,
+        min = -255,
+        max = 255,
+        description = "Subtracted from the local mean before comparing.",
+    )]
+    pub offset: i16,
+    #[port(
+        default = true,
+        description = "Mark pixels darker than the local mean (marker borders) as foreground."
+    )]
+    pub invert: bool,
+    #[port(
+        default = 1,
+        min = 0,
+        max = 3,
+        description = "Pyramid level to threshold: 0 is the full frame, 1 the half-size level, 2 the quarter-size one."
+    )]
+    pub pyramid_level: u8,
+    #[port(
+        default = true,
+        description = "When the frame carries no companion at `pyramid_level`: true box-downscales the frame in the node, false thresholds the full frame."
+    )]
+    pub downscale_missing: bool,
+}
+
+impl Default for MaskPrepConfig {
+    fn default() -> Self {
+        Self {
+            radius: 3,
+            offset: 7,
+            invert: true,
+            pyramid_level: 1,
+            downscale_missing: true,
+        }
     }
 }
 

@@ -19,6 +19,7 @@ daedalus = { workspace = true, features = ["dylib-plugins"] }
 # `dylib`, like a host that loads the library through `eidos-daedalus`, so
 # both sides build `eidos-daedalus` (and its types) identically.
 eidos-daedalus = { workspace = true, features = ["dylib"] }
+styx-core = { workspace = true, features = ["daedalus"] }
 
 [features]
 default = []

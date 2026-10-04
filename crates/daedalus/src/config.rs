@@ -221,10 +221,16 @@ macro_rules! node_config {
         }
 
         impl $crate::__private::NodeConfig for $name {
-            fn ports() -> Vec<$crate::__private::PortDecl> {
+            fn ports(
+                _types: &$crate::__private::TypeRegistry,
+            ) -> Vec<$crate::__private::PortDecl> {
                 #[allow(unused_variables)]
                 let defaults = <Self as Default>::default();
                 vec![$($crate::__private::port_decl::<$ty>(stringify!($field), defaults.$field)),*]
+            }
+
+            fn port_names() -> &'static [&'static str] {
+                Self::PORTS
             }
 
             fn metadata() -> ::std::collections::BTreeMap<String, $crate::__private::Value> {

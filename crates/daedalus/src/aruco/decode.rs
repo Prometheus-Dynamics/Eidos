@@ -5,16 +5,16 @@ use std::sync::Arc;
 
 use daedalus::macros::node;
 use daedalus::runtime::NodeError;
+use daedalus::{DaedalusToValue, NodeConfig};
 use eidos_aruco::{
     CameraCalibration, CameraIntrinsics, CornerRefineArgs, CornerRefiner, CornerRefinerConfig,
     DecodeQuadsArgs, DistortionCoefficients, LensModel, MarkerValidateArgs, MarkerValidationConfig,
-    MarkerValidator, QuadDecodePolicy, QuadDetectionDecoder, RefinedPoseArgs, TagPoseEstimator,
-    ValidatedDetections, dictionary,
+    MarkerValidator, PoseArgs, QuadDecodePolicy, QuadDetectionDecoder, RefinedPoseArgs,
+    TagPoseEstimator, ValidatedDetections, dictionary,
 };
 use eidos_core::FrameLease;
 
 use super::params::{Dictionary, Sampler};
-use crate::config::node_config;
 use crate::support::{CachedStage, OutputPool, frame_size, node_error};
 use crate::types::{Detections, Quads, RefinedCorners, RejectedMarkers, TagPoses};
 
@@ -30,20 +30,50 @@ fn check_frame(frame: &FrameLease, width: u32, height: u32) -> Result<(), NodeEr
     }
 }
 
-node_config! {
-    /// Bit sampling and dictionary decode (`QuadDetectionDecoder` with a
-    /// `QuadDecodePolicy`).
-    pub struct DecodeConfig {
-        /// Marker dictionary, ArUco or AprilTag.
-        dictionary: Dictionary = Dictionary::Aruco4x4_50;
-        /// How each bit cell is read and thresholded.
-        sampler: Sampler = Sampler::Mean3x3Otsu;
-        /// Fixed threshold of the fixed-threshold samplers, and the fallback of the adaptive ones.
-        threshold: u8 = 128, range(0, 255);
-        /// Most bits the decoder corrects; -1 uses the dictionary's own maximum.
-        max_correction_bits: i16 = -1, range(-1, 64);
-        /// Run the decoder's built-in marker validation (default gates); turn it off when an `aruco.validate` node follows.
-        validate: bool = true;
+/// Bit sampling and dictionary decode (`QuadDetectionDecoder` with a
+/// `QuadDecodePolicy`).
+#[derive(Clone, Copy, Debug, PartialEq, NodeConfig, DaedalusToValue)]
+pub struct DecodeConfig {
+    #[port(
+        default = "aruco_4x4_50",
+        description = "Marker dictionary, ArUco or AprilTag."
+    )]
+    pub dictionary: Dictionary,
+    #[port(
+        default = "mean3x3_otsu",
+        description = "How each bit cell is read and thresholded."
+    )]
+    pub sampler: Sampler,
+    #[port(
+        default = 128,
+        min = 0,
+        max = 255,
+        description = "Fixed threshold of the fixed-threshold samplers, and the fallback of the adaptive ones."
+    )]
+    pub threshold: u8,
+    #[port(
+        default = -1,
+        min = -1,
+        max = 64,
+        description = "Most bits the decoder corrects; -1 uses the dictionary's own maximum.",
+    )]
+    pub max_correction_bits: i16,
+    #[port(
+        default = true,
+        description = "Run the decoder's built-in marker validation (default gates); turn it off when an `aruco.validate` node follows."
+    )]
+    pub validate: bool,
+}
+
+impl Default for DecodeConfig {
+    fn default() -> Self {
+        Self {
+            dictionary: Dictionary::Aruco4x4_50,
+            sampler: Sampler::Mean3x3Otsu,
+            threshold: 128,
+            max_correction_bits: -1,
+            validate: true,
+        }
     }
 }
 
@@ -108,26 +138,76 @@ pub fn decode(
         .map_err(node_error)
 }
 
-node_config! {
-    /// Marker validation gates (`MarkerValidationConfig`), OpenCV-equivalent
-    /// by default.
-    pub struct ValidateConfig {
-        /// Marker dictionary the detections were decoded with.
-        dictionary: Dictionary = Dictionary::Aruco4x4_50;
-        /// Reject quads that are not strictly convex.
-        require_convex: bool = true;
-        /// Smallest quad perimeter, in per mille of the frame's larger dimension; 0 turns the gate off.
-        min_perimeter_permille: u16 = 30, range(0, 4000);
-        /// Smallest distance between neighbouring corners, in per mille of the perimeter; 0 turns the gate off.
-        min_corner_distance_permille: u16 = 50, range(0, 250);
-        /// Smallest distance of every corner from the frame edge, in pixels.
-        min_distance_to_border: u16 = 3, range(0, 1000);
-        /// Corrected bits allowed, in percent of the dictionary's maximum, rounded down.
-        error_correction_percent: u8 = 60, range(0, 100);
-        /// Largest share of border cells, in percent, that may read bright.
-        max_border_error_percent: u8 = 35, range(0, 100);
-        /// Smallest luma difference between the mean bright and mean dark cells.
-        min_contrast: u8 = 20, range(0, 255);
+/// Marker validation gates (`MarkerValidationConfig`), OpenCV-equivalent
+/// by default.
+#[derive(Clone, Copy, Debug, PartialEq, NodeConfig, DaedalusToValue)]
+pub struct ValidateConfig {
+    #[port(
+        default = "aruco_4x4_50",
+        description = "Marker dictionary the detections were decoded with."
+    )]
+    pub dictionary: Dictionary,
+    #[port(
+        default = true,
+        description = "Reject quads that are not strictly convex."
+    )]
+    pub require_convex: bool,
+    #[port(
+        default = 30,
+        min = 0,
+        max = 4000,
+        description = "Smallest quad perimeter, in per mille of the frame's larger dimension; 0 turns the gate off."
+    )]
+    pub min_perimeter_permille: u16,
+    #[port(
+        default = 50,
+        min = 0,
+        max = 250,
+        description = "Smallest distance between neighbouring corners, in per mille of the perimeter; 0 turns the gate off."
+    )]
+    pub min_corner_distance_permille: u16,
+    #[port(
+        default = 3,
+        min = 0,
+        max = 1000,
+        description = "Smallest distance of every corner from the frame edge, in pixels."
+    )]
+    pub min_distance_to_border: u16,
+    #[port(
+        default = 60,
+        min = 0,
+        max = 100,
+        description = "Corrected bits allowed, in percent of the dictionary's maximum, rounded down."
+    )]
+    pub error_correction_percent: u8,
+    #[port(
+        default = 35,
+        min = 0,
+        max = 100,
+        description = "Largest share of border cells, in percent, that may read bright."
+    )]
+    pub max_border_error_percent: u8,
+    #[port(
+        default = 20,
+        min = 0,
+        max = 255,
+        description = "Smallest luma difference between the mean bright and mean dark cells."
+    )]
+    pub min_contrast: u8,
+}
+
+impl Default for ValidateConfig {
+    fn default() -> Self {
+        Self {
+            dictionary: Dictionary::Aruco4x4_50,
+            require_convex: true,
+            min_perimeter_permille: 30,
+            min_corner_distance_permille: 50,
+            min_distance_to_border: 3,
+            error_correction_percent: 60,
+            max_border_error_percent: 35,
+            min_contrast: 20,
+        }
     }
 }
 
@@ -214,21 +294,63 @@ pub fn validate(
     Ok((kept, rejected))
 }
 
-node_config! {
-    /// Sub-pixel corner refinement (`CornerRefinerConfig`).
-    pub struct RefineConfig {
-        /// First-pass search radius as a fraction of the side length.
-        search_rate: f32 = 0.06, range(0.0, 0.5);
-        /// Lower bound of the first-pass radius, in pixels.
-        min_radius: f32 = 3.0, range(0.5, 15.75);
-        /// Upper bound of the first-pass radius, in pixels.
-        max_radius: f32 = 12.0, range(0.5, 15.75);
-        /// Radius of the second, polishing pass; 0 skips it.
-        polish_radius: f32 = 1.5, range(0.0, 15.75);
-        /// Weakest accepted edge step, as the luma difference across one pixel.
-        min_step: f32 = 4.0, range(0.0, 255.0);
-        /// Most edge points per side.
-        max_side_samples: usize = 32, range(4, 64);
+/// Sub-pixel corner refinement (`CornerRefinerConfig`).
+#[derive(Clone, Copy, Debug, PartialEq, NodeConfig, DaedalusToValue)]
+pub struct RefineConfig {
+    #[port(
+        default = 0.06,
+        min = 0.0,
+        max = 0.5,
+        description = "First-pass search radius as a fraction of the side length."
+    )]
+    pub search_rate: f32,
+    #[port(
+        default = 3.0,
+        min = 0.5,
+        max = 15.75,
+        description = "Lower bound of the first-pass radius, in pixels."
+    )]
+    pub min_radius: f32,
+    #[port(
+        default = 12.0,
+        min = 0.5,
+        max = 15.75,
+        description = "Upper bound of the first-pass radius, in pixels."
+    )]
+    pub max_radius: f32,
+    #[port(
+        default = 1.5,
+        min = 0.0,
+        max = 15.75,
+        description = "Radius of the second, polishing pass; 0 skips it."
+    )]
+    pub polish_radius: f32,
+    #[port(
+        default = 4.0,
+        min = 0.0,
+        max = 255.0,
+        description = "Weakest accepted edge step, as the luma difference across one pixel."
+    )]
+    pub min_step: f32,
+    #[port(
+        default = 32,
+        min = 4,
+        max = 64,
+        description = "Most edge points per side."
+    )]
+    pub max_side_samples: usize,
+}
+
+impl Default for RefineConfig {
+    fn default() -> Self {
+        Self {
+            search_rate: 0.06,
+            min_radius: 3.0,
+            max_radius: 12.0,
+            polish_radius: 1.5,
+            min_step: 4.0,
+            max_side_samples: 32,
+        }
     }
 }
 
@@ -286,30 +408,61 @@ pub fn refine(
         .map_err(node_error)
 }
 
-node_config! {
-    /// Tag pose (`TagPoseEstimator`): the tag's edge length and a pinhole
-    /// camera with Brown-Conrady distortion.
-    pub struct PoseConfig {
-        /// Edge length of the marker's black square, in metres.
-        tag_size_m: f64 = 0.1, range(0.000001, 1000.0);
-        /// Focal length along x, in pixels.
-        fx: f64 = 1.0, range(0.000001, 1000000.0);
-        /// Focal length along y, in pixels.
-        fy: f64 = 1.0, range(0.000001, 1000000.0);
-        /// Principal point x, in pixels.
-        cx: f64 = 0.0;
-        /// Principal point y, in pixels.
-        cy: f64 = 0.0;
-        /// Radial distortion k1.
-        k1: f64 = 0.0;
-        /// Radial distortion k2.
-        k2: f64 = 0.0;
-        /// Radial distortion k3.
-        k3: f64 = 0.0;
-        /// Tangential distortion p1.
-        p1: f64 = 0.0;
-        /// Tangential distortion p2.
-        p2: f64 = 0.0;
+/// Tag pose (`TagPoseEstimator`): the tag's edge length and a pinhole
+/// camera with Brown-Conrady distortion.
+#[derive(Clone, Copy, Debug, PartialEq, NodeConfig, DaedalusToValue)]
+pub struct PoseConfig {
+    #[port(
+        default = 0.1,
+        min = 0.000001,
+        max = 1000.0,
+        description = "Edge length of the marker's black square, in metres."
+    )]
+    pub tag_size_m: f64,
+    #[port(
+        default = 1.0,
+        min = 0.000001,
+        max = 1000000.0,
+        description = "Focal length along x, in pixels."
+    )]
+    pub fx: f64,
+    #[port(
+        default = 1.0,
+        min = 0.000001,
+        max = 1000000.0,
+        description = "Focal length along y, in pixels."
+    )]
+    pub fy: f64,
+    #[port(default = 0.0, description = "Principal point x, in pixels.")]
+    pub cx: f64,
+    #[port(default = 0.0, description = "Principal point y, in pixels.")]
+    pub cy: f64,
+    #[port(default = 0.0, description = "Radial distortion k1.")]
+    pub k1: f64,
+    #[port(default = 0.0, description = "Radial distortion k2.")]
+    pub k2: f64,
+    #[port(default = 0.0, description = "Radial distortion k3.")]
+    pub k3: f64,
+    #[port(default = 0.0, description = "Tangential distortion p1.")]
+    pub p1: f64,
+    #[port(default = 0.0, description = "Tangential distortion p2.")]
+    pub p2: f64,
+}
+
+impl Default for PoseConfig {
+    fn default() -> Self {
+        Self {
+            tag_size_m: 0.1,
+            fx: 1.0,
+            fy: 1.0,
+            cx: 0.0,
+            cy: 0.0,
+            k1: 0.0,
+            k2: 0.0,
+            k3: 0.0,
+            p1: 0.0,
+            p2: 0.0,
+        }
     }
 }
 
@@ -344,19 +497,21 @@ pub struct PoseState {
     outputs: OutputPool<TagPoses>,
 }
 
-/// Estimates each detection's pose from its refined corners
-/// (`TagPoseEstimator::apply_refined_into`; `eidos:tag_poses`). A detection
-/// whose pose has no solution is left out.
+/// Estimates each detection's pose (`eidos:tag_poses`) from its refined
+/// corners when `refined_corners` is connected
+/// (`TagPoseEstimator::apply_refined_into`), else from the decoded integer
+/// corners (`TagPoseEstimator::apply`). A detection whose pose has no
+/// solution is left out.
 #[node(
     id = "aruco.pose",
-    summary = "ArUco/AprilTag tag pose from refined corners",
+    summary = "ArUco/AprilTag tag pose from refined or decoded corners",
     inputs("detections", "refined_corners", config = PoseConfig),
     outputs("poses"),
     state(PoseState)
 )]
 pub fn pose(
     detections: &Detections,
-    refined_corners: &RefinedCorners,
+    refined_corners: Option<&RefinedCorners>,
     config: PoseConfig,
     state: &mut PoseState,
 ) -> Result<Arc<TagPoses>, NodeError> {
@@ -368,15 +523,24 @@ pub fn pose(
     outputs
         .fill(
             || Ok(TagPoses::default()),
-            |out| {
-                estimator.apply_refined_into(
+            |out| match refined_corners {
+                Some(refined) => estimator.apply_refined_into(
                     RefinedPoseArgs {
                         detections: &detections.detections,
-                        corners: &refined_corners.corners,
+                        corners: &refined.corners,
                         calibration: &calibration,
                     },
                     &mut out.poses,
-                )
+                ),
+                None => {
+                    let poses = estimator.apply(PoseArgs {
+                        detections: &detections.detections,
+                        calibration: &calibration,
+                    })?;
+                    out.poses.items.clear();
+                    out.poses.items.extend_from_slice(&poses.items);
+                    Ok(())
+                }
             },
         )
         .map_err(node_error)

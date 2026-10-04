@@ -11,10 +11,10 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::Arc;
 
-use daedalus::PluginLibrary;
 use daedalus::data::model::Value;
 use daedalus::runtime::PayloadInspection;
 use daedalus::runtime::plugins::PluginRegistry;
+use daedalus::{PluginLibrary, PluginLibraryError};
 use eidos_aruco::ArucoDictionaryKind;
 use eidos_daedalus::templates::{DetectorTemplate, detector_graph, ports};
 use styx_core::daedalus::StyxFramesPlugin;
@@ -100,6 +100,13 @@ fn cdylib_plugin_installs_and_runs_like_the_static_plugin() {
     let library = unsafe { PluginLibrary::load(&path) }
         .unwrap_or_else(|error| panic!("load {}: {error}", path.display()));
     assert_eq!(library.schema().plugin.name, eidos_daedalus::PLUGIN_ID);
+    assert_eq!(library.schema().dependencies, ["styx.frames"]);
+    // Without the frame plugin installed first, the library refuses to
+    // install.
+    assert!(matches!(
+        library.install_into(&mut PluginRegistry::new()),
+        Err(PluginLibraryError::MissingDependencies { .. })
+    ));
 
     let static_registry = common::registry();
     let mut dynamic_registry = PluginRegistry::new();

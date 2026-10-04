@@ -10,6 +10,7 @@
 use std::collections::BTreeMap;
 
 use daedalus::data::model::{TypeExpr, Value};
+use daedalus::data::typing::TypeRegistry;
 use daedalus::registry::capability::{NodeDecl, PortDecl};
 use daedalus::registry::ids::NodeId;
 use daedalus::runtime::config::NodeConfig;
@@ -20,7 +21,6 @@ use styx_core::daedalus::FRAME_TYPE_KEY;
 
 use super::ids;
 use super::{DecodeConfig, Dictionary, MaskPrepConfig, QuadConfig, RefineConfig, ValidateConfig};
-use crate::config::port_decl;
 
 /// The ArUco detector group: frame in, validated detections, rejections
 /// and refined corners out; dictionary `aruco_4x4_50` by default.
@@ -37,23 +37,26 @@ struct Stage {
 }
 
 impl Stage {
-    fn of<C: NodeConfig>(alias: &'static str, id: &'static str) -> Self {
+    fn of<C: NodeConfig>(alias: &'static str, id: &'static str, types: &TypeRegistry) -> Self {
         Self {
             alias,
             id,
-            ports: C::ports(),
+            ports: C::ports(types),
             metadata: C::metadata(),
         }
     }
 }
 
 fn stages() -> [Stage; 5] {
+    // The config field types carry their own keys and schemas, so an empty
+    // typing registry resolves them.
+    let types = TypeRegistry::new();
     [
-        Stage::of::<MaskPrepConfig>("mask_prep", ids::MASK_PREP_RUNS),
-        Stage::of::<QuadConfig>("quads", ids::QUADS_FROM_RUNS),
-        Stage::of::<DecodeConfig>("decode", ids::DECODE),
-        Stage::of::<ValidateConfig>("validate", ids::VALIDATE),
-        Stage::of::<RefineConfig>("refine", ids::REFINE),
+        Stage::of::<MaskPrepConfig>("mask_prep", ids::MASK_PREP_RUNS, &types),
+        Stage::of::<QuadConfig>("quads", ids::QUADS_FROM_RUNS, &types),
+        Stage::of::<DecodeConfig>("decode", ids::DECODE, &types),
+        Stage::of::<ValidateConfig>("validate", ids::VALIDATE, &types),
+        Stage::of::<RefineConfig>("refine", ids::REFINE, &types),
     ]
 }
 
@@ -193,7 +196,8 @@ fn register_group(
             continue;
         };
         let port = if name == "dictionary" {
-            port_decl(name, dictionary)
+            port.clone()
+                .const_value(Value::String(dictionary.name().into()))
         } else {
             port.clone()
         };

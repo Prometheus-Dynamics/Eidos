@@ -56,15 +56,16 @@ pub use motion::*;
 /// ```
 ///
 /// `src` is the input frame (or mask) and `dst` the output raster; the
-/// config binding (`config` above) is in scope in `apply` too. The id and
-/// summary are taken as `tt`: Daedalus's `#[node]` needs plain literals,
-/// and a `literal` fragment would reach it wrapped in an invisible group.
+/// config binding (`config` above) is in scope in `apply` too. The summary
+/// is taken as `tt`: `#[node]` takes an id expression, but its summary must
+/// be a plain literal, and a `literal` fragment reaches it wrapped in an
+/// invisible group.
 macro_rules! op_nodes {
     (
         plugin $plugin:ident;
         $(
             $(#[doc = $doc:literal])*
-            $shape:ident $fn:ident($id:tt, $summary:tt, $state:ident)
+            $shape:ident $fn:ident($id:literal, $summary:tt, $state:ident)
             $config:ident { $($fields:tt)* }
             op $op_ty:ty = |$c:ident| $build:expr,
             apply |$op:ident, $src:ident, $dst:ident| $apply:expr;
@@ -92,7 +93,7 @@ macro_rules! op_nodes {
 /// One op node of a shape: its state and node function.
 macro_rules! op_node {
     (
-        luma [$($doc:literal)*] $fn:ident($id:tt, $summary:tt, $state:ident)
+        luma [$($doc:literal)*] $fn:ident($id:literal, $summary:tt, $state:ident)
         $config:ident $op_ty:ty,
         |$c:ident| $build:expr,
         |$op:ident, $src:ident, $dst:ident| $apply:expr
@@ -127,7 +128,7 @@ macro_rules! op_node {
     };
 
     (
-        luma_in_place [$($doc:literal)*] $fn:ident($id:tt, $summary:tt, $state:ident)
+        luma_in_place [$($doc:literal)*] $fn:ident($id:literal, $summary:tt, $state:ident)
         $config:ident $op_ty:ty,
         |$c:ident| $build:expr,
         |$op:ident, $src:ident, $dst:ident| $apply:expr
@@ -164,7 +165,7 @@ macro_rules! op_node {
     };
 
     (
-        edge [$($doc:literal)*] $fn:ident($id:tt, $summary:tt, $state:ident)
+        edge [$($doc:literal)*] $fn:ident($id:literal, $summary:tt, $state:ident)
         $config:ident $op_ty:ty,
         |$c:ident| $build:expr,
         |$op:ident, $src:ident, $dst:ident| $apply:expr
@@ -199,7 +200,7 @@ macro_rules! op_node {
     };
 
     (
-        threshold [$($doc:literal)*] $fn:ident($id:tt, $summary:tt, $state:ident)
+        threshold [$($doc:literal)*] $fn:ident($id:literal, $summary:tt, $state:ident)
         $config:ident $op_ty:ty,
         |$c:ident| $build:expr,
         |$op:ident, $src:ident, $dst:ident| $apply:expr
@@ -234,7 +235,7 @@ macro_rules! op_node {
     };
 
     (
-        mask_to_mask [$($doc:literal)*] $fn:ident($id:tt, $summary:tt, $state:ident)
+        mask_to_mask [$($doc:literal)*] $fn:ident($id:literal, $summary:tt, $state:ident)
         $config:ident $op_ty:ty,
         |$c:ident| $build:expr,
         |$op:ident, $src:ident, $dst:ident| $apply:expr
@@ -270,7 +271,7 @@ macro_rules! op_node {
     };
 
     (
-        mask_in_place [$($doc:literal)*] $fn:ident($id:tt, $summary:tt, $state:ident)
+        mask_in_place [$($doc:literal)*] $fn:ident($id:literal, $summary:tt, $state:ident)
         $config:ident $op_ty:ty,
         |$c:ident| $build:expr,
         |$op:ident, $src:ident, $dst:ident| $apply:expr

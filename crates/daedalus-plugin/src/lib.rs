@@ -14,11 +14,19 @@
 //! `docs/dynamic-plugins.md`). Turn on the same `simd`/`neon`/`x86`/`rayon`
 //! features the host uses for Eidos.
 
+// The plugin declares `styx.frames` as its dependency, and the library
+// links Styx's frame plugin so schema extraction resolves the frame type in
+// the library's own registry; a host still installs `StyxFramesPlugin`
+// itself before `install_into`.
+//
 // SAFETY: `export_plugin!` emits the two `#[unsafe(no_mangle)]` entry
 // points Daedalus's loader looks up (`daedalus_plugin_abi_version` and
 // `daedalus_plugin_descriptor`). This is their only definition in the
 // library, so no other symbol of those names can clash with them.
 #[allow(unsafe_code)]
 mod export {
-    daedalus::export_plugin!(eidos_daedalus::EidosPlugin);
+    daedalus::export_plugin!(
+        eidos_daedalus::EidosPlugin,
+        deps[styx_core::daedalus::StyxFramesPlugin]
+    );
 }

@@ -6,29 +6,65 @@ use std::sync::Arc;
 
 use daedalus::macros::node;
 use daedalus::runtime::NodeError;
+use daedalus::{DaedalusToValue, NodeConfig};
 use eidos_aruco::{
     ArucoQuads, CandidateQuadFinder, CandidateQuadFinderArgs, CandidateQuadFinderConfig,
     scale_coord_between_levels,
 };
 
-use crate::config::node_config;
 use crate::support::{CachedStage, OutputPool, node_error};
 use crate::types::{Mask, PyramidPlacement, Quads, Runs};
 
-node_config! {
-    /// Candidate quad search (`CandidateQuadFinder`). Sizes are in pixels of
-    /// the plane the mask or runs were computed on.
-    pub struct QuadConfig {
-        /// Smallest bounding-box width of a candidate.
-        min_width: u32 = 4, range(1, 4096);
-        /// Smallest bounding-box height of a candidate.
-        min_height: u32 = 4, range(1, 4096);
-        /// Fewest contour points of a candidate.
-        min_points: usize = 4, range(4, 100000);
-        /// Douglas-Peucker tolerance as a fraction of the contour perimeter, in thousandths.
-        dp_fraction_x1000: u32 = 50, range(1, 500);
-        /// Smallest Douglas-Peucker tolerance, in hundredths of a pixel.
-        dp_min_x100: u32 = 100, range(0, 10000);
+/// Candidate quad search (`CandidateQuadFinder`). Sizes are in pixels of
+/// the plane the mask or runs were computed on.
+#[derive(Clone, Copy, Debug, PartialEq, NodeConfig, DaedalusToValue)]
+pub struct QuadConfig {
+    #[port(
+        default = 4,
+        min = 1,
+        max = 4096,
+        description = "Smallest bounding-box width of a candidate."
+    )]
+    pub min_width: u32,
+    #[port(
+        default = 4,
+        min = 1,
+        max = 4096,
+        description = "Smallest bounding-box height of a candidate."
+    )]
+    pub min_height: u32,
+    #[port(
+        default = 4,
+        min = 4,
+        max = 100000,
+        description = "Fewest contour points of a candidate."
+    )]
+    pub min_points: usize,
+    #[port(
+        default = 50,
+        min = 1,
+        max = 500,
+        description = "Douglas-Peucker tolerance as a fraction of the contour perimeter, in thousandths."
+    )]
+    pub dp_fraction_x1000: u32,
+    #[port(
+        default = 100,
+        min = 0,
+        max = 10000,
+        description = "Smallest Douglas-Peucker tolerance, in hundredths of a pixel."
+    )]
+    pub dp_min_x100: u32,
+}
+
+impl Default for QuadConfig {
+    fn default() -> Self {
+        Self {
+            min_width: 4,
+            min_height: 4,
+            min_points: 4,
+            dp_fraction_x1000: 50,
+            dp_min_x100: 100,
+        }
     }
 }
 

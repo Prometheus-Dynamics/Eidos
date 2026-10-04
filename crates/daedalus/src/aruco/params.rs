@@ -1,37 +1,78 @@
 //! Config enums of the ArUco nodes.
+//!
+//! Each is a Daedalus enum type (`DaedalusTypeExpr`) whose variants carry a
+//! stable snake-case name (the `serde` rename, which Daedalus reads for the
+//! enum's schema and for constants). Graph constants may give a variant by
+//! name (`"aruco_4x4_50"`, case-insensitive), as a `Value::Enum`, or by
+//! index.
 
+use daedalus::data::model::Value;
+use daedalus::data::to_value::ToValue;
+use daedalus::{DaedalusToValue, DaedalusTypeExpr};
 use eidos_aruco::{ArucoDictionaryKind, BitGridSampleMode};
+use serde::{Deserialize, Serialize};
 
-use crate::config::config_enum;
-
-config_enum! {
-    /// Marker dictionary: the ArUco families and the AprilTag families,
-    /// which the same stages decode (AprilTag markers are dictionaries of
-    /// the same square-marker pipeline).
-    pub enum Dictionary: "eidos:aruco_dictionary" {
-        Aruco4x4_50 = "aruco_4x4_50",
-        Aruco4x4_100 = "aruco_4x4_100",
-        Aruco4x4_250 = "aruco_4x4_250",
-        Aruco4x4_1000 = "aruco_4x4_1000",
-        Aruco5x5_50 = "aruco_5x5_50",
-        Aruco5x5_100 = "aruco_5x5_100",
-        Aruco5x5_250 = "aruco_5x5_250",
-        Aruco5x5_1000 = "aruco_5x5_1000",
-        Aruco6x6_50 = "aruco_6x6_50",
-        Aruco6x6_100 = "aruco_6x6_100",
-        Aruco6x6_250 = "aruco_6x6_250",
-        Aruco6x6_1000 = "aruco_6x6_1000",
-        Aruco7x7_50 = "aruco_7x7_50",
-        Aruco7x7_100 = "aruco_7x7_100",
-        Aruco7x7_250 = "aruco_7x7_250",
-        Aruco7x7_1000 = "aruco_7x7_1000",
-        ArucoOriginal = "aruco_original",
-        ArucoMip36h12 = "aruco_mip_36h12",
-        AprilTag16h5 = "apriltag_16h5",
-        AprilTag25h9 = "apriltag_25h9",
-        AprilTag36h10 = "apriltag_36h10",
-        AprilTag36h11 = "apriltag_36h11",
-    }
+/// Marker dictionary: the ArUco families and the AprilTag families,
+/// which the same stages decode (AprilTag markers are dictionaries of
+/// the same square-marker pipeline).
+#[derive(
+    Clone,
+    Copy,
+    Debug,
+    PartialEq,
+    Eq,
+    Hash,
+    DaedalusTypeExpr,
+    DaedalusToValue,
+    Serialize,
+    Deserialize,
+)]
+#[daedalus(type_key = "eidos:aruco_dictionary")]
+pub enum Dictionary {
+    #[serde(rename = "aruco_4x4_50")]
+    Aruco4x4_50,
+    #[serde(rename = "aruco_4x4_100")]
+    Aruco4x4_100,
+    #[serde(rename = "aruco_4x4_250")]
+    Aruco4x4_250,
+    #[serde(rename = "aruco_4x4_1000")]
+    Aruco4x4_1000,
+    #[serde(rename = "aruco_5x5_50")]
+    Aruco5x5_50,
+    #[serde(rename = "aruco_5x5_100")]
+    Aruco5x5_100,
+    #[serde(rename = "aruco_5x5_250")]
+    Aruco5x5_250,
+    #[serde(rename = "aruco_5x5_1000")]
+    Aruco5x5_1000,
+    #[serde(rename = "aruco_6x6_50")]
+    Aruco6x6_50,
+    #[serde(rename = "aruco_6x6_100")]
+    Aruco6x6_100,
+    #[serde(rename = "aruco_6x6_250")]
+    Aruco6x6_250,
+    #[serde(rename = "aruco_6x6_1000")]
+    Aruco6x6_1000,
+    #[serde(rename = "aruco_7x7_50")]
+    Aruco7x7_50,
+    #[serde(rename = "aruco_7x7_100")]
+    Aruco7x7_100,
+    #[serde(rename = "aruco_7x7_250")]
+    Aruco7x7_250,
+    #[serde(rename = "aruco_7x7_1000")]
+    Aruco7x7_1000,
+    #[serde(rename = "aruco_original")]
+    ArucoOriginal,
+    #[serde(rename = "aruco_mip_36h12")]
+    ArucoMip36h12,
+    #[serde(rename = "apriltag_16h5")]
+    AprilTag16h5,
+    #[serde(rename = "apriltag_25h9")]
+    AprilTag25h9,
+    #[serde(rename = "apriltag_36h10")]
+    AprilTag36h10,
+    #[serde(rename = "apriltag_36h11")]
+    AprilTag36h11,
 }
 
 impl Dictionary {
@@ -63,6 +104,14 @@ impl Dictionary {
         }
     }
 
+    /// The variant's stable name (`aruco_4x4_50`).
+    pub fn name(self) -> String {
+        match self.to_value() {
+            Value::Enum(variant) => variant.name,
+            _ => String::new(),
+        }
+    }
+
     /// Whether this is one of the AprilTag families.
     pub fn is_apriltag(self) -> bool {
         matches!(
@@ -72,29 +121,51 @@ impl Dictionary {
     }
 }
 
-config_enum! {
-    /// How the decoder reads each bit cell and picks its threshold
-    /// (`BitGridSampleMode`).
-    pub enum Sampler: "eidos:aruco_sampler" {
-        /// One pixel per cell against `threshold`.
-        Point = "point",
-        /// Mean of a five-pixel cross per cell against `threshold`.
-        Cross5Mean = "cross5_mean",
-        /// 3x3 mean per cell against `threshold`.
-        Mean3x3 = "mean3x3",
-        /// 3x3 mean per cell, thresholded per quad with Otsu over the whole
-        /// grid. The default.
-        Mean3x3Otsu = "mean3x3_otsu",
-        Mean3x3BorderAdaptive = "mean3x3_border_adaptive",
-        Mean3x3BorderSweep3 = "mean3x3_border_sweep3",
-        Mean3x3MinMax = "mean3x3_minmax",
-        Mean3x3ThresholdSweep5 = "mean3x3_threshold_sweep5",
-        Mean3x3ThresholdSweep7 = "mean3x3_threshold_sweep7",
-        /// Best-Hamming threshold sweep; keep validation on with small
-        /// dictionaries.
-        Mean3x3BestHamming = "mean3x3_best_hamming",
-        Mean3x3BestHammingPerspective = "mean3x3_best_hamming_perspective",
-    }
+/// How the decoder reads each bit cell and picks its threshold
+/// (`BitGridSampleMode`).
+#[derive(
+    Clone,
+    Copy,
+    Debug,
+    PartialEq,
+    Eq,
+    Hash,
+    DaedalusTypeExpr,
+    DaedalusToValue,
+    Serialize,
+    Deserialize,
+)]
+#[daedalus(type_key = "eidos:aruco_sampler")]
+pub enum Sampler {
+    /// One pixel per cell against `threshold`.
+    #[serde(rename = "point")]
+    Point,
+    /// Mean of a five-pixel cross per cell against `threshold`.
+    #[serde(rename = "cross5_mean")]
+    Cross5Mean,
+    /// 3x3 mean per cell against `threshold`.
+    #[serde(rename = "mean3x3")]
+    Mean3x3,
+    /// 3x3 mean per cell, thresholded per quad with Otsu over the whole
+    /// grid. The default.
+    #[serde(rename = "mean3x3_otsu")]
+    Mean3x3Otsu,
+    #[serde(rename = "mean3x3_border_adaptive")]
+    Mean3x3BorderAdaptive,
+    #[serde(rename = "mean3x3_border_sweep3")]
+    Mean3x3BorderSweep3,
+    #[serde(rename = "mean3x3_minmax")]
+    Mean3x3MinMax,
+    #[serde(rename = "mean3x3_threshold_sweep5")]
+    Mean3x3ThresholdSweep5,
+    #[serde(rename = "mean3x3_threshold_sweep7")]
+    Mean3x3ThresholdSweep7,
+    /// Best-Hamming threshold sweep; keep validation on with small
+    /// dictionaries.
+    #[serde(rename = "mean3x3_best_hamming")]
+    Mean3x3BestHamming,
+    #[serde(rename = "mean3x3_best_hamming_perspective")]
+    Mean3x3BestHammingPerspective,
 }
 
 impl Sampler {

@@ -17,10 +17,12 @@ use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 use std::sync::Arc;
 
+use daedalus::data::model::Value;
 use daedalus::engine::{Engine, EngineConfig, HostGraph, RuntimeMode};
 use daedalus::macros::{node, plugin};
 use daedalus::runtime::NodeError;
 use daedalus::runtime::handler_registry::HandlerRegistry;
+use daedalus::runtime::handles::PortHandle;
 use daedalus::runtime::plugins::PluginRegistry;
 use eidos_aruco::ArucoDictionaryKind;
 use eidos_core::FrameLease;
@@ -218,7 +220,7 @@ fn shadow_refine(
 #[node(id = "aruco.pose", inputs("detections", "refined_corners", config = PoseConfig), outputs("poses"), state(SlotTagPoses))]
 fn shadow_pose(
     _detections: &Detections,
-    _refined_corners: &RefinedCorners,
+    _refined_corners: Option<&RefinedCorners>,
     _config: PoseConfig,
     state: &mut SlotTagPoses,
 ) -> Result<Arc<TagPoses>, NodeError> {
@@ -345,6 +347,11 @@ fn detector_graph_allocates_nothing_in_eidos_nodes_per_frame() {
             validate_stage: false,
             ..DetectorTemplate::default()
         },
+        DetectorTemplate {
+            refine: false,
+            pose: Some(pose),
+            ..DetectorTemplate::default()
+        },
     ];
     for template in &templates {
         for frames in [&frames, &frames_without_level] {
@@ -362,4 +369,92 @@ fn detector_graph_allocates_nothing_in_eidos_nodes_per_frame() {
             );
         }
     }
+}
+
+// Config ports cost nothing per frame: a node reading a derived config
+// (with an enum constant) allocates exactly what one without config does.
+
+#[node(id = "probe.plain", inputs("frame"), outputs("frame"))]
+fn probe_plain(frame: Arc<FrameLease>) -> Result<Arc<FrameLease>, NodeError> {
+    Ok(frame)
+}
+
+#[node(id = "probe.configured", inputs("frame", config = DecodeConfig), outputs("frame"))]
+fn probe_configured(
+    frame: Arc<FrameLease>,
+    config: DecodeConfig,
+) -> Result<Arc<FrameLease>, NodeError> {
+    assert_eq!(config.dictionary, Dictionary::AprilTag36h11);
+    assert_eq!(config.sampler, Sampler::Point);
+    Ok(frame)
+}
+
+#[plugin(
+    id = "probe",
+    types(Dictionary, Sampler),
+    nodes(probe_plain, probe_configured)
+)]
+struct ProbePlugin;
+
+#[test]
+fn derived_config_ports_allocate_nothing_per_frame() {
+    let mut registry = PluginRegistry::new();
+    registry
+        .install(&StyxFramesPlugin::new())
+        .expect("install frames");
+    registry
+        .install(&ProbePlugin::new())
+        .expect("install probe");
+    let frame = Arc::new(common::marker_scene(
+        ArucoDictionaryKind::Aruco4x4_50,
+        &[3],
+        160,
+        96,
+        0,
+        1,
+    ));
+    let mut counts = Vec::new();
+    for id in ["probe:probe.plain", "probe:probe.configured"] {
+        let mut builder = registry
+            .graph_builder()
+            .expect("builder")
+            .input_typed::<FrameLease>("frame")
+            .expect("frame input")
+            .try_node_id(id, "probe")
+            .and_then(|builder| builder.try_connect("frame", &PortHandle::new("probe", "frame")))
+            .and_then(|builder| builder.try_connect(&PortHandle::new("probe", "frame"), "out"))
+            .expect("graph");
+        if id.ends_with("configured") {
+            builder = builder
+                .const_input(
+                    &PortHandle::new("probe", "dictionary"),
+                    Some(Value::String("apriltag_36h11".into())),
+                )
+                .const_input(
+                    &PortHandle::new("probe", "sampler"),
+                    Some(Value::String("POINT".into())),
+                );
+        }
+        let mut host = Engine::new(EngineConfig::default().with_runtime_mode(RuntimeMode::Serial))
+            .expect("engine")
+            .compile_registry(&registry, builder.build())
+            .expect("compile");
+        let mut step = || {
+            host.push_payload("frame", shared_frame_payload(Arc::clone(&frame)));
+            host.tick().expect("tick");
+            assert!(host.take_payload("out").is_some());
+        };
+        for _ in 0..4 {
+            step();
+        }
+        counts.push(
+            (0..8)
+                .map(|_| allocations_during(&mut step))
+                .collect::<Vec<_>>(),
+        );
+    }
+    assert_eq!(
+        counts[0], counts[1],
+        "allocations per frame without and with config"
+    );
 }
