@@ -26,6 +26,7 @@ fn full_detector_runs_pipeline() {
             contour_algorithm: ContourTraceAlgorithm::SuzukiAbeExternalBorderFollowing,
             ..CandidateQuadFinderConfig::default()
         },
+        decode: QuadDecodePolicy::POINT_128,
     })
     .apply_with_report(&frame)
     .expect("detect");
@@ -128,6 +129,7 @@ fn full_detector_can_reuse_detection_output() {
             contour_algorithm: ContourTraceAlgorithm::SuzukiAbeExternalBorderFollowing,
             ..CandidateQuadFinderConfig::default()
         },
+        decode: QuadDecodePolicy::POINT_128,
     };
     let mut detector = ArucoDetector::new(config);
     let mut detections = ArucoDetections {
@@ -176,6 +178,7 @@ fn full_detector_accepts_candidate_roi() {
             contour_algorithm: ContourTraceAlgorithm::SuzukiAbeExternalBorderFollowing,
             ..CandidateQuadFinderConfig::default()
         },
+        decode: QuadDecodePolicy::POINT_128,
     })
     .apply_roi_with_report(ArucoDetectorRoiArgs {
         frame: &frame,
@@ -252,6 +255,7 @@ fn full_detector_reports_expected_rejected_candidate() {
             contour_algorithm: ContourTraceAlgorithm::SuzukiAbeExternalBorderFollowing,
             ..CandidateQuadFinderConfig::default()
         },
+        decode: QuadDecodePolicy::POINT_128,
     })
     .apply_with_report(&frame)
     .expect("detect");
@@ -299,6 +303,7 @@ fn full_detector_clears_reused_detection_output_when_candidate_rejects() {
             contour_algorithm: ContourTraceAlgorithm::SuzukiAbeExternalBorderFollowing,
             ..CandidateQuadFinderConfig::default()
         },
+        decode: QuadDecodePolicy::POINT_128,
     });
     let mut detections = ArucoDetections {
         items: vec![ArucoDetection2d {
@@ -352,6 +357,7 @@ fn prepared_aruco_detector_plan_reuses_detector_for_same_shape_frames() {
             contour_algorithm: ContourTraceAlgorithm::SuzukiAbeExternalBorderFollowing,
             ..CandidateQuadFinderConfig::default()
         },
+        decode: QuadDecodePolicy::POINT_128,
     };
     let plan = PreparedArucoDetectorPlan::new(config, 8, 8).expect("plan");
     let mut detector = plan.detector();
@@ -389,6 +395,7 @@ fn prepared_aruco_detector_plan_can_reuse_detection_output() {
             contour_algorithm: ContourTraceAlgorithm::SuzukiAbeExternalBorderFollowing,
             ..CandidateQuadFinderConfig::default()
         },
+        decode: QuadDecodePolicy::POINT_128,
     };
     let plan = PreparedArucoDetectorPlan::new(config, 8, 8).expect("plan");
     let mut detector = plan.detector();

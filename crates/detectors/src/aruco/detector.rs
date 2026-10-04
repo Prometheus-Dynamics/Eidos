@@ -7,7 +7,11 @@ impl ArucoDetector {
             config,
             mask_prep: ArucoMaskPrep::new(config.mask),
             quad_finder: CandidateQuadFinder::new(config.quads),
-            decoder: QuadDetectionDecoder::new(dictionary, config.max_correction_bits),
+            decoder: QuadDetectionDecoder::new_with_policy(
+                dictionary,
+                config.max_correction_bits,
+                config.decode,
+            ),
             mask: None,
         }
     }

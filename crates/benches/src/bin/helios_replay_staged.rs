@@ -32,8 +32,8 @@ use std::{
 
 use eidos_aruco::{
     ArucoDetections, ArucoDictionaryKind, ArucoQuads, BitGridSampleMode, BitGridSamplerConfig,
-    DecodeQuadsArgs, QuadDetectionDecoder, QuadDetectionDecoderConfig, dictionary,
-    parse_bit_grid_sample_mode, scale_coord_between_levels,
+    DecodeQuadsArgs, DecodeVerificationConfig, QuadDetectionDecoder, QuadDetectionDecoderConfig,
+    dictionary, parse_bit_grid_sample_mode, scale_coord_between_levels,
 };
 use eidos_benches::{HeapCallStats, heap_counter};
 use eidos_core::{
@@ -67,6 +67,9 @@ struct Args {
     sampler: SamplerChoice,
     threshold: u8,
     stride_pad: usize,
+    /// `Some(true)` adds the default decode verification, `Some(false)`
+    /// removes it, `None` keeps the sampler choice's own setting.
+    verify: Option<bool>,
     jsonl: Option<PathBuf>,
     sets: Vec<PathBuf>,
 }
@@ -119,6 +122,7 @@ fn parse_args() -> BoxResult<Args> {
         sampler: SamplerChoice::Default,
         threshold: 128,
         stride_pad: 0,
+        verify: None,
         jsonl: None,
         sets: Vec::new(),
     };
@@ -146,6 +150,8 @@ fn parse_args() -> BoxResult<Args> {
             }
             "--threshold" => args.threshold = value("--threshold")?.parse()?,
             "--stride-pad" => args.stride_pad = value("--stride-pad")?.parse()?,
+            "--verify" => args.verify = Some(true),
+            "--no-verify" => args.verify = Some(false),
             "--jsonl" => args.jsonl = Some(PathBuf::from(value("--jsonl")?)),
             "--help" | "-h" => {
                 println!(
@@ -223,6 +229,11 @@ fn run_set(args: &Args, set: &Path) -> BoxResult<()> {
             },
         ),
     };
+    decoder = match args.verify {
+        Some(true) => decoder.with_verification(Some(DecodeVerificationConfig::default())),
+        Some(false) => decoder.with_verification(None),
+        None => decoder,
+    };
     let mask_format = MediaFormat::new(
         FourCc::R8,
         Resolution::new(half_w as u32, half_h as u32).ok_or("invalid half resolution")?,
@@ -281,8 +292,9 @@ fn run_set(args: &Args, set: &Path) -> BoxResult<()> {
         SamplerChoice::Mode(mode) => format!("{mode:?}"),
     };
     println!(
-        "== {} ({kind:?}) sampler {sampler_name} stride_pad {} ==",
+        "== {} ({kind:?}) sampler {sampler_name} verify {} stride_pad {} ==",
         set.display(),
+        decoder.verification().is_some(),
         args.stride_pad
     );
     println!(

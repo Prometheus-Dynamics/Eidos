@@ -1,21 +1,44 @@
+use super::grid::{
+    GridSource, MAX_GRID_CELLS, key_bit_for_index, otsu_dark_level, payload_key_above,
+    sample_full_grid_mean3x3, verify_decoded_grid,
+};
 use super::*;
 
 impl QuadDetectionDecoder {
+    /// Decoder with the default per-quad adaptive policy,
+    /// [`QuadDecodePolicy::default`]: 3x3-mean cells thresholded per quad
+    /// with Otsu over the whole grid, then [`DecodeVerificationConfig`].
+    ///
+    /// This default changed: it used to sample one pixel per cell against a
+    /// global threshold of 128. Use [`Self::new_with_policy`] with
+    /// [`QuadDecodePolicy::POINT_128`] to keep that behaviour.
     pub fn new(dictionary: &'static ArucoDictionary, max_correction_bits: u8) -> Self {
+        Self::new_with_policy(dictionary, max_correction_bits, QuadDecodePolicy::default())
+    }
+
+    /// Decoder for `dictionary` with one border cell and `policy`.
+    pub fn new_with_policy(
+        dictionary: &'static ArucoDictionary,
+        max_correction_bits: u8,
+        policy: QuadDecodePolicy,
+    ) -> Self {
         Self::new_with_config(
             dictionary,
             QuadDetectionDecoderConfig {
                 max_correction_bits,
                 sampler: BitGridSamplerConfig {
                     marker_size: dictionary.marker_size,
-                    threshold: 128,
+                    threshold: policy.threshold,
                     border_bits: 1,
-                    sample_mode: BitGridSampleMode::Point,
+                    sample_mode: policy.sample_mode,
                 },
             },
         )
+        .with_verification(policy.verification)
     }
 
+    /// Decoder with an explicit sampler configuration and no verification;
+    /// add it with [`Self::with_verification`].
     pub fn new_with_config(
         dictionary: &'static ArucoDictionary,
         config: QuadDetectionDecoderConfig,
@@ -27,14 +50,32 @@ impl QuadDetectionDecoder {
         Self {
             decoder: QuadDecoder::new(dictionary).max_correction_bits(config.max_correction_bits),
             sampler: BitGridSampler::new(config.sampler),
+            verification: None,
             detections: ArucoDetections::default(),
             last_report: DecodeQuadsReport::default(),
         }
     }
 
+    /// Checks every decode against its sampled grid (see
+    /// [`DecodeVerificationConfig`]); `None` turns the check off. With
+    /// verification on, decode always runs on the calling thread.
+    pub fn with_verification(mut self, verification: Option<DecodeVerificationConfig>) -> Self {
+        self.verification = verification;
+        self
+    }
+
+    pub fn verification(&self) -> Option<DecodeVerificationConfig> {
+        self.verification
+    }
+
     pub fn apply(&mut self, args: DecodeQuadsArgs<'_>) -> EidosResult<&ArucoDetections> {
-        self.last_report =
-            decode_quads_into(&self.decoder, &mut self.sampler, args, &mut self.detections)?;
+        self.last_report = decode_quads_into(
+            &self.decoder,
+            &mut self.sampler,
+            self.verification,
+            args,
+            &mut self.detections,
+        )?;
         Ok(&self.detections)
     }
 
@@ -43,7 +84,13 @@ impl QuadDetectionDecoder {
         args: DecodeQuadsArgs<'_>,
         detections: &mut ArucoDetections,
     ) -> EidosResult<()> {
-        self.last_report = decode_quads_into(&self.decoder, &mut self.sampler, args, detections)?;
+        self.last_report = decode_quads_into(
+            &self.decoder,
+            &mut self.sampler,
+            self.verification,
+            args,
+            detections,
+        )?;
         Ok(())
     }
 
@@ -55,6 +102,7 @@ impl QuadDetectionDecoder {
 fn decode_quads_into(
     decoder: &QuadDecoder,
     sampler: &mut BitGridSampler,
+    verification: Option<DecodeVerificationConfig>,
     args: DecodeQuadsArgs<'_>,
     detections: &mut ArucoDetections,
 ) -> EidosResult<DecodeQuadsReport> {
@@ -78,16 +126,26 @@ fn decode_quads_into(
             | BitGridSampleMode::Mean3x3ThresholdSweep5
             | BitGridSampleMode::Mean3x3ThresholdSweep7
     );
+    let grid_sample_mode = sampler.config.sample_mode == BitGridSampleMode::Mean3x3Otsu;
     let adaptive_rows = if adaptive_sample_mode {
         Some(luma_source(args.frame, LumaPolicy::PreferNative)?.rows()?)
     } else {
         None
     };
+    let grid_source = if grid_sample_mode || verification.is_some() {
+        Some(GridSource::from_frame(args.frame)?)
+    } else {
+        None
+    };
+    let marker_size = sampler.config.marker_size as usize;
+    let border_bits = sampler.config.border_bits as usize;
+    let sample_size = marker_size + border_bits * 2;
     #[cfg(feature = "rayon")]
     let parallel_min_quads = crate::runtime_env::decode_parallel_adaptive_min_quads();
     #[cfg(feature = "rayon")]
     {
         if adaptive_sample_mode
+            && verification.is_none()
             && parallel_adaptive_contiguous_supported(sampler.config.sample_mode)
             && args.quads.items.len() >= parallel_min_quads
             && let Some(rows) = adaptive_rows.as_ref()
@@ -114,6 +172,7 @@ fn decode_quads_into(
             }
         }
     }
+    let mut grid = [0u8; MAX_GRID_CELLS];
     for quad in &args.quads.items {
         if quad
             .corners
@@ -123,7 +182,18 @@ fn decode_quads_into(
             report.sampler_out_of_bounds_count =
                 report.sampler_out_of_bounds_count.saturating_add(1);
         }
-        let sampled = if adaptive_sample_mode {
+        let mut grid_count = 0usize;
+        let sampled = if let (true, Some(source)) = (grid_sample_mode, grid_source) {
+            grid_count = sample_full_grid_mean3x3(source, quad, sample_size, &mut grid)?;
+            otsu_grid_decode(
+                decoder,
+                &grid[..grid_count],
+                sample_size,
+                border_bits,
+                marker_size,
+                sampler.config.threshold,
+            )
+        } else if adaptive_sample_mode {
             let mut values = [0u8; 49];
             let rows = adaptive_rows.expect("adaptive rows are initialized");
             if sampler.config.sample_mode == BitGridSampleMode::Mean3x3BorderSweep3 {
@@ -190,6 +260,30 @@ fn decode_quads_into(
                 continue;
             }
         };
+        if let (Some(config), Some(source)) = (verification, grid_source) {
+            if grid_count == 0 {
+                grid_count = sample_full_grid_mean3x3(source, quad, sample_size, &mut grid)?;
+            }
+            let verified = decoder
+                .expected_key(decoded.id, decoded.rotation)
+                .is_some_and(|expected_key| {
+                    verify_decoded_grid(
+                        &grid[..grid_count],
+                        sample_size,
+                        border_bits,
+                        marker_size,
+                        expected_key,
+                        decoder.max_correction_bits,
+                        config,
+                    )
+                });
+            if !verified {
+                report.rejected_count = report.rejected_count.saturating_add(1);
+                report.verification_reject_count =
+                    report.verification_reject_count.saturating_add(1);
+                continue;
+            }
+        }
         detections.items.push(ArucoDetection2d {
             id: decoded.id,
             rotation: decoded.rotation,
@@ -203,6 +297,29 @@ fn decode_quads_into(
         detections.items.capacity() * std::mem::size_of::<ArucoDetection2d>();
     report.packed_marker_scratch_bytes = std::mem::size_of::<[u8; 7]>();
     Ok(report)
+}
+
+/// Per-quad Otsu decode of a full sampled grid. When every cell has the same
+/// value there is no split and the fixed `threshold` decides.
+fn otsu_grid_decode(
+    decoder: &QuadDecoder,
+    grid: &[u8],
+    sample_size: usize,
+    border_bits: usize,
+    marker_size: usize,
+    threshold: u8,
+) -> Result<DecodedMarker, DecodeReject> {
+    let dark_level = match otsu_dark_level(grid) {
+        Some(level) => i16::from(level),
+        None => i16::from(threshold) - 1,
+    };
+    decoder.decode_packed_key(payload_key_above(
+        grid,
+        sample_size,
+        border_bits,
+        marker_size,
+        dark_level,
+    ))
 }
 
 #[cfg(feature = "rayon")]
@@ -804,13 +921,4 @@ fn threshold_key_from_values(values: &[u8], threshold: u8, byte_count: usize) ->
         }
     }
     key
-}
-
-fn key_bit_for_index(index: usize, byte_count: usize) -> u64 {
-    let byte_index = index / 8;
-    if byte_index >= byte_count {
-        return 0;
-    }
-    let bit_in_byte = 7 - (index & 7);
-    1u64 << ((byte_count - 1 - byte_index) * 8 + bit_in_byte)
 }

@@ -30,6 +30,8 @@ fn main() -> EidosResult<()> {
                     eidos::contour::ContourTraceAlgorithm::SuzukiAbeExternalBorderFollowing,
                 ..detectors::aruco::CandidateQuadFinderConfig::default()
             },
+            // One pixel per bit cell: sample single pixels against 128.
+            decode: detectors::aruco::QuadDecodePolicy::POINT_128,
         });
     let detections = detector.apply(&frame)?;
 

@@ -1,3 +1,6 @@
+use super::grid::{
+    GridSource, MAX_GRID_CELLS, otsu_dark_level, payload_bytes_above, sample_full_grid_mean3x3,
+};
 use super::*;
 
 impl BitGridSampler {
@@ -21,8 +24,27 @@ impl BitGridSampler {
         let border_bits = self.config.border_bits as usize;
         let sample_size = marker_size + border_bits * 2;
         let quad = sample_quad_from_aruco(args.quad);
-        if self.config.sample_mode == BitGridSampleMode::Mean3x3Otsu
-            || self.config.sample_mode == BitGridSampleMode::Mean3x3BestHamming
+        if self.config.sample_mode == BitGridSampleMode::Mean3x3Otsu {
+            let mut grid = [0u8; MAX_GRID_CELLS];
+            let count = sample_full_grid_mean3x3(
+                GridSource::from_frame(args.frame)?,
+                args.quad,
+                sample_size,
+                &mut grid,
+            )?;
+            let dark_level = match otsu_dark_level(&grid[..count]) {
+                Some(level) => i16::from(level),
+                None => i16::from(self.config.threshold) - 1,
+            };
+            return Ok(payload_bytes_above(
+                &grid[..count],
+                sample_size,
+                border_bits,
+                marker_size,
+                dark_level,
+            ));
+        }
+        if self.config.sample_mode == BitGridSampleMode::Mean3x3BestHamming
             || self.config.sample_mode == BitGridSampleMode::Mean3x3MinMax
             || self.config.sample_mode == BitGridSampleMode::Mean3x3ThresholdSweep5
             || self.config.sample_mode == BitGridSampleMode::Mean3x3ThresholdSweep7

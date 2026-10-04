@@ -12,6 +12,7 @@ pub use eidos_aruco::{
     ArucoMaskPrep, ArucoMaskPrepArgs, ArucoMaskPrepConfig, CandidateQuadFinder,
     CandidateQuadFinderArgs, CandidateQuadFinderCompactRunBandsRoiArgs, CandidateQuadFinderConfig,
     CandidateQuadFinderReport, CandidateQuadFinderRoiArgs, CandidateQuadTiming,
+    DecodeVerificationConfig, QuadDecodePolicy,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -20,6 +21,11 @@ pub struct ArucoDetectorConfig {
     pub max_correction_bits: u8,
     pub mask: ArucoMaskPrepConfig,
     pub quads: CandidateQuadFinderConfig,
+    /// Bit sampling and verification of the decode stage. The default is
+    /// the per-quad adaptive [`QuadDecodePolicy::ADAPTIVE`]; before it the
+    /// detector decoded with [`QuadDecodePolicy::POINT_128`], which stays
+    /// available here.
+    pub decode: QuadDecodePolicy,
 }
 
 impl Default for ArucoDetectorConfig {
@@ -29,6 +35,7 @@ impl Default for ArucoDetectorConfig {
             max_correction_bits: dictionary(ArucoDictionaryKind::Aruco4x4_50).max_correction_bits,
             mask: ArucoMaskPrepConfig::default(),
             quads: CandidateQuadFinderConfig::default(),
+            decode: QuadDecodePolicy::default(),
         }
     }
 }

@@ -2,6 +2,7 @@ use super::*;
 use eidos_core::FrameLease;
 use eidos_test_fixtures::{FixtureSize, FrameFixture};
 
+mod decode_policy;
 mod dedup;
 mod final_geometry_cleanup;
 mod grid_evidence;
@@ -300,13 +301,19 @@ fn quad_detection_decoder_returns_structured_detection() {
     let quad = unit_quad_6x6();
     let quads = ArucoQuads { items: vec![quad] };
 
-    let detections = QuadDetectionDecoder::new(dict, dict.max_correction_bits)
-        .apply(DecodeQuadsArgs {
-            frame: &frame,
-            quads: &quads,
-        })
-        .expect("decode")
-        .clone();
+    // One pixel per cell: the 3x3-mean default would blur neighbouring
+    // cells, so decode with the explicit point policy.
+    let detections = QuadDetectionDecoder::new_with_policy(
+        dict,
+        dict.max_correction_bits,
+        crate::QuadDecodePolicy::POINT_128,
+    )
+    .apply(DecodeQuadsArgs {
+        frame: &frame,
+        quads: &quads,
+    })
+    .expect("decode")
+    .clone();
 
     assert_eq!(
         detections.items,

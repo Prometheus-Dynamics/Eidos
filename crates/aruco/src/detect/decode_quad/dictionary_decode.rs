@@ -88,6 +88,32 @@ impl QuadDecoder {
         )
     }
 
+    /// Packed key of marker `id` at `rotation`, as `decode_packed_key`
+    /// matches it.
+    pub(crate) fn expected_key(&self, id: u32, rotation: u8) -> Option<u64> {
+        let mut remaining = id as usize;
+        let mut marker = None;
+        for chunk in self.dictionary.marker_chunks {
+            if remaining < chunk.len() {
+                marker = chunk.get(remaining).filter(|marker| marker.id == id);
+                break;
+            }
+            remaining -= chunk.len();
+        }
+        let marker = match marker {
+            Some(marker) => marker,
+            None => self
+                .dictionary
+                .marker_iter()
+                .find(|marker| marker.id == id)?,
+        };
+        let bytes = marker.rotations.get(usize::from(rotation))?;
+        Some(exact_lookup_key(
+            *bytes,
+            packed_marker_bytes(self.dictionary.marker_size),
+        ))
+    }
+
     pub fn decode_bits(&self, bits: &BitGrid) -> Result<DecodedMarker, DecodeReject> {
         if bits.size != self.dictionary.marker_size {
             return Err(DecodeReject::WrongSize {
