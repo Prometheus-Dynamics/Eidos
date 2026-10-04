@@ -455,6 +455,18 @@ fn run_set(args: &Args, set: &Path) -> BoxResult<()> {
         print_heap("mask_prep", mask_heap);
         print_heap("quads", quads_heap);
         print_heap("decode", decode_heap);
+        if args.validate_stage {
+            let (_, validate_heap) = counter.measure_call(|| {
+                validator.apply_into(
+                    MarkerValidateArgs {
+                        frame: &frame.full,
+                        detections: &detections,
+                    },
+                    &mut validated,
+                )
+            });
+            print_heap("validate", validate_heap);
+        }
         if args.refine {
             let (_, refine_heap) = counter.measure_call(|| {
                 refiner.apply_into(
