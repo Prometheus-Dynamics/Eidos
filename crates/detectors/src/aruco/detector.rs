@@ -13,7 +13,15 @@ impl ArucoDetector {
                 config.decode,
             ),
             mask: None,
+            report: DetectorPipelineReport::default(),
         }
+    }
+
+    /// The stage report of the last call, kept in the detector so
+    /// [`ArucoDetector::apply_into`] reuses its storage instead of building
+    /// a new report per call.
+    pub fn last_report(&self) -> &DetectorPipelineReport {
+        &self.report
     }
 
     pub fn config(&self) -> ArucoDetectorConfig {
@@ -28,16 +36,23 @@ impl ArucoDetector {
 
     pub fn apply_with_report(&mut self, frame: &FrameLease) -> EidosResult<ArucoDetectorOutput> {
         let mut detections = ArucoDetections::default();
-        let report = self.apply_inner_into(frame, None, &mut detections)?;
-        Ok(ArucoDetectorOutput { detections, report })
+        self.apply_inner_into(frame, None, &mut detections)?;
+        Ok(ArucoDetectorOutput {
+            detections,
+            report: self.report.clone(),
+        })
     }
 
+    /// Detects markers in `frame` into `detections`, reusing the mask,
+    /// quad, decode and report storage held by the detector: once warmed up
+    /// on a frame size it makes no heap allocations. The stage report stays
+    /// readable through [`ArucoDetector::last_report`].
     pub fn apply_into(
         &mut self,
         frame: &FrameLease,
         detections: &mut ArucoDetections,
     ) -> EidosResult<()> {
-        self.apply_inner_into(frame, None, detections).map(|_| ())
+        self.apply_inner_into(frame, None, detections)
     }
 
     pub fn apply_into_with_report(
@@ -45,7 +60,8 @@ impl ArucoDetector {
         frame: &FrameLease,
         detections: &mut ArucoDetections,
     ) -> EidosResult<DetectorPipelineReport> {
-        self.apply_inner_into(frame, None, detections)
+        self.apply_inner_into(frame, None, detections)?;
+        Ok(self.report.clone())
     }
 
     pub fn apply_roi(&mut self, args: ArucoDetectorRoiArgs<'_>) -> EidosResult<ArucoDetections> {
@@ -60,8 +76,11 @@ impl ArucoDetector {
     ) -> EidosResult<ArucoDetectorOutput> {
         validate_detector_roi(args.frame, args.roi)?;
         let mut detections = ArucoDetections::default();
-        let report = self.apply_inner_into(args.frame, Some(args.roi), &mut detections)?;
-        Ok(ArucoDetectorOutput { detections, report })
+        self.apply_inner_into(args.frame, Some(args.roi), &mut detections)?;
+        Ok(ArucoDetectorOutput {
+            detections,
+            report: self.report.clone(),
+        })
     }
 
     pub fn apply_roi_into(
@@ -71,7 +90,6 @@ impl ArucoDetector {
     ) -> EidosResult<()> {
         validate_detector_roi(args.frame, args.roi)?;
         self.apply_inner_into(args.frame, Some(args.roi), detections)
-            .map(|_| ())
     }
 
     pub fn apply_roi_into_with_report(
@@ -80,7 +98,8 @@ impl ArucoDetector {
         detections: &mut ArucoDetections,
     ) -> EidosResult<DetectorPipelineReport> {
         validate_detector_roi(args.frame, args.roi)?;
-        self.apply_inner_into(args.frame, Some(args.roi), detections)
+        self.apply_inner_into(args.frame, Some(args.roi), detections)?;
+        Ok(self.report.clone())
     }
 
     fn apply_inner_into(
@@ -88,8 +107,9 @@ impl ArucoDetector {
         frame: &FrameLease,
         candidate_roi: Option<FrameRoi>,
         detections: &mut ArucoDetections,
-    ) -> EidosResult<DetectorPipelineReport> {
-        let mut report = DetectorPipelineReport::default();
+    ) -> EidosResult<()> {
+        let report = &mut self.report;
+        report.clear();
         ensure_mask(&mut self.mask, frame)?;
         let mask = self
             .mask
@@ -179,7 +199,7 @@ impl ArucoDetector {
             reject_count: 0,
         });
 
-        Ok(report)
+        Ok(())
     }
 }
 

@@ -92,7 +92,7 @@ pub use aruco3::{
 pub use candidate_quads::{
     CandidateQuadFinder, CandidateQuadFinderArgs, CandidateQuadFinderCompactRunBandsRoiArgs,
     CandidateQuadFinderConfig, CandidateQuadFinderReport, CandidateQuadFinderRoiArgs,
-    CandidateQuadTiming,
+    CandidateQuadRunsReport, CandidateQuadTiming,
 };
 pub use decode::{
     BitGrid, BitGridSampleMode, BitGridSampler, BitGridSamplerArgs, BitGridSamplerConfig,
@@ -116,6 +116,7 @@ pub use detection_dedup::{
     variant_detections_support_each_other,
 };
 pub use dictionary::{detector_boundary, dictionary, hamming_bytes};
+pub use eidos_mask::{CompactRunImage, RowRun};
 pub use family_grid_discriminator::{
     FamilyGridDiscrimination, FamilyGridDiscriminator, FamilyGridDiscriminatorArgs,
     FamilyGridDiscriminatorConfig, FamilyGridDiscriminatorError, FamilyGridLargerLatticeWitness,

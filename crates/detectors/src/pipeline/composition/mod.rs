@@ -78,6 +78,14 @@ pub struct DetectorPipelineReport {
 }
 
 impl DetectorPipelineReport {
+    /// Empties the report but keeps its storage, so a detector can refill
+    /// one report per call without allocating.
+    pub fn clear(&mut self) {
+        self.diagnostics.clear();
+        self.breakdowns.clear();
+        self.timings.clear();
+    }
+
     pub fn push_diagnostic(&mut self, diagnostic: StageDiagnostic) {
         self.diagnostics.push(diagnostic);
     }

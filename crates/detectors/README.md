@@ -33,3 +33,35 @@ Detector code must not own:
 
 The practical rule: if an operation can be benchmarked, tested, named, or reused
 outside one detector, it is not detector code.
+
+## ArUco stages
+
+`ArucoDetector` runs three stages that are also public on their own, so a
+caller can schedule them separately (for example threshold and quads on a
+half-size plane, decode on the full frame):
+
+1. `ArucoMaskPrep` — adaptive-mean threshold, inverted by default.
+2. `CandidateQuadFinder` — outer contours of the foreground, reduced to
+   convex quads.
+3. `QuadDetectionDecoder` — bit-grid sampling and dictionary decode.
+
+Between stages 1 and 2 the foreground can travel as a byte mask or as
+per-row runs:
+
+- `ArucoMaskPrep::apply` writes a `MaskFrame`; `CandidateQuadFinder::apply`
+  reads it.
+- `ArucoMaskPrep::apply_runs_into` writes a `CompactRunImage` (per-row
+  `RowRun { start_x, end_x }` with row offsets) without writing a mask;
+  `CandidateQuadFinder::apply_runs_into` reads it. The runs are exactly the
+  runs of the mask `apply` would write, and the quads are exactly the quads
+  `apply` finds on that mask, in the same order. The run path joins runs
+  into 8-connected components, drops components whose bounding box is below
+  the finder's `min_width`/`min_height` before tracing, and traces only the
+  survivors.
+
+Every `apply_into`-style call (`ArucoMaskPrep::apply`/`apply_runs_into`,
+`CandidateQuadFinder::apply`/`apply_runs_into`, `ArucoDetector::apply_into`)
+reuses scratch held by the stage and makes no heap allocation once warmed up
+on a frame size; `tests/aruco_stage_allocations.rs` checks this with a
+counting allocator. `ArucoDetector::apply_into` keeps its stage report in the
+detector (`last_report`); the `*_with_report` calls return a copy.

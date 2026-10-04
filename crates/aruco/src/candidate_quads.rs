@@ -5,7 +5,7 @@ use eidos_contour::{
     CompactRunRoiQuadTracer, ContourCandidateQuadFinder, ContourCandidateQuadFinderArgs,
     ContourCandidateQuadFinderCompactRunBandsRoiArgs, ContourCandidateQuadFinderConfig,
     ContourCandidateQuadFinderReport, ContourCandidateQuadFinderRoiArgs,
-    ContourCandidateQuadTiming, PointF, QuadCandidate,
+    ContourCandidateQuadRunsReport, ContourCandidateQuadTiming, PointF, QuadCandidate,
 };
 use eidos_core::{CvMetricsLevel, MaskFrame};
 use eidos_frame::FrameRoi;
@@ -14,6 +14,7 @@ use eidos_mask::CompactRunImage;
 pub type CandidateQuadFinderConfig = ContourCandidateQuadFinderConfig;
 pub type CandidateQuadTiming = ContourCandidateQuadTiming;
 pub type CandidateQuadFinderReport = ContourCandidateQuadFinderReport;
+pub type CandidateQuadRunsReport = ContourCandidateQuadRunsReport;
 
 pub struct CandidateQuadFinder {
     inner: ContourCandidateQuadFinder,
@@ -66,6 +67,30 @@ impl CandidateQuadFinder {
             .apply(ContourCandidateQuadFinderArgs { mask: args.mask })?;
         map_candidates_to_quads(candidates.items.as_slice(), &mut self.quads);
         Ok((&self.quads, report))
+    }
+
+    /// Replaces `dst` with the candidate quads of the foreground runs
+    /// `runs`, as produced by [`crate::ArucoMaskPrep::apply_runs_into`].
+    ///
+    /// The quads are the ones [`CandidateQuadFinder::apply`] returns for a
+    /// byte mask holding the same foreground, in the same order; no mask or
+    /// label map is built. Components whose bounding box is below the
+    /// configured `min_width`/`min_height` are dropped before tracing. Needs
+    /// the default external-only Suzuki-Abe contour algorithm. Scratch lives
+    /// in the finder and `dst` is reused, so steady state makes no heap
+    /// allocations.
+    pub fn apply_runs_into(
+        &mut self,
+        runs: &CompactRunImage,
+        dst: &mut ArucoQuads,
+    ) -> EidosResult<CandidateQuadRunsReport> {
+        self.candidate_buffer.clear();
+        let report = self
+            .inner
+            .apply_runs_quads_into(runs, &mut self.candidate_buffer)?;
+        dst.items.clear();
+        append_candidates_to_quads(self.candidate_buffer.as_slice(), dst)?;
+        Ok(report)
     }
 
     pub fn apply_roi(

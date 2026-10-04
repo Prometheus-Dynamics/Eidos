@@ -11,8 +11,8 @@ use eidos_frame::FrameRoi;
 pub use eidos_aruco::{
     ArucoMaskPrep, ArucoMaskPrepArgs, ArucoMaskPrepConfig, CandidateQuadFinder,
     CandidateQuadFinderArgs, CandidateQuadFinderCompactRunBandsRoiArgs, CandidateQuadFinderConfig,
-    CandidateQuadFinderReport, CandidateQuadFinderRoiArgs, CandidateQuadTiming,
-    MarkerValidationConfig, QuadDecodePolicy,
+    CandidateQuadFinderReport, CandidateQuadFinderRoiArgs, CandidateQuadRunsReport,
+    CandidateQuadTiming, CompactRunImage, MarkerValidationConfig, QuadDecodePolicy, RowRun,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -46,6 +46,7 @@ pub struct ArucoDetector {
     quad_finder: CandidateQuadFinder,
     decoder: QuadDetectionDecoder,
     mask: Option<MaskFrame>,
+    report: DetectorPipelineReport,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

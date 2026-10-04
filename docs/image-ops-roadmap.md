@@ -156,6 +156,50 @@ OpenCV `cornerSubPix`. Open: CM5 timing of decode, validation and
 refinement (host: about 0.03-0.04 ms decode, 0.01 ms separate validation,
 0.09-0.15 ms refinement for three markers).
 
+## 1c. ArUco stage seam: foreground runs (2026-10-04)
+
+The ArUco stages can hand the foreground from threshold to quads as runs
+instead of a byte mask, and every stage call is allocation-free once warm.
+
+- **Seam type.** `eidos_mask::CompactRunImage` (re-exported from
+  `eidos-aruco` and `eidos-detectors`): per-row `RowRun { start_x, end_x }`
+  with row offsets, reused across frames.
+- **Threshold to runs.** `ArucoMaskPrep::apply_runs_into` thresholds
+  straight into runs; no mask is written. x86 gained an AVX2 run row
+  (16 pixels per step, runs cut from 64-pixel bit words); the portable
+  `simd` route thresholds each row with the mask route's window kernel into
+  a one-row buffer. Tests prove the runs equal the mask's runs for widths
+  1-97, strided sources, NV12/YUYV, radii 1-7, both polarities, and on
+  x86, `simd` and NEON (qemu).
+- **Runs to quads.** `CandidateQuadFinder::apply_runs_into` joins runs into
+  8-connected components by union-find, drops components whose bounding box
+  is under `min_width`/`min_height` before tracing, paints the survivors
+  into a one-bit plane and replays the byte-mask route's Suzuki-Abe scan on
+  them. The quads are identical, in order, to `CandidateQuadFinder::apply`
+  on the same mask (random masks, synthetic marker scenes, and 40 real
+  640x400 camera frames). That route emits some hole borders as contours
+  (it marks a border pixel whenever its right neighbour is background), and
+  the run path reproduces that exactly.
+- **Byte-mask route, same outputs, faster.** External-only Suzuki-Abe
+  tracing no longer restarts the frame with 16-bit labels after 126
+  borders; labels only need to mean "visited" there. That alone took the
+  candidate-quad stage on 640x400 camera frames from 0.48 to 0.23 ms on the
+  host.
+- **Fixes found on the way.** The NEON adaptive-mean run rows read every
+  other pixel set (`0x0f0f...` nibbles) as a full span and dropped the gaps;
+  the x86 and NEON radius-5 run rows disagreed with the mask route, so runs
+  now take the mask route's window rows wherever the mask does; the contour
+  mask copy treated a `0x01` byte after a `0x00` byte as background.
+- **Host numbers** (Ryzen, `simd,x86`, one pinned core, 20 + 20 camera
+  frames at 640x400, p50): mask prep 0.065 ms, runs prep 0.086 ms;
+  candidate quads 0.48 ms before, 0.22-0.23 ms on the mask route now,
+  0.19-0.21 ms on the run route.
+- **Allocations.** `tests/aruco_stage_allocations.rs` in `eidos-detectors`
+  counts zero heap allocations per call at 1280x800 and 640x400 for mask
+  prep, quads (mask and runs) and `ArucoDetector::apply_into`.
+- **Pending.** CM5 timing of `aruco_quad_stage` (cross-built with
+  `neon,simd`).
+
 ## 1. Remaining work at a glance
 
 ### Scope headline

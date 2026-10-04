@@ -55,6 +55,10 @@ name = "eidos_contour_dump"
 path = "src/bin/eidos_contour_dump.rs"
 
 [[bin]]
+name = "aruco_quad_stage"
+path = "src/bin/aruco_quad_stage.rs"
+
+[[bin]]
 name = "mask_dump_compare"
 path = "src/bin/mask_dump_compare.rs"
 

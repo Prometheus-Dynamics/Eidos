@@ -2,7 +2,7 @@ use crate::EidosResult;
 use eidos_core::{FrameLease, MaskFrame};
 use eidos_mask::{
     AdaptiveMeanThreshold, AdaptiveMeanThresholdDiagnostics, AdaptiveThresholdConfig,
-    ThresholdArgs, ThresholdPolarity,
+    CompactRunImage, ThresholdArgs, ThresholdPolarity,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -59,17 +59,38 @@ impl ArucoMaskPrep {
         Ok(())
     }
 
+    /// Thresholds `src` straight into per-row foreground runs, without
+    /// writing a byte mask.
+    ///
+    /// `dst` holds exactly the runs of the nonzero pixels that
+    /// [`ArucoMaskPrep::apply`] would write for the same source, and is the
+    /// input of [`crate::CandidateQuadFinder::apply_runs_into`]. It is
+    /// resized to the source dimensions and reused across calls, so steady
+    /// state makes no heap allocations.
+    pub fn apply_runs_into(
+        &mut self,
+        src: &FrameLease,
+        dst: &mut CompactRunImage,
+    ) -> EidosResult<()> {
+        self.threshold
+            .apply_compact_runs_with_polarity(src, dst, self.polarity())
+    }
+
+    fn polarity(&self) -> ThresholdPolarity {
+        if self.invert {
+            ThresholdPolarity::BinaryInv
+        } else {
+            ThresholdPolarity::Binary
+        }
+    }
+
     pub fn apply_row_range(
         &mut self,
         args: ArucoMaskPrepArgs<'_>,
         row_start: usize,
         row_end: usize,
     ) -> EidosResult<()> {
-        let polarity = if self.invert {
-            ThresholdPolarity::BinaryInv
-        } else {
-            ThresholdPolarity::Binary
-        };
+        let polarity = self.polarity();
         self.threshold.apply_row_range_with_polarity(
             ThresholdArgs {
                 src: args.src,
