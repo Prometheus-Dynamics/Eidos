@@ -1,8 +1,8 @@
-//! HeliOS replay harness for the staged ArUco pipeline.
+//! Replay harness for the staged ArUco pipeline.
 //!
-//! Port of HeliOS's `reference/staged.rs`: `ArucoMaskPrep` and
-//! `CandidateQuadFinder` run on a 2x box-downsized plane (what the device ISP
-//! provides), the quads are rescaled with `scale_coord_between_levels`, and
+//! The pyramid pattern of `video_aruco_pyramid_pipeline`: `ArucoMaskPrep` and
+//! `CandidateQuadFinder` run on a 2x box-downsized plane (what a camera ISP
+//! can provide), the quads are rescaled with `scale_coord_between_levels`, and
 //! `QuadDetectionDecoder::apply_into` decodes them on the full frame. Scratch
 //! and outputs are reused across frames and everything runs on one thread.
 //!
@@ -13,10 +13,17 @@
 //! and corner error against truth.
 //!
 //! ```text
-//! helios_replay_staged [--dict auto|4x4_50|36h11] [--runs N] [--warmup N]
+//! aruco_replay_staged [--dict auto|4x4_50|36h11] [--runs N] [--warmup N]
 //!     [--sampler default|point|mean3x3|otsu|best-hamming|...] [--threshold T]
+//!     [--verify|--no-verify] [--refine] [--reference SET:JSON]
 //!     [--stride-pad BYTES] [--jsonl OUT] SET_DIR...
 //! ```
+//!
+//! `--refine` adds the `CornerRefiner` stage on the full frame and reports
+//! the refined corner error. `--reference SET:JSON` compares corners with a
+//! reference detector's for the set whose directory name is `SET`, for
+//! example OpenCV ArUco with `cornerSubPix`; the JSON maps each frame file
+//! name to `{"<id>": [[x, y]; 4]}`.
 //!
 //! Pin it to one core (`taskset -c 4`) for timing. When the
 //! `tools/heap_counter` shim is preloaded, one steady-state call of every stage
@@ -32,8 +39,9 @@ use std::{
 
 use eidos_aruco::{
     ArucoDetections, ArucoDictionaryKind, ArucoQuads, BitGridSampleMode, BitGridSamplerConfig,
-    DecodeQuadsArgs, DecodeVerificationConfig, QuadDetectionDecoder, QuadDetectionDecoderConfig,
-    dictionary, parse_bit_grid_sample_mode, scale_coord_between_levels,
+    CornerRefineArgs, CornerRefiner, DecodeQuadsArgs, DecodeVerificationConfig,
+    QuadDetectionDecoder, QuadDetectionDecoderConfig, RefinedCorners, dictionary,
+    parse_bit_grid_sample_mode, scale_coord_between_levels,
 };
 use eidos_benches::{HeapCallStats, heap_counter};
 use eidos_core::{
@@ -70,6 +78,8 @@ struct Args {
     /// `Some(true)` adds the default decode verification, `Some(false)`
     /// removes it, `None` keeps the sampler choice's own setting.
     verify: Option<bool>,
+    refine: bool,
+    references: Vec<(String, PathBuf)>,
     jsonl: Option<PathBuf>,
     sets: Vec<PathBuf>,
 }
@@ -87,13 +97,17 @@ struct Frame {
     width: usize,
     height: usize,
     truth: TruthEntry,
+    reference: HashMap<u32, Quad>,
 }
+
+type Quad = [[f32; 2]; 4];
 
 #[derive(Default)]
 struct Timings {
     mask: Vec<f64>,
     quads: Vec<f64>,
     decode: Vec<f64>,
+    refine: Vec<f64>,
     total: Vec<f64>,
 }
 
@@ -103,7 +117,15 @@ struct Accuracy {
     found: usize,
     duplicates: usize,
     false_positives: usize,
-    corner_errors: Vec<f64>,
+    coarse_vs_truth: Vec<f64>,
+    refined_vs_truth: Vec<f64>,
+    coarse_vs_reference: Vec<f64>,
+    refined_vs_reference: Vec<f64>,
+    reference_vs_truth: Vec<f64>,
+    unrefined: usize,
+    /// Counts of (decoded rotation, cyclic shift that aligns the corners
+    /// with truth), to check the corner order convention.
+    rotation_shift: [[usize; 4]; 4],
 }
 
 fn main() -> BoxResult<()> {
@@ -123,6 +145,8 @@ fn parse_args() -> BoxResult<Args> {
         threshold: 128,
         stride_pad: 0,
         verify: None,
+        refine: false,
+        references: Vec::new(),
         jsonl: None,
         sets: Vec::new(),
     };
@@ -152,11 +176,18 @@ fn parse_args() -> BoxResult<Args> {
             "--stride-pad" => args.stride_pad = value("--stride-pad")?.parse()?,
             "--verify" => args.verify = Some(true),
             "--no-verify" => args.verify = Some(false),
+            "--refine" => args.refine = true,
+            "--reference" => {
+                let spec = value("--reference")?;
+                let (set, path) = spec.split_once(':').ok_or("--reference needs SET:JSON")?;
+                args.references.push((set.to_owned(), PathBuf::from(path)));
+            }
             "--jsonl" => args.jsonl = Some(PathBuf::from(value("--jsonl")?)),
             "--help" | "-h" => {
                 println!(
-                    "helios_replay_staged [--dict auto|4x4_50|36h11] [--runs N] [--warmup N] \
-                     [--sampler default|MODE] [--threshold T] [--stride-pad BYTES] \
+                    "aruco_replay_staged [--dict auto|4x4_50|36h11] [--runs N] [--warmup N] \
+                     [--sampler default|MODE] [--threshold T] [--verify|--no-verify] \
+                     [--refine] [--reference SET:JSON] [--stride-pad BYTES] \
                      [--jsonl OUT] SET_DIR..."
                 );
                 std::process::exit(0);
@@ -191,6 +222,14 @@ fn run_set(args: &Args, set: &Path) -> BoxResult<()> {
             }
         }
     };
+    let set_name = set
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or_default();
+    let mut reference = match args.references.iter().find(|(name, _)| name == set_name) {
+        Some((_, path)) => load_reference(path)?,
+        None => HashMap::new(),
+    };
     let mut names: Vec<&String> = truth.keys().collect();
     names.sort();
     let mut frames = Vec::with_capacity(names.len());
@@ -204,6 +243,7 @@ fn run_set(args: &Args, set: &Path) -> BoxResult<()> {
             width: image.width,
             height: image.height,
             truth: truth[name].clone(),
+            reference: reference.remove(name.as_str()).unwrap_or_default(),
         });
     }
     let Some(first) = frames.first() else {
@@ -243,6 +283,8 @@ fn run_set(args: &Args, set: &Path) -> BoxResult<()> {
         MaskFrame::from_frame_unchecked(FrameLease::allocate_host_owned(mask_format, 0)?);
     let mut scaled = ArucoQuads::default();
     let mut detections = ArucoDetections::default();
+    let mut refiner = CornerRefiner::default();
+    let mut refined = RefinedCorners::default();
 
     let mut timings = Timings::default();
     let mut accuracy = Accuracy::default();
@@ -271,15 +313,29 @@ fn run_set(args: &Args, set: &Path) -> BoxResult<()> {
                 &mut detections,
             )?;
             let t3 = Instant::now();
+            if args.refine {
+                refiner.apply_into(
+                    CornerRefineArgs {
+                        frame: &frame.full,
+                        detections: &detections,
+                    },
+                    &mut refined,
+                )?;
+            }
+            let t4 = Instant::now();
             if timed {
                 timings.mask.push(ms(t1 - t0));
                 timings.quads.push(ms(t2 - t1));
                 timings.decode.push(ms(t3 - t2));
-                timings.total.push(ms(t3 - t0));
+                if args.refine {
+                    timings.refine.push(ms(t4 - t3));
+                }
+                timings.total.push(ms(t4 - t0));
             }
             if run == 0 {
                 quad_count += scaled.items.len();
-                score_frame(frame, &detections, &mut accuracy);
+                let refined = args.refine.then_some(&refined);
+                score_frame(frame, &detections, refined, &mut accuracy);
                 if let Some(out) = jsonl.as_mut() {
                     write_jsonl(out, frame, &detections)?;
                 }
@@ -307,10 +363,30 @@ fn run_set(args: &Args, set: &Path) -> BoxResult<()> {
         "recall {}/{}  false_positives {}  duplicates {}",
         accuracy.found, accuracy.placed, accuracy.false_positives, accuracy.duplicates
     );
-    print_errors("corner_err_vs_truth", &mut accuracy.corner_errors);
+    print_errors("coarse_vs_truth", &mut accuracy.coarse_vs_truth);
+    if args.refine {
+        print_errors("refined_vs_truth", &mut accuracy.refined_vs_truth);
+        println!("refine_fallbacks {}", accuracy.unrefined);
+    }
+    if !accuracy.coarse_vs_reference.is_empty() {
+        print_errors("coarse_vs_reference", &mut accuracy.coarse_vs_reference);
+        if args.refine {
+            print_errors("refined_vs_reference", &mut accuracy.refined_vs_reference);
+        }
+        print_errors("reference_vs_truth", &mut accuracy.reference_vs_truth);
+    }
+    if accuracy
+        .rotation_shift
+        .iter()
+        .flatten()
+        .any(|count| *count > 0)
+    {
+        println!("rotation_vs_truth_shift {:?}", accuracy.rotation_shift);
+    }
     print_times("mask_prep", &mut timings.mask);
     print_times("quads", &mut timings.quads);
     print_times("decode", &mut timings.decode);
+    print_times("refine", &mut timings.refine);
     print_times("total", &mut timings.total);
 
     if let Some(counter) = heap_counter() {
@@ -340,6 +416,18 @@ fn run_set(args: &Args, set: &Path) -> BoxResult<()> {
         print_heap("mask_prep", mask_heap);
         print_heap("quads", quads_heap);
         print_heap("decode", decode_heap);
+        if args.refine {
+            let (_, refine_heap) = counter.measure_call(|| {
+                refiner.apply_into(
+                    CornerRefineArgs {
+                        frame: &frame.full,
+                        detections: &detections,
+                    },
+                    &mut refined,
+                )
+            });
+            print_heap("refine", refine_heap);
+        }
     }
     let status = fs::read_to_string("/proc/self/status").unwrap_or_default();
     println!(
@@ -372,10 +460,15 @@ fn rescale_quads(
     }
 }
 
-fn score_frame(frame: &Frame, detections: &ArucoDetections, accuracy: &mut Accuracy) {
+fn score_frame(
+    frame: &Frame,
+    detections: &ArucoDetections,
+    refined: Option<&RefinedCorners>,
+    accuracy: &mut Accuracy,
+) {
     accuracy.placed += frame.truth.placed.len();
     let mut seen = Vec::with_capacity(detections.items.len());
-    for detection in &detections.items {
+    for (index, detection) in detections.items.iter().enumerate() {
         if !frame.truth.placed.contains(&detection.id) {
             accuracy.false_positives += 1;
             continue;
@@ -386,12 +479,33 @@ fn score_frame(frame: &Frame, detections: &ArucoDetections, accuracy: &mut Accur
         }
         seen.push(detection.id);
         accuracy.found += 1;
+        let coarse = detection
+            .quad
+            .corners
+            .map(|corner| [corner.x as f32, corner.y as f32]);
+        let fine = refined
+            .and_then(|refined| refined.items.get(index))
+            .map(|item| {
+                if !item.refined {
+                    accuracy.unrefined += 1;
+                }
+                item.corners.map(|corner| [corner.x, corner.y])
+            });
         if let Some(truth) = frame.truth.corners.get(&detection.id) {
-            let corners = detection
-                .quad
-                .corners
-                .map(|corner| [corner.x as f32, corner.y as f32]);
-            push_corner_errors(&corners, truth, &mut accuracy.corner_errors);
+            let shift = push_corner_errors(&coarse, truth, &mut accuracy.coarse_vs_truth);
+            accuracy.rotation_shift[usize::from(detection.rotation) % 4][shift] += 1;
+            if let Some(fine) = &fine {
+                push_corner_errors(fine, truth, &mut accuracy.refined_vs_truth);
+            }
+        }
+        if let Some(reference) = frame.reference.get(&detection.id) {
+            push_corner_errors(&coarse, reference, &mut accuracy.coarse_vs_reference);
+            if let Some(fine) = &fine {
+                push_corner_errors(fine, reference, &mut accuracy.refined_vs_reference);
+            }
+            if let Some(truth) = frame.truth.corners.get(&detection.id) {
+                push_corner_errors(reference, truth, &mut accuracy.reference_vs_truth);
+            }
         }
     }
 }
@@ -399,7 +513,8 @@ fn score_frame(frame: &Frame, detections: &ArucoDetections, accuracy: &mut Accur
 /// Per-corner distances after the cyclic shift that best aligns `corners`
 /// with `truth` (the decoder reports corners in candidate order and the
 /// rotation separately).
-fn push_corner_errors(corners: &[[f32; 2]; 4], truth: &[[f32; 2]; 4], out: &mut Vec<f64>) {
+/// Returns that shift.
+fn push_corner_errors(corners: &Quad, truth: &Quad, out: &mut Vec<f64>) -> usize {
     let distance = |a: [f32; 2], b: [f32; 2]| f64::from((a[0] - b[0]).hypot(a[1] - b[1]));
     let mut best = (f64::INFINITY, 0usize);
     for shift in 0..4 {
@@ -413,6 +528,47 @@ fn push_corner_errors(corners: &[[f32; 2]; 4], truth: &[[f32; 2]; 4], out: &mut 
     for i in 0..4 {
         out.push(distance(corners[(i + best.1) % 4], truth[i]));
     }
+    best.1
+}
+
+/// Parses a reference corner file: `{"<frame>": {"<id>": [[x, y]; 4]}}`.
+fn load_reference(path: &Path) -> BoxResult<HashMap<String, HashMap<u32, Quad>>> {
+    let value: serde_json::Value = serde_json::from_str(&fs::read_to_string(path)?)?;
+    let object = value.as_object().ok_or("reference is not an object")?;
+    let mut out = HashMap::with_capacity(object.len());
+    for (frame, markers) in object {
+        let markers = markers
+            .as_object()
+            .ok_or("reference frame entry is not an object")?;
+        let mut quads = HashMap::with_capacity(markers.len());
+        for (id, points) in markers {
+            quads.insert(id.parse()?, parse_quad(points)?);
+        }
+        let name = Path::new(frame)
+            .file_name()
+            .and_then(|name| name.to_str())
+            .ok_or("reference key has no file name")?;
+        out.insert(name.to_owned(), quads);
+    }
+    Ok(out)
+}
+
+fn parse_quad(points: &serde_json::Value) -> BoxResult<Quad> {
+    let points = points.as_array().ok_or("corners are not an array")?;
+    if points.len() != 4 {
+        return Err("corners need four points".into());
+    }
+    let mut quad = [[0.0f32; 2]; 4];
+    for (dst, point) in quad.iter_mut().zip(points) {
+        let point = point.as_array().ok_or("corner is not an array")?;
+        if point.len() != 2 {
+            return Err("corner needs two coordinates".into());
+        }
+        for (axis, value) in dst.iter_mut().zip(point) {
+            *axis = value.as_f64().ok_or("coordinate is not a number")? as f32;
+        }
+    }
+    Ok(quad)
 }
 
 fn write_jsonl(out: &mut fs::File, frame: &Frame, detections: &ArucoDetections) -> BoxResult<()> {
@@ -522,7 +678,7 @@ fn read_pgm(path: &Path) -> BoxResult<GrayImage> {
     })
 }
 
-/// 2x2 box average with rounding, as HeliOS's `GrayImage::downscale2`.
+/// 2x2 box average with rounding, as a camera ISP half-size output.
 fn downscale2(image: &GrayImage) -> GrayImage {
     let (width, height) = (image.width / 2, image.height / 2);
     let mut data = vec![0u8; width * height];
@@ -568,7 +724,7 @@ fn luma_frame(image: &GrayImage, stride_pad: usize) -> BoxResult<FrameLease> {
 #[derive(Clone)]
 struct TruthEntry {
     placed: Vec<u32>,
-    corners: HashMap<u32, [[f32; 2]; 4]>,
+    corners: HashMap<u32, Quad>,
 }
 
 /// Parses `truth.json`, keyed by frame file name.
@@ -595,18 +751,7 @@ fn load_truth(path: &Path) -> BoxResult<HashMap<String, TruthEntry>> {
         let mut corners = HashMap::new();
         if let Some(map) = entry.get("corners").and_then(|c| c.as_object()) {
             for (id, points) in map {
-                let mut quad = [[0.0f32; 2]; 4];
-                let points = points.as_array().ok_or("truth corners are not an array")?;
-                if points.len() != 4 {
-                    return Err("truth corners need four points".into());
-                }
-                for (dst, point) in quad.iter_mut().zip(points) {
-                    for (axis, value) in dst.iter_mut().zip(point.as_array().into_iter().flatten())
-                    {
-                        *axis = value.as_f64().ok_or("truth coordinate is not a number")? as f32;
-                    }
-                }
-                corners.insert(id.parse()?, quad);
+                corners.insert(id.parse()?, parse_quad(points)?);
             }
         }
         out.insert(name, TruthEntry { placed, corners });

@@ -1,4 +1,6 @@
-use crate::{ArucoDetection2d, ArucoDetections, ArucoQuad, EidosResult, PointI};
+use crate::{
+    ArucoDetection2d, ArucoDetections, ArucoQuad, EidosResult, PointF, PointI, RefinedCorners,
+};
 use eidos_calibration::{
     CalibrationPointPair, CameraCalibration, Homography3, PixelCoordinate, Point2, Point3,
     RotationMatrix3, estimate_homography, project_camera_point, undistort_iter,
@@ -7,6 +9,13 @@ use eidos_core::EidosError;
 
 pub struct PoseArgs<'a> {
     pub detections: &'a ArucoDetections,
+    pub calibration: &'a CameraCalibration,
+}
+
+/// [`PoseArgs`] with sub-pixel corners parallel to the detections.
+pub struct RefinedPoseArgs<'a> {
+    pub detections: &'a ArucoDetections,
+    pub corners: &'a RefinedCorners,
     pub calibration: &'a CameraCalibration,
 }
 
@@ -54,10 +63,60 @@ impl TagPoseEstimator {
         }
         Ok(&self.poses)
     }
+
+    /// Poses from sub-pixel corners: `args.corners.items[i]` (a
+    /// [`crate::CornerRefiner`] output) replaces the integer quad of
+    /// `args.detections.items[i]`. Writes into caller-held `poses`, without
+    /// allocating once `poses.items` has grown to the detection count.
+    pub fn apply_refined_into(
+        &mut self,
+        args: RefinedPoseArgs<'_>,
+        poses: &mut TagPoses,
+    ) -> EidosResult<()> {
+        if self.tag_size_meters <= 0.0 {
+            return Err(EidosError::InvalidFrameDescriptor {
+                reason: "ArUco tag size must be positive",
+            });
+        }
+        if args.corners.items.len() != args.detections.items.len() {
+            return Err(EidosError::InvalidFrameDescriptor {
+                reason: "refined corners must hold one entry per detection",
+            });
+        }
+        poses.items.clear();
+        for (detection, refined) in args.detections.items.iter().zip(&args.corners.items) {
+            if let Some(pose) = estimate_tag_pose_from_corners(
+                detection.id,
+                refined.corners,
+                *args.calibration,
+                self.tag_size_meters,
+            ) {
+                poses.items.push(pose);
+            }
+        }
+        Ok(())
+    }
 }
 
 pub fn estimate_tag_homography(
     detection: &ArucoDetection2d,
+    calibration: CameraCalibration,
+    tag_size_meters: f32,
+) -> Option<Homography3> {
+    estimate_tag_homography_from_corners(
+        detection.quad.corners.map(|corner| PointF {
+            x: corner.x as f32,
+            y: corner.y as f32,
+        }),
+        calibration,
+        tag_size_meters,
+    )
+}
+
+/// [`estimate_tag_homography`] from sub-pixel corners in the detection's
+/// corner order.
+pub fn estimate_tag_homography_from_corners(
+    corners: [PointF; 4],
     calibration: CameraCalibration,
     tag_size_meters: f32,
 ) -> Option<Homography3> {
@@ -75,10 +134,7 @@ pub fn estimate_tag_homography(
         object: Point2 { x: 0.0, y: 0.0 },
         image: Point2 { x: 0.0, y: 0.0 },
     }; 4];
-    for (pair, (object, corner)) in pairs
-        .iter_mut()
-        .zip(objects.into_iter().zip(detection.quad.corners))
-    {
+    for (pair, (object, corner)) in pairs.iter_mut().zip(objects.into_iter().zip(corners)) {
         let normalized = undistort_iter(
             calibration.intrinsics.normalize(PixelCoordinate {
                 u: f64::from(corner.x),
@@ -102,9 +158,25 @@ pub fn estimate_tag_pose(
     tag_size_meters: f32,
 ) -> Option<TagPose> {
     let h = estimate_tag_homography(detection, calibration, tag_size_meters)?;
+    tag_pose_from_homography(detection.id, h)
+}
+
+/// [`estimate_tag_pose`] from sub-pixel corners in the detection's corner
+/// order.
+pub fn estimate_tag_pose_from_corners(
+    id: u32,
+    corners: [PointF; 4],
+    calibration: CameraCalibration,
+    tag_size_meters: f32,
+) -> Option<TagPose> {
+    let h = estimate_tag_homography_from_corners(corners, calibration, tag_size_meters)?;
+    tag_pose_from_homography(id, h)
+}
+
+fn tag_pose_from_homography(id: u32, h: Homography3) -> Option<TagPose> {
     let (translation, rotation_matrix) = decompose_planar_homography(h)?;
     Some(TagPose {
-        id: detection.id,
+        id,
         translation: [
             translation[0] as f32,
             translation[1] as f32,

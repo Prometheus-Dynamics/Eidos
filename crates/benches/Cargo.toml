@@ -47,8 +47,8 @@ name = "detector_manager"
 path = "src/bin/detector_manager.rs"
 
 [[bin]]
-name = "helios_replay_staged"
-path = "src/bin/helios_replay_staged.rs"
+name = "aruco_replay_staged"
+path = "src/bin/aruco_replay_staged.rs"
 
 [[bin]]
 name = "eidos_contour_dump"

@@ -1,4 +1,4 @@
-use crate::PointI;
+use crate::{PointF, PointI};
 use std::collections::HashMap;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -53,6 +53,51 @@ pub struct ArucoDetection2d {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ArucoDetections {
     pub items: Vec<ArucoDetection2d>,
+}
+
+/// Sub-pixel corners of one quad, pixel centres at integer coordinates, in
+/// the order of the input quad's corners.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RefinedQuad {
+    pub corners: [PointF; 4],
+    /// `false` when refinement failed (weak edge, short side, or a corner
+    /// moved too far) and `corners` are the input corners as `f32`.
+    pub refined: bool,
+}
+
+impl RefinedQuad {
+    /// The input corners unchanged, marked as not refined.
+    pub fn unrefined(quad: &ArucoQuad) -> Self {
+        Self {
+            corners: quad.corners.map(|corner| PointF {
+                x: corner.x as f32,
+                y: corner.y as f32,
+            }),
+            refined: false,
+        }
+    }
+
+    /// The corners starting at the marker's own first corner (the order
+    /// OpenCV reports), given the detection's decoded `rotation`: marker
+    /// corner `i` is `corners[(i + 4 - rotation) % 4]`. This holds for quads
+    /// in the clockwise winding `CandidateQuadFinder` emits; the pose
+    /// functions take corners in whatever order they are given.
+    pub fn marker_order(&self, rotation: u8) -> [PointF; 4] {
+        let shift = (4 - usize::from(rotation % 4)) % 4;
+        [
+            self.corners[shift],
+            self.corners[(shift + 1) % 4],
+            self.corners[(shift + 2) % 4],
+            self.corners[(shift + 3) % 4],
+        ]
+    }
+}
+
+/// Output of [`crate::CornerRefiner`]: `items[i]` refines the corners of
+/// the `i`-th input detection or quad.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct RefinedCorners {
+    pub items: Vec<RefinedQuad>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

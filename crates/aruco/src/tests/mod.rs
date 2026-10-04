@@ -2,6 +2,7 @@ use super::*;
 use eidos_core::FrameLease;
 use eidos_test_fixtures::{FixtureSize, FrameFixture};
 
+mod corner_refine;
 mod decode_policy;
 mod dedup;
 mod final_geometry_cleanup;

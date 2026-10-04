@@ -2,18 +2,10 @@
 //! decode and for decode verification.
 
 use super::*;
+use crate::decode::luma_plane::StridedLuma;
 
 /// Largest sampled grid: a 7x7 payload plus a one-cell border on each side.
 pub(crate) const MAX_GRID_CELLS: usize = 81;
-
-/// One-byte luma plane read in place, with its row stride.
-#[derive(Clone, Copy)]
-pub(crate) struct StridedLuma<'a> {
-    data: &'a [u8],
-    stride: usize,
-    width: usize,
-    height: usize,
-}
 
 /// Where grid cells are sampled from: a one-byte luma plane in place (R8,
 /// GREY, NV12 luma; tight or strided) or, for packed sources, the luma row
@@ -22,65 +14,6 @@ pub(crate) struct StridedLuma<'a> {
 pub(crate) enum GridSource<'a> {
     Plane(StridedLuma<'a>),
     Rows(LumaRows<'a>),
-}
-
-impl<'a> StridedLuma<'a> {
-    pub(crate) fn new(data: &'a [u8], stride: usize, width: usize, height: usize) -> Option<Self> {
-        if width == 0 || height == 0 || stride < width {
-            return None;
-        }
-        let required = (height - 1).checked_mul(stride)?.checked_add(width)?;
-        (data.len() >= required).then_some(Self {
-            data,
-            stride,
-            width,
-            height,
-        })
-    }
-
-    /// The first plane of `frame` when it holds one byte of luma per pixel.
-    pub(crate) fn from_frame(frame: &'a FrameLease) -> EidosResult<Option<Self>> {
-        let source = luma_source(frame, LumaPolicy::PreferNative)?;
-        if !matches!(
-            source.kind(),
-            eidos_frame::LumaSourceKind::Native | eidos_frame::LumaSourceKind::Nv12
-        ) {
-            return Ok(None);
-        }
-        let rows = source.rows()?;
-        let plane = source.first_plane()?;
-        Ok(Self::new(
-            plane.data(),
-            plane.stride(),
-            rows.width(),
-            rows.len(),
-        ))
-    }
-
-    /// Rounded 3x3 mean around `(sx, sy)` with edge clamping; the same value
-    /// as the contiguous decode sampler on a tight plane.
-    #[inline(always)]
-    pub(crate) fn mean3x3(&self, sx: i32, sy: i32) -> u8 {
-        let max_x = self.width as i32 - 1;
-        let max_y = self.height as i32 - 1;
-        let x0 = (sx - 1).clamp(0, max_x) as usize;
-        let x1 = sx.clamp(0, max_x) as usize;
-        let x2 = (sx + 1).clamp(0, max_x) as usize;
-        let y0 = (sy - 1).clamp(0, max_y) as usize * self.stride;
-        let y1 = sy.clamp(0, max_y) as usize * self.stride;
-        let y2 = (sy + 1).clamp(0, max_y) as usize * self.stride;
-        let data = self.data;
-        let sum = u16::from(data[y0 + x0])
-            + u16::from(data[y0 + x1])
-            + u16::from(data[y0 + x2])
-            + u16::from(data[y1 + x0])
-            + u16::from(data[y1 + x1])
-            + u16::from(data[y1 + x2])
-            + u16::from(data[y2 + x0])
-            + u16::from(data[y2 + x1])
-            + u16::from(data[y2 + x2]);
-        ((sum + 4) / 9) as u8
-    }
 }
 
 impl<'a> GridSource<'a> {

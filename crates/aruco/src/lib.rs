@@ -2,7 +2,7 @@ pub use eidos_calibration::{
     CameraCalibration, CameraIntrinsics, DistortionCoefficients, LensModel,
 };
 use eidos_core::EidosError;
-pub use eidos_geometry::PointI;
+pub use eidos_geometry::{PointF, PointI};
 use std::sync::{Mutex, OnceLock};
 
 pub type EidosResult<T> = Result<T, EidosError>;
@@ -73,9 +73,10 @@ pub use candidate_quads::{
 };
 pub use decode::{
     BitGrid, BitGridSampleMode, BitGridSampler, BitGridSamplerArgs, BitGridSamplerConfig,
-    DecodeQuadsArgs, DecodeQuadsReport, DecodeReject, DecodeVerificationConfig, DecodedMarker,
-    QuadDecodePolicy, QuadDecoder, QuadDetectionDecoder, QuadDetectionDecoderConfig,
-    decode_packed_bytes, parse_bit_grid_sample_mode,
+    CornerRefineArgs, CornerRefineQuadsArgs, CornerRefineReport, CornerRefiner,
+    CornerRefinerConfig, DecodeQuadsArgs, DecodeQuadsReport, DecodeReject,
+    DecodeVerificationConfig, DecodedMarker, QuadDecodePolicy, QuadDecoder, QuadDetectionDecoder,
+    QuadDetectionDecoderConfig, decode_packed_bytes, parse_bit_grid_sample_mode,
 };
 pub use detection_dedup::{
     DetectionDedupMeta, LatticeExtrapolatedQuadConfig, QuadDedupConfig,
@@ -117,7 +118,8 @@ pub use live_fastedge_runtime::{
 };
 pub use mask_prep::{ArucoMaskPrep, ArucoMaskPrepArgs, ArucoMaskPrepConfig};
 pub use pose::{
-    PoseArgs, TagPose, TagPoseEstimator, TagPoses, estimate_tag_homography, estimate_tag_pose,
+    PoseArgs, RefinedPoseArgs, TagPose, TagPoseEstimator, TagPoses, estimate_tag_homography,
+    estimate_tag_homography_from_corners, estimate_tag_pose, estimate_tag_pose_from_corners,
     project_tag_corners,
 };
 pub use predecode_pregate::{
@@ -130,7 +132,8 @@ pub use types::{
     ArucoMarker, ArucoQuad, ArucoQuads, CandidateQuad, CorrectionPolicy, DecodedMarkerHandoff,
     DetectionAreaFilterConfig, DetectionIdFilterConfig, DetectionSelectMode, DictionaryCollision,
     DictionaryLookupEntry, DictionaryLookupTable, DictionaryValidationReport, MarkerMetadata,
-    RejectedCandidate, SampledGrid, SpatialMergeConfig, SpatialMergeScratch,
+    RefinedCorners, RefinedQuad, RejectedCandidate, SampledGrid, SpatialMergeConfig,
+    SpatialMergeScratch,
 };
 pub use variant_grid_evidence::variant_grid_evidence_passes;
 

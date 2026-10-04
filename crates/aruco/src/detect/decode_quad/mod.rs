@@ -108,7 +108,8 @@ pub enum BitGridSampleMode {
     ///
     /// **Unsafe for small code spaces on its own.** Picking the best of up
     /// to 49 thresholds per quad lets background texture match one of the
-    /// few 4x4 codes: on the HeliOS 4x4_50 replay set it decodes dozens of
+    /// few 4x4 codes: on a 20-frame 4x4_50 replay set of markers composited
+    /// over real OV9782 backgrounds it decodes dozens of
     /// false positives (none on 36h11). Pair it with
     /// [`QuadDetectionDecoder::with_verification`] (or downstream gates, as
     /// the live detector does) whenever the dictionary is small.
@@ -133,7 +134,8 @@ pub enum BitGridSampleMode {
 ///   cells disagree with the code, so the decode holds at the grid's own
 ///   threshold and not only at the one a threshold sweep picked.
 ///
-/// On the HeliOS replay sets this removes every false positive of every
+/// On two 20-frame replay sets of markers composited over real OV9782
+/// backgrounds (4x4_50 and 36h11) this removes every false positive of every
 /// sample mode (68 for [`BitGridSampleMode::Mean3x3BestHamming`] on 4x4_50)
 /// without losing a true detection.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

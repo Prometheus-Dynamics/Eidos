@@ -1,0 +1,155 @@
+//! One-byte luma plane read in place, shared by the decode and refine
+//! stages.
+
+use crate::EidosResult;
+use eidos_core::FrameLease;
+use eidos_frame::{LumaPolicy, LumaSourceKind, luma_source};
+
+/// One-byte luma plane read in place, with its row stride.
+#[derive(Clone, Copy)]
+pub(crate) struct StridedLuma<'a> {
+    data: &'a [u8],
+    stride: usize,
+    width: usize,
+    height: usize,
+}
+
+impl<'a> StridedLuma<'a> {
+    pub(crate) fn new(data: &'a [u8], stride: usize, width: usize, height: usize) -> Option<Self> {
+        if width == 0 || height == 0 || stride < width {
+            return None;
+        }
+        let required = (height - 1).checked_mul(stride)?.checked_add(width)?;
+        (data.len() >= required).then_some(Self {
+            data,
+            stride,
+            width,
+            height,
+        })
+    }
+
+    /// The first plane of `frame` when it holds one byte of luma per pixel
+    /// (R8, GREY, NV12 luma; tight or strided).
+    pub(crate) fn from_frame(frame: &'a FrameLease) -> EidosResult<Option<Self>> {
+        let source = luma_source(frame, LumaPolicy::PreferNative)?;
+        if !matches!(source.kind(), LumaSourceKind::Native | LumaSourceKind::Nv12) {
+            return Ok(None);
+        }
+        let rows = source.rows()?;
+        let plane = source.first_plane()?;
+        Ok(Self::new(
+            plane.data(),
+            plane.stride(),
+            rows.width(),
+            rows.len(),
+        ))
+    }
+
+    /// Rounded 3x3 mean around `(sx, sy)` with edge clamping; the same value
+    /// as the contiguous decode sampler on a tight plane.
+    #[inline(always)]
+    pub(crate) fn mean3x3(&self, sx: i32, sy: i32) -> u8 {
+        let max_x = self.width as i32 - 1;
+        let max_y = self.height as i32 - 1;
+        let x0 = (sx - 1).clamp(0, max_x) as usize;
+        let x1 = sx.clamp(0, max_x) as usize;
+        let x2 = (sx + 1).clamp(0, max_x) as usize;
+        let y0 = (sy - 1).clamp(0, max_y) as usize * self.stride;
+        let y1 = sy.clamp(0, max_y) as usize * self.stride;
+        let y2 = (sy + 1).clamp(0, max_y) as usize * self.stride;
+        let data = self.data;
+        let sum = u16::from(data[y0 + x0])
+            + u16::from(data[y0 + x1])
+            + u16::from(data[y0 + x2])
+            + u16::from(data[y1 + x0])
+            + u16::from(data[y1 + x1])
+            + u16::from(data[y1 + x2])
+            + u16::from(data[y2 + x0])
+            + u16::from(data[y2 + x1])
+            + u16::from(data[y2 + x2]);
+        ((sum + 4) / 9) as u8
+    }
+
+    /// Bilinear sample at `(x, y)`, pixel centres at integer coordinates;
+    /// positions outside the plane clamp to the edge. Not rounded.
+    #[inline(always)]
+    pub(crate) fn bilinear(&self, x: f32, y: f32) -> f32 {
+        let max_x = (self.width - 1) as f32;
+        let max_y = (self.height - 1) as f32;
+        let x = x.clamp(0.0, max_x);
+        let y = y.clamp(0.0, max_y);
+        let x0 = x as usize;
+        let y0 = y as usize;
+        let fx = x - x0 as f32;
+        let fy = y - y0 as f32;
+        let x1 = (x0 + 1).min(self.width - 1);
+        let y1 = (y0 + 1).min(self.height - 1);
+        let row0 = y0 * self.stride;
+        let row1 = y1 * self.stride;
+        let data = self.data;
+        let p00 = f32::from(data[row0 + x0]);
+        let p10 = f32::from(data[row0 + x1]);
+        let p01 = f32::from(data[row1 + x0]);
+        let p11 = f32::from(data[row1 + x1]);
+        let top = (p10 - p00) * fx + p00;
+        let bottom = (p11 - p01) * fx + p01;
+        (bottom - top) * fy + top
+    }
+
+    /// Whether every point of the segment `a`..`b` lies where
+    /// [`Self::bilinear_interior_steps`] may sample it: `0 <= x < width - 1` and
+    /// `0 <= y < height - 1`. The region is convex, so the endpoints decide.
+    #[inline(always)]
+    pub(crate) fn segment_is_interior(&self, a: (f32, f32), b: (f32, f32)) -> bool {
+        let max_x = (self.width - 1) as f32;
+        let max_y = (self.height - 1) as f32;
+        // The margin absorbs rounding of the points the caller steps along
+        // the segment.
+        let inside =
+            |(x, y): (f32, f32)| x >= 0.01 && y >= 0.01 && x <= max_x - 0.01 && y <= max_y - 0.01;
+        inside(a) && inside(b)
+    }
+
+    /// Bilinear samples at `start + j * step` for every `j` in
+    /// `0..out.len()`, for a segment [`Self::segment_is_interior`] accepted.
+    /// Positions step in 16.16 fixed point, so each sample costs integer
+    /// shifts instead of float-to-integer conversions; the position error
+    /// stays below 1/1000 px over 64 steps.
+    #[inline(always)]
+    pub(crate) fn bilinear_interior_steps(
+        &self,
+        start: (f32, f32),
+        step: (f32, f32),
+        out: &mut [f32],
+    ) {
+        const ONE: f32 = 65536.0;
+        const INV_ONE: f32 = 1.0 / 65536.0;
+        let mut x = (start.0 * ONE).round() as i64;
+        let mut y = (start.1 * ONE).round() as i64;
+        let dx = (step.0 * ONE).round() as i64;
+        let dy = (step.1 * ONE).round() as i64;
+        for value in out {
+            let x0 = (x >> 16) as usize;
+            let y0 = (y >> 16) as usize;
+            let fx = (x & 0xffff) as f32 * INV_ONE;
+            let fy = (y & 0xffff) as f32 * INV_ONE;
+            *value = self.bilinear_taps(x0, y0, fx, fy);
+            x += dx;
+            y += dy;
+        }
+    }
+
+    #[inline(always)]
+    fn bilinear_taps(&self, x0: usize, y0: usize, fx: f32, fy: f32) -> f32 {
+        let index = y0 * self.stride + x0;
+        let top_row = &self.data[index..index + 2];
+        let bottom_row = &self.data[index + self.stride..index + self.stride + 2];
+        let p00 = f32::from(top_row[0]);
+        let p10 = f32::from(top_row[1]);
+        let p01 = f32::from(bottom_row[0]);
+        let p11 = f32::from(bottom_row[1]);
+        let top = (p10 - p00) * fx + p00;
+        let bottom = (p11 - p01) * fx + p01;
+        (bottom - top) * fy + top
+    }
+}
