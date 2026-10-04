@@ -197,8 +197,10 @@ fn append_nibble_mask_runs(
     runs: &mut Vec<BinaryRun>,
 ) {
     const NO_RUN: usize = usize::MAX;
-    const ALL_FOREGROUND_NIBBLES: u64 = 0x0f0f_0f0f_0f0f_0f0f;
-    const ALL_FOREGROUND_PACKED_BYTES: u64 = u64::MAX;
+    // One nibble per pixel, so a foreground span is all ones. (0x0f0f...
+    // is every other pixel, which an earlier fast path mistook for a full
+    // span and so dropped the gaps.)
+    const ALL_FOREGROUND_NIBBLES: u64 = u64::MAX;
     if nibbles == 0 {
         if *run_start != NO_RUN {
             push_binary_run_reserved(
@@ -213,7 +215,7 @@ fn append_nibble_mask_runs(
         }
         return;
     }
-    if nibbles == ALL_FOREGROUND_NIBBLES || nibbles == ALL_FOREGROUND_PACKED_BYTES {
+    if nibbles == ALL_FOREGROUND_NIBBLES {
         if *run_start == NO_RUN {
             *run_start = x_start;
         }
@@ -252,8 +254,10 @@ fn append_nibble_mask_compact_runs(
     runs: &mut CompactRunImage,
 ) {
     const NO_RUN: usize = usize::MAX;
-    const ALL_FOREGROUND_NIBBLES: u64 = 0x0f0f_0f0f_0f0f_0f0f;
-    const ALL_FOREGROUND_PACKED_BYTES: u64 = u64::MAX;
+    // One nibble per pixel, so a foreground span is all ones. (0x0f0f...
+    // is every other pixel, which an earlier fast path mistook for a full
+    // span and so dropped the gaps.)
+    const ALL_FOREGROUND_NIBBLES: u64 = u64::MAX;
     if nibbles == 0 {
         if *run_start != NO_RUN {
             push_compact_run_reserved(
@@ -267,7 +271,7 @@ fn append_nibble_mask_compact_runs(
         }
         return;
     }
-    if nibbles == ALL_FOREGROUND_NIBBLES || nibbles == ALL_FOREGROUND_PACKED_BYTES {
+    if nibbles == ALL_FOREGROUND_NIBBLES {
         if *run_start == NO_RUN {
             *run_start = x_start;
         }

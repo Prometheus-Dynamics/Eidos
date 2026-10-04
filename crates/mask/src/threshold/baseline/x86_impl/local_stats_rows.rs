@@ -740,6 +740,22 @@ pub(crate) fn adaptive_mean_radius3_offset_threshold_row_compact_runs_u16(
         .min(src_data.len() / src_stride)
         .min(column_sums.len());
     if src_stride == 1 {
+        if eidos_core::detected_x86_features().supports(eidos_core::X86Feature::Avx2) {
+            eidos_frame::backend_tally::note(Backend::X86Avx2, width);
+            // SAFETY: AVX2 was detected at runtime, and `len` is clamped to
+            // the source, column-sum and requested widths.
+            return unsafe {
+                adaptive_mean_radius3_offset_threshold_row_compact_runs_u16_avx2(
+                    src_data,
+                    column_sums,
+                    len,
+                    offset,
+                    polarity,
+                    run_start,
+                    runs,
+                )
+            };
+        }
         eidos_frame::backend_tally::note(Backend::X86Sse2, width);
         unsafe {
             return adaptive_mean_radius3_offset_threshold_row_compact_runs_u16_sse2(

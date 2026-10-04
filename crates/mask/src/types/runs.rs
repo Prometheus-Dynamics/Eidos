@@ -315,66 +315,98 @@ impl CompactRunImage {
     }
 }
 
-fn append_mask_row_compact_runs(row: &[u8], width: usize, runs: &mut CompactRunImage) {
+/// Appends the runs of the nonzero bytes of `row[..width]` to `runs`.
+///
+/// Rows are read 64 bytes at a time: each 8-byte word becomes eight
+/// foreground bits with an exact per-byte nonzero test, all-background and
+/// all-foreground spans are skipped whole, and runs are cut only where the
+/// bits flip.
+pub(crate) fn append_mask_row_compact_runs(row: &[u8], width: usize, runs: &mut CompactRunImage) {
     const NO_RUN: usize = usize::MAX;
-    const WORD_BYTES: usize = 8;
-    let mut run_start = NO_RUN;
     let row = &row[..width.min(row.len())];
+    let mut run_start = NO_RUN;
+    let mut blocks = row.chunks_exact(64);
     let mut x = 0usize;
-    let mut chunks = row.chunks_exact(WORD_BYTES);
-    for chunk in &mut chunks {
-        let word = u64::from_ne_bytes([
-            chunk[0], chunk[1], chunk[2], chunk[3], chunk[4], chunk[5], chunk[6], chunk[7],
-        ]);
-        if word == 0 {
-            if run_start != NO_RUN {
-                runs.push_run_reserved(RowRun {
-                    start_x: run_start as u16,
-                    end_x: x as u16,
-                });
-                run_start = NO_RUN;
-            }
-        } else if word == u64::MAX {
-            if run_start == NO_RUN {
-                run_start = x;
-            }
-        } else {
-            for (offset, value) in chunk.iter().copied().enumerate() {
-                if value != 0 {
-                    if run_start == NO_RUN {
-                        run_start = x + offset;
-                    }
-                } else if run_start != NO_RUN {
-                    runs.push_run_reserved(RowRun {
-                        start_x: run_start as u16,
-                        end_x: (x + offset) as u16,
-                    });
-                    run_start = NO_RUN;
-                }
-            }
+    for block in &mut blocks {
+        let mut bits = 0u64;
+        for (index, word) in block.chunks_exact(8).enumerate() {
+            let word = u64::from_ne_bytes([
+                word[0], word[1], word[2], word[3], word[4], word[5], word[6], word[7],
+            ]);
+            bits |= u64::from(nonzero_byte_bits(word)) << (index * 8);
         }
-        x += WORD_BYTES;
+        append_bit_runs(bits, 64, x, &mut run_start, runs);
+        x += 64;
     }
-    for value in chunks.remainder().iter().copied() {
-        if value != 0 {
-            if run_start == NO_RUN {
-                run_start = x;
-            }
-        } else if run_start != NO_RUN {
-            runs.push_run_reserved(RowRun {
-                start_x: run_start as u16,
-                end_x: x as u16,
-            });
-            run_start = NO_RUN;
-        }
-        x += 1;
+    let mut bits = 0u64;
+    for (index, value) in blocks.remainder().iter().enumerate() {
+        bits |= u64::from(*value != 0) << index;
     }
+    append_bit_runs(bits, row.len() - x, x, &mut run_start, runs);
     if run_start != NO_RUN {
         runs.push_run_reserved(RowRun {
             start_x: run_start as u16,
-            end_x: width as u16,
+            end_x: row.len() as u16,
         });
     }
+}
+
+/// Bit `i` set when byte `i` of `word` (in memory order) is nonzero.
+#[inline]
+fn nonzero_byte_bits(word: u64) -> u8 {
+    const LOW_SEVEN_BITS: u64 = 0x7f7f_7f7f_7f7f_7f7f;
+    const HIGH_BITS: u64 = 0x8080_8080_8080_8080;
+    // A byte's low seven bits carry into its high bit only when one is set,
+    // and no carry crosses a byte.
+    let nonzero = (((word & LOW_SEVEN_BITS) + LOW_SEVEN_BITS) | word) & HIGH_BITS;
+    let lanes = if cfg!(target_endian = "little") {
+        nonzero
+    } else {
+        nonzero.swap_bytes()
+    };
+    // Gather the high bit of byte `i` into bit `i`.
+    ((lanes >> 7).wrapping_mul(0x0102_0408_1020_4080) >> 56) as u8
+}
+
+/// Cuts runs from the low `lanes` bits of `bits` (bit `i` is pixel
+/// `base_x + i`), continuing the run left open in `run_start`.
+#[inline]
+pub(crate) fn append_bit_runs(
+    bits: u64,
+    lanes: usize,
+    base_x: usize,
+    run_start: &mut usize,
+    runs: &mut CompactRunImage,
+) {
+    const NO_RUN: usize = usize::MAX;
+    if lanes == 0 {
+        return;
+    }
+    let lane_mask = if lanes >= 64 {
+        u64::MAX
+    } else {
+        (1u64 << lanes) - 1
+    };
+    let bits = bits & lane_mask;
+    let mut open = *run_start != NO_RUN;
+    // Lanes where foreground flips; lane -1 is the open run. Flips alternate
+    // between run starts and run ends.
+    let mut flips = (bits ^ ((bits << 1) | u64::from(open))) & lane_mask;
+    let mut start = *run_start;
+    while flips != 0 {
+        let x = base_x + flips.trailing_zeros() as usize;
+        if open {
+            runs.push_run_reserved(RowRun {
+                start_x: start as u16,
+                end_x: x as u16,
+            });
+        } else {
+            start = x;
+        }
+        open = !open;
+        flips &= flips - 1;
+    }
+    *run_start = if open { start } else { NO_RUN };
 }
 
 impl RunImage {

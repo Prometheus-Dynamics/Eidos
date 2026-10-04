@@ -159,6 +159,32 @@ pub(crate) fn adaptive_mean_threshold_compact_runs(
     scratch: &mut Scratch,
     diagnostics: &mut AdaptiveMeanThresholdDiagnostics,
 ) -> EidosResult<()> {
+    // Wherever the mask route runs the shared vector window rows (portable
+    // SIMD, and x86/NEON away from their radius-3 rows), the run route runs
+    // the same rows into a one-row buffer, so both use one kernel and emit
+    // the same foreground. The older hand-written radius-5 run rows
+    // disagreed with the mask route on x86 and NEON (seen at offsets 0 and
+    // -9), so they no longer serve this entry.
+    let rule = MeanRule {
+        offset: config.offset,
+        polarity,
+    };
+    let window_route = match crate::luma_vector::selected_backend() {
+        CvBackendKind::PortableSimd => box_sums_fit_i16(config.radius),
+        CvBackendKind::ScalarSpecialized => false,
+        _ => config.radius != 3,
+    };
+    if window_route && box_threshold_supported(rule, config.radius) {
+        dst.reset_dimensions(src.width() as u32, src.len() as u32)?;
+        dst.reserve_runs(src.width().saturating_mul(src.len()).saturating_div(32));
+        let buffer = scratch.named_bytes(
+            "adaptive-mean-run-window",
+            window_threshold_runs_buffer_len(src),
+        );
+        box_threshold_compact_runs(rule, config.radius, src, dst, buffer)?;
+        dst.finish_rows();
+        return Ok(());
+    }
     if matches!(src.kind(), LumaSourceKind::Native | LumaSourceKind::Nv12) {
         return if config.radius == 3 {
             adaptive_mean_radius3_strided_compact_runs_u16::<1>(

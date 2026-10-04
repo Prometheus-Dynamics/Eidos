@@ -20,6 +20,9 @@ pub(crate) use components::{CompactComponentRun, ComponentRun, ProvisionalCompon
 pub use run_records::{
     BinaryTraceRun, ComponentRowRunRecord, ComponentRunRecord, PackedComponentRun,
 };
+#[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
+pub(crate) use runs::append_bit_runs;
+pub(crate) use runs::append_mask_row_compact_runs;
 pub use runs::{BinaryRun, CompactRunImage, RowRun, RunImage};
 
 /// Reusable local-stat threshold workspace.

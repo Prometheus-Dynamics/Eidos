@@ -3,6 +3,7 @@ use eidos_core::{FrameLease, MaskFrame};
 use eidos_frame::FrameRoi;
 use eidos_geometry::{PointF, RectI};
 use eidos_test_fixtures::{FixtureFormat, FixturePattern, FixtureSize, FrameFixture};
+mod compact_runs;
 mod gaussian;
 mod histogram;
 mod hysteresis;

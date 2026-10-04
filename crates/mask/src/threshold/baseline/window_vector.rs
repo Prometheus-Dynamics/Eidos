@@ -246,6 +246,39 @@ pub(crate) fn box_threshold_rows<R: WindowRule>(
     })
 }
 
+/// Scratch bytes [`box_threshold_compact_runs`] needs for `src`: the window
+/// planes plus one output row.
+pub(crate) fn window_threshold_runs_buffer_len(src: LumaRows<'_>) -> usize {
+    window_threshold_buffer_len(src).saturating_add(src.width())
+}
+
+/// [`box_threshold_rows`] emitting each row's foreground runs into `dst`
+/// instead of writing a mask: the same row kernel thresholds into a one-row
+/// buffer that is cut into runs, so the runs are exactly those of the mask
+/// [`box_threshold_rows`] writes. `dst` must already be sized to `src`;
+/// `buffer` holds at least [`window_threshold_runs_buffer_len`] bytes.
+pub(crate) fn box_threshold_compact_runs<R: WindowRule>(
+    rule: R,
+    radius: usize,
+    src: LumaRows<'_>,
+    dst: &mut crate::CompactRunImage,
+    buffer: &mut [u8],
+) -> EidosResult<()> {
+    let (width, height) = (src.width(), src.len());
+    if height == 0 || width == 0 {
+        return Ok(());
+    }
+    let (row, planes) = buffer.split_at_mut(width);
+    let mut window = WindowRows::new(src, 0..height, planes)?;
+    let mut summed = 0..0;
+    for y in 0..height {
+        dst.begin_row(y);
+        window.box_row(rule, radius, &mut summed, y, row)?;
+        crate::types::append_mask_row_compact_runs(row, width, dst);
+    }
+    Ok(())
+}
+
 /// Thresholds `src` into `dst` with `rule` over the radius-3 binomial window
 /// (weights `1 6 15 20 15 6 1` on both axes), clipped and renormalized at
 /// the frame edges. `buffer` holds at least [`window_threshold_buffer_len`]
