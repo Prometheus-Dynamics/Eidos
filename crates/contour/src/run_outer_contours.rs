@@ -10,7 +10,7 @@
 //! same component, so painting only the surviving components is enough.
 
 use crate::find_contours::push_frame_boundary_points;
-use crate::{Contour, ContourMeasurement, PointI, RectI};
+use crate::{Contour, ContourMeasurement, PointI, RectI, RunQuadsSubstageNs};
 #[allow(unused_imports)]
 use eidos_core::prelude::*;
 use eidos_mask::{CompactRunImage, RowRun};
@@ -74,6 +74,37 @@ pub(crate) struct RunOuterContourReport {
     pub(crate) components: usize,
     pub(crate) kept_components: usize,
     pub(crate) contours: usize,
+    pub(crate) substage_ns: RunQuadsSubstageNs,
+}
+
+/// Phase clock of the `run-quads-substage-timing` feature; a no-op without
+/// it.
+struct PhaseClock {
+    #[cfg(feature = "run-quads-substage-timing")]
+    last: std::time::Instant,
+}
+
+impl PhaseClock {
+    #[inline(always)]
+    fn start() -> Self {
+        Self {
+            #[cfg(feature = "run-quads-substage-timing")]
+            last: std::time::Instant::now(),
+        }
+    }
+
+    /// Adds the time since the last lap to `slot`.
+    #[inline(always)]
+    fn lap(&mut self, slot: &mut u64) {
+        #[cfg(feature = "run-quads-substage-timing")]
+        {
+            let now = std::time::Instant::now();
+            *slot = slot.saturating_add((now - self.last).as_nanos() as u64);
+            self.last = now;
+        }
+        #[cfg(not(feature = "run-quads-substage-timing"))]
+        let _ = slot;
+    }
 }
 
 /// Calls `visit` with every contour the Suzuki-Abe `external_only`
@@ -133,7 +164,9 @@ where
         planes,
         contour,
     } = scratch;
+    let mut clock = PhaseClock::start();
     join_components(all_runs, offsets, height, parent);
+    clock.lap(&mut report.substage_ns.join);
     resolve_roots_and_bounds(all_runs, offsets, height, parent, bounds);
     keep.clear();
     keep.resize(all_runs.len(), false);
@@ -149,6 +182,7 @@ where
             report.kept_components += 1;
         }
     }
+    clock.lap(&mut report.substage_ns.bounds);
     if report.kept_components == 0 {
         return report;
     }
@@ -161,6 +195,7 @@ where
             }
         }
     }
+    clock.lap(&mut report.substage_ns.paint);
     for y in 0..height {
         for index in offsets[y]..offsets[y + 1] {
             if !keep[parent[index] as usize] {
@@ -177,7 +212,9 @@ where
                 }
                 report.contours += 1;
                 let measurement = measure_points(&contour.points);
+                clock.lap(&mut report.substage_ns.trace);
                 visit(contour, measurement);
+                clock.lap(&mut report.substage_ns.extract);
             }
             let end = (i32::from(run.end_x) - 1, y as i32);
             if !planes.is_visited(end) {
@@ -185,6 +222,7 @@ where
             }
         }
     }
+    clock.lap(&mut report.substage_ns.trace);
     report
 }
 

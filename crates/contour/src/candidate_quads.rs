@@ -85,6 +85,23 @@ pub struct ContourCandidateQuadRunsReport {
     pub contour_count: usize,
     /// Quad candidates appended.
     pub accepted_count: usize,
+    /// Per-phase wall time in nanoseconds with the
+    /// `run-quads-substage-timing` feature, zero without it: union-find over
+    /// the runs, component roots and bounds, painting the traced components,
+    /// tracing their borders, and quad extraction from the outer borders.
+    pub substage_ns: RunQuadsSubstageNs,
+}
+
+/// Phase times of [`ContourCandidateQuadFinder::apply_runs_quads_into`], in
+/// nanoseconds (see [`ContourCandidateQuadRunsReport::substage_ns`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct RunQuadsSubstageNs {
+    pub join: u64,
+    pub bounds: u64,
+    pub paint: u64,
+    /// Border tracing, quad extraction excluded.
+    pub trace: u64,
+    pub extract: u64,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -296,6 +313,7 @@ impl ContourCandidateQuadFinder {
             traced_component_count: trace.kept_components,
             contour_count: trace.contours,
             accepted_count: dst.len().saturating_sub(start_len),
+            substage_ns: trace.substage_ns,
         })
     }
 

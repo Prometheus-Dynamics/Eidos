@@ -253,6 +253,7 @@ ccl-substage-timing = ["eidos-mask/ccl-substage-timing"]
 ccl-root-hit-diagnostics = ["eidos-mask/ccl-root-hit-diagnostics"]
 ccl-run-counters = ["eidos-mask/ccl-run-counters"]
 threshold-substage-timing = ["eidos-mask/threshold-substage-timing"]
+run-quads-substage-timing = ["eidos-contour/run-quads-substage-timing"]
 
 [lints.rust]
 # `deny`, not `forbid`: support/heap_counter.rs is the one module allowed to

@@ -368,6 +368,10 @@ struct Pipeline {
     validated: ValidatedDetections,
     kept_corners: RefinedCorners,
     refined: RefinedCorners,
+    /// Phase times summed over the frames, with the substage-timing
+    /// features: mask column init, column update, row threshold; quads
+    /// join, bounds, paint, trace, extract (ns).
+    substage_ns: [u128; 8],
 }
 
 impl Pipeline {
@@ -404,6 +408,7 @@ impl Pipeline {
             validated: ValidatedDetections::default(),
             kept_corners: RefinedCorners::default(),
             refined: RefinedCorners::default(),
+            substage_ns: [0; 8],
         }
     }
 
@@ -425,7 +430,13 @@ impl Pipeline {
             .pyramid_level(self.level)
             .ok_or("frame has no pyramid level")?;
         match self.route {
-            Route::Runs => self.mask_prep.apply_runs_into(source, &mut self.runs)?,
+            Route::Runs => {
+                self.mask_prep.apply_runs_into(source, &mut self.runs)?;
+                let diagnostics = self.mask_prep.diagnostics();
+                self.substage_ns[0] += diagnostics.column_init_ns;
+                self.substage_ns[1] += diagnostics.column_update_ns;
+                self.substage_ns[2] += diagnostics.threshold_rows_ns;
+            }
             Route::Mask => {
                 let resolution = source.meta().format.resolution;
                 // Every frame of a video has the same size.
@@ -454,8 +465,19 @@ impl Pipeline {
         );
         match self.route {
             Route::Runs => {
-                self.quad_finder
+                let report = self
+                    .quad_finder
                     .apply_runs_into(&self.runs, &mut self.level_quads)?;
+                let phases = report.substage_ns;
+                for (slot, ns) in self.substage_ns[3..].iter_mut().zip([
+                    phases.join,
+                    phases.bounds,
+                    phases.paint,
+                    phases.trace,
+                    phases.extract,
+                ]) {
+                    *slot += u128::from(ns);
+                }
             }
             Route::Mask => {
                 let mask = self.mask.as_ref().ok_or("mask missing")?;
@@ -739,6 +761,7 @@ fn main() -> BoxResult<()> {
 
     print_report(
         &args,
+        &pipeline,
         &mut timings,
         &mut accuracy,
         reference.is_some(),
@@ -1033,6 +1056,7 @@ fn percentile(sorted: &[f64], q: f64) -> f64 {
 
 fn print_report(
     args: &Args,
+    pipeline: &Pipeline,
     timings: &mut Timings,
     accuracy: &mut Accuracy,
     have_reference: bool,
@@ -1115,6 +1139,22 @@ fn print_report(
             percentile(values, 0.99),
             values[values.len() - 1],
             mean
+        );
+    }
+    if pipeline.substage_ns.iter().any(|ns| *ns > 0) {
+        let frames = timings.stages.get("mask").map_or(1, Vec::len).max(1) as f64;
+        let us = |ns: u128| ns as f64 / frames / 1e3;
+        let p = pipeline.substage_ns;
+        println!(
+            "substages (us per frame, mean): mask column_init {:.1} column_update {:.1} threshold_rows {:.1} | quads join {:.1} bounds {:.1} paint {:.1} trace {:.1} extract {:.1}",
+            us(p[0]),
+            us(p[1]),
+            us(p[2]),
+            us(p[3]),
+            us(p[4]),
+            us(p[5]),
+            us(p[6]),
+            us(p[7])
         );
     }
     let status = fs::read_to_string("/proc/self/status").unwrap_or_default();

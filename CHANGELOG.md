@@ -35,6 +35,16 @@ The format is based on Keep a Changelog and Eidos follows Semantic Versioning.
   `weak_refine_count`, `weak_refine_improved_count`). About 0.1 retries per
   frame on the robot video. `DecodeParams`, `DetectorParams` and the
   Daedalus `DecodeConfig` gain the matching `refine_weak` port.
+- `ContourCandidateQuadRunsReport::substage_ns` (`RunQuadsSubstageNs`):
+  per-phase times of the run-based quad search (union-find, bounds,
+  painting, tracing, quad extraction), filled with the new opt-in
+  `run-quads-substage-timing` feature of eidos-contour (and eidos-benches),
+  zero otherwise.
+- `QuadDecoder` searches corrections of dictionaries with at least 2
+  correction bits and 256 codes (36h11 now) with a multi-index table
+  instead of scanning every code: the same decodes, about a fifth of the
+  comparisons. A miss farther than `max_correction_bits + 1` reports a
+  lower bound as its best distance.
 - Sub-pixel corners between the stages: `rescale_quads_subpixel` maps
   quads found on a pyramid level to the full frame on their pixel-edge
   outline (`SUBPIXEL_QUAD_EDGE_OFFSET`, 0.5 level pixels outward) with the
