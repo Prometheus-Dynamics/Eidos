@@ -2,6 +2,8 @@ use crate::{
     BitDepth, ColorSpace, FourCc, FrameLayoutInfo, FrameLease, FrameLeaseDescriptor,
     FrameMutability, FrameResidency, FrameStorageKind, PackedChannelOrder, RasterRole,
 };
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AccessMode {

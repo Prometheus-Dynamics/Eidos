@@ -4,6 +4,16 @@
 //! paths over Styx `FrameLease` data. CV method crates should use these helpers
 //! instead of duplicating pixel indexing, chroma handling, or output allocation
 //! policy.
+//!
+//! Without the default `std` feature the crate is `no_std` + `alloc`: SIMD
+//! backends are chosen from the target's compile-time features (NEON is the
+//! AArch64 baseline), `row_execution` runs serially (`rayon` implies `std`),
+//! and the shared state uses `eidos_core::sync`.
+// Unit tests link std (the harness) while the code under test takes the
+// `no_std` paths.
+#![cfg_attr(not(any(feature = "std", test)), no_std)]
+
+extern crate alloc;
 
 pub use eidos_core::{
     BitDepth, ChromaSubsampling, ColorSpace, EidosError, FourCc, FrameLayoutInfo, FrameLease,

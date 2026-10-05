@@ -620,7 +620,7 @@ impl<'a> LumaRows<'a> {
         // SAFETY: VisibleRows validated that every visible row lies inside the
         // backing plane. When stride equals row_bytes, the visible rows form one
         // contiguous byte range starting at row 0.
-        Some(unsafe { std::slice::from_raw_parts(first.as_ptr(), len) })
+        Some(unsafe { core::slice::from_raw_parts(first.as_ptr(), len) })
     }
 
     /// Returns the complete tight first-plane source bytes in their native
@@ -648,7 +648,7 @@ impl<'a> LumaRows<'a> {
         // SAFETY: VisibleRows validated that every visible row lies inside the
         // backing plane. Equal stride and row width make those rows one
         // contiguous source-encoded byte range starting at row 0.
-        Some(unsafe { std::slice::from_raw_parts(first.as_ptr(), len) })
+        Some(unsafe { core::slice::from_raw_parts(first.as_ptr(), len) })
     }
 }
 

@@ -29,6 +29,8 @@
 //! Every adapter stamps its outputs with the input's timestamp.
 
 use eidos_core::catalog::{CatalogOp, OpInputs, OpOutputs};
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 use eidos_core::{EdgeFrame, HeatMapFrame, LumaFrame, MotionMask, OverlayFrame};
 
 use crate::{EidosResult, FourCc, FrameLease, LumaPolicy, MaskFrame};

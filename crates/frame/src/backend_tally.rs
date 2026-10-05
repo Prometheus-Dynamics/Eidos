@@ -11,10 +11,14 @@
 //! count is shared and atomic, and [`crate::row_execution`] carries it onto
 //! its Rayon workers, so notes made on any worker are included. Code that
 //! spawns its own Rayon work does the same with [`capture`].
+//!
+//! Without `std` the count is one global value rather than per thread:
+//! tallies stay exact on one core; on a multicore target, calls tallied on
+//! two cores at once can see each other's notes.
 
-use std::cell::RefCell;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use core::cell::RefCell;
+
+use eidos_core::sync::{Arc, AtomicU64, Ordering};
 
 use eidos_core::CvBackendKind;
 
@@ -76,7 +80,10 @@ impl Counts {
 /// this deep, so a tallied call does not allocate once warm.
 const SPARE_COUNTS: usize = 4;
 
-thread_local! {
+// Per thread with `std`; without it one global count (no threads to carry
+// it across), see `eidos_core::thread_local!`. No closure below reaches the
+// key it was given.
+eidos_core::thread_local! {
     static CURRENT: RefCell<Option<Arc<Counts>>> = const { RefCell::new(None) };
     static SPARE: RefCell<[Option<Arc<Counts>>; SPARE_COUNTS]> =
         const { RefCell::new([const { None }; SPARE_COUNTS]) };

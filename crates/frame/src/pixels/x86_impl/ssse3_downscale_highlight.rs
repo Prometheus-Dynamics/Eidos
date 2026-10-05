@@ -67,7 +67,7 @@ pub(super) unsafe fn mask_highlight_replace_bpp4_ssse3<
         let byte_offset = x * 4;
         let current = unsafe { _mm_loadu_si128(row.as_ptr().add(byte_offset) as *const __m128i) };
         let mask4 = unsafe {
-            _mm_cvtsi32_si128(std::ptr::read_unaligned(mask.as_ptr().add(x) as *const i32))
+            _mm_cvtsi32_si128(core::ptr::read_unaligned(mask.as_ptr().add(x) as *const i32))
         };
         let lane_mask = _mm_shuffle_epi8(mask4, mask_shuffle);
         let lane_mask =
@@ -123,7 +123,7 @@ pub(super) unsafe fn mask_highlight_average_bpp4_ssse3<
         let byte_offset = x * 4;
         let current = unsafe { _mm_loadu_si128(row.as_ptr().add(byte_offset) as *const __m128i) };
         let mask4 = unsafe {
-            _mm_cvtsi32_si128(std::ptr::read_unaligned(mask.as_ptr().add(x) as *const i32))
+            _mm_cvtsi32_si128(core::ptr::read_unaligned(mask.as_ptr().add(x) as *const i32))
         };
         let lane_mask = _mm_shuffle_epi8(mask4, mask_shuffle);
         let lane_mask =
@@ -188,7 +188,7 @@ pub(super) unsafe fn mask_highlight_additive_bpp4_ssse3<
         let byte_offset = x * 4;
         let current = unsafe { _mm_loadu_si128(row.as_ptr().add(byte_offset) as *const __m128i) };
         let mask4 = unsafe {
-            _mm_cvtsi32_si128(std::ptr::read_unaligned(mask.as_ptr().add(x) as *const i32))
+            _mm_cvtsi32_si128(core::ptr::read_unaligned(mask.as_ptr().add(x) as *const i32))
         };
         let lane_mask = _mm_shuffle_epi8(mask4, mask_shuffle);
         let lane_mask =
@@ -272,7 +272,7 @@ unsafe fn mask_apply_rgba_replace_bpp4_ssse3<
         let byte_offset = x * 4;
         let current = unsafe { _mm_loadu_si128(row.as_ptr().add(byte_offset) as *const __m128i) };
         let mask4 = unsafe {
-            _mm_cvtsi32_si128(std::ptr::read_unaligned(mask.as_ptr().add(x) as *const i32))
+            _mm_cvtsi32_si128(core::ptr::read_unaligned(mask.as_ptr().add(x) as *const i32))
         };
         let lane_mask = _mm_shuffle_epi8(mask4, mask_shuffle);
         let lane_mask =

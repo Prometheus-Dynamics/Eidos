@@ -4,6 +4,8 @@ use crate::{
     FrameMutability, FrameOutputAliasPolicy, FrameOutputAliasState, FrameResidency, FrameRoi,
     MaskFrame, OperationContext, RasterRole, ReadableFrame, WritableFrame,
 };
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 
 pub fn describe(frame: &FrameLease) -> FrameDescription<'_> {
     let descriptor = frame.descriptor();

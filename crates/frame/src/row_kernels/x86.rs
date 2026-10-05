@@ -10,14 +10,14 @@ use super::Speckle3x3RowPairInteriorKernel;
 use eidos_core::X86FeatureSet;
 
 #[cfg(target_arch = "x86")]
-use std::arch::x86::{
+use core::arch::x86::{
     __m128i, __m256i, _mm_and_si128, _mm_cmpeq_epi8, _mm_loadu_si128, _mm_max_epu8, _mm_min_epu8,
     _mm_or_si128, _mm_set1_epi8, _mm_slli_si128, _mm_srli_si128, _mm_storeu_si128, _mm_subs_epu8,
     _mm_xor_si128, _mm256_and_si256, _mm256_cmpeq_epi8, _mm256_loadu_si256, _mm256_max_epu8,
     _mm256_min_epu8, _mm256_set1_epi8, _mm256_storeu_si256, _mm256_subs_epu8, _mm256_xor_si256,
 };
 #[cfg(target_arch = "x86_64")]
-use std::arch::x86_64::{
+use core::arch::x86_64::{
     __m128i, __m256i, _mm_and_si128, _mm_cmpeq_epi8, _mm_loadu_si128, _mm_max_epu8, _mm_min_epu8,
     _mm_or_si128, _mm_set1_epi8, _mm_slli_si128, _mm_srli_si128, _mm_storeu_si128, _mm_subs_epu8,
     _mm_xor_si128, _mm256_and_si256, _mm256_cmpeq_epi8, _mm256_loadu_si256, _mm256_max_epu8,

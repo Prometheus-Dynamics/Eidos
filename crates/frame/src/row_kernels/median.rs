@@ -618,23 +618,23 @@ mod median5_codegen {
         // SAFETY: the caller guarantees sixteen writable bytes at `start` in
         // every distinct rank plane.
         unsafe {
-            std::ptr::write_unaligned(
+            core::ptr::write_unaligned(
                 rank0.as_mut_ptr().add(start).cast::<Median5Lanes>(),
                 sorted0,
             );
-            std::ptr::write_unaligned(
+            core::ptr::write_unaligned(
                 rank1.as_mut_ptr().add(start).cast::<Median5Lanes>(),
                 sorted1,
             );
-            std::ptr::write_unaligned(
+            core::ptr::write_unaligned(
                 rank2.as_mut_ptr().add(start).cast::<Median5Lanes>(),
                 sorted2,
             );
-            std::ptr::write_unaligned(
+            core::ptr::write_unaligned(
                 rank3.as_mut_ptr().add(start).cast::<Median5Lanes>(),
                 sorted3,
             );
-            std::ptr::write_unaligned(
+            core::ptr::write_unaligned(
                 rank4.as_mut_ptr().add(start).cast::<Median5Lanes>(),
                 sorted4,
             );
@@ -786,7 +786,7 @@ mod median5_codegen {
                 rank4_minimum,
             );
             let output = median3_u8x16(lower, middle, upper);
-            std::ptr::write_unaligned(dst.as_mut_ptr().add(x).cast::<Median5Lanes>(), output);
+            core::ptr::write_unaligned(dst.as_mut_ptr().add(x).cast::<Median5Lanes>(), output);
         }
     }
 
@@ -803,10 +803,12 @@ mod median5_codegen {
         // combining five overlapping loads into a shift/mask/or graph. This
         // requires no optional CPU feature: SSE2 is an x86-64 baseline.
         unsafe {
-            let vector = std::ptr::read_unaligned(
-                row.as_ptr().add(start).cast::<std::arch::x86_64::__m128i>(),
+            let vector = core::ptr::read_unaligned(
+                row.as_ptr()
+                    .add(start)
+                    .cast::<core::arch::x86_64::__m128i>(),
             );
-            std::mem::transmute::<std::arch::x86_64::__m128i, Median5Lanes>(vector)
+            core::mem::transmute::<core::arch::x86_64::__m128i, Median5Lanes>(vector)
         }
     }
 
@@ -822,8 +824,8 @@ mod median5_codegen {
         // The zero-sized barrier preserves direct overlapping vector loads on
         // AArch64 and keeps this fallback architecture-neutral.
         let lanes =
-            unsafe { std::ptr::read_unaligned(row.as_ptr().add(start).cast::<Median5Lanes>()) };
-        std::hint::black_box(());
+            unsafe { core::ptr::read_unaligned(row.as_ptr().add(start).cast::<Median5Lanes>()) };
+        core::hint::black_box(());
         lanes
     }
 
@@ -835,17 +837,17 @@ mod median5_codegen {
     fn opaque_lanes2(lanes: (Median5Lanes, Median5Lanes)) -> (Median5Lanes, Median5Lanes) {
         let (a, b) = lanes;
         unsafe {
-            let mut a = std::mem::transmute::<Median5Lanes, std::arch::x86_64::__m128i>(a);
-            let mut b = std::mem::transmute::<Median5Lanes, std::arch::x86_64::__m128i>(b);
-            std::arch::asm!(
+            let mut a = core::mem::transmute::<Median5Lanes, core::arch::x86_64::__m128i>(a);
+            let mut b = core::mem::transmute::<Median5Lanes, core::arch::x86_64::__m128i>(b);
+            core::arch::asm!(
                 "/* {a} {b} */",
                 a = inout(xmm_reg) a,
                 b = inout(xmm_reg) b,
                 options(nomem, nostack, preserves_flags),
             );
             (
-                std::mem::transmute::<std::arch::x86_64::__m128i, Median5Lanes>(a),
-                std::mem::transmute::<std::arch::x86_64::__m128i, Median5Lanes>(b),
+                core::mem::transmute::<core::arch::x86_64::__m128i, Median5Lanes>(a),
+                core::mem::transmute::<core::arch::x86_64::__m128i, Median5Lanes>(b),
             )
         }
     }
@@ -857,10 +859,10 @@ mod median5_codegen {
     ) -> (Median5Lanes, Median5Lanes, Median5Lanes) {
         let (a, b, c) = lanes;
         unsafe {
-            let mut a = std::mem::transmute::<Median5Lanes, std::arch::x86_64::__m128i>(a);
-            let mut b = std::mem::transmute::<Median5Lanes, std::arch::x86_64::__m128i>(b);
-            let mut c = std::mem::transmute::<Median5Lanes, std::arch::x86_64::__m128i>(c);
-            std::arch::asm!(
+            let mut a = core::mem::transmute::<Median5Lanes, core::arch::x86_64::__m128i>(a);
+            let mut b = core::mem::transmute::<Median5Lanes, core::arch::x86_64::__m128i>(b);
+            let mut c = core::mem::transmute::<Median5Lanes, core::arch::x86_64::__m128i>(c);
+            core::arch::asm!(
                 "/* {a} {b} {c} */",
                 a = inout(xmm_reg) a,
                 b = inout(xmm_reg) b,
@@ -868,9 +870,9 @@ mod median5_codegen {
                 options(nomem, nostack, preserves_flags),
             );
             (
-                std::mem::transmute::<std::arch::x86_64::__m128i, Median5Lanes>(a),
-                std::mem::transmute::<std::arch::x86_64::__m128i, Median5Lanes>(b),
-                std::mem::transmute::<std::arch::x86_64::__m128i, Median5Lanes>(c),
+                core::mem::transmute::<core::arch::x86_64::__m128i, Median5Lanes>(a),
+                core::mem::transmute::<core::arch::x86_64::__m128i, Median5Lanes>(b),
+                core::mem::transmute::<core::arch::x86_64::__m128i, Median5Lanes>(c),
             )
         }
     }
@@ -880,12 +882,12 @@ mod median5_codegen {
     fn opaque_lanes5(lanes: [Median5Lanes; 5]) -> [Median5Lanes; 5] {
         let [a, b, c, d, e] = lanes;
         unsafe {
-            let mut a = std::mem::transmute::<Median5Lanes, std::arch::x86_64::__m128i>(a);
-            let mut b = std::mem::transmute::<Median5Lanes, std::arch::x86_64::__m128i>(b);
-            let mut c = std::mem::transmute::<Median5Lanes, std::arch::x86_64::__m128i>(c);
-            let mut d = std::mem::transmute::<Median5Lanes, std::arch::x86_64::__m128i>(d);
-            let mut e = std::mem::transmute::<Median5Lanes, std::arch::x86_64::__m128i>(e);
-            std::arch::asm!(
+            let mut a = core::mem::transmute::<Median5Lanes, core::arch::x86_64::__m128i>(a);
+            let mut b = core::mem::transmute::<Median5Lanes, core::arch::x86_64::__m128i>(b);
+            let mut c = core::mem::transmute::<Median5Lanes, core::arch::x86_64::__m128i>(c);
+            let mut d = core::mem::transmute::<Median5Lanes, core::arch::x86_64::__m128i>(d);
+            let mut e = core::mem::transmute::<Median5Lanes, core::arch::x86_64::__m128i>(e);
+            core::arch::asm!(
                 "/* {a} {b} {c} {d} {e} */",
                 a = inout(xmm_reg) a,
                 b = inout(xmm_reg) b,
@@ -895,11 +897,11 @@ mod median5_codegen {
                 options(nomem, nostack, preserves_flags),
             );
             [
-                std::mem::transmute::<std::arch::x86_64::__m128i, Median5Lanes>(a),
-                std::mem::transmute::<std::arch::x86_64::__m128i, Median5Lanes>(b),
-                std::mem::transmute::<std::arch::x86_64::__m128i, Median5Lanes>(c),
-                std::mem::transmute::<std::arch::x86_64::__m128i, Median5Lanes>(d),
-                std::mem::transmute::<std::arch::x86_64::__m128i, Median5Lanes>(e),
+                core::mem::transmute::<core::arch::x86_64::__m128i, Median5Lanes>(a),
+                core::mem::transmute::<core::arch::x86_64::__m128i, Median5Lanes>(b),
+                core::mem::transmute::<core::arch::x86_64::__m128i, Median5Lanes>(c),
+                core::mem::transmute::<core::arch::x86_64::__m128i, Median5Lanes>(d),
+                core::mem::transmute::<core::arch::x86_64::__m128i, Median5Lanes>(e),
             ]
         }
     }
@@ -1335,7 +1337,7 @@ fn load_median5_lanes(row: &[u8], start: usize) -> Median5Lanes {
     // mask/or graph. The value remains the same safe portable byte array, so
     // min/max can still become pminub/pmaxub, NEON umin/umax, or the target's
     // corresponding auto-vector operations.
-    *std::hint::black_box(lanes)
+    *core::hint::black_box(lanes)
 }
 
 #[inline(always)]
@@ -1507,18 +1509,18 @@ mod tests {
         }
 
         for seed in 0u16..=255 {
-            let a = std::array::from_fn(|lane| (seed as u8).wrapping_add((lane * 29) as u8));
-            let b = std::array::from_fn(|lane| {
+            let a = core::array::from_fn(|lane| (seed as u8).wrapping_add((lane * 29) as u8));
+            let b = core::array::from_fn(|lane| {
                 (255u8.wrapping_sub(seed as u8)).wrapping_add((lane * 47) as u8)
             });
             let (low, high) = min_max_u8x16_swar(u128::from_le_bytes(a), u128::from_le_bytes(b));
             assert_eq!(
                 low.to_le_bytes(),
-                std::array::from_fn(|lane| a[lane].min(b[lane]))
+                core::array::from_fn(|lane| a[lane].min(b[lane]))
             );
             assert_eq!(
                 high.to_le_bytes(),
-                std::array::from_fn(|lane| a[lane].max(b[lane]))
+                core::array::from_fn(|lane| a[lane].max(b[lane]))
             );
         }
     }
@@ -1526,8 +1528,8 @@ mod tests {
     #[test]
     fn scalar_word_median_network_matches_each_independent_lane() {
         for seed in 0u16..257 {
-            let lane_values: [[u8; 16]; 25] = std::array::from_fn(|sample| {
-                std::array::from_fn(|lane| {
+            let lane_values: [[u8; 16]; 25] = core::array::from_fn(|sample| {
+                core::array::from_fn(|lane| {
                     (seed as u8)
                         .wrapping_mul(31)
                         .wrapping_add((sample * 73) as u8)
@@ -1535,8 +1537,8 @@ mod tests {
                 })
             });
             let words = lane_values.map(u128::from_le_bytes);
-            let expected = std::array::from_fn(|lane| {
-                median25_u8(std::array::from_fn(|sample| lane_values[sample][lane]))
+            let expected = core::array::from_fn(|lane| {
+                median25_u8(core::array::from_fn(|sample| lane_values[sample][lane]))
             });
             let production = median25_u8x16(lane_values);
             let swar = median25_u8_swar(words).to_le_bytes();
@@ -1570,9 +1572,9 @@ mod tests {
     fn median_5x5_adjacent_vertical_sort_exhausts_zero_one_states() {
         for state in 0u8..64 {
             let values =
-                std::array::from_fn(|row| [u8::from(state & (1 << row) != 0); MEDIAN_5X5_LANES]);
+                core::array::from_fn(|row| [u8::from(state & (1 << row) != 0); MEDIAN_5X5_LANES]);
             let (actual0, actual1) = sort_adjacent5_u8x16(values);
-            let scalar_values = std::array::from_fn(|row| values[row][0]);
+            let scalar_values = core::array::from_fn(|row| values[row][0]);
             let (expected0, expected1) = sorted_adjacent5_oracle(scalar_values);
             assert_eq!(
                 actual0.map(|rank| rank[0]),
@@ -1619,7 +1621,7 @@ mod tests {
 
             let (actual0, actual1) = sort_adjacent5_u8x16(values);
             for lane in 0..MEDIAN_5X5_LANES {
-                let scalar_values = std::array::from_fn(|row| values[row][lane]);
+                let scalar_values = core::array::from_fn(|row| values[row][lane]);
                 let (expected0, expected1) = sorted_adjacent5_oracle(scalar_values);
                 let case = block * MEDIAN_5X5_LANES + lane;
                 assert_eq!(
@@ -1718,7 +1720,7 @@ mod tests {
     fn median_5x5_sorted_column_rows_match_fixed_oracle_and_preserve_padding() {
         let mut scratch = Vec::new();
         for width in [0usize, 1, 15, 16, 17, 19, 31, 32, 33, 38, 63] {
-            let rows: [Vec<u8>; 5] = std::array::from_fn(|row| {
+            let rows: [Vec<u8>; 5] = core::array::from_fn(|row| {
                 (0..width + 9)
                     .map(|x| {
                         (row as u8)
@@ -1748,8 +1750,8 @@ mod tests {
     #[test]
     fn median_5x5_sorted_column_rows_fall_back_with_undersized_scratch() {
         const WIDTH: usize = 37;
-        let rows: [[u8; WIDTH]; 5] = std::array::from_fn(|row| {
-            std::array::from_fn(|x| {
+        let rows: [[u8; WIDTH]; 5] = core::array::from_fn(|row| {
+            core::array::from_fn(|x| {
                 (row as u8)
                     .wrapping_mul(97)
                     .wrapping_add((x as u8).wrapping_mul(61))
@@ -1778,7 +1780,7 @@ mod tests {
     fn median_5x5_sorted_column_row_pair_matches_two_row_oracles_and_guards() {
         let mut scratch = Vec::new();
         for width in [0usize, 1, 2, 15, 16, 17, 19, 31, 32, 33, 38, 63, 70] {
-            let source_rows: [Vec<u8>; 6] = std::array::from_fn(|row| {
+            let source_rows: [Vec<u8>; 6] = core::array::from_fn(|row| {
                 (0..width + 9)
                     .map(|x| {
                         (row as u8)
@@ -1847,8 +1849,8 @@ mod tests {
     #[test]
     fn median_5x5_sorted_column_row_pair_falls_back_with_undersized_scratch() {
         const WIDTH: usize = 37;
-        let source_rows: [[u8; WIDTH]; 6] = std::array::from_fn(|row| {
-            std::array::from_fn(|x| {
+        let source_rows: [[u8; WIDTH]; 6] = core::array::from_fn(|row| {
+            core::array::from_fn(|x| {
                 (row as u8)
                     .wrapping_mul(97)
                     .wrapping_add((x as u8).wrapping_mul(61))
@@ -1897,7 +1899,7 @@ mod tests {
     #[test]
     fn median_5x5_sorted_column_row_pair_preserves_independent_clipped_lengths() {
         const WIDTH: usize = 37;
-        let source_rows: [Vec<u8>; 6] = std::array::from_fn(|row| {
+        let source_rows: [Vec<u8>; 6] = core::array::from_fn(|row| {
             let len = [43, 41, 39, 37, 33, 31][row];
             (0..len)
                 .map(|x| {
@@ -1981,7 +1983,7 @@ mod tests {
             0xFFFF_0000_FFFF_0000,
             0xFFFF_FFFF_0000_0000,
         ];
-        let expected_by_high_ones: [u64; 20] = std::array::from_fn(|high_ones| {
+        let expected_by_high_ones: [u64; 20] = core::array::from_fn(|high_ones| {
             let mut expected = 0u64;
             for low in 0u32..64 {
                 if high_ones as u32 + low.count_ones() >= 13 {

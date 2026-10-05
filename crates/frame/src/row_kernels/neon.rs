@@ -2,7 +2,7 @@
 
 #![allow(unsafe_code)]
 
-use std::arch::aarch64::{
+use core::arch::aarch64::{
     uint8x16_t, vabdq_u8, vbslq_u8, vcgeq_u8, vdupq_n_u8, vextq_u8, vld1q_u8, vmaxq_u8, vminq_u8,
     vst1q_u8,
 };

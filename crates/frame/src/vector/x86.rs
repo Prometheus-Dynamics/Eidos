@@ -1,15 +1,19 @@
 //! SSE2 and AVX2 lane types.
 //!
 //! Values of these types exist only inside `run_sse2` / `run_avx2`, which
-//! [`dispatch`] calls after runtime detection. That is what makes the
+//! [`dispatch`] calls after detection (at run time with `std`, from the
+//! target's compile-time features without it). That is what makes the
 //! intrinsics in the safe trait methods sound; the methods are inlined into
 //! those `target_feature` entry points.
 #![allow(unsafe_code)]
 
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
+
 #[cfg(target_arch = "x86")]
-use std::arch::x86::*;
+use core::arch::x86::*;
 #[cfg(target_arch = "x86_64")]
-use std::arch::x86_64::*;
+use core::arch::x86_64::*;
 
 use eidos_core::{CvBackendKind, X86Feature, detected_x86_features};
 
@@ -19,17 +23,17 @@ use super::{F32Of, F32x, I16x, I32Of, I32x, TileRows, U8Kernel, U8x, sealed::Sea
 /// AVX2 processor has it (Haswell, Excavator, Zen and later); a machine
 /// that hides it, such as a restricted VM, runs the SSE2 backend instead.
 fn avx2_with_fma() -> bool {
-    detected_x86_features().supports(X86Feature::Avx2) && std::is_x86_feature_detected!("fma")
+    detected_x86_features().supports(X86Feature::Avx2) && eidos_core::x86_feature_detected!("fma")
 }
 
 pub(super) fn dispatch<K: U8Kernel>(kernel: K) -> Result<(K::Output, CvBackendKind), K> {
     let features = detected_x86_features();
     if avx2_with_fma() {
-        // SAFETY: AVX2 and FMA were detected at runtime.
+        // SAFETY: AVX2 and FMA were detected (see the module doc).
         return Ok((unsafe { run_avx2(kernel) }, CvBackendKind::X86Avx2));
     }
     if features.supports(X86Feature::Sse2) {
-        // SAFETY: SSE2 was detected at runtime.
+        // SAFETY: SSE2 was detected (see the module doc).
         return Ok((unsafe { run_sse2(kernel) }, CvBackendKind::X86Sse2));
     }
     Err(kernel)
@@ -43,11 +47,11 @@ pub(super) fn run_each<K: U8Kernel>(
     let features = detected_x86_features();
     let mut results = Vec::new();
     if features.supports(X86Feature::Sse2) {
-        // SAFETY: SSE2 was detected at runtime.
+        // SAFETY: SSE2 was detected (see the module doc).
         results.push((CvBackendKind::X86Sse2, unsafe { run_sse2(make()) }));
     }
     if avx2_with_fma() {
-        // SAFETY: AVX2 and FMA were detected at runtime.
+        // SAFETY: AVX2 and FMA were detected (see the module doc).
         results.push((CvBackendKind::X86Avx2, unsafe { run_avx2(make()) }));
     }
     results

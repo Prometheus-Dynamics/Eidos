@@ -2,8 +2,9 @@ use crate::{
     EidosResult, PackedChannels, PackedColorChannel, PackedOverlayBlendMode, packed_row_prefix,
     packed_row_prefix_mut, row_prefix, row_prefix_mut,
 };
+use core::mem::size_of;
+use eidos_core::sync::OnceLock;
 use eidos_core::{EidosError, PixelValue, Rgb8, Rgba8, VisibleRows};
-use std::{mem::size_of, sync::OnceLock};
 
 #[cfg(all(feature = "neon", target_arch = "aarch64"))]
 mod neon;

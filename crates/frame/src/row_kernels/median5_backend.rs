@@ -177,8 +177,8 @@ pub(super) unsafe fn row_pair<V: Median5Lanes>(
     };
     let mut planes = scratch.chunks_exact_mut(stride);
     let mut next_plane = || planes.next().expect("ten validated rank planes");
-    let ranks0: [&mut [u8]; 5] = std::array::from_fn(|_| next_plane());
-    let ranks1: [&mut [u8]; 5] = std::array::from_fn(|_| next_plane());
+    let ranks0: [&mut [u8]; 5] = core::array::from_fn(|_| next_plane());
+    let ranks1: [&mut [u8]; 5] = core::array::from_fn(|_| next_plane());
 
     let rank0 = ranks0.map(|plane| plane.as_mut_ptr());
     let rank1 = ranks1.map(|plane| plane.as_mut_ptr());
@@ -453,7 +453,7 @@ mod tests {
         width: usize,
     ) {
         let before = storage.clone();
-        let rows: [&[u8]; 6] = std::array::from_fn(|index| &storage[index][..width]);
+        let rows: [&[u8]; 6] = core::array::from_fn(|index| &storage[index][..width]);
         let mut dst0 = vec![DST_GUARD; width + 41];
         let mut dst1 = vec![DST_GUARD; width + 41];
         let mut scratch =
@@ -486,11 +486,11 @@ mod tests {
 
     fn exercise_backend(kernel: Median5x5RowPairKernel, lanes: usize) {
         for width in 0..=3 * lanes + 5 {
-            let random = std::array::from_fn(|row| {
+            let random = core::array::from_fn(|row| {
                 deterministic_row(width, 0x15A4_3901 ^ (row as u32).wrapping_mul(0x9E37_79B9))
             });
             assert_case(kernel, lanes, &random, width);
-            let duplicates = std::array::from_fn(|row| duplicate_heavy_row(width, row));
+            let duplicates = core::array::from_fn(|row| duplicate_heavy_row(width, row));
             assert_case(kernel, lanes, &duplicates, width);
         }
 
@@ -523,8 +523,8 @@ mod tests {
 
         // Mismatched clipping and undersized scratch decline without writing.
         let storage: [Vec<u8>; 6] =
-            std::array::from_fn(|row| deterministic_row(width, row as u32 + 1));
-        let rows: [&[u8]; 6] = std::array::from_fn(|index| &storage[index][..width]);
+            core::array::from_fn(|row| deterministic_row(width, row as u32 + 1));
+        let rows: [&[u8]; 6] = core::array::from_fn(|index| &storage[index][..width]);
         let mut dst0 = vec![DST_GUARD; width];
         let mut dst1 = vec![DST_GUARD; width - 1];
         assert!(!unsafe { kernel(rows, width, &mut dst0, &mut dst1, &mut scratch) });
@@ -539,8 +539,8 @@ mod tests {
     fn plan_execute_matches_scalar_route_at_every_width() {
         for width in 0..80 {
             let storage: [Vec<u8>; 6] =
-                std::array::from_fn(|row| deterministic_row(width, 0xA7E9_102D + row as u32));
-            let rows: [&[u8]; 6] = std::array::from_fn(|index| &storage[index][..width]);
+                core::array::from_fn(|row| deterministic_row(width, 0xA7E9_102D + row as u32));
+            let rows: [&[u8]; 6] = core::array::from_fn(|index| &storage[index][..width]);
             let mut scratch =
                 vec![0; median_5x5_row_pair_scratch_bytes(width).expect("scratch size")];
             let mut expected0 = vec![0; width];

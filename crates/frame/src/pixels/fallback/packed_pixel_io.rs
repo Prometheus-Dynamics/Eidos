@@ -1,3 +1,6 @@
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
+
 pub fn read_rgb8(pixel: &[u8], channels: PackedChannels) -> Rgb8 {
     match channels {
         PackedChannels::Rgb | PackedChannels::Rgba => Rgb8 {

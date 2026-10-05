@@ -4,6 +4,8 @@ use crate::{
     PackedColorSource, PlaneRoi, PlaneRows, PlaneRowsMut, YuvChroma, validate_host_readable_layout,
     validate_readable, validate_subsampled_roi_alignment, validate_writable,
 };
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 
 pub fn luma_source<'a>(frame: &'a FrameLease, _policy: LumaPolicy) -> EidosResult<LumaSource<'a>> {
     let readable = validate_readable(frame)?;

@@ -162,9 +162,9 @@ unsafe fn downscale_2x2_u8_row_neon(row0: &[u8], row1: &[u8], dst: &mut [u8]) {
 
 #[inline]
 unsafe fn horizontal_3tap_u16(
-    left: std::arch::aarch64::uint8x8_t,
-    center: std::arch::aarch64::uint8x8_t,
-    right: std::arch::aarch64::uint8x8_t,
+    left: core::arch::aarch64::uint8x8_t,
+    center: core::arch::aarch64::uint8x8_t,
+    right: core::arch::aarch64::uint8x8_t,
 ) -> uint16x8_t {
     vaddq_u16(
         vaddq_u16(vmovl_u8(left), vmovl_u8(right)),

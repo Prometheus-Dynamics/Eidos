@@ -15,6 +15,8 @@
 //! ([`update_columns`]); prefix rows ([`prefix_rows`]) and integral rows are
 //! sequential along a row and stay scalar.
 
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 use eidos_core::{CvBackendKind, EidosResult, VisibleRowsMut};
 
 use crate::backend_tally::note;
@@ -300,12 +302,12 @@ impl WindowStatsBuffers {
     pub fn capacity_bytes(&self) -> usize {
         self.words
             .capacity()
-            .saturating_mul(std::mem::size_of::<i32>())
+            .saturating_mul(core::mem::size_of::<i32>())
             .saturating_add(self.luma.capacity())
             .saturating_add(
                 self.tags
                     .capacity()
-                    .saturating_mul(std::mem::size_of::<usize>()),
+                    .saturating_mul(core::mem::size_of::<usize>()),
             )
     }
 
@@ -617,7 +619,7 @@ pub fn box_window_rows_parallel<R: WindowRule + Sync>(
     crate::row_execution::for_each_visible_row_mut_with_state(
         dst,
         0,
-        || (pool.take(), None::<std::ops::Range<usize>>),
+        || (pool.take(), None::<core::ops::Range<usize>>),
         |(words, summed), y, dst_row| {
             let window = y.saturating_sub(radius)..(y + radius + 1).min(height);
             // A task's first row, or a row behind its window, starts over.
@@ -692,7 +694,7 @@ impl ParallelWindowStats {
         self.luma.capacity_bytes()
             + self
                 .words
-                .retained_bytes(|words| words.capacity() * std::mem::size_of::<i32>())
+                .retained_bytes(|words| words.capacity() * core::mem::size_of::<i32>())
     }
 
     /// Runs `rule` over `src` into `dst` on the row executor, decoding

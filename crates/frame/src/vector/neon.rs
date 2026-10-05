@@ -2,7 +2,7 @@
 //! `neon` feature is a compile-time choice with no runtime detection.
 #![allow(unsafe_code)]
 
-use std::arch::aarch64::*;
+use core::arch::aarch64::*;
 
 use super::{F32x, I16x, I32x, U8Kernel, U8x, sealed::Sealed, unzip4};
 

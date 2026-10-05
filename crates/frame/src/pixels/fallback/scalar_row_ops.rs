@@ -165,7 +165,7 @@ mod widened_threshold_tests {
                         lanes(lhs),
                         lanes(rhs),
                     ),
-                    expected(std::array::from_fn(|lane| {
+                    expected(core::array::from_fn(|lane| {
                         lhs[lane].saturating_sub(rhs[lane]) >= threshold
                     }))
                 );
@@ -175,7 +175,7 @@ mod widened_threshold_tests {
                         lanes(lhs),
                         lanes(rhs),
                     ),
-                    expected(std::array::from_fn(|lane| {
+                    expected(core::array::from_fn(|lane| {
                         lhs[lane].abs_diff(rhs[lane]) >= threshold
                     }))
                 );

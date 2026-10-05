@@ -5,6 +5,8 @@
 //! in a small row closure and may immutably capture source rows.
 
 use crate::{EidosError, EidosResult, FrameFormatClass, FrameLease};
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 
 /// Minimum visible bytes assigned to each Rayon worker by [`RowExecutionPolicy::Auto`].
 ///
@@ -2211,7 +2213,7 @@ pub fn for_each_tight_band_mut<T, F>(
 ) -> EidosResult<ExecutionSummary>
 where
     T: Send,
-    F: Fn(std::ops::Range<usize>, &mut [T]) -> EidosResult<()> + Sync,
+    F: Fn(core::ops::Range<usize>, &mut [T]) -> EidosResult<()> + Sync,
 {
     let len = rows
         .checked_mul(row_len)
@@ -2223,7 +2225,7 @@ where
         .ok_or(EidosError::InvalidFrameDescriptor {
             reason: "tight band execution plane is shorter than its rows",
         })?;
-    let visible_bytes = len.saturating_mul(std::mem::size_of::<T>());
+    let visible_bytes = len.saturating_mul(core::mem::size_of::<T>());
     let (mode, worker_threads) = selected_mode_with_hint(policy, rows, visible_bytes, hint)?;
     if len == 0 {
         return Ok(ExecutionSummary::serial());

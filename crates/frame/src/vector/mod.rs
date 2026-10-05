@@ -770,7 +770,7 @@ pub trait I16x: Copy + sealed::Sealed {
         other.store(&mut rhs);
         let product = |lane: usize| i32::from(lhs[lane]) * i32::from(rhs[lane]);
         let sums: [i32; 8] =
-            std::array::from_fn(|pair| product(2 * pair).wrapping_add(product(2 * pair + 1)));
+            core::array::from_fn(|pair| product(2 * pair).wrapping_add(product(2 * pair + 1)));
         Self::I32::load(&sums)
     }
     /// Sign-extends into two 32-bit registers; [`I16x::narrow_sat`] inverts it.

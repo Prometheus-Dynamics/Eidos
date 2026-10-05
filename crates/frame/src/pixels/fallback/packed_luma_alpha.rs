@@ -1,3 +1,6 @@
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
+
 #[allow(clippy::too_many_arguments)]
 pub fn packed_luma_difference_mask_row(
     prev_channels: PackedChannels,

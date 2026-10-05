@@ -245,7 +245,7 @@ fn accelerated_ycbcr_row_attempts_report_false_and_do_not_run_without_hardware_f
 #[test]
 fn accelerated_ycbcr_row_attempts_report_x86_kernel_selection_exactly() {
     let expected =
-        std::is_x86_feature_detected!("ssse3") && std::is_x86_feature_detected!("sse4.1");
+        eidos_core::x86_feature_detected!("ssse3") && eidos_core::x86_feature_detected!("sse4.1");
     let expected_backend = expected.then_some(eidos_core::CvBackendKind::X86Sse41);
     for src_channels in [PackedChannels::Rgba, PackedChannels::Bgra] {
         for dst_channels in [PackedChannels::Rgba, PackedChannels::Bgra] {

@@ -9,9 +9,11 @@
 //! The pool never holds more values than were live at once: at most one per
 //! concurrently running task, so it is bounded by the Rayon pool size.
 
-use std::ops::{Deref, DerefMut};
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Mutex, PoisonError};
+use core::ops::{Deref, DerefMut};
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
+
+use eidos_core::sync::{AtomicUsize, Mutex, MutexGuard, Ordering, PoisonError};
 
 /// Free scratch values, handed out by [`WorkerScratchPool::take`] and
 /// [`WorkerScratchPool::take_with`].
@@ -105,7 +107,7 @@ impl<T> WorkerScratchPool<T> {
         self.lock().iter().map(bytes).sum()
     }
 
-    fn lock(&self) -> std::sync::MutexGuard<'_, Vec<T>> {
+    fn lock(&self) -> MutexGuard<'_, Vec<T>> {
         self.free.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }

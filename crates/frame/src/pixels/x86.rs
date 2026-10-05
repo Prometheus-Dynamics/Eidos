@@ -38,7 +38,7 @@ fn scalar_packed_luma_sum<const R: i8, const G: i8, const B: i8>(src: &[u8], bas
 }
 
 #[cfg(target_arch = "x86")]
-use std::arch::x86::{
+use core::arch::x86::{
     __m128i, __m256i, _mm_add_epi16, _mm_add_epi32, _mm_add_epi64, _mm_adds_epu8, _mm_and_si128,
     _mm_andnot_si128, _mm_cmpeq_epi8, _mm_cmpgt_epi8, _mm_cmpgt_epi16, _mm_cvtepu8_epi32,
     _mm_cvtsi32_si128, _mm_cvtsi128_si32, _mm_hadd_epi16, _mm_loadl_epi64, _mm_loadu_si128,
@@ -56,7 +56,7 @@ use std::arch::x86::{
     _mm256_storeu_si256, _mm256_sub_epi16, _mm256_xor_si256,
 };
 #[cfg(target_arch = "x86_64")]
-use std::arch::x86_64::{
+use core::arch::x86_64::{
     __m128i, __m256i, _mm_add_epi16, _mm_add_epi32, _mm_add_epi64, _mm_adds_epu8, _mm_and_si128,
     _mm_andnot_si128, _mm_cmpeq_epi8, _mm_cmpgt_epi8, _mm_cmpgt_epi16, _mm_cvtepu8_epi32,
     _mm_cvtsi32_si128, _mm_cvtsi128_si32, _mm_hadd_epi16, _mm_loadl_epi64, _mm_loadu_si128,

@@ -432,7 +432,7 @@ mod tests {
             ..X86FeatureSet::default()
         })
         .expect("SSE2 plan");
-        assert!(std::ptr::fn_addr_eq(
+        assert!(core::ptr::fn_addr_eq(
             sse2,
             super::super::x86::speckle_3x3_row_pair_interior_sse2
                 as Speckle3x3RowPairInteriorKernel
@@ -443,7 +443,7 @@ mod tests {
             ..X86FeatureSet::default()
         })
         .expect("AVX2 plan");
-        assert!(std::ptr::fn_addr_eq(
+        assert!(core::ptr::fn_addr_eq(
             avx2,
             super::super::x86::speckle_3x3_row_pair_interior_avx2
                 as Speckle3x3RowPairInteriorKernel

@@ -2,6 +2,8 @@
 //! the compiler auto-vectorizes. Plain Rust, no intrinsics.
 
 use super::{F32x, I16x, I32x, U8x, sealed::Sealed};
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 
 /// One lane: the scalar tail of every row driver. Its wider companions keep
 /// the value in part 0; part 1 is padding that narrowing ignores.

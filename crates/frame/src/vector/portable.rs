@@ -1,6 +1,8 @@
 //! `wide` lane type for the `simd` feature: portable SIMD that lowers to the
 //! target's baseline vector unit.
 
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 use wide::{
     CmpEq, CmpGe, CmpGt, bytemuck::cast, f32x4, i8x16, i16x8, i16x16, i32x4, i32x8, u8x16, u16x8,
     u32x4,
