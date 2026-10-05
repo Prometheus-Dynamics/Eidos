@@ -11,7 +11,7 @@ set -euo pipefail
 root_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$root_dir"
 
-crates=(eidos-core eidos-scratch eidos-frame eidos-sampling eidos-calibration eidos-nostd-smoke)
+crates=(eidos-core eidos-scratch eidos-frame eidos-sampling eidos-filter eidos-calibration eidos-nostd-smoke)
 package_args=()
 for crate in "${crates[@]}"; do
     package_args+=(-p "$crate")
@@ -51,9 +51,9 @@ fi
 # build has no threads), so parallel test threads would see each other's
 # notes.
 echo "==> host tests without std"
-cargo test --locked --no-default-features -p eidos-core -p eidos-scratch -p eidos-frame -p eidos-calibration \
+cargo test --locked --no-default-features -p eidos-core -p eidos-scratch -p eidos-frame -p eidos-filter -p eidos-calibration \
     -- --test-threads=1
-cargo test --locked --no-default-features --features x86,simd -p eidos-frame -p eidos-scratch \
+cargo test --locked --no-default-features --features x86,simd -p eidos-frame -p eidos-scratch -p eidos-filter \
     -- --test-threads=1
 echo "==> smoke op set: no_std and std builds against the same digests"
 cargo test --locked -p eidos-nostd-smoke
