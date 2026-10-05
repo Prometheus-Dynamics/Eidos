@@ -14,6 +14,8 @@ use core::arch::aarch64::{
     vshlq_n_u16, vshrn_n_u16, vst1_u8, vst1q_u8, vst1q_u16, vst1q_u32, vsubl_high_u8, vsubl_u8,
     vsubq_s16, vsubq_u16, vsubq_u32,
 };
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 
 use eidos_core::CvBackendKind as Backend;
 
