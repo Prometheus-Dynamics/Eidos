@@ -9,38 +9,50 @@ rust-version.workspace = true
 description = "Facade crate for the Eidos workspace."
 
 [dependencies]
-eidos-aruco.workspace = true
+eidos-aruco = { workspace = true, optional = true }
 eidos-calibration.workspace = true
 eidos-color.workspace = true
 eidos-contour.workspace = true
 eidos-core.workspace = true
-eidos-detectors.workspace = true
+eidos-detectors = { workspace = true, optional = true }
 eidos-draw.workspace = true
 eidos-filter.workspace = true
 eidos-frame.workspace = true
 eidos-geometry.workspace = true
-eidos-io.workspace = true
+eidos-io = { workspace = true, optional = true }
 eidos-mask.workspace = true
 eidos-motion.workspace = true
 eidos-sampling.workspace = true
-eidos-temporal.workspace = true
+eidos-temporal = { workspace = true, optional = true }
 serde = { workspace = true, optional = true }
 eidos-daedalus = { workspace = true, optional = true }
 
 [features]
-default = ["std"]
+default = ["std", "aruco", "detectors", "temporal", "io"]
+# Without `std` the facade is `no_std` + `alloc` and re-exports only the
+# crates that build without std: core, frame, sampling, filter, color,
+# geometry, mask, contour, draw (without its marker drawing), motion and
+# calibration. The namespaces below need std and so imply it.
 std = ["eidos-core/std", "eidos-frame/std", "eidos-sampling/std", "eidos-filter/std", "eidos-color/std", "eidos-geometry/std", "eidos-mask/std", "eidos-contour/std", "eidos-draw/std", "eidos-motion/std", "eidos-calibration/std"]
+# `eidos::aruco`, and marker / tag-pose drawing in `eidos::draw`.
+aruco = ["std", "dep:eidos-aruco", "eidos-draw/aruco"]
+# `eidos::detectors`: the composed detector pipelines.
+detectors = ["std", "dep:eidos-detectors"]
+# `eidos::temporal`: smoothing, prediction and observation lifecycles.
+temporal = ["std", "dep:eidos-temporal"]
+# `eidos::io`: debug reports, raw planes and PGM/PPM inspection.
+io = ["std", "dep:eidos-io"]
 # Eidos operations as Daedalus graph nodes (`eidos::daedalus`): the ArUco and
 # AprilTag stages, the detector node groups and graph templates. Pulls in
 # Daedalus and turns on `styx-core-rs/daedalus`.
-daedalus = ["dep:eidos-daedalus"]
+daedalus = ["std", "dep:eidos-daedalus"]
 ccl-root-hit-diagnostics = [
     "ccl-run-counters",
-    "eidos-aruco/ccl-root-hit-diagnostics",
+    "eidos-aruco?/ccl-root-hit-diagnostics",
     "eidos-mask/ccl-root-hit-diagnostics",
 ]
-ccl-run-counters = ["eidos-aruco/ccl-run-counters", "eidos-mask/ccl-run-counters"]
-labels = ["eidos-core/labels", "eidos-io/labels"]
+ccl-run-counters = ["eidos-aruco?/ccl-run-counters", "eidos-mask/ccl-run-counters"]
+labels = ["eidos-core/labels", "eidos-io?/labels"]
 metrics = [
     "eidos-color/metrics",
     "eidos-contour/metrics",
@@ -51,15 +63,15 @@ metrics = [
     "eidos-motion/metrics",
 ]
 threshold-substage-timing = [
-    "eidos-aruco/threshold-substage-timing",
+    "eidos-aruco?/threshold-substage-timing",
     "eidos-mask/threshold-substage-timing",
 ]
 rayon = [
     "std",
     "eidos-color/rayon",
     "eidos-contour/rayon",
-    "eidos-aruco/rayon",
-    "eidos-detectors/rayon",
+    "eidos-aruco?/rayon",
+    "eidos-detectors?/rayon",
     "eidos-draw/rayon",
     "eidos-filter/rayon",
     "eidos-frame/rayon",
@@ -71,8 +83,8 @@ rayon = [
 simd = [
     "eidos-color/simd",
     "eidos-contour/simd",
-    "eidos-aruco/simd",
-    "eidos-detectors/simd",
+    "eidos-aruco?/simd",
+    "eidos-detectors?/simd",
     "eidos-draw/simd",
     "eidos-filter/simd",
     "eidos-geometry/simd",
@@ -83,8 +95,8 @@ simd = [
 neon = [
     "eidos-color/neon",
     "eidos-contour/neon",
-    "eidos-aruco/neon",
-    "eidos-detectors/neon",
+    "eidos-aruco?/neon",
+    "eidos-detectors?/neon",
     "eidos-draw/neon",
     "eidos-filter/neon",
     "eidos-geometry/neon",
@@ -95,8 +107,8 @@ neon = [
 x86 = [
     "eidos-color/x86",
     "eidos-contour/x86",
-    "eidos-aruco/x86",
-    "eidos-detectors/x86",
+    "eidos-aruco?/x86",
+    "eidos-detectors?/x86",
     "eidos-draw/x86",
     "eidos-filter/x86",
     "eidos-geometry/x86",
@@ -109,7 +121,7 @@ serde = [
     "dep:serde",
     "eidos-calibration/serde",
     "eidos-core/serde",
-    "eidos-temporal/serde",
+    "eidos-temporal?/serde",
 ]
 
 [lints]

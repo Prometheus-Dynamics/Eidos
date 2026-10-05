@@ -1,4 +1,6 @@
 pub(crate) use super::*;
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 use eidos_frame::{
     first_nonzero_u8, last_nonzero_u8, row_all_nonzero_u8, row_all_zero_u8, slice_has_zero_u8,
 };

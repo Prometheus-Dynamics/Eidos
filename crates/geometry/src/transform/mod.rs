@@ -3,6 +3,8 @@ use crate::{
     CropArgs, EidosResult, FlipArgs, FlipAxis, FrameCropper, FrameFlipper, FrameRotator, RectI,
     RotateArgs, Rotation,
 };
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 use eidos_core::{
     CvBackendKind, CvDimensions, CvMetricsState, CvOperationId, CvParallelismKind,
     CvPathDeclaration, CvPathKind, EidosError, FourCc,
@@ -108,7 +110,7 @@ fn writable_transform_bytes_per_pixel(
 /// integer operation and requires no target feature. Reverse chunk iterators
 /// give the optimizer one shared bound and keep the leading tail exact.
 fn reverse_luma_span(src: &[u8], dst: &mut [u8]) {
-    const WORD_BYTES: usize = std::mem::size_of::<u128>();
+    const WORD_BYTES: usize = core::mem::size_of::<u128>();
     const BLOCK_BYTES: usize = 4 * WORD_BYTES;
     let source_blocks = src.rchunks_exact(BLOCK_BYTES);
     let source_tail = source_blocks.remainder();
@@ -147,7 +149,7 @@ fn reverse_luma_span(src: &[u8], dst: &mut [u8]) {
 }
 
 fn reverse_luma_row_read_backward(src: &[u8], dst: &mut [u8]) {
-    const BLOCK_BYTES: usize = std::mem::size_of::<u128>();
+    const BLOCK_BYTES: usize = core::mem::size_of::<u128>();
     let source_blocks = src.rchunks_exact(BLOCK_BYTES);
     let source_tail = source_blocks.remainder();
     let mut destination_blocks = dst.chunks_exact_mut(BLOCK_BYTES);
@@ -171,7 +173,7 @@ fn reverse_luma_row_read_backward(src: &[u8], dst: &mut [u8]) {
 /// lets the hardware prefetcher keep making progress across those short rows;
 /// the destination blocks are independent and can be visited right-to-left.
 fn reverse_luma_row(src: &[u8], dst: &mut [u8]) {
-    const BLOCK_BYTES: usize = std::mem::size_of::<u128>();
+    const BLOCK_BYTES: usize = core::mem::size_of::<u128>();
     let source_blocks = src.chunks_exact(BLOCK_BYTES);
     let source_tail = source_blocks.remainder();
     let mut destination_blocks = dst.rchunks_exact_mut(BLOCK_BYTES);

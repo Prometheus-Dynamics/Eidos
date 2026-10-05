@@ -77,7 +77,7 @@ fn otsu_tracks_histogram_and_can_allocate_output() {
     assert_eq!(otsu.histogram().iter().sum::<u32>(), 4);
     assert_eq!(
         otsu.scratch_capacity_bytes(),
-        std::mem::size_of::<[u32; 256]>()
+        core::mem::size_of::<[u32; 256]>()
     );
 }
 
@@ -451,7 +451,7 @@ fn triangle_threshold_handles_skewed_histogram() {
     assert!(level >= 20);
     assert_eq!(
         triangle.scratch_capacity_bytes(),
-        std::mem::size_of::<[u32; 256]>()
+        core::mem::size_of::<[u32; 256]>()
     );
     assert_eq!(
         mask.as_frame().planes().pop().unwrap().data(),
@@ -481,7 +481,7 @@ fn histogram_thresholds_keep_fixed_scratch_capacity_across_frames() {
     })
     .build_mask()
     .expect("mask");
-    let fixed_capacity = std::mem::size_of::<[u32; 256]>();
+    let fixed_capacity = core::mem::size_of::<[u32; 256]>();
     let mut otsu = OtsuThreshold::new();
     let mut triangle = TriangleThreshold::new();
 

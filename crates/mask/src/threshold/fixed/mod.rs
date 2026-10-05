@@ -4,6 +4,8 @@ use crate::telemetry::{
 };
 use crate::threshold::baseline::{threshold_luma_frame, threshold_luma_roi_rows};
 use crate::threshold::output::{allocate_mask_from_spec, mask_storage_bytes};
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 impl ThresholdLuma {
     pub fn new(config: ThresholdConfig) -> Self {
         Self {

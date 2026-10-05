@@ -4,6 +4,8 @@ use crate::{
     EidosResult, best_empty_gap, best_low_support_gap, sum_counts,
 };
 use eidos_core::EidosError;
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 
 #[derive(Debug)]
 pub struct CountGridRoiRefineArgs<'a, R> {

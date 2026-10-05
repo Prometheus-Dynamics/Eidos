@@ -1,3 +1,6 @@
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct RunInterval {
     pub y: usize,

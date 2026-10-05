@@ -312,7 +312,7 @@ pub(crate) fn threshold_materialized_luma_rows(
 /// A worker's histogram shard; it merges into `sink` when its task ends.
 struct HistogramShard<'a> {
     split: SplitHistogram<u32>,
-    sink: &'a std::sync::Mutex<SplitHistogram<u32>>,
+    sink: &'a eidos_core::sync::Mutex<SplitHistogram<u32>>,
 }
 
 impl Drop for HistogramShard<'_> {
@@ -320,7 +320,7 @@ impl Drop for HistogramShard<'_> {
         let mut sink = self
             .sink
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+            .unwrap_or_else(eidos_core::sync::PoisonError::into_inner);
         sink.merge(&self.split);
     }
 }
@@ -367,7 +367,7 @@ pub(crate) fn histogram_threshold_parallel(
         level = level_for_histogram(histogram);
         executor.merge(threshold_luma_frame(level, rows, dst)?);
     } else {
-        let sink = std::sync::Mutex::new(SplitHistogram::<u32>::new());
+        let sink = eidos_core::sync::Mutex::new(SplitHistogram::<u32>::new());
         let report = row_execution::for_each_visible_row_mut_with_state(
             dst,
             0,
@@ -391,7 +391,7 @@ pub(crate) fn histogram_threshold_parallel(
             },
         )?;
         sink.into_inner()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .unwrap_or_else(eidos_core::sync::PoisonError::into_inner)
             .finish(histogram);
         executor = ExecutionSummary::from(report);
         level = level_for_histogram(histogram);

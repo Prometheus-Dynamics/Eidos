@@ -284,8 +284,8 @@ fn mask_combine_rejects_either_tight_source_aliasing_destination() {
     };
 
     for alias_lhs in [true, false] {
-        let backing: std::sync::Arc<dyn eidos_core::ExternalBacking> =
-            std::sync::Arc::new(GrayscaleArithmeticAliasBacking(vec![0x5a; 16]));
+        let backing: eidos_core::sync::Arc<dyn eidos_core::ExternalBacking> =
+            eidos_core::sync::Arc::new(GrayscaleArithmeticAliasBacking(vec![0x5a; 16]));
         let aliased = MaskFrame::try_from_frame(eidos_core::FrameLease::from_external(
             eidos_core::FrameMeta::new(format, 0),
             layout(),
@@ -298,8 +298,8 @@ fn mask_combine_rejects_either_tight_source_aliasing_destination() {
             backing,
         ))
         .expect("aliased destination mask");
-        let other_backing: std::sync::Arc<dyn eidos_core::ExternalBacking> =
-            std::sync::Arc::new(GrayscaleArithmeticAliasBacking(vec![0x33; 16]));
+        let other_backing: eidos_core::sync::Arc<dyn eidos_core::ExternalBacking> =
+            eidos_core::sync::Arc::new(GrayscaleArithmeticAliasBacking(vec![0x33; 16]));
         let other = MaskFrame::try_from_frame(eidos_core::FrameLease::from_external(
             eidos_core::FrameMeta::new(format, 0),
             layout(),
@@ -1536,8 +1536,8 @@ fn grayscale_arithmetic_rejects_tight_source_destination_alias_before_dispatch()
     let resolution = eidos_core::Resolution::new(size.width, size.height).expect("resolution");
     let format =
         eidos_core::MediaFormat::new(FourCc::R8, resolution, eidos_core::ColorSpace::Unknown);
-    let backing: std::sync::Arc<dyn eidos_core::ExternalBacking> =
-        std::sync::Arc::new(GrayscaleArithmeticAliasBacking(vec![0x5a; 16]));
+    let backing: eidos_core::sync::Arc<dyn eidos_core::ExternalBacking> =
+        eidos_core::sync::Arc::new(GrayscaleArithmeticAliasBacking(vec![0x5a; 16]));
     let layout = || {
         vec![eidos_core::PlaneLayout {
             offset: 0,

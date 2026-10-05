@@ -4,11 +4,14 @@
 //! outputs the copy, so the input frame stays as it is. Colours are RGBA
 //! parameters; luma frames take their luma.
 
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
+
+#[cfg(feature = "aruco")]
 use eidos_aruco::{ArucoDetections, TagPoses};
-use eidos_calibration::{
-    CameraCalibration, CameraIntrinsics, DistortionCoefficients, LensModel, Quaternion,
-    Translation3, device_pose_from_quaternion,
-};
+use eidos_calibration::{CameraCalibration, CameraIntrinsics, DistortionCoefficients, LensModel};
+#[cfg(feature = "aruco")]
+use eidos_calibration::{Quaternion, Translation3, device_pose_from_quaternion};
 use eidos_contour::Contours;
 use eidos_core::catalog::{
     CatalogOp, IoKind, OpDescriptor, OpInputs, OpOutputs, OpParams, OpPort, boxed,
@@ -20,12 +23,13 @@ use eidos_motion::catalog::FlowObservations;
 
 use crate::{
     BlendMode, ClipMode, ComponentLabelDrawArgs, ComponentLabelDrawer, ComponentLabelStyle,
-    ContourDrawArgs, ContourDrawer, DetectionDrawArgs, DetectionDrawer, DrawArgs, DrawConfig,
-    DrawPrimitive, FlowVectorDrawArgs, FlowVectorDrawer, FlowVectorStyle, FrameOverlay,
-    FrameOverlayArgs, HeatMapColorMap, HeatMapDrawArgs, HeatMapDrawer, HeatMapStyle,
-    LabelMapDrawArgs, LabelMapDrawer, LabelMapStyle, LabelMapView, MaskOverlay, MaskOverlayArgs,
-    OverlayFrame, PoseAxesDrawArgs, PoseAxesDrawer, PoseAxesStyle, PrimitiveDrawer,
+    ContourDrawArgs, ContourDrawer, DrawArgs, DrawConfig, DrawPrimitive, FlowVectorDrawArgs,
+    FlowVectorDrawer, FlowVectorStyle, FrameOverlay, FrameOverlayArgs, HeatMapColorMap,
+    HeatMapDrawArgs, HeatMapDrawer, HeatMapStyle, LabelMapDrawArgs, LabelMapDrawer, LabelMapStyle,
+    LabelMapView, MaskOverlay, MaskOverlayArgs, OverlayFrame, PoseAxesStyle, PrimitiveDrawer,
 };
+#[cfg(feature = "aruco")]
+use crate::{DetectionDrawArgs, DetectionDrawer, PoseAxesDrawArgs, PoseAxesDrawer};
 
 type EidosResult<T> = Result<T, EidosError>;
 
@@ -253,11 +257,13 @@ fn draw_onto<Op: Send + 'static, T: 'static>(
 }
 
 /// `draw.pose_axes`: the axes of every tag pose.
+#[cfg(feature = "aruco")]
 struct PoseAxesOp {
     op: PoseAxesDrawer,
     calibration: CameraCalibration,
 }
 
+#[cfg(feature = "aruco")]
 impl CatalogOp for PoseAxesOp {
     fn apply(&mut self, inputs: &OpInputs<'_>, outputs: &mut OpOutputs<'_, '_>) -> EidosResult<()> {
         let src = inputs.get::<FrameLease>(0)?;
@@ -432,6 +438,7 @@ const OPERATIONS: &[OpDescriptor] = &[
             )
         },
     },
+    #[cfg(feature = "aruco")]
     OpDescriptor {
         id: CvOperationId::DrawDetections,
         name: "draw.detections",
@@ -480,6 +487,7 @@ const OPERATIONS: &[OpDescriptor] = &[
             )
         },
     },
+    #[cfg(feature = "aruco")]
     OpDescriptor {
         id: CvOperationId::DrawPoseAxes,
         name: "draw.pose_axes",

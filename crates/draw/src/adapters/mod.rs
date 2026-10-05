@@ -1,18 +1,23 @@
 use crate::pixels::{DrawRows, DrawTarget, measure_draw};
 use crate::{
     ComponentLabelDrawArgs, ComponentLabelDrawer, ComponentLabelStyle, ContourDrawArgs,
-    ContourDrawer, DetectionDrawArgs, DetectionDrawer, DrawConfig, DrawPrimitive, EidosResult,
-    FlowVectorDrawArgs, FlowVectorDrawer, FlowVectorStyle, LabelText, PointI, PoseAxesDrawArgs,
-    PoseAxesDrawer, PoseAxesStyle, RectI, Rgba8, TextAnchor,
+    ContourDrawer, DrawConfig, DrawPrimitive, EidosResult, FlowVectorDrawArgs, FlowVectorDrawer,
+    FlowVectorStyle, LabelText, PointI, PoseAxesDrawArgs, PoseAxesDrawer, PoseAxesStyle, RectI,
+    Rgba8, TextAnchor,
 };
+#[cfg(feature = "aruco")]
+use crate::{DetectionDrawArgs, DetectionDrawer};
 use crate::{
     primitive::{RasterTarget, draw_arrow, draw_luma_line},
     raster::{draw_line, draw_rect},
 };
+#[cfg(feature = "aruco")]
 use eidos_aruco::ArucoDetection2d;
 use eidos_calibration::{
     CameraCalibration, DevicePose, Point3, Rotation3, Translation3, project_camera_point,
 };
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 use eidos_core::{
     CvBackendKind, CvDimensions, CvMetricsState, CvOperationId, CvPathDeclaration, CvPathKind,
     CvRun,
@@ -58,6 +63,7 @@ impl ContourDrawer {
     }
 }
 
+#[cfg(feature = "aruco")]
 impl DetectionDrawer {
     pub fn new(color: Rgba8, config: DrawConfig) -> Self {
         Self {
@@ -370,6 +376,7 @@ eidos_core::impl_cv_instrumented_op!(
     CvOperationId::DrawContours,
     paths = &ADAPTER_PATHS[0]
 );
+#[cfg(feature = "aruco")]
 eidos_core::impl_cv_instrumented_op!(
     DetectionDrawer,
     CvOperationId::DrawDetections,
@@ -406,6 +413,7 @@ const ADAPTER_PATHS: [[CvPathDeclaration; 8]; 5] = [
     CvPathDeclaration::native_for(CvOperationId::DrawFlowVectors, crate::DRAW_FORMATS, 1, 1),
 ];
 
+#[cfg(feature = "aruco")]
 fn draw_detection_edges(
     rows: &mut DrawRows<'_>,
     channels: eidos_frame::PackedChannels,
@@ -431,6 +439,7 @@ fn draw_detection_edges(
     Ok(())
 }
 
+#[cfg(feature = "aruco")]
 fn draw_luma_detection_edges(
     rows: &mut DrawRows<'_>,
     width: i32,

@@ -4,6 +4,8 @@ use crate::{
     ComponentRowRunRecord, EidosResult, FastCellGridExactRunArgs, FastCellGridExactRunBuilder,
     FastCellGridExactRunConfig, FastCellGridExactRunScratch, PackedComponentRun,
 };
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 use eidos_geometry::HalfOpenBoxU;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -84,7 +86,7 @@ impl FastCellGridExactPackedComponentRunBuilder {
         label_scratch: &mut ComponentRowRunOnlineBoundsAppendScratch,
     ) -> EidosResult<FastCellGridExactPackedComponentRunsReport> {
         let exact = FastCellGridExactRunBuilder::new(config.exact_run)?;
-        let mut binary_runs = std::mem::take(args.binary_runs);
+        let mut binary_runs = core::mem::take(args.binary_runs);
         binary_runs.clear();
         exact.build_into(
             FastCellGridExactRunArgs {
@@ -115,7 +117,7 @@ impl FastCellGridExactPackedComponentRunBuilder {
             if current_y != Some(y) {
                 if current_y.is_some() {
                     args.previous_runs.clear();
-                    std::mem::swap(args.previous_runs, args.current_runs);
+                    core::mem::swap(args.previous_runs, args.current_runs);
                 }
                 args.current_runs.clear();
                 previous_start = 0;
@@ -133,7 +135,7 @@ impl FastCellGridExactPackedComponentRunBuilder {
         }
         if current_y.is_some() {
             args.previous_runs.clear();
-            std::mem::swap(args.previous_runs, args.current_runs);
+            core::mem::swap(args.previous_runs, args.current_runs);
         }
         let binary_run_count = binary_runs.len();
         *args.binary_runs = binary_runs;

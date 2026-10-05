@@ -7,6 +7,8 @@
 use eidos_core::catalog::{
     CatalogOp, IoKind, OpDescriptor, OpInputs, OpOutputs, OpParams, OpPort, boxed,
 };
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 use eidos_core::{CvOperationId, EidosError, FrameLease};
 use eidos_frame::catalog::{ensure_resized_like, frame_size, stamp};
 use eidos_sampling::{BorderMode, DenseRemapMap};

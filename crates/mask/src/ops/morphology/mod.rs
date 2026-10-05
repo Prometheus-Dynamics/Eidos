@@ -6,6 +6,8 @@ use crate::ops::baseline::{
     morphology_rect_fused, morphology_rect_packed_gradient, morphology_rect_packed_pass,
     morphology_rect_van_herk_gil_werman_single, morphology_single, subtract_packed_masks,
 };
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 
 impl Morphology {
     pub fn new(config: MorphologyConfig) -> Self {
@@ -46,7 +48,7 @@ impl Morphology {
             .saturating_add(
                 self.kernel_offsets
                     .capacity()
-                    .saturating_mul(std::mem::size_of::<(isize, isize)>()),
+                    .saturating_mul(core::mem::size_of::<(isize, isize)>()),
             )
     }
 

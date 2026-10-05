@@ -9,6 +9,8 @@ use eidos_core::catalog::{
     CatalogOp, IoKind, NoParams, OpDescriptor, OpInputs, OpOutputs, OpParams, OpPort, boxed,
     no_paths,
 };
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 use eidos_core::{CvOperationId, EidosError, FrameLease, MaskFrame};
 use eidos_frame::catalog::{
     copy_plane, ensure_mask, frame_size, frame_to_mask, frame_to_r8, mask_in_place, mask_to_mask,

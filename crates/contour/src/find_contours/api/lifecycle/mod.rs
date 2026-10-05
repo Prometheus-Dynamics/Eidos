@@ -1,4 +1,6 @@
 use super::*;
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 
 impl ContourFinder {
     pub(crate) fn background_visited_label(&self) -> u32 {
@@ -161,9 +163,9 @@ impl ContourFinder {
 
     pub fn take_output(&mut self) -> ContourFinderOutput {
         ContourFinderOutput {
-            contours: std::mem::take(&mut self.contours),
-            hierarchy: std::mem::take(&mut self.hierarchy),
-            measurements: std::mem::take(&mut self.contour_measurements),
+            contours: core::mem::take(&mut self.contours),
+            hierarchy: core::mem::take(&mut self.hierarchy),
+            measurements: core::mem::take(&mut self.contour_measurements),
         }
     }
 

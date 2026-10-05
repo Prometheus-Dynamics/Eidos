@@ -1,4 +1,6 @@
 use super::baseline::*;
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 impl Skeletonize {
     pub fn new() -> Self {
         Self::with_config(SkeletonizeConfig::default())
@@ -50,49 +52,49 @@ impl Skeletonize {
             .saturating_add(
                 self.zhang_suen_marks_u16
                     .capacity()
-                    .saturating_mul(std::mem::size_of::<u16>()),
+                    .saturating_mul(core::mem::size_of::<u16>()),
             )
             .saturating_add(
                 self.zhang_suen_marks_u32
                     .capacity()
-                    .saturating_mul(std::mem::size_of::<u32>()),
+                    .saturating_mul(core::mem::size_of::<u32>()),
             )
             .saturating_add(
                 self.zhang_suen_scan_a
                     .capacity()
-                    .saturating_mul(std::mem::size_of::<ZhangSuenRowRange>()),
+                    .saturating_mul(core::mem::size_of::<ZhangSuenRowRange>()),
             )
             .saturating_add(
                 self.zhang_suen_scan_b
                     .capacity()
-                    .saturating_mul(std::mem::size_of::<ZhangSuenRowRange>()),
+                    .saturating_mul(core::mem::size_of::<ZhangSuenRowRange>()),
             )
             .saturating_add(
                 self.zhang_suen_active_a
                     .capacity()
-                    .saturating_mul(std::mem::size_of::<u32>()),
+                    .saturating_mul(core::mem::size_of::<u32>()),
             )
             .saturating_add(
                 self.zhang_suen_active_b
                     .capacity()
-                    .saturating_mul(std::mem::size_of::<u32>()),
+                    .saturating_mul(core::mem::size_of::<u32>()),
             )
             .saturating_add(
                 self.zhang_suen_scan_c
                     .capacity()
-                    .saturating_mul(std::mem::size_of::<ZhangSuenRowRange>()),
+                    .saturating_mul(core::mem::size_of::<ZhangSuenRowRange>()),
             )
             .saturating_add(
                 self.zhang_suen_active_c
                     .capacity()
-                    .saturating_mul(std::mem::size_of::<u32>()),
+                    .saturating_mul(core::mem::size_of::<u32>()),
             )
             .saturating_add(self.zhang_suen_deletes.capacity())
             .saturating_add(self.zhang_suen_plane.capacity())
             .saturating_add(
                 self.zhang_suen_row_marks
                     .capacity()
-                    .saturating_mul(std::mem::size_of::<[u32; 3]>()),
+                    .saturating_mul(core::mem::size_of::<[u32; 3]>()),
             )
     }
 
@@ -226,7 +228,7 @@ impl Skeletonize {
                     &mut stats.executor,
                 )?;
             }
-            std::mem::swap(&mut self.eroded, &mut self.next);
+            core::mem::swap(&mut self.eroded, &mut self.next);
             next_dirty_bounds = Some(bounds);
             iteration += 1;
             stats.iterations = stats.iterations.saturating_add(1);

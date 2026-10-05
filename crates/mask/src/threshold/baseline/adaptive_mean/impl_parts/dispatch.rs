@@ -1,3 +1,5 @@
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 pub(crate) fn adaptive_mean_threshold_rows(
     config: AdaptiveThresholdConfig,
     polarity: ThresholdPolarity,
@@ -654,7 +656,7 @@ pub(crate) fn adaptive_mean_radius3_strided_runs_u16<const STRIDE: usize>(
     let column_sums = scratch.named_u16s("adaptive-radius3-column-sums", width);
     let full_upper_table = rounded_threshold_upper_table(49, config.offset);
     #[cfg(all(feature = "metrics", feature = "threshold-substage-timing"))]
-    let column_init_start = std::time::Instant::now();
+    let column_init_start = eidos_core::time::Instant::now();
     column_sums.fill(0);
     let mut summed_y_min = 0usize;
     let mut summed_y_max = RADIUS.min(height.saturating_sub(1));
@@ -674,7 +676,7 @@ pub(crate) fn adaptive_mean_radius3_strided_runs_u16<const STRIDE: usize>(
         let y_min = y.saturating_sub(RADIUS);
         let y_max = y.saturating_add(RADIUS).min(height.saturating_sub(1));
         #[cfg(all(feature = "metrics", feature = "threshold-substage-timing"))]
-        let column_update_start = std::time::Instant::now();
+        let column_update_start = eidos_core::time::Instant::now();
         while summed_y_min < y_min && summed_y_max < y_max {
             let old_row = src.row(summed_y_min)?;
             summed_y_max += 1;
@@ -701,7 +703,7 @@ pub(crate) fn adaptive_mean_radius3_strided_runs_u16<const STRIDE: usize>(
 
         let src_row = src.row(y)?;
         #[cfg(all(feature = "metrics", feature = "threshold-substage-timing"))]
-        let threshold_start = std::time::Instant::now();
+        let threshold_start = eidos_core::time::Instant::now();
         let vertical_count = y_max.saturating_sub(y_min).saturating_add(1) as u32;
         #[cfg(all(feature = "neon", target_arch = "aarch64"))]
         {

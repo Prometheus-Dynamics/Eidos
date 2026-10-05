@@ -3,6 +3,8 @@ use crate::{
     CountGridShapeGateArgs, CountGridShapeGateConfig, CountGridShapeGateScratch, Tile8StatsArgs,
     Tile8StatsCollector, Tile8StatsScratch, Tile8SumArgs, Tile8SumCollector, Tile8SumScratch,
 };
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 
 #[derive(Debug)]
 pub struct CountGridActiveNeighborhoodArgs<'a> {
@@ -1717,7 +1719,7 @@ impl CountGridRunLabeler {
             }
 
             scratch.prev_runs.clear();
-            std::mem::swap(&mut scratch.prev_runs, &mut scratch.curr_runs);
+            core::mem::swap(&mut scratch.prev_runs, &mut scratch.curr_runs);
         }
 
         let labels = scratch.parent.len();

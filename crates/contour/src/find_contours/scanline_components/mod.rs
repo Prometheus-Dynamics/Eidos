@@ -1,4 +1,6 @@
 pub(crate) use super::*;
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 pub(crate) fn next_moore_border_point(
     mask_rows: &[&[u8]],
     width: usize,

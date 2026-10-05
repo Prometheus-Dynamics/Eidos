@@ -8,6 +8,8 @@ use eidos_core::catalog::{
     CatalogOp, IoKind, NoParams, OpDescriptor, OpInputs, OpOutputs, OpParams, OpPort, boxed,
     no_paths,
 };
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 use eidos_core::{CvOperationId, EidosError, MaskFrame};
 
 use crate::{

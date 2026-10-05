@@ -1,5 +1,7 @@
 use super::*;
 pub(crate) use crate::types::ResizeLinearIndex;
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 pub(crate) fn resize_roi_nearest(
     src_rows: eidos_core::VisibleRows<'_>,
     dst: &mut eidos_core::FrameLease,
@@ -275,7 +277,7 @@ mod tests {
 
     #[test]
     fn compact_linear_indices_preserve_every_semantically_used_neighbor() {
-        assert_eq!(std::mem::size_of::<ResizeLinearIndex>(), 8);
+        assert_eq!(core::mem::size_of::<ResizeLinearIndex>(), 8);
         let mut indices = Vec::new();
         for src_len in 1usize..=97 {
             for dst_len in 1usize..=101 {

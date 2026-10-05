@@ -1,4 +1,6 @@
 use super::*;
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 
 pub(in crate::components) fn union_touching_previous_runs(
     connectivity: Connectivity,

@@ -1,4 +1,6 @@
 use eidos_core::MaskFrame;
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 use eidos_frame::FrameRoi;
 
 pub struct ConnectedComponentsArgs<'a> {

@@ -12,6 +12,8 @@ use crate::{
     ComponentRunSpanEntry, ComponentRunSpanFromEntry, ComponentRunSpanMutEntry, EidosResult,
 };
 use eidos_core::EidosError;
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 
 #[derive(Debug)]
 pub struct RowThresholdRunMarkArgs<'a> {
@@ -3748,73 +3750,69 @@ fn read_same_cutoff_bits_u64_prechecked(
 }
 
 fn active_cell_auto_group_max() -> usize {
-    static VALUE: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+    static VALUE: eidos_core::sync::OnceLock<usize> = eidos_core::sync::OnceLock::new();
     *VALUE.get_or_init(|| {
-        std::env::var("EIDOS_ACTIVE_CELL_AUTO_GROUP_MAX")
-            .ok()
-            .and_then(|value| value.parse::<usize>().ok())
+        crate::env_knob::parse::<usize>("EIDOS_ACTIVE_CELL_AUTO_GROUP_MAX")
             .unwrap_or(0)
             .min(8)
     })
 }
 
 fn row_threshold_label_op_counters_enabled() -> bool {
-    static VALUE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    static VALUE: eidos_core::sync::OnceLock<bool> = eidos_core::sync::OnceLock::new();
     *VALUE.get_or_init(|| env_bool_local_row_threshold("FASTEDGE_DIRECT_LABEL_OP_COUNTERS"))
 }
 
 fn row_threshold_pending_merge_enabled() -> bool {
-    static VALUE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    static VALUE: eidos_core::sync::OnceLock<bool> = eidos_core::sync::OnceLock::new();
     *VALUE.get_or_init(|| env_bool_local_row_threshold("FASTEDGE_DIRECT_ROW_PENDING_MERGE"))
 }
 
 fn row_threshold_group_same_cutoff_enabled() -> bool {
-    static VALUE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    static VALUE: eidos_core::sync::OnceLock<bool> = eidos_core::sync::OnceLock::new();
     *VALUE.get_or_init(|| env_bool_local_row_threshold("FASTEDGE_DIRECT_ROW_GROUP_SAME_CUTOFF"))
 }
 
 fn grouped_lut_emit_enabled() -> bool {
-    static VALUE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    static VALUE: eidos_core::sync::OnceLock<bool> = eidos_core::sync::OnceLock::new();
     *VALUE.get_or_init(|| env_bool_local_row_threshold("FASTEDGE_DIRECT_GROUPED_LUT_EMIT"))
 }
 
 #[cfg_attr(not(all(feature = "neon", target_arch = "aarch64")), allow(dead_code))]
 fn row_threshold_unroll_same_cutoff_bits_enabled() -> bool {
-    static VALUE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    static VALUE: eidos_core::sync::OnceLock<bool> = eidos_core::sync::OnceLock::new();
     *VALUE.get_or_init(|| env_bool_local_row_threshold("FASTEDGE_DIRECT_UNROLL_SAME_CUTOFF_BITS"))
 }
 
 #[cfg_attr(not(all(feature = "neon", target_arch = "aarch64")), allow(dead_code))]
 fn row_threshold_movemask_addv_enabled() -> bool {
-    static VALUE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    static VALUE: eidos_core::sync::OnceLock<bool> = eidos_core::sync::OnceLock::new();
     *VALUE.get_or_init(|| env_bool_local_row_threshold("FASTEDGE_DIRECT_MOVEMASK_ADDV"))
 }
 
 fn row_threshold_v207_span16_zero_precheck_enabled() -> bool {
-    static VALUE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    static VALUE: eidos_core::sync::OnceLock<bool> = eidos_core::sync::OnceLock::new();
     *VALUE.get_or_init(|| {
         env_bool_local_row_threshold_default("FASTEDGE_V207_SPAN16_ZERO_PRECHECK", true)
     })
 }
 
 fn cached_threshold_solid_active_cells_enabled() -> bool {
-    static VALUE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    static VALUE: eidos_core::sync::OnceLock<bool> = eidos_core::sync::OnceLock::new();
     *VALUE.get_or_init(|| {
         env_bool_local_row_threshold("FASTEDGE_CACHED_THRESHOLD_SOLID_ACTIVE_CELLS")
     })
 }
 
 fn cell_stats_regular_copy_enabled() -> bool {
-    static VALUE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    static VALUE: eidos_core::sync::OnceLock<bool> = eidos_core::sync::OnceLock::new();
     *VALUE.get_or_init(|| env_bool_local_row_threshold("FASTEDGE_CELL_STATS_REGULAR_COPY"))
 }
 
 fn cached_threshold_solid_partial_row_min_ones() -> usize {
-    static VALUE: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+    static VALUE: eidos_core::sync::OnceLock<usize> = eidos_core::sync::OnceLock::new();
     *VALUE.get_or_init(|| {
-        std::env::var("FASTEDGE_CACHED_THRESHOLD_SOLID_PARTIAL_ROW_MIN_ONES")
-            .ok()
-            .and_then(|value| value.parse::<usize>().ok())
+        crate::env_knob::parse::<usize>("FASTEDGE_CACHED_THRESHOLD_SOLID_PARTIAL_ROW_MIN_ONES")
             .unwrap_or(0)
             .min(16)
     })
@@ -3833,10 +3831,7 @@ fn cached_active_cell_support_radius() -> usize {
 }
 
 fn cached_active_cell_support_require_both() -> bool {
-    std::env::var_os("FASTEDGE_CACHED_ACTIVE_CELL_SUPPORT_BOTH").is_some_and(|value| {
-        let value = value.to_string_lossy();
-        value == "1" || value.eq_ignore_ascii_case("true") || value.eq_ignore_ascii_case("yes")
-    })
+    crate::env_knob::truthy("FASTEDGE_CACHED_ACTIVE_CELL_SUPPORT_BOTH").unwrap_or(false)
 }
 
 fn cached_threshold_vertical_bit_support_enabled() -> bool {
@@ -3950,17 +3945,17 @@ fn push_component_runs_from_bits(
 }
 
 fn row_threshold_fill_run_gaps_enabled() -> bool {
-    static VALUE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    static VALUE: eidos_core::sync::OnceLock<bool> = eidos_core::sync::OnceLock::new();
     *VALUE.get_or_init(|| env_bool_local_row_threshold("FASTEDGE_DIRECT_FILL_RUN_GAPS"))
 }
 
 fn row_threshold_single8_bitmask_enabled() -> bool {
-    static VALUE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    static VALUE: eidos_core::sync::OnceLock<bool> = eidos_core::sync::OnceLock::new();
     *VALUE.get_or_init(|| env_bool_local_row_threshold("FASTEDGE_DIRECT_SINGLE8_BITMASK"))
 }
 
 fn threshold_active_cell_skip_inactive_blocks_enabled() -> bool {
-    static VALUE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    static VALUE: eidos_core::sync::OnceLock<bool> = eidos_core::sync::OnceLock::new();
     *VALUE.get_or_init(|| env_bool_local_row_threshold("FASTEDGE_DIRECT_SKIP_INACTIVE_CELL_BLOCKS"))
 }
 
@@ -4008,7 +4003,7 @@ unsafe fn read_grouped_active_cell_bits_neon(
     x0: usize,
     cells: &[ThresholdActiveCell],
 ) -> (u64, usize) {
-    use std::arch::aarch64::*;
+    use core::arch::aarch64::*;
 
     let count = cells.len().min(8);
     let bit_count = count * 8;
@@ -5239,7 +5234,7 @@ impl ThresholdActiveCellSelector {
         &self,
         args: ThresholdActiveCellSelectArgs<'_>,
         active_cells: &mut Vec<ThresholdActiveCell>,
-    ) -> EidosResult<(std::ops::Range<usize>, ThresholdActiveCellSelectReport)> {
+    ) -> EidosResult<(core::ops::Range<usize>, ThresholdActiveCellSelectReport)> {
         let start = active_cells.len();
         if self.config.tile_size < 2 {
             return Err(EidosError::InvalidFrameDescriptor {
@@ -5486,7 +5481,7 @@ impl ThresholdActiveCellSelector {
 fn select_threshold_active_cells_default16_append(
     args: ThresholdActiveCellSelectArgs<'_>,
     active_cells: &mut Vec<ThresholdActiveCell>,
-) -> EidosResult<(std::ops::Range<usize>, ThresholdActiveCellSelectReport)> {
+) -> EidosResult<(core::ops::Range<usize>, ThresholdActiveCellSelectReport)> {
     let start = active_cells.len();
     const TILE_SIZE: usize = 16;
     const SHIFT: usize = 8;
@@ -5592,8 +5587,8 @@ impl Default for ThresholdActiveCellSelector {
 }
 
 fn isolated_mixed_cell_filter_config() -> Option<IsolatedMixedCellFilterConfig> {
-    static VALUE: std::sync::OnceLock<Option<IsolatedMixedCellFilterConfig>> =
-        std::sync::OnceLock::new();
+    static VALUE: eidos_core::sync::OnceLock<Option<IsolatedMixedCellFilterConfig>> =
+        eidos_core::sync::OnceLock::new();
     *VALUE.get_or_init(|| {
         let min_range = env_u8_local("EIDOS_ISOLATED_MIXED_CELL_MIN_RANGE", 0);
         if min_range == 0 {
@@ -5609,8 +5604,8 @@ fn isolated_mixed_cell_filter_config() -> Option<IsolatedMixedCellFilterConfig> 
 }
 
 fn isolated_full_cell_filter_config() -> Option<IsolatedMixedCellFilterConfig> {
-    static VALUE: std::sync::OnceLock<Option<IsolatedMixedCellFilterConfig>> =
-        std::sync::OnceLock::new();
+    static VALUE: eidos_core::sync::OnceLock<Option<IsolatedMixedCellFilterConfig>> =
+        eidos_core::sync::OnceLock::new();
     *VALUE.get_or_init(|| {
         let min_range = env_u8_local("EIDOS_ISOLATED_FULL_CELL_MIN_RANGE", 0);
         if min_range == 0 {
@@ -5626,8 +5621,8 @@ fn isolated_full_cell_filter_config() -> Option<IsolatedMixedCellFilterConfig> {
 }
 
 fn low_contrast_full_active_support_filter_config() -> Option<IsolatedMixedCellFilterConfig> {
-    static VALUE: std::sync::OnceLock<Option<IsolatedMixedCellFilterConfig>> =
-        std::sync::OnceLock::new();
+    static VALUE: eidos_core::sync::OnceLock<Option<IsolatedMixedCellFilterConfig>> =
+        eidos_core::sync::OnceLock::new();
     *VALUE.get_or_init(|| {
         let min_range = env_u8_local("EIDOS_LOW_CONTRAST_FULL_CELL_MIN_RANGE", 0);
         if min_range == 0 {
@@ -5643,10 +5638,7 @@ fn low_contrast_full_active_support_filter_config() -> Option<IsolatedMixedCellF
 }
 
 fn env_u8_local(name: &str, default: u8) -> u8 {
-    std::env::var(name)
-        .ok()
-        .and_then(|value| value.parse::<u8>().ok())
-        .unwrap_or(default)
+    crate::env_knob::parse::<u8>(name).unwrap_or(default)
 }
 
 fn has_mixed_cell_neighbor_support(
@@ -9785,10 +9777,7 @@ struct RunSupportFilterReport {
 }
 
 fn run_support_filter_config() -> Option<RunSupportFilterConfig> {
-    if !std::env::var_os("EIDOS_RUN_SUPPORT_FILTER").is_some_and(|value| {
-        let value = value.to_string_lossy();
-        value == "1" || value.eq_ignore_ascii_case("true") || value.eq_ignore_ascii_case("yes")
-    }) {
+    if !crate::env_knob::truthy("EIDOS_RUN_SUPPORT_FILTER").unwrap_or(false) {
         return None;
     }
     Some(RunSupportFilterConfig {
@@ -9799,18 +9788,12 @@ fn run_support_filter_config() -> Option<RunSupportFilterConfig> {
         clip_overlap: env_bool_local_row_threshold("EIDOS_RUN_SUPPORT_CLIP_OVERLAP"),
         clip_pad: env_usize_local("EIDOS_RUN_SUPPORT_CLIP_PAD", 1).min(16),
         min_overlap: env_usize_local("EIDOS_RUN_SUPPORT_MIN_OVERLAP", 2).max(1),
-        require_both_sides: std::env::var_os("EIDOS_RUN_SUPPORT_BOTH").is_some_and(|value| {
-            let value = value.to_string_lossy();
-            value == "1" || value.eq_ignore_ascii_case("true") || value.eq_ignore_ascii_case("yes")
-        }),
+        require_both_sides: crate::env_knob::truthy("EIDOS_RUN_SUPPORT_BOTH").unwrap_or(false),
     })
 }
 
 fn env_usize_local(name: &str, default: usize) -> usize {
-    std::env::var(name)
-        .ok()
-        .and_then(|value| value.parse::<usize>().ok())
-        .unwrap_or(default)
+    crate::env_knob::parse::<usize>(name).unwrap_or(default)
 }
 
 fn filter_runs_by_vertical_support(
@@ -9964,8 +9947,8 @@ fn filter_runs_by_vertical_support(
         return RunSupportFilterReport::default();
     }
     let dropped_runs = original_run_count.saturating_sub(filtered_runs.len());
-    std::mem::swap(runs, filtered_runs);
-    std::mem::swap(row_offsets, filtered_row_offsets);
+    core::mem::swap(runs, filtered_runs);
+    core::mem::swap(row_offsets, filtered_row_offsets);
     RunSupportFilterReport {
         dropped_runs,
         dropped_pixels,
@@ -10074,8 +10057,8 @@ fn filter_runs_by_vertical_support_radius1(
         return RunSupportFilterReport::default();
     }
     let dropped_runs = original_run_count.saturating_sub(filtered_runs.len());
-    std::mem::swap(runs, filtered_runs);
-    std::mem::swap(row_offsets, filtered_row_offsets);
+    core::mem::swap(runs, filtered_runs);
+    core::mem::swap(row_offsets, filtered_row_offsets);
     RunSupportFilterReport {
         dropped_runs,
         dropped_pixels,
@@ -10688,7 +10671,7 @@ impl ThresholdActiveCellBandEntryRunLabeler {
         let stream_support_filter = threshold_active_cell_stream_support_filter_enabled()
             .then(run_support_filter_config)
             .flatten();
-        let use_range_label = direct_label_range_apply_enabled() && std::mem::size_of::<S>() == 0;
+        let use_range_label = direct_label_range_apply_enabled() && core::mem::size_of::<S>() == 0;
         let use_known_label_ranges = use_range_label && direct_fused_known_label_ranges_enabled();
         let online_label = self.config.label.online;
         let use_specialized_known_label = use_known_label_ranges
@@ -10966,7 +10949,7 @@ impl ThresholdActiveCellBandEntryRunLabeler {
                             for _ in 0..packed_plan_probe_iters {
                                 prepare_planned_active_cell_row_emit_plan(
                                     row_emit_config,
-                                    std::hint::black_box(args.gray),
+                                    core::hint::black_box(args.gray),
                                     args.width,
                                     y0,
                                     active_cells_for_band,
@@ -10978,7 +10961,7 @@ impl ThresholdActiveCellBandEntryRunLabeler {
                                     .wrapping_add(probe_report.pixel_count)
                                     .wrapping_add(probe_report.partial_cell_count);
                             }
-                            std::hint::black_box(checksum);
+                            core::hint::black_box(checksum);
                         }
                     } else {
                         prepare_planned_active_cell_row_emit_plan(
@@ -11130,9 +11113,9 @@ impl ThresholdActiveCellBandEntryRunLabeler {
                         let mut checksum = 0x9e37_79b9_7f4a_7c15u64;
                         for iteration in 0..packed_mask_probe_iters {
                             for local_row_index in 0..row_count {
-                                checksum = std::hint::black_box(
+                                checksum = core::hint::black_box(
                                     probe_packed_planned_active_cell_row_masks(
-                                        std::hint::black_box(args.gray),
+                                        core::hint::black_box(args.gray),
                                         args.width,
                                         active_cells_for_band,
                                         scratch.packed_planned_row_emit_ops.as_slice(),
@@ -11143,7 +11126,7 @@ impl ThresholdActiveCellBandEntryRunLabeler {
                                 );
                             }
                         }
-                        std::hint::black_box(checksum);
+                        core::hint::black_box(checksum);
                     }
 
                     #[cfg(feature = "threshold-substage-timing")]
@@ -11182,9 +11165,9 @@ impl ThresholdActiveCellBandEntryRunLabeler {
                                     &mut probe_report,
                                 );
                             }
-                            checksum ^= std::hint::black_box(probe_runs.len());
+                            checksum ^= core::hint::black_box(probe_runs.len());
                         }
-                        std::hint::black_box(checksum);
+                        core::hint::black_box(checksum);
                     }
 
                     #[cfg(feature = "threshold-substage-timing")]
@@ -11246,7 +11229,7 @@ impl ThresholdActiveCellBandEntryRunLabeler {
                             for local_row_index in 0..row_count {
                                 scratch.slab_words.fill(0);
                                 emit_packed_planned_active_cell_row_words(
-                                    std::hint::black_box(args.gray),
+                                    core::hint::black_box(args.gray),
                                     args.width,
                                     active_cells_for_band,
                                     scratch.packed_planned_row_emit_ops.as_slice(),
@@ -11263,7 +11246,7 @@ impl ThresholdActiveCellBandEntryRunLabeler {
                                 }
                             }
                         }
-                        std::hint::black_box(checksum);
+                        core::hint::black_box(checksum);
                     }
 
                     planned_report.run_count = args.runs.len().saturating_sub(run_start);
@@ -11619,11 +11602,11 @@ impl ThresholdActiveCellBandEntryRunLabeler {
                         }
                     }
                     scratch.stream_support_prev_prev_runs.clear();
-                    std::mem::swap(
+                    core::mem::swap(
                         &mut scratch.stream_support_prev_prev_runs,
                         &mut scratch.stream_support_prev_runs,
                     );
-                    std::mem::swap(
+                    core::mem::swap(
                         &mut scratch.stream_support_prev_runs,
                         &mut scratch.stream_support_curr_runs,
                     );
@@ -11744,123 +11727,123 @@ impl ThresholdActiveCellBandEntryRunLabeler {
 }
 
 fn threshold_active_cell_stream_label_rows_enabled() -> bool {
-    static VALUE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    static VALUE: eidos_core::sync::OnceLock<bool> = eidos_core::sync::OnceLock::new();
     *VALUE.get_or_init(|| env_bool_local_row_threshold("FASTEDGE_DIRECT_STREAM_LABEL_ROWS"))
 }
 
 fn threshold_active_cell_stream_support_filter_enabled() -> bool {
-    static VALUE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    static VALUE: eidos_core::sync::OnceLock<bool> = eidos_core::sync::OnceLock::new();
     *VALUE.get_or_init(|| env_bool_local_row_threshold("FASTEDGE_DIRECT_STREAM_SUPPORT_FILTER"))
 }
 
 fn threshold_active_cell_slab_emit_rows_enabled() -> bool {
-    static VALUE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    static VALUE: eidos_core::sync::OnceLock<bool> = eidos_core::sync::OnceLock::new();
     *VALUE.get_or_init(|| {
         env_bool_local_row_threshold_default("FASTEDGE_DIRECT_SLAB_EMIT_ROWS", true)
     })
 }
 
 fn threshold_active_cell_slab_support_filter_enabled() -> bool {
-    static VALUE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    static VALUE: eidos_core::sync::OnceLock<bool> = eidos_core::sync::OnceLock::new();
     *VALUE.get_or_init(|| env_bool_local_row_threshold("FASTEDGE_DIRECT_SLAB_SUPPORT_FILTER"))
 }
 
 fn threshold_active_cell_slab_bitset_rows_enabled() -> bool {
-    static VALUE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    static VALUE: eidos_core::sync::OnceLock<bool> = eidos_core::sync::OnceLock::new();
     *VALUE.get_or_init(|| env_bool_local_row_threshold("FASTEDGE_DIRECT_SLAB_BITSET_ROWS"))
 }
 
 fn threshold_active_cell_fuse_planned_row_label_enabled() -> bool {
-    static VALUE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    static VALUE: eidos_core::sync::OnceLock<bool> = eidos_core::sync::OnceLock::new();
     *VALUE.get_or_init(|| env_bool_local_row_threshold("FASTEDGE_DIRECT_FUSE_PLANNED_ROW_LABEL"))
 }
 
 fn threshold_active_cell_packed_plan16_enabled() -> bool {
-    static VALUE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    static VALUE: eidos_core::sync::OnceLock<bool> = eidos_core::sync::OnceLock::new();
     *VALUE.get_or_init(|| env_bool_local_row_threshold("FASTEDGE_DIRECT_PACKED_PLAN16"))
 }
 
 #[cfg(feature = "threshold-substage-timing")]
 fn threshold_active_cell_packed_mask_probe_iters() -> usize {
-    static VALUE: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+    static VALUE: eidos_core::sync::OnceLock<usize> = eidos_core::sync::OnceLock::new();
     *VALUE.get_or_init(|| env_usize_local("FASTEDGE_DIRECT_PACKED_MASK_PROBE_ITERS", 0).min(10_000))
 }
 
 #[cfg(feature = "threshold-substage-timing")]
 fn threshold_active_cell_packed_replay_probe_iters() -> usize {
-    static VALUE: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+    static VALUE: eidos_core::sync::OnceLock<usize> = eidos_core::sync::OnceLock::new();
     *VALUE
         .get_or_init(|| env_usize_local("FASTEDGE_DIRECT_PACKED_REPLAY_PROBE_ITERS", 0).min(10_000))
 }
 
 #[cfg(feature = "threshold-substage-timing")]
 fn threshold_active_cell_packed_plan_probe_iters() -> usize {
-    static VALUE: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+    static VALUE: eidos_core::sync::OnceLock<usize> = eidos_core::sync::OnceLock::new();
     *VALUE.get_or_init(|| env_usize_local("FASTEDGE_DIRECT_PACKED_PLAN_PROBE_ITERS", 0).min(10_000))
 }
 
 #[cfg(feature = "threshold-substage-timing")]
 fn threshold_active_cell_packed_word_probe_iters() -> usize {
-    static VALUE: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+    static VALUE: eidos_core::sync::OnceLock<usize> = eidos_core::sync::OnceLock::new();
     *VALUE.get_or_init(|| env_usize_local("FASTEDGE_DIRECT_PACKED_WORD_PROBE_ITERS", 0).min(10_000))
 }
 
 #[cfg(feature = "threshold-substage-timing")]
 fn threshold_active_cell_packed_word_verify_enabled() -> bool {
-    static VALUE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    static VALUE: eidos_core::sync::OnceLock<bool> = eidos_core::sync::OnceLock::new();
     *VALUE.get_or_init(|| env_bool_local_row_threshold("FASTEDGE_DIRECT_PACKED_WORD_VERIFY"))
 }
 
 fn direct_specialized_known_label_enabled() -> bool {
-    static VALUE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    static VALUE: eidos_core::sync::OnceLock<bool> = eidos_core::sync::OnceLock::new();
     *VALUE.get_or_init(|| env_bool_local_row_threshold("FASTEDGE_DIRECT_SPECIALIZED_KNOWN_LABEL"))
 }
 
 fn threshold_active_cell_slab_bitset_dirty_scan_enabled() -> bool {
-    static VALUE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    static VALUE: eidos_core::sync::OnceLock<bool> = eidos_core::sync::OnceLock::new();
     *VALUE.get_or_init(|| env_bool_local_row_threshold("FASTEDGE_DIRECT_SLAB_BITSET_DIRTY_SCAN"))
 }
 
 fn threshold_active_cell_slab_bitset_nonzero_rows_enabled() -> bool {
-    static VALUE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    static VALUE: eidos_core::sync::OnceLock<bool> = eidos_core::sync::OnceLock::new();
     *VALUE.get_or_init(|| env_bool_local_row_threshold("FASTEDGE_DIRECT_SLAB_BITSET_NONZERO_ROWS"))
 }
 
 fn threshold_active_cell_slab_bitset_scan_all_rows_enabled() -> bool {
-    static VALUE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    static VALUE: eidos_core::sync::OnceLock<bool> = eidos_core::sync::OnceLock::new();
     *VALUE.get_or_init(|| env_bool_local_row_threshold("FASTEDGE_DIRECT_SLAB_BITSET_SCAN_ALL_ROWS"))
 }
 
 fn threshold_active_cell_slab_bitset_fast_scan_enabled() -> bool {
-    static VALUE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    static VALUE: eidos_core::sync::OnceLock<bool> = eidos_core::sync::OnceLock::new();
     *VALUE.get_or_init(|| env_bool_local_row_threshold("FASTEDGE_DIRECT_SLAB_BITSET_FAST_SCAN"))
 }
 
 fn threshold_active_cell_slab_bitset_hybrid_max_active_cells() -> usize {
-    static VALUE: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+    static VALUE: eidos_core::sync::OnceLock<usize> = eidos_core::sync::OnceLock::new();
     *VALUE.get_or_init(|| env_usize_local("FASTEDGE_DIRECT_SLAB_BITSET_HYBRID_MAX_ACTIVE_CELLS", 0))
 }
 
 fn threshold_active_cell_planned_bitmaskable_max_active_cells() -> usize {
-    static VALUE: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+    static VALUE: eidos_core::sync::OnceLock<usize> = eidos_core::sync::OnceLock::new();
     *VALUE
         .get_or_init(|| env_usize_local("FASTEDGE_DIRECT_PLANNED_BITMASKABLE_MAX_ACTIVE_CELLS", 0))
 }
 
 fn threshold_active_cell_slab_row_cap_divisor() -> usize {
-    static VALUE: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+    static VALUE: eidos_core::sync::OnceLock<usize> = eidos_core::sync::OnceLock::new();
     *VALUE.get_or_init(|| env_usize_local("FASTEDGE_DIRECT_SLAB_ROW_CAP_DIV", 8).max(1))
 }
 
 fn threshold_active_cell_slab_bulk_drain_rows_enabled() -> bool {
-    static VALUE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    static VALUE: eidos_core::sync::OnceLock<bool> = eidos_core::sync::OnceLock::new();
     *VALUE.get_or_init(|| {
         env_bool_local_row_threshold_default("FASTEDGE_DIRECT_SLAB_BULK_DRAIN_ROWS", true)
     })
 }
 
 fn direct_label_range_apply_enabled() -> bool {
-    static VALUE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    static VALUE: eidos_core::sync::OnceLock<bool> = eidos_core::sync::OnceLock::new();
     *VALUE.get_or_init(|| env_bool_local_row_threshold("FASTEDGE_DIRECT_LABEL_RANGE_APPLY"))
 }
 
@@ -11888,7 +11871,7 @@ fn skip_empty_active_cell_band(
 }
 
 fn threshold_active_cell_empty_band_skip_enabled() -> bool {
-    static VALUE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    static VALUE: eidos_core::sync::OnceLock<bool> = eidos_core::sync::OnceLock::new();
     *VALUE.get_or_init(|| env_bool_local_row_threshold("FASTEDGE_DIRECT_SKIP_EMPTY_ACTIVE_BANDS"))
 }
 
@@ -11903,15 +11886,15 @@ fn threshold_active_cell_emit_detail_profile_enabled() -> bool {
 }
 
 fn row_threshold_slab_fill_detail_timers_enabled() -> bool {
-    static VALUE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    static VALUE: eidos_core::sync::OnceLock<bool> = eidos_core::sync::OnceLock::new();
     *VALUE.get_or_init(|| env_bool_local_row_threshold("FASTEDGE_DIRECT_SLAB_FILL_DETAIL_TIMERS"))
 }
 
-fn row_threshold_profile_start(enabled: bool) -> Option<std::time::Instant> {
-    enabled.then(std::time::Instant::now)
+fn row_threshold_profile_start(enabled: bool) -> Option<eidos_core::time::Instant> {
+    enabled.then(eidos_core::time::Instant::now)
 }
 
-fn row_threshold_profile_add(total_us: &mut f64, start: Option<std::time::Instant>) {
+fn row_threshold_profile_add(total_us: &mut f64, start: Option<eidos_core::time::Instant>) {
     if let Some(start) = start {
         *total_us += start.elapsed().as_secs_f64() * 1_000_000.0;
     }
@@ -11927,7 +11910,7 @@ where
     R: ComponentRunSpanMutEntry,
     S: ComponentRunLabelEventSink,
 {
-    if std::mem::size_of::<S>() == 0 {
+    if core::mem::size_of::<S>() == 0 {
         row_labeler.apply(args, scratch)
     } else {
         row_labeler.apply_with_events(args, scratch, sink)
@@ -11935,30 +11918,24 @@ where
 }
 
 fn direct_skip_run_mask_pixel_counts_enabled() -> bool {
-    static VALUE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    static VALUE: eidos_core::sync::OnceLock<bool> = eidos_core::sync::OnceLock::new();
     *VALUE
         .get_or_init(|| env_bool_local_row_threshold("FASTEDGE_DIRECT_SKIP_RUN_MASK_PIXEL_COUNTS"))
 }
 
 fn direct_fused_known_label_ranges_enabled() -> bool {
-    static VALUE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    static VALUE: eidos_core::sync::OnceLock<bool> = eidos_core::sync::OnceLock::new();
     *VALUE.get_or_init(|| {
         env_bool_local_row_threshold_default("FASTEDGE_DIRECT_FUSED_KNOWN_LABEL_RANGES", true)
     })
 }
 
 fn env_bool_local_row_threshold(name: &str) -> bool {
-    std::env::var_os(name).is_some_and(|value| {
-        let value = value.to_string_lossy();
-        value == "1" || value.eq_ignore_ascii_case("true") || value.eq_ignore_ascii_case("yes")
-    })
+    crate::env_knob::truthy(name).unwrap_or(false)
 }
 
 fn env_bool_local_row_threshold_default(name: &str, default: bool) -> bool {
-    std::env::var_os(name).map_or(default, |value| {
-        let value = value.to_string_lossy();
-        value == "1" || value.eq_ignore_ascii_case("true") || value.eq_ignore_ascii_case("yes")
-    })
+    crate::env_knob::truthy(name).unwrap_or(default)
 }
 
 impl Default for ThresholdActiveCellBandEntryRunLabeler {
@@ -14317,7 +14294,7 @@ impl RowThresholdBitmask16Reader {
         x0: usize,
         cutoff: u8,
     ) -> RowThresholdBitmask16Report {
-        use std::arch::aarch64::*;
+        use core::arch::aarch64::*;
 
         let values = unsafe { vld1q_u8(row.as_ptr().add(x0)) };
         let maskv = unsafe { vcleq_u8(values, vdupq_n_u8(cutoff)) };
@@ -14331,7 +14308,7 @@ impl RowThresholdBitmask16Reader {
     #[cfg(all(feature = "neon", target_arch = "aarch64"))]
     #[allow(unsafe_code)]
     unsafe fn read_bits_neon_aarch64(&self, row: &[u8], x0: usize, cutoff: u8) -> u16 {
-        use std::arch::aarch64::*;
+        use core::arch::aarch64::*;
 
         let values = unsafe { vld1q_u8(row.as_ptr().add(x0)) };
         let maskv = unsafe { vcleq_u8(values, vdupq_n_u8(cutoff)) };
@@ -14606,7 +14583,7 @@ unsafe fn read_same_cutoff_u64_neon_aarch64(
     cutoff: u8,
     count: usize,
 ) -> RowThresholdBitmask64Report {
-    use std::arch::aarch64::*;
+    use core::arch::aarch64::*;
 
     let cutv = unsafe { vdupq_n_u8(cutoff) };
     let mut bits = 0u64;
@@ -14629,7 +14606,7 @@ unsafe fn read_same_cutoff_bits_u64_neon_aarch64(
     cutoff: u8,
     count: usize,
 ) -> u64 {
-    use std::arch::aarch64::*;
+    use core::arch::aarch64::*;
 
     let cutv = unsafe { vdupq_n_u8(cutoff) };
     let mut bits = 0u64;
@@ -14649,7 +14626,7 @@ unsafe fn read_same_cutoff_bits_u64_neon_aarch64_unrolled(
     cutoff: u8,
     count: usize,
 ) -> u64 {
-    use std::arch::aarch64::*;
+    use core::arch::aarch64::*;
 
     let cutv = unsafe { vdupq_n_u8(cutoff) };
     let values0 = unsafe { vld1q_u8(gray.as_ptr().add(start)) };
@@ -14753,7 +14730,7 @@ impl RowThresholdBitmask16Filler {
         &self,
         args: RowThresholdBitmask16FillArgs<'_>,
     ) -> RowThresholdBitmask16FillReport {
-        use std::arch::aarch64::*;
+        use core::arch::aarch64::*;
 
         let mut report = RowThresholdBitmask16FillReport::default();
         let cutv = unsafe { vdupq_n_u8(args.cutoff) };
@@ -14788,8 +14765,8 @@ impl RowThresholdBitmask16Filler {
 
 #[cfg(all(feature = "neon", target_arch = "aarch64"))]
 #[allow(unsafe_code)]
-unsafe fn neon_movemask16_u8(maskv: std::arch::aarch64::uint8x16_t) -> u16 {
-    use std::arch::aarch64::*;
+unsafe fn neon_movemask16_u8(maskv: core::arch::aarch64::uint8x16_t) -> u16 {
+    use core::arch::aarch64::*;
 
     if row_threshold_movemask_addv_enabled() {
         return unsafe { neon_movemask16_u8_addv(maskv) };
@@ -14808,8 +14785,8 @@ unsafe fn neon_movemask16_u8(maskv: std::arch::aarch64::uint8x16_t) -> u16 {
 
 #[cfg(all(feature = "neon", target_arch = "aarch64"))]
 #[allow(unsafe_code)]
-unsafe fn neon_movemask16_u8_addv(maskv: std::arch::aarch64::uint8x16_t) -> u16 {
-    use std::arch::aarch64::*;
+unsafe fn neon_movemask16_u8_addv(maskv: core::arch::aarch64::uint8x16_t) -> u16 {
+    use core::arch::aarch64::*;
 
     let weights8 = unsafe { vcreate_u8(0x8040_2010_0804_0201) };
     let weights = unsafe { vcombine_u8(weights8, weights8) };
@@ -15528,7 +15505,7 @@ unsafe fn neon_tile_stats_u8(
     y0: usize,
     y1: usize,
 ) -> (u32, u8, u8) {
-    use std::arch::aarch64::*;
+    use core::arch::aarch64::*;
 
     if x1 - x0 == 16 {
         let mut sum_acc = vdupq_n_u16(0);
@@ -15622,7 +15599,7 @@ unsafe fn neon_four_cell16_stats_u8(
     y0: usize,
     y1: usize,
 ) -> [(u32, u8, u8); 4] {
-    use std::arch::aarch64::*;
+    use core::arch::aarch64::*;
 
     let mut sum_acc0 = vdupq_n_u16(0);
     let mut sum_acc1 = vdupq_n_u16(0);
@@ -15720,7 +15697,7 @@ unsafe fn neon_two_cell16_stats_u8(
     y0: usize,
     y1: usize,
 ) -> ((u32, u8, u8), (u32, u8, u8)) {
-    use std::arch::aarch64::*;
+    use core::arch::aarch64::*;
 
     let mut sum_acc0 = vdupq_n_u16(0);
     let mut sum_acc1 = vdupq_n_u16(0);
@@ -19495,8 +19472,8 @@ mod tests {
 
     #[test]
     fn packed_planned_row_emit_is_16_bytes_and_roundtrips() {
-        assert_eq!(std::mem::size_of::<PackedPlannedActiveCellRowEmit>(), 16);
-        assert_eq!(std::mem::align_of::<PackedPlannedActiveCellRowEmit>(), 8);
+        assert_eq!(core::mem::size_of::<PackedPlannedActiveCellRowEmit>(), 16);
+        assert_eq!(core::mem::align_of::<PackedPlannedActiveCellRowEmit>(), 8);
         let ops = [
             PlannedActiveCellRowEmit::Full { x0: 7, x1: 71 },
             PlannedActiveCellRowEmit::SameCutoffGroup {
@@ -19700,7 +19677,7 @@ mod tests {
 
     #[test]
     fn bitmask_gap_eight_components_match_production_run_topology() {
-        use std::collections::BTreeMap;
+        use alloc::collections::BTreeMap;
 
         const WIDTH: usize = 64;
         const HEIGHT: usize = 12;
@@ -20135,7 +20112,9 @@ mod tests {
             }
         }
 
-        if !filter_child {
+        // The enabled-filter differential sets the knobs in a child; without
+        // `std` the knobs always take their defaults, so it runs with std only.
+        if cfg!(feature = "std") && !filter_child {
             let output = std::process::Command::new(std::env::current_exe().unwrap())
                 .arg("row_threshold_runs::tests::rolling_local_bands_match_materialized_dual_grids_exactly")
                 .arg("--exact")

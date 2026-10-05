@@ -3,6 +3,8 @@ use crate::{
     ByteMaskCachedEditOp, ByteMaskCachedEditScratch, ByteMaskCachedEditor, ByteMaskRoiBounds,
     EidosResult, TraceMaskCachedEditPlan,
 };
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TraceMaskCachedEditPreset {

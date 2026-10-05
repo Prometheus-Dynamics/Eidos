@@ -1,4 +1,6 @@
 use super::*;
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 
 mod lanes;
 
@@ -434,7 +436,7 @@ fn rotate_luma_quarter_turn_band<const CLOCKWISE: bool>(
     src_height: usize,
     band_index: usize,
 ) {
-    const WORD_PIXELS: usize = std::mem::size_of::<u64>();
+    const WORD_PIXELS: usize = core::mem::size_of::<u64>();
     const PAIRED_TILE_PIXELS: usize = WORD_PIXELS * 2;
 
     let dst_y_start = band_index * QUARTER_TURN_BAND_ROWS;
@@ -646,7 +648,7 @@ fn load_transposed_luma_tile<const CLOCKWISE: bool>(
     source_y_start: usize,
     source_x_start: usize,
 ) -> [u64; 8] {
-    const WORD_PIXELS: usize = std::mem::size_of::<u64>();
+    const WORD_PIXELS: usize = core::mem::size_of::<u64>();
     let mut source_rows = [0u64; WORD_PIXELS];
     for (row_offset, source_word) in source_rows.iter_mut().enumerate() {
         let source_row_offset = if CLOCKWISE {

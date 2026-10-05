@@ -14,6 +14,8 @@ use crate::{
     TraceCurrentByteMaskRunPublisher, component_label_find_readonly,
 };
 use eidos_core::EidosError;
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 
 #[derive(Clone, Copy, Debug)]
 pub struct ComponentRunComplementLabelArgs<'a> {
@@ -1522,7 +1524,7 @@ impl TraceForegroundRunInteriorFillPublisher {
         R: ComponentRunSpanEntry + ComponentRunSpanFromEntry,
     {
         let mut publish_scratch = ComponentRunEntryComplementInteriorFillMaskPublishScratch {
-            fill: std::mem::take(&mut scratch.fill),
+            fill: core::mem::take(&mut scratch.fill),
         };
         let report = ComponentRunEntryComplementInteriorFillMaskPublisher::new(self.config).apply(
             ComponentRunEntryComplementInteriorFillMaskPublishArgs {
@@ -1573,8 +1575,8 @@ impl TraceCurrentForegroundRunInteriorFiller {
     where
         R: ComponentRunSpanEntry + ComponentRunSpanFromEntry,
     {
-        let source_runs = std::mem::take(args.runs);
-        let source_row_offsets = std::mem::take(args.row_offsets);
+        let source_runs = core::mem::take(args.runs);
+        let source_row_offsets = core::mem::take(args.row_offsets);
         let fill = TraceForegroundRunInteriorFillPublisher::new(self.config).apply(
             TraceForegroundRunInteriorFillPublishArgs {
                 mask: args.mask,

@@ -1,6 +1,8 @@
 use crate::{
     HullDpUnionBboxGateCleanArgs, HullDpUnionBboxGateCleanScratch, HullDpUnionBboxGateCleaner,
 };
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 use eidos_geometry::{
     HalfOpenBoxPrepareCleanArgs, HalfOpenBoxPrepareCleanConfig, HalfOpenBoxPrepareCleanScratch,
     HalfOpenBoxPrepareCleaner, HalfOpenBoxU,

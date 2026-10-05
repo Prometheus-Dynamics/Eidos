@@ -32,6 +32,8 @@ use crate::{
     append_boundary_extrema_run_to_slot_vectors, boundary_extrema_quad_from_slot_vectors,
     reset_boundary_extrema_slot_vector_root,
 };
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 use eidos_geometry::{
     HalfOpenBoxAreaRangeGateArgs, HalfOpenBoxAreaRangeGateCleanConfig,
     HalfOpenBoxAreaRangeGateCleanScratch, HalfOpenBoxAreaRangeGateCleaner, HalfOpenBoxU, PointI,
@@ -4734,7 +4736,7 @@ impl ComponentRunSubcomponentBoundaryExtremaBuilder {
         let mut report = ComponentRunSubcomponentBoundaryExtremaBuildReport::default();
 
         for y in 0..args.frame_height {
-            std::mem::swap(&mut scratch.previous_runs, &mut scratch.current_runs);
+            core::mem::swap(&mut scratch.previous_runs, &mut scratch.current_runs);
             scratch.current_runs.clear();
             let mut previous_start = 0usize;
             let row_start = args.row_offsets[y].min(args.runs.len());

@@ -1,4 +1,6 @@
 use super::HalfOpenBoxU;
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 
 #[derive(Debug)]
 pub struct HalfOpenBoxMergeArgs {
@@ -1056,7 +1058,7 @@ impl HalfOpenBoxContainedChildPruner {
         scratch.order.extend(0..args.boxes.len());
         scratch
             .order
-            .sort_by_key(|&index| std::cmp::Reverse(args.boxes[index].area()));
+            .sort_by_key(|&index| core::cmp::Reverse(args.boxes[index].area()));
         scratch.removed.clear();
         scratch.removed.resize(args.boxes.len(), false);
 
@@ -1224,7 +1226,7 @@ impl HalfOpenBoxOverlapDeduper {
     ) -> bool {
         let report = self.apply(
             HalfOpenBoxOverlapDedupArgs {
-                existing: std::mem::take(boxes),
+                existing: core::mem::take(boxes),
                 candidate,
             },
             scratch,
@@ -1268,7 +1270,7 @@ impl HalfOpenBoxOverlapDeduper {
         boxes: &mut Vec<HalfOpenBoxU>,
         scratch: &mut HalfOpenBoxOverlapDedupScratch,
     ) -> HalfOpenBoxOverlapDedupBatchReport {
-        let input = std::mem::take(boxes);
+        let input = core::mem::take(boxes);
         self.dedup_into(
             HalfOpenBoxOverlapDedupBatchArgs { boxes: &input },
             scratch,
@@ -1541,7 +1543,7 @@ impl HalfOpenBoxExactDeduper {
             }
         }
 
-        let boxes = std::mem::take(&mut scratch.out);
+        let boxes = core::mem::take(&mut scratch.out);
         HalfOpenBoxExactDedupReport {
             removed: original_len.saturating_sub(boxes.len()),
             boxes,
@@ -1664,7 +1666,7 @@ fn merge_until_stable(
             }
             scratch.out.push(current);
         }
-        std::mem::swap(&mut boxes, &mut scratch.out);
+        core::mem::swap(&mut boxes, &mut scratch.out);
     }
     boxes
 }

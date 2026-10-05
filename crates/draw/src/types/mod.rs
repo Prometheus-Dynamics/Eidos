@@ -1,7 +1,10 @@
 use crate::{OverlayFrame, PointF, PointI, Quad, RectI, RotatedRect};
+#[cfg(feature = "aruco")]
 use eidos_aruco::ArucoDetections;
 use eidos_calibration::{CameraCalibration, DevicePose};
 use eidos_contour::Contours;
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 use eidos_core::{FrameLease, HeatMapFrame, MaskFrame, Rgba8};
 use eidos_mask::Components;
 use eidos_motion::SparseFlowObservation;
@@ -394,6 +397,7 @@ pub struct ContourDrawArgs<'a> {
     pub contours: &'a Contours,
 }
 
+#[cfg(feature = "aruco")]
 pub struct DetectionDrawArgs<'a> {
     pub frame: &'a mut FrameLease,
     pub detections: &'a ArucoDetections,
@@ -459,6 +463,7 @@ pub struct ContourDrawer {
     pub(crate) metrics: eidos_core::CvMetricsState,
 }
 
+#[cfg(feature = "aruco")]
 pub struct DetectionDrawer {
     pub(crate) color: Rgba8,
     pub(crate) config: DrawConfig,

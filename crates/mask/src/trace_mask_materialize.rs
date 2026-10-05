@@ -28,6 +28,8 @@ use crate::{
     TraceRegularGridCachedThresholdMaskEmitCleanScratch,
     TraceRegularGridCachedThresholdMaskEmitCleaner,
 };
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 
 pub struct TraceFastCellGridBuildPrepareCleanArgs<'a, Run> {
     pub luma: &'a [u8],

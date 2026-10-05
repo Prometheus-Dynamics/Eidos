@@ -1,4 +1,6 @@
 use crate::{ByteMaskRoi, ByteMaskRoiBounds};
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 
 #[derive(Debug)]
 pub struct ByteMaskRoiCoveragePruneArgs<'a, R> {

@@ -1,12 +1,12 @@
 #![allow(unsafe_code)]
 
 #[cfg(target_arch = "x86")]
-use std::arch::x86::{
+use core::arch::x86::{
     __m128, __m128i, _mm_add_ps, _mm_cvtepi32_ps, _mm_cvtsi32_si128, _mm_cvttps_epi32, _mm_mul_ps,
     _mm_set1_ps, _mm_setzero_si128, _mm_storeu_si128, _mm_unpacklo_epi8, _mm_unpacklo_epi16,
 };
 #[cfg(target_arch = "x86_64")]
-use std::arch::x86_64::{
+use core::arch::x86_64::{
     __m128, __m128i, _mm_add_ps, _mm_cvtepi32_ps, _mm_cvtsi32_si128, _mm_cvttps_epi32, _mm_mul_ps,
     _mm_set1_ps, _mm_setzero_si128, _mm_storeu_si128, _mm_unpacklo_epi8, _mm_unpacklo_epi16,
 };
@@ -74,7 +74,7 @@ unsafe fn fill_linear_fixed_luma_row_sse2(
 #[target_feature(enable = "sse2")]
 #[inline]
 unsafe fn load_u8x4_as_f32(ptr: *const u8) -> __m128 {
-    let bytes = unsafe { _mm_cvtsi32_si128(std::ptr::read_unaligned(ptr as *const i32)) };
+    let bytes = unsafe { _mm_cvtsi32_si128(core::ptr::read_unaligned(ptr as *const i32)) };
     let words = _mm_unpacklo_epi8(bytes, _mm_setzero_si128());
     let dwords = _mm_unpacklo_epi16(words, _mm_setzero_si128());
     _mm_cvtepi32_ps(dwords)

@@ -1,5 +1,7 @@
 use super::baseline::*;
 use super::*;
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 
 impl ContourSimplifier {
     pub fn new(config: SimplifyConfig) -> Self {

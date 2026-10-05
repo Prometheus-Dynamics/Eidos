@@ -1,4 +1,6 @@
 use super::*;
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 
 impl ConnectedComponents {
     pub fn new() -> Self {
@@ -274,7 +276,7 @@ impl ConnectedComponents {
 
     /// Move the current component output out of the workspace.
     pub fn take_components(&mut self) -> Components {
-        std::mem::take(&mut self.components)
+        core::mem::take(&mut self.components)
     }
 
     /// Move component output out, then drop all retained reusable workspace.

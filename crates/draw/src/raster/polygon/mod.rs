@@ -1,4 +1,6 @@
 pub(crate) use super::*;
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 pub(crate) fn fill_polygon(
     rows: &mut DrawRows<'_>,
     channels: PackedChannels,

@@ -1,4 +1,6 @@
 use super::*;
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 
 impl ContourFinder {
     pub(crate) fn mark_frame_connected_background(

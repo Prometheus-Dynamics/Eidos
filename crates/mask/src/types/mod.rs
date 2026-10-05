@@ -1,3 +1,5 @@
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 use eidos_core::{CvMetricsState, FourCc, FrameLease, MaskFrame};
 use eidos_frame::FrameRoi;
 use eidos_scratch::Scratch;

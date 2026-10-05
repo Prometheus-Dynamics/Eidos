@@ -1,4 +1,6 @@
 use crate::{ByteMaskRoi, ByteMaskRoiBounds};
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 
 #[derive(Debug)]
 pub struct CountGridRoiBridgeMergeArgs<'a, R> {
@@ -95,7 +97,7 @@ impl CountGridRoiBridgeMerger {
         }
 
         let frame_area = args.frame_width.saturating_mul(args.frame_height);
-        let mut boxes = std::mem::take(dst);
+        let mut boxes = core::mem::take(dst);
         let mut changed = true;
         while changed {
             changed = false;
@@ -132,7 +134,7 @@ impl CountGridRoiBridgeMerger {
                 }
                 scratch.out.push(current);
             }
-            std::mem::swap(&mut boxes, &mut scratch.out);
+            core::mem::swap(&mut boxes, &mut scratch.out);
         }
 
         dst.extend(boxes);

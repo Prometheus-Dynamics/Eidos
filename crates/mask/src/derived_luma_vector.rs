@@ -147,7 +147,7 @@ pub(crate) fn threshold_row(
     }
     struct Rows<'a, L> {
         job: Job<'a>,
-        layout: std::marker::PhantomData<L>,
+        layout: core::marker::PhantomData<L>,
     }
     impl<L: DerivedLuma> U8Kernel for Rows<'_, L> {
         type Output = ();
@@ -170,7 +170,7 @@ pub(crate) fn threshold_row(
             assert!(self.src.len() >= self.dst.len() * L::BYTES);
             dispatch(Rows::<L> {
                 job: self,
-                layout: std::marker::PhantomData,
+                layout: core::marker::PhantomData,
             })
             .1
         }
@@ -201,7 +201,7 @@ pub(crate) fn pair_row<R: LumaPairRule>(
     }
     struct Rows<'a, R, L> {
         job: Job<'a, R>,
-        layout: std::marker::PhantomData<L>,
+        layout: core::marker::PhantomData<L>,
     }
     impl<R: LumaPairRule, L: DerivedLuma> U8Kernel for Rows<'_, R, L> {
         type Output = ();
@@ -233,7 +233,7 @@ pub(crate) fn pair_row<R: LumaPairRule>(
             assert!(self.lhs.len() >= len && self.rhs.len() >= len);
             dispatch(Rows::<R, L> {
                 job: self,
-                layout: std::marker::PhantomData,
+                layout: core::marker::PhantomData,
             })
             .1
         }

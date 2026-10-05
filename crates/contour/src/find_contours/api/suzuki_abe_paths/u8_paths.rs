@@ -152,12 +152,10 @@ impl ContourFinder {
         }
         self.suzuki_u8_row_states.resize(height, SUZUKI_ROW_EMPTY);
         self.suzuki_u8_row_states.fill(SUZUKI_ROW_EMPTY);
-        static COMPACT_SPARSE_CLEAR: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-        let sparse_clear = *COMPACT_SPARSE_CLEAR.get_or_init(|| {
-            std::env::var("CONTOUR_COMPACT_SPARSE_CLEAR")
-                .map(|value| value == "1" || value.eq_ignore_ascii_case("true"))
-                .unwrap_or(true)
-        });
+        static COMPACT_SPARSE_CLEAR: eidos_core::sync::OnceLock<bool> =
+            eidos_core::sync::OnceLock::new();
+        let sparse_clear = *COMPACT_SPARSE_CLEAR
+            .get_or_init(|| crate::env_flag("CONTOUR_COMPACT_SPARSE_CLEAR").unwrap_or(true));
         if sparse_clear {
             self.suzuki_labels_u8[..padded_width].fill(0);
             self.suzuki_labels_u8[(padded_height - 1) * padded_width..padded_pixels].fill(0);

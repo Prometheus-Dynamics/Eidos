@@ -4,6 +4,8 @@ use crate::{
     Contour, ContourFilterConfig, ContourMeasurement, HuMoments, LargestContourMetric, PointF,
     PointI, RectI, SimplifyConfig, SimplifyMode,
 };
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 
 pub(crate) fn contour_matches_analysis(config: ContourFilterConfig, contour: &Contour) -> bool {
     let measurement = measure_contour(contour);

@@ -1,8 +1,8 @@
 pub(crate) use super::*;
 use crate::luma_vector::{block_starts, nonzero};
+use eidos_core::sync::{AtomicBool, Ordering};
 use eidos_frame::row_execution::{self, ExecutionSummary};
 use eidos_frame::vector::{Lane1, U8Kernel, U8x, dispatch};
-use std::sync::atomic::{AtomicBool, Ordering};
 mod thinning;
 pub(crate) use thinning::*;
 
@@ -101,7 +101,7 @@ fn mask_row<'a>(
 /// A task's bounds of the eroded pixels, merged into the call's on drop.
 struct BoundsShard<'a> {
     bounds: MaskBounds,
-    sink: &'a std::sync::Mutex<MaskBounds>,
+    sink: &'a eidos_core::sync::Mutex<MaskBounds>,
 }
 
 impl Drop for BoundsShard<'_> {
@@ -110,7 +110,7 @@ impl Drop for BoundsShard<'_> {
             let mut sink = self
                 .sink
                 .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
+                .unwrap_or_else(eidos_core::sync::PoisonError::into_inner);
             sink.include(bounds.min_x, bounds.min_y);
             sink.include(bounds.max_x, bounds.max_y);
         }
@@ -197,7 +197,7 @@ pub(crate) fn skeleton_erode_rect3x3_bounded(
     if min_x > max_x || min_y > max_y {
         return Ok(None);
     }
-    let sink = std::sync::Mutex::new(MaskBounds::empty());
+    let sink = eidos_core::sync::Mutex::new(MaskBounds::empty());
     const REASON: &str = "skeleton erosion source row is outside mask data";
     executor.merge(row_execution::for_each_visible_row_mut_with_state(
         dst.as_frame_mut(),
@@ -251,7 +251,7 @@ pub(crate) fn skeleton_erode_rect3x3_bounded(
     )?);
     Ok(sink
         .into_inner()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .unwrap_or_else(eidos_core::sync::PoisonError::into_inner)
         .into_option())
 }
 
@@ -390,7 +390,7 @@ fn accumulate_eroded_minus_dilated_interior(
     rows: [&[u8]; 3],
     eroded: &[u8],
     dst: &mut [u8],
-    columns: std::ops::Range<usize>,
+    columns: core::ops::Range<usize>,
 ) {
     struct Row<'a> {
         /// Window rows starting one column left of the first output.

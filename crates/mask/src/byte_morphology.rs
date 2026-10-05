@@ -1,5 +1,7 @@
 use crate::EidosResult;
 use eidos_core::EidosError;
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 
 #[derive(Debug)]
 pub struct ByteMaskMorphologyArgs<'a> {
@@ -210,7 +212,7 @@ fn erode3x3(
                 & mask[next + x + 1];
         }
     }
-    std::mem::swap(mask, &mut scratch.temp);
+    core::mem::swap(mask, &mut scratch.temp);
 }
 
 fn dilate3x3(

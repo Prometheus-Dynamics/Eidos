@@ -16,6 +16,8 @@ use crate::threshold::baseline::{
     threshold_polarity_value, window_threshold_buffer_len,
 };
 use crate::threshold::output::apply_threshold_output;
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 mod adaptive_mean;
 mod integral_local_stats;
 mod mean_sauvola;
@@ -53,20 +55,20 @@ impl AdaptiveGaussianThreshold {
         let column_bytes = self
             .column_sums
             .capacity()
-            .saturating_mul(std::mem::size_of::<u64>());
+            .saturating_mul(core::mem::size_of::<u64>());
         let radius3_column_bytes = self
             .radius3_column_sums
             .capacity()
-            .saturating_mul(std::mem::size_of::<u16>());
+            .saturating_mul(core::mem::size_of::<u16>());
         let radius3_packed_column_bytes = self
             .radius3_packed_column_sums
             .capacity()
-            .saturating_mul(std::mem::size_of::<u16>());
+            .saturating_mul(core::mem::size_of::<u16>());
         let ring_bytes = self.luma_row_ring.capacity();
         let tag_bytes = self
             .luma_row_tags
             .capacity()
-            .saturating_mul(std::mem::size_of::<usize>());
+            .saturating_mul(core::mem::size_of::<usize>());
         let extra_bytes = column_bytes
             .saturating_add(radius3_column_bytes)
             .saturating_add(radius3_packed_column_bytes)
@@ -187,7 +189,7 @@ impl BradleyRothThreshold {
         let bytes = self
             .integral
             .capacity()
-            .saturating_mul(std::mem::size_of::<u32>())
+            .saturating_mul(core::mem::size_of::<u32>())
             .saturating_add(self.column_planes.capacity());
         ScratchDiagnostics {
             live_bytes: bytes,

@@ -1,4 +1,6 @@
 use super::super::*;
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 
 impl ConnectedComponents {
     pub(in crate::components) fn apply_compact_run_bands_without_label_image_online_with_filter<
@@ -165,7 +167,7 @@ impl ConnectedComponents {
                             },
                         );
                     }
-                    std::mem::swap(
+                    core::mem::swap(
                         &mut self.compact_previous_runs,
                         &mut self.compact_current_runs,
                     );
@@ -285,7 +287,7 @@ impl ConnectedComponents {
                             run_emit_ns.saturating_add(run_emit_start.elapsed().as_nanos());
                     }
                 }
-                std::mem::swap(
+                core::mem::swap(
                     &mut self.compact_previous_runs,
                     &mut self.compact_current_runs,
                 );
@@ -480,7 +482,7 @@ impl ConnectedComponents {
                         );
                     }
                 }
-                std::mem::swap(
+                core::mem::swap(
                     &mut self.compact_previous_runs,
                     &mut self.compact_current_runs,
                 );

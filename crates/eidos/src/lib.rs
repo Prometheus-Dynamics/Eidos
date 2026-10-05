@@ -23,6 +23,15 @@
 //! - `temporal`: smoothing, prediction, confidence, and observation lifecycle helpers.
 //! - `io`: debug reports, raw planes, deterministic fixture IO, and PGM/PPM inspection.
 //!
+//! ## Features and `no_std`
+//!
+//! The default features keep every namespace. Without `std` the facade is
+//! `no_std` + `alloc` and re-exports only the crates that build without std:
+//! `core`, `frame`, `sampling`, `filter`, `color`, `geometry`, `mask`,
+//! `contour`, `draw`, `motion` and `calibration`. `aruco`, `detectors`,
+//! `temporal`, `io` and `daedalus` are features of their own (all but
+//! `daedalus` in `default`), and each implies `std`.
+//!
 //! The facade does not implement CV kernels or detector orchestration. It keeps
 //! stable APIs grouped by owning crate so callers can see where each method lives.
 //!
@@ -86,6 +95,8 @@
 //! ```
 //!
 //! ```no_run
+//! # #[cfg(all(feature = "aruco", feature = "detectors"))]
+//! # mod example {
 //! use eidos::{FrameLease, detectors};
 //!
 //! fn detect(frame: &FrameLease) -> eidos::core::EidosResult<eidos::aruco::ArucoDetections> {
@@ -94,6 +105,7 @@
 //!     );
 //!     detector.apply(frame)
 //! }
+//! # }
 //! ```
 //!
 //! ```no_run
@@ -118,7 +130,11 @@
 //!     op.apply(mask::ThresholdArgs { src: frame, dst })
 //! }
 //! ```
+// Unit tests link std (the harness) while the code under test takes the
+// `no_std` paths.
+#![cfg_attr(not(any(feature = "std", test)), no_std)]
 
+#[cfg(feature = "aruco")]
 pub use eidos_aruco as aruco;
 pub use eidos_calibration as calibration;
 pub use eidos_color as color;
@@ -132,15 +148,18 @@ pub use eidos_core::{
 /// `eidos-daedalus` crate and `docs/daedalus.md`.
 #[cfg(feature = "daedalus")]
 pub use eidos_daedalus as daedalus;
+#[cfg(feature = "detectors")]
 pub use eidos_detectors as detectors;
 pub use eidos_draw as draw;
 pub use eidos_filter as filter;
 pub use eidos_frame as frame;
 pub use eidos_geometry as geometry;
+#[cfg(feature = "io")]
 pub use eidos_io as io;
 pub use eidos_mask as mask;
 pub use eidos_motion as motion;
 pub use eidos_sampling as sampling;
+#[cfg(feature = "temporal")]
 pub use eidos_temporal as temporal;
 
 pub fn version() -> &'static str {
@@ -210,12 +229,14 @@ pub const BASELINE_NAMESPACES: &[FacadeNamespace] = &[
         owns: "raster overlays, clipped drawing, and packed-format blending",
         facade_role: "re-export namespace",
     },
+    #[cfg(feature = "aruco")]
     FacadeNamespace {
         name: "aruco",
         crate_name: "eidos-aruco",
         owns: "dictionaries, marker bit grids, correction, and marker decode primitives",
         facade_role: "re-export namespace",
     },
+    #[cfg(feature = "detectors")]
     FacadeNamespace {
         name: "detectors",
         crate_name: "eidos-detectors",
@@ -234,12 +255,14 @@ pub const BASELINE_NAMESPACES: &[FacadeNamespace] = &[
         owns: "frame difference, motion masks, background models, flow reports, and regions",
         facade_role: "re-export namespace",
     },
+    #[cfg(feature = "temporal")]
     FacadeNamespace {
         name: "temporal",
         crate_name: "eidos-temporal",
         owns: "smoothing, prediction, confidence, and observation lifecycle helpers",
         facade_role: "re-export namespace",
     },
+    #[cfg(feature = "io")]
     FacadeNamespace {
         name: "io",
         crate_name: "eidos-io",
@@ -277,14 +300,18 @@ mod tests {
             border: filter::BorderMode::Clamp,
         };
         let _ = geometry::PointI { x: 0, y: 0 };
+        #[cfg(feature = "io")]
         let _ = io::STABLE_IO_FORMATS;
         let _ = color::ColorAdjustConfig::default();
         let _ = contour::ContourFinderConfig::default();
         let _ = draw::DrawConfig::default();
+        #[cfg(feature = "detectors")]
         let _ = detectors::aruco::ArucoDetectorConfig::default();
+        #[cfg(feature = "aruco")]
         let _ = aruco::ArucoDictionaryKind::Aruco4x4_50;
         let _ = motion::FrameDifferenceConfig::default();
         let _ = sampling::BorderMode::Clamp;
+        #[cfg(feature = "temporal")]
         let _ = temporal::SmoothingConfig::default();
         let _ = calibration::CameraIntrinsics {
             fx: 1.0,
@@ -295,6 +322,7 @@ mod tests {
         };
     }
 
+    #[cfg(all(feature = "aruco", feature = "detectors", feature = "io"))]
     #[test]
     fn facade_documents_ownership_without_hiding_crate_boundaries() {
         let names = BASELINE_NAMESPACES

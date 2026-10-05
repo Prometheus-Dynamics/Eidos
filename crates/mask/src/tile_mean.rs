@@ -1,4 +1,6 @@
 use crate::EidosResult;
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 use eidos_core::{EidosError, MaskFrame};
 
 #[cfg(all(feature = "neon", target_arch = "aarch64"))]
@@ -45,11 +47,11 @@ impl TileMeanMaskScratch {
     pub fn capacity_bytes(&self) -> usize {
         self.tile_means
             .capacity()
-            .saturating_mul(std::mem::size_of::<u32>())
+            .saturating_mul(core::mem::size_of::<u32>())
             .saturating_add(
                 self.tile_backgrounds
                     .capacity()
-                    .saturating_mul(std::mem::size_of::<u32>()),
+                    .saturating_mul(core::mem::size_of::<u32>()),
             )
             .saturating_add(self.tile_ranges.capacity())
     }

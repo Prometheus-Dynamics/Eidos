@@ -1,4 +1,6 @@
 use super::baseline::*;
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 
 impl RemoveSmallNoise {
     pub fn new(config: AreaCleanupConfig) -> Self {
@@ -22,7 +24,7 @@ impl RemoveSmallNoise {
         self.components.scratch_capacity_bytes().saturating_add(
             self.selected_labels
                 .capacity()
-                .saturating_mul(std::mem::size_of::<u32>()),
+                .saturating_mul(core::mem::size_of::<u32>()),
         )
     }
 
@@ -77,7 +79,7 @@ impl RemoveSmallHoles {
             .saturating_add(
                 self.selected_labels
                     .capacity()
-                    .saturating_mul(std::mem::size_of::<u32>()),
+                    .saturating_mul(core::mem::size_of::<u32>()),
             )
     }
 

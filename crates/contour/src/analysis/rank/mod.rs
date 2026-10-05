@@ -1,6 +1,8 @@
 use super::baseline::*;
 use super::*;
-use std::cmp::Ordering;
+use core::cmp::Ordering;
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 
 impl LargestContour {
     pub fn new(metric: LargestContourMetric) -> Self {
