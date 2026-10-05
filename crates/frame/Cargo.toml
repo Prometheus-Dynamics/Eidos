@@ -16,8 +16,9 @@ styx-core.workspace = true
 wide = { workspace = true, optional = true }
 
 [features]
-default = []
-rayon = ["dep:rayon"]
+default = ["std"]
+std = ["eidos-core/std"]
+rayon = ["std", "dep:rayon"]
 simd = ["dep:wide"]
 neon = []
 x86 = []

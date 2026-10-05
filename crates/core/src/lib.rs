@@ -4,6 +4,15 @@
 //! Styx, semantic raster wrappers, and common error/report metadata. It should
 //! not own image-processing algorithms, detector orchestration, codec loading,
 //! or facade policy.
+//!
+//! Without the default `std` feature the crate is `no_std` + `alloc`. It
+//! also holds the pieces every Eidos crate shares across those builds:
+//! [`math`] (float methods over `libm`), [`sync`] (locks, once-cells,
+//! atomics, [`thread_local!`]), [`time`] (stage timings) and
+//! [`x86_feature_detected!`] (SIMD selection), plus [`prelude`].
+// Unit tests link std (the harness) while the code under test takes the
+// `no_std` paths.
+#![cfg_attr(not(any(feature = "std", test)), no_std)]
 
 pub use styx_core::{
     buffer::{
@@ -25,8 +34,21 @@ extern crate self as eidos_core;
 
 pub mod catalog;
 mod features;
+pub mod math;
 mod metrics;
+pub mod prelude;
+pub mod sync;
+pub mod time;
 mod values;
+
+/// Re-exports the shims' macros expand to.
+#[doc(hidden)]
+pub mod __private {
+    #[cfg(all(feature = "std", any(target_arch = "x86", target_arch = "x86_64")))]
+    pub use std::is_x86_feature_detected;
+    #[cfg(feature = "std")]
+    pub use std::thread_local as std_thread_local;
+}
 
 /// The catalog derives (`eidos_core::catalog::params`), also at the root so
 /// `#[derive(eidos_core::OpParams)]` reads naturally.

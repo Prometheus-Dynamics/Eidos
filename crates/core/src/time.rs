@@ -1,0 +1,52 @@
+//! Stage timings: [`Instant`] for every Eidos crate.
+//!
+//! With `std` it is `std::time::Instant`, unchanged. Without `std` it reads
+//! the platform clock the application gave Styx
+//! ([`set_platform_clock`], monotonic nanoseconds); when none was given,
+//! every instant is zero and every duration is zero. Nothing has to be set:
+//! timings are diagnostics, and the operations never read the clock for
+//! their results.
+
+pub use core::time::Duration;
+pub use styx_core::buffer::{PlatformClock, TimestampClock, set_platform_clock};
+
+#[cfg(feature = "std")]
+pub use std::time::Instant;
+
+#[cfg(not(feature = "std"))]
+pub use imp::Instant;
+
+#[cfg(not(feature = "std"))]
+mod imp {
+    use super::{Duration, TimestampClock};
+
+    /// A monotonic instant from the platform clock (`set_platform_clock`),
+    /// or zero when the platform has none. The subset of
+    /// `std::time::Instant`'s API Eidos uses.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+    pub struct Instant(u64);
+
+    impl Instant {
+        /// Now, on the platform's monotonic clock; zero without one.
+        pub fn now() -> Self {
+            Self(TimestampClock::Monotonic.now_ns().unwrap_or(0))
+        }
+
+        /// Time since this instant; zero without a platform clock.
+        pub fn elapsed(&self) -> Duration {
+            Self::now().saturating_duration_since(*self)
+        }
+
+        pub fn duration_since(&self, earlier: Self) -> Duration {
+            self.saturating_duration_since(earlier)
+        }
+
+        pub fn saturating_duration_since(&self, earlier: Self) -> Duration {
+            Duration::from_nanos(self.0.saturating_sub(earlier.0))
+        }
+
+        pub fn checked_duration_since(&self, earlier: Self) -> Option<Duration> {
+            self.0.checked_sub(earlier.0).map(Duration::from_nanos)
+        }
+    }
+}

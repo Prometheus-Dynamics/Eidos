@@ -10,18 +10,28 @@ description = "Shared core types for the Eidos workspace."
 
 [dependencies]
 eidos-macros.workspace = true
+libm.workspace = true
 serde = { workspace = true, optional = true }
-styx-core.workspace = true
+styx-core = { workspace = true, features = ["neon", "x86"] }
+spin.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]
 serde_json.workspace = true
 
 [features]
-default = []
+default = ["std"]
+# Without it the crate is `no_std` + `alloc`: the shims in `math`, `sync`
+# and `time` take their `libm` / spin-lock / platform-clock paths, and SIMD
+# selection is compile-time (`x86_feature_detected!`).
+std = ["styx-core/std", "thiserror/std"]
+# Targets without compare-and-swap (ARMv6-M, RISC-V without `a`): atomics,
+# `Arc` and the spin locks through the platform's critical section (Styx's
+# feature of the same name).
+critical-section = ["styx-core/critical-section", "spin/portable_atomic"]
 labels = []
 metrics = []
-serde = ["dep:serde"]
+serde = ["std", "dep:serde"]
 
 [lints]
 workspace = true

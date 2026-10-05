@@ -75,14 +75,39 @@ impl X86FeatureSet {
     }
 }
 
+/// The x86 features this CPU has: detected at run time with `std` (cached
+/// by std), the target's compile-time features without it (build with
+/// `-C target-feature=+avx2` or `-C target-cpu=...` to get the wider leaves).
 #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
 pub fn detected_x86_features() -> X86FeatureSet {
     X86FeatureSet {
-        sse2: std::is_x86_feature_detected!("sse2"),
-        ssse3: std::is_x86_feature_detected!("ssse3"),
-        sse41: std::is_x86_feature_detected!("sse4.1"),
-        avx2: std::is_x86_feature_detected!("avx2"),
+        sse2: crate::x86_feature_detected!("sse2"),
+        ssse3: crate::x86_feature_detected!("ssse3"),
+        sse41: crate::x86_feature_detected!("sse4.1"),
+        avx2: crate::x86_feature_detected!("avx2"),
     }
+}
+
+/// `std::is_x86_feature_detected!` with `std` (run-time detection, cached);
+/// without it, whether the target enables the feature at compile time
+/// (`cfg!(target_feature = ...)`). Every x86 dispatch in Eidos asks this.
+#[cfg(feature = "std")]
+#[macro_export]
+macro_rules! x86_feature_detected {
+    ($feature:tt) => {
+        $crate::__private::is_x86_feature_detected!($feature)
+    };
+}
+
+/// `std::is_x86_feature_detected!` with `std` (run-time detection, cached);
+/// without it, whether the target enables the feature at compile time
+/// (`cfg!(target_feature = ...)`). Every x86 dispatch in Eidos asks this.
+#[cfg(not(feature = "std"))]
+#[macro_export]
+macro_rules! x86_feature_detected {
+    ($feature:tt) => {
+        cfg!(target_feature = $feature)
+    };
 }
 
 #[cfg(not(any(target_arch = "x86", target_arch = "x86_64")))]

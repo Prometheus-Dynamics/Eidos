@@ -10,7 +10,7 @@ publish = false
 description = "Top-level examples for the Eidos workspace."
 
 [dependencies]
-eidos.workspace = true
+eidos = { workspace = true, features = ["std"] }
 eidos-fastedge-env.workspace = true
 eidos-test-fixtures.workspace = true
 csv = { workspace = true, optional = true }

@@ -9,8 +9,8 @@ rust-version.workspace = true
 description = "Optional debug and test IO helpers for Eidos."
 
 [dependencies]
-eidos-core = { workspace = true, features = ["serde"] }
-eidos-frame.workspace = true
+eidos-core = { workspace = true, features = ["std", "serde"] }
+eidos-frame = { workspace = true, features = ["std"] }
 serde.workspace = true
 serde_json.workspace = true
 smallvec.workspace = true

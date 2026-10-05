@@ -37,25 +37,25 @@ rust-version = "1.95"
 authors = ["Mathias Petersen"]
 
 [workspace.dependencies]
-eidos = { path = "crates/eidos", version = "1.0.0" }
+eidos = { path = "crates/eidos", version = "1.0.0", default-features = false }
 eidos-aruco = { path = "crates/aruco", version = "1.0.0" }
 eidos-benches = { path = "crates/benches", version = "1.0.0" }
-eidos-calibration = { path = "crates/calibration", version = "1.0.0" }
-eidos-color = { path = "crates/color", version = "1.0.0" }
-eidos-contour = { path = "crates/contour", version = "1.0.0" }
-eidos-core = { path = "crates/core", version = "1.0.0" }
+eidos-calibration = { path = "crates/calibration", version = "1.0.0", default-features = false }
+eidos-color = { path = "crates/color", version = "1.0.0", default-features = false }
+eidos-contour = { path = "crates/contour", version = "1.0.0", default-features = false }
+eidos-core = { path = "crates/core", version = "1.0.0", default-features = false }
 eidos-daedalus = { path = "crates/daedalus", version = "1.0.0" }
 eidos-detectors = { path = "crates/detectors", version = "1.0.0" }
-eidos-draw = { path = "crates/draw", version = "1.0.0" }
-eidos-filter = { path = "crates/filter", version = "1.0.0" }
-eidos-frame = { path = "crates/frame", version = "1.0.0" }
-eidos-geometry = { path = "crates/geometry", version = "1.0.0" }
+eidos-draw = { path = "crates/draw", version = "1.0.0", default-features = false }
+eidos-filter = { path = "crates/filter", version = "1.0.0", default-features = false }
+eidos-frame = { path = "crates/frame", version = "1.0.0", default-features = false }
+eidos-geometry = { path = "crates/geometry", version = "1.0.0", default-features = false }
 eidos-io = { path = "crates/io", version = "1.0.0" }
 eidos-macros = { path = "crates/macros", version = "1.0.0" }
-eidos-mask = { path = "crates/mask", version = "1.0.0" }
-eidos-motion = { path = "crates/motion", version = "1.0.0" }
-eidos-sampling = { path = "crates/sampling", version = "1.0.0" }
-eidos-scratch = { path = "crates/scratch", version = "1.0.0" }
+eidos-mask = { path = "crates/mask", version = "1.0.0", default-features = false }
+eidos-motion = { path = "crates/motion", version = "1.0.0", default-features = false }
+eidos-sampling = { path = "crates/sampling", version = "1.0.0", default-features = false }
+eidos-scratch = { path = "crates/scratch", version = "1.0.0", default-features = false }
 eidos-temporal = { path = "crates/temporal", version = "1.0.0" }
 eidos-test-fixtures = { path = "crates/test-fixtures", version = "1.0.0" }
 eidos-fastedge-env = { path = "tools/fastedge-env", version = "1.0.0" }
@@ -66,18 +66,22 @@ csv = "1.4"
 # crates would mean two incompatible type registries.
 daedalus = { package = "daedalus-rs", version = "2.0.0", git = "https://github.com/Prometheus-Dynamics/Daedalus.git", branch = "dev", default-features = false }
 font8x8 = "0.3.1"
+# Float maths for builds without std (eidos_core::math); already in Styx's tree.
+libm = "0.2.16"
 image = { version = "0.25.10", default-features = false }
 minifb = "0.28.0"
 rayon = "1.11.0"
 serde = { version = "1.0.228", features = ["derive"] }
 serde_json = "1.0.149"
+# Spin locks and once-cells for builds without std (eidos_core::sync), as Styx.
+spin = { version = "0.10", default-features = false, features = ["spin_mutex", "once"] }
 sha2 = "0.10.9"
 smallvec = "1.15.1"
 styx = { version = "2.0.0", git = "https://github.com/Prometheus-Dynamics/Styx.git", branch = "dev", default-features = false }
 # The frame types (`FrameLease` and friends) live in styx-core-rs; the op
 # crates depend on it alone, and only the realtime bench pulls in all of Styx.
-styx-core = { package = "styx-core-rs", version = "2.0.0", git = "https://github.com/Prometheus-Dynamics/Styx.git", branch = "dev" }
-thiserror = "2.0.18"
+styx-core = { package = "styx-core-rs", version = "2.0.0", git = "https://github.com/Prometheus-Dynamics/Styx.git", branch = "dev", default-features = false }
+thiserror = { version = "2.0.18", default-features = false }
 tokio = { version = "1.52.1", default-features = false }
 tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.20", default-features = false, features = ["fmt", "env-filter"] }

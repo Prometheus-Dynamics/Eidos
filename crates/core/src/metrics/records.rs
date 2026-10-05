@@ -1,5 +1,7 @@
 use super::{CvBackendKind, CvEventKind, CvOperationId, CvParallelismKind, CvPathKind};
 use crate::FourCc;
+#[allow(unused_imports)]
+use crate::prelude::*;
 #[cfg(feature = "serde")]
 use serde::{Deserialize, Serialize};
 

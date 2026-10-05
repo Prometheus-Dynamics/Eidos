@@ -19,13 +19,14 @@ rayon = { workspace = true, optional = true }
 eidos-test-fixtures.workspace = true
 
 [features]
-default = []
+default = ["std"]
+std = ["eidos-core/std", "eidos-frame/std", "eidos-scratch/std", "eidos-geometry/std"]
 metrics = ["eidos-core/metrics"]
 ccl-root-hit-diagnostics = ["metrics"]
 ccl-run-counters = ["metrics"]
 ccl-substage-timing = ["metrics"]
 threshold-substage-timing = ["metrics"]
-rayon = ["dep:rayon", "eidos-frame/rayon"]
+rayon = ["std", "dep:rayon", "eidos-frame/rayon"]
 simd = ["eidos-frame/simd"]
 neon = ["eidos-frame/neon", "eidos-scratch/neon"]
 x86 = ["eidos-frame/x86", "eidos-scratch/x86"]

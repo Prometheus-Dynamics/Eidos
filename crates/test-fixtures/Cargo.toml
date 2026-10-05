@@ -9,11 +9,11 @@ rust-version.workspace = true
 description = "Synthetic frame fixtures for Eidos tests and benches."
 
 [dependencies]
-eidos-core.workspace = true
-eidos-frame.workspace = true
-eidos-geometry.workspace = true
+eidos-core = { workspace = true, features = ["std"] }
+eidos-frame = { workspace = true, features = ["std"] }
+eidos-geometry = { workspace = true, features = ["std"] }
 smallvec.workspace = true
-styx-core.workspace = true
+styx-core = { workspace = true, features = ["std", "neon", "x86"] }
 
 [features]
 default = []

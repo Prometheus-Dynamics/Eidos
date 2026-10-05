@@ -14,8 +14,9 @@ serde = { workspace = true, optional = true }
 serde_json = { workspace = true, optional = true }
 
 [features]
-default = []
-serde = ["dep:serde", "dep:serde_json"]
+default = ["std"]
+std = ["eidos-core/std"]
+serde = ["std", "dep:serde", "dep:serde_json"]
 
 [lints]
 workspace = true

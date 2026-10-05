@@ -166,21 +166,21 @@ name = "video_pipeline_compare"
 path = "src/bin/video_pipeline_compare.rs"
 
 [dependencies]
-eidos-core.workspace = true
+eidos-core = { workspace = true, features = ["std"] }
 eidos-aruco.workspace = true
-eidos-calibration.workspace = true
-eidos-frame.workspace = true
-eidos-color = { workspace = true, features = ["metrics"] }
-eidos-contour = { workspace = true, features = ["metrics"] }
+eidos-calibration = { workspace = true, features = ["std"] }
+eidos-frame = { workspace = true, features = ["std"] }
+eidos-color = { workspace = true, features = ["std", "metrics"] }
+eidos-contour = { workspace = true, features = ["std", "metrics"] }
 eidos-detectors.workspace = true
-eidos-draw.workspace = true
-eidos-filter = { workspace = true, features = ["metrics"] }
+eidos-draw = { workspace = true, features = ["std"] }
+eidos-filter = { workspace = true, features = ["std", "metrics"] }
 eidos-fastedge-env.workspace = true
-eidos-geometry = { workspace = true, features = ["metrics"] }
-eidos-mask = { workspace = true, features = ["metrics"] }
-eidos-motion = { workspace = true, features = ["metrics"] }
-eidos-sampling.workspace = true
-eidos-scratch.workspace = true
+eidos-geometry = { workspace = true, features = ["std", "metrics"] }
+eidos-mask = { workspace = true, features = ["std", "metrics"] }
+eidos-motion = { workspace = true, features = ["std", "metrics"] }
+eidos-sampling = { workspace = true, features = ["std"] }
+eidos-scratch = { workspace = true, features = ["std"] }
 eidos-temporal.workspace = true
 eidos-test-fixtures.workspace = true
 csv.workspace = true

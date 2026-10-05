@@ -26,6 +26,9 @@
 //! variant's snake-case name. `#[params(default)]` on the struct also
 //! implements `Default` from the parameter defaults.
 
+#[allow(unused_imports)]
+use crate::prelude::*;
+
 /// A parameter value.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum ParamValue {

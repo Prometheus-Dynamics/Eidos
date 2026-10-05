@@ -14,7 +14,7 @@ proc-macro = true
 [dependencies]
 
 [dev-dependencies]
-eidos-core.workspace = true
+eidos-core = { workspace = true, features = ["std"] }
 trybuild.workspace = true
 
 [features]

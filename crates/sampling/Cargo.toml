@@ -17,8 +17,9 @@ rayon = { workspace = true, optional = true }
 eidos-test-fixtures.workspace = true
 
 [features]
-default = []
-rayon = ["dep:rayon", "eidos-frame/rayon"]
+default = ["std"]
+std = ["eidos-core/std", "eidos-frame/std"]
+rayon = ["std", "dep:rayon", "eidos-frame/rayon"]
 simd = ["eidos-frame/simd"]
 neon = ["eidos-frame/neon"]
 x86 = ["eidos-frame/x86"]

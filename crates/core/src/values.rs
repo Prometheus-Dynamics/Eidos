@@ -1,3 +1,5 @@
+#[allow(unused_imports)]
+use crate::prelude::*;
 use crate::{FourCc, FrameLease, FrameMutability, FrameResidency, FrameValidationError};
 #[cfg(feature = "serde")]
 use serde::{Deserialize, Serialize};
@@ -322,6 +324,8 @@ pub enum EidosError {
         elements: usize,
         bytes: usize,
     },
+    /// An I/O error (`std` only).
+    #[cfg(feature = "std")]
     #[error("IO error: {0}")]
     Io(#[from] std::io::Error),
 }

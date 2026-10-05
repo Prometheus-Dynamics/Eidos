@@ -28,7 +28,8 @@ serde = { workspace = true, optional = true }
 eidos-daedalus = { workspace = true, optional = true }
 
 [features]
-default = []
+default = ["std"]
+std = ["eidos-core/std", "eidos-frame/std", "eidos-sampling/std", "eidos-filter/std", "eidos-color/std", "eidos-geometry/std", "eidos-mask/std", "eidos-contour/std", "eidos-draw/std", "eidos-motion/std", "eidos-calibration/std"]
 # Eidos operations as Daedalus graph nodes (`eidos::daedalus`): the ArUco and
 # AprilTag stages, the detector node groups and graph templates. Pulls in
 # Daedalus and turns on `styx-core-rs/daedalus`.
@@ -54,6 +55,7 @@ threshold-substage-timing = [
     "eidos-mask/threshold-substage-timing",
 ]
 rayon = [
+    "std",
     "eidos-color/rayon",
     "eidos-contour/rayon",
     "eidos-aruco/rayon",
@@ -103,6 +105,7 @@ x86 = [
     "eidos-sampling/x86",
 ]
 serde = [
+    "std",
     "dep:serde",
     "eidos-calibration/serde",
     "eidos-core/serde",

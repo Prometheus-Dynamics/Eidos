@@ -11,7 +11,8 @@ description = "Reusable scratch storage for Eidos operations."
 [dependencies]
 
 [features]
-default = []
+default = ["std"]
+std = []
 neon = []
 x86 = []
 

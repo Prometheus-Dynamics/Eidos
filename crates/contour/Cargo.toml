@@ -18,9 +18,10 @@ eidos-mask.workspace = true
 eidos-test-fixtures.workspace = true
 
 [features]
-default = []
+default = ["std"]
+std = ["eidos-core/std", "eidos-frame/std", "eidos-geometry/std", "eidos-mask/std"]
 metrics = ["eidos-core/metrics"]
-rayon = ["eidos-frame/rayon", "eidos-geometry/rayon", "eidos-mask/rayon"]
+rayon = ["std", "eidos-frame/rayon", "eidos-geometry/rayon", "eidos-mask/rayon"]
 simd = ["eidos-frame/simd", "eidos-geometry/simd", "eidos-mask/simd"]
 neon = ["eidos-frame/neon", "eidos-geometry/neon", "eidos-mask/neon"]
 x86 = ["eidos-frame/x86", "eidos-geometry/x86", "eidos-mask/x86"]

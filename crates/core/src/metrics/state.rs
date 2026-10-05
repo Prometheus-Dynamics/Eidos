@@ -4,9 +4,9 @@ use super::{
     CvPathPolicy, CvStageTiming,
 };
 use crate::FourCc;
-use std::sync::atomic::{AtomicU8, Ordering};
+use crate::sync::{AtomicU8, Ordering};
 #[cfg(feature = "metrics")]
-use std::time::Instant;
+use crate::time::Instant;
 
 static GLOBAL_METRICS_LEVEL: AtomicU8 = AtomicU8::new(CvMetricsLevel::Off as u8);
 static GLOBAL_PATH_POLICY: AtomicU8 = AtomicU8::new(CvPathPolicy::Auto as u8);
