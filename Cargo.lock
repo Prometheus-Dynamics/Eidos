@@ -675,6 +675,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "eidos-nostd-smoke"
+version = "1.0.0"
+dependencies = [
+ "eidos-core",
+ "eidos-frame",
+ "eidos-sampling",
+ "eidos-scratch",
+ "styx-core-rs",
+]
+
+[[package]]
 name = "eidos-sampling"
 version = "1.0.0"
 dependencies = [

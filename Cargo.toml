@@ -18,6 +18,7 @@ members = [
     "crates/macros",
     "crates/mask",
     "crates/motion",
+    "crates/nostd-smoke",
     "crates/sampling",
     "crates/scratch",
     "crates/temporal",

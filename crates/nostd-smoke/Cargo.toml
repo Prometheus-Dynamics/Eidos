@@ -1,0 +1,56 @@
+[package]
+name = "eidos-nostd-smoke"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+rust-version.workspace = true
+description = "A no_std library over the Eidos operation crates: built for bare-metal targets, its op set run as a host test with every Eidos crate built without std."
+publish = false
+
+# Every Eidos crate without its default `std` feature (the workspace entries
+# carry `default-features = false`): this crate proves they build and work
+# without std. `cargo build -p eidos-nostd-smoke --target thumbv7em-none-eabihf`
+# selects this package alone, so nothing turns `std` back on.
+[dependencies]
+eidos-core.workspace = true
+eidos-frame.workspace = true
+eidos-sampling.workspace = true
+eidos-scratch.workspace = true
+styx-core = { workspace = true, features = ["neon", "x86"] }
+
+[features]
+default = []
+# The same op set over the std builds, for comparing the two
+# (`cargo test -p eidos-nostd-smoke --features std` checks the same digests).
+std = ["eidos-core/std", "eidos-frame/std", "eidos-sampling/std", "eidos-scratch/std"]
+simd = ["eidos-frame/simd", "eidos-sampling/simd"]
+neon = ["eidos-frame/neon", "eidos-sampling/neon", "eidos-scratch/neon"]
+x86 = ["eidos-frame/x86", "eidos-sampling/x86", "eidos-scratch/x86"]
+critical-section = ["eidos-core/critical-section"]
+# The linked bare-metal image (`src/bin/firmware.rs`): its own allocator and
+# panic handler, so it is built for bare-metal targets only.
+firmware = []
+
+[[bin]]
+name = "eidos-nostd-firmware"
+path = "src/bin/firmware.rs"
+required-features = ["firmware"]
+test = false
+bench = false
+
+# The workspace lints, except that the firmware image's allocator and entry
+# point are unsafe code (allowed there alone, with SAFETY notes).
+[lints.rust]
+unsafe_code = "deny"
+unsafe_op_in_unsafe_fn = "deny"
+unused_lifetimes = "deny"
+unused_attributes = "deny"
+
+[lints.clippy]
+dbg_macro = "deny"
+print_stderr = "deny"
+print_stdout = "deny"
+todo = "deny"
+unimplemented = "deny"
