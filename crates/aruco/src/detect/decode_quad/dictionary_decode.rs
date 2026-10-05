@@ -54,16 +54,21 @@ impl QuadDecoder {
         let exact_lookup = build_exact_lookup(dictionary);
         let exact_hash = ExactLookupHash::new(&exact_lookup);
         let hamming1_first_lookup = Hamming1FirstLookup::new(dictionary, &exact_hash);
+        let correction_index = CorrectionIndex::new(&exact_lookup, dictionary.max_correction_bits);
         Self {
             dictionary,
             max_correction_bits: dictionary.max_correction_bits,
             exact_lookup,
             exact_hash,
             hamming1_first_lookup,
+            correction_index,
         }
     }
 
     pub fn max_correction_bits(mut self, max_correction_bits: u8) -> Self {
+        if max_correction_bits != self.max_correction_bits {
+            self.correction_index = CorrectionIndex::new(&self.exact_lookup, max_correction_bits);
+        }
         self.max_correction_bits = max_correction_bits;
         self
     }
@@ -77,7 +82,22 @@ impl QuadDecoder {
         )
     }
 
+    /// Nearest code of `key`. A miss reports the exact best distance when it
+    /// is at most `max_correction_bits + 1`, and a lower bound above that
+    /// when the dictionary has a correction index.
     pub(crate) fn decode_packed_key(&self, key: u64) -> Result<DecodedMarker, DecodeReject> {
+        if let Some(index) = &self.correction_index
+            && self.max_correction_bits > 1
+        {
+            if let Some(entry) = self.exact_hash.lookup(key) {
+                return Ok(DecodedMarker {
+                    id: entry.id,
+                    rotation: entry.rotation,
+                    hamming_distance: 0,
+                });
+            }
+            return index.nearest(&self.exact_lookup, key, self.max_correction_bits);
+        }
         decode_packed_key_with_lookup_and_hash(
             self.dictionary,
             self.max_correction_bits,
@@ -394,4 +414,118 @@ fn exact_lookup_key(bytes: [u8; 7], byte_count: usize) -> u64 {
         key = (key << 8) | u64::from(*byte);
     }
     key
+}
+
+impl CorrectionIndex {
+    /// Index for searches up to `max_correction_bits + 1` bits, or `None`
+    /// when chunks would be narrower than four bits (a linear scan is then
+    /// as fast).
+    fn new(exact_lookup: &[ExactLookupEntry], max_correction_bits: u8) -> Option<Self> {
+        if max_correction_bits < 2
+            || exact_lookup.len() < 256
+            || exact_lookup.len() > u32::MAX as usize
+        {
+            return None;
+        }
+        let used = exact_lookup
+            .iter()
+            .fold(0u64, |bits, entry| bits | entry.key);
+        if used == 0 {
+            return None;
+        }
+        let low = used.trailing_zeros();
+        let span = 64 - used.leading_zeros() - low;
+        let chunk_count = u32::from(max_correction_bits) + 2;
+        if span / chunk_count < 4 {
+            return None;
+        }
+        let mut chunks = Vec::with_capacity(chunk_count as usize);
+        let mut shift = low;
+        for chunk in 0..chunk_count {
+            let width = span / chunk_count + u32::from(chunk < span % chunk_count);
+            chunks.push((shift, width));
+            shift += width;
+        }
+        let mut chunk_bases = Vec::with_capacity(chunks.len());
+        let mut bucket_starts = Vec::new();
+        let mut entries = Vec::with_capacity(exact_lookup.len() * chunks.len());
+        for &(shift, width) in &chunks {
+            let values = 1usize << width;
+            let mask = (values - 1) as u64;
+            chunk_bases.push(bucket_starts.len());
+            let mut counts = vec![0u32; values];
+            for entry in exact_lookup {
+                counts[((entry.key >> shift) & mask) as usize] += 1;
+            }
+            let base = entries.len() as u32;
+            let mut start = base;
+            let first_bucket = bucket_starts.len();
+            for count in &counts {
+                bucket_starts.push(start);
+                start += count;
+            }
+            bucket_starts.push(start);
+            entries.resize(start as usize, 0);
+            let mut fill: Vec<u32> = bucket_starts[first_bucket..first_bucket + values].to_vec();
+            for (index, entry) in exact_lookup.iter().enumerate() {
+                let value = ((entry.key >> shift) & mask) as usize;
+                entries[fill[value] as usize] = index as u32;
+                fill[value] += 1;
+            }
+        }
+        Some(Self {
+            chunks,
+            chunk_bases,
+            bucket_starts,
+            entries,
+        })
+    }
+
+    /// The code nearest `key` among those sharing a chunk with it; ties go
+    /// to the lowest `exact_lookup` index, as in the linear scan.
+    fn nearest(
+        &self,
+        exact_lookup: &[ExactLookupEntry],
+        key: u64,
+        max_correction_bits: u8,
+    ) -> Result<DecodedMarker, DecodeReject> {
+        let mut best_distance = u32::MAX;
+        let mut best_index = u32::MAX;
+        for (chunk, &(shift, width)) in self.chunks.iter().enumerate() {
+            let value = ((key >> shift) & ((1u64 << width) - 1)) as usize;
+            let bucket = self.chunk_bases[chunk] + value;
+            let (start, end) = (
+                self.bucket_starts[bucket] as usize,
+                self.bucket_starts[bucket + 1] as usize,
+            );
+            for &index in &self.entries[start..end] {
+                let distance = (key ^ exact_lookup[index as usize].key).count_ones();
+                if distance < best_distance || (distance == best_distance && index < best_index) {
+                    best_distance = distance;
+                    best_index = index;
+                }
+            }
+        }
+        // Every code within `chunks.len() - 1` bits shares a chunk with the
+        // key, so a farther best is only known to be at least that far.
+        let exact_limit = self.chunks.len() as u32 - 1;
+        if best_distance > exact_limit {
+            return Err(DecodeReject::TooManyCorrections {
+                best_distance: (exact_limit + 1) as u8,
+                max: max_correction_bits,
+            });
+        }
+        if best_distance > u32::from(max_correction_bits) {
+            return Err(DecodeReject::TooManyCorrections {
+                best_distance: best_distance as u8,
+                max: max_correction_bits,
+            });
+        }
+        let entry = exact_lookup[best_index as usize];
+        Ok(DecodedMarker {
+            id: entry.id,
+            rotation: entry.rotation,
+            hamming_distance: best_distance as u8,
+        })
+    }
 }

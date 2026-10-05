@@ -38,6 +38,25 @@ pub struct QuadDecoder {
     exact_lookup: Vec<ExactLookupEntry>,
     exact_hash: ExactLookupHash,
     hamming1_first_lookup: Hamming1FirstLookup,
+    correction_index: Option<CorrectionIndex>,
+}
+
+/// Multi-index search for the nearest code: the used key bits are split
+/// into `chunk_count` contiguous chunks, and every code within
+/// `chunk_count - 1` bits of a key equals it on at least one chunk
+/// (pigeonhole), so the codes sharing a chunk value with the key are the
+/// only candidates to check.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct CorrectionIndex {
+    /// `(shift, width)` of each chunk.
+    chunks: Vec<(u32, u32)>,
+    /// Start of each chunk's buckets in `bucket_starts`.
+    chunk_bases: Vec<usize>,
+    /// Per chunk value, the start of its entries in `entries`; one past
+    /// the last value holds the end.
+    bucket_starts: Vec<u32>,
+    /// Indices into `exact_lookup`, ascending within each bucket.
+    entries: Vec<u32>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
