@@ -679,6 +679,7 @@ name = "eidos-nostd-smoke"
 version = "1.0.0"
 dependencies = [
  "eidos-calibration",
+ "eidos-contour",
  "eidos-core",
  "eidos-filter",
  "eidos-frame",
