@@ -1,4 +1,6 @@
 pub(crate) use super::*;
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 
 pub(crate) fn gradient_yuyv_luma_ring_clamp_rows(
     src: LumaRows<'_>,
@@ -959,16 +961,16 @@ pub(crate) fn gradient_orientation_lut() -> &'static [u8] {
     LUT.get_or_init(|| {
         let width = usize::from(LUT_RADIUS as u16) * 2 + 1;
         let mut values = vec![0u8; width * width].into_boxed_slice();
-        let scale = 255.0 / (std::f32::consts::PI * 2.0);
+        let scale = 255.0 / (core::f32::consts::PI * 2.0);
         // atan2 is quadrant-symmetric; build one quadrant and mirror it to
         // avoid millions of equivalent transcendental calls on first use.
         for ay in 1..=LUT_RADIUS {
             for ax in 1..=LUT_RADIUS {
                 let theta = (ay as f32).atan2(ax as f32);
-                let positive_positive = ((theta + std::f32::consts::PI) * scale).round() as u8;
-                let positive_negative = ((std::f32::consts::PI - theta) * scale).round() as u8;
+                let positive_positive = ((theta + core::f32::consts::PI) * scale).round() as u8;
+                let positive_negative = ((core::f32::consts::PI - theta) * scale).round() as u8;
                 let negative_positive =
-                    ((std::f32::consts::PI * 2.0 - theta) * scale).round() as u8;
+                    ((core::f32::consts::PI * 2.0 - theta) * scale).round() as u8;
                 let negative_negative = (theta * scale).round() as u8;
                 let px = (ax + LUT_RADIUS) as usize;
                 let nx = (LUT_RADIUS - ax) as usize;
@@ -994,7 +996,7 @@ pub(crate) fn gradient_orientation_atan2(gx: i16, gy: i16) -> u8 {
         return 0;
     }
     let angle = (gy as f32).atan2(gx as f32);
-    ((angle + std::f32::consts::PI) * (255.0 / (std::f32::consts::PI * 2.0))).round() as u8
+    ((angle + core::f32::consts::PI) * (255.0 / (core::f32::consts::PI * 2.0))).round() as u8
 }
 
 #[cfg(test)]

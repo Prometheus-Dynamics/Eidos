@@ -48,7 +48,7 @@ pub(super) fn horizontal_5x5_extrema_row<const MODE: u8>(
         // Each tap is an exact-length shifted view, so the lane loads need
         // no bounds checks.
         let count = interior_end - 2;
-        let taps: [&[u8]; 5] = std::array::from_fn(|tap| &data[tap..tap + count]);
+        let taps: [&[u8]; 5] = core::array::from_fn(|tap| &data[tap..tap + count]);
         let row = &data[..width];
         let min = if MODE == MAX {
             &mut []

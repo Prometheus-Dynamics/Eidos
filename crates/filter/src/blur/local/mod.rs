@@ -4,8 +4,10 @@ use crate::blur::baseline::{
     local_filter_5x5_native_extrema_row_pair, local_filter_independent_row, local_filter_rows,
     median_3x3_backend, median_blur_cached_derived_3x3_row,
 };
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
+use eidos_core::time::Instant;
 use eidos_frame::row_execution;
-use std::time::Instant;
 
 luma_filter_paths!(
     LOCAL_FILTER_PATHS,
@@ -33,7 +35,7 @@ impl LocalFilter {
     pub fn scratch_capacity_pixels(&self) -> usize {
         self.window
             .capacity()
-            .saturating_add(self.row_tags.capacity() * std::mem::size_of::<usize>())
+            .saturating_add(self.row_tags.capacity() * core::mem::size_of::<usize>())
     }
 
     pub fn supported_paths() -> &'static [CvPathDeclaration] {

@@ -14,6 +14,8 @@
 
 use super::*;
 use crate::lanes::{LaneStep, run_lanes, shifted_views};
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 use eidos_frame::vector::{I16x, U8Kernel, U8x, dispatch};
 
 /// Output rows `y` and `y + 1` read clamped source rows `y - 1..=y + 2`.
@@ -49,7 +51,7 @@ pub(crate) fn box_blur_rows_3x3_clamp_vector(
                 crate::scratch_pool::task_scratch(rings, width),
                 |ring, y, first, second| {
                     let ys: [usize; PAIR_ROWS] =
-                        std::array::from_fn(|k| (y + k).saturating_sub(1).min(last));
+                        core::array::from_fn(|k| (y + k).saturating_sub(1).min(last));
                     // A final single row clamps its fourth row onto the
                     // last, so every slot is decoded either way.
                     for yy in ys {
@@ -432,9 +434,12 @@ mod tests {
                     assert_eq!(*wide, expected, "taps {TAPS} width {width} fill {fill:?}");
                 }
                 let mut actual = vec![0xa5u8; width];
-                box_vertical_row::<TAPS>(std::array::from_fn(|k| wide[k].as_slice()), &mut actual);
+                box_vertical_row::<TAPS>(core::array::from_fn(|k| wide[k].as_slice()), &mut actual);
                 let mut expected = vec![0u8; width];
-                scalar_vertical(std::array::from_fn(|k| narrow[k].as_slice()), &mut expected);
+                scalar_vertical(
+                    core::array::from_fn(|k| narrow[k].as_slice()),
+                    &mut expected,
+                );
                 assert_eq!(actual, expected, "taps {TAPS} width {width} fill {fill:?}");
             }
         }

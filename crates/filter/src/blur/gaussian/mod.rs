@@ -3,7 +3,9 @@ use crate::blur::baseline::{
     GaussianStageTimings, gaussian_blur_rows, try_gaussian_blur_rows_3x3_parallel,
     try_gaussian_ring_parallel,
 };
-use std::time::Instant;
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
+use eidos_core::time::Instant;
 impl GaussianBlur {
     pub fn new(config: BlurConfig) -> Self {
         Self {
@@ -36,23 +38,23 @@ impl GaussianBlur {
             .capacity()
             .saturating_add(self.horizontal_sums.capacity())
             .saturating_add(self.kernel.capacity())
-            .saturating_mul(std::mem::size_of::<u32>())
+            .saturating_mul(core::mem::size_of::<u32>())
             .saturating_add(
                 self.horizontal_sums_u16
                     .capacity()
                     .saturating_add(self.horizontal_sums_i16.capacity())
-                    .saturating_mul(std::mem::size_of::<u16>()),
+                    .saturating_mul(core::mem::size_of::<u16>()),
             )
             .saturating_add(
                 self.horizontal_tags
                     .capacity()
-                    .saturating_mul(std::mem::size_of::<usize>()),
+                    .saturating_mul(core::mem::size_of::<usize>()),
             )
             .saturating_add(self.luma_ring.capacity())
             .saturating_add(
                 self.luma_tags
                     .capacity()
-                    .saturating_mul(std::mem::size_of::<usize>()),
+                    .saturating_mul(core::mem::size_of::<usize>()),
             )
             .saturating_add(self.derived_luma.capacity_bytes())
             .saturating_add(self.ring_pools.capacity_bytes())

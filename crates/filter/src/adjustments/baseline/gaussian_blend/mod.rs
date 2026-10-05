@@ -1,5 +1,7 @@
 pub(crate) use super::*;
 use eidos_core::CvBackendKind;
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 use eidos_frame::row_execution;
 #[cfg(feature = "rayon")]
 use rayon::prelude::*;

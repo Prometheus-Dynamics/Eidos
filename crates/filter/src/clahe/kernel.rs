@@ -4,7 +4,9 @@ use super::{
 };
 use crate::EidosResult;
 use eidos_core::EidosError;
-use std::time::Instant;
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
+use eidos_core::time::Instant;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct ClaheTile {

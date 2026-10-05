@@ -1,6 +1,8 @@
 use super::tile_parallel::{Histogram, TileBands, TileGrid};
 use super::tile_vector::{StretchRange, map_tiles_row};
 use super::*;
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 use eidos_frame::row_execution::ExecutionSummary;
 
 impl TilePercentileContrastStretch {
@@ -18,7 +20,7 @@ impl TilePercentileContrastStretch {
     }
 
     pub fn scratch_capacity_bytes(&self) -> usize {
-        std::mem::size_of_val(&self.histogram) + self.bands.capacity_bytes()
+        core::mem::size_of_val(&self.histogram) + self.bands.capacity_bytes()
     }
 
     pub fn retained_capacity_bytes(&self) -> usize {

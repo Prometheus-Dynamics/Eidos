@@ -1,4 +1,6 @@
 pub(crate) use super::*;
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 
 mod median3_vector;
 pub(crate) use median3_vector::{median_3x3_frame_vector, median_3x3_vector_route};
@@ -1114,7 +1116,7 @@ fn median_blur_rows_fixed_clamp_derived<const RING_ROWS: usize>(
             });
             return;
         }
-        let ys: [usize; RING_ROWS] = std::array::from_fn(|index| {
+        let ys: [usize; RING_ROWS] = core::array::from_fn(|index| {
             if index <= radius {
                 y.saturating_sub(radius - index)
             } else {

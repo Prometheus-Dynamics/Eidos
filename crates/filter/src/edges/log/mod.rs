@@ -3,7 +3,9 @@ use crate::edges::baseline::{
     gaussian_to_buffer, laplacian_luma_buffer_row, log_radius1_clamp_rows,
     log_radius1_clamp_rows_parallel,
 };
-use std::time::Instant;
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
+use eidos_core::time::Instant;
 impl LaplacianOfGaussian {
     pub fn new(config: LaplacianOfGaussianConfig) -> Self {
         Self {
@@ -33,12 +35,12 @@ impl LaplacianOfGaussian {
             .saturating_add(
                 self.gaussian_sums
                     .capacity()
-                    .saturating_mul(std::mem::size_of::<u32>()),
+                    .saturating_mul(core::mem::size_of::<u32>()),
             )
             .saturating_add(
                 self.gaussian_vertical_sums
                     .capacity()
-                    .saturating_mul(std::mem::size_of::<u32>()),
+                    .saturating_mul(core::mem::size_of::<u32>()),
             )
             .saturating_add(self.radius1.capacity_bytes())
             .saturating_add(

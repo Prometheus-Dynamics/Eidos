@@ -2,6 +2,8 @@ use crate::{
     EidosResult, FrameToOwnedPyramidArgs, ImagePyramid, ImagePyramidConfig, ImagePyramidOutput,
     LumaFrame,
 };
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 use eidos_core::{
     CvBackendKind, CvDimensions, CvMetricsState, CvOperationId, CvPathDeclaration, CvPathKind,
     EidosError, FourCc, FrameLease,

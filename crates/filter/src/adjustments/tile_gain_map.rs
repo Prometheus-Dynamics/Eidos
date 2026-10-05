@@ -1,6 +1,8 @@
 use super::tile_parallel::{Sum, TileBands, TileGrid};
 use super::tile_vector::{GainMilli, map_tiles_row};
 use super::*;
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 use eidos_frame::row_execution::ExecutionSummary;
 
 impl TileMeanGainMapCorrection {
@@ -18,7 +20,7 @@ impl TileMeanGainMapCorrection {
     }
 
     pub fn scratch_capacity_bytes(&self) -> usize {
-        self.gains_milli.capacity() * std::mem::size_of::<u16>() + self.bands.capacity_bytes()
+        self.gains_milli.capacity() * core::mem::size_of::<u16>() + self.bands.capacity_bytes()
     }
 
     pub fn retained_capacity_bytes(&self) -> usize {

@@ -3,8 +3,10 @@ use crate::blur::baseline::{
     median_3x3_backend, median_blur_cached_derived_3x3_row, median_blur_independent_row,
     median_blur_rows,
 };
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
+use eidos_core::time::Instant;
 use eidos_frame::row_execution;
-use std::time::Instant;
 
 luma_filter_paths!(
     MEDIAN_BLUR_PATHS,
@@ -42,7 +44,7 @@ impl MedianBlur {
             .saturating_add(
                 self.luma_tags
                     .capacity()
-                    .saturating_mul(std::mem::size_of::<usize>()),
+                    .saturating_mul(core::mem::size_of::<usize>()),
             )
             .saturating_add(self.derived_luma.capacity_bytes())
     }
@@ -257,7 +259,7 @@ impl MedianBlur {
             let width = src_rows.width();
             let scratch_bytes = width
                 .saturating_mul(3)
-                .saturating_add(3usize.saturating_mul(std::mem::size_of::<usize>()));
+                .saturating_add(3usize.saturating_mul(core::mem::size_of::<usize>()));
             match row_execution::for_each_visible_row_mut_with_state(
                 args.dst.as_frame_mut(),
                 0,

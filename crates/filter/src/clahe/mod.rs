@@ -1,5 +1,7 @@
 use crate::validation::validate_luma_dst;
 use crate::{Clahe, Clahe64, ClaheConfig, EidosResult, LumaInPlaceArgs};
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 use eidos_core::{
     CvDimensions, CvInstrumentedOp, CvMetricsState, CvOperationId, CvPathDeclaration, CvPathKind,
     CvPathPolicy, EidosError, FourCc,
@@ -9,8 +11,8 @@ use eidos_frame::validate_writable;
 use eidos_frame::worker_scratch::WorkerScratchPool;
 mod kernel;
 
+use eidos_core::time::Instant;
 use kernel::*;
-use std::time::Instant;
 
 const CLAHE_HISTOGRAM_SCAN_THRESHOLD: usize = 32;
 const CLAHE_FULL_SCAN_TILE_PIXELS: usize = 1024;
@@ -75,11 +77,11 @@ impl Clahe {
     }
 
     pub fn scratch_capacity_bytes(&self) -> usize {
-        std::mem::size_of_val(&self.histogram)
-            + std::mem::size_of_val(&self.table)
-            + self.touched_bins.capacity() * std::mem::size_of::<u8>()
+        core::mem::size_of_val(&self.histogram)
+            + core::mem::size_of_val(&self.table)
+            + self.touched_bins.capacity() * core::mem::size_of::<u8>()
             + self.parallel.retained_bytes(|scratch| {
-                std::mem::size_of::<ClaheScratch>() + scratch.touched_bins.capacity()
+                core::mem::size_of::<ClaheScratch>() + scratch.touched_bins.capacity()
             })
     }
 
@@ -134,7 +136,7 @@ impl Clahe {
                         table,
                         touched_bins,
                     } = &mut **scratch;
-                    if std::mem::take(fresh) {
+                    if core::mem::take(fresh) {
                         histogram.fill(0);
                     }
                     let (stride, rows) = (band.stride(), band.len());
@@ -220,11 +222,11 @@ impl Clahe64 {
     }
 
     pub fn scratch_capacity_bytes(&self) -> usize {
-        std::mem::size_of_val(&self.histogram)
-            + std::mem::size_of_val(&self.table)
-            + self.touched_bins.capacity() * std::mem::size_of::<u8>()
+        core::mem::size_of_val(&self.histogram)
+            + core::mem::size_of_val(&self.table)
+            + self.touched_bins.capacity() * core::mem::size_of::<u8>()
             + self.parallel.retained_bytes(|scratch| {
-                std::mem::size_of::<Clahe64Scratch>() + scratch.touched_bins.capacity()
+                core::mem::size_of::<Clahe64Scratch>() + scratch.touched_bins.capacity()
             })
     }
 
@@ -276,7 +278,7 @@ impl Clahe64 {
                         table,
                         touched_bins,
                     } = &mut **scratch;
-                    if std::mem::take(fresh) {
+                    if core::mem::take(fresh) {
                         histogram.fill(0);
                     }
                     let (stride, rows) = (band.stride(), band.len());

@@ -5,6 +5,8 @@ use crate::edges::baseline::{
     prewitt_packed_luma_ring_clamp_rows, roberts_packed_luma_ring_clamp_rows,
     scharr_packed_luma_ring_clamp_rows, sobel_packed_luma_ring_clamp_rows,
 };
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 
 edge_filter_paths!(
     EDGE_LUMA_PATHS,

@@ -1,8 +1,10 @@
 pub(crate) use super::*;
 use crate::blur::bilateral_backend::ScalarBilateral3x3;
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 
 mod vector;
-use std::time::Instant;
+use eidos_core::time::Instant;
 use vector::{Bilateral3x3Weights, bilateral_3x3_interior_row_vector};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -129,7 +131,7 @@ pub(crate) fn try_bilateral_rows_parallel(
                 )?;
                 let transient = width
                     .saturating_mul(3)
-                    .saturating_add(3 * std::mem::size_of::<usize>());
+                    .saturating_add(3 * core::mem::size_of::<usize>());
                 (report, transient)
             }
         }
@@ -368,7 +370,7 @@ fn bilateral_3x3_weights(
 /// AVX2 and `wide` keep the scalar rows. NEON (16 lanes, but a slower scalar
 /// divide) takes the vector route pending a CM5 measurement.
 fn bilateral_vector_route() -> bool {
-    use std::sync::OnceLock;
+    use eidos_core::sync::OnceLock;
     static ROUTE: OnceLock<bool> = OnceLock::new();
     *ROUTE.get_or_init(|| {
         cfg!(all(feature = "neon", target_arch = "aarch64"))
@@ -793,7 +795,7 @@ pub(crate) fn prepare_bilateral_disc_fixed_weights(
 pub(crate) fn common_bilateral_disc_fixed_weights(
     config: BilateralConfig,
 ) -> Option<&'static [u32; 257]> {
-    use std::sync::OnceLock;
+    use eidos_core::sync::OnceLock;
     if config.radius != 1
         || config.spatial_support != BilateralSpatialSupport::Disc
         || config.spatial_sigma.to_bits() != 1.5f32.to_bits()

@@ -1,4 +1,6 @@
 pub(crate) use super::*;
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 
 mod extrema;
 use extrema::*;
@@ -170,7 +172,7 @@ impl Local5x5RowScratch {
             .saturating_add(
                 LOCAL_5X5_RING_ROWS
                     .saturating_mul(1usize.saturating_add(derived))
-                    .saturating_mul(std::mem::size_of::<usize>()),
+                    .saturating_mul(core::mem::size_of::<usize>()),
             )
     }
 }

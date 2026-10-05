@@ -1,5 +1,7 @@
 //! Row drivers for filter kernels written once over [`U8x`].
 
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 use eidos_frame::vector::{F32x, Lane1, U8x};
 
 /// One step of a row kernel at column `x`, written once for every lane type.

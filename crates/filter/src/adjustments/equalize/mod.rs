@@ -15,7 +15,7 @@ impl EqualizeHistogram {
     }
 
     pub fn scratch_capacity_bytes(&self) -> usize {
-        std::mem::size_of_val(&self.histogram) + std::mem::size_of_val(&self.table)
+        core::mem::size_of_val(&self.histogram) + core::mem::size_of_val(&self.table)
     }
 
     pub fn retained_capacity_bytes(&self) -> usize {
@@ -84,7 +84,7 @@ impl EqualizeHistogram {
             self.metrics
                 .record_io_bytes(pixels.saturating_mul(2), pixels);
             self.metrics.record_scratch_high_water(
-                std::mem::size_of::<[[u32; 256]; HISTOGRAM_LANES]>()
+                core::mem::size_of::<[[u32; 256]; HISTOGRAM_LANES]>()
                     .saturating_mul(histogram_execution.worker_threads()),
             );
             self.metrics

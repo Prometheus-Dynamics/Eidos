@@ -9,10 +9,12 @@
 //! them. All buffers are op-owned and reused across calls.
 
 use super::tile_vector::{TileMap, map_tiles_row};
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
+use eidos_core::sync::{Mutex, PoisonError};
 use eidos_core::{EidosError, EidosResult, FrameLease};
 use eidos_frame::row_execution::{self, ExecutionSummary};
 use eidos_frame::worker_scratch::{PooledScratch, WorkerScratchPool};
-use std::sync::{Mutex, PoisonError};
 
 /// One tile's statistics.
 pub(crate) trait TileAccumulator: Default + Send {
@@ -70,12 +72,12 @@ impl<A, M> Default for TileBands<A, M> {
 
 impl<A: TileAccumulator, M: TileMap + Sync> TileBands<A, M> {
     pub(crate) fn capacity_bytes(&self) -> usize {
-        let accumulator = std::mem::size_of::<A>();
+        let accumulator = core::mem::size_of::<A>();
         self.tiles.capacity() * accumulator
             + self
                 .pool
                 .retained_bytes(|tiles| tiles.capacity() * accumulator)
-            + self.maps.capacity() * std::mem::size_of::<Option<M>>()
+            + self.maps.capacity() * core::mem::size_of::<Option<M>>()
     }
 
     /// The emptied map storage, lent to the serial path for one band of
@@ -101,7 +103,7 @@ impl<A: TileAccumulator, M: TileMap + Sync> TileBands<A, M> {
         let tile_count = tiles_x * grid.tiles_y();
         self.tiles.clear();
         self.tiles.resize_with(tile_count, A::default);
-        let sink = Mutex::new(std::mem::take(&mut self.tiles));
+        let sink = Mutex::new(core::mem::take(&mut self.tiles));
         let pool = &self.pool;
         let report = row_execution::for_each_visible_row_mut_with_state(
             frame,

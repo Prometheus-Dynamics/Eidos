@@ -17,7 +17,7 @@ impl ApplyLut {
     }
 
     pub fn retained_capacity_bytes(&self) -> usize {
-        std::mem::size_of_val(&self.table)
+        core::mem::size_of_val(&self.table)
     }
 
     pub fn apply(&mut self, args: LutArgs<'_>) -> EidosResult<()> {

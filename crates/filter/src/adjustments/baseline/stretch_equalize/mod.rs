@@ -1,4 +1,6 @@
 use crate::{ExactU8StretchAffine, ExactU8StretchReciprocal};
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 
 pub(crate) fn build_stretch_table(low: u8, high: u8, table: &mut [u8; 256]) {
     let low = low as i32;
@@ -124,7 +126,7 @@ mod tests {
     #[test]
     fn selected_stretch_route_matches_frozen_scalar_for_all_ranges_and_values() {
         let affines =
-            std::array::from_fn::<_, 256, _>(|range| derive_exact_u8_stretch_affine(range as u8));
+            core::array::from_fn::<_, 256, _>(|range| derive_exact_u8_stretch_affine(range as u8));
         assert_eq!(affines.iter().flatten().count(), 119);
         let range_192 = affines[192].expect("range 192 exact affine");
         assert_eq!(range_192.multiplier, 340);

@@ -1,5 +1,7 @@
 use super::window_normalize::NormalizeRule;
 use super::*;
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 use eidos_frame::row_execution::ExecutionSummary;
 use eidos_frame::window_stats::{
     IntegralRows, ParallelWindowStats, WindowStatsBuffers, integral_fits, window_fits,
@@ -24,11 +26,11 @@ impl IntegralMeanStddevNormalize {
     pub fn scratch_capacity_bytes(&self) -> usize {
         self.integral
             .capacity()
-            .saturating_mul(std::mem::size_of::<u32>())
+            .saturating_mul(core::mem::size_of::<u32>())
             .saturating_add(
                 self.squared_integral
                     .capacity()
-                    .saturating_mul(std::mem::size_of::<u64>()),
+                    .saturating_mul(core::mem::size_of::<u64>()),
             )
             .saturating_add(self.window.capacity_bytes())
             .saturating_add(self.parallel.capacity_bytes())

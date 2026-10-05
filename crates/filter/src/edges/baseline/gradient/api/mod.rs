@@ -1,4 +1,6 @@
 use super::*;
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 pub(crate) fn edge_luma_row(
     config: EdgeConfig,
     src: LumaRows<'_>,

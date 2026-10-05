@@ -1,4 +1,6 @@
 pub(crate) use super::*;
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 
 pub(crate) fn clamp_window_rows_into<'a>(
     src: LumaRows<'a>,
