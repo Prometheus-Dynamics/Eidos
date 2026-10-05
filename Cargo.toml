@@ -67,8 +67,6 @@ csv = "1.4"
 # crates would mean two incompatible type registries.
 daedalus = { package = "daedalus-rs", version = "2.0.0", git = "https://github.com/Prometheus-Dynamics/Daedalus.git", branch = "dev", default-features = false }
 font8x8 = "0.3.1"
-# Float maths for builds without std (eidos_core::math); already in Styx's tree.
-libm = "0.2.16"
 image = { version = "0.25.10", default-features = false }
 minifb = "0.28.0"
 rayon = "1.11.0"

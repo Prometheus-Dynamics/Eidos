@@ -4,8 +4,8 @@
 //!
 //! | Item | With `std` | Without `std` |
 //! |---|---|---|
-//! | [`Arc`] | `alloc::sync::Arc` | the same; `portable-atomic-util`'s on targets without compare-and-swap (Styx's choice) |
-//! | atomics | `core::sync::atomic` | Styx's (`portable-atomic`: native where the target has them, a fallback for 64-bit ones on 32-bit MCUs) |
+//! | [`Arc`], [`Weak`] | `alloc::sync`'s | the same; `portable-atomic-util`'s on targets without compare-and-swap (Styx's choice) |
+//! | atomics (every width, [`AtomicPtr`]), [`fence`], [`compiler_fence`] | `core::sync::atomic` | Styx's (`portable-atomic`: native where the target has them, a fallback for 64-bit ones on 32-bit MCUs) |
 //! | [`Mutex`] | `std::sync::Mutex` | a spin lock, with std's `lock() -> LockResult` shape (never poisoned) |
 //! | [`OnceLock`] | `std::sync::OnceLock` | `spin::Once` behind std's `OnceLock` API |
 //! | [`thread_local!`](crate::thread_local) | `std::thread_local!` | one global value behind a spin lock (no threads) |
@@ -15,12 +15,18 @@
 //! `critical-section` (targets without compare-and-swap), their atomics go
 //! through the platform's critical section.
 
-pub use styx_core::sync::Arc;
+pub use styx_core::sync::{Arc, Weak};
 
 #[cfg(feature = "std")]
-pub use core::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, AtomicUsize, Ordering};
+pub use core::sync::atomic::{
+    AtomicBool, AtomicI8, AtomicI16, AtomicI32, AtomicI64, AtomicIsize, AtomicPtr, AtomicU8,
+    AtomicU16, AtomicU32, AtomicU64, AtomicUsize, Ordering, compiler_fence, fence,
+};
 #[cfg(not(feature = "std"))]
-pub use styx_core::sync::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, AtomicUsize, Ordering};
+pub use styx_core::sync::{
+    AtomicBool, AtomicI8, AtomicI16, AtomicI32, AtomicI64, AtomicIsize, AtomicPtr, AtomicU8,
+    AtomicU16, AtomicU32, AtomicU64, AtomicUsize, Ordering, compiler_fence, fence,
+};
 
 #[cfg(feature = "std")]
 pub use std::sync::{LockResult, Mutex, MutexGuard, OnceLock, PoisonError};

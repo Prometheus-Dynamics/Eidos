@@ -7,7 +7,7 @@
 //!
 //! Without the default `std` feature the crate is `no_std` + `alloc`. It
 //! also holds the pieces every Eidos crate shares across those builds:
-//! [`math`] (float methods over `libm`), [`sync`] (locks, once-cells,
+//! [`math`] (Styx's float methods over `libm`), [`sync`] (locks, once-cells,
 //! atomics, [`thread_local!`]), [`time`] (stage timings) and
 //! [`x86_feature_detected!`] (SIMD selection), plus [`prelude`].
 // Unit tests link std (the harness) while the code under test takes the
@@ -18,8 +18,9 @@ pub use styx_core::{
     buffer::{
         BufferPool, CpuAccess, ExternalBacking, FrameAllocation, FrameLease, FrameLeaseDescriptor,
         FrameMeta, FrameMutability, FramePlaneDescriptor, FramePlaneShape, FrameResidency,
-        FrameValidationError, Plane, PlaneLayout, PlaneMut, VisibleRow, VisibleRowMut, VisibleRows,
-        VisibleRowsMut, plane_layout_from_dims, plane_layout_with_stride,
+        FrameValidationError, MemoryRegion, Plane, PlaneLayout, PlaneMut, RegionHooks, VisibleRow,
+        VisibleRowMut, VisibleRows, VisibleRowsMut, plane_layout_from_dims,
+        plane_layout_with_stride,
     },
     format::{
         BitDepth, Channel, ChromaSubsampling, ColorSpace, FourCc, FrameLayoutInfo,

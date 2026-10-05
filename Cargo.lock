@@ -189,9 +189,11 @@ dependencies = [
 [[package]]
 name = "daedalus-core"
 version = "2.0.0"
-source = "git+https://github.com/Prometheus-Dynamics/Daedalus.git?branch=dev#75dc4c10423b99a43e9fefeb2e53371c1d154c2b"
+source = "git+https://github.com/Prometheus-Dynamics/Daedalus.git?branch=dev#193c3fb01a3d028d647870095ffd77fac537f643"
 dependencies = [
  "crossbeam-queue",
+ "portable-atomic",
+ "portable-atomic-util",
  "serde",
  "spin",
  "thiserror",
@@ -200,11 +202,13 @@ dependencies = [
 [[package]]
 name = "daedalus-data"
 version = "2.0.0"
-source = "git+https://github.com/Prometheus-Dynamics/Daedalus.git?branch=dev#75dc4c10423b99a43e9fefeb2e53371c1d154c2b"
+source = "git+https://github.com/Prometheus-Dynamics/Daedalus.git?branch=dev#193c3fb01a3d028d647870095ffd77fac537f643"
 dependencies = [
  "base64",
  "hashbrown 0.17.0",
  "parking_lot",
+ "portable-atomic",
+ "portable-atomic-util",
  "serde",
  "serde_json",
  "spin",
@@ -214,7 +218,7 @@ dependencies = [
 [[package]]
 name = "daedalus-engine"
 version = "2.0.0"
-source = "git+https://github.com/Prometheus-Dynamics/Daedalus.git?branch=dev#75dc4c10423b99a43e9fefeb2e53371c1d154c2b"
+source = "git+https://github.com/Prometheus-Dynamics/Daedalus.git?branch=dev#193c3fb01a3d028d647870095ffd77fac537f643"
 dependencies = [
  "daedalus-core",
  "daedalus-data",
@@ -222,30 +226,30 @@ dependencies = [
  "daedalus-registry",
  "daedalus-runtime",
  "daedalus-transport",
- "parking_lot",
+ "portable-atomic",
+ "portable-atomic-util",
  "serde",
  "serde_json",
+ "spin",
  "thiserror",
- "tracing",
 ]
 
 [[package]]
 name = "daedalus-ffi-core"
 version = "2.0.0"
-source = "git+https://github.com/Prometheus-Dynamics/Daedalus.git?branch=dev#75dc4c10423b99a43e9fefeb2e53371c1d154c2b"
+source = "git+https://github.com/Prometheus-Dynamics/Daedalus.git?branch=dev#193c3fb01a3d028d647870095ffd77fac537f643"
 dependencies = [
  "daedalus-data",
  "daedalus-transport",
  "serde",
  "serde_json",
- "sha2",
  "thiserror",
 ]
 
 [[package]]
 name = "daedalus-ffi-host"
 version = "2.0.0"
-source = "git+https://github.com/Prometheus-Dynamics/Daedalus.git?branch=dev#75dc4c10423b99a43e9fefeb2e53371c1d154c2b"
+source = "git+https://github.com/Prometheus-Dynamics/Daedalus.git?branch=dev#193c3fb01a3d028d647870095ffd77fac537f643"
 dependencies = [
  "daedalus-data",
  "daedalus-ffi-core",
@@ -262,9 +266,8 @@ dependencies = [
 [[package]]
 name = "daedalus-macros"
 version = "2.0.0"
-source = "git+https://github.com/Prometheus-Dynamics/Daedalus.git?branch=dev#75dc4c10423b99a43e9fefeb2e53371c1d154c2b"
+source = "git+https://github.com/Prometheus-Dynamics/Daedalus.git?branch=dev#193c3fb01a3d028d647870095ffd77fac537f643"
 dependencies = [
- "daedalus-runtime",
  "daedalus-wgsl-infer",
  "proc-macro-crate",
  "proc-macro2",
@@ -275,7 +278,7 @@ dependencies = [
 [[package]]
 name = "daedalus-nodes"
 version = "2.0.0"
-source = "git+https://github.com/Prometheus-Dynamics/Daedalus.git?branch=dev#75dc4c10423b99a43e9fefeb2e53371c1d154c2b"
+source = "git+https://github.com/Prometheus-Dynamics/Daedalus.git?branch=dev#193c3fb01a3d028d647870095ffd77fac537f643"
 dependencies = [
  "daedalus-core",
  "daedalus-data",
@@ -285,31 +288,31 @@ dependencies = [
  "daedalus-runtime",
  "paste",
  "serde",
- "tracing",
 ]
 
 [[package]]
 name = "daedalus-planner"
 version = "2.0.0"
-source = "git+https://github.com/Prometheus-Dynamics/Daedalus.git?branch=dev#75dc4c10423b99a43e9fefeb2e53371c1d154c2b"
+source = "git+https://github.com/Prometheus-Dynamics/Daedalus.git?branch=dev#193c3fb01a3d028d647870095ffd77fac537f643"
 dependencies = [
  "daedalus-core",
  "daedalus-data",
  "daedalus-registry",
  "daedalus-transport",
  "parking_lot",
+ "portable-atomic",
+ "portable-atomic-util",
  "serde",
  "serde_json",
  "serde_path_to_error",
  "spin",
  "thiserror",
- "tracing",
 ]
 
 [[package]]
 name = "daedalus-registry"
 version = "2.0.0"
-source = "git+https://github.com/Prometheus-Dynamics/Daedalus.git?branch=dev#75dc4c10423b99a43e9fefeb2e53371c1d154c2b"
+source = "git+https://github.com/Prometheus-Dynamics/Daedalus.git?branch=dev#193c3fb01a3d028d647870095ffd77fac537f643"
 dependencies = [
  "daedalus-core",
  "daedalus-data",
@@ -322,7 +325,7 @@ dependencies = [
 [[package]]
 name = "daedalus-rs"
 version = "2.0.0"
-source = "git+https://github.com/Prometheus-Dynamics/Daedalus.git?branch=dev#75dc4c10423b99a43e9fefeb2e53371c1d154c2b"
+source = "git+https://github.com/Prometheus-Dynamics/Daedalus.git?branch=dev#193c3fb01a3d028d647870095ffd77fac537f643"
 dependencies = [
  "daedalus-core",
  "daedalus-data",
@@ -343,18 +346,23 @@ dependencies = [
 [[package]]
 name = "daedalus-runtime"
 version = "2.0.0"
-source = "git+https://github.com/Prometheus-Dynamics/Daedalus.git?branch=dev#75dc4c10423b99a43e9fefeb2e53371c1d154c2b"
+source = "git+https://github.com/Prometheus-Dynamics/Daedalus.git?branch=dev#193c3fb01a3d028d647870095ffd77fac537f643"
 dependencies = [
+ "crossbeam-queue",
  "daedalus-core",
  "daedalus-data",
  "daedalus-planner",
  "daedalus-registry",
  "daedalus-transport",
+ "hashbrown 0.17.0",
  "libc",
  "parking_lot",
+ "portable-atomic",
+ "portable-atomic-util",
  "serde",
  "serde_json",
  "smallvec",
+ "spin",
  "thiserror",
  "tracing",
 ]
@@ -362,10 +370,12 @@ dependencies = [
 [[package]]
 name = "daedalus-transport"
 version = "2.0.0"
-source = "git+https://github.com/Prometheus-Dynamics/Daedalus.git?branch=dev#75dc4c10423b99a43e9fefeb2e53371c1d154c2b"
+source = "git+https://github.com/Prometheus-Dynamics/Daedalus.git?branch=dev#193c3fb01a3d028d647870095ffd77fac537f643"
 dependencies = [
  "daedalus-core",
  "hashbrown 0.17.0",
+ "portable-atomic",
+ "portable-atomic-util",
  "serde",
  "spin",
  "thiserror",
@@ -374,7 +384,7 @@ dependencies = [
 [[package]]
 name = "daedalus-wgsl-infer"
 version = "2.0.0"
-source = "git+https://github.com/Prometheus-Dynamics/Daedalus.git?branch=dev#75dc4c10423b99a43e9fefeb2e53371c1d154c2b"
+source = "git+https://github.com/Prometheus-Dynamics/Daedalus.git?branch=dev#193c3fb01a3d028d647870095ffd77fac537f643"
 
 [[package]]
 name = "digest"
@@ -507,7 +517,6 @@ name = "eidos-core"
 version = "1.0.0"
 dependencies = [
  "eidos-macros",
- "libm",
  "serde",
  "serde_json",
  "spin",
@@ -947,6 +956,8 @@ dependencies = [
  "allocator-api2",
  "equivalent",
  "foldhash 0.2.0",
+ "serde",
+ "serde_core",
 ]
 
 [[package]]
@@ -1042,7 +1053,7 @@ checksum = "09edd9e8b54e49e587e4f6295a7d29c3ea94d469cb40ab8ca70b288248a81db2"
 [[package]]
 name = "lemnos-drivers-vcm"
 version = "2.0.0"
-source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=b39232f1c9755db5babdaac61ae040109342b4d7#b39232f1c9755db5babdaac61ae040109342b4d7"
+source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?branch=dev#16d827bcf5ca4c2e658d81ffba95fe62a8ac3e17"
 dependencies = [
  "embedded-hal",
  "embedded-hal-async",
@@ -1052,7 +1063,7 @@ dependencies = [
 [[package]]
 name = "lemnos-hal"
 version = "2.0.0"
-source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=b39232f1c9755db5babdaac61ae040109342b4d7#b39232f1c9755db5babdaac61ae040109342b4d7"
+source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?branch=dev#16d827bcf5ca4c2e658d81ffba95fe62a8ac3e17"
 dependencies = [
  "embedded-hal",
  "embedded-hal-async",
@@ -1291,6 +1302,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "10ab3eb7f3becc3a1cbc4f2c6f20267996cfc1a6467a873763411b136a122715"
 dependencies = [
  "portable-atomic",
+ "serde",
 ]
 
 [[package]]
@@ -1568,13 +1580,14 @@ version = "0.10.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "023a211cb3138dbc438680b32560ad89f699977624c9f8dbb95a47d5b4c07dd3"
 dependencies = [
+ "lock_api",
  "portable-atomic",
 ]
 
 [[package]]
 name = "styx"
 version = "2.0.0"
-source = "git+https://github.com/Prometheus-Dynamics/Styx.git?branch=dev#83b6f41bfb91d510befa159740084d80da902ad9"
+source = "git+https://github.com/Prometheus-Dynamics/Styx.git?branch=dev#0bee9e45f9409358cc5d00d9c590f460c25b9e54"
 dependencies = [
  "libc",
  "minifb",
@@ -1593,7 +1606,7 @@ dependencies = [
 [[package]]
 name = "styx-capture"
 version = "2.0.0"
-source = "git+https://github.com/Prometheus-Dynamics/Styx.git?branch=dev#83b6f41bfb91d510befa159740084d80da902ad9"
+source = "git+https://github.com/Prometheus-Dynamics/Styx.git?branch=dev#0bee9e45f9409358cc5d00d9c590f460c25b9e54"
 dependencies = [
  "smallvec",
  "styx-core-rs",
@@ -1602,7 +1615,7 @@ dependencies = [
 [[package]]
 name = "styx-codec"
 version = "2.0.0"
-source = "git+https://github.com/Prometheus-Dynamics/Styx.git?branch=dev#83b6f41bfb91d510befa159740084d80da902ad9"
+source = "git+https://github.com/Prometheus-Dynamics/Styx.git?branch=dev#0bee9e45f9409358cc5d00d9c590f460c25b9e54"
 dependencies = [
  "jpeg-decoder",
  "parking_lot",
@@ -1615,7 +1628,7 @@ dependencies = [
 [[package]]
 name = "styx-core-rs"
 version = "2.0.0"
-source = "git+https://github.com/Prometheus-Dynamics/Styx.git?branch=dev#83b6f41bfb91d510befa159740084d80da902ad9"
+source = "git+https://github.com/Prometheus-Dynamics/Styx.git?branch=dev#0bee9e45f9409358cc5d00d9c590f460c25b9e54"
 dependencies = [
  "critical-section",
  "crossbeam-queue",
@@ -1634,7 +1647,7 @@ dependencies = [
 [[package]]
 name = "styx-hal"
 version = "2.0.0"
-source = "git+https://github.com/Prometheus-Dynamics/Styx.git?branch=dev#83b6f41bfb91d510befa159740084d80da902ad9"
+source = "git+https://github.com/Prometheus-Dynamics/Styx.git?branch=dev#0bee9e45f9409358cc5d00d9c590f460c25b9e54"
 dependencies = [
  "embedded-hal",
  "embedded-hal-async",
@@ -1644,7 +1657,7 @@ dependencies = [
 [[package]]
 name = "styx-kernel"
 version = "2.0.0"
-source = "git+https://github.com/Prometheus-Dynamics/Styx.git?branch=dev#83b6f41bfb91d510befa159740084d80da902ad9"
+source = "git+https://github.com/Prometheus-Dynamics/Styx.git?branch=dev#0bee9e45f9409358cc5d00d9c590f460c25b9e54"
 dependencies = [
  "libc",
 ]
@@ -1652,7 +1665,7 @@ dependencies = [
 [[package]]
 name = "styx-runtime"
 version = "2.0.0"
-source = "git+https://github.com/Prometheus-Dynamics/Styx.git?branch=dev#83b6f41bfb91d510befa159740084d80da902ad9"
+source = "git+https://github.com/Prometheus-Dynamics/Styx.git?branch=dev#0bee9e45f9409358cc5d00d9c590f460c25b9e54"
 dependencies = [
  "smallvec",
  "styx-core-rs",
@@ -1664,7 +1677,7 @@ dependencies = [
 [[package]]
 name = "styx-sensor"
 version = "2.0.0"
-source = "git+https://github.com/Prometheus-Dynamics/Styx.git?branch=dev#83b6f41bfb91d510befa159740084d80da902ad9"
+source = "git+https://github.com/Prometheus-Dynamics/Styx.git?branch=dev#0bee9e45f9409358cc5d00d9c590f460c25b9e54"
 dependencies = [
  "embedded-hal",
  "embedded-hal-async",
@@ -1680,7 +1693,7 @@ dependencies = [
 [[package]]
 name = "styx-v4l2"
 version = "2.0.0"
-source = "git+https://github.com/Prometheus-Dynamics/Styx.git?branch=dev#83b6f41bfb91d510befa159740084d80da902ad9"
+source = "git+https://github.com/Prometheus-Dynamics/Styx.git?branch=dev#0bee9e45f9409358cc5d00d9c590f460c25b9e54"
 dependencies = [
  "libc",
  "smallvec",
