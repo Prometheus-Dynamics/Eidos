@@ -1,4 +1,6 @@
 use super::*;
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 use eidos_frame::window_stats::{
     WindowStatsBuffers, integral_fits, integral_window_rows, window_fits,
 };
@@ -255,11 +257,11 @@ fn integral_local_stats_diagnostics(
 ) -> ScratchDiagnostics {
     let bytes = integral
         .capacity()
-        .saturating_mul(std::mem::size_of::<u32>())
+        .saturating_mul(core::mem::size_of::<u32>())
         .saturating_add(
             squared_integral
                 .capacity()
-                .saturating_mul(std::mem::size_of::<u64>()),
+                .saturating_mul(core::mem::size_of::<u64>()),
         );
     ScratchDiagnostics {
         live_bytes: bytes,

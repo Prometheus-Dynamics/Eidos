@@ -183,7 +183,7 @@ impl ConnectedComponents {
                     run_emit_ns = run_emit_ns.saturating_add(run_emit_start.elapsed().as_nanos());
                 }
             }
-            std::mem::swap(
+            core::mem::swap(
                 &mut self.compact_previous_runs,
                 &mut self.compact_current_runs,
             );

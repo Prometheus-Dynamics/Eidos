@@ -1,4 +1,6 @@
 use crate::{ComponentNoisePrefilterConfig, ComponentSupportGateMode};
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ComponentGateMode {
@@ -11,7 +13,7 @@ pub enum ComponentGateMode {
 }
 
 impl ComponentGateMode {
-    pub fn parse(value: &str) -> Result<Self, Box<dyn std::error::Error>> {
+    pub fn parse(value: &str) -> Result<Self, Box<dyn core::error::Error>> {
         match value {
             "none" => Ok(Self::None),
             "noise-loose" | "noise_loose" => Ok(Self::NoiseLoose),

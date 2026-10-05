@@ -1,9 +1,9 @@
 use super::*;
 use crate::types::ComponentRun;
+use alloc::collections::VecDeque;
 use eidos_core::MaskFrame;
 use eidos_frame::FrameRoi;
 use eidos_test_fixtures::{FixturePattern, FixtureSize, FrameFixture};
-use std::collections::VecDeque;
 mod roi_features;
 
 #[test]
@@ -661,7 +661,7 @@ fn run_length_connected_components_matches_flood_fill_labels() {
             parent_rewrite_count: rle.diagnostics().parent_rewrite_count,
             queue_high_water: 0,
             label_width_bits: 32,
-            label_bytes: rle.labels.capacity() * std::mem::size_of::<u32>(),
+            label_bytes: rle.labels.capacity() * core::mem::size_of::<u32>(),
             scan_ns: rle.diagnostics().scan_ns,
             finalize_ns: rle.diagnostics().finalize_ns,
             row_scan_ns: rle.diagnostics().row_scan_ns,
@@ -733,7 +733,7 @@ fn run_length_connected_components_reuses_work_buffers() {
             >= components
                 .labels
                 .capacity()
-                .saturating_mul(std::mem::size_of::<u32>())
+                .saturating_mul(core::mem::size_of::<u32>())
     );
     assert_eq!(
         components.scratch_capacity_bytes(),

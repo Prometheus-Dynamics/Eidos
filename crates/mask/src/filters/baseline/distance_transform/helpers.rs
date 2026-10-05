@@ -75,7 +75,7 @@ pub(crate) fn div_floor_i64(numerator: i64, denominator: i64) -> i64 {
 }
 
 pub(crate) fn rounded_l2_distance_table() -> &'static [u8; 255 * 255] {
-    static TABLE: std::sync::OnceLock<[u8; 255 * 255]> = std::sync::OnceLock::new();
+    static TABLE: eidos_core::sync::OnceLock<[u8; 255 * 255]> = eidos_core::sync::OnceLock::new();
     TABLE.get_or_init(|| {
         let mut table = [0; 255 * 255];
         for (squared, distance) in table.iter_mut().enumerate() {

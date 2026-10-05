@@ -1,4 +1,6 @@
 use crate::EidosResult;
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 use eidos_core::{EidosError, MaskFrame};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -310,8 +312,8 @@ impl CompactRunImage {
     }
 
     pub fn retained_bytes(&self) -> usize {
-        self.runs.capacity() * std::mem::size_of::<RowRun>()
-            + self.row_offsets.capacity() * std::mem::size_of::<usize>()
+        self.runs.capacity() * core::mem::size_of::<RowRun>()
+            + self.row_offsets.capacity() * core::mem::size_of::<usize>()
     }
 }
 
@@ -597,8 +599,8 @@ impl RunImage {
     }
 
     pub fn retained_bytes(&self) -> usize {
-        self.runs.capacity() * std::mem::size_of::<BinaryRun>()
-            + self.row_offsets.capacity() * std::mem::size_of::<usize>()
+        self.runs.capacity() * core::mem::size_of::<BinaryRun>()
+            + self.row_offsets.capacity() * core::mem::size_of::<usize>()
     }
 
     fn validate_next_run(&self, run: BinaryRun) -> EidosResult<()> {

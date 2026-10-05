@@ -23,6 +23,8 @@
 
 use super::*;
 use crate::luma_vector::{blocks, nonzero};
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 use eidos_frame::vector::{Lane1, U8Kernel, U8x, dispatch};
 
 /// Largest radius the fused rows take.
@@ -386,7 +388,7 @@ fn run_rows<F: Finish>(
         src,
         dst,
         radius,
-        finish: std::marker::PhantomData,
+        finish: core::marker::PhantomData,
     })
     .1
 }
@@ -400,7 +402,7 @@ struct RectRows<'a, F> {
     src: [&'a [u8]; 2],
     dst: [&'a mut [u8]; 2],
     radius: usize,
-    finish: std::marker::PhantomData<F>,
+    finish: core::marker::PhantomData<F>,
 }
 
 impl<F: Finish> U8Kernel for RectRows<'_, F> {

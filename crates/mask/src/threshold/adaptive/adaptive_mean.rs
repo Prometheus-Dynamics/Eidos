@@ -1,4 +1,6 @@
 use super::*;
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 
 impl AdaptiveMeanThreshold {
     pub fn new(config: AdaptiveThresholdConfig) -> Self {
@@ -31,12 +33,12 @@ impl AdaptiveMeanThreshold {
         let column_bytes = self
             .roi_column_sums
             .capacity()
-            .saturating_mul(std::mem::size_of::<u32>());
+            .saturating_mul(core::mem::size_of::<u32>());
         let ring_bytes = self.luma_row_ring.capacity();
         let tag_bytes = self
             .luma_row_tags
             .capacity()
-            .saturating_mul(std::mem::size_of::<usize>());
+            .saturating_mul(core::mem::size_of::<usize>());
         let extra_bytes = column_bytes
             .saturating_add(ring_bytes)
             .saturating_add(tag_bytes);

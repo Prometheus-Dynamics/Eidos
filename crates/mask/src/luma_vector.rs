@@ -168,7 +168,7 @@ pub(crate) use blocks;
 pub(crate) fn block_starts(
     len: usize,
     lanes: usize,
-) -> (impl Iterator<Item = usize>, std::ops::Range<usize>) {
+) -> (impl Iterator<Item = usize>, core::ops::Range<usize>) {
     if len < lanes {
         return ((0..0).step_by(lanes).chain(None), 0..len);
     }

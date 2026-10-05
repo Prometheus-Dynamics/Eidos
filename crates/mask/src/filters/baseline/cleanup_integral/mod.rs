@@ -1,4 +1,6 @@
 pub(crate) use super::*;
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 pub(crate) fn remove_small_noise(
     mask: &mut MaskFrame,
     config: AreaCleanupConfig,

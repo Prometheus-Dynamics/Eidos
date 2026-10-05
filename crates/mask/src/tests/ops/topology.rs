@@ -130,7 +130,7 @@ fn morphological_reconstruction_reuses_frontier_buffers_between_frames() {
     assert!(queue_capacity >= 4);
     assert_eq!(
         reconstruction.scratch_capacity_bytes(),
-        current_capacity + queue_capacity * std::mem::size_of::<u32>()
+        current_capacity + queue_capacity * core::mem::size_of::<u32>()
     );
 
     marker = mask_frame(4, 4, 0, &[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 255, 0, 0, 0, 0, 0]);
@@ -614,7 +614,7 @@ fn neighborhood_filters_reuse_output_storage_between_frames() {
     assert_eq!(majority.output.capacity(), output_capacity);
     assert_eq!(
         majority.scratch_capacity_bytes(),
-        integral_capacity * std::mem::size_of::<u32>() + output_capacity
+        integral_capacity * core::mem::size_of::<u32>() + output_capacity
     );
     assert_eq!(majority.output.len(), 16);
 
@@ -627,7 +627,7 @@ fn neighborhood_filters_reuse_output_storage_between_frames() {
         .expect("sparse pruner");
     assert_eq!(
         sparse.scratch_capacity_bytes(),
-        sparse.integral.capacity() * std::mem::size_of::<u32>() + sparse.output.capacity()
+        sparse.integral.capacity() * core::mem::size_of::<u32>() + sparse.output.capacity()
     );
     assert_eq!(sparse.output.len(), 16);
 }

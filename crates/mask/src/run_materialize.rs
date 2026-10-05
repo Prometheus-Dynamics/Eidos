@@ -8,6 +8,8 @@ use crate::{
     TraceCurrentComponentRunFullLabeler,
 };
 use eidos_core::EidosError;
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 
 #[derive(Clone, Copy, Debug)]
 pub struct ByteMaskRunMaterializeArgs<'a> {

@@ -2,7 +2,7 @@ use super::*;
 
 #[test]
 fn run_length_connected_components_use_compact_retained_runs() {
-    assert_eq!(std::mem::size_of::<ComponentRun>(), 12);
+    assert_eq!(core::mem::size_of::<ComponentRun>(), 12);
 }
 
 #[test]
@@ -50,7 +50,7 @@ fn connected_components_diagnostics_report_flood_fill_queue_high_water() {
             parent_rewrite_count: 0,
             queue_high_water: 6,
             label_width_bits: 32,
-            label_bytes: components.labels.capacity() * std::mem::size_of::<u32>(),
+            label_bytes: components.labels.capacity() * core::mem::size_of::<u32>(),
             scan_ns: components.diagnostics().scan_ns,
             finalize_ns: components.diagnostics().finalize_ns,
             row_scan_ns: components.diagnostics().row_scan_ns,

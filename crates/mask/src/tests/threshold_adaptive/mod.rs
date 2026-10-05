@@ -428,7 +428,7 @@ fn adaptive_mean_threshold_roi_only_writes_roi() {
         assert_eq!(&row[1..4], &expected[y * 3..(y + 1) * 3], "ROI row {y}");
         assert_eq!(plane.data()[y * (WIDTH + 1) + WIDTH], 0xA5);
     }
-    assert!(threshold.scratch_diagnostics().peak_capacity_bytes >= 3 * std::mem::size_of::<u32>());
+    assert!(threshold.scratch_diagnostics().peak_capacity_bytes >= 3 * core::mem::size_of::<u32>());
 }
 
 #[derive(Clone, Copy)]

@@ -4,6 +4,8 @@ use crate::{
     TraceLabeledComponentRunPublisher,
 };
 use eidos_core::EidosError;
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 
 #[derive(Clone, Copy, Debug)]
 pub struct ByteMaskRunComponentsArgs<'a> {
@@ -302,7 +304,7 @@ impl ByteMaskRunComponents {
                 scratch.runs.push(run);
             }
             scratch.prev_runs.clear();
-            std::mem::swap(&mut scratch.prev_runs, &mut scratch.curr_runs);
+            core::mem::swap(&mut scratch.prev_runs, &mut scratch.curr_runs);
         }
         scratch.row_offsets[args.height] = scratch.runs.len();
 

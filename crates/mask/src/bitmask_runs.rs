@@ -2,6 +2,8 @@ use crate::run_interval_merge::{
     MergeableLabeledRunAppendArgs, MergeableLabeledRunAppendConfig,
     MergeableLabeledRunAppendScratch, MergeableLabeledRunAppender, MergeableLabeledRunSpan,
 };
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BitmaskRunGap {
@@ -2139,7 +2141,7 @@ pub fn push_labeled_runs_from_bitmask16_gap1<R: MergeableLabeledRunSpan>(
 }
 
 pub fn bitmask16_gap1_run_lut() -> &'static [u64] {
-    static LUT: std::sync::OnceLock<Box<[u64]>> = std::sync::OnceLock::new();
+    static LUT: eidos_core::sync::OnceLock<Box<[u64]>> = eidos_core::sync::OnceLock::new();
     LUT.get_or_init(|| {
         let mut table = Vec::with_capacity(usize::from(u16::MAX) + 1);
         for bits in 0..=u16::MAX {
@@ -2151,7 +2153,7 @@ pub fn bitmask16_gap1_run_lut() -> &'static [u64] {
 }
 
 pub fn bitmask16_filled_run_lut() -> &'static [u64] {
-    static LUT: std::sync::OnceLock<Box<[u64]>> = std::sync::OnceLock::new();
+    static LUT: eidos_core::sync::OnceLock<Box<[u64]>> = eidos_core::sync::OnceLock::new();
     LUT.get_or_init(|| {
         let mut table = Vec::with_capacity(usize::from(u16::MAX) + 1);
         for bits in 0..=u16::MAX {

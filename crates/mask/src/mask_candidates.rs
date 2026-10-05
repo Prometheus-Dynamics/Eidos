@@ -1,3 +1,6 @@
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
+
 #[cfg(feature = "rayon")]
 use rayon::prelude::*;
 
@@ -1217,7 +1220,7 @@ fn bradley_rolling_runs(
     threshold_pct: u32,
     scratch: &mut RawMaskCandidateScratch,
 ) -> RawMaskCandidateStats {
-    let mut runs = std::mem::take(&mut scratch.runs);
+    let mut runs = core::mem::take(&mut scratch.runs);
     runs.clear();
     let radius = window / 2;
     let keep_pct = 100u64.saturating_sub(threshold_pct as u64);
@@ -1263,7 +1266,7 @@ fn bradley_rolling_runs_fast(
     threshold_pct: u32,
     scratch: &mut RawMaskCandidateScratch,
 ) -> RawMaskCandidateStats {
-    let mut runs = std::mem::take(&mut scratch.runs);
+    let mut runs = core::mem::take(&mut scratch.runs);
     runs.clear();
     let out = if rolling_window_fits_u16(height, window) {
         scratch.vertical_u16.resize(width, 0);
@@ -1645,7 +1648,7 @@ unsafe fn sparse_threshold_mask_neon_inner(
     threshold: u8,
     mask: &mut [u8],
 ) -> RawMaskCandidateStats {
-    use std::arch::aarch64::*;
+    use core::arch::aarch64::*;
 
     let threshold_v = vdupq_n_u8(threshold);
     let mut out = RawMaskCandidateStats::default();
@@ -1703,7 +1706,7 @@ unsafe fn sparse_threshold_runs_neon_inner(
     threshold: u8,
     scratch: &mut RawMaskCandidateScratch,
 ) -> RawMaskCandidateStats {
-    use std::arch::aarch64::*;
+    use core::arch::aarch64::*;
 
     scratch.runs.clear();
     let threshold_v = vdupq_n_u8(threshold);
@@ -1746,7 +1749,7 @@ fn sparse_threshold_mask_x86(
     threshold: u8,
     mask: &mut [u8],
 ) -> RawMaskCandidateStats {
-    if std::is_x86_feature_detected!("sse2") {
+    if eidos_core::x86_feature_detected!("sse2") {
         unsafe { sparse_threshold_mask_sse2(luma, width, height, threshold, mask) }
     } else {
         sparse_threshold_mask(luma, width, height, threshold, mask)
@@ -1754,12 +1757,12 @@ fn sparse_threshold_mask_x86(
 }
 
 #[cfg(all(feature = "x86", target_arch = "x86"))]
-use std::arch::x86::{
+use core::arch::x86::{
     __m128i, _mm_and_si128, _mm_cmpeq_epi8, _mm_loadu_si128, _mm_max_epu8, _mm_min_epu8,
     _mm_movemask_epi8, _mm_set1_epi8, _mm_storeu_si128, _mm_subs_epu8,
 };
 #[cfg(all(feature = "x86", target_arch = "x86_64"))]
-use std::arch::x86_64::{
+use core::arch::x86_64::{
     __m128i, _mm_and_si128, _mm_cmpeq_epi8, _mm_loadu_si128, _mm_max_epu8, _mm_min_epu8,
     _mm_movemask_epi8, _mm_set1_epi8, _mm_storeu_si128, _mm_subs_epu8,
 };
@@ -1814,7 +1817,7 @@ fn sparse_threshold_runs_x86(
     threshold: u8,
     scratch: &mut RawMaskCandidateScratch,
 ) -> RawMaskCandidateStats {
-    if std::is_x86_feature_detected!("sse2") {
+    if eidos_core::x86_feature_detected!("sse2") {
         unsafe { sparse_threshold_runs_sse2(luma, width, height, threshold, scratch) }
     } else {
         sparse_threshold_runs(luma, width, height, threshold, scratch)
@@ -2356,7 +2359,7 @@ unsafe fn sparse_local_contrast_mask_neon_inner(
     radius: usize,
     mask: &mut [u8],
 ) -> RawMaskCandidateStats {
-    use std::arch::aarch64::*;
+    use core::arch::aarch64::*;
 
     let contrast_v = vdupq_n_u8(contrast);
     let mut out = RawMaskCandidateStats::default();
@@ -2413,7 +2416,7 @@ unsafe fn sparse_local_contrast_runs_neon_inner(
     radius: usize,
     runs: &mut Vec<RawMaskCandidateRun>,
 ) -> RawMaskCandidateStats {
-    use std::arch::aarch64::*;
+    use core::arch::aarch64::*;
 
     let contrast_v = vdupq_n_u8(contrast);
     let mut out = RawMaskCandidateStats::default();
@@ -2464,7 +2467,7 @@ fn sparse_local_contrast_mask_x86(
     scratch: &mut RawMaskCandidateScratch,
     mask: &mut [u8],
 ) -> RawMaskCandidateStats {
-    if !std::is_x86_feature_detected!("sse2") {
+    if !eidos_core::x86_feature_detected!("sse2") {
         return sparse_local_contrast_mask(luma, width, height, contrast, radius, scratch, mask);
     }
     prepare_local_contrast_rows(luma, width, height, radius, scratch);
@@ -2491,7 +2494,7 @@ fn sparse_local_contrast_runs_x86(
     radius: usize,
     scratch: &mut RawMaskCandidateScratch,
 ) -> RawMaskCandidateStats {
-    if !std::is_x86_feature_detected!("sse2") {
+    if !eidos_core::x86_feature_detected!("sse2") {
         return sparse_local_contrast_chunk_runs(
             luma, width, height, contrast, radius, 32, scratch,
         );
@@ -2905,7 +2908,7 @@ fn local_stats_runs(
     vertical_sumsq.fill(0);
     let radius = window / 2;
     let k = k_milli as f32 / 1000.0;
-    let mut runs = std::mem::take(&mut scratch.runs);
+    let mut runs = core::mem::take(&mut scratch.runs);
     runs.clear();
     let mut out = RawMaskCandidateStats::default();
     let mut y0_prev = 0usize;
@@ -3429,7 +3432,7 @@ fn morph_contrast_mask_x86(
         &mut scratch.deque_max,
     );
 
-    let out = if std::is_x86_feature_detected!("sse2") {
+    let out = if eidos_core::x86_feature_detected!("sse2") {
         unsafe {
             emit_morph_contrast_rows_sse2(
                 luma,
@@ -3798,7 +3801,7 @@ fn emit_morph_contrast_rows_neon(
     local_max: &[u8],
     mask: &mut [u8],
 ) -> RawMaskCandidateStats {
-    use std::arch::aarch64::*;
+    use core::arch::aarch64::*;
 
     let mut out = RawMaskCandidateStats::default();
     let range_threshold_v = unsafe { vdupq_n_u8(range_threshold) };

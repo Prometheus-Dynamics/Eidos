@@ -1,4 +1,6 @@
 use super::*;
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 
 impl ConnectedComponents {
     #[cfg(feature = "rayon")]
@@ -141,7 +143,7 @@ impl ConnectedComponents {
                     self.compact_current_runs.push(run);
                     run_count = run_count.saturating_add(1);
                 }
-                std::mem::swap(
+                core::mem::swap(
                     &mut self.compact_previous_runs,
                     &mut self.compact_current_runs,
                 );
@@ -363,7 +365,7 @@ impl ConnectedComponents {
                     run_emit_ns = run_emit_ns.saturating_add(run_emit_start.elapsed().as_nanos());
                 }
             }
-            std::mem::swap(
+            core::mem::swap(
                 &mut self.compact_previous_runs,
                 &mut self.compact_current_runs,
             );

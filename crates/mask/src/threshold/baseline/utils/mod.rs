@@ -1,3 +1,5 @@
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 pub(crate) fn gaussian_integer_kernel(radius: usize) -> Vec<u32> {
     if radius == 0 {
         return vec![1];

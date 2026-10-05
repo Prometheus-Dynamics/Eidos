@@ -7,6 +7,8 @@
 //! [`ParallelWindowStats`]). Sums are exact integers, so the output is
 //! the serial route's. Task buffers are op-owned and reused across calls.
 
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 use eidos_core::{EidosResult, FrameLease};
 use eidos_frame::derived_luma::DerivedLumaPlane;
 use eidos_frame::row_execution::RowExecutionWorkHint;

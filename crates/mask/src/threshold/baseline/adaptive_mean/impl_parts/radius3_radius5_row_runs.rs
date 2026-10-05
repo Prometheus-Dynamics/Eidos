@@ -1,3 +1,5 @@
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 pub(crate) fn adaptive_mean_radius3_threshold_luma_row_runs_u16<const STRIDE: usize>(
     src_data: &[u8],
     column_sums: &[u16],

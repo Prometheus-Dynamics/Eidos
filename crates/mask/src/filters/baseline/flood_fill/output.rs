@@ -1,4 +1,6 @@
 pub(crate) use super::*;
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 
 /// Scanline fill of the 4-connected region around `(seed_x, seed_y)` into a
 /// zeroed output mask.

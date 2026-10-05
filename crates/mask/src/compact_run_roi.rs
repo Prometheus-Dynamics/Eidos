@@ -1,4 +1,6 @@
 use crate::{ByteMaskRoi, ByteMaskRoiBounds, CompactRunImage};
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 
 #[derive(Debug)]
 pub struct CompactRunRoiStatsArgs<'a, R> {
@@ -560,7 +562,7 @@ impl CompactRunRoiLptOrderBuilder {
 
         order.sort_unstable_by(|a, b| {
             let base = weights[*b].cmp(&weights[*a]);
-            if base != std::cmp::Ordering::Equal {
+            if base != core::cmp::Ordering::Equal {
                 return base;
             }
             match self.config.tie_break {
@@ -571,7 +573,7 @@ impl CompactRunRoiLptOrderBuilder {
                 CompactRunRoiLptTieBreak::AreaThenYThenSerpentineX => {
                     let area_order = roi_area_from_bounds(&args.rois[*b])
                         .cmp(&roi_area_from_bounds(&args.rois[*a]));
-                    if area_order != std::cmp::Ordering::Equal {
+                    if area_order != core::cmp::Ordering::Equal {
                         return area_order;
                     }
                     let ay = args.rois[*a].y0();

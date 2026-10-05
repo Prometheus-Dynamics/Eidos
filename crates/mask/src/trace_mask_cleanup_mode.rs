@@ -2,6 +2,8 @@ use crate::{
     ByteMaskComponentPruneOp, ComponentRunFilterCleanConfig, ComponentRunMinAreaFilterCleanConfig,
     ComponentRunNoiseFilterCleanConfig, ComponentShapeKeepCleanConfig, TraceMaskCachedEditPreset,
 };
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum TraceMaskCleanupMode {
@@ -540,7 +542,7 @@ const TRACE_MASK_CLEANUP_PARSE_ENTRIES: &[TraceMaskCleanupModeParseEntry] = &[
 ];
 
 impl TraceMaskCleanupMode {
-    pub fn parse(raw: &str) -> Result<Self, Box<dyn std::error::Error>> {
+    pub fn parse(raw: &str) -> Result<Self, Box<dyn core::error::Error>> {
         TRACE_MASK_CLEANUP_PARSE_ENTRIES
             .iter()
             .find_map(|entry| (entry.raw == raw).then_some(entry.mode))

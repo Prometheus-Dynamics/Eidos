@@ -1,4 +1,6 @@
 pub(crate) use super::*;
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 
 mod queue;
 
@@ -88,7 +90,7 @@ fn hysteresis_threshold_rows_with_queue<Q: HysteresisQueue>(
     let stride = plane.stride();
     let state = plane.data();
 
-    let classify_start = std::time::Instant::now();
+    let classify_start = eidos_core::time::Instant::now();
     for y in 0..height {
         let row = src.row(y)?;
         let row_start = y * stride;
@@ -111,7 +113,7 @@ fn hysteresis_threshold_rows_with_queue<Q: HysteresisQueue>(
     diagnostics.classify_time_ns = classify_start.elapsed().as_nanos();
 
     let mut queue_stats = HysteresisQueueStats::default();
-    let propagation_start = std::time::Instant::now();
+    let propagation_start = eidos_core::time::Instant::now();
     if stride == width {
         for y in 0..height {
             let row_start = y * width;
@@ -170,7 +172,7 @@ fn hysteresis_threshold_rows_with_queue<Q: HysteresisQueue>(
     diagnostics.promoted_weak_pixels = queue_stats.queued_promotions;
     diagnostics.queue_high_water = queue_stats.queue_high_water;
 
-    let finalize_start = std::time::Instant::now();
+    let finalize_start = eidos_core::time::Instant::now();
     for y in 0..height {
         let row_start = y * stride;
         let row = &mut state[row_start..row_start + width];

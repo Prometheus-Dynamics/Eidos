@@ -302,7 +302,7 @@ fn seeded_flood_fill_oracle(
     }
 
     let mut visited = vec![false; width * height];
-    let mut queue = std::collections::VecDeque::from([(seed_x, seed_y)]);
+    let mut queue = alloc::collections::VecDeque::from([(seed_x, seed_y)]);
     visited[seed_y * width + seed_x] = true;
     let mut count = 0u32;
     while let Some((x, y)) = queue.pop_front() {
@@ -429,7 +429,7 @@ fn four_connected_region(
     visited: &mut [bool],
 ) -> Vec<(usize, usize)> {
     let mut region = Vec::new();
-    let mut queue = std::collections::VecDeque::from([(seed_x, seed_y)]);
+    let mut queue = alloc::collections::VecDeque::from([(seed_x, seed_y)]);
     visited[seed_y * width + seed_x] = true;
     while let Some((x, y)) = queue.pop_front() {
         if (src[y * width + x] != 0) != target_on {

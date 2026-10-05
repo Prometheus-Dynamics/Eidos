@@ -2,6 +2,8 @@ use super::*;
 use crate::ops::baseline::reconstruct_mask_rows;
 use crate::telemetry::MeasureNoted as _;
 use crate::telemetry::{mask_run, pixel_count};
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 impl MorphologicalReconstruction {
     pub fn new(connectivity: crate::Connectivity) -> Self {
         Self {
@@ -26,7 +28,7 @@ impl MorphologicalReconstruction {
         self.current.capacity().saturating_add(
             self.queue
                 .capacity()
-                .saturating_mul(std::mem::size_of::<u32>()),
+                .saturating_mul(core::mem::size_of::<u32>()),
         )
     }
 

@@ -3,6 +3,8 @@ use crate::{
     ByteMaskMorphologyScratch, ByteMaskRoi, ByteMaskRunComponents, ByteMaskRunComponentsArgs,
     ByteMaskRunComponentsConfig, ByteMaskRunComponentsScratch, EidosResult,
 };
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 
 #[derive(Debug)]
 pub struct ByteMaskComponentRoiArgs<'a> {

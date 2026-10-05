@@ -1,4 +1,6 @@
 use super::*;
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 
 impl ConnectedComponents {
     pub(in crate::components) fn apply_bitmask_without_label_image_online_with_filter<
@@ -301,7 +303,7 @@ impl ConnectedComponents {
                 identical_row_count += 1;
                 identical_row_run_count += self.compact_current_runs.len();
             }
-            std::mem::swap(
+            core::mem::swap(
                 &mut self.compact_previous_runs,
                 &mut self.compact_current_runs,
             );
@@ -334,7 +336,7 @@ impl ConnectedComponents {
                     let root_areas = retained_root_areas
                         .as_deref_mut()
                         .expect("retained bitmask CCL root areas are required");
-                    let area = std::mem::take(&mut root_areas[label]);
+                    let area = core::mem::take(&mut root_areas[label]);
                     root_areas[root as usize] = root_areas[root as usize].saturating_add(area);
                 }
             }

@@ -187,7 +187,7 @@ mod tests {
         assert_eq!(run.x1, 22);
         let label = run.label;
         assert_eq!(label, 9);
-        assert_eq!(std::mem::size_of::<ComponentRunRecord>(), 8);
+        assert_eq!(core::mem::size_of::<ComponentRunRecord>(), 8);
     }
 
     #[test]

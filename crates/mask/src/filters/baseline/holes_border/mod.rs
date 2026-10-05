@@ -1,6 +1,8 @@
 pub(crate) use super::*;
 use crate::luma_vector::{block_starts, nonzero};
 pub(crate) use crate::types::BorderClearState;
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 use eidos_frame::row_execution::ExecutionSummary;
 use eidos_frame::vector::{Lane1, U8Kernel, U8x, dispatch};
 

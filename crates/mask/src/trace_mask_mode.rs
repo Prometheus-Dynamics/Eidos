@@ -1,3 +1,6 @@
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum TraceMaskMode {
     FullFastedge,
@@ -28,7 +31,7 @@ pub enum TraceMaskMode {
 }
 
 impl TraceMaskMode {
-    pub fn parse(value: &str) -> Result<Self, Box<dyn std::error::Error>> {
+    pub fn parse(value: &str) -> Result<Self, Box<dyn core::error::Error>> {
         match value {
             "full-fastedge" | "full_fastedge" => Ok(Self::FullFastedge),
             "full-fastedge-range10" | "full_fastedge_range10" => Ok(Self::FullFastedgeRange10),

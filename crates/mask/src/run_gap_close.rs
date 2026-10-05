@@ -5,6 +5,8 @@ use crate::{
     TraceCurrentByteMaskRunPublishScratch, TraceCurrentByteMaskRunPublisher,
 };
 use eidos_core::EidosError;
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 
 #[derive(Debug)]
 pub struct ComponentRunGapCloseArgs<'a> {

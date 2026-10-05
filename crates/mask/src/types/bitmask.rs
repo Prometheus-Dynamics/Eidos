@@ -1,4 +1,6 @@
 use crate::EidosResult;
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 use eidos_core::{EidosError, MaskFrame};
 use eidos_frame::{pack_binary_mask_words_row, unpack_binary_mask_words_row};
 
@@ -165,6 +167,6 @@ impl BitMaskImage {
     }
 
     pub fn retained_bytes(&self) -> usize {
-        self.words.capacity() * std::mem::size_of::<u64>()
+        self.words.capacity() * core::mem::size_of::<u64>()
     }
 }

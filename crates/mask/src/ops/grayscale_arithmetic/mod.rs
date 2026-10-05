@@ -1,5 +1,7 @@
 use super::*;
 use crate::ops::baseline::grayscale_arithmetic_rows;
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 impl GrayscaleArithmetic {
     pub fn new(config: GrayscaleArithmeticConfig) -> Self {
         Self {

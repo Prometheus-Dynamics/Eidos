@@ -9,6 +9,8 @@
 //! edge, whose window is clipped, run the rule's scalar form. Both forms are
 //! the scalar threshold's exact integer rule.
 
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 use eidos_core::{CvBackendKind, EidosError, EidosResult, VisibleRowsMut};
 use eidos_frame::backend_tally::note;
 use eidos_frame::vector::{I16x, I32Of, I32x, Lane1, U8Kernel, U8x, dispatch};
@@ -69,7 +71,7 @@ impl<'a> LumaSpan<'a> {
     /// Materializes rows `rows` when `src` is not native luma.
     fn new(
         src: LumaRows<'a>,
-        rows: std::ops::Range<usize>,
+        rows: core::ops::Range<usize>,
         luma: &'a mut [u8],
     ) -> EidosResult<Self> {
         if matches!(src.kind(), LumaSourceKind::Native | LumaSourceKind::Nv12) {
@@ -103,7 +105,7 @@ impl<'a> LumaSpan<'a> {
     }
 }
 
-fn row_range(rows: std::ops::Range<usize>, height: usize) -> std::ops::Range<usize> {
+fn row_range(rows: core::ops::Range<usize>, height: usize) -> core::ops::Range<usize> {
     let start = rows.start.min(height);
     start..rows.end.min(height).max(start)
 }
@@ -120,7 +122,7 @@ impl<'a> WindowRows<'a> {
     /// Splits `buffer` into zeroed planes and the luma of rows `luma_rows`.
     fn new(
         src: LumaRows<'a>,
-        luma_rows: std::ops::Range<usize>,
+        luma_rows: core::ops::Range<usize>,
         buffer: &'a mut [u8],
     ) -> EidosResult<Self> {
         let (planes, luma) = buffer.split_at_mut(src.width() * 2);
@@ -141,7 +143,7 @@ impl<'a> WindowRows<'a> {
         &mut self,
         rule: R,
         radius: usize,
-        summed: &mut std::ops::Range<usize>,
+        summed: &mut core::ops::Range<usize>,
         y: usize,
         dst: &mut [u8],
     ) -> EidosResult<()> {
@@ -204,7 +206,7 @@ impl<'a> WindowRows<'a> {
 fn for_each_output_row(
     dst: &mut VisibleRowsMut<'_>,
     width: usize,
-    rows: std::ops::Range<usize>,
+    rows: core::ops::Range<usize>,
     mut row: impl FnMut(usize, &mut [u8]) -> EidosResult<()>,
 ) -> EidosResult<()> {
     let mut result = Ok(());
@@ -230,7 +232,7 @@ pub(crate) fn box_threshold_rows<R: WindowRule>(
     radius: usize,
     src: LumaRows<'_>,
     dst: &mut VisibleRowsMut<'_>,
-    rows: std::ops::Range<usize>,
+    rows: core::ops::Range<usize>,
     buffer: &mut [u8],
 ) -> EidosResult<()> {
     let (width, height) = (src.width(), src.len());
@@ -324,7 +326,7 @@ pub(crate) fn window_threshold_parallel<R: WindowRule + Sync>(
         || {
             (
                 pool.take_for_task(|| Vec::with_capacity(width * 2), |_| true),
-                None::<std::ops::Range<usize>>,
+                None::<core::ops::Range<usize>>,
             )
         },
         |(planes, summed), y, dst_row| {

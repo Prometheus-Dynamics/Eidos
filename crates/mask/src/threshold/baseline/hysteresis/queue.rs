@@ -1,4 +1,6 @@
 use super::*;
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 
 pub(crate) trait HysteresisQueue {
     fn queue_len(&self) -> usize;

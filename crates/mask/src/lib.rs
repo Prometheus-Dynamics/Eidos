@@ -1,3 +1,12 @@
+//! FrameLease-backed mask algorithms for Eidos.
+//!
+//! Without the default `std` feature the crate is `no_std` + `alloc`.
+// Unit tests link std (the harness) while the code under test takes the
+// `no_std` paths.
+#![cfg_attr(not(any(feature = "std", test)), no_std)]
+
+extern crate alloc;
+
 use eidos_core::EidosError;
 
 /// Work hint of the parallel mask copy, fill, sparse-apply and downscale
@@ -42,6 +51,7 @@ mod count_grid_roi_score;
 mod count_grid_roi_shape_prune;
 mod count_grid_shape_gate;
 mod derived_luma_vector;
+mod env_knob;
 mod fast_cell_grid;
 mod fast_cell_grid_packed_runs;
 mod filters;
