@@ -1,4 +1,6 @@
 use super::*;
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 use eidos_core::{ColorSpace, FourCc, FrameLease, LumaFrame, MediaFormat, Resolution};
 
 pub fn allocate_luma_area_pyramid(

@@ -1,4 +1,6 @@
 use super::*;
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PointI {
@@ -26,7 +28,7 @@ impl PointF {
         // SAFETY: `PointF` is `repr(C)` with two `f32` fields and, as
         // asserted above, no padding, so `points` spans exactly
         // `2 * points.len()` initialized, aligned floats.
-        unsafe { std::slice::from_raw_parts(points.as_ptr().cast::<f32>(), 2 * points.len()) }
+        unsafe { core::slice::from_raw_parts(points.as_ptr().cast::<f32>(), 2 * points.len()) }
     }
 }
 
@@ -776,7 +778,7 @@ pub fn point_i_side_angle(a: PointI, b: PointI) -> f32 {
 }
 
 pub fn angle_parallel_delta(a: f32, b: f32) -> f32 {
-    let pi = std::f32::consts::PI;
+    let pi = core::f32::consts::PI;
     let two_pi = pi * 2.0;
     let delta = (a - b + pi).rem_euclid(two_pi) - pi;
     let delta = delta.abs();
@@ -1126,8 +1128,8 @@ pub fn convex_hull_f32(points: &[(f32, f32)]) -> Vec<(f32, f32)> {
     let mut sorted = points.to_vec();
     sorted.sort_by(|a, b| {
         a.0.partial_cmp(&b.0)
-            .unwrap_or(std::cmp::Ordering::Equal)
-            .then_with(|| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal))
+            .unwrap_or(core::cmp::Ordering::Equal)
+            .then_with(|| a.1.partial_cmp(&b.1).unwrap_or(core::cmp::Ordering::Equal))
     });
     sorted.dedup_by(|a, b| (a.0 - b.0).abs() < f32::EPSILON && (a.1 - b.1).abs() < f32::EPSILON);
     if sorted.len() <= 2 {

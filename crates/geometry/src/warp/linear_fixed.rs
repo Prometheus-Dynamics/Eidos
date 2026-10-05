@@ -26,6 +26,8 @@
 //! the fraction is a multiple of 1/32 and the float sum is not a tie.
 
 use super::*;
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 
 /// Fraction bits of a quantized coordinate (`INTER_BITS`).
 pub(crate) const FIXED_BITS: i32 = 5;

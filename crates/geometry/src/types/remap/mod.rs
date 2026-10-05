@@ -1,4 +1,6 @@
 use super::*;
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct CoordinateOrigin {
@@ -218,7 +220,7 @@ impl RemapGrid {
     pub fn storage_bytes(&self) -> usize {
         self.points
             .capacity()
-            .saturating_mul(std::mem::size_of::<PointF>())
+            .saturating_mul(core::mem::size_of::<PointF>())
     }
 
     fn from_fn<F>(width: u32, height: u32, map: F) -> EidosResult<Self>
@@ -326,7 +328,7 @@ impl FixedPointRemapGrid {
     pub fn storage_bytes(&self) -> usize {
         self.points
             .capacity()
-            .saturating_mul(std::mem::size_of::<(i32, i32)>())
+            .saturating_mul(core::mem::size_of::<(i32, i32)>())
     }
 }
 
@@ -389,7 +391,7 @@ impl CompactFixedPointRemapGrid {
     pub fn storage_bytes(&self) -> usize {
         self.points
             .capacity()
-            .saturating_mul(std::mem::size_of::<(i16, i16)>())
+            .saturating_mul(core::mem::size_of::<(i16, i16)>())
     }
 }
 
@@ -461,12 +463,14 @@ impl PreparedRemapPlan {
 
     pub fn storage_bytes(&self) -> usize {
         match &self.map {
-            PreparedRemapMap::Floating(points) => points.capacity() * std::mem::size_of::<PointF>(),
+            PreparedRemapMap::Floating(points) => {
+                points.capacity() * core::mem::size_of::<PointF>()
+            }
             PreparedRemapMap::FixedPoint { points, .. } => {
-                points.capacity() * std::mem::size_of::<(i32, i32)>()
+                points.capacity() * core::mem::size_of::<(i32, i32)>()
             }
             PreparedRemapMap::CompactFixedPoint { points, .. } => {
-                points.capacity() * std::mem::size_of::<(i16, i16)>()
+                points.capacity() * core::mem::size_of::<(i16, i16)>()
             }
             PreparedRemapMap::Affine(_) | PreparedRemapMap::Translation { .. } => 0,
         }

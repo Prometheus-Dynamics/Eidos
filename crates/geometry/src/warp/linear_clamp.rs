@@ -1,6 +1,8 @@
 use super::lane_points::{LANE_COORDINATE_LIMIT, LanePoints, SpanPoints};
 use super::linear_lanes::{LaneSource, LinearMath};
 use super::*;
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 
 /// Prevalidated first-plane source for bilinear Clamp sampling.
 ///
@@ -393,7 +395,7 @@ impl<F: FnMut() -> PointF> RowPoints for F {
 /// them in one plain loop made the bilinear checker remaps 1.16-1.3x faster
 /// on AVX2 and 1.04-1.19x on `wide` and the arrays than a closure per point
 /// with a checked map index.
-pub(crate) struct MapRowPoints<'a>(pub(crate) std::slice::Iter<'a, PointF>);
+pub(crate) struct MapRowPoints<'a>(pub(crate) core::slice::Iter<'a, PointF>);
 
 impl RowPoints for MapRowPoints<'_> {
     #[inline(always)]

@@ -6,6 +6,8 @@ pub(crate) use crate::{
     RemapWindowArgs, Remapper, WarpAffineArgs, WarpAffineWindowArgs, WarpPerspectiveArgs,
     WarpPerspectiveWindowArgs,
 };
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 pub(crate) use eidos_core::{
     CvDimensions, CvMetricsState, CvOperationId, CvPathDeclaration, CvPathKind, EidosError, FourCc,
 };

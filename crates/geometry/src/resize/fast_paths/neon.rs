@@ -1,7 +1,7 @@
 #![allow(unsafe_code)]
 #![allow(unsafe_op_in_unsafe_fn)]
 
-use std::arch::aarch64::{
+use core::arch::aarch64::{
     uint8x16x2_t, uint8x16x3_t, uint32x4x2_t, vaddq_u16, vcombine_u8, vdupq_n_u16, vget_high_u8,
     vget_low_u8, vld2q_u8, vld2q_u32, vld3q_u8, vmovl_u8, vshrn_n_u16, vst1q_u8, vst1q_u32,
     vst3q_u8, vuzp1q_u8,

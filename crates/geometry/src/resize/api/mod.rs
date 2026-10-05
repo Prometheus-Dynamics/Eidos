@@ -2,6 +2,8 @@ use super::*;
 pub(crate) use crate::helpers::{copy_pixel, validate_compatible_format};
 pub(crate) use crate::types::ResizeLinearIndex;
 pub(crate) use crate::{EidosResult, Interpolation, NearestResizer, ResizeArgs, ResizeRoiArgs};
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 pub(crate) use eidos_core::{
     CvBackendKind, CvDimensions, CvOperationId, CvPathDeclaration, CvPathKind, EidosError, FourCc,
 };
@@ -131,7 +133,7 @@ impl NearestResizer {
                 self.linear_x
                     .capacity()
                     .saturating_add(self.linear_y.capacity())
-                    .saturating_mul(std::mem::size_of::<ResizeLinearIndex>()),
+                    .saturating_mul(core::mem::size_of::<ResizeLinearIndex>()),
             );
             self.metrics
                 .select_backend(CvBackendKind::ScalarSpecialized);
