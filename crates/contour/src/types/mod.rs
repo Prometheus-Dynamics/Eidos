@@ -2,6 +2,8 @@ use crate::{
     PointF, PointI, Quad, RectI,
     analysis::{ConvexHullScratch, approximate_quad_douglas_peucker, convex_hull_into},
 };
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 use eidos_core::{CvMetricsState, CvOperationMetrics, MaskFrame};
 use eidos_frame::FrameRoi;
 use eidos_geometry::{
@@ -124,7 +126,7 @@ pub(crate) struct RowSliceBuffer {
 impl RowSliceBuffer {
     /// An empty row list that reuses this buffer's allocation.
     pub(crate) fn take<'a>(&mut self) -> Vec<&'a [u8]> {
-        recycle_row_slices(std::mem::take(&mut self.storage))
+        recycle_row_slices(core::mem::take(&mut self.storage))
     }
 
     /// Hands a row list's allocation back for the next call.
@@ -293,9 +295,9 @@ impl LabelPlane {
     #[inline(always)]
     pub(crate) fn capacity_bytes(&self) -> usize {
         match self {
-            Self::U8(labels) => labels.capacity() * std::mem::size_of::<u8>(),
-            Self::U16(labels) => labels.capacity() * std::mem::size_of::<u16>(),
-            Self::U32(labels) => labels.capacity() * std::mem::size_of::<u32>(),
+            Self::U8(labels) => labels.capacity() * core::mem::size_of::<u8>(),
+            Self::U16(labels) => labels.capacity() * core::mem::size_of::<u16>(),
+            Self::U32(labels) => labels.capacity() * core::mem::size_of::<u32>(),
         }
     }
 }
@@ -351,7 +353,7 @@ impl MarkPlane {
 
     #[inline(always)]
     pub(crate) fn capacity_bytes(&self) -> usize {
-        self.words.capacity() * std::mem::size_of::<u64>()
+        self.words.capacity() * core::mem::size_of::<u64>()
     }
 }
 
@@ -4600,7 +4602,7 @@ impl BoundaryPointsHullDpQuadFinder {
         scratch.boundary_points.clear();
         scratch.boundary_points.extend_from_slice(args.points);
         let source_contour = Contour {
-            points: std::mem::take(&mut scratch.boundary_points),
+            points: core::mem::take(&mut scratch.boundary_points),
         };
         convex_hull_into(&source_contour, &mut scratch.hull, &mut scratch.hull_points);
         scratch.boundary_points = source_contour.points;
@@ -4609,7 +4611,7 @@ impl BoundaryPointsHullDpQuadFinder {
         }
 
         let hull_contour = Contour {
-            points: std::mem::take(&mut scratch.hull_points),
+            points: core::mem::take(&mut scratch.hull_points),
         };
         let candidate = approximate_quad_douglas_peucker(
             &hull_contour,

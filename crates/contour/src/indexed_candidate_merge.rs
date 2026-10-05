@@ -1,3 +1,6 @@
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum IndexedCandidateMergeMode {
     AppendUnsorted,

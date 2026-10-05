@@ -57,7 +57,7 @@ pub fn contour_shape_metrics(contour: &Contour) -> ContourShapeMetrics {
     let circularity = if analysis.perimeter <= f32::EPSILON {
         0.0
     } else {
-        (4.0 * std::f32::consts::PI * analysis.area) / (analysis.perimeter * analysis.perimeter)
+        (4.0 * core::f32::consts::PI * analysis.area) / (analysis.perimeter * analysis.perimeter)
     };
     let solidity = if hull_area <= f32::EPSILON {
         0.0

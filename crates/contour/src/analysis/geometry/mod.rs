@@ -2,6 +2,8 @@ use super::baseline::*;
 use super::*;
 use crate::EidosResult;
 use eidos_core::EidosError;
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 
 mod moments;
 

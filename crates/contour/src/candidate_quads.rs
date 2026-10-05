@@ -7,6 +7,9 @@ use crate::{
     ContourQuadExtractor, ContourTraceAlgorithm, Contours, DouglasPeuckerConfig,
     DouglasPeuckerEpsilonPolicy, EidosResult, PointI, QuadCandidate, QuadCandidates,
 };
+use core::time::Duration;
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 use eidos_core::{CvInstrumentedOp, CvMetricsLevel, CvOperationMetrics, EidosError, MaskFrame};
 use eidos_frame::FrameRoi;
 use eidos_geometry::HalfOpenBoxU;
@@ -15,7 +18,6 @@ use eidos_mask::{
     CompactRunImage, CompactRunRoiTraceSelectArgs, CompactRunRoiTraceSelectConfig,
     CompactRunRoiTraceSelectScratch, CompactRunRoiTraceSelector,
 };
-use std::time::Duration;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, eidos_core::OpParams)]
 pub struct ContourCandidateQuadFinderConfig {
@@ -306,7 +308,7 @@ impl ContourCandidateQuadFinder {
         &mut self,
         args: ContourCandidateQuadFinderArgs<'_>,
     ) -> EidosResult<(&QuadCandidates, ContourCandidateQuadFinderReport)> {
-        let contour_start = std::time::Instant::now();
+        let contour_start = eidos_core::time::Instant::now();
         self.contours
             .apply_mask(ContourFinderArgs { mask: args.mask })?;
         let contour_elapsed = contour_start.elapsed();
@@ -325,7 +327,7 @@ impl ContourCandidateQuadFinder {
         &mut self,
         args: ContourCandidateQuadFinderRoiArgs<'_>,
     ) -> EidosResult<(&QuadCandidates, ContourCandidateQuadFinderReport)> {
-        let contour_start = std::time::Instant::now();
+        let contour_start = eidos_core::time::Instant::now();
         self.contours
             .apply_roi_with_measurements(ContourFinderRoiArgs {
                 mask: args.mask,
@@ -395,7 +397,7 @@ impl ContourCandidateQuadFinder {
         roi_offset: PointI,
         dst: &mut Vec<QuadCandidate>,
     ) -> EidosResult<ContourCandidateQuadTiming> {
-        let contour_start = std::time::Instant::now();
+        let contour_start = eidos_core::time::Instant::now();
         let contour_output = self
             .contours
             .apply_contiguous_rows_with_offset_metrics_output(
@@ -404,7 +406,7 @@ impl ContourCandidateQuadFinder {
         let contour_ns = contour_start.elapsed().as_nanos();
         let contour_stage_timings = contour_stage_timings(&contour_output.metrics);
         let contour_count = contour_output.contours.items.len();
-        let extract_start = std::time::Instant::now();
+        let extract_start = eidos_core::time::Instant::now();
         let quads_added = append_candidates_into(
             &mut self.extractor,
             contour_output.contours,
@@ -493,7 +495,7 @@ impl ContourCandidateQuadFinder {
     where
         I: Clone + IntoIterator<Item = (usize, &'a CompactRunImage)>,
     {
-        let contour_start = std::time::Instant::now();
+        let contour_start = eidos_core::time::Instant::now();
         let (contour_count, points_emitted, extract_ns, quads_added) = {
             let (contours, measurements) = self
                 .contours
@@ -509,7 +511,7 @@ impl ContourCandidateQuadFinder {
                 .iter()
                 .map(|contour| contour.points.len() as u64)
                 .sum();
-            let extract_start = std::time::Instant::now();
+            let extract_start = eidos_core::time::Instant::now();
             let quads_added = append_indexed_candidates_into(
                 &mut self.extractor,
                 contours,
@@ -565,7 +567,7 @@ impl ContourCandidateQuadFinder {
         args: ContourCandidateQuadFinderRoiArgs<'_>,
         dst: &mut Vec<QuadCandidate>,
     ) -> EidosResult<(usize, ContourCandidateQuadFinderReport)> {
-        let contour_start = std::time::Instant::now();
+        let contour_start = eidos_core::time::Instant::now();
         self.contours
             .apply_roi_with_measurements(ContourFinderRoiArgs {
                 mask: args.mask,
@@ -573,7 +575,7 @@ impl ContourCandidateQuadFinder {
             })?;
         let contour_elapsed = contour_start.elapsed();
         let contour_stage_timings = contour_stage_timings(self.contours.metrics.metrics());
-        let filter_start = std::time::Instant::now();
+        let filter_start = eidos_core::time::Instant::now();
         let (candidates, extraction_report) = self.extractor.apply_with_measurements(
             &self.contours.contours,
             &self.contours.contour_measurements,
@@ -635,7 +637,7 @@ impl CompactRunRoiQuadTracer {
                     ContourCandidateQuadFinderCompactRunBandsRoiArgs {
                         frame_width: args.frame_width,
                         frame_height: args.frame_height,
-                        bands: std::iter::once((0usize, args.runs)),
+                        bands: core::iter::once((0usize, args.runs)),
                         roi: frame_roi,
                     },
                     dst,
@@ -645,7 +647,7 @@ impl CompactRunRoiQuadTracer {
                     ContourCandidateQuadFinderCompactRunBandsRoiArgs {
                         frame_width: args.frame_width,
                         frame_height: args.frame_height,
-                        bands: std::iter::once((0usize, args.runs)),
+                        bands: core::iter::once((0usize, args.runs)),
                         roi: frame_roi,
                     },
                     dst,
@@ -693,7 +695,7 @@ impl CompactRunRoiQuadTracer {
                     ContourCandidateQuadFinderCompactRunBandsRoiArgs {
                         frame_width: args.frame_width,
                         frame_height: args.frame_height,
-                        bands: std::iter::once((0usize, args.runs)),
+                        bands: core::iter::once((0usize, args.runs)),
                         roi: frame_roi,
                     },
                     roi_index,
@@ -704,7 +706,7 @@ impl CompactRunRoiQuadTracer {
                     ContourCandidateQuadFinderCompactRunBandsRoiArgs {
                         frame_width: args.frame_width,
                         frame_height: args.frame_height,
-                        bands: std::iter::once((0usize, args.runs)),
+                        bands: core::iter::once((0usize, args.runs)),
                         roi: frame_roi,
                     },
                     roi_index,
@@ -744,7 +746,7 @@ impl CompactRunRoiQuadTracer {
                 frame_width: args.frame_width,
                 frame_height: args.frame_height,
                 runs: args.runs,
-                rois: std::slice::from_ref(&roi),
+                rois: core::slice::from_ref(&roi),
                 min_mask_pixels: args.min_mask_pixels,
             },
             scratch,
@@ -858,7 +860,7 @@ fn apply_candidate_contours<'a>(
     contour_elapsed: Duration,
     contour_stage_timings: ContourStageTimings,
 ) -> EidosResult<(&'a QuadCandidates, ContourCandidateQuadFinderReport)> {
-    let filter_start = std::time::Instant::now();
+    let filter_start = eidos_core::time::Instant::now();
     let (candidates, extraction_report) =
         extractor.apply_with_measurements(contours, measurements)?;
     *last_report = report_from_extraction(
