@@ -20,8 +20,10 @@
 //! hysteresis thresholds, morphology, hole fill, distance transform,
 //! connected components), every one-frame filter op, the calibration
 //! residuals, homography and Rodrigues rotation, the geometry ops (resize,
-//! rotate, flip, crop, remap, affine and perspective warps), and contour
-//! tracing, simplification, hulls and enclosing circles.
+//! rotate, flip, crop, remap, affine and perspective warps), contour
+//! tracing, simplification, hulls and enclosing circles, and drawing
+//! (primitives, contours, component bounds, label and heat maps, mask and
+//! frame overlays).
 //!
 //! Exact and within tolerance: every digest in the test's `EXPECTED` is
 //! byte-identical between the builds. The ops whose output goes through
@@ -49,6 +51,7 @@ use styx_core::buffer::MemoryRegion;
 
 mod ops_calibration;
 mod ops_contour;
+mod ops_draw;
 pub mod ops_filter;
 mod ops_geometry;
 
@@ -365,6 +368,7 @@ pub fn run() -> EidosResult<Vec<Digest>> {
     ops_calibration::run(&mut digests, &mut Vec::new())?;
     ops_geometry::run(&copy, &mut digests)?;
     ops_contour::run(&copy, &mut digests)?;
+    ops_draw::run(&copy, &mut digests)?;
     Ok(digests)
 }
 
@@ -449,6 +453,26 @@ mod tests {
         ("contour.simplify", 0x67fa_e7da_c69f_d4d5, 540),
         ("contour.convex_hull", 0xa2b0_db39_990e_fe31, 92),
         ("contour.enclosing_circle", 0x3d25_b5ec_258b_c270, 24),
+        ("draw.primitives.rgba", 0xb0fa_2b4e_07e6_91c2, 12288),
+        ("draw.primitives.luma", 0xcbed_327e_7cd9_2cde, 3072),
+        ("draw.contours", 0x255a_6ecb_6b26_470f, 12288),
+        ("draw.component_bounds", 0x5e82_c3d2_264d_66d5, 12288),
+        ("draw.label_map", 0x8bfb_6682_4e33_670f, 12288),
+        ("draw.heat_map", 0x5c26_aab4_2a1a_8b4a, 12288),
+        ("draw.mask_overlay.replace", 0xed26_4e45_1609_52cf, 12288),
+        (
+            "draw.mask_overlay.source_over",
+            0x2c44_1e3c_763c_4507,
+            12288,
+        ),
+        ("draw.mask_overlay.additive", 0x8354_96b4_c306_b802, 12288),
+        ("draw.frame_overlay.replace", 0x55e1_57bf_512b_3d2d, 12288),
+        (
+            "draw.frame_overlay.source_over",
+            0x87a1_7e72_9432_ba19,
+            12288,
+        ),
+        ("draw.frame_overlay.additive", 0x28ed_aeb8_86ae_0c1e, 12288),
         ("mask.threshold", 0x81ef_f847_2ed0_1aed, 3072),
         ("mask.adaptive_mean_threshold", 0x8d5a_0c78_2dd6_2793, 3072),
         ("mask.otsu_threshold", 0xcafc_06ac_1f6d_80d0, 3072),

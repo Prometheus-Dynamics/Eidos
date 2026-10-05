@@ -681,6 +681,7 @@ dependencies = [
  "eidos-calibration",
  "eidos-contour",
  "eidos-core",
+ "eidos-draw",
  "eidos-filter",
  "eidos-frame",
  "eidos-geometry",
