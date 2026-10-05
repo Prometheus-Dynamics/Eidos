@@ -4627,6 +4627,8 @@ impl RealtimeComponentPrefilterDetector {
                 douglas_peucker_fraction_x1000: args.quad_dp_fraction_x1000,
                 douglas_peucker_min_x100: args.quad_dp_min_x100,
                 preserve_contour_points: args.quad_preserve_contour_points,
+                solid_max_side: 0,
+                dp_hull_fallback_min_side: 0,
             },
             args.roi_contour_external_only(),
         );
@@ -4664,6 +4666,7 @@ impl RealtimeComponentPrefilterDetector {
                     min: args.quad_dp_min_x100 as f32 / 100.0,
                 },
             }),
+            hull_fallback_min_side: 0,
         });
         #[cfg(feature = "rayon")]
         let roi_quad_parallel_workers =
@@ -8108,6 +8111,8 @@ fn new_roi_quad_parallel_workers(
                 douglas_peucker_fraction_x1000: args.quad_dp_fraction_x1000,
                 douglas_peucker_min_x100: args.quad_dp_min_x100,
                 preserve_contour_points: args.quad_preserve_contour_points,
+                solid_max_side: 0,
+                dp_hull_fallback_min_side: 0,
             },
             args.roi_contour_external_only(),
         );
@@ -11754,6 +11759,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             douglas_peucker_fraction_x1000: args.quad_dp_fraction_x1000,
             douglas_peucker_min_x100: args.quad_dp_min_x100,
             preserve_contour_points: args.quad_preserve_contour_points,
+            solid_max_side: 0,
+            dp_hull_fallback_min_side: 0,
         },
         args.roi_contour_external_only(),
     );
@@ -11794,6 +11801,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 min: args.quad_dp_min_x100 as f32 / 100.0,
             },
         }),
+        hull_fallback_min_side: 0,
     });
     let dictionary = dictionary(args.dictionary);
     let mut decoder = QuadDetectionDecoder::new_with_config(
@@ -14692,6 +14700,7 @@ fn run_total_only(
                 min: args.quad_dp_min_x100 as f32 / 100.0,
             },
         }),
+        hull_fallback_min_side: 0,
     });
     let mut hull_dp_scratch = DouglasPeuckerQuadScratch::default();
     let mut large_roi_tiles = Vec::new();
@@ -14774,6 +14783,7 @@ fn run_total_only(
                     min: weak_rescue_args.quad_dp_min_x100 as f32 / 100.0,
                 },
             }),
+            hull_fallback_min_side: 0,
         });
     let mut weak_rescue_compact_high_pass_run_bands =
         new_compact_high_pass_run_bands(&weak_rescue_args);
@@ -44390,6 +44400,8 @@ fn write_tile_seed_local_quad_rows(
             douglas_peucker_fraction_x1000: args.quad_dp_fraction_x1000,
             douglas_peucker_min_x100: args.quad_dp_min_x100,
             preserve_contour_points: args.quad_preserve_contour_points,
+            solid_max_side: 0,
+            dp_hull_fallback_min_side: 0,
         },
         args.roi_contour_external_only(),
     );
