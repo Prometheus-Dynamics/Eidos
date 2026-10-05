@@ -15,11 +15,13 @@
 //! the `std` build, so the two builds agree byte for byte.
 //!
 //! The op set grows with the op crates' ports; today it covers the
-//! foundations: frame access and allocation, sampling (grid, patch) and
-//! the catalog with its derives; every one-frame filter op; and the
-//! calibration residuals, homography and Rodrigues rotation; and the
-//! geometry ops (resize, rotate, flip, crop, remap, affine and perspective
-//! warps); contour tracing, simplification, hulls and enclosing circles.
+//! foundations (frame access and allocation, the catalog with its
+//! derives), sampling (grid, patch), masks (fixed, adaptive, Otsu and
+//! hysteresis thresholds, morphology, hole fill, distance transform,
+//! connected components), every one-frame filter op, the calibration
+//! residuals, homography and Rodrigues rotation, the geometry ops (resize,
+//! rotate, flip, crop, remap, affine and perspective warps), and contour
+//! tracing, simplification, hulls and enclosing circles.
 //!
 //! Exact and within tolerance: every digest in the test's `EXPECTED` is
 //! byte-identical between the builds. The ops whose output goes through
@@ -39,8 +41,10 @@ use core::any::Any;
 
 use eidos_core::catalog::{CatalogOp, OpDescriptor, OpInputs, OpOutputs, OpParams, ParamValue};
 use eidos_core::{
-    ColorSpace, EidosResult, FourCc, FrameLease, FrameMeta, MediaFormat, PlaneLayout, Resolution,
+    ColorSpace, EidosResult, FourCc, FrameLease, FrameMeta, MaskFrame, MediaFormat, PlaneLayout,
+    Resolution,
 };
+use eidos_mask::{Components, LabelImage};
 use styx_core::buffer::MemoryRegion;
 
 mod ops_calibration;
@@ -197,6 +201,32 @@ fn apply_frame_op(
     Ok(out)
 }
 
+/// Builds `descriptor` with its defaults and applies it to `inputs`,
+/// writing one mask.
+fn apply_mask_op(descriptor: &OpDescriptor, inputs: &[Option<&dyn Any>]) -> EidosResult<MaskFrame> {
+    let values: Vec<ParamValue> = descriptor.params.iter().map(|spec| spec.default).collect();
+    let mut op: Box<dyn CatalogOp> = (descriptor.instantiate)(&values)?;
+    let mut out = eidos_frame::allocate_mask(1, 1)?;
+    {
+        let mut outputs: [&mut dyn Any; 1] = [&mut out];
+        op.apply(&OpInputs::new(inputs), &mut OpOutputs::new(&mut outputs))?;
+    }
+    Ok(out)
+}
+
+/// FNV-1a over `words`, each little-endian.
+fn digest_words(name: &'static str, words: impl Iterator<Item = u32>) -> Digest {
+    let mut hash = 0xcbf2_9ce4_8422_2325u64;
+    let mut bytes = 0usize;
+    for word in words {
+        for byte in word.to_le_bytes() {
+            hash = (hash ^ u64::from(byte)).wrapping_mul(0x0000_0100_0000_01b3);
+        }
+        bytes += 4;
+    }
+    Digest { name, hash, bytes }
+}
+
 /// A config with the catalog derives, declared in this `no_std` crate, so
 /// the derives' generated code is checked here too.
 #[derive(Clone, Copy, Debug, PartialEq, eidos_core::OpParams)]
@@ -266,6 +296,65 @@ pub fn run() -> EidosResult<Vec<Digest>> {
         let params = [(0, ParamValue::Int(-5)), (1, ParamValue::Int(-3))];
         let out = apply_frame_op(patch, &params, &frame_input)?;
         digests.push(digest("sampling.patch", &out)?);
+    }
+
+    // eidos-mask through the catalog, with each op's defaults. Its ops ask
+    // Styx whether source and destination may alias, which Styx cannot tell
+    // for a region frame (`AliasUnknown`), so they read the owned copy.
+    let mask_ops = eidos_mask::catalog::operations();
+    let copy_input: [Option<&dyn Any>; 1] = [Some(&copy)];
+    let mut threshold = None;
+    for name in [
+        "mask.threshold",
+        "mask.adaptive_mean_threshold",
+        "mask.otsu_threshold",
+        "mask.hysteresis_threshold",
+    ] {
+        if let Some(descriptor) = find(mask_ops, name) {
+            let out = apply_mask_op(descriptor, &copy_input)?;
+            digests.push(digest(descriptor.name, out.as_frame())?);
+            if threshold.is_none() {
+                threshold = Some(out);
+            }
+        }
+    }
+    if let Some(mask) = threshold {
+        let mask_input: [Option<&dyn Any>; 1] = [Some(&mask)];
+        for name in [
+            "mask.morphology",
+            "mask.hole_fill",
+            "mask.distance_transform",
+        ] {
+            if let Some(descriptor) = find(mask_ops, name) {
+                let out = apply_mask_op(descriptor, &mask_input)?;
+                digests.push(digest(descriptor.name, out.as_frame())?);
+            }
+        }
+        if let Some(descriptor) = find(mask_ops, "mask.connected_components") {
+            let values: Vec<ParamValue> =
+                descriptor.params.iter().map(|spec| spec.default).collect();
+            let mut op: Box<dyn CatalogOp> = (descriptor.instantiate)(&values)?;
+            let mut components = Components::default();
+            let mut labels = LabelImage::default();
+            {
+                let mut outputs: [&mut dyn Any; 2] = [&mut components, &mut labels];
+                op.apply(
+                    &OpInputs::new(&mask_input),
+                    &mut OpOutputs::new(&mut outputs),
+                )?;
+            }
+            digests.push(digest_words(
+                "mask.connected_components",
+                components
+                    .items
+                    .iter()
+                    .flat_map(|c| [c.label, c.area, c.min_x, c.min_y, c.max_x, c.max_y]),
+            ));
+            digests.push(digest_words(
+                "mask.component_labels",
+                labels.labels.iter().copied(),
+            ));
+        }
     }
 
     // eidos-filter and eidos-calibration (the tolerant outputs are
@@ -360,6 +449,15 @@ mod tests {
         ("contour.simplify", 0x67fa_e7da_c69f_d4d5, 540),
         ("contour.convex_hull", 0xa2b0_db39_990e_fe31, 92),
         ("contour.enclosing_circle", 0x3d25_b5ec_258b_c270, 24),
+        ("mask.threshold", 0x81ef_f847_2ed0_1aed, 3072),
+        ("mask.adaptive_mean_threshold", 0x8d5a_0c78_2dd6_2793, 3072),
+        ("mask.otsu_threshold", 0xcafc_06ac_1f6d_80d0, 3072),
+        ("mask.hysteresis_threshold", 0xe991_037c_d1fb_4274, 3072),
+        ("mask.morphology", 0x98c9_9a2b_8558_301d, 3072),
+        ("mask.hole_fill", 0x81ef_f847_2ed0_1aed, 3072),
+        ("mask.distance_transform", 0x0662_c0f1_1a72_2fa5, 3072),
+        ("mask.connected_components", 0x4a8a_623c_9d3b_b477, 24),
+        ("mask.component_labels", 0xf3b0_0f4c_d824_b7e5, 12288),
     ];
 
     #[test]
