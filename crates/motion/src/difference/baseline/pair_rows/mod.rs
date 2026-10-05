@@ -176,7 +176,7 @@ fn luma_pair_row(
     op: PairRow,
     prev: LumaRow<'_>,
     current: LumaRow<'_>,
-    range: std::ops::Range<usize>,
+    range: core::ops::Range<usize>,
     dst: &mut [u8],
 ) -> EidosResult<()> {
     if luma_pair_span(

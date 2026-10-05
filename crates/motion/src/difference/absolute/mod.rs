@@ -2,6 +2,8 @@ use super::*;
 use crate::difference::baseline::{luma_pair_roi_rows, luma_pair_rows, validate_heatmap_r8};
 use crate::lanes::PairRow;
 use crate::luma_pair::luma_pair_path;
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 use eidos_frame::backend_tally::tally;
 impl AbsoluteDifference {
     pub fn new(luma_policy: eidos_frame::LumaPolicy) -> Self {

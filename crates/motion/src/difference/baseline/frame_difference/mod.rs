@@ -1,5 +1,7 @@
 pub(crate) use super::*;
 use crate::lanes::PairRow;
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 
 pub(crate) fn difference_rows(
     config: FrameDifferenceConfig,

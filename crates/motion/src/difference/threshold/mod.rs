@@ -2,6 +2,8 @@ use super::*;
 use crate::difference::baseline::{
     StateRing, threshold_hysteresis_rows, threshold_hysteresis_rows_parallel,
 };
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 use eidos_frame::row_execution::ExecutionSummary;
 
 macro_rules! threshold_difference_paths {
@@ -70,7 +72,7 @@ impl ThresholdDifference {
             .saturating_add(
                 self.state_tags
                     .capacity()
-                    .saturating_mul(std::mem::size_of::<usize>()),
+                    .saturating_mul(core::mem::size_of::<usize>()),
             )
             .saturating_add(self.state_pool.retained_bytes(StateRing::capacity_bytes))
     }

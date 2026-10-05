@@ -9,6 +9,8 @@
 use eidos_core::catalog::{
     CatalogOp, IoKind, OpDescriptor, OpInputs, OpOutputs, OpParams, OpPort, boxed,
 };
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 use eidos_core::{
     CvOperationId, EidosError, FourCc, FrameLease, HeatMapFrame, MaskFrame, MotionMask,
 };

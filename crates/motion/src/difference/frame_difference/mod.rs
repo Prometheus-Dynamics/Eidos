@@ -1,8 +1,10 @@
 use super::*;
 use crate::difference::baseline::{difference_rows, luma_pair_roi_rows};
 use crate::lanes::PairRow;
+use core::mem::size_of;
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 use eidos_frame::backend_tally::tally;
-use std::mem::size_of;
 impl FrameDifference {
     pub fn new(config: FrameDifferenceConfig) -> Self {
         Self {

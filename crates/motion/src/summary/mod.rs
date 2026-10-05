@@ -193,7 +193,7 @@ pub fn motion_regions_into(
             workspace.current_row.push(run);
             workspace.runs.push(run);
         }
-        std::mem::swap(&mut workspace.prev_row, &mut workspace.current_row);
+        core::mem::swap(&mut workspace.prev_row, &mut workspace.current_row);
     }
 
     workspace
