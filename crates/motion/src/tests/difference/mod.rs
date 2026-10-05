@@ -263,20 +263,30 @@ fn frame_difference_x86_metrics_match_the_kernel_selected_for_each_source_kind()
         op.metrics().selected_backend
     }
 
-    // Native, packed and mixed native/packed pairs run on the vector lanes;
-    // YUYV pairs keep the SSE2 stride-2 row.
+    // Native and mixed native/packed pairs run on the vector lanes; packed
+    // pairs too where the backend splits channels natively (AVX2), else on
+    // eidos-frame's packed rows (SSSE3 shuffles, or scalar on the SSE2
+    // baseline a no_std build without target features selects); YUYV
+    // pairs keep the SSE2 stride-2 row.
     let vector = super::vector_backend();
+    let packed = if crate::lanes::packed_lanes(cfg!(target_arch = "x86_64")) {
+        vector
+    } else if eidos_core::detected_x86_features().supports(eidos_core::X86Feature::Ssse3) {
+        CvBackendKind::X86Ssse3
+    } else {
+        CvBackendKind::ScalarSpecialized
+    };
     assert_eq!(
         selected_backend(FixtureFormat::R8, FixtureFormat::Nv12, 16),
         vector
     );
     assert_eq!(
         selected_backend(FixtureFormat::Rgb3, FixtureFormat::Bgr3, 16),
-        vector
+        packed
     );
     assert_eq!(
         selected_backend(FixtureFormat::Rgba, FixtureFormat::Bgra, 16),
-        vector
+        packed
     );
     assert_eq!(
         selected_backend(FixtureFormat::Yuyv, FixtureFormat::Yuyv, 16),
