@@ -233,30 +233,27 @@ unsafe fn adaptive_mean_radius3_offset_threshold_row_compact_runs_shrn_core<cons
         return RADIUS.min(width);
     }
     let interior_end = width - RADIUS;
-    let half_count = vdupq_n_u16(24);
-    let offset_term = vdupq_n_u16(offset.saturating_mul(49));
+    // `window + 24 >= 49 * src + 49 * offset` is `window >= 49 * src +
+    // (49 * offset - 24)`, and likewise for `>`: the rounding half folds into
+    // the per-pixel side, which one multiply-accumulate builds. Every term
+    // stays below 2^14, so nothing wraps.
+    let Some(offset_term) = offset.saturating_mul(49).checked_sub(24) else {
+        return RADIUS.min(width);
+    };
+    let offset_term = vdupq_n_u16(offset_term);
     let mut x = RADIUS;
     while x + 16 <= interior_end {
         let c0 = vld1q_u16(column_sums.as_ptr().add(x - 3));
         let c1 = vld1q_u16(column_sums.as_ptr().add(x + 5));
         let c2 = vld1q_u16(column_sums.as_ptr().add(x + 13));
-        let lo_window = sum7_ext_u16(c0, c1);
-        let hi_window = sum7_ext_u16(c1, c2);
+        let (lo_window, hi_window) = sum7_pair_u16(c0, c1, c2);
         let src = load_src(x);
-        let src_lo = vaddq_u16(mul_u16_by_49(vmovl_u8(vget_low_u8(src))), offset_term);
-        let src_hi = vaddq_u16(mul_u16_by_49(vmovl_u8(vget_high_u8(src))), offset_term);
-        let lo_threshold = vaddq_u16(lo_window, half_count);
-        let hi_threshold = vaddq_u16(hi_window, half_count);
+        let src_lo = vmlaq_n_u16(offset_term, vmovl_u8(vget_low_u8(src)), 49);
+        let src_hi = vmlaq_n_u16(offset_term, vmovl_u8(vget_high_u8(src)), 49);
         let (mask_lo, mask_hi) = if INVERT {
-            (
-                vcgeq_u16(lo_threshold, src_lo),
-                vcgeq_u16(hi_threshold, src_hi),
-            )
+            (vcgeq_u16(lo_window, src_lo), vcgeq_u16(hi_window, src_hi))
         } else {
-            (
-                vcgtq_u16(src_lo, lo_threshold),
-                vcgtq_u16(src_hi, hi_threshold),
-            )
+            (vcgtq_u16(src_lo, lo_window), vcgtq_u16(src_hi, hi_window))
         };
         let mask = vcombine_u8(vqmovn_u16(mask_lo), vqmovn_u16(mask_hi));
         let nibbles = vget_lane_u64(

@@ -88,6 +88,10 @@ The format is based on Keep a Changelog and Eidos follows Semantic Versioning.
 - Decode samples grid cells away from the frame edge without clamping, and
   Otsu's split is found with a counting sort; the same values, about a
   quarter of the decode time.
+- NEON: the radius-3 adaptive-mean run kernel builds its seven-wide window
+  sums from shared pair sums and folds the rounding half into one
+  multiply-accumulate per pixel side (18 instead of 24 sum operations and 2
+  instead of 8 for the scaled pixel per 16 pixels); the same runs.
 - Sub-pixel corners between the stages: `rescale_quads_subpixel` maps
   quads found on a pyramid level to the full frame on their pixel-edge
   outline (`SUBPIXEL_QUAD_EDGE_OFFSET`, 0.5 level pixels outward) with the
