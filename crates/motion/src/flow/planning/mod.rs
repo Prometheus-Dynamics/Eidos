@@ -6,6 +6,8 @@ pub(crate) use crate::{
     SparseLucasKanadePlanner, SparseLucasKanadeStep,
 };
 pub(crate) use eidos_core::EidosError;
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 use eidos_core::{
     CvBackendKind, CvDimensions, CvMetricsState, CvOperationId, CvPathKind, CvRun, FourCc,
 };

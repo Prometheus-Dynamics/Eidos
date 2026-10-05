@@ -1,5 +1,7 @@
 use super::*;
 use crate::ops::baseline::{stats_from_weighted_samples, stats_masked, stats_roi, validate_roi};
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 use eidos_frame::{packed_channel_offsets, row_execution::RowExecutionReport};
 
 const COLOR_STATS_PATHS: [CvPathDeclaration; 6] = packed_reduction_paths(CvOperationId::ColorStats);
@@ -247,7 +249,7 @@ impl ColorStats {
                 samples.len() as u64,
                 samples
                     .len()
-                    .saturating_mul(std::mem::size_of::<WeightedColorSample>())
+                    .saturating_mul(core::mem::size_of::<WeightedColorSample>())
                     as u64,
             );
         }
@@ -268,7 +270,7 @@ impl ColorPercentileStats {
     }
 
     pub fn scratch_capacity_bytes(&self) -> usize {
-        std::mem::size_of_val(&self.histograms)
+        core::mem::size_of_val(&self.histograms)
     }
 
     pub fn calculate(&mut self, args: ColorStatsArgs<'_>) -> EidosResult<ColorPercentiles> {
@@ -422,11 +424,11 @@ fn record_full_stats_metrics(
     metrics.record_pixels(pixels, 0);
     metrics.record_io_bytes(
         pixels.saturating_mul(stats.channel_count as u64),
-        std::mem::size_of::<ColorStatsResult>() as u64,
+        core::mem::size_of::<ColorStatsResult>() as u64,
     );
     metrics.record_output_items(stats_output_items(stats.channel_count));
     metrics.record_scratch_high_water(
-        std::mem::size_of::<StatsAccumulator>().saturating_mul(fold_accumulator_slots(execution)),
+        core::mem::size_of::<StatsAccumulator>().saturating_mul(fold_accumulator_slots(execution)),
     );
 }
 
@@ -440,9 +442,9 @@ fn record_serial_stats_metrics(
     metrics.select_backend(CvBackendKind::ScalarSpecialized);
     metrics.select_parallelism(eidos_core::CvParallelismKind::Serial, 1);
     metrics.record_pixels(input_pixels, 0);
-    metrics.record_io_bytes(input_bytes, std::mem::size_of::<ColorStatsResult>() as u64);
+    metrics.record_io_bytes(input_bytes, core::mem::size_of::<ColorStatsResult>() as u64);
     metrics.record_output_items(stats_output_items(stats.channel_count));
-    metrics.record_scratch_high_water(std::mem::size_of::<StatsAccumulator>());
+    metrics.record_scratch_high_water(core::mem::size_of::<StatsAccumulator>());
 }
 
 fn record_percentile_metrics(
@@ -456,11 +458,11 @@ fn record_percentile_metrics(
     metrics.record_pixels(pixels, 0);
     metrics.record_io_bytes(
         pixels.saturating_mul(percentiles.channel_count as u64),
-        std::mem::size_of::<ColorPercentiles>() as u64,
+        core::mem::size_of::<ColorPercentiles>() as u64,
     );
     metrics.record_output_items(percentiles.channel_count.saturating_mul(2) as u64);
     metrics.record_scratch_high_water(
-        std::mem::size_of::<PercentileAccumulator>()
+        core::mem::size_of::<PercentileAccumulator>()
             .saturating_mul(fold_accumulator_slots(execution)),
     );
 }

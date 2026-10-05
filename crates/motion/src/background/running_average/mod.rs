@@ -1,11 +1,13 @@
 use super::baseline::*;
 use super::*;
+use core::mem::size_of;
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 use eidos_core::{
     CvBackendKind, CvDimensions, CvInstrumentedOp, CvOperationId, CvPathDeclaration, CvPathKind,
     CvPathPolicy, FourCc,
 };
 use eidos_frame::{LumaSourceKind, backend_tally, row_execution};
-use std::mem::size_of;
 
 impl RunningAverageBackground {
     pub fn new(config: RunningAverageBackgroundConfig) -> Self {

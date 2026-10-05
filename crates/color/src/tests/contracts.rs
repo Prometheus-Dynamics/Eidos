@@ -118,8 +118,8 @@ fn expected_ycbcr_backend(wide: bool, src: PackedChannels, dst: PackedChannels) 
     #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
     {
         if four_channel_pair
-            && std::is_x86_feature_detected!("ssse3")
-            && std::is_x86_feature_detected!("sse4.1")
+            && eidos_core::x86_feature_detected!("ssse3")
+            && eidos_core::x86_feature_detected!("sse4.1")
         {
             return CvBackendKind::X86Sse41;
         }

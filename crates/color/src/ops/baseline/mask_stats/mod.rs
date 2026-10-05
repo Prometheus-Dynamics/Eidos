@@ -1,4 +1,6 @@
 pub(crate) use super::*;
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 pub(crate) fn validate_roi(frame: &eidos_core::FrameLease, roi: FrameRoi) -> EidosResult<()> {
     if roi.width == 0
         || roi.height == 0

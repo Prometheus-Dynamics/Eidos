@@ -1,4 +1,6 @@
 pub(crate) use super::*;
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 
 /// The executor policy for a model update over `source_rows`. Luma-plane
 /// sources are light rows: Rayon's per-call cost outweighs them at 640x480

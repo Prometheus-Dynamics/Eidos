@@ -4,12 +4,14 @@ use super::running_average::{
     record_background_parallelism,
 };
 use super::*;
+use core::mem::size_of;
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 use eidos_core::{
     CvBackendKind, CvDimensions, CvInstrumentedOp, CvOperationId, CvPathDeclaration, CvPathKind,
     CvPathPolicy, FourCc,
 };
 use eidos_frame::{backend_tally, row_execution};
-use std::mem::size_of;
 
 impl RunningVarianceBackground {
     pub fn new(config: RunningVarianceBackgroundConfig) -> Self {

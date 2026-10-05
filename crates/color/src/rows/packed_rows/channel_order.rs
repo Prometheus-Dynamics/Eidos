@@ -660,7 +660,7 @@ mod tests {
                     let start = std::time::Instant::now();
                     for _ in 0..16 {
                         let (src, dst) =
-                            (std::hint::black_box(&src), std::hint::black_box(&mut dst));
+                            (core::hint::black_box(&src), core::hint::black_box(&mut dst));
                         if route == 0 {
                             scalar_reorder_row(kind, pixels, src, dst);
                         } else {
@@ -671,7 +671,7 @@ mod tests {
                                 dst,
                             });
                         }
-                        std::hint::black_box(&dst[..]);
+                        core::hint::black_box(&dst[..]);
                     }
                     *best = (*best).min(start.elapsed().as_nanos() / 16);
                 }
@@ -711,7 +711,7 @@ mod tests {
     #[test]
     fn scalar_pair_word_transforms_match_byte_layout_oracles() {
         for seed in 0u32..4096 {
-            let bytes: [u8; 8] = std::array::from_fn(|lane| {
+            let bytes: [u8; 8] = core::array::from_fn(|lane| {
                 seed.wrapping_mul(0x9e37_79b9)
                     .rotate_left((lane * 5) as u32)
                     .wrapping_add((lane as u32).wrapping_mul(0x045d_9f3b)) as u8

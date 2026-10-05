@@ -1,6 +1,8 @@
 pub(crate) use super::*;
 use crate::lanes::{LumaSlice, hysteresis_mask_row, hysteresis_mask_row_pair, threshold_state_row};
 use eidos_core::CvBackendKind;
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 
 // Hysteresis here is one 3x3 pass, not iterative propagation: a pixel is set
 // when it is at least weak and a strong state lies in its neighborhood. The
@@ -49,7 +51,7 @@ pub(crate) struct StateRing {
 
 impl StateRing {
     pub(crate) fn capacity_bytes(&self) -> usize {
-        self.rows.capacity() + self.tags.capacity() * std::mem::size_of::<usize>()
+        self.rows.capacity() + self.tags.capacity() * core::mem::size_of::<usize>()
     }
 }
 
@@ -94,7 +96,7 @@ pub(crate) fn threshold_hysteresis_rows_parallel(
                 || (pool.take(), true),
                 |(ring, fresh), y, first, second| {
                     let StateRing { rows: ring, tags } = &mut **ring;
-                    if std::mem::take(fresh) {
+                    if core::mem::take(fresh) {
                         ring.resize(width.saturating_mul(4), 0);
                         tags.clear();
                         tags.resize(4, usize::MAX);

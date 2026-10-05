@@ -8,6 +8,8 @@
 //! alpha bytes are restored with one select.
 
 use eidos_core::CvBackendKind;
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 use eidos_frame::vector::{I16x, U8Kernel, U8x, dispatch};
 
 /// `clamp((((v << 8) * scale) >> 16) + offset) >> SHIFT, 0, 255)`, the
@@ -152,7 +154,7 @@ mod tests {
     use super::*;
 
     fn table(brightness: f32, contrast: f32) -> [u8; 256] {
-        std::array::from_fn(|value| {
+        core::array::from_fn(|value| {
             let adjusted = ((value as f32 - 128.0) * contrast) + 128.0 + brightness;
             adjusted.round().clamp(0.0, 255.0) as u8
         })

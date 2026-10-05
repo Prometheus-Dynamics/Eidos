@@ -1,4 +1,6 @@
 use super::*;
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 
 static MERGE_MASKS_PATHS: [CvPathDeclaration; 2] = CvPathDeclaration::native_for(
     CvOperationId::ColorMergeMasks,

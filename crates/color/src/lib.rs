@@ -1,3 +1,12 @@
+//! Color operations for Eidos.
+//!
+//! Without the default `std` feature the crate is `no_std` + `alloc`.
+// Unit tests link std (the harness) while the code under test takes the
+// `no_std` paths.
+#![cfg_attr(not(any(feature = "std", test)), no_std)]
+
+extern crate alloc;
+
 use eidos_core::EidosError;
 pub use eidos_core::Rgb8;
 

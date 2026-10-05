@@ -550,7 +550,7 @@ mod tests {
                 let start = std::time::Instant::now();
                 for _ in 0..16 {
                     row.copy_from_slice(&src);
-                    let row = std::hint::black_box(&mut row);
+                    let row = core::hint::black_box(&mut row);
                     if route == 0 {
                         eidos_frame::alpha_unpremultiply_packed_row(
                             PackedChannels::Rgba,
@@ -560,7 +560,7 @@ mod tests {
                     } else {
                         alpha_unpremultiply_row(width, row);
                     }
-                    std::hint::black_box(&row[..]);
+                    core::hint::black_box(&row[..]);
                 }
                 *best = (*best).min(start.elapsed().as_nanos() / 16);
             }
@@ -570,7 +570,7 @@ mod tests {
 
     #[test]
     fn vector_color_table_rows_match_the_scalar_table_for_every_layout_and_tail() {
-        let lut: [u8; 256] = std::array::from_fn(|v| (v as u8).wrapping_mul(167) ^ 0x5A);
+        let lut: [u8; 256] = core::array::from_fn(|v| (v as u8).wrapping_mul(167) ^ 0x5A);
         for channels in LAYOUTS {
             let bpp = channels.bytes_per_pixel();
             for width in widths().chain([256]) {
