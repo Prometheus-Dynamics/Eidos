@@ -1,4 +1,6 @@
 pub(crate) use super::*;
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 pub(crate) fn point_f_to_i(point: PointF) -> PointI {
     PointI {
         x: point.x.round() as i32,

@@ -34,6 +34,9 @@ default = ["std", "aruco", "detectors", "temporal", "io"]
 # geometry, mask, contour, draw (without its marker drawing), motion and
 # calibration. The namespaces below need std and so imply it.
 std = ["eidos-core/std", "eidos-frame/std", "eidos-sampling/std", "eidos-filter/std", "eidos-color/std", "eidos-geometry/std", "eidos-mask/std", "eidos-contour/std", "eidos-draw/std", "eidos-motion/std", "eidos-calibration/std"]
+# Targets without compare-and-swap (e.g. riscv32imc): atomics, `Arc` and the
+# spin locks go through the platform's critical section.
+critical-section = ["eidos-core/critical-section"]
 # `eidos::aruco`, and marker / tag-pose drawing in `eidos::draw`.
 aruco = ["std", "dep:eidos-aruco", "eidos-draw/aruco"]
 # `eidos::detectors`: the composed detector pipelines.

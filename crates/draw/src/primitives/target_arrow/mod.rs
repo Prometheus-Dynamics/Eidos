@@ -1,4 +1,6 @@
 pub(crate) use super::*;
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 pub(crate) struct RasterTarget<'rows, 'frame> {
     pub(crate) rows: &'rows mut DrawRows<'frame>,
     pub(crate) channels: PackedChannels,

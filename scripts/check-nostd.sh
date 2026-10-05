@@ -11,7 +11,7 @@ set -euo pipefail
 root_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$root_dir"
 
-crates=(eidos-core eidos-scratch eidos-frame eidos-sampling eidos-filter eidos-calibration eidos-geometry eidos-mask eidos-contour eidos-nostd-smoke)
+crates=(eidos-core eidos-scratch eidos-frame eidos-sampling eidos-filter eidos-calibration eidos-geometry eidos-mask eidos-contour eidos-draw eidos eidos-nostd-smoke)
 package_args=()
 for crate in "${crates[@]}"; do
     package_args+=(-p "$crate")
@@ -53,18 +53,19 @@ fi
 #
 # Only crates whose dev-dependencies leave `std` off belong in the first
 # runs: a crate that tests through eidos-test-fixtures (std-only;
-# eidos-filter, -motion, -color, -geometry, -mask, -contour) turns `std`
-# back on for every crate it reaches in the same cargo run. eidos-mask and
-# eidos-contour run on their own: their own code takes its no_std paths
-# there, over std builds of core and frame. Every op crate's no_std paths
+# eidos-filter, -motion, -color, -geometry, -mask, -contour, -draw) turns
+# `std` back on for every crate it reaches in the same cargo run.
+# eidos-mask, eidos-contour and eidos-draw run on their own: their own code
+# takes its no_std paths there, over std builds of core and frame. Every op crate's no_std paths
 # also run through the smoke op set below.
 echo "==> host tests without std"
 cargo test --locked --no-default-features -p eidos-core -p eidos-scratch -p eidos-frame -p eidos-calibration \
     -- --test-threads=1
 cargo test --locked --no-default-features --features x86,simd -p eidos-frame -p eidos-scratch \
     -- --test-threads=1
-cargo test --locked --no-default-features -p eidos-mask -p eidos-contour -- --test-threads=1
-cargo test --locked --no-default-features --features x86,simd -p eidos-mask -p eidos-contour \
+cargo test --locked --no-default-features -p eidos-mask -p eidos-contour -p eidos-draw \
+    -- --test-threads=1
+cargo test --locked --no-default-features --features x86,simd -p eidos-mask -p eidos-contour -p eidos-draw \
     -- --test-threads=1
 echo "==> smoke op set: no_std and std builds against the same digests"
 cargo test --locked -p eidos-nostd-smoke
