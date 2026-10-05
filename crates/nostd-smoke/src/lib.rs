@@ -55,7 +55,7 @@ static PIXELS: [u8; (WIDTH * HEIGHT) as usize] = {
     pixels
 };
 
-/// The test frame: R8 over [`PIXELS`], read in place.
+/// The test frame: R8 over a static buffer, read in place.
 pub fn source_frame() -> FrameLease {
     let format = MediaFormat::new(
         FourCc::R8,

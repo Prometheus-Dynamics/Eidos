@@ -178,7 +178,7 @@ mod imp_local {
 }
 
 /// `std::thread_local!` with `std`. Without it, one global value per key
-/// behind a spin lock (see [`LocalKey`]); `with` runs its closure with the
+/// behind a spin lock (see [`LocalKey`](crate::sync::LocalKey)); `with` runs its closure with the
 /// lock held, so the closure must not reach the same key again. Only the
 /// `const { ... }` initializer form is accepted, so both builds take the
 /// same declarations.
@@ -193,7 +193,7 @@ macro_rules! thread_local {
 }
 
 /// `std::thread_local!` with `std`. Without it, one global value per key
-/// behind a spin lock (see [`LocalKey`]); `with` runs its closure with the
+/// behind a spin lock (see [`LocalKey`](crate::sync::LocalKey)); `with` runs its closure with the
 /// lock held, so the closure must not reach the same key again. Only the
 /// `const { ... }` initializer form is accepted, so both builds take the
 /// same declarations.
