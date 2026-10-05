@@ -1,16 +1,18 @@
 //! eidos-color in the op set: every catalog entry from a packed RGBA frame
-//! to a frame or a mask, plus the mask application and merge. (The Bayer
-//! entries need a Bayer source and the statistics entries write result
-//! types without a default; they are left out.)
+//! to a frame or a mask, the mask application and merge, the Bayer entries
+//! over an RGGB frame, and the statistics (histograms, stats, percentiles),
+//! whose result values are digested directly (their types have no
+//! `Default`, so the slots are built here).
 
 use alloc::boxed::Box;
 use alloc::vec::Vec;
 use core::any::Any;
 
+use eidos_color::{ColorHistogramResult, ColorPercentiles, ColorStatsResult, JointHistogramResult};
 use eidos_core::catalog::{CatalogOp, IoKind, OpDescriptor, OpInputs, OpOutputs, ParamValue};
 use eidos_core::{EidosResult, FourCc, FrameLease, MaskFrame};
 
-use crate::{Approx, Digest, digest_frames, frame_bytes, owned_frame, pattern};
+use crate::{Approx, Digest, digest_bytes, digest_frames, frame_bytes, owned_frame, pattern};
 
 /// The color ops whose tables come from transcendental math: the sRGB
 /// transfer (`powf`) and Lab's `cbrt`. Compared within tolerance.
@@ -22,8 +24,67 @@ fn slot(kind: IoKind) -> EidosResult<Option<Box<dyn Any>>> {
     Ok(match kind {
         IoKind::Frame => Some(Box::new(frame()?)),
         IoKind::Mask => Some(Box::new(MaskFrame::from_frame_unchecked(frame()?))),
+        IoKind::Histogram => Some(Box::new(ColorHistogramResult {
+            channel_count: 0,
+            channels: [[0; 256]; 4],
+        })),
+        IoKind::JointHistogram => Some(Box::new(JointHistogramResult {
+            first_channel: 0,
+            second_channel: 0,
+            bins: Vec::new(),
+        })),
+        IoKind::ColorStats => Some(Box::new(ColorStatsResult {
+            channel_count: 0,
+            count: 0,
+            mean: [0.0; 4],
+            stddev: [0.0; 4],
+            min: [0; 4],
+            max: [0; 4],
+        })),
+        IoKind::ColorPercentiles => Some(Box::new(ColorPercentiles {
+            channel_count: 0,
+            p50: [0; 4],
+            p90: [0; 4],
+        })),
         _ => None,
     })
+}
+
+/// `value` as eight little-endian bytes.
+fn push_count(bytes: &mut Vec<u8>, value: usize) {
+    bytes.extend_from_slice(&(value as u64).to_le_bytes());
+}
+
+/// A statistics result's values as little-endian bytes (`f64`s by their
+/// bits), or `None` for a slot that is not one.
+fn result_bytes(slot: &dyn Any) -> Option<Vec<u8>> {
+    let mut bytes = Vec::new();
+    if let Some(histogram) = slot.downcast_ref::<ColorHistogramResult>() {
+        push_count(&mut bytes, histogram.channel_count);
+        for bin in histogram.channels.iter().flatten() {
+            bytes.extend_from_slice(&bin.to_le_bytes());
+        }
+    } else if let Some(joint) = slot.downcast_ref::<JointHistogramResult>() {
+        push_count(&mut bytes, joint.first_channel);
+        push_count(&mut bytes, joint.second_channel);
+        for bin in &joint.bins {
+            bytes.extend_from_slice(&bin.to_le_bytes());
+        }
+    } else if let Some(stats) = slot.downcast_ref::<ColorStatsResult>() {
+        push_count(&mut bytes, stats.channel_count);
+        bytes.extend_from_slice(&stats.count.to_le_bytes());
+        for value in stats.mean.iter().chain(&stats.stddev) {
+            bytes.extend_from_slice(&value.to_bits().to_le_bytes());
+        }
+        bytes.extend_from_slice(&stats.min);
+        bytes.extend_from_slice(&stats.max);
+    } else {
+        let percentiles = slot.downcast_ref::<ColorPercentiles>()?;
+        push_count(&mut bytes, percentiles.channel_count);
+        bytes.extend_from_slice(&percentiles.p50);
+        bytes.extend_from_slice(&percentiles.p90);
+    }
+    Some(bytes)
 }
 
 /// The frame an output slot holds.
@@ -67,6 +128,10 @@ pub(crate) fn record(
     digests: &mut Vec<Digest>,
     approx: &mut Vec<Approx>,
 ) -> EidosResult<()> {
+    if let Some(bytes) = slots.first().and_then(|slot| result_bytes(&**slot)) {
+        digests.push(digest_bytes(name, &bytes));
+        return Ok(());
+    }
     let frames = slots.iter().filter_map(|slot| slot_frame(&**slot));
     if tolerant.contains(&name) {
         approx.push(Approx::Bytes(name, frame_bytes(frames)?));
@@ -91,16 +156,67 @@ pub(crate) fn run(digests: &mut Vec<Digest>, approx: &mut Vec<Approx>) -> EidosR
     let input: [Option<&dyn Any>; 1] = [Some(&rgba)];
     let mut mask = None;
     for descriptor in catalog {
-        let one_frame = matches!(descriptor.inputs, [port] if port.kind == IoKind::Frame);
+        // One frame in, any further inputs optional (left out).
+        let one_frame = matches!(descriptor.inputs, [port, rest @ ..]
+            if port.kind == IoKind::Frame && rest.iter().all(|port| port.optional));
         if !one_frame || descriptor.name.starts_with("color.bayer") {
             continue;
         }
-        let Some(slots) = apply(descriptor, &[], &input)? else {
+        let mut inputs: Vec<Option<&dyn Any>> = alloc::vec![None; descriptor.inputs.len()];
+        inputs[0] = input[0];
+        // 32 x 32 joint bins: the default 256 x 256 is a quarter megabyte.
+        let params: &[(usize, ParamValue)] = if descriptor.name == "color.joint_histogram" {
+            &[(0, ParamValue::Int(32))]
+        } else {
+            &[]
+        };
+        let Some(slots) = apply(descriptor, params, &inputs)? else {
             continue;
         };
         record(descriptor.name, &slots, TOLERANT, digests, approx)?;
         if descriptor.name == "color.mask" {
             mask = slots.into_iter().next();
+        }
+    }
+
+    // The stats again, over the pixels a mask of the brighter half selects
+    // (the color mask's defaults select every pixel).
+    if let Some(stats) = catalog.iter().find(|d| d.name == "color.stats") {
+        let half = MaskFrame::from_frame_unchecked(owned_frame(FourCc::R8, 1, |x, y, _| {
+            if pattern(x, y) > 100 { 255 } else { 0 }
+        })?);
+        let inputs: [Option<&dyn Any>; 2] = [Some(&rgba), Some(&half)];
+        if let Some(slots) = apply(stats, &[], &inputs)? {
+            record("color.stats.masked", &slots, TOLERANT, digests, approx)?;
+        }
+    }
+
+    // The Bayer entries over an RGGB frame of the pattern (each site its
+    // channel's value), with both demosaic algorithms.
+    let bayer = owned_frame(FourCc::RGGB, 1, |x, y, _| {
+        let v = pattern(x, y);
+        match (x % 2, y % 2) {
+            (0, 0) => v,
+            (1, 1) => 255 - v,
+            _ => v / 2 + (x as u8),
+        }
+    })?;
+    let bayer_input: [Option<&dyn Any>; 1] = [Some(&bayer)];
+    if let Some(luma) = catalog.iter().find(|d| d.name == "color.bayer_to_luma")
+        && let Some(slots) = apply(luma, &[], &bayer_input)?
+    {
+        record(luma.name, &slots, TOLERANT, digests, approx)?;
+    }
+    if let Some(demosaic) = catalog.iter().find(|d| d.name == "color.bayer_demosaic") {
+        // DemosaicParams: format (default RGB3), then the algorithm.
+        for (name, algorithm) in [
+            ("color.bayer_demosaic.bilinear", 0),
+            ("color.bayer_demosaic.green_smoothed", 1),
+        ] {
+            let params = [(1, ParamValue::Enum(algorithm))];
+            if let Some(slots) = apply(demosaic, &params, &bayer_input)? {
+                record(name, &slots, TOLERANT, digests, approx)?;
+            }
         }
     }
 

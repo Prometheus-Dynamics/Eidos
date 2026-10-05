@@ -1,7 +1,8 @@
 //! eidos-motion in the op set: the two-frame differences and backgrounds,
 //! the heat map, trail, highlight and regions, each fed the test frame and
-//! then a shifted copy. (`motion.scene_change` writes a score without a
-//! default; its pixels are the absolute difference's.)
+//! then a shifted copy, and the scene-change score over the same pair
+//! (its values digested directly; the score has no `Default`, so the slot
+//! is built here).
 
 use alloc::boxed::Box;
 use alloc::format;
@@ -11,6 +12,7 @@ use core::any::Any;
 use eidos_core::catalog::{CatalogOp, IoKind, OpDescriptor, OpInputs, OpOutputs, ParamValue};
 use eidos_core::{EidosResult, FourCc, FrameLease, MaskFrame, MotionMask};
 use eidos_mask::Components;
+use eidos_motion::SceneChangeScore;
 
 use crate::{Approx, Digest, digest_bytes, digest_frames, owned_frame, pattern};
 
@@ -25,6 +27,17 @@ fn slot(kind: IoKind) -> EidosResult<Option<Box<dyn Any>>> {
         IoKind::Frame => Some(Box::new(frame()?)),
         IoKind::Mask => Some(Box::new(MaskFrame::from_frame_unchecked(frame()?))),
         IoKind::Components => Some(Box::new(Components::default())),
+        IoKind::SceneChange => Some(Box::new(SceneChangeScore {
+            width: 0,
+            height: 0,
+            total_pixels: 0,
+            changed_pixels: 0,
+            changed_fraction: 0.0,
+            mean_abs_delta: 0.0,
+            normalized_score: 0.0,
+            max_delta: 0,
+            high_delta_pixels: 0,
+        })),
         _ => None,
     })
 }
@@ -52,7 +65,8 @@ fn apply_sequence(
 }
 
 /// Digests `slots` under `name`: frames and masks by their bytes, the
-/// components by their `Debug` form (counts and integer boxes).
+/// components by their `Debug` form (counts and integer boxes), the
+/// scene-change score by its values (`f32`s by their bits).
 fn record(
     name: &'static str,
     slots: &[Box<dyn Any>],
@@ -63,6 +77,31 @@ fn record(
         .and_then(|slot| slot.downcast_ref::<Components>())
     {
         digests.push(digest_bytes(name, format!("{components:?}").as_bytes()));
+        return Ok(());
+    }
+    if let Some(score) = slots
+        .first()
+        .and_then(|slot| slot.downcast_ref::<SceneChangeScore>())
+    {
+        let mut bytes = Vec::new();
+        for count in [
+            score.width,
+            score.height,
+            score.total_pixels,
+            score.changed_pixels,
+            score.high_delta_pixels,
+        ] {
+            bytes.extend_from_slice(&(count as u64).to_le_bytes());
+        }
+        for value in [
+            score.changed_fraction,
+            score.mean_abs_delta,
+            score.normalized_score,
+        ] {
+            bytes.extend_from_slice(&value.to_bits().to_le_bytes());
+        }
+        bytes.push(score.max_delta);
+        digests.push(digest_bytes(name, &bytes));
         return Ok(());
     }
     let frames = slots.iter().filter_map(|slot| {

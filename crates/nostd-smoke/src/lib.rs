@@ -11,7 +11,9 @@
 //! [`run`] builds a Styx `FrameLease` over a caller-provided buffer
 //! (`MemoryRegion`), runs the op set on it, through the operation catalog
 //! (instantiate by descriptor, apply) and directly, and digests every
-//! output. The host test checks the digests against values recorded from
+//! output. A few ops also write their outputs into caller memory
+//! (eidos-frame's `frame_in_region` / `mask_in_region` over writable
+//! regions), which must match their owned outputs. The host test checks the digests against values recorded from
 //! the `std` build, so the two builds agree byte for byte.
 //!
 //! The op set grows with the op crates' ports; today it covers the
@@ -24,8 +26,9 @@
 //! conversions, adjustments and masks over packed RGBA, the motion
 //! differences, backgrounds, heat map, trail, highlight and regions over
 //! two frames, contour tracing, simplification, hulls and enclosing
-//! circles, and drawing (primitives, contours, component bounds, label and
-//! heat maps, mask and frame overlays).
+//! circles, drawing (primitives, contours, component bounds, label and
+//! heat maps, mask and frame overlays), the Bayer conversions, the color
+//! histograms, stats and percentiles, and the scene-change score.
 //!
 //! Exact and within tolerance: every digest in the test's `EXPECTED` is
 //! byte-identical between the builds. The ops whose output goes through
@@ -402,7 +405,64 @@ pub fn run() -> EidosResult<Vec<Digest>> {
     ops_motion::run(&copy, &mut digests, &mut Vec::new())?;
     ops_contour::run(&copy, &mut digests)?;
     ops_draw::run(&copy, &mut digests)?;
+    run_into_caller_memory(&src, &mut digests)?;
     Ok(digests)
+}
+
+/// Ops whose outputs are frames over caller memory (eidos-frame's
+/// `frame_in_region` / `mask_in_region` over writable Styx regions): the
+/// op writes the caller's buffer in place, reading the region source
+/// directly (two region frames over different regions do not alias, so
+/// the aliasing checks pass). The digests must equal the owned outputs'.
+fn run_into_caller_memory(src: &FrameLease, digests: &mut Vec<Digest>) -> EidosResult<()> {
+    let size = (WIDTH * HEIGHT) as usize;
+    let mut memory = alloc::vec![0u8; 2 * size];
+    let (blurred, mask) = memory.split_at_mut(size);
+    {
+        let frame_input: [Option<&dyn Any>; 1] = [Some(src)];
+        // SAFETY: `blurred` and `mask` outlive the frames over them (dropped
+        // at the end of this block) and nothing else reads or writes them
+        // meanwhile (`memory` is borrowed mutably until then).
+        #[allow(unsafe_code)]
+        let (blurred_region, mask_region) = unsafe {
+            (
+                MemoryRegion::from_raw_mut(blurred.as_mut_ptr(), blurred.len(), ()),
+                MemoryRegion::from_raw_mut(mask.as_mut_ptr(), mask.len(), ()),
+            )
+        };
+        if let Some(blur) = find(eidos_filter::catalog::operations(), "filter.gaussian_blur") {
+            let values: Vec<ParamValue> = blur.params.iter().map(|spec| spec.default).collect();
+            let mut op: Box<dyn CatalogOp> = (blur.instantiate)(&values)?;
+            let mut out = eidos_frame::frame_in_region(FourCc::R8, WIDTH, HEIGHT, blurred_region)?;
+            {
+                let mut outputs: [&mut dyn Any; 1] = [&mut out];
+                op.apply(
+                    &OpInputs::new(&frame_input),
+                    &mut OpOutputs::new(&mut outputs),
+                )?;
+            }
+            // Still the caller's memory: the op kept the frame it was given.
+            assert_eq!(out.external_backing_kind(), Some("region"));
+        }
+        if let Some(threshold) = find(eidos_mask::catalog::operations(), "mask.threshold") {
+            let values: Vec<ParamValue> =
+                threshold.params.iter().map(|spec| spec.default).collect();
+            let mut op: Box<dyn CatalogOp> = (threshold.instantiate)(&values)?;
+            let mut out = eidos_frame::mask_in_region(WIDTH, HEIGHT, mask_region)?;
+            {
+                let mut outputs: [&mut dyn Any; 1] = [&mut out];
+                op.apply(
+                    &OpInputs::new(&frame_input),
+                    &mut OpOutputs::new(&mut outputs),
+                )?;
+            }
+            assert_eq!(out.as_frame().external_backing_kind(), Some("region"));
+        }
+    }
+    let (blurred, mask) = memory.split_at(size);
+    digests.push(digest_bytes("region.filter.gaussian_blur", blurred));
+    digests.push(digest_bytes("region.mask.threshold", mask));
+    Ok(())
 }
 
 #[cfg(test)]
@@ -527,11 +587,24 @@ mod tests {
         ("color.alpha_premultiply", 0xeb7d_ecc4_a2df_5cd3, 12288),
         ("color.alpha_unpremultiply", 0xbfec_418e_50ca_2ccf, 12288),
         ("color.mask", 0x9ebd_73dc_2676_7f25, 3072),
+        ("color.histogram", 0xf6d7_264f_3453_849b, 4104),
+        ("color.joint_histogram", 0x774a_0846_2280_458f, 4112),
+        ("color.stats", 0x3c08_6628_b710_0f4f, 88),
+        ("color.stats.masked", 0x48ad_1d44_1461_1030, 88),
+        ("color.percentiles", 0x7b91_a3a9_3a6c_f768, 16),
+        ("color.bayer_to_luma", 0xdbaf_5dc6_a5ea_eccd, 3072),
+        ("color.bayer_demosaic.bilinear", 0x28ef_dae1_8d5a_e9bd, 9216),
+        (
+            "color.bayer_demosaic.green_smoothed",
+            0xe8c2_7f61_332d_bc6c,
+            9216,
+        ),
         ("color.mask_apply", 0x9fe7_78c3_0cb6_7d75, 12288),
         ("color.merge_masks", 0x9ebd_73dc_2676_7f25, 3072),
         ("motion.frame_difference", 0x31cc_a896_5166_5be8, 3072),
         ("motion.threshold_difference", 0xf816_df15_6320_d593, 3072),
         ("motion.absolute_difference", 0xb5f3_22f6_ba63_567f, 3072),
+        ("motion.scene_change", 0x6bab_b5c1_a027_f0c6, 53),
         (
             "motion.running_average_background",
             0x73f2_552d_97b9_525a,
@@ -546,6 +619,8 @@ mod tests {
         ("motion.trail", 0xeafd_0d2e_5842_f485, 3072),
         ("motion.highlight", 0xb4f1_a567_bbbd_5125, 12288),
         ("motion.regions", 0x2628_6417_4475_3cb1, 408),
+        ("region.filter.gaussian_blur", 0x92df_de68_f1a6_69d6, 3072),
+        ("region.mask.threshold", 0x81ef_f847_2ed0_1aed, 3072),
     ];
 
     #[test]
@@ -676,6 +751,23 @@ mod tests {
                 Approx::F64(name, values) => std::println!("(\"{name}\", &{values:?}),"),
             }
         }
+    }
+
+    #[test]
+    fn caller_memory_outputs_match_owned_outputs() {
+        let digests = run().expect("op set runs");
+        let hash = |name: &str| {
+            digests
+                .iter()
+                .find(|digest| digest.name == name)
+                .map(|digest| (digest.hash, digest.bytes))
+                .unwrap_or_else(|| panic!("no output {name}"))
+        };
+        assert_eq!(
+            hash("region.filter.gaussian_blur"),
+            hash("filter.gaussian_blur")
+        );
+        assert_eq!(hash("region.mask.threshold"), hash("mask.threshold"));
     }
 
     #[test]
