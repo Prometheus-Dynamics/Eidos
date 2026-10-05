@@ -12,9 +12,9 @@
 //! (nested floor division of non-negative integers).
 
 use crate::lanes::{LaneStep, run_lanes_overlapping};
+use core::marker::PhantomData;
 use eidos_core::{EidosError, EidosResult};
 use eidos_frame::vector::{I16x, U8Kernel, U8x, dispatch};
-use std::marker::PhantomData;
 
 /// One binomial kernel of `N` taps: its weights and the rounded vertical
 /// combination of `N` horizontal sums.
@@ -293,13 +293,13 @@ mod tests {
                     })
                     .collect();
                 let mut expected = vec![0u8; width];
-                scalar(std::array::from_fn(|k| rows[k].as_slice()), &mut expected);
+                scalar(core::array::from_fn(|k| rows[k].as_slice()), &mut expected);
                 let signed: Vec<Vec<i16>> = rows
                     .iter()
                     .map(|row| row.iter().map(|&value| value as i16).collect())
                     .collect();
                 let mut actual = vec![0xa5u8; width];
-                vector(std::array::from_fn(|k| signed[k].as_slice()), &mut actual);
+                vector(core::array::from_fn(|k| signed[k].as_slice()), &mut actual);
                 assert_eq!(actual, expected, "taps {N} width {width} mode {mode}");
             }
         }

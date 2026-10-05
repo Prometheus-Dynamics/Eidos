@@ -1,4 +1,6 @@
 use crate::{BorderMode, EdgeFrame, LumaFrame};
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 use eidos_core::{CvMetricsState, FourCc, FrameLease};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, eidos_core::OpParams)]

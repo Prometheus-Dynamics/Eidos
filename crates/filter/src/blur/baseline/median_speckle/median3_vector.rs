@@ -319,7 +319,7 @@ mod tests {
                         median_3x3_row_vector(rows, width, out);
                     }
                 }
-                std::hint::black_box(&dst);
+                core::hint::black_box(&dst);
                 *best = (*best).min(start.elapsed().as_micros());
             }
         }
@@ -331,7 +331,7 @@ mod tests {
         for _ in 0..30 {
             let start = std::time::Instant::now();
             median_3x3_frame_vector(&src, &mut dst, width);
-            std::hint::black_box(&dst);
+            core::hint::black_box(&dst);
             whole = whole.min(start.elapsed().as_micros());
         }
         println!("frame kernel us: {whole}");

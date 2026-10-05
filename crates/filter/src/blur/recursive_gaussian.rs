@@ -1,4 +1,6 @@
 use super::*;
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 
 impl RecursiveGaussianBlur {
     pub fn new(config: RecursiveGaussianConfig) -> Self {
@@ -20,7 +22,7 @@ impl RecursiveGaussianBlur {
             .capacity()
             .saturating_add(self.row_f32.capacity())
             .saturating_add(self.column_f32.capacity())
-            .saturating_mul(std::mem::size_of::<f32>())
+            .saturating_mul(core::mem::size_of::<f32>())
             .saturating_add(self.luma_row.capacity())
     }
 
@@ -100,7 +102,7 @@ impl RecursiveGaussianBlur {
 
 #[inline(always)]
 fn recursive_gaussian_alpha(sigma: f32) -> f32 {
-    1.0 - (-std::f32::consts::SQRT_2 / sigma.max(0.001)).exp()
+    1.0 - (-core::f32::consts::SQRT_2 / sigma.max(0.001)).exp()
 }
 
 fn recursive_smooth_line(line: &mut [f32], alpha: f32) {

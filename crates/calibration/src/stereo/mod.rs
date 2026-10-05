@@ -4,6 +4,8 @@ use crate::{
     StereoCalibrationProblem, StereoCalibrationStep, StereoCameraModel, StereoObservationPair,
     StereoSolvePlan, Translation3, UndistortMap, generate_undistort_map, se3_identity,
 };
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 
 impl StereoObservationPair {
     pub fn new(left: CalibrationView, right: CalibrationView) -> Self {

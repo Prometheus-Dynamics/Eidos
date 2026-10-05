@@ -3,6 +3,8 @@ use super::*;
 use crate::blur::{
     luma_filter_input_bytes, luma_filter_output_bytes, luma_filter_path, luma_source_path,
 };
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 use eidos_frame::row_execution::ExecutionSummary;
 use eidos_frame::window_stats::{
     ParallelWindowStats, WindowStatsBuffers, box_window_rows, window_fits,
@@ -27,11 +29,11 @@ impl RowRingMeanStddevNormalize {
     pub fn scratch_capacity_bytes(&self) -> usize {
         self.column_sums
             .capacity()
-            .saturating_mul(std::mem::size_of::<u32>())
+            .saturating_mul(core::mem::size_of::<u32>())
             .saturating_add(
                 self.column_squared_sums
                     .capacity()
-                    .saturating_mul(std::mem::size_of::<u64>()),
+                    .saturating_mul(core::mem::size_of::<u64>()),
             )
             .saturating_add(self.window.capacity_bytes())
             .saturating_add(self.parallel.capacity_bytes())

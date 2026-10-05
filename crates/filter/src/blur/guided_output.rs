@@ -11,6 +11,8 @@
 //! 0, as `as u8` makes it in the scalar pass.
 
 use eidos_core::CvBackendKind;
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 use eidos_frame::vector::{F32Of, F32x, I16x, I32Of, I32x, Lane1, U8Kernel, U8x, dispatch};
 
 /// Writes `dst[x] = round(a[x] * src[x] + b[x])` clamped to `0..=255` for
@@ -76,7 +78,7 @@ impl U8Kernel for GuidedOutput<'_> {
 /// widen in natural order, and the layer has no `f32` load that follows it.
 #[inline(always)]
 fn widened_layout<V: U8x>() -> [usize; 32] {
-    let natural: [i32; 32] = std::array::from_fn(|lane| lane as i32);
+    let natural: [i32; 32] = core::array::from_fn(|lane| lane as i32);
     let [[q0, q1], [q2, q3]] = V::load_i32_wide(&natural);
     let n = <I32Of<V> as I32x>::LANES;
     let mut positions = [0i32; 32];

@@ -9,6 +9,8 @@ use crate::{
     GradientOutputArgs, LaplacianOfGaussian, LaplacianOfGaussianConfig, NonMaxSuppression,
     NonMaxSuppressionConfig, SobelEdges,
 };
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 use eidos_core::{
     CvBackendKind, CvDimensions, CvInstrumentedOp, CvMetricsLevel, CvMetricsState, CvOperationId,
     CvOperationMetrics, CvParallelismKind, CvPathDeclaration, CvPathKind, CvPathPolicy, EidosError,
@@ -131,7 +133,7 @@ pub(crate) struct LogBand {
 impl LogBand {
     /// Bytes the rows hold.
     pub(crate) fn capacity_bytes(&self) -> usize {
-        self.blurred.capacity() + self.sums.capacity() * std::mem::size_of::<i16>()
+        self.blurred.capacity() + self.sums.capacity() * core::mem::size_of::<i16>()
     }
 }
 

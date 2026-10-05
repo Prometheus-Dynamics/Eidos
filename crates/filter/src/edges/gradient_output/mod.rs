@@ -5,6 +5,8 @@ use crate::edges::baseline::{
     gradient_output_rows_clamp_direct,
 };
 use eidos_core::CvRun;
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 use eidos_frame::derived_luma::DerivedLumaPlane;
 use eidos_frame::row_execution::ExecutionSummary;
 

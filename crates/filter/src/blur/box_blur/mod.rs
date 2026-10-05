@@ -3,7 +3,9 @@ use crate::blur::baseline::{
     ParallelBlurExecution, blur_rows, box_3x3_vector_route_applies, box_blur_rows_3x3_clamp_vector,
     try_blur_rows_3x3_clamp_parallel, try_box_ring_parallel,
 };
-use std::mem::size_of;
+use core::mem::size_of;
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 impl BoxBlur {
     pub fn new(config: BlurConfig) -> Self {
         Self {

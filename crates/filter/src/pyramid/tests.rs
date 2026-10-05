@@ -213,8 +213,8 @@ fn assert_fused_matches_fallback(
 
     let context = format!("{format:?} {width}x{height} {border:?}");
     assert_eq!(
-        tight_result.as_ref().err().map(std::mem::discriminant),
-        padded_result.as_ref().err().map(std::mem::discriminant),
+        tight_result.as_ref().err().map(core::mem::discriminant),
+        padded_result.as_ref().err().map(core::mem::discriminant),
         "result mismatch for {context}: {tight_result:?} / {padded_result:?}"
     );
     if tight_result.is_ok() {

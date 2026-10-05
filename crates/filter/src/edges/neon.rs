@@ -1,7 +1,7 @@
 #![allow(unsafe_code)]
 #![allow(unsafe_op_in_unsafe_fn)]
 
-use std::arch::aarch64::{
+use core::arch::aarch64::{
     int16x8_t, uint16x8_t, vaddq_s16, vaddq_u16, vandq_u16, vbicq_u16, vcgtq_u16, vdupq_n_s16,
     vdupq_n_u16, vget_high_u8, vget_low_u8, vld1_u8, vld1q_u8, vld1q_u16, vmovl_u8, vqmovn_u16,
     vqmovun_s16, vreinterpretq_s16_u16, vshlq_n_u16, vshrq_n_u16, vst1_u8, vst1q_u16, vsubq_s16,
@@ -324,7 +324,7 @@ fn radius2_scalar(row: &[u8], x: usize) -> u16 {
 
 #[inline(always)]
 fn vreinterpretq_u16_s16(value: int16x8_t) -> uint16x8_t {
-    unsafe { std::arch::aarch64::vreinterpretq_u16_s16(value) }
+    unsafe { core::arch::aarch64::vreinterpretq_u16_s16(value) }
 }
 
 #[cfg(test)]

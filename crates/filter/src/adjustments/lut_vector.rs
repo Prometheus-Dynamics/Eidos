@@ -42,7 +42,7 @@ mod tests {
 
     #[test]
     fn vector_lookup_matches_the_table_for_every_value_and_tail() {
-        let table: [u8; 256] = std::array::from_fn(|v| (v as u8).wrapping_mul(167) ^ 0x5A);
+        let table: [u8; 256] = core::array::from_fn(|v| (v as u8).wrapping_mul(167) ^ 0x5A);
         for len in (0..70).chain([256, 1000]) {
             let src: Vec<u8> = (0..len).map(|i| (i * 97 + len) as u8).collect();
             let mut row = src.clone();

@@ -1,8 +1,10 @@
 use super::*;
 use crate::edges::baseline::{gaussian_to_buffer, gaussian_to_buffer_luma_clamp};
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
+use eidos_core::time::Instant;
 #[cfg(feature = "rayon")]
 use rayon::prelude::*;
-use std::time::Instant;
 
 #[cfg(all(
     feature = "simd",
@@ -53,14 +55,14 @@ impl DifferenceOfGaussians {
         self.luma.capacity()
             + self.small.capacity()
             + self.large.capacity()
-            + self.gaussian_sums.capacity() * std::mem::size_of::<u32>()
-            + self.gaussian_vertical_sums.capacity() * std::mem::size_of::<u32>()
-            + self.small_horizontal_ring.capacity() * std::mem::size_of::<DogSum>()
-            + self.large_horizontal_ring.capacity() * std::mem::size_of::<DogSum>()
-            + self.small_ring_tags.capacity() * std::mem::size_of::<usize>()
-            + self.large_ring_tags.capacity() * std::mem::size_of::<usize>()
+            + self.gaussian_sums.capacity() * core::mem::size_of::<u32>()
+            + self.gaussian_vertical_sums.capacity() * core::mem::size_of::<u32>()
+            + self.small_horizontal_ring.capacity() * core::mem::size_of::<DogSum>()
+            + self.large_horizontal_ring.capacity() * core::mem::size_of::<DogSum>()
+            + self.small_ring_tags.capacity() * core::mem::size_of::<usize>()
+            + self.large_ring_tags.capacity() * core::mem::size_of::<usize>()
             + self.packed_luma_ring.capacity()
-            + self.packed_luma_tags.capacity() * std::mem::size_of::<usize>()
+            + self.packed_luma_tags.capacity() * core::mem::size_of::<usize>()
     }
 
     pub fn retained_capacity_bytes(&self) -> usize {

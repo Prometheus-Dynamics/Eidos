@@ -1,4 +1,6 @@
 pub(crate) use super::*;
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 
 /// Writes one output row for an owned f32 plan without shared mutable scratch.
 pub(crate) fn convolve_f32_row(

@@ -1,4 +1,6 @@
 pub(crate) use super::*;
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 
 mod vector;
 use vector::box_ring_rows;
@@ -941,7 +943,7 @@ pub(crate) fn try_blur_rows_3x3_clamp_parallel(
         let report = report?;
         debug_assert!(report.used_rayon());
         let transient_scratch_bytes = scratch_len
-            .saturating_mul(std::mem::size_of::<u16>())
+            .saturating_mul(core::mem::size_of::<u16>())
             .saturating_mul(report.worker_threads());
         Ok(Some((
             ParallelBlurExecution {

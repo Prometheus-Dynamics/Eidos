@@ -16,7 +16,17 @@
 //!
 //! The op set grows with the op crates' ports; today it covers the
 //! foundations: frame access and allocation, sampling (grid, patch) and
-//! the catalog with its derives.
+//! the catalog with its derives; every one-frame filter op; and the
+//! calibration residuals, homography and Rodrigues rotation.
+//!
+//! Exact and within tolerance: every digest in the test's `EXPECTED` is
+//! byte-identical between the builds. The ops whose output goes through
+//! transcendental math ([`ops_filter::TOLERANT`], and the Rodrigues
+//! rotation) are not digested: [`run_tolerant`] returns their outputs, and
+//! the test compares them with the std build's recorded outputs (in
+//! `reference/`), exactly with std and within tolerance without (one level
+//! per byte; a few ulp per `f64`), since libm may round the last bit
+//! differently from the platform's math library.
 #![cfg_attr(not(test), no_std)]
 
 extern crate alloc;
@@ -30,6 +40,9 @@ use eidos_core::{
     ColorSpace, EidosResult, FourCc, FrameLease, FrameMeta, MediaFormat, PlaneLayout, Resolution,
 };
 use styx_core::buffer::MemoryRegion;
+
+mod ops_calibration;
+pub mod ops_filter;
 
 /// Width of the test frame.
 pub const WIDTH: u32 = 64;
@@ -87,17 +100,72 @@ pub struct Digest {
 
 /// FNV-1a over `frame`'s visible bytes, row by row.
 pub fn digest(name: &'static str, frame: &FrameLease) -> EidosResult<Digest> {
+    digest_frames(name, [frame])
+}
+
+/// FNV-1a over `frames`' visible bytes, frame by frame, row by row.
+pub fn digest_frames<'a>(
+    name: &'static str,
+    frames: impl IntoIterator<Item = &'a FrameLease>,
+) -> EidosResult<Digest> {
+    Ok(digest_bytes(name, &frame_bytes(frames)?))
+}
+
+/// FNV-1a over `bytes`.
+pub fn digest_bytes(name: &'static str, bytes: &[u8]) -> Digest {
     let mut hash = 0xcbf2_9ce4_8422_2325u64;
-    let mut bytes = 0usize;
-    for plane in 0..frame.planes().len() {
-        for row in frame.visible_rows(plane)?.iter() {
-            for &byte in row.data() {
-                hash = (hash ^ u64::from(byte)).wrapping_mul(0x0000_0100_0000_01b3);
+    for &byte in bytes {
+        hash = (hash ^ u64::from(byte)).wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    Digest {
+        name,
+        hash,
+        bytes: bytes.len(),
+    }
+}
+
+/// `frames`' visible bytes, frame by frame, plane by plane, row by row.
+pub fn frame_bytes<'a>(frames: impl IntoIterator<Item = &'a FrameLease>) -> EidosResult<Vec<u8>> {
+    let mut bytes = Vec::new();
+    for frame in frames {
+        for plane in 0..frame.planes().len() {
+            for row in frame.visible_rows(plane)?.iter() {
+                bytes.extend_from_slice(row.data());
             }
-            bytes += row.data().len();
         }
     }
-    Ok(Digest { name, hash, bytes })
+    Ok(bytes)
+}
+
+/// An output compared within tolerance: its op goes through transcendental
+/// math, which libm (without std) may round differently from std in the
+/// last bit.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Approx {
+    /// Frame bytes, within one level each.
+    Bytes(&'static str, Vec<u8>),
+    /// Values, within a few ulp each.
+    F64(&'static str, Vec<f64>),
+}
+
+impl Approx {
+    /// What produced it.
+    pub fn name(&self) -> &'static str {
+        match self {
+            Self::Bytes(name, _) | Self::F64(name, _) => name,
+        }
+    }
+}
+
+/// Runs the ops whose outputs are compared within tolerance and returns
+/// those outputs. ([`run`] runs them too, for the bare-metal image, but
+/// leaves them out of its digests.)
+pub fn run_tolerant() -> EidosResult<Vec<Approx>> {
+    let copy = owned_copy(&source_frame())?;
+    let mut approx = Vec::new();
+    ops_filter::run(&copy, &mut Vec::new(), &mut approx)?;
+    ops_calibration::run(&mut Vec::new(), &mut approx)?;
+    Ok(approx)
 }
 
 /// The catalog descriptor named `name` among `catalog`.
@@ -148,6 +216,16 @@ pub enum SmokeMode {
     Second,
 }
 
+/// An owned R8 copy of `src` (eidos-frame's allocation).
+fn owned_copy(src: &FrameLease) -> EidosResult<FrameLease> {
+    let mut copy = eidos_frame::allocate(FourCc::R8, WIDTH, HEIGHT)?;
+    let rows: Vec<&[u8]> = src.visible_rows(0)?.iter().map(|row| row.data()).collect();
+    copy.visible_rows_mut(0)?.for_each_row_mut(|y, mut row| {
+        row.data().copy_from_slice(rows[y]);
+    });
+    Ok(copy)
+}
+
 /// Runs the op set and digests every output.
 pub fn run() -> EidosResult<Vec<Digest>> {
     let src = source_frame();
@@ -160,13 +238,7 @@ pub fn run() -> EidosResult<Vec<Digest>> {
     assert_eq!(params.mode, SmokeMode::Second);
 
     // eidos-frame: an owned copy of the region frame.
-    let mut copy = eidos_frame::allocate(FourCc::R8, WIDTH, HEIGHT)?;
-    {
-        let rows: Vec<&[u8]> = src.visible_rows(0)?.iter().map(|row| row.data()).collect();
-        copy.visible_rows_mut(0)?.for_each_row_mut(|y, mut row| {
-            row.data().copy_from_slice(rows[y]);
-        });
-    }
+    let copy = owned_copy(&src)?;
     digests.push(digest("direct.frame_copy", &copy)?);
 
     // eidos-sampling through the catalog.
@@ -191,6 +263,13 @@ pub fn run() -> EidosResult<Vec<Digest>> {
         let out = apply_frame_op(patch, &params, &frame_input)?;
         digests.push(digest("sampling.patch", &out)?);
     }
+
+    // eidos-filter and eidos-calibration (the tolerant outputs are
+    // `run_tolerant`'s). The filters read the owned copy: Styx cannot tell
+    // whether a region frame aliases an owned one (`AliasUnknown`), and
+    // the filters that check source/destination aliasing refuse it.
+    ops_filter::run(&copy, &mut digests, &mut Vec::new())?;
+    ops_calibration::run(&mut digests, &mut Vec::new())?;
     Ok(digests)
 }
 
@@ -205,6 +284,61 @@ mod tests {
         ("direct.frame_copy", 0xe32b_0086_7e1b_8665, 3072),
         ("sampling.grid", 0x3365_e5ff_7b44_4e30, 80),
         ("sampling.patch", 0x13b3_744c_2cf2_5abd, 1024),
+        ("filter.gaussian_blur", 0x92df_de68_f1a6_69d6, 3072),
+        ("filter.box_blur", 0x603a_8884_ee04_f72d, 3072),
+        ("filter.median_blur", 0x2ac8_6bab_b80a_92b7, 3072),
+        ("filter.fast_guided", 0xaf64_14c3_b241_3a82, 3072),
+        ("filter.local", 0x2ac8_6bab_b80a_92b7, 3072),
+        ("filter.speckle_denoise", 0x0e96_58f4_6c3a_8515, 3072),
+        (
+            "filter.difference_of_gaussians",
+            0x236b_119e_649b_1e3e,
+            3072,
+        ),
+        ("filter.convolve", 0xc4dd_6bee_df07_f434, 3072),
+        ("filter.equalize_histogram", 0xc6d0_34b6_3572_1d79, 3072),
+        ("filter.contrast_stretch", 0xa70a_c566_912a_a96a, 3072),
+        ("filter.min_max_normalize", 0xd28d_2357_02b5_48c9, 3072),
+        (
+            "filter.tile_percentile_stretch",
+            0x5be3_055f_1d73_38e2,
+            3072,
+        ),
+        (
+            "filter.tile_mean_stddev_normalize",
+            0x3c51_1e21_f8c4_cecd,
+            3072,
+        ),
+        (
+            "filter.tile_mean_stddev_normalize_fixed",
+            0x3c51_1e21_f8c4_cecd,
+            3072,
+        ),
+        (
+            "filter.integral_mean_stddev_normalize",
+            0xcaa6_3b42_ba5e_74b8,
+            3072,
+        ),
+        (
+            "filter.row_ring_mean_stddev_normalize",
+            0xcaa6_3b42_ba5e_74b8,
+            3072,
+        ),
+        ("filter.tile_gain_map", 0xeed2_502a_12f5_d7d9, 3072),
+        ("filter.clahe", 0x430f_7596_48a7_9270, 3072),
+        ("filter.clahe64", 0x0b61_a144_31f9_61be, 3072),
+        ("filter.unsharp_mask", 0xe19d_1499_ce27_4bf3, 3072),
+        ("filter.high_boost", 0xaa2c_4a62_a1de_0eda, 3072),
+        ("filter.sobel", 0xab70_0289_2fba_9c3f, 3072),
+        ("filter.edges", 0xab70_0289_2fba_9c3f, 3072),
+        ("filter.laplacian_of_gaussian", 0x17d2_b63e_3aee_c2b3, 3072),
+        ("filter.pyramid", 0xd64f_fe78_e3a1_109d, 4032),
+        (
+            "calibration.reprojection_residuals",
+            0x44ff_f733_4d57_4715,
+            200,
+        ),
+        ("direct.estimate_homography", 0x0f89_cd15_89fe_1436, 72),
     ];
 
     #[test]
@@ -221,6 +355,117 @@ mod tests {
                 .find(|digest| digest.name == name)
                 .unwrap_or_else(|| panic!("no output {name}"));
             assert_eq!((digest.hash, digest.bytes), (hash, bytes), "{name}");
+        }
+    }
+
+    /// The std build's outputs of the tolerant ops: `reference/<name>.bin`
+    /// for frames (written by `record_tolerant_references`), the values
+    /// here for `f64`s.
+    fn reference_bytes(name: &str) -> Option<&'static [u8]> {
+        Some(match name {
+            "filter.gamma" => include_bytes!("../reference/filter.gamma.bin"),
+            "filter.log_intensity" => include_bytes!("../reference/filter.log_intensity.bin"),
+            "filter.bilateral" => include_bytes!("../reference/filter.bilateral.bin"),
+            "filter.recursive_gaussian" => {
+                include_bytes!("../reference/filter.recursive_gaussian.bin")
+            }
+            "filter.gradient" => include_bytes!("../reference/filter.gradient.bin"),
+            "filter.non_max_suppression" => {
+                include_bytes!("../reference/filter.non_max_suppression.bin")
+            }
+            _ => return None,
+        })
+    }
+
+    const REFERENCE_F64: &[(&str, &[f64])] = &[(
+        "direct.rodrigues_to_matrix",
+        &[
+            0.9357548032779188,
+            -0.3029327134026371,
+            -0.18054007669439776,
+            0.28316496056507373,
+            0.9505806179060914,
+            -0.12733457491763028,
+            0.21019170595074288,
+            0.06803131640494002,
+            0.9752903089530457,
+        ],
+    )];
+
+    /// Bytes a no_std output may differ from std's by (one quantization
+    /// level), and `f64` ulps relative to the value's magnitude.
+    const BYTE_TOLERANCE: u8 = 1;
+    const F64_ULPS: f64 = 4.0;
+
+    #[test]
+    #[allow(clippy::print_stdout, reason = "how far no_std is from std")]
+    fn tolerant_outputs_match_the_std_build() {
+        let approx = run_tolerant().expect("tolerant op set runs");
+        let exact = cfg!(feature = "std");
+        for output in &approx {
+            match output {
+                Approx::Bytes(name, bytes) => {
+                    let reference =
+                        reference_bytes(name).unwrap_or_else(|| panic!("no reference for {name}"));
+                    assert_eq!(bytes.len(), reference.len(), "{name}");
+                    let differing = bytes.iter().zip(reference).filter(|(a, b)| a != b).count();
+                    let worst = bytes
+                        .iter()
+                        .zip(reference)
+                        .map(|(a, b)| a.abs_diff(*b))
+                        .max()
+                        .unwrap_or(0);
+                    std::println!("{name:<28} {differing} bytes differ, by at most {worst}");
+                    if exact {
+                        assert_eq!(bytes.as_slice(), reference, "{name}: std must be exact");
+                    } else {
+                        assert!(worst <= BYTE_TOLERANCE, "{name}: off by {worst}");
+                    }
+                }
+                Approx::F64(name, values) => {
+                    let reference = REFERENCE_F64
+                        .iter()
+                        .find(|(n, _)| n == name)
+                        .unwrap_or_else(|| panic!("no reference for {name}"))
+                        .1;
+                    std::println!("{name:<28} {values:?}");
+                    assert_eq!(values.len(), reference.len(), "{name}");
+                    for (value, reference) in values.iter().zip(reference) {
+                        if exact {
+                            assert_eq!(value.to_bits(), reference.to_bits(), "{name}");
+                        } else {
+                            let bound = F64_ULPS * f64::EPSILON * reference.abs().max(1.0);
+                            assert!(
+                                (value - reference).abs() <= bound,
+                                "{name}: {value} vs {reference}"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+        let names: Vec<&str> = approx.iter().map(Approx::name).collect();
+        for name in ops_filter::TOLERANT {
+            assert!(names.contains(name), "{name} did not run");
+        }
+    }
+
+    /// Writes `reference/` from the std build:
+    /// `cargo test -p eidos-nostd-smoke --features std -- --ignored record`.
+    #[test]
+    #[ignore = "records the std build's outputs"]
+    #[cfg(feature = "std")]
+    #[allow(clippy::print_stdout, reason = "the f64 references, to paste")]
+    fn record_tolerant_references() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("reference");
+        std::fs::create_dir_all(&dir).expect("reference dir");
+        for output in run_tolerant().expect("tolerant op set runs") {
+            match output {
+                Approx::Bytes(name, bytes) => {
+                    std::fs::write(dir.join(std::format!("{name}.bin")), bytes).expect("write");
+                }
+                Approx::F64(name, values) => std::println!("(\"{name}\", &{values:?}),"),
+            }
         }
     }
 

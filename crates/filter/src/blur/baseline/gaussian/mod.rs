@@ -1,8 +1,10 @@
 pub(crate) use super::*;
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 mod binomial;
 #[cfg(feature = "rayon")]
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::Instant;
+use eidos_core::sync::{AtomicU64, Ordering};
+use eidos_core::time::Instant;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct GaussianStageTimings {
@@ -498,7 +500,7 @@ pub(crate) fn separable_clamp_ring_rows_parallel<T: Copy + Default + Send, const
             report,
             transient_scratch_bytes: width
                 .saturating_mul(N)
-                .saturating_mul(std::mem::size_of::<T>())
+                .saturating_mul(core::mem::size_of::<T>())
                 .saturating_mul(report.worker_threads()),
         }))
     }
@@ -522,11 +524,11 @@ impl<T> RingBand<T> {
     pub(crate) fn capacity_bytes(&self) -> usize {
         self.sums
             .capacity()
-            .saturating_mul(std::mem::size_of::<T>())
+            .saturating_mul(core::mem::size_of::<T>())
             + self
                 .tags
                 .capacity()
-                .saturating_mul(std::mem::size_of::<usize>())
+                .saturating_mul(core::mem::size_of::<usize>())
     }
 }
 
@@ -1179,7 +1181,7 @@ pub(crate) fn try_gaussian_blur_rows_3x3_parallel(
             .saturating_add(u128::from(vertical_output_ns.load(Ordering::Relaxed)));
         debug_assert!(report.used_rayon());
         let transient_scratch_bytes = scratch_len
-            .saturating_mul(std::mem::size_of::<u16>())
+            .saturating_mul(core::mem::size_of::<u16>())
             .saturating_mul(report.worker_threads());
         Ok(Some(ParallelBlurExecution {
             report,

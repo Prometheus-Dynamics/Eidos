@@ -2,7 +2,9 @@ use super::*;
 use crate::blur::baseline::{
     BilateralStageTimings, bilateral_rows, try_bilateral_rows_parallel, validate_positive_sigma,
 };
-use std::time::Instant;
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
+use eidos_core::time::Instant;
 impl BilateralFilter {
     pub fn new(config: BilateralConfig) -> Self {
         Self {
@@ -25,17 +27,17 @@ impl BilateralFilter {
         self.spatial_weights
             .capacity()
             .saturating_add(self.range_weights.capacity())
-            .saturating_mul(std::mem::size_of::<f32>())
+            .saturating_mul(core::mem::size_of::<f32>())
             .saturating_add(
                 self.fixed_weights
                     .capacity()
-                    .saturating_mul(std::mem::size_of::<u32>()),
+                    .saturating_mul(core::mem::size_of::<u32>()),
             )
             .saturating_add(self.luma_ring.capacity())
             .saturating_add(
                 self.luma_tags
                     .capacity()
-                    .saturating_mul(std::mem::size_of::<usize>()),
+                    .saturating_mul(core::mem::size_of::<usize>()),
             )
     }
 

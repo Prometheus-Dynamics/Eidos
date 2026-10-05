@@ -30,7 +30,7 @@ pub(crate) fn f32_vector_route(config: &F32KernelConfig) -> bool {
 }
 
 /// The output columns whose taps all fall inside a row `width` long.
-pub(crate) fn interior_columns(config: &F32KernelConfig, width: usize) -> std::ops::Range<usize> {
+pub(crate) fn interior_columns(config: &F32KernelConfig, width: usize) -> core::ops::Range<usize> {
     let right = config.width - 1 - config.anchor_x;
     let end = width.saturating_sub(right);
     config.anchor_x.min(end)..end
@@ -43,7 +43,7 @@ pub(crate) fn convolve_f32_interior(
     config: &F32KernelConfig,
     rows: &[&[u8]],
     dst: &mut [u8],
-) -> std::ops::Range<usize> {
+) -> core::ops::Range<usize> {
     let width = dst.len();
     let interior = interior_columns(config, width);
     if interior.is_empty() {

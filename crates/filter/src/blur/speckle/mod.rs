@@ -2,8 +2,10 @@ use super::*;
 use crate::blur::baseline::{
     Speckle3x3PairScratch, speckle_adjacent_rows_3x3, speckle_independent_row, speckle_rows,
 };
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
+use eidos_core::time::Instant;
 use eidos_frame::row_execution;
-use std::time::Instant;
 
 luma_filter_paths!(
     SPECKLE_DENOISE_PATHS,

@@ -1,4 +1,6 @@
 use super::*;
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 
 impl GammaCorrection {
     pub fn new(config: GammaConfig) -> Self {
@@ -27,7 +29,7 @@ impl GammaCorrection {
     }
 
     pub fn retained_capacity_bytes(&self) -> usize {
-        std::mem::size_of_val(&self.table)
+        core::mem::size_of_val(&self.table)
     }
 
     pub fn apply(&mut self, args: LumaInPlaceArgs<'_>) -> EidosResult<()> {

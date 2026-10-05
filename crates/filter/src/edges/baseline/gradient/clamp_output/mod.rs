@@ -1,4 +1,6 @@
 use super::*;
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 pub(crate) fn gradient_output_rows_clamp(
     src: LumaRows<'_>,
     magnitude: &mut eidos_core::VisibleRowsMut<'_>,

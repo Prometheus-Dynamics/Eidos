@@ -6,6 +6,8 @@
 //! [`round_to_u8`].
 
 use crate::lanes::round_to_u8;
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 use eidos_frame::vector::{F32Of, F32x, I32Of, I32x, U8x};
 use eidos_frame::window_stats::{WindowRule, mean_variance};
 

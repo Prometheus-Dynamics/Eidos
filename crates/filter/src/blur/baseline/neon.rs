@@ -1,7 +1,7 @@
 #![allow(unsafe_code)]
 #![allow(unsafe_op_in_unsafe_fn)]
 
-use std::arch::aarch64::{
+use core::arch::aarch64::{
     uint16x8_t, vaddq_u16, vcombine_u16, vdupq_n_u16, vget_high_u8, vget_high_u16, vget_low_u8,
     vget_low_u16, vld1q_u8, vld1q_u16, vld2q_u8, vmovl_u8, vmull_n_u16, vqmovn_u16, vshlq_n_u16,
     vshrn_n_u32, vshrq_n_u16, vst1_u8, vst1q_u16,
@@ -192,9 +192,9 @@ unsafe fn box_3tap_vertical_row_u16_neon(row0: &[u16], row1: &[u16], row2: &[u16
 
 #[inline(always)]
 unsafe fn store_horizontal_3tap_u8x16(
-    left: std::arch::aarch64::uint8x16_t,
-    center: std::arch::aarch64::uint8x16_t,
-    right: std::arch::aarch64::uint8x16_t,
+    left: core::arch::aarch64::uint8x16_t,
+    center: core::arch::aarch64::uint8x16_t,
+    right: core::arch::aarch64::uint8x16_t,
     out: &mut [u16],
     x: usize,
 ) {
@@ -214,9 +214,9 @@ unsafe fn store_horizontal_3tap_u8x16(
 
 #[inline(always)]
 unsafe fn store_box_3tap_u8x16(
-    left: std::arch::aarch64::uint8x16_t,
-    center: std::arch::aarch64::uint8x16_t,
-    right: std::arch::aarch64::uint8x16_t,
+    left: core::arch::aarch64::uint8x16_t,
+    center: core::arch::aarch64::uint8x16_t,
+    right: core::arch::aarch64::uint8x16_t,
     out: &mut [u16],
     x: usize,
 ) {

@@ -10,6 +10,8 @@
 use super::baseline::{GaussianBlendLinearMode, blend_gaussian_linear_value};
 use crate::lanes::{LaneStep, run_lanes, shifted_views};
 use eidos_core::CvBackendKind;
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 use eidos_frame::backend_tally::tally;
 use eidos_frame::row_execution;
 use eidos_frame::vector::{I16x, U8Kernel, U8x, dispatch};
@@ -180,7 +182,7 @@ struct Blend<'a, R> {
     /// Each row's taps at columns `x - 1`, `x` and `x + 1` of the interior.
     taps: [[&'a [u8]; 3]; 3],
     dst: &'a mut [u8],
-    rule: std::marker::PhantomData<R>,
+    rule: core::marker::PhantomData<R>,
 }
 
 impl<'a, R> Blend<'a, R> {
@@ -189,7 +191,7 @@ impl<'a, R> Blend<'a, R> {
         Self {
             taps: rows.map(|row| shifted_views(row, count)),
             dst,
-            rule: std::marker::PhantomData,
+            rule: core::marker::PhantomData,
         }
     }
 }

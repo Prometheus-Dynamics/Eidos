@@ -1,9 +1,11 @@
 use super::*;
 use crate::blur::guided_output::{guided_output_pixel, guided_output_row};
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
+use eidos_core::time::Instant;
 use eidos_frame::row_execution;
 #[cfg(feature = "rayon")]
 use rayon::prelude::*;
-use std::time::Instant;
 
 const FAST_GUIDED_FILTER_PATHS: &[CvPathDeclaration] = &[
     fast_guided_filter_path(FourCc::R8, FourCc::R8),
@@ -49,27 +51,27 @@ impl FastGuidedFilter {
             .saturating_add(
                 self.integral
                     .capacity()
-                    .saturating_mul(std::mem::size_of::<u32>()),
+                    .saturating_mul(core::mem::size_of::<u32>()),
             )
             .saturating_add(
                 self.squared_integral
                     .capacity()
-                    .saturating_mul(std::mem::size_of::<u64>()),
+                    .saturating_mul(core::mem::size_of::<u64>()),
             )
             .saturating_add(
                 self.coeff_a
                     .capacity()
-                    .saturating_mul(std::mem::size_of::<f32>()),
+                    .saturating_mul(core::mem::size_of::<f32>()),
             )
             .saturating_add(
                 self.coeff_b
                     .capacity()
-                    .saturating_mul(std::mem::size_of::<f32>()),
+                    .saturating_mul(core::mem::size_of::<f32>()),
             )
             .saturating_add(
                 self.f32_integral
                     .capacity()
-                    .saturating_mul(std::mem::size_of::<f32>()),
+                    .saturating_mul(core::mem::size_of::<f32>()),
             )
     }
 

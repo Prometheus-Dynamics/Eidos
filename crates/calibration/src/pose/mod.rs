@@ -5,6 +5,8 @@ use crate::{
     Quaternion, Rotation3, RotationMatrix3, Se3Transform, Translation3, apply_homography,
     estimate_homography, estimate_homography_ransac, homography::solve_linear_8x8, undistort_iter,
 };
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 
 impl MarkerMap {
     pub fn marker(&self, id: u32) -> Option<&MarkerDefinition> {

@@ -1,6 +1,8 @@
 use super::tile_parallel::{SumSquares, TileBands, TileGrid};
 use super::tile_vector::{AffineF32, AffineQ16, map_tiles_row};
 use super::*;
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 use eidos_frame::row_execution::ExecutionSummary;
 
 impl TileMeanStddevNormalize {

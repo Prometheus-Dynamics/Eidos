@@ -1,4 +1,6 @@
 pub(crate) use super::*;
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 pub(crate) fn is_i16_cross_sharpen(config: ConvolutionConfig) -> bool {
     config.divisor == 1
         && config.offset == 0

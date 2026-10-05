@@ -11,7 +11,7 @@ set -euo pipefail
 root_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$root_dir"
 
-crates=(eidos-core eidos-scratch eidos-frame eidos-sampling eidos-geometry eidos-nostd-smoke)
+crates=(eidos-core eidos-scratch eidos-frame eidos-sampling eidos-filter eidos-calibration eidos-geometry eidos-nostd-smoke)
 package_args=()
 for crate in "${crates[@]}"; do
     package_args+=(-p "$crate")
@@ -50,8 +50,13 @@ fi
 # thread: without std, backend_tally's count is one global value (a no_std
 # build has no threads), so parallel test threads would see each other's
 # notes.
+#
+# Only crates whose dev-dependencies leave `std` off belong here: a crate
+# that tests through eidos-test-fixtures (std-only; eidos-filter, -motion,
+# -color, -geometry) turns `std` back on for every crate in the same cargo
+# run. Those crates' no_std paths run through the smoke op set below.
 echo "==> host tests without std"
-cargo test --locked --no-default-features -p eidos-core -p eidos-scratch -p eidos-frame \
+cargo test --locked --no-default-features -p eidos-core -p eidos-scratch -p eidos-frame -p eidos-calibration \
     -- --test-threads=1
 cargo test --locked --no-default-features --features x86,simd -p eidos-frame -p eidos-scratch \
     -- --test-threads=1

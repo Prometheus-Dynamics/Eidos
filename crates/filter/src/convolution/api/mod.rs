@@ -5,6 +5,8 @@ pub(crate) use crate::{
     FrameToFrameArgs, KernelNormalization,
 };
 pub(crate) use eidos_core::EidosError;
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 pub(crate) use eidos_frame::{
     LumaPolicy, LumaRow, LumaRows, LumaSourceKind, PackedChannels, luma_source,
     validate_no_alias_if_required, validate_same_dimensions, validate_writable,
@@ -31,7 +33,7 @@ impl ConvolveLuma {
     pub fn scratch_capacity_bytes(&self) -> usize {
         self.luma_ring
             .capacity()
-            .saturating_add(self.luma_tags.capacity() * std::mem::size_of::<usize>())
+            .saturating_add(self.luma_tags.capacity() * core::mem::size_of::<usize>())
             .saturating_add(self.derived_luma.capacity_bytes())
     }
 
@@ -171,7 +173,7 @@ impl ConvolveLumaF32 {
     pub fn scratch_capacity_bytes(&self) -> usize {
         self.luma_ring
             .capacity()
-            .saturating_add(self.luma_tags.capacity() * std::mem::size_of::<usize>())
+            .saturating_add(self.luma_tags.capacity() * core::mem::size_of::<usize>())
             .saturating_add(self.derived_luma.capacity_bytes())
     }
 

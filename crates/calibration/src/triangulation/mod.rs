@@ -1,4 +1,6 @@
 use crate::{CalibrationSolveError, Point2, Point3, ProjectionMatrix3x4, TriangulatedPoint};
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 
 impl ProjectionMatrix3x4 {
     pub fn new(m: [[f64; 4]; 3]) -> Self {

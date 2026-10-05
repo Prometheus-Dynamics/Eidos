@@ -4,7 +4,9 @@ use crate::adjustments::baseline::{
     blend_gaussian_3x3_clamp_linear_in_place, gaussian_blur_into_scratch,
     try_blend_gaussian_3x3_clamp_parallel_in_place,
 };
-use std::time::Instant;
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
+use eidos_core::time::Instant;
 
 impl HighBoostSharpen {
     pub fn new(config: HighBoostConfig) -> Self {
@@ -31,8 +33,8 @@ impl HighBoostSharpen {
     pub fn scratch_capacity_bytes(&self) -> usize {
         self.blurred
             .capacity()
-            .saturating_add(self.kernel.capacity() * std::mem::size_of::<u32>())
-            .saturating_add(self.horizontal_sums.capacity() * std::mem::size_of::<u16>())
+            .saturating_add(self.kernel.capacity() * core::mem::size_of::<u32>())
+            .saturating_add(self.horizontal_sums.capacity() * core::mem::size_of::<u16>())
             .saturating_add(self.source_rows.capacity())
             .saturating_add(self.blend_table.capacity())
     }
