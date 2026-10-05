@@ -70,6 +70,26 @@ impl<'a> StridedLuma<'a> {
         ((sum + 4) / 9) as u8
     }
 
+    /// Whether every pixel within one of the box `[x0, x1] x [y0, y1]` is in
+    /// the plane, so [`Self::mean3x3_interior`] may sample anywhere in it.
+    #[inline(always)]
+    pub(crate) fn box_is_interior(&self, x0: i32, y0: i32, x1: i32, y1: i32) -> bool {
+        x0 >= 1 && y0 >= 1 && x1 + 1 < self.width as i32 && y1 + 1 < self.height as i32
+    }
+
+    /// [`Self::mean3x3`] for a centre whose 3x3 neighbourhood is in the
+    /// plane (no clamping needed, so none is done).
+    #[inline(always)]
+    pub(crate) fn mean3x3_interior(&self, sx: i32, sy: i32) -> u8 {
+        let top = (sy as usize - 1) * self.stride + sx as usize - 1;
+        let rows = &self.data[top..top + 2 * self.stride + 3];
+        let row = |offset: usize| {
+            u16::from(rows[offset]) + u16::from(rows[offset + 1]) + u16::from(rows[offset + 2])
+        };
+        let sum = row(0) + row(self.stride) + row(2 * self.stride);
+        ((sum + 4) / 9) as u8
+    }
+
     /// Bilinear sample at `(x, y)`, pixel centres at integer coordinates;
     /// positions outside the plane clamp to the edge. Not rounded.
     #[inline(always)]

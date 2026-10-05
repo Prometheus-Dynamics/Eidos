@@ -27,9 +27,19 @@ pub struct DecodedMarker {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DecodeReject {
-    WrongSize { expected: u8, actual: u8 },
-    TooManyCorrections { best_distance: u8, max: u8 },
+    WrongSize {
+        expected: u8,
+        actual: u8,
+    },
+    TooManyCorrections {
+        best_distance: u8,
+        max: u8,
+    },
     EmptyDictionary,
+    /// More than [`MAX_BRIGHT_BORDER_PERCENT`] of the sampled border reads
+    /// bright at the grid's Otsu level, so no dictionary lookup was made
+    /// ([`QuadDecodePolicy::require_dark_border`]).
+    BorderNotDark,
 }
 
 pub struct QuadDecoder {
@@ -166,6 +176,12 @@ pub struct QuadDecodePolicy {
     /// ([`QuadDetectionDecoder::with_weak_decode_refine`] with
     /// [`crate::CornerRefinerConfig::DEFAULT`]).
     pub refine_weak: bool,
+    /// With [`BitGridSampleMode::Mean3x3Otsu`], reject a quad before the
+    /// dictionary lookup when more than [`MAX_BRIGHT_BORDER_PERCENT`] of its
+    /// border cells read bright at the grid's Otsu level: a marker's border
+    /// is dark, and validation would reject such a decode anyway (it allows
+    /// 35 % at its own level). Most background candidates stop here.
+    pub require_dark_border: bool,
 }
 
 impl QuadDecodePolicy {
@@ -177,6 +193,7 @@ impl QuadDecodePolicy {
         threshold: 128,
         validation: Some(MarkerValidationConfig::DEFAULT),
         refine_weak: true,
+        require_dark_border: true,
     };
 
     /// The decoder default before the per-quad adaptive default: one pixel
@@ -186,6 +203,7 @@ impl QuadDecodePolicy {
         threshold: 128,
         validation: None,
         refine_weak: false,
+        require_dark_border: false,
     };
 }
 
@@ -274,6 +292,8 @@ pub struct DecodeQuadsReport {
     pub weak_refine_count: usize,
     /// Of those, the ones that decoded.
     pub weak_refine_improved_count: usize,
+    /// Quads rejected for a bright border before the dictionary lookup.
+    pub border_reject_count: usize,
     pub output_capacity: usize,
     pub output_capacity_bytes: usize,
     pub packed_marker_scratch_bytes: usize,
@@ -292,6 +312,7 @@ pub struct QuadDetectionDecoder {
     sampler: BitGridSampler,
     validation: Option<MarkerValidationConfig>,
     weak_refine: Option<crate::CornerRefinerConfig>,
+    require_dark_border: bool,
     detections: ArucoDetections,
     last_report: DecodeQuadsReport,
 }
@@ -301,5 +322,5 @@ mod dictionary_decode;
 pub(super) mod grid;
 mod sampler;
 
-pub use detection::WEAK_REFINE_MAX_BRIGHT_BORDER_PERCENT;
+pub use detection::{MAX_BRIGHT_BORDER_PERCENT, WEAK_REFINE_MAX_BRIGHT_BORDER_PERCENT};
 pub use dictionary_decode::decode_packed_bytes;

@@ -38,6 +38,9 @@ pub struct DetectorParams {
     /// Refine the corners of weak decodes and decode them again.
     #[param(default = true)]
     pub refine_weak: bool,
+    /// Reject quads whose sampled border is mostly bright before the dictionary lookup.
+    #[param(default = true)]
+    pub require_dark_border: bool,
 }
 
 impl DetectorParams {
@@ -49,6 +52,7 @@ impl DetectorParams {
             max_correction_bits: self.max_correction_bits,
             validate: self.validate,
             refine_weak: self.refine_weak,
+            require_dark_border: self.require_dark_border,
         };
         ArucoDetectorConfig {
             dictionary: self.dictionary,

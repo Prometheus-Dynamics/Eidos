@@ -51,6 +51,9 @@ pub struct DecodeParams {
     /// Refine the corners of weak decodes (failed by one bit more than the decoder corrects, or with more corrections than validation allows) and decode them again.
     #[param(default = true)]
     pub refine_weak: bool,
+    /// Reject quads whose sampled border is mostly bright before the dictionary lookup.
+    #[param(default = true)]
+    pub require_dark_border: bool,
 }
 
 impl DecodeParams {
@@ -60,6 +63,7 @@ impl DecodeParams {
             threshold: self.threshold,
             validation: self.validate.then_some(MarkerValidationConfig::DEFAULT),
             refine_weak: self.refine_weak,
+            require_dark_border: self.require_dark_border,
         }
     }
 

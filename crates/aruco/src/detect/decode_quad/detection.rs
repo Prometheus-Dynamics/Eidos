@@ -41,6 +41,17 @@ impl QuadDetectionDecoder {
                 .refine_weak
                 .then_some(crate::CornerRefinerConfig::DEFAULT),
         )
+        .with_dark_border_required(policy.require_dark_border)
+    }
+
+    /// See [`QuadDecodePolicy::require_dark_border`].
+    pub fn with_dark_border_required(mut self, required: bool) -> Self {
+        self.require_dark_border = required;
+        self
+    }
+
+    pub fn dark_border_required(&self) -> bool {
+        self.require_dark_border
     }
 
     /// Decoder with an explicit sampler configuration and no validation;
@@ -58,6 +69,7 @@ impl QuadDetectionDecoder {
             sampler: BitGridSampler::new(config.sampler),
             validation: None,
             weak_refine: None,
+            require_dark_border: false,
             detections: ArucoDetections::default(),
             last_report: DecodeQuadsReport::default(),
         }
@@ -97,6 +109,7 @@ impl QuadDetectionDecoder {
             &mut self.sampler,
             self.validation,
             self.weak_refine,
+            self.require_dark_border,
             args.frame,
             QuadInputs::Integer(&args.quads.items),
             &mut self.detections,
@@ -115,6 +128,7 @@ impl QuadDetectionDecoder {
             &mut self.sampler,
             self.validation,
             self.weak_refine,
+            self.require_dark_border,
             args.frame,
             QuadInputs::Integer(&args.quads.items),
             detections,
@@ -143,6 +157,7 @@ impl QuadDetectionDecoder {
             &mut self.sampler,
             self.validation,
             self.weak_refine,
+            self.require_dark_border,
             args.frame,
             QuadInputs::Subpixel(&args.quads.items),
             detections,
@@ -210,6 +225,7 @@ fn decode_quads_into(
     sampler: &mut BitGridSampler,
     validation: Option<MarkerValidationConfig>,
     weak_refine: Option<crate::CornerRefinerConfig>,
+    require_dark_border: bool,
     frame: &FrameLease,
     quads: QuadInputs<'_>,
     detections: &mut ArucoDetections,
@@ -313,6 +329,7 @@ fn decode_quads_into(
                 border_bits,
                 marker_size,
                 sampler.config.threshold,
+                require_dark_border,
             );
             let weak = match &first {
                 Ok(decoded) => decoded.hamming_distance > retry_above,
@@ -349,6 +366,7 @@ fn decode_quads_into(
                                 border_bits,
                                 marker_size,
                                 sampler.config.threshold,
+                                require_dark_border,
                             );
                             let better = match (&first, &second) {
                                 (_, Err(_)) => false,
@@ -433,6 +451,9 @@ fn decode_quads_into(
                         report.empty_dictionary_reject_count =
                             report.empty_dictionary_reject_count.saturating_add(1);
                     }
+                    DecodeReject::BorderNotDark => {
+                        report.border_reject_count = report.border_reject_count.saturating_add(1);
+                    }
                     DecodeReject::WrongSize { .. } => {
                         report.wrong_size_reject_count =
                             report.wrong_size_reject_count.saturating_add(1);
@@ -495,8 +516,17 @@ fn otsu_grid_decode(
     border_bits: usize,
     marker_size: usize,
     threshold: u8,
+    require_dark_border: bool,
 ) -> Result<DecodedMarker, DecodeReject> {
-    let dark_level = match otsu_dark_level(grid) {
+    let otsu = otsu_dark_level(grid);
+    if require_dark_border
+        && let Some(level) = otsu
+        && bright_border_percent_above(grid, sample_size, border_bits, level)
+            > MAX_BRIGHT_BORDER_PERCENT
+    {
+        return Err(DecodeReject::BorderNotDark);
+    }
+    let dark_level = match otsu {
         Some(level) => i16::from(level),
         None => i16::from(threshold) - 1,
     };
@@ -576,6 +606,9 @@ fn decode_quads_into_parallel_adaptive_contiguous(
                     DecodeReject::EmptyDictionary => {
                         report.empty_dictionary_reject_count =
                             report.empty_dictionary_reject_count.saturating_add(1);
+                    }
+                    DecodeReject::BorderNotDark => {
+                        report.border_reject_count = report.border_reject_count.saturating_add(1);
                     }
                     DecodeReject::WrongSize { .. } => {
                         report.wrong_size_reject_count =
@@ -1107,6 +1140,31 @@ fn threshold_key_from_values(values: &[u8], threshold: u8, byte_count: usize) ->
         }
     }
     key
+}
+
+/// Largest share of a quad's border cells, in percent, that may read bright
+/// at the grid's Otsu level before [`QuadDecodePolicy::require_dark_border`]
+/// rejects it without a dictionary lookup.
+pub const MAX_BRIGHT_BORDER_PERCENT: u32 = 50;
+
+/// Share of the border ring of a sampled full grid, in percent, that is
+/// brighter than `dark_level`.
+fn bright_border_percent_above(
+    grid: &[u8],
+    sample_size: usize,
+    border_bits: usize,
+    dark_level: u8,
+) -> u32 {
+    let (mut cells, mut bright) = (0u32, 0u32);
+    for gy in 0..sample_size {
+        for gx in 0..sample_size {
+            if super::grid::is_border_cell(gx, gy, sample_size, border_bits) {
+                cells += 1;
+                bright += u32::from(grid[gy * sample_size + gx] > dark_level);
+            }
+        }
+    }
+    (bright * 100).checked_div(cells).unwrap_or(0)
 }
 
 /// Whether at most [`WEAK_REFINE_MAX_BRIGHT_BORDER_PERCENT`] of the

@@ -103,11 +103,11 @@ pub use decode::{
     BitGrid, BitGridSampleMode, BitGridSampler, BitGridSamplerArgs, BitGridSamplerConfig,
     CornerRefineArgs, CornerRefineCornersArgs, CornerRefineQuadsArgs, CornerRefineReport,
     CornerRefiner, CornerRefinerConfig, DecodeQuadsArgs, DecodeQuadsReport, DecodeReject,
-    DecodeSubpixelQuadsArgs, DecodedMarker, MarkerRejectReason, MarkerValidateArgs,
-    MarkerValidateSubpixelArgs, MarkerValidationConfig, MarkerValidator, QuadDecodePolicy,
-    QuadDecoder, QuadDetectionDecoder, QuadDetectionDecoderConfig, RejectedMarker,
-    ValidatedDetections, WEAK_REFINE_MAX_BRIGHT_BORDER_PERCENT, decode_packed_bytes,
-    parse_bit_grid_sample_mode,
+    DecodeSubpixelQuadsArgs, DecodedMarker, MAX_BRIGHT_BORDER_PERCENT, MarkerRejectReason,
+    MarkerValidateArgs, MarkerValidateSubpixelArgs, MarkerValidationConfig, MarkerValidator,
+    QuadDecodePolicy, QuadDecoder, QuadDetectionDecoder, QuadDetectionDecoderConfig,
+    RejectedMarker, ValidatedDetections, WEAK_REFINE_MAX_BRIGHT_BORDER_PERCENT,
+    decode_packed_bytes, parse_bit_grid_sample_mode,
 };
 pub use detection_dedup::{
     DetectionDedupMeta, LatticeExtrapolatedQuadConfig, QuadDedupConfig,

@@ -151,6 +151,7 @@ the variants) and take a variant by name, case-insensitive, or by index.
 | `max_correction_bits` | int | -1 | -1..=64 | Most corrected bits; -1 is the dictionary's own maximum |
 | `validate` | bool | true | | Built-in validation with the default gates; turn off when `aruco.validate` follows |
 | `refine_weak` | bool | true | | Refine the corners of weak decodes (one bit past the correction limit, or more corrections than validation allows) and decode them again |
+| `require_dark_border` | bool | true | | Reject quads whose sampled border is mostly bright at the Otsu level before the dictionary lookup |
 
 `aruco.validate` (`ValidateConfig`, OpenCV-equivalent defaults):
 

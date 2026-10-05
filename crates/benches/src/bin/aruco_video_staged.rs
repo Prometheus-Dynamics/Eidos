@@ -38,7 +38,7 @@
 //!     [--hull-fallback-min-side PX] [--hull-fallback-min-side PX]
 //!     [--sampler MODE] [--corners integer|subpixel] [--edge-offset PX]
 //!     [--predecode none|refine] [--weak-refine none|default|single]
-//!     [--max-correction BITS] [--error-correction-percent P]
+//!     [--dark-border on|off] [--max-correction BITS] [--error-correction-percent P]
 //!     [--jsonl OUT] [--losses OUT] [--unmatched OUT] [--unmatched-crops DIR]
 //!     [--sha256-prefix HEX] [--stage-repeat N]
 //! ```
@@ -144,7 +144,8 @@ const USAGE: &str = "aruco_video_staged --video RAW --width W --height H [--stri
 [--level 0|1] [--route runs|mask] [--radius R] [--offset O] [--dp-fraction-x1000 F] \
 [--dp-min-x100 M] [--min-size PX] [--solid-max-side PX] [--hull-fallback-min-side PX] [--sampler MODE] \
 [--corners integer|subpixel] [--edge-offset PX] [--predecode none|refine] \
-[--weak-refine none|default|single] [--max-correction BITS] [--error-correction-percent P] [--jsonl OUT] [--losses OUT] [--unmatched OUT] \
+[--weak-refine none|default|single] [--dark-border on|off] [--max-correction BITS] \
+[--error-correction-percent P] [--jsonl OUT] [--losses OUT] [--unmatched OUT] \
 [--unmatched-crops DIR] [--sha256-prefix HEX] [--stage-repeat N]";
 
 fn parse_args() -> BoxResult<Args> {
@@ -237,6 +238,13 @@ fn parse_args() -> BoxResult<Args> {
                         ..CornerRefinerConfig::DEFAULT
                     }),
                     other => return Err(format!("unknown weak refine {other}").into()),
+                }
+            }
+            "--dark-border" => {
+                args.policy.require_dark_border = match value("--dark-border")?.as_str() {
+                    "on" => true,
+                    "off" => false,
+                    other => return Err(format!("--dark-border takes on|off, not {other}").into()),
                 }
             }
             "--max-correction" => args.max_correction = Some(value("--max-correction")?.parse()?),
@@ -1106,7 +1114,7 @@ fn print_report(
     wall_s: f64,
 ) {
     println!(
-        "== {} {}x{} stride {} dict {:?} level {} route {:?} radius {} offset {} dp {}/{} min_size {} solid_max_side {} hull_fallback_min_side {} sampler {:?} corners {:?} edge_offset {} predecode {:?} weak_refine {} max_correction {:?} ecp {} ==",
+        "== {} {}x{} stride {} dict {:?} level {} route {:?} radius {} offset {} dp {}/{} min_size {} solid_max_side {} hull_fallback_min_side {} sampler {:?} corners {:?} edge_offset {} predecode {:?} weak_refine {} dark_border {} max_correction {:?} ecp {} ==",
         args.video.display(),
         args.width,
         args.height,
@@ -1126,6 +1134,7 @@ fn print_report(
         args.edge_offset,
         args.predecode,
         args.weak_refine.is_some(),
+        args.policy.require_dark_border,
         args.max_correction,
         args.validation.error_correction_percent,
     );

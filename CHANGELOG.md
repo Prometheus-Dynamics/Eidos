@@ -76,6 +76,18 @@ The format is based on Keep a Changelog and Eidos follows Semantic Versioning.
   instead of scanning every code: the same decodes, about a fifth of the
   comparisons. A miss farther than `max_correction_bits + 1` reports a
   lower bound as its best distance.
+- **Default change, decode:** `QuadDecodePolicy::require_dark_border` (true
+  in `ADAPTIVE`, false in `POINT_128`; also on `DecodeParams`,
+  `DetectorParams` and the Daedalus `DecodeConfig`): with the Otsu grid
+  sampler a quad whose border reads more than `MAX_BRIGHT_BORDER_PERCENT`
+  (50 %) bright at its Otsu level is rejected before the dictionary lookup,
+  as the new `DecodeReject::BorderNotDark` (counted in
+  `DecodeQuadsReport::border_reject_count`). Validation rejects such
+  decodes anyway; on the robot video and the replay sets the detections
+  are unchanged and about 40 % of the candidates stop there.
+- Decode samples grid cells away from the frame edge without clamping, and
+  Otsu's split is found with a counting sort; the same values, about a
+  quarter of the decode time.
 - Sub-pixel corners between the stages: `rescale_quads_subpixel` maps
   quads found on a pyramid level to the full frame on their pixel-edge
   outline (`SUBPIXEL_QUAD_EDGE_OFFSET`, 0.5 level pixels outward) with the

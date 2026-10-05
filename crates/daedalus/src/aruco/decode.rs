@@ -69,6 +69,11 @@ pub struct DecodeConfig {
         description = "Refine the corners of weak decodes (one bit past the correction limit, or more corrections than validation allows) and decode them again."
     )]
     pub refine_weak: bool,
+    #[port(
+        default = true,
+        description = "Reject quads whose sampled border is mostly bright (Otsu level) before the dictionary lookup."
+    )]
+    pub require_dark_border: bool,
 }
 
 impl Default for DecodeConfig {
@@ -80,6 +85,7 @@ impl Default for DecodeConfig {
             max_correction_bits: -1,
             validate: true,
             refine_weak: true,
+            require_dark_border: true,
         }
     }
 }
@@ -92,6 +98,7 @@ impl DecodeConfig {
             threshold: self.threshold,
             validation: self.validate.then_some(MarkerValidationConfig::DEFAULT),
             refine_weak: self.refine_weak,
+            require_dark_border: self.require_dark_border,
         }
     }
 

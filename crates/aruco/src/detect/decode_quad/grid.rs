@@ -105,6 +105,45 @@ pub(crate) fn sample_full_grid_mean3x3_at(
         bottom_x[gx] = lerp(p01.x, p11.x, u);
         bottom_y[gx] = lerp(p01.y, p11.y, u);
     }
+    // Cell centres are convex combinations of the corners, so they round
+    // into the corners' rounded bounding box; inside the plane by a pixel,
+    // the centres are sampled without clamping.
+    if let GridSource::Plane(plane) = source
+        && corners
+            .iter()
+            .all(|corner| corner.x.is_finite() && corner.y.is_finite())
+    {
+        let (mut x0, mut y0, mut x1, mut y1) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
+        for corner in &corners {
+            x0 = x0.min(corner.x);
+            y0 = y0.min(corner.y);
+            x1 = x1.max(corner.x);
+            y1 = y1.max(corner.y);
+        }
+        if x0 > -1e6
+            && y0 > -1e6
+            && x1 < 1e6
+            && y1 < 1e6
+            && plane.box_is_interior(
+                x0.floor() as i32 - 1,
+                y0.floor() as i32 - 1,
+                x1.ceil() as i32 + 1,
+                y1.ceil() as i32 + 1,
+            )
+        {
+            let mut index = 0usize;
+            for gy in 0..sample_size {
+                let v = (gy as f32 + 0.5) / sample_size as f32;
+                for gx in 0..sample_size {
+                    let sx = lerp(top_x[gx], bottom_x[gx], v).round() as i32;
+                    let sy = lerp(top_y[gx], bottom_y[gx], v).round() as i32;
+                    values[index] = plane.mean3x3_interior(sx, sy);
+                    index += 1;
+                }
+            }
+            return Ok(count);
+        }
+    }
     let mut index = 0usize;
     for gy in 0..sample_size {
         let v = (gy as f32 + 0.5) / sample_size as f32;
@@ -144,29 +183,46 @@ pub(crate) fn otsu_dark_level(values: &[u8]) -> Option<u8> {
     if count > MAX_GRID_CELLS {
         return None;
     }
-    let mut sorted = [0u8; MAX_GRID_CELLS];
-    sorted[..count].copy_from_slice(values);
-    let sorted = &mut sorted[..count];
-    sorted.sort_unstable();
-    let sum_all: u32 = sorted.iter().map(|value| u32::from(*value)).sum();
+    // A counting sort: the distinct values in ascending order are the set
+    // bits of `present`, with their counts in `counts`. The splits, sums and
+    // floating-point steps are those of sweeping the sorted values.
+    let mut present = [0u64; 4];
+    let mut counts = [0u8; 256];
+    let mut sum_all = 0u32;
+    for value in values {
+        present[usize::from(*value >> 6)] |= 1 << (value & 63);
+        counts[usize::from(*value)] += 1;
+        sum_all += u32::from(*value);
+    }
     let total = count as f32;
     let mut sum_dark = 0u32;
+    let mut split = 0usize;
     let mut best_level = None;
     let mut best_between = 0f32;
-    for split in 1..count {
-        sum_dark += u32::from(sorted[split - 1]);
-        if sorted[split] == sorted[split - 1] {
-            continue;
-        }
-        let weight_dark = split as f32;
-        let weight_bright = total - weight_dark;
-        let mean_dark = sum_dark as f32 / weight_dark;
-        let mean_bright = (sum_all - sum_dark) as f32 / weight_bright;
-        let between =
-            weight_dark * weight_bright * (mean_dark - mean_bright) * (mean_dark - mean_bright);
-        if between > best_between {
-            best_between = between;
-            best_level = Some(sorted[split - 1]);
+    let mut previous: Option<u8> = None;
+    for (word_index, mut word) in present.into_iter().enumerate() {
+        while word != 0 {
+            let value = (word_index * 64 + word.trailing_zeros() as usize) as u8;
+            word &= word - 1;
+            // A split between the previous distinct value and this one.
+            if let Some(level) = previous {
+                let weight_dark = split as f32;
+                let weight_bright = total - weight_dark;
+                let mean_dark = sum_dark as f32 / weight_dark;
+                let mean_bright = (sum_all - sum_dark) as f32 / weight_bright;
+                let between = weight_dark
+                    * weight_bright
+                    * (mean_dark - mean_bright)
+                    * (mean_dark - mean_bright);
+                if between > best_between {
+                    best_between = between;
+                    best_level = Some(level);
+                }
+            }
+            let n = usize::from(counts[usize::from(value)]);
+            split += n;
+            sum_dark += u32::from(value) * n as u32;
+            previous = Some(value);
         }
     }
     best_level
@@ -224,4 +280,64 @@ pub(crate) fn key_bit_for_index(index: usize, byte_count: usize) -> u64 {
     }
     let bit_in_byte = 7 - (index & 7);
     1u64 << ((byte_count - 1 - byte_index) * 8 + bit_in_byte)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The sorted-sweep Otsu the counting form replaces.
+    fn otsu_by_sorting(values: &[u8]) -> Option<u8> {
+        let mut sorted = values.to_vec();
+        sorted.sort_unstable();
+        let count = sorted.len();
+        let sum_all: u32 = sorted.iter().map(|value| u32::from(*value)).sum();
+        let total = count as f32;
+        let mut sum_dark = 0u32;
+        let mut best_level = None;
+        let mut best_between = 0f32;
+        for split in 1..count {
+            sum_dark += u32::from(sorted[split - 1]);
+            if sorted[split] == sorted[split - 1] {
+                continue;
+            }
+            let weight_dark = split as f32;
+            let weight_bright = total - weight_dark;
+            let mean_dark = sum_dark as f32 / weight_dark;
+            let mean_bright = (sum_all - sum_dark) as f32 / weight_bright;
+            let between =
+                weight_dark * weight_bright * (mean_dark - mean_bright) * (mean_dark - mean_bright);
+            if between > best_between {
+                best_between = between;
+                best_level = Some(sorted[split - 1]);
+            }
+        }
+        best_level
+    }
+
+    #[test]
+    fn counting_otsu_matches_the_sorted_sweep() {
+        let mut state = 0x0123_4567_89ab_cdefu64;
+        let mut next = move || {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            state
+        };
+        for trial in 0..20_000 {
+            let len = [36usize, 64, 81, 1, 2, 17][trial % 6];
+            let spread = [255u64, 4, 40, 2][trial % 4];
+            let base = (next() % 200) as u8;
+            let values: Vec<u8> = (0..len)
+                .map(|_| base.saturating_add((next() % (spread + 1)) as u8))
+                .collect();
+            assert_eq!(
+                otsu_dark_level(&values),
+                otsu_by_sorting(&values),
+                "{values:?}"
+            );
+        }
+        assert_eq!(otsu_dark_level(&[7; 10]), None);
+        assert_eq!(otsu_dark_level(&[]), None);
+    }
 }
