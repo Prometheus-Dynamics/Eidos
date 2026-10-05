@@ -1,5 +1,7 @@
 use crate::{PointI, RectI};
 use eidos_core::Rgba8;
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum TextRasterStrategy {

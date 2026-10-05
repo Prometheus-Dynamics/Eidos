@@ -5,6 +5,15 @@
 //! caller-provided packed-color frames. Text/HUD APIs define a dependency-free
 //! bitmap-font strategy and layout contract; glyph rasterization lands behind
 //! that contract.
+//!
+//! Without the default `std` feature the crate is `no_std` + `alloc`; the
+//! `aruco` feature (in `default`, implies `std`) adds the marker and tag-pose
+//! drawing that reads eidos-aruco's types.
+// Unit tests link std (the harness) while the code under test takes the
+// `no_std` paths.
+#![cfg_attr(not(any(feature = "std", test)), no_std)]
+
+extern crate alloc;
 
 use eidos_core::EidosError;
 pub use eidos_core::Rgba8;
@@ -46,16 +55,18 @@ mod types;
 
 pub use types::{
     AntiAliasPolicy, BlendMode, ClipMode, ComponentLabelDrawArgs, ComponentLabelDrawer,
-    ComponentLabelStyle, ContourDrawArgs, ContourDrawer, DetectionDrawArgs, DetectionDrawer,
-    DrawArgs, DrawConfig, DrawPrimitive, FlowVectorDrawArgs, FlowVectorDrawer, FlowVectorStyle,
-    FrameOverlay, FrameOverlayArgs, GrayscaleDrawPolicy, HeatMapColorMap, HeatMapDrawArgs,
-    HeatMapDrawer, HeatMapStyle, HudItem, HudLayout, HudValue, LabelMapDrawArgs, LabelMapDrawer,
-    LabelMapStyle, LabelMapView, LabelText, MaskOverlay, MaskOverlayArgs, PoseAxesDrawArgs,
-    PoseAxesDrawer, PoseAxesStyle, PreparedDrawBatch, PreparedDrawBatchArgs,
-    PreparedFrameOverlayArgs, PreparedMaskOverlayArgs, PreparedOverlayWindow, PrimitiveDrawer,
-    TextAnchor, TextExtent, TextRasterStrategy, TextStyle, anti_alias_policy, estimate_text_extent,
-    grayscale_draw_policy,
+    ComponentLabelStyle, ContourDrawArgs, ContourDrawer, DrawArgs, DrawConfig, DrawPrimitive,
+    FlowVectorDrawArgs, FlowVectorDrawer, FlowVectorStyle, FrameOverlay, FrameOverlayArgs,
+    GrayscaleDrawPolicy, HeatMapColorMap, HeatMapDrawArgs, HeatMapDrawer, HeatMapStyle, HudItem,
+    HudLayout, HudValue, LabelMapDrawArgs, LabelMapDrawer, LabelMapStyle, LabelMapView, LabelText,
+    MaskOverlay, MaskOverlayArgs, PoseAxesDrawArgs, PoseAxesDrawer, PoseAxesStyle,
+    PreparedDrawBatch, PreparedDrawBatchArgs, PreparedFrameOverlayArgs, PreparedMaskOverlayArgs,
+    PreparedOverlayWindow, PrimitiveDrawer, TextAnchor, TextExtent, TextRasterStrategy, TextStyle,
+    anti_alias_policy, estimate_text_extent, grayscale_draw_policy,
 };
+
+#[cfg(feature = "aruco")]
+pub use types::{DetectionDrawArgs, DetectionDrawer};
 
 #[cfg(test)]
 mod tests;

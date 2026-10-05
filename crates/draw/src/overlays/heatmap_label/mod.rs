@@ -290,7 +290,7 @@ fn draw_label_map(
     };
     Ok(rows?.on(colorize_run(
         summary,
-        std::mem::size_of::<u32>() as u64,
+        core::mem::size_of::<u32>() as u64,
         bpp,
     )))
 }

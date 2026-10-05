@@ -173,7 +173,7 @@ eidos-frame = { workspace = true, features = ["std"] }
 eidos-color = { workspace = true, features = ["std", "metrics"] }
 eidos-contour = { workspace = true, features = ["std", "metrics"] }
 eidos-detectors.workspace = true
-eidos-draw = { workspace = true, features = ["std"] }
+eidos-draw = { workspace = true, features = ["std", "aruco"] }
 eidos-filter = { workspace = true, features = ["std", "metrics"] }
 eidos-fastedge-env.workspace = true
 eidos-geometry = { workspace = true, features = ["std", "metrics"] }
