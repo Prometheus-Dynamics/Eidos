@@ -11,7 +11,7 @@ set -euo pipefail
 root_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$root_dir"
 
-crates=(eidos-core eidos-scratch eidos-frame eidos-sampling eidos-nostd-smoke)
+crates=(eidos-core eidos-scratch eidos-frame eidos-sampling eidos-geometry eidos-nostd-smoke)
 package_args=()
 for crate in "${crates[@]}"; do
     package_args+=(-p "$crate")

@@ -1,6 +1,7 @@
 use super::*;
 use eidos_test_fixtures::{FixtureFormat, FixtureSize, FrameFixture};
 
+#[cfg(feature = "aruco")]
 use eidos_aruco::{ArucoDetection2d, ArucoDetections};
 use eidos_calibration::{
     CameraCalibration, CameraIntrinsics, DevicePose, DistortionCoefficients, LensModel, Rotation3,
@@ -86,6 +87,7 @@ fn contour_drawer_draws_expected_luma_polyline_pixels() {
     assert_eq!(plane.data(), &expected);
 }
 
+#[cfg(feature = "aruco")]
 #[test]
 fn detection_drawer_does_not_mutate_detection_structs() {
     let mut frame = FrameFixture::new(FixtureSize {
@@ -125,6 +127,7 @@ fn detection_drawer_does_not_mutate_detection_structs() {
     assert_eq!(&plane.data()[24..27], &[0, 0, 255]);
 }
 
+#[cfg(feature = "aruco")]
 #[test]
 fn detection_drawer_draws_full_quad_edges_without_filling_center() {
     let mut frame = FrameFixture::new(FixtureSize {

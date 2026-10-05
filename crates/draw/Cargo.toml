@@ -9,7 +9,7 @@ rust-version.workspace = true
 description = "Drawing and overlay operations for Eidos."
 
 [dependencies]
-eidos-aruco.workspace = true
+eidos-aruco = { workspace = true, optional = true }
 eidos-calibration.workspace = true
 eidos-contour.workspace = true
 eidos-core.workspace = true
@@ -23,7 +23,10 @@ eidos-test-fixtures.workspace = true
 rayon.workspace = true
 
 [features]
-default = ["std"]
+default = ["std", "aruco"]
+# Drawing decoded markers (`DetectionDrawer`, `draw.detections`) and tag
+# poses (`draw.pose_axes`) reads eidos-aruco's types, which need std.
+aruco = ["std", "dep:eidos-aruco"]
 std = ["eidos-core/std", "eidos-frame/std", "eidos-geometry/std", "eidos-mask/std", "eidos-contour/std", "eidos-motion/std", "eidos-calibration/std"]
 rayon = ["std", "eidos-frame/rayon", "eidos-geometry/rayon", "eidos-mask/rayon", "eidos-motion/rayon"]
 simd = ["eidos-frame/simd", "eidos-geometry/simd", "eidos-mask/simd", "eidos-motion/simd"]

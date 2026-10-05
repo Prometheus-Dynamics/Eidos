@@ -1,4 +1,6 @@
 use super::*;
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 use eidos_frame::vector::{I16x, Lane1, U8Kernel, U8x};
 
 pub(crate) fn is_identity_remap(map: &[PointF], width: usize) -> bool {

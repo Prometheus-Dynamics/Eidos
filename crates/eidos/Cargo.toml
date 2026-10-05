@@ -15,7 +15,7 @@ eidos-color.workspace = true
 eidos-contour.workspace = true
 eidos-core.workspace = true
 eidos-detectors.workspace = true
-eidos-draw.workspace = true
+eidos-draw = { workspace = true, features = ["aruco"] }
 eidos-filter.workspace = true
 eidos-frame.workspace = true
 eidos-geometry.workspace = true

@@ -1,4 +1,6 @@
 pub(crate) use super::*;
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 pub(crate) fn is_boundary_at(
     mask_rows: &[&[u8]],
     width: usize,

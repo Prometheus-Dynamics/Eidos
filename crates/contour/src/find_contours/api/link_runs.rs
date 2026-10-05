@@ -1,5 +1,7 @@
 use super::*;
 use crate::types::{ContourRun, LinkRunHoleComponent};
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 
 impl ContourFinder {
     pub(crate) fn trace_link_runs_external_boundaries(
@@ -52,7 +54,7 @@ impl ContourFinder {
                 self.link_current_runs.push(run);
                 self.link_runs.push(run);
             }
-            std::mem::swap(&mut self.link_previous_runs, &mut self.link_current_runs);
+            core::mem::swap(&mut self.link_previous_runs, &mut self.link_current_runs);
         }
 
         self.link_final_labels.clear();
@@ -184,7 +186,7 @@ impl ContourFinder {
                 self.link_background_current_runs.push(run);
                 self.link_background_runs.push(run);
             }
-            std::mem::swap(
+            core::mem::swap(
                 &mut self.link_background_previous_runs,
                 &mut self.link_background_current_runs,
             );

@@ -1,3 +1,6 @@
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum QuadMode {
     None,
@@ -16,7 +19,7 @@ pub enum QuadMode {
 }
 
 impl QuadMode {
-    pub fn parse(value: &str) -> Result<Self, Box<dyn std::error::Error>> {
+    pub fn parse(value: &str) -> Result<Self, Box<dyn core::error::Error>> {
         match value {
             "none" | "roi-box-only" | "roi_box_only" => Ok(Self::None),
             "compact-suzuki" | "compact_suzuki" => Ok(Self::CompactSuzuki),

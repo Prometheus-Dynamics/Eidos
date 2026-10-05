@@ -11,6 +11,8 @@
 
 use crate::find_contours::push_frame_boundary_points;
 use crate::{Contour, ContourMeasurement, PointI, RectI};
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 use eidos_mask::{CompactRunImage, RowRun};
 
 /// Suzuki-Abe neighbour order, y down: E, SE, S, SW, W, NW, N, NE.

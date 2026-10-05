@@ -6,12 +6,12 @@ pub(crate) use crate::{
     ContourHierarchyEntry, ContourMeasurement, ContourMeasurements, ContourTraceAlgorithm,
     Contours, EidosResult, PointI, RectI,
 };
+pub(crate) use core::mem::size_of;
+pub(crate) use eidos_core::time::Instant;
 pub(crate) use eidos_core::{
     CvDimensions, CvOperationId, CvPathDeclaration, CvPathKind, EidosError, FourCc,
 };
 pub(crate) use eidos_frame::validate_mask_dst;
-pub(crate) use std::mem::size_of;
-pub(crate) use std::time::Instant;
 
 mod apply;
 mod connected_components;
