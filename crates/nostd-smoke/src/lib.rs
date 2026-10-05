@@ -17,7 +17,9 @@
 //! The op set grows with the op crates' ports; today it covers the
 //! foundations: frame access and allocation, sampling (grid, patch) and
 //! the catalog with its derives; every one-frame filter op; and the
-//! calibration residuals, homography and Rodrigues rotation.
+//! calibration residuals, homography and Rodrigues rotation; and the
+//! geometry ops (resize, rotate, flip, crop, remap, affine and perspective
+//! warps).
 //!
 //! Exact and within tolerance: every digest in the test's `EXPECTED` is
 //! byte-identical between the builds. The ops whose output goes through
@@ -43,6 +45,7 @@ use styx_core::buffer::MemoryRegion;
 
 mod ops_calibration;
 pub mod ops_filter;
+mod ops_geometry;
 
 /// Width of the test frame.
 pub const WIDTH: u32 = 64;
@@ -270,6 +273,7 @@ pub fn run() -> EidosResult<Vec<Digest>> {
     // the filters that check source/destination aliasing refuse it.
     ops_filter::run(&copy, &mut digests, &mut Vec::new())?;
     ops_calibration::run(&mut digests, &mut Vec::new())?;
+    ops_geometry::run(&copy, &mut digests)?;
     Ok(digests)
 }
 
@@ -339,6 +343,15 @@ mod tests {
             200,
         ),
         ("direct.estimate_homography", 0x0f89_cd15_89fe_1436, 72),
+        ("geometry.resize.linear_down", 0x50eb_0519_520d_6dec, 1073),
+        ("geometry.resize.linear_up", 0x7fa9_b9cf_02d7_e0fa, 6370),
+        ("geometry.resize.nearest", 0x3315_5e3e_7655_8bd9, 1550),
+        ("geometry.rotate", 0xc6a5_fb55_99d0_0e45, 3072),
+        ("geometry.flip", 0x1d65_fffd_1abf_c515, 3072),
+        ("geometry.crop", 0x0216_3a96_c50c_3f72, 540),
+        ("geometry.remap", 0x6e86_6711_90ab_1ad2, 1200),
+        ("geometry.warp.affine", 0x517b_ece6_820b_a0c0, 2352),
+        ("geometry.warp.perspective", 0x0599_2328_b67d_4c5f, 2352),
     ];
 
     #[test]
