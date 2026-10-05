@@ -680,6 +680,7 @@ version = "1.0.0"
 dependencies = [
  "eidos-core",
  "eidos-frame",
+ "eidos-mask",
  "eidos-sampling",
  "eidos-scratch",
  "styx-core-rs",
