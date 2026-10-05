@@ -1,7 +1,8 @@
 pub(crate) use crate::decode::validate::MarkerValidationConfig;
 pub(crate) use crate::dictionary::{hamming_bytes, packed_marker_bytes};
 pub(crate) use crate::{
-    ArucoDetection2d, ArucoDetections, ArucoDictionary, ArucoQuad, ArucoQuads, EidosResult,
+    ArucoDetection2d, ArucoDetections, ArucoDictionary, ArucoQuad, ArucoQuads, EidosResult, PointF,
+    RefinedCorners, RefinedQuad,
 };
 pub(crate) use eidos_core::{EidosError, FrameLease};
 pub(crate) use eidos_frame::{LumaPolicy, LumaRows, luma_source};
@@ -140,16 +141,21 @@ pub struct QuadDecodePolicy {
     /// adaptive modes when a grid has no split.
     pub threshold: u8,
     pub validation: Option<MarkerValidationConfig>,
+    /// Refine the corners of weak decodes and decode them again
+    /// ([`QuadDetectionDecoder::with_weak_decode_refine`] with
+    /// [`crate::CornerRefinerConfig::DEFAULT`]).
+    pub refine_weak: bool,
 }
 
 impl QuadDecodePolicy {
     /// The default: per-quad adaptive decode with
-    /// [`BitGridSampleMode::Mean3x3Otsu`] and
-    /// [`MarkerValidationConfig::DEFAULT`].
+    /// [`BitGridSampleMode::Mean3x3Otsu`], [`MarkerValidationConfig::DEFAULT`]
+    /// and weak decodes refined and decoded again.
     pub const ADAPTIVE: Self = Self {
         sample_mode: BitGridSampleMode::Mean3x3Otsu,
         threshold: 128,
         validation: Some(MarkerValidationConfig::DEFAULT),
+        refine_weak: true,
     };
 
     /// The decoder default before the per-quad adaptive default: one pixel
@@ -158,6 +164,7 @@ impl QuadDecodePolicy {
         sample_mode: BitGridSampleMode::Point,
         threshold: 128,
         validation: None,
+        refine_weak: false,
     };
 }
 
@@ -220,6 +227,16 @@ pub struct DecodeQuadsArgs<'a> {
     pub quads: &'a ArucoQuads,
 }
 
+/// Input of [`QuadDetectionDecoder::apply_subpixel_into`]: candidate quads
+/// with sub-pixel corners on the full-resolution `frame` (pixel centres at
+/// integer coordinates), for example from
+/// [`crate::CornerRefiner::apply_quads_into`] or
+/// [`crate::rescale_quads_subpixel`].
+pub struct DecodeSubpixelQuadsArgs<'a> {
+    pub frame: &'a FrameLease,
+    pub quads: &'a RefinedCorners,
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct DecodeQuadsReport {
     pub input_count: usize,
@@ -231,6 +248,11 @@ pub struct DecodeQuadsReport {
     pub wrong_size_reject_count: usize,
     /// Decodes dropped by [`MarkerValidationConfig`].
     pub validation_reject_count: usize,
+    /// Failed quads whose corners were refined for a second decode
+    /// ([`QuadDetectionDecoder::with_weak_decode_refine`]).
+    pub weak_refine_count: usize,
+    /// Of those, the ones that decoded.
+    pub weak_refine_improved_count: usize,
     pub output_capacity: usize,
     pub output_capacity_bytes: usize,
     pub packed_marker_scratch_bytes: usize,
@@ -248,6 +270,7 @@ pub struct QuadDetectionDecoder {
     decoder: QuadDecoder,
     sampler: BitGridSampler,
     validation: Option<MarkerValidationConfig>,
+    weak_refine: Option<crate::CornerRefinerConfig>,
     detections: ArucoDetections,
     last_report: DecodeQuadsReport,
 }
@@ -257,4 +280,5 @@ mod dictionary_decode;
 pub(super) mod grid;
 mod sampler;
 
+pub use detection::WEAK_REFINE_MAX_BRIGHT_BORDER_PERCENT;
 pub use dictionary_decode::decode_packed_bytes;

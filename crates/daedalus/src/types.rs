@@ -92,16 +92,42 @@ pub struct Runs {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Quads {
     pub quads: ArucoQuads,
+    /// Sub-pixel corners of the quads, `subpixel.items[i]` for
+    /// `quads.items[i]` (`eidos_aruco::rescale_quads_subpixel`), or empty
+    /// when only the integer corners are known. Decode samples at these
+    /// when present.
+    pub subpixel: eidos_aruco::RefinedCorners,
     pub frame_width: u32,
     pub frame_height: u32,
+}
+
+impl Quads {
+    /// The sub-pixel corners, when there is one set per quad.
+    pub fn subpixel_corners(&self) -> Option<&eidos_aruco::RefinedCorners> {
+        (!self.subpixel.items.is_empty() && self.subpixel.items.len() == self.quads.items.len())
+            .then_some(&self.subpixel)
+    }
 }
 
 /// Decoded markers (`eidos:detections`) in full-resolution frame pixels.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Detections {
     pub detections: ArucoDetections,
+    /// Sub-pixel corners of the detections, `subpixel.items[i]` for
+    /// `detections.items[i]`, or empty when only the integer corners are
+    /// known. Validation and refinement read these when present.
+    pub subpixel: eidos_aruco::RefinedCorners,
     pub frame_width: u32,
     pub frame_height: u32,
+}
+
+impl Detections {
+    /// The sub-pixel corners, when there is one set per detection.
+    pub fn subpixel_corners(&self) -> Option<&eidos_aruco::RefinedCorners> {
+        (!self.subpixel.items.is_empty()
+            && self.subpixel.items.len() == self.detections.items.len())
+        .then_some(&self.subpixel)
+    }
 }
 
 /// Detections a validation stage dropped (`eidos:rejected_markers`), with
@@ -209,6 +235,30 @@ fn int_corners(quad: &ArucoQuad) -> Value {
     )
 }
 
+fn float_corners(corners: &[eidos_aruco::PointF; 4]) -> Value {
+    Value::List(
+        corners
+            .iter()
+            .map(|corner| {
+                Value::Struct(vec![
+                    field("x", Value::Float(f64::from(corner.x))),
+                    field("y", Value::Float(f64::from(corner.y))),
+                ])
+            })
+            .collect(),
+    )
+}
+
+fn float_corner_list(corners: &eidos_aruco::RefinedCorners) -> Value {
+    Value::List(
+        corners
+            .items
+            .iter()
+            .map(|quad| float_corners(&quad.corners))
+            .collect(),
+    )
+}
+
 fn detection_type() -> TypeExpr {
     struct_type(&[
         ("id", int()),
@@ -238,6 +288,7 @@ impl DaedalusTypeExpr for Quads {
             ("frame_width", int()),
             ("frame_height", int()),
             ("quads", list(corners_type(int()))),
+            ("subpixel", list(corners_type(float()))),
         ])
     }
 }
@@ -251,6 +302,7 @@ impl ToValue for Quads {
                 "quads",
                 Value::List(self.quads.items.iter().map(int_corners).collect()),
             ),
+            field("subpixel", float_corner_list(&self.subpixel)),
         ])
     }
 }
@@ -263,6 +315,7 @@ impl DaedalusTypeExpr for Detections {
             ("frame_width", int()),
             ("frame_height", int()),
             ("detections", list(detection_type())),
+            ("subpixel", list(corners_type(float()))),
         ])
     }
 }
@@ -276,6 +329,7 @@ impl ToValue for Detections {
                 "detections",
                 Value::List(self.detections.items.iter().map(detection_value).collect()),
             ),
+            field("subpixel", float_corner_list(&self.subpixel)),
         ])
     }
 }

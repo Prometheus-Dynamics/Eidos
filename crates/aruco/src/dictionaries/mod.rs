@@ -198,6 +198,6 @@ pub(super) static DICT_APRILTAG_36H11: ArucoDictionary = ArucoDictionary {
     kind: ArucoDictionaryKind::AprilTag36h11,
     marker_size: 6,
     marker_count: 587,
-    max_correction_bits: 0,
+    max_correction_bits: 5,
     marker_chunks: &[dict_apriltag_36h11::MARKERS],
 };

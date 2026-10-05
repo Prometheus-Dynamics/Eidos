@@ -39,7 +39,7 @@ pub use mask::{
 pub use params::{Dictionary, Sampler};
 pub use quads::{
     QuadConfig, QuadsFromRunsNode, QuadsFromRunsNodeHandle, QuadsFromRunsState, QuadsNode,
-    QuadsNodeHandle, QuadsState, rescale_quads_to_frame,
+    QuadsNodeHandle, QuadsState, rescale_quads_to_frame, subpixel_quads_to_frame,
 };
 
 /// Full node ids of the ArUco stage nodes.

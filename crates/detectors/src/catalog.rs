@@ -35,6 +35,9 @@ pub struct DetectorParams {
     /// Run the decoder's built-in marker validation (default gates).
     #[param(default = true)]
     pub validate: bool,
+    /// Refine the corners of weak decodes and decode them again.
+    #[param(default = true)]
+    pub refine_weak: bool,
 }
 
 impl DetectorParams {
@@ -45,6 +48,7 @@ impl DetectorParams {
             threshold: self.threshold,
             max_correction_bits: self.max_correction_bits,
             validate: self.validate,
+            refine_weak: self.refine_weak,
         };
         ArucoDetectorConfig {
             dictionary: self.dictionary,

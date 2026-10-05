@@ -10,6 +10,7 @@ mod grid_evidence;
 mod marker_validation;
 mod predecode_pregate;
 mod primitives;
+mod subpixel;
 
 #[test]
 fn dictionary_reports_real_4x4_50_metadata() {
@@ -43,7 +44,7 @@ fn dictionary_integrity_covers_all_supported_families() {
         (ArucoDictionaryKind::AprilTag16h5, 4, 30, 0),
         (ArucoDictionaryKind::AprilTag25h9, 5, 35, 0),
         (ArucoDictionaryKind::AprilTag36h10, 6, 2320, 0),
-        (ArucoDictionaryKind::AprilTag36h11, 6, 587, 0),
+        (ArucoDictionaryKind::AprilTag36h11, 6, 587, 5),
     ] {
         let dict = dictionary(kind);
         assert_eq!(dict.marker_size, marker_size);
@@ -62,6 +63,43 @@ fn dictionary_integrity_covers_all_supported_families() {
                 assert_eq!(decoded.hamming_distance, 0);
             }
         }
+    }
+}
+
+/// Every pair of codes (all ids and rotations, and a code against its own
+/// other rotations) is at least `2 * max_correction_bits + 1` bits apart, so
+/// a correction within the dictionary's maximum is never ambiguous.
+#[test]
+fn dictionary_max_correction_bits_stay_unambiguous() {
+    for kind in [
+        ArucoDictionaryKind::Aruco4x4_50,
+        ArucoDictionaryKind::Aruco5x5_50,
+        ArucoDictionaryKind::Aruco6x6_50,
+        ArucoDictionaryKind::AprilTag36h11,
+    ] {
+        let dict = dictionary(kind);
+        let byte_count = crate::dictionary::packed_marker_bytes(dict.marker_size);
+        let keys: Vec<u64> = dict
+            .marker_iter()
+            .flat_map(|marker| {
+                marker.rotations.map(|bytes| {
+                    bytes[..byte_count]
+                        .iter()
+                        .fold(0u64, |key, byte| (key << 8) | u64::from(*byte))
+                })
+            })
+            .collect();
+        let mut min_distance = u32::MAX;
+        for (i, a) in keys.iter().enumerate() {
+            for b in &keys[i + 1..] {
+                min_distance = min_distance.min((a ^ b).count_ones());
+            }
+        }
+        assert!(
+            min_distance > 2 * u32::from(dict.max_correction_bits),
+            "{kind:?}: codes {min_distance} bits apart allow at most {} corrections",
+            (min_distance - 1) / 2
+        );
     }
 }
 

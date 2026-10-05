@@ -48,6 +48,9 @@ pub struct DecodeParams {
     /// Run the decoder's built-in marker validation (default gates).
     #[param(default = true)]
     pub validate: bool,
+    /// Refine the corners of weak decodes (failed by one bit more than the decoder corrects, or with more corrections than validation allows) and decode them again.
+    #[param(default = true)]
+    pub refine_weak: bool,
 }
 
 impl DecodeParams {
@@ -56,6 +59,7 @@ impl DecodeParams {
             sample_mode: self.sampler,
             threshold: self.threshold,
             validation: self.validate.then_some(MarkerValidationConfig::DEFAULT),
+            refine_weak: self.refine_weak,
         }
     }
 

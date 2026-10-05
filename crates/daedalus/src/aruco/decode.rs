@@ -7,8 +7,9 @@ use daedalus::macros::node;
 use daedalus::runtime::NodeError;
 use daedalus::{DaedalusToValue, NodeConfig};
 use eidos_aruco::{
-    CameraCalibration, CameraIntrinsics, CornerRefineArgs, CornerRefiner, CornerRefinerConfig,
-    DecodeQuadsArgs, DistortionCoefficients, LensModel, MarkerValidateArgs, MarkerValidationConfig,
+    CameraCalibration, CameraIntrinsics, CornerRefineArgs, CornerRefineCornersArgs, CornerRefiner,
+    CornerRefinerConfig, DecodeQuadsArgs, DecodeSubpixelQuadsArgs, DistortionCoefficients,
+    LensModel, MarkerValidateArgs, MarkerValidateSubpixelArgs, MarkerValidationConfig,
     MarkerValidator, PoseArgs, QuadDecodePolicy, QuadDetectionDecoder, RefinedPoseArgs,
     TagPoseEstimator, ValidatedDetections, dictionary,
 };
@@ -63,6 +64,11 @@ pub struct DecodeConfig {
         description = "Run the decoder's built-in marker validation (default gates); turn it off when an `aruco.validate` node follows."
     )]
     pub validate: bool,
+    #[port(
+        default = true,
+        description = "Refine the corners of weak decodes (one bit past the correction limit, or more corrections than validation allows) and decode them again."
+    )]
+    pub refine_weak: bool,
 }
 
 impl Default for DecodeConfig {
@@ -73,6 +79,7 @@ impl Default for DecodeConfig {
             threshold: 128,
             max_correction_bits: -1,
             validate: true,
+            refine_weak: true,
         }
     }
 }
@@ -84,6 +91,7 @@ impl DecodeConfig {
             sample_mode: self.sampler.mode(),
             threshold: self.threshold,
             validation: self.validate.then_some(MarkerValidationConfig::DEFAULT),
+            refine_weak: self.refine_weak,
         }
     }
 
@@ -126,13 +134,26 @@ pub fn decode(
             |out| {
                 out.frame_width = quads.frame_width;
                 out.frame_height = quads.frame_height;
-                decoder.apply_into(
-                    DecodeQuadsArgs {
-                        frame,
-                        quads: &quads.quads,
-                    },
-                    &mut out.detections,
-                )
+                match quads.subpixel_corners() {
+                    Some(subpixel) => decoder.apply_subpixel_into(
+                        DecodeSubpixelQuadsArgs {
+                            frame,
+                            quads: subpixel,
+                        },
+                        &mut out.detections,
+                        &mut out.subpixel,
+                    ),
+                    None => {
+                        out.subpixel.items.clear();
+                        decoder.apply_into(
+                            DecodeQuadsArgs {
+                                frame,
+                                quads: &quads.quads,
+                            },
+                            &mut out.detections,
+                        )
+                    }
+                }
             },
         )
         .map_err(node_error)
@@ -235,6 +256,7 @@ impl ValidateConfig {
 pub struct ValidateState {
     stage: CachedStage<ValidateConfig, MarkerValidator>,
     validated: ValidatedDetections,
+    kept_subpixel: eidos_aruco::RefinedCorners,
     kept: OutputPool<Detections>,
     rejected: OutputPool<RejectedMarkers>,
 }
@@ -258,19 +280,31 @@ pub fn validate(
     let ValidateState {
         stage,
         validated,
+        kept_subpixel,
         kept,
         rejected,
     } = state;
-    stage
-        .get(config, ValidateConfig::validator)
-        .apply_into(
+    let validator = stage.get(config, ValidateConfig::validator);
+    let subpixel = detections.subpixel_corners();
+    match subpixel {
+        Some(corners) => validator.apply_subpixel_into(
+            MarkerValidateSubpixelArgs {
+                frame,
+                detections: &detections.detections,
+                corners,
+            },
+            validated,
+            kept_subpixel,
+        ),
+        None => validator.apply_into(
             MarkerValidateArgs {
                 frame,
                 detections: &detections.detections,
             },
             validated,
-        )
-        .map_err(node_error)?;
+        ),
+    }
+    .map_err(node_error)?;
     let kept = kept.fill::<NodeError>(
         || Ok(Detections::default()),
         |out| {
@@ -280,6 +314,10 @@ pub fn validate(
             out.detections
                 .items
                 .extend_from_slice(&validated.kept.items);
+            out.subpixel.items.clear();
+            if subpixel.is_some() {
+                out.subpixel.items.extend_from_slice(&kept_subpixel.items);
+            }
             Ok(())
         },
     )?;
@@ -375,7 +413,8 @@ pub struct RefineState {
 }
 
 /// Fits sub-pixel corners to the detections on the full frame
-/// (`eidos:detections` to `eidos:refined_corners`, parallel to them).
+/// (`eidos:detections` to `eidos:refined_corners`, parallel to them),
+/// starting from their sub-pixel corners when they carry them.
 #[node(
     id = "aruco.refine",
     summary = "ArUco/AprilTag sub-pixel corner refinement",
@@ -395,14 +434,18 @@ pub fn refine(
     outputs
         .fill(
             || Ok(RefinedCorners::default()),
-            |out| {
-                refiner.apply_into(
+            |out| match detections.subpixel_corners() {
+                Some(corners) => refiner.apply_corners_into(
+                    CornerRefineCornersArgs { frame, corners },
+                    &mut out.corners,
+                ),
+                None => refiner.apply_into(
                     CornerRefineArgs {
                         frame,
                         detections: &detections.detections,
                     },
                     &mut out.corners,
-                )
+                ),
             },
         )
         .map_err(node_error)

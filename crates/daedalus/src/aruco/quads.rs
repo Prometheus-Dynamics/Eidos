@@ -9,7 +9,7 @@ use daedalus::runtime::NodeError;
 use daedalus::{DaedalusToValue, NodeConfig};
 use eidos_aruco::{
     ArucoQuads, CandidateQuadFinder, CandidateQuadFinderArgs, CandidateQuadFinderConfig,
-    scale_coord_between_levels,
+    RefinedCorners, SUBPIXEL_QUAD_EDGE_OFFSET, rescale_quads_subpixel, scale_coord_between_levels,
 };
 
 use crate::support::{CachedStage, OutputPool, node_error};
@@ -54,6 +54,11 @@ pub struct QuadConfig {
         description = "Smallest Douglas-Peucker tolerance, in hundredths of a pixel."
     )]
     pub dp_min_x100: u32,
+    #[port(
+        default = true,
+        description = "Also output sub-pixel corners (pixel-edge outline, centre-correct rescale), which decode samples at."
+    )]
+    pub subpixel: bool,
 }
 
 impl Default for QuadConfig {
@@ -64,6 +69,7 @@ impl Default for QuadConfig {
             min_points: 4,
             dp_fraction_x1000: 50,
             dp_min_x100: 100,
+            subpixel: true,
         }
     }
 }
@@ -80,6 +86,31 @@ impl QuadConfig {
             ..CandidateQuadFinderConfig::default()
         }
     }
+}
+
+/// Fills `subpixel` from quads found on `placement`'s plane
+/// (`rescale_quads_subpixel` with `SUBPIXEL_QUAD_EDGE_OFFSET`), or clears it
+/// when `enabled` is false.
+pub fn subpixel_quads_to_frame(
+    level_quads: &ArucoQuads,
+    placement: &PyramidPlacement,
+    enabled: bool,
+    subpixel: &mut RefinedCorners,
+) {
+    if !enabled {
+        subpixel.items.clear();
+        return;
+    }
+    rescale_quads_subpixel(
+        level_quads,
+        (placement.width as usize, placement.height as usize),
+        (
+            placement.frame_width as usize,
+            placement.frame_height as usize,
+        ),
+        SUBPIXEL_QUAD_EDGE_OFFSET,
+        subpixel,
+    );
 }
 
 /// Rescales quads found on `placement`'s plane to full-frame pixels with
@@ -133,6 +164,7 @@ pub fn quads(
         |out| {
             out.quads.items.clear();
             out.quads.items.extend_from_slice(&found.items);
+            subpixel_quads_to_frame(&out.quads, &placement, config.subpixel, &mut out.subpixel);
             rescale_quads_to_frame(&mut out.quads, &placement);
             out.frame_width = placement.frame_width;
             out.frame_height = placement.frame_height;
@@ -172,6 +204,7 @@ pub fn quads_from_runs(
             || Ok(Quads::default()),
             |out| {
                 finder.apply_runs_into(&runs.runs, &mut out.quads)?;
+                subpixel_quads_to_frame(&out.quads, &placement, config.subpixel, &mut out.subpixel);
                 rescale_quads_to_frame(&mut out.quads, &placement);
                 out.frame_width = placement.frame_width;
                 out.frame_height = placement.frame_height;

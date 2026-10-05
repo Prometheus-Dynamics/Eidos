@@ -7,10 +7,13 @@
 //! 1. [`ArucoMaskPrep`] thresholds a luma plane (often a half-size one);
 //! 2. [`CandidateQuadFinder`] finds candidate quads in the mask (rescale them
 //!    with [`scale_coord_between_levels`] when the mask is smaller than the
-//!    decode frame);
+//!    decode frame, or with [`rescale_quads_subpixel`] to sub-pixel corners,
+//!    which the `*_subpixel_into` and [`CornerRefiner::apply_corners_into`]
+//!    stages below read);
 //! 3. [`QuadDetectionDecoder`] samples each quad's bit grid and decodes it.
 //!    The default, [`QuadDecodePolicy::ADAPTIVE`], thresholds each quad with
-//!    Otsu over its whole grid and validates every decode with
+//!    Otsu over its whole grid, refines the corners of weak decodes and
+//!    decodes them again, and validates every decode with
 //!    [`MarkerValidationConfig::DEFAULT`];
 //! 4. [`MarkerValidator`] runs the same validation as its own stage, for
 //!    decoders with validation off;
@@ -82,6 +85,7 @@ mod predecode_pregate;
 mod predecode_variants;
 mod roi_frontend_env;
 mod runtime_env;
+mod subpixel_quads;
 mod trace_roi_rank_decode;
 mod types;
 mod variant_grid_evidence;
@@ -97,11 +101,13 @@ pub use candidate_quads::{
 };
 pub use decode::{
     BitGrid, BitGridSampleMode, BitGridSampler, BitGridSamplerArgs, BitGridSamplerConfig,
-    CornerRefineArgs, CornerRefineQuadsArgs, CornerRefineReport, CornerRefiner,
-    CornerRefinerConfig, DecodeQuadsArgs, DecodeQuadsReport, DecodeReject, DecodedMarker,
-    MarkerRejectReason, MarkerValidateArgs, MarkerValidationConfig, MarkerValidator,
-    QuadDecodePolicy, QuadDecoder, QuadDetectionDecoder, QuadDetectionDecoderConfig,
-    RejectedMarker, ValidatedDetections, decode_packed_bytes, parse_bit_grid_sample_mode,
+    CornerRefineArgs, CornerRefineCornersArgs, CornerRefineQuadsArgs, CornerRefineReport,
+    CornerRefiner, CornerRefinerConfig, DecodeQuadsArgs, DecodeQuadsReport, DecodeReject,
+    DecodeSubpixelQuadsArgs, DecodedMarker, MarkerRejectReason, MarkerValidateArgs,
+    MarkerValidateSubpixelArgs, MarkerValidationConfig, MarkerValidator, QuadDecodePolicy,
+    QuadDecoder, QuadDetectionDecoder, QuadDetectionDecoderConfig, RejectedMarker,
+    ValidatedDetections, WEAK_REFINE_MAX_BRIGHT_BORDER_PERCENT, decode_packed_bytes,
+    parse_bit_grid_sample_mode,
 };
 pub use detection_dedup::{
     DetectionDedupMeta, LatticeExtrapolatedQuadConfig, QuadDedupConfig,
@@ -153,6 +159,7 @@ pub use predecode_pregate::{
     predecode_grid_pregate_enabled, predecode_point_pregate_enabled,
     predecode_quad_grid_pregate_passes, predecode_quad_point_pregate_passes, top4_mean_u8,
 };
+pub use subpixel_quads::{SUBPIXEL_QUAD_EDGE_OFFSET, rescale_quads_subpixel};
 pub use types::{
     ArucoDetection2d, ArucoDetections, ArucoDetectorBoundary, ArucoDictionary, ArucoDictionaryKind,
     ArucoMarker, ArucoQuad, ArucoQuads, CandidateQuad, CorrectionPolicy, DecodedMarkerHandoff,

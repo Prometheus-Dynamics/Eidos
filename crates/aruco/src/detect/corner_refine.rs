@@ -83,6 +83,14 @@ pub struct CornerRefineQuadsArgs<'a> {
     pub quads: &'a ArucoQuads,
 }
 
+/// Input of [`CornerRefiner::apply_corners_into`]: sub-pixel corners to
+/// refine further, for example the output of a decoder's
+/// `apply_subpixel_into`.
+pub struct CornerRefineCornersArgs<'a> {
+    pub frame: &'a FrameLease,
+    pub corners: &'a RefinedCorners,
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct CornerRefineReport {
     pub input_count: usize,
@@ -158,6 +166,27 @@ impl CornerRefiner {
         }
         Ok(())
     }
+
+    /// [`Self::apply_quads_into`] starting from sub-pixel corners. An entry
+    /// whose refinement fails keeps its input corners and `refined` flag.
+    pub fn apply_corners_into(
+        &mut self,
+        args: CornerRefineCornersArgs<'_>,
+        out: &mut RefinedCorners,
+    ) -> EidosResult<()> {
+        let plane = refine_plane(args.frame)?;
+        self.last_report = CornerRefineReport {
+            input_count: args.corners.items.len(),
+            ..CornerRefineReport::default()
+        };
+        out.items.clear();
+        out.items.reserve(args.corners.items.len());
+        for input in &args.corners.items {
+            let refined = refine_from(plane, *input, self.config, &mut self.last_report);
+            out.items.push(refined);
+        }
+        Ok(())
+    }
 }
 
 impl Default for CornerRefiner {
@@ -178,7 +207,16 @@ fn refine_quad(
     config: CornerRefinerConfig,
     report: &mut CornerRefineReport,
 ) -> RefinedQuad {
-    let coarse = RefinedQuad::unrefined(quad);
+    refine_from(plane, RefinedQuad::unrefined(quad), config, report)
+}
+
+/// Refines `coarse`; on failure returns it unchanged.
+fn refine_from(
+    plane: StridedLuma<'_>,
+    coarse: RefinedQuad,
+    config: CornerRefinerConfig,
+    report: &mut CornerRefineReport,
+) -> RefinedQuad {
     let Some(first) = refine_pass(plane, coarse.corners, None, config) else {
         report.unrefined_count += 1;
         return coarse;
@@ -199,6 +237,22 @@ fn refine_quad(
         corners,
         refined: true,
     }
+}
+
+/// Both passes of [`CornerRefiner`] on `corners`; `None` when the first
+/// pass fails. A failed polish keeps the first pass.
+pub(crate) fn refine_corners(
+    plane: StridedLuma<'_>,
+    corners: [PointF; 4],
+    config: CornerRefinerConfig,
+) -> Option<[PointF; 4]> {
+    let first = refine_pass(plane, corners, None, config)?;
+    if config.polish_radius > 0.0 {
+        return Some(
+            refine_pass(plane, first, Some(config.polish_radius), config).unwrap_or(first),
+        );
+    }
+    Some(first)
 }
 
 /// A fitted line: a point on it and its unit direction.

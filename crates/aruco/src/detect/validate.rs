@@ -19,10 +19,14 @@
 //! cannot cherry-pick a reading of background texture.
 
 use super::decode_quad::grid::{
-    GridSource, MAX_GRID_CELLS, is_border_cell, key_bit_for_index, sample_full_grid_mean3x3,
+    GridSource, MAX_GRID_CELLS, is_border_cell, key_bit_for_index, quad_corners_f32,
+    sample_full_grid_mean3x3_at,
 };
 use crate::dictionary::packed_marker_bytes;
-use crate::{ArucoDetection2d, ArucoDetections, ArucoDictionary, ArucoQuad, EidosResult};
+use crate::{
+    ArucoDetection2d, ArucoDetections, ArucoDictionary, ArucoQuad, EidosResult, PointF,
+    RefinedCorners,
+};
 use eidos_core::FrameLease;
 
 /// Thresholds of the marker validation gates; see the module table for the
@@ -120,6 +124,15 @@ pub struct MarkerValidateArgs<'a> {
     pub detections: &'a ArucoDetections,
 }
 
+/// Input of [`MarkerValidator::apply_subpixel_into`]: detections with their
+/// sub-pixel corners, `corners.items[k]` for `detections.items[k]`, as a
+/// decoder's `apply_subpixel_into` writes them.
+pub struct MarkerValidateSubpixelArgs<'a> {
+    pub frame: &'a FrameLease,
+    pub detections: &'a ArucoDetections,
+    pub corners: &'a RefinedCorners,
+}
+
 /// Validation as a separate stage, for detections from any decoder. It
 /// samples each detection's full bit grid (border ring and payload) as 3x3
 /// means, exactly as `QuadDetectionDecoder` does when its own validation is
@@ -166,6 +179,7 @@ impl MarkerValidator {
                 source,
                 frame_size,
                 detection,
+                quad_corners_f32(&detection.quad),
                 &mut grid,
                 0,
             )?;
@@ -180,10 +194,70 @@ impl MarkerValidator {
         }
         Ok(())
     }
+
+    /// [`Self::apply_into`] sampling each detection's grid at its sub-pixel
+    /// corners; the geometric gates read the detection's (rounded) quad.
+    /// `kept_corners.items[k]` are the corners of `out.kept.items[k]`. No
+    /// heap allocation once the outputs have grown.
+    pub fn apply_subpixel_into(
+        &mut self,
+        args: MarkerValidateSubpixelArgs<'_>,
+        out: &mut ValidatedDetections,
+        kept_corners: &mut RefinedCorners,
+    ) -> EidosResult<()> {
+        if args.corners.items.len() != args.detections.items.len() {
+            return Err(eidos_core::EidosError::InvalidFrameDescriptor {
+                reason: "subpixel validation needs one corner set per detection",
+            });
+        }
+        out.kept.items.clear();
+        out.rejected.clear();
+        kept_corners.items.clear();
+        out.kept.items.reserve(args.detections.items.len());
+        out.rejected.reserve(args.detections.items.len());
+        kept_corners.items.reserve(args.detections.items.len());
+        let descriptor = args.frame.descriptor();
+        let frame_size = (descriptor.width, descriptor.height);
+        let source = GridSource::from_frame(args.frame)?;
+        let mut grid = [0u8; MAX_GRID_CELLS];
+        for (index, (detection, corners)) in args
+            .detections
+            .items
+            .iter()
+            .zip(&args.corners.items)
+            .enumerate()
+        {
+            let verdict = validate_marker(
+                self.dictionary,
+                self.config,
+                self.border_bits,
+                source,
+                frame_size,
+                detection,
+                corners.corners,
+                &mut grid,
+                0,
+            )?;
+            match verdict {
+                Ok(()) => {
+                    out.kept.items.push(*detection);
+                    kept_corners.items.push(*corners);
+                }
+                Err(reason) => out.rejected.push(RejectedMarker {
+                    index,
+                    detection: *detection,
+                    reason,
+                }),
+            }
+        }
+        Ok(())
+    }
 }
 
 /// All gates for one detection; the outer `Result` carries sampling errors.
-/// When `presampled` equals the grid's cell count, `grid` already holds the
+/// The geometric gates read `detection.quad`; the grid is sampled at
+/// `corners` (the detection's corners, sub-pixel when known). When
+/// `presampled` equals the grid's cell count, `grid` already holds the
 /// detection's samples and is not sampled again.
 pub(crate) fn validate_marker(
     dictionary: &ArucoDictionary,
@@ -192,6 +266,7 @@ pub(crate) fn validate_marker(
     source: GridSource<'_>,
     frame_size: (u32, u32),
     detection: &ArucoDetection2d,
+    corners: [PointF; 4],
     grid: &mut [u8; MAX_GRID_CELLS],
     presampled: usize,
 ) -> EidosResult<Result<(), MarkerRejectReason>> {
@@ -212,7 +287,7 @@ pub(crate) fn validate_marker(
     let count = if presampled == sample_size * sample_size {
         presampled
     } else {
-        sample_full_grid_mean3x3(source, &detection.quad, sample_size, grid)?
+        sample_full_grid_mean3x3_at(source, corners, sample_size, grid)?
     };
     Ok(check_grid(
         &grid[..count],

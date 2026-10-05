@@ -17,6 +17,14 @@ pub(crate) enum GridSource<'a> {
 }
 
 impl<'a> GridSource<'a> {
+    /// The one-byte luma plane, when the source is one.
+    pub(crate) fn plane(&self) -> Option<StridedLuma<'a>> {
+        match self {
+            Self::Plane(plane) => Some(*plane),
+            Self::Rows(_) => None,
+        }
+    }
+
     pub(crate) fn from_frame(frame: &'a FrameLease) -> EidosResult<Self> {
         if let Some(plane) = StridedLuma::from_frame(frame)? {
             return Ok(Self::Plane(plane));
@@ -60,13 +68,31 @@ pub(crate) fn sample_full_grid_mean3x3(
     sample_size: usize,
     values: &mut [u8; MAX_GRID_CELLS],
 ) -> EidosResult<usize> {
+    sample_full_grid_mean3x3_at(source, quad_corners_f32(quad), sample_size, values)
+}
+
+/// The corners of `quad` as `f32`.
+#[inline(always)]
+pub(crate) fn quad_corners_f32(quad: &ArucoQuad) -> [PointF; 4] {
+    quad.corners.map(|point| PointF {
+        x: point.x as f32,
+        y: point.y as f32,
+    })
+}
+
+/// [`sample_full_grid_mean3x3`] for sub-pixel corners.
+pub(crate) fn sample_full_grid_mean3x3_at(
+    source: GridSource<'_>,
+    corners: [PointF; 4],
+    sample_size: usize,
+    values: &mut [u8; MAX_GRID_CELLS],
+) -> EidosResult<usize> {
     let count = sample_size * sample_size;
     if sample_size == 0 || count > MAX_GRID_CELLS {
         return Err(EidosError::InvalidFrameDescriptor {
             reason: "decode grid must be between 1x1 and 9x9 cells",
         });
     }
-    let corners = quad.corners;
     let (p00, p10, p11, p01) = (corners[0], corners[1], corners[2], corners[3]);
     let mut top_x = [0.0f32; 9];
     let mut top_y = [0.0f32; 9];
@@ -74,10 +100,10 @@ pub(crate) fn sample_full_grid_mean3x3(
     let mut bottom_y = [0.0f32; 9];
     for gx in 0..sample_size {
         let u = (gx as f32 + 0.5) / sample_size as f32;
-        top_x[gx] = lerp(p00.x as f32, p10.x as f32, u);
-        top_y[gx] = lerp(p00.y as f32, p10.y as f32, u);
-        bottom_x[gx] = lerp(p01.x as f32, p11.x as f32, u);
-        bottom_y[gx] = lerp(p01.y as f32, p11.y as f32, u);
+        top_x[gx] = lerp(p00.x, p10.x, u);
+        top_y[gx] = lerp(p00.y, p10.y, u);
+        bottom_x[gx] = lerp(p01.x, p11.x, u);
+        bottom_y[gx] = lerp(p01.y, p11.y, u);
     }
     let mut index = 0usize;
     for gy in 0..sample_size {

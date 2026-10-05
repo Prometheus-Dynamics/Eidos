@@ -1,6 +1,6 @@
 use super::grid::{
     GridSource, MAX_GRID_CELLS, key_bit_for_index, otsu_dark_level, payload_key_above,
-    sample_full_grid_mean3x3,
+    quad_corners_f32, sample_full_grid_mean3x3_at,
 };
 use super::*;
 use crate::decode::validate::validate_marker;
@@ -36,6 +36,11 @@ impl QuadDetectionDecoder {
             },
         )
         .with_validation(policy.validation)
+        .with_weak_decode_refine(
+            policy
+                .refine_weak
+                .then_some(crate::CornerRefinerConfig::DEFAULT),
+        )
     }
 
     /// Decoder with an explicit sampler configuration and no validation;
@@ -52,6 +57,7 @@ impl QuadDetectionDecoder {
             decoder: QuadDecoder::new(dictionary).max_correction_bits(config.max_correction_bits),
             sampler: BitGridSampler::new(config.sampler),
             validation: None,
+            weak_refine: None,
             detections: ArucoDetections::default(),
             last_report: DecodeQuadsReport::default(),
         }
@@ -69,13 +75,32 @@ impl QuadDetectionDecoder {
         self.validation
     }
 
+    /// Refines the corners of a quad that decodes with more corrections than
+    /// validation allows, or misses the dictionary by one bit more than the
+    /// decoder corrects, with `config` and decodes it again, keeping the
+    /// better decode, when its sampled border is mostly dark (see
+    /// [`WEAK_REFINE_MAX_BRIGHT_BORDER_PERCENT`]); `None` turns the retry
+    /// off. Needs [`BitGridSampleMode::Mean3x3Otsu`] and a one-byte luma
+    /// frame; otherwise it does nothing.
+    pub fn with_weak_decode_refine(mut self, config: Option<crate::CornerRefinerConfig>) -> Self {
+        self.weak_refine = config;
+        self
+    }
+
+    pub fn weak_decode_refine(&self) -> Option<crate::CornerRefinerConfig> {
+        self.weak_refine
+    }
+
     pub fn apply(&mut self, args: DecodeQuadsArgs<'_>) -> EidosResult<&ArucoDetections> {
         self.last_report = decode_quads_into(
             &self.decoder,
             &mut self.sampler,
             self.validation,
-            args,
+            self.weak_refine,
+            args.frame,
+            QuadInputs::Integer(&args.quads.items),
             &mut self.detections,
+            None,
         )?;
         Ok(&self.detections)
     }
@@ -89,8 +114,39 @@ impl QuadDetectionDecoder {
             &self.decoder,
             &mut self.sampler,
             self.validation,
-            args,
+            self.weak_refine,
+            args.frame,
+            QuadInputs::Integer(&args.quads.items),
             detections,
+            None,
+        )?;
+        Ok(())
+    }
+
+    /// Decodes quads with sub-pixel corners. `detections.items[k].quad` holds
+    /// the rounded corners of the `k`-th decode and `corners.items[k]` its
+    /// sub-pixel corners (marked `refined` as they were in the input).
+    ///
+    /// [`BitGridSampleMode::Mean3x3Otsu`] (the default) and the built-in
+    /// validation sample the bit grid at the sub-pixel corners; the other
+    /// sample modes read the rounded corners. Always runs on the calling
+    /// thread. No heap allocation once both outputs have grown to the input
+    /// count.
+    pub fn apply_subpixel_into(
+        &mut self,
+        args: DecodeSubpixelQuadsArgs<'_>,
+        detections: &mut ArucoDetections,
+        corners: &mut RefinedCorners,
+    ) -> EidosResult<()> {
+        self.last_report = decode_quads_into(
+            &self.decoder,
+            &mut self.sampler,
+            self.validation,
+            self.weak_refine,
+            args.frame,
+            QuadInputs::Subpixel(&args.quads.items),
+            detections,
+            Some(corners),
         )?;
         Ok(())
     }
@@ -100,22 +156,78 @@ impl QuadDetectionDecoder {
     }
 }
 
+/// Candidate quads of one decode call: integer corners, or sub-pixel ones
+/// (decoded at their own corners and reported with the rounded ones).
+#[derive(Clone, Copy)]
+enum QuadInputs<'a> {
+    Integer(&'a [ArucoQuad]),
+    Subpixel(&'a [RefinedQuad]),
+}
+
+impl QuadInputs<'_> {
+    fn len(self) -> usize {
+        match self {
+            Self::Integer(quads) => quads.len(),
+            Self::Subpixel(quads) => quads.len(),
+        }
+    }
+
+    /// The `index`-th quad: its integer corners, its sampling corners and
+    /// whether those are refined.
+    #[inline(always)]
+    fn get(self, index: usize) -> (ArucoQuad, [PointF; 4], bool) {
+        match self {
+            Self::Integer(quads) => {
+                let quad = quads[index];
+                (quad, quad_corners_f32(&quad), false)
+            }
+            Self::Subpixel(quads) => {
+                let quad = quads[index];
+                (round_corners(quad.corners), quad.corners, quad.refined)
+            }
+        }
+    }
+}
+
+/// `corners` rounded to the nearest pixel centre.
+pub(crate) fn round_corners(corners: [PointF; 4]) -> ArucoQuad {
+    ArucoQuad {
+        corners: corners.map(|point| crate::PointI {
+            x: point.x.round() as i32,
+            y: point.y.round() as i32,
+        }),
+    }
+}
+
+/// Largest share of a failed quad's border cells, in percent, that may read
+/// bright at the grid's Otsu level for [`QuadDetectionDecoder::with_weak_decode_refine`]
+/// to retry it: background blobs rarely have a dark ring, markers whose
+/// corners are off by a pixel or two still do.
+pub const WEAK_REFINE_MAX_BRIGHT_BORDER_PERCENT: u32 = 50;
+
 fn decode_quads_into(
     decoder: &QuadDecoder,
     sampler: &mut BitGridSampler,
     validation: Option<MarkerValidationConfig>,
-    args: DecodeQuadsArgs<'_>,
+    weak_refine: Option<crate::CornerRefinerConfig>,
+    frame: &FrameLease,
+    quads: QuadInputs<'_>,
     detections: &mut ArucoDetections,
+    mut corners_out: Option<&mut RefinedCorners>,
 ) -> EidosResult<DecodeQuadsReport> {
     detections.items.clear();
-    if detections.items.capacity() < args.quads.items.len() {
-        detections.items.reserve(args.quads.items.len());
+    if detections.items.capacity() < quads.len() {
+        detections.items.reserve(quads.len());
+    }
+    if let Some(out) = corners_out.as_mut() {
+        out.items.clear();
+        out.items.reserve(quads.len());
     }
     let mut report = DecodeQuadsReport {
-        input_count: args.quads.items.len(),
+        input_count: quads.len(),
         ..DecodeQuadsReport::default()
     };
-    let descriptor = args.frame.descriptor();
+    let descriptor = frame.descriptor();
     let width = descriptor.width as i32;
     let height = descriptor.height as i32;
     let adaptive_sample_mode = matches!(
@@ -129,12 +241,12 @@ fn decode_quads_into(
     );
     let grid_sample_mode = sampler.config.sample_mode == BitGridSampleMode::Mean3x3Otsu;
     let adaptive_rows = if adaptive_sample_mode {
-        Some(luma_source(args.frame, LumaPolicy::PreferNative)?.rows()?)
+        Some(luma_source(frame, LumaPolicy::PreferNative)?.rows()?)
     } else {
         None
     };
     let grid_source = if grid_sample_mode || validation.is_some() {
-        Some(GridSource::from_frame(args.frame)?)
+        Some(GridSource::from_frame(frame)?)
     } else {
         None
     };
@@ -148,7 +260,8 @@ fn decode_quads_into(
         if adaptive_sample_mode
             && validation.is_none()
             && parallel_adaptive_contiguous_supported(sampler.config.sample_mode)
-            && args.quads.items.len() >= parallel_min_quads
+            && let QuadInputs::Integer(integer_quads) = quads
+            && integer_quads.len() >= parallel_min_quads
             && let Some(rows) = adaptive_rows.as_ref()
             && let Some(data) = rows.contiguous_data()
         {
@@ -161,7 +274,7 @@ fn decode_quads_into(
                 return decode_quads_into_parallel_adaptive_contiguous(
                     decoder,
                     sampler.config,
-                    args.quads,
+                    integer_quads,
                     detections,
                     report,
                     width,
@@ -173,9 +286,15 @@ fn decode_quads_into(
             }
         }
     }
+    // A decode with more corrections than validation allows is retried too.
+    let retry_above = crate::decode::validate::allowed_correction_bits(
+        decoder.dictionary,
+        validation.unwrap_or_default(),
+    );
     let mut grid = [0u8; MAX_GRID_CELLS];
-    for quad in &args.quads.items {
-        if quad
+    for index in 0..quads.len() {
+        let (mut quad_value, mut sample_corners, mut refined) = quads.get(index);
+        if quad_value
             .corners
             .iter()
             .any(|point| point.x < 0 || point.y < 0 || point.x >= width || point.y >= height)
@@ -185,15 +304,75 @@ fn decode_quads_into(
         }
         let mut grid_count = 0usize;
         let sampled = if let (true, Some(source)) = (grid_sample_mode, grid_source) {
-            grid_count = sample_full_grid_mean3x3(source, quad, sample_size, &mut grid)?;
-            otsu_grid_decode(
+            grid_count =
+                sample_full_grid_mean3x3_at(source, sample_corners, sample_size, &mut grid)?;
+            let first = otsu_grid_decode(
                 decoder,
                 &grid[..grid_count],
                 sample_size,
                 border_bits,
                 marker_size,
                 sampler.config.threshold,
-            )
+            );
+            let weak = match &first {
+                Ok(decoded) => decoded.hamming_distance > retry_above,
+                // Only the full correction search reports a measured best
+                // distance; the exact and one-bit lookups do not.
+                Err(DecodeReject::TooManyCorrections { best_distance, max }) => {
+                    *max >= 2 && *best_distance <= max.saturating_add(1)
+                }
+                Err(_) => false,
+            };
+            match (first, weak_refine, source.plane()) {
+                (first, Some(config), Some(plane))
+                    if weak
+                        && border_mostly_dark(&grid[..grid_count], sample_size, border_bits) =>
+                {
+                    report.weak_refine_count = report.weak_refine_count.saturating_add(1);
+                    match crate::decode::corner_refine::refine_corners(
+                        plane,
+                        sample_corners,
+                        config,
+                    ) {
+                        Some(corners) => {
+                            let mut retry = [0u8; MAX_GRID_CELLS];
+                            let count = sample_full_grid_mean3x3_at(
+                                source,
+                                corners,
+                                sample_size,
+                                &mut retry,
+                            )?;
+                            let second = otsu_grid_decode(
+                                decoder,
+                                &retry[..count],
+                                sample_size,
+                                border_bits,
+                                marker_size,
+                                sampler.config.threshold,
+                            );
+                            let better = match (&first, &second) {
+                                (_, Err(_)) => false,
+                                (Err(_), Ok(_)) => true,
+                                (Ok(a), Ok(b)) => b.hamming_distance < a.hamming_distance,
+                            };
+                            if better {
+                                report.weak_refine_improved_count =
+                                    report.weak_refine_improved_count.saturating_add(1);
+                                grid = retry;
+                                grid_count = count;
+                                sample_corners = corners;
+                                quad_value = round_corners(corners);
+                                refined = true;
+                                second
+                            } else {
+                                first
+                            }
+                        }
+                        None => first,
+                    }
+                }
+                (first, _, _) => first,
+            }
         } else if adaptive_sample_mode {
             let mut values = [0u8; 49];
             let rows = adaptive_rows.expect("adaptive rows are initialized");
@@ -201,7 +380,7 @@ fn decode_quads_into(
                 let (count, threshold) = sampler
                     .sample_payload_values_with_border_threshold_from_rows(
                         rows,
-                        quad,
+                        &quad_value,
                         &mut values,
                     )?;
                 let thresholds = [
@@ -211,7 +390,8 @@ fn decode_quads_into(
                 ];
                 fixed_threshold_decode(decoder, &values[..count], &thresholds)
             } else {
-                let count = sampler.sample_payload_values_from_rows(rows, quad, &mut values)?;
+                let count =
+                    sampler.sample_payload_values_from_rows(rows, &quad_value, &mut values)?;
                 match sampler.config.sample_mode {
                     BitGridSampleMode::Mean3x3MinMax => {
                         min_max_threshold_decode(decoder, &values[..count])
@@ -235,8 +415,8 @@ fn decode_quads_into(
             }
         } else {
             let packed = sampler.sample_packed_bytes(BitGridSamplerArgs {
-                frame: args.frame,
-                quad,
+                frame,
+                quad: &quad_value,
             })?;
             decoder.decode_packed_bytes(packed)
         };
@@ -266,7 +446,7 @@ fn decode_quads_into(
                 id: decoded.id,
                 rotation: decoded.rotation,
                 hamming_distance: decoded.hamming_distance,
-                quad: *quad,
+                quad: quad_value,
             };
             let verdict = validate_marker(
                 decoder.dictionary,
@@ -275,6 +455,7 @@ fn decode_quads_into(
                 source,
                 (descriptor.width, descriptor.height),
                 &candidate,
+                sample_corners,
                 &mut grid,
                 grid_count,
             )?;
@@ -288,8 +469,14 @@ fn decode_quads_into(
             id: decoded.id,
             rotation: decoded.rotation,
             hamming_distance: decoded.hamming_distance,
-            quad: *quad,
+            quad: quad_value,
         });
+        if let Some(out) = corners_out.as_mut() {
+            out.items.push(RefinedQuad {
+                corners: sample_corners,
+                refined,
+            });
+        }
         report.decoded_count = report.decoded_count.saturating_add(1);
     }
     report.output_capacity = detections.items.capacity();
@@ -339,7 +526,7 @@ fn parallel_adaptive_contiguous_supported(mode: BitGridSampleMode) -> bool {
 fn decode_quads_into_parallel_adaptive_contiguous(
     decoder: &QuadDecoder,
     sampler_config: BitGridSamplerConfig,
-    quads: &ArucoQuads,
+    quads: &[ArucoQuad],
     detections: &mut ArucoDetections,
     mut report: DecodeQuadsReport,
     frame_width: i32,
@@ -349,7 +536,6 @@ fn decode_quads_into_parallel_adaptive_contiguous(
     data_height: usize,
 ) -> EidosResult<DecodeQuadsReport> {
     let outcomes = quads
-        .items
         .par_iter()
         .copied()
         .map(|quad| {
@@ -921,4 +1107,22 @@ fn threshold_key_from_values(values: &[u8], threshold: u8, byte_count: usize) ->
         }
     }
     key
+}
+
+/// Whether at most [`WEAK_REFINE_MAX_BRIGHT_BORDER_PERCENT`] of the
+/// border ring of a sampled full grid reads bright at the grid's Otsu level.
+fn border_mostly_dark(grid: &[u8], sample_size: usize, border_bits: usize) -> bool {
+    let Some(dark_level) = otsu_dark_level(grid) else {
+        return false;
+    };
+    let (mut cells, mut bright) = (0u32, 0u32);
+    for gy in 0..sample_size {
+        for gx in 0..sample_size {
+            if super::grid::is_border_cell(gx, gy, sample_size, border_bits) {
+                cells += 1;
+                bright += u32::from(grid[gy * sample_size + gx] > dark_level);
+            }
+        }
+    }
+    bright * 100 <= WEAK_REFINE_MAX_BRIGHT_BORDER_PERCENT * cells
 }

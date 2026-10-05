@@ -16,6 +16,45 @@ The format is based on Keep a Changelog and Eidos follows Semantic Versioning.
   building it in the host's own `cargo build`. The dylib load test checks
   that path; `docs/daedalus.md` and the README say so, and their snippets
   ask for `daedalus-rs` 3.
+- **Default change, AprilTag 36h11:** the dictionary's `max_correction_bits`
+  is 5 (was 0), what its 11-bit minimum distance allows (a test checks the
+  distance), so decode corrects up to 5 bits and validation's
+  `error_correction_percent` (60) allows 3. Every other dictionary is
+  unchanged. On a 2042-frame 1280x800 robot video (half-size runs route)
+  the staged chain finds 2654 of the 3149 reference tags instead of 2129;
+  composited replay sets and the monitor-widget negative stay at 0 false
+  positives.
+- **Default change, decode:** `QuadDecodePolicy` has `refine_weak` (true in
+  `ADAPTIVE`, false in `POINT_128`): a quad whose Otsu-grid decode needs
+  more corrections than validation allows, or misses the dictionary by one
+  bit more than the decoder corrects (dictionaries with at least 2
+  correction bits), and whose sampled border is mostly dark
+  (`WEAK_REFINE_MAX_BRIGHT_BORDER_PERCENT`), has its corners refined with
+  `CornerRefinerConfig::DEFAULT` and is decoded again; the better decode is
+  kept (`QuadDetectionDecoder::with_weak_decode_refine`, report counts
+  `weak_refine_count`, `weak_refine_improved_count`). About 0.1 retries per
+  frame on the robot video. `DecodeParams`, `DetectorParams` and the
+  Daedalus `DecodeConfig` gain the matching `refine_weak` port.
+- Sub-pixel corners between the stages: `rescale_quads_subpixel` maps
+  quads found on a pyramid level to the full frame on their pixel-edge
+  outline (`SUBPIXEL_QUAD_EDGE_OFFSET`, 0.5 level pixels outward) with the
+  level's pixel centres (`x -> (x + 0.5) * scale - 0.5`), instead of the
+  integer `x -> 2x`, which leaves small markers about 1.5 px inside their
+  border. `QuadDetectionDecoder::apply_subpixel_into`
+  (`DecodeSubpixelQuadsArgs`), `MarkerValidator::apply_subpixel_into`
+  (`MarkerValidateSubpixelArgs`) and `CornerRefiner::apply_corners_into`
+  (`CornerRefineCornersArgs`) take and pass on `RefinedCorners`; integer
+  corners given as sub-pixel ones produce the integer stages' outputs. With
+  them the robot video finds 2865 reference tags (and 327 real tags the
+  reference misses; see `aruco_video_staged`).
+- **Default change, Daedalus ArUco graph:** `eidos:quads` and
+  `eidos:detections` (`types::Quads`, `types::Detections`) carry the
+  sub-pixel corners (`subpixel`, empty when unknown); the quad nodes fill
+  them (`QuadConfig::subpixel`, default true), decode samples at them and
+  validation and refinement start from them. Detections and refined corners
+  of the templates change accordingly; `subpixel = false` restores the
+  integer chain.
+
 - The op crates build without `std`, as `no_std` + `alloc`: eidos-core,
   -frame, -scratch, -sampling, -filter, -color, -geometry, -mask, -contour,
   -draw, -motion, -calibration and the `eidos` facade (see

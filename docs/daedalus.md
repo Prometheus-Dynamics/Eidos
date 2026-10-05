@@ -97,7 +97,11 @@ node, exactly like `FrameLease::with_box_pyramid`; false thresholds the full
 frame instead. The mask and runs record where they sit (`PyramidPlacement`),
 and the quad nodes rescale their quads to the full frame with
 `scale_coord_between_levels`, where decode, validation and refinement read
-the pixels.
+the pixels. With `subpixel` (default true) they also hand on sub-pixel
+corners (`rescale_quads_subpixel`: the contour's pixel-edge outline mapped
+with the level's pixel centres), which decode samples at, and validation
+and refinement start from; without them small markers found on the
+half-size level are sampled about 1.5 px off.
 
 **Node state.** Each node keeps its stage object (rebuilt only when its
 config changes), scratch and outputs in its node state. Outputs are pooled
@@ -133,6 +137,7 @@ the variants) and take a variant by name, case-insensitive, or by index.
 | `min_points` | int | 4 | 4..=100000 | Fewest contour points |
 | `dp_fraction_x1000` | int | 50 | 1..=500 | Douglas-Peucker tolerance, thousandths of the perimeter |
 | `dp_min_x100` | int | 100 | 0..=10000 | Smallest Douglas-Peucker tolerance, hundredths of a pixel |
+| `subpixel` | bool | true | | Also output sub-pixel corners for decode, validation and refinement |
 
 `aruco.decode` (`DecodeConfig`):
 
@@ -143,6 +148,7 @@ the variants) and take a variant by name, case-insensitive, or by index.
 | `threshold` | int | 128 | 0..=255 | Threshold of the fixed-threshold samplers, fallback of the adaptive ones |
 | `max_correction_bits` | int | -1 | -1..=64 | Most corrected bits; -1 is the dictionary's own maximum |
 | `validate` | bool | true | | Built-in validation with the default gates; turn off when `aruco.validate` follows |
+| `refine_weak` | bool | true | | Refine the corners of weak decodes (one bit past the correction limit, or more corrections than validation allows) and decode them again |
 
 `aruco.validate` (`ValidateConfig`, OpenCV-equivalent defaults):
 
@@ -435,8 +441,8 @@ converting.
 | --- | --- | --- | --- |
 | `eidos:mask` | `types::Mask` | opaque, inspected | A `MaskFrame` (255 foreground) and its `PyramidPlacement` |
 | `eidos:runs` | `types::Runs` | opaque, inspected | A `CompactRunImage` of the same foreground and its placement |
-| `eidos:quads` | `types::Quads` | structured | `ArucoQuads` in full-frame pixels, and the frame size |
-| `eidos:detections` | `types::Detections` | structured | `ArucoDetections` (id, rotation, Hamming distance, corners) and the frame size |
+| `eidos:quads` | `types::Quads` | structured | `ArucoQuads` in full-frame pixels, their sub-pixel corners (or none), and the frame size |
+| `eidos:detections` | `types::Detections` | structured | `ArucoDetections` (id, rotation, Hamming distance, corners), their sub-pixel corners (or none), and the frame size |
 | `eidos:rejected_markers` | `types::RejectedMarkers` | structured | Each rejected detection, its input index and gate |
 | `eidos:refined_corners` | `types::RefinedCorners` | structured | `RefinedCorners`, parallel to the detections |
 | `eidos:tag_poses` | `types::TagPoses` | structured | Id, translation and rotation quaternion per tag |

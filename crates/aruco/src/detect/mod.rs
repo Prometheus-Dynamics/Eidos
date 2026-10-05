@@ -5,6 +5,6 @@ pub(crate) mod validate;
 pub use corner_refine::*;
 pub use decode_quad::*;
 pub use validate::{
-    MarkerRejectReason, MarkerValidateArgs, MarkerValidationConfig, MarkerValidator,
-    RejectedMarker, ValidatedDetections,
+    MarkerRejectReason, MarkerValidateArgs, MarkerValidateSubpixelArgs, MarkerValidationConfig,
+    MarkerValidator, RejectedMarker, ValidatedDetections,
 };

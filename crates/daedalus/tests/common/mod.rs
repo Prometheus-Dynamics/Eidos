@@ -15,13 +15,14 @@ use daedalus::runtime::handler_registry::HandlerRegistry;
 use daedalus::runtime::plugins::PluginRegistry;
 use eidos_aruco::{
     ArucoDetections, ArucoDictionaryKind, ArucoMaskPrep, ArucoMaskPrepArgs, ArucoQuads, BitGrid,
-    CandidateQuadFinder, CandidateQuadFinderArgs, CompactRunImage, CornerRefineArgs, CornerRefiner,
-    DecodeQuadsArgs, MarkerValidateArgs, MarkerValidator, QuadDetectionDecoder, RefinedCorners,
-    RejectedMarker, ValidatedDetections, dictionary,
+    CandidateQuadFinder, CandidateQuadFinderArgs, CompactRunImage, CornerRefineCornersArgs,
+    CornerRefiner, DecodeSubpixelQuadsArgs, MarkerValidateSubpixelArgs, MarkerValidator,
+    QuadDetectionDecoder, RefinedCorners, RejectedMarker, ValidatedDetections, dictionary,
 };
 use eidos_core::{FrameLease, MaskFrame};
 use eidos_daedalus::aruco::{
     DecodeConfig, MaskPrepConfig, QuadConfig, RefineConfig, ValidateConfig, rescale_quads_to_frame,
+    subpixel_quads_to_frame,
 };
 use eidos_daedalus::templates::{MaskRoute, ports};
 use eidos_daedalus::types::{Detections, PyramidPlacement, RefinedCorners as RefinedOutput};
@@ -80,8 +81,9 @@ pub fn run_graph(host: &mut HostGraph<HandlerRegistry>, frame: &Arc<FrameLease>)
 }
 
 /// The ArUco stages called directly, in the order the detector graph runs
-/// them: mask prep and quads on `level`, quads rescaled, decode with its
-/// validation off, the validation stage, refinement.
+/// them: mask prep and quads on `level`, quads rescaled with sub-pixel
+/// corners, decode with its validation off, the validation stage and
+/// refinement, all on the sub-pixel corners.
 pub struct DirectChain {
     prep: ArucoMaskPrep,
     finder: CandidateQuadFinder,
@@ -91,8 +93,11 @@ pub struct DirectChain {
     mask: Option<MaskFrame>,
     runs: CompactRunImage,
     quads: ArucoQuads,
+    subpixel: RefinedCorners,
     decoded: ArucoDetections,
+    decoded_corners: RefinedCorners,
     validated: ValidatedDetections,
+    kept_corners: RefinedCorners,
     refined: RefinedCorners,
 }
 
@@ -116,8 +121,11 @@ impl DirectChain {
             mask: None,
             runs: CompactRunImage::default(),
             quads: ArucoQuads::default(),
+            subpixel: RefinedCorners::default(),
             decoded: ArucoDetections::default(),
+            decoded_corners: RefinedCorners::default(),
             validated: ValidatedDetections::default(),
+            kept_corners: RefinedCorners::default(),
             refined: RefinedCorners::default(),
         }
     }
@@ -165,30 +173,34 @@ impl DirectChain {
                     .expect("run quads");
             }
         }
+        subpixel_quads_to_frame(&self.quads, &placement, true, &mut self.subpixel);
         rescale_quads_to_frame(&mut self.quads, &placement);
         self.decoder
-            .apply_into(
-                DecodeQuadsArgs {
+            .apply_subpixel_into(
+                DecodeSubpixelQuadsArgs {
                     frame,
-                    quads: &self.quads,
+                    quads: &self.subpixel,
                 },
                 &mut self.decoded,
+                &mut self.decoded_corners,
             )
             .expect("decode");
         self.validator
-            .apply_into(
-                MarkerValidateArgs {
+            .apply_subpixel_into(
+                MarkerValidateSubpixelArgs {
                     frame,
                     detections: &self.decoded,
+                    corners: &self.decoded_corners,
                 },
                 &mut self.validated,
+                &mut self.kept_corners,
             )
             .expect("validate");
         self.refiner
-            .apply_into(
-                CornerRefineArgs {
+            .apply_corners_into(
+                CornerRefineCornersArgs {
                     frame,
-                    detections: &self.validated.kept,
+                    corners: &self.kept_corners,
                 },
                 &mut self.refined,
             )
