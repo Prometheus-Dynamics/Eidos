@@ -18,7 +18,8 @@ extern crate alloc;
 pub use eidos_core::{
     BitDepth, ChromaSubsampling, ColorSpace, EidosError, FourCc, FrameLayoutInfo, FrameLease,
     FrameLeaseDescriptor, FrameMutability, FrameResidency, FrameStorageKind, MaskFrame,
-    MediaFormat, OperationContext, PackedChannelOrder, Plane, PlaneLayout, PlaneMut, RasterRole,
+    MediaFormat, MemoryRegion, OperationContext, PackedChannelOrder, Plane, PlaneLayout, PlaneMut,
+    RasterRole, RegionHooks,
 };
 
 pub type EidosResult<T> = Result<T, EidosError>;

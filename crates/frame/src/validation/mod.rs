@@ -65,6 +65,9 @@ pub fn validate_writable(frame: &mut FrameLease) -> EidosResult<WritableFrame<'_
     let mutability = frame.mutability();
     match residency {
         FrameResidency::HostOwned => {}
+        // Caller memory the frame writes in place (a writable Styx
+        // `MemoryRegion`, this frame its one owner).
+        FrameResidency::HostExternal | FrameResidency::Dmabuf if frame.can_write_planes() => {}
         residency => return Err(EidosError::FrameNotReadable { residency }),
     }
     if mutability != FrameMutability::Mutable {

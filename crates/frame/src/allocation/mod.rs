@@ -2,15 +2,21 @@
 //!
 //! Every helper here allocates host-owned, mutable frames through Styx, so
 //! stride, plane layout and the per-format default color space come from one
-//! place. Reading pixels back out uses Styx directly:
+//! place. [`frame_in_region`] and [`mask_in_region`] build the same frames
+//! over caller-provided memory instead (a Styx [`MemoryRegion`] made with
+//! `from_static_mut` / `from_raw_mut`), so an op writes its output straight
+//! into the caller's buffer, with or without `std`. Reading pixels back out
+//! uses Styx directly:
 //! [`FrameLease::to_visible_vec`] and [`FrameLease::copy_visible_to_slice`]
 //! return tightly packed visible rows, plane after plane.
 
 use crate::{
-    ColorSpace, EidosError, EidosResult, FourCc, FrameLease, FrameMutability, FrameResidency,
-    MaskFrame, MediaFormat,
+    ChromaSubsampling, ColorSpace, EidosError, EidosResult, FourCc, FrameLease, FrameMutability,
+    FrameResidency, FrameStorageKind, MaskFrame, MediaFormat, MemoryRegion, PlaneLayout,
+    RegionHooks,
 };
-use eidos_core::Resolution;
+use eidos_core::{ExternalBacking, FrameMeta, Resolution};
+use smallvec::SmallVec;
 
 #[derive(Clone, Copy)]
 pub struct AllocateMaskLike<'a> {
@@ -98,6 +104,141 @@ pub fn from_bytes(
 ) -> EidosResult<FrameLease> {
     let format = MediaFormat::with_default_color(fourcc, resolution(width, height)?);
     Ok(FrameLease::from_visible_bytes(format, 0, bytes)?)
+}
+
+/// The bytes a `width` x `height` frame of `fourcc` takes in caller memory:
+/// the size [`frame_in_region`] needs its region to have at least. The
+/// layout is [`allocate`]'s: rows packed tightly, planes one after another.
+pub fn region_frame_bytes(fourcc: FourCc, width: u32, height: u32) -> EidosResult<usize> {
+    Ok(layouts_end(&region_layouts(fourcc, width, height)?))
+}
+
+/// A `width` x `height` frame of `fourcc` (the format's default color space,
+/// timestamp 0) over caller-provided memory, which an op writes in place:
+/// pass it as the op's output and the pixels land in the caller's buffer.
+/// The layout is [`allocate`]'s (rows packed tightly, planes one after
+/// another from the region's start; [`region_frame_bytes`] is its size), so
+/// an op that checks its output's shape keeps the frame rather than
+/// allocating a new one.
+///
+/// The region must be writable (`MemoryRegion::from_static_mut` or
+/// `from_raw_mut`) and at least [`region_frame_bytes`] long. Its bytes are
+/// taken as they are (not zeroed). The frame writes them while it is the
+/// region's one owner; once it is shared, `finish_cpu_write` is called or
+/// it is dropped, the region's `RegionHooks::end_cpu_write` has run and the
+/// caller (or a device) reads the result. The region is released when the
+/// last frame over it drops.
+pub fn frame_in_region<H: RegionHooks>(
+    fourcc: FourCc,
+    width: u32,
+    height: u32,
+    region: MemoryRegion<H>,
+) -> EidosResult<FrameLease> {
+    if !region.is_writable() {
+        return Err(EidosError::FrameNotWritable {
+            mutability: FrameMutability::ReadOnly,
+        });
+    }
+    let layouts = region_layouts(fourcc, width, height)?;
+    // The region's length (the trait's query: no CPU-access hook runs).
+    let available = ExternalBacking::backing_bytes(&region).unwrap_or(0);
+    if available < layouts_end(&layouts) {
+        return Err(EidosError::InvalidFrameDescriptor {
+            reason: "caller memory is smaller than the frame",
+        });
+    }
+    let format = MediaFormat::with_default_color(fourcc, resolution(width, height)?);
+    Ok(FrameLease::from_region(
+        FrameMeta::new(format, 0),
+        layouts,
+        region,
+    ))
+}
+
+/// A `width` x `height` binary mask over caller-provided memory
+/// ([`frame_in_region`] for R8: `width * height` bytes).
+pub fn mask_in_region<H: RegionHooks>(
+    width: u32,
+    height: u32,
+    region: MemoryRegion<H>,
+) -> EidosResult<MaskFrame> {
+    Ok(MaskFrame::from_frame_unchecked(frame_in_region(
+        FourCc::R8,
+        width,
+        height,
+        region,
+    )?))
+}
+
+fn layouts_end(layouts: &[PlaneLayout]) -> usize {
+    layouts
+        .last()
+        .map_or(0, |layout| layout.offset.saturating_add(layout.len))
+}
+
+/// [`allocate`]'s plane layouts (Styx's default: no stride or plane
+/// alignment), with the planes one after another in one buffer.
+fn region_layouts(
+    fourcc: FourCc,
+    width: u32,
+    height: u32,
+) -> EidosResult<SmallVec<[PlaneLayout; 3]>> {
+    resolution(width, height)?;
+    let unknown = EidosError::UnsupportedFormat { fourcc };
+    let (width, height) = (width as usize, height as usize);
+    let (half_width, half_height) = (width.div_ceil(2), height.div_ceil(2));
+    let info = fourcc.layout_info();
+    // (row bytes, rows) per plane.
+    let planes: SmallVec<[(usize, usize); 3]> = match info.storage {
+        FrameStorageKind::Packed | FrameStorageKind::RawBayer => {
+            let row_bytes = info.first_plane_visible_row_bytes(width).ok_or(unknown)?;
+            SmallVec::from_slice(&[(row_bytes, height)])
+        }
+        FrameStorageKind::SemiPlanar => match info.planes.subsampling {
+            Some(ChromaSubsampling::Cs420) => {
+                SmallVec::from_slice(&[(width, height), (width, half_height)])
+            }
+            Some(ChromaSubsampling::Cs422) => {
+                SmallVec::from_slice(&[(width, height), (width, height)])
+            }
+            Some(ChromaSubsampling::Cs444) => {
+                SmallVec::from_slice(&[(width, height), (width * 2, height)])
+            }
+            None => return Err(unknown),
+        },
+        FrameStorageKind::Planar => match info.planes.subsampling {
+            Some(ChromaSubsampling::Cs420) => SmallVec::from_slice(&[
+                (width, height),
+                (half_width, half_height),
+                (half_width, half_height),
+            ]),
+            Some(ChromaSubsampling::Cs422) => {
+                SmallVec::from_slice(&[(width, height), (half_width, height), (half_width, height)])
+            }
+            Some(ChromaSubsampling::Cs444) => {
+                SmallVec::from_slice(&[(width, height), (width, height), (width, height)])
+            }
+            None => SmallVec::from_slice(&[(width, height)]),
+        },
+        FrameStorageKind::Compressed | FrameStorageKind::OpaqueGpu | FrameStorageKind::Unknown => {
+            return Err(unknown);
+        }
+    };
+    let overflow = || EidosError::InvalidFrameDescriptor {
+        reason: "frame size overflows",
+    };
+    let mut offset = 0usize;
+    let mut layouts = SmallVec::new();
+    for (stride, rows) in planes {
+        let len = stride.checked_mul(rows).ok_or_else(overflow)?;
+        layouts.push(PlaneLayout {
+            offset,
+            len,
+            stride,
+        });
+        offset = offset.checked_add(len).ok_or_else(overflow)?;
+    }
+    Ok(layouts)
 }
 
 fn resolution(width: u32, height: u32) -> EidosResult<Resolution> {

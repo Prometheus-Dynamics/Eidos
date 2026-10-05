@@ -66,3 +66,75 @@ fn allocate_uses_format_color_and_resized_like_keeps_source_metadata() {
         vec![0; 6]
     );
 }
+
+#[test]
+fn region_frames_take_allocates_layout_in_caller_memory() {
+    let cases = [
+        FourCc::R8,
+        FourCc::RGB3,
+        FourCc::RGBA,
+        FourCc::YUYV,
+        FourCc::NV12,
+        FourCc::I420,
+        FourCc::RGGB,
+        FourCc::R16,
+    ];
+    for fourcc in cases {
+        let (width, height) = (7u32, 5u32);
+        let mut owned = allocate(fourcc, width, height).expect("allocate");
+        let bytes = region_frame_bytes(fourcc, width, height).expect("region size");
+        let mut memory = vec![0xa5u8; bytes + 3];
+        let ptr = memory.as_mut_ptr();
+        // SAFETY: `memory` outlives the frame (dropped below, before it) and
+        // nothing else touches it meanwhile.
+        #[allow(unsafe_code)]
+        let region = unsafe { MemoryRegion::from_raw_mut(ptr, memory.len(), ()) };
+        let mut frame = frame_in_region(fourcc, width, height, region).expect("region frame");
+        assert_eq!(frame.meta().format, owned.meta().format, "{fourcc:?}");
+        assert_eq!(frame.meta().mutability, FrameMutability::Mutable);
+        let strides: Vec<(usize, usize)> =
+            frame.layouts().iter().map(|l| (l.stride, l.len)).collect();
+        let owned_strides: Vec<(usize, usize)> =
+            owned.layouts().iter().map(|l| (l.stride, l.len)).collect();
+        assert_eq!(strides, owned_strides, "{fourcc:?}");
+        // Ops take it as they take an owned frame.
+        assert_eq!(
+            validate_writable(&mut frame)
+                .map(|_| ())
+                .map_err(|err| err.to_string()),
+            validate_writable(&mut owned)
+                .map(|_| ())
+                .map_err(|err| err.to_string()),
+            "{fourcc:?}"
+        );
+        // Writes land in the caller's memory, plane after plane.
+        let mut planes = frame.planes_mut();
+        for (index, plane) in planes.iter_mut().enumerate() {
+            plane.data().fill(index as u8 + 1);
+        }
+        drop(planes);
+        drop(frame);
+        assert_eq!(memory[0], 1, "{fourcc:?}");
+        assert_eq!(
+            memory[bytes - 1] as usize,
+            owned.layouts().len(),
+            "{fourcc:?}"
+        );
+        assert_eq!(memory[bytes], 0xa5, "{fourcc:?}");
+    }
+}
+
+#[test]
+fn region_frames_refuse_read_only_or_short_memory() {
+    static PIXELS: [u8; 12] = [0; 12];
+    assert!(matches!(
+        frame_in_region(FourCc::R8, 4, 3, MemoryRegion::from_static(&PIXELS)),
+        Err(EidosError::FrameNotWritable { .. })
+    ));
+    let short: &'static mut [u8] = Box::leak(vec![0u8; 11].into_boxed_slice());
+    assert!(mask_in_region(4, 3, MemoryRegion::from_static_mut(short)).is_err());
+    assert!(region_frame_bytes(FourCc::MJPG, 4, 3).is_err());
+    let exact: &'static mut [u8] = Box::leak(vec![0u8; 12].into_boxed_slice());
+    let mask = mask_in_region(4, 3, MemoryRegion::from_static_mut(exact)).expect("mask");
+    assert_eq!(mask.as_frame().meta().format.code, FourCc::R8);
+}
