@@ -1,3 +1,5 @@
+#[allow(unused_imports)]
+use crate::prelude::*;
 use crate::{RowRun, Scratch, ScratchDiagnostics, ScratchRegionDiagnostics};
 
 impl Scratch {
@@ -51,110 +53,110 @@ impl Scratch {
     pub fn capacity_bytes(&self) -> usize {
         self.bytes.capacity()
             + self.rows.capacity()
-            + self.indices.capacity() * std::mem::size_of::<usize>()
-            + self.stack.capacity() * std::mem::size_of::<usize>()
-            + self.stack_u16.capacity() * std::mem::size_of::<u16>()
-            + self.stack_u32.capacity() * std::mem::size_of::<u32>()
+            + self.indices.capacity() * core::mem::size_of::<usize>()
+            + self.stack.capacity() * core::mem::size_of::<usize>()
+            + self.stack_u16.capacity() * core::mem::size_of::<u16>()
+            + self.stack_u32.capacity() * core::mem::size_of::<u32>()
             + self.named.values().map(Vec::capacity).sum::<usize>()
             + self
                 .named_u16
                 .values()
-                .map(|region| region.capacity() * std::mem::size_of::<u16>())
+                .map(|region| region.capacity() * core::mem::size_of::<u16>())
                 .sum::<usize>()
             + self
                 .named_u32
                 .values()
-                .map(|region| region.capacity() * std::mem::size_of::<u32>())
+                .map(|region| region.capacity() * core::mem::size_of::<u32>())
                 .sum::<usize>()
             + self
                 .named_u64
                 .values()
-                .map(|region| region.capacity() * std::mem::size_of::<u64>())
+                .map(|region| region.capacity() * core::mem::size_of::<u64>())
                 .sum::<usize>()
             + self
                 .named_usize
                 .values()
-                .map(|region| region.capacity() * std::mem::size_of::<usize>())
+                .map(|region| region.capacity() * core::mem::size_of::<usize>())
                 .sum::<usize>()
             + self
                 .named_i32
                 .values()
-                .map(|region| region.capacity() * std::mem::size_of::<i32>())
+                .map(|region| region.capacity() * core::mem::size_of::<i32>())
                 .sum::<usize>()
             + self
                 .named_i64
                 .values()
-                .map(|region| region.capacity() * std::mem::size_of::<i64>())
+                .map(|region| region.capacity() * core::mem::size_of::<i64>())
                 .sum::<usize>()
             + self
                 .named_f32
                 .values()
-                .map(|region| region.capacity() * std::mem::size_of::<f32>())
+                .map(|region| region.capacity() * core::mem::size_of::<f32>())
                 .sum::<usize>()
             + self
                 .named_row_runs
                 .values()
-                .map(|region| region.capacity() * std::mem::size_of::<RowRun>())
+                .map(|region| region.capacity() * core::mem::size_of::<RowRun>())
                 .sum::<usize>()
             + self
                 .named_u32_deques
                 .values()
-                .map(|region| region.capacity() * std::mem::size_of::<u32>())
+                .map(|region| region.capacity() * core::mem::size_of::<u32>())
                 .sum::<usize>()
     }
 
     pub fn live_bytes(&self) -> usize {
         self.bytes.len()
             + self.rows.len()
-            + self.indices.len() * std::mem::size_of::<usize>()
-            + self.stack.len() * std::mem::size_of::<usize>()
-            + self.stack_u16.len() * std::mem::size_of::<u16>()
-            + self.stack_u32.len() * std::mem::size_of::<u32>()
+            + self.indices.len() * core::mem::size_of::<usize>()
+            + self.stack.len() * core::mem::size_of::<usize>()
+            + self.stack_u16.len() * core::mem::size_of::<u16>()
+            + self.stack_u32.len() * core::mem::size_of::<u32>()
             + self.named.values().map(Vec::len).sum::<usize>()
             + self
                 .named_u16
                 .values()
-                .map(|region| region.len() * std::mem::size_of::<u16>())
+                .map(|region| region.len() * core::mem::size_of::<u16>())
                 .sum::<usize>()
             + self
                 .named_u32
                 .values()
-                .map(|region| region.len() * std::mem::size_of::<u32>())
+                .map(|region| region.len() * core::mem::size_of::<u32>())
                 .sum::<usize>()
             + self
                 .named_u64
                 .values()
-                .map(|region| region.len() * std::mem::size_of::<u64>())
+                .map(|region| region.len() * core::mem::size_of::<u64>())
                 .sum::<usize>()
             + self
                 .named_usize
                 .values()
-                .map(|region| region.len() * std::mem::size_of::<usize>())
+                .map(|region| region.len() * core::mem::size_of::<usize>())
                 .sum::<usize>()
             + self
                 .named_i32
                 .values()
-                .map(|region| region.len() * std::mem::size_of::<i32>())
+                .map(|region| region.len() * core::mem::size_of::<i32>())
                 .sum::<usize>()
             + self
                 .named_i64
                 .values()
-                .map(|region| region.len() * std::mem::size_of::<i64>())
+                .map(|region| region.len() * core::mem::size_of::<i64>())
                 .sum::<usize>()
             + self
                 .named_f32
                 .values()
-                .map(|region| region.len() * std::mem::size_of::<f32>())
+                .map(|region| region.len() * core::mem::size_of::<f32>())
                 .sum::<usize>()
             + self
                 .named_row_runs
                 .values()
-                .map(|region| region.len() * std::mem::size_of::<RowRun>())
+                .map(|region| region.len() * core::mem::size_of::<RowRun>())
                 .sum::<usize>()
             + self
                 .named_u32_deques
                 .values()
-                .map(|region| region.len() * std::mem::size_of::<u32>())
+                .map(|region| region.len() * core::mem::size_of::<u32>())
                 .sum::<usize>()
     }
 
@@ -218,27 +220,27 @@ trait ScratchRegionBytes {
 
 impl<T> ScratchRegionBytes for Vec<T> {
     fn live_bytes(&self) -> usize {
-        self.len() * std::mem::size_of::<T>()
+        self.len() * core::mem::size_of::<T>()
     }
 
     fn capacity_bytes(&self) -> usize {
-        self.capacity() * std::mem::size_of::<T>()
+        self.capacity() * core::mem::size_of::<T>()
     }
 }
 
-impl<T> ScratchRegionBytes for std::collections::VecDeque<T> {
+impl<T> ScratchRegionBytes for alloc::collections::VecDeque<T> {
     fn live_bytes(&self) -> usize {
-        self.len() * std::mem::size_of::<T>()
+        self.len() * core::mem::size_of::<T>()
     }
 
     fn capacity_bytes(&self) -> usize {
-        self.capacity() * std::mem::size_of::<T>()
+        self.capacity() * core::mem::size_of::<T>()
     }
 }
 
 fn push_region_details<T: ScratchRegionBytes>(
     details: &mut Vec<ScratchRegionDiagnostics>,
-    regions: &std::collections::HashMap<String, T>,
+    regions: &crate::types::NamedMap<T>,
     element_type: &'static str,
 ) {
     for (name, region) in regions {

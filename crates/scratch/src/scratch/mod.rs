@@ -1,3 +1,5 @@
+#[allow(unused_imports)]
+use crate::prelude::*;
 use crate::{
     ActiveFrontierMut, BitsetFrameMut, CompactIndexDequeMut, GenerationMarksMut, LabelBufferMut,
     PyramidSpec, RowRingSpec, RowRun, Scratch, ScratchRequest, ScratchRequestError,
@@ -252,8 +254,8 @@ impl Scratch {
         if new_region_capacity > old_region_capacity {
             self.growth_events = self.growth_events.saturating_add(1);
             self.peak_capacity_bytes = self.peak_capacity_bytes.max(
-                base_capacity - old_region_capacity * std::mem::size_of::<u32>()
-                    + new_region_capacity * std::mem::size_of::<u32>(),
+                base_capacity - old_region_capacity * core::mem::size_of::<u32>()
+                    + new_region_capacity * core::mem::size_of::<u32>(),
             );
         }
         region
@@ -271,9 +273,9 @@ impl Scratch {
             .get(name.as_ref())
             .map(Vec::capacity)
             .unwrap_or(0);
-        let old_bytes = old_region_capacity * std::mem::size_of::<u32>();
+        let old_bytes = old_region_capacity * core::mem::size_of::<u32>();
         let requested_capacity = old_region_capacity.max(len);
-        let requested_bytes = requested_capacity * std::mem::size_of::<u32>();
+        let requested_bytes = requested_capacity * core::mem::size_of::<u32>();
         let requested_total = base_capacity - old_bytes + requested_bytes;
         if let Some(max_capacity_bytes) = max_capacity_bytes
             && requested_total > max_capacity_bytes
@@ -295,7 +297,7 @@ impl Scratch {
             self.growth_events = self.growth_events.saturating_add(1);
             self.peak_capacity_bytes = self
                 .peak_capacity_bytes
-                .max(base_capacity - old_bytes + new_region_capacity * std::mem::size_of::<u32>());
+                .max(base_capacity - old_bytes + new_region_capacity * core::mem::size_of::<u32>());
         }
         Ok(region)
     }
@@ -341,8 +343,8 @@ impl Scratch {
         if new_region_capacity > old_region_capacity {
             self.growth_events = self.growth_events.saturating_add(1);
             self.peak_capacity_bytes = self.peak_capacity_bytes.max(
-                base_capacity - old_region_capacity * std::mem::size_of::<u16>()
-                    + new_region_capacity * std::mem::size_of::<u16>(),
+                base_capacity - old_region_capacity * core::mem::size_of::<u16>()
+                    + new_region_capacity * core::mem::size_of::<u16>(),
             );
         }
         region
@@ -357,8 +359,8 @@ impl Scratch {
         if new_region_capacity > old_region_capacity {
             self.growth_events = self.growth_events.saturating_add(1);
             self.peak_capacity_bytes = self.peak_capacity_bytes.max(
-                base_capacity - old_region_capacity * std::mem::size_of::<u64>()
-                    + new_region_capacity * std::mem::size_of::<u64>(),
+                base_capacity - old_region_capacity * core::mem::size_of::<u64>()
+                    + new_region_capacity * core::mem::size_of::<u64>(),
             );
         }
         region
@@ -387,11 +389,11 @@ impl Scratch {
         let new_squared_sums_capacity = squared_sums.capacity();
 
         let old_bytes = old_values_capacity
-            + old_sums_capacity * std::mem::size_of::<u32>()
-            + old_squared_sums_capacity * std::mem::size_of::<u64>();
+            + old_sums_capacity * core::mem::size_of::<u32>()
+            + old_squared_sums_capacity * core::mem::size_of::<u64>();
         let new_bytes = new_values_capacity
-            + new_sums_capacity * std::mem::size_of::<u32>()
-            + new_squared_sums_capacity * std::mem::size_of::<u64>();
+            + new_sums_capacity * core::mem::size_of::<u32>()
+            + new_squared_sums_capacity * core::mem::size_of::<u64>();
         if new_bytes > old_bytes {
             self.growth_events = self.growth_events.saturating_add(1);
         }
@@ -416,10 +418,10 @@ impl Scratch {
         squared_sums.resize(columns, 0);
         let new_squared_sums_capacity = squared_sums.capacity();
 
-        let old_bytes = old_sums_capacity * std::mem::size_of::<u16>()
-            + old_squared_sums_capacity * std::mem::size_of::<u32>();
-        let new_bytes = new_sums_capacity * std::mem::size_of::<u16>()
-            + new_squared_sums_capacity * std::mem::size_of::<u32>();
+        let old_bytes = old_sums_capacity * core::mem::size_of::<u16>()
+            + old_squared_sums_capacity * core::mem::size_of::<u32>();
+        let new_bytes = new_sums_capacity * core::mem::size_of::<u16>()
+            + new_squared_sums_capacity * core::mem::size_of::<u32>();
         if new_bytes > old_bytes {
             self.growth_events = self.growth_events.saturating_add(1);
         }
@@ -464,14 +466,14 @@ impl Scratch {
         luma_tags.fill(usize::MAX);
         let new_tags_capacity = luma_tags.capacity();
 
-        let old_bytes = old_sums_capacity * std::mem::size_of::<u16>()
-            + old_squared_sums_capacity * std::mem::size_of::<u32>()
+        let old_bytes = old_sums_capacity * core::mem::size_of::<u16>()
+            + old_squared_sums_capacity * core::mem::size_of::<u32>()
             + old_luma_capacity
-            + old_tags_capacity * std::mem::size_of::<usize>();
-        let new_bytes = new_sums_capacity * std::mem::size_of::<u16>()
-            + new_squared_sums_capacity * std::mem::size_of::<u32>()
+            + old_tags_capacity * core::mem::size_of::<usize>();
+        let new_bytes = new_sums_capacity * core::mem::size_of::<u16>()
+            + new_squared_sums_capacity * core::mem::size_of::<u32>()
             + new_luma_capacity
-            + new_tags_capacity * std::mem::size_of::<usize>();
+            + new_tags_capacity * core::mem::size_of::<usize>();
         if new_bytes > old_bytes {
             self.growth_events = self.growth_events.saturating_add(1);
         }
@@ -493,8 +495,8 @@ impl Scratch {
         if new_region_capacity > old_region_capacity {
             self.growth_events = self.growth_events.saturating_add(1);
             self.peak_capacity_bytes = self.peak_capacity_bytes.max(
-                base_capacity - old_region_capacity * std::mem::size_of::<usize>()
-                    + new_region_capacity * std::mem::size_of::<usize>(),
+                base_capacity - old_region_capacity * core::mem::size_of::<usize>()
+                    + new_region_capacity * core::mem::size_of::<usize>(),
             );
         }
         region
@@ -522,8 +524,8 @@ impl Scratch {
         tags.fill(usize::MAX);
         let new_tags_capacity = tags.capacity();
 
-        let old_bytes = old_rows_capacity + old_tags_capacity * std::mem::size_of::<usize>();
-        let new_bytes = new_rows_capacity + new_tags_capacity * std::mem::size_of::<usize>();
+        let old_bytes = old_rows_capacity + old_tags_capacity * core::mem::size_of::<usize>();
+        let new_bytes = new_rows_capacity + new_tags_capacity * core::mem::size_of::<usize>();
         if new_bytes > old_bytes {
             self.growth_events = self.growth_events.saturating_add(1);
         }
@@ -541,8 +543,8 @@ impl Scratch {
         if new_region_capacity > old_region_capacity {
             self.growth_events = self.growth_events.saturating_add(1);
             self.peak_capacity_bytes = self.peak_capacity_bytes.max(
-                base_capacity - old_region_capacity * std::mem::size_of::<i32>()
-                    + new_region_capacity * std::mem::size_of::<i32>(),
+                base_capacity - old_region_capacity * core::mem::size_of::<i32>()
+                    + new_region_capacity * core::mem::size_of::<i32>(),
             );
         }
         region
@@ -557,8 +559,8 @@ impl Scratch {
         if new_region_capacity > old_region_capacity {
             self.growth_events = self.growth_events.saturating_add(1);
             self.peak_capacity_bytes = self.peak_capacity_bytes.max(
-                base_capacity - old_region_capacity * std::mem::size_of::<i64>()
-                    + new_region_capacity * std::mem::size_of::<i64>(),
+                base_capacity - old_region_capacity * core::mem::size_of::<i64>()
+                    + new_region_capacity * core::mem::size_of::<i64>(),
             );
         }
         region
@@ -573,8 +575,8 @@ impl Scratch {
         if new_region_capacity > old_region_capacity {
             self.growth_events = self.growth_events.saturating_add(1);
             self.peak_capacity_bytes = self.peak_capacity_bytes.max(
-                base_capacity - old_region_capacity * std::mem::size_of::<f32>()
-                    + new_region_capacity * std::mem::size_of::<f32>(),
+                base_capacity - old_region_capacity * core::mem::size_of::<f32>()
+                    + new_region_capacity * core::mem::size_of::<f32>(),
             );
         }
         region
@@ -617,8 +619,8 @@ impl Scratch {
         if new_capacity > old_capacity {
             self.growth_events = self.growth_events.saturating_add(1);
             self.peak_capacity_bytes = self.peak_capacity_bytes.max(
-                before - old_capacity * std::mem::size_of::<u32>()
-                    + new_capacity * std::mem::size_of::<u32>(),
+                before - old_capacity * core::mem::size_of::<u32>()
+                    + new_capacity * core::mem::size_of::<u32>(),
             );
         }
 
@@ -709,7 +711,7 @@ fn reserve_exact_if_needed<T>(buffer: &mut Vec<T>, len: usize) {
 /// The region named `name`, created empty on first use. Existing regions are
 /// found by `&str`, so steady-state calls allocate no key.
 fn named_entry<T: Default>(
-    map: &mut std::collections::HashMap<String, T>,
+    map: &mut crate::types::NamedMap<T>,
     name: impl AsRef<str> + Into<String>,
 ) -> &mut T {
     if map.contains_key(name.as_ref()) {
@@ -720,7 +722,7 @@ fn named_entry<T: Default>(
 
 /// [`named_entry`] for the name `{prefix}{suffix}`.
 fn named_entry_joined<'a, T: Default>(
-    map: &'a mut std::collections::HashMap<String, T>,
+    map: &'a mut crate::types::NamedMap<T>,
     prefix: &str,
     suffix: &str,
 ) -> &'a mut T {
@@ -758,7 +760,7 @@ impl AsRef<str> for JoinedName {
         match &self.long {
             Some(long) => long,
             None => {
-                std::str::from_utf8(&self.buffer[..self.len]).expect("two joined strs are UTF-8")
+                core::str::from_utf8(&self.buffer[..self.len]).expect("two joined strs are UTF-8")
             }
         }
     }

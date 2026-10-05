@@ -1,6 +1,8 @@
 #![allow(unsafe_code)]
 
-use std::arch::aarch64::{uint8x16_t, vld1q_u8, vmaxvq_u8, vminvq_u8};
+#[allow(unused_imports)]
+use crate::prelude::*;
+use core::arch::aarch64::{uint8x16_t, vld1q_u8, vmaxvq_u8, vminvq_u8};
 
 pub(crate) fn bitset_row_has_any_set(width: usize, row: &[u8]) -> Option<bool> {
     Some(unsafe { bitset_row_has_any_set_neon(width, row) })

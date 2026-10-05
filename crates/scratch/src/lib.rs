@@ -4,10 +4,25 @@
 //! label images, traversal queues, graph work lists, and pyramids instead of
 //! creating private scratch structs for each method. This crate owns storage
 //! reuse and diagnostics, not algorithm-specific interpretation of the buffers.
+//!
+//! Without the default `std` feature the crate is `no_std` + `alloc`.
+// Unit tests link std (the harness) while the code under test takes the
+// `no_std` paths.
+#![cfg_attr(not(any(feature = "std", test)), no_std)]
+
+extern crate alloc;
 
 #[cfg(all(feature = "neon", target_arch = "aarch64"))]
 mod neon;
 mod owners;
+/// `alloc`'s names for the `no_std` build (this crate does not depend on
+/// `eidos-core`, which has the shared prelude).
+mod prelude {
+    pub(crate) use alloc::borrow::ToOwned;
+    pub(crate) use alloc::format;
+    pub(crate) use alloc::string::String;
+    pub(crate) use alloc::vec::Vec;
+}
 mod scratch;
 mod types;
 #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]

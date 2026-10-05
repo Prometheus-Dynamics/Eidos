@@ -1,3 +1,5 @@
+#[allow(unused_imports)]
+use crate::prelude::*;
 use crate::{BorrowedScratch, OperationScratch, Scratch};
 
 impl OperationScratch {

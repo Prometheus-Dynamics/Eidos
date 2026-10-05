@@ -1,4 +1,14 @@
-use std::collections::{HashMap, VecDeque};
+use alloc::collections::VecDeque;
+use alloc::string::String;
+use alloc::vec::Vec;
+
+/// Named scratch regions by name. With `std`, std's `HashMap` as before;
+/// without it a `BTreeMap` (no hasher needed). Only diagnostics iterate it,
+/// and their order was never defined.
+#[cfg(feature = "std")]
+pub(crate) type NamedMap<V> = std::collections::HashMap<String, V>;
+#[cfg(not(feature = "std"))]
+pub(crate) type NamedMap<V> = alloc::collections::BTreeMap<String, V>;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ScratchDiagnostics {
@@ -38,10 +48,10 @@ impl ScratchRequest {
         Ok(Self {
             owner: owner.into(),
             name: name.into(),
-            element_type: std::any::type_name::<T>(),
+            element_type: core::any::type_name::<T>(),
             elements,
             bytes,
-            alignment_bytes: std::mem::align_of::<T>(),
+            alignment_bytes: core::mem::align_of::<T>(),
         })
     }
 
@@ -60,10 +70,10 @@ impl ScratchRequest {
         Ok(Self {
             owner: owner.into(),
             name: name.into(),
-            element_type: std::any::type_name::<T>(),
+            element_type: core::any::type_name::<T>(),
             elements,
             bytes,
-            alignment_bytes: std::mem::align_of::<T>().max(minimum_alignment_bytes),
+            alignment_bytes: core::mem::align_of::<T>().max(minimum_alignment_bytes),
         })
     }
 }
@@ -102,17 +112,17 @@ pub struct Scratch {
     pub(crate) stack: Vec<usize>,
     pub(crate) stack_u16: Vec<u16>,
     pub(crate) stack_u32: Vec<u32>,
-    pub(crate) named: HashMap<String, Vec<u8>>,
-    pub(crate) named_u16: HashMap<String, Vec<u16>>,
-    pub(crate) named_u32: HashMap<String, Vec<u32>>,
-    pub(crate) named_u64: HashMap<String, Vec<u64>>,
-    pub(crate) named_usize: HashMap<String, Vec<usize>>,
-    pub(crate) named_i32: HashMap<String, Vec<i32>>,
-    pub(crate) named_i64: HashMap<String, Vec<i64>>,
-    pub(crate) named_f32: HashMap<String, Vec<f32>>,
-    pub(crate) named_row_runs: HashMap<String, Vec<RowRun>>,
-    pub(crate) named_u32_deques: HashMap<String, VecDeque<u32>>,
-    pub(crate) named_generations: HashMap<String, u32>,
+    pub(crate) named: NamedMap<Vec<u8>>,
+    pub(crate) named_u16: NamedMap<Vec<u16>>,
+    pub(crate) named_u32: NamedMap<Vec<u32>>,
+    pub(crate) named_u64: NamedMap<Vec<u64>>,
+    pub(crate) named_usize: NamedMap<Vec<usize>>,
+    pub(crate) named_i32: NamedMap<Vec<i32>>,
+    pub(crate) named_i64: NamedMap<Vec<i64>>,
+    pub(crate) named_f32: NamedMap<Vec<f32>>,
+    pub(crate) named_row_runs: NamedMap<Vec<RowRun>>,
+    pub(crate) named_u32_deques: NamedMap<VecDeque<u32>>,
+    pub(crate) named_generations: NamedMap<u32>,
     pub(crate) peak_capacity_bytes: usize,
     pub(crate) growth_events: u64,
 }
@@ -357,8 +367,8 @@ impl<'a> LabelBufferMut<'a> {
 
     pub fn bytes(&self) -> usize {
         match self {
-            Self::U16(labels) => std::mem::size_of_val(*labels),
-            Self::U32(labels) => std::mem::size_of_val(*labels),
+            Self::U16(labels) => core::mem::size_of_val(*labels),
+            Self::U32(labels) => core::mem::size_of_val(*labels),
         }
     }
 
@@ -601,9 +611,9 @@ pub struct PyramidSpec {
 
 fn scratch_request_bytes<T>(elements: usize) -> Result<usize, ScratchRequestError> {
     elements
-        .checked_mul(std::mem::size_of::<T>())
+        .checked_mul(core::mem::size_of::<T>())
         .ok_or(ScratchRequestError::SizeOverflow {
             elements,
-            element_size: std::mem::size_of::<T>(),
+            element_size: core::mem::size_of::<T>(),
         })
 }

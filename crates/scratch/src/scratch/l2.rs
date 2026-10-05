@@ -1,5 +1,7 @@
 use super::named_entry_joined;
 use crate::Scratch;
+#[allow(unused_imports)]
+use crate::prelude::*;
 
 pub(crate) type L2DistanceWorkBuffers<'a> = (
     &'a mut [u8],
@@ -51,15 +53,15 @@ impl Scratch {
         let new_i64_capacity = starts.capacity();
 
         let old_bytes = old_u8_capacity
-            + old_u16_capacity * std::mem::size_of::<u16>()
-            + old_u32_capacity * std::mem::size_of::<u32>()
-            + old_usize_capacity * std::mem::size_of::<usize>()
-            + old_i64_capacity * std::mem::size_of::<i64>();
+            + old_u16_capacity * core::mem::size_of::<u16>()
+            + old_u32_capacity * core::mem::size_of::<u32>()
+            + old_usize_capacity * core::mem::size_of::<usize>()
+            + old_i64_capacity * core::mem::size_of::<i64>();
         let new_bytes = new_u8_capacity
-            + new_u16_capacity * std::mem::size_of::<u16>()
-            + new_u32_capacity * std::mem::size_of::<u32>()
-            + new_usize_capacity * std::mem::size_of::<usize>()
-            + new_i64_capacity * std::mem::size_of::<i64>();
+            + new_u16_capacity * core::mem::size_of::<u16>()
+            + new_u32_capacity * core::mem::size_of::<u32>()
+            + new_usize_capacity * core::mem::size_of::<usize>()
+            + new_i64_capacity * core::mem::size_of::<i64>();
         if new_bytes > old_bytes {
             self.growth_events = self.growth_events.saturating_add(1);
         }
@@ -100,14 +102,14 @@ impl Scratch {
         starts.resize(work_len.saturating_add(1), 0);
         let new_i64_capacity = starts.capacity();
 
-        let old_bytes = old_u16_capacity * std::mem::size_of::<u16>()
-            + old_u32_capacity * std::mem::size_of::<u32>()
-            + old_usize_capacity * std::mem::size_of::<usize>()
-            + old_i64_capacity * std::mem::size_of::<i64>();
-        let new_bytes = new_u16_capacity * std::mem::size_of::<u16>()
-            + new_u32_capacity * std::mem::size_of::<u32>()
-            + new_usize_capacity * std::mem::size_of::<usize>()
-            + new_i64_capacity * std::mem::size_of::<i64>();
+        let old_bytes = old_u16_capacity * core::mem::size_of::<u16>()
+            + old_u32_capacity * core::mem::size_of::<u32>()
+            + old_usize_capacity * core::mem::size_of::<usize>()
+            + old_i64_capacity * core::mem::size_of::<i64>();
+        let new_bytes = new_u16_capacity * core::mem::size_of::<u16>()
+            + new_u32_capacity * core::mem::size_of::<u32>()
+            + new_usize_capacity * core::mem::size_of::<usize>()
+            + new_i64_capacity * core::mem::size_of::<i64>();
         if new_bytes > old_bytes {
             self.growth_events = self.growth_events.saturating_add(1);
         }
@@ -156,15 +158,15 @@ impl Scratch {
         let new_i64_capacity = starts.capacity();
 
         let old_bytes = old_u8_capacity
-            + old_u16_capacity * std::mem::size_of::<u16>()
-            + old_u32_capacity * std::mem::size_of::<u32>()
-            + old_usize_capacity * std::mem::size_of::<usize>()
-            + old_i64_capacity * std::mem::size_of::<i64>();
+            + old_u16_capacity * core::mem::size_of::<u16>()
+            + old_u32_capacity * core::mem::size_of::<u32>()
+            + old_usize_capacity * core::mem::size_of::<usize>()
+            + old_i64_capacity * core::mem::size_of::<i64>();
         let new_bytes = new_u8_capacity
-            + new_u16_capacity * std::mem::size_of::<u16>()
-            + new_u32_capacity * std::mem::size_of::<u32>()
-            + new_usize_capacity * std::mem::size_of::<usize>()
-            + new_i64_capacity * std::mem::size_of::<i64>();
+            + new_u16_capacity * core::mem::size_of::<u16>()
+            + new_u32_capacity * core::mem::size_of::<u32>()
+            + new_usize_capacity * core::mem::size_of::<usize>()
+            + new_i64_capacity * core::mem::size_of::<i64>();
         if new_bytes > old_bytes {
             self.growth_events = self.growth_events.saturating_add(1);
         }

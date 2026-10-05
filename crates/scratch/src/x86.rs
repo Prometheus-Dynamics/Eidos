@@ -1,11 +1,14 @@
 #![allow(unsafe_code)]
 
+#[allow(unused_imports)]
+use crate::prelude::*;
+
 #[cfg(target_arch = "x86")]
-use std::arch::x86::{
+use core::arch::x86::{
     __m128i, _mm_cmpeq_epi8, _mm_loadu_si128, _mm_movemask_epi8, _mm_set1_epi8, _mm_setzero_si128,
 };
 #[cfg(target_arch = "x86_64")]
-use std::arch::x86_64::{
+use core::arch::x86_64::{
     __m128i, _mm_cmpeq_epi8, _mm_loadu_si128, _mm_movemask_epi8, _mm_set1_epi8, _mm_setzero_si128,
 };
 
@@ -38,7 +41,15 @@ fn has_sse2() -> bool {
     }
     #[cfg(target_arch = "x86")]
     {
-        std::is_x86_feature_detected!("sse2")
+        // Run-time detection with std; the target's features without it.
+        #[cfg(feature = "std")]
+        {
+            std::is_x86_feature_detected!("sse2")
+        }
+        #[cfg(not(feature = "std"))]
+        {
+            cfg!(target_feature = "sse2")
+        }
     }
 }
 
