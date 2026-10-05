@@ -19,7 +19,7 @@
 //! the catalog with its derives; every one-frame filter op; and the
 //! calibration residuals, homography and Rodrigues rotation; and the
 //! geometry ops (resize, rotate, flip, crop, remap, affine and perspective
-//! warps).
+//! warps); contour tracing, simplification, hulls and enclosing circles.
 //!
 //! Exact and within tolerance: every digest in the test's `EXPECTED` is
 //! byte-identical between the builds. The ops whose output goes through
@@ -44,6 +44,7 @@ use eidos_core::{
 use styx_core::buffer::MemoryRegion;
 
 mod ops_calibration;
+mod ops_contour;
 pub mod ops_filter;
 mod ops_geometry;
 
@@ -274,6 +275,7 @@ pub fn run() -> EidosResult<Vec<Digest>> {
     ops_filter::run(&copy, &mut digests, &mut Vec::new())?;
     ops_calibration::run(&mut digests, &mut Vec::new())?;
     ops_geometry::run(&copy, &mut digests)?;
+    ops_contour::run(&copy, &mut digests)?;
     Ok(digests)
 }
 
@@ -352,6 +354,12 @@ mod tests {
         ("geometry.remap", 0x6e86_6711_90ab_1ad2, 1200),
         ("geometry.warp.affine", 0x517b_ece6_820b_a0c0, 2352),
         ("geometry.warp.perspective", 0x0599_2328_b67d_4c5f, 2352),
+        ("contour.find", 0xedc0_1f4c_5a6c_ca84, 1868),
+        ("contour.find.suzuki_abe_simple", 0xd75b_3155_53f3_2972, 620),
+        ("contour.component_boundaries", 0xedc0_1f4c_5a6c_ca84, 1868),
+        ("contour.simplify", 0x67fa_e7da_c69f_d4d5, 540),
+        ("contour.convex_hull", 0xa2b0_db39_990e_fe31, 92),
+        ("contour.enclosing_circle", 0x3d25_b5ec_258b_c270, 24),
     ];
 
     #[test]

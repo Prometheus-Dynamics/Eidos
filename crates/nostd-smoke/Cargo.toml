@@ -21,6 +21,7 @@ eidos-scratch.workspace = true
 eidos-filter.workspace = true
 eidos-calibration.workspace = true
 eidos-geometry.workspace = true
+eidos-contour.workspace = true
 styx-core = { workspace = true, features = ["neon", "x86"] }
 
 [features]
@@ -35,10 +36,11 @@ std = [
     "eidos-filter/std",
     "eidos-calibration/std",
     "eidos-geometry/std",
+    "eidos-contour/std",
 ]
-simd = ["eidos-frame/simd", "eidos-sampling/simd", "eidos-filter/simd", "eidos-geometry/simd"]
-neon = ["eidos-frame/neon", "eidos-sampling/neon", "eidos-scratch/neon", "eidos-filter/neon", "eidos-geometry/neon"]
-x86 = ["eidos-frame/x86", "eidos-sampling/x86", "eidos-scratch/x86", "eidos-filter/x86", "eidos-geometry/x86"]
+simd = ["eidos-frame/simd", "eidos-sampling/simd", "eidos-filter/simd", "eidos-geometry/simd", "eidos-contour/simd"]
+neon = ["eidos-frame/neon", "eidos-sampling/neon", "eidos-scratch/neon", "eidos-filter/neon", "eidos-geometry/neon", "eidos-contour/neon"]
+x86 = ["eidos-frame/x86", "eidos-sampling/x86", "eidos-scratch/x86", "eidos-filter/x86", "eidos-geometry/x86", "eidos-contour/x86"]
 critical-section = ["eidos-core/critical-section"]
 # The linked bare-metal image (`src/bin/firmware.rs`): its own allocator and
 # panic handler, so it is built for bare-metal targets only.
