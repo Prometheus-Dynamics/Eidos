@@ -1,0 +1,1176 @@
+//! Staged ArUco/AprilTag pipeline on a raw grey video, single-threaded, with
+//! per-stage timing and a per-stage loss breakdown against reference
+//! detections.
+//!
+//! The video is headerless 8-bit grey: `--height` rows of `--stride` bytes
+//! per frame, of which the first `--width` are pixels. Each frame is read
+//! (untimed) into a frame buffer, then:
+//!
+//! 1. `pyramid`: the half-size level is box-downscaled from the frame, as a
+//!    camera ISP provides it (reported, not counted in `pipeline`);
+//! 2. `mask`: `ArucoMaskPrep::apply_runs_into` (or `apply` with
+//!    `--route mask`) on the pyramid level `--level`;
+//! 3. `quads`: `CandidateQuadFinder::apply_runs_into` (or `apply`), mapped to
+//!    the full frame with `rescale_quads_subpixel` (`--corners subpixel`,
+//!    the default) or `scale_coord_between_levels` (`--corners integer`);
+//! 4. `predecode`: optional `CornerRefiner` pass on every candidate before
+//!    decode (`--predecode refine`), for comparison;
+//! 5. `decode`: `QuadDetectionDecoder` (default policy: Otsu grid, weak
+//!    decodes refined, `--weak-refine none` turns that off) with its
+//!    validation off;
+//! 6. `validate`: `MarkerValidator` as its own stage;
+//! 7. `refine`: `CornerRefiner` on the validated detections.
+//!
+//! This is the chain of the Daedalus detector template. `pipeline` is stages
+//! 2 to 7. With `--reference CSV` (columns `frame`, `id`, `x0..y3`) every
+//! reference tag is classified as found or lost at the first stage that
+//! loses it: no candidate quad centred on it, no decode, a decode to another
+//! id only, or a validation rejection (with the reason). Kept detections that
+//! match no reference tag are counted as `unmatched`: a candidate false
+//! positive, since the reference can miss real tags; `--unmatched` writes
+//! them out and `--unmatched-crops` saves PNG crops for inspection.
+//!
+//! ```text
+//! aruco_video_staged --video RAW --width W --height H [--stride S]
+//!     [--reference CSV] [--dict 36h11|4x4_50|...] [--frames N] [--start N]
+//!     [--runs N] [--level 0|1] [--route runs|mask] [--radius R] [--offset O]
+//!     [--dp-fraction-x1000 F] [--dp-min-x100 M] [--min-size PX]
+//!     [--sampler MODE] [--corners integer|subpixel] [--edge-offset PX]
+//!     [--predecode none|refine] [--weak-refine none|default|single]
+//!     [--max-correction BITS] [--error-correction-percent P]
+//!     [--jsonl OUT] [--losses OUT] [--unmatched OUT] [--unmatched-crops DIR]
+//!     [--sha256-prefix HEX]
+//! ```
+//!
+//! Pin it to one core (`taskset -c N`) for timing. The video is read frame by
+//! frame, so it never has to fit in memory; `--runs N` reads it N times and
+//! times every pass (accuracy is from the first). `--sha256-prefix` checks
+//! the video's digest while reading it. When the `tools/heap_counter` shim is
+//! preloaded, one steady-state call of every stage is measured for heap
+//! activity after the timed runs.
+
+use std::{
+    collections::BTreeMap,
+    fs,
+    io::{BufReader, BufWriter, Read, Write},
+    path::PathBuf,
+    time::Instant,
+};
+
+use eidos_aruco::{
+    ArucoDetections, ArucoDictionaryKind, ArucoQuads, CompactRunImage, CornerRefineArgs,
+    CornerRefineCornersArgs, CornerRefineQuadsArgs, CornerRefiner, CornerRefinerConfig,
+    DecodeQuadsArgs, DecodeSubpixelQuadsArgs, MarkerValidateArgs, MarkerValidateSubpixelArgs,
+    MarkerValidationConfig, MarkerValidator, QuadDecodePolicy, QuadDetectionDecoder,
+    RefinedCorners, SUBPIXEL_QUAD_EDGE_OFFSET, ValidatedDetections, dictionary,
+    parse_bit_grid_sample_mode, rescale_quads_subpixel, scale_coord_between_levels,
+};
+use eidos_benches::{HeapCallStats, heap_counter};
+use eidos_core::{
+    BufferPool, ColorSpace, FourCc, FrameLease, FrameMeta, MaskFrame, MediaFormat, Resolution,
+    plane_layout_with_stride,
+};
+use eidos_detectors::aruco::{
+    ArucoMaskPrep, ArucoMaskPrepArgs, ArucoMaskPrepConfig, CandidateQuadFinder,
+    CandidateQuadFinderArgs, CandidateQuadFinderConfig,
+};
+use sha2::{Digest, Sha256};
+
+#[path = "aruco_video_staged/reference.rs"]
+mod reference;
+
+use reference::{Corners, Loss, ReferenceTag, load_reference_csv, mean_corner_error};
+
+type BoxResult<T> = Result<T, Box<dyn std::error::Error>>;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Route {
+    Runs,
+    Mask,
+}
+
+/// Corners handed from the quad search to decode.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CornerMode {
+    /// `scale_coord_between_levels` on the integer level corners.
+    Integer,
+    /// `rescale_quads_subpixel` with `--edge-offset`.
+    Subpixel,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Predecode {
+    None,
+    /// The two-pass `CornerRefiner` on every candidate quad.
+    Refine,
+}
+
+struct Args {
+    video: PathBuf,
+    width: usize,
+    height: usize,
+    stride: usize,
+    reference: Option<PathBuf>,
+    dict: ArucoDictionaryKind,
+    frames: Option<usize>,
+    start: usize,
+    runs: usize,
+    level: u8,
+    route: Route,
+    mask: ArucoMaskPrepConfig,
+    quads: CandidateQuadFinderConfig,
+    policy: QuadDecodePolicy,
+    corners: CornerMode,
+    edge_offset: f32,
+    predecode: Predecode,
+    /// Corner refinement of quads that fail to decode, then a second decode.
+    weak_refine: Option<CornerRefinerConfig>,
+    /// Decoder corrections; `None` is the dictionary's own maximum.
+    max_correction: Option<u8>,
+    validation: MarkerValidationConfig,
+    jsonl: Option<PathBuf>,
+    losses: Option<PathBuf>,
+    unmatched: Option<PathBuf>,
+    unmatched_crops: Option<PathBuf>,
+    sha256_prefix: Option<String>,
+}
+
+const USAGE: &str = "aruco_video_staged --video RAW --width W --height H [--stride S] \
+[--reference CSV] [--dict 36h11|4x4_50|NAME] [--frames N] [--start N] [--runs N] \
+[--level 0|1] [--route runs|mask] [--radius R] [--offset O] [--dp-fraction-x1000 F] \
+[--dp-min-x100 M] [--min-size PX] [--sampler MODE] \
+[--corners integer|subpixel] [--edge-offset PX] [--predecode none|refine] \
+[--weak-refine none|default|single] [--max-correction BITS] [--error-correction-percent P] [--jsonl OUT] [--losses OUT] [--unmatched OUT] \
+[--unmatched-crops DIR] [--sha256-prefix HEX]";
+
+fn parse_args() -> BoxResult<Args> {
+    let mut video = None;
+    let (mut width, mut height, mut stride) = (None, None, None);
+    let mut policy = QuadDecodePolicy::ADAPTIVE;
+    policy.validation = None;
+    let mut args = Args {
+        video: PathBuf::new(),
+        width: 0,
+        height: 0,
+        stride: 0,
+        reference: None,
+        dict: ArucoDictionaryKind::AprilTag36h11,
+        frames: None,
+        start: 0,
+        runs: 1,
+        level: 1,
+        route: Route::Runs,
+        mask: ArucoMaskPrepConfig::default(),
+        quads: CandidateQuadFinderConfig::default(),
+        policy,
+        corners: CornerMode::Subpixel,
+        edge_offset: SUBPIXEL_QUAD_EDGE_OFFSET,
+        predecode: Predecode::None,
+        weak_refine: Some(CornerRefinerConfig::DEFAULT),
+        max_correction: None,
+        validation: MarkerValidationConfig::DEFAULT,
+        jsonl: None,
+        losses: None,
+        unmatched: None,
+        unmatched_crops: None,
+        sha256_prefix: None,
+    };
+    let mut iter = std::env::args().skip(1);
+    while let Some(arg) = iter.next() {
+        let mut value = |name: &str| iter.next().ok_or(format!("{name} needs a value"));
+        match arg.as_str() {
+            "--video" => video = Some(PathBuf::from(value("--video")?)),
+            "--width" => width = Some(value("--width")?.parse()?),
+            "--height" => height = Some(value("--height")?.parse()?),
+            "--stride" => stride = Some(value("--stride")?.parse()?),
+            "--reference" => args.reference = Some(PathBuf::from(value("--reference")?)),
+            "--dict" => args.dict = parse_dict(&value("--dict")?)?,
+            "--frames" => args.frames = Some(value("--frames")?.parse()?),
+            "--start" => args.start = value("--start")?.parse()?,
+            "--runs" => args.runs = value("--runs")?.parse()?,
+            "--level" => args.level = value("--level")?.parse()?,
+            "--route" => {
+                args.route = match value("--route")?.as_str() {
+                    "runs" => Route::Runs,
+                    "mask" => Route::Mask,
+                    other => return Err(format!("unknown route {other}").into()),
+                }
+            }
+            "--radius" => args.mask.adaptive.radius = value("--radius")?.parse()?,
+            "--offset" => args.mask.adaptive.offset = value("--offset")?.parse()?,
+            "--dp-fraction-x1000" => {
+                args.quads.douglas_peucker_fraction_x1000 = value("--dp-fraction-x1000")?.parse()?
+            }
+            "--dp-min-x100" => {
+                args.quads.douglas_peucker_min_x100 = value("--dp-min-x100")?.parse()?
+            }
+            "--min-size" => {
+                let size = value("--min-size")?.parse()?;
+                args.quads.min_width = size;
+                args.quads.min_height = size;
+            }
+            "--sampler" => {
+                args.policy.sample_mode = parse_bit_grid_sample_mode(&value("--sampler")?)?
+            }
+            "--corners" => {
+                args.corners = match value("--corners")?.as_str() {
+                    "integer" => CornerMode::Integer,
+                    "subpixel" => CornerMode::Subpixel,
+                    other => return Err(format!("unknown corner mode {other}").into()),
+                }
+            }
+            "--weak-refine" => {
+                args.weak_refine = match value("--weak-refine")?.as_str() {
+                    "none" => None,
+                    "default" => Some(CornerRefinerConfig::DEFAULT),
+                    "single" => Some(CornerRefinerConfig {
+                        polish_radius: 0.0,
+                        ..CornerRefinerConfig::DEFAULT
+                    }),
+                    other => return Err(format!("unknown weak refine {other}").into()),
+                }
+            }
+            "--max-correction" => args.max_correction = Some(value("--max-correction")?.parse()?),
+            "--error-correction-percent" => {
+                args.validation.error_correction_percent =
+                    value("--error-correction-percent")?.parse()?
+            }
+            "--edge-offset" => args.edge_offset = value("--edge-offset")?.parse()?,
+            "--predecode" => {
+                args.predecode = match value("--predecode")?.as_str() {
+                    "none" => Predecode::None,
+                    "refine" => Predecode::Refine,
+                    other => return Err(format!("unknown predecode {other}").into()),
+                }
+            }
+            "--jsonl" => args.jsonl = Some(PathBuf::from(value("--jsonl")?)),
+            "--losses" => args.losses = Some(PathBuf::from(value("--losses")?)),
+            "--unmatched" => args.unmatched = Some(PathBuf::from(value("--unmatched")?)),
+            "--unmatched-crops" => {
+                args.unmatched_crops = Some(PathBuf::from(value("--unmatched-crops")?))
+            }
+            "--sha256-prefix" => args.sha256_prefix = Some(value("--sha256-prefix")?),
+            "--help" | "-h" => {
+                println!("{USAGE}");
+                std::process::exit(0);
+            }
+            other => return Err(format!("unknown argument {other}\n{USAGE}").into()),
+        }
+    }
+    args.video = video.ok_or("--video is required")?;
+    args.width = width.ok_or("--width is required")?;
+    args.height = height.ok_or("--height is required")?;
+    args.stride = stride.unwrap_or(args.width);
+    if args.width == 0 || args.height == 0 || args.stride < args.width {
+        return Err("need width, height > 0 and stride >= width".into());
+    }
+    if args.runs == 0 {
+        return Err("--runs must be at least 1".into());
+    }
+    if args.level > 1 {
+        return Err("--level must be 0 or 1".into());
+    }
+    Ok(args)
+}
+
+fn parse_dict(name: &str) -> BoxResult<ArucoDictionaryKind> {
+    Ok(match name {
+        "36h11" | "apriltag_36h11" => ArucoDictionaryKind::AprilTag36h11,
+        "16h5" | "apriltag_16h5" => ArucoDictionaryKind::AprilTag16h5,
+        "4x4_50" | "aruco_4x4_50" => ArucoDictionaryKind::Aruco4x4_50,
+        "5x5_50" | "aruco_5x5_50" => ArucoDictionaryKind::Aruco5x5_50,
+        "6x6_50" | "aruco_6x6_50" => ArucoDictionaryKind::Aruco6x6_50,
+        other => return Err(format!("unknown dictionary {other}").into()),
+    })
+}
+
+/// Per-stage wall times in milliseconds, one entry per timed frame.
+#[derive(Default)]
+struct Timings {
+    stages: BTreeMap<&'static str, Vec<f64>>,
+}
+
+impl Timings {
+    fn push(&mut self, stage: &'static str, ms: f64) {
+        self.stages.entry(stage).or_default().push(ms);
+    }
+}
+
+/// Order the stages are printed in.
+const STAGES: [&str; 9] = [
+    "pyramid",
+    "mask",
+    "quads",
+    "predecode",
+    "decode",
+    "validate",
+    "refine",
+    "pipeline",
+    "pipeline+pyramid",
+];
+
+#[derive(Default)]
+struct Accuracy {
+    frames: usize,
+    reference_tags: usize,
+    found: usize,
+    losses: BTreeMap<Loss, usize>,
+    rejections: BTreeMap<String, usize>,
+    /// Frames with at least one tag lost at each stage.
+    loss_frames: BTreeMap<Loss, usize>,
+    detections: usize,
+    unmatched: usize,
+    /// Unmatched detections centred on a reference tag of another id.
+    unmatched_on_other_tag: usize,
+    /// Detections of a reference tag beyond the first.
+    duplicates: usize,
+    coarse_error: Vec<f64>,
+    refined_error: Vec<f64>,
+    /// Frame count by number of kept detections.
+    detections_per_frame: BTreeMap<usize, usize>,
+    candidate_quads: usize,
+    refine_retries: usize,
+    refine_retry_decodes: usize,
+}
+
+struct Outputs {
+    jsonl: Option<BufWriter<fs::File>>,
+    losses: Option<BufWriter<fs::File>>,
+    unmatched: Option<BufWriter<fs::File>>,
+}
+
+struct Pipeline {
+    full_width: usize,
+    full_height: usize,
+    level: u8,
+    route: Route,
+    corners: CornerMode,
+    edge_offset: f32,
+    predecode: Predecode,
+    pyramid_pool: BufferPool,
+    mask_prep: ArucoMaskPrep,
+    quad_finder: CandidateQuadFinder,
+    predecode_refiner: CornerRefiner,
+    decoder: QuadDetectionDecoder,
+    validator: MarkerValidator,
+    refiner: CornerRefiner,
+    runs: CompactRunImage,
+    mask: Option<MaskFrame>,
+    level_quads: ArucoQuads,
+    /// Candidate quads on the full frame, integer corners.
+    quads: ArucoQuads,
+    /// Candidate quads on the full frame, sub-pixel corners (sub-pixel
+    /// modes only).
+    subpixel_quads: RefinedCorners,
+    predecode_refined: RefinedCorners,
+    decoded: ArucoDetections,
+    decoded_corners: RefinedCorners,
+    validated: ValidatedDetections,
+    kept_corners: RefinedCorners,
+    refined: RefinedCorners,
+}
+
+impl Pipeline {
+    fn new(args: &Args) -> Self {
+        let dict = dictionary(args.dict);
+        Self {
+            full_width: args.width,
+            full_height: args.height,
+            level: args.level,
+            route: args.route,
+            corners: args.corners,
+            edge_offset: args.edge_offset,
+            predecode: args.predecode,
+            pyramid_pool: BufferPool::lazy(0, 2),
+            mask_prep: ArucoMaskPrep::new(args.mask),
+            quad_finder: CandidateQuadFinder::new(args.quads),
+            predecode_refiner: CornerRefiner::default(),
+            decoder: QuadDetectionDecoder::new_with_policy(
+                dict,
+                args.max_correction.unwrap_or(dict.max_correction_bits),
+                args.policy,
+            )
+            .with_weak_decode_refine(args.weak_refine),
+            validator: MarkerValidator::new(dict, args.validation),
+            refiner: CornerRefiner::default(),
+            runs: CompactRunImage::default(),
+            mask: None,
+            level_quads: ArucoQuads::default(),
+            quads: ArucoQuads::default(),
+            subpixel_quads: RefinedCorners::default(),
+            predecode_refined: RefinedCorners::default(),
+            decoded: ArucoDetections::default(),
+            decoded_corners: RefinedCorners::default(),
+            validated: ValidatedDetections::default(),
+            kept_corners: RefinedCorners::default(),
+            refined: RefinedCorners::default(),
+        }
+    }
+
+    /// Whether decode, validation and refinement read sub-pixel corners.
+    fn subpixel(&self) -> bool {
+        self.corners == CornerMode::Subpixel || self.predecode != Predecode::None
+    }
+
+    /// Attaches the half-size level to `frame` when the run needs it.
+    fn pyramid(&self, frame: FrameLease) -> BoxResult<FrameLease> {
+        if self.level == 0 {
+            return Ok(frame);
+        }
+        Ok(frame.with_box_pyramid_in(1, 1, &self.pyramid_pool)?)
+    }
+
+    fn mask(&mut self, frame: &FrameLease) -> BoxResult<()> {
+        let source = frame
+            .pyramid_level(self.level)
+            .ok_or("frame has no pyramid level")?;
+        match self.route {
+            Route::Runs => self.mask_prep.apply_runs_into(source, &mut self.runs)?,
+            Route::Mask => {
+                let resolution = source.meta().format.resolution;
+                // Every frame of a video has the same size.
+                if self.mask.is_none() {
+                    let format = MediaFormat::new(FourCc::R8, resolution, ColorSpace::Unknown);
+                    self.mask = Some(MaskFrame::from_frame_unchecked(
+                        FrameLease::allocate_host_owned(format, 0)?,
+                    ));
+                }
+                let dst = self.mask.as_mut().ok_or("mask missing")?;
+                self.mask_prep
+                    .apply(ArucoMaskPrepArgs { src: source, dst })?;
+            }
+        }
+        Ok(())
+    }
+
+    fn quads(&mut self, frame: &FrameLease) -> BoxResult<()> {
+        let source = frame
+            .pyramid_level(self.level)
+            .ok_or("frame has no pyramid level")?;
+        let resolution = source.meta().format.resolution;
+        let level_size = (
+            resolution.width.get() as usize,
+            resolution.height.get() as usize,
+        );
+        match self.route {
+            Route::Runs => {
+                self.quad_finder
+                    .apply_runs_into(&self.runs, &mut self.level_quads)?;
+            }
+            Route::Mask => {
+                let mask = self.mask.as_ref().ok_or("mask missing")?;
+                let (found, _) = self.quad_finder.apply(CandidateQuadFinderArgs { mask })?;
+                self.level_quads.items.clear();
+                self.level_quads.items.extend_from_slice(&found.items);
+            }
+        }
+        let frame_size = (self.full_width, self.full_height);
+        self.quads.items.clear();
+        for quad in &self.level_quads.items {
+            let mut quad = *quad;
+            if level_size != frame_size {
+                for corner in &mut quad.corners {
+                    corner.x = scale_coord_between_levels(corner.x, frame_size.0, level_size.0);
+                    corner.y = scale_coord_between_levels(corner.y, frame_size.1, level_size.1);
+                }
+            }
+            self.quads.items.push(quad);
+        }
+        if self.corners == CornerMode::Subpixel {
+            rescale_quads_subpixel(
+                &self.level_quads,
+                level_size,
+                frame_size,
+                self.edge_offset,
+                &mut self.subpixel_quads,
+            );
+        }
+        Ok(())
+    }
+
+    fn predecode(&mut self, frame: &FrameLease) -> BoxResult<()> {
+        if self.predecode == Predecode::None {
+            return Ok(());
+        }
+        match self.corners {
+            CornerMode::Subpixel => self.predecode_refiner.apply_corners_into(
+                CornerRefineCornersArgs {
+                    frame,
+                    corners: &self.subpixel_quads,
+                },
+                &mut self.predecode_refined,
+            )?,
+            CornerMode::Integer => self.predecode_refiner.apply_quads_into(
+                CornerRefineQuadsArgs {
+                    frame,
+                    quads: &self.quads,
+                },
+                &mut self.predecode_refined,
+            )?,
+        }
+        Ok(())
+    }
+
+    fn decode(&mut self, frame: &FrameLease) -> BoxResult<()> {
+        if !self.subpixel() {
+            self.decoder.apply_into(
+                DecodeQuadsArgs {
+                    frame,
+                    quads: &self.quads,
+                },
+                &mut self.decoded,
+            )?;
+            return Ok(());
+        }
+        let quads = if self.predecode == Predecode::None {
+            &self.subpixel_quads
+        } else {
+            &self.predecode_refined
+        };
+        self.decoder.apply_subpixel_into(
+            DecodeSubpixelQuadsArgs { frame, quads },
+            &mut self.decoded,
+            &mut self.decoded_corners,
+        )?;
+        Ok(())
+    }
+
+    fn validate(&mut self, frame: &FrameLease) -> BoxResult<()> {
+        if !self.subpixel() {
+            self.validator.apply_into(
+                MarkerValidateArgs {
+                    frame,
+                    detections: &self.decoded,
+                },
+                &mut self.validated,
+            )?;
+            return Ok(());
+        }
+        self.validator.apply_subpixel_into(
+            MarkerValidateSubpixelArgs {
+                frame,
+                detections: &self.decoded,
+                corners: &self.decoded_corners,
+            },
+            &mut self.validated,
+            &mut self.kept_corners,
+        )?;
+        Ok(())
+    }
+
+    fn refine(&mut self, frame: &FrameLease) -> BoxResult<()> {
+        if !self.subpixel() {
+            self.refiner.apply_into(
+                CornerRefineArgs {
+                    frame,
+                    detections: &self.validated.kept,
+                },
+                &mut self.refined,
+            )?;
+            return Ok(());
+        }
+        self.refiner.apply_corners_into(
+            CornerRefineCornersArgs {
+                frame,
+                corners: &self.kept_corners,
+            },
+            &mut self.refined,
+        )?;
+        Ok(())
+    }
+
+    /// Sub-pixel corners of the `k`-th kept detection before refinement.
+    fn kept_corners(&self, k: usize) -> Option<Corners> {
+        self.subpixel()
+            .then(|| self.kept_corners.items.get(k))
+            .flatten()
+            .map(|quad| quad.corners.map(|p| [p.x, p.y]))
+    }
+}
+
+fn ms(start: Instant, end: Instant) -> f64 {
+    (end - start).as_secs_f64() * 1e3
+}
+
+fn main() -> BoxResult<()> {
+    let args = parse_args()?;
+    let reference = match &args.reference {
+        Some(path) => Some(load_reference_csv(path)?),
+        None => None,
+    };
+    let mut pipeline = Pipeline::new(&args);
+    let mut timings = Timings::default();
+    let mut accuracy = Accuracy::default();
+    let mut outputs = Outputs {
+        jsonl: open(&args.jsonl)?,
+        losses: open(&args.losses)?,
+        unmatched: open(&args.unmatched)?,
+    };
+    if let Some(out) = outputs.losses.as_mut() {
+        writeln!(
+            out,
+            "frame,id,stage,reason,cx,cy,side,quad_side_ratio,quad_corner_error,quad"
+        )?;
+    }
+    if let Some(out) = outputs.unmatched.as_mut() {
+        writeln!(
+            out,
+            "frame,id,rotation,hamming,on_other_tag,x0,y0,x1,y1,x2,y2,x3,y3"
+        )?;
+    }
+    if let Some(dir) = &args.unmatched_crops {
+        fs::create_dir_all(dir)?;
+    }
+    let frame_bytes = args.stride * args.height;
+    let resolution =
+        Resolution::new(args.width as u32, args.height as u32).ok_or("invalid resolution")?;
+    let format = MediaFormat::new(FourCc::GREY, resolution, ColorSpace::Unknown);
+    let layout = plane_layout_with_stride(resolution.width, resolution.height, args.stride);
+    let frame_pool = BufferPool::with_limits(2, frame_bytes.max(layout.len), 2);
+    let mut hasher = args.sha256_prefix.as_ref().map(|_| Sha256::new());
+    let mut last_frame = None;
+    let wall = Instant::now();
+
+    for run in 0..args.runs {
+        let mut file = BufReader::with_capacity(frame_bytes * 2, fs::File::open(&args.video)?);
+        let mut index = 0usize;
+        let mut processed = 0usize;
+        loop {
+            if args.frames.is_some_and(|limit| processed >= limit) {
+                break;
+            }
+            let mut buffer = frame_pool.lease();
+            buffer.resize(frame_bytes);
+            if !read_frame(&mut file, buffer.as_mut_slice())? {
+                break;
+            }
+            if run == 0
+                && let Some(hasher) = hasher.as_mut()
+            {
+                hasher.update(buffer.as_slice());
+            }
+            if index < args.start {
+                index += 1;
+                continue;
+            }
+            let frame = FrameLease::single_plane(
+                FrameMeta::new(format, index as u64),
+                buffer,
+                layout.len,
+                args.stride,
+            );
+
+            let t0 = Instant::now();
+            let frame = pipeline.pyramid(frame)?;
+            let t1 = Instant::now();
+            pipeline.mask(&frame)?;
+            let t2 = Instant::now();
+            pipeline.quads(&frame)?;
+            let t3 = Instant::now();
+            pipeline.predecode(&frame)?;
+            let t4 = Instant::now();
+            pipeline.decode(&frame)?;
+            let t5 = Instant::now();
+            pipeline.validate(&frame)?;
+            let t6 = Instant::now();
+            pipeline.refine(&frame)?;
+            let t7 = Instant::now();
+
+            if args.level > 0 {
+                timings.push("pyramid", ms(t0, t1));
+            }
+            timings.push("mask", ms(t1, t2));
+            timings.push("quads", ms(t2, t3));
+            if args.predecode != Predecode::None {
+                timings.push("predecode", ms(t3, t4));
+            }
+            timings.push("decode", ms(t4, t5));
+            timings.push("validate", ms(t5, t6));
+            timings.push("refine", ms(t6, t7));
+            timings.push("pipeline", ms(t1, t7));
+            timings.push("pipeline+pyramid", ms(t0, t7));
+
+            if run == 0 {
+                let tags = reference
+                    .as_ref()
+                    .and_then(|reference| reference.get(&index))
+                    .map(Vec::as_slice)
+                    .unwrap_or(&[]);
+                score_frame(
+                    index,
+                    &frame,
+                    &pipeline,
+                    tags,
+                    reference.is_some(),
+                    &args,
+                    &mut accuracy,
+                    &mut outputs,
+                )?;
+            }
+            index += 1;
+            processed += 1;
+            last_frame = Some(frame);
+        }
+    }
+    let wall_s = wall.elapsed().as_secs_f64();
+
+    if let (Some(prefix), Some(hasher)) = (&args.sha256_prefix, hasher) {
+        let digest: String = hasher
+            .finalize()
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect();
+        let ok = digest.starts_with(&prefix.to_ascii_lowercase());
+        println!("sha256 {digest} {}", if ok { "ok" } else { "MISMATCH" });
+        if !ok {
+            return Err("video sha256 does not match --sha256-prefix".into());
+        }
+    }
+    for out in [
+        &mut outputs.jsonl,
+        &mut outputs.losses,
+        &mut outputs.unmatched,
+    ]
+    .into_iter()
+    .flatten()
+    {
+        out.flush()?;
+    }
+
+    print_report(
+        &args,
+        &mut timings,
+        &mut accuracy,
+        reference.is_some(),
+        wall_s,
+    );
+    if let Some(frame) = last_frame {
+        print_heap(&mut pipeline, &frame)?;
+    }
+    Ok(())
+}
+
+fn open(path: &Option<PathBuf>) -> BoxResult<Option<BufWriter<fs::File>>> {
+    Ok(match path {
+        Some(path) => Some(BufWriter::new(fs::File::create(path)?)),
+        None => None,
+    })
+}
+
+/// Reads one frame; `false` at a clean end of file.
+fn read_frame(file: &mut impl Read, buffer: &mut [u8]) -> BoxResult<bool> {
+    let mut filled = 0usize;
+    while filled < buffer.len() {
+        let read = file.read(&mut buffer[filled..])?;
+        if read == 0 {
+            if filled == 0 {
+                return Ok(false);
+            }
+            return Err(format!("video ends inside a frame ({filled} bytes)").into());
+        }
+        filled += read;
+    }
+    Ok(true)
+}
+
+fn corners_f32(quad: &eidos_aruco::ArucoQuad) -> Corners {
+    quad.corners
+        .map(|corner| [corner.x as f32, corner.y as f32])
+}
+
+#[allow(clippy::too_many_arguments)]
+fn score_frame(
+    index: usize,
+    frame: &FrameLease,
+    pipeline: &Pipeline,
+    tags: &[ReferenceTag],
+    have_reference: bool,
+    args: &Args,
+    accuracy: &mut Accuracy,
+    outputs: &mut Outputs,
+) -> BoxResult<()> {
+    accuracy.frames += 1;
+    accuracy.candidate_quads += pipeline.quads.items.len();
+    let decode_report = pipeline.decoder.last_report();
+    accuracy.refine_retries += decode_report.weak_refine_count;
+    accuracy.refine_retry_decodes += decode_report.weak_refine_improved_count;
+    let kept = &pipeline.validated.kept.items;
+    accuracy.detections += kept.len();
+    *accuracy.detections_per_frame.entry(kept.len()).or_default() += 1;
+
+    if let Some(out) = outputs.jsonl.as_mut() {
+        let markers: Vec<String> = kept
+            .iter()
+            .enumerate()
+            .map(|(k, detection)| {
+                let corners = pipeline
+                    .refined
+                    .items
+                    .get(k)
+                    .map(|refined| refined.corners.map(|p| [p.x, p.y]))
+                    .unwrap_or_else(|| corners_f32(&detection.quad));
+                format!(
+                    "{{\"id\":{},\"rotation\":{},\"hamming\":{},\"corners\":[[{:.2},{:.2}],[{:.2},{:.2}],[{:.2},{:.2}],[{:.2},{:.2}]]}}",
+                    detection.id,
+                    detection.rotation,
+                    detection.hamming_distance,
+                    corners[0][0],
+                    corners[0][1],
+                    corners[1][0],
+                    corners[1][1],
+                    corners[2][0],
+                    corners[2][1],
+                    corners[3][0],
+                    corners[3][1]
+                )
+            })
+            .collect();
+        writeln!(
+            out,
+            "{{\"frame\":{index},\"markers\":[{}]}}",
+            markers.join(",")
+        )?;
+    }
+
+    if !have_reference {
+        return Ok(());
+    }
+    let mut frame_losses = [false; 4];
+    for tag in tags {
+        accuracy.reference_tags += 1;
+        let matching: Vec<usize> = kept
+            .iter()
+            .enumerate()
+            .filter(|(_, detection)| {
+                detection.id == tag.id && tag.near(&corners_f32(&detection.quad))
+            })
+            .map(|(k, _)| k)
+            .collect();
+        if let Some(&k) = matching.first() {
+            accuracy.found += 1;
+            accuracy.duplicates += matching.len() - 1;
+            let decoded = pipeline
+                .kept_corners(k)
+                .unwrap_or_else(|| corners_f32(&kept[k].quad));
+            accuracy
+                .coarse_error
+                .push(f64::from(mean_corner_error(&decoded, &tag.corners)));
+            if let Some(refined) = pipeline.refined.items.get(k) {
+                accuracy.refined_error.push(f64::from(mean_corner_error(
+                    &refined.corners.map(|p| [p.x, p.y]),
+                    &tag.corners,
+                )));
+            }
+            continue;
+        }
+        let near_quad = pipeline
+            .quads
+            .items
+            .iter()
+            .any(|quad| tag.near(&corners_f32(quad)));
+        let decoded_near: Vec<&eidos_aruco::ArucoDetection2d> = pipeline
+            .decoded
+            .items
+            .iter()
+            .filter(|detection| tag.near(&corners_f32(&detection.quad)))
+            .collect();
+        let mut reason = String::new();
+        let loss = if !near_quad {
+            Loss::NoQuad
+        } else if decoded_near.is_empty() {
+            Loss::NoDecode
+        } else if decoded_near.iter().all(|detection| detection.id != tag.id) {
+            Loss::WrongId
+        } else {
+            reason = pipeline
+                .validated
+                .rejected
+                .iter()
+                .find(|rejected| {
+                    rejected.detection.id == tag.id
+                        && tag.near(&corners_f32(&rejected.detection.quad))
+                })
+                .map(|rejected| format!("{:?}", rejected.reason))
+                .unwrap_or_else(|| "?".to_owned());
+            *accuracy.rejections.entry(reason.clone()).or_default() += 1;
+            Loss::Rejected
+        };
+        *accuracy.losses.entry(loss).or_default() += 1;
+        frame_losses[loss as usize] = true;
+        if let Some(out) = outputs.losses.as_mut() {
+            // The candidate quad closest to the tag, for diagnosis.
+            let nearest = pipeline.quads.items.iter().map(corners_f32).min_by(|a, b| {
+                reference::distance(reference::centre(a), tag.centre)
+                    .total_cmp(&reference::distance(reference::centre(b), tag.centre))
+            });
+            let (ratio, error, quad) = match nearest.filter(|quad| tag.near(quad)) {
+                Some(quad) => (
+                    reference::mean_side(&quad) / tag.side,
+                    mean_corner_error(&quad, &tag.corners),
+                    quad.iter()
+                        .map(|[x, y]| format!("{x} {y}"))
+                        .collect::<Vec<_>>()
+                        .join(" "),
+                ),
+                None => (0.0, 0.0, String::new()),
+            };
+            writeln!(
+                out,
+                "{index},{},{},{reason},{:.1},{:.1},{:.1},{ratio:.3},{error:.2},{quad}",
+                tag.id,
+                loss.name(),
+                tag.centre[0],
+                tag.centre[1],
+                tag.side
+            )?;
+        }
+    }
+    for (loss, lost) in [Loss::NoQuad, Loss::NoDecode, Loss::WrongId, Loss::Rejected]
+        .into_iter()
+        .zip(frame_losses)
+    {
+        if lost {
+            *accuracy.loss_frames.entry(loss).or_default() += 1;
+        }
+    }
+
+    for detection in kept {
+        let corners = corners_f32(&detection.quad);
+        if tags
+            .iter()
+            .any(|tag| tag.id == detection.id && tag.near(&corners))
+        {
+            continue;
+        }
+        accuracy.unmatched += 1;
+        let on_other_tag = tags.iter().any(|tag| tag.near(&corners));
+        accuracy.unmatched_on_other_tag += usize::from(on_other_tag);
+        if let Some(out) = outputs.unmatched.as_mut() {
+            writeln!(
+                out,
+                "{index},{},{},{},{},{},{},{},{},{},{},{},{}",
+                detection.id,
+                detection.rotation,
+                detection.hamming_distance,
+                u8::from(on_other_tag),
+                corners[0][0],
+                corners[0][1],
+                corners[1][0],
+                corners[1][1],
+                corners[2][0],
+                corners[2][1],
+                corners[3][0],
+                corners[3][1]
+            )?;
+        }
+        if let Some(dir) = &args.unmatched_crops {
+            save_crop(
+                frame,
+                &corners,
+                &dir.join(format!("f{index:05}_id{}.png", detection.id)),
+            )?;
+        }
+    }
+    Ok(())
+}
+
+/// Saves the quad's bounding box, grown by half its size on each side, as a
+/// PNG with the quad's corners marked.
+fn save_crop(frame: &FrameLease, corners: &Corners, path: &std::path::Path) -> BoxResult<()> {
+    let rows = frame.luma_rows()?;
+    let (width, height) = (rows.row_bytes() as f32, rows.len() as f32);
+    let (mut x0, mut y0, mut x1, mut y1) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
+    for [x, y] in corners {
+        x0 = x0.min(*x);
+        y0 = y0.min(*y);
+        x1 = x1.max(*x);
+        y1 = y1.max(*y);
+    }
+    let (grow_x, grow_y) = ((x1 - x0) * 0.5 + 4.0, (y1 - y0) * 0.5 + 4.0);
+    let x0 = (x0 - grow_x).max(0.0) as usize;
+    let y0 = (y0 - grow_y).max(0.0) as usize;
+    let x1 = ((x1 + grow_x).min(width - 1.0)) as usize;
+    let y1 = ((y1 + grow_y).min(height - 1.0)) as usize;
+    let (crop_w, crop_h) = (x1 - x0 + 1, y1 - y0 + 1);
+    let scale = (256 / crop_w.max(crop_h)).clamp(1, 8);
+    let mut image = image::GrayImage::new((crop_w * scale) as u32, (crop_h * scale) as u32);
+    for y in 0..crop_h {
+        let row = rows.row(y0 + y).ok_or("crop row out of range")?;
+        let data = row.data();
+        for x in 0..crop_w {
+            let value = data[x0 + x];
+            for dy in 0..scale {
+                for dx in 0..scale {
+                    image.put_pixel(
+                        (x * scale + dx) as u32,
+                        (y * scale + dy) as u32,
+                        image::Luma([value]),
+                    );
+                }
+            }
+        }
+    }
+    for (k, [x, y]) in corners.iter().enumerate() {
+        let cx = ((x - x0 as f32 + 0.5) * scale as f32) as i64;
+        let cy = ((y - y0 as f32 + 0.5) * scale as f32) as i64;
+        let value = if k == 0 { 255 } else { 0 };
+        for d in -2i64..=2 {
+            for (px, py) in [(cx + d, cy), (cx, cy + d)] {
+                if px >= 0 && py >= 0 && (px as u32) < image.width() && (py as u32) < image.height()
+                {
+                    image.put_pixel(px as u32, py as u32, image::Luma([value]));
+                }
+            }
+        }
+    }
+    image.save(path)?;
+    Ok(())
+}
+
+fn percentile(sorted: &[f64], q: f64) -> f64 {
+    sorted[((sorted.len() - 1) as f64 * q).round() as usize]
+}
+
+fn print_report(
+    args: &Args,
+    timings: &mut Timings,
+    accuracy: &mut Accuracy,
+    have_reference: bool,
+    wall_s: f64,
+) {
+    println!(
+        "== {} {}x{} stride {} dict {:?} level {} route {:?} radius {} offset {} dp {}/{} min_size {} sampler {:?} corners {:?} edge_offset {} predecode {:?} weak_refine {} max_correction {:?} ecp {} ==",
+        args.video.display(),
+        args.width,
+        args.height,
+        args.stride,
+        args.dict,
+        args.level,
+        args.route,
+        args.mask.adaptive.radius,
+        args.mask.adaptive.offset,
+        args.quads.douglas_peucker_fraction_x1000,
+        args.quads.douglas_peucker_min_x100,
+        args.quads.min_width,
+        args.policy.sample_mode,
+        args.corners,
+        args.edge_offset,
+        args.predecode,
+        args.weak_refine.is_some(),
+        args.max_correction,
+        args.validation.error_correction_percent,
+    );
+    println!(
+        "frames {} x runs {}  candidate_quads/frame {:.1}  detections {}  wall {:.1} s",
+        accuracy.frames,
+        args.runs,
+        accuracy.candidate_quads as f64 / accuracy.frames.max(1) as f64,
+        accuracy.detections,
+        wall_s
+    );
+    if accuracy.refine_retries > 0 {
+        println!(
+            "weak_refine retries {} decoded {}",
+            accuracy.refine_retries, accuracy.refine_retry_decodes
+        );
+    }
+    if have_reference {
+        println!(
+            "reference_tags {}  found {}  unmatched {} (on another reference tag {})  duplicates {}",
+            accuracy.reference_tags,
+            accuracy.found,
+            accuracy.unmatched,
+            accuracy.unmatched_on_other_tag,
+            accuracy.duplicates
+        );
+        let lost: Vec<String> = accuracy
+            .losses
+            .iter()
+            .map(|(loss, count)| {
+                format!(
+                    "{} {count} ({} frames)",
+                    loss.name(),
+                    accuracy.loss_frames.get(loss).copied().unwrap_or(0)
+                )
+            })
+            .collect();
+        println!("lost: {}", lost.join(", "));
+        if !accuracy.rejections.is_empty() {
+            println!("validation_rejections {:?}", accuracy.rejections);
+        }
+        print_errors("corner_error_decoded", &mut accuracy.coarse_error);
+        print_errors("corner_error_refined", &mut accuracy.refined_error);
+    }
+    println!("timing (ms per frame, this machine):");
+    for stage in STAGES {
+        let Some(values) = timings.stages.get_mut(stage) else {
+            continue;
+        };
+        values.sort_by(f64::total_cmp);
+        let mean = values.iter().sum::<f64>() / values.len() as f64;
+        println!(
+            "  {stage:<17} p50 {:.3} p90 {:.3} p99 {:.3} max {:.3} mean {:.3}",
+            percentile(values, 0.5),
+            percentile(values, 0.9),
+            percentile(values, 0.99),
+            values[values.len() - 1],
+            mean
+        );
+    }
+    let status = fs::read_to_string("/proc/self/status").unwrap_or_default();
+    println!(
+        "threads {}",
+        status
+            .lines()
+            .find_map(|line| line.strip_prefix("Threads:"))
+            .unwrap_or("?")
+            .trim()
+    );
+}
+
+fn print_errors(name: &str, values: &mut [f64]) {
+    if values.is_empty() {
+        return;
+    }
+    values.sort_by(f64::total_cmp);
+    println!(
+        "{name} median {:.3} p90 {:.3} mean {:.3} px (n={})",
+        percentile(values, 0.5),
+        percentile(values, 0.9),
+        values.iter().sum::<f64>() / values.len() as f64,
+        values.len()
+    );
+}
+
+/// Heap activity of one steady-state call per stage, when the heap counter
+/// shim is preloaded.
+fn print_heap(pipeline: &mut Pipeline, frame: &FrameLease) -> BoxResult<()> {
+    let Some(counter) = heap_counter() else {
+        return Ok(());
+    };
+    let report = |name: &str, stats: HeapCallStats| {
+        println!(
+            "heap {name:<10} allocs {} bytes {} retained {}",
+            stats.allocs, stats.alloc_bytes, stats.retained_bytes
+        );
+    };
+    let (result, stats) = counter.measure_call(|| pipeline.mask(frame));
+    result?;
+    report("mask", stats);
+    let (result, stats) = counter.measure_call(|| pipeline.quads(frame));
+    result?;
+    report("quads", stats);
+    let (result, stats) = counter.measure_call(|| pipeline.predecode(frame));
+    result?;
+    report("predecode", stats);
+    let (result, stats) = counter.measure_call(|| pipeline.decode(frame));
+    result?;
+    report("decode", stats);
+    let (result, stats) = counter.measure_call(|| pipeline.validate(frame));
+    result?;
+    report("validate", stats);
+    let (result, stats) = counter.measure_call(|| pipeline.refine(frame));
+    result?;
+    report("refine", stats);
+    Ok(())
+}

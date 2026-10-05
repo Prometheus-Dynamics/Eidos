@@ -51,6 +51,10 @@ name = "aruco_replay_staged"
 path = "src/bin/aruco_replay_staged.rs"
 
 [[bin]]
+name = "aruco_video_staged"
+path = "src/bin/aruco_video_staged.rs"
+
+[[bin]]
 name = "eidos_contour_dump"
 path = "src/bin/eidos_contour_dump.rs"
 

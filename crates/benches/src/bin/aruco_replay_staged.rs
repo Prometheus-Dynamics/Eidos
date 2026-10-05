@@ -15,13 +15,15 @@
 //! ```text
 //! aruco_replay_staged [--dict auto|4x4_50|36h11] [--runs N] [--warmup N]
 //!     [--sampler default|point|mean3x3|otsu|best-hamming|...] [--threshold T]
-//!     [--verify|--no-verify] [--validate-stage] [--refine] [--reference SET:JSON]
+//!     [--verify|--no-verify] [--validate-stage] [--refine] [--subpixel] [--reference SET:JSON]
 //!     [--stride-pad BYTES] [--jsonl OUT] SET_DIR...
 //! ```
 //!
 //! `--verify` turns the decoder's built-in marker validation on, `--no-verify`
 //! off. `--validate-stage` turns it off and runs `MarkerValidator` as its own
 //! stage after decode instead, reporting the rejection reasons.
+//! `--subpixel` hands sub-pixel corners (`rescale_quads_subpixel`) from the
+//! quad search to decode, validation and refinement.
 //! `--refine` adds the `CornerRefiner` stage on the full frame and reports
 //! the refined corner error. `--reference SET:JSON` compares corners with a
 //! reference detector's for the set whose directory name is `SET`, for
@@ -42,9 +44,11 @@ use std::{
 
 use eidos_aruco::{
     ArucoDetections, ArucoDictionaryKind, ArucoQuads, BitGridSampleMode, BitGridSamplerConfig,
-    CornerRefineArgs, CornerRefiner, DecodeQuadsArgs, MarkerValidateArgs, MarkerValidationConfig,
-    MarkerValidator, QuadDetectionDecoder, QuadDetectionDecoderConfig, RefinedCorners,
-    ValidatedDetections, dictionary, parse_bit_grid_sample_mode, scale_coord_between_levels,
+    CornerRefineArgs, CornerRefineCornersArgs, CornerRefiner, DecodeQuadsArgs,
+    DecodeSubpixelQuadsArgs, MarkerValidateArgs, MarkerValidateSubpixelArgs,
+    MarkerValidationConfig, MarkerValidator, QuadDetectionDecoder, QuadDetectionDecoderConfig,
+    RefinedCorners, SUBPIXEL_QUAD_EDGE_OFFSET, ValidatedDetections, dictionary,
+    parse_bit_grid_sample_mode, rescale_quads_subpixel, scale_coord_between_levels,
 };
 use eidos_benches::{HeapCallStats, heap_counter};
 use eidos_core::{ColorSpace, FourCc, FrameLease, MaskFrame, MediaFormat, Resolution};
@@ -85,6 +89,9 @@ struct Args {
     verify: Option<bool>,
     validate_stage: bool,
     refine: bool,
+    /// Sub-pixel corners from the quad search to decode, validation and
+    /// refinement (`rescale_quads_subpixel`).
+    subpixel: bool,
     references: Vec<(String, PathBuf)>,
     jsonl: Option<PathBuf>,
     sets: Vec<PathBuf>,
@@ -148,6 +155,7 @@ fn parse_args() -> BoxResult<Args> {
         verify: None,
         validate_stage: false,
         refine: false,
+        subpixel: false,
         references: Vec::new(),
         jsonl: None,
         sets: Vec::new(),
@@ -180,6 +188,7 @@ fn parse_args() -> BoxResult<Args> {
             "--no-verify" => args.verify = Some(false),
             "--validate-stage" => args.validate_stage = true,
             "--refine" => args.refine = true,
+            "--subpixel" => args.subpixel = true,
             "--reference" => {
                 let spec = value("--reference")?;
                 let (set, path) = spec.split_once(':').ok_or("--reference needs SET:JSON")?;
@@ -190,7 +199,8 @@ fn parse_args() -> BoxResult<Args> {
                 println!(
                     "aruco_replay_staged [--dict auto|4x4_50|36h11] [--runs N] [--warmup N] \
                      [--sampler default|MODE] [--threshold T] [--verify|--no-verify] \
-                     [--validate-stage] [--refine] [--reference SET:JSON] [--stride-pad BYTES] \
+                     [--validate-stage] [--refine] [--subpixel] [--reference SET:JSON] \
+                     [--stride-pad BYTES] \
                      [--jsonl OUT] SET_DIR..."
                 );
                 std::process::exit(0);
@@ -293,6 +303,9 @@ fn run_set(args: &Args, set: &Path) -> BoxResult<()> {
     let mut detections = ArucoDetections::default();
     let mut refiner = CornerRefiner::default();
     let mut refined = RefinedCorners::default();
+    let mut subpixel = RefinedCorners::default();
+    let mut detection_corners = RefinedCorners::default();
+    let mut kept_corners = RefinedCorners::default();
 
     let mut timings = Timings::default();
     let mut accuracy = Accuracy::default();
@@ -312,34 +325,77 @@ fn run_set(args: &Args, set: &Path) -> BoxResult<()> {
             let t1 = Instant::now();
             let (low, _) = quad_finder.apply(CandidateQuadFinderArgs { mask: &mask })?;
             rescale_quads(low, &mut scaled, frame.width, frame.height, half_w, half_h);
+            if args.subpixel {
+                rescale_quads_subpixel(
+                    low,
+                    (half_w, half_h),
+                    (frame.width, frame.height),
+                    SUBPIXEL_QUAD_EDGE_OFFSET,
+                    &mut subpixel,
+                );
+            }
             let t2 = Instant::now();
-            decoder.apply_into(
-                DecodeQuadsArgs {
-                    frame: &frame.full,
-                    quads: &scaled,
-                },
-                &mut detections,
-            )?;
+            if args.subpixel {
+                decoder.apply_subpixel_into(
+                    DecodeSubpixelQuadsArgs {
+                        frame: &frame.full,
+                        quads: &subpixel,
+                    },
+                    &mut detections,
+                    &mut detection_corners,
+                )?;
+            } else {
+                decoder.apply_into(
+                    DecodeQuadsArgs {
+                        frame: &frame.full,
+                        quads: &scaled,
+                    },
+                    &mut detections,
+                )?;
+            }
             let t3 = Instant::now();
             if args.validate_stage {
-                validator.apply_into(
-                    MarkerValidateArgs {
-                        frame: &frame.full,
-                        detections: &detections,
-                    },
-                    &mut validated,
-                )?;
+                if args.subpixel {
+                    validator.apply_subpixel_into(
+                        MarkerValidateSubpixelArgs {
+                            frame: &frame.full,
+                            detections: &detections,
+                            corners: &detection_corners,
+                        },
+                        &mut validated,
+                        &mut kept_corners,
+                    )?;
+                    std::mem::swap(&mut detection_corners, &mut kept_corners);
+                } else {
+                    validator.apply_into(
+                        MarkerValidateArgs {
+                            frame: &frame.full,
+                            detections: &detections,
+                        },
+                        &mut validated,
+                    )?;
+                }
                 std::mem::swap(&mut detections, &mut validated.kept);
             }
             let t3v = Instant::now();
             if args.refine {
-                refiner.apply_into(
-                    CornerRefineArgs {
-                        frame: &frame.full,
-                        detections: &detections,
-                    },
-                    &mut refined,
-                )?;
+                if args.subpixel {
+                    refiner.apply_corners_into(
+                        CornerRefineCornersArgs {
+                            frame: &frame.full,
+                            corners: &detection_corners,
+                        },
+                        &mut refined,
+                    )?;
+                } else {
+                    refiner.apply_into(
+                        CornerRefineArgs {
+                            frame: &frame.full,
+                            detections: &detections,
+                        },
+                        &mut refined,
+                    )?;
+                }
             }
             let t4 = Instant::now();
             if timed {
