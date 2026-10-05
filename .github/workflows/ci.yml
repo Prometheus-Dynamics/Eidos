@@ -99,7 +99,7 @@ jobs:
           if [[ -n "$EIDOS_FEATURES" ]]; then
             feature_args=(--features "$EIDOS_FEATURES")
           fi
-          cargo check --locked --no-default-features "${feature_args[@]}" -p eidos
+          cargo check --locked --no-default-features --features "std,$EIDOS_FEATURES" -p eidos
           cargo test --locked --no-default-features "${feature_args[@]}" \
             -p eidos-benches --bin myra_ops_matrix \
             implementation_label_tracks_every_backend_feature
@@ -136,7 +136,7 @@ jobs:
             --no-default-features --features neon,simd,rayon \
             -p eidos -p eidos-frame -p eidos-filter -p eidos-mask -p eidos-color -p eidos-geometry -p eidos-motion -p eidos-sampling -p eidos-draw -p eidos-contour -p eidos-aruco -p eidos-detectors -p eidos-daedalus -- -D warnings
           cargo clippy --locked --target aarch64-unknown-linux-gnu --all-targets \
-            --no-default-features --features neon -p eidos-scratch -- -D warnings
+            --no-default-features --features std,neon -p eidos-scratch -- -D warnings
 
       - name: Check AArch64 benchmark profile combinations
         run: |
@@ -155,7 +155,7 @@ jobs:
               feature_args=(--features "$features")
             fi
             cargo check --locked --target aarch64-unknown-linux-gnu \
-              --no-default-features "${feature_args[@]}" -p eidos
+              --no-default-features --features "std,$features" -p eidos
             cargo check --locked --target aarch64-unknown-linux-gnu \
               --no-default-features "${feature_args[@]}" --tests \
               -p eidos-benches --bin myra_ops_matrix

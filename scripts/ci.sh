@@ -20,7 +20,7 @@ if rustup target list --installed 2>/dev/null | grep -qx "$aarch64_target"; then
         --no-default-features --features neon,simd,rayon \
         -p eidos -p eidos-frame -p eidos-filter -p eidos-mask -p eidos-color -p eidos-geometry -p eidos-motion -p eidos-sampling -p eidos-draw -p eidos-contour -p eidos-aruco -p eidos-detectors -- -D warnings
     cargo clippy --target "$aarch64_target" --all-targets \
-        --no-default-features --features neon -p eidos-scratch -- -D warnings
+        --no-default-features --features std,neon -p eidos-scratch -- -D warnings
 else
     echo "==> Skipping AArch64 clippy ($aarch64_target not installed)"
 fi

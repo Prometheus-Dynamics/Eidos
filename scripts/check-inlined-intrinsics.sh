@@ -22,7 +22,7 @@ done
 mapfile -t binaries < <(
     CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-target}/inlined-intrinsics" \
         CARGO_PROFILE_RELEASE_STRIP=none \
-        cargo test --release --locked --lib --no-run --no-default-features --features x86 \
+        cargo test --release --locked --lib --no-run --no-default-features --features std,x86 \
         "${package_args[@]}" --message-format=json 2>/dev/null |
         python3 -c '
 import json, sys
