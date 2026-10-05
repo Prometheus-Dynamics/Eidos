@@ -9,7 +9,12 @@
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 
-use eidos_aruco::{ArucoDictionaryKind, ArucoQuads, BitGrid, dictionary};
+use eidos_aruco::{
+    ArucoDictionaryKind, ArucoQuads, BitGrid, CornerRefineCornersArgs, CornerRefiner,
+    DecodeSubpixelQuadsArgs, MarkerValidateSubpixelArgs, MarkerValidationConfig, MarkerValidator,
+    QuadDetectionDecoder, RefinedCorners, SUBPIXEL_QUAD_EDGE_OFFSET, ValidatedDetections,
+    dictionary, rescale_quads_subpixel,
+};
 use eidos_core::{FrameLease, MaskFrame};
 use eidos_detectors::aruco::{
     ArucoDetector, ArucoDetectorConfig, ArucoMaskPrep, ArucoMaskPrepArgs, ArucoMaskPrepConfig,
@@ -143,9 +148,23 @@ fn aruco_stages_make_no_steady_state_allocations() {
         let mut quad_finder = CandidateQuadFinder::new(CandidateQuadFinderConfig::default());
         let mut detector = ArucoDetector::new(ArucoDetectorConfig::default());
         let mut detections = eidos_aruco::ArucoDetections::default();
+        // The sub-pixel chain of the staged pipeline, on the run quads.
+        let dict = dictionary(ArucoDictionaryKind::Aruco4x4_50);
+        let mut decoder =
+            QuadDetectionDecoder::new(dict, dict.max_correction_bits).with_validation(None);
+        let mut validator = MarkerValidator::new(dict, MarkerValidationConfig::DEFAULT);
+        let mut refiner = CornerRefiner::default();
+        let (mut subpixel, mut decoded_corners, mut kept_corners, mut refined) = (
+            RefinedCorners::default(),
+            RefinedCorners::default(),
+            RefinedCorners::default(),
+            RefinedCorners::default(),
+        );
+        let mut decoded = eidos_aruco::ArucoDetections::default();
+        let mut validated = ValidatedDetections::default();
 
         let mut run_all = || {
-            let mut counts = [0u64; 5];
+            let mut counts = [0u64; 9];
             counts[0] = allocations_during(|| {
                 mask_prep
                     .apply(ArucoMaskPrepArgs {
@@ -174,7 +193,56 @@ fn aruco_stages_make_no_steady_state_allocations() {
                     .apply_into(&frame, &mut detections)
                     .expect("detector");
             });
-            (counts, runs.runs().len(), detections.items.len())
+            counts[5] = allocations_during(|| {
+                rescale_quads_subpixel(
+                    &quads,
+                    (width as usize, height as usize),
+                    (width as usize, height as usize),
+                    SUBPIXEL_QUAD_EDGE_OFFSET,
+                    &mut subpixel,
+                );
+            });
+            counts[6] = allocations_during(|| {
+                decoder
+                    .apply_subpixel_into(
+                        DecodeSubpixelQuadsArgs {
+                            frame: &frame,
+                            quads: &subpixel,
+                        },
+                        &mut decoded,
+                        &mut decoded_corners,
+                    )
+                    .expect("subpixel decode");
+            });
+            counts[7] = allocations_during(|| {
+                validator
+                    .apply_subpixel_into(
+                        MarkerValidateSubpixelArgs {
+                            frame: &frame,
+                            detections: &decoded,
+                            corners: &decoded_corners,
+                        },
+                        &mut validated,
+                        &mut kept_corners,
+                    )
+                    .expect("subpixel validate");
+            });
+            counts[8] = allocations_during(|| {
+                refiner
+                    .apply_corners_into(
+                        CornerRefineCornersArgs {
+                            frame: &frame,
+                            corners: &kept_corners,
+                        },
+                        &mut refined,
+                    )
+                    .expect("refine corners");
+            });
+            (
+                counts,
+                runs.runs().len(),
+                detections.items.len().min(validated.kept.items.len()),
+            )
         };
         run_all();
         let (_, run_count, detection_count) = run_all();
@@ -186,9 +254,10 @@ fn aruco_stages_make_no_steady_state_allocations() {
         for _ in 0..3 {
             let (counts, _, _) = run_all();
             assert_eq!(
-                counts, [0; 5],
+                counts, [0; 9],
                 "{width}x{height}: allocations per call \
-                 [mask prep, mask quads, runs prep, run quads, detector]"
+                 [mask prep, mask quads, runs prep, run quads, detector, \
+                 subpixel rescale, subpixel decode, subpixel validate, refine]"
             );
         }
     }
