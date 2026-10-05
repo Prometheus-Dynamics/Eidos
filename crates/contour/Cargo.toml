@@ -19,7 +19,7 @@ eidos-test-fixtures.workspace = true
 
 [features]
 default = ["std"]
-std = ["eidos-core/std", "eidos-frame/std", "eidos-geometry/std", "eidos-mask/std"]
+std = ["eidos-core/std", "eidos-frame/std", "eidos-geometry/std", "eidos-mask/std", "eidos-test-fixtures/std"]
 metrics = ["eidos-core/metrics"]
 rayon = ["std", "eidos-frame/rayon", "eidos-geometry/rayon", "eidos-mask/rayon"]
 simd = ["eidos-frame/simd", "eidos-geometry/simd", "eidos-mask/simd"]

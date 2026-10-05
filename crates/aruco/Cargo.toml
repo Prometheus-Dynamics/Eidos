@@ -21,7 +21,7 @@ rayon = { workspace = true, optional = true }
 smallvec.workspace = true
 
 [dev-dependencies]
-eidos-test-fixtures.workspace = true
+eidos-test-fixtures = { workspace = true, features = ["std"] }
 
 [features]
 default = []

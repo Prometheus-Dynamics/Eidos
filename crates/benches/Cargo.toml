@@ -182,7 +182,7 @@ eidos-motion = { workspace = true, features = ["std", "metrics"] }
 eidos-sampling = { workspace = true, features = ["std"] }
 eidos-scratch = { workspace = true, features = ["std"] }
 eidos-temporal.workspace = true
-eidos-test-fixtures.workspace = true
+eidos-test-fixtures = { workspace = true, features = ["std"] }
 csv.workspace = true
 image = { workspace = true, features = ["jpeg", "png", "pnm"] }
 rayon = { workspace = true, optional = true }

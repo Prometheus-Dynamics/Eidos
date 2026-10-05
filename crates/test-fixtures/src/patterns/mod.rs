@@ -1,5 +1,7 @@
 use crate::{FixturePattern, FixtureSize};
 use eidos_core::FrameLease;
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 use eidos_frame::FrameFormatClass;
 use eidos_geometry::{PointI, RectI};
 

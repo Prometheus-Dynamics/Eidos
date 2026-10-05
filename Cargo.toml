@@ -58,7 +58,7 @@ eidos-motion = { path = "crates/motion", version = "1.0.0", default-features = f
 eidos-sampling = { path = "crates/sampling", version = "1.0.0", default-features = false }
 eidos-scratch = { path = "crates/scratch", version = "1.0.0", default-features = false }
 eidos-temporal = { path = "crates/temporal", version = "1.0.0" }
-eidos-test-fixtures = { path = "crates/test-fixtures", version = "1.0.0" }
+eidos-test-fixtures = { path = "crates/test-fixtures", version = "1.0.0", default-features = false }
 eidos-fastedge-env = { path = "tools/fastedge-env", version = "1.0.0" }
 csv = "1.4"
 # The Daedalus graph runtime, for the optional integration in `eidos-daedalus`

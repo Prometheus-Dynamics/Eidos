@@ -2,6 +2,7 @@ use super::*;
 
 #[test]
 fn hysteresis_threshold_keeps_weak_pixels_connected_to_strong_pixels() {
+    eidos_test_fixtures::install_test_clock();
     let mut frame = FrameFixture::new(FixtureSize {
         width: 6,
         height: 3,

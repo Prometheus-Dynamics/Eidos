@@ -9,14 +9,17 @@ rust-version.workspace = true
 description = "Synthetic frame fixtures for Eidos tests and benches."
 
 [dependencies]
-eidos-core = { workspace = true, features = ["std"] }
-eidos-frame = { workspace = true, features = ["std"] }
-eidos-geometry = { workspace = true, features = ["std"] }
+eidos-core.workspace = true
+eidos-frame.workspace = true
+eidos-geometry.workspace = true
 smallvec.workspace = true
-styx-core = { workspace = true, features = ["std", "neon", "x86"] }
+styx-core = { workspace = true, features = ["neon", "x86"] }
 
 [features]
-default = []
+default = ["std"]
+# Without it the crate is `no_std` + `alloc` and leaves `std` off the crates
+# it builds on, so a crate under test without std stays without it.
+std = ["eidos-core/std", "eidos-frame/std", "eidos-geometry/std", "styx-core/std"]
 
 [lints]
 workspace = true

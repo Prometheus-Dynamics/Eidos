@@ -224,7 +224,12 @@ fn stretch_and_min_max_normalize_match_oracle_for_every_range_and_width() {
         })
         .exact_affine
         .is_some();
-        let vector_route = (vector_build && has_affine) || vector_lut;
+        // Ranges without the affine take the vector reciprocal form where
+        // the vector stretch runs, else the table (on fast-shuffle backends
+        // a vector lookup).
+        let has_reciprocal = !has_affine
+            && crate::adjustments::derive_exact_u8_stretch_reciprocal(max - min).is_some();
+        let vector_route = (vector_build && (has_affine || has_reciprocal)) || vector_lut;
         let expected_backend = if vector_route {
             expected_lane_rows_backend(width, 0, width)
         } else {

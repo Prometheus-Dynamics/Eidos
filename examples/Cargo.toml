@@ -12,7 +12,7 @@ description = "Top-level examples for the Eidos workspace."
 [dependencies]
 eidos = { workspace = true, features = ["std"] }
 eidos-fastedge-env.workspace = true
-eidos-test-fixtures.workspace = true
+eidos-test-fixtures = { workspace = true, features = ["std"] }
 csv = { workspace = true, optional = true }
 font8x8.workspace = true
 image = { workspace = true, features = ["png", "jpeg", "pnm"] }

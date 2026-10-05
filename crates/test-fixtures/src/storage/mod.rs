@@ -1,4 +1,6 @@
 use eidos_core::FrameLease;
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 use eidos_frame::{FrameFormatClass, luma_source, validate_readable};
 use eidos_geometry::{PointF, PointI, Quad, RectI};
 

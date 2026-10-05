@@ -1,4 +1,6 @@
 use crate::{KnownMarkerDictionary, KnownMarkerSpec};
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 
 pub(crate) fn known_marker_value(spec: KnownMarkerSpec, x: usize, y: usize) -> u8 {
     let Some(bytes) = known_marker_bytes(spec.dictionary, spec.id, spec.rotation) else {

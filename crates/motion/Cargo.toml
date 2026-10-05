@@ -14,13 +14,13 @@ eidos-frame.workspace = true
 eidos-mask.workspace = true
 
 [dev-dependencies]
-eidos-geometry = { workspace = true, features = ["std"] }
+eidos-geometry.workspace = true
 eidos-test-fixtures.workspace = true
 rayon.workspace = true
 
 [features]
 default = ["std"]
-std = ["eidos-core/std", "eidos-frame/std", "eidos-mask/std"]
+std = ["eidos-core/std", "eidos-frame/std", "eidos-mask/std", "eidos-geometry/std", "eidos-test-fixtures/std"]
 metrics = ["eidos-core/metrics"]
 rayon = ["std", "eidos-frame/rayon", "eidos-mask/rayon"]
 simd = ["eidos-frame/simd", "eidos-mask/simd"]

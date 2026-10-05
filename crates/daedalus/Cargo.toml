@@ -34,7 +34,7 @@ thiserror.workspace = true
 # the one in the separately built plugin library (`tests/dylib_load.rs`).
 serde_json = { version = "1.0.149", default-features = false, features = ["alloc"] }
 daedalus = { workspace = true, features = ["engine", "plugins"] }
-eidos-test-fixtures.workspace = true
+eidos-test-fixtures = { workspace = true, features = ["std"] }
 
 [features]
 default = []

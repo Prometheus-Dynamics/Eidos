@@ -3,6 +3,9 @@ use crate::{
     FrameFixture, FrameRoiFixture, GeometryFixture, KeypointFixture, KnownMarkerDictionary,
     KnownMarkerSpec, MotionPairFixture, QuadFrameFixture, TemplateFixture,
 };
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
+use eidos_core::sync::Arc;
 use eidos_core::{
     BufferPool, ColorSpace, EidosError, FrameLease, FrameMeta, FrameMutability, MaskFrame,
     MediaFormat, PlaneLayout, Resolution, plane_layout_with_stride,
@@ -10,7 +13,6 @@ use eidos_core::{
 use eidos_frame::{FrameFormatClass, FrameRoi, visible_row_bytes};
 use eidos_geometry::{LineSegment, PointF, PointI, Quad, RectI};
 use smallvec::smallvec;
-use std::sync::Arc;
 use styx_core::buffer::ExternalBacking;
 
 use crate::patterns::{fill_first_plane, pattern_value};

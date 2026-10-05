@@ -19,6 +19,9 @@ use eidos_frame::{
 };
 
 mod baseline;
+// The min-max normalize test predicts the reciprocal route.
+#[cfg(test)]
+pub(crate) use baseline::derive_exact_u8_stretch_reciprocal;
 pub(crate) mod blend_vector;
 mod contrast;
 mod equalize;

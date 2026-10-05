@@ -51,22 +51,25 @@ fi
 # build has no threads), so parallel test threads would see each other's
 # notes.
 #
-# Only crates whose dev-dependencies leave `std` off belong in the first
-# runs: a crate that tests through eidos-test-fixtures (std-only;
-# eidos-filter, -motion, -color, -geometry, -mask, -contour, -draw) turns
-# `std` back on for every crate it reaches in the same cargo run.
-# eidos-mask, eidos-contour and eidos-draw run on their own: their own code
-# takes its no_std paths there, over std builds of core and frame. Every
-# op crate's no_std paths also run through the smoke op set below.
-echo "==> host tests without std"
-cargo test --locked --no-default-features -p eidos-core -p eidos-scratch -p eidos-frame -p eidos-calibration \
-    -- --test-threads=1
-cargo test --locked --no-default-features --features x86,simd -p eidos-frame -p eidos-scratch \
-    -- --test-threads=1
-cargo test --locked --no-default-features -p eidos-mask -p eidos-contour -p eidos-draw \
-    -- --test-threads=1
-cargo test --locked --no-default-features --features x86,simd -p eidos-mask -p eidos-contour -p eidos-draw \
-    -- --test-threads=1
+# eidos-test-fixtures (the op crates' dev-dependency) leaves `std` off
+# unless the crate under test turns it on, so every op crate's tests run
+# without std here. The guard proves it: nothing in these builds may ask
+# for an Eidos crate's or Styx's `std`.
+host_crates=(eidos-core eidos-scratch eidos-frame eidos-calibration eidos-sampling eidos-filter eidos-geometry eidos-mask eidos-motion eidos-color eidos-contour eidos-draw eidos)
+host_args=()
+for crate in "${host_crates[@]}"; do
+    host_args+=(-p "$crate")
+done
+for features in "" "x86,simd"; do
+    echo "==> host tests without std [${features:-scalar}]"
+    if cargo tree --locked -e features --no-default-features --features "$features" "${host_args[@]}" \
+        | grep -E '(eidos-[a-z-]+|styx-core-rs) feature "std"'; then
+        echo "a no_std host test build turns std on (above)" >&2
+        exit 1
+    fi
+    cargo test --locked --no-default-features --features "$features" "${host_args[@]}" \
+        -- --test-threads=1
+done
 echo "==> smoke op set: no_std and std builds against the same digests"
 cargo test --locked -p eidos-nostd-smoke
 cargo test --locked -p eidos-nostd-smoke --features x86,simd

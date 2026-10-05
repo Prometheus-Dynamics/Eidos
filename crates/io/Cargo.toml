@@ -16,7 +16,7 @@ serde_json.workspace = true
 smallvec.workspace = true
 
 [dev-dependencies]
-eidos-test-fixtures.workspace = true
+eidos-test-fixtures = { workspace = true, features = ["std"] }
 
 [features]
 default = []

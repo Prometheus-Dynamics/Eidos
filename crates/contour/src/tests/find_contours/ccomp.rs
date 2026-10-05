@@ -228,6 +228,7 @@ fn suzuki_abe_ccomp_border_following_falls_back_after_byte_label_budget() {
 
 #[test]
 fn suzuki_abe_ccomp_reports_byte_label_storage_metrics() {
+    eidos_test_fixtures::install_test_clock();
     let mut mask = FrameFixture::new(FixtureSize {
         width: 6,
         height: 5,

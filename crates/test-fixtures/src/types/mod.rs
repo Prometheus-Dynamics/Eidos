@@ -1,3 +1,5 @@
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 use eidos_core::{FourCc, FrameLease, FrameMutability};
 use eidos_frame::FrameRoi;
 use eidos_geometry::{LineSegment, PointF, PointI, Quad, RectI};

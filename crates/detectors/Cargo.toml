@@ -16,7 +16,7 @@ eidos-frame = { workspace = true, features = ["std"] }
 eidos-mask = { workspace = true, features = ["std"] }
 
 [dev-dependencies]
-eidos-test-fixtures.workspace = true
+eidos-test-fixtures = { workspace = true, features = ["std"] }
 
 [features]
 default = []

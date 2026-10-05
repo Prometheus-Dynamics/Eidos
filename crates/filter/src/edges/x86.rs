@@ -634,10 +634,12 @@ mod tests {
             let l3: Vec<u16> = (0..width).map(|x| ((x * 29 + 15) & 0xff) as u16).collect();
             let l4: Vec<u16> = (0..width).map(|x| ((x * 31 + 21) & 0xff) as u16).collect();
             let mut actual = vec![0; width];
-            assert_eq!(
-                dog_combine_1_2_clamp_row(&s0, &s1, &s2, &l0, &l1, &l2, &l3, &l4, &mut actual),
-                width
-            );
+            // AVX2 finishes the row; SSE2 writes whole 8-pixel blocks and
+            // leaves the tail to the caller.
+            let written =
+                dog_combine_1_2_clamp_row(&s0, &s1, &s2, &l0, &l1, &l2, &l3, &l4, &mut actual);
+            let avx2 = eidos_core::detected_x86_features().supports(eidos_core::X86Feature::Avx2);
+            assert_eq!(written, if avx2 { width } else { width / 8 * 8 });
             let expected: Vec<u8> = (0..width)
                 .map(|x| {
                     let small = (s0[x] + 2 * s1[x] + s2[x] + 8) >> 4;
@@ -645,7 +647,7 @@ mod tests {
                     small.abs_diff(large) as u8
                 })
                 .collect();
-            assert_eq!(actual, expected, "width {width}");
+            assert_eq!(actual[..written], expected[..written], "width {width}");
         }
     }
 }

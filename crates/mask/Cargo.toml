@@ -20,7 +20,7 @@ eidos-test-fixtures.workspace = true
 
 [features]
 default = ["std"]
-std = ["eidos-core/std", "eidos-frame/std", "eidos-scratch/std", "eidos-geometry/std"]
+std = ["eidos-core/std", "eidos-frame/std", "eidos-scratch/std", "eidos-geometry/std", "eidos-test-fixtures/std"]
 metrics = ["eidos-core/metrics"]
 ccl-root-hit-diagnostics = ["metrics"]
 ccl-run-counters = ["metrics"]
