@@ -56,8 +56,8 @@ fi
 # eidos-filter, -motion, -color, -geometry, -mask, -contour, -draw) turns
 # `std` back on for every crate it reaches in the same cargo run.
 # eidos-mask, eidos-contour and eidos-draw run on their own: their own code
-# takes its no_std paths there, over std builds of core and frame. Every op crate's no_std paths
-# also run through the smoke op set below.
+# takes its no_std paths there, over std builds of core and frame. Every
+# op crate's no_std paths also run through the smoke op set below.
 echo "==> host tests without std"
 cargo test --locked --no-default-features -p eidos-core -p eidos-scratch -p eidos-frame -p eidos-calibration \
     -- --test-threads=1
