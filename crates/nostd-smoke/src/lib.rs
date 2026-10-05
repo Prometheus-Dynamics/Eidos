@@ -19,12 +19,14 @@
 //! the catalog with its derives; every one-frame filter op; and the
 //! calibration residuals, homography and Rodrigues rotation; and the
 //! geometry ops (resize, rotate, flip, crop, remap, affine and perspective
-//! warps).
+//! warps); the color conversions, adjustments and masks over packed RGBA;
+//! and the motion differences, backgrounds, heat map, trail, highlight and
+//! regions over two frames.
 //!
 //! Exact and within tolerance: every digest in the test's `EXPECTED` is
 //! byte-identical between the builds. The ops whose output goes through
-//! transcendental math ([`ops_filter::TOLERANT`], and the Rodrigues
-//! rotation) are not digested: [`run_tolerant`] returns their outputs, and
+//! transcendental math ([`ops_filter::TOLERANT`], [`ops_color::TOLERANT`]
+//! and the Rodrigues rotation) are not digested: [`run_tolerant`] returns their outputs, and
 //! the test compares them with the std build's recorded outputs (in
 //! `reference/`), exactly with std and within tolerance without (one level
 //! per byte; a few ulp per `f64`), since libm may round the last bit
@@ -44,8 +46,10 @@ use eidos_core::{
 use styx_core::buffer::MemoryRegion;
 
 mod ops_calibration;
+pub mod ops_color;
 pub mod ops_filter;
 mod ops_geometry;
+pub mod ops_motion;
 
 /// Width of the test frame.
 pub const WIDTH: u32 = 64;
@@ -168,6 +172,8 @@ pub fn run_tolerant() -> EidosResult<Vec<Approx>> {
     let mut approx = Vec::new();
     ops_filter::run(&copy, &mut Vec::new(), &mut approx)?;
     ops_calibration::run(&mut Vec::new(), &mut approx)?;
+    ops_color::run(&mut Vec::new(), &mut approx)?;
+    ops_motion::run(&copy, &mut Vec::new(), &mut approx)?;
     Ok(approx)
 }
 
@@ -229,6 +235,31 @@ fn owned_copy(src: &FrameLease) -> EidosResult<FrameLease> {
     Ok(copy)
 }
 
+/// An owned `fourcc` frame of the test size with `channels` bytes per
+/// pixel, byte `c` of pixel `(x, y)` set to `pixel(x, y, c)`.
+pub(crate) fn owned_frame(
+    fourcc: FourCc,
+    channels: usize,
+    pixel: impl Fn(usize, usize, usize) -> u8,
+) -> EidosResult<FrameLease> {
+    let mut frame = eidos_frame::allocate(fourcc, WIDTH, HEIGHT)?;
+    frame.visible_rows_mut(0)?.for_each_row_mut(|y, mut row| {
+        for (i, byte) in row.data().iter_mut().enumerate() {
+            *byte = pixel(i / channels, y, i % channels);
+        }
+    });
+    Ok(frame)
+}
+
+/// The test pattern's value at `(x, y)`, zero outside the frame.
+pub(crate) fn pattern(x: usize, y: usize) -> u8 {
+    if x < WIDTH as usize && y < HEIGHT as usize {
+        PIXELS[y * WIDTH as usize + x]
+    } else {
+        0
+    }
+}
+
 /// Runs the op set and digests every output.
 pub fn run() -> EidosResult<Vec<Digest>> {
     let src = source_frame();
@@ -274,6 +305,8 @@ pub fn run() -> EidosResult<Vec<Digest>> {
     ops_filter::run(&copy, &mut digests, &mut Vec::new())?;
     ops_calibration::run(&mut digests, &mut Vec::new())?;
     ops_geometry::run(&copy, &mut digests)?;
+    ops_color::run(&mut digests, &mut Vec::new())?;
+    ops_motion::run(&copy, &mut digests, &mut Vec::new())?;
     Ok(digests)
 }
 
@@ -352,6 +385,37 @@ mod tests {
         ("geometry.remap", 0x6e86_6711_90ab_1ad2, 1200),
         ("geometry.warp.affine", 0x517b_ece6_820b_a0c0, 2352),
         ("geometry.warp.perspective", 0x0599_2328_b67d_4c5f, 2352),
+        ("color.to_luma", 0xd7c4_040a_4855_da7b, 3072),
+        ("color.rgb_to_hsv", 0x1e70_1525_bcb5_34e4, 12288),
+        ("color.hsv_to_rgb", 0x6b10_c388_40c3_7ff8, 12288),
+        ("color.rgb_to_ycbcr", 0x700b_bc7b_89da_5ba2, 12288),
+        ("color.ycbcr_to_rgb", 0xa2ba_444a_29d4_66d6, 12288),
+        ("color.convert", 0x1e70_1525_bcb5_34e4, 12288),
+        ("color.channel_swap", 0xe10e_41fd_6e4f_8815, 9216),
+        ("color.swap_red_blue", 0x39bb_f6f0_c927_6c75, 12288),
+        ("color.adjust", 0x9fe7_78c3_0cb6_7d75, 12288),
+        ("color.alpha_premultiply", 0xeb7d_ecc4_a2df_5cd3, 12288),
+        ("color.alpha_unpremultiply", 0xbfec_418e_50ca_2ccf, 12288),
+        ("color.mask", 0x9ebd_73dc_2676_7f25, 3072),
+        ("color.mask_apply", 0x9fe7_78c3_0cb6_7d75, 12288),
+        ("color.merge_masks", 0x9ebd_73dc_2676_7f25, 3072),
+        ("motion.frame_difference", 0x31cc_a896_5166_5be8, 3072),
+        ("motion.threshold_difference", 0xf816_df15_6320_d593, 3072),
+        ("motion.absolute_difference", 0xb5f3_22f6_ba63_567f, 3072),
+        (
+            "motion.running_average_background",
+            0x73f2_552d_97b9_525a,
+            3072,
+        ),
+        (
+            "motion.running_variance_background",
+            0x6078_eca5_4237_b92c,
+            3072,
+        ),
+        ("motion.heat_map_fade", 0xe457_c842_1488_cf13, 3072),
+        ("motion.trail", 0xeafd_0d2e_5842_f485, 3072),
+        ("motion.highlight", 0xb4f1_a567_bbbd_5125, 12288),
+        ("motion.regions", 0x2628_6417_4475_3cb1, 408),
     ];
 
     #[test]
@@ -386,6 +450,8 @@ mod tests {
             "filter.non_max_suppression" => {
                 include_bytes!("../reference/filter.non_max_suppression.bin")
             }
+            "color.rgb_to_lab" => include_bytes!("../reference/color.rgb_to_lab.bin"),
+            "color.lab_to_rgb" => include_bytes!("../reference/color.lab_to_rgb.bin"),
             _ => return None,
         })
     }
@@ -458,7 +524,7 @@ mod tests {
             }
         }
         let names: Vec<&str> = approx.iter().map(Approx::name).collect();
-        for name in ops_filter::TOLERANT {
+        for name in ops_filter::TOLERANT.iter().chain(ops_color::TOLERANT) {
             assert!(names.contains(name), "{name} did not run");
         }
     }
