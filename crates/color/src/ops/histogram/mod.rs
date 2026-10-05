@@ -1,6 +1,8 @@
 use super::*;
 use crate::ops::baseline::{histogram_roi, validate_roi};
 use crate::types::{ColorHistogramView, JointHistogramView};
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 use eidos_frame::{
     packed_channel_offsets,
     row_execution::{ExecutionSummary, RowExecutionPolicy, RowExecutionReport},
@@ -51,7 +53,7 @@ impl ColorHistogram {
     }
 
     pub fn scratch_capacity_bytes(&self) -> usize {
-        std::mem::size_of_val(&self.channels)
+        core::mem::size_of_val(&self.channels)
     }
 
     pub fn calculate(&mut self, args: ColorHistogramArgs<'_>) -> EidosResult<ColorHistogramResult> {
@@ -234,11 +236,11 @@ fn record_histogram_work(
     metrics.record_pixels(pixels, 0);
     metrics.record_io_bytes(
         pixels.saturating_mul(channel_count as u64),
-        bins.saturating_mul(std::mem::size_of::<u32>()) as u64,
+        bins.saturating_mul(core::mem::size_of::<u32>()) as u64,
     );
     metrics.record_output_items(bins as u64);
     metrics.record_scratch_high_water(
-        std::mem::size_of::<ColorHistogramBins>().saturating_mul(worker_threads.max(1)),
+        core::mem::size_of::<ColorHistogramBins>().saturating_mul(worker_threads.max(1)),
     );
 }
 
@@ -481,7 +483,7 @@ fn calculate_joint_histogram(
     if bands < 2 {
         // One serial fold counts straight into the caller's bins.
         bins_out.fill(0);
-        let bins = std::sync::Mutex::new(Some(bins_out));
+        let bins = eidos_core::sync::Mutex::new(Some(bins_out));
         let (_, execution) = eidos_frame::row_execution::fold_visible_rows_with_policy(
             src.frame(),
             0,
@@ -570,7 +572,7 @@ fn record_joint_histogram_metrics(
 }
 
 fn joint_histogram_bytes(bin_count: usize) -> usize {
-    bin_count.saturating_mul(std::mem::size_of::<u32>())
+    bin_count.saturating_mul(core::mem::size_of::<u32>())
 }
 
 fn joint_histogram_scratch_bytes(bin_count: usize, execution: ExecutionSummary) -> usize {

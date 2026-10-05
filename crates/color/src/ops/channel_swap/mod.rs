@@ -1,5 +1,7 @@
 use super::*;
 use crate::ops::baseline::{channel_swap_frame, convert_packed_color_roi};
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 
 /// Whether `wide` swaps red and blue in place on the lanes: 1.4x on
 /// x86-64, no gain on the CM5 (1.0x).

@@ -1,4 +1,6 @@
 use crate::EidosResult;
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 use eidos_core::{CvMetricsState, FourCc, FrameLease, LumaFrame, MaskFrame, Rgb8};
 use eidos_frame::{FrameFormatClass, FrameRoi, PackedChannels};
 

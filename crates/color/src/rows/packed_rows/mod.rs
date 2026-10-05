@@ -4,6 +4,8 @@ use super::color_math::{
     rgb_to_ycbcr, rgb_to_ycbcr_centered_postshift, ycbcr_to_rgb,
 };
 use crate::{ColorAdjustConfig, EidosResult, Rgb8};
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 use eidos_core::{CvBackendKind, EidosError, LumaFrame};
 use eidos_frame::{
     FrameFormatClass, PackedChannels, read_rgb8, try_rgb_to_ycbcr_packed_row_accelerated,

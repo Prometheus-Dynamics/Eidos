@@ -1,5 +1,7 @@
 use crate::{LabF32, LumaCoefficients, Rgb8};
-use std::sync::OnceLock;
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
+use eidos_core::sync::OnceLock;
 #[cfg(test)]
 mod lab_lane_tests;
 
@@ -846,7 +848,7 @@ mod encoded_hsv_direct_value_tests {
     #[test]
     fn direct_value_components_match_every_legacy_table_entry() {
         let legacy = legacy_encoded_hsv_value_table();
-        assert_eq!(std::mem::size_of_val(legacy), 512 * 1024);
+        assert_eq!(core::mem::size_of_val(legacy), 512 * 1024);
 
         let mut cases = 0_u64;
         for s in 0..=u8::MAX {

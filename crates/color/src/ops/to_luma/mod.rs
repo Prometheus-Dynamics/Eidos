@@ -1,5 +1,7 @@
 use super::*;
 use crate::ops::baseline::{luma_frame_with_coefficients, luma_roi, validate_roi};
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 impl ColorToLuma {
     pub fn new() -> Self {
         Self {
