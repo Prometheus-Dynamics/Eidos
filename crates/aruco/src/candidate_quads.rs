@@ -72,10 +72,14 @@ impl CandidateQuadFinder {
     /// Replaces `dst` with the candidate quads of the foreground runs
     /// `runs`, as produced by [`crate::ArucoMaskPrep::apply_runs_into`].
     ///
-    /// The quads are the ones [`CandidateQuadFinder::apply`] returns for a
-    /// byte mask holding the same foreground, in the same order; no mask or
-    /// label map is built. Components whose bounding box is below the
-    /// configured `min_width`/`min_height` are dropped before tracing. Needs
+    /// With `solid_max_side` 0 the quads are the ones
+    /// [`CandidateQuadFinder::apply`] returns for a byte mask holding the
+    /// same foreground, in the same order; no mask or label map is built.
+    /// Components whose bounding box is below the configured
+    /// `min_width`/`min_height` are dropped before tracing, and with a
+    /// non-zero `solid_max_side` (the default, 12) so are components without
+    /// a hole whose bounding box reaches that size: the quads are then a
+    /// subset of the byte-mask ones, in the same order. Needs
     /// the default external-only Suzuki-Abe contour algorithm. Scratch lives
     /// in the finder and `dst` is reused, so steady state makes no heap
     /// allocations.

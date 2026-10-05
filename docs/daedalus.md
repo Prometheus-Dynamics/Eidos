@@ -137,6 +137,7 @@ the variants) and take a variant by name, case-insensitive, or by index.
 | `min_points` | int | 4 | 4..=100000 | Fewest contour points |
 | `dp_fraction_x1000` | int | 50 | 1..=500 | Douglas-Peucker tolerance, thousandths of the perimeter |
 | `dp_min_x100` | int | 100 | 0..=10000 | Smallest Douglas-Peucker tolerance, hundredths of a pixel |
+| `solid_max_side` | int | 12 | 0..=65535 | Runs route: components without a hole are skipped from this bounding-box side on; 0 traces all, like the mask route |
 | `subpixel` | bool | true | | Also output sub-pixel corners for decode, validation and refinement |
 
 `aruco.decode` (`DecodeConfig`):

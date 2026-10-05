@@ -41,6 +41,14 @@ pub struct ContourCandidateQuadFinderConfig {
     pub douglas_peucker_min_x100: u32,
     #[param(skip = false)]
     pub preserve_contour_points: bool,
+    /// Run route only: a foreground component that encloses no hole is
+    /// traced only while its larger bounding-box side is below this many
+    /// pixels; 0 traces every component, as the byte-mask route does. A
+    /// marker's dark border encloses its bright cells, so larger holeless
+    /// components are background texture: on a 36h11 robot video they are
+    /// two thirds of the traced contours and none of the markers.
+    #[param(default = 12, range(0, 65535))]
+    pub solid_max_side: u32,
 }
 
 impl Default for ContourCandidateQuadFinderConfig {
@@ -53,6 +61,7 @@ impl Default for ContourCandidateQuadFinderConfig {
             douglas_peucker_fraction_x1000: 50,
             douglas_peucker_min_x100: 100,
             preserve_contour_points: false,
+            solid_max_side: 12,
         }
     }
 }
@@ -232,6 +241,7 @@ impl ContourCandidateQuadFinder {
             gate: RunComponentGate {
                 min_width: config.min_width,
                 min_height: config.min_height,
+                solid_max_side: config.solid_max_side,
             },
         };
         Self {
@@ -285,6 +295,11 @@ impl ContourCandidateQuadFinder {
     /// Needs the default `SuzukiAbeCcompBorderFollowing` algorithm with
     /// `external_only`. Scratch is kept in the finder, so steady state makes
     /// no heap allocations.
+    ///
+    /// With a non-zero `solid_max_side` (the default) components without a
+    /// hole whose bounding box reaches that size are skipped too, so the
+    /// candidates are a subset of the byte-mask path's; with 0 they are the
+    /// same.
     pub fn apply_runs_quads_into(
         &mut self,
         runs: &CompactRunImage,

@@ -57,6 +57,8 @@ struct CorrectionIndex {
     bucket_starts: Vec<u32>,
     /// Indices into `exact_lookup`, ascending within each bucket.
     entries: Vec<u32>,
+    /// `exact_lookup[entries[i]].key`, so a bucket scan reads keys in order.
+    keys: Vec<u64>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

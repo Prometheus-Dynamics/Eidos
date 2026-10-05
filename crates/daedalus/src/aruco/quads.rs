@@ -55,6 +55,13 @@ pub struct QuadConfig {
     )]
     pub dp_min_x100: u32,
     #[port(
+        default = 12,
+        min = 0,
+        max = 65535,
+        description = "Runs route: skip components without a hole whose larger bounding-box side reaches this; 0 traces all, like the mask route."
+    )]
+    pub solid_max_side: u32,
+    #[port(
         default = true,
         description = "Also output sub-pixel corners (pixel-edge outline, centre-correct rescale), which decode samples at."
     )]
@@ -69,6 +76,7 @@ impl Default for QuadConfig {
             min_points: 4,
             dp_fraction_x1000: 50,
             dp_min_x100: 100,
+            solid_max_side: 12,
             subpixel: true,
         }
     }
@@ -83,6 +91,7 @@ impl QuadConfig {
             min_points: self.min_points,
             douglas_peucker_fraction_x1000: self.dp_fraction_x1000,
             douglas_peucker_min_x100: self.dp_min_x100,
+            solid_max_side: self.solid_max_side,
             ..CandidateQuadFinderConfig::default()
         }
     }

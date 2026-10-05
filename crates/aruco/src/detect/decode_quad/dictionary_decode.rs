@@ -473,11 +473,16 @@ impl CorrectionIndex {
                 fill[value] += 1;
             }
         }
+        let keys = entries
+            .iter()
+            .map(|&index| exact_lookup[index as usize].key)
+            .collect();
         Some(Self {
             chunks,
             chunk_bases,
             bucket_starts,
             entries,
+            keys,
         })
     }
 
@@ -489,22 +494,23 @@ impl CorrectionIndex {
         key: u64,
         max_correction_bits: u8,
     ) -> Result<DecodedMarker, DecodeReject> {
-        let mut best_distance = u32::MAX;
-        let mut best_index = u32::MAX;
-        for (chunk, &(shift, width)) in self.chunks.iter().enumerate() {
+        // First the nearest distance over the candidate buckets (a branch-free
+        // scan of contiguous keys), then, only for a decode, the lowest
+        // `exact_lookup` index at that distance, as the linear scan picks it.
+        let bucket = |chunk: usize| {
+            let (shift, width) = self.chunks[chunk];
             let value = ((key >> shift) & ((1u64 << width) - 1)) as usize;
             let bucket = self.chunk_bases[chunk] + value;
-            let (start, end) = (
-                self.bucket_starts[bucket] as usize,
-                self.bucket_starts[bucket + 1] as usize,
-            );
-            for &index in &self.entries[start..end] {
-                let distance = (key ^ exact_lookup[index as usize].key).count_ones();
-                if distance < best_distance || (distance == best_distance && index < best_index) {
-                    best_distance = distance;
-                    best_index = index;
-                }
-            }
+            self.bucket_starts[bucket] as usize..self.bucket_starts[bucket + 1] as usize
+        };
+        let mut best_distance = u32::MAX;
+        for chunk in 0..self.chunks.len() {
+            let distance = self.keys[bucket(chunk)]
+                .iter()
+                .map(|candidate| (key ^ candidate).count_ones())
+                .min()
+                .unwrap_or(u32::MAX);
+            best_distance = best_distance.min(distance);
         }
         // Every code within `chunks.len() - 1` bits shares a chunk with the
         // key, so a farther best is only known to be at least that far.
@@ -520,6 +526,15 @@ impl CorrectionIndex {
                 best_distance: best_distance as u8,
                 max: max_correction_bits,
             });
+        }
+        let mut best_index = u32::MAX;
+        for chunk in 0..self.chunks.len() {
+            let range = bucket(chunk);
+            for (candidate, &index) in self.keys[range.clone()].iter().zip(&self.entries[range]) {
+                if (key ^ candidate).count_ones() == best_distance {
+                    best_index = best_index.min(index);
+                }
+            }
         }
         let entry = exact_lookup[best_index as usize];
         Ok(DecodedMarker {

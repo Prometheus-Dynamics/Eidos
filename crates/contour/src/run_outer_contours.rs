@@ -30,11 +30,15 @@ const EAST: usize = 0;
 const WEST: usize = 4;
 const NO_DIRECTION: usize = usize::MAX;
 
-/// Bounding-box size gate applied before a component is traced.
+/// Gate applied before a component is traced: its bounding box, and with
+/// `solid_max_side` its holes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct RunComponentGate {
     pub(crate) min_width: u32,
     pub(crate) min_height: u32,
+    /// When non-zero, a component without holes is traced only while its
+    /// larger bounding-box side is below this.
+    pub(crate) solid_max_side: u32,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -43,6 +47,18 @@ struct RunBounds {
     max_x: u32,
     min_y: u32,
     max_y: u32,
+    /// Runs of the component, and pairs of 8-adjacent runs in neighbouring
+    /// rows: the component's union of closed pixel squares is homotopic to
+    /// that run graph (runs of one row never touch, and runs two rows apart
+    /// never meet), so it encloses `links - runs + 1` holes.
+    runs: u32,
+    links: u32,
+}
+
+impl RunBounds {
+    fn has_hole(&self) -> bool {
+        self.links >= self.runs
+    }
 }
 
 /// Reusable scratch for [`trace_run_outer_contours`]; steady state makes no
@@ -51,6 +67,8 @@ struct RunBounds {
 #[derive(Clone, Debug, Default)]
 pub(crate) struct RunOuterContourScratch {
     parent: Vec<u32>,
+    /// Per run, the runs of the row above it touches.
+    links: Vec<u32>,
     bounds: Vec<RunBounds>,
     keep: Vec<bool>,
     planes: BitPlanes,
@@ -59,11 +77,12 @@ pub(crate) struct RunOuterContourScratch {
 
 impl RunOuterContourScratch {
     pub(crate) fn capacity_bytes(&self) -> usize {
-        self.parent.capacity() * size_of::<u32>()
+        (self.parent.capacity() + self.links.capacity()) * size_of::<u32>()
             + self.bounds.capacity() * size_of::<RunBounds>()
             + self.keep.capacity()
             + (self.planes.foreground.capacity() + self.planes.visited.capacity())
                 * size_of::<u64>()
+            + self.planes.steps.capacity() * size_of::<i32>()
             + self.contour.points.capacity() * size_of::<PointI>()
     }
 }
@@ -159,15 +178,16 @@ where
 
     let RunOuterContourScratch {
         parent,
+        links,
         bounds,
         keep,
         planes,
         contour,
     } = scratch;
     let mut clock = PhaseClock::start();
-    join_components(all_runs, offsets, height, parent);
+    join_components(all_runs, offsets, height, parent, links);
     clock.lap(&mut report.substage_ns.join);
-    resolve_roots_and_bounds(all_runs, offsets, height, parent, bounds);
+    resolve_roots_and_bounds(all_runs, offsets, height, parent, links, bounds);
     keep.clear();
     keep.resize(all_runs.len(), false);
     for (root, bounds) in bounds.iter().enumerate() {
@@ -175,8 +195,15 @@ where
             continue;
         }
         report.components += 1;
-        if bounds.max_x - bounds.min_x + 1 >= gate.min_width
-            && bounds.max_y - bounds.min_y + 1 >= gate.min_height
+        let (box_width, box_height) = (
+            bounds.max_x - bounds.min_x + 1,
+            bounds.max_y - bounds.min_y + 1,
+        );
+        let solid_too_large =
+            gate.solid_max_side > 0 && box_width.max(box_height) >= gate.solid_max_side;
+        if box_width >= gate.min_width
+            && box_height >= gate.min_height
+            && !(solid_too_large && !bounds.has_hole())
         {
             keep[root] = true;
             report.kept_components += 1;
@@ -236,9 +263,17 @@ fn is_all_foreground(runs: &[RowRun], width: usize, height: usize) -> bool {
 /// Union-find over runs with 8-connectivity: a run joins every run of the
 /// row above that overlaps `[start - 1, end + 1)`. The root of a set is its
 /// lowest run index, its component's first run in scan order.
-fn join_components(runs: &[RowRun], offsets: &[usize], height: usize, parent: &mut Vec<u32>) {
+fn join_components(
+    runs: &[RowRun],
+    offsets: &[usize],
+    height: usize,
+    parent: &mut Vec<u32>,
+    links: &mut Vec<u32>,
+) {
     parent.clear();
     parent.extend(0..runs.len() as u32);
+    links.clear();
+    links.resize(runs.len(), 0);
     for y in 1..height {
         let (above_start, above_end) = (offsets[y - 1], offsets[y]);
         let mut first_above = above_start;
@@ -251,6 +286,7 @@ fn join_components(runs: &[RowRun], offsets: &[usize], height: usize, parent: &m
             // row above join it, so its root is tracked here.
             let mut root = current as u32;
             let mut above = first_above;
+            let first_touching = above;
             while above < above_end && runs[above].start_x <= run.end_x {
                 let above_root = find(parent, above as u32);
                 if root == current as u32 {
@@ -264,6 +300,7 @@ fn join_components(runs: &[RowRun], offsets: &[usize], height: usize, parent: &m
                 }
                 above += 1;
             }
+            links[current] = (above - first_touching) as u32;
         }
     }
 }
@@ -286,6 +323,7 @@ fn resolve_roots_and_bounds(
     offsets: &[usize],
     height: usize,
     parent: &mut [u32],
+    links: &[u32],
     bounds: &mut Vec<RunBounds>,
 ) {
     bounds.clear();
@@ -302,25 +340,19 @@ fn resolve_roots_and_bounds(
                     max_x,
                     min_y: y as u32,
                     max_y: y as u32,
+                    runs: 1,
+                    links: links[index],
                 };
             } else {
                 let bounds = &mut bounds[root];
                 bounds.min_x = bounds.min_x.min(min_x);
                 bounds.max_x = bounds.max_x.max(max_x);
                 bounds.max_y = y as u32;
+                bounds.runs += 1;
+                bounds.links += links[index];
             }
         }
     }
-}
-
-/// Three bits of `plane` from bit `shift` of word `word` on.
-#[inline]
-fn window_bits(plane: &[u64], word: usize, shift: u32) -> usize {
-    let mut bits = plane[word] >> shift;
-    if shift > 61 {
-        bits |= plane[word + 1] << (64 - shift);
-    }
-    (bits & 0b111) as usize
 }
 
 /// Neighbour bits in [`DIRECTIONS`] order for a 3x3 window packed as
@@ -355,6 +387,10 @@ struct BitPlanes {
     words_per_row: usize,
     foreground: Vec<u64>,
     visited: Vec<u64>,
+    /// [`NEXT_DIRECTION`] with the step baked in for this row pitch:
+    /// `bit delta * 8 + direction`, rebuilt when the pitch changes.
+    steps: Vec<i32>,
+    steps_pitch: usize,
 }
 
 impl BitPlanes {
@@ -364,9 +400,19 @@ impl BitPlanes {
         self.words_per_row = (width + 3).div_ceil(64);
         let words = self.words_per_row * (height + 2);
         self.foreground.clear();
-        self.foreground.resize(words, 0);
+        // One spare word, so a window read never leaves the plane.
+        self.foreground.resize(words + 1, 0);
         self.visited.clear();
         self.visited.resize(words, 0);
+        let pitch = self.words_per_row * 64;
+        if self.steps_pitch != pitch || self.steps.len() != NEXT_DIRECTION.len() {
+            self.steps.clear();
+            self.steps.extend(NEXT_DIRECTION.iter().map(|&direction| {
+                let (dx, dy) = DIRECTIONS[usize::from(direction)];
+                (dx + dy * pitch as i32) * 8 + i32::from(direction)
+            }));
+            self.steps_pitch = pitch;
+        }
     }
 
     /// Sets the bits of `run` on image row `y`.
@@ -400,41 +446,28 @@ impl BitPlanes {
         (self.visited[word] >> bit) & 1 != 0
     }
 
-    #[inline]
-    fn mark(&mut self, point: (i32, i32)) {
-        let (word, bit) = self.bit_index(point);
-        self.visited[word] |= 1 << bit;
-    }
-
-    /// Foreground bits of the 8 neighbours of `(x, y)`, bit `d` for
-    /// direction `d` of [`DIRECTIONS`].
-    #[inline]
-    fn neighbours(&self, (x, y): (i32, i32)) -> u8 {
-        // Pixels `x - 1 ..= x + 1` sit at padded columns `x ..= x + 2`, in the
-        // same word (and bit offset) on all three rows.
-        let column = x as usize;
-        let middle_word = (y as usize + 1) * self.words_per_row + column / 64;
-        let shift = (column % 64) as u32;
-        let above = window_bits(&self.foreground, middle_word - self.words_per_row, shift);
-        let middle = window_bits(&self.foreground, middle_word, shift);
-        let below = window_bits(&self.foreground, middle_word + self.words_per_row, shift);
-        NEIGHBOUR_BITS[above | (middle << 3) | (below << 6)]
-    }
-
     /// Suzuki-Abe border following from `start`, whose neighbour in
     /// direction `from` is background: find the first foreground neighbour
     /// clockwise from `from`, then repeatedly search counter-clockwise from
     /// the previous pixel until the walk returns to `start` from that first
     /// neighbour. Every pixel on the walk is marked visited; with `EMIT` the
     /// walk is also pushed to `points`.
+    ///
+    /// The walk keeps the current pixel as a linear bit index into the
+    /// planes, reads its 3x3 window without branches and takes the next
+    /// direction from [`NEXT_DIRECTION`], so a step is a short dependency
+    /// chain of loads and adds.
     fn trace<const EMIT: bool, const CHAIN_APPROX_SIMPLE: bool>(
         &mut self,
         start: (i32, i32),
         from: usize,
         points: &mut Vec<PointI>,
     ) {
-        let mut around = self.neighbours(start);
-        self.mark(start);
+        let pitch = self.words_per_row * 64;
+        let start_bit = self.bit_position(start);
+        let mut window = self.window(start_bit);
+        let around = NEIGHBOUR_BITS[window];
+        self.mark_bit(start_bit);
         let Some(first_direction) = (0..8)
             .map(|step| (from + 8 - step) & 7)
             .find(|&direction| around & (1 << direction) != 0)
@@ -444,7 +477,10 @@ impl BitPlanes {
             }
             return;
         };
-        let first = step(start, first_direction);
+        let (first_dx, first_dy) = DIRECTIONS[first_direction];
+        let first_bit =
+            start_bit.wrapping_add_signed(first_dx as isize + first_dy as isize * pitch as isize);
+        let mut current_bit = start_bit;
         let mut current = start;
         // Direction from `current` to the previous border pixel.
         let mut back = first_direction;
@@ -453,11 +489,10 @@ impl BitPlanes {
         let mut incoming = NO_DIRECTION;
         let mut segment = NO_DIRECTION;
         loop {
-            let search = (back + 1) & 7;
-            let rotated = around.rotate_right(search as u32);
             // `back` itself is foreground, so the search always succeeds.
-            let direction = (search + rotated.trailing_zeros() as usize) & 7;
-            let next = step(current, direction);
+            let step_code = self.steps[(window << 3) | back];
+            let direction = (step_code & 7) as usize;
+            let next_bit = current_bit.wrapping_add_signed((step_code >> 3) as isize);
             if EMIT {
                 if CHAIN_APPROX_SIMPLE {
                     push_chain_point(points, point_i(current), incoming, &mut segment);
@@ -465,16 +500,74 @@ impl BitPlanes {
                     points.push(point_i(current));
                 }
             }
-            if next == start && current == first {
+            if next_bit == start_bit && current_bit == first_bit {
                 break;
             }
             back = (direction + 4) & 7;
             incoming = direction;
-            current = next;
-            around = self.neighbours(current);
-            self.mark(current);
+            current_bit = next_bit;
+            current = step(current, direction);
+            window = self.window(current_bit);
+            self.mark_bit(current_bit);
         }
     }
+
+    /// Linear bit index of pixel `(x, y)` in the padded planes.
+    #[inline(always)]
+    fn bit_position(&self, (x, y): (i32, i32)) -> usize {
+        (y as usize + 1) * self.words_per_row * 64 + x as usize + 1
+    }
+
+    #[inline(always)]
+    fn mark_bit(&mut self, bit: usize) {
+        self.visited[bit >> 6] |= 1 << (bit & 63);
+    }
+
+    /// The 3x3 foreground window around linear bit `bit`, packed as
+    /// `above | middle << 3 | below << 6` (each row's bits `x - 1 ..= x + 1`).
+    #[inline(always)]
+    fn window(&self, bit: usize) -> usize {
+        let pitch = self.words_per_row * 64;
+        let left = bit - 1;
+        three_bits(&self.foreground, left - pitch)
+            | (three_bits(&self.foreground, left) << 3)
+            | (three_bits(&self.foreground, left + pitch) << 6)
+    }
+}
+
+/// Bits `bit ..= bit + 2` of `plane`, without a branch on word boundaries
+/// (the plane keeps one spare word at its end).
+#[inline(always)]
+fn three_bits(plane: &[u64], bit: usize) -> usize {
+    let (word, shift) = (bit >> 6, (bit & 63) as u32);
+    let bits = (plane[word] >> shift) | ((plane[word + 1] << 1) << (63 - shift));
+    (bits & 0b111) as usize
+}
+
+/// Next border direction for a 3x3 window (as packed by
+/// [`BitPlanes::window`]) and the direction `back` to the previous border
+/// pixel: the first foreground neighbour counter-clockwise from `back + 1`.
+/// Entries whose window has no foreground neighbour are never read.
+const NEXT_DIRECTION: [u8; 512 * 8] = next_direction_table();
+
+const fn next_direction_table() -> [u8; 512 * 8] {
+    let mut table = [0u8; 512 * 8];
+    let mut window = 0usize;
+    while window < 512 {
+        let around = NEIGHBOUR_BITS[window];
+        let mut back = 0usize;
+        while back < 8 {
+            let search = (back + 1) & 7;
+            let rotated = around.rotate_right(search as u32);
+            if rotated != 0 {
+                table[(window << 3) | back] =
+                    ((search + rotated.trailing_zeros() as usize) & 7) as u8;
+            }
+            back += 1;
+        }
+        window += 1;
+    }
+    table
 }
 
 #[inline]

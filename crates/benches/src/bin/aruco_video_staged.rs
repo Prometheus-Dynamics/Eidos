@@ -34,12 +34,12 @@
 //! aruco_video_staged --video RAW --width W --height H [--stride S]
 //!     [--reference CSV] [--dict 36h11|4x4_50|...] [--frames N] [--start N]
 //!     [--runs N] [--level 0|1] [--route runs|mask] [--radius R] [--offset O]
-//!     [--dp-fraction-x1000 F] [--dp-min-x100 M] [--min-size PX]
+//!     [--dp-fraction-x1000 F] [--dp-min-x100 M] [--min-size PX] [--solid-max-side PX]
 //!     [--sampler MODE] [--corners integer|subpixel] [--edge-offset PX]
 //!     [--predecode none|refine] [--weak-refine none|default|single]
 //!     [--max-correction BITS] [--error-correction-percent P]
 //!     [--jsonl OUT] [--losses OUT] [--unmatched OUT] [--unmatched-crops DIR]
-//!     [--sha256-prefix HEX]
+//!     [--sha256-prefix HEX] [--stage-repeat N]
 //! ```
 //!
 //! Pin it to one core (`taskset -c N`) for timing. The video is read frame by
@@ -128,6 +128,9 @@ struct Args {
     /// Decoder corrections; `None` is the dictionary's own maximum.
     max_correction: Option<u8>,
     validation: MarkerValidationConfig,
+    /// Extra timed repeats of every stage per frame; `*_min` stages report
+    /// the fastest of `1 + stage_repeat` calls (less noise on a busy host).
+    stage_repeat: usize,
     jsonl: Option<PathBuf>,
     losses: Option<PathBuf>,
     unmatched: Option<PathBuf>,
@@ -138,10 +141,10 @@ struct Args {
 const USAGE: &str = "aruco_video_staged --video RAW --width W --height H [--stride S] \
 [--reference CSV] [--dict 36h11|4x4_50|NAME] [--frames N] [--start N] [--runs N] \
 [--level 0|1] [--route runs|mask] [--radius R] [--offset O] [--dp-fraction-x1000 F] \
-[--dp-min-x100 M] [--min-size PX] [--sampler MODE] \
+[--dp-min-x100 M] [--min-size PX] [--solid-max-side PX] [--sampler MODE] \
 [--corners integer|subpixel] [--edge-offset PX] [--predecode none|refine] \
 [--weak-refine none|default|single] [--max-correction BITS] [--error-correction-percent P] [--jsonl OUT] [--losses OUT] [--unmatched OUT] \
-[--unmatched-crops DIR] [--sha256-prefix HEX]";
+[--unmatched-crops DIR] [--sha256-prefix HEX] [--stage-repeat N]";
 
 fn parse_args() -> BoxResult<Args> {
     let mut video = None;
@@ -169,6 +172,7 @@ fn parse_args() -> BoxResult<Args> {
         weak_refine: Some(CornerRefinerConfig::DEFAULT),
         max_correction: None,
         validation: MarkerValidationConfig::DEFAULT,
+        stage_repeat: 0,
         jsonl: None,
         losses: None,
         unmatched: None,
@@ -204,6 +208,7 @@ fn parse_args() -> BoxResult<Args> {
             "--dp-min-x100" => {
                 args.quads.douglas_peucker_min_x100 = value("--dp-min-x100")?.parse()?
             }
+            "--solid-max-side" => args.quads.solid_max_side = value("--solid-max-side")?.parse()?,
             "--min-size" => {
                 let size = value("--min-size")?.parse()?;
                 args.quads.min_width = size;
@@ -243,6 +248,7 @@ fn parse_args() -> BoxResult<Args> {
                     other => return Err(format!("unknown predecode {other}").into()),
                 }
             }
+            "--stage-repeat" => args.stage_repeat = value("--stage-repeat")?.parse()?,
             "--jsonl" => args.jsonl = Some(PathBuf::from(value("--jsonl")?)),
             "--losses" => args.losses = Some(PathBuf::from(value("--losses")?)),
             "--unmatched" => args.unmatched = Some(PathBuf::from(value("--unmatched")?)),
@@ -297,7 +303,7 @@ impl Timings {
 }
 
 /// Order the stages are printed in.
-const STAGES: [&str; 9] = [
+const STAGES: [&str; 13] = [
     "pyramid",
     "mask",
     "quads",
@@ -307,6 +313,10 @@ const STAGES: [&str; 9] = [
     "refine",
     "pipeline",
     "pipeline+pyramid",
+    "mask_min",
+    "quads_min",
+    "decode_min",
+    "pipeline_min",
 ];
 
 #[derive(Default)]
@@ -711,6 +721,35 @@ fn main() -> BoxResult<()> {
             timings.push("refine", ms(t6, t7));
             timings.push("pipeline", ms(t1, t7));
             timings.push("pipeline+pyramid", ms(t0, t7));
+            if args.stage_repeat > 0 {
+                let mut best = [ms(t1, t2), ms(t2, t3), ms(t4, t5), ms(t1, t7)];
+                for _ in 0..args.stage_repeat {
+                    let r0 = Instant::now();
+                    pipeline.mask(&frame)?;
+                    let r1 = Instant::now();
+                    pipeline.quads(&frame)?;
+                    let r2 = Instant::now();
+                    pipeline.predecode(&frame)?;
+                    let r3 = Instant::now();
+                    pipeline.decode(&frame)?;
+                    let r4 = Instant::now();
+                    pipeline.validate(&frame)?;
+                    pipeline.refine(&frame)?;
+                    let r5 = Instant::now();
+                    for (slot, value) in
+                        best.iter_mut()
+                            .zip([ms(r0, r1), ms(r1, r2), ms(r3, r4), ms(r0, r5)])
+                    {
+                        *slot = slot.min(value);
+                    }
+                }
+                for (stage, value) in ["mask_min", "quads_min", "decode_min", "pipeline_min"]
+                    .into_iter()
+                    .zip(best)
+                {
+                    timings.push(stage, value);
+                }
+            }
 
             if run == 0 {
                 let tags = reference
@@ -1063,7 +1102,7 @@ fn print_report(
     wall_s: f64,
 ) {
     println!(
-        "== {} {}x{} stride {} dict {:?} level {} route {:?} radius {} offset {} dp {}/{} min_size {} sampler {:?} corners {:?} edge_offset {} predecode {:?} weak_refine {} max_correction {:?} ecp {} ==",
+        "== {} {}x{} stride {} dict {:?} level {} route {:?} radius {} offset {} dp {}/{} min_size {} solid_max_side {} sampler {:?} corners {:?} edge_offset {} predecode {:?} weak_refine {} max_correction {:?} ecp {} ==",
         args.video.display(),
         args.width,
         args.height,
@@ -1076,6 +1115,7 @@ fn print_report(
         args.quads.douglas_peucker_fraction_x1000,
         args.quads.douglas_peucker_min_x100,
         args.quads.min_width,
+        args.quads.solid_max_side,
         args.policy.sample_mode,
         args.corners,
         args.edge_offset,
@@ -1142,7 +1182,8 @@ fn print_report(
         );
     }
     if pipeline.substage_ns.iter().any(|ns| *ns > 0) {
-        let frames = timings.stages.get("mask").map_or(1, Vec::len).max(1) as f64;
+        let frames = (timings.stages.get("mask").map_or(1, Vec::len) * (1 + args.stage_repeat))
+            .max(1) as f64;
         let us = |ns: u128| ns as f64 / frames / 1e3;
         let p = pipeline.substage_ns;
         println!(

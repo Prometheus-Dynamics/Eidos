@@ -35,6 +35,25 @@ The format is based on Keep a Changelog and Eidos follows Semantic Versioning.
   `weak_refine_count`, `weak_refine_improved_count`). About 0.1 retries per
   frame on the robot video. `DecodeParams`, `DetectorParams` and the
   Daedalus `DecodeConfig` gain the matching `refine_weak` port.
+- **Default change, run-based quad search:** `ContourCandidateQuadFinderConfig`
+  (and `CandidateQuadFinderConfig`, the Daedalus `QuadConfig`) has
+  `solid_max_side` (default 12): `apply_runs_quads_into` /
+  `apply_runs_into` skip foreground components that enclose no hole once
+  their larger bounding-box side reaches it. Holes come exactly from the
+  run graph (`links - runs + 1`) during union-find. A marker's dark border
+  encloses its bright cells; the skipped components are background
+  texture. On the 36h11 robot video this drops two thirds of the traced
+  contours, the run-route quad stage is about 35 % faster, and the
+  detections are unchanged (also on the composited replay sets); the
+  run route's quads are now a subset of the byte-mask route's, which is
+  unchanged. `solid_max_side = 0` restores the old equality.
+- The run-based border trace keeps a linear bit position, reads its 3x3
+  window without branches and takes each step from a per-pitch table;
+  `farthest_point_pair` (Douglas-Peucker's start split) tracks its extremes
+  with selects; `polygon_perimeter` no longer divides per point; the
+  Douglas-Peucker quad scratch no longer copies the contour; the indexed
+  36h11 correction search scans contiguous keys and only looks up an id for
+  a decode. Outputs are unchanged.
 - `ContourCandidateQuadRunsReport::substage_ns` (`RunQuadsSubstageNs`):
   per-phase times of the run-based quad search (union-find, bounds,
   painting, tracing, quad extraction), filled with the new opt-in

@@ -190,6 +190,7 @@ pub(crate) fn live_quad_finder_config() -> crate::CandidateQuadFinderConfig {
         douglas_peucker_fraction_x1000: 50,
         douglas_peucker_min_x100: 100,
         preserve_contour_points: false,
+        solid_max_side: 0,
     }
 }
 

@@ -6036,7 +6036,6 @@ pub enum DouglasPeuckerEpsilonPolicy {
 
 #[derive(Debug, Default)]
 pub struct DouglasPeuckerQuadScratch {
-    pub(crate) input: Vec<PointI>,
     pub(crate) output: Vec<PointI>,
     pub(crate) work: Vec<PointI>,
     pub(crate) hull: ConvexHullScratch,

@@ -50,11 +50,14 @@ pub fn polygon_perimeter(points: &[PointI], closed: bool) -> f32 {
     } else {
         points.len() - 1
     };
+    // The same additions in the same order as indexing `(i + 1) % len`,
+    // without a division per point.
     let mut sum = 0.0;
-    for i in 0..last {
-        let a = points[i];
-        let b = points[(i + 1) % points.len()];
-        sum += distance(a, b);
+    for pair in points.windows(2) {
+        sum += distance(pair[0], pair[1]);
+    }
+    if last == points.len() {
+        sum += distance(points[points.len() - 1], points[0]);
     }
     sum
 }
@@ -217,10 +220,8 @@ fn approximate_quad_douglas_peucker_with_rejection(
             rejection: Some(QuadRejectionReason::NotFourHullPoints),
         };
     }
-    scratch.input.clear();
-    scratch.input.extend_from_slice(&contour.points);
     approximate_contour_douglas_peucker_with_work(
-        &scratch.input,
+        &contour.points,
         config,
         &mut scratch.output,
         &mut scratch.work,
@@ -491,52 +492,45 @@ fn douglas_peucker_closed(
 }
 
 fn farthest_point_pair(points: &[PointI]) -> (usize, usize) {
-    let mut extrema = [0usize; 8];
-    let mut min_x = points[0].x;
-    let mut max_x = points[0].x;
-    let mut min_y = points[0].y;
-    let mut max_y = points[0].y;
-    let mut min_sum = points[0].x.saturating_add(points[0].y);
-    let mut max_sum = min_sum;
-    let mut min_diff = points[0].x.saturating_sub(points[0].y);
-    let mut max_diff = min_diff;
-
-    for (index, point) in points.iter().copied().enumerate().skip(1) {
-        if point.x < min_x {
-            min_x = point.x;
-            extrema[0] = index;
-        }
-        if point.x > max_x {
-            max_x = point.x;
-            extrema[1] = index;
-        }
-        if point.y < min_y {
-            min_y = point.y;
-            extrema[2] = index;
-        }
-        if point.y > max_y {
-            max_y = point.y;
-            extrema[3] = index;
-        }
-        let sum = point.x.saturating_add(point.y);
-        if sum < min_sum {
-            min_sum = sum;
-            extrema[4] = index;
-        }
-        if sum > max_sum {
-            max_sum = sum;
-            extrema[5] = index;
-        }
-        let diff = point.x.saturating_sub(point.y);
-        if diff < min_diff {
-            min_diff = diff;
-            extrema[6] = index;
-        }
-        if diff > max_diff {
-            max_diff = diff;
-            extrema[7] = index;
+    // The first index of each extreme of x, y, x + y and x - y, as four
+    // lanes updated with selects (strict comparisons keep the first index):
+    // no branch per new extreme, and the lanes vectorise where the target
+    // has 32-bit lane min/max.
+    let lanes = |point: PointI| {
+        [
+            point.x,
+            point.y,
+            point.x.saturating_add(point.y),
+            point.x.saturating_sub(point.y),
+        ]
+    };
+    let mut low = lanes(points[0]);
+    let mut high = low;
+    let mut low_index = [0u32; 4];
+    let mut high_index = [0u32; 4];
+    for (index, point) in points.iter().enumerate().skip(1) {
+        let index = index as u32;
+        let values = lanes(*point);
+        for lane in 0..4 {
+            let below = values[lane] < low[lane];
+            low_index[lane] = if below { index } else { low_index[lane] };
+            low[lane] = if below { values[lane] } else { low[lane] };
+            let above = values[lane] > high[lane];
+            high_index[lane] = if above { index } else { high_index[lane] };
+            high[lane] = if above { values[lane] } else { high[lane] };
         }
     }
+    let extrema = [
+        low_index[0],
+        high_index[0],
+        low_index[1],
+        high_index[1],
+        low_index[2],
+        high_index[2],
+        low_index[3],
+        high_index[3],
+    ]
+    .map(|index| index as usize);
 
     let mut best_start = 0usize;
     let mut best_end = 1usize;

@@ -111,6 +111,7 @@ fn run_outer_contours_match_mask_suzuki_external_contours() {
     let no_gate = RunComponentGate {
         min_width: 0,
         min_height: 0,
+        solid_max_side: 0,
     };
     for case in 0..1500 {
         let width = 1 + rng.below(40) as usize;
@@ -136,7 +137,10 @@ fn run_outer_contours_match_mask_suzuki_external_contours() {
 fn run_candidate_quads_match_mask_candidate_quads() {
     let mut rng = Lcg(0xa5a5_0042);
     let mut runs = CompactRunImage::default();
-    let config = ContourCandidateQuadFinderConfig::default();
+    let config = ContourCandidateQuadFinderConfig {
+        solid_max_side: 0,
+        ..ContourCandidateQuadFinderConfig::default()
+    };
     let mut mask_finder = ContourCandidateQuadFinder::new(config);
     let mut run_finder = ContourCandidateQuadFinder::new(config);
     let mut quads = Vec::new();
