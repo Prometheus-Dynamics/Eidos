@@ -2,6 +2,8 @@ use crate::{
     CalibrationSolveError, CameraCalibration, FixedIntrinsicsSolver, PixelCoordinate, Point3,
     ReprojectionResiduals, RobustLoss, SolverDiagnostics, project_camera_point,
 };
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 
 impl FixedIntrinsicsSolver {
     pub fn new() -> Self {

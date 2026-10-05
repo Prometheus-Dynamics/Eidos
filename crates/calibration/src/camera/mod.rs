@@ -7,6 +7,8 @@ use crate::{
     MapCoordinateKind, PixelCoordinate, Point2, Point3, ProjectionJacobian, SolverDiagnostics,
     UndistortMap, reprojection_residuals,
 };
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 
 use crate::CalibrationSolveError;
 

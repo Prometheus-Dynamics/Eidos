@@ -3,6 +3,8 @@ use crate::{
     HomographyDegeneracyReport, HomographyRansacConfig, HomographyRansacResult, Point2, Point3,
     RodriguesVector, Rotation3, RotationMatrix3, Translation3,
 };
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 
 pub fn apply_homography(h: Homography3, point: Point2) -> Option<Point2> {
     let x = h.m[0][0] * point.x + h.m[0][1] * point.y + h.m[0][2];
