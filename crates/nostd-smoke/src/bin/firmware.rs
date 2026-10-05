@@ -19,7 +19,9 @@ mod image {
     use core::panic::PanicInfo;
     use core::sync::atomic::{AtomicUsize, Ordering};
 
-    const HEAP_BYTES: usize = 256 * 1024;
+    /// One smoke run allocates about 6 MB in all (4.2 MB live at its peak,
+    /// measured on the host), and a bump allocator never reuses memory.
+    const HEAP_BYTES: usize = 8 * 1024 * 1024;
 
     /// A bump allocator over a static array: enough for one smoke run.
     struct Bump {
