@@ -7,7 +7,7 @@ optional: the `eidos` facade re-exports it as `eidos::daedalus` behind its
 
 ```toml
 eidos = { version = "1", features = ["daedalus"] }
-daedalus = { package = "daedalus-rs", version = "2", features = ["engine", "plugins"] }
+daedalus = { package = "daedalus-rs", version = "3", features = ["engine", "plugins"] }
 ```
 
 Frames are Styx `FrameLease`s. `styx-core-rs` owns their Daedalus
@@ -52,7 +52,19 @@ with the same features on both sides: `FrameLease` changes with the features
 of `styx-core-rs` *and* of everything it depends on, Daedalus included. A host
 that enables Daedalus's `engine` builds the library with `daedalus/engine`
 too. `install_into` checks the frame type and refuses a library whose
-`FrameLease` differs. The Eidos hand-off types inside a loaded library are
+`FrameLease` differs (`BoundaryTypeConflict`).
+
+Daedalus 3 plugins are `PLUGIN_ABI_VERSION` 8: rebuild the library against
+the host's Daedalus 3.0, or loading fails with `AbiMismatch`. `install_into`
+returns the `InstallPath` it took. A library from the host's own `cargo
+build` (same Daedalus version, rustc and build fingerprint) takes
+`InstallPath::RustAbi`; one from another rustc or Daedalus patch release
+would take `InstallPath::Stable`, which carries schema nodes and `Value`s
+but no Rust types, so `FrameLease` and the Eidos hand-off types cannot cross
+it. Build `eidos-daedalus-plugin` in the same cargo build as the host, and
+check that `install_into` returned `InstallPath::RustAbi` (or call
+`install_into_as(&mut registry, InstallPath::RustAbi)`, which fails with
+`Incompatible` instead of falling back). The Eidos hand-off types inside a loaded library are
 the library's own Rust types: a host that does not link Eidos itself reads
 them through the inspection serializers the library registers.
 `crates/daedalus/tests/dylib_load.rs` builds, loads and runs it

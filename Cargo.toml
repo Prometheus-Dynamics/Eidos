@@ -62,10 +62,11 @@ eidos-test-fixtures = { path = "crates/test-fixtures", version = "1.0.0", defaul
 eidos-fastedge-env = { path = "tools/fastedge-env", version = "1.0.0" }
 csv = "1.4"
 # The Daedalus graph runtime, for the optional integration in `eidos-daedalus`
-# only; no op crate depends on it. Same spec as Styx's (`branch = "dev"`):
+# only; no op crate depends on it. Daedalus 3.0.0, with the same spec as
+# Styx's (`branch = "dev"`):
 # Cargo treats `branch` and `rev` as different sources, and two `daedalus`
 # crates would mean two incompatible type registries.
-daedalus = { package = "daedalus-rs", version = "2.0.0", git = "https://github.com/Prometheus-Dynamics/Daedalus.git", branch = "dev", default-features = false }
+daedalus = { package = "daedalus-rs", version = "3.0.0", git = "https://github.com/Prometheus-Dynamics/Daedalus.git", branch = "dev", default-features = false }
 font8x8 = "0.3.1"
 image = { version = "0.25.10", default-features = false }
 minifb = "0.28.0"

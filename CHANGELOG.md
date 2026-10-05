@@ -6,6 +6,16 @@ The format is based on Keep a Changelog and Eidos follows Semantic Versioning.
 
 ## [Unreleased]
 
+- `daedalus-rs` 3.0.0 (Daedalus `dev`, tag `v3.0.0`, locked at e7e88fc),
+  with the same spec as Styx's; Styx `dev` is locked at 3ab3707, its own
+  Daedalus 3.0.0 bump, so both share one `daedalus-rs`. `eidos-daedalus` needed no source changes: the 3.0 API was already
+  in the `dev` commit it tracked. `eidos-daedalus-plugin` is rebuilt for
+  plugin ABI 8; `install_into` now returns the `InstallPath`, and the
+  library needs `InstallPath::RustAbi` (the stable path carries no Rust
+  types, so neither `FrameLease` nor the hand-off types), which means
+  building it in the host's own `cargo build`. The dylib load test checks
+  that path; `docs/daedalus.md` and the README say so, and their snippets
+  ask for `daedalus-rs` 3.
 - The op crates build without `std`, as `no_std` + `alloc`: eidos-core,
   -frame, -scratch, -sampling, -filter, -color, -geometry, -mask, -contour,
   -draw, -motion, -calibration and the `eidos` facade (see

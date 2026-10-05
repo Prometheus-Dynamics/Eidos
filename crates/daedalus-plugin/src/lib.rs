@@ -7,12 +7,15 @@
 //! `install_into` after installing `styx_core::daedalus::StyxFramesPlugin`,
 //! which owns the frame type.
 //!
-//! Daedalus passes Rust types across this boundary, so the host and the
-//! library must come from one workspace, lockfile and toolchain with the
-//! same Daedalus boundary features; `install_into` checks the build
-//! fingerprint and refuses a mismatched library (see Daedalus's
-//! `docs/dynamic-plugins.md`). Turn on the same `simd`/`neon`/`x86`/`rayon`
-//! features the host uses for Eidos.
+//! The library is a Daedalus 3 plugin (`PLUGIN_ABI_VERSION` 8). Its frame
+//! and hand-off types are Rust types, which only the Rust-ABI install path
+//! carries, so build it in the same `cargo build` as the host (one
+//! workspace, lockfile and toolchain, the same Daedalus boundary features)
+//! and expect `install_into` to return `InstallPath::RustAbi`. A library
+//! from another rustc or Daedalus patch release would install through the
+//! stable path, which has no Rust types, and one whose `FrameLease` differs
+//! is refused (see Daedalus's `docs/dynamic-plugins.md`). Turn on the same
+//! `simd`/`neon`/`x86`/`rayon` features the host uses for Eidos.
 
 // The plugin declares `styx.frames` as its dependency, and the library
 // links Styx's frame plugin so schema extraction resolves the frame type in

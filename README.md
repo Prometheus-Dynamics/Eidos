@@ -60,14 +60,18 @@ cargo doc --workspace --no-deps
 
   ```toml
   eidos = { version = "1", features = ["daedalus"] }
-  daedalus = { package = "daedalus-rs", version = "2", features = ["engine", "plugins"] }
+  daedalus = { package = "daedalus-rs", version = "3", features = ["engine", "plugins"] }
   ```
 
   - **Plugin.** `eidos::daedalus::install(&mut registry)` installs Styx's
     `StyxFramesPlugin` (unless present) and `EidosPlugin` (plugin id
     `eidos`). The `eidos-daedalus-plugin` crate exports the same plugin as a
-    `cdylib` for `daedalus::PluginLibrary`; build it in the host's workspace,
-    lockfile and toolchain, with the host's Daedalus features.
+    `cdylib` for `daedalus::PluginLibrary` (plugin ABI 8, Daedalus 3). Its
+    frame and hand-off types are Rust types, which only Daedalus's Rust-ABI
+    install path carries: build it in the same `cargo build` as the host
+    (workspace, lockfile, toolchain and Daedalus features), and expect
+    `install_into` to return `InstallPath::RustAbi`; a library from another
+    build would fall back to the stable path, which has no Rust types.
   - **Nodes.** One node per ArUco/AprilTag stage: `eidos:aruco.mask_prep`,
     `.mask_prep_runs`, `.quads`, `.quads_from_runs`, `.decode`, `.validate`,
     `.refine`, `.pose`; the detector node groups `eidos:detectors.aruco` and

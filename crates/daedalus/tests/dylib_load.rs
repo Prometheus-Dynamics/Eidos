@@ -12,6 +12,7 @@ use std::process::{Command, Stdio};
 use std::sync::Arc;
 
 use daedalus::data::model::Value;
+use daedalus::dylib::InstallPath;
 use daedalus::runtime::PayloadInspection;
 use daedalus::runtime::plugins::PluginRegistry;
 use daedalus::{PluginLibrary, PluginLibraryError};
@@ -88,7 +89,7 @@ fn eidos_nodes(registry: &PluginRegistry) -> BTreeSet<String> {
 /// own, so it shares this host's `FrameLease` only when this test binary is
 /// built for this package alone. In a workspace-wide build, other members'
 /// features unify into `styx-core-rs`'s dependencies and `install_into`
-/// rightly refuses the library. Run it with
+/// rightly refuses the library (`BoundaryTypeConflict` on `styx:framelease`). Run it with
 /// `cargo test -p eidos-daedalus --features dylib --test dylib_load -- --ignored`.
 #[test]
 #[ignore = "builds the plugin library separately; run with -p eidos-daedalus --features dylib -- --ignored"]
@@ -100,6 +101,14 @@ fn cdylib_plugin_installs_and_runs_like_the_static_plugin() {
     let library = unsafe { PluginLibrary::load(&path) }
         .unwrap_or_else(|error| panic!("load {}: {error}", path.display()));
     assert_eq!(library.schema().plugin.name, eidos_daedalus::PLUGIN_ID);
+    // Loading checked `PLUGIN_ABI_VERSION` (8); the library was built with
+    // this host's Daedalus, rustc and fingerprint, so it takes the Rust ABI
+    // path, the one `FrameLease` and the hand-off types can cross.
+    assert_eq!(
+        library.info().daedalus_version.as_str(),
+        Some(daedalus::version())
+    );
+    assert_eq!(library.install_mode(), Some(InstallPath::RustAbi));
     assert_eq!(library.schema().dependencies, ["styx.frames"]);
     // Without the frame plugin installed first, the library refuses to
     // install.
@@ -113,9 +122,10 @@ fn cdylib_plugin_installs_and_runs_like_the_static_plugin() {
     dynamic_registry
         .install(&StyxFramesPlugin::new())
         .expect("install frames");
-    library
+    let install_path = library
         .install_into(&mut dynamic_registry)
         .unwrap_or_else(|error| panic!("install {}: {error}", path.display()));
+    assert_eq!(install_path, InstallPath::RustAbi);
     let schema_nodes: BTreeSet<String> = library
         .schema()
         .nodes
