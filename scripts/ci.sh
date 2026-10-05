@@ -30,3 +30,6 @@ echo "==> Checking that vector kernels inline their x86 intrinsics"
 
 echo "==> Running tests"
 cargo test --workspace
+
+echo "==> Running the row-parallel tests with Rayon"
+cargo test -p eidos-filter -p eidos-mask -p eidos-motion -p eidos-draw --features rayon

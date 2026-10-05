@@ -8,9 +8,12 @@ use eidos_core::{
 };
 use eidos_test_fixtures::{FixtureFormat, FixturePattern, FixtureSize, FrameFixture};
 
-// Odd widths leave vector tails; every frame is above the two-worker gate.
+// Odd widths leave vector tails. Every frame is above the two-worker gate
+// and, three-byte frames included, above the bandwidth-bound overlays'
+// total-size gate (512 KiB: 509 x 352 x 3 is 537 KB), so the two-worker
+// run is a Rayon run off AArch64 and its bytes are compared with serial's.
 const WIDTH: u32 = 509;
-const HEIGHT: u32 = 300;
+const HEIGHT: u32 = 352;
 const PADDING: usize = 7;
 
 const PACKED: [FixtureFormat; 6] = [

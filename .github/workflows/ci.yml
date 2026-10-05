@@ -32,6 +32,11 @@ jobs:
       - name: Run workspace tests
         run: cargo test --workspace
 
+      # Row-parallel ops against serial rows on x86, Rayon on: byte-identical
+      # outputs and the executor each run reports.
+      - name: Run Rayon row tests
+        run: cargo test --locked -p eidos-filter -p eidos-mask -p eidos-motion -p eidos-draw --features rayon
+
   docs-and-lints:
     runs-on: ubuntu-latest
     timeout-minutes: 30
