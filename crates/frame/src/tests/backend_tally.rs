@@ -1,3 +1,6 @@
+// Without `std` the tally is one global count (a no_std build has no
+// threads): run these tests with `--test-threads=1` in that build
+// (scripts/check-nostd.sh does).
 use crate::backend_tally::{capture, note, tally, tally_summary};
 use eidos_core::CvBackendKind;
 

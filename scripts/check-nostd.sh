@@ -46,10 +46,15 @@ if have_target riscv32imc-unknown-none-elf; then
 fi
 
 # The host runs the no_std paths (libm, spin locks, compile-time SIMD
-# selection): the test harness links std, the crates do not.
+# selection): the test harness links std, the crates do not. One test
+# thread: without std, backend_tally's count is one global value (a no_std
+# build has no threads), so parallel test threads would see each other's
+# notes.
 echo "==> host tests without std"
-cargo test --locked --no-default-features -p eidos-core -p eidos-scratch -p eidos-frame
-cargo test --locked --no-default-features --features x86,simd -p eidos-frame -p eidos-scratch
+cargo test --locked --no-default-features -p eidos-core -p eidos-scratch -p eidos-frame \
+    -- --test-threads=1
+cargo test --locked --no-default-features --features x86,simd -p eidos-frame -p eidos-scratch \
+    -- --test-threads=1
 echo "==> smoke op set: no_std and std builds against the same digests"
 cargo test --locked -p eidos-nostd-smoke
 cargo test --locked -p eidos-nostd-smoke --features x86,simd
