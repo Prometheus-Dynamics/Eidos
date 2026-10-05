@@ -1,4 +1,6 @@
 use super::*;
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 pub(crate) fn add_packed_local_stats_row(
     data: &[u8],
     channels: PackedChannels,
