@@ -1393,17 +1393,11 @@ fn fastedge_direct_online_label_config() -> ComponentRunOnlineLabelConfig {
 }
 
 fn env_usize_local(name: &str, default: usize) -> usize {
-    std::env::var(name)
-        .ok()
-        .and_then(|value| value.parse::<usize>().ok())
-        .unwrap_or(default)
+    crate::env_knob::parse::<usize>(name).unwrap_or(default)
 }
 
 fn env_bool_local(name: &str) -> bool {
-    std::env::var_os(name).is_some_and(|value| {
-        let value = value.to_string_lossy();
-        value == "1" || value.eq_ignore_ascii_case("true") || value.eq_ignore_ascii_case("yes")
-    })
+    crate::env_knob::truthy(name).unwrap_or(false)
 }
 
 fn two_range_publish_profile_enabled() -> bool {
@@ -1474,10 +1468,7 @@ fn replay_raw_gap0_row_labels(
 fn direct_store_active_cells_enabled() -> bool {
     static VALUE: eidos_core::sync::OnceLock<bool> = eidos_core::sync::OnceLock::new();
     *VALUE.get_or_init(|| {
-        std::env::var_os("FASTEDGE_DIRECT_STORE_ACTIVE_CELLS").is_none_or(|value| {
-            let value = value.to_string_lossy();
-            value == "1" || value.eq_ignore_ascii_case("true") || value.eq_ignore_ascii_case("yes")
-        })
+        crate::env_knob::truthy("FASTEDGE_DIRECT_STORE_ACTIVE_CELLS").unwrap_or(true)
     })
 }
 

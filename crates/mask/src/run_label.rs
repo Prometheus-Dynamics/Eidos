@@ -2706,10 +2706,7 @@ pub fn component_run_label_geometry_events_enabled() -> bool {
 }
 
 fn env_bool_run_label(name: &str) -> bool {
-    std::env::var_os(name).is_some_and(|value| {
-        let value = value.to_string_lossy();
-        value == "1" || value.eq_ignore_ascii_case("true") || value.eq_ignore_ascii_case("yes")
-    })
+    crate::env_knob::truthy(name).unwrap_or(false)
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

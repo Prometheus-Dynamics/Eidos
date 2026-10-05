@@ -3483,10 +3483,7 @@ fn fast_cell_grid_skip_inactive_blocks_enabled() -> bool {
 }
 
 fn env_bool_local_fast_cell_grid(name: &str) -> bool {
-    std::env::var_os(name).is_some_and(|value| {
-        let value = value.to_string_lossy();
-        value == "1" || value.eq_ignore_ascii_case("true") || value.eq_ignore_ascii_case("yes")
-    })
+    crate::env_knob::truthy(name).unwrap_or(false)
 }
 
 fn skip_zero_u8_blocks(values: &[u8], mut index: usize) -> usize {

@@ -3752,9 +3752,7 @@ fn read_same_cutoff_bits_u64_prechecked(
 fn active_cell_auto_group_max() -> usize {
     static VALUE: eidos_core::sync::OnceLock<usize> = eidos_core::sync::OnceLock::new();
     *VALUE.get_or_init(|| {
-        std::env::var("EIDOS_ACTIVE_CELL_AUTO_GROUP_MAX")
-            .ok()
-            .and_then(|value| value.parse::<usize>().ok())
+        crate::env_knob::parse::<usize>("EIDOS_ACTIVE_CELL_AUTO_GROUP_MAX")
             .unwrap_or(0)
             .min(8)
     })
@@ -3814,9 +3812,7 @@ fn cell_stats_regular_copy_enabled() -> bool {
 fn cached_threshold_solid_partial_row_min_ones() -> usize {
     static VALUE: eidos_core::sync::OnceLock<usize> = eidos_core::sync::OnceLock::new();
     *VALUE.get_or_init(|| {
-        std::env::var("FASTEDGE_CACHED_THRESHOLD_SOLID_PARTIAL_ROW_MIN_ONES")
-            .ok()
-            .and_then(|value| value.parse::<usize>().ok())
+        crate::env_knob::parse::<usize>("FASTEDGE_CACHED_THRESHOLD_SOLID_PARTIAL_ROW_MIN_ONES")
             .unwrap_or(0)
             .min(16)
     })
@@ -3835,10 +3831,7 @@ fn cached_active_cell_support_radius() -> usize {
 }
 
 fn cached_active_cell_support_require_both() -> bool {
-    std::env::var_os("FASTEDGE_CACHED_ACTIVE_CELL_SUPPORT_BOTH").is_some_and(|value| {
-        let value = value.to_string_lossy();
-        value == "1" || value.eq_ignore_ascii_case("true") || value.eq_ignore_ascii_case("yes")
-    })
+    crate::env_knob::truthy("FASTEDGE_CACHED_ACTIVE_CELL_SUPPORT_BOTH").unwrap_or(false)
 }
 
 fn cached_threshold_vertical_bit_support_enabled() -> bool {
@@ -5645,10 +5638,7 @@ fn low_contrast_full_active_support_filter_config() -> Option<IsolatedMixedCellF
 }
 
 fn env_u8_local(name: &str, default: u8) -> u8 {
-    std::env::var(name)
-        .ok()
-        .and_then(|value| value.parse::<u8>().ok())
-        .unwrap_or(default)
+    crate::env_knob::parse::<u8>(name).unwrap_or(default)
 }
 
 fn has_mixed_cell_neighbor_support(
@@ -9787,10 +9777,7 @@ struct RunSupportFilterReport {
 }
 
 fn run_support_filter_config() -> Option<RunSupportFilterConfig> {
-    if !std::env::var_os("EIDOS_RUN_SUPPORT_FILTER").is_some_and(|value| {
-        let value = value.to_string_lossy();
-        value == "1" || value.eq_ignore_ascii_case("true") || value.eq_ignore_ascii_case("yes")
-    }) {
+    if !crate::env_knob::truthy("EIDOS_RUN_SUPPORT_FILTER").unwrap_or(false) {
         return None;
     }
     Some(RunSupportFilterConfig {
@@ -9801,18 +9788,12 @@ fn run_support_filter_config() -> Option<RunSupportFilterConfig> {
         clip_overlap: env_bool_local_row_threshold("EIDOS_RUN_SUPPORT_CLIP_OVERLAP"),
         clip_pad: env_usize_local("EIDOS_RUN_SUPPORT_CLIP_PAD", 1).min(16),
         min_overlap: env_usize_local("EIDOS_RUN_SUPPORT_MIN_OVERLAP", 2).max(1),
-        require_both_sides: std::env::var_os("EIDOS_RUN_SUPPORT_BOTH").is_some_and(|value| {
-            let value = value.to_string_lossy();
-            value == "1" || value.eq_ignore_ascii_case("true") || value.eq_ignore_ascii_case("yes")
-        }),
+        require_both_sides: crate::env_knob::truthy("EIDOS_RUN_SUPPORT_BOTH").unwrap_or(false),
     })
 }
 
 fn env_usize_local(name: &str, default: usize) -> usize {
-    std::env::var(name)
-        .ok()
-        .and_then(|value| value.parse::<usize>().ok())
-        .unwrap_or(default)
+    crate::env_knob::parse::<usize>(name).unwrap_or(default)
 }
 
 fn filter_runs_by_vertical_support(
@@ -11950,17 +11931,11 @@ fn direct_fused_known_label_ranges_enabled() -> bool {
 }
 
 fn env_bool_local_row_threshold(name: &str) -> bool {
-    std::env::var_os(name).is_some_and(|value| {
-        let value = value.to_string_lossy();
-        value == "1" || value.eq_ignore_ascii_case("true") || value.eq_ignore_ascii_case("yes")
-    })
+    crate::env_knob::truthy(name).unwrap_or(false)
 }
 
 fn env_bool_local_row_threshold_default(name: &str, default: bool) -> bool {
-    std::env::var_os(name).map_or(default, |value| {
-        let value = value.to_string_lossy();
-        value == "1" || value.eq_ignore_ascii_case("true") || value.eq_ignore_ascii_case("yes")
-    })
+    crate::env_knob::truthy(name).unwrap_or(default)
 }
 
 impl Default for ThresholdActiveCellBandEntryRunLabeler {
@@ -20137,7 +20112,9 @@ mod tests {
             }
         }
 
-        if !filter_child {
+        // The enabled-filter differential sets the knobs in a child; without
+        // `std` the knobs always take their defaults, so it runs with std only.
+        if cfg!(feature = "std") && !filter_child {
             let output = std::process::Command::new(std::env::current_exe().unwrap())
                 .arg("row_threshold_runs::tests::rolling_local_bands_match_materialized_dual_grids_exactly")
                 .arg("--exact")
