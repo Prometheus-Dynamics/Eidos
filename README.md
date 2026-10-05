@@ -127,7 +127,66 @@ cargo doc --workspace --no-deps
   override without restoring the lock makes Cargo re-resolve those entries
   from git, which takes the Styx branch's current head.
 
+### Without `std`
+
+The op crates (core, frame, scratch, sampling, filter, color, geometry,
+mask, contour, draw, motion, calibration) and the `eidos` facade build as
+`no_std` + `alloc` with their default features off. The application
+provides a `#[global_allocator]` and a `#[panic_handler]`, nothing else. A
+platform clock for stage timings (`eidos::core::time::set_platform_clock`)
+and `critical-section` (for targets without compare-and-swap) are optional.
+The detectors (`aruco`, `detectors`, `temporal`), `io`, `daedalus` and
+`rayon` need `std`.
+
+```toml
+[dependencies]
+eidos = { version = "1", default-features = false, features = ["simd"] }
+```
+
+```rust
+#![no_std]
+extern crate alloc;
+
+use eidos::core::{
+    EidosResult, FourCc, FrameLease, FrameMeta, MediaFormat, MemoryRegion, PlaneLayout,
+    Resolution,
+};
+use eidos::filter::{BlurConfig, BorderMode, FrameToFrameArgs, GaussianBlur, LumaFrame};
+
+const WIDTH: u32 = 64;
+const HEIGHT: u32 = 48;
+static PIXELS: [u8; 64 * 48] = [128; 64 * 48];
+
+/// Blurs the frame in flash into `out` (at least 64 x 48 bytes); the
+/// result is the frame over `out`.
+pub fn blur(out: &'static mut [u8]) -> EidosResult<LumaFrame> {
+    // The input, read in place.
+    let size = Resolution::new(WIDTH, HEIGHT).expect("non-zero size");
+    let src = FrameLease::from_region(
+        FrameMeta::new(MediaFormat::with_default_color(FourCc::R8, size), 0),
+        core::iter::once(PlaneLayout { offset: 0, len: PIXELS.len(), stride: 64 }).collect(),
+        MemoryRegion::from_static(&PIXELS),
+    );
+    // The output, written in place into the caller's buffer.
+    let region = MemoryRegion::from_static_mut(out);
+    let mut dst = LumaFrame::try_from_frame(eidos::frame::frame_in_region(
+        FourCc::R8, WIDTH, HEIGHT, region,
+    )?)?;
+    let config = BlurConfig { radius: 2, border: BorderMode::Reflect101 };
+    GaussianBlur::new(config).apply(FrameToFrameArgs { src: &src, dst: &mut dst })?;
+    Ok(dst)
+}
+```
+
+The same example runs as `crates/eidos/tests/no_std_readme.rs`, and the
+firmware image in `crates/nostd-smoke` is a complete, linked one. See
+[docs/portability.md](docs/portability.md) for the feature matrix, SIMD
+selection without `std`, the ops whose last bits can differ, caller-memory
+frames and the proven targets.
+
 ## Documentation Index
+
+- [docs/portability.md](docs/portability.md): Eidos without `std`: what builds, what the app provides, the feature matrix, SIMD selection, math tolerances, caller-memory frames, proven targets
 
 - [Image operations competitive parity work board](docs/image-ops-roadmap.md): authoritative OpenCV 5/image-rs scope, remaining counts, execution order, and benchmark evidence
 - [docs/daedalus.md](docs/daedalus.md): Eidos as Daedalus graph nodes (optional `daedalus` feature): node catalog, type keys, parameters, templates

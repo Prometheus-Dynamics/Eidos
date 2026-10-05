@@ -6,6 +6,45 @@ The format is based on Keep a Changelog and Eidos follows Semantic Versioning.
 
 ## [Unreleased]
 
+- The op crates build without `std`, as `no_std` + `alloc`: eidos-core,
+  -frame, -scratch, -sampling, -filter, -color, -geometry, -mask, -contour,
+  -draw, -motion, -calibration and the `eidos` facade (see
+  `docs/portability.md`). An application provides a global allocator and a
+  panic handler, nothing else; a platform clock for stage timings and
+  `critical-section` (targets without compare-and-swap) are optional. With
+  `std` (default) builds and outputs are unchanged. Without it SIMD is
+  chosen at compile time, environment knobs take their defaults, and the
+  ops built on transcendental math (gamma, log, bilateral, recursive
+  Gaussian, gradient orientation, Lab) can differ by one level. Proven on
+  `thumbv7em-none-eabihf`, `aarch64-unknown-none` (linked images) and
+  `riscv32imc-unknown-none-elf` (with `critical-section`) by
+  `scripts/check-nostd.sh` and the `eidos-nostd-smoke` crate.
+- New features: `std` on every crate above (in `default`); `aruco` on
+  `eidos-draw` (marker and tag-pose drawing; in `default`, implies `std`);
+  `aruco`, `detectors`, `temporal` and `io` on the facade (all in
+  `default`, each implies `std`). `--no-default-features` now also drops
+  `std` (and, on the facade, those four namespaces): a build that turned
+  the defaults off to choose SIMD features adds `std` (and the namespaces
+  it uses) back, e.g. `--no-default-features --features
+  std,aruco,detectors,temporal,io,simd`. `rayon` implies `std`.
+- `eidos_frame::frame_in_region` / `mask_in_region` (with
+  `region_frame_bytes`) build an op's output over caller memory (a
+  writable Styx `MemoryRegion`), which the op writes in place, with or
+  without `std`; `validate_writable` accepts such frames. `eidos_core`
+  re-exports `MemoryRegion` and `RegionHooks`.
+- `eidos_core::math::Float` is Styx's float shim (`styx_core::math`), and
+  eidos-core no longer depends on `libm` itself. `eidos_core::sync` adds
+  `Weak`, every atomic width, `AtomicPtr`, `fence` and `compiler_fence`.
+  Styx `styx-core-rs` 0bee9e4: region frames over writable memory are
+  mutable, shared views are read-only.
+- `eidos-test-fixtures` builds without `std` (feature `std`, in `default`),
+  so the op crates' host tests run their `no_std` paths;
+  `install_test_clock` makes stage timings tick there.
+- The draw overlays' Rayon test frames are large enough to clear the
+  bandwidth-bound row gate, so on x86 it compares Rayon rows with serial
+  rows again (it expected Rayon where the gate kept three-byte frames
+  serial); CI runs the row-parallel tests with `rayon`.
+
 - Added the optional `daedalus` feature of the `eidos` facade
   (`eidos-daedalus`, plus the `eidos-daedalus-plugin` cdylib): the ArUco and
   AprilTag stages, the detector node groups and 43 filter, colour, geometry,
