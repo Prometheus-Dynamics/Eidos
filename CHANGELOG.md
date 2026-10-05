@@ -36,7 +36,10 @@ The format is based on Keep a Changelog and Eidos follows Semantic Versioning.
   eidos-core no longer depends on `libm` itself. `eidos_core::sync` adds
   `Weak`, every atomic width, `AtomicPtr`, `fence` and `compiler_fence`.
   Styx `styx-core-rs` 0bee9e4: region frames over writable memory are
-  mutable, shared views are read-only.
+  mutable, shared views are read-only. Styx 425eb87: `may_alias` compares
+  region frames' memory, so ops take region frames next to owned ones (the
+  smoke set reads its region source directly); the tests' host-memory
+  backings report theirs (`ExternalBacking::host_spans`).
 - `eidos-test-fixtures` builds without `std` (feature `std`, in `default`),
   so the op crates' host tests run their `no_std` paths;
   `install_test_clock` makes stage timings tick there.

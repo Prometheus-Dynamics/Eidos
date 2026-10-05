@@ -346,6 +346,11 @@ fn speckle_facade_rejects_shared_external_backing() {
             (index == 0).then_some(self.0.as_slice())
         }
 
+        fn host_spans(&self, span: &mut dyn FnMut(usize, usize)) -> bool {
+            span(self.0.as_ptr() as usize, self.0.len());
+            true
+        }
+
         fn backing_bytes(&self) -> Option<usize> {
             Some(self.0.len())
         }

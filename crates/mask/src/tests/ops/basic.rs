@@ -1690,4 +1690,9 @@ impl eidos_core::ExternalBacking for GrayscaleArithmeticAliasBacking {
     fn plane_data(&self, index: usize) -> Option<&[u8]> {
         (index == 0).then_some(self.0.as_slice())
     }
+
+    fn host_spans(&self, span: &mut dyn FnMut(usize, usize)) -> bool {
+        span(self.0.as_ptr() as usize, self.0.len());
+        true
+    }
 }

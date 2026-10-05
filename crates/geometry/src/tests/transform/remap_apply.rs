@@ -594,6 +594,11 @@ impl eidos_core::ExternalBacking for LinearClampAliasBacking {
     fn plane_data(&self, index: usize) -> Option<&[u8]> {
         (index == 0).then_some(self.0.as_slice())
     }
+
+    fn host_spans(&self, span: &mut dyn FnMut(usize, usize)) -> bool {
+        span(self.0.as_ptr() as usize, self.0.len());
+        true
+    }
 }
 
 fn direct_remap_formats() -> [(FixtureFormat, usize); 8] {

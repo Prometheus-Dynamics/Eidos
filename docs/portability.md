@@ -168,13 +168,13 @@ drop(dst); // `out` now holds the result
 ```
 
 **Aliasing.** Ops that check whether their input and output may overlap ask
-Styx (`FrameLease::may_alias`). Two region frames over different regions,
-and two owned frames, are answered; a region frame paired with an owned
-frame is not (`AliasUnknown`), and those ops (about 15 filter ops and the
-mask ops) refuse the pair, with or without `std`. Give them region frames on
-both sides, or owned frames on both sides (an owned copy of a region input,
-as the smoke crate does for its owned outputs). This is Styx's answer to
-fix; Eidos does not override it.
+Styx (`FrameLease::may_alias`), which compares the host memory both frames
+occupy: owned and pooled buffers, and region frames (`MemoryRegion` reports
+its range). Region frames therefore pair with owned frames and with each
+other like any frames; overlapping ones are refused. An external backing
+that does not report its memory (`ExternalBacking::host_spans`, default
+none; e.g. device memory) paired with an owned frame is still
+`AliasUnknown`, which those ops refuse.
 
 ## What stays `std`-only
 

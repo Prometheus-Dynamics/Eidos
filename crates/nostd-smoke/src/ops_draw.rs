@@ -113,7 +113,7 @@ fn primitives() -> Vec<DrawPrimitive> {
     ]
 }
 
-/// Runs the drawing ops on frames made from `src` (the owned R8 copy).
+/// Runs the drawing ops on frames made from `src` (the R8 region frame).
 pub(crate) fn run(src: &FrameLease, digests: &mut Vec<Digest>) -> EidosResult<()> {
     let catalog = eidos_draw::catalog::operations();
     let rgba = rgba_frame(src, false)?;

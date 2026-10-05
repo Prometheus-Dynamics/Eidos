@@ -179,12 +179,12 @@ impl Approx {
 /// those outputs. ([`run`] runs them too, for the bare-metal image, but
 /// leaves them out of its digests.)
 pub fn run_tolerant() -> EidosResult<Vec<Approx>> {
-    let copy = owned_copy(&source_frame())?;
+    let src = source_frame();
     let mut approx = Vec::new();
-    ops_filter::run(&copy, &mut Vec::new(), &mut approx)?;
+    ops_filter::run(&src, &mut Vec::new(), &mut approx)?;
     ops_calibration::run(&mut Vec::new(), &mut approx)?;
     ops_color::run(&mut Vec::new(), &mut approx)?;
-    ops_motion::run(&copy, &mut Vec::new(), &mut approx)?;
+    ops_motion::run(&src, &mut Vec::new(), &mut approx)?;
     Ok(approx)
 }
 
@@ -335,11 +335,9 @@ pub fn run() -> EidosResult<Vec<Digest>> {
         digests.push(digest("sampling.patch", &out)?);
     }
 
-    // eidos-mask through the catalog, with each op's defaults. Its ops ask
-    // Styx whether source and destination may alias, which Styx cannot tell
-    // for a region frame (`AliasUnknown`), so they read the owned copy.
+    // eidos-mask through the catalog, with each op's defaults, reading the
+    // region frame in place (Styx tells its memory from the owned outputs').
     let mask_ops = eidos_mask::catalog::operations();
-    let copy_input: [Option<&dyn Any>; 1] = [Some(&copy)];
     let mut threshold = None;
     for name in [
         "mask.threshold",
@@ -348,7 +346,7 @@ pub fn run() -> EidosResult<Vec<Digest>> {
         "mask.hysteresis_threshold",
     ] {
         if let Some(descriptor) = find(mask_ops, name) {
-            let out = apply_mask_op(descriptor, &copy_input)?;
+            let out = apply_mask_op(descriptor, &frame_input)?;
             digests.push(digest(descriptor.name, out.as_frame())?);
             if threshold.is_none() {
                 threshold = Some(out);
@@ -395,16 +393,15 @@ pub fn run() -> EidosResult<Vec<Digest>> {
     }
 
     // eidos-filter and eidos-calibration (the tolerant outputs are
-    // `run_tolerant`'s). The filters read the owned copy: Styx cannot tell
-    // whether a region frame aliases an owned one (`AliasUnknown`), and
-    // the filters that check source/destination aliasing refuse it.
-    ops_filter::run(&copy, &mut digests, &mut Vec::new())?;
+    // `run_tolerant`'s), and the rest, all reading the region frame in
+    // place.
+    ops_filter::run(&src, &mut digests, &mut Vec::new())?;
     ops_calibration::run(&mut digests, &mut Vec::new())?;
-    ops_geometry::run(&copy, &mut digests)?;
+    ops_geometry::run(&src, &mut digests)?;
     ops_color::run(&mut digests, &mut Vec::new())?;
-    ops_motion::run(&copy, &mut digests, &mut Vec::new())?;
-    ops_contour::run(&copy, &mut digests)?;
-    ops_draw::run(&copy, &mut digests)?;
+    ops_motion::run(&src, &mut digests, &mut Vec::new())?;
+    ops_contour::run(&src, &mut digests)?;
+    ops_draw::run(&src, &mut digests)?;
     run_into_caller_memory(&src, &mut digests)?;
     Ok(digests)
 }
@@ -412,8 +409,8 @@ pub fn run() -> EidosResult<Vec<Digest>> {
 /// Ops whose outputs are frames over caller memory (eidos-frame's
 /// `frame_in_region` / `mask_in_region` over writable Styx regions): the
 /// op writes the caller's buffer in place, reading the region source
-/// directly (two region frames over different regions do not alias, so
-/// the aliasing checks pass). The digests must equal the owned outputs'.
+/// directly (Styx compares the regions' memory, so the aliasing checks
+/// pass). The digests must equal the owned outputs'.
 fn run_into_caller_memory(src: &FrameLease, digests: &mut Vec<Digest>) -> EidosResult<()> {
     let size = (WIDTH * HEIGHT) as usize;
     let mut memory = alloc::vec![0u8; 2 * size];
