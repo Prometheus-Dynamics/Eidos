@@ -7,12 +7,12 @@ use crate::{
     ConnectedComponentsDiagnostics, ConnectedComponentsRoiArgs, Connectivity, EidosResult,
     LabelImage, LabelImageFormat, LabelStorage, RunImage,
 };
+use core::mem::size_of;
 use eidos_core::EidosError;
+use eidos_core::time::Instant;
 use eidos_frame::{validate_mask_dst, validate_writable};
 #[cfg(feature = "rayon")]
 use rayon::prelude::*;
-use std::mem::size_of;
-use std::time::Instant;
 
 macro_rules! selected_next_foreground_run {
     ($row:expr, $x:expr, $width:expr, $next_run:ident) => {{

@@ -4,6 +4,8 @@ use crate::{
     CountGridComponentRoiGate, CountGridComponentRoiGateArgs, CountGridComponentRoiGateConfig,
     CountGridComponentRoiGateScratch,
 };
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 
 #[derive(Debug)]
 pub struct CountGridRoiComponentRefineArgs<'a, R> {

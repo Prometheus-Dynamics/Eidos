@@ -2,7 +2,7 @@
 
 use crate::{CompactRunImage, RowRun, ThresholdPolarity};
 #[cfg(target_arch = "x86")]
-use std::arch::x86::{
+use core::arch::x86::{
     __m128i, __m256i, _mm_add_epi16, _mm_add_epi32, _mm_and_si128, _mm_andnot_si128,
     _mm_cmpgt_epi8, _mm_cmpgt_epi16, _mm_loadl_epi64, _mm_loadu_si128, _mm_movemask_epi8,
     _mm_mullo_epi16, _mm_or_si128, _mm_packus_epi16, _mm_set1_epi8, _mm_set1_epi16,
@@ -16,7 +16,7 @@ use std::arch::x86::{
     _mm256_slli_epi16, _mm256_storeu_si256, _mm256_sub_epi16, _mm256_xor_si256,
 };
 #[cfg(target_arch = "x86_64")]
-use std::arch::x86_64::{
+use core::arch::x86_64::{
     __m128i, __m256i, _mm_add_epi16, _mm_add_epi32, _mm_and_si128, _mm_andnot_si128,
     _mm_cmpgt_epi8, _mm_cmpgt_epi16, _mm_loadl_epi64, _mm_loadu_si128, _mm_movemask_epi8,
     _mm_mullo_epi16, _mm_or_si128, _mm_packus_epi16, _mm_set1_epi8, _mm_set1_epi16,

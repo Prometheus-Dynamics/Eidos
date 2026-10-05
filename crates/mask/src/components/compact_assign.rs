@@ -1,4 +1,6 @@
 use super::*;
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 
 // These two overlap scanners intentionally stay duplicated. A shared helper and
 // forced inlining were both measured slower on the component-prefilter fixture.
@@ -406,7 +408,7 @@ pub(in crate::components) fn assign_compact_run_label_eight_fast_with_root_areas
             let keep = root.min(right_root);
             let drop = root.max(right_root);
             parent_labels[drop as usize] = keep;
-            let dropped_area = std::mem::take(&mut root_areas[drop as usize - 1]);
+            let dropped_area = core::mem::take(&mut root_areas[drop as usize - 1]);
             root_areas[keep as usize - 1] =
                 root_areas[keep as usize - 1].saturating_add(dropped_area);
             root = keep;

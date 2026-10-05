@@ -3,7 +3,7 @@
 
 use crate::ThresholdPolarity;
 use crate::types::{BinaryRun, CompactRunImage, RowRun};
-use std::arch::aarch64::{
+use core::arch::aarch64::{
     int16x8_t, uint8x16_t, uint16x4_t, uint16x8_t, uint32x4_t, vaddq_s16, vaddq_u16, vaddq_u32,
     vaddvq_u16, vandq_u8, vandq_u16, vbicq_u8, vcgeq_u16, vcgeq_u32, vcgtq_u8, vcgtq_u16,
     vcgtq_u32, vcombine_u8, vcombine_u16, vdupq_n_s16, vdupq_n_u8, vdupq_n_u16, vdupq_n_u32,

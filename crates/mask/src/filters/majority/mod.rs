@@ -1,4 +1,6 @@
 use super::baseline::*;
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 
 impl MajorityFilter {
     pub fn new(config: NeighborhoodConfig) -> Self {
@@ -26,7 +28,7 @@ impl MajorityFilter {
     pub fn scratch_capacity_bytes(&self) -> usize {
         self.integral
             .capacity()
-            .saturating_mul(std::mem::size_of::<u32>())
+            .saturating_mul(core::mem::size_of::<u32>())
             .saturating_add(self.output.capacity())
             .saturating_add(self.copy.capacity_bytes())
     }
@@ -60,7 +62,7 @@ impl SparsePruner {
     pub fn scratch_capacity_bytes(&self) -> usize {
         self.integral
             .capacity()
-            .saturating_mul(std::mem::size_of::<u32>())
+            .saturating_mul(core::mem::size_of::<u32>())
             .saturating_add(self.output.capacity())
             .saturating_add(self.copy.capacity_bytes())
     }

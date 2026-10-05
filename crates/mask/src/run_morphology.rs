@@ -7,6 +7,8 @@ use crate::{
     TraceCurrentComponentRunForegroundPublishScratch, TraceCurrentComponentRunForegroundPublisher,
 };
 use eidos_core::EidosError;
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 
 #[derive(Clone, Copy, Debug)]
 pub struct ComponentRunMorphologyArgs<'a> {

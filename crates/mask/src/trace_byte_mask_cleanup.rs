@@ -89,6 +89,8 @@ use crate::{
     TraceRegularGridCachedThresholdMaskEmitArgs, TraceRegularGridCachedThresholdMaskEmitConfig,
     TraceRegularGridCachedThresholdMaskEmitScratch, TraceRegularGridCachedThresholdMaskEmitter,
 };
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 use eidos_geometry::HalfOpenBoxU;
 
 #[derive(Debug)]

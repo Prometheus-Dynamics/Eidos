@@ -4,6 +4,8 @@ use crate::{
     ThresholdRectCountScratch, ThresholdRectCounter,
 };
 use eidos_core::EidosError;
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 
 #[derive(Debug)]
 pub struct GridComponentBoxAreaGateArgs<'a> {
@@ -765,7 +767,7 @@ impl TraceDualGridCellKeepDrainer {
         _scratch: &mut TraceDualGridCellKeepDrainScratch,
     ) -> TraceDualGridCellKeepDrainReport {
         TraceDualGridCellKeepDrainReport {
-            keep_cells: std::mem::take(args.keep_cells),
+            keep_cells: core::mem::take(args.keep_cells),
         }
     }
 }

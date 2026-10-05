@@ -3,6 +3,8 @@ use crate::{
     CountGridRoiBridgeMerger, CountGridRoiCellDensityFilter, CountGridRoiCellDensityFilterArgs,
     CountGridRoiCellDensityFilterConfig, CountGridRoiCellDensityFilterScratch, EidosResult,
 };
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 use eidos_geometry::{
     HalfOpenBoxContainedChildPruneArgs, HalfOpenBoxContainedChildPruneConfig,
     HalfOpenBoxContainedChildPruneScratch, HalfOpenBoxContainedChildPruner,
@@ -347,7 +349,7 @@ impl CountGridRoiPostFilter {
         args: CountGridRoiPostFilterGridArgs<'_>,
         scratch: &mut CountGridRoiPostFilterScratch,
     ) -> Vec<ByteMaskRoi> {
-        let mut merged = std::mem::take(&mut scratch.tmp);
+        let mut merged = core::mem::take(&mut scratch.tmp);
         CountGridRoiBridgeMerger::default().merge_into(
             CountGridRoiBridgeMergeArgs {
                 rois,
@@ -360,7 +362,7 @@ impl CountGridRoiPostFilter {
             &mut scratch.bridge,
             &mut merged,
         );
-        let out = std::mem::take(&mut merged);
+        let out = core::mem::take(&mut merged);
         scratch.tmp = merged;
         out
     }
@@ -371,7 +373,7 @@ impl CountGridRoiPostFilter {
         args: CountGridRoiPostFilterGridArgs<'_>,
         scratch: &mut CountGridRoiPostFilterScratch,
     ) -> Vec<ByteMaskRoi> {
-        let mut filtered = std::mem::take(&mut scratch.tmp);
+        let mut filtered = core::mem::take(&mut scratch.tmp);
         CountGridRoiCellDensityFilter::new(CountGridRoiCellDensityFilterConfig {
             min_count_per_cell: 6,
         })
@@ -386,7 +388,7 @@ impl CountGridRoiPostFilter {
             &mut scratch.density,
             &mut filtered,
         );
-        let out = std::mem::take(&mut filtered);
+        let out = core::mem::take(&mut filtered);
         scratch.tmp = filtered;
         out
     }

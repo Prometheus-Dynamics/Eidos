@@ -1,9 +1,11 @@
 pub(crate) use super::*;
 use eidos_core::FrameLease;
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
+use eidos_core::sync::{AtomicBool, Ordering};
 use eidos_frame::row_execution::{self, ExecutionSummary};
 use eidos_frame::vector::{TileRows, U8Kernel, U8x, dispatch};
 use eidos_frame::worker_scratch::WorkerScratchPool;
-use std::sync::atomic::{AtomicBool, Ordering};
 mod helpers;
 pub(crate) use helpers::*;
 
@@ -758,9 +760,9 @@ impl L2Columns {
         });
         plane
             + self.work.retained_bytes(|buffers| {
-                buffers.envelope.capacity() * std::mem::size_of::<usize>()
-                    + buffers.starts.capacity() * std::mem::size_of::<i64>()
-                    + buffers.costs.capacity() * std::mem::size_of::<u32>()
+                buffers.envelope.capacity() * core::mem::size_of::<usize>()
+                    + buffers.starts.capacity() * core::mem::size_of::<i64>()
+                    + buffers.costs.capacity() * core::mem::size_of::<u32>()
             })
     }
 

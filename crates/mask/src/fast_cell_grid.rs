@@ -9,9 +9,12 @@ use crate::{
     ThresholdRectCountConfig, ThresholdRectCountScratch, ThresholdRectCounter,
     component_label_find_compress,
 };
+use core::cmp::min;
 use eidos_core::EidosError;
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
+use eidos_core::time::Instant;
 use eidos_geometry::HalfOpenBoxU;
-use std::{cmp::min, time::Instant};
 
 const DEFAULT_MASK_TILE: usize = 32;
 const DEFAULT_COUNT_TILE: usize = 8;
@@ -1886,7 +1889,7 @@ impl FastCellGridComponentRoiBuilder {
                 });
             }
             scratch.prev_runs.clear();
-            std::mem::swap(&mut scratch.prev_runs, &mut scratch.curr_runs);
+            core::mem::swap(&mut scratch.prev_runs, &mut scratch.curr_runs);
         }
 
         let mut components = 0usize;
@@ -2535,7 +2538,7 @@ impl FastCellGridActiveCellComponentBuilder {
             if current_row != Some(y) {
                 if let Some(previous_row) = current_row {
                     args.previous_runs.clear();
-                    std::mem::swap(args.previous_runs, args.current_runs);
+                    core::mem::swap(args.previous_runs, args.current_runs);
                     if y > previous_row.saturating_add(1) {
                         args.previous_runs.clear();
                     }
@@ -2566,7 +2569,7 @@ impl FastCellGridActiveCellComponentBuilder {
         }
         if current_row.is_some() {
             args.previous_runs.clear();
-            std::mem::swap(args.previous_runs, args.current_runs);
+            core::mem::swap(args.previous_runs, args.current_runs);
         }
 
         let labels = args.parent.len();
@@ -3467,13 +3470,13 @@ fn emit_fast_cell_count_run_for_cell(
 }
 
 fn fast_cell_grid_active_index_emit_enabled() -> bool {
-    static VALUE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    static VALUE: eidos_core::sync::OnceLock<bool> = eidos_core::sync::OnceLock::new();
     *VALUE
         .get_or_init(|| env_bool_local_fast_cell_grid("FASTEDGE_FAST_CELL_GRID_ACTIVE_INDEX_EMIT"))
 }
 
 fn fast_cell_grid_skip_inactive_blocks_enabled() -> bool {
-    static VALUE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    static VALUE: eidos_core::sync::OnceLock<bool> = eidos_core::sync::OnceLock::new();
     *VALUE.get_or_init(|| {
         env_bool_local_fast_cell_grid("FASTEDGE_FAST_CELL_GRID_SKIP_INACTIVE_BLOCKS")
     })

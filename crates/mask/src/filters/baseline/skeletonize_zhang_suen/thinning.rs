@@ -1,4 +1,6 @@
 pub(crate) use super::*;
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 
 pub(crate) struct ZhangSuenThinningWork<'a> {
     pub(crate) current: &'a mut Vec<u8>,

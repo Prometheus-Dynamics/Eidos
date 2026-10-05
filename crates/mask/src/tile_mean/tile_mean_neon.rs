@@ -3,12 +3,12 @@
 
 use super::compute_tile_mean_backgrounds;
 use crate::EidosResult;
-use eidos_core::{EidosError, MaskFrame};
-use std::arch::aarch64::{
+use core::arch::aarch64::{
     vaddlv_u16, vaddlvq_u16, vcleq_u8, vdup_n_u8, vdup_n_u16, vdupq_n_u8, vdupq_n_u16, vld1_u8,
     vld1q_u8, vmax_u8, vmaxq_u8, vmaxv_u8, vmaxvq_u8, vmin_u8, vminq_u8, vminv_u8, vminvq_u8,
     vpadal_u8, vpadalq_u8, vst1q_u8,
 };
+use eidos_core::{EidosError, MaskFrame};
 
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn threshold_tile_mean_to_mask(
@@ -138,7 +138,7 @@ unsafe fn threshold_tile_mean_to_mask_neon(
             let x1 = x0.saturating_add(tile).min(width);
             if tile_ranges[index] < min_range || bg < u32::from(threshold) {
                 for y in y0..y1 {
-                    std::ptr::write_bytes(data.as_mut_ptr().add(y * stride + x0), 0, x1 - x0);
+                    core::ptr::write_bytes(data.as_mut_ptr().add(y * stride + x0), 0, x1 - x0);
                 }
                 continue;
             }

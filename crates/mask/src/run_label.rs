@@ -2,6 +2,8 @@ use crate::{
     ByteMaskRoiBounds, CompactRunImage, ComponentRunSpan, EidosResult, PackedComponentRun,
 };
 use eidos_core::EidosError;
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 
 #[derive(Clone, Copy, Debug)]
 pub struct ComponentRunLabelArgs<'a> {
@@ -3181,7 +3183,7 @@ impl ComponentRunLabeler {
                 });
             }
             scratch.prev_runs.clear();
-            std::mem::swap(&mut scratch.prev_runs, &mut scratch.curr_runs);
+            core::mem::swap(&mut scratch.prev_runs, &mut scratch.curr_runs);
         }
         scratch.row_offsets[args.height] = scratch.runs.len();
 
@@ -3398,8 +3400,8 @@ impl TraceCurrentComponentRunFullLabeler {
     where
         R: ComponentRunSpanEntry + ComponentRunSpanFromEntry,
     {
-        let source_runs = std::mem::take(args.runs);
-        let source_row_offsets = std::mem::take(args.row_offsets);
+        let source_runs = core::mem::take(args.runs);
+        let source_row_offsets = core::mem::take(args.row_offsets);
         let report = TraceComponentRunFullLabelPublisher::new(self.config).apply(
             TraceComponentRunFullLabelPublishArgs {
                 runs: source_runs.as_slice(),
@@ -4822,7 +4824,7 @@ impl TraceComponentRunRelabelBoundsRunCollector {
         scratch: &mut TraceComponentRunRelabelBoundsRunCollectScratch,
     ) -> EidosResult<TraceComponentRunRelabelBoundsRunCollectReport> {
         let mut collect_scratch = ComponentRunEntryRelabelBoundsRunCollectScratch {
-            root_runs: std::mem::take(&mut scratch.root_runs),
+            root_runs: core::mem::take(&mut scratch.root_runs),
         };
         let report = ComponentRunEntryRelabelBoundsRunCollector::new(self.config).apply(
             ComponentRunEntryRelabelBoundsRunCollectArgs {
@@ -4976,7 +4978,7 @@ impl TraceComponentRunRelabelBoundsSpanCleanCollector {
             },
             scratch,
         )?;
-        let root_runs = std::mem::take(&mut scratch.collect.collect.root_runs);
+        let root_runs = core::mem::take(&mut scratch.collect.collect.root_runs);
         consume_root_runs(
             &report,
             &root_runs,
@@ -5161,7 +5163,7 @@ impl TraceComponentRunRootRelabelCleanRelabeler {
                     },
                     scratch,
                 )?;
-                let root_runs = std::mem::take(&mut scratch.relabel.collect.root_runs);
+                let root_runs = core::mem::take(&mut scratch.relabel.collect.root_runs);
                 consume_root_runs(
                     &report,
                     &root_runs,
@@ -5349,7 +5351,7 @@ impl ComponentTouchedRootListDrainer {
         _scratch: &mut ComponentTouchedRootListDrainScratch,
     ) -> ComponentTouchedRootListDrainReport {
         ComponentTouchedRootListDrainReport {
-            touched_roots: std::mem::take(args.touched_roots),
+            touched_roots: core::mem::take(args.touched_roots),
         }
     }
 }
@@ -6095,11 +6097,11 @@ impl TraceComponentRunWorkspaceDrainer {
         _scratch: &mut TraceComponentRunWorkspaceDrainScratch,
     ) -> TraceComponentRunWorkspaceDrainReport {
         TraceComponentRunWorkspaceDrainReport {
-            packed_runs: std::mem::take(args.packed_runs),
-            touched_roots: std::mem::take(args.touched_roots),
-            root_run_heads: std::mem::take(args.root_run_heads),
-            root_run_tails: std::mem::take(args.root_run_tails),
-            root_run_next: std::mem::take(args.root_run_next),
+            packed_runs: core::mem::take(args.packed_runs),
+            touched_roots: core::mem::take(args.touched_roots),
+            root_run_heads: core::mem::take(args.root_run_heads),
+            root_run_tails: core::mem::take(args.root_run_tails),
+            root_run_next: core::mem::take(args.root_run_next),
         }
     }
 }
@@ -6923,7 +6925,7 @@ impl TraceComponentRunFrameRelabelBoundsRunCollector {
         scratch: &mut TraceComponentRunFrameRelabelBoundsRunCollectScratch,
     ) -> EidosResult<TraceComponentRunFrameRelabelBoundsRunCollectReport> {
         let mut collect_scratch = ComponentRunEntryFrameRelabelBoundsRunCollectScratch {
-            root_runs: std::mem::take(&mut scratch.root_runs),
+            root_runs: core::mem::take(&mut scratch.root_runs),
         };
         let report = ComponentRunEntryFrameRelabelBoundsRunCollector::new(self.config).apply(
             ComponentRunEntryFrameRelabelBoundsRunCollectArgs {
@@ -7035,7 +7037,7 @@ impl ComponentRunEntryWindowRowLabeler {
                 )
             }));
         args.previous_runs.clear();
-        std::mem::swap(args.previous_runs, args.current_runs);
+        core::mem::swap(args.previous_runs, args.current_runs);
         Ok(report)
     }
 }
@@ -9131,7 +9133,7 @@ impl ComponentRunWindowRowLabeler {
 
         args.runs[row_start..row_end].copy_from_slice(args.current_runs.as_slice());
         args.previous_runs.clear();
-        std::mem::swap(args.previous_runs, args.current_runs);
+        core::mem::swap(args.previous_runs, args.current_runs);
         Ok(report)
     }
 }
@@ -9712,7 +9714,7 @@ fn merge_component_run_entry_split_boundary_root_areas_impl<R: ComponentRunSpanE
                     (previous_root, current_root)
                 };
                 parent[drop] = keep;
-                let dropped_area = std::mem::take(&mut root_areas[drop]);
+                let dropped_area = core::mem::take(&mut root_areas[drop]);
                 root_areas[keep] = root_areas[keep].saturating_add(dropped_area);
             }
             report.union_count = report.union_count.saturating_add(1);

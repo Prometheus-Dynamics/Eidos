@@ -1,4 +1,6 @@
 use super::*;
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 use eidos_frame::vector::{I32Of, I32x, U8x};
 use eidos_frame::window_stats::{
     WindowRule, WindowStatsBuffers, box_window_rows, dispatched_backend,
@@ -38,11 +40,11 @@ impl MeanSauvolaCascadeThreshold {
         let extra_bytes = self
             .column_sums
             .capacity()
-            .saturating_mul(std::mem::size_of::<u32>())
+            .saturating_mul(core::mem::size_of::<u32>())
             .saturating_add(
                 self.column_squared_sums
                     .capacity()
-                    .saturating_mul(std::mem::size_of::<u64>()),
+                    .saturating_mul(core::mem::size_of::<u64>()),
             );
         diagnostics.live_bytes = diagnostics.live_bytes.saturating_add(extra_bytes);
         diagnostics.capacity_bytes = diagnostics.capacity_bytes.saturating_add(extra_bytes);

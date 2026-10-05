@@ -9,6 +9,8 @@ use crate::{
     CountGridRoiRefineConfig, CountGridRoiRefineScratch, CountGridRoiRefiner,
     CountGridShapeGateConfig, EidosResult,
 };
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum TraceRoiRefineMode {
@@ -157,8 +159,8 @@ impl TraceRoiRefiner {
         dst: &mut Vec<ByteMaskRoi>,
     ) -> EidosResult<()> {
         let mut refine_scratch = ByteMaskRoiRefineScratch {
-            row_counts: std::mem::take(&mut scratch.row_counts),
-            col_counts: std::mem::take(&mut scratch.col_counts),
+            row_counts: core::mem::take(&mut scratch.row_counts),
+            col_counts: core::mem::take(&mut scratch.col_counts),
         };
         scratch.mask_rois.clear();
         ByteMaskRoiRefiner::new(ByteMaskRoiRefineConfig {
@@ -205,8 +207,8 @@ impl TraceRoiRefiner {
         }
 
         let mut refine_scratch = CountGridRoiRefineScratch {
-            row_counts: std::mem::take(&mut scratch.row_counts),
-            col_counts: std::mem::take(&mut scratch.col_counts),
+            row_counts: core::mem::take(&mut scratch.row_counts),
+            col_counts: core::mem::take(&mut scratch.col_counts),
         };
         scratch.count_rois.clear();
         CountGridRoiRefiner::new(CountGridRoiRefineConfig {

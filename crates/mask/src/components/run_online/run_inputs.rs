@@ -38,7 +38,7 @@ impl ConnectedComponents {
                 self.current_runs.push(run);
                 self.runs.push(run);
             }
-            std::mem::swap(&mut self.previous_runs, &mut self.current_runs);
+            core::mem::swap(&mut self.previous_runs, &mut self.current_runs);
         }
         let scan_ns = scan_start.elapsed().as_nanos();
 
@@ -191,7 +191,7 @@ impl ConnectedComponents {
                     run_emit_ns = run_emit_ns.saturating_add(run_emit_start.elapsed().as_nanos());
                 }
             }
-            std::mem::swap(
+            core::mem::swap(
                 &mut self.compact_previous_runs,
                 &mut self.compact_current_runs,
             );
@@ -426,7 +426,7 @@ impl ConnectedComponents {
                 }
                 next_binary_run = runs.next();
             }
-            std::mem::swap(
+            core::mem::swap(
                 &mut self.compact_previous_runs,
                 &mut self.compact_current_runs,
             );

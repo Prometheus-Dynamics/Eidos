@@ -1,6 +1,8 @@
 use super::*;
 use crate::ops::baseline::{hit_or_miss_offsets, hit_or_miss_rows};
 use crate::telemetry::MeasureNoted as _;
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 impl HitOrMissKernel {
     pub fn new(
         width: usize,

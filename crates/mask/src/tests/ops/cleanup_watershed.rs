@@ -36,7 +36,7 @@ fn cleanup_removes_small_noise_and_small_holes() {
                 .components
                 .runs
                 .capacity()
-                .saturating_mul(std::mem::size_of::<crate::types::ComponentRun>())
+                .saturating_mul(core::mem::size_of::<crate::types::ComponentRun>())
     );
 
     let mut holes = FrameFixture::new(FixtureSize {

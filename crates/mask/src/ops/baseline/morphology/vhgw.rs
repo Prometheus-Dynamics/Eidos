@@ -1,4 +1,6 @@
 use super::*;
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 #[cfg(feature = "rayon")]
 use rayon::prelude::*;
 

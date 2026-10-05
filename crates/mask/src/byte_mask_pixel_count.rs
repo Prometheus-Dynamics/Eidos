@@ -336,7 +336,7 @@ fn count_nonzero_row(row: &[u8]) -> usize {
 #[allow(unsafe_code)]
 #[target_feature(enable = "neon")]
 unsafe fn count_nonzero_row_neon(row: &[u8]) -> usize {
-    use std::arch::aarch64::*;
+    use core::arch::aarch64::*;
 
     let mut count = 0usize;
     let mut x = 0usize;

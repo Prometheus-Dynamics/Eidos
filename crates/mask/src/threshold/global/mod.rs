@@ -109,7 +109,7 @@ impl OtsuThreshold {
     }
 
     pub fn scratch_capacity_bytes(&self) -> usize {
-        std::mem::size_of_val(&self.histogram)
+        core::mem::size_of_val(&self.histogram)
     }
 
     pub fn apply(&mut self, args: OtsuThresholdArgs<'_>) -> EidosResult<u8> {
@@ -162,7 +162,7 @@ impl TriangleThreshold {
     }
 
     pub fn scratch_capacity_bytes(&self) -> usize {
-        std::mem::size_of_val(&self.histogram)
+        core::mem::size_of_val(&self.histogram)
     }
 
     pub fn apply(&mut self, args: OtsuThresholdArgs<'_>) -> EidosResult<u8> {

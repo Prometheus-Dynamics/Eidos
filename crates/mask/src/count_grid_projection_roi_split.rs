@@ -1,4 +1,6 @@
 use crate::ByteMaskRoi;
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 
 #[derive(Debug)]
 pub struct CountGridProjectionRoiSplitArgs<'a> {

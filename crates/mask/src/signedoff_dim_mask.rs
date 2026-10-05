@@ -3,6 +3,8 @@ use crate::{
     signedoff_components::{self, SignedOffComponentsScratch},
 };
 use eidos_core::EidosError;
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SignedOffDimMaskArgs<'a> {
@@ -2645,7 +2647,7 @@ fn projection_grid_split_evidence_gated(
                 }
             }
         }
-        std::mem::swap(&mut current, &mut next);
+        core::mem::swap(&mut current, &mut next);
     }
     dst.clear();
     dst.extend_from_slice(&current);
@@ -2733,7 +2735,7 @@ fn projection_grid_split_plain(
                 }
             }
         }
-        std::mem::swap(&mut current, &mut next);
+        core::mem::swap(&mut current, &mut next);
     }
     dst.clear();
     dst.extend_from_slice(&current);
@@ -2842,7 +2844,7 @@ fn projection_grid_split_evidence_windowed(
                 }
             }
         }
-        std::mem::swap(&mut current, &mut next);
+        core::mem::swap(&mut current, &mut next);
     }
     dst.clear();
     dst.extend_from_slice(&current);
@@ -3832,7 +3834,7 @@ fn positive_median(values: &[f64]) -> Option<f64> {
     if positives.is_empty() {
         return None;
     }
-    positives.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+    positives.sort_by(|a, b| a.partial_cmp(b).unwrap_or(core::cmp::Ordering::Equal));
     let mid = positives.len() / 2;
     if positives.len() % 2 == 1 {
         Some(positives[mid])

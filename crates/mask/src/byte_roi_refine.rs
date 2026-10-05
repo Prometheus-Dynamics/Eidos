@@ -1,5 +1,7 @@
 use crate::{ByteMaskRoi, ByteMaskRoiBounds, EidosResult};
 use eidos_core::EidosError;
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 
 #[derive(Debug)]
 pub struct ByteMaskRoiRefineArgs<'a, R> {

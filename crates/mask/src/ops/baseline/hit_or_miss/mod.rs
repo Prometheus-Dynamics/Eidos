@@ -1,6 +1,8 @@
 pub(crate) use super::*;
 use crate::luma_vector::{blocks, nonzero};
 use crate::types::HitOrMissOffset;
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 use eidos_frame::vector::{Lane1, U8Kernel, U8x, dispatch};
 /// Writes every output row on the row executor and returns its report.
 pub(crate) fn hit_or_miss_rows(
@@ -309,7 +311,7 @@ mod vector_tests {
         for seed in 0..44usize {
             let kernel: [HitOrMissValue; 9] = match fixed.get(seed) {
                 Some(&kernel) => kernel,
-                None => std::array::from_fn(|cell| values[(seed * 7 + cell * (seed % 5 + 1)) % 3]),
+                None => core::array::from_fn(|cell| values[(seed * 7 + cell * (seed % 5 + 1)) % 3]),
             };
             let rules = hit_or_miss_3x3_byte_rules(kernel);
             for width in (3..72).chain([259, 1002]) {

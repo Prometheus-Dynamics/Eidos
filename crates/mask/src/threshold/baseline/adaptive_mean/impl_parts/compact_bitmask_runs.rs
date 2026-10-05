@@ -1,3 +1,5 @@
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 pub(crate) fn adaptive_mean_strided_compact_runs_range_u16<const STRIDE: usize>(
     config: AdaptiveThresholdConfig,
     polarity: ThresholdPolarity,
@@ -24,7 +26,7 @@ pub(crate) fn adaptive_mean_strided_compact_runs_range_u16<const STRIDE: usize>(
 
     let column_sums = scratch.named_u16s("adaptive-generic-column-sums", width);
     #[cfg(all(feature = "metrics", feature = "threshold-substage-timing"))]
-    let column_init_start = std::time::Instant::now();
+    let column_init_start = eidos_core::time::Instant::now();
     column_sums.fill(0);
     let mut summed_y_min = row_start.saturating_sub(radius);
     let mut summed_y_max = row_start
@@ -46,7 +48,7 @@ pub(crate) fn adaptive_mean_strided_compact_runs_range_u16<const STRIDE: usize>(
         let y_min = y.saturating_sub(radius);
         let y_max = y.saturating_add(radius).min(height.saturating_sub(1));
         #[cfg(all(feature = "metrics", feature = "threshold-substage-timing"))]
-        let column_update_start = std::time::Instant::now();
+        let column_update_start = eidos_core::time::Instant::now();
         #[cfg(all(feature = "neon", target_arch = "aarch64"))]
         {
             if STRIDE == 1
@@ -131,7 +133,7 @@ pub(crate) fn adaptive_mean_strided_compact_runs_range_u16<const STRIDE: usize>(
 
         let src_row = src.row(y)?;
         #[cfg(all(feature = "metrics", feature = "threshold-substage-timing"))]
-        let threshold_start = std::time::Instant::now();
+        let threshold_start = eidos_core::time::Instant::now();
         let vertical_count = y_max.saturating_sub(y_min).saturating_add(1) as u32;
         adaptive_mean_threshold_luma_row_compact_runs_u16::<STRIDE>(
             src_row.data(),
@@ -187,7 +189,7 @@ pub(crate) fn adaptive_mean_strided_compact_runs_mask_range_u16<const STRIDE: us
 
     let column_sums = scratch.named_u16s("adaptive-generic-column-sums", width);
     #[cfg(all(feature = "metrics", feature = "threshold-substage-timing"))]
-    let column_init_start = std::time::Instant::now();
+    let column_init_start = eidos_core::time::Instant::now();
     column_sums.fill(0);
     let mut summed_y_min = row_start.saturating_sub(radius);
     let mut summed_y_max = row_start
@@ -210,7 +212,7 @@ pub(crate) fn adaptive_mean_strided_compact_runs_mask_range_u16<const STRIDE: us
         let y_min = y.saturating_sub(radius);
         let y_max = y.saturating_add(radius).min(height.saturating_sub(1));
         #[cfg(all(feature = "metrics", feature = "threshold-substage-timing"))]
-        let column_update_start = std::time::Instant::now();
+        let column_update_start = eidos_core::time::Instant::now();
         while summed_y_min < y_min && summed_y_max < y_max {
             let old_row = src.row(summed_y_min)?;
             summed_y_max += 1;
@@ -237,7 +239,7 @@ pub(crate) fn adaptive_mean_strided_compact_runs_mask_range_u16<const STRIDE: us
 
         let src_row = src.row(y)?;
         #[cfg(all(feature = "metrics", feature = "threshold-substage-timing"))]
-        let threshold_start = std::time::Instant::now();
+        let threshold_start = eidos_core::time::Instant::now();
         let vertical_count = y_max.saturating_sub(y_min).saturating_add(1) as u32;
         let mask_row = &mut mask_rows[local_y * width..local_y * width + width];
         adaptive_mean_threshold_luma_row_compact_runs_mask_u16::<STRIDE>(
@@ -286,7 +288,7 @@ pub(crate) fn adaptive_mean_strided_bitmask_u16<const STRIDE: usize>(
     let full_count = (full_width as u32).saturating_mul(full_width as u32).max(1);
     let full_upper_table = rounded_threshold_upper_table(full_count, config.offset);
     #[cfg(all(feature = "metrics", feature = "threshold-substage-timing"))]
-    let column_init_start = std::time::Instant::now();
+    let column_init_start = eidos_core::time::Instant::now();
     column_sums.fill(0);
     let mut summed_y_min = 0usize;
     let mut summed_y_max = radius.min(height.saturating_sub(1));
@@ -305,7 +307,7 @@ pub(crate) fn adaptive_mean_strided_bitmask_u16<const STRIDE: usize>(
         let y_min = y.saturating_sub(radius);
         let y_max = y.saturating_add(radius).min(height.saturating_sub(1));
         #[cfg(all(feature = "metrics", feature = "threshold-substage-timing"))]
-        let column_update_start = std::time::Instant::now();
+        let column_update_start = eidos_core::time::Instant::now();
         while summed_y_min < y_min && summed_y_max < y_max {
             let old_row = src.row(summed_y_min)?;
             summed_y_max += 1;
@@ -332,7 +334,7 @@ pub(crate) fn adaptive_mean_strided_bitmask_u16<const STRIDE: usize>(
 
         let src_row = src.row(y)?;
         #[cfg(all(feature = "metrics", feature = "threshold-substage-timing"))]
-        let threshold_start = std::time::Instant::now();
+        let threshold_start = eidos_core::time::Instant::now();
         let vertical_count = y_max.saturating_sub(y_min).saturating_add(1) as u32;
         let row_words = dst.row_words_mut(y);
         adaptive_mean_threshold_luma_row_bitmask_u16::<STRIDE>(
@@ -424,7 +426,7 @@ pub(crate) fn adaptive_mean_strided_bitmask_range_u16<const STRIDE: usize>(
     let full_count = (full_width as u32).saturating_mul(full_width as u32).max(1);
     let full_upper_table = rounded_threshold_upper_table(full_count, config.offset);
     #[cfg(all(feature = "metrics", feature = "threshold-substage-timing"))]
-    let column_init_start = std::time::Instant::now();
+    let column_init_start = eidos_core::time::Instant::now();
     column_sums.fill(0);
     let mut summed_y_min = row_start.saturating_sub(radius);
     let mut summed_y_max = row_start
@@ -445,7 +447,7 @@ pub(crate) fn adaptive_mean_strided_bitmask_range_u16<const STRIDE: usize>(
         let y_min = y.saturating_sub(radius);
         let y_max = y.saturating_add(radius).min(height.saturating_sub(1));
         #[cfg(all(feature = "metrics", feature = "threshold-substage-timing"))]
-        let column_update_start = std::time::Instant::now();
+        let column_update_start = eidos_core::time::Instant::now();
         while summed_y_min < y_min && summed_y_max < y_max {
             let old_row = src.row(summed_y_min)?;
             summed_y_max += 1;
@@ -472,7 +474,7 @@ pub(crate) fn adaptive_mean_strided_bitmask_range_u16<const STRIDE: usize>(
 
         let src_row = src.row(y)?;
         #[cfg(all(feature = "metrics", feature = "threshold-substage-timing"))]
-        let threshold_start = std::time::Instant::now();
+        let threshold_start = eidos_core::time::Instant::now();
         let vertical_count = y_max.saturating_sub(y_min).saturating_add(1) as u32;
         let row_words = dst.row_words_mut(y - row_start);
         adaptive_mean_threshold_luma_row_bitmask_u16::<STRIDE>(

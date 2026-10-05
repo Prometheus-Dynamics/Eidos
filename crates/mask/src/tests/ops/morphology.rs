@@ -1189,8 +1189,8 @@ fn grayscale_morphology_3x3_preserves_validation_errors_including_alias_rejectio
     );
     let stride = size.width as usize;
     let len = stride * size.height as usize;
-    let backing: std::sync::Arc<dyn eidos_core::ExternalBacking> =
-        std::sync::Arc::new(GrayscaleAliasBacking(vec![17; len]));
+    let backing: eidos_core::sync::Arc<dyn eidos_core::ExternalBacking> =
+        eidos_core::sync::Arc::new(GrayscaleAliasBacking(vec![17; len]));
     let layout = eidos_core::PlaneLayout {
         offset: 0,
         len,

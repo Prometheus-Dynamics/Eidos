@@ -90,7 +90,7 @@ pub(crate) fn sparse_apply_mask_rows(
     let src_rows = src.as_frame().visible_rows(0)?;
     let width = src_rows.row_bytes();
     let value = if value == 0 { 0 } else { 255 };
-    let changed = std::sync::atomic::AtomicU64::new(0);
+    let changed = eidos_core::sync::AtomicU64::new(0);
     let report = row_execution::for_each_visible_row_mut_with_hint(
         dst.as_frame_mut(),
         0,
@@ -101,7 +101,7 @@ pub(crate) fn sparse_apply_mask_rows(
             })?;
             let (row_changed, _) =
                 sparse_apply_row(&src_row.data()[..width], &mut dst_row[..width], value);
-            changed.fetch_add(u64::from(row_changed), std::sync::atomic::Ordering::Relaxed);
+            changed.fetch_add(u64::from(row_changed), eidos_core::sync::Ordering::Relaxed);
             Ok(())
         },
     )?;

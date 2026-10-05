@@ -1,3 +1,6 @@
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
+
 #[cfg(feature = "threshold-substage-timing")]
 use crate::run_label::ComponentRunEntryInPlaceRowLabelRangeArgs;
 use crate::run_label::{
@@ -846,8 +849,8 @@ pub type TraceLabeledRowrunFourBandPublishCleanScratch = TraceLabeledRowrunFourB
 impl Default for TraceLabeledRowrunFourBandPublishScratch {
     fn default() -> Self {
         Self {
-            bands: std::array::from_fn(|_| TraceLabeledRowrunBand::default()),
-            band_scratch: std::array::from_fn(|_| TraceLabeledRowrunBandScratch::default()),
+            bands: core::array::from_fn(|_| TraceLabeledRowrunBand::default()),
+            band_scratch: core::array::from_fn(|_| TraceLabeledRowrunBandScratch::default()),
             band_merge: TraceComponentRunBandMergeScratch::default(),
         }
     }
@@ -881,8 +884,8 @@ pub type TraceLabeledRowrunEightBandPublishCleanScratch = TraceLabeledRowrunEigh
 impl Default for TraceLabeledRowrunEightBandPublishScratch {
     fn default() -> Self {
         Self {
-            bands: std::array::from_fn(|_| TraceLabeledRowrunBand::default()),
-            band_scratch: std::array::from_fn(|_| TraceLabeledRowrunBandScratch::default()),
+            bands: core::array::from_fn(|_| TraceLabeledRowrunBand::default()),
+            band_scratch: core::array::from_fn(|_| TraceLabeledRowrunBandScratch::default()),
             band_merge: TraceComponentRunBandMergeScratch::default(),
         }
     }
@@ -1409,13 +1412,13 @@ fn two_range_publish_profile_enabled() -> bool {
 
 #[cfg(feature = "threshold-substage-timing")]
 fn two_range_publish_probe_iters() -> usize {
-    static VALUE: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+    static VALUE: eidos_core::sync::OnceLock<usize> = eidos_core::sync::OnceLock::new();
     *VALUE.get_or_init(|| env_usize_local("FASTEDGE_DIRECT_PUBLISH_PROBE_ITERS", 0).min(10_000))
 }
 
 #[cfg(feature = "threshold-substage-timing")]
 fn two_range_row_label_probe_iters() -> usize {
-    static VALUE: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+    static VALUE: eidos_core::sync::OnceLock<usize> = eidos_core::sync::OnceLock::new();
     *VALUE.get_or_init(|| env_usize_local("FASTEDGE_DIRECT_ROW_LABEL_PROBE_ITERS", 0).min(10_000))
 }
 
@@ -1463,13 +1466,13 @@ fn replay_raw_gap0_row_labels(
         checksum = checksum
             .wrapping_add(parent.len())
             .wrapping_add(runs.last().map_or(0, |run| run.label as usize));
-        std::hint::black_box(checksum);
+        core::hint::black_box(checksum);
     }
     Ok(checksum)
 }
 
 fn direct_store_active_cells_enabled() -> bool {
-    static VALUE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    static VALUE: eidos_core::sync::OnceLock<bool> = eidos_core::sync::OnceLock::new();
     *VALUE.get_or_init(|| {
         std::env::var_os("FASTEDGE_DIRECT_STORE_ACTIVE_CELLS").is_none_or(|value| {
             let value = value.to_string_lossy();
@@ -1536,7 +1539,7 @@ impl TraceLabeledRowrunTwoRangePublisher {
         let profile_ranges = two_range_publish_profile_enabled();
         let mut emit_top = |scratch: &mut TraceLabeledRowrunRangeScratch| {
             let start = if profile_ranges {
-                Some(std::time::Instant::now())
+                Some(eidos_core::time::Instant::now())
             } else {
                 None
             };
@@ -1582,7 +1585,7 @@ impl TraceLabeledRowrunTwoRangePublisher {
         };
         let mut emit_bottom = |scratch: &mut TraceLabeledRowrunRangeScratch| {
             let start = if profile_ranges {
-                Some(std::time::Instant::now())
+                Some(eidos_core::time::Instant::now())
             } else {
                 None
             };
@@ -1641,7 +1644,7 @@ impl TraceLabeledRowrunTwoRangePublisher {
 
             let (probe_top, _) = probe_top?;
             let (probe_bottom, _) = probe_bottom?;
-            std::hint::black_box(
+            core::hint::black_box(
                 probe_top
                     .mask_pixels
                     .wrapping_add(probe_bottom.mask_pixels)
@@ -1703,7 +1706,7 @@ impl TraceLabeledRowrunTwoRangePublisher {
                     ),
                 );
 
-                std::hint::black_box(top_checksum?.wrapping_add(bottom_checksum?));
+                core::hint::black_box(top_checksum?.wrapping_add(bottom_checksum?));
             }
         }
         let mut emit_profile = top_report.emit_profile;
@@ -1836,7 +1839,7 @@ impl TraceLabeledRowrunTwoRangePublisher {
             return self.publish(args, scratch);
         }
 
-        let top_start = std::time::Instant::now();
+        let top_start = eidos_core::time::Instant::now();
         let top_report = LabeledRowrunRangeEmitter.emit_with_events_enabled(
             TraceLabeledRowrunRangeArgs {
                 gray: args.gray,
@@ -1870,7 +1873,7 @@ impl TraceLabeledRowrunTwoRangePublisher {
             sink,
         )?;
         let top_publish_us = top_start.elapsed().as_secs_f64() * 1_000_000.0;
-        let bottom_start = std::time::Instant::now();
+        let bottom_start = eidos_core::time::Instant::now();
         let bottom_report = LabeledRowrunRangeEmitter.emit_with_events_enabled(
             TraceLabeledRowrunRangeArgs {
                 gray: args.gray,
@@ -2571,12 +2574,12 @@ impl TraceLabeledRowrunBandDrainer {
         TraceLabeledRowrunBandDrainReport {
             y_start: args.band.y_start,
             mask_pixels: args.band.mask_pixels,
-            runs: std::mem::take(&mut args.band.runs),
-            parent: std::mem::take(&mut args.band.parent),
-            offsets: std::mem::take(&mut args.band.offsets),
-            prev: std::mem::take(&mut args.band.prev),
-            curr: std::mem::take(&mut args.band.curr),
-            active: std::mem::take(&mut args.band.active),
+            runs: core::mem::take(&mut args.band.runs),
+            parent: core::mem::take(&mut args.band.parent),
+            offsets: core::mem::take(&mut args.band.offsets),
+            prev: core::mem::take(&mut args.band.prev),
+            curr: core::mem::take(&mut args.band.curr),
+            active: core::mem::take(&mut args.band.active),
         }
     }
 }
@@ -2746,17 +2749,17 @@ impl TraceLabeledRowrunSideDrainer {
         _scratch: &mut TraceLabeledRowrunSideDrainScratch,
     ) -> TraceLabeledRowrunSideDrainReport {
         TraceLabeledRowrunSideDrainReport {
-            runs: std::mem::take(args.runs),
-            parent: std::mem::take(args.parent),
-            row_offsets: std::mem::take(args.row_offsets),
-            prev_runs: std::mem::take(args.prev_runs),
-            curr_runs: std::mem::take(args.curr_runs),
-            active_cells: std::mem::take(args.active_cells),
-            x0: std::mem::take(args.x0),
-            y0: std::mem::take(args.y0),
-            x1: std::mem::take(args.x1),
-            y1: std::mem::take(args.y1),
-            pixels: std::mem::take(args.pixels),
+            runs: core::mem::take(args.runs),
+            parent: core::mem::take(args.parent),
+            row_offsets: core::mem::take(args.row_offsets),
+            prev_runs: core::mem::take(args.prev_runs),
+            curr_runs: core::mem::take(args.curr_runs),
+            active_cells: core::mem::take(args.active_cells),
+            x0: core::mem::take(args.x0),
+            y0: core::mem::take(args.y0),
+            x1: core::mem::take(args.x1),
+            y1: core::mem::take(args.y1),
+            pixels: core::mem::take(args.pixels),
         }
     }
 }
@@ -3043,14 +3046,14 @@ impl TraceLabeledRowrunEightBandPublisher {
             &mut scratch.band_merge,
         )?;
 
-        *args.runs = std::mem::take(&mut primary.runs);
-        *args.parent = std::mem::take(&mut primary.parent);
-        *args.row_offsets = std::mem::take(&mut primary.offsets);
-        *args.prev_runs = std::mem::take(&mut primary.prev);
-        *args.curr_runs = std::mem::take(&mut primary.curr);
-        *args.active_cells = std::mem::take(&mut primary.active);
+        *args.runs = core::mem::take(&mut primary.runs);
+        *args.parent = core::mem::take(&mut primary.parent);
+        *args.row_offsets = core::mem::take(&mut primary.offsets);
+        *args.prev_runs = core::mem::take(&mut primary.prev);
+        *args.curr_runs = core::mem::take(&mut primary.curr);
+        *args.active_cells = core::mem::take(&mut primary.active);
         for (dst, src) in args.spill_bands.iter_mut().zip(rest.iter_mut()) {
-            *dst = std::mem::take(src);
+            *dst = core::mem::take(src);
         }
 
         Ok(TraceLabeledRowrunEightBandPublishReport {
@@ -3157,14 +3160,14 @@ impl TraceLabeledRowrunFourBandPublisher {
             &mut scratch.band_merge,
         )?;
 
-        *args.runs = std::mem::take(&mut primary.runs);
-        *args.parent = std::mem::take(&mut primary.parent);
-        *args.row_offsets = std::mem::take(&mut primary.offsets);
-        *args.prev_runs = std::mem::take(&mut primary.prev);
-        *args.curr_runs = std::mem::take(&mut primary.curr);
-        *args.active_cells = std::mem::take(&mut primary.active);
+        *args.runs = core::mem::take(&mut primary.runs);
+        *args.parent = core::mem::take(&mut primary.parent);
+        *args.row_offsets = core::mem::take(&mut primary.offsets);
+        *args.prev_runs = core::mem::take(&mut primary.prev);
+        *args.curr_runs = core::mem::take(&mut primary.curr);
+        *args.active_cells = core::mem::take(&mut primary.active);
         for (dst, src) in args.spill_bands.iter_mut().zip(rest.iter_mut()) {
-            *dst = std::mem::take(src);
+            *dst = core::mem::take(src);
         }
 
         Ok(TraceLabeledRowrunFourBandPublishReport {
@@ -3524,7 +3527,7 @@ mod tests {
         let mut curr_runs = Vec::new();
         let mut active_cells = Vec::new();
         let mut spill_bands: [TraceLabeledRowrunBand; 7] =
-            std::array::from_fn(|_| TraceLabeledRowrunBand::default());
+            core::array::from_fn(|_| TraceLabeledRowrunBand::default());
 
         let report = TraceLabeledRowrunEightBandPublisher
             .publish(
@@ -3597,7 +3600,7 @@ mod tests {
         let mut curr_runs = Vec::new();
         let mut active_cells = Vec::new();
         let mut spill_bands: [TraceLabeledRowrunBand; 3] =
-            std::array::from_fn(|_| TraceLabeledRowrunBand::default());
+            core::array::from_fn(|_| TraceLabeledRowrunBand::default());
 
         let report = TraceLabeledRowrunFourBandPublisher
             .publish(
