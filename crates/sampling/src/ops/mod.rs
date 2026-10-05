@@ -13,6 +13,8 @@ use crate::{
     BorderMode, CellSamplerMode, DenseRemapMap, GridSampler, InterpolationKernel, PatchOrigin,
     SamplePoint, SampleSize, fill_luma_patch, sample_cell_grid_luma_routed, sample_luma_bilinear,
 };
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 use eidos_core::{
     CvBackendKind, CvDimensions, CvMetricsState, CvOperationId, CvPathDeclaration, CvPathKind,
     CvRun, EidosResult, FourCc,

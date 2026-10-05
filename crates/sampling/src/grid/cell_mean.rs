@@ -7,6 +7,8 @@
 
 use super::*;
 use eidos_core::CvBackendKind;
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 use eidos_frame::vector::{I16x, Lane1, U8Kernel, U8x, dispatch};
 
 /// Rows per cell whose column sums still fit the 16-bit lanes.

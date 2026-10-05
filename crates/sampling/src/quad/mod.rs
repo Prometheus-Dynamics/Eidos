@@ -1,4 +1,6 @@
 use super::*;
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 pub fn extract_quad_luma_patch(
     border: BorderMode,
     src: LumaRows<'_>,

@@ -1,4 +1,6 @@
 use eidos_core::catalog::{ParamEnum, ParamField, ParamKind, ParamValue, ParamVariant};
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 use eidos_core::{EidosError, EidosResult, FourCc, PixelValue};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

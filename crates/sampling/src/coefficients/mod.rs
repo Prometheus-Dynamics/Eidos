@@ -1,4 +1,6 @@
 use super::*;
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 impl CoefficientTable {
     pub fn linear_256(phases: usize) -> EidosResult<Self> {
         if phases == 0 {

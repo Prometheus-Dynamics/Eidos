@@ -6,6 +6,8 @@
 use eidos_core::catalog::{
     CatalogOp, IoKind, OpDescriptor, OpInputs, OpOutputs, OpParams, OpPort, boxed,
 };
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 use eidos_core::{CvOperationId, EidosResult, FourCc, FrameLease};
 use eidos_frame::catalog::{ensure_frame, stamp};
 use eidos_frame::{LumaPolicy, luma_source};

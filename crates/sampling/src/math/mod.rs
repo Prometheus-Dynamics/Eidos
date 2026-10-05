@@ -1,4 +1,6 @@
 use super::*;
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 
 pub(super) fn lerp_pixel(a: PixelValue, b: PixelValue, t: f32) -> PixelValue {
     let alpha = match (a.a, b.a) {

@@ -1,3 +1,12 @@
+//! Sampling policies and frame sample access primitives.
+//!
+//! Without the default `std` feature the crate is `no_std` + `alloc`.
+// Unit tests link std (the harness) while the code under test takes the
+// `no_std` paths.
+#![cfg_attr(not(any(feature = "std", test)), no_std)]
+
+extern crate alloc;
+
 use eidos_core::{EidosError, EidosResult, FourCc, PixelValue, Rgb8, Rgba8};
 use eidos_frame::{
     FrameFormatClass, FrameRoi, LumaRows, PackedColorRows, read_pixel_value, read_rgb8, read_rgba8,

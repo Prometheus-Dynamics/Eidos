@@ -1,4 +1,6 @@
 use super::*;
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 pub fn sample_luma_bilinear(
     border: BorderMode,
     src: LumaRows<'_>,
