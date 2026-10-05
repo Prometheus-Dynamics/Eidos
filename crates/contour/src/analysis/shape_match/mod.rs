@@ -1,6 +1,8 @@
 use super::baseline::*;
 use super::geometry::*;
 use super::*;
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 
 pub fn match_contour_shapes(
     left: &Contour,
