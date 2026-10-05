@@ -62,6 +62,13 @@ pub struct QuadConfig {
     )]
     pub solid_max_side: u32,
     #[port(
+        default = 16,
+        min = 0,
+        max = 65535,
+        description = "Contours from this bounding-box side on that Douglas-Peucker leaves with 5 to 8 vertices are retried on the hull of those vertices; 0 turns it off."
+    )]
+    pub hull_fallback_min_side: u32,
+    #[port(
         default = true,
         description = "Also output sub-pixel corners (pixel-edge outline, centre-correct rescale), which decode samples at."
     )]
@@ -77,6 +84,7 @@ impl Default for QuadConfig {
             dp_fraction_x1000: 50,
             dp_min_x100: 100,
             solid_max_side: 12,
+            hull_fallback_min_side: 16,
             subpixel: true,
         }
     }
@@ -92,6 +100,7 @@ impl QuadConfig {
             douglas_peucker_fraction_x1000: self.dp_fraction_x1000,
             douglas_peucker_min_x100: self.dp_min_x100,
             solid_max_side: self.solid_max_side,
+            dp_hull_fallback_min_side: self.hull_fallback_min_side,
             ..CandidateQuadFinderConfig::default()
         }
     }

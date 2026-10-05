@@ -5976,6 +5976,12 @@ pub struct ContourQuadExtractionConfig {
     pub min_height: u32,
     pub min_points: usize,
     pub douglas_peucker: Option<DouglasPeuckerConfig>,
+    /// When Douglas-Peucker leaves five to eight vertices of a contour whose
+    /// larger bounding-box side reaches this, approximate the convex hull of
+    /// those vertices with the same tolerance and keep a convex four-point
+    /// result (in the contour's winding): a quad whose outline touches
+    /// clutter on one side keeps its four hull corners. 0 turns it off.
+    pub hull_fallback_min_side: u32,
 }
 
 impl Default for ContourQuadExtractionConfig {
@@ -5985,6 +5991,7 @@ impl Default for ContourQuadExtractionConfig {
             min_height: 1,
             min_points: 4,
             douglas_peucker: None,
+            hull_fallback_min_side: 0,
         }
     }
 }
@@ -6040,6 +6047,8 @@ pub struct DouglasPeuckerQuadScratch {
     pub(crate) work: Vec<PointI>,
     pub(crate) hull: ConvexHullScratch,
     pub(crate) hull_points: Vec<PointI>,
+    /// Douglas-Peucker output of the hull fallback.
+    pub(crate) input_hull_quad: Vec<PointI>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default, eidos_core::ParamEnum)]

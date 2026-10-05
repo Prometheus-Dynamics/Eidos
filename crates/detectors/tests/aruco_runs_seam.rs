@@ -2,7 +2,9 @@
 //! byte-mask stages return: `ArucoMaskPrep::apply_runs_into` yields the runs
 //! of the mask `ArucoMaskPrep::apply` writes, and
 //! `CandidateQuadFinder::apply_runs_into` yields the quads
-//! `CandidateQuadFinder::apply` finds on that mask, in the same order.
+//! `CandidateQuadFinder::apply` finds on that mask, in the same order, with
+//! `solid_max_side` 0; with the default it yields a subset of them, in
+//! order.
 
 use eidos_aruco::{ArucoDictionaryKind, ArucoQuads, BitGrid, dictionary};
 use eidos_core::{FrameLease, MaskFrame};
@@ -73,8 +75,14 @@ fn mask_frame_for(frame: &FrameLease) -> MaskFrame {
 #[test]
 fn run_seam_matches_byte_mask_stages() {
     let mut mask_prep = ArucoMaskPrep::new(ArucoMaskPrepConfig::default());
-    let mut mask_finder = CandidateQuadFinder::new(CandidateQuadFinderConfig::default());
-    let mut run_finder = CandidateQuadFinder::new(CandidateQuadFinderConfig::default());
+    let all_components = CandidateQuadFinderConfig {
+        solid_max_side: 0,
+        ..CandidateQuadFinderConfig::default()
+    };
+    let mut mask_finder = CandidateQuadFinder::new(all_components);
+    let mut run_finder = CandidateQuadFinder::new(all_components);
+    let mut gated_finder = CandidateQuadFinder::new(CandidateQuadFinderConfig::default());
+    let mut gated = ArucoQuads::default();
     let mut runs = CompactRunImage::default();
     let mut mask_runs = CompactRunImage::default();
     let mut quads = ArucoQuads::default();
@@ -113,6 +121,16 @@ fn run_seam_matches_byte_mask_stages() {
             .expect("run quads");
         assert_eq!(&quads, expected, "{width}x{height} pad {padding}");
         assert_eq!(report.accepted_count, quads.items.len());
+        gated_finder
+            .apply_runs_into(&runs, &mut gated)
+            .expect("gated run quads");
+        let mut rest = quads.items.iter();
+        for quad in &gated.items {
+            assert!(
+                rest.any(|candidate| candidate == quad),
+                "{width}x{height}: gated quads are an ordered subset"
+            );
+        }
         if width >= 640 {
             assert!(
                 quads.items.len() >= 4,

@@ -464,6 +464,7 @@ fn contour_quad_extractor_reports_accepts_and_rejects() {
             closed: true,
             epsilon_policy: Default::default(),
         }),
+        hull_fallback_min_side: 0,
     });
 
     let (candidates, report) = extractor.apply(&contours);
@@ -507,6 +508,7 @@ fn quad_extraction_can_consume_precomputed_measurements() {
         min_height: 3,
         min_points: 4,
         douglas_peucker: None,
+        hull_fallback_min_side: 0,
     });
 
     let (candidates, report) = extractor
@@ -790,4 +792,80 @@ fn rotated_rect_intersection_and_policy_boundaries_are_explicit() {
         subpixel_refinement_policy(),
         SubpixelRefinementPolicy::HookOnly
     );
+}
+
+#[test]
+fn hull_fallback_recovers_a_quad_with_a_notched_side() {
+    // A 40x40 square outline whose top side dips into a deep notch (where
+    // clutter cut into the outline): plain Douglas-Peucker keeps the notch
+    // vertices, the hull fallback keeps the four corners in the contour's
+    // winding.
+    let mut points = Vec::new();
+    for x in 0..40 {
+        let dip = (12 - (x - 20i32).abs()).max(0);
+        points.push(PointI { x, y: dip });
+    }
+    for y in 0..40 {
+        points.push(PointI { x: 40, y });
+    }
+    for x in (1..=40).rev() {
+        points.push(PointI { x, y: 40 });
+    }
+    for y in (1..=40).rev() {
+        points.push(PointI { x: 0, y });
+    }
+    let contours = Contours {
+        items: vec![Contour { points }],
+    };
+    let config = |hull_fallback_min_side| ContourQuadExtractionConfig {
+        min_width: 4,
+        min_height: 4,
+        min_points: 4,
+        douglas_peucker: Some(DouglasPeuckerConfig {
+            epsilon: 0.0,
+            closed: true,
+            epsilon_policy: DouglasPeuckerEpsilonPolicy::PerimeterFraction {
+                fraction: 0.05,
+                min: 1.0,
+            },
+        }),
+        hull_fallback_min_side,
+    };
+    let mut plain = ContourQuadExtractor::new(config(0));
+    assert!(plain.apply(&contours).0.items.is_empty());
+    // Too small for the fallback: still nothing.
+    let mut large_only = ContourQuadExtractor::new(config(100));
+    assert!(large_only.apply(&contours).0.items.is_empty());
+    let mut fallback = ContourQuadExtractor::new(config(16));
+    let (candidates, report) = fallback.apply(&contours);
+    assert_eq!(report.accepted_count, 1);
+    let corners = candidates.items[0].quad.corners;
+    let area2: f32 = (0..4)
+        .map(|i| {
+            let (a, b) = (corners[i], corners[(i + 1) % 4]);
+            a.x * b.y - b.x * a.y
+        })
+        .sum();
+    let contour_area2: i64 = {
+        let p = &contours.items[0].points;
+        (0..p.len())
+            .map(|i| {
+                let (a, b) = (p[i], p[(i + 1) % p.len()]);
+                i64::from(a.x) * i64::from(b.y) - i64::from(b.x) * i64::from(a.y)
+            })
+            .sum()
+    };
+    assert_eq!(
+        area2 > 0.0,
+        contour_area2 > 0,
+        "winding follows the contour"
+    );
+    for corner in corners {
+        let near = |v: f32, a: f32| (v - a).abs() <= 1.0;
+        assert!(
+            (near(corner.x, 0.0) || near(corner.x, 40.0))
+                && (near(corner.y, 0.0) || near(corner.y, 40.0)),
+            "{corners:?}"
+        );
+    }
 }

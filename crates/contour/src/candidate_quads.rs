@@ -49,6 +49,13 @@ pub struct ContourCandidateQuadFinderConfig {
     /// two thirds of the traced contours and none of the markers.
     #[param(default = 12, range(0, 65535))]
     pub solid_max_side: u32,
+    /// Contours whose larger bounding-box side reaches this, and which
+    /// Douglas-Peucker leaves with five to eight vertices, are tried again on
+    /// the convex hull of those vertices
+    /// (`ContourQuadExtractionConfig::hull_fallback_min_side`): markers whose
+    /// outline touches clutter keep their quad. 0 turns it off.
+    #[param(default = 16, range(0, 65535))]
+    pub dp_hull_fallback_min_side: u32,
 }
 
 impl Default for ContourCandidateQuadFinderConfig {
@@ -62,6 +69,7 @@ impl Default for ContourCandidateQuadFinderConfig {
             douglas_peucker_min_x100: 100,
             preserve_contour_points: false,
             solid_max_side: 12,
+            dp_hull_fallback_min_side: 16,
         }
     }
 }
@@ -263,6 +271,7 @@ impl ContourCandidateQuadFinder {
                 min_width: config.min_width,
                 min_height: config.min_height,
                 min_points: config.min_points,
+                hull_fallback_min_side: config.dp_hull_fallback_min_side,
                 douglas_peucker: (config.douglas_peucker_fraction_x1000 > 0).then_some(
                     DouglasPeuckerConfig {
                         epsilon: 0.0,

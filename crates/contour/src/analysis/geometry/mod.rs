@@ -201,17 +201,82 @@ fn approximate_contour_douglas_peucker_with_work(
     }
 }
 
+/// Replaces `scratch.output`, a Douglas-Peucker approximation of `contour`
+/// with five to eight vertices, with the approximation of their convex hull
+/// (in the contour's winding, starting at the corner the contour reaches
+/// first) when that has exactly four points; otherwise leaves it alone.
+fn hull_quad_into(
+    contour: &Contour,
+    config: DouglasPeuckerConfig,
+    scratch: &mut DouglasPeuckerQuadScratch,
+) {
+    // The hull of the Douglas-Peucker vertices: the contour's hull within
+    // the tolerance, from five to eight points.
+    let vertices = Contour {
+        points: core::mem::take(&mut scratch.output),
+    };
+    convex_hull_into(&vertices, &mut scratch.hull, &mut scratch.hull_points);
+    scratch.output = vertices.points;
+    if scratch.hull_points.len() < 4 {
+        return;
+    }
+    // The hull is counter-clockwise in (x, y); follow the contour's winding.
+    let contour_area: i64 = signed_area2(&contour.points);
+    let hull_area: i64 = signed_area2(&scratch.hull_points);
+    if (contour_area < 0) != (hull_area < 0) {
+        scratch.hull_points.reverse();
+    }
+    let mut hull = core::mem::take(&mut scratch.hull_points);
+    let mut quad = core::mem::take(&mut scratch.input_hull_quad);
+    approximate_contour_douglas_peucker_with_work(&hull, config, &mut quad, &mut scratch.work);
+    if quad.len() == 4 {
+        // Start at the corner the contour reaches first, as the direct
+        // approximation starts at the contour's first point when it keeps it.
+        let order = |point: &PointI| {
+            contour
+                .points
+                .iter()
+                .position(|p| p == point)
+                .unwrap_or(usize::MAX)
+        };
+        if let Some(first) = (0..4).min_by_key(|&k| order(&quad[k])) {
+            quad.rotate_left(first);
+        }
+        scratch.output.clear();
+        scratch.output.extend_from_slice(&quad);
+    }
+    hull.clear();
+    scratch.hull_points = hull;
+    scratch.input_hull_quad = quad;
+}
+
+/// Whether the hull fallback runs for a contour with `measurement`: its
+/// larger bounding-box side reaches `min_side` (0 turns it off).
+fn hull_fallback_applies(min_side: u32, measurement: ContourMeasurement) -> bool {
+    min_side > 0 && measurement.bounds.width.max(measurement.bounds.height) >= min_side
+}
+
+fn signed_area2(points: &[PointI]) -> i64 {
+    let mut sum = 0i64;
+    for (index, a) in points.iter().enumerate() {
+        let b = points[(index + 1) % points.len()];
+        sum += i64::from(a.x) * i64::from(b.y) - i64::from(b.x) * i64::from(a.y);
+    }
+    sum
+}
+
 pub fn approximate_quad_douglas_peucker(
     contour: &Contour,
     config: DouglasPeuckerConfig,
     scratch: &mut DouglasPeuckerQuadScratch,
 ) -> Option<QuadCandidate> {
-    approximate_quad_douglas_peucker_with_rejection(contour, config, scratch).candidate
+    approximate_quad_douglas_peucker_with_rejection(contour, config, false, scratch).candidate
 }
 
 fn approximate_quad_douglas_peucker_with_rejection(
     contour: &Contour,
     config: DouglasPeuckerConfig,
+    hull_fallback: bool,
     scratch: &mut DouglasPeuckerQuadScratch,
 ) -> QuadExtraction {
     if contour.points.len() < 4 {
@@ -226,6 +291,9 @@ fn approximate_quad_douglas_peucker_with_rejection(
         &mut scratch.output,
         &mut scratch.work,
     );
+    if hull_fallback && (5..=8).contains(&scratch.output.len()) {
+        hull_quad_into(contour, config, scratch);
+    }
     if scratch.output.len() != 4 {
         return QuadExtraction {
             candidate: None,
@@ -311,6 +379,7 @@ impl ContourQuadExtractor {
                 approximate_quad_douglas_peucker_with_rejection(
                     contour,
                     config,
+                    hull_fallback_applies(self.config.hull_fallback_min_side, measurement),
                     &mut self.approximation_scratch,
                 )
                 .candidate
@@ -373,6 +442,7 @@ impl ContourQuadExtractor {
             approximate_quad_douglas_peucker_with_rejection(
                 contour,
                 config,
+                hull_fallback_applies(self.config.hull_fallback_min_side, measurement),
                 &mut self.approximation_scratch,
             )
             .candidate
@@ -424,6 +494,7 @@ impl ContourQuadExtractor {
                 let extraction = approximate_quad_douglas_peucker_with_rejection(
                     contour,
                     config,
+                    hull_fallback_applies(self.config.hull_fallback_min_side, measurement),
                     &mut self.approximation_scratch,
                 );
                 if extraction.candidate.is_none() {

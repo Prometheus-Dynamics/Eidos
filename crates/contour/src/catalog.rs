@@ -209,6 +209,7 @@ impl QuadParams {
             min_height: self.min_height,
             min_points: self.min_points,
             douglas_peucker: None,
+            hull_fallback_min_side: 0,
         }
     }
 }

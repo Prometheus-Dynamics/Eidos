@@ -321,6 +321,7 @@ fn suzuki_abe_exposes_trace_measurements_aligned_with_contours() {
             closed: true,
             epsilon_policy: Default::default(),
         }),
+        hull_fallback_min_side: 0,
     });
     let (candidates, report) = extractor
         .apply_with_measurements(output.contours, output.measurements)

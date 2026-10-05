@@ -47,6 +47,18 @@ The format is based on Keep a Changelog and Eidos follows Semantic Versioning.
   detections are unchanged (also on the composited replay sets); the
   run route's quads are now a subset of the byte-mask route's, which is
   unchanged. `solid_max_side = 0` restores the old equality.
+- **Default change, quad extraction (both routes):**
+  `ContourQuadExtractionConfig::hull_fallback_min_side` (off by default
+  there) and `ContourCandidateQuadFinderConfig::dp_hull_fallback_min_side`
+  (default 16; Daedalus `QuadConfig::hull_fallback_min_side`): a contour at
+  least that large whose Douglas-Peucker approximation has five to eight
+  vertices is approximated again on the convex hull of those vertices, and
+  a convex four-point result (in the contour's winding) becomes a
+  candidate. Markers whose white margin touches a dark background keep
+  their quad: on the robot video 3034 of the 3149 reference tags are found
+  (was 2865), the 497 detections the reference lacks are real tags on
+  inspection, and the replay sets and negatives stay at 0 false positives.
+  About 7 more candidate quads per frame.
 - The run-based border trace keeps a linear bit position, reads its 3x3
   window without branches and takes each step from a per-pitch table;
   `farthest_point_pair` (Douglas-Peucker's start split) tracks its extremes
