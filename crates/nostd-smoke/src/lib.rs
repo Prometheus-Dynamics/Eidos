@@ -32,9 +32,9 @@
 //! transcendental math ([`ops_filter::TOLERANT`], [`ops_color::TOLERANT`]
 //! and the Rodrigues rotation) are not digested: [`run_tolerant`] returns
 //! their outputs, and the test compares them with the std build's recorded
-//! outputs (in `reference/`), exactly with std and within tolerance without (one level
-//! per byte; a few ulp per `f64`), since libm may round the last bit
-//! differently from the platform's math library.
+//! outputs (in `reference/`), exactly with std and within tolerance
+//! without (one level per byte; a few ulp per `f64`), since libm may round
+//! the last bit differently from the platform's math library.
 #![cfg_attr(not(test), no_std)]
 
 extern crate alloc;
