@@ -289,7 +289,9 @@ fn stage_timers_split_every_stage() {
         let t0 = Instant::now();
         mask_prep.apply_runs_into(&frame, &mut runs).expect("runs");
         let t1 = Instant::now();
-        let report = quad_finder.apply_runs_into(&runs, &mut quads).expect("quads");
+        let report = quad_finder
+            .apply_runs_into(&runs, &mut quads)
+            .expect("quads");
         let t2 = Instant::now();
         rescale_quads_subpixel(
             &quads,
@@ -335,7 +337,10 @@ fn stage_timers_split_every_stage() {
         assert!(decode_sum <= ns(t3, t4), "{decode:?}");
         let refine = refiner.last_report().substage_ns;
         assert!(!decoded.items.is_empty());
-        assert_eq!(refine.corners, 4 * refiner.last_report().refined_count as u64);
+        assert_eq!(
+            refine.corners,
+            4 * refiner.last_report().refined_count as u64
+        );
         assert!(refine.edges > 0 && refine.sample_loads > 0);
         assert!(refine.edges + refine.fit + refine.intersect <= ns(t4, t5));
     }
