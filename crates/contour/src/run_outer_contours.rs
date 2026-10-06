@@ -91,8 +91,8 @@ impl RunOuterContourScratch {
             + self.bounds.capacity() * size_of::<RunBounds>()
             + self.keep.capacity()
             + self.kept.capacity() * size_of::<(u32, u32)>()
-            + (self.planes.foreground.capacity() + self.planes.visited.capacity())
-                * size_of::<u64>()
+            + self.planes.foreground.capacity()
+            + self.planes.visited.capacity() * size_of::<u64>()
             + self.planes.steps.capacity() * size_of::<i32>()
             + self.contour.points.capacity() * size_of::<PointI>()
     }
@@ -389,11 +389,14 @@ const fn neighbour_bits_table() -> [u8; 512] {
 
 /// One bit per pixel, with a one-pixel background border so neighbour reads
 /// never leave the plane: `foreground` holds the surviving components and
-/// `visited` the pixels already walked by a border trace.
+/// `visited` the pixels already walked by a border trace. Both have the same
+/// row pitch, a whole number of 64-bit words; `foreground` is kept as bytes
+/// (bit `k` of a row is bit `k % 8` of its byte `k / 8`), so a 3x3 window is
+/// three two-byte loads at one shift.
 #[derive(Clone, Debug, Default)]
 struct BitPlanes {
     words_per_row: usize,
-    foreground: Vec<u64>,
+    foreground: Vec<u8>,
     visited: Vec<u64>,
     /// [`NEXT_DIRECTION`] with the step baked in for this row pitch:
     /// `bit delta * 8 + direction`, rebuilt when the pitch changes.
@@ -408,8 +411,8 @@ impl BitPlanes {
         self.words_per_row = (width + 3).div_ceil(64);
         let words = self.words_per_row * (height + 2);
         self.foreground.clear();
-        // One spare word, so a window read never leaves the plane.
-        self.foreground.resize(words + 1, 0);
+        // One spare byte, so a window read never leaves the plane.
+        self.foreground.resize(words * 8 + 1, 0);
         self.visited.clear();
         self.visited.resize(words, 0);
         let pitch = self.words_per_row * 64;
@@ -425,18 +428,18 @@ impl BitPlanes {
 
     /// Sets the bits of `run` on image row `y`.
     fn paint(&mut self, run: RowRun, y: usize) {
-        let row = (y + 1) * self.words_per_row;
+        let row = (y + 1) * self.words_per_row * 8;
         let (start, end) = (usize::from(run.start_x) + 1, usize::from(run.end_x) + 1);
-        let (first_word, last_word) = (start / 64, (end - 1) / 64);
-        let low_mask = u64::MAX << (start % 64);
-        let high_mask = u64::MAX >> (63 - (end - 1) % 64);
-        if first_word == last_word {
-            self.foreground[row + first_word] |= low_mask & high_mask;
+        let (first_byte, last_byte) = (start / 8, (end - 1) / 8);
+        let low_mask = u8::MAX << (start % 8);
+        let high_mask = u8::MAX >> (7 - (end - 1) % 8);
+        if first_byte == last_byte {
+            self.foreground[row + first_byte] |= low_mask & high_mask;
             return;
         }
-        self.foreground[row + first_word] |= low_mask;
-        self.foreground[row + first_word + 1..row + last_word].fill(u64::MAX);
-        self.foreground[row + last_word] |= high_mask;
+        self.foreground[row + first_byte] |= low_mask;
+        self.foreground[row + first_byte + 1..row + last_byte].fill(u8::MAX);
+        self.foreground[row + last_byte] |= high_mask;
     }
 
     #[inline]
@@ -535,21 +538,21 @@ impl BitPlanes {
     /// `above | middle << 3 | below << 6` (each row's bits `x - 1 ..= x + 1`).
     #[inline(always)]
     fn window(&self, bit: usize) -> usize {
-        let pitch = self.words_per_row * 64;
+        // The pitch is a multiple of 8 bits, so the three rows share the
+        // shift, and bits `shift ..= shift + 2` of two bytes always hold the
+        // three pixels (the plane keeps one spare byte at its end).
+        let pitch = self.words_per_row * 8;
         let left = bit - 1;
-        three_bits(&self.foreground, left - pitch)
-            | (three_bits(&self.foreground, left) << 3)
-            | (three_bits(&self.foreground, left + pitch) << 6)
+        let (byte, shift) = (left >> 3, left & 7);
+        let row = |at: usize| {
+            usize::from(u16::from_le_bytes([
+                self.foreground[at],
+                self.foreground[at + 1],
+            ])) >> shift
+                & 0b111
+        };
+        row(byte - pitch) | (row(byte) << 3) | (row(byte + pitch) << 6)
     }
-}
-
-/// Bits `bit ..= bit + 2` of `plane`, without a branch on word boundaries
-/// (the plane keeps one spare word at its end).
-#[inline(always)]
-fn three_bits(plane: &[u64], bit: usize) -> usize {
-    let (word, shift) = (bit >> 6, (bit & 63) as u32);
-    let bits = (plane[word] >> shift) | ((plane[word + 1] << 1) << (63 - shift));
-    (bits & 0b111) as usize
 }
 
 /// Next border direction for a 3x3 window (as packed by
