@@ -1267,7 +1267,7 @@ impl Gaussian3x3BandState {
 fn add_atomic_elapsed(total: &AtomicU64, started: Option<Instant>) {
     if let Some(started) = started {
         let elapsed = started.elapsed().as_nanos().min(u128::from(u64::MAX)) as u64;
-        let _ = total.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |current| {
+        let _ = total.try_update(Ordering::Relaxed, Ordering::Relaxed, |current| {
             Some(current.saturating_add(elapsed))
         });
     }

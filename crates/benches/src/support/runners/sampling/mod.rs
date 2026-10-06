@@ -14,8 +14,8 @@ pub(crate) fn run_sampling_catalog_row(
     let setup_elapsed_ns = setup_start.elapsed().as_nanos();
     let start = Instant::now();
     let mut checksum = 0u64;
-    let operation_metrics;
-    match row.operation {
+
+    let operation_metrics = match row.operation {
         "sample_grid" => {
             let grid = eidos_sampling::GridSampler {
                 origin: eidos_sampling::SamplePoint { x: 0.0, y: 0.0 },
@@ -39,7 +39,7 @@ pub(crate) fn run_sampling_catalog_row(
                     checksum = checksum.saturating_add(u64::from(*sample));
                 }
             }
-            operation_metrics = Some(op.metrics().clone());
+            Some(op.metrics().clone())
         }
         "sample_grid_direct" => {
             let grid = eidos_sampling::GridSampler {
@@ -62,7 +62,7 @@ pub(crate) fn run_sampling_catalog_row(
                 )?;
                 checksum = checksum.saturating_add(samples[0] as u64);
             }
-            operation_metrics = Some(op.metrics().clone());
+            Some(op.metrics().clone())
         }
         "sample_homography_grid_direct" => {
             let grid = eidos_sampling::GridSampler {
@@ -87,7 +87,7 @@ pub(crate) fn run_sampling_catalog_row(
                 )?;
                 checksum = checksum.saturating_add(samples[0] as u64);
             }
-            operation_metrics = Some(op.metrics().clone());
+            Some(op.metrics().clone())
         }
         "sample_cell_grid_direct" => {
             let grid = eidos_sampling::GridSampler {
@@ -115,7 +115,7 @@ pub(crate) fn run_sampling_catalog_row(
                 )?;
                 checksum = checksum.saturating_add(samples[0] as u64);
             }
-            operation_metrics = Some(op.metrics().clone());
+            Some(op.metrics().clone())
         }
         "extract_patch" => {
             let patch = eidos_sampling::SampleSize {
@@ -135,7 +135,7 @@ pub(crate) fn run_sampling_catalog_row(
                 )?;
                 checksum = checksum.saturating_add(dst[0] as u64);
             }
-            operation_metrics = Some(op.metrics().clone());
+            Some(op.metrics().clone())
         }
         "sample_remap" => {
             let map = (0..sample_size.height)
@@ -155,7 +155,7 @@ pub(crate) fn run_sampling_catalog_row(
                 op.remap_nearest(eidos_sampling::BorderMode::Clamp, source, &map, &mut dst)?;
                 checksum = checksum.saturating_add(dst[0] as u64);
             }
-            operation_metrics = Some(op.metrics().clone());
+            Some(op.metrics().clone())
         }
         "sample_remap_linear" => {
             let map = (0..sample_size.height)
@@ -175,10 +175,10 @@ pub(crate) fn run_sampling_catalog_row(
                 op.remap_bilinear(eidos_sampling::BorderMode::Clamp, source, &map, &mut dst)?;
                 checksum = checksum.saturating_add(dst[0] as u64);
             }
-            operation_metrics = Some(op.metrics().clone());
+            Some(op.metrics().clone())
         }
         _ => return missing_runner("sampling", row.operation),
-    }
+    };
     finish_report_with_optional_metrics_and_memory(
         BenchReportContext::new(row, size, iterations, setup_elapsed_ns, start, checksum),
         operation_metrics,

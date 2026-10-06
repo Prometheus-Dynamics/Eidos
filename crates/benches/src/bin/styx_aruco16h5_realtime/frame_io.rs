@@ -371,7 +371,7 @@ fn copy_rgb_to_luma(
     for y in 0..height {
         let src_row = &src[y * src_stride..y * src_stride + src_row_bytes];
         let dst_row = &mut dst[y * width..y * width + width];
-        for (dst_pixel, pixel) in dst_row.iter_mut().zip(src_row.chunks_exact(3)) {
+        for (dst_pixel, pixel) in dst_row.iter_mut().zip(src_row.as_chunks::<3>().0) {
             let (r, g, b) = if swap_rb {
                 (pixel[2], pixel[1], pixel[0])
             } else {
@@ -396,7 +396,7 @@ fn copy_rgba_to_luma(
     for y in 0..height {
         let src_row = &src[y * src_stride..y * src_stride + src_row_bytes];
         let dst_row = &mut dst[y * width..y * width + width];
-        for (dst_pixel, pixel) in dst_row.iter_mut().zip(src_row.chunks_exact(4)) {
+        for (dst_pixel, pixel) in dst_row.iter_mut().zip(src_row.as_chunks::<4>().0) {
             let (r, g, b) = if swap_rb {
                 (pixel[2], pixel[1], pixel[0])
             } else {

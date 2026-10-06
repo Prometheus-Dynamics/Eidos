@@ -31,7 +31,7 @@ fn rgba_frame(src: &FrameLease, alpha_ramp: bool) -> EidosResult<FrameLease> {
         .collect();
     let mut frame = eidos_frame::allocate(FourCc::RGBA, WIDTH, HEIGHT)?;
     frame.visible_rows_mut(0)?.for_each_row_mut(|y, mut row| {
-        for (x, pixel) in row.data().chunks_exact_mut(4).enumerate() {
+        for (x, pixel) in row.data().as_chunks_mut::<4>().0.iter_mut().enumerate() {
             let luma = rows[y][x];
             let ramp = (x * 4) as u8;
             let alpha = if alpha_ramp { ramp } else { 255 };

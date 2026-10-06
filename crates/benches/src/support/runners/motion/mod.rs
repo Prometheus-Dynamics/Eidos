@@ -77,9 +77,8 @@ pub(crate) fn run_motion_catalog_row(
     let start = Instant::now();
     let mut checksum = 0u64;
     let scratch_high_water_bytes = 0usize;
-    let operation_metrics;
 
-    match row.operation {
+    let operation_metrics = match row.operation {
         "absolute_difference" => {
             let mut op = AbsoluteDifference::new(eidos_frame::LumaPolicy::PreferNative)
                 .with_metrics_level(CvMetricsLevel::Summary);
@@ -200,7 +199,7 @@ pub(crate) fn run_motion_catalog_row(
                 })?;
                 checksum = checksum.saturating_add(plan.point_count as u64);
             }
-            operation_metrics = Some(op.metrics().clone());
+            Some(op.metrics().clone())
         }
         "dense_block_matching" => {
             let mut op = DenseBlockMatchingPlanner::new(DenseBlockMatchingConfig::default())
@@ -209,7 +208,7 @@ pub(crate) fn run_motion_catalog_row(
                 let plan = op.plan(&prev, &current)?;
                 checksum = checksum.saturating_add(plan.grid_width as u64);
             }
-            operation_metrics = Some(op.metrics().clone());
+            Some(op.metrics().clone())
         }
         "extract_regions" => {
             let mut op = MotionRegionExtractor::new().with_metrics_level(CvMetricsLevel::Summary);
@@ -218,7 +217,7 @@ pub(crate) fn run_motion_catalog_row(
                 op.apply(&motion_input, &mut regions)?;
                 checksum = checksum.saturating_add(regions.items.len() as u64);
             }
-            operation_metrics = Some(op.metrics().clone());
+            Some(op.metrics().clone())
         }
         "scene_change" => {
             let mut op = SceneChangeScorer::new(SceneChangeConfig {
@@ -230,7 +229,7 @@ pub(crate) fn run_motion_catalog_row(
                 let score = op.score(&prev, &current)?;
                 checksum = checksum.saturating_add(score.mean_abs_delta.to_bits() as u64);
             }
-            operation_metrics = Some(op.metrics().clone());
+            Some(op.metrics().clone())
         }
         _ => {
             return Err(EidosError::OperationFailed {
@@ -241,7 +240,7 @@ pub(crate) fn run_motion_catalog_row(
                 ),
             });
         }
-    }
+    };
 
     finish_report_with_optional_metrics_and_memory(
         BenchReportContext::new(row, size, iterations, setup_elapsed_ns, start, checksum),

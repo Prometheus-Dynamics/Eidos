@@ -20,8 +20,8 @@ pub(crate) fn run_draw_catalog_row(
     let setup_elapsed_ns = setup_start.elapsed().as_nanos();
     let start = Instant::now();
     let mut checksum = 0u64;
-    let operation_metrics;
-    match row.operation {
+
+    let operation_metrics = match row.operation {
         "draw_primitives" => {
             let mut op = eidos_draw::PrimitiveDrawer::new(eidos_draw::DrawConfig::default());
             for _ in 0..iterations {
@@ -31,7 +31,7 @@ pub(crate) fn run_draw_catalog_row(
                 })?;
                 checksum = checksum.saturating_add(frame.descriptor().width as u64);
             }
-            operation_metrics = Some(op.metrics().clone());
+            Some(op.metrics().clone())
         }
         "overlay_mask"
         | "overlay_mask_replace"
@@ -58,7 +58,7 @@ pub(crate) fn run_draw_catalog_row(
                 })?;
                 checksum = checksum.saturating_add(frame.descriptor().width as u64);
             }
-            operation_metrics = Some(op.metrics().clone());
+            Some(op.metrics().clone())
         }
         "draw_contours" => {
             let mut op = eidos_draw::ContourDrawer::new(
@@ -77,7 +77,7 @@ pub(crate) fn run_draw_catalog_row(
                 })?;
                 checksum = checksum.saturating_add(contours.items.len() as u64);
             }
-            operation_metrics = Some(op.metrics().clone());
+            Some(op.metrics().clone())
         }
         "draw_detections" => {
             let mut op = eidos_draw::DetectionDrawer::new(
@@ -96,7 +96,7 @@ pub(crate) fn run_draw_catalog_row(
                 })?;
                 checksum = checksum.saturating_add(detections.items.len() as u64);
             }
-            operation_metrics = Some(op.metrics().clone());
+            Some(op.metrics().clone())
         }
         "draw_component_labels" => {
             let mut op = eidos_draw::ComponentLabelDrawer::new(
@@ -112,7 +112,7 @@ pub(crate) fn run_draw_catalog_row(
                     .len() as u64,
                 );
             }
-            operation_metrics = Some(op.metrics().clone());
+            Some(op.metrics().clone())
         }
         "draw_pose_axes" => {
             let mut op = eidos_draw::PoseAxesDrawer::new(
@@ -127,7 +127,7 @@ pub(crate) fn run_draw_catalog_row(
                 })?;
                 checksum = checksum.saturating_add(frame.descriptor().height as u64);
             }
-            operation_metrics = Some(op.metrics().clone());
+            Some(op.metrics().clone())
         }
         "draw_flow_vectors" => {
             let mut op = eidos_draw::FlowVectorDrawer::new(
@@ -141,7 +141,7 @@ pub(crate) fn run_draw_catalog_row(
                 })?;
                 checksum = checksum.saturating_add(flow.len() as u64);
             }
-            operation_metrics = Some(op.metrics().clone());
+            Some(op.metrics().clone())
         }
         "draw_heat_map" => {
             let mut op = eidos_draw::HeatMapDrawer::new(
@@ -155,7 +155,7 @@ pub(crate) fn run_draw_catalog_row(
                 })?;
                 checksum = checksum.saturating_add(frame.descriptor().width as u64);
             }
-            operation_metrics = Some(op.metrics().clone());
+            Some(op.metrics().clone())
         }
         "draw_label_map" => {
             let mut op = eidos_draw::LabelMapDrawer::new(
@@ -173,7 +173,7 @@ pub(crate) fn run_draw_catalog_row(
                 })?;
                 checksum = checksum.saturating_add(labels.len() as u64);
             }
-            operation_metrics = Some(op.metrics().clone());
+            Some(op.metrics().clone())
         }
         "overlay_frame"
         | "overlay_frame_replace"
@@ -193,10 +193,10 @@ pub(crate) fn run_draw_catalog_row(
                 })?;
                 checksum = checksum.saturating_add(frame.descriptor().width as u64);
             }
-            operation_metrics = Some(op.metrics().clone());
+            Some(op.metrics().clone())
         }
         _ => return missing_runner("draw", row.operation),
-    }
+    };
     finish_report_with_optional_metrics_and_memory(
         BenchReportContext::new(row, size, iterations, setup_elapsed_ns, start, checksum),
         operation_metrics,

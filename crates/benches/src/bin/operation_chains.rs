@@ -146,7 +146,9 @@ fn copy_mask_to_rgb(mask: &FrameLease, rgb: &mut FrameLease) -> Result<(), Eidos
         };
         for (pixel, value) in dst_row
             .data()
-            .chunks_exact_mut(3)
+            .as_chunks_mut::<3>()
+            .0
+            .iter_mut()
             .take(shape.width)
             .zip(mask_row.data().iter().copied())
         {

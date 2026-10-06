@@ -407,6 +407,10 @@ fn update_pixel_checksum(checksum: u64, x: usize, y: usize) -> u64 {
         .wrapping_add(((y as u64) << 32) ^ x as u64)
 }
 
+#[allow(
+    clippy::chunks_exact_to_as_chunks,
+    reason = "the scalar chunk shape is what this timing compares"
+)]
 fn min_max_u8_scalar_chunks(bytes: &[u8]) -> (u8, u8) {
     if bytes.is_empty() {
         return (u8::MAX, u8::MIN);
@@ -427,6 +431,10 @@ fn min_max_u8_scalar_chunks(bytes: &[u8]) -> (u8, u8) {
     (min_value, max_value)
 }
 
+#[allow(
+    clippy::chunks_exact_to_as_chunks,
+    reason = "the scalar chunk shape is what this timing compares"
+)]
 fn any_le_threshold_scalar_words(bytes: &[u8], threshold: u8) -> bool {
     if threshold >= 127 {
         return bytes.iter().any(|value| *value <= threshold);

@@ -1,0 +1,16 @@
+# The toolchain every build, lint and CI job uses. Bump it together with
+# `rust-version` in the root Cargo.toml and the toolchain in
+# .github/workflows/ci.yml.
+[toolchain]
+channel = "1.99.0"
+components = ["rustfmt", "clippy"]
+targets = [
+    # AArch64 Linux: the NEON backends, cross checks and the qemu test runs.
+    "aarch64-unknown-linux-gnu",
+    "aarch64-unknown-linux-musl",
+    # Bare-metal no_std lints and firmware images (scripts/check-nostd.sh).
+    "thumbv7em-none-eabihf",
+    "aarch64-unknown-none",
+    "riscv32imc-unknown-none-elf",
+]
+profile = "minimal"

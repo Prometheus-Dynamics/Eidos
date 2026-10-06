@@ -97,7 +97,9 @@ fn mask_to_rgb_frame(mask: &FrameLease) -> Result<FrameLease, EidosError> {
         let src = mask_row.data();
         for (pixel, value) in dst_row
             .data()
-            .chunks_exact_mut(3)
+            .as_chunks_mut::<3>()
+            .0
+            .iter_mut()
             .take(shape.width)
             .zip(src.iter().copied())
         {
@@ -112,7 +114,14 @@ fn save_rgb_png(frame: &FrameLease, path: &Path) -> Result<(), Box<dyn std::erro
     let shape = frame.plane_shape(0)?;
     let mut image = RgbImage::new(shape.width as u32, shape.height as u32);
     for (y, row) in frame.visible_rows(0)?.iter().take(shape.height).enumerate() {
-        for (x, pixel) in row.data().chunks_exact(3).take(shape.width).enumerate() {
+        for (x, pixel) in row
+            .data()
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .take(shape.width)
+            .enumerate()
+        {
             image.put_pixel(x as u32, y as u32, Rgb([pixel[0], pixel[1], pixel[2]]));
         }
     }

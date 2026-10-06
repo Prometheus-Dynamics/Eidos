@@ -46,6 +46,9 @@ too_many_arguments = "allow"
 needless_range_loop = "allow"
 # Zero-guarded divisions read more clearly than `checked_div` chains.
 manual_checked_ops = "allow"
+# Pixel and lane loops walk `chunks_exact` slices whose codegen is audited;
+# `as_chunks` arrays (the clippy 1.99 suggestion) would change those shapes.
+chunks_exact_to_as_chunks = "allow"
 dbg_macro = "deny"
 print_stderr = "deny"
 print_stdout = "deny"

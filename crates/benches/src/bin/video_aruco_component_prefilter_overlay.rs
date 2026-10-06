@@ -384,7 +384,7 @@ impl VideoWriter {
 }
 
 fn rgb_to_gray(rgb: &[u8], gray: &mut [u8]) {
-    for (pixel, dst) in rgb.chunks_exact(3).zip(gray.iter_mut()) {
+    for (pixel, dst) in rgb.as_chunks::<3>().0.iter().zip(gray.iter_mut()) {
         let r = pixel[0] as u16;
         let g = pixel[1] as u16;
         let b = pixel[2] as u16;
@@ -393,7 +393,7 @@ fn rgb_to_gray(rgb: &[u8], gray: &mut [u8]) {
 }
 
 fn gray_to_rgb(gray: &[u8], rgb: &mut [u8]) {
-    for (value, pixel) in gray.iter().copied().zip(rgb.chunks_exact_mut(3)) {
+    for (value, pixel) in gray.iter().copied().zip(rgb.as_chunks_mut::<3>().0) {
         pixel[0] = value;
         pixel[1] = value;
         pixel[2] = value;

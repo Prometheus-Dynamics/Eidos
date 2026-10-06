@@ -42476,7 +42476,7 @@ fn fill_sampled_tag_tile_stats_dense_16(
         for dy in 0..16 {
             let row_start = (tile_y + dy) * args.width;
             let row = &gray[row_start..row_start + args.width];
-            for (tx, chunk) in row.chunks_exact(16).enumerate() {
+            for (tx, chunk) in row.as_chunks::<16>().0.iter().enumerate() {
                 let mut row_sum = 0u32;
                 let mut row_min = u8::MAX;
                 let mut row_max = u8::MIN;

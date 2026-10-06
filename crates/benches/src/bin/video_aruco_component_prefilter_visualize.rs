@@ -280,7 +280,7 @@ fn convert_ppms_to_pngs(out_dir: &std::path::Path) -> Result<(), Box<dyn std::er
 }
 
 fn rgb_to_gray(rgb: &[u8], gray: &mut [u8]) {
-    for (pixel, dst) in rgb.chunks_exact(3).zip(gray.iter_mut()) {
+    for (pixel, dst) in rgb.as_chunks::<3>().0.iter().zip(gray.iter_mut()) {
         let r = pixel[0] as u16;
         let g = pixel[1] as u16;
         let b = pixel[2] as u16;
