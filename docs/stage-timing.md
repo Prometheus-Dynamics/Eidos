@@ -158,3 +158,27 @@ The node-scope allocations the probe reports per tick (a few hundred bytes)
 are Daedalus's typed-node input path: the shadow-node baseline of
 `crates/daedalus/tests/zero_alloc.rs` allocates the same, and the Eidos
 nodes add nothing to it.
+
+## CM5 measurements (Cortex-A76, 2.4 GHz, one thread, 2026-10-06)
+
+These are from the full 2042-frame 36h11 robot video, run in two halves on an idle board (performance governor), with musl, NEON + simd, no rayon. Each value is p50 / p99 in ms.
+
+**`-C target-cpu=cortex-a76` against generic `aarch64`.** Outputs are byte-identical (detections, losses, unmatched), but the tuned build is slower:
+
+| | generic | cortex-a76 |
+| --- | --- | --- |
+| mask | 0.346–0.351 / 0.393–0.402 | 0.359–0.365 / 0.409–0.417 |
+| quads | 0.480–0.491 / 0.669–0.696 | 0.484–0.493 / 0.669–0.703 |
+| pipeline | 0.944–0.958 / 1.174–1.224 | 0.961–0.975 / 1.196–1.240 |
+
+The pipeline is about 1.7% slower and mask about 4% slower; decode, validate and refine are within noise. Don't set the flag for Eidos: the generic build is the faster one on the CM5.
+
+**Daedalus graph against bare stages** (generic build, ISP companion present; detections equal on every frame):
+
+| | `graph_overhead` (tick − handlers) | wall − bare |
+| --- | --- | --- |
+| group `eidos:detectors.apriltag` | 35.0–35.1 / 43.2–49.0 µs | 44 / 80–85 µs |
+| per-stage template | 27.4–27.9 / 36.4–40.7 µs | 25–26 / 56–68 µs |
+
+- Per tick: 0 runtime copies, 0 adapters, 4 shared clones, about 6 node-scope allocations (384 B at p50). Those come from Daedalus's typed-node input path, not from Eidos code.
+- Without the ISP companion, the software half-size level adds 0.125 / 0.155 ms per frame.
