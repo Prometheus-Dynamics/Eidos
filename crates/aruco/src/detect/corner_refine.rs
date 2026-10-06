@@ -100,6 +100,9 @@ pub struct CornerRefineReport {
     pub unrefined_count: usize,
     /// Refined quads whose polishing pass failed and kept the first pass.
     pub polish_fallback_count: usize,
+    /// Sub-step times and sample counts with the `stage-timing` feature,
+    /// zero without it.
+    pub substage_ns: crate::RefineSubstageNs,
 }
 
 /// Sub-pixel corner refinement stage. Holds no per-frame state besides the
@@ -217,13 +220,27 @@ fn refine_from(
     config: CornerRefinerConfig,
     report: &mut CornerRefineReport,
 ) -> RefinedQuad {
-    let Some(first) = refine_pass(plane, coarse.corners, None, config) else {
+    let mut clock = crate::stage_record::StageClock::start();
+    let phases = &mut report.substage_ns;
+    let Some(first) = refine_pass_timed(plane, coarse.corners, None, config, &mut clock, phases)
+    else {
         report.unrefined_count += 1;
         return coarse;
     };
+    if crate::stage_record::StageClock::LIVE {
+        phases.corners += 4;
+    }
     report.refined_count += 1;
     let corners = if config.polish_radius > 0.0 {
-        match refine_pass(plane, first, Some(config.polish_radius), config) {
+        let phases = &mut report.substage_ns;
+        match refine_pass_timed(
+            plane,
+            first,
+            Some(config.polish_radius),
+            config,
+            &mut clock,
+            phases,
+        ) {
             Some(polished) => polished,
             None => {
                 report.polish_fallback_count += 1;
@@ -267,6 +284,28 @@ fn refine_pass(
     corners: [PointF; 4],
     radius: Option<f32>,
     config: CornerRefinerConfig,
+) -> Option<[PointF; 4]> {
+    refine_pass_timed(
+        plane,
+        corners,
+        radius,
+        config,
+        &mut eidos_core::stage_timing::NoLapClock,
+        &mut crate::RefineSubstageNs::default(),
+    )
+}
+
+/// [`refine_pass`], lapping `clock` into `phases` after each side's edge
+/// profiles, after each line fit and after the intersections; counts the
+/// profile loads when the clock is live.
+#[inline(always)]
+fn refine_pass_timed<C: StageLapLive>(
+    plane: StridedLuma<'_>,
+    corners: [PointF; 4],
+    radius: Option<f32>,
+    config: CornerRefinerConfig,
+    clock: &mut C,
+    phases: &mut crate::RefineSubstageNs,
 ) -> Option<[PointF; 4]> {
     let max_samples = config.max_side_samples.clamp(4, MAX_SIDE_SAMPLES);
     let centre = PointF {
@@ -315,6 +354,11 @@ fn refine_pass(
                 x: (b.x - a.x) * t + a.x,
                 y: (b.y - a.y) * t + a.y,
             };
+            if C::LIVE {
+                // Four plane bytes per bilinear profile sample.
+                phases.sample_loads +=
+                    4 * (((2.0 * side_radius / PROFILE_STEP) as u64 + 1).min(MAX_PROFILE as u64));
+            }
             if let Some(offset) = edge_offset(plane, p, normal, side_radius, config.min_step) {
                 points[count] = PointF {
                     x: normal.x * offset + p.x,
@@ -323,19 +367,41 @@ fn refine_pass(
                 count += 1;
             }
         }
+        clock.lap(&mut phases.edges);
         if count < samples / 2 + 1 {
             return None;
         }
         lines[side] = fit_line(&points[..count]);
+        clock.lap(&mut phases.fit);
     }
     let mut refined = [PointF::default(); 4];
     for corner in 0..4 {
-        refined[corner] = intersect(lines[(corner + 3) % 4], lines[corner])?;
+        let Some(point) = intersect(lines[(corner + 3) % 4], lines[corner]) else {
+            clock.lap(&mut phases.intersect);
+            return None;
+        };
+        refined[corner] = point;
         if distance(refined[corner], corners[corner]) > 2.0 * max_radius {
+            clock.lap(&mut phases.intersect);
             return None;
         }
     }
+    clock.lap(&mut phases.intersect);
     Some(refined)
+}
+
+/// A lap clock that says whether it measures, so the timed pass counts its
+/// samples only when it does.
+trait StageLapLive: eidos_core::stage_timing::StageLap {
+    const LIVE: bool;
+}
+
+impl StageLapLive for eidos_core::stage_timing::LapClock {
+    const LIVE: bool = true;
+}
+
+impl StageLapLive for eidos_core::stage_timing::NoLapClock {
+    const LIVE: bool = false;
 }
 
 /// Signed distance along `normal` from `p` to the strongest dark-to-light

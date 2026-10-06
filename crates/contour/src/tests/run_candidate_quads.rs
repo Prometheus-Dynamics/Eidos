@@ -97,9 +97,15 @@ fn run_contours(
     scratch: &mut RunOuterContourScratch,
 ) -> Vec<Vec<PointI>> {
     let mut contours = Vec::new();
-    trace_run_outer_contours(runs, gate, chain_approx_simple, scratch, |contour, _| {
-        contours.push(contour.points.clone());
-    });
+    trace_run_outer_contours(
+        runs,
+        gate,
+        chain_approx_simple,
+        scratch,
+        |contour, _, _, _| {
+            contours.push(contour.points.clone());
+        },
+    );
     contours
 }
 

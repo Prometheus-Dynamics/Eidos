@@ -35,6 +35,11 @@ for target in thumbv7em-none-eabihf aarch64-unknown-none; do
     echo "==> firmware image $target"
     cargo build --locked --release --target "$target" -p eidos-nostd-smoke \
         --features firmware,simd,neon,x86
+    # The sub-step timers read the platform clock without std.
+    echo "==> clippy $target [stage-timing]"
+    cargo clippy --locked --target "$target" --no-default-features \
+        --features eidos-mask/stage-timing,eidos-contour/stage-timing \
+        -p eidos-core -p eidos-mask -p eidos-contour -- -D warnings
 done
 
 # Targets without compare-and-swap: atomics, Arc and the spin locks through

@@ -279,6 +279,27 @@ fn approximate_quad_douglas_peucker_with_rejection(
     hull_fallback: bool,
     scratch: &mut DouglasPeuckerQuadScratch,
 ) -> QuadExtraction {
+    approximate_quad_douglas_peucker_timed(
+        contour,
+        config,
+        hull_fallback,
+        scratch,
+        &mut eidos_core::stage_timing::NoLapClock,
+        &mut crate::RunQuadsSubstageNs::default(),
+    )
+}
+
+/// [`approximate_quad_douglas_peucker_with_rejection`], lapping `clock` into
+/// `phases` after Douglas-Peucker and after the hull fallback.
+#[inline(always)]
+fn approximate_quad_douglas_peucker_timed<C: eidos_core::stage_timing::StageLap>(
+    contour: &Contour,
+    config: DouglasPeuckerConfig,
+    hull_fallback: bool,
+    scratch: &mut DouglasPeuckerQuadScratch,
+    clock: &mut C,
+    phases: &mut crate::RunQuadsSubstageNs,
+) -> QuadExtraction {
     if contour.points.len() < 4 {
         return QuadExtraction {
             candidate: None,
@@ -291,8 +312,10 @@ fn approximate_quad_douglas_peucker_with_rejection(
         &mut scratch.output,
         &mut scratch.work,
     );
+    clock.lap(&mut phases.douglas_peucker);
     if hull_fallback && (5..=8).contains(&scratch.output.len()) {
         hull_quad_into(contour, config, scratch);
+        clock.lap(&mut phases.hull_fallback);
     }
     if scratch.output.len() != 4 {
         return QuadExtraction {
@@ -423,6 +446,40 @@ impl ContourQuadExtractor {
 
     /// The quad candidate of one contour, with the same size gates and
     /// approximation as [`ContourQuadExtractor::for_each_with_measurements_no_report`].
+    /// [`Self::candidate_no_report`] for the run path, lapping its phase
+    /// clock after Douglas-Peucker and the hull fallback.
+    pub(crate) fn candidate_no_report_timed(
+        &mut self,
+        contour: &Contour,
+        measurement: ContourMeasurement,
+        clock: &mut crate::run_outer_contours::PhaseClock,
+        phases: &mut crate::RunQuadsSubstageNs,
+    ) -> Option<QuadCandidate> {
+        if contour.points.len() < self.config.min_points {
+            return None;
+        }
+        if measurement.bounds.width < self.config.min_width
+            || measurement.bounds.height < self.config.min_height
+        {
+            return None;
+        }
+        if contour.points.len() == 4 {
+            quad_candidate_with_scratch(contour, &mut self.approximation_scratch)
+        } else if let Some(config) = self.config.douglas_peucker {
+            approximate_quad_douglas_peucker_timed(
+                contour,
+                config,
+                hull_fallback_applies(self.config.hull_fallback_min_side, measurement),
+                &mut self.approximation_scratch,
+                clock,
+                phases,
+            )
+            .candidate
+        } else {
+            quad_candidate_with_scratch(contour, &mut self.approximation_scratch)
+        }
+    }
+
     pub(crate) fn candidate_no_report(
         &mut self,
         contour: &Contour,

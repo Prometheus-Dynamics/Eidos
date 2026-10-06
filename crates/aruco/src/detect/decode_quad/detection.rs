@@ -319,6 +319,8 @@ fn decode_quads_into(
         validation.unwrap_or_default(),
     );
     let mut grid = [0u8; MAX_GRID_CELLS];
+    let mut clock = crate::stage_record::StageClock::start();
+    let mut phases = crate::DecodeSubstageNs::default();
     for index in 0..quads.len() {
         let (mut quad_value, mut sample_corners, mut refined) = quads.get(index);
         // Sample along clockwise corners (a counter-clockwise reading is the
@@ -339,7 +341,8 @@ fn decode_quads_into(
         let sampled = if let (true, Some(source)) = (grid_sample_mode, grid_source) {
             grid_count =
                 sample_full_grid_mean3x3_at(source, sample_corners, sample_size, &mut grid)?;
-            let first = otsu_grid_decode(
+            clock.lap(&mut phases.sample);
+            let first = otsu_grid_decode_timed(
                 decoder,
                 &grid[..grid_count],
                 sample_size,
@@ -347,6 +350,8 @@ fn decode_quads_into(
                 marker_size,
                 sampler.config.threshold,
                 require_dark_border,
+                &mut clock,
+                &mut phases,
             );
             let weak = match &first {
                 Ok(decoded) => decoded.hamming_distance > retry_above,
@@ -357,7 +362,7 @@ fn decode_quads_into(
                 }
                 Err(_) => false,
             };
-            match (first, weak_refine, source.plane()) {
+            let decoded = match (first, weak_refine, source.plane()) {
                 (first, Some(config), Some(plane))
                     if weak
                         && border_mostly_dark(&grid[..grid_count], sample_size, border_bits) =>
@@ -407,7 +412,9 @@ fn decode_quads_into(
                     }
                 }
                 (first, _, _) => first,
-            }
+            };
+            clock.lap(&mut phases.weak_refine);
+            decoded
         } else if adaptive_sample_mode {
             let mut values = [0u8; 49];
             let rows = adaptive_rows.expect("adaptive rows are initialized");
@@ -455,6 +462,9 @@ fn decode_quads_into(
             })?;
             decoder.decode_packed_bytes(packed)
         };
+        if !(grid_sample_mode && grid_source.is_some()) {
+            clock.lap(&mut phases.sample);
+        }
         let decoded = match sampled {
             Ok(decoded) => decoded,
             Err(rejection) => {
@@ -476,6 +486,7 @@ fn decode_quads_into(
                             report.wrong_size_reject_count.saturating_add(1);
                     }
                 }
+                clock.lap(&mut phases.emit);
                 continue;
             }
         };
@@ -500,6 +511,7 @@ fn decode_quads_into(
             if verdict.is_err() {
                 report.rejected_count = report.rejected_count.saturating_add(1);
                 report.validation_reject_count = report.validation_reject_count.saturating_add(1);
+                clock.lap(&mut phases.emit);
                 continue;
             }
         }
@@ -514,7 +526,9 @@ fn decode_quads_into(
             });
         }
         report.decoded_count = report.decoded_count.saturating_add(1);
+        clock.lap(&mut phases.emit);
     }
+    report.substage_ns = phases;
     report.output_capacity = detections.items.capacity();
     report.output_capacity_bytes =
         detections.items.capacity() * std::mem::size_of::<ArucoDetection2d>();
@@ -533,25 +547,56 @@ fn otsu_grid_decode(
     threshold: u8,
     require_dark_border: bool,
 ) -> Result<DecodedMarker, DecodeReject> {
+    otsu_grid_decode_timed(
+        decoder,
+        grid,
+        sample_size,
+        border_bits,
+        marker_size,
+        threshold,
+        require_dark_border,
+        &mut eidos_core::stage_timing::NoLapClock,
+        &mut crate::DecodeSubstageNs::default(),
+    )
+}
+
+/// [`otsu_grid_decode`], lapping `clock` into `phases` after the Otsu level
+/// (and border gate) and after the dictionary lookup.
+#[inline(always)]
+fn otsu_grid_decode_timed<C: eidos_core::stage_timing::StageLap>(
+    decoder: &QuadDecoder,
+    grid: &[u8],
+    sample_size: usize,
+    border_bits: usize,
+    marker_size: usize,
+    threshold: u8,
+    require_dark_border: bool,
+    clock: &mut C,
+    phases: &mut crate::DecodeSubstageNs,
+) -> Result<DecodedMarker, DecodeReject> {
     let otsu = otsu_dark_level(grid);
     if require_dark_border
         && let Some(level) = otsu
         && bright_border_percent_above(grid, sample_size, border_bits, level)
             > MAX_BRIGHT_BORDER_PERCENT
     {
+        clock.lap(&mut phases.otsu);
         return Err(DecodeReject::BorderNotDark);
     }
     let dark_level = match otsu {
         Some(level) => i16::from(level),
         None => i16::from(threshold) - 1,
     };
-    decoder.decode_packed_key(payload_key_above(
+    clock.lap(&mut phases.otsu);
+    let decoded = decoder.decode_packed_key(payload_key_above(
         grid,
         sample_size,
         border_bits,
         marker_size,
         dark_level,
-    ))
+    ));
+    clock.lap(&mut phases.bit_match);
+    decoded
 }
 
 #[cfg(feature = "rayon")]

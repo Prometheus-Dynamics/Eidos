@@ -108,4 +108,14 @@ impl ArucoMaskPrep {
     pub fn diagnostics(&self) -> AdaptiveMeanThresholdDiagnostics {
         self.threshold.diagnostics()
     }
+
+    /// Sub-step times of the last call (zero without `stage-timing`).
+    pub fn last_substage_ns(&self) -> crate::MaskSubstageNs {
+        crate::MaskSubstageNs::from_diagnostics(self.threshold.diagnostics())
+    }
+
+    /// Scratch bytes `(in use, capacity)` of the threshold. No allocation.
+    pub fn scratch_bytes(&self) -> (usize, usize) {
+        self.threshold.scratch_bytes()
+    }
 }

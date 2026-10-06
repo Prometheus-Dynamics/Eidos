@@ -102,6 +102,7 @@ mod predecode_pregate;
 mod predecode_variants;
 mod roi_frontend_env;
 mod runtime_env;
+pub mod stage_record;
 mod subpixel_quads;
 mod trace_roi_rank_decode;
 mod types;
@@ -176,6 +177,10 @@ pub use predecode_pregate::{
     apriltag16h5_predecode_tables, build_dictionary_key_bits16, build_dictionary_min_hamming16,
     predecode_grid_pregate_enabled, predecode_point_pregate_enabled,
     predecode_quad_grid_pregate_passes, predecode_quad_point_pregate_passes, top4_mean_u8,
+};
+pub use stage_record::{
+    DecodeSubstageNs, FrameStageRecord, MaskSubstageNs, RefineSubstageNs, STAGE_TIMING, StageBytes,
+    StageEntry, StageSub,
 };
 pub use subpixel_quads::{SUBPIXEL_QUAD_EDGE_OFFSET, rescale_quads_subpixel};
 pub use types::{

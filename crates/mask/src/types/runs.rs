@@ -315,6 +315,12 @@ impl CompactRunImage {
         self.runs.capacity() * core::mem::size_of::<RowRun>()
             + self.row_offsets.capacity() * core::mem::size_of::<usize>()
     }
+
+    /// Bytes of the runs and row offsets in use (what a fill writes).
+    pub fn used_bytes(&self) -> usize {
+        self.runs.len() * core::mem::size_of::<RowRun>()
+            + self.row_offsets.len() * core::mem::size_of::<usize>()
+    }
 }
 
 /// Appends the runs of the nonzero bytes of `row[..width]` to `runs`.

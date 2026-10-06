@@ -826,9 +826,20 @@ pub struct AdaptiveMeanThreshold {
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct AdaptiveMeanThresholdDiagnostics {
+    /// Box filter, vertical part: column sums of the first window rows.
     pub column_init_ns: u128,
+    /// Box filter, vertical part: sliding the column sums down a row.
     pub column_update_ns: u128,
+    /// Horizontal box sums and the threshold of each row; with
+    /// `threshold_runs_fused` also the run building, which the row kernel
+    /// does in the same pass.
     pub threshold_rows_ns: u128,
+    /// Run building from a thresholded row, where it is a pass of its own
+    /// (the vector window route of the compact-run entry); zero when fused.
+    pub runs_ns: u128,
+    /// The row kernel emits the runs while it thresholds (`threshold_rows_ns`
+    /// holds both).
+    pub threshold_runs_fused: bool,
     pub rows_processed: usize,
 }
 

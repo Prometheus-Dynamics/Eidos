@@ -38,6 +38,8 @@ neon = [
     "eidos-frame/neon",
     "eidos-mask/neon",
 ]
+# Sub-step timers of the ArUco stages (`eidos_aruco::stage_record`).
+stage-timing = ["eidos-aruco/stage-timing"]
 x86 = [
     "eidos-aruco/x86",
     "eidos-contour/x86",

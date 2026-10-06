@@ -53,6 +53,30 @@ impl AdaptiveMeanThreshold {
         self.diagnostics
     }
 
+    /// Heap bytes of the serial path's scratch (the row executor's band
+    /// scratch excluded), without building [`Self::scratch_diagnostics`]:
+    /// `(in use, capacity)`. No allocation.
+    pub fn scratch_bytes(&self) -> (usize, usize) {
+        let extra = |len: usize, cap: usize| {
+            (
+                len.saturating_mul(core::mem::size_of::<u32>()),
+                cap.saturating_mul(core::mem::size_of::<u32>()),
+            )
+        };
+        let (column_live, column_cap) =
+            extra(self.roi_column_sums.len(), self.roi_column_sums.capacity());
+        let tag = core::mem::size_of::<usize>();
+        let live = self.scratch.live_bytes()
+            + column_live
+            + self.luma_row_ring.len()
+            + self.luma_row_tags.len() * tag;
+        let capacity = self.scratch.capacity_bytes()
+            + column_cap
+            + self.luma_row_ring.capacity()
+            + self.luma_row_tags.capacity() * tag;
+        (live, capacity)
+    }
+
     pub fn apply(&mut self, args: ThresholdArgs<'_>) -> EidosResult<()> {
         self.apply_with_polarity(args, ThresholdPolarity::Binary)
     }

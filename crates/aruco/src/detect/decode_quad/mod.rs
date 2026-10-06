@@ -302,6 +302,8 @@ pub struct DecodeQuadsReport {
     pub output_capacity: usize,
     pub output_capacity_bytes: usize,
     pub packed_marker_scratch_bytes: usize,
+    /// Sub-step times with the `stage-timing` feature, zero without it.
+    pub substage_ns: crate::DecodeSubstageNs,
 }
 
 #[cfg(feature = "rayon")]

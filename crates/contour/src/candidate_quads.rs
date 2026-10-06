@@ -103,9 +103,10 @@ pub struct ContourCandidateQuadRunsReport {
     /// Quad candidates appended.
     pub accepted_count: usize,
     /// Per-phase wall time in nanoseconds with the
-    /// `run-quads-substage-timing` feature, zero without it: union-find over
-    /// the runs, component roots and bounds, painting the traced components,
-    /// tracing their borders, and quad extraction from the outer borders.
+    /// `run-quads-substage-timing` feature (or `stage-timing`), zero without
+    /// it: union-find over the runs, component roots and bounds, painting the
+    /// traced components, tracing their borders, Douglas-Peucker, the hull
+    /// fallback, and the rest of quad extraction from the outer borders.
     pub substage_ns: RunQuadsSubstageNs,
 }
 
@@ -118,7 +119,34 @@ pub struct RunQuadsSubstageNs {
     pub paint: u64,
     /// Border tracing, quad extraction excluded.
     pub trace: u64,
+    /// Douglas-Peucker approximation of the outer borders.
+    pub douglas_peucker: u64,
+    /// Hull fallback of the borders whose approximation has 5 to 8 vertices.
+    pub hull_fallback: u64,
+    /// The rest of quad extraction: size gates, area and convexity checks,
+    /// corner ordering and the push of the candidate.
     pub extract: u64,
+}
+
+impl RunQuadsSubstageNs {
+    /// Union-find and component bounds (the run join, fused).
+    pub fn join_bounds(&self) -> u64 {
+        self.join.saturating_add(self.bounds)
+    }
+
+    pub fn total(&self) -> u64 {
+        [
+            self.join,
+            self.bounds,
+            self.paint,
+            self.trace,
+            self.douglas_peucker,
+            self.hull_fallback,
+            self.extract,
+        ]
+        .iter()
+        .fold(0u64, |sum, ns| sum.saturating_add(*ns))
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -326,8 +354,10 @@ impl ContourCandidateQuadFinder {
             self.run_trace.gate,
             self.run_trace.chain_approx_simple,
             &mut self.run_scratch,
-            |contour, measurement| {
-                if let Some(candidate) = extractor.candidate_no_report(contour, measurement) {
+            |contour, measurement, clock, phases| {
+                if let Some(candidate) =
+                    extractor.candidate_no_report_timed(contour, measurement, clock, phases)
+                {
                     dst.push(candidate);
                 }
             },

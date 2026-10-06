@@ -45,6 +45,11 @@ mod imp {
             Duration::from_nanos(self.0.saturating_sub(earlier.0))
         }
 
+        /// The platform clock's nanoseconds of this instant.
+        pub fn raw_ns(&self) -> u64 {
+            self.0
+        }
+
         pub fn checked_duration_since(&self, earlier: Self) -> Option<Duration> {
             self.0.checked_sub(earlier.0).map(Duration::from_nanos)
         }

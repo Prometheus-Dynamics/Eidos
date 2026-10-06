@@ -103,40 +103,19 @@ pub(crate) struct RunOuterContourReport {
     pub(crate) substage_ns: RunQuadsSubstageNs,
 }
 
-/// Phase clock of the `run-quads-substage-timing` feature; a no-op without
-/// it.
-struct PhaseClock {
-    #[cfg(feature = "run-quads-substage-timing")]
-    last: std::time::Instant,
-}
-
-impl PhaseClock {
-    #[inline(always)]
-    fn start() -> Self {
-        Self {
-            #[cfg(feature = "run-quads-substage-timing")]
-            last: std::time::Instant::now(),
-        }
-    }
-
-    /// Adds the time since the last lap to `slot`.
-    #[inline(always)]
-    fn lap(&mut self, slot: &mut u64) {
-        #[cfg(feature = "run-quads-substage-timing")]
-        {
-            let now = std::time::Instant::now();
-            *slot = slot.saturating_add((now - self.last).as_nanos() as u64);
-            self.last = now;
-        }
-        #[cfg(not(feature = "run-quads-substage-timing"))]
-        let _ = slot;
-    }
-}
+/// Phase clock of the `run-quads-substage-timing` feature (`stage-timing`
+/// turns it on); zero-sized and a no-op without it.
+#[cfg(feature = "run-quads-substage-timing")]
+pub(crate) type PhaseClock = eidos_core::stage_timing::LapClock;
+#[cfg(not(feature = "run-quads-substage-timing"))]
+pub(crate) type PhaseClock = eidos_core::stage_timing::NoLapClock;
 
 /// Calls `visit` with every contour the Suzuki-Abe `external_only`
 /// byte-mask path emits for the same foreground, in the same order, except
 /// those of components whose bounding box fails `gate` (their contours lie
 /// inside that box, so the quad extractor's size gate rejects them anyway).
+/// `visit` also gets the phase clock and the phase times, to split its own
+/// work into phases; whatever it does not lap is counted as `extract`.
 ///
 /// The byte-mask path is not plain Suzuki-Abe: it marks a border pixel as
 /// "right of a border" whenever its right neighbour is background, not only
@@ -154,7 +133,7 @@ pub(crate) fn trace_run_outer_contours<F>(
     mut visit: F,
 ) -> RunOuterContourReport
 where
-    F: FnMut(&Contour, ContourMeasurement),
+    F: FnMut(&Contour, ContourMeasurement, &mut PhaseClock, &mut RunQuadsSubstageNs),
 {
     let width = runs.width() as usize;
     let height = runs.height() as usize;
@@ -178,7 +157,13 @@ where
             );
             report.contours = 1;
             let measurement = measure_points(&scratch.contour.points);
-            visit(&scratch.contour, measurement);
+            let mut clock = PhaseClock::start();
+            visit(
+                &scratch.contour,
+                measurement,
+                &mut clock,
+                &mut report.substage_ns,
+            );
         }
         return report;
     }
@@ -245,7 +230,7 @@ where
                 report.contours += 1;
                 let measurement = measure_points(&contour.points);
                 clock.lap(&mut report.substage_ns.trace);
-                visit(contour, measurement);
+                visit(contour, measurement, &mut clock, &mut report.substage_ns);
                 clock.lap(&mut report.substage_ns.extract);
             }
             let end = (i32::from(run.end_x) - 1, y as i32);

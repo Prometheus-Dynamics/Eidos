@@ -262,3 +262,81 @@ fn aruco_stages_make_no_steady_state_allocations() {
         }
     }
 }
+
+/// With `stage-timing` the stages' sub-step timers run (and, through the
+/// test above, allocate nothing): each stage's sub-steps are non-zero where
+/// the stage has work and sum to at most the stage's wall time.
+#[cfg(feature = "stage-timing")]
+#[test]
+fn stage_timers_split_every_stage() {
+    use std::time::Instant;
+
+    let frame = marker_scene(1280, 800);
+    let dict = dictionary(ArucoDictionaryKind::Aruco4x4_50);
+    let mut mask_prep = ArucoMaskPrep::new(ArucoMaskPrepConfig::default());
+    let mut quad_finder = CandidateQuadFinder::new(CandidateQuadFinderConfig::default());
+    let mut decoder =
+        QuadDetectionDecoder::new(dict, dict.max_correction_bits).with_validation(None);
+    let mut refiner = CornerRefiner::default();
+    let (mut runs, mut quads) = (CompactRunImage::default(), ArucoQuads::default());
+    let (mut subpixel, mut decoded_corners, mut refined) = (
+        RefinedCorners::default(),
+        RefinedCorners::default(),
+        RefinedCorners::default(),
+    );
+    let mut decoded = eidos_aruco::ArucoDetections::default();
+    for _ in 0..2 {
+        let t0 = Instant::now();
+        mask_prep.apply_runs_into(&frame, &mut runs).expect("runs");
+        let t1 = Instant::now();
+        let report = quad_finder.apply_runs_into(&runs, &mut quads).expect("quads");
+        let t2 = Instant::now();
+        rescale_quads_subpixel(
+            &quads,
+            (1280, 800),
+            (1280, 800),
+            SUBPIXEL_QUAD_EDGE_OFFSET,
+            &mut subpixel,
+        );
+        let t3 = Instant::now();
+        decoder
+            .apply_subpixel_into(
+                DecodeSubpixelQuadsArgs {
+                    frame: &frame,
+                    quads: &subpixel,
+                },
+                &mut decoded,
+                &mut decoded_corners,
+            )
+            .expect("decode");
+        let t4 = Instant::now();
+        refiner
+            .apply_corners_into(
+                CornerRefineCornersArgs {
+                    frame: &frame,
+                    corners: &decoded_corners,
+                },
+                &mut refined,
+            )
+            .expect("refine");
+        let t5 = Instant::now();
+        let ns = |a: Instant, b: Instant| (b - a).as_nanos() as u64;
+
+        let mask = mask_prep.last_substage_ns();
+        assert!(mask.box_columns > 0 && mask.threshold > 0, "{mask:?}");
+        assert!(mask.box_columns + mask.threshold + mask.runs <= ns(t0, t1));
+        let phases = report.substage_ns;
+        assert!(phases.join > 0 && phases.trace > 0 && phases.douglas_peucker > 0);
+        assert!(phases.total() <= ns(t1, t2), "{phases:?}");
+        let decode = decoder.last_report().substage_ns;
+        assert!(decode.sample > 0 && decode.otsu > 0 && decode.bit_match > 0);
+        let decode_sum =
+            decode.sample + decode.otsu + decode.bit_match + decode.weak_refine + decode.emit;
+        assert!(decode_sum <= ns(t3, t4), "{decode:?}");
+        let refine = refiner.last_report().substage_ns;
+        assert!(!decoded.items.is_empty());
+        assert_eq!(refine.corners, 4 * refiner.last_report().refined_count as u64);
+        assert!(refine.edges > 0 && refine.sample_loads > 0);
+        assert!(refine.edges + refine.fit + refine.intersect <= ns(t4, t5));
+    }
+}

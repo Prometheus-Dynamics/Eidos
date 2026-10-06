@@ -27,7 +27,10 @@ neon = ["eidos-frame/neon", "eidos-geometry/neon", "eidos-mask/neon"]
 x86 = ["eidos-frame/x86", "eidos-geometry/x86", "eidos-mask/x86"]
 # Wall time of each phase of the run-based quad search in
 # `ContourCandidateQuadRunsReport` (zero without it). Diagnostics only.
-run-quads-substage-timing = ["std"]
+run-quads-substage-timing = []
+# Every sub-step timer of this crate (today the run-quads phases); the
+# umbrella the ArUco stage timers forward to.
+stage-timing = ["run-quads-substage-timing"]
 
 [lints]
 workspace = true

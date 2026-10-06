@@ -183,9 +183,13 @@ pub(crate) fn adaptive_mean_threshold_compact_runs(
             "adaptive-mean-run-window",
             window_threshold_runs_buffer_len(src),
         );
-        box_threshold_compact_runs(rule, config.radius, src, dst, buffer)?;
+        box_threshold_compact_runs(rule, config.radius, src, dst, buffer, diagnostics)?;
         dst.finish_rows();
         return Ok(());
+    }
+    #[cfg(all(feature = "metrics", feature = "threshold-substage-timing"))]
+    {
+        diagnostics.threshold_runs_fused = true;
     }
     if matches!(src.kind(), LumaSourceKind::Native | LumaSourceKind::Nv12) {
         return if config.radius == 3 {

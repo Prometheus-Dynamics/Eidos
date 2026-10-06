@@ -438,6 +438,13 @@ impl CandidateQuadFinder {
         Ok((added, report))
     }
 
+    /// Heap bytes the run path holds across calls: the contour finder's run
+    /// scratch and the candidate buffer. No allocation.
+    pub fn runs_scratch_capacity_bytes(&self) -> usize {
+        self.inner.runs_scratch_capacity_bytes()
+            + self.candidate_buffer.capacity() * core::mem::size_of::<QuadCandidate>()
+    }
+
     pub fn set_contour_metrics_level(&mut self, level: CvMetricsLevel) {
         self.inner.set_contour_metrics_level(level);
     }
