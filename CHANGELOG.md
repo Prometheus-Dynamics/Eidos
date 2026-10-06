@@ -6,6 +6,17 @@ The format is based on Keep a Changelog and Eidos follows Semantic Versioning.
 
 ## [Unreleased]
 
+- **Toolchain and dependencies:** Rust 1.99.0, pinned in
+  `rust-toolchain.toml` (with the AArch64 Linux and bare-metal no_std
+  targets); `rust-version` is 1.99. Every dependency is on its newest
+  release, among them minifb 0.29, sha2 0.11, spin 0.12 and wide 1.7.1
+  (still an exact pin; the portable SIMD backend uses its renamed
+  `shuffle`, `shuffle_zeroing` and `select`, with unchanged outputs).
+  Daedalus `dev` (b6be6d4, still 3.0.0) and Styx `dev` share one
+  `daedalus-rs`. `eidos-daedalus-plugin` is rebuilt for plugin ABI 9,
+  and `eidos-daedalus` registers its crate build (`crate_build`, from a
+  build script), so a mismatched plugin build names the features that
+  differ.
 - **Behaviour change, ArUco/AprilTag corner order (all callers of the
   decoders):** every detection now reports its corners in marker order,
   the ArUco/AprilTag and OpenCV convention: corner 0 is the marker's own

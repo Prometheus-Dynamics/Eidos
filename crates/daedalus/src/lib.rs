@@ -65,6 +65,7 @@ fn install_inspection(registry: &mut PluginRegistry) -> PluginResult<()> {
 #[plugin(
     id = "eidos",
     deps("styx.frames"),
+    crate_build,
     install = install_inspection,
     types(Mask, Runs, Bytes, LookupTable, DrawPrimitives, Dictionary, Sampler),
     values(Quads, Detections, RejectedMarkers, RefinedCorners, TagPoses),

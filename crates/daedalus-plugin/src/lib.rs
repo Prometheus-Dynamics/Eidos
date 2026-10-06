@@ -7,7 +7,7 @@
 //! `install_into` after installing `styx_core::daedalus::StyxFramesPlugin`,
 //! which owns the frame type.
 //!
-//! The library is a Daedalus 3 plugin (`PLUGIN_ABI_VERSION` 8). Its frame
+//! The library is a Daedalus 3 plugin (`PLUGIN_ABI_VERSION` 9). Its frame
 //! and hand-off types are Rust types, which only the Rust-ABI install path
 //! carries, so build it in the same `cargo build` as the host (one
 //! workspace, lockfile and toolchain, the same Daedalus boundary features)

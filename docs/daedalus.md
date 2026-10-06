@@ -54,7 +54,7 @@ that enables Daedalus's `engine` builds the library with `daedalus/engine`
 too. `install_into` checks the frame type and refuses a library whose
 `FrameLease` differs (`BoundaryTypeConflict`).
 
-Daedalus 3 plugins are `PLUGIN_ABI_VERSION` 8: rebuild the library against
+Daedalus 3 plugins are `PLUGIN_ABI_VERSION` 9: rebuild the library against
 the host's Daedalus 3.0, or loading fails with `AbiMismatch`. `install_into`
 returns the `InstallPath` it took. A library from the host's own `cargo
 build` (same Daedalus version, rustc and build fingerprint) takes
@@ -67,6 +67,10 @@ check that `install_into` returned `InstallPath::RustAbi` (or call
 `Incompatible` instead of falling back). The Eidos hand-off types inside a loaded library are
 the library's own Rust types: a host that does not link Eidos itself reads
 them through the inspection serializers the library registers.
+`eidos-daedalus` registers its crate build (`#[plugin(.., crate_build)]`,
+with the features `crates/daedalus/build.rs` exports), so a
+`BoundaryTypeConflict` and `PluginLibrary::crate_build_diff` name the
+`eidos-daedalus` features that differ between host and library.
 `crates/daedalus/tests/dylib_load.rs` builds, loads and runs it
 (`cargo test -p eidos-daedalus --features dylib --test dylib_load -- --ignored`;
 it is ignored by default because a workspace-wide build unifies other

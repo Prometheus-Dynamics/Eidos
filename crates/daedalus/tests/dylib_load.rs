@@ -101,7 +101,7 @@ fn cdylib_plugin_installs_and_runs_like_the_static_plugin() {
     let library = unsafe { PluginLibrary::load(&path) }
         .unwrap_or_else(|error| panic!("load {}: {error}", path.display()));
     assert_eq!(library.schema().plugin.name, eidos_daedalus::PLUGIN_ID);
-    // Loading checked `PLUGIN_ABI_VERSION` (8); the library was built with
+    // Loading checked `PLUGIN_ABI_VERSION` (9); the library was built with
     // this host's Daedalus, rustc and fingerprint, so it takes the Rust ABI
     // path, the one `FrameLease` and the hand-off types can cross.
     assert_eq!(
@@ -118,6 +118,20 @@ fn cdylib_plugin_installs_and_runs_like_the_static_plugin() {
     ));
 
     let static_registry = common::registry();
+    // `#[plugin(.., crate_build)]`: the library exports this crate's build,
+    // and it matches the host's (one cargo build, the same features).
+    assert!(
+        library
+            .crate_builds()
+            .iter()
+            .any(|build| build.name == "eidos_daedalus")
+    );
+    let diffs: Vec<String> = library
+        .crate_build_diff(&static_registry)
+        .iter()
+        .map(ToString::to_string)
+        .collect();
+    assert!(diffs.is_empty(), "crate builds differ: {diffs:?}");
     let mut dynamic_registry = PluginRegistry::new();
     dynamic_registry
         .install(&StyxFramesPlugin::new())

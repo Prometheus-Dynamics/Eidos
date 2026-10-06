@@ -66,7 +66,7 @@ cargo doc --workspace --no-deps
   - **Plugin.** `eidos::daedalus::install(&mut registry)` installs Styx's
     `StyxFramesPlugin` (unless present) and `EidosPlugin` (plugin id
     `eidos`). The `eidos-daedalus-plugin` crate exports the same plugin as a
-    `cdylib` for `daedalus::PluginLibrary` (plugin ABI 8, Daedalus 3). Its
+    `cdylib` for `daedalus::PluginLibrary` (plugin ABI 9, Daedalus 3). Its
     frame and hand-off types are Rust types, which only Daedalus's Rust-ABI
     install path carries: build it in the same `cargo build` as the host
     (workspace, lockfile, toolchain and Daedalus features), and expect
