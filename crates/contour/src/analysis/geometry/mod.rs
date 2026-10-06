@@ -232,16 +232,15 @@ fn hull_quad_into(
     if quad.len() == 4 {
         // Start at the corner the contour reaches first, as the direct
         // approximation starts at the contour's first point when it keeps it.
-        let order = |point: &PointI| {
-            contour
-                .points
-                .iter()
-                .position(|p| p == point)
-                .unwrap_or(usize::MAX)
-        };
-        if let Some(first) = (0..4).min_by_key(|&k| order(&quad[k])) {
-            quad.rotate_left(first);
-        }
+        // The corners are distinct, so the first contour point that is one
+        // of them names it: one scan that stops there.
+        let corners = [quad[0], quad[1], quad[2], quad[3]];
+        let first = contour
+            .points
+            .iter()
+            .find_map(|p| corners.iter().position(|corner| corner == p))
+            .unwrap_or(0);
+        quad.rotate_left(first);
         scratch.output.clear();
         scratch.output.extend_from_slice(&quad);
     }
@@ -257,12 +256,18 @@ fn hull_fallback_applies(min_side: u32, measurement: ContourMeasurement) -> bool
 }
 
 fn signed_area2(points: &[PointI]) -> i64 {
+    let cross =
+        |a: PointI, b: PointI| i64::from(a.x) * i64::from(b.y) - i64::from(b.x) * i64::from(a.y);
+    let (Some(&first), Some(&last)) = (points.first(), points.last()) else {
+        return 0;
+    };
+    // The closing edge last: the same integer sum as indexing `(i + 1) %
+    // len`, without a division per point.
     let mut sum = 0i64;
-    for (index, a) in points.iter().enumerate() {
-        let b = points[(index + 1) % points.len()];
-        sum += i64::from(a.x) * i64::from(b.y) - i64::from(b.x) * i64::from(a.y);
+    for pair in points.windows(2) {
+        sum += cross(pair[0], pair[1]);
     }
-    sum
+    sum + cross(last, first)
 }
 
 pub fn approximate_quad_douglas_peucker(
@@ -619,46 +624,47 @@ fn douglas_peucker_closed(
 }
 
 fn farthest_point_pair(points: &[PointI]) -> (usize, usize) {
-    // The first index of each extreme of x, y, x + y and x - y, as four
-    // lanes updated with selects (strict comparisons keep the first index):
-    // no branch per new extreme, and the lanes vectorise where the target
-    // has 32-bit lane min/max.
-    let lanes = |point: PointI| {
-        [
-            point.x,
-            point.y,
-            point.x.saturating_add(point.y),
-            point.x.saturating_sub(point.y),
-        ]
-    };
-    let mut low = lanes(points[0]);
-    let mut high = low;
-    let mut low_index = [0u32; 4];
-    let mut high_index = [0u32; 4];
-    for (index, point) in points.iter().enumerate().skip(1) {
-        let index = index as u32;
-        let values = lanes(*point);
-        for lane in 0..4 {
-            let below = values[lane] < low[lane];
-            low_index[lane] = if below { index } else { low_index[lane] };
-            low[lane] = if below { values[lane] } else { low[lane] };
-            let above = values[lane] > high[lane];
-            high_index[lane] = if above { index } else { high_index[lane] };
-            high[lane] = if above { values[lane] } else { high[lane] };
-        }
+    // The first index of each extreme of x, y, x + y and x - y. One pass
+    // takes the eight extremes, a second the lowest index at which each is
+    // reached: the same indices as tracking them with strict comparisons.
+    // Each pass is a set of plain min/max reductions over the points, which
+    // the compiler vectorises across points (NEON has 32-bit lane min/max),
+    // instead of a loop-carried compare-and-select chain per extreme.
+    let sum = |point: &PointI| point.x.saturating_add(point.y);
+    let difference = |point: &PointI| point.x.saturating_sub(point.y);
+    let (mut low_x, mut high_x) = (i32::MAX, i32::MIN);
+    let (mut low_y, mut high_y) = (i32::MAX, i32::MIN);
+    let (mut low_sum, mut high_sum) = (i32::MAX, i32::MIN);
+    let (mut low_difference, mut high_difference) = (i32::MAX, i32::MIN);
+    for point in points {
+        low_x = low_x.min(point.x);
+        high_x = high_x.max(point.x);
+        low_y = low_y.min(point.y);
+        high_y = high_y.max(point.y);
+        low_sum = low_sum.min(sum(point));
+        high_sum = high_sum.max(sum(point));
+        low_difference = low_difference.min(difference(point));
+        high_difference = high_difference.max(difference(point));
     }
-    let extrema = [
-        low_index[0],
-        high_index[0],
-        low_index[1],
-        high_index[1],
-        low_index[2],
-        high_index[2],
-        low_index[3],
-        high_index[3],
-    ]
-    .map(|index| index as usize);
+    let mut first = [u32::MAX; 8];
+    for (index, point) in points.iter().enumerate() {
+        let index = index as u32;
+        let at = |reached: bool| if reached { index } else { u32::MAX };
+        first[0] = first[0].min(at(point.x == low_x));
+        first[1] = first[1].min(at(point.x == high_x));
+        first[2] = first[2].min(at(point.y == low_y));
+        first[3] = first[3].min(at(point.y == high_y));
+        first[4] = first[4].min(at(sum(point) == low_sum));
+        first[5] = first[5].min(at(sum(point) == high_sum));
+        first[6] = first[6].min(at(difference(point) == low_difference));
+        first[7] = first[7].min(at(difference(point) == high_difference));
+    }
+    let extrema = first.map(|index| index as usize);
 
+    // The farthest of the 28 pairs, the first in pair order on ties, with
+    // selects: which pair wins follows the contour, so branches on it
+    // mispredict, and on short contours this is most of the call. A pair of
+    // one point twice is skipped (its distance counts as -1, below any).
     let mut best_start = 0usize;
     let mut best_end = 1usize;
     let mut best_distance = squared_distance(points[0], points[1]);
@@ -666,15 +672,15 @@ fn farthest_point_pair(points: &[PointI]) -> (usize, usize) {
         for j in i + 1..extrema.len() {
             let a = extrema[i];
             let b = extrema[j];
-            if a == b {
-                continue;
-            }
-            let distance = squared_distance(points[a], points[b]);
-            if distance > best_distance {
-                best_start = a.min(b);
-                best_end = a.max(b);
-                best_distance = distance;
-            }
+            let distance = if a == b {
+                -1
+            } else {
+                squared_distance(points[a], points[b])
+            };
+            let farther = distance > best_distance;
+            best_start = if farther { a.min(b) } else { best_start };
+            best_end = if farther { a.max(b) } else { best_end };
+            best_distance = if farther { distance } else { best_distance };
         }
     }
     (best_start, best_end)
@@ -921,4 +927,112 @@ pub fn rotated_rects_intersect(a: RotatedRect, b: RotatedRect) -> bool {
     let a_corners = a.corners();
     let b_corners = b.corners();
     !has_separating_axis(&a_corners, &b_corners) && !has_separating_axis(&b_corners, &a_corners)
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The one-pass extreme search `farthest_point_pair` replaced: strict
+    /// comparisons per extreme, then the farthest pair with branches.
+    fn farthest_point_pair_reference(points: &[PointI]) -> (usize, usize) {
+        let lanes = |point: PointI| {
+            [
+                point.x,
+                point.y,
+                point.x.saturating_add(point.y),
+                point.x.saturating_sub(point.y),
+            ]
+        };
+        let mut low = lanes(points[0]);
+        let mut high = low;
+        let mut low_index = [0usize; 4];
+        let mut high_index = [0usize; 4];
+        for (index, point) in points.iter().enumerate().skip(1) {
+            let values = lanes(*point);
+            for lane in 0..4 {
+                if values[lane] < low[lane] {
+                    low[lane] = values[lane];
+                    low_index[lane] = index;
+                }
+                if values[lane] > high[lane] {
+                    high[lane] = values[lane];
+                    high_index[lane] = index;
+                }
+            }
+        }
+        let extrema = [
+            low_index[0],
+            high_index[0],
+            low_index[1],
+            high_index[1],
+            low_index[2],
+            high_index[2],
+            low_index[3],
+            high_index[3],
+        ];
+        let (mut best_start, mut best_end) = (0, 1);
+        let mut best_distance = squared_distance(points[0], points[1]);
+        for i in 0..8 {
+            for j in i + 1..8 {
+                let (a, b) = (extrema[i], extrema[j]);
+                if a == b {
+                    continue;
+                }
+                let distance = squared_distance(points[a], points[b]);
+                if distance > best_distance {
+                    best_start = a.min(b);
+                    best_end = a.max(b);
+                    best_distance = distance;
+                }
+            }
+        }
+        (best_start, best_end)
+    }
+
+    fn signed_area2_reference(points: &[PointI]) -> i64 {
+        let mut sum = 0i64;
+        for (index, a) in points.iter().enumerate() {
+            let b = points[(index + 1) % points.len()];
+            sum += i64::from(a.x) * i64::from(b.y) - i64::from(b.x) * i64::from(a.y);
+        }
+        sum
+    }
+
+    #[test]
+    fn farthest_pair_and_area_match_the_one_pass_forms() {
+        let mut state = 0x9e37_79b9_7f4a_7c15u64;
+        let mut next = |bound: u32| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            (state % u64::from(bound)) as i32
+        };
+        for case in 0..5000 {
+            let len = 2 + next(90) as usize;
+            // Small spreads give many tied extremes and repeated points.
+            let spread: i32 = [3, 8, 64, 2000][case % 4];
+            let mut points: Vec<PointI> = (0..len)
+                .map(|_| PointI {
+                    x: next(spread as u32) - spread / 2,
+                    y: next(spread as u32) - spread / 2,
+                })
+                .collect();
+            if case % 97 == 0 {
+                // Near i32::MAX: x + y saturates, differences stay small.
+                for point in &mut points {
+                    point.x += i32::MAX - 4096;
+                    point.y += i32::MAX - 4096;
+                }
+            }
+            assert_eq!(
+                farthest_point_pair(&points),
+                farthest_point_pair_reference(&points),
+                "case {case} {points:?}"
+            );
+            if case % 97 != 0 {
+                assert_eq!(signed_area2(&points), signed_area2_reference(&points));
+            }
+        }
+        assert_eq!(signed_area2(&[]), 0);
+    }
 }
