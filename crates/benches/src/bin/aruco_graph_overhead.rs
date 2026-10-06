@@ -583,7 +583,12 @@ fn main() -> BoxResult<()> {
             bare_series.entry("total").or_default().push(bare_ns);
             let expected = ids(&bare.validated.kept);
 
-            for graph in &mut graphs {
+            // Rotate which graph runs first, right after the bare stages, so
+            // the cache state the bare chain leaves behind falls on each graph
+            // equally rather than always on the first one.
+            let count = graphs.len();
+            for step in 0..count {
+                let graph = &mut graphs[(index + step) % count];
                 let start = Instant::now();
                 graph
                     .host

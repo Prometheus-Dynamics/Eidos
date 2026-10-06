@@ -6,6 +6,14 @@ The format is based on Keep a Changelog and Eidos follows Semantic Versioning.
 
 ## [Unreleased]
 
+- **Styx and Daedalus:** locked to Styx `dev` e27c690 and Daedalus `dev`
+  c77c6ce, which moves `daedalus:frame` to v2 (v1 and v2 refuse each other)
+  and halves Daedalus's per-tick cost.
+  Eidos's nodes take `&FrameLease` and read planes through Eidos's own frame
+  access, so nothing in Eidos changes beyond the lock; rebuild any
+  `eidos-daedalus-plugin` leaf against this lock. `aruco_graph_overhead`
+  rotates which graph runs first after the bare stages, so the cache state
+  they leave falls on each graph equally.
 - **Toolchain and dependencies:** Rust 1.99.0, pinned in
   `rust-toolchain.toml` (with the AArch64 Linux and bare-metal no_std
   targets); `rust-version` is 1.99. Every dependency is on its newest
