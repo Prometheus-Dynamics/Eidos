@@ -78,6 +78,9 @@ pub(crate) struct RunOuterContourScratch {
     parent: Vec<u32>,
     bounds: Vec<RunBounds>,
     keep: Vec<bool>,
+    /// The runs of the traced components, as `(run index, row)` in scan
+    /// order: the first `kept_runs` entries are this call's.
+    kept: Vec<(u32, u32)>,
     planes: BitPlanes,
     contour: Contour,
 }
@@ -87,6 +90,7 @@ impl RunOuterContourScratch {
         self.parent.capacity() * size_of::<u32>()
             + self.bounds.capacity() * size_of::<RunBounds>()
             + self.keep.capacity()
+            + self.kept.capacity() * size_of::<(u32, u32)>()
             + (self.planes.foreground.capacity() + self.planes.visited.capacity())
                 * size_of::<u64>()
             + self.planes.steps.capacity() * size_of::<i32>()
@@ -172,71 +176,89 @@ where
         parent,
         bounds,
         keep,
+        kept,
         planes,
         contour,
     } = scratch;
     let mut clock = PhaseClock::start();
     join_components(all_runs, offsets, height, parent, bounds);
     clock.lap(&mut report.substage_ns.join);
-    if keep.len() < all_runs.len() {
-        keep.resize(all_runs.len(), false);
+    let run_count = all_runs.len();
+    if keep.len() < run_count {
+        keep.resize(run_count, false);
     }
-    for (root, bounds) in bounds[..all_runs.len()].iter().enumerate() {
-        if parent[root] != root as u32 {
-            continue;
-        }
-        report.components += 1;
+    // Every run's entry, roots or not, with the gate evaluated without a
+    // branch: which runs are roots follows the image, so a branch on it
+    // mispredicts often. A non-root's `bounds` entry is stale (another
+    // frame's, or a set it no longer roots) but always a valid box, and its
+    // `keep` entry is false and never read.
+    let (mut components, mut kept_components) = (0usize, 0usize);
+    for ((index, bounds), keep) in bounds[..run_count]
+        .iter()
+        .enumerate()
+        .zip(&mut keep[..run_count])
+    {
+        let root = parent[index] == index as u32;
         let (box_width, box_height) = (
-            bounds.max_x - bounds.min_x + 1,
-            bounds.max_y - bounds.min_y + 1,
+            bounds.max_x.wrapping_sub(bounds.min_x).wrapping_add(1),
+            bounds.max_y.wrapping_sub(bounds.min_y).wrapping_add(1),
         );
         let solid_too_large =
-            gate.solid_max_side > 0 && box_width.max(box_height) >= gate.solid_max_side;
-        let kept = box_width >= gate.min_width
-            && box_height >= gate.min_height
-            && !(solid_too_large && !bounds.has_hole());
-        // Written for every root: `keep` is grown, never cleared.
-        keep[root] = kept;
-        report.kept_components += usize::from(kept);
+            (gate.solid_max_side > 0) & (box_width.max(box_height) >= gate.solid_max_side);
+        let traced = root
+            & (box_width >= gate.min_width)
+            & (box_height >= gate.min_height)
+            & !(solid_too_large & !bounds.has_hole());
+        *keep = traced;
+        components += usize::from(root);
+        kept_components += usize::from(traced);
     }
+    report.components = components;
+    report.kept_components = kept_components;
     clock.lap(&mut report.substage_ns.bounds);
     if report.kept_components == 0 {
         return report;
     }
 
-    planes.reset(width, height);
+    // The kept components' runs, in scan order, gathered without a branch
+    // (every run is written, the count moves only for kept ones), so the
+    // paint and trace loops below visit only them.
+    if kept.len() < run_count {
+        kept.resize(run_count, (0, 0));
+    }
+    let mut kept_runs = 0usize;
     for y in 0..height {
         for index in offsets[y]..offsets[y + 1] {
-            if keep[parent[index] as usize] {
-                planes.paint(all_runs[index], y);
-            }
+            kept[kept_runs] = (index as u32, y as u32);
+            kept_runs += usize::from(keep[parent[index] as usize]);
         }
     }
+    let kept = &kept[..kept_runs];
+    planes.reset(width, height);
+    for &(index, y) in kept {
+        planes.paint(all_runs[index as usize], y as usize);
+    }
     clock.lap(&mut report.substage_ns.paint);
-    for y in 0..height {
-        for index in offsets[y]..offsets[y + 1] {
-            if !keep[parent[index] as usize] {
-                continue;
+    for &(index, y) in kept {
+        let run = all_runs[index as usize];
+        let y = y as usize;
+        let start = (i32::from(run.start_x), y as i32);
+        if !planes.is_visited(start) {
+            contour.points.clear();
+            if chain_approx_simple {
+                planes.trace::<true, true>(start, WEST, &mut contour.points);
+            } else {
+                planes.trace::<true, false>(start, WEST, &mut contour.points);
             }
-            let run = all_runs[index];
-            let start = (i32::from(run.start_x), y as i32);
-            if !planes.is_visited(start) {
-                contour.points.clear();
-                if chain_approx_simple {
-                    planes.trace::<true, true>(start, WEST, &mut contour.points);
-                } else {
-                    planes.trace::<true, false>(start, WEST, &mut contour.points);
-                }
-                report.contours += 1;
-                let measurement = measure_points(&contour.points);
-                clock.lap(&mut report.substage_ns.trace);
-                visit(contour, measurement, &mut clock, &mut report.substage_ns);
-                clock.lap(&mut report.substage_ns.extract);
-            }
-            let end = (i32::from(run.end_x) - 1, y as i32);
-            if !planes.is_visited(end) {
-                planes.trace::<false, false>(end, EAST, &mut contour.points);
-            }
+            report.contours += 1;
+            let measurement = measure_points(&contour.points);
+            clock.lap(&mut report.substage_ns.trace);
+            visit(contour, measurement, &mut clock, &mut report.substage_ns);
+            clock.lap(&mut report.substage_ns.extract);
+        }
+        let end = (i32::from(run.end_x) - 1, y as i32);
+        if !planes.is_visited(end) {
+            planes.trace::<false, false>(end, EAST, &mut contour.points);
         }
     }
     clock.lap(&mut report.substage_ns.trace);
