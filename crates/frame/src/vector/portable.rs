@@ -3,10 +3,7 @@
 
 #[allow(unused_imports)]
 use eidos_core::prelude::*;
-use wide::{
-    CmpEq, CmpGe, CmpGt, bytemuck::cast, f32x4, i8x16, i16x8, i16x16, i32x4, i32x8, u8x16, u16x8,
-    u32x4,
-};
+use wide::{bytemuck::cast, f32x4, i8x16, i16x8, i16x16, i32x4, i32x8, u8x16, u16x8, u32x4};
 
 use super::{F32x, I16x, I32x, U8x, sealed::Sealed, unzip4, zip4};
 
@@ -147,9 +144,8 @@ impl U8x for WideU8 {
     }
     #[inline(always)]
     fn lookup16(self, table: &[u8; 16]) -> Self {
-        // `swizzle` zeroes out-of-range indices, as `lookup16` requires.
-        let index: i8x16 = cast(self.0);
-        Self(cast(u8x16::new(*table).swizzle(index)))
+        // `shuffle_zeroing` zeroes out-of-range indices, as `lookup16` requires.
+        Self(u8x16::new(*table).shuffle_zeroing(self.0))
     }
     #[inline(always)]
     fn reverse_quads(self) -> Self {
@@ -227,7 +223,7 @@ impl U8x for WideU8 {
     }
     #[inline(always)]
     fn select(mask: Self, if_set: Self, if_clear: Self) -> Self {
-        Self(mask.0.blend(if_set.0, if_clear.0))
+        Self(mask.0.select(if_set.0, if_clear.0))
     }
 }
 
@@ -288,7 +284,7 @@ impl I16x for WideI16 {
     }
     #[inline(always)]
     fn select(mask: Self, if_set: Self, if_clear: Self) -> Self {
-        Self(mask.0.blend(if_set.0, if_clear.0))
+        Self(mask.0.select(if_set.0, if_clear.0))
     }
     #[inline(always)]
     fn all_ones() -> Self {
@@ -383,7 +379,7 @@ impl I32x for WideI32 {
     }
     #[inline(always)]
     fn select(mask: Self, if_set: Self, if_clear: Self) -> Self {
-        Self(mask.0.blend(if_set.0, if_clear.0))
+        Self(mask.0.select(if_set.0, if_clear.0))
     }
     #[inline(always)]
     fn all_ones() -> Self {
@@ -497,7 +493,7 @@ impl F32x for WideF32 {
     #[inline(always)]
     fn select(mask: WideI32, if_set: Self, if_clear: Self) -> Self {
         let mask: f32x4 = cast(mask.0);
-        Self(mask.blend(if_set.0, if_clear.0))
+        Self(mask.select(if_set.0, if_clear.0))
     }
     #[inline(always)]
     fn to_i32_trunc(self) -> WideI32 {

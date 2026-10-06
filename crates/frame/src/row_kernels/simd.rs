@@ -256,7 +256,7 @@ fn gather_packed_channel_8(src: &[u8], bytes_per_pixel: usize, channel: usize) -
             // The second overlapping load begins at byte eight. Pixel four
             // therefore starts at lane four and pixel seven at lane thirteen.
             let second = load(&src[8..8 + U8_LANES]);
-            first.swizzle_relaxed(u8x16::new([
+            first.shuffle(u8x16::new([
                 channel as u8,
                 (3 + channel) as u8,
                 (6 + channel) as u8,
@@ -273,7 +273,7 @@ fn gather_packed_channel_8(src: &[u8], bytes_per_pixel: usize, channel: usize) -
                 ZERO,
                 ZERO,
                 ZERO,
-            ])) | second.swizzle_relaxed(u8x16::new([
+            ])) | second.shuffle(u8x16::new([
                 ZERO,
                 ZERO,
                 ZERO,
@@ -294,7 +294,7 @@ fn gather_packed_channel_8(src: &[u8], bytes_per_pixel: usize, channel: usize) -
         }
         4 => {
             let second = load(&src[U8_LANES..2 * U8_LANES]);
-            first.swizzle_relaxed(u8x16::new([
+            first.shuffle(u8x16::new([
                 channel as u8,
                 (4 + channel) as u8,
                 (8 + channel) as u8,
@@ -311,7 +311,7 @@ fn gather_packed_channel_8(src: &[u8], bytes_per_pixel: usize, channel: usize) -
                 ZERO,
                 ZERO,
                 ZERO,
-            ])) | second.swizzle_relaxed(u8x16::new([
+            ])) | second.shuffle(u8x16::new([
                 ZERO,
                 ZERO,
                 ZERO,
@@ -909,7 +909,7 @@ fn median_of_speckle_triples_u8x16(
 #[inline(always)]
 fn select_speckle_u8x16(center: u8x16, median: u8x16, threshold: u8x16) -> u8x16 {
     let difference = center.max(median) - center.min(median);
-    difference.simd_ge(threshold).blend(median, center)
+    difference.simd_ge(threshold).select(median, center)
 }
 
 #[inline(always)]
