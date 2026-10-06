@@ -40,8 +40,16 @@
 //!     [--predecode none|refine] [--weak-refine none|default|single]
 //!     [--dark-border on|off] [--max-correction BITS] [--error-correction-percent P]
 //!     [--jsonl OUT] [--losses OUT] [--unmatched OUT] [--unmatched-crops DIR]
-//!     [--sha256-prefix HEX] [--stage-repeat N]
+//!     [--sha256-prefix HEX] [--stage-repeat N] [--max-order-shifts N]
 //! ```
+//!
+//! Corner order: for every id detected exactly once in each of two
+//! consecutive frames, the report counts how often corner 0 moved to another
+//! physical corner (`corner_order`, the reported refined corners, and
+//! `corner_order_integer`, the integer quads; see `order.rs` for the
+//! matching), by `+1`, `+2` or `+3` corners. Every detection should start at
+//! the marker's own top-left corner, so on a real video the count is 0;
+//! `--max-order-shifts N` makes the run fail above `N`.
 //!
 //! Pin it to one core (`taskset -c N`) for timing. The video is read frame by
 //! frame, so it never has to fit in memory; `--runs N` reads it N times and
@@ -77,6 +85,8 @@ use eidos_detectors::aruco::{
 };
 use sha2::{Digest, Sha256};
 
+#[path = "aruco_video_staged/order.rs"]
+mod order;
 #[path = "aruco_video_staged/reference.rs"]
 mod reference;
 
@@ -137,6 +147,8 @@ struct Args {
     unmatched: Option<PathBuf>,
     unmatched_crops: Option<PathBuf>,
     sha256_prefix: Option<String>,
+    /// Fail when more tracked pairs than this shift their corner order.
+    max_order_shifts: Option<usize>,
 }
 
 const USAGE: &str = "aruco_video_staged --video RAW --width W --height H [--stride S] \
@@ -146,7 +158,7 @@ const USAGE: &str = "aruco_video_staged --video RAW --width W --height H [--stri
 [--corners integer|subpixel] [--edge-offset PX] [--predecode none|refine] \
 [--weak-refine none|default|single] [--dark-border on|off] [--max-correction BITS] \
 [--error-correction-percent P] [--jsonl OUT] [--losses OUT] [--unmatched OUT] \
-[--unmatched-crops DIR] [--sha256-prefix HEX] [--stage-repeat N]";
+[--unmatched-crops DIR] [--sha256-prefix HEX] [--stage-repeat N] [--max-order-shifts N]";
 
 fn parse_args() -> BoxResult<Args> {
     let mut video = None;
@@ -180,6 +192,7 @@ fn parse_args() -> BoxResult<Args> {
         unmatched: None,
         unmatched_crops: None,
         sha256_prefix: None,
+        max_order_shifts: None,
     };
     let mut iter = std::env::args().skip(1);
     while let Some(arg) = iter.next() {
@@ -268,6 +281,9 @@ fn parse_args() -> BoxResult<Args> {
                 args.unmatched_crops = Some(PathBuf::from(value("--unmatched-crops")?))
             }
             "--sha256-prefix" => args.sha256_prefix = Some(value("--sha256-prefix")?),
+            "--max-order-shifts" => {
+                args.max_order_shifts = Some(value("--max-order-shifts")?.parse()?)
+            }
             "--help" | "-h" => {
                 println!("{USAGE}");
                 std::process::exit(0);
@@ -353,6 +369,10 @@ struct Accuracy {
     candidate_quads: usize,
     refine_retries: usize,
     refine_retry_decodes: usize,
+    /// Corner-order stability of the reported (refined) corners and of the
+    /// integer quads.
+    order: order::OrderTracker,
+    integer_order: order::OrderTracker,
 }
 
 struct Outputs {
@@ -821,6 +841,19 @@ fn main() -> BoxResult<()> {
     if let Some(frame) = last_frame {
         print_heap(&mut pipeline, &frame)?;
     }
+    if let Some(max) = args.max_order_shifts {
+        let shifted = accuracy
+            .order
+            .counts
+            .shifted()
+            .max(accuracy.integer_order.counts.shifted());
+        if shifted > max {
+            return Err(format!(
+                "{shifted} tracked pairs shifted their corner order, more than --max-order-shifts {max}"
+            )
+            .into());
+        }
+    }
     Ok(())
 }
 
@@ -871,6 +904,23 @@ fn score_frame(
     let kept = &pipeline.validated.kept.items;
     accuracy.detections += kept.len();
     *accuracy.detections_per_frame.entry(kept.len()).or_default() += 1;
+    accuracy.order.push_frame(
+        index,
+        kept.iter().enumerate().map(|(k, detection)| {
+            let corners = pipeline
+                .refined
+                .items
+                .get(k)
+                .map(|refined| refined.corners.map(|p| [p.x, p.y]))
+                .unwrap_or_else(|| corners_f32(&detection.quad));
+            (detection.id, corners)
+        }),
+    );
+    accuracy.integer_order.push_frame(
+        index,
+        kept.iter()
+            .map(|detection| (detection.id, corners_f32(&detection.quad))),
+    );
 
     if let Some(out) = outputs.jsonl.as_mut() {
         let markers: Vec<String> = kept
@@ -1152,6 +1202,8 @@ fn print_report(
             accuracy.refine_retries, accuracy.refine_retry_decodes
         );
     }
+    println!("corner_order {}", accuracy.order.counts);
+    println!("corner_order_integer {}", accuracy.integer_order.counts);
     if have_reference {
         println!(
             "reference_tags {}  found {}  unmatched {} (on another reference tag {})  duplicates {}",
