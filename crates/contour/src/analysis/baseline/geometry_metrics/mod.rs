@@ -126,15 +126,9 @@ pub(crate) fn douglas_peucker(points: &[PointI], epsilon: f32, out: &mut Vec<Poi
     } else {
         let line_len_sq = dx * dx + dy * dy;
         let line_term = (last.x as f32 * first.y as f32) - (last.y as f32 * first.x as f32);
-        let mut max_numerator_sq = 0.0f32;
-        for (i, point) in points.iter().enumerate().take(points.len() - 1).skip(1) {
-            let numerator = ((dy * point.x as f32) - (dx * point.y as f32) + line_term).abs();
-            let numerator_sq = numerator * numerator;
-            if numerator_sq > max_numerator_sq {
-                max_numerator_sq = numerator_sq;
-                index = i;
-            }
-        }
+        let (max_numerator_sq, farthest) =
+            farthest_from_line(&points[1..points.len() - 1], dx, dy, line_term);
+        index = farthest + 1;
         max_numerator_sq > epsilon_sq * line_len_sq
     };
 
@@ -146,6 +140,61 @@ pub(crate) fn douglas_peucker(points: &[PointI], epsilon: f32, out: &mut Vec<Poi
         out.push(first);
         out.push(last);
     }
+}
+
+/// Lanes of [`farthest_from_line`].
+const LINE_LANES: usize = 8;
+
+/// The largest squared line numerator `|dy * x - dx * y + line_term|^2`
+/// over `points` and the first index that reaches it (0 when none is above
+/// zero), the same values and index as one scan with a strict `>`: each of
+/// [`LINE_LANES`] lanes keeps its first maximum, the lowest index among the
+/// lanes holding the overall maximum is the first one, and the remainder is
+/// scanned after them. Every numerator is computed with the scan's own
+/// operations, so no value changes; the lanes are independent selects
+/// instead of one compare-and-branch chain whose outcome follows the
+/// contour.
+#[inline]
+fn farthest_from_line(points: &[PointI], dx: f32, dy: f32, line_term: f32) -> (f32, usize) {
+    let numerator_sq = |point: PointI| {
+        let numerator = ((dy * point.x as f32) - (dx * point.y as f32) + line_term).abs();
+        numerator * numerator
+    };
+    let chunks = points.chunks_exact(LINE_LANES);
+    let remainder = chunks.remainder();
+    let mut lane_max = [0.0f32; LINE_LANES];
+    let mut lane_index = [0u32; LINE_LANES];
+    for (chunk_index, chunk) in chunks.enumerate() {
+        let base = (chunk_index * LINE_LANES) as u32;
+        for lane in 0..LINE_LANES {
+            let value = numerator_sq(chunk[lane]);
+            let above = value > lane_max[lane];
+            lane_max[lane] = if above { value } else { lane_max[lane] };
+            lane_index[lane] = if above {
+                base + lane as u32
+            } else {
+                lane_index[lane]
+            };
+        }
+    }
+    let mut max = 0.0f32;
+    let mut index = 0usize;
+    for lane in 0..LINE_LANES {
+        let at = lane_index[lane] as usize;
+        if lane_max[lane] > max || (lane_max[lane] == max && max > 0.0 && at < index) {
+            max = lane_max[lane];
+            index = at;
+        }
+    }
+    let offset = points.len() - remainder.len();
+    for (i, point) in remainder.iter().enumerate() {
+        let value = numerator_sq(*point);
+        if value > max {
+            max = value;
+            index = offset + i;
+        }
+    }
+    (max, index)
 }
 
 #[inline(always)]
@@ -268,5 +317,65 @@ pub(crate) fn measure_contour(contour: &Contour) -> ContourMeasurement {
     ContourMeasurement {
         bounds,
         point_count: contour.points.len(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The one-scan reference of [`farthest_from_line`].
+    fn farthest_scan(points: &[PointI], dx: f32, dy: f32, line_term: f32) -> (f32, usize) {
+        let (mut max, mut index) = (0.0f32, 0usize);
+        for (i, point) in points.iter().enumerate() {
+            let numerator = ((dy * point.x as f32) - (dx * point.y as f32) + line_term).abs();
+            let value = numerator * numerator;
+            if value > max {
+                max = value;
+                index = i;
+            }
+        }
+        (max, index)
+    }
+
+    #[test]
+    fn lane_scan_matches_one_scan_with_ties() {
+        let mut state = 0x2545_f491_4f6c_dd1du64;
+        let mut next = |bound: u32| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            (state % u64::from(bound)) as i32
+        };
+        for case in 0..4000 {
+            let len = 1 + next(70) as usize;
+            // Small coordinates: many points on the line and many equal
+            // distances, so ties across lanes and the remainder are common.
+            let spread = if case % 2 == 0 { 4 } else { 300 };
+            let points: Vec<PointI> = (0..len)
+                .map(|_| PointI {
+                    x: next(spread),
+                    y: next(spread),
+                })
+                .collect();
+            let (a, b) = (
+                PointI {
+                    x: next(spread),
+                    y: next(spread),
+                },
+                PointI {
+                    x: next(spread),
+                    y: next(spread),
+                },
+            );
+            let (dx, dy) = ((b.x - a.x) as f32, (b.y - a.y) as f32);
+            let line_term = (b.x as f32 * a.y as f32) - (b.y as f32 * a.x as f32);
+            let expected = farthest_scan(&points, dx, dy, line_term);
+            let actual = farthest_from_line(&points, dx, dy, line_term);
+            assert_eq!(actual.0.to_bits(), expected.0.to_bits(), "case {case}");
+            if expected.0 > 0.0 {
+                assert_eq!(actual.1, expected.1, "case {case} {points:?}");
+            }
+        }
     }
 }
