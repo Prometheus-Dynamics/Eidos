@@ -110,6 +110,12 @@ impl Quads {
 }
 
 /// Decoded markers (`eidos:detections`) in full-resolution frame pixels.
+///
+/// Every detection's corners, integer and sub-pixel, are in marker order:
+/// corner 0 is the marker's own top-left corner, then top-right,
+/// bottom-right and bottom-left, clockwise on screen, whatever the marker's
+/// rotation in the image; `rotation` is relative to those corners, so 0
+/// (see `eidos_aruco::marker_order`). [`RefinedCorners`] keep that order.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Detections {
     pub detections: ArucoDetections,

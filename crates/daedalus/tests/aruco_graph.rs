@@ -305,3 +305,196 @@ fn templates_are_documents_that_compile() {
         assert_eq!(output.detections.items.len(), output.refined.items.len());
     }
 }
+
+/// Markers of `kind` drawn rotated by the given angles (clockwise on
+/// screen, 4x4 supersampled), with a white quiet zone on a grey background,
+/// and each marker's outer corners in marker order: the marker's own
+/// top-left, top-right, bottom-right and bottom-left corners.
+fn rotated_marker_scene(
+    kind: ArucoDictionaryKind,
+    markers: &[(u32, f32, (f32, f32))],
+    cell: f32,
+) -> (FrameLease, Vec<(u32, [eidos_aruco::PointF; 4])>) {
+    use eidos_test_fixtures::{FixtureSize, FrameFixture};
+    let (width, height) = (640u32, 400u32);
+    let dict = eidos_aruco::dictionary(kind);
+    let cells = usize::from(dict.marker_size) + 2;
+    let side = cells as f32 * cell;
+    let half = side / 2.0;
+    let placed: Vec<_> = markers
+        .iter()
+        .map(|&(id, degrees, centre)| {
+            let grid = eidos_aruco::BitGrid::from_marker(dict, id, 0).expect("marker grid");
+            let (sin, cos) = degrees.to_radians().sin_cos();
+            (id, grid, sin, cos, centre)
+        })
+        .collect();
+    let truth = placed
+        .iter()
+        .map(|(id, _, sin, cos, (cx, cy))| {
+            let corners = [(0.0, 0.0), (side, 0.0), (side, side), (0.0, side)].map(|(u, v)| {
+                let (du, dv) = (u - half, v - half);
+                eidos_aruco::PointF {
+                    x: cx + cos * du - sin * dv,
+                    y: cy + sin * du + cos * dv,
+                }
+            });
+            (*id, corners)
+        })
+        .collect();
+    let mut frame = FrameFixture::new(FixtureSize { width, height })
+        .build()
+        .expect("frame");
+    frame
+        .visible_rows_mut(0)
+        .expect("rows")
+        .for_each_row_mut(|y, mut row| {
+            for (x, value) in row.data()[..width as usize].iter_mut().enumerate() {
+                let mut sum = 0.0f32;
+                for sy in 0..4 {
+                    for sx in 0..4 {
+                        let px = x as f32 + (sx as f32 + 0.5) / 4.0 - 0.5;
+                        let py = y as f32 + (sy as f32 + 0.5) / 4.0 - 0.5;
+                        let mut sample = 170.0;
+                        for (_, grid, sin, cos, (cx, cy)) in &placed {
+                            let (dx, dy) = (px - cx, py - cy);
+                            let (u, v) = (cos * dx + sin * dy + half, -sin * dx + cos * dy + half);
+                            let quiet = 2.0 * cell;
+                            if u <= -quiet || v <= -quiet || u >= side + quiet || v >= side + quiet
+                            {
+                                continue;
+                            }
+                            sample = if u < 0.0 || v < 0.0 || u >= side || v >= side {
+                                235.0
+                            } else {
+                                let (gx, gy) = ((u / cell) as usize, (v / cell) as usize);
+                                let border =
+                                    gx == 0 || gy == 0 || gx == cells - 1 || gy == cells - 1;
+                                if !border && grid.bit(gx - 1, gy - 1) {
+                                    235.0
+                                } else {
+                                    20.0
+                                }
+                            };
+                        }
+                        sum += sample;
+                    }
+                }
+                *value = (sum / 16.0).round() as u8;
+            }
+        });
+    (frame, truth)
+}
+
+#[track_caller]
+fn assert_marker_order(
+    corners: [eidos_aruco::PointF; 4],
+    truth: [eidos_aruco::PointF; 4],
+    tolerance: f32,
+    what: &str,
+) {
+    for (i, (corner, expected)) in corners.iter().zip(truth).enumerate() {
+        let distance = (corner.x - expected.x).hypot(corner.y - expected.y);
+        assert!(
+            distance <= tolerance,
+            "{what}: corner {i} at {corner:?}, the marker's corner {i} is at {expected:?} \
+             (all {corners:?}, truth {truth:?})"
+        );
+    }
+}
+
+#[test]
+fn detector_outputs_report_corners_in_marker_order() {
+    // Corner 0 of every output (the integer quads and sub-pixel corners of
+    // `detections`, `refined_corners`) is the marker's own top-left corner,
+    // then clockwise, at any rotation in the image.
+    let registry = registry();
+    for (kind, dictionary, ids) in [
+        (
+            ArucoDictionaryKind::AprilTag36h11,
+            Dictionary::AprilTag36h11,
+            [5u32, 120, 300],
+        ),
+        (
+            ArucoDictionaryKind::Aruco4x4_50,
+            Dictionary::Aruco4x4_50,
+            [3, 10, 17],
+        ),
+    ] {
+        let mut host = compile(
+            &registry,
+            detector_graph(&registry, &DetectorTemplate::aruco(dictionary)).expect("graph"),
+        );
+        for angles in [
+            [0.0f32, 90.0, 180.0],
+            [270.0, 23.0, 151.0],
+            [45.0, 208.0, 333.0],
+            [97.0, 266.0, 3.0],
+        ] {
+            let placements: Vec<_> = ids
+                .iter()
+                .zip(angles)
+                .zip([(110.0, 200.0), (320.0, 200.0), (530.0, 200.0)])
+                .map(|((&id, degrees), centre)| (id, degrees, centre))
+                .collect();
+            let (frame, truth) = rotated_marker_scene(kind, &placements, 9.0);
+            let frame = Arc::new(with_half_level(frame));
+            host.push_payload(
+                ports::FRAME,
+                styx_core::daedalus::shared_frame_payload(Arc::clone(&frame)),
+            );
+            host.tick().expect("tick");
+            let detections = host
+                .take_payload(ports::DETECTIONS)
+                .expect("detections output")
+                .get_ref::<eidos_daedalus::types::Detections>()
+                .expect("detections payload")
+                .clone();
+            let refined = host
+                .take_payload(ports::REFINED_CORNERS)
+                .expect("refined output")
+                .get_ref::<eidos_daedalus::types::RefinedCorners>()
+                .expect("refined payload")
+                .corners
+                .clone();
+            assert_eq!(
+                detections.detections.items.len(),
+                truth.len(),
+                "{kind:?} {angles:?}: {:?}",
+                detections.detections
+            );
+            let subpixel = detections.subpixel_corners().expect("sub-pixel corners");
+            for (k, detection) in detections.detections.items.iter().enumerate() {
+                let what = format!("{kind:?} {angles:?} id {}", detection.id);
+                let (_, expected) = truth
+                    .iter()
+                    .find(|(id, _)| *id == detection.id)
+                    .expect("a placed id");
+                assert_eq!(detection.rotation, 0, "{what}");
+                let integer = detection.quad.corners.map(|p| eidos_aruco::PointF {
+                    x: p.x as f32,
+                    y: p.y as f32,
+                });
+                // Corners from the half-size search are a pixel or two off at
+                // 45 degrees; a wrong order would be a whole side (72 px) off.
+                assert_marker_order(integer, *expected, 3.0, &format!("{what} integer"));
+                assert_marker_order(
+                    subpixel.items[k].corners,
+                    *expected,
+                    3.0,
+                    &format!("{what} sub-pixel"),
+                );
+                assert_marker_order(
+                    refined.items[k].corners,
+                    *expected,
+                    1.5,
+                    &format!("{what} refined"),
+                );
+                assert_eq!(
+                    refined.items[k].marker_order(detection.rotation),
+                    refined.items[k].corners
+                );
+            }
+        }
+    }
+}

@@ -103,6 +103,20 @@ with the level's pixel centres), which decode samples at, and validation
 and refinement start from; without them small markers found on the
 half-size level are sampled about 1.5 px off.
 
+**Corner order.** Every detection the graph outputs lists its corners in
+marker order, the ArUco/AprilTag and OpenCV convention: corner 0 is the
+marker's own top-left corner, then top-right, bottom-right and
+bottom-left, clockwise on screen (`y` down), whatever the marker's
+rotation in the image. The quads from `aruco.quads*` start at whichever
+corner the contour reached first and may run either way; `aruco.decode`
+(and `aruco.decode_bit_grids`) makes each one clockwise, decodes it and
+applies the decoded rotation to the integer and sub-pixel corners alike,
+so `detections`, `refined_corners` and `poses` follow the same physical
+corner from frame to frame. A detection's `rotation` is relative to its
+reported corners and is therefore always 0. Before this, `detections`
+carried the candidate quad's corner order and the decoded rotation
+relative to it, and corner 0 moved between frames.
+
 **Node state.** Each node keeps its stage object (rebuilt only when its
 config changes), scratch and outputs in its node state. Outputs are pooled
 `Arc`s that a node rewrites once the graph has dropped them, so a running
@@ -445,7 +459,7 @@ converting.
 | `eidos:mask` | `types::Mask` | opaque, inspected | A `MaskFrame` (255 foreground) and its `PyramidPlacement` |
 | `eidos:runs` | `types::Runs` | opaque, inspected | A `CompactRunImage` of the same foreground and its placement |
 | `eidos:quads` | `types::Quads` | structured | `ArucoQuads` in full-frame pixels, their sub-pixel corners (or none), and the frame size |
-| `eidos:detections` | `types::Detections` | structured | `ArucoDetections` (id, rotation, Hamming distance, corners), their sub-pixel corners (or none), and the frame size |
+| `eidos:detections` | `types::Detections` | structured | `ArucoDetections` (id, rotation, Hamming distance, corners in marker order), their sub-pixel corners (or none) in the same order, and the frame size |
 | `eidos:rejected_markers` | `types::RejectedMarkers` | structured | Each rejected detection, its input index and gate |
 | `eidos:refined_corners` | `types::RefinedCorners` | structured | `RefinedCorners`, parallel to the detections |
 | `eidos:tag_poses` | `types::TagPoses` | structured | Id, translation and rotation quaternion per tag |
@@ -494,4 +508,5 @@ otherwise.
 `crates/daedalus/tests/aruco_graph.rs` feeds the templates and groups frames
 and checks they produce exactly what the stages produce when called
 directly: synthetic 4x4_50 and 36h11 scenes, and the committed 16h5 camera
-fixtures in `testing/aruco16h5_webcam_cases`.
+fixtures in `testing/aruco16h5_webcam_cases`. It also checks the corner
+order of every output on markers drawn at a range of rotations.

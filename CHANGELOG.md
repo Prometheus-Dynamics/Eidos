@@ -6,6 +6,43 @@ The format is based on Keep a Changelog and Eidos follows Semantic Versioning.
 
 ## [Unreleased]
 
+- **Behaviour change, ArUco/AprilTag corner order (all callers of the
+  decoders):** every detection now reports its corners in marker order,
+  the ArUco/AprilTag and OpenCV convention: corner 0 is the marker's own
+  top-left corner, then top-right, bottom-right and bottom-left, clockwise
+  on screen, whatever the marker's rotation in the image. Before,
+  `QuadDetectionDecoder` (all of `apply`, `apply_into`,
+  `apply_subpixel_into`, serial and rayon) and `aruco.decode_bit_grids`
+  reported the candidate quad's corner order, which starts wherever the
+  contour trace began, together with the decoded rotation relative to it;
+  nothing in the staged chain applied that rotation, so corner 0 of the
+  integer quad, the sub-pixel corners, the refined corners and the poses
+  moved between physical corners from frame to frame (235 of 3258
+  consecutive same-id pairs on the 36h11 robot video; the decoded rotation
+  itself was right in every frame). Now the decoders make each quad
+  clockwise (`clockwise_corners`, `clockwise_quad`: hole contours come
+  counter-clockwise from the quad search, and a counter-clockwise reading
+  is the mirror image), decode, and apply the rotation once
+  (`marker_order`) to the integer and sub-pixel corners alike. **The
+  reported `rotation` is now always 0** for decoder outputs, since it is
+  relative to the reported corners: callers that reordered corners with
+  `RefinedQuad::marker_order(rotation)` or their own `rotation` shift get
+  the same result as before (the identity now); callers that used the
+  corners as reported now get marker order instead of the quad's order.
+  `MarkerValidator`, `CornerRefiner` and `TagPoseEstimator` keep the order
+  they are given; the Daedalus `Detections`/`RefinedCorners` outputs follow.
+  The low-level `QuadDecoder`/`DecodedMarker` rotation is unchanged (relative
+  to the grid as sampled). Which tags are detected does not change: 3034 of
+  3149 found and 497 unmatched on the robot video, identical corners up to
+  order, 0 false positives on the replay sets (whose truth corners now
+  match at shift 0 for every detection), the negative fixture rejected.
+  Counter-clockwise candidates now sample the right way round, which adds
+  13 weak-decode retries over the video's 2042 frames (no new decodes).
+  `aruco_video_staged` reports `corner_order` shift counts of tracked tags
+  (and fails above `--max-order-shifts N`); unit, pipeline (integer,
+  sub-pixel, weak refine, hull fallback, both mask routes) and Daedalus
+  graph tests check the order on markers drawn at many rotations.
+
 - `daedalus-rs` 3.0.0 (Daedalus `dev`, tag `v3.0.0`, locked at e7e88fc),
   with the same spec as Styx's; Styx `dev` is locked at 3ab3707, its own
   Daedalus 3.0.0 bump, so both share one `daedalus-rs`. `eidos-daedalus` needed no source changes: the 3.0 API was already
