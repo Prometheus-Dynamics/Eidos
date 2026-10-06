@@ -562,7 +562,6 @@ fn otsu_grid_decode(
 
 /// [`otsu_grid_decode`], lapping `clock` into `phases` after the Otsu level
 /// (and border gate) and after the dictionary lookup.
-#[inline(always)]
 fn otsu_grid_decode_timed<C: eidos_core::stage_timing::StageLap>(
     decoder: &QuadDecoder,
     grid: &[u8],

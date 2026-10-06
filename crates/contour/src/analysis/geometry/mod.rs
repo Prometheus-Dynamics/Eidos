@@ -291,7 +291,6 @@ fn approximate_quad_douglas_peucker_with_rejection(
 
 /// [`approximate_quad_douglas_peucker_with_rejection`], lapping `clock` into
 /// `phases` after Douglas-Peucker and after the hull fallback.
-#[inline(always)]
 fn approximate_quad_douglas_peucker_timed<C: eidos_core::stage_timing::StageLap>(
     contour: &Contour,
     config: DouglasPeuckerConfig,

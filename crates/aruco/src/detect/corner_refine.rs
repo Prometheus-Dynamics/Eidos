@@ -298,7 +298,6 @@ fn refine_pass(
 /// [`refine_pass`], lapping `clock` into `phases` after each side's edge
 /// profiles, after each line fit and after the intersections; counts the
 /// profile loads when the clock is live.
-#[inline(always)]
 fn refine_pass_timed<C: StageLapLive>(
     plane: StridedLuma<'_>,
     corners: [PointF; 4],
