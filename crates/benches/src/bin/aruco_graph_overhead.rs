@@ -53,9 +53,10 @@
 //! Daedalus is adding a rolling per-frame overhead report
 //! (`HostGraph::frame_overhead()`, `last_frame_tick()`) with the tick split
 //! into inject/inputs/adapters/handlers/drain/dispatch and runtime copy and
-//! allocation counters. TODO: read those once a released Daedalus has
-//! them; until then this bench derives the overhead from `ExecutionTelemetry`
-//! (per-tick, which itself allocates).
+//! allocation counters. TODO: read those once Eidos is on that Daedalus;
+//! until then this bench derives the overhead from `ExecutionTelemetry`
+//! (per-tick, which itself allocates), all of it in `tick_sample`, the one
+//! place that changes.
 
 use std::{
     collections::BTreeMap,
@@ -372,6 +373,69 @@ fn node_copies(telemetry: &ExecutionTelemetry) -> (u64, u64) {
     (count, bytes)
 }
 
+/// What one tick cost, read from the runtime: the seam between this bench
+/// and Daedalus's counters. Today it reads the per-tick
+/// `ExecutionTelemetry` (Daedalus e7e88fc); once Eidos is on a Daedalus with
+/// `HostGraph::last_frame_tick()` / `frame_overhead()`, only this reader
+/// changes (TODO: switch after the dependency upgrade).
+struct TickSample {
+    /// The executor's `graph_duration`.
+    tick: u64,
+    /// Sum of the nodes' `handler_duration`.
+    handlers: u64,
+    /// The executor's `unattributed_runtime_duration`.
+    unattributed: u64,
+    /// Handler time per node label.
+    nodes: BTreeMap<String, u64>,
+    /// The nodes' `eidos.stage` records, as JSON (`stage-timing` builds).
+    records: Vec<(String, String)>,
+    /// The nodes' `Duration` custom metrics (`eidos.<stage>.<sub-step>`).
+    sub_steps: Vec<(String, u64)>,
+    edges: EdgeTotals,
+    /// Copies the Eidos nodes made (`eidos.copies`, `eidos.copy_bytes`).
+    copies: u64,
+    copy_bytes: u64,
+}
+
+fn tick_sample(telemetry: &ExecutionTelemetry, labels: &[String]) -> TickSample {
+    let mut handlers = 0u64;
+    let mut nodes = BTreeMap::new();
+    let mut records = Vec::new();
+    let mut sub_steps = Vec::new();
+    for (node, metrics) in telemetry.node_metrics.iter() {
+        let handler = ns(metrics.handler_duration);
+        handlers += handler;
+        let label = labels
+            .get(node)
+            .cloned()
+            .unwrap_or_else(|| format!("node{node}"));
+        for (name, value) in &metrics.custom {
+            match value {
+                CustomMetricValue::Json(record) if name == "eidos.stage" => {
+                    records.push((label.clone(), record.to_string()));
+                }
+                CustomMetricValue::Duration(duration) => {
+                    sub_steps.push((format!("{label} {name}"), ns(*duration)));
+                }
+                _ => {}
+            }
+        }
+        nodes.insert(label, handler);
+    }
+    let (copies, copy_bytes) = node_copies(telemetry);
+    TickSample {
+        tick: ns(telemetry.graph_duration),
+        handlers,
+        unattributed: ns(telemetry.unattributed_runtime_duration),
+        nodes,
+        records,
+        sub_steps,
+        edges: edge_totals(telemetry),
+        copies,
+        copy_bytes,
+    }
+}
+
 fn read_frame(file: &mut impl Read, buffer: &mut [u8]) -> BoxResult<bool> {
     let mut filled = 0usize;
     while filled < buffer.len() {
@@ -509,44 +573,26 @@ fn main() -> BoxResult<()> {
                 if actual != expected {
                     graph.mismatches += 1;
                 }
-                let mut handlers = 0u64;
-                let mut nodes = BTreeMap::new();
-                let mut records = Vec::new();
-                let mut sub_steps = Vec::new();
-                for (node, metrics) in telemetry.node_metrics.iter() {
-                    let handler = ns(metrics.handler_duration);
-                    handlers += handler;
-                    let label = graph
-                        .labels
-                        .get(node)
-                        .cloned()
-                        .unwrap_or_else(|| format!("node{node}"));
-                    // The nodes' stage records (`stage-timing` builds).
-                    for (name, value) in &metrics.custom {
-                        match value {
-                            CustomMetricValue::Json(record) if name == "eidos.stage" => {
-                                records.push((label.clone(), record.to_string()));
-                            }
-                            CustomMetricValue::Duration(duration) => {
-                                sub_steps.push((format!("{label} {name}"), ns(*duration)));
-                            }
-                            _ => {}
-                        }
-                    }
-                    nodes.insert(label, handler);
-                }
+                let TickSample {
+                    tick,
+                    handlers,
+                    unattributed,
+                    nodes,
+                    records,
+                    sub_steps,
+                    edges,
+                    copies,
+                    copy_bytes,
+                } = tick_sample(&telemetry, &graph.labels);
                 for (name, value) in sub_steps {
                     graph.push_series(&format!("record {name}"), value);
                 }
-                let tick = ns(telemetry.graph_duration);
-                let edges = edge_totals(&telemetry);
-                let (copies, copy_bytes) = node_copies(&telemetry);
                 graph.push_series("wall", wall);
                 graph.push_series("handlers", handlers);
                 graph.push_series("overhead (wall - handlers)", wall.saturating_sub(handlers));
                 graph.push_series("tick", tick);
                 graph.push_series("tick - handlers", tick.saturating_sub(handlers));
-                graph.push_series("unattributed", ns(telemetry.unattributed_runtime_duration));
+                graph.push_series("unattributed", unattributed);
                 graph.push_series("vs bare (wall - bare)", wall.saturating_sub(bare_ns));
                 for (label, value) in &nodes {
                     graph.push_series(&format!("node {label}"), *value);
@@ -576,7 +622,7 @@ fn main() -> BoxResult<()> {
                         graph.name,
                         wall.saturating_sub(handlers),
                         tick.saturating_sub(handlers),
-                        ns(telemetry.unattributed_runtime_duration),
+                        unattributed,
                     );
                     for (k, (label, value)) in nodes.iter().enumerate() {
                         let comma = if k > 0 { "," } else { "" };
