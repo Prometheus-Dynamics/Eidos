@@ -27,6 +27,9 @@ eidos-sampling = { workspace = true, features = ["std"] }
 serde.workspace = true
 styx-core = { workspace = true, features = ["std", "neon", "x86", "daedalus"] }
 thiserror.workspace = true
+# `stage-timing` only: the nodes' `eidos.stage` Json metric. `alloc`, as
+# Daedalus has it (see the dev-dependency below).
+serde_json = { version = "1.0.149", default-features = false, features = ["alloc"], optional = true }
 
 [dev-dependencies]
 # `alloc` only, like Daedalus: `std` would change the features of a crate
@@ -41,6 +44,9 @@ default = []
 # Load-test support for the `cdylib` export (`eidos-daedalus-plugin`): the
 # host side of Daedalus's native plugin loader.
 dylib = ["daedalus/dylib-plugins"]
+# Stage records of the ArUco nodes as custom node metrics (sub-step times,
+# bytes, scratch, copies; see `docs/stage-timing.md`).
+stage-timing = ["eidos-aruco/stage-timing", "eidos-detectors/stage-timing", "dep:serde_json"]
 rayon = [
     "eidos-aruco/rayon",
     "eidos-color/rayon",

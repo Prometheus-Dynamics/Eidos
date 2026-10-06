@@ -4,15 +4,18 @@
 use std::sync::Arc;
 
 use daedalus::macros::node;
-use daedalus::runtime::NodeError;
+use daedalus::runtime::{ExecutionContext, NodeError};
 use daedalus::{DaedalusToValue, NodeConfig};
 use eidos_aruco::{ArucoMaskPrep, ArucoMaskPrepArgs, ArucoMaskPrepConfig};
 use eidos_core::{BufferPool, EidosError, FrameLease};
 use eidos_mask::AdaptiveThresholdConfig;
 use styx_core::buffer::box_downscale_luma_in;
 
+use super::telemetry::{NodeTelemetry, StageReport, plane_pixels};
 use crate::support::{CachedStage, OutputPool, frame_size, node_error};
 use crate::types::{Mask, PyramidPlacement, Runs};
+use eidos_aruco::{StageBytes, StageSub};
+use eidos_core::stage_timing::CopyStats;
 
 /// Row alignment of the levels the node downscales itself.
 const LEVEL_STRIDE_ALIGNMENT: usize = 64;
@@ -84,6 +87,10 @@ impl MaskPrepConfig {
 pub(crate) struct LevelSource {
     pool: BufferPool,
     levels: Vec<FrameLease>,
+    /// The levels the last call downscaled itself (the software pyramid,
+    /// when the frame has no companion): count, bytes and, with
+    /// `stage-timing`, time.
+    pub(crate) copies: CopyStats,
 }
 
 impl Default for LevelSource {
@@ -91,6 +98,7 @@ impl Default for LevelSource {
         Self {
             pool: BufferPool::lazy(0, 4),
             levels: Vec::new(),
+            copies: CopyStats::default(),
         }
     }
 }
@@ -104,6 +112,7 @@ impl LevelSource {
     ) -> Result<(&'a FrameLease, PyramidPlacement), EidosError> {
         // Dropping last frame's levels returns their buffers to the pool.
         self.levels.clear();
+        self.copies = CopyStats::default();
         let (frame_width, frame_height) = frame_size(frame);
         let placement = |level: u8, plane: &FrameLease| {
             let (width, height) = frame_size(plane);
@@ -131,12 +140,19 @@ impl LevelSource {
             })
             .unwrap_or((0, frame));
         for _ in start_level..level {
+            #[cfg(feature = "stage-timing")]
+            let copy_start = eidos_core::time::Instant::now();
             let next = match self.levels.last() {
                 Some(previous) => {
                     box_downscale_luma_in(previous, LEVEL_STRIDE_ALIGNMENT, &self.pool)?
                 }
                 None => box_downscale_luma_in(start, LEVEL_STRIDE_ALIGNMENT, &self.pool)?,
             };
+            #[cfg(feature = "stage-timing")]
+            let copy_ns = copy_start.elapsed().as_nanos().min(u128::from(u64::MAX)) as u64;
+            #[cfg(not(feature = "stage-timing"))]
+            let copy_ns = 0;
+            self.copies.add(plane_pixels(&next) as usize, copy_ns);
             self.levels.push(next);
         }
         match self.levels.last() {
@@ -151,6 +167,7 @@ pub struct MaskPrepState {
     stage: CachedStage<MaskPrepConfig, ArucoMaskPrep>,
     source: LevelSource,
     outputs: OutputPool<Mask>,
+    telemetry: NodeTelemetry,
 }
 
 /// Thresholds a pyramid level of `frame` into a byte mask (`eidos:mask`).
@@ -165,17 +182,20 @@ pub fn mask_prep(
     frame: &FrameLease,
     config: MaskPrepConfig,
     state: &mut MaskPrepState,
+    ctx: &ExecutionContext,
 ) -> Result<Arc<Mask>, NodeError> {
     let MaskPrepState {
         stage,
         source,
         outputs,
+        telemetry,
     } = state;
+    let start = telemetry.start();
     let prep = stage.get(config, |config| ArucoMaskPrep::new(config.stage_config()));
     let (plane, placement) = source
         .select(frame, config.pyramid_level, config.downscale_missing)
         .map_err(node_error)?;
-    outputs
+    let mask = outputs
         .fill(
             || {
                 Ok(Mask {
@@ -194,7 +214,23 @@ pub fn mask_prep(
                 })
             },
         )
-        .map_err(node_error)
+        .map_err(node_error)?;
+    telemetry.record(ctx, start, "mask", Some(frame), || {
+        let pixels = u64::from(placement.width) * u64::from(placement.height);
+        let (live, capacity) = prep.scratch_bytes();
+        let mut report = StageReport::new(
+            StageSub::None,
+            StageBytes {
+                read: pixels,
+                written: pixels,
+                scratch_in_use: live as u64,
+            },
+            capacity,
+        );
+        report.copies = source.copies;
+        report
+    });
+    Ok(mask)
 }
 
 #[derive(Default)]
@@ -202,6 +238,7 @@ pub struct MaskPrepRunsState {
     stage: CachedStage<MaskPrepConfig, ArucoMaskPrep>,
     source: LevelSource,
     outputs: OutputPool<Runs>,
+    telemetry: NodeTelemetry,
 }
 
 /// Thresholds a pyramid level of `frame` straight into foreground runs
@@ -218,17 +255,20 @@ pub fn mask_prep_runs(
     frame: &FrameLease,
     config: MaskPrepConfig,
     state: &mut MaskPrepRunsState,
+    ctx: &ExecutionContext,
 ) -> Result<Arc<Runs>, NodeError> {
     let MaskPrepRunsState {
         stage,
         source,
         outputs,
+        telemetry,
     } = state;
+    let start = telemetry.start();
     let prep = stage.get(config, |config| ArucoMaskPrep::new(config.stage_config()));
     let (plane, placement) = source
         .select(frame, config.pyramid_level, config.downscale_missing)
         .map_err(node_error)?;
-    outputs
+    let runs = outputs
         .fill(
             || Ok(Runs::default()),
             |runs| {
@@ -236,5 +276,20 @@ pub fn mask_prep_runs(
                 prep.apply_runs_into(plane, &mut runs.runs)
             },
         )
-        .map_err(node_error)
+        .map_err(node_error)?;
+    telemetry.record(ctx, start, "mask", Some(frame), || {
+        let (live, capacity) = prep.scratch_bytes();
+        let mut report = StageReport::new(
+            StageSub::Mask(prep.last_substage_ns()),
+            StageBytes {
+                read: u64::from(placement.width) * u64::from(placement.height),
+                written: runs.runs.used_bytes() as u64,
+                scratch_in_use: live as u64,
+            },
+            capacity + runs.runs.retained_bytes(),
+        );
+        report.copies = source.copies;
+        report
+    });
+    Ok(runs)
 }

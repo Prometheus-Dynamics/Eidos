@@ -5,15 +5,17 @@
 use std::sync::Arc;
 
 use daedalus::macros::node;
-use daedalus::runtime::NodeError;
+use daedalus::runtime::{ExecutionContext, NodeError};
 use daedalus::{DaedalusToValue, NodeConfig};
 use eidos_aruco::{
     ArucoQuads, CandidateQuadFinder, CandidateQuadFinderArgs, CandidateQuadFinderConfig,
     RefinedCorners, SUBPIXEL_QUAD_EDGE_OFFSET, rescale_quads_subpixel, scale_coord_between_levels,
 };
 
+use super::telemetry::{NodeTelemetry, StageReport};
 use crate::support::{CachedStage, OutputPool, node_error};
 use crate::types::{Mask, PyramidPlacement, Quads, Runs};
+use eidos_aruco::{ArucoQuad, RefinedQuad, StageBytes, StageSub};
 
 /// Candidate quad search (`CandidateQuadFinder`). Sizes are in pixels of
 /// the plane the mask or runs were computed on.
@@ -154,6 +156,17 @@ pub fn rescale_quads_to_frame(quads: &mut ArucoQuads, placement: &PyramidPlaceme
 pub struct QuadsState {
     stage: CachedStage<QuadConfig, CandidateQuadFinder>,
     outputs: OutputPool<Quads>,
+    telemetry: NodeTelemetry,
+}
+
+/// Output bytes and capacity of `quads`.
+#[cfg_attr(not(feature = "stage-timing"), allow(dead_code))]
+fn quads_bytes(quads: &Quads) -> (u64, usize) {
+    let written = quads.quads.items.len() * size_of::<ArucoQuad>()
+        + quads.subpixel.items.len() * size_of::<RefinedQuad>();
+    let capacity = quads.quads.items.capacity() * size_of::<ArucoQuad>()
+        + quads.subpixel.items.capacity() * size_of::<RefinedQuad>();
+    (written as u64, capacity)
 }
 
 /// Candidate quads of a byte mask (`eidos:mask` to `eidos:quads`).
@@ -168,8 +181,14 @@ pub fn quads(
     mask: &Mask,
     config: QuadConfig,
     state: &mut QuadsState,
+    ctx: &ExecutionContext,
 ) -> Result<Arc<Quads>, NodeError> {
-    let QuadsState { stage, outputs } = state;
+    let QuadsState {
+        stage,
+        outputs,
+        telemetry,
+    } = state;
+    let start = telemetry.start();
     let finder = stage.get(config, |config| {
         CandidateQuadFinder::new(config.stage_config())
     });
@@ -177,7 +196,7 @@ pub fn quads(
         .apply(CandidateQuadFinderArgs { mask: &mask.mask })
         .map_err(node_error)?;
     let placement = mask.placement;
-    outputs.fill::<NodeError>(
+    let out = outputs.fill::<NodeError>(
         || Ok(Quads::default()),
         |out| {
             out.quads.items.clear();
@@ -188,13 +207,27 @@ pub fn quads(
             out.frame_height = placement.frame_height;
             Ok(())
         },
-    )
+    )?;
+    telemetry.record(ctx, start, "quads", None, || {
+        let (written, capacity) = quads_bytes(&out);
+        StageReport::new(
+            StageSub::None,
+            StageBytes {
+                read: u64::from(placement.width) * u64::from(placement.height),
+                written,
+                scratch_in_use: 0,
+            },
+            capacity,
+        )
+    });
+    Ok(out)
 }
 
 #[derive(Default)]
 pub struct QuadsFromRunsState {
     stage: CachedStage<QuadConfig, CandidateQuadFinder>,
     outputs: OutputPool<Quads>,
+    telemetry: NodeTelemetry,
 }
 
 /// Candidate quads of foreground runs (`eidos:runs` to `eidos:quads`): the
@@ -211,17 +244,26 @@ pub fn quads_from_runs(
     runs: &Runs,
     config: QuadConfig,
     state: &mut QuadsFromRunsState,
+    ctx: &ExecutionContext,
 ) -> Result<Arc<Quads>, NodeError> {
-    let QuadsFromRunsState { stage, outputs } = state;
+    let QuadsFromRunsState {
+        stage,
+        outputs,
+        telemetry,
+    } = state;
+    let start = telemetry.start();
     let finder = stage.get(config, |config| {
         CandidateQuadFinder::new(config.stage_config())
     });
     let placement = runs.placement;
-    outputs
+    let mut phases = eidos_contour::RunQuadsSubstageNs::default();
+    let out = outputs
         .fill(
             || Ok(Quads::default()),
             |out| {
-                finder.apply_runs_into(&runs.runs, &mut out.quads)?;
+                phases = finder
+                    .apply_runs_into(&runs.runs, &mut out.quads)?
+                    .substage_ns;
                 subpixel_quads_to_frame(&out.quads, &placement, config.subpixel, &mut out.subpixel);
                 rescale_quads_to_frame(&mut out.quads, &placement);
                 out.frame_width = placement.frame_width;
@@ -229,5 +271,18 @@ pub fn quads_from_runs(
                 Ok(())
             },
         )
-        .map_err(node_error)
+        .map_err(node_error)?;
+    telemetry.record(ctx, start, "quads", None, || {
+        let (written, capacity) = quads_bytes(&out);
+        StageReport::new(
+            StageSub::Quads(phases),
+            StageBytes {
+                read: runs.runs.used_bytes() as u64,
+                written,
+                scratch_in_use: 0,
+            },
+            capacity + finder.runs_scratch_capacity_bytes(),
+        )
+    });
+    Ok(out)
 }

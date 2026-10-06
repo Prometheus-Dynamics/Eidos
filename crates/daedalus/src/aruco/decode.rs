@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use daedalus::macros::node;
-use daedalus::runtime::NodeError;
+use daedalus::runtime::{ExecutionContext, NodeError};
 use daedalus::{DaedalusToValue, NodeConfig};
 use eidos_aruco::{
     CameraCalibration, CameraIntrinsics, CornerRefineArgs, CornerRefineCornersArgs, CornerRefiner,
@@ -16,8 +16,10 @@ use eidos_aruco::{
 use eidos_core::FrameLease;
 
 use super::params::{Dictionary, Sampler};
+use super::telemetry::{NodeTelemetry, StageReport, grid_loads};
 use crate::support::{CachedStage, OutputPool, frame_size, node_error};
 use crate::types::{Detections, Quads, RefinedCorners, RejectedMarkers, TagPoses};
+use eidos_aruco::{ArucoDetection2d, RefinedQuad, RejectedMarker, StageBytes, StageSub};
 
 /// Errors when `frame` is not the frame the coordinates refer to.
 fn check_frame(frame: &FrameLease, width: u32, height: u32) -> Result<(), NodeError> {
@@ -115,6 +117,17 @@ impl DecodeConfig {
 pub struct DecodeState {
     stage: CachedStage<DecodeConfig, QuadDetectionDecoder>,
     outputs: OutputPool<Detections>,
+    telemetry: NodeTelemetry,
+}
+
+/// Output bytes and capacity of `detections`.
+#[cfg_attr(not(feature = "stage-timing"), allow(dead_code))]
+fn detections_bytes(detections: &Detections) -> (u64, usize) {
+    let written = detections.detections.items.len() * size_of::<ArucoDetection2d>()
+        + detections.subpixel.items.len() * size_of::<RefinedQuad>();
+    let capacity = detections.detections.items.capacity() * size_of::<ArucoDetection2d>()
+        + detections.subpixel.items.capacity() * size_of::<RefinedQuad>();
+    (written as u64, capacity)
 }
 
 /// Samples each quad's bit grid on the full frame and decodes it
@@ -131,11 +144,17 @@ pub fn decode(
     quads: &Quads,
     config: DecodeConfig,
     state: &mut DecodeState,
+    ctx: &ExecutionContext,
 ) -> Result<Arc<Detections>, NodeError> {
     check_frame(frame, quads.frame_width, quads.frame_height)?;
-    let DecodeState { stage, outputs } = state;
+    let DecodeState {
+        stage,
+        outputs,
+        telemetry,
+    } = state;
+    let start = telemetry.start();
     let decoder = stage.get(config, DecodeConfig::decoder);
-    outputs
+    let out = outputs
         .fill(
             || Ok(Detections::default()),
             |out| {
@@ -163,7 +182,22 @@ pub fn decode(
                 }
             },
         )
-        .map_err(node_error)
+        .map_err(node_error)?;
+    telemetry.record(ctx, start, "decode", Some(frame), || {
+        let report = decoder.last_report();
+        let loads = grid_loads(dictionary(config.dictionary.kind()).marker_size);
+        let (written, capacity) = detections_bytes(&out);
+        StageReport::new(
+            StageSub::Decode(report.substage_ns),
+            StageBytes {
+                read: (report.input_count + report.weak_refine_count) as u64 * loads,
+                written,
+                scratch_in_use: 0,
+            },
+            capacity,
+        )
+    });
+    Ok(out)
 }
 
 /// Marker validation gates (`MarkerValidationConfig`), OpenCV-equivalent
@@ -266,6 +300,7 @@ pub struct ValidateState {
     kept_subpixel: eidos_aruco::RefinedCorners,
     kept: OutputPool<Detections>,
     rejected: OutputPool<RejectedMarkers>,
+    telemetry: NodeTelemetry,
 }
 
 /// Validates decoded markers as a stage of its own: the kept detections in
@@ -282,6 +317,7 @@ pub fn validate(
     detections: &Detections,
     config: ValidateConfig,
     state: &mut ValidateState,
+    ctx: &ExecutionContext,
 ) -> Result<(Arc<Detections>, Arc<RejectedMarkers>), NodeError> {
     check_frame(frame, detections.frame_width, detections.frame_height)?;
     let ValidateState {
@@ -290,7 +326,9 @@ pub fn validate(
         kept_subpixel,
         kept,
         rejected,
+        telemetry,
     } = state;
+    let start = telemetry.start();
     let validator = stage.get(config, ValidateConfig::validator);
     let subpixel = detections.subpixel_corners();
     match subpixel {
@@ -336,6 +374,25 @@ pub fn validate(
             Ok(())
         },
     )?;
+    telemetry.record(ctx, start, "validate", Some(frame), || {
+        let loads = grid_loads(dictionary(config.dictionary.kind()).marker_size);
+        let (kept_bytes, kept_capacity) = detections_bytes(&kept);
+        let rejected_bytes = rejected.items.len() * size_of::<RejectedMarker>();
+        let capacity = kept_capacity
+            + rejected.items.capacity() * size_of::<RejectedMarker>()
+            + validated.kept.items.capacity() * size_of::<ArucoDetection2d>()
+            + validated.rejected.capacity() * size_of::<RejectedMarker>()
+            + kept_subpixel.items.capacity() * size_of::<RefinedQuad>();
+        StageReport::new(
+            StageSub::None,
+            StageBytes {
+                read: detections.detections.items.len() as u64 * loads,
+                written: kept_bytes + rejected_bytes as u64,
+                scratch_in_use: 0,
+            },
+            capacity,
+        )
+    });
     Ok((kept, rejected))
 }
 
@@ -417,6 +474,7 @@ impl RefineConfig {
 pub struct RefineState {
     stage: CachedStage<RefineConfig, CornerRefiner>,
     outputs: OutputPool<RefinedCorners>,
+    telemetry: NodeTelemetry,
 }
 
 /// Fits sub-pixel corners to the detections on the full frame
@@ -434,11 +492,17 @@ pub fn refine(
     detections: &Detections,
     config: RefineConfig,
     state: &mut RefineState,
+    ctx: &ExecutionContext,
 ) -> Result<Arc<RefinedCorners>, NodeError> {
     check_frame(frame, detections.frame_width, detections.frame_height)?;
-    let RefineState { stage, outputs } = state;
+    let RefineState {
+        stage,
+        outputs,
+        telemetry,
+    } = state;
+    let start = telemetry.start();
     let refiner = stage.get(config, |config| CornerRefiner::new(config.stage_config()));
-    outputs
+    let out = outputs
         .fill(
             || Ok(RefinedCorners::default()),
             |out| match detections.subpixel_corners() {
@@ -455,7 +519,20 @@ pub fn refine(
                 ),
             },
         )
-        .map_err(node_error)
+        .map_err(node_error)?;
+    telemetry.record(ctx, start, "refine", Some(frame), || {
+        let phases = refiner.last_report().substage_ns;
+        StageReport::new(
+            StageSub::Refine(phases),
+            StageBytes {
+                read: phases.sample_loads,
+                written: (out.corners.items.len() * size_of::<RefinedQuad>()) as u64,
+                scratch_in_use: 0,
+            },
+            out.corners.items.capacity() * size_of::<RefinedQuad>(),
+        )
+    });
+    Ok(out)
 }
 
 /// Tag pose (`TagPoseEstimator`): the tag's edge length and a pinhole

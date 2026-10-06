@@ -16,12 +16,17 @@
 //! frame's half-size pyramid companion by default and the quad nodes
 //! rescale their quads to the full frame, where decode, validation and
 //! refinement read the pixels.
+//!
+//! With the `stage-timing` feature every stage node records its stage
+//! record (sub-step times, bytes, scratch, copies) as custom node metrics;
+//! see `telemetry.rs` and `docs/stage-timing.md`.
 
 mod decode;
 mod group;
 mod mask;
 mod params;
 mod quads;
+mod telemetry;
 
 pub use decode::{
     DecodeConfig, DecodeNode, DecodeNodeHandle, DecodeState, PoseConfig, PoseNode, PoseNodeHandle,
@@ -41,6 +46,7 @@ pub use quads::{
     QuadConfig, QuadsFromRunsNode, QuadsFromRunsNodeHandle, QuadsFromRunsState, QuadsNode,
     QuadsNodeHandle, QuadsState, rescale_quads_to_frame, subpixel_quads_to_frame,
 };
+pub use telemetry::NodeTelemetry;
 
 /// Full node ids of the ArUco stage nodes.
 pub mod ids {

@@ -69,6 +69,15 @@ threshold-substage-timing = [
     "eidos-aruco?/threshold-substage-timing",
     "eidos-mask/threshold-substage-timing",
 ]
+# Sub-step timers of the ArUco stages, the mask threshold and the run quad
+# search (and the Daedalus nodes' stage records); zero cost when off.
+stage-timing = [
+    "eidos-aruco?/stage-timing",
+    "eidos-detectors?/stage-timing",
+    "eidos-daedalus?/stage-timing",
+    "eidos-mask/stage-timing",
+    "eidos-contour/stage-timing",
+]
 rayon = [
     "std",
     "eidos-color/rayon",
