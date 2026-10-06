@@ -55,6 +55,11 @@ name = "aruco_video_staged"
 path = "src/bin/aruco_video_staged.rs"
 
 [[bin]]
+name = "aruco_graph_overhead"
+path = "src/bin/aruco_graph_overhead.rs"
+required-features = ["graph"]
+
+[[bin]]
 name = "eidos_contour_dump"
 path = "src/bin/eidos_contour_dump.rs"
 
@@ -192,13 +197,21 @@ image = { workspace = true, features = ["jpeg", "png", "pnm"] }
 rayon = { workspace = true, optional = true }
 serde_json.workspace = true
 sha2.workspace = true
+styx-core = { workspace = true, features = ["std"] }
+# `graph` only: the Daedalus host graph of `aruco_graph_overhead`, with
+# executor metrics (`MetricsLevel::Detailed`).
+daedalus = { workspace = true, features = ["engine", "plugins", "metrics"], optional = true }
+eidos-daedalus = { workspace = true, optional = true }
 styx = { workspace = true, features = ["v4l2", "preview-window", "codec-jpeg-decoder"], optional = true }
 
 [features]
 default = []
 experimental-video-prefilter = ["rayon"]
 styx-realtime = ["dep:styx", "rayon"]
+# `aruco_graph_overhead`: the ArUco stages in a Daedalus host graph.
+graph = ["dep:daedalus", "dep:eidos-daedalus"]
 rayon = [
+    "eidos-daedalus?/rayon",
     "eidos-color/rayon",
     "eidos-contour/rayon",
     "eidos-aruco/rayon",
@@ -213,6 +226,7 @@ rayon = [
     "dep:rayon",
 ]
 simd = [
+    "eidos-daedalus?/simd",
     "eidos-color/simd",
     "eidos-contour/simd",
     "eidos-aruco/simd",
@@ -225,6 +239,7 @@ simd = [
     "eidos-sampling/simd",
 ]
 neon = [
+    "eidos-daedalus?/neon",
     "eidos-color/neon",
     "eidos-contour/neon",
     "eidos-aruco/neon",
@@ -237,6 +252,7 @@ neon = [
     "eidos-sampling/neon",
 ]
 x86 = [
+    "eidos-daedalus?/x86",
     "eidos-color/x86",
     "eidos-contour/x86",
     "eidos-aruco/x86",
@@ -254,6 +270,15 @@ ccl-root-hit-diagnostics = ["eidos-mask/ccl-root-hit-diagnostics"]
 ccl-run-counters = ["eidos-mask/ccl-run-counters"]
 threshold-substage-timing = ["eidos-mask/threshold-substage-timing"]
 run-quads-substage-timing = ["eidos-contour/run-quads-substage-timing"]
+# Sub-step timers of every ArUco stage (umbrella over the two above):
+# `aruco_video_staged --stage-detail` reports them.
+stage-timing = [
+    "eidos-aruco/stage-timing",
+    "eidos-daedalus?/stage-timing",
+    "eidos-detectors/stage-timing",
+    "threshold-substage-timing",
+    "run-quads-substage-timing",
+]
 
 [lints.rust]
 # `deny`, not `forbid`: support/heap_counter.rs is the one module allowed to

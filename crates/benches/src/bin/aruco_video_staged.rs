@@ -41,7 +41,21 @@
 //!     [--dark-border on|off] [--max-correction BITS] [--error-correction-percent P]
 //!     [--jsonl OUT] [--losses OUT] [--unmatched OUT] [--unmatched-crops DIR]
 //!     [--sha256-prefix HEX] [--stage-repeat N] [--max-order-shifts N]
+//!     [--stage-detail OUT.jsonl] [--fps F]
 //! ```
+//!
+//! `--stage-detail OUT.jsonl` writes one stage record per frame of the first
+//! run (`eidos_aruco::stage_record`, format in `docs/stage-timing.md`):
+//! every stage's wall time and start on `CLOCK_MONOTONIC`, its sub-steps
+//! (with the `stage-timing` feature), plane bytes read and written, scratch
+//! in use, scratch capacity and growth events, and the frame or plane
+//! copies (the software pyramid level), keyed by the frame's sequence number
+//! and timestamp from its `FrameLease` metadata. The frames carry their
+//! index as sequence number; `--fps F` stamps them `index / F` seconds on a
+//! stream-relative clock (the timestamp is the index otherwise). It prints
+//! p50/p99 per stage and sub-step, bytes, scratch and copies at the end.
+//! Sub-step timers cost time of their own (two clock reads per row in mask
+//! prep): compare stage totals with a build without `stage-timing`.
 //!
 //! Corner order: for every id detected exactly once in each of two
 //! consecutive frames, the report counts how often corner 0 moved to another
@@ -67,6 +81,10 @@ use std::{
 };
 
 use eidos_aruco::{
+    ArucoDetection2d, ArucoQuad, FrameStageRecord, RefinedQuad, RejectedMarker, StageBytes,
+    StageEntry, StageSub,
+};
+use eidos_aruco::{
     ArucoDetections, ArucoDictionaryKind, ArucoQuads, CompactRunImage, CornerRefineArgs,
     CornerRefineCornersArgs, CornerRefineQuadsArgs, CornerRefiner, CornerRefinerConfig,
     DecodeQuadsArgs, DecodeSubpixelQuadsArgs, MarkerValidateArgs, MarkerValidateSubpixelArgs,
@@ -75,6 +93,7 @@ use eidos_aruco::{
     parse_bit_grid_sample_mode, rescale_quads_subpixel, scale_coord_between_levels,
 };
 use eidos_benches::{HeapCallStats, heap_counter};
+use eidos_core::stage_timing::{CopyStats, FrameKey, ScratchUse, instant_ns};
 use eidos_core::{
     BufferPool, ColorSpace, FourCc, FrameLease, FrameMeta, MaskFrame, MediaFormat, Resolution,
     plane_layout_with_stride,
@@ -85,6 +104,8 @@ use eidos_detectors::aruco::{
 };
 use sha2::{Digest, Sha256};
 
+#[path = "aruco_video_staged/detail.rs"]
+mod detail;
 #[path = "aruco_video_staged/order.rs"]
 mod order;
 #[path = "aruco_video_staged/reference.rs"]
@@ -149,6 +170,10 @@ struct Args {
     sha256_prefix: Option<String>,
     /// Fail when more tracked pairs than this shift their corner order.
     max_order_shifts: Option<usize>,
+    /// Per-frame stage records (JSONL) and their summary.
+    stage_detail: Option<PathBuf>,
+    /// Frame rate for the frames' stream-relative timestamps.
+    fps: Option<f64>,
 }
 
 const USAGE: &str = "aruco_video_staged --video RAW --width W --height H [--stride S] \
@@ -158,7 +183,8 @@ const USAGE: &str = "aruco_video_staged --video RAW --width W --height H [--stri
 [--corners integer|subpixel] [--edge-offset PX] [--predecode none|refine] \
 [--weak-refine none|default|single] [--dark-border on|off] [--max-correction BITS] \
 [--error-correction-percent P] [--jsonl OUT] [--losses OUT] [--unmatched OUT] \
-[--unmatched-crops DIR] [--sha256-prefix HEX] [--stage-repeat N] [--max-order-shifts N]";
+[--unmatched-crops DIR] [--sha256-prefix HEX] [--stage-repeat N] [--max-order-shifts N] \
+[--stage-detail OUT.jsonl] [--fps F]";
 
 fn parse_args() -> BoxResult<Args> {
     let mut video = None;
@@ -193,6 +219,8 @@ fn parse_args() -> BoxResult<Args> {
         unmatched_crops: None,
         sha256_prefix: None,
         max_order_shifts: None,
+        stage_detail: None,
+        fps: None,
     };
     let mut iter = std::env::args().skip(1);
     while let Some(arg) = iter.next() {
@@ -284,6 +312,8 @@ fn parse_args() -> BoxResult<Args> {
             "--max-order-shifts" => {
                 args.max_order_shifts = Some(value("--max-order-shifts")?.parse()?)
             }
+            "--stage-detail" => args.stage_detail = Some(PathBuf::from(value("--stage-detail")?)),
+            "--fps" => args.fps = Some(value("--fps")?.parse()?),
             "--help" | "-h" => {
                 println!("{USAGE}");
                 std::process::exit(0);
@@ -411,9 +441,15 @@ struct Pipeline {
     kept_corners: RefinedCorners,
     refined: RefinedCorners,
     /// Phase times summed over the frames, with the substage-timing
-    /// features: mask column init, column update, row threshold; quads
-    /// join, bounds, paint, trace, extract (ns).
-    substage_ns: [u128; 8],
+    /// features: mask column init, column update, row threshold, runs; quads
+    /// join, bounds, paint, trace, Douglas-Peucker, hull fallback, extract
+    /// (ns).
+    substage_ns: [u128; 11],
+    /// Phases of the last quad search (runs route).
+    quad_phases: eidos_contour::RunQuadsSubstageNs,
+    /// Scratch and output capacity of each stage across frames, for
+    /// `--stage-detail`.
+    scratch: [ScratchUse; 7],
 }
 
 impl Pipeline {
@@ -450,7 +486,9 @@ impl Pipeline {
             validated: ValidatedDetections::default(),
             kept_corners: RefinedCorners::default(),
             refined: RefinedCorners::default(),
-            substage_ns: [0; 8],
+            substage_ns: [0; 11],
+            quad_phases: Default::default(),
+            scratch: [ScratchUse::default(); 7],
         }
     }
 
@@ -478,6 +516,7 @@ impl Pipeline {
                 self.substage_ns[0] += diagnostics.column_init_ns;
                 self.substage_ns[1] += diagnostics.column_update_ns;
                 self.substage_ns[2] += diagnostics.threshold_rows_ns;
+                self.substage_ns[3] += diagnostics.runs_ns;
             }
             Route::Mask => {
                 let resolution = source.meta().format.resolution;
@@ -511,11 +550,14 @@ impl Pipeline {
                     .quad_finder
                     .apply_runs_into(&self.runs, &mut self.level_quads)?;
                 let phases = report.substage_ns;
-                for (slot, ns) in self.substage_ns[3..].iter_mut().zip([
+                self.quad_phases = phases;
+                for (slot, ns) in self.substage_ns[4..].iter_mut().zip([
                     phases.join,
                     phases.bounds,
                     phases.paint,
                     phases.trace,
+                    phases.douglas_peucker,
+                    phases.hull_fallback,
                     phases.extract,
                 ]) {
                     *slot += u128::from(ns);
@@ -652,6 +694,180 @@ impl Pipeline {
     }
 }
 
+/// The frame's metadata: its index as sequence number (native backend
+/// metadata) and, with `--fps`, a stream-relative timestamp; the index as
+/// timestamp otherwise.
+fn frame_meta(format: MediaFormat, index: usize, fps: Option<f64>) -> FrameMeta {
+    let timestamp = match fps {
+        Some(fps) if fps > 0.0 => (index as f64 * 1e9 / fps).round() as u64,
+        _ => index as u64,
+    };
+    let mut meta = FrameMeta::new(format, timestamp);
+    meta.backend = Some(styx_core::buffer::BackendFrameMeta::Native(
+        styx_core::buffer::NativeFrameMeta {
+            sequence: index as u32,
+            ..Default::default()
+        },
+    ));
+    if fps.is_some() {
+        meta = meta.with_clock(styx_core::buffer::TimestampClock::StreamRelative);
+    }
+    meta
+}
+
+fn ns(start: Instant, end: Instant) -> u64 {
+    (end - start).as_nanos().min(u128::from(u64::MAX)) as u64
+}
+
+fn bytes_of<T>(len: usize) -> u64 {
+    (len * size_of::<T>()) as u64
+}
+
+fn plane_pixels(frame: &FrameLease) -> u64 {
+    let resolution = frame.meta().format.resolution;
+    u64::from(resolution.width.get()) * u64::from(resolution.height.get())
+}
+
+impl Pipeline {
+    /// The stage record of the frame just processed: `t` are the instants
+    /// around the stages (pyramid, mask, quads, predecode, decode, validate,
+    /// refine).
+    fn stage_record(
+        &mut self,
+        index: usize,
+        frame: &FrameLease,
+        args: &Args,
+        t: [Instant; 8],
+    ) -> FrameStageRecord {
+        let entry = |name, start: Instant, end: Instant| StageEntry {
+            name,
+            start_ns: instant_ns(start),
+            ns: ns(start, end),
+            ..StageEntry::default()
+        };
+        let mut stages = Vec::with_capacity(7);
+        let level = frame.pyramid_level(self.level);
+        let level_pixels = level.map_or(0, plane_pixels);
+        if args.level > 0 {
+            // The software pyramid: the half-size level box-downscaled here,
+            // a copy a camera ISP companion would make unnecessary.
+            let mut pyramid = entry("pyramid", t[0], t[1]);
+            pyramid.bytes = StageBytes {
+                read: plane_pixels(frame),
+                written: level_pixels,
+                scratch_in_use: 0,
+            };
+            pyramid.copies = CopyStats::default();
+            pyramid.copies.add(level_pixels as usize, pyramid.ns);
+            stages.push(pyramid);
+        }
+
+        let mut mask = entry("mask", t[1], t[2]);
+        let (scratch_live, scratch_capacity) = self.mask_prep.scratch_bytes();
+        let (written, output_capacity) = match self.route {
+            Route::Runs => {
+                mask.sub = StageSub::Mask(self.mask_prep.last_substage_ns());
+                (self.runs.used_bytes() as u64, self.runs.retained_bytes())
+            }
+            Route::Mask => (level_pixels, level_pixels as usize),
+        };
+        mask.bytes = StageBytes {
+            read: level_pixels,
+            written,
+            scratch_in_use: scratch_live as u64,
+        };
+        self.scratch[0].observe(scratch_capacity + output_capacity);
+        mask.scratch = self.scratch[0];
+        stages.push(mask);
+
+        let mut quads = entry("quads", t[2], t[3]);
+        if self.route == Route::Runs {
+            quads.sub = StageSub::Quads(self.quad_phases);
+        }
+        quads.bytes = StageBytes {
+            read: match self.route {
+                Route::Runs => self.runs.used_bytes() as u64,
+                Route::Mask => level_pixels,
+            },
+            written: bytes_of::<ArucoQuad>(self.level_quads.items.len() + self.quads.items.len())
+                + bytes_of::<RefinedQuad>(self.subpixel_quads.items.len()),
+            scratch_in_use: 0,
+        };
+        self.scratch[1].observe(
+            self.quad_finder.runs_scratch_capacity_bytes()
+                + (self.level_quads.items.capacity() + self.quads.items.capacity())
+                    * size_of::<ArucoQuad>()
+                + self.subpixel_quads.items.capacity() * size_of::<RefinedQuad>(),
+        );
+        quads.scratch = self.scratch[1];
+        stages.push(quads);
+
+        if self.predecode != Predecode::None {
+            let mut predecode = entry("predecode", t[3], t[4]);
+            predecode.sub = StageSub::Refine(self.predecode_refiner.last_report().substage_ns);
+            self.scratch[2]
+                .observe(self.predecode_refined.items.capacity() * size_of::<RefinedQuad>());
+            predecode.scratch = self.scratch[2];
+            stages.push(predecode);
+        }
+
+        // Each sampled grid loads 3x3 pixels per cell.
+        let marker = usize::from(dictionary(args.dict).marker_size) + 2;
+        let grid_loads = (marker * marker * 9) as u64;
+        let report = self.decoder.last_report();
+        let mut decode = entry("decode", t[4], t[5]);
+        decode.sub = StageSub::Decode(report.substage_ns);
+        decode.bytes = StageBytes {
+            read: (report.input_count + report.weak_refine_count) as u64 * grid_loads,
+            written: bytes_of::<ArucoDetection2d>(self.decoded.items.len())
+                + bytes_of::<RefinedQuad>(self.decoded_corners.items.len()),
+            scratch_in_use: 0,
+        };
+        self.scratch[3].observe(
+            self.decoded.items.capacity() * size_of::<ArucoDetection2d>()
+                + self.decoded_corners.items.capacity() * size_of::<RefinedQuad>(),
+        );
+        decode.scratch = self.scratch[3];
+        stages.push(decode);
+
+        let mut validate = entry("validate", t[5], t[6]);
+        validate.bytes = StageBytes {
+            read: self.decoded.items.len() as u64 * grid_loads,
+            written: bytes_of::<ArucoDetection2d>(self.validated.kept.items.len())
+                + bytes_of::<RejectedMarker>(self.validated.rejected.len())
+                + bytes_of::<RefinedQuad>(self.kept_corners.items.len()),
+            scratch_in_use: 0,
+        };
+        self.scratch[4].observe(
+            self.validated.kept.items.capacity() * size_of::<ArucoDetection2d>()
+                + self.validated.rejected.capacity() * size_of::<RejectedMarker>()
+                + self.kept_corners.items.capacity() * size_of::<RefinedQuad>(),
+        );
+        validate.scratch = self.scratch[4];
+        stages.push(validate);
+
+        let mut refine = entry("refine", t[6], t[7]);
+        let refine_phases = self.refiner.last_report().substage_ns;
+        refine.sub = StageSub::Refine(refine_phases);
+        refine.bytes = StageBytes {
+            read: refine_phases.sample_loads,
+            written: bytes_of::<RefinedQuad>(self.refined.items.len()),
+            scratch_in_use: 0,
+        };
+        self.scratch[5].observe(self.refined.items.capacity() * size_of::<RefinedQuad>());
+        refine.scratch = self.scratch[5];
+        stages.push(refine);
+
+        FrameStageRecord {
+            frame: index as u64,
+            key: FrameKey::of(frame),
+            start_ns: instant_ns(t[1]),
+            end_ns: instant_ns(t[7]),
+            stages,
+        }
+    }
+}
+
 fn ms(start: Instant, end: Instant) -> f64 {
     (end - start).as_secs_f64() * 1e3
 }
@@ -693,6 +909,10 @@ fn main() -> BoxResult<()> {
     let frame_pool = BufferPool::with_limits(2, frame_bytes.max(layout.len), 2);
     let mut hasher = args.sha256_prefix.as_ref().map(|_| Sha256::new());
     let mut last_frame = None;
+    let mut stage_detail = match &args.stage_detail {
+        Some(path) => Some(detail::StageDetail::create(path)?),
+        None => None,
+    };
     let wall = Instant::now();
 
     for run in 0..args.runs {
@@ -718,7 +938,7 @@ fn main() -> BoxResult<()> {
                 continue;
             }
             let frame = FrameLease::single_plane(
-                FrameMeta::new(format, index as u64),
+                frame_meta(format, index, args.fps),
                 buffer,
                 layout.len,
                 args.stride,
@@ -739,6 +959,12 @@ fn main() -> BoxResult<()> {
             let t6 = Instant::now();
             pipeline.refine(&frame)?;
             let t7 = Instant::now();
+
+            if let Some(detail) = stage_detail.as_mut() {
+                let record =
+                    pipeline.stage_record(index, &frame, &args, [t0, t1, t2, t3, t4, t5, t6, t7]);
+                detail.push(&record, run == 0)?;
+            }
 
             if args.level > 0 {
                 timings.push("pyramid", ms(t0, t1));
@@ -838,6 +1064,9 @@ fn main() -> BoxResult<()> {
         reference.is_some(),
         wall_s,
     );
+    if let (Some(detail), Some(path)) = (stage_detail, &args.stage_detail) {
+        detail.finish(path)?;
+    }
     if let Some(frame) = last_frame {
         print_heap(&mut pipeline, &frame)?;
     }
@@ -1253,7 +1482,7 @@ fn print_report(
         let us = |ns: u128| ns as f64 / frames / 1e3;
         let p = pipeline.substage_ns;
         println!(
-            "substages (us per frame, mean): mask column_init {:.1} column_update {:.1} threshold_rows {:.1} | quads join {:.1} bounds {:.1} paint {:.1} trace {:.1} extract {:.1}",
+            "substages (us per frame, mean): mask column_init {:.1} column_update {:.1} threshold_rows {:.1} runs {:.1} | quads join {:.1} bounds {:.1} paint {:.1} trace {:.1} dp {:.1} hull {:.1} extract {:.1}",
             us(p[0]),
             us(p[1]),
             us(p[2]),
@@ -1261,7 +1490,10 @@ fn print_report(
             us(p[4]),
             us(p[5]),
             us(p[6]),
-            us(p[7])
+            us(p[7]),
+            us(p[8]),
+            us(p[9]),
+            us(p[10])
         );
     }
     let status = fs::read_to_string("/proc/self/status").unwrap_or_default();

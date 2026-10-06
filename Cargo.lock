@@ -456,11 +456,13 @@ name = "eidos-benches"
 version = "1.0.0"
 dependencies = [
  "csv",
+ "daedalus-rs",
  "eidos-aruco",
  "eidos-calibration",
  "eidos-color",
  "eidos-contour",
  "eidos-core",
+ "eidos-daedalus",
  "eidos-detectors",
  "eidos-draw",
  "eidos-fastedge-env",
@@ -478,6 +480,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "styx",
+ "styx-core-rs",
 ]
 
 [[package]]

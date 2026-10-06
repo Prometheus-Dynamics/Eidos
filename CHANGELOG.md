@@ -17,6 +17,53 @@ The format is based on Keep a Changelog and Eidos follows Semantic Versioning.
   and `eidos-daedalus` registers its crate build (`crate_build`, from a
   build script), so a mismatched plugin build names the features that
   differ.
+- **Stage timing (opt-in, `stage-timing` features):** sub-step timers of
+  every ArUco/AprilTag stage, behind one umbrella feature per crate
+  (`eidos-mask`, `eidos-contour`, `eidos-aruco`, `eidos-detectors`,
+  `eidos-daedalus`, `eidos-daedalus-plugin`, `eidos`, `eidos-benches`),
+  reusing `threshold-substage-timing` and `run-quads-substage-timing`. Mask
+  prep reports box sums, threshold and run building
+  (`ArucoMaskPrep::last_substage_ns`; `AdaptiveMeanThresholdDiagnostics`
+  gains `runs_ns` and `threshold_runs_fused`); the run quad search adds
+  Douglas-Peucker and the hull fallback to its phases
+  (`RunQuadsSubstageNs::douglas_peucker`, `hull_fallback`; `extract` is now
+  the rest of extraction); decode (`DecodeQuadsReport::substage_ns`:
+  sample, Otsu, bit match, weak refine, emit) and refinement
+  (`CornerRefineReport::substage_ns`: edges, fit, intersect, corners, sample
+  loads) are new. Without the features the timers compile to nothing
+  (zero-sized `eidos_core::stage_timing::NoLapClock`) and every output is
+  byte-identical. `eidos_core::stage_timing` holds the clocks (raw
+  `CLOCK_MONOTONIC` ns, `instant_ns`, `monotonic_ns`), the join key
+  (`FrameKey`: sequence number and sensor timestamp from the `FrameLease`
+  metadata), `ScratchUse` and `CopyStats`; `eidos_aruco::stage_record` the
+  per-frame record (`FrameStageRecord`, JSONL v1, `docs/stage-timing.md`).
+  `run-quads-substage-timing` no longer needs `std`. New non-allocating
+  accessors: `AdaptiveMeanThreshold::scratch_bytes`,
+  `ArucoMaskPrep::scratch_bytes`, `CandidateQuadFinder::runs_scratch_capacity_bytes`,
+  `CompactRunImage::used_bytes`.
+- **`aruco_video_staged --stage-detail OUT.jsonl`:** per-frame stage records
+  (stage and sub-step times, plane bytes read and written, scratch in use,
+  scratch capacity and growth events, the software pyramid copy) keyed by
+  sequence number and timestamp, and a p50/p99 summary; `--fps F` stamps
+  stream-relative timestamps. The bench's frames now carry their index as
+  sequence number (native backend metadata); its other outputs are
+  unchanged.
+- **Daedalus node telemetry:** with `eidos-daedalus/stage-timing` the ArUco
+  stage nodes record their stage records as custom node metrics
+  (`eidos.stage` Json, `eidos.<stage>.<sub-step>` durations, byte counts,
+  `eidos.copies`/`eidos.copy_bytes` for a pyramid level a mask node
+  downscales itself). The stage node functions take the
+  `ExecutionContext`; their ports are unchanged.
+- **`aruco_graph_overhead` (`eidos-benches`, feature `graph`):** the
+  detector node group and the per-stage template in Daedalus host graphs
+  over a raw video, against the bare stages: per-frame wall, handler sum,
+  graph overhead, unattributed runtime, edge adapters/clones/copies.
+- **`eidos_daedalus::export_eidos_plugin!()`:** exports `EidosPlugin` with
+  the Styx frames dependency from a `cdylib`, so a product's leaf plugin
+  crate is one macro call; `eidos-daedalus-plugin` is now that call.
+  `docs/daedalus.md` documents the leaf-crate template (forwarding
+  `simd`/`neon`/`x86`) and the same-cargo-build rule.
+
 - **Behaviour change, ArUco/AprilTag corner order (all callers of the
   decoders):** every detection now reports its corners in marker order,
   the ArUco/AprilTag and OpenCV convention: corner 0 is the marker's own
