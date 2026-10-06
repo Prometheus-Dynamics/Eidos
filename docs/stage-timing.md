@@ -84,9 +84,10 @@ Sub-steps:
   `fused_threshold_runs` is true and `threshold` holds both; the portable
   vector window route builds them in a pass of its own.
 - **quads** (`CandidateQuadRunsReport::substage_ns`): `join` (union-find
-  over the runs, with the component bounds fused into it), `bounds` (roots,
-  bounding boxes and the size and solid gates), `paint` (the traced
-  components into the bit plane), `trace` (border tracing), `dp`
+  over the runs, with the component bounds fused into it), `bounds` (the
+  size and solid gates of every root), `paint` (gathering the traced
+  components' runs and painting them into the bit plane), `trace` (border
+  tracing), `dp`
   (Douglas-Peucker), `hull` (the hull fallback of 5 to 8 vertex outlines),
   `extract` (the rest of quad extraction).
 - **decode** (`DecodeQuadsReport::substage_ns`): `sample` (winding check
@@ -116,6 +117,27 @@ The frames carry their index as sequence number; `--fps F` stamps them
 `stage-timing` prints the same table without sub-steps. The zero-allocation
 check of every stage (the `tools/heap_counter` shim, and
 `crates/detectors/tests/aruco_stage_allocations.rs`) is unchanged.
+
+`aruco_video_staged --quads OUT.jsonl` also writes every frame's candidate
+quads (mask-level corners), to check that a change leaves the quad stage's
+output alone.
+
+## Quad stage alone: `aruco_quads_replay`
+
+```sh
+cargo build --release -p eidos-benches --bin aruco_quads_replay --features x86,simd
+taskset -c 4 target/release/aruco_quads_replay --video VIDEO.raw --width 1280 --height 800 --passes 5
+```
+
+reads the video once, keeps every frame's foreground runs, then runs
+`CandidateQuadFinder::apply_runs_into` on every frame in video order,
+`--passes` times, and keeps each frame's fastest pass. Each frame is timed
+between all the others, so branch predictors and caches see a busy video,
+not one frame repeated, while the per-frame minimum filters out a loaded
+host. It prints p50/p90/p99/max/mean, the mean of the slowest 2% of frames
+with their work counts (runs, components, traced components, contours,
+quads), the sub-steps with `stage-timing`, and an FNV-1a checksum of every
+frame's quads, so two builds can be checked for the same output.
 
 ## In a Daedalus graph
 
@@ -182,3 +204,85 @@ The pipeline is about 1.7% slower and mask about 4% slower; decode, validate and
 
 - Per tick: 0 runtime copies, 0 adapters, 4 shared clones, about 6 node-scope allocations (384 B at p50). Those come from Daedalus's typed-node input path, not from Eidos code.
 - Without the ISP companion, the software half-size level adds 0.125 / 0.155 ms per frame.
+
+## CM5: the quad stage's tail (2026-10-06)
+
+The same video and setup as above (two halves, generic `aarch64`, NEON +
+simd, no rayon, core 3), main's pipeline against the tuned stages. Every
+build's detections, losses, unmatched detections and per-frame candidate
+quads are byte-identical to main's (3034 of 3149 reference tags found, 0
+corner-order shifts).
+
+**Why the slow frames are slow.** The slowest 2% of frames (mostly one
+busy stretch of the video) are not a few pathological contours: they have
+more of everything. Against the faster half of the frames they have 1.5
+times the runs (9.8k against 6.6k), 1.8 times the components, 1.6 times the
+traced components and contours, and 1.7 times the contour points (7.2k
+against 4.2k), and every quad sub-step grows with them. Douglas-Peucker
+almost never returns more than 8 vertices (so stopping it early saves
+nothing), and gates on whole components before tracing are unsafe: markers
+reach the quad stage inside components of several hundred pixels with a
+fill below 3% (through holes traced as outer borders and the hull
+fallback). Decode's slowest frames are not the pipeline's: of the slowest
+2% of pipeline frames only 5 of 40 are among decode's slowest, and the weak
+refine costs them 6–9 µs.
+
+**What changed** (outputs unchanged):
+
+- Run quads: the size and solid gates are evaluated for every run without
+  a branch, and one branch-free pass gathers the kept components' runs, so
+  paint and trace visit only those.
+- Union-find: a run joins the first touching root once; roots are found
+  with two reads in the common case.
+- Tracer: the 3×3 window is three two-byte loads from a byte plane, chain
+  compression stores every point at `len - same` without a branch, and the
+  walks run out of line with their state in registers.
+- Douglas-Peucker: the farthest pair's extremes are plain min/max
+  reductions (vectorised on AArch64), the farthest-from-chord scan runs in
+  eight select lanes, and the hull fallback no longer divides per point or
+  scans the contour once per corner.
+- Mask: the NEON radius-3 kernel emits the runs of 64 pixels from one word
+  instead of 16 at a time.
+
+**Timers off**, ms, p50 / p99 (ranges over three interleaved rounds):
+
+| | half A main | half A tuned | half B main | half B tuned |
+| --- | --- | --- | --- | --- |
+| mask | 0.355–0.360 / 0.400–0.410 | 0.312–0.313 / 0.345–0.347 | 0.362–0.366 / 0.415–0.431 | 0.315–0.318 / 0.350–0.355 |
+| quads | 0.490–0.491 / 0.700–0.705 | 0.390–0.391 / 0.547–0.553 | 0.481–0.483 / 0.671–0.680 | 0.381–0.382 / 0.522–0.531 |
+| decode | 0.075–0.076 / 0.137–0.138 | 0.074–0.075 / 0.135–0.137 | 0.064–0.065 / 0.114–0.124 | 0.064 / 0.115–0.117 |
+| refine | 0.041 / 0.079–0.081 | 0.041 / 0.080 | 0.043 / 0.076–0.081 | 0.043–0.044 / 0.076–0.077 |
+| pipeline | 0.963–0.970 / 1.235–1.242 | 0.822–0.823 / 1.005–1.014 | 0.956–0.965 / 1.202–1.218 | 0.812–0.813 / 0.978–0.983 |
+
+**Sub-step timers on** (µs; p50 / p99, and the stage's mean over the
+slowest 2% of pipeline frames; the timers add their own cost):
+
+| | half A main | half A tuned | half B main | half B tuned |
+| --- | --- | --- | --- | --- |
+| mask | 404 / 444, 456 | 375 / 398, 395 | 409 / 450, 449 | 375 / 405, 395 |
+| mask threshold | 303 / 339 | 272 / 296 | 308 / 351 | 273 / 302 |
+| quads | 506 / 712, 723 | 408 / 571, 578 | 497 / 692, 701 | 397 / 552, 555 |
+| join | 120 / 168 | 94 / 135 | 123 / 173 | 96 / 136 |
+| bounds | 26 / 42 | 24 / 35 | 28 / 46 | 25 / 35 |
+| paint | 50 / 74 | 51 / 71 | 51 / 72 | 50 / 68 |
+| trace | 195 / 269 | 142 / 194 | 186 / 262 | 133 / 188 |
+| dp | 90 / 146 | 77 / 128 | 88 / 137 | 76 / 113 |
+| hull | 12 / 23 | 8 / 15 | 9 / 21 | 6 / 13 |
+| decode | 82 / 149, 109 | 83 / 151, 114 | 71 / 123, 97 | 70 / 123, 98 |
+| pipeline | 1040 / 1316, 1327 | 914 / 1106, 1123 | 1027 / 1282, 1289 | 897 / 1073, 1092 |
+
+Changes that measured no gain on the A76 and were left out: a square-root
+table for perimeter segments, Douglas-Peucker on an explicit stack, the
+gate and gather passes fused into one, 16-byte union-find boxes, and mask
+runs written in batches. Instruction counts under qemu do not predict the
+A76: the stack Douglas-Peucker and the fused pass ran fewer instructions
+and were slower.
+
+**Code placement.** Per-stage times move by about ±2–5% between builds
+whose code for that stage is byte-identical: the hot mask functions sit 16
+bytes apart in two builds whose mask p50 differs by 0.015 ms. Compare
+builds over several interleaved rounds and treat a few percent on a stage
+whose code did not change as placement. `-C llvm-args=-align-loops=64`
+aligns the hot loops but measured no better (main 0.959–0.966 / 1.196–1.233,
+tuned 0.818–0.839 / 0.999–1.036), so it is not recommended.
+

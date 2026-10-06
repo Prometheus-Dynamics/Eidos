@@ -14,6 +14,23 @@ The format is based on Keep a Changelog and Eidos follows Semantic Versioning.
   `eidos-daedalus-plugin` leaf against this lock. `aruco_graph_overhead`
   rotates which graph runs first after the bare stages, so the cache state
   they leave falls on each graph equally.
+- **ArUco/AprilTag quad stage on busy frames:** the run quad search and the
+  NEON radius-3 mask kernel do less work per run, border step and contour
+  point, with byte-identical candidate quads, runs and detections. Run gates
+  and the gathering of traced runs are branch-free; the union-find joins a
+  run to a root once and finds roots in two reads in the common case; the
+  tracer reads its window as three two-byte loads, chain-compresses without
+  a branch per step and walks out of line; Douglas-Peucker's extreme search
+  vectorises, its chord scan runs in select lanes, and the hull fallback no
+  longer divides per point or scans the contour per corner; the radius-3
+  kernel emits 64 pixels' runs at once. On the CM5 (Cortex-A76, one thread,
+  robot video) the pipeline goes from 0.96 / 1.20–1.24 ms (p50 / p99) to
+  0.81–0.82 / 0.98–1.01 ms, quads from 0.48–0.49 / 0.67–0.71 to 0.38–0.39 /
+  0.52–0.55 and mask from 0.36 / 0.40–0.43 to 0.31–0.32 / 0.35
+  (`docs/stage-timing.md`). New bench tooling: `aruco_video_staged --quads`
+  dumps every frame's candidate quads, and `aruco_quads_replay` times the
+  quad search alone on stored runs (per-frame minima over interleaved
+  passes, with a checksum of the quads).
 - **Toolchain and dependencies:** Rust 1.99.0, pinned in
   `rust-toolchain.toml` (with the AArch64 Linux and bare-metal no_std
   targets); `rust-version` is 1.99. Every dependency is on its newest
