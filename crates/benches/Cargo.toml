@@ -210,6 +210,9 @@ experimental-video-prefilter = ["rayon"]
 styx-realtime = ["dep:styx", "rayon"]
 # `aruco_graph_overhead`: the ArUco stages in a Daedalus host graph.
 graph = ["dep:daedalus", "dep:eidos-daedalus"]
+# `aruco_graph_overhead` with Daedalus's counting allocator installed: per
+# tick runtime, node and host allocations.
+alloc-probe = ["graph", "daedalus?/alloc-probe"]
 rayon = [
     "eidos-daedalus?/rayon",
     "eidos-color/rayon",

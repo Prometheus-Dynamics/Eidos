@@ -57,8 +57,10 @@ pub struct NodeTelemetry {
 /// Start of a timed call: an instant with `stage-timing`, nothing without.
 #[cfg(feature = "stage-timing")]
 pub(crate) type CallStart = eidos_core::time::Instant;
+/// Nothing to remember without `stage-timing`.
 #[cfg(not(feature = "stage-timing"))]
-pub(crate) type CallStart = ();
+#[derive(Clone, Copy)]
+pub(crate) struct CallStart;
 
 impl NodeTelemetry {
     #[inline(always)]
@@ -67,6 +69,8 @@ impl NodeTelemetry {
         {
             eidos_core::time::Instant::now()
         }
+        #[cfg(not(feature = "stage-timing"))]
+        CallStart
     }
 
     /// Records the call that began at `start` as stage `name`; `report`

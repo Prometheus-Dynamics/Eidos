@@ -132,24 +132,29 @@ metric kind.
 ## Graph overhead: `aruco_graph_overhead`
 
 ```sh
-cargo build --release -p eidos-benches --bin aruco_graph_overhead --features graph,x86,simd
+cargo build --release -p eidos-benches --bin aruco_graph_overhead --features alloc-probe,x86,simd
 taskset -c 4 target/release/aruco_graph_overhead --video VIDEO.raw --width 1280 --height 800 \
-    --graph both --jsonl overhead.jsonl
+    --graph both --daedalus-report --jsonl overhead.jsonl
 ```
 
 runs every frame through the bare stages, the `eidos:detectors.apriltag`
-node group and the per-stage detector template in `HostGraph`s at
-`MetricsLevel::Detailed`, checks the graphs' detections against the bare
-chain's, and reports per frame: wall time of push + tick + take, the sum of
-the node handler times, `wall - handlers`, the tick's `graph_duration -
-handlers`, Daedalus's `unattributed_runtime_duration`, `wall - bare`, each
-node's handler time, and per frame the edge adapters, payload clones,
-copied bytes and transports, and the nodes' own copies. `--companion off`
-pushes frames without their half-size level, so the mask node downscales it
-(a copy the records show). Build without `stage-timing` for the overhead
-numbers; with it, the per-node `record ...` rows and the JSONL `records`
-show the nodes' sub-steps. The bench reads Daedalus's per-tick
-`ExecutionTelemetry`; Daedalus's rolling `HostGraph::frame_overhead()`
-report (tick split into inject, inputs, adapters, handlers, drain and
-dispatch, with runtime copy and allocation counters) replaces that once a
-released Daedalus has it.
+node group and the per-stage detector template in `HostGraph`s, checks the
+graphs' detections against the bare chain's on every frame, and reads
+Daedalus's frame-path probe after every tick (`enable_frame_overhead`,
+`last_frame_tick`): push, tick split into inject, inputs, zero-copy and
+copying adapters, handlers, node io, drain and dispatch, take,
+`graph_overhead` (tick minus handlers) and queue wait, with per-tick
+adapter runs, runtime copies and copied bytes, shared clones and, with the
+`alloc-probe` feature (Daedalus's counting allocator), runtime, node and
+host allocations. It also reports the wall time of push + tick + take
+against the bare stages. `--metrics detailed` adds per-node handler times
+and, in `stage-timing` builds, the nodes' stage records; `--metrics off`
+(the default without `stage-timing`) measures the overhead alone.
+`--companion off` pushes frames without their half-size level, so the mask
+node downscales it (a copy the records show). `--daedalus-report` prints
+Daedalus's own `frame_overhead()` table.
+
+The node-scope allocations the probe reports per tick (a few hundred bytes)
+are Daedalus's typed-node input path: the shadow-node baseline of
+`crates/daedalus/tests/zero_alloc.rs` allocates the same, and the Eidos
+nodes add nothing to it.

@@ -56,8 +56,12 @@ The format is based on Keep a Changelog and Eidos follows Semantic Versioning.
   `ExecutionContext`; their ports are unchanged.
 - **`aruco_graph_overhead` (`eidos-benches`, feature `graph`):** the
   detector node group and the per-stage template in Daedalus host graphs
-  over a raw video, against the bare stages: per-frame wall, handler sum,
-  graph overhead, unattributed runtime, edge adapters/clones/copies.
+  over a raw video, against the bare stages, from Daedalus's frame-path
+  probe (`HostGraph::last_frame_tick`): push, tick split into inject,
+  inputs, adapters, handlers, node io, drain and dispatch, take, graph
+  overhead, queue wait, runtime copies and shared clones, and with
+  `alloc-probe` runtime/node/host allocations; detections checked against
+  the bare chain on every frame.
 - **`eidos_daedalus::export_eidos_plugin!()`:** exports `EidosPlugin` with
   the Styx frames dependency from a `cdylib`, so a product's leaf plugin
   crate is one macro call; `eidos-daedalus-plugin` is now that call.
