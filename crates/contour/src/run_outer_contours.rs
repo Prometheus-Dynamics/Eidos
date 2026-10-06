@@ -94,6 +94,7 @@ impl RunOuterContourScratch {
             + self.planes.foreground.capacity()
             + self.planes.visited.capacity() * size_of::<u64>()
             + self.planes.steps.capacity() * size_of::<i32>()
+            + self.planes.chain.capacity() * size_of::<PointI>()
             + self.contour.points.capacity() * size_of::<PointI>()
     }
 }
@@ -411,6 +412,8 @@ struct BitPlanes {
     /// `bit delta * 8 + direction`, rebuilt when the pitch changes.
     steps: Vec<i32>,
     steps_pitch: usize,
+    /// Point buffer of the chain-compressed walk ([`Self::trace_chain`]).
+    chain: Vec<PointI>,
 }
 
 impl BitPlanes {
@@ -500,6 +503,10 @@ impl BitPlanes {
         let (first_dx, first_dy) = DIRECTIONS[first_direction];
         let first_bit =
             start_bit.wrapping_add_signed(first_dx as isize + first_dy as isize * pitch as isize);
+        if EMIT && CHAIN_APPROX_SIMPLE {
+            self.trace_chain(start_bit, first_bit, first_direction, window, start, points);
+            return;
+        }
         let mut current_bit = start_bit;
         let mut current = start;
         // Direction from `current` to the previous border pixel.
@@ -530,6 +537,66 @@ impl BitPlanes {
             window = self.window(current_bit);
             self.mark_bit(current_bit);
         }
+    }
+
+    /// The emitting, chain-compressed walk of [`Self::trace`] from its first
+    /// step on, without a branch on the compression: the byte-mask
+    /// tracer's rule (a point reached in the direction of the last emitted
+    /// segment replaces that segment's end, see [`push_chain_point`]) comes
+    /// down to "point `k >= 2` replaces point `k - 1` when it was reached in
+    /// the direction that reached point `k - 1`", so every point is stored
+    /// at `len - same` and `len` moves to one past it. Staircase borders
+    /// alternate directions at random, so this saves a mispredicted branch
+    /// on about every other step. Points go to `self.chain`, which only
+    /// grows, then to `points` in one copy.
+    #[inline(always)]
+    fn trace_chain(
+        &mut self,
+        start_bit: usize,
+        first_bit: usize,
+        first_direction: usize,
+        mut window: usize,
+        start: (i32, i32),
+        points: &mut Vec<PointI>,
+    ) {
+        let mut chain = core::mem::take(&mut self.chain);
+        if chain.len() < 64 {
+            chain.resize(64, PointI { x: 0, y: 0 });
+        }
+        let mut current_bit = start_bit;
+        let (mut x, mut y) = start;
+        let mut back = first_direction;
+        // Directions that reached the current and the previous point; 8 and
+        // 9 are no direction, and differ, so the first two points are
+        // always stored.
+        let mut incoming = 8usize;
+        let mut previous = 9usize;
+        let mut len = 0usize;
+        loop {
+            let step_code = self.steps[(window << 3) | back];
+            let direction = (step_code & 7) as usize;
+            let next_bit = current_bit.wrapping_add_signed((step_code >> 3) as isize);
+            let index = len - usize::from(incoming == previous);
+            if index == chain.len() {
+                chain.resize(chain.len() * 2, PointI { x: 0, y: 0 });
+            }
+            chain[index] = PointI { x, y };
+            len = index + 1;
+            if next_bit == start_bit && current_bit == first_bit {
+                break;
+            }
+            back = (direction + 4) & 7;
+            previous = incoming;
+            incoming = direction;
+            current_bit = next_bit;
+            let (dx, dy) = DIRECTIONS[direction];
+            x += dx;
+            y += dy;
+            window = self.window(current_bit);
+            self.mark_bit(current_bit);
+        }
+        points.extend_from_slice(&chain[..len]);
+        self.chain = chain;
     }
 
     /// Linear bit index of pixel `(x, y)` in the padded planes.
