@@ -165,6 +165,9 @@ struct Args {
     /// the fastest of `1 + stage_repeat` calls (less noise on a busy host).
     stage_repeat: usize,
     jsonl: Option<PathBuf>,
+    /// Candidate quads of every frame on the mask level (JSONL), to check
+    /// that a change leaves the quad stage's output alone.
+    quads_out: Option<PathBuf>,
     losses: Option<PathBuf>,
     unmatched: Option<PathBuf>,
     unmatched_crops: Option<PathBuf>,
@@ -183,7 +186,7 @@ const USAGE: &str = "aruco_video_staged --video RAW --width W --height H [--stri
 [--dp-min-x100 M] [--min-size PX] [--solid-max-side PX] [--hull-fallback-min-side PX] [--sampler MODE] \
 [--corners integer|subpixel] [--edge-offset PX] [--predecode none|refine] \
 [--weak-refine none|default|single] [--dark-border on|off] [--max-correction BITS] \
-[--error-correction-percent P] [--jsonl OUT] [--losses OUT] [--unmatched OUT] \
+[--error-correction-percent P] [--jsonl OUT] [--quads OUT] [--losses OUT] [--unmatched OUT] \
 [--unmatched-crops DIR] [--sha256-prefix HEX] [--stage-repeat N] [--max-order-shifts N] \
 [--stage-detail OUT.jsonl] [--fps F]";
 
@@ -215,6 +218,7 @@ fn parse_args() -> BoxResult<Args> {
         validation: MarkerValidationConfig::DEFAULT,
         stage_repeat: 0,
         jsonl: None,
+        quads_out: None,
         losses: None,
         unmatched: None,
         unmatched_crops: None,
@@ -304,6 +308,7 @@ fn parse_args() -> BoxResult<Args> {
             }
             "--stage-repeat" => args.stage_repeat = value("--stage-repeat")?.parse()?,
             "--jsonl" => args.jsonl = Some(PathBuf::from(value("--jsonl")?)),
+            "--quads" => args.quads_out = Some(PathBuf::from(value("--quads")?)),
             "--losses" => args.losses = Some(PathBuf::from(value("--losses")?)),
             "--unmatched" => args.unmatched = Some(PathBuf::from(value("--unmatched")?)),
             "--unmatched-crops" => {
@@ -408,6 +413,7 @@ struct Accuracy {
 
 struct Outputs {
     jsonl: Option<BufWriter<fs::File>>,
+    quads: Option<BufWriter<fs::File>>,
     losses: Option<BufWriter<fs::File>>,
     unmatched: Option<BufWriter<fs::File>>,
 }
@@ -884,6 +890,7 @@ fn main() -> BoxResult<()> {
     let mut accuracy = Accuracy::default();
     let mut outputs = Outputs {
         jsonl: open(&args.jsonl)?,
+        quads: open(&args.quads_out)?,
         losses: open(&args.losses)?,
         unmatched: open(&args.unmatched)?,
     };
@@ -1011,6 +1018,26 @@ fn main() -> BoxResult<()> {
             }
 
             if run == 0 {
+                if let Some(out) = outputs.quads.as_mut() {
+                    write!(out, "{{\"frame\":{index},\"quads\":[")?;
+                    for (k, quad) in pipeline.level_quads.items.iter().enumerate() {
+                        let c = quad.corners;
+                        write!(
+                            out,
+                            "{}[{},{},{},{},{},{},{},{}]",
+                            if k > 0 { "," } else { "" },
+                            c[0].x,
+                            c[0].y,
+                            c[1].x,
+                            c[1].y,
+                            c[2].x,
+                            c[2].y,
+                            c[3].x,
+                            c[3].y
+                        )?;
+                    }
+                    writeln!(out, "]}}")?;
+                }
                 let tags = reference
                     .as_ref()
                     .and_then(|reference| reference.get(&index))
@@ -1048,6 +1075,7 @@ fn main() -> BoxResult<()> {
     }
     for out in [
         &mut outputs.jsonl,
+        &mut outputs.quads,
         &mut outputs.losses,
         &mut outputs.unmatched,
     ]
