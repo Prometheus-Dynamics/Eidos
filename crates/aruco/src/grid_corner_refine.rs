@@ -78,15 +78,8 @@ pub(crate) fn refine_detection_corners_by_grid_if_enabled(
 }
 
 pub(crate) fn quad_start_marker_top_left(quad: ArucoQuad, rotation: u8) -> ArucoQuad {
-    let corners = quad.corners;
-    let top_left_index = (4usize - usize::from(rotation & 3)) & 3;
     ArucoQuad {
-        corners: [
-            corners[top_left_index],
-            corners[(top_left_index + 1) & 3],
-            corners[(top_left_index + 2) & 3],
-            corners[(top_left_index + 3) & 3],
-        ],
+        corners: crate::marker_order(quad.corners, rotation),
     }
 }
 

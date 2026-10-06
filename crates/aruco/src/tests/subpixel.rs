@@ -99,7 +99,18 @@ fn integer_corners_decode_validate_and_refine_as_the_integer_stages() {
     assert_eq!(decoded, integer);
     assert_eq!(decoded.items.len(), 1);
     assert_eq!(decoded.items[0].id, 7);
-    assert_eq!(corners.items, vec![RefinedQuad::unrefined(&quads.items[0])]);
+    // The sub-pixel corners are reordered with the integer quad, into
+    // marker order (the grid is drawn at rotation 1).
+    assert_eq!(
+        corners.items,
+        vec![RefinedQuad::unrefined(&ArucoQuad {
+            corners: crate::marker_order(quads.items[0].corners, 1),
+        })]
+    );
+    assert_eq!(
+        corners.items[0],
+        RefinedQuad::unrefined(&decoded.items[0].quad)
+    );
 
     let mut validator = MarkerValidator::new(dict, MarkerValidationConfig::DEFAULT);
     let mut expected = ValidatedDetections::default();

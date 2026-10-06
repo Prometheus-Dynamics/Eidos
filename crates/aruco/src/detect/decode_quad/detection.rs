@@ -103,6 +103,16 @@ impl QuadDetectionDecoder {
         self.weak_refine
     }
 
+    /// Decodes every quad and keeps the ones that decode (and validate, when
+    /// validation is on).
+    ///
+    /// The quads may start at any corner and come in either winding. Each
+    /// detection reports its corners in marker order: corner 0 is the
+    /// marker's own top-left corner, then clockwise on screen (`y` down),
+    /// whatever the marker's rotation in the image, and its `rotation` is
+    /// relative to those corners, so always 0 (`crate::marker_order`
+    /// explains the convention). Earlier releases reported the input quad's
+    /// corner order with the decoded rotation instead.
     pub fn apply(&mut self, args: DecodeQuadsArgs<'_>) -> EidosResult<&ArucoDetections> {
         self.last_report = decode_quads_into(
             &self.decoder,
@@ -139,7 +149,8 @@ impl QuadDetectionDecoder {
 
     /// Decodes quads with sub-pixel corners. `detections.items[k].quad` holds
     /// the rounded corners of the `k`-th decode and `corners.items[k]` its
-    /// sub-pixel corners (marked `refined` as they were in the input).
+    /// sub-pixel corners (marked `refined` as they were in the input), both
+    /// in marker order like every decoder output (see [`Self::apply`]).
     ///
     /// [`BitGridSampleMode::Mean3x3Otsu`] (the default) and the built-in
     /// validation sample the bit grid at the sub-pixel corners; the other
@@ -310,6 +321,12 @@ fn decode_quads_into(
     let mut grid = [0u8; MAX_GRID_CELLS];
     for index in 0..quads.len() {
         let (mut quad_value, mut sample_corners, mut refined) = quads.get(index);
+        // Sample along clockwise corners (a counter-clockwise reading is the
+        // marker's mirror image); the rotation is applied at the end.
+        if crate::corner_order::is_counter_clockwise(sample_corners) {
+            quad_value.corners = crate::corner_order::reverse_winding(quad_value.corners);
+            sample_corners = crate::corner_order::reverse_winding(sample_corners);
+        }
         if quad_value
             .corners
             .iter()
@@ -486,15 +503,13 @@ fn decode_quads_into(
                 continue;
             }
         }
-        detections.items.push(ArucoDetection2d {
-            id: decoded.id,
-            rotation: decoded.rotation,
-            hamming_distance: decoded.hamming_distance,
-            quad: quad_value,
-        });
+        // Corners in marker order (crate::corner_order), rotation 0.
+        detections
+            .items
+            .push(crate::corner_order::marker_detection(decoded, quad_value));
         if let Some(out) = corners_out.as_mut() {
             out.items.push(RefinedQuad {
-                corners: sample_corners,
+                corners: crate::corner_order::marker_order(sample_corners, decoded.rotation),
                 refined,
             });
         }
@@ -569,6 +584,7 @@ fn decode_quads_into_parallel_adaptive_contiguous(
         .par_iter()
         .copied()
         .map(|quad| {
+            let quad = crate::corner_order::clockwise_quad(quad);
             let out_of_bounds = quad.corners.iter().any(|point| {
                 point.x < 0 || point.y < 0 || point.x >= frame_width || point.y >= frame_height
             });
@@ -618,12 +634,9 @@ fn decode_quads_into_parallel_adaptive_contiguous(
                 continue;
             }
         };
-        detections.items.push(ArucoDetection2d {
-            id: decoded.id,
-            rotation: decoded.rotation,
-            hamming_distance: decoded.hamming_distance,
-            quad: outcome.quad,
-        });
+        detections
+            .items
+            .push(crate::corner_order::marker_detection(decoded, outcome.quad));
         report.decoded_count = report.decoded_count.saturating_add(1);
     }
 

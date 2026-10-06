@@ -12,13 +12,13 @@ use eidos_core::{CvOperationId, EidosError, FrameLease, MaskFrame};
 use eidos_frame::catalog::frame_to_mask;
 
 use crate::{
-    ArucoDetection2d, ArucoDetections, ArucoDictionaryKind, ArucoMaskPrep, ArucoMaskPrepArgs,
-    ArucoMaskPrepConfig, ArucoQuads, BitGridSampleMode, BitGridSampler, BitGridSamplerArgs,
-    BitGridSamplerConfig, CandidateQuadFinder, CandidateQuadFinderArgs, CandidateQuadFinderConfig,
-    CompactRunImage, CornerRefineArgs, CornerRefiner, CornerRefinerConfig, DecodeQuadsArgs,
-    EidosResult, MarkerValidateArgs, MarkerValidationConfig, MarkerValidator, PoseArgs,
-    QuadDecodePolicy, QuadDecoder, QuadDetectionDecoder, RefinedCorners, RefinedPoseArgs,
-    RejectedMarker, TagPoseEstimator, TagPoses, ValidatedDetections, dictionary,
+    ArucoDetections, ArucoDictionaryKind, ArucoMaskPrep, ArucoMaskPrepArgs, ArucoMaskPrepConfig,
+    ArucoQuads, BitGridSampleMode, BitGridSampler, BitGridSamplerArgs, BitGridSamplerConfig,
+    CandidateQuadFinder, CandidateQuadFinderArgs, CandidateQuadFinderConfig, CompactRunImage,
+    CornerRefineArgs, CornerRefiner, CornerRefinerConfig, DecodeQuadsArgs, EidosResult,
+    MarkerValidateArgs, MarkerValidationConfig, MarkerValidator, PoseArgs, QuadDecodePolicy,
+    QuadDecoder, QuadDetectionDecoder, RefinedCorners, RefinedPoseArgs, RejectedMarker,
+    TagPoseEstimator, TagPoses, ValidatedDetections, dictionary,
 };
 
 /// Bit grids sampled per quad (`aruco.sample_bit_grids`), packed as
@@ -254,15 +254,25 @@ impl CatalogOp for SampleOp {
         let frame = inputs.get::<FrameLease>(0)?;
         let quads = inputs.get::<ArucoQuads>(1)?;
         let out = outputs.get::<PackedBitGrids>(0)?;
-        out.items.clear();
-        for quad in &quads.items {
-            let packed = self
-                .op
-                .sample_packed_bytes(BitGridSamplerArgs { frame, quad })?;
-            out.items.push(packed);
-        }
-        Ok(())
+        sample_bit_grids(&mut self.op, frame, quads, out)
     }
+}
+
+/// `aruco.sample_bit_grids`: one packed grid per quad, sampled along the
+/// quad made clockwise, as the decoder samples (`crate::corner_order`).
+pub(crate) fn sample_bit_grids(
+    sampler: &mut BitGridSampler,
+    frame: &FrameLease,
+    quads: &ArucoQuads,
+    out: &mut PackedBitGrids,
+) -> EidosResult<()> {
+    out.items.clear();
+    for quad in &quads.items {
+        let quad = &crate::clockwise_quad(*quad);
+        out.items
+            .push(sampler.sample_packed_bytes(BitGridSamplerArgs { frame, quad })?);
+    }
+    Ok(())
 }
 
 struct DecodeBitGridsOp {
@@ -273,25 +283,35 @@ impl CatalogOp for DecodeBitGridsOp {
     fn apply(&mut self, inputs: &OpInputs<'_>, outputs: &mut OpOutputs<'_, '_>) -> EidosResult<()> {
         let grids = inputs.get::<PackedBitGrids>(0)?;
         let quads = inputs.get::<ArucoQuads>(1)?;
-        if grids.items.len() != quads.items.len() {
-            return Err(EidosError::InvalidOperationPort {
-                reason: "bit grids must hold one entry per quad",
-            });
-        }
         let out = outputs.get::<ArucoDetections>(0)?;
-        out.items.clear();
-        for (packed, quad) in grids.items.iter().zip(&quads.items) {
-            if let Ok(decoded) = self.op.decode_packed_bytes(*packed) {
-                out.items.push(ArucoDetection2d {
-                    id: decoded.id,
-                    rotation: decoded.rotation,
-                    hamming_distance: decoded.hamming_distance,
-                    quad: *quad,
-                });
-            }
-        }
-        Ok(())
+        decode_bit_grids(&self.op, grids, quads, out)
     }
+}
+
+/// `aruco.decode_bit_grids`: a detection for each quad whose grid decodes.
+/// The grids were sampled along the clockwise quads, so each detection is
+/// that quad in marker order with rotation 0, as the decoder reports.
+pub(crate) fn decode_bit_grids(
+    decoder: &QuadDecoder,
+    grids: &PackedBitGrids,
+    quads: &ArucoQuads,
+    out: &mut ArucoDetections,
+) -> EidosResult<()> {
+    if grids.items.len() != quads.items.len() {
+        return Err(EidosError::InvalidOperationPort {
+            reason: "bit grids must hold one entry per quad",
+        });
+    }
+    out.items.clear();
+    for (packed, quad) in grids.items.iter().zip(&quads.items) {
+        if let Ok(decoded) = decoder.decode_packed_bytes(*packed) {
+            out.items.push(crate::corner_order::marker_detection(
+                decoded,
+                crate::clockwise_quad(*quad),
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// Every ArUco/AprilTag stage.
@@ -458,7 +478,7 @@ const OPERATIONS: &[OpDescriptor] = &[
     OpDescriptor {
         id: CvOperationId::ArucoQuadDecoder,
         name: "aruco.decode_bit_grids",
-        summary: "Looks up packed bit grids in a dictionary: a detection for each quad whose grid decodes.",
+        summary: "Looks up packed bit grids in a dictionary: a detection for each quad whose grid decodes, corners in marker order.",
         inputs: &[
             OpPort::new("bit_grids", IoKind::BitGrids),
             OpPort::new("quads", IoKind::Quads),

@@ -2,6 +2,7 @@ use super::*;
 use eidos_core::FrameLease;
 use eidos_test_fixtures::{FixtureSize, FrameFixture};
 
+mod corner_order;
 mod corner_refine;
 mod decode_policy;
 mod dedup;
@@ -437,9 +438,12 @@ fn quad_detection_decoder_returns_structured_detection() {
         detections.items,
         vec![ArucoDetection2d {
             id: 22,
-            rotation: 2,
+            // Corners in marker order, so the rotation relative to them is 0.
+            rotation: 0,
             hamming_distance: 0,
-            quad,
+            quad: ArucoQuad {
+                corners: crate::marker_order(quad.corners, 2),
+            },
         }]
     );
 }

@@ -169,7 +169,13 @@ fn default_decoder_reads_tight_and_strided_frames_alike() {
                 .expect("decode");
             assert_eq!(detections.items.len(), 1, "{kind:?} pad {stride_padding}");
             assert_eq!(detections.items[0].id, id);
-            assert_eq!(detections.items[0].rotation, rotation);
+            // Reported in marker order: the grid drawn at `rotation` starts
+            // the fixture's top-left-first quad `rotation` corners late.
+            assert_eq!(detections.items[0].rotation, 0);
+            assert_eq!(
+                detections.items[0].quad.corners,
+                crate::marker_order(fixture.quad(&grid).corners, rotation)
+            );
             assert_eq!(decoder.last_report().validation_reject_count, 0);
         }
     }

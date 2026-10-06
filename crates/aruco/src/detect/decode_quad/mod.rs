@@ -18,9 +18,14 @@ pub struct BitGrid {
     pub(crate) bits: Vec<bool>,
 }
 
+/// A dictionary match of one sampled bit grid ([`QuadDecoder`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct DecodedMarker {
     pub id: u32,
+    /// Quarter turns between the sampled grid and the marker: with the grid
+    /// sampled along corners `c`, marker corner `i` is `c[(i + 4 -
+    /// rotation) % 4]` ([`crate::marker_order`]). [`QuadDetectionDecoder`]
+    /// applies it to the corners it reports, and reports rotation 0.
     pub rotation: u8,
     pub hamming_distance: u8,
 }

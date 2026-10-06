@@ -64,9 +64,21 @@ pub struct ArucoQuads {
     pub items: Vec<ArucoQuad>,
 }
 
+/// One decoded marker.
+///
+/// The staged decoders ([`crate::QuadDetectionDecoder`] and the
+/// `aruco.decode_bit_grids` catalog stage) report `quad` in marker order:
+/// corner 0 is the marker's own top-left corner, then top-right,
+/// bottom-right and bottom-left, clockwise on screen (`y` down), whatever
+/// the marker's rotation in the image (see [`crate::marker_order`]).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ArucoDetection2d {
     pub id: u32,
+    /// Quarter turns between `quad`'s corner order and the marker's own:
+    /// marker corner `i` is `quad.corners[(i + 4 - rotation) % 4]`. 0 for
+    /// every staged decoder output, whose corners are already in marker
+    /// order (earlier releases reported the candidate quad's order and the
+    /// decoded rotation relative to it).
     pub rotation: u8,
     pub hamming_distance: u8,
     pub quad: ArucoQuad,
@@ -78,7 +90,9 @@ pub struct ArucoDetections {
 }
 
 /// Sub-pixel corners of one quad, pixel centres at integer coordinates, in
-/// the order of the input quad's corners.
+/// the order of the input quad's corners: marker order for the corners of
+/// detections (decoder outputs and [`crate::CornerRefiner`] on detections),
+/// the candidate quad's own order for quads that have not been decoded.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct RefinedQuad {
     pub corners: [PointF; 4],
@@ -100,18 +114,16 @@ impl RefinedQuad {
     }
 
     /// The corners starting at the marker's own first corner (the order
-    /// OpenCV reports), given the detection's decoded `rotation`: marker
-    /// corner `i` is `corners[(i + 4 - rotation) % 4]`. This holds for quads
-    /// in the clockwise winding `CandidateQuadFinder` emits; the pose
-    /// functions take corners in whatever order they are given.
+    /// OpenCV reports), given the detection's `rotation` relative to these
+    /// corners: marker corner `i` is `corners[(i + 4 - rotation) % 4]`
+    /// ([`crate::marker_order`]). Decoder outputs are already in marker
+    /// order with rotation 0, so for them, and for corners refined from
+    /// them, this returns `corners` unchanged; it reorders corners whose
+    /// rotation is not 0, such as a candidate quad decoded with
+    /// [`crate::QuadDecoder`]. The pose functions take corners in whatever
+    /// order they are given.
     pub fn marker_order(&self, rotation: u8) -> [PointF; 4] {
-        let shift = (4 - usize::from(rotation % 4)) % 4;
-        [
-            self.corners[shift],
-            self.corners[(shift + 1) % 4],
-            self.corners[(shift + 2) % 4],
-            self.corners[(shift + 3) % 4],
-        ]
+        crate::marker_order(self.corners, rotation)
     }
 }
 

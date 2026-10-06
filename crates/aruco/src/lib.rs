@@ -10,7 +10,8 @@
 //!    decode frame, or with [`rescale_quads_subpixel`] to sub-pixel corners,
 //!    which the `*_subpixel_into` and [`CornerRefiner::apply_corners_into`]
 //!    stages below read);
-//! 3. [`QuadDetectionDecoder`] samples each quad's bit grid and decodes it.
+//! 3. [`QuadDetectionDecoder`] samples each quad's bit grid and decodes it,
+//!    and reports the corners in marker order (see below).
 //!    The default, [`QuadDecodePolicy::ADAPTIVE`], thresholds each quad with
 //!    Otsu over its whole grid, refines the corners of weak decodes and
 //!    decodes them again, and validates every decode with
@@ -19,6 +20,21 @@
 //!    decoders with validation off;
 //! 5. [`CornerRefiner`] fits sub-pixel corners into [`RefinedCorners`];
 //! 6. [`TagPoseEstimator`] estimates poses from integer or refined corners.
+//!
+//! # Corner order
+//!
+//! Every detection reports its corners in marker order, the ArUco/AprilTag
+//! and OpenCV convention: corner 0 is the marker's own top-left corner,
+//! then top-right, bottom-right and bottom-left, clockwise on screen (`y`
+//! down), whatever the marker's rotation in the image. The candidate quads
+//! of stage 2 start at an arbitrary corner, in either winding; the decoder
+//! makes them clockwise, decodes, and applies the decoded rotation once, to
+//! the integer quad and to the sub-pixel corners alike. The stages after it
+//! keep that order, so [`RefinedCorners`] and [`TagPoseEstimator`] see the
+//! same physical corner first in every frame. A detection's `rotation` is
+//! relative to its reported corners and is therefore 0 for decoder outputs
+//! ([`RefinedQuad::marker_order`] is then the identity). [`marker_order`] and
+//! [`clockwise_corners`] apply the convention to corners from elsewhere.
 //!
 //! Decode, validation and refinement read one-byte luma planes (R8, GREY,
 //! NV12 luma) in place, tight or strided. The `rayon` feature is optional;
@@ -59,6 +75,7 @@ mod candidate_quads;
 pub mod catalog;
 mod collapsed_quad_repair;
 mod compact_run_materialize;
+mod corner_order;
 mod current_boundary_extrema;
 mod current_fused_hull_dp;
 #[path = "detect/mod.rs"]
@@ -99,6 +116,7 @@ pub use candidate_quads::{
     CandidateQuadFinderConfig, CandidateQuadFinderReport, CandidateQuadFinderRoiArgs,
     CandidateQuadRunsReport, CandidateQuadTiming,
 };
+pub use corner_order::{clockwise_corners, clockwise_quad, marker_order, quad_signed_area2};
 pub use decode::{
     BitGrid, BitGridSampleMode, BitGridSampler, BitGridSamplerArgs, BitGridSamplerConfig,
     CornerRefineArgs, CornerRefineCornersArgs, CornerRefineQuadsArgs, CornerRefineReport,
