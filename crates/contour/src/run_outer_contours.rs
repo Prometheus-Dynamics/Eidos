@@ -507,6 +507,10 @@ impl BitPlanes {
             self.trace_chain(start_bit, first_bit, first_direction, window, start, points);
             return;
         }
+        if !EMIT {
+            self.trace_marking(start_bit, first_bit, first_direction, window);
+            return;
+        }
         let mut current_bit = start_bit;
         let mut current = start;
         // Direction from `current` to the previous border pixel.
@@ -549,7 +553,7 @@ impl BitPlanes {
     /// alternate directions at random, so this saves a mispredicted branch
     /// on about every other step. Points go to `self.chain`, which only
     /// grows, then to `points` in one copy.
-    #[inline(always)]
+    #[inline(never)]
     fn trace_chain(
         &mut self,
         start_bit: usize,
@@ -563,6 +567,14 @@ impl BitPlanes {
         if chain.len() < 64 {
             chain.resize(64, PointI { x: 0, y: 0 });
         }
+        // The planes and the table as locals, so the walk keeps them in
+        // registers rather than reloading them after every visited-bit store
+        // (this runs out of line for the same reason: inlined into the quad
+        // search, its state spilled to the stack).
+        let pitch = self.words_per_row * 8;
+        let foreground = self.foreground.as_slice();
+        let visited = self.visited.as_mut_slice();
+        let steps = step_table(&self.steps);
         let mut current_bit = start_bit;
         let (mut x, mut y) = start;
         let mut back = first_direction;
@@ -572,31 +584,67 @@ impl BitPlanes {
         let mut incoming = 8usize;
         let mut previous = 9usize;
         let mut len = 0usize;
-        loop {
-            let step_code = self.steps[(window << 3) | back];
-            let direction = (step_code & 7) as usize;
-            let next_bit = current_bit.wrapping_add_signed((step_code >> 3) as isize);
-            let index = len - usize::from(incoming == previous);
-            if index == chain.len() {
-                chain.resize(chain.len() * 2, PointI { x: 0, y: 0 });
+        // The walk stops to grow the buffer when a point would not fit, so
+        // the stepping loop itself makes no call.
+        'walk: loop {
+            let buffer = chain.as_mut_slice();
+            loop {
+                let step_code = steps[((window << 3) | back) & (STEP_TABLE_LEN - 1)];
+                let index = len - usize::from(incoming == previous);
+                let Some(slot) = buffer.get_mut(index) else {
+                    break;
+                };
+                *slot = PointI { x, y };
+                len = index + 1;
+                let direction = (step_code & 7) as usize;
+                let next_bit = current_bit.wrapping_add_signed((step_code >> 3) as isize);
+                if next_bit == start_bit && current_bit == first_bit {
+                    break 'walk;
+                }
+                back = (direction + 4) & 7;
+                previous = incoming;
+                incoming = direction;
+                current_bit = next_bit;
+                let (dx, dy) = DIRECTIONS[direction];
+                x += dx;
+                y += dy;
+                window = window_at(foreground, pitch, current_bit);
+                visited[current_bit >> 6] |= 1 << (current_bit & 63);
             }
-            chain[index] = PointI { x, y };
-            len = index + 1;
-            if next_bit == start_bit && current_bit == first_bit {
-                break;
-            }
-            back = (direction + 4) & 7;
-            previous = incoming;
-            incoming = direction;
-            current_bit = next_bit;
-            let (dx, dy) = DIRECTIONS[direction];
-            x += dx;
-            y += dy;
-            window = self.window(current_bit);
-            self.mark_bit(current_bit);
+            let grown = chain.len() * 2;
+            chain.resize(grown, PointI { x: 0, y: 0 });
         }
         points.extend_from_slice(&chain[..len]);
         self.chain = chain;
+    }
+
+    /// The marking walk of [`Self::trace`] (a hole border: no points), out
+    /// of line with its state in registers, as [`Self::trace_chain`].
+    #[inline(never)]
+    fn trace_marking(
+        &mut self,
+        start_bit: usize,
+        first_bit: usize,
+        first_direction: usize,
+        mut window: usize,
+    ) {
+        let pitch = self.words_per_row * 8;
+        let foreground = self.foreground.as_slice();
+        let visited = self.visited.as_mut_slice();
+        let steps = step_table(&self.steps);
+        let mut current_bit = start_bit;
+        let mut back = first_direction;
+        loop {
+            let step_code = steps[((window << 3) | back) & (STEP_TABLE_LEN - 1)];
+            let next_bit = current_bit.wrapping_add_signed((step_code >> 3) as isize);
+            if next_bit == start_bit && current_bit == first_bit {
+                break;
+            }
+            back = ((step_code & 7) as usize + 4) & 7;
+            current_bit = next_bit;
+            window = window_at(foreground, pitch, current_bit);
+            visited[current_bit >> 6] |= 1 << (current_bit & 63);
+        }
     }
 
     /// Linear bit index of pixel `(x, y)` in the padded planes.
@@ -614,28 +662,46 @@ impl BitPlanes {
     /// `above | middle << 3 | below << 6` (each row's bits `x - 1 ..= x + 1`).
     #[inline(always)]
     fn window(&self, bit: usize) -> usize {
-        // The pitch is a multiple of 8 bits, so the three rows share the
-        // shift, and bits `shift ..= shift + 2` of two bytes always hold the
-        // three pixels (the plane keeps one spare byte at its end).
-        let pitch = self.words_per_row * 8;
-        let left = bit - 1;
-        let (byte, shift) = (left >> 3, left & 7);
-        let row = |at: usize| {
-            usize::from(u16::from_le_bytes([
-                self.foreground[at],
-                self.foreground[at + 1],
-            ])) >> shift
-                & 0b111
-        };
-        row(byte - pitch) | (row(byte) << 3) | (row(byte + pitch) << 6)
+        window_at(&self.foreground, self.words_per_row * 8, bit)
     }
+}
+
+/// The 3x3 foreground window around linear bit `bit` of a byte plane with
+/// a pitch of `pitch` bytes, packed as `above | middle << 3 | below << 6`
+/// (each row's bits `x - 1 ..= x + 1`). The pitch is a multiple of 8 bits,
+/// so the three rows share the shift, and bits `shift ..= shift + 2` of two
+/// bytes always hold the three pixels (the plane keeps one spare byte at its
+/// end).
+#[inline(always)]
+fn window_at(foreground: &[u8], pitch: usize, bit: usize) -> usize {
+    let left = bit - 1;
+    let (byte, shift) = (left >> 3, left & 7);
+    let row = |at: usize| {
+        let pair: [u8; 2] = foreground[at..at + 2]
+            .try_into()
+            .expect("a two-byte range is two bytes");
+        (usize::from(u16::from_le_bytes(pair)) >> shift) & 0b111
+    };
+    row(byte - pitch) | (row(byte) << 3) | (row(byte + pitch) << 6)
+}
+
+/// Entries of [`NEXT_DIRECTION`] and of the planes' step table.
+const STEP_TABLE_LEN: usize = 512 * 8;
+
+/// The planes' step table as a fixed-size array, so masked indices need no
+/// bounds check.
+#[inline(always)]
+fn step_table(steps: &[i32]) -> &[i32; STEP_TABLE_LEN] {
+    steps
+        .try_into()
+        .expect("the step table is rebuilt with every reset")
 }
 
 /// Next border direction for a 3x3 window (as packed by
 /// [`BitPlanes::window`]) and the direction `back` to the previous border
 /// pixel: the first foreground neighbour counter-clockwise from `back + 1`.
 /// Entries whose window has no foreground neighbour are never read.
-const NEXT_DIRECTION: [u8; 512 * 8] = next_direction_table();
+const NEXT_DIRECTION: [u8; STEP_TABLE_LEN] = next_direction_table();
 
 const fn next_direction_table() -> [u8; 512 * 8] {
     let mut table = [0u8; 512 * 8];
