@@ -22,7 +22,8 @@ itself.
 | --- | --- |
 | `EidosPlugin` (`"eidos"`) | Every node below, the hand-off types with their inspection serializers, and the detector node groups. Node ids are `eidos:<name>`. Declares its dependency on `styx.frames`. |
 | `install(&mut registry)` | Installs `StyxFramesPlugin` (unless the registry already has it) and `EidosPlugin`. |
-| `eidos-daedalus-plugin` | The same plugin as a `cdylib` (`export_plugin!`), for hosts that load plugins with `daedalus::PluginLibrary`. |
+| `export_eidos_plugin!()` | Exports `EidosPlugin` (with `styx.frames` as its dependency) from a `cdylib` crate: the whole body of a leaf plugin crate (see [Shipping the plugin](#shipping-the-plugin-from-a-product-workspace)). Needs the `dylib` feature. |
+| `eidos-daedalus-plugin` | The same plugin as a `cdylib` (one `export_eidos_plugin!()` call), for hosts that load plugins with `daedalus::PluginLibrary`. |
 
 ```rust
 use daedalus::engine::{Engine, EngineConfig};
@@ -76,6 +77,82 @@ with the features `crates/daedalus/build.rs` exports), so a
 it is ignored by default because a workspace-wide build unifies other
 members' features into the host's `styx-core-rs` dependencies, and the
 separately built library then rightly fails the frame-type check).
+
+### Shipping the plugin from a product workspace
+
+`eidos-daedalus-plugin` is `cdylib`-only: another workspace cannot build it
+as a member or forward `simd`/`neon` to it. A product that ships Eidos as a
+native plugin adds its own one-line leaf crate to its workspace instead, and
+builds it in the same `cargo build` as its engine:
+
+```toml
+# my-product/crates/eidos-plugin/Cargo.toml
+[package]
+name = "my-product-eidos-plugin"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+# The spec the engine uses for Eidos (git, path or registry), with `dylib`.
+eidos-daedalus = { version = "1", features = ["dylib"] }
+
+[features]
+# Forward the backend features the engine builds Eidos with.
+simd = ["eidos-daedalus/simd"]
+neon = ["eidos-daedalus/neon"]
+x86 = ["eidos-daedalus/x86"]
+rayon = ["eidos-daedalus/rayon"]
+stage-timing = ["eidos-daedalus/stage-timing"]
+
+# `export_eidos_plugin!` emits `#[unsafe(no_mangle)]` entry points: `deny`
+# unsafe code if you like, but do not `forbid` it.
+[lints.rust]
+unsafe_code = "deny"
+```
+
+```rust
+// my-product/crates/eidos-plugin/src/lib.rs
+eidos_daedalus::export_eidos_plugin!();
+```
+
+The macro expands to `daedalus::export_plugin!(eidos_daedalus::EidosPlugin,
+deps[styx_core::daedalus::StyxFramesPlugin])` in a module that allows the
+two `#[unsafe(no_mangle)]` entry points; expand it once per library.
+
+**The same-cargo-build rule.** Build the leaf crate in the same `cargo build`
+(one workspace, one `Cargo.lock`, one toolchain) as the engine that loads it,
+for example `cargo build --release -p my-engine -p my-product-eidos-plugin
+--features neon,simd`. Cargo then unifies the features of every crate whose
+types cross the boundary (`styx-core-rs`, Daedalus, Eidos) on both sides, so
+`FrameLease` and the hand-off types are one type and `install_into` takes
+`InstallPath::RustAbi`. A library built in another `cargo build` (other
+features, another rustc or lockfile) is refused (`BoundaryTypeConflict`) or
+falls back to `InstallPath::Stable`, which carries no Rust types. Turn on
+the same `simd`/`neon`/`x86`/`rayon` features in the leaf as the engine
+uses for Eidos; the forwarding features above do that from one command line.
+
+### Stage records (`stage-timing`)
+
+Built with the `stage-timing` feature, every ArUco stage node records its
+stage record (sub-step times, plane bytes read and written, scratch in use,
+scratch capacity and growth, copies) as custom node metrics:
+`eidos.stage` (`Json`), `eidos.<stage>.total` and
+`eidos.<stage>.<sub-step>` (`Duration`), `eidos.<stage>.read_bytes`,
+`written_bytes`, `scratch_bytes`, `scratch_capacity` (`Bytes`),
+`eidos.<stage>.scratch_growths`, and `eidos.copies` / `eidos.copy_bytes` /
+`eidos.copy` when a mask node downscales a missing pyramid level. They are
+per call, so each tick's `ExecutionTelemetry` (`node_metrics[..].custom`)
+holds one frame's; run the engine at `MetricsLevel::Detailed`
+(`EngineConfig::with_metrics_level`) to get each node's `handler_duration`
+next to them, with Daedalus's `metrics` feature. Nodes with a frame input
+put the frame's `seq`/`ts_ns` (from its `FrameLease` metadata) in their
+`eidos.stage` record. Without the feature the nodes record nothing and
+allocate nothing for it. [stage-timing.md](stage-timing.md) has the record
+format and the graph-overhead bench.
 
 ## ArUco and AprilTag stages
 

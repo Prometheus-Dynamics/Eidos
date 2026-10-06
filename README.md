@@ -72,6 +72,16 @@ cargo doc --workspace --no-deps
     (workspace, lockfile, toolchain and Daedalus features), and expect
     `install_into` to return `InstallPath::RustAbi`; a library from another
     build would fall back to the stable path, which has no Rust types.
+  - **Shipping the plugin in a product.** `eidos-daedalus-plugin` is
+    `cdylib`-only, so a product workspace cannot build it as a member or
+    forward `simd`/`neon` to it. Add a one-line leaf crate instead
+    (`crate-type = ["cdylib"]`, depending on `eidos-daedalus` with `dylib`,
+    with features `simd = ["eidos-daedalus/simd"]`,
+    `neon = ["eidos-daedalus/neon"]`, `x86 = ["eidos-daedalus/x86"]`) whose
+    `lib.rs` is `eidos_daedalus::export_eidos_plugin!();`, and build it in
+    the same `cargo build` as the engine that loads it (one workspace,
+    lockfile and toolchain, so the boundary types and features match). The
+    template is in [docs/daedalus.md](docs/daedalus.md#shipping-the-plugin-from-a-product-workspace).
   - **Nodes.** One node per ArUco/AprilTag stage: `eidos:aruco.mask_prep`,
     `.mask_prep_runs`, `.quads`, `.quads_from_runs`, `.decode`, `.validate`,
     `.refine`, `.pose`; the detector node groups `eidos:detectors.aruco` and

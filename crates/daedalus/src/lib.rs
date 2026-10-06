@@ -48,6 +48,49 @@ use types::{
     Runs, TagPoses,
 };
 
+/// Re-exports [`export_eidos_plugin!`] expands to.
+#[doc(hidden)]
+pub mod __private {
+    pub use daedalus;
+    pub use styx_core;
+}
+
+/// Exports [`EidosPlugin`] from a `cdylib` crate as a native Daedalus
+/// plugin, with Styx's frame plugin (`styx.frames`) as its dependency: the
+/// whole body of a product's leaf plugin crate.
+///
+/// ```ignore
+/// // src/lib.rs of the leaf crate (crate-type = ["cdylib"])
+/// eidos_daedalus::export_eidos_plugin!();
+/// ```
+///
+/// It expands to `daedalus::export_plugin!(eidos_daedalus::EidosPlugin,
+/// deps[styx_core::daedalus::StyxFramesPlugin])` inside a module that
+/// allows `unsafe_code` for the two `#[unsafe(no_mangle)]` entry points the
+/// loader looks up (`daedalus_plugin_abi_version`,
+/// `daedalus_plugin_descriptor`), so the leaf crate may `deny` unsafe code
+/// but not `forbid` it. Expand it once per library. Needs the `dylib`
+/// feature of this crate (Daedalus's `dylib-plugins`).
+///
+/// Build the library in the same `cargo build` as the host that loads it
+/// (one workspace, lockfile and toolchain, the same Daedalus and Eidos
+/// features); `docs/daedalus.md` has the leaf-crate template.
+#[macro_export]
+macro_rules! export_eidos_plugin {
+    () => {
+        // SAFETY: `export_plugin!` emits the two `#[unsafe(no_mangle)]`
+        // entry points Daedalus's loader looks up. This macro is expanded
+        // once per library, so no other symbol of those names can clash.
+        #[allow(unsafe_code)]
+        mod __eidos_daedalus_plugin_export {
+            $crate::__private::daedalus::export_plugin!(
+                $crate::EidosPlugin,
+                deps[$crate::__private::styx_core::daedalus::StyxFramesPlugin]
+            );
+        }
+    };
+}
+
 /// Id of [`EidosPlugin`]; every node id starts with `eidos:`.
 pub const PLUGIN_ID: &str = "eidos";
 

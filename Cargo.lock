@@ -556,7 +556,6 @@ version = "1.0.0"
 dependencies = [
  "daedalus-rs",
  "eidos-daedalus",
- "styx-core-rs",
 ]
 
 [[package]]

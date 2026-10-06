@@ -15,11 +15,12 @@ crate-type = ["cdylib"]
 doctest = false
 
 [dependencies]
+# Direct, so a build can turn on Daedalus features for the library (the load
+# test adds `daedalus/engine`, as its host has it).
 daedalus = { workspace = true, features = ["dylib-plugins"] }
 # `dylib`, like a host that loads the library through `eidos-daedalus`, so
 # both sides build `eidos-daedalus` (and its types) identically.
 eidos-daedalus = { workspace = true, features = ["dylib"] }
-styx-core = { workspace = true, features = ["std", "neon", "x86", "daedalus"] }
 
 [features]
 default = []
@@ -27,10 +28,12 @@ rayon = ["eidos-daedalus/rayon"]
 simd = ["eidos-daedalus/simd"]
 neon = ["eidos-daedalus/neon"]
 x86 = ["eidos-daedalus/x86"]
+stage-timing = ["eidos-daedalus/stage-timing"]
 
-# `daedalus::export_plugin!` emits `#[unsafe(no_mangle)]` entry points, which
-# the workspace's `unsafe_code = "forbid"` cannot allow; this crate denies it
-# instead and allows it on that one macro call.
+# `export_eidos_plugin!` (`daedalus::export_plugin!`) emits
+# `#[unsafe(no_mangle)]` entry points, which the workspace's
+# `unsafe_code = "forbid"` cannot allow; this crate denies it instead, and
+# the macro allows it on the module it expands to.
 [lints.rust]
 unsafe_code = "deny"
 unsafe_op_in_unsafe_fn = "deny"
