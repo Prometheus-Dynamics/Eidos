@@ -54,8 +54,9 @@
 //! index as sequence number; `--fps F` stamps them `index / F` seconds on a
 //! stream-relative clock (the timestamp is the index otherwise). It prints
 //! p50/p99 per stage and sub-step, bytes, scratch and copies at the end.
-//! Sub-step timers cost time of their own (two clock reads per row in mask
-//! prep): compare stage totals with a build without `stage-timing`.
+//! Sub-step timers cost time of their own (four clock reads per row in mask
+//! prep, three or four per traced contour): compare stage totals with a
+//! build without `stage-timing`.
 //!
 //! Corner order: for every id detected exactly once in each of two
 //! consecutive frames, the report counts how often corner 0 moved to another

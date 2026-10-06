@@ -20,9 +20,10 @@ untimed build carries no clock read, and the sample counters sit behind a
 `const` that is `false`. Bytes, scratch and copies are computed after the
 call from the stages' outputs and capacities, in any build.
 
-The timers cost time of their own when on, mostly in mask prep (three clock
-reads per row) and the quad search (two per traced contour): compare stage
-totals with a build without the feature, and read the sub-steps as
+The timers cost time of their own when on, mostly in mask prep (four clock
+reads per row) and the quad search (three or four per traced contour); on
+the host (x86, simd) they add about 0.06 ms to a 0.46 ms frame. Compare
+stage totals with a build without the feature, and read the sub-steps as
 proportions.
 
 ## Clock and join key
