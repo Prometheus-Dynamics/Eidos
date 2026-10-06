@@ -39,7 +39,7 @@
 //!     [--sampler MODE] [--corners integer|subpixel] [--edge-offset PX]
 //!     [--predecode none|refine] [--weak-refine none|default|single]
 //!     [--dark-border on|off] [--max-correction BITS] [--error-correction-percent P]
-//!     [--jsonl OUT] [--losses OUT] [--unmatched OUT] [--unmatched-crops DIR]
+//!     [--jsonl OUT] [--quads OUT] [--losses OUT] [--unmatched OUT] [--unmatched-crops DIR]
 //!     [--sha256-prefix HEX] [--stage-repeat N] [--max-order-shifts N]
 //!     [--stage-detail OUT.jsonl] [--fps F]
 //! ```
