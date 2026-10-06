@@ -278,6 +278,11 @@ fn is_all_foreground(runs: &[RowRun], width: usize, height: usize) -> bool {
 /// [`RunBounds`] are kept up to date as runs join and sets merge, and at
 /// the end every run points straight at its root.
 ///
+/// A run that touches no run above starts its own set; one that does takes
+/// the first touching run's root, merges the other touching runs' sets into
+/// it, and adds its box to the root's once. Roots are found with
+/// [`find_root`], which reads at most two links in the common case.
+///
 /// `parent` and `bounds` are only written where they are read later (every
 /// run's parent, every root's bounds), so they are grown, never cleared.
 fn join_components(
@@ -302,47 +307,42 @@ fn join_components(
         let mut first_above = above_start;
         for current in offsets[y]..offsets[y + 1] {
             let run = runs[current];
-            parent[current] = current as u32;
             while first_above < above_end && runs[first_above].end_x < run.start_x {
                 first_above += 1;
             }
-            // `current` starts as its own singleton root; only runs of the
-            // row above join it, so its root is tracked here.
-            let mut root = current as u32;
-            let mut above = first_above;
-            while above < above_end && runs[above].start_x <= run.end_x {
-                let above_root = find(parent, above as u32);
-                if root == current as u32 {
-                    root = above_root;
-                    parent[current] = root;
-                } else if above_root != root {
-                    let (low, high) = (root.min(above_root), root.max(above_root));
-                    parent[high as usize] = low;
-                    let merged = bounds[high as usize];
-                    bounds[low as usize].merge(&merged);
-                    root = low;
-                    parent[current] = root;
-                }
-                above += 1;
-            }
-            let links = (above - first_above) as u32;
             let (min_x, max_x) = (u32::from(run.start_x), u32::from(run.end_x) - 1);
-            if root == current as u32 {
+            let mut above = first_above;
+            if above < above_end && runs[above].start_x <= run.end_x {
+                let mut root = find_root(parent, above as u32);
+                above += 1;
+                while above < above_end && runs[above].start_x <= run.end_x {
+                    let other = find_root(parent, above as u32);
+                    if other != root {
+                        let (low, high) = (root.min(other), root.max(other));
+                        parent[high as usize] = low;
+                        let merged = bounds[high as usize];
+                        bounds[low as usize].merge(&merged);
+                        root = low;
+                    }
+                    above += 1;
+                }
+                parent[current] = root;
+                let bounds = &mut bounds[root as usize];
+                bounds.min_x = bounds.min_x.min(min_x);
+                bounds.max_x = bounds.max_x.max(max_x);
+                bounds.max_y = y as u32;
+                bounds.runs += 1;
+                bounds.links += (above - first_above) as u32;
+            } else {
+                parent[current] = current as u32;
                 bounds[current] = RunBounds {
                     min_x,
                     max_x,
                     min_y: y as u32,
                     max_y: y as u32,
                     runs: 1,
-                    links,
+                    links: 0,
                 };
-            } else {
-                let bounds = &mut bounds[root as usize];
-                bounds.min_x = bounds.min_x.min(min_x);
-                bounds.max_x = bounds.max_x.max(max_x);
-                bounds.max_y = y as u32;
-                bounds.runs += 1;
-                bounds.links += links;
             }
         }
     }
@@ -353,8 +353,17 @@ fn join_components(
     }
 }
 
-#[inline]
-fn find(parent: &mut [u32], mut node: u32) -> u32 {
+/// The root of `node`'s set. Most runs point at their root or one link
+/// short of it, so two reads without a write settle it; longer paths are
+/// halved as they are walked, which keeps them short.
+#[inline(always)]
+fn find_root(parent: &mut [u32], node: u32) -> u32 {
+    let up = parent[node as usize];
+    let up2 = parent[up as usize];
+    if up2 == up {
+        return up;
+    }
+    let mut node = up;
     while parent[node as usize] != node {
         let grandparent = parent[parent[node as usize] as usize];
         parent[node as usize] = grandparent;
