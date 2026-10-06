@@ -4826,9 +4826,17 @@ fn write_text_file(path: &std::path::Path, contents: &str) -> BenchResult<()> {
 }
 
 fn sha256_hex(bytes: &[u8]) -> String {
+    // sha2 0.11 digests are `hybrid_array::Array`s, which have no `LowerHex`.
     let mut hasher = Sha256::new();
     hasher.update(bytes);
-    format!("{:x}", hasher.finalize())
+    hasher
+        .finalize()
+        .iter()
+        .fold(String::with_capacity(64), |mut out, byte| {
+            use std::fmt::Write as _;
+            let _ = write!(out, "{byte:02x}");
+            out
+        })
 }
 
 fn invalid_input(message: impl Into<String>) -> io::Error {

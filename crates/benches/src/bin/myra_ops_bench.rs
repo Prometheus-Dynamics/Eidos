@@ -939,9 +939,17 @@ fn checksum_thresholded_bytes(bytes: &[u8], level: u8) -> u64 {
 }
 
 fn sha256_hex(bytes: &[u8]) -> String {
+    // sha2 0.11 digests are `hybrid_array::Array`s, which have no `LowerHex`.
     let mut hasher = Sha256::new();
     hasher.update(bytes);
-    format!("{:x}", hasher.finalize())
+    hasher
+        .finalize()
+        .iter()
+        .fold(String::with_capacity(64), |mut out, byte| {
+            use std::fmt::Write as _;
+            let _ = write!(out, "{byte:02x}");
+            out
+        })
 }
 
 fn write_binary_pnm(
