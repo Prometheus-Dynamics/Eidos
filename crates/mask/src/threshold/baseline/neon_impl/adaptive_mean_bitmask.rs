@@ -241,8 +241,10 @@ unsafe fn adaptive_mean_radius3_offset_threshold_row_compact_runs_shrn_core<cons
         return RADIUS.min(width);
     };
     let offset_term = vdupq_n_u16(offset_term);
-    let mut x = RADIUS;
-    while x + 16 <= interior_end {
+    // The foreground mask of the 16 pixels at `x`, one byte per pixel.
+    // Callers keep `x + 16 <= interior_end`, so the column sums read
+    // (`x - 3 .. x + 21`) and the source block stay inside the row.
+    let mut block_mask = |x: usize| {
         let c0 = vld1q_u16(column_sums.as_ptr().add(x - 3));
         let c1 = vld1q_u16(column_sums.as_ptr().add(x + 5));
         let c2 = vld1q_u16(column_sums.as_ptr().add(x + 13));
@@ -255,9 +257,31 @@ unsafe fn adaptive_mean_radius3_offset_threshold_row_compact_runs_shrn_core<cons
         } else {
             (vcgtq_u16(src_lo, lo_window), vcgtq_u16(src_hi, hi_window))
         };
-        let mask = vcombine_u8(vqmovn_u16(mask_lo), vqmovn_u16(mask_hi));
+        vcombine_u8(vqmovn_u16(mask_lo), vqmovn_u16(mask_hi))
+    };
+    let mut x = RADIUS;
+    // Four blocks per emission: their masks go to one 64-bit word (bit `k`
+    // is pixel `x + k`), whose runs come out of one transition loop, instead
+    // of a zero/full test and a loop per 16 pixels. On busy frames that
+    // saves most of the loop exits that mispredict. The runs are the same:
+    // both emitters follow the same transitions with the same open run.
+    const BIT_WEIGHTS: [u8; 16] = [1, 2, 4, 8, 16, 32, 64, 128, 1, 2, 4, 8, 16, 32, 64, 128];
+    let bit_weights = vld1q_u8(BIT_WEIGHTS.as_ptr());
+    let block_bits = |mask: uint8x16_t| {
+        let weighted = vandq_u8(mask, bit_weights);
+        u64::from(vaddv_u8(vget_low_u8(weighted))) | (u64::from(vaddv_u8(vget_high_u8(weighted))) << 8)
+    };
+    while x + 64 <= interior_end {
+        let bits = block_bits(block_mask(x))
+            | (block_bits(block_mask(x + 16)) << 16)
+            | (block_bits(block_mask(x + 32)) << 32)
+            | (block_bits(block_mask(x + 48)) << 48);
+        append_bits64_compact_runs(bits, x, run_start, runs);
+        x += 64;
+    }
+    while x + 16 <= interior_end {
         let nibbles = vget_lane_u64(
-            vreinterpret_u64_u8(vshrn_n_u16(vreinterpretq_u16_u8(mask), 4)),
+            vreinterpret_u64_u8(vshrn_n_u16(vreinterpretq_u16_u8(block_mask(x)), 4)),
             0,
         );
         append_nibble_mask_compact_runs(nibbles, x, run_start, runs);
