@@ -1,5 +1,6 @@
 use crate::EidosResult;
 use eidos_core::{FrameLease, MaskFrame};
+use eidos_frame::FrameRoi;
 use eidos_mask::{
     AdaptiveMeanThreshold, AdaptiveMeanThresholdDiagnostics, AdaptiveThresholdConfig,
     CompactRunImage, ThresholdArgs, ThresholdPolarity,
@@ -77,6 +78,32 @@ impl ArucoMaskPrep {
     ) -> EidosResult<()> {
         self.threshold
             .apply_compact_runs_with_polarity(src, dst, self.polarity())
+    }
+
+    /// Thresholds the `roi` window of `src` into the window's foreground
+    /// runs, in window coordinates (`dst` is `roi.width` x `roi.height`).
+    ///
+    /// The runs are those [`ArucoMaskPrep::apply_runs_into`] writes for a
+    /// frame holding only the window's pixels: a pixel at least the
+    /// threshold radius from every window edge that is not also a frame
+    /// edge has the value it has in the full-frame runs. The tracked
+    /// detector (`eidos_detectors::aruco::TrackedTagDetector`) searches
+    /// these windows around predicted tags. Reads the pixels in place;
+    /// steady state makes no heap allocations.
+    pub fn apply_runs_roi_into(
+        &mut self,
+        src: &FrameLease,
+        roi: FrameRoi,
+        dst: &mut CompactRunImage,
+    ) -> EidosResult<()> {
+        self.threshold
+            .apply_compact_runs_roi_with_polarity(src, roi, dst, self.polarity())
+    }
+
+    /// The threshold window radius in pixels: how far the window edge
+    /// reaches into [`ArucoMaskPrep::apply_runs_roi_into`]'s output.
+    pub fn radius(&self) -> usize {
+        self.threshold.config().radius
     }
 
     fn polarity(&self) -> ThresholdPolarity {

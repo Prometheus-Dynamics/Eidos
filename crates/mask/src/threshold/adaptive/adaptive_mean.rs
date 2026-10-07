@@ -243,6 +243,40 @@ impl AdaptiveMeanThreshold {
         )
     }
 
+    /// Thresholds the `roi` window of `src` into `dst`'s foreground runs, in
+    /// the window's own coordinates (`dst` is `roi.width` x `roi.height`).
+    ///
+    /// The window is thresholded exactly as a frame holding only its pixels
+    /// would be by [`Self::apply_compact_runs_with_polarity`] (same kernels,
+    /// same border rule at the window's edges), without copying them. So a
+    /// pixel at least `radius` from every window edge that is not also a
+    /// frame edge gets the same value as in the full-frame runs. Steady
+    /// state makes no heap allocations.
+    pub fn apply_compact_runs_roi_with_polarity(
+        &mut self,
+        src: &FrameLease,
+        roi: eidos_frame::FrameRoi,
+        dst: &mut CompactRunImage,
+        polarity: ThresholdPolarity,
+    ) -> EidosResult<()> {
+        self.diagnostics = AdaptiveMeanThresholdDiagnostics::default();
+        let source = luma_source(src, LumaPolicy::PreferNative)?;
+        let source_rows = source.rows()?.window(
+            roi.x as usize,
+            roi.y as usize,
+            roi.width as usize,
+            roi.height as usize,
+        )?;
+        adaptive_mean_threshold_compact_runs(
+            self.config,
+            polarity,
+            source_rows,
+            dst,
+            &mut self.scratch,
+            &mut self.diagnostics,
+        )
+    }
+
     pub fn apply_compact_runs_range_with_polarity(
         &mut self,
         src: &FrameLease,

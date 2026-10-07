@@ -884,3 +884,47 @@ fn exposes_format_policy_for_chroma_and_alpha() {
     assert_eq!(policy.chroma, ChromaPolicy::NV12_420);
     assert_eq!(policy.alpha.policy, AlphaPolicy::None);
 }
+
+#[test]
+fn luma_row_windows_read_the_window_pixels_and_compose() {
+    for (fourcc, bpp) in [(FourCc::R8, 1usize), (FourCc::YUYV, 2), (FourCc::BGR3, 3)] {
+        let (width, height) = (8usize, 6usize);
+        let mut frame = frame(fourcc, width as u32, height as u32, width * bpp + 5);
+        frame
+            .visible_rows_mut(0)
+            .expect("rows")
+            .for_each_row_mut(|y, mut row| {
+                for (x, byte) in row.data().iter_mut().enumerate() {
+                    *byte = (y * 40 + x) as u8;
+                }
+            });
+        let rows = luma_source(&frame, LumaPolicy::PreferNative)
+            .expect("source")
+            .rows()
+            .expect("rows");
+        let window = rows.window(2, 1, 4, 3).expect("window");
+        assert_eq!((window.width(), window.len()), (4, 3));
+        assert!(window.contiguous_data().is_none());
+        assert!(window.contiguous_source_data().is_none());
+        for y in 0..3 {
+            let full = rows.row(y + 1).expect("full row").data();
+            let part = window.row(y).expect("window row").data();
+            assert_eq!(part, &full[2 * bpp..6 * bpp], "{fourcc:?} row {y}");
+        }
+        assert!(window.row(3).is_err());
+        let nested = window.window(1, 1, 2, 2).expect("nested");
+        assert_eq!(
+            nested.row(0).expect("nested row").data(),
+            &rows.row(2).expect("row").data()[3 * bpp..5 * bpp]
+        );
+        assert!(rows.window(5, 0, 4, 1).is_err());
+        assert!(rows.window(0, 4, 1, 3).is_err());
+        assert!(rows.window(0, 0, 0, 1).is_err());
+        // The whole plane as a window is the plane itself.
+        let whole = rows.window(0, 0, width, height).expect("whole");
+        assert_eq!(
+            whole.contiguous_source_data().is_some(),
+            rows.contiguous_source_data().is_some()
+        );
+    }
+}

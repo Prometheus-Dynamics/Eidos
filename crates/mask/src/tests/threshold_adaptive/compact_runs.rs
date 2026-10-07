@@ -186,3 +186,102 @@ fn compact_runs_match_mask_runs_on_a_marker_scene() {
     );
     assert!(runs.runs().len() > 500);
 }
+
+/// A tight R8 frame holding the luma of `roi` of `src`.
+fn luma_copy(src: &FrameLease, roi: eidos_frame::FrameRoi) -> FrameLease {
+    let rows = eidos_frame::luma_source(src, eidos_frame::LumaPolicy::PreferNative)
+        .expect("source")
+        .rows()
+        .expect("rows");
+    let mut copy = FrameFixture::new(FixtureSize {
+        width: roi.width,
+        height: roi.height,
+    })
+    .pattern(FixturePattern::Solid(0))
+    .build()
+    .expect("copy");
+    let mut line = vec![0u8; rows.width()];
+    copy.visible_rows_mut(0)
+        .expect("copy rows")
+        .for_each_row_mut(|y, mut row| {
+            rows.row(roi.y as usize + y)
+                .expect("row")
+                .copy_luma_to(&mut line)
+                .expect("luma");
+            let x = roi.x as usize;
+            row.data()[..roi.width as usize].copy_from_slice(&line[x..x + roi.width as usize]);
+        });
+    copy
+}
+
+#[test]
+fn roi_compact_runs_match_the_runs_of_a_copy_of_the_window() {
+    let mut runs = CompactRunImage::default();
+    let mut expected = CompactRunImage::default();
+    let mut seed = 5000u32;
+    for format in [FixtureFormat::R8, FixtureFormat::Nv12, FixtureFormat::Yuyv] {
+        for radius in [1usize, 3, 5, 7] {
+            for (x, y, width, height) in [
+                (0u32, 0u32, 96u32, 40u32),
+                (1, 2, 1, 1),
+                (3, 1, 7, 9),
+                (17, 5, 33, 20),
+                (31, 11, 65, 29),
+                (95, 39, 1, 1),
+                (40, 0, 56, 40),
+            ] {
+                seed += 1;
+                let src = textured_source(format, 96, 40, 5, seed);
+                let roi = eidos_frame::FrameRoi {
+                    x,
+                    y,
+                    width,
+                    height,
+                };
+                let config = AdaptiveThresholdConfig { radius, offset: 7 };
+                for polarity in [ThresholdPolarity::Binary, ThresholdPolarity::BinaryInv] {
+                    let label = format!("{format:?} r{radius} {roi:?} {polarity:?} seed {seed}");
+                    let mut threshold = AdaptiveMeanThreshold::new(config);
+                    threshold
+                        .apply_compact_runs_roi_with_polarity(&src, roi, &mut runs, polarity)
+                        .expect("roi runs");
+                    threshold
+                        .apply_compact_runs_with_polarity(
+                            &luma_copy(&src, roi),
+                            &mut expected,
+                            polarity,
+                        )
+                        .expect("copy runs");
+                    assert_eq!(runs.width(), width, "{label}");
+                    assert_eq!(runs.height(), height, "{label}");
+                    assert_eq!(runs.row_offsets(), expected.row_offsets(), "{label}");
+                    assert_eq!(runs.runs(), expected.runs(), "{label}");
+                }
+            }
+        }
+    }
+    let src = textured_source(FixtureFormat::R8, 16, 8, 0, 1);
+    let mut threshold = AdaptiveMeanThreshold::new(AdaptiveThresholdConfig {
+        radius: 3,
+        offset: 7,
+    });
+    for roi in [(10u32, 0u32, 7u32, 2u32), (0, 7, 2, 2), (0, 0, 0, 3)] {
+        let roi = eidos_frame::FrameRoi {
+            x: roi.0,
+            y: roi.1,
+            width: roi.2,
+            height: roi.3,
+        };
+        assert!(
+            threshold
+                .apply_compact_runs_roi_with_polarity(
+                    &src,
+                    roi,
+                    &mut runs,
+                    ThresholdPolarity::Binary
+                )
+                .is_err(),
+            "{roi:?}"
+        );
+    }
+}

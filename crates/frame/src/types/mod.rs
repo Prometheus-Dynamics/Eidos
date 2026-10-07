@@ -487,6 +487,12 @@ pub struct LumaRows<'a> {
     pub(crate) visible: eidos_core::VisibleRows<'a>,
     pub(crate) width: usize,
     pub(crate) kind: LumaSourceKind,
+    /// Window of the visible rows these rows expose ([`LumaRows::window`]):
+    /// first row, row count and first column. The whole plane is
+    /// `0, visible.len(), 0`.
+    pub(crate) row_start: usize,
+    pub(crate) rows: usize,
+    pub(crate) col_start: usize,
 }
 
 #[derive(Clone, Copy)]

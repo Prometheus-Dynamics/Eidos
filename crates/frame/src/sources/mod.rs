@@ -46,9 +46,12 @@ impl<'a> LumaSource<'a> {
         let visible = self.frame.visible_rows(0)?;
         let shape = self.frame.plane_shape(0)?;
         Ok(LumaRows {
+            rows: visible.len(),
             visible,
             width: shape.width,
             kind: self.kind,
+            row_start: 0,
+            col_start: 0,
         })
     }
 }
@@ -578,11 +581,56 @@ impl<'a> RoiPackedColorRow<'a> {
 
 impl<'a> LumaRows<'a> {
     pub fn len(&self) -> usize {
-        self.visible.len()
+        self.rows
     }
 
     pub fn is_empty(&self) -> bool {
-        self.visible.is_empty()
+        self.rows == 0
+    }
+
+    /// The `width` x `height` window of these rows whose top-left pixel is
+    /// `(x, y)`, sharing their memory: row `i` of the window is columns
+    /// `x..x + width` of row `y + i`, and every row reads exactly as the
+    /// same pixels of a tight frame of the window's size would. A window
+    /// is never contiguous ([`Self::contiguous_data`] is `None`), so
+    /// kernels take their strided paths on it. Windows compose.
+    ///
+    /// Errors when the window is empty or reaches outside these rows.
+    pub fn window(&self, x: usize, y: usize, width: usize, height: usize) -> EidosResult<Self> {
+        if width == 0 || height == 0 {
+            return Err(EidosError::InvalidFrameDescriptor {
+                reason: "luma window width and height must be non-zero",
+            });
+        }
+        let inside = x.checked_add(width).is_some_and(|x1| x1 <= self.width)
+            && y.checked_add(height).is_some_and(|y1| y1 <= self.rows);
+        if !inside {
+            return Err(EidosError::IncompatibleFrames {
+                reason: "luma window is outside the rows",
+            });
+        }
+        Ok(Self {
+            visible: self.visible,
+            width,
+            kind: self.kind,
+            row_start: self.row_start + y,
+            rows: height,
+            col_start: self.col_start + x,
+        })
+    }
+
+    /// Whether these rows are a window rather than the whole plane.
+    fn windowed(&self) -> bool {
+        self.row_start != 0 || self.col_start != 0 || self.rows != self.visible.len()
+    }
+
+    /// Bytes per pixel of the source storage.
+    fn source_bytes_per_pixel(&self) -> usize {
+        match self.kind {
+            LumaSourceKind::Native | LumaSourceKind::Nv12 => 1,
+            LumaSourceKind::Yuyv => 2,
+            LumaSourceKind::PackedColor(channels) => channels.bytes_per_pixel(),
+        }
     }
 
     pub fn width(&self) -> usize {
@@ -594,14 +642,26 @@ impl<'a> LumaRows<'a> {
     }
 
     pub fn row(&self, index: usize) -> EidosResult<LumaRow<'a>> {
-        let row = self
-            .visible
-            .row(index)
-            .ok_or(EidosError::InvalidFrameDescriptor {
-                reason: "luma row is outside plane data",
-            })?;
+        let outside = EidosError::InvalidFrameDescriptor {
+            reason: "luma row is outside plane data",
+        };
+        if index >= self.rows {
+            return Err(outside);
+        }
+        let row = self.visible.row(self.row_start + index).ok_or(outside)?;
+        let data = if self.windowed() {
+            let bpp = self.source_bytes_per_pixel();
+            let start = self.col_start * bpp;
+            row.data().get(start..start + self.width * bpp).ok_or(
+                EidosError::InvalidFrameDescriptor {
+                    reason: "luma window is outside the row",
+                },
+            )?
+        } else {
+            row.data()
+        };
         Ok(LumaRow {
-            data: row.data(),
+            data,
             width: self.width,
             kind: self.kind,
         })
@@ -609,6 +669,9 @@ impl<'a> LumaRows<'a> {
 
     #[allow(unsafe_code)]
     pub fn contiguous_data(&self) -> Option<&'a [u8]> {
+        if self.windowed() {
+            return None;
+        }
         if self.visible.stride() != self.width || self.visible.row_bytes() != self.width {
             return None;
         }
@@ -637,6 +700,9 @@ impl<'a> LumaRows<'a> {
             LumaSourceKind::PackedColor(channels) => channels.bytes_per_pixel(),
         };
         let row_bytes = self.width.checked_mul(bytes_per_pixel)?;
+        if self.windowed() {
+            return None;
+        }
         if self.visible.stride() != row_bytes || self.visible.row_bytes() != row_bytes {
             return None;
         }
