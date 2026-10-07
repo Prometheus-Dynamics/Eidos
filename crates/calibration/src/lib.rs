@@ -40,8 +40,9 @@ pub use homography::{
     rodrigues_to_matrix,
 };
 pub use lens::{
-    CalibrationStatus, Jacobian2, Jacobian2x3, distort_norm_with_jacobian, project_camera_point_checked,
-    project_camera_point_with_jacobian, undistort_norm, unproject_pixel,
+    CalibrationStatus, Jacobian2, Jacobian2x3, distort_norm_with_jacobian,
+    project_camera_point_checked, project_camera_point_with_jacobian, undistort_norm,
+    unproject_pixel,
 };
 pub use pnp::{
     AMBIGUITY_ERROR_FLOOR_PX, PnpRefineConfig, PnpRefineResult, PoseCandidate, SquarePoseSolution,

@@ -45,9 +45,9 @@
 //! without it the crate does not link rayon.
 
 pub use eidos_calibration::{
-    CalibrationStatus, CameraCalibration, CameraExtrinsics, CameraIntrinsics, DistortionCoefficients, FieldLayout,
-    FieldPose, FieldPoseConfig, FieldTag, FieldTagPose, LensModel, PnpRefineConfig, PoseCandidate,
-    SquarePoseSolution,
+    CalibrationStatus, CameraCalibration, CameraExtrinsics, CameraIntrinsics,
+    DistortionCoefficients, FieldLayout, FieldPose, FieldPoseConfig, FieldTag, FieldTagPose,
+    LensModel, PnpRefineConfig, PoseCandidate, SquarePoseSolution,
 };
 use eidos_core::EidosError;
 pub use eidos_geometry::{PointF, PointI};
