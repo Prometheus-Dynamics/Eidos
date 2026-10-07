@@ -170,6 +170,7 @@ the same pipeline: every node and template takes them through `dictionary`.
 | `eidos:aruco.refine` | `frame`, `detections` | `refined_corners` | `CornerRefiner` |
 | `eidos:aruco.pose` | `detections`, `refined_corners` (optional) | `poses`, `solutions` | `TagPoseEstimator::apply_solutions_into`, on the refined corners, or on the decoded corners when `refined_corners` is unconnected |
 | `eidos:aruco.field_pose` | `detections`, `refined_corners` (optional), `layout` | `field_pose` | `FieldPoseEstimator::apply_into`, corners as for pose |
+| `eidos:aruco.tracked_detect` | `frame` | `detections`, `rejected`, `refined_corners` | `TrackedTagDetector`: the whole chain with tag tracking ([Tracked detector groups](#tracked-detector-groups)) |
 
 **Pose through the lens model.** Both pose nodes unproject the corners
 through the configured lens model, `pinhole` (Brown-Conrady, OpenCV's
@@ -359,6 +360,68 @@ is the run route (`mask_prep_runs`, `quads_from_runs`), decode with its own
 validation off, `validate` and `refine`. The planner expands a group into its
 stage nodes, so per-stage telemetry and the zero-copy hand-offs stay.
 `detector_group_ports()` lists the ports.
+
+### Tracked detector groups
+
+`eidos:detectors.aruco_tracked` (`aruco_4x4_50`) and
+`eidos:detectors.apriltag_tracked` (`apriltag_36h11`) are the detector
+groups with tag tracking: the same input, the same outputs, every config
+port of the detector group (same names, defaults and meaning; `subpixel` is
+always on and decode's own `validate` always off, as in the group) plus the
+tracking ports below. A host swaps one for the other without rewiring, or
+picks with `templates::SearchMode`. Inside is one node,
+`eidos:aruco.tracked_detect` (`TrackedDetectConfig`), which runs
+`eidos_detectors::aruco::TrackedTagDetector` and keeps its track table,
+windows and scratch in node state; the track table is allocated for
+`max_tracks` up front, so tracks starting and ending allocate nothing (the
+zero-allocation test covers it). Changing any port but `full_search`
+rebuilds the detector and drops the tracks.
+
+Each frame is either a **full search** (the whole level, exactly the
+untracked chain) or a **tracked frame**: mask prep and the quad search run
+only in one window per track around its predicted corners (constant
+velocity in image space from the last two sightings), grown by the margins
+and by a band of `radius + 2` level pixels, merged where windows overlap;
+decode, validation and refinement then run on those quads. A frame is a full
+search on the first frame, every `full_search_every` frames, after a missed
+track (`loss_search`), when the sampled grey change from the previous frame
+exceeds `change_threshold`, and when `full_search` is true.
+
+| Port | Type | Default | Range | Meaning |
+| --- | --- | --- | --- | --- |
+| `full_search_every` | int | 8 | 1..=100000 | Full search at least every N frames; new tags are found at most N - 1 frames after they appear |
+| `roi_margin` | float | 16 | 0..=4096 | Window margin, full-frame pixels, times one plus the frames the track has been missed |
+| `roi_margin_side` | float | 0.5 | 0..=16 | Window margin, fraction of the tag's mean side |
+| `roi_margin_velocity` | float | 0.75 | 0..=16 | Window margin, fraction of the predicted corner travel |
+| `max_tracks` | int | 32 | 1..=4096 | Track capacity; tags past it are reported on full searches only |
+| `max_missed_frames` | int | 2 | 0..=1000 | A track missed on more consecutive frames is dropped |
+| `loss_search` | enum | `next_frame` | | `off`, `next_frame` (the frame after a miss is a full search), `same_frame` (the frame is searched again in full) |
+| `change_threshold` | float | 24 | 0..=255 | Mean absolute grey change of sampled pixels that makes a frame a full search; 0 turns the cue off |
+| `change_step` | int | 8 | 1..=256 | Grid step of the change cue on the level, pixels |
+| `constant_velocity` | bool | true | | Predict with constant velocity; false keeps the last corners |
+| `full_search` | bool | false | | Search this frame in full (on demand), keeping the tracks |
+
+**What a tracked frame guarantees against full search.** A window is
+thresholded with the same kernels as the full level, so a pixel at least the
+threshold radius inside every window edge that is not a frame edge gets the
+same value; a quad is kept only when its corners are outside the window's
+`radius + 2` band. So:
+
+- every detection of a tracked frame is one full search reports on that
+  frame, with the same id and bit-identical corners (no extra detections;
+  the rule tests the quad corners, so a connected component reaching into
+  the band past its quad corners is the one theoretical exception, measured
+  0 times on the robot video);
+- a tracked tag that stays inside its window is found; one that leaves it
+  is missed on that frame and found by the full search of the next
+  (`next_frame`: missed at most one frame) or of the same frame
+  (`same_frame`: never missed);
+- a new tag is found by the next full search, at most
+  `full_search_every - 1` frames after it appears;
+- at most `max_tracks` tags are tracked.
+
+`docs/stage-timing.md` has the measurements against full search on the
+robot video (`aruco_video_staged --track`).
 
 ## Catalog nodes
 
@@ -655,7 +718,9 @@ pixels.
 | --- | --- |
 | `detector_graph(&registry, &DetectorTemplate)` | The stage nodes. `DetectorTemplate` picks the dictionary, the mask route (`Runs` or `Mask`), the pyramid level, a separate validation stage or the decoder's own, refinement, and the optional tails: a tag pose stage (`pose: Some(PoseConfig)`) and a field pose stage (`field_pose: Some(FieldPoseTemplate { config, layout })`, the layout a graph constant). `DetectorTemplate::aruco(dictionary)` and `DetectorTemplate::apriltag()` are the full chain without them. |
 | `detector_group_graph(&registry, dictionary)` | One detector group node. |
-| `detector_document`, `detector_group_document` | The same as graph documents. |
+| `tracked_detector_group_graph(&registry, dictionary, full_search_every)` | One tracked detector group node (`eidos:detectors.*_tracked`), same ports. |
+| `detector_group_graph_for(&registry, dictionary, SearchMode)` | `SearchMode::Full` or `SearchMode::Tracked { full_search_every }`: a host picks full or tracked search with one value. |
+| `detector_document`, `detector_group_document`, `detector_group_document_for` | The same as graph documents. |
 
 Host ports (`templates::ports`): input `frame` (declared as `FrameLease`);
 outputs `detections`, `rejected` (with a validation stage),
@@ -667,4 +732,6 @@ corners when the template refines, and the decoded corners otherwise.
 and checks they produce exactly what the stages produce when called
 directly: synthetic 4x4_50 and 36h11 scenes, and the committed 16h5 camera
 fixtures in `testing/aruco16h5_webcam_cases`. It also checks the corner
-order of every output on markers drawn at a range of rotations.
+order of every output on markers drawn at a range of rotations, and that the
+tracked group reports, frame by frame, exactly what the full group reports
+on drifting markers.

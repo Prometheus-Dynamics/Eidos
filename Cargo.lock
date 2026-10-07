@@ -547,6 +547,7 @@ dependencies = [
  "eidos-mask",
  "eidos-motion",
  "eidos-sampling",
+ "eidos-temporal",
  "eidos-test-fixtures",
  "serde",
  "serde_json",

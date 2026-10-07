@@ -286,3 +286,146 @@ whose code did not change as placement. `-C llvm-args=-align-loops=64`
 aligns the hot loops but measured no better (main 0.959–0.966 / 1.196–1.233,
 tuned 0.818–0.839 / 0.999–1.036), so it is not recommended.
 
+
+## Tag tracking: tracked frames against full search
+
+`eidos_detectors::aruco::TrackedTagDetector` (with
+`eidos_temporal::TagTracker`) searches the whole frame only on some frames
+and, in between, only windows around the tags it tracks. A frame is a full
+search on the first frame, every `full_search_every` (N) frames, the frame
+after a track was missed (`LossSearch::NextFrame`, the default; `SameFrame`
+repeats the missed frame in full instead), when the mean absolute grey
+change of pixels sampled every 8 level pixels exceeds `change_threshold`
+(24), and on request. A tracked frame thresholds and searches one window
+per track: the bounding box of the track's last corners and its
+constant-velocity prediction, grown by 16 px (times one plus the frames
+missed), half the tag side and 0.75 of the predicted travel, then by a band
+of `radius + 2` level pixels, merged with overlapping windows; decode,
+validation and refinement run on the window quads.
+
+**The contract against full search.** A window is thresholded in place
+(`ArucoMaskPrep::apply_runs_roi_into`) with the full-frame kernels, so its
+pixels at least the radius inside every non-frame edge threshold exactly as
+on the full level, and a quad is kept only when all its corners lie outside
+the band. So, on every frame:
+
+- **No extra detections:** every tracked-frame detection is a full-search
+  detection of that frame with the same id and bit-identical corners. (The
+  rule tests quad corners; a connected component reaching into the band
+  beyond its quad corners is the one theoretical exception.)
+- **Misses:** a tracked tag that stays inside its window is found. A tag
+  that left it is missed on that frame and found by the next frame's full
+  search (`NextFrame`: missed at most one frame) or by the same frame's
+  (`SameFrame`: never missed).
+- **New tags** are found by the next full search, at most N − 1 frames after
+  they appear, sooner on a loss, a frame change, a request, or when they
+  appear inside another track's window. A tag full search sees for fewer
+  frames than that can be missed altogether.
+- **Capacity:** up to `max_tracks` (32) tags are tracked; more are reported
+  on full searches only.
+- **Allocation:** none per frame after warm-up, also when tracks start and
+  end (`crates/detectors/tests/tracked_tag_detector.rs`, and the Daedalus
+  node in `crates/daedalus/tests/zero_alloc.rs`).
+
+**`aruco_video_staged --track`.** Every frame runs the full staged pipeline
+(the reference), then one tracked detector per `--full-every N[,N...]` on
+the same frame. It prints, per N: misses per tag after the tag was first
+reported and the longest miss run, the new-tag latency histogram (frames
+from an appearance in full search to the first tracked report) and the
+appearances that vanished before being reported, extra detections, the
+refined and decoded corner error of matched detections, the full-search
+reasons, the window area, and per-frame cost of tracked, full and all
+frames, overall and per motion regime. A frame's regime is the fastest
+tag motion in the full-search output: the largest corner displacement, in
+px/frame, of a tag matched to the previous frame's output (same id,
+nearest centre within two sides); `slow` below 5, `medium` below 20, `fast`
+from 20 (`--regime-px SLOW,FAST`), `no_pair` when no tag is on both frames.
+`--track-check` fails the run on a miss run over 1, a latency of N
+or more, or an extra detection; `--track-log OUT.csv` writes one row per
+frame and N. Window, capacity, loss, cue and prediction parameters have
+options (`--help`).
+
+**Robot video, 2042 frames 1280x800 36h11, host (x86-64, one core, default
+scalar build, 2026-10-06).** Full search finds 3531 detections. Every N
+passes `--track-check`:
+
+| N | tracked / full frames | full-search reasons (start, schedule, track lost, frame change) | window area per tracked frame | matched | extra | misses after acquisition (longest run) | new-tag latency max (n) |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 1 | 0 / 2042 | 1, 2041, 0, 0 | | 3531 | 0 | 0 (0) | 0 (271) |
+| 4 | 1274 / 768 | 1, 363, 369, 35 | 6.4% of the level | 3448 | 0 | 0 (0) | 3 (243) |
+| 8 | 1491 / 551 | 1, 166, 346, 38 | 6.2% | 3361 | 0 | 0 (0) | 7 (221) |
+| 16 | 1644 / 398 | 1, 73, 286, 38 | 5.9% | 3204 | 0 | 0 (0) | 15 (180) |
+
+- **Corner error** of every matched detection, refined and decoded: 0.0000
+  px at p50, p99 and max (bit-identical corners) for every N.
+- The detections tracking does not report are all in the latency window of
+  an appearance: the tag reaches the tracked output at the next full search
+  (latency ≤ N − 1, most at 0 because a full search was due or a window
+  already covered it), or vanishes from full search before it (28, 50 and 91
+  appearances for N = 4, 8, 16, mostly 1–2 frames long: the reference
+  itself flickers on the robot video).
+- "Track lost" full searches are frames after full search itself stopped
+  seeing a tag (its own flicker), not tracking misses: no tracked tag was
+  missed on a frame full search found it.
+- With `--loss-search same` (N = 8): 290 tracked passes repeated in full,
+  0 extra, 0 misses, latency max 7.
+
+**Per motion regime** (same run; 1859 frames with a pair, motion p50 8.8,
+p90 25.8, p99 55.5, max 133 px/frame): 183 `no_pair`, 485 `slow`, 1061
+`medium` and 313 `fast` frames. In every regime and for every N: 0 extra
+detections, 0 misses after acquisition (longest run 0), corner error 0.0000
+px at p50, p99 and max. New-tag latency max (appearances) by the regime of
+the appearance frame, the share of full-search frames, and the tracked
+detector's cost, ms p50 / p99 (host round 1; full pipeline per regime: no_pair
+0.856 / 1.346, slow 0.824 / 1.436, medium 0.841 / 1.404, fast 0.873 /
+1.414):
+
+| N | regime | latency max (n) | full-search frames | tracked frames | all frames |
+| --- | --- | --- | --- | --- | --- |
+| 4 | no_pair | 3 (60) | 117 / 183 | 0.024 / 0.151 | 0.797 / 1.334 |
+| 4 | slow | 3 (50) | 164 / 485 | 0.106 / 0.232 | 0.134 / 1.295 |
+| 4 | medium | 3 (106) | 353 / 1061 | 0.120 / 0.261 | 0.158 / 1.379 |
+| 4 | fast | 2 (27) | 134 / 313 | 0.154 / 0.267 | 0.218 / 1.338 |
+| 8 | no_pair | 7 (54) | 98 / 183 | 0.021 / 0.168 | 0.725 / 1.340 |
+| 8 | slow | 7 (47) | 105 / 485 | 0.101 / 0.223 | 0.108 / 1.080 |
+| 8 | medium | 7 (95) | 253 / 1061 | 0.115 / 0.258 | 0.133 / 1.363 |
+| 8 | fast | 5 (25) | 95 / 313 | 0.149 / 0.264 | 0.177 / 1.271 |
+| 16 | no_pair | 15 (50) | 86 / 183 | 0.021 / 0.168 | 0.082 / 1.416 |
+| 16 | slow | 15 (33) | 75 / 485 | 0.095 / 0.229 | 0.099 / 1.040 |
+| 16 | medium | 11 (73) | 157 / 1061 | 0.111 / 0.247 | 0.119 / 1.216 |
+| 16 | fast | 8 (24) | 80 / 313 | 0.142 / 0.267 | 0.159 / 1.168 |
+
+Fast motion costs more per tracked frame (larger windows: the margin grows
+with the predicted travel) and brings more full searches (tags lost by full
+search itself, frame-change cue), but no misses: the windows held every
+tracked tag at up to 133 px/frame. `no_pair` frames are mostly frames
+around tags appearing or vanishing, where full searches cluster
+(start, schedule, loss); a tracked `no_pair` frame with no track searches
+nothing. Two more host rounds gave the same accuracy and costs within the
+host's noise (round 3 about 20% slower across the board).
+
+**Webcam stills.** The 16h5 webcam cases (`testing/aruco16h5_webcam_cases`,
+640x480, shadows and blur) are stills, so they only check the first frame:
+`crates/daedalus/tests/aruco_graph.rs` runs each through a fresh tracked
+group (a full search, then the same still again as a tracked frame) and
+gets exactly the full group's detections both times.
+
+**Host per-frame cost**, ms, p50 / p99 over three interleaved runs (the
+tracked detectors run on the same frames after the reference pipeline;
+N = 1 is the full search inside the tracked detector):
+
+| | tracked frames | full frames | all frames (mean) |
+| --- | --- | --- | --- |
+| full staged pipeline | | 0.827–0.838 / 1.249–1.369 | 0.844–0.875 |
+| N = 1 | | 0.842–0.846 / 1.310–1.389 | 0.859–0.872 |
+| N = 4 | 0.117–0.119 / 0.235–0.256 | 0.843–0.855 / 1.254–1.407 | 0.156–0.161 / 1.066–1.307 (0.400–0.407) |
+| N = 8 | 0.110–0.111 / 0.226–0.247 | 0.843–0.845 / 1.300–1.402 | 0.132–0.134 / 1.027–1.276 (0.317–0.320) |
+| N = 16 | 0.106–0.107 / 0.225–0.247 | 0.839–0.846 / 1.122–1.358 | 0.118–0.121 / 1.012–1.031 (0.254–0.258) |
+| N = 8, same-frame loss | 0.111–0.113 / 0.229–0.264 | 0.896–0.914 / 1.164–1.261 | 0.129–0.132 / 1.105–1.121 (0.315–0.319) |
+
+A tracked frame costs about 13% of a full search (p50), so the mean cost
+per frame falls to 46% (N = 4), 37% (N = 8) and 30% (N = 16) of searching
+every frame. The p99 of all frames stays that of a full search: the
+schedule bounds how often one comes, not its cost. The CM5 binaries and run
+script are prepared (`aruco_video_staged --track --full-every 1,4,8,16` on
+each video half); CM5 numbers are to follow.

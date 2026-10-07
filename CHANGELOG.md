@@ -50,6 +50,35 @@ The format is based on Keep a Changelog and Eidos follows Semantic Versioning.
     less often.
     Host time per call: 7 to 11 us per tag (both poses refined), about
     200 to 300 us for an eight-tag field pose.
+- **Tag tracking (tracked ArUco/AprilTag detection):** most frames of a
+  stream no longer need a whole-frame search.
+  `eidos_detectors::aruco::TrackedTagDetector` runs the staged chain on the
+  whole frame on a schedule and, in between, only in windows around tags it
+  tracks; `eidos_temporal::TagTracker` holds the capacity-bounded track
+  table (constant-velocity prediction in image space) and plans each frame:
+  full search on the first frame, every N frames (`full_search_every`),
+  after a missed track (next frame, or the same frame again), on a cheap
+  global change cue (`FrameChangeCue`) and on request. Windows are
+  thresholded in place (`LumaRows::window`,
+  `AdaptiveMeanThreshold::apply_compact_runs_roi_with_polarity`,
+  `ArucoMaskPrep::apply_runs_roi_into`) and only quads clear of the window
+  band are kept, so every tracked detection is the full-search one with
+  bit-identical corners. On the robot video, against full search on every
+  frame: 0 extra detections, 0 corner error, no tracked tag missed, new tags
+  found within N − 1 frames, for N = 4, 8, 16, in every motion regime
+  (slow, medium and fast tag motion up to 133 px/frame); on the host a tracked frame
+  costs about 13% of a full search and the mean per frame 37% at N = 8
+  (`docs/stage-timing.md`). No per-frame allocation, also as tracks start
+  and end. `aruco_video_staged --track --full-every N[,N...]` measures it
+  (`--track-check` enforces the criteria; `--regime-px` sets the motion
+  regimes it reports per). Daedalus: the
+  `eidos:aruco.tracked_detect` node (track state in node state) behind the
+  groups `eidos:detectors.aruco_tracked` and
+  `eidos:detectors.apriltag_tracked`, with the detector group's ports plus
+  `full_search_every`, `roi_margin*`, `max_tracks`, `max_missed_frames`,
+  `loss_search`, `change_threshold` and an on-demand `full_search`;
+  `templates::SearchMode` and `detector_group_graph_for` pick full or
+  tracked (`docs/daedalus.md`).
 
 - **Styx and Daedalus:** locked to Styx `dev` e27c690 and Daedalus `dev`
   c77c6ce, which moves `daedalus:frame` to v2 (v1 and v2 refuse each other)

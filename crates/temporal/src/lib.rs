@@ -1,3 +1,20 @@
+//! Temporal state for Eidos detections: smoothing, prediction, track
+//! lifecycles, consensus, and tag tracking for tracked detection.
+//!
+//! - [`DetectionSmoother`], [`ObservationSmoother`], [`TrackStabilizer`],
+//!   [`ObservationConsensus`] and the pose smoothers filter detections and
+//!   observations across frames;
+//! - [`predict_observation`] predicts an observation with constant position
+//!   or constant velocity ([`PredictionMode`]);
+//! - [`tag_tracking`]: [`TagTracker`], the capacity-bounded track table and
+//!   per-frame search plan of tracked tag detection (full search on a
+//!   schedule, on a lost track, on a frame change or on request; windows
+//!   around predicted tags in between), and [`FrameChangeCue`], the cheap
+//!   global change measure. The detector that runs the ArUco/AprilTag stages
+//!   on that plan is `eidos_detectors::aruco::TrackedTagDetector`; the
+//!   [`tag_tracking`] module docs state what a tracked frame guarantees
+//!   against full search.
+
 mod consensus;
 mod detection;
 mod observation;
