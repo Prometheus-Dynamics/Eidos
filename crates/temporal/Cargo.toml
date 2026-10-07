@@ -10,6 +10,8 @@ description = "Temporal smoothing and stabilization for Eidos."
 
 [dependencies]
 eidos-aruco.workspace = true
+eidos-core = { workspace = true, features = ["std"] }
+eidos-frame = { workspace = true, features = ["std"] }
 serde = { workspace = true, optional = true }
 
 [features]

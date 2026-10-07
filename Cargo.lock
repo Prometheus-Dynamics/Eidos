@@ -571,6 +571,7 @@ dependencies = [
  "eidos-core",
  "eidos-frame",
  "eidos-mask",
+ "eidos-temporal",
  "eidos-test-fixtures",
 ]
 
@@ -724,6 +725,8 @@ name = "eidos-temporal"
 version = "1.0.0"
 dependencies = [
  "eidos-aruco",
+ "eidos-core",
+ "eidos-frame",
  "serde",
 ]
 
