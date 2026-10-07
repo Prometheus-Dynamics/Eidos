@@ -29,7 +29,7 @@ use daedalus::runtime::plugins::PluginRegistry;
 use eidos_core::{FourCc, FrameLease};
 use eidos_daedalus::aruco::{Dictionary, Lens, PoseConfig};
 use eidos_daedalus::templates::{DetectorTemplate, detector_graph, ports};
-use eidos_daedalus::types::{Detections, TagPoseSolutions};
+use eidos_daedalus::types::{Detections, RefinedCorners, TagPoseSolutions};
 use styx_core::daedalus::shared_frame_payload;
 
 fn compile(dictionary: Dictionary, pose: PoseConfig) -> HostGraph<HandlerRegistry> {
@@ -48,14 +48,22 @@ fn compile(dictionary: Dictionary, pose: PoseConfig) -> HostGraph<HandlerRegistr
         .expect("compile")
 }
 
-/// One frame through the graph: detections and pose solutions.
+/// What one frame produced.
+struct FrameOutput {
+    detections: eidos_aruco::ArucoDetections,
+    refined: eidos_aruco::RefinedCorners,
+    solutions: eidos_aruco::TagPoseSolutions,
+}
+
+/// One frame through the graph: detections, refined corners and pose
+/// solutions.
 fn run(
     host: &mut HostGraph<HandlerRegistry>,
     width: u32,
     height: u32,
     pixels: &[u8],
     timestamp: u64,
-) -> (usize, eidos_aruco::TagPoseSolutions) {
+) -> FrameOutput {
     let mut frame = eidos_frame::from_bytes(FourCc::R8, width, height, pixels).expect("frame");
     frame.meta_mut().timestamp = timestamp;
     let frame: FrameLease = frame.with_box_pyramid(1, 1).expect("pyramid");
@@ -66,11 +74,18 @@ fn run(
         .and_then(|payload| {
             payload
                 .get_ref::<Detections>()
-                .map(|d| d.detections.items.len())
+                .map(|d| d.detections.clone())
         })
-        .unwrap_or(0);
+        .unwrap_or_default();
     let _ = host.take_payload(ports::REJECTED);
-    let _ = host.take_payload(ports::REFINED_CORNERS);
+    let refined = host
+        .take_payload(ports::REFINED_CORNERS)
+        .and_then(|payload| {
+            payload
+                .get_ref::<RefinedCorners>()
+                .map(|r| r.corners.clone())
+        })
+        .unwrap_or_default();
     let _ = host.take_payload(ports::POSES);
     let solutions = host
         .take_payload(ports::POSE_SOLUTIONS)
@@ -80,7 +95,11 @@ fn run(
                 .map(|s| s.solutions.clone())
         })
         .unwrap_or_default();
-    (detections, solutions)
+    FrameOutput {
+        detections,
+        refined,
+        solutions,
+    }
 }
 
 fn pose_config(args: &[String]) -> PoseConfig {
@@ -150,9 +169,11 @@ fn video(args: &[String]) {
     let width: u32 = args[1].parse().expect("width");
     let height: u32 = args[2].parse().expect("height");
     let pose = pose_config(&args[3..]);
-    let bytes = std::fs::read(path).expect("video");
     let frame_bytes = (width * height) as usize;
-    let frames = bytes.len() / frame_bytes;
+    let mut file = std::io::BufReader::new(std::fs::File::open(path).expect("video"));
+    let mut pixels = vec![0u8; frame_bytes];
+    let mut frames = 0;
+    let mut solve_ns = Vec::new();
     let mut host = compile(Dictionary::AprilTag36h11, pose);
     let mut detections_total = 0;
     let mut solved_total = 0;
@@ -162,9 +183,28 @@ fn video(args: &[String]) {
     let mut alternative_errors = Vec::new();
     // Per id: (frame, translation, rotation, ambiguity) of the last frames.
     let mut tracks: BTreeMap<u32, Vec<TrackPoint>> = BTreeMap::new();
-    for index in 0..frames {
-        let pixels = &bytes[index * frame_bytes..(index + 1) * frame_bytes];
-        let (detections, solutions) = run(&mut host, width, height, pixels, index as u64 + 1);
+    let mut timer =
+        eidos_aruco::TagPoseEstimator::new(pose.tag_size_m as f32).with_refine(pose.refine());
+    let mut timed = eidos_aruco::TagPoseSolutions::default();
+    while std::io::Read::read_exact(&mut file, &mut pixels).is_ok() {
+        let index = frames;
+        frames += 1;
+        let output = run(&mut host, width, height, &pixels, index as u64 + 1);
+        let detections = output.detections.items.len();
+        let solutions = output.solutions;
+        // The pose stage alone, timed on this frame's detections.
+        if detections > 0 {
+            let start = std::time::Instant::now();
+            let _ = timer.apply_solutions_into(
+                eidos_aruco::TagCornersArgs {
+                    detections: &output.detections,
+                    corners: Some(&output.refined),
+                    calibration: &pose.calibration(),
+                },
+                &mut timed,
+            );
+            solve_ns.push(start.elapsed().as_nanos() as f64 / 1000.0 / detections as f64);
+        }
         detections_total += detections;
         solved_total += solutions.items.len();
         for solution in &solutions.items {
@@ -246,6 +286,7 @@ fn video(args: &[String]) {
         "px",
     );
     summary("ambiguity", &mut ambiguities, "");
+    summary("pose stage time per tag", &mut solve_ns, "us");
     summary(
         "translation step, consecutive frames",
         &mut translation_steps,
@@ -312,10 +353,10 @@ fn stills(args: &[String]) {
             eprintln!("skipping {}", path.display());
             continue;
         };
-        let (detections, solutions) = run(&mut host, width, height, &pixels, index as u64 + 1);
-        detections_total += detections;
-        solved_total += solutions.items.len();
-        for solution in &solutions.items {
+        let output = run(&mut host, width, height, &pixels, index as u64 + 1);
+        detections_total += output.detections.items.len();
+        solved_total += output.solutions.items.len();
+        for solution in &output.solutions.items {
             if !finite(solution) {
                 non_finite += 1;
                 continue;
