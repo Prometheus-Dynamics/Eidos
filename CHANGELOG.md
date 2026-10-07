@@ -6,6 +6,51 @@ The format is based on Keep a Changelog and Eidos follows Semantic Versioning.
 
 ## [Unreleased]
 
+- **Fisheye-aware tag and field pose:** tag pose now goes through the
+  calibration's lens model. Before, `TagPoseEstimator` undistorted the
+  corners with five fixed-point steps (more than 0.1 off in normalized
+  units at 70 degrees off axis on a fisheye lens) and decomposed a
+  homography, with no refinement and one of the two planar poses picked
+  blindly; on synthetic fisheye corners its median rotation error was 0.8
+  degrees noise-free and 24 degrees at 0.5 px noise.
+  - `eidos-calibration`: `lens` (each model's Jacobian,
+    `undistort_norm` and `unproject_pixel` solved by Newton's method to
+    convergence, `project_camera_point_with_jacobian`), `pnp`
+    (`solve_square_pnp`: both IPPE poses of a square from its unprojected
+    corners, each refined by Levenberg-Marquardt against the corners in the
+    distorted image through the same model, reported with their errors and
+    the ambiguity ratio; `refine_pose_lm` with L2, Huber or Cauchy loss),
+    and `field` (`FieldLayout` with a plain-text loader, `CameraExtrinsics`,
+    `FieldPoseSolver`: one camera pose from every seen tag of a layout,
+    with outlier tags, per-tag poses, and the robot pose in the field).
+    `CameraCalibration::status` is `Uncalibrated` without positive, finite
+    focal lengths; the solvers then report that instead of solving.
+  - `distort_norm_fisheye` reads `k4` for the `theta^8` term; it read `p1`.
+  - `eidos-aruco`: `TagPoseEstimator` solves through `solve_square_pnp`
+    (pinhole and fisheye), gains `with_refine` and `apply_solutions_into`
+    (`TagPoseSolutions`: status, both poses, errors, ambiguity), and errors
+    on an uncalibrated camera in `apply` / `apply_refined_into`.
+    `FieldPoseEstimator` solves the field pose from detections. Neither
+    allocates per frame once warmed up (`tests/pose_allocations.rs`).
+  - `eidos-daedalus`: `aruco.pose` gains the `lens`, `k4`, `k5`, `k6` and
+    `refine_iterations` ports and a `solutions` output
+    (`eidos:tag_pose_solutions`); `fx` and `fy` now default to 0, which is
+    uncalibrated (`status` `uncalibrated`, no poses) instead of a
+    1-pixel focal length. New `aruco.field_pose` node (`layout` input,
+    `eidos:field_layout`; `field_pose` output, `eidos:field_pose`; robot
+    mount ports), and `DetectorTemplate::field_pose` adds it as a tail
+    (`DetectorTemplate` is no longer `Copy`; it holds the layout).
+  - Accuracy against synthetic ground truth and OpenCV 5.0
+    (`crates/calibration/examples/pnp_opencv_compare.rs`,
+    `tools/opencv_pose_reference.cpp`, `docs/pose.md`): exact on
+    noise-free corners for both lenses; with noise, Eidos matches
+    `solvePnP(SOLVEPNP_IPPE_SQUARE)` + `solvePnPRefineLM` to 1e-5 degrees
+    on the pinhole camera, and on the fisheye camera, where OpenCV refines
+    in undistorted coordinates, it picks the wrong planar pose as often or
+    less often.
+    Host time per call: 7 to 11 us per tag (both poses refined), about
+    200 to 300 us for an eight-tag field pose.
+
 - **Styx and Daedalus:** locked to Styx `dev` e27c690 and Daedalus `dev`
   c77c6ce, which moves `daedalus:frame` to v2 (v1 and v2 refuse each other)
   and halves Daedalus's per-tick cost.

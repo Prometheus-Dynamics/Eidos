@@ -84,7 +84,10 @@ cargo doc --workspace --no-deps
     template is in [docs/daedalus.md](docs/daedalus.md#shipping-the-plugin-from-a-product-workspace).
   - **Nodes.** One node per ArUco/AprilTag stage: `eidos:aruco.mask_prep`,
     `.mask_prep_runs`, `.quads`, `.quads_from_runs`, `.decode`, `.validate`,
-    `.refine`, `.pose`; the detector node groups `eidos:detectors.aruco` and
+    `.refine`, `.pose` (tag pose through the calibration's pinhole or fisheye
+    lens model, with both IPPE solutions and the ambiguity), `.field_pose`
+    (one camera and robot pose from every tag of a field layout); the
+    detector node groups `eidos:detectors.aruco` and
     `eidos:detectors.apriltag`; and a node for every other operation
     (`eidos:filter.*`, `eidos:mask.*`, `eidos:color.*`, `eidos:contour.*`,
     `eidos:draw.*`, ...), generated from the op crates' catalogs
@@ -95,12 +98,14 @@ cargo doc --workspace --no-deps
     companion when it has one.
   - **Type keys** (a stable contract): `eidos:mask`, `eidos:runs`,
     `eidos:quads`, `eidos:detections`, `eidos:rejected_markers`,
-    `eidos:refined_corners`, `eidos:tag_poses`, and one per catalog port
+    `eidos:refined_corners`, `eidos:tag_poses`, `eidos:tag_pose_solutions`,
+    `eidos:field_layout`, `eidos:field_pose`, and one per catalog port
     kind (`eidos:contours`, `eidos:components`, `eidos:histogram`, ...).
   - **Templates.** `eidos::daedalus::templates` builds the detector graph
     (`detector_graph`, `detector_document`) and the one-node group graph
     (`detector_group_graph`, `detector_group_document`) as Daedalus graphs or
-    `GraphDocument`s.
+    `GraphDocument`s; the detector graph takes optional tag pose and field
+    pose tails.
 
   See [docs/daedalus.md](docs/daedalus.md) for the node catalog, parameters
   and templates.

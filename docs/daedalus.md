@@ -168,7 +168,56 @@ the same pipeline: every node and template takes them through `dictionary`.
 | `eidos:aruco.decode` | `frame`, `quads` | `detections` | `QuadDetectionDecoder` with a `QuadDecodePolicy` |
 | `eidos:aruco.validate` | `frame`, `detections` | `detections`, `rejected` | `MarkerValidator` |
 | `eidos:aruco.refine` | `frame`, `detections` | `refined_corners` | `CornerRefiner` |
-| `eidos:aruco.pose` | `detections`, `refined_corners` (optional) | `poses` | `TagPoseEstimator::apply_refined_into`, or `apply` on the decoded corners when `refined_corners` is unconnected |
+| `eidos:aruco.pose` | `detections`, `refined_corners` (optional) | `poses`, `solutions` | `TagPoseEstimator::apply_solutions_into`, on the refined corners, or on the decoded corners when `refined_corners` is unconnected |
+| `eidos:aruco.field_pose` | `detections`, `refined_corners` (optional), `layout` | `field_pose` | `FieldPoseEstimator::apply_into`, corners as for pose |
+
+**Pose through the lens model.** Both pose nodes unproject the corners
+through the configured lens model, `pinhole` (Brown-Conrady, OpenCV's
+8-coefficient model) or `fisheye` (equidistant, `cv::fisheye`'s `k1` to
+`k4`), inverting it by Newton's method, solve each tag's two IPPE poses
+(Collins and Bartoli's planar solution), and refine both by
+Levenberg-Marquardt against the corners in the distorted image through the
+same model. `solutions` reports, per tag, the better pose and the other
+(the planar "flip"), their root mean square reprojection errors in pixels,
+and the ambiguity, the ratio of the two errors: near 0 the pose is
+certain, near 1 (small or distant tags seen nearly head-on) the corners fit
+both. `poses` is the better pose of each, as before. The tag frame has its
+origin at the marker centre, `x` along the top edge (corner 0 to 1), `y`
+down the left edge (corner 0 to 3) and `z` into the marker; poses are
+`camera_from_tag` in the optical frame (`x` right, `y` down, `z` forward).
+
+**Uncalibrated.** The pose nodes take the camera from their config and
+never assume one: with `fx` or `fy` 0 (the defaults), or any non-finite
+camera value, nothing is solved. `solutions.status` (and
+`field_pose.status`) is then `uncalibrated` instead of `calibrated`, the
+`solutions` and `poses` lists are empty, and `field_pose.valid` is false.
+There is no angle-only or relative output while uncalibrated: without the
+intrinsics the corners give neither a metric translation nor a rotation.
+The stage API reports the same through `CalibrationStatus`
+(`CameraCalibration::status`): `TagPoseEstimator::apply_solutions_into` and
+`FieldPoseEstimator::apply_into` set it on their outputs, while
+`TagPoseEstimator::apply` and `apply_refined_into`, whose `TagPoses` have no
+status, return an error.
+
+**Field pose.** `aruco.field_pose` takes a `layout` (`eidos:field_layout`):
+each tag id with its edge length and its pose in the field
+(`field_from_tag`, a translation and a unit quaternion `qw, qx, qy, qz`,
+tag frame as above). Give it as a graph constant,
+`{"tags": [{"id": 1, "side": 0.165, "x": 6.0, "y": 1.0, "z": 0.6, "qw":
+0.5, "qx": 0.5, "qy": -0.5, "qz": 0.5}, ...]}`, or build it in Rust
+(`types::FieldLayout`, or `FieldLayout::parse_text` for one `tag <id>
+<side> <x> <y> <z> <qw> <qx> <qy> <qz>` line per tag). The node solves
+every tag of the layout on its own, scores each tag's two poses as camera
+hypotheses against all tags, refines the best few on all tags with a
+Cauchy loss, keeps the one that explains them best, then refines with a
+Huber loss on the tags it explains: a tag whose corners stay off by more
+than `inlier_threshold_px` (root mean square) is an outlier. `field_pose`
+holds the camera in the field (`camera_in_field`), the robot in the field
+when `mount` is set (`robot_in_field`), the inlier error and count, the
+ambiguity (with one tag, that tag's own), unknown and unsolved tag counts,
+and per tag its own pose, its pose implied by the joint solution, its
+error under it and whether it was an inlier. The stage is rebuilt only when
+the layout or the config changes.
 
 **Pyramid levels.** The mask nodes threshold the frame's pyramid companion at
 `pyramid_level` (default 1, the half-size level a Styx producer or ISP
@@ -271,9 +320,33 @@ the variants) and take a variant by name, case-insensitive, or by index.
 | `min_step` | float | 4 | 0..=255 | Weakest accepted edge step |
 | `max_side_samples` | int | 32 | 4..=64 | Edge points per side |
 
-`aruco.pose` (`PoseConfig`): `tag_size_m` (metres, default 0.1), the pinhole
-intrinsics `fx`, `fy`, `cx`, `cy` (pixels) and the Brown-Conrady
-coefficients `k1`, `k2`, `k3`, `p1`, `p2`.
+`aruco.pose` (`PoseConfig`) and `aruco.field_pose` (`FieldPoseConfig`)
+share the camera ports:
+
+| Port | Type | Default | Range | Meaning |
+| --- | --- | --- | --- | --- |
+| `fx`, `fy` | float | 0 | 0..=1000000 | Focal lengths, pixels; 0 (the default) means uncalibrated |
+| `cx`, `cy` | float | 0 | | Principal point, pixels |
+| `lens` | enum | `pinhole` | | `pinhole` or `fisheye` (`eidos:lens_model`) |
+| `k1`, `k2`, `k3` | float | 0 | | Radial coefficients (both models) |
+| `k4` | float | 0 | | Fisheye: the `theta^8` coefficient; pinhole: rational denominator |
+| `k5`, `k6` | float | 0 | | Pinhole rational denominator |
+| `p1`, `p2` | float | 0 | | Pinhole tangential coefficients |
+
+`aruco.pose` also has `tag_size_m` (float, 0.1, 0.000001..=1000, the
+marker's black square in metres) and `refine_iterations` (int, 20,
+0..=1000; 0 keeps the IPPE poses). `aruco.field_pose` also has:
+
+| Port | Type | Default | Range | Meaning |
+| --- | --- | --- | --- | --- |
+| `tag_refine_iterations` | int | 20 | 0..=1000 | Refinement of each tag's own pose |
+| `joint_iterations` | int | 30 | 0..=1000 | Steps of each joint refinement |
+| `huber_delta_px` | float | 2 | 0.001..=1000 | Huber threshold of the joint refinement |
+| `inlier_threshold_px` | float | 4 | 0.001..=1000 | Root mean square error past which a tag is an outlier |
+| `min_inlier_tags` | int | 1 | 1..=1000 | Fewest inlier tags of a valid pose |
+| `mount` | enum | `none` | | `none` (no robot pose), `optical` (the mount pose is the optical frame's) or `body` (the camera's `x` forward, `y` left, `z` up frame) (`eidos:camera_mount`) |
+| `mount_x`, `mount_y`, `mount_z` | float | 0 | | Camera position in the robot frame, metres |
+| `mount_roll`, `mount_pitch`, `mount_yaw` | float | 0 | | Camera rotation in the robot frame, radians, `Rz(yaw) Ry(pitch) Rx(roll)` |
 
 ### Detector node groups
 
@@ -544,6 +617,10 @@ converting.
 | `eidos:rejected_markers` | `types::RejectedMarkers` | structured | Each rejected detection, its input index and gate |
 | `eidos:refined_corners` | `types::RefinedCorners` | structured | `RefinedCorners`, parallel to the detections |
 | `eidos:tag_poses` | `types::TagPoses` | structured | Id, translation and rotation quaternion per tag |
+| `eidos:tag_pose_solutions` | `types::TagPoseSolutions` | structured | `status` (`calibrated` or `uncalibrated`), and per tag the better pose and the alternative (translation, quaternion `x, y, z, w`), their reprojection errors in pixels, and the ambiguity |
+| `eidos:field_layout` | `types::FieldLayout` | structured | Each tag's id, edge length and `field_from_tag` pose; graph constants deserialize into it |
+| `eidos:field_pose` | `types::FieldPose` | structured | `status` (`calibrated` or `uncalibrated`), whether a pose was found, the camera (and robot) in the field, inlier error and count, ambiguity, and each seen tag's own and joint pose |
+| `eidos:lens_model`, `eidos:camera_mount` | `aruco::Lens`, `aruco::Mount` | enum | Pose config enums |
 | `eidos:aruco_dictionary`, `eidos:aruco_sampler` | `aruco::Dictionary`, `aruco::Sampler` | enum | ArUco config enums |
 | `eidos:bytes` | `types::Bytes` | opaque, inspected | Encoded bytes (PGM, PPM, raw pixels) |
 | `eidos:lut` | `types::LookupTable` | opaque, inspected | A 256-entry byte lookup table |
@@ -576,15 +653,15 @@ pixels.
 
 | Builder | Graph |
 | --- | --- |
-| `detector_graph(&registry, &DetectorTemplate)` | The stage nodes. `DetectorTemplate` picks the dictionary, the mask route (`Runs` or `Mask`), the pyramid level, a separate validation stage or the decoder's own, refinement, and an optional pose stage. `DetectorTemplate::aruco(dictionary)` and `DetectorTemplate::apriltag()` are the full chain. |
+| `detector_graph(&registry, &DetectorTemplate)` | The stage nodes. `DetectorTemplate` picks the dictionary, the mask route (`Runs` or `Mask`), the pyramid level, a separate validation stage or the decoder's own, refinement, and the optional tails: a tag pose stage (`pose: Some(PoseConfig)`) and a field pose stage (`field_pose: Some(FieldPoseTemplate { config, layout })`, the layout a graph constant). `DetectorTemplate::aruco(dictionary)` and `DetectorTemplate::apriltag()` are the full chain without them. |
 | `detector_group_graph(&registry, dictionary)` | One detector group node. |
 | `detector_document`, `detector_group_document` | The same as graph documents. |
 
 Host ports (`templates::ports`): input `frame` (declared as `FrameLease`);
 outputs `detections`, `rejected` (with a validation stage),
-`refined_corners` (with refinement) and `poses` (with pose). A pose stage
-reads the refined corners when the template refines, and the decoded corners
-otherwise.
+`refined_corners` (with refinement), `poses` and `pose_solutions` (with
+pose) and `field_pose` (with field pose). The pose stages read the refined
+corners when the template refines, and the decoded corners otherwise.
 
 `crates/daedalus/tests/aruco_graph.rs` feeds the templates and groups frames
 and checks they produce exactly what the stages produce when called

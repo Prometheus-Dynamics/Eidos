@@ -27,12 +27,15 @@ use daedalus::runtime::plugins::PluginRegistry;
 use eidos_aruco::ArucoDictionaryKind;
 use eidos_core::FrameLease;
 use eidos_daedalus::aruco::{
-    DecodeConfig, Dictionary, MaskPrepConfig, PoseConfig, QuadConfig, RefineConfig, Sampler,
-    ValidateConfig,
+    DecodeConfig, Dictionary, FieldPoseConfig, Lens, MaskPrepConfig, Mount, PoseConfig, QuadConfig,
+    RefineConfig, Sampler, ValidateConfig,
 };
-use eidos_daedalus::templates::{DetectorTemplate, MaskRoute, detector_graph, ports};
+use eidos_daedalus::templates::{
+    DetectorTemplate, FieldPoseTemplate, MaskRoute, detector_graph, ports,
+};
 use eidos_daedalus::types::{
-    Detections, Mask, Quads, RefinedCorners, RejectedMarkers, Runs, TagPoses,
+    Detections, FieldLayout, FieldLayoutTag, FieldPose, Mask, Quads, RefinedCorners,
+    RejectedMarkers, Runs, TagPoseSolutions, TagPoses,
 };
 use styx_core::daedalus::{StyxFramesPlugin, shared_frame_payload};
 
@@ -118,7 +121,13 @@ type SlotRuns = Prebuilt<Runs>;
 type SlotQuads = Prebuilt<Quads>;
 type SlotDetections = Prebuilt<Detections>;
 type SlotRefinedCorners = Prebuilt<RefinedCorners>;
-type SlotTagPoses = Prebuilt<TagPoses>;
+type SlotFieldPose = Prebuilt<FieldPose>;
+
+#[derive(Default)]
+struct ShadowPoseState {
+    poses: Prebuilt<TagPoses>,
+    solutions: Prebuilt<TagPoseSolutions>,
+}
 
 fn empty_mask() -> Mask {
     Mask {
@@ -217,20 +226,43 @@ fn shadow_refine(
     Ok(state.get(RefinedCorners::default))
 }
 
-#[node(id = "aruco.pose", inputs("detections", "refined_corners", config = PoseConfig), outputs("poses"), state(SlotTagPoses))]
+#[node(id = "aruco.pose", inputs("detections", "refined_corners", config = PoseConfig), outputs("poses", "solutions"), state(ShadowPoseState))]
 fn shadow_pose(
     _detections: &Detections,
     _refined_corners: Option<&RefinedCorners>,
     _config: PoseConfig,
-    state: &mut SlotTagPoses,
-) -> Result<Arc<TagPoses>, NodeError> {
-    Ok(state.get(TagPoses::default))
+    state: &mut ShadowPoseState,
+) -> Result<(Arc<TagPoses>, Arc<TagPoseSolutions>), NodeError> {
+    Ok((
+        state.poses.get(TagPoses::default),
+        state.solutions.get(TagPoseSolutions::default),
+    ))
+}
+
+#[node(id = "aruco.field_pose", inputs("detections", "refined_corners", "layout", config = FieldPoseConfig), outputs("field_pose"), state(SlotFieldPose))]
+fn shadow_field_pose(
+    _detections: &Detections,
+    _refined_corners: Option<&RefinedCorners>,
+    _layout: &FieldLayout,
+    _config: FieldPoseConfig,
+    state: &mut SlotFieldPose,
+) -> Result<Arc<FieldPose>, NodeError> {
+    Ok(state.get(FieldPose::default))
 }
 
 #[plugin(
     id = "eidos",
-    types(Mask, Runs, Dictionary, Sampler),
-    values(Quads, Detections, RejectedMarkers, RefinedCorners, TagPoses),
+    types(Mask, Runs, Dictionary, Sampler, Lens, Mount),
+    values(
+        Quads,
+        Detections,
+        RejectedMarkers,
+        RefinedCorners,
+        TagPoses,
+        TagPoseSolutions,
+        FieldLayout,
+        FieldPose
+    ),
     nodes(
         shadow_mask_prep,
         shadow_mask_prep_runs,
@@ -239,7 +271,8 @@ fn shadow_pose(
         shadow_decode,
         shadow_validate,
         shadow_refine,
-        shadow_pose
+        shadow_pose,
+        shadow_field_pose
     )
 )]
 struct ShadowPlugin;
@@ -264,6 +297,8 @@ fn round_trip(host: &mut HostGraph<HandlerRegistry>, frame: &Arc<FrameLease>) ->
         ports::REJECTED,
         ports::REFINED_CORNERS,
         ports::POSES,
+        ports::POSE_SOLUTIONS,
+        ports::FIELD_POSE,
     ] {
         if let Some(payload) = host.take_payload(port)
             && let Some(found) = payload.get_ref::<Detections>()
@@ -336,11 +371,39 @@ fn detector_graph_allocates_nothing_in_eidos_nodes_per_frame() {
         cy: 200.0,
         ..PoseConfig::default()
     };
+    // The scene's markers on a wall 2 m away, for the field pose tail.
+    let tag = |id: u32, x: f64| FieldLayoutTag {
+        id,
+        side: 0.1,
+        x,
+        y: 0.0,
+        z: 2.0,
+        qw: 1.0,
+        qx: 0.0,
+        qy: 0.0,
+        qz: 0.0,
+    };
+    let field_pose = FieldPoseTemplate {
+        config: FieldPoseConfig {
+            fx: 600.0,
+            fy: 600.0,
+            cx: 320.0,
+            cy: 200.0,
+            lens: Lens::Fisheye,
+            mount: Mount::Body,
+            mount_z: 0.5,
+            ..FieldPoseConfig::default()
+        },
+        layout: FieldLayout {
+            tags: vec![tag(3, -0.6), tag(10, -0.2), tag(17, 0.2), tag(24, 0.6)],
+        },
+    };
     let templates = [
         DetectorTemplate::default(),
         DetectorTemplate {
             route: MaskRoute::Mask,
             pose: Some(pose),
+            field_pose: Some(field_pose.clone()),
             ..DetectorTemplate::default()
         },
         DetectorTemplate {
@@ -350,6 +413,7 @@ fn detector_graph_allocates_nothing_in_eidos_nodes_per_frame() {
         DetectorTemplate {
             refine: false,
             pose: Some(pose),
+            field_pose: Some(field_pose),
             ..DetectorTemplate::default()
         },
     ];

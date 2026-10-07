@@ -13,6 +13,9 @@
 //! | `eidos:rejected_markers` | [`RejectedMarkers`] | structured |
 //! | `eidos:refined_corners` | [`RefinedCorners`] | structured |
 //! | `eidos:tag_poses` | [`TagPoses`] | structured |
+//! | `eidos:tag_pose_solutions` | [`TagPoseSolutions`] | structured; `status` is `calibrated` or `uncalibrated` |
+//! | `eidos:field_layout` | [`FieldLayout`] | structured; graph constants deserialize into it |
+//! | `eidos:field_pose` | [`FieldPose`] | structured; `status` is `calibrated` or `uncalibrated` |
 //! | `eidos:bytes` | [`Bytes`] | opaque; inspected as its length |
 //! | `eidos:lut` | [`LookupTable`] | opaque; inspected as its table |
 //! | `eidos:draw_primitives` | [`DrawPrimitives`] | opaque; inspected as its count |
@@ -40,6 +43,9 @@ pub const DETECTIONS_TYPE_KEY: &str = "eidos:detections";
 pub const REJECTED_MARKERS_TYPE_KEY: &str = "eidos:rejected_markers";
 pub const REFINED_CORNERS_TYPE_KEY: &str = "eidos:refined_corners";
 pub const TAG_POSES_TYPE_KEY: &str = "eidos:tag_poses";
+pub const TAG_POSE_SOLUTIONS_TYPE_KEY: &str = "eidos:tag_pose_solutions";
+pub const FIELD_LAYOUT_TYPE_KEY: &str = "eidos:field_layout";
+pub const FIELD_POSE_TYPE_KEY: &str = "eidos:field_pose";
 pub const BYTES_TYPE_KEY: &str = "eidos:bytes";
 pub const LUT_TYPE_KEY: &str = "eidos:lut";
 pub const DRAW_PRIMITIVES_TYPE_KEY: &str = "eidos:draw_primitives";
@@ -475,4 +481,300 @@ pub fn runs_inspection(runs: &Runs) -> Value {
         Value::Int(runs.runs.runs().len() as i64),
     ));
     Value::Struct(fields)
+}
+
+/// Every detection's full pose solution (`eidos:tag_pose_solutions`): both
+/// IPPE poses in the camera frame, their reprojection errors and the
+/// ambiguity.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct TagPoseSolutions {
+    pub solutions: eidos_aruco::TagPoseSolutions,
+}
+
+/// One tag of a [`FieldLayout`]: its id, edge length, and pose in the
+/// field (`field_from_tag`: translation and unit quaternion).
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct FieldLayoutTag {
+    pub id: u32,
+    /// Edge length of the marker's black square, in metres.
+    pub side: f64,
+    pub x: f64,
+    pub y: f64,
+    pub z: f64,
+    pub qw: f64,
+    pub qx: f64,
+    pub qy: f64,
+    pub qz: f64,
+}
+
+/// Where each tag of a field is (`eidos:field_layout`), the graph-side form
+/// of [`eidos_calibration::FieldLayout`]. A graph constant
+/// (`{"tags": [{"id": 1, "side": 0.165, "x": .., "y": .., "z": .., "qw":
+/// .., "qx": .., "qy": .., "qz": ..}, ..]}`) deserializes into it.
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct FieldLayout {
+    pub tags: Vec<FieldLayoutTag>,
+}
+
+impl FieldLayout {
+    /// The typed layout the solver reads.
+    pub fn to_layout(&self) -> eidos_calibration::FieldLayout {
+        eidos_calibration::FieldLayout::new(
+            self.tags
+                .iter()
+                .map(|tag| eidos_calibration::FieldTag {
+                    id: tag.id,
+                    side: tag.side,
+                    field_from_tag: eidos_calibration::Se3Transform {
+                        rotation: eidos_calibration::rotation_matrix_from_quaternion(
+                            eidos_calibration::Quaternion {
+                                w: tag.qw,
+                                x: tag.qx,
+                                y: tag.qy,
+                                z: tag.qz,
+                            },
+                        ),
+                        translation: eidos_calibration::Translation3 {
+                            x: tag.x,
+                            y: tag.y,
+                            z: tag.z,
+                        },
+                    },
+                })
+                .collect(),
+        )
+    }
+
+    /// From the typed layout.
+    pub fn from_layout(layout: &eidos_calibration::FieldLayout) -> Self {
+        Self {
+            tags: layout
+                .tags
+                .iter()
+                .map(|tag| {
+                    let q = eidos_calibration::se3_quaternion(&tag.field_from_tag);
+                    let t = tag.field_from_tag.translation;
+                    FieldLayoutTag {
+                        id: tag.id,
+                        side: tag.side,
+                        x: t.x,
+                        y: t.y,
+                        z: t.z,
+                        qw: q.w,
+                        qx: q.x,
+                        qy: q.y,
+                        qz: q.z,
+                    }
+                })
+                .collect(),
+        }
+    }
+
+    /// Parses [`eidos_calibration::FieldLayout::parse_text`]'s plain-text
+    /// layout (`tag <id> <side> <x> <y> <z> <qw> <qx> <qy> <qz>` per line).
+    pub fn parse_text(text: &str) -> Result<Self, eidos_calibration::FieldLayoutParseError> {
+        eidos_calibration::FieldLayout::parse_text(text).map(|layout| Self::from_layout(&layout))
+    }
+}
+
+/// The camera (and robot) pose in a field of tags (`eidos:field_pose`).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct FieldPose {
+    pub pose: eidos_calibration::FieldPose,
+}
+
+fn bool_type() -> TypeExpr {
+    TypeExpr::Scalar(ValueType::Bool)
+}
+
+/// `{translation: [x, y, z], rotation: [x, y, z, w]}`, the quaternion in
+/// [`TagPoses`]' order.
+fn pose_type() -> TypeExpr {
+    struct_type(&[("translation", list(float())), ("rotation", list(float()))])
+}
+
+fn floats(values: &[f64]) -> Value {
+    Value::List(values.iter().map(|value| Value::Float(*value)).collect())
+}
+
+fn pose_value(pose: &eidos_calibration::Se3Transform) -> Value {
+    let q = eidos_calibration::se3_quaternion(pose);
+    let t = pose.translation;
+    Value::Struct(vec![
+        field("translation", floats(&[t.x, t.y, t.z])),
+        field("rotation", floats(&[q.x, q.y, q.z, q.w])),
+    ])
+}
+
+fn status_value(status: eidos_calibration::CalibrationStatus) -> Value {
+    Value::String(Cow::Borrowed(status.name()))
+}
+
+impl DaedalusTypeExpr for TagPoseSolutions {
+    const TYPE_KEY: &'static str = TAG_POSE_SOLUTIONS_TYPE_KEY;
+
+    fn type_expr() -> TypeExpr {
+        struct_type(&[
+            ("status", TypeExpr::Scalar(ValueType::String)),
+            (
+                "tags",
+                list(struct_type(&[
+                    ("id", int()),
+                    ("best", pose_type()),
+                    ("best_error_px", float()),
+                    ("has_alternative", bool_type()),
+                    ("alternative", pose_type()),
+                    ("alternative_error_px", float()),
+                    ("ambiguity", float()),
+                ])),
+            ),
+        ])
+    }
+}
+
+impl ToValue for TagPoseSolutions {
+    fn to_value(&self) -> Value {
+        let tags = Value::List(
+            self.solutions
+                .items
+                .iter()
+                .map(|item| {
+                    let solution = &item.solution;
+                    let alternative = solution.alternative.unwrap_or(solution.best);
+                    Value::Struct(vec![
+                        field("id", Value::Int(i64::from(item.id))),
+                        field("best", pose_value(&solution.best.camera_from_object)),
+                        field("best_error_px", Value::Float(solution.best.rms_px)),
+                        field(
+                            "has_alternative",
+                            Value::Bool(solution.alternative.is_some()),
+                        ),
+                        field("alternative", pose_value(&alternative.camera_from_object)),
+                        field("alternative_error_px", Value::Float(alternative.rms_px)),
+                        field("ambiguity", Value::Float(solution.ambiguity)),
+                    ])
+                })
+                .collect(),
+        );
+        Value::Struct(vec![
+            field("status", status_value(self.solutions.status)),
+            field("tags", tags),
+        ])
+    }
+}
+
+impl DaedalusTypeExpr for FieldLayout {
+    const TYPE_KEY: &'static str = FIELD_LAYOUT_TYPE_KEY;
+
+    fn type_expr() -> TypeExpr {
+        struct_type(&[(
+            "tags",
+            list(struct_type(&[
+                ("id", int()),
+                ("side", float()),
+                ("x", float()),
+                ("y", float()),
+                ("z", float()),
+                ("qw", float()),
+                ("qx", float()),
+                ("qy", float()),
+                ("qz", float()),
+            ])),
+        )])
+    }
+}
+
+impl ToValue for FieldLayout {
+    fn to_value(&self) -> Value {
+        Value::Struct(vec![field(
+            "tags",
+            Value::List(
+                self.tags
+                    .iter()
+                    .map(|tag| {
+                        Value::Struct(vec![
+                            field("id", Value::Int(i64::from(tag.id))),
+                            field("side", Value::Float(tag.side)),
+                            field("x", Value::Float(tag.x)),
+                            field("y", Value::Float(tag.y)),
+                            field("z", Value::Float(tag.z)),
+                            field("qw", Value::Float(tag.qw)),
+                            field("qx", Value::Float(tag.qx)),
+                            field("qy", Value::Float(tag.qy)),
+                            field("qz", Value::Float(tag.qz)),
+                        ])
+                    })
+                    .collect(),
+            ),
+        )])
+    }
+}
+
+impl DaedalusTypeExpr for FieldPose {
+    const TYPE_KEY: &'static str = FIELD_POSE_TYPE_KEY;
+
+    fn type_expr() -> TypeExpr {
+        struct_type(&[
+            ("status", TypeExpr::Scalar(ValueType::String)),
+            ("valid", bool_type()),
+            ("camera_in_field", pose_type()),
+            ("has_robot", bool_type()),
+            ("robot_in_field", pose_type()),
+            ("rms_px", float()),
+            ("inlier_tags", int()),
+            ("ambiguity", float()),
+            ("unknown_tags", int()),
+            ("unsolved_tags", int()),
+            (
+                "tags",
+                list(struct_type(&[
+                    ("id", int()),
+                    ("inlier", bool_type()),
+                    ("field_rms_px", float()),
+                    ("camera_from_tag", pose_type()),
+                    ("single", pose_type()),
+                    ("single_error_px", float()),
+                    ("single_ambiguity", float()),
+                ])),
+            ),
+        ])
+    }
+}
+
+impl ToValue for FieldPose {
+    fn to_value(&self) -> Value {
+        let pose = &self.pose;
+        let robot = pose.field_from_robot.unwrap_or(pose.field_from_camera);
+        Value::Struct(vec![
+            field("status", status_value(pose.status)),
+            field("valid", Value::Bool(pose.valid)),
+            field("camera_in_field", pose_value(&pose.field_from_camera)),
+            field("has_robot", Value::Bool(pose.field_from_robot.is_some())),
+            field("robot_in_field", pose_value(&robot)),
+            field("rms_px", Value::Float(pose.rms_px)),
+            field("inlier_tags", Value::Int(i64::from(pose.inlier_tags))),
+            field("ambiguity", Value::Float(pose.ambiguity)),
+            field("unknown_tags", Value::Int(i64::from(pose.unknown_tags))),
+            field("unsolved_tags", Value::Int(i64::from(pose.unsolved_tags))),
+            field(
+                "tags",
+                Value::List(
+                    pose.tags
+                        .iter()
+                        .map(|tag| {
+                            Value::Struct(vec![
+                                field("id", Value::Int(i64::from(tag.id))),
+                                field("inlier", Value::Bool(tag.inlier)),
+                                field("field_rms_px", Value::Float(tag.field_rms_px)),
+                                field("camera_from_tag", pose_value(&tag.camera_from_tag)),
+                                field("single", pose_value(&tag.single.best.camera_from_object)),
+                                field("single_error_px", Value::Float(tag.single.best.rms_px)),
+                                field("single_ambiguity", Value::Float(tag.single.ambiguity)),
+                            ])
+                        })
+                        .collect(),
+                ),
+            ),
+        ])
+    }
 }

@@ -10,7 +10,8 @@
 //! | `eidos:aruco.decode` | `frame`, `quads` | `detections` (`eidos:detections`) |
 //! | `eidos:aruco.validate` | `frame`, `detections` | `detections`, `rejected` (`eidos:rejected_markers`) |
 //! | `eidos:aruco.refine` | `frame`, `detections` | `refined_corners` (`eidos:refined_corners`) |
-//! | `eidos:aruco.pose` | `detections`, `refined_corners` (optional) | `poses` (`eidos:tag_poses`) |
+//! | `eidos:aruco.pose` | `detections`, `refined_corners` (optional) | `poses` (`eidos:tag_poses`), `solutions` (`eidos:tag_pose_solutions`) |
+//! | `eidos:aruco.field_pose` | `detections`, `refined_corners` (optional), `layout` (`eidos:field_layout`) | `field_pose` (`eidos:field_pose`) |
 //!
 //! `frame` is a Styx `FrameLease` (`styx:framelease`). Mask prep runs on the
 //! frame's half-size pyramid companion by default and the quad nodes
@@ -25,13 +26,13 @@ mod decode;
 mod group;
 mod mask;
 mod params;
+mod pose;
 mod quads;
 mod telemetry;
 
 pub use decode::{
-    DecodeConfig, DecodeNode, DecodeNodeHandle, DecodeState, PoseConfig, PoseNode, PoseNodeHandle,
-    PoseState, RefineConfig, RefineNode, RefineNodeHandle, RefineState, ValidateConfig,
-    ValidateNode, ValidateNodeHandle, ValidateState,
+    DecodeConfig, DecodeNode, DecodeNodeHandle, DecodeState, RefineConfig, RefineNode,
+    RefineNodeHandle, RefineState, ValidateConfig, ValidateNode, ValidateNodeHandle, ValidateState,
 };
 pub use group::{
     APRILTAG_DETECTOR_GROUP_ID, ARUCO_DETECTOR_GROUP_ID, DetectorGroupPorts, detector_group_ports,
@@ -42,6 +43,10 @@ pub use mask::{
     MaskPrepRunsState, MaskPrepState,
 };
 pub use params::{Dictionary, Sampler};
+pub use pose::{
+    FieldPoseConfig, FieldPoseNode, FieldPoseNodeHandle, FieldPoseState, Lens, Mount, PoseConfig,
+    PoseNode, PoseNodeHandle, PoseState,
+};
 pub use quads::{
     QuadConfig, QuadsFromRunsNode, QuadsFromRunsNodeHandle, QuadsFromRunsState, QuadsNode,
     QuadsNodeHandle, QuadsState, rescale_quads_to_frame, subpixel_quads_to_frame,
@@ -58,4 +63,5 @@ pub mod ids {
     pub const VALIDATE: &str = "eidos:aruco.validate";
     pub const REFINE: &str = "eidos:aruco.refine";
     pub const POSE: &str = "eidos:aruco.pose";
+    pub const FIELD_POSE: &str = "eidos:aruco.field_pose";
 }

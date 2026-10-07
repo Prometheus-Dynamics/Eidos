@@ -1,5 +1,5 @@
-//! Stages 3 to 6: decode, marker validation, sub-pixel corners and pose,
-//! all on the full-resolution frame.
+//! Stages 3 to 5: decode, marker validation and sub-pixel corners, all on
+//! the full-resolution frame (pose is in `pose.rs`).
 
 use std::sync::Arc;
 
@@ -7,18 +7,17 @@ use daedalus::macros::node;
 use daedalus::runtime::{ExecutionContext, NodeError};
 use daedalus::{DaedalusToValue, NodeConfig};
 use eidos_aruco::{
-    CameraCalibration, CameraIntrinsics, CornerRefineArgs, CornerRefineCornersArgs, CornerRefiner,
-    CornerRefinerConfig, DecodeQuadsArgs, DecodeSubpixelQuadsArgs, DistortionCoefficients,
-    LensModel, MarkerValidateArgs, MarkerValidateSubpixelArgs, MarkerValidationConfig,
-    MarkerValidator, PoseArgs, QuadDecodePolicy, QuadDetectionDecoder, RefinedPoseArgs,
-    TagPoseEstimator, ValidatedDetections, dictionary,
+    CornerRefineArgs, CornerRefineCornersArgs, CornerRefiner, CornerRefinerConfig, DecodeQuadsArgs,
+    DecodeSubpixelQuadsArgs, MarkerValidateArgs, MarkerValidateSubpixelArgs,
+    MarkerValidationConfig, MarkerValidator, QuadDecodePolicy, QuadDetectionDecoder,
+    ValidatedDetections, dictionary,
 };
 use eidos_core::FrameLease;
 
 use super::params::{Dictionary, Sampler};
 use super::telemetry::{NodeTelemetry, StageReport, grid_loads};
 use crate::support::{CachedStage, OutputPool, frame_size, node_error};
-use crate::types::{Detections, Quads, RefinedCorners, RejectedMarkers, TagPoses};
+use crate::types::{Detections, Quads, RefinedCorners, RejectedMarkers};
 use eidos_aruco::{ArucoDetection2d, RefinedQuad, RejectedMarker, StageBytes, StageSub};
 
 /// Errors when `frame` is not the frame the coordinates refer to.
@@ -533,142 +532,4 @@ pub fn refine(
         )
     });
     Ok(out)
-}
-
-/// Tag pose (`TagPoseEstimator`): the tag's edge length and a pinhole
-/// camera with Brown-Conrady distortion.
-#[derive(Clone, Copy, Debug, PartialEq, NodeConfig, DaedalusToValue)]
-pub struct PoseConfig {
-    #[port(
-        default = 0.1,
-        min = 0.000001,
-        max = 1000.0,
-        description = "Edge length of the marker's black square, in metres."
-    )]
-    pub tag_size_m: f64,
-    #[port(
-        default = 1.0,
-        min = 0.000001,
-        max = 1000000.0,
-        description = "Focal length along x, in pixels."
-    )]
-    pub fx: f64,
-    #[port(
-        default = 1.0,
-        min = 0.000001,
-        max = 1000000.0,
-        description = "Focal length along y, in pixels."
-    )]
-    pub fy: f64,
-    #[port(default = 0.0, description = "Principal point x, in pixels.")]
-    pub cx: f64,
-    #[port(default = 0.0, description = "Principal point y, in pixels.")]
-    pub cy: f64,
-    #[port(default = 0.0, description = "Radial distortion k1.")]
-    pub k1: f64,
-    #[port(default = 0.0, description = "Radial distortion k2.")]
-    pub k2: f64,
-    #[port(default = 0.0, description = "Radial distortion k3.")]
-    pub k3: f64,
-    #[port(default = 0.0, description = "Tangential distortion p1.")]
-    pub p1: f64,
-    #[port(default = 0.0, description = "Tangential distortion p2.")]
-    pub p2: f64,
-}
-
-impl Default for PoseConfig {
-    fn default() -> Self {
-        Self {
-            tag_size_m: 0.1,
-            fx: 1.0,
-            fy: 1.0,
-            cx: 0.0,
-            cy: 0.0,
-            k1: 0.0,
-            k2: 0.0,
-            k3: 0.0,
-            p1: 0.0,
-            p2: 0.0,
-        }
-    }
-}
-
-impl PoseConfig {
-    /// The camera calibration.
-    pub fn calibration(&self) -> CameraCalibration {
-        CameraCalibration {
-            intrinsics: CameraIntrinsics {
-                fx: self.fx,
-                fy: self.fy,
-                cx: self.cx,
-                cy: self.cy,
-                skew: 0.0,
-            },
-            distortion: DistortionCoefficients {
-                k1: self.k1,
-                k2: self.k2,
-                k3: self.k3,
-                p1: self.p1,
-                p2: self.p2,
-                ..DistortionCoefficients::default()
-            },
-            undistort_iters: 5,
-            lens_model: LensModel::Pinhole,
-        }
-    }
-}
-
-#[derive(Default)]
-pub struct PoseState {
-    stage: CachedStage<PoseConfig, TagPoseEstimator>,
-    outputs: OutputPool<TagPoses>,
-}
-
-/// Estimates each detection's pose (`eidos:tag_poses`) from its refined
-/// corners when `refined_corners` is connected
-/// (`TagPoseEstimator::apply_refined_into`), else from the decoded integer
-/// corners (`TagPoseEstimator::apply`). A detection whose pose has no
-/// solution is left out.
-#[node(
-    id = "aruco.pose",
-    summary = "ArUco/AprilTag tag pose from refined or decoded corners",
-    inputs("detections", "refined_corners", config = PoseConfig),
-    outputs("poses"),
-    state(PoseState)
-)]
-pub fn pose(
-    detections: &Detections,
-    refined_corners: Option<&RefinedCorners>,
-    config: PoseConfig,
-    state: &mut PoseState,
-) -> Result<Arc<TagPoses>, NodeError> {
-    let PoseState { stage, outputs } = state;
-    let estimator = stage.get(config, |config| {
-        TagPoseEstimator::new(config.tag_size_m as f32)
-    });
-    let calibration = config.calibration();
-    outputs
-        .fill(
-            || Ok(TagPoses::default()),
-            |out| match refined_corners {
-                Some(refined) => estimator.apply_refined_into(
-                    RefinedPoseArgs {
-                        detections: &detections.detections,
-                        corners: &refined.corners,
-                        calibration: &calibration,
-                    },
-                    &mut out.poses,
-                ),
-                None => {
-                    let poses = estimator.apply(PoseArgs {
-                        detections: &detections.detections,
-                        calibration: &calibration,
-                    })?;
-                    out.poses.items.clear();
-                    out.poses.items.extend_from_slice(&poses.items);
-                    Ok(())
-                }
-            },
-        )
-        .map_err(node_error)
 }

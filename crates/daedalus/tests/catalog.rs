@@ -18,8 +18,9 @@ use daedalus::runtime::plugins::PluginRegistry;
 use eidos_aruco::ArucoDictionaryKind;
 use eidos_core::FrameLease;
 use eidos_daedalus::aruco::{
-    APRILTAG_DETECTOR_GROUP_ID, ARUCO_DETECTOR_GROUP_ID, DecodeConfig, MaskPrepConfig, PoseConfig,
-    QuadConfig, RefineConfig, ValidateConfig, detector_group_ports, ids,
+    APRILTAG_DETECTOR_GROUP_ID, ARUCO_DETECTOR_GROUP_ID, DecodeConfig, FieldPoseConfig,
+    MaskPrepConfig, PoseConfig, QuadConfig, RefineConfig, ValidateConfig, detector_group_ports,
+    ids,
 };
 use eidos_daedalus::types;
 
@@ -83,6 +84,18 @@ fn stage_nodes_carry_typed_ports_and_config_ranges() {
             "refined_corners",
             "poses",
             types::TAG_POSES_TYPE_KEY,
+        ),
+        (
+            ids::POSE,
+            "detections",
+            "solutions",
+            types::TAG_POSE_SOLUTIONS_TYPE_KEY,
+        ),
+        (
+            ids::FIELD_POSE,
+            "layout",
+            "field_pose",
+            types::FIELD_POSE_TYPE_KEY,
         ),
     ];
     for (id, input, output, output_key) in stages {
@@ -281,4 +294,5 @@ fn config_defaults_match_their_port_defaults() {
     check_defaults::<ValidateConfig>("ValidateConfig");
     check_defaults::<RefineConfig>("RefineConfig");
     check_defaults::<PoseConfig>("PoseConfig");
+    check_defaults::<FieldPoseConfig>("FieldPoseConfig");
 }

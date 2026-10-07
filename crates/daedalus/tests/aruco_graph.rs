@@ -9,14 +9,17 @@ use std::sync::Arc;
 use common::{
     DirectChain, compile, marker_scene, registry, run_graph, webcam_case, with_half_level,
 };
-use eidos_aruco::{ArucoDictionaryKind, PoseArgs, RefinedPoseArgs, TagPoseEstimator};
-use eidos_core::FrameLease;
-use eidos_daedalus::aruco::{Dictionary, PoseConfig};
-use eidos_daedalus::templates::{
-    DetectorTemplate, MaskRoute, detector_document, detector_graph, detector_group_document,
-    detector_group_graph, ports,
+use eidos_aruco::{
+    ArucoDictionaryKind, FieldPoseArgs, FieldPoseEstimator, PoseArgs, RefinedPoseArgs,
+    TagCornersArgs, TagPoseEstimator,
 };
-use eidos_daedalus::types::TagPoses;
+use eidos_core::FrameLease;
+use eidos_daedalus::aruco::{Dictionary, FieldPoseConfig, Lens, Mount, PoseConfig};
+use eidos_daedalus::templates::{
+    DetectorTemplate, FieldPoseTemplate, MaskRoute, detector_document, detector_graph,
+    detector_group_document, detector_group_graph, ports,
+};
+use eidos_daedalus::types::{FieldLayout, FieldPose, TagPoseSolutions, TagPoses};
 use styx_core::buffer::box_downscale_luma;
 
 /// Synthetic frames with markers of `kind` at a few positions, each with
@@ -215,6 +218,155 @@ fn pose_template_matches_the_pose_stage() {
             .clone();
         assert!(!poses.items.is_empty());
         assert_eq!(poses, expected_poses);
+        let solutions = host
+            .take_payload(ports::POSE_SOLUTIONS)
+            .expect("solutions output")
+            .get_ref::<TagPoseSolutions>()
+            .expect("solutions payload")
+            .solutions
+            .clone();
+        let mut expected_solutions = eidos_aruco::TagPoseSolutions::default();
+        estimator
+            .apply_solutions_into(
+                TagCornersArgs {
+                    detections: &expected.detections,
+                    corners: Some(&expected.refined),
+                    calibration: &pose.calibration(),
+                },
+                &mut expected_solutions,
+            )
+            .expect("solutions");
+        assert_eq!(solutions, expected_solutions);
+        for (solution, pose) in solutions.items.iter().zip(&poses.items) {
+            assert_eq!(solution.tag_pose(), *pose);
+        }
+    }
+}
+
+#[test]
+fn field_pose_template_matches_the_field_pose_stage() {
+    let kind = ArucoDictionaryKind::Aruco4x4_50;
+    // The scene's markers as a layout read from text: on a wall 2 m away.
+    let layout = FieldLayout::parse_text(
+        "tag 3  0.1 -0.6 0.0 2.0  1 0 0 0\n\
+         tag 10 0.1 -0.2 0.1 2.0  1 0 0 0\n\
+         tag 17 0.1  0.2 0.0 2.0  1 0 0 0\n",
+    )
+    .expect("layout");
+    let config = FieldPoseConfig {
+        fx: 600.0,
+        fy: 600.0,
+        cx: 320.0,
+        cy: 200.0,
+        lens: Lens::Fisheye,
+        k1: -0.01,
+        mount: Mount::Body,
+        mount_x: 0.2,
+        mount_z: 0.4,
+        mount_pitch: 0.1,
+        ..FieldPoseConfig::default()
+    };
+    let template = DetectorTemplate {
+        field_pose: Some(FieldPoseTemplate {
+            config,
+            layout: layout.clone(),
+        }),
+        ..DetectorTemplate::default()
+    };
+    let registry = registry();
+    let mut host = compile(
+        &registry,
+        detector_graph(&registry, &template).expect("graph"),
+    );
+    let mut direct = DirectChain::new(kind);
+    let mut estimator = FieldPoseEstimator::new(layout.to_layout(), config.solver_config());
+    let extrinsics = config.extrinsics().expect("mount");
+    let mut solved = 0;
+    for frame in synthetic_frames(kind, &[3, 10, 17]) {
+        let expected = direct.run(
+            &frame,
+            frame.pyramid_level(1).expect("half"),
+            MaskRoute::Runs,
+        );
+        let mut expected_pose = eidos_calibration::FieldPose::default();
+        estimator
+            .apply_into(
+                FieldPoseArgs {
+                    tags: TagCornersArgs {
+                        detections: &expected.detections,
+                        corners: Some(&expected.refined),
+                        calibration: &config.calibration(),
+                    },
+                    extrinsics: Some(&extrinsics),
+                },
+                &mut expected_pose,
+            )
+            .expect("field pose");
+        let actual = run_graph(&mut host, &frame);
+        assert_eq!(actual, expected);
+        let pose = host
+            .take_payload(ports::FIELD_POSE)
+            .expect("field pose output")
+            .get_ref::<FieldPose>()
+            .expect("field pose payload")
+            .pose
+            .clone();
+        assert_eq!(pose, expected_pose);
+        assert_eq!(pose.field_from_robot.is_some(), pose.valid);
+        solved += usize::from(pose.valid);
+    }
+    assert!(solved > 0, "the scene's tags should give a field pose");
+}
+
+#[test]
+fn pose_nodes_without_a_calibration_report_uncalibrated() {
+    let kind = ArucoDictionaryKind::Aruco4x4_50;
+    let template = DetectorTemplate {
+        pose: Some(PoseConfig::default()),
+        field_pose: Some(FieldPoseTemplate {
+            config: FieldPoseConfig::default(),
+            layout: FieldLayout::parse_text("tag 3 0.1 0 0 2 1 0 0 0").expect("layout"),
+        }),
+        ..DetectorTemplate::default()
+    };
+    let registry = registry();
+    let mut host = compile(
+        &registry,
+        detector_graph(&registry, &template).expect("graph"),
+    );
+    for frame in synthetic_frames(kind, &[3, 10]) {
+        let actual = run_graph(&mut host, &frame);
+        assert!(!actual.detections.items.is_empty());
+        let solutions = host
+            .take_payload(ports::POSE_SOLUTIONS)
+            .expect("solutions output")
+            .get_ref::<TagPoseSolutions>()
+            .expect("solutions payload")
+            .clone();
+        assert_eq!(
+            solutions.solutions.status,
+            eidos_aruco::CalibrationStatus::Uncalibrated
+        );
+        assert!(solutions.solutions.items.is_empty());
+        let value = daedalus::data::to_value::ToValue::to_value(&solutions);
+        assert!(format!("{value:?}").contains("uncalibrated"), "{value:?}");
+        let poses = host
+            .take_payload(ports::POSES)
+            .expect("poses output")
+            .get_ref::<TagPoses>()
+            .expect("poses payload")
+            .poses
+            .clone();
+        assert!(poses.items.is_empty());
+        let field = host
+            .take_payload(ports::FIELD_POSE)
+            .expect("field pose output")
+            .get_ref::<FieldPose>()
+            .expect("field pose payload")
+            .pose
+            .clone();
+        assert_eq!(field.status, eidos_aruco::CalibrationStatus::Uncalibrated);
+        assert!(!field.valid);
     }
 }
 

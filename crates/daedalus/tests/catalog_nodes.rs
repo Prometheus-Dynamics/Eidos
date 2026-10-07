@@ -26,7 +26,8 @@ use eidos_core::CvOperationId;
 use eidos_core::catalog::{IoKind, OpDescriptor, OpInputs, OpOutputs, ParamKind, ParamValue};
 use eidos_daedalus::aruco::APRILTAG_DETECTOR_GROUP_ID;
 use eidos_daedalus::catalog::{
-    HAND_WRITTEN, MAX_PORTS, catalogs, descriptor, descriptors, payload, share, type_key, value,
+    HAND_WRITTEN, HAND_WRITTEN_ONLY, MAX_PORTS, catalogs, descriptor, descriptors, payload, share,
+    type_key, value,
 };
 
 #[global_allocator]
@@ -176,10 +177,11 @@ fn every_operation_has_a_descriptor_and_every_descriptor_a_node() {
         .filter(|id| id.starts_with("eidos:"))
         .collect();
     // ...and the AprilTag detector, the ArUco detector's group with an
-    // AprilTag dictionary.
+    // AprilTag dictionary, and the hand-written nodes without an operation.
     let expected: BTreeSet<String> = descriptors()
         .map(|descriptor| format!("eidos:{}", descriptor.name))
         .chain([APRILTAG_DETECTOR_GROUP_ID.to_owned()])
+        .chain(HAND_WRITTEN_ONLY.iter().map(|name| format!("eidos:{name}")))
         .collect();
     assert_eq!(nodes, expected);
 }

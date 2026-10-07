@@ -8,9 +8,11 @@
 //!
 //! Host ports are the same in every template (see [`ports`]): a `frame`
 //! input (a Styx `FrameLease`, declared with its type) and the outputs
-//! `detections`, `rejected`, `refined_corners` and, with a pose stage,
-//! `poses`.
+//! `detections`, `rejected`, `refined_corners` and, with the optional pose
+//! tails, `poses` and `pose_solutions` (tag pose) and `field_pose` (field
+//! pose).
 
+use daedalus::data::model::Value;
 use daedalus::data::to_value::ToValue;
 use daedalus::planner::{Graph, GraphDocument};
 use daedalus::runtime::graph_builder::{GraphBuildError, GraphBuilder};
@@ -19,8 +21,10 @@ use daedalus::runtime::plugins::{PluginError, PluginRegistry};
 use eidos_core::FrameLease;
 
 use crate::aruco::{
-    APRILTAG_DETECTOR_GROUP_ID, ARUCO_DETECTOR_GROUP_ID, Dictionary, PoseConfig, ids,
+    APRILTAG_DETECTOR_GROUP_ID, ARUCO_DETECTOR_GROUP_ID, Dictionary, FieldPoseConfig, PoseConfig,
+    ids,
 };
+use crate::types::FieldLayout;
 
 /// Host port names of the templates.
 pub mod ports {
@@ -35,6 +39,12 @@ pub mod ports {
     pub const REFINED_CORNERS: &str = "refined_corners";
     /// Output: tag poses (`eidos:tag_poses`); only with a pose stage.
     pub const POSES: &str = "poses";
+    /// Output: full tag pose solutions (`eidos:tag_pose_solutions`); only
+    /// with a pose stage.
+    pub const POSE_SOLUTIONS: &str = "pose_solutions";
+    /// Output: the camera and robot pose in the field (`eidos:field_pose`);
+    /// only with a field pose stage.
+    pub const FIELD_POSE: &str = "field_pose";
 }
 
 /// Why a template could not be built.
@@ -57,8 +67,16 @@ pub enum MaskRoute {
     Runs,
 }
 
+/// The field pose tail of a detector graph: the node's parameters and the
+/// layout it solves against (a graph constant).
+#[derive(Clone, Debug, PartialEq)]
+pub struct FieldPoseTemplate {
+    pub config: FieldPoseConfig,
+    pub layout: FieldLayout,
+}
+
 /// Shape of a detector graph.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct DetectorTemplate {
     pub dictionary: Dictionary,
     pub route: MaskRoute,
@@ -71,9 +89,12 @@ pub struct DetectorTemplate {
     /// Add the `aruco.refine` stage and the `refined_corners` output.
     pub refine: bool,
     /// Add the `aruco.pose` stage, with these parameters, and the `poses`
-    /// output. Pose reads the refined corners with `refine`, and the
-    /// decoded integer corners without it.
+    /// and `pose_solutions` outputs. Pose reads the refined corners with
+    /// `refine`, and the decoded integer corners without it.
     pub pose: Option<PoseConfig>,
+    /// Add the `aruco.field_pose` stage, with these parameters and layout,
+    /// and the `field_pose` output; it reads the corners as pose does.
+    pub field_pose: Option<FieldPoseTemplate>,
 }
 
 impl Default for DetectorTemplate {
@@ -93,6 +114,7 @@ impl DetectorTemplate {
             validate_stage: true,
             refine: true,
             pose: None,
+            field_pose: None,
         }
     }
 
@@ -160,7 +182,8 @@ pub fn detector_graph(
         builder = builder
             .try_node_id(ids::POSE, "pose")?
             .try_connect(&detections, &port("pose", "detections"))?
-            .try_connect(&port("pose", "poses"), ports::POSES)?;
+            .try_connect(&port("pose", "poses"), ports::POSES)?
+            .try_connect(&port("pose", "solutions"), ports::POSE_SOLUTIONS)?;
         // `refined_corners` is optional: unconnected, pose reads the
         // decoded corners.
         if template.refine {
@@ -169,26 +192,31 @@ pub fn detector_graph(
                 &port("pose", "refined_corners"),
             )?;
         }
-        builder = set_pose(builder, pose);
+        builder = set_config(builder, "pose", pose);
+    }
+    if let Some(field) = &template.field_pose {
+        builder = builder
+            .try_node_id(ids::FIELD_POSE, "field_pose")?
+            .try_connect(&detections, &port("field_pose", "detections"))?
+            .try_connect(&port("field_pose", "field_pose"), ports::FIELD_POSE)?;
+        if template.refine {
+            builder = builder.try_connect(
+                &port("refine", "refined_corners"),
+                &port("field_pose", "refined_corners"),
+            )?;
+        }
+        builder = builder.const_input(&port("field_pose", "layout"), Some(field.layout.to_value()));
+        builder = set_config(builder, "field_pose", &field.config);
     }
     Ok(builder.build())
 }
 
-fn set_pose(mut builder: GraphBuilder, pose: &PoseConfig) -> GraphBuilder {
-    let fields = [
-        ("tag_size_m", pose.tag_size_m),
-        ("fx", pose.fx),
-        ("fy", pose.fy),
-        ("cx", pose.cx),
-        ("cy", pose.cy),
-        ("k1", pose.k1),
-        ("k2", pose.k2),
-        ("k3", pose.k3),
-        ("p1", pose.p1),
-        ("p2", pose.p2),
-    ];
-    for (name, value) in fields {
-        builder = set(builder, "pose", name, value);
+/// Every field of a node config as a constant on its port.
+fn set_config(mut builder: GraphBuilder, alias: &str, config: &impl ToValue) -> GraphBuilder {
+    if let Value::Struct(fields) = config.to_value() {
+        for field in fields {
+            builder = builder.const_input(&port(alias, &field.name), Some(field.value));
+        }
     }
     builder
 }

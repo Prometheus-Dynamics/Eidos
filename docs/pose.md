@@ -1,0 +1,211 @@
+# Tag and field pose
+
+How Eidos turns marker corners into poses, through a pinhole or fisheye
+lens, and how well it does against synthetic ground truth and OpenCV.
+
+## Pipeline
+
+1. **Unproject.** Each corner pixel goes through the inverse intrinsics and
+   the inverse of the calibration's lens model to an undistorted normalized
+   point (`x/z`, `y/z`): `eidos_calibration::unproject_pixel`.
+   - `LensModel::Pinhole`: Brown-Conrady with OpenCV's 8 coefficients
+     (`k1`, `k2`, `k3` over `k4`, `k5`, `k6`; tangential `p1`, `p2`),
+     inverted by 2D Newton steps with the analytic Jacobian.
+   - `LensModel::Fisheye`: the equidistant model of `cv::fisheye`,
+     `theta_d = theta (1 + k1 theta^2 + k2 theta^4 + k3 theta^6 + k4 theta^8)`,
+     inverted by Newton steps on `theta`. Rays at or past 90 degrees off axis
+     have no unprojection and the tag is not solved.
+   - Both iterate to convergence (`undistort_norm`), unlike
+     `undistort_iter`'s fixed number of fixed-point steps, which on a
+     fisheye lens is still more than 0.1 off (normalized) at 70 degrees.
+2. **IPPE.** The homography of the square (tag frame below) to those
+   points gives both planar poses in closed form (Collins and Bartoli,
+   "Infinitesimal Plane-Based Pose Estimation", IJCV 2014):
+   `eidos_calibration::ippe_square`.
+3. **Refine in the distorted image.** Each pose is refined by
+   Levenberg-Marquardt over a 6-parameter increment (left-multiplied
+   axis-angle and translation), minimising the pixel residuals of the
+   corners *projected through the same lens model*, with analytic
+   Jacobians: `refine_pose_lm` (L2 for a tag; Huber or Cauchy for the
+   field solve). Noise is isotropic in the distorted image, not in the
+   undistorted one, so this is the maximum-likelihood pose for Gaussian
+   corner noise.
+4. **Report.** `solve_square_pnp` returns `SquarePoseSolution`: the better
+   pose, the other ("flip"), each with its root mean square reprojection
+   error in pixels, and the ambiguity `best_rms / alternative_rms` (both
+   raised by 1e-6 px, capped at 1). Near 0 the pose is certain; near 1
+   (small or distant tags nearly head-on) the corners fit both poses.
+
+Nothing allocates: the square solver works on arrays and the refinement
+streams its 6x6 normal equations over the caller's slices.
+
+### Frames
+
+- Tag frame (`square_object_corners`): origin at the marker centre, `x`
+  along the top edge (corner 0 to 1), `y` down the left edge (corner 0 to
+  3), `z = x × y` into the marker. Corner 0 is the marker's top-left
+  (`crates/aruco/src/corner_order.rs`). OpenCV's `SOLVEPNP_IPPE_SQUARE`
+  frame has `y` up and `z` out of the marker: `R_eidos = R_opencv * diag(1, -1, -1)`, same translation.
+- Camera frame: the optical one, `x` right, `y` down, `z` forward.
+- Poses are `camera_from_object` (`Se3Transform`): a point `p` of the
+  object is `R p + t` in the camera.
+
+### Uncalibrated
+
+Pose needs the intrinsics. `CameraCalibration::status()` is
+`CalibrationStatus::Uncalibrated` when `fx` or `fy` is not positive and
+finite, or any other camera value is not finite. Then nothing is solved
+and nothing is assumed: `solve_square_pnp` returns `None`,
+`TagPoseSolutions::status` and `FieldPose::status` say `Uncalibrated` with
+no poses, and `TagPoseEstimator::apply` / `apply_refined_into` (whose
+`TagPoses` carry no status) return an error. The Daedalus pose nodes
+default `fx` and `fy` to 0, so an unconfigured node reports `uncalibrated`
+in its `solutions` / `field_pose` output. There is no angle-only or
+relative output while uncalibrated.
+
+## Field pose
+
+`FieldPoseSolver` (and `eidos_aruco::FieldPoseEstimator` on detections)
+solves one camera pose from every seen tag of a `FieldLayout`, where each
+tag has an id, an edge length and `field_from_tag` (tag frame above):
+
+1. every known tag is solved on its own (both poses);
+2. each tag's two poses become camera hypotheses, scored on the corners
+   of all tags with a truncated squared error; the best few distinct ones
+   are refined on all corners with a Cauchy loss (scale: the inlier
+   threshold), stopping once one explains every tag;
+3. the best is refined with a Huber loss on the tags it explains; a tag
+   whose corners stay off by more than `inlier_threshold_px` (root mean
+   square) is an outlier; repeated until the inlier set settles;
+4. `FieldPose` reports `camera_from_field`, `field_from_camera` (the
+   camera's position is its translation), `field_from_robot` when given
+   `CameraExtrinsics` (`robot_from_camera`, or `from_body_pose` for a
+   forward-left-up camera body frame), the inlier error and count, the
+   ambiguity (one tag: its own; more: the error ratio to the best
+   hypothesis rotated more than 5 degrees away), and per tag its own
+   solution, its pose implied by the joint solve, its error under it and
+   whether it was an inlier.
+
+`FieldLayout::parse_text` reads one `tag <id> <side> <x> <y> <z> <qw> <qx>
+<qy> <qz>` line per tag (`#` comments); the core API is the typed layout.
+
+## Accuracy
+
+`crates/calibration/src/tests/pnp_synthetic.rs` (unit tests) and
+`crates/aruco/tests/pose_allocations.rs` check, on corners rendered
+through a 1280x800 pinhole camera (`fx` 910, strong barrel `k1` -0.29) and
+an equidistant fisheye (`fx` 430, about 85 degrees to the image edge):
+noise-free poses recovered to 1e-6 degrees; noisy poses within the
+expected error; refinement in the distorted image fitting the pixels
+better than the undistorted IPPE pose and recovering the truth better on
+average; the flip reported with a low ambiguity when the view is oblique
+and a high one when it is not; the field pose at the joint optimum with
+several tags, a misplaced tag rejected as an outlier, unknown ids
+ignored, the robot pose through the mount; and the uncalibrated status.
+
+`crates/calibration/examples/pnp_opencv_compare.rs` compares with OpenCV
+5.0 (`tools/opencv_pose_reference.cpp`) on the same 6000 synthetic
+single-tag cases: 0.165 m tags 0.4 to 4 m away, up to 31 degrees
+(pinhole) or 74 degrees (fisheye) off axis, tilted up to 63 degrees,
+corner noise sigma 0, 0.5 and 1 px, 1000 cases each. Median (p90) error
+against the truth:
+
+| Camera | Noise | Method | Rotation, deg | Translation, % of distance | Flips |
+| --- | --- | --- | --- | --- | --- |
+| pinhole | 0 | Eidos | 0.0000 (0.0000) | 0.0000 (0.0000) | 0 |
+| pinhole | 0 | OpenCV IPPE_SQUARE | 0.0000 (0.0031) | 0.0000 (0.0011) | 0 |
+| pinhole | 0 | pre-change Eidos | 0.0001 (0.0415) | 0.0000 (0.0104) | 0 |
+| pinhole | 0.5 | Eidos | 1.29 (9.78) | 0.42 (1.43) | 98 |
+| pinhole | 0.5 | OpenCV IPPE_SQUARE | 1.33 (10.58) | 0.41 (1.45) | 105 |
+| pinhole | 0.5 | OpenCV IPPE_SQUARE + refineLM | 1.31 (10.07) | 0.42 (1.43) | 102 |
+| pinhole | 0.5 | pre-change Eidos | 10.97 (38.10) | 2.66 (17.41) | 525 |
+| fisheye | 0 | Eidos | 0.0000 (0.0000) | 0.0000 (0.0000) | 0 |
+| fisheye | 0 | OpenCV fisheye undistort + IPPE_SQUARE | 0.0000 (0.0000) | 0.0000 (0.0000) | 0 |
+| fisheye | 0 | pre-change Eidos | 0.77 (23.84) | 0.22 (11.98) | 230 |
+| fisheye | 0.5 | Eidos | 2.95 (25.83) | 0.92 (2.85) | 231 |
+| fisheye | 0.5 | OpenCV fisheye undistort + IPPE_SQUARE | 3.06 (33.33) | 0.94 (2.84) | 249 |
+| fisheye | 0.5 | OpenCV fisheye undistort + IPPE_SQUARE + refineLM | 3.06 (32.75) | 0.94 (2.85) | 246 |
+| fisheye | 0.5 | pre-change Eidos | 24.04 (62.68) | 8.48 (35.82) | 763 |
+| fisheye | 1 | Eidos | 6.86 (66.66) | 1.87 (5.86) | 410 |
+| fisheye | 1 | OpenCV fisheye undistort + IPPE_SQUARE + refineLM | 6.84 (63.51) | 1.85 (5.79) | 414 |
+
+"Flips" counts poses more than 10 degrees off, nearly all the other
+planar solution of a small, distant or head-on tag; without them the
+median rotation error at 0.5 px is 1.13 degrees (pinhole) and 2.12
+degrees (fisheye) for Eidos and OpenCV alike. Per case, where both pick
+the same planar solution, Eidos agrees with OpenCV's
+`solvePnP(SOLVEPNP_IPPE_SQUARE)` + `solvePnPRefineLM` to 1.2e-5 degrees and
+5e-8 of the distance (median, pinhole, 0.5 px): the same optimum. On the
+fisheye camera OpenCV can only refine in undistorted coordinates
+(`solvePnPRefineLM` has no fisheye model), so the results differ by 0.11
+degrees (median), and Eidos picks the wrong planar solution as often or
+less often. `cv::fisheye::solvePnP` gives the same poses as undistort +
+`solvePnP`. "Pre-change Eidos" is the path `TagPoseEstimator` had before:
+five fixed-point undistortion steps (and the fisheye `theta^8` term read
+from `p1`, here 0) and a homography decomposition without refinement.
+
+## Timing
+
+Host (x86-64, one loaded core, `taskset -c 4`), mean per call:
+
+| Call | Eidos | OpenCV 5.0 |
+| --- | --- | --- |
+| pinhole tag, IPPE only | 1.4 to 1.9 us | 9.1 us (`solvePnP` IPPE_SQUARE) |
+| pinhole tag, IPPE + refinement of both poses | 6.7 to 9.5 us | 42 to 80 us (+ `solvePnPRefineLM`, one pose) |
+| fisheye tag, IPPE only | 1.6 to 1.9 us | 9.3 us (undistort + IPPE_SQUARE) |
+| fisheye tag, IPPE + refinement of both poses | 9.4 to 10.8 us | 43 to 83 us (+ refineLM, one pose) |
+| fisheye field pose, 1 / 2 / 4 / 8 tags | 28 to 31 / 66 to 75 / 106 to 158 / 214 to 298 us | |
+
+The ranges span repeated runs on the loaded host.
+
+## Real frames, uncalibrated
+
+No calibration exists for the recorded frames, so these runs
+(`crates/daedalus/examples/pose_real_frames.rs`, the detector template
+with its pose tail) check robustness and plausibility only, with
+**assumed** calibrations; they are not accuracy.
+
+- Robot video (2042 frames of 1280x800 grey, AprilTag 36h11), assumed
+  equidistant fisheye `fx = fy = 560`, centred, no distortion, 0.165 m
+  tags: 3531 detections, all solved, none non-finite; reprojection error
+  p50 0.18 px, p99 0.98 px (the alternative pose: p50 1.27 px); ambiguity
+  p50 0.17, p90 1.0 (small tags). Consecutive frames of a tag move 27 mm
+  (p50) and 1.7 degrees, with a translation second difference of 21 mm
+  (p50), consistent with depth noise on 25-pixel tags; 78 of 3260
+  consecutive pairs jump more than 15 degrees, 64 of them with an
+  ambiguity above 0.5 on either side (the planar flip). The same frames
+  with an assumed pinhole (`fx = fy = 700`) fit worse (p50 0.28 px) and
+  flip more (133).
+- `testing/aruco16h5_webcam_cases` (78 stills, 640x480, AprilTag 16h5),
+  assumed pinhole `fx = fy = 600`, 0.1 m tags: 968 detections, all solved,
+  none non-finite, every ambiguity in [0, 1] and every tag with an
+  alternative pose; reprojection error p50 0.32 px, p90 2.2 px, max 11 px
+  on the blurred and shadowed stills.
+
+## Validating on real fisheye frames
+
+The minimal capture set that would turn the real-frame checks into
+accuracy numbers:
+
+1. **Intrinsics.** A ChArUco board (for example 9x6 squares of 40 mm,
+   5x5 or 4x4 markers, printed flat on a rigid backing, the square size
+   measured with calipers), 30 to 50 stills at the camera's working
+   resolution and focus, covering the whole frame including the corners
+   and edges of the fisheye circle, at 0.3 to 1.5 m, tilted up to 45
+   degrees about both axes. Fit `cv::fisheye::calibrate` (equidistant,
+   `k1` to `k4`) and keep the per-view residuals; RMS should be under
+   0.5 px.
+2. **Measured tag poses.** One or more tags of known printed size (the
+   black square measured) on a flat wall, and the camera on a tripod or a
+   rail at surveyed positions: 5 distances (0.5 to 4 m) times 5 angles off
+   axis (0 to 70 degrees, including the edge of the fisheye) times 2 tag
+   tilts (0 and 45 degrees), 10 frames each, with the camera-to-tag
+   distance and angle measured by tape or laser (about 2 mm, 0.5 degrees).
+3. **Field layout.** At least four tags at surveyed positions (a total
+   station, or tape against two fixed walls), the layout written as
+   `tag <id> <side> <x> <y> <z> <qw> <qx> <qy> <qz>`, and 3 to 5 camera
+   positions measured the same way, for the field pose and its outlier
+   handling.
+4. **Mount.** For the robot pose, the camera's position and orientation
+   on the robot, measured from a reference point on the robot, plus one
+   capture of a tag at a measured robot pose.
