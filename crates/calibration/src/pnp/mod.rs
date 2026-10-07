@@ -1,0 +1,606 @@
+//! Lens-model-aware perspective-n-point: the pose of a planar square from
+//! its four corners (IPPE with both solutions), and Levenberg-Marquardt
+//! refinement of any pose against pixels in the distorted image.
+//!
+//! [`solve_square_pnp`] unprojects the corners through the calibration's
+//! lens model ([`crate::unproject_pixel`]: pinhole Brown-Conrady or
+//! equidistant fisheye, each inverted by Newton's method), solves the
+//! square's two IPPE poses on the undistorted normalized points (Collins and
+//! Bartoli, "Infinitesimal Plane-Based Pose Estimation", 2014), refines
+//! both by minimising the reprojection error in the distorted image through
+//! the same lens model ([`refine_pose_lm`]), and reports the better one with
+//! the other and their error ratio, the ambiguity.
+//!
+//! Poses are `camera_from_object` transforms: a camera-frame point is
+//! `R * object + t`. The camera frame is the optical one: `x` right, `y`
+//! down, `z` forward along the optical axis.
+//!
+//! Nothing here allocates: the square solver works on arrays and the
+//! refinement streams its normal equations over the caller's slices.
+
+use crate::{
+    CameraCalibration, PixelCoordinate, Point2, Point3, RobustLoss, RodriguesVector,
+    RotationMatrix3, Se3Transform, Translation3, homography::solve_linear_8x8,
+    project_camera_point_checked, project_camera_point_with_jacobian, rodrigues_to_matrix,
+    unproject_pixel,
+};
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
+
+/// Floor added to both errors of the ambiguity ratio, in pixels: noise-free
+/// inputs give errors at rounding level, whose ratio means nothing.
+pub const AMBIGUITY_ERROR_FLOOR_PX: f64 = 1e-6;
+
+/// Levenberg-Marquardt refinement of a pose against pixels.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PnpRefineConfig {
+    /// Most Gauss-Newton steps; 0 skips refinement.
+    pub max_iterations: u32,
+    /// Weighting of each point's pixel residual (its length).
+    pub loss: RobustLoss,
+}
+
+impl Default for PnpRefineConfig {
+    fn default() -> Self {
+        Self {
+            max_iterations: 20,
+            loss: RobustLoss::L2,
+        }
+    }
+}
+
+/// A refined pose and how well it explains the pixels.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PnpRefineResult {
+    pub camera_from_object: Se3Transform,
+    /// Root mean square pixel residual (the length of each point's
+    /// residual) after refinement.
+    pub rms_px: f64,
+    /// The same before refinement.
+    pub initial_rms_px: f64,
+    /// Accepted steps.
+    pub iterations: u32,
+}
+
+/// One pose of a square and its root mean square reprojection error in the
+/// distorted image, in pixels.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PoseCandidate {
+    pub camera_from_object: Se3Transform,
+    pub rms_px: f64,
+}
+
+/// The pose of a square from its four corners.
+///
+/// A planar square seen in perspective has two poses that explain its
+/// corners (the "flip" ambiguity): `best` explains them better, and
+/// `alternative` is the other, refined the same way.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SquarePoseSolution {
+    pub best: PoseCandidate,
+    pub alternative: Option<PoseCandidate>,
+    /// `best.rms_px / alternative.rms_px`, both raised by
+    /// [`AMBIGUITY_ERROR_FLOOR_PX`]: near 0 the alternative is clearly worse
+    /// and the pose is certain; near 1 the corners fit both poses (small or
+    /// distant tags seen nearly head-on) and the choice is a guess. 0 without
+    /// an alternative.
+    pub ambiguity: f64,
+}
+
+/// Corners of a square of edge `side` centred on the origin of its plane,
+/// in marker corner order: corner 0 top-left, then top-right, bottom-right,
+/// bottom-left. The square's frame has `x` to the right and `y` down the
+/// marker (as the image sees a marker facing the camera) and `z = x × y`
+/// into the marker, away from a camera that sees its face.
+pub fn square_object_corners(side: f64) -> [Point3; 4] {
+    let h = side * 0.5;
+    [
+        Point3 {
+            x: -h,
+            y: -h,
+            z: 0.0,
+        },
+        Point3 {
+            x: h,
+            y: -h,
+            z: 0.0,
+        },
+        Point3 { x: h, y: h, z: 0.0 },
+        Point3 {
+            x: -h,
+            y: h,
+            z: 0.0,
+        },
+    ]
+}
+
+/// The pose of a square of edge `side` (in the units the pose's translation
+/// comes out in) from its corners in pixels of the distorted image, in the
+/// order of [`square_object_corners`]. `None` when a corner has no ray in
+/// the lens model or the corners are degenerate.
+pub fn solve_square_pnp(
+    corners: &[PixelCoordinate; 4],
+    side: f64,
+    calibration: &CameraCalibration,
+    refine: PnpRefineConfig,
+) -> Option<SquarePoseSolution> {
+    if !(side.is_finite() && side > 0.0) {
+        return None;
+    }
+    let mut normalized = [Point2::default(); 4];
+    for (out, corner) in normalized.iter_mut().zip(corners) {
+        *out = unproject_pixel(*corner, calibration)?;
+    }
+    let object = square_object_corners(side);
+    let candidates = ippe_square(&normalized, side)?;
+    let mut refined: [Option<PoseCandidate>; 2] = [None; 2];
+    for (out, candidate) in refined.iter_mut().zip(candidates) {
+        *out = refine_pose_lm(&object, corners, calibration, candidate, refine).map(|result| {
+            PoseCandidate {
+                camera_from_object: result.camera_from_object,
+                rms_px: result.rms_px,
+            }
+        });
+    }
+    let (best, alternative) = match refined {
+        [Some(a), Some(b)] if b.rms_px < a.rms_px => (b, Some(a)),
+        [Some(a), b] => (a, b),
+        [None, Some(b)] => (b, None),
+        [None, None] => return None,
+    };
+    let ambiguity = alternative.map_or(0.0, |alternative| {
+        (best.rms_px + AMBIGUITY_ERROR_FLOOR_PX) / (alternative.rms_px + AMBIGUITY_ERROR_FLOOR_PX)
+    });
+    Some(SquarePoseSolution {
+        best,
+        alternative,
+        ambiguity: ambiguity.min(1.0),
+    })
+}
+
+/// The two IPPE poses of a square of edge `side` whose corners (in the
+/// order of [`square_object_corners`]) are at the undistorted normalized
+/// image points `normalized`. Unordered and unrefined.
+pub fn ippe_square(normalized: &[Point2; 4], side: f64) -> Option<[Se3Transform; 2]> {
+    let object = square_object_corners(side);
+    let h = homography_4pt(&object, normalized)?;
+    // Jacobian of the homography at the object origin, and the origin's
+    // image (h[2][2] is 1).
+    let j00 = h[0][0] - h[2][0] * h[0][2];
+    let j01 = h[0][1] - h[2][1] * h[0][2];
+    let j10 = h[1][0] - h[2][0] * h[1][2];
+    let j11 = h[1][1] - h[2][1] * h[1][2];
+    let (ra, rb) = ippe_rotations([[j00, j01], [j10, j11]], h[0][2], h[1][2])?;
+    let ta = planar_translation(&object, normalized, &ra)?;
+    let tb = planar_translation(&object, normalized, &rb)?;
+    Some([se3(ra, ta), se3(rb, tb)])
+}
+
+/// The homography `H` (`h[2][2] = 1`) taking the plane points `object`
+/// (`z` ignored) to `image`, from exactly four correspondences.
+fn homography_4pt(object: &[Point3; 4], image: &[Point2; 4]) -> Option<[[f64; 3]; 3]> {
+    let mut a = [[0.0f64; 9]; 8];
+    for (index, (o, i)) in object.iter().zip(image).enumerate() {
+        a[2 * index] = [o.x, o.y, 1.0, 0.0, 0.0, 0.0, -i.x * o.x, -i.x * o.y, i.x];
+        a[2 * index + 1] = [0.0, 0.0, 0.0, o.x, o.y, 1.0, -i.y * o.x, -i.y * o.y, i.y];
+    }
+    let h = solve_linear_8x8(a)?;
+    let m = [[h[0], h[1], h[2]], [h[3], h[4], h[5]], [h[6], h[7], 1.0]];
+    m.iter().flatten().all(|v| v.is_finite()).then_some(m)
+}
+
+/// IPPE's two rotations from the homography's Jacobian `j` at the plane's
+/// origin and the origin's image `(p, q)`.
+fn ippe_rotations(j: [[f64; 2]; 2], p: f64, q: f64) -> Option<(RotationMatrix3, RotationMatrix3)> {
+    // Rv rotates the optical axis onto the ray through (p, q): the
+    // transpose of the rotation taking that ray to the z axis.
+    let norm = (p * p + q * q + 1.0).sqrt();
+    let (ax, ay, az) = (p / norm, q / norm, 1.0 / norm);
+    let d = 1.0 / (1.0 + az);
+    let to_z = [
+        [1.0 - ax * ax * d, -ax * ay * d, -ax],
+        [-ax * ay * d, 1.0 - ay * ay * d, -ay],
+        [ax, ay, 1.0 - (ax * ax + ay * ay) * d],
+    ];
+    let rv = transpose(to_z);
+    let b00 = rv[0][0] - p * rv[2][0];
+    let b01 = rv[0][1] - p * rv[2][1];
+    let b10 = rv[1][0] - q * rv[2][0];
+    let b11 = rv[1][1] - q * rv[2][1];
+    let det = b00 * b11 - b01 * b10;
+    if det.is_nan() || det.abs() <= 1e-15 {
+        return None;
+    }
+    let inv = 1.0 / det;
+    let (bi00, bi01, bi10, bi11) = (b11 * inv, -b01 * inv, -b10 * inv, b00 * inv);
+    let a00 = bi00 * j[0][0] + bi01 * j[1][0];
+    let a01 = bi00 * j[0][1] + bi01 * j[1][1];
+    let a10 = bi10 * j[0][0] + bi11 * j[1][0];
+    let a11 = bi10 * j[0][1] + bi11 * j[1][1];
+    // Largest singular value of A.
+    let ata00 = a00 * a00 + a01 * a01;
+    let ata01 = a00 * a10 + a01 * a11;
+    let ata11 = a10 * a10 + a11 * a11;
+    let gamma2 =
+        0.5 * (ata00 + ata11 + ((ata00 - ata11) * (ata00 - ata11) + 4.0 * ata01 * ata01).sqrt());
+    let gamma = gamma2.sqrt();
+    if gamma.is_nan() || gamma <= f64::from(f32::EPSILON) {
+        return None;
+    }
+    let r00 = a00 / gamma;
+    let r01 = a01 / gamma;
+    let r10 = a10 / gamma;
+    let r11 = a11 / gamma;
+    let b0 = (1.0 - r00 * r00 - r10 * r10).max(0.0).sqrt();
+    let mut b1 = (1.0 - r01 * r01 - r11 * r11).max(0.0).sqrt();
+    if -r00 * r01 - r10 * r11 < 0.0 {
+        b1 = -b1;
+    }
+    let rotation = |sign: f64| {
+        let c0 = [r00, r10, sign * b0];
+        let c1 = [r01, r11, sign * b1];
+        let c2 = cross(c0, c1);
+        let local = [
+            [c0[0], c1[0], c2[0]],
+            [c0[1], c1[1], c2[1]],
+            [c0[2], c1[2], c2[2]],
+        ];
+        RotationMatrix3 {
+            m: mat_mul(rv, local),
+        }
+    };
+    Some((rotation(1.0), rotation(-1.0)))
+}
+
+/// The least-squares translation that, with `rotation`, maps the plane
+/// points `object` onto the normalized image points `image`.
+fn planar_translation(
+    object: &[Point3; 4],
+    image: &[Point2; 4],
+    rotation: &RotationMatrix3,
+) -> Option<Translation3> {
+    // Each point gives t_x - u t_z = u (R X)_z - (R X)_x and
+    // t_y - v t_z = v (R X)_z - (R X)_y.
+    let mut ata = [[0.0f64; 3]; 3];
+    let mut atb = [0.0f64; 3];
+    for (o, i) in object.iter().zip(image) {
+        let rx = mat_vec(rotation.m, [o.x, o.y, o.z]);
+        for (row, rhs) in [
+            ([1.0, 0.0, -i.x], i.x * rx[2] - rx[0]),
+            ([0.0, 1.0, -i.y], i.y * rx[2] - rx[1]),
+        ] {
+            for r in 0..3 {
+                for c in 0..3 {
+                    ata[r][c] += row[r] * row[c];
+                }
+                atb[r] += row[r] * rhs;
+            }
+        }
+    }
+    let t = solve_3x3(ata, atb)?;
+    Some(Translation3 {
+        x: t[0],
+        y: t[1],
+        z: t[2],
+    })
+}
+
+/// Root mean square pixel residual of `camera_from_object` against
+/// `image`, through the lens model; `None` when a point is not in front of
+/// the camera.
+pub fn reprojection_rms(
+    object: &[Point3],
+    image: &[PixelCoordinate],
+    calibration: &CameraCalibration,
+    camera_from_object: &Se3Transform,
+) -> Option<f64> {
+    if object.is_empty() || object.len() != image.len() {
+        return None;
+    }
+    let mut sum = 0.0;
+    for (o, i) in object.iter().zip(image) {
+        let projected =
+            project_camera_point_checked(transform_point(camera_from_object, *o), calibration)?;
+        let du = projected.u - i.u;
+        let dv = projected.v - i.v;
+        sum += du * du + dv * dv;
+    }
+    Some((sum / object.len() as f64).sqrt())
+}
+
+/// Refines `initial` by Levenberg-Marquardt, minimising the pixel
+/// residuals of `object` (in the object frame) against `image` (pixels of
+/// the distorted image) through the calibration's lens model, weighted by
+/// `config.loss`. Rotation steps are left-multiplied axis-angle
+/// increments. `None` when the initial pose puts a point behind the camera
+/// or there are fewer than three points.
+pub fn refine_pose_lm(
+    object: &[Point3],
+    image: &[PixelCoordinate],
+    calibration: &CameraCalibration,
+    initial: Se3Transform,
+    config: PnpRefineConfig,
+) -> Option<PnpRefineResult> {
+    if object.len() < 3 || object.len() != image.len() {
+        return None;
+    }
+    let mut pose = initial;
+    let mut cost = robust_cost(object, image, calibration, &pose, config.loss)?;
+    let initial_rms_px = reprojection_rms(object, image, calibration, &pose)?;
+    let mut lambda = 1e-3;
+    let mut iterations = 0u32;
+    'outer: for _ in 0..config.max_iterations {
+        let (normal, gradient) = normal_equations(object, image, calibration, &pose, config.loss)?;
+        loop {
+            let mut damped = [[0.0f64; 7]; 6];
+            for r in 0..6 {
+                for c in 0..6 {
+                    damped[r][c] = normal[r][c];
+                }
+                damped[r][r] += lambda * normal[r][r].max(1e-12);
+                damped[r][6] = gradient[r];
+            }
+            let Some(step) = solve_6x6(damped) else {
+                lambda *= 10.0;
+                if lambda > 1e12 {
+                    break 'outer;
+                }
+                continue;
+            };
+            let candidate = apply_step(&pose, &step);
+            let candidate_cost = robust_cost(object, image, calibration, &candidate, config.loss);
+            match candidate_cost {
+                Some(candidate_cost) if candidate_cost < cost => {
+                    let improvement = cost - candidate_cost;
+                    pose = candidate;
+                    cost = candidate_cost;
+                    iterations += 1;
+                    lambda = (lambda * 0.1).max(1e-12);
+                    let step_norm = step.iter().map(|v| v * v).sum::<f64>().sqrt();
+                    if step_norm < 1e-12 || improvement <= 1e-15 * (1.0 + cost) {
+                        break 'outer;
+                    }
+                    break;
+                }
+                _ => {
+                    lambda *= 10.0;
+                    if lambda > 1e12 {
+                        break 'outer;
+                    }
+                }
+            }
+        }
+    }
+    let rms_px = reprojection_rms(object, image, calibration, &pose)?;
+    Some(PnpRefineResult {
+        camera_from_object: pose,
+        rms_px,
+        initial_rms_px,
+        iterations,
+    })
+}
+
+/// `rho(|r|)` summed over the points: `|r|^2` inside the loss's inlier
+/// band, its robust growth outside.
+fn robust_cost(
+    object: &[Point3],
+    image: &[PixelCoordinate],
+    calibration: &CameraCalibration,
+    pose: &Se3Transform,
+    loss: RobustLoss,
+) -> Option<f64> {
+    let mut sum = 0.0;
+    for (o, i) in object.iter().zip(image) {
+        let projected = project_camera_point_checked(transform_point(pose, *o), calibration)?;
+        let du = projected.u - i.u;
+        let dv = projected.v - i.v;
+        sum += robust_rho(du * du + dv * dv, loss);
+    }
+    Some(sum)
+}
+
+fn robust_rho(squared: f64, loss: RobustLoss) -> f64 {
+    match loss {
+        RobustLoss::L2 => squared,
+        RobustLoss::Huber { delta } => {
+            let delta = delta.abs().max(1e-12);
+            let e = squared.sqrt();
+            if e <= delta {
+                squared
+            } else {
+                2.0 * delta * e - delta * delta
+            }
+        }
+        RobustLoss::Cauchy { c } => {
+            let c2 = c * c;
+            let c2 = c2.max(1e-24);
+            c2 * (squared / c2).ln_1p()
+        }
+    }
+}
+
+/// The IRLS weight of a residual of length `e` (`rho'(e^2)`).
+fn robust_weight(e: f64, loss: RobustLoss) -> f64 {
+    crate::robust_loss_weight(e, loss)
+}
+
+/// `J^T W J` and `J^T W r` of the pixel residuals at `pose`, over the
+/// rotation increment (first three) and translation (last three).
+fn normal_equations(
+    object: &[Point3],
+    image: &[PixelCoordinate],
+    calibration: &CameraCalibration,
+    pose: &Se3Transform,
+    loss: RobustLoss,
+) -> Option<([[f64; 6]; 6], [f64; 6])> {
+    let mut normal = [[0.0f64; 6]; 6];
+    let mut gradient = [0.0f64; 6];
+    for (o, i) in object.iter().zip(image) {
+        let rotated = mat_vec(pose.rotation.m, [o.x, o.y, o.z]);
+        let camera = Point3 {
+            x: rotated[0] + pose.translation.x,
+            y: rotated[1] + pose.translation.y,
+            z: rotated[2] + pose.translation.z,
+        };
+        let (pixel, jp) = project_camera_point_with_jacobian(camera, calibration)?;
+        let r = [i.u - pixel.u, i.v - pixel.v];
+        let weight = robust_weight((r[0] * r[0] + r[1] * r[1]).sqrt(), loss);
+        // d camera / d omega = -[R X]x, so column k is e_k x (R X).
+        let q = rotated;
+        let d_rot = [[0.0, q[2], -q[1]], [-q[2], 0.0, q[0]], [q[1], -q[0], 0.0]];
+        let mut jac = [[0.0f64; 6]; 2];
+        for row in 0..2 {
+            for k in 0..3 {
+                // Column k of d camera / d omega is (d_rot[0][k], d_rot[1][k], d_rot[2][k]).
+                jac[row][k] =
+                    jp[row][0] * d_rot[0][k] + jp[row][1] * d_rot[1][k] + jp[row][2] * d_rot[2][k];
+                jac[row][3 + k] = jp[row][k];
+            }
+        }
+        for a in 0..6 {
+            for b in a..6 {
+                normal[a][b] += weight * (jac[0][a] * jac[0][b] + jac[1][a] * jac[1][b]);
+            }
+            gradient[a] += weight * (jac[0][a] * r[0] + jac[1][a] * r[1]);
+        }
+    }
+    for a in 0..6 {
+        for b in 0..a {
+            normal[a][b] = normal[b][a];
+        }
+    }
+    Some((normal, gradient))
+}
+
+fn apply_step(pose: &Se3Transform, step: &[f64; 6]) -> Se3Transform {
+    let delta = rodrigues_to_matrix(RodriguesVector {
+        x: step[0],
+        y: step[1],
+        z: step[2],
+    });
+    Se3Transform {
+        rotation: RotationMatrix3 {
+            m: mat_mul(delta.m, pose.rotation.m),
+        },
+        translation: Translation3 {
+            x: pose.translation.x + step[3],
+            y: pose.translation.y + step[4],
+            z: pose.translation.z + step[5],
+        },
+    }
+}
+
+/// `pose * point`.
+pub fn transform_point(pose: &Se3Transform, point: Point3) -> Point3 {
+    let v = mat_vec(pose.rotation.m, [point.x, point.y, point.z]);
+    Point3 {
+        x: v[0] + pose.translation.x,
+        y: v[1] + pose.translation.y,
+        z: v[2] + pose.translation.z,
+    }
+}
+
+/// The angle of the rotation taking `a` to `b`, in radians.
+pub fn rotation_angle_between(a: &RotationMatrix3, b: &RotationMatrix3) -> f64 {
+    // trace(A^T B) = 1 + 2 cos(angle).
+    let mut trace = 0.0;
+    for r in 0..3 {
+        for c in 0..3 {
+            trace += a.m[r][c] * b.m[r][c];
+        }
+    }
+    ((trace - 1.0) * 0.5).clamp(-1.0, 1.0).acos()
+}
+
+fn se3(rotation: RotationMatrix3, translation: Translation3) -> Se3Transform {
+    Se3Transform {
+        rotation,
+        translation,
+    }
+}
+
+fn cross(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
+    [
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+    ]
+}
+
+fn transpose(m: [[f64; 3]; 3]) -> [[f64; 3]; 3] {
+    [
+        [m[0][0], m[1][0], m[2][0]],
+        [m[0][1], m[1][1], m[2][1]],
+        [m[0][2], m[1][2], m[2][2]],
+    ]
+}
+
+fn mat_mul(a: [[f64; 3]; 3], b: [[f64; 3]; 3]) -> [[f64; 3]; 3] {
+    let mut m = [[0.0; 3]; 3];
+    for (r, row) in m.iter_mut().enumerate() {
+        for (c, value) in row.iter_mut().enumerate() {
+            *value = a[r][0] * b[0][c] + a[r][1] * b[1][c] + a[r][2] * b[2][c];
+        }
+    }
+    m
+}
+
+fn mat_vec(m: [[f64; 3]; 3], v: [f64; 3]) -> [f64; 3] {
+    [
+        m[0][0] * v[0] + m[0][1] * v[1] + m[0][2] * v[2],
+        m[1][0] * v[0] + m[1][1] * v[1] + m[1][2] * v[2],
+        m[2][0] * v[0] + m[2][1] * v[1] + m[2][2] * v[2],
+    ]
+}
+
+fn solve_3x3(a: [[f64; 3]; 3], b: [f64; 3]) -> Option<[f64; 3]> {
+    let mut m = [[0.0f64; 4]; 3];
+    for r in 0..3 {
+        m[r][..3].copy_from_slice(&a[r]);
+        m[r][3] = b[r];
+    }
+    gauss_solve(&mut m)
+}
+
+fn solve_6x6(mut m: [[f64; 7]; 6]) -> Option<[f64; 6]> {
+    gauss_solve(&mut m)
+}
+
+/// Gaussian elimination with partial pivoting on an augmented `N x (N+1)`
+/// matrix.
+fn gauss_solve<const N: usize, const M: usize>(m: &mut [[f64; M]; N]) -> Option<[f64; N]> {
+    debug_assert_eq!(M, N + 1);
+    for col in 0..N {
+        let mut pivot = col;
+        for row in col + 1..N {
+            if m[row][col].abs() > m[pivot][col].abs() {
+                pivot = row;
+            }
+        }
+        let pivot_value = m[pivot][col];
+        if pivot_value.is_nan() || pivot_value.abs() <= 1e-300 {
+            return None;
+        }
+        m.swap(pivot, col);
+        for row in col + 1..N {
+            let factor = m[row][col] / m[col][col];
+            if factor != 0.0 {
+                for k in col..M {
+                    m[row][k] -= factor * m[col][k];
+                }
+            }
+        }
+    }
+    let mut x = [0.0f64; N];
+    for row in (0..N).rev() {
+        let mut sum = m[row][N];
+        for k in row + 1..N {
+            sum -= m[row][k] * x[k];
+        }
+        x[row] = sum / m[row][row];
+        if !x[row].is_finite() {
+            return None;
+        }
+    }
+    Some(x)
+}

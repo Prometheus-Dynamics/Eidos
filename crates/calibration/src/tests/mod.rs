@@ -1,4 +1,5 @@
 use super::*;
+mod pnp_synthetic;
 mod pose_camera;
 
 fn assert_close(a: f64, b: f64) {

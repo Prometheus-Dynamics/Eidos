@@ -301,6 +301,9 @@ pub fn distort_norm_pinhole(point: Point2, dist: DistortionCoefficients) -> Poin
     }
 }
 
+/// The equidistant fisheye model of `cv::fisheye`: `theta_d = theta (1 +
+/// k1 theta^2 + k2 theta^4 + k3 theta^6 + k4 theta^8)`, `theta = atan(r)`.
+/// The tangential and rational coefficients do not apply.
 pub fn distort_norm_fisheye(point: Point2, dist: DistortionCoefficients) -> Point2 {
     let x = point.x;
     let y = point.y;
@@ -314,7 +317,7 @@ pub fn distort_norm_fisheye(point: Point2, dist: DistortionCoefficients) -> Poin
     let theta6 = theta4 * theta2;
     let theta8 = theta4 * theta4;
     let theta_d =
-        theta * (1.0 + dist.k1 * theta2 + dist.k2 * theta4 + dist.k3 * theta6 + dist.p1 * theta8);
+        theta * (1.0 + dist.k1 * theta2 + dist.k2 * theta4 + dist.k3 * theta6 + dist.k4 * theta8);
     let scale = theta_d / r;
     Point2 {
         x: x * scale,

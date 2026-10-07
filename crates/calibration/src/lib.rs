@@ -13,7 +13,10 @@ pub type EidosResult<T> = Result<T, EidosError>;
 
 mod camera;
 pub mod catalog;
+mod field;
 mod homography;
+mod lens;
+mod pnp;
 mod pose;
 mod residuals;
 mod stereo;
@@ -27,10 +30,23 @@ pub use camera::{
     project_camera_point, project_camera_points, projection_jacobian_numeric,
     solve_camera_calibration, undistort_iter, undistort_points_iter,
 };
+pub use field::{
+    CameraExtrinsics, FieldLayout, FieldLayoutParseError, FieldPose, FieldPoseConfig,
+    FieldPoseSolver, FieldTag, FieldTagPose, TagCorners, body_from_optical, se3_quaternion,
+};
 pub use homography::{
     apply_homography, audit_homography_degeneracy, decompose_homography, estimate_homography,
     estimate_homography_normalized, estimate_homography_ransac, matrix_to_rodrigues,
     rodrigues_to_matrix,
+};
+pub use lens::{
+    Jacobian2, Jacobian2x3, distort_norm_with_jacobian, project_camera_point_checked,
+    project_camera_point_with_jacobian, undistort_norm, unproject_pixel,
+};
+pub use pnp::{
+    AMBIGUITY_ERROR_FLOOR_PX, PnpRefineConfig, PnpRefineResult, PoseCandidate, SquarePoseSolution,
+    ippe_square, refine_pose_lm, reprojection_rms, rotation_angle_between, solve_square_pnp,
+    square_object_corners, transform_point,
 };
 pub use pose::{
     device_pose_from_quaternion, estimate_planar_pnp, estimate_planar_pnp_ransac,

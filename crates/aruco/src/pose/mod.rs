@@ -1,9 +1,30 @@
+//! Tag poses from marker corners, through the calibration's lens model.
+//!
+//! [`TagPoseEstimator`] solves each detection's pose with
+//! [`eidos_calibration::solve_square_pnp`]: the corners are unprojected
+//! through the calibration's lens model (pinhole Brown-Conrady or
+//! equidistant fisheye), IPPE gives the square's two poses, and both are
+//! refined against the corners in the distorted image. [`TagPose`] is the
+//! better pose; [`TagPoseSolution`] also has the other, both reprojection
+//! errors and their ratio, the ambiguity.
+//!
+//! [`FieldPoseEstimator`] solves one camera pose from every detection of a
+//! known [`FieldLayout`] ([`eidos_calibration::FieldPoseSolver`]).
+//!
+//! The tag frame is [`eidos_calibration::square_object_corners`]'s: origin
+//! at the marker's centre, `x` along the top edge (corner 0 to corner 1),
+//! `y` down the left edge (corner 0 to corner 3), `z` into the marker.
+//! Poses are `camera_from_tag` in the optical frame (`x` right, `y` down,
+//! `z` forward).
+
 use crate::{
     ArucoDetection2d, ArucoDetections, ArucoQuad, EidosResult, PointF, PointI, RefinedCorners,
 };
 use eidos_calibration::{
-    CalibrationPointPair, CameraCalibration, Homography3, PixelCoordinate, Point2, Point3,
-    RotationMatrix3, estimate_homography, project_camera_point, undistort_iter,
+    CalibrationPointPair, CameraCalibration, CameraExtrinsics, FieldLayout, FieldPose,
+    FieldPoseConfig, FieldPoseSolver, Homography3, PixelCoordinate, PnpRefineConfig, Point2,
+    Point3, RotationMatrix3, Se3Transform, SquarePoseSolution, TagCorners, estimate_homography,
+    project_camera_point, solve_square_pnp, unproject_pixel,
 };
 use eidos_core::EidosError;
 
@@ -19,6 +40,16 @@ pub struct RefinedPoseArgs<'a> {
     pub calibration: &'a CameraCalibration,
 }
 
+/// The detections, and optionally sub-pixel corners parallel to them
+/// (which then replace the integer quads), for the solution and field
+/// paths.
+#[derive(Clone, Copy)]
+pub struct TagCornersArgs<'a> {
+    pub detections: &'a ArucoDetections,
+    pub corners: Option<&'a RefinedCorners>,
+    pub calibration: &'a CameraCalibration,
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct TagPoses {
     pub items: Vec<TagPose>,
@@ -26,8 +57,10 @@ pub struct TagPoses {
 
 pub struct TagPoseEstimator {
     tag_size_meters: f32,
+    refine: PnpRefineConfig,
     poses: TagPoses,
 }
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TagPose {
     pub id: u32,
@@ -35,30 +68,134 @@ pub struct TagPose {
     pub rotation: [f32; 4],
 }
 
+/// One detection's full pose solution: both IPPE poses, refined, with
+/// their reprojection errors and ambiguity.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TagPoseSolution {
+    pub id: u32,
+    pub solution: SquarePoseSolution,
+}
+
+impl TagPoseSolution {
+    /// The better pose as a [`TagPose`].
+    pub fn tag_pose(&self) -> TagPose {
+        tag_pose_from_se3(self.id, &self.solution.best.camera_from_object)
+    }
+
+    /// The other pose as a [`TagPose`].
+    pub fn alternative_tag_pose(&self) -> Option<TagPose> {
+        self.solution
+            .alternative
+            .map(|alternative| tag_pose_from_se3(self.id, &alternative.camera_from_object))
+    }
+
+    /// Root mean square reprojection error of the better pose, in pixels.
+    pub fn reprojection_error_px(&self) -> f64 {
+        self.solution.best.rms_px
+    }
+
+    /// See [`SquarePoseSolution::ambiguity`].
+    pub fn ambiguity(&self) -> f64 {
+        self.solution.ambiguity
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct TagPoseSolutions {
+    pub items: Vec<TagPoseSolution>,
+}
+
+fn tag_size_error() -> EidosError {
+    EidosError::InvalidFrameDescriptor {
+        reason: "ArUco tag size must be positive",
+    }
+}
+
+fn corner_count_error() -> EidosError {
+    EidosError::InvalidFrameDescriptor {
+        reason: "refined corners must hold one entry per detection",
+    }
+}
+
+fn pixel_corners(corners: [PointF; 4]) -> [PixelCoordinate; 4] {
+    corners.map(|corner| PixelCoordinate {
+        u: f64::from(corner.x),
+        v: f64::from(corner.y),
+    })
+}
+
+fn integer_corners(detection: &ArucoDetection2d) -> [PixelCoordinate; 4] {
+    detection.quad.corners.map(|corner| PixelCoordinate {
+        u: f64::from(corner.x),
+        v: f64::from(corner.y),
+    })
+}
+
+/// The corners of each detection: the refined ones when given.
+fn detection_corners<'a>(
+    args: &TagCornersArgs<'a>,
+) -> EidosResult<impl Iterator<Item = (u32, [PixelCoordinate; 4])> + 'a> {
+    if let Some(corners) = args.corners
+        && corners.items.len() != args.detections.items.len()
+    {
+        return Err(corner_count_error());
+    }
+    let corners = args.corners;
+    Ok(args
+        .detections
+        .items
+        .iter()
+        .enumerate()
+        .map(move |(index, detection)| {
+            let pixels = match corners {
+                Some(corners) => pixel_corners(corners.items[index].corners),
+                None => integer_corners(detection),
+            };
+            (detection.id, pixels)
+        }))
+}
+
 impl TagPoseEstimator {
     pub fn new(tag_size_meters: f32) -> Self {
         Self {
             tag_size_meters,
+            refine: PnpRefineConfig::default(),
             poses: TagPoses::default(),
         }
+    }
+
+    /// With `refine` for each pose's Levenberg-Marquardt refinement in the
+    /// distorted image (default: 20 steps, squared error).
+    pub fn with_refine(mut self, refine: PnpRefineConfig) -> Self {
+        self.refine = refine;
+        self
     }
 
     pub fn tag_size_meters(&self) -> f32 {
         self.tag_size_meters
     }
 
+    pub fn refine_config(&self) -> PnpRefineConfig {
+        self.refine
+    }
+
     pub fn apply(&mut self, args: PoseArgs<'_>) -> EidosResult<&TagPoses> {
         if self.tag_size_meters <= 0.0 {
-            return Err(EidosError::InvalidFrameDescriptor {
-                reason: "ArUco tag size must be positive",
-            });
+            return Err(tag_size_error());
         }
         self.poses.items.clear();
+        let side = f64::from(self.tag_size_meters);
         for detection in &args.detections.items {
-            if let Some(pose) =
-                estimate_tag_pose(detection, *args.calibration, self.tag_size_meters)
-            {
-                self.poses.items.push(pose);
+            if let Some(solution) = solve_square_pnp(
+                &integer_corners(detection),
+                side,
+                args.calibration,
+                self.refine,
+            ) {
+                self.poses.items.push(tag_pose_from_se3(
+                    detection.id,
+                    &solution.best.camera_from_object,
+                ));
             }
         }
         Ok(&self.poses)
@@ -74,27 +211,130 @@ impl TagPoseEstimator {
         poses: &mut TagPoses,
     ) -> EidosResult<()> {
         if self.tag_size_meters <= 0.0 {
-            return Err(EidosError::InvalidFrameDescriptor {
-                reason: "ArUco tag size must be positive",
-            });
+            return Err(tag_size_error());
         }
         if args.corners.items.len() != args.detections.items.len() {
-            return Err(EidosError::InvalidFrameDescriptor {
-                reason: "refined corners must hold one entry per detection",
-            });
+            return Err(corner_count_error());
         }
         poses.items.clear();
+        let side = f64::from(self.tag_size_meters);
         for (detection, refined) in args.detections.items.iter().zip(&args.corners.items) {
-            if let Some(pose) = estimate_tag_pose_from_corners(
-                detection.id,
-                refined.corners,
-                *args.calibration,
-                self.tag_size_meters,
+            if let Some(solution) = solve_square_pnp(
+                &pixel_corners(refined.corners),
+                side,
+                args.calibration,
+                self.refine,
             ) {
-                poses.items.push(pose);
+                poses.items.push(tag_pose_from_se3(
+                    detection.id,
+                    &solution.best.camera_from_object,
+                ));
             }
         }
         Ok(())
+    }
+
+    /// Every detection's full solution (both poses, their errors and the
+    /// ambiguity) into caller-held `out`, from the refined corners when
+    /// `args.corners` is given. A detection without a solution is left
+    /// out. No allocation once `out.items` has grown to the detection
+    /// count.
+    pub fn apply_solutions_into(
+        &mut self,
+        args: TagCornersArgs<'_>,
+        out: &mut TagPoseSolutions,
+    ) -> EidosResult<()> {
+        if self.tag_size_meters <= 0.0 {
+            return Err(tag_size_error());
+        }
+        out.items.clear();
+        let side = f64::from(self.tag_size_meters);
+        for (id, corners) in detection_corners(&args)? {
+            if let Some(solution) = solve_square_pnp(&corners, side, args.calibration, self.refine)
+            {
+                out.items.push(TagPoseSolution { id, solution });
+            }
+        }
+        Ok(())
+    }
+}
+
+/// [`TagCornersArgs`] plus the camera's mount on the robot, for
+/// [`FieldPoseEstimator::apply_into`].
+#[derive(Clone, Copy)]
+pub struct FieldPoseArgs<'a> {
+    pub tags: TagCornersArgs<'a>,
+    /// With it, the solve also reports the robot's pose in the field.
+    pub extrinsics: Option<&'a CameraExtrinsics>,
+}
+
+/// The camera (and robot) pose in a field of tags from every detection of
+/// the layout ([`FieldPoseSolver`]); the per-frame state is held here.
+#[derive(Clone, Debug, Default)]
+pub struct FieldPoseEstimator {
+    solver: FieldPoseSolver,
+    observations: Vec<TagCorners>,
+}
+
+impl FieldPoseEstimator {
+    pub fn new(layout: FieldLayout, config: FieldPoseConfig) -> Self {
+        let observations = Vec::with_capacity(layout.tags.len());
+        Self {
+            solver: FieldPoseSolver::new(layout, config),
+            observations,
+        }
+    }
+
+    pub fn layout(&self) -> &FieldLayout {
+        self.solver.layout()
+    }
+
+    pub fn config(&self) -> &FieldPoseConfig {
+        self.solver.config()
+    }
+
+    /// Replaces the layout (allocates only when it has more tags).
+    pub fn set_layout(&mut self, layout: FieldLayout) {
+        self.observations
+            .reserve(layout.tags.len().saturating_sub(self.observations.len()));
+        self.solver.set_layout(layout);
+    }
+
+    pub fn set_config(&mut self, config: FieldPoseConfig) {
+        self.solver.set_config(config);
+    }
+
+    /// Solves the field pose into caller-held `out` (see
+    /// [`FieldPoseSolver::solve_into`]); `out.valid` says whether there was
+    /// one. No allocation once the scratch and `out.tags` have grown to
+    /// the most detections seen.
+    pub fn apply_into(&mut self, args: FieldPoseArgs<'_>, out: &mut FieldPose) -> EidosResult<()> {
+        self.observations.clear();
+        for (id, corners) in detection_corners(&args.tags)? {
+            self.observations.push(TagCorners { id, corners });
+        }
+        self.solver.reserve(self.observations.len());
+        out.tags
+            .reserve(self.observations.len().saturating_sub(out.tags.len()));
+        self.solver.solve_into(
+            &self.observations,
+            args.tags.calibration,
+            args.extrinsics,
+            out,
+        );
+        Ok(())
+    }
+}
+
+fn tag_pose_from_se3(id: u32, pose: &Se3Transform) -> TagPose {
+    TagPose {
+        id,
+        translation: [
+            pose.translation.x as f32,
+            pose.translation.y as f32,
+            pose.translation.z as f32,
+        ],
+        rotation: quaternion_from_rotation_matrix(pose.rotation),
     }
 }
 
@@ -135,15 +375,13 @@ pub fn estimate_tag_homography_from_corners(
         image: Point2 { x: 0.0, y: 0.0 },
     }; 4];
     for (pair, (object, corner)) in pairs.iter_mut().zip(objects.into_iter().zip(corners)) {
-        let normalized = undistort_iter(
-            calibration.intrinsics.normalize(PixelCoordinate {
+        let normalized = unproject_pixel(
+            PixelCoordinate {
                 u: f64::from(corner.x),
                 v: f64::from(corner.y),
-            }),
-            calibration.distortion,
-            calibration.lens_model,
-            calibration.undistort_iters,
-        );
+            },
+            &calibration,
+        )?;
         *pair = CalibrationPointPair {
             object,
             image: normalized,
@@ -152,13 +390,23 @@ pub fn estimate_tag_homography_from_corners(
     estimate_homography(&pairs)
 }
 
+/// The better pose of `detection` ([`solve_square_pnp`] with the default
+/// refinement) from its integer corners.
 pub fn estimate_tag_pose(
     detection: &ArucoDetection2d,
     calibration: CameraCalibration,
     tag_size_meters: f32,
 ) -> Option<TagPose> {
-    let h = estimate_tag_homography(detection, calibration, tag_size_meters)?;
-    tag_pose_from_homography(detection.id, h)
+    let solution = solve_square_pnp(
+        &integer_corners(detection),
+        f64::from(tag_size_meters),
+        &calibration,
+        PnpRefineConfig::default(),
+    )?;
+    Some(tag_pose_from_se3(
+        detection.id,
+        &solution.best.camera_from_object,
+    ))
 }
 
 /// [`estimate_tag_pose`] from sub-pixel corners in the detection's corner
@@ -169,21 +417,30 @@ pub fn estimate_tag_pose_from_corners(
     calibration: CameraCalibration,
     tag_size_meters: f32,
 ) -> Option<TagPose> {
-    let h = estimate_tag_homography_from_corners(corners, calibration, tag_size_meters)?;
-    tag_pose_from_homography(id, h)
+    let solution = solve_square_pnp(
+        &pixel_corners(corners),
+        f64::from(tag_size_meters),
+        &calibration,
+        PnpRefineConfig::default(),
+    )?;
+    Some(tag_pose_from_se3(id, &solution.best.camera_from_object))
 }
 
-fn tag_pose_from_homography(id: u32, h: Homography3) -> Option<TagPose> {
-    let (translation, rotation_matrix) = decompose_planar_homography(h)?;
-    Some(TagPose {
-        id,
-        translation: [
-            translation[0] as f32,
-            translation[1] as f32,
-            translation[2] as f32,
-        ],
-        rotation: quaternion_from_rotation_matrix(rotation_matrix),
-    })
+/// The full solution of `id` from corners in the detection's corner order.
+pub fn estimate_tag_pose_solution(
+    id: u32,
+    corners: [PointF; 4],
+    calibration: &CameraCalibration,
+    tag_size_meters: f32,
+    refine: PnpRefineConfig,
+) -> Option<TagPoseSolution> {
+    let solution = solve_square_pnp(
+        &pixel_corners(corners),
+        f64::from(tag_size_meters),
+        calibration,
+        refine,
+    )?;
+    Some(TagPoseSolution { id, solution })
 }
 
 pub fn project_tag_corners(
@@ -228,59 +485,6 @@ pub fn project_tag_corners(
         };
     }
     Some(ArucoQuad { corners: projected })
-}
-
-fn decompose_planar_homography(h: Homography3) -> Option<([f64; 3], RotationMatrix3)> {
-    let h1 = [h.m[0][0], h.m[1][0], h.m[2][0]];
-    let h2 = [h.m[0][1], h.m[1][1], h.m[2][1]];
-    let h3 = [h.m[0][2], h.m[1][2], h.m[2][2]];
-    let n1 = vec3_norm(h1);
-    let n2 = vec3_norm(h2);
-    if !n1.is_finite() || !n2.is_finite() || n1 <= 1e-12 || n2 <= 1e-12 {
-        return None;
-    }
-    let scale = 2.0 / (n1 + n2);
-    let mut r1 = vec3_scale(h1, scale);
-    let mut r2 = vec3_scale(h2, scale);
-    let mut r3 = vec3_cross(r1, r2);
-    let n3 = vec3_norm(r3);
-    if !n3.is_finite() || n3 <= 1e-12 {
-        return None;
-    }
-    r3 = vec3_scale(r3, 1.0 / n3);
-    r2 = vec3_cross(r3, r1);
-    let n2 = vec3_norm(r2);
-    if !n2.is_finite() || n2 <= 1e-12 {
-        return None;
-    }
-    r2 = vec3_scale(r2, 1.0 / n2);
-    r1 = vec3_cross(r2, r3);
-    Some((
-        vec3_scale(h3, scale),
-        RotationMatrix3 {
-            m: [
-                [r1[0], r2[0], r3[0]],
-                [r1[1], r2[1], r3[1]],
-                [r1[2], r2[2], r3[2]],
-            ],
-        },
-    ))
-}
-
-fn vec3_norm(v: [f64; 3]) -> f64 {
-    (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt()
-}
-
-fn vec3_scale(v: [f64; 3], scale: f64) -> [f64; 3] {
-    [v[0] * scale, v[1] * scale, v[2] * scale]
-}
-
-fn vec3_cross(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
-    [
-        a[1] * b[2] - a[2] * b[1],
-        a[2] * b[0] - a[0] * b[2],
-        a[0] * b[1] - a[1] * b[0],
-    ]
 }
 
 fn quaternion_from_rotation_matrix(matrix: RotationMatrix3) -> [f32; 4] {

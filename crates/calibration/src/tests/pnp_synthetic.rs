@@ -1,0 +1,814 @@
+//! Lens-aware PnP against synthetic ground truth: tag corners rendered
+//! through pinhole and fisheye cameras at known poses, with and without
+//! pixel noise, single tags (both IPPE poses, the flip ambiguity) and
+//! fields of tags (joint pose, outliers, the robot mount).
+
+use super::*;
+
+/// xorshift64* with Box-Muller normals: deterministic test noise.
+struct Rng(u64);
+
+impl Rng {
+    fn next_u64(&mut self) -> u64 {
+        let mut x = self.0;
+        x ^= x >> 12;
+        x ^= x << 25;
+        x ^= x >> 27;
+        self.0 = x;
+        x.wrapping_mul(0x2545_f491_4f6c_dd1d)
+    }
+
+    fn uniform(&mut self) -> f64 {
+        (self.next_u64() >> 11) as f64 / (1u64 << 53) as f64
+    }
+
+    fn range(&mut self, lo: f64, hi: f64) -> f64 {
+        lo + (hi - lo) * self.uniform()
+    }
+
+    fn normal(&mut self) -> f64 {
+        let u1 = self.uniform().max(1e-300);
+        let u2 = self.uniform();
+        (-2.0 * u1.ln()).sqrt() * (2.0 * core::f64::consts::PI * u2).cos()
+    }
+}
+
+const WIDTH: f64 = 1280.0;
+const HEIGHT: f64 = 800.0;
+
+pub(super) fn fisheye_camera() -> CameraCalibration {
+    CameraCalibration {
+        intrinsics: CameraIntrinsics::new(430.0, 431.0, 641.5, 398.25),
+        distortion: DistortionCoefficients {
+            k1: -0.035,
+            k2: 0.006,
+            k3: -0.0021,
+            k4: 0.0003,
+            ..DistortionCoefficients::default()
+        },
+        undistort_iters: 5,
+        lens_model: LensModel::Fisheye,
+    }
+}
+
+pub(super) fn pinhole_camera() -> CameraCalibration {
+    CameraCalibration {
+        intrinsics: CameraIntrinsics::new(910.0, 908.0, 637.0, 402.0),
+        distortion: DistortionCoefficients {
+            k1: -0.29,
+            k2: 0.11,
+            k3: -0.02,
+            p1: 0.0009,
+            p2: -0.0006,
+            ..DistortionCoefficients::default()
+        },
+        undistort_iters: 5,
+        lens_model: LensModel::Pinhole,
+    }
+}
+
+fn rotation_about(axis: [f64; 3], angle: f64) -> RotationMatrix3 {
+    let n = (axis[0] * axis[0] + axis[1] * axis[1] + axis[2] * axis[2]).sqrt();
+    rodrigues_to_matrix(RodriguesVector {
+        x: axis[0] / n * angle,
+        y: axis[1] / n * angle,
+        z: axis[2] / n * angle,
+    })
+}
+
+fn compose_rotation(a: RotationMatrix3, b: RotationMatrix3) -> RotationMatrix3 {
+    se3_compose(
+        Se3Transform {
+            rotation: a,
+            translation: Translation3 {
+                x: 0.0,
+                y: 0.0,
+                z: 0.0,
+            },
+        },
+        Se3Transform {
+            rotation: b,
+            translation: Translation3 {
+                x: 0.0,
+                y: 0.0,
+                z: 0.0,
+            },
+        },
+    )
+    .rotation
+}
+
+fn in_image(pixel: PixelCoordinate) -> bool {
+    pixel.u >= 2.0 && pixel.v >= 2.0 && pixel.u <= WIDTH - 3.0 && pixel.v <= HEIGHT - 3.0
+}
+
+/// Corners of a tag of edge `side` at `pose`, through `calibration`, if
+/// the camera sees its face and they all land in the image.
+fn render(
+    pose: &Se3Transform,
+    side: f64,
+    calibration: &CameraCalibration,
+) -> Option<[PixelCoordinate; 4]> {
+    // The tag's z (into the marker) must point away from the camera.
+    let z = [
+        pose.rotation.m[0][2],
+        pose.rotation.m[1][2],
+        pose.rotation.m[2][2],
+    ];
+    let t = pose.translation;
+    if z[0] * t.x + z[1] * t.y + z[2] * t.z <= 0.0 {
+        return None;
+    }
+    let mut out = [PixelCoordinate { u: 0.0, v: 0.0 }; 4];
+    for (pixel, corner) in out.iter_mut().zip(square_object_corners(side)) {
+        let camera = transform_point(pose, corner);
+        *pixel = project_camera_point_checked(camera, calibration)?;
+        if !in_image(*pixel) {
+            return None;
+        }
+        // Inside the lens model's domain: a radius past where the
+        // distortion polynomial folds over lands in the image too, but no
+        // real lens images it there.
+        let ray = unproject_pixel(*pixel, calibration)?;
+        if (ray.x - camera.x / camera.z).abs() > 1e-6 || (ray.y - camera.y / camera.z).abs() > 1e-6
+        {
+            return None;
+        }
+    }
+    Some(out)
+}
+
+/// A random tag pose the camera sees: up to `max_off_axis` off the optical
+/// axis, `distance` away, tilted up to `max_tilt` from facing the camera.
+fn random_tag_pose(
+    rng: &mut Rng,
+    distance: (f64, f64),
+    max_off_axis: f64,
+    max_tilt: f64,
+) -> Se3Transform {
+    let off = rng.range(0.0, max_off_axis);
+    let azimuth = rng.range(0.0, 2.0 * core::f64::consts::PI);
+    let d = rng.range(distance.0, distance.1);
+    let direction = [
+        off.sin() * azimuth.cos(),
+        off.sin() * azimuth.sin(),
+        off.cos(),
+    ];
+    // Facing the camera: the tag's z (into the marker) along the ray, then
+    // a tilt about an in-plane axis and a roll about z.
+    let facing = {
+        let z = [0.0, 0.0, 1.0];
+        let axis = [
+            z[1] * direction[2] - z[2] * direction[1],
+            z[2] * direction[0] - z[0] * direction[2],
+            z[0] * direction[1] - z[1] * direction[0],
+        ];
+        let s = (axis[0] * axis[0] + axis[1] * axis[1] + axis[2] * axis[2]).sqrt();
+        if s < 1e-12 {
+            rotation_about([0.0, 0.0, 1.0], 0.0)
+        } else {
+            rotation_about(axis, s.atan2(direction[2]))
+        }
+    };
+    let tilt_axis = rng.range(0.0, 2.0 * core::f64::consts::PI);
+    let tilt = rotation_about(
+        [tilt_axis.cos(), tilt_axis.sin(), 0.0],
+        rng.range(0.0, max_tilt),
+    );
+    let roll = rotation_about([0.0, 0.0, 1.0], rng.range(-3.1, 3.1));
+    Se3Transform {
+        rotation: compose_rotation(facing, compose_rotation(tilt, roll)),
+        translation: Translation3 {
+            x: direction[0] * d,
+            y: direction[1] * d,
+            z: direction[2] * d,
+        },
+    }
+}
+
+fn translation_error(a: &Se3Transform, b: &Se3Transform) -> f64 {
+    let dx = a.translation.x - b.translation.x;
+    let dy = a.translation.y - b.translation.y;
+    let dz = a.translation.z - b.translation.z;
+    (dx * dx + dy * dy + dz * dz).sqrt()
+}
+
+fn translation_norm(a: &Se3Transform) -> f64 {
+    (a.translation.x * a.translation.x
+        + a.translation.y * a.translation.y
+        + a.translation.z * a.translation.z)
+        .sqrt()
+}
+
+fn add_noise(corners: &mut [PixelCoordinate; 4], rng: &mut Rng, sigma: f64) {
+    for corner in corners {
+        corner.u += sigma * rng.normal();
+        corner.v += sigma * rng.normal();
+    }
+}
+
+#[test]
+fn distortion_jacobians_match_finite_differences() {
+    for calibration in [pinhole_camera(), fisheye_camera()] {
+        for point in [
+            Point2 { x: 0.0, y: 0.0 },
+            Point2 { x: 0.3, y: -0.2 },
+            Point2 { x: -0.9, y: 0.6 },
+            Point2 { x: 1.7, y: 1.1 },
+            Point2 { x: 1e-9, y: -2e-9 },
+        ] {
+            let (value, jacobian) =
+                distort_norm_with_jacobian(point, calibration.distortion, calibration.lens_model);
+            let reference = distort_norm(point, calibration.distortion, calibration.lens_model);
+            assert!((value.x - reference.x).abs() < 1e-14);
+            assert!((value.y - reference.y).abs() < 1e-14);
+            let eps = 1e-6;
+            for col in 0..2 {
+                let mut plus = point;
+                let mut minus = point;
+                if col == 0 {
+                    plus.x += eps;
+                    minus.x -= eps;
+                } else {
+                    plus.y += eps;
+                    minus.y -= eps;
+                }
+                let p = distort_norm(plus, calibration.distortion, calibration.lens_model);
+                let m = distort_norm(minus, calibration.distortion, calibration.lens_model);
+                let numeric = [(p.x - m.x) / (2.0 * eps), (p.y - m.y) / (2.0 * eps)];
+                for row in 0..2 {
+                    assert!(
+                        (jacobian[row][col] - numeric[row]).abs() < 1e-6,
+                        "{:?} at {point:?}: d{row}/d{col} {} vs {}",
+                        calibration.lens_model,
+                        jacobian[row][col],
+                        numeric[row]
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn projection_jacobian_matches_finite_differences() {
+    for calibration in [pinhole_camera(), fisheye_camera()] {
+        let point = Point3 {
+            x: 0.4,
+            y: -0.25,
+            z: 1.3,
+        };
+        let (pixel, jacobian) =
+            project_camera_point_with_jacobian(point, &calibration).expect("in front");
+        let reference = project_camera_point(point, calibration).expect("projects");
+        assert!((pixel.u - reference.u).abs() < 1e-9);
+        let eps = 1e-7;
+        for axis in 0..3 {
+            let mut plus = point;
+            let mut minus = point;
+            match axis {
+                0 => {
+                    plus.x += eps;
+                    minus.x -= eps;
+                }
+                1 => {
+                    plus.y += eps;
+                    minus.y -= eps;
+                }
+                _ => {
+                    plus.z += eps;
+                    minus.z -= eps;
+                }
+            }
+            let p = project_camera_point(plus, calibration).expect("plus");
+            let m = project_camera_point(minus, calibration).expect("minus");
+            assert!((jacobian[0][axis] - (p.u - m.u) / (2.0 * eps)).abs() < 1e-4);
+            assert!((jacobian[1][axis] - (p.v - m.v) / (2.0 * eps)).abs() < 1e-4);
+        }
+    }
+    assert!(
+        project_camera_point_with_jacobian(
+            Point3 {
+                x: 0.0,
+                y: 0.0,
+                z: -1.0
+            },
+            &fisheye_camera()
+        )
+        .is_none()
+    );
+}
+
+#[test]
+fn newton_unprojection_inverts_both_lens_models_far_off_axis() {
+    let fisheye = fisheye_camera();
+    // Rays up to 85 degrees off axis on the fisheye lens.
+    for step in 0..=85 {
+        let theta = f64::from(step).to_radians();
+        for azimuth in [0.3f64, 1.9, 4.0] {
+            let ray = Point2 {
+                x: theta.tan() * azimuth.cos(),
+                y: theta.tan() * azimuth.sin(),
+            };
+            let distorted = distort_norm(ray, fisheye.distortion, LensModel::Fisheye);
+            let back = undistort_norm(distorted, fisheye.distortion, LensModel::Fisheye)
+                .expect("fisheye inverse");
+            let tolerance = 1e-9 * (1.0 + theta.tan());
+            assert!(
+                (back.x - ray.x).abs() < tolerance && (back.y - ray.y).abs() < tolerance,
+                "theta {step} deg: {back:?} vs {ray:?}"
+            );
+        }
+    }
+    // The fixed-point iteration this replaces is far off there.
+    let ray = Point2 {
+        x: 70f64.to_radians().tan(),
+        y: 0.0,
+    };
+    let distorted = distort_norm(ray, fisheye.distortion, LensModel::Fisheye);
+    let old = undistort_iter(distorted, fisheye.distortion, LensModel::Fisheye, 5);
+    assert!((old.x - ray.x).abs() > 0.1, "{old:?}");
+
+    let pinhole = pinhole_camera();
+    for (x, y) in [(0.0, 0.0), (0.2, 0.1), (-0.55, 0.38), (0.7, -0.45)] {
+        let ray = Point2 { x, y };
+        let distorted = distort_norm(ray, pinhole.distortion, LensModel::Pinhole);
+        let back = undistort_norm(distorted, pinhole.distortion, LensModel::Pinhole)
+            .expect("pinhole inverse");
+        assert!((back.x - ray.x).abs() < 1e-11 && (back.y - ray.y).abs() < 1e-11);
+    }
+    assert!(
+        undistort_norm(
+            Point2 { x: 2.0, y: 0.0 },
+            fisheye.distortion,
+            LensModel::Fisheye
+        )
+        .is_none(),
+        "past 90 degrees there is no ray"
+    );
+}
+
+#[test]
+fn fisheye_model_reads_k4_not_p1() {
+    let base = DistortionCoefficients::default();
+    let point = Point2 { x: 0.8, y: 0.4 };
+    let with_k4 = distort_norm_fisheye(point, DistortionCoefficients { k4: 0.1, ..base });
+    let with_p1 = distort_norm_fisheye(point, DistortionCoefficients { p1: 0.1, ..base });
+    let plain = distort_norm_fisheye(point, base);
+    assert_ne!(with_k4, plain);
+    assert_eq!(with_p1, plain);
+}
+
+#[test]
+fn square_pnp_recovers_noise_free_poses_exactly() {
+    let mut rng = Rng(0x5eed_0001);
+    for (calibration, max_off_axis) in [(pinhole_camera(), 0.5), (fisheye_camera(), 1.25)] {
+        let mut solved = 0;
+        while solved < 200 {
+            let truth = random_tag_pose(&mut rng, (0.4, 5.0), max_off_axis, 1.2);
+            let side = 0.165;
+            let Some(corners) = render(&truth, side, &calibration) else {
+                continue;
+            };
+            let solution = solve_square_pnp(&corners, side, &calibration, Default::default())
+                .expect("solution");
+            let best = solution.best.camera_from_object;
+            let rotation = rotation_angle_between(&best.rotation, &truth.rotation);
+            let translation = translation_error(&best, &truth);
+            assert!(
+                rotation < 1e-6 && translation < 1e-7 * translation_norm(&truth).max(1.0),
+                "{:?}: rotation {rotation}, translation {translation}, truth {truth:?}",
+                calibration.lens_model
+            );
+            assert!(solution.best.rms_px < 1e-6);
+            solved += 1;
+        }
+    }
+}
+
+#[test]
+fn square_pnp_with_noise_stays_within_expected_error_on_both_lenses() {
+    let mut rng = Rng(0x5eed_0002);
+    for (calibration, max_off_axis) in [(pinhole_camera(), 0.5), (fisheye_camera(), 1.2)] {
+        let mut rotation_errors = Vec::new();
+        let mut relative_translation_errors = Vec::new();
+        let mut flips = 0;
+        while rotation_errors.len() < 400 {
+            // Close, well-resolved tags: 0.5 to 2 m, tilted 20 to 60 degrees.
+            let truth = random_tag_pose(&mut rng, (0.5, 2.0), max_off_axis, 1.05);
+            let side = 0.165;
+            let Some(mut corners) = render(&truth, side, &calibration) else {
+                continue;
+            };
+            add_noise(&mut corners, &mut rng, 0.3);
+            let solution = solve_square_pnp(&corners, side, &calibration, Default::default())
+                .expect("solution");
+            let best = solution.best.camera_from_object;
+            let rotation = rotation_angle_between(&best.rotation, &truth.rotation);
+            if rotation > 10f64.to_radians() {
+                flips += 1;
+                // A flip is only acceptable when the corners cannot tell
+                // the two poses apart.
+                assert!(solution.ambiguity > 0.3, "{solution:?}");
+            }
+            rotation_errors.push(rotation);
+            relative_translation_errors
+                .push(translation_error(&best, &truth) / translation_norm(&truth));
+        }
+        rotation_errors.sort_by(f64::total_cmp);
+        relative_translation_errors.sort_by(f64::total_cmp);
+        let median_rotation = rotation_errors[rotation_errors.len() / 2].to_degrees();
+        let median_translation = relative_translation_errors[relative_translation_errors.len() / 2];
+        assert!(
+            median_rotation < 1.5,
+            "{:?}: median rotation error {median_rotation} deg",
+            calibration.lens_model
+        );
+        assert!(
+            median_translation < 0.01,
+            "{:?}: median translation error {median_translation}",
+            calibration.lens_model
+        );
+        assert!(flips < 40, "{:?}: {flips} flips", calibration.lens_model);
+    }
+}
+
+#[test]
+fn refinement_in_the_distorted_image_beats_the_undistorted_solve() {
+    // Noise is isotropic in the distorted image; far off axis on a
+    // fisheye lens it is stretched by the undistortion, so IPPE on
+    // undistorted points weighs the corners wrongly. The refined pose
+    // must fit the observed pixels at least as well, and recover the
+    // truth better on average.
+    let mut rng = Rng(0x5eed_0003);
+    let calibration = fisheye_camera();
+    let mut refined_better = 0;
+    let mut total = 0;
+    let mut unrefined_sum = 0.0;
+    let mut refined_sum = 0.0;
+    while total < 300 {
+        let truth = random_tag_pose(&mut rng, (0.6, 2.5), 1.2, 1.0);
+        let side = 0.165;
+        let Some(mut corners) = render(&truth, side, &calibration) else {
+            continue;
+        };
+        add_noise(&mut corners, &mut rng, 0.5);
+        let unrefined = solve_square_pnp(
+            &corners,
+            side,
+            &calibration,
+            PnpRefineConfig {
+                max_iterations: 0,
+                ..Default::default()
+            },
+        )
+        .expect("unrefined");
+        let refined =
+            solve_square_pnp(&corners, side, &calibration, Default::default()).expect("refined");
+        assert!(refined.best.rms_px <= unrefined.best.rms_px + 1e-9);
+        if refined.best.rms_px < unrefined.best.rms_px {
+            refined_better += 1;
+        }
+        unrefined_sum += translation_error(&unrefined.best.camera_from_object, &truth);
+        refined_sum += translation_error(&refined.best.camera_from_object, &truth);
+        total += 1;
+    }
+    assert!(refined_better > total / 2, "{refined_better} of {total}");
+    assert!(
+        refined_sum < unrefined_sum,
+        "mean translation error refined {} vs unrefined {}",
+        refined_sum / f64::from(total),
+        unrefined_sum / f64::from(total)
+    );
+}
+
+#[test]
+fn square_pnp_reports_the_flip_and_its_ambiguity() {
+    let calibration = pinhole_camera();
+    let side = 0.165;
+    // Oblique and close: the flip is clearly worse.
+    let oblique = Se3Transform {
+        rotation: rotation_about([1.0, 0.3, 0.0], 0.9),
+        translation: Translation3 {
+            x: 0.1,
+            y: -0.05,
+            z: 0.8,
+        },
+    };
+    let corners = render(&oblique, side, &calibration).expect("visible");
+    let solution =
+        solve_square_pnp(&corners, side, &calibration, Default::default()).expect("solution");
+    let alternative = solution.alternative.expect("both IPPE poses");
+    assert!(
+        rotation_angle_between(
+            &solution.best.camera_from_object.rotation,
+            &oblique.rotation
+        ) < 1e-8
+    );
+    assert!(
+        rotation_angle_between(&alternative.camera_from_object.rotation, &oblique.rotation) > 0.3,
+        "the alternative is the other branch"
+    );
+    assert!(alternative.rms_px > 0.5, "{alternative:?}");
+    assert!(solution.ambiguity < 1e-3, "{}", solution.ambiguity);
+
+    // Small, far and nearly head-on, with noise: the corners barely tell
+    // the two apart.
+    let mut rng = Rng(0x5eed_0004);
+    let far = Se3Transform {
+        rotation: rotation_about([0.0, 1.0, 0.0], 0.12),
+        translation: Translation3 {
+            x: 0.0,
+            y: 0.0,
+            z: 6.0,
+        },
+    };
+    let mut corners = render(&far, side, &calibration).expect("visible");
+    add_noise(&mut corners, &mut rng, 0.3);
+    let solution =
+        solve_square_pnp(&corners, side, &calibration, Default::default()).expect("solution");
+    assert!(solution.ambiguity > 0.3, "{}", solution.ambiguity);
+    assert!(solution.alternative.is_some());
+    assert!(solution.ambiguity <= 1.0);
+}
+
+#[test]
+fn square_pnp_rejects_corners_without_rays() {
+    let calibration = fisheye_camera();
+    // A corner far outside the fisheye circle: more than 90 degrees.
+    let corners = [
+        PixelCoordinate { u: 600.0, v: 380.0 },
+        PixelCoordinate { u: 640.0, v: 380.0 },
+        PixelCoordinate { u: 640.0, v: 420.0 },
+        PixelCoordinate {
+            u: 600.0,
+            v: 4000.0,
+        },
+    ];
+    assert!(solve_square_pnp(&corners, 0.1, &calibration, Default::default()).is_none());
+    assert!(solve_square_pnp(&corners, -1.0, &calibration, Default::default()).is_none());
+}
+
+/// Six tags on the walls of a 6 x 4 m room, facing in.
+pub(super) fn room_layout() -> FieldLayout {
+    // Tag z (into the marker) points into the wall: for a wall at x = 6
+    // facing -x, the tag's z is +x, its x (right as seen) is +y... chosen
+    // per wall so the face points into the room and y is down (-z field).
+    let wall = |id: u32, position: [f64; 3], into_wall: [f64; 3]| {
+        let down = [0.0, 0.0, -1.0];
+        // x = y_tag cross z_tag.
+        let x = [
+            down[1] * into_wall[2] - down[2] * into_wall[1],
+            down[2] * into_wall[0] - down[0] * into_wall[2],
+            down[0] * into_wall[1] - down[1] * into_wall[0],
+        ];
+        FieldTag {
+            id,
+            side: 0.165,
+            field_from_tag: Se3Transform {
+                rotation: RotationMatrix3 {
+                    m: [
+                        [x[0], down[0], into_wall[0]],
+                        [x[1], down[1], into_wall[1]],
+                        [x[2], down[2], into_wall[2]],
+                    ],
+                },
+                translation: Translation3 {
+                    x: position[0],
+                    y: position[1],
+                    z: position[2],
+                },
+            },
+        }
+    };
+    FieldLayout::new(vec![
+        wall(1, [6.0, 1.0, 0.6], [1.0, 0.0, 0.0]),
+        wall(2, [6.0, 2.2, 1.1], [1.0, 0.0, 0.0]),
+        wall(3, [6.0, 3.1, 0.5], [1.0, 0.0, 0.0]),
+        wall(4, [3.5, 4.0, 0.8], [0.0, 1.0, 0.0]),
+        wall(5, [4.6, 4.0, 1.3], [0.0, 1.0, 0.0]),
+        wall(6, [4.0, 0.0, 0.7], [0.0, -1.0, 0.0]),
+    ])
+}
+
+/// A camera at `position` in the room looking along `yaw` (about field z)
+/// with `pitch` down, as `field_from_camera` (optical frame).
+pub(super) fn camera_in_room(position: [f64; 3], yaw: f64, pitch: f64) -> Se3Transform {
+    let body = Se3Transform {
+        rotation: compose_rotation(
+            rotation_about([0.0, 0.0, 1.0], yaw),
+            rotation_about([0.0, 1.0, 0.0], pitch),
+        ),
+        translation: Translation3 {
+            x: position[0],
+            y: position[1],
+            z: position[2],
+        },
+    };
+    se3_compose(body, body_from_optical())
+}
+
+fn observe(
+    layout: &FieldLayout,
+    field_from_camera: &Se3Transform,
+    calibration: &CameraCalibration,
+    rng: &mut Rng,
+    sigma: f64,
+) -> Vec<TagCorners> {
+    let camera_from_field = se3_inverse(*field_from_camera);
+    layout
+        .tags
+        .iter()
+        .filter_map(|tag| {
+            let camera_from_tag = se3_compose(camera_from_field, tag.field_from_tag);
+            let mut corners = render(&camera_from_tag, tag.side, calibration)?;
+            add_noise(&mut corners, rng, sigma);
+            Some(TagCorners {
+                id: tag.id,
+                corners,
+            })
+        })
+        .collect()
+}
+
+#[test]
+fn field_pose_recovers_the_camera_from_several_tags() {
+    let layout = room_layout();
+    let mut solver = FieldPoseSolver::new(layout.clone(), FieldPoseConfig::default());
+    let mut rng = Rng(0x5eed_0005);
+    for calibration in [fisheye_camera(), pinhole_camera()] {
+        let mut checked = 0;
+        for trial in 0..60 {
+            let truth = camera_in_room(
+                [
+                    rng.range(0.5, 3.0),
+                    rng.range(0.8, 3.2),
+                    rng.range(0.3, 1.2),
+                ],
+                rng.range(-0.6, 0.9),
+                rng.range(-0.2, 0.2),
+            );
+            let observations = observe(&layout, &truth, &calibration, &mut rng, 0.3);
+            if observations.len() < 2 {
+                continue;
+            }
+            let mut out = FieldPose::default();
+            assert!(
+                solver.solve_into(&observations, &calibration, None, &mut out),
+                "trial {trial}"
+            );
+            let position = translation_error(&out.field_from_camera, &truth);
+            let rotation = rotation_angle_between(&out.field_from_camera.rotation, &truth.rotation);
+            // The solve finds the optimum: refining from the truth itself
+            // fits the corners no better.
+            let object: Vec<Point3> = observations
+                .iter()
+                .flat_map(|o| layout.tag(o.id).expect("tag").field_corners())
+                .collect();
+            let image: Vec<PixelCoordinate> = observations.iter().flat_map(|o| o.corners).collect();
+            let from_truth = refine_pose_lm(
+                &object,
+                &image,
+                &calibration,
+                se3_inverse(truth),
+                PnpRefineConfig {
+                    max_iterations: 50,
+                    loss: RobustLoss::Huber { delta: 2.0 },
+                },
+            )
+            .expect("refine from truth");
+            assert_eq!(out.unsolved_tags, 0);
+            assert!(
+                out.rms_px <= from_truth.rms_px + 1e-6,
+                "trial {trial}: {} vs optimum {}",
+                out.rms_px,
+                from_truth.rms_px
+            );
+            let distance = translation_norm(&se3_compose(
+                se3_inverse(truth),
+                layout.tag(observations[0].id).expect("tag").field_from_tag,
+            ));
+            assert!(
+                position < 0.015 * distance && rotation < 1f64.to_radians(),
+                "{:?} trial {trial}: {} tags, position {position} m, rotation {} deg",
+                calibration.lens_model,
+                observations.len(),
+                rotation.to_degrees()
+            );
+            assert_eq!(out.inlier_tags as usize, observations.len());
+            assert!(out.rms_px < 1.0, "{}", out.rms_px);
+            for tag in &out.tags {
+                assert!(tag.inlier);
+                let expected = se3_compose(
+                    se3_inverse(truth),
+                    layout.tag(tag.id).expect("tag").field_from_tag,
+                );
+                assert!(translation_error(&tag.camera_from_tag, &expected) < 0.015 * distance);
+            }
+            checked += 1;
+        }
+        assert!(checked > 20, "{:?}: {checked}", calibration.lens_model);
+    }
+}
+
+#[test]
+fn field_pose_rejects_a_misplaced_tag_and_ignores_unknown_ids() {
+    let mut layout = room_layout();
+    let calibration = fisheye_camera();
+    let truth = camera_in_room([2.0, 2.0, 0.8], 0.25, 0.05);
+    let mut rng = Rng(0x5eed_0006);
+    let mut observations = observe(&layout, &truth, &calibration, &mut rng, 0.2);
+    assert!(observations.len() >= 4, "{}", observations.len());
+    // The solver's layout has tag 2 half a metre from where it really is.
+    let real = layout.tag(2).copied().expect("tag 2");
+    if let Some(tag) = layout.tags.iter_mut().find(|tag| tag.id == 2) {
+        tag.field_from_tag.translation.y += 0.5;
+    }
+    // And the camera sees a tag the layout lacks.
+    observations.push(TagCorners {
+        id: 99,
+        corners: observations[0].corners,
+    });
+    assert!(observations.iter().any(|o| o.id == real.id));
+    let mut solver = FieldPoseSolver::new(layout, FieldPoseConfig::default());
+    let mut out = FieldPose::default();
+    assert!(solver.solve_into(&observations, &calibration, None, &mut out));
+    assert_eq!(out.unknown_tags, 1);
+    let tag2 = out.tags.iter().find(|tag| tag.id == 2).expect("tag 2 seen");
+    assert!(!tag2.inlier, "{tag2:?}");
+    assert!(
+        out.tags
+            .iter()
+            .filter(|tag| tag.id != 2)
+            .all(|tag| tag.inlier)
+    );
+    assert!(translation_error(&out.field_from_camera, &truth) < 0.03);
+}
+
+#[test]
+fn field_pose_with_one_tag_reports_its_ambiguity_and_the_robot_pose() {
+    let layout = room_layout();
+    let calibration = fisheye_camera();
+    // A camera on a robot: 0.3 m forward, 0.1 m left, 0.5 m up, pitched up
+    // 10 degrees.
+    let robot_from_body = Se3Transform {
+        rotation: rotation_about([0.0, 1.0, 0.0], -10f64.to_radians()),
+        translation: Translation3 {
+            x: 0.3,
+            y: 0.1,
+            z: 0.5,
+        },
+    };
+    let extrinsics = CameraExtrinsics::from_body_pose(robot_from_body);
+    let field_from_robot = Se3Transform {
+        rotation: rotation_about([0.0, 0.0, 1.0], 0.2),
+        translation: Translation3 {
+            x: 3.4,
+            y: 1.5,
+            z: 0.0,
+        },
+    };
+    let truth = se3_compose(field_from_robot, extrinsics.robot_from_camera);
+    let mut rng = Rng(0x5eed_0007);
+    let observations: Vec<TagCorners> = observe(&layout, &truth, &calibration, &mut rng, 0.0)
+        .into_iter()
+        .filter(|o| o.id == 2)
+        .collect();
+    assert_eq!(observations.len(), 1);
+    let mut solver = FieldPoseSolver::new(layout, FieldPoseConfig::default());
+    let mut out = FieldPose::default();
+    assert!(solver.solve_into(&observations, &calibration, Some(&extrinsics), &mut out));
+    assert_eq!(out.inlier_tags, 1);
+    assert_eq!(out.ambiguity, out.tags[0].single.ambiguity);
+    let robot = out.field_from_robot.expect("robot pose");
+    assert!(
+        translation_error(&robot, &field_from_robot) < 1e-6,
+        "{robot:?}"
+    );
+    assert!(rotation_angle_between(&robot.rotation, &field_from_robot.rotation) < 1e-6);
+}
+
+#[test]
+fn field_layout_parses_the_text_description() {
+    let text = "# room\n\
+                tag 1 0.165 6.0 1.0 0.6  0.5 0.5 -0.5 0.5\n\
+                \n\
+                tag 7 0.2 0 0 0 2 0 0 0 # unnormalized identity\n";
+    let layout = FieldLayout::parse_text(text).expect("layout");
+    assert_eq!(layout.tags.len(), 2);
+    assert_eq!(layout.tags[1].id, 7);
+    assert!((layout.tags[1].field_from_tag.rotation.m[0][0] - 1.0).abs() < 1e-12);
+    assert_eq!(layout.tags[0].field_from_tag.translation.x, 6.0);
+    assert_eq!(
+        FieldLayout::parse_text("tag 1 0.1 0 0 0 1 0 0"),
+        Err(FieldLayoutParseError::Malformed { line: 1 })
+    );
+    assert_eq!(
+        FieldLayout::parse_text("tag 1 0.1 0 0 0 1 0 0 0\ntag 1 0.1 0 0 0 1 0 0 0"),
+        Err(FieldLayoutParseError::DuplicateId { line: 2, id: 1 })
+    );
+    assert_eq!(
+        FieldLayout::parse_text("tag 1 0 0 0 0 1 0 0 0"),
+        Err(FieldLayoutParseError::InvalidValue { line: 1 })
+    );
+}

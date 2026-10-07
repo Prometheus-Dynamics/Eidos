@@ -19,7 +19,11 @@
 //! 4. [`MarkerValidator`] runs the same validation as its own stage, for
 //!    decoders with validation off;
 //! 5. [`CornerRefiner`] fits sub-pixel corners into [`RefinedCorners`];
-//! 6. [`TagPoseEstimator`] estimates poses from integer or refined corners.
+//! 6. [`TagPoseEstimator`] estimates poses from integer or refined corners,
+//!    through the calibration's lens model (pinhole or fisheye), with both
+//!    IPPE solutions, their reprojection errors and the ambiguity
+//!    ([`TagPoseSolution`]); [`FieldPoseEstimator`] solves one camera (and
+//!    robot) pose from every tag of a [`FieldLayout`].
 //!
 //! # Corner order
 //!
@@ -41,7 +45,9 @@
 //! without it the crate does not link rayon.
 
 pub use eidos_calibration::{
-    CameraCalibration, CameraIntrinsics, DistortionCoefficients, LensModel,
+    CameraCalibration, CameraExtrinsics, CameraIntrinsics, DistortionCoefficients, FieldLayout,
+    FieldPose, FieldPoseConfig, FieldTag, FieldTagPose, LensModel, PnpRefineConfig, PoseCandidate,
+    SquarePoseSolution,
 };
 use eidos_core::EidosError;
 pub use eidos_geometry::{PointF, PointI};
@@ -169,9 +175,10 @@ pub use live_fastedge_runtime::{
 };
 pub use mask_prep::{ArucoMaskPrep, ArucoMaskPrepArgs, ArucoMaskPrepConfig};
 pub use pose::{
-    PoseArgs, RefinedPoseArgs, TagPose, TagPoseEstimator, TagPoses, estimate_tag_homography,
+    FieldPoseArgs, FieldPoseEstimator, PoseArgs, RefinedPoseArgs, TagCornersArgs, TagPose,
+    TagPoseEstimator, TagPoseSolution, TagPoseSolutions, TagPoses, estimate_tag_homography,
     estimate_tag_homography_from_corners, estimate_tag_pose, estimate_tag_pose_from_corners,
-    project_tag_corners,
+    estimate_tag_pose_solution, project_tag_corners,
 };
 pub use predecode_pregate::{
     apriltag16h5_predecode_tables, build_dictionary_key_bits16, build_dictionary_min_hamming16,
