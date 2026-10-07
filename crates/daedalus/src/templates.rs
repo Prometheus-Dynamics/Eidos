@@ -183,37 +183,52 @@ pub fn detector_graph(
             .try_connect(&detections, &port("refine", "detections"))?
             .try_connect(&port("refine", "refined_corners"), ports::REFINED_CORNERS)?;
     }
-    if let Some(pose) = &template.pose {
+    let refined = template.refine.then(|| port("refine", "refined_corners"));
+    builder = pose_tails(
+        builder,
+        &detections,
+        refined.as_ref(),
+        template.pose.as_ref(),
+        template.field_pose.as_ref(),
+    )?;
+    Ok(builder.build())
+}
+
+/// The optional tag pose and field pose stages after `detections`, reading
+/// `refined` corners when given (the decoded corners otherwise), with their
+/// outputs bound to the host ports.
+fn pose_tails(
+    mut builder: GraphBuilder,
+    detections: &PortHandle,
+    refined: Option<&PortHandle>,
+    pose: Option<&PoseConfig>,
+    field_pose: Option<&FieldPoseTemplate>,
+) -> Result<GraphBuilder, TemplateError> {
+    if let Some(pose) = pose {
         builder = builder
             .try_node_id(ids::POSE, "pose")?
-            .try_connect(&detections, &port("pose", "detections"))?
+            .try_connect(detections, &port("pose", "detections"))?
             .try_connect(&port("pose", "poses"), ports::POSES)?
             .try_connect(&port("pose", "solutions"), ports::POSE_SOLUTIONS)?;
         // `refined_corners` is optional: unconnected, pose reads the
         // decoded corners.
-        if template.refine {
-            builder = builder.try_connect(
-                &port("refine", "refined_corners"),
-                &port("pose", "refined_corners"),
-            )?;
+        if let Some(refined) = refined {
+            builder = builder.try_connect(refined, &port("pose", "refined_corners"))?;
         }
         builder = set_config(builder, "pose", pose);
     }
-    if let Some(field) = &template.field_pose {
+    if let Some(field) = field_pose {
         builder = builder
             .try_node_id(ids::FIELD_POSE, "field_pose")?
-            .try_connect(&detections, &port("field_pose", "detections"))?
+            .try_connect(detections, &port("field_pose", "detections"))?
             .try_connect(&port("field_pose", "field_pose"), ports::FIELD_POSE)?;
-        if template.refine {
-            builder = builder.try_connect(
-                &port("refine", "refined_corners"),
-                &port("field_pose", "refined_corners"),
-            )?;
+        if let Some(refined) = refined {
+            builder = builder.try_connect(refined, &port("field_pose", "refined_corners"))?;
         }
         builder = builder.const_input(&port("field_pose", "layout"), Some(field.layout.to_value()));
         builder = set_config(builder, "field_pose", &field.config);
     }
-    Ok(builder.build())
+    Ok(builder)
 }
 
 /// Every field of a node config as a constant on its port.
@@ -272,6 +287,49 @@ pub fn tracked_detector_group_graph(
     dictionary: Dictionary,
     full_search_every: u32,
 ) -> Result<Graph, TemplateError> {
+    tracked_detector_graph(
+        registry,
+        &TrackedDetectorTemplate::new(dictionary, full_search_every),
+    )
+}
+
+/// Shape of a tracked detector graph: the tracked group and the same
+/// optional pose tails as [`DetectorTemplate`].
+#[derive(Clone, Debug, PartialEq)]
+pub struct TrackedDetectorTemplate {
+    pub dictionary: Dictionary,
+    /// Full search at least every this many frames (the group's
+    /// `full_search_every`).
+    pub full_search_every: u32,
+    /// Add the `aruco.pose` stage on the refined corners, with the `poses`
+    /// and `pose_solutions` outputs.
+    pub pose: Option<PoseConfig>,
+    /// Add the `aruco.field_pose` stage on the refined corners, with the
+    /// `field_pose` output.
+    pub field_pose: Option<FieldPoseTemplate>,
+}
+
+impl TrackedDetectorTemplate {
+    /// The tracked group for `dictionary` without pose tails.
+    pub fn new(dictionary: Dictionary, full_search_every: u32) -> Self {
+        Self {
+            dictionary,
+            full_search_every,
+            pose: None,
+            field_pose: None,
+        }
+    }
+}
+
+/// The tracked detector group (`eidos:detectors.aruco_tracked`, or
+/// `eidos:detectors.apriltag_tracked` for the AprilTag families) with the
+/// template's pose tails.
+pub fn tracked_detector_graph(
+    registry: &PluginRegistry,
+    template: &TrackedDetectorTemplate,
+) -> Result<Graph, TemplateError> {
+    let dictionary = template.dictionary;
+    let full_search_every = template.full_search_every;
     let group = if dictionary.is_apriltag() {
         APRILTAG_TRACKED_DETECTOR_GROUP_ID
     } else {
@@ -286,13 +344,20 @@ pub fn tracked_detector_group_graph(
         .try_connect(&port("detector", "rejected"), ports::REJECTED)?
         .try_connect(&port("detector", "refined_corners"), ports::REFINED_CORNERS)?;
     let builder = set(builder, "detector", "dictionary", dictionary);
-    Ok(set(
+    let builder = set(
         builder,
         "detector",
         "full_search_every",
         full_search_every.max(1),
-    )
-    .build())
+    );
+    let builder = pose_tails(
+        builder,
+        &port("detector", "detections"),
+        Some(&port("detector", "refined_corners")),
+        template.pose.as_ref(),
+        template.field_pose.as_ref(),
+    )?;
+    Ok(builder.build())
 }
 
 /// [`detector_group_graph`] or [`tracked_detector_group_graph`], by `mode`.

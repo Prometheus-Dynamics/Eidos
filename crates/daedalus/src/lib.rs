@@ -39,11 +39,11 @@ use daedalus::runtime::plugins::{Plugin, PluginInstallContext, PluginRegistry, P
 use styx_core::daedalus::StyxFramesPlugin;
 
 use aruco::{
-    DecodeNode, DecodeNodeHandle, Dictionary, FieldPoseNode, FieldPoseNodeHandle, Lens,
-    LossSearch, MaskPrepNode, MaskPrepNodeHandle, MaskPrepRunsNode, MaskPrepRunsNodeHandle, Mount,
-    PoseNode, PoseNodeHandle, QuadsFromRunsNode, QuadsFromRunsNodeHandle, QuadsNode,
-    QuadsNodeHandle, RefineNode, RefineNodeHandle, Sampler, TrackedDetectNode,
-    TrackedDetectNodeHandle, ValidateNode, ValidateNodeHandle,
+    DecodeNode, DecodeNodeHandle, Dictionary, FieldPoseNode, FieldPoseNodeHandle, Lens, LossSearch,
+    MaskPrepNode, MaskPrepNodeHandle, MaskPrepRunsNode, MaskPrepRunsNodeHandle, Mount, PoseNode,
+    PoseNodeHandle, QuadsFromRunsNode, QuadsFromRunsNodeHandle, QuadsNode, QuadsNodeHandle,
+    RefineNode, RefineNodeHandle, Sampler, TrackedDetectNode, TrackedDetectNodeHandle,
+    ValidateNode, ValidateNodeHandle,
 };
 use types::{
     Bytes, Detections, DrawPrimitives, FieldLayout, FieldPose, LookupTable, Mask, Quads,

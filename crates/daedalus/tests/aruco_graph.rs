@@ -16,9 +16,9 @@ use eidos_aruco::{
 use eidos_core::FrameLease;
 use eidos_daedalus::aruco::{Dictionary, FieldPoseConfig, Lens, Mount, PoseConfig};
 use eidos_daedalus::templates::{
-    DetectorTemplate, FieldPoseTemplate, MaskRoute, SearchMode, detector_document, detector_graph,
-    detector_group_document, detector_group_document_for, detector_group_graph,
-    detector_group_graph_for, ports,
+    DetectorTemplate, FieldPoseTemplate, MaskRoute, SearchMode, TrackedDetectorTemplate,
+    detector_document, detector_graph, detector_group_document, detector_group_document_for,
+    detector_group_graph, detector_group_graph_for, ports, tracked_detector_graph,
 };
 use eidos_daedalus::types::{FieldLayout, FieldPose, TagPoseSolutions, TagPoses};
 use styx_core::buffer::box_downscale_luma;
@@ -783,4 +783,120 @@ fn tracked_group_matches_full_search_on_the_webcam_stills() {
         found += expected.detections.items.len();
     }
     assert!(found > names.len(), "{found} detections on the stills");
+}
+
+/// The tracked graph takes the same pose and field pose tails as the stage
+/// template, and on drifting markers they report what the full-search
+/// graph's tails report (detection order aside).
+#[test]
+fn tracked_template_takes_the_pose_tails() {
+    let kind = ArucoDictionaryKind::Aruco4x4_50;
+    let layout = FieldLayout::parse_text(
+        "tag 3  0.1 -0.6 0.0 2.0  1 0 0 0\n\
+         tag 10 0.1 -0.2 0.1 2.0  1 0 0 0\n\
+         tag 17 0.1  0.2 0.0 2.0  1 0 0 0\n",
+    )
+    .expect("layout");
+    let pose = PoseConfig {
+        fx: 600.0,
+        fy: 600.0,
+        cx: 320.0,
+        cy: 200.0,
+        ..PoseConfig::default()
+    };
+    let field_pose = FieldPoseTemplate {
+        config: FieldPoseConfig {
+            fx: 600.0,
+            fy: 600.0,
+            cx: 320.0,
+            cy: 200.0,
+            ..FieldPoseConfig::default()
+        },
+        layout,
+    };
+    let registry = registry();
+    let mut full = compile(
+        &registry,
+        detector_graph(
+            &registry,
+            &DetectorTemplate {
+                pose: Some(pose),
+                field_pose: Some(field_pose.clone()),
+                ..DetectorTemplate::default()
+            },
+        )
+        .expect("full graph"),
+    );
+    let mut tracked = compile(
+        &registry,
+        tracked_detector_graph(
+            &registry,
+            &TrackedDetectorTemplate {
+                pose: Some(pose),
+                field_pose: Some(field_pose),
+                ..TrackedDetectorTemplate::new(Dictionary::Aruco4x4_50, 4)
+            },
+        )
+        .expect("tracked graph"),
+    );
+    let poses_of = |host: &mut daedalus::engine::HostGraph<_>| {
+        let mut poses = host
+            .take_payload(ports::POSES)
+            .expect("poses output")
+            .get_ref::<TagPoses>()
+            .expect("poses payload")
+            .poses
+            .items
+            .clone();
+        poses.sort_by_key(|pose| pose.id);
+        let field = host
+            .take_payload(ports::FIELD_POSE)
+            .expect("field pose output")
+            .get_ref::<FieldPose>()
+            .expect("field pose payload")
+            .pose
+            .clone();
+        (poses, field)
+    };
+    let mut solved = 0;
+    for index in 0..8 {
+        let frame = Arc::new(with_half_level(marker_scene(
+            kind,
+            &[3, 10, 17],
+            640,
+            400,
+            index * 3,
+            300 + index as u64,
+        )));
+        let expected = run_graph(&mut full, &frame);
+        let (expected_poses, expected_field) = poses_of(&mut full);
+        let actual = run_graph(&mut tracked, &frame);
+        let (poses, field) = poses_of(&mut tracked);
+        assert_eq!(
+            detection_set(&actual),
+            detection_set(&expected),
+            "frame {index}"
+        );
+        assert_eq!(poses.len(), expected_poses.len(), "frame {index}");
+        for (a, b) in poses.iter().zip(&expected_poses) {
+            assert_eq!(a.id, b.id);
+            for k in 0..3 {
+                assert!(
+                    (a.translation[k] - b.translation[k]).abs() < 1e-5,
+                    "frame {index}"
+                );
+            }
+        }
+        assert_eq!(field.valid, expected_field.valid, "frame {index}");
+        let (t, e) = (
+            field.field_from_camera.translation,
+            expected_field.field_from_camera.translation,
+        );
+        assert!(
+            (t.x - e.x).abs() < 1e-6 && (t.y - e.y).abs() < 1e-6 && (t.z - e.z).abs() < 1e-6,
+            "frame {index}: {t:?} vs {e:?}"
+        );
+        solved += usize::from(field.valid);
+    }
+    assert!(solved > 0, "the scene's tags should give a field pose");
 }

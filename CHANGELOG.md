@@ -78,7 +78,8 @@ The format is based on Keep a Changelog and Eidos follows Semantic Versioning.
   `full_search_every`, `roi_margin*`, `max_tracks`, `max_missed_frames`,
   `loss_search`, `change_threshold` and an on-demand `full_search`;
   `templates::SearchMode` and `detector_group_graph_for` pick full or
-  tracked (`docs/daedalus.md`).
+  tracked, and `tracked_detector_graph(TrackedDetectorTemplate)` takes the
+  same tag pose and field pose tails as `DetectorTemplate` (`docs/daedalus.md`).
 
 - **Styx and Daedalus:** locked to Styx `dev` e27c690 and Daedalus `dev`
   c77c6ce, which moves `daedalus:frame` to v2 (v1 and v2 refuse each other)

@@ -719,6 +719,7 @@ pixels.
 | `detector_graph(&registry, &DetectorTemplate)` | The stage nodes. `DetectorTemplate` picks the dictionary, the mask route (`Runs` or `Mask`), the pyramid level, a separate validation stage or the decoder's own, refinement, and the optional tails: a tag pose stage (`pose: Some(PoseConfig)`) and a field pose stage (`field_pose: Some(FieldPoseTemplate { config, layout })`, the layout a graph constant). `DetectorTemplate::aruco(dictionary)` and `DetectorTemplate::apriltag()` are the full chain without them. |
 | `detector_group_graph(&registry, dictionary)` | One detector group node. |
 | `tracked_detector_group_graph(&registry, dictionary, full_search_every)` | One tracked detector group node (`eidos:detectors.*_tracked`), same ports. |
+| `tracked_detector_graph(&registry, &TrackedDetectorTemplate)` | The tracked group with the same optional `pose` and `field_pose` tails as `DetectorTemplate`, reading the refined corners; outputs as the stage template with those tails. |
 | `detector_group_graph_for(&registry, dictionary, SearchMode)` | `SearchMode::Full` or `SearchMode::Tracked { full_search_every }`: a host picks full or tracked search with one value. |
 | `detector_document`, `detector_group_document`, `detector_group_document_for` | The same as graph documents. |
 
