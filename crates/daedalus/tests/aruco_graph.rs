@@ -733,3 +733,54 @@ fn tracked_group_reports_what_the_full_group_reports() {
         }
     }
 }
+
+/// The committed 16h5 webcam stills (`testing/aruco16h5_webcam_cases`):
+/// a fresh tracked group searches the first frame in full and reports what
+/// the full group reports; the same still again is a tracked frame (windows
+/// only) and still reports exactly that.
+#[test]
+fn tracked_group_matches_full_search_on_the_webcam_stills() {
+    let registry = registry();
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../testing/aruco16h5_webcam_cases");
+    let mut names: Vec<String> = std::fs::read_dir(&dir)
+        .expect("webcam cases")
+        .filter_map(|entry| {
+            let name = entry.ok()?.file_name().into_string().ok()?;
+            name.strip_suffix(".pgm").map(str::to_owned)
+        })
+        .collect();
+    names.sort();
+    assert!(names.len() >= 70, "{} cases", names.len());
+    let mut full = compile(
+        &registry,
+        detector_group_graph_for(&registry, Dictionary::AprilTag16h5, SearchMode::Full)
+            .expect("full"),
+    );
+    let mut found = 0;
+    for (index, name) in names.iter().enumerate() {
+        let frame = Arc::new(with_half_level(webcam_case(name, index as u64 + 1)));
+        let expected = run_graph(&mut full, &frame);
+        let mut tracked = compile(
+            &registry,
+            detector_group_graph_for(
+                &registry,
+                Dictionary::AprilTag16h5,
+                SearchMode::Tracked {
+                    full_search_every: 8,
+                },
+            )
+            .expect("tracked"),
+        );
+        for pass in ["full search", "tracked frame"] {
+            let actual = run_graph(&mut tracked, &frame);
+            assert_eq!(
+                detection_set(&actual),
+                detection_set(&expected),
+                "{name}: {pass}"
+            );
+        }
+        found += expected.detections.items.len();
+    }
+    assert!(found > names.len(), "{found} detections on the stills");
+}
