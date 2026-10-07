@@ -1081,7 +1081,7 @@ fn main() -> BoxResult<()> {
                 )?;
             }
             if let Some(track) = track_bench.as_mut() {
-                track.frame(index, &frame, args.level, &pipeline, run == 0)?;
+                track.frame(index, &frame, args.level, &pipeline, ms(t1, t7), run == 0)?;
             }
             index += 1;
             processed += 1;

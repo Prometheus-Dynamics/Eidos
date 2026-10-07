@@ -17,6 +17,15 @@
 //! - **misses**: after that, frames full search reports the tag and tracking
 //!   does not, with the longest consecutive run (the contract: at most 1).
 //!
+//! **Motion regimes.** Every frame is classed by the fastest tag motion in
+//! the full-search output: the largest corner displacement, px/frame, of a
+//! tag matched (same id, nearest centre within two sides) to the previous
+//! frame's full-search output. `slow` is below the first `--regime-px`
+//! threshold (default 5), `medium` below the second (20), `fast` above;
+//! `no_pair` frames have no tag seen on both frames. Misses, the longest
+//! miss run, new-tag latency (by the regime of the appearance frame),
+//! corner error, extra detections and cost are reported per regime.
+//!
 //! Matched detections report the corner error between the tracked and the
 //! full-search corners, refined and decoded (identical windows give 0).
 //! Timing: the tracked detector's call per frame, split into tracked frames
@@ -52,6 +61,9 @@ pub(crate) struct TrackArgs {
     /// Fail when a criterion fails: a miss run over 1, a latency of N or
     /// more, or an extra detection.
     pub(crate) check: bool,
+    /// Motion regime thresholds, px/frame: slow below the first, fast from
+    /// the second.
+    pub(crate) regime_px: (f32, f32),
 }
 
 impl Default for TrackArgs {
@@ -62,6 +74,7 @@ impl Default for TrackArgs {
             config: TrackedTagConfig::DEFAULT,
             log: None,
             check: false,
+            regime_px: (5.0, 20.0),
         }
     }
 }
@@ -69,7 +82,7 @@ impl Default for TrackArgs {
 pub(crate) const TRACK_USAGE: &str = "[--track] [--full-every N[,N...]] [--roi-margin PX] \
 [--roi-margin-side F] [--roi-margin-velocity F] [--max-tracks N] [--max-missed N] \
 [--loss-search off|next|same] [--change-threshold T] [--change-step PX] \
-[--prediction velocity|position] [--track-log OUT.csv] [--track-check]";
+[--prediction velocity|position] [--track-log OUT.csv] [--track-check] [--regime-px SLOW,FAST]";
 
 /// Parses one `--track` option; `false` when `arg` is not one.
 pub(crate) fn parse_track_arg(
@@ -113,9 +126,52 @@ pub(crate) fn parse_track_arg(
             }
         }
         "--track-log" => track.log = Some(PathBuf::from(value(arg)?)),
+        "--regime-px" => {
+            let text = value(arg)?;
+            let (slow, fast) = text.split_once(',').ok_or("--regime-px takes SLOW,FAST")?;
+            track.regime_px = (slow.trim().parse()?, fast.trim().parse()?);
+        }
         _ => return Ok(false),
     }
     Ok(true)
+}
+
+/// Motion regime of a frame.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Regime {
+    NoPair,
+    Slow,
+    Medium,
+    Fast,
+}
+
+const REGIMES: [Regime; 4] = [Regime::NoPair, Regime::Slow, Regime::Medium, Regime::Fast];
+
+impl Regime {
+    fn name(self) -> &'static str {
+        match self {
+            Self::NoPair => "no_pair",
+            Self::Slow => "slow",
+            Self::Medium => "medium",
+            Self::Fast => "fast",
+        }
+    }
+}
+
+/// Scores of one tracked detector in one motion regime.
+#[derive(Default)]
+struct RegimeStats {
+    frames: usize,
+    tracked_frames: usize,
+    matched: usize,
+    extra: usize,
+    misses: usize,
+    longest_run: usize,
+    latencies: Vec<usize>,
+    refined_error: Vec<f64>,
+    tracked_ms: Vec<f64>,
+    full_ms: Vec<f64>,
+    all_ms: Vec<f64>,
 }
 
 /// Per-id presence bookkeeping of one tracked detector.
@@ -126,6 +182,7 @@ struct TagState {
     /// The tracked detector has reported the current appearance.
     acquired: bool,
     appeared: usize,
+    appeared_regime: usize,
     run: usize,
 }
 
@@ -163,6 +220,7 @@ struct Tracked {
     tracked_frames: usize,
     overflow: usize,
     changes: Vec<f64>,
+    regimes: [RegimeStats; 4],
 }
 
 pub(crate) struct TrackBench {
@@ -170,6 +228,13 @@ pub(crate) struct TrackBench {
     log: Option<BufWriter<fs::File>>,
     check: bool,
     level_pixels: u64,
+    regime_px: (f32, f32),
+    /// The previous frame's full-search detections.
+    previous: Vec<Detection>,
+    /// Per regime: frames and the reference pipeline's cost (ms).
+    reference_ms: [Vec<f64>; 4],
+    /// Fastest tag motion of each frame with a pair, px/frame.
+    speeds: Vec<f64>,
 }
 
 impl TrackBench {
@@ -213,6 +278,7 @@ impl TrackBench {
                     tracked_frames: 0,
                     overflow: 0,
                     changes: Vec::new(),
+                    regimes: Default::default(),
                 }
             })
             .collect();
@@ -231,6 +297,10 @@ impl TrackBench {
             log,
             check: track.check,
             level_pixels: 0,
+            regime_px: track.regime_px,
+            previous: Vec::new(),
+            reference_ms: Default::default(),
+            speeds: Vec::new(),
         })
     }
 
@@ -239,6 +309,43 @@ impl TrackBench {
         for tracked in &mut self.tracked {
             tracked.detector.reset();
             tracked.states.clear();
+        }
+        self.previous.clear();
+    }
+
+    /// The motion regime of a frame whose full-search output is `full`.
+    fn regime(&mut self, full: &[Detection], score: bool) -> Regime {
+        let mut fastest: Option<f32> = None;
+        for f in full {
+            let gate = 2.0 * mean_side(&f.refined);
+            let previous = self
+                .previous
+                .iter()
+                .filter(|p| p.id == f.id)
+                .map(|p| (p, distance(centre(&p.refined), centre(&f.refined))))
+                .filter(|(_, d)| *d <= gate)
+                .min_by(|a, b| a.1.total_cmp(&b.1));
+            if let Some((p, _)) = previous {
+                let speed = max_corner_error(&p.refined, &f.refined) as f32;
+                fastest = Some(fastest.map_or(speed, |s| s.max(speed)));
+            }
+        }
+        self.previous.clear();
+        self.previous.extend_from_slice(full);
+        match fastest {
+            None => Regime::NoPair,
+            Some(speed) => {
+                if score {
+                    self.speeds.push(f64::from(speed));
+                }
+                if speed < self.regime_px.0 {
+                    Regime::Slow
+                } else if speed < self.regime_px.1 {
+                    Regime::Medium
+                } else {
+                    Regime::Fast
+                }
+            }
         }
     }
 
@@ -250,6 +357,7 @@ impl TrackBench {
         frame: &FrameLease,
         level: u8,
         pipeline: &Pipeline,
+        reference_ms: f64,
         score: bool,
     ) -> BoxResult<()> {
         let level = frame
@@ -258,6 +366,9 @@ impl TrackBench {
         let resolution = level.meta().format.resolution;
         self.level_pixels = u64::from(resolution.width.get()) * u64::from(resolution.height.get());
         let full = full_detections(pipeline);
+        let regime = self.regime(&full, score);
+        let r = regime as usize;
+        self.reference_ms[r].push(reference_ms);
         for tracked in &mut self.tracked {
             let start = Instant::now();
             let report = tracked
@@ -265,6 +376,11 @@ impl TrackBench {
                 .apply_into(TrackedTagArgs { frame, level }, &mut tracked.out)?;
             let ms = start.elapsed().as_secs_f64() * 1e3;
             tracked.all_ms.push(ms);
+            tracked.regimes[r].all_ms.push(ms);
+            match report.plan.full_search {
+                None => tracked.regimes[r].tracked_ms.push(ms),
+                Some(_) => tracked.regimes[r].full_ms.push(ms),
+            }
             match report.plan.full_search {
                 None => {
                     tracked.tracked_ms.push(ms);
@@ -285,7 +401,9 @@ impl TrackBench {
             if !score {
                 continue;
             }
-            let (matched, extra, missed) = tracked.score(index, &full);
+            tracked.regimes[r].frames += 1;
+            tracked.regimes[r].tracked_frames += usize::from(report.plan.full_search.is_none());
+            let (matched, extra, missed) = tracked.score(index, &full, r);
             if let Some(out) = self.log.as_mut() {
                 writeln!(
                     out,
@@ -312,6 +430,7 @@ impl TrackBench {
             out.flush()?;
         }
         let mut failures = Vec::new();
+        print_speeds(&mut self.speeds, self.regime_px, &mut self.reference_ms);
         for tracked in &mut self.tracked {
             tracked.print(frames, self.level_pixels);
             let every = tracked.every as usize;
@@ -406,7 +525,7 @@ fn max_corner_error(a: &Corners, b: &Corners) -> f64 {
 impl Tracked {
     /// Scores this frame's tracked output against `full`; returns
     /// (matched, extra, missed).
-    fn score(&mut self, index: usize, full: &[Detection]) -> (usize, usize, usize) {
+    fn score(&mut self, index: usize, full: &[Detection], r: usize) -> (usize, usize, usize) {
         let out = &self.out;
         let tracked: Vec<Detection> = out
             .validated
@@ -441,6 +560,7 @@ impl Tracked {
                     matched += 1;
                     let refined = max_corner_error(&tracked[k].refined, &f.refined);
                     self.refined_error.push(refined);
+                    self.regimes[r].refined_error.push(refined);
                     self.decoded_error
                         .push(max_corner_error(&tracked[k].decoded, &f.decoded));
                     self.exact += usize::from(refined == 0.0);
@@ -454,6 +574,8 @@ impl Tracked {
         let extra = used.iter().filter(|u| !**u).count();
         self.extra += extra;
         self.matched += matched;
+        self.regimes[r].extra += extra;
+        self.regimes[r].matched += matched;
         // Presence and latency per id.
         for (&id, &found) in &found_ids {
             let state = self.states.entry(id).or_default();
@@ -463,6 +585,7 @@ impl Tracked {
                 state.present = true;
                 state.acquired = false;
                 state.appeared = index;
+                state.appeared_regime = r;
                 state.run = 0;
                 stats.appearances += 1;
             }
@@ -470,12 +593,17 @@ impl Tracked {
                 if !state.acquired {
                     state.acquired = true;
                     self.latencies.push(index - state.appeared);
+                    self.regimes[state.appeared_regime]
+                        .latencies
+                        .push(index - state.appeared);
                 }
                 state.run = 0;
             } else if state.acquired {
                 state.run += 1;
                 stats.misses += 1;
                 stats.longest_run = stats.longest_run.max(state.run);
+                self.regimes[r].misses += 1;
+                self.regimes[r].longest_run = self.regimes[r].longest_run.max(state.run);
             }
         }
         for (id, state) in &mut self.states {
@@ -566,6 +694,7 @@ impl Tracked {
             None,
         );
         print_distribution("track change", &mut self.changes, None);
+        self.print_regimes();
         println!("track timing (ms per frame, this machine):");
         for (name, values) in [
             ("tracked", &mut self.tracked_ms),
@@ -584,6 +713,77 @@ impl Tracked {
                 percentile(values, 0.99),
                 values[values.len() - 1],
                 values.iter().sum::<f64>() / values.len() as f64
+            );
+        }
+    }
+}
+
+fn ms_summary(values: &mut [f64]) -> String {
+    if values.is_empty() {
+        return "-".to_owned();
+    }
+    values.sort_by(f64::total_cmp);
+    format!(
+        "{:.3}/{:.3} (n {})",
+        percentile(values, 0.5),
+        percentile(values, 0.99),
+        values.len()
+    )
+}
+
+/// The frames' motion and the reference pipeline's cost per regime.
+fn print_speeds(speeds: &mut [f64], thresholds: (f32, f32), reference: &mut [Vec<f64>; 4]) {
+    print_distribution("track motion_px_per_frame", speeds, None);
+    let classes: Vec<String> = REGIMES
+        .iter()
+        .zip(reference.iter_mut())
+        .map(|(regime, ms)| {
+            format!(
+                "{} {} frames, full pipeline p50/p99 {}",
+                regime.name(),
+                ms.len(),
+                ms_summary(ms)
+            )
+        })
+        .collect();
+    println!(
+        "track regimes (slow < {} <= medium < {} <= fast px/frame): {}",
+        thresholds.0,
+        thresholds.1,
+        classes.join("; ")
+    );
+}
+
+impl Tracked {
+    fn print_regimes(&mut self) {
+        for (regime, stats) in REGIMES.iter().zip(self.regimes.iter_mut()) {
+            stats.latencies.sort_unstable();
+            stats.refined_error.sort_by(f64::total_cmp);
+            let error = if stats.refined_error.is_empty() {
+                "-".to_owned()
+            } else {
+                format!(
+                    "p50 {:.4} p99 {:.4} max {:.4}",
+                    percentile(&stats.refined_error, 0.5),
+                    percentile(&stats.refined_error, 0.99),
+                    stats.refined_error[stats.refined_error.len() - 1]
+                )
+            };
+            println!(
+                "track regime {:<7} frames {} (tracked {})  matched {}  extra {}  misses {}  longest_miss_run {}  latency max {} (n {})  corner_error {}  ms p50/p99 tracked {} full {} all {}",
+                regime.name(),
+                stats.frames,
+                stats.tracked_frames,
+                stats.matched,
+                stats.extra,
+                stats.misses,
+                stats.longest_run,
+                stats.latencies.last().copied().unwrap_or(0),
+                stats.latencies.len(),
+                error,
+                ms_summary(&mut stats.tracked_ms),
+                ms_summary(&mut stats.full_ms),
+                ms_summary(&mut stats.all_ms),
             );
         }
     }
