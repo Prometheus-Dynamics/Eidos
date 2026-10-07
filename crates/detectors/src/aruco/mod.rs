@@ -71,6 +71,16 @@ pub struct ArucoDetectorRoiArgs<'a> {
 
 mod detector;
 mod prepared;
+mod tracked;
+
+pub use eidos_temporal::{
+    FramePlan, FullSearchReason, LossSearch, TagTrack, TagTracker, TagTrackerConfig, TrackRoi,
+    TrackUpdate,
+};
+pub use tracked::{
+    TrackedFrameReport, TrackedTagArgs, TrackedTagConfig, TrackedTagDetector, TrackedTagOutput,
+    TrackedTagStages,
+};
 
 #[cfg(test)]
 mod tests;

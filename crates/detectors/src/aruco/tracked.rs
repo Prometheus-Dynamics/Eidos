@@ -1,0 +1,489 @@
+//! Tracked ArUco/AprilTag detection: the staged chain on the whole frame on
+//! a schedule, and only in windows around predicted tags in between.
+//!
+//! [`TrackedTagDetector`] runs the chain of the staged pipeline (mask prep
+//! into runs on a pyramid level, candidate quads, sub-pixel rescale,
+//! decode, validation, corner refinement) and an
+//! [`eidos_temporal::TagTracker`] that plans every frame:
+//!
+//! - a **full-search frame** runs the chain on the whole level, exactly as
+//!   the untracked pipeline does;
+//! - a **tracked frame** runs mask prep and the quad search only in one
+//!   window per track around its predicted corners (merged where windows
+//!   overlap), then decode, validation and refinement on those quads.
+//!
+//! # What "tracked" guarantees against full search
+//!
+//! Mask prep thresholds a window with the same kernels, so a level pixel at
+//! least the threshold radius from every window edge that is not also a
+//! level edge gets the value it has on the full level. Each window is grown
+//! by a band of `radius + 2` level pixels around the track's predicted
+//! region, and a candidate quad is kept only when every corner lies outside
+//! that band: its contour lies on pixels that threshold exactly as on the
+//! full level. Such a quad is the quad full search finds for that contour,
+//! bit for bit, so decode, validation and refinement (which read the full
+//! frame) report the same id, rotation and corners. Hence:
+//!
+//! - **no extra detections**: every detection of a tracked frame is a
+//!   detection full search reports on that frame, with identical corners.
+//!   The interior rule tests the quad's corners, not the whole connected
+//!   component: a component that reaches into the band past its quad
+//!   corners could in principle threshold differently; the windows are
+//!   sized so a tracked tag's border lies well inside, and the robot-video
+//!   check in `docs/stage-timing.md` measures 0 extra detections;
+//! - **misses**: a tag whose motion since its last sighting stays within
+//!   the window margin is found; one that left its window is missed on that
+//!   frame and the next frame is a full search
+//!   ([`LossSearch::NextFrame`]), or this frame is searched again in full
+//!   ([`LossSearch::SameFrame`]): a tag full search keeps finding is missed
+//!   for at most one frame, or never;
+//! - **new tags** are found by the next full search, at most
+//!   `full_search_every - 1` frames after they appear, or sooner (the
+//!   change cue, a loss, a request, or a window that already covers them);
+//! - up to `max_tracks` tags are tracked; more are reported on full frames
+//!   only ([`TrackUpdate::overflow`]).
+//!
+//! # Allocation
+//!
+//! Every scratch buffer and output lives in the detector or the output and
+//! is reused, the track table and window lists are allocated with room for
+//! `max_tracks` up front: after warm-up on a full frame of the stream's
+//! size, frames (tracked or full, tracks appearing and disappearing) make no
+//! heap allocation.
+
+use crate::EidosResult;
+use eidos_aruco::{
+    ArucoDetections, ArucoMaskPrep, ArucoMaskPrepConfig, ArucoQuads, CandidateQuadFinder,
+    CandidateQuadFinderConfig, CompactRunImage, CornerRefineCornersArgs, CornerRefiner,
+    DecodeSubpixelQuadsArgs, MarkerValidateSubpixelArgs, MarkerValidator, QuadDetectionDecoder,
+    RefinedCorners, ValidatedDetections, rescale_quads_subpixel,
+};
+use eidos_core::{EidosError, FrameLease};
+use eidos_frame::FrameRoi;
+use eidos_temporal::{
+    FrameChangeCue, FramePlan, FullSearchReason, LossSearch, TagTracker, TagTrackerConfig,
+    TrackUpdate,
+};
+
+/// Level pixels beyond the threshold radius in a window's band: the
+/// interior rule keeps quads whose corners are at least `radius + 2` from a
+/// window edge inside the level.
+const BAND_SLACK: u32 = 2;
+
+/// The stages of the tracked detector: the configuration of mask prep and
+/// the quad search, and the decode, validation and refinement stages (built
+/// as for the untracked chain; decode's own validation off, validation is
+/// its own stage).
+pub struct TrackedTagStages {
+    pub mask: ArucoMaskPrepConfig,
+    pub quads: CandidateQuadFinderConfig,
+    pub decoder: QuadDetectionDecoder,
+    pub validator: MarkerValidator,
+    pub refiner: CornerRefiner,
+    /// Outward offset of the sub-pixel quad outline (`rescale_quads_subpixel`).
+    pub edge_offset: f32,
+}
+
+/// Configuration of [`TrackedTagDetector`] besides its stages.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TrackedTagConfig {
+    pub tracking: TagTrackerConfig,
+    /// Grid step of the change cue ([`FrameChangeCue`]) on the level, in
+    /// pixels; the cue runs only with a non-zero `change_threshold`.
+    pub change_step: usize,
+}
+
+impl TrackedTagConfig {
+    /// [`TagTrackerConfig::DEFAULT`], change cue every 8 level pixels.
+    pub const DEFAULT: Self = Self {
+        tracking: TagTrackerConfig::DEFAULT,
+        change_step: 8,
+    };
+}
+
+impl Default for TrackedTagConfig {
+    fn default() -> Self {
+        Self::DEFAULT
+    }
+}
+
+/// Inputs of one frame.
+pub struct TrackedTagArgs<'a> {
+    /// The full-resolution frame decode, validation and refinement read.
+    pub frame: &'a FrameLease,
+    /// The plane mask prep thresholds: a pyramid level of `frame` (the
+    /// half-size level by default), or `frame` itself.
+    pub level: &'a FrameLease,
+}
+
+/// Outputs of one frame, reused across frames.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct TrackedTagOutput {
+    /// Kept detections (marker order, rotation 0) and the rejected ones.
+    pub validated: ValidatedDetections,
+    /// Sub-pixel corners of the kept detections before refinement,
+    /// parallel to `validated.kept`.
+    pub corners: RefinedCorners,
+    /// Refined corners, parallel to `validated.kept`.
+    pub refined: RefinedCorners,
+}
+
+/// What one frame did.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct TrackedFrameReport {
+    /// The frame's final plan: `full_search` is `Some` for a full search
+    /// (also when a [`LossSearch::SameFrame`] miss escalated a tracked
+    /// pass).
+    pub plan: FramePlan,
+    /// A tracked pass ran (windows only); with `plan.full_search` also set,
+    /// it was repeated in full.
+    pub tracked_pass: bool,
+    /// Windows searched on the level (after merging).
+    pub rois: usize,
+    /// Level pixels thresholded: the windows' area, or the whole level.
+    pub level_pixels: u64,
+    /// Candidate quads handed to decode (last pass).
+    pub candidate_quads: usize,
+    /// The change measure of the frame, when the cue runs.
+    pub change: Option<f32>,
+    pub update: TrackUpdate,
+    /// Live tracks after the update.
+    pub tracks: usize,
+}
+
+/// Tracked ArUco/AprilTag detector; see the module docs.
+pub struct TrackedTagDetector {
+    mask_prep: ArucoMaskPrep,
+    quad_finder: CandidateQuadFinder,
+    decoder: QuadDetectionDecoder,
+    validator: MarkerValidator,
+    refiner: CornerRefiner,
+    edge_offset: f32,
+    tracker: TagTracker,
+    cue: FrameChangeCue,
+    runs: CompactRunImage,
+    roi_quads: ArucoQuads,
+    level_quads: ArucoQuads,
+    subpixel: RefinedCorners,
+    decoded: ArucoDetections,
+    decoded_corners: RefinedCorners,
+    /// Windows of the current tracked frame on the level.
+    rois: Vec<FrameRoi>,
+}
+
+impl TrackedTagDetector {
+    pub fn new(stages: TrackedTagStages, config: TrackedTagConfig) -> Self {
+        let max_tracks = config.tracking.max_tracks;
+        Self {
+            mask_prep: ArucoMaskPrep::new(stages.mask),
+            quad_finder: CandidateQuadFinder::new(stages.quads),
+            decoder: stages.decoder,
+            validator: stages.validator,
+            refiner: stages.refiner,
+            edge_offset: stages.edge_offset,
+            tracker: TagTracker::new(config.tracking),
+            cue: FrameChangeCue::new(config.change_step),
+            runs: CompactRunImage::default(),
+            roi_quads: ArucoQuads::default(),
+            level_quads: ArucoQuads::default(),
+            subpixel: RefinedCorners::default(),
+            decoded: ArucoDetections::default(),
+            decoded_corners: RefinedCorners::default(),
+            rois: Vec::with_capacity(max_tracks),
+        }
+    }
+
+    pub fn tracker(&self) -> &TagTracker {
+        &self.tracker
+    }
+
+    /// Makes the next frame a full search.
+    pub fn request_full_search(&mut self) {
+        self.tracker.request_full_search();
+    }
+
+    /// Drops every track and the change cue's previous frame; the next frame
+    /// is a full search.
+    pub fn reset(&mut self) {
+        self.tracker.reset();
+        self.cue.reset();
+    }
+
+    /// Windows of the last tracked pass, level pixels.
+    pub fn last_rois(&self) -> &[FrameRoi] {
+        &self.rois
+    }
+
+    /// Candidate quads of the last pass, level pixels.
+    pub fn level_quads(&self) -> &ArucoQuads {
+        &self.level_quads
+    }
+
+    /// Detects the tags of one frame into `out`; see the module docs.
+    pub fn apply_into(
+        &mut self,
+        args: TrackedTagArgs<'_>,
+        out: &mut TrackedTagOutput,
+    ) -> EidosResult<TrackedFrameReport> {
+        let frame_size = size_of_frame(args.frame);
+        let level_size = size_of_frame(args.level);
+        if level_size.0 > frame_size.0 || level_size.1 > frame_size.1 {
+            return Err(EidosError::IncompatibleFrames {
+                reason: "tracked detector level is larger than the frame",
+            });
+        }
+        let tracking = self.tracker.config();
+        let change = if tracking.change_threshold > 0.0 {
+            let rows = eidos_frame::luma_source(args.level, eidos_frame::LumaPolicy::PreferNative)?
+                .rows()?;
+            self.cue.measure(rows)?
+        } else {
+            None
+        };
+        let plan = self.tracker.plan_frame(frame_size.0, frame_size.1, change);
+        let mut report = TrackedFrameReport {
+            change,
+            ..TrackedFrameReport::default()
+        };
+        if plan.full_search.is_none() {
+            report.tracked_pass = true;
+            report.level_pixels = self.search_windows(args.level, level_size, frame_size)?;
+            report.rois = self.rois.len();
+            self.decode_chain(args.frame, level_size, frame_size, out)?;
+            let found = self.tracker.all_tracks_found(detection_pairs(out));
+            if !found && tracking.loss_search == LossSearch::SameFrame {
+                self.tracker
+                    .escalate_to_full_search(FullSearchReason::TrackLost);
+                report.level_pixels += self.search_full(args.level, level_size)?;
+                self.decode_chain(args.frame, level_size, frame_size, out)?;
+            }
+        } else {
+            self.rois.clear();
+            report.level_pixels = self.search_full(args.level, level_size)?;
+            self.decode_chain(args.frame, level_size, frame_size, out)?;
+        }
+        report.candidate_quads = self.level_quads.items.len();
+        report.update = self.tracker.update(detection_pairs(out));
+        report.plan = self.tracker.plan();
+        report.tracks = self.tracker.tracks().len();
+        Ok(report)
+    }
+
+    fn search_full(&mut self, level: &FrameLease, size: (u32, u32)) -> EidosResult<u64> {
+        self.mask_prep.apply_runs_into(level, &mut self.runs)?;
+        self.quad_finder
+            .apply_runs_into(&self.runs, &mut self.level_quads)?;
+        Ok(u64::from(size.0) * u64::from(size.1))
+    }
+
+    /// Fills `rois` with the level windows of the tracker's windows, grown
+    /// by the band and merged until disjoint, and searches them into
+    /// `level_quads`. Returns the pixels thresholded.
+    fn search_windows(
+        &mut self,
+        level: &FrameLease,
+        level_size: (u32, u32),
+        frame_size: (u32, u32),
+    ) -> EidosResult<u64> {
+        let band = self.mask_prep.radius() as u32 + BAND_SLACK;
+        let scale_x = level_size.0 as f32 / frame_size.0.max(1) as f32;
+        let scale_y = level_size.1 as f32 / frame_size.1.max(1) as f32;
+        self.rois.clear();
+        for roi in self.tracker.rois() {
+            let x0 = ((roi.x0 * scale_x).floor() as u32).saturating_sub(band);
+            let y0 = ((roi.y0 * scale_y).floor() as u32).saturating_sub(band);
+            let x1 = ((roi.x1 * scale_x).ceil() as u32)
+                .saturating_add(band)
+                .min(level_size.0);
+            let y1 = ((roi.y1 * scale_y).ceil() as u32)
+                .saturating_add(band)
+                .min(level_size.1);
+            if x1 > x0 && y1 > y0 {
+                self.rois.push(FrameRoi {
+                    x: x0,
+                    y: y0,
+                    width: x1 - x0,
+                    height: y1 - y0,
+                });
+            }
+        }
+        merge_overlapping(&mut self.rois);
+        self.level_quads.items.clear();
+        let mut pixels = 0u64;
+        for roi in &self.rois {
+            pixels += u64::from(roi.width) * u64::from(roi.height);
+            self.mask_prep
+                .apply_runs_roi_into(level, *roi, &mut self.runs)?;
+            self.quad_finder
+                .apply_runs_into(&self.runs, &mut self.roi_quads)?;
+            let interior = Interior::of(*roi, level_size, band);
+            for quad in &self.roi_quads.items {
+                if !quad.corners.iter().all(|c| interior.contains(c.x, c.y)) {
+                    continue;
+                }
+                let mut quad = *quad;
+                for corner in &mut quad.corners {
+                    corner.x += roi.x as i32;
+                    corner.y += roi.y as i32;
+                }
+                self.level_quads.items.push(quad);
+            }
+        }
+        Ok(pixels)
+    }
+
+    fn decode_chain(
+        &mut self,
+        frame: &FrameLease,
+        level_size: (u32, u32),
+        frame_size: (u32, u32),
+        out: &mut TrackedTagOutput,
+    ) -> EidosResult<()> {
+        rescale_quads_subpixel(
+            &self.level_quads,
+            (level_size.0 as usize, level_size.1 as usize),
+            (frame_size.0 as usize, frame_size.1 as usize),
+            self.edge_offset,
+            &mut self.subpixel,
+        );
+        self.decoder.apply_subpixel_into(
+            DecodeSubpixelQuadsArgs {
+                frame,
+                quads: &self.subpixel,
+            },
+            &mut self.decoded,
+            &mut self.decoded_corners,
+        )?;
+        self.validator.apply_subpixel_into(
+            MarkerValidateSubpixelArgs {
+                frame,
+                detections: &self.decoded,
+                corners: &self.decoded_corners,
+            },
+            &mut out.validated,
+            &mut out.corners,
+        )?;
+        self.refiner.apply_corners_into(
+            CornerRefineCornersArgs {
+                frame,
+                corners: &out.corners,
+            },
+            &mut out.refined,
+        )
+    }
+}
+
+/// `(id, refined corners)` of the kept detections.
+fn detection_pairs(
+    out: &TrackedTagOutput,
+) -> impl Iterator<Item = (u32, [eidos_aruco::PointF; 4])> + Clone + '_ {
+    out.validated
+        .kept
+        .items
+        .iter()
+        .zip(&out.refined.items)
+        .map(|(detection, refined)| (detection.id, refined.corners))
+}
+
+fn size_of_frame(frame: &FrameLease) -> (u32, u32) {
+    let resolution = frame.meta().format.resolution;
+    (resolution.width.get(), resolution.height.get())
+}
+
+/// The trusted interior of a window, window pixels: `band` in from every
+/// edge that is not a level edge.
+struct Interior {
+    x0: i32,
+    y0: i32,
+    x1: i32,
+    y1: i32,
+}
+
+impl Interior {
+    fn of(roi: FrameRoi, level: (u32, u32), band: u32) -> Self {
+        let band = band as i32;
+        let (w, h) = (roi.width as i32, roi.height as i32);
+        Self {
+            x0: if roi.x > 0 { band } else { 0 },
+            y0: if roi.y > 0 { band } else { 0 },
+            x1: if roi.x + roi.width < level.0 {
+                w - band
+            } else {
+                w
+            },
+            y1: if roi.y + roi.height < level.1 {
+                h - band
+            } else {
+                h
+            },
+        }
+    }
+
+    fn contains(&self, x: i32, y: i32) -> bool {
+        x >= self.x0 && x < self.x1 && y >= self.y0 && y < self.y1
+    }
+}
+
+/// Merges overlapping windows into their bounding box until none overlap.
+/// In place, no allocation.
+fn merge_overlapping(rois: &mut Vec<FrameRoi>) {
+    let overlap = |a: &FrameRoi, b: &FrameRoi| {
+        a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height
+    };
+    'restart: loop {
+        for i in 0..rois.len() {
+            for j in i + 1..rois.len() {
+                if overlap(&rois[i], &rois[j]) {
+                    let (a, b) = (rois[i], rois[j]);
+                    let x0 = a.x.min(b.x);
+                    let y0 = a.y.min(b.y);
+                    let x1 = (a.x + a.width).max(b.x + b.width);
+                    let y1 = (a.y + a.height).max(b.y + b.height);
+                    rois[i] = FrameRoi {
+                        x: x0,
+                        y: y0,
+                        width: x1 - x0,
+                        height: y1 - y0,
+                    };
+                    rois.swap_remove(j);
+                    continue 'restart;
+                }
+            }
+        }
+        break;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn roi(x: u32, y: u32, width: u32, height: u32) -> FrameRoi {
+        FrameRoi {
+            x,
+            y,
+            width,
+            height,
+        }
+    }
+
+    #[test]
+    fn overlapping_windows_merge_until_disjoint() {
+        let mut rois = vec![roi(0, 0, 10, 10), roi(20, 0, 10, 10), roi(9, 9, 12, 2)];
+        merge_overlapping(&mut rois);
+        assert_eq!(rois, [roi(0, 0, 30, 11)]);
+        // Touching is not overlapping.
+        let mut rois = vec![roi(0, 0, 10, 10), roi(10, 0, 10, 10)];
+        merge_overlapping(&mut rois);
+        assert_eq!(rois.len(), 2);
+    }
+
+    #[test]
+    fn the_interior_skips_the_band_except_at_level_edges() {
+        let inner = Interior::of(roi(10, 10, 40, 30), (100, 100), 5);
+        assert!(inner.contains(5, 5) && inner.contains(34, 24));
+        assert!(!inner.contains(4, 10) && !inner.contains(35, 10) && !inner.contains(10, 25));
+        let corner = Interior::of(roi(0, 0, 40, 30), (40, 30), 5);
+        assert!(corner.contains(0, 0) && corner.contains(39, 29));
+    }
+}
