@@ -66,6 +66,14 @@
 //! the marker's own top-left corner, so on a real video the count is 0;
 //! `--max-order-shifts N` makes the run fail above `N`.
 //!
+//! `--track` also runs the tracked detector (`TrackedTagDetector`: full
+//! search every `--full-every N` frames, windows around predicted tags in
+//! between) on every frame, once per comma-separated `N`, and scores it
+//! against the full-search output of the same frame: misses per tag and the
+//! longest miss run, new-tag latency, extra detections, the corner error
+//! distribution, and per-frame cost of tracked and full-search frames (see
+//! `track.rs`; `--track-check` fails the run when a criterion fails).
+//!
 //! Pin it to one core (`taskset -c N`) for timing. The video is read frame by
 //! frame, so it never has to fit in memory; `--runs N` reads it N times and
 //! times every pass (accuracy is from the first). `--sha256-prefix` checks
@@ -111,6 +119,8 @@ mod detail;
 mod order;
 #[path = "aruco_video_staged/reference.rs"]
 mod reference;
+#[path = "aruco_video_staged/track.rs"]
+mod track;
 
 use reference::{Corners, Loss, ReferenceTag, load_reference_csv, mean_corner_error};
 
@@ -178,6 +188,8 @@ struct Args {
     stage_detail: Option<PathBuf>,
     /// Frame rate for the frames' stream-relative timestamps.
     fps: Option<f64>,
+    /// `--track`: tracked detection against full search.
+    track: track::TrackArgs,
 }
 
 const USAGE: &str = "aruco_video_staged --video RAW --width W --height H [--stride S] \
@@ -188,7 +200,7 @@ const USAGE: &str = "aruco_video_staged --video RAW --width W --height H [--stri
 [--weak-refine none|default|single] [--dark-border on|off] [--max-correction BITS] \
 [--error-correction-percent P] [--jsonl OUT] [--quads OUT] [--losses OUT] [--unmatched OUT] \
 [--unmatched-crops DIR] [--sha256-prefix HEX] [--stage-repeat N] [--max-order-shifts N] \
-[--stage-detail OUT.jsonl] [--fps F]";
+[--stage-detail OUT.jsonl] [--fps F] [TRACK OPTIONS]";
 
 fn parse_args() -> BoxResult<Args> {
     let mut video = None;
@@ -226,6 +238,7 @@ fn parse_args() -> BoxResult<Args> {
         max_order_shifts: None,
         stage_detail: None,
         fps: None,
+        track: track::TrackArgs::default(),
     };
     let mut iter = std::env::args().skip(1);
     while let Some(arg) = iter.next() {
@@ -321,10 +334,15 @@ fn parse_args() -> BoxResult<Args> {
             "--stage-detail" => args.stage_detail = Some(PathBuf::from(value("--stage-detail")?)),
             "--fps" => args.fps = Some(value("--fps")?.parse()?),
             "--help" | "-h" => {
-                println!("{USAGE}");
+                println!("{USAGE}\nTRACK OPTIONS: {}", track::TRACK_USAGE);
                 std::process::exit(0);
             }
-            other => return Err(format!("unknown argument {other}\n{USAGE}").into()),
+            other => {
+                let mut next = |name: &str| -> BoxResult<String> { Ok(value(name)?) };
+                if !track::parse_track_arg(&mut args.track, other, &mut next)? {
+                    return Err(format!("unknown argument {other}\n{USAGE}").into());
+                }
+            }
         }
     }
     args.video = video.ok_or("--video is required")?;
@@ -921,9 +939,17 @@ fn main() -> BoxResult<()> {
         Some(path) => Some(detail::StageDetail::create(path)?),
         None => None,
     };
+    let mut track_bench = if args.track.enabled {
+        Some(track::TrackBench::new(&args)?)
+    } else {
+        None
+    };
     let wall = Instant::now();
 
     for run in 0..args.runs {
+        if let Some(track) = track_bench.as_mut() {
+            track.start_run();
+        }
         let mut file = BufReader::with_capacity(frame_bytes * 2, fs::File::open(&args.video)?);
         let mut index = 0usize;
         let mut processed = 0usize;
@@ -1054,6 +1080,9 @@ fn main() -> BoxResult<()> {
                     &mut outputs,
                 )?;
             }
+            if let Some(track) = track_bench.as_mut() {
+                track.frame(index, &frame, args.level, &pipeline, run == 0)?;
+            }
             index += 1;
             processed += 1;
             last_frame = Some(frame);
@@ -1093,6 +1122,9 @@ fn main() -> BoxResult<()> {
         reference.is_some(),
         wall_s,
     );
+    if let Some(track) = track_bench {
+        track.finish(accuracy.frames)?;
+    }
     if let (Some(detail), Some(path)) = (stage_detail, &args.stage_detail) {
         detail.finish(path)?;
     }
