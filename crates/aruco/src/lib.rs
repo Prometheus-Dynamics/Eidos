@@ -45,7 +45,7 @@
 //! without it the crate does not link rayon.
 
 pub use eidos_calibration::{
-    CameraCalibration, CameraExtrinsics, CameraIntrinsics, DistortionCoefficients, FieldLayout,
+    CalibrationStatus, CameraCalibration, CameraExtrinsics, CameraIntrinsics, DistortionCoefficients, FieldLayout,
     FieldPose, FieldPoseConfig, FieldTag, FieldTagPose, LensModel, PnpRefineConfig, PoseCandidate,
     SquarePoseSolution,
 };

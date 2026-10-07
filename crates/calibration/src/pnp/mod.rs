@@ -31,6 +31,13 @@ use eidos_core::prelude::*;
 /// inputs give errors at rounding level, whose ratio means nothing.
 pub const AMBIGUITY_ERROR_FLOOR_PX: f64 = 1e-6;
 
+/// Damping past which a refinement stops: no step that small lowers the
+/// cost, so the pose is at a minimum (to rounding).
+const MAX_LAMBDA: f64 = 1e8;
+
+/// Relative cost decrease below which a refinement has converged.
+const CONVERGED_IMPROVEMENT: f64 = 1e-10;
+
 /// Levenberg-Marquardt refinement of a pose against pixels.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PnpRefineConfig {
@@ -116,15 +123,18 @@ pub fn square_object_corners(side: f64) -> [Point3; 4] {
 
 /// The pose of a square of edge `side` (in the units the pose's translation
 /// comes out in) from its corners in pixels of the distorted image, in the
-/// order of [`square_object_corners`]. `None` when a corner has no ray in
-/// the lens model or the corners are degenerate.
+/// order of [`square_object_corners`]. `None` when the calibration is
+/// [`crate::CalibrationStatus::Uncalibrated`], a corner has no ray in the
+/// lens model, or the corners are degenerate.
 pub fn solve_square_pnp(
     corners: &[PixelCoordinate; 4],
     side: f64,
     calibration: &CameraCalibration,
     refine: PnpRefineConfig,
 ) -> Option<SquarePoseSolution> {
-    if !(side.is_finite() && side > 0.0) {
+    if !(side.is_finite() && side > 0.0)
+        || calibration.status() == crate::CalibrationStatus::Uncalibrated
+    {
         return None;
     }
     let mut normalized = [Point2::default(); 4];
@@ -342,7 +352,7 @@ pub fn refine_pose_lm(
             }
             let Some(step) = solve_6x6(damped) else {
                 lambda *= 10.0;
-                if lambda > 1e12 {
+                if lambda > MAX_LAMBDA {
                     break 'outer;
                 }
                 continue;
@@ -356,15 +366,25 @@ pub fn refine_pose_lm(
                     cost = candidate_cost;
                     iterations += 1;
                     lambda = (lambda * 0.1).max(1e-12);
-                    let step_norm = step.iter().map(|v| v * v).sum::<f64>().sqrt();
-                    if step_norm < 1e-12 || improvement <= 1e-15 * (1.0 + cost) {
+                    // Converged: the step no longer moves the pose, the
+                    // cost no longer falls, or the points fit exactly.
+                    let t = &pose.translation;
+                    let scale = 1.0 + (t.x * t.x + t.y * t.y + t.z * t.z).sqrt();
+                    let rotation_step =
+                        (step[0] * step[0] + step[1] * step[1] + step[2] * step[2]).sqrt();
+                    let translation_step =
+                        (step[3] * step[3] + step[4] * step[4] + step[5] * step[5]).sqrt();
+                    if (rotation_step < 1e-10 && translation_step < 1e-10 * scale)
+                        || improvement <= CONVERGED_IMPROVEMENT * cost
+                        || cost <= 1e-20 * object.len() as f64
+                    {
                         break 'outer;
                     }
                     break;
                 }
                 _ => {
                     lambda *= 10.0;
-                    if lambda > 1e12 {
+                    if lambda > MAX_LAMBDA {
                         break 'outer;
                     }
                 }

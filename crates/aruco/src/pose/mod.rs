@@ -21,10 +21,10 @@ use crate::{
     ArucoDetection2d, ArucoDetections, ArucoQuad, EidosResult, PointF, PointI, RefinedCorners,
 };
 use eidos_calibration::{
-    CalibrationPointPair, CameraCalibration, CameraExtrinsics, FieldLayout, FieldPose,
-    FieldPoseConfig, FieldPoseSolver, Homography3, PixelCoordinate, PnpRefineConfig, Point2,
-    Point3, RotationMatrix3, Se3Transform, SquarePoseSolution, TagCorners, estimate_homography,
-    project_camera_point, solve_square_pnp, unproject_pixel,
+    CalibrationPointPair, CalibrationStatus, CameraCalibration, CameraExtrinsics, FieldLayout,
+    FieldPose, FieldPoseConfig, FieldPoseSolver, Homography3, PixelCoordinate, PnpRefineConfig,
+    Point2, Point3, RotationMatrix3, Se3Transform, SquarePoseSolution, TagCorners,
+    estimate_homography, project_camera_point, solve_square_pnp, unproject_pixel,
 };
 use eidos_core::EidosError;
 
@@ -100,14 +100,26 @@ impl TagPoseSolution {
     }
 }
 
+/// The solutions of one frame's detections.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct TagPoseSolutions {
+    /// [`CalibrationStatus::Uncalibrated`] when the calibration was not
+    /// usable ([`CameraCalibration::status`]): nothing was solved and
+    /// `items` is empty. Without intrinsics there are no metric or angular
+    /// poses to report, so none are guessed.
+    pub status: CalibrationStatus,
     pub items: Vec<TagPoseSolution>,
 }
 
 fn tag_size_error() -> EidosError {
     EidosError::InvalidFrameDescriptor {
         reason: "ArUco tag size must be positive",
+    }
+}
+
+fn uncalibrated_error() -> EidosError {
+    EidosError::InvalidFrameDescriptor {
+        reason: "tag pose needs a calibrated camera (positive, finite fx and fy)",
     }
 }
 
@@ -179,9 +191,14 @@ impl TagPoseEstimator {
         self.refine
     }
 
+    /// Poses from the detections' integer corners. Errors when the
+    /// calibration is uncalibrated ([`CameraCalibration::status`]).
     pub fn apply(&mut self, args: PoseArgs<'_>) -> EidosResult<&TagPoses> {
         if self.tag_size_meters <= 0.0 {
             return Err(tag_size_error());
+        }
+        if args.calibration.status() == CalibrationStatus::Uncalibrated {
+            return Err(uncalibrated_error());
         }
         self.poses.items.clear();
         let side = f64::from(self.tag_size_meters);
@@ -205,6 +222,7 @@ impl TagPoseEstimator {
     /// [`crate::CornerRefiner`] output) replaces the integer quad of
     /// `args.detections.items[i]`. Writes into caller-held `poses`, without
     /// allocating once `poses.items` has grown to the detection count.
+    /// Errors when the calibration is uncalibrated.
     pub fn apply_refined_into(
         &mut self,
         args: RefinedPoseArgs<'_>,
@@ -212,6 +230,9 @@ impl TagPoseEstimator {
     ) -> EidosResult<()> {
         if self.tag_size_meters <= 0.0 {
             return Err(tag_size_error());
+        }
+        if args.calibration.status() == CalibrationStatus::Uncalibrated {
+            return Err(uncalibrated_error());
         }
         if args.corners.items.len() != args.detections.items.len() {
             return Err(corner_count_error());
@@ -238,7 +259,8 @@ impl TagPoseEstimator {
     /// ambiguity) into caller-held `out`, from the refined corners when
     /// `args.corners` is given. A detection without a solution is left
     /// out. No allocation once `out.items` has grown to the detection
-    /// count.
+    /// count. An uncalibrated camera is no error: `out.status` says so and
+    /// `out.items` stays empty.
     pub fn apply_solutions_into(
         &mut self,
         args: TagCornersArgs<'_>,
@@ -248,6 +270,12 @@ impl TagPoseEstimator {
             return Err(tag_size_error());
         }
         out.items.clear();
+        out.status = args.calibration.status();
+        if out.status == CalibrationStatus::Uncalibrated {
+            // Still reject mismatched corners, as a calibrated call would.
+            let _checked = detection_corners(&args)?;
+            return Ok(());
+        }
         let side = f64::from(self.tag_size_meters);
         for (id, corners) in detection_corners(&args)? {
             if let Some(solution) = solve_square_pnp(&corners, side, args.calibration, self.refine)

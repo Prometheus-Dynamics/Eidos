@@ -39,6 +39,54 @@ const FISHEYE_MAX_THETA: f64 = core::f64::consts::FRAC_PI_2 - 1e-6;
 /// Newton steps of the inverses; each converges in a handful.
 const NEWTON_STEPS: usize = 24;
 
+/// Whether a [`CameraCalibration`] describes a camera.
+///
+/// Pose needs the intrinsics: without them corners give neither metric
+/// translations nor angles. A calibration whose focal lengths are not
+/// positive and finite (as the pose nodes' defaults, 0), or with a
+/// non-finite principal point, skew or distortion coefficient, is
+/// [`CalibrationStatus::Uncalibrated`], and the pose solvers then report
+/// that instead of solving.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum CalibrationStatus {
+    /// No usable calibration: nothing was solved.
+    #[default]
+    Uncalibrated,
+    /// The calibration was usable and the solve ran.
+    Calibrated,
+}
+
+impl CalibrationStatus {
+    /// `"calibrated"` or `"uncalibrated"`.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Uncalibrated => "uncalibrated",
+            Self::Calibrated => "calibrated",
+        }
+    }
+}
+
+impl CameraCalibration {
+    /// See [`CalibrationStatus`].
+    pub fn status(&self) -> CalibrationStatus {
+        let k = self.intrinsics;
+        let d = self.distortion;
+        let focal = |f: f64| f.is_finite() && f > 0.0;
+        let coefficients = [d.k1, d.k2, d.k3, d.k4, d.k5, d.k6, d.p1, d.p2];
+        if focal(k.fx)
+            && focal(k.fy)
+            && k.cx.is_finite()
+            && k.cy.is_finite()
+            && k.skew.is_finite()
+            && coefficients.iter().all(|c| c.is_finite())
+        {
+            CalibrationStatus::Calibrated
+        } else {
+            CalibrationStatus::Uncalibrated
+        }
+    }
+}
+
 /// [`distort_norm`] and its Jacobian with respect to the undistorted point.
 pub fn distort_norm_with_jacobian(
     point: Point2,

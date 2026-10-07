@@ -812,3 +812,39 @@ fn field_layout_parses_the_text_description() {
         Err(FieldLayoutParseError::InvalidValue { line: 1 })
     );
 }
+
+#[test]
+fn an_uncalibrated_camera_is_reported_not_solved() {
+    let uncalibrated = CameraCalibration {
+        intrinsics: CameraIntrinsics::new(0.0, 0.0, 0.0, 0.0),
+        distortion: DistortionCoefficients::default(),
+        undistort_iters: 5,
+        lens_model: LensModel::Fisheye,
+    };
+    assert_eq!(uncalibrated.status(), CalibrationStatus::Uncalibrated);
+    assert_eq!(fisheye_camera().status(), CalibrationStatus::Calibrated);
+    let mut nan = pinhole_camera();
+    nan.distortion.k2 = f64::NAN;
+    assert_eq!(nan.status(), CalibrationStatus::Uncalibrated);
+
+    let layout = room_layout();
+    let truth = camera_in_room([2.0, 2.0, 0.8], 0.25, 0.05);
+    let mut rng = Rng(0x5eed_0008);
+    let observations = observe(&layout, &truth, &fisheye_camera(), &mut rng, 0.2);
+    assert!(
+        solve_square_pnp(
+            &observations[0].corners,
+            0.165,
+            &uncalibrated,
+            Default::default()
+        )
+        .is_none()
+    );
+    let mut solver = FieldPoseSolver::new(layout, FieldPoseConfig::default());
+    let mut out = FieldPose::default();
+    assert!(solver.solve_into(&observations, &fisheye_camera(), None, &mut out));
+    assert_eq!(out.status, CalibrationStatus::Calibrated);
+    assert!(!solver.solve_into(&observations, &uncalibrated, None, &mut out));
+    assert_eq!(out.status, CalibrationStatus::Uncalibrated);
+    assert!(!out.valid && out.tags.is_empty());
+}

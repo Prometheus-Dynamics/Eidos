@@ -10,10 +10,11 @@ use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 
 use eidos_aruco::{
-    ArucoDetection2d, ArucoDetections, ArucoQuad, CameraCalibration, CameraExtrinsics,
-    CameraIntrinsics, DistortionCoefficients, FieldLayout, FieldPose, FieldPoseArgs,
-    FieldPoseConfig, FieldPoseEstimator, FieldTag, LensModel, PointF, PointI, RefinedCorners,
-    RefinedPoseArgs, RefinedQuad, TagCornersArgs, TagPoseEstimator, TagPoseSolutions, TagPoses,
+    ArucoDetection2d, ArucoDetections, ArucoQuad, CalibrationStatus, CameraCalibration,
+    CameraExtrinsics, CameraIntrinsics, DistortionCoefficients, FieldLayout, FieldPose,
+    FieldPoseArgs, FieldPoseConfig, FieldPoseEstimator, FieldTag, LensModel, PointF, PointI,
+    RefinedCorners, RefinedPoseArgs, RefinedQuad, TagCornersArgs, TagPoseEstimator,
+    TagPoseSolutions, TagPoses,
 };
 use eidos_calibration::{
     RodriguesVector, RotationMatrix3, Se3Transform, Translation3, project_camera_point_checked,
@@ -300,4 +301,58 @@ fn integer_corner_path_matches_the_refined_path_on_integer_corners() {
             )
             .is_err()
     );
+}
+
+#[test]
+fn an_uncalibrated_camera_is_reported_by_status_or_error() {
+    let calibrated = fisheye();
+    let layout = wall_layout();
+    let (_, detections, corners) = frame(&layout, &calibrated, 0);
+    let uncalibrated = CameraCalibration {
+        intrinsics: CameraIntrinsics::new(0.0, 0.0, 0.0, 0.0),
+        ..calibrated
+    };
+    let mut estimator = TagPoseEstimator::new(SIDE as f32);
+    let mut solutions = TagPoseSolutions::default();
+    let args = |calibration| TagCornersArgs {
+        detections: &detections,
+        corners: Some(&corners),
+        calibration,
+    };
+    estimator
+        .apply_solutions_into(args(&calibrated), &mut solutions)
+        .expect("calibrated");
+    assert_eq!(solutions.status, CalibrationStatus::Calibrated);
+    assert_eq!(solutions.items.len(), 4);
+    estimator
+        .apply_solutions_into(args(&uncalibrated), &mut solutions)
+        .expect("uncalibrated is a status, not an error");
+    assert_eq!(solutions.status, CalibrationStatus::Uncalibrated);
+    assert!(solutions.items.is_empty());
+    let mut poses = TagPoses::default();
+    assert!(
+        estimator
+            .apply_refined_into(
+                RefinedPoseArgs {
+                    detections: &detections,
+                    corners: &corners,
+                    calibration: &uncalibrated,
+                },
+                &mut poses,
+            )
+            .is_err()
+    );
+    let mut field = FieldPoseEstimator::new(layout, FieldPoseConfig::default());
+    let mut pose = FieldPose::default();
+    field
+        .apply_into(
+            FieldPoseArgs {
+                tags: args(&uncalibrated),
+                extrinsics: None,
+            },
+            &mut pose,
+        )
+        .expect("field");
+    assert_eq!(pose.status, CalibrationStatus::Uncalibrated);
+    assert!(!pose.valid);
 }

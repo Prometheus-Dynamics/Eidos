@@ -22,11 +22,11 @@
 //! it makes no allocation.
 
 use crate::{
-    CameraCalibration, PixelCoordinate, PnpRefineConfig, Point3, Quaternion, RobustLoss,
-    RotationMatrix3, Se3Transform, SquarePoseSolution, Translation3, project_camera_point_checked,
-    quaternion_from_rotation_matrix, refine_pose_lm, rotation_angle_between,
-    rotation_matrix_from_quaternion, se3_compose, se3_identity, se3_inverse, solve_square_pnp,
-    square_object_corners, transform_point,
+    CalibrationStatus, CameraCalibration, PixelCoordinate, PnpRefineConfig, Point3, Quaternion,
+    RobustLoss, RotationMatrix3, Se3Transform, SquarePoseSolution, Translation3,
+    project_camera_point_checked, quaternion_from_rotation_matrix, refine_pose_lm,
+    rotation_angle_between, rotation_matrix_from_quaternion, se3_compose, se3_identity,
+    se3_inverse, solve_square_pnp, square_object_corners, transform_point,
 };
 #[allow(unused_imports)]
 use eidos_core::prelude::*;
@@ -242,6 +242,10 @@ pub struct FieldTagPose {
 /// The camera pose in the field from all seen tags.
 #[derive(Clone, Debug, PartialEq)]
 pub struct FieldPose {
+    /// [`CalibrationStatus::Uncalibrated`] when the solve had no usable
+    /// calibration: nothing was solved, `valid` is false and `tags` is
+    /// empty.
+    pub status: CalibrationStatus,
     /// A pose was found; the poses below are meaningless otherwise.
     pub valid: bool,
     /// The field in the camera's optical frame.
@@ -258,8 +262,8 @@ pub struct FieldPose {
     /// With one inlier tag, that tag's own ambiguity
     /// ([`SquarePoseSolution::ambiguity`]); with more, the root mean square
     /// (truncated) error ratio of the chosen camera hypothesis to the best
-    /// one rotated more than 5 degrees from it, both refined on all tags (0
-    /// when every hypothesis agrees).
+    /// one rotated more than 5 degrees from it, over all tags, before the
+    /// final refinement (0 when every hypothesis agrees).
     pub ambiguity: f64,
     /// Seen tags with an id the layout does not have.
     pub unknown_tags: u32,
@@ -272,6 +276,7 @@ pub struct FieldPose {
 impl Default for FieldPose {
     fn default() -> Self {
         Self {
+            status: CalibrationStatus::Uncalibrated,
             valid: false,
             camera_from_field: se3_identity(),
             field_from_camera: se3_identity(),
@@ -308,14 +313,19 @@ pub struct FieldPoseSolver {
     image: Vec<PixelCoordinate>,
     /// Camera hypotheses and their scores.
     hypotheses: Vec<(Se3Transform, f64)>,
-    refined: Vec<(Se3Transform, f64)>,
+    /// Refined hypotheses: the pose, its score and where it started.
+    refined: Vec<(Se3Transform, f64, Se3Transform)>,
 }
 
-/// Camera hypotheses refined jointly before choosing one.
+/// Distinct camera hypotheses refined jointly before choosing one.
 const REFINED_HYPOTHESES: usize = 4;
 
-/// Two camera poses a joint refinement would not tell apart.
-fn same_pose(a: &Se3Transform, b: &Se3Transform) -> bool {
+/// Levenberg-Marquardt steps of each hypothesis's screening refinement.
+const SCREEN_ITERATIONS: u32 = 8;
+
+/// Two camera poses within 2 degrees and 2 % of their distance from the
+/// field origin: a joint refinement takes them to the same minimum.
+fn near_pose(a: &Se3Transform, b: &Se3Transform) -> bool {
     let dx = a.translation.x - b.translation.x;
     let dy = a.translation.y - b.translation.y;
     let dz = a.translation.z - b.translation.z;
@@ -324,8 +334,8 @@ fn same_pose(a: &Se3Transform, b: &Se3Transform) -> bool {
         + a.translation.z * a.translation.z)
         .sqrt()
         .max(1e-9);
-    rotation_angle_between(&a.rotation, &b.rotation) < 1e-3
-        && (dx * dx + dy * dy + dz * dz).sqrt() < 1e-3 * scale
+    rotation_angle_between(&a.rotation, &b.rotation) < 2f64.to_radians()
+        && (dx * dx + dy * dy + dz * dz).sqrt() < 0.02 * scale
 }
 
 impl FieldPoseSolver {
@@ -373,7 +383,8 @@ impl FieldPoseSolver {
 
     /// Solves the camera pose from `observations` into `out` (whose tag
     /// list is reused: grow it once with `out.tags.reserve`). Returns
-    /// `out.valid`.
+    /// `out.valid`. An uncalibrated `calibration` sets `out.status` to
+    /// [`CalibrationStatus::Uncalibrated`] and solves nothing.
     pub fn solve_into(
         &mut self,
         observations: &[TagCorners],
@@ -381,6 +392,7 @@ impl FieldPoseSolver {
         extrinsics: Option<&CameraExtrinsics>,
         out: &mut FieldPose,
     ) -> bool {
+        out.status = calibration.status();
         out.valid = false;
         out.camera_from_field = se3_identity();
         out.field_from_camera = se3_identity();
@@ -392,6 +404,9 @@ impl FieldPoseSolver {
         out.unsolved_tags = 0;
         out.tags.clear();
         self.solved.clear();
+        if out.status == CalibrationStatus::Uncalibrated {
+            return false;
+        }
 
         // 1. Each known tag on its own.
         for observation in observations {
@@ -451,8 +466,10 @@ impl FieldPoseSolver {
             }
         }
         self.hypotheses.sort_unstable_by(|a, b| a.1.total_cmp(&b.1));
-        let robust = PnpRefineConfig {
-            max_iterations: self.config.max_iterations,
+        // One tag's two hypotheses are its own refined poses already.
+        let single_tag = out.tags.len() == 1;
+        let screen = PnpRefineConfig {
+            max_iterations: self.config.max_iterations.min(SCREEN_ITERATIONS),
             loss: RobustLoss::Cauchy { c: threshold },
         };
         self.refined.clear();
@@ -460,33 +477,52 @@ impl FieldPoseSolver {
             if self.refined.len() >= REFINED_HYPOTHESES {
                 break;
             }
-            let (hypothesis, _) = self.hypotheses[index];
-            let pose = refine_pose_lm(&self.object, &self.image, calibration, hypothesis, robust)
-                .map_or(hypothesis, |refined| refined.camera_from_object);
-            if self
-                .refined
-                .iter()
-                .any(|(other, _)| same_pose(other, &pose))
-            {
+            let (hypothesis, initial_score) = self.hypotheses[index];
+            // A hypothesis next to one already refined would refine to the
+            // same pose.
+            if self.refined.iter().any(|(other, _, start)| {
+                near_pose(start, &hypothesis) || near_pose(other, &hypothesis)
+            }) {
                 continue;
             }
-            let score = self.hypothesis_score(&pose, calibration, truncation);
-            self.refined.push((pose, score));
+            let (pose, score) = if single_tag {
+                (hypothesis, initial_score)
+            } else {
+                let pose =
+                    refine_pose_lm(&self.object, &self.image, calibration, hypothesis, screen)
+                        .map_or(hypothesis, |refined| refined.camera_from_object);
+                (pose, self.hypothesis_score(&pose, calibration, truncation))
+            };
+            self.refined.push((pose, score, hypothesis));
+            // A pose that already explains every tag ends the search.
+            if !single_tag {
+                self.update_tag_errors(&pose, calibration, out);
+                if out.tags.iter().all(|tag| tag.field_rms_px <= threshold) {
+                    break;
+                }
+            }
         }
-        let Some(&(mut camera_from_field, best_score)) =
+        let Some(&(mut camera_from_field, best_score, _)) =
             self.refined.iter().min_by(|a, b| a.1.total_cmp(&b.1))
         else {
             return false;
         };
-        // The best refined hypothesis that disagrees with the chosen one.
+        // The best hypothesis, refined or not, that disagrees with the
+        // chosen one.
+        let disagrees = |pose: &Se3Transform| {
+            rotation_angle_between(&pose.rotation, &camera_from_field.rotation) > 5f64.to_radians()
+        };
         let rival_score = self
             .refined
             .iter()
-            .filter(|(pose, _)| {
-                rotation_angle_between(&pose.rotation, &camera_from_field.rotation)
-                    > 5f64.to_radians()
-            })
-            .map(|(_, score)| *score)
+            .filter(|(pose, _, _)| disagrees(pose))
+            .map(|(_, score, _)| *score)
+            .chain(
+                self.hypotheses
+                    .iter()
+                    .filter(|(pose, _)| disagrees(pose))
+                    .map(|(_, score)| *score),
+            )
             .fold(f64::INFINITY, f64::min);
 
         // 3. Refine on the tags that pose explains (Huber), until the
@@ -497,7 +533,7 @@ impl FieldPoseSolver {
                 delta: self.config.huber_delta_px.max(1e-6),
             },
         };
-        for _round in 0..3 {
+        for round in 0..3 {
             self.update_tag_errors(&camera_from_field, calibration, out);
             let mut changed = false;
             self.object.clear();
@@ -515,6 +551,10 @@ impl FieldPoseSolver {
             if self.object.is_empty() {
                 return false;
             }
+            // Settled (or a lone tag, whose own refinement this was).
+            if (round > 0 && !changed) || single_tag {
+                break;
+            }
             if let Some(refined) = refine_pose_lm(
                 &self.object,
                 &self.image,
@@ -523,9 +563,6 @@ impl FieldPoseSolver {
                 joint,
             ) {
                 camera_from_field = refined.camera_from_object;
-            }
-            if !changed {
-                break;
             }
         }
         self.update_tag_errors(&camera_from_field, calibration, out);
