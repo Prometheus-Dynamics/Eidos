@@ -254,6 +254,7 @@ operation_ids! {
     DetectorArucoMaskPrep = 10_000,
     DetectorCandidateQuadFinder = 10_001,
     DetectorAruco = 10_002,
+    DetectorTrackedTags = 10_003,
     DrawPrimitives = 11_000,
     DrawMaskOverlayReplace = 11_001,
     DrawMaskOverlaySourceOver = 11_002,

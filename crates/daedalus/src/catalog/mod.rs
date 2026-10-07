@@ -89,7 +89,9 @@ pub fn share(kind: IoKind, payload: &Payload) -> Option<Payload> {
 /// Operations whose nodes this crate writes by hand rather than generating
 /// them: the ArUco stages (`crate::aruco`, which pick a pyramid level and
 /// rescale coordinates to the full frame) and the detector (the
-/// `eidos:detectors.aruco` node group).
+/// `eidos:detectors.aruco` node group), and the tracked detector
+/// (`eidos:detectors.tracked_detect` and its `eidos:detectors.aruco_tracked`
+/// group).
 pub const HAND_WRITTEN: &[&str] = &[
     "aruco.mask_prep",
     "aruco.mask_prep_runs",
@@ -100,6 +102,8 @@ pub const HAND_WRITTEN: &[&str] = &[
     "aruco.refine",
     "aruco.pose",
     "detectors.aruco",
+    "detectors.tracked_detect",
+    "detectors.aruco_tracked",
 ];
 
 /// Hand-written nodes with no catalog operation behind them: the field

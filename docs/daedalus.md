@@ -170,7 +170,7 @@ the same pipeline: every node and template takes them through `dictionary`.
 | `eidos:aruco.refine` | `frame`, `detections` | `refined_corners` | `CornerRefiner` |
 | `eidos:aruco.pose` | `detections`, `refined_corners` (optional) | `poses`, `solutions` | `TagPoseEstimator::apply_solutions_into`, on the refined corners, or on the decoded corners when `refined_corners` is unconnected |
 | `eidos:aruco.field_pose` | `detections`, `refined_corners` (optional), `layout` | `field_pose` | `FieldPoseEstimator::apply_into`, corners as for pose |
-| `eidos:aruco.tracked_detect` | `frame` | `detections`, `rejected`, `refined_corners` | `TrackedTagDetector`: the whole chain with tag tracking ([Tracked detector groups](#tracked-detector-groups)) |
+| `eidos:detectors.tracked_detect` | `frame` | `detections`, `rejected`, `refined_corners` | `TrackedTagDetector`: the whole chain with tag tracking ([Tracked detector groups](#tracked-detector-groups)) |
 
 **Pose through the lens model.** Both pose nodes unproject the corners
 through the configured lens model, `pinhole` (Brown-Conrady, OpenCV's
@@ -370,7 +370,7 @@ port of the detector group (same names, defaults and meaning; `subpixel` is
 always on and decode's own `validate` always off, as in the group) plus the
 tracking ports below. A host swaps one for the other without rewiring, or
 picks with `templates::SearchMode`. Inside is one node,
-`eidos:aruco.tracked_detect` (`TrackedDetectConfig`), which runs
+`eidos:detectors.tracked_detect` (`TrackedDetectConfig`), which runs
 `eidos_detectors::aruco::TrackedTagDetector` and keeps its track table,
 windows and scratch in node state; the track table is allocated for
 `max_tracks` up front, so tracks starting and ending allocate nothing (the

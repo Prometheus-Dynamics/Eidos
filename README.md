@@ -90,7 +90,7 @@ cargo doc --workspace --no-deps
     detector node groups `eidos:detectors.aruco` and
     `eidos:detectors.apriltag`; their tracked variants
     `eidos:detectors.aruco_tracked` and `eidos:detectors.apriltag_tracked`
-    (one `eidos:aruco.tracked_detect` node with the track table in node
+    (one `eidos:detectors.tracked_detect` node with the track table in node
     state: full search every N frames, on a lost track, a frame change or on
     demand, windows around predicted tags in between); and a node for every other operation
     (`eidos:filter.*`, `eidos:mask.*`, `eidos:color.*`, `eidos:contour.*`,

@@ -30,7 +30,7 @@ use super::{
 pub const ARUCO_DETECTOR_GROUP_ID: &str = "eidos:detectors.aruco";
 /// The same group with dictionary `apriltag_36h11` by default.
 pub const APRILTAG_DETECTOR_GROUP_ID: &str = "eidos:detectors.apriltag";
-/// The tracked ArUco detector group (`aruco.tracked_detect`): the ports of
+/// The tracked ArUco detector group (`detectors.tracked_detect`): the ports of
 /// [`ARUCO_DETECTOR_GROUP_ID`] plus the tracking ports, full search on a
 /// schedule and windows around tracked tags in between; dictionary
 /// `aruco_4x4_50` by default.
@@ -112,7 +112,7 @@ fn install_error(message: impl Into<String>) -> PluginError {
 /// Registers [`ARUCO_DETECTOR_GROUP_ID`], [`APRILTAG_DETECTOR_GROUP_ID`]
 /// and their tracked variants [`ARUCO_TRACKED_DETECTOR_GROUP_ID`] and
 /// [`APRILTAG_TRACKED_DETECTOR_GROUP_ID`]. The stage nodes and
-/// `aruco.tracked_detect` must already be registered.
+/// `detectors.tracked_detect` must already be registered.
 pub fn register_detector_groups(registry: &mut PluginRegistry) -> PluginResult<()> {
     register_group(
         registry,
@@ -141,7 +141,7 @@ pub fn register_detector_groups(registry: &mut PluginRegistry) -> PluginResult<(
 }
 
 /// Config ports of the tracked groups, in order: those of
-/// `aruco.tracked_detect`.
+/// `detectors.tracked_detect`.
 pub fn tracked_group_ports() -> Vec<String> {
     TrackedDetectConfig::ports(&TypeRegistry::new())
         .into_iter()
@@ -149,7 +149,7 @@ pub fn tracked_group_ports() -> Vec<String> {
         .collect()
 }
 
-/// A tracked group: one `aruco.tracked_detect` node behind the group's
+/// A tracked group: one `detectors.tracked_detect` node behind the group's
 /// ports, so the track state lives in that node's state.
 fn register_tracked_group(
     registry: &mut PluginRegistry,

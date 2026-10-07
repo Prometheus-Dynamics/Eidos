@@ -72,7 +72,7 @@ The format is based on Keep a Changelog and Eidos follows Semantic Versioning.
   and end. `aruco_video_staged --track --full-every N[,N...]` measures it
   (`--track-check` enforces the criteria; `--regime-px` sets the motion
   regimes it reports per). Daedalus: the
-  `eidos:aruco.tracked_detect` node (track state in node state) behind the
+  `eidos:detectors.tracked_detect` node (track state in node state) behind the
   groups `eidos:detectors.aruco_tracked` and
   `eidos:detectors.apriltag_tracked`, with the detector group's ports plus
   `full_search_every`, `roi_margin*`, `max_tracks`, `max_missed_frames`,

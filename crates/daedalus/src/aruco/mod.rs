@@ -12,14 +12,14 @@
 //! | `eidos:aruco.refine` | `frame`, `detections` | `refined_corners` (`eidos:refined_corners`) |
 //! | `eidos:aruco.pose` | `detections`, `refined_corners` (optional) | `poses` (`eidos:tag_poses`), `solutions` (`eidos:tag_pose_solutions`) |
 //! | `eidos:aruco.field_pose` | `detections`, `refined_corners` (optional), `layout` (`eidos:field_layout`) | `field_pose` (`eidos:field_pose`) |
-//! | `eidos:aruco.tracked_detect` | `frame` | `detections`, `rejected`, `refined_corners` |
+//! | `eidos:detectors.tracked_detect` | `frame` | `detections`, `rejected`, `refined_corners` |
 //!
 //! `frame` is a Styx `FrameLease` (`styx:framelease`). Mask prep runs on the
 //! frame's half-size pyramid companion by default and the quad nodes
 //! rescale their quads to the full frame, where decode, validation and
 //! refinement read the pixels.
 //!
-//! `aruco.tracked_detect` is the whole chain with tag tracking in one node
+//! `detectors.tracked_detect` is the whole chain with tag tracking in one node
 //! (`eidos_detectors::aruco::TrackedTagDetector`, its track table in node
 //! state), behind the tracked groups `eidos:detectors.aruco_tracked` and
 //! `eidos:detectors.apriltag_tracked`.
@@ -75,5 +75,5 @@ pub mod ids {
     pub const REFINE: &str = "eidos:aruco.refine";
     pub const POSE: &str = "eidos:aruco.pose";
     pub const FIELD_POSE: &str = "eidos:aruco.field_pose";
-    pub const TRACKED_DETECT: &str = "eidos:aruco.tracked_detect";
+    pub const TRACKED_DETECT: &str = "eidos:detectors.tracked_detect";
 }

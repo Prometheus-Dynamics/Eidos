@@ -508,12 +508,13 @@ impl TrackedDetectState {
 /// refined corners, like the detector group, searching only windows around
 /// tracked tags between full searches.
 #[node(
-    id = "aruco.tracked_detect",
+    id = "detectors.tracked_detect",
     summary = "ArUco/AprilTag detection with tag tracking: full search on a schedule, windows around predicted tags in between",
     inputs("frame", config = TrackedDetectConfig),
     outputs("detections", "rejected", "refined_corners"),
     state(TrackedDetectState)
 )]
+#[allow(clippy::type_complexity)]
 pub fn tracked_detect(
     frame: &FrameLease,
     config: TrackedDetectConfig,
