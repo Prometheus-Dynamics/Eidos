@@ -12,11 +12,17 @@
 //! | `eidos:aruco.refine` | `frame`, `detections` | `refined_corners` (`eidos:refined_corners`) |
 //! | `eidos:aruco.pose` | `detections`, `refined_corners` (optional) | `poses` (`eidos:tag_poses`), `solutions` (`eidos:tag_pose_solutions`) |
 //! | `eidos:aruco.field_pose` | `detections`, `refined_corners` (optional), `layout` (`eidos:field_layout`) | `field_pose` (`eidos:field_pose`) |
+//! | `eidos:aruco.tracked_detect` | `frame` | `detections`, `rejected`, `refined_corners` |
 //!
 //! `frame` is a Styx `FrameLease` (`styx:framelease`). Mask prep runs on the
 //! frame's half-size pyramid companion by default and the quad nodes
 //! rescale their quads to the full frame, where decode, validation and
 //! refinement read the pixels.
+//!
+//! `aruco.tracked_detect` is the whole chain with tag tracking in one node
+//! (`eidos_detectors::aruco::TrackedTagDetector`, its track table in node
+//! state), behind the tracked groups `eidos:detectors.aruco_tracked` and
+//! `eidos:detectors.apriltag_tracked`.
 //!
 //! With the `stage-timing` feature every stage node records its stage
 //! record (sub-step times, bytes, scratch, copies) as custom node metrics;
@@ -29,20 +35,22 @@ mod params;
 mod pose;
 mod quads;
 mod telemetry;
+mod tracked;
 
 pub use decode::{
     DecodeConfig, DecodeNode, DecodeNodeHandle, DecodeState, RefineConfig, RefineNode,
     RefineNodeHandle, RefineState, ValidateConfig, ValidateNode, ValidateNodeHandle, ValidateState,
 };
 pub use group::{
-    APRILTAG_DETECTOR_GROUP_ID, ARUCO_DETECTOR_GROUP_ID, DetectorGroupPorts, detector_group_ports,
-    register_detector_groups,
+    APRILTAG_DETECTOR_GROUP_ID, APRILTAG_TRACKED_DETECTOR_GROUP_ID, ARUCO_DETECTOR_GROUP_ID,
+    ARUCO_TRACKED_DETECTOR_GROUP_ID, DetectorGroupPorts, detector_group_ports,
+    register_detector_groups, tracked_group_ports,
 };
 pub use mask::{
     MaskPrepConfig, MaskPrepNode, MaskPrepNodeHandle, MaskPrepRunsNode, MaskPrepRunsNodeHandle,
     MaskPrepRunsState, MaskPrepState,
 };
-pub use params::{Dictionary, Sampler};
+pub use params::{Dictionary, LossSearch, Sampler};
 pub use pose::{
     FieldPoseConfig, FieldPoseNode, FieldPoseNodeHandle, FieldPoseState, Lens, Mount, PoseConfig,
     PoseNode, PoseNodeHandle, PoseState,
@@ -52,6 +60,9 @@ pub use quads::{
     QuadsNodeHandle, QuadsState, rescale_quads_to_frame, subpixel_quads_to_frame,
 };
 pub use telemetry::NodeTelemetry;
+pub use tracked::{
+    TrackedDetectConfig, TrackedDetectNode, TrackedDetectNodeHandle, TrackedDetectState,
+};
 
 /// Full node ids of the ArUco stage nodes.
 pub mod ids {
@@ -64,4 +75,5 @@ pub mod ids {
     pub const REFINE: &str = "eidos:aruco.refine";
     pub const POSE: &str = "eidos:aruco.pose";
     pub const FIELD_POSE: &str = "eidos:aruco.field_pose";
+    pub const TRACKED_DETECT: &str = "eidos:aruco.tracked_detect";
 }

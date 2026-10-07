@@ -27,8 +27,8 @@ use daedalus::runtime::plugins::PluginRegistry;
 use eidos_aruco::ArucoDictionaryKind;
 use eidos_core::FrameLease;
 use eidos_daedalus::aruco::{
-    DecodeConfig, Dictionary, FieldPoseConfig, Lens, MaskPrepConfig, Mount, PoseConfig, QuadConfig,
-    RefineConfig, Sampler, ValidateConfig,
+    DecodeConfig, Dictionary, FieldPoseConfig, Lens, LossSearch, MaskPrepConfig, Mount, PoseConfig,
+    QuadConfig, RefineConfig, Sampler, TrackedDetectConfig, ValidateConfig,
 };
 use eidos_daedalus::templates::{
     DetectorTemplate, FieldPoseTemplate, MaskRoute, detector_graph, ports,
@@ -250,9 +250,34 @@ fn shadow_field_pose(
     Ok(state.get(FieldPose::default))
 }
 
+#[derive(Default)]
+struct ShadowTrackedState {
+    kept: Prebuilt<Detections>,
+    rejected: Prebuilt<RejectedMarkers>,
+    refined: Prebuilt<RefinedCorners>,
+}
+
+#[node(
+    id = "aruco.tracked_detect",
+    inputs("frame", config = TrackedDetectConfig),
+    outputs("detections", "rejected", "refined_corners"),
+    state(ShadowTrackedState)
+)]
+fn shadow_tracked_detect(
+    _frame: &FrameLease,
+    _config: TrackedDetectConfig,
+    state: &mut ShadowTrackedState,
+) -> Result<(Arc<Detections>, Arc<RejectedMarkers>, Arc<RefinedCorners>), NodeError> {
+    Ok((
+        state.kept.get(Detections::default),
+        state.rejected.get(RejectedMarkers::default),
+        state.refined.get(RefinedCorners::default),
+    ))
+}
+
 #[plugin(
     id = "eidos",
-    types(Mask, Runs, Dictionary, Sampler, Lens, Mount),
+    types(Mask, Runs, Dictionary, Sampler, Lens, Mount, LossSearch),
     values(
         Quads,
         Detections,
@@ -272,7 +297,8 @@ fn shadow_field_pose(
         shadow_validate,
         shadow_refine,
         shadow_pose,
-        shadow_field_pose
+        shadow_field_pose,
+        shadow_tracked_detect
     )
 )]
 struct ShadowPlugin;
@@ -433,6 +459,77 @@ fn detector_graph_allocates_nothing_in_eidos_nodes_per_frame() {
             );
         }
     }
+}
+
+/// `aruco.tracked_detect` alone, searching in full every `every` frames.
+fn tracked_graph(registry: &PluginRegistry, every: u32) -> HostGraph<HandlerRegistry> {
+    let detector = |port: &str| PortHandle::new("detector", port);
+    let graph = registry
+        .graph_builder()
+        .expect("builder")
+        .input_typed::<FrameLease>(ports::FRAME)
+        .and_then(|builder| {
+            builder.try_node_id(eidos_daedalus::aruco::ids::TRACKED_DETECT, "detector")
+        })
+        .and_then(|builder| builder.try_connect(ports::FRAME, &detector("frame")))
+        .and_then(|builder| builder.try_connect(&detector("detections"), ports::DETECTIONS))
+        .and_then(|builder| builder.try_connect(&detector("rejected"), ports::REJECTED))
+        .and_then(|builder| {
+            builder.try_connect(&detector("refined_corners"), ports::REFINED_CORNERS)
+        })
+        .expect("tracked graph")
+        .const_input(
+            &detector("full_search_every"),
+            Some(Value::Int(i64::from(every))),
+        )
+        .build();
+    Engine::new(EngineConfig::default().with_runtime_mode(RuntimeMode::Serial))
+        .expect("engine")
+        .compile_registry(registry, graph)
+        .expect("compile tracked graph")
+}
+
+#[test]
+fn tracked_detector_allocates_nothing_in_eidos_code_per_frame() {
+    let kind = ArucoDictionaryKind::Aruco4x4_50;
+    // Markers drifting, then a frame where two leave and the others move
+    // (tracks lost and dropped, new tracks on the next full search): every
+    // pass covers full searches, tracked frames, tracks starting and ending.
+    let mut frames: Vec<Arc<FrameLease>> = Vec::new();
+    for index in 0..10usize {
+        let ids: &[u32] = if index % 5 == 4 {
+            &[3, 10]
+        } else {
+            &[3, 10, 17, 24]
+        };
+        frames.push(Arc::new(common::with_half_level(common::marker_scene(
+            kind,
+            ids,
+            640,
+            400,
+            index * 3,
+            index as u64 + 1,
+        ))));
+    }
+    let mut eidos = PluginRegistry::new();
+    eidos_daedalus::install(&mut eidos).expect("install eidos");
+    let mut shadow = PluginRegistry::new();
+    shadow
+        .install(&StyxFramesPlugin::new())
+        .expect("install frames");
+    shadow
+        .install(&ShadowPlugin::new())
+        .expect("install shadow");
+    let (counts, detections) = allocations_per_frame(&mut tracked_graph(&eidos, 3), &frames);
+    let (baseline, _) = allocations_per_frame(&mut tracked_graph(&shadow, 3), &frames);
+    assert!(
+        detections >= 2 * frames.len(),
+        "the frames should decode markers, got {detections}"
+    );
+    assert_eq!(
+        counts, baseline,
+        "tracked detector: allocations per frame, Eidos node vs shadow node"
+    );
 }
 
 // Config ports cost nothing per frame: a node reading a derived config

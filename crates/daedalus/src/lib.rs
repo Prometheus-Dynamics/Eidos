@@ -40,9 +40,10 @@ use styx_core::daedalus::StyxFramesPlugin;
 
 use aruco::{
     DecodeNode, DecodeNodeHandle, Dictionary, FieldPoseNode, FieldPoseNodeHandle, Lens,
-    MaskPrepNode, MaskPrepNodeHandle, MaskPrepRunsNode, MaskPrepRunsNodeHandle, Mount, PoseNode,
-    PoseNodeHandle, QuadsFromRunsNode, QuadsFromRunsNodeHandle, QuadsNode, QuadsNodeHandle,
-    RefineNode, RefineNodeHandle, Sampler, ValidateNode, ValidateNodeHandle,
+    LossSearch, MaskPrepNode, MaskPrepNodeHandle, MaskPrepRunsNode, MaskPrepRunsNodeHandle, Mount,
+    PoseNode, PoseNodeHandle, QuadsFromRunsNode, QuadsFromRunsNodeHandle, QuadsNode,
+    QuadsNodeHandle, RefineNode, RefineNodeHandle, Sampler, TrackedDetectNode,
+    TrackedDetectNodeHandle, ValidateNode, ValidateNodeHandle,
 };
 use types::{
     Bytes, Detections, DrawPrimitives, FieldLayout, FieldPose, LookupTable, Mask, Quads,
@@ -111,7 +112,7 @@ fn install_inspection(registry: &mut PluginRegistry) -> PluginResult<()> {
     deps("styx.frames"),
     crate_build,
     install = install_inspection,
-    types(Mask, Runs, Bytes, LookupTable, DrawPrimitives, Dictionary, Sampler, Lens, Mount),
+    types(Mask, Runs, Bytes, LookupTable, DrawPrimitives, Dictionary, Sampler, Lens, Mount, LossSearch),
     values(
         Quads,
         Detections,
@@ -131,7 +132,8 @@ fn install_inspection(registry: &mut PluginRegistry) -> PluginResult<()> {
         validate,
         refine,
         pose,
-        field_pose
+        field_pose,
+        tracked_detect
     )
 )]
 pub struct EidosNodes;

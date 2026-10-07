@@ -16,8 +16,9 @@ use eidos_aruco::{
 use eidos_core::FrameLease;
 use eidos_daedalus::aruco::{Dictionary, FieldPoseConfig, Lens, Mount, PoseConfig};
 use eidos_daedalus::templates::{
-    DetectorTemplate, FieldPoseTemplate, MaskRoute, detector_document, detector_graph,
-    detector_group_document, detector_group_graph, ports,
+    DetectorTemplate, FieldPoseTemplate, MaskRoute, SearchMode, detector_document, detector_graph,
+    detector_group_document, detector_group_document_for, detector_group_graph,
+    detector_group_graph_for, ports,
 };
 use eidos_daedalus::types::{FieldLayout, FieldPose, TagPoseSolutions, TagPoses};
 use styx_core::buffer::box_downscale_luma;
@@ -438,6 +439,14 @@ fn templates_are_documents_that_compile() {
     for document in [
         detector_document(&registry, &DetectorTemplate::default()).expect("document"),
         detector_group_document(&registry, Dictionary::Aruco4x4_50).expect("document"),
+        detector_group_document_for(
+            &registry,
+            Dictionary::Aruco4x4_50,
+            SearchMode::Tracked {
+                full_search_every: 8,
+            },
+        )
+        .expect("document"),
     ] {
         assert!(
             document
@@ -647,6 +656,80 @@ fn detector_outputs_report_corners_in_marker_order() {
                     refined.items[k].corners
                 );
             }
+        }
+    }
+}
+
+/// `(id, refined corners as bits)` of an output, sorted: tracked frames
+/// report their detections in window order.
+fn detection_set(output: &common::Output) -> Vec<(u32, [[u32; 2]; 4])> {
+    let mut set: Vec<_> = output
+        .detections
+        .items
+        .iter()
+        .zip(&output.refined.items)
+        .map(|(d, r)| (d.id, r.corners.map(|p| [p.x.to_bits(), p.y.to_bits()])))
+        .collect();
+    set.sort();
+    set
+}
+
+#[test]
+fn tracked_group_reports_what_the_full_group_reports() {
+    let registry = registry();
+    for (kind, dictionary, ids) in [
+        (
+            ArucoDictionaryKind::Aruco4x4_50,
+            Dictionary::Aruco4x4_50,
+            &[3u32, 10, 17][..],
+        ),
+        (
+            ArucoDictionaryKind::AprilTag36h11,
+            Dictionary::AprilTag36h11,
+            &[5, 120][..],
+        ),
+    ] {
+        // Markers drifting 3 px a frame: the windows follow them.
+        let frames: Vec<Arc<FrameLease>> = (0..10)
+            .map(|index| {
+                Arc::new(with_half_level(marker_scene(
+                    kind,
+                    ids,
+                    640,
+                    400,
+                    index * 3,
+                    200 + index as u64,
+                )))
+            })
+            .collect();
+        let mut full = compile(
+            &registry,
+            detector_group_graph_for(&registry, dictionary, SearchMode::Full).expect("full"),
+        );
+        let mut tracked = compile(
+            &registry,
+            detector_group_graph_for(
+                &registry,
+                dictionary,
+                SearchMode::Tracked {
+                    full_search_every: 4,
+                },
+            )
+            .expect("tracked"),
+        );
+        for (index, frame) in frames.iter().enumerate() {
+            let expected = run_graph(&mut full, frame);
+            let actual = run_graph(&mut tracked, frame);
+            assert_eq!(
+                expected.detections.items.len(),
+                ids.len(),
+                "{kind:?} {index}"
+            );
+            assert_eq!(
+                detection_set(&actual),
+                detection_set(&expected),
+                "{kind:?} frame {index}"
+            );
         }
     }
 }

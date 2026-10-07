@@ -24,6 +24,7 @@ eidos-io.workspace = true
 eidos-mask = { workspace = true, features = ["std"] }
 eidos-motion = { workspace = true, features = ["std"] }
 eidos-sampling = { workspace = true, features = ["std"] }
+eidos-temporal.workspace = true
 serde.workspace = true
 styx-core = { workspace = true, features = ["std", "neon", "x86", "daedalus"] }
 thiserror.workspace = true

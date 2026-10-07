@@ -18,9 +18,10 @@ use daedalus::runtime::plugins::PluginRegistry;
 use eidos_aruco::ArucoDictionaryKind;
 use eidos_core::FrameLease;
 use eidos_daedalus::aruco::{
-    APRILTAG_DETECTOR_GROUP_ID, ARUCO_DETECTOR_GROUP_ID, DecodeConfig, FieldPoseConfig,
-    MaskPrepConfig, PoseConfig, QuadConfig, RefineConfig, ValidateConfig, detector_group_ports,
-    ids,
+    APRILTAG_DETECTOR_GROUP_ID, APRILTAG_TRACKED_DETECTOR_GROUP_ID, ARUCO_DETECTOR_GROUP_ID,
+    ARUCO_TRACKED_DETECTOR_GROUP_ID, DecodeConfig, FieldPoseConfig, MaskPrepConfig, PoseConfig,
+    QuadConfig, RefineConfig, TrackedDetectConfig, ValidateConfig, detector_group_ports, ids,
+    tracked_group_ports,
 };
 use eidos_daedalus::types;
 
@@ -295,4 +296,64 @@ fn config_defaults_match_their_port_defaults() {
     check_defaults::<RefineConfig>("RefineConfig");
     check_defaults::<PoseConfig>("PoseConfig");
     check_defaults::<FieldPoseConfig>("FieldPoseConfig");
+    check_defaults::<TrackedDetectConfig>("TrackedDetectConfig");
+}
+
+#[test]
+fn tracked_groups_expose_the_group_ports_and_the_tracking_ports() {
+    let registry = common::registry();
+    let full = detector_group_ports();
+    let tracked = tracked_group_ports();
+    for (id, dictionary) in [
+        (ARUCO_TRACKED_DETECTOR_GROUP_ID, "aruco_4x4_50"),
+        (APRILTAG_TRACKED_DETECTOR_GROUP_ID, "apriltag_36h11"),
+    ] {
+        let group = decl(&registry, id);
+        assert_eq!(port_key(&group.inputs, "frame"), "styx:framelease");
+        // A host swaps the full group for the tracked one without rewiring;
+        // sub-pixel corners are always on in the tracked detector.
+        for (name, _) in full.config.iter().filter(|(name, _)| name != "subpixel") {
+            assert!(tracked.contains(name), "{id} has the group port {name}");
+        }
+        for name in [
+            "full_search_every",
+            "roi_margin",
+            "roi_margin_side",
+            "roi_margin_velocity",
+            "max_tracks",
+            "max_missed_frames",
+            "loss_search",
+            "change_threshold",
+            "full_search",
+        ] {
+            assert!(
+                group.inputs.iter().any(|port| port.name == name),
+                "{id} exposes {name}"
+            );
+        }
+        for name in &tracked {
+            assert!(
+                group.inputs.iter().any(|port| port.name == *name),
+                "{id} {name}"
+            );
+        }
+        for name in full.outputs {
+            assert!(group.outputs.iter().any(|port| port.name == name), "{id}");
+        }
+        let default = group
+            .inputs
+            .iter()
+            .find(|port| port.name == "dictionary")
+            .and_then(const_value);
+        assert_eq!(default, Some(Value::String(dictionary.into())), "{id}");
+        assert_eq!(
+            meta(&group, "inputs.full_search_every.min"),
+            Some(Value::Int(1))
+        );
+    }
+    let node = decl(&registry, ids::TRACKED_DETECT);
+    assert_eq!(
+        port_key(&node.outputs, "detections"),
+        types::DETECTIONS_TYPE_KEY
+    );
 }

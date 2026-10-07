@@ -88,7 +88,11 @@ cargo doc --workspace --no-deps
     lens model, with both IPPE solutions and the ambiguity), `.field_pose`
     (one camera and robot pose from every tag of a field layout); the
     detector node groups `eidos:detectors.aruco` and
-    `eidos:detectors.apriltag`; and a node for every other operation
+    `eidos:detectors.apriltag`; their tracked variants
+    `eidos:detectors.aruco_tracked` and `eidos:detectors.apriltag_tracked`
+    (one `eidos:aruco.tracked_detect` node with the track table in node
+    state: full search every N frames, on a lost track, a frame change or on
+    demand, windows around predicted tags in between); and a node for every other operation
     (`eidos:filter.*`, `eidos:mask.*`, `eidos:color.*`, `eidos:contour.*`,
     `eidos:draw.*`, ...), generated from the op crates' catalogs
     (`eidos_core::catalog`), so a new op is a node without Daedalus code.
@@ -105,7 +109,8 @@ cargo doc --workspace --no-deps
     (`detector_graph`, `detector_document`) and the one-node group graph
     (`detector_group_graph`, `detector_group_document`) as Daedalus graphs or
     `GraphDocument`s; the detector graph takes optional tag pose and field
-    pose tails.
+    pose tails; `detector_group_graph_for(registry, dictionary,
+    SearchMode)` picks the full or the tracked group with one value.
 
   See [docs/daedalus.md](docs/daedalus.md) for the node catalog, parameters
   and templates.

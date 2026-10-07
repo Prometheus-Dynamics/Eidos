@@ -186,3 +186,40 @@ impl Sampler {
         }
     }
 }
+
+/// When a missed track brings on a full search (`eidos_temporal::LossSearch`).
+#[derive(
+    Clone,
+    Copy,
+    Debug,
+    PartialEq,
+    Eq,
+    Hash,
+    DaedalusTypeExpr,
+    DaedalusToValue,
+    Serialize,
+    Deserialize,
+)]
+#[daedalus(type_key = "eidos:loss_search")]
+pub enum LossSearch {
+    /// A missed track does not change the schedule.
+    #[serde(rename = "off")]
+    Off,
+    /// The frame after a missed track is a full search. The default.
+    #[serde(rename = "next_frame")]
+    NextFrame,
+    /// A frame whose tracked pass missed a track is searched again in full.
+    #[serde(rename = "same_frame")]
+    SameFrame,
+}
+
+impl LossSearch {
+    /// The tracker's loss policy.
+    pub fn policy(self) -> eidos_temporal::LossSearch {
+        match self {
+            Self::Off => eidos_temporal::LossSearch::Off,
+            Self::NextFrame => eidos_temporal::LossSearch::NextFrame,
+            Self::SameFrame => eidos_temporal::LossSearch::SameFrame,
+        }
+    }
+}

@@ -1,0 +1,579 @@
+//! The tracked detector as one node: full search on a schedule, windows
+//! around predicted tags in between (`eidos_detectors::aruco::TrackedTagDetector`),
+//! with the track table in node state.
+//!
+//! The node runs the same chain as the detector group (run route, decode
+//! without its own validation, the validation gates, corner refinement) and
+//! has the group's config ports, plus the tracking ports. Its outputs are
+//! the group's: a graph can swap `eidos:detectors.apriltag` for
+//! `eidos:detectors.apriltag_tracked` without rewiring. What a tracked
+//! frame guarantees against full search is in the `TrackedTagDetector`
+//! docs and `docs/daedalus.md`.
+
+use std::sync::Arc;
+
+use daedalus::macros::node;
+use daedalus::runtime::NodeError;
+use daedalus::{DaedalusToValue, NodeConfig};
+use eidos_aruco::SUBPIXEL_QUAD_EDGE_OFFSET;
+use eidos_core::FrameLease;
+use eidos_detectors::aruco::{
+    TagTrackerConfig, TrackedFrameReport, TrackedTagArgs, TrackedTagConfig, TrackedTagDetector,
+    TrackedTagOutput, TrackedTagStages,
+};
+use eidos_temporal::PredictionMode;
+
+use super::mask::LevelSource;
+use super::params::{Dictionary, LossSearch, Sampler};
+use super::{DecodeConfig, MaskPrepConfig, QuadConfig, RefineConfig, ValidateConfig};
+use crate::support::{OutputPool, node_error};
+use crate::types::{Detections, RefinedCorners, RejectedMarkers};
+
+/// Every parameter of the tracked detector: the stage ports of the
+/// detector group (same names, defaults and meaning) and the tracking
+/// ports.
+#[derive(Clone, Copy, Debug, PartialEq, NodeConfig, DaedalusToValue)]
+pub struct TrackedDetectConfig {
+    // Mask prep.
+    #[port(
+        default = 3,
+        min = 1,
+        max = 15,
+        description = "Window radius in pixels; the mean window is `2 * radius + 1` wide."
+    )]
+    pub radius: usize,
+    #[port(
+        default = 7,
+        min = -255,
+        max = 255,
+        description = "Subtracted from the local mean before comparing."
+    )]
+    pub offset: i16,
+    #[port(
+        default = true,
+        description = "Mark pixels darker than the local mean (marker borders) as foreground."
+    )]
+    pub invert: bool,
+    #[port(
+        default = 1,
+        min = 0,
+        max = 3,
+        description = "Pyramid level to threshold: 0 is the full frame, 1 the half-size level, 2 the quarter-size one."
+    )]
+    pub pyramid_level: u8,
+    #[port(
+        default = true,
+        description = "When the frame carries no companion at `pyramid_level`: true box-downscales the frame in the node, false thresholds the full frame."
+    )]
+    pub downscale_missing: bool,
+    // Candidate quads.
+    #[port(
+        default = 4,
+        min = 1,
+        max = 4096,
+        description = "Smallest bounding-box width of a candidate."
+    )]
+    pub min_width: u32,
+    #[port(
+        default = 4,
+        min = 1,
+        max = 4096,
+        description = "Smallest bounding-box height of a candidate."
+    )]
+    pub min_height: u32,
+    #[port(
+        default = 4,
+        min = 4,
+        max = 100000,
+        description = "Fewest contour points of a candidate."
+    )]
+    pub min_points: usize,
+    #[port(
+        default = 50,
+        min = 1,
+        max = 500,
+        description = "Douglas-Peucker tolerance as a fraction of the contour perimeter, in thousandths."
+    )]
+    pub dp_fraction_x1000: u32,
+    #[port(
+        default = 100,
+        min = 0,
+        max = 10000,
+        description = "Smallest Douglas-Peucker tolerance, in hundredths of a pixel."
+    )]
+    pub dp_min_x100: u32,
+    #[port(
+        default = 12,
+        min = 0,
+        max = 65535,
+        description = "Skip components without a hole whose larger bounding-box side reaches this; 0 traces all."
+    )]
+    pub solid_max_side: u32,
+    #[port(
+        default = 16,
+        min = 0,
+        max = 65535,
+        description = "Contours from this bounding-box side on that Douglas-Peucker leaves with 5 to 8 vertices are retried on the hull of those vertices; 0 turns it off."
+    )]
+    pub hull_fallback_min_side: u32,
+    // Decode.
+    #[port(
+        default = "aruco_4x4_50",
+        description = "Marker dictionary, ArUco or AprilTag."
+    )]
+    pub dictionary: Dictionary,
+    #[port(
+        default = "mean3x3_otsu",
+        description = "How each bit cell is read and thresholded."
+    )]
+    pub sampler: Sampler,
+    #[port(
+        default = 128,
+        min = 0,
+        max = 255,
+        description = "Fixed threshold of the fixed-threshold samplers, and the fallback of the adaptive ones."
+    )]
+    pub threshold: u8,
+    #[port(
+        default = -1,
+        min = -1,
+        max = 64,
+        description = "Most bits the decoder corrects; -1 uses the dictionary's own maximum."
+    )]
+    pub max_correction_bits: i16,
+    #[port(
+        default = true,
+        description = "Refine the corners of weak decodes and decode them again."
+    )]
+    pub refine_weak: bool,
+    #[port(
+        default = true,
+        description = "Reject quads whose sampled border is mostly bright (Otsu level) before the dictionary lookup."
+    )]
+    pub require_dark_border: bool,
+    // Validation.
+    #[port(
+        default = true,
+        description = "Reject quads that are not strictly convex."
+    )]
+    pub require_convex: bool,
+    #[port(
+        default = 30,
+        min = 0,
+        max = 4000,
+        description = "Smallest quad perimeter, in per mille of the frame's larger dimension; 0 turns the gate off."
+    )]
+    pub min_perimeter_permille: u16,
+    #[port(
+        default = 50,
+        min = 0,
+        max = 250,
+        description = "Smallest distance between neighbouring corners, in per mille of the perimeter; 0 turns the gate off."
+    )]
+    pub min_corner_distance_permille: u16,
+    #[port(
+        default = 3,
+        min = 0,
+        max = 1000,
+        description = "Smallest distance of every corner from the frame edge, in pixels."
+    )]
+    pub min_distance_to_border: u16,
+    #[port(
+        default = 60,
+        min = 0,
+        max = 100,
+        description = "Corrected bits allowed, in percent of the dictionary's maximum, rounded down."
+    )]
+    pub error_correction_percent: u8,
+    #[port(
+        default = 35,
+        min = 0,
+        max = 100,
+        description = "Largest share of border cells, in percent, that may read bright."
+    )]
+    pub max_border_error_percent: u8,
+    #[port(
+        default = 20,
+        min = 0,
+        max = 255,
+        description = "Smallest luma difference between the mean bright and mean dark cells."
+    )]
+    pub min_contrast: u8,
+    // Refinement.
+    #[port(
+        default = 0.06,
+        min = 0.0,
+        max = 0.5,
+        description = "First-pass search radius as a fraction of the side length."
+    )]
+    pub search_rate: f32,
+    #[port(
+        default = 3.0,
+        min = 0.5,
+        max = 15.75,
+        description = "Lower bound of the first-pass radius, in pixels."
+    )]
+    pub min_radius: f32,
+    #[port(
+        default = 12.0,
+        min = 0.5,
+        max = 15.75,
+        description = "Upper bound of the first-pass radius, in pixels."
+    )]
+    pub max_radius: f32,
+    #[port(
+        default = 1.5,
+        min = 0.0,
+        max = 15.75,
+        description = "Radius of the second, polishing pass; 0 skips it."
+    )]
+    pub polish_radius: f32,
+    #[port(
+        default = 4.0,
+        min = 0.0,
+        max = 255.0,
+        description = "Weakest accepted edge step, as the luma difference across one pixel."
+    )]
+    pub min_step: f32,
+    #[port(
+        default = 32,
+        min = 4,
+        max = 64,
+        description = "Most edge points per side."
+    )]
+    pub max_side_samples: usize,
+    // Tracking.
+    #[port(
+        default = 8,
+        min = 1,
+        max = 100000,
+        description = "Search the whole frame at least every this many frames (N); new tags are found at most N - 1 frames after they appear."
+    )]
+    pub full_search_every: u32,
+    #[port(
+        default = 16.0,
+        min = 0.0,
+        max = 4096.0,
+        description = "Window margin around a track's predicted corners, in full-frame pixels, times one plus the frames it has been missed."
+    )]
+    pub roi_margin: f32,
+    #[port(
+        default = 0.5,
+        min = 0.0,
+        max = 16.0,
+        description = "Window margin as a fraction of the tag's mean side."
+    )]
+    pub roi_margin_side: f32,
+    #[port(
+        default = 0.75,
+        min = 0.0,
+        max = 16.0,
+        description = "Window margin as a fraction of the predicted corner travel since the last sighting."
+    )]
+    pub roi_margin_velocity: f32,
+    #[port(
+        default = 32,
+        min = 1,
+        max = 4096,
+        description = "Most tracks held (the track table is allocated for this many); tags past it are reported on full searches only."
+    )]
+    pub max_tracks: usize,
+    #[port(
+        default = 2,
+        min = 0,
+        max = 1000,
+        description = "A track missed on more than this many consecutive frames is dropped."
+    )]
+    pub max_missed_frames: u32,
+    #[port(
+        default = "next_frame",
+        description = "When a missed track brings on a full search: off, the next frame, or the same frame again."
+    )]
+    pub loss_search: LossSearch,
+    #[port(
+        default = 24.0,
+        min = 0.0,
+        max = 255.0,
+        description = "A frame whose mean absolute grey change from the previous frame (sampled pixels) exceeds this is a full search; 0 turns the cue off."
+    )]
+    pub change_threshold: f32,
+    #[port(
+        default = 8,
+        min = 1,
+        max = 256,
+        description = "Grid step of the change cue on the thresholded level, in pixels."
+    )]
+    pub change_step: usize,
+    #[port(
+        default = true,
+        description = "Predict tracks with constant velocity; false keeps their last corners."
+    )]
+    pub constant_velocity: bool,
+    #[port(
+        default = false,
+        description = "Search this frame in full (on demand); the track table is kept."
+    )]
+    pub full_search: bool,
+}
+
+impl Default for TrackedDetectConfig {
+    fn default() -> Self {
+        let mask = MaskPrepConfig::default();
+        let quads = QuadConfig::default();
+        let decode = DecodeConfig::default();
+        let validate = ValidateConfig::default();
+        let refine = RefineConfig::default();
+        let tracking = TagTrackerConfig::DEFAULT;
+        Self {
+            radius: mask.radius,
+            offset: mask.offset,
+            invert: mask.invert,
+            pyramid_level: mask.pyramid_level,
+            downscale_missing: mask.downscale_missing,
+            min_width: quads.min_width,
+            min_height: quads.min_height,
+            min_points: quads.min_points,
+            dp_fraction_x1000: quads.dp_fraction_x1000,
+            dp_min_x100: quads.dp_min_x100,
+            solid_max_side: quads.solid_max_side,
+            hull_fallback_min_side: quads.hull_fallback_min_side,
+            dictionary: decode.dictionary,
+            sampler: decode.sampler,
+            threshold: decode.threshold,
+            max_correction_bits: decode.max_correction_bits,
+            refine_weak: decode.refine_weak,
+            require_dark_border: decode.require_dark_border,
+            require_convex: validate.require_convex,
+            min_perimeter_permille: validate.min_perimeter_permille,
+            min_corner_distance_permille: validate.min_corner_distance_permille,
+            min_distance_to_border: validate.min_distance_to_border,
+            error_correction_percent: validate.error_correction_percent,
+            max_border_error_percent: validate.max_border_error_percent,
+            min_contrast: validate.min_contrast,
+            search_rate: refine.search_rate,
+            min_radius: refine.min_radius,
+            max_radius: refine.max_radius,
+            polish_radius: refine.polish_radius,
+            min_step: refine.min_step,
+            max_side_samples: refine.max_side_samples,
+            full_search_every: tracking.full_search_every,
+            roi_margin: tracking.roi_margin,
+            roi_margin_side: tracking.roi_margin_side,
+            roi_margin_velocity: tracking.roi_margin_velocity,
+            max_tracks: tracking.max_tracks,
+            max_missed_frames: tracking.max_missed_frames,
+            loss_search: LossSearch::NextFrame,
+            change_threshold: tracking.change_threshold,
+            change_step: TrackedTagConfig::DEFAULT.change_step,
+            constant_velocity: true,
+            full_search: false,
+        }
+    }
+}
+
+impl TrackedDetectConfig {
+    /// The mask stage settings.
+    pub fn mask(&self) -> MaskPrepConfig {
+        MaskPrepConfig {
+            radius: self.radius,
+            offset: self.offset,
+            invert: self.invert,
+            pyramid_level: self.pyramid_level,
+            downscale_missing: self.downscale_missing,
+        }
+    }
+
+    /// The quad stage settings (sub-pixel corners on).
+    pub fn quads(&self) -> QuadConfig {
+        QuadConfig {
+            min_width: self.min_width,
+            min_height: self.min_height,
+            min_points: self.min_points,
+            dp_fraction_x1000: self.dp_fraction_x1000,
+            dp_min_x100: self.dp_min_x100,
+            solid_max_side: self.solid_max_side,
+            hull_fallback_min_side: self.hull_fallback_min_side,
+            subpixel: true,
+        }
+    }
+
+    /// The decode settings (its own validation off).
+    pub fn decode(&self) -> DecodeConfig {
+        DecodeConfig {
+            dictionary: self.dictionary,
+            sampler: self.sampler,
+            threshold: self.threshold,
+            max_correction_bits: self.max_correction_bits,
+            validate: false,
+            refine_weak: self.refine_weak,
+            require_dark_border: self.require_dark_border,
+        }
+    }
+
+    /// The validation settings.
+    pub fn validate(&self) -> ValidateConfig {
+        ValidateConfig {
+            dictionary: self.dictionary,
+            require_convex: self.require_convex,
+            min_perimeter_permille: self.min_perimeter_permille,
+            min_corner_distance_permille: self.min_corner_distance_permille,
+            min_distance_to_border: self.min_distance_to_border,
+            error_correction_percent: self.error_correction_percent,
+            max_border_error_percent: self.max_border_error_percent,
+            min_contrast: self.min_contrast,
+        }
+    }
+
+    /// The refinement settings.
+    pub fn refine(&self) -> RefineConfig {
+        RefineConfig {
+            search_rate: self.search_rate,
+            min_radius: self.min_radius,
+            max_radius: self.max_radius,
+            polish_radius: self.polish_radius,
+            min_step: self.min_step,
+            max_side_samples: self.max_side_samples,
+        }
+    }
+
+    /// The tracker settings.
+    pub fn tracking(&self) -> TrackedTagConfig {
+        TrackedTagConfig {
+            tracking: TagTrackerConfig {
+                full_search_every: self.full_search_every,
+                max_tracks: self.max_tracks,
+                roi_margin: self.roi_margin,
+                roi_margin_side: self.roi_margin_side,
+                roi_margin_velocity: self.roi_margin_velocity,
+                max_missed_frames: self.max_missed_frames,
+                loss_search: self.loss_search.policy(),
+                change_threshold: self.change_threshold,
+                prediction: if self.constant_velocity {
+                    PredictionMode::ConstantVelocity
+                } else {
+                    PredictionMode::ConstantPosition
+                },
+                ..TagTrackerConfig::DEFAULT
+            },
+            change_step: self.change_step,
+        }
+    }
+
+    /// The detector these settings describe.
+    pub fn detector(&self) -> TrackedTagDetector {
+        TrackedTagDetector::new(
+            TrackedTagStages {
+                mask: self.mask().stage_config(),
+                quads: self.quads().stage_config(),
+                decoder: self.decode().decoder(),
+                validator: self.validate().validator(),
+                refiner: eidos_aruco::CornerRefiner::new(self.refine().stage_config()),
+                edge_offset: SUBPIXEL_QUAD_EDGE_OFFSET,
+            },
+            self.tracking(),
+        )
+    }
+
+    /// The settings that shape the detector: everything but the per-frame
+    /// `full_search` request, so toggling it keeps the tracks.
+    fn shape(&self) -> Self {
+        Self {
+            full_search: false,
+            ..*self
+        }
+    }
+}
+
+/// Node state: the detector with its track table, the level source and the
+/// reused outputs.
+#[derive(Default)]
+pub struct TrackedDetectState {
+    detector: Option<(TrackedDetectConfig, TrackedTagDetector)>,
+    source: LevelSource,
+    out: TrackedTagOutput,
+    detections: OutputPool<Detections>,
+    rejected: OutputPool<RejectedMarkers>,
+    refined: OutputPool<RefinedCorners>,
+    report: TrackedFrameReport,
+}
+
+impl TrackedDetectState {
+    /// What the last frame did (full search or tracked, windows, tracks).
+    pub fn last_report(&self) -> TrackedFrameReport {
+        self.report
+    }
+}
+
+/// Tracked ArUco/AprilTag detection: validated detections, rejections and
+/// refined corners, like the detector group, searching only windows around
+/// tracked tags between full searches.
+#[node(
+    id = "aruco.tracked_detect",
+    summary = "ArUco/AprilTag detection with tag tracking: full search on a schedule, windows around predicted tags in between",
+    inputs("frame", config = TrackedDetectConfig),
+    outputs("detections", "rejected", "refined_corners"),
+    state(TrackedDetectState)
+)]
+pub fn tracked_detect(
+    frame: &FrameLease,
+    config: TrackedDetectConfig,
+    state: &mut TrackedDetectState,
+) -> Result<(Arc<Detections>, Arc<RejectedMarkers>, Arc<RefinedCorners>), NodeError> {
+    let TrackedDetectState {
+        detector: slot,
+        source,
+        out,
+        detections,
+        rejected,
+        refined,
+        report,
+    } = state;
+    let shape = config.shape();
+    // Rebuilt (tracks dropped) only when a parameter other than the
+    // per-frame `full_search` request changes.
+    let detector = match slot.take() {
+        Some((built_for, built)) if built_for == shape => &mut slot.insert((shape, built)).1,
+        _ => &mut slot.insert((shape, config.detector())).1,
+    };
+    if config.full_search {
+        detector.request_full_search();
+    }
+    let (level, placement) = source
+        .select(frame, config.pyramid_level, config.downscale_missing)
+        .map_err(node_error)?;
+    *report = detector
+        .apply_into(TrackedTagArgs { frame, level }, out)
+        .map_err(node_error)?;
+    let (frame_width, frame_height) = (placement.frame_width, placement.frame_height);
+    let kept = detections.fill::<NodeError>(
+        || Ok(Detections::default()),
+        |kept| {
+            kept.frame_width = frame_width;
+            kept.frame_height = frame_height;
+            kept.detections.items.clear();
+            kept.detections
+                .items
+                .extend_from_slice(&out.validated.kept.items);
+            kept.subpixel.items.clear();
+            kept.subpixel.items.extend_from_slice(&out.corners.items);
+            Ok(())
+        },
+    )?;
+    let rejected = rejected.fill::<NodeError>(
+        || Ok(RejectedMarkers::default()),
+        |rejected| {
+            rejected.items.clear();
+            rejected.items.extend_from_slice(&out.validated.rejected);
+            Ok(())
+        },
+    )?;
+    let refined = refined.fill::<NodeError>(
+        || Ok(RefinedCorners::default()),
+        |refined| {
+            refined.corners.items.clear();
+            refined.corners.items.extend_from_slice(&out.refined.items);
+            Ok(())
+        },
+    )?;
+    Ok((kept, rejected, refined))
+}

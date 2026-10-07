@@ -20,13 +20,23 @@ use daedalus::runtime::{EMBEDDED_GRAPH_KEY, EMBEDDED_HOST_KEY};
 use styx_core::daedalus::FRAME_TYPE_KEY;
 
 use super::ids;
-use super::{DecodeConfig, Dictionary, MaskPrepConfig, QuadConfig, RefineConfig, ValidateConfig};
+use super::{
+    DecodeConfig, Dictionary, MaskPrepConfig, QuadConfig, RefineConfig, TrackedDetectConfig,
+    ValidateConfig,
+};
 
 /// The ArUco detector group: frame in, validated detections, rejections
 /// and refined corners out; dictionary `aruco_4x4_50` by default.
 pub const ARUCO_DETECTOR_GROUP_ID: &str = "eidos:detectors.aruco";
 /// The same group with dictionary `apriltag_36h11` by default.
 pub const APRILTAG_DETECTOR_GROUP_ID: &str = "eidos:detectors.apriltag";
+/// The tracked ArUco detector group (`aruco.tracked_detect`): the ports of
+/// [`ARUCO_DETECTOR_GROUP_ID`] plus the tracking ports, full search on a
+/// schedule and windows around tracked tags in between; dictionary
+/// `aruco_4x4_50` by default.
+pub const ARUCO_TRACKED_DETECTOR_GROUP_ID: &str = "eidos:detectors.aruco_tracked";
+/// The tracked group with dictionary `apriltag_36h11` by default.
+pub const APRILTAG_TRACKED_DETECTOR_GROUP_ID: &str = "eidos:detectors.apriltag_tracked";
 
 /// One stage inside the group: its alias, node id and config ports.
 struct Stage {
@@ -99,8 +109,10 @@ fn install_error(message: impl Into<String>) -> PluginError {
     }
 }
 
-/// Registers [`ARUCO_DETECTOR_GROUP_ID`] and [`APRILTAG_DETECTOR_GROUP_ID`].
-/// The stage nodes must already be registered.
+/// Registers [`ARUCO_DETECTOR_GROUP_ID`], [`APRILTAG_DETECTOR_GROUP_ID`]
+/// and their tracked variants [`ARUCO_TRACKED_DETECTOR_GROUP_ID`] and
+/// [`APRILTAG_TRACKED_DETECTOR_GROUP_ID`]. The stage nodes and
+/// `aruco.tracked_detect` must already be registered.
 pub fn register_detector_groups(registry: &mut PluginRegistry) -> PluginResult<()> {
     register_group(
         registry,
@@ -113,7 +125,92 @@ pub fn register_detector_groups(registry: &mut PluginRegistry) -> PluginResult<(
         APRILTAG_DETECTOR_GROUP_ID,
         "AprilTag detector",
         Dictionary::AprilTag36h11,
+    )?;
+    register_tracked_group(
+        registry,
+        ARUCO_TRACKED_DETECTOR_GROUP_ID,
+        "ArUco detector, tracked",
+        Dictionary::Aruco4x4_50,
+    )?;
+    register_tracked_group(
+        registry,
+        APRILTAG_TRACKED_DETECTOR_GROUP_ID,
+        "AprilTag detector, tracked",
+        Dictionary::AprilTag36h11,
     )
+}
+
+/// Config ports of the tracked groups, in order: those of
+/// `aruco.tracked_detect`.
+pub fn tracked_group_ports() -> Vec<String> {
+    TrackedDetectConfig::ports(&TypeRegistry::new())
+        .into_iter()
+        .map(|port| port.name)
+        .collect()
+}
+
+/// A tracked group: one `aruco.tracked_detect` node behind the group's
+/// ports, so the track state lives in that node's state.
+fn register_tracked_group(
+    registry: &mut PluginRegistry,
+    id: &str,
+    label: &str,
+    dictionary: Dictionary,
+) -> PluginResult<()> {
+    let capabilities = registry.combined_transport_capabilities()?;
+    let ports = TrackedDetectConfig::ports(&TypeRegistry::new());
+    let metadata = TrackedDetectConfig::metadata();
+    let outputs = ["detections", "rejected", "refined_corners"];
+    let mut inputs: Vec<&str> = vec!["frame"];
+    inputs.extend(ports.iter().map(|port| port.name.as_str()));
+    let mut ctx = GraphCtx::new(capabilities.clone(), &inputs, &outputs);
+    let node = ctx
+        .try_node_as(ids::TRACKED_DETECT, "detector")
+        .map_err(|error| install_error(error.to_string()))?;
+    ctx.try_connect(&ctx.input("frame"), &node.input("frame"))
+        .map_err(|error| install_error(error.to_string()))?;
+    for port in &ports {
+        ctx.try_connect(&ctx.input(&port.name), &node.input(port.name.as_str()))
+            .map_err(|error| install_error(error.to_string()))?;
+    }
+    for name in outputs {
+        ctx.try_bind_output(name, &node.output(name))
+            .map_err(|error| install_error(error.to_string()))?;
+    }
+    let graph = ctx
+        .try_build()
+        .map_err(|error| install_error(error.to_string()))?;
+    let graph_json = graph_to_json(&graph).map_err(|error| install_error(error.to_string()))?;
+
+    let mut decl = NodeDecl::new(id).label(label).input(
+        PortDecl::new("frame", FRAME_TYPE_KEY).schema(TypeExpr::Opaque(FRAME_TYPE_KEY.into())),
+    );
+    for port in ports {
+        let port = if port.name == "dictionary" {
+            port.const_value(Value::String(dictionary.name().into()))
+        } else {
+            port
+        };
+        decl = decl.input(port);
+    }
+    let Some(node_decl) = capabilities.nodes().get(&NodeId::new(ids::TRACKED_DETECT)) else {
+        return Err(install_error("tracked detector node is not registered"));
+    };
+    for name in outputs {
+        let Some(port) = node_decl.outputs.iter().find(|port| port.name == name) else {
+            return Err(install_error(format!("tracked detector output {name}")));
+        };
+        decl = decl.output(port.clone());
+    }
+    for (key, value) in metadata {
+        if key.starts_with("inputs.") {
+            decl = decl.metadata(key, value);
+        }
+    }
+    decl = decl
+        .metadata(EMBEDDED_GRAPH_KEY, Value::String(graph_json.into()))
+        .metadata(EMBEDDED_HOST_KEY, Value::String("host".into()));
+    registry.register_node_decl(decl)
 }
 
 fn register_group(

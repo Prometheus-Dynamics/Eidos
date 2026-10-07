@@ -2,9 +2,14 @@
 //!
 //! [`detector_graph`] wires the ArUco/AprilTag stage nodes for one frame
 //! input; [`detector_group_graph`] holds the same detector as one node
-//! group. [`detector_document`] and [`detector_group_document`] wrap them
-//! as `GraphDocument`s with their plugin requirements filled in, ready to
-//! store, edit and compile with `Engine::compile_document`.
+//! group. [`tracked_detector_group_graph`] is the tracked variant (full
+//! search every N frames, windows around tracked tags in between), and
+//! [`detector_group_graph_for`] picks either by [`SearchMode`], so a host
+//! chooses between full and tracked graphs with one value; both have the
+//! same ports. [`detector_document`], [`detector_group_document`] and
+//! [`detector_group_document_for`] wrap them as `GraphDocument`s with their
+//! plugin requirements filled in, ready to store, edit and compile with
+//! `Engine::compile_document`.
 //!
 //! Host ports are the same in every template (see [`ports`]): a `frame`
 //! input (a Styx `FrameLease`, declared with its type) and the outputs
@@ -21,8 +26,8 @@ use daedalus::runtime::plugins::{PluginError, PluginRegistry};
 use eidos_core::FrameLease;
 
 use crate::aruco::{
-    APRILTAG_DETECTOR_GROUP_ID, ARUCO_DETECTOR_GROUP_ID, Dictionary, FieldPoseConfig, PoseConfig,
-    ids,
+    APRILTAG_DETECTOR_GROUP_ID, APRILTAG_TRACKED_DETECTOR_GROUP_ID, ARUCO_DETECTOR_GROUP_ID,
+    ARUCO_TRACKED_DETECTOR_GROUP_ID, Dictionary, FieldPoseConfig, PoseConfig, ids,
 };
 use crate::types::FieldLayout;
 
@@ -244,6 +249,66 @@ pub fn detector_group_graph(
     Ok(set(builder, "detector", "dictionary", dictionary).build())
 }
 
+/// How a detector group searches each frame.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum SearchMode {
+    /// The whole frame, every frame (`eidos:detectors.aruco`,
+    /// `eidos:detectors.apriltag`).
+    #[default]
+    Full,
+    /// Tag tracking (`eidos:detectors.aruco_tracked`,
+    /// `eidos:detectors.apriltag_tracked`): the whole frame every
+    /// `full_search_every` frames (and on a loss, a frame change or
+    /// request), windows around predicted tags in between.
+    Tracked { full_search_every: u32 },
+}
+
+/// The tracked detector group for `dictionary`
+/// (`eidos:detectors.aruco_tracked`, or `eidos:detectors.apriltag_tracked`
+/// for the AprilTag families), searching in full every
+/// `full_search_every` frames; the ports of [`detector_group_graph`].
+pub fn tracked_detector_group_graph(
+    registry: &PluginRegistry,
+    dictionary: Dictionary,
+    full_search_every: u32,
+) -> Result<Graph, TemplateError> {
+    let group = if dictionary.is_apriltag() {
+        APRILTAG_TRACKED_DETECTOR_GROUP_ID
+    } else {
+        ARUCO_TRACKED_DETECTOR_GROUP_ID
+    };
+    let builder = registry
+        .graph_builder()?
+        .input_typed::<FrameLease>(ports::FRAME)?
+        .try_node_id(group, "detector")?
+        .try_connect(ports::FRAME, &port("detector", "frame"))?
+        .try_connect(&port("detector", "detections"), ports::DETECTIONS)?
+        .try_connect(&port("detector", "rejected"), ports::REJECTED)?
+        .try_connect(&port("detector", "refined_corners"), ports::REFINED_CORNERS)?;
+    let builder = set(builder, "detector", "dictionary", dictionary);
+    Ok(set(
+        builder,
+        "detector",
+        "full_search_every",
+        full_search_every.max(1),
+    )
+    .build())
+}
+
+/// [`detector_group_graph`] or [`tracked_detector_group_graph`], by `mode`.
+pub fn detector_group_graph_for(
+    registry: &PluginRegistry,
+    dictionary: Dictionary,
+    mode: SearchMode,
+) -> Result<Graph, TemplateError> {
+    match mode {
+        SearchMode::Full => detector_group_graph(registry, dictionary),
+        SearchMode::Tracked { full_search_every } => {
+            tracked_detector_group_graph(registry, dictionary, full_search_every)
+        }
+    }
+}
+
 fn document(registry: &PluginRegistry, graph: Graph, title: &str) -> GraphDocument {
     let mut document = registry.graph_document(graph);
     document
@@ -274,6 +339,23 @@ pub fn detector_group_document(
     Ok(document(
         registry,
         detector_group_graph(registry, dictionary)?,
+        &title,
+    ))
+}
+
+/// [`detector_group_graph_for`] as a graph document.
+pub fn detector_group_document_for(
+    registry: &PluginRegistry,
+    dictionary: Dictionary,
+    mode: SearchMode,
+) -> Result<GraphDocument, TemplateError> {
+    let title = match mode {
+        SearchMode::Full => format!("Eidos {} detector group", dictionary.name()),
+        SearchMode::Tracked { .. } => format!("Eidos {} tracked detector group", dictionary.name()),
+    };
+    Ok(document(
+        registry,
+        detector_group_graph_for(registry, dictionary, mode)?,
         &title,
     ))
 }
