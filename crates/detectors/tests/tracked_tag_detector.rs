@@ -171,6 +171,8 @@ fn detector(every: u32) -> TrackedTagDetector {
             tracking: TagTrackerConfig {
                 full_search_every: every,
                 max_tracks: 8,
+                // Short dormancy, so tracks of markers that leave end.
+                max_missed_frames: 2,
                 ..TagTrackerConfig::DEFAULT
             },
             ..TrackedTagConfig::DEFAULT
@@ -227,10 +229,9 @@ fn tracked_frames_report_what_full_search_reports_without_allocating() {
         if report.plan.full_search.is_none() {
             tracked_frames += 1;
             assert!(report.rois > 0, "frame {index}");
-            // Windows only: well under the level, also with a recovery pass
-            // (widened windows around the markers that left).
-            let limit = if report.recovery_pass { 1 } else { 2 };
-            assert!(report.level_pixels < u64::from(WIDTH * HEIGHT / 4) / limit);
+            // Windows only: less than the level, also with a recovery pass
+            // and the dormant windows of markers that left.
+            assert!(report.level_pixels < u64::from(WIDTH * HEIGHT / 4));
             recovery_passes += usize::from(report.recovery_pass);
             seen_tracked += tracked_out.validated.kept.items.len();
             // Every tracked detection is a full-search detection, bit for

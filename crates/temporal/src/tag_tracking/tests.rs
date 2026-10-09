@@ -338,3 +338,38 @@ fn recovery_ends_tracks_leaving_the_frame() {
     assert!(tracker.tracks().is_empty());
     assert!(tracker.plan_frame(640, 480, None).full_search.is_none());
 }
+
+#[test]
+fn dormant_tracks_keep_a_bounded_window_and_escalate_once() {
+    let mut tracker = TagTracker::new(config(100));
+    assert_eq!(tracker.config().max_missed_frames, 12);
+    tracker.plan_frame(640, 480, None);
+    tracker.update([(3, square(100.0, 100.0, 20.0))]);
+    tracker.plan_frame(640, 480, None);
+    tracker.update([(3, square(110.0, 100.0, 20.0))]);
+    // Missed from here on: one full search (K = 1), then dormant frames.
+    tracker.plan_frame(640, 480, None);
+    tracker.update(core::iter::empty());
+    assert_eq!(
+        tracker.plan_frame(640, 480, None).full_search,
+        Some(FullSearchReason::TrackLost)
+    );
+    tracker.update(core::iter::empty());
+    let mut widths = Vec::new();
+    for _ in 0..8 {
+        let plan = tracker.plan_frame(640, 480, None);
+        assert!(plan.full_search.is_none(), "{plan:?}");
+        let roi = tracker.rois()[0];
+        widths.push(roi.x1 - roi.x0);
+        tracker.update(core::iter::empty());
+    }
+    // Widened for the first 3 misses; then the prediction stops 3 frames
+    // out, the margin stops growing and the window holds.
+    assert!(widths[1] > widths[2], "{widths:?}");
+    assert!(widths[2..].windows(2).all(|w| w[0] == w[1]), "{widths:?}");
+    assert_eq!(tracker.tracks().len(), 1);
+    // The tag back near its last place: found in the dormant window.
+    tracker.plan_frame(640, 480, None);
+    let update = tracker.update([(3, square(125.0, 104.0, 20.0))]);
+    assert_eq!((update.matched, update.started), (1, 0));
+}

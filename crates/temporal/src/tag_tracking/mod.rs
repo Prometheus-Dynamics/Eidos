@@ -40,7 +40,14 @@
 //!    not blind, since full search would read the same pixels and fail on
 //!    the same quad; nor is a miss on a full search;
 //! 4. a missed track whose prediction leaves the frame ends at once
-//!    (`end_tracks_leaving_frame`).
+//!    (`end_tracks_leaving_frame`);
+//! 5. otherwise the missed track stays, dormant, for `max_missed_frames`
+//!    (12): its window (widened for the first `margin_growth_misses`
+//!    misses, then the normal margin grown that far, its prediction held
+//!    after `prediction_horizon_frames`) is searched every tracked frame, so a tag
+//!    full search itself lost for a few frames is found again the frame it
+//!    is back, without waiting for a full search. The full search of step 3
+//!    happens once per loss, not on every later miss.
 //!
 //! [`LossSearch::NextFrame`] (a full search after every miss) and
 //! [`LossSearch::SameFrame`] (the missed frame again in full) remain.
@@ -54,7 +61,8 @@
 //! the frames since the last sighting; with
 //! [`PredictionMode::ConstantPosition`] they are the last corners. A track's
 //! window is the bounding box of its last and predicted corners grown by
-//! `roi_margin` (times one plus the frames the track has been missed),
+//! `roi_margin` (times one plus the frames the track has been missed, up to
+//! `margin_growth_misses`),
 //! `roi_margin_side` times the tag's mean side and `roi_margin_velocity`
 //! times the predicted corner travel, clipped to the frame.
 //!
@@ -134,8 +142,17 @@ pub struct TagTrackerConfig {
     /// last sighting.
     pub roi_margin_velocity: f32,
     /// A track missed on more than this many consecutive frames is dropped;
-    /// until then it keeps its window (grown, see `roi_margin`).
+    /// until then it keeps its window (grown, see `roi_margin`), so a tag
+    /// that full search itself loses for a few frames is found again the
+    /// frame it is back, without waiting for a full search.
     pub max_missed_frames: u32,
+    /// The window margin grows per miss for at most this many misses, and
+    /// [`LossSearch::Recover`]'s widened window applies for those misses;
+    /// a track missed longer keeps that window.
+    pub margin_growth_misses: u32,
+    /// Constant-velocity prediction extrapolates at most this many frames
+    /// past the last sighting.
+    pub prediction_horizon_frames: u32,
     /// Whether and when a missed track brings on a full search.
     pub loss_search: LossSearch,
     /// [`LossSearch::Recover`]: the recovery window's margin as a multiple
@@ -163,17 +180,20 @@ pub struct TagTrackerConfig {
 }
 
 impl TagTrackerConfig {
-    /// Full search every 8 frames, 32 tracks, constant velocity, a window
-    /// margin of 16 px + half a side + 0.75 of the predicted travel, a
-    /// missed track dropped after 2 frames and a full search on the next
-    /// frame, the change cue at 24 grey levels.
+    /// Full search every 8 frames, 32 tracks, constant velocity (at most 3
+    /// frames ahead), a window margin of 16 px + half a side + 0.75 of the
+    /// predicted travel, growing over 3 misses, staged recovery, a missed
+    /// track kept (dormant) for 12 frames, the change cue at 24 grey
+    /// levels.
     pub const DEFAULT: Self = Self {
         full_search_every: 8,
         max_tracks: 32,
         roi_margin: 16.0,
         roi_margin_side: 0.5,
         roi_margin_velocity: 0.75,
-        max_missed_frames: 2,
+        max_missed_frames: 12,
+        margin_growth_misses: 3,
+        prediction_horizon_frames: 3,
         loss_search: LossSearch::Recover,
         recovery_margin_scale: 2.0,
         loss_full_search_after: 1,
@@ -435,7 +455,10 @@ impl TagTracker {
 
     /// Predicted corners of `track` at `frame`.
     pub fn predicted_corners(&self, track: &TagTrack, frame: u64) -> [PointF; 4] {
-        let gap = frame.saturating_sub(track.last_seen) as f32;
+        // Constant velocity no further than `prediction_horizon_frames`
+        // past the last sighting: a track missed for longer waits near it.
+        let horizon = u64::from(self.config.prediction_horizon_frames.max(1));
+        let gap = frame.saturating_sub(track.last_seen).min(horizon) as f32;
         match self.config.prediction {
             PredictionMode::ConstantPosition => track.corners,
             PredictionMode::ConstantVelocity => {
@@ -456,7 +479,8 @@ impl TagTracker {
             .map(|(p, c)| ((p.x - c.x).powi(2) + (p.y - c.y).powi(2)).sqrt())
             .fold(0.0f32, f32::max);
         let config = self.config;
-        finite(config.roi_margin) * (1.0 + track.missed as f32)
+        let growth = track.missed.min(config.margin_growth_misses);
+        finite(config.roi_margin) * (1.0 + growth as f32)
             + finite(config.roi_margin_side) * track.side()
             + finite(config.roi_margin_velocity) * travel
     }
@@ -467,7 +491,8 @@ impl TagTracker {
         let recovery_scale = finite(self.config.recovery_margin_scale).max(1.0);
         for index in 0..self.tracks.len() {
             // With staged recovery a missed track keeps its widened window.
-            let scale = if recover && self.tracks[index].missed > 0 {
+            let missed = self.tracks[index].missed;
+            let scale = if recover && missed > 0 && missed <= self.config.margin_growth_misses {
                 recovery_scale
             } else {
                 1.0
@@ -573,7 +598,9 @@ impl TagTracker {
         let scale = finite(self.config.recovery_margin_scale).max(1.0);
         for index in 0..self.tracks.len() {
             let track = &self.tracks[index];
-            if self.found_in(track, detections.clone()) {
+            // A track already missed has its widened window in the tracked
+            // pass (`margin_growth_misses`).
+            if track.missed > 0 || self.found_in(track, detections.clone()) {
                 continue;
             }
             if self.config.end_tracks_leaving_frame && self.leaving_frame(track) {
@@ -699,7 +726,7 @@ impl TagTracker {
                     if recover
                         && tracked_frame
                         && escalate_after > 0
-                        && track.blind >= escalate_after
+                        && track.blind == escalate_after
                     {
                         escalate = true;
                     }

@@ -279,12 +279,26 @@ pub struct TrackedDetectConfig {
     )]
     pub max_tracks: usize,
     #[port(
-        default = 2,
+        default = 12,
         min = 0,
         max = 1000,
-        description = "A track missed on more than this many consecutive frames is dropped."
+        description = "A track missed on more than this many consecutive frames is dropped; until then its window is searched every frame, so a tag lost for a few frames is found again the frame it is back."
     )]
     pub max_missed_frames: u32,
+    #[port(
+        default = 3,
+        min = 0,
+        max = 1000,
+        description = "The window margin grows per miss, and recovery's widened window applies, for at most this many misses."
+    )]
+    pub margin_growth_misses: u32,
+    #[port(
+        default = 3,
+        min = 1,
+        max = 1000,
+        description = "Constant-velocity prediction extrapolates at most this many frames past the last sighting."
+    )]
+    pub prediction_horizon_frames: u32,
     #[port(
         default = "recover",
         description = "What a missed track brings on: off, a full search the next frame, the same frame again in full, or staged recovery (a widened window on the same frame, a full search only after loss_full_search_after misses)."
@@ -381,6 +395,8 @@ impl Default for TrackedDetectConfig {
             roi_margin_velocity: tracking.roi_margin_velocity,
             max_tracks: tracking.max_tracks,
             max_missed_frames: tracking.max_missed_frames,
+            margin_growth_misses: tracking.margin_growth_misses,
+            prediction_horizon_frames: tracking.prediction_horizon_frames,
             loss_search: LossSearch::Recover,
             recovery_margin_scale: tracking.recovery_margin_scale,
             loss_full_search_after: tracking.loss_full_search_after,
@@ -468,6 +484,8 @@ impl TrackedDetectConfig {
                 roi_margin_side: self.roi_margin_side,
                 roi_margin_velocity: self.roi_margin_velocity,
                 max_missed_frames: self.max_missed_frames,
+                margin_growth_misses: self.margin_growth_misses,
+                prediction_horizon_frames: self.prediction_horizon_frames,
                 loss_search: self.loss_search.policy(),
                 recovery_margin_scale: self.recovery_margin_scale,
                 loss_full_search_after: self.loss_full_search_after,

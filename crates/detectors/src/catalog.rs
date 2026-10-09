@@ -125,7 +125,7 @@ pub struct TrackedDetectorParams {
     #[param(default = 32, range(1, 4096))]
     pub max_tracks: usize,
     /// A track missed on more consecutive frames is dropped.
-    #[param(default = 2, range(0, 1000))]
+    #[param(default = 12, range(0, 1000))]
     pub max_missed_frames: u32,
     /// Grey change of sampled pixels that makes a frame a full search; 0 turns the cue off.
     #[param(default = 24.0, range(0.0, 255.0))]
