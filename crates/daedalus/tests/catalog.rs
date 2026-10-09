@@ -19,7 +19,7 @@ use eidos_aruco::ArucoDictionaryKind;
 use eidos_core::FrameLease;
 use eidos_daedalus::aruco::{
     APRILTAG_DETECTOR_GROUP_ID, APRILTAG_TRACKED_DETECTOR_GROUP_ID, ARUCO_DETECTOR_GROUP_ID,
-    ARUCO_TRACKED_DETECTOR_GROUP_ID, DecodeConfig, FieldPoseConfig, MaskPrepConfig, PoseConfig,
+    ARUCO_TRACKED_DETECTOR_GROUP_ID, DecodeConfig, MaskPrepConfig, MultiTagPoseConfig, PoseConfig,
     QuadConfig, RefineConfig, TrackedDetectConfig, ValidateConfig, detector_group_ports, ids,
     tracked_group_ports,
 };
@@ -93,10 +93,10 @@ fn stage_nodes_carry_typed_ports_and_config_ranges() {
             types::TAG_POSE_SOLUTIONS_TYPE_KEY,
         ),
         (
-            ids::FIELD_POSE,
-            "layout",
-            "field_pose",
-            types::FIELD_POSE_TYPE_KEY,
+            ids::MULTI_TAG_POSE,
+            "known_tags",
+            "camera_pose",
+            types::MULTI_TAG_POSE_TYPE_KEY,
         ),
     ];
     for (id, input, output, output_key) in stages {
@@ -295,7 +295,7 @@ fn config_defaults_match_their_port_defaults() {
     check_defaults::<ValidateConfig>("ValidateConfig");
     check_defaults::<RefineConfig>("RefineConfig");
     check_defaults::<PoseConfig>("PoseConfig");
-    check_defaults::<FieldPoseConfig>("FieldPoseConfig");
+    check_defaults::<MultiTagPoseConfig>("MultiTagPoseConfig");
     check_defaults::<TrackedDetectConfig>("TrackedDetectConfig");
 }
 
@@ -356,4 +356,125 @@ fn tracked_groups_expose_the_group_ports_and_the_tracking_ports() {
         port_key(&node.outputs, "detections"),
         types::DETECTIONS_TYPE_KEY
     );
+}
+
+/// The pose inputs and outputs inspect as structured values, the host
+/// ports carry their type keys, and graph constants of the documented
+/// shapes deserialize into the inputs.
+#[test]
+fn pose_types_are_inspectable_and_take_constants() {
+    use eidos_daedalus::aruco::{MultiTagPoseConfig, PoseConfig};
+    use eidos_daedalus::templates::{
+        CameraInput, DetectorTemplate, MultiTagPoseTemplate, StructuredInput, detector_graph, ports,
+    };
+    let registry = common::registry();
+    let frame: Arc<FrameLease> = Arc::new(common::with_half_level(common::marker_scene(
+        ArucoDictionaryKind::Aruco4x4_50,
+        &[3, 10],
+        320,
+        200,
+        0,
+        1,
+    )));
+    let known_tags = types::KnownTagPoses {
+        tags: vec![types::KnownTagValue {
+            id: 3,
+            side: 0.1,
+            reference_from_tag: types::Pose3::default(),
+        }],
+    };
+    let template = DetectorTemplate {
+        pose: Some(PoseConfig::default()),
+        multi_tag_pose: Some(MultiTagPoseTemplate {
+            config: MultiTagPoseConfig::default(),
+            known_tags: known_tags.clone(),
+            extrinsics: StructuredInput::GraphInput,
+        }),
+        camera: CameraInput::GraphInput,
+        ..DetectorTemplate::default()
+    };
+    let mut host = common::compile(
+        &registry,
+        detector_graph(&registry, &template).expect("graph"),
+    );
+    let inputs: Vec<(String, Option<String>)> = host
+        .host_inputs()
+        .iter()
+        .map(|port| {
+            (
+                port.name.to_string(),
+                port.type_key.as_ref().map(|key| key.as_str().to_owned()),
+            )
+        })
+        .collect();
+    for (name, key) in [
+        (ports::CAMERA, types::CAMERA_CALIBRATION_TYPE_KEY),
+        (ports::EXTRINSICS, types::CAMERA_EXTRINSICS_TYPE_KEY),
+    ] {
+        assert!(
+            inputs
+                .iter()
+                .any(|(port, port_key)| port == name && port_key.as_deref() == Some(key)),
+            "{name}: {inputs:?}"
+        );
+    }
+    let camera = types::CameraCalibration {
+        fx: 300.0,
+        fy: 300.0,
+        cx: 160.0,
+        cy: 100.0,
+        ..types::CameraCalibration::default()
+    };
+    let _ = host.push(ports::CAMERA, camera);
+    let _ = host.push(ports::EXTRINSICS, types::CameraExtrinsics::default());
+    host.push_payload(
+        ports::FRAME,
+        styx_core::daedalus::shared_frame_payload(Arc::clone(&frame)),
+    );
+    host.tick().expect("tick");
+    let mut seen = Vec::new();
+    for (port, inspection) in host.inspect_outputs() {
+        let PayloadInspection::Value { value, summary } = inspection else {
+            panic!("{port:?} is not inspectable");
+        };
+        match port.as_str() {
+            "pose_solutions" => {
+                assert_eq!(
+                    summary.type_key.as_str(),
+                    types::TAG_POSE_SOLUTIONS_TYPE_KEY
+                );
+                assert_eq!(field(&value, "status"), &Value::String("calibrated".into()));
+                let Value::List(tags) = field(&value, "tags") else {
+                    panic!("tags list");
+                };
+                assert_eq!(tags.len(), 2);
+                assert!(matches!(field(&tags[0], "best"), Value::Struct(_)));
+            }
+            "multi_tag_pose" => {
+                assert_eq!(summary.type_key.as_str(), types::MULTI_TAG_POSE_TYPE_KEY);
+                assert_eq!(field(&value, "status"), &Value::String("calibrated".into()));
+                assert_eq!(field(&value, "valid"), &Value::Bool(true));
+                assert_eq!(field(&value, "has_rig"), &Value::Bool(true));
+                let rig = field(&value, "reference_from_rig");
+                assert!(matches!(
+                    field(field(rig, "rotation"), "w"),
+                    Value::Float(_)
+                ));
+            }
+            _ => {}
+        }
+        seen.push(port.as_str().to_owned());
+    }
+    assert!(seen.iter().any(|port| port == "pose_solutions"), "{seen:?}");
+    assert!(seen.iter().any(|port| port == "multi_tag_pose"), "{seen:?}");
+
+    // The input values round-trip through their documented value shapes.
+
+    let camera_value = camera.to_value();
+    assert_eq!(
+        field(&camera_value, "lens"),
+        &Value::String("pinhole".into())
+    );
+    let known_value = known_tags.to_value();
+    assert!(matches!(known_value, Value::List(ref tags) if tags.len() == 1));
 }

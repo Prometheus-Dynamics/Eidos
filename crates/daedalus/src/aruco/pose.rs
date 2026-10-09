@@ -1,12 +1,20 @@
-//! Stage 6: tag poses and the field pose, through the calibration's lens
-//! model (pinhole Brown-Conrady or equidistant fisheye).
+//! Stage 6: tag poses and the multi-tag camera pose, through the camera's
+//! lens model (pinhole Brown-Conrady or equidistant fisheye).
 //!
 //! `aruco.pose` solves each detection on its own
 //! (`TagPoseEstimator::apply_solutions_into`: both IPPE poses, refined in
 //! the distorted image, with their errors and the ambiguity);
-//! `aruco.field_pose` solves one camera pose from every detection of a
-//! field layout (`FieldPoseEstimator`), and the robot's when the camera's
-//! mount is configured.
+//! `aruco.multi_tag_pose` solves one camera pose in the caller's reference
+//! frame from every detection of a known tag (`MultiTagPoseEstimator`), and
+//! the rig's pose when the camera's extrinsics are given.
+//!
+//! The camera comes in as one structured value on the `camera` input
+//! (`eidos:camera_calibration`, [`CameraCalibration`]), the extrinsics on
+//! `extrinsics` (`eidos:camera_extrinsics`, [`CameraExtrinsics`]); both are
+//! optional inputs (taken by value: they are `Copy`, so a graph constant
+//! or a held host input costs a copy, not an allocation), connected to a
+//! host input or given as graph constants.
+//! Without a camera the nodes solve nothing and report `uncalibrated`.
 
 use std::sync::Arc;
 
@@ -14,21 +22,19 @@ use daedalus::macros::node;
 use daedalus::runtime::NodeError;
 use daedalus::{DaedalusToValue, DaedalusTypeExpr, NodeConfig};
 use eidos_aruco::{
-    CameraCalibration, CameraExtrinsics, CameraIntrinsics, DistortionCoefficients, FieldPoseArgs,
-    FieldPoseEstimator, LensModel, PnpRefineConfig, TagCornersArgs, TagPoseEstimator,
-};
-use eidos_calibration::{
-    RodriguesVector, Se3Transform, Translation3, rodrigues_to_matrix, se3_compose,
+    CalibrationStatus, LensModel, MultiTagPoseArgs, MultiTagPoseEstimator, PnpRefineConfig,
+    TagCornersArgs, TagPoseEstimator,
 };
 use eidos_core::EidosError;
 use serde::{Deserialize, Serialize};
 
 use crate::support::{CachedStage, OutputPool, node_error};
 use crate::types::{
-    Detections, FieldLayout, FieldPose, RefinedCorners, TagPoseSolutions, TagPoses,
+    CameraCalibration, CameraExtrinsics, Detections, KnownTagPoses, MultiTagPose, RefinedCorners,
+    TagPoseSolutions, TagPoses,
 };
 
-/// Lens model of a pose node's camera.
+/// Lens model of a [`CameraCalibration`].
 #[derive(
     Clone,
     Copy,
@@ -61,133 +67,46 @@ impl Lens {
             Self::Fisheye => LensModel::Fisheye,
         }
     }
-}
 
-/// How the field pose node's mount pose is given.
-#[derive(
-    Clone,
-    Copy,
-    Debug,
-    Default,
-    PartialEq,
-    Eq,
-    Hash,
-    DaedalusTypeExpr,
-    DaedalusToValue,
-    Serialize,
-    Deserialize,
-)]
-#[daedalus(type_key = "eidos:camera_mount")]
-pub enum Mount {
-    /// No mount: no robot pose.
-    #[default]
-    #[serde(rename = "none")]
-    None,
-    /// The mount pose is the camera's optical frame (`x` right, `y` down,
-    /// `z` forward) in the robot frame.
-    #[serde(rename = "optical")]
-    Optical,
-    /// The mount pose is the camera's body frame (`x` forward along the
-    /// optical axis, `y` left, `z` up) in the robot frame.
-    #[serde(rename = "body")]
-    Body,
-}
-
-/// A camera from the pose nodes' intrinsics, lens and coefficients.
-#[allow(clippy::too_many_arguments)]
-fn calibration(
-    fx: f64,
-    fy: f64,
-    cx: f64,
-    cy: f64,
-    lens: Lens,
-    k: [f64; 6],
-    p: [f64; 2],
-) -> CameraCalibration {
-    CameraCalibration {
-        intrinsics: CameraIntrinsics {
-            fx,
-            fy,
-            cx,
-            cy,
-            skew: 0.0,
-        },
-        distortion: DistortionCoefficients {
-            k1: k[0],
-            k2: k[1],
-            k3: k[2],
-            k4: k[3],
-            k5: k[4],
-            k6: k[5],
-            p1: p[0],
-            p2: p[1],
-        },
-        undistort_iters: 5,
-        lens_model: lens.lens_model(),
+    /// `"pinhole"` or `"fisheye"`.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Pinhole => "pinhole",
+            Self::Fisheye => "fisheye",
+        }
     }
 }
 
-/// Tag pose (`TagPoseEstimator`): the tag's edge length and the camera.
+/// The calibration a pose node solves with for `detections`, and the
+/// status it reports when it cannot use the camera: none given
+/// (uncalibrated, which the solvers report on their own), or a camera for
+/// another image size.
+fn resolve_camera(
+    camera: Option<CameraCalibration>,
+    detections: &Detections,
+) -> (eidos_aruco::CameraCalibration, Option<CalibrationStatus>) {
+    let camera = camera.unwrap_or_default();
+    match camera.status_for(detections.frame_width, detections.frame_height) {
+        CalibrationStatus::ImageSizeMismatch => (
+            // An uncalibrated camera: the solvers solve nothing.
+            CameraCalibration::default().calibration(),
+            Some(CalibrationStatus::ImageSizeMismatch),
+        ),
+        _ => (camera.calibration(), None),
+    }
+}
+
+/// Tag pose (`TagPoseEstimator`): the tag's edge length and the pose
+/// refinement. The camera is the `camera` input.
 #[derive(Clone, Copy, Debug, PartialEq, NodeConfig, DaedalusToValue)]
 pub struct PoseConfig {
     #[port(
         default = 0.1,
         min = 0.000001,
         max = 1000.0,
-        description = "Edge length of the marker's black square, in metres."
+        description = "Edge length of the marker's black square, in the unit the translations come out in (metres by convention)."
     )]
     pub tag_size_m: f64,
-    #[port(
-        default = 0.0,
-        min = 0.0,
-        max = 1000000.0,
-        description = "Focal length along x, in pixels; 0 (the default) is uncalibrated: no poses, status uncalibrated."
-    )]
-    pub fx: f64,
-    #[port(
-        default = 0.0,
-        min = 0.0,
-        max = 1000000.0,
-        description = "Focal length along y, in pixels; 0 (the default) is uncalibrated."
-    )]
-    pub fy: f64,
-    #[port(default = 0.0, description = "Principal point x, in pixels.")]
-    pub cx: f64,
-    #[port(default = 0.0, description = "Principal point y, in pixels.")]
-    pub cy: f64,
-    #[port(
-        default = "pinhole",
-        description = "Lens model: pinhole (Brown-Conrady) or fisheye (equidistant)."
-    )]
-    pub lens: Lens,
-    #[port(
-        default = 0.0,
-        description = "Radial distortion k1 (both lens models)."
-    )]
-    pub k1: f64,
-    #[port(
-        default = 0.0,
-        description = "Radial distortion k2 (both lens models)."
-    )]
-    pub k2: f64,
-    #[port(
-        default = 0.0,
-        description = "Radial distortion k3 (both lens models)."
-    )]
-    pub k3: f64,
-    #[port(
-        default = 0.0,
-        description = "Fisheye: the theta^8 coefficient k4. Pinhole: rational denominator k4."
-    )]
-    pub k4: f64,
-    #[port(default = 0.0, description = "Pinhole rational denominator k5.")]
-    pub k5: f64,
-    #[port(default = 0.0, description = "Pinhole rational denominator k6.")]
-    pub k6: f64,
-    #[port(default = 0.0, description = "Pinhole tangential distortion p1.")]
-    pub p1: f64,
-    #[port(default = 0.0, description = "Pinhole tangential distortion p2.")]
-    pub p2: f64,
     #[port(
         default = 20,
         min = 0,
@@ -201,38 +120,12 @@ impl Default for PoseConfig {
     fn default() -> Self {
         Self {
             tag_size_m: 0.1,
-            fx: 0.0,
-            fy: 0.0,
-            cx: 0.0,
-            cy: 0.0,
-            lens: Lens::Pinhole,
-            k1: 0.0,
-            k2: 0.0,
-            k3: 0.0,
-            k4: 0.0,
-            k5: 0.0,
-            k6: 0.0,
-            p1: 0.0,
-            p2: 0.0,
             refine_iterations: 20,
         }
     }
 }
 
 impl PoseConfig {
-    /// The camera calibration.
-    pub fn calibration(&self) -> CameraCalibration {
-        calibration(
-            self.fx,
-            self.fy,
-            self.cx,
-            self.cy,
-            self.lens,
-            [self.k1, self.k2, self.k3, self.k4, self.k5, self.k6],
-            [self.p1, self.p2],
-        )
-    }
-
     /// The pose refinement.
     pub fn refine(&self) -> PnpRefineConfig {
         PnpRefineConfig {
@@ -256,22 +149,24 @@ pub struct PoseState {
 
 /// Estimates each detection's pose from its refined corners when
 /// `refined_corners` is connected, else from the decoded integer corners,
-/// through the camera's lens model: `solutions` (`eidos:tag_pose_solutions`)
-/// has both IPPE poses, their reprojection errors and the ambiguity,
-/// `poses` (`eidos:tag_poses`) the better pose of each. A detection whose
-/// pose has no solution is left out of both. Without a calibration (`fx` or
-/// `fy` 0, the defaults) nothing is solved: `solutions.status` is
-/// `uncalibrated` and both outputs are empty.
+/// through the `camera`'s lens model: `solutions`
+/// (`eidos:tag_pose_solutions`) has both IPPE poses, their reprojection
+/// errors and the ambiguity, `poses` (`eidos:tag_poses`) the better pose of
+/// each. A detection whose pose has no solution is left out of both.
+/// Without a `camera` nothing is solved: `solutions.status` is
+/// `uncalibrated` (`image_size_mismatch` for a camera of another image
+/// size) and both outputs are empty.
 #[node(
     id = "aruco.pose",
     summary = "ArUco/AprilTag tag pose (pinhole or fisheye lens) from refined or decoded corners",
-    inputs("detections", "refined_corners", config = PoseConfig),
+    inputs("detections", "refined_corners", "camera", config = PoseConfig),
     outputs("poses", "solutions"),
     state(PoseState)
 )]
 pub fn pose(
     detections: &Detections,
     refined_corners: Option<&RefinedCorners>,
+    camera: Option<CameraCalibration>,
     config: PoseConfig,
     state: &mut PoseState,
 ) -> Result<(Arc<TagPoses>, Arc<TagPoseSolutions>), NodeError> {
@@ -281,7 +176,7 @@ pub fn pose(
         solutions,
     } = state;
     let estimator = stage.get(config, PoseConfig::estimator);
-    let calibration = config.calibration();
+    let (calibration, status) = resolve_camera(camera, detections);
     let solutions = solutions
         .fill(
             || Ok(TagPoseSolutions::default()),
@@ -293,7 +188,11 @@ pub fn pose(
                         calibration: &calibration,
                     },
                     &mut out.solutions,
-                )
+                )?;
+                if let Some(status) = status {
+                    out.solutions.status = status;
+                }
+                Ok::<(), EidosError>(())
             },
         )
         .map_err(node_error)?;
@@ -312,61 +211,10 @@ pub fn pose(
     Ok((poses, solutions))
 }
 
-/// Field pose (`FieldPoseEstimator`): the camera, the solver's parameters
-/// and the camera's mount on the robot.
+/// Multi-tag pose (`MultiTagPoseEstimator`): the solver's parameters. The
+/// camera, its extrinsics and the known tags are inputs.
 #[derive(Clone, Copy, Debug, PartialEq, NodeConfig, DaedalusToValue)]
-pub struct FieldPoseConfig {
-    #[port(
-        default = 0.0,
-        min = 0.0,
-        max = 1000000.0,
-        description = "Focal length along x, in pixels; 0 (the default) is uncalibrated: no poses, status uncalibrated."
-    )]
-    pub fx: f64,
-    #[port(
-        default = 0.0,
-        min = 0.0,
-        max = 1000000.0,
-        description = "Focal length along y, in pixels; 0 (the default) is uncalibrated."
-    )]
-    pub fy: f64,
-    #[port(default = 0.0, description = "Principal point x, in pixels.")]
-    pub cx: f64,
-    #[port(default = 0.0, description = "Principal point y, in pixels.")]
-    pub cy: f64,
-    #[port(
-        default = "pinhole",
-        description = "Lens model: pinhole (Brown-Conrady) or fisheye (equidistant)."
-    )]
-    pub lens: Lens,
-    #[port(
-        default = 0.0,
-        description = "Radial distortion k1 (both lens models)."
-    )]
-    pub k1: f64,
-    #[port(
-        default = 0.0,
-        description = "Radial distortion k2 (both lens models)."
-    )]
-    pub k2: f64,
-    #[port(
-        default = 0.0,
-        description = "Radial distortion k3 (both lens models)."
-    )]
-    pub k3: f64,
-    #[port(
-        default = 0.0,
-        description = "Fisheye: the theta^8 coefficient k4. Pinhole: rational denominator k4."
-    )]
-    pub k4: f64,
-    #[port(default = 0.0, description = "Pinhole rational denominator k5.")]
-    pub k5: f64,
-    #[port(default = 0.0, description = "Pinhole rational denominator k6.")]
-    pub k6: f64,
-    #[port(default = 0.0, description = "Pinhole tangential distortion p1.")]
-    pub p1: f64,
-    #[port(default = 0.0, description = "Pinhole tangential distortion p2.")]
-    pub p2: f64,
+pub struct MultiTagPoseConfig {
     #[port(
         default = 20,
         min = 0,
@@ -402,92 +250,24 @@ pub struct FieldPoseConfig {
         description = "Fewest inlier tags of a valid pose."
     )]
     pub min_inlier_tags: u32,
-    #[port(
-        default = "none",
-        description = "Camera mount on the robot: none (no robot pose), optical (the mount pose is the optical frame's) or body (x forward, y left, z up)."
-    )]
-    pub mount: Mount,
-    #[port(
-        default = 0.0,
-        description = "Camera position in the robot frame, x, in metres."
-    )]
-    pub mount_x: f64,
-    #[port(
-        default = 0.0,
-        description = "Camera position in the robot frame, y, in metres."
-    )]
-    pub mount_y: f64,
-    #[port(
-        default = 0.0,
-        description = "Camera position in the robot frame, z, in metres."
-    )]
-    pub mount_z: f64,
-    #[port(
-        default = 0.0,
-        description = "Camera frame roll about the robot's x axis, in radians (applied first)."
-    )]
-    pub mount_roll: f64,
-    #[port(
-        default = 0.0,
-        description = "Camera frame pitch about the robot's y axis, in radians."
-    )]
-    pub mount_pitch: f64,
-    #[port(
-        default = 0.0,
-        description = "Camera frame yaw about the robot's z axis, in radians (applied last)."
-    )]
-    pub mount_yaw: f64,
 }
 
-impl Default for FieldPoseConfig {
+impl Default for MultiTagPoseConfig {
     fn default() -> Self {
         Self {
-            fx: 0.0,
-            fy: 0.0,
-            cx: 0.0,
-            cy: 0.0,
-            lens: Lens::Pinhole,
-            k1: 0.0,
-            k2: 0.0,
-            k3: 0.0,
-            k4: 0.0,
-            k5: 0.0,
-            k6: 0.0,
-            p1: 0.0,
-            p2: 0.0,
             tag_refine_iterations: 20,
             joint_iterations: 30,
             huber_delta_px: 2.0,
             inlier_threshold_px: 4.0,
             min_inlier_tags: 1,
-            mount: Mount::None,
-            mount_x: 0.0,
-            mount_y: 0.0,
-            mount_z: 0.0,
-            mount_roll: 0.0,
-            mount_pitch: 0.0,
-            mount_yaw: 0.0,
         }
     }
 }
 
-impl FieldPoseConfig {
-    /// The camera calibration.
-    pub fn calibration(&self) -> CameraCalibration {
-        calibration(
-            self.fx,
-            self.fy,
-            self.cx,
-            self.cy,
-            self.lens,
-            [self.k1, self.k2, self.k3, self.k4, self.k5, self.k6],
-            [self.p1, self.p2],
-        )
-    }
-
+impl MultiTagPoseConfig {
     /// The solver's parameters.
-    pub fn solver_config(&self) -> eidos_aruco::FieldPoseConfig {
-        eidos_aruco::FieldPoseConfig {
+    pub fn solver_config(&self) -> eidos_aruco::MultiTagPoseConfig {
+        eidos_aruco::MultiTagPoseConfig {
             tag_refine: PnpRefineConfig {
                 max_iterations: self.tag_refine_iterations,
                 ..PnpRefineConfig::default()
@@ -498,98 +278,81 @@ impl FieldPoseConfig {
             min_inlier_tags: self.min_inlier_tags,
         }
     }
-
-    /// The camera's mount, `None` without one. The mount rotation is
-    /// `Rz(yaw) * Ry(pitch) * Rx(roll)`.
-    pub fn extrinsics(&self) -> Option<CameraExtrinsics> {
-        let axis = |x: f64, y: f64, z: f64| rodrigues_to_matrix(RodriguesVector { x, y, z });
-        let rotation = |rotation| Se3Transform {
-            rotation,
-            translation: Translation3 {
-                x: 0.0,
-                y: 0.0,
-                z: 0.0,
-            },
-        };
-        let mut pose = se3_compose(
-            rotation(axis(0.0, 0.0, self.mount_yaw)),
-            se3_compose(
-                rotation(axis(0.0, self.mount_pitch, 0.0)),
-                rotation(axis(self.mount_roll, 0.0, 0.0)),
-            ),
-        );
-        pose.translation = Translation3 {
-            x: self.mount_x,
-            y: self.mount_y,
-            z: self.mount_z,
-        };
-        match self.mount {
-            Mount::None => None,
-            Mount::Optical => Some(CameraExtrinsics::new(pose)),
-            Mount::Body => Some(CameraExtrinsics::from_body_pose(pose)),
-        }
-    }
 }
 
-/// The stage built for one layout and configuration.
-struct BuiltFieldPose {
-    layout: FieldLayout,
-    config: FieldPoseConfig,
-    estimator: FieldPoseEstimator,
+/// The stage built for one set of known tags and configuration.
+struct BuiltMultiTagPose {
+    known_tags: KnownTagPoses,
+    config: MultiTagPoseConfig,
+    estimator: MultiTagPoseEstimator,
 }
 
 #[derive(Default)]
-pub struct FieldPoseState {
-    built: Option<BuiltFieldPose>,
-    outputs: OutputPool<FieldPose>,
+pub struct MultiTagPoseState {
+    built: Option<BuiltMultiTagPose>,
+    outputs: OutputPool<MultiTagPose>,
 }
 
-/// Solves one camera pose in the field from every detection whose id the
-/// `layout` (`eidos:field_layout`) places, through the camera's lens model,
-/// from the refined corners when `refined_corners` is connected: per-tag
-/// poses, outlier tags, the camera in the field and, with a `mount`, the
-/// robot in the field (`eidos:field_pose`). The stage is rebuilt only when
-/// the layout or the config changes. Without a calibration (`fx` or `fy`
-/// 0, the defaults) nothing is solved: `field_pose.status` is
-/// `uncalibrated` and `valid` false.
+/// Solves one camera pose in the reference frame of `known_tags`
+/// (`eidos:known_tag_poses`) from every detection of a known tag, through
+/// the `camera`'s lens model, from the refined corners when
+/// `refined_corners` is connected: per-tag poses, outlier tags, the camera
+/// in the reference frame and, with `extrinsics`, the rig in the reference
+/// frame (`camera_pose`, `eidos:multi_tag_pose`). The stage is rebuilt
+/// only when the known tags or the config change. Without a `camera`
+/// nothing is solved: `camera_pose.status` is `uncalibrated`
+/// (`image_size_mismatch` for a camera of another image size) and `valid`
+/// false.
 #[node(
-    id = "aruco.field_pose",
-    summary = "Camera and robot pose in a field of ArUco/AprilTag tags (pinhole or fisheye lens)",
-    inputs("detections", "refined_corners", "layout", config = FieldPoseConfig),
-    outputs("field_pose"),
-    state(FieldPoseState)
+    id = "aruco.multi_tag_pose",
+    summary = "Camera pose in the reference frame of known ArUco/AprilTag tag poses (pinhole or fisheye lens)",
+    inputs(
+        "detections",
+        "refined_corners",
+        "known_tags",
+        "camera",
+        "extrinsics",
+        config = MultiTagPoseConfig
+    ),
+    outputs("camera_pose"),
+    state(MultiTagPoseState)
 )]
-pub fn field_pose(
+pub fn multi_tag_pose(
     detections: &Detections,
     refined_corners: Option<&RefinedCorners>,
-    layout: &FieldLayout,
-    config: FieldPoseConfig,
-    state: &mut FieldPoseState,
-) -> Result<Arc<FieldPose>, NodeError> {
-    let FieldPoseState { built, outputs } = state;
+    known_tags: &KnownTagPoses,
+    camera: Option<CameraCalibration>,
+    extrinsics: Option<CameraExtrinsics>,
+    config: MultiTagPoseConfig,
+    state: &mut MultiTagPoseState,
+) -> Result<Arc<MultiTagPose>, NodeError> {
+    let MultiTagPoseState { built, outputs } = state;
     let stale = built
         .as_ref()
-        .is_none_or(|built| built.config != config || built.layout != *layout);
+        .is_none_or(|built| built.config != config || built.known_tags != *known_tags);
     if stale {
-        let layout = layout.clone();
-        let estimator = FieldPoseEstimator::new(layout.to_layout(), config.solver_config());
-        *built = Some(BuiltFieldPose {
-            layout,
+        let known_tags = known_tags.clone();
+        let estimator =
+            MultiTagPoseEstimator::new(known_tags.to_known_tags(), config.solver_config());
+        *built = Some(BuiltMultiTagPose {
+            known_tags,
             config,
             estimator,
         });
     }
     let Some(built) = built.as_mut() else {
-        return Err(NodeError::Handler("field pose stage missing".to_owned()));
+        return Err(NodeError::Handler(
+            "multi-tag pose stage missing".to_owned(),
+        ));
     };
-    let calibration = config.calibration();
-    let extrinsics = config.extrinsics();
+    let (calibration, status) = resolve_camera(camera, detections);
+    let extrinsics = extrinsics.map(|extrinsics| extrinsics.extrinsics());
     outputs
         .fill(
-            || Ok(FieldPose::default()),
+            || Ok(MultiTagPose::default()),
             |out| {
                 built.estimator.apply_into(
-                    FieldPoseArgs {
+                    MultiTagPoseArgs {
                         tags: TagCornersArgs {
                             detections: &detections.detections,
                             corners: refined_corners.map(|refined| &refined.corners),
@@ -598,7 +361,11 @@ pub fn field_pose(
                         extrinsics: extrinsics.as_ref(),
                     },
                     &mut out.pose,
-                )
+                )?;
+                if let Some(status) = status {
+                    out.pose.status = status;
+                }
+                Ok::<(), EidosError>(())
             },
         )
         .map_err(node_error)

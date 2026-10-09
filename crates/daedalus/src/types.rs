@@ -13,9 +13,11 @@
 //! | `eidos:rejected_markers` | [`RejectedMarkers`] | structured |
 //! | `eidos:refined_corners` | [`RefinedCorners`] | structured |
 //! | `eidos:tag_poses` | [`TagPoses`] | structured |
-//! | `eidos:tag_pose_solutions` | [`TagPoseSolutions`] | structured; `status` is `calibrated` or `uncalibrated` |
-//! | `eidos:field_layout` | [`FieldLayout`] | structured; graph constants deserialize into it |
-//! | `eidos:field_pose` | [`FieldPose`] | structured; `status` is `calibrated` or `uncalibrated` |
+//! | `eidos:tag_pose_solutions` | [`TagPoseSolutions`] | structured; `status` is `calibrated`, `uncalibrated` or `image_size_mismatch` |
+//! | `eidos:known_tag_poses` | [`KnownTagPoses`] | structured; graph constants deserialize into it |
+//! | `eidos:camera_calibration` | [`CameraCalibration`] | structured; graph constants deserialize into it |
+//! | `eidos:camera_extrinsics` | [`CameraExtrinsics`] | structured; graph constants deserialize into it |
+//! | `eidos:multi_tag_pose` | [`MultiTagPose`] | structured; `status` is `calibrated`, `uncalibrated` or `image_size_mismatch` |
 //! | `eidos:bytes` | [`Bytes`] | opaque; inspected as its length |
 //! | `eidos:lut` | [`LookupTable`] | opaque; inspected as its table |
 //! | `eidos:draw_primitives` | [`DrawPrimitives`] | opaque; inspected as its count |
@@ -44,8 +46,10 @@ pub const REJECTED_MARKERS_TYPE_KEY: &str = "eidos:rejected_markers";
 pub const REFINED_CORNERS_TYPE_KEY: &str = "eidos:refined_corners";
 pub const TAG_POSES_TYPE_KEY: &str = "eidos:tag_poses";
 pub const TAG_POSE_SOLUTIONS_TYPE_KEY: &str = "eidos:tag_pose_solutions";
-pub const FIELD_LAYOUT_TYPE_KEY: &str = "eidos:field_layout";
-pub const FIELD_POSE_TYPE_KEY: &str = "eidos:field_pose";
+pub const KNOWN_TAG_POSES_TYPE_KEY: &str = "eidos:known_tag_poses";
+pub const CAMERA_CALIBRATION_TYPE_KEY: &str = "eidos:camera_calibration";
+pub const CAMERA_EXTRINSICS_TYPE_KEY: &str = "eidos:camera_extrinsics";
+pub const MULTI_TAG_POSE_TYPE_KEY: &str = "eidos:multi_tag_pose";
 pub const BYTES_TYPE_KEY: &str = "eidos:bytes";
 pub const LUT_TYPE_KEY: &str = "eidos:lut";
 pub const DRAW_PRIMITIVES_TYPE_KEY: &str = "eidos:draw_primitives";
@@ -491,123 +495,393 @@ pub struct TagPoseSolutions {
     pub solutions: eidos_aruco::TagPoseSolutions,
 }
 
-/// One tag of a [`FieldLayout`]: its id, edge length, and pose in the
-/// field (`field_from_tag`: translation and unit quaternion).
-#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
-pub struct FieldLayoutTag {
-    pub id: u32,
-    /// Edge length of the marker's black square, in metres.
-    pub side: f64,
+/// A position, in the frame's length unit.
+#[derive(Clone, Copy, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct Vector3 {
     pub x: f64,
     pub y: f64,
     pub z: f64,
-    pub qw: f64,
-    pub qx: f64,
-    pub qy: f64,
-    pub qz: f64,
 }
 
-/// Where each tag of a field is (`eidos:field_layout`), the graph-side form
-/// of [`eidos_calibration::FieldLayout`]. A graph constant
-/// (`{"tags": [{"id": 1, "side": 0.165, "x": .., "y": .., "z": .., "qw":
-/// .., "qx": .., "qy": .., "qz": ..}, ..]}`) deserializes into it.
+/// A rotation as a unit quaternion (normalized on use).
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct UnitQuaternion {
+    pub w: f64,
+    pub x: f64,
+    pub y: f64,
+    pub z: f64,
+}
+
+impl Default for UnitQuaternion {
+    /// The identity.
+    fn default() -> Self {
+        Self {
+            w: 1.0,
+            x: 0.0,
+            y: 0.0,
+            z: 0.0,
+        }
+    }
+}
+
+/// A rigid transform `a_from_b`: a point `p` of frame `b` is
+/// `rotation * p + translation` in frame `a`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct Pose3 {
+    pub translation: Vector3,
+    pub rotation: UnitQuaternion,
+}
+
+impl Pose3 {
+    pub fn to_se3(&self) -> eidos_calibration::Se3Transform {
+        let q = self.rotation;
+        eidos_calibration::Se3Transform {
+            rotation: eidos_calibration::rotation_matrix_from_quaternion(
+                eidos_calibration::Quaternion {
+                    w: q.w,
+                    x: q.x,
+                    y: q.y,
+                    z: q.z,
+                },
+            ),
+            translation: eidos_calibration::Translation3 {
+                x: self.translation.x,
+                y: self.translation.y,
+                z: self.translation.z,
+            },
+        }
+    }
+
+    pub fn from_se3(pose: &eidos_calibration::Se3Transform) -> Self {
+        let q = eidos_calibration::se3_quaternion(pose);
+        let t = pose.translation;
+        Self {
+            translation: Vector3 {
+                x: t.x,
+                y: t.y,
+                z: t.z,
+            },
+            rotation: UnitQuaternion {
+                w: q.w,
+                x: q.x,
+                y: q.y,
+                z: q.z,
+            },
+        }
+    }
+}
+
+/// A camera (`eidos:camera_calibration`): lens model, intrinsics,
+/// distortion and the image size they are for. The pose nodes read it on
+/// their `camera` input, from a host input or a graph constant
+/// (`{"lens": "fisheye", "fx": 430.0, "fy": 431.0, "cx": 641.5, "cy":
+/// 398.25, "k1": -0.035, ..., "width": 1280, "height": 800}`; omitted
+/// fields are 0, the lens `pinhole`).
+///
+/// - `fx`, `fy`, `cx`, `cy`, `skew`: pixels; `fx` or `fy` 0 (the default)
+///   is uncalibrated.
+/// - `pinhole`: Brown-Conrady, `k1`, `k2`, `k3` over `k4`, `k5`, `k6`,
+///   tangential `p1`, `p2` (OpenCV's 8 coefficients).
+/// - `fisheye`: equidistant, `k1` to `k4` (`cv::fisheye`).
+/// - `width`, `height`: the image size the intrinsics are for; frames of
+///   another size are not solved (status `image_size_mismatch`). 0 accepts
+///   any size.
+#[derive(Clone, Copy, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct CameraCalibration {
+    pub lens: crate::aruco::Lens,
+    pub fx: f64,
+    pub fy: f64,
+    pub cx: f64,
+    pub cy: f64,
+    pub skew: f64,
+    pub k1: f64,
+    pub k2: f64,
+    pub k3: f64,
+    pub k4: f64,
+    pub k5: f64,
+    pub k6: f64,
+    pub p1: f64,
+    pub p2: f64,
+    pub width: u32,
+    pub height: u32,
+}
+
+impl CameraCalibration {
+    /// The calibration the solvers read.
+    pub fn calibration(&self) -> eidos_calibration::CameraCalibration {
+        eidos_calibration::CameraCalibration {
+            intrinsics: eidos_calibration::CameraIntrinsics {
+                fx: self.fx,
+                fy: self.fy,
+                cx: self.cx,
+                cy: self.cy,
+                skew: self.skew,
+            },
+            distortion: eidos_calibration::DistortionCoefficients {
+                k1: self.k1,
+                k2: self.k2,
+                k3: self.k3,
+                k4: self.k4,
+                k5: self.k5,
+                k6: self.k6,
+                p1: self.p1,
+                p2: self.p2,
+            },
+            undistort_iters: 5,
+            lens_model: self.lens.lens_model(),
+        }
+    }
+
+    /// From a solver calibration and its image size (0 for any).
+    pub fn from_calibration(
+        calibration: &eidos_calibration::CameraCalibration,
+        width: u32,
+        height: u32,
+    ) -> Self {
+        let k = calibration.intrinsics;
+        let d = calibration.distortion;
+        Self {
+            lens: match calibration.lens_model {
+                eidos_calibration::LensModel::Pinhole => crate::aruco::Lens::Pinhole,
+                eidos_calibration::LensModel::Fisheye => crate::aruco::Lens::Fisheye,
+            },
+            fx: k.fx,
+            fy: k.fy,
+            cx: k.cx,
+            cy: k.cy,
+            skew: k.skew,
+            k1: d.k1,
+            k2: d.k2,
+            k3: d.k3,
+            k4: d.k4,
+            k5: d.k5,
+            k6: d.k6,
+            p1: d.p1,
+            p2: d.p2,
+            width,
+            height,
+        }
+    }
+
+    /// The status of solving a `frame_width` x `frame_height` frame with
+    /// this camera: `ImageSizeMismatch` when the camera names another size,
+    /// else [`eidos_calibration::CameraCalibration::status`].
+    pub fn status_for(
+        &self,
+        frame_width: u32,
+        frame_height: u32,
+    ) -> eidos_calibration::CalibrationStatus {
+        let sized = self.width != 0 || self.height != 0;
+        if sized && (self.width != frame_width || self.height != frame_height) {
+            eidos_calibration::CalibrationStatus::ImageSizeMismatch
+        } else {
+            self.calibration().status()
+        }
+    }
+}
+
+/// The camera's pose on its rig (`eidos:camera_extrinsics`): the camera's
+/// optical frame (`x` right, `y` down, `z` forward) in a rig frame the
+/// caller defines. With it, `aruco.multi_tag_pose` also reports the rig in
+/// the reference frame.
+#[derive(Clone, Copy, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct CameraExtrinsics {
+    pub rig_from_camera: Pose3,
+}
+
+impl CameraExtrinsics {
+    /// The solver's extrinsics.
+    pub fn extrinsics(&self) -> eidos_calibration::CameraExtrinsics {
+        eidos_calibration::CameraExtrinsics::new(self.rig_from_camera.to_se3())
+    }
+}
+
+/// One known tag: its id, edge length (in the reference frame's unit) and
+/// `reference_from_tag` (tag frame: origin at the marker centre, `x` right
+/// and `y` down the marker's face, `z` into the marker).
+#[derive(Clone, Copy, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct KnownTagValue {
+    pub id: u32,
+    pub side: f64,
+    pub reference_from_tag: Pose3,
+}
+
+/// The known tag poses (`eidos:known_tag_poses`), the graph-side form of
+/// [`eidos_calibration::KnownTagPoses`]: a list of `{id, side,
+/// reference_from_tag: {translation: {x, y, z}, rotation: {w, x, y, z}}}`.
+/// A graph constant of that list deserializes into it.
 #[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
-pub struct FieldLayout {
-    pub tags: Vec<FieldLayoutTag>,
+#[serde(transparent)]
+pub struct KnownTagPoses {
+    pub tags: Vec<KnownTagValue>,
 }
 
-impl FieldLayout {
-    /// The typed layout the solver reads.
-    pub fn to_layout(&self) -> eidos_calibration::FieldLayout {
-        eidos_calibration::FieldLayout::new(
+impl KnownTagPoses {
+    /// The typed known tags the solver reads.
+    pub fn to_known_tags(&self) -> eidos_calibration::KnownTagPoses {
+        eidos_calibration::KnownTagPoses::new(
             self.tags
                 .iter()
-                .map(|tag| eidos_calibration::FieldTag {
+                .map(|tag| eidos_calibration::KnownTag {
                     id: tag.id,
                     side: tag.side,
-                    field_from_tag: eidos_calibration::Se3Transform {
-                        rotation: eidos_calibration::rotation_matrix_from_quaternion(
-                            eidos_calibration::Quaternion {
-                                w: tag.qw,
-                                x: tag.qx,
-                                y: tag.qy,
-                                z: tag.qz,
-                            },
-                        ),
-                        translation: eidos_calibration::Translation3 {
-                            x: tag.x,
-                            y: tag.y,
-                            z: tag.z,
-                        },
-                    },
+                    reference_from_tag: tag.reference_from_tag.to_se3(),
                 })
                 .collect(),
         )
     }
 
-    /// From the typed layout.
-    pub fn from_layout(layout: &eidos_calibration::FieldLayout) -> Self {
+    /// From the typed known tags.
+    pub fn from_known_tags(known: &eidos_calibration::KnownTagPoses) -> Self {
         Self {
-            tags: layout
+            tags: known
                 .tags
                 .iter()
-                .map(|tag| {
-                    let q = eidos_calibration::se3_quaternion(&tag.field_from_tag);
-                    let t = tag.field_from_tag.translation;
-                    FieldLayoutTag {
-                        id: tag.id,
-                        side: tag.side,
-                        x: t.x,
-                        y: t.y,
-                        z: t.z,
-                        qw: q.w,
-                        qx: q.x,
-                        qy: q.y,
-                        qz: q.z,
-                    }
+                .map(|tag| KnownTagValue {
+                    id: tag.id,
+                    side: tag.side,
+                    reference_from_tag: Pose3::from_se3(&tag.reference_from_tag),
                 })
                 .collect(),
         }
     }
-
-    /// Parses [`eidos_calibration::FieldLayout::parse_text`]'s plain-text
-    /// layout (`tag <id> <side> <x> <y> <z> <qw> <qx> <qy> <qz>` per line).
-    pub fn parse_text(text: &str) -> Result<Self, eidos_calibration::FieldLayoutParseError> {
-        eidos_calibration::FieldLayout::parse_text(text).map(|layout| Self::from_layout(&layout))
-    }
 }
 
-/// The camera (and robot) pose in a field of tags (`eidos:field_pose`).
+/// The camera (and rig) pose in the reference frame of the known tags
+/// (`eidos:multi_tag_pose`).
 #[derive(Clone, Debug, Default, PartialEq)]
-pub struct FieldPose {
-    pub pose: eidos_calibration::FieldPose,
+pub struct MultiTagPose {
+    pub pose: eidos_calibration::MultiTagPose,
 }
 
 fn bool_type() -> TypeExpr {
     TypeExpr::Scalar(ValueType::Bool)
 }
 
-/// `{translation: [x, y, z], rotation: [x, y, z, w]}`, the quaternion in
-/// [`TagPoses`]' order.
-fn pose_type() -> TypeExpr {
-    struct_type(&[("translation", list(float())), ("rotation", list(float()))])
+fn string_type() -> TypeExpr {
+    TypeExpr::Scalar(ValueType::String)
 }
 
-fn floats(values: &[f64]) -> Value {
-    Value::List(values.iter().map(|value| Value::Float(*value)).collect())
+/// `{translation: {x, y, z}, rotation: {w, x, y, z}}`.
+fn pose_type() -> TypeExpr {
+    struct_type(&[
+        (
+            "translation",
+            struct_type(&[("x", float()), ("y", float()), ("z", float())]),
+        ),
+        (
+            "rotation",
+            struct_type(&[
+                ("w", float()),
+                ("x", float()),
+                ("y", float()),
+                ("z", float()),
+            ]),
+        ),
+    ])
+}
+
+fn pose3_value(pose: &Pose3) -> Value {
+    let t = pose.translation;
+    let q = pose.rotation;
+    Value::Struct(vec![
+        field(
+            "translation",
+            Value::Struct(vec![
+                field("x", Value::Float(t.x)),
+                field("y", Value::Float(t.y)),
+                field("z", Value::Float(t.z)),
+            ]),
+        ),
+        field(
+            "rotation",
+            Value::Struct(vec![
+                field("w", Value::Float(q.w)),
+                field("x", Value::Float(q.x)),
+                field("y", Value::Float(q.y)),
+                field("z", Value::Float(q.z)),
+            ]),
+        ),
+    ])
 }
 
 fn pose_value(pose: &eidos_calibration::Se3Transform) -> Value {
-    let q = eidos_calibration::se3_quaternion(pose);
-    let t = pose.translation;
-    Value::Struct(vec![
-        field("translation", floats(&[t.x, t.y, t.z])),
-        field("rotation", floats(&[q.x, q.y, q.z, q.w])),
-    ])
+    pose3_value(&Pose3::from_se3(pose))
 }
 
 fn status_value(status: eidos_calibration::CalibrationStatus) -> Value {
     Value::String(Cow::Borrowed(status.name()))
+}
+
+impl DaedalusTypeExpr for CameraCalibration {
+    const TYPE_KEY: &'static str = CAMERA_CALIBRATION_TYPE_KEY;
+
+    fn type_expr() -> TypeExpr {
+        let mut fields = vec![("lens", string_type())];
+        for name in [
+            "fx", "fy", "cx", "cy", "skew", "k1", "k2", "k3", "k4", "k5", "k6", "p1", "p2",
+        ] {
+            fields.push((name, float()));
+        }
+        fields.push(("width", int()));
+        fields.push(("height", int()));
+        struct_type(&fields)
+    }
+}
+
+impl ToValue for CameraCalibration {
+    fn to_value(&self) -> Value {
+        let float_fields = [
+            ("fx", self.fx),
+            ("fy", self.fy),
+            ("cx", self.cx),
+            ("cy", self.cy),
+            ("skew", self.skew),
+            ("k1", self.k1),
+            ("k2", self.k2),
+            ("k3", self.k3),
+            ("k4", self.k4),
+            ("k5", self.k5),
+            ("k6", self.k6),
+            ("p1", self.p1),
+            ("p2", self.p2),
+        ];
+        let mut fields = vec![field(
+            "lens",
+            Value::String(Cow::Borrowed(self.lens.name())),
+        )];
+        fields.extend(
+            float_fields
+                .into_iter()
+                .map(|(name, value)| field(name, Value::Float(value))),
+        );
+        fields.push(field("width", Value::Int(i64::from(self.width))));
+        fields.push(field("height", Value::Int(i64::from(self.height))));
+        Value::Struct(fields)
+    }
+}
+
+impl DaedalusTypeExpr for CameraExtrinsics {
+    const TYPE_KEY: &'static str = CAMERA_EXTRINSICS_TYPE_KEY;
+
+    fn type_expr() -> TypeExpr {
+        struct_type(&[("rig_from_camera", pose_type())])
+    }
+}
+
+impl ToValue for CameraExtrinsics {
+    fn to_value(&self) -> Value {
+        Value::Struct(vec![field(
+            "rig_from_camera",
+            pose3_value(&self.rig_from_camera),
+        )])
+    }
 }
 
 impl DaedalusTypeExpr for TagPoseSolutions {
@@ -615,7 +889,7 @@ impl DaedalusTypeExpr for TagPoseSolutions {
 
     fn type_expr() -> TypeExpr {
         struct_type(&[
-            ("status", TypeExpr::Scalar(ValueType::String)),
+            ("status", string_type()),
             (
                 "tags",
                 list(struct_type(&[
@@ -663,63 +937,46 @@ impl ToValue for TagPoseSolutions {
     }
 }
 
-impl DaedalusTypeExpr for FieldLayout {
-    const TYPE_KEY: &'static str = FIELD_LAYOUT_TYPE_KEY;
+impl DaedalusTypeExpr for KnownTagPoses {
+    const TYPE_KEY: &'static str = KNOWN_TAG_POSES_TYPE_KEY;
 
     fn type_expr() -> TypeExpr {
-        struct_type(&[(
-            "tags",
-            list(struct_type(&[
-                ("id", int()),
-                ("side", float()),
-                ("x", float()),
-                ("y", float()),
-                ("z", float()),
-                ("qw", float()),
-                ("qx", float()),
-                ("qy", float()),
-                ("qz", float()),
-            ])),
-        )])
+        list(struct_type(&[
+            ("id", int()),
+            ("side", float()),
+            ("reference_from_tag", pose_type()),
+        ]))
     }
 }
 
-impl ToValue for FieldLayout {
+impl ToValue for KnownTagPoses {
     fn to_value(&self) -> Value {
-        Value::Struct(vec![field(
-            "tags",
-            Value::List(
-                self.tags
-                    .iter()
-                    .map(|tag| {
-                        Value::Struct(vec![
-                            field("id", Value::Int(i64::from(tag.id))),
-                            field("side", Value::Float(tag.side)),
-                            field("x", Value::Float(tag.x)),
-                            field("y", Value::Float(tag.y)),
-                            field("z", Value::Float(tag.z)),
-                            field("qw", Value::Float(tag.qw)),
-                            field("qx", Value::Float(tag.qx)),
-                            field("qy", Value::Float(tag.qy)),
-                            field("qz", Value::Float(tag.qz)),
-                        ])
-                    })
-                    .collect(),
-            ),
-        )])
+        Value::List(
+            self.tags
+                .iter()
+                .map(|tag| {
+                    Value::Struct(vec![
+                        field("id", Value::Int(i64::from(tag.id))),
+                        field("side", Value::Float(tag.side)),
+                        field("reference_from_tag", pose3_value(&tag.reference_from_tag)),
+                    ])
+                })
+                .collect(),
+        )
     }
 }
 
-impl DaedalusTypeExpr for FieldPose {
-    const TYPE_KEY: &'static str = FIELD_POSE_TYPE_KEY;
+impl DaedalusTypeExpr for MultiTagPose {
+    const TYPE_KEY: &'static str = MULTI_TAG_POSE_TYPE_KEY;
 
     fn type_expr() -> TypeExpr {
         struct_type(&[
-            ("status", TypeExpr::Scalar(ValueType::String)),
+            ("status", string_type()),
             ("valid", bool_type()),
-            ("camera_in_field", pose_type()),
-            ("has_robot", bool_type()),
-            ("robot_in_field", pose_type()),
+            ("camera_from_reference", pose_type()),
+            ("reference_from_camera", pose_type()),
+            ("has_rig", bool_type()),
+            ("reference_from_rig", pose_type()),
             ("rms_px", float()),
             ("inlier_tags", int()),
             ("ambiguity", float()),
@@ -730,7 +987,7 @@ impl DaedalusTypeExpr for FieldPose {
                 list(struct_type(&[
                     ("id", int()),
                     ("inlier", bool_type()),
-                    ("field_rms_px", float()),
+                    ("rms_px", float()),
                     ("camera_from_tag", pose_type()),
                     ("single", pose_type()),
                     ("single_error_px", float()),
@@ -741,16 +998,25 @@ impl DaedalusTypeExpr for FieldPose {
     }
 }
 
-impl ToValue for FieldPose {
+impl ToValue for MultiTagPose {
     fn to_value(&self) -> Value {
         let pose = &self.pose;
-        let robot = pose.field_from_robot.unwrap_or(pose.field_from_camera);
+        let rig = pose
+            .reference_from_rig
+            .unwrap_or(pose.reference_from_camera);
         Value::Struct(vec![
             field("status", status_value(pose.status)),
             field("valid", Value::Bool(pose.valid)),
-            field("camera_in_field", pose_value(&pose.field_from_camera)),
-            field("has_robot", Value::Bool(pose.field_from_robot.is_some())),
-            field("robot_in_field", pose_value(&robot)),
+            field(
+                "camera_from_reference",
+                pose_value(&pose.camera_from_reference),
+            ),
+            field(
+                "reference_from_camera",
+                pose_value(&pose.reference_from_camera),
+            ),
+            field("has_rig", Value::Bool(pose.reference_from_rig.is_some())),
+            field("reference_from_rig", pose_value(&rig)),
             field("rms_px", Value::Float(pose.rms_px)),
             field("inlier_tags", Value::Int(i64::from(pose.inlier_tags))),
             field("ambiguity", Value::Float(pose.ambiguity)),
@@ -765,7 +1031,7 @@ impl ToValue for FieldPose {
                             Value::Struct(vec![
                                 field("id", Value::Int(i64::from(tag.id))),
                                 field("inlier", Value::Bool(tag.inlier)),
-                                field("field_rms_px", Value::Float(tag.field_rms_px)),
+                                field("rms_px", Value::Float(tag.rms_px)),
                                 field("camera_from_tag", pose_value(&tag.camera_from_tag)),
                                 field("single", pose_value(&tag.single.best.camera_from_object)),
                                 field("single_error_px", Value::Float(tag.single.best.rms_px)),

@@ -13,8 +13,8 @@
 //!   from their descriptors: an op added to a catalog is a node without code
 //!   here.
 //! - [`aruco`]: hand-written nodes for the ArUco/AprilTag stages (mask prep,
-//!   candidate quads, decode, validation, sub-pixel corners, tag pose, field
-//!   pose), which add
+//!   candidate quads, decode, validation, sub-pixel corners, tag pose, multi-tag
+//!   camera pose), which add
 //!   pyramid levels and full-frame coordinates, and the detector groups
 //!   `eidos:detectors.aruco` and `eidos:detectors.apriltag`.
 //! - [`types`]: the hand-off types and their type keys (`eidos:mask`,
@@ -39,15 +39,16 @@ use daedalus::runtime::plugins::{Plugin, PluginInstallContext, PluginRegistry, P
 use styx_core::daedalus::StyxFramesPlugin;
 
 use aruco::{
-    DecodeNode, DecodeNodeHandle, Dictionary, FieldPoseNode, FieldPoseNodeHandle, Lens, LossSearch,
-    MaskPrepNode, MaskPrepNodeHandle, MaskPrepRunsNode, MaskPrepRunsNodeHandle, Mount, PoseNode,
+    DecodeNode, DecodeNodeHandle, Dictionary, Lens, LossSearch, MaskPrepNode, MaskPrepNodeHandle,
+    MaskPrepRunsNode, MaskPrepRunsNodeHandle, MultiTagPoseNode, MultiTagPoseNodeHandle, PoseNode,
     PoseNodeHandle, QuadsFromRunsNode, QuadsFromRunsNodeHandle, QuadsNode, QuadsNodeHandle,
     RefineNode, RefineNodeHandle, Sampler, TrackedDetectNode, TrackedDetectNodeHandle,
     ValidateNode, ValidateNodeHandle,
 };
 use types::{
-    Bytes, Detections, DrawPrimitives, FieldLayout, FieldPose, LookupTable, Mask, Quads,
-    RefinedCorners, RejectedMarkers, Runs, TagPoseSolutions, TagPoses,
+    Bytes, CameraCalibration, CameraExtrinsics, Detections, DrawPrimitives, KnownTagPoses,
+    LookupTable, Mask, MultiTagPose, Quads, RefinedCorners, RejectedMarkers, Runs,
+    TagPoseSolutions, TagPoses,
 };
 
 /// Re-exports [`export_eidos_plugin!`] expands to.
@@ -112,7 +113,7 @@ fn install_inspection(registry: &mut PluginRegistry) -> PluginResult<()> {
     deps("styx.frames"),
     crate_build,
     install = install_inspection,
-    types(Mask, Runs, Bytes, LookupTable, DrawPrimitives, Dictionary, Sampler, Lens, Mount, LossSearch),
+    types(Mask, Runs, Bytes, LookupTable, DrawPrimitives, Dictionary, Sampler, Lens, LossSearch),
     values(
         Quads,
         Detections,
@@ -120,8 +121,10 @@ fn install_inspection(registry: &mut PluginRegistry) -> PluginResult<()> {
         RefinedCorners,
         TagPoses,
         TagPoseSolutions,
-        FieldLayout,
-        FieldPose
+        KnownTagPoses,
+        CameraCalibration,
+        CameraExtrinsics,
+        MultiTagPose
     ),
     nodes(
         mask_prep,
@@ -132,7 +135,7 @@ fn install_inspection(registry: &mut PluginRegistry) -> PluginResult<()> {
         validate,
         refine,
         pose,
-        field_pose,
+        multi_tag_pose,
         tracked_detect
     )
 )]

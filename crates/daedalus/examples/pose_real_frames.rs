@@ -28,15 +28,20 @@ use daedalus::runtime::handler_registry::HandlerRegistry;
 use daedalus::runtime::plugins::PluginRegistry;
 use eidos_core::{FourCc, FrameLease};
 use eidos_daedalus::aruco::{Dictionary, Lens, PoseConfig};
-use eidos_daedalus::templates::{DetectorTemplate, detector_graph, ports};
-use eidos_daedalus::types::{Detections, RefinedCorners, TagPoseSolutions};
+use eidos_daedalus::templates::{CameraInput, DetectorTemplate, detector_graph, ports};
+use eidos_daedalus::types::{CameraCalibration, Detections, RefinedCorners, TagPoseSolutions};
 use styx_core::daedalus::shared_frame_payload;
 
-fn compile(dictionary: Dictionary, pose: PoseConfig) -> HostGraph<HandlerRegistry> {
+fn compile(
+    dictionary: Dictionary,
+    pose: PoseConfig,
+    camera: CameraCalibration,
+) -> HostGraph<HandlerRegistry> {
     let mut registry = PluginRegistry::new();
     eidos_daedalus::install(&mut registry).expect("install plugins");
     let template = DetectorTemplate {
         pose: Some(pose),
+        camera: CameraInput::Constant(camera),
         ..DetectorTemplate::aruco(dictionary)
     };
     Engine::new(EngineConfig::default())
@@ -102,9 +107,9 @@ fn run(
     }
 }
 
-fn pose_config(args: &[String]) -> PoseConfig {
+fn pose_config(args: &[String]) -> (PoseConfig, CameraCalibration) {
     let number = |index: usize| -> f64 { args[index].parse().expect("number") };
-    PoseConfig {
+    let camera = CameraCalibration {
         fx: number(0),
         fy: number(1),
         cx: number(2),
@@ -113,9 +118,13 @@ fn pose_config(args: &[String]) -> PoseConfig {
             "fisheye" => Lens::Fisheye,
             _ => Lens::Pinhole,
         },
+        ..CameraCalibration::default()
+    };
+    let pose = PoseConfig {
         tag_size_m: number(5),
         ..PoseConfig::default()
-    }
+    };
+    (pose, camera)
 }
 
 fn percentile(values: &mut [f64], q: f64) -> f64 {
@@ -168,13 +177,13 @@ fn video(args: &[String]) {
     let path = &args[0];
     let width: u32 = args[1].parse().expect("width");
     let height: u32 = args[2].parse().expect("height");
-    let pose = pose_config(&args[3..]);
+    let (pose, camera) = pose_config(&args[3..]);
     let frame_bytes = (width * height) as usize;
     let mut file = std::io::BufReader::new(std::fs::File::open(path).expect("video"));
     let mut pixels = vec![0u8; frame_bytes];
     let mut frames = 0;
     let mut solve_ns = Vec::new();
-    let mut host = compile(Dictionary::AprilTag36h11, pose);
+    let mut host = compile(Dictionary::AprilTag36h11, pose, camera);
     let mut detections_total = 0;
     let mut solved_total = 0;
     let mut non_finite = 0;
@@ -199,7 +208,7 @@ fn video(args: &[String]) {
                 eidos_aruco::TagCornersArgs {
                     detections: &output.detections,
                     corners: Some(&output.refined),
-                    calibration: &pose.calibration(),
+                    calibration: &camera.calibration(),
                 },
                 &mut timed,
             );
@@ -272,7 +281,7 @@ fn video(args: &[String]) {
     }
     println!(
         "video {path}: {frames} frames {width}x{height}, camera fx {} fy {} cx {} cy {} lens {:?}, tag {} m (ASSUMED calibration: plausibility only, not ground truth)",
-        pose.fx, pose.fy, pose.cx, pose.cy, pose.lens, pose.tag_size_m
+        camera.fx, camera.fy, camera.cx, camera.cy, camera.lens, pose.tag_size_m
     );
     println!(
         "  detections {detections_total}, solved {solved_total}, unsolved {}, non-finite or out-of-range {non_finite}, tag ids {:?}",
@@ -334,8 +343,8 @@ fn read_pgm(path: &std::path::Path) -> Option<(u32, u32, Vec<u8>)> {
 
 fn stills(args: &[String]) {
     let dir = std::path::Path::new(&args[0]);
-    let pose = pose_config(&args[1..]);
-    let mut host = compile(Dictionary::AprilTag16h5, pose);
+    let (pose, camera) = pose_config(&args[1..]);
+    let mut host = compile(Dictionary::AprilTag16h5, pose, camera);
     let mut paths: Vec<_> = std::fs::read_dir(dir)
         .expect("dir")
         .filter_map(|entry| entry.ok().map(|entry| entry.path()))
@@ -372,11 +381,11 @@ fn stills(args: &[String]) {
         "stills {}: {} images, camera fx {} fy {} cx {} cy {} lens {:?}, tag {} m (ASSUMED calibration: robustness only, no ground truth)",
         dir.display(),
         paths.len(),
-        pose.fx,
-        pose.fy,
-        pose.cx,
-        pose.cy,
-        pose.lens,
+        camera.fx,
+        camera.fy,
+        camera.cx,
+        camera.cy,
+        camera.lens,
         pose.tag_size_m
     );
     println!(

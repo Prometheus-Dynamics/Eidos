@@ -10,8 +10,8 @@
 //! | `eidos:aruco.decode` | `frame`, `quads` | `detections` (`eidos:detections`) |
 //! | `eidos:aruco.validate` | `frame`, `detections` | `detections`, `rejected` (`eidos:rejected_markers`) |
 //! | `eidos:aruco.refine` | `frame`, `detections` | `refined_corners` (`eidos:refined_corners`) |
-//! | `eidos:aruco.pose` | `detections`, `refined_corners` (optional) | `poses` (`eidos:tag_poses`), `solutions` (`eidos:tag_pose_solutions`) |
-//! | `eidos:aruco.field_pose` | `detections`, `refined_corners` (optional), `layout` (`eidos:field_layout`) | `field_pose` (`eidos:field_pose`) |
+//! | `eidos:aruco.pose` | `detections`, `refined_corners` (optional), `camera` (optional, `eidos:camera_calibration`) | `poses` (`eidos:tag_poses`), `solutions` (`eidos:tag_pose_solutions`) |
+//! | `eidos:aruco.multi_tag_pose` | `detections`, `refined_corners` (optional), `known_tags` (`eidos:known_tag_poses`), `camera` (optional), `extrinsics` (optional, `eidos:camera_extrinsics`) | `camera_pose` (`eidos:multi_tag_pose`) |
 //! | `eidos:detectors.tracked_detect` | `frame` | `detections`, `rejected`, `refined_corners` |
 //!
 //! `frame` is a Styx `FrameLease` (`styx:framelease`). Mask prep runs on the
@@ -52,8 +52,8 @@ pub use mask::{
 };
 pub use params::{Dictionary, LossSearch, Sampler};
 pub use pose::{
-    FieldPoseConfig, FieldPoseNode, FieldPoseNodeHandle, FieldPoseState, Lens, Mount, PoseConfig,
-    PoseNode, PoseNodeHandle, PoseState,
+    Lens, MultiTagPoseConfig, MultiTagPoseNode, MultiTagPoseNodeHandle, MultiTagPoseState,
+    PoseConfig, PoseNode, PoseNodeHandle, PoseState,
 };
 pub use quads::{
     QuadConfig, QuadsFromRunsNode, QuadsFromRunsNodeHandle, QuadsFromRunsState, QuadsNode,
@@ -74,6 +74,6 @@ pub mod ids {
     pub const VALIDATE: &str = "eidos:aruco.validate";
     pub const REFINE: &str = "eidos:aruco.refine";
     pub const POSE: &str = "eidos:aruco.pose";
-    pub const FIELD_POSE: &str = "eidos:aruco.field_pose";
+    pub const MULTI_TAG_POSE: &str = "eidos:aruco.multi_tag_pose";
     pub const TRACKED_DETECT: &str = "eidos:detectors.tracked_detect";
 }

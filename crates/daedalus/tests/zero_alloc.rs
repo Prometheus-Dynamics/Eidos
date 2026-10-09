@@ -27,15 +27,17 @@ use daedalus::runtime::plugins::PluginRegistry;
 use eidos_aruco::ArucoDictionaryKind;
 use eidos_core::FrameLease;
 use eidos_daedalus::aruco::{
-    DecodeConfig, Dictionary, FieldPoseConfig, Lens, LossSearch, MaskPrepConfig, Mount, PoseConfig,
+    DecodeConfig, Dictionary, Lens, LossSearch, MaskPrepConfig, MultiTagPoseConfig, PoseConfig,
     QuadConfig, RefineConfig, Sampler, TrackedDetectConfig, ValidateConfig,
 };
 use eidos_daedalus::templates::{
-    DetectorTemplate, FieldPoseTemplate, MaskRoute, detector_graph, ports,
+    CameraInput, DetectorTemplate, MaskRoute, MultiTagPoseTemplate, StructuredInput,
+    detector_graph, ports,
 };
 use eidos_daedalus::types::{
-    Detections, FieldLayout, FieldLayoutTag, FieldPose, Mask, Quads, RefinedCorners,
-    RejectedMarkers, Runs, TagPoseSolutions, TagPoses,
+    CameraCalibration, CameraExtrinsics, Detections, KnownTagPoses, KnownTagValue, Mask,
+    MultiTagPose, Pose3, Quads, RefinedCorners, RejectedMarkers, Runs, TagPoseSolutions, TagPoses,
+    Vector3,
 };
 use styx_core::daedalus::{StyxFramesPlugin, shared_frame_payload};
 
@@ -121,7 +123,7 @@ type SlotRuns = Prebuilt<Runs>;
 type SlotQuads = Prebuilt<Quads>;
 type SlotDetections = Prebuilt<Detections>;
 type SlotRefinedCorners = Prebuilt<RefinedCorners>;
-type SlotFieldPose = Prebuilt<FieldPose>;
+type SlotMultiTagPose = Prebuilt<MultiTagPose>;
 
 #[derive(Default)]
 struct ShadowPoseState {
@@ -226,10 +228,11 @@ fn shadow_refine(
     Ok(state.get(RefinedCorners::default))
 }
 
-#[node(id = "aruco.pose", inputs("detections", "refined_corners", config = PoseConfig), outputs("poses", "solutions"), state(ShadowPoseState))]
+#[node(id = "aruco.pose", inputs("detections", "refined_corners", "camera", config = PoseConfig), outputs("poses", "solutions"), state(ShadowPoseState))]
 fn shadow_pose(
     _detections: &Detections,
     _refined_corners: Option<&RefinedCorners>,
+    _camera: Option<CameraCalibration>,
     _config: PoseConfig,
     state: &mut ShadowPoseState,
 ) -> Result<(Arc<TagPoses>, Arc<TagPoseSolutions>), NodeError> {
@@ -239,15 +242,17 @@ fn shadow_pose(
     ))
 }
 
-#[node(id = "aruco.field_pose", inputs("detections", "refined_corners", "layout", config = FieldPoseConfig), outputs("field_pose"), state(SlotFieldPose))]
-fn shadow_field_pose(
+#[node(id = "aruco.multi_tag_pose", inputs("detections", "refined_corners", "known_tags", "camera", "extrinsics", config = MultiTagPoseConfig), outputs("camera_pose"), state(SlotMultiTagPose))]
+fn shadow_multi_tag_pose(
     _detections: &Detections,
     _refined_corners: Option<&RefinedCorners>,
-    _layout: &FieldLayout,
-    _config: FieldPoseConfig,
-    state: &mut SlotFieldPose,
-) -> Result<Arc<FieldPose>, NodeError> {
-    Ok(state.get(FieldPose::default))
+    _known_tags: &KnownTagPoses,
+    _camera: Option<CameraCalibration>,
+    _extrinsics: Option<CameraExtrinsics>,
+    _config: MultiTagPoseConfig,
+    state: &mut SlotMultiTagPose,
+) -> Result<Arc<MultiTagPose>, NodeError> {
+    Ok(state.get(MultiTagPose::default))
 }
 
 #[derive(Default)]
@@ -278,7 +283,7 @@ fn shadow_tracked_detect(
 
 #[plugin(
     id = "eidos",
-    types(Mask, Runs, Dictionary, Sampler, Lens, Mount, LossSearch),
+    types(Mask, Runs, Dictionary, Sampler, Lens, LossSearch),
     values(
         Quads,
         Detections,
@@ -286,8 +291,10 @@ fn shadow_tracked_detect(
         RefinedCorners,
         TagPoses,
         TagPoseSolutions,
-        FieldLayout,
-        FieldPose
+        KnownTagPoses,
+        CameraCalibration,
+        CameraExtrinsics,
+        MultiTagPose
     ),
     nodes(
         shadow_mask_prep,
@@ -298,20 +305,60 @@ fn shadow_tracked_detect(
         shadow_validate,
         shadow_refine,
         shadow_pose,
-        shadow_field_pose,
+        shadow_multi_tag_pose,
         shadow_tracked_detect
     )
 )]
 struct ShadowPlugin;
 
+/// The camera of the pose tails, 600 px focal length on the 640x400
+/// scenes.
+fn camera() -> CameraCalibration {
+    CameraCalibration {
+        lens: Lens::Fisheye,
+        fx: 600.0,
+        fy: 600.0,
+        cx: 320.0,
+        cy: 200.0,
+        width: 640,
+        height: 400,
+        ..CameraCalibration::default()
+    }
+}
+
+fn extrinsics() -> CameraExtrinsics {
+    CameraExtrinsics {
+        rig_from_camera: Pose3 {
+            translation: Vector3 {
+                x: 0.0,
+                y: 0.0,
+                z: 0.5,
+            },
+            ..Pose3::default()
+        },
+    }
+}
+
 fn compile_serial(
     registry: &PluginRegistry,
     template: &DetectorTemplate,
 ) -> HostGraph<HandlerRegistry> {
-    Engine::new(EngineConfig::default().with_runtime_mode(RuntimeMode::Serial))
+    let host = Engine::new(EngineConfig::default().with_runtime_mode(RuntimeMode::Serial))
         .expect("engine")
         .compile_registry(registry, detector_graph(registry, template).expect("graph"))
-        .expect("compile graph")
+        .expect("compile graph");
+    // Held inputs: pushed once, seen every frame.
+    if template.camera == CameraInput::GraphInput {
+        let _ = host.push(ports::CAMERA, camera());
+    }
+    if template
+        .multi_tag_pose
+        .as_ref()
+        .is_some_and(|multi| multi.extrinsics == StructuredInput::GraphInput)
+    {
+        let _ = host.push(ports::EXTRINSICS, extrinsics());
+    }
+    host
 }
 
 /// One frame through `host`: push, tick, take and drop every output.
@@ -325,7 +372,7 @@ fn round_trip(host: &mut HostGraph<HandlerRegistry>, frame: &Arc<FrameLease>) ->
         ports::REFINED_CORNERS,
         ports::POSES,
         ports::POSE_SOLUTIONS,
-        ports::FIELD_POSE,
+        ports::MULTI_TAG_POSE,
     ] {
         if let Some(payload) = host.take_payload(port)
             && let Some(found) = payload.get_ref::<Detections>()
@@ -406,46 +453,36 @@ fn detector_graph_allocates_nothing_in_eidos_nodes_per_frame() {
         .install(&ShadowPlugin::new())
         .expect("install shadow");
 
-    let pose = PoseConfig {
-        fx: 600.0,
-        fy: 600.0,
-        cx: 320.0,
-        cy: 200.0,
-        ..PoseConfig::default()
-    };
-    // The scene's markers on a wall 2 m away, for the field pose tail.
-    let tag = |id: u32, x: f64| FieldLayoutTag {
+    let pose = PoseConfig::default();
+    // The scene's markers on a wall 2 m away, for the multi-tag pose tail.
+    let tag = |id: u32, x: f64| KnownTagValue {
         id,
         side: 0.1,
-        x,
-        y: 0.0,
-        z: 2.0,
-        qw: 1.0,
-        qx: 0.0,
-        qy: 0.0,
-        qz: 0.0,
+        reference_from_tag: Pose3 {
+            translation: Vector3 { x, y: 0.0, z: 2.0 },
+            ..Pose3::default()
+        },
     };
-    let field_pose = FieldPoseTemplate {
-        config: FieldPoseConfig {
-            fx: 600.0,
-            fy: 600.0,
-            cx: 320.0,
-            cy: 200.0,
-            lens: Lens::Fisheye,
-            mount: Mount::Body,
-            mount_z: 0.5,
-            ..FieldPoseConfig::default()
-        },
-        layout: FieldLayout {
-            tags: vec![tag(3, -0.6), tag(10, -0.2), tag(17, 0.2), tag(24, 0.6)],
-        },
+    let known_tags = KnownTagPoses {
+        tags: vec![tag(3, -0.6), tag(10, -0.2), tag(17, 0.2), tag(24, 0.6)],
+    };
+    let multi_tag_pose = MultiTagPoseTemplate {
+        config: MultiTagPoseConfig::default(),
+        known_tags: known_tags.clone(),
+        extrinsics: StructuredInput::Constant(extrinsics()),
+    };
+    let held_multi_tag_pose = MultiTagPoseTemplate {
+        config: MultiTagPoseConfig::default(),
+        known_tags,
+        extrinsics: StructuredInput::GraphInput,
     };
     let templates = [
         DetectorTemplate::default(),
         DetectorTemplate {
             route: MaskRoute::Mask,
             pose: Some(pose),
-            field_pose: Some(field_pose.clone()),
+            multi_tag_pose: Some(multi_tag_pose.clone()),
+            camera: CameraInput::Constant(camera()),
             ..DetectorTemplate::default()
         },
         DetectorTemplate {
@@ -455,7 +492,14 @@ fn detector_graph_allocates_nothing_in_eidos_nodes_per_frame() {
         DetectorTemplate {
             refine: false,
             pose: Some(pose),
-            field_pose: Some(field_pose),
+            multi_tag_pose: Some(held_multi_tag_pose),
+            camera: CameraInput::GraphInput,
+            ..DetectorTemplate::default()
+        },
+        // No camera: the pose tails report uncalibrated.
+        DetectorTemplate {
+            pose: Some(pose),
+            multi_tag_pose: Some(multi_tag_pose),
             ..DetectorTemplate::default()
         },
     ];

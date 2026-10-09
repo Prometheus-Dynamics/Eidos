@@ -14,8 +14,11 @@
 //! Host ports are the same in every template (see [`ports`]): a `frame`
 //! input (a Styx `FrameLease`, declared with its type) and the outputs
 //! `detections`, `rejected`, `refined_corners` and, with the optional pose
-//! tails, `poses` and `pose_solutions` (tag pose) and `field_pose` (field
-//! pose).
+//! tails, `poses` and `pose_solutions` (tag pose) and `multi_tag_pose`
+//! (camera pose from known tags). The pose tails read the camera
+//! ([`CameraInput`]) and, for the multi-tag pose, the camera's extrinsics,
+//! as graph constants or from the held host inputs `camera` and
+//! `extrinsics`.
 
 use daedalus::data::model::Value;
 use daedalus::data::to_value::ToValue;
@@ -27,9 +30,9 @@ use eidos_core::FrameLease;
 
 use crate::aruco::{
     APRILTAG_DETECTOR_GROUP_ID, APRILTAG_TRACKED_DETECTOR_GROUP_ID, ARUCO_DETECTOR_GROUP_ID,
-    ARUCO_TRACKED_DETECTOR_GROUP_ID, Dictionary, FieldPoseConfig, PoseConfig, ids,
+    ARUCO_TRACKED_DETECTOR_GROUP_ID, Dictionary, MultiTagPoseConfig, PoseConfig, ids,
 };
-use crate::types::FieldLayout;
+use crate::types::{CameraCalibration, CameraExtrinsics, KnownTagPoses};
 
 /// Host port names of the templates.
 pub mod ports {
@@ -47,9 +50,16 @@ pub mod ports {
     /// Output: full tag pose solutions (`eidos:tag_pose_solutions`); only
     /// with a pose stage.
     pub const POSE_SOLUTIONS: &str = "pose_solutions";
-    /// Output: the camera and robot pose in the field (`eidos:field_pose`);
-    /// only with a field pose stage.
-    pub const FIELD_POSE: &str = "field_pose";
+    /// Output: the camera (and rig) pose in the reference frame of the
+    /// known tags (`eidos:multi_tag_pose`); only with a multi-tag pose
+    /// stage.
+    pub const MULTI_TAG_POSE: &str = "multi_tag_pose";
+    /// Input: the camera (`eidos:camera_calibration`), held; only with a
+    /// [`super::StructuredInput::GraphInput`] camera.
+    pub const CAMERA: &str = "camera";
+    /// Input: the camera's extrinsics (`eidos:camera_extrinsics`), held;
+    /// only with [`super::StructuredInput::GraphInput`] extrinsics.
+    pub const EXTRINSICS: &str = "extrinsics";
 }
 
 /// Why a template could not be built.
@@ -72,12 +82,32 @@ pub enum MaskRoute {
     Runs,
 }
 
-/// The field pose tail of a detector graph: the node's parameters and the
-/// layout it solves against (a graph constant).
+/// Where a structured pose input comes from.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub enum StructuredInput<T> {
+    /// Not given: the pose nodes see none (no camera is `uncalibrated`; no
+    /// extrinsics, no rig pose).
+    #[default]
+    None,
+    /// A graph constant.
+    Constant(T),
+    /// A held host input ([`ports::CAMERA`] or [`ports::EXTRINSICS`]): the
+    /// host pushes the value once (and again when it changes) and every
+    /// frame sees the last one.
+    GraphInput,
+}
+
+/// The camera of the pose tails.
+pub type CameraInput = StructuredInput<CameraCalibration>;
+
+/// The multi-tag pose tail of a detector graph: the node's parameters, the
+/// known tag poses it solves against (a graph constant) and the camera's
+/// extrinsics.
 #[derive(Clone, Debug, PartialEq)]
-pub struct FieldPoseTemplate {
-    pub config: FieldPoseConfig,
-    pub layout: FieldLayout,
+pub struct MultiTagPoseTemplate {
+    pub config: MultiTagPoseConfig,
+    pub known_tags: KnownTagPoses,
+    pub extrinsics: StructuredInput<CameraExtrinsics>,
 }
 
 /// Shape of a detector graph.
@@ -97,9 +127,12 @@ pub struct DetectorTemplate {
     /// and `pose_solutions` outputs. Pose reads the refined corners with
     /// `refine`, and the decoded integer corners without it.
     pub pose: Option<PoseConfig>,
-    /// Add the `aruco.field_pose` stage, with these parameters and layout,
-    /// and the `field_pose` output; it reads the corners as pose does.
-    pub field_pose: Option<FieldPoseTemplate>,
+    /// Add the `aruco.multi_tag_pose` stage, with these parameters and
+    /// known tags, and the `multi_tag_pose` output; it reads the corners as
+    /// pose does.
+    pub multi_tag_pose: Option<MultiTagPoseTemplate>,
+    /// The camera of the pose stages.
+    pub camera: CameraInput,
 }
 
 impl Default for DetectorTemplate {
@@ -119,7 +152,8 @@ impl DetectorTemplate {
             validate_stage: true,
             refine: true,
             pose: None,
-            field_pose: None,
+            multi_tag_pose: None,
+            camera: CameraInput::None,
         }
     }
 
@@ -189,20 +223,22 @@ pub fn detector_graph(
         &detections,
         refined.as_ref(),
         template.pose.as_ref(),
-        template.field_pose.as_ref(),
+        template.multi_tag_pose.as_ref(),
+        &template.camera,
     )?;
     Ok(builder.build())
 }
 
-/// The optional tag pose and field pose stages after `detections`, reading
-/// `refined` corners when given (the decoded corners otherwise), with their
-/// outputs bound to the host ports.
+/// The optional tag pose and multi-tag pose stages after `detections`,
+/// reading `refined` corners when given (the decoded corners otherwise) and
+/// the `camera`, with their outputs bound to the host ports.
 fn pose_tails(
     mut builder: GraphBuilder,
     detections: &PortHandle,
     refined: Option<&PortHandle>,
     pose: Option<&PoseConfig>,
-    field_pose: Option<&FieldPoseTemplate>,
+    multi_tag_pose: Option<&MultiTagPoseTemplate>,
+    camera: &CameraInput,
 ) -> Result<GraphBuilder, TemplateError> {
     if let Some(pose) = pose {
         builder = builder
@@ -216,17 +252,58 @@ fn pose_tails(
             builder = builder.try_connect(refined, &port("pose", "refined_corners"))?;
         }
         builder = set_config(builder, "pose", pose);
+        builder = structured_input(builder, "pose", ports::CAMERA, camera)?;
     }
-    if let Some(field) = field_pose {
+    if let Some(multi) = multi_tag_pose {
         builder = builder
-            .try_node_id(ids::FIELD_POSE, "field_pose")?
-            .try_connect(detections, &port("field_pose", "detections"))?
-            .try_connect(&port("field_pose", "field_pose"), ports::FIELD_POSE)?;
+            .try_node_id(ids::MULTI_TAG_POSE, "multi_tag_pose")?
+            .try_connect(detections, &port("multi_tag_pose", "detections"))?
+            .try_connect(
+                &port("multi_tag_pose", "camera_pose"),
+                ports::MULTI_TAG_POSE,
+            )?;
         if let Some(refined) = refined {
-            builder = builder.try_connect(refined, &port("field_pose", "refined_corners"))?;
+            builder = builder.try_connect(refined, &port("multi_tag_pose", "refined_corners"))?;
         }
-        builder = builder.const_input(&port("field_pose", "layout"), Some(field.layout.to_value()));
-        builder = set_config(builder, "field_pose", &field.config);
+        builder = builder.const_input(
+            &port("multi_tag_pose", "known_tags"),
+            Some(multi.known_tags.to_value()),
+        );
+        builder = set_config(builder, "multi_tag_pose", &multi.config);
+        builder = structured_input(builder, "multi_tag_pose", ports::CAMERA, camera)?;
+        builder = structured_input(
+            builder,
+            "multi_tag_pose",
+            ports::EXTRINSICS,
+            &multi.extrinsics,
+        )?;
+    }
+    Ok(builder)
+}
+
+/// Feeds node `alias`'s input `name` from `input`: a constant, or the held
+/// host input of the same name (declared once, shared by every node that
+/// reads it).
+fn structured_input<T>(
+    mut builder: GraphBuilder,
+    alias: &str,
+    name: &str,
+    input: &StructuredInput<T>,
+) -> Result<GraphBuilder, TemplateError>
+where
+    T: ToValue + 'static,
+{
+    match input {
+        StructuredInput::None => {}
+        StructuredInput::Constant(value) => {
+            builder = builder.const_input(&port(alias, name), Some(value.to_value()));
+        }
+        StructuredInput::GraphInput => {
+            builder = builder
+                .input_typed::<T>(name)?
+                .held_input(name)
+                .try_connect(name, &port(alias, name))?;
+        }
     }
     Ok(builder)
 }
@@ -304,9 +381,11 @@ pub struct TrackedDetectorTemplate {
     /// Add the `aruco.pose` stage on the refined corners, with the `poses`
     /// and `pose_solutions` outputs.
     pub pose: Option<PoseConfig>,
-    /// Add the `aruco.field_pose` stage on the refined corners, with the
-    /// `field_pose` output.
-    pub field_pose: Option<FieldPoseTemplate>,
+    /// Add the `aruco.multi_tag_pose` stage on the refined corners, with the
+    /// `multi_tag_pose` output.
+    pub multi_tag_pose: Option<MultiTagPoseTemplate>,
+    /// The camera of the pose stages.
+    pub camera: CameraInput,
 }
 
 impl TrackedDetectorTemplate {
@@ -316,7 +395,8 @@ impl TrackedDetectorTemplate {
             dictionary,
             full_search_every,
             pose: None,
-            field_pose: None,
+            multi_tag_pose: None,
+            camera: CameraInput::None,
         }
     }
 }
@@ -355,7 +435,8 @@ pub fn tracked_detector_graph(
         &port("detector", "detections"),
         Some(&port("detector", "refined_corners")),
         template.pose.as_ref(),
-        template.field_pose.as_ref(),
+        template.multi_tag_pose.as_ref(),
+        &template.camera,
     )?;
     Ok(builder.build())
 }

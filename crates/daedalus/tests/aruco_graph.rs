@@ -10,17 +10,49 @@ use common::{
     DirectChain, compile, marker_scene, registry, run_graph, webcam_case, with_half_level,
 };
 use eidos_aruco::{
-    ArucoDictionaryKind, FieldPoseArgs, FieldPoseEstimator, PoseArgs, RefinedPoseArgs,
+    ArucoDictionaryKind, MultiTagPoseArgs, MultiTagPoseEstimator, PoseArgs, RefinedPoseArgs,
     TagCornersArgs, TagPoseEstimator,
 };
 use eidos_core::FrameLease;
-use eidos_daedalus::aruco::{Dictionary, FieldPoseConfig, Lens, Mount, PoseConfig};
+use eidos_daedalus::aruco::{Dictionary, Lens, MultiTagPoseConfig, PoseConfig};
 use eidos_daedalus::templates::{
-    DetectorTemplate, FieldPoseTemplate, MaskRoute, SearchMode, TrackedDetectorTemplate,
-    detector_document, detector_graph, detector_group_document, detector_group_document_for,
-    detector_group_graph, detector_group_graph_for, ports, tracked_detector_graph,
+    CameraInput, DetectorTemplate, MaskRoute, MultiTagPoseTemplate, SearchMode, StructuredInput,
+    TrackedDetectorTemplate, detector_document, detector_graph, detector_group_document,
+    detector_group_document_for, detector_group_graph, detector_group_graph_for, ports,
+    tracked_detector_graph,
 };
-use eidos_daedalus::types::{FieldLayout, FieldPose, TagPoseSolutions, TagPoses};
+use eidos_daedalus::types::{
+    CameraCalibration, CameraExtrinsics, KnownTagPoses, KnownTagValue, MultiTagPose, Pose3,
+    TagPoseSolutions, TagPoses, UnitQuaternion, Vector3,
+};
+
+/// A pinhole camera for the 640x400 synthetic scenes.
+fn scene_camera() -> CameraCalibration {
+    CameraCalibration {
+        fx: 600.0,
+        fy: 600.0,
+        cx: 320.0,
+        cy: 200.0,
+        width: 640,
+        height: 400,
+        ..CameraCalibration::default()
+    }
+}
+
+/// The scene's markers 3, 10 and 17 as known tags on a wall 2 m away.
+fn scene_known_tags() -> KnownTagPoses {
+    let tag = |id: u32, x: f64, y: f64| KnownTagValue {
+        id,
+        side: 0.1,
+        reference_from_tag: Pose3 {
+            translation: Vector3 { x, y, z: 2.0 },
+            rotation: UnitQuaternion::default(),
+        },
+    };
+    KnownTagPoses {
+        tags: vec![tag(3, -0.6, 0.0), tag(10, -0.2, 0.1), tag(17, 0.2, 0.0)],
+    }
+}
 use styx_core::buffer::box_downscale_luma;
 
 /// Synthetic frames with markers of `kind` at a few positions, each with
@@ -173,15 +205,10 @@ fn frames_without_a_companion_fall_back() {
 #[test]
 fn pose_template_matches_the_pose_stage() {
     let kind = ArucoDictionaryKind::Aruco4x4_50;
-    let pose = PoseConfig {
-        fx: 600.0,
-        fy: 600.0,
-        cx: 320.0,
-        cy: 200.0,
-        ..PoseConfig::default()
-    };
+    let pose = PoseConfig::default();
     let template = DetectorTemplate {
         pose: Some(pose),
+        camera: CameraInput::Constant(scene_camera()),
         ..DetectorTemplate::default()
     };
     let registry = registry();
@@ -203,7 +230,7 @@ fn pose_template_matches_the_pose_stage() {
                 RefinedPoseArgs {
                     detections: &expected.detections,
                     corners: &expected.refined,
-                    calibration: &pose.calibration(),
+                    calibration: &scene_camera().calibration(),
                 },
                 &mut expected_poses,
             )
@@ -232,7 +259,7 @@ fn pose_template_matches_the_pose_stage() {
                 TagCornersArgs {
                     detections: &expected.detections,
                     corners: Some(&expected.refined),
-                    calibration: &pose.calibration(),
+                    calibration: &scene_camera().calibration(),
                 },
                 &mut expected_solutions,
             )
@@ -245,33 +272,39 @@ fn pose_template_matches_the_pose_stage() {
 }
 
 #[test]
-fn field_pose_template_matches_the_field_pose_stage() {
+fn multi_tag_pose_template_matches_the_multi_tag_pose_stage() {
     let kind = ArucoDictionaryKind::Aruco4x4_50;
-    // The scene's markers as a layout read from text: on a wall 2 m away.
-    let layout = FieldLayout::parse_text(
-        "tag 3  0.1 -0.6 0.0 2.0  1 0 0 0\n\
-         tag 10 0.1 -0.2 0.1 2.0  1 0 0 0\n\
-         tag 17 0.1  0.2 0.0 2.0  1 0 0 0\n",
-    )
-    .expect("layout");
-    let config = FieldPoseConfig {
-        fx: 600.0,
-        fy: 600.0,
-        cx: 320.0,
-        cy: 200.0,
+    let known_tags = scene_known_tags();
+    let camera = CameraCalibration {
         lens: Lens::Fisheye,
         k1: -0.01,
-        mount: Mount::Body,
-        mount_x: 0.2,
-        mount_z: 0.4,
-        mount_pitch: 0.1,
-        ..FieldPoseConfig::default()
+        ..scene_camera()
     };
+    let rig_extrinsics = CameraExtrinsics {
+        rig_from_camera: Pose3 {
+            translation: Vector3 {
+                x: 0.2,
+                y: 0.0,
+                z: 0.4,
+            },
+            rotation: UnitQuaternion {
+                w: 0.5f64.sqrt(),
+                x: 0.0,
+                y: 0.5f64.sqrt(),
+                z: 0.0,
+            },
+        },
+    };
+    let config = MultiTagPoseConfig::default();
+    // The camera comes from a held host input, the extrinsics are a
+    // constant.
     let template = DetectorTemplate {
-        field_pose: Some(FieldPoseTemplate {
+        multi_tag_pose: Some(MultiTagPoseTemplate {
             config,
-            layout: layout.clone(),
+            known_tags: known_tags.clone(),
+            extrinsics: StructuredInput::Constant(rig_extrinsics),
         }),
+        camera: CameraInput::GraphInput,
         ..DetectorTemplate::default()
     };
     let registry = registry();
@@ -280,8 +313,10 @@ fn field_pose_template_matches_the_field_pose_stage() {
         detector_graph(&registry, &template).expect("graph"),
     );
     let mut direct = DirectChain::new(kind);
-    let mut estimator = FieldPoseEstimator::new(layout.to_layout(), config.solver_config());
-    let extrinsics = config.extrinsics().expect("mount");
+    let _ = host.push(ports::CAMERA, camera);
+    let mut estimator =
+        MultiTagPoseEstimator::new(known_tags.to_known_tags(), config.solver_config());
+    let extrinsics = rig_extrinsics.extrinsics();
     let mut solved = 0;
     for frame in synthetic_frames(kind, &[3, 10, 17]) {
         let expected = direct.run(
@@ -289,34 +324,34 @@ fn field_pose_template_matches_the_field_pose_stage() {
             frame.pyramid_level(1).expect("half"),
             MaskRoute::Runs,
         );
-        let mut expected_pose = eidos_calibration::FieldPose::default();
+        let mut expected_pose = eidos_calibration::MultiTagPose::default();
         estimator
             .apply_into(
-                FieldPoseArgs {
+                MultiTagPoseArgs {
                     tags: TagCornersArgs {
                         detections: &expected.detections,
                         corners: Some(&expected.refined),
-                        calibration: &config.calibration(),
+                        calibration: &camera.calibration(),
                     },
                     extrinsics: Some(&extrinsics),
                 },
                 &mut expected_pose,
             )
-            .expect("field pose");
+            .expect("multi-tag pose");
         let actual = run_graph(&mut host, &frame);
         assert_eq!(actual, expected);
         let pose = host
-            .take_payload(ports::FIELD_POSE)
-            .expect("field pose output")
-            .get_ref::<FieldPose>()
-            .expect("field pose payload")
+            .take_payload(ports::MULTI_TAG_POSE)
+            .expect("multi-tag pose output")
+            .get_ref::<MultiTagPose>()
+            .expect("multi-tag pose payload")
             .pose
             .clone();
         assert_eq!(pose, expected_pose);
-        assert_eq!(pose.field_from_robot.is_some(), pose.valid);
+        assert_eq!(pose.reference_from_rig.is_some(), pose.valid);
         solved += usize::from(pose.valid);
     }
-    assert!(solved > 0, "the scene's tags should give a field pose");
+    assert!(solved > 0, "the scene's tags should give a camera pose");
 }
 
 #[test]
@@ -324,66 +359,81 @@ fn pose_nodes_without_a_calibration_report_uncalibrated() {
     let kind = ArucoDictionaryKind::Aruco4x4_50;
     let template = DetectorTemplate {
         pose: Some(PoseConfig::default()),
-        field_pose: Some(FieldPoseTemplate {
-            config: FieldPoseConfig::default(),
-            layout: FieldLayout::parse_text("tag 3 0.1 0 0 2 1 0 0 0").expect("layout"),
+        multi_tag_pose: Some(MultiTagPoseTemplate {
+            config: MultiTagPoseConfig::default(),
+            known_tags: scene_known_tags(),
+            extrinsics: StructuredInput::None,
         }),
         ..DetectorTemplate::default()
     };
+    // The same with a camera for another image size.
+    let resized = DetectorTemplate {
+        camera: CameraInput::Constant(CameraCalibration {
+            width: 1280,
+            height: 800,
+            ..scene_camera()
+        }),
+        ..template.clone()
+    };
     let registry = registry();
-    let mut host = compile(
-        &registry,
-        detector_graph(&registry, &template).expect("graph"),
-    );
-    for frame in synthetic_frames(kind, &[3, 10]) {
-        let actual = run_graph(&mut host, &frame);
-        assert!(!actual.detections.items.is_empty());
-        let solutions = host
-            .take_payload(ports::POSE_SOLUTIONS)
-            .expect("solutions output")
-            .get_ref::<TagPoseSolutions>()
-            .expect("solutions payload")
-            .clone();
-        assert_eq!(
-            solutions.solutions.status,
-            eidos_aruco::CalibrationStatus::Uncalibrated
+    for (template, status, name) in [
+        (
+            &template,
+            eidos_aruco::CalibrationStatus::Uncalibrated,
+            "uncalibrated",
+        ),
+        (
+            &resized,
+            eidos_aruco::CalibrationStatus::ImageSizeMismatch,
+            "image_size_mismatch",
+        ),
+    ] {
+        let mut host = compile(
+            &registry,
+            detector_graph(&registry, template).expect("graph"),
         );
-        assert!(solutions.solutions.items.is_empty());
-        let value = daedalus::data::to_value::ToValue::to_value(&solutions);
-        assert!(format!("{value:?}").contains("uncalibrated"), "{value:?}");
-        let poses = host
-            .take_payload(ports::POSES)
-            .expect("poses output")
-            .get_ref::<TagPoses>()
-            .expect("poses payload")
-            .poses
-            .clone();
-        assert!(poses.items.is_empty());
-        let field = host
-            .take_payload(ports::FIELD_POSE)
-            .expect("field pose output")
-            .get_ref::<FieldPose>()
-            .expect("field pose payload")
-            .pose
-            .clone();
-        assert_eq!(field.status, eidos_aruco::CalibrationStatus::Uncalibrated);
-        assert!(!field.valid);
+        for frame in synthetic_frames(kind, &[3, 10]) {
+            let actual = run_graph(&mut host, &frame);
+            assert!(!actual.detections.items.is_empty());
+            let solutions = host
+                .take_payload(ports::POSE_SOLUTIONS)
+                .expect("solutions output")
+                .get_ref::<TagPoseSolutions>()
+                .expect("solutions payload")
+                .clone();
+            assert_eq!(solutions.solutions.status, status);
+            assert!(solutions.solutions.items.is_empty());
+            let value = daedalus::data::to_value::ToValue::to_value(&solutions);
+            assert!(format!("{value:?}").contains(name), "{value:?}");
+            let poses = host
+                .take_payload(ports::POSES)
+                .expect("poses output")
+                .get_ref::<TagPoses>()
+                .expect("poses payload")
+                .poses
+                .clone();
+            assert!(poses.items.is_empty());
+            let camera_pose = host
+                .take_payload(ports::MULTI_TAG_POSE)
+                .expect("multi-tag pose output")
+                .get_ref::<MultiTagPose>()
+                .expect("multi-tag pose payload")
+                .pose
+                .clone();
+            assert_eq!(camera_pose.status, status);
+            assert!(!camera_pose.valid);
+        }
     }
 }
 
 #[test]
 fn pose_without_refinement_reads_the_decoded_corners() {
     let kind = ArucoDictionaryKind::Aruco4x4_50;
-    let pose = PoseConfig {
-        fx: 600.0,
-        fy: 600.0,
-        cx: 320.0,
-        cy: 200.0,
-        ..PoseConfig::default()
-    };
+    let pose = PoseConfig::default();
     let template = DetectorTemplate {
         refine: false,
         pose: Some(pose),
+        camera: CameraInput::Constant(scene_camera()),
         ..DetectorTemplate::default()
     };
     let registry = registry();
@@ -407,7 +457,7 @@ fn pose_without_refinement_reads_the_decoded_corners() {
         let expected_poses = estimator
             .apply(PoseArgs {
                 detections: &expected.detections,
-                calibration: &pose.calibration(),
+                calibration: &scene_camera().calibration(),
             })
             .expect("pose")
             .clone();
@@ -785,34 +835,17 @@ fn tracked_group_matches_full_search_on_the_webcam_stills() {
     assert!(found > names.len(), "{found} detections on the stills");
 }
 
-/// The tracked graph takes the same pose and field pose tails as the stage
+/// The tracked graph takes the same pose and multi-tag pose tails as the stage
 /// template, and on drifting markers they report what the full-search
 /// graph's tails report (detection order aside).
 #[test]
 fn tracked_template_takes_the_pose_tails() {
     let kind = ArucoDictionaryKind::Aruco4x4_50;
-    let layout = FieldLayout::parse_text(
-        "tag 3  0.1 -0.6 0.0 2.0  1 0 0 0\n\
-         tag 10 0.1 -0.2 0.1 2.0  1 0 0 0\n\
-         tag 17 0.1  0.2 0.0 2.0  1 0 0 0\n",
-    )
-    .expect("layout");
-    let pose = PoseConfig {
-        fx: 600.0,
-        fy: 600.0,
-        cx: 320.0,
-        cy: 200.0,
-        ..PoseConfig::default()
-    };
-    let field_pose = FieldPoseTemplate {
-        config: FieldPoseConfig {
-            fx: 600.0,
-            fy: 600.0,
-            cx: 320.0,
-            cy: 200.0,
-            ..FieldPoseConfig::default()
-        },
-        layout,
+    let pose = PoseConfig::default();
+    let multi_tag_pose = MultiTagPoseTemplate {
+        config: MultiTagPoseConfig::default(),
+        known_tags: scene_known_tags(),
+        extrinsics: StructuredInput::None,
     };
     let registry = registry();
     let mut full = compile(
@@ -821,7 +854,8 @@ fn tracked_template_takes_the_pose_tails() {
             &registry,
             &DetectorTemplate {
                 pose: Some(pose),
-                field_pose: Some(field_pose.clone()),
+                multi_tag_pose: Some(multi_tag_pose.clone()),
+                camera: CameraInput::Constant(scene_camera()),
                 ..DetectorTemplate::default()
             },
         )
@@ -833,7 +867,8 @@ fn tracked_template_takes_the_pose_tails() {
             &registry,
             &TrackedDetectorTemplate {
                 pose: Some(pose),
-                field_pose: Some(field_pose),
+                multi_tag_pose: Some(multi_tag_pose),
+                camera: CameraInput::Constant(scene_camera()),
                 ..TrackedDetectorTemplate::new(Dictionary::Aruco4x4_50, 4)
             },
         )
@@ -849,14 +884,14 @@ fn tracked_template_takes_the_pose_tails() {
             .items
             .clone();
         poses.sort_by_key(|pose| pose.id);
-        let field = host
-            .take_payload(ports::FIELD_POSE)
-            .expect("field pose output")
-            .get_ref::<FieldPose>()
-            .expect("field pose payload")
+        let camera_pose = host
+            .take_payload(ports::MULTI_TAG_POSE)
+            .expect("multi-tag pose output")
+            .get_ref::<MultiTagPose>()
+            .expect("multi-tag pose payload")
             .pose
             .clone();
-        (poses, field)
+        (poses, camera_pose)
     };
     let mut solved = 0;
     for index in 0..8 {
@@ -869,9 +904,9 @@ fn tracked_template_takes_the_pose_tails() {
             300 + index as u64,
         )));
         let expected = run_graph(&mut full, &frame);
-        let (expected_poses, expected_field) = poses_of(&mut full);
+        let (expected_poses, expected_camera_pose) = poses_of(&mut full);
         let actual = run_graph(&mut tracked, &frame);
-        let (poses, field) = poses_of(&mut tracked);
+        let (poses, camera_pose) = poses_of(&mut tracked);
         assert_eq!(
             detection_set(&actual),
             detection_set(&expected),
@@ -887,16 +922,19 @@ fn tracked_template_takes_the_pose_tails() {
                 );
             }
         }
-        assert_eq!(field.valid, expected_field.valid, "frame {index}");
+        assert_eq!(
+            camera_pose.valid, expected_camera_pose.valid,
+            "frame {index}"
+        );
         let (t, e) = (
-            field.field_from_camera.translation,
-            expected_field.field_from_camera.translation,
+            camera_pose.reference_from_camera.translation,
+            expected_camera_pose.reference_from_camera.translation,
         );
         assert!(
             (t.x - e.x).abs() < 1e-6 && (t.y - e.y).abs() < 1e-6 && (t.z - e.z).abs() < 1e-6,
             "frame {index}: {t:?} vs {e:?}"
         );
-        solved += usize::from(field.valid);
+        solved += usize::from(camera_pose.valid);
     }
-    assert!(solved > 0, "the scene's tags should give a field pose");
+    assert!(solved > 0, "the scene's tags should give a camera pose");
 }

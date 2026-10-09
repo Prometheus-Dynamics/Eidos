@@ -106,10 +106,10 @@ pub const HAND_WRITTEN: &[&str] = &[
     "detectors.aruco_tracked",
 ];
 
-/// Hand-written nodes with no catalog operation behind them: the field
-/// pose node, whose layout input and field pose output are no catalog port
-/// kind.
-pub const HAND_WRITTEN_ONLY: &[&str] = &["aruco.field_pose"];
+/// Hand-written nodes with no catalog operation behind them: the
+/// multi-tag pose node, whose known-tag input and camera pose output are no
+/// catalog port kind.
+pub const HAND_WRITTEN_ONLY: &[&str] = &["aruco.multi_tag_pose"];
 
 fn install_error(message: impl Into<String>) -> PluginError {
     PluginError::Install {
