@@ -108,8 +108,15 @@ pub const HAND_WRITTEN: &[&str] = &[
 
 /// Hand-written nodes with no catalog operation behind them: the
 /// multi-tag pose node, whose known-tag input and camera pose output are no
-/// catalog port kind.
-pub const HAND_WRITTEN_ONLY: &[&str] = &["aruco.multi_tag_pose"];
+/// catalog port kind, and the tracked group's tracking stages, which carry
+/// the tracker between them as a shared value.
+pub const HAND_WRITTEN_ONLY: &[&str] = &[
+    "aruco.multi_tag_pose",
+    "detectors.track_plan",
+    "detectors.track_windows",
+    "detectors.track_loss",
+    "detectors.track_update",
+];
 
 fn install_error(message: impl Into<String>) -> PluginError {
     PluginError::Install {

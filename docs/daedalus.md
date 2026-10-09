@@ -449,14 +449,12 @@ graphs that use it directly. The track table is allocated for
 `max_tracks` up front, so tracks starting and ending allocate nothing (the
 zero-allocation test covers both forms).
 
-**Graphs with several groups.** Daedalus `dev` ca62d39 schedules node
-instances along the edges, so a tracked group next to a full group or the
-ArUco stage nodes in one graph reports what it reports alone
-(`tests/tracked_stages.rs`). Two *tracked* groups in one graph do not yet:
-Daedalus keys a node's typed state by its node id, so the two groups'
-`track_plan` nodes share one tracker. Until that is per instance, run each
-tracked detector as its own graph, in an `ExecutionDomain` on one camera
-(the frame routed to each, `tests/tracked_stages.rs`).
+**Graphs with several groups.** Daedalus `dev` c927136 schedules node
+instances along the edges and keeps each instance's state apart, so any
+mix of full and tracked groups and ArUco stage nodes can share one graph,
+each reporting what it reports alone (`tests/tracked_stages.rs`). Separate
+graphs in an `ExecutionDomain` on one camera work too, and let flat
+detectors share their mask prep and quads.
 
 **Sharing (`shareable`).** Daedalus's `#[node(shareable)]`
 (`daedalus.node.shareable`) marks a node deterministic and side-effect free:

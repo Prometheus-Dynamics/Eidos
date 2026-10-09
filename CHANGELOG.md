@@ -26,12 +26,9 @@ The format is based on Keep a Changelog and Eidos follows Semantic Versioning.
   `tracked_pairs`, `TrackedDetections`, `TrackedDetectionsMut`).
   Migration: changing a stage port of a tracked group now rebuilds only that
   stage and keeps the tracks (only the tracking ports, `pyramid_level` and
-  `downscale_missing` drop them); and two tracked groups should not share
-  one graph (use an `ExecutionDomain` graph per detector): Daedalus keys a
-  node's state by node id, so their trackers would be one. A tracked group
-  next to a full group or the ArUco stage nodes in one graph is fine since
-  Daedalus `dev` ca62d39 (locked here), which schedules node instances along
-  the edges. On
+  `downscale_missing` drop them). Full and tracked groups can share one
+  graph since Daedalus `dev` c927136 (locked here), which schedules node
+  instances along the edges and keys their state per instance. On
   the host the stage nodes cost about 7 µs more graph overhead per frame
   than the single node (`aruco_graph_overhead --graph tracked`, new).
 - **Daedalus: `shareable` stages.** The ArUco stage nodes
@@ -54,7 +51,7 @@ The format is based on Keep a Changelog and Eidos follows Semantic Versioning.
   --track` gains `--loss-escalation-change` and prints the effective
   full-search interval (`docs/stage-timing.md`).
 
-- **Daedalus:** locked to Daedalus `dev` ca62d39 (node instances scheduled along the edges rather than by node id; plan metadata lists node indices; plugin ABI 9 unchanged), after 66659f7 (smaller `#[node]` expansions).
+- **Daedalus:** locked to Daedalus `dev` c927136 (node instances scheduled along the edges, and their state, resources and metrics kept per instance; plan metadata lists node indices; plugin ABI 9 unchanged), after 66659f7 (smaller `#[node]` expansions).
 - **Tag tracking: reference score, miss breakdown and dormant tracks.**
   `aruco_video_staged --track --reference CSV` scores the tracked output
   against the reference tags like full search, and splits the tags

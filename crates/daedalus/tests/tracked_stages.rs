@@ -713,7 +713,6 @@ fn groups_under_test() -> [GroupSpec; 3] {
 }
 
 #[test]
-#[ignore = "Daedalus keys node state by node id, so two tracked groups in one graph share one tracker"]
 fn full_and_tracked_groups_in_one_graph_report_what_each_reports_alone() {
     check_one_graph(&groups_under_test());
 }
@@ -725,7 +724,6 @@ fn one_full_and_one_tracked_group_in_one_graph() {
 }
 
 #[test]
-#[ignore = "Daedalus keys node state by node id, so two tracked groups in one graph share one tracker"]
 fn two_tracked_groups_in_one_graph() {
     let [_, tracked_a, tracked_b] = groups_under_test();
     check_one_graph(&[tracked_a, tracked_b]);

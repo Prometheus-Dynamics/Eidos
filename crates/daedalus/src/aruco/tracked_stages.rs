@@ -29,9 +29,8 @@
 //!    matches the frame's detections to the tracks and outputs them.
 //!
 //! Each stage id appears at most twice, the second instance downstream of
-//! the first. Daedalus schedules instances along the edges (`dev` ca62d39),
-//! but keys a node's typed state by node id, so two tracked groups in one
-//! graph would share one tracker: give each tracked detector its own graph.
+//! the first; Daedalus (`dev` c927136) schedules instances along the edges
+//! and keeps each one's state apart, so several groups can share a graph.
 //!
 //! This is `TrackedTagDetector::apply_into`, step for step, with the same
 //! stage objects, so the group reports exactly what `detectors.tracked_detect`
