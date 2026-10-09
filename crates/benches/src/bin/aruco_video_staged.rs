@@ -1081,7 +1081,18 @@ fn main() -> BoxResult<()> {
                 )?;
             }
             if let Some(track) = track_bench.as_mut() {
-                track.frame(index, &frame, args.level, &pipeline, ms(t1, t7), run == 0)?;
+                let tags = reference
+                    .as_ref()
+                    .map(|reference| reference.get(&index).map(Vec::as_slice).unwrap_or(&[]));
+                track.frame(
+                    index,
+                    &frame,
+                    args.level,
+                    &pipeline,
+                    ms(t1, t7),
+                    tags,
+                    run == 0,
+                )?;
             }
             index += 1;
             processed += 1;

@@ -26,6 +26,22 @@
 //! miss run, new-tag latency (by the regime of the appearance frame),
 //! corner error, extra detections and cost are reported per regime.
 //!
+//! **Against the reference** (`--reference`): the tracked detections are
+//! scored like full search's, same id and centre within
+//! `MATCH_RADIUS_RATE` of the tag's side on the integer quads, overall and
+//! per regime.
+//!
+//! **Miss breakdown.** Every full-search detection the tracked output
+//! misses is classed when its appearance ends: `latency` (before the
+//! tracked detector first reported the appearance: waiting for a full
+//! search), `brief` (the appearance lasts 1-2 frames in full search) or
+//! `other` (after acquisition, or an id seen twice on the frame), counted
+//! per regime with examples of `other`. Reference tags the tracked output
+//! misses are split into `detection` (full search misses them too) and
+//! the class of the missed full-search detection on them.
+//! `--track-misses OUT.csv` writes every missed full-search detection with
+//! its class, regime, position and appearance.
+//!
 //! Matched detections report the corner error between the tracked and the
 //! full-search corners, refined and decoded (identical windows give 0).
 //! Timing: the tracked detector's call per frame, split into tracked frames
@@ -48,7 +64,7 @@ use eidos_detectors::aruco::{
 };
 use eidos_temporal::PredictionMode;
 
-use super::reference::{Corners, centre, distance, mean_side};
+use super::reference::{Corners, ReferenceTag, centre, distance, mean_side};
 use super::{Args, BoxResult, Pipeline, percentile};
 
 /// `--track` options.
@@ -58,6 +74,9 @@ pub(crate) struct TrackArgs {
     pub(crate) full_every: Vec<u32>,
     pub(crate) config: TrackedTagConfig,
     pub(crate) log: Option<PathBuf>,
+    /// One CSV row per full-search detection the tracked output missed,
+    /// with its class (`--track-misses`).
+    pub(crate) misses_out: Option<PathBuf>,
     /// Fail when a criterion fails: a miss run over 1, a latency of N or
     /// more, or an extra detection.
     pub(crate) check: bool,
@@ -73,6 +92,7 @@ impl Default for TrackArgs {
             full_every: vec![8],
             config: TrackedTagConfig::DEFAULT,
             log: None,
+            misses_out: None,
             check: false,
             regime_px: (5.0, 20.0),
         }
@@ -82,7 +102,7 @@ impl Default for TrackArgs {
 pub(crate) const TRACK_USAGE: &str = "[--track] [--full-every N[,N...]] [--roi-margin PX] \
 [--roi-margin-side F] [--roi-margin-velocity F] [--max-tracks N] [--max-missed N] \
 [--loss-search off|next|same|recover] [--recovery-scale F] [--loss-full-after K] [--end-leaving on|off] [--change-threshold T] [--change-step PX] \
-[--prediction velocity|position] [--track-log OUT.csv] [--track-check] [--regime-px SLOW,FAST]";
+[--prediction velocity|position] [--track-log OUT.csv] [--track-misses OUT.csv] [--track-check] [--regime-px SLOW,FAST]";
 
 /// Parses one `--track` option; `false` when `arg` is not one.
 pub(crate) fn parse_track_arg(
@@ -136,6 +156,7 @@ pub(crate) fn parse_track_arg(
             }
         }
         "--track-log" => track.log = Some(PathBuf::from(value(arg)?)),
+        "--track-misses" => track.misses_out = Some(PathBuf::from(value(arg)?)),
         "--regime-px" => {
             let text = value(arg)?;
             let (slow, fast) = text.split_once(',').ok_or("--regime-px takes SLOW,FAST")?;
@@ -185,6 +206,60 @@ struct RegimeStats {
     all_ms: Vec<f64>,
 }
 
+/// Why the tracked output missed a full-search detection, decided when
+/// the tag's appearance in full search ends.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum MissClass {
+    /// Before the tracked detector first reported the appearance: the tag
+    /// waits for the next full search (new-tag latency).
+    Latency,
+    /// The appearance lasts 1-2 frames in full search.
+    Brief,
+    /// Anything else (after acquisition, or ids seen twice in a frame).
+    Other,
+}
+
+const MISS_CLASSES: [MissClass; 3] = [MissClass::Latency, MissClass::Brief, MissClass::Other];
+
+impl MissClass {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Latency => "latency",
+            Self::Brief => "brief",
+            Self::Other => "other",
+        }
+    }
+}
+
+/// One appearance of an id in full search: consecutive frames with it.
+#[derive(Default)]
+struct Appearance {
+    id: u32,
+    first: usize,
+    len: usize,
+}
+
+/// One full-search detection the tracked output missed.
+struct MissEvent {
+    frame: usize,
+    appearance: usize,
+    regime: usize,
+    /// The tracked detector had already reported this appearance.
+    acquired: bool,
+    /// The id has more than one full-search instance on this frame.
+    duplicate_id: bool,
+    centre: [f32; 2],
+    side: f32,
+}
+
+/// A reference tag the tracked output missed.
+struct RefMiss {
+    regime: usize,
+    /// The missed full-search detection on the tag (`misses` index), or
+    /// `None` when full search missed the tag too.
+    full_miss: Option<usize>,
+}
+
 /// Per-id presence bookkeeping of one tracked detector.
 #[derive(Default)]
 struct TagState {
@@ -195,6 +270,8 @@ struct TagState {
     appeared: usize,
     appeared_regime: usize,
     run: usize,
+    /// Index of the current appearance in `Tracked::appearances`.
+    appearance: usize,
 }
 
 #[derive(Default)]
@@ -239,6 +316,15 @@ struct Tracked {
     overflow: usize,
     changes: Vec<f64>,
     regimes: [RegimeStats; 4],
+    appearances: Vec<Appearance>,
+    misses: Vec<MissEvent>,
+    /// Reference tags found, per regime, and the tags missed.
+    reference_found: [usize; 4],
+    reference_tags: [usize; 4],
+    reference_misses: Vec<RefMiss>,
+    /// This frame's missed full-search detections: (id, centre, `misses`
+    /// index).
+    frame_misses: Vec<(u32, [f32; 2], usize)>,
 }
 
 pub(crate) struct TrackBench {
@@ -246,6 +332,8 @@ pub(crate) struct TrackBench {
     log: Option<BufWriter<fs::File>>,
     check: bool,
     level_pixels: u64,
+    frame_size: (f32, f32),
+    misses_path: Option<PathBuf>,
     regime_px: (f32, f32),
     /// The previous frame's full-search detections.
     previous: Vec<Detection>,
@@ -303,6 +391,12 @@ impl TrackBench {
                     overflow: 0,
                     changes: Vec::new(),
                     regimes: Default::default(),
+                    appearances: Vec::new(),
+                    misses: Vec::new(),
+                    reference_found: [0; 4],
+                    reference_tags: [0; 4],
+                    reference_misses: Vec::new(),
+                    frame_misses: Vec::new(),
                 }
             })
             .collect();
@@ -321,6 +415,8 @@ impl TrackBench {
             log,
             check: track.check,
             level_pixels: 0,
+            frame_size: (args.width as f32, args.height as f32),
+            misses_path: track.misses_out.clone(),
             regime_px: track.regime_px,
             previous: Vec::new(),
             reference_ms: Default::default(),
@@ -382,6 +478,7 @@ impl TrackBench {
         level: u8,
         pipeline: &Pipeline,
         reference_ms: f64,
+        tags: Option<&[ReferenceTag]>,
         score: bool,
     ) -> BoxResult<()> {
         let level = frame
@@ -439,6 +536,9 @@ impl TrackBench {
             tracked.regimes[r].frames += 1;
             tracked.regimes[r].tracked_frames += usize::from(report.plan.full_search.is_none());
             let (matched, extra, missed) = tracked.score(index, &full, r);
+            if let Some(tags) = tags {
+                tracked.score_reference(tags, pipeline, r);
+            }
             if let Some(out) = self.log.as_mut() {
                 writeln!(
                     out,
@@ -466,8 +566,20 @@ impl TrackBench {
         }
         let mut failures = Vec::new();
         print_speeds(&mut self.speeds, self.regime_px, &mut self.reference_ms);
+        let mut misses_out = match &self.misses_path {
+            Some(path) => {
+                let mut out = BufWriter::new(fs::File::create(path)?);
+                writeln!(
+                    out,
+                    "every,frame,id,class,regime,cx,cy,side,edge_distance,appearance_first,appearance_len"
+                )?;
+                Some(out)
+            }
+            None => None,
+        };
         for tracked in &mut self.tracked {
             tracked.print(frames, self.level_pixels);
+            tracked.print_breakdown(self.frame_size, misses_out.as_mut())?;
             let every = tracked.every as usize;
             let longest = tracked
                 .stats
@@ -577,6 +689,25 @@ impl Tracked {
         let mut used = vec![false; tracked.len()];
         // Per id: whether every full-search instance was found.
         let mut found_ids: BTreeMap<u32, bool> = BTreeMap::new();
+        let mut instances: BTreeMap<u32, usize> = BTreeMap::new();
+        for f in full {
+            *instances.entry(f.id).or_default() += 1;
+        }
+        // Open the appearances of ids new on this frame first, so misses
+        // can point at them.
+        for &id in instances.keys() {
+            let state = self.states.entry(id).or_default();
+            if !state.present {
+                state.appearance = self.appearances.len();
+                self.appearances.push(Appearance {
+                    id,
+                    first: index,
+                    len: 0,
+                });
+            }
+            self.appearances[state.appearance].len += 1;
+        }
+        self.frame_misses.clear();
         let mut matched = 0;
         let mut missed = 0;
         for f in full {
@@ -603,6 +734,18 @@ impl Tracked {
                 None => {
                     *found = false;
                     missed += 1;
+                    let state = &self.states[&f.id];
+                    self.frame_misses
+                        .push((f.id, centre(&f.refined), self.misses.len()));
+                    self.misses.push(MissEvent {
+                        frame: index,
+                        appearance: state.appearance,
+                        regime: r,
+                        acquired: state.present && state.acquired,
+                        duplicate_id: instances[&f.id] > 1,
+                        centre: centre(&f.refined),
+                        side: mean_side(&f.refined),
+                    });
                 }
             }
         }
@@ -650,6 +793,199 @@ impl Tracked {
             }
         }
         (matched, extra, missed)
+    }
+
+    /// Scores this frame's tracked output against the reference tags, as
+    /// the full-search scorer does (same id, centre within
+    /// `MATCH_RADIUS_RATE` of the tag's side, on the integer quads), and
+    /// links each missed tag to the missed full-search detection on it.
+    fn score_reference(&mut self, tags: &[ReferenceTag], pipeline: &Pipeline, r: usize) {
+        for tag in tags {
+            self.reference_tags[r] += 1;
+            let tracked = self
+                .out
+                .validated
+                .kept
+                .items
+                .iter()
+                .any(|d| d.id == tag.id && tag.near(&super::corners_f32(&d.quad)));
+            if tracked {
+                self.reference_found[r] += 1;
+                continue;
+            }
+            let full = pipeline
+                .validated
+                .kept
+                .items
+                .iter()
+                .any(|d| d.id == tag.id && tag.near(&super::corners_f32(&d.quad)));
+            let full_miss = full
+                .then(|| {
+                    self.frame_misses
+                        .iter()
+                        .filter(|(id, _, _)| *id == tag.id)
+                        .min_by(|a, b| {
+                            distance(a.1, tag.centre).total_cmp(&distance(b.1, tag.centre))
+                        })
+                        .map(|(_, _, k)| *k)
+                })
+                .flatten();
+            self.reference_misses.push(RefMiss {
+                regime: r,
+                full_miss: if full {
+                    full_miss.or(Some(usize::MAX))
+                } else {
+                    None
+                },
+            });
+        }
+    }
+
+    fn miss_class(&self, miss: &MissEvent) -> MissClass {
+        if miss.duplicate_id || miss.acquired {
+            MissClass::Other
+        } else if self.appearances[miss.appearance].len <= 2 {
+            MissClass::Brief
+        } else {
+            MissClass::Latency
+        }
+    }
+
+    /// The miss breakdown against full search and against the reference,
+    /// per regime; `out` gets one row per missed full-search detection.
+    fn print_breakdown(
+        &self,
+        frame_size: (f32, f32),
+        mut out: Option<&mut BufWriter<fs::File>>,
+    ) -> BoxResult<()> {
+        let mut by: BTreeMap<(MissClass, usize), usize> = BTreeMap::new();
+        let mut examples = Vec::new();
+        for miss in &self.misses {
+            let class = self.miss_class(miss);
+            *by.entry((class, miss.regime)).or_default() += 1;
+            let appearance = &self.appearances[miss.appearance];
+            if class == MissClass::Other && examples.len() < 8 {
+                examples.push(format!(
+                    "frame {} id {} (appearance from {} for {} frames{}{})",
+                    miss.frame,
+                    appearance.id,
+                    appearance.first,
+                    appearance.len,
+                    if miss.acquired {
+                        ", after acquisition"
+                    } else {
+                        ""
+                    },
+                    if miss.duplicate_id { ", id twice" } else { "" }
+                ));
+            }
+            if let Some(out) = out.as_deref_mut() {
+                let [x, y] = miss.centre;
+                let edge = x.min(y).min(frame_size.0 - x).min(frame_size.1 - y);
+                writeln!(
+                    out,
+                    "{},{},{},{},{},{x:.1},{y:.1},{:.1},{edge:.1},{},{}",
+                    self.every,
+                    miss.frame,
+                    appearance.id,
+                    class.name(),
+                    REGIMES[miss.regime].name(),
+                    miss.side,
+                    appearance.first,
+                    appearance.len
+                )?;
+            }
+        }
+        let row = |by: &BTreeMap<(MissClass, usize), usize>, class: MissClass| {
+            let per: Vec<String> = REGIMES
+                .iter()
+                .enumerate()
+                .map(|(r, regime)| {
+                    format!(
+                        "{} {}",
+                        regime.name(),
+                        by.get(&(class, r)).copied().unwrap_or(0)
+                    )
+                })
+                .collect();
+            let total: usize = (0..4)
+                .map(|r| by.get(&(class, r)).copied().unwrap_or(0))
+                .sum();
+            format!("{} {total} ({})", class.name(), per.join(", "))
+        };
+        println!(
+            "track full_search_misses {}: {}",
+            self.misses.len(),
+            MISS_CLASSES
+                .iter()
+                .map(|class| row(&by, *class))
+                .collect::<Vec<_>>()
+                .join("; ")
+        );
+        if !examples.is_empty() {
+            println!("track other_miss_examples: {}", examples.join("; "));
+        }
+        let tags: usize = self.reference_tags.iter().sum();
+        if tags == 0 {
+            return Ok(());
+        }
+        let found: usize = self.reference_found.iter().sum();
+        let per: Vec<String> = REGIMES
+            .iter()
+            .enumerate()
+            .map(|(r, regime)| {
+                format!(
+                    "{} {}/{}",
+                    regime.name(),
+                    self.reference_found[r],
+                    self.reference_tags[r]
+                )
+            })
+            .collect();
+        println!(
+            "track reference_found {found} of {tags} ({})",
+            per.join(", ")
+        );
+        // Reference misses: detection (full search misses the tag too) or
+        // the tracking class of the full-search detection on it.
+        let mut ref_by: BTreeMap<(&'static str, usize), usize> = BTreeMap::new();
+        for miss in &self.reference_misses {
+            let class = match miss.full_miss {
+                None => "detection",
+                Some(k) => self
+                    .misses
+                    .get(k)
+                    .map_or("other", |event| self.miss_class(event).name()),
+            };
+            *ref_by.entry((class, miss.regime)).or_default() += 1;
+        }
+        let classes = ["detection", "latency", "brief", "other"];
+        let rows: Vec<String> = classes
+            .iter()
+            .map(|class| {
+                let per: Vec<String> = REGIMES
+                    .iter()
+                    .enumerate()
+                    .map(|(r, regime)| {
+                        format!(
+                            "{} {}",
+                            regime.name(),
+                            ref_by.get(&(*class, r)).copied().unwrap_or(0)
+                        )
+                    })
+                    .collect();
+                let total: usize = (0..4)
+                    .map(|r| ref_by.get(&(*class, r)).copied().unwrap_or(0))
+                    .sum();
+                format!("{class} {total} ({})", per.join(", "))
+            })
+            .collect();
+        println!(
+            "track reference_misses {}: {}",
+            self.reference_misses.len(),
+            rows.join("; ")
+        );
+        Ok(())
     }
 
     fn print(&mut self, frames: usize, level_pixels: u64) {
