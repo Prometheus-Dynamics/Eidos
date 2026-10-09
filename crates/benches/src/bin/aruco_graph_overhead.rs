@@ -5,7 +5,7 @@
 //! ```text
 //! aruco_graph_overhead --video RAW --width W --height H [--stride S]
 //!     [--dict 36h11|4x4_50|NAME] [--frames N] [--start N] [--runs N]
-//!     [--graph group|template|both] [--companion on|off]
+//!     [--graph group|template|both|tracked] [--track-every N] [--companion on|off]
 //!     [--metrics off|basic|detailed] [--daedalus-report] [--jsonl OUT]
 //! ```
 //!
@@ -19,8 +19,22 @@
 //!   nodes);
 //! - `template`: the per-stage detector template graph (`detector_graph`).
 //!
+//! With `--graph tracked` the chain is tracked detection instead
+//! (`--track-every N`, full search at least every N frames, 8 by default):
+//!
+//! - `bare`: `TrackedTagDetector` called directly;
+//! - `tracked_node`: `eidos:detectors.tracked_detect`, the detector in one
+//!   node;
+//! - `tracked_stages`: the tracked group (`eidos:detectors.*_tracked`), which
+//!   the planner expands into the tracked stage nodes (`detectors.track_plan`,
+//!   `track_windows`, the ArUco stages, `track_loss`, a second pass,
+//!   `track_update`); its rows `... [full]` and `... [tracked]` split the
+//!   frames by the plan, and `graph_overhead per node run` divides the
+//!   overhead by the nodes that ran.
+//!
 //! The graphs' detections are checked against the bare chain's on every
-//! frame (ids, in order); any difference fails the run.
+//! frame (ids, in order; with `--graph tracked` the detections and refined
+//! corners exactly); any difference fails the run.
 //!
 //! Per frame and graph the bench reads Daedalus's frame-path probe
 //! (`HostGraph::enable_frame_overhead`, `last_frame_tick`: any metrics
@@ -79,11 +93,14 @@ use eidos_core::{
     plane_layout_with_stride,
 };
 use eidos_daedalus::aruco::{
-    DecodeConfig, Dictionary, MaskPrepConfig, QuadConfig, RefineConfig, ValidateConfig,
-    rescale_quads_to_frame, subpixel_quads_to_frame,
+    DecodeConfig, Dictionary, MaskPrepConfig, QuadConfig, RefineConfig, TrackedDetectConfig,
+    ValidateConfig, rescale_quads_to_frame, subpixel_quads_to_frame,
 };
-use eidos_daedalus::templates::{DetectorTemplate, detector_graph, detector_group_graph, ports};
-use eidos_daedalus::types::{Detections, PyramidPlacement};
+use eidos_daedalus::templates::{
+    DetectorTemplate, detector_graph, detector_group_graph, ports, tracked_detector_group_graph,
+};
+use eidos_daedalus::types::{Detections, PyramidPlacement, RefinedCorners as RefinedOutput};
+use eidos_detectors::aruco::{TrackedTagArgs, TrackedTagDetector, TrackedTagOutput};
 use styx_core::buffer::box_downscale_luma_in;
 use styx_core::daedalus::shared_frame_payload;
 
@@ -97,8 +114,8 @@ static ALLOC: daedalus::alloc_probe::CountingAllocator =
 type BoxResult<T> = Result<T, Box<dyn std::error::Error>>;
 
 const USAGE: &str = "aruco_graph_overhead --video RAW --width W --height H [--stride S] \
-[--dict 36h11|4x4_50|NAME] [--frames N] [--start N] [--runs N] [--graph group|template|both] \
-[--companion on|off] [--metrics off|basic|detailed] [--daedalus-report] [--jsonl OUT]";
+[--dict 36h11|4x4_50|NAME] [--frames N] [--start N] [--runs N] \
+[--graph group|template|both|tracked] [--track-every N] [--companion on|off] [--metrics off|basic|detailed] [--daedalus-report] [--jsonl OUT]";
 
 struct Args {
     video: PathBuf,
@@ -111,6 +128,9 @@ struct Args {
     runs: usize,
     group: bool,
     template: bool,
+    /// Tracked detection: the single node against the stage nodes.
+    tracked: bool,
+    track_every: u32,
     companion: bool,
     jsonl: Option<PathBuf>,
     /// Engine metrics level: `off` for the overhead itself, `detailed` for
@@ -132,6 +152,8 @@ fn parse_args() -> BoxResult<Args> {
         runs: 1,
         group: true,
         template: true,
+        tracked: false,
+        track_every: 8,
         companion: true,
         jsonl: None,
         metrics: if eidos_aruco::STAGE_TIMING {
@@ -155,13 +177,15 @@ fn parse_args() -> BoxResult<Args> {
             "--start" => args.start = value("--start")?.parse()?,
             "--runs" => args.runs = value("--runs")?.parse()?,
             "--graph" => {
-                (args.group, args.template) = match value("--graph")?.as_str() {
-                    "group" => (true, false),
-                    "template" => (false, true),
-                    "both" => (true, true),
+                (args.group, args.template, args.tracked) = match value("--graph")?.as_str() {
+                    "group" => (true, false, false),
+                    "template" => (false, true, false),
+                    "both" => (true, true, false),
+                    "tracked" => (false, false, true),
                     other => return Err(format!("unknown graph {other}").into()),
                 }
             }
+            "--track-every" => args.track_every = value("--track-every")?.parse()?,
             "--companion" => {
                 args.companion = match value("--companion")?.as_str() {
                     "on" => true,
@@ -325,6 +349,73 @@ impl BareChain {
         self.stage_ns = [t1 - t0, t2 - t1, t3 - t2, t4 - t3, t5 - t4, t6 - t5].map(ns);
         Ok(())
     }
+}
+
+/// `TrackedTagDetector` called directly.
+struct TrackedBare {
+    level_pool: BufferPool,
+    detector: TrackedTagDetector,
+    out: TrackedTagOutput,
+    /// The last frame was a full search.
+    full: bool,
+    ns: u64,
+}
+
+impl TrackedBare {
+    fn new(config: &TrackedDetectConfig) -> Self {
+        Self {
+            level_pool: BufferPool::lazy(0, 4),
+            detector: config.detector(),
+            out: TrackedTagOutput::default(),
+            full: false,
+            ns: 0,
+        }
+    }
+
+    fn run(&mut self, frame: &FrameLease) -> BoxResult<()> {
+        let start = Instant::now();
+        let downscaled;
+        let level = match frame.pyramid_level(1) {
+            Some(level) => level,
+            None => {
+                downscaled = box_downscale_luma_in(frame, 64, &self.level_pool)?;
+                &downscaled
+            }
+        };
+        let report = self
+            .detector
+            .apply_into(TrackedTagArgs { frame, level }, &mut self.out)?;
+        self.ns = ns(start.elapsed());
+        self.full = !report.tracked_pass;
+        Ok(())
+    }
+}
+
+/// `eidos:detectors.tracked_detect` alone between the frame and the outputs.
+fn tracked_node_graph(
+    registry: &PluginRegistry,
+    config: &TrackedDetectConfig,
+) -> BoxResult<daedalus::planner::Graph> {
+    use daedalus::data::model::Value;
+    use daedalus::runtime::handles::PortHandle;
+    let node = |port: &str| PortHandle::new("detector", port);
+    Ok(registry
+        .graph_builder()?
+        .input_typed::<FrameLease>(ports::FRAME)?
+        .try_node_id(eidos_daedalus::aruco::ids::TRACKED_DETECT, "detector")?
+        .try_connect(ports::FRAME, &node("frame"))?
+        .try_connect(&node("detections"), ports::DETECTIONS)?
+        .try_connect(&node("rejected"), ports::REJECTED)?
+        .try_connect(&node("refined_corners"), ports::REFINED_CORNERS)?
+        .const_input(
+            &node("dictionary"),
+            Some(Value::String(config.dictionary.name().into())),
+        )
+        .const_input(
+            &node("full_search_every"),
+            Some(Value::Int(i64::from(config.full_search_every))),
+        )
+        .build())
 }
 
 /// One graph and its per-frame series.
@@ -528,6 +619,32 @@ fn main() -> BoxResult<()> {
             window,
         ));
     }
+    let tracked_config = TrackedDetectConfig {
+        dictionary: args.dictionary,
+        full_search_every: args.track_every,
+        ..TrackedDetectConfig::default()
+    };
+    if args.tracked {
+        graphs.push(GraphRun::new(
+            "tracked_node",
+            compile(
+                &registry,
+                tracked_node_graph(&registry, &tracked_config)?,
+                args.metrics,
+            )?,
+            window,
+        ));
+        graphs.push(GraphRun::new(
+            "tracked_stages",
+            compile(
+                &registry,
+                tracked_detector_group_graph(&registry, args.dictionary, args.track_every)?,
+                args.metrics,
+            )?,
+            window,
+        ));
+    }
+    let mut tracked_bare = args.tracked.then(|| TrackedBare::new(&tracked_config));
     let mut bare = BareChain::new(args.dictionary);
     let mut bare_series: BTreeMap<&'static str, Vec<u64>> = BTreeMap::new();
     let mut jsonl = match &args.jsonl {
@@ -573,15 +690,41 @@ fn main() -> BoxResult<()> {
             }
             let frame = Arc::new(frame);
 
-            bare.run(&frame)?;
-            let bare_ns: u64 = bare.stage_ns.iter().sum();
-            for (stage, value) in BARE_STAGES.iter().zip(bare.stage_ns) {
-                if *stage != "pyramid" || !args.companion {
-                    bare_series.entry(stage).or_default().push(value);
+            let (bare_ns, expected, exact, kind) = match tracked_bare.as_mut() {
+                Some(tracked) => {
+                    tracked.run(&frame)?;
+                    let kind = if tracked.full { "full" } else { "tracked" };
+                    bare_series.entry("total").or_default().push(tracked.ns);
+                    bare_series
+                        .entry(if tracked.full {
+                            "total [full]"
+                        } else {
+                            "total [tracked]"
+                        })
+                        .or_default()
+                        .push(tracked.ns);
+                    (
+                        tracked.ns,
+                        ids(&tracked.out.validated.kept),
+                        Some((
+                            tracked.out.validated.kept.items.clone(),
+                            tracked.out.refined.items.clone(),
+                        )),
+                        Some(kind),
+                    )
                 }
-            }
-            bare_series.entry("total").or_default().push(bare_ns);
-            let expected = ids(&bare.validated.kept);
+                None => {
+                    bare.run(&frame)?;
+                    let bare_ns: u64 = bare.stage_ns.iter().sum();
+                    for (stage, value) in BARE_STAGES.iter().zip(bare.stage_ns) {
+                        if *stage != "pyramid" || !args.companion {
+                            bare_series.entry(stage).or_default().push(value);
+                        }
+                    }
+                    bare_series.entry("total").or_default().push(bare_ns);
+                    (bare_ns, ids(&bare.validated.kept), None, None)
+                }
+            };
 
             // Rotate which graph runs first, right after the bare stages, so
             // the cache state the bare chain leaves behind falls on each graph
@@ -598,13 +741,22 @@ fn main() -> BoxResult<()> {
                 let rejected = graph.host.take_payload(ports::REJECTED);
                 let refined = graph.host.take_payload(ports::REFINED_CORNERS);
                 let wall = ns(start.elapsed());
-                let actual = detections
+                let found = detections
                     .as_ref()
-                    .and_then(|payload| payload.get_ref::<Detections>())
+                    .and_then(|payload| payload.get_ref::<Detections>());
+                let actual = found
                     .map(|detections| ids(&detections.detections))
                     .unwrap_or_default();
+                let mut differs = actual != expected;
+                if let Some((kept, corners)) = &exact {
+                    let refined = refined
+                        .as_ref()
+                        .and_then(|payload| payload.get_ref::<RefinedOutput>());
+                    differs |= found.map(|found| &found.detections.items) != Some(kept)
+                        || refined.map(|refined| &refined.corners.items) != Some(corners);
+                }
                 drop((detections, rejected, refined));
-                if actual != expected {
+                if differs {
                     graph.mismatches += 1;
                 }
                 let sample = tick_sample(&graph.host, &telemetry, &graph.labels);
@@ -615,6 +767,25 @@ fn main() -> BoxResult<()> {
                 graph.push_series("wall - bare", wall.saturating_sub(bare_ns));
                 for (name, value) in frame_times(&sample.frame) {
                     graph.push_series(name, value);
+                }
+                if let Some(kind) = kind {
+                    let overhead = sample.frame.graph_overhead_ns;
+                    let nodes = sample.frame.nodes.max(1);
+                    graph.push_series("graph_overhead per node run", overhead / nodes);
+                    graph.push_series(&format!("wall [{kind}]"), wall);
+                    graph.push_series(
+                        &format!("wall - bare [{kind}]"),
+                        wall.saturating_sub(bare_ns),
+                    );
+                    graph.push_series(&format!("graph_overhead [{kind}]"), overhead);
+                    graph.push_series(
+                        &format!("nodes run (count) [{kind}]"),
+                        sample.frame.nodes * 1000,
+                    );
+                    graph.push_series(
+                        &format!("graph_overhead per node run [{kind}]"),
+                        overhead / nodes,
+                    );
                 }
                 for (label, value) in &sample.nodes {
                     graph.push_series(&format!("node {label}"), *value);
@@ -693,7 +864,15 @@ fn main() -> BoxResult<()> {
     );
     println!("bare stages (us per frame, this machine):");
     for stage in [
-        "pyramid", "mask", "quads", "decode", "validate", "refine", "total",
+        "pyramid",
+        "mask",
+        "quads",
+        "decode",
+        "validate",
+        "refine",
+        "total",
+        "total [full]",
+        "total [tracked]",
     ] {
         if let Some(values) = bare_series.get_mut(stage) {
             print_series(stage, values);
