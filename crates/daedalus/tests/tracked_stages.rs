@@ -19,8 +19,9 @@ use daedalus::runtime::plugins::PluginRegistry;
 use eidos_aruco::{ArucoDetection2d, ArucoDictionaryKind, RefinedQuad, RejectedMarker};
 use eidos_core::FrameLease;
 use eidos_daedalus::aruco::{
-    APRILTAG_TRACKED_DETECTOR_GROUP_ID, ARUCO_TRACKED_DETECTOR_GROUP_ID, Dictionary, LossSearch,
-    TrackPlanConfig, TrackedDetectConfig, ids, tracked_group_ports, tracked_group_stages,
+    APRILTAG_TRACKED_DETECTOR_GROUP_ID, ARUCO_DETECTOR_GROUP_ID, ARUCO_TRACKED_DETECTOR_GROUP_ID,
+    Dictionary, LossSearch, TrackPlanConfig, TrackedDetectConfig, ids, tracked_group_ports,
+    tracked_group_stages,
 };
 use eidos_daedalus::templates::ports;
 use eidos_daedalus::types::{Detections, RefinedCorners, RejectedMarkers};
@@ -578,4 +579,154 @@ fn tracked_and_full_groups_share_a_camera_as_domain_graphs() {
             }
         }
     }
+}
+
+/// One graph holding a full group and two tracked groups with different
+/// settings, all fed the same frame: each reports exactly what it reports in
+/// a graph of its own. The groups' stage instances share node ids, so this
+/// holds only while Daedalus schedules instances along the edges rather
+/// than by id.
+/// A group in a test graph: its alias, group id and constant ports.
+type GroupSpec = (&'static str, &'static str, Vec<(&'static str, Value)>);
+
+/// `groups` (alias, group id, constants) in one graph, fed one frame, each
+/// checked against a graph of its own.
+fn check_one_graph(groups: &[GroupSpec]) {
+    let registry = registry();
+    let outputs = [ports::DETECTIONS, ports::REJECTED, ports::REFINED_CORNERS];
+    let output_port = |alias: &str, port: &str| format!("{alias}_{port}");
+
+    let mut builder = registry
+        .graph_builder()
+        .expect("builder")
+        .input_typed::<FrameLease>(ports::FRAME)
+        .expect("frame input");
+    for (alias, id, _) in groups {
+        builder = builder
+            .try_node_id(id, alias)
+            .and_then(|builder| {
+                builder.try_connect(ports::FRAME, &PortHandle::new(*alias, "frame"))
+            })
+            .expect("group");
+        for port in outputs {
+            builder = builder
+                .try_connect(
+                    &PortHandle::new(*alias, port),
+                    output_port(alias, port).as_str(),
+                )
+                .expect("output");
+        }
+    }
+    for (alias, _, constants) in groups {
+        for (port, value) in constants {
+            builder = builder.const_input(&PortHandle::new(*alias, *port), Some(value.clone()));
+        }
+    }
+    let mut together = compile(&registry, builder.build());
+
+    let mut alone: Vec<_> = groups
+        .iter()
+        .map(|(alias, id, constants)| {
+            let node = |port: &str| PortHandle::new("detector", port);
+            let mut builder = registry
+                .graph_builder()
+                .expect("builder")
+                .input_typed::<FrameLease>(ports::FRAME)
+                .and_then(|builder| builder.try_node_id(id, "detector"))
+                .and_then(|builder| builder.try_connect(ports::FRAME, &node("frame")))
+                .and_then(|builder| builder.try_connect(&node("detections"), ports::DETECTIONS))
+                .and_then(|builder| builder.try_connect(&node("rejected"), ports::REJECTED))
+                .and_then(|builder| {
+                    builder.try_connect(&node("refined_corners"), ports::REFINED_CORNERS)
+                })
+                .expect("graph");
+            for (port, value) in constants {
+                builder = builder.const_input(&node(port), Some(value.clone()));
+            }
+            (*alias, compile(&registry, builder.build()))
+        })
+        .collect();
+
+    let frames = drifting_frames(ArucoDictionaryKind::Aruco4x4_50, &[3, 10, 17], true);
+    let mut detections_seen = 0;
+    for (index, frame) in frames.iter().enumerate() {
+        together.push_payload(ports::FRAME, shared_frame_payload(Arc::clone(frame)));
+        together.tick().expect("tick");
+        for (alias, host) in &mut alone {
+            let expected = run(host, frame);
+            let take = |host: &mut HostGraph<HandlerRegistry>, port: &str| {
+                host.take_payload(output_port(alias, port).as_str())
+                    .unwrap_or_else(|| panic!("{alias}: frame {index}: no {port}"))
+            };
+            let detections = take(&mut together, ports::DETECTIONS);
+            let detections = detections.get_ref::<Detections>().expect("detections type");
+            let rejected = take(&mut together, ports::REJECTED);
+            let refined = take(&mut together, ports::REFINED_CORNERS);
+            let actual = Frame {
+                detections: detections.detections.items.clone(),
+                subpixel: detections.subpixel.items.clone(),
+                rejected: rejected
+                    .get_ref::<RejectedMarkers>()
+                    .expect("rejected type")
+                    .items
+                    .clone(),
+                refined: refined
+                    .get_ref::<RefinedCorners>()
+                    .expect("refined type")
+                    .corners
+                    .items
+                    .clone(),
+            };
+            assert_eq!(
+                actual, expected,
+                "{alias}: frame {index}, one graph vs alone"
+            );
+            detections_seen += actual.detections.len();
+        }
+    }
+    assert!(detections_seen > 0, "the frames held no markers");
+}
+
+fn groups_under_test() -> [GroupSpec; 3] {
+    let dictionary = Dictionary::Aruco4x4_50;
+    let mut configs = cases(dictionary).into_iter().map(|(_, config)| config);
+    let first = configs.next().expect("recover case");
+    let second = TrackedDetectConfig {
+        full_search_every: 3,
+        loss_search: LossSearch::SameFrame,
+        ..first
+    };
+    let full_constants = vec![("dictionary", Value::String(dictionary.name().into()))];
+    [
+        ("full", ARUCO_DETECTOR_GROUP_ID, full_constants),
+        (
+            "tracked_a",
+            ARUCO_TRACKED_DETECTOR_GROUP_ID,
+            constants(&first),
+        ),
+        (
+            "tracked_b",
+            ARUCO_TRACKED_DETECTOR_GROUP_ID,
+            constants(&second),
+        ),
+    ]
+}
+
+#[test]
+#[ignore = "Daedalus keys node state by node id, so two tracked groups in one graph share one tracker"]
+fn full_and_tracked_groups_in_one_graph_report_what_each_reports_alone() {
+    check_one_graph(&groups_under_test());
+}
+
+#[test]
+fn one_full_and_one_tracked_group_in_one_graph() {
+    let [full, tracked_a, _] = groups_under_test();
+    check_one_graph(&[full, tracked_a]);
+}
+
+#[test]
+#[ignore = "Daedalus keys node state by node id, so two tracked groups in one graph share one tracker"]
+fn two_tracked_groups_in_one_graph() {
+    let [_, tracked_a, tracked_b] = groups_under_test();
+    check_one_graph(&[tracked_a, tracked_b]);
 }

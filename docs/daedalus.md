@@ -449,17 +449,14 @@ graphs that use it directly. The track table is allocated for
 `max_tracks` up front, so tracks starting and ending allocate nothing (the
 zero-allocation test covers both forms).
 
-**One stage id twice, and graphs with several groups.** Daedalus (`dev`
-66659f7) records a graph's schedule as node ids (`PLAN_SCHEDULE_ORDER_KEY`)
-and matches them to node instances in index order, so two instances of one
-id run in index order whatever the edges say. The tracked group's second
-instances (`mask_prep_runs`, `quads_from_runs`, `track_windows`, `decode`,
-`validate`, `refine`) are downstream of the first ones, so the group runs
-in edge order on its own. A graph that holds a tracked group next to
-another group or stage nodes of the same ids can be scheduled out of edge
-order, which delays or drops a stage's input; run each detector as its own
-graph, in an `ExecutionDomain` on one camera (the frame routed to each,
-`tests/tracked_stages.rs`), as Daedalus lays out several detectors anyway.
+**Graphs with several groups.** Daedalus `dev` ca62d39 schedules node
+instances along the edges, so a tracked group next to a full group or the
+ArUco stage nodes in one graph reports what it reports alone
+(`tests/tracked_stages.rs`). Two *tracked* groups in one graph do not yet:
+Daedalus keys a node's typed state by its node id, so the two groups'
+`track_plan` nodes share one tracker. Until that is per instance, run each
+tracked detector as its own graph, in an `ExecutionDomain` on one camera
+(the frame routed to each, `tests/tracked_stages.rs`).
 
 **Sharing (`shareable`).** Daedalus's `#[node(shareable)]`
 (`daedalus.node.shareable`) marks a node deterministic and side-effect free:
