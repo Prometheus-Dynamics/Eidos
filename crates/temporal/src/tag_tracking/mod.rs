@@ -17,12 +17,33 @@
 //! A frame is a full search ([`FullSearchReason`]) when it is the first
 //! frame or the first after [`TagTracker::reset`], when
 //! [`TagTrackerConfig::full_search_every`] frames have passed since the last
-//! full search, when a track was missed on the previous frame (with
-//! [`LossSearch::NextFrame`]), when the frame changed by more than
+//! full search, after a track loss (see below), when the frame changed by more than
 //! [`TagTrackerConfig::change_threshold`] (the caller measures it, for
 //! example with [`FrameChangeCue`]), and when
 //! [`TagTracker::request_full_search`] asked for one. Every other frame is
 //! tracked; a tracked frame with no live track searches nothing.
+//!
+//! # Track loss
+//!
+//! With [`LossSearch::Recover`] (the default) a track the tracked pass
+//! misses is recovered in stages instead of with a full search:
+//!
+//! 1. the same frame, the detector searches a widened window around it
+//!    ([`TagTracker::fill_recovery_rois`]: `recovery_margin_scale` times its
+//!    margin), the other tracks keeping their windows;
+//! 2. a track still missed keeps the widened window, growing per miss, on
+//!    the next frames;
+//! 3. a full search follows only the tracked frame on which the track
+//!    reaches `loss_full_search_after` (K) consecutive *blind* misses: a
+//!    miss on which the recovery window held a candidate quad at the
+//!    prediction that did not decode ([`TagTracker::mark_unreadable`]) is
+//!    not blind, since full search would read the same pixels and fail on
+//!    the same quad; nor is a miss on a full search;
+//! 4. a missed track whose prediction leaves the frame ends at once
+//!    (`end_tracks_leaving_frame`).
+//!
+//! [`LossSearch::NextFrame`] (a full search after every miss) and
+//! [`LossSearch::SameFrame`] (the missed frame again in full) remain.
 //!
 //! # Prediction and windows
 //!
@@ -44,11 +65,15 @@
 //! rule, see `TrackedTagDetector`) every tracked detection is one full
 //! search reports on that frame. What tracking can lose:
 //!
-//! - a tag that moved outside its window: the track is missed, and the next
-//!   frame is a full search ([`LossSearch::NextFrame`], the default) or the
-//!   detector repeats the frame as a full search ([`LossSearch::SameFrame`]),
-//!   so a tag full search keeps finding is missed for at most one frame, or
-//!   none;
+//! - a tag that moved outside its window: with [`LossSearch::Recover`] it
+//!   is found the same frame when it is inside the recovery window, and
+//!   otherwise missed that frame and found by the full search of the next
+//!   (K = 1, the default): a tag full search keeps finding is missed for
+//!   at most one frame. The exception is a miss that an unreadable quad at
+//!   the prediction excused while the tag itself was elsewhere; with K > 1
+//!   a tag outside its recovery window can be missed up to K frames.
+//!   [`LossSearch::NextFrame`] and [`LossSearch::SameFrame`] miss it at most
+//!   one frame, or never;
 //! - a tag that appeared away from every window: it is found by the next
 //!   full search, at most `full_search_every - 1` frames after it appeared
 //!   (sooner when the change cue or a loss triggers one, or when it appears
@@ -74,12 +99,21 @@ pub enum LossSearch {
     Off,
     /// The frame after a missed track is a full search: a tag full search
     /// keeps finding is missed for at most one frame.
-    #[default]
     NextFrame,
     /// The detector repeats a frame with a missed track as a full search:
     /// no frame misses a tag full search finds, at the cost of two passes
     /// on that frame.
     SameFrame,
+    /// Staged recovery, the default: the detector re-searches a widened
+    /// window around each missed track on the same frame
+    /// ([`TagTracker::fill_recovery_rois`], `recovery_margin_scale`), the
+    /// other tracks keeping their windows; a track still missed keeps a
+    /// window that grows per miss on the next frames. A full search follows
+    /// only once a track has been missed `loss_full_search_after`
+    /// consecutive tracked frames. A track whose prediction leaves the
+    /// frame ends without one (`end_tracks_leaving_frame`).
+    #[default]
+    Recover,
 }
 
 /// The tracker's schedule, prediction and windows.
@@ -104,6 +138,17 @@ pub struct TagTrackerConfig {
     pub max_missed_frames: u32,
     /// Whether and when a missed track brings on a full search.
     pub loss_search: LossSearch,
+    /// [`LossSearch::Recover`]: the recovery window's margin as a multiple
+    /// of the track's normal margin (which already grows per miss).
+    pub recovery_margin_scale: f32,
+    /// [`LossSearch::Recover`]: a full search follows the tracked frame on
+    /// which a track reaches this many consecutive misses (its recovery
+    /// search failed too); 0 never escalates.
+    pub loss_full_search_after: u32,
+    /// [`LossSearch::Recover`]: a missed track whose predicted centre is
+    /// outside the frame, or whose predicted box lies less than half inside
+    /// it, ends at once instead of being searched for.
+    pub end_tracks_leaving_frame: bool,
     /// A frame whose change measure (mean absolute grey difference of
     /// sampled pixels, [`FrameChangeCue`]) exceeds this is a full search;
     /// 0 turns the cue off.
@@ -129,7 +174,10 @@ impl TagTrackerConfig {
         roi_margin_side: 0.5,
         roi_margin_velocity: 0.75,
         max_missed_frames: 2,
-        loss_search: LossSearch::NextFrame,
+        loss_search: LossSearch::Recover,
+        recovery_margin_scale: 2.0,
+        loss_full_search_after: 1,
+        end_tracks_leaving_frame: true,
         change_threshold: 24.0,
         prediction: PredictionMode::ConstantVelocity,
         velocity_damping: 1.0,
@@ -209,6 +257,10 @@ pub struct TagTrack {
     pub hits: u32,
     /// Consecutive frames the track was searched for and not seen.
     pub missed: u32,
+    /// Of those, the frames on which no unreadable candidate quad sat at
+    /// its prediction ([`TagTracker::mark_unreadable`]): the misses that
+    /// count toward a recovery full search.
+    pub blind: u32,
 }
 
 impl TagTrack {
@@ -248,6 +300,8 @@ pub struct TrackUpdate {
     pub dropped: usize,
     /// Detections not tracked because the table was full.
     pub overflow: usize,
+    /// Missed tracks ended because their prediction left the frame.
+    pub left_frame: usize,
 }
 
 /// Tag tracks and the full-search schedule; see the module docs.
@@ -257,6 +311,9 @@ pub struct TagTracker {
     tracks: Vec<TagTrack>,
     /// Per-track flags of the current update: matched this frame.
     matched: Vec<bool>,
+    /// Per-track flags of the current frame: an unreadable candidate quad
+    /// sat at the prediction.
+    unreadable: Vec<bool>,
     rois: Vec<TrackRoi>,
     /// Frames planned so far; the next plan's index.
     next_frame: u64,
@@ -265,6 +322,8 @@ pub struct TagTracker {
     next_key: u64,
     /// Plan of the frame being processed.
     plan: FramePlan,
+    /// Full-frame size of the current frame.
+    frame_size: (f32, f32),
 }
 
 impl TagTracker {
@@ -274,12 +333,14 @@ impl TagTracker {
             config,
             tracks: Vec::with_capacity(capacity),
             matched: Vec::with_capacity(capacity),
+            unreadable: Vec::with_capacity(capacity),
             rois: Vec::with_capacity(capacity),
             next_frame: 0,
             last_full: None,
             pending: None,
             next_key: 0,
             plan: FramePlan::default(),
+            frame_size: (0.0, 0.0),
         }
     }
 
@@ -292,6 +353,7 @@ impl TagTracker {
     pub fn reset(&mut self) {
         self.tracks.clear();
         self.matched.clear();
+        self.unreadable.clear();
         self.rois.clear();
         self.last_full = None;
         self.pending = None;
@@ -332,6 +394,7 @@ impl TagTracker {
     ) -> FramePlan {
         let frame = self.next_frame;
         self.next_frame += 1;
+        self.frame_size = (frame_width as f32, frame_height as f32);
         let every = u64::from(self.config.full_search_every.max(1));
         let threshold = self.config.change_threshold;
         // Every reason that applies; the report names the first in
@@ -399,27 +462,128 @@ impl TagTracker {
     }
 
     fn fill_rois(&mut self, frame: u64, width: f32, height: f32) {
-        for (index, track) in self.tracks.iter().enumerate() {
-            let predicted = self.predicted_corners(track, frame);
-            let margin = self.margin(track, &predicted);
-            let (mut x0, mut y0, mut x1, mut y1) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
-            for p in predicted.iter().chain(&track.corners) {
-                x0 = x0.min(p.x);
-                y0 = y0.min(p.y);
-                x1 = x1.max(p.x);
-                y1 = y1.max(p.y);
-            }
-            let roi = TrackRoi {
-                x0: (x0 - margin).max(0.0),
-                y0: (y0 - margin).max(0.0),
-                x1: (x1 + margin + 1.0).min(width),
-                y1: (y1 + margin + 1.0).min(height),
-                track: index,
+        self.frame_size = (width, height);
+        let recover = self.config.loss_search == LossSearch::Recover;
+        let recovery_scale = finite(self.config.recovery_margin_scale).max(1.0);
+        for index in 0..self.tracks.len() {
+            // With staged recovery a missed track keeps its widened window.
+            let scale = if recover && self.tracks[index].missed > 0 {
+                recovery_scale
+            } else {
+                1.0
             };
-            if roi.x1 > roi.x0 && roi.y1 > roi.y0 {
+            if let Some(roi) = self.roi_for(index, frame, scale) {
                 self.rois.push(roi);
             }
         }
+    }
+
+    /// Window of track `index` at `frame`: its last and predicted corners
+    /// grown by `scale` times its margin, clipped to the frame.
+    fn roi_for(&self, index: usize, frame: u64, scale: f32) -> Option<TrackRoi> {
+        let track = &self.tracks[index];
+        let (width, height) = self.frame_size;
+        let predicted = self.predicted_corners(track, frame);
+        let margin = self.margin(track, &predicted) * scale;
+        let (mut x0, mut y0, mut x1, mut y1) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
+        for p in predicted.iter().chain(&track.corners) {
+            x0 = x0.min(p.x);
+            y0 = y0.min(p.y);
+            x1 = x1.max(p.x);
+            y1 = y1.max(p.y);
+        }
+        let roi = TrackRoi {
+            x0: (x0 - margin).max(0.0),
+            y0: (y0 - margin).max(0.0),
+            x1: (x1 + margin + 1.0).min(width),
+            y1: (y1 + margin + 1.0).min(height),
+            track: index,
+        };
+        (roi.x1 > roi.x0 && roi.y1 > roi.y0).then_some(roi)
+    }
+
+    /// Whether `track`'s prediction at the current frame has left the frame:
+    /// its centre is outside, or less than half of its box is inside.
+    pub fn leaving_frame(&self, track: &TagTrack) -> bool {
+        let (width, height) = self.frame_size;
+        let predicted = self.predicted_corners(track, self.plan.frame);
+        let c = centre(&predicted);
+        if !(c.x >= 0.0 && c.y >= 0.0 && c.x < width && c.y < height) {
+            return true;
+        }
+        let (mut x0, mut y0, mut x1, mut y1) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
+        for p in &predicted {
+            x0 = x0.min(p.x);
+            y0 = y0.min(p.y);
+            x1 = x1.max(p.x);
+            y1 = y1.max(p.y);
+        }
+        let area = (x1 - x0).max(1.0) * (y1 - y0).max(1.0);
+        let inside =
+            (x1.min(width) - x0.max(0.0)).max(0.0) * (y1.min(height) - y0.max(0.0)).max(0.0);
+        inside < 0.5 * area
+    }
+
+    /// Whether `track` has a matching detection among `detections` on the
+    /// current frame.
+    fn found_in<I>(&self, track: &TagTrack, detections: I) -> bool
+    where
+        I: IntoIterator<Item = (u32, [PointF; 4])>,
+    {
+        let predicted = self.predicted_corners(track, self.plan.frame);
+        let gate = self.gate(track, &predicted);
+        let expected = centre(&predicted);
+        detections
+            .into_iter()
+            .any(|(id, corners)| id == track.id && distance(centre(&corners), expected) <= gate)
+    }
+
+    /// Predicted centre and mean side of track `index` on the current frame.
+    pub fn predicted_centre_side(&self, index: usize) -> Option<(PointF, f32)> {
+        let track = self.tracks.get(index)?;
+        let predicted = self.predicted_corners(track, self.plan.frame);
+        Some((centre(&predicted), mean_side(&predicted)))
+    }
+
+    /// Records that track `index`'s recovery window holds a candidate quad
+    /// at its prediction that did not decode or validate: full search sees
+    /// the same quad with the same pixels and fails on it too, so this miss
+    /// does not count toward `loss_full_search_after`. Cleared by
+    /// [`Self::update`].
+    pub fn mark_unreadable(&mut self, index: usize) {
+        if index < self.tracks.len() {
+            if self.unreadable.len() < self.tracks.len() {
+                self.unreadable.resize(self.tracks.len(), false);
+            }
+            self.unreadable[index] = true;
+        }
+    }
+
+    /// [`LossSearch::Recover`]: replaces [`Self::rois`] with a widened
+    /// window (`recovery_margin_scale` times the normal margin) for every
+    /// track with no match among `detections` (the tracked pass's), except
+    /// tracks leaving the frame when `end_tracks_leaving_frame` is set.
+    /// Returns the number of windows; the detector searches them and adds
+    /// their detections before [`Self::update`]. No allocation.
+    pub fn fill_recovery_rois<I>(&mut self, detections: I) -> usize
+    where
+        I: IntoIterator<Item = (u32, [PointF; 4])> + Clone,
+    {
+        self.rois.clear();
+        let scale = finite(self.config.recovery_margin_scale).max(1.0);
+        for index in 0..self.tracks.len() {
+            let track = &self.tracks[index];
+            if self.found_in(track, detections.clone()) {
+                continue;
+            }
+            if self.config.end_tracks_leaving_frame && self.leaving_frame(track) {
+                continue;
+            }
+            if let Some(roi) = self.roi_for(index, self.plan.frame, scale) {
+                self.rois.push(roi);
+            }
+        }
+        self.rois.len()
     }
 
     /// Whether every live track has a matching detection among `detections`
@@ -430,15 +594,9 @@ impl TagTracker {
     where
         I: IntoIterator<Item = (u32, [PointF; 4])> + Clone,
     {
-        self.tracks.iter().all(|track| {
-            let predicted = self.predicted_corners(track, self.plan.frame);
-            let gate = self.gate(track, &predicted);
-            let expected = centre(&predicted);
-            detections
-                .clone()
-                .into_iter()
-                .any(|(id, corners)| id == track.id && distance(centre(&corners), expected) <= gate)
-        })
+        self.tracks
+            .iter()
+            .all(|track| self.found_in(track, detections.clone()))
     }
 
     fn gate(&self, track: &TagTrack, predicted: &[PointF; 4]) -> f32 {
@@ -487,6 +645,7 @@ impl TagTracker {
                     track.last_seen = frame;
                     track.hits += 1;
                     track.missed = 0;
+                    track.blind = 0;
                     update.matched += 1;
                 }
                 None if self.tracks.len() < self.config.max_tracks => {
@@ -499,6 +658,7 @@ impl TagTracker {
                         first_seen: frame,
                         hits: 1,
                         missed: 0,
+                        blind: 0,
                     });
                     self.next_key += 1;
                     update.started += 1;
@@ -508,6 +668,10 @@ impl TagTracker {
         }
         // Age the tracks that were not seen; drop in place, keeping order.
         let max_missed = self.config.max_missed_frames;
+        let recover = self.config.loss_search == LossSearch::Recover;
+        let tracked_frame = self.plan.full_search.is_none();
+        let escalate_after = self.config.loss_full_search_after;
+        let mut escalate = false;
         let mut index = 0;
         let mut kept = 0;
         while index < self.tracks.len() {
@@ -515,11 +679,34 @@ impl TagTracker {
             let mut keep = true;
             if !seen {
                 update.missed += 1;
-                let track = &mut self.tracks[index];
-                track.missed += 1;
-                if track.missed > max_missed {
+                if recover
+                    && self.config.end_tracks_leaving_frame
+                    && self.leaving_frame(&self.tracks[index])
+                {
                     keep = false;
+                    update.left_frame += 1;
                     update.dropped += 1;
+                } else {
+                    let unreadable = self.unreadable.get(index).copied().unwrap_or(false);
+                    let track = &mut self.tracks[index];
+                    track.missed += 1;
+                    // A miss on a full search needs no second one: full
+                    // search did not see the tag either; nor does a miss on
+                    // an unreadable quad at the prediction.
+                    if tracked_frame && !unreadable {
+                        track.blind += 1;
+                    }
+                    if recover
+                        && tracked_frame
+                        && escalate_after > 0
+                        && track.blind >= escalate_after
+                    {
+                        escalate = true;
+                    }
+                    if track.missed > max_missed {
+                        keep = false;
+                        update.dropped += 1;
+                    }
                 }
             }
             if keep {
@@ -529,7 +716,8 @@ impl TagTracker {
             index += 1;
         }
         self.tracks.truncate(kept);
-        if update.missed > 0 && self.config.loss_search == LossSearch::NextFrame {
+        self.unreadable.clear();
+        if (update.missed > 0 && self.config.loss_search == LossSearch::NextFrame) || escalate {
             self.add_pending(FullSearchReason::TrackLost);
         }
         self.rois.clear();

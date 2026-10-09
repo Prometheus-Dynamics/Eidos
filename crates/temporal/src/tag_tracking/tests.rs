@@ -106,6 +106,7 @@ fn windows_are_clipped_to_the_frame() {
 fn a_missed_track_brings_on_a_full_search_and_is_dropped_after_max_missed() {
     let mut tracker = TagTracker::new(TagTrackerConfig {
         max_missed_frames: 1,
+        loss_search: LossSearch::NextFrame,
         ..config(100)
     });
     tracker.plan_frame(640, 480, None);
@@ -273,4 +274,67 @@ fn the_change_cue_measures_mean_absolute_difference_of_samples() {
     assert_eq!(cue.measure(rows(&b)).expect("changed"), Some(20.0));
     cue.reset();
     assert_eq!(cue.measure(rows(&a)).expect("after reset"), None);
+}
+
+#[test]
+fn recovery_widens_missed_tracks_and_escalates_after_k_blind_misses() {
+    let mut tracker = TagTracker::new(TagTrackerConfig {
+        loss_full_search_after: 2,
+        max_missed_frames: 5,
+        ..config(100)
+    });
+    assert_eq!(tracker.config().loss_search, LossSearch::Recover);
+    tracker.plan_frame(640, 480, None);
+    tracker.update([
+        (3, square(100.0, 100.0, 20.0)),
+        (4, square(400.0, 100.0, 20.0)),
+    ]);
+    tracker.plan_frame(640, 480, None);
+    let normal = tracker.rois()[0];
+    // The tracked pass found 4 only: one widened window, around 3.
+    assert_eq!(
+        tracker.fill_recovery_rois([(4, square(400.0, 100.0, 20.0))]),
+        1
+    );
+    let widened = tracker.rois()[0];
+    assert_eq!(widened.track, 0);
+    assert!(widened.x0 < normal.x0 && widened.x1 > normal.x1);
+    // Missed once: no full search yet, and the next window stays widened.
+    let update = tracker.update([(4, square(400.0, 100.0, 20.0))]);
+    assert_eq!(update.missed, 1);
+    assert!(tracker.plan_frame(640, 480, None).full_search.is_none());
+    let grown = tracker.rois()[0];
+    assert!(grown.x1 - grown.x0 > widened.x1 - widened.x0);
+    // A miss on an unreadable quad does not count toward the full search.
+    tracker.mark_unreadable(0);
+    tracker.update([(4, square(400.0, 100.0, 20.0))]);
+    assert_eq!(tracker.tracks()[0].blind, 1);
+    assert!(tracker.plan_frame(640, 480, None).full_search.is_none());
+    // The second blind miss does.
+    tracker.update([(4, square(400.0, 100.0, 20.0))]);
+    assert_eq!(
+        tracker.plan_frame(640, 480, None).full_search,
+        Some(FullSearchReason::TrackLost)
+    );
+    // A miss on a full search counts for nothing.
+    tracker.update([(4, square(400.0, 100.0, 20.0))]);
+    assert_eq!(tracker.tracks()[0].blind, 2);
+    assert!(tracker.plan_frame(640, 480, None).full_search.is_none());
+}
+
+#[test]
+fn recovery_ends_tracks_leaving_the_frame() {
+    let mut tracker = TagTracker::new(config(100));
+    tracker.plan_frame(640, 480, None);
+    tracker.update([(3, square(600.0, 100.0, 20.0))]);
+    tracker.plan_frame(640, 480, None);
+    // Moving right 30 px a frame: next prediction is at x 630..650.
+    tracker.update([(3, square(630.0, 100.0, 20.0))]);
+    tracker.plan_frame(640, 480, None);
+    assert!(tracker.leaving_frame(&tracker.tracks()[0]));
+    assert_eq!(tracker.fill_recovery_rois([]), 0);
+    let update = tracker.update([]);
+    assert_eq!((update.left_frame, update.dropped), (1, 1));
+    assert!(tracker.tracks().is_empty());
+    assert!(tracker.plan_frame(640, 480, None).full_search.is_none());
 }
