@@ -173,7 +173,7 @@ unsafe fn add_u8_to_u16_row_stride1_avx2(
 }
 
 #[target_feature(enable = "sse2")]
-unsafe fn add_u8_to_u16_row_stride1_sse2(
+pub(super) unsafe fn add_u8_to_u16_row_stride1_sse2(
     data: &[u8],
     column_sums: &mut [u16],
     len: usize,
@@ -258,7 +258,7 @@ unsafe fn subtract_u8_from_u16_row_stride1_avx2(
 }
 
 #[target_feature(enable = "sse2")]
-unsafe fn subtract_u8_from_u16_row_stride1_sse2(
+pub(super) unsafe fn subtract_u8_from_u16_row_stride1_sse2(
     data: &[u8],
     column_sums: &mut [u16],
     len: usize,
@@ -348,7 +348,7 @@ unsafe fn add_sub_u8_rows_to_u16_row_stride1_avx2(
 }
 
 #[target_feature(enable = "sse2")]
-unsafe fn add_sub_u8_rows_to_u16_row_stride1_sse2(
+pub(super) unsafe fn add_sub_u8_rows_to_u16_row_stride1_sse2(
     add_data: &[u8],
     sub_data: &[u8],
     column_sums: &mut [u16],

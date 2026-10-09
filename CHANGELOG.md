@@ -6,6 +6,7 @@ The format is based on Keep a Changelog and Eidos follows Semantic Versioning.
 
 ## [Unreleased]
 
+- **Row kernels: guard-page bounds harness.** Test-only sweep (Unix) that runs every NEON and x86 row threshold wrapper over widths 1-300 and 640/1280 with buffers ending at a `PROT_NONE` page, and can dump per-case output digests for before/after checks.
 - **Standalone names.** The bench bins and CM5 scripts no longer carry built-in
   board data paths or hosts: `color_space_mask_timing` takes `--root` or
   `EIDOS_STILLS_ROOT`, `detector_manager` takes `--base` or `CM5_BASE`, and the

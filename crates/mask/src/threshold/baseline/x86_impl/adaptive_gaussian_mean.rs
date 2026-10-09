@@ -248,7 +248,7 @@ unsafe fn adaptive_mean_radius3_offset5_threshold_row_u16_avx2(
 }
 
 #[target_feature(enable = "sse2")]
-unsafe fn adaptive_mean_radius3_offset5_threshold_row_u16_sse2(
+pub(super) unsafe fn adaptive_mean_radius3_offset5_threshold_row_u16_sse2(
     src_data: &[u8],
     column_sums: &[u16],
     dst_data: &mut [u8],
@@ -418,7 +418,7 @@ unsafe fn radius3_block_bits_avx2(
 }
 
 #[target_feature(enable = "sse2")]
-unsafe fn adaptive_mean_radius3_offset_threshold_row_compact_runs_u16_sse2(
+pub(super) unsafe fn adaptive_mean_radius3_offset_threshold_row_compact_runs_u16_sse2(
     src_data: &[u8],
     column_sums: &[u16],
     width: usize,
@@ -565,7 +565,7 @@ unsafe fn adaptive_mean_radius3_offset_threshold_row_bitmask_u16_avx2(
 }
 
 #[target_feature(enable = "sse2")]
-unsafe fn adaptive_mean_radius3_offset_threshold_row_bitmask_u16_sse2(
+pub(super) unsafe fn adaptive_mean_radius3_offset_threshold_row_bitmask_u16_sse2(
     src_data: &[u8],
     column_sums: &[u16],
     width: usize,

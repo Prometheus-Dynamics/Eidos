@@ -673,6 +673,7 @@ dependencies = [
  "eidos-geometry",
  "eidos-scratch",
  "eidos-test-fixtures",
+ "libc",
  "rayon",
 ]
 

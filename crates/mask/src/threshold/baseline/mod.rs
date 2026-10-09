@@ -20,4 +20,13 @@ pub(crate) use global_histogram::*;
 mod neon;
 #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
 mod x86;
+#[cfg(all(
+    test,
+    unix,
+    any(
+        all(feature = "neon", target_arch = "aarch64"),
+        all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))
+    )
+))]
+mod row_bounds_guard_tests;
 pub(crate) use global_levels::*;

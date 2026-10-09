@@ -17,6 +17,8 @@ rayon = { workspace = true, optional = true }
 
 [dev-dependencies]
 eidos-test-fixtures.workspace = true
+# Guard-page harness for the row kernels (threshold/baseline/row_bounds_guard_tests.rs).
+libc = "0.2"
 
 [features]
 default = ["std"]
