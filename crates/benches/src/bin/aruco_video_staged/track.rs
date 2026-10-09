@@ -100,7 +100,7 @@ impl Default for TrackArgs {
 }
 
 pub(crate) const TRACK_USAGE: &str = "[--track] [--full-every N[,N...]] [--roi-margin PX] \
-[--roi-margin-side F] [--roi-margin-velocity F] [--max-tracks N] [--max-missed N] [--margin-growth-misses N] [--prediction-horizon N] \
+[--roi-margin-side F] [--roi-margin-velocity F] [--max-tracks N] [--max-missed N] [--loss-escalation-change C] [--margin-growth-misses N] [--prediction-horizon N] \
 [--loss-search off|next|same|recover] [--recovery-scale F] [--loss-full-after K] [--end-leaving on|off] [--change-threshold T] [--change-step PX] \
 [--prediction velocity|position] [--track-log OUT.csv] [--track-misses OUT.csv] [--track-check] [--regime-px SLOW,FAST]";
 
@@ -128,6 +128,7 @@ pub(crate) fn parse_track_arg(
         "--roi-margin-velocity" => tracking.roi_margin_velocity = value(arg)?.parse()?,
         "--max-tracks" => tracking.max_tracks = value(arg)?.parse()?,
         "--max-missed" => tracking.max_missed_frames = value(arg)?.parse()?,
+        "--loss-escalation-change" => tracking.loss_escalation_change = value(arg)?.parse()?,
         "--margin-growth-misses" => tracking.margin_growth_misses = value(arg)?.parse()?,
         "--prediction-horizon" => tracking.prediction_horizon_frames = value(arg)?.parse()?,
         "--loss-search" => {
@@ -1005,6 +1006,10 @@ impl Tracked {
             self.full_ms.len(),
             self.escalated,
             self.overflow
+        );
+        println!(
+            "track effective_full_search_every {:.2}",
+            frames as f64 / self.full_ms.len().max(1) as f64
         );
         println!(
             "track recovery passes {} (windows {})  recovered {}  unreadable {}  ended_leaving_frame {}",

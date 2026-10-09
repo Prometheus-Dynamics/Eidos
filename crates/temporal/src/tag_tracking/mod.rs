@@ -38,7 +38,10 @@
 //!    miss on which the recovery window held a candidate quad at the
 //!    prediction that did not decode ([`TagTracker::mark_unreadable`]) is
 //!    not blind, since full search would read the same pixels and fail on
-//!    the same quad; nor is a miss on a full search;
+//!    the same quad; nor is a miss on a full search. A blind miss escalates
+//!    only on a frame whose change measure reaches `loss_escalation_change`
+//!    (12): on a still frame a tag cannot have escaped its window, and its
+//!    dormant window keeps looking;
 //! 4. a missed track whose prediction leaves the frame ends at once
 //!    (`end_tracks_leaving_frame`);
 //! 5. otherwise the missed track stays, dormant, for `max_missed_frames`
@@ -153,6 +156,13 @@ pub struct TagTrackerConfig {
     /// Constant-velocity prediction extrapolates at most this many frames
     /// past the last sighting.
     pub prediction_horizon_frames: u32,
+    /// [`LossSearch::Recover`]: a blind miss brings on its full search only
+    /// on a frame whose change measure ([`FrameChangeCue`]) is at least this
+    /// (the camera or scene moved, so a tag may have left its window); on a
+    /// still frame the tag cannot have escaped and the dormant window keeps
+    /// looking. 0 escalates on every blind miss; the default, 12, is above
+    /// the 36h11 test recording's median change (9).
+    pub loss_escalation_change: f32,
     /// Whether and when a missed track brings on a full search.
     pub loss_search: LossSearch,
     /// [`LossSearch::Recover`]: the recovery window's margin as a multiple
@@ -194,6 +204,7 @@ impl TagTrackerConfig {
         max_missed_frames: 12,
         margin_growth_misses: 3,
         prediction_horizon_frames: 3,
+        loss_escalation_change: 12.0,
         loss_search: LossSearch::Recover,
         recovery_margin_scale: 2.0,
         loss_full_search_after: 1,
@@ -340,6 +351,8 @@ pub struct TagTracker {
     last_full: Option<u64>,
     pending: Option<FullSearchReason>,
     next_key: u64,
+    /// Change measure of the current frame.
+    change: Option<f32>,
     /// Plan of the frame being processed.
     plan: FramePlan,
     /// Full-frame size of the current frame.
@@ -359,6 +372,7 @@ impl TagTracker {
             last_full: None,
             pending: None,
             next_key: 0,
+            change: None,
             plan: FramePlan::default(),
             frame_size: (0.0, 0.0),
         }
@@ -415,8 +429,9 @@ impl TagTracker {
         let frame = self.next_frame;
         self.next_frame += 1;
         self.frame_size = (frame_width as f32, frame_height as f32);
-        let every = u64::from(self.config.full_search_every.max(1));
+        self.change = change;
         let threshold = self.config.change_threshold;
+        let every = u64::from(self.config.full_search_every.max(1));
         // Every reason that applies; the report names the first in
         // `FullSearchReason` order.
         let mut reason = self.pending.take();
@@ -698,6 +713,10 @@ impl TagTracker {
         let recover = self.config.loss_search == LossSearch::Recover;
         let tracked_frame = self.plan.full_search.is_none();
         let escalate_after = self.config.loss_full_search_after;
+        let moved = {
+            let gate = finite(self.config.loss_escalation_change);
+            gate <= 0.0 || self.change.is_none_or(|change| change >= gate)
+        };
         let mut escalate = false;
         let mut index = 0;
         let mut kept = 0;
@@ -727,6 +746,7 @@ impl TagTracker {
                         && tracked_frame
                         && escalate_after > 0
                         && track.blind == escalate_after
+                        && moved
                     {
                         escalate = true;
                     }

@@ -373,3 +373,31 @@ fn dormant_tracks_keep_a_bounded_window_and_escalate_once() {
     let update = tracker.update([(3, square(125.0, 104.0, 20.0))]);
     assert_eq!((update.matched, update.started), (1, 0));
 }
+
+#[test]
+fn a_blind_miss_escalates_only_when_the_frame_moved() {
+    let mut tracker = TagTracker::new(TagTrackerConfig {
+        change_threshold: 30.0,
+        ..config(100)
+    });
+    assert_eq!(tracker.config().loss_escalation_change, 12.0);
+    tracker.plan_frame(640, 480, Some(2.0));
+    tracker.update([(3, square(100.0, 100.0, 20.0))]);
+    // Missed on a still frame: no full search, the dormant window looks on.
+    tracker.plan_frame(640, 480, Some(4.0));
+    tracker.update(core::iter::empty());
+    assert!(
+        tracker
+            .plan_frame(640, 480, Some(4.0))
+            .full_search
+            .is_none()
+    );
+    // A fresh track missed on a frame that moved: full search next.
+    tracker.update([(3, square(100.0, 100.0, 20.0))]);
+    tracker.plan_frame(640, 480, Some(15.0));
+    tracker.update(core::iter::empty());
+    assert_eq!(
+        tracker.plan_frame(640, 480, Some(4.0)).full_search,
+        Some(FullSearchReason::TrackLost)
+    );
+}

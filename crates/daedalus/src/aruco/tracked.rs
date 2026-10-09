@@ -324,6 +324,13 @@ pub struct TrackedDetectConfig {
     )]
     pub end_tracks_leaving_frame: bool,
     #[port(
+        default = 12.0,
+        min = 0.0,
+        max = 255.0,
+        description = "Recovery: a blind miss brings on its full search only on a frame whose change measure is at least this (the scene moved); 0 escalates on every blind miss."
+    )]
+    pub loss_escalation_change: f32,
+    #[port(
         default = 24.0,
         min = 0.0,
         max = 255.0,
@@ -401,6 +408,7 @@ impl Default for TrackedDetectConfig {
             recovery_margin_scale: tracking.recovery_margin_scale,
             loss_full_search_after: tracking.loss_full_search_after,
             end_tracks_leaving_frame: tracking.end_tracks_leaving_frame,
+            loss_escalation_change: tracking.loss_escalation_change,
             change_threshold: tracking.change_threshold,
             change_step: TrackedTagConfig::DEFAULT.change_step,
             constant_velocity: true,
@@ -490,6 +498,7 @@ impl TrackedDetectConfig {
                 recovery_margin_scale: self.recovery_margin_scale,
                 loss_full_search_after: self.loss_full_search_after,
                 end_tracks_leaving_frame: self.end_tracks_leaving_frame,
+                loss_escalation_change: self.loss_escalation_change,
                 change_threshold: self.change_threshold,
                 prediction: if self.constant_velocity {
                     PredictionMode::ConstantVelocity
