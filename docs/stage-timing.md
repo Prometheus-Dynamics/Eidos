@@ -429,3 +429,88 @@ every frame. The p99 of all frames stays that of a full search: the
 schedule bounds how often one comes, not its cost. The CM5 binaries and run
 script are prepared (`aruco_video_staged --track --full-every 1,4,8,16` on
 each video half); CM5 numbers are to follow.
+
+## Tag tracking: cheaper track loss (staged recovery)
+
+On the CM5 at N = 8, 179 of half A's 270 full searches were track-loss
+re-searches (`LossSearch::NextFrame`), and they set the mean cost. On the
+robot video those losses are not tags escaping their windows (no tracked
+tag was ever missed against full search): full search itself stopped
+seeing the tag. Of the 269 times a tag vanished from full-search output,
+259 were inside the frame and 105 came back the next frame, 51 the one
+after; only 10 were at the frame edge. So a full search after a loss
+almost never finds the tag.
+
+`LossSearch::Recover`, now the default, recovers in stages:
+
+1. **Same frame, lost tracks only:** a widened window
+   (`recovery_margin_scale`, 2, times the track's margin) around each
+   missed track; the found tracks keep their windows. The window is exact
+   like any window, so a tag inside it is found and a tag not found is not
+   inside it for full search either.
+2. **Next frames:** the missed track keeps the widened window, growing per
+   miss.
+3. **Escalate** to a full search only after `loss_full_search_after` (K,
+   default 1) consecutive *blind* misses. A miss is not blind when the
+   recovery window held a candidate quad at the prediction (centre within
+   half a side, side ratio 0.6–1.6) that did not decode: full search reads
+   the same pixels and fails on the same quad. Misses on full-search frames
+   do not count either.
+4. **Tracks leaving the frame** (predicted centre outside, or less than
+   half the predicted box inside) end at once, with no search
+   (`end_tracks_leaving_frame`).
+
+The guarantees hold as before: with K = 1 a tag full search keeps finding
+is missed at most one frame (it is inside its recovery window and found the
+same frame, or the next frame is a full search), except for a tag that
+jumped while an undecodable lookalike quad sat at its prediction; K > 1
+allows up to K frames for a tag outside its recovery window.
+`aruco_video_staged --track` reports the recovery passes (`research`
+frames), what they added, the unreadable-quad misses and the tracks ended
+leaving the frame; `--loss-search`, `--recovery-scale`, `--loss-full-after`
+and `--end-leaving` set the policy.
+
+**Robot video, host, before (`next_frame`, main 624cab4c3) → after
+(`recover`, K = 1) and K = 2.** `--track-check ok` on every run: 0 extra
+detections, 0 misses after acquisition (longest run 0), corner error
+0.0000 px at max, new-tag latency max 3 / 7 / 15 for N = 4 / 8 / 16, in
+every motion regime (slow, medium, fast, no_pair).
+
+| N | policy | full searches: total (start, schedule, track lost, frame change) | recovery passes (unreadable misses, tracks ended leaving) | mean ms per frame |
+| --- | --- | --- | --- | --- |
+| 4 | before | 768 (1, 363, 369, 35) | – | 0.384–0.394 |
+| 4 | recover K=1 | 599 (1, 413, 143, 42) | 227 (91, 8) | 0.342–0.345 |
+| 4 | recover K=2 | 549 (1, 466, 37, 45) | 259 (101, 8) | 0.326–0.330 |
+| 8 | before | 551 (1, 166, 346, 38) | – | 0.301–0.310 |
+| 8 | recover K=1 | 376 (1, 188, 142, 45) | 215 (94, 8) | 0.258–0.261 |
+| 8 | recover K=2 | 312 (1, 211, 53, 47) | 247 (95, 8) | 0.235–0.239 |
+| 16 | before | 398 (1, 73, 286, 38) | – | 0.243–0.250 |
+| 16 | recover K=1 | 248 (1, 81, 121, 45) | 187 (85, 8) | 0.204–0.207 |
+| 16 | recover K=2 | 187 (1, 99, 39, 48) | 197 (79, 8) | 0.182–0.186 |
+
+Means are ranges over two interleaved rounds; a third round, under a load
+spike that hit the `recover` runs, measured 0.423 / 0.316 / 0.251 (K = 1)
+and 0.387 / 0.277 / 0.215 (K = 2). Fewer full searches move the schedule
+(scheduled searches rise as loss searches no longer reset it), and the
+recovery passes found 1–3 tags each run: their value is in proving a tag
+absent cheaply, not in finding it.
+
+Per-frame cost, ms p50 / p99 (round 1):
+
+| N | policy | tracked frames | recovery (`research`) frames | full frames |
+| --- | --- | --- | --- | --- |
+| 4 | before | 0.112 / 0.217 | – | 0.819 / 1.318 |
+| 4 | recover K=1 | 0.111 / 0.272 | 0.239 / 0.760 | 0.811 / 1.263 |
+| 4 | recover K=2 | 0.111 / 0.277 | 0.235 / 0.711 | 0.808 / 1.010 |
+| 8 | before | 0.105 / 0.210 | – | 0.812 / 1.333 |
+| 8 | recover K=1 | 0.106 / 0.257 | 0.221 / 0.783 | 0.809 / 1.279 |
+| 8 | recover K=2 | 0.104 / 0.252 | 0.218 / 0.829 | 0.811 / 0.992 |
+| 16 | before | 0.100 / 0.205 | – | 0.819 / 0.979 |
+| 16 | recover K=1 | 0.099 / 0.246 | 0.212 / 0.683 | 0.809 / 1.219 |
+| 16 | recover K=2 | 0.097 / 0.238 | 0.225 / 0.796 | 0.809 / 0.993 |
+
+A recovery frame costs about a quarter of a full search. Tracked frames'
+p99 rises a little (missed tracks keep widened windows). Matched
+detections fall from 3448 / 3361 / 3204 to 3405 / 3303 / 3160 (N = 4 / 8 /
+16): with fewer full searches more new tags wait, within N − 1, for the
+next one.

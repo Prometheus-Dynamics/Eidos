@@ -384,7 +384,7 @@ velocity in image space from the last two sightings), grown by the margins
 and by a band of `radius + 2` level pixels, merged where windows overlap;
 decode, validation and refinement then run on those quads. A frame is a full
 search on the first frame, every `full_search_every` frames, after a missed
-track (`loss_search`), when the sampled grey change from the previous frame
+track (`loss_search`, below), when the sampled grey change from the previous frame
 exceeds `change_threshold`, and when `full_search` is true.
 
 | Port | Type | Default | Range | Meaning |
@@ -395,11 +395,27 @@ exceeds `change_threshold`, and when `full_search` is true.
 | `roi_margin_velocity` | float | 0.75 | 0..=16 | Window margin, fraction of the predicted corner travel |
 | `max_tracks` | int | 32 | 1..=4096 | Track capacity; tags past it are reported on full searches only |
 | `max_missed_frames` | int | 2 | 0..=1000 | A track missed on more consecutive frames is dropped |
-| `loss_search` | enum | `next_frame` | | `off`, `next_frame` (the frame after a miss is a full search), `same_frame` (the frame is searched again in full) |
+| `loss_search` | enum | `recover` | | `recover` (staged recovery, below), `off`, `next_frame` (the frame after a miss is a full search), `same_frame` (the frame is searched again in full) |
+| `recovery_margin_scale` | float | 2 | 1..=64 | `recover`: the widened window's margin, times the track's normal margin |
+| `loss_full_search_after` | int | 1 | 0..=1000 | `recover`: full search after this many consecutive blind misses of a track (0 never) |
+| `end_tracks_leaving_frame` | bool | true | | `recover`: a missed track whose prediction leaves the frame ends without a search |
 | `change_threshold` | float | 24 | 0..=255 | Mean absolute grey change of sampled pixels that makes a frame a full search; 0 turns the cue off |
 | `change_step` | int | 8 | 1..=256 | Grid step of the change cue on the level, pixels |
 | `constant_velocity` | bool | true | | Predict with constant velocity; false keeps the last corners |
 | `full_search` | bool | false | | Search this frame in full (on demand), keeping the tracks |
+
+**Track loss.** With `loss_search` `recover` (the default) a track the
+tracked pass misses is searched for again on the same frame in a widened
+window (`recovery_margin_scale` times its margin) around that track only;
+the found tracks keep their windows. A track still missed keeps the
+widened window, growing per miss, and a full search follows the tracked
+frame on which it reaches `loss_full_search_after` consecutive blind
+misses. A miss is not blind when the recovery window held a candidate quad
+at the prediction that did not decode (full search reads the same pixels
+and fails on the same quad), nor when the frame was a full search. A
+missed track whose prediction leaves the frame ends at once. On the robot
+video this cuts the track-loss full searches by about 60% and the mean
+cost per frame by 12–17% (`docs/stage-timing.md`).
 
 **What a tracked frame guarantees against full search.** A window is
 thresholded with the same kernels as the full level, so a pixel at least the
@@ -413,9 +429,14 @@ same value; a quad is kept only when its corners are outside the window's
   the band past its quad corners is the one theoretical exception, measured
   0 times on the robot video);
 - a tracked tag that stays inside its window is found; one that leaves it
-  is missed on that frame and found by the full search of the next
-  (`next_frame`: missed at most one frame) or of the same frame
-  (`same_frame`: never missed);
+  is found the same frame inside its recovery window (`recover`), and
+  otherwise missed on that frame and found by the full search of the next
+  (`recover` with `loss_full_search_after` 1, and `next_frame`: missed at
+  most one frame) or of the same frame (`same_frame`: never missed). With
+  `recover` the one way to a longer miss is a tag that jumped while an
+  undecodable lookalike quad sat at its prediction; with
+  `loss_full_search_after` K > 1, a tag outside its recovery window can be
+  missed up to K frames;
 - a new tag is found by the next full search, at most
   `full_search_every - 1` frames after it appears;
 - at most `max_tracks` tags are tracked.

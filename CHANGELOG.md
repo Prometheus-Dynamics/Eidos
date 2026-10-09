@@ -6,6 +6,28 @@ The format is based on Keep a Changelog and Eidos follows Semantic Versioning.
 
 ## [Unreleased]
 
+- **Tag tracking: staged track-loss recovery.** `LossSearch::Recover`, the
+  new default, replaces the full search after every missed track: the
+  missed track is re-searched the same frame in a widened window
+  (`recovery_margin_scale`), the other tracks keeping theirs; it keeps the
+  widened window, growing per miss; a full search follows only after
+  `loss_full_search_after` (1) blind misses, where a miss with an
+  undecodable candidate quad at the prediction is not blind (full search
+  fails on the same quad); and a missed track leaving the frame ends at
+  once (`end_tracks_leaving_frame`). `TagTracker::fill_recovery_rois`,
+  `mark_unreadable`, `leaving_frame`, `TagTrack::blind`,
+  `TrackUpdate::left_frame`, `TrackedFrameReport::{recovery_pass,
+  recovery_rois, recovered, unreadable}`; the Daedalus tracked groups gain
+  `recovery_margin_scale`, `loss_full_search_after`,
+  `end_tracks_leaving_frame` and the `recover` value of `loss_search`. On
+  the robot video, against full search on every frame, the guarantees hold
+  (0 extra, identical corners, no miss, new tags within N − 1, every motion
+  regime) with 22–38% fewer full searches and a 12–17% lower mean cost per
+  frame on the host at N = 4 / 8 / 16 (16–25% with K = 2;
+  `docs/stage-timing.md`). `aruco_video_staged --track` reports recovery
+  frames and takes `--loss-search recover`, `--recovery-scale`,
+  `--loss-full-after` and `--end-leaving`.
+
 - **Fisheye-aware tag and field pose:** tag pose now goes through the
   calibration's lens model. Before, `TagPoseEstimator` undistorted the
   corners with five fixed-point steps (more than 0.1 off in normalized
