@@ -78,8 +78,9 @@ pub use eidos_temporal::{
     TrackUpdate,
 };
 pub use tracked::{
-    TrackedFrameReport, TrackedTagArgs, TrackedTagConfig, TrackedTagDetector, TrackedTagOutput,
-    TrackedTagStages,
+    TrackWindowSearch, TrackedDetections, TrackedDetectionsMut, TrackedFrameReport, TrackedTagArgs,
+    TrackedTagConfig, TrackedTagDetector, TrackedTagOutput, TrackedTagStages,
+    mark_unreadable_tracks, merge_new_detections, tracked_pairs,
 };
 
 #[cfg(test)]

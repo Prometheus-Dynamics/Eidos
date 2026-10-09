@@ -59,16 +59,16 @@
 
 use crate::EidosResult;
 use eidos_aruco::{
-    ArucoDetections, ArucoMaskPrep, ArucoMaskPrepConfig, ArucoQuads, CandidateQuadFinder,
-    CandidateQuadFinderConfig, CompactRunImage, CornerRefineCornersArgs, CornerRefiner,
-    DecodeSubpixelQuadsArgs, MarkerValidateSubpixelArgs, MarkerValidator, QuadDetectionDecoder,
-    RefinedCorners, ValidatedDetections, rescale_quads_subpixel,
+    ArucoDetection2d, ArucoDetections, ArucoMaskPrep, ArucoMaskPrepConfig, ArucoQuads,
+    CandidateQuadFinder, CandidateQuadFinderConfig, CompactRunImage, CornerRefineCornersArgs,
+    CornerRefiner, DecodeSubpixelQuadsArgs, MarkerValidateSubpixelArgs, MarkerValidator, PointF,
+    QuadDetectionDecoder, RefinedCorners, RefinedQuad, ValidatedDetections, rescale_quads_subpixel,
 };
 use eidos_core::{EidosError, FrameLease};
 use eidos_frame::FrameRoi;
 use eidos_temporal::{
     FrameChangeCue, FramePlan, FullSearchReason, LossSearch, TagTracker, TagTrackerConfig,
-    TrackUpdate,
+    TrackRoi, TrackUpdate,
 };
 
 /// Level pixels beyond the threshold radius in a window's band: the
@@ -170,22 +170,17 @@ pub struct TrackedFrameReport {
 
 /// Tracked ArUco/AprilTag detector; see the module docs.
 pub struct TrackedTagDetector {
-    mask_prep: ArucoMaskPrep,
-    quad_finder: CandidateQuadFinder,
+    search: TrackWindowSearch,
     decoder: QuadDetectionDecoder,
     validator: MarkerValidator,
     refiner: CornerRefiner,
     edge_offset: f32,
     tracker: TagTracker,
     cue: FrameChangeCue,
-    runs: CompactRunImage,
-    roi_quads: ArucoQuads,
     level_quads: ArucoQuads,
     subpixel: RefinedCorners,
     decoded: ArucoDetections,
     decoded_corners: RefinedCorners,
-    /// Windows of the current tracked frame on the level.
-    rois: Vec<FrameRoi>,
     /// Detections of the recovery pass, before they join the output.
     recovered: TrackedTagOutput,
 }
@@ -194,21 +189,17 @@ impl TrackedTagDetector {
     pub fn new(stages: TrackedTagStages, config: TrackedTagConfig) -> Self {
         let max_tracks = config.tracking.max_tracks;
         Self {
-            mask_prep: ArucoMaskPrep::new(stages.mask),
-            quad_finder: CandidateQuadFinder::new(stages.quads),
+            search: TrackWindowSearch::new(stages.mask, stages.quads, max_tracks),
             decoder: stages.decoder,
             validator: stages.validator,
             refiner: stages.refiner,
             edge_offset: stages.edge_offset,
             tracker: TagTracker::new(config.tracking),
             cue: FrameChangeCue::new(config.change_step),
-            runs: CompactRunImage::default(),
-            roi_quads: ArucoQuads::default(),
             level_quads: ArucoQuads::default(),
             subpixel: RefinedCorners::default(),
             decoded: ArucoDetections::default(),
             decoded_corners: RefinedCorners::default(),
-            rois: Vec::with_capacity(max_tracks),
             recovered: TrackedTagOutput::default(),
         }
     }
@@ -231,7 +222,7 @@ impl TrackedTagDetector {
 
     /// Windows of the last tracked pass, level pixels.
     pub fn last_rois(&self) -> &[FrameRoi] {
-        &self.rois
+        self.search.rois()
     }
 
     /// Candidate quads of the last pass, level pixels.
@@ -267,8 +258,8 @@ impl TrackedTagDetector {
         };
         if plan.full_search.is_none() {
             report.tracked_pass = true;
-            report.level_pixels = self.search_windows(args.level, level_size, frame_size)?;
-            report.rois = self.rois.len();
+            report.level_pixels = self.search_windows(args.level, frame_size)?;
+            report.rois = self.search.rois().len();
             self.decode_chain(args.frame, level_size, frame_size, out)?;
             if tracking.loss_search == LossSearch::Recover
                 && self.tracker.fill_recovery_rois(detection_pairs(out)) > 0
@@ -276,26 +267,32 @@ impl TrackedTagDetector {
                 // Widened windows around the missed tracks only; the
                 // found tracks keep what the tracked pass gave them.
                 report.recovery_pass = true;
-                report.level_pixels += self.search_windows(args.level, level_size, frame_size)?;
-                report.recovery_rois = self.rois.len();
-                report.rois += self.rois.len();
+                report.level_pixels += self.search_windows(args.level, frame_size)?;
+                report.recovery_rois = self.search.rois().len();
+                report.rois += self.search.rois().len();
                 let mut recovered = core::mem::take(&mut self.recovered);
                 let result = self.decode_chain(args.frame, level_size, frame_size, &mut recovered);
-                report.recovered = merge_new_detections(out, &recovered);
+                report.recovered = merge_new_detections(
+                    TrackedDetectionsMut::of(out),
+                    TrackedDetections::of(&recovered),
+                );
                 self.recovered = recovered;
                 result?;
-                report.unreadable = self.mark_unreadable_tracks();
+                report.unreadable = mark_unreadable_tracks(&mut self.tracker, &self.subpixel);
             }
             let found = self.tracker.all_tracks_found(detection_pairs(out));
             if !found && tracking.loss_search == LossSearch::SameFrame {
                 self.tracker
                     .escalate_to_full_search(FullSearchReason::TrackLost);
-                report.level_pixels += self.search_full(args.level, level_size)?;
+                report.level_pixels += self
+                    .search
+                    .apply_full_into(args.level, &mut self.level_quads)?;
                 self.decode_chain(args.frame, level_size, frame_size, out)?;
             }
         } else {
-            self.rois.clear();
-            report.level_pixels = self.search_full(args.level, level_size)?;
+            report.level_pixels = self
+                .search
+                .apply_full_into(args.level, &mut self.level_quads)?;
             self.decode_chain(args.frame, level_size, frame_size, out)?;
         }
         report.candidate_quads = self.level_quads.items.len();
@@ -305,92 +302,15 @@ impl TrackedTagDetector {
         Ok(report)
     }
 
-    /// After a recovery pass: marks every recovery track with a candidate
-    /// quad of the recovery pass (`subpixel`, full-frame corners) at its
-    /// predicted centre (within half a side, side ratio 0.6 to 1.6), which
-    /// therefore did not decode or validate. Returns how many.
-    fn mark_unreadable_tracks(&mut self) -> usize {
-        let mut marked = 0;
-        for k in 0..self.tracker.rois().len() {
-            let track = self.tracker.rois()[k].track;
-            let Some((expected, side)) = self.tracker.predicted_centre_side(track) else {
-                continue;
-            };
-            let present = self.subpixel.items.iter().any(|quad| {
-                let (x, y) = quad_centre(&quad.corners);
-                let ratio = quad_side(&quad.corners) / side.max(1.0);
-                ((x - expected.x).powi(2) + (y - expected.y).powi(2)).sqrt() <= 0.5 * side
-                    && (0.6..=1.6).contains(&ratio)
-            });
-            if present {
-                self.tracker.mark_unreadable(track);
-                marked += 1;
-            }
-        }
-        marked
-    }
-
-    fn search_full(&mut self, level: &FrameLease, size: (u32, u32)) -> EidosResult<u64> {
-        self.mask_prep.apply_runs_into(level, &mut self.runs)?;
-        self.quad_finder
-            .apply_runs_into(&self.runs, &mut self.level_quads)?;
-        Ok(u64::from(size.0) * u64::from(size.1))
-    }
-
-    /// Fills `rois` with the level windows of the tracker's windows, grown
-    /// by the band and merged until disjoint, and searches them into
-    /// `level_quads`. Returns the pixels thresholded.
-    fn search_windows(
-        &mut self,
-        level: &FrameLease,
-        level_size: (u32, u32),
-        frame_size: (u32, u32),
-    ) -> EidosResult<u64> {
-        let band = self.mask_prep.radius() as u32 + BAND_SLACK;
-        let scale_x = level_size.0 as f32 / frame_size.0.max(1) as f32;
-        let scale_y = level_size.1 as f32 / frame_size.1.max(1) as f32;
-        self.rois.clear();
-        for roi in self.tracker.rois() {
-            let x0 = ((roi.x0 * scale_x).floor() as u32).saturating_sub(band);
-            let y0 = ((roi.y0 * scale_y).floor() as u32).saturating_sub(band);
-            let x1 = ((roi.x1 * scale_x).ceil() as u32)
-                .saturating_add(band)
-                .min(level_size.0);
-            let y1 = ((roi.y1 * scale_y).ceil() as u32)
-                .saturating_add(band)
-                .min(level_size.1);
-            if x1 > x0 && y1 > y0 {
-                self.rois.push(FrameRoi {
-                    x: x0,
-                    y: y0,
-                    width: x1 - x0,
-                    height: y1 - y0,
-                });
-            }
-        }
-        merge_overlapping(&mut self.rois);
-        self.level_quads.items.clear();
-        let mut pixels = 0u64;
-        for roi in &self.rois {
-            pixels += u64::from(roi.width) * u64::from(roi.height);
-            self.mask_prep
-                .apply_runs_roi_into(level, *roi, &mut self.runs)?;
-            self.quad_finder
-                .apply_runs_into(&self.runs, &mut self.roi_quads)?;
-            let interior = Interior::of(*roi, level_size, band);
-            for quad in &self.roi_quads.items {
-                if !quad.corners.iter().all(|c| interior.contains(c.x, c.y)) {
-                    continue;
-                }
-                let mut quad = *quad;
-                for corner in &mut quad.corners {
-                    corner.x += roi.x as i32;
-                    corner.y += roi.y as i32;
-                }
-                self.level_quads.items.push(quad);
-            }
-        }
-        Ok(pixels)
+    /// Searches the tracker's windows into `level_quads`
+    /// ([`TrackWindowSearch::apply_windows_into`]).
+    fn search_windows(&mut self, level: &FrameLease, frame_size: (u32, u32)) -> EidosResult<u64> {
+        self.search.apply_windows_into(
+            level,
+            self.tracker.rois(),
+            frame_size,
+            &mut self.level_quads,
+        )
     }
 
     fn decode_chain(
@@ -434,53 +354,230 @@ impl TrackedTagDetector {
     }
 }
 
-/// Appends to `out` the detections of `extra` that `out` does not already
-/// hold (same id, centre within half a side); returns how many. A window
-/// overlapping an earlier one finds its tags again, bit for bit, so the
-/// first copy stays.
-fn merge_new_detections(out: &mut TrackedTagOutput, extra: &TrackedTagOutput) -> usize {
+/// Detections of one pass, by part: kept detections, their sub-pixel
+/// corners before refinement and their refined corners (all parallel), and
+/// the rejected ones.
+#[derive(Clone, Copy, Debug)]
+pub struct TrackedDetections<'a> {
+    pub kept: &'a [ArucoDetection2d],
+    pub corners: &'a [RefinedQuad],
+    pub refined: &'a [RefinedQuad],
+    pub rejected: &'a [eidos_aruco::RejectedMarker],
+}
+
+impl<'a> TrackedDetections<'a> {
+    pub fn of(output: &'a TrackedTagOutput) -> Self {
+        Self {
+            kept: &output.validated.kept.items,
+            corners: &output.corners.items,
+            refined: &output.refined.items,
+            rejected: &output.validated.rejected,
+        }
+    }
+}
+
+/// [`TrackedDetections`] to append to.
+#[derive(Debug)]
+pub struct TrackedDetectionsMut<'a> {
+    pub kept: &'a mut Vec<ArucoDetection2d>,
+    pub corners: &'a mut Vec<RefinedQuad>,
+    pub refined: &'a mut Vec<RefinedQuad>,
+    pub rejected: &'a mut Vec<eidos_aruco::RejectedMarker>,
+}
+
+impl<'a> TrackedDetectionsMut<'a> {
+    pub fn of(output: &'a mut TrackedTagOutput) -> Self {
+        Self {
+            kept: &mut output.validated.kept.items,
+            corners: &mut output.corners.items,
+            refined: &mut output.refined.items,
+            rejected: &mut output.validated.rejected,
+        }
+    }
+}
+
+/// Appends to `out` the detections of `extra` (a recovery pass) that `out`
+/// does not already hold (same id, centre within half a side), and all of
+/// `extra`'s rejections; returns how many detections. A window overlapping
+/// an earlier one finds its tags again, bit for bit, so the first copy
+/// stays. No allocation once `out` has the room.
+pub fn merge_new_detections(out: TrackedDetectionsMut<'_>, extra: TrackedDetections<'_>) -> usize {
     let mut added = 0;
-    for (k, detection) in extra.validated.kept.items.iter().enumerate() {
-        let (Some(corners), Some(refined)) =
-            (extra.corners.items.get(k), extra.refined.items.get(k))
-        else {
+    for (k, detection) in extra.kept.iter().enumerate() {
+        let (Some(corners), Some(refined)) = (extra.corners.get(k), extra.refined.get(k)) else {
             continue;
         };
         let c = quad_centre(&refined.corners);
         let side = quad_side(&refined.corners);
-        let known = out
-            .validated
-            .kept
-            .items
-            .iter()
-            .zip(&out.refined.items)
-            .any(|(d, r)| {
-                let o = quad_centre(&r.corners);
-                d.id == detection.id
-                    && ((o.0 - c.0).powi(2) + (o.1 - c.1).powi(2)).sqrt() < 0.5 * side
-            });
+        let known = out.kept.iter().zip(out.refined.iter()).any(|(d, r)| {
+            let o = quad_centre(&r.corners);
+            d.id == detection.id && ((o.0 - c.0).powi(2) + (o.1 - c.1).powi(2)).sqrt() < 0.5 * side
+        });
         if known {
             continue;
         }
-        out.validated.kept.items.push(*detection);
-        out.corners.items.push(*corners);
-        out.refined.items.push(*refined);
+        out.kept.push(*detection);
+        out.corners.push(*corners);
+        out.refined.push(*refined);
         added += 1;
     }
-    out.validated
-        .rejected
-        .extend_from_slice(&extra.validated.rejected);
+    out.rejected.extend_from_slice(extra.rejected);
     added
 }
 
-fn quad_centre(corners: &[eidos_aruco::PointF; 4]) -> (f32, f32) {
+/// After a recovery pass: marks every track of `tracker`'s (recovery)
+/// windows that has a candidate quad of the recovery pass (`quads`,
+/// full-frame sub-pixel corners) at its predicted centre (within half a
+/// side, side ratio 0.6 to 1.6), which therefore did not decode or
+/// validate ([`TagTracker::mark_unreadable`]). Returns how many.
+pub fn mark_unreadable_tracks(tracker: &mut TagTracker, quads: &RefinedCorners) -> usize {
+    let mut marked = 0;
+    for k in 0..tracker.rois().len() {
+        let track = tracker.rois()[k].track;
+        let Some((expected, side)) = tracker.predicted_centre_side(track) else {
+            continue;
+        };
+        let present = quads.items.iter().any(|quad| {
+            let (x, y) = quad_centre(&quad.corners);
+            let ratio = quad_side(&quad.corners) / side.max(1.0);
+            ((x - expected.x).powi(2) + (y - expected.y).powi(2)).sqrt() <= 0.5 * side
+                && (0.6..=1.6).contains(&ratio)
+        });
+        if present {
+            tracker.mark_unreadable(track);
+            marked += 1;
+        }
+    }
+    marked
+}
+
+/// Mask prep and the candidate quad search of tracked detection on a
+/// pyramid level: the whole level, or only windows around tracks.
+///
+/// [`Self::apply_windows_into`] turns full-frame track windows into level
+/// windows grown by a band of `radius + 2` level pixels and merged until
+/// disjoint, thresholds each window and keeps the quads whose corners all
+/// lie outside the band (see the module docs for why those are the quads
+/// full search finds). Scratch lives in the stage; after warm-up no call
+/// allocates.
+pub struct TrackWindowSearch {
+    mask_prep: ArucoMaskPrep,
+    quad_finder: CandidateQuadFinder,
+    runs: CompactRunImage,
+    roi_quads: ArucoQuads,
+    /// Level windows of the last [`Self::apply_windows_into`].
+    rois: Vec<FrameRoi>,
+}
+
+impl TrackWindowSearch {
+    /// `max_windows`: the window list's room (the tracker's `max_tracks`).
+    pub fn new(
+        mask: ArucoMaskPrepConfig,
+        quads: CandidateQuadFinderConfig,
+        max_windows: usize,
+    ) -> Self {
+        Self {
+            mask_prep: ArucoMaskPrep::new(mask),
+            quad_finder: CandidateQuadFinder::new(quads),
+            runs: CompactRunImage::default(),
+            roi_quads: ArucoQuads::default(),
+            rois: Vec::with_capacity(max_windows),
+        }
+    }
+
+    /// The band, in level pixels, a kept quad's corners stay clear of a
+    /// window edge: the threshold radius plus 2.
+    pub fn band(&self) -> u32 {
+        self.mask_prep.radius() as u32 + BAND_SLACK
+    }
+
+    /// Level windows of the last [`Self::apply_windows_into`] (after
+    /// merging); empty after [`Self::apply_full_into`].
+    pub fn rois(&self) -> &[FrameRoi] {
+        &self.rois
+    }
+
+    /// Candidate quads of the whole level into `quads` (level pixels).
+    /// Returns the level pixels thresholded.
+    pub fn apply_full_into(
+        &mut self,
+        level: &FrameLease,
+        quads: &mut ArucoQuads,
+    ) -> EidosResult<u64> {
+        self.rois.clear();
+        self.mask_prep.apply_runs_into(level, &mut self.runs)?;
+        self.quad_finder.apply_runs_into(&self.runs, quads)?;
+        let (width, height) = size_of_frame(level);
+        Ok(u64::from(width) * u64::from(height))
+    }
+
+    /// Candidate quads of `windows` (full-frame pixels of a `frame_size`
+    /// frame) into `quads`, level pixels, window by window. Returns the
+    /// level pixels thresholded.
+    pub fn apply_windows_into(
+        &mut self,
+        level: &FrameLease,
+        windows: &[TrackRoi],
+        frame_size: (u32, u32),
+        quads: &mut ArucoQuads,
+    ) -> EidosResult<u64> {
+        let level_size = size_of_frame(level);
+        let band = self.band();
+        let scale_x = level_size.0 as f32 / frame_size.0.max(1) as f32;
+        let scale_y = level_size.1 as f32 / frame_size.1.max(1) as f32;
+        self.rois.clear();
+        for roi in windows {
+            let x0 = ((roi.x0 * scale_x).floor() as u32).saturating_sub(band);
+            let y0 = ((roi.y0 * scale_y).floor() as u32).saturating_sub(band);
+            let x1 = ((roi.x1 * scale_x).ceil() as u32)
+                .saturating_add(band)
+                .min(level_size.0);
+            let y1 = ((roi.y1 * scale_y).ceil() as u32)
+                .saturating_add(band)
+                .min(level_size.1);
+            if x1 > x0 && y1 > y0 {
+                self.rois.push(FrameRoi {
+                    x: x0,
+                    y: y0,
+                    width: x1 - x0,
+                    height: y1 - y0,
+                });
+            }
+        }
+        merge_overlapping(&mut self.rois);
+        quads.items.clear();
+        let mut pixels = 0u64;
+        for roi in &self.rois {
+            pixels += u64::from(roi.width) * u64::from(roi.height);
+            self.mask_prep
+                .apply_runs_roi_into(level, *roi, &mut self.runs)?;
+            self.quad_finder
+                .apply_runs_into(&self.runs, &mut self.roi_quads)?;
+            let interior = Interior::of(*roi, level_size, band);
+            for quad in &self.roi_quads.items {
+                if !quad.corners.iter().all(|c| interior.contains(c.x, c.y)) {
+                    continue;
+                }
+                let mut quad = *quad;
+                for corner in &mut quad.corners {
+                    corner.x += roi.x as i32;
+                    corner.y += roi.y as i32;
+                }
+                quads.items.push(quad);
+            }
+        }
+        Ok(pixels)
+    }
+}
+
+fn quad_centre(corners: &[PointF; 4]) -> (f32, f32) {
     (
         corners.iter().map(|p| p.x).sum::<f32>() * 0.25,
         corners.iter().map(|p| p.y).sum::<f32>() * 0.25,
     )
 }
 
-fn quad_side(corners: &[eidos_aruco::PointF; 4]) -> f32 {
+fn quad_side(corners: &[PointF; 4]) -> f32 {
     (0..4)
         .map(|k| {
             let (a, b) = (corners[k], corners[(k + 1) % 4]);
@@ -493,12 +590,18 @@ fn quad_side(corners: &[eidos_aruco::PointF; 4]) -> f32 {
 /// `(id, refined corners)` of the kept detections.
 fn detection_pairs(
     out: &TrackedTagOutput,
-) -> impl Iterator<Item = (u32, [eidos_aruco::PointF; 4])> + Clone + '_ {
-    out.validated
-        .kept
-        .items
-        .iter()
-        .zip(&out.refined.items)
+) -> impl Iterator<Item = (u32, [PointF; 4])> + Clone + '_ {
+    tracked_pairs(&out.validated.kept.items, &out.refined.items)
+}
+
+/// `(id, refined corners)` of kept detections and their refined corners
+/// (parallel): what [`TagTracker`] matches.
+pub fn tracked_pairs<'a>(
+    kept: &'a [ArucoDetection2d],
+    refined: &'a [RefinedQuad],
+) -> impl Iterator<Item = (u32, [PointF; 4])> + Clone + 'a {
+    kept.iter()
+        .zip(refined)
         .map(|(detection, refined)| (detection.id, refined.corners))
 }
 
