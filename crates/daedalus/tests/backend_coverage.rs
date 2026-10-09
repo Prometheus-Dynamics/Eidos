@@ -23,6 +23,7 @@ mod common;
 use std::any::Any;
 
 use common::samples::{self, Sample};
+use eidos_core::catalog::IoKind;
 use eidos_core::CvBackendKind;
 use eidos_core::catalog::{CatalogOp, OpDescriptor, OpInputs, OpOutputs};
 use eidos_daedalus::catalog::{MAX_PORTS, descriptors};
@@ -63,6 +64,19 @@ struct Case {
     op: Box<dyn CatalogOp>,
     inputs: Vec<Sample>,
     outputs: Vec<Sample>,
+    /// The first input's kind, and for frames which sample format.
+    label: String,
+}
+
+/// The sample frames' names, in `samples::frame_candidates` order.
+const FRAME_LABELS: [&str; CANDIDATES] = ["luma_scene", "rgb3", "rgba", "bayer_rggb", "yuyv"];
+
+fn input_label(descriptor: &OpDescriptor, candidate: usize) -> String {
+    match descriptor.inputs.first() {
+        None => "none".into(),
+        Some(port) if port.kind == IoKind::Frame => FRAME_LABELS[candidate].into(),
+        Some(port) => format!("{:?}", port.kind).to_lowercase(),
+    }
 }
 
 impl Case {
@@ -87,13 +101,6 @@ impl Case {
             .map_err(|error| error.to_string())
     }
 
-    /// The first input's sample, as `samples::describe` names it.
-    fn input_label(&self) -> String {
-        self.inputs
-            .first()
-            .map(|value| samples::describe(&**value).replace(char::is_whitespace, "_"))
-            .unwrap_or_else(|| "none".into())
-    }
 }
 
 /// `descriptor`'s op on the `candidate`-th sample of each input kind, applied
@@ -127,6 +134,7 @@ fn warm_case(descriptor: &OpDescriptor, candidate: usize) -> Option<Result<Case,
         op,
         inputs,
         outputs,
+        label: input_label(descriptor, candidate),
     };
     Some(case.apply().map(|()| case))
 }
@@ -149,7 +157,7 @@ fn every_catalog_node_reports_its_backend() {
             let Ok(mut case) = case else {
                 continue;
             };
-            let input = case.input_label();
+            let input = case.label.clone();
             let (result, summary) = tally_summary(CvBackendKind::Unknown, || case.apply());
             if result.is_err() {
                 continue;
