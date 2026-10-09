@@ -183,7 +183,7 @@ nodes add nothing to it.
 
 ## CM5 measurements (Cortex-A76, 2.4 GHz, one thread, 2026-10-06)
 
-These are from the full 2042-frame 36h11 robot video, run in two halves on an idle board (performance governor), with musl, NEON + simd, no rayon. Each value is p50 / p99 in ms.
+These are from the full 2042-frame 36h11 test recording, run in two halves on an idle board (performance governor), with musl, NEON + simd, no rayon. Each value is p50 / p99 in ms.
 
 **`-C target-cpu=cortex-a76` against generic `aarch64`.** Outputs are byte-identical (detections, losses, unmatched), but the tuned build is slower:
 
@@ -345,7 +345,7 @@ or more, or an extra detection; `--track-log OUT.csv` writes one row per
 frame and N. Window, capacity, loss, cue and prediction parameters have
 options (`--help`).
 
-**Robot video, 2042 frames 1280x800 36h11, host (x86-64, one core, default
+**Recorded test video, 2042 frames 1280x800 36h11, host (x86-64, one core, default
 scalar build, 2026-10-06).** Full search finds 3531 detections. Every N
 passes `--track-check`:
 
@@ -363,7 +363,7 @@ passes `--track-check`:
   (latency ≤ N − 1, most at 0 because a full search was due or a window
   already covered it), or vanishes from full search before it (28, 50 and 91
   appearances for N = 4, 8, 16, mostly 1–2 frames long: the reference
-  itself flickers on the robot video).
+  itself flickers on the recorded test video).
 - "Track lost" full searches are frames after full search itself stopped
   seeing a tag (its own flicker), not tracking misses: no tracked tag was
   missed on a frame full search found it.
@@ -434,7 +434,7 @@ each video half); CM5 numbers are to follow.
 
 On the CM5 at N = 8, 179 of half A's 270 full searches were track-loss
 re-searches (`LossSearch::NextFrame`), and they set the mean cost. On the
-robot video those losses are not tags escaping their windows (no tracked
+recorded test video those losses are not tags escaping their windows (no tracked
 tag was ever missed against full search): full search itself stopped
 seeing the tag. Of the 269 times a tag vanished from full-search output,
 259 were inside the frame and 105 came back the next frame, 51 the one
@@ -470,7 +470,7 @@ frames), what they added, the unreadable-quad misses and the tracks ended
 leaving the frame; `--loss-search`, `--recovery-scale`, `--loss-full-after`
 and `--end-leaving` set the policy.
 
-**Robot video, host, before (`next_frame`, main 624cab4c3) → after
+**Recorded test video, host, before (`next_frame`, main 624cab4c3) → after
 (`recover`, K = 1) and K = 2.** `--track-check ok` on every run: 0 extra
 detections, 0 misses after acquisition (longest run 0), corner error
 0.0000 px at max, new-tag latency max 3 / 7 / 15 for N = 4 / 8 / 16, in

@@ -45,7 +45,7 @@ pub struct ContourCandidateQuadFinderConfig {
     /// traced only while its larger bounding-box side is below this many
     /// pixels; 0 traces every component, as the byte-mask route does. A
     /// marker's dark border encloses its bright cells, so larger holeless
-    /// components are background texture: on a 36h11 robot video they are
+    /// components are background texture: on a 36h11 test recording they are
     /// two thirds of the traced contours and none of the markers.
     #[param(default = 12, range(0, 65535))]
     pub solid_max_side: u32,

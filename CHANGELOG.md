@@ -20,7 +20,7 @@ The format is based on Keep a Changelog and Eidos follows Semantic Versioning.
   recovery_rois, recovered, unreadable}`; the Daedalus tracked groups gain
   `recovery_margin_scale`, `loss_full_search_after`,
   `end_tracks_leaving_frame` and the `recover` value of `loss_search`. On
-  the robot video, against full search on every frame, the guarantees hold
+  the recorded test video, against full search on every frame, the guarantees hold
   (0 extra, identical corners, no miss, new tags within N − 1, every motion
   regime) with 22–38% fewer full searches and a 12–17% lower mean cost per
   frame on the host at N = 4 / 8 / 16 (16–25% with K = 2;
@@ -97,7 +97,7 @@ The format is based on Keep a Changelog and Eidos follows Semantic Versioning.
   `AdaptiveMeanThreshold::apply_compact_runs_roi_with_polarity`,
   `ArucoMaskPrep::apply_runs_roi_into`) and only quads clear of the window
   band are kept, so every tracked detection is the full-search one with
-  bit-identical corners. On the robot video, against full search on every
+  bit-identical corners. On the recorded test video, against full search on every
   frame: 0 extra detections, 0 corner error, no tracked tag missed, new tags
   found within N − 1 frames, for N = 4, 8, 16, in every motion regime
   (slow, medium and fast tag motion up to 133 px/frame); on the host a tracked frame
@@ -133,7 +133,7 @@ The format is based on Keep a Changelog and Eidos follows Semantic Versioning.
   vectorises, its chord scan runs in select lanes, and the hull fallback no
   longer divides per point or scans the contour per corner; the radius-3
   kernel emits 64 pixels' runs at once. On the CM5 (Cortex-A76, one thread,
-  robot video) the pipeline goes from 0.96 / 1.20–1.24 ms (p50 / p99) to
+  recorded test video) the pipeline goes from 0.96 / 1.20–1.24 ms (p50 / p99) to
   0.81–0.82 / 0.98–1.01 ms, quads from 0.48–0.49 / 0.67–0.71 to 0.38–0.39 /
   0.52–0.55 and mask from 0.36 / 0.40–0.43 to 0.31–0.32 / 0.35
   (`docs/stage-timing.md`). New bench tooling: `aruco_video_staged --quads`
@@ -214,7 +214,7 @@ The format is based on Keep a Changelog and Eidos follows Semantic Versioning.
   nothing in the staged chain applied that rotation, so corner 0 of the
   integer quad, the sub-pixel corners, the refined corners and the poses
   moved between physical corners from frame to frame (235 of 3258
-  consecutive same-id pairs on the 36h11 robot video; the decoded rotation
+  consecutive same-id pairs on the 36h11 test recording; the decoded rotation
   itself was right in every frame). Now the decoders make each quad
   clockwise (`clockwise_corners`, `clockwise_quad`: hole contours come
   counter-clockwise from the quad search, and a counter-clockwise reading
@@ -229,7 +229,7 @@ The format is based on Keep a Changelog and Eidos follows Semantic Versioning.
   they are given; the Daedalus `Detections`/`RefinedCorners` outputs follow.
   The low-level `QuadDecoder`/`DecodedMarker` rotation is unchanged (relative
   to the grid as sampled). Which tags are detected does not change: 3034 of
-  3149 found and 497 unmatched on the robot video, identical corners up to
+  3149 found and 497 unmatched on the recorded test video, identical corners up to
   order, 0 false positives on the replay sets (whose truth corners now
   match at shift 0 for every detection), the negative fixture rejected.
   Counter-clockwise candidates now sample the right way round, which adds
@@ -253,7 +253,7 @@ The format is based on Keep a Changelog and Eidos follows Semantic Versioning.
   is 5 (was 0), what its 11-bit minimum distance allows (a test checks the
   distance), so decode corrects up to 5 bits and validation's
   `error_correction_percent` (60) allows 3. Every other dictionary is
-  unchanged. On a 2042-frame 1280x800 robot video (half-size runs route)
+  unchanged. On a 2042-frame 1280x800 recorded test video (half-size runs route)
   the staged chain finds 2654 of the 3149 reference tags instead of 2129;
   composited replay sets and the monitor-widget negative stay at 0 false
   positives.
@@ -266,7 +266,7 @@ The format is based on Keep a Changelog and Eidos follows Semantic Versioning.
   `CornerRefinerConfig::DEFAULT` and is decoded again; the better decode is
   kept (`QuadDetectionDecoder::with_weak_decode_refine`, report counts
   `weak_refine_count`, `weak_refine_improved_count`). About 0.1 retries per
-  frame on the robot video. `DecodeParams`, `DetectorParams` and the
+  frame on the recorded test video. `DecodeParams`, `DetectorParams` and the
   Daedalus `DecodeConfig` gain the matching `refine_weak` port.
 - **Default change, run-based quad search:** `ContourCandidateQuadFinderConfig`
   (and `CandidateQuadFinderConfig`, the Daedalus `QuadConfig`) has
@@ -275,7 +275,7 @@ The format is based on Keep a Changelog and Eidos follows Semantic Versioning.
   their larger bounding-box side reaches it. Holes come exactly from the
   run graph (`links - runs + 1`) during union-find. A marker's dark border
   encloses its bright cells; the skipped components are background
-  texture. On the 36h11 robot video this drops two thirds of the traced
+  texture. On the 36h11 test recording this drops two thirds of the traced
   contours, the run-route quad stage is about 35 % faster, and the
   detections are unchanged (also on the composited replay sets); the
   run route's quads are now a subset of the byte-mask route's, which is
@@ -288,7 +288,7 @@ The format is based on Keep a Changelog and Eidos follows Semantic Versioning.
   vertices is approximated again on the convex hull of those vertices, and
   a convex four-point result (in the contour's winding) becomes a
   candidate. Markers whose white margin touches a dark background keep
-  their quad: on the robot video 3034 of the 3149 reference tags are found
+  their quad: on the recorded test video 3034 of the 3149 reference tags are found
   (was 2865), the 497 detections the reference lacks are real tags on
   inspection, and the replay sets and negatives stay at 0 false positives.
   About 7 more candidate quads per frame.
@@ -316,7 +316,7 @@ The format is based on Keep a Changelog and Eidos follows Semantic Versioning.
   (50 %) bright at its Otsu level is rejected before the dictionary lookup,
   as the new `DecodeReject::BorderNotDark` (counted in
   `DecodeQuadsReport::border_reject_count`). Validation rejects such
-  decodes anyway; on the robot video and the replay sets the detections
+  decodes anyway; on the recorded test video and the replay sets the detections
   are unchanged and about 40 % of the candidates stop there.
 - Decode samples grid cells away from the frame edge without clamping, and
   Otsu's split is found with a counting sort; the same values, about a
@@ -335,7 +335,7 @@ The format is based on Keep a Changelog and Eidos follows Semantic Versioning.
   (`MarkerValidateSubpixelArgs`) and `CornerRefiner::apply_corners_into`
   (`CornerRefineCornersArgs`) take and pass on `RefinedCorners`; integer
   corners given as sub-pixel ones produce the integer stages' outputs. With
-  them the robot video finds 2865 reference tags (and 327 real tags the
+  them the recorded test video finds 2865 reference tags (and 327 real tags the
   reference misses; see `aruco_video_staged`).
 - **Default change, Daedalus ArUco graph:** `eidos:quads` and
   `eidos:detections` (`types::Quads`, `types::Detections`) carry the

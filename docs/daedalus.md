@@ -419,7 +419,7 @@ frame on which it reaches `loss_full_search_after` consecutive blind
 misses. A miss is not blind when the recovery window held a candidate quad
 at the prediction that did not decode (full search reads the same pixels
 and fails on the same quad), nor when the frame was a full search. A
-missed track whose prediction leaves the frame ends at once. On the robot
+missed track whose prediction leaves the frame ends at once. On the recorded
 video this cuts the track-loss full searches by about 60% and the mean
 cost per frame by 12–17% (`docs/stage-timing.md`).
 
@@ -433,7 +433,7 @@ same value; a quad is kept only when its corners are outside the window's
   frame, with the same id and bit-identical corners (no extra detections;
   the rule tests the quad corners, so a connected component reaching into
   the band past its quad corners is the one theoretical exception, measured
-  0 times on the robot video);
+  0 times on the recorded test video);
 - a tracked tag that stays inside its window is found; one that leaves it
   is found the same frame inside its recovery window (`recover`), and
   otherwise missed on that frame and found by the full search of the next
@@ -448,7 +448,7 @@ same value; a quad is kept only when its corners are outside the window's
 - at most `max_tracks` tags are tracked.
 
 `docs/stage-timing.md` has the measurements against full search on the
-robot video (`aruco_video_staged --track`).
+recorded test video (`aruco_video_staged --track`).
 
 ## Catalog nodes
 

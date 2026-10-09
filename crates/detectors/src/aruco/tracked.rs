@@ -29,7 +29,7 @@
 //!   The interior rule tests the quad's corners, not the whole connected
 //!   component: a component that reaches into the band past its quad
 //!   corners could in principle threshold differently; the windows are
-//!   sized so a tracked tag's border lies well inside, and the robot-video
+//!   sized so a tracked tag's border lies well inside, and the recorded-video
 //!   check in `docs/stage-timing.md` measures 0 extra detections;
 //! - **misses**: a tag whose motion since its last sighting stays within
 //!   the window margin is found. With [`LossSearch::Recover`] (the default)

@@ -2,25 +2,25 @@
 
 ## Current Direction
 
-Primary goal: establish a universal golden detector that works on the robot
+Primary goal: establish a universal golden detector that works on the recorded
 video and every webcam still with one shared detector setting set, while driving
 the CM5 native `1280x800` detector toward a p50 below 0.9 ms/frame. The detector
 must remain stateless, full-resolution, and non-fused.
 
-Soft reset rule as of 2026-05-26: `3000` accepted detections is the robot-video
+Soft reset rule as of 2026-05-26: `3000` accepted detections is the recorded-video
 baseline. Historical higher counts are considered suspect because the older
 detector had known false-positive behavior and those higher-count runs were not
 visually reviewed by the user.
 
-Robot-video baseline rule: `3000` accepted detections is the comparison
+Recorded-video baseline rule: `3000` accepted detections is the comparison
 baseline. Higher full-video counts are investigation data only, not a promoted
 target, unless the user explicitly reviews the output and accepts the extra
 detections as real.
 
 The current universal soft-reset profile is encoded in
 `crates/benches/src/bin/video_aruco_component_prefilter.rs` as
-`--profile cm5-universal-3000`. It uses the same detector settings for robot
-video and webcam stills; only the ArUco family changes. The robot-only
+`--profile cm5-universal-3000`. It uses the same detector settings for recorded
+video and webcam stills; only the ArUco family changes. The video-only
 `--profile cm5-golden-3000` profile remains as a reference/compatibility
 baseline. Old `2995` profile aliases are intentionally not valid baseline names
 anymore.
@@ -28,12 +28,12 @@ anymore.
 Golden evidence after the metric wipe should be regenerated under
 `metrics/current/` before treating a profile as final:
 
-- robot full-video timing report
-- robot full-video detections CSV
-- robot full-video detection overlay
+- full-video timing report
+- full-video detections CSV
+- full-video detection overlay
 - webcam 16h5 still-image detection reports
 
-Soft-reset robot detector contract on `recording_7d7ca24f`, full 2042-frame
+Soft-reset video detector contract on `recording_7d7ca24f`, full 2042-frame
 video:
 
 | Width | Height | Accepted Detections | Detection Frames | Max Detections/Frame | P50 Goal |
@@ -77,14 +77,14 @@ Current universal profile evidence:
 
 | Fixture | Family | Accepted Result | Notes |
 | --- | --- | ---: | --- |
-| robot video, 2042 frames | 36h11 | 3000 baseline | Higher raw counts are unpromoted until visually reviewed for false positives |
+| recorded test video, 2042 frames | 36h11 | 3000 baseline | Higher raw counts are unpromoted until visually reviewed for false positives |
 | bright webcam still | 16h5 | 32 detections | ids 0-29 plus two expected duplicate tags |
 | dim webcam still | 16h5 | 30 detections | ids 0-29 |
 | added webcam stills | 16h5 | 30 detections each | ids 0-29 |
 
 Most recent clean soft-reset CM5 gate:
 
-| Case | Robot | Stills | P50 | P95 | P99 | Max | Notes |
+| Case | Video | Stills | P50 | P95 | P99 | Max | Notes |
 | --- | ---: | --- | ---: | ---: | ---: | ---: | --- |
 | `metrics/current/universal_goal/normal_current_clean_125425` | 3000 | bright 32, others 30 | 938.57 us | 1.78 ms | 115.62 ms | 125.50 ms | current non-PGO reference |
 | `metrics/current/universal_goal/soft_reset_offset10_generic_gate_132819` | 3000 | bright 32, others 30 | 941.54 us | 1.65 ms | 115.96 ms | 125.09 ms | latest full soft-reset gate using generic aarch64 codegen |
@@ -100,12 +100,12 @@ Latest accepted speed/quality tweak:
 - Replaced unconditional run-boundary predecode ROI skipping with post-decode
   run-boundary rescue only when the normal ROI decode returns fewer than two
   detections, or returns exactly two detections with at least twelve normal ROIs.
-- Result on CM5 full robot video: `3000` accepted detections, typically
+- Result on CM5 full recorded test video: `3000` accepted detections, typically
   `~950-970 us` p50 across repeated full-video runs. Latest clean normal
   release artifact after redeploy:
   `metrics/current/soft_reset/final_clean_robot.md`, `955.46 us` p50,
   `3000` detections.
-  Previous `3001+` raw robot counts remain unpromoted because older higher-count
+  Previous `3001+` raw video counts remain unpromoted because older higher-count
   detector runs may have included false positives.
 - Still fixtures remain valid: bright image `32` detections, dim/added images
   `30` detections each with ids `0-29`.
@@ -117,22 +117,22 @@ Latest accepted speed/quality tweak:
     required-`max_x` check before full width/height/area math.
   - CCL prepared filters now also compare bbox deltas directly for min-width
     and min-height before materializing full width/height values. This preserves
-    output and moved the CM5 robot total-only p50 from `958.52 us` to
+    output and moved the CM5 video total-only p50 from `958.52 us` to
     `948.09 us` on the first full-video validation run, with all still fixtures
     still passing.
   - The NEON radius-5 1280-wide compact-run dispatch now includes
     `mask_offset=9`, matching the universal profile instead of falling through
     to the generic offset arm.
   - Hot 64-bit NEON compact-run emitters are forced inline. This is
-    behavior-preserving and reduced the latest CM5 robot total-only p50 to
+    behavior-preserving and reduced the latest CM5 video total-only p50 to
     `949.82 us` with `3000` detections.
   - ROI quad two-worker scheduling now uses a midpoint split instead of scanning
     ROI area to choose the split point. This preserves the full universal gates
-    and produced robot p50 samples of `943.22/961.56/949.78 us` before the
+    and produced video p50 samples of `943.22/961.56/949.78 us` before the
     later ROI dedupe work.
   - ROI dedupe now uses `sort_unstable_by_key` and stops containment scanning
     once the sorted candidate starts beyond the current ROI's right edge. This
-    preserves the full universal gates and produced robot p50 samples of
+    preserves the full universal gates and produced video p50 samples of
     `944.20/946.57/948.15 us`.
   - Latest accepted full-gate artifact:
     `metrics/current/universal_goal/accepted_roi_scheduling_dedupe/robot.md`,
@@ -147,11 +147,11 @@ Latest accepted speed/quality tweak:
   (`3000` detections but slower p50), no tile rescue (`2999` detections), and
   tile rescue using the base mask runs instead of the radius-11 rescue mask
   (`2998` detections). The gap-aware 64-pixel main emitter experiment was also
-  rejected: robot detections rose to `3028`, but still fixtures regressed badly,
+  rejected: video detections rose to `3028`, but still fixtures regressed badly,
   matching the false-positive concern.
 - Rejected latest p50 experiments:
   - NEON bit-weight immediate construction: preserved `3000` detections but
-    regressed robot p50 to `958.13 us`; keep the `vld1q_u16` constant-load
+    regressed video p50 to `958.13 us`; keep the `vld1q_u16` constant-load
     form.
   - Total-only CCL no-diagnostics entry point: preserved `3000` detections but
     regressed p50 to `958.72 us`; the extra code shape/branching cost beat the
@@ -160,43 +160,43 @@ Latest accepted speed/quality tweak:
     `949.85 us` p50, so it is not a replacement.
   - Mask split sweep `352/360/368/376/384/392`: no clean win over the default
     `376`; repeated `368`/`376` A/B favored keeping `376`.
-  - PGO trained on the robot video plus all five still fixtures preserved all
+  - PGO trained on the recorded test video plus all five still fixtures preserved all
     quality gates, but did not improve p50 (`945.43 us`). It did improve
     average/tail (`3.77 ms` avg, `76.96 ms` max), so PGO may remain useful for
     tail reduction but is not the sub-0.9ms solution.
   - Skipping ROI containment dedupe when `merge_gap=0` preserved all quality
-    gates, but regressed robot p50 to `954.61 us`; keep the normal dedupe path.
-  - Removing component-bbox predecode improved robot p50 by roughly `15-20 us`
-    in isolation, but dropped the robot video below the soft-reset baseline and
+    gates, but regressed video p50 to `954.61 us`; keep the normal dedupe path.
+  - Removing component-bbox predecode improved video p50 by roughly `15-20 us`
+    in isolation, but dropped the recorded test video below the soft-reset baseline and
     made the bright still collapse to two detections. The bright still depends
     on the current predecode/skip behavior to suppress two large close-tag ROIs
     so tile rescue can run. Widened tile-rescue bands and post-decode bbox
-    rescue recovered the still fixtures, but did not produce a clean robot
+    rescue recovered the still fixtures, but did not produce a clean video
     speed/quality win, so those experiments remain rejected.
   - Component-bbox predecode gating by kept-component count was rejected. Gates
     `2/4/6/8/10` preserved the still fixtures but produced only
-    `2978/2978/2983/2992/2995` robot detections. Adding a selective post-decode
+    `2978/2978/2983/2992/2995` video detections. Adding a selective post-decode
     component-bbox rescue recovered `3000` only at `rescue_max=2`, but p50 was
     `957.18 us`, not a win over the clean soft-reset baseline.
   - ROI quad backend swaps were rejected on the full universal gates:
     direct `run-boundary-extrema` was fast (`835.83 us` p50) and passed stills,
-    but only detected `1713` robot tags; direct run-boundary hull detected
+    but only detected `1713` video tags; direct run-boundary hull detected
     `1742`; `link-runs-external` and `component-external` both failed stills
     badly. `--run-boundary-predecode-skip-rois` preserved still fixtures and
-    produced `3001` raw robot detections, but p50 regressed to about
+    produced `3001` raw video detections, but p50 regressed to about
     `993-996 us`.
   - Additional two-thread mask band splits were rejected. `3`, `4`, and `5`
     bands all preserved the full quality gates, but p50 was
     `966.22 us`, `967.83 us`, and `956.72 us`, respectively.
   - CCL input-reduction flags were rejected. `--ccl-min-run-width 2/3` lost
     detections/stills, isolated-run pruning preserved quality but regressed to
-    `1.29-1.43 ms` p50, row-merge produced suspicious `3006` robot detections
+    `1.29-1.43 ms` p50, row-merge produced suspicious `3006` video detections
     while failing stills, and tile preclip preserved quality but regressed to
     `1.49 ms` p50.
   - Decoder early fixed-threshold-128 exact-hit check preserved all gates but
     regressed/failed to improve p50 (`958.91 us`), so it was reverted.
   - Prepared-component filter max/min flag splitting preserved all gates but
-    regressed robot p50 to `962.96 us`, so it was reverted.
+    regressed video p50 to `962.96 us`, so it was reverted.
   - Replacing finalized component `saturating_add(1)` counters with normal
     increments preserved all gates but repeated at `962-967 us` p50, so it was
     reverted.

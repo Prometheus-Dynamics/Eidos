@@ -58896,7 +58896,7 @@ fn arg_value(args: &[String], name: &str) -> Option<String> {
 }
 
 // Pinned fast full-video CM5 golden: 3000 detections on recording_7d7ca24f at 1280x800.
-// This is the sub-ms robot-video path. Keep it separate from universal still-image rescue profiles.
+// This is the sub-ms recorded-video path. Keep it separate from universal still-image rescue profiles.
 // Last verified on CM5 with the PGO artifacts:
 // - video_aruco_component_prefilter_split376_pgo: 946.17 us avg, 913.35 us p50, 3000 detections
 // - video_aruco_component_prefilter_current_best_pgo: 952.31 us avg, 916.18 us p50, 3000 detections
@@ -58931,7 +58931,7 @@ const CM5_GOLDEN_3000_PROFILE: &[(&str, Option<&str>)] = &[
     ("--roi-quads-local-mask", None),
 ];
 
-// Universal still-image candidate. The robot-video gate is a soft-reset 3000
+// Universal still-image candidate. The recorded-video gate is a soft-reset 3000
 // detections; higher counts are investigation data until explicitly accepted.
 const CM5_UNIVERSAL_3000_PROFILE: &[(&str, Option<&str>)] = &[
     ("--roi-ccl", Some("run-length")),
@@ -59086,10 +59086,10 @@ fn expand_profile_args(mut args: Vec<String>) -> Result<Vec<String>, Box<dyn std
         "cm5-universal-3000" | "universal-3000" | "universal" => CM5_UNIVERSAL_3000_PROFILE,
         "cm5-golden-3000" | "golden-3000" | "cm5-native-3000" | "cm5-golden-2995"
         | "golden-2995" | "cm5-native-2995" | "fast-3000" | "cm5-fast-3000" | "fast"
-        | "cm5-fast-bbox" | "fast-bbox" | "robot-bbox" | "golden" => CM5_GOLDEN_3000_PROFILE,
+        | "cm5-fast-bbox" | "fast-bbox" | "video-bbox" | "golden" => CM5_GOLDEN_3000_PROFILE,
         _ => {
             return Err(
-                "--profile must be cm5-current-no-rescue, current-no-rescue, no-rescue-fast, current-fast, cm5-universal-3000, universal-3000, universal, cm5-golden-3000, golden-3000, cm5-native-3000, cm5-fast-3000, fast-3000, fast, cm5-fast-bbox, fast-bbox, robot-bbox, cm5-golden-2995, golden-2995, cm5-native-2995, or golden".into(),
+                "--profile must be cm5-current-no-rescue, current-no-rescue, no-rescue-fast, current-fast, cm5-universal-3000, universal-3000, universal, cm5-golden-3000, golden-3000, cm5-native-3000, cm5-fast-3000, fast-3000, fast, cm5-fast-bbox, fast-bbox, video-bbox, cm5-golden-2995, golden-2995, cm5-native-2995, or golden".into(),
             );
         }
     };
@@ -59098,7 +59098,7 @@ fn expand_profile_args(mut args: Vec<String>) -> Result<Vec<String>, Box<dyn std
     }
     if matches!(
         profile.as_str(),
-        "cm5-fast-bbox" | "fast-bbox" | "robot-bbox"
+        "cm5-fast-bbox" | "fast-bbox" | "video-bbox"
     ) {
         append_profile_default(&mut args, "--component-bbox-predecode-skip-rois", None);
         append_profile_default(
@@ -59717,7 +59717,7 @@ mod tests {
     }
 
     #[test]
-    fn tile_roi_rescue_trigger_avoids_robot_sheet_sweep_tail() {
+    fn tile_roi_rescue_trigger_avoids_video_sheet_sweep_tail() {
         let mut args = realtime_standard_args(1280, 800, ArucoDictionaryKind::AprilTag36h11);
         args.tile_roi_rescue = true;
         let rois = [
