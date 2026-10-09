@@ -345,7 +345,7 @@ or more, or an extra detection; `--track-log OUT.csv` writes one row per
 frame and N. Window, capacity, loss, cue and prediction parameters have
 options (`--help`).
 
-**Recorded test video, 2042 frames 1280x800 36h11, host (x86-64, one core, default
+**The 36h11 test recording, 2042 frames 1280x800, host (x86-64, one core, default
 scalar build, 2026-10-06).** Full search finds 3531 detections. Every N
 passes `--track-check`:
 
@@ -363,7 +363,7 @@ passes `--track-check`:
   (latency ≤ N − 1, most at 0 because a full search was due or a window
   already covered it), or vanishes from full search before it (28, 50 and 91
   appearances for N = 4, 8, 16, mostly 1–2 frames long: the reference
-  itself flickers on the recorded test video).
+  itself flickers on the 36h11 test recording).
 - "Track lost" full searches are frames after full search itself stopped
   seeing a tag (its own flicker), not tracking misses: no tracked tag was
   missed on a frame full search found it.
@@ -434,7 +434,7 @@ each video half); CM5 numbers are to follow.
 
 On the CM5 at N = 8, 179 of half A's 270 full searches were track-loss
 re-searches (`LossSearch::NextFrame`), and they set the mean cost. On the
-recorded test video those losses are not tags escaping their windows (no tracked
+36h11 test recording those losses are not tags escaping their windows (no tracked
 tag was ever missed against full search): full search itself stopped
 seeing the tag. Of the 269 times a tag vanished from full-search output,
 259 were inside the frame and 105 came back the next frame, 51 the one
@@ -470,7 +470,7 @@ frames), what they added, the unreadable-quad misses and the tracks ended
 leaving the frame; `--loss-search`, `--recovery-scale`, `--loss-full-after`
 and `--end-leaving` set the policy.
 
-**Recorded test video, host, before (`next_frame`, main 624cab4c3) → after
+**The 36h11 test recording, host, before (`next_frame`, main 624cab4c3) → after
 (`recover`, K = 1) and K = 2.** `--track-check ok` on every run: 0 extra
 detections, 0 misses after acquisition (longest run 0), corner error
 0.0000 px at max, new-tag latency max 3 / 7 / 15 for N = 4 / 8 / 16, in
@@ -514,3 +514,75 @@ p99 rises a little (missed tracks keep widened windows). Matched
 detections fall from 3448 / 3361 / 3204 to 3405 / 3303 / 3160 (N = 4 / 8 /
 16): with fewer full searches more new tags wait, within N − 1, for the
 next one.
+
+## Tag tracking: the reference score and dormant tracks
+
+`aruco_video_staged --track --reference CSV` now scores the tracked
+detections against the reference tags exactly as full search is scored
+(same id, centre within 0.35 of the tag's side, on the integer quads), and
+splits what tracking misses (`--track-misses OUT.csv` lists every case):
+
+- against full search: **latency** (a tag before the tracked detector
+  first reported its appearance in full search), **brief** (an appearance
+  of 1–2 frames in full search) and **other** (after acquisition, or an id
+  twice on a frame);
+- against the reference: **detection** (full search misses the tag too)
+  and the tracking class of the full-search detection on it.
+
+**Where the gap was** (main 80fe40318, `recover` K = 1, the 36h11 test
+recording, 3149 reference tags; full search on every frame finds 3034, the
+115 others are detection misses in every row):
+
+| | reference found | tracking misses against full search: latency / brief / other | reference misses: detection / latency / brief / other |
+| --- | --- | --- | --- |
+| full search every frame | 3034 | 0 / 0 / 0 | 115 / 0 / 0 / 0 |
+| N = 4 | 2984 | 71 / 55 / 0 | 115 / 33 / 17 / 0 |
+| N = 8 | 2929 | 154 / 74 / 0 | 115 / 81 / 24 / 0 |
+| N = 16 | 2823 | 268 / 103 / 0 | 115 / 178 / 33 / 0 |
+| N = 8, K = 2 | 2927 | 167 / 87 / 0 | 115 / 82 / 25 / 0 |
+
+There is no `other` miss: once tracking has a tag it never loses it
+against full search. The latency misses are not new tags: of the 43
+latency appearances at N = 8, 41 are an id full search had seen before,
+33 of them within 10 frames and mostly within 50 px of where it was last
+seen, all away from the frame edge. They are tags full search itself lost
+for a few frames (blur, angle), whose track was dropped after 2 missed
+frames, so they waited for the next full search when they came back.
+
+**Dormant tracks.** The cheapest cue for a tag coming back is where it
+was. A missed track now stays, dormant, for `max_missed_frames` (now 12,
+was 2): its window, widened for the first `margin_growth_misses` (3)
+misses and then holding (prediction held `prediction_horizon_frames`, 3,
+past the last sighting), is searched every tracked frame, so the tag is
+found again the frame it is back. Recovery escalates to a full search once
+per loss (at the K-th blind miss), not on every later miss, and the
+same-frame recovery pass runs only on a track's first miss. Windows are
+exact, so the guarantees hold: `--track-check ok` on every run, 0 extra
+detections, corner error 0, no tracked tag missed, latency within N − 1,
+in every motion regime.
+
+| | reference found: before → dormant | latency / brief misses against full search: before → dormant | mean cost per frame relative to full search every frame: before → dormant |
+| --- | --- | --- | --- |
+| N = 4 | 2981 → 3012 | 73 / 72 → 25 / 23 | 0.40 → 0.42 |
+| N = 8 | 2927 → 2988 | 153 / 89 → 57 / 37 | 0.29 → 0.33 |
+| N = 16 | 2811 → 2966 | 300 / 113 → 98 / 48 | 0.23 → 0.28 |
+| N = 8, K = 2 | 2937 → 2984 | 159 / 84 → 77 / 41 | – |
+
+(Before is the same build with `--max-missed 2`; costs are the tracked
+detector's mean over the run divided by its full-search-every-frame mean in
+the same process, two of three interleaved host rounds, the third on a
+loaded host.) Per regime at N = 8 the reference found goes from 764 →
+780 slow, 1633 → 1670 medium, 512 → 515 fast and 18 → 23 no_pair. Tracking's
+share of the gap to full search falls from 107 to 46 tags (N = 8), 223 to
+68 (N = 16) and 53 to 22 (N = 4). Dormant tracks at N = 8 find more
+reference tags than before at N = 4 for about 17% less, and at N = 16
+more than before at N = 8 for a little less.
+
+Other cues measured: a rotating stripe sweep (one of 8 or 16 horizontal
+stripes of the level searched on each tracked frame) won back 22 of 153
+latency misses at N = 8 for about 15% more mean cost per frame, since the
+tags come back where they were rather than where the sweep is; not kept.
+A frame-difference cue fires everywhere on a moving camera (the existing
+change measure is 9 grey levels at p50), and a coarse quad cue would cost
+about a quarter of a full search per frame; neither was prototyped once
+the misses were seen to be returns to the last position.

@@ -7,6 +7,22 @@ The format is based on Keep a Changelog and Eidos follows Semantic Versioning.
 ## [Unreleased]
 
 - **Daedalus:** locked to Daedalus `dev` 66659f7 (smaller `#[node]` expansions; plugin ABI 9 unchanged). No Eidos code change.
+- **Tag tracking: reference score, miss breakdown and dormant tracks.**
+  `aruco_video_staged --track --reference CSV` scores the tracked output
+  against the reference tags like full search, and splits the tags
+  tracking misses into new-tag latency, brief appearances (1–2 frames in
+  full search) and other, against full search and against the reference
+  (`--track-misses OUT.csv` lists them). On the 36h11 test recording the
+  latency misses turned out to be tags full search itself lost for a few
+  frames, coming back where they were. A missed track now stays dormant
+  for `max_missed_frames` (12, was 2) with its window held
+  (`margin_growth_misses`, `prediction_horizon_frames`, both 3, in
+  `TagTrackerConfig` and the Daedalus tracked groups), recovery escalates
+  to a full search once per loss, and the reference score at N = 4 / 8 /
+  16 goes from 2981 / 2927 / 2811 to 3012 / 2988 / 2966 of 3149 (full
+  search: 3034) for 5–21% more cost per frame; the guarantees hold
+  (`docs/stage-timing.md`).
+
 - **Tag tracking: staged track-loss recovery.** `LossSearch::Recover`, the
   new default, replaces the full search after every missed track: the
   missed track is re-searched the same frame in a widened window
@@ -21,7 +37,7 @@ The format is based on Keep a Changelog and Eidos follows Semantic Versioning.
   recovery_rois, recovered, unreadable}`; the Daedalus tracked groups gain
   `recovery_margin_scale`, `loss_full_search_after`,
   `end_tracks_leaving_frame` and the `recover` value of `loss_search`. On
-  the recorded test video, against full search on every frame, the guarantees hold
+  the 36h11 test recording, against full search on every frame, the guarantees hold
   (0 extra, identical corners, no miss, new tags within N − 1, every motion
   regime) with 22–38% fewer full searches and a 12–17% lower mean cost per
   frame on the host at N = 4 / 8 / 16 (16–25% with K = 2;
@@ -98,7 +114,7 @@ The format is based on Keep a Changelog and Eidos follows Semantic Versioning.
   `AdaptiveMeanThreshold::apply_compact_runs_roi_with_polarity`,
   `ArucoMaskPrep::apply_runs_roi_into`) and only quads clear of the window
   band are kept, so every tracked detection is the full-search one with
-  bit-identical corners. On the recorded test video, against full search on every
+  bit-identical corners. On the 36h11 test recording, against full search on every
   frame: 0 extra detections, 0 corner error, no tracked tag missed, new tags
   found within N − 1 frames, for N = 4, 8, 16, in every motion regime
   (slow, medium and fast tag motion up to 133 px/frame); on the host a tracked frame

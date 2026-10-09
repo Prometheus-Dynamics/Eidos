@@ -400,7 +400,9 @@ exceeds `change_threshold`, and when `full_search` is true.
 | `roi_margin_side` | float | 0.5 | 0..=16 | Window margin, fraction of the tag's mean side |
 | `roi_margin_velocity` | float | 0.75 | 0..=16 | Window margin, fraction of the predicted corner travel |
 | `max_tracks` | int | 32 | 1..=4096 | Track capacity; tags past it are reported on full searches only |
-| `max_missed_frames` | int | 2 | 0..=1000 | A track missed on more consecutive frames is dropped |
+| `max_missed_frames` | int | 12 | 0..=1000 | A track missed on more consecutive frames is dropped; until then (dormant) its window is searched every frame |
+| `margin_growth_misses` | int | 3 | 0..=1000 | The window margin grows, and recovery's widened window applies, for at most this many misses |
+| `prediction_horizon_frames` | int | 3 | 1..=1000 | Constant-velocity prediction extrapolates at most this many frames past the last sighting |
 | `loss_search` | enum | `recover` | | `recover` (staged recovery, below), `off`, `next_frame` (the frame after a miss is a full search), `same_frame` (the frame is searched again in full) |
 | `recovery_margin_scale` | float | 2 | 1..=64 | `recover`: the widened window's margin, times the track's normal margin |
 | `loss_full_search_after` | int | 1 | 0..=1000 | `recover`: full search after this many consecutive blind misses of a track (0 never) |
@@ -419,8 +421,8 @@ frame on which it reaches `loss_full_search_after` consecutive blind
 misses. A miss is not blind when the recovery window held a candidate quad
 at the prediction that did not decode (full search reads the same pixels
 and fails on the same quad), nor when the frame was a full search. A
-missed track whose prediction leaves the frame ends at once. On the recorded
-video this cuts the track-loss full searches by about 60% and the mean
+missed track whose prediction leaves the frame ends at once. On the 36h11
+test recording this cuts the track-loss full searches by about 60% and the mean
 cost per frame by 12–17% (`docs/stage-timing.md`).
 
 **What a tracked frame guarantees against full search.** A window is
@@ -433,7 +435,7 @@ same value; a quad is kept only when its corners are outside the window's
   frame, with the same id and bit-identical corners (no extra detections;
   the rule tests the quad corners, so a connected component reaching into
   the band past its quad corners is the one theoretical exception, measured
-  0 times on the recorded test video);
+  0 times on the 36h11 test recording);
 - a tracked tag that stays inside its window is found; one that leaves it
   is found the same frame inside its recovery window (`recover`), and
   otherwise missed on that frame and found by the full search of the next
@@ -448,7 +450,7 @@ same value; a quad is kept only when its corners are outside the window's
 - at most `max_tracks` tags are tracked.
 
 `docs/stage-timing.md` has the measurements against full search on the
-recorded test video (`aruco_video_staged --track`).
+36h11 test recording (`aruco_video_staged --track`).
 
 ## Catalog nodes
 
