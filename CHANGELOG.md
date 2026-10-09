@@ -6,6 +6,12 @@ The format is based on Keep a Changelog and Eidos follows Semantic Versioning.
 
 ## [Unreleased]
 
+- **Quick backend coverage check for nodes.** `scripts/simd-coverage.sh`
+  runs every Daedalus catalog node once per input in the `simd`, `x86` and
+  (under qemu) `neon` builds and prints which backend each one actually ran,
+  marking nodes that ran scalar or noted no pixels as holes. It warns by
+  default; `STRICT=1` (or `EIDOS_BACKEND_COVERAGE_STRICT=1` on the test)
+  fails on holes. The test is `crates/daedalus/tests/backend_coverage.rs`.
 - **Examples: `eidos_detect_image` builds again.** `eidos-examples` enables the `aruco`, `detectors`, `temporal` and `io` features of `eidos` in its own dependency (the workspace entry keeps `default-features = false`), so `cargo build -p eidos-examples --bin eidos_detect_image --release --features csv,rayon` no longer fails on unresolved `eidos::aruco`, `draw` and `io` imports.
 - **Daedalus:** locked to Daedalus `dev` 66659f7 (smaller `#[node]` expansions; plugin ABI 9 unchanged). No Eidos code change.
 - **FastEdge 36h11: acceptance guards against false detections.** The 36h11
