@@ -242,13 +242,22 @@ unsafe fn adaptive_mean_radius3_offset_threshold_row_compact_runs_shrn_core<cons
     };
     let offset_term = vdupq_n_u16(offset_term);
     // The foreground mask of the 16 pixels at `x`, one byte per pixel.
-    // Callers keep `x + 16 <= interior_end`, so the column sums read
-    // (`x - 3 .. x + 21`) and the source block stay inside the row.
+    // Callers keep `x >= 3` and `x + 16 <= interior_end`, so the column sums
+    // read (`x - 3 .. x + 19`) and the source block stay inside the row.
+    // Each eight-lane window sum adds seven unaligned loads, one per column
+    // offset: the A76 issues two loads a cycle beside its two vector pipes,
+    // so this takes fewer vector operations than building the sums from
+    // three aligned loads with lane extracts.
     let mut block_mask = |x: usize| {
-        let c0 = vld1q_u16(column_sums.as_ptr().add(x - 3));
-        let c1 = vld1q_u16(column_sums.as_ptr().add(x + 5));
-        let c2 = vld1q_u16(column_sums.as_ptr().add(x + 13));
-        let (lo_window, hi_window) = sum7_pair_u16(c0, c1, c2);
+        let column = column_sums.as_ptr().add(x - 3);
+        let window = |at: usize| {
+            let load = |k: usize| vld1q_u16(column.add(at + k));
+            vaddq_u16(
+                vaddq_u16(vaddq_u16(load(0), load(1)), vaddq_u16(load(2), load(3))),
+                vaddq_u16(vaddq_u16(load(4), load(5)), load(6)),
+            )
+        };
+        let (lo_window, hi_window) = (window(0), window(8));
         let src = load_src(x);
         let src_lo = vmlaq_n_u16(offset_term, vmovl_u8(vget_low_u8(src)), 49);
         let src_hi = vmlaq_n_u16(offset_term, vmovl_u8(vget_high_u8(src)), 49);
@@ -257,7 +266,8 @@ unsafe fn adaptive_mean_radius3_offset_threshold_row_compact_runs_shrn_core<cons
         } else {
             (vcgtq_u16(src_lo, lo_window), vcgtq_u16(src_hi, hi_window))
         };
-        vcombine_u8(vqmovn_u16(mask_lo), vqmovn_u16(mask_hi))
+        // Lanes are all ones or zeros, so their even bytes are the mask.
+        vuzp1q_u8(vreinterpretq_u8_u16(mask_lo), vreinterpretq_u8_u16(mask_hi))
     };
     let mut x = RADIUS;
     // Four blocks per emission: their masks go to one 64-bit word (bit `k`

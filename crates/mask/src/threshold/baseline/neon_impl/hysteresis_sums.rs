@@ -291,34 +291,6 @@ unsafe fn sum7_u16(
     )
 }
 
-/// The seven-wide window sums of two adjacent eight-lane blocks: lane `i`
-/// of the first result sums `c[i..i + 7]` and of the second `c[8 + i..15 +
-/// i]`, where `a`, `b` and `c` hold `c[0..8]`, `c[8..16]` and `c[16..24]`.
-/// The same sums as two [`sum7_ext_u16`] calls (no lane overflows), from
-/// shared pair and quad sums: 18 vector operations instead of 24.
-#[inline(always)]
-unsafe fn sum7_pair_u16(
-    a: uint16x8_t,
-    b: uint16x8_t,
-    c: uint16x8_t,
-) -> (uint16x8_t, uint16x8_t) {
-    // Pair sums: lane i holds c[i] + c[i + 1] for each block. The third
-    // block's pairs are only read in lanes 0..4, which need c[16..21].
-    let pair_a = vaddq_u16(a, vextq_u16::<1>(a, b));
-    let pair_b = vaddq_u16(b, vextq_u16::<1>(b, c));
-    let pair_c = vaddq_u16(c, vextq_u16::<1>(c, c));
-    // c[i..i + 4] + c[i + 4..i + 6] + c[i + 6].
-    let low = vaddq_u16(
-        vaddq_u16(pair_a, vextq_u16::<2>(pair_a, pair_b)),
-        vaddq_u16(vextq_u16::<4>(pair_a, pair_b), vextq_u16::<6>(a, b)),
-    );
-    let high = vaddq_u16(
-        vaddq_u16(pair_b, vextq_u16::<2>(pair_b, pair_c)),
-        vaddq_u16(vextq_u16::<4>(pair_b, pair_c), vextq_u16::<6>(b, c)),
-    );
-    (low, high)
-}
-
 #[inline(always)]
 unsafe fn sum7_ext_u16(a: uint16x8_t, b: uint16x8_t) -> uint16x8_t {
     sum7_u16(

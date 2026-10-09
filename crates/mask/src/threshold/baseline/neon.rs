@@ -11,9 +11,9 @@ use core::arch::aarch64::{
     vgetq_lane_s16, vgetq_lane_u16, vgetq_lane_u64, vld1_u8, vld1q_u8, vld1q_u16, vld1q_u32,
     vld2q_u8, vmlal_n_u16, vmlaq_n_u16, vmovl_u8, vmovl_u16, vmull_u16, vmulq_u16, vmulq_u32,
     vorrq_u8, vpaddq_u8, vqmovn_u16, vqmovn_u32, vreinterpret_u64_u8, vreinterpretq_s16_u16,
-    vreinterpretq_u16_s16, vreinterpretq_u16_u8, vreinterpretq_u64_u8, vshlq_n_u16, vshrn_n_u16,
-    vst1_u8, vst1q_u8, vst1q_u16, vst1q_u32, vsubl_high_u8, vsubl_u8, vsubq_s16, vsubq_u16,
-    vsubq_u32,
+    vreinterpretq_u8_u16, vreinterpretq_u16_s16, vreinterpretq_u16_u8, vreinterpretq_u64_u8,
+    vshlq_n_u16, vshrn_n_u16, vst1_u8, vst1q_u8, vst1q_u16, vst1q_u32, vsubl_high_u8, vsubl_u8,
+    vsubq_s16, vsubq_u16, vsubq_u32, vuzp1q_u8,
 };
 #[allow(unused_imports)]
 use eidos_core::prelude::*;
