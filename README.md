@@ -84,9 +84,11 @@ cargo doc --workspace --no-deps
     template is in [docs/daedalus.md](docs/daedalus.md#shipping-the-plugin-from-a-product-workspace).
   - **Nodes.** One node per ArUco/AprilTag stage: `eidos:aruco.mask_prep`,
     `.mask_prep_runs`, `.quads`, `.quads_from_runs`, `.decode`, `.validate`,
-    `.refine`, `.pose` (tag pose through the calibration's pinhole or fisheye
-    lens model, with both IPPE solutions and the ambiguity), `.field_pose`
-    (one camera and robot pose from every tag of a field layout); the
+    `.refine`, `.pose` (tag pose through the camera's pinhole or fisheye
+    lens model, with both IPPE solutions and the ambiguity),
+    `.multi_tag_pose` (one camera pose in the caller's reference frame from
+    every tag whose pose is known); the camera comes in as one
+    `eidos:camera_calibration` value; the
     detector node groups `eidos:detectors.aruco` and
     `eidos:detectors.apriltag`; their tracked variants
     `eidos:detectors.aruco_tracked` and `eidos:detectors.apriltag_tracked`
@@ -103,13 +105,14 @@ cargo doc --workspace --no-deps
   - **Type keys** (a stable contract): `eidos:mask`, `eidos:runs`,
     `eidos:quads`, `eidos:detections`, `eidos:rejected_markers`,
     `eidos:refined_corners`, `eidos:tag_poses`, `eidos:tag_pose_solutions`,
-    `eidos:field_layout`, `eidos:field_pose`, and one per catalog port
+    `eidos:camera_calibration`, `eidos:camera_extrinsics`,
+    `eidos:known_tag_poses`, `eidos:multi_tag_pose`, and one per catalog port
     kind (`eidos:contours`, `eidos:components`, `eidos:histogram`, ...).
   - **Templates.** `eidos::daedalus::templates` builds the detector graph
     (`detector_graph`, `detector_document`) and the one-node group graph
     (`detector_group_graph`, `detector_group_document`) as Daedalus graphs or
-    `GraphDocument`s; the detector graph takes optional tag pose and field
-    pose tails; `detector_group_graph_for(registry, dictionary,
+    `GraphDocument`s; the detector graph takes optional tag pose and
+    multi-tag pose tails, with the camera as a constant or a held host input; `detector_group_graph_for(registry, dictionary,
     SearchMode)` picks the full or the tracked group with one value.
 
   See [docs/daedalus.md](docs/daedalus.md) for the node catalog, parameters

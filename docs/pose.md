@@ -1,4 +1,4 @@
-# Tag and field pose
+# Tag and multi-tag camera pose
 
 How Eidos turns marker corners into poses, through a pinhole or fisheye
 lens, and how well it does against synthetic ground truth and OpenCV.
@@ -27,7 +27,7 @@ lens, and how well it does against synthetic ground truth and OpenCV.
    axis-angle and translation), minimising the pixel residuals of the
    corners *projected through the same lens model*, with analytic
    Jacobians: `refine_pose_lm` (L2 for a tag; Huber or Cauchy for the
-   field solve). Noise is isotropic in the distorted image, not in the
+   multi-tag solve). Noise is isotropic in the distorted image, not in the
    undistorted one, so this is the maximum-likelihood pose for Gaussian
    corner noise.
 4. **Report.** `solve_square_pnp` returns `SquarePoseSolution`: the better
@@ -39,16 +39,33 @@ lens, and how well it does against synthetic ground truth and OpenCV.
 Nothing allocates: the square solver works on arrays and the refinement
 streams its 6x6 normal equations over the caller's slices.
 
-### Frames
+### Frames and naming
 
-- Tag frame (`square_object_corners`): origin at the marker centre, `x`
-  along the top edge (corner 0 to 1), `y` down the left edge (corner 0 to
-  3), `z = x × y` into the marker. Corner 0 is the marker's top-left
-  (`crates/aruco/src/corner_order.rs`). OpenCV's `SOLVEPNP_IPPE_SQUARE`
-  frame has `y` up and `z` out of the marker: `R_eidos = R_opencv * diag(1, -1, -1)`, same translation.
-- Camera frame: the optical one, `x` right, `y` down, `z` forward.
-- Poses are `camera_from_object` (`Se3Transform`): a point `p` of the
-  object is `R p + t` in the camera.
+Transforms are named `a_from_b`: a point `p` of frame `b` is `R p + t` in
+frame `a` (`Se3Transform`, rotation `R`, translation `t`). Composition
+reads right to left: `a_from_c = a_from_b * b_from_c`.
+
+- **Camera (optical) frame**: origin at the camera centre, `+X` right in
+  the image, `+Y` down in the image, `+Z` forward, out of the lens along
+  the optical axis. A camera-frame point `(x, y, z)` with `z > 0` projects
+  to `u = fx x/z + skew y/z + cx`, `v = fy y/z + cy` before distortion
+  (`project_camera_point_with_jacobian`).
+- **Tag (object) frame** (`square_object_corners(side)`): origin at the
+  centre of the marker's black square; `+X` along the marker's top edge,
+  from corner 0 to corner 1 (to the right as the marker is printed);
+  `+Y` down the marker's left edge, from corner 0 to corner 3; `+Z = X × Y`
+  into the marker, away from its printed face. The marker faces `-Z`: a
+  camera sees the face when the camera lies on the tag's `-Z` side.
+- **Corner order**: corner 0 is the marker's top-left as printed, then
+  clockwise as seen from the front: 0 `(-s/2, -s/2, 0)` top-left, 1
+  `(+s/2, -s/2, 0)` top-right, 2 `(+s/2, +s/2, 0)` bottom-right, 3
+  `(-s/2, +s/2, 0)` bottom-left, with `s` the side
+  (`crates/aruco/src/corner_order.rs`; detections report this order).
+- A tag pose is `camera_from_tag`. Seen head-on with the marker upright,
+  its rotation is the identity: the tag's `+X`, `+Y`, `+Z` are the
+  camera's.
+- OpenCV's `SOLVEPNP_IPPE_SQUARE` object frame has `y` up and `z` out of
+  the marker: `R_eidos = R_opencv * diag(1, -1, -1)`, same translation.
 
 ### Uncalibrated
 
@@ -56,38 +73,64 @@ Pose needs the intrinsics. `CameraCalibration::status()` is
 `CalibrationStatus::Uncalibrated` when `fx` or `fy` is not positive and
 finite, or any other camera value is not finite. Then nothing is solved
 and nothing is assumed: `solve_square_pnp` returns `None`,
-`TagPoseSolutions::status` and `FieldPose::status` say `Uncalibrated` with
-no poses, and `TagPoseEstimator::apply` / `apply_refined_into` (whose
-`TagPoses` carry no status) return an error. The Daedalus pose nodes
-default `fx` and `fy` to 0, so an unconfigured node reports `uncalibrated`
-in its `solutions` / `field_pose` output. There is no angle-only or
+`TagPoseSolutions::status` and `MultiTagPose::status` say
+`Uncalibrated` with no poses, and `TagPoseEstimator::apply` /
+`apply_refined_into` (whose `TagPoses` carry no status) return an error.
+The Daedalus pose nodes solve only with a `camera` input; without one they
+report `uncalibrated`, and with a camera whose `width` / `height` differ
+from the frame's they report `image_size_mismatch`
+(`CalibrationStatus::ImageSizeMismatch`). There is no angle-only or
 relative output while uncalibrated.
 
-## Field pose
+## Camera pose from known tag poses
 
-`FieldPoseSolver` (and `eidos_aruco::FieldPoseEstimator` on detections)
-solves one camera pose from every seen tag of a `FieldLayout`, where each
-tag has an id, an edge length and `field_from_tag` (tag frame above):
+`MultiTagPoseSolver` (and `eidos_aruco::MultiTagPoseEstimator` on
+detections) solves one camera pose in a reference frame the caller
+defines, from every seen tag whose pose in that frame is known.
+
+**Input.** `KnownTagPoses { tags }`, each a `KnownTag { id, side,
+reference_from_tag }`:
+
+- `side`: the edge length of the marker's black square, in the reference
+  frame's length unit. Translations come out in the same unit.
+- `reference_from_tag`: the tag frame above in the reference frame. The
+  tag's corner `i` is at `reference_from_tag * square_object_corners(side)[i]`
+  (`KnownTag::reference_corners`). For a tag whose printed face looks
+  along the reference direction `n`, the third column of the rotation (the
+  tag's `+Z`) is `-n`; the first column is the direction of the marker's
+  top edge, left to right as seen from the front, and the second points
+  down the marker.
+
+**Solve.**
 
 1. every known tag is solved on its own (both poses);
-2. each tag's two poses become camera hypotheses, scored on the corners
-   of all tags with a truncated squared error; the best few distinct ones
-   are refined on all corners with a Cauchy loss (scale: the inlier
-   threshold), stopping once one explains every tag;
+2. each tag's two poses become camera hypotheses
+   (`camera_from_reference = camera_from_tag * inverse(reference_from_tag)`),
+   scored on the corners of all tags with a truncated squared error; the
+   best few distinct ones are refined on all corners with a Cauchy loss
+   (scale: the inlier threshold), stopping once one explains every tag;
 3. the best is refined with a Huber loss on the tags it explains; a tag
    whose corners stay off by more than `inlier_threshold_px` (root mean
-   square) is an outlier; repeated until the inlier set settles;
-4. `FieldPose` reports `camera_from_field`, `field_from_camera` (the
-   camera's position is its translation), `field_from_robot` when given
-   `CameraExtrinsics` (`robot_from_camera`, or `from_body_pose` for a
-   forward-left-up camera body frame), the inlier error and count, the
-   ambiguity (one tag: its own; more: the error ratio to the best
-   hypothesis rotated more than 5 degrees away), and per tag its own
-   solution, its pose implied by the joint solve, its error under it and
-   whether it was an inlier.
+   square) is an outlier; repeated until the inlier set settles.
 
-`FieldLayout::parse_text` reads one `tag <id> <side> <x> <y> <z> <qw> <qx>
-<qy> <qz>` line per tag (`#` comments); the core API is the typed layout.
+**Result.** `MultiTagPose`:
+
+- `camera_from_reference` and its inverse `reference_from_camera` (the
+  camera's optical frame in the reference frame: the camera's position is
+  its translation, its optical axis the third column of its rotation);
+- `reference_from_rig` when the solve had `CameraExtrinsics {
+  rig_from_camera }`, the camera's known pose on the body it is fixed to
+  (`reference_from_rig = reference_from_camera * inverse(rig_from_camera)`).
+  `CameraExtrinsics::from_flu_pose` takes the camera's pose given in a
+  forward-left-up convention (`+X` forward along the optical axis, `+Y`
+  left, `+Z` up) and composes `flu_from_optical()`, the optical frame in
+  that convention (optical `+X` is `-Y`, optical `+Y` is `-Z`, optical
+  `+Z` is `+X`);
+- the inlier error and count, the ambiguity (one tag: its own; more: the
+  error ratio to the best hypothesis rotated more than 5 degrees away),
+  the counts of unknown and unsolved tags, and per tag its own solution,
+  its pose implied by the joint solve (`camera_from_reference *
+  reference_from_tag`), its error under it and whether it was an inlier.
 
 ## Accuracy
 
@@ -99,9 +142,9 @@ noise-free poses recovered to 1e-6 degrees; noisy poses within the
 expected error; refinement in the distorted image fitting the pixels
 better than the undistorted IPPE pose and recovering the truth better on
 average; the flip reported with a low ambiguity when the view is oblique
-and a high one when it is not; the field pose at the joint optimum with
-several tags, a misplaced tag rejected as an outlier, unknown ids
-ignored, the robot pose through the mount; and the uncalibrated status.
+and a high one when it is not; the multi-tag pose at the joint optimum with
+several tags, a misplaced known tag rejected as an outlier, unknown ids
+ignored, the rig pose through the extrinsics; and the uncalibrated status.
 
 `crates/calibration/examples/pnp_opencv_compare.rs` compares with OpenCV
 5.0 (`tools/opencv_pose_reference.cpp`) on the same 6000 synthetic
@@ -154,7 +197,7 @@ Host (x86-64, one loaded core, `taskset -c 4`), mean per call:
 | pinhole tag, IPPE + refinement of both poses | 6.7 to 9.5 us | 42 to 80 us (+ `solvePnPRefineLM`, one pose) |
 | fisheye tag, IPPE only | 1.6 to 1.9 us | 9.3 us (undistort + IPPE_SQUARE) |
 | fisheye tag, IPPE + refinement of both poses | 9.4 to 10.8 us | 43 to 83 us (+ refineLM, one pose) |
-| fisheye field pose, 1 / 2 / 4 / 8 tags | 28 to 31 / 66 to 75 / 106 to 158 / 214 to 298 us | |
+| fisheye multi-tag pose, 1 / 2 / 4 / 8 tags | 28 to 31 / 66 to 75 / 106 to 158 / 214 to 298 us | |
 
 The ranges span repeated runs on the loaded host.
 
@@ -165,7 +208,7 @@ No calibration exists for the recorded frames, so these runs
 with its pose tail) check robustness and plausibility only, with
 **assumed** calibrations; they are not accuracy.
 
-- Robot video (2042 frames of 1280x800 grey, AprilTag 36h11), assumed
+- A recorded video (2042 frames of 1280x800 grey, AprilTag 36h11), assumed
   equidistant fisheye `fx = fy = 560`, centred, no distortion, 0.165 m
   tags: 3531 detections, all solved, none non-finite; reprojection error
   p50 0.18 px, p99 0.98 px (the alternative pose: p50 1.27 px); ambiguity
@@ -201,11 +244,10 @@ accuracy numbers:
    axis (0 to 70 degrees, including the edge of the fisheye) times 2 tag
    tilts (0 and 45 degrees), 10 frames each, with the camera-to-tag
    distance and angle measured by tape or laser (about 2 mm, 0.5 degrees).
-3. **Field layout.** At least four tags at surveyed positions (a total
-   station, or tape against two fixed walls), the layout written as
-   `tag <id> <side> <x> <y> <z> <qw> <qx> <qy> <qz>`, and 3 to 5 camera
-   positions measured the same way, for the field pose and its outlier
-   handling.
-4. **Mount.** For the robot pose, the camera's position and orientation
-   on the robot, measured from a reference point on the robot, plus one
-   capture of a tag at a measured robot pose.
+3. **Known tag poses.** At least four tags at surveyed poses (a total
+   station, or tape against two fixed walls) in one reference frame, and
+   3 to 5 camera poses measured the same way, for the multi-tag pose and
+   its outlier handling.
+4. **Extrinsics.** For the rig pose, the camera's position and
+   orientation on its rig, measured from a reference point on the rig,
+   plus one capture of a tag at a measured rig pose.
