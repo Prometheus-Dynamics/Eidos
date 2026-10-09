@@ -216,6 +216,7 @@ fn tracked_frames_report_what_full_search_reports_without_allocating() {
     let mut tracked_frames = 0;
     let mut seen_tracked = 0;
     let (mut started, mut dropped) = (0, 0);
+    let mut recovery_passes = 0;
     for (index, frame) in frames.iter().enumerate() {
         let full_report = run(&mut full, frame, &mut full_out);
         assert!(full_report.plan.full_search.is_some());
@@ -226,7 +227,11 @@ fn tracked_frames_report_what_full_search_reports_without_allocating() {
         if report.plan.full_search.is_none() {
             tracked_frames += 1;
             assert!(report.rois > 0, "frame {index}");
-            assert!(report.level_pixels < u64::from(WIDTH * HEIGHT / 4) / 2);
+            // Windows only: well under the level, also with a recovery pass
+            // (widened windows around the markers that left).
+            let limit = if report.recovery_pass { 1 } else { 2 };
+            assert!(report.level_pixels < u64::from(WIDTH * HEIGHT / 4) / limit);
+            recovery_passes += usize::from(report.recovery_pass);
             seen_tracked += tracked_out.validated.kept.items.len();
             // Every tracked detection is a full-search detection, bit for
             // bit; new markers may wait for the next full search.
@@ -244,6 +249,8 @@ fn tracked_frames_report_what_full_search_reports_without_allocating() {
     assert!(tracked_frames > FRAMES / 2, "{tracked_frames}");
     assert!(seen_tracked > tracked_frames, "{seen_tracked}");
     assert!(started >= 4 && dropped >= 2, "{started} {dropped}");
+    // Markers that leave are searched for in widened windows first.
+    assert!(recovery_passes > 0, "{recovery_passes}");
 
     // Pass 2, warmed up: the same stream again, tracks starting and ending,
     // tracked and full frames, without one allocation.

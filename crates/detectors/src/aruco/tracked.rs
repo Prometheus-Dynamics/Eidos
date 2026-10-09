@@ -32,11 +32,17 @@
 //!   sized so a tracked tag's border lies well inside, and the robot-video
 //!   check in `docs/stage-timing.md` measures 0 extra detections;
 //! - **misses**: a tag whose motion since its last sighting stays within
-//!   the window margin is found; one that left its window is missed on that
-//!   frame and the next frame is a full search
-//!   ([`LossSearch::NextFrame`]), or this frame is searched again in full
-//!   ([`LossSearch::SameFrame`]): a tag full search keeps finding is missed
-//!   for at most one frame, or never;
+//!   the window margin is found. With [`LossSearch::Recover`] (the default)
+//!   one that left its window is searched for the same frame in a widened
+//!   window around its track only (found there, it is not missed; a
+//!   recovery window is exact like any window), and if that fails the next
+//!   frame is a full search once the track has `loss_full_search_after`
+//!   (1) blind misses: a tag full search keeps finding is missed for at
+//!   most one frame. A miss with an undecodable candidate quad at the
+//!   prediction is not blind (full search fails on the same quad), so a
+//!   tag that jumped while a lookalike quad sat at its prediction is the
+//!   one way to a longer miss. [`LossSearch::NextFrame`] searches in full
+//!   after every miss, [`LossSearch::SameFrame`] repeats the frame in full;
 //! - **new tags** are found by the next full search, at most
 //!   `full_search_every - 1` frames after they appear, or sooner (the
 //!   change cue, a loss, a request, or a window that already covers them);
@@ -146,6 +152,17 @@ pub struct TrackedFrameReport {
     pub candidate_quads: usize,
     /// The change measure of the frame, when the cue runs.
     pub change: Option<f32>,
+    /// A recovery pass ran ([`LossSearch::Recover`]): widened windows
+    /// around the tracks the tracked pass missed.
+    pub recovery_pass: bool,
+    /// Windows of the recovery pass (after merging).
+    pub recovery_rois: usize,
+    /// Detections the recovery pass added.
+    pub recovered: usize,
+    /// Missed tracks whose recovery window held a candidate quad at the
+    /// prediction that did not decode: full search fails on it too, so
+    /// these misses do not bring on a full search.
+    pub unreadable: usize,
     pub update: TrackUpdate,
     /// Live tracks after the update.
     pub tracks: usize,
@@ -169,6 +186,8 @@ pub struct TrackedTagDetector {
     decoded_corners: RefinedCorners,
     /// Windows of the current tracked frame on the level.
     rois: Vec<FrameRoi>,
+    /// Detections of the recovery pass, before they join the output.
+    recovered: TrackedTagOutput,
 }
 
 impl TrackedTagDetector {
@@ -190,6 +209,7 @@ impl TrackedTagDetector {
             decoded: ArucoDetections::default(),
             decoded_corners: RefinedCorners::default(),
             rois: Vec::with_capacity(max_tracks),
+            recovered: TrackedTagOutput::default(),
         }
     }
 
@@ -250,6 +270,22 @@ impl TrackedTagDetector {
             report.level_pixels = self.search_windows(args.level, level_size, frame_size)?;
             report.rois = self.rois.len();
             self.decode_chain(args.frame, level_size, frame_size, out)?;
+            if tracking.loss_search == LossSearch::Recover
+                && self.tracker.fill_recovery_rois(detection_pairs(out)) > 0
+            {
+                // Widened windows around the missed tracks only; the
+                // found tracks keep what the tracked pass gave them.
+                report.recovery_pass = true;
+                report.level_pixels += self.search_windows(args.level, level_size, frame_size)?;
+                report.recovery_rois = self.rois.len();
+                report.rois += self.rois.len();
+                let mut recovered = core::mem::take(&mut self.recovered);
+                let result = self.decode_chain(args.frame, level_size, frame_size, &mut recovered);
+                report.recovered = merge_new_detections(out, &recovered);
+                self.recovered = recovered;
+                result?;
+                report.unreadable = self.mark_unreadable_tracks();
+            }
             let found = self.tracker.all_tracks_found(detection_pairs(out));
             if !found && tracking.loss_search == LossSearch::SameFrame {
                 self.tracker
@@ -267,6 +303,31 @@ impl TrackedTagDetector {
         report.plan = self.tracker.plan();
         report.tracks = self.tracker.tracks().len();
         Ok(report)
+    }
+
+    /// After a recovery pass: marks every recovery track with a candidate
+    /// quad of the recovery pass (`subpixel`, full-frame corners) at its
+    /// predicted centre (within half a side, side ratio 0.6 to 1.6), which
+    /// therefore did not decode or validate. Returns how many.
+    fn mark_unreadable_tracks(&mut self) -> usize {
+        let mut marked = 0;
+        for k in 0..self.tracker.rois().len() {
+            let track = self.tracker.rois()[k].track;
+            let Some((expected, side)) = self.tracker.predicted_centre_side(track) else {
+                continue;
+            };
+            let present = self.subpixel.items.iter().any(|quad| {
+                let (x, y) = quad_centre(&quad.corners);
+                let ratio = quad_side(&quad.corners) / side.max(1.0);
+                ((x - expected.x).powi(2) + (y - expected.y).powi(2)).sqrt() <= 0.5 * side
+                    && (0.6..=1.6).contains(&ratio)
+            });
+            if present {
+                self.tracker.mark_unreadable(track);
+                marked += 1;
+            }
+        }
+        marked
     }
 
     fn search_full(&mut self, level: &FrameLease, size: (u32, u32)) -> EidosResult<u64> {
@@ -371,6 +432,62 @@ impl TrackedTagDetector {
             &mut out.refined,
         )
     }
+}
+
+/// Appends to `out` the detections of `extra` that `out` does not already
+/// hold (same id, centre within half a side); returns how many. A window
+/// overlapping an earlier one finds its tags again, bit for bit, so the
+/// first copy stays.
+fn merge_new_detections(out: &mut TrackedTagOutput, extra: &TrackedTagOutput) -> usize {
+    let mut added = 0;
+    for (k, detection) in extra.validated.kept.items.iter().enumerate() {
+        let (Some(corners), Some(refined)) =
+            (extra.corners.items.get(k), extra.refined.items.get(k))
+        else {
+            continue;
+        };
+        let c = quad_centre(&refined.corners);
+        let side = quad_side(&refined.corners);
+        let known = out
+            .validated
+            .kept
+            .items
+            .iter()
+            .zip(&out.refined.items)
+            .any(|(d, r)| {
+                let o = quad_centre(&r.corners);
+                d.id == detection.id
+                    && ((o.0 - c.0).powi(2) + (o.1 - c.1).powi(2)).sqrt() < 0.5 * side
+            });
+        if known {
+            continue;
+        }
+        out.validated.kept.items.push(*detection);
+        out.corners.items.push(*corners);
+        out.refined.items.push(*refined);
+        added += 1;
+    }
+    out.validated
+        .rejected
+        .extend_from_slice(&extra.validated.rejected);
+    added
+}
+
+fn quad_centre(corners: &[eidos_aruco::PointF; 4]) -> (f32, f32) {
+    (
+        corners.iter().map(|p| p.x).sum::<f32>() * 0.25,
+        corners.iter().map(|p| p.y).sum::<f32>() * 0.25,
+    )
+}
+
+fn quad_side(corners: &[eidos_aruco::PointF; 4]) -> f32 {
+    (0..4)
+        .map(|k| {
+            let (a, b) = (corners[k], corners[(k + 1) % 4]);
+            ((a.x - b.x).powi(2) + (a.y - b.y).powi(2)).sqrt()
+        })
+        .sum::<f32>()
+        * 0.25
 }
 
 /// `(id, refined corners)` of the kept detections.
