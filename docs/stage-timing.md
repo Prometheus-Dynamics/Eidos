@@ -367,9 +367,23 @@ minimum of three passes, µs p50, sub-steps from the timed build): quads
 bounds 13.8 → 4.0, paint 33.7 → 15.9; trace (70), Douglas-Peucker (47),
 hull and extract are unchanged.
 
-**CM5.** The set (main, each step, the branch, the timed builds and the
-default builds, two video halves, three interleaved rounds) is built to
-be measured; its numbers go here.
+**CM5** (NEON + `simd` and the portable default build, both halves of the
+36h11 test recording, three interleaved rounds, p50 ms; every step's
+detections identical to main):
+
+| Build | mask | quads | pipeline p50 / p99 |
+| --- | --- | --- | --- |
+| NEON + `simd`, main | 0.317 | 0.391 | 0.829 / 1.021 |
+| after the mask rows | 0.266 | 0.394 | 0.783 / 0.970 |
+| after the run quads | 0.276 | 0.358 | 0.755 / 0.928 |
+| the branch | 0.277 | 0.359 | 0.757 / 0.937 |
+| portable, main | 1.101 | 0.394 | 1.618 / 1.847 |
+| portable, the branch | 0.400 | 0.359 | 0.880 / 1.058 |
+
+Half A; half B is within 0.02 ms. Full search is 9% faster with NEON and
+46% faster in the portable build. The NEON window sums leave the mask flat
+against the run-quads step; they stay because they also end the read past
+the column sums that the mask-rows step's overlap block made on every row.
 
 **Tried and left out** (no gain on the host, or not exact):
 
