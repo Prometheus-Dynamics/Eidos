@@ -81,7 +81,7 @@ impl Default for TrackArgs {
 
 pub(crate) const TRACK_USAGE: &str = "[--track] [--full-every N[,N...]] [--roi-margin PX] \
 [--roi-margin-side F] [--roi-margin-velocity F] [--max-tracks N] [--max-missed N] \
-[--loss-search off|next|same] [--change-threshold T] [--change-step PX] \
+[--loss-search off|next|same|recover] [--recovery-scale F] [--loss-full-after K] [--end-leaving on|off] [--change-threshold T] [--change-step PX] \
 [--prediction velocity|position] [--track-log OUT.csv] [--track-check] [--regime-px SLOW,FAST]";
 
 /// Parses one `--track` option; `false` when `arg` is not one.
@@ -113,7 +113,17 @@ pub(crate) fn parse_track_arg(
                 "off" => LossSearch::Off,
                 "next" => LossSearch::NextFrame,
                 "same" => LossSearch::SameFrame,
+                "recover" => LossSearch::Recover,
                 other => return Err(format!("unknown --loss-search {other}").into()),
+            }
+        }
+        "--recovery-scale" => tracking.recovery_margin_scale = value(arg)?.parse()?,
+        "--loss-full-after" => tracking.loss_full_search_after = value(arg)?.parse()?,
+        "--end-leaving" => {
+            tracking.end_tracks_leaving_frame = match value(arg)?.as_str() {
+                "on" => true,
+                "off" => false,
+                other => return Err(format!("--end-leaving takes on|off, not {other}").into()),
             }
         }
         "--change-threshold" => tracking.change_threshold = value(arg)?.parse()?,
@@ -170,6 +180,7 @@ struct RegimeStats {
     latencies: Vec<usize>,
     refined_error: Vec<f64>,
     tracked_ms: Vec<f64>,
+    research_ms: Vec<f64>,
     full_ms: Vec<f64>,
     all_ms: Vec<f64>,
 }
@@ -211,10 +222,17 @@ struct Tracked {
     decoded_error: Vec<f64>,
     exact: usize,
     tracked_ms: Vec<f64>,
+    /// Tracked frames that ran a recovery pass.
+    research_ms: Vec<f64>,
     full_ms: Vec<f64>,
     all_ms: Vec<f64>,
     reasons: BTreeMap<FullSearchReason, usize>,
     escalated: usize,
+    recovery_passes: usize,
+    recovery_rois: usize,
+    recovered: usize,
+    unreadable: usize,
+    left_frame: usize,
     rois: usize,
     tracked_pixels: u64,
     tracked_frames: usize,
@@ -269,10 +287,16 @@ impl TrackBench {
                     decoded_error: Vec::new(),
                     exact: 0,
                     tracked_ms: Vec::new(),
+                    research_ms: Vec::new(),
                     full_ms: Vec::new(),
                     all_ms: Vec::new(),
                     reasons: BTreeMap::new(),
                     escalated: 0,
+                    recovery_passes: 0,
+                    recovery_rois: 0,
+                    recovered: 0,
+                    unreadable: 0,
+                    left_frame: 0,
                     rois: 0,
                     tracked_pixels: 0,
                     tracked_frames: 0,
@@ -377,13 +401,24 @@ impl TrackBench {
             let ms = start.elapsed().as_secs_f64() * 1e3;
             tracked.all_ms.push(ms);
             tracked.regimes[r].all_ms.push(ms);
+            let research = report.recovery_pass && report.plan.full_search.is_none();
             match report.plan.full_search {
+                None if research => tracked.regimes[r].research_ms.push(ms),
                 None => tracked.regimes[r].tracked_ms.push(ms),
                 Some(_) => tracked.regimes[r].full_ms.push(ms),
             }
+            tracked.recovery_passes += usize::from(report.recovery_pass);
+            tracked.recovery_rois += report.recovery_rois;
+            tracked.recovered += report.recovered;
+            tracked.unreadable += report.unreadable;
+            tracked.left_frame += report.update.left_frame;
             match report.plan.full_search {
                 None => {
-                    tracked.tracked_ms.push(ms);
+                    if research {
+                        tracked.research_ms.push(ms);
+                    } else {
+                        tracked.tracked_ms.push(ms);
+                    }
                     tracked.tracked_frames += 1;
                     tracked.rois += report.rois;
                     tracked.tracked_pixels += report.level_pixels;
@@ -633,6 +668,14 @@ impl Tracked {
             self.escalated,
             self.overflow
         );
+        println!(
+            "track recovery passes {} (windows {})  recovered {}  unreadable {}  ended_leaving_frame {}",
+            self.recovery_passes,
+            self.recovery_rois,
+            self.recovered,
+            self.unreadable,
+            self.left_frame
+        );
         let reasons: Vec<String> = self
             .reasons
             .iter()
@@ -698,6 +741,7 @@ impl Tracked {
         println!("track timing (ms per frame, this machine):");
         for (name, values) in [
             ("tracked", &mut self.tracked_ms),
+            ("research", &mut self.research_ms),
             ("full", &mut self.full_ms),
             ("all", &mut self.all_ms),
         ] {
@@ -770,7 +814,7 @@ impl Tracked {
                 )
             };
             println!(
-                "track regime {:<7} frames {} (tracked {})  matched {}  extra {}  misses {}  longest_miss_run {}  latency max {} (n {})  corner_error {}  ms p50/p99 tracked {} full {} all {}",
+                "track regime {:<7} frames {} (tracked {})  matched {}  extra {}  misses {}  longest_miss_run {}  latency max {} (n {})  corner_error {}  ms p50/p99 tracked {} research {} full {} all {}",
                 regime.name(),
                 stats.frames,
                 stats.tracked_frames,
@@ -782,6 +826,7 @@ impl Tracked {
                 stats.latencies.len(),
                 error,
                 ms_summary(&mut stats.tracked_ms),
+                ms_summary(&mut stats.research_ms),
                 ms_summary(&mut stats.full_ms),
                 ms_summary(&mut stats.all_ms),
             );
