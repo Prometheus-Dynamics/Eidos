@@ -6,6 +6,8 @@ The format is based on Keep a Changelog and Eidos follows Semantic Versioning.
 
 ## [Unreleased]
 
+- **Examples: `eidos_detect_image` builds again.** `eidos-examples` enables the `aruco`, `detectors`, `temporal` and `io` features of `eidos` in its own dependency (the workspace entry keeps `default-features = false`), so `cargo build -p eidos-examples --bin eidos_detect_image --release --features csv,rayon` no longer fails on unresolved `eidos::aruco`, `draw` and `io` imports.
+- **Daedalus:** locked to Daedalus `dev` 66659f7 (smaller `#[node]` expansions; plugin ABI 9 unchanged). No Eidos code change.
 - **FastEdge 36h11: acceptance guards against false detections.** The 36h11
   path of `LiveFastedgeDetector` now rejects a quad whose mean side is over a
   quarter of the shorter frame side, a quad whose border does not stand out
