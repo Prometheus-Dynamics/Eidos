@@ -8,6 +8,12 @@ on:
       - master
   pull_request:
 
+env:
+  # Tests build the workspace crates at opt-level 1 (Cargo.toml keeps 0 for
+  # local edit-build loops): most of CI's time is running the image tests,
+  # which opt-level 0 slows 5-15x. Debug assertions and overflow checks stay on.
+  CARGO_PROFILE_TEST_OPT_LEVEL: "1"
+
 jobs:
   workspace:
     runs-on: ubuntu-latest
@@ -63,28 +69,14 @@ jobs:
         run: cargo doc --workspace --no-deps
 
   desktop-feature-matrix:
+    # One job, one target dir: the eight x86 benchmark profiles share every
+    # dependency and every Eidos crate a feature does not touch, where eight
+    # matrix jobs rebuilt (and cached) the whole tree eight times.
     runs-on: ubuntu-latest
     timeout-minutes: 45
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - profile: scalar
-            features: ""
-          - profile: rayon
-            features: rayon
-          - profile: simd
-            features: simd
-          - profile: simd+rayon
-            features: simd,rayon
-          - profile: x86
-            features: x86
-          - profile: x86+rayon
-            features: x86,rayon
-          - profile: x86+simd
-            features: x86,simd
-          - profile: x86+simd+rayon
-            features: x86,simd,rayon
+    env:
+      # The label tests build far longer than they run: opt-level 0 here.
+      CARGO_PROFILE_TEST_OPT_LEVEL: "0"
     steps:
       - name: Checkout
         uses: actions/checkout@v5
@@ -94,24 +86,42 @@ jobs:
 
       - name: Cache Rust artifacts
         uses: Swatinem/rust-cache@v2
-        with:
-          key: desktop-${{ matrix.profile }}
 
-      - name: Check facade and benchmark profile
-        env:
-          EIDOS_FEATURES: ${{ matrix.features }}
+      - name: Check facade and benchmark profile combinations
         run: |
-          feature_args=()
-          if [[ -n "$EIDOS_FEATURES" ]]; then
-            feature_args=(--features "$EIDOS_FEATURES")
+          failed=()
+          for features in \
+            "" \
+            rayon \
+            simd \
+            simd,rayon \
+            x86 \
+            x86,rayon \
+            x86,simd \
+            x86,simd,rayon
+          do
+            echo "::group::profile ${features:-scalar}"
+            feature_args=()
+            if [[ -n "$features" ]]; then
+              feature_args=(--features "$features")
+            fi
+            # Every profile runs even after one fails, as the matrix did.
+            if ! { cargo check --locked --no-default-features --features "std,aruco,detectors,temporal,io,$features" -p eidos &&
+              cargo test --locked --no-default-features "${feature_args[@]}" \
+                -p eidos-benches --bin myra_ops_matrix \
+                implementation_label_tracks_every_backend_feature &&
+              cargo test --locked --no-default-features "${feature_args[@]}" \
+                -p eidos-benches --bin myra_ops_bench \
+                implementation_labels_are_truthful_and_canonical; }
+            then
+              failed+=("${features:-scalar}")
+            fi
+            echo "::endgroup::"
+          done
+          if (( ${#failed[@]} )); then
+            echo "::error::failed profiles: ${failed[*]}"
+            exit 1
           fi
-          cargo check --locked --no-default-features --features "std,aruco,detectors,temporal,io,$EIDOS_FEATURES" -p eidos
-          cargo test --locked --no-default-features "${feature_args[@]}" \
-            -p eidos-benches --bin myra_ops_matrix \
-            implementation_label_tracks_every_backend_feature
-          cargo test --locked --no-default-features "${feature_args[@]}" \
-            -p eidos-benches --bin myra_ops_bench \
-            implementation_labels_are_truthful_and_canonical
 
   non-x86-all-features:
     runs-on: ubuntu-latest

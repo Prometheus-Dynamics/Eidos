@@ -4,6 +4,10 @@ set -euo pipefail
 root_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$root_dir"
 
+# Tests build the workspace crates at opt-level 1, as CI does (Cargo.toml keeps
+# 0 for local edit-build loops); opt-level 0 runs the image tests 5-15x slower.
+export CARGO_PROFILE_TEST_OPT_LEVEL="${CARGO_PROFILE_TEST_OPT_LEVEL:-1}"
+
 echo "==> Checking formatting"
 cargo fmt --check
 

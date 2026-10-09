@@ -11,6 +11,10 @@ set -euo pipefail
 root_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$root_dir"
 
+# Tests build the workspace crates at opt-level 1, as CI does (Cargo.toml keeps
+# 0 for local edit-build loops); opt-level 0 runs the image tests 5-15x slower.
+export CARGO_PROFILE_TEST_OPT_LEVEL="${CARGO_PROFILE_TEST_OPT_LEVEL:-1}"
+
 crates=(eidos-core eidos-scratch eidos-frame eidos-sampling eidos-filter eidos-calibration eidos-geometry eidos-mask eidos-motion eidos-color eidos-contour eidos-draw eidos eidos-nostd-smoke)
 package_args=()
 for crate in "${crates[@]}"; do
@@ -76,7 +80,8 @@ for features in "" "x86,simd"; do
         -- --test-threads=1
 done
 echo "==> smoke op set: no_std and std builds against the same digests"
-cargo test --locked -p eidos-nostd-smoke
-cargo test --locked -p eidos-nostd-smoke --features x86,simd
-cargo test --locked -p eidos-nostd-smoke --features std
+# These rebuild the op crates and run for well under a second: opt-level 0.
+CARGO_PROFILE_TEST_OPT_LEVEL=0 cargo test --locked -p eidos-nostd-smoke
+CARGO_PROFILE_TEST_OPT_LEVEL=0 cargo test --locked -p eidos-nostd-smoke --features x86,simd
+CARGO_PROFILE_TEST_OPT_LEVEL=0 cargo test --locked -p eidos-nostd-smoke --features std
 echo "no_std checks passed"

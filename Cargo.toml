@@ -88,6 +88,19 @@ tracing-subscriber = { version = "0.3.23", default-features = false, features = 
 trybuild = "1.0.121"
 wide = { version = "=1.7.1", default-features = false }
 
+# Debug and test builds: dependencies optimized, line tables only (readable
+# backtraces at half the target dir). The workspace crates stay at
+# opt-level 0 for a fast edit-build loop; CI and its scripts run the tests
+# with `CARGO_PROFILE_TEST_OPT_LEVEL=1`, since at opt-level 0 the image
+# tests run 5-15x slower (most of a CI run, under qemu above all). Debug
+# assertions and overflow checks stay on either way, and release builds
+# are unchanged.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+opt-level = 1
+
 [profile.release]
 opt-level = 3
 lto = "fat"
