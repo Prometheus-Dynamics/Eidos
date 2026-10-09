@@ -301,6 +301,7 @@ fn measure_luma_sampling(
                 height: rows.len(),
             };
             let sampled = work(rows, size)?;
+            eidos_frame::backend_tally::note(sampled.backend, sampled.outputs as usize);
             let run = sampled
                 .execution
                 .on(CvRun::new(path, sampled.backend).with_pixels(sampled.reads, sampled.outputs));

@@ -260,6 +260,7 @@ impl DifferenceOfGaussians {
                 let start = y * width;
                 let end = start + width;
                 eidos_frame::abs_diff_u8_row(width, &small[start..end], &large[start..end], row)?;
+                eidos_frame::backend_tally::note(dog_absdiff_backend(width), width);
                 Ok(())
             })?;
         self.metrics

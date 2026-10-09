@@ -85,6 +85,7 @@ pub(crate) fn gradient_output_rows_clamp_direct(
                     magnitude_row,
                     orientation_row,
                 );
+                eidos_frame::backend_tally::note(backend, width);
             }
             Ok(backend)
         }
@@ -117,6 +118,7 @@ pub(crate) fn gradient_output_direct_native_rows(
             visible_output_row_mut(orientation_data, orientation_stride, width, y)?;
         backend =
             write_gradient_output_direct_row(a, b, c, width, plan, magnitude_row, orientation_row);
+        eidos_frame::backend_tally::note(backend, width);
     }
     Ok(backend)
 }
