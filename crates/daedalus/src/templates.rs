@@ -30,7 +30,7 @@ use eidos_core::FrameLease;
 
 use crate::aruco::{
     APRILTAG_DETECTOR_GROUP_ID, APRILTAG_TRACKED_DETECTOR_GROUP_ID, ARUCO_DETECTOR_GROUP_ID,
-    ARUCO_TRACKED_DETECTOR_GROUP_ID, Dictionary, MultiTagPoseConfig, PoseConfig, ids,
+    ARUCO_TRACKED_DETECTOR_GROUP_ID, Dictionary, LossSearch, MultiTagPoseConfig, PoseConfig, ids,
 };
 use crate::types::{CameraCalibration, CameraExtrinsics, KnownTagPoses};
 
@@ -370,6 +370,87 @@ pub fn tracked_detector_group_graph(
     )
 }
 
+macro_rules! tracking_overrides {
+    ($($(#[$doc:meta])* $name:ident: $ty:ty,)*) => {
+        /// Values for the tracked group's tracking ports, each `None` to keep
+        /// the port's default. The field names are the port names; see the
+        /// tracked group in `docs/daedalus.md` for what each one does. The
+        /// group's `full_search_every` is the template's own field, and its
+        /// on-demand `full_search` input is not a setting.
+        ///
+        /// ```
+        /// use eidos_daedalus::templates::TrackingOverrides;
+        /// // A full search every 8 frames (the template's), no escalation of
+        /// // a miss to a full search, window growth over 6 misses.
+        /// let tracking = TrackingOverrides {
+        ///     loss_full_search_after: Some(0),
+        ///     margin_growth_misses: Some(6),
+        ///     ..TrackingOverrides::default()
+        /// };
+        /// # let _ = tracking;
+        /// ```
+        #[derive(Clone, Copy, Debug, Default, PartialEq)]
+        pub struct TrackingOverrides {
+            $($(#[$doc])* pub $name: Option<$ty>,)*
+        }
+
+        impl TrackingOverrides {
+            /// The ports these fields set, in field order.
+            pub const PORTS: &'static [&'static str] = &[$(stringify!($name)),*];
+
+            fn apply(&self, mut builder: GraphBuilder, alias: &str) -> GraphBuilder {
+                $(
+                    if let Some(value) = self.$name {
+                        builder = set(builder, alias, stringify!($name), value);
+                    }
+                )*
+                builder
+            }
+        }
+    };
+}
+
+tracking_overrides! {
+    /// Pyramid level to threshold (0 full frame, 1 half size, 2 quarter).
+    pyramid_level: u8,
+    /// Build the companion level when the frame has none.
+    downscale_missing: bool,
+    /// Window margin around a track's predicted corners, in full-frame
+    /// pixels.
+    roi_margin: f32,
+    /// Window margin as a fraction of the tag's side.
+    roi_margin_side: f32,
+    /// Window margin as a fraction of the predicted corner travel.
+    roi_margin_velocity: f32,
+    /// Most tracks kept at once.
+    max_tracks: usize,
+    /// Consecutive misses before a track is dropped (dormant tracks).
+    max_missed_frames: u32,
+    /// Misses over which the window margin keeps growing.
+    margin_growth_misses: u32,
+    /// Frames past the last sighting that prediction extrapolates.
+    prediction_horizon_frames: u32,
+    /// What a missed track brings on.
+    loss_search: LossSearch,
+    /// Recovery's widened margin, as a multiple of the normal margin.
+    recovery_margin_scale: f32,
+    /// Consecutive misses after which recovery escalates to a full search;
+    /// 0 never escalates.
+    loss_full_search_after: u32,
+    /// End a missed track whose prediction leaves the frame.
+    end_tracks_leaving_frame: bool,
+    /// Change measure a frame needs for a blind miss to escalate; 0
+    /// escalates on every blind miss.
+    loss_escalation_change: f32,
+    /// Mean grey change from the previous frame that makes the frame a full
+    /// search; 0 turns the cue off.
+    change_threshold: f32,
+    /// Grid step of the change cue on the thresholded level, in pixels.
+    change_step: usize,
+    /// Predict tags with constant velocity.
+    constant_velocity: bool,
+}
+
 /// Shape of a tracked detector graph: the tracked group and the same
 /// optional pose tails as [`DetectorTemplate`].
 #[derive(Clone, Debug, PartialEq)]
@@ -378,6 +459,8 @@ pub struct TrackedDetectorTemplate {
     /// Full search at least every this many frames (the group's
     /// `full_search_every`).
     pub full_search_every: u32,
+    /// The group's other tracking ports; the defaults leave them unset.
+    pub tracking: TrackingOverrides,
     /// Add the `aruco.pose` stage on the refined corners, with the `poses`
     /// and `pose_solutions` outputs.
     pub pose: Option<PoseConfig>,
@@ -394,6 +477,7 @@ impl TrackedDetectorTemplate {
         Self {
             dictionary,
             full_search_every,
+            tracking: TrackingOverrides::default(),
             pose: None,
             multi_tag_pose: None,
             camera: CameraInput::None,
@@ -430,6 +514,7 @@ pub fn tracked_detector_graph(
         "full_search_every",
         full_search_every.max(1),
     );
+    let builder = template.tracking.apply(builder, "detector");
     let builder = pose_tails(
         builder,
         &port("detector", "detections"),

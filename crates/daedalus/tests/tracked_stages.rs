@@ -728,3 +728,93 @@ fn two_tracked_groups_in_one_graph() {
     let [_, tracked_a, tracked_b] = groups_under_test();
     check_one_graph(&[tracked_a, tracked_b]);
 }
+
+/// `TrackingOverrides` names every tracking port of the group but the
+/// template's own `full_search_every` and the on-demand `full_search`, and a
+/// template with overrides runs as the detector with those settings.
+#[test]
+fn template_tracking_overrides_cover_the_tracking_ports_and_apply() {
+    use daedalus::runtime::config::NodeConfig;
+    use eidos_daedalus::templates::{
+        TrackedDetectorTemplate, TrackingOverrides, tracked_detector_graph,
+    };
+    let mut expected: Vec<&str> = TrackPlanConfig::port_names()
+        .iter()
+        .copied()
+        .filter(|name| !matches!(*name, "full_search_every" | "full_search"))
+        .collect();
+    let mut covered = TrackingOverrides::PORTS.to_vec();
+    expected.sort_unstable();
+    covered.sort_unstable();
+    assert_eq!(covered, expected);
+
+    let registry = registry();
+    let dictionary = Dictionary::Aruco4x4_50;
+    let template = TrackedDetectorTemplate {
+        tracking: TrackingOverrides {
+            loss_full_search_after: Some(0),
+            margin_growth_misses: Some(6),
+            ..TrackingOverrides::default()
+        },
+        ..TrackedDetectorTemplate::new(dictionary, 8)
+    };
+    // Every node of the expanded group carries its ports as constants: the
+    // overridden ones hold the new values, and every other port is what the
+    // default template sets.
+    let graph = tracked_detector_graph(&registry, &template).expect("template graph");
+    let default_graph =
+        tracked_detector_graph(&registry, &TrackedDetectorTemplate::new(dictionary, 8))
+            .expect("default template graph");
+    let values = |graph: &daedalus::planner::Graph, port: &str| {
+        graph
+            .nodes
+            .iter()
+            .flat_map(|node| node.const_inputs.iter())
+            .filter(|(name, _)| name == port)
+            .map(|(_, value)| value.clone())
+            .collect::<Vec<_>>()
+    };
+    for (port, value) in [("loss_full_search_after", 0), ("margin_growth_misses", 6)] {
+        let set = values(&graph, port);
+        assert!(!set.is_empty(), "{port} is not set");
+        assert!(
+            set.iter().all(|set| *set == Value::Int(value)),
+            "{port}: {set:?}"
+        );
+        assert_ne!(set, values(&default_graph, port), "{port}");
+    }
+    for port in TrackingOverrides::PORTS
+        .iter()
+        .filter(|port| !matches!(**port, "loss_full_search_after" | "margin_growth_misses"))
+    {
+        assert_eq!(values(&graph, port), values(&default_graph, port), "{port}");
+    }
+    let mut host = compile(&registry, graph);
+    let config = TrackedDetectConfig {
+        dictionary,
+        full_search_every: 8,
+        loss_full_search_after: 0,
+        margin_growth_misses: 6,
+        ..TrackedDetectConfig::default()
+    };
+    let mut detector = config.detector();
+    let mut out = TrackedTagOutput::default();
+    let mut detections = 0;
+    for (index, frame) in drifting_frames(ArucoDictionaryKind::Aruco4x4_50, &[3, 10, 17], true)
+        .iter()
+        .enumerate()
+    {
+        let actual = run(&mut host, frame);
+        let level = frame.pyramid_level(1).expect("half level");
+        detector
+            .apply_into(TrackedTagArgs { frame, level }, &mut out)
+            .expect("direct");
+        assert_eq!(
+            actual,
+            Frame::of(&out),
+            "frame {index}, template vs detector"
+        );
+        detections += actual.detections.len();
+    }
+    assert!(detections > 0, "the frames held no markers");
+}

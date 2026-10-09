@@ -6,6 +6,15 @@ The format is based on Keep a Changelog and Eidos follows Semantic Versioning.
 
 ## [Unreleased]
 
+- **Tracked detector template: tracking settings.** `TrackedDetectorTemplate`
+  gains `tracking: TrackingOverrides`, one optional field per tracking port
+  of the tracked group (`max_missed_frames`, `margin_growth_misses`,
+  `loss_search`, `loss_full_search_after`, `loss_escalation_change`, the
+  window margins, the change cue and the rest; `None` keeps the default), so
+  a tracked graph's settings come from the template rather than hand-set
+  constant inputs. `TrackingOverrides::PORTS` lists them; a test checks they
+  are every tracking port. Code building the template with a struct literal
+  adds `tracking: TrackingOverrides::default()` (or uses `..new(..)`).
 - **Daedalus: the tracked groups as stage nodes.** `eidos:detectors.aruco_tracked`
   and `eidos:detectors.apriltag_tracked` no longer expand into the one
   `detectors.tracked_detect` node but into stage nodes, so every stage has
