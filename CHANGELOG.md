@@ -6,6 +6,40 @@ The format is based on Keep a Changelog and Eidos follows Semantic Versioning.
 
 ## [Unreleased]
 
+- **Daedalus: the tracked groups as stage nodes.** `eidos:detectors.aruco_tracked`
+  and `eidos:detectors.apriltag_tracked` no longer expand into the one
+  `detectors.tracked_detect` node but into stage nodes, so every stage has
+  its own node telemetry: `detectors.track_plan` (the change cue and the
+  tracker's plan; it owns the tracker and hands it on as
+  `eidos:track_state`), `aruco.mask_prep_runs` and `aruco.quads_from_runs`
+  (full searches only), `detectors.track_windows` (the window search,
+  `eidos:track_windows` in), `aruco.decode`, `aruco.validate`,
+  `aruco.refine`, `detectors.track_loss` (recovery windows or a same-frame
+  full search, through a second window search and chain) and
+  `detectors.track_update`. Same group ids, input, outputs and config
+  ports; the group reports exactly what `detectors.tracked_detect`
+  reports, frame by frame (`tests/tracked_stages.rs` on every loss policy,
+  and all 2042 frames of the 36h11 test recording), and makes no per-frame
+  allocation in Eidos code. `detectors.tracked_detect` stays registered.
+  `eidos_detectors::aruco` gains the stage pieces both use
+  (`TrackWindowSearch`, `merge_new_detections`, `mark_unreadable_tracks`,
+  `tracked_pairs`, `TrackedDetections`, `TrackedDetectionsMut`).
+  Migration: changing a stage port of a tracked group now rebuilds only that
+  stage and keeps the tracks (only the tracking ports, `pyramid_level` and
+  `downscale_missing` drop them); and a tracked group should be its own
+  graph (an `ExecutionDomain` graph per detector): Daedalus `dev` 66659f7
+  schedules repeated node ids by index, so next to another group or the
+  ArUco stage nodes in one graph its stages can run out of edge order. On
+  the host the stage nodes cost about 7 µs more graph overhead per frame
+  than the single node (`aruco_graph_overhead --graph tracked`, new).
+- **Daedalus: `shareable` stages.** The ArUco stage nodes
+  (`aruco.mask_prep`, `.mask_prep_runs`, `.quads`, `.quads_from_runs`,
+  `.decode`, `.validate`, `.refine`, `.pose`, `.multi_tag_pose`) and
+  `detectors.track_windows` are `#[node(shareable)]`, so
+  `ExecutionDomain::load_shared` runs what flat detector graphs on one
+  camera compute alike once (mask prep and quads for two dictionaries). The
+  tracker's stages and `tracked_detect` are not shareable.
+
 - **Tag tracking: change-gated loss escalation.** A blind miss now brings
   on its full search only on a frame whose change measure reaches
   `loss_escalation_change` (12, new in `TagTrackerConfig` and the

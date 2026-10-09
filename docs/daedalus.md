@@ -170,7 +170,11 @@ the same pipeline: every node and template takes them through `dictionary`.
 | `eidos:aruco.refine` | `frame`, `detections` | `refined_corners` | `CornerRefiner` |
 | `eidos:aruco.pose` | `detections`, `refined_corners` (optional), `camera` (optional) | `poses`, `solutions` | `TagPoseEstimator::apply_solutions_into`, on the refined corners, or on the decoded corners when `refined_corners` is unconnected |
 | `eidos:aruco.multi_tag_pose` | `detections`, `refined_corners` (optional), `known_tags`, `camera` (optional), `extrinsics` (optional) | `camera_pose` | `MultiTagPoseEstimator::apply_into`, corners as for pose |
-| `eidos:detectors.tracked_detect` | `frame` | `detections`, `rejected`, `refined_corners` | `TrackedTagDetector`: the whole chain with tag tracking ([Tracked detector groups](#tracked-detector-groups)) |
+| `eidos:detectors.tracked_detect` | `frame` | `detections`, `rejected`, `refined_corners` | `TrackedTagDetector`: the whole chain with tag tracking in one node ([Tracked detector groups](#tracked-detector-groups)) |
+| `eidos:detectors.track_plan` | `frame` | `track` (`eidos:track_state`), `full_frame` (conditional), `windows` (conditional, `eidos:track_windows`) | Tracked stage 1: the change cue and `TagTracker::plan_frame`; holds the tracker |
+| `eidos:detectors.track_windows` | `frame`, `windows` (optional), `full_quads` (optional) | `quads` (conditional) | `TrackWindowSearch::apply_windows_into`: candidate quads inside the track windows; without windows it passes `full_quads` on |
+| `eidos:detectors.track_loss` | `frame`, `track`, `windows`, `detections`, `refined_corners` | `second_frame`, `recovery_windows`, `full_frame` (all conditional) | A missed track: recovery windows (`recover`) or a full search of the same frame (`same_frame`) |
+| `eidos:detectors.track_update` | `track`, `detections`, `rejected`, `refined_corners`, `second_*` (optional) | `detections`, `rejected`, `refined_corners` | The second pass joined in (`merge_new_detections`, `mark_unreadable_tracks`), then `TagTracker::update` |
 
 **Pose through the lens model.** Both pose nodes unproject the corners
 through the configured lens model, `pinhole` (Brown-Conrady, OpenCV's
@@ -375,13 +379,107 @@ groups with tag tracking: the same input, the same outputs, every config
 port of the detector group (same names, defaults and meaning; `subpixel` is
 always on and decode's own `validate` always off, as in the group) plus the
 tracking ports below. A host swaps one for the other without rewiring, or
-picks with `templates::SearchMode`. Inside is one node,
-`eidos:detectors.tracked_detect` (`TrackedDetectConfig`), which runs
-`eidos_detectors::aruco::TrackedTagDetector` and keeps its track table,
-windows and scratch in node state; the track table is allocated for
+picks with `templates::SearchMode`. Inside are stage nodes, one per stage,
+which the planner expands the group into, so each stage has its own node
+telemetry (`handler_duration` per stage at `MetricsLevel::Detailed`, the
+`eidos.stage` records with `stage-timing`):
+
+```text
+track_plan --full_frame?--> mask_prep_runs --> quads_from_runs --full_quads--+
+    |  +-----windows?-------------------------------------------------> track_windows
+    |                                                                      | quads
+    |                                         decode --> validate --> refine
+    |                                                       | detections, refined_corners
+    +--track--> track_loss <--------------------------------+
+    |             +--full_frame?--> mask_prep_runs --> quads_from_runs --full_quads--+
+    |             +--second_frame?, recovery_windows?----------------------> track_windows
+    |                                                                          | quads
+    |                                         decode --> validate --> refine (second_*)
+    +--track--> track_update <-- detections, rejected, refined_corners, second_*
+                     +--> detections, rejected, refined_corners (the group's outputs)
+```
+
+Every stage that reads pixels also reads the group's `frame` input.
+
+
+- **`detectors.track_plan`** (`TrackPlanConfig`: the tracking ports and
+  `pyramid_level`, `downscale_missing`) runs the change cue and
+  `TagTracker::plan_frame`. On a full search it outputs the frame
+  (`full_frame`), which runs `aruco.mask_prep_runs` and
+  `aruco.quads_from_runs` on the whole level; on a tracked frame it outputs
+  the track windows (`windows`). It owns the tracker and hands it to the
+  later stages on `track` (`eidos:track_state`, one shared value per group
+  instance). Daedalus graphs are acyclic, so the update cannot hand the
+  tracker back to the next frame's plan as a value of its own; the stages
+  of one graph run one after the other, so the lock in `TrackState` is
+  never contended. Changing a tracking port, `pyramid_level` or
+  `downscale_missing` rebuilds the tracker and drops the tracks; the stage
+  ports rebuild only their stage (the single node dropped the tracks on any
+  port).
+- **`detectors.track_windows`** (`MaskPrepConfig` and `QuadConfig`;
+  `subpixel` is always on) runs `eidos_detectors::aruco::TrackWindowSearch`,
+  mask prep and the quad search inside the windows, and outputs quads like
+  `aruco.quads_from_runs`; on a full search it passes the full search's
+  quads on unchanged. Then `aruco.decode` (its own validation off),
+  `aruco.validate` and `aruco.refine`, as in the untracked group.
+- **`detectors.track_loss`** runs on tracked frames only. When the tracked
+  pass missed a track it starts the second pass: with `recover` the
+  widened recovery windows (`recovery_windows`, and the frame on
+  `second_frame`), searched by a second `track_windows`; with `same_frame`
+  the frame on `full_frame` for a second `mask_prep_runs` and
+  `quads_from_runs`, passed on by that second `track_windows`. A second
+  decode, validate and refine follow.
+- **`detectors.track_update`** joins the second pass in (the recovery's new
+  detections, `merge_new_detections`, and the tracks whose recovery window
+  held an unreadable quad, `mark_unreadable_tracks`; or the same-frame full
+  search's detections in place of the first pass's), runs
+  `TagTracker::update`, and outputs the frame's detections.
+
+Nodes on a path that does not run on a frame are skipped (conditional
+outputs, required inputs): a tracked frame without a loss runs 7 nodes
+(plan, window search, decode, validate, refine, loss, update), a full search
+8. The group reports exactly what `eidos:detectors.tracked_detect`, the
+detector in one node (`eidos_detectors::aruco::TrackedTagDetector` with
+its track table, windows and scratch in node state), reports: the same
+detections, sub-pixel and refined corners and rejections, in the same
+order, on every frame (`tests/tracked_stages.rs`, on every loss policy, on
+synthetic scenes and the webcam stills; `aruco_graph_overhead --graph
+tracked` on the 36h11 test recording). That node stays registered for
+graphs that use it directly. The track table is allocated for
 `max_tracks` up front, so tracks starting and ending allocate nothing (the
-zero-allocation test covers it). Changing any port but `full_search`
-rebuilds the detector and drops the tracks.
+zero-allocation test covers both forms).
+
+**One stage id twice, and graphs with several groups.** Daedalus (`dev`
+66659f7) records a graph's schedule as node ids (`PLAN_SCHEDULE_ORDER_KEY`)
+and matches them to node instances in index order, so two instances of one
+id run in index order whatever the edges say. The tracked group's second
+instances (`mask_prep_runs`, `quads_from_runs`, `track_windows`, `decode`,
+`validate`, `refine`) are downstream of the first ones, so the group runs
+in edge order on its own. A graph that holds a tracked group next to
+another group or stage nodes of the same ids can be scheduled out of edge
+order, which delays or drops a stage's input; run each detector as its own
+graph, in an `ExecutionDomain` on one camera (the frame routed to each,
+`tests/tracked_stages.rs`), as Daedalus lays out several detectors anyway.
+
+**Sharing (`shareable`).** Daedalus's `#[node(shareable)]`
+(`daedalus.node.shareable`) marks a node deterministic and side-effect free:
+equal inputs and constants give equal outputs, and running it fewer times
+is unobservable. `ExecutionDomain::load_shared` then runs the node
+subgraphs several graphs compute identically from the same host inputs
+once, in a `shared` upstream graph; a node is shared only when every input
+is a host input or a shared node, and the split runs on the graphs as
+loaded, before groups are expanded, so it applies to the flat stage graphs
+(`templates::detector_graph`), not to group nodes. The ArUco stages
+(`aruco.mask_prep`, `.mask_prep_runs`, `.quads`, `.quads_from_runs`,
+`.decode`, `.validate`, `.refine`, `.pose`, `.multi_tag_pose`) and
+`detectors.track_windows` are `shareable`: their state is the stage object,
+scratch and reused outputs. Two flat detector graphs on one camera share
+their mask prep and quads (`tests/tracked_stages.rs`); decode differs by
+dictionary. `detectors.track_plan`, `track_loss`, `track_update` and
+`tracked_detect` are not: they hold or change the track table, which
+outlives the frame. Every stage of a tracked detector sits behind its
+plan, so nothing of it is shared, not even its full search's mask prep
+(the plan gates it).
 
 Each frame is either a **full search** (the whole level, exactly the
 untracked chain) or a **tracked frame**: mask prep and the quad search run
@@ -756,7 +854,7 @@ pixels.
 | --- | --- |
 | `detector_graph(&registry, &DetectorTemplate)` | The stage nodes. `DetectorTemplate` picks the dictionary, the mask route (`Runs` or `Mask`), the pyramid level, a separate validation stage or the decoder's own, refinement, and the optional tails: a tag pose stage (`pose: Some(PoseConfig)`) and a multi-tag pose stage (`multi_tag_pose: Some(MultiTagPoseTemplate { config, known_tags, extrinsics })`, the known tags a graph constant), with the camera `camera: CameraInput`. `DetectorTemplate::aruco(dictionary)` and `DetectorTemplate::apriltag()` are the full chain without them. |
 | `detector_group_graph(&registry, dictionary)` | One detector group node. |
-| `tracked_detector_group_graph(&registry, dictionary, full_search_every)` | One tracked detector group node (`eidos:detectors.*_tracked`), same ports. |
+| `tracked_detector_group_graph(&registry, dictionary, full_search_every)` | One tracked detector group node (`eidos:detectors.*_tracked`, expanded into the tracked stage nodes), same ports. |
 | `tracked_detector_graph(&registry, &TrackedDetectorTemplate)` | The tracked group with the same optional `pose` and `multi_tag_pose` tails and `camera` as `DetectorTemplate`, reading the refined corners; outputs as the stage template with those tails. |
 | `detector_group_graph_for(&registry, dictionary, SearchMode)` | `SearchMode::Full` or `SearchMode::Tracked { full_search_every }`: a host picks full or tracked search with one value. |
 | `detector_document`, `detector_group_document`, `detector_group_document_for` | The same as graph documents. |
@@ -781,4 +879,6 @@ directly: synthetic 4x4_50 and 36h11 scenes, and the committed 16h5 camera
 fixtures in `testing/aruco16h5_webcam_cases`. It also checks the corner
 order of every output on markers drawn at a range of rotations, and that the
 tracked group reports, frame by frame, exactly what the full group reports
-on drifting markers.
+on drifting markers. `crates/daedalus/tests/tracked_stages.rs` checks the
+tracked group's stage nodes against `detectors.tracked_detect` and
+`TrackedTagDetector`, bit for bit, and the `shareable` marks.

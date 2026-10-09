@@ -176,6 +176,32 @@ and, in `stage-timing` builds, the nodes' stage records; `--metrics off`
 node downscales it (a copy the records show). `--daedalus-report` prints
 Daedalus's own `frame_overhead()` table.
 
+`--graph tracked` (with `--track-every N`, 8 by default) runs tracked
+detection instead: `TrackedTagDetector` called directly as the bare
+chain, `eidos:detectors.tracked_detect` (the detector in one node) and the
+tracked group, which expands into the tracked stage nodes
+([daedalus.md](daedalus.md#tracked-detector-groups)). Every frame's
+detections and refined corners are checked exactly against the bare
+detector's; the rows `... [full]` and `... [tracked]` split the frames by
+plan, `nodes run (count)` is the nodes a tick ran and `graph_overhead per
+node run` the overhead divided by them.
+
+On the host (x86, one pinned core, a loaded machine, 36h11 test recording,
+2042 frames, companion on, metrics off, two runs; p50 / mean in µs, frames
+identical on all 2042):
+
+| | wall | handlers | `graph_overhead` | wall − bare | nodes run |
+| --- | --- | --- | --- | --- | --- |
+| bare `TrackedTagDetector` | 178–187 / 307–336 | | | | |
+| `tracked_detect` (one node) | 180–188 / 304–335 | 175–183 | 2.8 / 3.2–3.3 | 0–1 / 12–14 | 1 |
+| tracked group (stage nodes) | 190–204 / 315–353 | 178–191 | 9.9–10.1 / 10.9–12.1 | 11–13 / 23–25 | 7 tracked, 8 full |
+
+The stage nodes add about 7 µs of graph overhead per frame (1.3 µs per
+node run) and 3–8 µs of handler framing, 6–8% of the median frame. At
+`--metrics detailed` the plan node (change cue included) takes 22–40 µs,
+the window search 80–120 µs, decode, validate and refine 10, 3–5 and
+23–35 µs on a tracked frame, the loss and update nodes under 1 µs each.
+
 The node-scope allocations the probe reports per tick (a few hundred bytes)
 are Daedalus's typed-node input path: the shadow-node baseline of
 `crates/daedalus/tests/zero_alloc.rs` allocates the same, and the Eidos

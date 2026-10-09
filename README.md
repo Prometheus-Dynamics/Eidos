@@ -92,9 +92,18 @@ cargo doc --workspace --no-deps
     detector node groups `eidos:detectors.aruco` and
     `eidos:detectors.apriltag`; their tracked variants
     `eidos:detectors.aruco_tracked` and `eidos:detectors.apriltag_tracked`
-    (one `eidos:detectors.tracked_detect` node with the track table in node
-    state: full search every N frames, on a lost track, a frame change or on
-    demand, windows around predicted tags in between); and a node for every other operation
+    (full search every N frames, on a lost track, a frame change or on
+    demand, windows around predicted tags in between), which expand into
+    stage nodes: `eidos:detectors.track_plan` (the tracker and its plan),
+    `.track_windows` (the window search), the ArUco stages, `.track_loss`
+    and `.track_update`, reporting exactly what the detector in one node,
+    `eidos:detectors.tracked_detect`, reports. The ArUco stages and the
+    window search are `shareable` (Daedalus's structural sharing of flat
+    graphs in an `ExecutionDomain`); the tracker's stages are not. Run a
+    tracked group as its own graph: Daedalus schedules repeated node ids by
+    index, not along the edges, so it does not mix with other groups in one
+    graph ([docs/daedalus.md](docs/daedalus.md#tracked-detector-groups));
+    and a node for every other operation
     (`eidos:filter.*`, `eidos:mask.*`, `eidos:color.*`, `eidos:contour.*`,
     `eidos:draw.*`, ...), generated from the op crates' catalogs
     (`eidos_core::catalog`), so a new op is a node without Daedalus code.
@@ -106,7 +115,8 @@ cargo doc --workspace --no-deps
     `eidos:quads`, `eidos:detections`, `eidos:rejected_markers`,
     `eidos:refined_corners`, `eidos:tag_poses`, `eidos:tag_pose_solutions`,
     `eidos:camera_calibration`, `eidos:camera_extrinsics`,
-    `eidos:known_tag_poses`, `eidos:multi_tag_pose`, and one per catalog port
+    `eidos:known_tag_poses`, `eidos:multi_tag_pose`, `eidos:track_state`,
+    `eidos:track_windows`, and one per catalog port
     kind (`eidos:contours`, `eidos:components`, `eidos:histogram`, ...).
   - **Templates.** `eidos::daedalus::templates` builds the detector graph
     (`detector_graph`, `detector_document`) and the one-node group graph
