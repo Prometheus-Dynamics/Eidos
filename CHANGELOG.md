@@ -6,6 +6,20 @@ The format is based on Keep a Changelog and Eidos follows Semantic Versioning.
 
 ## [Unreleased]
 
+- **Full search: faster mask rows and run-quad gather, outputs unchanged.**
+  The radius-3 adaptive threshold cuts its runs without a branch per pixel
+  in every build: the portable route thresholds 0/1 bytes in a vectorisable
+  loop and packs them into 64-bit words (the default build's mask is about
+  3.4 times faster on the host, 9.6 M to 2.6 M instructions a frame), and
+  the x86 and NEON kernels finish each row with an overlapping block, so
+  only the edge columns are left to scalar code. The NEON kernel packs its
+  masks with pairwise adds and builds its window sums from unaligned loads,
+  which also stops it reading up to two column sums past the row. The run
+  quad search gates only each set's first run, points runs at their roots
+  while gathering the traced ones and paints them by words (quads 213 to
+  185 µs on the host). Detections, losses and every frame's candidate quads
+  are byte-identical (`docs/stage-timing.md`).
+
 - **Tracked detector template: tracking settings.** `TrackedDetectorTemplate`
   gains `tracking: TrackingOverrides`, one optional field per tracking port
   of the tracked group (`max_missed_frames`, `margin_growth_misses`,

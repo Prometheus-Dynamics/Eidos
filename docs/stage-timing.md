@@ -85,8 +85,9 @@ Sub-steps:
   vector window route builds them in a pass of its own.
 - **quads** (`CandidateQuadRunsReport::substage_ns`): `join` (union-find
   over the runs, with the component bounds fused into it), `bounds` (the
-  size and solid gates of every root), `paint` (gathering the traced
-  components' runs and painting them into the bit plane), `trace` (border
+  size and solid gates of every set's first run), `paint` (pointing every
+  run at its root, gathering the traced components' runs and painting
+  them into the bit plane), `trace` (border
   tracing), `dp`
   (Douglas-Peucker), `hull` (the hull fallback of 5 to 8 vertex outlines),
   `extract` (the rest of quad extraction).
@@ -312,6 +313,82 @@ whose code did not change as placement. `-C llvm-args=-align-loops=64`
 aligns the hot loops but measured no better (main 0.959–0.966 / 1.196–1.233,
 tuned 0.818–0.839 / 0.999–1.036), so it is not recommended.
 
+
+## Full search: branch-free mask rows and a lighter run-quads gather (2026-10-09)
+
+Main 52d0c9e60 against the `fullsearch-speed` branch, outputs unchanged:
+detections, losses, unmatched detections and every frame's candidate
+quads are byte-identical on the 36h11 test recording in the portable, x86
+and NEON builds (3034 of 3149 reference tags found, as before; NEON
+checked under qemu, CM5 timing below).
+
+**What changed.**
+
+- Mask, every build: a radius-3 row no longer decides foreground with a
+  branch per pixel anywhere. The portable route (the default build's
+  whole row) gives each pixel a 0/1 byte in a loop without branches that
+  the compiler vectorises (`window + count / 2 < value * count + (offset
+  + 1) * count` in `u16`, the threshold clamped to `0 ..= u16::MAX`),
+  packs 64 bytes into a word with one multiply per eight and cuts the
+  runs from the word's bits. The x86 and NEON kernels end each row with
+  one 16-pixel block that overlaps the interior's end, so only the six
+  edge columns are left to the portable code (before, up to 15 interior
+  pixels a row went one by one, with a mispredicted branch every few:
+  6% of all cycles on the host).
+- Mask, NEON: the four 16-pixel masks of a word are packed with three
+  pairwise adds (`addp`) instead of two across-vector adds each, a block's
+  two compare masks narrow with one unzip, and each eight-lane window sum
+  adds seven unaligned column-sum loads instead of three aligned loads and
+  their lane extracts (fewer vector operations on a core with two load
+  pipes beside two vector pipes, and no read past the row: the extract
+  form loaded up to two column sums beyond the slice in a row's last
+  block).
+- Run quads: the join writes each set's first run to a list, and the size
+  and solid gates read those entries (1.4k a frame) instead of every run
+  (7.3k); the pass that points every run at its root moves into the
+  gather of the traced runs; runs are painted as two OR'd 64-bit words
+  without a branch on whether they cross a word.
+
+**Host** (x86-64, one core, a loaded machine: best of four interleaved
+rounds of `aruco_video_staged --stage-repeat 4`, ms p50):
+
+| | mask | quads | decode | refine | pipeline |
+| --- | --- | --- | --- | --- | --- |
+| x86 + simd, main | 0.111 | 0.233 | 0.040 | 0.021 | 0.415 |
+| x86 + simd, branch | 0.103 | 0.201 | 0.043 | 0.021 | 0.375 |
+| default (portable), main | 0.524 | 0.242 | 0.048 | 0.022 | 0.849 |
+| default (portable), branch | 0.152 | 0.201 | 0.043 | 0.021 | 0.433 |
+
+The default build's mask goes from 9.6 M to 2.6 M instructions and from
+16k to 4k mispredicted branches a frame, which puts the portable pipeline
+within 15% of the x86 one. `aruco_quads_replay` (x86 + simd, per-frame
+minimum of three passes, µs p50, sub-steps from the timed build): quads
+213 → 185; join 48.9 → 45.7 (it no longer includes the root pass),
+bounds 13.8 → 4.0, paint 33.7 → 15.9; trace (70), Douglas-Peucker (47),
+hull and extract are unchanged.
+
+**CM5.** The set (main, each step, the branch, the timed builds and the
+default builds, two video halves, three interleaved rounds) is built to
+be measured; its numbers go here.
+
+**Tried and left out** (no gain on the host, or not exact):
+
+- A join without the merge walk: the touching runs of the row above as
+  two popcounts over per-row bitmaps of run starts and ends, and the new
+  and one-parent cases joined without a branch. Mispredictions in the
+  quad search fell from 6.8k to 3.8k a frame, but the join took 84 µs
+  against 49 (65 with hardware popcount): the bitmaps' read-modify-writes
+  and popcounts cost more than the mispredictions saved.
+- Unchecked reads in the border walks (the bounds checks are predicted;
+  the walk is bound by its load-to-load chain), one range check for the
+  three window rows, the farthest-pair search of Douglas-Peucker as a
+  maximum over ranked keys, and a cheaper clamped-window rule for the edge
+  columns: all within noise.
+- Batching the runs of a row before appending them: measured no gain on
+  the A76 before (see above), so not repeated.
+- Jumping along horizontal border stretches with bit scans would save at
+  most 28% of the emitting walk's steps (2.5k of 8.9k a frame), less the
+  scans: not done.
 
 ## Tag tracking: tracked frames against full search
 
