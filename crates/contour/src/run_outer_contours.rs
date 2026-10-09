@@ -68,6 +68,33 @@ impl RunBounds {
     fn has_hole(&self) -> bool {
         self.links >= self.runs
     }
+
+    /// The box of a run on row `y`, a set of its own.
+    #[inline(always)]
+    fn of_run(run: RowRun, y: usize) -> Self {
+        Self {
+            min_x: u32::from(run.start_x),
+            max_x: u32::from(run.end_x) - 1,
+            min_y: y as u32,
+            max_y: y as u32,
+            runs: 1,
+            links: 0,
+        }
+    }
+
+    /// These bounds with a run on row `y` (the set's last row so far)
+    /// joined to them by one link.
+    #[inline(always)]
+    fn with_run(&self, run: RowRun, y: usize) -> Self {
+        Self {
+            min_x: self.min_x.min(u32::from(run.start_x)),
+            max_x: self.max_x.max(u32::from(run.end_x) - 1),
+            min_y: self.min_y,
+            max_y: y as u32,
+            runs: self.runs + 1,
+            links: self.links + 1,
+        }
+    }
 }
 
 /// Reusable scratch for [`trace_run_outer_contours`]; steady state makes no
@@ -77,6 +104,8 @@ impl RunBounds {
 pub(crate) struct RunOuterContourScratch {
     parent: Vec<u32>,
     bounds: Vec<RunBounds>,
+    /// Every run that started a set in the last join.
+    roots: Vec<u32>,
     keep: Vec<bool>,
     /// The runs of the traced components, as `(run index, row)` in scan
     /// order: the first `kept_runs` entries are this call's.
@@ -89,6 +118,7 @@ impl RunOuterContourScratch {
     pub(crate) fn capacity_bytes(&self) -> usize {
         self.parent.capacity() * size_of::<u32>()
             + self.bounds.capacity() * size_of::<RunBounds>()
+            + self.roots.capacity() * size_of::<u32>()
             + self.keep.capacity()
             + self.kept.capacity() * size_of::<(u32, u32)>()
             + self.planes.foreground.capacity()
@@ -176,30 +206,28 @@ where
     let RunOuterContourScratch {
         parent,
         bounds,
+        roots,
         keep,
         kept,
         planes,
         contour,
     } = scratch;
     let mut clock = PhaseClock::start();
-    join_components(all_runs, offsets, height, parent, bounds);
+    let root_count = join_components(all_runs, offsets, height, parent, bounds, roots);
     clock.lap(&mut report.substage_ns.join);
     let run_count = all_runs.len();
     if keep.len() < run_count {
         keep.resize(run_count, false);
     }
-    // Every run's entry, roots or not, with the gate evaluated without a
-    // branch: which runs are roots follows the image, so a branch on it
-    // mispredicts often. A non-root's `bounds` entry is stale (another
-    // frame's, or a set it no longer roots) but always a valid box, and its
-    // `keep` entry is false and never read.
+    // Every run that started a set, roots or not, with the gate evaluated
+    // without a branch: which of them are still roots follows the image, so
+    // a branch on it mispredicts often. A merged set's `bounds` entry is
+    // stale but always a valid box, and its `keep` entry is never read.
     let (mut components, mut kept_components) = (0usize, 0usize);
-    for ((index, bounds), keep) in bounds[..run_count]
-        .iter()
-        .enumerate()
-        .zip(&mut keep[..run_count])
-    {
-        let root = parent[index] == index as u32;
+    for &start in &roots[..root_count] {
+        let index = start as usize;
+        let bounds = bounds[index];
+        let root = parent[index] == start;
         let (box_width, box_height) = (
             bounds.max_x.wrapping_sub(bounds.min_x).wrapping_add(1),
             bounds.max_y.wrapping_sub(bounds.min_y).wrapping_add(1),
@@ -210,7 +238,7 @@ where
             & (box_width >= gate.min_width)
             & (box_height >= gate.min_height)
             & !(solid_too_large & !bounds.has_hole());
-        *keep = traced;
+        keep[index] = traced;
         components += usize::from(root);
         kept_components += usize::from(traced);
     }
@@ -223,15 +251,24 @@ where
 
     // The kept components' runs, in scan order, gathered without a branch
     // (every run is written, the count moves only for kept ones), so the
-    // paint and trace loops below visit only them.
+    // paint and trace loops below visit only them. Parents point to lower
+    // indices, so in scan order each run's parent already points at its
+    // root when the run is reached, and one step points the run there too.
     if kept.len() < run_count {
         kept.resize(run_count, (0, 0));
     }
     let mut kept_runs = 0usize;
-    for y in 0..height {
-        for index in offsets[y]..offsets[y + 1] {
-            kept[kept_runs] = (index as u32, y as u32);
-            kept_runs += usize::from(keep[parent[index] as usize]);
+    {
+        let parent = &mut parent[..run_count];
+        let keep = &keep[..run_count];
+        let kept = &mut kept[..run_count];
+        for y in 0..height {
+            for index in offsets[y]..offsets[y + 1] {
+                let root = parent[parent[index] as usize];
+                parent[index] = root;
+                kept[kept_runs] = (index as u32, y as u32);
+                kept_runs += usize::from(keep[root as usize]);
+            }
         }
     }
     let kept = &kept[..kept_runs];
@@ -276,29 +313,39 @@ fn is_all_foreground(runs: &[RowRun], width: usize, height: usize) -> bool {
 /// Union-find over runs with 8-connectivity: a run joins every run of the
 /// row above that overlaps `[start - 1, end + 1)`. The root of a set is its
 /// lowest run index, its component's first run in scan order. Each root's
-/// [`RunBounds`] are kept up to date as runs join and sets merge, and at
-/// the end every run points straight at its root.
+/// [`RunBounds`] are kept up to date as runs join and sets merge. Every run
+/// that started a set is written to `roots`, and their number returned
+/// (the sets still rooted there at the end are the components).
 ///
 /// A run that touches no run above starts its own set; one that does takes
 /// the first touching run's root, merges the other touching runs' sets into
 /// it, and adds its box to the root's once. Roots are found with
 /// [`find_root`], which reads at most two links in the common case.
 ///
-/// `parent` and `bounds` are only written where they are read later (every
-/// run's parent, every root's bounds), so they are grown, never cleared.
+/// `parent`, `bounds` and `roots` are only written where they are read
+/// later, so they are grown, never cleared. Parents always point to lower
+/// indices, so one pass in index order (the caller's gather) points every
+/// run at its root.
 fn join_components(
     runs: &[RowRun],
     offsets: &[usize],
     height: usize,
     parent: &mut Vec<u32>,
     bounds: &mut Vec<RunBounds>,
-) {
-    if parent.len() < runs.len() {
-        parent.resize(runs.len(), 0);
+    roots: &mut Vec<u32>,
+) -> usize {
+    for buffer in [&mut *parent, &mut *roots] {
+        if buffer.len() < runs.len() {
+            buffer.resize(runs.len(), 0);
+        }
     }
     if bounds.len() < runs.len() {
         bounds.resize(runs.len(), RunBounds::default());
     }
+    let parent = &mut parent[..runs.len()];
+    let bounds = &mut bounds[..runs.len()];
+    let roots = &mut roots[..runs.len()];
+    let mut root_count = 0usize;
     for y in 0..height {
         let (above_start, above_end) = if y == 0 {
             (0, 0)
@@ -311,7 +358,6 @@ fn join_components(
             while first_above < above_end && runs[first_above].end_x < run.start_x {
                 first_above += 1;
             }
-            let (min_x, max_x) = (u32::from(run.start_x), u32::from(run.end_x) - 1);
             let mut above = first_above;
             if above < above_end && runs[above].start_x <= run.end_x {
                 let mut root = find_root(parent, above as u32);
@@ -328,30 +374,18 @@ fn join_components(
                     above += 1;
                 }
                 parent[current] = root;
-                let bounds = &mut bounds[root as usize];
-                bounds.min_x = bounds.min_x.min(min_x);
-                bounds.max_x = bounds.max_x.max(max_x);
-                bounds.max_y = y as u32;
-                bounds.runs += 1;
-                bounds.links += (above - first_above) as u32;
+                let entry = &mut bounds[root as usize];
+                *entry = entry.with_run(run, y);
+                entry.links += (above - first_above - 1) as u32;
             } else {
                 parent[current] = current as u32;
-                bounds[current] = RunBounds {
-                    min_x,
-                    max_x,
-                    min_y: y as u32,
-                    max_y: y as u32,
-                    runs: 1,
-                    links: 0,
-                };
+                bounds[current] = RunBounds::of_run(run, y);
+                roots[root_count] = current as u32;
+                root_count += 1;
             }
         }
     }
-    // Parents only ever point to lower indices, so in index order each
-    // parent already points at its root when its children are reached.
-    for index in 0..runs.len() {
-        parent[index] = parent[parent[index] as usize];
-    }
+    root_count
 }
 
 /// The root of `node`'s set. Most runs point at their root or one link
@@ -439,19 +473,35 @@ impl BitPlanes {
     }
 
     /// Sets the bits of `run` on image row `y`.
+    ///
+    /// The row is painted as little-endian 64-bit words (bit `k` of a row
+    /// is bit `k % 64` of its word `k / 64`, the byte layout above). A run
+    /// within one word, or across two, ORs its masks into the first and
+    /// last word without a branch on which (the same word twice for one);
+    /// longer runs fill the words between them.
+    #[inline(always)]
     fn paint(&mut self, run: RowRun, y: usize) {
-        let row = (y + 1) * self.words_per_row * 8;
-        let (start, end) = (usize::from(run.start_x) + 1, usize::from(run.end_x) + 1);
-        let (first_byte, last_byte) = (start / 8, (end - 1) / 8);
-        let low_mask = u8::MAX << (start % 8);
-        let high_mask = u8::MAX >> (7 - (end - 1) % 8);
-        if first_byte == last_byte {
-            self.foreground[row + first_byte] |= low_mask & high_mask;
-            return;
+        let row = (y + 1) * self.words_per_row;
+        let (start, last) = (usize::from(run.start_x) + 1, usize::from(run.end_x));
+        let (first_word, last_word) = (row + start / 64, row + last / 64);
+        let low_mask = u64::MAX << (start % 64);
+        let high_mask = u64::MAX >> (63 - last % 64);
+        let one_word = first_word == last_word;
+        let low = low_mask & if one_word { high_mask } else { u64::MAX };
+        let high = high_mask & if one_word { low_mask } else { u64::MAX };
+        for word in first_word + 1..last_word {
+            self.or_word(word, u64::MAX);
         }
-        self.foreground[row + first_byte] |= low_mask;
-        self.foreground[row + first_byte + 1..row + last_byte].fill(u8::MAX);
-        self.foreground[row + last_byte] |= high_mask;
+        self.or_word(first_word, low);
+        self.or_word(last_word, high);
+    }
+
+    #[inline(always)]
+    fn or_word(&mut self, word: usize, bits: u64) {
+        let bytes: &mut [u8; 8] = (&mut self.foreground[word * 8..word * 8 + 8])
+            .try_into()
+            .expect("an eight-byte range is eight bytes");
+        *bytes = (u64::from_le_bytes(*bytes) | bits).to_le_bytes();
     }
 
     #[inline]
