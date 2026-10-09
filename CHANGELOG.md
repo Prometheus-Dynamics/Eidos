@@ -82,7 +82,7 @@ The format is based on Keep a Changelog and Eidos follows Semantic Versioning.
     in undistorted coordinates, it picks the wrong planar pose as often or
     less often. Host time per call: 7 to 11 us per tag (both poses
     refined), about 200 to 300 us for an eight-tag camera pose.
-  - The field/robot API briefly on main (853aa0d45–624cab4c3) is replaced by known tag poses → camera pose in the reference frame.
+  - The multi-tag pose API briefly on main (853aa0d45–624cab4c3) is replaced by known tag poses → camera pose in the reference frame, with an optional rig extrinsic.
 
 - **Tag tracking (tracked ArUco/AprilTag detection):** most frames of a
   stream no longer need a whole-frame search.
