@@ -6,6 +6,7 @@ The format is based on Keep a Changelog and Eidos follows Semantic Versioning.
 
 ## [Unreleased]
 
+- **Daedalus:** locked to Daedalus `dev` 66659f7 (smaller `#[node]` expansions; plugin ABI 9 unchanged). No Eidos code change.
 - **Tag tracking: staged track-loss recovery.** `LossSearch::Recover`, the
   new default, replaces the full search after every missed track: the
   missed track is re-searched the same frame in a widened window
