@@ -13,6 +13,10 @@
 //! | `eidos:aruco.pose` | `detections`, `refined_corners` (optional), `camera` (optional, `eidos:camera_calibration`) | `poses` (`eidos:tag_poses`), `solutions` (`eidos:tag_pose_solutions`) |
 //! | `eidos:aruco.multi_tag_pose` | `detections`, `refined_corners` (optional), `known_tags` (`eidos:known_tag_poses`), `camera` (optional), `extrinsics` (optional, `eidos:camera_extrinsics`) | `camera_pose` (`eidos:multi_tag_pose`) |
 //! | `eidos:detectors.tracked_detect` | `frame` | `detections`, `rejected`, `refined_corners` |
+//! | `eidos:detectors.track_plan` | `frame` | `track` (`eidos:track_state`), `full_frame`, `windows` (`eidos:track_windows`) |
+//! | `eidos:detectors.track_windows` | `frame`, `windows`, `full_quads` | `quads` |
+//! | `eidos:detectors.track_loss` | `frame`, `track`, `windows`, `detections`, `refined_corners` | `second_frame`, `recovery_windows`, `full_frame` |
+//! | `eidos:detectors.track_update` | `track`, `detections`, `rejected`, `refined_corners`, `second_*` | `detections`, `rejected`, `refined_corners` |
 //!
 //! `frame` is a Styx `FrameLease` (`styx:framelease`). Mask prep runs on the
 //! frame's half-size pyramid companion by default and the quad nodes
@@ -21,8 +25,10 @@
 //!
 //! `detectors.tracked_detect` is the whole chain with tag tracking in one node
 //! (`eidos_detectors::aruco::TrackedTagDetector`, its track table in node
-//! state), behind the tracked groups `eidos:detectors.aruco_tracked` and
-//! `eidos:detectors.apriltag_tracked`.
+//! state). The tracked groups `eidos:detectors.aruco_tracked` and
+//! `eidos:detectors.apriltag_tracked` run the same detector as stage nodes
+//! (`detectors.track_*` around the ArUco stages, see `tracked_stages.rs`),
+//! with the same outputs.
 //!
 //! With the `stage-timing` feature every stage node records its stage
 //! record (sub-step times, bytes, scratch, copies) as custom node metrics;
@@ -36,6 +42,7 @@ mod pose;
 mod quads;
 mod telemetry;
 mod tracked;
+mod tracked_stages;
 
 pub use decode::{
     DecodeConfig, DecodeNode, DecodeNodeHandle, DecodeState, RefineConfig, RefineNode,
@@ -44,7 +51,7 @@ pub use decode::{
 pub use group::{
     APRILTAG_DETECTOR_GROUP_ID, APRILTAG_TRACKED_DETECTOR_GROUP_ID, ARUCO_DETECTOR_GROUP_ID,
     ARUCO_TRACKED_DETECTOR_GROUP_ID, DetectorGroupPorts, detector_group_ports,
-    register_detector_groups, tracked_group_ports,
+    register_detector_groups, tracked_group_ports, tracked_group_stages,
 };
 pub use mask::{
     MaskPrepConfig, MaskPrepNode, MaskPrepNodeHandle, MaskPrepRunsNode, MaskPrepRunsNodeHandle,
@@ -63,6 +70,12 @@ pub use telemetry::NodeTelemetry;
 pub use tracked::{
     TrackedDetectConfig, TrackedDetectNode, TrackedDetectNodeHandle, TrackedDetectState,
 };
+pub use tracked_stages::{
+    TRACK_STATE_TYPE_KEY, TRACK_WINDOWS_TYPE_KEY, TrackLossNode, TrackLossNodeHandle,
+    TrackLossState, TrackPlanConfig, TrackPlanNode, TrackPlanNodeHandle, TrackPlanState,
+    TrackState, TrackUpdateNode, TrackUpdateNodeHandle, TrackUpdateState, TrackWindows,
+    TrackWindowsNode, TrackWindowsNodeHandle, TrackWindowsState,
+};
 
 /// Full node ids of the ArUco stage nodes.
 pub mod ids {
@@ -76,4 +89,8 @@ pub mod ids {
     pub const POSE: &str = "eidos:aruco.pose";
     pub const MULTI_TAG_POSE: &str = "eidos:aruco.multi_tag_pose";
     pub const TRACKED_DETECT: &str = "eidos:detectors.tracked_detect";
+    pub const TRACK_PLAN: &str = "eidos:detectors.track_plan";
+    pub const TRACK_WINDOWS: &str = "eidos:detectors.track_windows";
+    pub const TRACK_LOSS: &str = "eidos:detectors.track_loss";
+    pub const TRACK_UPDATE: &str = "eidos:detectors.track_update";
 }

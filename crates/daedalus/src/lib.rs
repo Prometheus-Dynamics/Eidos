@@ -42,7 +42,9 @@ use aruco::{
     DecodeNode, DecodeNodeHandle, Dictionary, Lens, LossSearch, MaskPrepNode, MaskPrepNodeHandle,
     MaskPrepRunsNode, MaskPrepRunsNodeHandle, MultiTagPoseNode, MultiTagPoseNodeHandle, PoseNode,
     PoseNodeHandle, QuadsFromRunsNode, QuadsFromRunsNodeHandle, QuadsNode, QuadsNodeHandle,
-    RefineNode, RefineNodeHandle, Sampler, TrackedDetectNode, TrackedDetectNodeHandle,
+    RefineNode, RefineNodeHandle, Sampler, TrackLossNode, TrackLossNodeHandle, TrackPlanNode,
+    TrackPlanNodeHandle, TrackState, TrackUpdateNode, TrackUpdateNodeHandle, TrackWindows,
+    TrackWindowsNode, TrackWindowsNodeHandle, TrackedDetectNode, TrackedDetectNodeHandle,
     ValidateNode, ValidateNodeHandle,
 };
 use types::{
@@ -113,7 +115,19 @@ fn install_inspection(registry: &mut PluginRegistry) -> PluginResult<()> {
     deps("styx.frames"),
     crate_build,
     install = install_inspection,
-    types(Mask, Runs, Bytes, LookupTable, DrawPrimitives, Dictionary, Sampler, Lens, LossSearch),
+    types(
+        Mask,
+        Runs,
+        Bytes,
+        LookupTable,
+        DrawPrimitives,
+        Dictionary,
+        Sampler,
+        Lens,
+        LossSearch,
+        TrackState,
+        TrackWindows
+    ),
     values(
         Quads,
         Detections,
@@ -136,7 +150,11 @@ fn install_inspection(registry: &mut PluginRegistry) -> PluginResult<()> {
         refine,
         pose,
         multi_tag_pose,
-        tracked_detect
+        tracked_detect,
+        track_plan,
+        track_windows,
+        track_loss,
+        track_update
     )
 )]
 pub struct EidosNodes;

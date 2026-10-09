@@ -175,7 +175,8 @@ fn quads_bytes(quads: &Quads) -> (u64, usize) {
     summary = "ArUco candidate quads from a byte mask",
     inputs("mask", config = QuadConfig),
     outputs("quads"),
-    state(QuadsState)
+    state(QuadsState),
+    shareable
 )]
 pub fn quads(
     mask: &Mask,
@@ -238,7 +239,8 @@ pub struct QuadsFromRunsState {
     summary = "ArUco candidate quads from foreground runs",
     inputs("runs", config = QuadConfig),
     outputs("quads"),
-    state(QuadsFromRunsState)
+    state(QuadsFromRunsState),
+    shareable
 )]
 pub fn quads_from_runs(
     runs: &Runs,

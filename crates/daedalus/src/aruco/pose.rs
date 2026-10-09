@@ -161,7 +161,8 @@ pub struct PoseState {
     summary = "ArUco/AprilTag tag pose (pinhole or fisheye lens) from refined or decoded corners",
     inputs("detections", "refined_corners", "camera", config = PoseConfig),
     outputs("poses", "solutions"),
-    state(PoseState)
+    state(PoseState),
+    shareable
 )]
 pub fn pose(
     detections: &Detections,
@@ -315,7 +316,8 @@ pub struct MultiTagPoseState {
         config = MultiTagPoseConfig
     ),
     outputs("camera_pose"),
-    state(MultiTagPoseState)
+    state(MultiTagPoseState),
+    shareable
 )]
 pub fn multi_tag_pose(
     detections: &Detections,

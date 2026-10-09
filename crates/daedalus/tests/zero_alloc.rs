@@ -28,7 +28,8 @@ use eidos_aruco::ArucoDictionaryKind;
 use eidos_core::FrameLease;
 use eidos_daedalus::aruco::{
     DecodeConfig, Dictionary, Lens, LossSearch, MaskPrepConfig, MultiTagPoseConfig, PoseConfig,
-    QuadConfig, RefineConfig, Sampler, TrackedDetectConfig, ValidateConfig,
+    QuadConfig, RefineConfig, Sampler, TrackPlanConfig, TrackWindows, TrackedDetectConfig,
+    ValidateConfig,
 };
 use eidos_daedalus::templates::{
     CameraInput, DetectorTemplate, MaskRoute, MultiTagPoseTemplate, StructuredInput,
@@ -281,9 +282,202 @@ fn shadow_tracked_detect(
     ))
 }
 
+// Shadow nodes of the tracked stage nodes. Which of them run, and which
+// conditional outputs they push, follows the frame's plan: the shadows
+// replay the plan of `TrackedTagDetector` on the same frames (`SCHEDULE`),
+// which the tracked stage nodes reproduce exactly (`tests/tracked_stages.rs`).
+
+/// What one frame of a tracked detector does.
+#[derive(Clone, Copy, Debug, Default)]
+struct FrameSchedule {
+    full: bool,
+    recovery: bool,
+    same_frame: bool,
+}
+
+thread_local! {
+    static SCHEDULE: std::cell::RefCell<Vec<FrameSchedule>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+    static TICK: Cell<usize> = const { Cell::new(0) };
+}
+
+/// The schedule of the frame being processed (the plan shadow advances it).
+fn scheduled(advance: bool) -> FrameSchedule {
+    let tick = TICK.with(|tick| {
+        let now = tick.get();
+        if advance {
+            tick.set(now + 1);
+            now
+        } else {
+            now.saturating_sub(1)
+        }
+    });
+    SCHEDULE.with(|schedule| schedule.borrow().get(tick).copied().unwrap_or_default())
+}
+
+/// Stands in for `TrackState` (same type key).
+#[daedalus::type_key("eidos:track_state")]
+#[derive(Default)]
+struct ShadowTrackState;
+
+#[derive(Default)]
+struct ShadowTrackPlanState {
+    track: Prebuilt<ShadowTrackState>,
+    windows: Prebuilt<TrackWindows>,
+}
+
+#[node(
+    id = "detectors.track_plan",
+    inputs("frame", config = TrackPlanConfig),
+    outputs("track", "full_frame", "windows"),
+    state(ShadowTrackPlanState)
+)]
+#[allow(clippy::type_complexity)]
+fn shadow_track_plan(
+    frame: Arc<FrameLease>,
+    _config: TrackPlanConfig,
+    state: &mut ShadowTrackPlanState,
+) -> Result<
+    (
+        Arc<ShadowTrackState>,
+        Option<Arc<FrameLease>>,
+        Option<Arc<TrackWindows>>,
+    ),
+    NodeError,
+> {
+    let plan = scheduled(true);
+    let track = state.track.get(ShadowTrackState::default);
+    if plan.full {
+        Ok((track, Some(frame), None))
+    } else {
+        Ok((track, None, Some(state.windows.get(TrackWindows::default))))
+    }
+}
+
+#[node(
+    id = "detectors.track_windows",
+    inputs(
+        "frame",
+        "windows",
+        "full_quads",
+        config = MaskPrepConfig,
+        config = QuadConfig
+    ),
+    outputs("quads"),
+    state(SlotQuads)
+)]
+fn shadow_track_windows(
+    _frame: &FrameLease,
+    windows: Option<&TrackWindows>,
+    full_quads: Option<Arc<Quads>>,
+    _mask: MaskPrepConfig,
+    _quads: QuadConfig,
+    state: &mut SlotQuads,
+) -> Result<Option<Arc<Quads>>, NodeError> {
+    Ok(match windows {
+        Some(_) => Some(state.get(Quads::default)),
+        None => full_quads,
+    })
+}
+
+#[derive(Default)]
+struct ShadowTrackLossState {
+    windows: Prebuilt<TrackWindows>,
+}
+
+#[node(
+    id = "detectors.track_loss",
+    inputs("frame", "track", "windows", "detections", "refined_corners"),
+    outputs("second_frame", "recovery_windows", "full_frame"),
+    state(ShadowTrackLossState)
+)]
+#[allow(clippy::type_complexity)]
+fn shadow_track_loss(
+    frame: Arc<FrameLease>,
+    _track: &ShadowTrackState,
+    _windows: &TrackWindows,
+    _detections: &Detections,
+    _refined_corners: &RefinedCorners,
+    state: &mut ShadowTrackLossState,
+) -> Result<
+    (
+        Option<Arc<FrameLease>>,
+        Option<Arc<TrackWindows>>,
+        Option<Arc<FrameLease>>,
+    ),
+    NodeError,
+> {
+    let plan = scheduled(false);
+    if plan.recovery {
+        let windows = state.windows.get(TrackWindows::default);
+        Ok((Some(frame), Some(windows), None))
+    } else if plan.same_frame {
+        Ok((Some(Arc::clone(&frame)), None, Some(frame)))
+    } else {
+        Ok((None, None, None))
+    }
+}
+
+#[node(
+    id = "detectors.track_update",
+    inputs(
+        "track",
+        "detections",
+        "rejected",
+        "refined_corners",
+        "second_quads",
+        "second_detections",
+        "second_rejected",
+        "second_refined_corners"
+    ),
+    outputs("detections", "rejected", "refined_corners"),
+    state(ShadowTrackedState)
+)]
+#[allow(clippy::type_complexity)]
+fn shadow_track_update(
+    _track: &ShadowTrackState,
+    detections: Arc<Detections>,
+    rejected: Arc<RejectedMarkers>,
+    refined_corners: Arc<RefinedCorners>,
+    second_quads: Option<&Quads>,
+    second_detections: Option<Arc<Detections>>,
+    second_rejected: Option<Arc<RejectedMarkers>>,
+    second_refined_corners: Option<Arc<RefinedCorners>>,
+    state: &mut ShadowTrackedState,
+) -> Result<(Arc<Detections>, Arc<RejectedMarkers>, Arc<RefinedCorners>), NodeError> {
+    let plan = scheduled(false);
+    Ok(
+        match (
+            second_quads,
+            second_detections,
+            second_rejected,
+            second_refined_corners,
+        ) {
+            (Some(_), Some(full), Some(full_rejected), Some(full_refined)) if plan.same_frame => {
+                (full, full_rejected, full_refined)
+            }
+            (Some(_), Some(_), Some(_), Some(_)) => (
+                state.kept.get(Detections::default),
+                state.rejected.get(RejectedMarkers::default),
+                state.refined.get(RefinedCorners::default),
+            ),
+            _ => (detections, rejected, refined_corners),
+        },
+    )
+}
+
 #[plugin(
     id = "eidos",
-    types(Mask, Runs, Dictionary, Sampler, Lens, LossSearch),
+    types(
+        Mask,
+        Runs,
+        Dictionary,
+        Sampler,
+        Lens,
+        LossSearch,
+        ShadowTrackState,
+        TrackWindows
+    ),
     values(
         Quads,
         Detections,
@@ -306,7 +500,11 @@ fn shadow_tracked_detect(
         shadow_refine,
         shadow_pose,
         shadow_multi_tag_pose,
-        shadow_tracked_detect
+        shadow_tracked_detect,
+        shadow_track_plan,
+        shadow_track_windows,
+        shadow_track_loss,
+        shadow_track_update
     )
 )]
 struct ShadowPlugin;
@@ -589,6 +787,146 @@ fn tracked_detector_allocates_nothing_in_eidos_code_per_frame() {
     assert_eq!(
         counts, baseline,
         "tracked detector: allocations per frame, Eidos node vs shadow node"
+    );
+}
+
+/// The tracked group (its stage nodes) with `config`'s schedule and loss
+/// policy.
+fn tracked_group_graph(
+    registry: &PluginRegistry,
+    config: &TrackedDetectConfig,
+) -> HostGraph<HandlerRegistry> {
+    let detector = |port: &str| PortHandle::new("detector", port);
+    let loss = match config.loss_search {
+        LossSearch::Off => "off",
+        LossSearch::NextFrame => "next_frame",
+        LossSearch::SameFrame => "same_frame",
+        LossSearch::Recover => "recover",
+    };
+    let graph = registry
+        .graph_builder()
+        .expect("builder")
+        .input_typed::<FrameLease>(ports::FRAME)
+        .and_then(|builder| {
+            builder.try_node_id(
+                eidos_daedalus::aruco::ARUCO_TRACKED_DETECTOR_GROUP_ID,
+                "detector",
+            )
+        })
+        .and_then(|builder| builder.try_connect(ports::FRAME, &detector("frame")))
+        .and_then(|builder| builder.try_connect(&detector("detections"), ports::DETECTIONS))
+        .and_then(|builder| builder.try_connect(&detector("rejected"), ports::REJECTED))
+        .and_then(|builder| {
+            builder.try_connect(&detector("refined_corners"), ports::REFINED_CORNERS)
+        })
+        .expect("tracked group graph")
+        .const_input(
+            &detector("full_search_every"),
+            Some(Value::Int(i64::from(config.full_search_every))),
+        )
+        .const_input(&detector("loss_search"), Some(Value::String(loss.into())))
+        .const_input(
+            &detector("loss_escalation_change"),
+            Some(Value::Float(f64::from(config.loss_escalation_change))),
+        )
+        .build();
+    Engine::new(EngineConfig::default().with_runtime_mode(RuntimeMode::Serial))
+        .expect("engine")
+        .compile_registry(registry, graph)
+        .expect("compile tracked group graph")
+}
+
+#[test]
+fn tracked_stage_nodes_allocate_nothing_in_eidos_code_per_frame() {
+    let kind = ArucoDictionaryKind::Aruco4x4_50;
+    // Markers drifting, jumping (recovery windows, losses), and two
+    // leaving: the passes cover full searches, tracked frames, recovery
+    // passes and, with `same_frame`, frames searched again in full.
+    let mut frames: Vec<Arc<FrameLease>> = Vec::new();
+    let mut shift = 0;
+    for index in 0..12usize {
+        shift += match index {
+            4 => 20,
+            8 => 90,
+            _ => 3,
+        };
+        let ids: &[u32] = if index == 10 {
+            &[3, 10]
+        } else {
+            &[3, 10, 17, 24]
+        };
+        frames.push(Arc::new(common::with_half_level(common::marker_scene(
+            kind,
+            ids,
+            640,
+            400,
+            shift,
+            index as u64 + 1,
+        ))));
+    }
+    let mut eidos = PluginRegistry::new();
+    eidos_daedalus::install(&mut eidos).expect("install eidos");
+    let mut shadow = PluginRegistry::new();
+    shadow
+        .install(&StyxFramesPlugin::new())
+        .expect("install frames");
+    shadow
+        .install(&ShadowPlugin::new())
+        .expect("install shadow");
+    eidos_daedalus::aruco::register_detector_groups(&mut shadow).expect("shadow groups");
+    let mut seen = FrameSchedule::default();
+    for loss_search in [LossSearch::Recover, LossSearch::SameFrame] {
+        let config = TrackedDetectConfig {
+            full_search_every: 5,
+            loss_search,
+            loss_escalation_change: 0.0,
+            ..TrackedDetectConfig::default()
+        };
+        // The plan of every tick `allocations_per_frame` runs (two warm-up
+        // passes and three measured ones, each over `frames` twice), from
+        // the detector itself.
+        let mut detector = config.detector();
+        let mut out = eidos_detectors::aruco::TrackedTagOutput::default();
+        let schedule: Vec<FrameSchedule> = (0..10)
+            .flat_map(|_| frames.iter())
+            .map(|frame| {
+                let level = frame.pyramid_level(1).expect("half level");
+                let report = detector
+                    .apply_into(
+                        eidos_detectors::aruco::TrackedTagArgs { frame, level },
+                        &mut out,
+                    )
+                    .expect("detector");
+                FrameSchedule {
+                    full: !report.tracked_pass,
+                    recovery: report.recovery_pass,
+                    same_frame: report.tracked_pass && report.plan.full_search.is_some(),
+                }
+            })
+            .collect();
+        for plan in &schedule {
+            seen.full |= plan.full;
+            seen.recovery |= plan.recovery;
+            seen.same_frame |= plan.same_frame;
+        }
+        SCHEDULE.with(|cell| *cell.borrow_mut() = schedule);
+        let (counts, detections) =
+            allocations_per_frame(&mut tracked_group_graph(&eidos, &config), &frames);
+        TICK.with(|tick| tick.set(0));
+        let (baseline, _) =
+            allocations_per_frame(&mut tracked_group_graph(&shadow, &config), &frames);
+        assert!(
+            detections >= 2 * frames.len(),
+            "the frames should decode markers, got {detections}"
+        );
+        assert_eq!(
+            counts, baseline,
+            "tracked stage nodes ({loss_search:?}): allocations per frame, Eidos nodes vs shadow nodes"
+        );
+    }
+    assert!(
+        seen.full && seen.recovery && seen.same_frame,
+        "the frames should cover every path: {seen:?}"
     );
 }
 

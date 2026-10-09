@@ -21,8 +21,8 @@ use styx_core::daedalus::FRAME_TYPE_KEY;
 
 use super::ids;
 use super::{
-    DecodeConfig, Dictionary, MaskPrepConfig, QuadConfig, RefineConfig, TrackedDetectConfig,
-    ValidateConfig,
+    DecodeConfig, Dictionary, MaskPrepConfig, QuadConfig, RefineConfig, TrackPlanConfig,
+    TrackedDetectConfig, ValidateConfig,
 };
 
 /// The ArUco detector group: frame in, validated detections, rejections
@@ -30,7 +30,8 @@ use super::{
 pub const ARUCO_DETECTOR_GROUP_ID: &str = "eidos:detectors.aruco";
 /// The same group with dictionary `apriltag_36h11` by default.
 pub const APRILTAG_DETECTOR_GROUP_ID: &str = "eidos:detectors.apriltag";
-/// The tracked ArUco detector group (`detectors.tracked_detect`): the ports of
+/// The tracked ArUco detector group (the tracked stage nodes, see
+/// [`tracked_group_stages`]): the ports of
 /// [`ARUCO_DETECTOR_GROUP_ID`] plus the tracking ports, full search on a
 /// schedule and windows around tracked tags in between; dictionary
 /// `aruco_4x4_50` by default.
@@ -111,8 +112,8 @@ fn install_error(message: impl Into<String>) -> PluginError {
 
 /// Registers [`ARUCO_DETECTOR_GROUP_ID`], [`APRILTAG_DETECTOR_GROUP_ID`]
 /// and their tracked variants [`ARUCO_TRACKED_DETECTOR_GROUP_ID`] and
-/// [`APRILTAG_TRACKED_DETECTOR_GROUP_ID`]. The stage nodes and
-/// `detectors.tracked_detect` must already be registered.
+/// [`APRILTAG_TRACKED_DETECTOR_GROUP_ID`]. The stage nodes, the tracked
+/// stage nodes (`detectors.track_*`) must already be registered.
 pub fn register_detector_groups(registry: &mut PluginRegistry) -> PluginResult<()> {
     register_group(
         registry,
@@ -149,8 +150,77 @@ pub fn tracked_group_ports() -> Vec<String> {
         .collect()
 }
 
-/// A tracked group: one `detectors.tracked_detect` node behind the group's
-/// ports, so the track state lives in that node's state.
+/// One stage instance of a tracked group: alias, node id and the names of
+/// its config ports.
+struct TrackedStage {
+    alias: &'static str,
+    id: &'static str,
+    ports: Vec<String>,
+}
+
+fn port_names<C: NodeConfig>(types: &TypeRegistry) -> Vec<String> {
+    C::ports(types).into_iter().map(|port| port.name).collect()
+}
+
+/// The stage nodes of a tracked group, in pipeline order (see
+/// `tracked_stages.rs`): the plan, the full search's mask prep and quads,
+/// the window search, decode, validation and refinement; the loss stage;
+/// the second pass (the same-frame full search's mask prep and quads, the
+/// second window search, decode, validation and refinement); the update.
+/// The second instance of a stage id is downstream of the first (see
+/// `tracked_stages.rs` on Daedalus's schedule order).
+fn tracked_stages() -> Vec<TrackedStage> {
+    let types = TypeRegistry::new();
+    let mask = port_names::<MaskPrepConfig>(&types);
+    let quads = port_names::<QuadConfig>(&types);
+    let windows: Vec<String> = mask.iter().chain(&quads).cloned().collect();
+    let decode = port_names::<DecodeConfig>(&types);
+    let validate = port_names::<ValidateConfig>(&types);
+    let refine = port_names::<RefineConfig>(&types);
+    let stage = |alias, id, ports: &Vec<String>| TrackedStage {
+        alias,
+        id,
+        ports: ports.clone(),
+    };
+    vec![
+        stage(
+            "plan",
+            ids::TRACK_PLAN,
+            &port_names::<TrackPlanConfig>(&types),
+        ),
+        stage("full_mask_prep", ids::MASK_PREP_RUNS, &mask),
+        stage("full_quads", ids::QUADS_FROM_RUNS, &quads),
+        stage("windows", ids::TRACK_WINDOWS, &windows),
+        stage("decode", ids::DECODE, &decode),
+        stage("validate", ids::VALIDATE, &validate),
+        stage("refine", ids::REFINE, &refine),
+        stage("loss", ids::TRACK_LOSS, &Vec::new()),
+        stage("same_frame_mask_prep", ids::MASK_PREP_RUNS, &mask),
+        stage("same_frame_quads", ids::QUADS_FROM_RUNS, &quads),
+        stage("second_windows", ids::TRACK_WINDOWS, &windows),
+        stage("second_decode", ids::DECODE, &decode),
+        stage("second_validate", ids::VALIDATE, &validate),
+        stage("second_refine", ids::REFINE, &refine),
+        stage("update", ids::TRACK_UPDATE, &Vec::new()),
+    ]
+}
+
+/// Config ports of the tracked groups' stages the group fixes instead of
+/// exposing: decode's own validation off, sub-pixel quads on.
+const TRACKED_FIXED_PORTS: &[(&str, bool)] = &[("validate", false), ("subpixel", true)];
+
+/// Node aliases of a tracked group's stages, in pipeline order, with their
+/// node ids; [`register_detector_groups`] builds the groups from them.
+pub fn tracked_group_stages() -> Vec<(&'static str, &'static str)> {
+    tracked_stages()
+        .into_iter()
+        .map(|stage| (stage.alias, stage.id))
+        .collect()
+}
+
+/// A tracked group: the stage nodes of `tracked_stages.rs` behind the
+/// ports of `detectors.tracked_detect`, so a graph holding the group sees
+/// one node and the planner expands it into the stages.
 fn register_tracked_group(
     registry: &mut PluginRegistry,
     id: &str,
@@ -164,17 +234,115 @@ fn register_tracked_group(
     let mut inputs: Vec<&str> = vec!["frame"];
     inputs.extend(ports.iter().map(|port| port.name.as_str()));
     let mut ctx = GraphCtx::new(capabilities.clone(), &inputs, &outputs);
-    let node = ctx
-        .try_node_as(ids::TRACKED_DETECT, "detector")
-        .map_err(|error| install_error(error.to_string()))?;
-    ctx.try_connect(&ctx.input("frame"), &node.input("frame"))
-        .map_err(|error| install_error(error.to_string()))?;
-    for port in &ports {
-        ctx.try_connect(&ctx.input(&port.name), &node.input(port.name.as_str()))
+    let stages = tracked_stages();
+    let mut handles = Vec::with_capacity(stages.len());
+    for stage in &stages {
+        handles.push(
+            ctx.try_node_as(stage.id, stage.alias)
+                .map_err(|error| install_error(error.to_string()))?,
+        );
+    }
+    let node = |alias: &str| {
+        stages
+            .iter()
+            .position(|stage| stage.alias == alias)
+            .map(|index| &handles[index])
+            .ok_or_else(|| install_error(format!("tracked group stage {alias}")))
+    };
+    let frame = ctx.input("frame");
+    let mut edges = Vec::new();
+    {
+        let mut edge = |from: &str, from_port: &str, to: &str, to_port: &str| -> PluginResult<()> {
+            let source = if from == "host" {
+                frame.clone()
+            } else {
+                node(from)?.output(from_port)
+            };
+            edges.push((source, node(to)?.input(to_port)));
+            Ok(())
+        };
+        edge("host", "frame", "plan", "frame")?;
+        // Full search.
+        edge("plan", "full_frame", "full_mask_prep", "frame")?;
+        edge("full_mask_prep", "runs", "full_quads", "runs")?;
+        // Window search, or the full search's quads passed on.
+        edge("host", "frame", "windows", "frame")?;
+        edge("plan", "windows", "windows", "windows")?;
+        edge("full_quads", "quads", "windows", "full_quads")?;
+        for (prefix, quads) in [("", "windows"), ("second_", "second_windows")] {
+            let decode = format!("{prefix}decode");
+            let validate = format!("{prefix}validate");
+            let refine = format!("{prefix}refine");
+            edge("host", "frame", &decode, "frame")?;
+            edge("host", "frame", &validate, "frame")?;
+            edge("host", "frame", &refine, "frame")?;
+            edge(quads, "quads", &decode, "quads")?;
+            edge(&decode, "detections", &validate, "detections")?;
+            edge(&validate, "detections", &refine, "detections")?;
+        }
+        // Loss: the second pass, recovery windows or the same frame in
+        // full.
+        edge("host", "frame", "loss", "frame")?;
+        edge("plan", "track", "loss", "track")?;
+        edge("plan", "windows", "loss", "windows")?;
+        edge("validate", "detections", "loss", "detections")?;
+        edge("refine", "refined_corners", "loss", "refined_corners")?;
+        edge("loss", "full_frame", "same_frame_mask_prep", "frame")?;
+        edge("same_frame_mask_prep", "runs", "same_frame_quads", "runs")?;
+        edge("loss", "second_frame", "second_windows", "frame")?;
+        edge("loss", "recovery_windows", "second_windows", "windows")?;
+        edge("same_frame_quads", "quads", "second_windows", "full_quads")?;
+        // Update.
+        edge("plan", "track", "update", "track")?;
+        edge("validate", "detections", "update", "detections")?;
+        edge("validate", "rejected", "update", "rejected")?;
+        edge("refine", "refined_corners", "update", "refined_corners")?;
+        edge("second_windows", "quads", "update", "second_quads")?;
+        edge(
+            "second_validate",
+            "detections",
+            "update",
+            "second_detections",
+        )?;
+        edge("second_validate", "rejected", "update", "second_rejected")?;
+        edge(
+            "second_refine",
+            "refined_corners",
+            "update",
+            "second_refined_corners",
+        )?;
+    }
+    for (from, to) in &edges {
+        ctx.try_connect(from, to)
             .map_err(|error| install_error(error.to_string()))?;
     }
+    for port in &ports {
+        let mut fed = false;
+        for (stage, handle) in stages.iter().zip(&handles) {
+            if stage.ports.contains(&port.name) {
+                ctx.try_connect(&ctx.input(&port.name), &handle.input(port.name.as_str()))
+                    .map_err(|error| install_error(error.to_string()))?;
+                fed = true;
+            }
+        }
+        if !fed {
+            return Err(install_error(format!(
+                "tracked group port {} feeds no stage",
+                port.name
+            )));
+        }
+    }
+    for (stage, handle) in stages.iter().zip(&handles) {
+        for (port, value) in TRACKED_FIXED_PORTS {
+            if stage.ports.iter().any(|name| name == port) {
+                ctx.try_const_input(&handle.input(*port), Value::Bool(*value))
+                    .map_err(|error| install_error(error.to_string()))?;
+            }
+        }
+    }
+    let update = node("update")?;
     for name in outputs {
-        ctx.try_bind_output(name, &node.output(name))
+        ctx.try_bind_output(name, &update.output(name))
             .map_err(|error| install_error(error.to_string()))?;
     }
     let graph = ctx
@@ -193,12 +361,12 @@ fn register_tracked_group(
         };
         decl = decl.input(port);
     }
-    let Some(node_decl) = capabilities.nodes().get(&NodeId::new(ids::TRACKED_DETECT)) else {
-        return Err(install_error("tracked detector node is not registered"));
+    let Some(node_decl) = capabilities.nodes().get(&NodeId::new(ids::TRACK_UPDATE)) else {
+        return Err(install_error("tracked update node is not registered"));
     };
     for name in outputs {
         let Some(port) = node_decl.outputs.iter().find(|port| port.name == name) else {
-            return Err(install_error(format!("tracked detector output {name}")));
+            return Err(install_error(format!("tracked update output {name}")));
         };
         decl = decl.output(port.clone());
     }

@@ -136,7 +136,8 @@ fn detections_bytes(detections: &Detections) -> (u64, usize) {
     summary = "ArUco/AprilTag decode: bit-grid sampling and dictionary lookup",
     inputs("frame", "quads", config = DecodeConfig),
     outputs("detections"),
-    state(DecodeState)
+    state(DecodeState),
+    shareable
 )]
 pub fn decode(
     frame: &FrameLease,
@@ -309,7 +310,8 @@ pub struct ValidateState {
     summary = "ArUco/AprilTag marker validation gates",
     inputs("frame", "detections", config = ValidateConfig),
     outputs("detections", "rejected"),
-    state(ValidateState)
+    state(ValidateState),
+    shareable
 )]
 pub fn validate(
     frame: &FrameLease,
@@ -484,7 +486,8 @@ pub struct RefineState {
     summary = "ArUco/AprilTag sub-pixel corner refinement",
     inputs("frame", "detections", config = RefineConfig),
     outputs("refined_corners"),
-    state(RefineState)
+    state(RefineState),
+    shareable
 )]
 pub fn refine(
     frame: &FrameLease,

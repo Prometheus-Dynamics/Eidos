@@ -176,7 +176,8 @@ pub struct MaskPrepState {
     summary = "ArUco mask prep: adaptive-mean threshold into a byte mask",
     inputs("frame", config = MaskPrepConfig),
     outputs("mask"),
-    state(MaskPrepState)
+    state(MaskPrepState),
+    shareable
 )]
 pub fn mask_prep(
     frame: &FrameLease,
@@ -249,7 +250,8 @@ pub struct MaskPrepRunsState {
     summary = "ArUco mask prep: adaptive-mean threshold into foreground runs",
     inputs("frame", config = MaskPrepConfig),
     outputs("runs"),
-    state(MaskPrepRunsState)
+    state(MaskPrepRunsState),
+    shareable
 )]
 pub fn mask_prep_runs(
     frame: &FrameLease,

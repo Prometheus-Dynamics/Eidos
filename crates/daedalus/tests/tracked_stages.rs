@@ -1,0 +1,581 @@
+//! The tracked groups, now stage nodes (`detectors.track_plan`,
+//! `detectors.track_windows`, the ArUco stages, `detectors.track_loss`,
+//! `detectors.track_update`), report exactly what
+//! the tracked detector in one node (`detectors.tracked_detect`) and
+//! `TrackedTagDetector` called directly report: every detection, sub-pixel
+//! corner, refined corner and rejection, bit for bit and in order, frame by
+//! frame, on every loss policy.
+
+mod common;
+
+use std::sync::Arc;
+
+use common::{compile, marker_scene, registry, webcam_case, with_half_level};
+use daedalus::data::model::Value;
+use daedalus::engine::HostGraph;
+use daedalus::runtime::handler_registry::HandlerRegistry;
+use daedalus::runtime::handles::PortHandle;
+use daedalus::runtime::plugins::PluginRegistry;
+use eidos_aruco::{ArucoDetection2d, ArucoDictionaryKind, RefinedQuad, RejectedMarker};
+use eidos_core::FrameLease;
+use eidos_daedalus::aruco::{
+    APRILTAG_TRACKED_DETECTOR_GROUP_ID, ARUCO_TRACKED_DETECTOR_GROUP_ID, Dictionary, LossSearch,
+    TrackPlanConfig, TrackedDetectConfig, ids, tracked_group_ports, tracked_group_stages,
+};
+use eidos_daedalus::templates::ports;
+use eidos_daedalus::types::{Detections, RefinedCorners, RejectedMarkers};
+use eidos_detectors::aruco::{FullSearchReason, TrackedTagArgs, TrackedTagOutput};
+use styx_core::daedalus::shared_frame_payload;
+
+/// Everything one frame reported.
+#[derive(Clone, Debug, Default, PartialEq)]
+struct Frame {
+    detections: Vec<ArucoDetection2d>,
+    subpixel: Vec<RefinedQuad>,
+    rejected: Vec<RejectedMarker>,
+    refined: Vec<RefinedQuad>,
+}
+
+impl Frame {
+    fn of(out: &TrackedTagOutput) -> Self {
+        Self {
+            detections: out.validated.kept.items.clone(),
+            subpixel: out.corners.items.clone(),
+            rejected: out.validated.rejected.clone(),
+            refined: out.refined.items.clone(),
+        }
+    }
+}
+
+fn run(host: &mut HostGraph<HandlerRegistry>, frame: &Arc<FrameLease>) -> Frame {
+    host.push_payload(ports::FRAME, shared_frame_payload(Arc::clone(frame)));
+    host.tick().expect("tick");
+    let mut out = Frame::default();
+    let detections = host.take_payload(ports::DETECTIONS).expect("detections");
+    let detections = detections.get_ref::<Detections>().expect("detections type");
+    out.detections = detections.detections.items.clone();
+    out.subpixel = detections.subpixel.items.clone();
+    let rejected = host.take_payload(ports::REJECTED).expect("rejected");
+    out.rejected = rejected
+        .get_ref::<RejectedMarkers>()
+        .expect("rejected type")
+        .items
+        .clone();
+    let refined = host.take_payload(ports::REFINED_CORNERS).expect("refined");
+    out.refined = refined
+        .get_ref::<RefinedCorners>()
+        .expect("refined type")
+        .corners
+        .items
+        .clone();
+    out
+}
+
+/// The tracking ports a case sets, as constants.
+fn constants(config: &TrackedDetectConfig) -> Vec<(&'static str, Value)> {
+    let loss = match config.loss_search {
+        LossSearch::Off => "off",
+        LossSearch::NextFrame => "next_frame",
+        LossSearch::SameFrame => "same_frame",
+        LossSearch::Recover => "recover",
+    };
+    vec![
+        ("dictionary", Value::String(config.dictionary.name().into())),
+        (
+            "full_search_every",
+            Value::Int(i64::from(config.full_search_every)),
+        ),
+        ("max_tracks", Value::Int(config.max_tracks as i64)),
+        ("loss_search", Value::String(loss.into())),
+        (
+            "loss_escalation_change",
+            Value::Float(f64::from(config.loss_escalation_change)),
+        ),
+        (
+            "change_threshold",
+            Value::Float(f64::from(config.change_threshold)),
+        ),
+        (
+            "loss_full_search_after",
+            Value::Int(i64::from(config.loss_full_search_after)),
+        ),
+        ("downscale_missing", Value::Bool(config.downscale_missing)),
+    ]
+}
+
+/// One node `id` (the tracked group, or `detectors.tracked_detect`) between
+/// the frame input and the three outputs, with `config`'s ports set.
+fn graph(
+    registry: &PluginRegistry,
+    id: &str,
+    config: &TrackedDetectConfig,
+) -> HostGraph<HandlerRegistry> {
+    let node = |port: &str| PortHandle::new("detector", port);
+    let mut builder = registry
+        .graph_builder()
+        .expect("builder")
+        .input_typed::<FrameLease>(ports::FRAME)
+        .and_then(|builder| builder.try_node_id(id, "detector"))
+        .and_then(|builder| builder.try_connect(ports::FRAME, &node("frame")))
+        .and_then(|builder| builder.try_connect(&node("detections"), ports::DETECTIONS))
+        .and_then(|builder| builder.try_connect(&node("rejected"), ports::REJECTED))
+        .and_then(|builder| builder.try_connect(&node("refined_corners"), ports::REFINED_CORNERS))
+        .expect("graph");
+    for (port, value) in constants(config) {
+        builder = builder.const_input(&node(port), Some(value));
+    }
+    compile(registry, builder.build())
+}
+
+fn group_id(dictionary: Dictionary) -> &'static str {
+    if dictionary.is_apriltag() {
+        APRILTAG_TRACKED_DETECTOR_GROUP_ID
+    } else {
+        ARUCO_TRACKED_DETECTOR_GROUP_ID
+    }
+}
+
+/// What the cases went through, from the direct detector's reports.
+#[derive(Debug, Default)]
+struct Coverage {
+    frames: usize,
+    full: usize,
+    tracked: usize,
+    recovery_passes: usize,
+    recovered: usize,
+    same_frame: usize,
+    loss_full: usize,
+    detections: usize,
+}
+
+/// Runs `frames` through the staged group, the single node and (with
+/// `direct`) `TrackedTagDetector`, asserting identical reports.
+fn check(
+    registry: &PluginRegistry,
+    config: &TrackedDetectConfig,
+    frames: &[Arc<FrameLease>],
+    direct: bool,
+    what: &str,
+    coverage: &mut Coverage,
+) {
+    let mut staged = graph(registry, group_id(config.dictionary), config);
+    let mut single = graph(registry, ids::TRACKED_DETECT, config);
+    let mut detector = config.detector();
+    let mut out = TrackedTagOutput::default();
+    for (index, frame) in frames.iter().enumerate() {
+        let expected = run(&mut single, frame);
+        let actual = run(&mut staged, frame);
+        assert_eq!(
+            actual, expected,
+            "{what}: frame {index}, staged vs single node"
+        );
+        if direct {
+            let level = frame.pyramid_level(1).expect("half level");
+            let report = detector
+                .apply_into(TrackedTagArgs { frame, level }, &mut out)
+                .expect("direct");
+            assert_eq!(
+                actual,
+                Frame::of(&out),
+                "{what}: frame {index}, staged vs TrackedTagDetector"
+            );
+            coverage.frames += 1;
+            coverage.full += usize::from(report.plan.full_search.is_some());
+            coverage.tracked += usize::from(report.tracked_pass);
+            coverage.recovery_passes += usize::from(report.recovery_pass);
+            coverage.recovered += report.recovered;
+            coverage.same_frame += usize::from(
+                report.tracked_pass && report.plan.full_search == Some(FullSearchReason::TrackLost),
+            );
+            coverage.loss_full += usize::from(
+                !report.tracked_pass
+                    && report.plan.full_search == Some(FullSearchReason::TrackLost),
+            );
+        }
+        coverage.detections += actual.detections.len();
+    }
+}
+
+/// Markers drifting, jumping a little (recovery finds them), jumping far
+/// (missed: a loss), leaving and coming back.
+fn drifting_frames(
+    kind: ArucoDictionaryKind,
+    ids: &[u32],
+    companion: bool,
+) -> Vec<Arc<FrameLease>> {
+    let mut shift = 0usize;
+    (0..26usize)
+        .map(|index| {
+            shift += match index {
+                8 => 26,
+                14 => 110,
+                21 => 60,
+                _ => 3,
+            };
+            if shift > 220 {
+                shift -= 200;
+            }
+            let shown = if (17..19).contains(&index) {
+                &ids[..1]
+            } else {
+                ids
+            };
+            let frame = marker_scene(kind, shown, 640, 400, shift, 300 + index as u64);
+            Arc::new(if companion {
+                with_half_level(frame)
+            } else {
+                frame
+            })
+        })
+        .collect()
+}
+
+fn cases(dictionary: Dictionary) -> Vec<(String, TrackedDetectConfig)> {
+    let base = TrackedDetectConfig {
+        dictionary,
+        ..TrackedDetectConfig::default()
+    };
+    let mut cases = Vec::new();
+    for loss_search in [
+        LossSearch::Recover,
+        LossSearch::NextFrame,
+        LossSearch::SameFrame,
+        LossSearch::Off,
+    ] {
+        cases.push((
+            format!("{loss_search:?}"),
+            TrackedDetectConfig {
+                loss_search,
+                ..base
+            },
+        ));
+        cases.push((
+            format!("{loss_search:?}, no change cue, escalate on every miss"),
+            TrackedDetectConfig {
+                loss_search,
+                change_threshold: 0.0,
+                loss_escalation_change: 0.0,
+                full_search_every: 1000,
+                ..base
+            },
+        ));
+    }
+    cases.push((
+        "recover, two tracks, K = 2".into(),
+        TrackedDetectConfig {
+            max_tracks: 2,
+            loss_full_search_after: 2,
+            loss_escalation_change: 0.0,
+            ..base
+        },
+    ));
+    cases
+}
+
+#[test]
+fn staged_tracked_groups_report_what_the_single_node_reports() {
+    let registry = registry();
+    let mut coverage = Coverage::default();
+    for (kind, dictionary, ids) in [
+        (
+            ArucoDictionaryKind::Aruco4x4_50,
+            Dictionary::Aruco4x4_50,
+            &[3u32, 10, 17][..],
+        ),
+        (
+            ArucoDictionaryKind::AprilTag36h11,
+            Dictionary::AprilTag36h11,
+            &[5, 120][..],
+        ),
+    ] {
+        let frames = drifting_frames(kind, ids, true);
+        for (name, config) in cases(dictionary) {
+            check(
+                &registry,
+                &config,
+                &frames,
+                true,
+                &format!("{dictionary:?} {name}"),
+                &mut coverage,
+            );
+        }
+        // No companion: the nodes downscale the level themselves.
+        let frames = drifting_frames(kind, ids, false);
+        check(
+            &registry,
+            &TrackedDetectConfig {
+                dictionary,
+                ..TrackedDetectConfig::default()
+            },
+            &frames,
+            false,
+            &format!("{dictionary:?} without a companion"),
+            &mut coverage,
+        );
+    }
+    // Every path of the staged group ran.
+    assert!(coverage.tracked > coverage.frames / 2, "{coverage:?}");
+    assert!(coverage.full > 0, "{coverage:?}");
+    assert!(coverage.recovery_passes > 0, "{coverage:?}");
+    assert!(coverage.recovered > 0, "{coverage:?}");
+    assert!(coverage.same_frame > 0, "{coverage:?}");
+    assert!(coverage.loss_full > 0, "{coverage:?}");
+    assert!(coverage.detections > coverage.frames, "{coverage:?}");
+}
+
+/// The committed 16h5 webcam stills (`testing/aruco16h5_webcam_cases`) as
+/// one stream, each still twice: with the change cue off the trackers carry
+/// their tracks from one still to the next, so tracked frames miss, recover
+/// and lose tags on real camera images.
+#[test]
+fn staged_tracked_group_matches_on_the_webcam_stills() {
+    let registry = registry();
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../testing/aruco16h5_webcam_cases");
+    let mut names: Vec<String> = std::fs::read_dir(&dir)
+        .expect("webcam cases")
+        .filter_map(|entry| {
+            let name = entry.ok()?.file_name().into_string().ok()?;
+            name.strip_suffix(".pgm").map(str::to_owned)
+        })
+        .collect();
+    names.sort();
+    assert!(names.len() >= 70, "{} cases", names.len());
+    // The stills differ in size: group them by size, one stream each.
+    let mut streams: Vec<Vec<Arc<FrameLease>>> = Vec::new();
+    for (index, name) in names.iter().enumerate() {
+        let frame = Arc::new(with_half_level(webcam_case(name, index as u64 + 1)));
+        let size = common::size(&frame);
+        let stream = match streams
+            .iter_mut()
+            .find(|stream| common::size(&stream[0]) == size)
+        {
+            Some(stream) => stream,
+            None => {
+                streams.push(Vec::new());
+                streams.last_mut().expect("stream")
+            }
+        };
+        stream.push(Arc::clone(&frame));
+        stream.push(frame);
+    }
+    let mut coverage = Coverage::default();
+    for frames in &streams {
+        for loss_search in [LossSearch::Recover, LossSearch::SameFrame] {
+            for change_threshold in [24.0, 0.0] {
+                let config = TrackedDetectConfig {
+                    dictionary: Dictionary::AprilTag16h5,
+                    loss_search,
+                    change_threshold,
+                    ..TrackedDetectConfig::default()
+                };
+                check(
+                    &registry,
+                    &config,
+                    frames,
+                    true,
+                    &format!("webcam stills {loss_search:?} change {change_threshold}"),
+                    &mut coverage,
+                );
+            }
+        }
+    }
+    assert!(coverage.tracked > 0, "{coverage:?}");
+    assert!(coverage.recovery_passes > 0, "{coverage:?}");
+    assert!(coverage.detections > names.len(), "{coverage:?}");
+}
+
+/// The plan node's tracking ports are the tracked groups' ports of the same
+/// name: same type, default, range and description.
+#[test]
+fn plan_ports_match_the_group_ports() {
+    let types = daedalus::data::typing::TypeRegistry::new();
+    use daedalus::runtime::config::NodeConfig;
+    let group = TrackedDetectConfig::ports(&types);
+    let group_meta = TrackedDetectConfig::metadata();
+    let plan_meta = TrackPlanConfig::metadata();
+    for port in TrackPlanConfig::ports(&types) {
+        let twin = group
+            .iter()
+            .find(|candidate| candidate.name == port.name)
+            .unwrap_or_else(|| panic!("group port {}", port.name));
+        assert_eq!(format!("{port:?}"), format!("{twin:?}"), "{}", port.name);
+        let prefix = format!("inputs.{}.", port.name);
+        for (key, value) in plan_meta.iter().filter(|(key, _)| key.starts_with(&prefix)) {
+            assert_eq!(group_meta.get(key), Some(value), "{key}");
+        }
+    }
+    let config = TrackedDetectConfig::default();
+    let plan = TrackPlanConfig::default();
+    assert_eq!(plan.tracker(), config.tracking().tracking);
+    assert_eq!(plan.change_step, config.tracking().change_step);
+    assert_eq!(tracked_group_ports().len(), group.len());
+    // The group runs the stage nodes, not the single node.
+    let stages = tracked_group_stages();
+    assert!(stages.iter().all(|(_, id)| *id != ids::TRACKED_DETECT));
+    assert_eq!(stages.first().map(|stage| stage.1), Some(ids::TRACK_PLAN));
+    assert_eq!(stages.last().map(|stage| stage.1), Some(ids::TRACK_UPDATE));
+}
+
+/// `shareable` (Daedalus's `daedalus.node.shareable`: deterministic and
+/// side-effect free, so an `ExecutionDomain` may run one instance for
+/// several graphs): the ArUco stages and the window search are; the
+/// tracker's stages, which keep the track table across frames, are not.
+#[test]
+fn shareable_marks_follow_the_node_state() {
+    use daedalus::planner::descriptor_metadata_value;
+    use daedalus::registry::ids::NodeId;
+    use daedalus::runtime::NODE_SHAREABLE_META_KEY;
+    let registry = registry();
+    let shareable = |id: &str| {
+        let nodes = registry.transport_capabilities.nodes();
+        let decl = nodes.get(&NodeId::new(id)).expect(id);
+        descriptor_metadata_value(decl, NODE_SHAREABLE_META_KEY) == Some(Value::Bool(true))
+    };
+    for id in [
+        ids::MASK_PREP,
+        ids::MASK_PREP_RUNS,
+        ids::QUADS,
+        ids::QUADS_FROM_RUNS,
+        ids::DECODE,
+        ids::VALIDATE,
+        ids::REFINE,
+        ids::POSE,
+        ids::MULTI_TAG_POSE,
+        ids::TRACK_WINDOWS,
+    ] {
+        assert!(shareable(id), "{id} should be shareable");
+    }
+    for id in [
+        ids::TRACK_PLAN,
+        ids::TRACK_LOSS,
+        ids::TRACK_UPDATE,
+        ids::TRACKED_DETECT,
+    ] {
+        assert!(!shareable(id), "{id} keeps state across frames");
+    }
+}
+
+/// Two flat detector graphs on one camera (`load_shared`): mask prep and
+/// quads run once for both, decode and the rest per dictionary, and each
+/// graph reports what it reports on its own.
+#[test]
+fn flat_detectors_share_mask_prep_and_quads() {
+    use daedalus::engine::{Engine, EngineConfig, ExecutionDomain};
+    use eidos_daedalus::templates::{DetectorTemplate, detector_graph};
+    let registry = registry();
+    let template = |dictionary| DetectorTemplate {
+        dictionary,
+        ..DetectorTemplate::default()
+    };
+    let graphs = [
+        ("aruco", Dictionary::Aruco4x4_50),
+        ("apriltag", Dictionary::AprilTag36h11),
+    ]
+    .map(|(name, dictionary)| {
+        (
+            name,
+            detector_graph(&registry, &template(dictionary)).expect("graph"),
+        )
+    });
+    let engine = Engine::new(EngineConfig::default()).expect("engine");
+    let mut domain =
+        ExecutionDomain::load_shared(&engine, &registry, graphs.clone()).expect("load shared");
+    let explanation = domain.explain();
+    let mut shared: Vec<&str> = explanation
+        .shared_nodes
+        .iter()
+        .map(|node| node.node_id.as_str())
+        .collect();
+    shared.sort_unstable();
+    assert_eq!(
+        shared,
+        [ids::MASK_PREP_RUNS, ids::QUADS_FROM_RUNS],
+        "{explanation}"
+    );
+    let mut alone: Vec<_> = graphs
+        .into_iter()
+        .map(|(name, graph)| (name, compile(&registry, graph)))
+        .collect();
+    let frame = Arc::new(with_half_level(marker_scene(
+        ArucoDictionaryKind::AprilTag36h11,
+        &[5, 120],
+        640,
+        400,
+        0,
+        1,
+    )));
+    domain
+        .push_payload(ports::FRAME, shared_frame_payload(Arc::clone(&frame)))
+        .expect("push");
+    assert!(domain.tick().is_ok());
+    for (name, host) in &mut alone {
+        let expected = run(host, &frame);
+        let payload = domain
+            .take_payload(name, ports::DETECTIONS)
+            .expect("domain detections");
+        let detections = payload.get_ref::<Detections>().expect("detections");
+        assert_eq!(detections.detections.items, expected.detections, "{name}");
+    }
+}
+
+/// A tracked group next to a full group on one camera: one graph each in
+/// an `ExecutionDomain` (the frame routed to both), each reporting what it
+/// reports alone. (In one graph the two groups' stage instances of the same
+/// id would be scheduled by index, not along their edges: Daedalus's
+/// schedule lists node ids. See `docs/daedalus.md`.)
+#[test]
+fn tracked_and_full_groups_share_a_camera_as_domain_graphs() {
+    use daedalus::engine::{Engine, EngineConfig, ExecutionDomain};
+    use eidos_daedalus::templates::{SearchMode, detector_group_graph_for};
+    let registry = registry();
+    let graphs = [
+        ("full", SearchMode::Full),
+        (
+            "tracked",
+            SearchMode::Tracked {
+                full_search_every: 8,
+            },
+        ),
+    ]
+    .map(|(name, mode)| {
+        (
+            name,
+            detector_group_graph_for(&registry, Dictionary::Aruco4x4_50, mode).expect("graph"),
+        )
+    });
+    let engine = Engine::new(EngineConfig::default()).expect("engine");
+    let mut domain = ExecutionDomain::new();
+    for (name, graph) in graphs.clone() {
+        domain
+            .add_graph(
+                name,
+                engine.compile_registry(&registry, graph).expect("compile"),
+            )
+            .expect("add graph");
+        domain
+            .route_input(ports::FRAME, name, ports::FRAME)
+            .expect("route");
+    }
+    let mut alone: Vec<_> = graphs
+        .into_iter()
+        .map(|(name, graph)| (name, compile(&registry, graph)))
+        .collect();
+    for frame in drifting_frames(ArucoDictionaryKind::Aruco4x4_50, &[3, 10, 17], true) {
+        domain
+            .push_payload(ports::FRAME, shared_frame_payload(Arc::clone(&frame)))
+            .expect("push");
+        assert!(domain.tick().is_ok());
+        for (name, host) in &mut alone {
+            let expected = run(host, &frame);
+            let payload = domain
+                .take_payload(name, ports::DETECTIONS)
+                .expect("domain detections");
+            let detections = payload.get_ref::<Detections>().expect("detections");
+            assert_eq!(detections.detections.items, expected.detections, "{name}");
+            for port in [ports::REJECTED, ports::REFINED_CORNERS] {
+                let _ = domain.take_payload(name, port);
+            }
+        }
+    }
+}
