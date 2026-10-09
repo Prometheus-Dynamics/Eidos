@@ -1,4 +1,4 @@
-//! Square-tag and field pose accuracy and timing against synthetic ground
+//! Square-tag and multi-tag pose accuracy and timing against synthetic ground
 //! truth, and against OpenCV on the same inputs.
 //!
 //! ```text
@@ -27,10 +27,10 @@ use std::fmt::Write as _;
 use std::time::Instant;
 
 use eidos_calibration::{
-    CalibrationPointPair, CameraCalibration, CameraIntrinsics, DistortionCoefficients, FieldLayout,
-    FieldPose, FieldPoseConfig, FieldPoseSolver, FieldTag, LensModel, PixelCoordinate,
-    PlanarPnpConfig, PnpRefineConfig, Point2, RodriguesVector, RotationMatrix3, Se3Transform,
-    TagCorners, Translation3, estimate_planar_pnp, project_camera_point_checked,
+    CalibrationPointPair, CameraCalibration, CameraIntrinsics, DistortionCoefficients, KnownTag,
+    KnownTagPoses, LensModel, MultiTagPose, MultiTagPoseConfig, MultiTagPoseSolver,
+    PixelCoordinate, PlanarPnpConfig, PnpRefineConfig, Point2, RodriguesVector, RotationMatrix3,
+    Se3Transform, TagCorners, Translation3, estimate_planar_pnp, project_camera_point_checked,
     rodrigues_to_matrix, rotation_angle_between, se3_compose, se3_inverse, solve_square_pnp,
     square_object_corners, transform_point, undistort_iter, unproject_pixel,
 };
@@ -579,16 +579,16 @@ fn timing() {
             );
         }
     }
-    // Field: tags on a ring around the camera, 4 and 8 visible.
+    // Multi-tag: known tags on a ring around the camera, 1 to 8 visible.
     for count in [1usize, 2, 4, 8] {
         let calibration = fisheye_camera();
         let mut tags = Vec::new();
         for i in 0..count {
             let angle = -0.9 + 1.8 * i as f64 / (count.max(2) - 1) as f64;
-            tags.push(FieldTag {
+            tags.push(KnownTag {
                 id: i as u32,
                 side: SIDE,
-                field_from_tag: Se3Transform {
+                reference_from_tag: Se3Transform {
                     rotation: rotation_about([0.0, 1.0, 0.0], angle),
                     translation: Translation3 {
                         x: 3.0 * angle.sin(),
@@ -598,8 +598,8 @@ fn timing() {
                 },
             });
         }
-        let layout = FieldLayout::new(tags);
-        let field_from_camera = Se3Transform {
+        let known_tags = KnownTagPoses::new(tags);
+        let reference_from_camera = Se3Transform {
             rotation: rotation_about([0.1, 1.0, 0.0], 0.05),
             translation: Translation3 {
                 x: 0.1,
@@ -607,14 +607,14 @@ fn timing() {
                 z: 0.3,
             },
         };
-        let camera_from_field = se3_inverse(field_from_camera);
+        let camera_from_reference = se3_inverse(reference_from_camera);
         let mut rng = Rng(7);
-        let observations: Vec<TagCorners> = layout
+        let observations: Vec<TagCorners> = known_tags
             .tags
             .iter()
             .filter_map(|tag| {
                 let mut corners = render(
-                    &se3_compose(camera_from_field, tag.field_from_tag),
+                    &se3_compose(camera_from_reference, tag.reference_from_tag),
                     tag.side,
                     &calibration,
                 )?;
@@ -628,14 +628,14 @@ fn timing() {
                 })
             })
             .collect();
-        let mut solver = FieldPoseSolver::new(layout, FieldPoseConfig::default());
-        let mut out = FieldPose::default();
+        let mut solver = MultiTagPoseSolver::new(known_tags, MultiTagPoseConfig::default());
+        let mut out = MultiTagPose::default();
         let ns = time_per_call(
             || solver.solve_into(&observations, &calibration, None, &mut out),
             20_000,
         );
         println!(
-            "fisheye FieldPoseSolver::solve_into, {} tags seen: {:.2} us/call (valid {}, rms {:.3} px)",
+            "fisheye MultiTagPoseSolver::solve_into, {} tags seen: {:.2} us/call (valid {}, rms {:.3} px)",
             observations.len(),
             ns / 1000.0,
             out.valid,

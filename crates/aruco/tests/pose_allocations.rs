@@ -11,8 +11,8 @@ use std::cell::Cell;
 
 use eidos_aruco::{
     ArucoDetection2d, ArucoDetections, ArucoQuad, CalibrationStatus, CameraCalibration,
-    CameraExtrinsics, CameraIntrinsics, DistortionCoefficients, FieldLayout, FieldPose,
-    FieldPoseArgs, FieldPoseConfig, FieldPoseEstimator, FieldTag, LensModel, PointF, PointI,
+    CameraExtrinsics, CameraIntrinsics, DistortionCoefficients, KnownTag, KnownTagPoses, LensModel,
+    MultiTagPose, MultiTagPoseArgs, MultiTagPoseConfig, MultiTagPoseEstimator, PointF, PointI,
     RefinedCorners, RefinedPoseArgs, RefinedQuad, TagCornersArgs, TagPoseEstimator,
     TagPoseSolutions, TagPoses,
 };
@@ -108,18 +108,18 @@ fn rotation(axis: [f64; 3], angle: f64) -> RotationMatrix3 {
     })
 }
 
-/// Four tags on a wall 3 m in front of the field origin (the field is the
+/// Four tags on a wall 3 m in front of the reference origin (the reference is the
 /// camera frame of a camera at the origin looking along +z).
-fn wall_layout() -> FieldLayout {
-    let tag = |id: u32, x: f64, y: f64| FieldTag {
+fn wall_tags() -> KnownTagPoses {
+    let tag = |id: u32, x: f64, y: f64| KnownTag {
         id,
         side: SIDE,
-        field_from_tag: Se3Transform {
+        reference_from_tag: Se3Transform {
             rotation: rotation([0.0, 1.0, 0.0], 0.2 * x),
             translation: Translation3 { x, y, z: 3.0 },
         },
     };
-    FieldLayout::new(vec![
+    KnownTagPoses::new(vec![
         tag(0, -1.2, -0.3),
         tag(1, -0.4, 0.4),
         tag(2, 0.5, -0.2),
@@ -127,14 +127,14 @@ fn wall_layout() -> FieldLayout {
     ])
 }
 
-/// One synthetic frame: the camera moved by `step`, every layout tag
+/// One synthetic frame: the camera moved by `step`, every known tag
 /// rendered as a detection with float corners.
 fn frame(
-    layout: &FieldLayout,
+    known: &KnownTagPoses,
     calibration: &CameraCalibration,
     step: usize,
 ) -> (Se3Transform, ArucoDetections, RefinedCorners) {
-    let field_from_camera = Se3Transform {
+    let reference_from_camera = Se3Transform {
         rotation: rotation([0.1, 1.0, 0.05], 0.05 * step as f64 - 0.1),
         translation: Translation3 {
             x: 0.1 * step as f64 - 0.2,
@@ -142,11 +142,11 @@ fn frame(
             z: 0.2,
         },
     };
-    let camera_from_field = se3_inverse(field_from_camera);
+    let camera_from_reference = se3_inverse(reference_from_camera);
     let mut detections = ArucoDetections::default();
     let mut corners = RefinedCorners::default();
-    for tag in &layout.tags {
-        let camera_from_tag = se3_compose(camera_from_field, tag.field_from_tag);
+    for tag in &known.tags {
+        let camera_from_tag = se3_compose(camera_from_reference, tag.reference_from_tag);
         let pixels = square_object_corners(tag.side).map(|corner| {
             project_camera_point_checked(transform_point(&camera_from_tag, corner), calibration)
                 .expect("in front")
@@ -170,27 +170,27 @@ fn frame(
             refined: true,
         });
     }
-    (field_from_camera, detections, corners)
+    (reference_from_camera, detections, corners)
 }
 
 #[test]
 fn pose_stages_recover_fisheye_poses_and_allocate_nothing_per_frame() {
     let calibration = fisheye();
-    let layout = wall_layout();
+    let known = wall_tags();
     let frames: Vec<_> = (0..4)
-        .map(|step| frame(&layout, &calibration, step))
+        .map(|step| frame(&known, &calibration, step))
         .collect();
     let extrinsics = CameraExtrinsics::new(eidos_calibration::se3_identity());
 
     let mut tags = TagPoseEstimator::new(SIDE as f32);
-    let mut field = FieldPoseEstimator::new(layout.clone(), FieldPoseConfig::default());
+    let mut multi = MultiTagPoseEstimator::new(known.clone(), MultiTagPoseConfig::default());
     let mut solutions = TagPoseSolutions::default();
     let mut poses = TagPoses::default();
-    let mut field_pose = FieldPose::default();
+    let mut multi_tag_pose = MultiTagPose::default();
 
     let mut run = |solutions: &mut TagPoseSolutions,
                    poses: &mut TagPoses,
-                   field_pose: &mut FieldPose,
+                   multi_tag_pose: &mut MultiTagPose,
                    check: bool| {
         for (truth, detections, corners) in &frames {
             let args = TagCornersArgs {
@@ -209,33 +209,35 @@ fn pose_stages_recover_fisheye_poses_and_allocate_nothing_per_frame() {
                 poses,
             )
             .expect("poses");
-            field
+            multi
                 .apply_into(
-                    FieldPoseArgs {
+                    MultiTagPoseArgs {
                         tags: args,
                         extrinsics: Some(&extrinsics),
                     },
-                    field_pose,
+                    multi_tag_pose,
                 )
-                .expect("field pose");
+                .expect("multi-tag pose");
             if check {
                 assert_eq!(solutions.items.len(), 4);
                 assert_eq!(poses.items.len(), 4);
-                assert!(field_pose.valid);
-                assert_eq!(field_pose.inlier_tags, 4);
+                assert!(multi_tag_pose.valid);
+                assert_eq!(multi_tag_pose.inlier_tags, 4);
                 let position = {
-                    let a = field_pose.field_from_camera.translation;
+                    let a = multi_tag_pose.reference_from_camera.translation;
                     let b = truth.translation;
                     ((a.x - b.x).powi(2) + (a.y - b.y).powi(2) + (a.z - b.z).powi(2)).sqrt()
                 };
                 // f32 corners: about 1e-4 px of rounding.
                 assert!(position < 1e-3, "{position}");
                 assert!(
-                    rotation_angle_between(&field_pose.field_from_camera.rotation, &truth.rotation)
-                        < 1e-3
+                    rotation_angle_between(
+                        &multi_tag_pose.reference_from_camera.rotation,
+                        &truth.rotation
+                    ) < 1e-3
                 );
-                let robot = field_pose.field_from_robot.expect("robot pose");
-                assert!((robot.translation.x - truth.translation.x).abs() < 1e-3);
+                let rig = multi_tag_pose.reference_from_rig.expect("rig pose");
+                assert!((rig.translation.x - truth.translation.x).abs() < 1e-3);
                 for solution in &solutions.items {
                     assert!(solution.reprojection_error_px() < 1e-3);
                     assert!(solution.ambiguity() <= 1.0);
@@ -244,10 +246,10 @@ fn pose_stages_recover_fisheye_poses_and_allocate_nothing_per_frame() {
         }
     };
     // Warm-up: outputs and scratch grow to four tags.
-    run(&mut solutions, &mut poses, &mut field_pose, true);
-    run(&mut solutions, &mut poses, &mut field_pose, false);
+    run(&mut solutions, &mut poses, &mut multi_tag_pose, true);
+    run(&mut solutions, &mut poses, &mut multi_tag_pose, false);
     let allocations = allocations_during(|| {
-        run(&mut solutions, &mut poses, &mut field_pose, false);
+        run(&mut solutions, &mut poses, &mut multi_tag_pose, false);
     });
     assert_eq!(allocations, 0, "pose stages allocated per frame");
 }
@@ -255,8 +257,8 @@ fn pose_stages_recover_fisheye_poses_and_allocate_nothing_per_frame() {
 #[test]
 fn integer_corner_path_matches_the_refined_path_on_integer_corners() {
     let calibration = fisheye();
-    let layout = wall_layout();
-    let (_, detections, _) = frame(&layout, &calibration, 1);
+    let known = wall_tags();
+    let (_, detections, _) = frame(&known, &calibration, 1);
     let unrefined = RefinedCorners {
         items: detections
             .items
@@ -306,8 +308,8 @@ fn integer_corner_path_matches_the_refined_path_on_integer_corners() {
 #[test]
 fn an_uncalibrated_camera_is_reported_by_status_or_error() {
     let calibrated = fisheye();
-    let layout = wall_layout();
-    let (_, detections, corners) = frame(&layout, &calibrated, 0);
+    let known = wall_tags();
+    let (_, detections, corners) = frame(&known, &calibrated, 0);
     let uncalibrated = CameraCalibration {
         intrinsics: CameraIntrinsics::new(0.0, 0.0, 0.0, 0.0),
         ..calibrated
@@ -342,17 +344,17 @@ fn an_uncalibrated_camera_is_reported_by_status_or_error() {
             )
             .is_err()
     );
-    let mut field = FieldPoseEstimator::new(layout, FieldPoseConfig::default());
-    let mut pose = FieldPose::default();
-    field
+    let mut multi = MultiTagPoseEstimator::new(known, MultiTagPoseConfig::default());
+    let mut pose = MultiTagPose::default();
+    multi
         .apply_into(
-            FieldPoseArgs {
+            MultiTagPoseArgs {
                 tags: args(&uncalibrated),
                 extrinsics: None,
             },
             &mut pose,
         )
-        .expect("field");
+        .expect("multi-tag");
     assert_eq!(pose.status, CalibrationStatus::Uncalibrated);
     assert!(!pose.valid);
 }

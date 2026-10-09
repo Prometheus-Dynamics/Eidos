@@ -22,8 +22,9 @@
 //! 6. [`TagPoseEstimator`] estimates poses from integer or refined corners,
 //!    through the calibration's lens model (pinhole or fisheye), with both
 //!    IPPE solutions, their reprojection errors and the ambiguity
-//!    ([`TagPoseSolution`]); [`FieldPoseEstimator`] solves one camera (and
-//!    robot) pose from every tag of a [`FieldLayout`].
+//!    ([`TagPoseSolution`]); [`MultiTagPoseEstimator`] solves one camera
+//!    pose in the caller's reference frame from every tag whose pose is
+//!    known ([`KnownTagPoses`]).
 //!
 //! # Corner order
 //!
@@ -46,8 +47,8 @@
 
 pub use eidos_calibration::{
     CalibrationStatus, CameraCalibration, CameraExtrinsics, CameraIntrinsics,
-    DistortionCoefficients, FieldLayout, FieldPose, FieldPoseConfig, FieldTag, FieldTagPose,
-    LensModel, PnpRefineConfig, PoseCandidate, SquarePoseSolution,
+    DistortionCoefficients, KnownTag, KnownTagPoses, LensModel, MultiTagPose, MultiTagPoseConfig,
+    MultiTagTagPose, PnpRefineConfig, PoseCandidate, SquarePoseSolution,
 };
 use eidos_core::EidosError;
 pub use eidos_geometry::{PointF, PointI};
@@ -175,7 +176,7 @@ pub use live_fastedge_runtime::{
 };
 pub use mask_prep::{ArucoMaskPrep, ArucoMaskPrepArgs, ArucoMaskPrepConfig};
 pub use pose::{
-    FieldPoseArgs, FieldPoseEstimator, PoseArgs, RefinedPoseArgs, TagCornersArgs, TagPose,
+    MultiTagPoseArgs, MultiTagPoseEstimator, PoseArgs, RefinedPoseArgs, TagCornersArgs, TagPose,
     TagPoseEstimator, TagPoseSolution, TagPoseSolutions, TagPoses, estimate_tag_homography,
     estimate_tag_homography_from_corners, estimate_tag_pose, estimate_tag_pose_from_corners,
     estimate_tag_pose_solution, project_tag_corners,

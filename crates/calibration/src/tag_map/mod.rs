@@ -1,22 +1,25 @@
-//! One camera pose from every visible square tag of a known layout.
+//! One camera pose from every visible square tag whose pose is known.
 //!
-//! A [`FieldLayout`] places each tag id in a fixed "field" frame
-//! (`field_from_tag`, with the tag frame of
-//! [`crate::square_object_corners`]). [`FieldPoseSolver::solve_into`] takes
-//! the corners of the tags a camera sees and:
+//! [`KnownTagPoses`] gives each tag id its pose in a reference frame the
+//! caller defines (`reference_from_tag`, with the tag frame of
+//! [`crate::square_object_corners`]). [`MultiTagPoseSolver::solve_into`]
+//! takes the corners of the tags a camera sees and:
 //!
 //! 1. solves every known tag on its own ([`crate::solve_square_pnp`], both
 //!    IPPE poses, refined in the distorted image);
-//! 2. turns each of those poses into a camera-in-field hypothesis and
+//! 2. turns each of those poses into a camera-in-reference hypothesis and
 //!    scores it against the corners of all tags (truncated squared pixel
-//!    error), keeping the best: one wrong tag, or the wrong flip of a
-//!    small tag, cannot carry the solution;
-//! 3. refines that hypothesis on the corners of every tag it explains
+//!    error); the best few distinct hypotheses are refined on all corners
+//!    with a Cauchy loss, so one wrong tag, or the wrong flip of a small
+//!    tag, cannot carry the solution;
+//! 3. refines the best on the corners of every tag it explains
 //!    (Levenberg-Marquardt with a Huber loss, in the distorted image),
 //!    drops tags whose corners stay off by more than the inlier threshold,
 //!    and refines again on the rest;
-//! 4. reports the camera in the field and, given the camera's mount on a
-//!    robot ([`CameraExtrinsics`]), the robot in the field.
+//! 4. reports the camera's pose in the reference frame
+//!    (`reference_from_camera`, optical camera frame), its inverse and,
+//!    given the camera's pose on a rig ([`CameraExtrinsics`]), the rig's
+//!    pose in the reference frame.
 //!
 //! The solver keeps its scratch: after the first frames with the most tags
 //! it makes no allocation.
@@ -25,157 +28,84 @@ use crate::{
     CalibrationStatus, CameraCalibration, PixelCoordinate, PnpRefineConfig, Point3, Quaternion,
     RobustLoss, RotationMatrix3, Se3Transform, SquarePoseSolution, Translation3,
     project_camera_point_checked, quaternion_from_rotation_matrix, refine_pose_lm,
-    rotation_angle_between, rotation_matrix_from_quaternion, se3_compose, se3_identity,
-    se3_inverse, solve_square_pnp, square_object_corners, transform_point,
+    rotation_angle_between, se3_compose, se3_identity, se3_inverse, solve_square_pnp,
+    square_object_corners, transform_point,
 };
 #[allow(unused_imports)]
 use eidos_core::prelude::*;
 
-/// One tag of a [`FieldLayout`].
+/// One tag of a [`KnownTagPoses`].
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct FieldTag {
+pub struct KnownTag {
     pub id: u32,
     /// Edge length of the tag's square (the black border's outer edge for
-    /// ArUco and AprilTag markers), in the layout's length unit.
+    /// ArUco and AprilTag markers), in the reference frame's length unit;
+    /// the camera's translation comes out in the same unit.
     pub side: f64,
-    /// The tag's pose in the field: a point in the tag frame
-    /// ([`crate::square_object_corners`]: `x` right and `y` down the
-    /// marker's face, `z` into the marker) is `field_from_tag * point` in
-    /// the field.
-    pub field_from_tag: Se3Transform,
+    /// The tag's pose in the reference frame: a point in the tag frame
+    /// ([`crate::square_object_corners`]: origin at the marker centre, `x`
+    /// right and `y` down the marker's face, `z` into the marker) is
+    /// `reference_from_tag * point` in the reference frame.
+    pub reference_from_tag: Se3Transform,
 }
 
-impl FieldTag {
-    /// The tag's corners in the field frame, in marker corner order.
-    pub fn field_corners(&self) -> [Point3; 4] {
-        square_object_corners(self.side).map(|corner| transform_point(&self.field_from_tag, corner))
+impl KnownTag {
+    /// The tag's corners in the reference frame, in marker corner order.
+    pub fn reference_corners(&self) -> [Point3; 4] {
+        square_object_corners(self.side)
+            .map(|corner| transform_point(&self.reference_from_tag, corner))
     }
 }
 
-/// Where every tag of a field is: the typed layout the field solver reads.
+/// The known tags: each id's edge length and pose in the caller's
+/// reference frame.
 #[derive(Clone, Debug, Default, PartialEq)]
-pub struct FieldLayout {
-    pub tags: Vec<FieldTag>,
+pub struct KnownTagPoses {
+    pub tags: Vec<KnownTag>,
 }
 
-/// Why [`FieldLayout::parse_text`] rejected a layout.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum FieldLayoutParseError {
-    /// Line `line` (1-based) is not `tag <id> <side> <x> <y> <z> <qw> <qx>
-    /// <qy> <qz>`.
-    Malformed { line: usize },
-    /// Line `line` gives a tag id an earlier line gave.
-    DuplicateId { line: usize, id: u32 },
-    /// Line `line` has a side that is not positive or a zero quaternion.
-    InvalidValue { line: usize },
-}
-
-impl FieldLayout {
-    pub fn new(tags: Vec<FieldTag>) -> Self {
+impl KnownTagPoses {
+    pub fn new(tags: Vec<KnownTag>) -> Self {
         Self { tags }
     }
 
     /// The tag with `id`.
-    pub fn tag(&self, id: u32) -> Option<&FieldTag> {
+    pub fn tag(&self, id: u32) -> Option<&KnownTag> {
         self.tags.iter().find(|tag| tag.id == id)
-    }
-
-    /// Parses the plain-text layout description: one tag per line,
-    ///
-    /// ```text
-    /// # id side  x    y    z     qw  qx  qy  qz   (field_from_tag)
-    /// tag 1  0.165 1.0  0.0  0.5   1.0 0.0 0.0 0.0
-    /// ```
-    ///
-    /// with the tag's translation in the field and its rotation as a unit
-    /// quaternion (normalized here). Blank lines and text after `#` are
-    /// ignored.
-    pub fn parse_text(text: &str) -> Result<Self, FieldLayoutParseError> {
-        let mut tags = Vec::new();
-        for (index, raw) in text.lines().enumerate() {
-            let line = index + 1;
-            let content = raw.split('#').next().unwrap_or("").trim();
-            if content.is_empty() {
-                continue;
-            }
-            let mut fields = content.split_whitespace();
-            if fields.next() != Some("tag") {
-                return Err(FieldLayoutParseError::Malformed { line });
-            }
-            let id: u32 = fields
-                .next()
-                .and_then(|value| value.parse().ok())
-                .ok_or(FieldLayoutParseError::Malformed { line })?;
-            let mut values = [0.0f64; 8];
-            for value in &mut values {
-                *value = fields
-                    .next()
-                    .and_then(|value| value.parse().ok())
-                    .ok_or(FieldLayoutParseError::Malformed { line })?;
-            }
-            if fields.next().is_some() {
-                return Err(FieldLayoutParseError::Malformed { line });
-            }
-            let [side, x, y, z, qw, qx, qy, qz] = values;
-            let q_norm = (qw * qw + qx * qx + qy * qy + qz * qz).sqrt();
-            if !(side.is_finite() && side > 0.0)
-                || !q_norm.is_normal()
-                || values.iter().any(|value| !value.is_finite())
-            {
-                return Err(FieldLayoutParseError::InvalidValue { line });
-            }
-            if tags.iter().any(|tag: &FieldTag| tag.id == id) {
-                return Err(FieldLayoutParseError::DuplicateId { line, id });
-            }
-            tags.push(FieldTag {
-                id,
-                side,
-                field_from_tag: Se3Transform {
-                    rotation: rotation_matrix_from_quaternion(Quaternion {
-                        w: qw,
-                        x: qx,
-                        y: qy,
-                        z: qz,
-                    }),
-                    translation: Translation3 { x, y, z },
-                },
-            });
-        }
-        Ok(Self { tags })
     }
 }
 
-/// How a camera sits on the robot it localizes.
+/// The camera's known pose on the rig (the body it is fixed to), in a
+/// frame the caller defines.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct CameraExtrinsics {
     /// The camera's optical frame (`x` right, `y` down, `z` forward) in the
-    /// robot frame: a camera-frame point is `robot_from_camera * point` in
-    /// the robot frame.
-    pub robot_from_camera: Se3Transform,
+    /// rig frame: a camera-frame point is `rig_from_camera * point` in the
+    /// rig frame.
+    pub rig_from_camera: Se3Transform,
 }
 
 impl CameraExtrinsics {
-    /// The camera's optical frame as the robot sees it.
-    pub fn new(robot_from_camera: Se3Transform) -> Self {
-        Self { robot_from_camera }
+    pub fn new(rig_from_camera: Se3Transform) -> Self {
+        Self { rig_from_camera }
     }
 
-    /// From the pose of the camera's *body* frame in the robot frame, the
-    /// convention robot frames usually have: `x` forward along the optical
-    /// axis, `y` left, `z` up. The optical frame is that body frame turned
-    /// so `z` is forward, `x` right and `y` down.
-    pub fn from_body_pose(robot_from_camera_body: Se3Transform) -> Self {
+    /// From the pose of the camera's forward-left-up frame (`x` forward
+    /// along the optical axis, `y` left, `z` up) in the rig frame: composes
+    /// [`flu_from_optical`].
+    pub fn from_flu_pose(rig_from_camera_flu: Se3Transform) -> Self {
         Self {
-            robot_from_camera: se3_compose(robot_from_camera_body, body_from_optical()),
+            rig_from_camera: se3_compose(rig_from_camera_flu, flu_from_optical()),
         }
     }
 }
 
-/// The optical frame in a forward-left-up body frame.
-pub fn body_from_optical() -> Se3Transform {
+/// The camera optical frame (`x` right, `y` down, `z` forward out of the
+/// lens) in the forward-left-up frame of the same camera (`x` forward, `y`
+/// left, `z` up): optical `x` is `-y`, optical `y` is `-z`, optical `z` is
+/// `x`.
+pub fn flu_from_optical() -> Se3Transform {
     Se3Transform {
-        // Optical x (right) is body -y, optical y (down) is body -z,
-        // optical z (forward) is body x.
         rotation: RotationMatrix3 {
             m: [[0.0, 0.0, 1.0], [-1.0, 0.0, 0.0], [0.0, -1.0, 0.0]],
         },
@@ -195,9 +125,9 @@ pub struct TagCorners {
     pub corners: [PixelCoordinate; 4],
 }
 
-/// Parameters of [`FieldPoseSolver`].
+/// Parameters of [`MultiTagPoseSolver`].
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct FieldPoseConfig {
+pub struct MultiTagPoseConfig {
     /// Refinement of each tag's own pose.
     pub tag_refine: PnpRefineConfig,
     /// Most Levenberg-Marquardt steps of each joint refinement.
@@ -211,7 +141,7 @@ pub struct FieldPoseConfig {
     pub min_inlier_tags: u32,
 }
 
-impl Default for FieldPoseConfig {
+impl Default for MultiTagPoseConfig {
     fn default() -> Self {
         Self {
             tag_refine: PnpRefineConfig::default(),
@@ -223,39 +153,40 @@ impl Default for FieldPoseConfig {
     }
 }
 
-/// One seen tag of a [`FieldPose`].
+/// One seen tag of a [`MultiTagPose`].
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct FieldTagPose {
+pub struct MultiTagTagPose {
     pub id: u32,
     /// The tag's own pose in the camera frame, from its corners alone.
     pub single: SquarePoseSolution,
     /// The tag's pose in the camera frame implied by the joint camera pose
-    /// and the layout (`camera_from_field * field_from_tag`).
+    /// and the tag's known pose (`camera_from_reference * reference_from_tag`).
     pub camera_from_tag: Se3Transform,
     /// Root mean square pixel error of the tag's corners under the joint
     /// pose; infinite when a corner falls behind the camera.
-    pub field_rms_px: f64,
+    pub rms_px: f64,
     /// The joint pose used this tag.
     pub inlier: bool,
 }
 
-/// The camera pose in the field from all seen tags.
+/// The camera pose in the reference frame from all seen known tags.
 #[derive(Clone, Debug, PartialEq)]
-pub struct FieldPose {
+pub struct MultiTagPose {
     /// [`CalibrationStatus::Uncalibrated`] when the solve had no usable
     /// calibration: nothing was solved, `valid` is false and `tags` is
     /// empty.
     pub status: CalibrationStatus,
     /// A pose was found; the poses below are meaningless otherwise.
     pub valid: bool,
-    /// The field in the camera's optical frame.
-    pub camera_from_field: Se3Transform,
-    /// The camera's optical frame in the field: the camera's position is
-    /// its translation.
-    pub field_from_camera: Se3Transform,
-    /// The robot frame in the field, when the solve had the camera's
-    /// [`CameraExtrinsics`].
-    pub field_from_robot: Option<Se3Transform>,
+    /// The reference frame in the camera's optical frame.
+    pub camera_from_reference: Se3Transform,
+    /// The camera's optical frame (`x` right, `y` down, `z` forward) in the
+    /// reference frame: the camera's position is its translation.
+    pub reference_from_camera: Se3Transform,
+    /// The rig frame in the reference frame
+    /// (`reference_from_camera * inverse(rig_from_camera)`), when the solve
+    /// had the camera's [`CameraExtrinsics`].
+    pub reference_from_rig: Option<Se3Transform>,
     /// Root mean square pixel error over the inlier tags' corners.
     pub rms_px: f64,
     pub inlier_tags: u32,
@@ -265,22 +196,22 @@ pub struct FieldPose {
     /// one rotated more than 5 degrees from it, over all tags, before the
     /// final refinement (0 when every hypothesis agrees).
     pub ambiguity: f64,
-    /// Seen tags with an id the layout does not have.
+    /// Seen tags whose id is not among the known tags.
     pub unknown_tags: u32,
-    /// Seen tags of the layout whose own pose could not be solved.
+    /// Seen known tags whose own pose could not be solved.
     pub unsolved_tags: u32,
-    /// Every seen layout tag with an own pose, in input order.
-    pub tags: Vec<FieldTagPose>,
+    /// Every seen known tag with an own pose, in input order.
+    pub tags: Vec<MultiTagTagPose>,
 }
 
-impl Default for FieldPose {
+impl Default for MultiTagPose {
     fn default() -> Self {
         Self {
             status: CalibrationStatus::Uncalibrated,
             valid: false,
-            camera_from_field: se3_identity(),
-            field_from_camera: se3_identity(),
-            field_from_robot: None,
+            camera_from_reference: se3_identity(),
+            reference_from_camera: se3_identity(),
+            reference_from_rig: None,
             rms_px: 0.0,
             inlier_tags: 0,
             ambiguity: 0.0,
@@ -291,22 +222,22 @@ impl Default for FieldPose {
     }
 }
 
-/// A seen layout tag in the joint solve.
+/// A seen known tag in the joint solve.
 #[derive(Clone, Copy, Debug)]
 struct SolvedTag {
-    field_from_tag: Se3Transform,
-    tag_from_field: Se3Transform,
-    field_corners: [Point3; 4],
+    reference_from_tag: Se3Transform,
+    tag_from_reference: Se3Transform,
+    reference_corners: [Point3; 4],
     pixels: [PixelCoordinate; 4],
 }
 
-/// The camera-in-field solver: a layout, parameters, and the scratch of
-/// the joint solve.
+/// The camera-in-reference solver: the known tags, parameters, and the
+/// scratch of the joint solve.
 #[derive(Clone, Debug, Default)]
-pub struct FieldPoseSolver {
-    layout: FieldLayout,
-    config: FieldPoseConfig,
-    /// Each solved tag, parallel to `FieldPose::tags`.
+pub struct MultiTagPoseSolver {
+    known_tags: KnownTagPoses,
+    config: MultiTagPoseConfig,
+    /// Each solved tag, parallel to `MultiTagPose::tags`.
     solved: Vec<SolvedTag>,
     /// Corners of the tags in the current joint refinement.
     object: Vec<Point3>,
@@ -324,7 +255,7 @@ const REFINED_HYPOTHESES: usize = 4;
 const SCREEN_ITERATIONS: u32 = 8;
 
 /// Two camera poses within 2 degrees and 2 % of their distance from the
-/// field origin: a joint refinement takes them to the same minimum.
+/// reference origin: a joint refinement takes them to the same minimum.
 fn near_pose(a: &Se3Transform, b: &Se3Transform) -> bool {
     let dx = a.translation.x - b.translation.x;
     let dy = a.translation.y - b.translation.y;
@@ -338,33 +269,34 @@ fn near_pose(a: &Se3Transform, b: &Se3Transform) -> bool {
         && (dx * dx + dy * dy + dz * dz).sqrt() < 0.02 * scale
 }
 
-impl FieldPoseSolver {
-    /// A solver for `layout`, with its scratch sized for every tag of it.
-    pub fn new(layout: FieldLayout, config: FieldPoseConfig) -> Self {
+impl MultiTagPoseSolver {
+    /// A solver for `known_tags`, with its scratch sized for every tag of
+    /// it.
+    pub fn new(known_tags: KnownTagPoses, config: MultiTagPoseConfig) -> Self {
         let mut solver = Self {
-            layout,
+            known_tags,
             config,
             ..Self::default()
         };
-        solver.reserve(solver.layout.tags.len());
+        solver.reserve(solver.known_tags.tags.len());
         solver
     }
 
-    pub fn layout(&self) -> &FieldLayout {
-        &self.layout
+    pub fn known_tags(&self) -> &KnownTagPoses {
+        &self.known_tags
     }
 
-    pub fn config(&self) -> &FieldPoseConfig {
+    pub fn config(&self) -> &MultiTagPoseConfig {
         &self.config
     }
 
-    /// Replaces the layout; scratch grows to its tag count.
-    pub fn set_layout(&mut self, layout: FieldLayout) {
-        self.layout = layout;
-        self.reserve(self.layout.tags.len());
+    /// Replaces the known tags; scratch grows to their count.
+    pub fn set_known_tags(&mut self, known_tags: KnownTagPoses) {
+        self.known_tags = known_tags;
+        self.reserve(self.known_tags.tags.len());
     }
 
-    pub fn set_config(&mut self, config: FieldPoseConfig) {
+    pub fn set_config(&mut self, config: MultiTagPoseConfig) {
         self.config = config;
     }
 
@@ -390,13 +322,13 @@ impl FieldPoseSolver {
         observations: &[TagCorners],
         calibration: &CameraCalibration,
         extrinsics: Option<&CameraExtrinsics>,
-        out: &mut FieldPose,
+        out: &mut MultiTagPose,
     ) -> bool {
         out.status = calibration.status();
         out.valid = false;
-        out.camera_from_field = se3_identity();
-        out.field_from_camera = se3_identity();
-        out.field_from_robot = None;
+        out.camera_from_reference = se3_identity();
+        out.reference_from_camera = se3_identity();
+        out.reference_from_rig = None;
         out.rms_px = 0.0;
         out.inlier_tags = 0;
         out.ambiguity = 0.0;
@@ -410,7 +342,7 @@ impl FieldPoseSolver {
 
         // 1. Each known tag on its own.
         for observation in observations {
-            let Some(tag) = self.layout.tag(observation.id) else {
+            let Some(tag) = self.known_tags.tag(observation.id) else {
                 out.unknown_tags += 1;
                 continue;
             };
@@ -423,17 +355,17 @@ impl FieldPoseSolver {
                 out.unsolved_tags += 1;
                 continue;
             };
-            out.tags.push(FieldTagPose {
+            out.tags.push(MultiTagTagPose {
                 id: observation.id,
                 single,
                 camera_from_tag: single.best.camera_from_object,
-                field_rms_px: f64::INFINITY,
+                rms_px: f64::INFINITY,
                 inlier: false,
             });
             self.solved.push(SolvedTag {
-                field_from_tag: tag.field_from_tag,
-                tag_from_field: se3_inverse(tag.field_from_tag),
-                field_corners: tag.field_corners(),
+                reference_from_tag: tag.reference_from_tag,
+                tag_from_reference: se3_inverse(tag.reference_from_tag),
+                reference_corners: tag.reference_corners(),
                 pixels: observation.corners,
             });
         }
@@ -450,7 +382,7 @@ impl FieldPoseSolver {
         self.object.clear();
         self.image.clear();
         for solved in &self.solved {
-            self.object.extend_from_slice(&solved.field_corners);
+            self.object.extend_from_slice(&solved.reference_corners);
             self.image.extend_from_slice(&solved.pixels);
         }
         self.hypotheses.clear();
@@ -460,7 +392,8 @@ impl FieldPoseSolver {
                 .into_iter()
                 .flatten()
             {
-                let hypothesis = se3_compose(candidate.camera_from_object, solved.tag_from_field);
+                let hypothesis =
+                    se3_compose(candidate.camera_from_object, solved.tag_from_reference);
                 let score = self.hypothesis_score(&hypothesis, calibration, truncation);
                 self.hypotheses.push((hypothesis, score));
             }
@@ -497,12 +430,12 @@ impl FieldPoseSolver {
             // A pose that already explains every tag ends the search.
             if !single_tag {
                 self.update_tag_errors(&pose, calibration, out);
-                if out.tags.iter().all(|tag| tag.field_rms_px <= threshold) {
+                if out.tags.iter().all(|tag| tag.rms_px <= threshold) {
                     break;
                 }
             }
         }
-        let Some(&(mut camera_from_field, best_score, _)) =
+        let Some(&(mut camera_from_reference, best_score, _)) =
             self.refined.iter().min_by(|a, b| a.1.total_cmp(&b.1))
         else {
             return false;
@@ -510,7 +443,8 @@ impl FieldPoseSolver {
         // The best hypothesis, refined or not, that disagrees with the
         // chosen one.
         let disagrees = |pose: &Se3Transform| {
-            rotation_angle_between(&pose.rotation, &camera_from_field.rotation) > 5f64.to_radians()
+            rotation_angle_between(&pose.rotation, &camera_from_reference.rotation)
+                > 5f64.to_radians()
         };
         let rival_score = self
             .refined
@@ -534,17 +468,17 @@ impl FieldPoseSolver {
             },
         };
         for round in 0..3 {
-            self.update_tag_errors(&camera_from_field, calibration, out);
+            self.update_tag_errors(&camera_from_reference, calibration, out);
             let mut changed = false;
             self.object.clear();
             self.image.clear();
             for (index, tag) in out.tags.iter_mut().enumerate() {
-                let inlier = tag.field_rms_px <= threshold;
+                let inlier = tag.rms_px <= threshold;
                 changed |= inlier != tag.inlier;
                 tag.inlier = inlier;
                 if inlier {
                     self.object
-                        .extend_from_slice(&self.solved[index].field_corners);
+                        .extend_from_slice(&self.solved[index].reference_corners);
                     self.image.extend_from_slice(&self.solved[index].pixels);
                 }
             }
@@ -559,20 +493,20 @@ impl FieldPoseSolver {
                 &self.object,
                 &self.image,
                 calibration,
-                camera_from_field,
+                camera_from_reference,
                 joint,
             ) {
-                camera_from_field = refined.camera_from_object;
+                camera_from_reference = refined.camera_from_object;
             }
         }
-        self.update_tag_errors(&camera_from_field, calibration, out);
+        self.update_tag_errors(&camera_from_reference, calibration, out);
         let mut sum = 0.0;
         let mut inliers = 0u32;
         for tag in out.tags.iter_mut() {
-            tag.inlier = tag.field_rms_px <= threshold;
+            tag.inlier = tag.rms_px <= threshold;
             if tag.inlier {
                 inliers += 1;
-                sum += tag.field_rms_px * tag.field_rms_px;
+                sum += tag.rms_px * tag.rms_px;
             }
         }
         if inliers < self.config.min_inlier_tags.max(1) {
@@ -595,31 +529,31 @@ impl FieldPoseSolver {
         } else {
             0.0
         };
-        out.camera_from_field = camera_from_field;
-        out.field_from_camera = se3_inverse(camera_from_field);
-        out.field_from_robot = extrinsics.map(|extrinsics| {
+        out.camera_from_reference = camera_from_reference;
+        out.reference_from_camera = se3_inverse(camera_from_reference);
+        out.reference_from_rig = extrinsics.map(|extrinsics| {
             se3_compose(
-                out.field_from_camera,
-                se3_inverse(extrinsics.robot_from_camera),
+                out.reference_from_camera,
+                se3_inverse(extrinsics.rig_from_camera),
             )
         });
         true
     }
 
     /// Mean truncated squared pixel error of every solved tag's corners
-    /// under `camera_from_field`.
+    /// under `camera_from_reference`.
     fn hypothesis_score(
         &self,
-        camera_from_field: &Se3Transform,
+        camera_from_reference: &Se3Transform,
         calibration: &CameraCalibration,
         truncation: f64,
     ) -> f64 {
         let mut sum = 0.0;
         let mut count = 0usize;
         for solved in &self.solved {
-            for (corner, pixel) in solved.field_corners.iter().zip(&solved.pixels) {
+            for (corner, pixel) in solved.reference_corners.iter().zip(&solved.pixels) {
                 let error = project_camera_point_checked(
-                    transform_point(camera_from_field, *corner),
+                    transform_point(camera_from_reference, *corner),
                     calibration,
                 )
                 .map_or(truncation, |projected| {
@@ -636,17 +570,17 @@ impl FieldPoseSolver {
 
     fn update_tag_errors(
         &self,
-        camera_from_field: &Se3Transform,
+        camera_from_reference: &Se3Transform,
         calibration: &CameraCalibration,
-        out: &mut FieldPose,
+        out: &mut MultiTagPose,
     ) {
         for (tag, solved) in out.tags.iter_mut().zip(&self.solved) {
-            tag.camera_from_tag = se3_compose(*camera_from_field, solved.field_from_tag);
+            tag.camera_from_tag = se3_compose(*camera_from_reference, solved.reference_from_tag);
             let mut sum = 0.0;
             let mut behind = false;
-            for (corner, pixel) in solved.field_corners.iter().zip(&solved.pixels) {
+            for (corner, pixel) in solved.reference_corners.iter().zip(&solved.pixels) {
                 match project_camera_point_checked(
-                    transform_point(camera_from_field, *corner),
+                    transform_point(camera_from_reference, *corner),
                     calibration,
                 ) {
                     Some(projected) => {
@@ -657,7 +591,7 @@ impl FieldPoseSolver {
                     None => behind = true,
                 }
             }
-            tag.field_rms_px = if behind {
+            tag.rms_px = if behind {
                 f64::INFINITY
             } else {
                 (sum * 0.25).sqrt()

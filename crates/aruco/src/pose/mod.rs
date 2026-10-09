@@ -8,8 +8,9 @@
 //! better pose; [`TagPoseSolution`] also has the other, both reprojection
 //! errors and their ratio, the ambiguity.
 //!
-//! [`FieldPoseEstimator`] solves one camera pose from every detection of a
-//! known [`FieldLayout`] ([`eidos_calibration::FieldPoseSolver`]).
+//! [`MultiTagPoseEstimator`] solves one camera pose in the caller's
+//! reference frame from every detection whose tag pose is known
+//! ([`KnownTagPoses`], [`eidos_calibration::MultiTagPoseSolver`]).
 //!
 //! The tag frame is [`eidos_calibration::square_object_corners`]'s: origin
 //! at the marker's centre, `x` along the top edge (corner 0 to corner 1),
@@ -21,9 +22,9 @@ use crate::{
     ArucoDetection2d, ArucoDetections, ArucoQuad, EidosResult, PointF, PointI, RefinedCorners,
 };
 use eidos_calibration::{
-    CalibrationPointPair, CalibrationStatus, CameraCalibration, CameraExtrinsics, FieldLayout,
-    FieldPose, FieldPoseConfig, FieldPoseSolver, Homography3, PixelCoordinate, PnpRefineConfig,
-    Point2, Point3, RotationMatrix3, Se3Transform, SquarePoseSolution, TagCorners,
+    CalibrationPointPair, CalibrationStatus, CameraCalibration, CameraExtrinsics, Homography3,
+    KnownTagPoses, MultiTagPose, MultiTagPoseConfig, MultiTagPoseSolver, PixelCoordinate,
+    PnpRefineConfig, Point2, Point3, RotationMatrix3, Se3Transform, SquarePoseSolution, TagCorners,
     estimate_homography, project_camera_point, solve_square_pnp, unproject_pixel,
 };
 use eidos_core::EidosError;
@@ -41,7 +42,7 @@ pub struct RefinedPoseArgs<'a> {
 }
 
 /// The detections, and optionally sub-pixel corners parallel to them
-/// (which then replace the integer quads), for the solution and field
+/// (which then replace the integer quads), for the solution and multi-tag
 /// paths.
 #[derive(Clone, Copy)]
 pub struct TagCornersArgs<'a> {
@@ -287,56 +288,66 @@ impl TagPoseEstimator {
     }
 }
 
-/// [`TagCornersArgs`] plus the camera's mount on the robot, for
-/// [`FieldPoseEstimator::apply_into`].
+/// [`TagCornersArgs`] plus the camera's pose on its rig, for
+/// [`MultiTagPoseEstimator::apply_into`].
 #[derive(Clone, Copy)]
-pub struct FieldPoseArgs<'a> {
+pub struct MultiTagPoseArgs<'a> {
     pub tags: TagCornersArgs<'a>,
-    /// With it, the solve also reports the robot's pose in the field.
+    /// With it, the solve also reports the rig's pose in the reference
+    /// frame.
     pub extrinsics: Option<&'a CameraExtrinsics>,
 }
 
-/// The camera (and robot) pose in a field of tags from every detection of
-/// the layout ([`FieldPoseSolver`]); the per-frame state is held here.
+/// The camera (and rig) pose in the reference frame of the known tags,
+/// from every detection of a known tag ([`MultiTagPoseSolver`]); the
+/// per-frame state is held here.
 #[derive(Clone, Debug, Default)]
-pub struct FieldPoseEstimator {
-    solver: FieldPoseSolver,
+pub struct MultiTagPoseEstimator {
+    solver: MultiTagPoseSolver,
     observations: Vec<TagCorners>,
 }
 
-impl FieldPoseEstimator {
-    pub fn new(layout: FieldLayout, config: FieldPoseConfig) -> Self {
-        let observations = Vec::with_capacity(layout.tags.len());
+impl MultiTagPoseEstimator {
+    pub fn new(known_tags: KnownTagPoses, config: MultiTagPoseConfig) -> Self {
+        let observations = Vec::with_capacity(known_tags.tags.len());
         Self {
-            solver: FieldPoseSolver::new(layout, config),
+            solver: MultiTagPoseSolver::new(known_tags, config),
             observations,
         }
     }
 
-    pub fn layout(&self) -> &FieldLayout {
-        self.solver.layout()
+    pub fn known_tags(&self) -> &KnownTagPoses {
+        self.solver.known_tags()
     }
 
-    pub fn config(&self) -> &FieldPoseConfig {
+    pub fn config(&self) -> &MultiTagPoseConfig {
         self.solver.config()
     }
 
-    /// Replaces the layout (allocates only when it has more tags).
-    pub fn set_layout(&mut self, layout: FieldLayout) {
-        self.observations
-            .reserve(layout.tags.len().saturating_sub(self.observations.len()));
-        self.solver.set_layout(layout);
+    /// Replaces the known tags (allocates only when there are more).
+    pub fn set_known_tags(&mut self, known_tags: KnownTagPoses) {
+        self.observations.reserve(
+            known_tags
+                .tags
+                .len()
+                .saturating_sub(self.observations.len()),
+        );
+        self.solver.set_known_tags(known_tags);
     }
 
-    pub fn set_config(&mut self, config: FieldPoseConfig) {
+    pub fn set_config(&mut self, config: MultiTagPoseConfig) {
         self.solver.set_config(config);
     }
 
-    /// Solves the field pose into caller-held `out` (see
-    /// [`FieldPoseSolver::solve_into`]); `out.valid` says whether there was
+    /// Solves the camera pose into caller-held `out` (see
+    /// [`MultiTagPoseSolver::solve_into`]); `out.valid` says whether there was
     /// one. No allocation once the scratch and `out.tags` have grown to
     /// the most detections seen.
-    pub fn apply_into(&mut self, args: FieldPoseArgs<'_>, out: &mut FieldPose) -> EidosResult<()> {
+    pub fn apply_into(
+        &mut self,
+        args: MultiTagPoseArgs<'_>,
+        out: &mut MultiTagPose,
+    ) -> EidosResult<()> {
         self.observations.clear();
         for (id, corners) in detection_corners(&args.tags)? {
             self.observations.push(TagCorners { id, corners });

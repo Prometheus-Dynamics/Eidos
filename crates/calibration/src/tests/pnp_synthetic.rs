@@ -1,7 +1,7 @@
 //! Lens-aware PnP against synthetic ground truth: tag corners rendered
 //! through pinhole and fisheye cameras at known poses, with and without
 //! pixel noise, single tags (both IPPE poses, the flip ambiguity) and
-//! fields of tags (joint pose, outliers, the robot mount).
+//! several known tags (joint pose, outliers, the camera rig).
 
 use super::*;
 
@@ -550,10 +550,10 @@ fn square_pnp_rejects_corners_without_rays() {
 }
 
 /// Six tags on the walls of a 6 x 4 m room, facing in.
-pub(super) fn room_layout() -> FieldLayout {
+pub(super) fn room_tags() -> KnownTagPoses {
     // Tag z (into the marker) points into the wall: for a wall at x = 6
     // facing -x, the tag's z is +x, its x (right as seen) is +y... chosen
-    // per wall so the face points into the room and y is down (-z field).
+    // per wall so the face points into the room and y is down (-z).
     let wall = |id: u32, position: [f64; 3], into_wall: [f64; 3]| {
         let down = [0.0, 0.0, -1.0];
         // x = y_tag cross z_tag.
@@ -562,10 +562,10 @@ pub(super) fn room_layout() -> FieldLayout {
             down[2] * into_wall[0] - down[0] * into_wall[2],
             down[0] * into_wall[1] - down[1] * into_wall[0],
         ];
-        FieldTag {
+        KnownTag {
             id,
             side: 0.165,
-            field_from_tag: Se3Transform {
+            reference_from_tag: Se3Transform {
                 rotation: RotationMatrix3 {
                     m: [
                         [x[0], down[0], into_wall[0]],
@@ -581,7 +581,7 @@ pub(super) fn room_layout() -> FieldLayout {
             },
         }
     };
-    FieldLayout::new(vec![
+    KnownTagPoses::new(vec![
         wall(1, [6.0, 1.0, 0.6], [1.0, 0.0, 0.0]),
         wall(2, [6.0, 2.2, 1.1], [1.0, 0.0, 0.0]),
         wall(3, [6.0, 3.1, 0.5], [1.0, 0.0, 0.0]),
@@ -591,10 +591,10 @@ pub(super) fn room_layout() -> FieldLayout {
     ])
 }
 
-/// A camera at `position` in the room looking along `yaw` (about field z)
-/// with `pitch` down, as `field_from_camera` (optical frame).
+/// A camera at `position` in the room looking along `yaw` (about z)
+/// with `pitch` down, as `reference_from_camera` (optical frame).
 pub(super) fn camera_in_room(position: [f64; 3], yaw: f64, pitch: f64) -> Se3Transform {
-    let body = Se3Transform {
+    let flu = Se3Transform {
         rotation: compose_rotation(
             rotation_about([0.0, 0.0, 1.0], yaw),
             rotation_about([0.0, 1.0, 0.0], pitch),
@@ -605,22 +605,22 @@ pub(super) fn camera_in_room(position: [f64; 3], yaw: f64, pitch: f64) -> Se3Tra
             z: position[2],
         },
     };
-    se3_compose(body, body_from_optical())
+    se3_compose(flu, flu_from_optical())
 }
 
 fn observe(
-    layout: &FieldLayout,
-    field_from_camera: &Se3Transform,
+    known: &KnownTagPoses,
+    reference_from_camera: &Se3Transform,
     calibration: &CameraCalibration,
     rng: &mut Rng,
     sigma: f64,
 ) -> Vec<TagCorners> {
-    let camera_from_field = se3_inverse(*field_from_camera);
-    layout
+    let camera_from_reference = se3_inverse(*reference_from_camera);
+    known
         .tags
         .iter()
         .filter_map(|tag| {
-            let camera_from_tag = se3_compose(camera_from_field, tag.field_from_tag);
+            let camera_from_tag = se3_compose(camera_from_reference, tag.reference_from_tag);
             let mut corners = render(&camera_from_tag, tag.side, calibration)?;
             add_noise(&mut corners, rng, sigma);
             Some(TagCorners {
@@ -632,9 +632,9 @@ fn observe(
 }
 
 #[test]
-fn field_pose_recovers_the_camera_from_several_tags() {
-    let layout = room_layout();
-    let mut solver = FieldPoseSolver::new(layout.clone(), FieldPoseConfig::default());
+fn multi_tag_pose_recovers_the_camera_from_several_tags() {
+    let known = room_tags();
+    let mut solver = MultiTagPoseSolver::new(known.clone(), MultiTagPoseConfig::default());
     let mut rng = Rng(0x5eed_0005);
     for calibration in [fisheye_camera(), pinhole_camera()] {
         let mut checked = 0;
@@ -648,22 +648,23 @@ fn field_pose_recovers_the_camera_from_several_tags() {
                 rng.range(-0.6, 0.9),
                 rng.range(-0.2, 0.2),
             );
-            let observations = observe(&layout, &truth, &calibration, &mut rng, 0.3);
+            let observations = observe(&known, &truth, &calibration, &mut rng, 0.3);
             if observations.len() < 2 {
                 continue;
             }
-            let mut out = FieldPose::default();
+            let mut out = MultiTagPose::default();
             assert!(
                 solver.solve_into(&observations, &calibration, None, &mut out),
                 "trial {trial}"
             );
-            let position = translation_error(&out.field_from_camera, &truth);
-            let rotation = rotation_angle_between(&out.field_from_camera.rotation, &truth.rotation);
+            let position = translation_error(&out.reference_from_camera, &truth);
+            let rotation =
+                rotation_angle_between(&out.reference_from_camera.rotation, &truth.rotation);
             // The solve finds the optimum: refining from the truth itself
             // fits the corners no better.
             let object: Vec<Point3> = observations
                 .iter()
-                .flat_map(|o| layout.tag(o.id).expect("tag").field_corners())
+                .flat_map(|o| known.tag(o.id).expect("tag").reference_corners())
                 .collect();
             let image: Vec<PixelCoordinate> = observations.iter().flat_map(|o| o.corners).collect();
             let from_truth = refine_pose_lm(
@@ -686,7 +687,10 @@ fn field_pose_recovers_the_camera_from_several_tags() {
             );
             let distance = translation_norm(&se3_compose(
                 se3_inverse(truth),
-                layout.tag(observations[0].id).expect("tag").field_from_tag,
+                known
+                    .tag(observations[0].id)
+                    .expect("tag")
+                    .reference_from_tag,
             ));
             assert!(
                 position < 0.015 * distance && rotation < 1f64.to_radians(),
@@ -701,7 +705,7 @@ fn field_pose_recovers_the_camera_from_several_tags() {
                 assert!(tag.inlier);
                 let expected = se3_compose(
                     se3_inverse(truth),
-                    layout.tag(tag.id).expect("tag").field_from_tag,
+                    known.tag(tag.id).expect("tag").reference_from_tag,
                 );
                 assert!(translation_error(&tag.camera_from_tag, &expected) < 0.015 * distance);
             }
@@ -712,26 +716,26 @@ fn field_pose_recovers_the_camera_from_several_tags() {
 }
 
 #[test]
-fn field_pose_rejects_a_misplaced_tag_and_ignores_unknown_ids() {
-    let mut layout = room_layout();
+fn multi_tag_pose_rejects_a_misplaced_tag_and_ignores_unknown_ids() {
+    let mut known = room_tags();
     let calibration = fisheye_camera();
     let truth = camera_in_room([2.0, 2.0, 0.8], 0.25, 0.05);
     let mut rng = Rng(0x5eed_0006);
-    let mut observations = observe(&layout, &truth, &calibration, &mut rng, 0.2);
+    let mut observations = observe(&known, &truth, &calibration, &mut rng, 0.2);
     assert!(observations.len() >= 4, "{}", observations.len());
-    // The solver's layout has tag 2 half a metre from where it really is.
-    let real = layout.tag(2).copied().expect("tag 2");
-    if let Some(tag) = layout.tags.iter_mut().find(|tag| tag.id == 2) {
-        tag.field_from_tag.translation.y += 0.5;
+    // The solver's known tags have tag 2 half a metre from where it really is.
+    let real = known.tag(2).copied().expect("tag 2");
+    if let Some(tag) = known.tags.iter_mut().find(|tag| tag.id == 2) {
+        tag.reference_from_tag.translation.y += 0.5;
     }
-    // And the camera sees a tag the layout lacks.
+    // And the camera sees a tag not among the known tags.
     observations.push(TagCorners {
         id: 99,
         corners: observations[0].corners,
     });
     assert!(observations.iter().any(|o| o.id == real.id));
-    let mut solver = FieldPoseSolver::new(layout, FieldPoseConfig::default());
-    let mut out = FieldPose::default();
+    let mut solver = MultiTagPoseSolver::new(known, MultiTagPoseConfig::default());
+    let mut out = MultiTagPose::default();
     assert!(solver.solve_into(&observations, &calibration, None, &mut out));
     assert_eq!(out.unknown_tags, 1);
     let tag2 = out.tags.iter().find(|tag| tag.id == 2).expect("tag 2 seen");
@@ -742,16 +746,16 @@ fn field_pose_rejects_a_misplaced_tag_and_ignores_unknown_ids() {
             .filter(|tag| tag.id != 2)
             .all(|tag| tag.inlier)
     );
-    assert!(translation_error(&out.field_from_camera, &truth) < 0.03);
+    assert!(translation_error(&out.reference_from_camera, &truth) < 0.03);
 }
 
 #[test]
-fn field_pose_with_one_tag_reports_its_ambiguity_and_the_robot_pose() {
-    let layout = room_layout();
+fn multi_tag_pose_with_one_tag_reports_its_ambiguity_and_the_rig_pose() {
+    let known = room_tags();
     let calibration = fisheye_camera();
-    // A camera on a robot: 0.3 m forward, 0.1 m left, 0.5 m up, pitched up
-    // 10 degrees.
-    let robot_from_body = Se3Transform {
+    // A camera on a rig: 0.3 m forward, 0.1 m left, 0.5 m up, pitched up
+    // 10 degrees (the rig's x forward, y left, z up).
+    let rig_from_camera_flu = Se3Transform {
         rotation: rotation_about([0.0, 1.0, 0.0], -10f64.to_radians()),
         translation: Translation3 {
             x: 0.3,
@@ -759,8 +763,8 @@ fn field_pose_with_one_tag_reports_its_ambiguity_and_the_robot_pose() {
             z: 0.5,
         },
     };
-    let extrinsics = CameraExtrinsics::from_body_pose(robot_from_body);
-    let field_from_robot = Se3Transform {
+    let extrinsics = CameraExtrinsics::from_flu_pose(rig_from_camera_flu);
+    let reference_from_rig = Se3Transform {
         rotation: rotation_about([0.0, 0.0, 1.0], 0.2),
         translation: Translation3 {
             x: 3.4,
@@ -768,49 +772,24 @@ fn field_pose_with_one_tag_reports_its_ambiguity_and_the_robot_pose() {
             z: 0.0,
         },
     };
-    let truth = se3_compose(field_from_robot, extrinsics.robot_from_camera);
+    let truth = se3_compose(reference_from_rig, extrinsics.rig_from_camera);
     let mut rng = Rng(0x5eed_0007);
-    let observations: Vec<TagCorners> = observe(&layout, &truth, &calibration, &mut rng, 0.0)
+    let observations: Vec<TagCorners> = observe(&known, &truth, &calibration, &mut rng, 0.0)
         .into_iter()
         .filter(|o| o.id == 2)
         .collect();
     assert_eq!(observations.len(), 1);
-    let mut solver = FieldPoseSolver::new(layout, FieldPoseConfig::default());
-    let mut out = FieldPose::default();
+    let mut solver = MultiTagPoseSolver::new(known, MultiTagPoseConfig::default());
+    let mut out = MultiTagPose::default();
     assert!(solver.solve_into(&observations, &calibration, Some(&extrinsics), &mut out));
     assert_eq!(out.inlier_tags, 1);
     assert_eq!(out.ambiguity, out.tags[0].single.ambiguity);
-    let robot = out.field_from_robot.expect("robot pose");
+    let rig = out.reference_from_rig.expect("rig pose");
     assert!(
-        translation_error(&robot, &field_from_robot) < 1e-6,
-        "{robot:?}"
+        translation_error(&rig, &reference_from_rig) < 1e-6,
+        "{rig:?}"
     );
-    assert!(rotation_angle_between(&robot.rotation, &field_from_robot.rotation) < 1e-6);
-}
-
-#[test]
-fn field_layout_parses_the_text_description() {
-    let text = "# room\n\
-                tag 1 0.165 6.0 1.0 0.6  0.5 0.5 -0.5 0.5\n\
-                \n\
-                tag 7 0.2 0 0 0 2 0 0 0 # unnormalized identity\n";
-    let layout = FieldLayout::parse_text(text).expect("layout");
-    assert_eq!(layout.tags.len(), 2);
-    assert_eq!(layout.tags[1].id, 7);
-    assert!((layout.tags[1].field_from_tag.rotation.m[0][0] - 1.0).abs() < 1e-12);
-    assert_eq!(layout.tags[0].field_from_tag.translation.x, 6.0);
-    assert_eq!(
-        FieldLayout::parse_text("tag 1 0.1 0 0 0 1 0 0"),
-        Err(FieldLayoutParseError::Malformed { line: 1 })
-    );
-    assert_eq!(
-        FieldLayout::parse_text("tag 1 0.1 0 0 0 1 0 0 0\ntag 1 0.1 0 0 0 1 0 0 0"),
-        Err(FieldLayoutParseError::DuplicateId { line: 2, id: 1 })
-    );
-    assert_eq!(
-        FieldLayout::parse_text("tag 1 0 0 0 0 1 0 0 0"),
-        Err(FieldLayoutParseError::InvalidValue { line: 1 })
-    );
+    assert!(rotation_angle_between(&rig.rotation, &reference_from_rig.rotation) < 1e-6);
 }
 
 #[test]
@@ -827,10 +806,10 @@ fn an_uncalibrated_camera_is_reported_not_solved() {
     nan.distortion.k2 = f64::NAN;
     assert_eq!(nan.status(), CalibrationStatus::Uncalibrated);
 
-    let layout = room_layout();
+    let known = room_tags();
     let truth = camera_in_room([2.0, 2.0, 0.8], 0.25, 0.05);
     let mut rng = Rng(0x5eed_0008);
-    let observations = observe(&layout, &truth, &fisheye_camera(), &mut rng, 0.2);
+    let observations = observe(&known, &truth, &fisheye_camera(), &mut rng, 0.2);
     assert!(
         solve_square_pnp(
             &observations[0].corners,
@@ -840,11 +819,100 @@ fn an_uncalibrated_camera_is_reported_not_solved() {
         )
         .is_none()
     );
-    let mut solver = FieldPoseSolver::new(layout, FieldPoseConfig::default());
-    let mut out = FieldPose::default();
+    let mut solver = MultiTagPoseSolver::new(known, MultiTagPoseConfig::default());
+    let mut out = MultiTagPose::default();
     assert!(solver.solve_into(&observations, &fisheye_camera(), None, &mut out));
     assert_eq!(out.status, CalibrationStatus::Calibrated);
     assert!(!solver.solve_into(&observations, &uncalibrated, None, &mut out));
     assert_eq!(out.status, CalibrationStatus::Uncalibrated);
     assert!(!out.valid && out.tags.is_empty());
+}
+
+/// The documented frames: a marker seen head-on and upright has the
+/// identity rotation, its corner 0 is the image's top-left, the corners run
+/// clockwise on screen, and the marker faces its `-Z`.
+#[test]
+fn tag_and_camera_frames_are_as_documented() {
+    let calibration = pinhole_camera();
+    let head_on = Se3Transform {
+        rotation: rotation_about([0.0, 0.0, 1.0], 0.0),
+        translation: Translation3 {
+            x: 0.0,
+            y: 0.0,
+            z: 1.0,
+        },
+    };
+    let corners = render(&head_on, 0.165, &calibration).expect("visible");
+    let (cx, cy) = (calibration.intrinsics.cx, calibration.intrinsics.cy);
+    assert!(corners[0].u < cx && corners[0].v < cy, "corner 0 top-left");
+    assert!(corners[1].u > cx && corners[1].v < cy, "corner 1 top-right");
+    assert!(
+        corners[2].u > cx && corners[2].v > cy,
+        "corner 2 bottom-right"
+    );
+    assert!(
+        corners[3].u < cx && corners[3].v > cy,
+        "corner 3 bottom-left"
+    );
+    let solution =
+        solve_square_pnp(&corners, 0.165, &calibration, Default::default()).expect("solution");
+    assert!(
+        rotation_angle_between(
+            &solution.best.camera_from_object.rotation,
+            &head_on.rotation
+        ) < 1e-8
+    );
+    // Turned to face away (its +Z towards the camera), the marker is not
+    // seen from the front.
+    let from_behind = Se3Transform {
+        rotation: rotation_about([0.0, 1.0, 0.0], core::f64::consts::PI),
+        ..head_on
+    };
+    assert!(render(&from_behind, 0.165, &calibration).is_none());
+
+    // A known tag facing along the reference -Y (its +Z is +Y) at y = 2,
+    // seen by a camera at the reference origin looking along +Y.
+    let known = KnownTag {
+        id: 1,
+        side: 0.165,
+        reference_from_tag: Se3Transform {
+            // Columns: tag +X = reference +X, tag +Y = reference -Z, tag +Z
+            // = reference +Y.
+            rotation: RotationMatrix3 {
+                m: [[1.0, 0.0, 0.0], [0.0, 0.0, 1.0], [0.0, -1.0, 0.0]],
+            },
+            translation: Translation3 {
+                x: 0.0,
+                y: 2.0,
+                z: 0.0,
+            },
+        },
+    };
+    let reference_from_camera = Se3Transform {
+        rotation: RotationMatrix3 {
+            m: [[1.0, 0.0, 0.0], [0.0, 0.0, 1.0], [0.0, -1.0, 0.0]],
+        },
+        translation: Translation3 {
+            x: 0.0,
+            y: 0.0,
+            z: 0.0,
+        },
+    };
+    let camera_from_tag = se3_compose(se3_inverse(reference_from_camera), known.reference_from_tag);
+    let corners = render(&camera_from_tag, known.side, &calibration).expect("seen from the front");
+    let mut solver = MultiTagPoseSolver::new(KnownTagPoses::new(vec![known]), Default::default());
+    let mut out = MultiTagPose::default();
+    assert!(solver.solve_into(
+        &[TagCorners { id: 1, corners }],
+        &calibration,
+        None,
+        &mut out
+    ));
+    assert!(translation_error(&out.reference_from_camera, &reference_from_camera) < 1e-6);
+    assert!(
+        rotation_angle_between(
+            &out.reference_from_camera.rotation,
+            &reference_from_camera.rotation
+        ) < 1e-6
+    );
 }

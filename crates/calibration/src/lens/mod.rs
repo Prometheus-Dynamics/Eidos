@@ -54,14 +54,20 @@ pub enum CalibrationStatus {
     Uncalibrated,
     /// The calibration was usable and the solve ran.
     Calibrated,
+    /// The calibration names an image size the frame does not have:
+    /// intrinsics for one resolution do not describe another, so nothing
+    /// was solved. Callers that know both sizes set it
+    /// ([`CameraCalibration::status`] does not know the frame).
+    ImageSizeMismatch,
 }
 
 impl CalibrationStatus {
-    /// `"calibrated"` or `"uncalibrated"`.
+    /// `"calibrated"`, `"uncalibrated"` or `"image_size_mismatch"`.
     pub fn name(self) -> &'static str {
         match self {
             Self::Uncalibrated => "uncalibrated",
             Self::Calibrated => "calibrated",
+            Self::ImageSizeMismatch => "image_size_mismatch",
         }
     }
 }

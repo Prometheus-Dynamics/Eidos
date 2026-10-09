@@ -13,13 +13,13 @@ pub type EidosResult<T> = Result<T, EidosError>;
 
 mod camera;
 pub mod catalog;
-mod field;
 mod homography;
 mod lens;
 mod pnp;
 mod pose;
 mod residuals;
 mod stereo;
+mod tag_map;
 mod triangulation;
 mod types;
 mod units;
@@ -29,10 +29,6 @@ pub use camera::{
     distort_norm, distort_norm_fisheye, distort_norm_pinhole, generate_undistort_map,
     project_camera_point, project_camera_points, projection_jacobian_numeric,
     solve_camera_calibration, undistort_iter, undistort_points_iter,
-};
-pub use field::{
-    CameraExtrinsics, FieldLayout, FieldLayoutParseError, FieldPose, FieldPoseConfig,
-    FieldPoseSolver, FieldTag, FieldTagPose, TagCorners, body_from_optical, se3_quaternion,
 };
 pub use homography::{
     apply_homography, audit_homography_degeneracy, decompose_homography, estimate_homography,
@@ -63,6 +59,10 @@ pub use stereo::{
     estimate_fundamental_translation_only, generate_stereo_rectify_maps,
     multi_camera_calibration_plan, rectify_identity_points, stereo_solve_plan,
     validate_stereo_calibration_problem,
+};
+pub use tag_map::{
+    CameraExtrinsics, KnownTag, KnownTagPoses, MultiTagPose, MultiTagPoseConfig,
+    MultiTagPoseSolver, MultiTagTagPose, TagCorners, flu_from_optical, se3_quaternion,
 };
 pub use triangulation::{triangulate_point, triangulate_points};
 pub use types::{
