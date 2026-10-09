@@ -11,27 +11,295 @@
 //! ```
 //!
 //! `status` is `vector`, `scalar`, `unreported` (the node noted no output
-//! pixels) or `scalar-by-design` (listed in [`SCALAR_BY_DESIGN`]). Holes are
+//! pixels) or `by-design` (a scalar or unreported node listed in [`SCALAR_BY_DESIGN`]). Holes are
 //! printed as warnings. They fail the test only with
 //! `EIDOS_BACKEND_COVERAGE_STRICT=1`, which also fails on stale
 //! [`SCALAR_BY_DESIGN`] entries.
 //!
 //! [`backend_tally`]: eidos_frame::backend_tally
 
+#![allow(clippy::print_stdout, clippy::print_stderr)] // the report is the output
+
 mod common;
 
 use std::any::Any;
 
 use common::samples::{self, Sample};
-use eidos_core::catalog::IoKind;
 use eidos_core::CvBackendKind;
-use eidos_core::catalog::{CatalogOp, OpDescriptor, OpInputs, OpOutputs};
+use eidos_core::catalog::{
+    CatalogOp, IoKind, OpDescriptor, OpInputs, OpOutputs, ParamKind, ParamValue,
+};
 use eidos_daedalus::catalog::{MAX_PORTS, descriptors};
 use eidos_frame::backend_tally::tally_summary;
 
-/// Nodes that run scalar in every build, with why. A node here is reported
-/// as `scalar-by-design` rather than as a hole.
-const SCALAR_BY_DESIGN: &[(&str, &str)] = &[];
+/// Nodes that run scalar, or report no output pixels, by design, with why:
+/// pure copies, rasterized primitives, contour and geometry math, decoders,
+/// and passes whose policy is recorded in `docs/backend-coverage-policy.csv`.
+/// A node here is reported as `by-design` rather than as a hole. The entry
+/// covers the node in every format, so a format that does have a missing
+/// kernel is listed in the coverage notes instead.
+const SCALAR_BY_DESIGN: &[(&str, &str)] = &[
+    (
+        "aruco.decode",
+        "composes pixel stages and decodes quads and bit grids; no output pixels",
+    ),
+    (
+        "aruco.decode_bit_grids",
+        "decodes bit grids into IDs; no output pixels",
+    ),
+    ("aruco.pose", "pose solve over detections; no pixel kernel"),
+    (
+        "aruco.quads",
+        "quad fitting over a mask's contours; no pixel output",
+    ),
+    (
+        "aruco.quads_from_runs",
+        "quad fitting over run lists; no pixel output",
+    ),
+    (
+        "aruco.refine",
+        "corner refinement search over quads; no pixel output",
+    ),
+    (
+        "aruco.sample_bit_grids",
+        "samples bit grids from quads; no pixel output",
+    ),
+    ("aruco.validate", "validates decoded IDs; no pixel output"),
+    (
+        "calibration.reprojection_residuals",
+        "camera model and residuals over point sets; no pixel kernel",
+    ),
+    (
+        "contour.analyze",
+        "contour geometry over point lists; no pixel output",
+    ),
+    (
+        "contour.component_boundaries",
+        "border following over a label map; no pixel output",
+    ),
+    (
+        "contour.convex_hull",
+        "hull of point lists; no pixel output",
+    ),
+    (
+        "contour.convexity_defects",
+        "hull defects over point lists; no pixel output",
+    ),
+    (
+        "contour.enclosing_circle",
+        "circle fit over point lists; no pixel output",
+    ),
+    (
+        "contour.filter",
+        "filters contour lists by their measures; no pixel output",
+    ),
+    (
+        "contour.find",
+        "border following over a mask; writes contours, not pixels",
+    ),
+    (
+        "contour.largest",
+        "ranks contour lists by their measures; no pixel output",
+    ),
+    (
+        "contour.measure",
+        "contour measures over point lists; no pixel output",
+    ),
+    (
+        "contour.quads",
+        "quad fitting over contour lists; no pixel output",
+    ),
+    (
+        "contour.rank",
+        "ranks contour lists by their measures; no pixel output",
+    ),
+    (
+        "contour.simplify",
+        "Douglas-Peucker over point lists; no pixel output",
+    ),
+    (
+        "io.decode_pgm",
+        "file decoder; byte parsing, no pixel kernel",
+    ),
+    (
+        "io.decode_ppm",
+        "file decoder; byte parsing, no pixel kernel",
+    ),
+    ("io.raw_frame", "raw byte-to-frame IO; no pixel kernel"),
+    (
+        "motion.regions",
+        "run-length union-find region labeling; inherently sequential",
+    ),
+    (
+        "motion.scene_change",
+        "reduces each frame to a change score; no output pixels",
+    ),
+    (
+        "mask.connected_components",
+        "union-find run labeling with label merges across rows",
+    ),
+    (
+        "color.histogram",
+        "each pixel increments a data-dependent bin; no output pixels",
+    ),
+    (
+        "color.joint_histogram",
+        "each pixel increments a data-dependent bin; no output pixels",
+    ),
+    (
+        "color.percentiles",
+        "percentiles come from a data-dependent histogram scatter; no output pixels",
+    ),
+    ("color.stats", "statistics reduction; no output pixels"),
+    (
+        "color.bayer_to_luma",
+        "one whole-row copy of the raw mosaic plane through memcpy",
+    ),
+    (
+        "color.to_luma",
+        "luma planes are copied row by row (memcpy or a strided Y gather); packed RGB is vector-weighted",
+    ),
+    (
+        "color.alpha_premultiply",
+        "rgb3 has no alpha channel, so nothing is written; rgba is vectorized",
+    ),
+    (
+        "draw.primitives",
+        "rasterizes a few lines, points or glyphs; per-pixel writes, no row spans",
+    ),
+    (
+        "draw.contours",
+        "1-px polyline rasterization; per-pixel line writes",
+    ),
+    (
+        "draw.detections",
+        "per-pixel line writes for the detection boxes",
+    ),
+    (
+        "draw.flow_vectors",
+        "per-pixel line writes for the flow arrows",
+    ),
+    (
+        "draw.component_bounds",
+        "per-pixel line writes for the component boxes",
+    ),
+    ("draw.pose_axes", "three 1-px arrows; per-pixel line writes"),
+    (
+        "draw.frame_overlay.replace",
+        "same-layout row copy through memcpy",
+    ),
+    ("geometry.crop", "whole-row copy through memcpy"),
+    ("mask.copy", "whole-row copy through memcpy"),
+    (
+        "mask.fill",
+        "row fill through the platform memset on the portable build",
+    ),
+    (
+        "mask.border_clear",
+        "in-place scanline flood from the border; visit order follows connectivity",
+    ),
+    (
+        "mask.seeded_flood_fill",
+        "seeded scanline flood fill; visit order follows connectivity",
+    ),
+    (
+        "mask.luma_flood_fill",
+        "seeded scanline flood fill; visit order follows connectivity",
+    ),
+    (
+        "mask.reconstruct",
+        "geodesic reconstruction by queue propagation until stable",
+    ),
+    (
+        "mask.remove_small_holes",
+        "component labeling plus per-component area",
+    ),
+    (
+        "mask.remove_small_noise",
+        "component labeling plus per-component area",
+    ),
+    (
+        "mask.distance_transform",
+        "chamfer raster scans with a row-to-row dependency; L2 is a Felzenszwalb envelope scan",
+    ),
+    (
+        "mask.watershed_prep",
+        "Felzenszwalb lower-envelope scans with a data-dependent stack",
+    ),
+    (
+        "mask.gradient_gate",
+        "the radius-1 gate clears row interiors through the platform memset",
+    ),
+    (
+        "sampling.patch",
+        "rectangular patch copied row by row through memcpy; border rows read per pixel",
+    ),
+];
+
+/// Parameter values that a node runs with instead of its catalog defaults,
+/// `(node, [(param, value)])`. The defaults of these nodes pick a scalar
+/// route that the vector kernels do not serve (a `Reflect101` border, which
+/// only the `Clamp` routes vectorize), so the check runs the node where its
+/// vector route applies. An enum value is its variant name; numbers and
+/// bools are written as text.
+const PARAM_OVERRIDES: &[(&str, &[(&str, &str)])] = &[
+    ("filter.box_blur", &[("radius", "1"), ("border", "clamp")]),
+    ("filter.gaussian_blur", &[("border", "clamp")]),
+    ("filter.median_blur", &[("border", "clamp")]),
+    ("filter.bilateral", &[("radius", "1"), ("border", "clamp")]),
+    ("filter.local", &[("border", "clamp")]),
+    ("filter.speckle_denoise", &[("border", "clamp")]),
+    // The 1-2 pair is the clamp route with a vector kernel; 1-3 is the general one.
+    (
+        "filter.difference_of_gaussians",
+        &[("large_radius", "2"), ("border", "clamp")],
+    ),
+    ("filter.convolve", &[("border", "clamp")]),
+    (
+        "filter.unsharp_mask",
+        &[("radius", "1"), ("border", "clamp")],
+    ),
+    ("filter.high_boost", &[("radius", "1"), ("border", "clamp")]),
+    ("filter.laplacian_of_gaussian", &[("border", "clamp")]),
+    ("filter.edges", &[("border", "clamp")]),
+    ("filter.gradient", &[("border", "clamp")]),
+    // The 640x480 default is a 4-5x upscale of these frames, which no fast
+    // path covers; 320x192 is the 2x linear enlargement.
+    ("geometry.resize", &[("width", "320"), ("height", "192")]),
+];
+
+/// `descriptor`'s op at its defaults, with [`PARAM_OVERRIDES`] applied.
+fn instantiate(descriptor: &OpDescriptor) -> Result<Box<dyn CatalogOp>, String> {
+    let overrides = PARAM_OVERRIDES
+        .iter()
+        .find(|(name, _)| *name == descriptor.name)
+        .map_or(&[][..], |(_, overrides)| *overrides);
+    let mut values: Vec<ParamValue> = descriptor.params.iter().map(|spec| spec.default).collect();
+    for (param, text) in overrides {
+        let index = descriptor
+            .params
+            .iter()
+            .position(|spec| spec.name == *param)
+            .unwrap_or_else(|| panic!("{} has no parameter {param}", descriptor.name));
+        let spec = &descriptor.params[index];
+        let value = match spec.kind {
+            ParamKind::Bool => ParamValue::Bool(text.parse().expect("a bool")),
+            ParamKind::Int { .. } => ParamValue::Int(text.parse().expect("an integer")),
+            ParamKind::Float { .. } => ParamValue::Float(text.parse().expect("a number")),
+            ParamKind::Enum(variants) => ParamValue::Enum(
+                variants
+                    .iter()
+                    .position(|variant| variant.name == *text)
+                    .unwrap_or_else(|| panic!("{param} has no variant {text}"))
+                    as u16,
+            ),
+        };
+        values[index] = spec
+            .coerce(value)
+            .unwrap_or_else(|| panic!("{param}={text} does not fit {}", descriptor.name));
+    }
+    (descriptor.instantiate)(&values).map_err(|error| error.to_string())
+}
 
 /// Most candidates a kind offers (frames: luma, RGB, RGBA, Bayer, YUYV).
 const CANDIDATES: usize = 5;
@@ -100,7 +368,6 @@ impl Case {
             )
             .map_err(|error| error.to_string())
     }
-
 }
 
 /// `descriptor`'s op on the `candidate`-th sample of each input kind, applied
@@ -126,7 +393,7 @@ fn warm_case(descriptor: &OpDescriptor, candidate: usize) -> Option<Result<Case,
         .iter()
         .map(|port| samples::output(port.kind))
         .collect();
-    let op = match descriptor.instantiate_default() {
+    let op = match instantiate(descriptor) {
         Ok(op) => op,
         Err(error) => return Some(Err(error.to_string())),
     };
@@ -162,16 +429,15 @@ fn every_catalog_node_reports_its_backend() {
             if result.is_err() {
                 continue;
             }
-            let status = if summary.pixels == 0 {
+            let mut status = if summary.pixels == 0 {
                 "unreported"
             } else if is_vector(summary.backend) {
                 "vector"
-            } else if by_design {
-                "scalar-by-design"
             } else {
                 "scalar"
             };
-            if by_design && status == "scalar-by-design" {
+            if by_design && matches!(status, "scalar" | "unreported") {
+                status = "by-design";
                 by_design_used.push(descriptor.name);
             }
             println!(
@@ -199,7 +465,10 @@ fn every_catalog_node_reports_its_backend() {
         eprintln!("warning: SCALAR_BY_DESIGN entries that ran vector or not at all: {stale:?}");
     }
     if strict {
-        assert!(holes.is_empty(), "{axis_label} backend coverage holes: {holes:#?}");
+        assert!(
+            holes.is_empty(),
+            "{axis_label} backend coverage holes: {holes:#?}"
+        );
         assert!(
             axis().is_none() || stale.is_empty(),
             "stale SCALAR_BY_DESIGN entries: {stale:?}"

@@ -81,7 +81,7 @@ if not cells:
     print("no coverage rows collected")
     sys.exit(0)
 
-mark = {"vector": "ok", "scalar-by-design": "by-design", "scalar": "SCALAR", "unreported": "UNREPORTED"}
+mark = {"vector": "ok", "by-design": "by-design", "scalar": "SCALAR", "unreported": "UNREPORTED"}
 node_w = max(len(f"{n} [{i}]") for n, i in cells)
 col_w = max([12] + [len(a) for a in axes])
 print(f"{'node [input]':<{node_w}}  " + "  ".join(f"{a:<{col_w}}" for a in axes))
@@ -99,7 +99,7 @@ for (node, inp), by_axis in sorted(cells.items()):
 print()
 total = len(cells)
 for axis in axes:
-    covered = sum(1 for c in cells.values() if c.get(axis, ("",))[0] in ("vector", "scalar-by-design"))
+    covered = sum(1 for c in cells.values() if c.get(axis, ("",))[0] in ("vector", "by-design"))
     print(f"{axis}: {covered}/{total} node inputs vector or by design, {len(holes[axis])} holes")
 any_holes = any(holes.values())
 for axis in axes:
