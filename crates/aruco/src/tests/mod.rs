@@ -6,6 +6,7 @@ mod corner_order;
 mod corner_refine;
 mod decode_policy;
 mod dedup;
+mod fastedge_guards;
 mod final_geometry_cleanup;
 mod grid_evidence;
 mod marker_validation;

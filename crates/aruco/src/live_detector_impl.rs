@@ -3991,15 +3991,25 @@ impl LiveFastedgeDetector {
         }
         let primary_sample_mode = live_primary_sample_mode()?;
         let extra_sample_mode = live_extra_sample_mode()?;
+        let decode_guards = (dictionary_kind == ArucoDictionaryKind::AprilTag36h11).then(|| {
+            crate::fastedge_decode_guards::FastedgeDecodeGate::for_dictionary(
+                crate::fastedge_decode_guards::FASTEDGE_36H11_DECODE_GUARDS,
+                dictionary,
+            )
+        });
+        let guarded_max_correction_bits = decode_guards
+            .map_or(dictionary.max_correction_bits, |gate| {
+                gate.max_correction_bits
+            });
         let primary_max_correction_bits = if dictionary_kind == ArucoDictionaryKind::AprilTag16h5 {
             live_primary_decoder_max_correction_bits()
         } else {
-            dictionary.max_correction_bits
+            guarded_max_correction_bits
         };
         let extra_max_correction_bits = if dictionary_kind == ArucoDictionaryKind::AprilTag16h5 {
             live_extra_decoder_max_correction_bits()
         } else {
-            dictionary.max_correction_bits
+            guarded_max_correction_bits
         };
         let decoder = QuadDetectionDecoder::new_with_config(
             dictionary,
@@ -4046,6 +4056,7 @@ impl LiveFastedgeDetector {
             width,
             height,
             dictionary_kind,
+            decode_guards,
             live_config,
             force_current_boundary_quads: false,
             force_trace_component_roi_min_pixels: 0,
@@ -4592,6 +4603,7 @@ impl LiveFastedgeDetector {
                 source_frame,
                 live_config,
                 supports_16h5_fast_path,
+                self.decode_guards,
                 &mut self.detections,
                 &self.roi_quads,
                 &self.dictionary_lookup,
@@ -6828,6 +6840,7 @@ impl LiveFastedgeDetector {
             source_frame,
             live_config,
             supports_16h5_fast_path,
+            self.decode_guards,
             &mut self.detections,
             &self.roi_quads,
             &self.dictionary_lookup,
@@ -7265,6 +7278,7 @@ impl LiveFastedgeDetector {
         source_frame: &FrameLease,
         live_config: LiveFastedgeRuntimeConfig,
         supports_16h5_fast_path: bool,
+        decode_guards: Option<crate::fastedge_decode_guards::FastedgeDecodeGate>,
         detections: &mut crate::ArucoDetections,
         source_quads: &ArucoQuads,
         dictionary_lookup: &crate::DictionaryLookupTable,
@@ -7283,6 +7297,13 @@ impl LiveFastedgeDetector {
             input_detection_count: detections.items.len(),
             ..FinalPostprocessTiming::default()
         };
+        if let Some(gate) = decode_guards {
+            crate::fastedge_decode_guards::filter_detections_by_decode_guards(
+                source_frame,
+                detections,
+                gate,
+            )?;
+        }
         if supports_16h5_fast_path && !live_config.skip_outer_border_gate {
             let start = Instant::now();
             let interior_margin = if live_config.cache_decode_post_env {

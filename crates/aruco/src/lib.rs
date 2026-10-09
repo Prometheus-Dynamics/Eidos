@@ -93,6 +93,7 @@ mod detections;
 mod dictionaries;
 mod dictionary;
 mod family_grid_discriminator;
+mod fastedge_decode_guards;
 mod final_geometry_cleanup;
 mod final_geometry_refine;
 mod geometry;

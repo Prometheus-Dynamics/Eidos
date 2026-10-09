@@ -6,6 +6,16 @@ The format is based on Keep a Changelog and Eidos follows Semantic Versioning.
 
 ## [Unreleased]
 
+- **FastEdge 36h11: acceptance guards against false detections.** The 36h11
+  path of `LiveFastedgeDetector` now rejects a quad whose mean side is over a
+  quarter of the shorter frame side, a quad whose border does not stand out
+  from its quiet zone or whose interior is flat, and any decode over 60% of
+  the dictionary's correction limit (3 of 5 bits, as the staged detector's
+  error-correction gate). On the recorded test video the detections go from
+  4527 to 3534, the detections that match no reference tag from 991 to 7, and
+  the reference tags found from 3536 to 3527 of 4092. The 16h5 path is
+  unchanged; its webcam stills give the same detections as before.
+
 - **Full search: faster mask rows and run-quad gather, outputs unchanged.**
   The radius-3 adaptive threshold cuts its runs without a branch per pixel
   in every build: the portable route thresholds 0/1 bytes in a vectorisable

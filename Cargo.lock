@@ -441,6 +441,7 @@ dependencies = [
  "eidos-calibration",
  "eidos-contour",
  "eidos-core",
+ "eidos-fastedge-env",
  "eidos-frame",
  "eidos-geometry",
  "eidos-mask",

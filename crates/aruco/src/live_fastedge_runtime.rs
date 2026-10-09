@@ -790,6 +790,8 @@ pub struct LiveFastedgeDetector {
     pub(crate) width: usize,
     pub(crate) height: usize,
     pub(crate) dictionary_kind: crate::ArucoDictionaryKind,
+    /// Acceptance guards for the 36h11 path; `None` for other dictionaries.
+    pub(crate) decode_guards: Option<crate::fastedge_decode_guards::FastedgeDecodeGate>,
     pub(crate) live_config: LiveFastedgeRuntimeConfig,
     pub(crate) force_current_boundary_quads: bool,
     pub(crate) force_trace_component_roi_min_pixels: usize,
