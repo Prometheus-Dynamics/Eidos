@@ -659,6 +659,26 @@ growth 6 at N = 16, 2992 at 0.27. K = 0 drops the loss full search
 entirely, so a tag that escapes its recovery window waits for its dormant
 window or the next full search; it is not the default.
 
+**On the CM5** (Cortex-A76, NEON + `simd`, both halves of the recording,
+three rounds, mean ms per frame for halves a / b; cost against the full
+staged pipeline in the same runs, about 0.85 / 0.84 ms; every run
+`--track-check ok`):
+
+| Variant | N = 4 | N = 8 | N = 16 |
+| --- | --- | --- | --- |
+| former (every blind miss escalates) | 3012, 0.407 / 0.407 | 2988, 0.329 / 0.329 | 2967, 0.285 / 0.296 |
+| **gated ≥ 12 (default)** | **3019, 0.398 / 0.398** | **2989, 0.314 / 0.314** | **2974, 0.271 / 0.273** |
+| K = 0 | 3017, 0.393 / 0.393 | 3001, 0.306 / 0.310 | 2967, 0.254 / 0.270 |
+| K = 0 and growth 6 | 3023, 0.408 / 0.404 | 3010, 0.324 / 0.323 | 2994, 0.274 / 0.284 |
+
+Full searches (both halves): former 591 / 372 / 270, gated 548 / 306 /
+188, K = 0 165–535 as on the host. The gate's tag counts equal the host's;
+K = 0's differ by one to three tags (the NEON change measure sits
+differently near the gate). p99 is unchanged (about 1.0 ms, a full-search
+frame). Both best-of-both-worlds settings hold on the CM5: K = 0 at N = 8
+finds 3001 at 0.31 ms and K = 0 with growth 6 3010 at 0.32 ms, against the
+former N = 8 default's 0.33 ms.
+
 Measured and not kept:
 
 - **Dormant windows on alternate frames** (dormant tracks searched every
