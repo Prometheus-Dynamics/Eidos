@@ -322,40 +322,27 @@ unsafe fn adaptive_mean_radius3_offset_threshold_row_compact_runs_u16_avx2(
         ThresholdPolarity::Binary => _mm256_setzero_si256(),
         ThresholdPolarity::BinaryInv => _mm256_set1_epi8(-1),
     };
+    let block_bits = |x: usize| {
+        // SAFETY: AVX2 is enabled on this function; callers keep `x >= 3`
+        // and `x + 16 <= width - 3` with `width <= column_sums.len()` and
+        // `width <= src_data.len()`, as the helper needs.
+        unsafe {
+            radius3_block_bits_avx2(
+                src_data,
+                column_sums,
+                x,
+                half_count,
+                offset_term,
+                byte_mask,
+                zero,
+                invert_mask,
+            )
+        }
+    };
     let mut x = RADIUS;
     let (mut word, mut filled, mut word_x) = (0u64, 0u32, x);
     while x + 16 <= interior_end {
-        // SAFETY: `x >= 3` and `x + 16 <= width - 3`, and the caller passes
-        // `width <= column_sums.len()` and `width <= src_data.len()`, so the
-        // 16-lane column loads at `x - 3 ..= x + 3` and the 16-byte source
-        // load at `x` stay in bounds.
-        let (c0, c1, c2, c3, c4, c5, c6, src) = unsafe {
-            (
-                _mm256_loadu_si256(column_sums.as_ptr().add(x - 3) as *const __m256i),
-                _mm256_loadu_si256(column_sums.as_ptr().add(x - 2) as *const __m256i),
-                _mm256_loadu_si256(column_sums.as_ptr().add(x - 1) as *const __m256i),
-                _mm256_loadu_si256(column_sums.as_ptr().add(x) as *const __m256i),
-                _mm256_loadu_si256(column_sums.as_ptr().add(x + 1) as *const __m256i),
-                _mm256_loadu_si256(column_sums.as_ptr().add(x + 2) as *const __m256i),
-                _mm256_loadu_si256(column_sums.as_ptr().add(x + 3) as *const __m256i),
-                _mm_loadu_si128(src_data.as_ptr().add(x) as *const __m128i),
-            )
-        };
-        let window = _mm256_add_epi16(
-            _mm256_add_epi16(_mm256_add_epi16(c0, c1), _mm256_add_epi16(c2, c3)),
-            _mm256_add_epi16(_mm256_add_epi16(c4, c5), c6),
-        );
-        let lhs = _mm256_add_epi16(window, half_count);
-        let src = _mm256_cvtepu8_epi16(src);
-        let upper = _mm256_add_epi16(mul_u16_by_49_avx2(src), offset_term);
-        let mask = _mm256_and_si256(_mm256_cmpgt_epi16(upper, lhs), byte_mask);
-        let packed = _mm256_xor_si256(_mm256_packus_epi16(mask, zero), invert_mask);
-        // `packus` leaves pixels x..x+8 in bytes 0..8 and x+8..x+16 in bytes
-        // 16..24; the zero halves XOR to all-ones under `BinaryInv`, so only
-        // those two byte groups are read.
-        let lanes = _mm256_movemask_epi8(packed) as u32;
-        let bits = (lanes & 0xff) | ((lanes >> 8) & 0xff00);
-        word |= u64::from(bits) << filled;
+        word |= block_bits(x) << filled;
         filled += 16;
         if filled == 64 {
             crate::types::append_bit_runs(word, 64, word_x, run_start, runs);
@@ -365,10 +352,69 @@ unsafe fn adaptive_mean_radius3_offset_threshold_row_compact_runs_u16_avx2(
         }
         x += 16;
     }
+    // The last interior pixels from one block ending at the interior's end,
+    // which overlaps pixels already emitted: only its new lanes are kept
+    // (`filled` is at most 48 here, so they fit the word).
+    if x < interior_end && interior_end >= RADIUS + 16 {
+        let block_x = interior_end - 16;
+        word |= (block_bits(block_x) >> (x - block_x)) << filled;
+        filled += (interior_end - x) as u32;
+        x = interior_end;
+    }
     if filled != 0 {
         crate::types::append_bit_runs(word, filled as usize, word_x, run_start, runs);
     }
     x
+}
+
+/// The foreground bits of the 16 radius-3 pixels at `x` (bit `i` is pixel
+/// `x + i`) for [`adaptive_mean_radius3_offset_threshold_row_compact_runs_u16_avx2`].
+///
+/// # Safety
+///
+/// AVX2 must be available, `x >= 3`, and `x + 19 <= column_sums.len()` and
+/// `x + 16 <= src_data.len()`, so the 16-lane column loads at
+/// `x - 3 ..= x + 3` and the 16-byte source load at `x` stay in bounds.
+#[allow(clippy::too_many_arguments)]
+#[target_feature(enable = "avx2")]
+#[inline]
+unsafe fn radius3_block_bits_avx2(
+    src_data: &[u8],
+    column_sums: &[u16],
+    x: usize,
+    half_count: __m256i,
+    offset_term: __m256i,
+    byte_mask: __m256i,
+    zero: __m256i,
+    invert_mask: __m256i,
+) -> u64 {
+    // SAFETY: the caller keeps the loads in bounds (see above).
+    let (c0, c1, c2, c3, c4, c5, c6, src) = unsafe {
+        (
+            _mm256_loadu_si256(column_sums.as_ptr().add(x - 3) as *const __m256i),
+            _mm256_loadu_si256(column_sums.as_ptr().add(x - 2) as *const __m256i),
+            _mm256_loadu_si256(column_sums.as_ptr().add(x - 1) as *const __m256i),
+            _mm256_loadu_si256(column_sums.as_ptr().add(x) as *const __m256i),
+            _mm256_loadu_si256(column_sums.as_ptr().add(x + 1) as *const __m256i),
+            _mm256_loadu_si256(column_sums.as_ptr().add(x + 2) as *const __m256i),
+            _mm256_loadu_si256(column_sums.as_ptr().add(x + 3) as *const __m256i),
+            _mm_loadu_si128(src_data.as_ptr().add(x) as *const __m128i),
+        )
+    };
+    let window = _mm256_add_epi16(
+        _mm256_add_epi16(_mm256_add_epi16(c0, c1), _mm256_add_epi16(c2, c3)),
+        _mm256_add_epi16(_mm256_add_epi16(c4, c5), c6),
+    );
+    let lhs = _mm256_add_epi16(window, half_count);
+    let src = _mm256_cvtepu8_epi16(src);
+    let upper = _mm256_add_epi16(mul_u16_by_49_avx2(src), offset_term);
+    let mask = _mm256_and_si256(_mm256_cmpgt_epi16(upper, lhs), byte_mask);
+    let packed = _mm256_xor_si256(_mm256_packus_epi16(mask, zero), invert_mask);
+    // `packus` leaves pixels x..x+8 in bytes 0..8 and x+8..x+16 in bytes
+    // 16..24; the zero halves XOR to all-ones under `BinaryInv`, so only
+    // those two byte groups are read.
+    let lanes = _mm256_movemask_epi8(packed) as u32;
+    u64::from((lanes & 0xff) | ((lanes >> 8) & 0xff00))
 }
 
 #[target_feature(enable = "sse2")]

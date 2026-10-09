@@ -342,63 +342,49 @@ pub(crate) fn adaptive_mean_radius3_threshold_luma_row_dark_bright_runs_u16<cons
     }
 }
 
+/// One row of the radius-3 adaptive mean threshold, cut straight into
+/// foreground runs. The NEON and x86 row kernels take the 16-pixel blocks
+/// of the interior when they apply; every other pixel (the whole row in the
+/// portable build) goes through [`radius3_row_bits_into_runs`], which
+/// builds the foreground of up to 64 pixels at a time without a branch per
+/// pixel and cuts the runs from the bits. Both give each pixel the value of
+/// [`rounded_mean_threshold_value`] over its clamped 7 x `vertical_count`
+/// window, so the runs are the same whatever covers which pixel.
 pub(crate) fn adaptive_mean_radius3_threshold_luma_row_compact_runs_u16<const STRIDE: usize>(
     src_data: &[u8],
     column_sums: &[u16],
     width: usize,
     vertical_count: u32,
     offset: i16,
-    full_upper_table: &[u32; 256],
     polarity: ThresholdPolarity,
     runs: &mut CompactRunImage,
 ) {
-    const RADIUS: usize = 3;
-    const FULL_WIDTH: u32 = 7;
     const NO_RUN: usize = usize::MAX;
-    let invert = polarity == ThresholdPolarity::BinaryInv;
     let mut run_start = NO_RUN;
-
-    let left_end = width.min(RADIUS);
-    for x in 0..left_end {
-        let (window_sum, horizontal_count) = radius3_box_edge_window_u16(column_sums, width, x);
-        let thresholded = rounded_mean_threshold_value(
-            src_data[x * STRIDE],
-            window_sum,
-            horizontal_count.saturating_mul(vertical_count).max(1),
+    #[allow(unused_mut)]
+    let mut x = 0usize;
+    #[cfg(any(
+        all(feature = "neon", target_arch = "aarch64"),
+        all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))
+    ))]
+    if width > 6 && vertical_count == 7 && matches!(offset, 2..=10) {
+        const RADIUS: usize = 3;
+        // The left edge first, so the kernel continues its runs.
+        radius3_row_bits_into_runs::<STRIDE>(
+            src_data,
+            column_sums,
+            width,
+            vertical_count,
             offset,
+            polarity,
+            0,
+            RADIUS,
+            &mut run_start,
+            runs,
         );
-        let foreground = (thresholded != 0) ^ invert;
-        if foreground {
-            if run_start == NO_RUN {
-                run_start = x;
-            }
-        } else if run_start != NO_RUN {
-            runs.push_run_reserved(RowRun {
-                start_x: run_start as u16,
-                end_x: x as u16,
-            });
-            run_start = NO_RUN;
-        }
-    }
-    if width > RADIUS * 2 {
-        let mut window_sum = column_sums[..FULL_WIDTH as usize]
-            .iter()
-            .copied()
-            .map(u32::from)
-            .sum::<u32>();
-        let count = FULL_WIDTH.saturating_mul(vertical_count).max(1);
-        let row_upper_table;
-        let upper_table = if count == 49 {
-            full_upper_table
-        } else {
-            row_upper_table = rounded_threshold_upper_table(count, offset);
-            &row_upper_table
-        };
-        let half_count = count / 2;
-        let interior_end = width - RADIUS;
         #[cfg(all(feature = "neon", target_arch = "aarch64"))]
-        let mut x =
-            if (STRIDE == 1 || STRIDE == 2) && vertical_count == 7 && matches!(offset, 2..=10) {
+        {
+            x = if STRIDE == 1 || STRIDE == 2 {
                 super::neon::adaptive_mean_radius3_offset_threshold_row_compact_runs_shrn_u16(
                     src_data,
                     STRIDE,
@@ -412,70 +398,91 @@ pub(crate) fn adaptive_mean_radius3_threshold_luma_row_compact_runs_u16<const ST
             } else {
                 RADIUS
             };
+        }
         #[cfg(all(
             not(all(feature = "neon", target_arch = "aarch64")),
             feature = "x86",
             any(target_arch = "x86", target_arch = "x86_64")
         ))]
-        let mut x = if STRIDE == 1 && vertical_count == 7 && matches!(offset, 2..=10) {
-            super::x86::adaptive_mean_radius3_offset_threshold_row_compact_runs_u16(
-                src_data,
-                STRIDE,
-                column_sums,
-                width,
-                offset,
-                polarity,
-                &mut run_start,
-                runs,
-            )
-        } else {
-            RADIUS
-        };
-        #[cfg(not(any(
-            all(feature = "neon", target_arch = "aarch64"),
-            all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))
-        )))]
-        let mut x = RADIUS;
-        if x > RADIUS && x < interior_end {
-            window_sum = column_sums[x - RADIUS..=x + RADIUS]
-                .iter()
-                .copied()
-                .map(u32::from)
-                .sum::<u32>();
-        }
-        while x < interior_end {
-            let thresholded = rounded_mean_threshold_value_with_table(
-                src_data[x * STRIDE],
-                window_sum,
-                half_count,
-                upper_table,
-            );
-            let foreground = (thresholded != 0) ^ invert;
-            if foreground {
-                if run_start == NO_RUN {
-                    run_start = x;
-                }
-            } else if run_start != NO_RUN {
-                runs.push_run_reserved(RowRun {
-                    start_x: run_start as u16,
-                    end_x: x as u16,
-                });
-                run_start = NO_RUN;
-            }
-            if x + 1 < interior_end {
-                window_sum = window_sum
-                    .saturating_sub(u32::from(column_sums[x - RADIUS]))
-                    .saturating_add(u32::from(column_sums[x + RADIUS + 1]));
-            }
-            x += 1;
+        {
+            x = if STRIDE == 1 {
+                super::x86::adaptive_mean_radius3_offset_threshold_row_compact_runs_u16(
+                    src_data,
+                    STRIDE,
+                    column_sums,
+                    width,
+                    offset,
+                    polarity,
+                    &mut run_start,
+                    runs,
+                )
+            } else {
+                RADIUS
+            };
         }
     }
-    let right_start = if width > RADIUS * 2 {
-        width - RADIUS
+    radius3_row_bits_into_runs::<STRIDE>(
+        src_data,
+        column_sums,
+        width,
+        vertical_count,
+        offset,
+        polarity,
+        x,
+        width,
+        &mut run_start,
+        runs,
+    );
+    if run_start != NO_RUN {
+        runs.push_run_reserved(RowRun {
+            start_x: run_start as u16,
+            end_x: width as u16,
+        });
+    }
+}
+
+/// Pixels `from..to` of a radius-3 threshold row, as foreground runs that
+/// continue the run open in `run_start`.
+///
+/// Each pixel is foreground exactly when [`rounded_mean_threshold_value`]
+/// (or its lookup-table form) makes it so over its clamped window:
+/// `window + count / 2 < (value + offset + 1) * count`, false when
+/// `value + offset < 0`. A few pixels (the edge columns next to a vector
+/// kernel) are computed one by one into a word; longer spans get a 0/1
+/// byte per pixel, the interior ones from the full 7-column window in a
+/// loop without branches that the compiler vectorises, and the bytes are
+/// packed 64 at a time into words whose runs are cut from the bits.
+#[allow(clippy::too_many_arguments)]
+#[inline(never)]
+pub(crate) fn radius3_row_bits_into_runs<const STRIDE: usize>(
+    src_data: &[u8],
+    column_sums: &[u16],
+    width: usize,
+    vertical_count: u32,
+    offset: i16,
+    polarity: ThresholdPolarity,
+    from: usize,
+    to: usize,
+    run_start: &mut usize,
+    runs: &mut CompactRunImage,
+) {
+    const RADIUS: usize = 3;
+    const FULL_WIDTH: u32 = 7;
+    /// Pixels per byte buffer, a whole number of words.
+    const CHUNK: usize = 256;
+    let to = to.min(width);
+    if from >= to {
+        return;
+    }
+    let invert = u8::from(polarity == ThresholdPolarity::BinaryInv);
+    let (interior_start, interior_end) = if width > RADIUS * 2 {
+        (RADIUS, width - RADIUS)
     } else {
-        left_end
+        (0, 0)
     };
-    for x in right_start..width {
+    // Any pixel, from its clamped window (the edge columns' rule, which the
+    // interior's full window also satisfies).
+    let pixel = |x: usize| {
         let (window_sum, horizontal_count) = radius3_box_edge_window_u16(column_sums, width, x);
         let thresholded = rounded_mean_threshold_value(
             src_data[x * STRIDE],
@@ -483,25 +490,79 @@ pub(crate) fn adaptive_mean_radius3_threshold_luma_row_compact_runs_u16<const ST
             horizontal_count.saturating_mul(vertical_count).max(1),
             offset,
         );
-        let foreground = (thresholded != 0) ^ invert;
-        if foreground {
-            if run_start == NO_RUN {
-                run_start = x;
-            }
-        } else if run_start != NO_RUN {
-            runs.push_run_reserved(RowRun {
-                start_x: run_start as u16,
-                end_x: x as u16,
-            });
-            run_start = NO_RUN;
+        u8::from(thresholded != 0) ^ invert
+    };
+    if to - from <= 8 {
+        let mut bits = 0u64;
+        for x in from..to {
+            bits |= u64::from(pixel(x)) << (x - from);
         }
+        crate::types::append_bit_runs(bits, to - from, from, run_start, runs);
+        return;
     }
-    if run_start != NO_RUN {
-        runs.push_run_reserved(RowRun {
-            start_x: run_start as u16,
-            end_x: width as u16,
-        });
+    // `count <= 49`, so every window sum plus `count / 2` and every
+    // `value * count` fits a `u16`. The threshold `(value + offset + 1) *
+    // count` is `value * count` moved by the row constant `(offset + 1) *
+    // count` and clamped to `0 ..= u16::MAX`: below zero no pixel passes,
+    // above `u16::MAX` every pixel does, as without the clamp.
+    let count = FULL_WIDTH.saturating_mul(vertical_count).max(1);
+    let half = (count / 2) as u16;
+    let shift = (i32::from(offset) + 1) * count as i32;
+    let (raise, lower) = if shift >= 0 {
+        (shift.min(i32::from(u16::MAX)) as u16, 0)
+    } else {
+        (0, (-shift).min(i32::from(u16::MAX)) as u16)
+    };
+    let count = count as u16;
+    let mut bytes = [0u8; CHUNK];
+    let mut x = from;
+    while x < to {
+        let end = (x + CHUNK).min(to);
+        let middle_start = x.max(interior_start).min(end);
+        let middle_end = end.min(interior_end).max(middle_start);
+        for px in x..middle_start {
+            bytes[px - x] = pixel(px);
+        }
+        if middle_end > middle_start {
+            let n = middle_end - middle_start;
+            let sums = &column_sums[middle_start - RADIUS..middle_end + RADIUS];
+            let src = &src_data[middle_start * STRIDE..];
+            let out = &mut bytes[middle_start - x..middle_end - x];
+            let (c0, c1, c2, c3) = (&sums[..n], &sums[1..n + 1], &sums[2..n + 2], &sums[3..n + 3]);
+            let (c4, c5, c6) = (&sums[4..n + 4], &sums[5..n + 5], &sums[6..n + 6]);
+            for k in 0..n {
+                let window = c0[k] + c1[k] + c2[k] + c3[k] + c4[k] + c5[k] + c6[k] + half;
+                let threshold = (u16::from(src[k * STRIDE]) * count)
+                    .saturating_add(raise)
+                    .saturating_sub(lower);
+                out[k] = u8::from(window < threshold) ^ invert;
+            }
+        }
+        for px in middle_end..end {
+            bytes[px - x] = pixel(px);
+        }
+        // Bytes past `end` in the last word are stale 0/1 values of an
+        // earlier span; `append_bit_runs` drops their lanes.
+        for (word, group) in bytes.chunks_exact(64).take((end - x).div_ceil(64)).enumerate() {
+            let base = x + word * 64;
+            let lanes = (end - base).min(64);
+            crate::types::append_bit_runs(pack_bytes_to_bits(group), lanes, base, run_start, runs);
+        }
+        x = end;
     }
+}
+
+/// Bit `i` set when byte `i` of `bytes` is 1 (every byte is 0 or 1).
+#[inline(always)]
+fn pack_bytes_to_bits(bytes: &[u8]) -> u64 {
+    let mut bits = 0u64;
+    for (k, chunk) in bytes.chunks_exact(8).take(8).enumerate() {
+        let word = u64::from_le_bytes(chunk.try_into().expect("an 8-byte chunk"));
+        // Byte `i`'s low bit lands on bit `56 + i`; the eight products
+        // never overlap and nothing carries into the top byte.
+        bits |= (word.wrapping_mul(0x0102_0408_1020_4080) >> 56) << (8 * k);
+    }
+    bits
 }
 
 pub(crate) fn adaptive_mean_radius5_threshold_luma_row_compact_runs_u16<const STRIDE: usize>(

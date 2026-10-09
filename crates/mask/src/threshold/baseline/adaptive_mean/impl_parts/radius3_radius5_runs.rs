@@ -216,7 +216,6 @@ pub(crate) fn adaptive_mean_radius3_strided_compact_runs_u16<const STRIDE: usize
     }
 
     let column_sums = scratch.named_u16s("adaptive-radius3-column-sums", width);
-    let full_upper_table = rounded_threshold_upper_table(49, config.offset);
     #[cfg(all(feature = "metrics", feature = "threshold-substage-timing"))]
     let column_init_start = eidos_core::time::Instant::now();
     column_sums.fill(0);
@@ -273,7 +272,6 @@ pub(crate) fn adaptive_mean_radius3_strided_compact_runs_u16<const STRIDE: usize
             width,
             vertical_count,
             config.offset,
-            &full_upper_table,
             polarity,
             dst,
         );
@@ -314,7 +312,6 @@ pub(crate) fn adaptive_mean_radius3_strided_compact_runs_range_u16<const STRIDE:
     }
 
     let column_sums = scratch.named_u16s("adaptive-radius3-column-sums", width);
-    let full_upper_table = rounded_threshold_upper_table(49, config.offset);
     #[cfg(all(feature = "metrics", feature = "threshold-substage-timing"))]
     let column_init_start = eidos_core::time::Instant::now();
     column_sums.fill(0);
@@ -373,7 +370,6 @@ pub(crate) fn adaptive_mean_radius3_strided_compact_runs_range_u16<const STRIDE:
             width,
             vertical_count,
             config.offset,
-            &full_upper_table,
             polarity,
             dst,
         );

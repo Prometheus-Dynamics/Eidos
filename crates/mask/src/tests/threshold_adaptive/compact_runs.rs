@@ -115,7 +115,7 @@ fn compact_runs_match_mask_runs_across_radii_offsets_and_layouts() {
     let mut seed = 1000u32;
     for format in [FixtureFormat::R8, FixtureFormat::Nv12, FixtureFormat::Yuyv] {
         for radius in [1usize, 2, 3, 4, 5, 7] {
-            for offset in [-9i16, 0, 2, 7, 10, 11, 40] {
+            for offset in [-300i16, -9, 0, 2, 7, 10, 11, 40, 300] {
                 // Even sizes: NV12 and YUYV subsample chroma by two.
                 for (width, height, padding) in [(64u32, 18u32, 0usize), (82, 10, 7), (6, 6, 2)] {
                     seed += 1;

@@ -265,28 +265,43 @@ unsafe fn adaptive_mean_radius3_offset_threshold_row_compact_runs_shrn_core<cons
     // of a zero/full test and a loop per 16 pixels. On busy frames that
     // saves most of the loop exits that mispredict. The runs are the same:
     // both emitters follow the same transitions with the same open run.
+    // The bytes are weighted by their bit and summed pairwise three times
+    // (`addp`), which leaves byte `k` of the result holding the bits of
+    // pixels `8k .. 8k + 8`.
     const BIT_WEIGHTS: [u8; 16] = [1, 2, 4, 8, 16, 32, 64, 128, 1, 2, 4, 8, 16, 32, 64, 128];
     let bit_weights = vld1q_u8(BIT_WEIGHTS.as_ptr());
-    let block_bits = |mask: uint8x16_t| {
-        let weighted = vandq_u8(mask, bit_weights);
-        u64::from(vaddv_u8(vget_low_u8(weighted))) | (u64::from(vaddv_u8(vget_high_u8(weighted))) << 8)
-    };
     while x + 64 <= interior_end {
-        let bits = block_bits(block_mask(x))
-            | (block_bits(block_mask(x + 16)) << 16)
-            | (block_bits(block_mask(x + 32)) << 32)
-            | (block_bits(block_mask(x + 48)) << 48);
+        let w0 = vandq_u8(block_mask(x), bit_weights);
+        let w1 = vandq_u8(block_mask(x + 16), bit_weights);
+        let w2 = vandq_u8(block_mask(x + 32), bit_weights);
+        let w3 = vandq_u8(block_mask(x + 48), bit_weights);
+        let pairs = vpaddq_u8(vpaddq_u8(w0, w1), vpaddq_u8(w2, w3));
+        let bits = vgetq_lane_u64::<0>(vreinterpretq_u64_u8(vpaddq_u8(pairs, pairs)));
         append_bits64_compact_runs(bits, x, run_start, runs);
         x += 64;
     }
+    // The rest of the interior in one word: whole blocks, then one block
+    // ending at the interior's end, which overlaps pixels already in the
+    // word and keeps only its new lanes (at most 48 + 15 bits in all).
+    let block_bits = |mask: uint8x16_t| {
+        let weighted = vandq_u8(mask, bit_weights);
+        let pairs = vpaddq_u8(weighted, weighted);
+        let pairs = vpaddq_u8(pairs, pairs);
+        u64::from(vgetq_lane_u16::<0>(vreinterpretq_u16_u8(vpaddq_u8(pairs, pairs))))
+    };
+    let (word_x, mut word, mut filled) = (x, 0u64, 0usize);
     while x + 16 <= interior_end {
-        let nibbles = vget_lane_u64(
-            vreinterpret_u64_u8(vshrn_n_u16(vreinterpretq_u16_u8(block_mask(x)), 4)),
-            0,
-        );
-        append_nibble_mask_compact_runs(nibbles, x, run_start, runs);
+        word |= block_bits(block_mask(x)) << filled;
+        filled += 16;
         x += 16;
     }
+    if x < interior_end && interior_end >= RADIUS + 16 {
+        let block_x = interior_end - 16;
+        word |= (block_bits(block_mask(block_x)) >> (x - block_x)) << filled;
+        filled += interior_end - x;
+        x = interior_end;
+    }
+    crate::types::append_bit_runs(word, filled, word_x, run_start, runs);
     x
 }
 
