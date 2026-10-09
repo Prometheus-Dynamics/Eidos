@@ -205,12 +205,17 @@ pub enum LossSearch {
     /// A missed track does not change the schedule.
     #[serde(rename = "off")]
     Off,
-    /// The frame after a missed track is a full search. The default.
+    /// The frame after a missed track is a full search.
     #[serde(rename = "next_frame")]
     NextFrame,
     /// A frame whose tracked pass missed a track is searched again in full.
     #[serde(rename = "same_frame")]
     SameFrame,
+    /// Staged recovery, the default: a widened window around the missed
+    /// track on the same frame, a full search only after
+    /// `loss_full_search_after` misses; tracks leaving the frame end.
+    #[serde(rename = "recover")]
+    Recover,
 }
 
 impl LossSearch {
@@ -220,6 +225,7 @@ impl LossSearch {
             Self::Off => eidos_temporal::LossSearch::Off,
             Self::NextFrame => eidos_temporal::LossSearch::NextFrame,
             Self::SameFrame => eidos_temporal::LossSearch::SameFrame,
+            Self::Recover => eidos_temporal::LossSearch::Recover,
         }
     }
 }

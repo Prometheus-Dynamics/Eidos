@@ -286,10 +286,29 @@ pub struct TrackedDetectConfig {
     )]
     pub max_missed_frames: u32,
     #[port(
-        default = "next_frame",
-        description = "When a missed track brings on a full search: off, the next frame, or the same frame again."
+        default = "recover",
+        description = "What a missed track brings on: off, a full search the next frame, the same frame again in full, or staged recovery (a widened window on the same frame, a full search only after loss_full_search_after misses)."
     )]
     pub loss_search: LossSearch,
+    #[port(
+        default = 2.0,
+        min = 1.0,
+        max = 64.0,
+        description = "Recovery: the widened window's margin, as a multiple of the track's normal margin."
+    )]
+    pub recovery_margin_scale: f32,
+    #[port(
+        default = 1,
+        min = 0,
+        max = 1000,
+        description = "Recovery: a full search follows the tracked frame on which a track reaches this many consecutive misses; 0 never escalates."
+    )]
+    pub loss_full_search_after: u32,
+    #[port(
+        default = true,
+        description = "Recovery: a missed track whose prediction leaves the frame ends without a search."
+    )]
+    pub end_tracks_leaving_frame: bool,
     #[port(
         default = 24.0,
         min = 0.0,
@@ -362,7 +381,10 @@ impl Default for TrackedDetectConfig {
             roi_margin_velocity: tracking.roi_margin_velocity,
             max_tracks: tracking.max_tracks,
             max_missed_frames: tracking.max_missed_frames,
-            loss_search: LossSearch::NextFrame,
+            loss_search: LossSearch::Recover,
+            recovery_margin_scale: tracking.recovery_margin_scale,
+            loss_full_search_after: tracking.loss_full_search_after,
+            end_tracks_leaving_frame: tracking.end_tracks_leaving_frame,
             change_threshold: tracking.change_threshold,
             change_step: TrackedTagConfig::DEFAULT.change_step,
             constant_velocity: true,
@@ -447,6 +469,9 @@ impl TrackedDetectConfig {
                 roi_margin_velocity: self.roi_margin_velocity,
                 max_missed_frames: self.max_missed_frames,
                 loss_search: self.loss_search.policy(),
+                recovery_margin_scale: self.recovery_margin_scale,
+                loss_full_search_after: self.loss_full_search_after,
+                end_tracks_leaving_frame: self.end_tracks_leaving_frame,
                 change_threshold: self.change_threshold,
                 prediction: if self.constant_velocity {
                     PredictionMode::ConstantVelocity
