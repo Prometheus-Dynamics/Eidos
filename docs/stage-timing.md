@@ -586,3 +586,63 @@ A frame-difference cue fires everywhere on a moving camera (the existing
 change measure is 9 grey levels at p50), and a coarse quad cue would cost
 about a quarter of a full search per frame; neither was prototyped once
 the misses were seen to be returns to the last position.
+
+## Tag tracking: efficiency (change-gated loss escalation)
+
+Ideas measured against the default (dormant tracks, `recover` K = 1) on
+the 36h11 test recording, host, reference out of 3149. Cost is the tracked
+detector's mean per frame divided by the full staged pipeline's mean in the
+same process (three interleaved rounds; the ranges are the rounds). Every
+run: `--track-check ok`, 0 extra detections, corner error 0, no tracked tag
+missed, latency within N − 1, every motion regime.
+
+| Variant | N = 4 | N = 8 | N = 16 |
+| --- | --- | --- | --- |
+| default | 3012, 0.435–0.439 | 2988, 0.338–0.343 | 2966, 0.291–0.295 |
+| **escalation gated on change ≥ 12 (new default)** | **3019, 0.427–0.430** | **2989, 0.320–0.324** | **2974, 0.266–0.271** |
+| escalation gated on change ≥ 16 | 3017, 0.416–0.426 | 3002, 0.312–0.320 | 2953, 0.248–0.264 |
+| no loss escalation (K = 0) | 3020, 0.418–0.422 | 3000, 0.310–0.316 | 2964, 0.250–0.258 |
+| K = 0 and window growth over 6 misses | 3023, 0.430–0.437 | 3010, 0.325–0.333 | 2992, 0.268–0.276 |
+
+Full searches per run (start, schedule, track lost, frame change):
+
+| Variant | N = 4 | N = 8 | N = 16 |
+| --- | --- | --- | --- |
+| default | 591 (1, 423, 125, 42) | 371 (1, 174, 151, 45) | 270 (1, 70, 154, 45) |
+| gated ≥ 12 | 548 (1, 476, 29, 42) | 305 (1, 222, 37, 45) | 187 (1, 102, 39, 45) |
+| K = 0 | 535 (1, 491, 0, 43) | 288 (1, 240, 0, 47) | 165 (1, 116, 0, 48) |
+
+Latency / brief misses against full search: default 25/23, 57/37, 98/48;
+gated ≥ 12 18/14, 55/32, 84/46; K = 0 and growth 6 19/14, 43/25, 86/47.
+
+The track-loss full searches were mostly wasted: on the recording a lost
+tag is lost to full search as well (blur, angle), and comes back where it
+was, which the dormant window catches. Gating the escalation on the frame's
+change measure (12, above the recording's median of 9) keeps it where a
+tag can actually have escaped (the camera or scene moved) and drops about
+three quarters of them. It dominates the default at every N (more tags,
+less cost) and is the new default (`loss_escalation_change`). With it,
+N = 8 costs what N = 16 used to plus 10%, and N = 4 (3019) costs less than
+before.
+
+**Best of both worlds.** ≥ 3000 reference tags at the cost of the former
+N = 8 default (0.34) or less: K = 0 at N = 8 (3000, 0.31), the gate at 16
+with N = 8 (3002, 0.32), K = 0 and growth 6 at N = 8 (3010, 0.33). None
+reached 3000 at the former N = 16 cost (0.29): the best there is K = 0 and
+growth 6 at N = 16, 2992 at 0.27. K = 0 drops the loss full search
+entirely, so a tag that escapes its recovery window waits for its dormant
+window or the next full search; it is not the default.
+
+Measured and not kept:
+
+- **Dormant windows on alternate frames** (dormant tracks searched every
+  second frame): N = 8 2987 at 0.30 against K = 0's 3000 at 0.31; the
+  returning tags are missed for a frame each.
+- **Adaptive N** (full searches every 16 frames while no track starts or
+  ends and the change cue is quiet, else N): on the recording calm
+  stretches are short (effective N 6.7 for N = 6, 8.0 for N = 8) and the
+  reference score fell (N = 8: 2988 against K = 0's 3000 at similar cost).
+- **Partial searches for brief tags:** the brief misses are tags the
+  tracked detector never saw (they appear and vanish between two full
+  searches), so there is no position to search around but the dormant
+  tracks', which already run.

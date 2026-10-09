@@ -407,6 +407,7 @@ exceeds `change_threshold`, and when `full_search` is true.
 | `recovery_margin_scale` | float | 2 | 1..=64 | `recover`: the widened window's margin, times the track's normal margin |
 | `loss_full_search_after` | int | 1 | 0..=1000 | `recover`: full search after this many consecutive blind misses of a track (0 never) |
 | `end_tracks_leaving_frame` | bool | true | | `recover`: a missed track whose prediction leaves the frame ends without a search |
+| `loss_escalation_change` | float | 12 | 0..=255 | `recover`: a blind miss brings on its full search only on a frame whose change measure reaches this (the scene moved); 0 escalates on every blind miss |
 | `change_threshold` | float | 24 | 0..=255 | Mean absolute grey change of sampled pixels that makes a frame a full search; 0 turns the cue off |
 | `change_step` | int | 8 | 1..=256 | Grid step of the change cue on the level, pixels |
 | `constant_velocity` | bool | true | | Predict with constant velocity; false keeps the last corners |
@@ -420,8 +421,11 @@ widened window, growing per miss, and a full search follows the tracked
 frame on which it reaches `loss_full_search_after` consecutive blind
 misses. A miss is not blind when the recovery window held a candidate quad
 at the prediction that did not decode (full search reads the same pixels
-and fails on the same quad), nor when the frame was a full search. A
-missed track whose prediction leaves the frame ends at once. On the 36h11
+and fails on the same quad), nor when the frame was a full search, and a
+blind miss escalates only on a frame whose change measure reaches
+`loss_escalation_change` (the scene moved; on a still frame the tag cannot
+have left its window, whose dormant search goes on). A missed track whose
+prediction leaves the frame ends at once. On the 36h11
 test recording this cuts the track-loss full searches by about 60% and the mean
 cost per frame by 12–17% (`docs/stage-timing.md`).
 
@@ -441,8 +445,11 @@ same value; a quad is kept only when its corners are outside the window's
   otherwise missed on that frame and found by the full search of the next
   (`recover` with `loss_full_search_after` 1, and `next_frame`: missed at
   most one frame) or of the same frame (`same_frame`: never missed). With
-  `recover` the one way to a longer miss is a tag that jumped while an
-  undecodable lookalike quad sat at its prediction; with
+  `recover` the ways to a longer miss are a tag that jumped while an
+  undecodable lookalike quad sat at its prediction, and a tag that left
+  its recovery window on a frame whose change measure stayed below
+  `loss_escalation_change` (it is then found by its dormant window or the
+  next scheduled full search, within `full_search_every - 1` frames); with
   `loss_full_search_after` K > 1, a tag outside its recovery window can be
   missed up to K frames;
 - a new tag is found by the next full search, at most

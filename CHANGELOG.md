@@ -6,6 +6,18 @@ The format is based on Keep a Changelog and Eidos follows Semantic Versioning.
 
 ## [Unreleased]
 
+- **Tag tracking: change-gated loss escalation.** A blind miss now brings
+  on its full search only on a frame whose change measure reaches
+  `loss_escalation_change` (12, new in `TagTrackerConfig` and the
+  Daedalus tracked groups): on a still frame a lost tag cannot have left
+  its window, and its dormant window keeps looking. On the 36h11 test
+  recording this drops about three quarters of the track-loss full
+  searches and dominates the former default at every N: 3012 → 3019,
+  2988 → 2989 and 2966 → 2974 reference tags at N = 4 / 8 / 16, for 2%,
+  6% and 9% less cost per frame, guarantees held. `aruco_video_staged
+  --track` gains `--loss-escalation-change` and prints the effective
+  full-search interval (`docs/stage-timing.md`).
+
 - **Daedalus:** locked to Daedalus `dev` 66659f7 (smaller `#[node]` expansions; plugin ABI 9 unchanged). No Eidos code change.
 - **Tag tracking: reference score, miss breakdown and dormant tracks.**
   `aruco_video_staged --track --reference CSV` scores the tracked output
