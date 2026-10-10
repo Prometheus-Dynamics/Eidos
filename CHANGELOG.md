@@ -6,6 +6,13 @@ The format is based on Keep a Changelog and Eidos follows Semantic Versioning.
 
 ## [Unreleased]
 
+- **Tracked detector: cheaper frame change cue, outputs unchanged.** The change
+  cue (`FrameChangeCue`), which runs on every frame, reads each native luma
+  row as a slice instead of pixel by pixel. It was about 20 us a frame of the
+  tracked detector's full-search cost on the host, the bulk of its overhead
+  over the bare full pipeline. The change measures, plans and detections are
+  byte-identical (`--dump-detections` compared on the recorded test video).
+
 - **Tracked detector: a lower threshold offset in the tracked windows.**
   The tracked windows (tracked passes and recovery) threshold with
   `window_threshold_offset` (default 3, was the mask stage's 7); full search

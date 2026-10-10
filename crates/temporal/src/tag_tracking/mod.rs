@@ -944,15 +944,31 @@ impl FrameChangeCue {
             self.samples.clear();
             self.samples.resize(count, 0);
         }
+        // Every sampled row holds `per_row` samples, row-major; a native row
+        // is read as a slice (one byte a pixel), other kinds per pixel.
+        let per_row = width.div_ceil(step);
         let mut total = 0u64;
-        let mut slot = 0usize;
-        for y in (0..height).step_by(step) {
+        for (index, y) in (0..height).step_by(step).enumerate() {
             let row = rows.row(y)?;
-            for x in (0..width).step_by(step) {
-                let value = row.value(x)?;
-                let old = core::mem::replace(&mut self.samples[slot], value);
-                total += u64::from(value.abs_diff(old));
-                slot += 1;
+            let samples = &mut self.samples[index * per_row..(index + 1) * per_row];
+            let native = matches!(
+                row.kind(),
+                eidos_frame::LumaSourceKind::Native | eidos_frame::LumaSourceKind::Nv12
+            );
+            if native && row.data().len() >= width {
+                let data = &row.data()[..width];
+                let mut row_total = 0u64;
+                for (old, chunk) in samples.iter_mut().zip(data.chunks(step)) {
+                    let value = chunk[0];
+                    row_total += u64::from(value.abs_diff(*old));
+                    *old = value;
+                }
+                total += row_total;
+            } else {
+                for (old, x) in samples.iter_mut().zip((0..width).step_by(step)) {
+                    let value = row.value(x)?;
+                    total += u64::from(value.abs_diff(core::mem::replace(old, value)));
+                }
             }
         }
         self.size = Some((width, height));
