@@ -8,6 +8,9 @@
 //! output rounding is the scalar `round().clamp(0, 255)` per lane (see
 //! [`crate::lanes::round_to_u8`]).
 
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
+
 use crate::lanes::{round_to_u8, vector_route};
 use eidos_frame::vector::{F32Of, F32x, I32Of, U8Kernel, U8x, dispatch};
 use eidos_frame::window_stats::narrow_quarters;
