@@ -18,6 +18,7 @@ mod pixel;
 mod resize;
 mod transform;
 mod types;
+mod undistort;
 mod warp;
 
 pub use pixel::{sample_pixel, write_pixel};
@@ -125,6 +126,7 @@ pub use types::{
     point_quad_i_within_frame_slop, scale_point_quad_i_about_center, scale_point_quad_i_in_place,
     signed_area2_points_f32, translate_point_quad_i,
 };
+pub use undistort::{undistort_frame, undistort_remap_plan};
 
 #[cfg(test)]
 mod tests;

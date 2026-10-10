@@ -22,6 +22,7 @@ mod stereo;
 mod tag_map;
 mod triangulation;
 mod types;
+mod undistort_remap;
 mod units;
 
 pub use camera::{
@@ -84,6 +85,7 @@ pub use types::{
     StereoCalibrationStep, StereoCameraModel, StereoObservationPair, StereoSolvePlan, Translation2,
     Translation3, TriangulatedPoint, UndistortMap,
 };
+pub use undistort_remap::{NewCamera, UndistortRemap, distort_points, undistort_points};
 pub use units::{convert_angle, convert_length};
 
 #[cfg(test)]

@@ -1,6 +1,7 @@
 use super::*;
 mod pnp_synthetic;
 mod pose_camera;
+mod undistort_remap;
 
 fn assert_close(a: f64, b: f64) {
     assert!((a - b).abs() < 1e-9, "{a} != {b}");
