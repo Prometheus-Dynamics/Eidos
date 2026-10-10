@@ -55,10 +55,12 @@ impl QuadDecoder {
         let exact_hash = ExactLookupHash::new(&exact_lookup);
         let hamming1_first_lookup = Hamming1FirstLookup::new(dictionary, &exact_hash);
         let correction_index = CorrectionIndex::new(&exact_lookup, dictionary.max_correction_bits);
+        let exact_keys = exact_lookup.iter().map(|entry| entry.key).collect();
         Self {
             dictionary,
             max_correction_bits: dictionary.max_correction_bits,
             exact_lookup,
+            exact_keys,
             exact_hash,
             hamming1_first_lookup,
             correction_index,

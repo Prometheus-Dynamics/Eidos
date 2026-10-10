@@ -352,14 +352,25 @@ fn decode_quads_into(
             let allowed = allowed_correction_bits(decoder.dictionary, config);
             // The off-frame share is known from the corners alone: a candidate
             // over the cap costs no grid read.
+            // The cell centres lie inside the quad, so with every corner in
+            // the frame (most border candidates) no cell is off it and the
+            // cell map is not needed.
+            let (frame_w, frame_h) = (frame_size.0 as f32, frame_size.1 as f32);
+            let corner_off_frame = sample_corners
+                .iter()
+                .any(|c| c.x < 0.0 || c.y < 0.0 || c.x >= frame_w || c.y >= frame_h);
             let mut unknown = [false; MAX_GRID_CELLS];
-            let off = off_frame_cells(sample_corners, sample_size, frame_size, &mut unknown);
+            let off = if corner_off_frame {
+                off_frame_cells(sample_corners, sample_size, frame_size, &mut unknown)
+            } else {
+                0
+            };
             if off_frame_usable(off, sample_size * sample_size) {
                 grid_count =
                     sample_full_grid_mean3x3_at(source, sample_corners, sample_size, &mut grid)?;
                 clock.lap(&mut phases.sample);
                 decode_masked_border(
-                    &decoder.exact_lookup,
+                    decoder,
                     decoder.dictionary.marker_size,
                     &grid[..grid_count],
                     &unknown[..grid_count],

@@ -830,10 +830,13 @@ fn tracked_group_matches_full_search_on_the_webcam_stills() {
     // Each still gets a fresh tracked group, so the stills are independent.
     let coarse_added = std::sync::atomic::AtomicUsize::new(0);
     for_each_parallel(&cases, |_, (name, frame, expected)| {
+        // Room for every tag of a still (some hold more than the default 32
+        // tracks), so the tracked frame searches every one.
+        let mut template = mask_offset_tracked(Dictionary::AprilTag16h5, 8);
+        template.tracking.max_tracks = Some(64);
         let mut tracked = compile(
             &registry,
-            tracked_detector_graph(&registry, &mask_offset_tracked(Dictionary::AprilTag16h5, 8))
-                .expect("tracked"),
+            tracked_detector_graph(&registry, &template).expect("tracked"),
         );
         let expected = detection_set(expected);
         for pass in ["full search", "tracked frame"] {

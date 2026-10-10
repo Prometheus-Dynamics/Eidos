@@ -4,7 +4,7 @@
 //! payload cells that were read, and it must be unique.
 
 use super::grid::{MAX_GRID_CELLS, is_border_cell, key_bit_for_index, otsu_dark_level};
-use super::{DecodeReject, DecodedMarker, ExactLookupEntry};
+use super::{DecodeReject, DecodedMarker, ExactLookupEntry, QuadDecoder};
 use crate::decode::validate::{MarkerValidationConfig, off_frame_usable};
 use crate::dictionary::packed_marker_bytes;
 
@@ -12,29 +12,35 @@ use crate::dictionary::packed_marker_bytes;
 /// the nearest-codeword search to decide.
 const MIN_KNOWN_PAYLOAD_PERCENT: usize = 75;
 
-/// The codeword nearest to `read` over the bits in `known`, with whether it
-/// is unique (the runner-up distance is larger). `None` when there are no
-/// codes. Each code costs one popcount of `(key ^ read) & known`.
-pub(crate) fn nearest_unique(
-    codes: &[ExactLookupEntry],
+/// The code nearest to `read` over the `known` bits, among `codes` (with
+/// their keys in `keys`, same order), when it is within `allowed` bits and
+/// no other code is as near: its distance and entry. The first such entry
+/// in order wins, as a strict-`<` scan would pick it. Two passes over the
+/// keys, each a plain reduction the compiler runs on vector lanes: the
+/// smallest masked distance, then (only when that is within `allowed`) how
+/// many codes reach it and the first one.
+pub(crate) fn nearest_unique<'a>(
+    codes: &'a [ExactLookupEntry],
+    keys: &[u64],
     read: u64,
     known: u64,
-) -> Option<(u32, &ExactLookupEntry, bool)> {
-    let mut best: Option<&ExactLookupEntry> = None;
-    let mut best_distance = u32::MAX;
-    let mut second_distance = u32::MAX;
-    for entry in codes {
-        let distance = ((entry.key ^ read) & known).count_ones();
-        if distance < best_distance {
-            second_distance = best_distance;
-            best_distance = distance;
-            best = Some(entry);
-        } else if distance < second_distance {
-            second_distance = distance;
-        }
+    allowed: u32,
+) -> Option<(u32, &'a ExactLookupEntry)> {
+    let distance = |key: u64| ((key ^ read) & known).count_ones();
+    let best = keys.iter().map(|&key| distance(key)).min()?;
+    if best > allowed {
+        return None;
     }
-    let entry = best?;
-    Some((best_distance, entry, second_distance > best_distance))
+    let (mut count, mut first) = (0u32, usize::MAX);
+    for (index, &key) in keys.iter().enumerate() {
+        let at = distance(key) == best;
+        count += u32::from(at);
+        first = first.min(if at { index } else { usize::MAX });
+    }
+    if count != 1 {
+        return None;
+    }
+    codes.get(first).map(|entry| (best, entry))
 }
 
 /// Masked decode of one border candidate from its sampled grid (`values`,
@@ -47,7 +53,7 @@ pub(crate) fn nearest_unique(
 /// candidates cost no search.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn decode_masked_border(
-    codes: &[ExactLookupEntry],
+    decoder: &QuadDecoder,
     marker_size: u8,
     values: &[u8],
     unknown: &[bool],
@@ -60,6 +66,7 @@ pub(crate) fn decode_masked_border(
         best_distance: u8::MAX,
         max: allowed,
     };
+    let (codes, keys) = (&decoder.exact_lookup, &decoder.exact_keys);
     if codes.is_empty() {
         return Err(DecodeReject::EmptyDictionary);
     }
@@ -143,12 +150,20 @@ pub(crate) fn decode_masked_border(
         return Err(reject);
     }
 
-    let Some((distance, entry, unique)) = nearest_unique(codes, read, known_bits) else {
+    if off == 0 {
+        // Every cell known: the plain lookup (exact hash, correction index)
+        // finds the code the masked search would, which with all bits known
+        // is the nearest within the corrections, unique by the dictionary's
+        // minimum distance.
+        return match decoder.decode_packed_key(read) {
+            Ok(decoded) if decoded.hamming_distance <= allowed => Ok(decoded),
+            _ => Err(reject),
+        };
+    }
+    let Some((distance, entry)) = nearest_unique(codes, keys, read, known_bits, u32::from(allowed))
+    else {
         return Err(reject);
     };
-    if !unique || distance > u32::from(allowed) {
-        return Err(reject);
-    }
     Ok(DecodedMarker {
         id: entry.id,
         rotation: entry.rotation,
@@ -173,31 +188,49 @@ mod tests {
         }
     }
 
+    fn keys(codes: &[ExactLookupEntry]) -> Vec<u64> {
+        codes.iter().map(|entry| entry.key).collect()
+    }
+
     #[test]
     fn unique_nearest_code_is_decided() {
         let codes = [entry(0b1111, 1), entry(0b0000, 2)];
         // Distance 1 to code 1 over all bits, distance 3 to code 2.
-        let (distance, found, unique) = nearest_unique(&codes, 0b1110, 0b1111).expect("codes");
-        assert_eq!((distance, found.id, unique), (1, 1, true));
+        let (distance, found) =
+            nearest_unique(&codes, &keys(&codes), 0b1110, 0b1111, 4).expect("unique");
+        assert_eq!((distance, found.id), (1, 1));
+        // Beyond the allowed corrections: no decode.
+        assert!(nearest_unique(&codes, &keys(&codes), 0b1110, 0b1111, 0).is_none());
     }
 
     #[test]
     fn equal_distance_codes_are_a_tie_and_do_not_decode() {
         // Both codes are one bit from the read: a tie, so no decode.
         let codes = [entry(0b0011, 1), entry(0b0110, 2)];
-        let (distance, _, unique) = nearest_unique(&codes, 0b0010, 0b1111).expect("codes");
-        assert_eq!(distance, 1);
-        assert!(!unique, "two codes at equal distance must not decode");
+        assert!(
+            nearest_unique(&codes, &keys(&codes), 0b0010, 0b1111, 4).is_none(),
+            "two codes at equal distance must not decode"
+        );
     }
 
     #[test]
     fn known_mask_ignores_unknown_bits() {
-        // Code 1 differs from the read only in bit 3, which is unknown.
+        // Code 1 differs from the read only in bit 3, which is unknown: both
+        // codes read at distance 0, a tie.
         let codes = [entry(0b1000, 1), entry(0b0000, 2)];
-        let (distance, found, unique) = nearest_unique(&codes, 0b0000, 0b0111).expect("codes");
-        assert_eq!((distance, found.id, unique), (0, 1, false));
-        let (distance, found, unique) = nearest_unique(&codes, 0b0000, 0b1111).expect("codes");
-        assert_eq!((distance, found.id, unique), (0, 2, true));
+        assert!(nearest_unique(&codes, &keys(&codes), 0b0000, 0b0111, 4).is_none());
+        let (distance, found) =
+            nearest_unique(&codes, &keys(&codes), 0b0000, 0b1111, 4).expect("unique");
+        assert_eq!((distance, found.id), (0, 2));
+    }
+
+    #[test]
+    fn the_first_of_the_nearest_codes_in_order_is_reported() {
+        // A strict-`<` scan keeps the first entry at the best distance.
+        let codes = [entry(0b0111, 1), entry(0b0001, 2), entry(0b0011, 3)];
+        let (distance, found) =
+            nearest_unique(&codes, &keys(&codes), 0b0001, 0b1111, 4).expect("unique");
+        assert_eq!((distance, found.id), (0, 2));
     }
 
     #[test]
@@ -265,7 +298,7 @@ mod tests {
             * u16::from(Config::DEFAULT.error_correction_percent)
             / 100) as u8;
         decode_masked_border(
-            &decoder.exact_lookup,
+            &decoder,
             dict.marker_size,
             &values,
             &unknown[..sample * sample],

@@ -51,6 +51,10 @@ pub struct QuadDecoder {
     dictionary: &'static ArucoDictionary,
     max_correction_bits: u8,
     pub(super) exact_lookup: Vec<ExactLookupEntry>,
+    /// The keys of `exact_lookup`, in its order, for the masked border search
+    /// ([`border::nearest_unique`]): a plain key array lets that scan run on
+    /// vector lanes.
+    pub(super) exact_keys: Vec<u64>,
     exact_hash: ExactLookupHash,
     hamming1_first_lookup: Hamming1FirstLookup,
     correction_index: Option<CorrectionIndex>,
