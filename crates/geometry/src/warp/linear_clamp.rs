@@ -72,6 +72,13 @@ impl<'a> ValidatedLinearClampSource<'a> {
     }
 
     #[inline(always)]
+    /// Whether float rows of packed pixels take the vector lanes for every
+    /// row, so an integer-translation row goes to the lanes rather than the
+    /// scalar translation fill that has no packed vector kernel.
+    pub(crate) fn packed_rows_on_lanes(self) -> bool {
+        self.lanes.all
+    }
+
     pub(crate) fn row_sampler<const BPP: usize>(self) -> LinearClampRowSampler<'a, BPP> {
         debug_assert!(matches!(BPP, 1 | 3 | 4));
         LinearClampRowSampler {

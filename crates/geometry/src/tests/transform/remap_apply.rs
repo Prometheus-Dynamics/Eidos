@@ -801,3 +801,86 @@ fn nearest_clamp_packed_oracle(
     }
     output
 }
+
+/// Warps packed frames by transforms whose every output row is a horizontal
+/// translation of the source row (the integer-translation row route), at
+/// widths below and above a vector, and with source points outside the frame
+/// on both sides. Each output must equal the Clamp bilinear oracle.
+#[test]
+fn warp_perspective_packed_translation_rows_match_clamp_oracle() {
+    let transforms = [
+        [[1.0, 0.25, -3.25], [0.0, 1.0, 4.5], [0.0, 0.0, 1.0]],
+        [[1.0, 0.0, 1.0], [0.0, 1.0, 0.5], [0.0, 0.0, 1.0]],
+        [[1.0, 0.0, 0.75], [0.0, 1.0, -2.25], [0.0, 0.0, 1.0]],
+        [[1.0, 0.0, 0.3], [0.0, 1.0, 0.7], [0.0, 0.0, 1.0]],
+    ];
+    for (format, bpp) in [
+        (FixtureFormat::R8, 1),
+        (FixtureFormat::Rgb3, 3),
+        (FixtureFormat::Rgba, 4),
+    ] {
+        for (src_width, src_height) in [(1, 1), (2, 3), (6, 5)] {
+            let mut src = FrameFixture::new(FixtureSize {
+                width: src_width,
+                height: src_height,
+            })
+            .format(format)
+            .build()
+            .expect("src");
+            let row_bytes = src_width as usize * bpp;
+            let source = (0..src_height as usize * row_bytes)
+                .map(|i| ((i * 37 + 11) % 251) as u8)
+                .collect::<Vec<_>>();
+            src.visible_rows_mut(0)
+                .expect("rows")
+                .for_each_row_mut(|y, mut row| {
+                    row.data()[..row_bytes]
+                        .copy_from_slice(&source[y * row_bytes..(y + 1) * row_bytes]);
+                });
+            for matrix in transforms {
+                for (dst_width, dst_height) in [(1, 1), (2, 2), (3, 1), (5, 4), (9, 3), (33, 2)] {
+                    let mut dst = FrameFixture::new(FixtureSize {
+                        width: dst_width,
+                        height: dst_height,
+                    })
+                    .format(format)
+                    .build()
+                    .expect("dst");
+                    let transform = PerspectiveTransform::new(matrix);
+                    FrameWarper::new()
+                        .warp_perspective(WarpPerspectiveArgs {
+                            src: &src,
+                            dst: &mut dst,
+                            dst_to_src: transform,
+                            interpolation: Interpolation::Linear,
+                            border: BorderMode::Clamp,
+                        })
+                        .expect("warp");
+                    let map = (0..dst_height)
+                        .flat_map(|dy| {
+                            (0..dst_width).map(move |dx| {
+                                transform
+                                    .apply(PointF {
+                                        x: dx as f32,
+                                        y: dy as f32,
+                                    })
+                                    .expect("finite transform")
+                            })
+                        })
+                        .collect::<Vec<_>>();
+                    assert_eq!(
+                        visible_plane_bytes(&dst, dst_width as usize * bpp, dst_height as usize),
+                        linear_clamp_packed_oracle(
+                            &source,
+                            src_width as usize,
+                            src_height as usize,
+                            bpp,
+                            &map
+                        ),
+                        "{format:?} src {src_width}x{src_height} dst {dst_width}x{dst_height} {matrix:?}"
+                    );
+                }
+            }
+        }
+    }
+}

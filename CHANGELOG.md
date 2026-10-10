@@ -6,6 +6,8 @@ The format is based on Keep a Changelog and Eidos follows Semantic Versioning.
 
 ## [Unreleased]
 
+- **Warp packed translation rows run on the AVX2 lanes.** `geometry.warp` and `geometry.remap` with bilinear Clamp sampling sent integer-translation rows of RGB and RGBA frames to a scalar fill that has no packed vector kernel. On AVX2 those rows now take the lanes that already serve the rest of the row; luma keeps its vector translation kernel and the other backends are unchanged. A test compares warps of R8, RGB and RGBA frames by translation-row matrices, including sources of width 1 and fractional and out-of-frame offsets, against the Clamp bilinear oracle.
+
 - **Dense bilinear remap of packed and YUYV sources runs on the native vector route.** `sampling.remap` decodes a packed or YUYV source's luma once into a reusable plane and samples that plane with the native rows route, instead of sampling each point from the derived rows. Output is unchanged; a test compares every RGB, RGBA and YUYV source against the per-sample bilinear over widths 2-65, odd widths for RGB, and maps that sample outside the frame.
 - **Recursive Gaussian: vector vertical pass and rounding, with telemetry.** `filter.recursive_gaussian` never reported a backend. Its vertical recursion now runs on the vector layer: each column is an independent IIR, so lanes run across columns and perform the scalar operations in the scalar order without a fused multiply-add, and the output rounding uses the same exact round-half-away as the other filters. The horizontal recursion stays scalar (it is serial along each row). Every output row notes its backend, and the output is bit-identical to the scalar recursion, checked over widths 1-640 and three sigmas.
 

@@ -781,7 +781,10 @@ where
                     if dy < y_start || dy >= y_end {
                         return Ok(());
                     }
-                    if try_translation {
+                    // Packed translation rows keep to the lanes where they
+                    // take every row: the scalar translation fill for packed
+                    // pixels has no vector kernel.
+                    if try_translation && (BPP == 1 || !source.packed_rows_on_lanes()) {
                         let selected = match BPP {
                             1 => try_fill_linear_luma_translation_remap_row(
                                 src_rows, src_width, src_height, x_end, dy, dst_row, map,
