@@ -769,6 +769,14 @@ fn draw_motion_filter_sampling_support_reports_expected_backend_labels() {
     };
     let expected_specialized_ssse3 =
         expected_backend_with_specialized_fallback(eidos_core::X86Feature::Ssse3);
+    // Four-byte source-over takes the SSSE3 or NEON row, else the portable
+    // `simd` row.
+    let expected_source_over =
+        if expected_specialized_ssse3 == "scalar-specialized" && cfg!(feature = "simd") {
+            "portable-simd"
+        } else {
+            expected_specialized_ssse3
+        };
     // The 3x3 median rows run on every vector backend.
     let expected_median = expected_dispatch_backend();
     let expected_edge_native = expected_edge_native_backend();
@@ -804,7 +812,7 @@ fn draw_motion_filter_sampling_support_reports_expected_backend_labels() {
             "overlay_frame_source_over",
             FourCc::RGBA,
             FourCc::RGBA,
-            expected_specialized_ssse3,
+            expected_source_over,
         ),
         (
             "motion",
