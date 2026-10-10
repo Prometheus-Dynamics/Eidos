@@ -15,8 +15,8 @@
 #![allow(unsafe_code)]
 #![allow(clippy::print_stderr)]
 
-use crate::types::CompactRunImage;
 use crate::ThresholdPolarity;
+use crate::types::CompactRunImage;
 use core::mem::{size_of, size_of_val};
 use core::slice;
 
@@ -203,9 +203,7 @@ fn fnv_bytes(mut h: u64, bytes: &[u8]) -> u64 {
 fn fnv<T: Copy>(h: u64, values: &[T]) -> u64 {
     // SAFETY: `values` is `size_of_val(values)` initialised bytes of plain
     // integers with no padding, read only.
-    let bytes = unsafe {
-        slice::from_raw_parts(values.as_ptr().cast::<u8>(), size_of_val(values))
-    };
+    let bytes = unsafe { slice::from_raw_parts(values.as_ptr().cast::<u8>(), size_of_val(values)) };
     fnv_bytes(h, bytes)
 }
 
@@ -228,16 +226,7 @@ fn drive(
     let all = cases();
     match mode {
         Mode::Guard => guarded_sweep(lines, kernel, &all, &mut body),
-        Mode::Dump => {
-            for c in &all {
-                let mut rng = Rng::for_case(kernel, c);
-                let (ret, digest) = body(mode, c, &mut rng);
-                lines.push(format!(
-                    "{kernel} w={} s={} p={:?} o={} ret={ret} h={digest:016x}",
-                    c.width, c.stride, c.polarity, c.offset
-                ));
-            }
-        }
+        Mode::Dump => dump_sweep(lines, kernel, &all, &mut body),
     }
 }
 
@@ -352,6 +341,139 @@ fn guarded_sweep(
     }
 }
 
+/// One case's result in the dump sweep's shared memory.
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct DumpSlot {
+    /// `SLOT_EMPTY`, `SLOT_DIGEST`, `SLOT_PANIC` or `SLOT_FAULT`.
+    state: usize,
+    ret: usize,
+    digest: u64,
+}
+
+const SLOT_EMPTY: usize = 0;
+const SLOT_DIGEST: usize = 1;
+const SLOT_PANIC: usize = 2;
+const SLOT_FAULT: usize = 3;
+
+/// Dump-mode sweep of one kernel, on plain `Vec` buffers. Each child runs
+/// cases in order and records every result in shared memory before the next,
+/// so a case that faults ends only its child: the parent marks that case
+/// `FAULT`, then starts a new child at the case after it. A kernel that
+/// faults therefore still yields a digest for every case that did not.
+fn dump_sweep(
+    lines: &mut Vec<String>,
+    kernel: &str,
+    all: &[Case],
+    body: &mut impl FnMut(Mode, &Case, &mut Rng) -> (usize, u64),
+) {
+    let words = size_of::<usize>();
+    let bytes = words + all.len() * size_of::<DumpSlot>();
+    // SAFETY: a fresh shared anonymous mapping, checked below; parent and
+    // children read and write it as the `current` word followed by slots.
+    let shared = unsafe {
+        libc::mmap(
+            core::ptr::null_mut(),
+            bytes,
+            libc::PROT_READ | libc::PROT_WRITE,
+            libc::MAP_SHARED | libc::MAP_ANONYMOUS,
+            -1,
+            0,
+        )
+    };
+    assert!(shared != libc::MAP_FAILED, "mmap failed");
+    let current = shared.cast::<usize>();
+    // SAFETY: the mapping holds `bytes` bytes, and the slots follow the word.
+    let slots = unsafe { shared.cast::<u8>().add(words).cast::<DumpSlot>() };
+    // SAFETY: `all.len()` zeroed slots lie inside the mapping; zero is `SLOT_EMPTY`.
+    unsafe {
+        core::ptr::write_bytes(slots, 0, all.len());
+    }
+    let mut start = 0usize;
+    while start < all.len() {
+        // SAFETY: fork; the child only runs kernel cases and leaves through `_exit`.
+        let pid = unsafe { libc::fork() };
+        assert!(pid >= 0, "fork failed");
+        if pid == 0 {
+            let no_core = libc::rlimit {
+                rlim_cur: 0,
+                rlim_max: 0,
+            };
+            // SAFETY: plain syscall with a valid limit struct.
+            unsafe {
+                libc::setrlimit(libc::RLIMIT_CORE, &no_core);
+            }
+            for (index, c) in all.iter().enumerate().skip(start) {
+                // SAFETY: `current` is the first word of the mapping.
+                unsafe {
+                    *current = index;
+                }
+                let mut rng = Rng::for_case(kernel, c);
+                let ran = std::panic::catch_unwind(core::panic::AssertUnwindSafe(|| {
+                    body(Mode::Dump, c, &mut rng)
+                }));
+                let slot = match ran {
+                    Ok((ret, digest)) => DumpSlot {
+                        state: SLOT_DIGEST,
+                        ret,
+                        digest,
+                    },
+                    Err(_) => DumpSlot {
+                        state: SLOT_PANIC,
+                        ret: 0,
+                        digest: 0,
+                    },
+                };
+                // SAFETY: `index < all.len()`, so the slot is inside the mapping.
+                unsafe {
+                    *slots.add(index) = slot;
+                }
+            }
+            // SAFETY: ends the child without running the parent's destructors.
+            unsafe { libc::_exit(0) }
+        }
+        let mut status = 0;
+        // SAFETY: `pid` is our child; `status` is a valid out-pointer.
+        unsafe {
+            libc::waitpid(pid, &mut status, 0);
+        }
+        if !libc::WIFSIGNALED(status) {
+            break;
+        }
+        // SAFETY: the child has exited, so the word is no longer written.
+        let index = unsafe { *current };
+        // SAFETY: `index` is the case the child was running, below `all.len()`.
+        unsafe {
+            *slots.add(index) = DumpSlot {
+                state: SLOT_FAULT,
+                ret: libc::WTERMSIG(status) as usize,
+                digest: 0,
+            };
+        }
+        start = index + 1;
+    }
+    for (index, c) in all.iter().enumerate() {
+        // SAFETY: the children have exited, and `index < all.len()`.
+        let slot = unsafe { *slots.add(index) };
+        match slot.state {
+            SLOT_DIGEST => lines.push(format!(
+                "{kernel} w={} s={} p={:?} o={} ret={} h={:016x}",
+                c.width, c.stride, c.polarity, c.offset, slot.ret, slot.digest
+            )),
+            SLOT_PANIC => lines.push(format!("PANIC {kernel} {c:?}")),
+            SLOT_FAULT => lines.push(format!(
+                "FAULT {kernel} w={} s={} p={:?} o={} signal={}",
+                c.width, c.stride, c.polarity, c.offset, slot.ret
+            )),
+            _ => {}
+        }
+    }
+    // SAFETY: unmaps exactly the mapping made above.
+    unsafe {
+        libc::munmap(shared, bytes);
+    }
+}
+
 #[cfg(all(feature = "neon", target_arch = "aarch64"))]
 mod neon_sweep {
     use super::super::neon::*;
@@ -434,25 +556,30 @@ mod neon_sweep {
     }
 
     fn large_box_radius<const R: usize>(mode: Mode, lines: &mut Vec<String>) {
-        drive(lines, mode, &format!("large_box_compact_r{R}"), |m, c, r| {
-            let src = Buf::new(m, c.width * c.stride, || r.byte());
-            let cs = Buf::new(m, c.width, || r.column_sum());
-            let mut rs = usize::MAX;
-            let mut img = CompactRunImage::new(c.width as u32, 1);
-            let vertical = 1 + (c.offset as u32 % 3);
-            let ret = adaptive_mean_large_box_offset_threshold_row_compact_runs_u16::<R>(
-                src.slice(),
-                c.stride,
-                cs.slice(),
-                c.width,
-                c.offset,
-                c.polarity,
-                &mut rs,
-                &mut img,
-                vertical,
-            );
-            (ret, fnv_debug(FNV_OFFSET, &img))
-        });
+        drive(
+            lines,
+            mode,
+            &format!("large_box_compact_r{R}"),
+            |m, c, r| {
+                let src = Buf::new(m, c.width * c.stride, || r.byte());
+                let cs = Buf::new(m, c.width, || r.column_sum());
+                let mut rs = usize::MAX;
+                let mut img = CompactRunImage::new(c.width as u32, 1);
+                let vertical = 1 + (c.offset as u32 % 3);
+                let ret = adaptive_mean_large_box_offset_threshold_row_compact_runs_u16::<R>(
+                    src.slice(),
+                    c.stride,
+                    cs.slice(),
+                    c.width,
+                    c.offset,
+                    c.polarity,
+                    &mut rs,
+                    &mut img,
+                    vertical,
+                );
+                (ret, fnv_debug(FNV_OFFSET, &img))
+            },
+        );
     }
 
     pub(super) fn run(mode: Mode, lines: &mut Vec<String>) {
@@ -472,13 +599,12 @@ mod neon_sweep {
             let add = Buf::new(m, c.width * c.stride, || r.byte());
             let sub = Buf::new(m, c.width * c.stride, || r.byte());
             let mut cs = Buf::new(m, c.width, || r.column_sum());
-            let ret = add_sub_u8_rows_to_u16_row(add.slice(), sub.slice(), c.stride, cs.slice_mut());
+            let ret =
+                add_sub_u8_rows_to_u16_row(add.slice(), sub.slice(), c.stride, cs.slice_mut());
             (ret, fnv(FNV_OFFSET, cs.slice()))
         });
         drive(lines, mode, "gaussian_radius3_vertical_u16", |m, c, r| {
-            let rows: Vec<Buf<u8>> = (0..7)
-                .map(|_| Buf::new(m, c.width, || r.byte()))
-                .collect();
+            let rows: Vec<Buf<u8>> = (0..7).map(|_| Buf::new(m, c.width, || r.byte())).collect();
             let mut cs = Buf::new(m, c.width, || r.column_sum());
             let refs: [&[u8]; 7] = core::array::from_fn(|i| rows[i].slice());
             let ret = gaussian_radius3_vertical_u16(refs, cs.slice_mut(), c.width);
@@ -497,142 +623,185 @@ mod neon_sweep {
             );
             (ret, fnv(fnv(FNV_OFFSET, cs.slice()), sq.slice()))
         });
-        drive(lines, mode, "subtract_local_stats_radius3_row", |m, c, r| {
-            let src = Buf::new(m, c.width * c.stride, || r.byte());
-            let mut cs = Buf::new(m, c.width, || r.column_sum());
-            let mut sq = Buf::new(m, c.width, || r.squared_sum());
-            let ret = subtract_local_stats_radius3_row(
-                src.slice(),
-                c.stride,
-                cs.slice_mut(),
-                sq.slice_mut(),
-                c.width,
-            );
-            (ret, fnv(fnv(FNV_OFFSET, cs.slice()), sq.slice()))
-        });
-        drive(lines, mode, "adaptive_mean_radius3_offset5_threshold_row_u16", |m, c, r| {
-            let src = Buf::new(m, c.width * c.stride, || r.byte());
-            let cs = Buf::new(m, c.width, || r.column_sum());
-            let mut dst = Buf::new(m, c.width, || 0u8);
-            let ret = adaptive_mean_radius3_offset5_threshold_row_u16(
-                src.slice(),
-                c.stride,
-                cs.slice(),
-                dst.slice_mut(),
-                c.width,
-            );
-            (ret, fnv(FNV_OFFSET, dst.slice()))
-        });
-        drive(lines, mode, "adaptive_mean_radius3_offset_threshold_row_u16", |m, c, r| {
-            let src = Buf::new(m, c.width * c.stride, || r.byte());
-            let cs = Buf::new(m, c.width, || r.column_sum());
-            let mut dst = Buf::new(m, c.width, || 0u8);
-            let ret = adaptive_mean_radius3_offset_threshold_row_u16(
-                src.slice(),
-                c.stride,
-                cs.slice(),
-                dst.slice_mut(),
-                c.width,
-                c.offset,
-                c.polarity,
-            );
-            (ret, fnv(FNV_OFFSET, dst.slice()))
-        });
-        drive(lines, mode, "adaptive_mean_radius3_offset_threshold_row_runs_shrn_u16", |m, c, r| {
-            let src = Buf::new(m, c.width * c.stride, || r.byte());
-            let cs = Buf::new(m, c.width, || r.column_sum());
-            let mut rs = usize::MAX;
-            let mut runs: Vec<BinaryRun> = Vec::new();
-            let ret = adaptive_mean_radius3_offset_threshold_row_runs_shrn_u16(
-                src.slice(),
-                c.stride,
-                cs.slice(),
-                c.width,
-                3,
-                c.offset,
-                c.polarity,
-                &mut rs,
-                &mut runs,
-            );
-            (ret, fnv_debug(fnv_debug(FNV_OFFSET, &runs), &rs))
-        });
-        drive(lines, mode, "adaptive_mean_radius3_dark_bright_threshold_row_runs_shrn_u16", |m, c, r| {
-            let src = Buf::new(m, c.width * c.stride, || r.byte());
-            let cs = Buf::new(m, c.width, || r.column_sum());
-            let (mut dark_rs, mut bright_rs) = (usize::MAX, usize::MAX);
-            let mut dark: Vec<BinaryRun> = Vec::new();
-            let mut bright: Vec<BinaryRun> = Vec::new();
-            let ret = adaptive_mean_radius3_dark_bright_threshold_row_runs_shrn_u16(
-                src.slice(),
-                c.stride,
-                cs.slice(),
-                c.width,
-                5,
-                c.offset,
-                2 - c.offset,
-                &mut dark_rs,
-                &mut bright_rs,
-                &mut dark,
-                &mut bright,
-            );
-            (
-                ret,
-                fnv_debug(fnv_debug(fnv_debug(FNV_OFFSET, &dark), &bright), &(dark_rs, bright_rs)),
-            )
-        });
-        drive(lines, mode, "adaptive_mean_radius3_offset_threshold_row_compact_runs_shrn_u16", |m, c, r| {
-            let src = Buf::new(m, c.width * c.stride, || r.byte());
-            let cs = Buf::new(m, c.width, || r.column_sum());
-            let mut rs = usize::MAX;
-            let mut img = CompactRunImage::new(c.width as u32, 1);
-            let ret = adaptive_mean_radius3_offset_threshold_row_compact_runs_shrn_u16(
-                src.slice(),
-                c.stride,
-                cs.slice(),
-                c.width,
-                c.offset,
-                c.polarity,
-                &mut rs,
-                &mut img,
-            );
-            (ret, fnv_debug(fnv_debug(FNV_OFFSET, &img), &rs))
-        });
-        drive(lines, mode, "adaptive_mean_radius3_offset_threshold_row_bitmask_shrn_u16", |m, c, r| {
-            let src = Buf::new(m, c.width * c.stride, || r.byte());
-            let cs = Buf::new(m, c.width, || r.column_sum());
-            let mut words = Buf::new(m, c.width.div_ceil(64), || r.word());
-            let ret = adaptive_mean_radius3_offset_threshold_row_bitmask_shrn_u16(
-                src.slice(),
-                c.stride,
-                cs.slice(),
-                c.width,
-                c.offset,
-                c.polarity,
-                words.slice_mut(),
-            );
-            (ret, fnv(FNV_OFFSET, words.slice()))
-        });
-        drive(lines, mode, "adaptive_mean_radius5_add_sub_threshold_row_compact_runs_shrn_u16", |m, c, r| {
-            let src = Buf::new(m, c.width * c.stride, || r.byte());
-            let add = Buf::new(m, c.width, || r.byte());
-            let sub = Buf::new(m, c.width, || r.byte());
-            let mut cs = Buf::new(m, c.width, || r.column_sum());
-            let mut rs = usize::MAX;
-            let mut img = CompactRunImage::new(c.width as u32, 1);
-            let ret = adaptive_mean_radius5_add_sub_threshold_row_compact_runs_shrn_u16(
-                src.slice(),
-                add.slice(),
-                sub.slice(),
-                c.stride,
-                cs.slice_mut(),
-                c.width,
-                c.offset,
-                c.polarity,
-                &mut rs,
-                &mut img,
-            );
-            (ret, fnv(fnv_debug(FNV_OFFSET, &img), cs.slice()))
-        });
+        drive(
+            lines,
+            mode,
+            "subtract_local_stats_radius3_row",
+            |m, c, r| {
+                let src = Buf::new(m, c.width * c.stride, || r.byte());
+                let mut cs = Buf::new(m, c.width, || r.column_sum());
+                let mut sq = Buf::new(m, c.width, || r.squared_sum());
+                let ret = subtract_local_stats_radius3_row(
+                    src.slice(),
+                    c.stride,
+                    cs.slice_mut(),
+                    sq.slice_mut(),
+                    c.width,
+                );
+                (ret, fnv(fnv(FNV_OFFSET, cs.slice()), sq.slice()))
+            },
+        );
+        drive(
+            lines,
+            mode,
+            "adaptive_mean_radius3_offset5_threshold_row_u16",
+            |m, c, r| {
+                let src = Buf::new(m, c.width * c.stride, || r.byte());
+                let cs = Buf::new(m, c.width, || r.column_sum());
+                let mut dst = Buf::new(m, c.width, || 0u8);
+                let ret = adaptive_mean_radius3_offset5_threshold_row_u16(
+                    src.slice(),
+                    c.stride,
+                    cs.slice(),
+                    dst.slice_mut(),
+                    c.width,
+                );
+                (ret, fnv(FNV_OFFSET, dst.slice()))
+            },
+        );
+        drive(
+            lines,
+            mode,
+            "adaptive_mean_radius3_offset_threshold_row_u16",
+            |m, c, r| {
+                let src = Buf::new(m, c.width * c.stride, || r.byte());
+                let cs = Buf::new(m, c.width, || r.column_sum());
+                let mut dst = Buf::new(m, c.width, || 0u8);
+                let ret = adaptive_mean_radius3_offset_threshold_row_u16(
+                    src.slice(),
+                    c.stride,
+                    cs.slice(),
+                    dst.slice_mut(),
+                    c.width,
+                    c.offset,
+                    c.polarity,
+                );
+                (ret, fnv(FNV_OFFSET, dst.slice()))
+            },
+        );
+        drive(
+            lines,
+            mode,
+            "adaptive_mean_radius3_offset_threshold_row_runs_shrn_u16",
+            |m, c, r| {
+                let src = Buf::new(m, c.width * c.stride, || r.byte());
+                let cs = Buf::new(m, c.width, || r.column_sum());
+                let mut rs = usize::MAX;
+                let mut runs: Vec<BinaryRun> = Vec::new();
+                let ret = adaptive_mean_radius3_offset_threshold_row_runs_shrn_u16(
+                    src.slice(),
+                    c.stride,
+                    cs.slice(),
+                    c.width,
+                    3,
+                    c.offset,
+                    c.polarity,
+                    &mut rs,
+                    &mut runs,
+                );
+                (ret, fnv_debug(fnv_debug(FNV_OFFSET, &runs), &rs))
+            },
+        );
+        drive(
+            lines,
+            mode,
+            "adaptive_mean_radius3_dark_bright_threshold_row_runs_shrn_u16",
+            |m, c, r| {
+                let src = Buf::new(m, c.width * c.stride, || r.byte());
+                let cs = Buf::new(m, c.width, || r.column_sum());
+                let (mut dark_rs, mut bright_rs) = (usize::MAX, usize::MAX);
+                let mut dark: Vec<BinaryRun> = Vec::new();
+                let mut bright: Vec<BinaryRun> = Vec::new();
+                let ret = adaptive_mean_radius3_dark_bright_threshold_row_runs_shrn_u16(
+                    src.slice(),
+                    c.stride,
+                    cs.slice(),
+                    c.width,
+                    5,
+                    c.offset,
+                    2 - c.offset,
+                    &mut dark_rs,
+                    &mut bright_rs,
+                    &mut dark,
+                    &mut bright,
+                );
+                (
+                    ret,
+                    fnv_debug(
+                        fnv_debug(fnv_debug(FNV_OFFSET, &dark), &bright),
+                        &(dark_rs, bright_rs),
+                    ),
+                )
+            },
+        );
+        drive(
+            lines,
+            mode,
+            "adaptive_mean_radius3_offset_threshold_row_compact_runs_shrn_u16",
+            |m, c, r| {
+                let src = Buf::new(m, c.width * c.stride, || r.byte());
+                let cs = Buf::new(m, c.width, || r.column_sum());
+                let mut rs = usize::MAX;
+                let mut img = CompactRunImage::new(c.width as u32, 1);
+                let ret = adaptive_mean_radius3_offset_threshold_row_compact_runs_shrn_u16(
+                    src.slice(),
+                    c.stride,
+                    cs.slice(),
+                    c.width,
+                    c.offset,
+                    c.polarity,
+                    &mut rs,
+                    &mut img,
+                );
+                (ret, fnv_debug(fnv_debug(FNV_OFFSET, &img), &rs))
+            },
+        );
+        drive(
+            lines,
+            mode,
+            "adaptive_mean_radius3_offset_threshold_row_bitmask_shrn_u16",
+            |m, c, r| {
+                let src = Buf::new(m, c.width * c.stride, || r.byte());
+                let cs = Buf::new(m, c.width, || r.column_sum());
+                let mut words = Buf::new(m, c.width.div_ceil(64), || r.word());
+                let ret = adaptive_mean_radius3_offset_threshold_row_bitmask_shrn_u16(
+                    src.slice(),
+                    c.stride,
+                    cs.slice(),
+                    c.width,
+                    c.offset,
+                    c.polarity,
+                    words.slice_mut(),
+                );
+                (ret, fnv(FNV_OFFSET, words.slice()))
+            },
+        );
+        drive(
+            lines,
+            mode,
+            "adaptive_mean_radius5_add_sub_threshold_row_compact_runs_shrn_u16",
+            |m, c, r| {
+                let src = Buf::new(m, c.width * c.stride, || r.byte());
+                let add = Buf::new(m, c.width, || r.byte());
+                let sub = Buf::new(m, c.width, || r.byte());
+                let mut cs = Buf::new(m, c.width, || r.column_sum());
+                let mut rs = usize::MAX;
+                let mut img = CompactRunImage::new(c.width as u32, 1);
+                let ret = adaptive_mean_radius5_add_sub_threshold_row_compact_runs_shrn_u16(
+                    src.slice(),
+                    add.slice(),
+                    sub.slice(),
+                    c.stride,
+                    cs.slice_mut(),
+                    c.width,
+                    c.offset,
+                    c.polarity,
+                    &mut rs,
+                    &mut img,
+                );
+                (ret, fnv(fnv_debug(FNV_OFFSET, &img), cs.slice()))
+            },
+        );
         box_radius::<4>(mode, lines);
         box_radius::<5>(mode, lines);
         box_radius::<6>(mode, lines);
@@ -640,28 +809,33 @@ mod neon_sweep {
         large_box_radius::<8>(mode, lines);
         large_box_radius::<12>(mode, lines);
         large_box_radius::<31>(mode, lines);
-        drive(lines, mode, "adaptive_gaussian_radius3_offset5_threshold_row_u16", |m, c, r| {
-            let src = Buf::new(m, c.width * c.stride, || r.byte());
-            let rows: Vec<Buf<u16>> = (0..7)
-                .map(|_| Buf::new(m, c.width, || r.column_sum()))
-                .collect();
-            let mut dst = Buf::new(m, c.width, || 0u8);
-            let refs: [&[u16]; 7] = core::array::from_fn(|i| rows[i].slice());
-            let ret = adaptive_gaussian_radius3_offset5_threshold_row_u16(
-                src.slice(),
-                c.stride,
-                refs[0],
-                refs[1],
-                refs[2],
-                refs[3],
-                refs[4],
-                refs[5],
-                refs[6],
-                dst.slice_mut(),
-                c.width,
-            );
-            (ret, fnv(FNV_OFFSET, dst.slice()))
-        });
+        drive(
+            lines,
+            mode,
+            "adaptive_gaussian_radius3_offset5_threshold_row_u16",
+            |m, c, r| {
+                let src = Buf::new(m, c.width * c.stride, || r.byte());
+                let rows: Vec<Buf<u16>> = (0..7)
+                    .map(|_| Buf::new(m, c.width, || r.column_sum()))
+                    .collect();
+                let mut dst = Buf::new(m, c.width, || 0u8);
+                let refs: [&[u16]; 7] = core::array::from_fn(|i| rows[i].slice());
+                let ret = adaptive_gaussian_radius3_offset5_threshold_row_u16(
+                    src.slice(),
+                    c.stride,
+                    refs[0],
+                    refs[1],
+                    refs[2],
+                    refs[3],
+                    refs[4],
+                    refs[5],
+                    refs[6],
+                    dst.slice_mut(),
+                    c.width,
+                );
+                (ret, fnv(FNV_OFFSET, dst.slice()))
+            },
+        );
         drive(lines, mode, "classify_hysteresis_native_row", |m, c, r| {
             let data = Buf::new(m, c.width, || r.byte());
             let mut state = Buf::new(m, c.width, || 0u8);
@@ -673,17 +847,22 @@ mod neon_sweep {
             );
             (ret, fnv(FNV_OFFSET, state.slice()))
         });
-        drive(lines, mode, "classify_hysteresis_strided2_row", |m, c, r| {
-            let data = Buf::new(m, c.width * 2, || r.byte());
-            let mut state = Buf::new(m, c.width, || 0u8);
-            let ret = classify_hysteresis_strided2_row(
-                data.slice(),
-                c.offset as u8,
-                c.offset as u8 ^ 0x80,
-                state.slice_mut(),
-            );
-            (ret, fnv(FNV_OFFSET, state.slice()))
-        });
+        drive(
+            lines,
+            mode,
+            "classify_hysteresis_strided2_row",
+            |m, c, r| {
+                let data = Buf::new(m, c.width * 2, || r.byte());
+                let mut state = Buf::new(m, c.width, || 0u8);
+                let ret = classify_hysteresis_strided2_row(
+                    data.slice(),
+                    c.offset as u8,
+                    c.offset as u8 ^ 0x80,
+                    state.slice_mut(),
+                );
+                (ret, fnv(FNV_OFFSET, state.slice()))
+            },
+        );
     }
 }
 
@@ -699,79 +878,112 @@ mod x86_sweep {
             let src = Buf::new(m, c.width, || r.byte());
             let mut cs = Buf::new(m, c.width, || r.column_sum());
             // SAFETY: SSE2 is baseline on x86_64, and the lengths are the slices'.
-            let ret = unsafe { add_u8_to_u16_row_stride1_sse2(src.slice(), cs.slice_mut(), c.width) };
+            let ret =
+                unsafe { add_u8_to_u16_row_stride1_sse2(src.slice(), cs.slice_mut(), c.width) };
             (ret, fnv(FNV_OFFSET, cs.slice()))
         });
-        drive(lines, mode, "sse2_subtract_u8_from_u16_row_stride1", |m, c, r| {
-            let src = Buf::new(m, c.width, || r.byte());
-            let mut cs = Buf::new(m, c.width, || r.column_sum());
-            // SAFETY: as above.
-            let ret = unsafe { subtract_u8_from_u16_row_stride1_sse2(src.slice(), cs.slice_mut(), c.width) };
-            (ret, fnv(FNV_OFFSET, cs.slice()))
-        });
-        drive(lines, mode, "sse2_add_sub_u8_rows_to_u16_row_stride1", |m, c, r| {
-            let add = Buf::new(m, c.width, || r.byte());
-            let sub = Buf::new(m, c.width, || r.byte());
-            let mut cs = Buf::new(m, c.width, || r.column_sum());
-            // SAFETY: as above.
-            let ret = unsafe {
-                add_sub_u8_rows_to_u16_row_stride1_sse2(add.slice(), sub.slice(), cs.slice_mut(), c.width)
-            };
-            (ret, fnv(FNV_OFFSET, cs.slice()))
-        });
-        drive(lines, mode, "sse2_adaptive_mean_radius3_offset5_threshold_row_u16", |m, c, r| {
-            let src = Buf::new(m, c.width, || r.byte());
-            let cs = Buf::new(m, c.width, || r.column_sum());
-            let mut dst = Buf::new(m, c.width, || 0u8);
-            // SAFETY: as above; the offset is the wrapper's `offset + 1`.
-            let ret = unsafe {
-                adaptive_mean_radius3_offset5_threshold_row_u16_sse2(
-                    src.slice(),
-                    cs.slice(),
-                    dst.slice_mut(),
-                    c.width,
-                    (c.offset + 1) as u16,
-                    c.polarity,
-                )
-            };
-            (ret, fnv(FNV_OFFSET, dst.slice()))
-        });
-        drive(lines, mode, "sse2_adaptive_mean_radius3_offset_threshold_row_compact_runs_u16", |m, c, r| {
-            let src = Buf::new(m, c.width, || r.byte());
-            let cs = Buf::new(m, c.width, || r.column_sum());
-            let mut rs = usize::MAX;
-            let mut img = CompactRunImage::new(c.width as u32, 1);
-            // SAFETY: as above.
-            let ret = unsafe {
-                adaptive_mean_radius3_offset_threshold_row_compact_runs_u16_sse2(
-                    src.slice(),
-                    cs.slice(),
-                    c.width,
-                    (c.offset + 1) as u16,
-                    c.polarity,
-                    &mut rs,
-                    &mut img,
-                )
-            };
-            (ret, fnv_debug(fnv_debug(FNV_OFFSET, &img), &rs))
-        });
-        drive(lines, mode, "sse2_adaptive_mean_radius3_offset_threshold_row_bitmask_u16", |m, c, r| {
-            let src = Buf::new(m, c.width, || r.byte());
-            let cs = Buf::new(m, c.width, || r.column_sum());
-            let mut words = Buf::new(m, c.width.div_ceil(64), || r.word());
-            // SAFETY: as above.
-            let ret = unsafe {
-                adaptive_mean_radius3_offset_threshold_row_bitmask_u16_sse2(
-                    src.slice(),
-                    cs.slice(),
-                    c.width,
-                    (c.offset + 1) as u16,
-                    c.polarity,
-                    words.slice_mut(),
-                )
-            };
-            (ret, fnv(FNV_OFFSET, words.slice()))
-        });
+        drive(
+            lines,
+            mode,
+            "sse2_subtract_u8_from_u16_row_stride1",
+            |m, c, r| {
+                let src = Buf::new(m, c.width, || r.byte());
+                let mut cs = Buf::new(m, c.width, || r.column_sum());
+                // SAFETY: as above.
+                let ret = unsafe {
+                    subtract_u8_from_u16_row_stride1_sse2(src.slice(), cs.slice_mut(), c.width)
+                };
+                (ret, fnv(FNV_OFFSET, cs.slice()))
+            },
+        );
+        drive(
+            lines,
+            mode,
+            "sse2_add_sub_u8_rows_to_u16_row_stride1",
+            |m, c, r| {
+                let add = Buf::new(m, c.width, || r.byte());
+                let sub = Buf::new(m, c.width, || r.byte());
+                let mut cs = Buf::new(m, c.width, || r.column_sum());
+                // SAFETY: as above.
+                let ret = unsafe {
+                    add_sub_u8_rows_to_u16_row_stride1_sse2(
+                        add.slice(),
+                        sub.slice(),
+                        cs.slice_mut(),
+                        c.width,
+                    )
+                };
+                (ret, fnv(FNV_OFFSET, cs.slice()))
+            },
+        );
+        drive(
+            lines,
+            mode,
+            "sse2_adaptive_mean_radius3_offset5_threshold_row_u16",
+            |m, c, r| {
+                let src = Buf::new(m, c.width, || r.byte());
+                let cs = Buf::new(m, c.width, || r.column_sum());
+                let mut dst = Buf::new(m, c.width, || 0u8);
+                // SAFETY: as above; the offset is the wrapper's `offset + 1`.
+                let ret = unsafe {
+                    adaptive_mean_radius3_offset5_threshold_row_u16_sse2(
+                        src.slice(),
+                        cs.slice(),
+                        dst.slice_mut(),
+                        c.width,
+                        (c.offset + 1) as u16,
+                        c.polarity,
+                    )
+                };
+                (ret, fnv(FNV_OFFSET, dst.slice()))
+            },
+        );
+        drive(
+            lines,
+            mode,
+            "sse2_adaptive_mean_radius3_offset_threshold_row_compact_runs_u16",
+            |m, c, r| {
+                let src = Buf::new(m, c.width, || r.byte());
+                let cs = Buf::new(m, c.width, || r.column_sum());
+                let mut rs = usize::MAX;
+                let mut img = CompactRunImage::new(c.width as u32, 1);
+                // SAFETY: as above.
+                let ret = unsafe {
+                    adaptive_mean_radius3_offset_threshold_row_compact_runs_u16_sse2(
+                        src.slice(),
+                        cs.slice(),
+                        c.width,
+                        (c.offset + 1) as u16,
+                        c.polarity,
+                        &mut rs,
+                        &mut img,
+                    )
+                };
+                (ret, fnv_debug(fnv_debug(FNV_OFFSET, &img), &rs))
+            },
+        );
+        drive(
+            lines,
+            mode,
+            "sse2_adaptive_mean_radius3_offset_threshold_row_bitmask_u16",
+            |m, c, r| {
+                let src = Buf::new(m, c.width, || r.byte());
+                let cs = Buf::new(m, c.width, || r.column_sum());
+                let mut words = Buf::new(m, c.width.div_ceil(64), || r.word());
+                // SAFETY: as above.
+                let ret = unsafe {
+                    adaptive_mean_radius3_offset_threshold_row_bitmask_u16_sse2(
+                        src.slice(),
+                        cs.slice(),
+                        c.width,
+                        (c.offset + 1) as u16,
+                        c.polarity,
+                        words.slice_mut(),
+                    )
+                };
+                (ret, fnv(FNV_OFFSET, words.slice()))
+            },
+        );
     }
 
     fn box_radius<const R: usize>(mode: Mode, lines: &mut Vec<String>) {
@@ -811,13 +1023,12 @@ mod x86_sweep {
             let add = Buf::new(m, c.width * c.stride, || r.byte());
             let sub = Buf::new(m, c.width * c.stride, || r.byte());
             let mut cs = Buf::new(m, c.width, || r.column_sum());
-            let ret = add_sub_u8_rows_to_u16_row(add.slice(), sub.slice(), c.stride, cs.slice_mut());
+            let ret =
+                add_sub_u8_rows_to_u16_row(add.slice(), sub.slice(), c.stride, cs.slice_mut());
             (ret, fnv(FNV_OFFSET, cs.slice()))
         });
         drive(lines, mode, "gaussian_radius3_vertical_u16", |m, c, r| {
-            let rows: Vec<Buf<u8>> = (0..7)
-                .map(|_| Buf::new(m, c.width, || r.byte()))
-                .collect();
+            let rows: Vec<Buf<u8>> = (0..7).map(|_| Buf::new(m, c.width, || r.byte())).collect();
             let mut cs = Buf::new(m, c.width, || r.column_sum());
             let refs: [&[u8]; 7] = core::array::from_fn(|i| rows[i].slice());
             let ret = gaussian_radius3_vertical_u16(refs, cs.slice_mut(), c.width);
@@ -836,105 +1047,135 @@ mod x86_sweep {
             );
             (ret, fnv(fnv(FNV_OFFSET, cs.slice()), sq.slice()))
         });
-        drive(lines, mode, "subtract_local_stats_radius3_row", |m, c, r| {
-            let src = Buf::new(m, c.width * c.stride, || r.byte());
-            let mut cs = Buf::new(m, c.width, || r.column_sum());
-            let mut sq = Buf::new(m, c.width, || r.squared_sum());
-            let ret = subtract_local_stats_radius3_row(
-                src.slice(),
-                c.stride,
-                cs.slice_mut(),
-                sq.slice_mut(),
-                c.width,
-            );
-            (ret, fnv(fnv(FNV_OFFSET, cs.slice()), sq.slice()))
-        });
-        drive(lines, mode, "adaptive_mean_radius3_offset5_threshold_row_u16", |m, c, r| {
-            let src = Buf::new(m, c.width * c.stride, || r.byte());
-            let cs = Buf::new(m, c.width, || r.column_sum());
-            let mut dst = Buf::new(m, c.width, || 0u8);
-            let ret = adaptive_mean_radius3_offset5_threshold_row_u16(
-                src.slice(),
-                c.stride,
-                cs.slice(),
-                dst.slice_mut(),
-                c.width,
-            );
-            (ret, fnv(FNV_OFFSET, dst.slice()))
-        });
-        drive(lines, mode, "adaptive_mean_radius3_offset_threshold_row_u16", |m, c, r| {
-            let src = Buf::new(m, c.width * c.stride, || r.byte());
-            let cs = Buf::new(m, c.width, || r.column_sum());
-            let mut dst = Buf::new(m, c.width, || 0u8);
-            let ret = adaptive_mean_radius3_offset_threshold_row_u16(
-                src.slice(),
-                c.stride,
-                cs.slice(),
-                dst.slice_mut(),
-                c.width,
-                c.offset,
-                c.polarity,
-            );
-            (ret, fnv(FNV_OFFSET, dst.slice()))
-        });
-        drive(lines, mode, "adaptive_mean_radius3_offset_threshold_row_compact_runs_u16", |m, c, r| {
-            let src = Buf::new(m, c.width * c.stride, || r.byte());
-            let cs = Buf::new(m, c.width, || r.column_sum());
-            let mut rs = usize::MAX;
-            let mut img = CompactRunImage::new(c.width as u32, 1);
-            let ret = adaptive_mean_radius3_offset_threshold_row_compact_runs_u16(
-                src.slice(),
-                c.stride,
-                cs.slice(),
-                c.width,
-                c.offset,
-                c.polarity,
-                &mut rs,
-                &mut img,
-            );
-            (ret, fnv_debug(fnv_debug(FNV_OFFSET, &img), &rs))
-        });
-        drive(lines, mode, "adaptive_mean_radius3_offset_threshold_row_bitmask_u16", |m, c, r| {
-            let src = Buf::new(m, c.width * c.stride, || r.byte());
-            let cs = Buf::new(m, c.width, || r.column_sum());
-            let mut words = Buf::new(m, c.width.div_ceil(64), || r.word());
-            let ret = adaptive_mean_radius3_offset_threshold_row_bitmask_u16(
-                src.slice(),
-                c.stride,
-                cs.slice(),
-                c.width,
-                c.offset,
-                c.polarity,
-                words.slice_mut(),
-            );
-            (ret, fnv(FNV_OFFSET, words.slice()))
-        });
+        drive(
+            lines,
+            mode,
+            "subtract_local_stats_radius3_row",
+            |m, c, r| {
+                let src = Buf::new(m, c.width * c.stride, || r.byte());
+                let mut cs = Buf::new(m, c.width, || r.column_sum());
+                let mut sq = Buf::new(m, c.width, || r.squared_sum());
+                let ret = subtract_local_stats_radius3_row(
+                    src.slice(),
+                    c.stride,
+                    cs.slice_mut(),
+                    sq.slice_mut(),
+                    c.width,
+                );
+                (ret, fnv(fnv(FNV_OFFSET, cs.slice()), sq.slice()))
+            },
+        );
+        drive(
+            lines,
+            mode,
+            "adaptive_mean_radius3_offset5_threshold_row_u16",
+            |m, c, r| {
+                let src = Buf::new(m, c.width * c.stride, || r.byte());
+                let cs = Buf::new(m, c.width, || r.column_sum());
+                let mut dst = Buf::new(m, c.width, || 0u8);
+                let ret = adaptive_mean_radius3_offset5_threshold_row_u16(
+                    src.slice(),
+                    c.stride,
+                    cs.slice(),
+                    dst.slice_mut(),
+                    c.width,
+                );
+                (ret, fnv(FNV_OFFSET, dst.slice()))
+            },
+        );
+        drive(
+            lines,
+            mode,
+            "adaptive_mean_radius3_offset_threshold_row_u16",
+            |m, c, r| {
+                let src = Buf::new(m, c.width * c.stride, || r.byte());
+                let cs = Buf::new(m, c.width, || r.column_sum());
+                let mut dst = Buf::new(m, c.width, || 0u8);
+                let ret = adaptive_mean_radius3_offset_threshold_row_u16(
+                    src.slice(),
+                    c.stride,
+                    cs.slice(),
+                    dst.slice_mut(),
+                    c.width,
+                    c.offset,
+                    c.polarity,
+                );
+                (ret, fnv(FNV_OFFSET, dst.slice()))
+            },
+        );
+        drive(
+            lines,
+            mode,
+            "adaptive_mean_radius3_offset_threshold_row_compact_runs_u16",
+            |m, c, r| {
+                let src = Buf::new(m, c.width * c.stride, || r.byte());
+                let cs = Buf::new(m, c.width, || r.column_sum());
+                let mut rs = usize::MAX;
+                let mut img = CompactRunImage::new(c.width as u32, 1);
+                let ret = adaptive_mean_radius3_offset_threshold_row_compact_runs_u16(
+                    src.slice(),
+                    c.stride,
+                    cs.slice(),
+                    c.width,
+                    c.offset,
+                    c.polarity,
+                    &mut rs,
+                    &mut img,
+                );
+                (ret, fnv_debug(fnv_debug(FNV_OFFSET, &img), &rs))
+            },
+        );
+        drive(
+            lines,
+            mode,
+            "adaptive_mean_radius3_offset_threshold_row_bitmask_u16",
+            |m, c, r| {
+                let src = Buf::new(m, c.width * c.stride, || r.byte());
+                let cs = Buf::new(m, c.width, || r.column_sum());
+                let mut words = Buf::new(m, c.width.div_ceil(64), || r.word());
+                let ret = adaptive_mean_radius3_offset_threshold_row_bitmask_u16(
+                    src.slice(),
+                    c.stride,
+                    cs.slice(),
+                    c.width,
+                    c.offset,
+                    c.polarity,
+                    words.slice_mut(),
+                );
+                (ret, fnv(FNV_OFFSET, words.slice()))
+            },
+        );
         box_radius::<4>(mode, lines);
         box_radius::<5>(mode, lines);
         box_radius::<6>(mode, lines);
         box_radius::<7>(mode, lines);
-        drive(lines, mode, "adaptive_gaussian_radius3_offset5_threshold_row_u16", |m, c, r| {
-            let src = Buf::new(m, c.width * c.stride, || r.byte());
-            let rows: Vec<Buf<u16>> = (0..7)
-                .map(|_| Buf::new(m, c.width, || r.column_sum()))
-                .collect();
-            let mut dst = Buf::new(m, c.width, || 0u8);
-            let refs: [&[u16]; 7] = core::array::from_fn(|i| rows[i].slice());
-            let ret = adaptive_gaussian_radius3_offset5_threshold_row_u16(
-                src.slice(),
-                c.stride,
-                refs[0],
-                refs[1],
-                refs[2],
-                refs[3],
-                refs[4],
-                refs[5],
-                refs[6],
-                dst.slice_mut(),
-                c.width,
-            );
-            (ret, fnv(FNV_OFFSET, dst.slice()))
-        });
+        drive(
+            lines,
+            mode,
+            "adaptive_gaussian_radius3_offset5_threshold_row_u16",
+            |m, c, r| {
+                let src = Buf::new(m, c.width * c.stride, || r.byte());
+                let rows: Vec<Buf<u16>> = (0..7)
+                    .map(|_| Buf::new(m, c.width, || r.column_sum()))
+                    .collect();
+                let mut dst = Buf::new(m, c.width, || 0u8);
+                let refs: [&[u16]; 7] = core::array::from_fn(|i| rows[i].slice());
+                let ret = adaptive_gaussian_radius3_offset5_threshold_row_u16(
+                    src.slice(),
+                    c.stride,
+                    refs[0],
+                    refs[1],
+                    refs[2],
+                    refs[3],
+                    refs[4],
+                    refs[5],
+                    refs[6],
+                    dst.slice_mut(),
+                    c.width,
+                );
+                (ret, fnv(FNV_OFFSET, dst.slice()))
+            },
+        );
         drive(lines, mode, "classify_hysteresis_native_row", |m, c, r| {
             let data = Buf::new(m, c.width, || r.byte());
             let mut state = Buf::new(m, c.width, || 0u8);
@@ -946,17 +1187,22 @@ mod x86_sweep {
             );
             (ret, fnv(FNV_OFFSET, state.slice()))
         });
-        drive(lines, mode, "classify_hysteresis_strided2_row", |m, c, r| {
-            let data = Buf::new(m, c.width * 2, || r.byte());
-            let mut state = Buf::new(m, c.width, || 0u8);
-            let ret = classify_hysteresis_strided2_row(
-                data.slice(),
-                c.offset as u8,
-                c.offset as u8 ^ 0x80,
-                state.slice_mut(),
-            );
-            (ret, fnv(FNV_OFFSET, state.slice()))
-        });
+        drive(
+            lines,
+            mode,
+            "classify_hysteresis_strided2_row",
+            |m, c, r| {
+                let data = Buf::new(m, c.width * 2, || r.byte());
+                let mut state = Buf::new(m, c.width, || 0u8);
+                let ret = classify_hysteresis_strided2_row(
+                    data.slice(),
+                    c.offset as u8,
+                    c.offset as u8 ^ 0x80,
+                    state.slice_mut(),
+                );
+                (ret, fnv(FNV_OFFSET, state.slice()))
+            },
+        );
     }
 }
 
