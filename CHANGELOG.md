@@ -6,6 +6,16 @@ The format is based on Keep a Changelog and Eidos follows Semantic Versioning.
 
 ## [Unreleased]
 
+- **Standalone names.** The bench bins and CM5 scripts no longer carry built-in
+  board data paths or hosts: `color_space_mask_timing` takes `--root` or
+  `EIDOS_STILLS_ROOT`, `detector_manager` takes `--base` or `CM5_BASE`, and the
+  CM5 scripts take `CM5_ROOT`, `CM5_VIDEO_RAW` and `EIDOS_AARCH64_HOST`, each
+  reporting a usage error when unset. Docs use `<board-data-root>` and
+  `<report>.md` placeholders. `scripts/check-standalone-names.sh` (run by
+  `scripts/ci.sh` and the lint job) fails if a downstream app, board or product
+  name returns. The `package-surface` job now runs `cargo package --list` per
+  publishable crate, because `cargo package --workspace` cannot resolve
+  workspace crates that are not yet published.
 - **Faster CI.** Test and dev builds carry no debug info and test builds no
   thin local LTO (warm test steps 1101 s against 1303 s with it); the Rayon
   row tests and the inlined-intrinsics check run as their own jobs; and
