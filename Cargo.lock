@@ -568,6 +568,7 @@ name = "eidos-detectors"
 version = "1.0.0"
 dependencies = [
  "eidos-aruco",
+ "eidos-calibration",
  "eidos-contour",
  "eidos-core",
  "eidos-frame",

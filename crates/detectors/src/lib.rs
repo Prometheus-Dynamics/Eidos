@@ -16,6 +16,7 @@ use eidos_core::EidosError;
 pub type EidosResult<T> = Result<T, EidosError>;
 
 pub mod aruco;
+pub mod calibration_target;
 pub mod catalog;
 mod pipeline;
 
