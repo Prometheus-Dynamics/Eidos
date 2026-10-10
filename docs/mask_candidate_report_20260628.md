@@ -38,7 +38,7 @@ Corrected CM5 filtered visual run binary hash:
 
 CM5 run settings:
 
-- Dataset: `/var/lib/helios/eidos-opencv-neon/eidos/stills/local78_20260605`
+- Dataset: `<board-data-root>/stills/local78_20260605`
 - Cases: 78
 - Repeats: 3
 - Warmup: 1

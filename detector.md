@@ -1748,7 +1748,7 @@ Before each CM5 timing run I checked both local and remote process state for oth
 
 The CM5 dataset used was the full local 78-image corpus:
 
-`/var/lib/helios/eidos-opencv-neon/eidos/stills/local78_20260605`
+`<board-data-root>/stills/local78_20260605`
 
 The archived run metadata reported `manifest_rows=79`, which is 78 images plus the CSV header.
 
@@ -2154,7 +2154,7 @@ The main checkout was not used for detector code edits or timing experiments. Ti
 
 Before CM5 timing runs I checked for other local and remote detector/build jobs and waited when other agents were active. Runs used the full CM5 78-image corpus:
 
-`/var/lib/helios/eidos-opencv-neon/eidos/stills/local78_20260605`
+`<board-data-root>/stills/local78_20260605`
 
 The manifest had `manifest_rows=79`, meaning 78 images plus the CSV header.
 
@@ -2374,7 +2374,7 @@ The main tree was only updated with this summary. The experimental code and arti
 
 Before each CM5 timing run I checked both local and remote process lists and waited when another agent had an active build or detector run. Timing runs used the full CM5 78-image corpus:
 
-`/var/lib/helios/eidos-opencv-neon/eidos/stills/local78_20260605`
+`<board-data-root>/stills/local78_20260605`
 
 Primary CM5 run archive for the final sweep:
 
@@ -2663,7 +2663,7 @@ Before CM5 timing runs I checked for other local and CM5-side test processes to 
 
 The runs were on the full local78 corpus:
 
-- `CM5_ROOT=/var/lib/helios/eidos-opencv-neon/eidos/stills/local78_20260605`
+- `CM5_ROOT=<board-data-root>/stills/local78_20260605`
 - archived `dataset_info.txt` recorded `manifest_rows=79`, meaning 78 images plus the CSV header
 - manifest SHA256: `e507de131efc76fe2402668a5d046e6a24a2bee82897050cb2e11f27cbc52f0b`
 

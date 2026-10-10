@@ -7,11 +7,11 @@ Date: 2026-05-31
 The known-good recorded-video recovery point is commit `b5ad531` rebuilt for CM5
 as a separate binary:
 
-`/var/lib/helios/eidos-opencv-neon/eidos/bin/video_aruco_component_prefilter_b5ad531_cross`
+`<board-data-root>/bin/video_aruco_component_prefilter_b5ad531_cross`
 
 Full-video CM5 run:
 
-`/var/lib/helios/eidos-opencv-neon/eidos/metrics/recover_b5ad531_cross_012207/robot.md`
+`<board-data-root>/metrics/recover_b5ad531_cross_012207/<report>.md`
 
 | Source | Frames | Detections | Detection Frames | Max Detections/Frame | Avg | P50 | P95 | P99 | Max |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -27,7 +27,7 @@ recovered count. Current source with the same old-style settings landed at:
 
 | Run | Detections | Detection Frames | P50 | Notes |
 | --- | ---: | ---: | ---: | --- |
-| `recover_promoted_golden_012550/robot.md` | 2989 | 1764 | 1.14 ms | Current source, old profile flags |
+| `recover_promoted_golden_012550/<report>.md` | 2989 | 1764 | 1.14 ms | Current source, old profile flags |
 
 So the recovered baseline depends on code behavior from `b5ad531`, not just
 CLI/profile values. Treat the `b5ad531` binary/report above as the video

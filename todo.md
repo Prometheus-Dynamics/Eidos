@@ -47,9 +47,9 @@ OpenCV-time / Eidos-time geomean (was = 2026-09-29):
   remap): Rayon's ~7 µs call hand-off vs OpenCV's ~1 µs pool. Needs a different executor.
 - `local_min`/`local_max` radius 2 (~0.8), `fill_holes` (~0.85), bilateral at 640 (0.92).
 
-## Last: helios (CM5) — waiting on power fix
+## Last: the CM5 board — waiting on power fix
 
-- [ ] Do not load helios until its PSU is fixed.
+- [ ] Do not load the CM5 board until its PSU is fixed.
 - [ ] Then: CM5 benchmark (`scripts/bench-myra-opencv5-cm5.py`) and NEON timing.
 - [ ] Settle the "kept scalar until timed on CM5 hardware" policy rows (NEON Lab,
       NEON 3-byte fill threshold, highlight spread kernel, `gather_pairs`, fixed-point

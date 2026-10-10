@@ -135,7 +135,7 @@ Latest accepted speed/quality tweak:
     preserves the full universal gates and produced video p50 samples of
     `944.20/946.57/948.15 us`.
   - Latest accepted full-gate artifact:
-    `metrics/current/universal_goal/accepted_roi_scheduling_dedupe/robot.md`,
+    `metrics/current/universal_goal/accepted_roi_scheduling_dedupe/<report>.md`,
     `3000` detections, `948.44 us` p50, `1.72 ms` p95. Bright still remains
     `32` detections and all other stills remain `30` detections with ids
     `0-29`.
@@ -348,9 +348,9 @@ Device:
 ```text
 host: 172.31.250.1
 login: root:root
-repo/runtime root: /var/lib/helios/eidos-opencv-neon/eidos
-input raw gray: /var/lib/helios/eidos-opencv-neon/eidos/input/recording_7d7ca24f_1280x800_gray.raw
-metrics dir: /var/lib/helios/eidos-opencv-neon/eidos/metrics
+repo/runtime root: <board-data-root>
+input raw gray: <board-data-root>/input/recording_7d7ca24f_1280x800_gray.raw
+metrics dir: <board-data-root>/metrics
 ```
 
 Build:
@@ -364,7 +364,7 @@ Deploy:
 
 ```sh
 sshpass -p root ssh -o StrictHostKeyChecking=no root@172.31.250.1 \
-  'cat > /var/lib/helios/eidos-opencv-neon/eidos/bin/video_aruco_component_prefilter && chmod +x /var/lib/helios/eidos-opencv-neon/eidos/bin/video_aruco_component_prefilter' \
+  'cat > <board-data-root>/bin/video_aruco_component_prefilter && chmod +x <board-data-root>/bin/video_aruco_component_prefilter' \
   < target/aarch64-unknown-linux-gnu/release/video_aruco_component_prefilter
 ```
 
@@ -377,11 +377,11 @@ or visual validation; it misses too many close-tag and flicker cases.
 ```sh
 sshpass -p root ssh -o StrictHostKeyChecking=no root@172.31.250.1 \
   'env RAYON_NUM_THREADS=2 \
-   /var/lib/helios/eidos-opencv-neon/eidos/bin/video_aruco_component_prefilter \
-    --raw-gray /var/lib/helios/eidos-opencv-neon/eidos/input/recording_7d7ca24f_1280x800_gray.raw \
+   <board-data-root>/bin/video_aruco_component_prefilter \
+    --raw-gray <board-data-root>/input/recording_7d7ca24f_1280x800_gray.raw \
     --width 1280 --height 800 \
     --profile cm5-universal-3000 \
     --total-only \
-    --out /var/lib/helios/eidos-opencv-neon/eidos/metrics/<report>.md \
-    --detections-csv /var/lib/helios/eidos-opencv-neon/eidos/metrics/<report>.csv'
+    --out <board-data-root>/metrics/<report>.md \
+    --detections-csv <board-data-root>/metrics/<report>.csv'
 ```
