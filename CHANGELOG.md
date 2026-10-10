@@ -6,6 +6,8 @@ The format is based on Keep a Changelog and Eidos follows Semantic Versioning.
 
 ## [Unreleased]
 
+- **Sampling grid on packed colour and YUYV: direct sampling is the recorded route on x86.** At the default 16x16 bilinear grid, sampling packed rows directly takes 23-31 us per apply on 640x480 frames; decoding the whole frame to luma first costs about 205 us before any sampling. The coverage policy records these measurements for x86 only; the portable and NEON cells stay holes until measured there.
+
 - **Radius-3 mask run rows report their backend.** The scalar bit route that cuts runs (the whole row for YUYV on x86, the edge columns elsewhere) recorded no backend, so the check showed YUYV as unreported. It now reports its pixels as scalar. No vector route exists for stride-2 rows on x86, so the output path is unchanged.
 
 - **Coverage check: a by-design reason per input.** `alpha_unpremultiply` on three-byte RGB has no alpha, so it reports no pixels. The coverage harness now takes per-input by-design entries (`SCALAR_BY_DESIGN_INPUTS`) and marks that cell by design with the reason, rather than as a hole. No kernel or output changes.
