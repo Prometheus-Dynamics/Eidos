@@ -232,4 +232,13 @@ jobs:
         uses: Swatinem/rust-cache@v2
 
       - name: Validate package surface
-        run: cargo package --workspace --allow-dirty --no-verify
+        # `cargo package --workspace`, even with --no-verify, resolves each
+        # workspace dependency from crates.io before it packs, and no eidos-*
+        # crate is published yet, so it fails. `--list` prepares each crate's
+        # manifest and file set without that registry lookup.
+        run: |
+          set -euo pipefail
+          for crate in $(cargo metadata --no-deps --format-version 1 |
+              jq -r '.packages[] | select(.publish == null) | .name'); do
+            cargo package --list -p "$crate" > /dev/null
+          done
