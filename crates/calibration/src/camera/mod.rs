@@ -12,6 +12,9 @@ use eidos_core::prelude::*;
 
 use crate::CalibrationSolveError;
 
+mod bundle;
+pub use bundle::{CameraCalibrationConfig, CameraCalibrationFit, ViewPose, calibrate_camera};
+
 impl CameraIntrinsics {
     pub fn new(fx: f64, fy: f64, cx: f64, cy: f64) -> Self {
         Self {

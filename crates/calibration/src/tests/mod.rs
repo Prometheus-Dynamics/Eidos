@@ -1,4 +1,5 @@
 use super::*;
+mod camera_bundle;
 mod pnp_synthetic;
 mod pose_camera;
 mod undistort_remap;
