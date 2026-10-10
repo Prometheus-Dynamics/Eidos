@@ -30,7 +30,7 @@ cd "$repo_root"
 
 host="${CM5_HOST:-root@172.31.250.1}"
 pass="${CM5_PASS:-root}"
-remote_root="${CM5_ROOT:-/var/lib/helios/eidos-opencv-neon/eidos/stills/local78_20260605}"
+remote_root="${CM5_ROOT:?set CM5_ROOT to the stills directory on the board}"
 threads="${RAYON_NUM_THREADS:-2}"
 case_env="${CM5_CASE_ENV:-}"
 events="${CM5_PMU_EVENTS:-}"

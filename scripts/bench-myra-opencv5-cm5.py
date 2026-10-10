@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run the Eidos vs OpenCV 5.0.0 Myra matrix on the CM5 (helios).
+"""Run the Eidos vs OpenCV 5.0.0 Myra matrix on the CM5 board.
 
 The CM5 sibling of `bench-myra-opencv5-matrix.py --sizes ...`: the same passes
 (sizes × thread modes, optional heap pass), the same runner CSVs and the same
@@ -68,7 +68,11 @@ SIGNAL_LINE = re.compile(r"Command terminated by signal (\d+)")
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--host", default=os.environ.get("EIDOS_AARCH64_HOST", "root@helios"))
+    parser.add_argument(
+        "--host",
+        default=os.environ.get("EIDOS_AARCH64_HOST"),
+        help="ssh destination of the board (default: $EIDOS_AARCH64_HOST, required)",
+    )
     parser.add_argument("--remote-dir", default="/tmp/eidos-dev/bench")
     parser.add_argument("--output-dir", type=pathlib.Path, required=True)
     parser.add_argument("--input", type=pathlib.Path, default=ROOT / "Myra.jpg")
@@ -96,6 +100,8 @@ def parse_args() -> argparse.Namespace:
         default=os.environ.get("CARGO_TARGET_DIR") or ROOT / "target",
     )
     args = parser.parse_args()
+    if not args.host:
+        parser.error("no board: pass --host root@<board> or set EIDOS_AARCH64_HOST")
     if args.smoke:
         args.samples, args.warmup, args.min_sample_ms, args.max_batch = 1, 0, 0.001, 1
     if args.samples < 1 or args.warmup < 0 or args.min_sample_ms <= 0 or args.max_batch < 1:
@@ -128,7 +134,7 @@ def ssh(host: str, command: str, **kwargs) -> subprocess.CompletedProcess:
 
 
 def check_glibc(binary: pathlib.Path, max_version: str) -> None:
-    """Fails when `binary` needs a glibc symbol version helios lacks."""
+    """Fails when `binary` needs a glibc symbol version the board lacks."""
     symbols = subprocess.run(
         ["aarch64-linux-gnu-objdump", "-T", str(binary)],
         check=True,
@@ -144,7 +150,7 @@ def check_glibc(binary: pathlib.Path, max_version: str) -> None:
         }
     )
     if too_new:
-        raise SystemExit(f"{binary} needs glibc {too_new}, newer than helios' {max_version}")
+        raise SystemExit(f"{binary} needs glibc {too_new}, newer than the board's {max_version}")
 
 
 class RemoteExecutor:
@@ -203,7 +209,7 @@ class RemoteExecutor:
         log: pathlib.Path,
     ) -> multi.RunOutcome:
         if cpu_affinity:
-            raise SystemExit("helios has no taskset; CPU affinity is not supported there")
+            raise SystemExit("the board has no taskset; CPU affinity is not supported there")
         assignments = " ".join(f"{key}={shlex.quote(value)}" for key, value in env.items())
         command = (
             f"cd {shlex.quote(self.root)} && env {assignments} /usr/bin/time -v "

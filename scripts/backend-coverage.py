@@ -23,11 +23,11 @@ to the formats and paths that are actually inapplicable.
 `ledger` merges observation directories into `docs/backend-coverage.csv` and
 a Markdown summary. `run` builds and runs the profiles first: the x86 ones
 locally, and `neon` on an aarch64 board through a cargo runner. It then
-writes the ledger. For the CM5 dev board:
+writes the ledger. For the CM5 dev board (<board> is its address):
 
     scripts/backend-coverage.py run --work-dir target/backend-coverage \
         --aarch64-runner scripts/aarch64-remote-runner.sh \
-        --aarch64-remote root@helios:/tmp/eidos-dev
+        --aarch64-remote root@<board>:/tmp/eidos-dev
 """
 
 from __future__ import annotations

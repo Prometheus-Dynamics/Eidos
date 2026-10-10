@@ -18,7 +18,7 @@ This script:
 Defaults:
   host:        root@172.31.250.1
   password:    root
-  remote data: /var/lib/helios/eidos-opencv-neon/eidos/stills/local78_20260605
+  remote data: $CM5_ROOT (required, the stills directory on the board)
   threads:     2
   preset:      current
   repeats:     3

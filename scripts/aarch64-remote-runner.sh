@@ -5,14 +5,14 @@
 #   export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_RUNNER=scripts/aarch64-remote-runner.sh
 #   cargo test --target aarch64-unknown-linux-musl --no-default-features --features neon
 #
-# EIDOS_AARCH64_HOST (default root@helios) is the ssh destination and
+# EIDOS_AARCH64_HOST (required, e.g. root@<board>) is the ssh destination and
 # EIDOS_AARCH64_DIR (default /tmp/eidos-dev) its scratch directory. The
 # binary runs from that directory, so relative output paths land there.
 # Tests run two threads at a time (EIDOS_AARCH64_TEST_THREADS): the CM5 has
 # 2 GB of RAM. Available memory is logged locally every 5 s under
 # target/aarch64-remote-logs so evidence survives a board reset.
 set -euo pipefail
-host="${EIDOS_AARCH64_HOST:-root@helios}"
+host="${EIDOS_AARCH64_HOST:?set EIDOS_AARCH64_HOST to the board ssh destination, e.g. root@<board>}"
 dir="${EIDOS_AARCH64_DIR:-/tmp/eidos-dev}"
 threads="${EIDOS_AARCH64_TEST_THREADS:-2}"
 bin="$1"

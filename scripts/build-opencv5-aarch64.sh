@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Cross-build the OpenCV 5.0.0 reference for the CM5 (helios: aarch64,
+# Cross-build the OpenCV 5.0.0 reference for the CM5 (the board: aarch64,
 # Buildroot glibc 2.41, libstdc++.so.6.0.33) on a Fedora x86_64 host.
 #
 # Route (the host has no aarch64 C++ runtime of its own):
@@ -9,7 +9,7 @@
 #     malloc; the script fails if anything needs a symbol newer than GLIBC_2.41.
 #   * C++ runtime: libstdc++ headers and libstdc++.a plus libgcc_eh.a from the
 #     signed Fedora aarch64 RPMs matching the cross g++ major version, linked
-#     statically, so helios' older libstdc++.so.6 is never used.
+#     statically, so the board's older libstdc++.so.6 is never used.
 #   * OpenCV itself: static libraries, default aarch64 configuration (NEON
 #     baseline, stock HALs), pthreads parallel framework, no IPP (x86 only).
 #
@@ -175,7 +175,7 @@ pkgconfig_dir="$install_dir/lib/pkgconfig"
 [[ -f "$pkgconfig_dir/opencv5.pc" ]] || { echo "error: opencv5.pc missing under $install_dir" >&2; exit 1; }
 
 # 4. Link probe: a static-C++ program against the install must need nothing
-# newer than helios' glibc.
+# newer than the board's glibc.
 probe_dir="$build_dir/eidos-link-probe"
 mkdir -p "$probe_dir"
 cat >"$probe_dir/probe.cpp" <<'EOF'

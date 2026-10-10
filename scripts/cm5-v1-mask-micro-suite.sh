@@ -40,7 +40,7 @@ cd "$repo_root"
 
 cm5_host="${CM5_HOST:-root@172.31.250.1}"
 cm5_pass="${CM5_PASS:-root}"
-cm5_root="${CM5_ROOT:-/var/lib/helios/eidos-opencv-neon/eidos/stills/local78_20260605}"
+cm5_root="${CM5_ROOT:?set CM5_ROOT to the stills directory on the board}"
 remote_bin="${CM5_V1_MASK_BIN:-/tmp/v1_mask_bitpack_current}"
 out_root="${CM5_V1_MASK_OUT:-metrics/cm5-v1-mask-micro-suite}"
 target="${CM5_TARGET:-aarch64-unknown-linux-gnu}"

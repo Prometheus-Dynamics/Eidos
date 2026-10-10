@@ -109,7 +109,7 @@ trap abort_cleanup INT TERM
 
 cm5_host="${CM5_HOST:-root@172.31.250.1}"
 cm5_pass="${CM5_PASS:-root}"
-cm5_root="${CM5_ROOT:-/var/lib/helios/eidos-opencv-neon/eidos/stills/local78_20260605}"
+cm5_root="${CM5_ROOT:?set CM5_ROOT to the stills directory on the board}"
 cm5_bin="${CM5_BIN:-/tmp/eidos_detect_image_current}"
 mask_dir="${CM5_MASK_DIR:-}"
 cm5_build_timeout="${CM5_BUILD_TIMEOUT:-20m}"

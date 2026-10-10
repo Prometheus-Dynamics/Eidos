@@ -6,7 +6,7 @@ cd "$repo_root"
 
 host="${CM5_HOST:-root@172.31.250.1}"
 password="${CM5_PASS:-root}"
-raw_input="${CM5_VIDEO_RAW:-/var/lib/helios/eidos-opencv-neon/eidos/input/recording_7d7ca24f_1280x800_gray.raw}"
+raw_input="${CM5_VIDEO_RAW:?set CM5_VIDEO_RAW to the recorded test video (raw gray) on this host}"
 remote_bin="${CM5_VIDEO_BIN:-/tmp/eidos_detect_raw_stream_current}"
 threads="${RAYON_NUM_THREADS:-2}"
 features="${CM5_FEATURES:-rayon,neon}"
