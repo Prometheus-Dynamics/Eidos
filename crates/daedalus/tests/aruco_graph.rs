@@ -794,8 +794,10 @@ fn tracked_group_reports_what_the_full_group_reports() {
 
 /// The committed 16h5 webcam stills (`testing/aruco16h5_webcam_cases`):
 /// a fresh tracked group searches the first frame in full and reports what
-/// the full group reports; the same still again is a tracked frame (windows
-/// only) and still reports exactly that.
+/// the full group reports, joined by the coarse pass's new detections; the
+/// same still again is a tracked frame (windows only) and still reports
+/// every detection of the full group. Over the stills the coarse pass adds
+/// detections.
 #[test]
 fn tracked_group_matches_full_search_on_the_webcam_stills() {
     let registry = registry();
@@ -826,21 +828,32 @@ fn tracked_group_matches_full_search_on_the_webcam_stills() {
         })
         .collect();
     // Each still gets a fresh tracked group, so the stills are independent.
+    let coarse_added = std::sync::atomic::AtomicUsize::new(0);
     for_each_parallel(&cases, |_, (name, frame, expected)| {
         let mut tracked = compile(
             &registry,
             tracked_detector_graph(&registry, &mask_offset_tracked(Dictionary::AprilTag16h5, 8))
                 .expect("tracked"),
         );
+        let expected = detection_set(expected);
         for pass in ["full search", "tracked frame"] {
-            let actual = run_graph(&mut tracked, frame);
-            assert_eq!(
-                detection_set(&actual),
-                detection_set(expected),
-                "{name}: {pass}"
-            );
+            let actual = detection_set(&run_graph(&mut tracked, frame));
+            for detection in &expected {
+                assert!(actual.contains(detection), "{name}: {pass}: {detection:?}");
+            }
+            if pass == "full search" {
+                coarse_added.fetch_add(
+                    actual.len() - expected.len(),
+                    std::sync::atomic::Ordering::Relaxed,
+                );
+            }
         }
     });
+    let coarse_added = coarse_added.into_inner();
+    assert!(
+        coarse_added > 0,
+        "the coarse pass added nothing on the stills"
+    );
     let found: usize = cases
         .iter()
         .map(|(_, _, expected)| expected.detections.items.len())

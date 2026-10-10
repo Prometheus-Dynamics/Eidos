@@ -42,10 +42,10 @@ use aruco::{
     DecodeNode, DecodeNodeHandle, Dictionary, Lens, LossSearch, MaskPrepNode, MaskPrepNodeHandle,
     MaskPrepRunsNode, MaskPrepRunsNodeHandle, MultiTagPoseNode, MultiTagPoseNodeHandle, PoseNode,
     PoseNodeHandle, QuadsFromRunsNode, QuadsFromRunsNodeHandle, QuadsNode, QuadsNodeHandle,
-    RefineNode, RefineNodeHandle, Sampler, TrackLossNode, TrackLossNodeHandle, TrackPlanNode,
-    TrackPlanNodeHandle, TrackState, TrackUpdateNode, TrackUpdateNodeHandle, TrackWindows,
-    TrackWindowsNode, TrackWindowsNodeHandle, TrackedDetectNode, TrackedDetectNodeHandle,
-    ValidateNode, ValidateNodeHandle,
+    RefineNode, RefineNodeHandle, Sampler, TrackCoarseNode, TrackCoarseNodeHandle, TrackLossNode,
+    TrackLossNodeHandle, TrackPlanNode, TrackPlanNodeHandle, TrackState, TrackUpdateNode,
+    TrackUpdateNodeHandle, TrackWindows, TrackWindowsNode, TrackWindowsNodeHandle,
+    TrackedDetectNode, TrackedDetectNodeHandle, ValidateNode, ValidateNodeHandle,
 };
 use types::{
     Bytes, CameraCalibration, CameraExtrinsics, Detections, DrawPrimitives, KnownTagPoses,
@@ -154,6 +154,7 @@ fn install_inspection(registry: &mut PluginRegistry) -> PluginResult<()> {
         track_plan,
         track_windows,
         track_loss,
+        track_coarse,
         track_update
     )
 )]

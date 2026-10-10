@@ -419,6 +419,27 @@ fn shadow_track_loss(
 }
 
 #[node(
+    id = "detectors.track_coarse",
+    inputs("frame", "track", config = TrackedDetectConfig),
+    outputs("detections", "rejected", "refined_corners")
+)]
+#[allow(clippy::type_complexity)]
+fn shadow_track_coarse(
+    _frame: &FrameLease,
+    _track: &ShadowTrackState,
+    _config: TrackedDetectConfig,
+) -> Result<
+    (
+        Option<Arc<Detections>>,
+        Option<Arc<RejectedMarkers>>,
+        Option<Arc<RefinedCorners>>,
+    ),
+    NodeError,
+> {
+    Ok((None, None, None))
+}
+
+#[node(
     id = "detectors.track_update",
     inputs(
         "track",
@@ -428,12 +449,15 @@ fn shadow_track_loss(
         "second_quads",
         "second_detections",
         "second_rejected",
-        "second_refined_corners"
+        "second_refined_corners",
+        "coarse_detections",
+        "coarse_rejected",
+        "coarse_refined_corners"
     ),
     outputs("detections", "rejected", "refined_corners"),
     state(ShadowTrackedState)
 )]
-#[allow(clippy::type_complexity)]
+#[allow(clippy::type_complexity, clippy::too_many_arguments)]
 fn shadow_track_update(
     _track: &ShadowTrackState,
     detections: Arc<Detections>,
@@ -443,6 +467,9 @@ fn shadow_track_update(
     second_detections: Option<Arc<Detections>>,
     second_rejected: Option<Arc<RejectedMarkers>>,
     second_refined_corners: Option<Arc<RefinedCorners>>,
+    _coarse_detections: Option<Arc<Detections>>,
+    _coarse_rejected: Option<Arc<RejectedMarkers>>,
+    _coarse_refined_corners: Option<Arc<RefinedCorners>>,
     state: &mut ShadowTrackedState,
 ) -> Result<(Arc<Detections>, Arc<RejectedMarkers>, Arc<RefinedCorners>), NodeError> {
     let plan = scheduled(false);
@@ -504,6 +531,7 @@ fn shadow_track_update(
         shadow_track_plan,
         shadow_track_windows,
         shadow_track_loss,
+        shadow_track_coarse,
         shadow_track_update
     )
 )]

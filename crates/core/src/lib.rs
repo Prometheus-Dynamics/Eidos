@@ -20,7 +20,7 @@ pub use styx_core::{
         BufferPool, CpuAccess, ExternalBacking, FrameAllocation, FrameLease, FrameLeaseDescriptor,
         FrameMeta, FrameMutability, FramePlaneDescriptor, FramePlaneShape, FrameResidency,
         FrameValidationError, MemoryRegion, Plane, PlaneLayout, PlaneMut, RegionHooks, VisibleRow,
-        VisibleRowMut, VisibleRows, VisibleRowsMut, plane_layout_from_dims,
+        VisibleRowMut, VisibleRows, VisibleRowsMut, box_downscale_luma_in, plane_layout_from_dims,
         plane_layout_with_stride,
     },
     format::{

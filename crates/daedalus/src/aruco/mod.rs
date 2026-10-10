@@ -16,7 +16,8 @@
 //! | `eidos:detectors.track_plan` | `frame` | `track` (`eidos:track_state`), `full_frame`, `windows` (`eidos:track_windows`) |
 //! | `eidos:detectors.track_windows` | `frame`, `windows`, `full_quads` | `quads` |
 //! | `eidos:detectors.track_loss` | `frame`, `track`, `windows`, `detections`, `refined_corners` | `second_frame`, `recovery_windows`, `full_frame` |
-//! | `eidos:detectors.track_update` | `track`, `detections`, `rejected`, `refined_corners`, `second_*` | `detections`, `rejected`, `refined_corners` |
+//! | `eidos:detectors.track_coarse` | `frame`, `track` | `detections`, `rejected`, `refined_corners` |
+//! | `eidos:detectors.track_update` | `track`, `detections`, `rejected`, `refined_corners`, `second_*`, `coarse_*` | `detections`, `rejected`, `refined_corners` |
 //!
 //! `frame` is a Styx `FrameLease` (`styx:framelease`). Mask prep runs on the
 //! frame's half-size pyramid companion by default and the quad nodes
@@ -71,10 +72,11 @@ pub use tracked::{
     TrackedDetectConfig, TrackedDetectNode, TrackedDetectNodeHandle, TrackedDetectState,
 };
 pub use tracked_stages::{
-    TRACK_STATE_TYPE_KEY, TRACK_WINDOWS_TYPE_KEY, TrackLossNode, TrackLossNodeHandle,
-    TrackLossState, TrackPlanConfig, TrackPlanNode, TrackPlanNodeHandle, TrackPlanState,
-    TrackState, TrackUpdateNode, TrackUpdateNodeHandle, TrackUpdateState, TrackWindows,
-    TrackWindowsNode, TrackWindowsNodeHandle, TrackWindowsState,
+    TRACK_STATE_TYPE_KEY, TRACK_WINDOWS_TYPE_KEY, TrackCoarseNode, TrackCoarseNodeHandle,
+    TrackCoarseState, TrackLossNode, TrackLossNodeHandle, TrackLossState, TrackPlanConfig,
+    TrackPlanNode, TrackPlanNodeHandle, TrackPlanState, TrackState, TrackUpdateNode,
+    TrackUpdateNodeHandle, TrackUpdateState, TrackWindows, TrackWindowsNode,
+    TrackWindowsNodeHandle, TrackWindowsState,
 };
 
 /// Full node ids of the ArUco stage nodes.
@@ -92,5 +94,6 @@ pub mod ids {
     pub const TRACK_PLAN: &str = "eidos:detectors.track_plan";
     pub const TRACK_WINDOWS: &str = "eidos:detectors.track_windows";
     pub const TRACK_LOSS: &str = "eidos:detectors.track_loss";
+    pub const TRACK_COARSE: &str = "eidos:detectors.track_coarse";
     pub const TRACK_UPDATE: &str = "eidos:detectors.track_update";
 }

@@ -69,10 +69,12 @@ pub struct ArucoDetectorRoiArgs<'a> {
     pub roi: FrameRoi,
 }
 
+mod coarse;
 mod detector;
 mod prepared;
 mod tracked;
 
+pub use coarse::CoarseSearch;
 pub use eidos_temporal::{
     FramePlan, FullSearchReason, LossSearch, TagTrack, TagTracker, TagTrackerConfig, TrackRoi,
     TrackUpdate,

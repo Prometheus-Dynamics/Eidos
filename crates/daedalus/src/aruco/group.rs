@@ -166,7 +166,8 @@ fn port_names<C: NodeConfig>(types: &TypeRegistry) -> Vec<String> {
 /// `tracked_stages.rs`): the plan, the full search's mask prep and quads,
 /// the window search, decode, validation and refinement; the loss stage;
 /// the second pass (the same-frame full search's mask prep and quads, the
-/// second window search, decode, validation and refinement); the update.
+/// second window search, decode, validation and refinement); the coarse
+/// pass; the update.
 /// The second instance of a stage id is downstream of the first (see
 /// `tracked_stages.rs` on Daedalus's schedule order).
 fn tracked_stages() -> Vec<TrackedStage> {
@@ -177,6 +178,9 @@ fn tracked_stages() -> Vec<TrackedStage> {
     let decode = port_names::<DecodeConfig>(&types);
     let validate = port_names::<ValidateConfig>(&types);
     let refine = port_names::<RefineConfig>(&types);
+    // The coarse pass builds the tracked detector's stages from all of the
+    // group's settings.
+    let coarse = port_names::<TrackedDetectConfig>(&types);
     let stage = |alias, id, ports: &Vec<String>| TrackedStage {
         alias,
         id,
@@ -201,6 +205,7 @@ fn tracked_stages() -> Vec<TrackedStage> {
         stage("second_decode", ids::DECODE, &decode),
         stage("second_validate", ids::VALIDATE, &validate),
         stage("second_refine", ids::REFINE, &refine),
+        stage("coarse", ids::TRACK_COARSE, &coarse),
         stage("update", ids::TRACK_UPDATE, &Vec::new()),
     ]
 }
@@ -292,6 +297,9 @@ fn register_tracked_group(
         edge("loss", "second_frame", "second_windows", "frame")?;
         edge("loss", "recovery_windows", "second_windows", "windows")?;
         edge("same_frame_quads", "quads", "second_windows", "full_quads")?;
+        // Coarse pass.
+        edge("host", "frame", "coarse", "frame")?;
+        edge("plan", "track", "coarse", "track")?;
         // Update.
         edge("plan", "track", "update", "track")?;
         edge("validate", "detections", "update", "detections")?;
@@ -310,6 +318,14 @@ fn register_tracked_group(
             "refined_corners",
             "update",
             "second_refined_corners",
+        )?;
+        edge("coarse", "detections", "update", "coarse_detections")?;
+        edge("coarse", "rejected", "update", "coarse_rejected")?;
+        edge(
+            "coarse",
+            "refined_corners",
+            "update",
+            "coarse_refined_corners",
         )?;
     }
     for (from, to) in &edges {

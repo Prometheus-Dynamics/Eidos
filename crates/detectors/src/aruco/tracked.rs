@@ -64,6 +64,12 @@
 //! - **new tags** are found by the next full search, at most
 //!   `full_search_every - 1` frames after they appear, or sooner (the
 //!   change cue, a loss, a request, or a window that already covers them);
+//! - **the coarse pass** ([`TrackedTagConfig::coarse_pass`], on by default,
+//!   [`CoarseSearch`]) searches the level below the mask's for tags the
+//!   finer threshold hollows out, with the first frame's full search (a
+//!   single image) and on the first tracked frame after every later full
+//!   search, so full-search frames keep their cost; its new detections are
+//!   merged in last. They count as extra detections against full search;
 //! - up to `max_tracks` tags are tracked; more are reported on full frames
 //!   only ([`TrackUpdate::overflow`]).
 //!
@@ -75,6 +81,7 @@
 //! size, frames (tracked or full, tracks appearing and disappearing) make no
 //! heap allocation.
 
+use super::CoarseSearch;
 use crate::EidosResult;
 use eidos_aruco::{
     ArucoDetection2d, ArucoDetections, ArucoMaskPrep, ArucoMaskPrepConfig, ArucoQuads,
@@ -129,18 +136,24 @@ pub struct TrackedTagConfig {
     /// around the window-only tracks' predicted corners
     /// ([`TagTracker::fill_tight_window_rois`]).
     pub window_only_margin: f32,
+    /// The coarse quad search ([`CoarseSearch`]): the whole coarse level
+    /// with the first frame's full search, and on the first tracked frame
+    /// after every full search (full-search frames keep their cost).
+    pub coarse_pass: bool,
 }
 
 impl TrackedTagConfig {
     /// [`TagTrackerConfig::DEFAULT`], change cue every 8 level pixels,
     /// window threshold offset 3, full-search window pass off (its cost on
-    /// full-search frames is not small; see `docs/stage-timing.md`).
+    /// full-search frames is not small; see `docs/stage-timing.md`), coarse
+    /// pass on.
     pub const DEFAULT: Self = Self {
         tracking: TagTrackerConfig::DEFAULT,
         change_step: 8,
         window_threshold_offset: 3,
         full_window_pass: false,
         window_only_margin: 12.0,
+        coarse_pass: true,
     };
 }
 
@@ -206,6 +219,11 @@ pub struct TrackedFrameReport {
     /// Candidate quads the full-search window pass added to the full
     /// search's (the ones not repeating a full-search quad).
     pub full_window_added: usize,
+    /// Coarse-level pixels the coarse pass thresholded (the whole coarse
+    /// level on the frames that run it, else 0).
+    pub coarse_pixels: u64,
+    /// Detections the coarse pass added.
+    pub coarse_added: usize,
     /// Missed tracks whose recovery window held a candidate quad at the
     /// prediction that did not decode: full search fails on it too, so
     /// these misses do not bring on a full search.
@@ -239,6 +257,11 @@ pub struct TrackedTagDetector {
     /// The full search's detections of the current frame (id, refined
     /// corners), before the window pass.
     full_pairs: Vec<(u32, [PointF; 4])>,
+    /// The coarse pass; `None` with [`TrackedTagConfig::coarse_pass`] off.
+    coarse: Option<CoarseSearch>,
+    /// The next tracked frame runs the coarse pass (set by a full search
+    /// after the first frame).
+    coarse_due: bool,
 }
 
 impl TrackedTagDetector {
@@ -264,6 +287,10 @@ impl TrackedTagDetector {
             window_quads: ArucoQuads::default(),
             window_subpixel: RefinedCorners::default(),
             full_pairs: Vec::with_capacity(config.tracking.max_tracks),
+            coarse: config
+                .coarse_pass
+                .then(|| CoarseSearch::new(stages.mask, stages.quads)),
+            coarse_due: false,
         }
     }
 
@@ -281,6 +308,7 @@ impl TrackedTagDetector {
     pub fn reset(&mut self) {
         self.tracker.reset();
         self.cue.reset();
+        self.coarse_due = false;
     }
 
     /// Windows of the last tracked pass, level pixels.
@@ -413,6 +441,20 @@ impl TrackedTagDetector {
                 }
             }
         }
+        // The coarse pass, on the frame's final plan: with the first frame's
+        // full search (a single image), and on the first tracked frame after
+        // any later full search, which leaves it due.
+        if self.coarse.is_some() {
+            match self.tracker.plan().full_search {
+                Some(FullSearchReason::Start) => self.coarse_pass(args, &mut report, out)?,
+                Some(_) => self.coarse_due = true,
+                None if self.coarse_due => {
+                    self.coarse_due = false;
+                    self.coarse_pass(args, &mut report, out)?;
+                }
+                None => {}
+            }
+        }
         report.update = self.tracker.update(detection_pairs(out));
         if report.plan.full_search.is_some() {
             self.tracker
@@ -423,6 +465,66 @@ impl TrackedTagDetector {
         report.plan = self.tracker.plan();
         report.tracks = self.tracker.tracks().len();
         Ok(report)
+    }
+
+    /// Every detection of the coarse search alone on this frame into `out`
+    /// (decoded, validated and refined as tracked frames do, none dropped
+    /// for repeating another), without touching the tracks; `out` is empty
+    /// with [`TrackedTagConfig::coarse_pass`] off. For checking a tracked
+    /// frame's coarse detections against the frame. Returns the coarse-level
+    /// pixels thresholded.
+    pub fn coarse_detections_into(
+        &mut self,
+        args: TrackedTagArgs<'_>,
+        out: &mut TrackedTagOutput,
+    ) -> EidosResult<u64> {
+        let Some(coarse) = self.coarse.as_mut() else {
+            *out = TrackedTagOutput::default();
+            return Ok(0);
+        };
+        let pixels = coarse.apply_into(
+            args.frame,
+            args.level,
+            self.edge_offset,
+            &mut self.window_subpixel,
+        )?;
+        core::mem::swap(&mut self.subpixel, &mut self.window_subpixel);
+        let result = self.decode_subpixel(args.frame, out);
+        core::mem::swap(&mut self.subpixel, &mut self.window_subpixel);
+        result.map(|()| pixels)
+    }
+
+    /// The coarse pass over the whole coarse level ([`CoarseSearch`]): its
+    /// quads are decoded, and the detections the frame does not have yet
+    /// are merged in ([`merge_new_detections`]).
+    fn coarse_pass(
+        &mut self,
+        args: TrackedTagArgs<'_>,
+        report: &mut TrackedFrameReport,
+        out: &mut TrackedTagOutput,
+    ) -> EidosResult<()> {
+        let Some(coarse) = self.coarse.as_mut() else {
+            return Ok(());
+        };
+        report.coarse_pixels = coarse.apply_into(
+            args.frame,
+            args.level,
+            self.edge_offset,
+            &mut self.window_subpixel,
+        )?;
+        if self.window_subpixel.items.is_empty() {
+            return Ok(());
+        }
+        // Every coarse quad is decoded; the merge drops the detections the
+        // frame already has (same id, centre within half a side).
+        core::mem::swap(&mut self.subpixel, &mut self.window_subpixel);
+        let mut found = core::mem::take(&mut self.recovered);
+        let result = self.decode_subpixel(args.frame, &mut found);
+        core::mem::swap(&mut self.subpixel, &mut self.window_subpixel);
+        report.coarse_added =
+            merge_new_detections(TrackedDetectionsMut::of(out), TrackedDetections::of(&found));
+        self.recovered = found;
+        result
     }
 
     /// Searches the tracker's windows into `level_quads`

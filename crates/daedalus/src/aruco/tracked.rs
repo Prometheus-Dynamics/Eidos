@@ -521,6 +521,8 @@ impl TrackedDetectConfig {
             // not a graph port: the group does not carry the bit it needs.
             full_window_pass: false,
             window_only_margin: TrackedTagConfig::DEFAULT.window_only_margin,
+            // Part of the one default, not a port.
+            coarse_pass: TrackedTagConfig::DEFAULT.coarse_pass,
         }
     }
 
@@ -541,7 +543,7 @@ impl TrackedDetectConfig {
 
     /// The settings that shape the detector: everything but the per-frame
     /// `full_search` request, so toggling it keeps the tracks.
-    fn shape(&self) -> Self {
+    pub(crate) fn shape(&self) -> Self {
         Self {
             full_search: false,
             ..*self
