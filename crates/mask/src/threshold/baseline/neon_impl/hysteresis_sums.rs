@@ -309,7 +309,10 @@ unsafe fn sum_ext_width_u16<const RADIUS: usize>(
     sum = vaddq_u16(sum, vextq_u16::<6>(a, b));
     sum = vaddq_u16(sum, vextq_u16::<7>(a, b));
     sum = vaddq_u16(sum, b);
-    if RADIUS >= 4 {
+    // The base sum is the 9-tap window of radius 4. Radius 5 is `sum11_ext_u16`;
+    // the arms here add two taps at radius 5 (the general path is radius 6 and 7
+    // only), four at radius 6, and six at radius 7.
+    if RADIUS >= 5 {
         sum = vaddq_u16(sum, vextq_u16::<1>(b, c));
     }
     if RADIUS >= 5 {
@@ -369,6 +372,32 @@ mod tests {
 
     fn strided_value(data: &[u8], stride: usize, x: usize) -> u8 {
         data[x * stride]
+    }
+
+    /// Each lane of `sum_ext_width_u16::<R>(a, b, c)` must be the sum of the
+    /// `2R + 1` values starting at that lane, over the 24 values of `a`, `b`, `c`.
+    #[test]
+    fn sum_ext_width_is_the_centred_window_sum() {
+        fn check<const R: usize>() {
+            let values: [u16; 24] = core::array::from_fn(|i| (i * 37 % 101) as u16 + 1);
+            let (a, b, c) = unsafe {
+                (
+                    vld1q_u16(values.as_ptr()),
+                    vld1q_u16(values.as_ptr().add(8)),
+                    vld1q_u16(values.as_ptr().add(16)),
+                )
+            };
+            let mut lanes = [0u16; 8];
+            unsafe { vst1q_u16(lanes.as_mut_ptr(), sum_ext_width_u16::<R>(a, b, c)) };
+            for (lane, &actual) in lanes.iter().enumerate() {
+                let expected: u16 = values[lane..lane + 2 * R + 1].iter().sum();
+                assert_eq!(actual, expected, "radius {R} lane {lane}");
+            }
+        }
+        check::<4>();
+        check::<5>();
+        check::<6>();
+        check::<7>();
     }
 
     #[test]

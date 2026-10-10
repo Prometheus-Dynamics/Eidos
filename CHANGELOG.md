@@ -6,6 +6,8 @@ The format is based on Keep a Changelog and Eidos follows Semantic Versioning.
 
 ## [Unreleased]
 
+- **NEON adaptive mean at radius 4: the box window had one extra tap.** The shared window sum added the radius-5 tap at radius 4, so the NEON row kernel summed ten values under a nine-by-nine count. Radius 4 is reached only from the test harness; radii 5 to 7 are unchanged. A new test checks the window sum lane by lane against a scalar sum at radii 4 to 7.
+
 - **Webcam stills: id-labelled reference.** `testing/aruco16h5_webcam_cases/reference.csv` lists all 1392 tags of the 78 stills with ids and corners, reviewed by eye (tags cut by the frame edge and tags with approximate corners are flagged), and `false_positives.csv` the detections reviewed as not tags. The README gives the matching rule.
 - **NEON: warp, remap and resize-double rows on the lanes.** The float bilinear rows of `geometry.warp` and `geometry.remap` and the linear-double resize rows were held on the scalar sampler and word rows on NEON until measured. On a Cortex-A76 at 1280x800 the lanes measured 1.6x to 2.3x for warps and remaps and 1.45x to 2.0x for resize-double (luma, three- and four-byte), with byte-identical output, so NEON now takes them as AVX2 does. Half-size luma resize (1.07x) stays as it was.
 - **Motion absolute difference and frame difference: YUYV against a stored luma row runs on the vector lanes.** The previous luma is kept as an R8 copy, so a YUYV frame pairs with a native row; that mixed pair fell to the per-pixel route off `wide`. It now keeps the YUYV side on the lanes on every backend. Outputs are unchanged.
