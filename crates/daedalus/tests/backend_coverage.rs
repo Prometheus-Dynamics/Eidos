@@ -364,6 +364,17 @@ const NODE_OPS: &[(&str, &[&str])] = &[
     ("mask.gradient_gate", &["gate_by_gradient"]),
 ];
 
+/// Scalar nodes that are by design for one input format only, as
+/// `(node, input label, why)`. The input label is the frame's name in
+/// `FRAME_LABELS`. A node-wide entry is in [`SCALAR_BY_DESIGN`]; this list
+/// covers an op whose work vanishes for one input and so has no vector route
+/// to take, while every other input of the node runs a kernel.
+const SCALAR_BY_DESIGN_INPUTS: &[(&str, &str, &str)] = &[(
+    "color.alpha_unpremultiply",
+    "rgb3",
+    "RGB has no alpha channel: unpremultiply is a no-op, so the node reports no pixels",
+)];
+
 /// One row of `docs/backend-coverage-policy.csv`: an inapplicable operation
 /// on an axis, scoped by input format, output format and path. An empty
 /// scope matches any value; the policy file is the same one the op-level
@@ -697,6 +708,12 @@ fn every_catalog_node_reports_its_backend() {
             if by_design && matches!(status, "scalar" | "unreported") {
                 status = "by-design";
                 by_design_used.push(descriptor.name);
+            } else if SCALAR_BY_DESIGN_INPUTS
+                .iter()
+                .any(|(name, label, _)| *name == descriptor.name && *label == input)
+                && matches!(status, "scalar" | "unreported")
+            {
+                status = "by-design";
             } else if axis().is_some() && matches!(status, "scalar" | "unreported") {
                 policy_why = policy_reason(&policy, descriptor.name, &input, axis_label);
                 if policy_why.is_some() {

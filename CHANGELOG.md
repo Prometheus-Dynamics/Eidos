@@ -6,6 +6,8 @@ The format is based on Keep a Changelog and Eidos follows Semantic Versioning.
 
 ## [Unreleased]
 
+- **Coverage check: a by-design reason per input.** `alpha_unpremultiply` on three-byte RGB has no alpha, so it reports no pixels. The coverage harness now takes per-input by-design entries (`SCALAR_BY_DESIGN_INPUTS`) and marks that cell by design with the reason, rather than as a hole. No kernel or output changes.
+
 - **Frame overlay source-over on three-byte rows: the policy states what the code does.** A same-layout three-byte source has no alpha, so the row is a whole-row copy (`copy_from_slice`), not a blend. The coverage policy now says so in its reason on every axis. No output changes.
 
 - **Frame overlay source-over on portable SIMD: four-byte rows run on the lanes.** The `simd` build had no packed four-byte source-over kernel and ran the overlay row scalar. The portable kernel blends eight pixels per step in `u16` lanes and is bit-identical to the scalar rule, including the `/255` rounding. NEON and SSSE3 keep their own kernels. A new test compares the overlay row with the scalar rule over many widths, short rows and alpha 0, 255 and mixed.
