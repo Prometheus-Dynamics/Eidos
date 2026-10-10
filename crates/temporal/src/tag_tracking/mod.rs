@@ -484,6 +484,42 @@ impl TagTracker {
         self.rois.len()
     }
 
+    /// Replaces [`Self::rois`] with tight windows of the window-only tracks
+    /// ([`TagTrack::window_only`]): the box of the predicted and last corners
+    /// grown by `margin` full-frame pixels, clipped to the frame. Unlike the
+    /// tracked windows it has no side or velocity term, which is most of a
+    /// window's area. Returns the number of windows. No allocation.
+    pub fn fill_tight_window_rois(&mut self, margin: f32) -> usize {
+        self.rois.clear();
+        let (width, height) = self.frame_size;
+        let margin = finite(margin).max(0.0);
+        for index in 0..self.tracks.len() {
+            let track = &self.tracks[index];
+            if !track.window_only {
+                continue;
+            }
+            let predicted = self.predicted_corners(track, self.plan.frame);
+            let (mut x0, mut y0, mut x1, mut y1) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
+            for p in predicted.iter().chain(&track.corners) {
+                x0 = x0.min(p.x);
+                y0 = y0.min(p.y);
+                x1 = x1.max(p.x);
+                y1 = y1.max(p.y);
+            }
+            let roi = TrackRoi {
+                x0: (x0 - margin).max(0.0),
+                y0: (y0 - margin).max(0.0),
+                x1: (x1 + margin + 1.0).min(width),
+                y1: (y1 + margin + 1.0).min(height),
+                track: index,
+            };
+            if roi.x1 > roi.x0 && roi.y1 > roi.y0 {
+                self.rois.push(roi);
+            }
+        }
+        self.rois.len()
+    }
+
     /// Marks every track sighted on the current tracked frame window-only:
     /// a window-offset sighting is not yet confirmed by a full search. Call
     /// after [`Self::update`] on a tracked frame. No allocation.

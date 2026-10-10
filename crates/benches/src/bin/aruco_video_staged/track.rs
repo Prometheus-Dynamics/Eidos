@@ -59,8 +59,8 @@ use std::{
 use eidos_aruco::{CornerRefiner, MarkerValidator, QuadDetectionDecoder, dictionary};
 use eidos_core::FrameLease;
 use eidos_detectors::aruco::{
-    FullSearchReason, LossSearch, TagTrackerConfig, TrackedTagArgs, TrackedTagConfig,
-    TrackedTagDetector, TrackedTagOutput, TrackedTagStages,
+    FullSearchReason, LossSearch, TagTrackerConfig, TrackedFrameReport, TrackedTagArgs,
+    TrackedTagConfig, TrackedTagDetector, TrackedTagOutput, TrackedTagStages,
 };
 use eidos_temporal::PredictionMode;
 
@@ -83,6 +83,8 @@ pub(crate) struct TrackArgs {
     /// Motion regime thresholds, px/frame: slow below the first, fast from
     /// the second.
     pub(crate) regime_px: (f32, f32),
+    /// Per-frame detections and reference misses (`--dump-detections`).
+    pub(crate) dump: Option<PathBuf>,
 }
 
 impl Default for TrackArgs {
@@ -95,6 +97,7 @@ impl Default for TrackArgs {
             misses_out: None,
             check: false,
             regime_px: (5.0, 20.0),
+            dump: None,
         }
     }
 }
@@ -102,7 +105,7 @@ impl Default for TrackArgs {
 pub(crate) const TRACK_USAGE: &str = "[--track] [--full-every N[,N...]] [--roi-margin PX] \
 [--roi-margin-side F] [--roi-margin-velocity F] [--max-tracks N] [--max-missed N] [--loss-escalation-change C] [--margin-growth-misses N] [--prediction-horizon N] \
 [--loss-search off|next|same|recover] [--recovery-scale F] [--loss-full-after K] [--end-leaving on|off] [--change-threshold T] [--change-step PX] [--window-offset O] [--full-window-pass on|off] \
-[--prediction velocity|position] [--track-log OUT.csv] [--track-misses OUT.csv] [--track-check] [--regime-px SLOW,FAST]";
+[--prediction velocity|position] [--track-log OUT.csv] [--track-misses OUT.csv] [--track-check] [--regime-px SLOW,FAST] [--dump-detections OUT.csv]";
 
 /// Parses one `--track` option; `false` when `arg` is not one.
 pub(crate) fn parse_track_arg(
@@ -152,6 +155,7 @@ pub(crate) fn parse_track_arg(
         "--change-threshold" => tracking.change_threshold = value(arg)?.parse()?,
         "--change-step" => track.config.change_step = value(arg)?.parse()?,
         "--window-offset" => track.config.window_threshold_offset = value(arg)?.parse()?,
+        "--window-only-margin" => track.config.window_only_margin = value(arg)?.parse()?,
         "--full-window-pass" => {
             track.config.full_window_pass = match value(arg)?.as_str() {
                 "on" => true,
@@ -168,6 +172,7 @@ pub(crate) fn parse_track_arg(
         }
         "--track-log" => track.log = Some(PathBuf::from(value(arg)?)),
         "--track-misses" => track.misses_out = Some(PathBuf::from(value(arg)?)),
+        "--dump-detections" => track.dump = Some(PathBuf::from(value(arg)?)),
         "--regime-px" => {
             let text = value(arg)?;
             let (slow, fast) = text.split_once(',').ok_or("--regime-px takes SLOW,FAST")?;
@@ -300,6 +305,109 @@ impl Flicker {
     }
 }
 
+/// Where a dumped detection was found.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Source {
+    FullSearch,
+    TrackedWindow,
+    /// A widened recovery window, or the offset-7 retry of a missed track's
+    /// window: the detections the recovery pass appended.
+    RecoveryWindow,
+    /// The full-frame window pass over the window-only tracks.
+    WindowOnlyWindow,
+    /// A tracked-pass window of a track missed on earlier frames.
+    DormantWindow,
+}
+
+impl Source {
+    fn name(self) -> &'static str {
+        match self {
+            Self::FullSearch => "full_search",
+            Self::TrackedWindow => "tracked_window",
+            Self::RecoveryWindow => "recovery_window",
+            Self::WindowOnlyWindow => "window_only_window",
+            Self::DormantWindow => "dormant_window",
+        }
+    }
+}
+
+/// What a dump row is.
+#[derive(Clone, Copy, Debug)]
+enum DumpKind {
+    /// One per frame and mode: the frame's full-search flag and reason.
+    Frame,
+    /// A detection of the mode and whether it matches a reference tag.
+    Detection(Source, Option<bool>),
+    /// A reference tag the mode missed: `None` when full search misses it
+    /// too, else the `misses` index of the missed full-search detection on
+    /// it (`usize::MAX` when none was linked).
+    ReferenceMiss(Option<usize>),
+}
+
+/// One `--dump-detections` row.
+#[derive(Clone, Copy, Debug)]
+struct DumpRow {
+    frame: usize,
+    full: Option<&'static str>,
+    kind: DumpKind,
+    id: u32,
+    corners: Corners,
+}
+
+impl DumpRow {
+    fn frame(frame: usize, full: Option<&'static str>) -> Self {
+        Self {
+            frame,
+            full,
+            kind: DumpKind::Frame,
+            id: 0,
+            corners: [[0.0; 2]; 4],
+        }
+    }
+}
+
+fn write_dump_row(
+    out: &mut impl Write,
+    mode: &str,
+    row: &DumpRow,
+    miss_class: &str,
+) -> BoxResult<()> {
+    write!(
+        out,
+        "{},{mode},{},{},",
+        row.frame,
+        u8::from(row.full.is_some()),
+        row.full.unwrap_or("")
+    )?;
+    let (kind, source, in_reference) = match row.kind {
+        DumpKind::Frame => {
+            writeln!(out, "frame,,,,,,,,,,,,")?;
+            return Ok(());
+        }
+        DumpKind::Detection(source, matched) => (
+            "detection",
+            source.name(),
+            matched.map_or("", |m| if m { "1" } else { "0" }),
+        ),
+        DumpKind::ReferenceMiss(_) => ("reference_miss", "", ""),
+    };
+    write!(
+        out,
+        "{kind},{},{source},{miss_class},{in_reference}",
+        row.id
+    )?;
+    for [x, y] in row.corners {
+        write!(out, ",{x:.2},{y:.2}")?;
+    }
+    writeln!(out)?;
+    Ok(())
+}
+
+/// Whether a detection with integer quad `quad` matches one of `tags`.
+fn in_reference(tags: Option<&[ReferenceTag]>, id: u32, quad: &Corners) -> Option<bool> {
+    tags.map(|tags| tags.iter().any(|tag| tag.id == id && tag.near(quad)))
+}
+
 /// Per-id presence bookkeeping of one tracked detector.
 #[derive(Default)]
 struct TagState {
@@ -367,6 +475,10 @@ struct Tracked {
     frame_misses: Vec<(u32, [f32; 2], usize)>,
     flicker: Flicker,
     flickers: usize,
+    /// `--dump-detections` rows, and the tracks (key, missed) before the
+    /// current frame.
+    dump: Vec<DumpRow>,
+    tracks_before: Vec<(u64, u32)>,
     /// Full-search frames that ran the window pass; its windows and added
     /// detections.
     window_frames: usize,
@@ -405,6 +517,9 @@ pub(crate) struct TrackBench {
     /// Full search at the window offset, run with `--track-check` for
     /// check (i).
     window_pipeline: Option<Pipeline>,
+    dump_path: Option<PathBuf>,
+    /// Full search's `--dump-detections` rows.
+    full_dump: Vec<DumpRow>,
 }
 
 impl TrackBench {
@@ -461,6 +576,8 @@ impl TrackBench {
                     reference_tags: [0; 4],
                     reference_misses: Vec::new(),
                     frame_misses: Vec::new(),
+                    dump: Vec::new(),
+                    tracks_before: Vec::new(),
                     flicker: Flicker::default(),
                     flickers: 0,
                     window_frames: 0,
@@ -503,6 +620,8 @@ impl TrackBench {
             reference_ms: Default::default(),
             speeds: Vec::new(),
             window_pipeline,
+            dump_path: track.dump.clone(),
+            full_dump: Vec::new(),
         })
     }
 
@@ -585,7 +704,22 @@ impl TrackBench {
             }
             _ => None,
         };
+        let dump = score && self.dump_path.is_some();
+        if dump {
+            self.dump_full(index, pipeline, &full, tags);
+        }
         for tracked in &mut self.tracked {
+            if dump {
+                tracked.tracks_before.clear();
+                tracked.tracks_before.extend(
+                    tracked
+                        .detector
+                        .tracker()
+                        .tracks()
+                        .iter()
+                        .map(|t| (t.key, t.missed)),
+                );
+            }
             let start = Instant::now();
             let report = tracked
                 .detector
@@ -658,8 +792,12 @@ impl TrackBench {
                 report.plan.full_search.is_none(),
                 window_full.as_deref(),
             );
+            if dump {
+                tracked.dump_detections(index, &report, tags);
+            }
             if let Some(tags) = tags {
-                tracked.score_reference(tags, pipeline, r);
+                let reason = dump.then(|| report.plan.full_search.map(FullSearchReason::name));
+                tracked.score_reference(index, tags, pipeline, r, reason);
             }
             if let Some(out) = self.log.as_mut() {
                 writeln!(
@@ -699,6 +837,9 @@ impl TrackBench {
             }
             None => None,
         };
+        if let Some(path) = &self.dump_path {
+            self.write_dump(path)?;
+        }
         for tracked in &mut self.tracked {
             tracked.print(frames, self.level_pixels);
             tracked.print_breakdown(self.frame_size, misses_out.as_mut())?;
@@ -731,6 +872,138 @@ impl TrackBench {
             return Err(failures.join("; ").into());
         }
         Ok(())
+    }
+}
+
+impl TrackBench {
+    /// Full search's dump rows of one frame: its detections and the
+    /// reference tags it missed.
+    fn dump_full(
+        &mut self,
+        index: usize,
+        pipeline: &Pipeline,
+        full: &[Detection],
+        tags: Option<&[ReferenceTag]>,
+    ) {
+        const REASON: Option<&str> = Some("every_frame");
+        let kept = &pipeline.validated.kept.items;
+        self.full_dump.push(DumpRow::frame(index, REASON));
+        for (detection, f) in kept.iter().zip(full) {
+            let quad = super::corners_f32(&detection.quad);
+            self.full_dump.push(DumpRow {
+                frame: index,
+                full: REASON,
+                kind: DumpKind::Detection(
+                    Source::FullSearch,
+                    in_reference(tags, detection.id, &quad),
+                ),
+                id: detection.id,
+                corners: f.refined,
+            });
+        }
+        for tag in tags.unwrap_or(&[]) {
+            let found = kept
+                .iter()
+                .any(|d| d.id == tag.id && tag.near(&super::corners_f32(&d.quad)));
+            if !found {
+                self.full_dump.push(DumpRow {
+                    frame: index,
+                    full: REASON,
+                    kind: DumpKind::ReferenceMiss(None),
+                    id: tag.id,
+                    corners: tag.corners,
+                });
+            }
+        }
+    }
+
+    fn write_dump(&self, path: &PathBuf) -> BoxResult<()> {
+        let mut out = BufWriter::new(fs::File::create(path)?);
+        writeln!(
+            out,
+            "frame,mode,full_search,reason,kind,id,source,miss_class,in_reference,x0,y0,x1,y1,x2,y2,x3,y3"
+        )?;
+        for row in &self.full_dump {
+            let class = match row.kind {
+                DumpKind::ReferenceMiss(_) => "detection",
+                DumpKind::Frame | DumpKind::Detection(..) => "",
+            };
+            write_dump_row(&mut out, "full", row, class)?;
+        }
+        for tracked in &self.tracked {
+            let mode = format!("every_{}", tracked.every);
+            for row in &tracked.dump {
+                let class = match row.kind {
+                    DumpKind::Frame | DumpKind::Detection(..) => "",
+                    DumpKind::ReferenceMiss(None) => "detection",
+                    DumpKind::ReferenceMiss(Some(k)) => tracked
+                        .misses
+                        .get(k)
+                        .map_or("other", |event| tracked.miss_class(event).name()),
+                };
+                write_dump_row(&mut out, &mode, row, class)?;
+            }
+        }
+        out.flush()?;
+        Ok(())
+    }
+}
+
+impl Tracked {
+    /// This frame's dump rows of the tracked output. A full-search frame's
+    /// detections are full search's, then the window-only pass's (appended
+    /// after `report.full_detections`). On a tracked frame the recovery pass
+    /// (which is also the offset-7 retry) appends its `report.recovered`
+    /// detections last; a tracked-pass detection whose track was missed
+    /// before this frame is from a dormant window.
+    fn dump_detections(
+        &mut self,
+        index: usize,
+        report: &TrackedFrameReport,
+        tags: Option<&[ReferenceTag]>,
+    ) {
+        let reason = report.plan.full_search.map(FullSearchReason::name);
+        self.dump.push(DumpRow::frame(index, reason));
+        let out = &self.out;
+        let kept = &out.validated.kept.items;
+        let full_frame = report.plan.full_search.is_some();
+        let recovered_from = kept.len().saturating_sub(report.recovered);
+        let tracks = self.detector.tracker().tracks();
+        for (k, detection) in kept.iter().enumerate() {
+            let refined = out.refined.items[k].corners;
+            let source = if full_frame {
+                if k < report.full_detections {
+                    Source::FullSearch
+                } else {
+                    Source::WindowOnlyWindow
+                }
+            } else if k >= recovered_from {
+                Source::RecoveryWindow
+            } else {
+                let dormant = tracks
+                    .iter()
+                    .find(|t| {
+                        t.id == detection.id
+                            && t.last_seen == report.plan.frame
+                            && t.corners == refined
+                    })
+                    .and_then(|t| self.tracks_before.iter().find(|(key, _)| *key == t.key))
+                    .is_some_and(|(_, missed)| *missed > 0);
+                if dormant {
+                    Source::DormantWindow
+                } else {
+                    Source::TrackedWindow
+                }
+            };
+            let quad = super::corners_f32(&detection.quad);
+            self.dump.push(DumpRow {
+                frame: index,
+                full: reason,
+                kind: DumpKind::Detection(source, in_reference(tags, detection.id, &quad)),
+                id: detection.id,
+                corners: refined.map(|p| [p.x, p.y]),
+            });
+        }
     }
 }
 
@@ -964,7 +1237,16 @@ impl Tracked {
     /// the full-search scorer does (same id, centre within
     /// `MATCH_RADIUS_RATE` of the tag's side, on the integer quads), and
     /// links each missed tag to the missed full-search detection on it.
-    fn score_reference(&mut self, tags: &[ReferenceTag], pipeline: &Pipeline, r: usize) {
+    /// With `dump` (the frame's full-search reason), the missed tags join
+    /// the dump.
+    fn score_reference(
+        &mut self,
+        index: usize,
+        tags: &[ReferenceTag],
+        pipeline: &Pipeline,
+        r: usize,
+        dump: Option<Option<&'static str>>,
+    ) {
         for d in &self.out.validated.kept.items {
             let corners = super::corners_f32(&d.quad);
             if !tags.iter().any(|tag| tag.id == d.id && tag.near(&corners)) {
@@ -1001,14 +1283,24 @@ impl Tracked {
                         .map(|(_, _, k)| *k)
                 })
                 .flatten();
+            let full_miss = if full {
+                full_miss.or(Some(usize::MAX))
+            } else {
+                None
+            };
             self.reference_misses.push(RefMiss {
                 regime: r,
-                full_miss: if full {
-                    full_miss.or(Some(usize::MAX))
-                } else {
-                    None
-                },
+                full_miss,
             });
+            if let Some(reason) = dump {
+                self.dump.push(DumpRow {
+                    frame: index,
+                    full: reason,
+                    kind: DumpKind::ReferenceMiss(full_miss),
+                    id: tag.id,
+                    corners: tag.corners,
+                });
+            }
         }
     }
 

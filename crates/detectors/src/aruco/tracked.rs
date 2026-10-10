@@ -125,6 +125,10 @@ pub struct TrackedTagConfig {
     /// `window_threshold_offset` and add the detections full search did
     /// not report, so a held tag does not drop out on full-search frames.
     pub full_window_pass: bool,
+    /// Margin, full-frame pixels, of the window-only pass's tight windows
+    /// around the window-only tracks' predicted corners
+    /// ([`TagTracker::fill_tight_window_rois`]).
+    pub window_only_margin: f32,
 }
 
 impl TrackedTagConfig {
@@ -136,6 +140,7 @@ impl TrackedTagConfig {
         change_step: 8,
         window_threshold_offset: 3,
         full_window_pass: false,
+        window_only_margin: 12.0,
     };
 }
 
@@ -191,6 +196,9 @@ pub struct TrackedFrameReport {
     pub recovery_rois: usize,
     /// Detections the recovery pass added.
     pub recovered: usize,
+    /// On a full-search frame, the full search's detections (before the
+    /// window pass joins its own; the window pass's detections come last).
+    pub full_detections: usize,
     /// A full-search frame ran the window pass ([`TrackedTagConfig::full_window_pass`]).
     pub full_window_pass: bool,
     /// Windows of the full-search window pass (after merging).
@@ -211,6 +219,7 @@ pub struct TrackedFrameReport {
 pub struct TrackedTagDetector {
     search: TrackWindowSearch,
     full_window_pass: bool,
+    window_only_margin: f32,
     decoder: QuadDetectionDecoder,
     validator: MarkerValidator,
     refiner: CornerRefiner,
@@ -240,6 +249,7 @@ impl TrackedTagDetector {
         Self {
             search: TrackWindowSearch::new(stages.mask, window_mask, stages.quads, max_tracks),
             full_window_pass: config.full_window_pass,
+            window_only_margin: config.window_only_margin,
             decoder: stages.decoder,
             validator: stages.validator,
             refiner: stages.refiner,
@@ -358,11 +368,11 @@ impl TrackedTagDetector {
             );
             // The full search's detections; the window pass below adds to them.
             self.decode_subpixel(args.frame, out)?;
+            report.full_detections = out.validated.kept.items.len();
             self.full_pairs.clear();
             self.full_pairs.extend(detection_pairs(out));
             if self.full_window_pass
-                && self.tracker.fill_predicted_rois() > 0
-                && self.tracker.retain_window_only_rois() > 0
+                && self.tracker.fill_tight_window_rois(self.window_only_margin) > 0
             {
                 // Only the tracks whose sightings are window-offset only,
                 // in their predicted windows at the window offset: their

@@ -520,6 +520,7 @@ impl TrackedDetectConfig {
             // The full-search window pass is a detector option (bench flag),
             // not a graph port: the group does not carry the bit it needs.
             full_window_pass: false,
+            window_only_margin: TrackedTagConfig::DEFAULT.window_only_margin,
         }
     }
 
