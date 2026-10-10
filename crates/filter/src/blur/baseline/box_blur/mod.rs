@@ -1279,6 +1279,14 @@ fn box_3tap_vertical_row(
     if super::neon::box_3tap_vertical_row_u16(row0, row1, row2, dst, width) {
         return vector(CvBackendKind::Neon);
     }
+    #[cfg(all(
+        not(all(feature = "neon", target_arch = "aarch64")),
+        feature = "x86",
+        any(target_arch = "x86", target_arch = "x86_64")
+    ))]
+    if let Some(backend) = super::x86::box_3tap_vertical_row_u16(row0, row1, row2, dst, width) {
+        return vector(backend);
+    }
     #[cfg(feature = "simd")]
     {
         eidos_frame::row_kernels::simd::vertical_box_3tap_u16_to_u8(

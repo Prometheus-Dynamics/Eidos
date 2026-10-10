@@ -2,17 +2,17 @@
 
 #[cfg(target_arch = "x86")]
 use core::arch::x86::{
-    __m128i, __m256i, _mm_add_epi16, _mm_and_si128, _mm_loadu_si128, _mm_packus_epi16,
-    _mm_set1_epi16, _mm_setzero_si128, _mm_slli_epi16, _mm_srli_epi16, _mm_storel_epi64,
-    _mm_storeu_si128, _mm_unpackhi_epi8, _mm_unpacklo_epi8, _mm256_add_epi16,
+    __m128i, __m256i, _mm_add_epi16, _mm_and_si128, _mm_loadu_si128, _mm_mulhi_epu16,
+    _mm_packus_epi16, _mm_set1_epi16, _mm_setzero_si128, _mm_slli_epi16, _mm_srli_epi16,
+    _mm_storel_epi64, _mm_storeu_si128, _mm_unpackhi_epi8, _mm_unpacklo_epi8, _mm256_add_epi16,
     _mm256_castsi256_si128, _mm256_cvtepu8_epi16, _mm256_extracti128_si256, _mm256_loadu_si256,
     _mm256_set1_epi16, _mm256_slli_epi16, _mm256_srli_epi16, _mm256_storeu_si256,
 };
 #[cfg(target_arch = "x86_64")]
 use core::arch::x86_64::{
-    __m128i, __m256i, _mm_add_epi16, _mm_and_si128, _mm_loadu_si128, _mm_packus_epi16,
-    _mm_set1_epi16, _mm_setzero_si128, _mm_slli_epi16, _mm_srli_epi16, _mm_storel_epi64,
-    _mm_storeu_si128, _mm_unpackhi_epi8, _mm_unpacklo_epi8, _mm256_add_epi16,
+    __m128i, __m256i, _mm_add_epi16, _mm_and_si128, _mm_loadu_si128, _mm_mulhi_epu16,
+    _mm_packus_epi16, _mm_set1_epi16, _mm_setzero_si128, _mm_slli_epi16, _mm_srli_epi16,
+    _mm_storel_epi64, _mm_storeu_si128, _mm_unpackhi_epi8, _mm_unpacklo_epi8, _mm256_add_epi16,
     _mm256_castsi256_si128, _mm256_cvtepu8_epi16, _mm256_extracti128_si256, _mm256_loadu_si256,
     _mm256_set1_epi16, _mm256_slli_epi16, _mm256_srli_epi16, _mm256_storeu_si256,
 };
@@ -304,6 +304,53 @@ unsafe fn gaussian_3tap_vertical_row_u16_avx2(
     }
 }
 
+/// One output row of the 3x3 box blur's vertical pass: `(sum + 4) / 9` of
+/// three horizontal sums, computed as `((sum + 4) * 7282) >> 16`, which is
+/// exact for every rounded 3x3 box sum (0..=2299). The backend that wrote
+/// the row, or `None` without SSE2.
+pub(crate) fn box_3tap_vertical_row_u16(
+    row0: &[u16],
+    row1: &[u16],
+    row2: &[u16],
+    dst: &mut [u8],
+    width: usize,
+) -> Option<eidos_core::CvBackendKind> {
+    if !eidos_core::detected_x86_features().supports(eidos_core::X86Feature::Sse2) {
+        return None;
+    }
+    let len = width
+        .min(row0.len())
+        .min(row1.len())
+        .min(row2.len())
+        .min(dst.len());
+    unsafe { box_3tap_vertical_row_u16_sse2(&row0[..len], &row1[..len], &row2[..len], dst) };
+    Some(eidos_core::CvBackendKind::X86Sse2)
+}
+
+#[target_feature(enable = "sse2")]
+unsafe fn box_3tap_vertical_row_u16_sse2(row0: &[u16], row1: &[u16], row2: &[u16], dst: &mut [u8]) {
+    let len = dst.len();
+    let zero = _mm_setzero_si128();
+    let round = _mm_set1_epi16(4);
+    // ceil(2^16 / 9); `mulhi` keeps the high half of each 16x16 product.
+    let reciprocal = _mm_set1_epi16(7_282);
+    let mut x = 0usize;
+    while x + 8 <= len {
+        let a = unsafe { _mm_loadu_si128(row0.as_ptr().add(x) as *const __m128i) };
+        let b = unsafe { _mm_loadu_si128(row1.as_ptr().add(x) as *const __m128i) };
+        let c = unsafe { _mm_loadu_si128(row2.as_ptr().add(x) as *const __m128i) };
+        let sum = _mm_add_epi16(_mm_add_epi16(a, b), _mm_add_epi16(c, round));
+        let divided = _mm_mulhi_epu16(sum, reciprocal);
+        let packed = _mm_packus_epi16(divided, zero);
+        unsafe { _mm_storel_epi64(dst.as_mut_ptr().add(x) as *mut __m128i, packed) };
+        x += 8;
+    }
+    while x < len {
+        dst[x] = (((row0[x] + row1[x] + row2[x] + 4) as u32 * 7_282) >> 16) as u8;
+        x += 1;
+    }
+}
+
 #[target_feature(enable = "sse2")]
 unsafe fn gaussian_3tap_vertical_row_u16_sse2(
     row0: &[u16],
@@ -404,6 +451,24 @@ mod tests {
             let mut actual = vec![0; width];
             assert!(box_3tap_horizontal_row_u16(&row, width, &mut actual));
             assert_eq!(actual, box_horizontal_oracle(&row), "width {width}");
+        }
+    }
+
+    #[test]
+    fn x86_box_3tap_vertical_row_matches_scalar_tail_widths() {
+        if !eidos_core::detected_x86_features().supports(eidos_core::X86Feature::Sse2) {
+            return;
+        }
+        for width in [0, 1, 2, 7, 8, 9, 15, 16, 17, 31, 32, 33, 65, 1281] {
+            let row0: Vec<u16> = (0..width).map(|x| ((x * 97 + 11) % 766) as u16).collect();
+            let row1: Vec<u16> = (0..width).map(|x| ((x * 131 + 3) % 766) as u16).collect();
+            let row2: Vec<u16> = (0..width).map(|x| ((x * 193 + 17) % 766) as u16).collect();
+            let mut actual = vec![0; width];
+            assert!(box_3tap_vertical_row_u16(&row0, &row1, &row2, &mut actual, width).is_some());
+            let expected: Vec<u8> = (0..width)
+                .map(|x| ((row0[x] + row1[x] + row2[x] + 4) / 9) as u8)
+                .collect();
+            assert_eq!(actual, expected, "width {width}");
         }
     }
 
