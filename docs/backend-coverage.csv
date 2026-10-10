@@ -87,14 +87,14 @@ aruco,sample_bit_grid,YUYV,R8,derived-luma,portable-simd,inapplicable,composes p
 aruco,sample_bit_grid,YUYV,R8,derived-luma,x86,inapplicable,composes pixel operations from other crates; its own loops decode quads and bits rather than process frames
 aruco,sample_bit_grid,YUYV,R8,derived-luma,neon,inapplicable,composes pixel operations from other crates; its own loops decode quads and bits rather than process frames
 aruco,sample_bit_grid,YUYV,R8,derived-luma,rayon,inapplicable,composes pixel operations from other crates; its own loops decode quads and bits rather than process frames
+calibration,calibrate_camera,R8,R8,native,portable-simd,inapplicable,camera and pose solvers over point sets; no pixel kernel
+calibration,calibrate_camera,R8,R8,native,x86,inapplicable,camera and pose solvers over point sets; no pixel kernel
+calibration,calibrate_camera,R8,R8,native,neon,inapplicable,camera and pose solvers over point sets; no pixel kernel
+calibration,calibrate_camera,R8,R8,native,rayon,inapplicable,camera and pose solvers over point sets; no pixel kernel
 calibration,estimate_pose,R8,R8,native,portable-simd,inapplicable,camera and pose solvers over point sets; no pixel kernel
 calibration,estimate_pose,R8,R8,native,x86,inapplicable,camera and pose solvers over point sets; no pixel kernel
 calibration,estimate_pose,R8,R8,native,neon,inapplicable,camera and pose solvers over point sets; no pixel kernel
 calibration,estimate_pose,R8,R8,native,rayon,inapplicable,camera and pose solvers over point sets; no pixel kernel
-calibration,solve_camera_calibration,R8,R8,native,portable-simd,inapplicable,camera and pose solvers over point sets; no pixel kernel
-calibration,solve_camera_calibration,R8,R8,native,x86,inapplicable,camera and pose solvers over point sets; no pixel kernel
-calibration,solve_camera_calibration,R8,R8,native,neon,inapplicable,camera and pose solvers over point sets; no pixel kernel
-calibration,solve_camera_calibration,R8,R8,native,rayon,inapplicable,camera and pose solvers over point sets; no pixel kernel
 calibration,solve_fixed_intrinsics,R8,R8,native,portable-simd,inapplicable,camera and pose solvers over point sets; no pixel kernel
 calibration,solve_fixed_intrinsics,R8,R8,native,x86,inapplicable,camera and pose solvers over point sets; no pixel kernel
 calibration,solve_fixed_intrinsics,R8,R8,native,neon,inapplicable,camera and pose solvers over point sets; no pixel kernel

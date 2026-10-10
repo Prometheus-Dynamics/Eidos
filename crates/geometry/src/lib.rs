@@ -104,7 +104,7 @@ pub use types::{
     ThresholdOuterSideLineArgs, ThresholdOuterSideLineCleanArgs, ThresholdOuterSideLineCleanConfig,
     ThresholdOuterSideLineCleanReport, ThresholdOuterSideLineCleanScratch,
     ThresholdOuterSideLineCleaner, ThresholdOuterSideLineConfig, ThresholdOuterSideLineFinder,
-    ThresholdOuterSideLineReport, ThresholdOuterSideLineScratch, UndistortArgs, WarpAffineArgs,
+    ThresholdOuterSideLineReport, ThresholdOuterSideLineScratch, WarpAffineArgs,
     WarpAffineWindowArgs, WarpPerspectiveArgs, WarpPerspectiveWindowArgs,
     WeightedAlignedBandSplitArgs, WeightedAlignedBandSplitCleanArgs,
     WeightedAlignedBandSplitCleanConfig, WeightedAlignedBandSplitCleanReport,

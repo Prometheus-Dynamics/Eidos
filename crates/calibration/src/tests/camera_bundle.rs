@@ -130,3 +130,16 @@ fn bundle_recovers_pinhole_intrinsics_and_distortion() {
 fn bundle_recovers_fisheye_intrinsics_and_distortion() {
     check_recovery(LensModel::Fisheye, 0.05, 0.01);
 }
+
+#[test]
+fn calibrate_camera_rejects_too_few_views() {
+    let err = calibrate_camera(&[], CameraCalibrationConfig::default()).expect_err("missing views");
+
+    assert_eq!(
+        err,
+        CalibrationSolveError::InsufficientViews {
+            required: 3,
+            provided: 0,
+        }
+    );
+}

@@ -123,17 +123,6 @@ pub struct CameraCalibration {
     pub lens_model: LensModel,
 }
 
-#[derive(Clone, Debug, PartialEq)]
-#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
-pub struct CalibrationOutputReport {
-    pub schema_version: u32,
-    pub calibration: CameraCalibration,
-    pub views: usize,
-    pub total_points: usize,
-    pub rms_reprojection_error: f64,
-    pub warnings: Vec<String>,
-}
-
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 pub struct ProjectionJacobian {
@@ -301,19 +290,6 @@ pub struct HomographyDegeneracyReport {
 pub struct HomographyDecomposition {
     pub pose: DevicePose,
     pub plane_normal: Point3,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum FrameUndistortInterpolation {
-    Nearest,
-    Linear,
-}
-
-pub struct FrameUndistortArgs<'a, F> {
-    pub src: &'a F,
-    pub dst: &'a mut F,
-    pub calibration: CameraCalibration,
-    pub interpolation: FrameUndistortInterpolation,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -509,58 +485,12 @@ pub struct CameraCalibrationSolvePlan {
     pub diagnostics: SolverDiagnostics,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
-#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
-pub struct CameraCalibrationSolveConfig {
-    pub min_views: usize,
-    pub min_points_per_view: usize,
-    pub estimate_skew: bool,
-    pub undistort_iters: u8,
-    pub lens_model: LensModel,
-}
-
-impl Default for CameraCalibrationSolveConfig {
-    fn default() -> Self {
-        Self {
-            min_views: 1,
-            min_points_per_view: 4,
-            estimate_skew: true,
-            undistort_iters: 5,
-            lens_model: LensModel::Pinhole,
-        }
-    }
-}
-
-#[derive(Clone, Debug, PartialEq)]
-#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
-pub struct CameraCalibrationSolveResult {
-    pub calibration: CameraCalibration,
-    pub diagnostics: SolverDiagnostics,
-    pub report: CalibrationOutputReport,
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 pub enum CharucoHandoffBoundary {
     DetectorProducesCornersAndIds,
     ArucoOwnsMarkerDecode,
     CalibrationOwnsBoardGeometryAndPose,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
-pub enum MapCoordinateKind {
-    SourcePixel,
-    NormalizedCamera,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
-pub struct UndistortMap {
-    pub width: u32,
-    pub height: u32,
-    pub kind: MapCoordinateKind,
-    pub points: Vec<Point2>,
 }
 
 #[derive(Clone, Debug, PartialEq)]

@@ -173,7 +173,7 @@ pub(crate) fn is_benchmarkable(
                 | ("detectors", "detect_aruco")
                 | ("detectors", "run_pipeline")
                 | ("calibration", "solve_fixed_intrinsics")
-                | ("calibration", "solve_camera_calibration")
+                | ("calibration", "calibrate_camera")
                 | ("calibration", "undistort_map")
                 | ("calibration", "estimate_pose")
                 | ("calibration", "solve_stereo")

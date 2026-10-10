@@ -94,10 +94,6 @@ Partial boards and occluded markers give the corners that are visible.
   make one `CalibrationView` per image, and `chessboard_observation` gives the
   existing `CheckerboardObservation` for a full chessboard.
 
-`solve_camera_calibration` is unchanged. It is a baseline (affine
-initialisation, distortion left at zero, no bundle adjustment), kept for the
-benches and its tests.
-
 ## Measured accuracy (synthetic renders, `cargo test -p eidos-detectors calibration_target`)
 
 Renders are 640 x 480, 4x4 supersampled through the camera's own lens model,

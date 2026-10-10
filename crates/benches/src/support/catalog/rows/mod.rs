@@ -625,7 +625,7 @@ pub(crate) fn append_sampling_catalog_paths(rows: &mut Vec<SupportMatrixRow>) {
 pub(crate) fn append_calibration_catalog_paths(rows: &mut Vec<SupportMatrixRow>) {
     for operation in [
         "solve_fixed_intrinsics",
-        "solve_camera_calibration",
+        "calibrate_camera",
         "undistort_map",
         "estimate_pose",
         "solve_stereo",

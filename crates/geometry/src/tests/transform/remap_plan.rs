@@ -1,9 +1,7 @@
 use super::*;
 
 #[test]
-fn remap_and_undistort_contracts_are_destination_required() {
-    struct CalibrationStub;
-
+fn remap_contract_is_destination_required() {
     let src = FrameFixture::new(FixtureSize {
         width: 1,
         height: 1,
@@ -16,14 +14,7 @@ fn remap_and_undistort_contracts_are_destination_required() {
     })
     .build()
     .expect("remap dst");
-    let mut undistort_dst = FrameFixture::new(FixtureSize {
-        width: 1,
-        height: 1,
-    })
-    .build()
-    .expect("undistort dst");
     let map = [PointF { x: 0.0, y: 0.0 }];
-    let calibration = CalibrationStub;
 
     let remap = RemapArgs {
         src: &src,
@@ -33,14 +24,6 @@ fn remap_and_undistort_contracts_are_destination_required() {
         border: BorderMode::Clamp,
     };
     assert_eq!(remap.map[0], PointF { x: 0.0, y: 0.0 });
-
-    let undistort = UndistortArgs {
-        src: &src,
-        dst: &mut undistort_dst,
-        calibration: &calibration,
-        interpolation: Interpolation::Linear,
-    };
-    assert!(matches!(undistort.interpolation, Interpolation::Linear));
 }
 
 #[test]

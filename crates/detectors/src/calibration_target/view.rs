@@ -4,8 +4,8 @@
 //! image, with the board's object `(x, y)` in metres and the detected pixel
 //! of every corner that was found. The views feed
 //! [`eidos_calibration::calibrate_camera`] for either lens model. A full
-//! chessboard view also converts to the solver's [`CheckerboardObservation`]
-//! for [`eidos_calibration::solve_camera_calibration`].
+//! chessboard view also converts to the calibration crate's
+//! [`CheckerboardObservation`].
 
 use super::{CharucoBoard, CharucoDetection, ChessboardBoard, ChessboardDetection};
 use eidos_calibration::{

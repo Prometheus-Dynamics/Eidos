@@ -1,8 +1,8 @@
 use crate::{
     CalibrationSolveError, CalibrationView, CameraCalibration, FundamentalMatrix3,
-    MultiCameraCalibrationPlan, PixelCoordinate, Point2, Se3Transform, StereoCalibrationPlan,
-    StereoCalibrationProblem, StereoCalibrationStep, StereoCameraModel, StereoObservationPair,
-    StereoSolvePlan, Translation3, UndistortMap, generate_undistort_map, se3_identity,
+    MultiCameraCalibrationPlan, NewCamera, PixelCoordinate, Point2, Se3Transform,
+    StereoCalibrationPlan, StereoCalibrationProblem, StereoCalibrationStep, StereoCameraModel,
+    StereoObservationPair, StereoSolvePlan, Translation3, UndistortRemap, se3_identity,
 };
 #[allow(unused_imports)]
 use eidos_core::prelude::*;
@@ -188,10 +188,11 @@ pub fn generate_stereo_rectify_maps(
     width: u32,
     height: u32,
     model: &StereoCameraModel,
-) -> Option<(UndistortMap, UndistortMap)> {
+) -> Option<(UndistortRemap, UndistortRemap)> {
+    let size = (width, height);
     Some((
-        generate_undistort_map(width, height, model.left)?,
-        generate_undistort_map(width, height, model.right)?,
+        UndistortRemap::build(&model.left, size, size, NewCamera::Same)?,
+        UndistortRemap::build(&model.right, size, size, NewCamera::Same)?,
     ))
 }
 

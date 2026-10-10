@@ -1736,7 +1736,7 @@ must be explicit; silent scalar fallback is not backend coverage.
 
 - aruco (4): `decode_quad`, `detect_and_decode_quads`, `estimate_tag_pose`,
   `sample_bit_grid`.
-- calibration (5): `estimate_pose`, `solve_camera_calibration`,
+- calibration (5): `calibrate_camera`, `estimate_pose`,
   `solve_fixed_intrinsics`, `solve_stereo`, `undistort_map`.
 - color (12): `alpha_premultiply`, `alpha_unpremultiply`, `apply_mask`,
   `bayer_demosaic_to_rgb`, `bayer_to_luma`, `histogram_color`,

@@ -267,8 +267,78 @@ pub(crate) fn synthetic_planar_pairs() -> Vec<eidos_calibration::CalibrationPoin
         .collect()
 }
 
-pub(crate) fn synthetic_calibration_view() -> eidos_calibration::CalibrationView {
-    eidos_calibration::CalibrationView::new(synthetic_planar_pairs())
+/// Three planar views of a 4 x 4 grid (25 mm spacing) rendered through the
+/// synthetic camera from three poses, enough for `calibrate_camera`.
+pub(crate) fn synthetic_calibration_views(
+    size: BenchFrameSize,
+) -> Vec<eidos_calibration::CalibrationView> {
+    let calibration = synthetic_calibration(size);
+    let grid: Vec<eidos_calibration::Point2> = (0..16)
+        .map(|i| eidos_calibration::Point2 {
+            x: (i % 4) as f64 * 0.025,
+            y: (i / 4) as f64 * 0.025,
+        })
+        .collect();
+    let poses = [
+        (
+            eidos_calibration::RodriguesVector {
+                x: 0.10,
+                y: 0.00,
+                z: 0.00,
+            },
+            eidos_calibration::Translation3 {
+                x: -0.03,
+                y: -0.03,
+                z: 0.50,
+            },
+        ),
+        (
+            eidos_calibration::RodriguesVector {
+                x: 0.00,
+                y: -0.15,
+                z: 0.05,
+            },
+            eidos_calibration::Translation3 {
+                x: -0.02,
+                y: -0.01,
+                z: 0.60,
+            },
+        ),
+        (
+            eidos_calibration::RodriguesVector {
+                x: 0.12,
+                y: 0.08,
+                z: -0.10,
+            },
+            eidos_calibration::Translation3 {
+                x: -0.01,
+                y: -0.02,
+                z: 0.55,
+            },
+        ),
+    ];
+    poses
+        .into_iter()
+        .map(|(rvec, t)| {
+            let r = eidos_calibration::rodrigues_to_matrix(rvec).m;
+            let points = grid
+                .iter()
+                .filter_map(|&object| {
+                    let cam = eidos_calibration::Point3 {
+                        x: r[0][0] * object.x + r[0][1] * object.y + t.x,
+                        y: r[1][0] * object.x + r[1][1] * object.y + t.y,
+                        z: r[2][0] * object.x + r[2][1] * object.y + t.z,
+                    };
+                    let px = eidos_calibration::project_camera_point(cam, calibration)?;
+                    Some(eidos_calibration::CalibrationPointPair {
+                        object,
+                        image: eidos_calibration::Point2 { x: px.u, y: px.v },
+                    })
+                })
+                .collect();
+            eidos_calibration::CalibrationView::new(points)
+        })
+        .collect()
 }
 
 pub(crate) fn synthetic_observations() -> Vec<eidos_temporal::StructuredObservation> {

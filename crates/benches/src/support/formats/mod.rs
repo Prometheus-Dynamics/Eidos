@@ -305,7 +305,9 @@ pub(crate) fn operation_method(crate_name: &str, operation: &str) -> &'static st
         ("sampling", "sample_remap") => "nearest-neighbor luma remap sampling",
         ("sampling", "sample_remap_linear") => "bilinear luma remap sampling",
         ("calibration", "solve_fixed_intrinsics") => "fixed-intrinsics calibration solve",
-        ("calibration", "solve_camera_calibration") => "camera calibration normal-equation solve",
+        ("calibration", "calibrate_camera") => {
+            "camera calibration: Zhang initialisation and bundle adjustment"
+        }
         ("calibration", "undistort_map") => "Brown-Conrady undistort map generation",
         ("calibration", "estimate_pose") => "planar pose estimation solve",
         ("calibration", "solve_stereo") => "stereo baseline parameter solve",

@@ -135,17 +135,6 @@ pub struct WarpPerspectiveWindowArgs<'a> {
     pub border: BorderMode,
 }
 
-/// Destination-required undistort contract consumed by calibration outputs.
-///
-/// The actual calibration model lives in `eidos-calibration`; geometry only
-/// owns the frame-to-frame contract and interpolation policy.
-pub struct UndistortArgs<'a, C> {
-    pub src: &'a FrameLease,
-    pub dst: &'a mut FrameLease,
-    pub calibration: &'a C,
-    pub interpolation: Interpolation,
-}
-
 pub struct RotateArgs<'a> {
     pub src: &'a FrameLease,
     pub dst: &'a mut FrameLease,

@@ -7,11 +7,7 @@ pub(crate) fn run_calibration_catalog_row(
     let setup_start = Instant::now();
     let calibration = synthetic_calibration(size);
     let (objects, images) = synthetic_calibration_points();
-    let views = vec![
-        synthetic_calibration_view(),
-        synthetic_calibration_view(),
-        synthetic_calibration_view(),
-    ];
+    let views = synthetic_calibration_views(size);
     let setup_elapsed_ns = setup_start.elapsed().as_nanos();
     let start = Instant::now();
     let mut checksum = 0u64;
@@ -26,14 +22,14 @@ pub(crate) fn run_calibration_catalog_row(
                 );
             }
         }
-        "solve_camera_calibration" => {
+        "calibrate_camera" => {
             for _ in 0..iterations {
                 checksum = checksum.saturating_add(
-                    eidos_calibration::solve_camera_calibration(
+                    eidos_calibration::calibrate_camera(
                         &views,
-                        eidos_calibration::CameraCalibrationSolveConfig::default(),
+                        eidos_calibration::CameraCalibrationConfig::default(),
                     )
-                    .map(|r| r.report.total_points as u64)
+                    .map(|fit| fit.poses.len() as u64)
                     .unwrap_or(0),
                 );
             }
@@ -41,10 +37,11 @@ pub(crate) fn run_calibration_catalog_row(
         "undistort_map" => {
             for _ in 0..iterations {
                 checksum = checksum.saturating_add(
-                    eidos_calibration::generate_undistort_map(
-                        size.width.min(256),
-                        size.height.min(256),
-                        calibration,
+                    eidos_calibration::UndistortRemap::build(
+                        &calibration,
+                        (size.width.min(256), size.height.min(256)),
+                        (size.width.min(256), size.height.min(256)),
+                        eidos_calibration::NewCamera::Same,
                     )
                     .map(|m| m.points.len() as u64)
                     .unwrap_or(0),

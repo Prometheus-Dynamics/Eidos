@@ -1,16 +1,12 @@
 use crate::{
-    CalibrationEvalReport, CalibrationOutputReport, CalibrationPointPair, CalibrationView,
-    CameraCalibration, CameraCalibrationSolveConfig, CameraCalibrationSolvePlan,
-    CameraCalibrationSolveResult, CameraIntrinsics, CharucoHandoffBoundary,
-    CheckerboardObservation, CheckerboardPattern, CircleGridLayout, CircleGridObservation,
-    CircleGridPattern, DistortionCoefficients, DistortionModelCoverage, LensModel,
-    MapCoordinateKind, PixelCoordinate, Point2, Point3, ProjectionJacobian, SolverDiagnostics,
-    UndistortMap, reprojection_residuals,
+    CalibrationEvalReport, CalibrationPointPair, CalibrationView, CameraCalibration,
+    CameraCalibrationSolvePlan, CameraIntrinsics, CharucoHandoffBoundary, CheckerboardObservation,
+    CheckerboardPattern, CircleGridLayout, CircleGridObservation, CircleGridPattern,
+    DistortionCoefficients, DistortionModelCoverage, LensModel, PixelCoordinate, Point2, Point3,
+    ProjectionJacobian, SolverDiagnostics, reprojection_residuals,
 };
 #[allow(unused_imports)]
 use eidos_core::prelude::*;
-
-use crate::CalibrationSolveError;
 
 mod bundle;
 pub use bundle::{CameraCalibrationConfig, CameraCalibrationFit, ViewPose, calibrate_camera};
@@ -242,30 +238,6 @@ impl CalibrationEvalReport {
     }
 }
 
-impl CalibrationOutputReport {
-    pub fn new(
-        calibration: CameraCalibration,
-        views: &[CalibrationView],
-        object_points: &[Point3],
-        image_points: &[PixelCoordinate],
-    ) -> Self {
-        let residuals = reprojection_residuals(object_points, image_points, calibration);
-        Self {
-            schema_version: 1,
-            calibration,
-            views: views.len(),
-            total_points: views.iter().map(CalibrationView::len).sum(),
-            rms_reprojection_error: residuals.rms,
-            warnings: Vec::new(),
-        }
-    }
-
-    #[cfg(feature = "serde")]
-    pub fn to_json_string(&self) -> serde_json::Result<String> {
-        serde_json::to_string_pretty(self)
-    }
-}
-
 pub fn brown_conrady_model_coverage() -> DistortionModelCoverage {
     DistortionModelCoverage {
         brown_conrady_radial: true,
@@ -406,41 +378,6 @@ pub fn projection_jacobian_numeric(
     })
 }
 
-pub fn generate_undistort_map(
-    width: u32,
-    height: u32,
-    calibration: CameraCalibration,
-) -> Option<UndistortMap> {
-    if width == 0 || height == 0 {
-        return None;
-    }
-    let mut points = Vec::with_capacity(width as usize * height as usize);
-    for y in 0..height {
-        for x in 0..width {
-            let normalized = calibration.intrinsics.normalize(PixelCoordinate {
-                u: x as f64,
-                v: y as f64,
-            });
-            let undistorted = undistort_iter(
-                normalized,
-                calibration.distortion,
-                calibration.lens_model,
-                calibration.undistort_iters,
-            );
-            points.push(Point2 {
-                x: calibration.intrinsics.fx * undistorted.x + calibration.intrinsics.cx,
-                y: calibration.intrinsics.fy * undistorted.y + calibration.intrinsics.cy,
-            });
-        }
-    }
-    Some(UndistortMap {
-        width,
-        height,
-        kind: MapCoordinateKind::SourcePixel,
-        points,
-    })
-}
-
 pub fn camera_calibration_solve_plan() -> CameraCalibrationSolvePlan {
     CameraCalibrationSolvePlan {
         method: "Zhang initialization + fixed-intrinsics extrinsics + bundle adjustment".to_owned(),
@@ -457,202 +394,10 @@ pub fn camera_calibration_solve_plan() -> CameraCalibrationSolvePlan {
     }
 }
 
-pub fn solve_camera_calibration(
-    views: &[CalibrationView],
-    config: CameraCalibrationSolveConfig,
-) -> Result<CameraCalibrationSolveResult, CalibrationSolveError> {
-    if views.len() < config.min_views {
-        return Err(CalibrationSolveError::InsufficientViews {
-            required: config.min_views,
-            provided: views.len(),
-        });
-    }
-
-    let mut affine_views = Vec::with_capacity(views.len());
-    for view in views {
-        if view.len() < config.min_points_per_view {
-            return Err(CalibrationSolveError::InsufficientPoints {
-                required: config.min_points_per_view,
-                provided: view.len(),
-            });
-        }
-        affine_views.push(estimate_view_affine(view)?);
-    }
-
-    let mut fx = 0.0;
-    let mut fy = 0.0;
-    let mut skew = 0.0;
-    let mut cx = 0.0;
-    let mut cy = 0.0;
-    for affine in &affine_views {
-        fx += (affine.a * affine.a + affine.d * affine.d).sqrt();
-        fy += (affine.b * affine.b + affine.e * affine.e).sqrt();
-        skew += affine.a * affine.b + affine.d * affine.e;
-        cx += affine.tx;
-        cy += affine.ty;
-    }
-    let scale = affine_views.len() as f64;
-    fx /= scale;
-    fy /= scale;
-    skew = if config.estimate_skew {
-        skew / scale / fx.max(1e-12)
-    } else {
-        0.0
-    };
-    cx /= scale;
-    cy /= scale;
-
-    if !fx.is_finite() || !fy.is_finite() || fx <= 0.0 || fy <= 0.0 {
-        return Err(CalibrationSolveError::DegenerateGeometry);
-    }
-
-    let calibration = CameraCalibration {
-        intrinsics: CameraIntrinsics {
-            fx,
-            fy,
-            cx,
-            cy,
-            skew,
-        },
-        distortion: DistortionCoefficients::default(),
-        undistort_iters: config.undistort_iters,
-        lens_model: config.lens_model,
-    };
-    let synthetic_object_points = solve_object_points(views);
-    let synthetic_image_points = solve_image_points(views);
-    let report = CalibrationOutputReport::new(
-        calibration,
-        views,
-        &synthetic_object_points,
-        &synthetic_image_points,
-    );
-    let diagnostics = SolverDiagnostics {
-        iterations: affine_views.len(),
-        initial_error: report.rms_reprojection_error,
-        final_error: report.rms_reprojection_error,
-        converged: true,
-        messages: vec![
-            "baseline camera solve estimates an affine planar intrinsics initialization".to_owned(),
-            "distortion and nonlinear bundle refinement remain explicit follow-up stages"
-                .to_owned(),
-        ],
-    };
-
-    Ok(CameraCalibrationSolveResult {
-        calibration,
-        diagnostics,
-        report,
-    })
-}
-
 pub fn charuco_handoff_boundaries() -> [CharucoHandoffBoundary; 3] {
     [
         CharucoHandoffBoundary::DetectorProducesCornersAndIds,
         CharucoHandoffBoundary::ArucoOwnsMarkerDecode,
         CharucoHandoffBoundary::CalibrationOwnsBoardGeometryAndPose,
     ]
-}
-
-#[derive(Clone, Copy, Debug, Default)]
-struct ViewAffine {
-    a: f64,
-    b: f64,
-    d: f64,
-    e: f64,
-    tx: f64,
-    ty: f64,
-}
-
-fn estimate_view_affine(view: &CalibrationView) -> Result<ViewAffine, CalibrationSolveError> {
-    let mut normal = [[0.0; 4]; 3];
-    for pair in &view.points {
-        accumulate_affine_row(
-            &mut normal,
-            [pair.object.x, pair.object.y, 1.0],
-            pair.image.x,
-        );
-    }
-    let x = solve_linear_3x3(normal).ok_or(CalibrationSolveError::DegenerateGeometry)?;
-
-    normal = [[0.0; 4]; 3];
-    for pair in &view.points {
-        accumulate_affine_row(
-            &mut normal,
-            [pair.object.x, pair.object.y, 1.0],
-            pair.image.y,
-        );
-    }
-    let y = solve_linear_3x3(normal).ok_or(CalibrationSolveError::DegenerateGeometry)?;
-    Ok(ViewAffine {
-        a: x[0],
-        b: x[1],
-        tx: x[2],
-        d: y[0],
-        e: y[1],
-        ty: y[2],
-    })
-}
-
-fn accumulate_affine_row(normal: &mut [[f64; 4]; 3], row: [f64; 3], rhs: f64) {
-    for i in 0..3 {
-        for j in 0..3 {
-            normal[i][j] += row[i] * row[j];
-        }
-        normal[i][3] += row[i] * rhs;
-    }
-}
-
-fn solve_linear_3x3(mut a: [[f64; 4]; 3]) -> Option<[f64; 3]> {
-    for pivot in 0..3 {
-        let mut best = pivot;
-        for row in pivot + 1..3 {
-            if a[row][pivot].abs() > a[best][pivot].abs() {
-                best = row;
-            }
-        }
-        if a[best][pivot].abs() < 1e-12 {
-            return None;
-        }
-        a.swap(pivot, best);
-        let div = a[pivot][pivot];
-        for value in a[pivot].iter_mut().skip(pivot) {
-            *value /= div;
-        }
-        let pivot_row = a[pivot];
-        for (row, row_values) in a.iter_mut().enumerate() {
-            if row == pivot {
-                continue;
-            }
-            let factor = row_values[pivot];
-            for (col, value) in row_values.iter_mut().enumerate().skip(pivot) {
-                *value -= factor * pivot_row[col];
-            }
-        }
-    }
-    Some([a[0][3], a[1][3], a[2][3]])
-}
-
-fn solve_object_points(views: &[CalibrationView]) -> Vec<Point3> {
-    views
-        .iter()
-        .flat_map(|view| {
-            view.points.iter().map(|pair| Point3 {
-                x: pair.object.x,
-                y: pair.object.y,
-                z: 1.0,
-            })
-        })
-        .collect()
-}
-
-fn solve_image_points(views: &[CalibrationView]) -> Vec<PixelCoordinate> {
-    views
-        .iter()
-        .flat_map(|view| {
-            view.points.iter().map(|pair| PixelCoordinate {
-                u: pair.image.x,
-                v: pair.image.y,
-            })
-        })
-        .collect()
 }

@@ -199,28 +199,6 @@ fn planar_pnp_ransac_rejects_outlier_pair() {
 }
 
 #[test]
-fn frame_undistort_contract_is_destination_required() {
-    let src = 1u32;
-    let mut dst = 2u32;
-    let args = FrameUndistortArgs {
-        src: &src,
-        dst: &mut dst,
-        calibration: CameraCalibration {
-            intrinsics: CameraIntrinsics::new(1.0, 1.0, 0.0, 0.0),
-            distortion: DistortionCoefficients::default(),
-            undistort_iters: 5,
-            lens_model: LensModel::Pinhole,
-        },
-        interpolation: FrameUndistortInterpolation::Linear,
-    };
-
-    assert!(matches!(
-        args.interpolation,
-        FrameUndistortInterpolation::Linear
-    ));
-}
-
-#[test]
 fn baseline_camera_model_reports_batch_projection_maps_and_jacobians() {
     let calibration = CameraCalibration {
         intrinsics: CameraIntrinsics::new(100.0, 100.0, 10.0, 20.0),
@@ -250,7 +228,7 @@ fn baseline_camera_model_reports_batch_projection_maps_and_jacobians() {
     let coverage = brown_conrady_model_coverage();
     let projected = project_camera_points(&points, calibration);
     let jacobian = projection_jacobian_numeric(points[0], calibration, 1e-6).expect("jacobian");
-    let map = generate_undistort_map(2, 2, calibration).expect("map");
+    let map = UndistortRemap::build(&calibration, (2, 2), (2, 2), NewCamera::Same).expect("map");
     let undistorted = undistort_points_iter(
         &[Point2 { x: 0.1, y: 0.2 }],
         calibration.distortion,
@@ -269,34 +247,10 @@ fn baseline_camera_model_reports_batch_projection_maps_and_jacobians() {
 }
 
 #[test]
-fn baseline_calibration_reports_and_handoff_boundaries_are_defined() {
-    let calibration = CameraCalibration {
-        intrinsics: CameraIntrinsics::new(10.0, 10.0, 0.0, 0.0),
-        distortion: DistortionCoefficients::default(),
-        undistort_iters: 3,
-        lens_model: LensModel::Pinhole,
-    };
-    let view = CalibrationView::new(vec![CalibrationPointPair {
-        object: Point2 { x: 0.0, y: 0.0 },
-        image: Point2 { x: 0.0, y: 0.0 },
-    }]);
-
-    let report = CalibrationOutputReport::new(
-        calibration,
-        &[view],
-        &[Point3 {
-            x: 0.0,
-            y: 0.0,
-            z: 1.0,
-        }],
-        &[PixelCoordinate { u: 0.0, v: 0.0 }],
-    );
+fn calibration_plan_and_handoff_boundaries_are_defined() {
     let plan = camera_calibration_solve_plan();
     let boundaries = charuco_handoff_boundaries();
 
-    assert_eq!(report.schema_version, 1);
-    assert_eq!(report.views, 1);
-    assert_eq!(report.total_points, 1);
     assert!(plan.owns_intrinsics_solve);
     assert_eq!(
         boundaries,
@@ -305,60 +259,6 @@ fn baseline_calibration_reports_and_handoff_boundaries_are_defined() {
             CharucoHandoffBoundary::ArucoOwnsMarkerDecode,
             CharucoHandoffBoundary::CalibrationOwnsBoardGeometryAndPose,
         ]
-    );
-}
-
-#[test]
-fn solve_camera_calibration_estimates_planar_affine_intrinsics() {
-    let view = CalibrationView::new(vec![
-        CalibrationPointPair {
-            object: Point2 { x: 0.0, y: 0.0 },
-            image: Point2 { x: 320.0, y: 240.0 },
-        },
-        CalibrationPointPair {
-            object: Point2 { x: 1.0, y: 0.0 },
-            image: Point2 { x: 420.0, y: 240.0 },
-        },
-        CalibrationPointPair {
-            object: Point2 { x: 0.0, y: 1.0 },
-            image: Point2 { x: 320.0, y: 360.0 },
-        },
-        CalibrationPointPair {
-            object: Point2 { x: 1.0, y: 1.0 },
-            image: Point2 { x: 420.0, y: 360.0 },
-        },
-    ]);
-
-    let result = solve_camera_calibration(
-        &[view],
-        CameraCalibrationSolveConfig {
-            estimate_skew: false,
-            ..CameraCalibrationSolveConfig::default()
-        },
-    )
-    .expect("solve");
-
-    assert_close(result.calibration.intrinsics.fx, 100.0);
-    assert_close(result.calibration.intrinsics.fy, 120.0);
-    assert_close(result.calibration.intrinsics.cx, 320.0);
-    assert_close(result.calibration.intrinsics.cy, 240.0);
-    assert_close(result.calibration.intrinsics.skew, 0.0);
-    assert!(result.diagnostics.converged);
-    assert_eq!(result.report.views, 1);
-    assert_eq!(result.report.total_points, 4);
-}
-
-#[test]
-fn solve_camera_calibration_rejects_underconstrained_views() {
-    let err = solve_camera_calibration(&[], CameraCalibrationSolveConfig::default())
-        .expect_err("missing views");
-
-    assert_eq!(
-        err,
-        CalibrationSolveError::InsufficientViews {
-            required: 1,
-            provided: 0,
-        }
     );
 }
 
