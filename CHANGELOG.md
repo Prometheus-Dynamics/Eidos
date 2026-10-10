@@ -6,6 +6,8 @@ The format is based on Keep a Changelog and Eidos follows Semantic Versioning.
 
 ## [Unreleased]
 
+- **Adaptive thresholds: public-API reference test.** The adaptive mean and radius-1..=14 Gaussian thresholds are checked against a direct reference of their window rule over radii 1-15, widths 1-64 and the 639-1281 edges, heights at `1`, `2`, `2r+1`, `2r+2` and `40`, both polarities, offsets 0/3/7, and native and YUYV luma. An ignored test records a `u64` overflow in the generic Gaussian scalar rows at radius 15.
+
 - **Row kernels: guard-page bounds harness.** Test-only sweep (Unix) that runs every NEON and x86 row threshold wrapper over widths 1-300 and 640/1280 with buffers ending at a `PROT_NONE` page, and can dump per-case output digests for before/after checks.
 - **Standalone names.** The bench bins and CM5 scripts no longer carry built-in
   board data paths or hosts: `color_space_mask_timing` takes `--root` or
