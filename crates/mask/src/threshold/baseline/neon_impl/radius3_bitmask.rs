@@ -1,3 +1,22 @@
+/// The radius-3 window sums of `column_sums` at `x` and `x + 8`, from
+/// fourteen unaligned loads: lane `j` of the first is the sum of
+/// `column_sums[x + j - 3 ..= x + j + 3]`, lane `j` of the second the same
+/// sum at `x + 8 + j`. The loads read `column_sums[x - 3 ..= x + 18]`, so a
+/// caller with `x >= 3` and `x + 16 <= width - 3` stays inside the row. (Three
+/// loads at `x - 3`, `x + 5` and `x + 13` would reach `x + 20`, past the end.)
+#[inline(always)]
+unsafe fn radius3_window_pair_u16(column_sums: *const u16, x: usize) -> (uint16x8_t, uint16x8_t) {
+    let column = column_sums.add(x - 3);
+    let window = |at: usize| {
+        let load = |k: usize| vld1q_u16(column.add(at + k));
+        vaddq_u16(
+            vaddq_u16(vaddq_u16(load(0), load(1)), vaddq_u16(load(2), load(3))),
+            vaddq_u16(vaddq_u16(load(4), load(5)), load(6)),
+        )
+    };
+    (window(0), window(8))
+}
+
 #[inline(always)]
 unsafe fn adaptive_mean_radius3_offset5_threshold_row_bitmask_shrn_stride1_inv_core(
     src_data: &[u8],

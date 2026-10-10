@@ -109,11 +109,7 @@ unsafe fn adaptive_mean_radius3_offset_threshold_row_runs_shrn_core<const INVERT
     let offset_term = vdupq_n_u16(offset.saturating_mul(49));
     let mut x = RADIUS;
     while x + 16 <= interior_end {
-        let c0 = vld1q_u16(column_sums.as_ptr().add(x - 3));
-        let c1 = vld1q_u16(column_sums.as_ptr().add(x + 5));
-        let c2 = vld1q_u16(column_sums.as_ptr().add(x + 13));
-        let lo_window = sum7_ext_u16(c0, c1);
-        let hi_window = sum7_ext_u16(c1, c2);
+        let (lo_window, hi_window) = radius3_window_pair_u16(column_sums.as_ptr(), x);
         let src = load_src(x);
         let src_lo = vaddq_u16(mul_u16_by_49(vmovl_u8(vget_low_u8(src))), offset_term);
         let src_hi = vaddq_u16(mul_u16_by_49(vmovl_u8(vget_high_u8(src))), offset_term);
@@ -165,11 +161,7 @@ unsafe fn adaptive_mean_radius3_dark_bright_threshold_row_runs_shrn_core(
     let bright_offset_term = vdupq_n_u16(bright_delta.saturating_mul(49));
     let mut x = RADIUS;
     while x + 16 <= interior_end {
-        let c0 = vld1q_u16(column_sums.as_ptr().add(x - 3));
-        let c1 = vld1q_u16(column_sums.as_ptr().add(x + 5));
-        let c2 = vld1q_u16(column_sums.as_ptr().add(x + 13));
-        let lo_window = sum7_ext_u16(c0, c1);
-        let hi_window = sum7_ext_u16(c1, c2);
+        let (lo_window, hi_window) = radius3_window_pair_u16(column_sums.as_ptr(), x);
         let threshold_lo = vaddq_u16(lo_window, half_count);
         let threshold_hi = vaddq_u16(hi_window, half_count);
 
