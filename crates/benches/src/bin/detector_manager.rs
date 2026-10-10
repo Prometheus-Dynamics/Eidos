@@ -15,7 +15,6 @@ use reports::{meta_value, print_usage, required_meta_value, validate_dictionary}
 const DETECTOR_ID: &str = "reference-oracle-still-hybrid-20260531";
 const MODE: &str = "REFERENCE_ORACLE_CONDITIONAL_NOT_DEPLOYABLE";
 const DEFAULT_HOST: &str = "root@172.31.250.1";
-const DEFAULT_BASE: &str = "/var/lib/helios/eidos-opencv-neon/eidos";
 const HYBRID_NAME: &str = "video_aruco_component_prefilter_still_hybrid_20260531";
 const FAST_NAME: &str = "video_aruco_component_prefilter_lattice_homography_guarded_20260531";
 const SLOW_NAME: &str = "video_aruco_component_prefilter";
@@ -108,7 +107,7 @@ impl Cli {
         }
 
         let mut host = env::var("CM5_HOST").unwrap_or_else(|_| DEFAULT_HOST.to_string());
-        let mut base = env::var("CM5_BASE").unwrap_or_else(|_| DEFAULT_BASE.to_string());
+        let mut base = env::var("CM5_BASE").ok();
         let mut out = None;
         let mut width = None;
         let mut height = None;
@@ -125,7 +124,7 @@ impl Cli {
                 }
                 "--base" => {
                     i += 1;
-                    base = args.get(i).ok_or("--base requires a value")?.clone();
+                    base = Some(args.get(i).ok_or("--base requires a value")?.clone());
                 }
                 "--out" => {
                     i += 1;
@@ -151,6 +150,8 @@ impl Cli {
             }
             i += 1;
         }
+
+        let base = base.ok_or("no board data root: pass --base DIR or set CM5_BASE")?;
 
         let command = match command_name.as_str() {
             "provenance" => CommandKind::Provenance,

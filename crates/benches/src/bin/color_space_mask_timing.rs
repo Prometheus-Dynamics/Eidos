@@ -7,8 +7,6 @@ use std::{
     time::Instant,
 };
 
-const DEFAULT_CM5_ROOT: &str = "/var/lib/helios/eidos-opencv-neon/eidos/stills/local78_20260605";
-
 #[derive(Clone, Debug)]
 struct Case {
     width: usize,
@@ -348,7 +346,7 @@ impl Args {
                 }
                 "-h" | "--help" => {
                     println!(
-                        "usage: color_space_mask_timing [--root DIR] [--manifest manifest.csv --input-dir DIR] [--repeats N] [--warmup N] [--variants channel:24,hsv:32:35:245,labish:180:24]"
+                        "usage: color_space_mask_timing [--root DIR | --manifest manifest.csv --input-dir DIR] [--repeats N] [--warmup N] [--variants channel:24,hsv:32:35:245,labish:180:24]\n--root defaults to $EIDOS_STILLS_ROOT; one of the two forms is required."
                     );
                     std::process::exit(0);
                 }
@@ -356,9 +354,16 @@ impl Args {
             }
         }
 
-        let root = root.unwrap_or_else(|| PathBuf::from(DEFAULT_CM5_ROOT));
-        let manifest = manifest.unwrap_or_else(|| root.join("manifest.csv"));
-        let input_dir = input_dir.unwrap_or(root);
+        let (manifest, input_dir) = match (manifest, input_dir, root) {
+            (Some(manifest), Some(input_dir), _) => (manifest, input_dir),
+            (manifest, input_dir, Some(root)) => (
+                manifest.unwrap_or_else(|| root.join("manifest.csv")),
+                input_dir.unwrap_or(root),
+            ),
+            _ => {
+                return Err("no stills root: pass --root DIR, set EIDOS_STILLS_ROOT, or pass both --manifest and --input-dir".into());
+            }
+        };
         Ok(Self {
             manifest,
             input_dir,
